@@ -542,12 +542,94 @@ While the host allows more than one kind of gear, a chip under the speed reads
 "Gear: Tag beam" or "Gear: Bungee"; tapping it or pressing T switches. The help card gains
 the gear lines. On touch, LET OUT (holds V) and LET GO show only while a cord is attached.
 Cues `bungeeLaunch`, `bungeeAttach` and `bungeeRelease` exist in `src/audio/Cues.ts`; the
-Bungee's `cue` hook in `src/net/index.ts` still has to call `audio.cue(name, at)`.
+Bungee's `cue` hook in `src/net/index.ts` calls `audio.cue(name, at)`.
 
 Check: `node tests/ui/gear.mjs` (Chrome desktop and WebKit iPhone landscape).
+
+## November 15 UX follow-up
+
+The inspector uses a cooler tint and less saturation over warm skies. Safari's dark backing
+and the safe graphics fallback now outrank all three glass weights. `node tests/ui/glass.mjs`
+checks those styles in Chrome and WebKit without loading a world.
+
+The existing center dot remains available for all gear. Suspended input hides the focus
+display even if pointer capture remains active; `inspector.mjs` checks that transition.
+Brand export commands, output sizes and failure behavior are in `tools/brand/README.md`.
 
 `galaxy-controls.mjs` checks arrow-key rotation, plus/minus zoom, standard gamepad
 stick movement, D-pad world selection and A-button entry. It also verifies that an
 open panel blocks these controls. The gamepad is simulated through `getGamepads`;
 physical controller mapping still needs a device check. Tab and Enter use the world's
 normal button focus and activation.
+
+## Custom planet preview
+
+Choosing Custom starts a live map of the current sanitized world settings. Slider changes
+queue a repaint after 120 ms without changes. The worker receives the snapshot, its values
+form part of the cache identity, and obsolete responses are discarded. The last uploaded
+map remains visible until its replacement arrives. Leaving and reopening the galaxy keeps
+the latest snapshot.
+
+`customMap.test.ts` checks unchanged recipe behavior, zero overrides, recipe immutability,
+sanitized terrain settings, cache refresh and stale responses. `custom-planet.mjs` checks
+Custom entry and updated map uploads in Chrome and WebKit.
+
+The map is an approximation of the island on a globe, not an exact view of the whole
+wrapping world. Existing painter limits include shoreline shading based on absolute
+height rather than height above sea level, and a snow threshold that differs from the
+terrain renderer. Terrain owns those corrections; this change only supplies live settings.
+
+## Animated lobby logo
+
+Ordinary lobby entry uses the existing LogoRenderer inside Galaxy's WebGL2 context.
+It shares the galaxy clock and render scale, uses the existing particle budgets, and
+settles immediately for reduced motion, the safe tier or an open panel. The SVG retains
+its layout and accessible name, and becomes visible if the renderer fails or the context
+is lost. Leaving the lobby disposes the logo's GL resources; context restoration rebuilds
+the renderer. No branding assets or logo design changed.
+
+`lobby-logo.mjs` checks shared context identity, animation, panel settling, reduced motion,
+safe particle count, context restoration, teardown and reopening in Chrome and WebKit.
+The galaxy caps its shared loop at 30 fps outside a drop, below the logo's desktop ceiling.
+
+## Exploration interface
+
+The in-game right-edge Interface tab opens the configuration rail. Exit world at its top
+returns to the solar system; Escape opens or closes the rail without returning to the lobby.
+Players, music, gear and the optional connection diagnostics live under Players & session.
+The old upper-left HUD is hidden. Speed and ground clearance use the exploration readouts;
+the minimap stays centred on the player at bottom left, with a generated radial vignette.
+On phones it sits above the driving thumb control.
+
+Section headers remain in view while expanded bodies share the available height and scroll
+internally. Desktop descriptions float to the left of the control. Narrow phones put the
+same tooltip above the control; tapping the tooltip or elsewhere dismisses it. Touch editing
+hides driving overlays and transient toasts so they cannot obscure the rail.
+
+`tests/ui/exploration.mjs` checks desktop Chrome and iPad, phone and landscape WebKit. It
+covers header visibility, internal body space, tooltip placement, optional diagnostics,
+Escape behavior and Exit world. `UX_VIEW=desktop|ipad|phone|landscape` selects one viewport.
+Run through the currently approved absolute heavy-job wrapper. Lobby drop, Custom planet,
+animated logo and cursor checks remain part of the regression gate after integration.
+
+## Recipe population lights
+
+The lobby polls the public aggregate `/presence` feed every 30 seconds while visible,
+with one request in flight and a ten-second request timeout. It stops on tab hiding,
+play, descent, the join overlay and attract mode. Counts expire 90 seconds after the
+oldest report, independently of the polling schedule. Failed, invalid or stale data
+shows “Population unknown”; a fresh empty response means zero connected players.
+
+Lights represent connected humans across rooms using a recipe, including spectators.
+They do not represent bots or joinable room identities. At most twelve lights are drawn
+per planet; the label gives the exact “N connected across M rooms” total. Custom has no
+population of its own. Planet taps retain the existing room and direct descent.
+
+`presence.test.ts` covers payload validation, report freshness, cancellation and polling.
+`presence.mjs` supplies controlled public responses to check labels, display state,
+play/reopen behavior and unchanged room routing. It does not validate the server endpoint.
+
+`presence-live.mjs` starts an isolated, temporary Vite proxy and room server, connects
+humans in two separate Alpine rooms, and checks normal-entry counts in Chrome and WebKit.
+It uses the real same-origin endpoint and saves captures under `artifacts/presence`.
+Run every browser check through the absolute trunk heavy-job helper.
