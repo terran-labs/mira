@@ -1,14 +1,21 @@
+import { GEAR_LABELS, type GearRack, type GearId } from '../weapons/Gear'
+import { GearSelector, type GearSource } from './gear/GearSelector'
+import { postTier } from '../fx/post/gate'
+import { PerformancePanel } from './PerformancePanel'
+import type { PauseControl } from './pauseControl'
+import { HeightAboveGround } from './heightAboveGround'
+import type { PerformanceSource } from '../core/performance'
 import { SavedWorldStore, SAVED_WORLDS_KEY, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
 import { SavedMoons } from './galaxy/SavedMoons'
 import type { Game, System } from '../core/Game'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { Terrain } from '../world/Terrain'
 import { params, worldSeed } from '../../shared/params'
-import { GameAudio, MUSIC_TRACKS, type MusicTrack } from '../audio'
+import { GameAudio } from '../audio'
 import { masterVolume, effectsVolume, engineVolume, windVolume, dirtVolume, worldVolume, cuesVolume, remoteVolume, musicVolume } from '../audio/params'
 import { applySkyPreset, SKY_PRESET_NAMES, type SkyPresetName } from '../world/sky/presets'
 import { TouchControls } from './TouchControls'
-import { readVehicleChoice, saveVehicleChoice, VehiclePreview, type VehicleChoice } from './VehicleChoice'
+import { readVehicleChoice, saveVehicleChoice, PLAY_VEHICLES, type VehicleChoice } from './VehicleChoice'
 import { SlidingPanels } from './SlidingPanels'
 import { populationLabel } from './galaxy/presence'
 import { wordmarkSvg } from './brand/logo'
@@ -42,23 +49,28 @@ import { PlayHints, type Hint } from './PlayHints'
 import type { VehicleKind } from '../vehicles'
 import './shell.css'
 import './exploration.css'
+import './theme-halo.css'
 
+/**
+ * Whether the lobby offers the "Shape your own" Custom planet. Off at the owner's direction,
+ * 15 November 2026: "hide the 'Shape Your Own' option for now. I want the lobby simple,
+ * elegant, and visually stunning." Everything it needs is still in place here and in the
+ * galaxy, so turning this on brings it back. Worlds are shaped in play, in the World card.
+ */
+const OFFER_CUSTOM_PLANET: boolean = false
+/** Keys that mean "I want to drive": they resume a pause and capture the cursor. */
+const DRIVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
+/**
+ * The lobby's bottom buttons (the owner, 15 November 2026): Multiplayer, Settings and About,
+ * nothing else. Join by QR lives inside Multiplayer ("Show on screen"), and shaping a world
+ * returns with OFFER_CUSTOM_PLANET.
+ */
+const LOBBY_LINKS = `${OFFER_CUSTOM_PLANET ? '<button data-goto="worlds">Worlds</button>' : ''}<button data-goto="multiplayer">Multiplayer</button><button data-goto="settings">Settings</button><button data-goto="about">About</button>`
 const back = '<button type="button" class="panel-back link-button" data-goto="index">Back</button>'
 /** `__SYN3H_BUILD__` is an optional build-time constant (a date or tag) from the bundler. */
 declare const __SYN3H_BUILD__: string | undefined
 const buildLine = typeof __SYN3H_BUILD__ === 'string' && __SYN3H_BUILD__ ? `build version : ${__SYN3H_BUILD__}` : 'browser edition'
 const heading = (text: string) => `<h2 tabindex="-1">${text}</h2>`
-/**
- * The vehicle paint sliders (src/vehicles/skins/showroom.ts), offered where a vehicle is
- * chosen. They are personal settings and live shader values, safe to drag. Built from the
- * registry, so a slider that is not defined is simply not shown.
- */
-const PAINT_SLIDERS = ['paint.scaleSize', 'paint.scaleDepth', 'paint.seams', 'paint.flakes', 'paint.gloss']
-const paintControls = (): string => {
-  const sliders = PAINT_SLIDERS.map(id => params.get(id)).filter(p => p && typeof p.value === 'number')
-  if (!sliders.length) return ''
-  return `<fieldset class="paint-controls"><legend>Paint</legend>${sliders.map(p => `<label>${p!.def.label}<input data-param="${p!.def.id}" type="range" min="${p!.def.min ?? 0}" max="${p!.def.max ?? 1}" step="${p!.def.step ?? 0.01}" value="${p!.value}"></label>`).join('')}<p class="panel-note">Paint detail shows at higher vehicle shading, in Graphics. <button type="button" class="link-button" data-goto="advanced">All sliders</button></p></fieldset>`
-}
 
 export class Shell implements System {
   readonly element = document.createElement('div')
@@ -79,7 +91,6 @@ export class Shell implements System {
   private lastInviteUrl = ''
   private readonly matchHud: MatchHud
   private minimap?: Minimap
-  private preview?: VehiclePreview
   private readonly panels: SlidingPanels
   private readonly board: Scoreboard
   private readonly hudBoard: Scoreboard
@@ -118,35 +129,33 @@ export class Shell implements System {
           <h1 tabindex="-1">Welcome to the future.</h1>
           <div class="lobby-message"><p>You’ve discovered a community where all are welcome, and new ideas are celebrated.</p><p class="lobby-room-label"></p><div class="invite-qr menu-qr"></div><p class="invite-link"></p><button class="shell-invite link-button">Copy invite link</button></div>
           <p class="lobby-unsupported" hidden>Syn3h needs WebGL 2, which this browser does not offer. A current Safari, Chrome, Firefox or Edge will run it.</p><nav class="lobby-destinations" aria-label="Worlds"><button class="return-game is-primary" data-resume hidden>Return to Game</button></nav>
-          <div class="lobby-links"><button data-goto="vehicle">Vehicle</button><button data-goto="worlds">Worlds</button><button data-goto="multiplayer">Multiplayer</button><button data-join>Join by QR</button><button data-goto="settings">Settings</button><button data-goto="about">About</button></div>
+          <div class="lobby-links">${LOBBY_LINKS}</div>
         </section>
         <section data-panel="explore">${heading('Prepare to Explore')}
           <form class="shell-form"><label for="shell-name">Player name</label><input id="shell-name" name="playerName" maxlength="24" autocomplete="nickname" placeholder="Explorer">
           <label for="shell-room">Room</label><div class="input-action"><input id="shell-room" name="room" maxlength="64" autocomplete="off"><button class="shell-invite" type="button">Copy invite</button></div>
-          <div class="shell-controls"><span><b>WASD / arrows</b> Drive</span><span><b>Space</b> Wings</span><span><b>Shift</b> Brake</span><span><b>L / click</b> Tag beam</span></div><p class="shell-touch-hint">Left thumb to drive. Right thumb for wings, brake and tag.</p>
+          <div class="shell-controls"><span><b>WASD / arrows</b> Drive</span><span><b>Space</b> Wings</span><span><b>Shift</b> Brake</span><span><b>L / click</b> Plasma Tag</span></div><p class="shell-touch-hint">Left thumb to drive. Right thumb for wings, brake and tag.</p>
           <button class="shell-play is-primary" type="submit">Enter World ›</button></form>${back}
-        </section>
-        <section data-panel="vehicle">${heading('Your Vehicle')}
-          <fieldset class="shell-vehicle"><legend>Vehicle</legend><div class="shell-vehicle-options"><label><input type="radio" name="vehicle" value="buggy-classic"> Classic</label><label><input type="radio" name="vehicle" value="buggy-syn3h"> Syn3h Buggy</label><label><input type="radio" name="vehicle" value="hovercraft"> Hovercraft</label><label><input type="radio" name="vehicle" value="jet"> Jet</label></div><div class="shell-vehicle-preview"></div><div class="shell-colors"><label>Body <input type="color" name="bodyColor" aria-label="Body colour"></label><label>Accent <input type="color" name="accentColor" aria-label="Accent colour"></label></div></fieldset>${paintControls()}
-          <div class="vehicle-help"></div><p class="vehicle-note">Your vehicle and colours are saved on this device.</p><button data-goto="explore">Continue ›</button>${back}
         </section>
         <section data-panel="worlds">${heading('Worlds to Explore')}
           <p class="planet-current"></p><fieldset class="world-controls"><legend>World</legend><label for="world-seed">Seed</label><div class="input-action"><input id="world-seed" type="number" min="1" max="999999" step="1"><button id="new-world" type="button">New world</button></div><label class="bots-control" hidden>Bots <output></output><input id="bots-count" type="range" step="1"></label></fieldset>
           <fieldset class="world-controls"><legend>Sky</legend><div class="sky-presets">${SKY_PRESET_NAMES.map(name => `<button type="button" data-sky="${name}">${name}</button>`).join('')}</div><label for="sky-time">Time of day <output id="sky-time-value"></output></label><input id="sky-time" type="range" min="0" max="24" step="0.05"></fieldset>
           <p class="world-lock-note" hidden>Sliders locked by host.</p><button data-goto="explore">Explore this world ›</button>${back}
         </section>
-        <section data-panel="settings">${heading('Settings')}<div class="settings-links"><button data-goto="music">Music & sound</button><button data-goto="worlds">World & sky</button><button data-goto="advanced">Advanced sliders</button><button class="presentation-toggle" aria-pressed="false">Presentation · P</button></div><fieldset class="host-controls"><legend>Host</legend><label class="host-lock" hidden><input type="checkbox" id="host-lock"> Lock shared sliders</label><p class="host-note"></p><button class="world-reset" type="button">Reset world to defaults</button></fieldset>${back}</section>
-        <section data-panel="music">${heading('Music & Sound')}<label for="shell-track">Music</label><select id="shell-track">${Object.entries(MUSIC_TRACKS).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select><label for="music-volume">Music volume <output id="music-volume-value"></output></label><input id="music-volume" type="range" min="0" max="1" step="0.01">${[masterVolume,effectsVolume,engineVolume,dirtVolume,windVolume,worldVolume,remoteVolume,cuesVolume].map(p=>`<label>${p.def.label}<input data-audio-param="${p.def.id}" type="range" min="0" max="1" step="0.01" value="${p.value}"></label>`).join('')}<button class="shell-mute" aria-pressed="false">Mute all audio</button><p class="panel-note">Music starts with your first click or key press.</p>${back}</section>
-        <section data-panel="multiplayer">${heading('Multiplayer')}<label class="mode-control" hidden>Game mode<select id="game-mode"><option value="0">Tag</option><option value="1">King of the Hill</option></select></label><p class="multiplayer-room"></p><div class="invite-qr"></div><p class="invite-link"></p><button class="shell-invite">Copy invite link</button><button data-join>Show on screen · J</button><div class="shell-scoreboard" aria-label="Player scores"></div>${back}</section>
+        <section data-panel="settings">${heading('Settings')}<div class="settings-links"><button data-goto="music">Music & sound</button>${OFFER_CUSTOM_PLANET ? '<button data-goto="worlds">World & sky</button><button data-goto="advanced">Advanced sliders</button>' : ''}<button class="presentation-toggle" aria-pressed="false">Presentation · P</button></div><fieldset class="host-controls"><legend>Host</legend><label class="host-lock" hidden><input type="checkbox" id="host-lock"> Lock shared sliders</label><p class="host-note"></p><button class="world-reset" type="button">Reset world to defaults</button></fieldset>${back}</section>
+        <section data-panel="music">${heading('Music & Sound')}<label for="music-volume">Music volume <output id="music-volume-value"></output></label><input id="music-volume" type="range" min="0" max="1" step="0.01">${[masterVolume,effectsVolume,engineVolume,dirtVolume,windVolume,worldVolume,remoteVolume,cuesVolume].map(p=>`<label>${p.def.label}<input data-audio-param="${p.def.id}" type="range" min="0" max="1" step="0.01" value="${p.value}"></label>`).join('')}<button class="shell-mute" aria-pressed="false">Mute all audio</button><p class="panel-note">The music is generated as you play and follows what you do. It starts with your first click or key press.</p>${back}</section>
+        <section data-panel="multiplayer">${heading('Multiplayer')}<label class="mode-control" hidden>Game mode<select id="game-mode"><option value="2">Explore</option><option value="0">Tag game</option><option value="1">King of the Hill</option></select></label><p class="multiplayer-room"></p><div class="invite-qr"></div><p class="invite-link"></p><button class="shell-invite">Copy invite link</button><button data-join>Show on screen · J</button><div class="shell-scoreboard" aria-label="Player scores"></div>${back}</section>
         <section data-panel="advanced">${heading('Advanced Settings')}<p class="world-lock-note" hidden>Sliders locked by host.</p><div class="advanced-host"></div>${back}</section>
         <section data-panel="about">${heading('About Syn3h')}${creditsHtml}${back}</section>
       </div>
       <footer class="lobby-footer"><span class="shell-message" role="status" aria-live="polite"></span><span class="build-line">${buildLine}</span></footer>
       </div>
-      <div class="galaxy-ui" hidden><div class="galaxy-labels"></div><p class="galaxy-hint">Drag to look around. Tap a world to go there.</p><nav class="lobby-links galaxy-links" aria-label="Lobby"><button data-goto="vehicle">Vehicle</button><button data-goto="worlds">Worlds</button><button data-goto="multiplayer">Multiplayer</button><button data-join>Join by QR</button><button data-goto="settings">Settings</button><button data-goto="about">About</button></nav></div>
+      <div class="galaxy-ui" hidden><div class="galaxy-labels"></div><p class="galaxy-hint">Drag to look around. Tap a world to go there.</p><nav class="lobby-links galaxy-links" aria-label="Lobby">${LOBBY_LINKS}</nav></div>
     </section>
-    <aside class="shell-hud" hidden><div class="shell-speed"><strong>0</strong><span>MPH</span></div><button type="button" class="gear-chip" hidden></button><div class="hud-scoreboard"></div></aside>
-    <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open configuration rail" aria-pressed="false"><span aria-hidden="true">≡</span><span class="nav-label"> Interface</span></button></nav>
+    <aside class="shell-hud" hidden><div class="shell-speed"><strong>0</strong><span>MPH</span></div><div class="hud-scoreboard"></div></aside>
+    <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the panels" aria-pressed="false"><span aria-hidden="true">≡</span><span class="nav-label"> Panels</span></button></nav>
+    <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="exit-stay">Stay</button><button type="button" class="exit-leave">Leave world</button></div></div></div>
+    <button type="button" class="pause-veil" hidden><strong>Paused</strong><span class="pause-how">Click to resume</span><small hidden>The world carries on without you.</small></button>
     <aside class="spawn-help" role="status" hidden><strong>Controls</strong><div></div><small></small></aside>
     <div class="shell-toast" role="status" aria-live="polite" hidden></div>`
     document.body.append(this.element); document.body.classList.add('has-game-shell')
@@ -159,6 +168,16 @@ export class Shell implements System {
     this.board = new Scoreboard(this.element.querySelector('.shell-scoreboard')!, text => {this.toast(text);if(/joined/i.test(text))audio.cue('join');else if(/left/i.test(text))audio.cue('leave');else if(/tagged| is it/i.test(text))audio.cue('tag')})
     this.hudBoard = new Scoreboard(this.element.querySelector('.hud-scoreboard')!, () => {})
     this.touch = new TouchControls(game.input); this.element.classList.toggle('has-touch', this.touch.available)
+    // The gear drum at the centre-left edge, in both cursor states: the gear in hand, its
+    // neighbours, and the controls that apply right now. On touch it adds buttons for the
+    // gear's extra actions (the Grapple's Let out and Let go).
+    this.gearSelector = new GearSelector(this.element, () => this.gearSource(), { touch: this.touch.available, onSelect: () => this.audio.cue('click') })
+    // Zorb mode sits under the drum, with its key and its state, so it can be found.
+    this.zorbToggle.type = 'button'; this.zorbToggle.className = 'zorb-toggle'; this.zorbToggle.setAttribute('aria-pressed', 'false')
+    this.zorbToggle.innerHTML = '<kbd>X</kbd><span>Zorb</span><b>Off</b>'
+    this.zorbToggle.title = 'Zorb mode: ride inside a ball. Press X to switch.'
+    this.zorbToggle.addEventListener('click', () => { game.input.toggleZorb(); this.audio.cue('click'); this.zorbToggle.blur() }, { signal: this.abort.signal })
+    this.element.append(this.zorbToggle)
     const signal = this.abort.signal
     this.followPointer(signal)
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
@@ -170,49 +189,68 @@ export class Shell implements System {
     // The world inspector and the display for when the cursor is captured (inspector/).
     this.inspector = new Inspector(this.element, {
       summary: id => this.inspectorSummary(id),
-      vehicles: () => ({ options: [...this.element.querySelectorAll<HTMLInputElement>('[name="vehicle"]')].map(radio => ({ id: radio.value, label: radio.parentElement!.textContent!.trim() })), current: this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind }),
+      // Vehicles are chosen in play only (the lobby offers planets). Four, one design each.
+      vehicles: () => ({ options: PLAY_VEHICLES, current: this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind }),
       onVehicle: id => this.switchVehicle(id as VehicleKind),
+      colors: () => this.tintView,
+      onColor: (key, value) => this.setTint(key, value),
       onSaveWorld: () => this.saveWorld(),
     })
-    // A visitor's first view of the world has nothing over it: the cards start closed on every
-    // device and open from Create. On a desktop, once the player has captured the cursor to
-    // drive, releasing it with Escape brings the full interface up (the owner's design: full
-    // cards with the cursor free, the focus display with it captured), unless Create closed them.
+    // The owner's rule, 15 November 2026: "Panels being open or closed should be a simple
+    // function of cursor locking." With the cursor captured you are driving and only the
+    // display shows; with it free the panels are open. There is no stored open or closed
+    // state: `syncPanels` derives it from the real lock, every frame and on every lock event.
     this.inspector.open = false
     const railTop = this.inspector.element.querySelector('.wi-top')!
     const navigation = document.createElement('div'); navigation.className = 'rail-navigation'
-    navigation.innerHTML = '<button type="button" class="exit-world">↗ Exit world</button><button type="button" class="rail-close" aria-label="Close configuration rail">×</button>'
+    // The header is one line: where you are, a search, Pause and the way back to driving.
+    // Leaving the world is rarer and final, so it sits at the foot with the world actions.
+    navigation.innerHTML = '<strong class="rail-world"></strong><button type="button" class="rail-pause">Pause</button><button type="button" class="rail-close" aria-label="Return to driving">×</button>'
     railTop.prepend(navigation)
+    navigation.querySelector('.rail-world')!.after(railTop.querySelector('.wi-search')!)
     const players = document.createElement('details'); players.className = 'rail-players'
     players.innerHTML = '<summary>Players & session <span>↗</span></summary><div class="rail-player-body"><button type="button" class="rail-invite">Invite players</button><label class="rail-diagnostics"><input type="checkbox"> Connection diagnostics</label></div>'
     players.querySelector('.rail-player-body')!.prepend(this.element.querySelector('.hud-scoreboard')!)
     railTop.after(players)
-    const gear = this.element.querySelector('.gear-chip')!; players.querySelector('.rail-player-body')!.append(gear)
-    navigation.querySelector('.exit-world')!.addEventListener('click', () => this.openMenu(), { signal })
+    this.performancePanel = new PerformancePanel(this.element, () => this.showPanels())
+    railTop.querySelector('.wi-actions')!.append(this.performancePanel.toggle)
+    const foot = document.createElement('div'); foot.className = 'rail-foot wi-glass'
+    foot.innerHTML = '<button type="button" class="exit-world">Leave world</button>'
+    foot.prepend(railTop.querySelector('.wi-actions')!)
+    this.inspector.element.querySelector('.wi-cards')!.after(foot)
+    players.after(this.performancePanel.element)
+    const gear = document.createElement('select'); gear.className = 'gear-select'; gear.setAttribute('aria-label', 'Gear'); gear.disabled = true
+    this.inspector.element.querySelector('.wi-gear-slot')!.append(gear)
+    gear.addEventListener('change', () => {
+      const rack = (window as unknown as { syn3hNet?: { gear?: GearRack } }).syn3hNet?.gear
+      if (rack?.list().includes(gear.value as GearId)) { rack.select(gear.value as GearId); this.audio.cue('click') }
+    }, { signal })
+    // Exit world asks first (the owner, 15 November 2026): one stray click on the panels must
+    // not throw the player back to the galaxy. Code that calls openMenu() itself is not asked.
+    foot.querySelector('.exit-world')!.addEventListener('click', () => this.askExit(), { signal })
+    const exitConfirm = this.element.querySelector<HTMLElement>('.exit-confirm')!
+    exitConfirm.addEventListener('click', event => { if (event.target === exitConfirm) this.answerExit(false) }, { signal })
+    exitConfirm.querySelector('.exit-stay')!.addEventListener('click', () => this.answerExit(false), { signal })
+    exitConfirm.querySelector('.exit-leave')!.addEventListener('click', () => this.answerExit(true), { signal })
     players.querySelector('.rail-invite')!.addEventListener('click', () => this.openJoin(), { signal })
     players.querySelector('input')!.addEventListener('change', event => params.set(diagnostics.def.id, (event.target as HTMLInputElement).checked), { signal })
     const music = document.createElement('div'); music.className = 'rail-music'
-    music.innerHTML = `<label>Music<select aria-label="Music track">${Object.entries(MUSIC_TRACKS).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label><button type="button" class="rail-mute">Mute</button>`
+    music.innerHTML = `<span>Sound</span><button type="button" class="rail-mute">Mute</button>`
     players.querySelector('.rail-player-body')!.append(music)
-    // Preserve native select keys while keeping them out of gameplay. Keyup must still
-    // reach Input so a driving key released after focus changes cannot get stuck.
-    music.querySelector('select')!.addEventListener('keydown', event => event.stopPropagation(), { signal })
-    music.querySelector('select')!.addEventListener('change', event => { void this.audio.setTrack((event.target as HTMLSelectElement).value as MusicTrack) }, { signal })
     music.querySelector('button')!.addEventListener('click', () => this.audio.setMuted(!this.audio.isMuted), { signal })
     this.focusHud = new FocusHud(this.element)
     this.raceHud = new RaceHud(this.element, { leave: () => this.onRaceLeave?.(), cancel: () => this.onRaceCancel?.() })
+    // Touch has no cursor to capture, so one control switches between driving and the panels.
     const toggle = this.element.querySelector<HTMLButtonElement>('.inspector-toggle')!
-    toggle.addEventListener('click', () => this.setInspectorOpen(!this.inspector.open, true), { signal })
-    navigation.querySelector('.rail-close')!.addEventListener('click', () => { this.setInspectorOpen(false, true); toggle.focus() }, { signal })
-    toggle.setAttribute('aria-pressed', String(this.inspector.open))
-    // Focus: the cursor is captured, so the player is driving. The full interface fades away.
-    let wasLocked = false
-    document.addEventListener('pointerlockchange', () => {
-      const locked = document.pointerLockElement === game.canvas
-      this.element.classList.toggle('is-focus', locked)
-      if (!locked && wasLocked && this.inspectorChosen !== false && !this.menuVisible) this.setInspectorOpen(true)
-      wasLocked = locked
-    }, { signal })
+    toggle.addEventListener('click', () => { this.touchPanels = !this.touchPanels; this.syncPanels() }, { signal })
+    // Returning to driving is capturing the cursor; this click is the gesture that allows it.
+    navigation.querySelector('.rail-close')!.addEventListener('click', () => this.drive(), { signal })
+    navigation.querySelector('.rail-pause')!.addEventListener('click', () => this.requestPause(), { signal })
+    this.element.querySelector('.pause-veil')!.addEventListener('click', () => this.requestResume(), { signal })
+    // Follow the lock itself, not what was asked for: the browser can drop it on its own
+    // (Escape, a switch of window, a system dialog) and can refuse a request.
+    document.addEventListener('pointerlockchange', () => this.syncPanels(), { signal })
+    document.addEventListener('pointerlockerror', () => this.syncPanels(), { signal })
     this.glass(signal)
     for (const slider of this.element.querySelectorAll<HTMLInputElement>('[data-param]')) slider.addEventListener('input', () => params.set(slider.dataset.param!, Number(slider.value)), { signal })
     this.startGalaxy()
@@ -229,14 +267,6 @@ export class Shell implements System {
     }
     this.roomInput.value = new URL(location.href).searchParams.get('room')?.trim().slice(0, 64) || 'lobby'
     this.roomInput.addEventListener('input', () => this.updateRoomLabels(), { signal }); this.updateRoomLabels()
-    for (const radio of this.element.querySelectorAll<HTMLInputElement>('[name="vehicle"]')) {
-      radio.checked = radio.value === this.choice.vehicleKind
-      radio.addEventListener('change', () => { this.choice.vehicleKind = radio.value as VehicleChoice['vehicleKind']; this.saveChoice() }, { signal })
-    }
-    for (const key of ['bodyColor', 'accentColor'] as const) {
-      const input = this.element.querySelector<HTMLInputElement>(`[name="${key}"]`)!; input.value = this.choice[key]
-      input.addEventListener('input', () => { this.choice[key] = input.value; this.saveChoice() }, { signal })
-    }
     for (const button of this.element.querySelectorAll<HTMLButtonElement>('[data-goto]')) button.addEventListener('click', () => this.showPanel(button.dataset.goto!), { signal })
     for (const button of this.element.querySelectorAll<HTMLButtonElement>('[data-open]')) button.addEventListener('click', () => this.openMenu(button.dataset.open!), { signal })
     for (const button of this.element.querySelectorAll('[data-join]')) button.addEventListener('click', () => this.openJoin(), { signal })
@@ -247,9 +277,6 @@ export class Shell implements System {
     for (const slider of this.element.querySelectorAll<HTMLInputElement>('[data-param]')) if (document.activeElement !== slider) slider.value = String(params.get(slider.dataset.param!)?.value ?? 0)
     for(const slider of this.element.querySelectorAll<HTMLInputElement>('[data-audio-param]'))slider.addEventListener('input',()=>params.set(slider.dataset.audioParam!,Number(slider.value)),{signal})
     this.element.querySelector('.shell-mute')!.addEventListener('click', () => { audio.setMuted(!audio.isMuted); this.update() }, { signal })
-    this.element.querySelector('#shell-track')!.addEventListener('change', event => {
-      void audio.setTrack((event.target as HTMLSelectElement).value as MusicTrack).catch(() => this.toast('Music could not start. Try selecting the track again.'))
-    }, { signal })
     this.element.querySelector('#music-volume')!.addEventListener('input', event => params.set(musicVolume.def.id, (event.target as HTMLInputElement).value), { signal })
     this.element.querySelector('#world-seed')!.setAttribute('value', String(worldSeed.value))
     this.element.querySelector('#world-seed')!.addEventListener('input', event => { (event.target as HTMLInputElement).dataset.dirty = 'true' }, { signal })
@@ -284,13 +311,24 @@ export class Shell implements System {
     }
     for (const type of ['keydown', 'pointerdown', 'wheel', 'pointermove']) window.addEventListener(type, activity, { capture: true, signal, passive: false })
     window.addEventListener('keydown', event => this.keydown(event), { capture: true, signal })
+    // Native controls keep their defaults and local handlers, but must not drive or fire.
+    // Let keyup reach Input even when focus moved while a driving key was held.
+    // A focused button or summary only owns its activation keys (Space and Enter). Every other
+    // key still drives: focus rests on a button after an automatic start and after any click
+    // on the rail, and the drive keys must not go dead until the player clicks elsewhere.
+    this.element.addEventListener('keydown', event => {
+      if (!(event.target instanceof Element)) return
+      if (event.target.closest('input, select, textarea, [contenteditable=true]')) event.stopPropagation()
+      else if (event.target.closest('button, summary') && (event.code === 'Space' || event.code === 'Enter' || event.code === 'NumpadEnter')) event.stopPropagation()
+    }, { signal })
     game.canvas.addEventListener('pointerdown', event => {
-      if (!this.started || this.menuVisible || event.pointerType === 'touch' || event.button !== 0) return
+      if (!this.started || this.menuVisible || game.input.suspended || event.pointerType === 'touch' || event.button !== 0) return
       // The first click in play captures the cursor: from then on moving the mouse swings the
       // camera round the vehicle (ChaseCamera reads the locked pointer), and Escape lets the
       // cursor go again, which the browser does itself. That first click only captures.
       // (Networking also listens for clicks here, after this listener; stop it hearing this one.)
-      if (this.capturesCursor && document.pointerLockElement !== game.canvas) { this.captureCursor(); event.stopImmediatePropagation(); return }
+      if (this.userPaused) return
+      if (this.capturesCursor && document.pointerLockElement !== game.canvas) { void this.captureCursor(); event.stopImmediatePropagation(); return }
       game.input.mouseFire = true
       if (document.pointerLockElement !== game.canvas) game.canvas.setPointerCapture(event.pointerId)
     }, { signal })
@@ -328,7 +366,6 @@ export class Shell implements System {
     if (this.inviteFromGame) this.closeMenu()
     else this.element.querySelector<HTMLButtonElement>('[data-join]')!.focus()
   }
-  private saveChoice(): void { saveVehicleChoice(this.choice); this.preview?.setChoice(this.choice); this.updateHelp() }
   get vehicleKind(): VehicleChoice['vehicleKind'] { return this.choice.vehicleKind }
   get bodyColor(): string { return this.choice.bodyColor }
   get accentColor(): string { return this.choice.accentColor }
@@ -371,8 +408,8 @@ export class Shell implements System {
   private inspectorSummary(id: string): string {
     if (id === 'world') return `${currentPlanet().label} · ${planetName(worldSeed.value)}`
     if (id === 'sky') { const hour = Number(params.get('sun.timeOfDay')?.value ?? 0); return `${String(Math.floor(hour) % 24).padStart(2, '0')}:${String(Math.floor((hour % 1) * 60)).padStart(2, '0')}` }
-    if (id === 'game') { const bots = Number(params.get('bots.count')?.value ?? 0); return `${Number(params.get('game.mode')?.value ?? 0) === 1 ? 'King of the Hill' : 'Tag'}${bots ? ` · ${bots} ${bots === 1 ? 'bot' : 'bots'}` : ''}` }
-    if (id === 'vehicles') return this.element.querySelector<HTMLInputElement>(`[name="vehicle"][value="${this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind}"]`)?.parentElement?.textContent?.trim() ?? ''
+    if (id === 'game') { const bots = Number(params.get('bots.count')?.value ?? 0); const playing = Number(params.get('game.mode')?.value ?? 2); return `${playing === 1 ? 'King of the Hill' : playing === 0 ? 'Tag game' : 'Explore'}${bots ? ` · ${bots} ${bots === 1 ? 'bot' : 'bots'}` : ''}` }
+    if (id === 'vehicles') { const current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind; return PLAY_VEHICLES.find(vehicle => vehicle.id === current)?.label ?? '' }
     return id === 'you' ? 'yours only' : ''
   }
   /**
@@ -383,19 +420,37 @@ export class Shell implements System {
   private switchVehicle(kind: VehicleKind): void {
     if (kind === this.activeVehicleKind || (kind === 'buggy-syn3h' && this.activeVehicleKind === 'buggy')) return
     saveVehicleChoice({ ...this.choice, vehicleKind: kind })
+    // Swap in place when the game offers it: same spot, heading and speed, no reload. The swap
+    // returns the vehicle now being driven, or null when it cannot run (bots or networking
+    // cannot follow yet). On null, or if it throws, fall through to the reload below, which
+    // always works. main.ts re-points hints, audio and the readouts through setPlayer.
+    // Every buggy name is the buggy (the rule of canonicalVehicleKind in src/vehicles).
+    const family = (name: string) => name === 'jet' || name === 'hovercraft' || name === 'tank' ? name : 'buggy'
+    if (this.vehicleSwap) {
+      try {
+        const next = this.vehicleSwap(kind)
+        if (next && family(next.kind) === family(kind)) { this.choice.vehicleKind = kind; this.audio.cue('click'); return }
+      } catch (error) { console.warn('Vehicle swap failed; reloading instead', error) }
+    }
     try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ }
+    // The resume session saves the old vehicle again while the page unloads (pagehide, then
+    // visibilitychange), which would undo this choice. These listeners are registered after
+    // its own, so each runs after that save and clears it. The URL stays free of ?vehicle=,
+    // which would otherwise override later lobby choices.
+    const forget = () => { try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ } }
+    window.addEventListener('pagehide', forget); document.addEventListener('visibilitychange', forget)
     const url = new URL(location.href); url.searchParams.delete('vehicle'); url.searchParams.set('autoplay', '1')
     location.replace(url)
   }
+  private vehicleSwap?: (kind: VehicleKind) => Vehicle | null
+  /** main.ts hands over the in-place vehicle swap. Without it the selector reloads the page. */
+  setVehicleSwap(swap: (kind: VehicleKind) => Vehicle | null): void { this.vehicleSwap = swap }
   setLoadingMessages(messages: string[]): void { bootLoading?.setMessages(messages) }
   setParamPanel(panel: ParamPanel): void { this.paramPanel = panel }
   showPanel(id: string): void {
     if(id!==this.panels.active)this.audio.cue('click')
     this.lastActivity = performance.now()
     this.galaxyFor(id)
-    if (id === 'vehicle' && !this.preview) {
-      this.preview = new VehiclePreview(this.element.querySelector('.shell-vehicle-preview')!); this.preview.setChoice(this.choice)
-    }
     if (id !== 'advanced') this.advancedGroups = undefined
     if (id === 'advanced') {
       const panel = this.paramPanel ?? (window as unknown as { syn3h?: { panel?: ParamPanel } }).syn3h?.panel
@@ -414,6 +469,7 @@ export class Shell implements System {
   play(descend = false): void {
     this.stopAttract()
     if (this.started) { this.closeMenu(); return }
+    this.requestEntryCursor()
     this.unlockAudio(); this.begin()
     if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { this.onPlay?.(); void this.descent(currentPlanet().id); return }
     this.closeMenu(); this.showHelp(false); this.onPlay?.()
@@ -424,12 +480,13 @@ export class Shell implements System {
   }
   /** The session starts: the name is kept and the choices that cannot change in play are fixed. */
   private begin(): void {
+    // Play has begun: from here the cursor request made at the entering gesture (if any) is
+    // judged like any other.
+    this.enteringByGesture = false
     try { localStorage.setItem('syn3h.playerName', this.playerName) } catch { /* Playing does not require storage. */ }
     this.started = true; this.worldDirty = true; this.nameInput.disabled = true; this.roomInput.disabled = true
     this.element.querySelector<HTMLButtonElement>('.shell-play')!.textContent = 'Return to Game ›'
     this.element.querySelector<HTMLElement>('[data-resume]')!.hidden = false
-    for (const input of this.element.querySelectorAll<HTMLInputElement>('.shell-vehicle input')) input.disabled = true
-    this.element.querySelector('.vehicle-note')!.textContent = 'Vehicle selection is fixed for this session.'
   }
   /**
    * A world tapped in the galaxy. Any world but Custom is a drop, straight from the tap: no
@@ -448,7 +505,7 @@ export class Shell implements System {
       if (this.started) this.closeMenu(); else this.play()
       return true
     }
-    if (!this.started) this.unlockAudio()
+    if (!this.started) { this.requestEntryCursor(); this.unlockAudio() }
     void this.descent(galaxyId, () => {
       // Under the light, where a hitch cannot be seen: the world is built and the room joined.
       if (id !== currentPlanet().id) applyPlanet(id)
@@ -460,6 +517,7 @@ export class Shell implements System {
   private dropping = false
   openMenu(panel = 'index'): void {
     if (!this.started) return
+    if (this.exitAsking) { this.exitAsking = false; this.element.querySelector<HTMLElement>('.exit-confirm')!.hidden = true }
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
     this.releaseCursor()
     this.game.input.suspended = true; this.game.input.mouseFire = false; this.game.input.poll(); this.touch.enabled = false
@@ -522,8 +580,8 @@ export class Shell implements System {
       if (!landed) camera?.clearCinematicPose()
       this.overlay.style.removeProperty('transition'); this.overlay.style.removeProperty('opacity'); root.classList.remove('is-descending')
       if (game) { game.style.removeProperty('transition'); game.style.removeProperty('filter') }
-      this.dropping = false
-      if (this.started) { this.closeMenu(); this.showHelp(false) } else { this.overlay.inert = false; this.galaxy?.home() }
+      this.dropping = false; this.enteringByGesture = false
+      if (this.started) { this.closeMenu(); this.showHelp(false) } else { this.releaseCursor(); this.overlay.inert = false; this.galaxy?.home() }
     }
   }
   /** The first and last points of the descent's camera path, for waiting on the camera. */
@@ -565,32 +623,170 @@ export class Shell implements System {
     this.element.classList.add('is-playing')
     this.element.querySelector<HTMLElement>('.shell-hud')!.hidden = false
     this.element.querySelector<HTMLElement>('.hud-navigation')!.hidden = false
-    this.element.querySelector<HTMLButtonElement>('.shell-menu-button')!.focus({ preventScroll: true })
+    this.touchPanels = false; this.syncPanels()
   }
-  private inspectorChosen: boolean | undefined
-  private setInspectorOpen(open: boolean, intentional = false): void {
-    if (intentional) this.inspectorChosen = open
-    this.inspector.hideTooltip()
-    this.inspector.open = open
-    this.element.querySelector('.inspector-toggle')!.setAttribute('aria-pressed', String(open))
+  private performancePanel!: PerformancePanel
+  configurePerformance(source: PerformanceSource): void { this.performancePanel.configure(source) }
+  /** True from the click or key press that enters a world until play begins or the entry is abandoned. */
+  private enteringByGesture = false
+  /**
+   * Entering a world is the start of driving. The cursor is asked for here, inside the click
+   * or key press itself, and held through the descent. Play begins seconds later, under the
+   * descent, and by then a browser may no longer count the gesture: asking at that point made
+   * the result depend on how long the descent took. An automatic start (?autoplay=1, the
+   * reload after a vehicle switch) has no gesture and is not asked for, so it always arrives
+   * with the cursor free and the panels open, in every browser.
+   */
+  private requestEntryCursor(): void {
+    if (this.started || !this.capturesCursor) return
+    const gesture = (navigator as { userActivation?: { isActive: boolean } }).userActivation?.isActive ?? true
+    if (!gesture) return
+    this.enteringByGesture = true
+    void this.captureCursor(true)
+  }
+  private exitAsking = false
+  /** Show "Leave this world?". Stay has the focus, so Enter, Escape and a click outside all stay. */
+  private askExit(): void {
+    if (!this.started || this.menuVisible || this.exitAsking || this.userPaused) return
+    this.exitAsking = true
+    const dialog = this.element.querySelector<HTMLElement>('.exit-confirm')!
+    dialog.hidden = false
+    this.game.input.suspended = true; this.game.input.mouseFire = false
+    dialog.querySelector<HTMLButtonElement>('.exit-stay')!.focus({ preventScroll: true })
+  }
+  private answerExit(leave: boolean): void {
+    if (!this.exitAsking) return
+    this.exitAsking = false
+    this.element.querySelector<HTMLElement>('.exit-confirm')!.hidden = true
+    this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen
+    if (leave) this.openMenu()
+    else this.element.querySelector<HTMLButtonElement>('.exit-world')?.focus({ preventScroll: true })
+  }
+  /**
+   * Vehicle colours are chosen in play, beside the vehicle selector (the lobby offers only
+   * planets). The vehicle repaints on every movement of the picker; the choice is saved and
+   * announced to the room once the picker has been still for a moment, not on every step.
+   * Set by initGameShell: `commit` is true for that settled call.
+   */
+  onTint?: (body: string, accent: string, commit: boolean) => void
+  private readonly tintView = { body: this.choice.bodyColor, accent: this.choice.accentColor }
+  private tintTimer?: ReturnType<typeof setTimeout>
+  private setTint(key: 'body' | 'accent', value: string): void {
+    if (!/^#[0-9a-f]{6}$/i.test(value)) return
+    if (key === 'body') this.choice.bodyColor = value; else this.choice.accentColor = value
+    this.tintView.body = this.choice.bodyColor; this.tintView.accent = this.choice.accentColor
+    this.onTint?.(this.choice.bodyColor, this.choice.accentColor, false)
+    clearTimeout(this.tintTimer)
+    this.tintTimer = setTimeout(() => { saveVehicleChoice(this.choice); this.onTint?.(this.choice.bodyColor, this.choice.accentColor, true) }, 200)
+  }
+  /** Touch only: the panels are showing rather than the driving view. Never stored. */
+  private touchPanels = false
+  /** Panels are wanted exactly when the cursor is free (or, on touch, when the menu state is on). */
+  private get panelsWanted(): boolean {
+    if (!this.started || this.menuVisible) return false
+    return this.capturesCursor ? document.pointerLockElement !== this.game.canvas : this.touchPanels
+  }
+  private syncPanels(): void {
+    const wanted = this.panelsWanted
+    if (this.inspector.open !== wanted) {
+      this.inspector.hideTooltip(); this.inspector.open = wanted
+      this.element.querySelector('.inspector-toggle')!.setAttribute('aria-pressed', String(wanted))
+    }
+    const locked = this.started && !this.menuVisible && !this.game.input.suspended && document.pointerLockElement === this.game.canvas
+    if (this.element.classList.contains('is-focus') !== locked) {
+      this.element.classList.toggle('is-focus', locked)
+      // A gear picked with the cursor leaves focus on the drum, where the arrow keys step
+      // through gear. Once driving, they must drive.
+      const focused = document.activeElement
+      if (locked && focused instanceof HTMLElement && this.gearSelector.element.contains(focused)) focused.blur()
+    }
+  }
+  /** Show the panels: on a desktop that is letting the cursor go. */
+  private showPanels(): void { if (this.capturesCursor) this.releaseCursor(); else this.touchPanels = true; this.syncPanels() }
+  /** Return to driving: on a desktop that is capturing the cursor, which needs a gesture. */
+  private drive(): void { if (this.capturesCursor) void this.captureCursor(); else this.touchPanels = false; this.syncPanels() }
+
+  // Pause. One state shared with the page lifecycle (src/core/pause.ts, the integrator's):
+  // 'user' is a second Escape or the Pause button, 'hidden' is a background tab. Audio fades
+  // and stops for both; the message shows for the player's own pause only. The game loop is
+  // stopped while paused, so nothing here relies on frames.
+  private pauseControl?: PauseControl
+  private pauseUnsubscribe?: () => void
+  private userPaused = false
+  setPauseControl(control: PauseControl): void {
+    this.pauseUnsubscribe?.(); this.pauseControl = control
+    this.pauseUnsubscribe = control.subscribe((paused, reason) => this.applyPause(paused, reason))
+    if (control.paused) this.applyPause(true, control.reason)
+  }
+  private requestPause(): void {
+    if (!this.started || this.menuVisible || this.inviteOpen) return
+    this.releaseCursor()
+    if (this.pauseControl) this.pauseControl.pause('user'); else this.applyPause(true, 'user')
+  }
+  private requestResume(): void {
+    if (!this.userPaused) return
+    if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null)
+    // The click, tap or key that resumes is a gesture: go straight back to driving.
+    if (this.capturesCursor) void this.captureCursor(); else { this.touchPanels = false; this.syncPanels() }
+  }
+  private applyPause(paused: boolean, reason: 'user' | 'hidden' | null): void {
+    if (paused) this.audio.pause(0.5); else this.audio.resume(0.3)
+    const user = paused && reason === 'user'
+    if (user === this.userPaused) return
+    this.userPaused = user
+    const veil = this.element.querySelector<HTMLButtonElement>('.pause-veil')!
+    veil.hidden = !user; this.element.classList.toggle('is-paused', user)
+    this.game.input.suspended = user || this.menuVisible || this.inviteOpen || this.exitAsking
+    if (user) {
+      this.game.input.mouseFire = false
+      veil.querySelector('.pause-how')!.textContent = this.touch.available ? 'Tap to resume' : 'Click to resume'
+      veil.querySelector('small')!.hidden = this.playerCount < 2
+      veil.focus({ preventScroll: true })
+    }
+    this.syncPanels()
   }
   private keydown(event: KeyboardEvent): void {
-    const editing = event.target instanceof HTMLElement && (event.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName))
+    const editing = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(event.target.tagName))
     if (!editing && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }
     if (!editing && !event.repeat && event.code === 'KeyJ') { event.preventDefault(); event.stopImmediatePropagation(); this.inviteOpen ? this.closeJoin() : this.openJoin(); return }
+    if (this.exitAsking) {
+      // The question owns the keyboard: Escape means stay, Tab moves between its two buttons,
+      // Enter or Space presses the focused one, and nothing reaches driving, pause or shortcuts.
+      if (event.code === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); this.answerExit(false) }
+      else if (event.key === 'Tab') { event.preventDefault(); const buttons = [...this.element.querySelectorAll<HTMLButtonElement>('.exit-confirm button')]; buttons[document.activeElement === buttons[0] ? 1 : 0].focus() }
+      return
+    }
     if (this.inviteOpen) {
       if (event.code === 'Escape') { event.preventDefault(); this.closeJoin() }
       if (event.key === 'Tab') { event.preventDefault(); const buttons = [...this.invite.element.querySelectorAll<HTMLButtonElement>('button')]; buttons[document.activeElement === buttons[0] ? 1 : 0].focus() }
       return
     }
     if (!editing && this.started && !this.menuVisible && !event.repeat && (event.code === 'KeyH' || event.key === '?')) { event.preventDefault(); this.toggleHelp(); return }
+    // A drive key outside any field means the player wants to drive: resume if paused, and
+    // capture the cursor (a key press is a gesture). This is also the keyboard-only way back.
+    // While paused, focus rests on the pause message, which is a button, so a drive key
+    // counts wherever focus is: it resumes. That press does not also drive.
+    if (this.userPaused && !event.repeat && DRIVE_KEYS.has(event.code)) { event.preventDefault(); this.requestResume(); return }
+    // A drive key means the player wants to drive, unless it is being typed into a field or
+    // moving a slider or select. A focused button or summary does not count: it only owns
+    // Space and Enter, and focus rests on one after any click on the panels.
+    const field = (element: unknown) => element instanceof HTMLElement && (element.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName) || element.closest('[role=listbox]') !== null)
+    const typing = field(event.target) || field(document.activeElement)
+    if (!typing && !event.repeat && this.started && !this.menuVisible && DRIVE_KEYS.has(event.code) && this.capturesCursor && document.pointerLockElement !== this.game.canvas) void this.captureCursor()
     if (event.code === 'Escape') {
       if (event.target instanceof HTMLSelectElement) return
+      // Escape in a text field only leaves the field; it takes another to pause.
+      const target = event.target
+      if (this.started && !this.menuVisible && !this.userPaused && target instanceof HTMLElement && (target.isContentEditable || target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && !/^(range|checkbox|radio|button|color)$/.test(target.type)))) { target.blur(); return }
       event.preventDefault(); event.stopImmediatePropagation()
+      // Escape with the cursor captured frees it, which shows the panels. Escape again pauses.
+      // Escape while paused resumes. There is no panel-closing step in between.
+      if (this.userPaused) { this.requestResume(); return }
+      if (document.pointerLockElement === this.game.canvas) { this.releaseCursor(); return }
       if (this.menuVisible && this.panels.active !== 'index') this.showPanel('index')
       else if (this.started) {
         if (this.menuVisible) this.closeMenu()
-        else this.setInspectorOpen(!this.inspector.open, true)
+        else this.requestPause()
       }
     } else if (this.menuVisible && event.key === 'Tab') {
       const targets = [...this.overlay.querySelectorAll<HTMLElement>('button, input, select, summary, a[href], [tabindex="0"]')].filter(el => !el.closest('[hidden], [inert]') && !(el as HTMLInputElement).disabled)
@@ -633,13 +829,6 @@ export class Shell implements System {
    * fresh seed, through the shared sliders; the kind already in play is left as it is. From
    * the index either choice leads on to the name and room form.
    */
-  private pickPlanet(id: string, thenExplore: boolean): void {
-    if (id !== currentPlanet().id) {
-      if (!canEditWorld()) { this.say('The host has locked this world.'); return }
-      applyPlanet(id)
-    }
-    if (thenExplore) this.showPanel('explore')
-  }
   /** True after Custom is first opened; later world edits keep its preview current. */
   private shapingCustom = false
   private suspendCustomRefresh = false
@@ -733,6 +922,7 @@ export class Shell implements System {
         params.applySnapshot(plan, 'local'); applied = true
         if (!this.started) { this.begin(); this.onPlay?.() }
       }
+      this.requestEntryCursor()
       if (!this.galaxy?.live || matchMedia('(prefers-reduced-motion: reduce)').matches) {
         apply(); this.closeMenu()
       } else {
@@ -772,7 +962,8 @@ export class Shell implements System {
     const recipes = Array.from({ length: Math.max(PLANETS.length, rehearse - 1) }, (_, i) => ({ recipe: PLANETS[i % PLANETS.length], copy: Math.floor(i / PLANETS.length) })).slice(0, GALAXY_MAX - 1)
     const worlds: GalaxyWorld[] = recipes.map(({ recipe, copy }, i) => ({ id: copy ? `${recipe.id}~${copy}` : recipe.id, recipe: recipe.id, label: copy ? `${recipe.label} ${copy + 1}` : recipe.label, land: recipe.swatch[0], sea: recipe.swatch[1], glow: recipe.values['world.seaKind'] === 0, seed: recipe.id === current && !copy ? worldSeed.value : i + 1 }))
     // The custom planet is a world still forming: tap it to shape it with the sliders.
-    worlds.push({ id: 'custom', label: 'Custom', land: 0x31507a, sea: 0x0a1630, glow: false, seed: 7, forming: true })
+    // Hidden for now (see OFFER_CUSTOM_PLANET): the lobby offers planets only.
+    if (OFFER_CUSTOM_PLANET) worlds.push({ id: 'custom', label: 'Custom', land: 0x31507a, sea: 0x0a1630, glow: false, seed: 7, forming: true })
     const chips = this.galaxyChips
     for (const world of worlds) {
       const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'galaxy-label'; chip.dataset.world = world.id
@@ -811,7 +1002,10 @@ export class Shell implements System {
         }
         if (this.invited && !this.started && id !== currentPlanet().id) { this.say('You were invited to another world. You can change it once you are in, if the host allows.'); this.galaxy?.home(); return }
         if (!canEditWorld() && id !== currentPlanet().id) { this.say('The host has locked this world.'); this.galaxy?.home(); return }
-        this.pickPlanet(id, true)
+        // Arriving at a world never opens a form (the owner, 15 November 2026): it goes
+        // straight in. Taps are already drops (tapWorld); this covers the paths that are not.
+        if (id !== currentPlanet().id) applyPlanet(id)
+        if (this.started) this.closeMenu(); else this.play()
       },
       onLayout: (places, chosen) => {
         this.savedMoons?.layout(places, { width: innerWidth, top: this.brandBottom ?? 220, bottom: this.linksTop ?? innerHeight - 128 }, !!chosen || this.dropping || this.panels.active !== 'index')
@@ -882,7 +1076,7 @@ export class Shell implements System {
    */
   private glass(signal: AbortSignal): void {
     const buttons = [...this.element.querySelectorAll<HTMLElement>('button'), ...this.touch.element.querySelectorAll<HTMLElement>('button')]
-    for (const button of buttons) if (!button.matches('.link-button, .lobby-links *, .syn3h-advanced *, .world-inspector *')) button.classList.add('liquid-glass')
+    for (const button of buttons) if (!button.matches('.link-button, .lobby-links *, .syn3h-advanced *, .world-inspector *, .exit-confirm *')) button.classList.add('liquid-glass')
     // Touch screens have no hover, so there is nothing to face.
     if (!matchMedia('(hover: hover)').matches) return
     const REST = 205
@@ -904,38 +1098,93 @@ export class Shell implements System {
   }
   /** Desktop with a mouse only: phones and tablets have their thumb controls. */
   private get capturesCursor(): boolean { return !this.touch.available && typeof this.game.canvas.requestPointerLock === 'function' }
-  private captureCursor(): void {
-    // Unadjusted movement where the browser offers it, so the swing is the same on every OS.
+  private cursorRequest = 0
+  private cursorPending = false
+  private async captureCursor(entering = false): Promise<void> {
+    if (this.cursorPending) return
+    this.cursorPending = true
+    const requestId = ++this.cursorRequest
+    // While entering a world the menu is still up and the descent is running, and play may not
+    // have begun yet: the entry itself is enough to keep the cursor.
+    const active = () => requestId === this.cursorRequest && !this.abort.signal.aborted && (entering ? (this.started || this.enteringByGesture) && !this.userPaused : this.started && !this.menuVisible && !this.game.input.suspended)
     try {
-      const request = (this.game.canvas.requestPointerLock as (options?: { unadjustedMovement?: boolean }) => Promise<void> | void).call(this.game.canvas, { unadjustedMovement: true })
-      if (request && typeof (request as Promise<void>).catch === 'function') (request as Promise<void>).catch(() => { try { void this.game.canvas.requestPointerLock() } catch { /* The cursor stays free; play carries on. */ } })
-    } catch { /* The cursor stays free; play carries on. */ }
+      try {
+        await (this.game.canvas.requestPointerLock as (options?: { unadjustedMovement?: boolean }) => Promise<void> | void).call(this.game.canvas, { unadjustedMovement: true })
+      } catch {
+        // Some browsers reject raw motion. A denied fallback must not reject unhandled.
+        if (active()) await this.game.canvas.requestPointerLock()
+      }
+    } catch { /* A denied capture leaves the native cursor available. */ }
+    finally {
+      this.cursorPending = false
+      if (!active() && document.pointerLockElement === this.game.canvas) document.exitPointerLock()
+    }
   }
-  private releaseCursor(): void { if (document.pointerLockElement === this.game.canvas) document.exitPointerLock() }
+  private releaseCursor(): void {
+    ++this.cursorRequest
+    this.game.input.mouseFire = false
+    if (document.pointerLockElement === this.game.canvas) document.exitPointerLock()
+  }
   private updateHelp(): void {
-    renderHelp(this.element.querySelector('.vehicle-help')!, this.choice.vehicleKind)
     this.element.querySelector('.shell-touch-hint')!.textContent = touchHelp(this.choice.vehicleKind)
     renderHelp(this.element.querySelector('.shell-controls')!, this.choice.vehicleKind)
   }
   /** Call after an actual spawn so query overrides and future respawns show the right controls. */
-  private gearWired = false
+  private muteShown: boolean | undefined
+  private readonly gearSelector: GearSelector
+  private readonly zorbToggle = document.createElement('button')
+  private zorbShown = false
+  private worldShown = ''
+  private gearRack?: GearRack
+  private gearView?: GearSource
+  /** The rack, wrapped once so the drum gets every gear's player-facing name. */
+  private gearSource(): GearSource | undefined {
+    const rack = (window as unknown as { syn3hNet?: { gear?: GearRack } }).syn3hNet?.gear
+    if (!rack) return undefined
+    if (rack !== this.gearRack) {
+      this.gearRack = rack
+      this.gearView = {
+        list: () => rack.list(),
+        get current() { return rack.current },
+        select: id => rack.select(id as GearId),
+        labelOf: id => GEAR_LABELS[id as GearId],
+        controls: () => rack.controls(),
+      }
+    }
+    return this.gearView
+  }
+  private gearSelect?: HTMLSelectElement
   private gearShown = ''
   /**
-   * The gear chip: which gear is in hand, shown only while the host allows more than one.
+   * The rail selector shows the available gear and the current choice.
    * Tapping it (or T) moves to the next. The rack and the Bungee are the Weapons lane's.
    */
   private updateGear(): void {
-    const net = (window as unknown as { syn3hNet?: { gear?: { list(): string[]; label: string; next(): void }; bungee?: { attached: boolean; letGo(): void } } }).syn3hNet
-    const chip = this.element.querySelector<HTMLButtonElement>('.gear-chip')!
-    if (!net?.gear) { if (!chip.hidden) chip.hidden = true; return }
-    if (!this.gearWired) {
-      this.gearWired = true
-      chip.addEventListener('click', () => { net.gear!.next(); this.audio.cue('click'); chip.blur() }, { signal: this.abort.signal })
-      if (net.bungee) this.touch.setGear({ attached: () => net.bungee!.attached, letGo: () => net.bungee!.letGo() })
+    const net = (window as unknown as { syn3hNet?: { gear?: GearRack; bungee?: { attached: boolean; letGo(): void } } }).syn3hNet
+    const select = this.gearSelect ??= this.element.querySelector<HTMLSelectElement>('.gear-select')!
+    if (!net?.gear) { if (!select.disabled) select.disabled = true; return }
+    // The Grapple's extra touch buttons now come from the gear drum (rack.controls()).
+    const list = net.gear.list(), signature = list.join(',')
+    if (signature !== this.gearShown) {
+      this.gearShown = signature; select.replaceChildren()
+      for (const id of list) { const option = document.createElement('option'); option.value = id; option.textContent = GEAR_LABELS[id]; select.append(option) }
     }
-    const several = net.gear.list().length > 1, text = several ? `Gear: ${net.gear.label}` : ''
-    if (text === this.gearShown) return
-    this.gearShown = text; chip.hidden = !several; chip.textContent = text; this.hasSeveralGear = several
+    if (select.value !== net.gear.current && document.activeElement !== select) select.value = net.gear.current
+    this.hasSeveralGear = list.length > 1; if (select.disabled === this.hasSeveralGear) select.disabled = !this.hasSeveralGear
+  }
+  private updateGI(): void {
+    const value = Number(params.get('post.gi')?.value ?? 0)
+    const on = Boolean(params.get('post.on')?.value), tablets = Boolean(params.get('post.tablets')?.value)
+    const budget = Math.min(1, Math.max(0, this.game.quality.postBudget))
+    const tier = postTier({ on, level: graphicsLevel.value, deviceLevel: this.game.quality.deviceLevel, tablets, shed: 1 - budget })
+    let status: string
+    if (!on) status = 'GI inactive: post effects are off. Enable Post effects in You > Post.'
+    else if (this.game.quality.deviceLevel < 2 && !tablets) status = 'GI inactive: post effects are disabled for this device.'
+    else if (graphicsLevel.value < 2) status = 'GI inactive: requires Desktop render tier. Change Graphics in You or Performance.'
+    else if (tier !== 'full') status = 'GI temporarily inactive: automatic quality has reduced the post-effects budget.'
+    else if (value === 0) status = 'GI is off. Raise this strength to enable indirect light from visible surfaces.'
+    else status = budget < .99 ? 'GI active at reduced strength while automatic quality adjusts.' : 'GI active: indirect light from visible surfaces.'
+    this.inspector.setGIStatus(status, tier === 'full')
   }
   private hasSeveralGear = false
   setVehicleKind(kind: VehicleKind): void { this.activeVehicleKind = kind; this.touch.setVehicleKind(kind); if (this.started) this.showHelp(false) }
@@ -985,7 +1234,9 @@ export class Shell implements System {
     const hint = this.element.querySelector<HTMLElement>('.spawn-help')!
     if (!hint.hidden && hint.classList.contains('is-full')) this.hideHelp(); else this.showHelp()
   }
-  setStatus(lines: readonly string[]): void { this.board.setStatus(lines); this.hudBoard.setStatus(lines); const players = (window as unknown as {syn3hNet?:{players?:Map<number,{bot?:boolean}>}}).syn3hNet?.players; this.playerCount = players ? [...players.values()].filter(player => !player.bot).length : lines.filter(line => parseScoreRow(line)).length; this.updateInvite() }
+  setStatus(lines: readonly string[]): void { this.board.setStatus(lines); this.hudBoard.setStatus(lines); const players = (window as unknown as {syn3hNet?:{players?:Map<number,{bot?:boolean}>}}).syn3hNet?.players; const count = players ? [...players.values()].filter(player => !player.bot).length : lines.filter(line => parseScoreRow(line)).length
+    // The status arrives every frame; the invite only depends on it through the player count.
+    if (count !== this.playerCount) { this.playerCount = count; this.updateInvite() } }
   setSpeed(metresPerSecond: number): void { this.speed.textContent = String(Math.round(Math.abs(metresPerSecond) * 2.23694)) }
   update(dt = 0): void {
     if (this.attract && !this.attract.ready) {
@@ -996,20 +1247,24 @@ export class Shell implements System {
     this.attract?.update(dt)
     this.touch.update(); if (!this.menuVisible) this.minimap?.update()
     // A captured cursor alone is insufficient while a menu or another flow suspends input.
-    this.element.classList.toggle('is-focus', this.started && !this.menuVisible && !this.game.input.suspended && document.pointerLockElement === this.game.canvas)
+    this.syncPanels()
+    this.performancePanel.setContext(this.started && !this.menuVisible && !this.game.input.suspended, this.element.classList.contains('is-focus'))
     this.raceHud.update(this.started && !this.menuVisible && !this.game.input.suspended, this.element.classList.contains('is-focus'), this.self, this.ground?.size)
-    const buildNotice = document.getElementById('syn3h-build-notice')
-    if (buildNotice && !this.inspector.element.contains(buildNotice)) this.inspector.element.querySelector('.wi-top')!.append(buildNotice)
     this.element.classList.toggle('show-diagnostics', diagnostics.value)
     this.element.querySelector<HTMLInputElement>('.rail-diagnostics input')!.checked = diagnostics.value
-    const musicChoice = this.element.querySelector<HTMLSelectElement>('.rail-music select')!
-    if (document.activeElement !== musicChoice) musicChoice.value = this.audio.track
-    this.element.querySelector('.rail-mute')!.textContent = this.audio.isMuted ? 'Unmute' : 'Mute'
+    // Per-frame: touch the DOM only when the label changes.
+    if (this.audio.isMuted !== this.muteShown) { this.muteShown = this.audio.isMuted; this.element.querySelector('.rail-mute')!.textContent = this.muteShown ? 'Unmute' : 'Mute' }
     this.updateGear()
+    this.gearSelector.update(this.element.classList.contains('is-focus'))
+    const zorb = this.game.input.state.zorb
+    if (zorb !== this.zorbShown) { this.zorbShown = zorb; this.zorbToggle.setAttribute('aria-pressed', String(zorb)); this.zorbToggle.lastElementChild!.textContent = zorb ? 'On' : 'Off' }
+    if (this.inspector.open) this.updateGI()
     if (this.started && !this.menuVisible) {
       const focus = this.element.classList.contains('is-focus')
       if (!focus && this.inspector.open) this.inspector.update()
-      this.focusHud.update(true, { speed: this.telemetry.speed, altitude: this.telemetry.altitude, heading: this.self?.heading ?? 0, world: `${currentPlanet().label} · ${planetName(worldSeed.value)}`, hour: Number(params.get('sun.timeOfDay')?.value ?? 0) })
+      const world = `${currentPlanet().label} · ${planetName(worldSeed.value)}`
+      if (world !== this.worldShown) { this.worldShown = world; this.element.querySelector('.rail-world')!.textContent = world }
+      this.focusHud.update(true, { speed: this.telemetry.speed, altitude: this.telemetry.altitude, heading: this.self?.heading ?? 0, world, hour: Number(params.get('sun.timeOfDay')?.value ?? 0) })
       const glass = String(Math.round(glassStyle.value)); if (this.element.dataset.glass !== glass) this.element.dataset.glass = glass
     }
     // The stylesheet drops frost at the lowest graphics level.
@@ -1022,8 +1277,6 @@ export class Shell implements System {
     for(const slider of this.element.querySelectorAll<HTMLInputElement>('[data-audio-param]'))if(document.activeElement!==slider)slider.value=String(params.get(slider.dataset.audioParam!)?.value??0)
     const volume = this.element.querySelector<HTMLInputElement>('#music-volume')!; volume.value = String(musicVolume.value)
     this.element.querySelector('#music-volume-value')!.textContent = `${Math.round(musicVolume.value * 100)}%`
-    const track = this.element.querySelector<HTMLSelectElement>('#shell-track')!
-    if (document.activeElement !== track) track.value = this.audio.track
     const seed = this.element.querySelector<HTMLInputElement>('#world-seed')!
     if (document.activeElement !== seed && seed.dataset.dirty !== 'true') seed.value = String(worldSeed.value)
     const time = Number(params.get('sun.timeOfDay')?.value ?? 16.5)
@@ -1050,12 +1303,14 @@ export class Shell implements System {
     const mode = params.get('game.mode'), modeSelect = this.element.querySelector<HTMLSelectElement>('#game-mode')!
     this.element.querySelector<HTMLElement>('.mode-control')!.hidden = !mode
     modeSelect.disabled = !editable; if (mode) modeSelect.value = String(mode.value)
+    // Explore is the default and has no game: no scores, nobody "it". The player list stays.
+    this.element.classList.toggle('is-explore', !mode || Number(mode.value) === 2)
     const bots = params.get('bots.count'), botsRow = this.element.querySelector<HTMLElement>('.bots-control')!
     botsRow.hidden = !bots
     if (bots) { const input = this.element.querySelector<HTMLInputElement>('#bots-count')!; input.min = String(bots.def.min ?? 0); input.max = String(bots.def.max ?? 16); input.value = String(bots.value); botsRow.querySelector('output')!.textContent = String(bots.value) }
   }
   dispose(): void {
-    this.abort.abort(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.inspector.dispose(); this.focusHud.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.galaxy?.dispose(); this.preview?.dispose(); this.attract?.dispose(); this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.abort.abort(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); this.performancePanel.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.inspector.dispose(); this.focusHud.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.galaxy?.dispose();  this.attract?.dispose(); this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
 }
@@ -1065,19 +1320,25 @@ export function initGameShell(game: Game, player: Vehicle, terrain: Terrain): { 
   const audio = new GameAudio(game.camera), shell = game.add(new Shell(game, audio))
   shell.setVehicleKind(player.kind); shell.setTerrain(terrain); audio.setPlayer(player,terrain)
   let activePlayer = player
-  const hints = new PlayHints()
+  const hints = new PlayHints(); let height = new HeightAboveGround()
+  // A colour picked in play repaints the local vehicle at once and, once settled, tells the room.
+  shell.onTint = (body, accent, commit) => {
+    activePlayer.setColors(body, accent)
+    if (commit) (window as unknown as { syn3hNet?: { setProfile?(profile: { colors: { body: string; accent: string } }): void } }).syn3hNet?.setProfile?.({ colors: { body, accent } })
+  }
   const bridge = game.add({ update(dt = 0) {
     const v = activePlayer.body.linvel(), p = activePlayer.body.translation(), speed = Math.hypot(v.x, v.y, v.z)
     shell.setSpeed(speed)
     const q = activePlayer.body.rotation()
     const heading = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
     shell.setMapSelf({ x: p.x, z: p.z, heading, color: activePlayer.colors.body, self: true })
-    shell.setTelemetry(speed, p.y - terrain.heightAt(p.x, p.z))
+    // Shown as metres above ground: measured from the contact surfaces, 0 when resting.
+    shell.setTelemetry(speed, height.read(activePlayer, p.y, terrain.heightAt(p.x, p.z)))
     audio.motion = { speed, throttle: activePlayer.kind === 'jet' ? activePlayer.input.z : activePlayer.input.y, airborne: p.y - terrain.heightAt(p.x, p.z) > 2 }
     const input = activePlayer.input
     const hint = hints.update(dt, { kind: activePlayer.kind, touch: shell.touch.available, altitude: p.y - terrain.heightAt(p.x, p.z), speed, steer: input.x, pitch: input.y, throttle: input.z, hoverMode: !input.special, canLiftOut: activePlayer.canLiftOut })
     if (hint) shell.showHint(hint)
   } })
   game.add(audio)
-  return { shell, audio, setPlayer(next) { activePlayer = next; hints.reset(); audio.setPlayer(next,terrain); shell.setVehicleKind(next.kind) }, dispose() { game.remove(bridge); game.remove(shell); game.remove(audio) } }
+  return { shell, audio, setPlayer(next) { activePlayer = next; height = new HeightAboveGround(); hints.reset(); audio.setPlayer(next,terrain); shell.setVehicleKind(next.kind) }, dispose() { game.remove(bridge); game.remove(shell); game.remove(audio) } }
 }
