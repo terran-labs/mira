@@ -20,11 +20,37 @@ const sep = url.includes('?') ? '&' : '?'
 const giOnly = process.argv.includes('--gi')
 const cloudsOnly = process.argv.includes('--clouds')
 const temporalOnly = process.argv.includes('--temporal')
-const cases = temporalOnly ? ['temporal-off', 'temporal-on', 'temporal-on', 'temporal-off'] : cloudsOnly ? ['clouds-off', 'clouds-on', 'clouds-on', 'clouds-off'] : giOnly ? ['gi-off', 'gi-on', 'gi-on', 'gi-off'] : ['off', 'cinematic', 'cinematic', 'off']
+// --ablate: everything at normal-entry defaults, then one costly effect removed per case.
+const ABLATE = { noGI: { 'post.gi': 0 }, noClouds: { 'post.clouds': 0 }, noTemporal: { 'post.temporal': false }, noAO: { 'post.ao': 0 }, noContact: { 'post.contact': 0 },
+  noMotionBlur: { 'post.motionBlur': 0 }, noBloom: { 'post.bloom': 0 }, noShafts: { 'post.shafts': 0, 'post.flare': 0 }, noHeavy: { 'post.gi': 0, 'post.clouds': 0, 'post.temporal': false, 'post.ao': 0, 'post.contact': 0 } }
+const ablate = process.argv.includes('--ablate')
+const cases = ablate ? ['all', ...Object.keys(ABLATE), 'off', 'all'] : temporalOnly ? ['temporal-off', 'temporal-on', 'temporal-on', 'temporal-off'] : cloudsOnly ? ['clouds-off', 'clouds-on', 'clouds-on', 'clouds-off'] : giOnly ? ['gi-off', 'gi-on', 'gi-on', 'gi-off'] : ['off', 'cinematic', 'cinematic', 'off']
 const percentile = (values, p) => { const v = values.filter(Number.isFinite).sort((a, b) => a - b); return v.length ? v[Math.min(v.length - 1, Math.floor(p * v.length))] : null }
 const results = []
+// Pacing control: a blank page's animation-frame interval in this same browser, taken before
+// and after the cases. This run disables vsync and the frame limit, so a healthy browser
+// paces a blank page far below any scene cost. A slow or erratic control means the host or
+// the compositor set the intervals, not the game: those rows are kept as raw evidence but
+// marked invalid and left out of the table.
+const CONTROL_LIMIT = { p50: 2, p95: 6 }
+const controls = []
+async function control(label) {
+  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 })
+  const page = await context.newPage()
+  await page.goto('about:blank')
+  const gaps = await page.evaluate(() => new Promise(done => {
+    const out = []; let last = performance.now()
+    const tick = now => { out.push(now - last); last = now; out.length < 400 ? requestAnimationFrame(tick) : done(out.slice(40)) }
+    requestAnimationFrame(tick)
+  }))
+  await context.close()
+  const row = { label, load: +loadavg()[0].toFixed(2), p50: percentile(gaps, 0.5), p95: percentile(gaps, 0.95) }
+  row.valid = row.p50 <= CONTROL_LIMIT.p50 && row.p95 <= CONTROL_LIMIT.p95
+  controls.push(row); console.log(JSON.stringify({ control: row }))
+}
 const browser = await chromium.launch({ channel: 'chrome', headless: false, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-gpu-vsync', '--disable-frame-rate-limit'] })
 try {
+  await control('before')
   for (const [width, height] of [[1920, 1080]]) {
     for (const name of cases) {
       const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })
@@ -33,11 +59,12 @@ try {
       page.on('pageerror', e => errors.push(e.message))
       await page.goto(`${url}${sep}autoplay=1&gfx=2&room=post-profile-${Date.now()}`)
       await page.waitForFunction(() => window.syn3h?.game?.tick > 30, null, { timeout: 90000 })
-      const setup = await page.evaluate(name => {
+      const setup = await page.evaluate(([name, ablation]) => {
         const s = window.syn3h, g = s.game, r = g.renderer
         s.params.set('bots.count', 0); s.params.set('sun.dayLength', 0); s.params.set('sun.timeOfDay', 17.6)
         g.quality.frame = () => {}; r.setPixelRatio(1)
         s.params.set('post.on', name !== 'off')
+        for (const [k, v] of Object.entries(ablation ?? {})) s.params.set(k, v)
         if (name.startsWith('gi-')) s.params.set('post.gi', name === 'gi-on' ? 1 : 0)
         if (name.startsWith('clouds-')) s.params.set('post.clouds', name === 'clouds-on' ? 1 : 0)
         if (name.startsWith('temporal-')) s.params.set('post.temporal', name === 'temporal-on')
@@ -50,14 +77,18 @@ try {
         const samples = []; let collecting = false
         g.add({ update() { if (collecting) samples.push({ frameMs: g.performance.frameMs, drawMs, drawCalls: g.performance.drawCalls }); drawMs = 0 } })
         window.postProfile = { start() { samples.length = 0; collecting = true }, stop() { collecting = false; return samples } }
+        window.postProfile.builds = () => chain.builds
         return { backend: g.backend, drawingBuffer: [r.domElement.width, r.domElement.height], cloudCoverage: s.params.get('weather.cloudCoverage').value }
-      }, name)
+      }, [name, ABLATE[name]])
       await page.waitForTimeout(2500)
+      const buildsBefore = await page.evaluate(() => window.postProfile.builds())
       await page.evaluate(() => window.postProfile.start())
       await page.waitForTimeout(5000)
       const samples = await page.evaluate(() => window.postProfile.stop())
+      // A chain rebuilt while sampling means a shader compile was measured, not a steady frame.
+      const rebuilds = await page.evaluate(() => window.postProfile.builds()) - buildsBefore
       const tier = await page.evaluate(() => window.syn3h.game.postChain.tier)
-      const row = { width, height, case: name, tier, load: +loadavg()[0].toFixed(2), ...setup, frames: samples.length,
+      const row = { width, height, case: name, tier, load: +loadavg()[0].toFixed(2), ...setup, rebuilds, frames: samples.length,
         frameMs: percentile(samples.map(s => s.frameMs), 0.5), p95Ms: percentile(samples.map(s => s.frameMs), 0.95),
         renderCpuMs: percentile(samples.map(s => s.drawMs), 0.5), drawCalls: percentile(samples.map(s => s.drawCalls), 0.5), errors }
       results.push(row)
@@ -65,8 +96,12 @@ try {
       await context.close()
     }
   }
+  await control('after')
 } finally { await browser.close() }
-await writeFile(output, JSON.stringify({ url, results }, null, 2))
+const paced = controls.length === 2 && controls.every(c => c.valid)
+for (const r of results) r.pacingValid = paced
+await writeFile(output, JSON.stringify({ url, controlLimit: CONTROL_LIMIT, controls, paced, results }, null, 2))
+if (!paced) { console.log('\nPACING INVALID: blank-page control outside its limit. Intervals are raw evidence only, not results.'); process.exitCode = 2 }
 const fmt = v => v === null ? 'n/a' : v.toFixed(2)
 console.log('\n| Size | Case | Tier | Load | Frame ms | p95 ms | Render CPU ms | Draws |\n|---|---|---|---:|---:|---:|---:|---:|')
-for (const r of results) console.log(`| ${r.width}x${r.height} | ${r.case} | ${r.tier} | ${r.load} | ${fmt(r.frameMs)} | ${fmt(r.p95Ms)} | ${fmt(r.renderCpuMs)} | ${r.drawCalls} |`)
+for (const r of paced ? results : []) console.log(`| ${r.width}x${r.height} | ${r.case} | ${r.tier} | ${r.load} | ${fmt(r.frameMs)} | ${fmt(r.p95Ms)} | ${fmt(r.renderCpuMs)} | ${r.drawCalls} |`)
