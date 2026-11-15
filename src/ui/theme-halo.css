@@ -33,7 +33,7 @@
 
 /* ---------- Panels ---------- */
 .syn3h-shell.exploration-ui:is([data-glass], *) .world-inspector .wi-glass,
-.syn3h-shell.exploration-ui:is([data-glass], *) .world-inspector :is(.wi-quick, .rail-players, .performance-panel),
+.syn3h-shell.exploration-ui:is([data-glass], *) .world-inspector :is(.rail-players, .performance-panel),
 .syn3h-shell.exploration-ui:is([data-glass], *) :is(.shell-toast, .match-hud, .race-hud, .join-card),
 .syn3h-shell.exploration-ui:is([data-glass], *) .performance-recommendation {
   border: 1px solid var(--s3-line); border-radius: var(--halo-r);
@@ -51,7 +51,6 @@ html[data-gfx] .syn3h-shell.exploration-ui:is([data-glass], *) .world-inspector 
 .syn3h-shell.exploration-ui .world-inspector { font: 400 13.5px/1.4 'Barlow', sans-serif; color: var(--s3-ink); text-shadow: var(--halo-under); }
 .syn3h-shell.exploration-ui .world-inspector *, .syn3h-shell.exploration-ui .world-inspector :is(button, input, select) { -webkit-backdrop-filter: none; backdrop-filter: none; }
 /* The quick selectors and the players list float as panels of their own. */
-.syn3h-shell.exploration-ui:is([data-glass], *) .world-inspector .wi-quick { border-bottom: 1px solid var(--s3-line); }
 .syn3h-shell.exploration-ui:is([data-glass], *) .world-inspector .rail-players { border-bottom: 1px solid var(--s3-line); }
 .syn3h-shell.exploration-ui:is([data-glass], *) .world-inspector .rail-players > summary { background: none; border-radius: var(--halo-r) var(--halo-r) 0 0; }
 .syn3h-shell.exploration-ui:is([data-glass], *) .world-inspector .rail-players:not([open]) > summary { border-radius: var(--halo-r); background: none; }
@@ -84,9 +83,6 @@ html[data-gfx] .syn3h-shell.exploration-ui:is([data-glass], *) .world-inspector 
 .syn3h-shell.exploration-ui .wi-top #syn3h-build-notice { border: 1px solid var(--s3-line) !important; border-radius: 999px !important; background: none !important; box-shadow: var(--halo-glow) !important; color: var(--s3-ink); text-shadow: var(--halo-under); }
 
 /* Quick selectors */
-.syn3h-shell.exploration-ui .wi-quick label { font: 400 11px 'Barlow', sans-serif; letter-spacing: .04em; color: var(--s3-soft); }
-.syn3h-shell.exploration-ui .world-inspector .wi-quick select { background: none; border-bottom: 1px solid var(--s3-line-quiet); color: var(--s3-ink); }
-.syn3h-shell.exploration-ui .world-inspector .wi-quick button { font-size: 12px; color: var(--s3-ink); }
 /* Disabled stays dimmer than enabled but readable over the bright sky. */
 .syn3h-shell.exploration-ui .world-inspector button:disabled { opacity: .62; }
 .syn3h-shell.exploration-ui .wi-gi-status { color: var(--s3-dim); }
@@ -196,13 +192,6 @@ html[data-gfx] .syn3h-shell.exploration-ui:is([data-glass], *) .world-inspector 
 body #syn3h-build-notice, body .build-banner { border: 1px solid rgb(205 240 255 / .55); border-radius: 999px; background: rgb(3 11 19 / .34); box-shadow: 0 0 6px rgb(143 227 255 / .14), 0 0 34px rgb(0 6 12 / .22); color: #f3fbff; font: 400 13.5px/1.2 'Barlow', system-ui, sans-serif; letter-spacing: .03em; text-shadow: 0 0 1px rgb(0 8 14 / .9), 0 1px 2px rgb(0 8 14 / .55); -webkit-backdrop-filter: none; backdrop-filter: none; }
 body #syn3h-build-notice:hover, body .build-banner:hover { border-color: rgb(198 241 255 / .9); }
 
-/* Short landscape screens tuck the quick selectors into the top block's spare space
-   (exploration.css): there they are not a panel, and their captions stay hidden. */
-@media (max-height: 500px) {
-  .syn3h-shell.exploration-ui:is([data-glass], *) .world-inspector .wi-quick { border: 0; border-radius: 0; background: none; box-shadow: none; }
-  .syn3h-shell.exploration-ui .wi-quick label { font-size: 0; line-height: 0; }
-  .syn3h-shell.exploration-ui .world-inspector .wi-quick [data-wi=show-gi] { font-size: 0; }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .syn3h-shell.exploration-ui .world-inspector *, body #syn3h-build-notice { transition: none; }
@@ -239,3 +228,17 @@ body #syn3h-build-notice:hover, body .build-banner:hover { border-color: rgb(198
 }
 .syn3h-shell.exploration-ui .lobby-panels > section:not(.lobby-index) { max-width: 520px; }
 .syn3h-shell.exploration-ui .lobby-panels > section h2 { font: 500 13px/1.2 'Barlow', sans-serif; letter-spacing: .26em; text-indent: .26em; text-transform: uppercase; color: var(--s3-ink); }
+
+/* The footer remains reachable while the card stack scrolls on short screens. */
+.syn3h-shell.exploration-ui .world-inspector .wi-cards { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.syn3h-shell.exploration-ui .world-inspector .rail-players { flex: 0 0 auto; max-height: none; min-height: 44px; }
+.syn3h-shell.exploration-ui .world-inspector .rail-players > summary { min-height: 44px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; }
+.syn3h-shell.exploration-ui .world-inspector .rail-foot { display: flex; flex-direction: column; align-items: stretch; flex: 0 0 auto; gap: 5px; padding: 6px 8px; }
+.syn3h-shell.exploration-ui .world-inspector .rail-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.syn3h-shell.exploration-ui .world-inspector .rail-tools .wi-search { width: 100%; min-width: 0; height: 44px; min-height: 44px; box-sizing: border-box; font-size: 16px; }
+.syn3h-shell.exploration-ui .world-inspector .rail-tools .rail-pause { min-height: 44px; padding: 6px 12px; }
+.syn3h-shell.exploration-ui .world-inspector .rail-foot .wi-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.syn3h-shell.exploration-ui .world-inspector .rail-foot .wi-actions button { min-height: 44px; min-width: 0; padding: 4px; margin: 0; font-size: 11px; white-space: normal; letter-spacing: 0; text-transform: none; }
+.syn3h-shell.exploration-ui.has-touch:has(.world-inspector:not([hidden])) .hud-navigation { visibility: visible; z-index: 65; }
+/* Leave the existing edge toggle outside the touch panel's hit area. */
+.syn3h-shell.exploration-ui.has-touch .world-inspector { right: max(42px, env(safe-area-inset-right)); width: min(352px, calc(100vw - 58px)); }

@@ -66,6 +66,17 @@ export function parseEdit(text: string, def: Pick<PropertyDef, 'min' | 'max' | '
   return Object.is(n, -0) ? 0 : n
 }
 
+/** A card whose contents are built outside the registry, such as Performance. */
+export interface ExtraCardOptions {
+  /** Place it after the card with this section id; otherwise last. */
+  after?: string
+  /** Property ids this card shows itself. They leave the registry's own cards. */
+  owns?(): readonly string[]
+  /** Called after every rebuild (rows are rebuilt when properties register) to refill rows. */
+  fill?(): void
+}
+interface ExtraCard extends ExtraCardOptions { id: string; card: HTMLElement; summary(): string }
+
 /** How long a card takes to make room for another, and the curve it eases along. */
 const CARD_MOTION: KeyframeAnimationOptions = { duration: 300, easing: 'cubic-bezier(.2,.8,.2,1)' }
 
@@ -78,7 +89,12 @@ export class Inspector {
   private tooltipTimer?: ReturnType<typeof setTimeout>
   private readonly abort = new AbortController()
   private readonly rows = new Map<string, { row: HTMLElement; sync(value: ParamValue): void; def: PropertyDef }>()
+  private readonly extras = new Map<string, ExtraCard>()
   private readonly unsubscribe: () => void
+  private sessionCard?: HTMLDetailsElement
+  private shown = true
+  private visibilityMotion?: Animation
+  private visibilityInitialized = false
   private editable = true
   private armed?: ReturnType<typeof setTimeout>
   private pasteTarget: string | null = null
@@ -92,7 +108,6 @@ export class Inspector {
     this.element.className = 'world-inspector'; this.element.setAttribute('aria-label', 'World inspector')
     this.element.innerHTML = `<div class="wi-top wi-glass"><input class="wi-search" type="search" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off" spellcheck="false">
       <div class="wi-actions"><button type="button" data-wi="copy-world">Copy world</button><button type="button" data-wi="paste-world">Paste world</button><button type="button" data-wi="reset">Reset</button></div></div>
-      <div class="wi-quick"><div class="wi-vehicle-slot"></div><label class="wi-gear-slot">Gear</label><button type="button" data-wi="show-gi">GI lighting</button></div>
       <div class="wi-cards"></div>
       <div class="wi-detail wi-glass" hidden></div>
       <div class="wi-sheet wi-glass" hidden><strong></strong><textarea spellcheck="false" aria-label="World as JSON"></textarea><div class="wi-actions"><button type="button" data-wi="apply">Paste it in</button><button type="button" data-wi="close">Close</button></div></div>
@@ -108,7 +123,7 @@ export class Inspector {
     this.element.addEventListener('scroll', () => this.hideTooltip(), { capture: true, signal })
     window.addEventListener('resize', () => this.hideTooltip(), { signal })
     document.addEventListener('pointerdown', event => { if (!(event.target as Element).closest('.wi-row, .wi-tooltip')) this.hideTooltip() }, { signal })
-    this.element.querySelector('.wi-vehicle-slot')!.append(this.vehicleSwitch())
+    this.vehicleControl = this.vehicleSwitch()
     this.build()
     this.unsubscribe = params.onChange((id, value) => this.rows.get(id)?.sync(value))
     this.element.addEventListener('click', event => this.click(event))
@@ -124,15 +139,52 @@ export class Inspector {
       else if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); edit.finish(false, true) }
     }, { capture: true, signal })
   }
-  get open(): boolean { return !this.element.hidden }
-  set open(value: boolean) { this.element.hidden = !value; if (!value) this.hideTooltip() }
+  get open(): boolean { return this.shown }
+  set open(value: boolean) {
+    if (this.visibilityInitialized && value === this.shown) return
+    const animate = this.visibilityInitialized && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    this.visibilityInitialized = true
+    this.shown = value
+    this.visibilityMotion?.cancel()
+    this.visibilityMotion = undefined
+    // Closing stops hit testing immediately, even while the panel fades away.
+    this.element.inert = !value
+    this.element.style.pointerEvents = value ? '' : 'none'
+    if (!value) this.hideTooltip()
+    this.element.hidden = false
+    if (!animate) { this.element.hidden = !value; return }
+    const frames = [{ opacity: 0, transform: 'translateX(20px)' }, { opacity: 1, transform: 'translateX(0)' }]
+    const motion = this.element.animate(value ? frames : [...frames].reverse(), { duration: 180, easing: 'cubic-bezier(.2,.8,.2,1)' })
+    this.visibilityMotion = motion
+    motion.onfinish = () => {
+      if (this.visibilityMotion !== motion) return
+      this.element.hidden = !this.shown
+      this.visibilityMotion = undefined
+    }
+  }
+  /** Keep the session controls and their listeners intact through registry rebuilds. */
+  setSessionCard(card: HTMLDetailsElement): void {
+    this.sessionCard = card
+    card.dataset.section = 'players'
+    this.placeSessionCard()
+  }
+  private placeSessionCard(): void {
+    if (!this.sessionCard) return
+    const cards = this.element.querySelector('.wi-cards')!
+    const game = cards.querySelector('[data-section="game"]')
+    if (game) game.after(this.sessionCard); else cards.prepend(this.sessionCard)
+  }
 
   /** Rebuild if properties have been defined since the last look; refresh summaries and locks. */
   update(): void {
     if (params.all().length !== this.known) this.build()
     const editable = canEditWorld()
     if (editable !== this.editable) { this.editable = editable; for (const { row, def } of this.rows.values()) if (def.scope === 'world') for (const control of row.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = !editable; this.element.classList.toggle('is-locked', !editable) }
-    for (const card of this.element.querySelectorAll<HTMLElement>('.wi-card')) card.querySelector('.wi-sum')!.textContent = this.options.summary(card.dataset.section!) || `${this.tree.find(s => s.id === card.dataset.section)?.count ?? 0} properties`
+    for (const card of this.element.querySelectorAll<HTMLElement>('.wi-card')) {
+      const id = card.dataset.section!, extra = this.extras.get(id), sum = card.querySelector('.wi-sum')!
+      const text = extra ? extra.summary() : this.options.summary(id) || `${this.tree.find(s => s.id === id)?.count ?? 0} properties`
+      if (sum.textContent !== text) sum.textContent = text
+    }
     const vehicles = this.options.vehicles()
     const select = this.element.querySelector<HTMLSelectElement>('.wi-vehicle-select')!
     if (document.activeElement !== select) select.value = vehicles.current
@@ -142,7 +194,8 @@ export class Inspector {
   private build(): void {
     const all = params.all(); this.known = all.length
     const open = new Set([...this.element.querySelectorAll<HTMLElement>('.wi-card.is-open')].map(card => card.dataset.section))
-    this.tree = buildTree(all.map(p => p.def as PropertyDef))
+    const owned = new Set([...this.extras.values()].flatMap(extra => extra.owns?.() ?? []))
+    this.tree = buildTree(all.map(p => p.def as PropertyDef).filter(def => !owned.has(def.id)))
     this.rows.clear(); this.editing = null; this.settle()
     const cards = this.element.querySelector('.wi-cards')!; cards.replaceChildren()
     for (const section of this.tree) {
@@ -150,6 +203,7 @@ export class Inspector {
       const head = document.createElement('button'); head.type = 'button'; head.className = 'wi-head'; head.dataset.wi = 'toggle'; head.setAttribute('aria-expanded', 'false')
       head.innerHTML = '<h3></h3><span class="wi-sum"></span><span class="wi-chev" aria-hidden="true"></span>'; head.querySelector('h3')!.textContent = section.title
       const body = document.createElement('div'); body.className = 'wi-body'; body.hidden = true
+      if (section.id === 'vehicles') body.append(this.vehicleControl)
       const blurb = document.createElement('p'); blurb.className = 'wi-blurb'; blurb.textContent = section.blurb; body.append(blurb)
 
       section.tree.forEach((group, index) => {
@@ -171,7 +225,43 @@ export class Inspector {
       body.append(foot); card.append(head, body); cards.append(card)
       if (open.has(section.id)) this.toggle(card, true)
     }
+    // Extra cards are the same elements across rebuilds, so they keep their open state.
+    for (const extra of this.extras.values()) { this.place(extra); extra.fill?.() }
+    this.placeSessionCard()
     this.editable = !canEditWorld(); this.update()
+  }
+  private place(extra: ExtraCard): void {
+    const cards = this.element.querySelector('.wi-cards')!, after = extra.after ? cards.querySelector(`:scope > [data-section="${extra.after}"]`) : null
+    if (after) after.after(extra.card); else cards.append(extra.card)
+  }
+  /**
+   * Add a card built elsewhere, with the same header, summary, easing and targets as the
+   * registry's cards. `body` becomes its collapsing body. It survives rebuilds; build rows in
+   * it with row() from options.fill, which runs after every rebuild.
+   */
+  addCard(id: string, title: string, body: HTMLElement, summary: () => string, options: ExtraCardOptions = {}): HTMLElement {
+    this.removeCard(id)
+    const card = document.createElement('section'); card.className = 'wi-card wi-glass'; card.dataset.section = id
+    const head = document.createElement('button'); head.type = 'button'; head.className = 'wi-head'; head.dataset.wi = 'toggle'; head.setAttribute('aria-expanded', 'false')
+    head.innerHTML = '<h3></h3><span class="wi-sum"></span><span class="wi-chev" aria-hidden="true"></span>'; head.querySelector('h3')!.textContent = title
+    body.classList.add('wi-body'); body.hidden = true; body.inert = true
+    card.append(head, body)
+    this.extras.set(id, { ...options, id, card, summary })
+    // Rebuild so the ids it owns leave their old cards, then place and fill it.
+    this.build()
+    return card
+  }
+  removeCard(id: string): void {
+    const extra = this.extras.get(id); if (!extra) return
+    this.moving.get(extra.card)?.cancel(); this.moving.delete(extra.card)
+    this.extras.delete(id); extra.card.remove(); this.build()
+  }
+  /** Rebuild now, for an extra card whose owned properties changed. */
+  rebuild(): void { this.build() }
+  /** Open one card (leaving the others as they are), easing as a header click does. */
+  revealCard(id: string): void {
+    const card = this.element.querySelector<HTMLElement>(`.wi-card[data-section="${id}"]`)
+    if (card && !card.classList.contains('is-open')) this.reflow(() => this.toggle(card, true))
   }
   private vehicleSwitch(): HTMLElement {
     const label = document.createElement('label'); label.textContent = 'Vehicle'
@@ -192,6 +282,7 @@ export class Inspector {
     }
     wrap.append(label, tint); return wrap
   }
+  private vehicleControl!: HTMLElement
   private readonly tintInputs: HTMLInputElement[] = []
   /** Opens the existing registered GI slider, rather than creating a second control. */
   private showGI(): void {
@@ -215,9 +306,9 @@ export class Inspector {
     const input = row.querySelector<HTMLInputElement>('input')!
     input.disabled = !eligible; input.setAttribute('aria-describedby', 'gi-status')
     const number = row.querySelector<HTMLButtonElement>('.wi-num'); if (number) number.disabled = !eligible
-    this.element.querySelector<HTMLButtonElement>('[data-wi=show-gi]')!.title = message
   }
-  private row(def: PropertyDef): HTMLElement {
+  /** One property row: slider, toggle, choice or number, kept in sync with the registry. */
+  row(def: PropertyDef): HTMLElement {
     if (def.id === 'post.gi') def = { ...def, label: 'Global illumination (GI)' }
     if (def.id === 'post.giRadius') def = { ...def, label: 'GI light reach (m)' }
     const row = document.createElement('div'); row.className = 'wi-row'; row.dataset.id = def.id
@@ -374,12 +465,13 @@ export class Inspector {
     if (words.length && !this.beforeSearch) this.beforeSearch = { cards: cards.map(card => card.classList.contains('is-open')), folds: folds.map(fold => fold.open) }
     this.element.classList.toggle('is-searching', words.length > 0)
     for (const card of this.element.querySelectorAll<HTMLElement>('.wi-card')) {
-      let cardHits = 0
+      const headingHit = words.length > 0 && words.every(word => (card.querySelector('h3')?.textContent ?? '').toLowerCase().includes(word))
+      let cardHits = headingHit ? 1 : 0
       for (const fold of card.querySelectorAll<HTMLDetailsElement>('.wi-group')) {
         let hits = 0
         for (const row of fold.querySelectorAll<HTMLElement>('.wi-row')) {
           const def = this.rows.get(row.dataset.id!)!.def, hay = `${def.label} ${def.group} ${def.id} ${describe(def)}`.toLowerCase()
-          const hit = words.every(word => hay.includes(word)); row.hidden = words.length > 0 && !hit; if (hit) hits++
+          const hit = headingHit || words.every(word => hay.includes(word)); row.hidden = words.length > 0 && !hit; if (hit) hits++
         }
         fold.hidden = words.length > 0 && hits === 0; if (words.length) fold.open = hits > 0
         cardHits += hits
@@ -387,6 +479,7 @@ export class Inspector {
       card.hidden = words.length > 0 && cardHits === 0
       if (words.length) this.toggle(card, cardHits > 0)
     }
+    if (this.sessionCard) this.sessionCard.hidden = words.length > 0 && !words.every(word => this.sessionCard!.textContent!.toLowerCase().includes(word))
     if (!words.length && this.beforeSearch) {
       const before = this.beforeSearch; this.beforeSearch = undefined
       cards.forEach((card, i) => this.toggle(card, before.cards[i] ?? false)); folds.forEach((fold, i) => { fold.open = before.folds[i] ?? false })
@@ -447,5 +540,5 @@ export class Inspector {
     this.element.querySelector<HTMLElement>('.wi-sheet')!.hidden = true
     const line = pasteSummary(result); this.say(line); return line
   }
-  dispose(): void { this.settle(); this.unsubscribe(); this.abort.abort(); clearTimeout(this.armed); clearTimeout(this.tooltipTimer); this.tooltip.remove(); this.element.remove() }
+  dispose(): void { this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort(); clearTimeout(this.armed); clearTimeout(this.tooltipTimer); this.tooltip.remove(); this.element.remove() }
 }
