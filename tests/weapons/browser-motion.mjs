@@ -29,6 +29,12 @@ try {
   assert.equal(new URL(endpoint).host, new URL(base).host, 'the page reaches its room through this preview')
   await page.evaluate(() => { const p = window.syn3h.params; p.set('gfx.auto', false); p.set('bots.canDrive', false); p.set('bots.canFire', false); p.set('bots.count', 1) })
   await page.waitForFunction(() => window.syn3h.bots.vehicles.length === 1)
+  const soundCheck = process.env.SYN3H_SOUND === '1'
+  if (soundCheck) await page.evaluate(() => {
+    const audio = window.syn3hNet.ctx.audio, cue = audio.cue.bind(audio)
+    window.__motionCues = []
+    audio.cue = (name, at) => { window.__motionCues.push(name); return cue(name, at) }
+  })
   // The bot hangs `ahead` metres along the camera's view and `rise` above the player.
   const place = (ahead, rise, lift) => page.evaluate(({ ahead, rise, lift }) => {
     const s = window.syn3h, bot = s.bots.vehicles[0], p = s.player.body.translation()
@@ -68,6 +74,7 @@ try {
   })
   report.chaserStats = await page.evaluate(() => window.syn3hNet.pesters.stats)
 
+  if (process.env.SYN3H_ITEM !== 'chaser') {
   await page.evaluate(() => window.syn3h.params.set('pester.speed', 24))
   // Plasma Thunder straight down, from rest on the ground.
   await page.evaluate(() => { const n = window.syn3hNet; for (const o of n.pesters.list()) n.pesters.confirmHit(o.shooter, o.id) })
@@ -80,12 +87,18 @@ try {
     return { t: Math.round(s.game.time * 100) / 100, y: Math.round(p.y * 10) / 10, spin: Math.round(Math.hypot(w.x, w.y, w.z) * 10) / 10 }
   })
   report.thunderRise = Math.max(...report.thunder.map(f => f.y)) - rest
+  assert.ok(report.thunderRise > 2, 'the vehicle left the ground')
+  }
+  if (soundCheck) {
+    report.cues = await page.evaluate(() => window.__motionCues)
+    assert.ok(report.cues.includes('pesterLaunch'), 'real Chaser launch triggers its cue')
+    assert.ok(report.cues.includes('pesterCatch'), 'real Chaser catch triggers its cue')
+  }
   report.errors = errors
   console.log(JSON.stringify(report))
   assert.ok(report.chaserStats.launched >= 1, 'a Chaser launched')
   assert.ok(report.chaserStats.caught >= 1, 'the Chaser reached its target')
   assert.ok(report.chaser.some(f => f.live > 0) && report.chaser.some(f => f.live === 0), 'the sequence includes pursuit and scatter')
-  assert.ok(report.thunderRise > 2, 'the vehicle left the ground')
   assert.deepEqual(errors, [])
   console.log('MOTION CAPTURE OK')
 } finally { await browser.close() }
