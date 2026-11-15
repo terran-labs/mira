@@ -7,6 +7,8 @@ assert.ok(base, 'SYN3H_URL is required')
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const errors = [], report = []
+const item = process.env.SYN3H_ITEM
+assert.ok(!item || ['tag', 'thunder', 'yoink'].includes(item))
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   page.on('pageerror', e => errors.push(e.message))
@@ -18,8 +20,18 @@ try {
   // This fixture arranges vehicles along their heading; use the matching unlocked aim.
   await page.evaluate(() => document.exitPointerLock())
   await page.waitForFunction(() => !document.pointerLockElement)
+  await page.keyboard.press('Shift')
+  await page.waitForFunction(() => window.syn3hNet.ctx.audio.state === 'running')
   await page.evaluate(() => {
     const s = window.syn3h, n = window.syn3hNet, p = s.params
+    const audio = n.ctx.audio, cue = audio.cue.bind(audio), play = audio.play.bind(audio)
+    window.__soundEvents = []
+    for (const [method, original] of [['cue', cue], ['play', play]]) audio[method] = (name, at) => {
+      const before = audio.diagnostics.oneShots
+      const result = original(name, at)
+      window.__soundEvents.push({ name, started: audio.diagnostics.oneShots > before, state: audio.state })
+      return result
+    }
     p.set('gfx.auto', false); p.set('bots.canDrive', false); p.set('bots.canFire', false); p.set('bots.count', 1)
     p.set('yoink.cooldown', 0); p.set('yoink.holdTime', 0)
     // Capture a ring made by a real collision, holding its visual age once it has expanded.
@@ -81,6 +93,7 @@ try {
     await warm()
     console.log(JSON.stringify({ tag, warm: await page.evaluate(() => { const s = window.syn3h.game.systems.find(s => s.stats && 'armed' in s.stats && 'left' in s); return { ...s.stats, left: s.left } }), warmPipelines: await page.evaluate(() => window.__labels) }))
     await page.evaluate(() => { window.__labels = [] })
+    if (!item || item === 'yoink') {
     const centre = await place()
     await page.waitForTimeout(1000)
     // The player faces -Z, with the parked bot directly ahead inside the grab cone.
@@ -90,6 +103,8 @@ try {
     const load = await page.evaluate(() => window.syn3h.bots.vehicles[0].object.position.toArray())
     await shot(`${tag}-yoink-field`, load)
     await page.evaluate(() => window.syn3hNet.yoink.drop())
+    }
+    if (!item || item === 'thunder') {
     await place(); await page.waitForTimeout(500)
     await page.evaluate(() => window.syn3hNet.gear.select('red'))
     await page.keyboard.down('KeyL')
@@ -97,6 +112,8 @@ try {
     const muzzle = await page.evaluate(() => window.syn3hNet.bigRed.glow.position.toArray())
     await shot(`${tag}-thunder-charge`, muzzle)
     await page.keyboard.up('KeyL')
+    }
+    if (!item || item === 'tag') {
     await place(); await page.waitForTimeout(500)
     await page.evaluate(() => {
       window.syn3h.params.set('laser.speed', 20)
@@ -105,7 +122,8 @@ try {
     await page.waitForFunction(() => window.syn3hNet.lasers.shots.length > 0)
     await shot(`${tag}-tag-thread`, await page.evaluate(() => window.syn3hNet.lasers.shots.at(-1).pos.toArray()))
     await page.evaluate(() => window.syn3h.params.set('laser.speed', 180))
-    for (const red of [false, true]) {
+    }
+    for (const red of (item === 'yoink' ? [] : item === 'tag' ? [false] : item === 'thunder' ? [true] : [false, true])) {
       await place(); await page.waitForTimeout(500)
       await page.evaluate(red => { window.__holdRing = true; window.syn3hNet.fire([.7, -1, 0], undefined, red ? 'red' : undefined) }, red)
       await page.waitForFunction(() => Boolean(window.__ring), null, { timeout: 15000 })
@@ -116,7 +134,11 @@ try {
     console.log(JSON.stringify({ tag, gearPipelines }))
     assert.deepEqual(gearPipelines, [], `${tag} gear builds no pipeline on use`)
   }
-  console.log(JSON.stringify({ shots: report, errors }))
+  const sounds = await page.evaluate(() => window.__soundEvents)
+  for (const name of (item === 'tag' ? ['laserShot'] : item === 'thunder' ? ['bigRedCharge', 'thunderFire'] : item === 'yoink' ? ['yoinkGrab'] : ['laserShot', 'bigRedCharge', 'thunderFire', 'yoinkGrab'])) {
+    assert.ok(sounds.some(e => e.name === name && e.started && e.state === 'running'), `${name} starts a real audio voice`)
+  }
+  console.log(JSON.stringify({ shots: report, sounds, errors }))
   assert.deepEqual(errors, [])
   console.log('GEAR POLISH CAPTURE OK')
 } finally { await browser.close() }

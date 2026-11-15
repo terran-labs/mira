@@ -33,7 +33,12 @@ try {
   if (soundCheck) await page.evaluate(() => {
     const audio = window.syn3hNet.ctx.audio, cue = audio.cue.bind(audio)
     window.__motionCues = []
-    audio.cue = (name, at) => { window.__motionCues.push(name); return cue(name, at) }
+    audio.cue = (name, at) => {
+      const before = audio.diagnostics.oneShots
+      const result = cue(name, at)
+      window.__motionCues.push({ name, started: audio.diagnostics.oneShots > before, state: audio.state })
+      return result
+    }
   })
   // The bot hangs `ahead` metres along the camera's view and `rise` above the player.
   const place = (ahead, rise, lift) => page.evaluate(({ ahead, rise, lift }) => {
@@ -91,8 +96,7 @@ try {
   }
   if (soundCheck) {
     report.cues = await page.evaluate(() => window.__motionCues)
-    assert.ok(report.cues.includes('pesterLaunch'), 'real Chaser launch triggers its cue')
-    assert.ok(report.cues.includes('pesterCatch'), 'real Chaser catch triggers its cue')
+    for (const name of ['pesterLaunch', 'pesterCatch']) assert.ok(report.cues.some(e => e.name === name && e.started && e.state === 'running'), `${name} starts a real audio voice`)
   }
   report.errors = errors
   console.log(JSON.stringify(report))
