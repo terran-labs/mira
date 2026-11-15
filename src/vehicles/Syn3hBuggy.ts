@@ -826,9 +826,10 @@ export class Syn3hBuggy extends Vehicle {
       const k = Math.min(speed, AERO_SPEED_MAX) / AERO_SPEED
       ub.addForce(this.v2.copy(this.down).multiplyScalar(down * 9.81 * mass * k * k * (grounded / 4)))
     }
-    // Keep parking turns and low-speed bot escape free of tail yaw damping. The fin
-    // catches fast slides, fading in from 5 m/s and reaching full strength at 10 m/s.
-    const fin = buggyFin.value * THREE.MathUtils.smoothstep(speed, 5, ASSIST_SPEED_MIN)
+    // Let the driver turn freely at parking speed. Keep the fin when steering is
+    // centred, and restore its full strength above 10 m/s to catch fast slides.
+    const lowSpeedTurn = Math.min(1, Math.abs(steerInput)) * (1 - THREE.MathUtils.smoothstep(speed, 5, ASSIST_SPEED_MIN))
+    const fin = buggyFin.value * (1 - lowSpeedTurn)
     if (fin > 0 && speed > 1) {
       // The tail (our +Z) moves right with the body and also as the nose yaws left.
       const tailSide = side + FIN_Z * yawRate

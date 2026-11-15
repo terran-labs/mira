@@ -215,8 +215,8 @@ export const buggyDownforce = defineParam({
 })
 /**
  * Next-gen tail fin: a side force at the tail that grows with speed and turns the buggy to
- * point where it is going, on the ground and in the air. Fades in from 5 to 10 m/s
- * so low-speed turns stay free of tail damping. 0 is none.
+ * point where it is going, on the ground and in the air. Below 10 m/s it yields to
+ * steering input, so parking turns stay free while straight travel stays stable. 0 is none.
  */
 export const buggyFin = defineParam({
   id: 'buggy.fin', label: 'Tail fin', group: 'Buggy', scope: 'world',
