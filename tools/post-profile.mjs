@@ -33,6 +33,15 @@ const results = []
 // the compositor set the intervals, not the game: those rows are kept as raw evidence but
 // marked invalid and left out of the table.
 const CONTROL_LIMIT = { p50: 2, p95: 6 }
+// Two modes that answer different questions and must not be mixed:
+//   uncapped (default)  vsync and the frame limit off. Diagnoses relative submission cost
+//                       between cases only. Says nothing about presented frames or GPU time.
+//   --cadence           headed, vsync on. The control must sit on the display's real refresh
+//                       (within 10 percent of 120, 90, 60 or 30 Hz, p95 under 1.5 intervals).
+//                       Cases then report the share of frames that missed that refresh.
+const cadence = process.argv.includes('--cadence')
+const REFRESH = [1000 / 120, 1000 / 90, 1000 / 60, 1000 / 30]
+const refreshOf = ms => REFRESH.find(r => Math.abs(ms - r) / r <= 0.1) ?? null
 const controls = []
 async function control(label) {
   const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 })
@@ -45,10 +54,11 @@ async function control(label) {
   }))
   await context.close()
   const row = { label, load: +loadavg()[0].toFixed(2), p50: percentile(gaps, 0.5), p95: percentile(gaps, 0.95) }
-  row.valid = row.p50 <= CONTROL_LIMIT.p50 && row.p95 <= CONTROL_LIMIT.p95
+  row.refreshMs = cadence ? refreshOf(row.p50) : null
+  row.valid = cadence ? row.refreshMs !== null && row.p95 <= row.refreshMs * 1.5 : row.p50 <= CONTROL_LIMIT.p50 && row.p95 <= CONTROL_LIMIT.p95
   controls.push(row); console.log(JSON.stringify({ control: row }))
 }
-const browser = await chromium.launch({ channel: 'chrome', headless: false, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-gpu-vsync', '--disable-frame-rate-limit'] })
+const browser = await chromium.launch({ channel: 'chrome', headless: false, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist', ...(cadence ? [] : ['--disable-gpu-vsync', '--disable-frame-rate-limit'])] })
 try {
   await control('before')
   for (const [width, height] of [[1920, 1080]]) {
@@ -89,6 +99,7 @@ try {
       const rebuilds = await page.evaluate(() => window.postProfile.builds()) - buildsBefore
       const tier = await page.evaluate(() => window.syn3h.game.postChain.tier)
       const row = { width, height, case: name, tier, load: +loadavg()[0].toFixed(2), ...setup, rebuilds, frames: samples.length,
+        intervals: cadence ? samples.map(s => +s.frameMs.toFixed(2)) : undefined,
         frameMs: percentile(samples.map(s => s.frameMs), 0.5), p95Ms: percentile(samples.map(s => s.frameMs), 0.95),
         renderCpuMs: percentile(samples.map(s => s.drawMs), 0.5), drawCalls: percentile(samples.map(s => s.drawCalls), 0.5), errors }
       results.push(row)
@@ -98,10 +109,14 @@ try {
   }
   await control('after')
 } finally { await browser.close() }
-const paced = controls.length === 2 && controls.every(c => c.valid)
+const paced = controls.length === 2 && controls.every(c => c.valid) && (!cadence || controls[0].refreshMs === controls[1].refreshMs)
+const refreshMs = cadence && paced ? controls[0].refreshMs : null
 for (const r of results) r.pacingValid = paced
-await writeFile(output, JSON.stringify({ url, controlLimit: CONTROL_LIMIT, controls, paced, results }, null, 2))
+await writeFile(output, JSON.stringify({ url, mode: cadence ? 'cadence (vsync on)' : 'uncapped (relative submission cost only)', controlLimit: cadence ? 'within 10% of a standard refresh, p95 under 1.5 intervals, same refresh before and after' : CONTROL_LIMIT, refreshMs, controls, paced, results }, null, 2))
 if (!paced) { console.log('\nPACING INVALID: blank-page control outside its limit. Intervals are raw evidence only, not results.'); process.exitCode = 2 }
+if (refreshMs) for (const r of results) r.missedShare = +(r.intervals.filter(ms => ms > refreshMs * 1.5).length / Math.max(1, r.intervals.length)).toFixed(4)
+if (refreshMs) await writeFile(output, JSON.stringify({ url, mode: 'cadence (vsync on)', refreshMs, controls, paced, results }, null, 2))
+console.log(`\nMode: ${cadence ? `cadence, vsync on, refresh ${refreshMs?.toFixed(2) ?? 'unknown'} ms` : 'uncapped: relative submission cost only, not presented frames or GPU time'}`)
 const fmt = v => v === null ? 'n/a' : v.toFixed(2)
-console.log('\n| Size | Case | Tier | Load | Frame ms | p95 ms | Render CPU ms | Draws |\n|---|---|---|---:|---:|---:|---:|---:|')
-for (const r of paced ? results : []) console.log(`| ${r.width}x${r.height} | ${r.case} | ${r.tier} | ${r.load} | ${fmt(r.frameMs)} | ${fmt(r.p95Ms)} | ${fmt(r.renderCpuMs)} | ${r.drawCalls} |`)
+console.log('\n| Size | Case | Tier | Load | Frame ms | p95 ms | Render CPU ms | Draws | Missed |\n|---|---|---|---:|---:|---:|---:|---:|---:|')
+for (const r of paced ? results : []) console.log(`| ${r.width}x${r.height} | ${r.case} | ${r.tier} | ${r.load} | ${fmt(r.frameMs)} | ${fmt(r.p95Ms)} | ${fmt(r.renderCpuMs)} | ${r.drawCalls} | ${r.missedShare === undefined ? 'n/a' : (r.missedShare * 100).toFixed(1) + '%'} |`)
