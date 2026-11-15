@@ -102,20 +102,26 @@ export class Jet extends Vehicle {
    * For the player's own jet, Q and E are lift and thrust, not yaw. The shared input puts those
    * keys on the yaw axis (w), which a gamepad's right stick and the bot pilot also use, so the
    * keys are read directly and their yaw is taken back out. The input is rewritten in place:
-   * what is sent to other players is then what this jet flew.
+   * what is sent to other players is then what this jet flew. Z/C restore keyboard yaw in flight.
    */
-  private liftKeys():void {
+  private flightKeys():void {
     const held=(this.game.input as {held?:(code:string)=>boolean}).held
-    if(!held) return
+    if(!held||this.zorbed) return
     const up=held.call(this.game.input,'KeyE'),down=held.call(this.game.input,'KeyQ')
-    if(!up&&!down) return
-    // With either key down the shared yaw axis holds only their value, never the gamepad's.
-    this.input.w=0
-    this.input.z=clamp(this.input.z+JET_LIFT_KEYS*((up?1:0)-(down?1:0)),-1,1)
+    if(up||down){
+      // Q/E on the shared yaw axis must not turn the jet while changing thrust.
+      this.input.w=0
+      this.input.z=clamp(this.input.z+JET_LIFT_KEYS*((up?1:0)-(down?1:0)),-1,1)
+    }
+    if(!this.hoverMode){
+      const left=held.call(this.game.input,'KeyZ'),right=held.call(this.game.input,'KeyC')
+      // Keyboard yaw takes priority only while held; gamepad and bot axes keep their mapping.
+      if(left||right)this.input.w=(right?1:0)-(left?1:0)
+    }
   }
 
   protected applyForces(dt:number):void {
-    if(this.isLocal) this.liftKeys()
+    if(this.isLocal) this.flightKeys()
     this.wingsOpen=!this.hoverMode
     // Vhicl.cs 269 smooths all four axes at fixedDeltaTime * 10.
     this.smoothed.lerp(new THREE.Vector4(this.input.x,this.input.y,this.input.z,this.input.w),Math.min(1,dt*10))

@@ -172,4 +172,27 @@ describe('Jet hover and flight',()=>{
   v.dispose();h.world.free()
  })
 
+ it('maps Z/C to opposite flight yaw while E still provides thrust',()=>{
+  for(const [key,w] of [['KeyZ',-1],['KeyC',1]] as const){
+   const h=harness(9.81,false),keys=new Set(['KeyE',key]);h.game.input.held=code=>keys.has(code)
+   const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,100,0));h.game.input.state.special=true
+   h.game.input.state.w=1;h.step(v,30)
+   expect(v.input.w).toBe(w);expect(v.input.z).toBe(1)
+   expect(v.body.angvel().y*w).toBeLessThan(0)
+   keys.add(key==='KeyZ'?'KeyC':'KeyZ');h.step(v);expect(v.input.w).toBe(0)
+   v.dispose();h.world.free()
+  }
+ })
+ it('leaves hover and remote yaw alone and does not feed raw flight keys into Zorb',()=>{
+  const h=harness(),keys=new Set(['KeyC']);h.game.input.held=code=>keys.has(code)
+  const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,30,0))
+  h.game.input.state.w=.4;h.step(v);expect(v.input.w).toBe(.4)
+  v.isLocal=false;v.input.special=true;v.input.w=-.6;h.step(v);expect(v.input.w).toBe(-.6)
+  v.isLocal=true;h.game.input.state.special=true;h.game.input.state.zorb=true;keys.add('KeyE')
+  h.step(v,120);expect(v.zorbed).toBe(true)
+  const smoothed=(v as unknown as {smoothed:THREE.Vector4}).smoothed
+  expect(smoothed.w).toBeCloseTo(0,5);expect(smoothed.z).toBeCloseTo(0,5)
+  v.dispose();h.world.free()
+ })
+
 })
