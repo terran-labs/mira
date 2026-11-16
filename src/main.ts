@@ -17,6 +17,8 @@ import { readVehicleChoice, saveVehicleChoice } from './ui/VehicleChoice'
 import { type VehicleKind, createVehicle } from './vehicles'
 import { PlayerSlot } from './vehicles/PlayerSlot'
 import { createVehicleSwapper } from './vehicles/swap'
+import { Materialize } from './vehicles/effects/Materialize'
+import { onZorbPulse } from './vehicles/zorb'
 import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
 import { createPostChain } from './fx/post/PostChain'
@@ -95,8 +97,14 @@ async function main(): Promise<void> {
   // The start screen collects the name and unlocks audio. Networking joins on Play so the
   // room sees the chosen name. ?autoplay=1 skips the screen for automated checks.
   const { shell, audio, setPlayer } = initGameShell(game, player, terrain)
+  bots.daydream.setBlocker(() => shell.daydreamBlocked)
   // The HUD bridge, hints and the engine voice follow the slot.
   slot.onChange(setPlayer)
+  // A vehicle arriving by a switch hangs in a small glowing cloud for a second, then drops.
+  const materialize = game.add(new Materialize(game, terrain, { onCue: (cue, position, _hold, vehicle) => audio.materialize(cue, position, vehicle) }))
+  void materialize.prewarm()
+  const offZorbPulse = onZorbPulse((_ball, centre) => audio.zorbPulse(centre))
+  game.add({ dispose: offZorbPulse })
   shell.configurePerformance({
     getPerformanceSnapshot: () => game.quality.getPerformanceSnapshot(),
     subscribePerformance: listener => game.quality.subscribePerformance(listener),
@@ -104,8 +112,8 @@ async function main(): Promise<void> {
     ignoreRecommendation: () => game.quality.ignoreRecommendation(),
     lowerRecommendedTier: () => game.quality.lowerRecommendedTier(),
   })
-  // An idle lobby turns into a cinematic tour of the volcano, following a bot if there is one.
-  shell.setAttractCamera(camera, () => bots.vehicles)
+  // The descent from the galaxy poses this camera.
+  shell.setCinematicCamera(camera)
   // Nearby bots are audible, positioned in space. Remote players join this list later.
   audio.setVehicles(() => bots.vehicles)
   // Two triggers, one state (src/core/pause.ts): the page being hidden, and the player's own
@@ -135,7 +143,15 @@ async function main(): Promise<void> {
   const swapVehicle = (kind: VehicleKind): Vehicle | null => {
     const previous = slot.current
     try {
-      return swapper.swap(kind)
+      const next = swapper.swap(kind)
+      // The new one holds its heading only: the hold zeroes its speed, then it drops and drives.
+      if (next !== previous) {
+        // Restore the parked body's dynamic type before it is reused. Selecting the same
+        // kind leaves its existing hold alone.
+        materialize.cancel(previous)
+        void materialize.begin(next)
+      }
+      return next
     } catch (error) {
       console.error('swapVehicle', error)
       // A follower failed after the change: the new vehicle is in place, so report it.
@@ -171,6 +187,8 @@ async function main(): Promise<void> {
     history.replaceState(null, '', joinedUrl)
     const connection = startNetworking({
       game, terrain, player, audio, bots,
+      // The sender owns the hold; snapshots carry its motion. This is cosmetic only.
+      onRemoteVehicleChanged: vehicle => { void materialize.begin(vehicle, { hold: false }) },
       kind: player.kind,
       colors: { body: shell.bodyColor, accent: shell.accentColor },
       name: shell.playerName,

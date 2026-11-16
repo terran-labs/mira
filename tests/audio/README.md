@@ -68,8 +68,8 @@ Generated screenshots, a JSON report and a six-second engine WAV are in `tests/a
 
 ## Vehicle and world mix
 
-The engine graphs are newly synthesised. Exact recovered references and excluded
-vendor audio are listed in `provenance.md`. The tag beam, tagged, materialize and wind
+The engine graphs are synthesised; `provenance.md` records where the audio comes
+from. The tag beam, tagged, materialize and wind
 sounds are synthesised too; no recording and no package audio ships.
 
 - Syn3h buggy: a rising electric turbine tone over tyre roar, with a restrained
@@ -82,7 +82,7 @@ sounds are synthesised too; no recording and no package audio ships.
 - Landings: short low thumps scale with touchdown speed.
 - Lava: low bubbling near liquid surfaces and optional vents; entry adds a
   falling splash tone and filtered sizzle.
-- Wind: the original wind recording, with a blended loop boundary, rises with
+- Wind: generated noise with a blended loop boundary, rises with
   speed, altitude and airborne state.
 - Game: ascending capture, beating contested, descending lost, four-note win,
   short countdown ticks, tag chirp, join/leave tones and quiet panel clicks.
@@ -146,3 +146,17 @@ preserved as `lifecycle-before-cleanup.json`. Touchdown events are sampled on fi
 physics steps so a low frame rate cannot hide the landing pulse.
 
 Run `tools/heavy.sh node tests/audio/run-impacts-gate.mjs` to render the production impact paths and all nine voices, exercise the lab controls, and run the driving smoke test. The runner owns and closes a temporary dev server and room server.
+
+Vehicle switching uses `audio.materialize(cue, position, vehicle)` with `materializeStart`,
+`materializeRelease` and `materializeCancel` from the visual hold. It gathers for 0.2 seconds,
+then holds a shimmer until the simulation drops the vehicle. Cancellation stops the voice
+without playing a drop. Voices are keyed by vehicle, bounded to 30 audio-clock seconds as a
+failsafe, and disposed with the audio graph. The existing spawn cue stays separate.
+
+`audio.zorbPulse(position)` plays the short shield pulse. Connect it once to `onZorbPulse`
+and unsubscribe when the game is disposed. It follows the effects volume and the normal
+pause/play guards, but intentionally remains audible while the vehicle's engine is zorbed.
+
+For isolated audio renders run `tools/heavy.sh node tests/audio/run-impacts-gate.mjs tests/audio/vehicle-cues-render.mjs`.
+After integrating the visual cancellation seam and main event bindings, add
+`tests/audio/vehicle-cues-game.mjs` to that command to verify real switches and a hop.

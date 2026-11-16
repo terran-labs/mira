@@ -1,0 +1,93 @@
+{
+  "generatedAt": "2026-11-16T00:54:45.674Z",
+  "commits": {
+    "total": 1550,
+    "last48h": 1550,
+    "merges": 468
+  },
+  "pullRequests": {
+    "count": 0,
+    "merged": 0,
+    "mergedDirectly": 468,
+    "note": "Lanes merge branches directly; few changes went through pull requests."
+  },
+  "releases": {
+    "production": 17,
+    "today": 15,
+    "withdrawn": 1,
+    "newest": "v26.11.1515",
+    "newestAt": "2026-11-15 16:52 PST"
+  },
+  "code": {
+    "sourceFiles": 319,
+    "lines": 59552,
+    "testFiles": 222,
+    "params": 301
+  },
+  "tokens": {
+    "stale": false,
+    "countedAt": "2026-11-16T00:54:45.674Z",
+    "claude": {
+      "input": 28744,
+      "output": 14122309,
+      "cacheRead": 3838864231,
+      "cacheWrite": 39601439,
+      "total": 3892616723,
+      "sessions": 99,
+      "messages": 12497
+    },
+    "codex": {
+      "input": 23181080,
+      "output": 3733489,
+      "cacheRead": 1668959488,
+      "cacheWrite": 0,
+      "reasoning": 896166,
+      "total": 1695874057,
+      "sessions": 39
+    },
+    "total": 5588490780,
+    "firstSessionAt": "2026-11-14T21:41:39.778Z",
+    "hours": 27.2,
+    "perHour": 205321048
+  },
+  "price": {
+    "low": 1561,
+    "high": 1759,
+    "currency": "USD",
+    "models": [
+      {
+        "model": "Claude Opus 5.5",
+        "tokens": 817455577,
+        "low": 328,
+        "high": 368
+      },
+      {
+        "model": "Claude Fable 5.2",
+        "tokens": 3075161146,
+        "low": 1233,
+        "high": 1391
+      }
+    ],
+    "unpricedTokens": 0,
+    "ratesDate": "2026-11-03",
+    "rates": [
+      {
+        "model": "Claude Fable 5.2",
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.2,
+        "cacheWriteLow": 10,
+        "cacheWriteHigh": 16
+      },
+      {
+        "model": "Claude Opus 5.5",
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.2,
+        "cacheWriteLow": 5,
+        "cacheWriteHigh": 8
+      }
+    ],
+    "note": "Estimate only: what the Claude tokens would cost at list API prices of 2026-11-03. Not what was paid; these sessions ran on subscriptions. Codex tokens are not priced."
+  }
+}

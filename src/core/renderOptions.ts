@@ -3,9 +3,10 @@ export function isIOSOrIPadSafari(userAgent: string, touchPoints: number): boole
   const ios = /iPhone|iPad|iPod/.test(userAgent) || /Macintosh/.test(userAgent) && touchPoints > 1
   return ios && /Safari\//.test(userAgent) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(userAgent)
 }
-export function graphicsOverride(search: string): 0 | 1 | 2 | undefined {
+/** A quality level chosen in the address for one page load: ?gfx=0 (Minimal) to ?gfx=5 (Cinematic). */
+export function graphicsOverride(search: string): 0 | 1 | 2 | 3 | 4 | 5 | undefined {
   const value = new URLSearchParams(search).get('gfx')
-  return value === '0' || value === '1' || value === '2' ? Number(value) as 0 | 1 | 2 : undefined
+  return value !== null && /^[0-5]$/.test(value) ? Number(value) as 0 | 1 | 2 | 3 | 4 | 5 : undefined
 }
 
 /**
@@ -107,7 +108,7 @@ export function deviceLostMessage(info: { api?: string; message?: string; reason
  *
  *  - 'playing': the world is the picture. Render every frame and judge the frame rate.
  *  - 'lobby': a menu or the start screen is up but the world shows through or is about to
- *    (the plain lobby, the attract tour, the descent from the galaxy). Render every frame,
+ *    (the plain lobby, the descent from the galaxy). Render every frame,
  *    but the frame rate says nothing about how the game will run, so do not judge it.
  *  - 'covered': the opaque galaxy lobby hides the world entirely. Do not judge the frame
  *    rate, and there is no point drawing a world nobody can see at full rate.
@@ -117,7 +118,7 @@ export function deviceLostMessage(info: { api?: string; message?: string; reason
 export type ViewState = 'playing' | 'lobby' | 'covered'
 export function viewState(shell: { contains(name: string): boolean } | null | undefined): ViewState {
   if (!shell || shell.contains('is-playing')) return 'playing'
-  return shell.contains('is-galaxy') && !shell.contains('is-descending') && !shell.contains('is-attract') ? 'covered' : 'lobby'
+  return shell.contains('is-galaxy') && !shell.contains('is-descending') ? 'covered' : 'lobby'
 }
 
 /**

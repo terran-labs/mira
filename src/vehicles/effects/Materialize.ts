@@ -15,16 +15,16 @@
  * ground or liquid under it, level, with its heading kept, and its body is switched to
  * kinematic until the hold time has passed. Every controller (Jet, Hovercraft, Tank, the
  * liquid pass, wind, buoyancy and the ground guard) already skips a kinematic body: it is how
- * a far remote copy is placed exactly (net/RemotePlayer.ts). Nothing in Vehicle.ts or a
- * controller is edited, and gravity and drive forces cannot act on it. A kinematic body is not
+ * a far remote copy is placed exactly (net/RemotePlayer.ts). Vehicle.fixedUpdate skips player input and controller forces during the hold,
+ * so gravity and drive forces cannot act on it. A kinematic body is not
  * shoved by anything. Each step it is put back at the hold point with no velocity, so neither
  * order of this system against the vehicle in `game.add` matters. On release the body type it
  * had is restored with zero velocity, and it drops under ordinary physics.
  *
- * Input and tagging. Vehicle.ts copies the player's input every step and there is no existing
- * "ignore input" or tag immunity flag on a vehicle. Input cannot move a held body, but other
- * systems that read input (weapons, tagging) should consult `isHeld(vehicle)` or the
- * `vehicle.object.userData.materializing` flag, which is true only while held.
+ * Input and tagging. Vehicle.fixedUpdate ignores new controls while the
+ * `vehicle.object.userData.materializing` flag is true. Networking uses the same flag to
+ * suppress locally judged tags, firing and shoves. Remote authoritative ram reports still
+ * need a synchronized signal for complete immunity.
  *
  * The cloud. A soft luminous white cloud with a light blue rim gathers round the vehicle over
  * about 0.2 s, stays through the hold, and on release billows outward and upward and thins
@@ -52,7 +52,7 @@ import {ParticleBatch} from './ParticleBatch'
 import type {Sprite} from './sprites'
 import {materializeArcs,materializeBrightness,materializeCloudSize,materializeHold,materializeHover} from './materializeParams'
 
-export type MaterializeCue='materializeStart'|'materializeRelease'
+export type MaterializeCue='materializeStart'|'materializeRelease'|'materializeCancel'
 export type MaterializeCueHandler=(cue:MaterializeCue,position:T.Vector3,holdSeconds:number,vehicle:Vehicle)=>void
 
 export interface MaterializeOptions {
@@ -149,7 +149,7 @@ export class Materialize implements System {
 
   /** Make the cloud's batch for the current graphics level. */
   private build():void {
-    const level=levelNumber(Number(graphicsLevel.value))
+    const level=Math.min(2,levelNumber(Number(graphicsLevel.value)))
     if(level===this.level)return
     this.cloud?.dispose()
     this.level=level
@@ -185,6 +185,7 @@ export class Materialize implements System {
     const hover=Math.max(0,options.hover??materializeHover.value)
     const body=vehicle.body
     let hold=this.find(vehicle)
+    if(hold)this.cue('materializeCancel',hold)
     if(!hold){
       hold={vehicle,type:body.bodyType(),holds:options.hold??true,point:new T.Vector3(),rotation:new T.Quaternion(),elapsed:0,seconds,done:[],owed:0,shown:0}
       this.holds.push(hold)
@@ -217,7 +218,7 @@ export class Materialize implements System {
       const hold=this.holds[i]
       if(!this.alive(hold)){this.finish(hold);continue}
       hold.elapsed+=dt
-      // Half a step of tolerance, so a 1 s hold is exactly 60 held steps despite rounding.
+      // Half a step of tolerance, so a 1 s hold is exactly 50 held steps despite rounding.
       if(hold.elapsed>=hold.seconds-dt*.5)this.release(hold,true)
       else if(hold.holds)this.pin(hold)
     }
@@ -229,7 +230,7 @@ export class Materialize implements System {
 
   /** Feed the cloud round every vehicle materializing. Allocates nothing. */
   update(dt:number):void {
-    if(levelNumber(Number(graphicsLevel.value))!==this.level)this.build()
+    if(Math.min(2,levelNumber(Number(graphicsLevel.value)))!==this.level)this.build()
     this.clock+=Math.min(.1,Math.max(0,dt))
     const cloud=this.cloud
     cloud.clock.value=this.clock
@@ -314,10 +315,12 @@ export class Materialize implements System {
       this.cloud.mesh.visible=true
       this.cue('materializeRelease',hold)
     }
-    this.finish(hold)
+    this.finish(hold,cue)
   }
 
-  private finish(hold:Hold):void {
+  private finish(hold:Hold,released=false):void {
+    // Every interrupted hold must stop its looping sound, including removed bodies.
+    if(!released)this.cue('materializeCancel',hold)
     const i=this.holds.indexOf(hold)
     if(i>=0)this.holds.splice(i,1)
     if(hold.holds)delete hold.vehicle.object.userData.materializing
@@ -327,7 +330,7 @@ export class Materialize implements System {
 
   private cue(kind:MaterializeCue,hold:Hold):void {
     if(!this.onCue)return
-    const t=hold.vehicle.body.translation()
+    const t=this.alive(hold)?hold.vehicle.body.translation():hold.point
     this.onCue(kind,cuePoint.set(t.x,t.y,t.z),hold.seconds,hold.vehicle)
   }
 }
