@@ -1,0 +1,3 @@
+Parked by Foreman: do not merge or launch jobs until the owner requests Tank; d2e2df87 is unaccepted, and its superseded remote-headlight composition and validation are void.
+Before shipping, revalidate collision and handling on current main and produce a handling report; prior Sherpa evidence used a capped collision box with about 35 cm nose overhang, and current bot support remains unverified.
+Use existing batched lamp glow and mist beams under the no-scene-light-mutation rule; verify shader preparation at entry and on quality climbs, since prior zero-pipeline warmed-switch evidence does not establish those checks on current main.
