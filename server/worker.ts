@@ -103,6 +103,8 @@ interface Attachment {
   /** Launch analytics: the player's session (Room.sessionOf) and its version, kept for a wake. */
   session?: SessionRecord
   sv?: number
+  /** Opt-in belongs to this socket and survives hibernation. */
+  voiceReady?: boolean
   /** Epoch ms the socket was accepted, for the close line's openMs. */
   at?: number
   /** The player was paused as last seen (Room.pausedOf), so a wake counts them right (adopt). */
@@ -847,7 +849,7 @@ export class RoomDO {
     if (this.snapshot) room.restore(this.snapshot)
     for (const ws of this.state.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment | null
-      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session)
+      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady)
       else room.connect(this.peer(ws))
     }
     this.room = room
@@ -864,6 +866,10 @@ export class RoomDO {
           } catch {
             // The socket closed under us; its close event cleans up.
           }
+        },
+        setVoiceReady(ready) {
+          const att = ws.deserializeAttachment() as Attachment | null
+          if (att?.info) ws.serializeAttachment({ ...att, voiceReady: ready } satisfies Attachment)
         },
         close(code, reason) {
           // A socket the room closes (replaced by its own player's new connection, silent,
