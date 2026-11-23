@@ -514,6 +514,7 @@ async function main(): Promise<void> {
       colors: { body: shell.bodyColor, accent: shell.accentColor },
       name,
       room: target.room,
+      voiceRequested: query.get('voice') === '1',
       // A full room: on to a parallel universe (or, failing every room, the local play
       // networking has already started). Any other status is shown as it is.
       onJoinStatus: message => { if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, []) },
