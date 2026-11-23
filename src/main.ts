@@ -519,6 +519,7 @@ async function main(): Promise<void> {
       // networking has already started). Any other status is shown as it is.
       onJoinStatus: message => { if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, []) },
       onWelcome: () => universes.onWelcome(),
+      elementVoice: query.get('voiceout') === 'element',
       setStatus: (lines) => { netStatus = lines; shell.setStatus(lines) },
       setMapEntities: (e) => shell.setMapEntities(e),
       setMatchState: (m) => shell.setMatchState(m),
