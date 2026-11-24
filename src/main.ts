@@ -520,6 +520,7 @@ async function main(): Promise<void> {
       onJoinStatus: message => { if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, []) },
       onWelcome: () => universes.onWelcome(),
       elementVoice: query.get('voiceout') === 'element',
+      listenOnly: query.get('voicelisten') === '1',
       voiceEchoCancellation: query.get('voiceec') !== '0',
       setStatus: (lines) => { netStatus = lines; shell.setStatus(lines) },
       setMapEntities: (e) => shell.setMapEntities(e),
