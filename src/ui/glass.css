@@ -1,41 +1,4 @@
-/*
- * Liquid glass: the game's one button style (the owner, 19 November 2026: "classy and elegant
- * and minimal. They should look like liquid holographic glass"). Every button that is not a
- * text link carries .liquid-glass: the lobby's three, the panel buttons in play, the touch
- * buttons and the phone's Show panels control. Loaded after the themes so it is the last word on
- * a button's surface; size, padding and placement stay with each component.
- *
- * What it is, and nothing more:
- *   - A clear body (the owner: glass, not smoked plastic): a breath of white over a light frost
- *     of what is behind, so the button reads through to the scene and takes its colour. The rim,
- *     the highlight and the frost make it glass; the label's own dark halo (--glass-under), not
- *     a dark fill, keeps it legible over bright sky. Only the fallbacks without frost (lowest
- *     graphics level, reduced transparency, more contrast) carry a dense body.
- *   - One fine specular rim, 1 px, brightest where the light strikes (upper left at rest; it
- *     turns toward the pointer, Shell.glass sets --rim-angle), with a faint spectral shift along
- *     it: the holographic part. A press brings the spectrum up.
- *   - One soft highlight across the top of the face. No glow halo, no thick border, no cut corners.
- *
- * What it cannot be: CSS cannot bend the pixels behind an element in Safari (every iPhone), so
- * this is frost and rim light, a convincing imitation, not refraction. Refraction over our own
- * canvases is a later shader (Route B, docs/research/liquid-glass.md on the research branch). It
- * can take over the surface one button at a time without touching any markup: once its surface
- * for a button is drawn and ready it sets data-glass-surface="shader" on that button, and the
- * rule at the end clears that button's CSS body and frost. Removing the attribute (any frame)
- * hands the surface back to CSS at once.
- *
- * Tokens (on :root, because the touch controls sit outside .mira-shell). Override them only in
- * your own scope; never restyle the class's rules.
- *   --glass-body     the body's tint
- *   --glass-blur     the frost radius (0 for none)
- *   --glass-frost    the whole backdrop filter; contexts set it to none to drop frost entirely
- *   --glass-rim      the rim's brightest alpha, 0 to 1
- *   --glass-sheen    the strength of the rim's spectral shift, 0 to 1
- *   --glass-ink      label colour
- *   --glass-under    the label's dark halo, for light type over a bright sky
- *   --glass-radius   corner radius; a pill by default (.glass-round makes a circle)
- */
-@property --rim-angle { syntax: "<angle>"; inherits: false; initial-value: 315deg; }
+/* The browser paints Flat until the renderer presents a Liquid surface. */
 :root {
   /* Clear, matched to the shader's surface (its tint is capped at 6.5 %), so the hand-over
      between the two does not jump. */
@@ -57,55 +20,11 @@
   border: 0; border-radius: var(--glass-radius);
   background: var(--glass-body); background-image: none;
   -webkit-backdrop-filter: var(--glass-frost); backdrop-filter: var(--glass-frost);
-  /* Depth is the rim's (below); only a faint short shadow under the body, no dark fill or halo. */
-  box-shadow: 0 1px 4px rgb(0 0 0 / .12);
+  box-shadow: none;
   color: var(--glass-ink); text-shadow: var(--glass-under);
-  /* No transition on the body: the shader hand-over swaps it in one frame, both ways. */
-  transition: box-shadow .2s ease, transform .12s ease, --glass-rim .2s ease, --glass-sheen .3s ease;
+  transition: transform .12s ease;
 }
-/* The rim carries the weight, as the shader's does: a bright arc on the lit side, a faint dark
-   counter-arc opposite, both on a conic masked to a 1.5 px ring, and a faint spectrum (cool,
-   rose, warm) along it whose strength is --glass-sheen. */
-.liquid-glass::before {
-  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; padding: 1.5px; pointer-events: none;
-  background:
-    conic-gradient(from var(--rim-angle),
-      rgb(255 255 255 / var(--glass-rim)),
-      rgb(255 255 255 / calc(var(--glass-rim) * .55)) 9%,
-      rgb(255 255 255 / calc(var(--glass-rim) * .14)) 20%,
-      rgb(0 0 0 / .08) 32%,
-      rgb(0 0 0 / .5) 50%,
-      rgb(0 0 0 / .08) 68%,
-      rgb(255 255 255 / calc(var(--glass-rim) * .14)) 80%,
-      rgb(255 255 255 / calc(var(--glass-rim) * .55)) 91%,
-      rgb(255 255 255 / var(--glass-rim))),
-    conic-gradient(from calc(var(--rim-angle) + 40deg),
-      rgb(150 220 255 / calc(var(--glass-sheen) * .32)),
-      rgb(255 170 220 / calc(var(--glass-sheen) * .26)) 18%,
-      rgb(255 220 150 / calc(var(--glass-sheen) * .3)) 34%,
-      transparent 50%,
-      rgb(150 220 255 / calc(var(--glass-sheen) * .22)) 70%,
-      rgb(255 220 150 / calc(var(--glass-sheen) * .2)) 86%,
-      rgb(150 220 255 / calc(var(--glass-sheen) * .32)));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
-  transition: --rim-angle .35s ease-out;
-}
-/* The one highlight: light gathered across the top of the face, gone by the middle. */
-.liquid-glass::after {
-  content: ''; position: absolute; inset: 1px; z-index: -1; border-radius: inherit; pointer-events: none;
-  background: linear-gradient(180deg, rgb(255 255 255 / .1), rgb(255 255 255 / .025) 45%, transparent 60%);
-}
-@property --glass-rim { syntax: "<number>"; inherits: true; initial-value: .85; }
-@property --glass-sheen { syntax: "<number>"; inherits: true; initial-value: .5; }
-
-.liquid-glass:hover { --glass-rim: .95; background-color: var(--glass-body-hover); }
-/* Pressed (and .held, the touch controls' finger-down state): the spectrum comes up and the
-   glass gives a little. On (aria-pressed, .is-current): a pale body, the rim at full. */
-.liquid-glass:active, .liquid-glass.held { --glass-sheen: 1; --glass-rim: 1; transform: scale(.97); background-color: var(--glass-body-on); }
-.liquid-glass:is([aria-pressed="true"], .is-current) { --glass-rim: 1; --glass-sheen: .75; background-color: var(--glass-body-on); }
-/* The action that leads on: the same glass, a little paler, so it is found first. */
-.liquid-glass.is-primary { --glass-body: rgb(255 255 255 / .1); --glass-body-hover: rgb(255 255 255 / .15); --glass-rim: 1; }
+.liquid-glass:is(:active, .held) { transform: scale(.97); }
 .liquid-glass:focus-visible { outline: 1.5px solid rgb(244 244 244 / .92); outline-offset: 3px; }
 .liquid-glass:disabled { opacity: .42; cursor: default; transform: none; }
 .liquid-glass.glass-round { --glass-radius: 50%; }
@@ -129,10 +48,7 @@ html[data-gfx="0"]:where(:not([data-drive-glass="on"])) .liquid-glass, :where(ht
   .liquid-glass, .liquid-glass::before { transition: none; }
   .liquid-glass:active, .liquid-glass.held { transform: none; }
 }
-/* A surface drawn by our own shader (Route B), per button: only this button's CSS body and frost
-   step aside; rim, highlight, label, focus and the pressed and on states stay CSS. The shader
-   draws its body in this button's computed --glass-body (the hover and on bodies likewise), so
-   the swap does not flash. */
+/* Reveal the rendered pixels as soon as this button has a shader surface. */
 .liquid-glass[data-glass-surface="shader"] { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
 
 :root { --glass-control-radius: 24px; }
@@ -409,66 +325,20 @@ html:is([data-glass-material="liquid"], [data-glass-material="flat"]) .mira-shel
   }
 }
 
-/* The CSS face can stand in for the shader over a white scene. Keep this a
-   fill so releasing the post graph also drops the compositor's backdrop work. */
-html[data-glass-material="liquid"] :is(
-  .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
-    :is(.wi-cards > .wi-card, .wi-ghosts > .wi-ghost, .rail-command > :is(button, input), .rail-foot > button, .panels-close),
-  .pause-actions > button.liquid-glass,
-  .hud-navigation > .inspector-toggle.liquid-glass,
-  .touch-actions > button.liquid-glass,
-  .gear-actions > button.liquid-glass,
-  .mira-shell .performance-recommendation
-):not([data-glass-surface="shader"]) {
-  background-color: rgb(14 14 16 / .82);
+/* Readiness belongs to each surface. Another control may already have a shader
+   while this one is waiting for its first draw or moving into view. */
+html[data-glass-material="liquid"] {
+  --panel-material-fill: var(--interface-tint);
+  --panel-material-filter: none;
+  --panel-material-edge: transparent;
+  --panel-material-shadow: none;
+}
+html[data-glass-material="liquid"] .mira-shell.exploration-ui
+:is(.liquid-glass, [data-glass-surface="scroll"], .wi-cards > .wi-card, .wi-ghosts > .wi-ghost,
+    .rail-command > :is(button, input), .rail-foot > button, .panels-close, .performance-recommendation):not([data-glass-surface="shader"]) {
+  background: var(--interface-tint);
+  border-color: transparent;
+  box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-}
-
-/* The browser moves these faces with their scrollers (src/liquid-glass/scrolling.ts).
-   Other parts of the same surface, such as a panel arrow, can use its face tokens. */
-html[data-glass-material="liquid"] [data-glass-surface="scroll"] {
-  --panel-material-fill: rgb(14 14 16 / .82);
-  --panel-material-filter: none;
-  --panel-material-edge: rgb(255 255 255 / .16);
-  --panel-material-shadow: inset 0 1px 0 rgb(255 255 255 / .22), inset 0 -1px 0 rgb(0 0 0 / .14), 0 0 0 .5px rgb(0 0 0 / .3);
-}
-html[data-glass-material="liquid"][data-gfx="0"] [data-glass-surface="scroll"],
-html[data-glass-material="liquid"] [data-ui-frost="off"] [data-glass-surface="scroll"] {
-  --panel-material-fill: rgb(14 14 15 / .94);
-}
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  /* Compress the bright sky behind secondary text on scrolling panel bodies. */
-  html[data-glass-material="liquid"]:not([data-drive-glass="shed"], [data-gfx="0"]) [data-glass-surface="scroll"]:not([data-ui-frost="off"] *) {
-    --panel-material-fill: rgb(8 8 10 / .1);
-    --panel-material-filter: blur(3px) brightness(.74) saturate(1.4) contrast(.76) brightness(.50);
-  }
-  /* All driving sidebar cards follow the same Tint control as the command row. */
-  html[data-glass-material="liquid"]:not([data-drive-glass="shed"], [data-gfx="0"])
-  .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) :is(.wi-cards > .wi-card, .wi-ghosts > .wi-ghost):not([data-glass-surface="shader"]):not([data-ui-frost="off"] *) {
-    --panel-material-fill: var(--liquid-card-tint, var(--interface-frost-tint));
-    --panel-material-filter: blur(var(--glass-blur, 3px)) saturate(1.2);
-    --panel-material-edge: transparent;
-    --panel-material-shadow: none;
-    background: var(--panel-material-fill);
-    -webkit-backdrop-filter: var(--panel-material-filter);
-    backdrop-filter: var(--panel-material-filter);
-  }
-}
-/* Drive glass can still draw Search when the frame budget disables CSS frost. */
-html[data-glass-material="liquid"][data-drive-glass="on"] .mira-shell.exploration-ui[data-ui-frost="off"] > .world-inspector:not(.lobby-settings)
-:is(.wi-cards > .wi-card, .wi-ghosts > .wi-ghost):not([data-glass-surface="shader"]) {
-  background: var(--liquid-card-tint, var(--interface-tint));
-}
-/* Keep the marker's face above the ordinary panel face and its tier overrides. */
-html[data-glass-material="liquid"] :is(
-  [data-glass-surface="scroll"],
-  .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
-    :is(.wi-cards > .wi-card, .wi-ghosts > .wi-ghost)[data-glass-surface="scroll"]
-) {
-  background: var(--panel-material-fill);
-  border: 1px solid var(--panel-material-edge);
-  box-shadow: var(--panel-material-shadow);
-  -webkit-backdrop-filter: var(--panel-material-filter);
-  backdrop-filter: var(--panel-material-filter);
 }
