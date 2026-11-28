@@ -1,0 +1,37 @@
+# Pull request checks for the lean Vorteo Factory: the typecheck and the core unit tests, on a
+# GitHub-hosted Linux machine. The check run is named after the job, "Typecheck and core tests",
+# and the Factory settings file requires exactly that name in `checks`. Keep it stable.
+#
+# Runs only for pull requests. No secrets, a read-only token, and the checkout keeps no
+# credentials, so code from the pull request cannot push, comment or read anything private.
+# Install scripts are skipped (`--ignore-scripts`), the same as the Factory's own installs.
+name: PR checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Typecheck and core tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Core tests
+        run: npx vitest run tests/core
