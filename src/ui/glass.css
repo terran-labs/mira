@@ -1,5 +1,6 @@
 /* The browser paints Flat until the renderer presents a Liquid surface. */
 :root {
+  --floating-panel-fill: rgb(20 20 20 / .65);
   /* Clear, matched to the shader's surface (its tint is capped at 6.5 %), so the hand-over
      between the two does not jump. */
   --glass-body: rgb(255 255 255 / .06);
@@ -322,6 +323,12 @@ html:is([data-glass-material="liquid"], [data-glass-material="flat"]) .mira-shel
     text-shadow: none !important;
     filter: none !important;
   }
+}
+
+/* Paint above the material face and below the controls. The panel provides the stacking context. */
+.floating-panel:not(.no-floor)::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit;
+  background: var(--floating-panel-fill); pointer-events: none;
 }
 
 /* Readiness belongs to each surface. Another control may already have a shader

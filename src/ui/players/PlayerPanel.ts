@@ -134,7 +134,7 @@ export class PlayerPanel {
   constructor(private readonly host: HTMLElement, private readonly sidebar: () => HTMLElement | null, private readonly actions: PlayerPanelActions) {
     const el = this.element
     el.id = 'player-panel'
-    el.className = 'player-panel'
+    el.className = 'player-panel floating-panel'
     // The cards' CSS glass face (glass.css), for a surface the Liquid shader does not draw.
     el.dataset.glassSurface = 'scroll'
     el.hidden = true
