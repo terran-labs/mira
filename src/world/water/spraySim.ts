@@ -72,6 +72,28 @@ export const SKIP_TOUCHDOWN_DROP = .05
 export function touchdownFall(g: number): number { return Math.sqrt(2 * Math.max(0, Number.isFinite(g) ? g : GRAVITY) * SKIP_TOUCHDOWN_DROP) }
 /** A ball off the water for less than this (s) is skimming, not skipping: its trail stays joined. */
 const SKIM_GAP = .12
+/**
+ * Coming out of the water (`exitSplash`). A hull counts as out only after it has been wholly under:
+ * wetted fraction 1, then this many metres deeper; and it fires once, as it breaks back through
+ * moving up at least EXIT_RISE m/s. A ball is wholly under once its top is: its base deeper than
+ * its diameter. Bobbing, wallowing and floating never get there, so they never fire.
+ */
+const EXIT_BAND = .3, EXIT_RISE = .3
+/** A hull's fraction below which it has broken back out (a ball: its top above the surface). */
+const EXIT_OUT = .5
+/**
+ * Seconds after an exit splash in which the wetted fraction climbing back (the caller eases a
+ * surfacing craft's wake back in) is not taken for an entry, unless the craft is falling back in.
+ */
+const EXIT_QUIET = .6
+/**
+ * With the craft's depth known: an entry needs its bottom to have been clear of the surface this
+ * recently (s). The fraction the caller sends also climbs while a craft is in the water (its wake
+ * easing back in as it surfaces, the envelope round a hovering jet dipping), which is no entry.
+ */
+const ENTRY_CLEAR = .5
+/** Buggy mass and half beam, the reference an entry or exit is scaled against. */
+const REF_MASS = 30, REF_BEAM = 1.2
 
 /**
  * What meets the water. `ball` is a Zorb's radius, metres (0 for a hull): it touches at one
@@ -85,8 +107,28 @@ export interface WakeShape {
   near?: number
   /** Half the craft's beam, metres. */
   beam?: number
+  /** The craft's mass, kg: heavier hulls throw a heavier splash. Unset, a buggy's. */
+  mass?: number
+  /**
+   * Metres the craft's top is below the surface (negative above it), and its height top to
+   * bottom, from the caller's real colliders (WaterEffects). Given, they decide coming out:
+   * the wetted fraction the caller sends fades to nothing once a craft's top is under, so it
+   * cannot. Unset, the depth is integrated from the fraction and the vertical speed.
+   */
+  under?: number
+  height?: number
 }
 const HULL_SHAPE: WakeShape = { ball: 0 }
+/**
+ * How big a craft's splashes are against a buggy's: by the square root of its mass and its beam,
+ * so a tank throws a slab and a buggy a spray. A ball is sized by its own patch instead.
+ */
+export function sizeScale(shape: WakeShape): number {
+  if (shape.ball) return 1
+  const m = Number.isFinite(shape.mass) && shape.mass! > 0 ? shape.mass! : REF_MASS
+  const b = Number.isFinite(shape.beam) && shape.beam! > 0 ? shape.beam! : REF_BEAM
+  return Math.max(.6, Math.min(2.5, Math.sqrt(m / REF_MASS) * .5 + (b / REF_BEAM) * .5))
+}
 /**
  * Half width of the patch where a ball of radius `r` meets water `depth` deep: the chord of
  * the sphere at that depth, at least a hand's width so a ball just kissing the water still
@@ -139,6 +181,12 @@ export function splashShape(impact: number): SplashShape {
   }
 }
 
+/**
+ * What entry and exit detection needs of a vehicle that has lost its slot to others (more vehicles
+ * on the water than the tier has slots): kept by id, so it neither splashes again on getting a
+ * slot back nor misses coming out.
+ */
+type Crossing = Pick<VehicleState, 'seen' | 'submerged' | 'x' | 'z' | 'depth' | 'deepest' | 'under' | 'exitAt' | 'clearAt' | 'enterAt'>
 interface VehicleState {
   slot: number; seen: number; submerged: number
   x: number; z: number; dirX: number; dirZ: number
@@ -146,6 +194,22 @@ interface VehicleState {
   touching: boolean; speed: number; ball: number
   /** Seconds since it last touched the water. */
   dry: number
+  /** Metres below its wholly-wet point (integrated from its vertical speed), or its wetted fraction while not wholly wet. */
+  depth: number
+  /** Deepest its top went under since it was last wholly under, metres. */
+  deepest: number
+  /** A breaching ball still shedding sheets of water: seconds left, the breach's size, carried part of a drop. */
+  shed: number
+  shedSize: number
+  shedCarry: number
+  /** It has been wholly under since it last came out: an exit may fire. */
+  under: boolean
+  /** Simulation time of its last exit splash. */
+  exitAt: number
+  /** Simulation time its bottom was last clear of the surface (with the depth known). */
+  clearAt: number
+  /** Simulation time of its last entry splash. */
+  enterAt: number
 }
 
 export class SpraySim {
@@ -161,12 +225,27 @@ export class SpraySim {
   readonly armHeadActive: Uint8Array
   readonly rings: Float32Array
   ringCount = 0
+  private ringNext = 0
   /** Ripplets, in the ring layout; `rippletCount` live, `rippletNext` the slot to overwrite when full. */
   readonly ripplets: Float32Array
   rippletCount = 0
   private rippletNext = 0
   /** Per arm: what it draws as (3 a soft trail, the only kind drawn now; 0 unset). */
   readonly armKind: Uint8Array
+  /**
+   * Exit splash scale (water.splash.exit) and how much each metre a hull was under adds to it
+   * (water.splash.depthGain). The Zorb breach: its size (water.splash.zorbBreach) and the depth
+   * its top went under at which it is full size (water.splash.zorbBreachDepth, metres).
+   */
+  exitScale = 1
+  depthGain = .08
+  zorbBreach = 1
+  zorbBreachDepth = 8
+  /** Entry splashes, and exits, since the simulation began (for tests and evidence). */
+  entries = 0
+  exits = 0
+  /** Of the entries, those flagged as a skip touching down (src/vehicles/skip.ts). */
+  touchdowns = 0
   /** Multiplies every soft trail's and ring's strength and width (water.wakeStrength, water.wakeWidth). */
   wakeStrength = 1
   /** The world's gravity, m/s² (world.gravity): for telling a skip's landing from planing restarting. */
@@ -182,6 +261,7 @@ export class SpraySim {
   /** A broad low swell beside a hull (water.bowSwell); off by default. */
   bowSwell = false
   private vehicles = new Map<string, VehicleState>()
+  private crossings = new Map<string, Crossing>()
   /**
    * Share of requested droplets actually emitted. When the pool would overflow, every source is
    * thinned by the same factor instead of overwriting live drops, so density degrades evenly.
@@ -223,9 +303,9 @@ export class SpraySim {
   get vehicleCount() { return this.vehicles.size }
 
   clear() {
-    this.dropletCount = this.ringCount = this.rippletCount = this.rippletNext = 0
+    this.dropletCount = this.ringCount = this.ringNext = this.rippletCount = this.rippletNext = 0
     this.armStart.fill(0); this.armCount.fill(0); this.armHeadActive.fill(0); this.armKind.fill(0); this.slotUsed.fill(0)
-    this.vehicles.clear(); this.version++
+    this.vehicles.clear(); this.crossings.clear(); this.version++
   }
 
   /** Advance everything already emitted. Call once per frame before `vehicle`. */
@@ -277,7 +357,7 @@ export class SpraySim {
     for (let i = 0; i < this.ringCount;) {
       const o = i * R
       r[o + RAGE] += dt
-      if (r[o + RAGE] >= r[o + RLIFE]) { const last = (--this.ringCount) * R; if (last !== o) r.copyWithin(o, last, last + R); continue }
+      if (r[o + RAGE] >= r[o + RLIFE]) { const last = (--this.ringCount) * R; if (last !== o) r.copyWithin(o, last, last + R); if (this.ringNext >= this.ringCount) this.ringNext = 0; continue }
       r[o + RY] = this.surface(r[o + RX], r[o + RZ], r[o + RY] - WAKE_LIFT) + WAKE_LIFT
       i++
     }
@@ -292,6 +372,7 @@ export class SpraySim {
       if (this.time - s.seen > 8) { this.slotUsed[s.slot] = 0; for (let a = 0; a < ARMS; a++) this.armHeadActive[s.slot * ARMS + a] = 0; this.vehicles.delete(id) }
       else if (this.time - s.seen > .25) for (let a = 0; a < ARMS; a++) this.armHeadActive[s.slot * ARMS + a] = 0
     }
+    for (const [id, c] of this.crossings) if (this.time - c.seen > 8) this.crossings.delete(id)
     this.version++
   }
 
@@ -303,12 +384,17 @@ export class SpraySim {
       // Full: take the slot of the vehicle seen longest ago.
       let oldest: string | null = null, seen = Infinity
       for (const [k, v] of this.vehicles) if (v.seen < seen) { seen = v.seen; oldest = k }
-      slot = this.vehicles.get(oldest!)!.slot; this.vehicles.delete(oldest!)
+      const evicted = this.vehicles.get(oldest!)!
+      slot = evicted.slot; this.vehicles.delete(oldest!)
+      const { seen: was, submerged, x: ex, z: ez, depth, deepest, under, exitAt, clearAt, enterAt } = evicted
+      this.crossings.set(oldest!, { seen: was, submerged, x: ex, z: ez, depth, deepest, under, exitAt, clearAt, enterAt })
       for (let a = 0; a < ARMS; a++) { this.armCount[slot * ARMS + a] = 0; this.armHeadActive[slot * ARMS + a] = 0 }
     }
     this.slotUsed[slot] = 1
     this.armKind.fill(0, slot * ARMS, slot * ARMS + ARMS)
-    s = { slot, seen: this.time, submerged: 0, x, z, dirX: 0, dirZ: 1, bow: 0, tail: 0, mist: 0, touching: false, speed: 0, ball: 0, dry: 0 }
+    s = { slot, seen: this.time, submerged: 0, x, z, dirX: 0, dirZ: 1, bow: 0, tail: 0, mist: 0, touching: false, speed: 0, ball: 0, dry: 0, depth: 0, deepest: 0, under: false, exitAt: -Infinity, clearAt: -Infinity, enterAt: -Infinity, shed: 0, shedSize: 0, shedCarry: 0 }
+    const kept = this.crossings.get(id)
+    if (kept) { Object.assign(s, kept, { seen: this.time }); this.crossings.delete(id) }
     this.vehicles.set(id, s)
     return s
   }
@@ -324,7 +410,7 @@ export class SpraySim {
     scale = Math.max(.25, Math.min(3, scale))
     const sub = Math.max(0, Math.min(1, Number.isFinite(submerged) ? submerged : 0))
     const s = this.slotFor(id, x, z)
-    const teleported = Math.hypot(x - s.x, z - s.z) > 20
+    const teleported = Math.hypot(x - s.x, z - s.z) > 10
     const speed = Math.hypot(vx, vz)
     if (speed > .3) { s.dirX = vx / speed; s.dirZ = vz / speed }
     const fx = s.dirX, fz = s.dirZ, sx = -fz, sz = fx
@@ -333,21 +419,32 @@ export class SpraySim {
     // `touchdown`: a skip landing again (src/vehicles/skip.ts), which may not have dried the hull's
     // whole envelope in a low hop but is an entry all the same.
     // A skip touching down only when it lands: planing restarting in the water is no splash.
-    const entering = (touchdown && vy < -touchdownFall(this.gravity)) || (s.submerged < .1 && sub - s.submerged > .1 && (vy < -1.5 || (speed > 9 && sub - s.submerged > .15)))
+    // Not while coming up from under (one exit splash, not an entry too), unless falling back in.
+    const surfacing = s.under || (this.time - s.exitAt < EXIT_QUIET && vy > -1.5)
+    const depthKnown = Number.isFinite(shape.under) && Number.isFinite(shape.height) && shape.height! > 0
+    // Wholly under (its top below the surface, with the depth known) it touches no surface: no bow
+    // spray, no wake, no cushion/downwash mark and no trail.
+    const wholeUnder = depthKnown && shape.under! > 0
+    if (depthKnown && shape.under! + shape.height! < 0) s.clearAt = this.time
+    // In: its bottom clear of the water a moment ago and in it now.
+    const wasClear = !depthKnown || (this.time - s.clearAt < ENTRY_CLEAR && shape.under! + shape.height! >= 0)
+    const landed = touchdown && vy < -touchdownFall(this.gravity) && this.time - s.enterAt > .15
+    const entering = !surfacing && !wholeUnder && (landed || wasClear) && (landed || (s.submerged < .1 && sub - s.submerged > .1 && (vy < -1.5 || (speed > 9 && vy < 1 && sub - s.submerged > .15))))
     s.seen = this.time; s.speed = speed
     // A trail joins points laid while the ball stayed on the water; a skimming ball that lifts
     // for a moment (under SKIM_GAP) is still on it, a skip is not.
-    const skipped = s.dry > SKIM_GAP
-    s.touching = sub > 0
-    s.dry = sub > 0 ? 0 : s.dry + dt
+    const skipped = s.dry > SKIM_GAP, wet = sub > 0 && !wholeUnder
+    s.touching = wet
+    s.dry = wet ? 0 : s.dry + dt
     const ball = Number.isFinite(shape.ball) && shape.ball > 0 ? shape.ball : 0
-    const near = shape.air && sub <= 0 ? Math.max(0, Math.min(1, Number.isFinite(shape.near) ? shape.near! : 0)) : 0
+    const near = shape.air && sub <= 0 && !wholeUnder ? Math.max(0, Math.min(1, Number.isFinite(shape.near) ? shape.near! : 0)) : 0
     if (near > .02) { s.touching = true; s.dry = 0 }
     // What each arm draws as: 1 a crest, 2 a churned patch, 3 a trail.
     // Every strip draws as a soft trail now: no crest lines.
     for (let a = 0; a < ARMS; a++) this.armKind[s.slot * ARMS + a] = 3
     s.ball = ball
-    if (sub > 0 && dt > 0) {
+    const fresh = teleported || skipped || s.under
+    if (wet && dt > 0) {
       // Bow spray: rate grows with speed; a slow wade sheds only the odd drop.
       // Demand is measured before throttling; measuring after it would chase its own tail.
       const want = this.throttle
@@ -377,25 +474,70 @@ export class SpraySim {
         const sign = i % 2 ? 1 : -1, along = (this.random() - .5) * 2.4
         this.drop(x + fx * along + sx * sign * 1.1, y + .25, z + fz * along + sz * sign * 1.1, vx * .4 + sx * sign * 1.2, .5 + this.random() * .5, vz * .4 + sz * sign * 1.2, .45 + this.random() * .35, y, 1, scale)
       }
-      if (ball) this.trail(s, x, y, z, speed, sub, teleported || skipped, scale)
-      else this.lay(s, x, y, z, speed, sub, teleported || skipped, scale)
-    } else if (near > .02 && dt > 0) this.air(s, x, y, z, vx, vz, speed, shape.air === 'cushion', near, Math.max(.5, shape.beam ?? 1.5) * scale, dt, teleported || skipped, scale)
+      if (ball) this.trail(s, x, y, z, speed, sub, fresh, scale)
+      else this.lay(s, x, y, z, speed, sub, fresh, scale)
+    } else if (near > .02 && dt > 0) this.air(s, x, y, z, vx, vz, speed, shape.air === 'cushion', near, Math.max(.5, shape.beam ?? 1.5) * scale, dt, fresh, scale)
     else this.off(s)
-    if (entering) this.splash(x, y, z, vx, Math.min(vy, 0), vz, scale, ball)
+    // Size and weight: a tank throws a slab, a buggy a spray.
+    const size = sizeScale(shape)
+    if (entering && landed) this.touchdowns++
+    if (entering) { s.enterAt = this.time; this.splash(x, y, z, vx, Math.min(vy, 0), vz, scale * size, ball) }
+    // Coming out. Depth below the wholly-wet point is integrated from the vertical speed (the
+    // caller gives the surface and the wetted fraction, not the hull's height): a ball is wholly
+    // wet with its bottom metre under, a hull with its whole envelope under.
+    let out: boolean
+    const under = shape.under, height = shape.height
+    if (Number.isFinite(under) && Number.isFinite(height) && height! > 0) {
+      // The caller's depth of the craft's top: wholly under past the band, out once its hull
+      // clears (a ball: its centre above the surface).
+      if (under! > EXIT_BAND) { s.under = true; s.deepest = Math.max(s.deepest, under!) }
+      const clear = ball ? height! * EXIT_OUT : Math.min(height! * EXIT_OUT, .5)
+      out = under! < -clear
+    } else {
+      if (sub < .999) s.depth = sub
+      else s.depth = Math.max(s.depth, 1) - vy * dt
+      const top = ball ? 2 * ball : 1
+      if (s.depth > top + EXIT_BAND) { s.under = true; s.deepest = Math.max(s.deepest, s.depth - top) }
+      out = ball ? s.depth < top : sub < EXIT_OUT
+    }
+    if (s.under && out && vy > EXIT_RISE && !teleported) {
+      const b = this.exitSplash(x, y, z, vx, vy, vz, scale * size, ball, s.deepest)
+      if (ball && b > 0) { s.shed = .35 + .3 * Math.min(1.5, b); s.shedSize = b; s.shedCarry = 0 }
+      s.under = false; s.deepest = 0; s.exitAt = this.time
+    } else if (s.under && out) { s.under = false; s.deepest = 0 }
+    // Sheets of water running off a breaching ball as it rises clear, from its sides.
+    if (s.shed > 0 && ball && dt > 0) {
+      s.shed -= dt
+      const under = Number.isFinite(shape.under) ? shape.under! : -ball, cy = y - under - ball
+      const due = 260 * s.shedSize * dt * Math.min(1, scale) + s.shedCarry, n = Math.floor(due)
+      s.shedCarry = due - n
+      for (let i = 0; i < n; i++) {
+        const a = this.random() * Math.PI * 2, e = (this.random() * .55 - .15) * Math.PI / 2, c = Math.cos(e)
+        const nx = Math.cos(a) * c, ny = Math.sin(e), nz = Math.sin(a) * c, out = .8 + this.random() * 1.6
+        if (cy + ny * ball < y) continue
+        this.drop(x + nx * ball, cy + ny * ball, z + nz * ball, vx + nx * out, vy * (.35 + this.random() * .3), vz + nz * out, (.08 + this.random() * .14) * Math.sqrt(s.shedSize), y, 0, scale, true)
+      }
+    }
     s.submerged = sub; s.x = x; s.z = z
     this.version++
     return entering
   }
 
-  private drop(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, floor: number, kind: number, scale: number) {
-    // When full, overwrite a random live droplet rather than dropping new spray on the floor.
-    if (this.dropletCount >= this.cap.droplets) { this.refused++; return }
-    const i = this.dropletCount++, d = this.droplets, o = i * D
+  private drop(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, floor: number, kind: number, scale: number, priority = false) {
+    // When full, new spray is refused; a splash with priority (the Zorb breach) takes the oldest
+    // live droplet instead, so the showpiece is whole at the smallest pool.
+    let i: number
+    if (this.dropletCount < this.cap.droplets) i = this.dropletCount++
+    else if (priority) i = this.oldest()
+    else { this.refused++; return }
+    const d = this.droplets, o = i * D
     d[o + DX] = x; d[o + DY] = y; d[o + DZ] = z; d[o + DVX] = vx; d[o + DVY] = vy; d[o + DVZ] = vz
     // Ballistic droplets live until they land; the cap only bounds a stray one.
     // Drawn sizes vary (0.6 to 1.7 times), from their own hash so the motion's random
     // sequence is untouched.
-    d[o + DAGE] = 0; d[o + DLIFE] = kind ? .7 + this.random() * .5 : 3; d[o + DSIZE] = size * scale * (kind ? 1 : .6 + 1.1 * hashUnit(++this.drops) ** 1.5)
+    // Kind 0 a drop, 1 mist, 2 a sheet (a dense, opaque piece of a breach's lip).
+    const mist = kind === 1
+    d[o + DAGE] = 0; d[o + DLIFE] = mist ? .7 + this.random() * .5 : 3; d[o + DSIZE] = size * scale * (mist ? 1 : .6 + 1.1 * hashUnit(++this.drops) ** 1.5)
     d[o + DFLOOR] = this.surface(x, z, floor); d[o + DKIND] = kind
   }
 
@@ -414,6 +556,7 @@ export class SpraySim {
   impact(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number): void { this.splash(x, y, z, vx, vy, vz, scale) }
 
   private splash(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number, ball = 0) {
+    this.entries++
     const impact = SpraySim.impact(vx, vy, vz)
     const k = splashShape(impact)
     // Whatever the impact, a splash takes at most half the pool, shared out by the throttle.
@@ -461,7 +604,7 @@ export class SpraySim {
       const a = this.random() * Math.PI * 2, r = 1 + this.random() * k.ringSize * .5
       this.drop(x + Math.cos(a) * r, y + .4 + this.random() * k.columnHeight * .3, z + Math.sin(a) * r, Math.cos(a) * 1.2 + vx * .1, .4 + this.random() * .8, Math.sin(a) * 1.2 + vz * .1, .9 + this.random() * .9, y, 1, scale)
     }
-    const i = this.ringCount < this.cap.rings ? this.ringCount++ : 0, o = i * R, r = this.rings
+    const i = this.allocRing(), o = i * R, r = this.rings
     r[o + RX] = x; r[o + RY] = y + WAKE_LIFT; r[o + RZ] = z; r[o + RAGE] = 0; r[o + RLIFE] = k.ringLife
     r[o + RSIZE] = k.ringSize * scale; r[o + RSTRENGTH] = Math.min(1, .4 + impact * .06); r[o + RSOFT] = 0
     if (ball) {
@@ -471,6 +614,133 @@ export class SpraySim {
       r[o + RSTRENGTH] = Math.min(1, .35 + impact * .05) * this.wakeStrength; r[o + RLIFE] = k.ringLife + .8; r[o + RSOFT] = 1
     }
     this.lastSplash = impact
+  }
+
+  /** Allocate a ring slot, evicting the oldest ring when full rather than overwriting slot 0. */
+  private allocRing(): number {
+    if (this.ringCount < this.cap.rings) return this.ringCount++
+    const count = this.ringCount, rr = this.rings
+    let best = this.ringNext % count, worst = -1
+    for (let k = 0; k < count; k++) {
+      const i = (this.ringNext + k) % count, o = i * R
+      const a = rr[o + RAGE] / Math.max(1e-3, rr[o + RLIFE])
+      if (a > worst) { worst = a; best = i }
+    }
+    this.ringNext = (best + 1) % count
+    return best
+  }
+
+  /** Index of the live droplet that has lived the largest share of its life. */
+  private oldest(): number {
+    const d = this.droplets
+    let best = 0, worst = -1
+    for (let i = 0; i < this.dropletCount; i++) { const o = i * D, a = d[o + DAGE] / Math.max(1e-3, d[o + DLIFE]); if (a > worst) { worst = a; best = i } }
+    return best
+  }
+
+  /**
+   * Coming out of the water, going up: water carried up with the hull and shed. A column that
+   * follows the hull briefly and falls back, sheets thrown off its sides, run-off falling from its
+   * footprint, and a soft ring where it left; scaled by its upward speed. A ball rising from
+   * deep (the Zorb breach) is the largest splash in the game: a dome of water it lifts, a tall
+   * column, a wide crown and a strong ring, bigger the deeper it came from (`deepest`, metres its
+   * top went under). It takes priority over older droplets, so it is whole even at the smallest
+   * pool. A slow crawl up a shore gives a few drips and a faint ring.
+   */
+  private exitSplash(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number, ball: number, deepest: number): number {
+    this.exits++
+    const rise = Math.max(0, vy)
+    if (!(rise > 0)) return 0
+    if (ball) return this.breach(x, y, z, vx, rise, vz, scale, ball, deepest)
+    const depth = 1 + this.depthGain * Math.max(0, Math.min(30, Number.isFinite(deepest) ? deepest : 0))
+    const strength = rise * depth * this.exitScale
+    // 0 (a crawl) to 1 (a jet launching out), at most 3.
+    const k = Math.min(3, strength / 10)
+    const reach = 1.3
+    const want = Math.max(1, (60 + 40 + 30) * k + 8)
+    const share = Math.min(this.throttle * scale, Math.floor(this.cap.droplets * .5) / want)
+    const n = (count: number) => Math.round(count * share)
+    // Column: water lifted with the hull, following it briefly and falling back.
+    for (let i = 0, c = n(60 * k); i < c; i++) {
+      const a = this.random() * Math.PI * 2, r = this.random() * reach * .6
+      this.drop(x + Math.cos(a) * r, y + .1, z + Math.sin(a) * r, vx * .5 + Math.cos(a) * .4, rise * (.7 + this.random() * .45), vz * .5 + Math.sin(a) * .4, .08 + this.random() * .12, y, 0, scale)
+    }
+    // Sheets shed off the sides.
+    for (let i = 0, c = n(40 * k); i < c; i++) {
+      const a = this.random() * Math.PI * 2, out = 1 + this.random() * 2.2 * Math.min(1.5, k + .3)
+      this.drop(x + Math.cos(a) * reach, y + .2, z + Math.sin(a) * reach, vx * .4 + Math.cos(a) * out, rise * (.1 + this.random() * .3) + .3, vz * .4 + Math.sin(a) * out, .04 + this.random() * .06, y, 0, scale)
+    }
+    // Run-off: drips falling from the footprint (all a crawl up a shore gives, with the ring).
+    for (let i = 0, c = n(30 * k + 8); i < c; i++) {
+      const a = this.random() * Math.PI * 2, r = Math.sqrt(this.random()) * reach
+      this.drop(x + Math.cos(a) * r, y + .25 + this.random() * .3, z + Math.sin(a) * r, vx * .8, this.random() * .4, vz * .8, .015 + this.random() * .02, y, 0, scale)
+    }
+    this.ring(x, y, z, reach * 1.8 * scale, Math.min(1, .2 + k * .3), 1.4 + Math.min(2, k))
+    return k
+  }
+
+  /**
+   * The Zorb breach, the largest splash in the game: a ball of radius `ball` bursting up through
+   * the surface at `rise` m/s from `deepest` metres under. Its size `b` is the depth over
+   * water.splash.zorbBreachDepth and the exit speed over 10 m/s, times water.splash.zorbBreach:
+   * from 2.5 m a modest pop (about a quarter), from 8 m at 10 m/s full size. A crown wider than the
+   * ball thrown out and up from its rim, a dome of water lifted on top of it, a column falling back
+   * behind, a cloud of mist round the crown, sheets shed off its sides for a moment after (vehicle,
+   * `shed`) and two rings of foam spreading where it came through. Its drops take priority over
+   * older ones, so it is whole even at the smallest pool. Returns `b`.
+   */
+  private breach(x: number, y: number, z: number, vx: number, rise: number, vz: number, scale: number, ball: number, deepest: number): number {
+    const depth = Math.max(0, Math.min(30, Number.isFinite(deepest) ? deepest : 0))
+    const b = Math.max(.15, Math.min(1.5, depth / Math.max(.5, this.zorbBreachDepth))) * Math.max(.4, Math.min(1.5, rise / 10)) * this.zorbBreach
+    if (!(b > 0)) return 0
+    const R = ball, grow = Math.sqrt(b)
+    // Drops it wants; the pool is shared out if it cannot hold them all (it can at Low and up).
+    const want = (160 + 26 + 90 + 110) * b
+    const share = Math.min(scale, this.cap.droplets / Math.max(1, want))
+    const n = (count: number) => Math.round(count * share)
+    // Lip: a few big, dense sheets of water torn off the rim and thrown out and up, so the crown
+    // has mass that reads against a bright sky and sea, not only a scatter of drops.
+    for (let i = 0, c = n(26 * b); i < c; i++) {
+      const a = (i + this.random() * .6) / Math.max(1, c) * Math.PI * 2, r = R * (.95 + this.random() * .15)
+      const out = (2 + this.random() * 2.5) * grow * Math.min(2, .5 + R / 3), up = (5 + this.random() * 4) * grow
+      this.drop(x + Math.cos(a) * r, y + .15, z + Math.sin(a) * r, vx * .3 + Math.cos(a) * out, up, vz * .3 + Math.sin(a) * out, (.5 + this.random() * .4) * grow, y, 2, scale, true)
+    }
+    // Crown: thrown out and up from the rim, landing two to three radii out.
+    for (let i = 0, c = n(160 * b); i < c; i++) {
+      const a = i / Math.max(1, c) * Math.PI * 2 + this.random() * .15, r = R * (.85 + this.random() * .3)
+      const out = (2.5 + this.random() * 4.5) * grow * Math.min(2, .5 + R / 3), up = (3.5 + this.random() * 6) * grow
+      this.drop(x + Math.cos(a) * r, y + .1, z + Math.sin(a) * r, vx * .3 + Math.cos(a) * out, up, vz * .3 + Math.sin(a) * out, (.12 + this.random() * .22) * grow, y, 0, scale, true)
+    }
+    // Dome: water lifted on the top of the ball, carried up with it and sliding off.
+    for (let i = 0, c = n(90 * b); i < c; i++) {
+      const a = this.random() * Math.PI * 2, r = Math.sqrt(this.random()) * R * .7, out = .5 + this.random() * 1.5
+      this.drop(x + Math.cos(a) * r, y + .2, z + Math.sin(a) * r, vx + Math.cos(a) * out, rise * (.85 + this.random() * .3), vz + Math.sin(a) * out, (.2 + this.random() * .3) * grow, y, 0, scale, true)
+    }
+    // Column: the water it pulled up behind it, rising more slowly and falling back.
+    for (let i = 0, c = n(110 * b); i < c; i++) {
+      const a = this.random() * Math.PI * 2, r = this.random() * R * .45
+      this.drop(x + Math.cos(a) * r, y + .1, z + Math.sin(a) * r, vx * .5 + Math.cos(a) * .3, rise * (.45 + this.random() * .45), vz * .5 + Math.sin(a) * .3, (.1 + this.random() * .2) * grow, y, 0, scale, true)
+    }
+    // Mist: soft puffs round the crown, hanging for a moment.
+    for (let i = 0, c = n(36 * b); i < c; i++) {
+      const a = this.random() * Math.PI * 2, r = R * (1 + this.random() * .8)
+      this.mistAt(x + Math.cos(a) * r, y + .4 + this.random() * R, z + Math.sin(a) * r, Math.cos(a) * (1 + this.random() * 2) * grow, .5 + this.random() * 1.5, Math.sin(a) * (1 + this.random() * 2) * grow, (1 + this.random() * 1.4) * grow, y, scale, 1.1 + this.random() * .9)
+    }
+    // A collar of white water round the ball at the surface, dense from the first frame and lying
+    // for two or three seconds: the base the crown rises out of, which reads by day as white foam
+    // on blue water where white drops on a pale sky do not.
+    this.ring(x, y, z, R * (1.4 + .6 * b) * scale, 1, 2.2 + 1.2 * b, 3)
+    // Foam: a strong ring at the rim and a wider, fainter one, both lingering.
+    this.ring(x, y, z, R * (2.2 + .8 * b) * scale, Math.min(1, .55 + .3 * b), 2.2 + 1.4 * b)
+    this.ring(x, y, z, R * (3.4 + 1.6 * b) * scale, Math.min(1, .3 + .25 * b), 3 + 1.6 * b)
+    return b
+  }
+
+  /** A soft foam ring spreading on the surface from (x, z); `soft` 3 a dense collar of white water instead. */
+  private ring(x: number, y: number, z: number, size: number, strength: number, life: number, soft = 1) {
+    const i = this.allocRing(), o = i * R, rr = this.rings
+    rr[o + RX] = x; rr[o + RY] = y + WAKE_LIFT; rr[o + RZ] = z; rr[o + RAGE] = 0; rr[o + RLIFE] = life
+    rr[o + RSIZE] = size; rr[o + RSTRENGTH] = strength; rr[o + RSOFT] = soft
   }
   /** A small ring where a drop of `size` (radius, m) landed. */
   private ripplet(x: number, y: number, z: number, size: number) {
@@ -521,8 +791,11 @@ export class SpraySim {
     if (speed < .3) { this.off(s); return }
     // A skimming ball throws water wider than the chord it dips: never narrower than a 15 cm dip.
     const half = ballPatch(s.ball, Math.max(sub, .15)) * .85 * scale * this.wakeWidth * this.foamWidth
-    // Faint at a drift, full by a brisk roll; a ball barely touching leaves a little less.
-    const strength = Math.min(1, .5 + speed / 8) * Math.min(1, .7 + sub * 2) * this.wakeStrength
+    // Nothing at a drift, full by a brisk roll; a ball barely touching leaves a little less. A big
+    // ball's patch is metres wide: drifting, it laid a short wide strip of full foam on the water,
+    // a pale rectangle, so the trail comes in with speed.
+    const roll = Math.min(1, Math.max(0, (speed - .3) / 2.2))
+    const strength = Math.min(1, .5 + speed / 8) * roll * roll * (3 - 2 * roll) * Math.min(1, .7 + sub * 2) * this.wakeStrength
     this.point(s.slot * ARMS + CENTRE, x, y, z, half, strength, Math.max(1.5, Math.min(4, 40 / Math.max(1, speed))) * this.foamLife, .3 + Math.min(.6, speed * .03), Math.max(.5, speed * 2.4 * this.foamLife / (this.cap.points - 2)), fresh)
   }
 
@@ -584,6 +857,7 @@ export class SpraySim {
     for (let i = 0; i < this.ringCount; i++) { this.rings[i * R + RX] += dx; this.rings[i * R + RZ] += dz }
     for (let i = 0; i < this.rippletCount; i++) { this.ripplets[i * R + RX] += dx; this.ripplets[i * R + RZ] += dz }
     for (const s of this.vehicles.values()) { s.x += dx; s.z += dz }
+    for (const c of this.crossings.values()) { c.x += dx; c.z += dz }
     this.version++
   }
 
@@ -604,7 +878,8 @@ export class SpraySim {
       }
       const size = mist ? d[o + DSIZE] * (1 + age * 1.6) : d[o + DSIZE]
       a[i * 4] = d[o + DX]; a[i * 4 + 1] = d[o + DY]; a[i * 4 + 2] = d[o + DZ]; a[i * 4 + 3] = size
-      b[i * 4] = d[o + DVX]; b[i * 4 + 1] = d[o + DVY]; b[i * 4 + 2] = d[o + DVZ]; b[i * 4 + 3] = mist ? alpha + 2 : alpha
+      // Mist flagged as alpha + 2, a sheet as alpha + 4.
+      b[i * 4] = d[o + DVX]; b[i * 4 + 1] = d[o + DVY]; b[i * 4 + 2] = d[o + DVZ]; b[i * 4 + 3] = mist ? alpha + 2 : d[o + DKIND] === 2 ? alpha + 4 : alpha
     }
     return n
   }
@@ -649,11 +924,18 @@ export class SpraySim {
    * a piece fades out toward where the ball left the water. The piece still being laid has no
    * end yet (Infinity): it runs on under the ball.
    */
+  private starts = new Float32Array(64)
   private ends = new Float32Array(64)
   private headRun = Infinity
   private pieceEnds(arm: number, head: boolean) {
     const P = this.cap.points, p = this.points, count = this.armCount[arm], start = this.armStart[arm]
-    if (this.ends.length < count) this.ends = new Float32Array(P)
+    if (this.ends.length < count) { this.starts = new Float32Array(P); this.ends = new Float32Array(P) }
+    let startRun = 0
+    for (let k = 0; k < count; k++) {
+      const o = (arm * P + (start + k) % P) * W
+      if (k === 0 || p[o + WLINK] === 0) startRun = p[o + WRUN]
+      this.starts[k] = startRun
+    }
     let k = count - 1, end = head ? Infinity : count ? p[(arm * P + (start + k) % P) * W + WRUN] : 0
     // Where the live head reaches along the newest piece, for the fade-in from the source.
     this.headRun = Infinity
@@ -683,8 +965,9 @@ export class SpraySim {
     // The wash spreads fast behind the hull; the crests stay thin.
     out[at + 3] = p[o + WWIDTH] * (1 + p[o + WAGE] * p[o + WSPREAD])
     // A soft trail holds its strength longer, fades out at the end of its life, and fades in
-    // and out over SOFT_END at the ends of each piece, so no piece starts or stops square.
-    const ends = smoothstep01(p[o + WRUN] / SOFT_END) * smoothstep01((this.ends[k] - p[o + WRUN]) / SOFT_END) * (this.ends[k] === Infinity ? smoothstep01((this.headRun - p[o + WRUN]) / HEAD_FADE) : 1)
+    // and out over SOFT_END at the ends of each piece (including after old points expire), so no
+    // piece starts or stops square.
+    const ends = smoothstep01((p[o + WRUN] - this.starts[k]) / SOFT_END) * smoothstep01((this.ends[k] - p[o + WRUN]) / SOFT_END) * (this.ends[k] === Infinity ? smoothstep01((this.headRun - p[o + WRUN]) / HEAD_FADE) : 1)
     out[at + 4] = p[o + WSTRENGTH] * Math.max(0, 1 - t) ** .6 * ends
     out[at + 5] = t
   }
