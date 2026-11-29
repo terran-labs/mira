@@ -99,6 +99,7 @@ export class ProceduralTerrain implements Terrain {
   afterCamera(): void {
     this.cameraLed = true
     this.followCamera()
+    this.volcanics.afterCamera()
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics

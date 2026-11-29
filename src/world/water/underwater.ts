@@ -20,7 +20,7 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, cameraPosition, exp, float, mix, mx_noise_float, normalize, output, positionView, positionWorld,
-  renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4,
+  renderGroup, select, sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../seaLevel'
@@ -124,7 +124,7 @@ export class Underwater {
       // pattern, for six sines a pixel. They fade with depth and are strongest just under the
       // surface, and are lit by the sun only.
       const below = causticLevel.sub(p.y)
-      const near = smoothstep(0.05, 0.6, below).mul(exp(below.mul(-0.07))).mul(smoothstep(160, 40, distance))
+      const near = smoothstep(0.05, 0.6, below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(40, 160, distance)))
       const caustic = float(0).toVar()
       If(near.mul(causticGain).mul(sunUp).greaterThan(0.002), () => {
         const q = p.xz.mul(0.55)
@@ -132,7 +132,7 @@ export class Underwater {
         const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
         const r = q.add(warp)
         const s = sin(r.x.mul(1.9).add(t)).add(sin(r.x.mul(-0.95).add(r.y.mul(1.65)).add(t.mul(1.13)))).add(sin(r.x.mul(-0.95).sub(r.y.mul(1.65)).sub(t.mul(0.87))))
-        const lines = smoothstep(0.4, 0.0, s.abs())
+        const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs()))
         // A slow second pattern dims and brightens the network so it never reads as a grid.
         const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
         caustic.assign(lines.mul(lines).mul(patch).mul(near).mul(causticGain).mul(sunUp).mul(1.8))
@@ -151,7 +151,12 @@ export class Underwater {
       const result = vec4(air).toVar()
       If(here.greaterThan(0.001), () => {
         const view = normalize(p.sub(cameraPosition))
-        const kept = exp(distance.mul(extinction).negate())
+        // For geometry above the water surface (such as distant mesas seen while straddling a wave),
+        // attenuate only along the fraction of the sight line actually beneath the surface.
+        const rise = p.y.sub(cameraPosition.y)
+        const underFrac = causticLevel.sub(cameraPosition.y).max(0).div(rise.max(1e-4)).min(1)
+        const waterDist = select(p.y.greaterThan(causticLevel).and(lava.lessThan(0.5)), distance.mul(underFrac), distance)
+        const kept = exp(waterDist.mul(extinction).negate())
         // Water: the object's colour, absorbed toward the water's hue, then in-scattered light.
         const hue = tint.div(tint.r.max(tint.g).max(tint.b).max(1e-4))
         const absorbed = lit.mul(mix(hue, vec3(1), kept))
@@ -160,7 +165,7 @@ export class Underwater {
         const shafts = float(0).toVar()
         If(causticGain.mul(sunUp).greaterThan(0.01).and(lava.lessThan(0.5)), () => {
           const slant = sunDirection.xz.div(sunDirection.y.max(0.25)).mul(0.75)
-          const reach = distance.min(28)
+          const reach = waterDist.min(28)
           for (const f of [0.15, 0.35, 0.6, 0.9]) {
             const at = cameraPosition.add(view.mul(reach.mul(f)))
             const uvS = at.xz.add(slant.mul(causticLevel.sub(at.y).max(0))).mul(0.12)

@@ -1,11 +1,15 @@
 /**
- * The waterline's drawn height follows the triangles the sea mesh really draws. Bug caught: the
- * clipmap's diagonal rule changes (clipmap.ts clipmapIndices) and the drawn height interpolates
- * across the other diagonal, so the line on the lens leaves the water's drawn edge by tens of pixels.
+ * Waterline surface geometry, triangle weight parity, lens lifecycle and shader safety invariants.
  */
+import * as THREE from 'three/webgpu'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { clipmapIndices } from '../../src/world/water/clipmap'
-import { cellTriangle } from '../../src/world/water/drawnSurface'
+import { cellTriangle, cellTriangleWeights } from '../../src/world/water/drawnSurface'
+import { waterDetail } from '../../src/world/water/params'
+import { VISUAL_DETAIL_MAX, cpuDetailHeight, mxPerlin3D } from '../../src/world/water/seaDetail'
+import { Waterline, waterLensDripSeconds, waterLensDrops } from '../../src/world/water/waterline'
 
 describe('drawn surface', () => {
   it('picks the same triangle of each cell as the clipmap draws', () => {
@@ -19,10 +23,132 @@ describe('drawn surface', () => {
       const tri = [vertex(index[t]), vertex(index[t + 1]), vertex(index[t + 2])]
       const ix = Math.min(...tri.map((p) => p[0])), iz = Math.min(...tri.map((p) => p[1]))
       const local = tri.map(([x, z]) => [x - ix, z - iz] as [number, number])
-      // A point well inside this triangle: its centroid nudged a little at random.
       const cu = local.reduce((s, p) => s + p[0], 0) / 3 + (r() - 0.5) * 0.1
       const cv = local.reduce((s, p) => s + p[1], 0) / 3 + (r() - 0.5) * 0.1
       expect(key(cellTriangle(ix, iz, cu, cv)), `cell ${ix},${iz}`).toBe(key(local))
+    }
+  })
+
+  it('interpolates the 3 active triangle corners identically to the 4-corner rule', () => {
+    let seed = 17
+    const r = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32)
+    const key = (t: [number, number][]) => t.map(([x, z]) => `${x},${z}`).sort().join(' ')
+    for (let n = 0; n < 200; n++) {
+      const ix = Math.floor((r() - 0.5) * 40), iz = Math.floor((r() - 0.5) * 40)
+      const u = r(), v = r()
+      const h00 = r(), h10 = r(), h01 = r(), h11 = r()
+      const grid: Record<string, number> = { '0,0': h00, '1,0': h10, '0,1': h01, '1,1': h11 }
+      const odd = (((ix + iz) % 2) + 2) % 2 === 1
+      const expected = odd
+        ? u + v < 1
+          ? h00 + u * (h10 - h00) + v * (h01 - h00)
+          : h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11)
+        : v > u
+          ? h00 + u * (h11 - h01) + v * (h01 - h00)
+          : h00 + u * (h10 - h00) + v * (h11 - h10)
+      const { corners, weights } = cellTriangleWeights(ix, iz, u, v)
+      expect(key(corners)).toBe(key(cellTriangle(ix, iz, u, v)))
+      expect(weights[0] + weights[1] + weights[2]).toBeCloseTo(1, 12)
+      for (const w of weights) {
+        expect(w).toBeGreaterThanOrEqual(-1e-12)
+        expect(w).toBeLessThanOrEqual(1 + 1e-12)
+      }
+      const actual = corners.reduce((sum, [cx, cz], i) => sum + grid[`${cx},${cz}`] * weights[i], 0)
+      expect(actual).toBeCloseTo(expected, 12)
+    }
+  })
+
+  it('tracks Waterline crossing, surfacing run-off visibility, aspect, and drop toggles cleanly', () => {
+    const scene = new THREE.Scene()
+    const wl = new Waterline(scene)
+    const cam = new THREE.PerspectiveCamera(60, 0.46, 0.25, 2000)
+    const tint = new THREE.Color(0x2fc4bd)
+    const prevDrops = waterLensDrops.value
+    const prevDrip = waterLensDripSeconds.value
+    try {
+      waterLensDrops.value = 1
+      waterLensDripSeconds.value = 1.5
+      // Dive underwater then emerge cleanly above the surface: sheet stays visible while dripping.
+      cam.position.set(0, -0.5, 0)
+      cam.updateMatrixWorld()
+      wl.update(cam, 0, 'water', tint, 0.016, 1, 0, 0)
+      cam.position.set(0, 5, 0)
+      cam.updateMatrixWorld()
+      wl.update(cam, 0, 'water', tint, 0.1, 0, 0, 0)
+      expect(wl.mesh.visible).toBe(true)
+
+      // Advance past water.lensDripSeconds: sheet hides cleanly.
+      for (let i = 0; i < 16; i++) wl.update(cam, 0, 'water', tint, 0.1, 0, 0, 0)
+      expect(wl.mesh.visible).toBe(false)
+
+      // Emergence with water.lensDrops === 0 shows no run-off sheet away from the crossing.
+      waterLensDrops.value = 0
+      cam.position.set(0, -0.5, 0)
+      wl.update(cam, 0, 'water', tint, 0.016, 0, 0, 0)
+      cam.position.set(0, 5, 0)
+      wl.update(cam, 0, 'water', tint, 0.05, 0, 0, 0)
+      expect(wl.mesh.visible).toBe(false)
+    } finally {
+      waterLensDrops.value = prevDrops
+      waterLensDripSeconds.value = prevDrip
+      wl.dispose()
+    }
+  })
+
+  it('keeps smoothstep bounds strictly ascending in waterline and underwater shaders', () => {
+    const files = [
+      'src/world/water/drawnSurface.ts',
+      'src/world/water/seaDetail.ts',
+      'src/world/water/waterline.ts',
+      'src/world/water/underwater.ts',
+    ]
+    const root = resolve(import.meta.dirname, '../..')
+    for (const rel of files) {
+      const src = readFileSync(resolve(root, rel), 'utf8')
+      expect(src).not.toMatch(/smoothstep\(\s*feather\s*,\s*feather\.negate\(\)/)
+      for (const m of src.matchAll(/smoothstep\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,/g)) {
+        expect(Number(m[1]), `${rel}: ${m[0]}`).toBeLessThan(Number(m[2]))
+      }
+    }
+  })
+
+  it('keeps mxPerlin3D deterministic, finite, and bounded within [-1, 1]', () => {
+    const samples: number[] = []
+    for (let i = -12; i <= 12; i++) {
+      const x = i * 0.37 - 1.25
+      const y = i * 0.61 + 2.5
+      const z = i * 0.19 - 0.75
+      const a = mxPerlin3D(x, y, z)
+      const b = mxPerlin3D(x, y, z)
+      expect(Number.isFinite(a)).toBe(true)
+      expect(a).toBe(b)
+      expect(a).toBeGreaterThanOrEqual(-1)
+      expect(a).toBeLessThanOrEqual(1)
+      samples.push(a)
+    }
+    const min = Math.min(...samples), max = Math.max(...samples)
+    expect(max - min).toBeGreaterThan(0.1)
+    expect(Number.isFinite(mxPerlin3D(0, 0, 0))).toBe(true)
+    expect(Number.isFinite(mxPerlin3D(-3, 7, -1))).toBe(true)
+  })
+
+  it('bounds cpuDetailHeight within VISUAL_DETAIL_MAX and honours detail toggle and 80 m fade', () => {
+    const detail = waterDetail as { value: boolean }
+    const prevDetail = detail.value
+    try {
+      detail.value = true
+      for (let i = 0; i < 40; i++) {
+        const vx = (i - 20) * 1.3
+        const vz = (i - 15) * 1.7
+        const h = cpuDetailHeight(vx, vz, 0, 0, 0.5, i * 0.25)
+        expect(Number.isFinite(h)).toBe(true)
+        expect(Math.abs(h)).toBeLessThanOrEqual(VISUAL_DETAIL_MAX + 1e-12)
+      }
+      expect(cpuDetailHeight(85, 0, 0, 0, 0.5, 4.2)).toBe(0)
+      detail.value = false
+      expect(cpuDetailHeight(1.5, 2.5, 0, 0, 0.5, 4.2)).toBe(0)
+    } finally {
+      detail.value = prevDetail
     }
   })
 })

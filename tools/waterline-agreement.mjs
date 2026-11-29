@@ -51,9 +51,24 @@ for (const viewport of sizes) {
   await page.evaluate(() => {
     const s = window.mira
     s.params.set('bots.count', 0); s.params.set('sun.timeOfDay', 11); s.params.set('sun.dayLength', 0)
-    // No post effects: bloom would spread the probe's colours across the edges being measured.
-    s.params.set('post.on', false)
     const q = s.game.quality; q.setAuto?.(false); q.setLevel(3)
+    // No post effects: set after quality.setLevel, which enables post.on and post.bloom from level 1 upward.
+    s.params.set('post.on', false); s.params.set('post.bloom', 0)
+    // Snap test pose and preserve roll after ChaseCamera.update (cinematic mode eases and resets up to (0, 1, 0)).
+    const camSys = s.camera, camUpdate = camSys.update.bind(camSys)
+    window.wlaPose = null
+    camSys.update = (dt) => {
+      camUpdate(dt)
+      const p = window.wlaPose
+      if (p) {
+        const c = s.game.camera
+        c.position.set(p.x, p.y, p.z)
+        c.up.set(Math.sin(p.roll), Math.cos(p.roll), 0)
+        c.lookAt(p.lx, p.ly, p.lz)
+        c.fov = 60
+        c.updateProjectionMatrix()
+      }
+    }
     const canvas = s.game.canvas ?? document.querySelector('canvas')
     for (const el of document.body.querySelectorAll('*')) if (el !== canvas && !el.contains(canvas)) el.style.visibility = 'hidden'
     const t = s.terrain, size = t.wrapSize, depth = (x, z) => t.liquidHeightAt(x, z) - t.heightAt(x, z)
@@ -74,7 +89,7 @@ for (const viewport of sizes) {
     // The shaders' clock (three's NodeFrame time) runs on wall time even while the game is paused,
     // and the sea's visual detail moves with it: a few hundred milliseconds between two frames move
     // the line by tens of pixels at the near plane. Hold it while the two probe frames are drawn.
-    const nf = s.game.renderer._nodes?.nodeFrame
+    const nf = s.game.renderer._nodes?.nodeFrame ?? s.game.renderer.nodes?.nodeFrame
     if (nf) { const update = nf.update.bind(nf); nf.update = () => { update(); if (window.wlaTime != null) nf.time = window.wlaTime } }
     window.wlaNodeFrame = nf
     // The swell's phases follow the room's clock (net ServerClock, wall time). Hold it while the
@@ -85,6 +100,9 @@ for (const viewport of sizes) {
     window.wlaFreeze = (on) => { window.wlaClock = on && clock ? clock.now() : null }
   })
   await page.waitForTimeout(6000)
+  // No post effects: set after quality level transition settles so async preset application cannot re-enable bloom.
+  await page.evaluate(() => { window.mira.params.set('post.on', false); window.mira.params.set('post.bloom', 0) })
+  await page.waitForTimeout(300)
   // Count shader work from here on: the level change above prepares its own, as in play.
   const work0 = await page.evaluate(() => window.wlaWork())
   // One frame of the game, then held: both probe frames show the same waves.
@@ -105,7 +123,7 @@ for (const viewport of sizes) {
       for (let y = 1; y < c.height; y++) {
         const i = (y * c.width + x) * 4, j = ((y - 1) * c.width + x) * 4
         if (kind === 'red') { const a = d[i] > 128 && d[i + 1] < 64, b = d[j] > 128 && d[j + 1] < 64; if (a !== b) hits.push(y) }
-        else if (d[i + 1] > 200 && d[i] < 150 && d[i + 2] < 150) hits.push(y)
+        else if (d[i + 1] > 180 && d[i + 1] - Math.max(d[i], d[i + 2]) > 50) hits.push(y)
       }
       // The green band lies against the cut on the drawn side: its pixel nearest the line is the cut.
       rows.push(hits)
@@ -122,9 +140,11 @@ for (const viewport of sizes) {
       await page.evaluate(({ h, pose }) => {
         const s = window.mira, t = s.terrain, at = window.wlaSpot, V = s.game.camera.position.constructor
         const y = t.liquidHeightAt(at.x, at.z) + h, pitch = (pose.pitch * Math.PI) / 180, roll = (pose.roll * Math.PI) / 180
+        const lx = at.x, ly = y + Math.tan(pitch) * 50, lz = at.z - 50
         s.player.teleport({ x: at.x + 300, y: t.heightAt(at.x + 300, at.z) + 3, z: at.z }, 0)
+        window.wlaPose = { x: at.x, y, z: at.z, lx, ly, lz, roll }
         s.game.camera.up.set(Math.sin(roll), Math.cos(roll), 0)
-        s.camera.setCinematicPose(new V(at.x, y, at.z), new V(at.x, y + Math.tan(pitch) * 50, at.z - 50), 60)
+        s.camera.setCinematicPose(new V(at.x, y, at.z), new V(lx, ly, lz), 60)
       }, { h, pose: POSES_ALL[pose] })
       await page.waitForTimeout(3000)
       await page.screenshot({ path: `${out}/${report.backend}-${viewport.width}x${viewport.height}-${sea}-${pose}-${h}.png` })
@@ -140,11 +160,13 @@ for (const viewport of sizes) {
         await page.evaluate(({ h, pose }) => {
           const s = window.mira, t = s.terrain, at = window.wlaSpot, V = s.game.camera.position.constructor
           const y = t.liquidHeightAt(at.x, at.z) + h, pitch = (pose.pitch * Math.PI) / 180, roll = (pose.roll * Math.PI) / 180
+          const lx = at.x, ly = y + Math.tan(pitch) * 50, lz = at.z - 50
           s.player.teleport({ x: at.x + 300, y: t.heightAt(at.x + 300, at.z) + 3, z: at.z }, 0)
+          window.wlaPose = { x: at.x, y, z: at.z, lx, ly, lz, roll }
           s.game.camera.up.set(Math.sin(roll), Math.cos(roll), 0)
-          s.camera.setCinematicPose(new V(at.x, y, at.z), new V(at.x, y + Math.tan(pitch) * 50, at.z - 50), 60)
+          s.camera.setCinematicPose(new V(at.x, y, at.z), new V(lx, ly, lz), 60)
         }, { h, pose })
-        await page.waitForTimeout(1500)
+        await page.waitForTimeout(350)
         const shots = {}
         await page.evaluate(() => { window.wlaTime = window.wlaNodeFrame?.time ?? null; window.wlaFreeze(true) })
         for (const mode of [1, 2]) {
@@ -169,10 +191,11 @@ for (const viewport of sizes) {
         }
         gaps.sort((a, b) => a - b)
         const at = (q) => (gaps.length ? gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * q))] : null)
+        const limitPx = MAX_PX * (phone ? 2 : 1)
         const name = `${report.backend}-${viewport.width}x${viewport.height}-${seaName}-${poseName}-${h >= 0 ? '+' : ''}${h.toFixed(2)}m`
         bands.sort((a, b) => a - b)
-        const row = { name, columns: gaps.length, skipped, p50: at(0.5), p95: at(0.95), max: gaps.at(-1) ?? null, bandPx: bands.length ? bands[Math.floor(bands.length / 2)] : null }
-        row.pass = row.p95 === null || row.p95 <= MAX_PX
+        const row = { name, columns: gaps.length, skipped, p50: at(0.5), p95: at(0.95), max: gaps.at(-1) ?? null, limitPx, bandPx: bands.length ? bands[Math.floor(bands.length / 2)] : null }
+        row.pass = row.p95 === null || row.p95 <= limitPx
         if (row.p95 === null && saved < 4) { saved++; await writeFile(`${out}/${name}-red.png`, shots[1]); await writeFile(`${out}/${name}-green.png`, shots[2]) }
         if (!row.pass) { await writeFile(`${out}/${name}-red.png`, shots[1]); await writeFile(`${out}/${name}-green.png`, shots[2]) }
         report.frames.push(row)

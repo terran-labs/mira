@@ -234,6 +234,7 @@ export class Volcanics implements System {
   private readonly wind = { x: 0, y: 0, z: 0 }
   /** Where each vent is drawn now; empty forces a placement. */
   private placedVents: { x: number; z: number }[] = []
+  private cameraLed = false
 
   /**
    * `exposure` reports the camera exposure in use (it rises at night) and `dayExposure` the
@@ -440,6 +441,34 @@ export class Volcanics implements System {
     return waterWaves.value ? this.newSea.material : this.waterSea.material
   }
 
+  /** Place the sea clipmap and drawn-sea lens band after the camera moves so both stay on the current frame. */
+  afterCamera(): void {
+    this.cameraLed = true
+    this.place()
+    this.syncDrawnSea(seaLevel())
+  }
+
+  private syncDrawnSea(level: number): void {
+    if (!this.builtNew) {
+      updateDrawnSea({ level, components: [], shoal: 0, cell: 1, near: false })
+      return
+    }
+    const cam = this.camera?.position
+    if (cam && this.clip && !this.seaIsLava) {
+      const field = liquidWaves(SEA_BODY)
+      const depth = level - this.sampler.heightAt(wrapCoord(cam.x, this.sampler.data.size), wrapCoord(cam.z, this.sampler.data.size))
+      let reach = VISUAL_DETAIL_MAX
+      for (const c of field.components) reach += Math.abs(c.amplitude)
+      updateDrawnSea({
+        level, components: field.components, shoal: shoal(depth, field),
+        cell: CLIPMAP_LAYOUTS[Math.max(0, Math.min(5, this.clipLevel))].base,
+        near: !SEA_BODY.frozen && depth > 0 && Math.abs(cam.y - level) < LENS_BAND + reach,
+        camX: cam.x, camZ: cam.z,
+        nearReach: ((this.camera as THREE.PerspectiveCamera)?.near ?? 0.5) * 2.5,
+      })
+    } else updateDrawnSea({ level, components: [], shoal: 0, cell: 1, near: false })
+  }
+
   update(dt: number): void {
     // The sea glides to a new level (world/seaLevel.ts); the surfaces below follow it every
     // frame. The bed texture and the river mouths bake the level in, so they rebuild once,
@@ -451,7 +480,7 @@ export class Volcanics implements System {
         (level !== this.builtSea && seaSettled()))) ||
       // The clipmap's layout follows the quality level; the old water uses chunks, lava does not.
       (Math.round(qualityLevel.value) !== this.bodyLevel) || (!this.builtNew && this.seaIsLava !== this.builtLavaSea)) this.rebuild()
-    this.place()
+    if (!this.cameraLed) this.place()
     // The sea kind is a live slider: swap the look the moment it changes.
     const want = this.seaMaterial()
     for (const s of this.sea) {
@@ -477,23 +506,10 @@ export class Volcanics implements System {
       this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0)
       for (const w of [this.newSea, this.newStill, this.newRiver]) w.setEnvironment(this.scene.environment)
       this.newSea.update(level)
-      // The drawn sea at the lens, for the waterline and the underwater look (water/drawnSurface.ts):
-      // the same waves, cells and shoaling the sea mesh draws with there.
-      const cam = this.camera?.position
-      if (cam && this.clip && !this.seaIsLava) {
-        const field = liquidWaves(SEA_BODY)
-        const depth = level - this.sampler.heightAt(wrapCoord(cam.x, this.sampler.data.size), wrapCoord(cam.z, this.sampler.data.size))
-        let reach = VISUAL_DETAIL_MAX
-        for (const c of field.components) reach += Math.abs(c.amplitude)
-        updateDrawnSea({
-          level, components: field.components, shoal: shoal(depth, field),
-          cell: CLIPMAP_LAYOUTS[Math.max(0, Math.min(5, this.clipLevel))].base,
-          near: !SEA_BODY.frozen && depth > 0 && Math.abs(cam.y - level) < LENS_BAND + reach,
-        })
-      } else updateDrawnSea({ level, components: [], shoal: 0, cell: 1, near: false })
       this.newStill.update(0)
       this.newRiver.update(0)
     }
+    if (!this.cameraLed) this.syncDrawnSea(level)
     this.lavaStill.update(dt, 0, dim)
     this.lavaRiver.update(dt, 0, dim)
     if (this.camera) { this.emitters.listener.x = this.camera.position.x; this.emitters.listener.y = this.camera.position.y; this.emitters.listener.z = this.camera.position.z }

@@ -557,10 +557,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const below = mix(mirror.add(shallowColour.mul(edgeGlow.mul(0.8))), skyBelow, window).mul(liquidDaylightNode)
   const fromAbove = faceDirection.mul(0.5).add(0.5)
   material.colorNode = mix(vec3(0), above, fromAbove)
-  // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at
-  // the near plane, the drawn edge of the water on the lens, in green.
-  const atCut = positionView.z.negate().lessThan(cameraNear.mul(1.02))
-  material.emissiveNode = select(waterlineProbe.equal(2).and(atCut), vec3(0, 60, 0), below.mul(float(1).sub(fromAbove)))
+  material.emissiveNode = below.mul(float(1).sub(fromAbove))
   // Inside the window the bright sky is the surface's own colour: mostly opaque so it reads
   // as a window of light rather than the fogged sky dome behind it.
   // The underside only exists for a camera in the water; from above it would be the far sea
@@ -587,6 +584,18 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   hazeCurve(material)
   // From Medium up, what lies under the surface wobbles with it (refraction.ts).
   refractThrough(material, { x: sx, z: sz }, depth)
+  // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at
+  // the near plane, the drawn edge of the water on the lens, as opaque green below bloom
+  // threshold so ACES tone mapping, refraction and fog never wash it white or spread it.
+  const atCut = positionView.z.negate().lessThan(cameraNear.mul(1.02))
+  const probeCut = waterlineProbe.equal(2).and(atCut)
+  type OutputSetup = (this: unknown, builder: unknown, output: THREE.Node) => THREE.Node
+  const matOut = material as unknown as { setupOutput: OutputSetup }
+  const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
+  matOut.setupOutput = function probeOutput(builder, output) {
+    const out = prevOutput.call(this, builder, output)
+    return select(probeCut, vec4(0, 2.2, 0, 1), out)
+  }
 
   return {
     material,

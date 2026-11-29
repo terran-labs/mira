@@ -83,14 +83,7 @@ export const patchAt = (xz: THREE.Node<'vec2'>) => {
   return mix(float(1), smoothstep(-0.55, 0.3, n), patchiness)
 }
 
-/**
- * Visual-only detail near the camera: the longer chop as real ripples (visualDetailHeight is
- * its CPU twin). Normalised so it can never move the drawn sea more than VISUAL_DETAIL_MAX from
- * the surface the physics floats on. Phase-warped by the same noise as the chop's normals, so
- * the shapes you see are the ones the light picks out. Nothing at the levels without detail.
- */
-export const detailHeight = (w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: THREE.Node<'float'> = patchAt(w)) => {
-  const near = smoothstep(80, 20, w.sub(cameraPosition.xz).length())
+function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: THREE.Node<'float'>) {
   const strength = chop.mul(visual).clamp(0, 1).mul(detailOn)
   const q = vec3(w.x.mul(0.3), w.y.mul(0.3), time.mul(0.6))
   const wx = mx_noise_float(q)
@@ -106,6 +99,95 @@ export const detailHeight = (w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, p
     d = d.add(sin(arg).mul(a).mul(smoothstep(cell.mul(3), cell.mul(5), float(length))))
   })
   const patch = float(0.35).add(patchHere.mul(0.65))
-  return d.mul(VISUAL_DETAIL_MAX / total).mul(strength).mul(patch).mul(near)
+  return d.mul(VISUAL_DETAIL_MAX / total).mul(strength).mul(patch)
+}
+
+/**
+ * CPU twin of Three.js TSL `mx_perlin_noise_float` for 3D inputs (`mx_hash_int_2` + `mx_gradient_float_1`),
+ * matching shader Perlin noise bit-for-bit so CPU-baked near-plane patches agree with the sea mesh.
+ */
+const MX_HASH_SEED3 = (0xdeadbeef + (3 << 2) + 13) >>> 0
+const rotl32 = (x: number, k: number): number => ((x << k) | (x >>> (32 - k))) >>> 0
+function bjfinal(aIn: number, bIn: number, cIn: number): number {
+  let a = aIn >>> 0, b = bIn >>> 0, c = cIn >>> 0
+  c = (c ^ b) >>> 0; c = (c - rotl32(b, 14)) >>> 0
+  a = (a ^ c) >>> 0; a = (a - rotl32(c, 11)) >>> 0
+  b = (b ^ a) >>> 0; b = (b - rotl32(a, 25)) >>> 0
+  c = (c ^ b) >>> 0; c = (c - rotl32(b, 16)) >>> 0
+  a = (a ^ c) >>> 0; a = (a - rotl32(c, 4)) >>> 0
+  b = (b ^ a) >>> 0; b = (b - rotl32(a, 14)) >>> 0
+  c = (c ^ b) >>> 0; c = (c - rotl32(b, 24)) >>> 0
+  return c
+}
+const hashInt3 = (x: number, y: number, z: number): number =>
+  bjfinal((MX_HASH_SEED3 + (x | 0)) >>> 0, (MX_HASH_SEED3 + (y | 0)) >>> 0, (MX_HASH_SEED3 + (z | 0)) >>> 0)
+
+function grad3(hash: number, x: number, y: number, z: number): number {
+  const h = hash & 15
+  const u = h < 8 ? x : y
+  const v = h < 4 ? y : h === 12 || h === 14 ? x : z
+  return ((h & 1) !== 0 ? -u : u) + ((h & 2) !== 0 ? -v : v)
+}
+const fadeQuintic = (t: number): number => t * t * t * (t * (t * 6 - 15) + 10)
+const smooth01 = (a: number, b: number, x: number): number => {
+  const u = Math.min(1, Math.max(0, (x - a) / (b - a)))
+  return u * u * (3 - 2 * u)
+}
+
+export function mxPerlin3D(px: number, py: number, pz: number): number {
+  const fx0 = Math.floor(px), fy0 = Math.floor(py), fz0 = Math.floor(pz)
+  const X = fx0 | 0, Y = fy0 | 0, Z = fz0 | 0
+  const fx = px - fx0, fy = py - fy0, fz = pz - fz0
+  const u = fadeQuintic(fx), v = fadeQuintic(fy), w = fadeQuintic(fz)
+  const v0 = grad3(hashInt3(X, Y, Z), fx, fy, fz)
+  const v1 = grad3(hashInt3((X + 1) | 0, Y, Z), fx - 1, fy, fz)
+  const v2 = grad3(hashInt3(X, (Y + 1) | 0, Z), fx, fy - 1, fz)
+  const v3 = grad3(hashInt3((X + 1) | 0, (Y + 1) | 0, Z), fx - 1, fy - 1, fz)
+  const v4 = grad3(hashInt3(X, Y, (Z + 1) | 0), fx, fy, fz - 1)
+  const v5 = grad3(hashInt3((X + 1) | 0, Y, (Z + 1) | 0), fx - 1, fy, fz - 1)
+  const v6 = grad3(hashInt3(X, (Y + 1) | 0, (Z + 1) | 0), fx, fy - 1, fz - 1)
+  const v7 = grad3(hashInt3((X + 1) | 0, (Y + 1) | 0, (Z + 1) | 0), fx - 1, fy - 1, fz - 1)
+  const lx0 = v0 + (v1 - v0) * u
+  const lx1 = v2 + (v3 - v2) * u
+  const ly0 = lx0 + (lx1 - lx0) * v
+  const lx2 = v4 + (v5 - v4) * u
+  const lx3 = v6 + (v7 - v6) * u
+  const ly1 = lx2 + (lx3 - lx2) * v
+  return (ly0 + (ly1 - ly0) * w) * 0.9820
+}
+
+/** CPU twin of `detailHeight` at world vertex `(vx, vz)`, for the near-plane CPU height patch. */
+export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: number, cell: number, t: number): number {
+  if (!waterDetail.value) return 0
+  const strength = Math.min(1, Math.max(0, waterChop.value * (0.55 + 0.9 * prevailingWindStrength()) * waterWaveVisual.value))
+  if (strength <= 0) return 0
+  const dist = Math.hypot(vx - camX, vz - camZ)
+  const near = 1 - smooth01(20, 80, dist)
+  if (near <= 0) return 0
+  const patchN = mxPerlin3D(vx * PATCH_FREQUENCY, vz * PATCH_FREQUENCY, t * PATCH_RATE)
+  const patchHere = 1 + (smooth01(-0.55, 0.3, patchN) - 1) * waterGusts.value
+  const wx = mxPerlin3D(vx * 0.3, vz * 0.3, t * 0.6)
+  const wz = mxPerlin3D(vx * 0.3 + 17.3, vz * 0.3 + 5.1, t * 0.6)
+  let d = 0, total = 0
+  for (let i = 0; i < CHOP.length; i++) {
+    const [length, heading, steepness] = CHOP[i]
+    if (length < DETAIL_GEOMETRY_LENGTH) continue
+    const k = (Math.PI * 2) / length, a = steepness / k
+    total += a
+    const arg = vx * (k * Math.cos(heading)) + vz * (k * Math.sin(heading)) + t * Math.sqrt(9.81 * k) + wx * WARP[i][0] + wz * WARP[i][1]
+    d += Math.sin(arg) * a * smooth01(3 * cell, 5 * cell, length)
+  }
+  return total > 0 ? (d / total) * VISUAL_DETAIL_MAX * strength * (0.35 + 0.65 * patchHere) * near : 0
+}
+
+/**
+ * Visual-only detail near the camera: the longer chop as real ripples (visualDetailHeight is
+ * its CPU twin). Normalised so it can never move the drawn sea more than VISUAL_DETAIL_MAX from
+ * the surface the physics floats on. Phase-warped by the same noise as the chop's normals, so
+ * the shapes you see are the ones the light picks out. Nothing at the levels without detail.
+ */
+export const detailHeight = (w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: THREE.Node<'float'> = patchAt(w)) => {
+  const near = float(1).sub(smoothstep(20, 80, w.sub(cameraPosition.xz).length()))
+  return detailSum(w, cell, patchHere).mul(near)
 }
 
