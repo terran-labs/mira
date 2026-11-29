@@ -96,6 +96,20 @@ export const JET_PRESETS = definePresets('Jet', [
 export const JET_LIFT_KEYS: 1 | -1 = 1
 const clamp = THREE.MathUtils.clamp
 const lerp = (a:number,b:number,t:number)=>THREE.MathUtils.lerp(a,b,clamp(t,0,1))
+/** Hover self-righting torque per degree of tilt per kg, with a small-angle floor. */
+export const HOVER_RIGHTING_PER_MASS = 0.2
+export const HOVER_RIGHTING_MIN_DEG = 15
+const WORLD_UP = new THREE.Vector3(0, 1, 0)
+const RIGHTING_SCRATCH = new THREE.Vector3()
+/**
+ * Hover self-righting torque toward world up. Clamping the degree factor at
+ * HOVER_RIGHTING_MIN_DEG keeps small wave tilts linear rather than quadratic
+ * (|cross| * deg) without changing large-angle manoeuvring above that threshold.
+ */
+export function hoverRightingTorque(up: THREE.Vector3, mass: number, out = new THREE.Vector3()): THREE.Vector3 {
+  const deg = Math.max(HOVER_RIGHTING_MIN_DEG, up.angleTo(WORLD_UP) * 180 / Math.PI)
+  return out.crossVectors(up, WORLD_UP).multiplyScalar(deg * HOVER_RIGHTING_PER_MASS * mass)
+}
 const hullVertices = new Float32Array([-1.086619, -0.316382, -1.978747, 0.0, 0.543169, -2.110775, 0.0, -0.324233, -3.398361, 0.0, 0.482615, 1.50864, -3.851598, 0.125607, 1.143191, 0.0, -0.589476, -2.522558, 0.0, -0.636839, 0.479384, 0.0, -0.166176, 2.98234, -2.551439, 0.855675, 3.431675, 1.086619, -0.316382, -1.978747, 3.851598, 0.125607, 1.143191, 2.551439, 0.855675, 3.431675])
 /** The main nozzle, where flight thrust acts, at the design size (scaled by the jet's size). */
 const NOZZLE_AT_DESIGN = new THREE.Vector3(0,0,2.971839)
@@ -276,8 +290,10 @@ export class Jet extends Vehicle {
         // Half throttle balances weight (hoverThrustFactor 2); tilt and vertical speed correct it.
         const hold=clamp(.5/Math.max(.3,up.y)-velocity.y*.15,0,1)
         // Fade the hold out near the ground. A jet resting on its gear (hull about 1.3 m up)
-        // must keep its weight, or it is frictionless and slides down any slope.
-        const nearGround=clamp((position.y-this.terrain.heightAt(position.x,position.z)-1.6*this.size)/this.size,0,1)
+        // must keep its weight, or it is frictionless and slides down any slope. Also treat
+        // active landing-gear contact as on the ground so a tilted craft's elevated COM never
+        // keeps hover hold pushing it across a slope.
+        const nearGround=this.gearHasContact()?0:clamp((position.y-this.terrain.heightAt(position.x,position.z)-1.6*this.size)/this.size,0,1)
         input.z=lerp(input.z,hold,jetHoverHold.value*nearGround);this.smoothed.z=input.z
         // Into the command as well, as neutralThrottle does in flight: it is what this jet flies,
         // so other players' copies draw its plume and the HUD shows its thrust.
@@ -294,7 +310,7 @@ export class Jet extends Vehicle {
       input.z=Math.max(0,input.z)
       // terra.jet.prefab: hoverThrustFactor=2, hoverSteerFactor=4, hoverAngDrag=2.
       this.body.addForce(up.clone().multiplyScalar(input.z*2*weight),true)
-      this.body.addTorque(up.clone().cross(new THREE.Vector3(0,1,0)).multiplyScalar(up.angleTo(new THREE.Vector3(0,1,0))*180/Math.PI*.2*mass),true)
+      this.body.addTorque(hoverRightingTorque(up,mass,RIGHTING_SCRATCH),true)
       torque(input.y*mass*4,clamp(input.x+input.w,-1,1)*mass*4,-input.x*mass*4)
       drag=jetHoverDrag.value*speed*(this.input.brakes?7:1)
       angularDrag=this.input.brakes?10:2
@@ -398,8 +414,7 @@ export class Jet extends Vehicle {
       const k=clamp(1-forward/(jetStall.value*jetHandover.value),0,1)*clamp(throttle/.5,0,1)
       if(k>0){
         this.body.addForce({x:0,y:k*(weight-velocity.y*mass*1.5),z:0},true)
-        const level=new THREE.Vector3(0,1,0)
-        this.body.addTorque(up.clone().cross(level).multiplyScalar(up.angleTo(level)*180/Math.PI*.2*mass*k),true)
+        this.body.addTorque(hoverRightingTorque(up,mass,RIGHTING_SCRATCH).multiplyScalar(k),true)
       }
     }
   }

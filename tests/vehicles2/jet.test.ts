@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { initPhysics, RAPIER } from '../../src/core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { Jet, JET_LIFT_KEYS, jetFlightThrust, jetHoverHold } from '../../src/vehicles/Jet'
 import { jetScale } from '../../src/vehicles/jetgen/size'
 import type { GameJet } from '../../src/vehicles/jetgen/GameJet'
@@ -211,6 +211,47 @@ describe('Jet hover and flight',()=>{
   expect(v.body.linvel().y).toBeLessThan(-3)
   expect((v as unknown as {holdReleased:boolean}).holdReleased).toBe(true)
   v.dispose();h.world.free()
+ })
+
+ it('levels cleanly from a small tilt without creeping, and keeps hover hold off when resting on a slope', () => {
+  const h = harness()
+  const v = new Jet(h.game, h.terrain, new THREE.Vector3(0, 30, 0))
+  v.isLocal = false
+  try {
+   h.step(v, 50)
+   v.body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 3 * Math.PI / 180), true)
+   v.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+   v.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+   h.step(v, Math.round(3 / FIXED_DT))
+   const r = v.body.rotation()
+   const up = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w))
+   const tiltDeg = up.angleTo(new THREE.Vector3(0, 1, 0)) * 180 / Math.PI
+   const lv = v.body.linvel()
+   expect(tiltDeg).toBeLessThan(0.25)
+   expect(Math.hypot(lv.x, lv.z)).toBeLessThan(1.5)
+  } finally { v.dispose(); h.world.free() }
+
+  const slopeRad = 30 * Math.PI / 180
+  const sh = harness(9.81, false)
+  sh.terrain.heightAt = (_x, z) => z * Math.tan(slopeRad)
+  const qSlope = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(-1, 0, 0), slopeRad)
+  sh.world.createCollider(
+   RAPIER.ColliderDesc.cuboid(200, 0.5, 200)
+    .setTranslation(0, -0.5 * Math.cos(slopeRad), 0.5 * Math.sin(slopeRad))
+    .setRotation({ x: qSlope.x, y: qSlope.y, z: qSlope.z, w: qSlope.w })
+    .setFriction(1)
+    .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
+  )
+  sh.world.step()
+  const sv = new Jet(sh.game, sh.terrain, new THREE.Vector3(0, 1.45 * jetScale(), 0))
+  sv.isLocal = false
+  try {
+   sh.step(sv, 60)
+   const p0 = sv.body.translation()
+   sh.step(sv, Math.round(4 / FIXED_DT))
+   const p1 = sv.body.translation()
+   expect(p1.y - p0.y).toBeLessThan(0.2)
+  } finally { sv.dispose(); sh.world.free() }
  })
 
 })

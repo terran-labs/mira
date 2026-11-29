@@ -7,6 +7,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
+import { setWeatherClock } from '../../src/world/weather'
 import { decodeState, encodeState } from '../../shared/protocol'
 import { emptyInput } from '../../src/core/Input'
 import {
@@ -16,7 +17,12 @@ import { SKIP_KINDS, airborneEnergies, coastFor, planingEndsWithin, skipCount, s
 
 beforeAll(initPhysics)
 const IDS = ['water.skip.planingScale', 'water.skip.minSpeed', 'water.skip.angle', 'water.skip.keep', 'water.skip.friction', 'water.buggy.planing']
-afterEach(() => { for (const id of IDS) params.set(id, params.get(id)!.def.default) })
+/** 2026-11-28 18:48:00 PST, the sea state that reproduced issue #55 jet skipping from rest. */
+const ISSUE_55_CLOCK = Date.parse('2026-11-29T02:48:00Z') / 1000
+afterEach(() => {
+  for (const id of IDS) params.set(id, params.get(id)!.def.default)
+  setWeatherClock(() => Date.now() / 1000)
+})
 
 /** A fast, shallow entry: three times the planing speed, a third of the angle window. */
 const fast = (planing: number) => planing * 3
@@ -147,6 +153,7 @@ describe('vehicles skipping on water', () => {
   })
 
   it('resting in waves for a minute, no vehicle leaves the surface or gains speed', () => {
+    setWeatherClock(() => ISSUE_55_CLOCK)
     for (const kind of SKIP_KINDS) {
       const r = skipLaunch(kind, 0, 0, { waves: 'sea', clearance: 0 })
       try {
@@ -169,6 +176,25 @@ describe('vehicles skipping on water', () => {
         }
       } finally { r.dispose() }
     }
+  }, 120_000)
+
+  it('a jet resting in sea waves across sea states stays calm without skipping, while fast shallow entries still skip', () => {
+    for (const weatherAt of [ISSUE_55_CLOCK, ISSUE_55_CLOCK + 15, ISSUE_55_CLOCK - 300]) {
+      setWeatherClock(() => weatherAt)
+      const r = skipLaunch('jet', 0, 0, { waves: 'sea', clearance: 0 })
+      try {
+        coastFor(r, 60)
+        expect(r.trace.every((s) => s.skipping === 0 && s.finite)).toBe(true)
+        expect(Math.max(0, ...r.trace.map((s) => s.speed))).toBeLessThan(skipMinSpeed.value * 0.8)
+        const settled = r.trace.filter((s) => s.t > 5).map((s) => s.y)
+        expect(Math.max(...settled) - Math.min(...settled)).toBeLessThanOrEqual(params.get('water.waveHeight')!.value as number)
+      } finally { r.dispose() }
+    }
+    const entry = skipLaunch('jet', fast, shallow())
+    try {
+      coastFor(entry, 6)
+      expect(skipCount(entry.trace)).toBeGreaterThanOrEqual(1)
+    } finally { entry.dispose() }
   }, 120_000)
 
   it('retuning is the registry alone: an entry speed above the launch stops the skip', () => {

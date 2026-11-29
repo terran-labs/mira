@@ -22,7 +22,7 @@
 import * as THREE from 'three/webgpu'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
-import { jetControlResponse, jetDrag, jetFlightThrust, jetSteer } from '../../vehicles/Jet'
+import { hoverRightingTorque, jetControlResponse, jetDrag, jetFlightThrust, jetSteer } from '../../vehicles/Jet'
 import { FIXED_DT } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
@@ -75,8 +75,6 @@ export const jetPilotTuning = {
 
 /** Jet torque per unit input in hover mode: terra.jet.prefab hoverSteerFactor 4 times mass. */
 const STEER_PER_MASS = 4
-/** Jet self righting torque per degree of tilt, per kilogram (Jet.ts hover mode). */
-const RIGHTING_PER_MASS = 0.2
 /** Jet angular drag in hover mode, per second; the attitude loop already gets this damping. */
 const HOVER_ANGULAR_DRAG = 2
 /** Forward flight torque per unit input at full authority (Jet.ts: mass x jet.steer x .2 or .75 x jet.controlResponse), read live. */
@@ -109,7 +107,6 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   const pos = new THREE.Vector3(), vel = new THREE.Vector3(), angvel = new THREE.Vector3()
   const up = new THREE.Vector3(), forward = new THREE.Vector3(), wantUp = new THREE.Vector3()
   const error = new THREE.Vector3(), torque = new THREE.Vector3(), righting = new THREE.Vector3()
-  const worldUp = new THREE.Vector3(0, 1, 0)
   // The jet is drawn and collides at jet.length (jetgen/size.ts): its gear height scales with it.
   const gearHeight = GEAR_HEIGHT_AT_DESIGN * ((vehicle as { size?: number }).size ?? 1)
   const inertia = new THREE.Vector3()
@@ -261,10 +258,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     // Wanted angular acceleration (world), tilt axes only; yaw is handled below.
     torque.copy(error).multiplyScalar(kp).addScaledVector(angvel, -kd)
     // Cancel the jet's own self righting torque, which pulls up toward world up.
-    righting.crossVectors(up, worldUp)
-    const tilt = up.angleTo(worldUp) / DEG
-    // Jet.ts uses the unnormalised cross product: magnitude sin(tilt) times tilt in degrees.
-    righting.multiplyScalar(tilt * RIGHTING_PER_MASS * mass)
+    hoverRightingTorque(up, mass, righting)
     torque.applyQuaternion(inv)
     righting.applyQuaternion(inv)
     const authority = mass * STEER_PER_MASS
