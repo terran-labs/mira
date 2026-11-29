@@ -1,18 +1,14 @@
 /**
- * Build plugin: tell the loading veil how many bytes a first visit downloads before the first
- * frame, so its bar can show the download as a true fraction (index.html, the veil's bootstrap).
+ * Build plugin: tell the loading veil how many bytes a first visit downloads before the lobby
+ * opens, so its bar can show the download as a true fraction (index.html, the veil's bootstrap).
  *
- * The startup set is what the page needs before it can draw:
+ * The startup set is what the page needs before the lobby appears:
  *   - the document itself (index.html, after this plugin has written the total into it);
  *   - the entry script and every chunk it imports statically, with the CSS those chunks import;
- *   - the physics engine's WebAssembly (tools/rapier-wasm.mjs);
  *   - the fonts the veil's own text is set in (VEIL_FONTS), which the startup CSS declares.
- * Not in it: source maps, chunks imported only dynamically (the glass shader, tuners), the
- * audio worklets, the module workers (a worker's script is not one of the page's resource
- * entries, so the veil could never count it, and the planet map's starts after loading), the
- * other font weights (fetched when text set in them is first shown, after the veil) and
- * anything else fetched after play starts. Measured 25 November 2026: on every load, cold and
- * cached, desktop and phone, exactly these were absent when the first frame was drawn.
+ * Not in it: the physics engine's WebAssembly (the lobby opens while it loads in place),
+ * source maps, chunks imported only dynamically (the glass shader, tuners), the audio
+ * worklets, the module workers, and font weights fetched after the veil.
  *
  * Sizes are decoded sizes, the file's own bytes, because that is what the browser reports as
  * decodedBodySize whatever the transfer encoding: a server that sends Brotli where the build
@@ -60,10 +56,6 @@ export function startupFiles(bundle, publicFile) {
     queue.push(...chunk.imports)
     for (const css of chunk.viteMetadata?.importedCss ?? []) if (byName.has(css)) add(css, size(byName.get(css)))
   }
-  // The physics engine's binary, fetched from the page's head (tools/rapier-wasm.mjs).
-  const wasm = [...byName.keys()].filter(file => /(^|\/)rapier_wasm3d_bg-[\w-]+\.wasm$/.test(file))
-  if (wasm.length !== 1) throw new Error(`Expected exactly 1 Rapier .wasm in the startup set, found ${wasm.length}`)
-  add(wasm[0], size(byName.get(wasm[0])))
   // The veil's fonts, which the startup CSS must declare. Public files, so not in the bundle.
   const declared = new Set()
   for (const [path] of files) {

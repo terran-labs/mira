@@ -47,4 +47,27 @@ describe('emerge cue', () => {
       expect(emerges()).toBe(0)
     })
   }
+
+  it('drops removed remote vehicles in fixedUpdate before reading linvel', () => {
+    const position = { x: 0, y: 0, z: 0 }
+    const removed = {
+      kind: 'buggy', zorbed: false, object: { position },
+      body: {
+        isValid: () => false,
+        linvel: () => { throw new Error('removed body read') },
+      },
+      wingsOpen: false, landedThisStep: false, landingImpact: 0, wheelsGrounded: 0,
+    }
+    const dispose = vi.fn(), disconnect = vi.fn()
+    const audio = Object.assign(Object.create(GameAudio.prototype), {
+      context: { state: 'running', currentTime: 1 }, enabled: true, paused: false, local: undefined,
+      crashes: new CrashWatcher(), cueStops: new Set(), events: new Map([[removed, { wings: false, landed: false, liquid: null, planingAt: -Infinity, under: false, deepest: 0 }]]),
+      remote: new Map([[removed, { engine: { dispose }, panner: { disconnect } }]]),
+      impactSeed: 0, output: () => ({ node: {}, dispose: vi.fn() }), cue: vi.fn(),
+    }) as any
+    expect(() => audio.fixedUpdate()).not.toThrow()
+    expect(dispose).toHaveBeenCalledTimes(1)
+    expect(audio.remote.size).toBe(0)
+    expect(audio.events.size).toBe(0)
+  })
 })

@@ -8,11 +8,13 @@
  * more, there is exactly one Rapier .wasm of the package's size, and index.html starts its
  * download from the head.
  * In each browser: a healthy start fetches that file once, served as application/wasm, and
- * compiles it by streaming, never from bytes decoded in the page. With the first two requests
- * failed (phone and desktop) the veil shows the retry line and the game starts by itself, the
- * retries bypassing the cache and the engine instantiated once. With every request failed the
- * veil, still up and with no error card, shows the final message and Try again after five
- * tries; with the file reachable again Try again starts the game without a reload.
+ * compiles it by streaming, never from bytes decoded in the page. In flaky and blocked cases the
+ * lobby opens without the engine (no failure veil). With the first two requests failed (phone and
+ * desktop), the gate retries automatically bypassing the cache and the engine instantiates once.
+ * With every request failed (phone and desktop), Settings works in the open lobby, tapping a world
+ * waits with the calm status line (after five tries showing the persistent-failure message and Try
+ * again now clear of corner docks), and unblocking + Try again now enters the world on the same
+ * page without a reload.
  * Screenshots of each in the shot directory.
  * Prints one JSON line per case and exits non zero if anything fails.
  */
@@ -94,29 +96,59 @@ for (const name of which === 'both' ? ['chrome', 'webkit'] : [which]) {
         report({ browser: name, size, case: 'healthy start', loadMs: Date.now() - t0, responses, compiles: s.wasm, backend: s.backend, phases: s.phases, firstDrawMs: s.firstDrawMs, errors },
           ok && streamed && fromBytes.length === 0 && responses.length === 1 && responses[0].status === 200 && /^application\/wasm\b/.test(responses[0].type) && s.fatal === 'none' && !errors.length)
       } else if (kind === 'flaky') {
-        // The retry line, shown on the veil while it waits to try again.
-        const sawLine = await page.waitForFunction(() => document.documentElement.dataset.bootRetry === 'retrying', null, { timeout: 30000 }).then(() => true, () => false)
-        await page.waitForTimeout(450) // the line's 0.4 s fade
-        const during = await veil()
-        await page.screenshot({ path: `${shots}/${tag}-retrying.png` })
+        // The lobby opens while physics retries in place, and the world finishes loading by itself.
+        const lobby = await page.waitForFunction(() => document.documentElement.dataset.boot === 'done' && !!window.mira?.shell?.galaxy, null, { timeout: 30000 }).then(() => true, () => false)
         const ok = await started(page)
-        const after = await page.evaluate(() => ({ wasm: window.__wasm, fetches: window.__wasmFetches, retry: document.documentElement.dataset.bootRetry ?? null, fatal: getComputedStyle(document.getElementById('fatal')).display }))
-        report({ browser: name, size, case: 'first two downloads fail', loadMs: Date.now() - t0, during, requests: requests.length, cacheModes: after.fetches, responses, instantiations: instantiations(after.wasm), errors },
-          sawLine && /did not download\. Trying again/.test(during.line ?? '') && Number(during.lineOpacity) > 0.9 && during.button === null && during.fatal === 'none' && during.boot !== 'done'
-          && ok && requests.length === 3 && after.fetches.join() === 'default,reload,reload' && instantiations(after.wasm) === 1 && after.retry === null && after.fatal === 'none' && !errors.length)
+        await page.screenshot({ path: `${shots}/${tag}-recovered.png` })
+        const after = await page.evaluate(() => ({ wasm: window.__wasm, fetches: window.__wasmFetches, gateState: window.mira?.physics?.state ?? null, fatal: getComputedStyle(document.getElementById('fatal')).display }))
+        report({ browser: name, size, case: 'first two downloads fail', loadMs: Date.now() - t0, lobbyOpened: lobby, requests: requests.length, cacheModes: after.fetches, gateState: after.gateState, responses, instantiations: instantiations(after.wasm), errors },
+          lobby && ok && requests.length === 3 && after.fetches.join() === 'default,reload,reload' && after.gateState === 'ready' && instantiations(after.wasm) === 1 && after.fatal === 'none' && !errors.length)
       } else {
-        // Five tries with their waits: the final message and Try again, the veil still up, no error card.
-        const shown = await page.waitForSelector('.boot-retry', { timeout: 90000 }).then(() => true, () => false)
-        await page.waitForTimeout(450)
-        const final = await veil(), tries = requests.length
+        // Every request blocked: the lobby opens without the engine and Settings works.
+        const lobby = await page.waitForFunction(() => document.documentElement.dataset.boot === 'done' && !!window.mira?.shell?.galaxy, null, { timeout: 90000 }).then(() => true, () => false)
+        await page.keyboard.press('Shift')
+        await page.waitForFunction(() => !!document.querySelector('.galaxy-label.is-current') && !window.mira.shell.galaxy.opening, null, { timeout: 60000 }).catch(() => {})
+        await page.locator('.lobby-gear').first().click()
+        const settings = await page.waitForFunction(() => !!document.querySelector('#lobby-settings:not([hidden])'), null, { timeout: 20000 }).then(() => true, () => false)
+        await page.locator('.lobby-settings-close').first().click()
+        const noWorld = await page.evaluate(() => !window.mira.player && window.mira.physics?.state !== 'ready')
+        // Choosing a planet queues entry, waits with `.entry-wait`, and after 5 failed attempts offers Try again now cleanly above/between docks.
+        await page.evaluate(() => {
+          const cur = window.mira.planets.currentPlanet().id
+          const chip = document.querySelector(`.galaxy-label[data-world="${cur}"]`)
+          const key = document.querySelector(`.galaxy-world-key[data-world="${cur}"]`)
+          ;(chip && !chip.disabled ? chip : key)?.focus()
+        })
+        await page.keyboard.press('Enter')
+        const shown = await page.waitForFunction(() => window.mira?.physics?.state === 'failed' && !document.querySelector('.entry-wait button')?.hidden, null, { timeout: 90000 }).then(() => true, () => false)
+        await page.waitForTimeout(250)
+        const tries = requests.length
+        const final = await page.evaluate(() => {
+          const wait = document.querySelector('.entry-wait')
+          const rect = wait?.getBoundingClientRect()
+          const overlaps = (a, b) => !!a && !!b && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1
+          const docksClear = [...document.querySelectorAll('.lobby-gear-dock, .lobby-version-dock')]
+            .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')
+            .every(el => !overlaps(rect, el.getBoundingClientRect()))
+          return {
+            message: wait?.querySelector('span')?.textContent ?? null,
+            button: wait?.querySelector('.entry-wait-retry')?.textContent ?? null,
+            docksClear,
+            playing: window.mira.shell.playing,
+            gateState: window.mira.physics?.state ?? null,
+            fatal: getComputedStyle(document.getElementById('fatal')).display,
+            origin: performance.timeOrigin,
+          }
+        })
         await page.screenshot({ path: `${shots}/${tag}-final.png` })
+        // Reachable again: Try again now recovers without a reload and enters the world in the same page.
         failures = 0
-        await page.click('.boot-retry')
-        const ok = await started(page)
-        const after = await page.evaluate(() => ({ wasm: window.__wasm, fatal: getComputedStyle(document.getElementById('fatal')).display }))
-        report({ browser: name, size, case: 'every download fails, then Try again', final, triesBeforeFinal: tries, requests: requests.length, instantiations: instantiations(after.wasm), recovered: ok, errors },
-          shown && /could not be downloaded/.test(final.line ?? '') && final.button === 'Try again' && final.retry === 'failed' && final.boot !== 'done' && final.fatal === 'none'
-          && tries === 5 && ok && requests.length === 6 && instantiations(after.wasm) === 1 && after.fatal === 'none' && !errors.length)
+        await page.locator('.entry-wait-retry').click()
+        const entered = await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning && window.mira.game?.tick > 5, null, { timeout: 120000 }).then(() => true, () => false)
+        const after = await page.evaluate(() => ({ wasm: window.__wasm, gateState: window.mira.physics?.state ?? null, waitLeft: !!document.querySelector('.entry-wait'), fatal: getComputedStyle(document.getElementById('fatal')).display, origin: performance.timeOrigin }))
+        report({ browser: name, size, case: 'every download fails, then Try again', lobby, settings, noWorld, final, triesBeforeFinal: tries, requests: requests.length, instantiations: instantiations(after.wasm), gateState: after.gateState, entered, samePage: after.origin === final.origin, waitLeft: after.waitLeft, errors },
+          lobby && settings && noWorld && shown && /could not be downloaded/.test(final.message ?? '') && final.button === 'Try again now' && final.docksClear && !final.playing && final.gateState === 'failed' && final.fatal === 'none'
+          && tries === 5 && entered && after.origin === final.origin && !after.waitLeft && requests.length === 6 && instantiations(after.wasm) === 1 && after.gateState === 'ready' && after.fatal === 'none' && !errors.length)
       }
       await context.close()
     }

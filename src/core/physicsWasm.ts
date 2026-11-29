@@ -37,10 +37,19 @@ export class PhysicsLoadError extends Error {
   }
 }
 
+/** Details passed to a custom retry notice when waiting to retry a failed download. */
+export interface PhysicsRetryInfo {
+  attempt: number
+  delayMs: number
+  retryNow(): void
+}
+
 /** What the player is shown while the engine is retried, and after the last try. */
 export interface PhysicsRetryNotice {
   /** A try failed and another is coming. */
-  retrying(): void
+  retrying(info?: PhysicsRetryInfo): void
+  /** A new attempt is starting after a wait or manual retry. */
+  starting?(attempt: number): void
   /** Every try in the round failed. `retry` starts another round. */
   failed(retry: () => void): void
   /** The engine arrived: put the veil back as it was. */
@@ -54,7 +63,7 @@ export interface PhysicsWasmOptions {
   attempts?: number
   /** The wait after failed attempt `n` (1 based). */
   backoffMs?: (n: number) => number
-  /** Default: the loading veil, when there is a document. `null`: none, and a final failure throws. */
+  /** Default: installed notice (physicsGate.ts) or the loading veil. `null`: none, and a final failure throws. */
   notice?: PhysicsRetryNotice | null
   /** Calls `listener` when the browser comes back online; returns the unsubscribe. Default: the window's online event. */
   onOnline?: (listener: () => void) => () => void
@@ -64,12 +73,18 @@ export const physicsLoadEvents: { retry?: (attempt: number) => void; failed?: (e
 /** How the binary was obtained, for diagnostics. `attempts` counts requests made, `error` is the last failure. */
 export const physicsWasmLoad: { url: string | null; ms: number | null; error: string | null; attempts: number } = { url: null, ms: null, error: null, attempts: 0 }
 
+let defaultNotice: PhysicsRetryNotice | null = null
+/** Route default loader retries to the open lobby instead of the hidden loading veil (main.ts). */
+export function setPhysicsRetryNotice(notice: PhysicsRetryNotice | null): void {
+  defaultNotice = notice
+}
+
 export async function loadPhysicsWasm(url: string, options: PhysicsWasmOptions = {}): Promise<WebAssembly.Module> {
   const get: Fetch = options.fetch ?? ((u, init) => fetch(u, init))
   const timeoutMs = options.timeoutMs ?? PHYSICS_STALL_MS
   const attempts = Math.max(1, options.attempts ?? PHYSICS_ATTEMPTS)
   const backoff = options.backoffMs ?? (n => PHYSICS_BACKOFF_MS[Math.min(n, PHYSICS_BACKOFF_MS.length) - 1])
-  const notice = options.notice === undefined ? veilNotice() : options.notice
+  const notice = options.notice === undefined ? (defaultNotice ?? veilNotice()) : options.notice
   const onOnline = options.onOnline ?? windowOnline
   const start = performance.now()
   Object.assign(physicsWasmLoad, { url, ms: null, error: null, attempts: 0 })
@@ -81,6 +96,7 @@ export async function loadPhysicsWasm(url: string, options: PhysicsWasmOptions =
       for (let n = 1; n <= attempts; n++) {
         const first = physicsWasmLoad.attempts === 0
         physicsWasmLoad.attempts++
+        if (!first) notice?.starting?.(physicsWasmLoad.attempts)
         try {
           const module = await attempt(url, get, timeoutMs, first, abort => { hush = abort })
           physicsWasmLoad.ms = performance.now() - start; physicsWasmLoad.error = null
@@ -91,8 +107,13 @@ export async function loadPhysicsWasm(url: string, options: PhysicsWasmOptions =
         } finally { hush = null }
         if (n === attempts) break
         try { physicsLoadEvents.retry?.(physicsWasmLoad.attempts) } catch { /* analytics never affects loading */ }
-        notice?.retrying()
-        await new Promise<void>(resolve => { const timer = setTimeout(resolve, backoff(n)); wake = () => { clearTimeout(timer); resolve() } })
+        const delayMs = backoff(n)
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, delayMs)
+          const retryNow = () => { clearTimeout(timer); resolve() }
+          wake = retryNow
+          notice?.retrying({ attempt: physicsWasmLoad.attempts, delayMs, retryNow })
+        })
         wake = null
       }
       try { physicsLoadEvents.failed?.(physicsWasmLoad.error ?? url) } catch { /* analytics never affects loading */ }

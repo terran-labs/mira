@@ -762,24 +762,36 @@ export class Shell implements System {
       if (event.target.closest('input, select, textarea, [contenteditable=true]')) event.stopPropagation()
       else if (event.target.closest('button, summary') && (event.code === 'Space' || event.code === 'Enter' || event.code === 'NumpadEnter')) event.stopPropagation()
     }, { signal })
-    game.canvas.addEventListener('pointerdown', event => {
-      if (!this.started || this.menuVisible || game.input.suspended || event.pointerType === 'touch' || event.button !== 0) return
+    this.bindCanvas(game.canvas)
+    // Where sound is blocked, the veil waits for the tap that begins (TapToBegin.ts).
+    this.updateHelp(); bootLoading?.finish(tapToBegin(this.audio))
+    void this.panels.show('index', true); this.update()
+  }
+  private boundCanvas?: HTMLCanvasElement
+  private canvasAbort?: AbortController
+  /** Attach pointer/input listeners to the active game canvas (re-run if Game.init replaced it for WebGL 2). */
+  bindCanvas(canvas: HTMLCanvasElement = this.game.canvas): void {
+    if (this.boundCanvas === canvas) return
+    this.canvasAbort?.abort()
+    this.boundCanvas = canvas
+    const canvasAbort = this.canvasAbort = new AbortController()
+    const signal = AbortSignal.any ? AbortSignal.any([this.abort.signal, canvasAbort.signal]) : canvasAbort.signal
+    if (!AbortSignal.any) this.abort.signal.addEventListener('abort', () => canvasAbort.abort(), { once: true })
+    canvas.addEventListener('pointerdown', event => {
+      if (!this.started || this.menuVisible || this.game.input.suspended || event.pointerType === 'touch' || event.button !== 0) return
       // The first click in play captures the cursor: from then on moving the mouse swings the
       // camera round the vehicle (ChaseCamera reads the locked pointer), and Escape lets the
       // cursor go again, which the browser does itself. That first click only captures.
       // (Networking also listens for clicks here, after this listener; stop it hearing this one.)
       if (this.userPaused) return
-      if (this.capturesCursor && document.pointerLockElement !== game.canvas) { void this.captureCursor(); event.stopImmediatePropagation(); return }
-      game.input.mouseFire = true
-      if (document.pointerLockElement !== game.canvas) game.canvas.setPointerCapture(event.pointerId)
+      if (this.capturesCursor && document.pointerLockElement !== canvas) { void this.captureCursor(); event.stopImmediatePropagation(); return }
+      this.game.input.mouseFire = true
+      if (document.pointerLockElement !== canvas) canvas.setPointerCapture(event.pointerId)
     }, { signal })
     // Losing the capture (Escape, a switch of window) must not leave a beam held down.
-    document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== game.canvas) game.input.mouseFire = false }, { signal })
-    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) game.canvas.addEventListener(name, () => { game.input.mouseFire = false }, { signal })
-    window.addEventListener('blur', () => { game.input.mouseFire = false }, { signal })
-    // Where sound is blocked, the veil waits for the tap that begins (TapToBegin.ts).
-    this.updateHelp(); bootLoading?.finish(tapToBegin(this.audio))
-    void this.panels.show('index', true); this.update()
+    document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas) this.game.input.mouseFire = false }, { signal })
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) canvas.addEventListener(name, () => { this.game.input.mouseFire = false }, { signal })
+    window.addEventListener('blur', () => { this.game.input.mouseFire = false }, { signal })
   }
   private updateRoomLabels(): void {
     this.updateInvite()
@@ -1064,10 +1076,18 @@ export class Shell implements System {
    * active then, with no tap, click or key in it (seen in headless Chrome, 24 November 2026), and
    * the cursor taken then left the Test flash control unclickable.
    */
+  /**
+   * Set while the world cannot be entered yet (the physics engine is still arriving, or the
+   * first world is still being built: createLobby). An entry asked for meanwhile is handed here
+   * and made again once it can be; returns true when it took the entry.
+   */
+  deferEntry?: (enter: () => void) => boolean
+
   play(descend = false, automatic = false): void {
-    if (!this.started) recordStartupPlayRequest()
     this.stopAttract()
     if (this.started) { this.closeMenu(); return }
+    if (this.deferEntry?.(() => this.play(descend, automatic))) return
+    recordStartupPlayRequest()
     if (!automatic) this.requestEntryCursor()
     this.unlockAudio(); this.begin()
     if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { this.onPlay?.(); void this.descent(currentPlanet().id); return }
@@ -1097,6 +1117,7 @@ export class Shell implements System {
     if (id === 'custom') return false
     if (this.invited && !this.started && id !== current) { this.say('You were invited to another world. You can change it once you are in, if the host allows.'); return true }
     if (!canEditWorld() && id !== current) { this.say('The host has locked this world.'); return true }
+    if (this.deferEntry?.(() => { this.tapWorld(galaxyId) })) return true
     if (!this.started) recordStartupPlayRequest()
     this.stopAttract()
     // No galaxy to fly through (or no motion wanted): straight in.
@@ -1493,7 +1514,7 @@ export class Shell implements System {
 
   private performancePanel!: PerformancePanel
   /** The one owner of the bottom-centre strip (bottom-stack.css). */
-  private readonly bottomStack = document.createElement('div')
+  readonly bottomStack = document.createElement('div')
   /** The room line in the bottom stack (a full room, a parallel universe): see showRoomNotice. */
   private roomNotice?: HTMLElement
   private roomNoticeTimer?: ReturnType<typeof setTimeout>
@@ -1986,9 +2007,8 @@ export class Shell implements System {
   private savedEntering = false
   private async enterSavedWorld(entry: SavedWorld): Promise<void> {
     if (this.dropping || this.savedEntering) return
-    this.savedEntering = true
     this.savedOutcomeStop?.()
-    let applied = false, release: (() => void) | undefined
+    let applied = false, deferred = false, release: (() => void) | undefined
     try {
       // Read again: another tab may have deleted or changed the record after rendering it.
       const latest = this.savedWorlds.read().entries.find(saved => saved.id === entry.id)
@@ -1996,6 +2016,8 @@ export class Shell implements System {
       const plan = savedWorldPlan(latest, params.all().map(p => p.def))
       const allowed = () => worldIdentity(plan) === worldIdentity(params.snapshot('world')) || (canEditWorld() && !(this.invited && !this.started))
       if (!allowed()) { this.say('This room controls its world settings. The saved world was not applied.'); return }
+      if (this.deferEntry?.(() => { void this.enterSavedWorld(entry) })) { deferred = true; return }
+      this.savedEntering = true
       if (!this.started) recordStartupPlayRequest()
       this.stopAttract()
       this.suspendCustomRefresh = true; clearTimeout(this.customMapTimer)
@@ -2016,7 +2038,7 @@ export class Shell implements System {
       if (applied) this.reportSavedOutcome(plan)
     } catch (error) { this.say(`Saved world was not entered. ${error instanceof Error ? error.message : 'Please try again.'}`) }
     finally {
-      if (!this.started) cancelStartupPlayRequest()
+      if (!deferred && !this.started) cancelStartupPlayRequest()
       release?.(); this.savedEntering = false
     }
   }
@@ -3045,9 +3067,129 @@ export class Shell implements System {
   }
 }
 
-/** Call after creating the player, before constructing ParamPanel. */
-export function initGameShell(game: Game, player: Vehicle, terrain: Terrain, entryName?: string | null): { shell: Shell; audio: GameAudio; setPlayer: (player: Vehicle) => void; dispose: () => void } {
-  const audio = new GameAudio(game.camera), shell = game.add(new Shell(game, audio, entryName), 'Shell and lobby')
+/** What the lobby needs to know about the physics engine's download (src/core/physicsGate.ts). */
+export interface EngineGate {
+  readonly state: 'loading' | 'waiting' | 'failed' | 'ready'
+  readonly attempts: number
+  readonly nextDelayMs: number
+  retryNow(): void
+  onChange(listener: () => void): () => void
+}
+
+/**
+ * The lobby, built before the game has its renderer, physics engine or world, so it is drawn
+ * and usable while they arrive (the veil lifts when the Shell is built). Entering a world
+ * before they are ready waits: the request is kept, the same "Preparing world" line a normal
+ * entry shows says so in `.bottom-stack`, and the entry is made the moment `ready` is called.
+ * If the physics download fails, the line says so calmly, counts down to the automatic retry,
+ * or shows the connection message after persistent failure, with Try again now. Nothing is lost
+ * and the page never needs a reload.
+ */
+export function createLobby(game: Game, gate: EngineGate, entryName?: string | null): { shell: Shell; audio: GameAudio; ready(): void; dispose(): void } {
+  const audio = new GameAudio(game.camera)
+  const shell = new Shell(game, audio, entryName)
+  const stack = shell.bottomStack
+  const line = document.createElement('div')
+  line.className = 'entry-warm-progress entry-wait'
+  line.setAttribute('role', 'status')
+  const text = document.createElement('span')
+  const retry = document.createElement('button')
+  retry.type = 'button'; retry.className = 'entry-wait-retry'; retry.textContent = 'Try again now'; retry.hidden = true
+  retry.addEventListener('click', () => gate.retryNow())
+  line.append(text, retry)
+  let pending: (() => void) | undefined, countdown: ReturnType<typeof setInterval> | undefined
+  const events = new AbortController()
+
+  // Keep lobby settings and generated score ticking while Game.init awaits physics and renderer.
+  let preLoop = true, frameId = 0, prevAt = performance.now()
+  const stopPreLoop = () => {
+    if (!preLoop) return
+    preLoop = false
+    cancelAnimationFrame(frameId)
+  }
+  const preTick = (now: number) => {
+    if (!preLoop) return
+    const dt = Math.min(0.25, Math.max(0, (now - prevAt) / 1000))
+    prevAt = now
+    shell.update(dt)
+    audio.update()
+    frameId = requestAnimationFrame(preTick)
+  }
+  frameId = requestAnimationFrame(preTick)
+
+  const resetStackLayout = () => {
+    for (const prop of ['bottom', 'left', 'max-width']) stack.style.removeProperty(prop)
+  }
+  // Keep `.bottom-stack` clear of the lobby's corner docks while `.entry-wait` is showing:
+  // between them where wide enough (>= 300 px), else above them (upright phones).
+  const clearControls = () => {
+    resetStackLayout()
+    if (!line.isConnected || shell.playing) return
+    const box = stack.getBoundingClientRect()
+    let top = innerHeight, from = 0, to = innerWidth, hit = false
+    for (const el of shell.element.querySelectorAll<HTMLElement>('.lobby-gear-dock, .lobby-version-dock')) {
+      if (getComputedStyle(el).visibility === 'hidden') continue
+      const r = el.getBoundingClientRect()
+      if (!r.width || !r.height || r.top >= box.bottom || r.bottom <= box.top) continue
+      top = Math.min(top, r.top)
+      if (r.left < box.right && r.right > box.left) hit = true
+      if (r.left + r.width / 2 < innerWidth / 2) from = Math.max(from, r.right); else to = Math.min(to, r.left)
+    }
+    if (!hit) return
+    const room = to - from - 32
+    if (room >= 300) { stack.style.left = `${Math.round(from + 16 + room / 2)}px`; stack.style.maxWidth = `${Math.round(room)}px` }
+    else stack.style.bottom = `${Math.round(innerHeight - top + 12)}px`
+  }
+  addEventListener('resize', () => { if (line.isConnected) clearControls() }, { signal: events.signal })
+
+  const show = () => {
+    clearInterval(countdown); countdown = undefined
+    if (!pending) { line.remove(); resetStackLayout(); return }
+    if (line.parentElement !== stack) stack.append(line)
+    const waiting = gate.state === 'waiting', failed = gate.state === 'failed'
+    retry.hidden = !waiting && !failed
+    if (failed) {
+      text.textContent = 'The physics engine could not be downloaded. Check your connection, then try again.'
+      clearControls(); requestAnimationFrame(() => { if (line.isConnected) clearControls() })
+      return
+    }
+    if (!waiting) {
+      text.textContent = gate.attempts > 1 ? 'Fetching the physics engine again' : 'Preparing world'
+      clearControls(); requestAnimationFrame(() => { if (line.isConnected) clearControls() })
+      return
+    }
+    const due = performance.now() + gate.nextDelayMs
+    const say = () => { text.textContent = `The physics engine has not arrived. Trying again in ${Math.max(1, Math.ceil((due - performance.now()) / 1000))} s.` }
+    say(); clearControls(); requestAnimationFrame(() => { if (line.isConnected) clearControls() })
+    countdown = setInterval(say, 500)
+  }
+  const stopGate = gate.onChange(show)
+  shell.deferEntry = enter => {
+    if (!pending) recordStartupPlayRequest()
+    void audio.unlock().catch(() => {})
+    pending = enter
+    show()
+    return true
+  }
+  return {
+    shell, audio,
+    ready() {
+      stopPreLoop(); stopGate(); events.abort(); shell.deferEntry = undefined
+      const enter = pending
+      pending = undefined; show()
+      enter?.()
+    },
+    dispose() {
+      stopPreLoop(); stopGate(); events.abort(); clearInterval(countdown); line.remove(); resetStackLayout()
+      shell.dispose(); audio.dispose()
+    },
+  }
+}
+
+/** Call after creating the player, before constructing ParamPanel. Adds the lobby built by createLobby to the game. */
+export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, shell: Shell, audio: GameAudio): { shell: Shell; audio: GameAudio; setPlayer: (player: Vehicle) => void; dispose: () => void } {
+  shell.bindCanvas(game.canvas)
+  game.add(shell, 'Shell and lobby')
   shell.setVehicleKind(player.kind); shell.setTerrain(terrain); audio.setPlayer(player,terrain)
   let activePlayer = player
   activePlayer.name = shell.playerName
@@ -3088,4 +3230,10 @@ export function initGameShell(game: Game, player: Vehicle, terrain: Terrain, ent
   } }, 'Telemetry and hints')
   game.add(audio, 'Game audio')
   return { shell, audio, setPlayer(next) { activePlayer = next; height = new HeightAboveGround(); hints.reset(); audio.setPlayer(next,terrain); shell.setVehicleKind(next.kind) }, dispose() { game.remove(bridge); game.remove(shell); game.remove(audio) } }
+}
+
+/** Call after creating the player, before constructing ParamPanel. */
+export function initGameShell(game: Game, player: Vehicle, terrain: Terrain, entryName?: string | null): { shell: Shell; audio: GameAudio; setPlayer: (player: Vehicle) => void; dispose: () => void } {
+  const audio = new GameAudio(game.camera), shell = new Shell(game, audio, entryName)
+  return attachGameShell(game, player, terrain, shell, audio)
 }

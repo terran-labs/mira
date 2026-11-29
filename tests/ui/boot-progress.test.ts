@@ -41,14 +41,13 @@ function bundle() {
 const fonts = (url: string) => ({ '/fonts/barlow-400-latin.woff2': 160, '/fonts/barlow-500-latin.woff2': 170, '/fonts/barlow-600-latin.woff2': 180 } as Record<string, number>)[url] ?? null
 
 describe('the startup set the build counts', () => {
-  it('is the entry, its static imports and their CSS, the physics engine and the veil\'s own fonts; never a worker, a lazy chunk, a map or another weight', () => {
+  it('is the entry, its static imports and their CSS, and the veil\'s own fonts; never the async physics wasm, a worker, a lazy chunk, a map or another weight', () => {
     const files = startupFiles(bundle(), fonts)
     expect(Object.fromEntries(files)).toEqual({
       'assets/index-AAAA1111.js': 1000 + 'new Worker(new URL(`/assets/terrainWorker-BBBB2222.js`,``+import.meta.url))'.length,
       'assets/index-EEEE5555.css': CSS.length,
       'assets/three-CCCC3333.js': 500,
       'assets/vendor-FFFF6666.js': 300,
-      'assets/rapier_wasm3d_bg-GGGG7777.wasm': 4000,
       'fonts/barlow-400-latin.woff2': 160,
       'fonts/barlow-500-latin.woff2': 170,
     })

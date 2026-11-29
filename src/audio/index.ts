@@ -459,6 +459,7 @@ export class GameAudio implements System {
     return {zorbed:v.zorbed,kind:v.kind,speed:Math.hypot(velocity.x,velocity.y,velocity.z),throttle:v.kind==='jet'?v.input.z:v.input.y,airborne:v.wheelsGrounded===0,wings:v.wingsOpen,slip,slide,surface,altitude:Math.max(0,p.y),clearance:Math.max(0,p.y-ground)}
   }
   private vehicleEvents(v:Vehicle):void {
+    if (!alive(v)) return
     const now=this.context?.currentTime??0,planing=(v.liquidState?.skipping??0)>0
     const p=v.object.position,liquid=this.terrain?.liquidHeightAt?.(p.x,p.z)??-Infinity
     // A thick gloop going into lava, a splash going into a sea, lake or river.
@@ -475,7 +476,8 @@ export class GameAudio implements System {
     }
     // Coming out going up: water running off, quieter than the entry, more of a rush, louder the
     // faster and deeper. A Zorb's ball is what breaches, the loudest of them; it counts zorbed too.
-    const r=v.zorbed&&v.zorb?.collider&&v.zorb.radius>0?v.zorb.radius:0,c=r?v.zorb.collider!.translation():p
+    const col=v.zorbed&&v.zorb?.collider&&v.zorb.radius>0&&(v.zorb.collider.isValid?.()??true)?v.zorb.collider:null
+    const r=col?v.zorb.radius:0,c=col?col.translation():p
     const sea=r?this.terrain?.liquidHeightAt?.(c.x,c.z)??-Infinity:liquid,rise=v.body.linvel().y
     const inWater=Number.isFinite(sea)&&this.terrain?.liquidKindAt?.(c.x,c.z)==='water'
     // Metres the centre is under the surface; a ball counts from its top.
@@ -500,9 +502,18 @@ export class GameAudio implements System {
         const lost = this.crashes.step(v.body.translation(), v.body.linvel(), this.context.currentTime)
         if (lost && v.wheelsGrounded > 0) this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind)
       } else this.crashes.reset()
-      this.vehicleEvents(v)
+      if (alive(v)) this.vehicleEvents(v)
     }
-    for(const vehicle of this.remote.keys())this.vehicleEvents(vehicle)
+    for (const [vehicle, voice] of this.remote) {
+      if (!alive(vehicle)) {
+        voice.engine.dispose()
+        setTimeout(() => voice.panner.disconnect(), 80)
+        this.remote.delete(vehicle)
+        this.events.delete(vehicle)
+        continue
+      }
+      this.vehicleEvents(vehicle)
+    }
   }
   update(): void {
     // Nothing is scheduled onto a paused clock: it would all fire at once on resume.

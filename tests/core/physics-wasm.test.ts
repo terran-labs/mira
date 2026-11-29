@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { loadPhysicsWasm, PhysicsLoadError, physicsWasmLoad, type PhysicsRetryNotice } from '../../src/core/physicsWasm'
+import { loadPhysicsWasm, PhysicsLoadError, physicsWasmLoad, setPhysicsRetryNotice, type PhysicsRetryNotice } from '../../src/core/physicsWasm'
 import { externaliseRapierWasm } from '../../tools/rapier-wasm.mjs'
 
 /** The smallest valid module: the magic number and version. */
@@ -26,7 +26,7 @@ const recorder = () => {
 }
 const quick = { backoffMs: () => 0, onOnline: () => () => {} }
 
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks() })
+afterEach(() => { setPhysicsRetryNotice(null); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks() })
 describe('physics WebAssembly loading', () => {
   it('compiles while streaming, one request, nothing shown', async () => {
     const { notice, seen } = recorder(); let calls = 0
@@ -135,5 +135,51 @@ describe('physics WebAssembly loading', () => {
     for (let i = 0; i < 120; i++) world.step()
     const y = body.translation().y
     expect(y).toBeLessThan(2); expect(y).toBeGreaterThan(0.4)
+  })
+
+  // A player on a slow connection: the download takes longer than the timeout but never stops.
+  // It finishes instead of being cut off and restarted forever.
+  it('lets a slow download that keeps arriving finish past the silence timeout', async () => {
+    const bytes = new Uint8Array(RAPIER_WASM), step = Math.ceil(bytes.length / 8)
+    const slow = async () => new Response(new ReadableStream<Uint8Array>({
+      async start(c) {
+        for (let i = 0; i < bytes.length; i += step) {
+          await new Promise(r => setTimeout(r, 15))
+          c.enqueue(bytes.subarray(i, i + step))
+        }
+        c.close()
+      },
+    }), { headers: { 'Content-Type': 'application/wasm' } })
+    const module = await loadPhysicsWasm('/x.wasm', { ...quick, notice: null, fetch: slow, timeoutMs: 40 })
+    expect(WebAssembly.Module.exports(module).length).toBeGreaterThan(100)
+  })
+
+  it('gives up on a download that stops arriving part way and retries', async () => {
+    let calls = 0
+    const stalls = async () => new Response(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array([0, 97, 115, 109])) } }), { headers: { 'Content-Type': 'application/wasm' } })
+    const module = await loadPhysicsWasm('/x.wasm', { ...quick, notice: null, timeoutMs: 30, fetch: () => ++calls === 1 ? stalls() : Promise.resolve(wasm()) })
+    expect(module).toBeInstanceOf(WebAssembly.Module); expect(calls).toBe(2)
+  })
+
+  it('routes default notice retries to the installed notice and wakes backoff immediately via retryNow', async () => {
+    const states: string[] = []; let tryNow: (() => void) | null = null; let calls = 0
+    const custom: PhysicsRetryNotice = {
+      starting: attempt => states.push(`start:${attempt}`),
+      retrying: info => { states.push(info ? `wait:${info.attempt}:${info.delayMs}` : 'retrying'); tryNow = info?.retryNow ?? null },
+      failed: () => states.push('failed'),
+      clear: () => states.push('clear'),
+    }
+    setPhysicsRetryNotice(custom)
+    const loading = loadPhysicsWasm('/x.wasm', {
+      onOnline: () => () => {},
+      backoffMs: () => 3_600_000,
+      fetch: async () => ++calls === 1 ? new Response('gone', { status: 503 }) : wasm(),
+    })
+    await vi.waitFor(() => expect(tryNow).not.toBeNull())
+    tryNow!()
+    const module = await loading
+    expect(module).toBeInstanceOf(WebAssembly.Module)
+    expect(calls).toBe(2)
+    expect(states).toEqual(['wait:1:3600000', 'start:2', 'clear'])
   })
 })

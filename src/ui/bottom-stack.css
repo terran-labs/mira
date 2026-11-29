@@ -56,8 +56,10 @@ html .mira-shell.is-paused > .bottom-stack > :not(.pause-actions, #mira-build-no
 @media (max-width: 520px) {
   html .mira-shell.mira-shell.is-paused > .bottom-stack.bottom-stack { bottom: calc(var(--map-top, 160px) + 12px); }
 }
-/* In the lobby and while entering, above the galaxy and its controls, as the notice was. */
-html .mira-shell:not(.is-playing) > .bottom-stack { z-index: 1000; }
+/* In the lobby and while entering, above the galaxy and its corner controls (z-index 30), below Settings (60) and fatal notices (100). */
+html .mira-shell.mira-shell.exploration-ui:not(.is-playing) > .bottom-stack.bottom-stack { z-index: 50; }
+/* While lobby Settings is open, hide the engine-wait notice behind it so Settings stays clear on phones. */
+html .mira-shell:not(.is-playing):has(.lobby-settings-host) > .bottom-stack > .entry-wait { visibility: hidden; }
 
 /* On touch the driving notices let drags through and only their buttons take taps
    (touch-stick.css); the build notice is a button itself, so it takes them whole. */

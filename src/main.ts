@@ -9,7 +9,9 @@ import { recipeIdForLook } from '../shared/recipes'
 import { installCrashReporting, installPerfReporting, reportCrash, reportEvent, setReportContext } from './net/analytics'
 import { perfFacts } from './net/deviceFacts'
 import { levelNumber, qualityLevel } from './core/quality'
-import { physicsLoadEvents } from './core/physicsWasm'
+import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
+import { PhysicsGate } from './core/physicsGate'
+import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld } from './core/startWorld'
@@ -45,7 +47,7 @@ import { ParamPanel } from './ui/ParamPanel'
 import { LobbyAddress } from './ui/LobbyAddress'
 import { isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
-import { initGameShell } from './ui/Shell'
+import { attachGameShell, createLobby } from './ui/Shell'
 import { readVehicleChoice, saveVehicleChoice } from './ui/VehicleChoice'
 import { type VehicleKind, createVehicle } from './vehicles'
 import { PlayerSlot } from './vehicles/PlayerSlot'
@@ -103,103 +105,58 @@ async function main(): Promise<void> {
   // Also when the veil's inline script set the hold from a note this script now finds too old:
   // a ready game must never stay behind the veil (index.html owns the hold as well).
   if (universes.arrived || document.documentElement.hasAttribute('data-room-move')) holdVeil(universes.arrived ? moveVeilLine(universes.arrived) : null, () => gameOnScreen())
-  const game = new Game(canvas)
-  await game.init()
-  {
-    const onLost = game.renderer.onDeviceLost
-    game.renderer.onDeviceLost = (info) => {
-      reportCrash('device_lost', new Error(`${info?.api ?? ''} device lost: ${info?.reason ?? ''} ${info?.message ?? ''}`.trim()))
-      onLost.call(game.renderer, info)
+  // The physics engine (a 3 MB WebAssembly file, its download started by index.html) is needed
+  // only to enter a world. It is retried in place if it fails (physicsGate.ts + physicsWasm.ts),
+  // and the lobby is built first, so it is drawn and usable while the engine, the renderer and
+  // the first world arrive; an entry asked for meanwhile waits for them (createLobby).
+  const physics = new PhysicsGate(async () => {
+    // Development only: rehearse a slow, failing or blocked download for the browser checks
+    // (tests/ui/lobby-before-physics.mjs), which run on the dev server, where the engine is
+    // part of a script and cannot be blocked as a file. Production builds drop this.
+    if (import.meta.env.DEV) {
+      const rehearse = (window as { __miraRehearsePhysics?: { delayMs?: number; failures?: number; blocked?: boolean } }).__miraRehearsePhysics
+      if (rehearse?.delayMs) await new Promise(resolve => setTimeout(resolve, rehearse.delayMs))
+      if (rehearse?.blocked) throw new Error('rehearsed: download blocked')
+      if (rehearse?.failures && rehearse.failures-- > 0) throw new Error('rehearsed: download failed')
     }
-  }
-
-  const terrain = createTerrain(game, worldSeed.value)
-  // Graphics levels thin out distant terrain on weaker devices.
-  game.quality.attachTerrain(terrain)
-  const environment = game.add(createEnvironment(game, terrain), 'Environment and sky')
-  // Post effects follow the player's settings and the current rendering budget.
-  const mode = query.get('glass')
-  const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
-  game.add({ dispose: stopMaterial }, 'Interface material preference')
-  let glass: import('./fx/post/GlassPost').GlassPost | undefined
-  let loading: Promise<void> | undefined
-  const post = new PostChain(game, environment)
-  const loadGlass = () => loading ??= import('./fx/post/GlassPost').then(({ GlassPost }) => {
-    glass = new GlassPost(mode === 'target' ? 'target' : 'inline')
-    post.attachGlass(glass)
-  }).finally(() => { loading = undefined })
-  if (liquidSelected()) {
-    try { await loadGlass() } catch (error) { console.warn('Glass shader unavailable, using CSS', error) }
-  }
-  // ?post=off (core/flashSwitches.ts): the scene straight to the canvas, no post chain.
-  game.setPostChain(flashSwitches.post === 'off' ? null : post)
-
-  const spawn = terrain.spawnPoint(0)
-  // The vehicle comes from ?vehicle=..., else the choice saved by the lobby, else the Mira buggy.
-  const choice = saved ? { vehicleKind: saved.kind, bodyColor: saved.colors.body, accentColor: saved.colors.accent } : readVehicleChoice()
-  if (saved) saveVehicleChoice(choice)
-  const kind = (query.get('vehicle') ?? choice.vehicleKind ?? 'buggy') as VehicleKind
-  const player = createVehicle(game, terrain, kind, spawn.position, spawn.heading)
-  player.isLocal = true
-  player.setColors?.(choice.bodyColor, choice.accentColor)
-  game.add(player, 'Player vehicle')
-  // Everything that follows the player reads it from this slot, so the vehicle can be changed
-  // in place without rebuilding those systems. `player` is only the vehicle spawned first.
-  const slot = new PlayerSlot(player)
-  setReportContext(() => ({ backend: game.backend, vehicle: slot.current.kind, recipe: recipeIdForLook(params.get('terrain.look')?.value) ?? undefined }))
-  game.vehicleKind = () => slot.current.kind
-  // Tracks, dust, thrusters and lights, with the real headlight a local vehicle gets. The
-  // swapper owns them from here on: it moves them when the vehicle changes.
-  const swapper = createVehicleSwapper(game, terrain, slot)
-  // A new seed or terrain parameter rebuilds the ground in place: put the player back on it.
-  // Entering a different world (another planet from the galaxy, or the room moving everyone
-  // to one) gives the player a fresh vehicle on the spawn pad: modes off, nothing held,
-  // nothing carried over. A rebuild of the same world (a slider, quality, the worker) keeps
-  // the modes and re-seats the vehicle where it is (seatAfterRebuild).
-  const enteredWorld = createWorldEntry()
-  terrain.onRegenerate?.(() => {
-    const entered = enteredWorld()
-    if (entered) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
-    seatAfterRebuild(slot.current, terrain, entered, 0)
+    await initPhysics()
   })
+  setPhysicsRetryNotice(physics.notice)
+  void physics.start()
 
-  // Bots chase and ram the player. The 'bots.count' slider sets the requested fleet size.
-  const bots = game.add(new BotManager(game, terrain, player), 'Bot manager')
-  bots.setTargets([player])
-  slot.onChange((next) => bots.setPlayer(next))
-
-  const camera = game.add(new ChaseCamera(game, terrain), 'Chase camera')
-  camera.setVehicle(player)
-  slot.onChange((next) => camera.setVehicle(next))
-  // A wrapping world carries the player, the camera and the bots across its seam.
-  ;(terrain as { followSeam?: (f: unknown) => void }).followSeam?.({ get player() { return slot.current }, camera, others: () => bots.vehicles })
-  // Wind: a force on the vehicles this client owns (the player and its bots), never on remote
-  // copies, whose owners apply it themselves. `?weather=0.5` sets the storminess for a look.
-  game.add(new WeatherSystem(() => terrain, () => [slot.current, ...bots.vehicles]), 'Weather')
-  applyWeatherQuery(location.search)
+  const game = new Game(canvas)
   // ?wordmark= and ?intro=: silent developer overrides for the lobby's name and opening.
   applyWordmarkQuery(location.search)
-  // The round planet is drawn relative to the camera: place it after the camera has moved.
-  game.add({ update: () => (terrain as { afterCamera?: () => void }).afterCamera?.() }, 'Terrain after camera')
+  // The interface material (and ?glass=) before the lobby: the galaxy draws the lobby's glass
+  // and reads the material when it is built.
+  const mode = query.get('glass')
+  const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
+  const lobby = createLobby(game, physics, query.get('name'))
+  const { shell, audio } = lobby
+  // What exists in the lobby, for checks; replaced by the full set once the world is built.
+  Object.assign(window, { mira: { planets, game, params, shell, audio, physics } })
 
-  // The start screen collects the name and unlocks audio. Networking joins on Play so the
-  // room sees the chosen name. ?autoplay=1 skips the screen for automated checks.
-  const { shell, audio, setPlayer } = initGameShell(game, player, terrain, query.get('name'))
-  // From here a crash report can also blank out the player's own name and room (shared/crashText.ts).
-  setReportContext(() => ({
-    backend: game.backend, vehicle: slot.current.kind, recipe: recipeIdForLook(params.get('terrain.look')?.value) ?? undefined,
-    name: shell.playerName, room: shell.room || roomFromQuery(query),
-  }))
-  if (glass) shell.driveGlassFrame = glass.driveFrame
+  let glass: import('./fx/post/GlassPost').GlassPost | undefined
+  let post: PostChain | undefined
+  let loading: Promise<void> | undefined
+  const loadGlass = () => glass ? Promise.resolve() : (loading ??= import('./fx/post/GlassPost').then(({ GlassPost }) => {
+    glass = new GlassPost(mode === 'target' ? 'target' : 'inline')
+    post?.attachGlass(glass)
+    shell.driveGlassFrame = glass.driveFrame
+    shell.refreshLobbyGlass()
+  }).finally(() => { loading = undefined }))
+  if (liquidSelected()) {
+    void loadGlass().catch(error => console.warn('Glass shader unavailable, using CSS', error))
+  }
   let postCheckQueued = false
   const materialChanged = params.onChange((id) => {
-    if (id.startsWith('post.') && glass && shell.playing && liquidSelected()) {
+    if (id.startsWith('post.') && post && glass && shell.playing && liquidSelected()) {
       // A preset writes several parameters synchronously. Inspect the final graph before the next draw.
       if (!postCheckQueued) {
         postCheckQueued = true
         queueMicrotask(() => {
           postCheckQueued = false
-          if (shell.playing && liquidSelected() && !post.selectedGlassPrepared && !shell.transitioning) {
+          if (shell.playing && liquidSelected() && !post!.selectedGlassPrepared && !shell.transitioning) {
             shell.applyGlassMaterial(async () => {})
           }
         })
@@ -211,6 +168,15 @@ async function main(): Promise<void> {
       shell.driveGlassFrame = undefined
       glass?.release(glassStyle.value === 0 ? liquidQualityHint : 'CSS material selected')
       shell.refreshLobbyGlass()
+      return
+    }
+    if (!post) {
+      if (glass) {
+        shell.driveGlassFrame = glass.driveFrame
+        shell.refreshLobbyGlass()
+      } else {
+        void loadGlass().catch(error => console.warn('Glass shader unavailable, using CSS', error))
+      }
       return
     }
     if (glass && (id === 'gfx.quality' || post.glassPrepared)) {
@@ -225,7 +191,107 @@ async function main(): Promise<void> {
       shell.refreshLobbyGlass()
     })
   })
-  game.add({ dispose: materialChanged }, 'Interface material changes')
+
+  let worldAttached = false
+  let setPlayer!: (player: Vehicle) => void
+  let terrain!: ReturnType<typeof createTerrain>
+  let environment!: ReturnType<typeof createEnvironment>
+  let player!: Vehicle
+  let slot!: PlayerSlot
+  let swapper!: ReturnType<typeof createVehicleSwapper>
+  let enteredWorld!: ReturnType<typeof createWorldEntry>
+  let bots!: BotManager
+  let camera!: ChaseCamera
+  try {
+    await game.init(() => physics.ready)
+    {
+      const onLost = game.renderer.onDeviceLost
+      game.renderer.onDeviceLost = (info) => {
+        reportCrash('device_lost', new Error(`${info?.api ?? ''} device lost: ${info?.reason ?? ''} ${info?.message ?? ''}`.trim()))
+        onLost.call(game.renderer, info)
+      }
+    }
+
+    terrain = createTerrain(game, worldSeed.value)
+    // Graphics levels thin out distant terrain on weaker devices.
+    game.quality.attachTerrain(terrain)
+    environment = game.add(createEnvironment(game, terrain), 'Environment and sky')
+    game.add({ dispose: stopMaterial }, 'Interface material preference')
+    post = new PostChain(game, environment)
+    if (liquidSelected()) {
+      try {
+        await loadGlass()
+        if (glass && !post.glassPrepared) post.attachGlass(glass)
+      } catch (error) { console.warn('Glass shader unavailable, using CSS', error) }
+    }
+    // ?post=off (core/flashSwitches.ts): the scene straight to the canvas, no post chain.
+    game.setPostChain(flashSwitches.post === 'off' ? null : post)
+
+    const spawn = terrain.spawnPoint(0)
+    // The vehicle comes from ?vehicle=..., else the choice saved by the lobby, else the Mira buggy.
+    const choice = saved ? { vehicleKind: saved.kind, bodyColor: saved.colors.body, accentColor: saved.colors.accent } : readVehicleChoice()
+    if (saved) saveVehicleChoice(choice)
+    const kind = (query.get('vehicle') ?? choice.vehicleKind ?? 'buggy') as VehicleKind
+    player = createVehicle(game, terrain, kind, spawn.position, spawn.heading)
+    player.isLocal = true
+    player.setColors?.(choice.bodyColor, choice.accentColor)
+    game.add(player, 'Player vehicle')
+    // Everything that follows the player reads it from this slot, so the vehicle can be changed
+    // in place without rebuilding those systems. `player` is only the vehicle spawned first.
+    slot = new PlayerSlot(player)
+    setReportContext(() => ({ backend: game.backend, vehicle: slot.current.kind, recipe: recipeIdForLook(params.get('terrain.look')?.value) ?? undefined }))
+    game.vehicleKind = () => slot.current.kind
+    // Tracks, dust, thrusters and lights, with the real headlight a local vehicle gets. The
+    // swapper owns them from here on: it moves them when the vehicle changes.
+    swapper = createVehicleSwapper(game, terrain, slot)
+    // A new seed or terrain parameter rebuilds the ground in place: put the player back on it.
+    // Entering a different world (another planet from the galaxy, or the room moving everyone
+    // to one) gives the player a fresh vehicle on the spawn pad: modes off, nothing held,
+    // nothing carried over. A rebuild of the same world (a slider, quality, the worker) keeps
+    // the modes and re-seats the vehicle where it is (seatAfterRebuild).
+    enteredWorld = createWorldEntry()
+    terrain.onRegenerate?.(() => {
+      const entered = enteredWorld()
+      if (entered) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
+      seatAfterRebuild(slot.current, terrain, entered, 0)
+    })
+
+    // Bots chase and ram the player. The 'bots.count' slider sets the requested fleet size.
+    bots = game.add(new BotManager(game, terrain, player), 'Bot manager')
+    bots.setTargets([player])
+    slot.onChange((next) => bots.setPlayer(next))
+
+    camera = game.add(new ChaseCamera(game, terrain), 'Chase camera')
+    camera.setVehicle(player)
+    slot.onChange((next) => camera.setVehicle(next))
+    // A wrapping world carries the player, the camera and the bots across its seam.
+    ;(terrain as { followSeam?: (f: unknown) => void }).followSeam?.({ get player() { return slot.current }, camera, others: () => bots.vehicles })
+    // Wind: a force on the vehicles this client owns (the player and its bots), never on remote
+    // copies, whose owners apply it themselves. `?weather=0.5` sets the storminess for a look.
+    game.add(new WeatherSystem(() => terrain, () => [slot.current, ...bots.vehicles]), 'Weather')
+    applyWeatherQuery(location.search)
+    // The round planet is drawn relative to the camera: place it after the camera has moved.
+    game.add({ update: () => (terrain as { afterCamera?: () => void }).afterCamera?.() }, 'Terrain after camera')
+
+    // The start screen collects the name and unlocks audio. Networking joins on Play so the
+    // room sees the chosen name. ?autoplay=1 skips the screen for automated checks.
+    setPlayer = attachGameShell(game, player, terrain, shell, audio).setPlayer
+    worldAttached = true
+    game.add({ dispose: materialChanged }, 'Interface material changes')
+  } catch (err) {
+    if (!worldAttached) {
+      materialChanged()
+      stopMaterial()
+      lobby.dispose()
+    }
+    throw err
+  }
+  // From here a crash report can also blank out the player's own name and room (shared/crashText.ts).
+  setReportContext(() => ({
+    backend: game.backend, vehicle: slot.current.kind, recipe: recipeIdForLook(params.get('terrain.look')?.value) ?? undefined,
+    name: shell.playerName, room: shell.room || roomFromQuery(query),
+  }))
+  if (glass) shell.driveGlassFrame = glass.driveFrame
   bots.daydream.setBlocker(() => shell.daydreamBlocked)
   // The HUD bridge, hints and the engine voice follow the slot.
   slot.onChange(setPlayer)
@@ -535,8 +601,10 @@ async function main(): Promise<void> {
   params.onChange((id, value) => { if (id === shareLocation.def.id) shareTo?.(value !== false) })
   // The in-play vehicle selector calls this; the shell takes it if it has the hook.
   ;(shell as unknown as { setVehicleSwap?: (swap: (kind: VehicleKind) => Vehicle | null) => void }).setVehicleSwap?.(swapVehicle)
-  // An automatic start: the cursor stays free and the panels open (Shell.requestEntryCursor).
-  if (query.has('autoplay')) shell.play(false, true)
+  // The world can be entered now: an entry asked for while it was being built is made here, at
+  // the point where ?autoplay=1 has always started (its timing unchanged).
+  lobby.ready()
+  if (query.has('autoplay') && !shell.playing && !shell.transitioning) shell.play(false, true)
 
   const panel = new ParamPanel()
   shell.setParamPanel(panel)
@@ -554,7 +622,7 @@ async function main(): Promise<void> {
   // Handles for debugging and automated checks.
   // The game does not run in a background tab: one controller, obeyed by the loop here. Audio
   // and the lobby follow the same controller from their own modules.
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause } })
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.
