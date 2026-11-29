@@ -141,7 +141,15 @@ export function draftNotes(row, from, to, commits) {
     '',
     '- TODO',
     '',
+    '### Handling',
+    '',
+    '- TODO',
+    '',
     ...(production ? ['### Play', '', `Open ${PLAY_URL} in a browser, choose a vehicle and press Play.`, '', `This exact version stays playable at ${frozenUrl(row.version)}, whatever ships after it.`, '', '- TODO: the controls that matter for this release', ''] : []),
+    '### Performance',
+    '',
+    `- TODO: run tools/perf-baseline.mjs and insert with node tools/release-notes.mjs set-performance ${row.version} <frame-cost.md>`,
+    '',
     '### Known issues',
     '',
     '- TODO: from ops/KNOWN-ISSUES.md as it stood when this was built',
@@ -418,6 +426,49 @@ async function publish(tag, { assetsDir, dryRun, yes, latest }) {
   return 0
 }
 
+/**
+ * Insert or replace the frame-cost table inside `### Performance` while preserving canonical section
+ * ordering (`The story so far, Features, Fixes, Handling, Play, Performance, Known issues`) and checking
+ * release-note wording rules.
+ */
+export function upsertPerformanceSection(notesText, frameCostMarkdown) {
+  const block = String(frameCostMarkdown ?? '').trim()
+  if (!block) throw new Error('frame-cost markdown is empty')
+  if (/[–—]/.test(block)) throw new Error('frame-cost markdown contains an en or em dash')
+  const banned = bannedWords(block, PLAYER_WORDS)
+  if (banned.length) throw new Error(`wording rule in frame-cost markdown: ${banned.join(', ')}`)
+
+  const perfMatch = /^### Performance[ \t]*$/m.exec(notesText)
+  if (perfMatch) {
+    const bodyStart = perfMatch.index + perfMatch[0].length
+    const tail = notesText.slice(bodyStart)
+    const nextSec = /\n### [^\n]+/.exec(tail)
+    const sectionEnd = nextSec ? bodyStart + nextSec.index : notesText.length
+    const sectionBody = notesText.slice(bodyStart, sectionEnd)
+    const frameMatch = /^#### Frame cost\b/m.exec(sectionBody)
+    let updatedBody
+    if (frameMatch) {
+      const afterFrame = sectionBody.slice(frameMatch.index + frameMatch[0].length)
+      const nextSub = /\n#### [^\n]+/.exec(afterFrame)
+      const replaceEnd = nextSub ? frameMatch.index + frameMatch[0].length + nextSub.index : sectionBody.length
+      updatedBody = `${sectionBody.slice(0, frameMatch.index).trimEnd()}\n\n${block}${sectionBody.slice(replaceEnd)}`
+    } else {
+      const trimmedBody = sectionBody.trim()
+      updatedBody = trimmedBody ? `\n\n${trimmedBody}\n\n${block}` : `\n\n${block}`
+    }
+    const after = nextSec ? `\n${notesText.slice(sectionEnd).replace(/^\n+/, '\n')}` : '\n'
+    return `${notesText.slice(0, bodyStart)}${updatedBody}${after}`
+  }
+
+  const knownMatch = /^### Known issues[ \t]*$/m.exec(notesText)
+  if (knownMatch) {
+    const before = notesText.slice(0, knownMatch.index).trimEnd()
+    const rest = notesText.slice(knownMatch.index)
+    return `${before}\n\n### Performance\n\n${block}\n\n${rest}`
+  }
+  return `${notesText.trimEnd()}\n\n### Performance\n\n${block}\n`
+}
+
 function option(args, name) {
   const i = args.indexOf(name)
   return i >= 0 ? args[i + 1] : undefined
@@ -425,7 +476,7 @@ function option(args, name) {
 
 async function main(argv) {
   const [command, ...args] = argv
-  const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && ['--assets', '--date'].includes(args[i - 1])))
+  const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && ['--assets', '--date', '--file'].includes(args[i - 1])))
   switch (command) {
     case 'next': {
       const when = option(args, '--date')
@@ -489,8 +540,19 @@ async function main(argv) {
         assetsDir: option(args, '--assets'), dryRun: args.includes('--dry-run'), yes: args.includes('--yes-publish'), latest: args.includes('--latest'),
       })
     }
+    case 'set-performance': {
+      const [version, frameFile] = positional
+      if (!version || !frameFile) throw new Error('usage: set-performance <version> <frame-cost.md> [--file <notes.md>]')
+      const tag = parseVersion(version).tag
+      const target = resolve(option(args, '--file') ?? notesPath(tag))
+      if (!existsSync(target)) throw new Error(`notes file not found: ${target}`)
+      const updated = upsertPerformanceSection(readFileSync(target, 'utf8'), readFileSync(resolve(frameFile), 'utf8'))
+      writeFileSync(target, updated)
+      console.log(`Updated ### Performance in ${target}`)
+      return 0
+    }
     default:
-      console.error('usage: node tools/release-notes.mjs <next | check | rename | versions | draft | render | publish> ...')
+      console.error('usage: node tools/release-notes.mjs <next | check | rename | versions | draft | render | publish | set-performance> ...')
       return 2
   }
 }

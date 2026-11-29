@@ -1,28 +1,48 @@
-# Frame cost in release notes
+# Frame cost and performance baselines
 
 Frame cost is reported for reference. Releases proceed regardless of the result or whether a measurement is available.
 
-After a release is accepted, measure its frozen build on a quiet machine (load under about 8):
+## Paired release baseline (against the previous version)
+
+Single runs taken hours apart on a shared machine reflect load swings more than code changes. Measure each frozen beta or release paired and alternated (AB, BA, AB) against the preceding frozen snapshot, reporting medians with the `min..max` spread:
+
+```sh
+tools/heavy.sh env MIRA_HEAVY_TIMEOUT_S=7200 node tools/perf-baseline.mjs ../Syn3h-stable/<frozen-id> \
+  [--against ../Syn3h-stable/<prev-id>] [--rounds 3] \
+  [--update-notes release-notes/releases/<version>.md] [--resume]
+```
+
+- When `--against` is omitted, `tools/perf-baseline.mjs` picks the preceding frozen snapshot from `../Syn3h-stable/releases.tsv` (falling back to `release-notes/betas.tsv`).
+- Artifacts are saved beside the frozen copies in `../Syn3h-stable/perf-baselines/<version>/baseline.json` (updated atomically after every round for `--resume`) and `../Syn3h-stable/perf-baselines/<version>/frame-cost.md`.
+- To insert or update an already measured table into release notes later:
+
+```sh
+node tools/release-notes.mjs set-performance <version> ../Syn3h-stable/perf-baselines/<version>/frame-cost.md
+```
+
+In the release notes, put the table under `### Performance` with `#### Frame cost, measured on <version> against <prev-version>` (or `#### Frame cost, measured on <version>` for a single-build table via `tools/quality-frame-cost.mjs`). If no quiet run ran, write `Frame cost: not measured for <version>`. Published notes are final.
+
+## Single-snapshot check
 
 ```sh
 tools/heavy.sh node tools/quality-frame-cost.mjs <frozen-checkout>
 ```
 
-In the **next release’s notes**, put the six-level table under `### Performance` with the subheading `#### Frame cost, measured on <version>`. Use the measured build’s version. If there was no quiet run, write `Frame cost: not measured for <version>` under `### Performance`. Published notes are final.
+Desktop Chrome measures all six presets on one page per backend at 1280 x 720, DPR 1. Alpine seed 4 stays at 23:00 so other vehicles cast headlight pools. Four mixed bots are parked with their drivers paused. Each preset runs in two interleaved blocks (60 frames settle, 96 sampled frames total).
 
-## Method
+## Full 30-cell matrix (`tools/performance-check.mjs`)
 
-Desktop Chrome measures all six presets on one page per backend at 1280 × 720, DPR 1.
-Alpine seed 4 stays at 23:00 so other vehicles can cast headlight pools. Four mixed bots
-are parked with their drivers paused. The tool applies each preset directly on its
-local page and waits 60 frames for it to settle. It interleaves presets, then reverses
-the order. Manual transition veils and their asynchronous preparation are outside
-the measurement.
+Running all 30 scene x tier cells exceeds `heavy.sh`'s default 1800 s timeout and is refused unless you either raise the timeout or split into disjoint shards into one shared directory:
 
-Each row covers 96 frames. Script time covers the game's callback through render submission.
-GPU tail is the remaining wait for the WebGPU queue or a one-pixel WebGL readback,
-including driver overhead. Total p50 and p95 use the sum per frame. Separate samples
-measure the native GPU span from first through last pass on WebGPU or with an elapsed
-query on WebGL 2 when supported.
+```sh
+tools/heavy.sh env MIRA_HEAVY_TIMEOUT_S=7200 node tools/performance-check.mjs /tmp/mira-matrix --resume
+```
 
-Two night runs on v26.11.2405 differed by 2.2 ms at Low and 2.8 ms at Cinematic in WebGPU total p50. A shift larger than about 3 ms in the same row is worth a second look under comparable conditions.
+Or across three heavy jobs, merging at the end (each cell writes `<cell>.json` and updates `results.json` atomically as it completes, and `--resume` skips completed cells):
+
+```sh
+tools/heavy.sh node tools/performance-check.mjs /tmp/mira-matrix --shard 1/3 --resume
+tools/heavy.sh node tools/performance-check.mjs /tmp/mira-matrix --shard 2/3 --resume
+tools/heavy.sh node tools/performance-check.mjs /tmp/mira-matrix --shard 3/3 --resume
+node tools/performance-check.mjs /tmp/mira-matrix --merge
+```

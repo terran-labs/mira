@@ -1,6 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { installRawCollector, judgePacing, summarizeFrames } from './performance-check.mjs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  MATRIX_SCENES,
+  MATRIX_TIERS,
+  checkMatrixTimeout,
+  installRawCollector,
+  judgePacing,
+  mergeMatrixResults,
+  parseShard,
+  selectMatrixCells,
+  summarizeFrames,
+} from './performance-check.mjs'
 import { runVehicleLifetimeProbe } from './vehicle-lifetime-probe.mjs'
 
 test('summarizeFrames and judgePacing handle clean and missed intervals', () => {
@@ -144,3 +157,65 @@ test('installRawCollector tracks node builds, shader stages, and resets per-fram
 test('vehicle-lifetime-probe exports runVehicleLifetimeProbe', () => {
   assert.equal(typeof runVehicleLifetimeProbe, 'function')
 })
+
+test('parseShard and selectMatrixCells partition 30 cells disjointly across shards', () => {
+  assert.deepEqual(parseShard('2/3'), { index: 2, total: 3 })
+  assert.throws(() => parseShard('0/3'))
+  assert.throws(() => parseShard('4/3'))
+  assert.throws(() => parseShard('bad'))
+
+  const all = selectMatrixCells(MATRIX_TIERS, MATRIX_SCENES)
+  assert.equal(all.length, 30)
+  const sharded = [1, 2, 3].flatMap((i) => selectMatrixCells(MATRIX_TIERS, MATRIX_SCENES, { index: i, total: 3 }))
+  assert.deepEqual(sharded.map((c) => c.id), all.map((c) => c.id))
+  assert.equal(new Set(sharded.map((c) => c.id)).size, 30)
+})
+
+test('checkMatrixTimeout blocks short limits for full matrices and accepts 7200 or 10-cell shards', () => {
+  assert.equal(checkMatrixTimeout(30, {}).ok, false)
+  assert.equal(checkMatrixTimeout(30, { MIRA_HEAVY_TIMEOUT_S: '1800' }).ok, false)
+  assert.equal(checkMatrixTimeout(30, { MIRA_HEAVY_TIMEOUT_S: '7200' }).ok, true)
+  assert.equal(checkMatrixTimeout(30, { MIRA_HEAVY_TIMEOUT_S: '0' }).ok, true)
+  assert.equal(checkMatrixTimeout(30, { MIRA_HEAVY_TIMEOUT_S: '1800' }, { allowShortTimeout: true }).ok, true)
+  assert.equal(checkMatrixTimeout(10, {}).ok, true)
+})
+
+test('mergeMatrixResults preserves completed cells atomically and strips raw samples', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mira-matrix-merge-'))
+  try {
+    const allCells = selectMatrixCells([0, 1], ['lobby', 'spawn'])
+    writeFileSync(join(dir, 'lobby-tier0.json'), JSON.stringify({
+      id: 'lobby-tier0',
+      scene: 'lobby',
+      tier: 0,
+      intervalsQualified: true,
+      gate: true,
+      errors: [],
+      raw: { frames: [1, 2, 3] },
+      pacing: { valid: true, before: { p50: 16.6, gaps: [16, 17] }, after: { p50: 16.7, gaps: [16, 17] } },
+    }))
+    writeFileSync(join(dir, 'spawn-tier0.json'), JSON.stringify({
+      id: 'spawn-tier0',
+      scene: 'spawn',
+      tier: 0,
+      intervalsQualified: false,
+      gate: false,
+      errors: [{ type: 'harness', message: 'timeout' }],
+      pacing: { valid: false, before: { gaps: [30] }, after: { gaps: [30] } },
+    }))
+    const summary = mergeMatrixResults(dir, allCells, { source: 'abc123', driveSeconds: 3 })
+    assert.equal(summary.expected, 4)
+    assert.equal(summary.completed, 2)
+    assert.equal(summary.gatePassed, 1)
+    assert.equal(summary.failedCells, 1)
+    assert.equal(summary.unqualifiedCells, 1)
+    assert.equal(summary.results[0].raw, undefined)
+    assert.equal(summary.results[0].pacing.before.gaps, undefined)
+    const onDisk = JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'))
+    assert.equal(onDisk.completed, 2)
+    assert.equal(onDisk.errors.length, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+

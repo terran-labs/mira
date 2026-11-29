@@ -1,11 +1,125 @@
 /** Raw acceptance matrix, separate from recommendation eligibility. Run through absolute heavy. */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import assert from 'node:assert/strict'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 export const MATRIX_SCENES = ['lobby', 'spawn', 'water', 'mixedbots', 'twohumans']
 /** Quality levels 0 Minimal to 5 Cinematic. PERFORMANCE_TIERS narrows a run, for example 0,2,4. */
 export const MATRIX_TIERS = [0, 1, 2, 3, 4, 5]
 export const DRIVE_SECONDS = 60
+export const MIN_FULL_MATRIX_TIMEOUT_S = 5400
+
+const LIMITATIONS_NOTE = 'Frame intervals count only in cells whose blank-page controls before and after both paced near the expected refresh. Instrumented shared-host desktop; CPU submission is not GPU execution; hand-set level cells do not validate weak hardware.'
+
+/** Parse a shard selector `k/n` (1-based index out of n shards). */
+export function parseShard(spec) {
+  const m = /^(\d+)\/(\d+)$/.exec(String(spec ?? '').trim())
+  if (!m) throw new Error(`Invalid shard "${spec}": expected k/n (for example 1/3)`)
+  const index = Number(m[1]), total = Number(m[2])
+  if (!Number.isInteger(index) || !Number.isInteger(total) || total < 1 || index < 1 || index > total) {
+    throw new Error(`Invalid shard "${spec}": requires 1 <= k <= n`)
+  }
+  return { index, total }
+}
+
+/** Enumerate matrix cells in canonical order, optionally sliced to one disjoint shard. */
+export function selectMatrixCells(tiers = MATRIX_TIERS, scenes = MATRIX_SCENES, shard = null) {
+  const all = []
+  for (const tier of tiers) {
+    for (const scene of scenes) all.push({ tier, scene, id: `${scene}-tier${tier}` })
+  }
+  if (!shard) return all
+  const start = Math.floor(((shard.index - 1) * all.length) / shard.total)
+  const end = Math.floor((shard.index * all.length) / shard.total)
+  return all.slice(start, end)
+}
+
+/**
+ * Guard large matrix runs (>= 15 cells) against heavy.sh's 1800 s default timeout,
+ * which silently truncated 30-cell runs at 17 of 30. Allows explicit >= 5400 s, 0, or smaller shards.
+ */
+export function checkMatrixTimeout(cellCount, env = process.env, { allowShortTimeout = false } = {}) {
+  const raw = env.MIRA_HEAVY_TIMEOUT_S ?? env.SYN3H_HEAVY_TIMEOUT_S
+  if (cellCount < 15 || allowShortTimeout) {
+    return { ok: true, timeoutS: raw !== undefined && /^\d+$/.test(String(raw).trim()) ? Number(raw) : undefined }
+  }
+  if (raw === undefined || String(raw).trim() === '') {
+    return {
+      ok: false,
+      reason: `${cellCount}-cell matrix needs an explicit heavy timeout (MIRA_HEAVY_TIMEOUT_S=7200) or smaller shards (--shard 1/3, 2/3, 3/3) so heavy.sh does not cut it off at 1800 s`,
+    }
+  }
+  const trimmed = String(raw).trim()
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, reason: `MIRA_HEAVY_TIMEOUT_S must be a non-negative integer, got ${JSON.stringify(raw)}` }
+  }
+  const timeoutS = Number(trimmed)
+  if (timeoutS > 0 && timeoutS < MIN_FULL_MATRIX_TIMEOUT_S) {
+    return {
+      ok: false,
+      timeoutS,
+      reason: `MIRA_HEAVY_TIMEOUT_S=${timeoutS} is too short for ${cellCount} cells (minimum ${MIN_FULL_MATRIX_TIMEOUT_S} s, or split via --shard 1/3 .. 3/3)`,
+    }
+  }
+  return { ok: true, timeoutS }
+}
+
+/** Compact one persisted cell record to the brief summary stored in results.json. */
+function toBriefRow(row) {
+  const { raw: _raw, guestRaw: _guest, pacing, ...rest } = row
+  if (!pacing) return rest
+  const compactSide = (side) => (side ? { ...side, gaps: undefined } : side)
+  return { ...rest, pacing: { ...pacing, before: compactSide(pacing.before), after: compactSide(pacing.after) } }
+}
+
+/**
+ * Rebuild `<outDir>/results.json` atomically from per-cell `<id>.json` files on disk.
+ * Preserves completed cells even after single-cell failures or interrupted jobs.
+ */
+export function mergeMatrixResults(outDir, allCells = selectMatrixCells(), meta = {}, { write = true } = {}) {
+  const results = []
+  const errors = []
+  for (const cell of allCells) {
+    const file = join(outDir, `${cell.id}.json`)
+    if (!existsSync(file)) continue
+    let row
+    try {
+      row = JSON.parse(readFileSync(file, 'utf8'))
+    } catch (error) {
+      errors.push({ cell: cell.id, type: 'artifact', message: `Could not read ${cell.id}.json: ${error.message}` })
+      continue
+    }
+    const brief = toBriefRow(row)
+    results.push(brief)
+    if (Array.isArray(brief.errors)) errors.push(...brief.errors)
+  }
+  const summary = {
+    source: meta.source ?? null,
+    headed: Boolean(meta.headed),
+    scenes: meta.scenes ?? [...new Set(allCells.map((c) => c.scene))],
+    tiers: meta.tiers ?? [...new Set(allCells.map((c) => c.tier))],
+    driveSeconds: meta.driveSeconds ?? DRIVE_SECONDS,
+    expected: allCells.length,
+    completed: results.length,
+    gatePassed: results.filter((r) => r.gate).length,
+    failedCells: results.filter((r) => (r.errors?.length ?? 0) > 0).length,
+    unqualifiedCells: results.filter((r) => !r.intervalsQualified).length,
+    results,
+    errors,
+    roomLog: meta.roomLog ?? '',
+    expectedRefreshMs: meta.expectedRefreshMs ?? null,
+    limitations: LIMITATIONS_NOTE,
+    updatedAt: new Date().toISOString(),
+  }
+  if (write) {
+    const dest = join(outDir, 'results.json')
+    const tmp = `${dest}.tmp.${process.pid}`
+    writeFileSync(tmp, JSON.stringify(summary, null, 2))
+    renameSync(tmp, dest)
+  }
+  return summary
+}
 
 /** Invalid/hidden observations stay in the artifact and prevent an unqualified gate pass. */
 export function summarizeFrames(frames) {
@@ -162,33 +276,104 @@ export function installRawCollector(options = {}) {
   document.addEventListener('visibilitychange',()=>raw.events.push({at:performance.now(),type:'visibility',hidden:document.hidden}))
 }
 
+function parseCliArgs(argv) {
+  const opts = {
+    out: '',
+    resume: process.env.PERFORMANCE_RESUME === '1',
+    shard: process.env.PERFORMANCE_SHARD || '',
+    merge: false,
+    failFast: process.env.PERFORMANCE_FAIL_FAST === '1',
+    allowShortTimeout: false,
+    driveSeconds: Number(process.env.PERFORMANCE_DRIVE_SECONDS ?? DRIVE_SECONDS),
+  }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--resume') opts.resume = true
+    else if (a === '--merge') opts.merge = true
+    else if (a === '--fail-fast') opts.failFast = true
+    else if (a === '--allow-short-timeout') opts.allowShortTimeout = true
+    else if (a === '--shard') opts.shard = argv[++i] ?? ''
+    else if (a.startsWith('--shard=')) opts.shard = a.slice('--shard='.length)
+    else if (a === '--drive') opts.driveSeconds = Number(argv[++i] ?? DRIVE_SECONDS)
+    else if (a.startsWith('--drive=')) opts.driveSeconds = Number(a.slice('--drive='.length))
+    else if (!a.startsWith('--') && !opts.out) opts.out = a
+    else throw new Error(`Unknown option: ${a}`)
+  }
+  return opts
+}
+
+function matrixExitCode(summary) {
+  if (summary.completed < summary.expected || summary.failedCells > 0 || summary.errors.length > 0) return 1
+  if (summary.unqualifiedCells > 0) return 3
+  if (summary.gatePassed < summary.completed) return 2
+  return 0
+}
+
 async function main() {
   const {chromium}=await import('playwright-core'),{createServer:createVite}=await import('vite'),{createServer}=await import('node:net')
   const {spawn,execFileSync}=await import('node:child_process'),{mkdir,writeFile,appendFile}=await import('node:fs/promises'),{loadavg}=await import('node:os')
   // A private Vite dependency cache for this run (vite.config.ts cacheDir): the shared one under
   // node_modules is re-optimized by other lanes' dev servers, which timed out shell.playing.
   if(!process.env.MIRA_VITE_CACHE){const {mkdtempSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path');process.env.MIRA_VITE_CACHE=mkdtempSync(join(tmpdir(),'mira-vite-cache-'))}
-  const out=process.argv[2];assert.ok(out,'Unique output directory required');await mkdir(out)
+  const opts = parseCliArgs(process.argv.slice(2))
+  assert.ok(opts.out,'Output directory required')
+  assert.ok(Number.isFinite(opts.driveSeconds) && opts.driveSeconds > 0, 'driveSeconds')
+  const out = opts.out
+  await mkdir(out, { recursive: true })
   const source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
   const scenes=process.env.PERFORMANCE_SCENES?.split(',')??MATRIX_SCENES,tiers=process.env.PERFORMANCE_TIERS?.split(',').map(Number)??MATRIX_TIERS
   assert.ok(scenes.every(s=>MATRIX_SCENES.includes(s))&&tiers.every(t=>MATRIX_TIERS.includes(t)))
   // Headless Chrome paces at 60 Hz. A headed run on another display must state its refresh rate.
   const headed=process.env.PERFORMANCE_HEADED==='1'
   const expectedMs=1000/Number(process.env.PERFORMANCE_REFRESH_HZ??60);assert.ok(expectedMs>0&&Number.isFinite(expectedMs),'PERFORMANCE_REFRESH_HZ')
+
+  const allCells = selectMatrixCells(tiers, scenes, null)
+  const shard = opts.shard ? parseShard(opts.shard) : null
+  const cells = selectMatrixCells(tiers, scenes, shard)
+  const meta = { source, headed, scenes, tiers, driveSeconds: opts.driveSeconds, expectedRefreshMs: expectedMs }
+
+  if (opts.merge) {
+    const merged = mergeMatrixResults(out, allCells, meta)
+    console.log(`Matrix summary: ${merged.completed}/${merged.expected} cells (${merged.gatePassed} gate pass, ${merged.failedCells} errors, ${merged.unqualifiedCells} unqualified)`)
+    process.exitCode = matrixExitCode(merged)
+    return
+  }
+
+  const remainingForTimeout = opts.resume
+    ? cells.filter((c) => !existsSync(join(out, `${c.id}.json`)))
+    : cells
+  const timeoutCheck = checkMatrixTimeout(remainingForTimeout.length, process.env, { allowShortTimeout: opts.allowShortTimeout })
+  if (!timeoutCheck.ok) {
+    console.error(`performance-check: ${timeoutCheck.reason}`)
+    process.exitCode = 2
+    return
+  }
+
   const freePort=()=>new Promise((resolve,reject)=>{const s=createServer();s.on('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p))})})
   const roomPort=await freePort(),port=await freePort(),origin=`http://127.0.0.1:${port}`
   process.env.MIRA_NO_ROOM_SERVER='1';process.env.VITE_SERVER_URL=`ws://127.0.0.1:${port}`
   const room=spawn(process.execPath,['--import','tsx','server/dev.ts'],{env:{...process.env,PORT:String(roomPort)},stdio:['ignore','pipe','pipe']})
   let roomLog='';room.stdout.on('data',x=>roomLog+=x);room.stderr.on('data',x=>roomLog+=x)
-  let vite,browser;const results=[],errors=[]
+  let vite,browser,stopping=0
+  for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+    process.once(sig, () => { stopping = code })
+  }
   const pause=ms=>new Promise(r=>setTimeout(r,ms))
   try {
     for(let i=0;i<100;i++){try{if((await fetch(`http://127.0.0.1:${roomPort}/status`)).ok)break}catch{}if(i===99)throw Error('Room startup timeout');await pause(100)}
     vite=await createVite({server:{host:'127.0.0.1',port,strictPort:true,proxy:{'/ws':{target:`ws://127.0.0.1:${roomPort}`,ws:true},'/presence':{target:`http://127.0.0.1:${roomPort}`}}}});await vite.listen()
     // Headless Chrome paced a blank page at 67 ms here, so only a headed, vsync-on run can qualify intervals.
     browser=await chromium.launch({channel:'chrome',headless:!headed,args:['--enable-unsafe-webgpu','--use-angle=metal','--ignore-gpu-blocklist']})
-    for(const tier of tiers)for(const scene of scenes){
-      const id=`${scene}-tier${tier}`,context=await browser.newContext({viewport:{width:1280,height:720},deviceScaleFactor:1}),roomName=`perf${Date.now()}`
+    for(const {tier,scene,id} of cells){
+      if(stopping)break
+      const cellFile=`${out}/${id}.json`
+      if(opts.resume && existsSync(cellFile)){
+        try{
+          const saved=JSON.parse(readFileSync(cellFile,'utf8'))
+          if(saved?.id===id){console.log(`SKIP (resumed) ${id}`);continue}
+        }catch{/* corrupt cell artifact: re-run */}
+      }
+      const context=await browser.newContext({viewport:{width:1280,height:720},deviceScaleFactor:1}),roomName=`perf${Date.now()}`
       // Blank-page control in this same browser session, alone in front, with tracing off.
       const control=async()=>{let blank;try{blank=await context.newPage();await blank.setContent('<body style="background:#123"><h1>blank</h1></body>');await blank.bringToFront()
         return judgePacing(await blank.evaluate(measureRafGaps,CONTROL_MS),expectedMs)}catch(error){return {valid:false,reasons:[`control failed: ${error}`],expectedMs,gaps:[]}}finally{await blank?.close().catch(()=>{})}}
@@ -235,7 +420,7 @@ async function main() {
         }
         await host.evaluate(()=>window.performanceMatrix.phase='warmup');await host.waitForTimeout(5000)
         await host.evaluate(drive=>{const p=window.performanceMatrix;p.phase='measurement';p.drive=drive;p.driveStart=performance.now()},scene!=='lobby')
-        await host.waitForTimeout(DRIVE_SECONDS*1000)
+        await host.waitForTimeout(opts.driveSeconds*1000)
         await host.evaluate(()=>{window.performanceMatrix.drive=false;window.performanceMatrix.phase='after';window.mira.game.input.external.y=0;window.mira.game.input.external.x=0})
         if(scene==='water'){
           await host.evaluate(()=>{
@@ -257,6 +442,7 @@ async function main() {
         const guestRaw=guest?await guest.evaluate(()=>{const p=window.performanceMatrix;return p?{...p,settings:undefined}:null}).catch(()=>null):null
         await writeFile(`${out}/${id}.raw.json`,JSON.stringify({raw,guestRaw},null,2))
         if(tracing){
+          await writeFile(`${out}/${id}.trace.json`,'')
           const done=new Promise(resolve=>cdp.once('Tracing.tracingComplete',resolve));await cdp.send('Tracing.end');const {stream}=await done
           let bytes=0
           try{while(true){const part=await cdp.send('IO.read',{handle:stream,size:1048576});const buffer=Buffer.from(part.data,part.base64Encoded?'base64':'utf8');bytes+=buffer.length;await appendFile(`${out}/${id}.trace.json`,buffer);if(bytes>1024*1024*1024)throw Error('Trace exceeds 1 GiB; matrix aborted');if(part.eof)break}}finally{await cdp.send('IO.close',{handle:stream})}
@@ -271,19 +457,26 @@ async function main() {
         // Without two valid controls the interval summaries leave the acceptance field entirely: they
         // stay in the artifact as unqualified evidence and can never be read into a report table.
         const row={id,scene,tier,source,raw,guestRaw,pacing,intervalsQualified:pacing.valid,phases:pacing.valid?phases:null,unqualifiedPhases:pacing.valid?null:phases,crossingChanges,crossingCoverage,errors:cellErrors,load:loadavg(),gate:pacing.valid&&!!raw&&!raw.overflow&&crossingCoverage&&cellErrors.length===0&&phases.measurement.noFrameOver2x&&(scene!=='water'||phases.crossings.noFrameOver2x)}
-        const brief={...row,raw:undefined,guestRaw:undefined,pacing:{...pacing,before:{...pacingBefore,gaps:undefined},after:{...pacingAfter,gaps:undefined}}}
-        results.push(brief);await writeFile(`${out}/${id}.json`,JSON.stringify(row,null,2));console.log(JSON.stringify(brief))
-        errors.push(...cellErrors);await context.close()
+        const cellTmp=`${cellFile}.tmp.${process.pid}`
+        await writeFile(cellTmp,JSON.stringify(row,null,2))
+        renameSync(cellTmp,cellFile)
+        const brief=toBriefRow(row)
+        console.log(JSON.stringify(brief))
+        mergeMatrixResults(out,allCells,{...meta,roomLog})
+        await context.close()
       }
-      if(cellErrors.length)throw Error(`Rendering/setup failure in ${id}; remaining cells not run`)
+      if(opts.failFast&&cellErrors.length){console.error(`Cell ${id} failed (--fail-fast); remaining cells not run`);break}
     }
   }finally{
-    await writeFile(`${out}/results.json`,JSON.stringify({source,headed,scenes,tiers,driveSeconds:DRIVE_SECONDS,results,errors,roomLog,expectedRefreshMs:expectedMs,limitations:'Frame intervals count only in cells whose blank-page controls before and after both paced near the expected refresh. Instrumented shared-host desktop; CPU submission is not GPU execution; hand-set level cells do not validate weak hardware.'},null,2))
-    await browser?.close();await vite?.close();room.kill('SIGTERM')
+    const finalSummary=mergeMatrixResults(out,allCells,{...meta,roomLog})
+    console.log(`Matrix summary: ${finalSummary.completed}/${finalSummary.expected} cells (${finalSummary.gatePassed} gate pass, ${finalSummary.failedCells} errors, ${finalSummary.unqualifiedCells} unqualified)`)
+    await browser?.close().catch(()=>{});await vite?.close().catch(()=>{});room.kill('SIGTERM')
+    if(stopping)process.exitCode=stopping
+    else if(!opts.shard){process.exitCode=matrixExitCode(finalSummary)}
+    else{
+      const shardSummary=mergeMatrixResults(out,cells,{...meta,roomLog},{write:false})
+      process.exitCode=matrixExitCode(shardSummary)
+    }
   }
-  // Keep the full matrix even when a frame budget fails. Exit distinguishes evidence from acceptance.
-  // Exit 3: at least one cell had invalid pacing controls, so the run cannot support pacing acceptance.
-  if(results.some(r=>!r.intervalsQualified))process.exitCode=3
-  else if(results.some(r=>!r.gate))process.exitCode=2
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await main()
