@@ -205,8 +205,8 @@ interface Player {
   lastPesterAt: number
   /** Shots fired recently, by shot id, with server ms of firing. */
   shots: Map<number, number>
-  /** Which of `shots` are Plasma Thunder, the only kind that detonates. */
-  reds: Set<number>
+  /** Which of `shots` are Plasma Thunder (shot id to server-validated boost speed), the only kind that detonates. */
+  reds: Map<number, number>
   /** Server ms of this player's last tag change. */
   lastTag: number
   /** Simple per second budgets against floods. */
@@ -1560,7 +1560,7 @@ export class Room {
     if (red) player.lastRedAt = now
     else player.lastFireAt = now
     player.shots.set(shot.id, now)
-    if (red) { player.reds.add(shot.id); if (player.reds.size > 64) player.reds.delete(player.reds.values().next().value as number) }
+    if (red) { player.reds.set(shot.id, shot.boost); if (player.reds.size > 64) player.reds.delete(player.reds.keys().next().value as number) }
     if (player.shots.size > 64) player.shots.delete(player.shots.keys().next().value as number)
     this.broadcast({ type: 'fire', from: player.info.id, shot }, peer)
   }
@@ -1790,11 +1790,12 @@ export class Room {
     if (typeof shooterId !== 'number' || typeof shotId !== 'number') return
     if (cause !== 'contact' && cause !== 'fuse' && cause !== 'end') return
     if (!Array.isArray(at) || at.length !== 3 || !at.every(v => typeof v === 'number' && Number.isFinite(v))) return
-    // The farthest a bolt flies before its airburst: one fired upward from a peak or a jet bursts high.
-    const reach = this.paramNumber(bigRedSpeed.def) * thunderLife(laserLifetime(this.paramNumber(laserSpeed.def)), this.paramNumber(thunderLifeParam.def))
-    if (!burstPointPlausible(at as [number, number, number], this.wrapSize(), this.paramNumber(thunderFlareHeight.def), reach)) return
     const shooter = this.byId(shooterId)
-    if (!shooter || !shooter.reds.has(shotId)) return
+    const boost = shooter?.reds.get(shotId)
+    if (!shooter || boost === undefined) return
+    // The farthest a bolt flies before its airburst: one fired upward from a peak or a climbing jet bursts high.
+    const reach = (this.paramNumber(bigRedSpeed.def) + boost) * thunderLife(laserLifetime(this.paramNumber(laserSpeed.def)), this.paramNumber(thunderLifeParam.def))
+    if (!burstPointPlausible(at as [number, number, number], this.wrapSize(), this.paramNumber(thunderFlareHeight.def), reach)) return
     const firedAt = shooter.shots.get(shotId)
     if (firedAt === undefined) return
     const now = this.now()
@@ -2094,7 +2095,7 @@ export class Room {
     // Joining counts as a tag so a newcomer cannot be tagged in their first seconds.
     const now = this.now()
     return {
-      info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cordTo: null, carry: null, yoinkAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Set(), lastTag: now,
+      info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cordTo: null, carry: null, yoinkAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Map(), lastTag: now,
       windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, chat: null,
     }
   }

@@ -132,4 +132,34 @@ describe('Plasma Thunder detonations at the room', () => {
     send(a.peer, { type: 'detonate', shooter: b.id, shot: 4, at: [1, 2, -29], cause: 'fuse', victim: BOT_ID_BASE })
     expect(b.peer.all('detonated')).toEqual([{ type: 'detonated', shooter: b.id, shot: 4, at: [1, 2, -29], cause: 'fuse', victim: BOT_ID_BASE }])
   })
+
+  it('accepts ground and climbing-jet sky airbursts using shot boost while refusing absurd altitudes', () => {
+    const a = join('A', { 'game.mode': 0, 'bigRed.allowed': true })
+    const b = join('B')
+    clock += 10_000
+    room.receive(a.peer, state([0, 0, 0]))
+    room.receive(b.peer, state([0, 0, -30]))
+    send(a.peer, { type: 'fire', shot: { id: 8, o: [0, 2, 0], d: [0, 1, 0], boost: 0, t: clock / 1000, k: 'red' } })
+    clock += 4900
+    send(a.peer, { type: 'detonate', shooter: a.id, shot: 8, at: [0, 550, 0], cause: 'end' })
+    expect(b.peer.all('detonated')).toHaveLength(1)
+
+    const climbing = () => encodeState({
+      id: 0, t: clock / 1000, p: [0, 600, 0], q: [0, 0, 0, 1],
+      v: [0, 110, 0], w: [0, 0, 0],
+      input: { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false },
+    })
+    room.receive(a.peer, climbing())
+    send(a.peer, { type: 'fire', shot: { id: 9, o: [0, 602, 0], d: [0, 1, 0], boost: 110, t: clock / 1000, k: 'red' } })
+    clock += 4900
+    send(a.peer, { type: 'detonate', shooter: a.id, shot: 9, at: [0, 1700, 0], cause: 'end' })
+    expect(b.peer.all('detonated')).toHaveLength(2)
+    expect(b.peer.all('detonated')[1]).toEqual({ type: 'detonated', shooter: a.id, shot: 9, at: [0, 1700, 0], cause: 'end' })
+
+    room.receive(a.peer, climbing())
+    send(a.peer, { type: 'fire', shot: { id: 10, o: [0, 602, 0], d: [0, 1, 0], boost: 110, t: clock / 1000, k: 'red' } })
+    clock += 4900
+    send(a.peer, { type: 'detonate', shooter: a.id, shot: 10, at: [0, 1e6, 0], cause: 'end' })
+    expect(b.peer.all('detonated')).toHaveLength(2)
+  })
 })
