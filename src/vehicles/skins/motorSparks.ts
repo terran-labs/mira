@@ -52,7 +52,7 @@ export class MotorSparks {
   constructor(readonly halos:number,readonly sparks:number){
     const capacity=halos+sparks
     const plane=new T.PlaneGeometry(1,1),g=new T.InstancedBufferGeometry().copy(plane as unknown as T.InstancedBufferGeometry);plane.dispose();g.instanceCount=capacity
-    const make=(n:number)=>new T.InstancedBufferAttribute(new Float32Array(capacity*n),n).setUsage(T.DynamicDrawUsage)
+    const make=(n:number)=>new T.InstancedBufferAttribute(new Float32Array(capacity*n),n).setUsage(T.StreamDrawUsage)
     this.origin=make(3);this.velocity=make(3);this.info=make(4);this.tint=make(3)
     for(let i=0;i<capacity;i++)this.info.setXYZW(i,-1e4,1,0,i<halos?1:0)
     g.setAttribute('sparkOrigin',this.origin);g.setAttribute('sparkVelocity',this.velocity);g.setAttribute('sparkInfo',this.info);g.setAttribute('sparkTint',this.tint)

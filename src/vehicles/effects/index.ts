@@ -84,7 +84,7 @@ class EffectWorld implements System {
     this.marks=new RibbonBatch(1024,tyreMarkAlpha,false,MARK_END_FADE);this.trails=new RibbonBatch(TRAIL_CAPACITY,undefined,true,1,{facing:true,keepLive:true});this.trails.fadeIn.value=TRAIL_TIP_FADE
     this.lamps.frustumCulled=false;this.lamps.count=0
     this.lamps.setColorAt(0,new T.Color(0,0,0))
-    this.lamps.onBeforeRender=()=>{this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));let index=0;for(const e of this.vehicles.values())index=e.writeLamps(this.lamps,index);hideUnusedLamps(this.lamps,index);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor)this.lamps.instanceColor.needsUpdate=true}
+    this.lamps.onBeforeRender=()=>{this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));let index=0;for(const e of this.vehicles.values())index=e.writeLamps(this.lamps,index);hideUnusedLamps(this.lamps,index);const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
     game.scene.add(this.lamps,this.marks.mesh,this.trails.mesh);this.rebudget();game.scene.userData.vehicleEffects=this.stats
     // Headlight cones in mist (cones.ts): every vehicle's front lamps, lit by the haze round them.
     this.coneHaze=createConeHaze()
@@ -118,7 +118,9 @@ class EffectWorld implements System {
       let index=0
       for(const e of this.vehicles.values())index=e.writeCones(this.cones,index,night,eye)
       hideUnusedCones(this.cones,index)
-      this.cones.instanceMatrix.needsUpdate=true;if(this.cones.instanceColor)this.cones.instanceColor.needsUpdate=true
+      const n=Math.max(1,this.cones.count)
+      this.cones.instanceMatrix.clearUpdateRanges();this.cones.instanceMatrix.addUpdateRange(0,n*16);this.cones.instanceMatrix.needsUpdate=true
+      if(this.cones.instanceColor){this.cones.instanceColor.clearUpdateRanges();this.cones.instanceColor.addUpdateRange(0,n*3);this.cones.instanceColor.needsUpdate=true}
   }
   /** Both cone halves draw the same number of instances. */
   setConeCount(n:number){this.cones.count=this.conesBeyond.count=n}

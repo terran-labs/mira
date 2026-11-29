@@ -65,7 +65,7 @@ export class PesterCloud {
     const lightGeo = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
     const hazeGeo = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
     plane.dispose()
-    const dynamic = (n: number) => new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage)
+    const dynamic = (n: number) => new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.StreamDrawUsage)
     this.lightCentre = dynamic(CLOUD_ORBS * STRIDE)
     this.lightMotion = dynamic(CLOUD_ORBS * STRIDE)
     this.hazeCentre = dynamic(CLOUD_ORBS)

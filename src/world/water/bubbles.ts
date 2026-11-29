@@ -73,8 +73,8 @@ export class UnderwaterBubbles {
   constructor(private scene:T.Scene,private terrain:Terrain,private camera:T.Camera){
     this.unsubscribe=terrain.onRegenerate?.(()=>this.clear())
     const plane=new T.PlaneGeometry(1,1),g=new T.InstancedBufferGeometry().copy(plane as unknown as T.InstancedBufferGeometry);plane.dispose()
-    g.setAttribute('bubblePosition',new T.InstancedBufferAttribute(new Float32Array(this.capacity*3),3).setUsage(T.DynamicDrawUsage))
-    g.setAttribute('bubbleLook',new T.InstancedBufferAttribute(new Float32Array(this.capacity*3),3).setUsage(T.DynamicDrawUsage))
+    g.setAttribute('bubblePosition',new T.InstancedBufferAttribute(new Float32Array(this.capacity*3),3).setUsage(T.StreamDrawUsage))
+    g.setAttribute('bubbleLook',new T.InstancedBufferAttribute(new Float32Array(this.capacity*3),3).setUsage(T.StreamDrawUsage))
     g.instanceCount=0
     // size, fade, glint. Glint is 1 at the surface and falls with depth: bubbles near the
     // top catch the light through the surface, deep ones are dim rims.
@@ -106,11 +106,14 @@ export class UnderwaterBubbles {
     const g=this.mesh.geometry,pos=g.getAttribute('bubblePosition') as T.InstancedBufferAttribute,look=g.getAttribute('bubbleLook') as T.InstancedBufferAttribute
     const n=Math.min(this.capacity,this.field.particles.length)
     if(n===0&&g.instanceCount===0)return
+    g.instanceCount=n
+    if(n===0)return
     for(let i=0;i<n;i++){
       const p=this.field.particles[i],depth=Math.max(0,(this.terrain.liquidHeightAt?.(p.x,p.z)??p.y)-p.y)
       pos.setXYZ(i,p.x,p.y,p.z);look.setXYZ(i,p.radius*2,Math.min(1,p.age/.25,(p.life-p.age)/.4),Math.exp(-depth/1.5))
     }
-    g.instanceCount=n;pos.needsUpdate=true;look.needsUpdate=true
+    pos.clearUpdateRanges();pos.addUpdateRange(0,n*3);pos.needsUpdate=true
+    look.clearUpdateRanges();look.addUpdateRange(0,n*3);look.needsUpdate=true
   }
   dispose(){this.unsubscribe?.();this.clear();this.scene.remove(this.mesh);this.mesh.geometry.dispose();this.mesh.material.dispose()}
 }

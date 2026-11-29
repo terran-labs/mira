@@ -192,7 +192,7 @@ export class MiraBuggySkin implements BuggySkin {
   private readonly shockTops: THREE.Vector3[] = []
   private stators: THREE.InstancedMesh[] = []
   /** Per wheel emissive colour of the stator tips, premultiplied by effort. */
-  private readonly statorGlow = new THREE.InstancedBufferAttribute(new Float32Array(12), 3).setUsage(THREE.DynamicDrawUsage)
+  private readonly statorGlow = new THREE.InstancedBufferAttribute(new Float32Array(12), 3).setUsage(THREE.StreamDrawUsage)
   private sparks?: MotorSparks
   private sparksAllowed = true
   private readonly effort = [0, 0, 0, 0]

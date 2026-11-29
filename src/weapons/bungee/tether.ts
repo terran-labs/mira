@@ -112,7 +112,7 @@ function tintAndLight(m: THREE.MeshBasicNodeMaterial): void {
 /** Same layout as a real cord buffer, with `verts` vertices. */
 function cordGeometry(verts: number): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry()
-  const dyn = (size: number) => new THREE.BufferAttribute(new Float32Array(verts * size), size).setUsage(THREE.DynamicDrawUsage)
+  const dyn = (size: number) => new THREE.BufferAttribute(new Float32Array(verts * size), size).setUsage(THREE.StreamDrawUsage)
   g.setAttribute('position', dyn(3))
   // s metres from the owner's end, metres to the far end, across (-1 to 1), tension 0 to 1.
   g.setAttribute('gtAlong', dyn(4))
@@ -127,7 +127,7 @@ function sparkGeometry(instances: number): THREE.InstancedBufferGeometry {
   const plane = new THREE.PlaneGeometry(1, 1)
   const g = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
   plane.dispose()
-  const dyn = () => new THREE.InstancedBufferAttribute(new Float32Array(instances * 4), 4).setUsage(THREE.DynamicDrawUsage)
+  const dyn = () => new THREE.InstancedBufferAttribute(new Float32Array(instances * 4), 4).setUsage(THREE.StreamDrawUsage)
   g.setAttribute('gsCentre', dyn()) // centre, kind
   g.setAttribute('gsAxisU', dyn()) // half axis along the quad's x, brightness
   g.setAttribute('gsAxisV', dyn()) // half axis along y, pulse wave 0 to 1 (rings)

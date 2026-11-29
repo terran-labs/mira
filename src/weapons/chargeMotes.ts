@@ -14,7 +14,7 @@ export class ChargeMotes {
 
   constructor(game: Game, material: THREE.Material, private readonly seed = 23) {
     this.mesh = new THREE.InstancedMesh(this.geometry, material, COUNT)
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.mesh.frustumCulled = false
     this.mesh.visible = false
     const hidden = new THREE.Matrix4().makeScale(0, 0, 0)

@@ -61,7 +61,7 @@ export class RingEdges {
 
   constructor(private readonly game: Game) {
     const geometry = new THREE.PlaneGeometry(2, 2)
-    this.look = new THREE.InstancedBufferAttribute(new Float32Array(EDGE_SLOTS * 4), 4).setUsage(THREE.DynamicDrawUsage)
+    this.look = new THREE.InstancedBufferAttribute(new Float32Array(EDGE_SLOTS * 4), 4).setUsage(THREE.StreamDrawUsage)
     geometry.setAttribute('edgeLook', this.look)
     const m = new THREE.MeshBasicNodeMaterial({ name: 'gear ring edge', transparent: true, depthWrite: false, side: THREE.DoubleSide })
     m.blending = THREE.CustomBlending
@@ -73,7 +73,7 @@ export class RingEdges {
     m.colorNode = vec3(0, 0, 0)
     m.opacityNode = band.mul(look.x).mul(EDGE_ALPHA)
     this.mesh = new THREE.InstancedMesh(geometry, m, EDGE_SLOTS)
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.mesh.frustumCulled = false
     this.mesh.visible = false
     // Darken first, then the rings' light on top.
@@ -141,7 +141,7 @@ export class ImpactPulses {
     this.material.blending = THREE.AdditiveBlending
     this.material.fog = false
     this.mesh = new THREE.InstancedMesh(this.geometry, this.material, CAPACITY)
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.mesh.frustumCulled = false
     this.mesh.visible = false
     this.mesh.renderOrder = 4
@@ -152,7 +152,7 @@ export class ImpactPulses {
       this.mesh.setMatrixAt(i, hidden)
       this.mesh.setColorAt(i, black)
     }
-    this.mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage)
+    this.mesh.instanceColor!.setUsage(THREE.StreamDrawUsage)
     game.scene.add(this.mesh)
     if (kind === 'ring') {
       this.edges = ringEdges(game)

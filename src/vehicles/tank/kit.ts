@@ -741,7 +741,7 @@ export class ExpeditionTank {
     const geometry = this.own(batch.solid())
     if (scrolls) geometry.setAttribute('trackScroll', new T.InstancedBufferAttribute(new Float32Array(count), 1))
     const mesh = new T.InstancedMesh(geometry, this.mats.packed, count); mesh.name = name; mesh.castShadow = mesh.receiveShadow = true
-    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage); mesh.boundingSphere = REACH
+    mesh.instanceMatrix.setUsage(T.StreamDrawUsage); mesh.boundingSphere = REACH
     root.add(mesh); return mesh
   }
 

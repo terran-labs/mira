@@ -69,7 +69,8 @@ export class SparkBatch {
     // are seven. The quad's normal and uv would make nine (the draw, and the pass with it, are
     // rejected), so they go; the corner gives the uv.
     g.deleteAttribute('normal'); g.deleteAttribute('uv')
-    const attr = (size: number) => new T.InstancedBufferAttribute(new Float32Array(capacity * size), size).setUsage(T.DynamicDrawUsage)
+    // StreamDrawUsage avoids WebGPURenderer's DynamicDrawUsage path that re-uploads full buffers every pass.
+    const attr = (size: number) => new T.InstancedBufferAttribute(new Float32Array(capacity * size), size).setUsage(T.StreamDrawUsage)
     this.origin = attr(3); this.velocity = attr(3); this.settings = attr(4); this.plane = attr(4); this.motion = attr(2); this.tint = attr(3)
     this.attributes = [[this.origin, 3], [this.velocity, 3], [this.settings, 4], [this.plane, 4], [this.motion, 2], [this.tint, 3]]
     for (let i = 0; i < capacity; i++) this.settings.setXYZW(i, -1e4, 1, 0, 1)

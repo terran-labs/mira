@@ -59,14 +59,15 @@ export class RibbonBatch {
     const g=new T.BufferGeometry(),positions=new Float32Array(capacity*12),uvs=new Float32Array(capacity*8),indices=new Uint32Array(capacity*6)
     for(let i=0;i<capacity;i++){uvs.set([0,0,1,0,0,1,1,1],i*8);indices.set([i*4,i*4+2,i*4+1,i*4+1,i*4+2,i*4+3],i*6)}
     this.expiry=new Float64Array(capacity);this.serials=new Float64Array(capacity)
-    this.position=new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage)
-    this.data=new T.BufferAttribute(new Float32Array(capacity*12),3).setUsage(T.DynamicDrawUsage)
-    this.tint=new T.BufferAttribute(new Float32Array(capacity*16),4).setUsage(T.DynamicDrawUsage)
-    this.run=new T.BufferAttribute(new Float32Array(capacity*8).fill(OPEN_END),2).setUsage(T.DynamicDrawUsage)
-    this.normal=new T.BufferAttribute(new Float32Array(capacity*12),3).setUsage(T.DynamicDrawUsage)
+    // StreamDrawUsage avoids WebGPURenderer's DynamicDrawUsage path that re-uploads full buffers every pass.
+    this.position=new T.BufferAttribute(positions,3).setUsage(T.StreamDrawUsage)
+    this.data=new T.BufferAttribute(new Float32Array(capacity*12),3).setUsage(T.StreamDrawUsage)
+    this.tint=new T.BufferAttribute(new Float32Array(capacity*16),4).setUsage(T.StreamDrawUsage)
+    this.run=new T.BufferAttribute(new Float32Array(capacity*8).fill(OPEN_END),2).setUsage(T.StreamDrawUsage)
+    this.normal=new T.BufferAttribute(new Float32Array(capacity*12),3).setUsage(T.StreamDrawUsage)
     g.setAttribute('position',this.position);g.setAttribute('uv',new T.BufferAttribute(uvs,2));g.setAttribute('fxAge',this.data);g.setAttribute('fxColor',this.tint);g.setIndex(new T.BufferAttribute(indices,1));g.setDrawRange(0,0)
     if(mark){g.setAttribute('fxRun',this.run);g.setAttribute('normal',this.normal)}
-    if(o.facing){this.side=new T.BufferAttribute(new Float32Array(capacity*16),4).setUsage(T.DynamicDrawUsage);g.setAttribute('fxSide',this.side)}
+    if(o.facing){this.side=new T.BufferAttribute(new Float32Array(capacity*16),4).setUsage(T.StreamDrawUsage);g.setAttribute('fxSide',this.side)}
     // Tyre marks multiply the picture already drawn: out = 2 x src x dst, so a shader colour
     // of 0.5 leaves the ground as it is, less darkens it and more lightens it. The ground
     // under a mark is the real, lit, shadowed, patchy terrain pixel, so the mark keeps its
@@ -218,7 +219,7 @@ export class RibbonBatch {
       this.position.addUpdateRange(base,12);changed=true
       this.oldest=(i+1)%this.capacity;this.live--
     }
-    if(changed)this.position.needsUpdate=true
+    if(changed&&this.live>0)this.position.needsUpdate=true
     if(this.live===0&&this.count>0)this.clear()
   }
   /**
@@ -233,6 +234,9 @@ export class RibbonBatch {
     // overlap it harmlessly; replacing it would upload only those and lose the shift.
     this.position.clearUpdateRanges();this.position.addUpdateRange(0,a.length);this.position.needsUpdate=true
   }
-  clear(){this.count=this.cursor=this.live=this.oldest=0;this.mesh.geometry.setDrawRange(0,0)}
+  clear(){
+    this.count=this.cursor=this.live=this.oldest=0;this.mesh.geometry.setDrawRange(0,0)
+    this.position.clearUpdateRanges();this.data.clearUpdateRanges();this.tint.clearUpdateRanges();this.run.clearUpdateRanges();this.normal.clearUpdateRanges();this.side?.clearUpdateRanges()
+  }
   dispose(){this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose()}
 }

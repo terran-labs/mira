@@ -88,7 +88,7 @@ function waterTint(): N {
 /** Instanced quad with dynamic vec4 attributes; capacity fixed, count set each frame. */
 function batch(capacity: number, names: string[]) {
   const plane = new T.PlaneGeometry(1, 1), g = new T.InstancedBufferGeometry().copy(plane as unknown as T.InstancedBufferGeometry); plane.dispose()
-  const attributes = names.map(name => { const a = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage); g.setAttribute(name, a); return a })
+  const attributes = names.map(name => { const a = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.StreamDrawUsage); g.setAttribute(name, a); return a })
   g.instanceCount = 0
   return { g, attributes }
 }

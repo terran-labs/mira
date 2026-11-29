@@ -184,7 +184,7 @@ export class CordView {
     }
     mats.forEach((mat, k) => {
       const geo = new THREE.BufferGeometry()
-      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((SEGMENTS + 1) * 6), 3).setUsage(THREE.DynamicDrawUsage))
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((SEGMENTS + 1) * 6), 3).setUsage(THREE.StreamDrawUsage))
       geo.setIndex(index)
       const mesh = new THREE.Mesh(geo, mat)
       mesh.frustumCulled = false

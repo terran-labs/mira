@@ -26,8 +26,8 @@ export class MovingBatch {
     }
     const geometry = mergeGeometries(geometries)
     geometries.forEach(g => g.dispose())
-    ;(geometry.attributes.position as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage)
-    ;(geometry.attributes.normal as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage)
+    ;(geometry.attributes.position as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
+    ;(geometry.attributes.normal as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
     this.mesh = new THREE.Mesh(geometry, sources[0].material); this.mesh.name = name
     this.mesh.castShadow = sources.some(o => o.castShadow)
     // The parts move inside one buffer, so a bounding sphere taken now would go stale.

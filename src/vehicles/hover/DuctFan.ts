@@ -27,7 +27,7 @@ export class DuctFan {
   constructor(material: T.Material, shared: boolean) {
     this.object = new T.InstancedMesh(shared ? geometry() : geometry().clone(), material, 2)
     this.object.name = 'Duct fans'
-    this.object.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    this.object.instanceMatrix.setUsage(T.StreamDrawUsage)
     this.writePose()
   }
 

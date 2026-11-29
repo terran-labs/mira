@@ -109,6 +109,7 @@ export class GroundPools {
   private readonly lamps: Float32Array
   private readonly axes: Float32Array
   private readonly tint = { r: 0, g: 0, b: 0 }
+  private empty = true
   /** Pools drawn last frame, for checks. */
   drawn = 0
 
@@ -124,14 +125,15 @@ export class GroundPools {
     // Per vertex, its pool's lamp: place and the cosine of its spread; axis and reach.
     this.lamps = new Float32Array(capacity * VERTS * 4)
     this.axes = new Float32Array(capacity * VERTS * 4)
-    geometry.setAttribute('position', new T.BufferAttribute(this.positions, 3).setUsage(T.DynamicDrawUsage))
-    geometry.setAttribute('poolSlope', new T.BufferAttribute(this.slopes, 2).setUsage(T.DynamicDrawUsage))
-    geometry.setAttribute('poolStrength', new T.BufferAttribute(this.strengths, 1).setUsage(T.DynamicDrawUsage))
-    geometry.setAttribute('poolBeneath', new T.BufferAttribute(this.beneath, 1).setUsage(T.DynamicDrawUsage))
-    geometry.setAttribute('poolTint', new T.BufferAttribute(this.tints, 3).setUsage(T.DynamicDrawUsage))
-    geometry.setAttribute('poolLamp', new T.BufferAttribute(this.lamps, 4).setUsage(T.DynamicDrawUsage))
-    geometry.setAttribute('poolAxis', new T.BufferAttribute(this.axes, 4).setUsage(T.DynamicDrawUsage))
-    geometry.setIndex(new T.BufferAttribute(this.indices, 1).setUsage(T.DynamicDrawUsage))
+    // StreamDrawUsage avoids WebGPURenderer's DynamicDrawUsage path that re-uploads full buffers every pass.
+    geometry.setAttribute('position', new T.BufferAttribute(this.positions, 3).setUsage(T.StreamDrawUsage))
+    geometry.setAttribute('poolSlope', new T.BufferAttribute(this.slopes, 2).setUsage(T.StreamDrawUsage))
+    geometry.setAttribute('poolStrength', new T.BufferAttribute(this.strengths, 1).setUsage(T.StreamDrawUsage))
+    geometry.setAttribute('poolBeneath', new T.BufferAttribute(this.beneath, 1).setUsage(T.StreamDrawUsage))
+    geometry.setAttribute('poolTint', new T.BufferAttribute(this.tints, 3).setUsage(T.StreamDrawUsage))
+    geometry.setAttribute('poolLamp', new T.BufferAttribute(this.lamps, 4).setUsage(T.StreamDrawUsage))
+    geometry.setAttribute('poolAxis', new T.BufferAttribute(this.axes, 4).setUsage(T.StreamDrawUsage))
+    geometry.setIndex(new T.BufferAttribute(this.indices, 1).setUsage(T.StreamDrawUsage))
     // Never culled by bounds: the positions move every frame.
     geometry.boundingSphere = new T.Sphere(new T.Vector3(), Infinity)
     this.mesh = new T.Mesh(geometry, poolMaterial('near'))
@@ -225,10 +227,17 @@ export class GroundPools {
       n++
     }
     if (!n) {
+      if (this.empty) {
+        this.drawn = 0
+        return
+      }
+      this.empty = true
       this.indices.fill(0, 0, 3)
       this.strengths[0] = 0
       this.beneath[0] = 0
       vertexCount = 1; indexCount = 3
+    } else {
+      this.empty = false
     }
     this.drawn = n
     const geometry = this.mesh.geometry

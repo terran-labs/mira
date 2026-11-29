@@ -28,8 +28,8 @@ export class ScorchMarks {
 
   constructor() {
     const g = new T.PlaneGeometry(1, 1)
-    this.state = new T.InstancedBufferAttribute(new Float32Array(SCORCH_CAPACITY * 4), 4).setUsage(T.DynamicDrawUsage)
-    this.glow = new T.InstancedBufferAttribute(new Float32Array(SCORCH_CAPACITY * 3), 3).setUsage(T.DynamicDrawUsage)
+    this.state = new T.InstancedBufferAttribute(new Float32Array(SCORCH_CAPACITY * 4), 4).setUsage(T.StreamDrawUsage)
+    this.glow = new T.InstancedBufferAttribute(new Float32Array(SCORCH_CAPACITY * 3), 3).setUsage(T.StreamDrawUsage)
     for (let i = 0; i < SCORCH_CAPACITY; i++) this.state.setXYZW(i, -1e4, 1, 0, 0)
     g.setAttribute('scorchState', this.state); g.setAttribute('scorchGlow', this.glow)
     const s: N = attribute('scorchState', 'vec4') // birth, life, seed, darkness
@@ -55,7 +55,7 @@ export class ScorchMarks {
     m.fog = false
     this.mesh = new T.InstancedMesh(g, m, SCORCH_CAPACITY)
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 2
-    this.mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    this.mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
     const hidden = new T.Matrix4().makeScale(0, 0, 0)
     for (let i = 0; i < SCORCH_CAPACITY; i++) this.mesh.setMatrixAt(i, hidden)
   }
@@ -67,7 +67,7 @@ export class ScorchMarks {
     this.place.position.copy(at).addScaledVector(normal, 0.04)
     this.place.quaternion.setFromUnitVectors(UP, normal).multiply(this.turn.setFromAxisAngle(UP, seed * Math.PI * 2))
     this.place.scale.setScalar(size); this.place.updateMatrix()
-    this.mesh.setMatrixAt(i, this.place.matrix); this.mesh.instanceMatrix.needsUpdate = true
+    this.mesh.setMatrixAt(i, this.place.matrix); this.mesh.instanceMatrix.addUpdateRange(i * 16, 16); this.mesh.instanceMatrix.needsUpdate = true
     this.state.setXYZW(i, this.clock.value, life, seed, darkness); this.state.addUpdateRange(i * 4, 4); this.state.needsUpdate = true
     this.glow.setXYZ(i, glow.r, glow.g, glow.b); this.glow.addUpdateRange(i * 3, 3); this.glow.needsUpdate = true
   }
@@ -80,6 +80,8 @@ export class ScorchMarks {
       m.elements[12] += dx; m.elements[14] += dz
       this.mesh.setMatrixAt(i, m)
     }
+    this.mesh.instanceMatrix.clearUpdateRanges()
+    this.mesh.instanceMatrix.addUpdateRange(0, this.mesh.instanceMatrix.array.length)
     this.mesh.instanceMatrix.needsUpdate = true
   }
 
