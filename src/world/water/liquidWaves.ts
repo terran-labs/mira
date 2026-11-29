@@ -18,9 +18,10 @@
  *  - inland water (lakes, pools, rivers): a short wind chop (`INLAND`) scaled by the wind.
  *  - a frozen body has no waves and is not liquid at all (see `LiquidBody.frozen`).
  */
-import { worldGravity } from '../../../shared/params'
-import { seaWaves, waterTime, waveScale } from './seaWaves'
-import { prevailingWindStrength } from '../weather'
+import { worldGravity, worldSeed } from '../../../shared/params'
+import { FAN_SECONDS, seaWaves, waterTime, waveScale } from './seaWaves'
+import { waterWaveHeight, waterWaveLength, waterWaveTurn } from './params'
+import { prevailingWindHeading, prevailingWindStrength, weatherTime, windDirection } from '../weather'
 
 export type LiquidBodyKind = 'sea' | 'inland'
 
@@ -68,9 +69,10 @@ export const LAVA: BodyWaves = { height: 0.7, length: 16, timeScale: 0.3, wind: 
 export const INLAND: BodyWaves = { height: 0.6, length: 9, timeScale: 1, wind: true }
 const COUNT = 4
 const RATIO = [1, 0.71, 0.53, 0.38]
-const ANGLE = [0, 0.9, -0.7, 2.1]
-/** Calm air keeps this share of wind-driven waves. Matches the sea's calm floor. */
-export const CALM_WAVES = 0.6
+const LAVA_ANGLE = [0, 0.9, -0.7, 2.1]
+const INLAND_ANGLE = [0, 0.58, -0.48, 1.02]
+/** Calm air keeps this small share of wind-driven inland waves. */
+export const CALM_WAVES = 0.08
 
 const TAU = Math.PI * 2
 const hash = (i: number) => {
@@ -82,31 +84,55 @@ const hash = (i: number) => {
 /** Tile width, for wave vectors that repeat across the wrap. Set when a world is built. */
 let tileSize = 2048
 /**
- * Size the waves to a new world's tile. The fields below are cached by water time alone, so
- * clear them: the sea's comes from seaWaves, reconfigured alongside (configureWorldWater).
+ * Size the waves to a new world's tile. The fields below are cached by water time and weather
+ * sliders, so clear them: the sea's comes from seaWaves, reconfigured alongside (configureWorldWater).
  */
 export function configureLiquidWaves(size: number): void {
   tileSize = size
   at.sea = at.lava = at.inland = Number.NaN
+  keys.sea = keys.lava = keys.inland = ''
+}
+
+function addFanComponents(
+  b: BodyWaves, out: LiquidWaveField, offset: number, heading: number, angles: readonly number[], scale: number, hashBias: number, t: number,
+): void {
+  const sum = RATIO.reduce((a, r) => a + r, 0)
+  const g = worldGravity.value
+  const used = new Set<string>()
+  for (let i = 0; i < COUNT; i++) {
+    const c = (out.components[offset + i] ??= { kx: 0, kz: 0, amplitude: 0, omega: 0, phase: 0 })
+    const wanted = b.length * RATIO[i]
+    const angle = heading + angles[i]
+    // Snap the wave vector to the tile so the surface has no seam on a wrapping planet.
+    let m = Math.round((tileSize / wanted) * Math.cos(angle))
+    let n = Math.round((tileSize / wanted) * Math.sin(angle))
+    if (m === 0 && n === 0) m = 1
+    while (used.has(`${m},${n}`)) Math.abs(Math.cos(angle)) > Math.abs(Math.sin(angle)) ? (m += Math.sign(m) || 1) : (n += Math.sign(n) || 1)
+    used.add(`${m},${n}`)
+    c.kx = (TAU * m) / tileSize
+    c.kz = (TAU * n) / tileSize
+    c.amplitude = (b.height / 2) * (RATIO[i] / sum) * scale
+    c.omega = Math.sqrt(g * Math.hypot(c.kx, c.kz)) * b.timeScale
+    const p = (TAU * hash(i + hashBias) - c.omega * t) % TAU
+    c.phase = p < 0 ? p + TAU : p
+  }
 }
 
 function bodyField(b: BodyWaves, out: LiquidWaveField, t: number): void {
-  const sum = RATIO.reduce((a, r) => a + r, 0)
-  const wind = b.wind ? CALM_WAVES + (1 - CALM_WAVES) * prevailingWindStrength() : 1
-  const g = worldGravity.value
-  for (let i = 0; i < COUNT; i++) {
-    const c = (out.components[i] ??= { kx: 0, kz: 0, amplitude: 0, omega: 0, phase: 0 })
-    const wanted = b.length * RATIO[i]
-    // Snap the wave vector to the tile so the surface has no seam on a wrapping planet.
-    const m = Math.round((tileSize / wanted) * Math.cos(ANGLE[i])), n = Math.round((tileSize / wanted) * Math.sin(ANGLE[i]))
-    c.kx = (TAU * m) / tileSize
-    c.kz = (TAU * n) / tileSize
-    c.amplitude = (b.height / 2) * (RATIO[i] / sum) * wind
-    c.omega = Math.sqrt(g * Math.hypot(c.kx, c.kz)) * b.timeScale
-    const p = (TAU * hash(i + (b === LAVA ? 11 : 0)) - c.omega * t) % TAU
-    c.phase = p < 0 ? p + TAU : p
+  if (b.wind) {
+    const tw = weatherTime()
+    const k = Math.floor(tw / FAN_SECONDS)
+    const f = tw / FAN_SECONDS - k
+    const s = f * f * (3 - 2 * f)
+    const wind = CALM_WAVES + (1 - CALM_WAVES) * Math.pow(prevailingWindStrength(), 0.85)
+    const turn = waterWaveTurn.value
+    addFanComponents(b, out, 0, prevailingWindHeading(k * FAN_SECONDS) + turn, INLAND_ANGLE, wind * (1 - s), 0, t)
+    addFanComponents(b, out, COUNT, prevailingWindHeading((k + 1) * FAN_SECONDS) + turn, INLAND_ANGLE, wind * s, 0, t)
+    out.components.length = COUNT * 2
+  } else {
+    addFanComponents(b, out, 0, 0, LAVA_ANGLE, 1, 11, t)
+    out.components.length = COUNT
   }
-  out.components.length = COUNT
   out.shoalDepth = Math.max(0.5, b.length * 0.1)
   out.shoalFloor = 0.35
   out.shoalLip = 0.3
@@ -114,21 +140,27 @@ function bodyField(b: BodyWaves, out: LiquidWaveField, t: number): void {
 
 const fields = { sea: newField(), lava: newField(), inland: newField() }
 const at = { sea: Number.NaN, lava: Number.NaN, inland: Number.NaN }
+const keys = { sea: '', lava: '', inland: '' }
 function newField(): LiquidWaveField { return { components: [], shoalDepth: 3.6, shoalFloor: 0.35, shoalLip: 0.3 } }
+
+function stateKey(): string {
+  return `${tileSize}|${weatherTime()}|${prevailingWindStrength()}|${windDirection.value}|${worldGravity.value}|${worldSeed.value | 0}|${waterWaveHeight.value}|${waterWaveLength.value}|${waterWaveTurn.value}`
+}
 
 /**
  * The waves on a body now: components with their phases at `waterTime()`, amplitudes already
  * scaled by the wind and the clock-change fade, and the shoaling numbers. Recomputed once per
- * distinct time; the returned object is reused, so copy what you keep.
+ * distinct time or weather state; the returned object is reused, so copy what you keep.
  */
 export function liquidWaves(body: LiquidBody): LiquidWaveField {
   const which = fieldOf(body)
   if (!which) return EMPTY
-  const t = waterTime(), k = waveScale()
-  if (at[which] === t && scaled[which] === k) return fields[which]
+  const t = waterTime(), k = waveScale(), key = stateKey()
+  if (at[which] === t && scaled[which] === k && keys[which] === key) return fields[which]
   liquidWavesAt(body, t, fields[which])
   at[which] = t
   scaled[which] = k
+  keys[which] = key
   for (const c of fields[which].components) c.amplitude *= k
   return fields[which]
 }

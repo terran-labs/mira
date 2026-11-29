@@ -20,8 +20,9 @@
  */
 import * as THREE from 'three/webgpu'
 import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, If, max, mix, mod, positionView, renderGroup, select, smoothstep, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
-import { SEA_COMPONENTS } from './seaWaves'
-import { cpuDetailHeight } from './seaDetail'
+import { SEA_COMPONENTS, waterTime } from './seaWaves'
+import { waterDetail, waterWaveVisual } from './params'
+import { cpuDetailHeight, seaDetailSnapshot } from './seaDetail'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -100,24 +101,28 @@ let bakedRev = -1
 let bakedCamX = NaN
 let bakedCamZ = NaN
 let bakedNear = NaN
+let bakedDetailKey = ''
 
 /**
  * Bake the 9x9 clipmap vertex heights around the game camera once per render frame using exact
- * `frame.time` and `frame.camera.position`, and compute the exact near-plane Y interval
- * `[bandMinVal, bandMaxVal]` so sky and deep-water fragments skip all height evaluation.
+ * `waterTime()`, current wind detail state, and `frame.camera.position`, and compute the exact
+ * near-plane Y interval `[bandMinVal, bandMaxVal]` so sky and deep-water fragments skip height eval.
  */
 function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Camera | null }): void {
   if (frame.camera !== lensCamera || !seaState.near) return
-  const t = frame.time ?? 0
+  const t = waterTime()
+  const snap = seaDetailSnapshot(t)
+  const detailKey = `${waterDetail.value ? 1 : 0}|${waterWaveVisual.value}|${snap.windCos}|${snap.windSin}|${snap.chopStrength}|${snap.patchDepth}|${snap.seedOx}|${snap.driftDelta}|${snap.phases[0]}|${snap.gustPhaseA}|${snap.noiseT}`
   const fid = frame.frameId ?? -1
   const cam = frame.camera as THREE.PerspectiveCamera
   const camX = cam.position.x
   const camZ = cam.position.z
   const nearDist = Math.max(1e-4, cam.near ?? 0.5)
-  if (fid === bakedFrame && t === bakedTime && cam === bakedCam && seaState.rev === bakedRev
+  if (fid === bakedFrame && t === bakedTime && detailKey === bakedDetailKey && cam === bakedCam && seaState.rev === bakedRev
     && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear) return
   bakedFrame = fid
   bakedTime = t
+  bakedDetailKey = detailKey
   bakedCam = cam
   bakedRev = seaState.rev
   bakedCamX = camX

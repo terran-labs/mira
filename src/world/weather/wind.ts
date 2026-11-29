@@ -298,9 +298,28 @@ export function prevailingWindHeading(t: number = weatherTime()): number {
 }
 
 /**
+ * The room's stationary base wind heading in radians (seed angle plus direction slider, without
+ * time drift), 0 blowing toward +x and pi / 2 toward +z. Used as a shear-free local basis for
+ * fine chop and gust patches while `prevailingWindHeading` provides live smooth drift.
+ */
+export function prevailingWindBaseHeading(): number {
+  const f = currentWindFrame(driftTerrain, roomFrame)
+  return seedAngle(f.seed, 3) + (f.direction * Math.PI) / 180
+}
+
+/**
  * The room's mean wind strength, 0 calm to 1 a strong gale: the summit's mean wind over
  * FULL_STRENGTH, with no gusts and no height. 0 on an airless world or at storminess 0.
  */
 export function prevailingWindStrength(): number {
   return Math.min(1, meanSpeed(currentWindFrame(driftTerrain, roomFrame)) / FULL_STRENGTH)
+}
+
+/**
+ * Effective gustiness for the room's prevailing wind, 0 when airless or calm air (storminess 0
+ * or windSpeed 0) and scaling with `weather.gustiness` and `weather.storminess` when wind blows.
+ */
+export function prevailingWindGustiness(): number {
+  const f = currentWindFrame(driftTerrain, roomFrame)
+  return meanSpeed(f) > 0 ? gustAmount(f) : 0
 }

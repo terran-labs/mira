@@ -3,9 +3,9 @@
  * current shared time. The physics (through `terrain.liquidHeightAt`) and the sea material
  * both read this one object, so what floats and what is drawn cannot drift apart.
  */
-import { worldGravity } from '../../../shared/params'
+import { worldGravity, worldSeed } from '../../../shared/params'
 import { WAVE_COUNT, buildWaves, shoalFactor, wavePhases, waveOffset, waveSlope, waveVerticalSpeed, type WaveComponent, type WaveSet } from '../../../shared/water/waves'
-import { prevailingWindHeading, prevailingWindStrength, weatherTime } from '../weather'
+import { prevailingWindHeading, prevailingWindStrength, weatherTime, windDirection } from '../weather'
 import { waterWaveHeight, waterWaveLength, waterWaves, waterWaveTurn } from './params'
 
 /**
@@ -31,11 +31,11 @@ export const FAN_SECONDS = 20
 /** Components the sea material evaluates: both fans. */
 export const SEA_COMPONENTS = WAVE_COUNT * 2
 /**
- * Swell remains without local wind (it comes from distant storms), so calm air keeps 60 per
- * cent of the slider's height; a full gale gives all of it. At 35 per cent a calm sea was too
- * flat to see or feel.
+ * Per-component calm-air share matching the swell spectrum (longest swell down to short waves).
+ * Calm air leaves a gentle long groundswell while shorter wind-sea components build strongly with
+ * wind strength, and reach 1 at a full gale so total crest height never exceeds water.waveHeight / 2.
  */
-const CALM_SWELL = 0.6
+const COMPONENT_CALM_FLOOR = [0.22, 0.105, 0.062, 0.034, 0.018] as const
 
 /**
  * Seconds on the clock every client shares. Defaults to the game's simulated time, which is
@@ -75,6 +75,7 @@ class SeaWaves {
   private readonly fans = new Map<number, WaveSet>()
   private readonly merged: WaveSet = { components: [], amplitude: 0, dominantLength: 60 }
   private mergedAt = Number.NaN
+  private mergedWind = Number.NaN
   private phases: number[] = []
   private phaseTime = Number.NaN
   private tileSize = 2048
@@ -85,6 +86,9 @@ class SeaWaves {
     this.tileSize = tileSize
     this.seed = seed
     this.key = ''
+    this.mergedAt = Number.NaN
+    this.mergedWind = Number.NaN
+    this.phaseTime = Number.NaN
   }
 
   /** True when the new sea is on. */
@@ -119,27 +123,33 @@ class SeaWaves {
    * into the amplitudes, as one list of SEA_COMPONENTS components.
    */
   get waves(): WaveSet {
-    const key = `${this.tileSize}|${this.seed}|${waterWaveHeight.value}|${waterWaveLength.value}|${waterWaveTurn.value}|${worldGravity.value}`
+    const key = `${this.tileSize}|${this.seed}|${worldSeed.value | 0}|${waterWaveHeight.value}|${waterWaveLength.value}|${waterWaveTurn.value}|${worldGravity.value}|${windDirection.value}`
     if (key !== this.key) {
       this.key = key
       this.fans.clear()
       this.mergedAt = Number.NaN
+      this.mergedWind = Number.NaN
       this.phaseTime = Number.NaN
     }
     const tw = weatherTime()
-    if (tw === this.mergedAt) return this.merged
+    const windStrength = prevailingWindStrength()
+    if (tw === this.mergedAt && windStrength === this.mergedWind) return this.merged
     this.mergedAt = tw
+    this.mergedWind = windStrength
     const k = Math.floor(tw / FAN_SECONDS)
     const f = tw / FAN_SECONDS - k
     const s = f * f * (3 - 2 * f)
-    const wind = CALM_SWELL + (1 - CALM_SWELL) * prevailingWindStrength()
+    const windCurve = Math.pow(windStrength, 0.85)
     const a = this.fan(k)
     const b = this.fan(k + 1)
     const out = this.merged.components
     let total = 0
     for (let i = 0; i < SEA_COMPONENTS; i++) {
-      const from: WaveComponent = i < WAVE_COUNT ? a.components[i] : b.components[i - WAVE_COUNT]
-      const weight = (i < WAVE_COUNT ? 1 - s : s) * wind
+      const j = i < WAVE_COUNT ? i : i - WAVE_COUNT
+      const from: WaveComponent = i < WAVE_COUNT ? a.components[i] : b.components[j]
+      const floor = COMPONENT_CALM_FLOOR[j]
+      const windGain = floor + (1 - floor) * windCurve
+      const weight = (i < WAVE_COUNT ? 1 - s : s) * windGain
       const c = (out[i] ??= { ...from })
       Object.assign(c, from)
       c.amplitude = from.amplitude * weight

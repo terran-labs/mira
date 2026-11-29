@@ -1,37 +1,43 @@
 /**
- * The sea's visual detail, shared: the chop table, the calm and rough patches and the visual-only
- * vertex detail, with the sliders that scale them. The sea material (surface.ts) draws with these,
- * and the drawn surface's height (drawnSurface.ts) evaluates the very same nodes, so the waterline
- * on the lens and the underwater look meet the water exactly where it is drawn.
+ * The sea's visual detail, shared: the wind-oriented chop table, moving cat's-paw gust patches,
+ * and visual-only vertex detail, driven deterministically from the world seed, shared wind state,
+ * and shared room clock. The sea material (surface.ts) draws with these nodes, and the drawn
+ * surface's height (drawnSurface.ts) evaluates the exact CPU twins, so every client sees the same
+ * sea and the waterline on the lens meets the water where it is drawn.
  */
 import * as THREE from 'three/webgpu'
-import { cameraPosition, float, mix, mx_noise_float, renderGroup, sin, smoothstep, time, uniform, vec3 } from 'three/tsl'
-import { waterChop, waterDetail, waterGusts, waterWaveVisual } from './params'
-import { prevailingWindStrength } from '../weather'
+import { cameraPosition, float, mix, mx_noise_float, renderGroup, sin, smoothstep, uniform, vec3 } from 'three/tsl'
+import { worldSeed } from '../../../shared/params'
+import { prevailingWindBaseHeading, prevailingWindGustiness, prevailingWindHeading, prevailingWindStrength, weatherTime, windDirection } from '../weather'
+import { gustiness, storminess, windSpeed } from '../weather/params'
+import { waterChop, waterDetail, waterGusts, waterWaveTurn, waterWaveVisual } from './params'
+import { waterTime } from './seaWaves'
 
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Sum = any
 
+const TAU = Math.PI * 2
+
 /**
- * Wind chop and fine ripples: short waves the sea mesh cannot carry as geometry, so they only
- * tilt the light. Each is [wavelength m, heading radians, steepness].
+ * Wind chop and fine ripples: [wavelength m, angle offset from wind radians, steepness].
  *
- * Built so that no two of them, nor any with the swell, can beat into a lattice:
- *  - wavelengths step by irregular ratios (0.58 to 0.66), never a simple fraction of each other;
- *  - headings are scattered unevenly round most of the compass, not a narrow fan;
- *  - steepness (amplitude times wavenumber) falls from the long chop to the short and then holds:
- *    the ripples near the camera stay steep enough to give crisp small highlights (the Foreman,
- *    on the first frames: the near field must be as crisp as before, not soft streaks);
- *  - each one's phase is bent by noise with its own pair of weights (WARP), so their crests
- *    wander independently instead of all bending together.
- * Those under RIPPLE_LENGTH are the fine ripples: water.ripple scales them, they grow only near
- * the camera, and the calm and rough patches act on them twice as hard. Speeds follow deep water
- * dispersion, like the swell.
+ * Every component has cos(offset) > 0 so crests advance downwind while fanned widely across the
+ * compass at irregular wavelength ratios to prevent lattice rows:
+ *  - wavelengths step by irregular ratios (0.58 to 0.66), never simple fractions;
+ *  - angular offsets span -62 deg to +68 deg around the wind heading;
+ *  - steepness falls from long chop to short ripples while keeping crisp near-field highlights;
+ *  - each wave's phase is warped by shared-time noise via `WARP`.
  */
 export const CHOP: readonly [number, number, number][] = [
-  [9.1, 0.25, 0.12], [5.3, -0.7, 0.10], [3.4, 1.15, 0.085], [2.05, -1.6, 0.075],
-  [1.33, 0.6, 0.075], [0.81, 2.3, 0.07], [0.52, -0.2, 0.065], [0.33, -2.6, 0.06],
+  [9.1, 0.14, 0.12],
+  [5.3, -0.48, 0.10],
+  [3.4, 0.78, 0.085],
+  [2.05, -1.08, 0.075],
+  [1.33, 0.38, 0.075],
+  [0.81, -0.86, 0.07],
+  [0.52, -0.17, 0.065],
+  [0.33, 1.18, 0.06],
 ]
 /** Phase warp weights per CHOP component, on the two ripple noises. */
 export const WARP: readonly [number, number][] = [[1.1, 0.6], [0.7, 1.6], [2.1, -0.9], [-1.4, 1.9], [2.4, 1.2], [-0.8, 2.6], [1.7, -2.2], [-2.5, -1.1]]
@@ -40,12 +46,106 @@ export const WARP: readonly [number, number][] = [[1.1, 0.6], [0.7, 1.6], [2.1, 
 export const DETAIL_GEOMETRY_LENGTH = 2
 /**
  * The most the visual-only vertex detail can lift or lower the drawn sea from the surface the
- * physics floats on, metres, at any slider setting: the bound tests/world/water-look.test.ts holds.
+ * physics floats on, metres, at any slider setting: the bound tests/water/look-bound.test.ts holds.
  */
 export const VISUAL_DETAIL_MAX = 0.15
-/** Calm and rough patches: noise frequency (1 / metres) and how fast they change (per second). */
-const PATCH_FREQUENCY = 0.0065
-const PATCH_RATE = 0.012
+
+/** Calm and rough gust patches: noise frequencies in wind-frame metres and drift rate (1/s). */
+const PATCH_ALONG_FREQ = 0.0045
+const PATCH_ACROSS_FREQ = 0.0095
+const PATCH_RATE = 0.025
+const NOISE_HALF_PERIOD = 1800
+
+const BAND_A_COS = Math.cos(0.18), BAND_A_SIN = Math.sin(0.18), BAND_A_K = TAU / 260, BAND_A_SPEED = 6.0
+const BAND_B_COS = Math.cos(-0.24), BAND_B_SIN = Math.sin(-0.24), BAND_B_K = TAU / 155, BAND_B_SPEED = 4.5
+
+/** Fold shared epoch seconds in float64 into a continuous triangle wave [0, halfPeriod]. */
+export function sharedNoiseTime(t: number, halfPeriod = NOISE_HALF_PERIOD): number {
+  if (!Number.isFinite(t)) return 0
+  const period = halfPeriod * 2
+  const u = ((t % period) + period) % period
+  return u <= halfPeriod ? u : period - u
+}
+
+/** Reduce an angle in float64 to [0, 2*pi) before uploading to float32 shaders. */
+export function modTau(x: number): number {
+  if (!Number.isFinite(x)) return 0
+  const r = x % TAU
+  return r < 0 ? r + TAU : r
+}
+
+/** Deterministic unit hash in [0, 1) from world seed and salt. */
+export function seedFrac(seed: number, salt: number): number {
+  let h = Math.imul((seed | 0) ^ Math.imul(salt | 0, 0x9e3779b1), 0x85ebca6b) >>> 0
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0
+  h = (h ^ (h >>> 16)) >>> 0
+  return h / 0x100000000
+}
+
+export interface SeaDetailSnapshot {
+  seed: number
+  baseHeading: number
+  liveHeading: number
+  driftDelta: number
+  windCos: number
+  windSin: number
+  windStrength: number
+  chopStrength: number
+  patchDepth: number
+  noiseT: number
+  seedOx: number
+  seedOz: number
+  phases: readonly number[]
+  weights: readonly number[]
+  gustPhaseA: number
+  gustPhaseB: number
+  lapPhase: number
+  surfPhase: number
+}
+
+/** Compute the complete wind-linked sea detail state for shared clocks `(t, tw)`. */
+export function seaDetailSnapshot(t: number = waterTime(), tw: number = weatherTime()): SeaDetailSnapshot {
+  const seed = worldSeed.value | 0
+  const baseHeading = prevailingWindBaseHeading() + waterWaveTurn.value
+  const liveHeading = prevailingWindHeading(tw) + waterWaveTurn.value
+  const driftDelta = liveHeading - baseHeading
+  const windStrength = prevailingWindStrength()
+  const chopStrength = waterChop.value * (0.06 + 1.44 * Math.pow(windStrength, 0.85))
+  const patchDepth = waterGusts.value * Math.min(1, prevailingWindGustiness() * 1.35)
+  const noiseT = sharedNoiseTime(t, NOISE_HALF_PERIOD)
+  const seedOx = seedFrac(seed, 10) * 97
+  const seedOz = seedFrac(seed, 11) * 97
+
+  const phases: number[] = []
+  const weights: number[] = []
+  for (let i = 0; i < CHOP.length; i++) {
+    const [length, offset] = CHOP[i]
+    const k = TAU / length
+    phases.push(modTau(seedFrac(seed, 20 + i) * TAU - Math.sqrt(9.81 * k) * t))
+    weights.push(0.6 + 0.4 * (0.5 + 0.5 * Math.cos(offset - driftDelta)))
+  }
+
+  return {
+    seed,
+    baseHeading,
+    liveHeading,
+    driftDelta,
+    windCos: Math.cos(baseHeading),
+    windSin: Math.sin(baseHeading),
+    windStrength,
+    chopStrength,
+    patchDepth,
+    noiseT,
+    seedOx,
+    seedOz,
+    phases,
+    weights,
+    gustPhaseA: modTau(seedFrac(seed, 30) * TAU - BAND_A_K * BAND_A_SPEED * t),
+    gustPhaseB: modTau(seedFrac(seed, 31) * TAU - BAND_B_K * BAND_B_SPEED * t),
+    lapPhase: modTau(t * 0.8),
+    surfPhase: modTau(t * 1.1),
+  }
+}
 
 /**
  * Visual-only vertex detail at (x, z) and time t, metres: the CPU twin of the shader's, for the
@@ -57,46 +157,137 @@ export function visualDetailHeight(x: number, z: number, t: number, warpX: numbe
   let d = 0, total = 0
   CHOP.forEach(([length, heading, steepness], i) => {
     if (length < DETAIL_GEOMETRY_LENGTH) return
-    const k = (Math.PI * 2) / length, a = steepness / k
+    const k = TAU / length, a = steepness / k
     total += a
-    d += a * Math.sin(k * (x * Math.cos(heading) + z * Math.sin(heading)) + t * Math.sqrt(9.81 * k) + warpX * WARP[i][0] + warpZ * WARP[i][1])
+    d += a * Math.sin(k * (x * Math.cos(heading) + z * Math.sin(heading)) - t * Math.sqrt(9.81 * k) + warpX * WARP[i][0] + warpZ * WARP[i][1])
   })
   const unit = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0)
   const scale = unit(strength) * (0.35 + 0.65 * unit(patch)) * unit(near)
   return total > 0 ? (d / total) * VISUAL_DETAIL_MAX * scale : 0
 }
 
+const windDirVec = new THREE.Vector2(1, 0)
+const seedOffsetVec = new THREE.Vector2(0, 0)
+const chopPhase0Vec = new THREE.Vector4()
+const chopPhase1Vec = new THREE.Vector4()
+const chopWeight0Vec = new THREE.Vector4(1, 1, 1, 1)
+const chopWeight1Vec = new THREE.Vector4(1, 1, 1, 1)
+const gustPhaseVec = new THREE.Vector2()
+const foamPhaseVec = new THREE.Vector2()
 
-/** Chop strength: the slider times the wind (a calm still ruffles, a gale roughens). */
-export const chop = uniform(1).setGroup(renderGroup).onRenderUpdate(() => waterChop.value * (0.55 + 0.9 * prevailingWindStrength()))
+let snapAt = Number.NaN
+let snapTw = Number.NaN
+let snapKey = ''
+let cachedSnap: SeaDetailSnapshot | null = null
+
+function currentSnapshot(): SeaDetailSnapshot {
+  const t = waterTime()
+  const tw = weatherTime()
+  const strength = prevailingWindStrength()
+  const gust = prevailingWindGustiness()
+  const key = `${worldSeed.value | 0}|${storminess.value}|${windSpeed.value}|${gustiness.value}|${windDirection.value}|${waterChop.value}|${waterGusts.value}|${waterWaveTurn.value}|${strength}|${gust}`
+  if (cachedSnap && t === snapAt && tw === snapTw && key === snapKey) return cachedSnap
+  snapAt = t
+  snapTw = tw
+  snapKey = key
+  cachedSnap = seaDetailSnapshot(t, tw)
+  return cachedSnap
+}
+
+/** Chop strength: slider scaled nonlinearly from calm stillness to gale roughness. */
+export const chop = uniform(1).setGroup(renderGroup).onRenderUpdate(() => currentSnapshot().chopStrength)
 /** water.waveVisual: scales the visual-only detail and how strongly crests are picked out. */
 export const visual = uniform(waterWaveVisual.value).setGroup(renderGroup).onRenderUpdate(() => waterWaveVisual.value)
 /** 1 where the detail layer runs (water.detail, owned by the quality level); the shader branches on it. */
 export const detailOn = uniform(1).setGroup(renderGroup).onRenderUpdate(() => (waterDetail.value ? 1 : 0))
-export const patchiness = uniform(waterGusts.value).setGroup(renderGroup).onRenderUpdate(() => waterGusts.value)
-/**
- * Calm (0) to rough (1) patches about 150 m across that slowly change in place (they do not
- * slide, so nothing reads as a pattern moving over the water). water.gusts 0 is rough everywhere.
- */
+export const patchiness = uniform(waterGusts.value).setGroup(renderGroup).onRenderUpdate(() => currentSnapshot().patchDepth)
+export const seaWindStrength = uniform(0).setGroup(renderGroup).onRenderUpdate(() => currentSnapshot().windStrength)
+export const seaWindDir = uniform(windDirVec).setGroup(renderGroup).onRenderUpdate(() => {
+  const s = currentSnapshot()
+  return windDirVec.set(s.windCos, s.windSin)
+})
+export const seaNoiseTime = uniform(0).setGroup(renderGroup).onRenderUpdate(() => currentSnapshot().noiseT)
+export const seaSeedOffset = uniform(seedOffsetVec).setGroup(renderGroup).onRenderUpdate(() => {
+  const s = currentSnapshot()
+  return seedOffsetVec.set(s.seedOx, s.seedOz)
+})
+export const chopPhase0 = uniform(chopPhase0Vec).setGroup(renderGroup).onRenderUpdate(() => {
+  const p = currentSnapshot().phases
+  return chopPhase0Vec.set(p[0], p[1], p[2], p[3])
+})
+export const chopPhase1 = uniform(chopPhase1Vec).setGroup(renderGroup).onRenderUpdate(() => {
+  const p = currentSnapshot().phases
+  return chopPhase1Vec.set(p[4], p[5], p[6], p[7])
+})
+export const chopWeight0 = uniform(chopWeight0Vec).setGroup(renderGroup).onRenderUpdate(() => {
+  const w = currentSnapshot().weights
+  return chopWeight0Vec.set(w[0], w[1], w[2], w[3])
+})
+export const chopWeight1 = uniform(chopWeight1Vec).setGroup(renderGroup).onRenderUpdate(() => {
+  const w = currentSnapshot().weights
+  return chopWeight1Vec.set(w[4], w[5], w[6], w[7])
+})
+export const gustPhase = uniform(gustPhaseVec).setGroup(renderGroup).onRenderUpdate(() => {
+  const s = currentSnapshot()
+  return gustPhaseVec.set(s.gustPhaseA, s.gustPhaseB)
+})
+export const seaFoamPhase = uniform(foamPhaseVec).setGroup(renderGroup).onRenderUpdate(() => {
+  const s = currentSnapshot()
+  return foamPhaseVec.set(s.lapPhase, s.surfPhase)
+})
+
+const vec4Lane = (v: THREE.Node<'vec4'>, i: number): THREE.Node<'float'> => ([v.x, v.y, v.z, v.w] as const)[i]
+
+/** Travelling gust bands modulated by wind heading and shared clock, in [0, 1]. */
+export function gustBandsAtWind(along: THREE.Node<'float'>, across: THREE.Node<'float'>) {
+  const gA = sin(along.mul(BAND_A_COS * BAND_A_K).add(across.mul(BAND_A_SIN * BAND_A_K)).add(gustPhase.x))
+  const gB = sin(along.mul(BAND_B_COS * BAND_B_K).add(across.mul(BAND_B_SIN * BAND_B_K)).add(gustPhase.y))
+  return smoothstep(-0.6, 0.6, gA.mul(0.65).add(gB.mul(0.35)))
+}
+
+export const gustBandsAt = (xz: THREE.Node<'vec2'>) => {
+  const along = xz.x.mul(seaWindDir.x).add(xz.y.mul(seaWindDir.y))
+  const across = xz.y.mul(seaWindDir.x).sub(xz.x.mul(seaWindDir.y))
+  return gustBandsAtWind(along, across)
+}
+
+/** Calm (0) to rough (1) elongated cat's-paw patches drifting downwind in wind coordinates. */
+export function patchAtWind(along: THREE.Node<'float'>, across: THREE.Node<'float'>) {
+  const n = mx_noise_float(vec3(
+    along.mul(PATCH_ALONG_FREQ).add(seaSeedOffset.x),
+    across.mul(PATCH_ACROSS_FREQ).add(seaSeedOffset.y),
+    seaNoiseTime.mul(PATCH_RATE),
+  ))
+  const gA = sin(along.mul(BAND_A_COS * BAND_A_K).add(across.mul(BAND_A_SIN * BAND_A_K)).add(gustPhase.x))
+  const gB = sin(along.mul(BAND_B_COS * BAND_B_K).add(across.mul(BAND_B_SIN * BAND_B_K)).add(gustPhase.y))
+  const raw = n.mul(0.65).add(gA.mul(0.22)).add(gB.mul(0.13))
+  return mix(float(1), smoothstep(-0.45, 0.35, raw), patchiness)
+}
+
 export const patchAt = (xz: THREE.Node<'vec2'>) => {
-  const n = mx_noise_float(vec3(xz.x.mul(PATCH_FREQUENCY), xz.y.mul(PATCH_FREQUENCY), time.mul(PATCH_RATE)))
-  return mix(float(1), smoothstep(-0.55, 0.3, n), patchiness)
+  const along = xz.x.mul(seaWindDir.x).add(xz.y.mul(seaWindDir.y))
+  const across = xz.y.mul(seaWindDir.x).sub(xz.x.mul(seaWindDir.y))
+  return patchAtWind(along, across)
 }
 
 function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: THREE.Node<'float'>) {
   const strength = chop.mul(visual).clamp(0, 1).mul(detailOn)
-  const q = vec3(w.x.mul(0.3), w.y.mul(0.3), time.mul(0.6))
+  const q = vec3(w.x.mul(0.3).add(seaSeedOffset.x), w.y.mul(0.3).add(seaSeedOffset.y), seaNoiseTime.mul(0.6))
   const wx = mx_noise_float(q)
   const wz = mx_noise_float(q.add(vec3(17.3, 5.1, 0)))
+  const along = w.x.mul(seaWindDir.x).add(w.y.mul(seaWindDir.y))
+  const across = w.y.mul(seaWindDir.x).sub(w.x.mul(seaWindDir.y))
   let d: Sum = float(0)
   let total = 0
-  CHOP.forEach(([length, heading, steepness], i) => {
+  CHOP.forEach(([length, offset, steepness], i) => {
     if (length < DETAIL_GEOMETRY_LENGTH) return
-    const k = (Math.PI * 2) / length, a = steepness / k
+    const k = TAU / length, a = steepness / k
     total += a
-    const arg = w.x.mul(k * Math.cos(heading)).add(w.y.mul(k * Math.sin(heading))).add(time.mul(Math.sqrt(9.81 * k))).add(wx.mul(WARP[i][0])).add(wz.mul(WARP[i][1]))
+    const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
+    const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
+    const arg = along.mul(k * Math.cos(offset)).add(across.mul(k * Math.sin(offset))).add(phase).add(wx.mul(WARP[i][0])).add(wz.mul(WARP[i][1]))
     // Too short for the mesh here: left to the normals (the shape stays bounded either way).
-    d = d.add(sin(arg).mul(a).mul(smoothstep(cell.mul(3), cell.mul(5), float(length))))
+    d = d.add(sin(arg).mul(a).mul(weight).mul(smoothstep(cell.mul(3), cell.mul(5), float(length))))
   })
   const patch = float(0.35).add(patchHere.mul(0.65))
   return d.mul(VISUAL_DETAIL_MAX / total).mul(strength).mul(patch)
@@ -156,26 +347,40 @@ export function mxPerlin3D(px: number, py: number, pz: number): number {
   return (ly0 + (ly1 - ly0) * w) * 0.9820
 }
 
+/** CPU twin of `patchAt` at world `(vx, vz)` for a given `SeaDetailSnapshot`. */
+export function cpuPatchAt(vx: number, vz: number, snap: SeaDetailSnapshot = seaDetailSnapshot()): number {
+  if (snap.patchDepth <= 0) return 1
+  const along = vx * snap.windCos + vz * snap.windSin
+  const across = vz * snap.windCos - vx * snap.windSin
+  const n = mxPerlin3D(along * PATCH_ALONG_FREQ + snap.seedOx, across * PATCH_ACROSS_FREQ + snap.seedOz, snap.noiseT * PATCH_RATE)
+  const gA = Math.sin((along * BAND_A_COS + across * BAND_A_SIN) * BAND_A_K + snap.gustPhaseA)
+  const gB = Math.sin((along * BAND_B_COS + across * BAND_B_SIN) * BAND_B_K + snap.gustPhaseB)
+  const raw = n * 0.65 + gA * 0.22 + gB * 0.13
+  return 1 + (smooth01(-0.45, 0.35, raw) - 1) * snap.patchDepth
+}
+
 /** CPU twin of `detailHeight` at world vertex `(vx, vz)`, for the near-plane CPU height patch. */
-export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: number, cell: number, t: number): number {
+export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: number, cell: number, t: number = waterTime()): number {
   if (!waterDetail.value) return 0
-  const strength = Math.min(1, Math.max(0, waterChop.value * (0.55 + 0.9 * prevailingWindStrength()) * waterWaveVisual.value))
+  const snap = seaDetailSnapshot(t)
+  const strength = Math.min(1, Math.max(0, snap.chopStrength * waterWaveVisual.value))
   if (strength <= 0) return 0
   const dist = Math.hypot(vx - camX, vz - camZ)
   const near = 1 - smooth01(20, 80, dist)
   if (near <= 0) return 0
-  const patchN = mxPerlin3D(vx * PATCH_FREQUENCY, vz * PATCH_FREQUENCY, t * PATCH_RATE)
-  const patchHere = 1 + (smooth01(-0.55, 0.3, patchN) - 1) * waterGusts.value
-  const wx = mxPerlin3D(vx * 0.3, vz * 0.3, t * 0.6)
-  const wz = mxPerlin3D(vx * 0.3 + 17.3, vz * 0.3 + 5.1, t * 0.6)
+  const patchHere = cpuPatchAt(vx, vz, snap)
+  const wx = mxPerlin3D(vx * 0.3 + snap.seedOx, vz * 0.3 + snap.seedOz, snap.noiseT * 0.6)
+  const wz = mxPerlin3D(vx * 0.3 + snap.seedOx + 17.3, vz * 0.3 + snap.seedOz + 5.1, snap.noiseT * 0.6)
+  const along = vx * snap.windCos + vz * snap.windSin
+  const across = vz * snap.windCos - vx * snap.windSin
   let d = 0, total = 0
   for (let i = 0; i < CHOP.length; i++) {
-    const [length, heading, steepness] = CHOP[i]
+    const [length, offset, steepness] = CHOP[i]
     if (length < DETAIL_GEOMETRY_LENGTH) continue
-    const k = (Math.PI * 2) / length, a = steepness / k
+    const k = TAU / length, a = steepness / k
     total += a
-    const arg = vx * (k * Math.cos(heading)) + vz * (k * Math.sin(heading)) + t * Math.sqrt(9.81 * k) + wx * WARP[i][0] + wz * WARP[i][1]
-    d += Math.sin(arg) * a * smooth01(3 * cell, 5 * cell, length)
+    const arg = along * (k * Math.cos(offset)) + across * (k * Math.sin(offset)) + snap.phases[i] + wx * WARP[i][0] + wz * WARP[i][1]
+    d += Math.sin(arg) * a * snap.weights[i] * smooth01(3 * cell, 5 * cell, length)
   }
   return total > 0 ? (d / total) * VISUAL_DETAIL_MAX * strength * (0.35 + 0.65 * patchHere) * near : 0
 }
@@ -190,4 +395,3 @@ export const detailHeight = (w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, p
   const near = float(1).sub(smoothstep(20, 80, w.sub(cameraPosition.xz).length()))
   return detailSum(w, cell, patchHere).mul(near)
 }
-
