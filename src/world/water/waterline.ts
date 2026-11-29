@@ -3,28 +3,116 @@
  *
  * A sheet just in front of the lens. While the lens is near the surface the sheet draws the
  * surface where it crosses the glass: everything below the line takes the liquid's colour and
- * the line itself is a bright meniscus. The line is the real intersection of the water surface
- * (the physics surface at the lens, its height and slope, liquidHeightAt) with the sheet, so it
- * sits where the drawn water meets the lens, tilts with a wave face and with the camera's roll
- * and pitch. The owner, on v26.11.1713: "where my camera is intersected by the water surface, it
- * seems like you generally draw the foam line differently than where the water plane actually
- * hits the camera."
+ * the line itself is a bright meniscus. Over the sea (drawnSurface.ts) the line sits where this
+ * pixel's near-plane point meets the drawn sea mesh; lava and inland water keep the fitted plane.
  *
- * After the lens comes up, drops and streaks run down the view and clear: water ones clear
- * and bright, lava ones glowing orange that cool to dark as they slide.
+ * After surfacing, a brief draining wet film and aspect-corrected procedural drops run down the
+ * glass with gravity and stick-slip hesitation before evaporating cleanly (or glowing orange and
+ * cooling into dark crust beads for lava). Zero textures or bitmaps.
  */
 import * as T from 'three/webgpu'
-import { abs, float, floor, fract, max, mix, select, renderGroup, sin, smoothstep, time, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
-import { MENISCUS_PX, heightAtLens, nearPixelHeight, lensNearSea, lensNearSeaNow, waterlineProbe } from './drawnSurface'
+import {
+  abs, dot, float, floor, Fn, fract, If, max, mix, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
+} from 'three/tsl'
+import { defineParam } from '../../../shared/params'
+import { MENISCUS_PX, heightAtLens, lensNearSea, lensNearSeaNow, seaMeniscus, waterlineProbe } from './drawnSurface'
 
 /** How far in front of the lens the sheet sits, in near-plane distances. */
 const SHEET = 1.5
 /** Half width of the bright meniscus, as a share of the sheet's half height. */
 const MENISCUS = 0.018
-/** Seconds the drops take to run off after surfacing. */
-export const DRIP_SECONDS = 1.6
+/** Default seconds the lens droplets take to clear after surfacing. */
+export const DRIP_SECONDS = 2.2
 
-const hash = (v: T.Node<'float'>) => fract(sin(v.mul(127.1)).mul(43758.5453))
+export const waterLensDrops = defineParam<number>({
+  id: 'water.lensDrops', label: 'Lens water drops', group: 'Water', scope: 'client',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+export const waterLensDripSeconds = defineParam<number>({
+  id: 'water.lensDripSeconds', label: 'Lens clearing time (s)', group: 'Water', scope: 'client',
+  default: DRIP_SECONDS, min: 0.5, max: 5, step: 0.1,
+})
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+const hash21 = (p: N) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453))
+const hash11 = (v: N) => fract(sin(v.mul(127.1)).mul(43758.5453))
+
+interface DropLayerResult {
+  body: N
+  rim: N
+  topShade: N
+  caustic: N
+  spec: N
+  trail: N
+}
+
+/**
+ * One procedural grid layer of gravity-sliding organic droplets with stick-slip hesitation and
+ * narrow beaded trails. Shifts cells per column vertically so drops travel down the full lens
+ * without clipping at row seams, while keeping horizontal meander inside the column width.
+ */
+function dropLayer(
+  q: N, scale: number, seedOffset: number, speedScale: number, sizeScale: number,
+  presenceMin: number, trailScale: number, t: N, frac: N, lava: N,
+): DropLayerResult {
+  const p = q.mul(scale)
+  const col = floor(p.x)
+  const colSeed = hash11(col.add(seedOffset))
+  const delay = colSeed.mul(0.18)
+  const tau = max(float(0), t.sub(delay))
+  // tau^1.5 acceleration without pow(0, ...) risk on Metal/GLSL compilers.
+  const accel = tau.mul(tau.add(1e-4).sqrt())
+  const stick = sin(t.mul(float(3.2).add(colSeed.mul(3.5))).add(colSeed.mul(6.283))).mul(0.07)
+  const slide = accel.mul(speedScale).mul(float(0.65).add(colSeed.mul(0.7))).mul(mix(float(1), float(0.42), lava)).add(stick)
+  const sy = p.y.add(slide)
+  const row = floor(sy)
+  const cell = vec2(col, row).add(seedOffset)
+  const hA = hash21(cell)
+  const hB = hash21(cell.add(vec2(17.3, 9.7)))
+  const hC = hash21(cell.add(vec2(31.1, 53.9)))
+  const hD = hash21(cell.add(vec2(71.7, 13.3)))
+
+  const present = hA.greaterThan(presenceMin).select(float(1), float(0))
+  const clearFront = float(0.62).sub(smoothstep(0.10, 0.96, frac).mul(1.26)).add(sin(q.x.mul(5.5).add(hB.mul(6.283))).mul(0.08))
+  const topClear = float(1).sub(smoothstep(0.0, 0.36, q.y.sub(clearFront)))
+  const fade = topClear.mul(float(1).sub(smoothstep(0.55, 1.0, frac.add(hB.mul(0.22)).min(1))))
+  const fx = p.x.sub(col).sub(0.5).sub(hB.sub(0.5).mul(0.38))
+  const fy = sy.sub(row).sub(0.5).sub(hC.sub(0.5).mul(0.34))
+  const meander = sin(p.y.mul(float(1.8).add(hB.mul(1.4))).add(hC.mul(6.283))).mul(0.07)
+  const lx = fx.sub(meander)
+  const ly = fy
+
+  const rad = float(0.11).add(hD.mul(0.085)).mul(sizeScale).mul(float(0.42).add(fade.mul(0.58))).max(0.025)
+  const taper = mix(float(1), float(1.6), smoothstep(-0.08, 0.24, ly))
+  const dist = vec2(lx.mul(taper), ly.mul(0.72)).length()
+  const rn = dist.div(rad)
+  const body = float(1).sub(smoothstep(0.84, 1.0, rn))
+  const rim = smoothstep(0.76, 0.93, rn).mul(float(1).sub(smoothstep(0.93, 1.03, rn)))
+
+  const nx = lx.div(rad), ny = ly.div(rad)
+  const topShade = float(1).sub(smoothstep(0.0, 0.72, vec2(nx.mul(0.9), ny.sub(0.34)).length())).mul(smoothstep(-0.1, 0.45, ny)).mul(body)
+  const caustic = float(1).sub(smoothstep(0.0, 0.58, vec2(nx.mul(0.82), ny.add(0.36)).length())).mul(body)
+  const specRaw = max(float(0), float(1).sub(vec2(nx.add(0.25), ny.sub(0.32)).length().mul(2.4)))
+  const spec2 = specRaw.mul(specRaw)
+  const spec = spec2.mul(spec2).mul(body)
+
+  const behind = smoothstep(0.02, 0.14, ly).mul(float(1).sub(smoothstep(0.26, 0.46, ly)))
+  const beadBreak = smoothstep(0.15, 0.85, sin(ly.mul(26).add(hC.mul(6.283))).mul(0.5).add(0.5)).mul(0.55).add(0.45)
+  const tRad = rad.mul(0.22)
+  const trail = float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), abs(lx))).mul(behind).mul(beadBreak).mul(0.14 * trailScale)
+
+  const mask = present.mul(fade)
+  return {
+    body: body.mul(mask),
+    rim: rim.mul(mask),
+    topShade: topShade.mul(mask),
+    caustic: caustic.mul(mask),
+    spec: spec.mul(mask),
+    trail: trail.mul(mask),
+  }
+}
 
 /**
  * Height above the water surface of points on the sheet: writes (centre, per unit right, per
@@ -59,58 +147,108 @@ export class Waterline {
   private readonly sinceUp = uniform(99)
   private readonly tint = uniform(new T.Color(0.1, 0.4, 0.45))
   private readonly lava = uniform(0)
+  private readonly aspect = uniform(1.6)
+  private readonly dropGain = uniform(1)
+  private readonly dripDur = uniform(DRIP_SECONDS)
   private wasUnder = false
   private surfaced = 99
   private readonly forward = new T.Vector3()
 
   constructor(private readonly scene: T.Scene) {
-    for (const u of [this.plane, this.sinceUp, this.tint, this.lava, this.crossing]) (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
+    for (const u of [this.plane, this.sinceUp, this.tint, this.lava, this.crossing, this.aspect, this.dropGain, this.dripDur]) {
+      (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
+    }
     const material = new T.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false })
     material.fog = false
-    const s = uv().mul(2).sub(1)
-    // This pixel's height above the surface, and its distance from the line in sheet units.
-    const h = this.plane.x.add(this.plane.y.mul(s.x)).add(this.plane.z.mul(s.y))
-    const grad = vec2(this.plane.y, this.plane.z).length().max(1e-6)
-    const signed = h.div(grad)
-    const below = smoothstep(0.012, -0.012, signed)
-    const meniscus = smoothstep(MENISCUS, 0, abs(signed))
-    // Below the line: the liquid's colour, a little lighter at the line where light comes through.
-    const under = mix(this.tint.mul(1.4), this.tint.mul(0.85), smoothstep(0, 0.6, signed.negate()))
-    // Only while the surface crosses the sheet (the line lies within it), and during a crossing.
-    const near = smoothstep(1.2, 0.9, abs(this.plane.x).div(grad)).mul(this.crossing)
-    const lineColour = mix(vec3(1.8, 2, 2), vec3(4, 1.6, 0.3), this.lava)
-    const planeLine = meniscus.mul(0.85).mul(near)
-    const planeBody = below.mul(near).mul(0.55)
-    // At the sea's surface (drawnSurface.ts) the line is where this pixel's near-plane point meets
-    // the drawn sea: where the near plane cuts the mesh, so line and drawn edge are one curve at
-    // every pitch, roll and wave. Below it the underwater look is the scene fog's own, per pixel,
-    // so the sheet adds no tint there. Lava and inland water keep the fitted plane above.
-    const heightHere = heightAtLens()
-    const lineWidth = nearPixelHeight(MENISCUS_PX)
-    const seaLine = smoothstep(lineWidth, float(0), abs(heightHere)).mul(0.85).mul(lensNearSea)
-    const notSea = float(1).sub(lensNearSea)
-    const lineAlpha = max(planeLine.mul(notSea), seaLine)
-    const bodyAlpha = planeBody.mul(notSea)
-    // Drops after surfacing: a column per streak, each with its own start and speed.
-    const columns = 34
-    const column = floor(uv().x.mul(columns))
-    const seedA = hash(column), seedB = hash(column.add(17.3))
-    const offset = uv().x.mul(columns).sub(column).sub(0.5)
-    const run = this.sinceUp.mul(float(0.35).add(seedB.mul(0.8))).sub(seedA.mul(0.4))
-    const head = float(1).sub(run)
-    const y = uv().y
-    const width = float(0.12).add(seedA.mul(0.18))
-    const streak = smoothstep(width, 0, abs(offset)).mul(smoothstep(head.sub(0.25).sub(seedB.mul(0.2)), head, y)).mul(smoothstep(head.add(0.02), head, y))
-    const drop = smoothstep(0.3, 0.0, vec2(offset.mul(1.2), y.sub(head).mul(columns * 0.5)).length())
-    const live = smoothstep(DRIP_SECONDS, DRIP_SECONDS * 0.4, this.sinceUp).mul(seedA.greaterThan(0.45).select(1, 0))
-    const wet = max(streak.mul(0.35), drop.mul(0.8)).mul(live)
-    // Lava streaks cool from yellow to a dark crust as they run.
-    const molten = mix(vec3(5, 2, 0.4), vec3(0.15, 0.04, 0.02), smoothstep(0.2, 1.2, this.sinceUp))
-    const dropColour = mix(vec3(0.85, 0.95, 1), molten, this.lava)
-    const alpha = max(max(lineAlpha, bodyAlpha), wet)
-    const colour = mix(mix(under, lineColour, lineAlpha.div(max(alpha, 1e-3))), dropColour, wet.div(max(alpha, 1e-3)))
-    // The waterline check (drawnSurface.ts waterlineProbe): mode 1 paints the medium per pixel.
-    material.outputNode = select(waterlineProbe.equal(1), vec4(select(heightHere.lessThan(0), float(1), float(0)), 0, 0, 1), select(waterlineProbe.equal(2), vec4(0), vec4(colour, alpha)))
+
+    material.outputNode = Fn(() => {
+      const out = vec4(0).toVar()
+      If(waterlineProbe.equal(1), () => {
+        out.assign(vec4(select(heightAtLens().lessThan(0), float(1), float(0)), 0, 0, 1))
+      }).Else(() => {
+        If(waterlineProbe.lessThan(1.5), () => {
+          const s = uv().mul(2).sub(1)
+          const h = this.plane.x.add(this.plane.y.mul(s.x)).add(this.plane.z.mul(s.y))
+          const grad = vec2(this.plane.y, this.plane.z).length().max(1e-6)
+          const signed = h.div(grad)
+          const below = float(1).sub(smoothstep(-0.012, 0.012, signed))
+          const meniscus = float(1).sub(smoothstep(0, MENISCUS, abs(signed)))
+          const under = mix(this.tint.mul(1.4), this.tint.mul(0.85), smoothstep(0, 0.6, signed.negate()))
+          const near = float(1).sub(smoothstep(0.9, 1.2, abs(this.plane.x).div(grad))).mul(this.crossing)
+          const lineColour = mix(vec3(1.8, 2, 2), vec3(4, 1.6, 0.3), this.lava)
+          const planeLine = meniscus.mul(0.85).mul(near)
+          const planeBody = below.mul(near).mul(0.55)
+
+          // At the sea's surface (drawnSurface.ts), skip drawnSeaHeight outside the sea band.
+          const seaLine = seaMeniscus(MENISCUS_PX).mul(0.85).mul(lensNearSea)
+          const notSea = float(1).sub(lensNearSea)
+          const lineAlpha = max(planeLine.mul(notSea), seaLine)
+          const bodyAlpha = planeBody.mul(notSea)
+
+          const dropColOut = vec3(0).toVar()
+          const wetAlpha = float(0).toVar()
+          If(this.sinceUp.lessThan(this.dripDur).and(this.dropGain.greaterThan(0.001)), () => {
+            const q = vec2(uv().x.sub(0.5).mul(this.aspect), uv().y.sub(0.5))
+            const t = this.sinceUp
+            const frac = t.div(this.dripDur.max(0.2)).clamp(0, 1)
+
+            // Draining top-down wet film sheen during the first half-second on surfacing.
+            const wave = sin(q.x.mul(8.5).add(t.mul(3.2))).mul(0.035).add(sin(q.x.mul(19).sub(1.4)).mul(0.014))
+            const filmEdge = float(0.54).sub(smoothstep(0.0, 0.48, t).mul(1.18)).add(wave)
+            const belowFilm = filmEdge.sub(q.y)
+            const filmBand = float(1).sub(smoothstep(0.0, 0.04, abs(belowFilm))).mul(0.22)
+            const filmSheet = smoothstep(-0.02, 0.02, belowFilm).mul(0.055)
+            const filmFade = float(1).sub(smoothstep(0.22, 0.48, t))
+            const film = max(filmBand, filmSheet).mul(filmFade)
+
+            // Multi-scale organic droplets: sparser, crystal-clear centers, bright refractive highlights.
+            const large = dropLayer(q, 4.6, 3.7, 0.95, 1.0, 0.72, 1.0, t, frac, this.lava)
+            const medium = dropLayer(q.add(vec2(0.19, 0.07)), 9.2, 19.1, 0.58, 0.86, 0.68, 0.65, t, frac, this.lava)
+            const fine = dropLayer(q.add(vec2(0.41, 0.23)), 18.0, 47.3, 0.14, 0.66, 0.76, 0.0, t, frac, this.lava)
+
+            const totalBody = max(max(large.body, medium.body.mul(0.88)), fine.body.mul(0.75))
+            const totalRim = max(max(large.rim, medium.rim.mul(0.85)), fine.rim.mul(0.65))
+            const totalTopShade = max(max(large.topShade, medium.topShade.mul(0.8)), fine.topShade.mul(0.55))
+            const totalCaustic = max(max(large.caustic, medium.caustic.mul(0.88)), fine.caustic.mul(0.7))
+            const totalSpec = max(max(large.spec, medium.spec.mul(0.9)), fine.spec.mul(0.75))
+            const totalTrail = max(max(large.trail, medium.trail.mul(0.85)), fine.trail.mul(0.6))
+
+            // Clear water beads: nearly transparent center, thin cool Fresnel edge, bright lower caustic & specular.
+            const veilA = max(max(totalBody.mul(0.055), totalTrail.mul(0.14)), film)
+            const edgeA = max(totalRim.mul(0.28), totalTopShade.mul(0.15))
+            const glowA = max(totalCaustic.mul(0.38), totalSpec.mul(0.85))
+            const waterAlpha = max(max(veilA, edgeA), glowA).clamp(0, 0.92)
+
+            const veilCol = vec3(1.05, 1.15, 1.22)
+            const edgeCol = mix(this.tint.mul(0.85), vec3(0.55, 0.72, 0.82), 0.55)
+            const specShare = totalSpec.mul(0.85).div(glowA.max(1e-3)).clamp(0, 1)
+            const glowCol = mix(vec3(1.45, 1.62, 1.75), vec3(2.4, 2.55, 2.7), specShare)
+
+            const veilToEdge = edgeA.div(max(veilA, edgeA).max(1e-3)).clamp(0, 1)
+            const baseWater = mix(veilCol, edgeCol, veilToEdge)
+            const glowShare = glowA.div(waterAlpha.max(1e-3)).clamp(0, 1)
+            const waterCol = mix(baseWater, glowCol, glowShare)
+
+            // Molten lava droplets cool from incandescent orange centers to dark basalt crust over time.
+            const lavaAlpha = max(totalBody.mul(0.86), totalTrail.mul(0.48)).clamp(0, 0.95)
+            const moltenHot = mix(vec3(4.2, 1.6, 0.25), vec3(1.25, 0.24, 0.03), smoothstep(0.06, 0.42, frac))
+            const moltenCooled = mix(moltenHot, vec3(0.14, 0.05, 0.03), smoothstep(0.35, 0.82, frac))
+            const lavaCol = mix(moltenCooled, vec3(0.10, 0.03, 0.02), totalRim.mul(0.85))
+
+            dropColOut.assign(mix(waterCol, lavaCol, this.lava))
+            wetAlpha.assign(mix(waterAlpha, lavaAlpha, this.lava).mul(this.dropGain).clamp(0, 0.95))
+          })
+
+          const baseAlpha = max(lineAlpha, bodyAlpha)
+          const alpha = max(baseAlpha, wetAlpha)
+          const baseColour = mix(under, lineColour, lineAlpha.div(max(baseAlpha, 1e-3)))
+          const colour = mix(baseColour, dropColOut, wetAlpha.div(max(alpha, 1e-3)))
+          out.assign(vec4(colour, alpha))
+        })
+      })
+      return out
+    })()
+
     this.mesh = new T.Mesh(new T.PlaneGeometry(1, 1), material)
     this.mesh.name = 'waterline'
     this.mesh.frustumCulled = false
@@ -125,26 +263,26 @@ export class Waterline {
    * colour as seen from inside.
    */
   update(camera: T.PerspectiveCamera, surface: number, kind: 'water' | 'lava' | null, tint: T.Color, dt: number, crossing = 1, slopeX = 0, slopeZ = 0): void {
-    // Settled near the surface, the scene itself shows the surface; the sheet is for the move.
     this.crossing.value = Math.min(1, crossing * 1.6)
     const height = Number.isFinite(surface) ? camera.position.y - surface : 10
     const under = height < 0
     if (this.wasUnder && !under) this.surfaced = 0
     this.wasUnder = under
+    const dripSeconds = Math.max(0.2, waterLensDripSeconds.value)
     this.surfaced = Math.min(99, this.surfaced + Math.max(0, Math.min(0.1, dt)))
-    // The sheet, just past the near plane, filling the view.
+
     const d = camera.near * SHEET
     const halfH = d * Math.tan((camera.fov * Math.PI) / 360) * 1.05, halfW = halfH * camera.aspect
     camera.getWorldDirection(this.forward)
     this.mesh.position.copy(camera.position).addScaledVector(this.forward, d)
     this.mesh.quaternion.copy(camera.quaternion)
     this.mesh.scale.set(halfW * 2, halfH * 2, 1)
-    // Height above the surface plane through the lens' surface point, at the sheet's centre and
-    // along its right and up edges (waterlinePlane).
+
     const e = camera.matrixWorld.elements
     waterlinePlane(height, this.forward, [e[0], e[1], e[2]], [e[4], e[5], e[6]], d, halfW, halfH, slopeX, slopeZ, this.plane.value)
     const p = this.plane.value, reach = Math.hypot(p.y, p.z)
-    const active = (Math.abs(p.x) < reach * 1.2 && crossing > 0.01) || this.surfaced < DRIP_SECONDS || lensNearSeaNow()
+    const dropsActive = this.surfaced < dripSeconds && waterLensDrops.value > 0
+    const active = (Math.abs(p.x) < reach * 1.2 && crossing > 0.01) || dropsActive || lensNearSeaNow()
     this.mesh.visible = active
     if (!active) return
     if (kind) {
@@ -152,6 +290,9 @@ export class Waterline {
       this.tint.value.copy(tint)
     }
     this.sinceUp.value = this.surfaced
+    this.aspect.value = camera.aspect || 1
+    this.dropGain.value = waterLensDrops.value
+    this.dripDur.value = dripSeconds
   }
 
   dispose(): void {
