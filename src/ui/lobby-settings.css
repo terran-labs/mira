@@ -204,11 +204,11 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
    pressed (.is-current, glass.css), the others switch to theirs. A phone held upright has no room
    beside it: a row of three under it. */
 dialog.lobby-sheet .lobby-gear-dock { z-index: 2; }
-/* Welcome on a small screen (the sheet's own phone layout): the buttons step out and the X is the
-   way back (the owner, 26 November 2026). Hidden, they take no tap and no focus, and the sheet
-   takes their room (LobbySheet.frame). */
+/* Welcome and Updates on a small screen (the sheets' own phone layout): the buttons step out and
+   the X is the way back (the owner, 26 and 28 November 2026). Hidden, they take no tap and no
+   focus, and the sheet takes their room (LobbySheet.frame). */
 @media (max-width: 600px), (max-height: 500px) {
-  dialog.lobby-sheet-about .lobby-gear-dock.is-beside-sheet { visibility: hidden; opacity: 0; pointer-events: none; }
+  dialog:is(.lobby-sheet-about, .lobby-sheet-updates) .lobby-gear-dock.is-beside-sheet { visibility: hidden; opacity: 0; pointer-events: none; }
 }
 @media (max-width: 600px) and (orientation: portrait) {
   /* Centred under the sheet, each as wide as a third of the row would be (the owner, 25 November

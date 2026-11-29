@@ -111,7 +111,7 @@ export class LobbySheet {
   private focusable(): HTMLElement[] {
     // The panel, and the lobby's three buttons when they stand beside it (they switch sheets).
     return [...this.element.querySelectorAll<HTMLElement>('a[href], button, input, select, summary, [tabindex]:not([tabindex="-1"])')]
-      .filter(el => !(el as HTMLButtonElement).disabled && !el.closest('[hidden], [inert]') && el.getClientRects().length > 0)
+      .filter(el => !(el as HTMLButtonElement).disabled && !el.closest('[hidden], [inert]') && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden')
   }
 
   /** Where the contents go: most of the screen, under the wordmark where there is room. */

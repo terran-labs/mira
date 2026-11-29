@@ -182,3 +182,9 @@ body.has-game-shell:has(.mira-shell:not(.is-playing)) #mira-build-notice { displ
   .mira-shell.exploration-ui .update-day-line:has(> .update-badge)::after { content: ''; order: 2; flex-basis: 100%; }
   .mira-shell.exploration-ui.exploration-ui .update-day-toggle { padding: 12px; }
 }
+
+@media (max-width: 600px), (max-height: 500px) {
+  .mira-shell.exploration-ui .lobby-sheet-updates .update-day .update-releases { padding-right: 0; }
+  .mira-shell.exploration-ui .lobby-sheet-updates .update-release .update-notes { padding-right: 0; }
+  .mira-shell.exploration-ui .lobby-sheet-updates .update-release > .update-full { right: 0; }
+}

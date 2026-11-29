@@ -39,10 +39,12 @@
 .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-body > .updates-github { position: absolute; top: 32px; right: 96px; }
 .mira-shell.exploration-ui .lobby-sheet-updates .about-updates { --scroll-fade-start: 14px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #3a3a3c transparent; padding: 14px 4px 40px 0; }
 @media (max-width: 600px), (max-height: 500px) {
-  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-title { padding-right: 100px; font-size: 28px; }
-  .mira-shell.exploration-ui .lobby-sheet.lobby-sheet-updates .lobby-sheet-close { top: 24px; right: 60px; }
-  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-body > .updates-github { top: 24px; right: 108px; padding: 0 14px; }
+  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-body { padding: 22px max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); }
+  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-title { padding-right: 112px; font-size: 28px; }
+  .mira-shell.exploration-ui .lobby-sheet.lobby-sheet-updates .lobby-sheet-close { top: 24px; right: max(12px, env(safe-area-inset-right)); }
+  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-body > .updates-github { top: 24px; right: calc(max(12px, env(safe-area-inset-right)) + 52px); padding: 0 14px; }
   .mira-shell.exploration-ui .lobby-sheet-updates .updates-github-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .mira-shell.exploration-ui .lobby-sheet-updates .about-updates { padding: 14px 0 max(40px, env(safe-area-inset-bottom)) 0; }
 }
 
 /* Welcome has no visible title: it opens on its first line, "Welcome to Mira, ..." (the owner,
