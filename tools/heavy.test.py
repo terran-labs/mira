@@ -9,12 +9,18 @@ import unittest
 
 SCRIPT = Path(__file__).with_name('heavy.sh').resolve()
 
+
+def clean_heavy_env(root_dir, slots='2', **overrides):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('MIRA_HEAVY_', 'SYN3H_HEAVY_'))}
+    env.update({'MIRA_HEAVY_ROOT': str(root_dir), 'MIRA_HEAVY_SLOTS': str(slots), **{k: str(v) for k, v in overrides.items()}})
+    return env
+
+
 class HeavyTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        self.env = {**os.environ, 'MIRA_HEAVY_ROOT': str(self.root / 'slots'), 'MIRA_HEAVY_SLOTS': '2'}
-        self.env.pop('MIRA_HEAVY_BYPASS', None)
+        self.env = clean_heavy_env(self.root / 'slots', '2')
     def tearDown(self):
         self.temp.cleanup()
     def run_job(self, code, **kwargs):
@@ -262,6 +268,211 @@ runpy.run_path({script!r}, run_name='__main__')
             if wrapper.poll() is None:
                 wrapper.kill(); wrapper.wait()
 
+    def test_fast_lane_runs_typecheck_and_unit_jobs_without_waiting_for_heavy_slots(self):
+        env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_FAST_SLOTS': '2'}
+        slots_dir = self.root / 'slots'
+        bin_dir = self.root / 'bin'; bin_dir.mkdir()
+        for tool in ('tsc', 'vitest', 'npx', 'npm'):
+            path = bin_dir / tool
+            path.write_text('#!/bin/sh\nexit 0\n')
+            path.chmod(0o755)
+        mjs_test = self.root / 'sample.test.mjs'
+        mjs_test.write_text("import test from 'node:test';\ntest('ok', () => {});\n")
+        py_test = self.root / 'sample.test.py'
+        py_test.write_text("import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\nunittest.main()\n")
+        fast_env = {**env, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
+        holder = subprocess.Popen(['sh', str(SCRIPT), 'sleep', '20'], env=env)
+        forced_heavy = None
+        try:
+            deadline = time.monotonic() + 5
+            while not (slots_dir / 'slot-1.owner').exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue((slots_dir / 'slot-1.owner').exists())
+            commands = [
+                (['sh', str(SCRIPT), 'tsc', '--noEmit'], fast_env),
+                (['sh', str(SCRIPT), 'npx', 'tsc', '--noEmit'], fast_env),
+                (['sh', str(SCRIPT), 'vitest', 'run'], fast_env),
+                (['sh', str(SCRIPT), 'npm', 'run', 'typecheck'], fast_env),
+                (['sh', str(SCRIPT), 'npm', 'run', 'test:tools'], fast_env),
+                (['sh', str(SCRIPT), 'node', '--test', str(mjs_test)], fast_env),
+                (['sh', str(SCRIPT), 'python3', str(py_test)], fast_env),
+                (['sh', str(SCRIPT), 'true'], {**fast_env, 'MIRA_HEAVY_LANE': 'fast'}),
+                (['sh', str(SCRIPT), 'true'], {**fast_env, 'MIRA_HEAVY_FAST': '1'}),
+            ]
+            for cmd, cmd_env in commands:
+                started = time.monotonic()
+                res = subprocess.run(cmd, env=cmd_env, capture_output=True, text=True, timeout=5)
+                self.assertEqual(res.returncode, 0, f'{cmd}: {res.stdout}\n{res.stderr}')
+                self.assertLess(time.monotonic() - started, 4, f'{cmd} waited behind busy heavy slot')
+                self.assertIsNone(holder.poll())
+            forced_heavy = subprocess.Popen(['sh', str(SCRIPT), 'tsc', '--noEmit'], env={**fast_env, 'MIRA_HEAVY_LANE': 'heavy'})
+            time.sleep(1.2)
+            self.assertIsNone(forced_heavy.poll(), 'explicit heavy lane waits for the busy heavy slot')
+            holder.terminate(); holder.wait(timeout=10)
+            self.assertEqual(forced_heavy.wait(timeout=8), 0)
+        finally:
+            for p in (forced_heavy, holder):
+                if p and p.poll() is None:
+                    p.terminate(); p.wait(timeout=10)
+
+    def test_fast_lane_limits_concurrency_orders_priority_and_respects_gate_hold(self):
+        env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_FAST_SLOTS': '1'}
+        slots_dir = self.root / 'slots'; slots_dir.mkdir(parents=True, exist_ok=True)
+        # Bounded fast concurrency.
+        conc_log = self.root / 'fast-conc'
+        conc_code = f"import time; p={str(conc_log)!r}; open(p,'a').write('1\\n'); time.sleep(.25); open(p,'a').write('-1\\n')"
+        jobs = [subprocess.Popen(['sh', str(SCRIPT), 'python3', '-c', conc_code], env={**env, 'MIRA_HEAVY_LANE': 'fast'}) for _ in range(4)]
+        for j in jobs:
+            self.assertEqual(j.wait(timeout=12), 0)
+        count = maximum = 0
+        for line in conc_log.read_text().splitlines():
+            count += int(line); maximum = max(maximum, count)
+        self.assertEqual((count, maximum), (0, 1))
+        # Priority ordering inside the fast lane.
+        order = self.root / 'fast-order'
+        fast_holder = subprocess.Popen(['sh', str(SCRIPT), 'sleep', '3'], env={**env, 'MIRA_HEAVY_LANE': 'fast'})
+        time.sleep(0.8)
+        ordinary = subprocess.Popen(['sh', str(SCRIPT), 'sh', '-c', f'echo ordinary >> {order}'], env={**env, 'MIRA_HEAVY_LANE': 'fast'})
+        time.sleep(0.8)
+        priority = subprocess.Popen(['sh', str(SCRIPT), 'sh', '-c', f'echo priority >> {order}'], env={**env, 'MIRA_HEAVY_LANE': 'fast', 'MIRA_HEAVY_PRIORITY': '1'})
+        for p in (fast_holder, ordinary, priority):
+            p.wait(timeout=30)
+        self.assertEqual(order.read_text().split(), ['priority', 'ordinary'])
+        # Gate pauses fast jobs; running shares one fast slot even when the shared heavy slot is busy.
+        rel_holder = subprocess.Popen(['sleep', '30'])
+        heavy_busy = gated_fast = None
+        gated_marker = self.root / 'gated-ran'
+        try:
+            (slots_dir / 'hold').write_text(f'{rel_holder.pid}\ngate\n')
+            gated_fast = subprocess.Popen(['sh', str(SCRIPT), 'sh', '-c', f'echo ran > {gated_marker}'], env={**env, 'MIRA_HEAVY_LANE': 'fast'})
+            time.sleep(2.2)
+            self.assertIsNone(gated_fast.poll(), 'fast lane must wait while release is at gate')
+            self.assertFalse(gated_marker.exists())
+            (slots_dir / 'hold').write_text(f'{rel_holder.pid}\nrunning\n')
+            heavy_busy = subprocess.Popen(['sh', str(SCRIPT), 'sleep', '20'], env=env)
+            self.assertEqual(gated_fast.wait(timeout=8), 0)
+            self.assertTrue(gated_marker.exists())
+            self.assertIsNone(heavy_busy.poll(), 'fast lane finished while the heavy slot stayed busy')
+        finally:
+            for p in (heavy_busy, gated_fast):
+                if p and p.poll() is None:
+                    p.terminate(); p.wait(timeout=10)
+            if rel_holder.poll() is None:
+                rel_holder.kill(); rel_holder.wait()
+
+    def test_status_names_orphaned_children_and_agrees_with_lsof(self):
+        env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_FAST_SLOTS': '1'}
+        slots_dir = self.root / 'slots'
+        orphan_a = child_b = None
+        wrapper_b = f_holder = f_waiter = None
+
+        def wait_dead(pid, timeout=5.0):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    return True
+                time.sleep(0.05)
+            return False
+
+        try:
+            # Case A: detached child inherits lock and outlives a normally exited job (owner unlinked).
+            orphan_a_file = self.root / 'orphan-a.pid'
+            spawn_orphan = (
+                'import pathlib, subprocess, sys; '
+                'p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], '
+                'start_new_session=True, close_fds=False); '
+                f'pathlib.Path({str(orphan_a_file)!r}).write_text(str(p.pid))'
+            )
+            done = subprocess.run(['sh', str(SCRIPT), 'python3', '-c', spawn_orphan], env=env, timeout=15)
+            self.assertEqual(done.returncode, 0)
+            orphan_a = int(orphan_a_file.read_text().strip())
+            lsof_a = subprocess.run(['lsof', '-t', str(slots_dir / 'slot-1.lock')], capture_output=True, text=True, timeout=10).stdout.split()
+            self.assertIn(str(orphan_a), lsof_a)
+            out_a = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(out_a.returncode, 0)
+            self.assertIn('slot 1: held by a leftover of a finished job', out_a.stdout)
+            self.assertIn(str(orphan_a), out_a.stdout)
+            self.assertNotIn('slot 1: free', out_a.stdout)
+            os.kill(orphan_a, signal.SIGKILL)
+            self.assertTrue(wait_dead(orphan_a))
+            orphan_a = None
+            out_a2 = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=10)
+            self.assertIn('slot 1: free', out_a2.stdout)
+
+            # Case B: killed wrapper leaves stale owner while child still holds lock, then cleans up when child exits.
+            child_b_file = self.root / 'orphan-b.pid'
+            ready_b = self.root / 'ready-b'
+            hold_code = (
+                'import os, pathlib, time; '
+                f'pathlib.Path({str(child_b_file)!r}).write_text(str(os.getpid())); '
+                f'pathlib.Path({str(ready_b)!r}).touch(); '
+                'time.sleep(30)'
+            )
+            wrapper_b = subprocess.Popen(['sh', str(SCRIPT), 'python3', '-c', hold_code], env=env)
+            deadline = time.monotonic() + 8
+            while not (ready_b.exists() and (slots_dir / 'slot-1.owner').exists()) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(ready_b.exists())
+            child_b = int(child_b_file.read_text().strip())
+            wrapper_b.kill(); wrapper_b.wait(timeout=5)
+            wrapper_b = None
+            lsof_b = subprocess.run(['lsof', '-t', str(slots_dir / 'slot-1.lock')], capture_output=True, text=True, timeout=10).stdout.split()
+            self.assertIn(str(child_b), lsof_b)
+            out_b = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(out_b.returncode, 0)
+            self.assertIn('slot 1: held by a leftover of a finished job', out_b.stdout)
+            self.assertIn(str(child_b), out_b.stdout)
+            self.assertNotIn('slot 1: free', out_b.stdout)
+            os.kill(child_b, signal.SIGKILL)
+            self.assertTrue(wait_dead(child_b))
+            child_b = None
+            out_b2 = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=10)
+            self.assertIn('slot 1: free', out_b2.stdout)
+            self.assertFalse((slots_dir / 'slot-1.owner').exists())
+
+            # Case C: fast lane holder and waiter appear in status.
+            f_holder = subprocess.Popen(['sh', str(SCRIPT), 'sleep', '20'], env={**env, 'MIRA_HEAVY_LANE': 'fast'})
+            deadline = time.monotonic() + 5
+            while not (slots_dir / 'fast-1.owner').exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue((slots_dir / 'fast-1.owner').exists())
+            f_waiter = subprocess.Popen(['sh', str(SCRIPT), 'true'], env={**env, 'MIRA_HEAVY_LANE': 'fast'})
+            deadline = time.monotonic() + 5
+            while not list(slots_dir.glob('fast-waiting-*')) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            out_c = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(out_c.returncode, 0)
+            self.assertIn('fast 1: pid', out_c.stdout)
+            self.assertIn('waiting (fast): pid', out_c.stdout)
+        finally:
+            for pid in (orphan_a, child_b):
+                if pid is not None:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+            for p in (f_waiter, f_holder, wrapper_b):
+                if p and p.poll() is None:
+                    p.terminate(); p.wait(timeout=10)
+
+    def test_suite_passes_when_invoked_from_priority_release_or_fast_lane(self):
+        env = {
+            **os.environ,
+            'MIRA_HEAVY_PRIORITY': '1',
+            'SYN3H_HEAVY_PRIORITY': '1',
+            'MIRA_HEAVY_RELEASE': '1',
+            'MIRA_HEAVY_LANE': 'fast',
+            'MIRA_HEAVY_FAST': '1',
+            'MIRA_HEAVY_BYPASS': '1',
+        }
+        res = subprocess.run(
+            ['python3', str(Path(__file__).resolve()), 'HeavyTests.test_a_priority_waiter_goes_before_an_older_ordinary_one'],
+            env=env, capture_output=True, text=True, timeout=40,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
 
 SHIP = Path(__file__).with_name('ship.sh').resolve()
 NOTES_TOOL = Path(__file__).with_name('release-notes.mjs').resolve()
@@ -275,8 +486,7 @@ class PhaseTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.slots = self.root / 'slots'; self.slots.mkdir()
-        self.env = {**os.environ, 'MIRA_HEAVY_ROOT': str(self.slots), 'MIRA_HEAVY_SLOTS': '2'}
-        for k in ('MIRA_HEAVY_BYPASS', 'MIRA_HEAVY_RELEASE', 'MIRA_HEAVY_HELD_SLOTS', 'MIRA_HEAVY_GATE_SLOTS', 'MIRA_HEAVY_RUNNING_SLOTS'): self.env.pop(k, None)
+        self.env = clean_heavy_env(self.slots, '2')
         self.log = self.root / 'events'
     def tearDown(self):
         self.temp.cleanup()

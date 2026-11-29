@@ -12,6 +12,7 @@ import uuid
 root = Path(os.environ.get('MIRA_HEAVY_ROOT', '/tmp/syn3h-heavy-v2'))
 root.mkdir(parents=True, exist_ok=True)
 slots = int(os.environ.get('MIRA_HEAVY_SLOTS', '3'))
+fast_slots = int(os.environ.get('MIRA_HEAVY_FAST_SLOTS', '2'))
 hold = root / 'hold'
 HOLD_MAX_AGE = 3 * 3600
 log = root / 'heavy.log'
@@ -41,7 +42,7 @@ def record(path):
     """pid, start time (or None for an owner file written before start times), command."""
     parts = path.read_text().split()
     pid = int(parts[0])
-    if path.name.startswith('slot-'):
+    if path.name.endswith('.owner'):
         parts = parts[2:]  # the owner's token
     else:
         parts = parts[1:]
@@ -49,10 +50,10 @@ def record(path):
     return pid, start, ' '.join(parts[1:] if start is not None else parts)
 
 
-def slot_free(i):
-    """Whether slot i's kernel lock can be taken now (taken and let go at once)."""
+def slot_free(i, prefix='slot'):
+    """Whether a slot's kernel lock can be taken now (taken and let go at once)."""
     try:
-        with open(root / f'slot-{i}.lock', 'a+') as probe:
+        with open(root / f'{prefix}-{i}.lock', 'a+') as probe:
             fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
             fcntl.flock(probe, fcntl.LOCK_UN)
             return True
@@ -60,25 +61,51 @@ def slot_free(i):
         return False
 
 
-def leftover_pids(i):
-    """None if slot i's lock is free; else the PIDs holding it (lsof), or [] if lsof says nothing."""
-    path = root / f'slot-{i}.lock'
+def lsof_holders(path):
+    """PIDs other than our own holding `path` according to lsof, or [] on error."""
     try:
-        probe = open(path, 'a+')
-    except FileNotFoundError:
-        return None
+        out = subprocess.run(['lsof', '-t', str(path)], capture_output=True, text=True, timeout=5).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        out = []
+    return [p for p in out if p != str(os.getpid())]
+
+
+def slot_status_line(label, lock_path, owner_path):
+    """Describe one slot accurately using its kernel lock and lsof rather than owner receipts alone."""
+    if not lock_path.exists():
+        if owner_path.exists():
+            try:
+                pid, _, _ = record(owner_path)
+            except (FileNotFoundError, ValueError, IndexError):
+                pid = None
+            if pid is None or not alive(pid):
+                owner_path.unlink(missing_ok=True)
+        return f'  {label}: free'
+    probe = open(lock_path, 'a+')
     try:
         fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fcntl.flock(probe, fcntl.LOCK_UN)
-        return None
     except BlockingIOError:
+        # Close our probe descriptor first so lsof never sees it, then read owner or fall back to lsof.
+        probe.close()
         try:
-            out = subprocess.run(['lsof', '-t', str(path)], capture_output=True, text=True, timeout=5).stdout.split()
-        except (OSError, subprocess.SubprocessError):
-            out = []
-        return [p for p in out if p != str(os.getpid())]
+            pid, start, command = record(owner_path)
+            when = age(start or owner_path.stat().st_mtime)  # an older owner file: written at its start
+            if alive(pid):
+                return f'  {label}: pid {pid}, {when}: {command[:160]}'
+            held = lsof_holders(lock_path)
+            suffix = f': pid {", ".join(held)}' if held else ''
+            return f'  {label}: held by a leftover of a finished job{suffix} (from pid {pid} gone, {when}: {command[:160]})'
+        except (FileNotFoundError, ValueError, IndexError):
+            held = lsof_holders(lock_path)
+            suffix = f': pid {", ".join(held)}' if held else ''
+            return f'  {label}: held by a leftover of a finished job{suffix}'
+    # The kernel lock is free: remove any stale owner file left by a killed wrapper before releasing.
+    try:
+        owner_path.unlink(missing_ok=True)
+        fcntl.flock(probe, fcntl.LOCK_UN)
     finally:
         probe.close()
+    return f'  {label}: free'
 
 
 def reap(group, grace=3.0):
@@ -99,30 +126,35 @@ def reap(group, grace=3.0):
             time.sleep(0.1)
 
 
-def status():
-    """Who holds each slot and for how long, who waits, and any release hold. Takes no slot."""
-    print(f'heavy: {slots} slots under {root}')
-    for i in range(1, slots + 1):
-        owner = root / f'slot-{i}.owner'
-        try:
-            pid, start, command = record(owner)
-            when = age(start or owner.stat().st_mtime)  # an older owner file: written at its start
-            print(f'  slot {i}: pid {pid}{"" if alive(pid) else " (gone)"}, {when}: {command[:160]}')
-        except (FileNotFoundError, ValueError, IndexError):
-            # No owner: free only if the kernel lock can be taken. A process that inherited the
-            # lock and outlived its job (a watchdog's sleep, on 26 November) still holds it.
-            held = leftover_pids(i)
-            print(f'  slot {i}: free' if held is None else f'  slot {i}: held by a leftover of a finished job{": pid " + ", ".join(held) if held else ""}')
-    waiters = []
-    for path in sorted(root.glob('waiting-*')):
+def waiter_lines(wait_prefix, is_fast=False):
+    lines = []
+    for path in sorted(root.glob(f'{wait_prefix}*')):
         try:
             pid, start, command = record(path)
         except (FileNotFoundError, ValueError, IndexError):
             continue
         if alive(pid):
-            waiters.append(f'  waiting{" (release)" if path.name.startswith("waiting-r-") else " (priority)" if path.name.startswith("waiting-p-") else ""}: pid {pid}, {age(start) if start else "?"}: {command[:160]}')
+            tail = path.name[len(wait_prefix):]
+            tags = ['fast'] if is_fast else []
+            if tail.startswith('r-'):
+                tags.append('release')
+            elif tail.startswith('p-'):
+                tags.append('priority')
+            suffix = f' ({", ".join(tags)})' if tags else ''
+            lines.append(f'  waiting{suffix}: pid {pid}, {age(start) if start else "?"}: {command[:160]}')
         else:
             path.unlink(missing_ok=True)  # a waiter that died without tidying up
+    return lines
+
+
+def status():
+    """Who holds each slot and for how long, who waits, and any release hold. Takes no slot."""
+    print(f'heavy: {slots} slots, {fast_slots} fast slots under {root}')
+    for i in range(1, slots + 1):
+        print(slot_status_line(f'slot {i}', root / f'slot-{i}.lock', root / f'slot-{i}.owner'))
+    for i in range(1, fast_slots + 1):
+        print(slot_status_line(f'fast {i}', root / f'fast-{i}.lock', root / f'fast-{i}.owner'))
+    waiters = waiter_lines('waiting-') + waiter_lines('fast-waiting-', is_fast=True)
     print('\n'.join(waiters) if waiters else '  nobody waiting')
     phase = hold_phase()
     print('  release hold: none' if phase is None else f'  release hold: {phase or "full"} ({hold.read_text().split()[0]})')
@@ -130,8 +162,134 @@ def status():
 
 if sys.argv[1:] == ['status']:
     os.environ.pop('MIRA_HEAVY_RELEASE', None)  # report the hold as other jobs see it
-if slots < 1 or not sys.argv[1:]:
+if slots < 1 or fast_slots < 1 or not sys.argv[1:]:
     sys.exit('heavy: a positive slot count and a command are required')
+
+
+def unwrap_env(argv):
+    args = list(argv)
+    while args and os.path.basename(args[0]) == 'env':
+        i = 1
+        while i < len(args):
+            tok = args[i]
+            if tok == '--':
+                i += 1
+                break
+            if tok in ('-u', '-C', '-S', '--unset', '--chdir', '--split-string'):
+                i += 2
+                continue
+            if tok.startswith('-') and len(tok) > 1:
+                i += 1
+                continue
+            if '=' in tok and not tok.startswith('/'):
+                i += 1
+                continue
+            break
+        args = args[i:]
+    return args
+
+
+def _next_arg(args, idx, value_flags, stop_flags=()):
+    """Advance past leading flags in args starting at idx; return index or -1 if stopped/missing."""
+    i = idx
+    while i < len(args):
+        tok = args[i]
+        if tok == '--':
+            return i + 1 if i + 1 < len(args) else -1
+        if tok in stop_flags:
+            return -1
+        if tok in value_flags:
+            i += 2
+            continue
+        if tok.startswith('-'):
+            i += 1
+            continue
+        return i
+    return -1
+
+
+def classify_lane(argv):
+    """Route pure typecheck and unit runs to the fast lane; keep browsers, builds and shells heavy."""
+    args = unwrap_env(argv)
+    if not args:
+        return 'heavy'
+    cmd = os.path.basename(args[0])
+    rest = args[1:]
+    if cmd in ('tsc', 'vitest', 'pytest'):
+        return 'fast'
+    if cmd in ('npx', 'pnpx'):
+        i = _next_arg(rest, 0, ('-p', '--package', '--prefix', '-C', '--cache'), stop_flags=('-c', '--call'))
+        if i >= 0 and os.path.basename(rest[i]) in ('tsc', 'vitest'):
+            return 'fast'
+        return 'heavy'
+    if cmd == 'npm':
+        i = _next_arg(rest, 0, ('--prefix', '-C', '--cache', '--workspace', '-w'))
+        if i < 0:
+            return 'heavy'
+        sub = rest[i]
+        if sub in ('test', 't'):
+            return 'fast'
+        if sub in ('run', 'run-script'):
+            j = _next_arg(rest, i + 1, ('--prefix', '-C'))
+            if j >= 0 and rest[j] in ('typecheck', 'test', 'test:tools'):
+                return 'fast'
+        return 'heavy'
+    if cmd == 'node':
+        i = 0
+        test_flag = False
+        while i < len(rest):
+            tok = rest[i]
+            if tok == '--':
+                break
+            if tok == '--test' or tok.startswith('--test-'):
+                test_flag = True
+                i += 1
+                continue
+            if tok in ('-r', '--require', '--import', '--loader', '-e', '--eval', '-p', '--print', '-C', '--conditions'):
+                i += 2
+                continue
+            if tok.startswith('-'):
+                i += 1
+                continue
+            break
+        return 'fast' if test_flag else 'heavy'
+    if cmd == 'python' or cmd.startswith('python3'):
+        i = 0
+        while i < len(rest):
+            tok = rest[i]
+            if tok == '--':
+                i += 1
+                break
+            if tok in ('-c', '-'):
+                return 'heavy'
+            if tok == '-m':
+                return 'fast' if i + 1 < len(rest) and rest[i + 1] in ('unittest', 'pytest') else 'heavy'
+            if tok in ('-W', '-X', '--check-hash-based-pycs'):
+                i += 2
+                continue
+            if tok.startswith('-'):
+                i += 1
+                continue
+            break
+        if i < len(rest):
+            name = os.path.basename(rest[i])
+            if name.endswith(('.test.py', '_test.py')) or (name.startswith('test_') and name.endswith('.py')):
+                return 'fast'
+        return 'heavy'
+    return 'heavy'
+
+
+def select_lane(argv):
+    lane_env = os.environ.get('MIRA_HEAVY_LANE', '').strip().lower()
+    if lane_env:
+        if lane_env not in ('fast', 'heavy'):
+            sys.exit("heavy: MIRA_HEAVY_LANE must be 'fast' or 'heavy'")
+        return lane_env
+    if os.environ.get('MIRA_HEAVY_FAST') == '1':
+        return 'fast'
+    if os.environ.get('MIRA_HEAVY_RELEASE'):
+        return 'heavy'
+    return classify_lane(argv)
 
 
 def hold_phase():
@@ -184,10 +342,27 @@ HELD_SLOTS = {
     'running': env_slots('MIRA_HEAVY_RUNNING_SLOTS', '1'),
     '': env_slots('MIRA_HEAVY_HELD_SLOTS', '0'),
 }
+FAST_HELD_SLOTS = {
+    'gate': env_slots('MIRA_HEAVY_FAST_GATE_SLOTS', '0'),
+    'running': env_slots('MIRA_HEAVY_FAST_RUNNING_SLOTS', '1'),
+    '': env_slots('MIRA_HEAVY_FAST_HELD_SLOTS', '0'),
+}
 
 if sys.argv[1:] == ['status']:
     status()
     sys.exit(0)
+
+lane = select_lane(sys.argv[1:])
+if lane == 'fast':
+    lane_prefix = 'fast'
+    lane_wait_prefix = 'fast-waiting-'
+    lane_slots = fast_slots
+    lane_held_slots = FAST_HELD_SLOTS
+else:
+    lane_prefix = 'slot'
+    lane_wait_prefix = 'waiting-'
+    lane_slots = slots
+    lane_held_slots = HELD_SLOTS
 
 # A waiter says so while it waits, so status can list it; gone once it has a slot or ends.
 # MIRA_HEAVY_PRIORITY=1: a release-path job (a train run, or a branch blocking a release). While
@@ -198,30 +373,33 @@ PRIORITY = os.environ.get('MIRA_HEAVY_PRIORITY') == '1'
 # takes any free slot at once. 26 November: release 130 ranked behind older waiters that the
 # hold confined to one busy slot, so free slots stayed free and nothing moved for 17 minutes.
 RELEASE = bool(os.environ.get('MIRA_HEAVY_RELEASE'))
-waiting = root / f'waiting-{"r-" if RELEASE else "p-" if PRIORITY else ""}{os.getpid()}'
+waiting = root / f'{lane_wait_prefix}{"r-" if RELEASE else "p-" if PRIORITY else ""}{os.getpid()}'
 # The rank uses exactly the start time written, so two waiters always agree who is ahead.
 waiting_since = float(f'{time.time():.3f}')
 waiting.write_text(f'{os.getpid()} {waiting_since:.3f} ' + ' '.join(sys.argv[1:]) + '\n')
-def rank_of(name):
-    return 0 if name.startswith('waiting-r-') else 1 if name.startswith('waiting-p-') else 2
 
 
-MY_RANK = (rank_of(waiting.name), waiting_since, os.getpid())
+def rank_of(name, wait_prefix):
+    tail = name[len(wait_prefix):]
+    return 0 if tail.startswith('r-') else 1 if tail.startswith('p-') else 2
 
 
-def ahead_of_me(free, shared):
+MY_RANK = (rank_of(waiting.name, lane_wait_prefix), waiting_since, os.getpid())
+
+
+def ahead_of_me(free, shared, wait_prefix):
     """Live waiters that go before this one and may take one of the slots free for me: a
     release's job first, then priority, then the oldest. Under a release hold the others may
     use only the `shared` slots, so a waiter confined there does not hold up one that is not."""
     count = 0
-    for path in root.glob('waiting-*'):
+    for path in root.glob(f'{wait_prefix}*'):
         try:
             pid, start, _ = record(path)
         except (FileNotFoundError, ValueError, IndexError):
             continue
         if pid == os.getpid() or not alive(pid):
             continue
-        rank = rank_of(path.name)
+        rank = rank_of(path.name, wait_prefix)
         if (rank, start or 0, pid) >= MY_RANK:
             continue
         allowed = free if rank == 0 or shared is None else free & shared
@@ -241,25 +419,25 @@ import atexit  # noqa: E402
 atexit.register(done_waiting)
 
 while True:
-    usable = range(1, slots + 1)
+    usable = range(1, lane_slots + 1)
     phase = hold_phase()
     if phase is not None:
-        shared = HELD_SLOTS[phase]
+        shared = lane_held_slots[phase]
         if shared < 1:
             time.sleep(2)
             continue
-        usable = range(max(1, slots - shared + 1), slots + 1)
+        usable = range(max(1, lane_slots - shared + 1), lane_slots + 1)
     # Wait my turn: only as many waiters as there are free slots may take one. A release's own
     # job never waits its turn.
     if not RELEASE:
-        free = {i for i in usable if slot_free(i)}
+        free = {i for i in usable if slot_free(i, lane_prefix)}
         other = hold_phase_for_others()
-        shared = None if other is None else set(range(max(1, slots - HELD_SLOTS[other] + 1), slots + 1)) if HELD_SLOTS[other] > 0 else set()
-        if ahead_of_me(free, shared) >= len(free):
+        shared = None if other is None else set(range(max(1, lane_slots - lane_held_slots[other] + 1), lane_slots + 1)) if lane_held_slots[other] > 0 else set()
+        if ahead_of_me(free, shared, lane_wait_prefix) >= len(free):
             time.sleep(1)
             continue
     for i in usable:
-        lock = open(root / f'slot-{i}.lock', 'a+')
+        lock = open(root / f'{lane_prefix}-{i}.lock', 'a+')
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -267,7 +445,7 @@ while True:
             continue
         # This namespace is never used by legacy shell jobs. Kernel ownership, not age
         # or a PID receipt, decides whether a slot is free. Never unlink a lock file.
-        owner = root / f'slot-{i}.owner'
+        owner = root / f'{lane_prefix}-{i}.owner'
         token = f'{os.getpid()} {uuid.uuid4()}'
         started = time.time()
         owner.write_text(token + f' {started:.0f} ' + ' '.join(sys.argv[1:]) + '\n')
