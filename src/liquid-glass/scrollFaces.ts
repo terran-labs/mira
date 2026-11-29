@@ -1,6 +1,9 @@
 interface CardFace {
   canvas: HTMLCanvasElement
+  wantGpu: boolean
   gpu?: GPUCanvasContext
+  device?: GPUDevice
+  format?: GPUTextureFormat
   context?: CanvasRenderingContext2D
 }
 
@@ -10,11 +13,17 @@ export class ScrollFaces {
 
   draw(source: HTMLCanvasElement, hosts: ReadonlyMap<HTMLElement, HTMLElement>, backend?: {device?: GPUDevice; context?: GPUCanvasContext}) {
     const view = source.getBoundingClientRect()
+    if (view.width < 1 || view.height < 1 || source.width < 1 || source.height < 1) {
+      this.clear()
+      return
+    }
     const scaleX = source.width / view.width
     const scaleY = source.height / view.height
     const texture = backend?.context?.getCurrentTexture()
     const device = backend?.device
-    const encoder = device?.createCommandEncoder()
+    const useGpu = Boolean(texture && device)
+    let encoder: GPUCommandEncoder | undefined
+    const drawn = new Set<HTMLElement>()
     for (const [card, stack] of hosts) {
       const port = stack.getBoundingClientRect()
       const rect = card.getBoundingClientRect()
@@ -27,19 +36,35 @@ export class ScrollFaces {
       const height = Math.min(source.height, Math.ceil((Math.min(rect.bottom + reach, port.bottom) - view.top) * scaleY)) - top
       if (width < 1 || height < 1) continue
       let face = this.faces.get(card)
+      if (face && face.wantGpu !== useGpu) {
+        face.gpu?.unconfigure()
+        face.canvas.remove()
+        this.faces.delete(card)
+        face = undefined
+      }
       if (!face) {
         const canvas = document.createElement("canvas")
         canvas.className = "rail-liquid-face"
         canvas.setAttribute("aria-hidden", "true")
-        face = {canvas}
-        if (texture && device) {
+        face = {canvas, wantGpu: useGpu}
+        if (useGpu) {
           face.gpu = (canvas.getContext("webgpu") as GPUCanvasContext | null) ?? undefined
-          face.gpu?.configure({device, format: texture.format, usage: 0x10 | 0x02, alphaMode: "opaque"})
+          if (face.gpu) {
+            face.gpu.configure({device: device!, format: texture!.format, usage: 0x10 | 0x02, alphaMode: "opaque"})
+            face.device = device
+            face.format = texture!.format
+          }
         }
         if (!face.gpu) face.context = canvas.getContext("2d") ?? undefined
         stack.append(canvas)
         this.faces.set(card, face)
+      } else if (useGpu && face.gpu && (face.device !== device || face.format !== texture!.format)) {
+        face.gpu.unconfigure()
+        face.gpu.configure({device: device!, format: texture!.format, usage: 0x10 | 0x02, alphaMode: "opaque"})
+        face.device = device
+        face.format = texture!.format
       }
+      drawn.add(card)
       if (face.canvas.parentElement !== stack) stack.append(face.canvas)
       const {canvas} = face
       if (canvas.width !== width) canvas.width = width
@@ -48,13 +73,14 @@ export class ScrollFaces {
       canvas.style.top = (top / scaleY + view.top - port.top - stack.clientTop + stack.scrollTop) + "px"
       canvas.style.width = width / scaleX + "px"
       canvas.style.height = height / scaleY + "px"
-      if (texture && face.gpu && encoder) {
+      if (texture && face.gpu) {
+        encoder ??= device!.createCommandEncoder()
         encoder.copyTextureToTexture({texture, origin: [left, top]}, {texture: face.gpu.getCurrentTexture()}, [width, height])
       } else face.context?.drawImage(source, left, top, width, height, 0, 0, width, height)
     }
     if (encoder) device!.queue.submit([encoder.finish()])
     for (const [card, face] of this.faces) {
-      if (!hosts.has(card)) {
+      if (!drawn.has(card)) {
         face.gpu?.unconfigure()
         face.canvas.remove()
         this.faces.delete(card)

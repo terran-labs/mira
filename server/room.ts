@@ -2260,9 +2260,14 @@ export class Room {
   private resetWorld(reason: 'idle' | 'host', from: number): void {
     logEvent('world_reset', { room: this.tag, reason, by: from })
     this.cancelRace('World reset')
-    const keepBotCount = reason === 'host' && from !== this.host ? this.values.get('bots.count') : undefined
+    const keepHostParams = reason === 'host' && from !== this.host
+      ? [...HOST_ONLY_PARAMS].flatMap((id) => {
+          const value = this.values.get(id)
+          return value === undefined ? [] : [[id, value] as const]
+        })
+      : []
     this.setDefaults()
-    if (keepBotCount !== undefined) this.storeParam('bots.count', keepBotCount)
+    for (const [id, value] of keepHostParams) this.storeParam(id, value)
     this.resetRound()
     this.koth.zone = null
     this.locked = false

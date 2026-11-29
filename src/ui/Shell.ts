@@ -2272,6 +2272,7 @@ export class Shell implements System {
           const chip = chips.get(place.id)!
           if (place.visible) visible.add(place.id)
           chip.classList.toggle('is-chosen', place.id === chosen)
+          if (place.labelled === false) this.captionUnlabelled.add(place.id)
           if (!place.visible || (chosen && place.id !== chosen) || place.labelled === false) continue
           const depth = far > near ? (place.depth - near) / (far - near) : 0
           const strength = (1 - 0.25 * depth + (place.id === current ? 0.2 : 0)).toFixed(2)
@@ -2290,16 +2291,19 @@ export class Shell implements System {
         }
         // A name keeps its side and lines while they still work (labels.ts preferPrevious).
         const layout = captionLayout(preferPrevious(candidates, this.captionKeys))
+        const byId = new Map(places.map(place => [place.id, place]))
         const dt = Math.min(0.1, Math.max(0, (now - this.captionClock) / 1000)); this.captionClock = now
         const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
         for (const [id, chip] of chips) {
           let placement = layout.get(id)
+          const unlabelled = byId.get(id)?.labelled === false
+          const fromOpening = !unlabelled && this.captionUnlabelled.delete(id)
           // A hidden name comes back only once its place has stayed free a moment, so a name at
           // the edge of a rule does not blink as the planets orbit (the owner: "graceful motion only").
           if (placement && chip.classList.contains('is-suppressed')) {
             const since = this.captionFree.get(id) ?? now
             this.captionFree.set(id, since)
-            if (now - since < CAPTION_SHOW_HOLD_MS && !leapt.has(id)) placement = undefined
+            if (now - since < CAPTION_SHOW_HOLD_MS && !leapt.has(id) && !fromOpening) placement = undefined
             // And only where no name is drawn now: a neighbour may still be gliding through its place.
             else if (this.pathCrosses(id, placement.box, placement.box)) placement = undefined
           } else if (!placement) this.captionFree.delete(id)
@@ -2373,6 +2377,8 @@ export class Shell implements System {
   private readonly captionKeys = new Map<string, string>()
   /** When a hidden name's place first came free, ms. */
   private readonly captionFree = new Map<string, number>()
+  /** Captions suppressed while their globe waited for the opening reveal. */
+  private readonly captionUnlabelled = new Set<string>()
   /** What is left of a name's glide from its last place to its new one, px, and the box it was drawn at. */
   private readonly captionGlide = new Map<string, { x: number; y: number; key: string; left: number; top: number; until: number; held?: CaptionOption }>()
   private captionClock = performance.now()

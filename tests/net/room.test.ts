@@ -754,6 +754,37 @@ describe('Room idle reset', () => {
     expect(a.peer.last('reset')).toMatchObject({ from: b.id })
   })
 
+  it('preserves all host-only params on unlocked guest reset while clearing them on host reset', () => {
+    const a = join('Host')
+    const b = join('Guest')
+    send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
+    send(a.peer, { type: 'param', id: 'bots.count', value: 3 })
+    send(a.peer, { type: 'param', id: 'chat.on', value: false })
+    send(a.peer, { type: 'param', id: 'bots.chatter', value: false })
+    send(a.peer, { type: 'param', id: 'bots.chatterLevel', value: 2 })
+    send(a.peer, { type: 'param', id: 'bots.rescue', value: false })
+
+    // Unlocked guest reset clears world sliders but keeps every HOST_ONLY_PARAMS choice.
+    send(b.peer, { type: 'reset' })
+    const guestReset = a.peer.last('reset')!
+    expect(guestReset).toMatchObject({ reason: 'host', from: b.id })
+    expect(guestReset.params['world.gravity']).toBe(GRAVITY_DEFAULT())
+    expect(guestReset.params['bots.count']).toBe(3)
+    expect(guestReset.params['chat.on']).toBe(false)
+    expect(guestReset.params['bots.chatter']).toBe(false)
+    expect(guestReset.params['bots.chatterLevel']).toBe(2)
+    expect(guestReset.params['bots.rescue']).toBe(false)
+
+    // Host reset restores everything including host-only params back to defaults.
+    send(a.peer, { type: 'reset' })
+    const hostReset = b.peer.last('reset')!
+    expect(hostReset).toMatchObject({ reason: 'host', from: a.id })
+    expect(hostReset.params['chat.on']).toBe(true)
+    expect(hostReset.params['bots.chatter']).toBe(true)
+    expect(hostReset.params['bots.chatterLevel']).toBe(1)
+    expect(hostReset.params['bots.rescue']).toBe(true)
+  })
+
   it('a Durable Object woken tomorrow does not restore tonight\'s world', () => {
     const a = join('A')
     send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
