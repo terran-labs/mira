@@ -21,13 +21,18 @@ for (const mode of ['desktop', 'phone']) {
     await page.goto(`${base}?autoplay=1&room=handling-${mode}-${Date.now()}`)
     await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
+    await page.waitForFunction(() => window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: 120000 })
     // Daydream (the idle autopilot, 15 s by default) closes the panels; a slow phone emulation sits
     // idle that long between steps, and World closed under the test (twice in five runs).
     await page.evaluate(() => window.mira.params.set('daydream.seconds', 0, 'local'))
     const rail = page.locator('.world-inspector')
-    if (!(await rail.isVisible())) {
-      if (touch) await page.locator('.inspector-toggle').tap()
-      else { if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape'); if (!(await rail.isVisible())) await page.locator('.inspector-toggle').click() }
+    if (await rail.isHidden()) {
+      if (touch) {
+        await page.locator('.inspector-toggle').tap()
+      } else {
+        if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
+        if (await page.locator('.inspector-toggle').isVisible()) await page.locator('.inspector-toggle').click()
+      }
     }
     await rail.waitFor({ state: 'visible' })
     // Let the panels finish arriving first: a tap during a phone's opening motion lands on a
@@ -41,17 +46,44 @@ for (const mode of ['desktop', 'phone']) {
     const vehicles = card.locator('details.wi-group[data-group=Vehicles]')
     if (!(await vehicles.evaluate((d) => d.open))) await vehicles.locator(':scope > summary').click()
     const fold = card.locator('details.wi-group[data-group=Buggy]')
-    if (!(await fold.evaluate((d) => d.open))) await fold.locator('summary').click()
+    if (!(await fold.evaluate((d) => d.open))) await fold.locator(':scope > summary').click()
     const select = fold.locator('.wi-preset select')
     await select.waitFor({ state: 'visible' })
     assert.equal(await select.locator('option:checked').textContent(), 'Assisted', `${mode}: the default is Assisted`)
 
-    // Choosing a preset sets its settings and its description.
+    // Choosing a preset sets its settings and its description. Derive expectations from the
+    // registry presets so tuning updates keep the invariant green.
+    const planted = await page.evaluate(async () => {
+      const { presetsFor } = await import('/shared/presets.ts')
+      const found = presetsFor('Buggy').find((p) => p.name === 'Planted')
+      if (!found) throw new Error('Missing Planted preset for Buggy')
+      return { values: found.values, description: found.description }
+    })
     await select.selectOption({ label: 'Planted' })
-    assert.equal(await page.evaluate(() => window.mira.params.get('buggy.fin').value), 0.4, `${mode}: Planted sets the fin`)
-    assert.match(await fold.locator('.wi-preset-about').textContent(), /never steer themselves/)
+    const actualPlanted = await page.evaluate(
+      (ids) => Object.fromEntries(ids.map((id) => [id, window.mira.params.get(id)?.value])),
+      Object.keys(planted.values),
+    )
+    assert.deepEqual(actualPlanted, planted.values, `${mode}: Planted applies all of its defined values`)
+    assert.equal(await fold.locator('.wi-preset-about').textContent(), planted.description)
     // A slider moved off every preset shows Custom.
-    await page.evaluate(() => window.mira.params.set('buggy.fin', 0.45))
+    await page.evaluate(async (ids) => {
+      const { matchPreset, presetsFor } = await import('/shared/presets.ts')
+      const { params } = window.mira
+      const presets = presetsFor('Buggy')
+      for (const id of ids) {
+        const param = params.get(id)
+        if (!param || typeof param.value !== 'number') continue
+        const before = param.value
+        const step = param.def.step ?? 0.05
+        const next = param.def.max === undefined || before + step <= param.def.max ? before + step : before - step
+        if (next === before) continue
+        params.set(id, next)
+        if (!matchPreset(presets, (key) => params.get(key)?.value)) return
+        params.set(id, before)
+      }
+      throw new Error('Could not perturb a preset value off all presets')
+    }, Object.keys(planted.values))
     assert.equal(await select.locator('option:checked').textContent(), 'Custom', `${mode}: a changed slider shows Custom`)
     // The dropdown catches up with the settings a moment later (about half a second): wait for it.
     await select.selectOption({ label: 'Assisted' })

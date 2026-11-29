@@ -4,7 +4,7 @@
  * Every speed and angle here comes from the registry (water.skip.*) or a vehicle's derived
  * planing speed, so retuning moves the scenarios with it.
  */
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
 import { setWeatherClock } from '../../src/world/weather'
@@ -21,6 +21,9 @@ beforeAll(initPhysics)
 const IDS = ['water.skip.planingScale', 'water.skip.minSpeed', 'water.skip.angle', 'water.skip.keep', 'water.skip.friction', 'water.buggy.planing']
 /** 2026-11-28 18:48:00 PST, the sea state that reproduced issue #55 jet skipping from rest. */
 const ISSUE_55_CLOCK = Date.parse('2026-11-29T02:48:00Z') / 1000
+beforeEach(() => {
+  setWeatherClock(() => ISSUE_55_CLOCK)
+})
 afterEach(() => {
   for (const id of IDS) params.set(id, params.get(id)!.def.default)
   setWeatherClock(() => Date.now() / 1000)

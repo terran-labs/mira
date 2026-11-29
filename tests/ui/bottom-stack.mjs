@@ -38,14 +38,18 @@ const layout = () => {
  * Every wait is on a condition: a loaded machine only makes it take longer.
  */
 const STEADY_FRAMES = 6
-const steady = (page, ready, what) => page.waitForFunction(([ready, frames]) => {
+const steady = (page, ready, what, { keepChatAlive = false } = {}) => page.waitForFunction(([ready, frames, keepChatAlive]) => {
   const w = window
+  if (keepChatAlive) {
+    const now = performance.now()
+    for (const l of w.miraChat?.net?.chat?.lines ?? []) l.at = now
+  }
   const look = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return [r.left, r.top, r.width, r.height, s.opacity, s.visibility, s.display].map(v => typeof v === 'number' ? Math.round(v) : v).join() }
   const now = [...document.querySelectorAll('.bottom-stack > *, .touch-controls button, .shell-minimap, .spawn-help, .chat-strip .chat-line')].map(look).join('|')
   if (!new Function(`return (${ready})()`)()) { w.__steady = 0; w.__look = null; return false }
   w.__steady = now === w.__look ? (w.__steady ?? 0) + 1 : 0; w.__look = now
   return w.__steady >= frames
-}, [ready.toString(), STEADY_FRAMES], { polling: 'raf', timeout: 60000 }).catch(error => { throw new Error(`${what}: never steady (${error.message.split('\n')[0]})`) })
+}, [ready.toString(), STEADY_FRAMES, keepChatAlive], { polling: 'raf', timeout: 60000 }).catch(error => { throw new Error(`${what}: never steady (${error.message.split('\n')[0]})`) })
 const clash = (a, b) => a.right > b.left + 0.5 && a.left < b.right - 0.5 && a.bottom > b.top + 0.5 && a.top < b.bottom - 0.5
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
@@ -66,6 +70,7 @@ try {
     await page.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
     await page.locator('.entry-warm-progress').waitFor({ state: 'hidden', timeout: 120000 })
     await page.waitForFunction(() => window.miraChat, null, { timeout: 30000 })
+    await page.evaluate(() => window.mira.params.set('daydream.seconds', 0, 'local'))
     // A desktop shows chat toasts only while driving (the cursor captured, or Interface: Driving).
     if (!touch) await page.evaluate(() => { window.mira.params.set('hud.mode', 1, 'local'); window.mira.shell.inspector.open = false })
     for (const kind of ['buggy', touch ? 'jet' : 'hovercraft']) {
@@ -82,7 +87,7 @@ try {
         const help = document.querySelector('.spawn-help')
         const line = document.querySelector('.chat-strip .chat-line:last-child')
         return !help.hidden && help.checkVisibility({ visibilityProperty: true }) && line && line.checkVisibility({ visibilityProperty: true }) && Number(getComputedStyle(line).opacity) === 1
-      }, `${tag} ${kind} with Help and Chat`)
+      }, `${tag} ${kind} with Help and Chat`, { keepChatAlive: true })
       const hud = await page.evaluate(layout)
       if (out) await page.screenshot({ path: `${out}/${tag}-${kind}-help-chat.png` })
       assert.ok(hud.help && hud.chat.length, `${tag} ${kind}: Help and Chat are both visible`)
@@ -120,7 +125,7 @@ try {
       const singleNotice = matchMedia('(orientation: landscape) and (max-height: 500px) and (pointer: coarse)').matches
       return shell.classList.contains('is-playing') && !shell.classList.contains('is-paused') && (singleNotice ? !offer.hidden && getComputedStyle(offer).display === 'none' : opaque(offer)) && opaque(document.getElementById('mira-build-notice'))
         && [...document.querySelectorAll('.touch-controls button:not([hidden])')].every(b => getComputedStyle(b).visibility !== 'hidden' && Number(getComputedStyle(b.closest('.touch-controls')).opacity) === 1)
-    }, `${tag} in play`)
+    }, `${tag} in play`, { keepChatAlive: true })
     const play = await page.evaluate(layout)
     for (const a of play.items) for (const c of play.chat) assert.ok(!clash(a, c), `${tag} in play: a chat line covers ${a.name} ${JSON.stringify([a, c])}`)
     if (out) await page.screenshot({ path: `${out}/${tag}-play-build-slow.png` })

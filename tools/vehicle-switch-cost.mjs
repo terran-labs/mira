@@ -69,13 +69,24 @@ try {
         const { longFrames } = await import('/src/core/longFrames.ts')
         const game = mira.game, camera = game.camera
         const angles = () => { const e = new (camera.rotation.constructor)().setFromQuaternion(camera.quaternion, 'YXZ'); return [e.y, e.x] }
+        const wrap = a => Math.atan2(Math.sin(a), Math.cos(a))
         const frame = () => new Promise(r => requestAnimationFrame(() => r()))
         // Orbit away from behind first, as a player looking around would, and let the view
-        // finish easing there: the angles compared below are the drawn camera's, which follow the
-        // orbit through a short slerp. Settled means under 0.05° of change between frames.
+        // finish easing there: measure both how far the orbit turned before the swap and whether
+        // the swap handover kept the camera continuous (near zero jump across swapVehicle).
+        const orbitStart = angles()
         mira.camera.look(300, -40)
-        for (let i = 0, last = angles(); i < 180; i++) { await frame(); const now = angles(); if (Math.abs(now[0] - last[0]) + Math.abs(now[1] - last[1]) < 0.05 * Math.PI / 180) break; last = now }
+        for (let i = 0, streak = 0, last = angles(); i < 180; i++) {
+          await frame()
+          const now = angles()
+          const delta = Math.abs(wrap(now[0] - last[0])) + Math.abs(now[1] - last[1])
+          streak = i >= 1 && delta < 0.05 * Math.PI / 180 ? streak + 1 : 0
+          last = now
+          if (streak >= 2) break
+        }
         window.__switchBuilt.length = 0; const from = mira.player.kind, cursor = longFrames.read().cursor, made = game.pipelineCounter.created, before = angles()
+        const orbitYawDeg = +(wrap(before[0] - orbitStart[0]) * 180 / Math.PI).toFixed(1)
+        const orbitPitchDeg = +((before[1] - orbitStart[1]) * 180 / Math.PI).toFixed(1)
         const t0 = performance.now()
         const drawnBefore = window.__mainDraws
         mira.swapVehicle(kind)
@@ -90,18 +101,20 @@ try {
         const baseCursor = longFrames.read().cursor
         await new Promise(r => setTimeout(r, 2000))
         const quiet = heaviest(longFrames.read(baseCursor).frames)
-        const wrap = a => Math.atan2(Math.sin(a), Math.cos(a))
         return { from, to: mira.player.kind, swapMs: +swapMs.toFixed(1), pipelines, maxScriptMs: +(heavy?.callbackMs ?? 0).toFixed(1), spans,
-          quietMaxScriptMs: +(quiet?.callbackMs ?? 0).toFixed(1), drawn, built: window.__switchBuilt.slice(), yawDeg: +(wrap(after[0] - before[0]) * 180 / Math.PI).toFixed(1), pitchDeg: +((after[1] - before[1]) * 180 / Math.PI).toFixed(1) }
+          quietMaxScriptMs: +(quiet?.callbackMs ?? 0).toFixed(1), drawn, built: window.__switchBuilt.slice(),
+          orbitYawDeg, orbitPitchDeg,
+          yawDeg: +(wrap(after[0] - before[0]) * 180 / Math.PI).toFixed(1), pitchDeg: +((after[1] - before[1]) * 180 / Math.PI).toFixed(1) }
       }, kind)
-      // A switch is only measured if the game drew frames through it (a headless page draws 10 to 30
-      // a second; a page behind a veil or paused draws none) and the camera's orbit moved
-      // (the orbit is how the probe looks round; a still camera means the page is not playing).
-      const invalid = row.drawn < 5 ? 'invalid: page not drawing' : Math.abs(row.yawDeg) + Math.abs(row.pitchDeg) < 1 ? 'invalid: camera did not move' : ''
+      // A switch is only measured if the game drew frames through it, the initial orbit moved away
+      // from behind, and the vehicle swap handed the camera across smoothly without jumping.
+      const invalid = row.drawn < 5 ? 'invalid: page not drawing'
+        : Math.abs(row.orbitYawDeg) + Math.abs(row.orbitPitchDeg) < 1 ? 'invalid: camera orbit did not move'
+        : Math.abs(row.yawDeg) + Math.abs(row.pitchDeg) > 5 ? 'invalid: camera jumped on switch' : ''
       const line = { ...setting, round, ...row, invalid }
       rows.push(line)
-      if (invalid) failures.push(`${line.backend} L${line.level} ${round} ${line.from} -> ${line.to}: ${invalid} (${row.drawn} frames drawn, yaw ${row.yawDeg}°)`)
-      console.log(`${line.backend} L${line.level} ${round} ${line.from} -> ${line.to}: ${invalid ? `${invalid}; ` : ''}pipelines ${line.pipelines}, frames drawn ${row.drawn}, swap ${line.swapMs} ms, worst script ${line.maxScriptMs} ms (quiet ${line.quietMaxScriptMs}) [${line.spans.join(', ')}], yaw ${line.yawDeg}°, pitch ${line.pitchDeg}°`)
+      if (invalid) failures.push(`${line.backend} L${line.level} ${round} ${line.from} -> ${line.to}: ${invalid} (${row.drawn} frames drawn, orbit ${row.orbitYawDeg}°/${row.orbitPitchDeg}°, swap jump ${row.yawDeg}°/${row.pitchDeg}°)`)
+      console.log(`${line.backend} L${line.level} ${round} ${line.from} -> ${line.to}: ${invalid ? `${invalid}; ` : ''}pipelines ${line.pipelines}, frames drawn ${row.drawn}, swap ${line.swapMs} ms, worst script ${line.maxScriptMs} ms (quiet ${line.quietMaxScriptMs}) [${line.spans.join(', ')}], orbit ${line.orbitYawDeg}°/${row.orbitPitchDeg}°, swap jump ${line.yawDeg}°/${row.pitchDeg}°`)
       if (line.built.length) { const g = {}; for (const x of line.built) g[x] = (g[x] ?? 0) + 1; for (const [k, n] of Object.entries(g)) console.log(`    ${n} x ${k}`) }
     }
     if (errors.length) console.log('page errors:', errors.slice(0, 3).join(' | '))

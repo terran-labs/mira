@@ -15,7 +15,8 @@ for (const mode of modes) {
     await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 90000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 90000 })
     await page.waitForFunction(() => window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: 90000 })
-    // ALT is height above the sea at rest (src/ui/altitude.ts): a parked buggy reads its
+    await page.evaluate(() => window.mira.params.set('daydream.seconds', 0, 'local'))
+    // ALT ASL is height above the sea at rest (src/ui/altitude.ts): a parked buggy reads its
     // ground's height, a whole number with a real minus sign below the sea, labelled ALT, in
     // the units the setting chooses. Raising the sea to the buggy's wheels reads 0.
     await page.waitForFunction(() => mira.player.wheelsGrounded > 0, null, { timeout: 30000 })
@@ -30,7 +31,7 @@ for (const mode of modes) {
       await page.waitForFunction(unit => document.querySelector('.focus-hud [data-t="heightUnit"]')?.textContent === unit, height, { timeout: 5000 })
       const shown = await readout()
       assert.match(shown.alt, /^\u2212?\d+$/, `${mode}: ALT is a whole number ${JSON.stringify(shown)}`)
-      assert.deepEqual([shown.unit, shown.speedUnit, shown.label], [height, speed, 'ALT'], `${mode}: ALT and speed follow the units setting`)
+      assert.deepEqual([shown.unit, shown.speedUnit, shown.label], [height, speed, 'ALT ASL'], `${mode}: ALT and speed follow the units setting`)
     }
     await page.evaluate(() => mira.params.set('hud.units', 0))
     const sea = await page.evaluate(() => mira.params.get('world.lavaAltitude').value)
@@ -94,7 +95,9 @@ for (const mode of modes) {
     await waitForPanelMotion(page)
     assert.ok(await world.locator(':scope > .wi-body').evaluate(el => el.clientHeight > 60), 'selected panel has usable internal space')
     const row = page.locator('.wi-row[data-id="sun.timeOfDay"]')
-    await row.evaluate(el => { el.closest('details').open = true })
+    await row.evaluate(el => {
+      for (let d = el.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true
+    })
     await row.scrollIntoViewIfNeeded()
     if (touch) await row.locator('.wi-label').tap(); else await row.hover()
     await page.locator('#setting-tooltip').waitFor({ state: 'visible' })
@@ -170,7 +173,7 @@ for (const mode of modes) {
       await page.locator('.world-inspector').waitFor({ state: 'visible' })
     }
     // Exit world asks first. Escape and a click outside mean stay; neither pauses nor leaves.
-    const asking = page.locator('.exit-confirm')
+    const asking = page.locator('.exit-confirm:not(.eject-confirm)')
     await page.locator('.exit-world').click()
     await asking.waitFor({ state: 'visible' })
     assert.match(await asking.innerText(), /Leave this world\?/i)

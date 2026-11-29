@@ -84,6 +84,9 @@ async function verifyWorldInput(view) {
       await page.goto(url.href)
       await ready(page)
       await page.evaluate(() => document.fonts.ready.then(() => true))
+      await page.evaluate(async () => {
+        window.__pickLobbyTarget = (await import('/src/ui/galaxy/Galaxy.ts')).pickLobbyTarget
+      })
       await waitForState(page, 'the settled Galaxy with maps and world controls', () => {
         const { galaxy } = window.mira.shell
         return galaxy.live && !galaxy.opening && galaxy.painted >= window.mira.planets.PLANETS.length &&
@@ -103,25 +106,35 @@ async function verifyWorldInput(view) {
       return omitted.map(({ id }) => id)
     }
     const tapDisc = async id => {
-      const target = await page.evaluate(async id => {
-        const { pickLobbyTarget } = await import('/src/ui/galaxy/Galaxy.ts')
+      const handle = await page.waitForFunction(id => {
+        const pick = window.__pickLobbyTarget
         const { galaxy } = window.mira.shell
-        const canvas = document.querySelector('.galaxy-canvas'), host = canvas.getBoundingClientRect()
+        const canvas = document.querySelector('.galaxy-canvas'), host = canvas?.getBoundingClientRect()
+        if (!pick || !canvas || !host || galaxy.opening) return null
         const disc = galaxy.screen.find(place => place.id === id && place.visible)
         if (!disc) return null
-        const offsets = [[0, 0], ...[0.4, 0.7, 0.9, 0.98].flatMap(radius =>
+        const offsets = [[0, 0], ...[0.35, 0.65, 0.85, 0.94].flatMap(radius =>
           Array.from({ length: 24 }, (_, i) => [radius * Math.cos(i * Math.PI / 12), radius * Math.sin(i * Math.PI / 12)]))]
         for (const [dx, dy] of offsets) {
           const x = disc.x + dx * disc.radius, y = disc.y + dy * disc.radius
           const point = { x: host.left + x, y: host.top + y }
           if (document.elementFromPoint(point.x, point.y) === canvas &&
-              pickLobbyTarget(galaxy.screen, galaxy.sunScreen, x, y, 0) === id) return point
+              pick(galaxy.screen, galaxy.sunScreen, x, y, 0) === id) {
+            galaxy.clockHold = true
+            return point
+          }
         }
         return null
-      }, id)
-      assert.ok(target, `${view.name}: ${id} has a tappable pixel on its visible disc`)
-      if (view.hasTouch) await page.touchscreen.tap(target.x, target.y)
-      else await page.mouse.click(target.x, target.y)
+      }, id, { timeout: 30000 })
+      const target = await handle.jsonValue()
+      try {
+        if (view.hasTouch) await page.touchscreen.tap(target.x, target.y)
+        else await page.mouse.click(target.x, target.y)
+      } finally {
+        await page.evaluate(() => {
+          if (window.mira?.shell?.galaxy) window.mira.shell.galaxy.clockHold = false
+        }).catch(() => {})
+      }
     }
     const enteredMoon = () => waitForState(page, `${view.name}: actual Moon ingress`, () =>
       window.mira.shell.playing && !window.mira.shell.dropping && window.mira.planets.currentPlanet().id === 'moon',

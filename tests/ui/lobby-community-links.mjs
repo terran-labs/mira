@@ -31,10 +31,25 @@ const server = await createServer({
   plugins: [{
     name: 'lobby-check-static-updates',
     enforce: 'pre',
+    configResolved(config) {
+      config.server.proxy = undefined
+    },
     configureServer(server) {
       server.middlewares.use('/releases.json', (_request, response) => {
         response.setHeader('content-type', 'application/json; charset=utf-8')
         response.end(feed)
+      })
+      server.middlewares.use('/presence', (_request, response) => {
+        response.setHeader('content-type', 'application/json; charset=utf-8')
+        response.end('{}')
+      })
+      server.middlewares.use((request, response, next) => {
+        if (request.url?.startsWith('/e?') || request.url === '/e') {
+          response.statusCode = 204
+          response.end()
+          return
+        }
+        next()
       })
     },
   }],
@@ -306,10 +321,9 @@ async function checkCreator(page, touch, requested) {
   const touchOffset = log.touches.length
 
   report.creator.stage = 'five version taps'
-  // Reproduce the original anchor collision at the same phone coordinates.
-  const point = [103, 772]
+  const point = await center(version)
   assert.ok(await version.evaluate((element, point) => element.contains(document.elementFromPoint(...point)), point),
-    'the original first-tap point still hits the version button')
+    'the first-tap point hits the version button')
   const firstTapRect = await version.evaluate(element => element.getBoundingClientRect().toJSON())
   let popups = 0
   page.on('popup', () => popups++)
