@@ -93,11 +93,11 @@ export interface SkipContact {
   keep?: number
 }
 /** Force per unit of the hull's whole mass, and the lift over weight it came from (0 when none). */
-export interface SkipForce { x: number; y: number; z: number; q: number }
+export interface SkipForce { x: number; y: number; z: number; q: number; /** The friction part of it, along the surface. */ fx?: number; fy?: number; fz?: number }
 
 /** The planing lift at one contact, per unit of the hull's mass. Writes into and returns `out`. */
 export function skipForce(c: SkipContact, out: SkipForce): SkipForce {
-  out.x = out.y = out.z = out.q = 0
+  out.x = out.y = out.z = out.q = out.fx = out.fy = out.fz = 0
   if (!(c.wet > 0) || !(c.share > 0) || !(c.full > 0) || !(c.g > 0) || !(c.planing > 0) || !Number.isFinite(c.planing)) return out
   const un = c.vx * c.nx + c.vy * c.ny + c.vz * c.nz
   const tx = c.vx - un * c.nx, ty = c.vy - un * c.ny, tz = c.vz - un * c.nz
@@ -123,6 +123,7 @@ export function skipForce(c: SkipContact, out: SkipForce): SkipForce {
   out.y = c.ny * push - ty * drag
   out.z = c.nz * push - tz * drag
   out.q = q
+  out.fx = -tx * drag; out.fy = -ty * drag; out.fz = -tz * drag
   return out
 }
 
@@ -165,7 +166,7 @@ export const SKIP_FULL_DEPTH = 0.15
 /** Depths (m) below the surface over which a hull's planing lift fades out as it goes under. */
 export const SKIP_UNDER = [0.5, 1.5] as const
 /** Rate (1/s) at which a planing contact damps a hull's pitch and roll, at full share. */
-export const SKIP_STEADY = 8
+export const SKIP_STEADY = 10
 /** Slope sample half width (m) for the surface normal at a contact. */
 const SLOPE_SAMPLE = 0.5
 
@@ -235,17 +236,34 @@ export interface SkipBody extends PatchBody {
   mass(): number
   translation(): { x: number; y: number; z: number }
   rotation(): { x: number; y: number; z: number; w: number }
+  linvel?(): { x: number; y: number; z: number }
   velocityAtPoint(p: { x: number; y: number; z: number }): { x: number; y: number; z: number }
   addForce(f: { x: number; y: number; z: number }, wake: boolean): void
   angvel(): { x: number; y: number; z: number }
   principalInertia(): { x: number; y: number; z: number }
   addTorque(t: { x: number; y: number; z: number }, wake: boolean): void
+  addForceAtPoint?(f: { x: number; y: number; z: number }, p: { x: number; y: number; z: number }, wake: boolean): void
 }
+/**
+ * A planing hull's keel (the buggy's tyres): a CoM centripetal steering force plus a passive aft
+ * weathervane skeg behind the centre of mass, both proportional to total planing push so touching
+ * on only a single corner never spins the hull over its centre of mass.
+ */
+export interface SkipKeel { grip: number; skeg: number; steer: number; /** Nose-lead angle on the aft skeg (radians, positive turns nose right). */ rearSteer?: number; /** The step, s. */ dt?: number }
+/** Sideways slip (m/s) at the aft skeg at which its weathervane grip is full. */
+export const KEEL_SLIP = 2
+/** Natural frequency coefficient (1/s) of the aft skeg's critically-damped yaw alignment. */
+const SKEG_WN = 5.5
 
-const corner = new THREE.Vector3(), rq = new THREE.Quaternion(), n = { x: 0, y: 1, z: 0 }, flow = { x: 0, z: 0 }
+const kl = new THREE.Vector3(), corner = new THREE.Vector3(), rq = new THREE.Quaternion(), n = { x: 0, y: 1, z: 0 }, flow = { x: 0, z: 0 }
+const meanN = new THREE.Vector3(), meanFlow = { x: 0, z: 0 }
+const fwdH = new THREE.Vector3(), latH = new THREE.Vector3(), desDir = new THREE.Vector3()
+const vrVec = new THREE.Vector3(), vtVec = new THREE.Vector3(), ut = new THREE.Vector3(), ur = new THREE.Vector3()
 const contact: SkipContact = { wet: 0, full: SKIP_FULL_DEPTH, share: 0.25, nx: 0, ny: 1, nz: 0, vx: 0, vy: 0, vz: 0, planing: Infinity, g: 9.81 }
-const force: SkipForce = { x: 0, y: 0, z: 0, q: 0 }
+const force: Required<SkipForce> = { x: 0, y: 0, z: 0, q: 0, fx: 0, fy: 0, fz: 0 }
 const fsum = { x: 0, y: 0, z: 0 }
+/** The friction along the surface `applySkip` applied in its last call, N (zero when none). */
+export const skipFrictionApplied = { x: 0, y: 0, z: 0 }
 
 /** Surface height at (x, z) when it is water there, else NaN. */
 function waterAt(terrain: SkipTerrain, x: number, z: number): number {
@@ -265,7 +283,7 @@ function waterAt(terrain: SkipTerrain, x: number, z: number): number {
  * `kindFactors` are the vehicle kind's factors on the shared friction and energy kept.
  * Returns the largest lift over weight at any corner this step, 0 when it is not planing.
  */
-export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoyancy: number, factor = 1, bottom?: number, atSurface?: number, kindFactors?: { friction: number; keep: number }): number {
+export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoyancy: number, factor = 1, bottom?: number, atSurface?: number, kindFactors?: { friction: number; keep: number }, keel?: SkipKeel): number {
   if (!(buoyancy > 0) || body.isKinematic()) return 0
   const patch = planingPatch(body)
   if (!patch) return 0
@@ -276,8 +294,10 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
   rq.set(r.x, r.y, r.z, r.w)
   contact.planing = planing; contact.g = g; contact.full = SKIP_FULL_DEPTH; contact.share = 0.25
   contact.friction = kindFactors?.friction ?? 1; contact.keep = kindFactors?.keep ?? 1
-  let most = 0
+  let most = 0, totalPushN = 0
   fsum.x = fsum.y = fsum.z = 0
+  meanN.set(0, 0, 0); meanFlow.x = 0; meanFlow.z = 0
+  skipFrictionApplied.x = skipFrictionApplied.y = skipFrictionApplied.z = 0
   for (let i = 0; i < 4; i++) {
     corner.set(i & 1 ? patch.maxX : patch.minX, bottom ?? patch.bottom, i & 2 ? patch.maxZ : patch.minZ).applyQuaternion(rq)
     corner.x += p.x; corner.y += p.y; corner.z += p.z
@@ -302,15 +322,23 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     const rise = terrain.liquidVerticalSpeedAt?.(corner.x, corner.z) ?? 0
     const v = body.velocityAtPoint(corner)
     contact.nx = n.x; contact.ny = n.y; contact.nz = n.z
-    contact.vx = v.x - (Number.isFinite(flow.x) ? flow.x : 0)
+    const fx = Number.isFinite(flow.x) ? flow.x : 0, fz = Number.isFinite(flow.z) ? flow.z : 0
+    contact.vx = v.x - fx
     contact.vy = v.y - (Number.isFinite(rise) ? rise : 0)
-    contact.vz = v.z - (Number.isFinite(flow.z) ? flow.z : 0)
+    contact.vz = v.z - fz
     skipForce(contact, force)
     if (!(force.q > 0) || !Number.isFinite(force.x + force.y + force.z)) continue
     // Through the centre of mass, as the zorb's skim is: a skip is a bounce, not a wheelie. The
     // hull's own buoyancy (its columns or corners) keeps its attitude on the water; a push at the
     // corner pitched a light buggy nose-up on its tail while the tail went on planing.
     fsum.x += force.x * mass; fsum.y += force.y * mass; fsum.z += force.z * mass
+    const pushN = force.x * n.x + force.y * n.y + force.z * n.z
+    if (pushN > 0) {
+      totalPushN += pushN
+      meanN.x += n.x * pushN; meanN.y += n.y * pushN; meanN.z += n.z * pushN
+      meanFlow.x += fx * pushN; meanFlow.z += fz * pushN
+    }
+    skipFrictionApplied.x += force.fx * mass; skipFrictionApplied.y += force.fy * mass; skipFrictionApplied.z += force.fz * mass
     most = Math.max(most, force.q)
   }
   if (most > 0) {
@@ -322,6 +350,135 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     // Only when the lift is carrying the hull (a skip or a plane), not a paddling hull's little lift.
     const k = SKIP_STEADY * THREE.MathUtils.smoothstep(most, 0.5, 1.5) * (I.x + I.z) / 2
     if (Number.isFinite(k + w.x + w.z) && k > 0) body.addTorque({ x: -w.x * k, y: 0, z: -w.z * k }, true)
+    if (keel && totalPushN > 0) {
+      const nl = meanN.length()
+      if (nl > 1e-6) meanN.multiplyScalar(1 / nl); else meanN.set(0, 1, 0)
+      const flx = meanFlow.x / totalPushN, flz = meanFlow.z / totalPushN
+      const vc = body.linvel ? body.linvel() : body.velocityAtPoint(p)
+      const step = Math.max(keel.dt ?? 1 / 60, 1e-3)
+      vrVec.set(vc.x - flx, vc.y, vc.z - flz)
+      const vn = vrVec.dot(meanN)
+      vtVec.copy(vrVec).addScaledVector(meanN, -vn)
+      const vt = vtVec.length()
+      if (vt > 1) {
+        ut.copy(vtVec).multiplyScalar(1 / vt)
+        ur.crossVectors(ut, meanN)
+        // Aft passive skeg: bounded overdamped yaw alignment toward travel + optional turn lead
+        // (scaled by weight-bounded contact so high-g bounces never inject rotational impulses).
+        if (keel.skeg > 0) {
+          fwdH.set(0, 0, -1).applyQuaternion(rq)
+          const fn = fwdH.dot(meanN)
+          fwdH.addScaledVector(meanN, -fn)
+          if (fwdH.lengthSq() > 1e-6) {
+            fwdH.normalize()
+            latH.crossVectors(fwdH, meanN)
+            const beta = keel.rearSteer ?? 0, cb = Math.cos(beta), sb = Math.sin(beta)
+            desDir.copy(ut).multiplyScalar(cb).addScaledVector(ur, sb)
+            const err = Math.atan2(desDir.dot(latH), desDir.dot(fwdH))
+            const wy = w.x * meanN.x + w.y * meanN.y + w.z * meanN.z
+            const c = Math.min(1.5, totalPushN / contact.g)
+            const wn = SKEG_WN * keel.skeg, kd = 2.2 * wn
+            const maxRestore = (0.4 * I.y * Math.abs(err)) / (step * step)
+            const maxDamp = (0.45 * I.y * Math.abs(wy)) / step
+            const tauRestore = -Math.sign(err) * Math.min(maxRestore, I.y * c * wn * wn * Math.abs(err))
+            const tauDamp = -Math.sign(wy) * Math.min(maxDamp, I.y * c * kd * Math.abs(wy))
+            const tauN = tauRestore + tauDamp
+            if (Number.isFinite(tauN) && tauN !== 0) {
+              body.addTorque({ x: meanN.x * tauN, y: meanN.y * tauN, z: meanN.z * tauN }, true)
+            }
+          }
+        }
+        // CoM steered centripetal keel: turns the velocity vector without destabilizing attitude.
+        if (keel.grip > 0 && keel.steer !== 0) {
+          const s = Math.sign(keel.steer), sa = Math.min(Math.PI / 3, Math.abs(keel.steer))
+          const sinA = Math.sin(sa), cosA = Math.cos(sa)
+          kl.copy(ur).multiplyScalar(s * cosA).addScaledVector(ut, -sinA)
+          const fT = Math.min((0.45 * mass * vt * sinA) / step, keel.grip * totalPushN * mass * sinA)
+          if (Number.isFinite(fT) && fT > 0) body.addForce({ x: kl.x * fT, y: kl.y * fT, z: kl.z * fT }, true)
+        }
+      }
+    }
   }
   return most
+}
+
+// ---------------------------------------------------------------------------------------
+// Wet tyres grip the water sideways: steering a buggy on the water.
+// ---------------------------------------------------------------------------------------
+//
+// The owner, 26 November 2026: "If it's skipping on the top of the tires or if it's wallowing,
+// it should have good directional control as I turn the wheels left and right. Right now the
+// skip has essentially no directional control." The planing contact above drags equally in every
+// direction along the surface, so a skipping buggy's steered wheels turned its nose and not its
+// path. A wet tyre is a keel: the water resists it moving sideways, along its own axle, in
+// proportion to how much of it is wet. The steered wheels' axles turn with them, so lock turns the
+// path. Strong while paddling (`wetGripWallow`, by wet depth); while the planing lift carries the hull
+// the tyres grip by their planing push instead (`SkipKeel`, `wetGripSkip`: the owner, tight
+// turns wallowing, wide arcs skipping), the two handing over by that lift's share (`hullGiveWay`).
+//
+// It only opposes the tyre's sideways slip, so it can turn and slow the hull but never give it
+// speed. A pure function of the body's state, its wheels' steer and the water, as the skip is.
+
+const WG = { group: 'Water', scope: 'world' as const }
+/** Sideways grip of a wholly wet tyre while paddling (1/s): how quickly it kills its sideways slip. */
+export const wetGripWallow = defineParam({ ...WG, id: 'water.buggy.wallowGrip', label: 'Buggy: wet tyre side grip, wallowing (1/s)', default: 5, min: 0, max: 20, step: 0.1 })
+/**
+ * Sideways grip of the tyres while the planing lift carries the hull (a skip or a skim), over
+ * their planing push (`SkipKeel`): about 4.2 carves wide arcs without spinning.
+ */
+export const wetGripSkip = defineParam({ ...WG, id: 'water.buggy.skipGrip', label: 'Buggy: tyre side grip while skipping (× planing push)', default: 4.2, min: 0, max: 6, step: 0.1 })
+/** Aft skeg weathervane grip over planing push (`SkipKeel`), keeps nose aligned behind CoM. */
+export const wetSkeg = defineParam({ ...WG, id: 'water.buggy.skegGrip', label: 'Buggy: aft skeg weathervane grip while skipping (× planing push)', default: 0.8, min: 0, max: 3, step: 0.05 })
+
+/**
+ * The rear tyres' share of the skeg nose lead on water: positive aligns the aft skeg slightly into
+ * the turn so the hull tracks nose-first along its curved path.
+ */
+export const wetGripRear = defineParam({ ...WG, id: 'water.buggy.keelRear', label: 'Buggy: rear tyres\' counter-steer on water (share of the lock)', default: 0.2, min: 0, max: 1, step: 0.05 })
+export const wetGripFront = defineParam({ ...WG, id: 'water.buggy.keelFront', label: 'Buggy: front tyres\' share of the wet side grip', default: 0.4, min: 0, max: 1.5, step: 0.05 })
+
+/** A wheeled hull's wheels for the wet grip: hub half track and half wheelbase, tyre radius, steer (radians, about up; front and rear axles). */
+export interface WetWheels { x: number; z: number; radius: number; steerFront?: number; steerRear?: number }
+
+const wp = new THREE.Vector3(), hub = new THREE.Vector3(), lat = new THREE.Vector3(), wq = new THREE.Quaternion(), wflow = { x: 0, z: 0 }
+/**
+ * Sideways grip of each wet tyre while wallowing (see above). `bottom` is the tyres' bottom in
+ * the body frame (liquidHull.ts `hullBottom`), `skipping` this step's planing lift over weight
+ * (`applySkip`), and `planing` fades wallow grip cleanly out at speed so brief zero-skip steps on
+ * waves cannot slam full tyre grip onto a single wheel.
+ */
+export function applyWetGrip(body: SkipBody & { addForceAtPoint(f: { x: number; y: number; z: number }, p: { x: number; y: number; z: number }, wake: boolean): void }, terrain: SkipTerrain, wheels: WetWheels, bottom: number, skipping: number, dt: number, planing = Infinity): void {
+  if (body.isKinematic()) return
+  const p = body.translation()
+  const vc = body.linvel ? body.linvel() : body.velocityAtPoint(p)
+  const sp = Math.hypot(vc.x, vc.z)
+  const slow = Number.isFinite(planing) ? 1 - THREE.MathUtils.smoothstep(sp, 0.75 * planing, 1.25 * planing) : 1
+  const step = Math.max(dt, 1e-3)
+  const k = Math.min(0.5 / step, wetGripWallow.value * (1 - hullGiveWay(skipping)) * slow)
+  if (!(k > 0) || !(wheels.radius > 0)) return
+  const r = body.rotation(), mass = body.mass(), share = mass / 4
+  const I = body.principalInertia()
+  const mEff = 1 / (1 / mass + (wheels.x * wheels.x + wheels.z * wheels.z) / Math.max(1e-3, I.y))
+  wq.set(r.x, r.y, r.z, r.w)
+  for (let i = 0; i < 4; i++) {
+    const front = i < 2, a = (front ? wheels.steerFront : wheels.steerRear) ?? 0
+    wp.set(i & 1 ? wheels.x : -wheels.x, bottom, front ? -wheels.z : wheels.z).applyQuaternion(wq)
+    wp.x += p.x; wp.y += p.y; wp.z += p.z
+    const surface = waterAt(terrain, wp.x, wp.z)
+    if (!Number.isFinite(surface)) continue
+    // Wet from the tyre's bottom up to its hub, then wholly.
+    const wet = THREE.MathUtils.clamp((surface - wp.y) / wheels.radius, 0, 1)
+    if (!(wet > 0)) continue
+    lat.set(Math.cos(a), 0, -Math.sin(a)).applyQuaternion(wq)
+    // At the hub: a tyre radius up the body's own up axis from its bottom.
+    wp.add(hub.set(0, wheels.radius, 0).applyQuaternion(wq))
+    const v = body.velocityAtPoint(wp)
+    wflow.x = wflow.z = 0
+    terrain.liquidFlowAt?.(wp.x, wp.z, wflow)
+    const slip = (v.x - (Number.isFinite(wflow.x) ? wflow.x : 0)) * lat.x + v.y * lat.y + (v.z - (Number.isFinite(wflow.z) ? wflow.z : 0)) * lat.z
+    const capW = (0.45 * mEff * Math.abs(slip)) / step / 4
+    const f = -Math.sign(slip) * Math.min(capW, k * (front ? wetGripFront.value : 1) * Math.abs(slip) * wet * share)
+    if (!Number.isFinite(f) || f === 0) continue
+    body.addForceAtPoint({ x: lat.x * f, y: lat.y * f, z: lat.z * f }, wp, true)
+  }
 }
