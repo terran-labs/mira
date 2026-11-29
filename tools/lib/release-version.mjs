@@ -129,7 +129,10 @@ export function parseHistory(text, used = []) {
     if (!/^[0-9a-f]{7,40}$/.test(commit ?? '')) throw new Error(`${where}: expected a commit, got "${commit}"`)
     const when = (time ?? '').match(PACIFIC_TIME)
     if (!when) throw new Error(`${where}: expected a Pacific time like "2026-11-14 14:06 PST", got "${time}"`)
-    if (Number(when[1]) % 100 !== v.yy || Number(when[2]) !== v.month || Number(when[3]) !== v.day) {
+    const dayCmp = (Number(when[1]) % 100 - v.yy) || (Number(when[2]) - v.month) || (Number(when[3]) - v.day)
+    // A beta promoted on a later Pacific day keeps its beta calendar version (ops/RELEASE.md).
+    const promotedLater = channel === 'production' && taken.has(v.tag) && dayCmp > 0
+    if (dayCmp !== 0 && !promotedLater) {
       throw new Error(`${where}: ${v.tag} is not on the day of ${time}`)
     }
     if (!CHANNELS.includes(channel)) throw new Error(`${where}: channel must be milestone, production or withdrawn, got "${channel}"`)

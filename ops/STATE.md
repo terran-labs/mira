@@ -1,6 +1,6 @@
 # Orchestrator state
 
-Last verified: 2026-11-25 16:45 PST, by the Orchestrator. A replacement resumes from here.
+Last verified: 2026-11-29 00:48 PST, by the Orchestrator. A replacement resumes from here.
 
 ## Authority
 
@@ -13,8 +13,8 @@ for two minutes). A failed live check rolls back by itself; then stop and report
 
 ## Production
 
-Live: v26.11.2606 (release-135, promoted from beta under the owner's pre-authorization for the single next production release, now spent: everything since 2504, including the new sea, the jet rework, player cards, the five-card sidebar, the buggy's Assisted default, WebGL 2 fixed, and no tips hitch), source eee10bfe,
-frozen copy 20261126-161319-eee10bfe, Worker version 9285c997, at https://mira.cc/ since 26 November 16:48 PST. Betas 2600 to 2605 were never promoted.
+Live: v26.11.2807 (release-158, promoted from beta 20261128-231739-80076ebc on the owner's single-release approval, now spent: everything since 2606 across 22 betas, including consistent Liquid sidebar tint/scroll cleanup, Flat warm-up, floating panel backing, device Headlights switch off by default, independent headlight cones & ridge continuity, level jet wave hover, volcanic-night Plasma Thunder bursts, host-only reset preservation, immediate opening-skip names, and full-width phone Updates with hidden lower dock), source 80076ebc,
+frozen copy 20261128-231739-80076ebc, Worker version 71efa958, at https://mira.cc/ since 29 November 00:47 PST. Betas 2700 to 2806 were folded in or superseded.
 The game is Mira from v26.11.2300 (LAST_SYN3H_VERSION v26.11.2206; notes heading "## Mira vX"). Kept named syn3h on
 purpose: the Worker, its workers.dev addresses, the Durable Object, the R2 bucket, x-syn3h-version, the token path,
 'buggy-syn3h', local paths and /tmp names (ship.sh outcomes are now /tmp/mira-ship-N*), the repository (docs/NAMES.md).
@@ -192,6 +192,7 @@ Releases since the evening of 16 November, all accepted unless marked:
 | v26.11.2501 | 123 | m-planets-2501 | first beta promoted on the owner's approval: per-planet public worlds, analytics and crash reports, beta mark, chat inset, exit icon |
 | v26.11.2504 | 127 | m-feed-2504 | promoted from beta: Welcome carousel and refresh, Updates by day, Report a bug, creator mark, water skipping, reset to default, built share card, Changes list of game changes only |
 | v26.11.2606 | 135 | m-smooth-2606 | promoted under the owner's single-release pre-authorization: the sea, jet, player cards, sidebar, Assisted buggy, WebGL 2 fixed, tips hitch removed |
+| v26.11.2807 | 158 | m-recent-audit-2807 | promoted from beta 20261128-231739-80076ebc on the owner's approval: Liquid sidebar scroll & shadow fixes, floating-panel backing, Headlights off by default & cones/ridge beams, level jet hover, Plasma Thunder sky bursts, host-only reset preservation, full-width phone Updates |
 | v26.11.1707 | 45 | m-lobby-1707 | iPhone sound on silent (unproven on a real iPhone), clean lobby name after rotating, WebGPU device-loss notice |
 
 ## Staging Worker
