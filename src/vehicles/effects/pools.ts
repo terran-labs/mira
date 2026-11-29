@@ -41,6 +41,7 @@ import * as T from 'three/webgpu'
 import { attribute, clamp, dot, float, max, normalize, pow, positionGeometry, smoothstep, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
+import { cameraInWaterNode } from '../../world/water/daylight'
 import { groundHit, lampAxis, type LampPose } from './lamps'
 
 type N = any // TSL node
@@ -61,6 +62,8 @@ const MAX_CELLS = 24
 const VERTS = (MAX_CELLS + 1) ** 2, INDICES = MAX_CELLS ** 2 * 6
 /** Metres above the ground the patch is laid, against flicker with the terrain's own surface. */
 const LIFT = 0.06
+/** Render order of the pools, and of those beyond the water (acrossSurface.ts orderFor). */
+export const POOL_ORDER = 1, POOL_ORDER_BEYOND_WATER = POOL_ORDER - 32
 /** Pools beyond this distance from the camera are not drawn; they fade over the last FADE_FAR m. */
 export const POOL_RANGE = 220
 const FADE_FAR = 40
@@ -87,18 +90,21 @@ export interface PoolSource {
   readonly strength: number
 }
 
-/** Linear colour of the ground (or water) at a point, written into `out`. */
-export type TintAt = (x: number, z: number, out: { r: number; g: number; b: number }) => void
+/** The colour of the surface a pool lies on; `beneath` when it lies on the bed under water. */
+export type TintAt = (x: number, z: number, out: { r: number; g: number; b: number }, beneath?: boolean) => void
 
 const local = new T.Vector3(), lamp = new T.Vector3(), axis = new T.Vector3(), lower = new T.Vector3(), along = new T.Vector3(), q = new T.Quaternion()
 
 export class GroundPools {
   readonly mesh: T.Mesh
+  /** The pools beyond the water from the camera, drawn before it (see the constructor). */
+  readonly beyond: T.Mesh
   readonly capacity: number
   private readonly positions: Float32Array
   private readonly slopes: Float32Array
   private readonly indices: Uint32Array
   private readonly strengths: Float32Array
+  private readonly beneath: Float32Array
   private readonly tints: Float32Array
   private readonly lamps: Float32Array
   private readonly axes: Float32Array
@@ -113,6 +119,7 @@ export class GroundPools {
     this.slopes = new Float32Array(capacity * VERTS * 2)
     this.indices = new Uint32Array(capacity * INDICES)
     this.strengths = new Float32Array(capacity * VERTS)
+    this.beneath = new Float32Array(capacity * VERTS)
     this.tints = new Float32Array(capacity * VERTS * 3)
     // Per vertex, its pool's lamp: place and the cosine of its spread; axis and reach.
     this.lamps = new Float32Array(capacity * VERTS * 4)
@@ -120,16 +127,25 @@ export class GroundPools {
     geometry.setAttribute('position', new T.BufferAttribute(this.positions, 3).setUsage(T.DynamicDrawUsage))
     geometry.setAttribute('poolSlope', new T.BufferAttribute(this.slopes, 2).setUsage(T.DynamicDrawUsage))
     geometry.setAttribute('poolStrength', new T.BufferAttribute(this.strengths, 1).setUsage(T.DynamicDrawUsage))
+    geometry.setAttribute('poolBeneath', new T.BufferAttribute(this.beneath, 1).setUsage(T.DynamicDrawUsage))
     geometry.setAttribute('poolTint', new T.BufferAttribute(this.tints, 3).setUsage(T.DynamicDrawUsage))
     geometry.setAttribute('poolLamp', new T.BufferAttribute(this.lamps, 4).setUsage(T.DynamicDrawUsage))
     geometry.setAttribute('poolAxis', new T.BufferAttribute(this.axes, 4).setUsage(T.DynamicDrawUsage))
     geometry.setIndex(new T.BufferAttribute(this.indices, 1).setUsage(T.DynamicDrawUsage))
     // Never culled by bounds: the positions move every frame.
     geometry.boundingSphere = new T.Sphere(new T.Vector3(), Infinity)
-    this.mesh = new T.Mesh(geometry, poolMaterial())
+    this.mesh = new T.Mesh(geometry, poolMaterial('near'))
     this.mesh.name = "Other vehicles' headlight pools"
     this.mesh.frustumCulled = false
-    this.mesh.renderOrder = 1
+    this.mesh.renderOrder = POOL_ORDER
+    // Pools on the far side of the water from the camera (a submerged lamp's pool on the bed seen
+    // from above, or a pool on land seen from under the water): drawn before the water, so the
+    // water refracts and tints them as it does the bed itself. Same geometry, drawn twice, each
+    // pool in exactly one of the two.
+    this.beyond = new T.Mesh(geometry, poolMaterial('far'))
+    this.beyond.name = "Other vehicles' headlight pools beyond the water"
+    this.beyond.frustumCulled = false
+    this.beyond.renderOrder = POOL_ORDER_BEYOND_WATER
     // One patch always submitted (at strength 0 it changes nothing), so the pipeline is built by
     // the covered preparation draw and never during play.
     geometry.setDrawRange(0, 3)
@@ -139,7 +155,7 @@ export class GroundPools {
    * Lay this frame's pools. `heightAt` is the surface under a world point (the ground, or water
    * over it); `tintAt` its colour; `camera` is where the view is. Allocates nothing.
    */
-  update(sources: readonly PoolSource[], camera: T.Vector3, heightAt: (x: number, z: number) => number, tintAt: TintAt, cell = 4, origin = 0): void {
+  update(sources: readonly PoolSource[], camera: T.Vector3, heightAt: (x: number, z: number) => number, tintAt: TintAt, cell = 4, origin = 0, groundAt?: (x: number, z: number) => number): void {
     let n = 0, vertexCount = 0, indexCount = 0
     for (const s of sources) {
       if (n >= this.capacity) break
@@ -151,10 +167,15 @@ export class GroundPools {
       const pose = s.pose
       lamp.set(0, pose.y * s.size, pose.z * s.size).applyQuaternion(o.quaternion).add(o.position)
       axis.copy(lampAxis(pose, axis)).applyQuaternion(o.quaternion).normalize()
+      // A lamp under transparent water lights the bed, not the surface over it.
+      const waterTop = heightAt(lamp.x, lamp.z)
+      const bedY = groundAt ? groundAt(lamp.x, lamp.z) : waterTop
+      const beneath = groundAt !== undefined && bedY < waterTop - 0.01 && lamp.y < waterTop
+      const surfaceAt = beneath ? groundAt : heightAt
       // No pool unless the lower edge of the light reaches the ground within the reach.
       local.set(1, 0, 0).applyQuaternion(o.quaternion)
       lower.copy(axis).applyQuaternion(q.setFromAxisAngle(local, -pose.spread)).normalize()
-      if (groundHit(lamp, lower, pose.reach, heightAt) === null) continue
+      if (groundHit(lamp, lower, pose.reach, surfaceAt) === null) continue
       const strength = s.strength * Math.min(1, (POOL_RANGE - distance) / FADE_FAR)
       if (!(strength > 0.002)) continue
       // The patch runs along the ground under the axis (or the vehicle's nose, if the axis is
@@ -174,15 +195,16 @@ export class GroundPools {
       const left = origin + pitch * Math.floor((minX - origin) / pitch)
       const back = origin + pitch * Math.floor((minZ - origin) / pitch)
       const cols = Math.ceil((maxX - left) / pitch) + 1, rows = Math.ceil((maxZ - back) / pitch) + 1
-      tintAt(lamp.x + along.x * 8, lamp.z + along.z * 8, this.tint)
+      tintAt(lamp.x + along.x * 8, lamp.z + along.z * 8, this.tint, beneath)
       const cosSpread = Math.cos(pose.spread)
       const first = vertexCount
       for (let j = 0; j < rows; j++) {
         for (let i = 0; i < cols; i++) {
           const x = left + i * pitch, z = back + j * pitch
           const v = vertexCount++
-          this.positions[v * 3] = x; this.positions[v * 3 + 1] = heightAt(x, z) + LIFT; this.positions[v * 3 + 2] = z
+          this.positions[v * 3] = x; this.positions[v * 3 + 1] = surfaceAt(x, z) + LIFT; this.positions[v * 3 + 2] = z
           this.strengths[v] = strength
+          this.beneath[v] = beneath ? 1 : 0
           this.tints[v * 3] = this.tint.r; this.tints[v * 3 + 1] = this.tint.g; this.tints[v * 3 + 2] = this.tint.b
           this.lamps[v * 4] = lamp.x; this.lamps[v * 4 + 1] = lamp.y; this.lamps[v * 4 + 2] = lamp.z; this.lamps[v * 4 + 3] = cosSpread
           this.axes[v * 4] = axis.x; this.axes[v * 4 + 1] = axis.y; this.axes[v * 4 + 2] = axis.z; this.axes[v * 4 + 3] = reach
@@ -205,6 +227,7 @@ export class GroundPools {
     if (!n) {
       this.indices.fill(0, 0, 3)
       this.strengths[0] = 0
+      this.beneath[0] = 0
       vertexCount = 1; indexCount = 3
     }
     this.drawn = n
@@ -222,7 +245,7 @@ export class GroundPools {
   }
 
   dispose(): void {
-    this.mesh.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose()
+    this.mesh.removeFromParent(); this.beyond.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose(); (this.beyond.material as T.Material).dispose()
   }
 }
 
@@ -232,9 +255,13 @@ export class GroundPools {
  * (penumbra 1), a linear fall with distance (decay 1, with three.js's cutoff at the reach),
  * times the ground facing the lamp. Tinted by the ground's colour and added.
  */
-function poolMaterial(): T.MeshBasicNodeMaterial {
+function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
   const material = new T.MeshBasicNodeMaterial()
-  const strength = attribute('poolStrength', 'float') as N, tint = attribute('poolTint', 'vec3') as N
+  const tint = attribute('poolTint', 'vec3') as N
+  // Beyond the water from the camera: on the bed seen from above, or out of the water seen from below.
+  const under = attribute('poolBeneath', 'float') as N
+  const beyond = under.add(float(1).sub(under.mul(2)).mul(cameraInWaterNode)) as N
+  const strength = (attribute('poolStrength', 'float') as N).mul(half === 'far' ? beyond : float(1).sub(beyond)) as N
   const lampA = attribute('poolLamp', 'vec4') as N, axisA = attribute('poolAxis', 'vec4') as N
   // The patch's own vertices are world positions (the mesh is not moved), before the planet's curve.
   const toLamp = lampA.xyz.sub(positionGeometry) as N, distance = toLamp.length() as N

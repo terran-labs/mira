@@ -89,13 +89,29 @@ class EffectWorld implements System {
     // Headlight cones in mist (cones.ts): every vehicle's front lamps, lit by the haze round them.
     this.coneHaze=createConeHaze()
     this.cones=createConeBatch(this.coneHaze)
-    this.cones.onBeforeRender=(_r,_s,camera)=>{
+    // The part of each beam beyond the sea surface, drawn before the water so it is refracted and
+    // tinted like the sea bed it lights (cones.ts ConeHalf). Same instances; written once per frame
+    // and camera whichever half draws first.
+    this.conesBeyond=createConeBatch(this.coneHaze,'far',this.cones)
+    this.conesBeyond.onBeforeRender=(_r,_s,camera)=>this.writeConeBatch(camera)
+    this.cones.onBeforeRender=(_r,_s,camera)=>this.writeConeBatch(camera)
+    game.scene.add(this.cones,this.conesBeyond)
+    game.scene.add(this.pools.mesh,this.pools.beyond)
+  }
+  readonly cones:T.InstancedMesh
+  readonly conesBeyond:T.InstancedMesh
+  private coneFrame=-1
+  private coneCamId=-1
+  private writeConeBatch(camera:T.Camera){
+      const frame=this.game.frames??0
+      if(this.coneFrame===frame && this.coneCamId===camera.id)return
+      this.coneFrame=frame;this.coneCamId=camera.id
       const eye=this.coneEye.setFromMatrixPosition(camera.matrixWorld)
       const h=hazeNow(this.coneHazeState),c=this.coneHaze
       c.hazeD.value=h.density;c.hazeH.value=h.height;c.sea.value=h.sea
       // The fog banks are looked up each frame: the Environment that owns them may start after this world.
       const banks=activeFogBanks()?.input as unknown as {map:{value:T.Texture},weights:{value:T.Vector2},invSize:{value:number}}|undefined
-      if(banks){c.bankMap.value=banks.map.value;c.bankWeights.value.copy(banks.weights.value);c.bankInvSize.value=banks.invSize.value}
+      if(banks){for(const m of c.bankMaps)m.value=banks.map.value;c.bankWeights.value.copy(banks.weights.value);c.bankInvSize.value=banks.invSize.value}
       else c.bankWeights.value.set(0,0)
       // The beam's dusk-to-dawn ramp, as the real spot lights use it (VehicleEffects.update).
       const night=clamp((.08-this.sunY())/.18,0,1)*headlightCones.value*headlightBrightness.value
@@ -103,11 +119,9 @@ class EffectWorld implements System {
       for(const e of this.vehicles.values())index=e.writeCones(this.cones,index,night,eye)
       hideUnusedCones(this.cones,index)
       this.cones.instanceMatrix.needsUpdate=true;if(this.cones.instanceColor)this.cones.instanceColor.needsUpdate=true
-    }
-    game.scene.add(this.cones)
-    game.scene.add(this.pools.mesh)
   }
-  readonly cones:T.InstancedMesh
+  /** Both cone halves draw the same number of instances. */
+  setConeCount(n:number){this.cones.count=this.conesBeyond.count=n}
   /** Other vehicles' headlights on the ground (pools.ts): one mesh, laid each frame in update. */
   readonly pools=new GroundPools()
   /** The ground, for laying the pools; set when a vehicle attaches. */
@@ -121,10 +135,19 @@ class EffectWorld implements System {
     const ice=liquid===-Infinity && t.surfaceAt?.(x,z)==='ice' ? t.heightAt(x,z) : -Infinity
     return Math.max(ground,ice,liquid)
   }
+  /** The bed below transparent water (opaque lava still stops the pool on top). */
+  private readonly poolGround=(x:number,z:number)=>{
+    const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    const ground=t.renderHeightAt?.(x,z)??t.heightAt(x,z)
+    const liquid=t.liquidHeightAt?.(x,z)??-Infinity
+    if(liquid>ground && t.liquidKindAt?.(x,z)==='lava')return liquid
+    const ice=liquid===-Infinity && t.surfaceAt?.(x,z)==='ice' ? t.heightAt(x,z) : -Infinity
+    return Math.max(ground,ice)
+  }
   /** The colour a pool's light takes: the ground's own (groundTone.ts), or a dim grey on water. */
-  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number})=>{
+  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false)=>{
     const t=this.terrain!
-    if((t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)){out.r=out.g=out.b=.12;return}
+    if(!beneath&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)){out.r=out.g=out.b=.12;return}
     const c=groundColour(t.lookIndex?.()??0,(t.surfaceAt?.(x,z)??'dust') as SurfaceKind);out.r=c[0];out.g=c[1];out.b=c[2]
   }
   private readonly coneHaze:ConeHaze
@@ -133,7 +156,7 @@ class EffectWorld implements System {
   registerWarm(){
     // Particles, lamps and cones already submit their live meshes. Empty ribbons have
     // no triangles to submit until this covered draw.
-    this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,this.cones,this.pools.mesh])
+    this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,this.cones,this.conesBeyond,this.pools.mesh,this.pools.beyond])
   }
   retain(){this.references++}
   release(){if(--this.references===0){worlds.delete(this.game);this.game.remove(this)}}
@@ -178,6 +201,7 @@ class EffectWorld implements System {
   postPhysics(){for(const e of this.vehicles.values())e.captureLanding()}
   update(dt:number){
     const start=performance.now();dt=Math.min(.1,dt);this.clock+=dt
+    this.coneFrame=-1
     if(this.level!==graphicsLevel.value)this.rebudget()
     const clock=this.clock;this.dust.clock.value=clock;this.energy.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
     this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value
@@ -189,18 +213,19 @@ class EffectWorld implements System {
     const nightRamp=clamp((.08-sunY)/.18,0,1)
     const enabled=headlightsEnabled.value
     // Cones stay visible independently of the expensive terrain-lighting Headlights switch.
-    this.cones.visible=nightRamp>0 && headlightCones.value>0 && headlightBrightness.value>0
-    this.pools.mesh.visible=enabled
+    const conesOn=nightRamp>0 && headlightCones.value>0 && headlightBrightness.value>0
+    this.cones.visible=this.conesBeyond.visible=conesOn
+    this.pools.mesh.visible=this.pools.beyond.visible=enabled
     const night=enabled ? nightRamp*Number(groundPools.value)*headlightBrightness.value : 0
     if(night>0)for(const e of this.vehicles.values()){const pool=e.poolSource(night);if(pool)sources.push(pool)}
     const terrain=this.terrain
-    if(enabled&&terrain)this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size/2)
+    if(enabled&&terrain)this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size/2,this.poolGround)
     this.stats.pools=enabled?this.pools.drawn:0
     this.stats.vehicles=this.vehicles.size;this.stats.marks=this.marks.used
     this.stats.emitted=this.dust.emitted+this.energy.emitted+this.sparks.emitted+this.redSparks.emitted
     this.stats.updateMs=performance.now()-start;this.stats.peakUpdateMs=Math.max(this.stats.peakUpdateMs,this.stats.updateMs)
   }
-  dispose(){this.unwarm?.();this.pools.dispose();this.lamps.removeFromParent();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();for(const e of this.vehicles.values())e.dispose();this.vehicles.clear();for(const b of [this.dust,this.energy,this.sparks,this.redSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
+  dispose(){this.unwarm?.();this.pools.dispose();this.lamps.removeFromParent();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.conesBeyond.removeFromParent();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();(this.conesBeyond.material as T.Material).dispose();for(const e of this.vehicles.values())e.dispose();this.vehicles.clear();for(const b of [this.dust,this.energy,this.sparks,this.redSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
 }
 function worldFor(game:Game){let w=worlds.get(game);if(!w){w=new EffectWorld(game);worlds.set(game,w);game.add(w, 'Vehicle effects');w.registerWarm()}return w}
 
@@ -329,7 +354,13 @@ class VehicleEffects {
   /** Each real spot's lamp x in the vehicle's frame, for re-posing it when the pose is retuned. */
   private readonly spotX:number[]=[]
   private readonly coneLengths=[0,0]
-  private readonly coneSurface=(x:number,z:number)=>Math.max(this.terrain.heightAt(x,z),this.terrain.liquidHeightAt?.(x,z)??-Infinity)
+  /** Transparent water lets headlight cones continue through to the seabed; opaque lava stops them. */
+  private readonly coneSurface=(x:number,z:number)=>{
+    const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    const ground=t.heightAt(x,z)
+    const liquid=t.liquidHeightAt?.(x,z)??-Infinity
+    return liquid>ground && t.liquidKindAt?.(x,z)==='lava'?liquid:ground
+  }
   /**
    * Other vehicles only: your own vehicle has real spot lights. Strength as the beam in mist
    * (writeCones): the buggy's headlight setting, the kind's beam factor, and `night`, which
@@ -583,9 +614,9 @@ export function attachVehicleEffects(game:Game,terrain:Terrain,vehicle:Vehicle,o
   const world=worldFor(game)
   if(world.vehicles.has(vehicle))throw new Error('Vehicle effects already attached')
   world.terrain=terrain
-  const effects=new VehicleEffects(world,terrain,vehicle,options.local,options.spots);world.vehicles.set(vehicle,effects);world.lamps.count=Math.min(512,world.vehicles.size*4);world.cones.count=Math.min(MAX_CONES,world.vehicles.size*2);world.retain()
+  const effects=new VehicleEffects(world,terrain,vehicle,options.local,options.spots);world.vehicles.set(vehicle,effects);world.lamps.count=Math.min(512,world.vehicles.size*4);world.setConeCount(Math.min(MAX_CONES,world.vehicles.size*2));world.retain()
   let disposed=false
-  return()=>{if(disposed)return;disposed=true;effects.dispose();world.vehicles.delete(vehicle);world.lamps.count=Math.min(512,world.vehicles.size*4);world.cones.count=Math.min(MAX_CONES,world.vehicles.size*2);world.release()}
+  return()=>{if(disposed)return;disposed=true;effects.dispose();world.vehicles.delete(vehicle);world.lamps.count=Math.min(512,world.vehicles.size*4);world.setConeCount(Math.min(MAX_CONES,world.vehicles.size*2));world.release()}
 }
 
 /** Visual hooks only. Networking retains projectile authority and audio ownership. */
