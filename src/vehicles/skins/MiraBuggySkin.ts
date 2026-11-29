@@ -8,6 +8,7 @@ import { graphicsLevel, levelNumber } from '../../core/quality'
 import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
 import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness } from '../effects/headlights'
+import { headlightCones } from '../effects/cones'
 import { params } from '../../../shared/params'
 import { buildParts } from '../buggygen/parts'
 import { attribute, clamp, dot, float, length, min, normalView, positionViewDirection, sin, smoothstep, time, uniform, vec2 } from 'three/tsl'
@@ -209,10 +210,11 @@ export class MiraBuggySkin implements BuggySkin {
   private headLamps?: THREE.Color
   /** Follows the headlight setting while this skin lives; removed in dispose. */
   private updateHeadLamps() {
-    this.headLamps?.copy(HEAD_LAMP).multiplyScalar(headlightsEnabled.value ? headlightScale().lamp * headlightBrightness.value : 0)
+    const lit = headlightsEnabled.value || headlightCones.value > 0
+    this.headLamps?.copy(HEAD_LAMP).multiplyScalar(lit ? headlightScale().lamp * headlightBrightness.value : 0)
   }
   private readonly unlistenLamps = params.onChange(id => {
-    if ([buggyHeadlights.def.id, headlightsEnabled.def.id, headlightBrightness.def.id].includes(id)) this.updateHeadLamps()
+    if ([buggyHeadlights.def.id, headlightsEnabled.def.id, headlightBrightness.def.id, headlightCones.def.id].includes(id)) this.updateHeadLamps()
   })
   private bodyColor = new THREE.Color(0x1768b4)
   private accentColor = new THREE.Color(0x49e6ff)

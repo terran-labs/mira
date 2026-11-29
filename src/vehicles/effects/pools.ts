@@ -194,8 +194,8 @@ export class GroundPools {
         const v = first + j * cols + i
         const west = v - Number(i > 0), east = v + Number(i + 1 < cols)
         const north = v - (j > 0 ? cols : 0), south = v + (j + 1 < rows ? cols : 0)
-        this.slopes[v * 2] = (this.positions[east * 3 + 1] - this.positions[west * 3 + 1]) / ((east - west) * pitch)
-        this.slopes[v * 2 + 1] = (this.positions[south * 3 + 1] - this.positions[north * 3 + 1]) / ((south - north) / cols * pitch)
+        this.slopes[v * 2] = (this.positions[east * 3 + 1] - this.positions[west * 3 + 1]) / (Math.max(1, east - west) * pitch)
+        this.slopes[v * 2 + 1] = (this.positions[south * 3 + 1] - this.positions[north * 3 + 1]) / (Math.max(1, (south - north) / cols) * pitch)
         if (i + 1 === cols || j + 1 === rows) continue
         this.indices[indexCount++] = v; this.indices[indexCount++] = v + cols; this.indices[indexCount++] = v + 1
         this.indices[indexCount++] = v + 1; this.indices[indexCount++] = v + cols; this.indices[indexCount++] = v + cols + 1

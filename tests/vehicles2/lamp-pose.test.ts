@@ -78,4 +78,19 @@ describe('one lamp pose for every view of a headlight', () => {
     expect(groundHit(new T.Vector3(0, 150, 0), lampAxis(pose, new T.Vector3()), pose.reach, flat)).toBeNull()
     pools.dispose()
   })
+
+  it('keeps pool slopes finite when a narrow downward beam fits inside a single terrain cell', () => {
+    const pools = new GroundPools(1), object = new T.Object3D()
+    object.position.set(0, 2, 0); object.updateMatrixWorld(true)
+    const straightDown = { x: 0, y: 0, z: 0, restHeight: 2, landing: 0, spread: 0, reach: 10 }
+    try {
+      pools.update([{ object, pose: straightDown, size: 1, strength: 1 }], object.position, flat, () => {})
+      expect(pools.drawn).toBe(1)
+      const slopes = pools.mesh.geometry.attributes.poolSlope as T.BufferAttribute
+      for (let i = 0; i < slopes.count; i++) {
+        expect(Number.isFinite(slopes.getX(i))).toBe(true)
+        expect(Number.isFinite(slopes.getY(i))).toBe(true)
+      }
+    } finally { pools.dispose() }
+  })
 })

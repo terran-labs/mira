@@ -6,8 +6,10 @@ import {Vehicle} from '../../src/vehicles/Vehicle'
 import {RibbonBatch} from '../../src/vehicles/effects/RibbonBatch'
 import {ParticleBatch} from '../../src/vehicles/effects/ParticleBatch'
 import {dustSprite} from '../../src/vehicles/effects/sprites'
-import {attachVehicleEffects} from '../../src/vehicles/effects'
+import {attachVehicleEffects,writeVehicleLamps} from '../../src/vehicles/effects'
 import {buggyHeadlights,headlightsEnabled} from '../../src/vehicles/effects/headlights'
+import {headlightCones} from '../../src/vehicles/effects/cones'
+import {qualityLevel} from '../../src/core/quality'
 import {params} from '../../shared/params'
 
 /** Effects that follow the player across a world seam. */
@@ -212,5 +214,72 @@ describe("other vehicles' headlights on the ground",()=>{
   v.object.position.y=40;s.world().update(0)
   expect(pools(s)).toBe(0)
   dispose()
+ })
+})
+
+describe('independent headlight cones',()=>{
+ const poolsCount=(s:ReturnType<typeof scene>)=>(s.game.scene.userData.vehicleEffects as {pools:number}).pools
+ function makeVehicle(kind:'buggy'|'hovercraft'|'jet'|'tank',x:number){
+  const object=new T.Group();object.position.set(x,.5,0);object.updateMatrixWorld(true)
+  return {kind,object,body:{translation:()=>({x,y:.5,z:0}),linvel:()=>({x:0,y:0,z:0})},prevPos:new T.Vector3(),currPos:new T.Vector3(),input:{x:0,y:0,z:0,brakes:false,special:false},colors:{accent:'#40c0ff'},wheelsGrounded:4,wingsOpen:false,landedThisStep:false,landingImpact:0,zorbed:false} as unknown as Vehicle
+ }
+ it('draws cones for player, bot and remote vehicles at Low quality even when Headlights is off',({onTestFinished})=>{
+  const initialHeadlights=headlightsEnabled.value,initialCones=headlightCones.value,initialQuality=qualityLevel.value
+  onTestFinished(()=>{headlightsEnabled.value=initialHeadlights;params.set(headlightCones.def.id,initialCones);qualityLevel.value=initialQuality})
+  headlightsEnabled.value=false;params.set(headlightCones.def.id,1);qualityLevel.value=1
+  const s=scene()
+  const sky=Object.assign(new T.Object3D(),{sunDirection:{value:new T.Vector3(0,-1,0)}})
+  s.game.scene.add(sky)
+  const localBuggy=makeVehicle('buggy',0),botHover=makeVehicle('hovercraft',10),remoteJet=makeVehicle('jet',20),botTank=makeVehicle('tank',30)
+  s.game.scene.add(localBuggy.object,botHover.object,remoteJet.object,botTank.object)
+  const disposers=[
+   attachVehicleEffects(s.game,s.terrain,localBuggy,{local:true}),
+   attachVehicleEffects(s.game,s.terrain,botHover,{local:false}),
+   attachVehicleEffects(s.game,s.terrain,remoteJet,{local:false}),
+   attachVehicleEffects(s.game,s.terrain,botTank,{local:false}),
+  ]
+  try{
+   const cones=s.game.scene.getObjectByName('headlight-cones') as T.InstancedMesh
+   const beams:T.SpotLight[]=[]
+   s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)beams.push(o)})
+   s.world().update(0)
+   s.game.scene.updateMatrixWorld()
+   expect(cones.visible).toBe(true)
+   expect(poolsCount(s)).toBe(0)
+   expect(beams.every(b=>b.intensity===0)).toBe(true)
+   cones.onBeforeRender({} as never,s.game.scene,s.game.camera,cones.geometry,cones.material as T.Material,s.game.scene as never)
+   const m=new T.Matrix4()
+   // Four vehicles * 2 front lamps = 8 cone slots; every vehicle draws non-zero cones.
+   for(let i=0;i<8;i++){cones.getMatrixAt(i,m);expect(Math.hypot(m.elements[0],m.elements[1],m.elements[2])).toBeGreaterThan(0)}
+
+   // Switching Headlights on enables real spot lights and ground pools while keeping cones active.
+   headlightsEnabled.value=true
+   s.world().update(0);s.game.scene.updateMatrixWorld()
+   expect(cones.visible).toBe(true)
+   expect(poolsCount(s)).toBe(3)
+   expect(beams.every(b=>b.intensity>0)).toBe(true)
+
+   // Turning cones off or advancing to day hides the cones batch without touching Headlights.
+   params.set(headlightCones.def.id,0);s.world().update(0)
+   expect(cones.visible).toBe(false)
+   params.set(headlightCones.def.id,1);sky.sunDirection.value.y=1;s.world().update(0)
+   expect(cones.visible).toBe(false)
+  }finally{for(const d of disposers)d()}
+ })
+ it('lights front lamp blobs when cones are active and hides them only when both headlights and cones are off',({onTestFinished})=>{
+  const initialHeadlights=headlightsEnabled.value,initialCones=headlightCones.value
+  onTestFinished(()=>{headlightsEnabled.value=initialHeadlights;params.set(headlightCones.def.id,initialCones)})
+  const batch=new T.InstancedMesh(new T.BufferGeometry(),new T.MeshBasicMaterial(),8);batch.count=4
+  const object=new T.Object3D();object.updateMatrixWorld(true)
+  const points=[0,1,2,3].map(()=>{const p=new T.Object3D();object.add(p);return p})
+  const head=new T.Color(1,1,1),tail=new T.Color(1,0,0),m=new T.Matrix4()
+  headlightsEnabled.value=false;params.set(headlightCones.def.id,1)
+  writeVehicleLamps(batch,0,object,points,head,tail)
+  for(let i=0;i<4;i++){batch.getMatrixAt(i,m);expect(m.elements[0]).toBe(1)}
+  params.set(headlightCones.def.id,0)
+  writeVehicleLamps(batch,0,object,points,head,tail)
+  for(let i=0;i<4;i+=2){batch.getMatrixAt(i,m);expect(m.elements[0]).toBe(0)}
+  for(let i=1;i<4;i+=2){batch.getMatrixAt(i,m);expect(m.elements[0]).toBe(1)}
+  batch.geometry.dispose();batch.material.dispose()
  })
 })

@@ -9,7 +9,7 @@ import {activeFogBanks} from '../../world/weather/fogBanks'
 const CONE_COLOUR=new T.Color(1,.9965517,.875)
 import * as T from 'three/webgpu'
 import type {Game,System} from '../../core/Game'
-import {qualityBudget,graphicsLevel,qualityLevel} from '../../core/quality'
+import {qualityBudget,graphicsLevel} from '../../core/quality'
 import type {Terrain} from '../../world/Terrain'
 import type {TileShiftEvent,Vehicle,VehicleObjectEvents} from '../Vehicle'
 import {ParticleBatch} from './ParticleBatch'
@@ -185,10 +185,13 @@ class EffectWorld implements System {
     for(const e of this.vehicles.values())e.update(dt)
     // Other vehicles' headlights on the ground, from dusk to dawn as the real spot lights.
     const sources=this.poolSources;sources.length=0
+    const sunY=this.sunY()
+    const nightRamp=clamp((.08-sunY)/.18,0,1)
     const enabled=headlightsEnabled.value
-    this.cones.visible=enabled
+    // Cones stay visible independently of the expensive terrain-lighting Headlights switch.
+    this.cones.visible=nightRamp>0 && headlightCones.value>0 && headlightBrightness.value>0
     this.pools.mesh.visible=enabled
-    const night=enabled ? clamp((.08-this.sunY())/.18,0,1)*Number(groundPools.value)*headlightBrightness.value : 0
+    const night=enabled ? nightRamp*Number(groundPools.value)*headlightBrightness.value : 0
     if(night>0)for(const e of this.vehicles.values()){const pool=e.poolSource(night);if(pool)sources.push(pool)}
     const terrain=this.terrain
     if(enabled&&terrain)this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size/2)
@@ -326,6 +329,7 @@ class VehicleEffects {
   /** Each real spot's lamp x in the vehicle's frame, for re-posing it when the pose is retuned. */
   private readonly spotX:number[]=[]
   private readonly coneLengths=[0,0]
+  private readonly coneSurface=(x:number,z:number)=>Math.max(this.terrain.heightAt(x,z),this.terrain.liquidHeightAt?.(x,z)??-Infinity)
   /**
    * Other vehicles only: your own vehicle has real spot lights. Strength as the beam in mist
    * (writeCones): the buggy's headlight setting, the kind's beam factor, and `night`, which
@@ -338,20 +342,19 @@ class VehicleEffects {
     return this.pool
   }
   writeCones(batch:T.InstancedMesh,index:number,night:number,camera:T.Vector3):number {
-    // Each kind's beam has its own shape (cones.ts CONE_SHAPES). Every buggy draws one; a
-    // hovercraft or jet always for the player's own vehicle, and for bots and other players from
-    // High up (qualityLevel 3). Same batch and material: nothing is built when one appears.
-    if(!hasCone(this.vehicle.kind)||(!this.buggy&&!this.local&&Number(qualityLevel.value)<3))return index
+    // Each kind's beam has its own shape (lamps.ts). Every buggy, hovercraft, jet and tank draws
+    // cones for the player, bots and remote vehicles. Same batch and material: nothing is built
+    // when one appears.
+    if(!hasCone(this.vehicle.kind))return index
     this.root.updateWorldMatrix(true,true)
     // Each front lamp's cone runs along the pose's axis to where it meets the ground, or to the
     // reach (where it has faded out) when it misses: a jet high up points at nothing it lights.
-    const pose=lampPoseFor(this.vehicle.kind),terrain=this.terrain
-    const surface=(x:number,z:number)=>Math.max(terrain.heightAt(x,z),terrain.liquidHeightAt?.(x,z)??-Infinity)
+    const pose=lampPoseFor(this.vehicle.kind)
     this.root.getWorldQuaternion(coneQuat)
+    lampAxis(pose,coneAxis).applyQuaternion(coneQuat).normalize()
     for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
       this.lampPoints[i].getWorldPosition(coneOrigin)
-      lampAxis(pose,coneAxis).applyQuaternion(coneQuat).normalize()
-      this.coneLengths[k]=groundHit(coneOrigin,coneAxis,pose.reach,surface)??pose.reach
+      this.coneLengths[k]=groundHit(coneOrigin,coneAxis,pose.reach,this.coneSurface)??pose.reach
     }
     // The beam follows its lamp (the buggy's headlight setting; others' lamps are 1) times the
     // kind's beam-only factor (cones.ts beamFactorFor). The lamps themselves are untouched.
@@ -564,7 +567,7 @@ export function writeVehicleLamps(batch:T.InstancedMesh,index:number,object:T.Ob
   if(object.userData.ownLamps===true)return index
   for(let i=0;i<points.length&&index<512;i++,index++){
     scratch.copy(points[i].matrixWorld)
-    if(!object.visible || (i%2===0 && !headlightsEnabled.value))scratch.makeScale(0,0,0)
+    if(!object.visible || (i%2===0 && !headlightsEnabled.value && headlightCones.value<=0))scratch.makeScale(0,0,0)
     batch.setMatrixAt(index,scratch);batch.setColorAt(index,i%2?tail:head)
   }
   return index
