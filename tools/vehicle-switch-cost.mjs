@@ -20,7 +20,7 @@ import { writeFile } from 'node:fs/promises'
 
 const arg = (name, fallback) => process.argv.find(a => a.startsWith(`--${name}=`))?.split('=')[1] ?? fallback
 const base = process.env.MIRA_URL
-if (!base) { console.error('vehicle-switch-cost: set MIRA_URL to a dev server'); process.exit(2) }
+if (!base) { console.error('vehicle-switch-cost: set MIRA_URL to a dev or stable server'); process.exit(2) }
 const levels = arg('levels', '0,1,2,3,4,5').split(',').map(Number)
 const backends = arg('backends', 'webgpu,webgl').split(',')
 const out = arg('out', '')
@@ -66,8 +66,10 @@ try {
     const setting = await page.evaluate(() => ({ backend: mira.game.backend, level: mira.params.get('gfx.quality').value }))
     for (const round of ['first', 'repeat']) for (const kind of ORDER) {
       const row = await page.evaluate(async kind => {
-        const { longFrames } = await import('/src/core/longFrames.ts')
         const game = mira.game, camera = game.camera
+        const readLongFrames = typeof game.readLongFrames === 'function'
+          ? (after = 0) => game.readLongFrames(after)
+          : await import('/src/core/longFrames.ts').then(m => (after = 0) => m.longFrames.read(after))
         const angles = () => { const e = new (camera.rotation.constructor)().setFromQuaternion(camera.quaternion, 'YXZ'); return [e.y, e.x] }
         const wrap = a => Math.atan2(Math.sin(a), Math.cos(a))
         const frame = () => new Promise(r => requestAnimationFrame(() => r()))
@@ -84,7 +86,7 @@ try {
           last = now
           if (streak >= 2) break
         }
-        window.__switchBuilt.length = 0; const from = mira.player.kind, cursor = longFrames.read().cursor, made = game.pipelineCounter.created, before = angles()
+        window.__switchBuilt.length = 0; const from = mira.player.kind, cursor = readLongFrames().cursor, made = game.pipelineCounter.created, before = angles()
         const orbitYawDeg = +(wrap(before[0] - orbitStart[0]) * 180 / Math.PI).toFixed(1)
         const orbitPitchDeg = +((before[1] - orbitStart[1]) * 180 / Math.PI).toFixed(1)
         const t0 = performance.now()
@@ -94,13 +96,13 @@ try {
         await frame(); await frame()
         const after = angles()
         await new Promise(r => setTimeout(r, 2000))
-        const frames = longFrames.read(cursor).frames, pipelines = game.pipelineCounter.created - made, drawn = window.__mainDraws - drawnBefore
+        const frames = readLongFrames(cursor).frames, pipelines = game.pipelineCounter.created - made, drawn = window.__mainDraws - drawnBefore
         const heaviest = list => list.reduce((a, b) => (b.callbackMs > (a?.callbackMs ?? -1) ? b : a), null)
         const heavy = heaviest(frames)
         const spans = (heavy?.spans ?? []).sort((a, b) => b.ms - a.ms).slice(0, 3).map(s => `${s.name} ${s.ms.toFixed(1)}`)
-        const baseCursor = longFrames.read().cursor
+        const baseCursor = readLongFrames().cursor
         await new Promise(r => setTimeout(r, 2000))
-        const quiet = heaviest(longFrames.read(baseCursor).frames)
+        const quiet = heaviest(readLongFrames(baseCursor).frames)
         return { from, to: mira.player.kind, swapMs: +swapMs.toFixed(1), pipelines, maxScriptMs: +(heavy?.callbackMs ?? 0).toFixed(1), spans,
           quietMaxScriptMs: +(quiet?.callbackMs ?? 0).toFixed(1), drawn, built: window.__switchBuilt.slice(),
           orbitYawDeg, orbitPitchDeg,

@@ -136,6 +136,23 @@ need_secrets() {
   fail "Worker $2 has no secret$_missing, which $1 requires: set it on $2 (wrangler secret put <name> --name $2) before this build is deployed there. Nothing was deployed."
 }
 
+# run_tier <beta|production> [args...]: run the stage's test tier and print result-line counts.
+run_tier() {
+  _tier="$1"; shift
+  if [ -n "$STUB" ]; then
+    echo "STUB: node tools/release-tiers.mjs $_tier $*"
+    return 0
+  fi
+  if [ -n "${MIRA_SKIP_TIER:-}" ]; then
+    echo "WARNING: MIRA_SKIP_TIER=1 skipped the $_tier tier." >&2
+    return 0
+  fi
+  _tier_timeout="${MIRA_HEAVY_TIMEOUT_S:-7200}"
+  echo "Running $_tier test tier (heavy timeout ${_tier_timeout} s)..."
+  MIRA_HEAVY_TIMEOUT_S="$_tier_timeout" node tools/release-tiers.mjs "$_tier" "$@" \
+    || fail "$_tier test tier failed (see counts above)"
+}
+
 # --- Preconditions --------------------------------------------------------------------------
 [ -z "$(git status --porcelain)" ] || fail "the working tree is not clean"
 if [ -n "$RESUME" ]; then
@@ -238,6 +255,14 @@ if [ -n "$PROMOTE" ]; then
     || fail "production is on $LIVE_VER, which $PROMOTE_ID does not know: production moved on after this beta was built. Ship a new beta."
 fi
 
+if [ -n "$BETA" ] && [ -z "$RESUME" ]; then
+  if [ -n "${MIRA_BETA_EXTRA_CHECKS:-}" ]; then
+    run_tier beta --extra "$MIRA_BETA_EXTRA_CHECKS"
+  else
+    run_tier beta
+  fi
+fi
+
 # --- Freeze ---------------------------------------------------------------------------------
 if [ -n "$RESUME" ]; then
   ID="$RESUME_ID"
@@ -264,7 +289,7 @@ printf '*.map\n' > "$DEST/dist/.assetsignore"
 node tools/frozen-versions.mjs prepare "$DEST" "$CALVER" || fail "could not prepare the frozen versions list"
 fi
 echo "Frozen copy: $DEST"
-if [ -n "$BETA" ] || [ -n "$PROMOTE" ]; then
+if [ -n "$BETA" ] || [ -n "$PROMOTE" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; then
   FINGERPRINT="$(node tools/frozen-fingerprint.mjs hash "$DEST")" || fail "could not fingerprint $DEST"
   echo "Fingerprint: $FINGERPRINT"
 fi
@@ -441,6 +466,8 @@ else
     if [ -z "$STUB" ]; then
       [ -f release-notes/betas.tsv ] || printf '# Every beta shipped to beta.mira.cc (ops/RELEASE.md), oldest first. Written by tools/release.sh --beta.\n# version\tmilestone tag\tcommit\tPacific time\tfrozen id\tfingerprint (tools/frozen-fingerprint.mjs)\n' > release-notes/betas.tsv
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$CALVER" "$MILESTONE" "$COMMIT" "$BWHEN" "$ID" "$FINGERPRINT" >> release-notes/betas.tsv
+      node tools/release-tiers.mjs summarize-beta-live "$LOG-staging-smoke.log" "$LOG-beta.log" \
+        || fail "beta live check result counts were incomplete (production untouched)"
     fi
     echo
     echo "BETA OK: $CALVER ($MILESTONE $COMMIT), frozen as $ID, is live at $BETA_URL. Production was not touched."
@@ -454,6 +481,14 @@ else
     echo "STAGING OK: $MILESTONE ($COMMIT) frozen as $ID passed on the staging Worker. Production was not touched; nothing was recorded or tagged."
     echo "Note: this repointed ../Syn3h-stable/current at $ID."
     exit 0
+  fi
+  if [ -n "$PROMOTE" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; then
+    _tier_receipt="../Syn3h-stable/tiers/$ID.json"
+    if [ -n "${MIRA_TIER_FORCE:-}" ]; then
+      run_tier production --frozen "$DEST" --fingerprint "${FINGERPRINT:-}" --receipt "$_tier_receipt" --force
+    else
+      run_tier production --frozen "$DEST" --fingerprint "${FINGERPRINT:-}" --receipt "$_tier_receipt"
+    fi
   fi
   # --- Deploy ---------------------------------------------------------------------------------
   echo "Deploying from the frozen copy..."

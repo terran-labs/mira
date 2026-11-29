@@ -1,0 +1,302 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { serveStable } from './serve-stable.mjs'
+import {
+  MIN_PRODUCTION_TIMEOUT_S,
+  REQUIRED_PRODUCTION_CHECKS,
+  TIER_TIMEOUT_DEFAULTS,
+  formatSummary,
+  parseBrowserChecks,
+  parseGlErrorProbe,
+  parseNetSmoke,
+  parsePublicCheck,
+  parseQualityFrameCost,
+  parseReconnectCheck,
+  parseRuntimeAssets,
+  parseToolTests,
+  parseTypecheck,
+  parseVehicleSwitchCost,
+  parseVitest,
+  resolveTierTimeout,
+  validateProductionReceipt,
+} from './release-tiers.mjs'
+
+test('resolveTierTimeout enforces defaults and rejects short production limits', () => {
+  assert.deepEqual(resolveTierTimeout('branch', {}), { ok: true, timeoutS: TIER_TIMEOUT_DEFAULTS.branch, source: 'default' })
+  assert.deepEqual(resolveTierTimeout('beta', {}), { ok: true, timeoutS: TIER_TIMEOUT_DEFAULTS.beta, source: 'default' })
+  assert.deepEqual(resolveTierTimeout('production', {}), { ok: true, timeoutS: TIER_TIMEOUT_DEFAULTS.production, source: 'default' })
+
+  const shortProd = resolveTierTimeout('production', { MIRA_HEAVY_TIMEOUT_S: '1800' })
+  assert.equal(shortProd.ok, false)
+  assert.match(shortProd.reason, new RegExp(String(MIN_PRODUCTION_TIMEOUT_S)))
+
+  assert.equal(resolveTierTimeout('production', { MIRA_HEAVY_TIMEOUT_S: '1800' }, { allowShortTimeout: true }).ok, true)
+  assert.equal(resolveTierTimeout('production', { MIRA_HEAVY_TIMEOUT_S: '7200' }).ok, true)
+  assert.equal(resolveTierTimeout('production', { MIRA_HEAVY_TIMEOUT_S: '0' }).ok, true)
+  assert.equal(resolveTierTimeout('beta', { MIRA_HEAVY_TIMEOUT_S: '-5' }).ok, false)
+  assert.equal(resolveTierTimeout('beta', { MIRA_HEAVY_TIMEOUT_S: 'abc' }).ok, false)
+})
+
+test('parseTypecheck accepts exit 0 and rejects non-zero', () => {
+  assert.deepEqual(parseTypecheck('', 0), { ok: true, counted: '0 errors' })
+  assert.equal(parseTypecheck('error TS2304', 2).ok, false)
+})
+
+test('parseVitest uses final summary with skips and rejects truncated or missing counts', () => {
+  const withProgress = [
+    '\x1b[33mTest Files  0 passed (1)\x1b[39m',
+    '     Tests  0 passed (14)',
+    ' Test Files  1 passed (1)',
+    '      Tests  14 passed (14)',
+  ].join('\n')
+  const ok = parseVitest(withProgress, 0)
+  assert.equal(ok.ok, true)
+  assert.equal(ok.counted, 'files 1/1, tests 14/14')
+
+  const fullWithSkip = ' Test Files  64 passed (64)\n      Tests  3281 passed | 1 skipped (3282)\n'
+  const okSkip = parseVitest(fullWithSkip, 0)
+  assert.equal(okSkip.ok, true)
+  assert.equal(okSkip.counted, 'files 64/64, tests 3281/3282, 1 skipped')
+
+  assert.equal(parseVitest(' Test Files  26 passed (51)\n      Tests  120 passed (250)\n', 0).ok, false)
+  assert.equal(parseVitest(' Test Files  0 passed (0)\n      Tests  0 passed (0)\n', 0).ok, false)
+  assert.equal(parseVitest('no summary printed', 0).ok, false)
+})
+
+test('parseToolTests requires both node and python summaries with full passing tallies', () => {
+  const okOut = [
+    'Ran 24 tests in 41.2s',
+    '',
+    'OK',
+    'ℹ tests 194',
+    'ℹ suites 0',
+    'ℹ pass 194',
+    'ℹ fail 0',
+    'ℹ cancelled 0',
+    'ℹ skipped 0',
+    'ℹ todo 0',
+  ].join('\n')
+  const ok = parseToolTests(okOut, 0)
+  assert.equal(ok.ok, true)
+  assert.equal(ok.counted, 'node 194/194, python 24/24')
+
+  assert.equal(parseToolTests('# tests 10\n# pass 10\n# fail 0\n', 0).ok, false)
+  assert.equal(parseToolTests('Ran 24 tests in 1.0s\n\nOK\nℹ tests 10\nℹ pass 9\nℹ fail 0\n', 0).ok, false)
+  assert.equal(parseToolTests(okOut.replace('ℹ fail 0', 'ℹ fail 1'), 0).ok, false)
+})
+
+test('parseBrowserChecks catches truncated runs like 26/51 even on exit 0', () => {
+  const expectedNames = Array.from({ length: 10 }, (_, i) => `check-${i}`)
+  const full = expectedNames.map((n) => `PASS  ${n.padEnd(24)} 10 s`).join('\n') + '\n10 of 10 passed in 2 min.\n'
+  const ok = parseBrowserChecks(full, 0, { expectedNames })
+  assert.equal(ok.ok, true)
+  assert.equal(ok.counted, '10/10 checks passed')
+
+  const truncatedNames = Array.from({ length: 51 }, (_, i) => `check-${i}`)
+  const cutAt26 = truncatedNames.slice(0, 26).map((n) => `PASS  ${n} 5 s`).join('\n')
+  const shortRun = parseBrowserChecks(cutAt26, 0, { expectedNames: truncatedNames })
+  assert.equal(shortRun.ok, false)
+  assert.equal(shortRun.counted, '26/51 checks passed')
+
+  const duplicateNames = Array(10).fill('PASS  check-0 1 s').join('\n')
+  assert.equal(parseBrowserChecks(duplicateNames, 0, { expectedNames }).ok, false)
+})
+
+test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', () => {
+  const clean = [
+    'webgl: entry at frame 42',
+    'webgl: GL errors by phase {}',
+    'webgl: built in play 0 {}',
+    'webgl: page errors 0 []',
+    'webgpu: entry at frame 40',
+    'webgpu: GL errors by phase {}',
+    'webgpu: built in play 0 {}',
+    'webgpu: page errors 0 []',
+    'GL ERROR PROBE: clean',
+  ].join('\n')
+  assert.deepEqual(parseGlErrorProbe(clean, 0), { ok: true, counted: '2/2 backends clean (0 GL errors, 0 built in play)', cleanBackends: 2 })
+
+  const missingWebGpu = clean.split('\n').filter((l) => !l.startsWith('webgpu:')).join('\n')
+  assert.equal(parseGlErrorProbe(missingWebGpu, 0).ok, false)
+  assert.equal(parseGlErrorProbe(clean.replace('webgl: built in play 0 {}', 'webgl: built in play 1 {"play":["p"]}'), 0).ok, false)
+  assert.equal(parseGlErrorProbe(clean.replace('webgl: GL errors by phase {}', 'webgl: GL errors by phase {\n "play: err": {}\n}'), 0).ok, false)
+})
+
+test('parseQualityFrameCost requires 6 WebGPU + 6 WebGL 2 rows with finite metrics and rejects partial tables', () => {
+  const makeRow = (b, q, gpu = '2.50') => `| ${b} | ${q} | 1.10 | 0.80 | 1.90 | 2.40 | ${gpu} |`
+  const levels = ['Minimal', 'Low', 'Medium', 'High', 'Ultra', 'Cinematic']
+  const full = [
+    'Frame cost (ms), v26.11.2908. Chrome 130, Apple M3, darwin arm64.',
+    '| Backend | Quality | Script p50 | GPU tail p50 | Total p50 | Total p95 | GPU span p50 |',
+    '|---|---|---|---|---|---|---|',
+    ...levels.map((q) => makeRow('WebGPU', q)),
+    ...levels.map((q) => makeRow('WebGL 2', q, 'n/a')),
+    '96 frames per row in two interleaved blocks.',
+  ].join('\n')
+  const ok = parseQualityFrameCost(full, 0)
+  assert.equal(ok.ok, true)
+  assert.equal(ok.counted, '12/12 rows (WebGPU 6/6, WebGL 2 6/6)')
+
+  const short11 = full.split('\n').filter((l) => !l.includes('| WebGL 2 | Cinematic |')).join('\n')
+  assert.equal(parseQualityFrameCost(short11, 0).ok, false)
+  assert.equal(parseQualityFrameCost(full, 0, { expectedRows: 30 }).ok, false)
+  assert.equal(parseQualityFrameCost(full.replace('| 1.10 |', '| n/a |'), 0).ok, false)
+})
+
+test('parseVehicleSwitchCost rejects short counts, invalid rows, and built pipelines on exit 0', () => {
+  const row = (b, r, from, to) => `${b} L3 ${r} ${from} -> ${to}: pipelines 0, frames drawn 120, swap 0.4 ms, worst script 4.0 ms (quiet 3.0) [], orbit -90.0°/5.0°, swap jump 0.1°/0.0°`
+  const pairs = [['buggy', 'jet'], ['jet', 'hovercraft'], ['hovercraft', 'buggy'], ['buggy', 'hovercraft'], ['hovercraft', 'jet'], ['jet', 'buggy']]
+  const lines = []
+  for (const b of ['webgpu', 'webgl']) {
+    for (const r of ['first', 'repeat']) {
+      for (const [f, t] of pairs) lines.push(row(b, r, f, t))
+    }
+  }
+  const ok = parseVehicleSwitchCost(lines.join('\n') + '\nOK: 24 switches, no pipelines built in play\n', 0, { expectedSwitches: 24 })
+  assert.equal(ok.ok, true)
+  assert.equal(ok.counted, '24/24 switches (0 pipelines built in play)')
+
+  const cut = lines.slice(0, 18).join('\n') + '\nOK: 18 switches, no pipelines built in play\n'
+  assert.equal(parseVehicleSwitchCost(cut, 0, { expectedSwitches: 24 }).ok, false)
+
+  const withInvalid = [lines[0].replace('pipelines 0', 'invalid: camera orbit did not move; pipelines 0'), ...lines.slice(1)].join('\n') + '\nOK: 24 switches, no pipelines built in play\n'
+  assert.equal(parseVehicleSwitchCost(withInvalid, 0, { expectedSwitches: 24 }).ok, false)
+
+  const withBuilt = [lines[0].replace('pipelines 0', 'pipelines 2'), ...lines.slice(1)].join('\n') + '\nOK: 24 switches, no pipelines built in play\n'
+  assert.equal(parseVehicleSwitchCost(withBuilt, 0, { expectedSwitches: 24 }).ok, false)
+})
+
+test('parseNetSmoke, parseRuntimeAssets, parseReconnectCheck, and parsePublicCheck reject incomplete counts on exit 0', () => {
+  const smokeOk = Array.from({ length: 35 }, (_, i) => `PASS check ${i} {}`).join('\n') +
+    '\nNET SMOKE SUMMARY steps passed 10/10; drops ridden through 0; connection errors 0; step retries 0/2\nNET SMOKE OK, screenshot /tmp/x.png\n'
+  assert.equal(parseNetSmoke(smokeOk, 0).ok, true)
+  assert.equal(parseNetSmoke(smokeOk.replace('10/10', '9/10'), 0).ok, false)
+  assert.equal(parseNetSmoke(Array.from({ length: 10 }, (_, i) => `PASS check ${i} {}`).join('\n') + '\nNET SMOKE SUMMARY steps passed 10/10;\nNET SMOKE OK\n', 0).ok, false)
+
+  const assetsOk = [
+    '  ok   load and reach the lobby',
+    '  ok   open the vehicle panel and preview every vehicle (buggy)',
+    '  ok   drop into the world {"connected":true}',
+    '  ok   drive {"ticks":100}',
+    '  ok   change gear and use each tool (laser)',
+    '  ok   return to the lobby and visit each panel (index)',
+    '  ok   sweep styles and images for inlined binaries (0)',
+    '  ok   font faces and the weights the page renders (4 faces loaded)',
+    '  ok   page errors',
+    'Runtime assets OK: nothing binary loaded outside the allowlist.',
+  ].join('\n')
+  assert.equal(parseRuntimeAssets(assetsOk, 0).ok, true)
+  assert.equal(parseRuntimeAssets(assetsOk.split('\n').slice(3).join('\n'), 0).ok, false)
+
+  const reconOk = Array.from({ length: 6 }, (_, i) => `PASS step ${i} {}`).join('\n') + '\nRECONNECT CHECK OK\n'
+  assert.equal(parseReconnectCheck(reconOk, 0).ok, true)
+  assert.equal(parseReconnectCheck(reconOk.split('\n').slice(2).join('\n'), 0).ok, false)
+
+  const pubFiltered = 'HTTPS ok, certificate verified: https://beta.mira.cc/\nWSS ok: upgrade to /ws on beta.mira.cc\nPUBLIC CHECK OK 7 checks at https://beta.mira.cc/\n'
+  assert.equal(parsePublicCheck(pubFiltered, 0).ok, true)
+  assert.equal(parsePublicCheck(pubFiltered.replace('7 checks', '5 checks'), 0).ok, false)
+  const pubRaw = Array.from({ length: 7 }, (_, i) => `PASS step ${i}`).join('\n') + '\nPUBLIC CHECK OK 7 checks at https://beta.mira.cc/\n'
+  assert.equal(parsePublicCheck(pubRaw, 0).ok, true)
+  assert.equal(parsePublicCheck(pubRaw.replace('PASS step 0\n', ''), 0).ok, false)
+})
+
+test('validateProductionReceipt verifies id, fingerprint, checks, and browser-core count', () => {
+  const receipt = {
+    tier: 'production',
+    id: '20261129-123416-2a114903',
+    fingerprint: 'abc123',
+    passed: true,
+    timeoutS: 7200,
+    checks: REQUIRED_PRODUCTION_CHECKS.map((name) => ({
+      name,
+      ok: true,
+      counted: 'ok',
+      ...(name === 'browser-core' ? { expected: 10 } : {}),
+    })),
+  }
+  assert.equal(validateProductionReceipt(receipt, { id: '20261129-123416-2a114903', fingerprint: 'abc123', expectedBrowserChecks: 10 }).valid, true)
+  assert.equal(validateProductionReceipt(receipt, { id: '20261129-123416-2a114903', fingerprint: 'different', expectedBrowserChecks: 10 }).valid, false)
+  assert.equal(validateProductionReceipt(receipt, { id: '20261129-123416-2a114903', fingerprint: 'abc123', expectedBrowserChecks: 11 }).valid, false)
+  assert.equal(validateProductionReceipt({ ...receipt, checks: receipt.checks.slice(0, 6) }, { id: '20261129-123416-2a114903', fingerprint: 'abc123', expectedBrowserChecks: 10 }).valid, false)
+  assert.match(formatSummary({ ...receipt, fromReceipt: true }), /TIER SUMMARY \(production\): PASS \(7\/7 checks, heavy timeout 7200 s, receipt 20261129-123416-2a114903\)/)
+})
+
+test('release.sh wires beta tier before Freeze, beta live summary before BETA OK, and production tier before Deploy', () => {
+  const release = readFileSync(new URL('./release.sh', import.meta.url), 'utf8')
+  const at = (needle) => release.indexOf(needle)
+  assert.ok(at('run_tier beta') > at('node tools/release-notes.mjs check "$CALVER"'))
+  assert.ok(at('run_tier beta') < at('# --- Freeze'))
+  assert.ok(at('summarize-beta-live') > at('tools/domain.sh check beta.mira.cc'))
+  assert.ok(at('summarize-beta-live') < at('echo "BETA OK:'))
+  assert.ok(at('run_tier production') > at('need_secrets wrangler.toml syn3h'))
+  assert.ok(at('run_tier production') < at('# --- Deploy'))
+  assert.ok(at('# --- Deploy') < at('DEPLOYED=1'))
+
+  const fnStart = release.indexOf('run_tier() {')
+  const fnEnd = release.indexOf('\n}\n', fnStart) + 3
+  assert.ok(fnStart > 0 && fnEnd > fnStart)
+  const runTierFn = release.slice(fnStart, fnEnd)
+
+  const dir = mkdtempSync(join(tmpdir(), 'mira-run-tier-'))
+  try {
+    mkdirSync(join(dir, 'bin'))
+    const calls = join(dir, 'calls')
+    writeFileSync(join(dir, 'bin/node'), '#!/bin/sh\necho "$MIRA_HEAVY_TIMEOUT_S|$*" >> "$CALLS"\n[ "${FAIL_TIER:-0}" = 0 ]\n', { mode: 0o755 })
+    const invoke = (extraEnv, body) => spawnSync('/bin/sh', ['-eu', '-c', `fail() { echo "$*" >&2; exit 1; }\n${runTierFn}\n${body}`], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, CALLS: calls, STUB: '', ...extraEnv },
+    })
+
+    const pass = invoke({ MIRA_HEAVY_TIMEOUT_S: '7200' }, 'run_tier beta')
+    assert.equal(pass.status, 0, pass.stderr)
+    assert.match(readFileSync(calls, 'utf8'), /7200\|tools\/release-tiers\.mjs beta/)
+
+    const failRun = invoke({ FAIL_TIER: '1' }, 'run_tier production --frozen /tmp/x')
+    assert.equal(failRun.status, 1)
+    assert.match(failRun.stderr, /production test tier failed/)
+
+    writeFileSync(calls, '')
+    const stubRun = invoke({ STUB: '1' }, 'run_tier beta')
+    assert.equal(stubRun.status, 0)
+    assert.match(stubRun.stdout, /STUB: node tools\/release-tiers\.mjs beta/)
+    assert.equal(readFileSync(calls, 'utf8'), '')
+
+    const skipRun = invoke({ MIRA_SKIP_TIER: '1' }, 'run_tier production')
+    assert.equal(skipRun.status, 0)
+    assert.match(skipRun.stderr, /MIRA_SKIP_TIER=1 skipped/)
+    assert.equal(readFileSync(calls, 'utf8'), '')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('serveStable serves a snapshot even when snapshot node_modules is a dangling symlink', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mira-dangling-stable-'))
+  let app
+  try {
+    mkdirSync(join(dir, 'dist'), { recursive: true })
+    mkdirSync(join(dir, 'server'), { recursive: true })
+    mkdirSync(join(dir, 'shared'), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), '{"type":"module"}')
+    writeFileSync(join(dir, 'tsconfig.json'), '{}')
+    writeFileSync(join(dir, 'dist/index.html'), 'frozen-dangling-ok')
+    writeFileSync(join(dir, 'server/room.ts'), 'export class Room {}')
+    writeFileSync(join(dir, 'server/util.ts'), 'export const roomName = (name: string) => name')
+    writeFileSync(join(dir, 'shared/protocol.ts'), 'export const maxClientFrameBytes = () => 16384')
+    symlinkSync(join(dir, 'missing-worktree-node_modules'), join(dir, 'node_modules'))
+
+    app = await serveStable({ dir, port: 0 })
+    const res = await fetch(`http://127.0.0.1:${app.server.address().port}/`)
+    assert.equal(res.status, 200)
+    assert.equal(await res.text(), 'frozen-dangling-ok')
+  } finally {
+    if (app) await app.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+

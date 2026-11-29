@@ -19,16 +19,32 @@
  * both come back as new players.
  */
 import { spawn } from 'node:child_process'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const rejoinAt = process.argv.indexOf('--rejoin')
 const cycles = rejoinAt >= 0 ? Number(process.argv[rejoinAt + 1] ?? 6) : 0
 // Run the proxy as a direct child (no npx in between), so stopping it stops the listener.
 const proxyPort = process.env.MIRA_RECONNECT_PROXY_PORT ?? '8794'
-const startProxy = () => spawn(process.execPath, ['node_modules/tsx/dist/cli.mjs', 'server/latency-proxy.ts', '--listen', proxyPort, '--target', 'http://127.0.0.1:8791', '--rtt', '40'], { stdio: 'ignore' })
+const proxyTarget = process.env.MIRA_RECONNECT_TARGET ?? 'http://127.0.0.1:8791'
+const baseUrl = process.env.MIRA_URL ?? 'http://localhost:5183/'
+const startProxy = () => spawn(process.execPath, [join(root, 'node_modules/tsx/dist/cli.mjs'), join(root, 'server/latency-proxy.ts'), '--listen', proxyPort, '--target', proxyTarget, '--rtt', '40'], { stdio: 'ignore' })
+async function waitProxy(ms = 15000) {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    try {
+      await fetch(`http://127.0.0.1:${proxyPort}/`, { signal: AbortSignal.timeout(1000) })
+      return
+    } catch { /* proxy not listening yet */ }
+    await wait(250)
+  }
+  throw new Error(`reconnect-check: latency proxy on port ${proxyPort} did not answer within ${ms} ms`)
+}
 let proxy = startProxy()
-await wait(3000)
+await waitProxy()
 const browsers = []
 const errors = []
 const room = `rejoin${Date.now() % 100000}`
@@ -37,7 +53,11 @@ async function open(name) {
   browsers.push(br)
   const page = await (await br.newContext({ viewport: { width: 640, height: 360 } })).newPage()
   page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`))
-  await page.goto(`http://localhost:5183/?room=${room}&name=${name}&autoplay=1`)
+  const target = new URL(baseUrl)
+  target.searchParams.set('room', room)
+  target.searchParams.set('name', name)
+  target.searchParams.set('autoplay', '1')
+  await page.goto(target.href)
   await page.waitForFunction(() => window.mira?.shell && window.miraNet?.connected, null, { timeout: 60000 })
   await page.evaluate(() => { window.mira.shell.play(); window.mira.params.set('gfx.level', 0) })
   return page

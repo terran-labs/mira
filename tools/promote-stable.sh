@@ -16,7 +16,8 @@ MIRA_FREEZE_ID="$ID" npm run build >/tmp/syn3h-stable-build.log 2>&1 || { tail -
 mkdir -p "$(dirname "$DEST")"
 mkdir "$DEST"
 cp -R dist wrangler.toml wrangler.staging.toml server shared src package.json tsconfig.json "$DEST/"
-ln -sfn "$(pwd)/node_modules" "$DEST/node_modules"
+MODULES="$(cd -P node_modules && pwd)"
+ln -sfn "$MODULES" "$DEST/node_modules"
 node -e 'const fs = require("node:fs"); const [dest,id,commit,note] = process.argv.slice(1); fs.writeFileSync(dest + "/dist/build.json", JSON.stringify({id,commit,built:new Date().toISOString(),note,...(process.env.MIRA_RELEASE_VERSION ? {version:process.env.MIRA_RELEASE_VERSION} : {})}) + "\n")' "$DEST" "$ID" "$(git rev-parse HEAD)" "$NOTE"
 ln -sfn "$ID" ../Syn3h-stable/current
 echo "$ID"

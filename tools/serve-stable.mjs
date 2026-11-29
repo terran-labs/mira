@@ -17,14 +17,20 @@ const inside = (root, file) => { const p = relative(root, file); return p !== '.
 export async function serveStable({ dir, port }) {
   const snapshot = await realpath(resolve(dir));
   const root = await realpath(join(snapshot, 'dist'));
-  const require = createRequire(join(snapshot, 'package.json'));
-  const { tsImport } = require('tsx/esm/api');
+  const snapshotRequire = createRequire(join(snapshot, 'package.json'));
+  const fallbackRequire = createRequire(import.meta.url);
+  // Snapshot node_modules symlinks made from removed temporary worktrees can dangle; fall back to this repo's installed tools while keeping server/room code pinned to the snapshot.
+  const loadDep = name => {
+    try { return snapshotRequire(name); }
+    catch (err) { if (err?.code !== 'MODULE_NOT_FOUND') throw err; return fallbackRequire(name); }
+  };
+  const { tsImport } = loadDep('tsx/esm/api');
   const options = { parentURL: pathToFileURL(join(snapshot, 'package.json')).href, tsconfig: join(snapshot, 'tsconfig.json') };
   // Never import from the live checkout: a protocol mismatch can corrupt a room.
   const { Room, CLOCK_MS = 1000 } = await tsImport(pathToFileURL(join(snapshot, 'server/room.ts')).href, options);
   const { maxClientFrameBytes } = await tsImport(pathToFileURL(join(snapshot, 'shared/protocol.ts')).href, options);
   const { roomName } = await tsImport(pathToFileURL(join(snapshot, 'server/util.ts')).href, options);
-  const { WebSocketServer, WebSocket } = require('ws');
+  const { WebSocketServer, WebSocket } = loadDep('ws');
   const rooms = new Map();
   // The room's own clock, as server/dev.ts and the Worker run it. A snapshot frozen before
   // Room.needsClock existed reads undefined here and keeps its message driven ticks.

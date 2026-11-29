@@ -31,7 +31,7 @@
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -267,18 +267,30 @@ async function main() {
     try { const detail = await fn(); steps.push({ name, ok: true, ms: Date.now() - t0, ...(detail ? { detail } : {}) }) } catch (e) { steps.push({ name, ok: false, ms: Date.now() - t0, error: String(e.message ?? e).split('\n')[0] }) }
   }
 
-  let fatal = null, commit = ''
+  let fatal = null, commit = '', stableApp = null
   try {
     commit = await new Promise((ok) => { const c = spawn('git', ['-C', root, 'rev-parse', '--short', 'HEAD']); let s = ''; c.stdout.on('data', (d) => { s += d }); c.on('exit', () => ok(s.trim())) })
+    if (!commit && existsSync(join(root, 'dist/build.json'))) {
+      try { commit = JSON.parse(readFileSync(join(root, 'dist/build.json'), 'utf8')).commit?.slice(0, 8) ?? '' } catch { /* ignore */ }
+    }
     if (build) { console.log(`building ${root} (${commit})...`); await run(vite, ['build', '--logLevel', 'warn']) }
     if (!existsSync(join(root, 'dist/index.html'))) throw new Error(`no build at ${root}/dist`)
-    const roomPort = await freePort(), webPort = await freePort()
-    start(tsx, ['server/dev.ts'], { PORT: String(roomPort) }, 'room')
-    // vite preview inherits server.proxy, which sends /ws and /presence to MIRA_ROOM_PORT.
-    start(vite, ['preview', '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], { MIRA_ROOM_PORT: String(roomPort), MIRA_NO_ROOM_SERVER: '1' }, 'preview')
-    const base = `http://127.0.0.1:${webPort}/`
-    await waitFor(`http://127.0.0.1:${roomPort}/status`, 30000)
-    await waitFor(base, 30000)
+    let base
+    if (!build && !existsSync(join(root, 'vite.config.ts'))) {
+      // Frozen release snapshots contain dist, server and shared, without vite.config.ts.
+      const { serveStable } = await import('./serve-stable.mjs')
+      stableApp = await serveStable({ dir: root, port: 0 })
+      base = `http://127.0.0.1:${stableApp.server.address().port}/`
+      await waitFor(base, 30000)
+    } else {
+      const roomPort = await freePort(), webPort = await freePort()
+      start(tsx, ['server/dev.ts'], { PORT: String(roomPort) }, 'room')
+      // vite preview inherits server.proxy, which sends /ws and /presence to MIRA_ROOM_PORT.
+      start(vite, ['preview', '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], { MIRA_ROOM_PORT: String(roomPort), MIRA_NO_ROOM_SERVER: '1' }, 'preview')
+      base = `http://127.0.0.1:${webPort}/`
+      await waitFor(`http://127.0.0.1:${roomPort}/status`, 30000)
+      await waitFor(base, 30000)
+    }
 
     const { chromium } = await import('playwright-core')
     const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] })
@@ -410,6 +422,7 @@ async function main() {
       await context.close()
     } finally { await browser.close() }
   } catch (e) { fatal = String(e.stack ?? e) }
+  await stableApp?.close().catch(() => {})
   stopAll()
 
   // ---------------------------------------------------------------------------------------------

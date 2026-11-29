@@ -13,6 +13,7 @@ test('pins snapshot, serves cache policy and rejects escaped files', async () =>
       const dir = join(root, id);
       await mkdir(join(dir, 'dist/assets'), { recursive: true });
       await mkdir(join(dir, 'server'));
+      await mkdir(join(dir, 'shared'));
       await writeFile(join(dir, 'package.json'), '{"type":"module"}');
       await writeFile(join(dir, 'tsconfig.json'), '{}');
       await writeFile(join(dir, 'dist/index.html'), id);
@@ -20,6 +21,7 @@ test('pins snapshot, serves cache policy and rejects escaped files', async () =>
       await writeFile(join(dir, 'dist/assets/test-12345678.js'), 'export default 1');
       await writeFile(join(dir, 'server/room.ts'), 'export class Room {}');
       await writeFile(join(dir, 'server/util.ts'), 'export const roomName = (name: string) => name');
+      await writeFile(join(dir, 'shared/protocol.ts'), 'export const maxClientFrameBytes = () => 16384');
       await symlink(resolve('node_modules'), join(dir, 'node_modules'));
     }
     await writeFile(join(root, 'secret.txt'), 'not public');

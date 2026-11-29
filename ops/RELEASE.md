@@ -23,7 +23,12 @@ shared heavy slots, not the unit suite, were what made releases slow.
   on the exact beta build.
 
 A long production-tier job sets its own heavy time limit, and its report counts result lines.
-Until the release tool runs these tiers itself they are applied by hand.
+`tools/release-tiers.mjs` runs these tiers directly, refuses short heavy timeouts on
+production, and fails on any short result-line count. `tools/release.sh --beta` runs the
+beta tier before freezing and summarizes live staging/beta result counts; `--promote` runs
+the production tier once on the exact frozen beta copy before deploying (recording verified
+receipts beside `../Syn3h-stable/tiers/<id>.json` keyed by fingerprint so promoted bytes
+never change).
 
 ## The two steps
 
