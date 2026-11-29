@@ -263,3 +263,35 @@ test("the hosted check checks out the release's own checker, and never fails a r
     assert.match(bad.stderr, /usage: tools\/vantage\.sh <version tag/)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('release freeze surfaces promote-stable failure output instead of masking it through tail', () => {
+  const freeze = section(release, 'echo "Freezing $MILESTONE ($COMMIT)..."', 'printf \'*.map\\n\'')
+  const dir = mkdtempSync(join(tmpdir(), 'mira-release-freeze-'))
+  try {
+    mkdirSync(join(dir, 'tools'))
+    writeFileSync(join(dir, 'tools/promote-stable.sh'), '#!/bin/sh\necho "build failed before freeze"\necho "}"\nexit 1\n', { mode: 0o755 })
+    const result = spawnSync('/bin/sh', ['-eu', '-c', 'fail() { echo "$*" >&2; exit 1; };\n' + freeze + '\necho "DEST=$DEST"'], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, MILESTONE: 'm-test', COMMIT: '12345678', N: '1', NOTE: 'test' },
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /build failed before freeze/)
+    assert.match(result.stderr, /freeze failed \(promote-stable\.sh exited non-zero\)/)
+    assert.doesNotMatch(result.stdout, /DEST=/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('ops/browser-core.json check accepts the shipped core list and rejects missing checks', () => {
+  const coreCheck = section(release, 'BROWSER_CORE="$(', '\nif [ -z "$DRY" ] && git rev-parse')
+  const run = cwd => spawnSync('/bin/sh', ['-eu', '-c', 'fail() { echo "$*" >&2; exit 1; };\n' + coreCheck], { cwd, encoding: 'utf8' })
+  const good = run(process.cwd())
+  assert.equal(good.status, 0, good.stderr)
+  assert.match(good.stdout, /Core browser checks: 10 \(ops\/browser-core\.json\)/)
+  const dir = mkdtempSync(join(tmpdir(), 'mira-core-check-'))
+  try {
+    mkdirSync(join(dir, 'ops')); mkdirSync(join(dir, 'tests/ui'), { recursive: true })
+    writeFileSync(join(dir, 'ops/browser-core.json'), '["missing-check"]\n')
+    const bad = run(dir)
+    assert.equal(bad.status, 1)
+    assert.match(bad.stderr, /ops\/browser-core\.json is missing, invalid, or names a missing browser check/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})

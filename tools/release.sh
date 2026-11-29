@@ -188,6 +188,9 @@ NOTES="release-notes/releases/$CALVER.md"
 for _section in Features Fixes Handling Play Performance "Known issues"; do
   grep -q "^### $_section\$" "$NOTES" || fail "$NOTES has no '### $_section' section"
 done
+BROWSER_CORE="$(node -e 'const fs=require("node:fs"),p=process.argv[1];const a=JSON.parse(fs.readFileSync(p,"utf8"));if(!Array.isArray(a)||!a.length||a.some(x=>typeof x!=="string"||!fs.existsSync(`tests/ui/${x}.mjs`)))process.exit(1);process.stdout.write(String(a.length))' ops/browser-core.json)" \
+  || fail "ops/browser-core.json is missing, invalid, or names a missing browser check"
+echo "Core browser checks: $BROWSER_CORE (ops/browser-core.json)"
 if [ -z "$DRY" ] && git rev-parse -q --verify "refs/tags/release-$N" >/dev/null; then
   fail "tag release-$N already exists"
 fi
@@ -246,7 +249,11 @@ elif [ -n "$PROMOTE" ]; then
   echo "Promoting the frozen copy $ID ($CALVER, $MILESTONE $COMMIT) unchanged; approved as \"$APPROVAL\""
 else
 echo "Freezing $MILESTONE ($COMMIT)..."
-ID="$(tools/promote-stable.sh "release-$N: $NOTE" | tail -1)"
+if ! PROMOTE_OUT="$(tools/promote-stable.sh "release-$N: $NOTE")"; then
+  [ -z "${PROMOTE_OUT:-}" ] || printf '%s\n' "$PROMOTE_OUT" >&2
+  fail "freeze failed (promote-stable.sh exited non-zero)"
+fi
+ID="$(printf '%s\n' "$PROMOTE_OUT" | tail -1)"
 DEST="$(cd ../Syn3h-stable/"$ID" && pwd)"
 printf '*.map\n' > "$DEST/dist/.assetsignore"
 # Frozen versions (https://mira.cc/?v=<version>): the Worker serves this release's own

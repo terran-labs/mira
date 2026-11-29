@@ -103,5 +103,5 @@ test('release.sh prints its version and checks the notes first, in every mode, b
   assert.ok(check > 0)
   assert.ok(!lines[check].startsWith(' '), 'the check is not inside a dry-run or release-only branch')
   assert.ok(at('echo "Version: $CALVER"') < check)
-  for (const later of ['"$WRANGLER" whoami', 'r2-preflight', '# --- Freeze', 'ID="$(tools/promote-stable.sh']) assert.ok(check < at(later), `the notes check runs before ${later}`)
+  for (const later of ['"$WRANGLER" whoami', 'r2-preflight', '# --- Freeze', 'tools/promote-stable.sh "release-$N: $NOTE"']) assert.ok(check < at(later), `the notes check runs before ${later}`)
 })
