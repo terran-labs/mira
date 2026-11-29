@@ -10,6 +10,11 @@
    and scale it down around the centre with the same value as the lens.
    Every swelling button (GlassPress) gathers its contents into one label, which scales as one. */
 .glass-press-label { display: inline-flex; align-items: center; justify-content: center; gap: inherit; pointer-events: none; }
+
+:is(.wi-cards, .lobby-sheet-body, .about-updates):has(> canvas.rail-liquid-face) { position: relative; isolation: isolate; }
+:is(.wi-cards, .lobby-sheet-body, .about-updates) > canvas.rail-liquid-face {
+  position: absolute; z-index: -1; pointer-events: none; max-width: none;
+}
 .liquid-glass[data-glass-surface="shader"][data-glass-press] { transform: none; }
 /* A round label is rasterised 47/35 larger (134.2857%) and scaled back down by GlassPress, so
    its box is drawn 47/35 larger too: the button's content box (its width less 4 px padding a
@@ -164,8 +169,7 @@ html:not([data-game-glass]) .wi-group[data-group="Glass"],
 [data-glass-surface="shader"]:is(button:active, button.held):not([data-glass-press]) { scale: var(--glass-extra-scale, none); }
 /* A rail theme can frost Search and the two icons at tablet widths.
    Once their surfaces are in the framebuffer, there is no DOM blur to apply. */
-html .mira-shell.exploration-ui > .world-inspector .rail-command > [data-glass-surface="shader"],
-html .mira-shell.exploration-ui > .world-inspector > .panels-close[data-glass-surface="shader"] {
+html .mira-shell.exploration-ui > .world-inspector .rail-command > [data-glass-surface="shader"] {
   -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
 }
 html .mira-shell.exploration-ui dialog.lobby-sheet button[data-glass-surface="shader"] {

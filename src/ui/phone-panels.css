@@ -117,16 +117,14 @@ html .mira-shell.exploration-ui.has-touch .world-inspector .panels-close.panels-
   -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
   color: var(--s3-ink, #f4f4f4); filter: none;
 }
-/* The gear list names' own shadow (--float-under, exploration.css), on the words and the chevrons
-   alike, so the bare label reads over a bright sky or a white cloud (the owner, 26 November 2026).
-   !important because glass.css clears shadows on glass buttons and their ink with !important, and
-   Close panels is no longer glass; this selector is the more specific. */
+/* Use the world title shadow on both the label and its directional glyph. */
 html .mira-shell.exploration-ui.has-touch .world-inspector .panels-close.panels-close,
 html .mira-shell.exploration-ui.has-touch .world-inspector .panels-close.panels-close span {
-  text-shadow: var(--float-under, 0 1px 3px rgb(0 0 0 / .4), 0 0 8px rgb(0 0 0 / .4)) !important;
+  text-shadow: var(--hud-under) !important;
 }
 html .mira-shell.exploration-ui.has-touch .world-inspector .panels-close.panels-close .nav-chevrons {
-  filter: drop-shadow(0 1px 3px rgb(0 0 0 / .5)) drop-shadow(0 0 8px rgb(0 0 0 / .45)) drop-shadow(0 0 18px rgb(0 0 0 / .36)) !important;
+  writing-mode: horizontal-tb; text-align: center; font: 20px/14px sans-serif; letter-spacing: 0;
+  transform: rotate(90deg); filter: none;
 }
 html .mira-shell.exploration-ui.has-touch .world-inspector .panels-close::before,
 html .mira-shell.exploration-ui.has-touch .world-inspector .panels-close::after { display: none; }

@@ -2,19 +2,17 @@ import { respectReducedTransparency } from '../../ui/glassMaterial'
 import { paintedInset, GlassMotionClock } from '../../liquid-glass/paintedSurface'
 import { GlassPress, pressAllowances } from './GlassPress'
 import { insideScroller } from '../../liquid-glass/scrolling'
-import { cardFaceLimit, iconFaceLimit, keycapFaceLimit, textFaceLimit } from '../../liquid-glass/regular'
+import { textFaceLimit } from '../../liquid-glass/regular'
 import { longFrames } from '../../core/longFrames'
 import { Vector4 } from 'three/webgpu'
 import { uniform, uniformArray } from 'three/tsl'
 
 const panel = '.hud-navigation .inspector-toggle.liquid-glass'
 const round = '.touch-actions .liquid-glass.glass-round'
-const textControls = [panel, round, '.rail-command > input.wi-search', '.world-inspector > .panels-close',
-  '.gear-actions > button', '.rail-foot > button'].join(',')
 const inspector = '.mira-shell > .world-inspector:not(.lobby-settings)'
 const card = inspector + ' > .wi-cards > .wi-card, ' + inspector + ' > .wi-ghosts > .wi-ghost.wi-glass, .drive-notices > .performance-recommendation'
 const buttons = [panel, round, '.pause-actions > button', '.rail-command > button', '.rail-command > input.wi-search',
-  '.world-inspector > .panels-close', '.gear-actions > button', '.rail-foot > button'].join(',')
+  '.gear-actions > button', '.rail-foot > button'].join(',')
 /** Buttons that swell when pressed (GlassPress): every thumb button, the gear's thumb buttons and
  * the touch Panels control (the owner, 22 November 2026: "we should make this a consistent
  * behavior everywhere"). Panel interiors, the rail and cards keep their CSS press. */
@@ -48,6 +46,9 @@ export class GlassButton {
   readonly clips = uniformArray(vectors(gameplayGlassSlots), 'vec4')
   readonly presentation = uniformArray(vectors(gameplayGlassSlots), 'vec4')
   readonly surfaceCount = uniform(0, 'int')
+  readonly nativeSlots = uniformArray(Array<number>(gameplayGlassSlots).fill(0), "float")
+  readonly nativeClip = new Vector4()
+  readonly nativeCards = new Map<HTMLElement, HTMLElement>()
   readonly viewport = uniform(new Vector4())
   private readonly query = new URLSearchParams(location.search)
   /** Press expansion is on unless the address turns it off (?glassPress=off) or the material cannot draw it. */
@@ -184,16 +185,14 @@ export class GlassButton {
   update(): void {
     if (this.registryDirty || !this.controls.length || !this.controls[0].isConnected) {
       this.registryDirty = false
-      // Inside a scrolling region (the panel stack, a scrolling card) the CSS glass scrolls with
-      // the content; the shader cannot keep up (src/liquid-glass/scrolling.ts).
-      // Those take data-glass-surface="scroll", which glass.css gives Liquid's CSS look.
+      // Cards keep the shader as their stack scrolls. Its native layer moves with the labels.
       const candidates = Array.from(document.querySelectorAll<HTMLElement>(this.capacity === 1 ? panel : [buttons, card].join(',')))
       this.cardStack = document.querySelector<HTMLElement>(inspector + ' > .wi-cards')
       const next: HTMLElement[] = []
       for (const b of candidates) {
         // The sidebar fits cards to its available height. An auto overflow policy alone
         // does not move them. Recheck its actual scroll range as cards and the viewport resize.
-        if (this.cardStack && b.parentElement === this.cardStack && !insideScroller(this.cardStack)) next.push(b)
+        if (this.cardStack && b.parentElement === this.cardStack) next.push(b)
         else if (!insideScroller(b)) { if (b.dataset.glassSurface === 'scroll') delete b.dataset.glassSurface; next.push(b) }
         else if (b.dataset.glassSurface !== 'scroll') b.dataset.glassSurface = 'scroll'
       }
@@ -227,6 +226,7 @@ export class GlassButton {
     const start = performance.now()
     this.dirty = false
     this.drawn.clear()
+    this.nativeCards.clear()
     const available = this.available
     const stack = this.cardStack
     const scrolls = stack && (stack.scrollHeight > stack.clientHeight || stack.scrollWidth > stack.clientWidth)
@@ -254,10 +254,6 @@ export class GlassButton {
       let rect = rects[index]
       if (!rect || !rect.width || !rect.height) continue
       const style = styleFor(b)
-      if (scrolls && b.parentElement === stack && insideScroller(b)) {
-        if (b.dataset.glassSurface !== 'scroll') b.dataset.glassSurface = 'scroll'
-        continue
-      }
       if (!b.checkVisibility({ visibilityProperty: true }) || (document.documentElement.dataset.driveGlass !== 'on' && b.closest('[data-ui-frost="off"]'))) continue
       let alpha = 1
       for (let el: Element | null = b; el; el = el.parentElement) {
@@ -282,15 +278,8 @@ export class GlassButton {
       const i = this.drawn.size
       // Sidebar cards keep the command face at every height. Notices retain their panel face.
       const panelWeight = isCard && b.matches('.performance-recommendation') ? Math.max(0, Math.min(1, (rect.height - 52) / 64)) : 0
-      let inkLimit = isCard ? textFaceLimit + (cardFaceLimit - textFaceLimit) * panelWeight : iconFaceLimit
-      if (b.matches('.pause-actions > button')) {
-        // The shared shortcut and the full Pause labels are hidden in the compact layout.
-        const keycap = b.querySelector('kbd')
-        if (keycap?.checkVisibility()) inkLimit = Number(styleFor(keycap).opacity) < 1 ? keycapFaceLimit : textFaceLimit
-        else if ([...b.querySelectorAll('.pause-word')].some(word => word.checkVisibility())) inkLimit = textFaceLimit
-      } else if (b.matches(textControls)) inkLimit = textFaceLimit
       const press = this.pressEnabled && b.matches(pressable) ? this.pressFor(b) : undefined
-      ;(this.presentation.array[i] as Vector4).set(alpha, panelWeight, inkLimit, press ? 0 : Number(!isCard && pressed))
+      ;(this.presentation.array[i] as Vector4).set(alpha, panelWeight, textFaceLimit, press ? 0 : Number(!isCard && pressed))
       ;(this.clips.array[i] as Vector4).set(clip.left - c.left, clip.top - c.top, clip.right - c.left, clip.bottom - c.top)
       const half = Math.min(rect.width, rect.height) / 2
       const radius = (s: string) => Math.min(half, s.endsWith('%') ? parseFloat(s) * half / 50 : parseFloat(s) * sx)
@@ -302,6 +291,12 @@ export class GlassButton {
         press.bind(boxes[i], this.radii.array[i] as Vector4, this.presentation.array[i] as Vector4)
         press.on = b.getAttribute('aria-pressed') === 'true'
         this.syncPress(press)
+      }
+      const native = !this.clearMaterial && scrolls && b.parentElement === stack
+      ;this.nativeSlots.array[i] = Number(native)
+      if (native) {
+        this.nativeCards.set(b, stack!)
+        this.nativeClip.set(clip.left - c.left, clip.top - c.top, clip.width, clip.height)
       }
       this.drawn.add(b)
       if (this.pairSlots && b.dataset.action === 'zorb') {
@@ -412,6 +407,7 @@ export class GlassButton {
     for (const press of this.presses.values()) press.clear()
     this.presses.clear()
     this.drawn.clear()
+    this.nativeCards.clear()
     this.surfaceCount.value = 0
     this.present()
     this.dirty = true

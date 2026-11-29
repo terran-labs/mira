@@ -1,5 +1,5 @@
 import { presentLiquid } from '../ui/glassMaterial'
-import { insideScroller } from './scrolling'
+import { ScrollFaces } from './scrollFaces'
 import { tintAdaptation } from './tintAdaptation'
 import faceSource from './lobby.frag.glsl?raw'
 import { glassBlurTaps } from './gaussianKernel'
@@ -96,10 +96,14 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
   let changed = true, registered: HTMLElement[] = [], observed: HTMLElement[] = [], shapes: Shape[] = []
   let width = 0, height = 0, pw = 1, ph = 1, tw = 1, th = 1, active = false
   const dirty = () => { changed = true }
-  // Whether a control sits in a scrolling region, kept per element; a resize may change the layout's overflow.
-  let scrolling = new WeakMap<Element, boolean>()
-  const scrolls = (el: Element) => { let v = scrolling.get(el); if (v === undefined) scrolling.set(el, v = insideScroller(el)); return v }
-  const reclassify = () => { scrolling = new WeakMap(); dirty() }
+  const scrollFaces = new ScrollFaces()
+  const scrollHosts = new Map<HTMLElement, HTMLElement>()
+  const sceneRead = gl.createFramebuffer()
+  dispose.push(() => gl.deleteFramebuffer(sceneRead))
+  gl.bindFramebuffer(gl.FRAMEBUFFER, sceneRead)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, scene, 0)
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  const reclassify = dirty
   const size = new ResizeObserver(reclassify)
   const attributes = new MutationObserver(records => {
     if (records.some(r => r.oldValue !== (r.target as Element).getAttribute(r.attributeName!))) reclassify()
@@ -139,22 +143,16 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
     owned.delete(el)
   }
   const clearMarkers = () => {
+    scrollFaces.clear()
     for (const el of owned.keys()) clear(el)
   }
   const layout = (now: number) => {
     const modal = scope.querySelector('dialog[open]')
-    // Inside a scrolling region the CSS glass scrolls with the content; the shader cannot keep up (scrolling.ts).
     const candidates = [...(modal ?? scope).querySelectorAll<HTMLElement>(surfaces)].filter(el => !el.matches(plain) && canMark(el))
     const current = new Set(candidates)
     for (const el of owned.keys()) if (!current.has(el)) clear(el)
-    registered = []
-    for (const el of candidates) {
-      if (scrolls(el)) mark(el, 'scroll')
-      else {
-        if (owned.get(el) === 'scroll') clear(el)
-        registered.push(el)
-      }
-    }
+    registered = candidates
+    scrollHosts.clear()
     if (candidates.length !== observed.length || candidates.some((el,i) => el !== observed[i])) {
       size.disconnect(); size.observe(canvas); attributes.disconnect()
       const ancestors = new Set<Element>()
@@ -181,11 +179,13 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
       }
       const box = el.getBoundingClientRect(), style = getComputedStyle(el)
       if (!box.width || !box.height || box.right <= rect.left || box.left >= rect.right || box.bottom <= rect.top || box.top >= rect.bottom) { clear(el); continue }
-      const clip = el.closest('.lobby-sheet-body')?.getBoundingClientRect()
+      const host = el.closest<HTMLElement>(".about-updates, .lobby-sheet-body")
+      const clip = host?.getBoundingClientRect()
       if (clip && (box.bottom <= clip.top || box.top >= clip.bottom || box.right <= clip.left || box.left >= clip.right)) {
         clear(el)
         continue
       }
+      if (host && host.scrollHeight > host.clientHeight) scrollHosts.set(el, host)
       const half = Math.min(box.width,box.height)/2
       const r = style.borderTopLeftRadius
       shapes.push({el,x:box.x-rect.x+box.width/2,y:box.y-rect.y+box.height/2,w:box.width/2,h:box.height/2,
@@ -240,7 +240,7 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
       if (clock.advance(now) || changed || !active || growth !== tuning.growth()) layout(now)
       growth = tuning.growth()
       active = true
-      if (!shapes.length) { presentLiquid('lobby', true); return }
+      if (!shapes.length) { scrollFaces.clear(); presentLiquid('lobby', true); return }
       const sx = width/pw, sy = height/ph
       if (phone.matches && shapes.some(s => s.panel)) {
         gl.useProgram(face); gl.uniform1f(u.veil,.78)
@@ -280,8 +280,8 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
         gl.uniform3f(u.edgeStrength,edges.x,edges.y,edges.z)
       }
       gl.enable(gl.SCISSOR_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
-      for (const s of shapes) {
-        if (!canMark(s.el)) continue
+      const paint = (s: Shape) => {
+        if (!canMark(s.el)) return
         const x=Math.floor((s.x-s.w-14)*sx), y=Math.floor(height-(s.y+s.h+14)*sy)
         const right = x + Math.ceil((s.w*2+28)*sx)+1, top = y + Math.ceil((s.h*2+28)*sy)+1
         if (s.clip) {
@@ -294,6 +294,16 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
         gl.drawArrays(gl.TRIANGLES,0,3)
         mark(s.el, 'shader')
       }
+      if (scrollHosts.size) {
+        for (const shape of shapes) if (scrollHosts.has(shape.el)) paint(shape)
+        scrollFaces.draw(canvas, scrollHosts)
+        gl.disable(gl.SCISSOR_TEST)
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sceneRead)
+        gl.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+        gl.enable(gl.SCISSOR_TEST)
+      } else scrollFaces.clear()
+      for (const shape of shapes) if (!scrollHosts.has(shape.el)) paint(shape)
       gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND)
       presentLiquid('lobby', true)
     },

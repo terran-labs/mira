@@ -185,7 +185,6 @@ const PHONE_SIDEBAR = '(max-width: 700px), (max-height: 500px)'
  * vector path, nothing to fetch. Up opens, down closes.
  */
 const PANELS_CHEVRONS_UP = '<svg class="nav-chevrons" viewBox="0 0 20 16" aria-hidden="true" focusable="false"><path d="M4 8.5l6-5 6 5M4 13.5l6-5 6 5"/></svg>'
-const PANELS_CHEVRONS_DOWN = '<svg class="nav-chevrons" viewBox="0 0 20 16" aria-hidden="true" focusable="false"><path d="M4 2.5l6 5 6-5M4 7.5l6 5 6-5"/></svg>'
 /** Must match the short landscape block in shell.css. */
 const SHORT_LANDSCAPE = '(orientation: landscape) and (max-height: 480px)'
 const LOBBY_LINKS = OFFER_CUSTOM_PLANET ? '<button data-goto="worlds">Worlds</button>' : ''
@@ -594,7 +593,7 @@ export class Shell implements System {
     // near miss on a header never throws the player back into the drive.
     // No glass: a label and chevrons with the HUD's own drop shadow (the owner, 26 November 2026).
     const closeAll = document.createElement('button'); closeAll.type = 'button'; closeAll.className = 'panels-close'
-    closeAll.innerHTML = `${PANELS_CHEVRONS_DOWN}<span>Close panels</span>`
+    closeAll.innerHTML = '<span aria-hidden="true" class="nav-chevrons">»</span><span>Close panels</span>'
     this.inspector.element.append(closeAll)
     closeAll.addEventListener('click', () => this.returnToDriving(), { signal })
     cards.addEventListener('click', event => {

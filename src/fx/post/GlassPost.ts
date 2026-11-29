@@ -11,6 +11,7 @@ import { gameplayGlassSlots, GlassButton } from './GlassButton'
 import { createLobbyGlass } from '../../liquid-glass/lobby'
 import { installGalaxyGlass } from '../../ui/galaxy/glassAdapter'
 import { GlassTiming } from './glassTiming'
+import { ScrollFaces } from '../../liquid-glass/scrollFaces'
 import './shader-surface.css'
 
 type N = any // The post graph carries colour, texture and velocity nodes.
@@ -41,6 +42,8 @@ export class GlassPost {
   }
 
   readonly timing = new GlassTiming()
+  private readonly savedScissor = new THREE.Vector4()
+  private readonly rail = new ScrollFaces()
   private showing = false
   private drawPlain = false
   private graphReady = false
@@ -55,6 +58,7 @@ export class GlassPost {
     if (!playing) {
       this.timing.monitoring = false
       if (this.driving) {
+        this.rail.clear()
         presentLiquid('drive', false)
         delete root.dataset.driveGlass
         this.driveBlock = ''
@@ -72,6 +76,7 @@ export class GlassPost {
       this.changedAt = 0
     }
     if (!liquidSelected()) {
+      this.rail.clear()
       this.timing.monitoring = false
       delete root.dataset.driveGlass
       return
@@ -137,11 +142,6 @@ export class GlassPost {
     this.tuning.edges.value.set(settings.rim.value, settings.hair.value, .405 * settings.lift.value)
     this.frost.value = settings.frost.value / settings.frost.def.default
     const root = document.documentElement
-    // CSS scrolling faces approximate the shader curve by matching its black and white endpoints.
-    const transmission = Math.max(0, Math.min(1, transfer.slope + transfer.quadratic))
-    const alpha = 1 - transmission
-    const grey = alpha > 0 ? Math.min(255, Math.max(0, 255 * transfer.lift / alpha)) : 0
-    root.style.setProperty('--liquid-card-tint', `rgb(${grey} ${grey} ${grey} / ${alpha})`)
     if (settings.growth.value) root.style.setProperty('--glass-extra-scale', String(1 + settings.growth.value))
     else root.style.removeProperty('--glass-extra-scale')
     this.controls?.tune(settings.growth.value)
@@ -211,12 +211,16 @@ export class GlassPost {
       registerCoveredComposite(resting)
       disposables.push(resting)
     }
-    out = composeGlass(original, sample, glass, this.material, filtered, blurred, true, regular)
-    const pipeline = new THREE.RenderPipeline(renderer, velocity ? out.context({ velocity }) : out)
-    pipeline.outputColorTransform = false
-    registerCoveredComposite(pipeline)
-    disposables.push(pipeline)
-    return { pipeline, resting, blur }
+    const pipelineFor = (output: N) => {
+      const pass = new THREE.RenderPipeline(renderer, velocity ? output.context({ velocity }) : output)
+      pass.outputColorTransform = false
+      registerCoveredComposite(pass)
+      disposables.push(pass)
+      return pass
+    }
+    const pipeline = pipelineFor(composeGlass(original, sample, glass, this.material, filtered, blurred, true, regular))
+    const restore = pipelineFor(composeGlass(original, sample, glass, this.material, filtered, blurred, true, regular, false))
+    return { pipeline, resting, blur, restore }
   }
 
   render(graph: ReturnType<GlassPost['build']>, plain: THREE.RenderPipeline, covered = this.covered) {
@@ -224,6 +228,7 @@ export class GlassPost {
     if (!this.graphReady && this.driving && !covered) this.setDriveSurface(!this.driveBlock)
     this.graphReady = true
     if (!covered && this.driving && this.driveBlock) {
+      this.rail.clear()
       presentLiquid('drive', false)
       if (!this.drawPlain) controls.hide()
       this.drawPlain = true
@@ -237,12 +242,15 @@ export class GlassPost {
     controls.update()
     const view = controls.viewport.value
     graph.blur?.update(view.x, view.y, covered || controls.hasSurface)
-    if (covered) graph.resting?.render()
+    if (covered) {
+      graph.resting?.render()
+      graph.restore.render()
+    }
     if (!covered && !controls.hasSurface) plain.render()
     else {
-      const pass = !covered && graph.resting && !controls.pairSlots?.value.z ? graph.resting : graph.pipeline
-      if (covered) pass.render()
-      else this.timing.draw(this.renderer!, pass, graph.blur?.passes ?? [])
+      const direct = graph.resting && !controls.pairSlots?.value.z ? graph.resting : graph.pipeline
+      if (covered) graph.pipeline.render()
+      else this.timing.draw(this.renderer!, direct, graph.blur?.passes ?? [])
     }
     if (!covered) {
       const on = controls.available
@@ -252,12 +260,32 @@ export class GlassPost {
         this.record(false, controls.reducedTransparency ? 'transparency preference' : 'interface frost disabled')
       }
       controls.present()
+      if (on && controls.nativeCards.size) {
+        const renderer = this.renderer!
+        this.rail.draw(renderer.domElement, controls.nativeCards, renderer.backend as unknown as {device?: GPUDevice; context?: GPUCanvasContext})
+        // The native layer owns these card pixels. Restore only the world and fixed controls beneath it.
+        renderer.getScissor(this.savedScissor)
+        const previousTest = renderer.getScissorTest()
+        const previousClear = renderer.autoClear
+        renderer.setScissor(controls.nativeClip)
+        renderer.setScissorTest(true)
+        // A WebGPU attachment clear ignores the scissor and erases the whole world.
+        renderer.autoClear = false
+        try {
+          graph.restore.render()
+        } finally {
+          renderer.autoClear = previousClear
+          renderer.setScissor(this.savedScissor)
+          renderer.setScissorTest(previousTest)
+        }
+      } else this.rail.clear()
       if (this.driving) presentLiquid('drive', on)
       if (controls.animating) this.wake()
     }
   }
 
   release(reason = 'post graph unavailable') {
+    this.rail.clear()
     presentLiquid('drive', false)
     if (this.graphReady) this.controls?.hide()
     this.graphReady = false
@@ -267,6 +295,7 @@ export class GlassPost {
   }
 
   dispose() {
+    this.rail.clear()
     presentLiquid('drive', false)
     delete document.documentElement.dataset.driveGlass
     this.unsubscribe()

@@ -1,12 +1,13 @@
 import { Fn, If, Loop, Continue, abs, dot, float, length, max, min, mix, clamp, screenSize, step, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { mergedGlassPair } from './mergedPair'
 import { glassOptics } from './optics'
-import { iconFaceLimit, whiteInkFace, regularGlass, type RegularUniforms } from './regular'
+import { textFaceLimit, whiteInkFace, regularGlass, type RegularUniforms } from './regular'
 
 type N = any // TSL expression with a shader-dependent node type.
 
 export interface GlassSurfaces {
   pairSlots?: N
+  nativeSlots?: N
   surfaceCount?: N
   capacity: number
   viewport: N
@@ -19,7 +20,7 @@ export interface GlassSurfaces {
 }
 
 /** Compose over display-encoded RGB. Sample and original must use the same colour space. */
-export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurfaces, material: N, filtered?: (uv: N, width: N) => N, blurred?: (uv: N) => N, mergePair = true, tuning?: RegularUniforms): N {
+export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurfaces, material: N, filtered?: (uv: N, width: N) => N, blurred?: (uv: N) => N, mergePair = true, tuning?: RegularUniforms, native?: boolean): N {
   return Fn(() => {
     const result = original.toVar()
     const size = glass.viewport.xy.max(vec2(1))
@@ -32,8 +33,11 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
       const visible = box.z.greaterThan(0)
       const single = pair ? visible.and(pair.z.lessThanEqual(0).or(i.notEqual(pair.x).and(i.notEqual(pair.y)))) : visible
       const clip = glass.clips?.element(i)
-      const inside = clip ? single.and(pixel.x.greaterThanEqual(clip.x)).and(pixel.y.greaterThanEqual(clip.y))
+      let inside = clip ? single.and(pixel.x.greaterThanEqual(clip.x)).and(pixel.y.greaterThanEqual(clip.y))
         .and(pixel.x.lessThan(clip.z)).and(pixel.y.lessThan(clip.w)) : single
+      if (native !== undefined && glass.nativeSlots) {
+        inside = inside.and(glass.nativeSlots.element(i).equal(Number(native)))
+      }
       If(inside.and(abs(local.x).lessThanEqual(box.z.add(14))).and(abs(local.y).lessThanEqual(box.w.add(14))), () => {
         const corners: N = glass.radii.element(i)
         const top = mix(corners.x, corners.y, step(0, local.x))
@@ -90,7 +94,7 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
           if (presentation) {
             body.assign(mix(body, vec3(1), presentation.w.mul(tuning?.edges.z ?? .405)))
           }
-          if (tuning) body.assign(whiteInkFace(body, distance, presentation?.z ?? float(iconFaceLimit), tuning, uv()))
+          if (tuning) body.assign(whiteInkFace(body, distance, presentation?.z ?? float(textFaceLimit), tuning, uv()))
           under.assign(mix(under, body, coverage))
         })
         result.assign(vec4(mix(result.rgb, under, opacity) as N, 1))

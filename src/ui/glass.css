@@ -72,9 +72,8 @@ html[data-glass-material="flat"] {
 html[data-glass-material="flat"] .liquid-glass:is(:active, .held) { background: var(--button-held-fill); }
 html[data-glass-material="flat"] .liquid-glass[aria-pressed="true"] { background: var(--button-on-fill); box-shadow: var(--button-on-ring); }
 html[data-glass-material="flat"] .liquid-glass[aria-pressed="true"]:is(:active, .held) { background: var(--button-held-on-fill); }
-/* The panels' own buttons (the rail's Pause and Leave world, Close panels) wear the panel
-   material (below); in Flat they take the same held fill while pressed. */
-html[data-glass-material="flat"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) :is(.rail-command > button, .rail-foot > button, .panels-close):is(:active, .held):not(:disabled) { background: var(--button-held-fill); }
+/* Rail buttons use the Flat held fill while pressed. */
+html[data-glass-material="flat"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) :is(.rail-command > button, .rail-foot > button):is(:active, .held):not(:disabled) { background: var(--button-held-fill); }
 html[data-glass-material="flat"] .liquid-glass::before,
 html[data-glass-material="flat"] .liquid-glass::after,
 html[data-glass-material="frost"] .liquid-glass::after { content: none; }
@@ -98,10 +97,10 @@ html[data-glass-material="frost"] :is(.hud-navigation, .touch-actions) .liquid-g
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 
-/* The top-level panel shapes follow the 48 px Close panels capsule.
+/* Top-level cards and commands share the control radius.
    Scope this to the driving rail: settings rows inside the lobby card are content. */
 html[data-glass-material] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
-:is(.wi-cards > .wi-card, .wi-ghosts > .wi-ghost, .rail-command > input, .rail-command > button, .panels-close) {
+:is(.wi-cards > .wi-card, .wi-ghosts > .wi-ghost, .rail-command > input, .rail-command > button) {
   --halo-r: var(--glass-control-radius); border-radius: var(--glass-control-radius);
 }
 html[data-glass-material] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
@@ -121,7 +120,7 @@ html[data-glass-material="flat"] .mira-shell.exploration-ui > .world-inspector:n
   }
 }
 html[data-glass-material] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
-:is(.wi-cards > .wi-card, .wi-ghosts > .wi-ghost, .rail-command > input, .rail-command > button, .panels-close):not([data-glass-surface="shader"]) {
+:is(.wi-cards > .wi-card, .wi-ghosts > .wi-ghost, .rail-command > input, .rail-command > button):not([data-glass-surface="shader"]) {
   background: var(--panel-material-fill, rgb(255 255 255 / .06));
   border: 1px solid var(--panel-material-edge, rgb(255 255 255 / .42));
   box-shadow: var(--panel-material-shadow, 0 1px 4px rgb(0 0 0 / .12));
@@ -183,7 +182,7 @@ html[data-glass-material="frost"] .mira-shell.exploration-ui
   -webkit-backdrop-filter: var(--panel-material-filter); backdrop-filter: var(--panel-material-filter);
   color: white;
 }
-html[data-glass-material="frost"] .mira-shell.exploration-ui > .world-inspector :is(.rail-command > button .rail-icon path, .panels-close .nav-chevrons) {
+html[data-glass-material="frost"] .mira-shell.exploration-ui > .world-inspector .rail-command > button .rail-icon path {
   filter: none;
 }
 html[data-glass-material="frost"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) input::placeholder {
@@ -314,7 +313,7 @@ svg:not(:where(button *, summary *, .rail-search-icon, .s3-switch-field *)) {
 /* The glass face carries the ink contrast. Clear filters on the control and its ink:
    a shadow on the whole SVG still paints even when the path has no filter. */
 html:is([data-glass-material="liquid"], [data-glass-material="flat"]) .mira-shell :is(
-  button:is(.liquid-glass, .wi-glass, .inspector-toggle, .panels-close),
+  button:is(.liquid-glass, .wi-glass, .inspector-toggle),
   :is(.liquid-glass, .wi-glass, .lobby-sheet, .in-play-about, .exit-confirm-card, .join-card)
     :is(button, summary, .s3-switch-field, .wi-row.is-switch),
   .rail-command > :is(.wi-search, .rail-search-icon)
@@ -335,7 +334,7 @@ html[data-glass-material="liquid"] {
 }
 html[data-glass-material="liquid"] .mira-shell.exploration-ui
 :is(.liquid-glass, [data-glass-surface="scroll"], .wi-cards > .wi-card, .wi-ghosts > .wi-ghost,
-    .rail-command > :is(button, input), .rail-foot > button, .panels-close, .performance-recommendation):not([data-glass-surface="shader"]) {
+    .rail-command > :is(button, input), .rail-foot > button, .performance-recommendation):not([data-glass-surface="shader"]) {
   background: var(--interface-tint);
   border-color: transparent;
   box-shadow: none;
