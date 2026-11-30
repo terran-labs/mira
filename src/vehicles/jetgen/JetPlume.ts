@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import { abs, attribute, clamp, cos, dot, float, floor, fract, mix, normalView, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, vec3 } from 'three/tsl'
+import { abs, attribute, clamp, cos, dot, float, floor, fract, mix, normalView, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, vec3, vec4 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { defineParam } from '../../../shared/params'
 import { hotExposureNode } from '../skins/hotExposure'
@@ -93,6 +93,11 @@ export interface ThrusterLook {
    * for the bands' rates and phases. Absent, the bands stand or travel together (portSpeed).
    */
   bob?: { rate: number; spread: number; amount: number; seed: number }
+  /**
+   * How fast a port's light swells and eases while it pushes (JetPlume.setPortPush), cycles per
+   * second; a steady rate, so changing how hard a port pushes never jumps its phase.
+   */
+  portPulse?: number
   /** Daylight contrast scale over bright terrain (defaults to thruster.dayContrast). */
   dayContrast?: number
 }
@@ -133,10 +138,16 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const look4: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterPortFade as THREE.Vector4 | undefined)
   // Per object, for the belly ports' bands bobbing each on its own: rate, spread, amount, seed.
   const bob: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterBob as THREE.Vector4 | undefined)
-  // Per vertex: each port's own seed (0 on rear cones), so no two ports' bands move alike.
-  const portSeed: N = attribute('portSeed', 'float')
+  // Per vertex: the port's index in the whole part and its own seed in the fraction (0 on rear
+  // cones), so no two ports' bands move alike. One attribute: WebGPU allows eight vertex buffers.
+  const portCode: N = attribute('portSeed', 'float')
+  const portSeed: N = fract(portCode), portIndex: N = floor(portCode)
+  // Per object: how hard each of the first four ports pushes (setPortPush), 0 at rest. A pushing
+  // port glows, bobs and pulses harder.
+  const pushes: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterPush as THREE.Vector4 | undefined)
   const lengthParam: N = look.y, brightness: N = look.z, heat: N = look.w
   const port: N = where.y
+  const push: N = dot(pushes, vec4(portIndex.equal(0).select(1, 0), portIndex.equal(1).select(1, 0), portIndex.equal(2).select(1, 0), portIndex.equal(3).select(1, 0))).mul(port)
   // Rear cones: the shock diamonds, standing, sharpness 6, a filled flame. Ports: their own bands.
   const DIAMONDS: N = mix(look2.x, look3.x, port), PINCH: N = look2.y.mul(float(1).sub(port))
   const drift: N = time.mul(look3.y).mul(port), sharp: N = mix(float(6), look3.w, port), solid: N = mix(float(1), look3.z, port)
@@ -163,7 +174,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const key: N = index.mul(12.9898).add(portSeed.mul(78.233)).add(bob.w.mul(3.71))
   const h1: N = fract(sin(key).mul(43758.5453)), h2: N = fract(sin(key.mul(1.618).add(4.1)).mul(24634.6345))
   const bandRate: N = bob.x.mul(float(1).add(bob.y.mul(h1.mul(2).sub(1))))
-  const travel: N = drift.add(sin(time.mul(bandRate).add(h2).mul(Math.PI * 2)).mul(bob.z).mul(port))
+  const travel: N = drift.add(sin(time.mul(bandRate).add(h2).mul(Math.PI * 2)).mul(bob.z.mul(push.mul(.6).add(1)).min(.45)).mul(port))
   // Shock diamonds and maglev rings: clamp base before pow so WebGL 2 never hits pow(0, fractional).
   const bandMask: N = mix(smoothstep(.06, .2, along), float(1), port).mul(inner).mul(DIAMONDS.min(1))
   const bandBase: N = cos(along.mul(DIAMONDS).sub(travel).mul(Math.PI * 2)).mul(.5).add(.5)
@@ -184,7 +195,8 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   // A fast, uneven flicker, different on each nozzle.
   const rate: N = time.mul(look2.w)
   const flicker: N = float(1).add(sin(rate.mul(61).add(side.mul(2.1))).mul(.1)).add(sin(rate.mul(37.3).add(along.mul(9)).add(side)).mul(.08))
-  const power: N = strength.mul(brightness).mul(flicker)
+  const pulse: N = sin(time.mul(look4.w).add(portSeed).mul(Math.PI * 2)).mul(.35).add(1)
+  const power: N = strength.mul(brightness).mul(flicker).mul(float(1).add(push.mul(pulse)))
   // Core: deep saturated tint blended normally (stronger in daylight so bright snow behind it contrasts),
   // then purple/cyan core, diamonds and white-hot root added.
   const root: N = float(1).sub(smoothstep(0, heat.mul(.3).add(.03), along))
@@ -251,7 +263,7 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
     parts.push(g)
   }
   for (const n of fittings.nozzles) { cone(n.x, n.y, n.z - .12, n.r, false, false, n.ry); cone(n.x, n.y, n.z - .12, n.r, false, true, n.ry) }
-  fittings.ports.forEach((p, i) => cone(p.x, p.y + (shape.ports === 'frustum' ? .008 : .06), p.z, p.r, true, false, p.rz, portSeedOf(i)))
+  fittings.ports.forEach((p, i) => cone(p.x, p.y + (shape.ports === 'frustum' ? .008 : .06), p.z, p.r, true, false, p.rz, i + portSeedOf(i)))
   const geometry = mergeGeometries(parts); parts.forEach(g => g.dispose())
   // The cones stretch in the vertex shader, so cull against their longest reach.
   geometry.computeBoundingSphere(); geometry.boundingSphere!.radius += 3 * Math.max(...fittings.nozzles.map(n => n.r * shape.main), 1)
@@ -279,8 +291,10 @@ export class JetPlume {
   private readonly look = new THREE.Vector4()
   private readonly shape = new THREE.Vector4()
   private readonly ports = new THREE.Vector4()
-  /** Port fade, daylight contrast, saturation (1 the look's own), unused. */
+  /** Port fade, daylight contrast, saturation (1 the look's own), push pulse rate. */
   private readonly portFade = new THREE.Vector4(1.2, 0, 1, 0)
+  /** How hard each of the first four ports pushes (setPortPush). */
+  private readonly push = new THREE.Vector4()
   /** The port bands' bobbing (ThrusterLook.bob): rate, spread, amount, seed. */
   private readonly bob = new THREE.Vector4()
   /** Whether setColor has given an accent (thrusterAccent). */
@@ -297,11 +311,11 @@ export class JetPlume {
     this.mesh.name = 'jet-plume'; this.mesh.castShadow = false; this.mesh.receiveShadow = false; this.mesh.renderOrder = 2
     this.mesh.userData.plume = this.state; this.mesh.userData.plumeColor = this.colour; this.mesh.userData.plumeVector = this.vector
     this.mesh.userData.thrusterLook = this.look; this.mesh.userData.thrusterShape = this.shape; this.mesh.userData.thrusterPorts = this.ports; this.mesh.userData.thrusterPortFade = this.portFade
-    this.mesh.userData.thrusterBob = this.bob
+    this.mesh.userData.thrusterBob = this.bob; this.mesh.userData.thrusterPush = this.push
     this.beyond = new THREE.Mesh(geometry, plumeMaterial('far'))
     this.beyond.userData.plume = this.state; this.beyond.userData.plumeColor = this.colour; this.beyond.userData.plumeVector = this.vector
     this.beyond.userData.thrusterLook = this.look; this.beyond.userData.thrusterShape = this.shape; this.beyond.userData.thrusterPorts = this.ports; this.beyond.userData.thrusterPortFade = this.portFade
-    this.beyond.userData.thrusterBob = this.bob
+    this.beyond.userData.thrusterBob = this.bob; this.beyond.userData.thrusterPush = this.push
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
     this.setLook()
   }
@@ -318,7 +332,7 @@ export class JetPlume {
     this.look.set(hue, look.length, look.brightness, look.heat)
     this.shape.set(look.diamonds, look.pinch, look.sheath, look.flicker)
     this.ports.set(look.portRings, look.portSpeed, look.portSolid, look.portSharp)
-    this.portFade.set(look.portFade ?? 1.2, look.dayContrast ?? thrusterDayContrast.value, saturation, 0)
+    this.portFade.set(look.portFade ?? 1.2, look.dayContrast ?? thrusterDayContrast.value, saturation, look.portPulse ?? 0)
     if (look.bob) this.bob.set(look.bob.rate, look.bob.spread, look.bob.amount, look.bob.seed)
     else this.bob.set(0, 0, 0, 0)
   }
@@ -327,6 +341,12 @@ export class JetPlume {
   setLevels(rearLength: number, rearStrength: number, portLength: number, portStrength: number): void {
     this.state.set(rearLength, rearStrength, portLength, portStrength)
   }
+
+  /**
+   * How hard each of the first four ports is pushing, 0 at rest: a pushing port's light grows
+   * by that share, swelling and easing at the look's portPulse rate, and its bands bob further.
+   */
+  setPortPush(a: number, b: number, c: number, d: number): void { this.push.set(a, b, c, d) }
 
   /** Bend the rear cones with their nozzles: radians, signed as NextJet.setVector. */
   setVector(pitch: number, yaw: number, roll: number): void { this.vector.set(pitch, yaw, roll) }

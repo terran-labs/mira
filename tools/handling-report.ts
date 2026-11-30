@@ -21,7 +21,7 @@ import { params } from '../shared/params'
 import type { HandlingPreset } from '../shared/presets'
 // Registers world.atmosphere, which the jet and the buggy's wings read.
 import '../src/world/terrain/settings'
-import { FIXED_DT, initPhysics } from '../src/core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../src/core/physics'
 import { BUGGY_PRESETS } from '../src/vehicles/buggyParams'
 import { JET_PRESETS, jetNeutralThrottle } from '../src/vehicles/Jet'
 import * as buggy from '../tests/vehicles/miraScenarios'
@@ -546,9 +546,45 @@ const hoverTopSpeed = async () => {
   bed.run(60, () => { const v = h.body.linvel(); trace.push(Math.hypot(v.x, v.z)) })
   return { ...settle(trace, FIXED_DT), mass: h.body.mass() }
 }
+/**
+ * Full throttle from rest 20 m before the foot of an endless straight ramp of `deg` degrees, for
+ * 40 s. The ramp is both the terrain's height (the glide samples it) and a collider (the raw
+ * controller casts rays at it). Returns the horizontal speed over the last 5 s, with its sign
+ * uphill (negative when it slides back), and the height gained.
+ */
+const hoverClimb = async (deg: number) => {
+  const bed = await makeBed(), a = deg * THREE.MathUtils.DEG2RAD, t = Math.tan(a), L = 4000
+  bed.terrain.heightAt = (_x, z) => (z < 0 ? -z * t : 0)
+  const n = new THREE.Vector3(0, Math.cos(a), Math.sin(a)), d = new THREE.Vector3(0, Math.sin(a), -Math.cos(a))
+  const centre = d.multiplyScalar(L / 2).addScaledVector(n, -1)
+  bed.game.world.createCollider(RAPIER.ColliderDesc.cuboid(200, 1, L / 2).setTranslation(centre.x, centre.y, centre.z)
+    .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), a)).setFriction(1).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  const h = bed.add(new Hovercraft(bed.game, bed.terrain, new THREE.Vector3(0, 3, 20), 0))
+  h.isLocal = false
+  bed.run(2)
+  const y0 = h.body.translation().y
+  h.input.y = 1
+  const zs: number[] = []
+  bed.run(40, () => zs.push(h.body.translation().z))
+  const back = Math.round(5 / FIXED_DT)
+  return { speed: (zs[zs.length - 1 - back] - zs[zs.length - 1]) / 5, gained: h.body.translation().y - y0 }
+}
+/** The steepest ramp, to half a degree, on which full throttle is still climbing at 0.5 m/s or more after 40 s. */
+const hoverMaxGrade = async () => {
+  let lo = 0, hi = 70
+  while (hi - lo > .5) { const mid = (lo + hi) / 2; if ((await at(() => hoverClimb(mid))).speed >= .5) lo = mid; else hi = mid }
+  return lo
+}
 async function hovercraftReport(): Promise<VehicleReport> {
   const top = await at(hoverTopSpeed)
-  return { summary: { ...NO_SUMMARY, topSpeed: finite(top.top), toTop: finite(top.toTop) }, detail: [fig('Body mass', 'kg', top.mass)] }
+  const detail = [fig('Body mass', 'kg', top.mass)]
+  for (const deg of [10, 20, 30]) {
+    const c = await at(() => hoverClimb(deg))
+    detail.push(fig(`Full throttle up a ${deg} degree ramp: speed after 40 s (horizontal, uphill)`, 'm/s', c.speed))
+    detail.push(fig(`Full throttle up a ${deg} degree ramp: height gained in 40 s`, 'm', c.gained))
+  }
+  detail.push(fig('Steepest ramp still climbed at 0.5 m/s after 40 s', 'deg', await hoverMaxGrade()))
+  return { summary: { ...NO_SUMMARY, topSpeed: finite(top.top), toTop: finite(top.toTop) }, detail }
 }
 
 const vehicles: Record<string, { run: () => Promise<VehicleReport>; presets: readonly HandlingPreset[]; how: string }> = {
@@ -562,7 +598,7 @@ const vehicles: Record<string, { run: () => Promise<VehicleReport>; presets: rea
   },
   hovercraft: {
     run: hovercraftReport, presets: HOVER_PRESETS,
-    how: 'Top speed: full throttle from rest on the flat, gliding (thrust against drag). Braking and turn radius are not measured yet.',
+    how: 'Top speed: full throttle from rest on the flat, gliding (thrust against drag). Climbing: full throttle from rest up a straight ramp for 40 s. Braking and turn radius are not measured yet.',
   },
   'hovercraft liquids': {
     run: async () => ({ summary: NO_SUMMARY, detail: await liquids('hovercraft') }), presets: [{ name: 'default', description: '', values: {} }],
