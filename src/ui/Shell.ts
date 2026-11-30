@@ -430,11 +430,11 @@ export class Shell implements System {
       onSaveWorld: () => this.saveWorld(),
       // Phones keep one card open at a time; the query matches the sidebar's phone layout
       // (inspector/motion.css). Which cards are open survives a reload.
-      oneOpen: () => matchMedia(PHONE_SIDEBAR).matches,
-      // Phone-sized touch screens: one panel at a time, alone (phone-panels.css). Tablets and
-      // desktops keep the stack as it was.
+      oneOpen: () => this.touch.available || matchMedia(PHONE_SIDEBAR).matches,
+      // Touch screens: one panel at a time, alone (phone-panels.css). Tablets too since
+      // 30 November 2026 (the owner on an iPad mini); desktops keep the stack.
       closePanels: () => this.returnToDriving(),
-      phonePanels: () => this.touch.available && matchMedia(PHONE_SIDEBAR).matches,
+      phonePanels: () => this.touch.available,
       rememberOpen: 'mira.sidebar.open',
       // Under the Control tips switch: bring every tip back, for a player who wants them again.
       groupActions: group => {

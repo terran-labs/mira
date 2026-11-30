@@ -81,12 +81,13 @@ try {
     await head.tap(); await page.waitForTimeout(400)
     const openRadius = await page.locator('.world-inspector .wi-card.is-open').first().evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius))
     assert.equal(openRadius, shape.radii[0], `${name}: an open panel has the same corners as the rows`)
-    if (phone) {
+    // One panel at a time on every touch screen, tablets too (owner, 30 November 2026, iPad mini).
+    {
       assert.equal(await page.locator('.world-inspector.is-single').count(), 1, `${name}: a header opens one panel`)
       assert.equal(await page.locator('.world-inspector .wi-cards > .wi-card:visible').count(), 1, `${name}: the open panel is alone`)
     }
-    if (phone) {
-      // One panel on a phone: its own X is the way back to driving, and Close panels steps aside.
+    {
+      // One panel on a touch screen: its own X is the way back to driving, and Close panels steps aside.
       assert.ok(!(await page.locator('.panels-close').isVisible()), `${name}: Close panels hides while one panel is open`)
       const x = page.locator('.world-inspector .wi-card.is-open > .wi-card-close'), xBox = await x.boundingBox(), cardBox = await page.locator('.world-inspector .wi-card.is-open').boundingBox()
       assert.ok(xBox.width >= 48 && xBox.height >= 48, `${name}: the panel's X is a 48 px target ${JSON.stringify(xBox)}`)
@@ -96,7 +97,7 @@ try {
       assert.ok(await show.isVisible(), `${name}: the panel's X returns to driving with Show panels back`)
       await show.tap(); await panels.waitFor({ state: 'visible' }); await arrived(page)
       await head.tap(); await page.waitForTimeout(400)
-    } else assert.ok(await page.locator('.panels-close').isVisible(), `${name}: Close panels shows with a panel open`)
+    }
     await head.tap(); await page.waitForTimeout(400)
     assert.equal(await page.locator('.world-inspector .wi-card.is-open').count(), 0, `${name}: the panel's header closes it again`)
 

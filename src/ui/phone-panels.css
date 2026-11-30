@@ -72,27 +72,32 @@ html .mira-shell.exploration-ui.has-touch .world-inspector .panels-close .nav-ch
   }
   html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .world-inspector { transform-origin: calc(var(--thumb-pair-width) / 2) calc(100% - var(--thumb-top) - var(--thumb-gap) - 18px + var(--edge-bottom)); }
 
-  /* ---- One panel: the open card alone, the whole height of the stack. Its header still
-     sticks (inspector/motion.css), now with the x that goes back to the list. ---- */
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single :is(.rail-command, .rail-foot),
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > :not(.is-open) { display: none; }
-  /* The open card fills the stack exactly and its body is the one scroller, below the title, so
-     nothing ever passes under the title and it needs no fill of its own: it is the card's own
-     glass, no darker (the owner, 21 November 2026: "much darker bars than they should"). The
-     stack itself has nothing left to scroll, so there is still one scrolling box on screen. */
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards { overflow: hidden; }
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open { min-height: 0; height: 100%; flex: 1 1 auto; display: flex; flex-direction: column; overflow: clip; }
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open > .wi-body { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open > .wi-head { position: relative; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 0; }
-  /* The open panel's own X (Inspector.panelClose, the shared .card-close) in its upper right is
-     the way back to driving (the owner, 22 November 2026), so Close panels steps aside and its
-     row's height goes to the panel. Tapping the title still goes back to the list. */
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single > .panels-close { display: none; }
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open { position: relative; }
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .wi-card-close { display: inline-flex; position: absolute; z-index: 3; top: max(0px, calc((var(--wi-head, 48px) - 48px) / 2)); right: 4px; }
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .wi-head { padding-right: 56px; }
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .wi-head .wi-chev { display: none; }
 }
+
+/* Touch screens of every size (owner, 30 November 2026, iPad mini: "you should also only show one
+   card at a time. When I expand a card, the other card should disappear until that card is
+   closed"): the single-panel rules below were phone-only. .is-single is set only on touch
+   screens (Shell's phonePanels). */
+/* ---- One panel: the open card alone, the whole height of the stack. Its header still
+   sticks (inspector/motion.css), now with the x that goes back to the list. ---- */
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single :is(.rail-command, .rail-foot),
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > :not(.is-open) { display: none; }
+/* The open card fills the stack exactly and its body is the one scroller, below the title, so
+   nothing ever passes under the title and it needs no fill of its own: it is the card's own
+   glass, no darker (the owner, 21 November 2026: "much darker bars than they should"). The
+   stack itself has nothing left to scroll, so there is still one scrolling box on screen. */
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards { overflow: hidden; }
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open { min-height: 0; height: 100%; flex: 1 1 auto; display: flex; flex-direction: column; overflow: clip; }
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open > .wi-body { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open > .wi-head { position: relative; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 0; }
+/* The open panel's own X (Inspector.panelClose, the shared .card-close) in its upper right is
+   the way back to driving (the owner, 22 November 2026), so Close panels steps aside and its
+   row's height goes to the panel. Tapping the title still goes back to the list. */
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single > .panels-close { display: none; }
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open { position: relative; }
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .wi-card-close { display: inline-flex; position: absolute; z-index: 3; top: max(0px, calc((var(--wi-head, 48px) - 48px) / 2)); right: 4px; }
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .wi-head { padding-right: 56px; }
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .wi-head .wi-chev { display: none; }
 
 /* Phones on their side: the limit is height, not width. The stack is a right-hand column
    (left-handed: left), Close panels at its foot by the thumb, and the game stays in view.
@@ -137,11 +142,6 @@ html .mira-shell.exploration-ui.has-touch .world-inspector .panels-close.panels-
   /* Upright, the list as tall as its names, so Close panels sits right under the last; longer
      than the screen, it still runs to the bottom edge. */
   html .mira-shell.exploration-ui.has-touch .world-inspector:not(.is-single) .wi-cards { flex: 0 1 auto; }
-  /* Chat alone on screen: the log fills the card and the field sits at its foot, one line or several. */
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .chat-body { display: flex; flex-direction: column; overflow: hidden; }
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .chat-body > * { flex: none; }
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .chat-body > .chat-log { flex: 1 1 auto; height: auto; min-height: 72px; }
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .chat-body > .chat-form { margin-top: auto; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
   /* Rotated a quarter turn to the right (it reads top to bottom), left of the names. */
@@ -164,3 +164,8 @@ html .mira-shell.exploration-ui.has-touch .world-inspector .panels-close.panels-
   html .mira-shell.exploration-ui.has-touch .world-inspector:not(.is-single) .wi-cards { padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom, 0px)); scroll-padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom, 0px)); }
   html .mira-shell.exploration-ui.has-touch .world-inspector:not(.is-single) .wi-cards { flex: 1 1 auto; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 }
+/* Chat alone on screen: the log fills the card and the field sits at its foot, one line or several. */
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .chat-body { display: flex; flex-direction: column; overflow: hidden; }
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .chat-body > * { flex: none; }
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .chat-body > .chat-log { flex: 1 1 auto; height: auto; min-height: 72px; }
+html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .chat-body > .chat-form { margin-top: auto; }

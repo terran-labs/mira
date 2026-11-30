@@ -20,10 +20,11 @@
     background: rgb(255 255 255 / .9); box-shadow: 0 0 6px rgb(255 255 255 / .55), 0 0 1px rgb(0 0 0 / .6);
     opacity: 0; transition: opacity .18s ease;
   }
-  .mira-shell.exploration-ui .world-inspector > .rail-resize:is(:hover, .is-dragging) > .rail-resize-bar { opacity: 1; }
+  .mira-shell.exploration-ui .world-inspector > .rail-resize.is-dragging > .rail-resize-bar { opacity: 1; }
+  @media (hover: hover) { .mira-shell.exploration-ui:not(.has-touch) .world-inspector > .rail-resize:hover > .rail-resize-bar { opacity: 1; } }
   .mira-shell.exploration-ui .world-inspector > .rail-resize:focus-visible > .rail-resize-bar { opacity: 1; outline: 2px solid white; outline-offset: 2px; }
-  /* Touch tablets have no hover: a faint bar is always there to find. */
-  .mira-shell.exploration-ui.has-touch .world-inspector > .rail-resize > .rail-resize-bar { opacity: .35; }
+  /* Touch: shown only while it is being dragged (owner, 30 November 2026). */
+  .mira-shell.exploration-ui.has-touch .world-inspector > .rail-resize > .rail-resize-bar { opacity: 0; }
   .mira-shell.exploration-ui.has-touch .world-inspector > .rail-resize.is-dragging > .rail-resize-bar { opacity: 1; }
   /* A left-handed column (left side): the handle is on its right edge. */
   .mira-shell.exploration-ui .world-inspector > .rail-resize.on-left { left: auto; right: -8px; }
