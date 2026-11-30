@@ -29,3 +29,17 @@ describe('contextual help', () => {
     expect(helpEntries({ ...base, touch: true, kind: 'buggy', sunk: 'zorb', canFlip: true }).map(e => e.caps[0])).toEqual(['ZORB', 'FLIP'])
   })
 })
+
+describe('Space to fly', () => {
+  // Owner, 30 November 2026: a slow jet hovering near the ground is told how to fly.
+  const base = { kind: 'jet', touch: false, locked: true, zorbed: false, flight: false, canFlip: false, sunk: null, liftOff: false, jetIntro: false } as const
+  it('shows for a slow hovering jet near the ground, as a prompt', () => {
+    const row = helpEntries({ ...base, toFly: true }).find(e => e.id === 'fly')
+    expect(row?.kind).toBe('prompt'); expect(row?.caps).toEqual(['Space'])
+  })
+  it('does not show in flight, sunk, or for other vehicles', () => {
+    expect(helpEntries({ ...base, toFly: true, flight: true }).some(e => e.id === 'fly')).toBe(false)
+    expect(helpEntries({ ...base, toFly: true, sunk: 'zorb' }).some(e => e.id === 'fly')).toBe(false)
+    expect(helpEntries({ ...base, toFly: true, kind: 'buggy' }).some(e => e.id === 'fly')).toBe(false)
+  })
+})
