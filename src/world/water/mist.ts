@@ -9,6 +9,8 @@
  */
 import * as THREE from 'three/webgpu'
 import { attribute, float, fract, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { defineParam } from '../../../shared/params'
+import { liquidDaylightNode } from './daylight'
 import { windDrift } from '../weather'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 
@@ -30,6 +32,16 @@ function hash(i: number): number {
 
 const LIFETIME = 5
 
+/**
+ * How much mist rises at the foot of a waterfall, 0 for none. Off by default since 30 November
+ * 2026: the owner saw one glowing white ball on a river at night ("If these particle effects
+ * were supposed to be mist rising off a waterfall, you failed spectacularly. Make them a lot
+ * better or remove them entirely"). The sprites were unlit, so they glowed at night, and a few
+ * dozen large discs overlapped into one solid puff. They now dim with the daylight (squared:
+ * 0.09 at night) and this scales them; a proper volumetric mist is future work.
+ */
+export const waterfallMist = defineParam({ id: 'water.fallMist', label: 'Waterfall mist', group: 'Water', scope: 'client', default: 0, min: 0, max: 1, step: 0.05 })
+
 export class WaterfallMist {
   private mesh: THREE.Mesh | null = null
   private falls: readonly Fall[] = []
@@ -37,6 +49,7 @@ export class WaterfallMist {
   private readonly wind = uniform(new THREE.Vector2())
   private readonly camera = uniform(new THREE.Vector2())
   private readonly tile = uniform(1)
+  private readonly strength = uniform(0)
 
   constructor(private readonly parent: THREE.Object3D) {}
 
@@ -94,8 +107,8 @@ export class WaterfallMist {
     material.scaleNode = vec2(size, size)
     const disc = float(1).sub(smoothstep(0.05, 0.5, uv().sub(0.5).length()))
     const fade = smoothstep(0, 0.15, age).mul(float(1).sub(smoothstep(0.4, 1, age)))
-    material.opacityNode = disc.mul(fade).mul(config.z).mul(0.32)
-    material.colorNode = vec3(0.93, 0.97, 1)
+    material.opacityNode = disc.mul(fade).mul(config.z).mul(0.32).mul(this.strength)
+    material.colorNode = vec3(0.93, 0.97, 1).mul(liquidDaylightNode.mul(liquidDaylightNode))
     this.mesh = new THREE.Mesh(geometry, material)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 2
@@ -108,6 +121,8 @@ export class WaterfallMist {
 
   update(dt: number, cameraX: number, cameraZ: number, cameraY = 0): void {
     this.clock.value += dt
+    this.strength.value = waterfallMist.value
+    if (this.mesh) this.mesh.visible = waterfallMist.value > 0
     // The wind where the camera is: mist is only seen nearby, and one sample keeps it one draw.
     windDrift(cameraX, cameraY, cameraZ, this.drift)
     this.wind.value.set(this.drift.x, this.drift.z)
