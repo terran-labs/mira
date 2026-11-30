@@ -6,7 +6,7 @@
 import { worldGravity, worldSeed } from '../../../shared/params'
 import { WAVE_COUNT, buildWaves, shoalFactor, wavePhases, waveOffset, waveSlope, waveVerticalSpeed, type WaveComponent, type WaveSet } from '../../../shared/water/waves'
 import { prevailingWindHeading, prevailingWindStrength, weatherTime, windDirection } from '../weather'
-import { waterWaveHeight, waterWaveLength, waterWaves, waterWaveTurn } from './params'
+import { waterWaveHeight, waterWaveLength, waterWaveTurn } from './params'
 
 /**
  * Sea grid lines per tile side; terrain/volcanics.ts builds the sea mesh from it.
@@ -91,9 +91,9 @@ class SeaWaves {
     this.phaseTime = Number.NaN
   }
 
-  /** True when the new sea is on. */
+  /** Always on: the classic flat sea is gone. */
   get enabled(): boolean {
-    return waterWaves.value
+    return true
   }
 
   /** The fan built for the wind heading at weather time k * FAN_SECONDS. */
@@ -178,7 +178,6 @@ class SeaWaves {
    * deep water displacement scaled down in the shallows. 0 when the waves are off.
    */
   offsetAt(x: number, z: number, ground: number, level: number): number {
-    if (!waterWaves.value) return 0
     const set = this.waves
     if (set.amplitude <= 0) return 0
     return waveScale() * shoalFactor(level - ground, set.dominantLength) * waveOffset(set, this.phasesNow(), x, z)
@@ -186,18 +185,12 @@ class SeaWaves {
 
   /** Vertical speed of the surface at (x, z), m/s, shoaled like the height. */
   verticalSpeedAt(x: number, z: number, ground: number, level: number): number {
-    if (!waterWaves.value) return 0
     const set = this.waves
     return waveScale() * shoalFactor(level - ground, set.dominantLength) * waveVerticalSpeed(set, this.phasesNow(), x, z)
   }
 
   /** Surface slope in deep water (dh/dx, dh/dz), every component. */
   slopeAt(x: number, z: number, out = { x: 0, z: 0 }): { x: number; z: number } {
-    if (!waterWaves.value) {
-      out.x = 0
-      out.z = 0
-      return out
-    }
     waveSlope(this.waves, this.phasesNow(), x, z, out)
     const k = waveScale()
     out.x *= k

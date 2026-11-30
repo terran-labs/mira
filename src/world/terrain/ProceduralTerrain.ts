@@ -19,7 +19,7 @@ import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { waterRiverLines } from '../water/falls'
 import { seaWaves, setWaterClock } from '../water/seaWaves'
 import { configureLiquidWaves, liquidWaveOffset, liquidWaveSpeed, type LiquidBody } from '../water/liquidWaves'
-import { waterRiverMaxSpeed, waterSeaFrozen, waterWaves } from '../water/params'
+import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { type TerrainData, generateTerrain } from './generate'
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
@@ -654,7 +654,7 @@ export class ProceduralTerrain implements Terrain {
   }
   /** See Terrain.mapColourKey: the inputs of mapColourAt's bake, read without baking. */
   mapColourKey(): string {
-    return `${this.version}:${seaLevel()}:${worldSeaKind.value}:${this.iceTop}:${waterWaves.value}`
+    return `${this.version}:${seaLevel()}:${worldSeaKind.value}:${this.iceTop}`
   }
   private mapGrid: Uint32Array | null = null
   private mapKey = ''

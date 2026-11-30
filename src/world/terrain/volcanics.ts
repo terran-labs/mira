@@ -30,7 +30,7 @@ import { createSeaIceMaterial, seaFrozen } from './seaIce'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, worldSeaKind } from './settings'
 import { type RiverDrop, riverSpeed } from './lava'
-import { waterRiverMaxSpeed, waterSeaFrozen, waterWaves } from '../water/params'
+import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { SEA_GRID } from '../water/seaWaves'
 import { CLIPMAP_LAYOUTS, Clipmap, clipmapReach } from '../water/clipmap'
 import { qualityLevel } from '../../core/quality'
@@ -196,7 +196,6 @@ export class Volcanics implements System {
   private readonly group = new THREE.Group()
   // Both looks of the sea are built once and swapped, so changing the sea is instant.
   private readonly lavaSea = createLavaMaterial({ shoreline: true, far: true, clipmap: true })
-  private readonly waterSea: Liquid = createWaterMaterial(true)
   private readonly lavaStill = createLavaMaterial({ shoreline: true })
   private readonly lavaRiver = createLavaMaterial({ river: true, shoreline: true })
   private readonly waterStill: Liquid = createWaterMaterial(false)
@@ -269,7 +268,7 @@ export class Volcanics implements System {
     const data: TerrainData = this.sampler.data
     const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
 
-    this.builtNew = waterWaves.value
+    this.builtNew = true
     this.builtGravity = worldGravity.value
     this.builtRiverSpeed = waterRiverMaxSpeed.value
     const palette = paletteFor(data.settings.look)
@@ -438,7 +437,7 @@ export class Volcanics implements System {
     if (this.seaIsLava) return this.lavaSea.material
     // A frozen sea is a sheet of ice on the same meshes (seaIce.ts).
     if (seaFrozen()) return this.seaIce
-    return waterWaves.value ? this.newSea.material : this.waterSea.material
+    return this.newSea.material
   }
 
   /** Place the sea clipmap and drawn-sea lens band after the camera moves so both stay on the current frame. */
@@ -474,12 +473,10 @@ export class Volcanics implements System {
     // frame. The bed texture and the river mouths bake the level in, so they rebuild once,
     // when it has settled.
     const level = seaLevel()
-    // The new water rebuilds the rivers and pools, so switching it rebuilds everything.
-    if (waterWaves.value !== this.builtNew || (this.builtNew &&
-      (worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
-        (level !== this.builtSea && seaSettled()))) ||
-      // The clipmap's layout follows the quality level; the old water uses chunks, lava does not.
-      (Math.round(qualityLevel.value) !== this.bodyLevel) || (!this.builtNew && this.seaIsLava !== this.builtLavaSea)) this.rebuild()
+    // Gravity, river speed and a settled sea level are baked into the rivers and pools; the
+    // clipmap's layout follows the quality level.
+    if (worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
+      (level !== this.builtSea && seaSettled()) || Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuild()
     if (!this.cameraLed) this.place()
     // The sea kind is a live slider: swap the look the moment it changes.
     const want = this.seaMaterial()
@@ -501,7 +498,6 @@ export class Volcanics implements System {
     const over = this.exposure() / Math.max(1e-3, this.dayExposure())
     const dim = over > 1 ? 1 / (over * 0.8 + 0.2) : 1
     this.lavaSea.update(dt, level, dim)
-    this.waterSea.update(dt, level)
     if (this.builtNew) {
       this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0)
       for (const w of [this.newSea, this.newStill, this.newRiver]) w.setEnvironment(this.scene.environment)
@@ -552,7 +548,7 @@ export class Volcanics implements System {
     this.emitters.dispose()
     this.ambient.dispose()
     this.scene.remove(this.group)
-    for (const l of [this.lavaSea, this.waterSea, this.lavaStill, this.lavaRiver, this.waterStill, this.newSea, this.newStill, this.newRiver]) l.material.dispose()
+    for (const l of [this.lavaSea, this.lavaStill, this.lavaRiver, this.waterStill, this.newSea, this.newStill, this.newRiver]) l.material.dispose()
     this.seaIce.dispose()
     this.seaIceClip.dispose()
   }

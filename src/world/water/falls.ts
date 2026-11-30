@@ -2,7 +2,6 @@ import * as THREE from 'three/webgpu'
 import { abs, float, materialColor, max, mix, mx_noise_float, smoothstep, time, uv, vec3 } from 'three/tsl'
 import { DROP_FALL, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { KIND_VOLCANIC } from '../terrain/settings'
-import { waterWaves } from './params'
 
 type Point = { x: number; y: number; z: number }
 type Ground = { heightAt(x: number, z: number): number }
@@ -92,7 +91,7 @@ export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number): r
  * meaning each river's planned line (lava rivers, and the old water, are drawn on those).
  */
 export function waterRiverLines(data: { lava: LavaFeatures; settings: { kind: number; dry: number } }, ground: Ground, sea: number): readonly (readonly Point[])[] | undefined {
-  if (data.settings.kind === KIND_VOLCANIC || !waterWaves.value) return undefined
+  if (data.settings.kind === KIND_VOLCANIC) return undefined
   return drapedRivers(data.lava, ground, data.settings.dry ? -Infinity : sea)
 }
 

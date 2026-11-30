@@ -9,7 +9,7 @@ import {
 import { prevailingWindBaseHeading, setWeatherClock, storminess, windDirection, windSpeed, gustiness } from '../../src/world/weather'
 
 const RESET_IDS = [
-  'water.waves', 'water.chop', 'water.gusts', 'water.detail', 'water.waveVisual',
+  'water.chop', 'water.gusts', 'water.detail', 'water.waveVisual',
   'water.waveHeight', 'water.waveTurn', 'weather.storminess', 'weather.windSpeed',
   'weather.gustiness', 'weather.windDirection', 'world.atmosphere', 'world.seed',
 ]
@@ -35,7 +35,6 @@ const installClocks = (tFn: () => number, twFn: () => number = tFn) => {
 
 describe('sea following the prevailing wind', () => {
   it('never steps: the surface is continuous across a change of wave fans', () => {
-    params.set('water.waves', true, 'local')
     seaWaves.configure(2048, 11)
     let t = 0
     installClocks(() => t)

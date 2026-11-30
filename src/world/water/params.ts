@@ -7,12 +7,7 @@ import { WAVE_MAX_HEIGHT } from '../../../shared/water/waves'
 
 const P = { group: 'Water', scope: 'world' as const }
 
-/**
- * Which water system draws the liquids: on, the current surface (clipmap sea with waves, lakes
- * and rivers, shoreline foam); off, the classic chunked look. Not a wave height: for calm water
- * set water.waveHeight and water.chop to 0. The id stays water.waves so saved settings load.
- */
-export const waterWaves = defineParam({ ...P, id: 'water.waves', label: 'Current water (off: classic look)', default: true })
+/** The classic water look and its switch were removed on 30 November 2026 (owner: "We're going with the new water"). */
 /**
  * Metres of water after which a tenth of the light from the bed survives (Beer-Lambert, along
  * the refracted sight line). 15 since #77 (was 10): a metre of water keeps about four fifths, so
@@ -129,6 +124,6 @@ export const waterRiverMaxSpeed = defineParam({
 export function applyWaterQuery(search: string = typeof location === 'undefined' ? '' : location.search): void {
   if (new URLSearchParams(search).get('water') !== '1') return
   for (const [id, value] of Object.entries({
-    'world.seaKind': 1, 'terrain.fords': 1, 'water.waves': true, 'water.sinking': true, 'water.underwater': true, 'water.ripples': true, 'water.spray': true,
+    'world.seaKind': 1, 'terrain.fords': 1, 'water.sinking': true, 'water.underwater': true, 'water.ripples': true, 'water.spray': true,
   })) params.set(id, value, 'local')
 }
