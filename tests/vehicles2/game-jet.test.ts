@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { DETAIL_HYSTERESIS, detailDistances } from '../../src/vehicles/skins/mergeStatic'
 import * as THREE from 'three/webgpu'
 import { GameJet, jetArticulation } from '../../src/vehicles/jetgen/GameJet'
-import { Builder, GROUND_Y } from '../../src/vehicles/jetgen/shapes'
+import { Builder, COLLAR, GROUND_Y, PETAL } from '../../src/vehicles/jetgen/shapes'
 import { MK2_FITTINGS } from '../../src/vehicles/jetgen/shipped'
 import { roleOf } from '../../src/vehicles/skins/showroom'
 
@@ -298,6 +298,67 @@ describe('Mk2 thrust plume', () => {
     jet.setColors('#123456', '#00ff80')
     expect((jet.plume.mesh.userData.plumeColor as THREE.Color).getHexString()).toBe('00ff80')
     jet.dispose()
+  })
+
+  // Issue 81: the central cone looked larger than the petals round it.
+  it('keeps every rear cone inside its deflector at every throttle', () => {
+    const jet = new GameJet(), b = new Builder(.6, true, true); jet.design.build(b); void b.pieces
+    const g = b.gimbal!, geometry = jet.plume.mesh.geometry
+    const where = geometry.getAttribute('plume'), radial = geometry.getAttribute('radial')
+    let checked = 0
+    for (let i = 0; i < where.count; i++) {
+      if (where.getY(i) !== 0) continue
+      const side = where.getZ(i), n = MK2_FITTINGS.nozzles.find(f => Math.sign(Math.round(f.x)) === side)!
+      // The main petals' exit is an oval of the lip's half sizes; a collar's is round.
+      const [ax, ay] = side === 0 ? [PETAL.exit * g.halfWidth, PETAL.exit * g.halfHeight] : [COLLAR.exit * n.r, COLLAR.exit * n.r]
+      expect((radial.getX(i) / ax) ** 2 + (radial.getY(i) / ay) ** 2).toBeLessThanOrEqual(1)
+      checked++
+    }
+    expect(checked).toBeGreaterThan(100)
+    // The shader only narrows the cones from there: their width never passes the designed one.
+    for (let t = 0; t <= 1; t += .05) for (const hover of [true, false]) {
+      jet.update(hover ? 1 : 0, t, new THREE.Vector3(), hover)
+      for (const w of jet.plume.width) expect(w).toBeLessThanOrEqual(1)
+    }
+    b.pieces.forEach(q => q.geometry.dispose()); b.flaps.forEach(f => f.geometry.dispose()); jet.dispose()
+  })
+
+  it('turns each thruster to a propulsor only under water, and sheds bubbles only then', async () => {
+    const { submergedThrusters } = await import('../../src/vehicles/thrusterOutlets')
+    const jet = new GameJet(); jet.update(1, .5, new THREE.Vector3(), true); jet.object.updateMatrixWorld(true)
+    const settle = (water: Parameters<typeof jet.plume.setWater>[0]) => { for (let i = 0; i < 60; i++) jet.plume.setWater(water, 1 / 60) }
+    settle(undefined)
+    expect([...jet.plume.submerged.rear, ...jet.plume.submerged.ports].every(w => w === 0)).toBe(true)
+    settle({ liquidHeightAt: () => 5, liquidKindAt: () => 'water' })
+    expect(jet.plume.submerged.rear.every(w => w > .99)).toBe(true); expect(jet.plume.submerged.ports.slice(0, 3).every(w => w > .99)).toBe(true)
+    expect(submergedThrusters.has(jet.plume)).toBe(true)
+    let outlets = 0; jet.plume.forEachOutlet((...a) => { outlets++; for (const n of a) expect(Number.isFinite(n)).toBe(true) }); expect(outlets).toBeGreaterThan(0)
+    settle({ liquidHeightAt: () => 5, liquidKindAt: () => 'lava' })
+    expect(jet.plume.submerged.rear.every(w => w < .01)).toBe(true); expect(submergedThrusters.has(jet.plume)).toBe(false)
+    settle({ liquidHeightAt: () => 5, liquidKindAt: () => 'water' }); jet.dispose()
+    expect(submergedThrusters.has(jet.plume)).toBe(false)
+  })
+
+  it('eases through throttle and hover to flight without a jump, at any frame rate', () => {
+    for (const fps of [30, 144]) {
+      const jet = new GameJet(), v = new THREE.Vector3(), dt = 1 / fps
+      jet.update(1, .2, v, true, dt)
+      let last = [...jet.plume.levels, ...jet.plume.width]
+      const frames = (n: number, hover: boolean, throttle: number) => {
+        for (let i = 0; i < n; i++) {
+          jet.update(hover ? 1 : 0, throttle, v, hover, dt)
+          const now = [...jet.plume.levels, ...jet.plume.width]
+          // At most this much a frame at 30 fps, and less the higher the rate.
+          now.forEach((x, k) => expect(Math.abs(x - last[k])).toBeLessThan(.35 * 30 / fps))
+          last = now
+        }
+      }
+      frames(fps * 2, false, .9)
+      expect(jet.plume.levels[3]).toBeLessThan(.01); expect(jet.plume.levels[0]).toBeGreaterThan(.8)
+      frames(fps * 2, true, .4)
+      expect(jet.plume.levels[1]).toBeCloseTo(.3, 2)
+      jet.dispose()
+    }
   })
 })
 

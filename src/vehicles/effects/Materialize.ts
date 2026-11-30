@@ -21,7 +21,12 @@
  * order of this system against the vehicle in `game.add` matters. On release the body type it
  * had is restored with zero velocity, and it drops under ordinary physics. A vehicle switched
  * in while moving passes `carry`: it is held at its own height if that is higher (a switch in
- * mid-air stays there) and released with the velocity and yaw rate it arrived with.
+ * mid-air stays there) and released with the velocity and yaw rate it arrived with. One that
+ * carries more than `materialize.movingSpeed` is not held at all (issue 83): it keeps moving
+ * under the player's control, the cloud travels with it (every puff inherits the motion of the
+ * cloud's centre, measured frame to frame, so a remote copy's cloud travels too) and on release
+ * it bursts every way round the vehicle like a small firework (`materialize.firework`). Under
+ * water the hold point is over the bed, not the surface (seabedFloor).
  *
  * Input and tagging. Vehicle.fixedUpdate ignores new controls while the
  * `vehicle.object.userData.materializing` flag is true. Networking uses the same flag to
@@ -53,7 +58,7 @@ import {graphicsLevel,levelNumber} from '../../core/quality'
 import {effectNoise} from './index'
 import {ParticleBatch} from './ParticleBatch'
 import type {Sprite} from './sprites'
-import {materializeArcs,materializeBrightness,materializeCloudSize,materializeHold,materializeHover} from './materializeParams'
+import {materializeArcs,materializeBrightness,materializeCloudSize,materializeFirework,materializeHold,materializeHover,materializeMovingSpeed} from './materializeParams'
 import {ArrivalLook} from './arrivalLook'
 import {registerAcrossWater,unregisterAcrossWater} from '../../world/water/acrossSurface'
 
@@ -104,6 +109,13 @@ interface Hold {
   departing:boolean
   /** performance.now() at `begin`: every hold ends by wall-clock time too (see WALL_SLACK). */
   wallStart:number
+  /**
+   * How the cloud's centre is moving, m/s, eased from its frame to frame motion (a remote copy's
+   * too): every puff inherits it, so the cloud travels with a vehicle that arrives at speed.
+   */
+  motion:T.Vector3
+  /** The centre last frame, for `motion`; NaN until the first frame. */
+  last:T.Vector3
   done:(()=>void)[]
 }
 
@@ -111,6 +123,8 @@ const UP=new T.Vector3(0,1,0)
 const forward=new T.Vector3(),q=new T.Quaternion(),cuePoint=new T.Vector3()
 // Scratch for emission; each is written and read inside one emit call.
 const at=new T.Vector3(),velocity=new T.Vector3(),tint=new T.Color()
+/** The motion every puff emitted now inherits (the hold's `motion`), zero between holds. */
+const inherited=new T.Vector3()
 
 /** Particle slots by graphics level (safe, mobile, desktop). */
 export const CLOUD_SLOTS=[32,96,160] as const
@@ -145,6 +159,21 @@ export function arrivalLevel(touch=touchDevice):number {
 }
 const reducedMotion=()=>{try{return typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches}catch{return false}}
 const bodyTint=new T.Color(),accentTint=new T.Color()
+/** Seconds over which the cloud's inherited motion follows its vehicle's. */
+const MOTION_EASE=.08
+/** A centre that jumps faster than this (a world seam, a teleport) is not motion. */
+const MOTION_LIMIT=250
+
+/**
+ * The surface a vehicle at (x, y, z) stands on for a switch or an arrival: the ground, or the
+ * liquid's surface when that is higher, except under water, where the bed is the floor, so a
+ * vehicle switched on the sea bed arrives on the bed (issue 81). Lava still lifts it out on top.
+ */
+export function seabedFloor(terrain:Pick<Terrain,'heightAt'|'liquidHeightAt'|'liquidKindAt'>,x:number,z:number,y:number):number {
+  const ground=terrain.heightAt(x,z),liquid=terrain.liquidHeightAt?.(x,z)??-Infinity
+  if(Number.isFinite(y)&&y<liquid&&terrain.liquidKindAt?.(x,z)==='water')return ground
+  return Math.max(ground,liquid)
+}
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -325,17 +354,28 @@ export class Materialize implements System {
     const seconds=Math.max(0,options.holdSeconds??materializeHold.value)
     const hover=Math.max(0,options.hover??materializeHover.value)
     const body=vehicle.body
+    const carry=options.carry
+    // A switch at speed is not held: the vehicle carries on, its cloud travelling with it.
+    const moving=!!carry&&Math.hypot(carry.linvel.x,carry.linvel.y,carry.linvel.z)>Number(materializeMovingSpeed.value)
+    const holds=(options.hold??true)&&!moving
     let hold=this.find(vehicle)
     if(hold)this.cue('materializeCancel',hold)
+    if(hold&&hold.holds&&!holds){
+      // Held by an earlier arrival, now let go where it is.
+      if(this.alive(hold)&&body.bodyType()!==hold.type)body.setBodyType(hold.type,true)
+      delete vehicle.object.userData.materializing
+      hold.holds=false
+    }
     if(!hold){
-      hold={vehicle,type:body.bodyType(),holds:options.hold??true,point:new T.Vector3(),rotation:new T.Quaternion(),elapsed:0,seconds,done:[],owed:0,shown:0,linvel:new T.Vector3(),angvel:new T.Vector3(),look:null,departing:false,wallStart:0}
+      hold={vehicle,type:body.bodyType(),holds,point:new T.Vector3(),rotation:new T.Quaternion(),elapsed:0,seconds,done:[],owed:0,shown:0,linvel:new T.Vector3(),angvel:new T.Vector3(),look:null,departing:false,wallStart:0,motion:new T.Vector3(),last:new T.Vector3(NaN,NaN,NaN)}
       this.holds.push(hold)
     }
     hold.elapsed=0;hold.seconds=seconds;hold.wallStart=now()
+    hold.last.set(NaN,NaN,NaN)
+    if(moving&&carry)hold.motion.copy(carry.linvel);else if(!carry)hold.motion.set(0,0,0)
     const t=body.translation(),at=options.at??t
-    const surface=Math.max(this.terrain.heightAt(at.x,at.z),this.terrain.liquidHeightAt?.(at.x,at.z)??-Infinity)
+    const surface=seabedFloor(this.terrain,at.x,at.z,at.y)
     hold.point.set(at.x,surface+restHeight(vehicle)+hover,at.z)
-    const carry=options.carry
     if(carry){
       if(Number.isFinite(at.y))hold.point.y=Math.max(hold.point.y,at.y)
       hold.linvel.copy(carry.linvel);hold.angvel.copy(carry.angvel)
@@ -415,15 +455,28 @@ export class Materialize implements System {
       hold.shown+=dt
       hold.owed+=rate*dt*Math.min(1,hold.shown/FADE_IN)
       const centre=hold.holds?hold.point:hold.vehicle.object.position
+      this.track(hold,centre,dt)
+      inherited.copy(hold.motion)
       this.colorsOf(hold.vehicle)
       // Arriving, the cloud is drawn in; departing, it drifts out, at half the rate.
       if(hold.departing)hold.owed-=rate*dt*.5*Math.min(1,hold.shown/FADE_IN)
       while(hold.owed>=1){hold.owed--;this.puff(centre,hold.departing)}
+      inherited.set(0,0,0)
       if(arcs>0&&this.noise()<arcs*dt*30)this.arc(centre)
       if(hold.look){hold.look.centre.copy(centre);this.progress.set(hold.look,hold.seconds>0?Math.min(1,hold.elapsed/hold.seconds):1)}
     }
     cloud.mesh.visible=this.clock<this.aliveUntil
     this.updateLooks(wallDt)
+  }
+
+  /** Ease the cloud's inherited motion toward its centre's motion this frame. */
+  private track(hold:Hold,centre:T.Vector3,dt:number):void {
+    if(hold.holds){hold.motion.set(0,0,0);hold.last.copy(centre);return}
+    if(dt>1e-4&&Number.isFinite(hold.last.x)){
+      velocity.subVectors(centre,hold.last).divideScalar(dt)
+      if(velocity.length()<MOTION_LIMIT)hold.motion.lerp(velocity,1-Math.exp(-dt/MOTION_EASE))
+    }
+    hold.last.copy(centre)
   }
 
   /** Hold progress per look, written in update and read by updateLooks. */
@@ -472,7 +525,16 @@ export class Materialize implements System {
     const size=Number(materializeCloudSize.value),angle=this.noise()*Math.PI*2
     const motion=this.calm?.3:1
     const life=burst?BURST_LIFE*(.7+this.noise()*.6):CLOUD_LIFE*(.8+this.noise()*.4)
-    if(burst){
+    const speed=inherited.length()
+    if(burst&&speed>Number(materializeMovingSpeed.value)){
+      // A moving arrival lets go as a small firework: a shell thrown out every way round the
+      // vehicle, travelling on with it as it spreads and thins.
+      const u=this.noise()*2-1,s=Math.sqrt(1-u*u),radius=.6*size*Math.sqrt(this.noise())
+      const dx=Math.cos(angle)*s,dz=Math.sin(angle)*s
+      at.set(centre.x+dx*radius,centre.y+u*radius,centre.z+dz*radius)
+      const out=(4+this.noise()*4)*motion*Number(materializeFirework.value)
+      velocity.set(dx*out,u*out+.6*motion,dz*out)
+    }else if(burst){
       const radius=1.4*size*Math.sqrt(this.noise())
       at.set(centre.x+Math.cos(angle)*radius,centre.y+(this.noise()-.45)*1.3*size,centre.z+Math.sin(angle)*radius)
       const out=(2.5+this.noise()*3)*motion
@@ -485,6 +547,7 @@ export class Materialize implements System {
       const pull=radius*.8/life*motion,swirl=1.4*size*motion
       velocity.set(-cx*pull-cz*swirl,-lift*radius*.6*.8/life*motion,-cz*pull+cx*swirl)
     }
+    velocity.add(inherited)
     // Fewer, larger puffs at the safe level keep the same coverage.
     const scale=this.level===0?1.6:this.level===1?1.2:1
     const grow=burst?1.6:-.6*size
@@ -543,7 +606,9 @@ export class Materialize implements System {
       const n=Math.ceil(this.cloud.capacity*.35/Math.max(1,this.holds.length))
       const centre=hold.holds?hold.point:hold.vehicle.object.position
       this.colorsOf(hold.vehicle)
+      inherited.copy(hold.motion)
       for(let i=0;i<n;i++)this.puff(centre,true)
+      inherited.set(0,0,0)
       this.cloud.mesh.visible=true
       this.cue('materializeRelease',hold)
     }

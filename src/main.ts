@@ -428,8 +428,9 @@ async function main(): Promise<void> {
     try {
       const next = swapper.swap(kind)
       // The new one arrives where the old one was, moving as it moved (swapPlacement in
-      // vehicles/swap.ts). The arrival holds it there in its cloud, then lets it go with that
-      // same velocity: a switch at speed carries on, one in mid-air falls from where it was.
+      // vehicles/swap.ts). Nearly still, the arrival holds it there in its cloud, then lets it
+      // go with that same velocity; faster than materialize.movingSpeed it is not held at all
+      // and carries straight on inside a cloud that travels with it (issue 83).
       if (next !== previous) {
         // Restore the parked body's dynamic type before it is reused. Selecting the same
         // kind leaves its existing hold alone.

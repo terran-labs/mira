@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { Builder, GROUND_Y, type Leg, type Mat } from './shapes'
+import { Builder, COLLAR, GROUND_Y, PETAL, type Leg, type Mat } from './shapes'
 import type { JetDesign } from './shipped'
 import { setRole } from '../skins/showroom'
 
@@ -112,13 +112,13 @@ export class NextJet {
     if (b.gimbal) {
       // Thrust vectoring: the barrel is fixed. Four curved petals continue its lip and narrow
       // toward the exit; the top and bottom pair hinge for pitch, the side pair for yaw.
-      const { y, z, halfWidth, halfHeight } = b.gimbal, length = .34, arc = 82 * Math.PI / 180
+      const { y, z, halfWidth, halfHeight } = b.gimbal, length = PETAL.length, arc = 82 * Math.PI / 180
       this.thruster.position.set(0, y, z); this.object.add(this.thruster)
       this.petal = (this.materials.chrome as THREE.MeshStandardMaterial).clone(); this.petal.side = THREE.DoubleSide
       const petal = (centre: number, px: number, py: number, axis: 'x' | 'y') => {
         const group = new THREE.Group(); group.position.set(px, py, 0); this.thruster.add(group)
         // A slice of a cone, opened out along +Z from the lip and shaped to the nozzle's outline.
-        const g = this.own(new THREE.CylinderGeometry(.78, 1, length, Math.max(4, Math.round(10 * this.detail)), 1, true, centre - arc / 2, arc))
+        const g = this.own(new THREE.CylinderGeometry(PETAL.exit, 1, length, Math.max(4, Math.round(10 * this.detail)), 1, true, centre - arc / 2, arc))
         g.rotateX(Math.PI / 2); g.translate(0, 0, length / 2); g.scale(halfWidth, halfHeight, 1); g.translate(-px, -py, 0)
         const mesh = new THREE.Mesh(g, this.petal); mesh.castShadow = true; group.add(mesh)
         this.vanes.push({ group, axis, sign: 0 })
@@ -129,8 +129,8 @@ export class NextJet {
       for (const n of this.nozzles) {
         if (Math.abs(n.x) < .01) continue
         const group = new THREE.Group(); group.position.set(n.x, n.y, n.z); this.object.add(group)
-        const g = this.own(new THREE.CylinderGeometry(n.r * .86, n.r * 1.05, .3, Math.max(6, Math.round(14 * this.detail)), 1, true))
-        g.rotateX(Math.PI / 2); g.translate(0, 0, .15 - .05)
+        const g = this.own(new THREE.CylinderGeometry(n.r * COLLAR.exit, n.r * 1.05, COLLAR.reach + .05, Math.max(6, Math.round(14 * this.detail)), 1, true))
+        g.rotateX(Math.PI / 2); g.translate(0, 0, (COLLAR.reach - .05) / 2)
         const mesh = new THREE.Mesh(g, this.petal); mesh.castShadow = true; group.add(mesh)
         this.pods.push({ group, side: Math.sign(n.x) })
       }
@@ -276,16 +276,17 @@ export class NextJet {
    * side petals for yaw; the boom collars tilt with pitch, opposite ways with roll (positive
    * turns the right one's exhaust up) and sideways with yaw.
    */
-  setVector(pitch: number, yaw: number, roll = 0, limit = .35): void {
+  setVector(pitch: number, yaw: number, roll = 0, limit = .35, pods = 1): void {
     const c = (v: number) => Math.min(limit, Math.max(-limit, v)), x = c(pitch), y = c(yaw), r = c(roll)
-    if (x === this.vector.x && y === this.vector.y && r === this.podVector.x && this.vectorSet) return
+    if (x === this.vector.x && y === this.vector.y && r === this.podVector.x && pods === this.podVector.y && this.vectorSet) return
     this.vectorSet = true
-    this.vector.set(x, y); this.podVector.set(r, 0)
+    this.vector.set(x, y); this.podVector.set(r, pods)
     for (const v of this.vanes) {
       if (v.axis === 'x') v.group.rotation.x = -x
       else v.group.rotation.y = y
     }
-    for (const p of this.pods) p.group.rotation.set(-c(x + r * p.side), y, 0, 'YXZ')
+    // `pods` scales the boom collars' swing: they vector less than the main petals (jet.nacelleVector).
+    for (const p of this.pods) p.group.rotation.set(-c(x + r * p.side) * pods, y * pods, 0, 'YXZ')
     this.nozzleBatch?.update()
   }
 

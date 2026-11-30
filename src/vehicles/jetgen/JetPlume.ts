@@ -1,12 +1,14 @@
 import * as THREE from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import { abs, attribute, clamp, cos, dot, float, floor, fract, mix, normalView, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, vec3, vec4 } from 'three/tsl'
+import { abs, atan, attribute, clamp, cos, dot, float, floor, fract, mix, normalView, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { defineParam } from '../../../shared/params'
 import { hotExposureNode } from '../skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { loft } from './shapes'
 import { MK2_FITTINGS } from './shipped'
+import { criticalEase, type Eased } from '../damp'
+import { submergedThrusters, type ThrusterOutletSource } from '../thrusterOutlets'
 
 type N = Node<'float'> | Node<'vec2'> | Node<'vec3'> | Node<'vec4'> | any // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -30,11 +32,46 @@ export const jetPlumeHue = defineParam<number>({ id: 'jet.plumeHue', label: 'Thr
 export const thrusterAccent = defineParam<boolean>({ id: 'thruster.accentColor', label: 'Thrust in the accent colour', group: 'Vehicle looks', scope: 'world', default: true })
 /** Daylight contrast boost shared by every vehicle's thruster and maglev glow over bright ground. */
 export const thrusterDayContrast = defineParam<number>({ id: 'thruster.dayContrast', label: 'Daylight thruster contrast', group: 'Vehicle looks', scope: 'world', default: 1, min: 0, max: 2, step: .05 })
+/**
+ * The cones' width and height at idle, as a share of full throttle's (issue 81, the owner:
+ * "scale the width and height of the thrust cones and not just their length based on the
+ * throttle position"). They grow to full width with throttle, never wider than the deflectors.
+ */
+export const jetPlumeWidthIdle = defineParam<number>({ id: 'jet.plumeWidthIdle', label: 'Thrust plume width at idle', group: 'Jet', scope: 'world', default: .45, min: .1, max: 1, step: .05 })
+/**
+ * Critically damped settling time of the jet's plume, seconds: its length, width and brightness
+ * with throttle and across hover and flight (issue 81: "Animate the thrusters for the jet more
+ * smoothly as well, especially between hovering and flight mode"). Its direction's is jet.vectorEase.
+ */
+export const jetPlumeEase = defineParam<number>({ id: 'jet.plumeEase', label: 'Thrust plume ease, intensity (s)', group: 'Jet', scope: 'world', default: .3, min: 0, max: 1.5, step: .02 })
+/** Critically damped settling time of the petals, collars and plume's direction, seconds. */
+export const jetVectorEase = defineParam<number>({ id: 'jet.vectorEase', label: 'Thrust plume ease, direction (s)', group: 'Jet', scope: 'world', default: .22, min: 0, max: 1.5, step: .02 })
+/**
+ * The boom nacelles' thrust cones against the main one (issue 81: "much too large and
+ * stylized. Make these more subtle"): their length; width, height and brightness follow part way.
+ */
+export const jetNacelleScale = defineParam<number>({ id: 'jet.nacelleScale', label: 'Nacelle thrust size', group: 'Jet', scope: 'world', default: .45, min: 0, max: 1.5, step: .05 })
+/** How far the nacelle collars and their cones swing, as a share of the main petals' ("don't have them rotate quite as much"). */
+export const jetNacelleVector = defineParam<number>({ id: 'jet.nacelleVector', label: 'Nacelle vectoring range', group: 'Jet', scope: 'world', default: .4, min: 0, max: 1, step: .05 })
+/**
+ * Under water a thruster becomes a submersible propulsor (issue 81: "it looks like they were
+ * actually designed to be submersible on occasion"): a short clear turbulent jet with bubble
+ * streams and a faint accent ring at the nozzle. Its length against the flame's; how many
+ * bubbles it carries and sheds; how bright the ring is.
+ */
+export const thrusterUnderwaterLength = defineParam<number>({ id: 'thruster.underwaterLength', label: 'Underwater jet length', group: 'Vehicle looks', scope: 'world', default: .5, min: .1, max: 1.5, step: .05 })
+export const thrusterUnderwaterBubbles = defineParam<number>({ id: 'thruster.underwaterBubbles', label: 'Underwater jet bubbles', group: 'Vehicle looks', scope: 'world', default: 1, min: 0, max: 2, step: .05 })
+export const thrusterUnderwaterGlow = defineParam<number>({ id: 'thruster.underwaterGlow', label: 'Underwater nozzle ring glow', group: 'Vehicle looks', scope: 'world', default: .5, min: 0, max: 2, step: .05 })
 
 /** Where a jet's thrust leaves it: rear nozzles (exhaust runs toward +Z) and belly ports (downward). */
 export interface PlumeFittings {
-  /** `ry`, when given, makes the nozzle an oval: r across, ry up and down. */
-  nozzles: readonly { x: number; y: number; z: number; r: number; ry?: number }[]
+  /**
+   * `ry`, when given, makes the nozzle an oval: r across, ry up and down. `deflector`, when
+   * given, is the moving lip the cone must stay inside: it reaches `reach` metres past the
+   * nozzle's exit plane and narrows to `exit` times the nozzle's radius there. The cone is never
+   * wider than that exit, and bends with it inside it.
+   */
+  nozzles: readonly { x: number; y: number; z: number; r: number; ry?: number; deflector?: { reach: number; exit: number } }[]
   ports: readonly { x: number; y: number; z: number; r: number; rz?: number }[]
 }
 /** How a vehicle's cones are shaped (the mesh may differ per vehicle; the program does not). */
@@ -115,16 +152,25 @@ const JET_LOOK = { diamonds: 4.5, pinch: .3, sheath: .45, flicker: 1, portRings:
  * that is only added washes out, and the bright diamonds, root and sheath added on top. It is
  * compiled with the jet, not at first throttle: the idle glow is always drawn. Every jet shares
  * it; what differs per jet (throttle, nozzle deflection) arrives as object uniforms.
+ *
+ * Under water the same program draws a submersible propulsor instead, per thruster as it goes
+ * under (JetPlume.setWater): a shorter, clear, turbulent jet that is mostly rim (it reads as
+ * water bending light), streaked and carrying procedural bubbles, with a faint ring of the
+ * accent colour at the nozzle. No texture; the bubbles that rise off it are the water's own
+ * (world/water/bubbles.ts, fed through thrusterOutlets.ts).
  */
 function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const cached = shared[half]
   if (cached) return cached
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
   material.name = half === 'far' ? 'thruster beyond water' : 'thruster'; material.fog = false; material.forceSinglePass = true
-  // Per vertex: x is the distance along the cone 0..1, y is 0 for a rear nozzle and 1 for a belly
-  // port; which side the nozzle is on (-1 left boom, 0 main, 1 right boom); the offset from the
-  // cone's axis, which the diamonds pinch; and 1 on the outer sheath, 0 on the core.
-  const where: N = attribute('plume', 'vec2'), side: N = attribute('nozzle', 'float'), radial: N = attribute('radial', 'vec3'), sheath: N = attribute('sheath', 'float')
+  // Per vertex, in one attribute (WebGPU allows eight vertex buffers): x the distance along the
+  // cone 0..1; y 0 for a rear nozzle and 1 for a belly port; z which side the nozzle is on (-1
+  // left boom, 0 main, 1 right boom); w 1 on the outer sheath, 0 on the core. Then the offset
+  // from the cone's axis, which the diamonds pinch and the throttle widens; and where the
+  // nozzle's deflector starts and ends, metres from the cone's root (0, 0 without one).
+  const where: N = attribute('plume', 'vec4'), radial: N = attribute('radial', 'vec3'), fit: N = attribute('fit', 'vec2')
+  const side: N = where.z, sheath: N = where.w
   // Per jet: length and strength of the rear cones (x, y) and of the belly cones (z, w); and the
   // nozzles' deflection in radians, as NextJet.setVector draws it (pitch, yaw, roll).
   const state: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.plume as THREE.Vector4 | undefined)
@@ -138,8 +184,16 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const look4: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterPortFade as THREE.Vector4 | undefined)
   // Per object, for the belly ports' bands bobbing each on its own: rate, spread, amount, seed.
   const bob: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterBob as THREE.Vector4 | undefined)
+  // Per object: width and height of the rear cones and of the ports (with throttle); the boom
+  // nacelles' size and their vectoring range, as shares of the main cone's.
+  const widths: N = uniform(new THREE.Vector4(1, 1, 1, 1)).onObjectUpdate(({ object }) => object?.userData.thrusterWidth as THREE.Vector4 | undefined)
+  // Per object: how far under water each rear nozzle is (left, main, right) and each of the
+  // first four ports, 0 in air to 1 under; and the underwater look: length, bubbles, ring glow.
+  const subRear: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterSubRear as THREE.Vector4 | undefined)
+  const subPort: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterSubPort as THREE.Vector4 | undefined)
+  const under: N = uniform(new THREE.Vector4(.5, 1, .5, 0)).onObjectUpdate(({ object }) => object?.userData.thrusterUnder as THREE.Vector4 | undefined)
   // Per vertex: the port's index in the whole part and its own seed in the fraction (0 on rear
-  // cones), so no two ports' bands move alike. One attribute: WebGPU allows eight vertex buffers.
+  // cones), so no two ports' bands move alike.
   const portCode: N = attribute('portSeed', 'float')
   const portSeed: N = fract(portCode), portIndex: N = floor(portCode)
   // Per object: how hard each of the first four ports pushes (setPortPush), 0 at rest. A pushing
@@ -147,9 +201,18 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const pushes: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterPush as THREE.Vector4 | undefined)
   const lengthParam: N = look.y, brightness: N = look.z, heat: N = look.w
   const port: N = where.y
-  const push: N = dot(pushes, vec4(portIndex.equal(0).select(1, 0), portIndex.equal(1).select(1, 0), portIndex.equal(2).select(1, 0), portIndex.equal(3).select(1, 0))).mul(port)
+  const portHot: N = vec4(portIndex.equal(0).select(1, 0), portIndex.equal(1).select(1, 0), portIndex.equal(2).select(1, 0), portIndex.equal(3).select(1, 0))
+  const push: N = dot(pushes, portHot).mul(port)
+  const rear: N = float(1).sub(port), inner: N = float(1).sub(sheath)
+  // The boom nacelles: smaller, dimmer, and swinging less than the main cone.
+  const boom: N = abs(side).mul(rear)
+  const nacelleLength: N = mix(float(1), widths.z, boom), nacelleWidth: N = mix(float(1), widths.z.mul(.6).add(.4), boom)
+  const nacellePower: N = mix(float(1), widths.z.mul(.7).add(.3), boom), nacelleVector: N = mix(float(1), widths.w, boom)
+  // How far under water this thruster is.
+  const sideHot: N = vec3(side.lessThan(-.5).select(1, 0), abs(side).lessThan(.5).select(1, 0), side.greaterThan(.5).select(1, 0))
+  const sub: N = mix(dot(subRear.xyz, sideHot), dot(subPort, portHot), port)
   // Rear cones: the shock diamonds, standing, sharpness 6, a filled flame. Ports: their own bands.
-  const DIAMONDS: N = mix(look2.x, look3.x, port), PINCH: N = look2.y.mul(float(1).sub(port))
+  const DIAMONDS: N = mix(look2.x, look3.x, port), PINCH: N = look2.y.mul(rear)
   const drift: N = time.mul(look3.y).mul(port), sharp: N = mix(float(6), look3.w, port), solid: N = mix(float(1), look3.z, port)
   // Colours from the hue, in the shader so the hue is a uniform: HSL to RGB.
   const hsl = (dh: number, sat: number, light: number): N => {
@@ -164,8 +227,8 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const dayFactor: N = smoothstep(.35, .95, hotExp)
   const dayBoost: N = dayFactor.mul(look4.y)
   const deepTint: N = mix(vec3(deep), vec3(deepDay), dayBoost.min(1))
-  const rear: N = float(1).sub(where.y), inner: N = float(1).sub(sheath)
-  const length: N = mix(state.x, state.z, where.y).mul(lengthParam), strength: N = mix(state.y, state.w, where.y)
+  const length: N = mix(state.x, state.z, port).mul(lengthParam).mul(nacelleLength).mul(mix(float(1), under.x, sub))
+  const strength: N = mix(state.y, state.w, port).mul(nacellePower)
   const along: N = where.x
   // Each band bobs about its place at its own rate and phase, hashed from the band's index along
   // the cone (nearest at rest), its port's seed and the look's seed. The bands are narrow, so the
@@ -181,13 +244,26 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const band: N = bandBase.max(1e-5).pow(sharp).mul(bandMask)
   const ringHalo: N = bandBase.max(1e-5).pow(sharp.mul(.25)).mul(bandMask)
   const stretch: N = attribute('stretch', 'vec3') as N
-  // The cone is modelled one unit long; each vertex carries the vector that stretches it. It
-  // bends with its nozzle: exhaust up for positive pitch, right for positive yaw, and the boom
-  // cones opposite ways for roll.
-  const reach: N = stretch.length().mul(length)
-  // Half the nozzles' own angle: the gas leaves along the deflected nozzle and straightens behind it.
-  const bend: N = vec3(tan(vector.y), tan(vector.x.add(vector.z.mul(side))), 0).mul(reach).mul(rear).mul(BEND)
-  material.positionNode = positionLocal.add(stretch.mul(length.sub(1))).sub(radial.mul(band.mul(PINCH))).add(bend)
+  // The cone is modelled at its designed length; each vertex carries the vector that stretches
+  // it. `reach` is how far this vertex now lies from the cone's root, `full` the whole cone's.
+  const designed: N = stretch.length()
+  const reach: N = designed.mul(length), full: N = designed.div(along.max(1e-3)).mul(length)
+  const lip: N = fit.x, exit: N = fit.y, beyond: N = reach.sub(exit)
+  // The sheath leaves the deflector (or the nozzle) at the core's width and spreads behind it,
+  // so it never glows on the hull or outside the petals.
+  const spread: N = float(1).add(smoothstep(0, full.mul(.25).add(1e-3), beyond).mul(SHEATH_WIDTH - 1).mul(sheath))
+  // Under water the jet churns: its walls ripple, faster further out, never inside a deflector.
+  const angle: N = atan(mix(radial.y, radial.z, port), radial.x)
+  const wobble: N = sin(along.mul(19).sub(time.mul(13)).add(angle.mul(3)).add(side.mul(5))).mul(.5)
+    .add(sin(along.mul(31).sub(time.mul(21)).sub(angle.mul(2)).add(portSeed.mul(40))).mul(.3))
+  const churn: N = wobble.mul(.22).mul(sub).mul(smoothstep(0, .15, along)).mul(smoothstep(0, .05, beyond))
+  const across: N = mix(widths.x, widths.y, port).mul(nacelleWidth).mul(spread).mul(float(1).add(churn)).mul(float(1).sub(band.mul(PINCH)))
+  // It bends with its nozzle: exhaust up for positive pitch, right for positive yaw, and the boom
+  // cones opposite ways for roll. Inside a deflector it follows the deflector's own angle; past
+  // it, half of it: the gas leaves along the deflected lip and straightens behind it.
+  const inside: N = clamp(reach.sub(lip), 0, exit.sub(lip).max(0)), past: N = beyond.max(0)
+  const bend: N = vec3(tan(vector.y.mul(nacelleVector)), tan(vector.x.add(vector.z.mul(side)).mul(nacelleVector)), 0).mul(inside.add(past.mul(BEND))).mul(rear)
+  material.positionNode = positionLocal.sub(radial).add(radial.mul(across)).add(stretch.mul(length.sub(1))).add(bend)
   const fade: N = float(1).sub(along).pow(mix(float(1.2), look4.x, port))
   // Seen from the side the middle of the cone is brightest; seen from behind, up the cone, its
   // walls are edge on, so the diamonds carry it there as nested rings.
@@ -214,30 +290,63 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
   const addedScale: N = float(1).add(dayBoost.mul(.45))
   const added: N = hot.mul(coreLight).mul(inner).add(vec3(glow).mul(sheathLight)).mul(ADDED).mul(hotExp).mul(addedScale)
+  // The propulsor under water. Clear: mostly its rim, where a real jet of water bends the light
+  // behind it most, with fast streaks of turbulence along it.
+  const energy: N = clamp(strength.mul(brightness), 0, 2)
+  const rim: N = float(1).sub(facing).pow(1.5), wake: N = float(1).sub(along).pow(1.3)
+  const streak: N = sin(along.mul(40).sub(time.mul(30)).add(angle.mul(5))).mul(.5).add(.5).pow(4)
+  // Bubbles carried along it: cells round and along the jet, about half holding one bubble
+  // each (more with thruster.underwaterBubbles), drawn as a bright rim round a clear middle.
+  const cells: N = vec2(angle.mul(7 / (Math.PI * 2)), reach.mul(7).sub(time.mul(6)))
+  const cell: N = floor(cells), inCell: N = fract(cells).sub(.5)
+  const seed: N = cell.x.mul(12.9898).add(cell.y.mul(78.233)).add(portSeed.mul(37.7)).add(side.mul(5.3)).add(sheath.mul(2.1))
+  const b1: N = fract(sin(seed).mul(43758.5453)), b2: N = fract(sin(seed.add(1.7)).mul(24634.6345)), b3: N = fract(sin(seed.add(3.1)).mul(12345.678))
+  const present: N = b1.greaterThan(float(1).sub(under.y.mul(.45))).select(1, 0)
+  const size: N = b2.mul(.16).add(.14)
+  const offset: N = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).length()
+  const bubble: N = smoothstep(size, size.mul(.72), offset).sub(smoothstep(size.mul(.7), size.mul(.3), offset).mul(.75)).max(0)
+    .mul(present).mul(smoothstep(.02, .12, along)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1))
+  // A faint ring of the accent colour round the nozzle, and a trace of it down the jet.
+  const ring: N = float(1).sub(smoothstep(0, .07, along)).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4))
+  const waterAlpha: N = clamp(rim.mul(.3).add(streak.mul(.12)).add(.04).mul(wake).mul(energy.min(1.2)).add(bubble.mul(.55)).add(ring.mul(.3)), 0, .7)
+    .mul(mix(float(1), float(.6), sheath))
+  const waterLight: N = vec3(.8, .93, 1).mul(rim.mul(.22).add(streak.mul(.12)).mul(wake).mul(energy).add(bubble.mul(.9)))
+    .add(vec3(core).mul(ring.mul(1.4).add(wake.mul(energy).mul(.06))))
+  const waterColour: N = vec3(.62, .8, .88).mul(waterAlpha.mul(.35)).add(waterLight.mul(hotExp))
   const w: N = waterHalfWeight(positionWorld, half)
-  material.colorNode = deepTint.mul(alpha).add(added).mul(w)
-  material.opacityNode = alpha.mul(w)
+  material.colorNode = mix(deepTint.mul(alpha).add(added), waterColour, sub).mul(w)
+  material.opacityNode = mix(alpha, waterAlpha, sub).mul(w)
   return (shared[half] = material)
 }
 
 /** Core radius along a rear cone, as a share of the nozzle's: wider at the root, then to a point. */
 const coreProfile = (s: number) => s < .1 ? 1 + 3 * s : 1.3 * Math.pow(1 - (s - .1) / .9, .9)
+/**
+ * A cone that must stay inside a deflector: never wider than `widest` nozzle radii, the
+ * deflector's exit with a margin (FIT), so at full width it sits inside the petals at any angle.
+ */
+const fittedProfile = (widest: number) => (s: number) => widest * (s < .1 ? 1 : Math.pow(1 - (s - .1) / .9, .9))
+/** How much of a deflector's exit the widest cone fills. */
+export const FIT = .85
+/** Cones start this far inside their nozzle, metres, so the white-hot root lights the throat. */
+const ROOT_INSET = .12
 
 /** A port's seed for its bands' bobbing, 0..1, from its index: the same on every machine. */
 export const portSeedOf = (i: number) => { const v = Math.sin((i + 1) * 91.3458) * 47453.5453; return v - Math.floor(v) }
 
 export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape = JET_SHAPE): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const cone = (x: number, y: number, z: number, r: number, port: boolean, sheath: boolean, ry = r, seed = 0) => {
+  const cone = (x: number, y: number, z: number, r: number, port: boolean, sheath: boolean, ry = r, seed = 0, deflector?: { reach: number; exit: number }) => {
     const full = r * (port ? shape.port : shape.main), L = sheath ? full * SHEATH_LENGTH : full
+    const profile = deflector ? fittedProfile(deflector.exit * FIT) : coreProfile
     // Rear cores carry enough stations for the diamonds to pinch, maglev ports for their rings;
-    // jet ports and sheaths are smooth.
+    // jet ports and sheaths are smooth. A sheath has the core's own outline: the shader spreads
+    // it once it is clear of the deflector.
     const stations: [number, number][] = port ? (shape.ports === 'frustum'
       ? Array.from({ length: 14 }, (_, i) => { const s = i / 13, [w0, w1] = shape.portWidth ?? [.7, 1.6]; return [s, w0 + (w1 - w0) * s] as [number, number] })
       : [[0, .62], [.1, .7], [.4, .48], [.75, .2], [1, .01]])
-      // The sheath leaves the nozzle at its own width and spreads behind it, so it never glows on the hull.
-      : sheath ? Array.from({ length: 8 }, (_, i) => { const s = i / 7, spread = 1 + (SHEATH_WIDTH - 1) * Math.min(1, s / .25); return [s, spread * Math.max(.02, coreProfile(s)) / coreProfile(0)] as [number, number] })
-        : Array.from({ length: 28 }, (_, i) => { const s = i / 27; return [s, Math.max(.01, coreProfile(s))] as [number, number] })
+      : sheath ? Array.from({ length: 8 }, (_, i) => { const s = i / 7; return [s, Math.max(.02, profile(s))] as [number, number] })
+        : Array.from({ length: 28 }, (_, i) => { const s = i / 27; return [s, Math.max(.01, profile(s))] as [number, number] })
     // Maglev frustums are wide and seen from below: enough sides that a big ring stays round.
     const around = port && shape.ports === 'frustum' ? 24 : 10
     const rings = stations.map(([s, f]) => Array.from({ length: around }, (_, i) => {
@@ -245,24 +354,25 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
       return port ? new THREE.Vector3(x + u, y - s * L, z + v) : new THREE.Vector3(x + u, y + v, z + s * L)
     }))
     const g = loft(rings, false, false), count = g.attributes.position.count, width = around + 1
+    g.deleteAttribute('uv')
     const seeds = new Float32Array(count).fill(seed)
-    const where = new Float32Array(count * 2), stretch = new Float32Array(count * 3), nozzle = new Float32Array(count), radial = new Float32Array(count * 3), shell = new Float32Array(count)
-    const p = g.attributes.position
+    const where = new Float32Array(count * 4), stretch = new Float32Array(count * 3), radial = new Float32Array(count * 3), fit = new Float32Array(count * 2)
+    const p = g.attributes.position, side = port || Math.abs(x) < .01 ? 0 : Math.sign(x)
+    const lip = deflector ? ROOT_INSET : 0, exit = deflector ? ROOT_INSET + deflector.reach : 0
     for (let i = 0; i < count; i++) {
       const s = stations[Math.floor(i / width)][0]
-      where[i * 2] = s; where[i * 2 + 1] = port ? 1 : 0
+      where[i * 4] = s; where[i * 4 + 1] = port ? 1 : 0; where[i * 4 + 2] = side; where[i * 4 + 3] = sheath ? 1 : 0
       stretch[i * 3 + (port ? 1 : 2)] = (port ? -1 : 1) * s * L
-      nozzle[i] = Math.abs(x) < .01 ? 0 : Math.sign(x)
-      shell[i] = sheath ? 1 : 0
+      fit[i * 2] = lip; fit[i * 2 + 1] = exit
       // Offset from the cone's axis at this station.
       if (port) { radial[i * 3] = p.getX(i) - x; radial[i * 3 + 2] = p.getZ(i) - z } else { radial[i * 3] = p.getX(i) - x; radial[i * 3 + 1] = p.getY(i) - y }
     }
-    g.setAttribute('plume', new THREE.BufferAttribute(where, 2)); g.setAttribute('stretch', new THREE.BufferAttribute(stretch, 3))
-    g.setAttribute('nozzle', new THREE.BufferAttribute(nozzle, 1)); g.setAttribute('radial', new THREE.BufferAttribute(radial, 3)); g.setAttribute('sheath', new THREE.BufferAttribute(shell, 1))
+    g.setAttribute('plume', new THREE.BufferAttribute(where, 4)); g.setAttribute('stretch', new THREE.BufferAttribute(stretch, 3))
+    g.setAttribute('radial', new THREE.BufferAttribute(radial, 3)); g.setAttribute('fit', new THREE.BufferAttribute(fit, 2))
     g.setAttribute('portSeed', new THREE.BufferAttribute(seeds, 1))
     parts.push(g)
   }
-  for (const n of fittings.nozzles) { cone(n.x, n.y, n.z - .12, n.r, false, false, n.ry); cone(n.x, n.y, n.z - .12, n.r, false, true, n.ry) }
+  for (const n of fittings.nozzles) for (const sheath of [false, true]) cone(n.x, n.y, n.z - ROOT_INSET, n.r, false, sheath, n.ry, 0, n.deflector)
   fittings.ports.forEach((p, i) => cone(p.x, p.y + (shape.ports === 'frustum' ? .008 : .06), p.z, p.r, true, false, p.rz, i + portSeedOf(i)))
   const geometry = mergeGeometries(parts); parts.forEach(g => g.dispose())
   // The cones stretch in the vertex shader, so cull against their longest reach.
@@ -272,14 +382,25 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
 
 let mk2PlumeGeometry: THREE.BufferGeometry | undefined
 
+/** Geometries shared between vehicles of one kind (registered by their owner): never disposed by a plume. */
+export const shareable = new WeakSet<THREE.BufferGeometry>()
+
+/** The water a plume samples to tell which of its thrusters are under (a Terrain). */
+export interface PlumeWater {
+  liquidHeightAt?(x: number, z: number): number
+  liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
+}
+/** Half the band, metres, over which a thruster crossing the surface turns from flame to propulsor. */
+const WATERLINE_BAND = .15
+/** Seconds the flame takes to give way to the propulsor and back, so swell at the nozzle does not flicker it. */
+const WATERLINE_EASE = .12
+const scratch = new THREE.Vector3(), direction = new THREE.Vector3()
+
 /**
  * The jet's thrust plume: a soft cone behind each rear nozzle and under each belly port, drawn
  * as one mesh in one draw at every detail level. Generated; no image, no particles.
  */
-/** Geometries shared between vehicles of one kind (registered by their owner): never disposed by a plume. */
-export const shareable = new WeakSet<THREE.BufferGeometry>()
-
-export class JetPlume {
+export class JetPlume implements ThrusterOutletSource {
   readonly mesh: THREE.Mesh
   readonly beyond: THREE.Mesh
   private readonly ownsGeometry: boolean
@@ -297,25 +418,40 @@ export class JetPlume {
   private readonly push = new THREE.Vector4()
   /** The port bands' bobbing (ThrusterLook.bob): rate, spread, amount, seed. */
   private readonly bob = new THREE.Vector4()
+  /** Rear and port cone width (with throttle), nacelle size, nacelle vectoring range. */
+  private readonly widths = new THREE.Vector4(1, 1, 1, 1)
+  /** How far under water each rear nozzle (left, main, right) and each of the first four ports is. */
+  private readonly subRear = new THREE.Vector4()
+  private readonly subPort = new THREE.Vector4()
+  /** The underwater look: length, bubbles, ring glow (thruster.underwater*). */
+  private readonly under = new THREE.Vector4(.5, 1, .5, 0)
+  /** Eased rear length, rear strength, port length, port strength, rear width, port width (set). */
+  private readonly eased: Eased[] = Array.from({ length: 6 }, () => ({ x: 0, v: 0 }))
+  private easedOnce = false
+  /** Eased submersion of each nozzle, then each port (setWater). */
+  private readonly wet: Eased[]
+  private readonly fittings: PlumeFittings
+  private readonly shapeOf: PlumeShape
   /** Whether setColor has given an accent (thrusterAccent). */
   private accented = false
   private readonly hsl = { h: 0, s: 0, l: 0 }
 
   /** `geometry`: a vehicle's own shared cones (createPlumeGeometry); by default built from the fittings. */
-  constructor(fittings: PlumeFittings, geometry?: THREE.BufferGeometry) {
+  constructor(fittings: PlumeFittings, geometry?: THREE.BufferGeometry, shape: PlumeShape = JET_SHAPE) {
+    this.fittings = fittings; this.shapeOf = shape
+    this.wet = Array.from({ length: fittings.nozzles.length + fittings.ports.length }, () => ({ x: 0, v: 0 }))
     geometry ??= fittings === MK2_FITTINGS
       ? (mk2PlumeGeometry ??= createPlumeGeometry(fittings))
-      : createPlumeGeometry(fittings)
+      : createPlumeGeometry(fittings, shape)
     this.ownsGeometry = geometry !== mk2PlumeGeometry && !shareable.has(geometry)
     this.mesh = new THREE.Mesh(geometry, plumeMaterial('near'))
     this.mesh.name = 'jet-plume'; this.mesh.castShadow = false; this.mesh.receiveShadow = false; this.mesh.renderOrder = 2
-    this.mesh.userData.plume = this.state; this.mesh.userData.plumeColor = this.colour; this.mesh.userData.plumeVector = this.vector
-    this.mesh.userData.thrusterLook = this.look; this.mesh.userData.thrusterShape = this.shape; this.mesh.userData.thrusterPorts = this.ports; this.mesh.userData.thrusterPortFade = this.portFade
-    this.mesh.userData.thrusterBob = this.bob; this.mesh.userData.thrusterPush = this.push
     this.beyond = new THREE.Mesh(geometry, plumeMaterial('far'))
-    this.beyond.userData.plume = this.state; this.beyond.userData.plumeColor = this.colour; this.beyond.userData.plumeVector = this.vector
-    this.beyond.userData.thrusterLook = this.look; this.beyond.userData.thrusterShape = this.shape; this.beyond.userData.thrusterPorts = this.ports; this.beyond.userData.thrusterPortFade = this.portFade
-    this.beyond.userData.thrusterBob = this.bob; this.beyond.userData.thrusterPush = this.push
+    for (const mesh of [this.mesh, this.beyond]) Object.assign(mesh.userData, {
+      plume: this.state, plumeColor: this.colour, plumeVector: this.vector, thrusterLook: this.look, thrusterShape: this.shape,
+      thrusterPorts: this.ports, thrusterPortFade: this.portFade, thrusterBob: this.bob, thrusterPush: this.push,
+      thrusterWidth: this.widths, thrusterSubRear: this.subRear, thrusterSubPort: this.subPort, thrusterUnder: this.under,
+    })
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
     this.setLook()
   }
@@ -335,11 +471,16 @@ export class JetPlume {
     this.portFade.set(look.portFade ?? 1.2, look.dayContrast ?? thrusterDayContrast.value, saturation, look.portPulse ?? 0)
     if (look.bob) this.bob.set(look.bob.rate, look.bob.spread, look.bob.amount, look.bob.seed)
     else this.bob.set(0, 0, 0, 0)
+    this.under.set(thrusterUnderwaterLength.value, thrusterUnderwaterBubbles.value, thrusterUnderwaterGlow.value, 0)
   }
 
-  /** Lengths and strengths as drawn, for a vehicle that sets them itself: rear cones, then ports. */
-  setLevels(rearLength: number, rearStrength: number, portLength: number, portStrength: number): void {
+  /**
+   * Lengths and strengths as drawn, for a vehicle that sets them itself: rear cones, then ports;
+   * and their widths and heights, as shares of the designed cone's (1 by default).
+   */
+  setLevels(rearLength: number, rearStrength: number, portLength: number, portStrength: number, rearWidth = 1, portWidth = 1): void {
     this.state.set(rearLength, rearStrength, portLength, portStrength)
+    this.widths.x = rearWidth; this.widths.y = portWidth
   }
 
   /**
@@ -354,24 +495,92 @@ export class JetPlume {
   /**
    * @param throttle 0..1
    * @param hover true while the belly ports carry the jet, false in forward flight.
+   * @param dt seconds since the last call: the plume eases there, critically damped over
+   *   jet.plumeEase, through throttle changes and the change between hover and flight alike.
+   *   Without it the plume is set at once.
    * A visible idle glow at rest, a strong cone under lift or thrust, a flare near full throttle.
+   * Every cone grows in width and height with throttle as well as in length (jet.plumeWidthIdle).
    */
-  set(throttle: number, hover: boolean): void {
+  set(throttle: number, hover: boolean, dt?: number): void {
     this.setLook()
     const t = Math.min(1, Math.max(0, throttle)), flare = Math.max(0, (t - .85) / .15)
     const length = .3 + .7 * t + .3 * flare, strength = .35 + 1.1 * t + .6 * flare
+    const idle = jetPlumeWidthIdle.value, width = idle + (1 - idle) * t
     // The rear nozzles idle in hover; the belly ports are shut in flight.
-    if (hover) this.state.set(.3, .3, length, strength)
-    else this.state.set(length, strength, .3, 0)
+    const target = hover ? [.3, .3, length, strength, idle, width] : [length, strength, .3, 0, width, idle]
+    const time = dt === undefined || !this.easedOnce ? 0 : jetPlumeEase.value
+    this.easedOnce = true
+    const step = Math.max(0, Math.min(dt ?? 0, .1))
+    const v = target.map((goal, i) => criticalEase(this.eased[i], goal, time, step))
+    this.state.set(Math.max(0, v[0]), Math.max(0, v[1]), Math.max(0, v[2]), Math.max(0, v[3]))
+    this.widths.set(Math.min(1, Math.max(.05, v[4])), Math.min(1, Math.max(.05, v[5])), jetNacelleScale.value, jetNacelleVector.value)
+  }
+
+  /**
+   * Which thrusters are under water now, each eased across the waterline: a submerged one draws
+   * as a propulsor and sheds bubbles (thrusterOutlets.ts). From the plume's last drawn place.
+   * Without `water`, or with dt 0 on the first call, every thruster is in air.
+   */
+  setWater(water: PlumeWater | undefined, dt: number): void {
+    const m = this.mesh.matrixWorld, { nozzles, ports } = this.fittings, step = Math.max(0, Math.min(dt, .1))
+    let any = 0
+    const depth = (x: number, y: number, z: number, i: number) => {
+      scratch.set(x, y, z).applyMatrix4(m)
+      let goal = 0
+      if (water?.liquidKindAt?.(scratch.x, scratch.z) === 'water') {
+        const under = (water.liquidHeightAt?.(scratch.x, scratch.z) ?? -Infinity) - scratch.y
+        const u = Math.min(1, Math.max(0, (under + WATERLINE_BAND) / (2 * WATERLINE_BAND)))
+        goal = u * u * (3 - 2 * u)
+      }
+      const wet = Math.min(1, Math.max(0, criticalEase(this.wet[i], goal, step > 0 ? WATERLINE_EASE : 0, step)))
+      any = Math.max(any, wet)
+      return wet
+    }
+    this.subRear.set(0, 0, 0, 0)
+    nozzles.forEach((n, i) => {
+      const wet = depth(n.x, n.y, n.z, i), side = Math.abs(n.x) < .01 ? 0 : Math.sign(n.x)
+      if (side < 0) this.subRear.x = wet; else if (side > 0) this.subRear.z = wet; else this.subRear.y = wet
+    })
+    this.subPort.set(0, 0, 0, 0)
+    ports.forEach((p, i) => {
+      const wet = depth(p.x, p.y, p.z, nozzles.length + i)
+      if (i < 4) this.subPort.setComponent(i, wet)
+    })
+    if (any > .02 && this.mesh.visible) submergedThrusters.add(this); else submergedThrusters.delete(this)
+  }
+
+  /** Each submerged thruster's exit, direction, reach and push (ThrusterOutletSource). */
+  forEachOutlet(visit: (x: number, y: number, z: number, dx: number, dy: number, dz: number, reach: number, power: number) => void): void {
+    if (!this.mesh.visible) return
+    const m = this.mesh.matrixWorld, { nozzles, ports } = this.fittings, bubbles = thrusterUnderwaterBubbles.value
+    const out = (x: number, y: number, z: number, dx: number, dy: number, dz: number, designed: number, length: number, power: number, wet: number) => {
+      if (wet < .05 || power <= 0) return
+      scratch.set(x, y, z).applyMatrix4(m)
+      direction.set(dx, dy, dz).transformDirection(m)
+      const scale = Math.cbrt(Math.abs(m.determinant()))
+      visit(scratch.x, scratch.y, scratch.z, direction.x, direction.y, direction.z, designed * length * this.look.y * this.under.x * scale, power * wet * bubbles)
+    }
+    nozzles.forEach((n, i) => {
+      const nacelle = Math.abs(n.x) < .01 ? 1 : this.widths.z
+      out(n.x, n.y, n.z, 0, 0, 1, n.r * this.shapeOf.main, this.state.x * nacelle, this.state.y * nacelle, this.wet[i].x)
+    })
+    ports.forEach((p, i) => out(p.x, p.y, p.z, 0, -1, 0, p.r * this.shapeOf.port, this.state.z, this.state.w * (1 + (i < 4 ? this.push.getComponent(i) : 0)), this.wet[nozzles.length + i].x))
   }
 
   /** What is drawn now: [rear length, rear strength, port length, port strength]. For tests. */
   get levels(): readonly [number, number, number, number] { return [this.state.x, this.state.y, this.state.z, this.state.w] }
+  /** Width and height now, as shares of the designed cones': [rear, port]. For tests. */
+  get width(): readonly [number, number] { return [this.widths.x, this.widths.y] }
+  /** How far under water each rear nozzle (left, main, right) and the first four ports are. For tests. */
+  get submerged(): { rear: readonly [number, number, number]; ports: readonly [number, number, number, number] } {
+    return { rear: [this.subRear.x, this.subRear.y, this.subRear.z], ports: [this.subPort.x, this.subPort.y, this.subPort.z, this.subPort.w] }
+  }
 
   /** The vehicle's accent colour, which the flame takes while thruster.accentColor is on. */
   setColor(accent: THREE.ColorRepresentation): void { this.colour.set(accent); this.accented = true }
 
   dispose(): void {
+    submergedThrusters.delete(this)
     this.detachHalf()
     this.mesh.removeFromParent()
     if (this.ownsGeometry) this.mesh.geometry.dispose()

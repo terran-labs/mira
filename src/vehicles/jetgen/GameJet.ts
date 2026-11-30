@@ -8,6 +8,8 @@ import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
 import { jetScale } from './size'
 import { defineParam } from '../../../shared/params'
+import { jetNacelleVector, jetVectorEase } from './JetPlume'
+import { criticalEase, type Eased } from '../damp'
 
 /**
  * How far the moving parts swing at full stick, as a multiple of the original's 20 degrees
@@ -47,6 +49,9 @@ export class GameJet {
   private gear = 0
   private throttle = 0
   private readonly controls = new THREE.Vector3()
+  /** The controls as the petals, collars and plume follow them: critically damped (jet.vectorEase). */
+  private readonly steered = new THREE.Vector3()
+  private readonly steering: [Eased, Eased, Eased] = [{ x: 0, v: 0 }, { x: 0, v: 0 }, { x: 0, v: 0 }]
   private body: THREE.ColorRepresentation = this.design.paint
   private accent: THREE.ColorRepresentation = this.design.accent
   private detachDetail = () => {}
@@ -124,18 +129,27 @@ export class GameJet {
    * @param controls stick deflection -1..1 that every moving part follows: x pitch (nose up
    *   positive), y roll (right wing down positive), z yaw (nose right positive).
    * @param hover whether the belly ports carry the jet (their plumes show) or the rear nozzles do.
+   * @param dt seconds since the last update: the plume and the moving parts that vector it ease
+   *   there, critically damped (jet.plumeEase, jet.vectorEase), so a change of throttle, stick or
+   *   mode never snaps. Without it they are set at once.
    */
-  update(gear: number, throttle: number, controls?: THREE.Vector3, hover = gear >= .5): void {
+  update(gear: number, throttle: number, controls?: THREE.Vector3, hover = gear >= .5, dt?: number): void {
     this.gear = gear; this.throttle = throttle
     if (controls) this.controls.copy(controls)
-    this.plume.set(throttle, hover)
+    const time = dt === undefined ? 0 : jetVectorEase.value, step = Math.max(0, Math.min(dt ?? 0, .1))
+    this.steered.set(
+      criticalEase(this.steering[0], this.controls.x, time, step),
+      criticalEase(this.steering[1], this.controls.y, time, step),
+      criticalEase(this.steering[2], this.controls.z, time, step))
+    this.plume.set(throttle, hover, dt)
     this.show()
   }
 
   /** Reset the parked model before its next arrival, including an already built hidden close model. */
   resetPose(): void {
     this.gear = this.throttle = 0
-    this.controls.set(0, 0, 0)
+    this.controls.set(0, 0, 0); this.steered.set(0, 0, 0)
+    for (const s of this.steering) s.x = s.v = 0
     this.plume.set(0, true)
     this.plume.mesh.visible = true
     if (this.nearModel && this.level !== 0) this.poseNear(this.nearModel)
@@ -153,8 +167,9 @@ export class GameJet {
    * nose right turns the exhausts to the right. Signed as NextJet.setVector and setControls.
    */
   private articulate(jet: NextJet): void {
-    const travel = FULL_TRAVEL * jetArticulation.value, c = this.controls
-    jet.setVector(c.x * travel, c.z * travel, c.y * travel, travel)
+    const travel = FULL_TRAVEL * jetArticulation.value, c = this.steered
+    // The boom collars swing less than the main petals (jet.nacelleVector); their cones follow.
+    jet.setVector(c.x * travel, c.z * travel, c.y * travel, travel, jetNacelleVector.value)
     this.plume.setVector(jet.vector.x, jet.vector.y, c.y * travel)
     jet.setControls(c.x, c.y, c.z, travel)
   }

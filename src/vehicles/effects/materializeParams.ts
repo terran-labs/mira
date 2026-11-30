@@ -28,6 +28,23 @@ export const materializeBrightness=defineParam({
   default:1,min:0,max:3,step:.05,
 })
 
+/**
+ * A switch made while moving faster than this (m/s) is not held (issue 83, the owner: "If my
+ * vehicle is moving when I switch vehicles, it should not freeze in place and hover there for a
+ * bit"): the new vehicle carries on at the old one's velocity inside a cloud that travels with it
+ * and bursts like a small firework. Slower, the arrival holds as before.
+ */
+export const materializeMovingSpeed=defineParam({
+  id:'materialize.movingSpeed',label:'Materialize: no hold above speed (m/s)',group:'Vehicle looks',scope:'world',
+  default:2,min:0,max:20,step:.25,
+})
+
+/** How fast the cloud bursts outward when a moving vehicle's arrival lets go (m/s at 1). */
+export const materializeFirework=defineParam({
+  id:'materialize.firework',label:'Materialize burst at speed',group:'Vehicle looks',scope:'world',
+  default:1,min:0,max:3,step:.05,
+})
+
 /** Small crackling arcs in the cloud. 0 is none, the default. */
 export const materializeArcs=defineParam({
   id:'materialize.arcs',label:'Materialize sparks',group:'Vehicle looks',scope:'world',

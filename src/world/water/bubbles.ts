@@ -100,6 +100,23 @@ export class UnderwaterBubbles {
     if(n>0)this.field.emit(x,y,z,n,1.4,this.terrain,capacity)
   }
   private trailCarry=0
+  /**
+   * Bubbles shed along a submerged thruster's jet (thrusterOutlets.ts): from its exit at
+   * (x, y, z) along the unit direction (dx, dy, dz) out to `reach` metres, more the harder it
+   * pushes. They then rise and pop like any other.
+   */
+  jet(x:number,y:number,z:number,dx:number,dy:number,dz:number,reach:number,power:number,dt:number){
+    const capacity=bubbleCapacity(graphicsLevel.value)
+    this.jetCarry+=Math.max(0,Math.min(2,power))*capacity*.4*Math.max(0,Math.min(.1,dt))
+    while(this.jetCarry>=1){
+      this.jetCarry--
+      this.jetSeed=(Math.imul(this.jetSeed,1664525)+1013904223)>>>0
+      const t=this.jetSeed/4294967296,d=reach*t
+      this.field.emit(x+dx*d,y+dy*d,z+dz*d,1,.15+.35*t,this.terrain,capacity)
+    }
+  }
+  private jetCarry=0
+  private jetSeed=977
   update(dt:number,enabled=true){
     const capacity=bubbleCapacity(graphicsLevel.value)
     this.field.step(dt,this.camera.position,this.terrain,capacity,enabled)
