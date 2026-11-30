@@ -138,7 +138,8 @@ export default defineConfig({
   },
   // tools/*.test.mjs use node:test and run with `npm run test:tools`, not vitest; `npm test` runs both.
   test: {
-    exclude: ['**/node_modules/**', '**/dist/**', 'tools/**'],
+    // .claude/: agent worktrees nested in the checkout carry their own copies of every test.
+    exclude: ['**/node_modules/**', '**/dist/**', 'tools/**', '.claude/**'],
     // A timeout is there to stop a hung test, not to time one: vitest's 5 s default failed
     // world generation tests at a machine load of 45 with nothing wrong (AGENTS.md, testing:
     // a timing limit that fails on load must not block a release). A test that needs a real
