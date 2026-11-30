@@ -27,6 +27,9 @@ describe('jet lift-off', () => {
     expect(run(new PlayHints(), 10, { ...parked, altitude: 40 })).toEqual([])
     expect(run(new PlayHints(), 10, { ...parked, hoverMode: false, speed: 60 })).toEqual([])
     expect(run(new PlayHints(), 10, { ...parked, kind: 'buggy' })).toEqual([])
+    // The eased throttle a hair above zero, or what the arrival leaves, is not a press.
+    expect(run(new PlayHints(), 2.5, { ...parked, throttle: 3e-67 })).toEqual(['Hold E to lift off'])
+    expect(run(new PlayHints(), 2.5, { ...parked, throttle: 0.26 })).toEqual(['Hold E to lift off'])
     const hints = new PlayHints()
     run(hints, 1, { ...parked, throttle: 1 })
     expect(run(hints, 30, parked), 'once the throttle has been found, never again').toEqual([])
@@ -59,6 +62,15 @@ describe('out of lava or water', () => {
     expect(run(hints, 2, sunk)).toEqual([])
     run(hints, 5, { ...sunk, canLiftOut: false })
     expect(run(hints, 2, sunk)).toHaveLength(1)
+  })
+  // Bug it catches: the Zorb prompt in the contextual help vanishing while the buggy is still sunk,
+  // or staying once it is out or in the ball.
+  it('says what floats it out for the whole sinking, and not after', () => {
+    const hints = new PlayHints()
+    run(hints, 0.5, sunk); expect(hints.sunk).toBe(null)
+    run(hints, ZORB_CUE_SECONDS + 20, sunk); expect(hints.sunk).toBe('zorb')
+    run(hints, 0.2, { ...sunk, canLiftOut: false, zorbed: true }); expect(hints.sunk).toBe(null)
+    const off = new PlayHints(); run(off, 2, { ...sunk, zorbAvailable: false }); expect(off.sunk).toBe('wings')
   })
   it('names the wings only where the world has the Zorb off', () => {
     const hints = new PlayHints()
