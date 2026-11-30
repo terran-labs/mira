@@ -1444,7 +1444,7 @@ export class Galaxy {
   /**
    * Hidden for play: everything the lobby was doing stops, as release() stops it, but the context
    * and its compiled programs, maps and wordmark field are kept, with the canvas shrunk to a pixel
-   * so its frame costs no memory. Issue 89: making them all again on Exit world (seven programs,
+   * so its frame costs no memory. Issue 89: making them all again on Exit world (every lobby program,
    * a field bake read back from the GPU) held the first frame of the climb out of a world for
    * 70 ms under WebGPU and 650 ms when the game also drew with WebGL 2, and the GPU kept catching
    * up for the next second and a half. A lost context is made again on the next showing.
