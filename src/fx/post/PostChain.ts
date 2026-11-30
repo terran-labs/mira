@@ -27,8 +27,12 @@ import { longFrames } from '../../core/longFrames'
  *                   shader draws the same burst over open sky as the cheap form wherever this
  *                   pass does not: Minimal and Low, a shed post budget, a sun off screen. The
  *                   two crossfade so open sky always gets the set strength.
+ *   sun glare       a 1x1 pass reads full-resolution depth over the sun's disc (and the cloud
+ *                   at it): how much of the disc is seen. Covered, the frame round the sun
+ *                   loses post.sunGlare of its light, so a vehicle crossing the sun darkens and
+ *                   flickers it; in clear view nothing changes.
  *   lens flare      an anamorphic streak and three ghosts, from the sun's screen position,
- *                   dimmed by the same mask read at the sun: the volcano eclipses it.
+ *                   scaled by the same disc reading: the volcano or a jet eclipses it.
  *   tone map        the renderer's own ACES and exposure, as renderer.render would.
  *   look            per planet colour grade in display values, then vignette and grain.
  *
@@ -78,6 +82,12 @@ export const RAY_WET_FADE = 0.5
 export const RAY_SKY_FLOOR = 0.35
 /** Cloud opacity at which a cloud starts to block the sun for the shafts, and blocks it fully. */
 export const CLOUD_THIN = 0.12, CLOUD_SOLID = 0.55
+/**
+ * The sun's disc as the glare and flare see it: SUN_TAPS depth reads over a disc SUN_PROBE
+ * screen heights across (radius), a little wider than the drawn disc so an edge closing on it
+ * starts to dim it.
+ */
+export const SUN_TAPS = 16, SUN_PROBE = 0.012
 /** Distance (m) over which the haze in front of terrain reaches the full post.shaftHaze. */
 export const SHAFT_HAZE_DEPTH = 700
 
@@ -159,6 +169,8 @@ interface Built {
   targets: THREE.RenderTarget[]
   /** Quarter resolution shaft targets: skipped entirely while the sun is out of view. */
   maskTex: N | null
+  /** How much of the sun's disc is seen, one texel (glare and flare). */
+  sunSeenTex: N | null
   raysTex: N | null
   /** Ambient occlusion and contact shadow nodes, for their live settings. */
   aoNode: N | null
@@ -230,6 +242,9 @@ export class PostChain {
     /** Share of the sky's own light the rays also move (post.rayFill). */
     rayFill: uniform(0),
     flare: uniform(0.5),
+    /** Share of the light round the sun lost when its disc is covered (post.sunGlare, faded). */
+    glare: uniform(0),
+    glareReach: uniform(0.3),
     gain: uniform(new THREE.Vector3(1, 1, 1)),
     lift: uniform(new THREE.Vector3(0, 0, 0)),
     contrast: uniform(0),
@@ -424,6 +439,10 @@ export class PostChain {
     u.gapGain.value = P.postGapShafts.value * P.postGapContrast.value
     // Ghosts and streak belong to a low sun; overhead they read as smudges on the ground.
     u.flare.value = P.postFlare.value * fade * dry * (0.25 + 0.75 * lowSunAmount(this.sun.sunDirection.y))
+    // The glare's disc reading is only redrawn while the sun is lit (below), so it fades with
+    // the same visibility the shafts use and is never read stale.
+    u.glare.value = P.postSunGlare.value * fade * dry * this.screenFade * smooth01(0.001, 0.05, sunVis)
+    u.glareReach.value = P.postSunGlareReach.value
     const g = gradeFor(lookForKind(params.get('terrain.kind')?.value), P.postLook.value, { contrast: P.postContrast.value, saturation: P.postSaturation.value, warmth: P.postWarmth.value }, this.grade)
     ;(u.gain.value as THREE.Vector3).set(g.gain[0], g.gain[1], g.gain[2])
     ;(u.lift.value as THREE.Vector3).set(g.lift[0], g.lift[1], g.lift[2])
@@ -448,6 +467,7 @@ export class PostChain {
     const built = this.built!
     const sunLit = sunVis > 0.001
     if (built.maskTex) built.maskTex.autoUpdate = sunLit
+    if (built.sunSeenTex) built.sunSeenTex.autoUpdate = sunLit
     if (built.raysTex) built.raysTex.autoUpdate = sunLit && shaftAmount > 0
     this.setVolumetricCloudsActive(built.clouds)
     this.drewGraph = true
@@ -576,7 +596,9 @@ export class PostChain {
     const xrEnabled = renderer.xr?.enabled
     const maskUpdate = graph.maskTex?.autoUpdate
     const raysUpdate = graph.raysTex?.autoUpdate
+    const seenUpdate = graph.sunSeenTex?.autoUpdate
     if (graph.maskTex) graph.maskTex.autoUpdate = true
+    if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = true
     if (graph.raysTex) graph.raysTex.autoUpdate = true
     let drew = false
     try {
@@ -600,6 +622,7 @@ export class PostChain {
       this.setVolumetricCloudsActive(clouds)
       if (graph.maskTex) graph.maskTex.autoUpdate = maskUpdate
       if (graph.raysTex) graph.raysTex.autoUpdate = raysUpdate
+      if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = seenUpdate
       if (active) {
         // A same-graph draw can contain parked actors. Discard its history before gameplay.
         if (graph.temporalNode) { graph.temporalNode.setSize(1, 1); this.historyResets++ }
@@ -803,6 +826,7 @@ export class PostChain {
     const disposables: Built['disposables'] = []
     let maskRef: N = null
     let raysRef: N = null
+    let sunSeenRef: N = null
     // The volumetric cloud layer when it runs (its alpha is cover), for the shaft mask.
     let cloudCover: N = null
     const scenePass = pass(scene, camera, temporalOn ? { samples: 0 } : {})
@@ -956,14 +980,17 @@ export class PostChain {
       // Mask: rgb is the low sun's forward glow toward this pixel (AlienSkyMesh.skyScatter),
       // alpha how open the path is here: open sky, less any cloud. Terrain, vehicles and
       // smoke are 0.
+      const skyDirection = (p: N) => u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz.normalize()
+      // Cloud that looks solid blocks the sun outright; only thin edges let some through.
+      const cloudOpen = (p: N, direction: N) => {
+        const cloud = volumeCover ? volumeCover.sample(p).a : skyCloud ? skyCloudField(direction, skyCloud).opacity : float(0)
+        return float(1).sub(smoothstep(CLOUD_THIN, CLOUD_SOLID, cloud))
+      }
       const mask = Fn(() => {
         const p = uv()
         const open = smoothstep(0.99995, 1.0, depth.sample(p).r).toVar()
-        const view = getViewPosition(p, float(1), u.projInv)
-        const direction = u.camWorld.mul(vec4(view.normalize(), 0)).xyz.normalize()
-        // Cloud that looks solid blocks the sun outright; only thin edges let some through.
-        const cloud = volumeCover ? volumeCover.sample(p).a : skyCloud ? skyCloudField(direction, skyCloud).opacity : float(0)
-        open.mulAssign(float(1).sub(smoothstep(CLOUD_THIN, CLOUD_SOLID, cloud)))
+        const direction = skyDirection(p)
+        open.mulAssign(cloudOpen(p, direction))
         const glow = sky ? rayLight(skyScatter(direction, sky, false), u.rayShare, u.rayFill) : vec3(0)
         return vec4(glow, open)
       })
@@ -971,6 +998,22 @@ export class PostChain {
       const maskTex: N = rtt(mask(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, type: THREE.HalfFloatType })
       disposables.push(maskTex)
       maskRef = maskTex
+      // How much of the sun's disc is seen, once a frame: a 1x1 pass reads the full-resolution
+      // depth at SUN_TAPS points over the disc, times the cloud at its centre. The mask is too
+      // coarse for this: a jet's struts and wing edges cover some taps and not others, so a
+      // vehicle passing in front flickers the sun's glare and flare as a real lens does.
+      const sunSeen = Fn(() => {
+        const sum = float(0).toVar()
+        for (let i = 0; i < SUN_TAPS; i++) {
+          const r = Math.sqrt((i + 0.5) / SUN_TAPS) * SUN_PROBE, a = i * 2.39996323
+          sum.addAssign(smoothstep(0.99995, 1.0, depth.sample(u.sunUv.add(vec2(Math.cos(a) * r, Math.sin(a) * r).div(vec2(u.aspect, 1)))).r))
+        }
+        return vec4(sum.div(SUN_TAPS).mul(cloudOpen(u.sunUv, skyDirection(u.sunUv))), 0, 0, 1)
+      })
+      const sunSeenTex: N = rtt(sunSeen(), 1, 1, { type: THREE.HalfFloatType })
+      disposables.push(sunSeenTex)
+      sunSeenRef = sunSeenTex
+      const seen = sunSeenTex.sample(vec2(0.5, 0.5)).r
       const taps = shaftTaps(tier)
       // How open the way to the sun is, judged near the sun: the march averages the mask's
       // alpha weighted toward the sun's end, where the light comes from, so every pixel on a
@@ -1051,16 +1094,16 @@ export class PostChain {
       const moved = mix(hdr.mul(swing.mul(share)), here.rgb.mul(swing), additive).mul(inAir)
       // No channel reaches the tone mapper below zero.
       hdr = max(hdr.add(moved), vec3(0))
+      // The sun's glare: with its disc covered, the frame round it loses that share of its light
+      // (post.sunGlare); with the disc in view nothing changes.
+      const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).div(u.glareReach).negate())
+      hdr = hdr.mul(float(1).sub(u.glare.mul(float(1).sub(seen)).mul(glareAt)))
 
       if (flareOn) {
         const flare = Fn(() => {
           const p = uv()
-          const o = vec2(0.004, 0.006)
-          // The sun's own light through the mask: the volcano or a vehicle in front eclipses it.
-          const seen = maskTex.sample(u.sunUv).a
-            .add(maskTex.sample(u.sunUv.add(o)).a).add(maskTex.sample(u.sunUv.sub(o)).a)
-            .add(maskTex.sample(u.sunUv.add(vec2(o.y, o.x.negate()))).a).add(maskTex.sample(u.sunUv.sub(vec2(o.y, o.x.negate()))).a)
-            .mul(0.2)
+          // The sun's own light, as much of its disc as is seen: the volcano or a vehicle in
+          // front eclipses it, and a strut or wing edge crossing it makes it flicker.
           const sunLight = min(color.sample(u.sunUv).rgb.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seen)
           const toSun = p.sub(u.sunUv).mul(vec2(u.aspect, 1))
           // Anamorphic streak: thin and long, a little blue, as a coated lens gives.
@@ -1107,11 +1150,11 @@ export class PostChain {
     // Debug views: the raw occlusion or contact shadow buffers, white is unoccluded.
     if (debug === 1 && aoNode) out = vec4(vec3(aoNode.getTextureNode().sample(uv()).r), 1)
     if (debug === 2 && contactTex) out = vec4(vec3(contactTex), 1)
-    if (debug === 3 && raysRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, 0, 1)
+    if (debug === 3 && raysRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
     const pipeline = new THREE.RenderPipeline(renderer, velocity ? out.context({ velocity }) : out)
     pipeline.outputColorTransform = false
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, raysTex: raysRef, aoNode, sssNode, giNode, temporalNode, clouds: cloudsOn, scenePass: scenePass as never }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, aoNode, sssNode, giNode, temporalNode, clouds: cloudsOn, scenePass: scenePass as never }
   }
 }
 
