@@ -216,6 +216,8 @@ const spyAudio = (page) => page.evaluate((factorySource) => {
   window.miraNet.ctx.audio = {
     play: (sound) => calls.push(sound),
     impact: (strength) => calls.push(`impact:${strength.toFixed(1)}`),
+    vehicleContact: (_other, speed) => calls.push(`impact:contact${speed === undefined ? '' : `:${speed.toFixed(1)}`}`),
+    vehicleRub: () => {},
   }
   // Test-owned factory is identical to the one imported by the fake-clock tests.
   if (!factorySource) return

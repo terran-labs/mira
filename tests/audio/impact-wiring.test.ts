@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GameAudio } from '../../src/audio'
-import { CrashWatcher, synthImpact } from '../../src/audio/Impacts'
+import { ContactLimiter, CrashWatcher, ScrapeVoice, synthImpact } from '../../src/audio/Impacts'
 
 vi.mock('../../src/audio/Impacts', async (original) => ({
   ...await original<typeof import('../../src/audio/Impacts')>(),
   synthImpact: vi.fn(() => vi.fn()),
+  ScrapeVoice: vi.fn(function (this: object) { Object.assign(this, { update: vi.fn(), release: vi.fn(), stop: vi.fn() }) }),
 }))
 
 // Exercise event routing without starting a browser's audio device or the score graph.
@@ -17,7 +18,7 @@ function fixture() {
   }
   const audio = Object.assign(Object.create(GameAudio.prototype), {
     context: { state: 'running', currentTime: 1 }, enabled: true, paused: false,
-    local: vehicle, terrain: { surfaceAt: () => 'snow' }, crashes: new CrashWatcher(),
+    local: vehicle, terrain: { surfaceAt: () => 'snow' }, crashes: new CrashWatcher(), contacts: new ContactLimiter(), scrapes: new Map(),
     cueStops: new Set(), events: new Map(), remote: new Map(), impactSeed: 0,
     output: () => ({ node: {}, dispose: vi.fn() }), cue: vi.fn(),
   }) as any
@@ -72,5 +73,49 @@ describe('production crash routing', () => {
     audio.local = undefined; audio.remote.set(vehicle, {})
     audio.fixedUpdate(); velocity.x = 0; audio.fixedUpdate()
     expect(synthImpact).not.toHaveBeenCalled()
+  })
+})
+
+describe('vehicle contacts', () => {
+  beforeEach(() => vi.clearAllMocks())
+  const other = (velocity: { x: number; y: number; z: number }, kind = 'hovercraft') => {
+    const position = { x: 3, y: 10, z: 0 }
+    return { kind, zorbed: false, object: { position }, body: { isValid: () => true, translation: () => position, linvel: () => velocity } }
+  }
+  it('rings both hulls, sized by the closing speed rather than the sliding speed', () => {
+    const { audio, velocity } = fixture()
+    velocity.x = 8
+    audio.vehicleContact(other({ x: 0, y: 0, z: 0 }))
+    const head = vi.mocked(synthImpact).mock.calls[0][2]
+    expect(head).toMatchObject({ kind: 'vehicle', hull: 'tank', other: 'hovercraft' })
+    // The same relative speed, but sliding past rather than closing.
+    const glance = fixture(); glance.velocity.x = 0; glance.velocity.z = 8
+    glance.audio.vehicleContact(other({ x: 0, y: 0, z: 0 }))
+    expect(vi.mocked(synthImpact).mock.calls[1][2].strength).toBeLessThan(head.strength)
+  })
+  it('stays silent for a touch below the floor and thins a pile-up', () => {
+    const { audio, velocity } = fixture()
+    velocity.x = 0.2
+    audio.vehicleContact(other({ x: 0, y: 0, z: 0 }))
+    expect(synthImpact).not.toHaveBeenCalled()
+    velocity.x = 10
+    const pile = [0, 1, 2, 3, 4, 5, 6, 7].map(() => other({ x: 0, y: 0, z: 0 }))
+    for (const v of pile) audio.vehicleContact(v)
+    const calls = vi.mocked(synthImpact).mock.calls.map(c => c[2])
+    expect(calls.length).toBeLessThan(pile.length)
+    expect(calls.at(-1)!.gain).toBeLessThan(1)
+  })
+  it('scrapes while two vehicles slide together and lets go when the contact ends', () => {
+    const { audio, velocity } = fixture()
+    velocity.x = 0; velocity.z = 6
+    const them = other({ x: 0, y: 0, z: 0 })
+    audio.vehicleRub(them); audio.vehicleRub(them)
+    expect(ScrapeVoice).toHaveBeenCalledTimes(1)
+    const voice = audio.scrapes.get(them).voice
+    expect(voice.update).toHaveBeenCalledTimes(2)
+    audio.context.currentTime += 0.2
+    audio.fixedUpdate()
+    expect(voice.release).toHaveBeenCalledOnce()
+    expect(audio.scrapes.size).toBe(0)
   })
 })

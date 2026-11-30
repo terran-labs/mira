@@ -29,6 +29,14 @@ export const cuesVolume = mix('cues', 'Game and UI cues', 0.5)
 export const remoteVolume = mix('remote', 'Other vehicles', 0.65)
 /** The water entry splash against the other cues (src/audio/Cues.ts, splash). Added 30 November 2026 with the synthesised splash. */
 export const splashVolume = defineParam({ id: 'audio.splash', label: 'Water splash volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+/**
+ * Vehicles running into each other (src/audio/Impacts.ts, vehicleClash): loudness against the
+ * other effects, how bright a blow sounds, and the scrape while two vehicles slide together.
+ * Added 30 November 2026 with the rebuilt contact sound (issue #90).
+ */
+export const impactVolume = defineParam({ id: 'audio.vehicleContact', label: 'Vehicle contact volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+export const impactBrightness = defineParam({ id: 'audio.vehicleContactBright', label: 'Vehicle contact brightness', group: 'Audio', scope: 'client', default: 1, min: 0.3, max: 2, step: 0.05 })
+export const scrapeVolume = defineParam({ id: 'audio.vehicleScrape', label: 'Vehicle scrape volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 
 // The adaptive score's slow build and its theremin lead (src/audio/score/arc.ts). In the Audio
 // group so they sit under Sound, Advanced.

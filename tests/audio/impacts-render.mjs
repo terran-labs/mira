@@ -55,7 +55,8 @@ try {
   assert.ok(bright('glass') > bright('rock') && bright('ice') > bright('rock'), 'glass and ice should be the brightest')
   assert.ok(bright('dust') < bright('soil') && bright('dust') < bright('sand'), 'moon dust should be the dullest')
   assert.ok(bright('rock') > bright('mud') * 2 && bright('rock') > bright('soil') * 2, 'rock should crack where mud and soil thud')
-  assert.ok(r['vehicle 0.9'].length > r['rock 0.9'].length, 'metal should ring longer than rock')
+  // Two hulls meeting crack brightly; they no longer toll like a bell (issue #90).
+  assert.ok(r['vehicle 0.9'].bright > r['vehicle 0.15'].bright, 'a harder vehicle contact should be brighter')
   assert.ok(r['vehicle tank'].bright < r['vehicle 0.9'].bright && r['vehicle jet'].bright > r['vehicle tank'].bright, 'a tank should clang lower than a buggy or a jet')
 
   // The lab: a real click starts the motor, the voice follows the vehicle, the bump buttons play.

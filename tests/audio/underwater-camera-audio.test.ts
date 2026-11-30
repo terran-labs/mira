@@ -89,7 +89,7 @@ function audioHarness(terrainConfig: { liquidHeightAt?: (x: number, z: number) =
     vehicleSource: () => [],
     remote: new Map(),
     events: new Map(),
-    crashes: new CrashWatcher(),
+    crashes: new CrashWatcher(), scrapes: new Map(),
     cueStops: new Set(),
     cue: vi.fn(),
     convoy: [],

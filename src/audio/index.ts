@@ -13,7 +13,7 @@ const SKIP_SPLASH_GAP=.15
  * the centre rises back through the surface faster than EMERGE_RISE m/s.
  */
 const EMERGE_UNDER=1.3,EMERGE_RISE=.3
-import { CrashWatcher, impactStrength, synthImpact, type ImpactKind } from './Impacts'
+import { CONTACT_FLOOR, ContactLimiter, CrashWatcher, ScrapeVoice, contactStrength, impactStrength, synthImpact, type ImpactKind } from './Impacts'
 import { synthMaterialize, synthZorbPulse, type MaterializeVoice } from './VehicleCues'
 import type { SurfaceKind } from '../world/terrain/surface'
 import { WorldAudio, lavaProximity, type AudioTerrain } from './WorldAudio'
@@ -95,6 +95,9 @@ export class GameAudio implements System {
   private readonly materializing = new Map<object, MaterializeVoice>()
   private readonly crashes = new CrashWatcher()
   private impactSeed = 0
+  private readonly contacts = new ContactLimiter()
+  /** Scrapes of the player against each vehicle it is touching, and when each was last fed. */
+  private readonly scrapes = new Map<Vehicle, { voice: ScrapeVoice; panner: { node: AudioNode; dispose: () => void }; at: number }>()
   private nextSpatial = 0
   private lavaNear = 0
   private match: MatchMood | null = null
@@ -294,6 +297,7 @@ export class GameAudio implements System {
     for (const voice of [...this.materializing.values()]) voice.stop()
     for (const source of this.voices) source.stop()
     for(const stop of [...this.cueStops])stop()
+    this.scrapes.clear();this.contacts.reset()
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
     this.remote.clear();this.events.clear();this.world?.dispose();this.weatherWind?.dispose();this.weatherWind=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
@@ -316,7 +320,7 @@ export class GameAudio implements System {
   pause(seconds = 0.5): void {
     if (this.paused || this.disposed) return
     this.paused = true
-    this.crashes.reset()
+    this.crashes.reset(); this.sweepScrapes(true)
     const context = this.context
     if (!context || !this.master) return
     const now = context.currentTime
@@ -410,16 +414,79 @@ export class GameAudio implements System {
     })
     this.materializing.set(vehicle, voice); this.cueStops.add(voice.stop)
   }
-  /** Network contacts use the hull clang; landings pass the surface beneath them. */
+  /**
+   * A blow of `strength` m/s. Landings and terrain crashes pass the surface beneath them; a
+   * 'vehicle' blow is a contact whose speed is already known and goes through `vehicleContact`.
+   */
   impact(strength: number, position?: Position, kind: ImpactKind = 'vehicle', hull = this.local?.kind): void {
+    if (kind === 'vehicle') { this.vehicleContact(undefined, strength, position); return }
     if (!this.enabled || this.paused || this.local?.zorbed || this.context?.state !== 'running' || !Number.isFinite(strength) || strength <= 2 || this.cueStops.size >= 32) return
-    if (kind === 'vehicle') this.crashes.suppress(this.context.currentTime)
     const output = this.output(position)
     let stop: () => void
     stop = synthImpact(this.context, output.node, { kind, hull, strength: impactStrength(strength), seed: ++this.impactSeed }, () => {
       this.cueStops.delete(stop); output.dispose()
     })
     this.cueStops.add(stop)
+  }
+  /**
+   * The player's vehicle running into `other` (src/audio/Impacts.ts, vehicleClash). The blow is
+   * sized by the closing speed along the line between the two, so a glancing touch at speed is
+   * not a crash; a caller that already knows the speed (a relayed shove) passes `speed`. It
+   * sounds between the two vehicles, both hulls ring, and ContactLimiter thins a pile-up.
+   */
+  vehicleContact(other?: Vehicle, speed?: number, position?: Position): void {
+    const me = this.local
+    if (!this.enabled || this.paused || me?.zorbed || this.context?.state !== 'running' || this.cueStops.size >= 32) return
+    let closing = speed ?? 0, at = position
+    const pair = me && other && alive(me) && alive(other) ? this.pair(me, other) : null
+    if (pair) { if (speed === undefined) closing = Math.max(pair.along, 0.4 * pair.total); at ??= pair.at }
+    if (!Number.isFinite(closing) || closing < CONTACT_FLOOR) return
+    const strength = contactStrength(closing), now = this.context.currentTime
+    const gain = this.contacts.admit(other ?? 'relayed', strength, now)
+    if (!gain) return
+    this.crashes.suppress(now)
+    const output = this.output(at)
+    let stop: () => void
+    stop = synthImpact(this.context, output.node, { kind: 'vehicle', hull: me?.kind, other: other?.kind, strength, gain, seed: ++this.impactSeed }, () => {
+      this.cueStops.delete(stop); output.dispose()
+    })
+    this.cueStops.add(stop)
+  }
+  /** Called every physics step while the player's vehicle touches `other`: the scrape as they slide. */
+  vehicleRub(other: Vehicle): void {
+    const me = this.local
+    if (!this.enabled || this.paused || !me || me.zorbed || !alive(me) || !alive(other) || this.context?.state !== 'running') return
+    const pair = this.pair(me, other), now = this.context.currentTime
+    let scrape = this.scrapes.get(other)
+    if (!scrape) {
+      if (pair.slide < 1 || this.scrapes.size >= 3 || this.cueStops.size >= 32) return
+      const panner = this.output(pair.at)
+      const stop = () => voice.stop()
+      const voice = new ScrapeVoice(this.context, panner.node, me.kind, ++this.impactSeed, () => {
+        this.cueStops.delete(stop); panner.dispose(); if (this.scrapes.get(other)?.voice === voice) this.scrapes.delete(other)
+      })
+      this.cueStops.add(stop)
+      this.scrapes.set(other, scrape = { voice, panner, at: now })
+    }
+    scrape.at = now
+    const node = scrape.panner.node as Partial<PannerNode>
+    if (node.positionX && node.positionY && node.positionZ) { node.positionX.value = pair.at.x; node.positionY.value = pair.at.y; node.positionZ.value = pair.at.z }
+    scrape.voice.update(pair.slide, unit(0.3 + Math.max(0, pair.along) / 3))
+  }
+  /** Release scrapes whose contact has ended (no `vehicleRub` for a few steps). */
+  private sweepScrapes(all = false): void {
+    const now = this.context?.currentTime ?? 0
+    for (const [other, scrape] of this.scrapes) if (all || now - scrape.at > 0.1 || !alive(other)) { scrape.voice.release(); this.scrapes.delete(other) }
+  }
+  /** Relative motion of the player and `other`: closing speed along the line between them, sliding speed across it, total, and the point between them. */
+  private pair(me: Vehicle, other: Vehicle): { along: number; slide: number; total: number; at: Position } {
+    const pa = me.body.translation(), pb = other.body.translation(), va = me.body.linvel(), vb = other.body.linvel()
+    const dx = pb.x - pa.x, dy = pb.y - pa.y, dz = pb.z - pa.z, d = Math.hypot(dx, dy, dz)
+    const rx = va.x - vb.x, ry = va.y - vb.y, rz = va.z - vb.z, total = Math.hypot(rx, ry, rz)
+    const along = d > 1e-3 ? (rx * dx + ry * dy + rz * dz) / d : total
+    // Across a wrapping world's seam the copy may sit a world away: sound at the player then.
+    const at = d < 12 ? { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2, z: (pa.z + pb.z) / 2 } : { x: pa.x, y: pa.y, z: pa.z }
+    return { along, slide: Math.sqrt(Math.max(0, total * total - along * along)), total, at }
   }
   private groundImpact(position: Position): ImpactKind {
     const surface = this.terrain?.surfaceAt?.(position.x, position.z) ?? 'rock'
@@ -504,6 +571,7 @@ export class GameAudio implements System {
   fixedUpdate(): void {
     // A landing flag may clear before the next rendered frame on a slow device.
     if(!this.context || this.disposed || this.paused)return
+    if(this.scrapes.size)this.sweepScrapes(!this.enabled)
     if(this.local){
       const v = this.local
       // Only local physics is authoritative. Remote interpolation can jump in velocity.
