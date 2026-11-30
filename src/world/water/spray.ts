@@ -30,12 +30,12 @@ export const waterWakeFoamLife=defineParam({id:'water.wakeFoamLife',label:'Wake 
  * Each source's push on the ripple field (ripples.ts), 1 as tuned on 30 November 2026, several
  * times the waves before (owner, v26.11.3004: "significantly more dramatic ... adjustable so that
  * I can fine-tune my ideal amount"). Vehicles: a hull's wake, its entry and exit, a cushion or a
- * downwash. Zorbs: the ball's skips, roll and breach. Effects: a shot hitting the water.
+ * downwash. Zorbs: the ball's skips, roll and breach. Effects: gear (Plasma Tag, Thunder) splashing on the water.
  * water.rippleGain scales them all. Visual only: physics never feels the field.
  */
 export const waterRippleVehicle=defineParam({id:'water.rippleVehicle',label:'Ripples: vehicles',group:'Water',scope:'client',default:1,min:0,max:4,step:.05})
 export const waterRippleZorb=defineParam({id:'water.rippleZorb',label:'Ripples: Zorb balls',group:'Water',scope:'client',default:1,min:0,max:4,step:.05})
-export const waterRippleEffects=defineParam({id:'water.rippleEffects',label:'Ripples: shots and effects',group:'Water',scope:'client',default:1,min:0,max:4,step:.05})
+export const waterRippleEffects=defineParam({id:'water.rippleEffects',label:'Ripples: gear splashes (plasma, Thunder)',group:'Water',scope:'client',default:1,min:0,max:4,step:.05})
 /** Radius (m) of the patch a moving hull pushes into the ripple field at its bow and stern. */
 export const waterWakeRippleWidth=defineParam({id:'water.wakeRippleWidth',label:'Ripples: wake width (m)',group:'Water',scope:'client',default:1.6,min:.5,max:6,step:.1})
 /** A vehicle leaving the water going up (spraySim.ts exitSplash): its size, the Zorb breach's factor on it, and how much each metre it was under adds. */
