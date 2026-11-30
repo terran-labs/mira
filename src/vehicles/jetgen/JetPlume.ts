@@ -31,6 +31,12 @@ export const jetPlumeHue = defineParam<number>({ id: 'jet.plumeHue', label: 'Thr
  */
 export const thrusterAccent = defineParam<boolean>({ id: 'thruster.accentColor', label: 'Thrust in the accent colour', group: 'Vehicle looks', scope: 'world', default: true })
 /** Daylight contrast boost shared by every vehicle's thruster and maglev glow over bright ground. */
+/**
+ * How solid the flame's body is, against its glow (owner, 30 November 2026: the accent-coloured
+ * thrusters were "styled so aggressively they almost look like a solid object"). 1 is the old
+ * up-to-95%-opaque body that darkened what was behind it; lower leaves mostly the added glow.
+ */
+export const thrusterOpacity = defineParam<number>({ id: 'thruster.opacity', label: 'Thrust flame opacity', group: 'Vehicle looks', scope: 'world', default: .4, min: 0, max: 1, step: .05 })
 export const thrusterDayContrast = defineParam<number>({ id: 'thruster.dayContrast', label: 'Daylight thruster contrast', group: 'Vehicle looks', scope: 'world', default: 1, min: 0, max: 2, step: .05 })
 /**
  * The cones' width and height at idle, as a share of full throttle's (issue 81, the owner:
@@ -191,7 +197,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   // first four ports, 0 in air to 1 under; and the underwater look: length, bubbles, ring glow.
   const subRear: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterSubRear as THREE.Vector4 | undefined)
   const subPort: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterSubPort as THREE.Vector4 | undefined)
-  const under: N = uniform(new THREE.Vector4(.5, 1, .5, 0)).onObjectUpdate(({ object }) => object?.userData.thrusterUnder as THREE.Vector4 | undefined)
+  const under: N = uniform(new THREE.Vector4(.5, 1, .5, .4)).onObjectUpdate(({ object }) => object?.userData.thrusterUnder as THREE.Vector4 | undefined)
   // Per vertex: the port's index in the whole part and its own seed in the fraction (0 on rear
   // cones), so no two ports' bands move alike.
   const portCode: N = attribute('portSeed', 'float')
@@ -284,7 +290,8 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   // Sheath: soft violet added light, with saturated daylight backing against bright snow.
   const sheathLight: N = float(1).sub(along).pow(1.8).mul(facing.pow(2)).mul(power).mul(look2.z).mul(sheath)
   const sheathAlpha: N = clamp(sheathLight.mul(.55).mul(dayBoost), 0, .55)
-  const alpha: N = clamp(coreAlpha.add(sheathAlpha), 0, .95)
+  // under.w: thruster.opacity, how solid the body reads against its glow.
+  const alpha: N = clamp(coreAlpha.add(sheathAlpha), 0, .95).mul(under.w)
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
@@ -471,7 +478,7 @@ export class JetPlume implements ThrusterOutletSource {
     this.portFade.set(look.portFade ?? 1.2, look.dayContrast ?? thrusterDayContrast.value, saturation, look.portPulse ?? 0)
     if (look.bob) this.bob.set(look.bob.rate, look.bob.spread, look.bob.amount, look.bob.seed)
     else this.bob.set(0, 0, 0, 0)
-    this.under.set(thrusterUnderwaterLength.value, thrusterUnderwaterBubbles.value, thrusterUnderwaterGlow.value, 0)
+    this.under.set(thrusterUnderwaterLength.value, thrusterUnderwaterBubbles.value, thrusterUnderwaterGlow.value, thrusterOpacity.value)
   }
 
   /**
