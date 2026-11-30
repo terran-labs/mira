@@ -1,6 +1,6 @@
 # Orchestrator state
 
-Last verified: 2026-11-29 00:48 PST, by the Orchestrator. A replacement resumes from here.
+Last verified: 2026-11-30 10:20 PST, by the Orchestrator. A replacement resumes from here.
 
 ## Authority
 
@@ -13,8 +13,8 @@ for two minutes). A failed live check rolls back by itself; then stop and report
 
 ## Production
 
-Live: v26.11.2807 (release-158, promoted from beta 20261128-231739-80076ebc on the owner's single-release approval, now spent: everything since 2606 across 22 betas, including consistent Liquid sidebar tint/scroll cleanup, Flat warm-up, floating panel backing, device Headlights switch off by default, independent headlight cones & ridge continuity, level jet wave hover, volcanic-night Plasma Thunder bursts, host-only reset preservation, immediate opening-skip names, and full-width phone Updates with hidden lower dock), source 80076ebc,
-frozen copy 20261128-231739-80076ebc, Worker version 71efa958, at https://mira.cc/ since 29 November 00:47 PST. Betas 2700 to 2806 were folded in or superseded.
+Live: v26.11.3006 (release-3006, promoted from beta 20261130-093707-59f0c555 on the owner's approval of 30 November for this batch: "Once you've truly implemented and tested everything, then yes, you are authorized for a new production promotion." Now spent. Everything since 2807 across 26 betas, including underwater headlights and grapples, buggy water and roof grip, lobby twins and overflow rooms (off by default), universe lifecycle, 12-vehicle cap, touch gear switcher, Zorb lights and minimap dots, water emergence splash, scroll header rules, wet lens drops off, jet thrust-vectored loops and hover momentum, accent thrust, dramatic tunable ripples and ripple-carried wakes, soft shoreline, nested World panel, steady stars), source 59f0c555,
+frozen copy 20261130-093707-59f0c555, Worker version 419f8347, at https://mira.cc/ since 30 November 10:10 PST. Betas 2900 to 3005 were folded in.
 The game is Mira from v26.11.2300 (LAST_SYN3H_VERSION v26.11.2206; notes heading "## Mira vX"). Kept named syn3h on
 purpose: the Worker, its workers.dev addresses, the Durable Object, the R2 bucket, x-syn3h-version, the token path,
 'buggy-syn3h', local paths and /tmp names (ship.sh outcomes are now /tmp/mira-ship-N*), the repository (docs/NAMES.md).
@@ -193,6 +193,7 @@ Releases since the evening of 16 November, all accepted unless marked:
 | v26.11.2504 | 127 | m-feed-2504 | promoted from beta: Welcome carousel and refresh, Updates by day, Report a bug, creator mark, water skipping, reset to default, built share card, Changes list of game changes only |
 | v26.11.2606 | 135 | m-smooth-2606 | promoted under the owner's single-release pre-authorization: the sea, jet, player cards, sidebar, Assisted buggy, WebGL 2 fixed, tips hitch removed |
 | v26.11.2807 | 158 | m-recent-audit-2807 | promoted from beta 20261128-231739-80076ebc on the owner's approval: Liquid sidebar scroll & shadow fixes, floating-panel backing, Headlights off by default & cones/ridge beams, level jet hover, Plasma Thunder sky bursts, host-only reset preservation, full-width phone Updates |
+| v26.11.3006 | 3006 | m-water-ui-stars-3006-r2 | promoted from beta 20261130-093707-59f0c555 on the owner's approval: jet loops and hover momentum, accent thrust, dramatic tunable ripples and ripple wakes, soft shoreline, nested World panel, steady stars, plus 24 earlier betas since 2807 |
 | v26.11.1707 | 45 | m-lobby-1707 | iPhone sound on silent (unproven on a real iPhone), clean lobby name after rotating, WebGPU device-loss notice |
 
 ## Staging Worker
