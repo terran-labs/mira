@@ -1,6 +1,7 @@
+import { splashVolume } from './params'
 export type GearCue = 'yoinkGrab' | 'yoinkFling' | 'yoinkGust' | 'bigRedCharge' | 'bigRedReady' | 'bigRedFizzle' | 'pesterLaunch' | 'pesterCatch' | 'thunderFire' | 'thunderBurst' | 'thunderCrackle'
 export type Cue = 'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'beam'|'tagged'|'materialize'|GearCue
-const notes:Record<Exclude<Cue,'beam'|'tagged'|'materialize'|'emerge'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],splash:[320,170],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147]}
+const notes:Record<Exclude<Cue,'beam'|'tagged'|'materialize'|'emerge'|'splash'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147]}
 /** Seconds the materialize swoosh builds for when the caller does not say. */
 export const MATERIALIZE_SECONDS = 1.4
 export interface CueOptions {
@@ -17,16 +18,17 @@ export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise
   if(isGearCue(cue))return synthGearCue(context,output,cue,noise,onEnd)
   if(cue==='beam'||cue==='tagged'||cue==='materialize')return voiced(context,output,cue,noise,onEnd,options)
   if(cue==='emerge')return emerge(context,output,noise,onEnd,options)
+  if(cue==='splash')return splash(context,output,noise,onEnd,options)
   const now=context.currentTime,sequence=notes[cue],step=cue==='win'?.18:cue==='lava'?.16:cue==='click'?.025:cue==='tick'?.045:.09
   const nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
   const gain=context.createGain();gain.gain.value=0;gain.connect(output);nodes.push(gain)
   // Lava is thick and sticky: a low gulp that ends in one rising bubble, not a sizzle.
-  const duration=cue==='lava'?.75:cue==='splash'?.42:sequence.length*step+.15
+  const duration=cue==='lava'?.75:sequence.length*step+.15
   const level=Math.max(0,Math.min(2,options.level??1))
-  gain.gain.setValueAtTime(0,now);gain.gain.linearRampToValueAtTime((cue==='click'?.025:cue==='lava'?.34:cue==='splash'?.2:.12)*level+1e-4,now+.008);gain.gain.exponentialRampToValueAtTime(.0001,now+duration)
+  gain.gain.setValueAtTime(0,now);gain.gain.linearRampToValueAtTime((cue==='click'?.025:cue==='lava'?.34:.12)*level+1e-4,now+.008);gain.gain.exponentialRampToValueAtTime(.0001,now+duration)
   const o=context.createOscillator();o.type='sine';o.frequency.value=sequence[0]
   sequence.forEach((frequency,i)=>o.frequency.exponentialRampToValueAtTime(frequency,now+.008+i*step));o.connect(gain);o.start(now);o.stop(now+duration+.02);nodes.push(o);sources.push(o)
-  if(cue==='lava'||cue==='splash') {const n=context.createBufferSource(),f=context.createBiquadFilter();n.buffer=noise;f.type=cue==='lava'?'lowpass':'bandpass';f.frequency.value=cue==='lava'?240:1700;f.Q.value=cue==='lava'?1:.7;n.connect(f).connect(gain);n.start(now);n.stop(now+duration+.02);nodes.push(n,f);sources.push(n)}
+  if(cue==='lava') {const n=context.createBufferSource(),f=context.createBiquadFilter();n.buffer=noise;f.type='lowpass';f.frequency.value=240;f.Q.value=1;n.connect(f).connect(gain);n.start(now);n.stop(now+duration+.02);nodes.push(n,f);sources.push(n)}
   let ended=false
   const clean=()=>{if(ended)return;ended=true;for(const node of nodes)node.disconnect();onEnd()}
   o.onended=clean
@@ -177,4 +179,47 @@ function emerge(context:BaseAudioContext,output:AudioNode,noise:AudioBuffer,onEn
   const clean=()=>{if(ended)return;ended=true;for(const node of nodes)node.disconnect();onEnd()}
   low.onended=clean
   return ()=>{for(const source of [n,low]){try{source.stop()}catch{ /* A completed source is already silent. */ }}clean()}
+}
+
+/**
+ * Something going into water. It was a falling sine with a little hiss, which read as a laser
+ * "pew" (owner, 30 November 2026: "Can you do an actual water splashing noise instead?"). A
+ * real splash is four things at once, all synthesised here: the slap of the surface (a click of
+ * bright noise), the sheet of spray (noise in a band that flares up and settles), the hollow
+ * thump of the cavity closing (a falling low sine), and the bubbles that follow (short sine
+ * blips that rise in pitch as each one rings, as air pockets do). `level` scales the whole of it
+ * and also the size: a hard hit thumps lower and throws more bubbles. audio.splash sets its
+ * loudness against the other cues.
+ */
+function splash(context:BaseAudioContext,output:AudioNode,noise:AudioBuffer,onEnd:()=>void,options:CueOptions):()=>void {
+  const now=context.currentTime,level=Math.max(0,Math.min(2,options.level??1)),size=Math.min(1.4,.6+.4*level)
+  const duration=.55+.25*size
+  const nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
+  const keep=<T extends AudioNode>(node:T):T=>{nodes.push(node);return node}
+  const out=keep(context.createGain());out.gain.value=.6*level*splashVolume.value;out.connect(output)
+  const env=(peak:number,attack:number,end:number,at=now)=>{const g=keep(context.createGain());g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(peak,at+attack);g.gain.exponentialRampToValueAtTime(.0001,at+end);g.connect(out);return g}
+  const hiss=(to:AudioNode,stop:number)=>{const n=keep(context.createBufferSource());n.buffer=noise;n.loop=true;n.connect(to);n.start(now,Math.random()*Math.max(0,noise.duration-1));n.stop(stop);sources.push(n);return n}
+  const filter=(type:BiquadFilterType,frequency:number,q:number,to:AudioNode)=>{const f=keep(context.createBiquadFilter());f.type=type;f.frequency.value=frequency;f.Q.value=q;f.connect(to);return f}
+  // The slap: bright and over in a few tens of milliseconds.
+  hiss(filter('highpass',700,.5,env(.9,.002,.07)),now+.09)
+  // The spray: a band that flares up as the sheet is thrown and falls back as it rains down.
+  const sprayBand=filter('bandpass',900,.6,env(.55,.03,duration))
+  sprayBand.frequency.setValueAtTime(900,now);sprayBand.frequency.exponentialRampToValueAtTime(3200,now+.06);sprayBand.frequency.exponentialRampToValueAtTime(1300,now+duration)
+  const spray=hiss(sprayBand,now+duration+.02)
+  // The thump of the cavity closing, deeper for a bigger body.
+  const thump=keep(context.createOscillator());thump.type='sine'
+  thump.frequency.setValueAtTime(120/size,now+.02);thump.frequency.exponentialRampToValueAtTime(45/size,now+.2)
+  thump.connect(env(.5*size,.012,.24,now+.02));thump.start(now+.02);thump.stop(now+.28);sources.push(thump)
+  // The bubbles: each a short sine that rises as it rings.
+  const count=Math.round(4+5*size)
+  for(let i=0;i<count;i++) {
+    const at=now+.05+Math.random()*(duration-.2),f=360+Math.random()*900,ring=.035+Math.random()*.05
+    const b=keep(context.createOscillator());b.type='sine'
+    b.frequency.setValueAtTime(f,at);b.frequency.exponentialRampToValueAtTime(f*(1.4+Math.random()*.5),at+ring)
+    b.connect(env(.1+Math.random()*.14,.002,ring,at));b.start(at);b.stop(at+ring+.01);sources.push(b)
+  }
+  let ended=false
+  const clean=()=>{if(ended)return;ended=true;for(const node of nodes)node.disconnect();onEnd()}
+  spray.onended=clean
+  return ()=>{for(const source of sources){try{source.stop()}catch{ /* A completed source is already silent. */ }}clean()}
 }
