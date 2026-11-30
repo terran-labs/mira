@@ -69,7 +69,7 @@ export const postLowSun = defineParam({ id: 'post.lowSun', label: 'Extra shafts 
  * dims the frame round the sun by up to this, and its struts and edges make it flicker. With the
  * sun in clear view nothing changes. 0 is the look before 3008.
  */
-export const postSunGlare = defineParam({ id: 'post.sunGlare', label: 'Sun glare lost when the sun is covered', group: g, scope: c, default: 0.55, min: 0, max: 0.9, step: 0.05 })
+export const postSunGlare = defineParam({ id: 'post.sunGlare', label: 'Sun glare lost when the sun is covered', group: g, scope: c, default: 0.75, min: 0, max: 0.9, step: 0.05 })
 /** How far the sun's glare reaches, in screen heights (it falls off exponentially). */
 export const postSunGlareReach = defineParam({ id: 'post.sunGlareReach', label: 'Sun glare reach (screen heights)', group: g, scope: c, default: 0.3, min: 0.05, max: 1, step: 0.01 })
 export const postFlare = defineParam({ id: 'post.flare', label: 'Lens streak and ghosts', group: g, scope: c, default: 0.5, min: 0, max: 2, step: 0.05 })
