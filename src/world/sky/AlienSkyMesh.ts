@@ -16,8 +16,8 @@
 import { mediumHere } from '../water/drawnSurface'
 import { BackSide, BoxGeometry, Mesh, NodeMaterial, Vector2, Vector3, type Camera } from 'three/webgpu'
 import {
-  Fn, If, acos, add, cameraPosition, clamp, cos, dot, exp, float, floor, fract, length, max, min, mix,
-  modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, smoothstep, sub, time, uniform, vec2, vec3, vec4,
+  Fn, If, acos, add, cameraPosition, clamp, cos, dFdx, dFdy, dot, exp, float, floor, fract, length, max, min, mix,
+  modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, sin, smoothstep, sub, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
@@ -157,6 +157,17 @@ export function rayLight(scatter: { graded: N; forward: (share: N) => N }, share
 /** skyMath.lowSunGlowShare as a node. */
 const lowSunGlow = (y: N): N => float(1.0).sub(smoothstep(GLOW_SHARE_FROM, GLOW_SHARE_TO, y)).mul(smoothstep(-0.03, 0.02, y))
 
+/** Star grid cells per unit of view direction (about 0.26 degrees a cell). */
+const STAR_CELLS = 220
+/** How far a star sits off its cell's centre, as a share of the cell. */
+const STAR_JITTER = 0.3
+/** A star's own radius in cells: its size where a pixel is small enough to show it. */
+const STAR_RADIUS = 0.12
+/** The largest disc drawn, in cells: with STAR_JITTER 0.3 a star sits at least 0.35 from its cell's edge. */
+const STAR_MAX_RADIUS = 0.34
+/** Twinkle speeds, radians a second, slowest to fastest star: a swell every 3 to 10 seconds. */
+const STAR_TWINKLE_RATE = [0.6, 2.0] as const
+
 export class AlienSkyMesh extends Mesh {
   /** Unit vector toward the sun. */
   readonly sunDirection = uniform(new Vector3(0, 1, 0))
@@ -176,6 +187,10 @@ export class AlienSkyMesh extends Mesh {
   readonly twilightColor = uniform(new Vector3(0, 0, 0))
   /** Star and moon brightness (already scaled by night amount). */
   readonly starBrightness = uniform(0)
+  /** How far a star's light dips as it twinkles, 0 steady to 1 (sky.starTwinkle). */
+  readonly starTwinkle = uniform(0.25)
+  /** The smallest a star is drawn across, in pixels (sky.starSize); its light is spread, not added. */
+  readonly starSize = uniform(1.8)
   readonly cloudScale = uniform(0.0002)
   readonly cloudSpeed = uniform(0.00002)
   /** Cloud pattern offset, advanced each frame downwind by src/world/weather/clouds.ts. */
@@ -266,14 +281,30 @@ export class AlienSkyMesh extends Mesh {
         return fract(p.xxy.add(p.yxx).mul(p.zyx))
       }
       const stars = this.starBrightness as N
+      const sp = direction.mul(STAR_CELLS).toVar() as N
+      // One pixel's width in star cells, taken here in uniform control flow (WGSL wants
+      // derivatives outside the branch below). A star narrower than a pixel lands on a pixel
+      // centre in one frame and between them in the next, so a turning camera made the sky
+      // strobe (issue #70, Badlands). Each star is drawn at least starSize pixels across with
+      // its light spread over that disc, so it covers the same pixels whatever the camera does.
+      const pixel = max(length(dFdx(sp)), length(dFdy(sp))).toVar() as N
       If(stars.greaterThan(0.0).and(direction.y.greaterThan(-0.05)), () => {
-        const sp = direction.mul(220.0) as N
         const cell = floor(sp)
         const h = hash3(cell)
-        const offset = fract(sp).sub(0.5).sub(h.sub(0.5).mul(0.6))
-        const core = smoothstep(0.12, 0.0, length(offset))
+        const offset = fract(sp).sub(0.5).sub(h.sub(0.5).mul(STAR_JITTER))
+        // Wanted radius: the star's own, or half its smallest footprint. The disc drawn stops
+        // at STAR_MAX_RADIUS, inside its cell whatever the jitter; past that (a very coarse
+        // render scale) the light still shrinks with the wanted size, so the star dims rather
+        // than flickers.
+        const wanted = max(float(STAR_RADIUS), pixel.mul(this.starSize as N).mul(0.5))
+        const radius = min(wanted, STAR_MAX_RADIUS)
+        const spread = float(STAR_RADIUS).div(wanted)
+        const core = smoothstep(radius, 0.0, length(offset)).mul(spread.mul(spread))
         const present = smoothstep(0.93, 0.98, h.x)
-        const twinkle = float(0.7).add(float(0.3).mul(fract(h.y.mul(91.0).add(time.mul(h.z.add(0.3))))))
+        // A slow, smooth swell and dip, set by the star's fixed place in the sky and the clock
+        // alone: nothing about the camera or the screen moves it.
+        const rate = mix(STAR_TWINKLE_RATE[0], STAR_TWINKLE_RATE[1], h.z)
+        const twinkle = float(1.0).sub((this.starTwinkle as N).mul(sin(time.mul(rate).add(h.y.mul(6.2832))).mul(0.5).add(0.5)))
         const tint = mix(vec3(1.0, 0.8, 0.65), vec3(0.7, 0.85, 1.0), h.z)
         texColor.addAssign(tint.mul(core.mul(present).mul(twinkle).mul(stars).mul(0.6).mul(Fex)))
         // Moon disc opposite the sun, so the moonlight direction has a visible source.

@@ -342,6 +342,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     twilightTint(sp, tint)
     sky.twilightColor.value.set(tint[0] * tw, tint[1] * tw, tint[2] * tw)
     sky.starBrightness.value = night * P.skyStars.value
+    sky.starTwinkle.value = P.skyStarTwinkle.value
+    sky.starSize.value = P.skyStarSize.value
     sky.position.copy(game.camera.position)
 
     // Direct light: the sun until it stops lighting the sky, then the moon opposite it.

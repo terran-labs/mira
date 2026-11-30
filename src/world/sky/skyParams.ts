@@ -29,6 +29,10 @@ export const skyExposure = defineParam({ id: 'sky.exposure', label: 'Exposure', 
 export const skyAutoExposure = defineParam({ id: 'sky.autoExposure', label: 'Auto exposure', group: 'Sky', scope: w, default: 0.8, min: 0, max: 1, step: 0.01 })
 export const skyNightBrightness = defineParam({ id: 'sky.nightBrightness', label: 'Night sky', group: 'Sky', scope: w, default: 1, min: 0, max: 5, step: 0.01 })
 export const skyStars = defineParam({ id: 'sky.stars', label: 'Stars', group: 'Sky', scope: w, default: 1, min: 0, max: 3, step: 0.01 })
+/** How far each star's light dips as it twinkles: 0 steady, 1 down to dark. A slow swell, never a flicker. */
+export const skyStarTwinkle = defineParam({ id: 'sky.starTwinkle', label: 'Star twinkle', group: 'Sky', scope: w, default: 0.25, min: 0, max: 1, step: 0.01 })
+/** The smallest a star is drawn across, in pixels. Below about 1.5 a turning camera makes stars strobe (issue #70). */
+export const skyStarSize = defineParam({ id: 'sky.starSize', label: 'Star size (px)', group: 'Sky', scope: w, default: 1.8, min: 1, max: 4, step: 0.05 })
 
 // Sun ----------------------------------------------------------------------------------
 /**
