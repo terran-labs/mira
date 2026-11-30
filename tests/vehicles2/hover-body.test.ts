@@ -62,7 +62,12 @@ describe('the generated hovercraft body', () => {
     camera.position.set(300, 3, 0); v.update(.02, 1); expect(visible()).toEqual([false, false, true])
     v.isLocal = true; v.update(.02, 1); expect(visible()).toEqual([true, false, false])
     v.input.x = 1; v.update(.02, 1)
+    if (s.levels[0].thruster.children.length) expect(s.levels[0].thruster.rotation.y).toBeCloseTo(.35)
+    expect((s.plume.mesh.userData.plumeVector as T.Vector3).y).toBeCloseTo(.35)
+    v.input.x = -1; v.update(.02, 1)
     if (s.levels[0].thruster.children.length) expect(s.levels[0].thruster.rotation.y).toBeCloseTo(-.35)
+    expect((s.plume.mesh.userData.plumeVector as T.Vector3).y).toBeCloseTo(-.35)
+    v.input.x = 1; v.update(.02, 1)
     v.setColors('#ff0000', '#00ff00')
     for (const level of s.levels) expect((level.object.userData.vehicleColors.body as T.Color).getHexString()).toBe('ff0000')
     const children = v.object.children.length
@@ -119,7 +124,8 @@ describe('the generated hovercraft body', () => {
     const glow = () => { const [, rear, , lift] = s.plume.levels; return [rear, lift] }
     v.input.x = 1; v.input.y = 1; v.input.brakes = true
     v.update(.02, 1)
-    expect(s.levels[0].thruster.rotation.y).toBeCloseTo(-.35)
+    expect(s.levels[0].thruster.rotation.y).toBeCloseTo(.35)
+    expect((s.plume.mesh.userData.plumeVector as T.Vector3).y).toBeCloseTo(.35)
     expect(glow().length).toBeGreaterThan(0)
     expect(glow().every(n => n > 0)).toBe(true)
     v.input.zorb = true; h.step(v, 100); v.update(.02, 1)
@@ -301,29 +307,48 @@ describe('hovercraft lights', () => {
   })
 })
 
-describe('shared thruster shader and maglev layouts', () => {
-  it('shares one thruster material between GameHover and GameJet, survives layout cycling, and exposes params', async () => {
+describe('shared thruster shader and pad hover fields', () => {
+  it('shares one thruster material between GameHover and GameJet, aligns four compact fields to the body pads, and exposes params', async () => {
     const { GameJet } = await import('../../src/vehicles/jetgen/GameJet')
-    const { hoverGlowHue, hoverGlowStrength, hoverLiftLayout, hoverRingSpeed } = await import('../../src/vehicles/hover/GameHover')
+    const { hoverGlowHue, hoverGlowStrength, hoverLiftReach, hoverLiftStrength, hoverRingSpeed } = await import('../../src/vehicles/hover/GameHover')
     const { jetPlumeHue, thrusterDayContrast } = await import('../../src/vehicles/jetgen/JetPlume')
-    const savedLayout = hoverLiftLayout.value
     const hover = new GameHover(HOVER_DESIGN)
     const jet = new GameJet()
     try {
+      expect(params.get('hover.liftLayout')).toBeUndefined()
       expect(hover.plume.mesh.material).toBe(jet.plume.mesh.material)
-      const sharedMat = hover.plume.mesh.material
-      for (const layout of [0, 1, 2, 3]) {
-        hoverLiftLayout.value = layout
-        hover.update(0.25, 0.8, false, true, 0.02, 2.2)
-        expect(hover.plume.mesh.material).toBe(sharedMat)
-        const pos = hover.plume.mesh.geometry.getAttribute('position')
-        expect(Array.from(pos.array).every(Number.isFinite)).toBe(true)
+      hover.update(0.25, 0.8, false, true, 0.02, 2.2)
+      expect((hover.plume.mesh.userData.plumeVector as T.Vector3).y).toBeCloseTo(0.25 * 0.35)
+      hover.update(-0.25, 0.8, false, true, 0.02, 2.2)
+      expect((hover.plume.mesh.userData.plumeVector as T.Vector3).y).toBeCloseTo(-0.25 * 0.35)
+      const geom = hover.plume.mesh.geometry
+      const pos = geom.getAttribute('position')
+      const plume = geom.getAttribute('plume')
+      expect(Array.from(pos.array).every(Number.isFinite)).toBe(true)
+      const padVerts: { x: number; y: number; z: number }[] = []
+      for (let i = 0; i < pos.count; i++) {
+        if (plume.getY(i) > 0.5) padVerts.push({ x: pos.getX(i), y: pos.getY(i), z: pos.getZ(i) })
       }
-      for (const p of [thrusterDayContrast, hoverGlowHue, hoverGlowStrength, hoverRingSpeed, hoverLiftLayout, jetPlumeHue]) {
+      expect(padVerts.length).toBeGreaterThan(0)
+      const pads = hover.levels[0].ports
+      expect(pads).toHaveLength(4)
+      for (const [px, py, pz] of pads) {
+        const cluster = padVerts.filter(v => Math.sign(v.x) === Math.sign(px) && Math.sign(v.z) === Math.sign(pz))
+        expect(cluster.length).toBeGreaterThan(20)
+        const meanX = cluster.reduce((a, v) => a + v.x, 0) / cluster.length
+        const meanZ = cluster.reduce((a, v) => a + v.z, 0) / cluster.length
+        expect(Math.abs(meanX - px)).toBeLessThan(0.02)
+        expect(Math.abs(meanZ - pz)).toBeLessThan(0.02)
+        expect(Math.max(...cluster.map(v => Math.abs(v.x - px)))).toBeLessThan(0.28)
+        expect(Math.max(...cluster.map(v => Math.abs(v.z - pz)))).toBeLessThan(0.35)
+        const ys = cluster.map(v => v.y)
+        expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(0.7)
+        expect(Math.max(...ys)).toBeLessThanOrEqual(py + 0.02)
+      }
+      for (const p of [thrusterDayContrast, hoverGlowHue, hoverGlowStrength, hoverLiftStrength, hoverLiftReach, hoverRingSpeed, jetPlumeHue]) {
         expect(params.get(p.def.id)).toBe(p)
       }
     } finally {
-      hoverLiftLayout.value = savedLayout
       hover.dispose()
       jet.dispose()
     }

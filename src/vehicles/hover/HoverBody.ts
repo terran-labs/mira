@@ -190,7 +190,7 @@ export class HoverBody {
     this.paint.color.set(body); this.accent.color.set(accent)
     this.glow.color.set(accent); this.glow.emissive.set(accent)
   }
-  setVector(yaw: number): void { this.thruster.rotation.y = -yaw }
+  setVector(yaw: number): void { this.thruster.rotation.y = yaw }
   setThrottle(amount: number, running = true): void {
     // Zero throttle still idles outside a zorb; inside it the drive is completely quiet.
     const value = running ? .3 + Math.max(0, Math.min(1, amount)) * .7 : 0

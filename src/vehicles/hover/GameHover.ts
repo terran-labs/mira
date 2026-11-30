@@ -8,29 +8,20 @@ import { defineParam } from '../../../shared/params'
 
 /**
  * The hovercraft's exhaust, on the one thruster shader every vehicle shares (jetgen/JetPlume.ts):
- * its own look through parameters, no second program. The lift is a ringed maglev glow under
- * each port, rings of light travelling down toward the ground and fading, cool and steady,
- * brighter with lift effort and closer to the ground. The rear thrust is a soft short plume.
+ * its own look through parameters, no second program. Four subtle hover fields sit under the
+ * four body hover pads with gentle downward-moving rings that compress near the ground. The
+ * rear thrust is a soft short plume that vectors with steering.
  */
 export const hoverGlowHue = defineParam<number>({ id: 'hover.glowHue', label: 'Lift and thrust glow colour (hue)', group: 'Hovercraft', scope: 'world', default: 190, min: 0, max: 360, step: 1 })
-export const hoverGlowStrength = defineParam<number>({ id: 'hover.glowStrength', label: 'Lift and thrust glow strength', group: 'Hovercraft', scope: 'world', default: 1.3, min: 0, max: 3, step: .05 })
-export const hoverRingSpeed = defineParam<number>({ id: 'hover.ringSpeed', label: 'Lift rings travelling down (per second)', group: 'Hovercraft', scope: 'world', default: 1.2, min: 0, max: 4, step: .05 })
-/**
- * Lift glow layouts, while the owner chooses (hover.liftLayout): 0 a column of bands at each
- * port; 1 thin separate rings at each port, spreading like ripples to about three times the
- * port's width and fading out before the ground; 2 one ring set under the whole hull. Each is
- * a mesh and a set of parameters on the same thruster program.
- */
-export const hoverLiftLayout = defineParam<number>({ id: 'hover.liftLayout', label: 'Lift glow layout (0 columns, 1 ripples, 2 one under the hull, 3 a field pushed down)', group: 'Hovercraft', scope: 'world', default: 2, min: 0, max: 3, step: 1 })
-const LAYOUTS = [
-  { shape: { main: 4, port: 7, ports: 'frustum' as const, portWidth: [.7, 1.6] as const }, rings: 3.5, solid: .12, sharp: 10, reach: 1, hull: false },
-  { shape: { main: 4, port: 7, ports: 'frustum' as const, portWidth: [1.1, 3] as const }, rings: 3, solid: 0, sharp: 20, reach: .85, hull: false },
-  { shape: { main: 4, port: 2.2, ports: 'frustum' as const, portWidth: [.85, 1.9] as const }, rings: 3.5, solid: 0, sharp: 18, reach: .85, hull: true, fade: 1.35 },
-  // A field pushed down: the rings travel down, the top one brightest, each lower one fainter and wider.
-  { shape: { main: 4, port: 2.2, ports: 'frustum' as const, portWidth: [.85, 2.7] as const }, rings: 3.5, solid: 0, sharp: 18, reach: .85, hull: true, fade: 2.6 },
-] as { shape: { main: number; port: number; ports: 'frustum'; portWidth: readonly [number, number] }; rings: number; solid: number; sharp: number; reach: number; hull: boolean; fade?: number }[]
-/** Lift-port radius on the Lowwing, metres; the hull-wide set's radius. */
-const PORT_R = .15, HULL_R = .95
+export const hoverGlowStrength = defineParam<number>({ id: 'hover.glowStrength', label: 'Rear thrust glow strength', group: 'Hovercraft', scope: 'world', default: 1.3, min: 0, max: 3, step: .05 })
+export const hoverLiftStrength = defineParam<number>({ id: 'hover.liftStrength', label: 'Hover pad field strength', group: 'Hovercraft', scope: 'world', default: .4, min: 0, max: 2, step: .05 })
+export const hoverLiftReach = defineParam<number>({ id: 'hover.liftReach', label: 'Hover pad field depth (m)', group: 'Hovercraft', scope: 'world', default: .38, min: .12, max: 1.2, step: .02 })
+export const hoverRingSpeed = defineParam<number>({ id: 'hover.ringSpeed', label: 'Hover pad field pulse speed', group: 'Hovercraft', scope: 'world', default: 1.2, min: 0, max: 4, step: .05 })
+
+/** Lift-pad oval semi-axes tucked cleanly inside Lowwing's four dark pad recesses, metres. */
+const PORT_RX = .135, PORT_RZ = .175
+const HOVER_SHAPE = { main: 4, port: 2.6, ports: 'frustum' as const, portWidth: [.78, 1.04] as const }
+const HOVER_PORT_LOOK = { portRings: 2, portSolid: 0, portSharp: 16, portFade: 2.6 }
 const plumeGeometry = new Map<string, THREE.BufferGeometry>()
 
 /**
@@ -53,21 +44,16 @@ export class GameHover {
   /** The exhaust: one draw on the shared thruster program, shown at every level. */
   readonly plume: JetPlume
   private readonly rear: { x: number; y: number; z: number; r: number; ry: number }
-  private readonly liftPorts: { x: number; y: number; z: number; r: number }[]
-  private shownLayout = -1
+  private readonly liftPorts: { x: number; y: number; z: number; r: number; rz: number }[]
 
-  private layout(): number { return Math.max(0, Math.min(LAYOUTS.length - 1, Math.round(hoverLiftLayout.value))) }
-
-  /** The cones for a lift layout: the four ports, or one set centred under the hull. */
-  private geometry(layout: number): THREE.BufferGeometry {
-    const key = `${this.design.id}:${layout}`
-    let geometry = plumeGeometry.get(key)
+  /** Shared exhaust geometry for this hovercraft design: rear plume plus four pad fields. */
+  private geometry(): THREE.BufferGeometry {
+    let geometry = plumeGeometry.get(this.design.id)
     if (!geometry) {
-      const l = LAYOUTS[layout], p = this.liftPorts
-      const ports = l.hull ? [{ x: 0, y: Math.min(...p.map(q => q.y)), z: p.reduce((a, q) => a + q.z, 0) / p.length, r: HULL_R }] : p
-      geometry = createPlumeGeometry({ nozzles: [this.rear], ports }, l.shape); shareable.add(geometry); plumeGeometry.set(key, geometry)
+      geometry = createPlumeGeometry({ nozzles: [this.rear], ports: this.liftPorts }, HOVER_SHAPE)
+      shareable.add(geometry)
+      plumeGeometry.set(this.design.id, geometry)
     }
-    this.shownLayout = layout
     return geometry
   }
 
@@ -75,11 +61,11 @@ export class GameHover {
     this.levels = [new HoverBody(design, 0, true), new HoverBody(design, 1, true), new HoverBody(design, 2, true)]
     markReducedShowroomDetail(this.levels[1].object)
     this.object.add(...this.levels.map(h => h.object))
-    // Cones from the close model's own rear duct and lift ports, made once per design and layout.
+    // Cones from the close model's own rear duct and four hover pads, made once per design.
     const close = this.levels[0], t = close.thruster.position
     this.rear = { x: 0, y: t.y, z: t.z + .1, r: .37, ry: .12 }
-    this.liftPorts = close.ports.map(([x, y, z]) => ({ x, y, z, r: PORT_R }))
-    this.plume = new JetPlume({ nozzles: [this.rear], ports: this.liftPorts }, this.geometry(this.layout()))
+    this.liftPorts = close.ports.map(([x, y, z]) => ({ x, y, z, r: PORT_RX, rz: PORT_RZ }))
+    this.plume = new JetPlume({ nozzles: [this.rear], ports: this.liftPorts }, this.geometry())
     this.plume.mesh.name = 'hover-thrust'
     this.object.add(this.plume.mesh)
     this.exhaust(0, 0, 2.5)
@@ -108,16 +94,15 @@ export class GameHover {
    * running shows nothing.
    */
   private exhaust(throttle: number, running: number, ground: number): void {
-    const layout = this.layout(), l = LAYOUTS[layout]
-    if (layout !== this.shownLayout) this.plume.mesh.geometry = this.geometry(layout)
-    const strength = hoverGlowStrength.value * running
-    this.plume.setLook({ hue: hoverGlowHue.value, length: 1, brightness: 1, heat: .08, diamonds: 0, pinch: 0, sheath: .6, flicker: .15, portRings: l.rings, portSpeed: hoverRingSpeed.value, portSolid: l.solid, portSharp: l.sharp, portFade: l.fade })
-    // The rings run down toward the ground (all the way, or fading out short of it), and
-    // brighten as it comes within a metre or two.
+    const rearLength = .4 + .55 * throttle
+    const rearStrength = (.4 + .95 * throttle) * hoverGlowStrength.value * running
+    this.plume.setLook({ hue: hoverGlowHue.value, length: 1, brightness: 1, heat: .08, diamonds: 0, pinch: 0, sheath: .6, flicker: .15, ...HOVER_PORT_LOOK, portSpeed: hoverRingSpeed.value })
+    // Four compact pad fields sit directly under the hover pads and compress gently near terrain.
     const near = Math.max(0, Math.min(1, 1 - (ground - 1) / 3))
-    const designed = l.shape.port * (l.hull ? HULL_R : PORT_R)
-    const reach = Math.max(.35, Math.min(3, ground * l.reach / designed))
-    this.plume.setLevels(.4 + .55 * throttle, (.4 + .95 * throttle) * strength, reach, (.55 + .45 * throttle) * (.65 + .35 * near) * strength)
+    const designed = HOVER_SHAPE.port * PORT_RX
+    const reach = Math.min(hoverLiftReach.value, Math.max(.12, ground * .65)) / designed
+    const portStrength = (.45 + .45 * throttle) * (.65 + .35 * near) * hoverLiftStrength.value * running
+    this.plume.setLevels(rearLength, rearStrength, reach, portStrength)
   }
 
   /**
@@ -126,7 +111,7 @@ export class GameHover {
    */
   update(steer: number, throttle: number, braking: boolean, running = true, dt = 0, ground = 2.5): void {
     this.exhaust(throttle, running ? 1 : 0, ground)
-    this.plume.setVector(0, -steer * .35, 0)
+    this.plume.setVector(0, steer * .35, 0)
     const h = this.levels[this.level]
     if (this.level === 0) { h.setVector(steer * .35); h.fan?.update(dt, throttle, running) }
     if (this.level < 2) { h.setThrottle(throttle, running); h.setLights(true, braking) }

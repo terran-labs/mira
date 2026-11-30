@@ -27,7 +27,7 @@ export const thrusterDayContrast = defineParam<number>({ id: 'thruster.dayContra
 export interface PlumeFittings {
   /** `ry`, when given, makes the nozzle an oval: r across, ry up and down. */
   nozzles: readonly { x: number; y: number; z: number; r: number; ry?: number }[]
-  ports: readonly { x: number; y: number; z: number; r: number }[]
+  ports: readonly { x: number; y: number; z: number; r: number; rz?: number }[]
 }
 /** How a vehicle's cones are shaped (the mesh may differ per vehicle; the program does not). */
 export interface PlumeShape {
@@ -195,9 +195,9 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
       : sheath ? Array.from({ length: 8 }, (_, i) => { const s = i / 7, spread = 1 + (SHEATH_WIDTH - 1) * Math.min(1, s / .25); return [s, spread * Math.max(.02, coreProfile(s)) / coreProfile(0)] as [number, number] })
         : Array.from({ length: 28 }, (_, i) => { const s = i / 27; return [s, Math.max(.01, coreProfile(s))] as [number, number] })
     // Maglev frustums are wide and seen from below: enough sides that a big ring stays round.
-    const around = port && shape.ports === 'frustum' ? 32 : 10
+    const around = port && shape.ports === 'frustum' ? 24 : 10
     const rings = stations.map(([s, f]) => Array.from({ length: around }, (_, i) => {
-      const a = i / around * Math.PI * 2, u = Math.cos(a) * r * f, v = Math.sin(a) * (port ? r : ry) * f
+      const a = i / around * Math.PI * 2, u = Math.cos(a) * r * f, v = Math.sin(a) * ry * f
       return port ? new THREE.Vector3(x + u, y - s * L, z + v) : new THREE.Vector3(x + u, y + v, z + s * L)
     }))
     const g = loft(rings, false, false), count = g.attributes.position.count, width = around + 1
@@ -217,7 +217,7 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
     parts.push(g)
   }
   for (const n of fittings.nozzles) { cone(n.x, n.y, n.z - .12, n.r, false, false, n.ry); cone(n.x, n.y, n.z - .12, n.r, false, true, n.ry) }
-  for (const p of fittings.ports) cone(p.x, p.y + .06, p.z, p.r, true, false)
+  for (const p of fittings.ports) cone(p.x, p.y + (shape.ports === 'frustum' ? .008 : .06), p.z, p.r, true, false, p.rz)
   const geometry = mergeGeometries(parts); parts.forEach(g => g.dispose())
   // The cones stretch in the vertex shader, so cull against their longest reach.
   geometry.computeBoundingSphere(); geometry.boundingSphere!.radius += 3 * Math.max(...fittings.nozzles.map(n => n.r * shape.main), 1)
