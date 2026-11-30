@@ -338,9 +338,13 @@ since behind a panel it stops on purpose.
 
 ## Hints for a player who seems stuck
 
-`PlayHints.ts` watches the player's vehicle and returns one line when they appear stuck;
-the shell shows it in the controls card with a lit edge, and on touch the button it names
-pulses. It has no DOM in it, so `tests/ui/hints.test.ts` covers the rules directly.
+`PlayHints.ts` watches the player's vehicle and returns one line when they appear stuck,
+and says while a sunk vehicle should reach for the Zorb (or the wings). The shell shows both
+as prompts in the contextual help (`src/ui/ContextHelp.ts`, issue 82), the one stack under the
+left column on a desktop and under the gear drum on touch, which also lists the jet's keys
+while the cursor is free (on touch, its thumb buttons once). On touch the button a prompt
+names pulses. Neither has DOM in its rules, so `tests/ui/hints.test.ts` and
+`tests/ui/context-help.test.ts` cover them directly.
 
 The jet: throttle is R and F (`src/core/Input.ts`); W only tips the nose and does nothing
 on the ground. Every jet controls text leads with "Hold R to lift off" (touch: "Hold THR +

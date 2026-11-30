@@ -1,7 +1,7 @@
 /**
- * The jet says how to lift off. Its controls card leads with it, and a player who pushes W
- * (or the thumb stick) on the parked jet for two seconds is told which control lifts it:
- * E on a keyboard, the THR + button on touch, which pulses. Using that control lifts the jet.
+ * The jet says how to lift off. Its contextual help leads with the lift keys, and a player who pushes W
+ * (or the thumb stick) on the parked jet for two seconds is told which control lifts it, in the
+ * contextual help: E on a keyboard, the THR + button on touch, which pulses. Using that control lifts the jet.
  * It also checks that a buggy sunk in lava is pointed at the Zorb, and the ZORB touch button.
  *
  * Bugs caught: a player on a parked jet never told how to lift off, or told the wrong control;
@@ -19,7 +19,6 @@ await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const errors = []
 const altitude = page => page.evaluate(() => { const s = window.mira, p = s.player.body.translation(); return p.y - s.terrain.heightAt(p.x, p.z) })
-const card = page => page.evaluate(() => { const c = document.querySelector('.spawn-help'); return c.hidden ? null : { text: c.querySelector('div').textContent, hint: c.classList.contains('is-hint') } })
 try {
   for (const view of [{ name: 'desktop', viewport: { width: 1280, height: 720 } }, { name: 'phone', viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true }]) {
     const context = await browser.newContext(view), page = await context.newPage()
@@ -27,10 +26,13 @@ try {
     await page.goto(`${base}?room=jet-hint-${view.name}-${Date.now()}&vehicle=jet&autoplay=1`, { waitUntil: 'load' })
     await page.waitForFunction(() => window.mira?.game?.tick > 40, null, { timeout: 120000 })
     await page.waitForTimeout(800)
-    const first = await card(page)
-    assert.match(first.text, view.hasTouch ? /^Hold THR \+ to lift off/ : /^Hold E to lift off/, `${view.name}: the card after Play leads with lift-off`)
+    // The controls card is off by default (control tips, 26 November 2026); the contextual help
+    // lists the jet's lift control from the start: E on a keyboard, THR + on touch (first use).
+    await page.waitForFunction(() => document.querySelector('.hud-help:not([hidden]) .hh-row'), null, { timeout: 15000 })
+    const lift = await page.locator('.hud-help .hh-row').first().evaluate(el => el.innerText.replace(/\s+/g, ' ').trim())
+    assert.match(lift, view.hasTouch ? /^THR \+ THR − UP \/ DOWN$/i : /^E Q UP \/ DOWN$/i, `${view.name}: the help leads with the lift keys`)
     await page.screenshot({ path: `${out}/${view.name}-card.png` })
-    await page.waitForTimeout(6500) // the card leaves; the jet sits on its gear
+    await page.waitForTimeout(6500) // the jet sits on its gear
     assert.ok(await altitude(page) < 2.5, `${view.name}: the jet is parked`)
     // The visitor's first move: push forward. Nothing happens, so the hint comes.
     let cdp
@@ -41,9 +43,10 @@ try {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...at, id: 1 }] })
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at.x, y: at.y - 70, id: 1 }] })
     } else await page.keyboard.down('w')
-    await page.waitForFunction(() => document.querySelector('.spawn-help.is-hint:not([hidden])'), null, { timeout: 8000 })
-    const hint = await card(page)
-    assert.equal(hint.text, view.hasTouch ? 'Hold THR + to lift off' : 'Hold E to lift off')
+    // The prompt in the contextual help (ContextHelp.ts): the control's cap, then what holding it does.
+    await page.waitForFunction(() => document.querySelector('.hud-help:not([hidden]) [data-id=liftoff]'), null, { timeout: 8000 })
+    const hint = await page.locator('.hud-help [data-id=liftoff]').evaluate(el => [...el.querySelectorAll('kbd')].map(k => k.textContent).concat(el.querySelector('.hh-text').textContent).join(' '))
+    assert.equal(hint, view.hasTouch ? 'THR + Hold to lift off' : 'E Hold to lift off')
     if (view.hasTouch) assert.equal(await page.locator('.touch-actions [data-action=throttleUp]').evaluate(b => b.classList.contains('is-hinted')), true, 'the THR + button pulses')
     await page.screenshot({ path: `${out}/${view.name}-hint.png` })
     if (view.hasTouch) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); else await page.keyboard.up('w')
@@ -69,6 +72,9 @@ try {
     await page.evaluate(() => { const s = window.mira, top = s.terrain.summit(); s.player.teleport(s.game.camera.position.clone().set(top.x, top.lake.surface + 1.5, top.z), 0) })
     await page.waitForFunction(() => window.mira.player.canLiftOut, null, { timeout: 20000 })
     await page.waitForFunction(() => document.querySelector('.is-cued'), null, { timeout: 8000 })
+    // And the contextual help says so in words, under the drum's column, with the cap to press.
+    await page.waitForFunction(() => document.querySelector('.hud-help:not([hidden]) [data-id=zorb]'), null, { timeout: 8000 })
+    assert.equal(await page.locator('.hud-help [data-id=zorb] kbd').textContent(), view.hasTouch ? 'ZORB' : 'X')
     if (view.hasTouch) {
       assert.equal(await page.locator('.touch-actions [data-action=zorb]').evaluate(b => b.classList.contains('is-cued')), true, 'the ZORB button pulses')
       const zorb = page.locator('.touch-actions [data-action=zorb]')

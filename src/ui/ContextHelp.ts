@@ -1,0 +1,209 @@
+/**
+ * Contextual help (issue 82): one stack, one look and one placement for every line of help the
+ * game gives in play. The owner on the beta: "All contextual helper text should be consistent,
+ * uniform, and intelligently positioned for wherever the most useful place is on the user's
+ * active device."
+ *
+ * Two kinds of entry, from one table (`helpEntries`), each a row of caps then words:
+ *  - `keys`: the controls of the vehicle being driven that the column does not already list (the
+ *    jet's hover and flight keys, issue 74). On a desktop they show only while the cursor is free,
+ *    like the other rows of the left column. Touch has thumb buttons instead of keys, so it shows
+ *    them once, as a short first-use list naming those buttons (the jet's THR + and THR − and
+ *    MODE), gone on a tap or after a few seconds and not shown again on that device.
+ *  - `prompt`: a situation the player can act on now: sunk in lava or water (the Zorb, or the
+ *    wings where the world has the Zorb off), lying on the roof (Flip upright), a parked jet that
+ *    is being pushed but not lifted. They show whatever the cursor does: they matter in play.
+ *
+ * Placement (hud-column.css, "Contextual help"): on a desktop directly under whatever the left
+ * column shows, in its flow: under Chat while the cursor is free, under the gear drum while it is
+ * captured (the rows between fade out then). On touch, under the gear drum in the top-left
+ * corner, the one consistent slot (mirrored for left-handed play). Rows are ordered by priority:
+ * key lists first, then prompts, so a prompt is added below what is already shown and nothing on
+ * screen moves when it appears. Rows fade in and out where they stand; nothing slides.
+ *
+ * `update()` runs every frame and touches the DOM only when the rows or their anchor change.
+ */
+import { keycap } from './keycap'
+
+export type HelpKind = 'keys' | 'prompt'
+/** What tapping or clicking a row does. Rows without one are text. */
+export type HelpAction = 'zorb' | 'flip' | 'dismiss'
+export interface HelpEntry {
+  /** Stable per row: the DOM row is kept while its id stays. */
+  readonly id: string
+  readonly kind: HelpKind
+  /** Lower comes first. Key lists are 10 to 19, prompts 20 and up. */
+  readonly priority: number
+  /** Keys on a keyboard, button names on touch; drawn as caps. */
+  readonly caps: readonly string[]
+  readonly text: string
+  readonly action?: HelpAction
+}
+
+/** What the stack reads about play, each frame. */
+export interface HelpState {
+  /** The driven vehicle's kind; null when none is driven. */
+  readonly kind: string | null
+  readonly touch: boolean
+  /** Desktop: the cursor is captured for driving. */
+  readonly locked: boolean
+  readonly zorbed: boolean
+  /** The jet's forward flight (input `special`), as opposed to hover. */
+  readonly flight: boolean
+  /** Flip upright would act now (Vehicle.canFlip). */
+  readonly canFlip: boolean
+  /** Sunk in lava or water: what floats this vehicle out (PlayHints.sunk). */
+  readonly sunk: 'zorb' | 'wings' | null
+  /** A parked jet pushed but not lifted (PlayHints), for a few seconds. */
+  readonly liftOff: boolean
+  /** Touch: the jet's first-use list is still to be seen on this device. */
+  readonly jetIntro: boolean
+}
+
+/** E up and Q down, as Jet.ts JET_LIFT_KEYS (1) sets them; not imported, to keep the jet out of the HUD's bundle. */
+const UP = 'E', DOWN = 'Q'
+
+/** The jet's keys on a keyboard, in order. Pull back (S) is nose up in flight (Input.poll: y is W minus S). */
+export const JET_KEYS: readonly { caps: readonly string[]; hover: string; flight: string }[] = [
+  { caps: [UP, DOWN], hover: 'Up / down', flight: 'Thrust / idle' },
+  { caps: ['W', 'S'], hover: 'Forward / back', flight: 'Dive / pull up' },
+  { caps: ['A', 'D'], hover: 'Turn', flight: 'Bank' },
+  { caps: ['Shift'], hover: 'Brake', flight: 'Brake' },
+]
+/** The jet's thumb buttons (TouchControls: THR +, THR −, MODE), for its first-use list on touch. The
+ * stick has its own first-run hint ("Drag on the left to fly", TouchControls). */
+export const JET_TOUCH: readonly { caps: readonly string[]; hover: string; flight: string }[] = [
+  { caps: ['THR +', 'THR −'], hover: 'Up / down', flight: 'Thrust / idle' },
+  { caps: ['MODE'], hover: 'Hover / fly', flight: 'Hover / fly' },
+]
+
+/**
+ * The rows for this frame, sorted. The Flip prompt is left out on a desktop while the cursor is
+ * free: the column's own Flip row (U) says it there, and is clickable.
+ */
+export function helpEntries(s: HelpState): HelpEntry[] {
+  const out: HelpEntry[] = []
+  if (!s.kind) return out
+  const jet = s.kind === 'jet' && !s.zorbed, mode = s.flight ? 'flight' : 'hover'
+  if (jet && !s.touch && !s.locked) JET_KEYS.forEach((row, i) => out.push({ id: `jet.${i}`, kind: 'keys', priority: 10 + i, caps: row.caps, text: row[mode] }))
+  if (jet && s.touch && s.jetIntro) JET_TOUCH.forEach((row, i) => out.push({ id: `jet.touch.${i}`, kind: 'keys', priority: 10 + i, caps: row.caps, text: row[mode], action: 'dismiss' }))
+  if (s.liftOff && s.kind === 'jet') out.push({ id: 'liftoff', kind: 'prompt', priority: 20, caps: [s.touch ? 'THR +' : UP], text: 'Hold to lift off' })
+  // A key names nothing by itself, so its words say what it is; a thumb button already does.
+  if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: [s.touch ? 'ZORB' : 'X'], text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
+  else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: [s.touch ? 'WINGS' : 'Space'], text: s.touch ? 'Lift you out' : 'Wings lift you out' })
+  if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: [s.touch ? 'FLIP' : 'U'], text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
+  return out.sort((a, b) => a.priority - b.priority)
+}
+
+/** Where the stack hangs: under the column's rows (desktop, cursor free) or under the gear drum. */
+export type HelpAnchor = 'column' | 'drum'
+
+/** How long a row takes to fade in or out, and the stack to change anchor, ms (hud-column.css). */
+export const HELP_FADE_MS = 160
+
+interface Row { entry: HelpEntry; el: HTMLElement; leaving: number }
+
+export class ContextHelp {
+  readonly element = document.createElement('div')
+  private rows: Row[] = []
+  private key = ''
+  private anchor: HelpAnchor | '' = ''
+  /** While the stack fades out to change anchor: the time it may reappear at the new one. */
+  private moveAt = 0
+
+  constructor(parent: HTMLElement, private readonly act: (action: HelpAction) => void) {
+    this.element.className = 'hud-help'
+    this.element.setAttribute('role', 'group'); this.element.setAttribute('aria-label', 'Help')
+    this.element.setAttribute('aria-live', 'polite')
+    this.element.hidden = true
+    parent.append(this.element)
+  }
+
+  update(entries: readonly HelpEntry[], anchor: HelpAnchor, now = performance.now()): void {
+    // Leaving rows hold their place while they fade, then go.
+    if (this.rows.some(r => r.leaving && now >= r.leaving)) {
+      for (const r of this.rows) if (r.leaving && now >= r.leaving) r.el.remove()
+      this.rows = this.rows.filter(r => !r.leaving || now < r.leaving)
+      if (!this.rows.length) this.element.hidden = true
+    }
+    if (anchor !== this.anchor) {
+      // A change of anchor with rows on screen: fade the stack out where it is, then in at the new
+      // place, rather than slide it.
+      const shown = this.rows.length > 0 && !this.element.hidden
+      if (this.moveAt === 0 && shown && this.anchor) { this.moveAt = now + HELP_FADE_MS; this.element.classList.add('is-moving') }
+      if (this.moveAt && now < this.moveAt) return
+      this.moveAt = 0; this.anchor = anchor; this.element.dataset.anchor = anchor
+      // The new place starts from what applies there, without the rows of the old one fading.
+      for (const r of this.rows) if (!entries.some(e => e.id === r.entry.id)) r.el.remove()
+      this.rows = this.rows.filter(r => entries.some(e => e.id === r.entry.id))
+      for (const r of this.rows) { r.leaving = 0; r.el.classList.remove('is-leaving') }
+      this.key = ''
+      this.element.classList.remove('is-moving')
+      this.element.hidden = !this.rows.length
+    }
+    const key = entries.map(e => `${e.id}:${e.text}:${e.caps.join('+')}`).join('|')
+    if (key === this.key) return
+    this.key = key
+    const ids = new Set(entries.map(e => e.id))
+    for (const r of this.rows) if (!ids.has(r.entry.id) && !r.leaving) { r.leaving = now + HELP_FADE_MS; r.el.classList.add('is-leaving') }
+    let before: Row | undefined
+    for (const entry of entries) {
+      let row = this.rows.find(r => r.entry.id === entry.id)
+      if (row) {
+        if (row.leaving) { row.leaving = 0; row.el.classList.remove('is-leaving') }
+        if (row.entry.text !== entry.text || row.entry.caps.join('+') !== entry.caps.join('+')) this.fill(row.el, entry)
+        row.entry = entry
+      } else {
+        row = { entry, el: this.make(entry), leaving: 0 }
+        // In priority order among the rows kept (leaving ones hold their place).
+        const after = before ? before.el.nextSibling : this.element.firstChild
+        this.element.insertBefore(row.el, after)
+        this.rows.splice(before ? this.rows.indexOf(before) + 1 : 0, 0, row)
+      }
+      before = row
+    }
+    this.element.hidden = !this.rows.length
+  }
+
+  private make(entry: HelpEntry): HTMLElement {
+    const el = document.createElement(entry.action ? 'button' : 'div')
+    if (el instanceof HTMLButtonElement) {
+      el.type = 'button'
+      const action = entry.action!
+      el.addEventListener('click', () => { this.act(action); el.blur() })
+    }
+    el.className = 'hh-row'; el.dataset.id = entry.id; el.dataset.kind = entry.kind
+    this.fill(el, entry)
+    return el
+  }
+
+  private fill(el: HTMLElement, entry: HelpEntry): void {
+    const caps = document.createElement('span'); caps.className = 'hh-caps'
+    caps.append(...entry.caps.map(keycap))
+    const text = document.createElement('span'); text.className = 'hh-text'; text.textContent = entry.text
+    el.replaceChildren(caps, text)
+    // A prompt's lit node on the column's spine (hud-column.css), as a switch that is on.
+    if (entry.kind === 'prompt') { const pip = document.createElement('i'); pip.className = 'hh-pip'; pip.setAttribute('aria-hidden', 'true'); el.append(pip) }
+  }
+
+  dispose(): void { this.element.remove() }
+}
+
+const JET_INTRO_KEY = 'mira.help.jetTouch'
+/** Seconds the touch jet list stays when not tapped away. */
+export const JET_INTRO_SECONDS = 12
+
+/** The touch jet list's first use: shown until tapped away or timed out, then never again on this device. */
+export class FirstUse {
+  private left = JET_INTRO_SECONDS
+  private seen: boolean
+  constructor(private readonly key = JET_INTRO_KEY) { this.seen = read(key) }
+  /** True while it should show. Counts down only while `showing`. */
+  pending(dt: number, showing: boolean): boolean {
+    if (this.seen) return false
+    if (showing) { this.left -= dt; if (this.left <= 0) this.done() }
+    return !this.seen
+  }
+  done(): void { if (this.seen) return; this.seen = true; try { localStorage.setItem(this.key, '1') } catch { /* No storage: it shows again next visit. */ } }
+}
+function read(key: string): boolean { try { return localStorage.getItem(key) === '1' } catch { return false } }

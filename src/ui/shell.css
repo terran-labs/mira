@@ -157,14 +157,6 @@
 /* Touch: one slim line between the vehicle and the thumb controls. */
 .has-touch .spawn-help { left: 50%; right: auto; bottom: calc(max(30px,env(safe-area-inset-bottom)) + 160px); transform: translateX(-50%); max-width: calc(100% - 24px); padding: 5px 12px; white-space: nowrap; }
 .mira-shell:not(.is-playing) .spawn-help { display: none; }
-:root .mira-shell .spawn-help.is-quiet {
-  /* The sunk buggy's Zorb line where no Zorb control shows (Shell.showHint): a few plain words
-     in the idle status line's style, no box (the owner, 19 November 2026: "minimal and classy"). */
-  background: none; border: 0; box-shadow: none; padding: 0; -webkit-backdrop-filter: none; backdrop-filter: none;
-  color: var(--s3-ink, #f4f4f4); font: 500 14px/1.35 'Barlow', 'Avenir Next', sans-serif; letter-spacing: .03em;
-  text-shadow: var(--float-under);
-}
-
 /* The loading veil is in index.html. LoadingScreen's polite live region: the plain loading phase, for screen readers only. */
 .mira-loading { position: fixed; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .mira-loading[hidden] { display: none; }
@@ -400,10 +392,7 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 @media (max-height: 550px) {
   .mira-shell .lobby-links button { min-height: 32px; }
 }
-/* A hint for a player who seems stuck: the controls card with a lit edge, and on touch the
-   button it names pulses. */
-.spawn-help.is-hint { border-color: var(--s3-accent); color: white; font-size: clamp(15px,1vw,19px); box-shadow: 0 0 22px color-mix(in srgb, var(--s3-accent) 30%, transparent); }
-/* A hint that names a thumb button (Shell.showHint, TouchControls.highlight): the button's own
+/* A prompt that names a thumb button (Shell.showHint, TouchControls.highlight): the button's own
    glass rim and sheen swell and settle (src/ui/glass.css tokens), never a fill painted over the
    glass. Reduced motion holds the peak. */
 .touch-actions button.is-hinted { animation: touch-hint 1.4s ease-in-out infinite; }

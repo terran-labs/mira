@@ -83,7 +83,7 @@ import { cleanPlayerName, loadPlayerName, savePlayerName, type NameSource } from
 import { TintTransition, randomTintPair } from '../vehicles/tints'
 import { Minimap, cameraHeading, type MapEntity } from './Minimap'
 import { AccessoryControls } from './AccessoryControls'
-import { FlightKeys } from './FlightKeys'
+import { ContextHelp, FirstUse, helpEntries, type HelpAction } from './ContextHelp'
 import { ChatRow } from './ChatRow'
 import type { AccessoryVehicle } from '../vehicles/accessories'
 import { bootLoading } from './LoadingScreen'
@@ -409,8 +409,8 @@ export class Shell implements System {
     this.accessories = new AccessoryControls(this.element, game.input, () => this.audio.cue('click'), this.abort.signal)
     // Under them, the column's Chat row: opens chat and shows its unread count through chatLink.
     new ChatRow(this.element, this.abort.signal)
-    // Below them, the jet's flight keys while the jet is driven (FlightKeys.ts, issue 74).
-    this.flightKeys = new FlightKeys(this.element)
+    // Below them, the contextual help: the vehicle's keys and situational prompts (ContextHelp.ts, issue 82).
+    this.help = new ContextHelp(this.element, action => this.helpAction(action))
     const signal = this.abort.signal
     this.followPointer(signal)
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
@@ -2888,7 +2888,7 @@ export class Shell implements System {
    */
   private glass(signal: AbortSignal): void {
     const buttons = [...this.element.querySelectorAll<HTMLElement>('button'), ...this.touch.element.querySelectorAll<HTMLElement>('button')]
-    for (const button of buttons) if (!button.matches('.link-button, .pause-veil, .lobby-version, .lobby-close, .card-close, .welcome-ring-dot, .lobby-links *, .mira-advanced *, .world-inspector *, .performance-recommendation *, .race-controls *, .update-banner-actions *, .exit-confirm-actions *, .join-view *, .gear-selector *, .hud-accessories *, .hud-chat *')) button.classList.add('liquid-glass')
+    for (const button of buttons) if (!button.matches('.link-button, .pause-veil, .lobby-version, .lobby-close, .card-close, .welcome-ring-dot, .lobby-links *, .mira-advanced *, .world-inspector *, .performance-recommendation *, .race-controls *, .update-banner-actions *, .exit-confirm-actions *, .join-view *, .gear-selector *, .hud-accessories *, .hud-chat *, .hud-help *')) button.classList.add('liquid-glass')
     // Touch screens have no hover, so there is nothing to face.
     if (!matchMedia('(hover: hover)').matches) return
     // Upper left, where the light strikes at rest (glass.css).
@@ -2945,7 +2945,13 @@ export class Shell implements System {
   /** Call after an actual spawn so query overrides and future respawns show the right controls. */
   private readonly gearSelector: GearSelector
   private readonly accessories: AccessoryControls
-  private readonly flightKeys: FlightKeys
+  private readonly help: ContextHelp
+  /** Touch: the jet's first-use list of thumb buttons, once per device. */
+  private readonly jetIntro = new FirstUse()
+  /** What floats a sunk vehicle out (PlayHints.sunk); set every frame by the bridge. */
+  private sunk: 'zorb' | 'wings' | null = null
+  /** Until when the lift-off prompt shows (performance.now ms); 0 when not. */
+  private liftOffUntil = 0
   /** The vehicle being driven, for the accessory controls; set every frame by the bridge. */
   private drivenVehicle: AccessoryVehicle | null = null
   private gearRack?: GearRack
@@ -3004,7 +3010,7 @@ export class Shell implements System {
     // phone's own first-run hint (TouchControls, "Drag on the left to drive") shows again.
     if (!full) { if (controlTips.value) this.tips.restart(); if (!controlTips.value || !hint.classList.contains('is-tips')) this.hideHelp(); return }
     renderHelp(hint.querySelector('div')!, this.activeVehicleKind, touch, !full, this.hasSeveralGear)
-    hint.classList.toggle('is-full', full); hint.classList.remove('is-hint', 'is-quiet'); this.touch.highlight(null)
+    hint.classList.toggle('is-full', full); this.touch.highlight(null)
     fillHelpLine(hint.querySelector('small')!, touch ? '' : full ? 'H or ?: hide' : 'H: all controls')
     hint.hidden = false; clearTimeout(this.helpTimer); this.helpInput?.abort(); this.helpInput = undefined
     const hide = () => this.hideHelp()
@@ -3022,7 +3028,7 @@ export class Shell implements System {
     clearTimeout(this.helpTimer); this.helpInput?.abort(); this.helpInput = undefined
     this.touch.highlight(null)
     const card = this.element.querySelector<HTMLElement>('.spawn-help')!
-    card.hidden = true; card.classList.remove('is-tips', 'is-fading', 'is-full', 'is-hint', 'is-quiet'); this.tipsShown = ''
+    card.hidden = true; card.classList.remove('is-tips', 'is-fading', 'is-full'); this.tipsShown = ''
   }
   /** The bands need measuring again: something that can move them changed (watchBands). */
   private bandsDirty = true
@@ -3040,7 +3046,7 @@ export class Shell implements System {
     if (this.bandsWatch || typeof ResizeObserver === 'undefined') return
     this.bandsWatch = new ResizeObserver(() => { this.bandsDirty = false; this.measureBands() })
     const gear = this.gearSelector.element
-    for (const el of [gear, ...gear.querySelectorAll('.gs-meter, .gs-drum'), ...this.element.querySelectorAll('.focus-hud .fh-read.fh-left, .focus-hud .fh-read.fh-right'), document.documentElement]) this.bandsWatch.observe(el)
+    for (const el of [gear, ...gear.querySelectorAll('.gs-meter, .gs-drum'), ...this.element.querySelectorAll('.focus-hud .fh-read.fh-left, .focus-hud .fh-read.fh-right, .spawn-help'), document.documentElement]) this.bandsWatch.observe(el)
     const moved = new MutationObserver(() => { this.bandsDirty = true })
     moved.observe(document.documentElement, { attributes: true, attributeFilter: ['data-touch-hand'] })
     moved.observe(this.element, { attributes: true, attributeFilter: ['class'] })
@@ -3061,6 +3067,15 @@ export class Shell implements System {
       '--readouts-top': reads.length ? Math.min(...reads.map(r => r.top)) : null,
       '--readouts-mid': reads.length ? Math.max(...reads.map(r => (r.top + r.bottom) / 2)) : null,
       '--readouts-bottom': reads.length ? Math.max(...reads.map(r => r.bottom)) : null,
+      '--help-top': null,
+    }
+    // Touch: the contextual help's slot under the drum, and under the controls card when that
+    // stands in the same corner (an upright phone with control tips on), so the two never cross.
+    if (this.touch.available) {
+      let top = vars['--gear-bottom'] ?? 84
+      const card = visible(this.element.querySelector('.spawn-help')!), left = document.documentElement.dataset.touchHand === 'left'
+      if (card && (left ? card.right > innerWidth - 240 : card.left < 240) && card.top < top + 120 && card.bottom > top - 10) top = card.bottom
+      vars['--help-top'] = top + 10
     }
     for (const [name, value] of Object.entries(vars)) {
       const text = value === null ? '' : `${Math.round(value)}px`
@@ -3128,36 +3143,50 @@ export class Shell implements System {
     }))
     const foot = card.querySelector('small')!; foot.replaceChildren()
     if (!touch) foot.append(keycap(keyFor('help')), ' all controls')
-    card.classList.remove('is-full', 'is-hint', 'is-quiet', 'is-fading'); card.classList.add('is-tips'); card.hidden = false
+    card.classList.remove('is-full', 'is-fading'); card.classList.add('is-tips'); card.hidden = false
   }
   /**
-   * One line in the controls card for a player who seems stuck, for example pushing W on a
-   * parked jet. On touch the button it names pulses. Stays out of the way of the full list.
+   * A player who seems stuck (PlayHints), for example pushing W on a parked jet: the lift-off
+   * prompt in the contextual help for five seconds, and on touch the button it names pulses.
+   * Sinking is a level, not a moment: the help reads it each frame (setSunk).
    */
   showHint(hint: Hint): void {
-    const card = this.element.querySelector<HTMLElement>('.spawn-help')!
-    if (!this.started || this.menuVisible || (!card.hidden && card.classList.contains('is-full'))) return
-    // A Zorb cue is the Zorb control's pulse (cueZorb); words only where no Zorb control shows.
-    if (hint.cue === 'zorb' && this.zorbControl()) return
-    const line = document.createElement('div'); if (this.touch.available) line.textContent = hint.text; else fillHelpLine(line, hint.text)
-    card.querySelector('div')!.replaceChildren(line); card.querySelector('small')!.textContent = ''
-    card.classList.remove('is-full'); card.classList.add('is-hint'); card.classList.toggle('is-quiet', hint.cue === 'zorb'); card.hidden = false
+    if (!this.started || this.menuVisible || hint.id !== 'liftoff') return
+    this.liftOffUntil = performance.now() + 5000
     this.touch.highlight(hint.touchAction ?? null)
-    clearTimeout(this.helpTimer); this.helpInput?.abort(); this.helpInput = undefined
-    this.helpTimer = setTimeout(() => this.hideHelp(), 5000)
+  }
+  /** What floats a sunk vehicle out, or null: PlayHints.sunk, every frame. */
+  setSunk(sunk: 'zorb' | 'wings' | null): void { this.sunk = sunk }
+  /**
+   * Every frame: the contextual help's rows for what is driven and what is happening, placed
+   * under the column (desktop, cursor free) or under the gear drum (cursor captured, and touch).
+   */
+  private updateContextHelp(dt: number): void {
+    const now = performance.now(), touch = this.touch.available, vehicle = this.drivenVehicle
+    const locked = !touch && this.element.classList.contains('is-focus')
+    if (this.liftOffUntil && now >= this.liftOffUntil) { this.liftOffUntil = 0; this.touch.highlight(null) }
+    const on = this.playing && !!vehicle
+    // The control tips, when a player turns them on, already teach the jet's buttons.
+    const jetTouch = on && touch && vehicle!.kind === 'jet' && !vehicle!.zorbed && !controlTips.value
+    const entries = on ? helpEntries({
+      kind: vehicle!.kind, touch, locked, zorbed: Boolean(vehicle!.zorbed), flight: this.game.input.state.special,
+      canFlip: Boolean(vehicle!.canFlip), sunk: this.sunk, liftOff: this.liftOffUntil > 0,
+      jetIntro: jetTouch && this.jetIntro.pending(dt, !this.element.classList.contains('is-panels')),
+    }) : []
+    this.help.update(entries, touch || locked ? 'drum' : 'column', now)
+  }
+  /** A tap or click on a help row: the same as the key or button it names. */
+  private helpAction(action: HelpAction): void {
+    if (action === 'dismiss') { this.jetIntro.done(); return }
+    if (action === 'zorb') this.game.input.toggleZorb(); else this.game.input.requestFlip()
+    this.audio.cue('click')
   }
   /**
-   * The Zorb control on screen, if one shows: the ZORB thumb button on touch, or the Zorb row of
-   * the left column. Null when the HUD is hidden, the layout leaves it out or it is off screen.
+   * The Zorb control to pulse: the ZORB thumb button on touch, or the Zorb row of the left
+   * column. The row fades while the cursor is captured; the help's Zorb prompt says it then.
    */
   private zorbControl(): HTMLElement | null {
-    const options = [this.touch.available ? this.touch.element.querySelector<HTMLElement>('[data-action="zorb"]') : null, this.accessories.element.querySelector<HTMLElement>('.acc-row[data-id="zorb"]')]
-    for (const el of options) {
-      if (!el || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue
-      const box = el.getBoundingClientRect()
-      if (box.width > 0 && box.right > 0 && box.bottom > 0 && box.left < innerWidth && box.top < innerHeight) return el
-    }
-    return null
+    return this.touch.available ? this.touch.element.querySelector<HTMLElement>('[data-action="zorb"]') : this.accessories.element.querySelector<HTMLElement>('.acc-row[data-id="zorb"]')
   }
   private zorbCue: { on: boolean; el: HTMLElement | null } = { on: false, el: null }
   /**
@@ -3325,7 +3354,7 @@ export class Shell implements System {
     this.updateGear()
     this.gearSelector.update(this.element.classList.contains('is-focus'))
     this.accessories.update(this.drivenVehicle)
-    this.flightKeys.update(this.drivenVehicle, this.game.input.state.special)
+    this.updateContextHelp(dt)
     this.touch.setFlipReady(Boolean(this.drivenVehicle?.canFlip))
     if (this.inspector.open) this.updateGI()
     if (this.started && !this.menuVisible) {
@@ -3381,7 +3410,7 @@ export class Shell implements System {
   }
   dispose(): void {
     this.sessionChatUnsubscribe?.()
-    this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
 }
@@ -3542,8 +3571,10 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     shell.setTelemetry(speed, height.read(activePlayer, p.y, terrain.heightAt(p.x, p.z)), activePlayer.kind === 'jet' && !activePlayer.zorbed ? ((activePlayer as { thrustReadout?: number }).thrustReadout ?? activePlayer.input.z) : undefined, altitudeAboveSea(activePlayer.contactHeight()))
     audio.motion = { speed, throttle: activePlayer.kind === 'jet' ? activePlayer.input.z : activePlayer.input.y, airborne: p.y - terrain.heightAt(p.x, p.z) > 2 }
     const input = activePlayer.input
-    const hint = hints.update(dt, { kind: activePlayer.kind, touch: shell.touch.available, altitude: p.y - terrain.heightAt(p.x, p.z), speed, steer: input.x, pitch: input.y, throttle: input.z, hoverMode: !input.special, canLiftOut: activePlayer.canLiftOut, zorbed: activePlayer.zorbed, zorbAvailable: zorbSpeed.value > 0 })
+    // Only the player's own driving teaches: the arrival's descent sets the jet's throttle itself.
+    const hint = !shell.playing || shell.transitioning ? null : hints.update(dt, { kind: activePlayer.kind, touch: shell.touch.available, altitude: p.y - terrain.heightAt(p.x, p.z), speed, steer: input.x, pitch: input.y, throttle: input.z, hoverMode: !input.special, canLiftOut: activePlayer.canLiftOut, zorbed: activePlayer.zorbed, zorbAvailable: zorbSpeed.value > 0 })
     if (hint) shell.showHint(hint)
+    shell.setSunk(hints.sunk)
     shell.cueZorb(hints.zorbCue)
     shell.updateTips(dt, { kind: activePlayer.kind, x: input.x, y: input.y, z: input.z, brakes: input.brakes, special: input.special, fire: input.fire, zorbed: activePlayer.zorbed })
   } }, 'Telemetry and hints')
