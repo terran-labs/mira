@@ -3527,7 +3527,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     shell.setSpeed(speed)
     const q = activePlayer.body.rotation()
     const heading = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
-    shell.setMapSelf({ x: p.x, z: p.z, heading, color: activePlayer.colors.body, self: true })
+    shell.setMapSelf({ x: p.x, z: p.z, heading, color: activePlayer.colors.body, zorbed: activePlayer.zorbed, self: true })
     shell.setDrivenVehicle(activePlayer)
     // Height above ground (contact surfaces, 0 when resting) for the arrival camera; the ALT
     // readout shows the contact surfaces' height above sea level instead.

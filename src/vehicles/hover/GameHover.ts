@@ -114,7 +114,7 @@ export class GameHover {
     this.plume.setVector(0, steer * .35, 0)
     const h = this.levels[this.level]
     if (this.level === 0) { h.setVector(steer * .35); h.fan?.update(dt, throttle, running) }
-    if (this.level < 2) { h.setThrottle(throttle, running); h.setLights(true, braking) }
+    if (this.level < 2) { h.setThrottle(throttle, running); h.setLights(running, braking) }
   }
 
   resetMotion(): void {

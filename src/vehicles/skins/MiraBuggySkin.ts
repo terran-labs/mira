@@ -208,9 +208,10 @@ export class MiraBuggySkin implements BuggySkin {
   private tailLamps?: THREE.Color
   /** The headlight lenses' glow: HEAD_LAMP times the headlight setting (effects/headlights.ts), kept current by unlistenLamps. */
   private headLamps?: THREE.Color
-  /** Follows the headlight setting while this skin lives; removed in dispose. */
+  private headlightsOn = true
+  /** Follows the headlight setting and active headlight state while this skin lives; removed in dispose. */
   private updateHeadLamps() {
-    const lit = headlightsEnabled.value || headlightCones.value > 0
+    const lit = this.headlightsOn && (headlightsEnabled.value || headlightCones.value > 0)
     this.headLamps?.copy(HEAD_LAMP).multiplyScalar(lit ? headlightScale().lamp * headlightBrightness.value : 0)
   }
   private readonly unlistenLamps = params.onChange(id => {
@@ -572,8 +573,12 @@ export class MiraBuggySkin implements BuggySkin {
     this.wingField.hit(this.wingMesh.worldToLocal(scratch.point.copy(worldPoint)), strength)
   }
 
-  setLights(braking: boolean): void {
+  setLights(braking: boolean, headlights = true): void {
     this.tailLamps?.setRGB(braking ? BRAKE_LAMP : TAIL_LAMP, 0, 0)
+    if (headlights !== this.headlightsOn) {
+      this.headlightsOn = headlights
+      this.updateHeadLamps()
+    }
   }
 
   setDrive(index: number, effort: number, regen = false, sparks = 0): void {

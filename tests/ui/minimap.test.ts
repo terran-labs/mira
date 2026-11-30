@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Quaternion, Vector3, Matrix4 } from 'three'
-import { ARROW, FORMS, MAP_LUMA, RIM, UNITS, cameraHeading, followTurn, turnOffset, heightPixels, mapPoint, markColor, markShades, markLook, placeMark, rimFade, type MarkPlace } from '../../src/ui/Minimap'
+import { ARROW, FORMS, MAP_LUMA, Minimap, RIM, UNITS, ZORB_DOT, cameraHeading, followTurn, turnOffset, heightPixels, mapPoint, markColor, markShades, markLook, placeMark, rimFade, type MarkPlace } from '../../src/ui/Minimap'
+import type { Terrain } from '../../src/world/Terrain'
 import { wrapDelta } from '../../shared/wrap'
 
 describe('minimap projection and terrain cache', () => {
@@ -182,5 +183,122 @@ describe('heading-up minimap', () => {
   })
   it('never produces a non-finite heading', () => {
     expect(Number.isFinite(cameraHeading({ x: NaN, y: 0, z: 0, w: 1 }, .4))).toBe(true)
+  })
+})
+
+describe('Zorb minimap 2D circle markers', () => {
+  it('sizes Zorb dots consistently between self, people, and bots', () => {
+    expect(ZORB_DOT.self).toBeGreaterThan(ZORB_DOT.person)
+    expect(ZORB_DOT.person).toBeGreaterThan(ZORB_DOT.bot)
+  })
+
+  it('draws 2D circles in each vehicle arrow colour when zorbed and restores arrows immediately when exited', () => {
+    const prevDocument = globalThis.document
+    const prevWindow = globalThis.window
+    interface DrawOp { op: 'arc' | 'moveTo' | 'lineTo' | 'fill' | 'stroke'; fillStyle?: string; strokeStyle?: string; args?: number[] }
+    const elements: { className: string; ops: DrawOp[] }[] = []
+    const makeCtx = (owner: { ops: DrawOp[] }) => {
+      const ops = owner.ops
+      const ctx = {
+        fillStyle: '',
+        strokeStyle: '',
+        globalAlpha: 1,
+        lineWidth: 1,
+        lineJoin: 'miter',
+        lineCap: 'butt',
+        setTransform() {},
+        translate() {},
+        clearRect() {},
+        beginPath() {},
+        closePath() {},
+        arc(...args: number[]) { ops.push({ op: 'arc', args }) },
+        moveTo(...args: number[]) { ops.push({ op: 'moveTo', args }) },
+        lineTo(...args: number[]) { ops.push({ op: 'lineTo', args }) },
+        fill() { ops.push({ op: 'fill', fillStyle: String(ctx.fillStyle) }) },
+        stroke() { ops.push({ op: 'stroke', strokeStyle: String(ctx.strokeStyle) }) },
+        drawImage() {},
+        createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+        putImageData() {},
+        createRadialGradient: () => ({ addColorStop() {} }),
+        fillRect() {},
+      }
+      return ctx
+    }
+    const makeEl = (tag: string) => {
+      const styleMap = new Map<string, string>()
+      const record = { className: '', ops: [] as DrawOp[] }
+      if (tag === 'canvas') elements.push(record)
+      const el = {
+        tagName: tag.toUpperCase(),
+        get className() { return record.className },
+        set className(v: string) { record.className = v },
+        width: 160,
+        height: 160,
+        textContent: '',
+        dataset: {} as Record<string, string>,
+        style: {
+          transform: '',
+          getPropertyValue: (k: string) => styleMap.get(k) ?? '',
+          setProperty: (k: string, v: string) => styleMap.set(k, v),
+          removeProperty: (k: string) => styleMap.delete(k),
+        },
+        setAttribute() {},
+        append() {},
+        remove() {},
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 160, height: 160 }),
+        getContext: tag === 'canvas' ? () => makeCtx(record) : undefined,
+      }
+      return el
+    }
+    const parent = makeEl('div')
+    try {
+      ;(globalThis as unknown as { document: unknown }).document = { createElement: (tag: string) => makeEl(tag) }
+      ;(globalThis as unknown as { window: unknown }).window = { devicePixelRatio: 1 }
+      const minimap = new Minimap({ size: 600, heightAt: () => 0 } as unknown as Terrain, parent as unknown as HTMLElement)
+      const marksOps = elements.find(e => e.className === 'shell-minimap-marks')!.ops
+      const personColor = '#e0457b', botColor = '#2a7de1'
+      const expectedPersonFill = markShades(markColor(personColor))[4].toLowerCase()
+      const expectedBotFill = markShades(markColor(botColor))[4].toLowerCase()
+
+      marksOps.length = 0
+      minimap.setSelf({ x: 0, z: 0, heading: 0, color: '#1768b4', zorbed: false, self: true })
+      minimap.setEntities([
+        { x: 40, z: 0, heading: 0.4, color: personColor, kind: 'person', zorbed: false },
+        { x: -40, z: 20, heading: -0.3, color: botColor, kind: 'bot', zorbed: false },
+      ])
+      minimap.update()
+      expect(marksOps.some(o => o.op === 'moveTo')).toBe(true)
+      expect(marksOps.some(o => o.op === 'arc')).toBe(false)
+
+      // Activating Zorb redraws immediately on the next update() and switches all three marks to 2D circles.
+      marksOps.length = 0
+      minimap.setSelf({ x: 0, z: 0, heading: 0, color: '#1768b4', zorbed: true, self: true })
+      minimap.setEntities([
+        { x: 40, z: 0, heading: 0.4, color: personColor, kind: 'person', zorbed: true },
+        { x: -40, z: 20, heading: -0.3, color: botColor, kind: 'bot', zorbed: true },
+      ])
+      minimap.update()
+      expect(marksOps.some(o => o.op === 'moveTo')).toBe(false)
+      const fills = marksOps.filter(o => o.op === 'fill').map(o => o.fillStyle?.toLowerCase())
+      expect(fills).toContain('#ffffff')
+      expect(fills).toContain(expectedPersonFill)
+      expect(fills).toContain(expectedBotFill)
+      expect(marksOps.filter(o => o.op === 'arc').length).toBeGreaterThanOrEqual(6)
+
+      // Exiting Zorb redraws immediately and returns all three marks to arrows.
+      marksOps.length = 0
+      minimap.setSelf({ x: 0, z: 0, heading: 0, color: '#1768b4', zorbed: false, self: true })
+      minimap.setEntities([
+        { x: 40, z: 0, heading: 0.4, color: personColor, kind: 'person', zorbed: false },
+        { x: -40, z: 20, heading: -0.3, color: botColor, kind: 'bot', zorbed: false },
+      ])
+      minimap.update()
+      expect(marksOps.some(o => o.op === 'moveTo')).toBe(true)
+      expect(marksOps.some(o => o.op === 'arc')).toBe(false)
+      minimap.dispose()
+    } finally {
+      ;(globalThis as unknown as { document: unknown }).document = prevDocument
+      ;(globalThis as unknown as { window: unknown }).window = prevWindow
+    }
   })
 })

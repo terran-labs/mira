@@ -1423,7 +1423,7 @@ export class MiraBuggy extends Vehicle {
       this.fbSpinners[i].rotation.x = this.spin
     }
     // An EV lights its brake lamps for regeneration as well as the brakes.
-    this.skin?.setLights?.(this.brakes || this.drive === 'regen')
+    this.skin?.setLights?.(this.brakes || this.drive === 'regen', !this.zorbed)
     // The skin rewrites every wing vertex, so only call it when something visible changed.
     const w = this.lastWings
     const ws = this.wingState, wx = this.inputSmoothed.x, wp = this.motorInputSmoothed

@@ -223,6 +223,7 @@ export interface MapMarker {
   kind?: 'person' | 'bot' | 'zone' | 'flare'
   /** A flare's remaining life, 1 new to 0 gone. */
   fade?: number
+  zorbed?: boolean
   it?: boolean
   self?: boolean
 }
@@ -1031,7 +1032,7 @@ export class NetClient implements System {
       // Heading from the forward (-Z) axis: atan2(-fx, -fz).
       const fx = -2 * (q.x * q.z + q.w * q.y)
       const fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
-      list.push({ x: p.x, z: p.z, heading: Math.atan2(-fx, -fz), color: vehicle.colors.body, accent: vehicle.colors.accent, kind: isBotId(id) ? 'bot' : 'person', it: Boolean(it) && id === it })
+      list.push({ x: p.x, z: p.z, heading: Math.atan2(-fx, -fz), color: vehicle.colors.body, accent: vehicle.colors.accent, kind: isBotId(id) ? 'bot' : 'person', zorbed: vehicle.zorbed, it: Boolean(it) && id === it })
     }
     for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle)
     // The bots this client simulates (the host's, or everyone's offline) are not remotes.

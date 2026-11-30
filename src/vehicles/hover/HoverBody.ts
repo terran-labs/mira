@@ -199,7 +199,7 @@ export class HoverBody {
   }
   setLights(on: boolean, braking: boolean): void {
     // mergeStatic keeps references to emissive colours, so update colours, not copied scalars.
-    this.head.emissive.set(0xe8f4ff).multiplyScalar(on ? 3 : .15)
+    this.head.emissive.set(0xe8f4ff).multiplyScalar(on ? 3 : 0)
     this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 1.5 : on ? .6 : .08)
   }
   triangles(): number {

@@ -3,10 +3,15 @@ import * as T from 'three/webgpu'
 import {RibbonBatch} from '../../src/vehicles/effects/RibbonBatch'
 import {ParticleBatch} from '../../src/vehicles/effects/ParticleBatch'
 import {dustSprite} from '../../src/vehicles/effects/sprites'
-import {DUST_WIND,EXHAUST_WIND,createWeaponEffects,effectNoise,hideUnusedLamps,writeVehicleLamps} from '../../src/vehicles/effects'
+import {DUST_WIND,EXHAUST_WIND,attachVehicleEffects,createWeaponEffects,effectNoise,hideUnusedLamps,writeVehicleLamps} from '../../src/vehicles/effects'
+import {headlightCones} from '../../src/vehicles/effects/cones'
 import {headlightsEnabled} from '../../src/vehicles/effects/headlights'
+import {groundPools} from '../../src/vehicles/effects/pools'
 import type {Game,System} from '../../src/core/Game'
+import type {Terrain} from '../../src/world/Terrain'
+import type {Vehicle} from '../../src/vehicles/Vehicle'
 import {graphicsLevel,qualityLevel} from '../../src/core/quality'
+import {params} from '../../shared/params'
 describe('bounded vehicle effects',()=>{
  it('caps the quad ring and rejects teleport bridges',()=>{
   const r=new RibbonBatch(4),a=new T.Vector3(),b=new T.Vector3(0,0,1),side=new T.Vector3(1,0,0),color=new T.Color()
@@ -147,4 +152,100 @@ describe('bounded vehicle effects',()=>{
   p.dispose()
  })
  it('dust takes more of the wind than exhaust',()=>{expect(DUST_WIND).toBeCloseTo(.6);expect(EXHAUST_WIND).toBeCloseTo(.3)})
+ it('collapses front lamp blobs without hiding tail lamps when headlights are off',({onTestFinished})=>{
+  const initial=headlightsEnabled.value
+  onTestFinished(()=>{headlightsEnabled.value=initial})
+  headlightsEnabled.value=true
+  const batch=new T.InstancedMesh(new T.BufferGeometry(),new T.MeshBasicMaterial(),512);batch.count=4
+  const object=new T.Object3D()
+  const points=[0,1,2,3].map(i=>{const point=new T.Object3D();point.position.z=i+1;object.add(point);return point})
+  object.updateWorldMatrix(true,true)
+  const head=new T.Color(1,1,.8),tail=new T.Color(1,0,0),m=new T.Matrix4()
+  const next=writeVehicleLamps(batch,0,object,points,head,tail,m,false)
+  expect(next).toBe(4)
+  for(const front of [0,2]){batch.getMatrixAt(front,m);expect(m.elements[0]).toBe(0)}
+  for(const rear of [1,3]){batch.getMatrixAt(rear,m);expect(m.elements[0]).toBe(1)}
+  batch.geometry.dispose();batch.material.dispose()
+ })
+ it('turns off local spotlights, cones, and ground pools while zorbed at night and restores them afterwards',({onTestFinished})=>{
+  const savedEnabled=headlightsEnabled.value
+  const savedCones=headlightCones.value
+  const savedPools=groundPools.value
+  onTestFinished(()=>{
+   headlightsEnabled.value=savedEnabled
+   params.set(headlightCones.def.id,savedCones)
+   params.set(groundPools.def.id,savedPools)
+  })
+  headlightsEnabled.value=true
+  params.set(headlightCones.def.id,1)
+  params.set(groundPools.def.id,true)
+  const systems:System[]=[]
+  const scene=new T.Scene()
+  const sky=new T.Object3D() as T.Object3D & {sunDirection:{value:T.Vector3}}
+  sky.sunDirection={value:new T.Vector3(0,-.5,0)}
+  scene.add(sky)
+  const camera=new T.PerspectiveCamera()
+  camera.position.set(0,3,8);camera.updateMatrixWorld(true)
+  const game={
+   scene,camera,frames:0,
+   renderer:{toneMappingExposure:1},
+   add(system:System){systems.push(system)},
+   remove(system:System){system.dispose?.();const idx=systems.indexOf(system);if(idx>=0)systems.splice(idx,1)},
+  } as unknown as Game
+  const terrain={
+   size:1000,renderCellSize:4,
+   heightAt:()=>0,
+   normalAt:(_x:number,_z:number,out:T.Vector3)=>out.set(0,1,0),
+   spawnPoint:()=>({position:new T.Vector3(0,2,0),heading:0}),
+   dispose(){},
+  } as unknown as Terrain
+  const makeVehicle=(kind:Vehicle['kind'],x:number)=>{
+   const object=new T.Object3D();object.position.set(x,0,0)
+   const v={
+    kind,object,wheelsGrounded:4,wingsOpen:false,zorbed:false,landedThisStep:false,landingImpact:0,
+    colors:{body:'#1768b4',accent:'#49e6ff'},
+    input:{x:0,y:0,z:0,w:0,brakes:false,special:false,fire:false,zorb:false},
+    body:{linvel:()=>({x:0,y:0,z:0})},
+    getWingTip:()=>false,
+   } as unknown as Vehicle & {zorbed:boolean}
+   scene.add(object)
+   return v
+  }
+  const local=makeVehicle('buggy-syn3h',0)
+  const remote=makeVehicle('buggy-syn3h',12)
+  const detachLocal=attachVehicleEffects(game,terrain,local,{local:true})
+  const detachRemote=attachVehicleEffects(game,terrain,remote,{local:false})
+  try{
+   const cones=scene.getObjectByName('headlight-cones') as T.InstancedMesh
+   const spots:T.SpotLight[]=[];scene.traverse(o=>{if(o instanceof T.SpotLight)spots.push(o)})
+   expect(spots.length).toBeGreaterThan(0)
+   const drawFrame=()=>{
+    game.frames=(game.frames??0)+1
+    for(const s of systems)s.update?.(1/60,1)
+    scene.updateMatrixWorld(true)
+    cones.onBeforeRender({} as Parameters<typeof cones.onBeforeRender>[0],scene,camera,cones.geometry,cones.material as T.Material,new T.Group())
+   }
+   const activeCones=()=>{
+    let count=0;const m=new T.Matrix4()
+    for(let i=0;i<cones.count;i++){cones.getMatrixAt(i,m);if(m.elements[0]!==0)count++}
+    return count
+   }
+   drawFrame()
+   expect(spots[0].intensity).toBeGreaterThan(0)
+   expect(activeCones()).toBe(4)
+   expect((scene.userData.vehicleEffects as {pools:number}).pools).toBeGreaterThan(0)
+
+   local.zorbed=true;remote.zorbed=true
+   drawFrame()
+   for(const s of spots)expect(s.intensity).toBe(0)
+   expect(activeCones()).toBe(0)
+   expect((scene.userData.vehicleEffects as {pools:number}).pools).toBe(0)
+
+   local.zorbed=false;remote.zorbed=false
+   drawFrame()
+   expect(spots[0].intensity).toBeGreaterThan(0)
+   expect(activeCones()).toBe(4)
+   expect((scene.userData.vehicleEffects as {pools:number}).pools).toBeGreaterThan(0)
+  }finally{detachRemote();detachLocal()}
+ })
 })

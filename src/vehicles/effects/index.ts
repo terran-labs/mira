@@ -378,7 +378,7 @@ class VehicleEffects {
     // Each kind's beam has its own shape (lamps.ts). Every buggy, hovercraft, jet and tank draws
     // cones for the player, bots and remote vehicles. Same batch and material: nothing is built
     // when one appears.
-    if(!hasCone(this.vehicle.kind))return index
+    if(!hasCone(this.vehicle.kind)||this.vehicle.zorbed)return index
     this.root.updateWorldMatrix(true,true)
     // Each front lamp's cone runs along the pose's axis to where it meets the ground, or to the
     // reach (where it has faded out) when it misses: a jet high up points at nothing it lights.
@@ -396,7 +396,7 @@ class VehicleEffects {
   writeLamps(batch:T.InstancedMesh,index:number):number {
     this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar(headlightBrightness.value)
     this.root.updateWorldMatrix(true,true)
-    return writeVehicleLamps(batch,index,this.vehicle.object,this.lampPoints,this.headMaterial.color,this.tailMaterial.color,this.lampMatrix)
+    return writeVehicleLamps(batch,index,this.vehicle.object,this.lampPoints,this.headMaterial.color,this.tailMaterial.color,this.lampMatrix,!this.vehicle.zorbed)
   }
   captureLanding(){if(this.vehicle.landedThisStep)this.pendingLanding=Math.max(this.pendingLanding,this.vehicle.landingImpact)}
   private reset(){this.pendingLanding=0;for(let i=0;i<4;i++)this.endMark(i);this.stopTrails();this.trailing=false;this.wasGrounded=false}
@@ -445,8 +445,8 @@ class VehicleEffects {
     this.color.set(v.colors.accent)
     this.tailMaterial.color.setRGB(v.input.brakes?5:2,0,0)
     // Keep the light list stable so switching headlights does not rebuild terrain shaders.
-    if(this.headlightRig && !headlightsEnabled.value)this.headlightRig.beamIntensity=0
-    if(this.headlightRig && headlightsEnabled.value){
+    if(this.headlightRig && (!headlightsEnabled.value||v.zorbed))this.headlightRig.beamIntensity=0
+    if(this.headlightRig && headlightsEnabled.value && !v.zorbed){
       const sunY=w.sunY()
       // The buggy's beam follows the headlight setting (headlights.ts); other kinds are unchanged.
       // Decay 0 within the reach (lamps.ts): SPOT_MATCH keeps the old brightness near the car.
@@ -455,8 +455,8 @@ class VehicleEffects {
       const pose=lampPoseFor(v.kind);this.spots.forEach((spot,i)=>poseSpot(spot,pose,this.spotX[i],this.size))
       this.headlightRig.beamIntensity=intensity*headlightBrightness.value
     }
-    // A sealed zorb has no running engine plume or tyre contact. Keep lamps current above;
-    // particles already in flight finish their bounded lifetime.
+    // A sealed zorb has no running engine plume, headlights, or tyre contact. Keep tail lamps
+    // current above; particles already in flight finish their bounded lifetime.
     if(v.zorbed){this.reset();return}
     // Suppress distant emissions. Existing particles continue their bounded shader lifetime.
     if(p.distanceToSquared(w.game.camera.position)>qualityBudget().drawDistance**2)return
@@ -596,11 +596,11 @@ class VehicleEffects {
  * `object.userData.ownLamps = true`; such a vehicle writes no blobs. The flag is read every
  * frame because skins set it after their model loads. The road spotlight is separate and stays.
  */
-export function writeVehicleLamps(batch:T.InstancedMesh,index:number,object:T.Object3D,points:readonly T.Object3D[],head:T.Color,tail:T.Color,scratch=new T.Matrix4()):number {
+export function writeVehicleLamps(batch:T.InstancedMesh,index:number,object:T.Object3D,points:readonly T.Object3D[],head:T.Color,tail:T.Color,scratch=new T.Matrix4(),headlightsOn=true):number {
   if(object.userData.ownLamps===true)return index
   for(let i=0;i<points.length&&index<512;i++,index++){
     scratch.copy(points[i].matrixWorld)
-    if(!object.visible || (i%2===0 && !headlightsEnabled.value && headlightCones.value<=0))scratch.makeScale(0,0,0)
+    if(!object.visible || (i%2===0 && (!headlightsOn || (!headlightsEnabled.value && headlightCones.value<=0))))scratch.makeScale(0,0,0)
     batch.setMatrixAt(index,scratch);batch.setColorAt(index,i%2?tail:head)
   }
   return index

@@ -823,10 +823,10 @@ export class ExpeditionTank {
     this.mats.by.paint.color.set(body); this.mats.by.accent.color.set(accent); this.mats.by.accent.emissive.set(accent)
     this.mats.canopy.color.set(accent)
   }
-  /** Tail lamps brighten under braking; `headlights` false dims the headlamps for a studio. */
+  /** Tail lamps brighten under braking; `headlights` false turns headlamps off. */
   setLights(braking: boolean, headlights = true) {
     this.mats.by.tail.emissive.setRGB(braking ? TAIL.brake : TAIL.idle, 0, 0)
-    const k = headlights ? 1 : .08; this.mats.by.head.emissive.setRGB(2.447059 * k, 2.858824 * k, 3 * k)
+    const k = headlights ? 1 : 0; this.mats.by.head.emissive.setRGB(2.447059 * k, 2.858824 * k, 3 * k)
   }
   setShadows(cast: boolean) {
     for (const b of this.built) b?.root.traverse(o => { if (o instanceof T.Mesh && o.material === this.mats.packed) o.castShadow = cast })

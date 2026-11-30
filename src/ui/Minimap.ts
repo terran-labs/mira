@@ -16,6 +16,7 @@ export interface MapEntity {
   fade?: number
   /** Whoever is "it" in Tag. */
   it?: boolean
+  zorbed?: boolean
   self?: boolean
 }
 export function mapPoint(x: number, z: number, size: number, pixels: number): [number, number] {
@@ -128,6 +129,8 @@ export function markLook(kind: MapKind, fade: number, out: MarkLook = { radius: 
 }
 /** Arrow sizes inside the map (units from the centre to the tip). */
 export const ARROW = { self: 13.5, person: 11.5, bot: 7 } as const
+/** 2D circle radii inside the map when Zorb mode is active (units). */
+export const ZORB_DOT = { self: 6.5, person: 5.5, bot: 3.6 } as const
 
 /**
  * Which way the camera looks across the ground, as a game heading (the same angle as a
@@ -225,7 +228,7 @@ export function markColor(hex: string | undefined): string {
 
 /** Pooled per-entity state; filled at the network rate, read at the draw rate. */
 interface Slot {
-  x: number; z: number; heading: number; kind: MapKind; it: boolean; self: boolean
+  x: number; z: number; heading: number; kind: MapKind; it: boolean; self: boolean; zorbed: boolean
   color: string; shades: readonly string[]; accent: string
   place: MarkPlace; look: MarkLook; priority: number; shown: boolean
   /** Distance fade beyond the rim, 1 at the rim, 0 at the far side. */
@@ -235,7 +238,7 @@ interface Slot {
   /** A flare's remaining life, 1 new to 0 gone. */
   life: number
 }
-const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, color: '', shades: [], accent: '', place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
+const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, color: '', shades: [], accent: '', place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
 
 const IT = '#9dff8a', HAIRLINE = 'rgba(4, 10, 18, .55)'
 /** The marks' tight shadow's opacity (Minimap.shadow), and the rim tick's dark edge's, of HAIRLINE. */
@@ -375,21 +378,29 @@ export class Minimap {
   }
   /** Copied into pooled slots: the caller's list is free to change afterwards. */
   setEntities(entities: readonly MapEntity[]): void {
-    let n = 0
+    let n = 0, changed = false
     for (const entity of entities) {
       if (entity.self) { this.setSelf(entity); continue }
       if (!Number.isFinite(entity.x) || !Number.isFinite(entity.z) || !Number.isFinite(entity.heading)) continue
+      const existed = n < this.count
       const slot = this.slots[n] ?? (this.slots[n] = newSlot()); n++
-      slot.x = entity.x; slot.z = entity.z; slot.heading = entity.heading
+      const zorbed = Boolean(entity.zorbed)
+      if (!existed || slot.zorbed !== zorbed) changed = true
+      slot.x = entity.x; slot.z = entity.z; slot.heading = entity.heading; slot.zorbed = zorbed
       slot.kind = entity.kind ?? 'person'; slot.it = Boolean(entity.it); slot.self = false
       slot.color = slot.kind === 'zone' ? (/^#[0-9a-f]{6}$/i.test(entity.color) ? entity.color : '#ffb814') : markColor(entity.color)
       slot.life = Math.min(1, Math.max(0, entity.fade ?? 1))
       slot.shades = markShades(slot.color); slot.accent = entity.accent ? markColor(entity.accent) : slot.shades[6]
       slot.priority = slot.kind === 'person' ? 0 : slot.kind === 'zone' || slot.kind === 'flare' ? 1 : 2
     }
+    if (n !== this.count) changed = true
     this.count = n
+    if (changed) this.lastDraw = -Infinity
   }
-  setSelf(entity: MapEntity): void { this.self = entity }
+  setSelf(entity: MapEntity): void {
+    if (Boolean(entity.zorbed) !== Boolean(this.self?.zorbed)) this.lastDraw = -Infinity
+    this.self = entity
+  }
   /** The camera's heading (see cameraHeading), once a frame before update. */
   setView(heading: number): void { if (Number.isFinite(heading)) { this.viewHeading = heading; this.hasView = true } }
   /** North up (true) or heading up, the default. */
@@ -400,7 +411,7 @@ export class Minimap {
     this.turn = northUp ? 0 : this.viewHeading
   }
   private describe(): void {
-    this.canvas.setAttribute('aria-label', `Terrain map, centred on your vehicle. White dart is you; people are larger folded darts, bots small flat plates, each in its own colour. Glowing ticks on the ring point to vehicles beyond it, fainter and shorter the farther away. ${this.northUp ? 'North is up.' : 'The map turns with the camera: up is the way you are looking, and N on the ring marks north.'}`)
+    this.canvas.setAttribute('aria-label', `Terrain map, centred on your vehicle. White dart is you (a white circle while Zorb is active); people are larger folded darts, bots small flat plates, and vehicles in Zorb mode show as circles in their own colour. Glowing ticks on the ring point to vehicles beyond it, fainter and shorter the farther away. ${this.northUp ? 'North is up.' : 'The map turns with the camera: up is the way you are looking, and N on the ring marks north.'}`)
   }
   update(): void {
     const now = performance.now()
@@ -501,9 +512,14 @@ export class Minimap {
     for (let a = order.length - 1; a >= 0; a--) { const s = this.slots[order[a]]; if (s.shown) this.drawMark(ctx, s, m) }
     const me = this.self
     if (me && Number.isFinite(me.x) && Number.isFinite(me.z) && Number.isFinite(me.heading)) {
-      // Your dart shows your heading against the camera's: straight up when you drive the way it looks.
-      this.solid(ctx, FORMS[Minimap.markStyle], 0, 0, me.heading - this.turn, ARROW.self * m, this.selfShades, '#ffffff', 1, 1)
-      if (me.it) this.itMark(ctx, 0, 0, (ARROW.self + 5) * m, 1)
+      if (me.zorbed) {
+        this.dot(ctx, 0, 0, ZORB_DOT.self * m, '#ffffff', 1, 1)
+        if (me.it) this.itMark(ctx, 0, 0, (ZORB_DOT.self + 5) * m, 1)
+      } else {
+        // Your dart shows your heading against the camera's: straight up when you drive the way it looks.
+        this.solid(ctx, FORMS[Minimap.markStyle], 0, 0, me.heading - this.turn, ARROW.self * m, this.selfShades, '#ffffff', 1, 1)
+        if (me.it) this.itMark(ctx, 0, 0, (ARROW.self + 5) * m, 1)
+      }
     }
   }
   /**
@@ -663,6 +679,15 @@ export class Minimap {
     ctx.strokeStyle = HAIRLINE; ctx.lineWidth = this.px; this.path(ctx, form.outline, length); ctx.stroke()
     ctx.setTransform(k, 0, 0, k, k * c, k * c); ctx.globalAlpha = 1
   }
+  /** A flat 2D circle in the vehicle's own map colour, with a tight drop shadow and hairline edge. */
+  private dot(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, fill: string, alpha: number, depth: number): void {
+    ctx.globalAlpha = alpha * MARK_SHADOW; ctx.fillStyle = '#02070d'
+    ctx.beginPath(); ctx.arc(x + .4 * this.px * depth, y + 1.3 * this.px * depth, radius, 0, Math.PI * 2); ctx.fill()
+    ctx.globalAlpha = alpha; ctx.fillStyle = fill
+    ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill()
+    ctx.strokeStyle = HAIRLINE; ctx.lineWidth = this.px; ctx.stroke()
+    ctx.globalAlpha = 1
+  }
   /** Tag's "it": a thin bright ring with a small glow, lighter than a border, unmistakable in green. */
   private itMark(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, alpha: number): void {
     const glow = this.glow(IT)
@@ -727,11 +752,17 @@ export class Minimap {
     if (inside > .01) {
       if (person) {
         // A subtle halo in the vehicle's own paint, where the ring used to be.
-        const glow = this.glow(s.color), r = ARROW.person * 1.7 * m
+        const glow = this.glow(s.color), r = (s.zorbed ? ZORB_DOT.person * 2.4 : ARROW.person * 1.7) * m
         ctx.globalAlpha = inside * .45; ctx.drawImage(glow, x - r, y - r, r * 2, r * 2)
       }
-      this.solid(ctx, person ? FORMS[Minimap.markStyle] : FORMS.bot, x, y, s.heading - this.turn, (person ? ARROW.person : ARROW.bot) * m, s.shades, s.accent, inside * (person ? 1 : .85), person ? 1 : .7)
-      if (s.it) this.itMark(ctx, x, y, (person ? ARROW.person + 5 : ARROW.bot + 5) * m, inside)
+      if (s.zorbed) {
+        const r = (person ? ZORB_DOT.person : ZORB_DOT.bot) * m
+        this.dot(ctx, x, y, r, s.shades[4], inside * (person ? 1 : .85), person ? 1 : .7)
+        if (s.it) this.itMark(ctx, x, y, r + 5 * m, inside)
+      } else {
+        this.solid(ctx, person ? FORMS[Minimap.markStyle] : FORMS.bot, x, y, s.heading - this.turn, (person ? ARROW.person : ARROW.bot) * m, s.shades, s.accent, inside * (person ? 1 : .85), person ? 1 : .7)
+        if (s.it) this.itMark(ctx, x, y, (person ? ARROW.person + 5 : ARROW.bot + 5) * m, inside)
+      }
     }
     if (outside > .01) this.rimGlyph(ctx, s, outside, m)
   }
