@@ -16,15 +16,28 @@ export const waterWakeStrength=defineParam({id:'water.wakeStrength',label:'Wake 
 export const waterBowSwell=defineParam<boolean>({id:'water.bowSwell',label:'Bow swell beside hulls',group:'Water',scope:'client',default:false})
 export const waterWakeWidth=defineParam({id:'water.wakeWidth',label:'Wake width',group:'Water',scope:'client',default:1,min:.3,max:3,step:.05})
 /**
- * The moving hull's trail in the ripple field (ripples.ts): how hard it disturbs the field, 1 being
- * the wake before 25 November 2026 (0.004 per m/s, at most 0.15, a frame), and how wide, metres.
- * Visual only: the field bends the sea's shading normals and never moves its mesh or physics.
+ * The foam trail drawn behind a moving craft (spraySim.ts trailStrength). Off by default since
+ * 30 November 2026: the owner on v26.11.3004, "These hard-edged wake textures left by vehicles
+ * look absolutely terrible ... rely better on our 3D simulated ripple system". The ripple field
+ * carries the wake (water.rippleVehicle); this brings the drawn strip back, at this strength.
+ * Entry rings and droplets are not affected.
  */
+export const waterWakeFoam=defineParam({id:'water.wakeFoam',label:'Wake foam trail (drawn strip)',group:'Water',scope:'client',default:0,min:0,max:1,step:.05})
 /** The foam trail behind a moving craft (spraySim.ts foamWidth, foamLife): width and how long it lasts, as multiples of the trail before 25 November 2026. Rings are water.wakeWidth's. */
 export const waterWakeFoamWidth=defineParam({id:'water.wakeFoamWidth',label:'Wake foam width',group:'Water',scope:'client',default:2,min:.5,max:4,step:.05})
 export const waterWakeFoamLife=defineParam({id:'water.wakeFoamLife',label:'Wake foam persistence',group:'Water',scope:'client',default:2,min:.5,max:4,step:.05})
-export const waterWakeRipple=defineParam({id:'water.wakeRipple',label:'Wake ripple strength',group:'Water',scope:'client',default:2.5,min:0,max:4,step:.05})
-export const waterWakeRippleWidth=defineParam({id:'water.wakeRippleWidth',label:'Wake ripple width',group:'Water',scope:'client',default:2.5,min:.5,max:6,step:.1})
+/**
+ * Each source's push on the ripple field (ripples.ts), 1 as tuned on 30 November 2026, several
+ * times the waves before (owner, v26.11.3004: "significantly more dramatic ... adjustable so that
+ * I can fine-tune my ideal amount"). Vehicles: a hull's wake, its entry and exit, a cushion or a
+ * downwash. Zorbs: the ball's skips, roll and breach. Effects: a shot hitting the water.
+ * water.rippleGain scales them all. Visual only: physics never feels the field.
+ */
+export const waterRippleVehicle=defineParam({id:'water.rippleVehicle',label:'Ripples: vehicles',group:'Water',scope:'client',default:1,min:0,max:4,step:.05})
+export const waterRippleZorb=defineParam({id:'water.rippleZorb',label:'Ripples: Zorb balls',group:'Water',scope:'client',default:1,min:0,max:4,step:.05})
+export const waterRippleEffects=defineParam({id:'water.rippleEffects',label:'Ripples: shots and effects',group:'Water',scope:'client',default:1,min:0,max:4,step:.05})
+/** Radius (m) of the patch a moving hull pushes into the ripple field at its bow and stern. */
+export const waterWakeRippleWidth=defineParam({id:'water.wakeRippleWidth',label:'Ripples: wake width (m)',group:'Water',scope:'client',default:1.6,min:.5,max:6,step:.1})
 /** A vehicle leaving the water going up (spraySim.ts exitSplash): its size, the Zorb breach's factor on it, and how much each metre it was under adds. */
 export const waterSplashExit=defineParam({id:'water.splash.exit',label:'Exit splash size',group:'Water',scope:'client',default:1,min:0,max:3,step:.05})
 export const waterSplashZorbBreach=defineParam({id:'water.splash.zorbBreach',label:'Zorb breach size',group:'Water',scope:'client',default:1,min:0,max:3,step:.05})
@@ -239,6 +252,44 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
   return m
 }
 
+/**
+ * What one vehicle pours into the ripple field this frame (ripples.ts; water, not lava).
+ *
+ * A moving hull pushes a mound up at its bow and leaves a trough at its stern, laid along its
+ * path every frame. The field's waves run slower (water.rippleSpeed) than a hull at a drive, so
+ * the hull outruns them and they spread behind it in a V, as a boat's wake does. A ball does the
+ * same at its contact patch. Air pressing down (a cushion, a downwash) dents a wider patch.
+ * `entry` is the entry splash's impact speed (m/s) when one was detected this frame, else -1;
+ * `exited` marks an exit. Strength per frame scales with the frame's length, so the wake is the
+ * same at any frame rate.
+ */
+export function vehicleRipples(ripples: Ripples, position: T.Vector3, velocity: T.Vector3, submergedFraction: number, dt: number, shape: WakeShape | undefined, entry: number, exited: boolean): void {
+  const sub = Math.max(0, Math.min(1, Number.isFinite(submergedFraction) ? submergedFraction : 0))
+  const speed = Math.hypot(velocity.x, velocity.z), frame = Math.min(.1, Math.max(0, Number.isFinite(dt) ? dt : 0)) * 60
+  const ball = shape?.ball && shape.ball > 0 ? shape.ball : 0
+  const k = ball ? waterRippleZorb.value : waterRippleVehicle.value
+  if (!(k > 0) || !Number.isFinite(speed)) return
+  const { x, z } = position
+  if (sub > 0 && speed > .6) {
+    const fx = velocity.x / speed, fz = velocity.z / speed, push = Math.min(.42, .05 + speed * .022) * Math.min(1, .4 + sub * 1.5) * k * frame
+    // Bow and stern: a ball's patch is short, a hull about its length.
+    const half = ball ? Math.max(.4, ball * .35) : 1.3, width = ball ? Math.max(.8, ball * .9) : waterWakeRippleWidth.value
+    ripples.disturb(x + fx * half, z + fz * half, width, push)
+    ripples.disturb(x - fx * half, z - fz * half, width * 1.15, -push * .85)
+  }
+  // Air pressing on the water (a cushion, a downwash) dents a wider patch of it, even at rest.
+  const near = shape?.air && sub <= 0 ? Math.max(0, Math.min(1, shape.near ?? 0)) : 0
+  if (near > .02) ripples.disturb(x, z, (shape!.beam ?? 1.5) * 1.5, -k * near * (shape!.air === 'cushion' ? .16 : .1) * frame)
+  // Rings spreading from the hole: a crater, wider and deeper for a harder hit, ringed by a lip.
+  if (entry >= 0) {
+    ripples.splash(x, z, (ball ? Math.max(1.5, ball * 1.1) : 1.8) + Math.min(3, entry * .12), k * Math.min(3.2, .7 + entry * .12))
+  }
+  if (exited) {
+    const rise = Math.max(0, velocity.y), r = (ball ? ball * 1.6 : 2.2) + Math.min(3, rise * .12)
+    ripples.disturb(x, z, r, k * Math.min(2.4, .5 + rise * .1))
+  }
+}
+
 /** Call update once, then vehicle for each wet or recently wet vehicle each frame. */
 export class Spray {
   private sim: SpraySim | null = null
@@ -331,24 +382,18 @@ export class Spray {
   }
   /** One vehicle this frame; `shape` says what touches the liquid (spraySim.ts WakeShape). */
   vehicle(id: string, position: T.Vector3, velocity: T.Vector3, submergedFraction: number, dt: number, shape?: WakeShape, touchdown = false) {
-    if (!waterSpray.value) return
+    if (!waterSpray.value) {
+      // Spray off: the water still ripples round a moving hull.
+      if (this.liquid !== 'lava') vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, -1, false)
+      return
+    }
     if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
-    this.sim!.wakeStrength = waterWakeStrength.value; this.sim!.wakeWidth = waterWakeWidth.value; this.sim!.bowSwell = waterBowSwell.value; this.sim!.gravity = worldGravity.value; this.sim!.foamWidth = waterWakeFoamWidth.value; this.sim!.foamLife = waterWakeFoamLife.value
+    this.sim!.wakeStrength = waterWakeStrength.value; this.sim!.wakeWidth = waterWakeWidth.value; this.sim!.bowSwell = waterBowSwell.value; this.sim!.gravity = worldGravity.value; this.sim!.foamWidth = waterWakeFoamWidth.value; this.sim!.foamLife = waterWakeFoamLife.value; this.sim!.trailStrength = waterWakeFoam.value
     this.sim!.exitScale = waterSplashExit.value; this.sim!.zorbBreach = waterSplashZorbBreach.value; this.sim!.zorbBreachDepth = waterSplashZorbBreachDepth.value; this.sim!.depthGain = waterSplashDepthGain.value
     const exitsBefore = this.sim!.exits
     const entering = this.sim!.vehicle(id, position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, submergedFraction, dt, waterSprayScale.value * (this.liquid === 'lava' ? .7 : 1), shape, touchdown)
     if (this.liquid === 'lava') return entering
-    const sub = Math.max(0, Math.min(1, submergedFraction)), speed = Math.hypot(velocity.x, velocity.z)
-    if (sub > 0 && speed > 1) this.ripples.disturb(position.x, position.z, waterWakeRippleWidth.value, waterWakeRipple.value * Math.min(.15, speed * .004) * Math.min(.1, Math.max(0, dt)) * 60)
-    // Air pressing on the water (a cushion, a downwash) ruffles a wider patch of it, even at rest.
-    const near = shape?.air && sub <= 0 ? Math.max(0, Math.min(1, shape.near ?? 0)) : 0
-    if (near > .02) this.ripples.disturb(position.x, position.z, (shape!.beam ?? 1.5) * 1.4, waterWakeRipple.value * near * (shape!.air === 'cushion' ? .06 : .04) * Math.min(.1, Math.max(0, dt)) * 60)
-    // Rings of ripples spreading from the hole, wider and stronger for a harder hit.
-    if (entering) { const impact = this.sim!.lastSplash; this.ripples.disturb(position.x, position.z, 2 + Math.min(4, impact * .12), Math.min(.6, impact * .04 + .1)) }
-    if (this.sim!.exits > exitsBefore) {
-      const rise = Math.max(0, velocity.y), radius = shape?.ball ? shape.ball * 1.8 : 2.2
-      this.ripples.disturb(position.x, position.z, radius + Math.min(3, rise * .12), Math.min(.6, rise * .035 + .12))
-    }
+    vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, entering ? this.sim!.lastSplash : -1, this.sim!.exits > exitsBefore)
     return entering
   }
   /**
@@ -356,10 +401,14 @@ export class Spray {
    * column and foam ring as an entry at `speed` m/s straight down, with ripples on water.
    */
   impact(position: T.Vector3, speed: number) {
+    // Rings of ripples whether or not spray is drawn: a crater ringed by a raised lip.
+    if (this.liquid !== 'lava' && Number.isFinite(speed)) {
+      const v = Math.max(0, speed)
+      this.ripples.splash(position.x, position.z, 1.2 + Math.min(3, v * .1), waterRippleEffects.value * Math.min(3, .6 + v * .1))
+    }
     if (!waterSpray.value) return
     if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
     this.sim!.impact(position.x, position.y, position.z, 0, -Math.max(0, speed), 0, waterSprayScale.value * (this.liquid === 'lava' ? .7 : 1))
-    if (this.liquid !== 'lava') this.ripples.disturb(position.x, position.z, 2 + Math.min(4, speed * .12), Math.min(.6, speed * .04 + .1))
   }
   /** The world moved by a whole tile under the player: move what spray has left behind with it. */
   shift(dx: number, dz: number) { this.sim?.shift(dx, dz) }

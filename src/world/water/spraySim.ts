@@ -260,6 +260,11 @@ export class SpraySim {
    */
   foamWidth = 1
   foamLife = 1
+  /**
+   * The foam trail's strength (water.wakeFoam), 0 to 1. At 0 no trail is laid at all (the ripple
+   * field carries the wake); rings, droplets and the bow swell are unaffected.
+   */
+  trailStrength = 1
   /** A broad low swell beside a hull (water.bowSwell); off by default. */
   bowSwell = false
   private vehicles = new Map<string, VehicleState>()
@@ -837,7 +842,8 @@ export class SpraySim {
     // ball's patch is metres wide: drifting, it laid a short wide strip of full foam on the water,
     // a pale rectangle, so the trail comes in with speed.
     const roll = Math.min(1, Math.max(0, (speed - .3) / 2.2))
-    const strength = Math.min(1, .5 + speed / 8) * roll * roll * (3 - 2 * roll) * Math.min(1, .7 + sub * 2) * this.wakeStrength
+    if (!(this.trailStrength > 0)) { this.off(s); return }
+    const strength = Math.min(1, .5 + speed / 8) * roll * roll * (3 - 2 * roll) * Math.min(1, .7 + sub * 2) * this.wakeStrength * this.trailStrength
     this.point(s.slot * ARMS + CENTRE, x, y, z, half, strength, Math.max(1.5, Math.min(4, 40 / Math.max(1, speed))) * this.foamLife, .3 + Math.min(.6, speed * .03), Math.max(.5, speed * 2.4 * this.foamLife / (this.cap.points - 2)), fresh)
   }
 
@@ -856,7 +862,8 @@ export class SpraySim {
       const ax = x + fx * .4 + sx * side * HULL * 1.6, az = z + fz * .4 + sz * side * HULL * 1.6
       this.point(s.slot * ARMS + (side < 0 ? 0 : 1), ax, y, az, (1 + speed * .03) * w, Math.min(1, speed / 8) * .3 * k, .7, 1, spacing, fresh, sx * side, sz * side, speed * .12)
     } else { this.armHeadActive[s.slot * ARMS] = 0; this.armHeadActive[s.slot * ARMS + 1] = 0 }
-    const strength = Math.min(1, .3 + speed / 8) * k
+    if (!(this.trailStrength > 0)) { this.armHeadActive[s.slot * ARMS + CENTRE] = 0; return }
+    const strength = Math.min(1, .3 + speed / 8) * k * this.trailStrength
     this.point(s.slot * ARMS + CENTRE, x - fx * 1.4, y, z - fz * 1.4, HULL * (1.1 + Math.min(.6, speed * .03)) * w * this.foamWidth, strength, Math.max(1, Math.min(3, 30 / Math.max(1, speed))) * this.foamLife, .5 + Math.min(.6, speed * .03), trailSpacing, fresh)
   }
 
@@ -885,9 +892,11 @@ export class SpraySim {
       this.drop(x + Math.cos(a) * r - fx * (cushion ? 0 : 1.5), y + .2, z + Math.sin(a) * r - fz * (cushion ? 0 : 1.5), vx * .3 + Math.cos(a) * 1.2, .3 + this.random() * .6, vz * .3 + Math.sin(a) * 1.2, .5 + this.random() * .4, y, 1, scale)
     }
     if (speed < .5 && !cushion) { this.off(s); return }
+    if (!(this.trailStrength > 0)) { this.off(s); return }
     const w = scale * this.wakeWidth * this.foamWidth, spacing = Math.max(.6, speed * 2.4 * this.foamLife / (this.cap.points - 2)), life = this.foamLife
-    if (cushion) this.point(s.slot * ARMS + CENTRE, x, y, z, beam * 1.1 * Math.sqrt(near) * w, near * Math.min(1, .45 + speed / 10) * k, Math.max(1.5, Math.min(4, 30 / Math.max(1, speed))) * life, .4 + Math.min(.5, speed * .02), spacing, fresh)
-    else this.point(s.slot * ARMS + CENTRE, x - fx * 2, y, z - fz * 2, (.8 + speed * .02) * w, near ** 1.5 * Math.min(1, speed / 15) * k, Math.max(1, Math.min(2.5, 20 / Math.max(1, speed))) * life, .6, spacing, fresh)
+    const k2 = k * this.trailStrength
+    if (cushion) this.point(s.slot * ARMS + CENTRE, x, y, z, beam * 1.1 * Math.sqrt(near) * w, near * Math.min(1, .45 + speed / 10) * k2, Math.max(1.5, Math.min(4, 30 / Math.max(1, speed))) * life, .4 + Math.min(.5, speed * .02), spacing, fresh)
+    else this.point(s.slot * ARMS + CENTRE, x - fx * 2, y, z - fz * 2, (.8 + speed * .02) * w, near ** 1.5 * Math.min(1, speed / 15) * k2, Math.max(1, Math.min(2.5, 20 / Math.max(1, speed))) * life, .6, spacing, fresh)
   }
 
   /** The world moved by a whole tile under the player: move everything with it. */

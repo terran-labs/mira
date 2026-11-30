@@ -8,7 +8,7 @@ import type { PlayerSlot } from '../../vehicles/PlayerSlot'
 import { net } from '../../net'
 import { nearestImage } from '../../../shared/wrap'
 import { Ripples, rippleField, waterRipples } from './ripples'
-import { Spray, waterSpray, waterWakeRipple, waterWakeRippleWidth } from './spray'
+import { Spray, waterSpray } from './spray'
 import { setSplash } from './splash'
 import { Underwater, cameraMedium, waterUnderwater } from './underwater'
 import { Motes } from './motes'
@@ -161,7 +161,6 @@ export class WaterEffects implements System {
         const touchdown=kind==='water'&&planing&&this.time-last>SKIP_TOUCHDOWN_GAP
         if(planing)this.planingAt.set(v,this.time)
         ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,fraction,dt,this.shape,touchdown)
-        if(kind==='water'&&!waterSpray.value&&fraction>0&&Math.hypot(velocity.x,velocity.z)>1)this.ripples.disturb(x,z,waterWakeRippleWidth.value,waterWakeRipple.value*Math.min(.15,Math.hypot(velocity.x,velocity.z)*.004)*Math.min(.1,Math.max(0,dt))*60)
       }
     }
     this.ripples.update(dt,game.camera.position.x,game.camera.position.z)

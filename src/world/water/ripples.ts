@@ -1,16 +1,33 @@
 import * as T from 'three/webgpu'
-import { float, texture, uniform, uv, vec2, vec3, vec4, smoothstep } from 'three/tsl'
+import { float, renderGroup, texture, uniform, uv, vec2, vec3, vec4, smoothstep } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
-import { DisturbanceQueue, RippleSleep, snappedOrigin } from './rippleMath'
+import { DisturbanceQueue, RipplePulses, RippleSleep, snappedOrigin } from './rippleMath'
 
 export const waterRipples = defineParam<boolean>({id:'water.ripples',label:'Simulated ripples',group:'Water',scope:'client',default:true})
 export const waterRippleSize = defineParam({id:'water.rippleSize',label:'Ripple window (m)',group:'Water',scope:'client',default:128,min:32,max:256,step:16})
+/** Every ripple source at once (vehicles, Zorbs and effects each have their own in spray.ts). */
+export const waterRippleGain = defineParam({id:'water.rippleGain',label:'Ripples: overall strength',group:'Water',scope:'client',default:1,min:0,max:4,step:.05})
+/**
+ * How fast ripples run out across the water, m/s. Slower than a hull reads as a V behind it (the
+ * hull outruns its own rings); 12 m/s before 30 November 2026, faster than most driving, so a
+ * wake was a blur of rings instead.
+ */
+export const waterRippleSpeed = defineParam({id:'water.rippleSpeed',label:'Ripples: speed (m/s)',group:'Water',scope:'client',default:4.5,min:1,max:20,step:.1})
+/** Seconds for a ripple to fall to about a third (1/e); 1 s before 30 November 2026. */
+export const waterRipplePersistence = defineParam({id:'water.ripplePersistence',label:'Ripples: persistence (s)',group:'Water',scope:'client',default:1.8,min:.3,max:6,step:.05})
+/** Metres the surface's vertices rise per unit of ripple height (the light always takes the full slope). 0: lighting only. */
+export const waterRippleLift = defineParam({id:'water.rippleLift',label:'Ripples: surface lift (m)',group:'Water',scope:'client',default:.22,min:0,max:1,step:.01})
+/** Most a cell of the field may stand above or below rest: whatever is poured in, it never grows past this. */
+export const RIPPLE_HEIGHT_MAX = 3
+/** Slope the light takes per unit of the field's height gradient: the rings read in the shading at chase distance, over the chop. */
+const RIPPLE_SLOPE = 2.5
 
-/** RG stores current and previous height. Fixed 120 Hz, c=12 m/s, CFL <= .5. */
+/** RG stores current and previous height. Fixed 120 Hz, c from water.rippleSpeed, CFL <= .5. */
 export class Ripples {
   private targets: T.RenderTarget[] = []
   private queue = new DisturbanceQueue()
   private sleep = new RippleSleep()
+  private pulses = new RipplePulses()
   /** Simulation passes rendered since creation: evidence that an undisturbed field costs none. */
   readonly stats = { passes: 0 }
   private origin = uniform(new T.Vector2())
@@ -18,6 +35,8 @@ export class Ripples {
   private extent = uniform(128)
   private active = uniform(0)
   private stepWave = uniform(0)
+  private speed = uniform(waterRippleSpeed.value)
+  private keep = uniform(.992)
   private events = Array.from({length:32},()=>uniform(new T.Vector4(0,0,1,0)))
   private source = texture(new T.Texture())
   private quad: T.QuadMesh | null = null
@@ -36,25 +55,43 @@ export class Ripples {
   configure(tileSize:number) { this.resetField();this.tileSize.value=Math.max(0,tileSize) }
   disturb(x:number,z:number,radius:number,strength:number) {
     if(!waterRipples.value)return
+    strength*=waterRippleGain.value
+    if(!(strength!==0))return
     const tile=this.tileSize.value
     if(tile>0&&this.positioned){x+=Math.round((this.origin.value.x+this.extent.value/2-x)/tile)*tile;z+=Math.round((this.origin.value.y+this.extent.value/2-z)/tile)*tile}
     this.queue.push(x,z,radius,strength)
   }
+  /**
+   * A hit on the water: a crater `radius` metres across pushed down by `strength` at once, then
+   * the same spot worked up and down for a moment (RipplePulses), so tight rings run out from it.
+   */
+  splash(x:number,z:number,radius:number,strength:number) {
+    if(!waterRipples.value||!Number.isFinite(strength))return
+    this.disturb(x,z,radius,-strength)
+    this.disturb(x,z,radius*1.8,strength*.4)
+    this.pulses.add(x,z,Math.max(.6,radius*.4),strength*.5)
+  }
   // TSL node arguments intentionally accept any node shape supplied by the sea material.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  rippleHeight(worldXZ:any):any {
+  rippleHeight(worldXZ:any,vertex=false):any {
     const delta=worldXZ.sub(this.origin).sub(this.extent.mul(.5))
     const tile=this.tileSize.max(1)
     const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.div(tile).add(.5).floor().mul(tile)),delta)
     const p=local.div(this.extent).add(.5)
     const edge=smoothstep(0,.06,p.x).mul(smoothstep(0,.06,p.y)).mul(smoothstep(0,.06,float(1).sub(p.x))).mul(smoothstep(0,.06,float(1).sub(p.y)))
-    return this.source.sample(p).r.mul(edge).mul(this.active)
+    const sample=this.source.sample(p)
+    // The vertex stage has no derivatives to pick a mip from: read the one level there is.
+    return (vertex?sample.level(float(0)):sample).r.mul(edge).mul(this.active)
   }
+  /** Metres to lift a surface vertex at `worldXZ` (water.rippleLift): the field made solid. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  rippleLift(worldXZ:any):any { return this.rippleHeight(worldXZ,true).mul(this.lift) }
+  private lift = uniform(waterRippleLift.value).setGroup(renderGroup).onRenderUpdate(()=>waterRippleLift.value)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleNormal(worldXZ:any):any {
     const d=this.extent.div(this.cells)
-    const dx=this.rippleHeight(worldXZ.add(vec2(d,0))).sub(this.rippleHeight(worldXZ.sub(vec2(d,0)))).div(d.mul(2))
-    const dz=this.rippleHeight(worldXZ.add(vec2(0,d))).sub(this.rippleHeight(worldXZ.sub(vec2(0,d)))).div(d.mul(2))
+    const dx=this.rippleHeight(worldXZ.add(vec2(d,0))).sub(this.rippleHeight(worldXZ.sub(vec2(d,0)))).div(d.mul(2)).mul(RIPPLE_SLOPE)
+    const dz=this.rippleHeight(worldXZ.add(vec2(0,d))).sub(this.rippleHeight(worldXZ.sub(vec2(0,d)))).div(d.mul(2)).mul(RIPPLE_SLOPE)
     return vec3(dx.negate(),1,dz.negate()).normalize()
   }
   private allocate() {
@@ -67,15 +104,16 @@ export class Ripples {
     const sample=(offset:any)=>this.source.sample(p.add(offset)).r
     const h=this.source.sample(p).r, previous=this.source.sample(p).g
     const lap=sample(vec2(d,0)).add(sample(vec2(-d,0))).add(sample(vec2(0,d))).add(sample(vec2(0,-d))).sub(h.mul(4))
-    const coefficient=float(12/120).div(this.extent.div(this.cells)).pow(2).min(.5)
+    const coefficient=this.speed.div(120).div(this.extent.div(this.cells)).pow(2).min(.5)
     let impulse: any=float(0)
     const world=uv().mul(this.extent).add(this.origin)
     for(const e of this.events) impulse=impulse.add(float(1).sub(world.sub(e.xy).length().div(e.z)).max(0).pow(2).mul(e.w))
     const inside=p.x.greaterThanEqual(0).and(p.x.lessThanEqual(1)).and(p.y.greaterThanEqual(0)).and(p.y.lessThanEqual(1))
-    const next=h.mul(2).sub(previous).mul(.992).add(lap.mul(coefficient))
+    // Bounded whatever is poured in, so the field can never run away.
+    const next=h.mul(2).sub(previous).mul(this.keep).add(lap.mul(coefficient)).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX)
     const edge=smoothstep(0,.03,uv().x).mul(smoothstep(0,.03,uv().y)).mul(smoothstep(0,.03,float(1).sub(uv().x))).mul(smoothstep(0,.03,float(1).sub(uv().y)))
     const material=new T.MeshBasicNodeMaterial()
-    material.fragmentNode=vec4(inside.select(this.stepWave.greaterThan(0).select(next,h),0).add(impulse).mul(edge),inside.select(this.stepWave.greaterThan(0).select(h,previous),0).add(impulse).mul(edge),0,1)
+    material.fragmentNode=vec4(inside.select(this.stepWave.greaterThan(0).select(next,h),0).add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge),inside.select(this.stepWave.greaterThan(0).select(h,previous),0).add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge),0,1)
     this.quad=new T.QuadMesh(material)
     this.quad.name='water-ripple-simulation'
   }
@@ -101,14 +139,19 @@ export class Ripples {
     this.positioned=false
     this.accumulator=0
     this.queue.drain()
+    this.pulses.clear()
     this.sleep.reset()
   }
   update(dt:number,cameraX:number,cameraZ:number) {
     if(!this.renderer)return
     if(!waterRipples.value){
-      if(this.positioned||this.queue.events.length)this.resetField()
+      if(this.positioned||this.queue.events.length||this.pulses.count)this.resetField()
       return
     }
+    this.pulses.step(dt,(x,z,r,s)=>this.disturb(x,z,r,s))
+    // Per 120 Hz step, so the field falls to 1/e over water.ripplePersistence seconds.
+    const persistence=Math.max(.05,waterRipplePersistence.value)
+    this.sleep.settle=Math.max(10,persistence*7)
     // Asleep until something disturbs the water: no passes, no uploads, and the sea shader
     // reads a flat field through `active`. The targets and pipeline stay, so waking is free.
     if(!this.sleep.step(this.queue.events.length,dt)){
@@ -116,6 +159,8 @@ export class Ripples {
       return
     }
     const size=waterRippleSize.value
+    this.speed.value=waterRippleSpeed.value
+    this.keep.value=Math.exp(-1/(120*persistence))
     if(size!==this.extent.value){
       // Old texels represent different world positions at the new extent. Start flat
       // at the camera, then apply this frame's disturbances in world coordinates.

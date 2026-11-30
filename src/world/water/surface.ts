@@ -31,7 +31,7 @@ import {
   gustBandsAt, patchAtWind, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
 } from './seaDetail'
 export { CHOP, VISUAL_DETAIL_MAX, visualDetailHeight } from './seaDetail'
-import { waterClarity, waterGlitter, waterReflection, waterRipple } from './params'
+import { waterClarity, waterGlitter, waterReflection, waterRipple, waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth } from './params'
 import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveInverseRadius } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
@@ -295,8 +295,21 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
 
   // Water depth at rest, per pixel, from the height field itself.
   const surfaceY = mode === 'sea' ? level : positionGeometry.y
-  const bedUv = vec2(p.x, p.z).mul(bedFrame.x).add(bedFrame.y.add(0.5))
-  const depth = surfaceY.sub(bedMap.sample(bedUv).r.add(bedFrame.z))
+  // Filtered by hand: the four texels round the pixel, each read at its centre, blended in full
+  // precision. The sampler's own blend returns a half float, which at a pool 50 m above the sea
+  // holds depth only to 3 cm: across a gently shelving shore that drew the shore's depth bands as
+  // terraces. The same blend gives the bed's slope exactly, for the distance to the shore below.
+  const bedTexels = float(0.5).div(bedFrame.y.max(1e-7))
+  const bedCell = vec2(p.x, p.z).mul(bedFrame.x).add(0.5).mul(bedTexels)
+  const bedBase = bedCell.floor(), bedFrac = bedCell.sub(bedBase)
+  const bedTexel = (dx: number, dz: number) => bedMap.sample(bedBase.add(vec2(dx + 0.5, dz + 0.5)).div(bedTexels)).r
+  const b00 = bedTexel(0, 0), b10 = bedTexel(1, 0), b01 = bedTexel(0, 1), b11 = bedTexel(1, 1)
+  const bedHeight = mix(mix(b00, b10, bedFrac.x), mix(b01, b11, bedFrac.x), bedFrac.y).add(bedFrame.z)
+  const depth = surfaceY.sub(bedHeight)
+  /** Rise of the bed per metre across the ground here (texels per metre times rise per texel). */
+  const bedSlope = vec2(mix(b10.sub(b00), b11.sub(b01), bedFrac.y), mix(b01.sub(b00), b11.sub(b10), bedFrac.x)).length().mul(bedTexels.mul(bedFrame.x))
+  /** Metres from here to the water's edge, the bank taken as a plane at this slope. */
+  const toShore = max(depth, 0).div(bedSlope.max(0.01))
   const shoalHere = shoalNode(depth)
 
   const glitter = uniform(waterGlitter.value).setGroup(renderGroup).onRenderUpdate(() => waterGlitter.value)
@@ -315,7 +328,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const fade = smoothstep(grid.fadeCell.mul(3), grid.fadeCell.mul(5), length)
       h = h.add(u.w.mul(fade).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
     }
-    material.positionNode = vec3(grid.local.x, h.mul(shoalNode(level.sub(bedHere))).add(detailHeight(w, grid.fadeCell)), grid.local.y)
+    // The simulated ripples (vehicle wakes, splashes) lift the surface too, not only its light.
+    material.positionNode = vec3(grid.local.x, h.mul(shoalNode(level.sub(bedHere))).add(detailHeight(w, grid.fadeCell)).add(rippleField.rippleLift(w)), grid.local.y)
   } else {
     // Lakes, pools and rivers: their own meshes, at their own surface heights, displaced by
     // whatever wave source they are given (`setWaveSource`; flat until one is). The mesh
@@ -328,7 +342,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const length = float(Math.PI * 2).div(vec2(u.x, u.y).length().max(1e-4))
       h = h.add(u.w.mul(smoothstep(spacing.mul(3), spacing.mul(5), length)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
     }
-    const lift = h.mul(shoalNode(positionGeometry.y.sub(bedHere))).add(detailHeight(w, spacing).mul(mode === 'still' ? 0.7 : 0.4))
+    const lift = h.mul(shoalNode(positionGeometry.y.sub(bedHere))).add(detailHeight(w, spacing).mul(mode === 'still' ? 0.7 : 0.4)).add(mode === 'still' ? rippleField.rippleLift(w) : float(0))
     material.positionNode = positionLocal.add(vec3(0, lift, 0))
   }
 
@@ -481,20 +495,44 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const breakup = mode === 'river'
     ? mx_noise_float(vec3(p.x.mul(0.12), p.z.mul(0.12), drift.mul(0.5))).mul(0.5).add(0.5)
     : mx_noise_float(vec3(p.x.mul(0.12).add(seaSeedOffset.x), p.z.mul(0.12).add(seaSeedOffset.y), seaDrift.mul(0.5))).mul(0.5).add(0.5)
-  // The line where water meets land.
-  // A thin broken edge that laps in and out, not a white apron: depth is now true per pixel.
-  const lap = sin((mode === 'river' ? time.mul(0.8) : seaFoamPhase.x).add(breakup.mul(9))).mul(0.08)
-  let foam = smoothstep(0.42, 0.06, depth.add(rx.mul(0.18)).add(lap)).mul(smoothstep(-0.25, 0.02, depth)).mul(breakup.mul(0.6).add(0.4))
-  // Pools and river banks shelve gently, so the same depth band is metres wide there: a
-  // faint wet edge, not a white collar.
-  // A river's edge is the bed showing through ever thinner water (riverFade below): no foam line.
-  if (mode !== 'sea') foam = foam.mul(mode === 'still' ? 0.35 : 0)
+  // The shore (owner, v26.11.3004: "offset the foam from the actual shoreline intersection by a
+  // bit so it looks like clear water with foam, not like a solid plane intersecting the terrain").
+  // The usual depth-based shore: the surface fades to nothing over the last water.shoreFade
+  // metres of depth, and the foam is a soft band centred water.shoreFoamOffset metres out from
+  // the water's edge (toShore, from depth and the bed's slope, so a steep bank and a shelving
+  // pool both keep it that far out), broken by noise and lapping in and out. Between it and the
+  // land lies clear water over the bed.
+  const shoreFade = uniform(waterShoreFade.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFade.value)
+  const shoreOffset = uniform(waterShoreFoamOffset.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoamOffset.value)
+  const shoreWidth = uniform(waterShoreFoamWidth.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoamWidth.value)
+  const shoreFoam = uniform(waterShoreFoam.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoam.value)
+  const lap = sin((mode === 'river' ? time.mul(0.8) : seaFoamPhase.x).add(breakup.mul(9)))
+  const half = shoreWidth.mul(0.5)
+  // How far, in metres, this pixel lies from the middle of the foam band, which laps a quarter of
+  // its width in and out.
+  const fromBand = abs(toShore.add(rx.mul(half.mul(0.3))).add(lap.mul(half.mul(0.5))).sub(shoreOffset))
+  const shoreBand = Fn(() => {
+    const f = float(0).toVar()
+    // The lace noise only where the band can be: everywhere else costs one compare.
+    If(fromBand.lessThan(half).and(depth.greaterThan(0)), () => {
+      const lace = mx_noise_float(vec3(p.x.mul(1.3), p.z.mul(1.3), time.mul(0.3))).mul(0.5).add(0.5)
+      const broken = smoothstep(0.42, 0.8, lace.mul(0.7).add(breakup.mul(0.4)))
+      // Feathered both ways from the middle: no edge, inner or outer, is ever a line.
+      const profile = float(1).sub(smoothstep(0, half, fromBand))
+      f.assign(profile.mul(profile).mul(broken))
+    })
+    return f
+  })()
+  // A river's edge is the bed showing through ever thinner water (riverFade below), with no foam line.
+  let foam: Sum = shoreBand.mul(shoreFoam).mul(mode === 'sea' ? 1 : mode === 'still' ? 0.8 : 0)
+  /** The surface as a whole, reflection and all: nothing where the water meets the ground. */
+  const shoreClear = mode === 'river' ? float(1) : smoothstep(0, shoreFade.max(1e-3), depth.add(lap.mul(0.03)))
   if (mode === 'sea') {
     // Rolling lines running in to the shore: phase rises with depth so the bands travel toward
     // the coast, and they fade with depth and wherever the noise breaks them up.
     const warp = mx_noise_float(vec3(p.x.mul(0.045).add(seaSeedOffset.x), p.z.mul(0.045).add(seaSeedOffset.y), seaDrift.mul(0.2))).mul(0.9)
     const lines = smoothstep(0.88, 0.99, sin(depth.add(warp).mul(1.7).add(seaFoamPhase.y)).mul(0.5).add(0.5))
-    foam = max(foam, lines.mul(smoothstep(2.6, 0.5, depth)).mul(smoothstep(0.35, 0.75, breakup)).mul(float(0.35).add(seaWindStrength.mul(0.45))))
+    foam = max(foam, lines.mul(smoothstep(2.6, 0.5, depth)).mul(smoothstep(0, shoreOffset.add(0.2), toShore)).mul(smoothstep(0.35, 0.75, breakup)).mul(float(0.35).add(seaWindStrength.mul(0.45))))
     // Wind-linked whitecaps: absent in calm air, cresting and tracking gust bands in gale winds.
     const windCap = smoothstep(0.22, 0.88, seaWindStrength)
     const rough = smoothstep(0.45, 2.0, ampTotal.mul(2)).mul(windCap)
@@ -537,7 +575,10 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // A running river is clearer than standing water: twice the clarity, so its bed shows.
   const bedAt = (xz: THREE.Node<'vec2'>) => bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).r.add(bedFrame.z)
   const behindIsAbove = float(1).sub(sightLineMeetsBed(surfaceY, depth, bedAt))
-  material.opacityNode = waterOpacityNode(depth, foam, mode === 'river' ? 2 : 1, behindIsAbove).mul(riverFade)
+  // Faded to clear at the shore, the foam band excepted: it lies on clear water. A sight line
+  // that leaves the water without meeting the bed is whole as before (it meets the bed at once
+  // where the water is shallow, so this never redraws the shoreline).
+  material.opacityNode = max(max(waterOpacityNode(depth, float(0), mode === 'river' ? 2 : 1).mul(shoreClear), behindIsAbove), foam.mul(0.9)).mul(riverFade)
   const above = mix(lifted, color(FOAM), foam.mul(0.9))
 
   // Inside Snell's window, blend overhead refracted light smoothly into underwater haze with distance;

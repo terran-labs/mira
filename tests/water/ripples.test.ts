@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest'
-import {snappedOrigin,windowShift,DisturbanceQueue,RippleSleep} from '../../src/world/water/rippleMath'
+import {snappedOrigin,windowShift,DisturbanceQueue,RippleSleep,RipplePulses,RIPPLE_STRENGTH_MAX} from '../../src/world/water/rippleMath'
 import {Ripples,waterRipples} from '../../src/world/water/ripples'
 import {emission} from '../../src/world/water/sprayMath'
 describe('ripple window',()=>{
@@ -9,7 +9,7 @@ describe('ripple window',()=>{
 })
 describe('disturbances',()=>{
  it('rejects invalid events',()=>{const q=new DisturbanceQueue();q.push(0,NaN,1,1);q.push(0,0,0,1);expect(q.drain()).toEqual([])})
- it('bounds events and consumes once',()=>{const q=new DisturbanceQueue();for(let i=0;i<40;i++)q.push(i,0,1,3);const e=q.drain();expect(e).toHaveLength(32);expect(e[0].x).toBe(8);expect(e[0].strength).toBe(2);expect(q.drain()).toEqual([])})
+ it('bounds events and consumes once',()=>{const q=new DisturbanceQueue();for(let i=0;i<40;i++)q.push(i,0,1,100);const e=q.drain();expect(e).toHaveLength(32);expect(e[0].x).toBe(8);expect(e[0].strength).toBe(RIPPLE_STRENGTH_MAX);expect(q.drain()).toEqual([])})
 })
 describe('spray emission',()=>{
  it('is independent of frame rate',()=>{function run(hz:number){let carry=0,total=0;for(let i=0;i<hz;i++){const e=emission(13,.7,1/hz,carry);carry=e.carry;total+=e.count}return total+carry}expect(run(30)).toBeCloseTo(run(120),8)})
@@ -31,5 +31,18 @@ describe('ripple sleep',()=>{
   waterRipples.value=true
   try{field.attach(renderer);field.configure(2048);for(let i=0;i<600;i++)field.update(1/60,i,0);expect(field.stats.passes).toBe(0)}
   finally{waterRipples.value=previous}
+ })
+})
+describe('ripple pulses',()=>{
+ // A hit keeps working the water briefly: bounded in number and time, and never pushes a non-finite value.
+ it('stays bounded, finite and dies away',()=>{
+  const p=new RipplePulses(4,.25,.8),pushes:number[]=[]
+  p.add(0,0,1,NaN);p.add(0,0,0,1);expect(p.count).toBe(0)
+  for(let i=0;i<10;i++)p.add(i,0,1,3)
+  expect(p.count).toBe(4)
+  for(let i=0;i<60;i++)p.step(1/60,(_x,_z,_r,s)=>pushes.push(s))
+  expect(pushes.length).toBeGreaterThan(0);expect(pushes.every(Number.isFinite)).toBe(true)
+  expect(p.count).toBe(0)
+  const before=pushes.length;p.step(1/60,()=>pushes.push(0));expect(pushes.length).toBe(before)
  })
 })

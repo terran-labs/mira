@@ -214,7 +214,7 @@ describe('spray render wrapper', () => {
     const { Spray, waterSpray } = await import('../../src/world/water/spray')
     const { graphicsLevel } = await import('../../src/core/quality')
     const level = graphicsLevel.value, enabled = waterSpray.value
-    const scene = new T.Scene(), ripples = { disturb: () => {} } as never
+    const scene = new T.Scene(), ripples = { disturb: () => {}, splash: () => {} } as never
     const water = new Spray(scene, ripples, sea), lava = new Spray(scene, ripples, sea, 'lava')
     const tick = () => { water.update(1 / 60); lava.update(1 / 60) }
     try {
@@ -278,7 +278,7 @@ describe('spray render wrapper', () => {
     const { Spray, waterSpray } = await import('../../src/world/water/spray')
     const { graphicsLevel } = await import('../../src/core/quality')
     const level = graphicsLevel.value, enabled = waterSpray.value
-    const scene = new T.Scene(), ripples = { disturb: () => {} } as never
+    const scene = new T.Scene(), ripples = { disturb: () => {}, splash: () => {} } as never
     const spray = new Spray(scene, ripples, sea)
     try {
       (graphicsLevel as { value: number }).value = 1; spray.update(1 / 60)

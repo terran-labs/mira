@@ -17,6 +17,25 @@ export const waterWaves = defineParam({ ...P, id: 'water.waves', label: 'Current
 export const waterClarity = defineParam({
   ...P, id: 'water.clarity', label: 'Water clarity (m)', default: 10, min: 1, max: 50, step: 1,
 })
+/**
+ * The shoreline (surface.ts, sea and still water). Over the last `water.shoreFade` metres of
+ * depth the whole surface, its reflection included, fades to nothing, so the bed shows through
+ * clear water and the line where the water plane meets the ground is never drawn. Foam lies in a
+ * soft broken band centred `water.shoreFoamOffset` metres out from the water's edge rather than on
+ * it, `water.shoreFoamWidth` metres wide.
+ */
+export const waterShoreFade = defineParam({
+  ...P, id: 'water.shoreFade', label: 'Shore fade depth (m)', default: 0.6, min: 0, max: 3, step: 0.05,
+})
+export const waterShoreFoamOffset = defineParam({
+  ...P, id: 'water.shoreFoamOffset', label: 'Shore foam distance out (m)', default: 1.6, min: 0, max: 8, step: 0.05,
+})
+export const waterShoreFoamWidth = defineParam({
+  ...P, id: 'water.shoreFoamWidth', label: 'Shore foam width (m)', default: 2, min: 0.1, max: 8, step: 0.05,
+})
+export const waterShoreFoam = defineParam({
+  ...P, id: 'water.shoreFoam', label: 'Shore foam strength', default: 0.6, min: 0, max: 1.5, step: 0.05,
+})
 /** Short wind waves that tilt the light: how rough the surface reads. Lighting only. */
 export const waterChop = defineParam({
   ...P, id: 'water.chop', label: 'Surface chop', default: 1, min: 0, max: 3, step: 0.05,
