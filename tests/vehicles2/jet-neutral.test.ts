@@ -44,9 +44,10 @@ describe('human neutral flight throttle',()=>{
  it('leaves hover, brakes, settle and Zorb free of neutral flight thrust',()=>{
   const h=setup()
   try{
-   // In hover the altitude hold writes its own throttle into input.z; with it off, nothing does.
+   // In hover, hands-off thrust is the weight balance (corrected for tilt), never the flight
+   // neutral throttle: with the jet level it sits just at half.
    const hold=jetHoverHold.value;jetHoverHold.value=0
-   try{h.game.input.state.special=false;h.step(h.v);expect(h.v.input.z).toBe(0)}finally{jetHoverHold.value=hold}
+   try{h.game.input.state.special=false;h.step(h.v);expect(h.v.input.z).toBeGreaterThanOrEqual(.5);expect(h.v.input.z).toBeLessThan(.6)}finally{jetHoverHold.value=hold}
    h.game.input.state.special=true;h.game.input.state.brakes=true;h.step(h.v);expect(h.v.input.z).toBe(0)
    h.game.input.state.brakes=false;h.v.releaseHoverHold();h.step(h.v);expect(h.v.input.z).toBe(0)
    h.game.input.state.zorb=true;h.step(h.v);expect(h.v.input.z).toBe(0)

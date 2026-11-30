@@ -47,7 +47,8 @@ export const jetStall = defineParam({id:'jet.stall',label:'Stall speed',group:'J
 // tap pitched the nose about 100 degrees); with pitch and roll damping it is safe this high.
 export const jetControlResponse = defineParam<number>({id:'jet.controlResponse',label:'Control response',group:'Jet',scope:'world',default:.75,min:.1,max:1,step:.05})
 // Not in Mira: its Throttle axis was momentary (VhiclMe.cs 16), so keyboard hover was climb or fall.
-// 0 is the original; 1 holds altitude when no throttle key is down. Off by default since issue 74
+// Hands-off hover thrust always balances weight. This damps vertical speed on top: 1 holds
+// altitude when no throttle key is down, 0 keeps the momentum. 0 by default since issue 74
 // (owner, v26.11.3004: "It's more fun if it continues moving up and down after I apply the
 // thrusters"); it was on for the demo before that. The slider keeps it available.
 export const jetHoverHold = defineParam<number>({id:'jet.hoverHold',label:'Hover altitude hold',group:'Jet',scope:'world',default:0,min:0,max:1,step:.05})
@@ -306,15 +307,18 @@ export class Jet extends Vehicle {
       // Rapier contacts still describe the previous position on the first step after a teleport.
       if(this.holdReleased&&!this.object.userData.materializing&&(this.input.z>0||(!this.freshHoldRelease&&this.gearHasContact())))this.holdReleased=false
       this.freshHoldRelease=false
-      if(this.input.z===0&&jetHoverHold.value>0&&!this.zorbed&&!this.holdReleased){
-        // Half throttle balances weight (hoverThrustFactor 2); tilt and vertical speed correct it.
-        const hold=clamp(.5/Math.max(.3,up.y)-velocity.y*.15,0,1)
+      if(this.input.z===0&&!this.zorbed&&!this.holdReleased){
+        // Half throttle balances weight (hoverThrustFactor 2), corrected for tilt, so hands-off
+        // the jet keeps the vertical speed the thrusters gave it (owner, 30 Nov 2026: "It's more
+        // fun if it continues moving up and down after I apply the thrusters"). jet.hoverHold
+        // adds damping of vertical speed on top: 1 is the old altitude hold, 0 pure momentum.
+        const hold=clamp(.5/Math.max(.3,up.y)-velocity.y*.15*jetHoverHold.value,0,1)
         // Fade the hold out near the ground. A jet resting on its gear (hull about 1.3 m up)
         // must keep its weight, or it is frictionless and slides down any slope. Also treat
         // active landing-gear contact as on the ground so a tilted craft's elevated COM never
         // keeps hover hold pushing it across a slope.
         const nearGround=this.gearHasContact()?0:clamp((position.y-this.terrain.heightAt(position.x,position.z)-1.6*this.size)/this.size,0,1)
-        input.z=lerp(input.z,hold,jetHoverHold.value*nearGround);this.smoothed.z=input.z
+        input.z=lerp(input.z,hold,nearGround);this.smoothed.z=input.z
         // Into the command as well, as neutralThrottle does in flight: it is what this jet flies,
         // so other players' copies draw its plume and the HUD shows its thrust.
         if(input.z>0){this.input.z=input.z;this.heldThrottle=input.z}

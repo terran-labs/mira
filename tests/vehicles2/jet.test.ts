@@ -67,11 +67,13 @@ describe('Jet hover and flight',()=>{
   h.step(v,25);expect(v.body.linvel().y).toBeLessThan(-1)
   v.dispose();h.world.free()
  })
- it('hover hold holds altitude with no throttle key, and 0 restores the original fall',()=>{
+ it('hands-off hover keeps its vertical momentum at hold 0, and hold 1 holds altitude',()=>{
+  // Owner, issue 74: a jet should keep moving up or down after the thrusters, not fall or stop.
   const hold=jetHoverHold.value
   const h=harness(9.81,false);const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,100,0));v.isLocal=false
   jetHoverHold.value=0
-  try{h.step(v,50);expect(v.body.linvel().y).toBeLessThan(-1)
+  try{h.step(v,50);expect(Math.abs(v.body.linvel().y)).toBeLessThan(.5)
+   v.body.setLinvel({x:0,y:4,z:0},true);h.step(v,50);expect(v.body.linvel().y).toBeGreaterThan(2)
    jetHoverHold.value=1
    h.step(v,250);expect(Math.abs(v.body.linvel().y)).toBeLessThan(.5)
    const y=v.body.translation().y;h.step(v,100);expect(Math.abs(v.body.translation().y-y)).toBeLessThan(1)
