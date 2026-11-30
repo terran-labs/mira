@@ -27,12 +27,14 @@ export function imperialForLocale(tag: string | undefined): boolean {
   } catch { return false }
 }
 
-const browserLocale = typeof navigator !== 'undefined' ? navigator.languages?.[0] ?? navigator.language : undefined
-
 export const METRIC = 0, IMPERIAL = 1
+/**
+ * Metric for everyone by default (owner, 30 November 2026: "The units should default to metric
+ * as well"); it was imperial for US English browsers. Imperial stays a choice.
+ */
 export const displayUnits = defineParam<number>({
   id: 'hud.units', label: 'Units: 0 Metric, 1 Imperial', group: 'Interface', scope: 'client',
-  default: imperialForLocale(browserLocale) ? IMPERIAL : METRIC, min: 0, max: 1, step: 1,
+  default: METRIC, min: 0, max: 1, step: 1,
 })
 
 export const MPH_PER_MPS = 3600 / 1609.344
