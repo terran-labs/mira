@@ -7,6 +7,7 @@ import { SETTINGS_TITLE, type PropertyDef } from './inspector/model'
 import { createSwitch, type Switch } from './inspector/switch'
 import { resetButton, type ResetButton } from './resetControl'
 import { recordBlankFrames } from '../core/blankFrames'
+import { fpsMeter } from './FpsMeter'
 import { FIELD_SWITCHES, isOn, linkOf, linkWithSwitches, onFieldSwitches, pendingReload, reloadWithSwitches, setFieldSwitch } from '../core/fieldSwitches'
 import { deviceGates } from '../core/deviceGates'
 
@@ -78,6 +79,7 @@ export class PerformancePanel {
   private readonly autoReset: ResetButton
   private readonly resolutionReset: ResetButton
   private readonly blankSwitch: Switch
+  private readonly fpsSwitch: Switch
   private blankCount: HTMLElement | null = null
 
   constructor(parent: HTMLElement, private readonly openRail: () => void, quality?: QualitySource, private readonly inspector?: Inspector, noticeStack?: HTMLElement) {
@@ -131,6 +133,12 @@ export class PerformancePanel {
     this.blankSwitch.set(recordBlankFrames.value)
     const blankRow = this.element.querySelector<HTMLElement>('.performance-blank-frames')!
     blankRow.prepend(this.blankSwitch.element)
+    // The frame rate meter in the lower right corner (FpsMeter.ts), shown over everything.
+    this.fpsSwitch = createSwitch('Frame rate meter', { className: 'wi-fps-meter', signal, onChange: on => params.set(fpsMeter.def.id, on) })
+    this.fpsSwitch.set(!!fpsMeter.value)
+    blankRow.before(this.fpsSwitch.element)
+    const offFps = params.onChange(id => { if (id === fpsMeter.def.id) this.fpsSwitch.set(!!fpsMeter.value) })
+    signal.addEventListener('abort', offFps, { once: true })
     this.blankCount = blankRow.querySelector<HTMLElement>('[data-performance=blank-count]')
     const offBlank = params.onChange(id => { if (id === recordBlankFrames.def.id) { this.blankSwitch.set(recordBlankFrames.value); this.renderBlankFrames() } })
     signal.addEventListener('abort', offBlank, { once: true })
