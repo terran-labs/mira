@@ -46,9 +46,9 @@ export const waterSplashZorbBreachDepth=defineParam({id:'water.splash.zorbBreach
 /** Size of the splash and ripple each buggy tyre leaves where it skips off the water (issue 78); 0 for none. */
 export const waterSplashWheel=defineParam({id:'water.splash.wheel',label:'Tyre skip splash size',group:'Water',scope:'client',default:1,min:0,max:3,step:.05})
 /** Water flung off each powered buggy tyre in the water (wallowing and paddling): droplets per second at full churn, 0 for none. */
-export const waterTyreSpray=defineParam({id:'water.tyreSpray',label:'Tyre spray amount (drops/s per tyre)',group:'Water',scope:'client',default:60,min:0,max:200,step:1})
+export const waterTyreSpray=defineParam({id:'water.tyreSpray',label:'Tyre spray amount (drops/s per tyre)',group:'Water',scope:'client',default:100,min:0,max:200,step:1})
 /** Size of the drops flung off the tyres. */
-export const waterTyreSpraySize=defineParam({id:'water.tyreSpraySize',label:'Tyre spray drop size',group:'Water',scope:'client',default:1,min:.25,max:3,step:.05})
+export const waterTyreSpraySize=defineParam({id:'water.tyreSpraySize',label:'Tyre spray drop size',group:'Water',scope:'client',default:1.5,min:.25,max:3,step:.05})
 export const waterSplashDepthGain=defineParam({id:'water.splash.depthGain',label:'Exit splash gain per metre deep',group:'Water',scope:'client',default:.08,min:0,max:.3,step:.01})
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
