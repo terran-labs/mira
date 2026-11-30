@@ -1358,10 +1358,16 @@ export class Shell implements System {
       this.overlay.style.transition = 'none'; this.overlay.style.opacity = '0'
       this.overlay.hidden = false; this.overlay.inert = true
       galaxy.backdrop = 1; galaxy.worlds = 1; galaxy.markLift = 0
-      galaxy.enabled = true
+      // The lobby's contexts are made now and their shaders compile in the background while the
+      // climb plays (Galaxy.prepare, issue 89); the galaxy wakes once they are ready, or at the
+      // fade in at the latest. Made and compiled at once here, they held the climb's first frame
+      // for 60 to 130 ms, and up to 650 ms with the game on WebGL 2.
+      const planet = currentPlanet().id
+      let flight: ReturnType<typeof galaxy.ascend> | undefined
+      const wake = () => { if (flight || !this.dropping) return; galaxy.enabled = true; flight = galaxy.ascend(planet, quick) }
+      void galaxy.prepare().then(wake)
       // Every vehicle keeps its close look on the way up (see vehicleDetail).
       vehicleDetail.holdNear = true
-      const flight = galaxy.ascend(currentPlanet().id, quick)
       // Up through the air: the descent's path from its end back to its top.
       const path = this.descentPose()
       if (game) { game.style.transition = `filter ${(length * 0.7 / 1000).toFixed(2)}s cubic-bezier(.7,0,.9,.4) ${(length * 0.3 / 1000).toFixed(2)}s`; game.style.filter = 'blur(12px) brightness(1.3)' }
@@ -1373,12 +1379,13 @@ export class Shell implements System {
             const raw = Math.min(1, (performance.now() - started) / length)
             path(1 - raw)
             // The galaxy comes in over the last stretch of the climb, as the lobby left on the way down.
-            if (!faded && raw >= 1 - 600 / length) { faded = true; this.overlay.style.transition = 'opacity .6s ease-in'; this.overlay.style.opacity = '1' }
+            if (!faded && raw >= 1 - 600 / length) { wake(); faded = true; this.overlay.style.transition = 'opacity .6s ease-in'; this.overlay.style.opacity = '1' }
             if (raw < 1) requestAnimationFrame(step); else resolve()
           } catch (error) { reject(error) }
         }
         step()
       })
+      wake()
       // Covered now: the game goes back to its few frames a second behind the galaxy.
       await frame()
       // The galaxy covers the game now: stop compositing it and stop drawing it. A full-screen
@@ -1395,7 +1402,7 @@ export class Shell implements System {
       galaxy.returnHome()
       root.classList.remove('is-descending')
       camera?.clearCinematicPose()
-      await flight.done
+      await flight?.done
     } catch (error) {
       console.warn('World ascent failed', error)
       galaxy.returnHome()

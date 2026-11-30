@@ -1,3 +1,4 @@
+import { linkProgram } from '../ui/galaxy/programWarm'
 import { presentLiquid } from '../ui/glassMaterial'
 import { ScrollFaces } from './scrollFaces'
 import { tintAdaptation } from './tintAdaptation'
@@ -42,19 +43,11 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
 }): GalaxyGlass {
   const dispose: (() => void)[] = []
   const program = (source: string) => {
-    const p = gl.createProgram()!
+    // Compiled ahead when the lobby comes back from a world (programWarm.ts).
+    const p = linkProgram(gl, vertexSource, source)!
     dispose.push(() => gl.deleteProgram(p))
-    for (const [type, text] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, source]] as const) {
-      const shader = gl.createShader(type)!
-      gl.shaderSource(shader, text)
-      gl.compileShader(shader)
-      gl.attachShader(p, shader)
-      gl.deleteShader(shader)
-    }
-    gl.linkProgram(p)
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-      const messages = (gl.getAttachedShaders(p) ?? []).map(shader => gl.getShaderInfoLog(shader))
-      throw Error([gl.getProgramInfoLog(p), ...messages].filter(Boolean).join('\n') || 'Lobby glass link failed')
+      throw Error(gl.getProgramInfoLog(p) || 'Lobby glass link failed')
     }
     return p
   }

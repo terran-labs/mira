@@ -100,8 +100,10 @@ export class WordmarkField {
   /** Texels per wordmark unit of the current bake; 0 before the first. */
   density = 0
   /**
-   * Milliseconds the last bake took, waited for to the end of the GPU work (one pixel read
-   * back), shader compile included. For diagnostics (startup phases); it decides nothing.
+   * Milliseconds the last bake took. Behind the loading veil it is waited for to the end of the
+   * GPU work (one pixel read back), shader compile included, for the startup phases. After
+   * that it is only the time to issue it: a bake on the lobby's new context after leaving a
+   * world must not stop the main thread for the GPU (issue 89). It decides nothing.
    */
   lastBakeMs = 0
 
@@ -173,8 +175,9 @@ export class WordmarkField {
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer)
     gl.bindTexture(gl.TEXTURE_2D, this.texture)
-    // One pixel read back waits for the GPU, so the time is the real cost. Once per bake.
-    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+    // One pixel read back waits for the GPU, so the time is the real cost: only while the
+    // loading veil hides the wait (a page without the veil, a check, measures too).
+    if (typeof document === 'undefined' || document.documentElement.dataset.boot !== 'done') gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
     this.density = want; this.bakes++
     this.lastBakeMs = performance.now() - started
     // Measured for the diagnostics only: a slow bake is a one-off cost under the opening, never

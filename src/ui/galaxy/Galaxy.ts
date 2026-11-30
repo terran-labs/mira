@@ -27,6 +27,7 @@ import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
 import { lobbyZoom, lobbyZoomPortrait, nightSide, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap } from './orbitSpacing'
 import { PresentClock } from './presentClock'
+import { canWarm, linkProgram, programsReady, warmPrograms } from './programWarm'
 import { introMode, LEAVING_SECONDS, openingCue, SPIRAL_TURN, leavingMark, openingState, RETURN_MARK_FROM, RETURN_SECONDS, RETURN_VIEW_SECONDS, returningMark, SETTLED, type OpeningMode, type OpeningState, wordmarkFade } from './opening'
 /** The opening plays once per page load: returning from a world goes straight to the lobby. */
 let openingPlayed = false
@@ -1317,14 +1318,54 @@ export class Galaxy {
   /** How hard the frame is smeared toward the centre this frame (0 for none). */
   private blur = 0
 
+  /** The galaxy's canvas and context, before it is in the page. */
+  private static context(): { canvas: HTMLCanvasElement; gl: WebGL2RenderingContext | null } {
+    const canvas = document.createElement('canvas')
+    canvas.className = 'galaxy-canvas'; canvas.setAttribute('aria-hidden', 'true')
+    return { canvas, gl: canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' }) }
+  }
+  /** Contexts made by prepare(), their programs compiling, for the next showing to take. */
+  private prepared: { galaxy: ReturnType<typeof Galaxy.context>; crisp: ReturnType<typeof WordmarkCrisp.context> | null } | null = null
+  /**
+   * Make the lobby's contexts now and compile their programs in the background, while the lobby
+   * is still hidden (the climb out of a world, issue 89). Resolves when they have finished, or
+   * at once when there is nothing to warm (the first showing, or no KHR_parallel_shader_compile);
+   * the next `enabled = true` takes them, and makes them itself if they are not ready by then.
+   */
+  prepare(timeoutMs = 3000): Promise<void> {
+    if (this.active || this.prepared) return Promise.resolve()
+    const galaxy = Galaxy.context()
+    if (!galaxy.gl || !canWarm(galaxy.gl)) { galaxy.gl?.getExtension('WEBGL_lose_context')?.loseContext(); return Promise.resolve() }
+    const crispWanted = !!this.options.logo && wordmarkCrispPass.value && placementOf(wordmarkPlacement.value) !== 0
+    const crisp = crispWanted ? WordmarkCrisp.context() : null
+    const prepared = this.prepared = { galaxy, crisp }
+    warmPrograms(galaxy.gl)
+    if (crisp?.gl && canWarm(crisp.gl)) warmPrograms(crisp.gl)
+    const until = performance.now() + timeoutMs
+    return new Promise(resolve => {
+      const poll = () => {
+        if (this.prepared !== prepared) return resolve()
+        if ((programsReady(galaxy.gl!) && (!crisp?.gl || programsReady(crisp.gl))) || performance.now() > until) return resolve()
+        requestAnimationFrame(poll)
+      }
+      poll()
+    })
+  }
+  /** Prepared contexts nobody took (the lobby was not shown after all). */
+  private dropPrepared(): void {
+    const p = this.prepared
+    this.prepared = null
+    for (const gl of [p?.galaxy.gl, p?.crisp?.gl]) gl?.getExtension('WEBGL_lose_context')?.loseContext()
+  }
+
   private acquire(): void {
-    const canvas = this.canvas = document.createElement('canvas')
-    canvas.className = 'galaxy-canvas'; canvas.setAttribute('aria-hidden', 'true'); this.host.prepend(canvas)
-    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' })
+    const made = this.prepared?.galaxy ?? Galaxy.context()
+    const canvas = this.canvas = made.canvas
+    this.host.prepend(canvas)
+    const gl = made.gl
     if (!gl) return
-    const program = gl.createProgram()!
-    for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) { const shader = gl.createShader(type)!; gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader) }
-    gl.linkProgram(program)
+    // Compiled ahead by prepare() when the lobby comes back from a world (programWarm.ts).
+    const program = linkProgram(gl, VERTEX, FRAGMENT)!
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { console.warn('Mira galaxy shader failed.', gl.getProgramInfoLog(program)); return }
     gl.useProgram(program); gl.bindVertexArray(gl.createVertexArray())
     for (const name of UNIFORMS) this.uniforms[name] = gl.getUniformLocation(program, name)
@@ -1339,9 +1380,7 @@ export class Galaxy {
     gl.uniform1i(this.uniforms.uField, FIELD_UNIT)
     this.layers = []; this.closeKey = undefined; this.closeIndex = -1
     this.program = program; this.blurProgram = null
-    const blur = gl.createProgram()!
-    for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, BLUR]] as const) { const shader = gl.createShader(type)!; gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(blur, shader) }
-    gl.linkProgram(blur)
+    const blur = linkProgram(gl, VERTEX, BLUR)!
     if (gl.getProgramParameter(blur, gl.LINK_STATUS)) {
       this.blurProgram = blur
       for (const name of ['uScene', 'uBlur', 'uSize']) this.blurUniforms[name] = gl.getUniformLocation(blur, name)
@@ -1415,6 +1454,9 @@ export class Galaxy {
       this.framed = true
       this.applyPose(this.freshPose()); this.reach = this.distance
     }
+    // Taken: a crisp context the pass did not use goes.
+    if (this.prepared?.crisp && this.markCrisp?.canvas !== this.prepared.crisp.canvas) this.prepared.crisp.gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    this.prepared = null
     this.show()
   }
   /**
@@ -1441,6 +1483,7 @@ export class Galaxy {
     catch (error) { console.warn('Lobby glass unavailable; keeping CSS.', error) }
   }
   private release(): void {
+    this.dropPrepared()
     this.glass?.dispose(); this.glass = undefined
     this.twinRenderer?.dispose(); this.twinRenderer = undefined
     this.clearTwinLayout()
@@ -1937,7 +1980,8 @@ export class Galaxy {
   private prepareWordmarkPass(): void {
     if (this.markCrisp || !this.canvas || !this.logo?.distanceField?.ok) return
     if (!wordmarkCrispPass.value || placementOf(wordmarkPlacement.value) === 0) return
-    this.markCrisp = new WordmarkCrisp(VERTEX, FRAGMENT, UNIFORMS)
+    const crisp = this.prepared?.crisp
+    this.markCrisp = crisp ? new WordmarkCrisp(VERTEX, FRAGMENT, UNIFORMS, crisp) : new WordmarkCrisp(VERTEX, FRAGMENT, UNIFORMS)
     this.canvas.after(this.markCrisp.canvas)
   }
   /** The presentation time (ms) when the in-space wordmark was first drawn this showing, for its fade in. */

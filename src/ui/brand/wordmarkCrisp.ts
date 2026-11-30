@@ -8,6 +8,7 @@
  */
 import { WordmarkField } from './wordmarkField'
 import { FIELD_UNIT } from './logoRenderer'
+import { linkProgram } from '../galaxy/programWarm'
 
 export interface CssBox { x: number; y: number; width: number; height: number }
 
@@ -20,16 +21,21 @@ export class WordmarkCrisp {
   private readonly locations: Record<string, WebGLUniformLocation | null> = {}
   private shown = false
 
-  constructor(vertex: string, fragment: string, names: readonly string[]) {
-    const canvas = this.canvas = document.createElement('canvas')
+  /** The pass's canvas and context, made ahead so its programs can compile in the background (programWarm.ts). */
+  static context(): { canvas: HTMLCanvasElement; gl: WebGL2RenderingContext | null } {
+    const canvas = document.createElement('canvas')
     canvas.className = 'wordmark-crisp'; canvas.setAttribute('aria-hidden', 'true')
     canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;visibility:hidden'
-    const gl = this.gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false })
+    return { canvas, gl: canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false }) }
+  }
+
+  constructor(vertex: string, fragment: string, names: readonly string[], made = WordmarkCrisp.context()) {
+    this.canvas = made.canvas
+    const gl = this.gl = made.gl
     if (!gl) { this.ok = false; return }
     const compile = (v: string, f: string) => {
-      const program = gl.createProgram()!
-      for (const [type, source] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]] as const) { const shader = gl.createShader(type)!; gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader); gl.deleteShader(shader) }
-      gl.linkProgram(program)
+      const program = linkProgram(gl, v, f)
+      if (!program) return null
       if (gl.getProgramParameter(program, gl.LINK_STATUS)) return program
       console.warn('Mira wordmark pass failed; the galaxy draws the letters.', gl.getProgramInfoLog(program)); gl.deleteProgram(program); return null
     }
