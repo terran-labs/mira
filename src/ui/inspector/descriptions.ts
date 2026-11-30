@@ -29,6 +29,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.exposure': 'How bright the whole picture is, like a camera\'s exposure.',
   'sky.autoExposure': 'How much the view adapts to dusk and night, the way eyes do.',
   'sky.stars': 'How many stars show at night.',
+  'sky.starTwinkle': 'How far each star dims as it slowly twinkles. 0 holds them steady.',
+  'sky.starSize': 'The smallest a star is drawn across, in pixels. Smaller is sharper but can shimmer as the camera turns.',
   'sky.turbidity': 'How hazy the air is. More haze gives a whiter sky and a softer sun.',
   'weather.cloudCoverage': 'How much of the sky the clouds fill.',
   'weather.fogDensity': 'How quickly the distance fades into the air.',
