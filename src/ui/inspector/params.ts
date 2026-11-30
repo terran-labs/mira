@@ -4,8 +4,13 @@
  */
 import { defineParam } from '../../../shared/params'
 
-export const focusStyle = defineParam<number>({ id: 'hud.focusStyle', label: 'Focus display: 0 Arc, 1 Horizon, 2 Telemetry', group: 'Interface', scope: 'client', default: 0, min: 0, max: 2, step: 1 })
-export const reticleStyle = defineParam<number>({ id: 'hud.reticle', label: 'Reticle: 0 Dot, 1 Ring, 2 Bracket', group: 'Interface', scope: 'client', default: 1, min: 0, max: 2, step: 1 })
+/**
+ * Arc or nothing (owner, 30 November 2026): Horizon and Telemetry crowded the other labels on
+ * screen and are gone, as is the Bracket reticle ("it looks too much like a violent targeting
+ * video game"). A value saved from before that is out of range clamps to Off and Ring.
+ */
+export const focusStyle = defineParam<number>({ id: 'hud.focusStyle', label: 'Focus display: 0 Arc, 1 Off', group: 'Interface', scope: 'client', default: 0, min: 0, max: 1, step: 1 })
+export const reticleStyle = defineParam<number>({ id: 'hud.reticle', label: 'Reticle: 0 Dot, 1 Ring', group: 'Interface', scope: 'client', default: 1, min: 0, max: 1, step: 1 })
 export { glassStyle } from '../../../shared/params'
 
 /**

@@ -115,7 +115,8 @@ html[data-gfx="0"] .mira-shell[data-glass] .wi-glass { -webkit-backdrop-filter: 
 .focus-hud .fh-dot { fill: #fff; filter: drop-shadow(0 0 4px rgb(176 176 176 / .95)); }
 .focus-hud [data-style], .focus-hud [data-reticle] { display: none; }
 .focus-hud[data-show-style="0"] [data-style="0"], .focus-hud[data-show-style="1"] [data-style="1"], .focus-hud[data-show-style="2"] [data-style="2"] { display: block; }
-.focus-hud[data-show-reticle="0"] [data-reticle="0"], .focus-hud[data-show-reticle="1"] [data-reticle~="1"], .focus-hud[data-show-reticle="2"] [data-reticle~="2"] { display: block; }
+/* ~= : the dot group is listed for both looks ("0 1"); an exact match missed it for Dot. */
+.focus-hud[data-show-reticle="0"] [data-reticle~="0"], .focus-hud[data-show-reticle="1"] [data-reticle~="1"] { display: block; }
 .fh-read { position: absolute; display: grid; gap: 5px; }
 .fh-read b { font-weight: 600; font-size: 26px; letter-spacing: .04em; color: #fff; }
 .fh-read small { font-size: 11px; color: #fff; }

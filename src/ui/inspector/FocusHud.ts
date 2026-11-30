@@ -1,13 +1,13 @@
 /**
  * The display shown while the cursor is captured and the player is driving: almost nothing.
  * A reticle at the centre of the view and a few readings drawn as thin lines and small
- * capitals, in the manner of a flight instrument. Three looks, chosen with the Focus
- * display setting, and three reticles:
+ * capitals, in the manner of a flight instrument. The Focus display setting is Arc or Off,
+ * and the reticle a Dot or a Ring (Horizon, Telemetry and the Bracket reticle were removed on
+ * 30 November 2026: they crowded other labels, and the bracket read as a targeting sight).
  *
  *   Arc        speed and altitude as two arcs either side of the view, the planet and biome
  *              above. No heading: the minimap shows direction (the owner, 22 November 2026).
- *   Horizon    a compass tape across the top that slides as you turn, readings beneath it.
- *   Telemetry  four corner brackets holding the readings, as on a mission display.
+ *   Off        only the reticle.
  *
  * It is all SVG and text. Nothing here draws unless the display is visible.
  */
@@ -72,32 +72,22 @@ export class FocusHud {
   /** The fill last drawn on each crescent, in 1/400ths, so a path is rewritten only when it changes. */
   private speedFill = -1
   private altitudeFill = -1
-  private tape!: SVGGElement
   private thrustShown = false
   constructor(parent: HTMLElement) {
     this.element.className = 'focus-hud'; this.element.setAttribute('aria-hidden', 'true')
-    const ticks = Array.from({ length: 49 }, (_, i) => `<path class="${i % 3 ? 'fh-faint' : 'fh-line'}" d="M${(i - 24) * 30} ${i % 3 ? -6 : -11}V0"/>`).join('')
     this.element.innerHTML = `<svg viewBox="-800 -450 1600 900" preserveAspectRatio="xMidYMid slice">
-      <g data-reticle="0 1 2"><circle class="fh-dot" r="2.6"/></g>
+      <g data-reticle="0 1"><circle class="fh-dot" r="2.6"/></g>
       <g data-reticle="1"><circle class="fh-line" r="13"/></g>
-      <g data-reticle="2"><path class="fh-line" d="M-20 -9V-17H-12M12 -17H20V-9M20 9V17H12M-12 17H-20V9"/></g>
       <g data-style="0"><path class="fh-faint" d="${arc(150, 210)}"/><path class="fh-faint" d="${arc(30, -30)}"/><path class="fh-accent" data-arc="speed" d=""/><path class="fh-accent" data-arc="altitude" d=""/></g>
-      <g data-style="1" transform="translate(0 -372)"><path class="fh-faint" d="M-420 0H420"/><g data-tape>${ticks}</g><path class="fh-accent" d="M0 6V18"/></g>
     </svg>
     <div class="fh-read fh-left" data-style="0"><b><span data-t="speed"></span><i data-t="speedUnit"></i></b><small>SPEED</small></div>
     <div class="fh-read fh-right" data-style="0"><b><span data-t="altitude"></span><i data-t="heightUnit"></i></b><small title="Altitude above sea level">ALT ASL</small><small data-thrust hidden>THRUST <span data-t="thrust"></span></small></div>
-    <div class="fh-read fh-top" data-style="0"><small data-t="world"></small></div>
-    <div class="fh-read fh-top" data-style="1" style="top:104px"><b data-t="heading"></b><small><span data-t="speed"></span> <span data-t="speedUnit"></span> · ALT <span data-t="altitude"></span> <span data-t="heightUnit"></span> · <span data-t="clock"></span></small><small data-thrust hidden>THRUST <span data-t="thrust"></span></small></div>
-    <div class="fh-read fh-corner fh-tl" data-style="2"><small>MIRA // SURVEY</small><span data-t="world"></span></div>
-    <div class="fh-read fh-corner fh-tr" data-style="2"><small>LOCAL TIME</small><span data-t="clock"></span><small>ELAPSED <span data-t="elapsed"></span></small></div>
-    <div class="fh-read fh-corner fh-bl" data-style="2"><small>VELOCITY</small><b data-t="speed3"></b><small data-t="speedUnit"></small></div>
-    <div class="fh-read fh-corner fh-br" data-style="2"><small>HEADING</small><b data-t="heading"></b><small>ALT <span data-t="altitude4"></span> <span data-t="heightUnit"></span></small><small data-thrust hidden>THRUST <span data-t="thrust"></span></small></div>`
+    <div class="fh-read fh-top" data-style="0"><small data-t="world"></small></div>`
     for (const node of this.element.querySelectorAll<HTMLElement>('[data-t]')) { const key = node.dataset.t!; this.text.set(key, [...(this.text.get(key) ?? []), node]) }
     this.thrustRows = [...this.element.querySelectorAll<HTMLElement>('[data-thrust]')]
     // Drawn every frame: held once, as the markup above is built once.
     this.speedArc = this.element.querySelector<SVGPathElement>('[data-arc=speed]')!
     this.altitudeArc = this.element.querySelector<SVGPathElement>('[data-arc=altitude]')!
-    this.tape = this.element.querySelector<SVGGElement>('[data-tape]')!
     parent.append(this.element)
   }
   private set(key: string, value: string): void { for (const node of this.text.get(key) ?? []) if (node.textContent !== value) node.textContent = value }
@@ -122,9 +112,6 @@ export class FocusHud {
     if (style === '0') {
       this.speedFill = fillArc(this.speedArc, this.speedFill, 150, 1, Math.abs(t.speed) / (t.speedScale ?? FALLBACK_TOP_SPEED))
       this.altitudeFill = fillArc(this.altitudeArc, this.altitudeFill, 30, -1, Math.max(0, t.altitude) / (t.heightScale ?? HEIGHT_FULL_SCALE))
-    } else if (style === '1') {
-      // The tape is marked every 5 degrees (30 units); slide it so the bearing sits at the pointer.
-      this.tape.setAttribute('transform', `translate(${(-(degrees % 15) * 6).toFixed(1)} 0)`)
     }
   }
   dispose(): void { this.element.remove() }

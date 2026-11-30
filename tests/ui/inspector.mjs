@@ -37,10 +37,14 @@ try {
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.world-inspector')).opacity), '0')
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.focus-hud')).opacity), '1')
   await page.keyboard.down('w')
-  for (const [style, name, reticle] of [[0, 'arc', 1], [1, 'horizon', 0], [2, 'telemetry', 2]]) {
+  // Arc or Off (30 November 2026), with each reticle. Bug caught: the Dot reticle drew nothing.
+  for (const [style, name, reticle] of [[0, 'arc', 1], [1, 'off', 0]]) {
     await page.evaluate(([style, reticle]) => { window.mira.params.set('hud.focusStyle', style); window.mira.params.set('hud.reticle', reticle) }, [style, reticle])
     await page.waitForTimeout(1200)
-    assert.equal(await page.locator(`.focus-hud [data-style="${style}"]`).first().evaluate(el => getComputedStyle(el).display !== 'none'), true, `${name} look shows`)
+    const shown = await page.evaluate(() => [...document.querySelectorAll('.focus-hud [data-style]')].filter(el => getComputedStyle(el).display !== 'none').length)
+    if (style === 0) assert.ok(shown > 0, 'arc look shows')
+    else assert.equal(shown, 0, 'off shows no readings')
+    assert.equal(await page.locator('.focus-hud .fh-dot').evaluate(el => getComputedStyle(el.parentElement).display !== 'none'), true, `the dot shows with reticle ${reticle}`)
     await page.screenshot({ path: `${out}/focus-${name}.png` })
   }
   await page.keyboard.up('w')
