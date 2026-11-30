@@ -12,11 +12,24 @@ import { defineParam } from '../../../shared/params'
  * four body hover pads with gentle downward-moving rings that compress near the ground. The
  * rear thrust is a soft short plume that vectors with steering.
  */
+/** Used while thruster.accentColor is off; on, the glow takes the craft's accent colour. */
 export const hoverGlowHue = defineParam<number>({ id: 'hover.glowHue', label: 'Lift and thrust glow colour (hue)', group: 'Hovercraft', scope: 'world', default: 190, min: 0, max: 360, step: 1 })
 export const hoverGlowStrength = defineParam<number>({ id: 'hover.glowStrength', label: 'Rear thrust glow strength', group: 'Hovercraft', scope: 'world', default: 1.3, min: 0, max: 3, step: .05 })
 export const hoverLiftStrength = defineParam<number>({ id: 'hover.liftStrength', label: 'Hover pad field strength', group: 'Hovercraft', scope: 'world', default: .4, min: 0, max: 2, step: .05 })
 export const hoverLiftReach = defineParam<number>({ id: 'hover.liftReach', label: 'Hover pad field depth (m)', group: 'Hovercraft', scope: 'world', default: .38, min: .12, max: 1.2, step: .02 })
-export const hoverRingSpeed = defineParam<number>({ id: 'hover.ringSpeed', label: 'Hover pad field pulse speed', group: 'Hovercraft', scope: 'world', default: 1.2, min: 0, max: 4, step: .05 })
+/** The rings' drift down the pad fields, rings per second. 0 since the rings bob instead (issue 9). */
+export const hoverRingSpeed = defineParam<number>({ id: 'hover.ringSpeed', label: 'Hover pad field pulse speed', group: 'Hovercraft', scope: 'world', default: 0, min: 0, max: 4, step: .05 })
+/**
+ * The maglev rings bob up and down, each at its own seeded rate and phase (the owner on
+ * v26.11.3004: "have the circles moving up and down at different rates, essentially kind of
+ * random for maximum visual effect"). Rate is the mean in bobs per second; spread how far each
+ * ring's rate strays from it (0 all alike, 1 from still to twice); amount how far each travels,
+ * as a share of the gap between rings; seed reshuffles which ring does what.
+ */
+export const hoverRingBobRate = defineParam<number>({ id: 'hover.ringBobRate', label: 'Hover ring bob rate (per s)', group: 'Hovercraft', scope: 'world', default: .7, min: 0, max: 3, step: .05 })
+export const hoverRingBobSpread = defineParam<number>({ id: 'hover.ringBobSpread', label: 'Hover ring bob rate spread', group: 'Hovercraft', scope: 'world', default: .6, min: 0, max: 1, step: .05 })
+export const hoverRingBobAmount = defineParam<number>({ id: 'hover.ringBobAmount', label: 'Hover ring bob distance', group: 'Hovercraft', scope: 'world', default: .2, min: 0, max: .3, step: .01 })
+export const hoverRingBobSeed = defineParam<number>({ id: 'hover.ringBobSeed', label: 'Hover ring bob seed', group: 'Hovercraft', scope: 'world', default: 1, min: 0, max: 99, step: 1 })
 
 /** Lift-pad oval semi-axes tucked cleanly inside Lowwing's four dark pad recesses, metres. */
 const PORT_RX = .135, PORT_RZ = .175
@@ -96,7 +109,7 @@ export class GameHover {
   private exhaust(throttle: number, running: number, ground: number): void {
     const rearLength = .4 + .55 * throttle
     const rearStrength = (.4 + .95 * throttle) * hoverGlowStrength.value * running
-    this.plume.setLook({ hue: hoverGlowHue.value, length: 1, brightness: 1, heat: .08, diamonds: 0, pinch: 0, sheath: .6, flicker: .15, ...HOVER_PORT_LOOK, portSpeed: hoverRingSpeed.value })
+    this.plume.setLook({ hue: hoverGlowHue.value, length: 1, brightness: 1, heat: .08, diamonds: 0, pinch: 0, sheath: .6, flicker: .15, ...HOVER_PORT_LOOK, portSpeed: hoverRingSpeed.value, bob: { rate: hoverRingBobRate.value, spread: hoverRingBobSpread.value, amount: hoverRingBobAmount.value, seed: hoverRingBobSeed.value } })
     // Four compact pad fields sit directly under the hover pads and compress gently near terrain.
     const near = Math.max(0, Math.min(1, 1 - (ground - 1) / 3))
     const designed = HOVER_SHAPE.port * PORT_RX
@@ -131,6 +144,7 @@ export class GameHover {
 
   setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
     for (const h of this.levels) h.setColors(body, accent)
+    this.plume.setColor(accent)
   }
 
   dispose(): void {

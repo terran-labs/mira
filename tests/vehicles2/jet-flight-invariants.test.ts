@@ -6,7 +6,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
-import { Jet, jetControlResponse, jetDescentRate } from '../../src/vehicles/Jet'
+import { Jet, jetControlResponse, jetDescentRate, jetNeutralThrottle, jetStall } from '../../src/vehicles/Jet'
+import { holdPullBack, steadyFlightSpeed } from './jetScenarios'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
@@ -137,5 +138,17 @@ describe('jet weathervane lift band', () => {
       expect(atAoA(30)).toBeLessThan(0)
       expect(atAoA(-10)).toBeGreaterThan(0)
     } finally { p.done() }
+  })
+})
+
+describe('jet loops', () => {
+  // Bug (issue 74): held full pull-back never came over the top. Below flying speed the handover
+  // levelled the jet against the stick and damped its climb, so a loop begun at the neutral
+  // throttle, or slowly at full throttle, mushed out nose-high instead of going round.
+  it('full pull-back held from level flight completes a loop, at cruise and from a crawl', () => {
+    const cruise = steadyFlightSpeed(jetNeutralThrottle.value)
+    const starts: [number, number][] = [[cruise, jetNeutralThrottle.value], [cruise, 1], [jetStall.value * .75, 1]]
+    const missed = starts.filter(([speed, throttle]) => holdPullBack(speed, throttle, 20).loopTime === null)
+    expect(missed).toEqual([])
   })
 })

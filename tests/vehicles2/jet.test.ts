@@ -11,6 +11,8 @@ import { flightSpeedAfter, vectorRate } from './jetScenarios'
 // tools/handling-report.ts from ./jetScenarios.ts; here they only have to point the right way.
 
 beforeAll(initPhysics)
+/** With the hover hold on, as the owner may set it (jet.hoverHold; off by default since issue 74). */
+const holdOn=(fn:()=>void)=>()=>{const old=jetHoverHold.value;jetHoverHold.value=1;try{fn()}finally{jetHoverHold.value=old}}
 describe('Jet hover and flight',()=>{
  it('smooths its controls: full lift takes a moment to stop a fall',()=>{const h=harness();const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,30,0));v.isLocal=false;v.input.z=1;h.step(v);expect(v.body.linvel().y).toBeLessThan(0);h.step(v,30);expect(v.body.linvel().y).toBeGreaterThan(0);v.dispose();h.world.free()})
  it('starts in hover mode and half throttle balances its weight',()=>{
@@ -93,7 +95,7 @@ describe('Jet hover and flight',()=>{
   expect(v.body.translation().y).toBeCloseTo(onGear,1)
   v.dispose();h.world.free()
  })
- it('Q and E lift, lower and throttle the player\'s own jet, and no longer yaw it',()=>{
+ it('Q and E lift, lower and throttle the player\'s own jet, and no longer yaw it',holdOn(()=>{
   expect(JET_LIFT_KEYS).toBe(1)
   const keys=new Set<string>()
   const fly=(special:boolean,held:string[],setup?:(v:Jet,input:{w:number;z:number;special:boolean})=>void)=>{
@@ -122,7 +124,7 @@ describe('Jet hover and flight',()=>{
   const bot=new Jet(h.game,h.terrain,new THREE.Vector3(0,300,0));bot.isLocal=false;bot.input.w=1;h.step(bot,30)
   expect(Math.abs(bot.body.angvel().y)).toBeGreaterThan(.05);expect(bot.input.w).toBe(1)
   bot.dispose();h.world.free()
- })
+ }))
  it('opts out of shared lamp blobs because the Mk2 has no lamp fittings',()=>{
   const h=harness();const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,30,0));v.isLocal=false
   expect(v.object.userData.ownLamps).toBe(true)
@@ -141,7 +143,7 @@ describe('Jet hover and flight',()=>{
   v.dispose();h.world.free()
  })
 
- it('settles onto its gear after materializing in the air, then holds altitude again once flown',()=>{
+ it('settles onto its gear after materializing in the air, then holds altitude again once flown',holdOn(()=>{
   const h=harness();const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,2.8,0));v.isLocal=false
   // Without the release it would hang here: 2.8 m is above the height where the hold lets go.
   h.step(v,120);expect(v.body.translation().y).toBeGreaterThan(2.5)
@@ -157,7 +159,7 @@ describe('Jet hover and flight',()=>{
   v.teleport(new THREE.Vector3(0,40,0));v.releaseHoverHold();v.input.z=.5;h.step(v,5);v.input.z=0;h.step(v,250)
   expect(v.body.translation().y).toBeGreaterThan(30)
   v.dispose();h.world.free()
- })
+ }))
  it('returns a parked jet to neutral before the next kinematic arrival takes a physics step',()=>{
   const h = harness(0, false), spawn = new THREE.Vector3(0, 6000, 0)
   const jet = new Jet(h.game, h.terrain, spawn)

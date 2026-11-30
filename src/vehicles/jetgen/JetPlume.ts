@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import { abs, attribute, clamp, cos, dot, float, fract, mix, normalView, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, vec3 } from 'three/tsl'
+import { abs, attribute, clamp, cos, dot, float, floor, fract, mix, normalView, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, vec3 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { defineParam } from '../../../shared/params'
 import { hotExposureNode } from '../skins/hotExposure'
@@ -21,6 +21,13 @@ export const jetPlumeHeat = defineParam<number>({ id: 'jet.plumeHeat', label: 'T
  * (the owner: "more purple shockwave cones than just a white triangle").
  */
 export const jetPlumeHue = defineParam<number>({ id: 'jet.plumeHue', label: 'Thrust plume colour (hue)', group: 'Jet', scope: 'world', default: 252, min: 0, max: 360, step: 1 })
+/**
+ * Thrust and maglev glow take the vehicle's accent colour (its hue and saturation; the flame's
+ * own lightness bands stay), for the player's, bots' and other players' vehicles alike (the
+ * owner, v26.11.3004: "Have the thrust color match the vehicle accent color, on the jet and the
+ * hovercraft"). Off, each vehicle's fixed hue applies: jet.plumeHue, hover.glowHue.
+ */
+export const thrusterAccent = defineParam<boolean>({ id: 'thruster.accentColor', label: 'Thrust in the accent colour', group: 'Vehicle looks', scope: 'world', default: true })
 /** Daylight contrast boost shared by every vehicle's thruster and maglev glow over bright ground. */
 export const thrusterDayContrast = defineParam<number>({ id: 'thruster.dayContrast', label: 'Daylight thruster contrast', group: 'Vehicle looks', scope: 'world', default: 1, min: 0, max: 2, step: .05 })
 
@@ -79,6 +86,13 @@ export interface ThrusterLook {
   portRings: number; portSpeed: number; portSolid: number; portSharp: number
   /** How fast a port cone fades along its length (the jet's 1.2; higher keeps only the top bright). */
   portFade?: number
+  /**
+   * Each port band bobbing up and down on its own (the hovercraft's maglev rings): a base rate
+   * in cycles per second; how far each band's rate strays from it (0 all alike, 1 from none to
+   * twice); how far it travels, as a share of the spacing between bands (0 still); and a seed
+   * for the bands' rates and phases. Absent, the bands stand or travel together (portSpeed).
+   */
+  bob?: { rate: number; spread: number; amount: number; seed: number }
   /** Daylight contrast scale over bright terrain (defaults to thruster.dayContrast). */
   dayContrast?: number
 }
@@ -115,17 +129,21 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const look2: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterShape as THREE.Vector4 | undefined)
   // Per object, for the belly ports: ring count, ring speed, solidity, sharpness.
   const look3: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterPorts as THREE.Vector4 | undefined)
-  // Per object, for the belly ports: how fast they fade along their length.
+  // Per object: how fast the belly ports fade along their length; daylight contrast; saturation.
   const look4: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterPortFade as THREE.Vector4 | undefined)
+  // Per object, for the belly ports' bands bobbing each on its own: rate, spread, amount, seed.
+  const bob: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterBob as THREE.Vector4 | undefined)
+  // Per vertex: each port's own seed (0 on rear cones), so no two ports' bands move alike.
+  const portSeed: N = attribute('portSeed', 'float')
   const lengthParam: N = look.y, brightness: N = look.z, heat: N = look.w
   const port: N = where.y
   // Rear cones: the shock diamonds, standing, sharpness 6, a filled flame. Ports: their own bands.
   const DIAMONDS: N = mix(look2.x, look3.x, port), PINCH: N = look2.y.mul(float(1).sub(port))
-  const travel: N = time.mul(look3.y).mul(port), sharp: N = mix(float(6), look3.w, port), solid: N = mix(float(1), look3.z, port)
+  const drift: N = time.mul(look3.y).mul(port), sharp: N = mix(float(6), look3.w, port), solid: N = mix(float(1), look3.z, port)
   // Colours from the hue, in the shader so the hue is a uniform: HSL to RGB.
   const hsl = (dh: number, sat: number, light: number): N => {
     const rgb: N = clamp(abs(fract(look.x.add(dh / 360).add(vec3(0, 2 / 3, 1 / 3))).mul(6).sub(3)).sub(1), 0, 1)
-    return rgb.sub(.5).mul(sat * (1 - Math.abs(2 * light - 1))).add(light)
+    return rgb.sub(.5).mul(look4.z.mul(sat * (1 - Math.abs(2 * light - 1)))).add(light)
   }
   // Saturated and not too light: added light this bright clips blue first under tone mapping and
   // turns pink, so the colours stay deep and the brightness comes from how much is added.
@@ -138,6 +156,14 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const rear: N = float(1).sub(where.y), inner: N = float(1).sub(sheath)
   const length: N = mix(state.x, state.z, where.y).mul(lengthParam), strength: N = mix(state.y, state.w, where.y)
   const along: N = where.x
+  // Each band bobs about its place at its own rate and phase, hashed from the band's index along
+  // the cone (nearest at rest), its port's seed and the look's seed. The bands are narrow, so the
+  // index's switch half-way between two of them falls where neither is lit.
+  const bandAt: N = along.mul(DIAMONDS).sub(drift), index: N = floor(bandAt.add(.5))
+  const key: N = index.mul(12.9898).add(portSeed.mul(78.233)).add(bob.w.mul(3.71))
+  const h1: N = fract(sin(key).mul(43758.5453)), h2: N = fract(sin(key.mul(1.618).add(4.1)).mul(24634.6345))
+  const bandRate: N = bob.x.mul(float(1).add(bob.y.mul(h1.mul(2).sub(1))))
+  const travel: N = drift.add(sin(time.mul(bandRate).add(h2).mul(Math.PI * 2)).mul(bob.z).mul(port))
   // Shock diamonds and maglev rings: clamp base before pow so WebGL 2 never hits pow(0, fractional).
   const bandMask: N = mix(smoothstep(.06, .2, along), float(1), port).mul(inner).mul(DIAMONDS.min(1))
   const bandBase: N = cos(along.mul(DIAMONDS).sub(travel).mul(Math.PI * 2)).mul(.5).add(.5)
@@ -185,9 +211,12 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
 /** Core radius along a rear cone, as a share of the nozzle's: wider at the root, then to a point. */
 const coreProfile = (s: number) => s < .1 ? 1 + 3 * s : 1.3 * Math.pow(1 - (s - .1) / .9, .9)
 
+/** A port's seed for its bands' bobbing, 0..1, from its index: the same on every machine. */
+export const portSeedOf = (i: number) => { const v = Math.sin((i + 1) * 91.3458) * 47453.5453; return v - Math.floor(v) }
+
 export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape = JET_SHAPE): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const cone = (x: number, y: number, z: number, r: number, port: boolean, sheath: boolean, ry = r) => {
+  const cone = (x: number, y: number, z: number, r: number, port: boolean, sheath: boolean, ry = r, seed = 0) => {
     const full = r * (port ? shape.port : shape.main), L = sheath ? full * SHEATH_LENGTH : full
     // Rear cores carry enough stations for the diamonds to pinch, maglev ports for their rings;
     // jet ports and sheaths are smooth.
@@ -204,6 +233,7 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
       return port ? new THREE.Vector3(x + u, y - s * L, z + v) : new THREE.Vector3(x + u, y + v, z + s * L)
     }))
     const g = loft(rings, false, false), count = g.attributes.position.count, width = around + 1
+    const seeds = new Float32Array(count).fill(seed)
     const where = new Float32Array(count * 2), stretch = new Float32Array(count * 3), nozzle = new Float32Array(count), radial = new Float32Array(count * 3), shell = new Float32Array(count)
     const p = g.attributes.position
     for (let i = 0; i < count; i++) {
@@ -217,10 +247,11 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
     }
     g.setAttribute('plume', new THREE.BufferAttribute(where, 2)); g.setAttribute('stretch', new THREE.BufferAttribute(stretch, 3))
     g.setAttribute('nozzle', new THREE.BufferAttribute(nozzle, 1)); g.setAttribute('radial', new THREE.BufferAttribute(radial, 3)); g.setAttribute('sheath', new THREE.BufferAttribute(shell, 1))
+    g.setAttribute('portSeed', new THREE.BufferAttribute(seeds, 1))
     parts.push(g)
   }
   for (const n of fittings.nozzles) { cone(n.x, n.y, n.z - .12, n.r, false, false, n.ry); cone(n.x, n.y, n.z - .12, n.r, false, true, n.ry) }
-  for (const p of fittings.ports) cone(p.x, p.y + (shape.ports === 'frustum' ? .008 : .06), p.z, p.r, true, false, p.rz)
+  fittings.ports.forEach((p, i) => cone(p.x, p.y + (shape.ports === 'frustum' ? .008 : .06), p.z, p.r, true, false, p.rz, portSeedOf(i)))
   const geometry = mergeGeometries(parts); parts.forEach(g => g.dispose())
   // The cones stretch in the vertex shader, so cull against their longest reach.
   geometry.computeBoundingSphere(); geometry.boundingSphere!.radius += 3 * Math.max(...fittings.nozzles.map(n => n.r * shape.main), 1)
@@ -248,7 +279,13 @@ export class JetPlume {
   private readonly look = new THREE.Vector4()
   private readonly shape = new THREE.Vector4()
   private readonly ports = new THREE.Vector4()
-  private readonly portFade = new THREE.Vector4(1.2, 0, 0, 0)
+  /** Port fade, daylight contrast, saturation (1 the look's own), unused. */
+  private readonly portFade = new THREE.Vector4(1.2, 0, 1, 0)
+  /** The port bands' bobbing (ThrusterLook.bob): rate, spread, amount, seed. */
+  private readonly bob = new THREE.Vector4()
+  /** Whether setColor has given an accent (thrusterAccent). */
+  private accented = false
+  private readonly hsl = { h: 0, s: 0, l: 0 }
 
   /** `geometry`: a vehicle's own shared cones (createPlumeGeometry); by default built from the fittings. */
   constructor(fittings: PlumeFittings, geometry?: THREE.BufferGeometry) {
@@ -260,19 +297,30 @@ export class JetPlume {
     this.mesh.name = 'jet-plume'; this.mesh.castShadow = false; this.mesh.receiveShadow = false; this.mesh.renderOrder = 2
     this.mesh.userData.plume = this.state; this.mesh.userData.plumeColor = this.colour; this.mesh.userData.plumeVector = this.vector
     this.mesh.userData.thrusterLook = this.look; this.mesh.userData.thrusterShape = this.shape; this.mesh.userData.thrusterPorts = this.ports; this.mesh.userData.thrusterPortFade = this.portFade
+    this.mesh.userData.thrusterBob = this.bob
     this.beyond = new THREE.Mesh(geometry, plumeMaterial('far'))
     this.beyond.userData.plume = this.state; this.beyond.userData.plumeColor = this.colour; this.beyond.userData.plumeVector = this.vector
     this.beyond.userData.thrusterLook = this.look; this.beyond.userData.thrusterShape = this.shape; this.beyond.userData.thrusterPorts = this.ports; this.beyond.userData.thrusterPortFade = this.portFade
+    this.beyond.userData.thrusterBob = this.bob
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
     this.setLook()
   }
 
   /** This exhaust's look (ThrusterLook); by default the jet's, from the registry. Cheap: call per frame. */
   setLook(look: ThrusterLook = { hue: jetPlumeHue.value, length: jetPlumeLength.value, brightness: jetPlumeBrightness.value, heat: jetPlumeHeat.value, ...JET_LOOK }): void {
-    this.look.set(((look.hue % 360) + 360) % 360 / 360, look.length, look.brightness, look.heat)
+    let hue = ((look.hue % 360) + 360) % 360 / 360, saturation = 1
+    if (this.accented && thrusterAccent.value) {
+      // The hue in linear light, where the shader builds its colours, so the drawn flame keeps
+      // the accent's hue through the display encoding; the saturation as the eye sees it.
+      hue = this.colour.getHSL(this.hsl, THREE.LinearSRGBColorSpace).h
+      saturation = this.colour.getHSL(this.hsl).s
+    }
+    this.look.set(hue, look.length, look.brightness, look.heat)
     this.shape.set(look.diamonds, look.pinch, look.sheath, look.flicker)
     this.ports.set(look.portRings, look.portSpeed, look.portSolid, look.portSharp)
-    this.portFade.set(look.portFade ?? 1.2, look.dayContrast ?? thrusterDayContrast.value, 0, 0)
+    this.portFade.set(look.portFade ?? 1.2, look.dayContrast ?? thrusterDayContrast.value, saturation, 0)
+    if (look.bob) this.bob.set(look.bob.rate, look.bob.spread, look.bob.amount, look.bob.seed)
+    else this.bob.set(0, 0, 0, 0)
   }
 
   /** Lengths and strengths as drawn, for a vehicle that sets them itself: rear cones, then ports. */
@@ -300,7 +348,8 @@ export class JetPlume {
   /** What is drawn now: [rear length, rear strength, port length, port strength]. For tests. */
   get levels(): readonly [number, number, number, number] { return [this.state.x, this.state.y, this.state.z, this.state.w] }
 
-  setColor(accent: THREE.ColorRepresentation): void { this.colour.set(accent) }
+  /** The vehicle's accent colour, which the flame takes while thruster.accentColor is on. */
+  setColor(accent: THREE.ColorRepresentation): void { this.colour.set(accent); this.accented = true }
 
   dispose(): void {
     this.detachHalf()

@@ -354,7 +354,7 @@ html[data-gfx="0"] .mira-shell.exploration-ui, .mira-shell.exploration-ui[data-u
 
 /* The gear drum and the accessory controls belong to play: hidden in the lobby, under the pause
    veil and while the exit question is up. Their place in the left column is hud-column.css. */
-.mira-shell:not(.is-playing) .gear-selector, .mira-shell:not(.is-playing) .gear-actions, .mira-shell:not(.is-playing) .hud-accessories, .mira-shell:not(.is-playing) .hud-chat { display: none !important; }
+.mira-shell:not(.is-playing) .gear-selector, .mira-shell:not(.is-playing) .gear-actions, .mira-shell:not(.is-playing) .hud-accessories, .mira-shell:not(.is-playing) .hud-chat, .mira-shell:not(.is-playing) .hud-flight-keys { display: none !important; }
 
 /* The panel header is one line: the world's name, a search, Pause and the way back to
    driving. Leaving the world sits at the foot with the world actions. */

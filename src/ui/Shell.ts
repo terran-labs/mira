@@ -82,6 +82,7 @@ import { cleanPlayerName, loadPlayerName, savePlayerName, type NameSource } from
 import { TintTransition, randomTintPair } from '../vehicles/tints'
 import { Minimap, cameraHeading, type MapEntity } from './Minimap'
 import { AccessoryControls } from './AccessoryControls'
+import { FlightKeys } from './FlightKeys'
 import { ChatRow } from './ChatRow'
 import type { AccessoryVehicle } from '../vehicles/accessories'
 import { bootLoading } from './LoadingScreen'
@@ -405,6 +406,8 @@ export class Shell implements System {
     this.accessories = new AccessoryControls(this.element, game.input, () => this.audio.cue('click'), this.abort.signal)
     // Under them, the column's Chat row: opens chat and shows its unread count through chatLink.
     new ChatRow(this.element, this.abort.signal)
+    // Below them, the jet's flight keys while the jet is driven (FlightKeys.ts, issue 74).
+    this.flightKeys = new FlightKeys(this.element)
     const signal = this.abort.signal
     this.followPointer(signal)
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
@@ -2939,6 +2942,7 @@ export class Shell implements System {
   /** Call after an actual spawn so query overrides and future respawns show the right controls. */
   private readonly gearSelector: GearSelector
   private readonly accessories: AccessoryControls
+  private readonly flightKeys: FlightKeys
   /** The vehicle being driven, for the accessory controls; set every frame by the bridge. */
   private drivenVehicle: AccessoryVehicle | null = null
   private gearRack?: GearRack
@@ -3318,6 +3322,7 @@ export class Shell implements System {
     this.updateGear()
     this.gearSelector.update(this.element.classList.contains('is-focus'))
     this.accessories.update(this.drivenVehicle)
+    this.flightKeys.update(this.drivenVehicle, this.game.input.state.special)
     this.touch.setFlipReady(Boolean(this.drivenVehicle?.canFlip))
     if (this.inspector.open) this.updateGI()
     if (this.started && !this.menuVisible) {

@@ -157,3 +157,46 @@ export const flightBrakeDistance = (speed = 60) =>
     }
     return d
   })
+
+/**
+ * Full pull-back held from level flight at `speed` m/s and `throttle`, for up to `seconds`.
+ * Angles are in the vertical plane of the start heading (-Z), unwrapped: the flight path's
+ * (velocity) and the nose's. loopTime is when the flight path has turned 360 degrees (null if
+ * never); pastVertical when the nose has passed 90 degrees up; maxAlpha the most the nose led
+ * the flight path (degrees); noseLoop when the nose has turned 360 degrees; loopHeight the height gained or lost at 360 degrees.
+ */
+export const holdPullBack = (speed: number, throttle: number, seconds = 12, wantTrace = false) =>
+  withJet(3000, (v, h) => {
+    v.input.special = true; v.input.z = throttle
+    h.step(v)
+    v.body.setLinvel({ x: 0, y: 0, z: -speed }, true); v.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+    v.input.y = -1
+    const q = new THREE.Quaternion(), nose = new THREE.Vector3()
+    const y0 = v.body.translation().y
+    let path = 0, pitch = 0, prevPath = 0, prevPitch = 0
+    let loopTime: number | null = null, noseLoop: number | null = null, pastVertical: number | null = null, loopHeight: number | null = null
+    let maxAlpha = 0, minSpeed = Infinity
+    const trace: string[] = []
+    const unwrap = (a: number, prev: number) => { let d = a - prev; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d }
+    const steps = Math.round(seconds / FIXED_DT)
+    for (let i = 1; i <= steps; i++) {
+      h.step(v)
+      const t = i * FIXED_DT, l = v.body.linvel(), r = v.body.rotation()
+      q.set(r.x, r.y, r.z, r.w); nose.set(0, 0, -1).applyQuaternion(q)
+      const s = Math.hypot(l.x, l.y, l.z)
+      const pathNow = s > 0.5 ? Math.atan2(l.y, -l.z) : prevPath
+      const pitchNow = Math.atan2(nose.y, -nose.z)
+      path += unwrap(pathNow, prevPath); pitch += unwrap(pitchNow, prevPitch)
+      prevPath = pathNow; prevPitch = pitchNow
+      minSpeed = Math.min(minSpeed, s)
+      if (s > 0.5) maxAlpha = Math.max(maxAlpha, (pitch - path) * 180 / Math.PI)
+      if (pastVertical === null && pitch > Math.PI / 2) pastVertical = t
+      if (noseLoop === null && pitch >= 2 * Math.PI) noseLoop = t
+      if (loopTime === null && path >= 2 * Math.PI) { loopTime = t; loopHeight = v.body.translation().y - y0 }
+      if (wantTrace && i % Math.round(0.25 / FIXED_DT) === 0) {
+        trace.push(`t=${t.toFixed(2)} speed=${s.toFixed(1)} path=${(path * 180 / Math.PI).toFixed(0)} nose=${(pitch * 180 / Math.PI).toFixed(0)} alpha=${((pitch - path) * 180 / Math.PI).toFixed(0)} stall=${v.stallFactor.toFixed(2)} dy=${(v.body.translation().y - y0).toFixed(0)}`)
+      }
+      if (loopTime !== null && !wantTrace) break
+    }
+    return { loopTime, noseLoop, pastVertical, maxAlpha, minSpeed, loopHeight, trace }
+  })

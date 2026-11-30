@@ -35,14 +35,22 @@ const CONTROL_GLIDE=10
  */
 const JET_LIFT_BAND_ABOVE=.3
 const JET_LIFT_BAND_BELOW=.05
+/**
+ * While thrust vectoring holds the pitch (Jet.vectorShare), the wing's stall angle of attack
+ * (sine 0.65) moves out by up to this much: the nose can lead the flight path well past the
+ * stall and the wing keeps its lift, so a vectored pull still flies a loop.
+ */
+const JET_VECTOR_STALL_EASE=.35
 export const jetStall = defineParam({id:'jet.stall',label:'Stall speed',group:'Jet',scope:'world',default:20,min:1,max:39,step:1})
 // Digital keys otherwise demand a near-loop from a half-second tap in the full-size port.
 // 1 is the original's authority. 0.3 was chosen before the jet had any damping (a half-second
 // tap pitched the nose about 100 degrees); with pitch and roll damping it is safe this high.
 export const jetControlResponse = defineParam<number>({id:'jet.controlResponse',label:'Control response',group:'Jet',scope:'world',default:.75,min:.1,max:1,step:.05})
 // Not in Mira: its Throttle axis was momentary (VhiclMe.cs 16), so keyboard hover was climb or fall.
-// 0 is the original; 1 holds altitude when no throttle key is down. On by default: the owner chose it for the demo.
-export const jetHoverHold = defineParam<number>({id:'jet.hoverHold',label:'Hover altitude hold',group:'Jet',scope:'world',default:1,min:0,max:1,step:.05})
+// 0 is the original; 1 holds altitude when no throttle key is down. Off by default since issue 74
+// (owner, v26.11.3004: "It's more fun if it continues moving up and down after I apply the
+// thrusters"); it was on for the demo before that. The slider keeps it available.
+export const jetHoverHold = defineParam<number>({id:'jet.hoverHold',label:'Hover altitude hold',group:'Jet',scope:'world',default:0,min:0,max:1,step:.05})
 // terra.jet.prefab flightThrustFactor=2: full throttle pushes at twice the jet's weight, and
 // Mira's drag barely opposes it, so speed keeps building. Lower this for a slower jet.
 export const jetFlightThrust = defineParam<number>({id:'jet.flightThrust',label:'Flight thrust',group:'Jet',scope:'world',default:2,min:.25,max:3,step:.05})
@@ -82,12 +90,23 @@ export const jetDescentRate = defineParam<number>({id:'jet.descentRate',label:'H
 // is what steers the jet there. It is separate from jet.controlResponse, which only scales the
 // aerodynamic control torques.
 export const jetVectorResponse = defineParam<number>({id:'jet.vectorResponse',label:'Thrust vectoring',group:'Jet',scope:'world',default:.3,min:.1,max:1,step:.05})
+/**
+ * Thrust-vectoring pitch (issue 74): torque per kilogram at full pitch input and full throttle,
+ * added to the control surfaces in flight. It scales with the throttle and not with airspeed, so
+ * at full throttle the nose can be pulled well past the flight path, to vertical from a crawl and
+ * on round past 90 degrees from the direction of travel. The weathervane and damping stay, so a
+ * held pull is a loop with the nose well ahead of the path, not a tumble; the rate fade
+ * (jet.vectorMaxRate) keeps it there. 0 is the aerodynamic jet alone.
+ */
+export const jetVectorPitch = defineParam<number>({id:'jet.vectorPitch',label:'Vectoring pitch torque',group:'Jet',scope:'world',default:12,min:0,max:30,step:.5})
+/** Degrees per second of pitch rate at which the vectoring pitch torque has faded to nothing. */
+export const jetVectorMaxRate = defineParam<number>({id:'jet.vectorMaxRate',label:'Vectoring max pitch rate',group:'Jet',scope:'world',default:120,min:30,max:360,step:5})
 /** Handling presets for the Jet's Handling dropdown. Default is the settings above. */
-const JET_HANDLING = ['jet.steer', 'jet.controlResponse', 'jet.vectorResponse', 'jet.stall', 'jet.lift', 'jet.flightThrust', 'jet.pitchDamping', 'jet.rollDamping']
+const JET_HANDLING = ['jet.steer', 'jet.controlResponse', 'jet.vectorResponse', 'jet.vectorPitch', 'jet.stall', 'jet.lift', 'jet.flightThrust', 'jet.pitchDamping', 'jet.rollDamping']
 export const JET_PRESETS = definePresets('Jet', [
   defaultPreset(JET_HANDLING, 'Default', 'The standard jet.'),
-  { name: 'Gentle', description: 'Softer controls and a lower stall speed: easier to fly slowly and to keep level, and slower in a straight line.', values: { 'jet.steer': 18, 'jet.controlResponse': 0.5, 'jet.vectorResponse': 0.2, 'jet.stall': 14, 'jet.lift': 0.75, 'jet.flightThrust': 1.5, 'jet.pitchDamping': 2.5, 'jet.rollDamping': 2.25 } },
-  { name: 'Sharp', description: 'Quick controls, strong thrust vectoring and more thrust: it snaps round and climbs hard, and stalls a little sooner.', values: { 'jet.steer': 34, 'jet.controlResponse': 1, 'jet.vectorResponse': 0.6, 'jet.stall': 20, 'jet.lift': 0.88, 'jet.flightThrust': 2.5, 'jet.pitchDamping': 2.0, 'jet.rollDamping': 3.25 } },
+  { name: 'Gentle', description: 'Softer controls and a lower stall speed: easier to fly slowly and to keep level, and slower in a straight line.', values: { 'jet.steer': 18, 'jet.controlResponse': 0.5, 'jet.vectorResponse': 0.2, 'jet.vectorPitch': 7, 'jet.stall': 14, 'jet.lift': 0.75, 'jet.flightThrust': 1.5, 'jet.pitchDamping': 2.5, 'jet.rollDamping': 2.25 } },
+  { name: 'Sharp', description: 'Quick controls, strong thrust vectoring and more thrust: it snaps round and climbs hard, and stalls a little sooner.', values: { 'jet.steer': 34, 'jet.controlResponse': 1, 'jet.vectorResponse': 0.6, 'jet.vectorPitch': 18, 'jet.stall': 20, 'jet.lift': 0.88, 'jet.flightThrust': 2.5, 'jet.pitchDamping': 2.0, 'jet.rollDamping': 3.25 } },
 ])
 /**
  * Q and E work the jet's lift and thrust axis: lift and lower in hover mode, more and less
@@ -322,7 +341,7 @@ export class Jet extends Vehicle {
       const air=clamp(atmosphereValue(),0,1)
       this.atmosDensity=(position.y<15240?lerp(1.225,.18756,position.y/15240):lerp(.18756,.017102,position.y/30480))*air
       const aoa=speed>1e-8?local.y/speed:0
-      this.stallFactor=speed<jetStall.value?lerp(1,0,((speed-jetStall.value*.8)/jetStall.value)*10):clamp(Math.abs(aoa)-.65,0,.1)*10
+      this.stallFactor=speed<jetStall.value?lerp(1,0,((speed-jetStall.value*.8)/jetStall.value)*10):clamp(Math.abs(aoa)-.65-this.vectorShare()*JET_VECTOR_STALL_EASE,0,.1)*10
       const thrustPitch=-vector.y*lerp(20,5,speed/(jetStall.value*5))*Math.PI/180
       const thrustYaw=(-vector.x+clamp(-local.x*(vector.w===0?1:.5),-10,10)-vector.w*15)*Math.PI/180
       // Mirror Unity's local quaternion: axial X and Y signs reverse in our frame.
@@ -341,6 +360,7 @@ export class Jet extends Vehicle {
       const airAuthority=lerp(0,1,speed/jetStall.value*.7)*this.atmosDensity
       const authority=airAuthority+(1-air)*JET_THRUSTER_AUTHORITY
       torque(input.y*mass*jetSteer.value*.2*authority,0,-input.x*mass*jetSteer.value*.75*authority)
+      this.vectorPitch(q,inv,throttle,mass)
       this.stabilise(local,speed,airAuthority,input.x,mass,weight,velocity,up,q,inv,throttle)
       if(this.stallFactor<1){
         // VhiclJet.cs 180 has an asymmetric negative-AoA clamp; preserve it for the port.
@@ -360,6 +380,33 @@ export class Jet extends Vehicle {
     // Mira VhiclJet.cs 213-232 comments out the old liquid buoyancy block.
     this.body.setLinvel(new THREE.Vector3().copy(this.body.linvel()).multiplyScalar(Math.max(0,1-drag*dt)),true)
     this.body.setAngvel(new THREE.Vector3().copy(this.body.angvel()).multiplyScalar(Math.max(0,1-angularDrag*dt)),true)
+  }
+  /**
+   * The share of pitch the thrust vectoring holds, 0 to 1: pitch stick deflection times the
+   * throttle applied (0 with the brakes on, or in hover). The stall angle moves out by this share
+   * (JET_VECTOR_STALL_EASE), so a vectored pull past the stall keeps the wing's lift.
+   */
+  private vectorShare():number {
+    if(this.hoverMode||this.input.brakes||jetVectorPitch.value<=0)return 0
+    return clamp(Math.abs(this.smoothed.y)*clamp(this.smoothed.z,0,1),0,1)
+  }
+  /**
+   * Thrust-vectoring pitch torque per unit of pitch input at the current throttle, before the
+   * rate fade (jet.vectorPitch). For the bot pilot, which sizes its pitch input by authority.
+   */
+  vectorPitchTorque():number {
+    if(this.hoverMode||this.input.brakes)return 0
+    return jetVectorPitch.value*this.body.mass()*clamp(this.smoothed.z,0,1)
+  }
+  /** Flight: the thrust-vectoring pitch torque (jet.vectorPitch), fading out toward jet.vectorMaxRate. */
+  private vectorPitch(q:THREE.Quaternion,inv:THREE.Quaternion,throttle:number,mass:number):void {
+    const stick=this.smoothed.y
+    if(stick===0||throttle<=0||jetVectorPitch.value<=0)return
+    // Nose up is +x in the jet's frame; pulling back (stick below 0) asks for nose up.
+    const rate=new THREE.Vector3().copy(this.body.angvel()).applyQuaternion(inv).x*-Math.sign(stick)
+    const fade=clamp(1-rate/(jetVectorMaxRate.value*Math.PI/180),0,1)
+    const x=-stick*jetVectorPitch.value*mass*throttle*fade
+    this.body.addTorque(new THREE.Vector3(x,0,0).applyQuaternion(q),true)
   }
   /**
    * Flight stability (see jetWeathervane and the params beside it): torques in the jet's own
@@ -415,8 +462,12 @@ export class Jet extends Vehicle {
       const forward=Math.max(0,-local.z)
       const k=clamp(1-forward/(jetStall.value*jetHandover.value),0,1)*clamp(throttle/.5,0,1)
       if(k>0){
-        this.body.addForce({x:0,y:k*(weight-velocity.y*mass*1.5),z:0},true)
-        this.body.addTorque(hoverRightingTorque(up,mass,RIGHTING_SCRATCH).multiplyScalar(k),true)
+        // A held pitch stick is a manoeuvre, not a handover: the levelling and the vertical
+        // damping let go in proportion (issue 74: at the top of a slow loop they rolled the nose
+        // back from past vertical to 35 degrees against full pull-back). The weight support stays.
+        const hold=1-clamp(Math.abs(this.smoothed.y),0,1)
+        this.body.addForce({x:0,y:k*(weight-velocity.y*mass*1.5*hold),z:0},true)
+        this.body.addTorque(hoverRightingTorque(up,mass,RIGHTING_SCRATCH).multiplyScalar(k*hold),true)
       }
     }
   }

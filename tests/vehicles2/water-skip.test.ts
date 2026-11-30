@@ -23,9 +23,12 @@ const IDS = ['water.skip.planingScale', 'water.skip.minSpeed', 'water.skip.angle
 const ISSUE_55_CLOCK = Date.parse('2026-11-29T02:48:00Z') / 1000
 beforeEach(() => {
   setWeatherClock(() => ISSUE_55_CLOCK)
+  // A jet at rest here hovers on its hover hold, which the owner may turn on (jet.hoverHold, off
+  // by default since issue 74). Off, a hovering jet with no key down falls, by design.
+  params.set('jet.hoverHold', 1)
 })
 afterEach(() => {
-  for (const id of IDS) params.set(id, params.get(id)!.def.default)
+  for (const id of [...IDS, 'jet.hoverHold']) params.set(id, params.get(id)!.def.default)
   setWeatherClock(() => Date.now() / 1000)
 })
 

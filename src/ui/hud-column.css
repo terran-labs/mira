@@ -326,6 +326,24 @@
   .hud-accessories button.acc-row.is-cued kbd::after { animation: none; display: none; }
 }
 
+/* ---------- The jet's flight keys (FlightKeys.ts) ---------- */
+/* Below Chat, at a place that leaves room for the Flip row as well, so neither Flip nor these
+   rows move anything when they appear. The gear detail's hint form (gear.css, .gs-hints): caps,
+   then the action, in the column's type and its quiet ink. Unlike the switch rows above, they
+   stay while the cursor is captured: they say how to fly, which is when they are needed. They
+   appear in place, with no reveal (hud-reveal.css), as the jet is chosen. */
+.hud-flight-keys {
+  position: fixed; z-index: var(--gear-z, 12); left: var(--col-left, 16px);
+  top: calc(var(--col-acc-top, 128px) + 4 * var(--col-row, 24px) + var(--col-gap, 8px));
+  width: var(--col-w, 210px); margin: 0; padding: 0 0 0 var(--col-inset, 24px); box-sizing: border-box;
+  list-style: none; display: grid; grid-auto-rows: calc(var(--col-row, 24px) - 4px); pointer-events: none;
+  color: var(--s3-dim); font: var(--col-type); letter-spacing: var(--col-track); text-transform: uppercase;
+  text-shadow: var(--col-text-under);
+}
+.hud-flight-keys[hidden], .mira-shell.has-touch .hud-flight-keys { display: none; }
+.hud-flight-keys li { display: grid; grid-template-columns: 44px 1fr; align-items: center; white-space: nowrap; }
+.hud-flight-keys .fk-keys { display: flex; gap: 3px; }
+
 /* ---------- Minimap: the foot of the column ---------- */
 /* Its ring defines the column's one stroke (--col-stroke): a 1 px line with a tight halo over a
    barely-there dark edge, hairline ticks at east, south and west, and the N as a small glyph. */

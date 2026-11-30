@@ -40,6 +40,8 @@ describe('indestructible viscous lava',()=>{
   v.dispose();h.world.free()
  })
  it('hovercraft and hover jet remain free while above the surface',()=>{
+  // The jet hovers on its hover hold, which the owner may turn on (off by default since issue 74).
+  params.set('jet.hoverHold',1)
   for(const Kind of [Hovercraft,Jet]){
    const h=harness();h.terrain.liquidHeightAt=()=>4;h.terrain.liquidKindAt=()=> 'lava'
    const v=new Kind(h.game,h.terrain,new T.Vector3(0,12,0));v.isLocal=false;h.step(v,100)

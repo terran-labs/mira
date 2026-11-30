@@ -339,7 +339,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     // The jet's own stability (weathervane, damping, levelling) acts as well: ask only for the rest.
     const own = (vehicle as { stabilityTorque?: (out: THREE.Vector3) => THREE.Vector3 }).stabilityTorque
     if (own) torque.sub(own.call(vehicle, stability))
-    input.y = clamp(-torque.x / (flightPitchTorque() * authority), -1, 1)
+    // Thrust vectoring adds pitch torque in proportion to the throttle (Jet.vectorPitchTorque).
+    const vectored = (vehicle as { vectorPitchTorque?: () => number }).vectorPitchTorque?.call(vehicle) ?? 0
+    input.y = clamp(-torque.x / (flightPitchTorque() * authority + vectored), -1, 1)
     input.x = clamp(-torque.z / (flightRollTorque() * authority), -1, 1)
     // Yaw only through thrust vectoring: a little, to keep the nose on the flight path.
     input.w = clamp(-(2 * e.y - localSpin.y) * 2, -1, 1)
