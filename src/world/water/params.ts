@@ -13,19 +13,36 @@ const P = { group: 'Water', scope: 'world' as const }
  * set water.waveHeight and water.chop to 0. The id stays water.waves so saved settings load.
  */
 export const waterWaves = defineParam({ ...P, id: 'water.waves', label: 'Current water (off: classic look)', default: true })
-/** Approximate light attenuation distance through the water column, in metres. */
+/**
+ * Metres of water after which a tenth of the light from the bed survives (Beer-Lambert, along
+ * the refracted sight line). 15 since #77 (was 10): a metre of water keeps about four fifths, so
+ * the bed shows through the shallows and the colour builds over a few metres. Murky worlds set
+ * their own (the Mire, planets.ts).
+ */
 export const waterClarity = defineParam({
-  ...P, id: 'water.clarity', label: 'Water clarity (m)', default: 10, min: 1, max: 50, step: 1,
+  ...P, id: 'water.clarity', label: 'Water clarity (m)', default: 15, min: 1, max: 50, step: 1,
+})
+/**
+ * How much light the water body itself sends back, as a share of the planet's water colours
+ * (palettes.ts seaShallow and seaDeep, which stay its hue). Real water returns a few percent of
+ * the light falling on it; the rest is absorbed or reaches the bed. At 1 the water was lit as a
+ * paint in those colours: by day a milky sheet over the bed, and at night, with the moon on it
+ * and the eye adapted to the dark, a saturated cyan brighter than anything else in view (#77).
+ * The sky's reflection, the foam and the bed seen through are not scaled.
+ */
+export const waterScatter = defineParam({
+  ...P, id: 'water.scatter', label: 'Water body brightness', default: 0.2, min: 0, max: 1, step: 0.01,
 })
 /**
  * The shoreline (surface.ts, sea and still water). Over the last `water.shoreFade` metres of
- * depth the whole surface, its reflection included, fades to nothing, so the bed shows through
- * clear water and the line where the water plane meets the ground is never drawn. Foam lies in a
+ * depth the whole surface, its reflection included, fades to nothing on a smooth ramp, so the
+ * bed shows through clear water and the line where the water plane meets the ground is never
+ * drawn. 2 m since #77 (was 0.6 m, which read as an opaque plane meeting the sand). Foam lies in a
  * soft broken band centred `water.shoreFoamOffset` metres out from the water's edge rather than on
  * it, `water.shoreFoamWidth` metres wide.
  */
 export const waterShoreFade = defineParam({
-  ...P, id: 'water.shoreFade', label: 'Shore fade depth (m)', default: 0.6, min: 0, max: 3, step: 0.05,
+  ...P, id: 'water.shoreFade', label: 'Shore fade depth (m)', default: 2, min: 0, max: 5, step: 0.05,
 })
 export const waterShoreFoamOffset = defineParam({
   ...P, id: 'water.shoreFoamOffset', label: 'Shore foam distance out (m)', default: 1.6, min: 0, max: 8, step: 0.05,
