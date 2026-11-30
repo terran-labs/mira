@@ -6,8 +6,12 @@
  *
  * The Workers runtime types are declared minimally below rather than adding a dependency.
  */
-import type { PlayerInfo } from '../shared/protocol'
-import { ACTIVE_SAVE_MS, RoomRegistry, type RegistryEntry, STALE_MS } from './registry'
+import { CLOSE_BUSY, MAX_ROOM_PLAYERS, type PlayerInfo } from '../shared/protocol'
+import {
+  ACTIVE_SAVE_MS, ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
+  isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, PUBLIC_BASE, PUBLIC_ROOM_HEADER,
+  RoomRegistry, type RegistryEntry, STALE_MS,
+} from './registry'
 import {
   type AnalyticsSink, cleanClientPost, dataPoint, endRows, GEO_HEADER, geoFromHeader, geoHeader, geoOf,
   POST_MAX_BYTES, postKey, PostLimiter, PRESENCE_SNAPSHOT_MS, readCapped, ROOM_ROWS_PER_MINUTE, RowBudget, type SessionRecord,
@@ -80,6 +84,15 @@ interface Env {
   CREATOR_KEY_SHA256?: string
   /** Comma-separated names only the creator may take (server/creator.ts); empty is fine. */
   CREATOR_RESERVED_NAMES?: string
+  /**
+   * Public room overflow, deploy-time master switch (wrangler.toml [vars]). Anything but
+   * "runtime" means the assignment code never runs: every public arrival goes to its base room
+   * and the registry is not asked. With "runtime", the registry's runtime flag decides
+   * (POST /overflow), and that flag is off until set.
+   */
+  PUBLIC_OVERFLOW?: string
+  /** Bearer secret for POST /overflow (wrangler secret put OVERFLOW_TOKEN). Unset: no switch. */
+  OVERFLOW_TOKEN?: string
 }
 
 interface Attachment {
@@ -133,15 +146,27 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('expected a websocket', { status: 426 })
     }
-    const name = roomName(url.searchParams.get('room'))
     // Where the connection came from, for analytics: request.cf's country and continent codes
-    // and the channel by hostname, never the address. Only this Worker sets the header.
+    // and the channel by hostname, never the address. Only this Worker sets GEO_HEADER and PUBLIC_ROOM_HEADER.
     const headers = new Headers(req.headers)
+    headers.delete(PUBLIC_ROOM_HEADER)
     headers.set(GEO_HEADER, geoHeader(geoOf((req as Request & { cf?: unknown }).cf, channelOf(url.hostname))))
+    const name = roomName(url.searchParams.get('room'))
+    // Public room overflow: only clients that ask (assign=1) and only with the master switch at "runtime".
+    if (isPublicBase(name) && url.searchParams.get('assign') === '1' && env.PUBLIC_OVERFLOW === 'runtime') {
+      const seat = await assignPublic(env, name, url.searchParams.get('prefer'), url.searchParams.get('full'))
+      if (seat === null) return busy()
+      if (seat !== name) {
+        headers.set(PUBLIC_ROOM_HEADER, seat)
+        return env.ROOMS.get(env.ROOMS.idFromName(seat)).fetch(new Request(req, { headers }))
+      }
+    }
     return env.ROOMS.get(env.ROOMS.idFromName(name)).fetch(new Request(req, { headers }))
   }
   // Client crash and health reports (src/net/analytics.ts): small, rate limited, never awaited.
   if (url.pathname === '/e') return clientPost(req, url, env)
+  // The overflow runtime switch: GET reads it, POST {"on": boolean} sets it. Bearer only.
+  if (url.pathname === '/overflow') return overflowSwitch(req, env)
   // How many people are playing, in total: counts only. Read before a release.
   if (url.pathname === '/status' || url.pathname === '/presence') {
     if (req.method !== 'GET') return new Response('GET only', { status: 405, headers: { allow: 'GET' } })
@@ -156,6 +181,103 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   // key, as archived.
   if (url.pathname === PRESENT_TEST) return serveVersioned(req, url, { ...env, ASSETS: htmlAsset(env.ASSETS) })
   return serveVersioned(req, url, env)
+}
+
+/** The runtime flag as this isolate last heard it from the registry, and when (ms). */
+let flag: { on: boolean; at: number } | null = null
+/** Tests run many deployments in one isolate. */
+export function forgetOverflowCache(): void { flag = null }
+
+/**
+ * The public room this arrival should join (server/registry.ts PublicSeats), or null for
+ * "close as busy".
+ */
+async function assignPublic(env: Env, base: string, prefer: string | null, full: string | null): Promise<string | null> {
+  const returning = isPublicRoom(prefer, base) && prefer !== base && prefer !== full ? prefer : null
+  if (flag && !flag.on && Date.now() - flag.at < OFF_CACHE_MS && !returning) return base
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const started = Date.now()
+  let outcome = 'ok'
+  let seat: string | null = null
+  try {
+    const body: AssignRequest = { base, prefer, full, cap: MAX_ROOM_PLAYERS }
+    const asked = env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
+      .fetch(new Request('https://registry/assign', { method: 'POST', body: JSON.stringify(body) }))
+      .then(async (r) => {
+        const said = r.headers.get('x-overflow')
+        if (said === 'on' || said === 'off') flag = { on: said === 'on', at: Date.now() }
+        return r.ok ? r.text() : null
+      })
+    const patience = new Promise<null>((resolve) => { timer = setTimeout(() => { outcome = 'timeout'; resolve(null) }, ASSIGN_PATIENCE_MS) })
+    const answer = await Promise.race([asked, patience])
+    if (isPublicRoom(answer, base)) {
+      if (Date.now() - started > ASSIGN_PATIENCE_MS) outcome = 'late'
+      return (seat = answer)
+    }
+    if (outcome === 'ok') outcome = 'nonsense'
+  } catch (error) {
+    outcome = 'error'
+    logError('error', error, { where: 'assign' })
+  } finally {
+    clearTimeout(timer)
+    const ms = Date.now() - started
+    if (outcome !== 'ok' || ms > ASSIGN_SLOW_MS) logEvent('assign_slow', { ms, outcome })
+  }
+  if (seat) return seat
+  if (returning) return returning
+  const on = flag !== null && flag.on && Date.now() - flag.at < FLAG_TRUST_MS
+  return on ? null : base
+}
+
+/**
+ * The room a socket request reaching a room object is for. An overflow room's name comes only
+ * from the Worker's header (which it strips from every caller); otherwise ?room=, slugged.
+ */
+export function roomNameFor(req: Request): string {
+  const assigned = req.headers.get(PUBLIC_ROOM_HEADER)
+  return isAnyPublicRoom(assigned) ? assigned : roomName(new URL(req.url).searchParams.get('room'))
+}
+
+/** A socket that says the server is busy and closes (CLOSE_BUSY): the client retries once. */
+function busy(): Response {
+  const pair = new WebSocketPair()
+  const socket = pair[1] as HibernatingWebSocket & { accept(): void }
+  socket.accept()
+  socket.send(JSON.stringify({ type: 'error', message: 'busy' }))
+  socket.close(CLOSE_BUSY, 'busy')
+  return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit)
+}
+
+/** Constant time string comparison, so the switch's secret cannot be guessed by timing. */
+function sameSecret(a: string, b: string): boolean {
+  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b)
+  let diff = x.length ^ y.length
+  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0)
+  return diff === 0
+}
+
+/**
+ * The overflow runtime switch, for turning overflow on or off without a deploy (a deploy
+ * resets occupied rooms). Needs PUBLIC_OVERFLOW "runtime" to have any effect, and the
+ * OVERFLOW_TOKEN secret as a bearer token; without a secret configured it does not exist.
+ */
+async function overflowSwitch(req: Request, env: Env): Promise<Response> {
+  const secret = env.OVERFLOW_TOKEN
+  const given = /^Bearer (.+)$/.exec(req.headers.get('Authorization') ?? '')?.[1] ?? ''
+  if (!secret || !sameSecret(given, secret)) return new Response('not found', { status: 404 })
+  if (req.method !== 'GET' && req.method !== 'POST') return new Response('GET or POST', { status: 405, headers: { allow: 'GET, POST' } })
+  let on: boolean | undefined
+  if (req.method === 'POST') {
+    const body = (await req.json().catch(() => null)) as { on?: unknown } | null
+    if (typeof body?.on !== 'boolean') return new Response('expected {"on": true|false}', { status: 400 })
+    on = body.on
+  }
+  const got = await env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
+    .fetch(new Request('https://registry/overflow', { method: on === undefined ? 'GET' : 'POST', body: on === undefined ? undefined : JSON.stringify({ on }) }))
+  const nextFlag = (await got.json()) as { on: boolean }
+  return new Response(JSON.stringify({ master: env.PUBLIC_OVERFLOW === 'runtime', on: nextFlag.on }), {
+    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+  })
 }
 
 /** Per isolate, in memory only: see PostLimiter. */
@@ -418,6 +540,8 @@ export class RoomDO {
 
   /** Only on the registry instance: the counts, loaded from storage on first use. */
   private registryReady: Promise<RoomRegistry> | null = null
+  /** Only on the registry instance: the overflow runtime flag (off unless set by /overflow). */
+  private overflowReady: Promise<boolean> | null = null
   /** Only on the registry instance: when the counts were last stored (ms), see ACTIVE_SAVE_MS. */
   private countsSavedAt = -Infinity
   /** Only on the registry instance: when the last presence snapshot was written (ms). */
@@ -474,14 +598,36 @@ export class RoomDO {
   private readonly rows = new RowBudget(ROOM_ROWS_PER_MINUTE, () => Date.now(), { writeDataPoint: (p) => this.env.ANALYTICS?.writeDataPoint(p) },
     (error) => logError('error', error, { where: 'analytics', room: this.tag() }))
 
-  /** The registry instance's two requests; see REGISTRY_ID. */
+  /** The registry instance's requests; see REGISTRY_ID. */
   private async registryFetch(req: Request, path: string): Promise<Response> {
     this.registryReady ??= this.state.storage.get<Record<string, RegistryEntry>>('counts').then(saved => new RoomRegistry(saved))
+    this.overflowReady ??= this.state.storage.get<boolean>('overflow').then(on => on === true)
     const registry = await this.registryReady
+    if (path === '/assign' && req.method === 'POST') {
+      // Overflow off (the default): draining. New arrivals go to the base room and nothing is
+      // reserved; a returning player still goes back to an overflow room that exists.
+      const open = await this.overflowReady
+      const body = (await req.json().catch(() => null)) as Partial<AssignRequest> | null
+      const base = isPublicBase(body?.base) ? body.base : PUBLIC_BASE
+      const cap = typeof body?.cap === 'number' && Number.isInteger(body.cap) && body.cap > 0 ? body.cap : MAX_ROOM_PLAYERS
+      const seat = registry.assign({ base, prefer: body?.prefer ?? null, full: body?.full ?? null, cap, open }, Date.now())
+      return new Response(seat, { headers: { 'x-overflow': open ? 'on' : 'off' } })
+    }
+    if (path === '/overflow') {
+      if (req.method === 'POST') {
+        const body = (await req.json().catch(() => null)) as { on?: unknown } | null
+        if (typeof body?.on === 'boolean') {
+          await this.state.storage.put('overflow', body.on)
+          this.overflowReady = Promise.resolve(body.on)
+          logEvent('overflow', { on: body.on })
+        }
+      }
+      return new Response(JSON.stringify({ on: await this.overflowReady }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
+    }
     if (path === '/report' && req.method === 'POST') {
-      const body = (await req.json().catch(() => null)) as { room?: unknown; players?: unknown; recipeId?: unknown; active?: unknown; channel?: unknown } | null
+      const body = (await req.json().catch(() => null)) as { room?: unknown; players?: unknown; recipeId?: unknown; active?: unknown; held?: unknown; channel?: unknown } | null
       if (body && typeof body.room === 'string' && typeof body.players === 'number') {
-        const durability = registry.report(body.room, body.players, Date.now(), body.recipeId, body.active)
+        const durability = registry.report(body.room, body.players, Date.now(), body.recipeId, body.active, body.held)
         this.noteChannel(body.room, body.players, body.channel)
         this.presenceSnapshot(registry)
         if (durability === 'save' || (durability === 'later' && Date.now() - this.countsSavedAt >= ACTIVE_SAVE_MS)) {
@@ -498,8 +644,8 @@ export class RoomDO {
 
   async fetch(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname
-    if (path === '/report' || path === '/totals' || path === '/presence') return this.registryFetch(req, path)
-    const name = roomName(new URL(req.url).searchParams.get('room'))
+    if (path === '/report' || path === '/totals' || path === '/presence' || path === '/assign' || path === '/overflow') return this.registryFetch(req, path)
+    const name = roomNameFor(req)
     const room = this.ensureRoom(name)
     const pair = new WebSocketPair()
     const server = pair[1]

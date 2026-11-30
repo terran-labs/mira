@@ -43,7 +43,7 @@ describe('what is written, and what never is', () => {
   // Bug: a room name (people type them) reaching the dataset, or two branches classifying the
   // same room differently (overflow lobby#2, per-planet public-<recipe>, universes p-...).
   it('classifies rooms by kind, never by name', () => {
-    for (const n of ['lobby', 'lobby#2', 'lobby#64', 'public-alpine', 'public-desert-dunes']) expect(roomKind(n)).toBe('public')
+    for (const n of ['lobby', 'lobby#2', 'lobby#64', 'public-alpine', 'public-alpine#2', 'public-desert-dunes', 'public-desert-dunes#3']) expect(roomKind(n)).toBe('public')
     expect(roomKind('p-' + 'a1'.repeat(11))).toBe('universe')
     for (const n of ['friends', 'lobby-2', 'p-short', 'public-', 'publicalpine', 'p-' + 'A'.repeat(22)]) expect(roomKind(n)).toBe('private')
   })

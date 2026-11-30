@@ -1,8 +1,8 @@
 import { PRESENCE_REFRESH_MS } from './registry'
 import type { RecipeId } from '../shared/recipes'
 
-/** `active`: connected players not paused (server/room.ts presence); absent from older rooms. */
-export interface RoomPresenceReport { room: string; players: number; active?: number; recipeId: RecipeId | null; channel?: string }
+/** `active`: connected players not paused; `held`: places kept for dropped players (public room overflow). */
+export interface RoomPresenceReport { room: string; players: number; active?: number; held?: number; recipeId: RecipeId | null; channel?: string }
 interface Pending { report: RoomPresenceReport; core: string; active: number | undefined }
 
 /**
@@ -34,7 +34,7 @@ export class PresenceReporter {
     private readonly failed: (error: unknown) => void = () => {}) {}
 
   report(report: RoomPresenceReport, seed: unknown): Promise<void> {
-    this.latest = { report: { ...report }, core: JSON.stringify([report.players, report.recipeId, seed]), active: report.active }
+    this.latest = { report: { ...report }, core: JSON.stringify([report.players, report.held ?? 0, report.recipeId, seed]), active: report.active }
     if (this.running) return this.running
     if (this.now() < this.retryAt || !this.due(this.latest)) return Promise.resolve()
     this.running = this.flush().finally(() => { this.running = null })

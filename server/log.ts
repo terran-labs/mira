@@ -31,7 +31,12 @@ export function logError(event: string, error: unknown, fields: LogFields = {}):
  * synchronous code), and computed once per room.
  */
 export function roomTag(name: string): string {
-  return name === PUBLIC_ROOM ? 'public' : sha256Hex(name).slice(0, 8)
+  if (name === PUBLIC_ROOM) return 'public'
+  const lobbyOverflow = /^lobby#(\d{1,2})$/.exec(name)
+  if (lobbyOverflow) return `public-${lobbyOverflow[1]}`
+  const planetOverflow = /^public-([a-z0-9]{1,24})#(\d{1,2})$/.exec(name)
+  if (planetOverflow) return `public-${planetOverflow[1]}-${planetOverflow[2]}`
+  return sha256Hex(name).slice(0, 8)
 }
 
 const K = new Uint32Array([

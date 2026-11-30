@@ -14,7 +14,7 @@ binding = "ASSETS"
 # because their names are not content hashed and a frozen page must get its own copies.
 # /webgpu-present-test.html: the default html_handling would answer it with a 307 to the
 # extensionless address; the Worker serves the file itself, at its own address (server/worker.ts).
-run_worker_first = ["/ws", "/status", "/presence", "/", "/index.html", "/build.json", "/models/*", "/v/*", "/webgpu-present-test.html", "/e"]
+run_worker_first = ["/ws", "/status", "/presence", "/", "/index.html", "/build.json", "/models/*", "/v/*", "/webgpu-present-test.html", "/e", "/overflow"]
 
 # Launch analytics (server/analytics.ts): rows written by the room objects, the registry and
 # POST /e into Workers Analytics Engine. The dataset is created on the first write. Query it
@@ -60,5 +60,8 @@ required = ["CREATOR_KEY_SHA256"]
 # Names only the creator may take (server/creator.ts), comma separated; empty reserves none.
 # Applies only while the CREATOR_KEY_SHA256 secret is set (`wrangler secret put`, see
 # tools/creator-key.mjs). The owner: "I will be the only Aubrey" (25 Nov 2026).
+# Public room overflow (server/registry.ts PublicSeats): "runtime" lets the runtime flag decide;
+# anything else ("off") keeps single-room behaviour without asking the registry.
 [vars]
 CREATOR_RESERVED_NAMES = "Aubrey"
+PUBLIC_OVERFLOW = "runtime"

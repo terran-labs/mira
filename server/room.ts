@@ -464,7 +464,7 @@ export class Room {
     const value = (id: string) => this.values.get(id) ?? registry.get(id)?.def.default
     let active = 0
     for (const p of this.players.values()) if (!p.heldUntil && !this.isPaused(p)) active++
-    return { players: this.playerCount - this.heldCount, active,
+    return { players: this.playerCount - this.heldCount, active, held: this.heldCount,
       recipeId: recipeIdForLook(value('terrain.look')), seed: value('world.seed') ?? null }
   }
 
@@ -1048,7 +1048,8 @@ export class Room {
     if (this.players.size >= this.maxPlayers) {
       // Launch analytics: a refusal is a handoff into a parallel universe for current clients.
       this.track('room_full', { ...commonOfHello(msg, this.geo.get(peer) ?? NO_GEO), recipe: this.presence().recipeId ?? '', roomKind: roomKind(this.name) })
-      this.sendTo(peer, { type: 'error', message: 'room is full' })
+      // An overflow public room ("lobby#2" or "public-alpine#2") names itself, for a client's one retry (full=).
+      this.sendTo(peer, { type: 'error', message: 'room is full', ...(this.name.includes('#') ? { room: this.name } : {}) })
       peer.close(4001, 'full')
       return
     }

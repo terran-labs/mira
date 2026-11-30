@@ -140,7 +140,7 @@ export class RowBudget {
  * universe ("p-" and 22 base-36 characters, src/net/parallel.ts). Anything else is private.
  */
 export function roomKind(name: string): 'public' | 'universe' | 'private' {
-  if (name === 'lobby' || /^lobby#\d{1,2}$/.test(name) || /^public-[a-z0-9-]{1,24}$/.test(name)) return 'public'
+  if (name === 'lobby' || /^lobby#\d{1,2}$/.test(name) || /^public-[a-z0-9-]{1,24}(?:#\d{1,2})?$/.test(name)) return 'public'
   if (/^p-[a-z0-9]{22}$/.test(name)) return 'universe'
   return 'private'
 }
