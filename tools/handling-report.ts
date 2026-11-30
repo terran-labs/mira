@@ -23,7 +23,7 @@ import type { HandlingPreset } from '../shared/presets'
 import '../src/world/terrain/settings'
 import { FIXED_DT, initPhysics } from '../src/core/physics'
 import { BUGGY_PRESETS } from '../src/vehicles/buggyParams'
-import { JET_PRESETS } from '../src/vehicles/Jet'
+import { JET_PRESETS, jetNeutralThrottle } from '../src/vehicles/Jet'
 import * as buggy from '../tests/vehicles/miraScenarios'
 import { onGround } from '../tests/vehicles/groundScenarios'
 import * as jet from '../tests/vehicles2/jetScenarios'
@@ -264,11 +264,20 @@ async function jetReport(world?: () => void): Promise<VehicleReport> {
   const at = <T>(scenario: () => T | Promise<T>, setup?: () => void) => atWorld(scenario, () => { world?.(); setup?.() })
   const top = settle(await at(() => jet.flightSpeedTrace()), FIXED_DT)
   const vector = Number(preset?.values['jet.vectorResponse'] ?? params.get('jet.vectorResponse')!.def.default)
+  const neutral = Number(preset?.values['jet.neutralThrottle'] ?? jetNeutralThrottle.def.default)
+  const cruise = await at(() => jet.steadyFlightSpeed(neutral))
+  const full = await at(() => jet.steadyFlightSpeed(1))
   const hover = await at(jet.hoverClimb)
   const detail: Figure[] = [
     fig('Hover, full lift: climb after 1 s', 'm/s', hover.up),
     fig('Hover, full descend: sink after 1 s', 'm/s', -hover.down),
     fig(`Flight speed after ${(100 * FIXED_DT).toFixed(2)} s from rest, full thrust`, 'm/s', await at(() => jet.flightSpeedAfter(100))),
+    fig('Cruise speed (neutral throttle, 500 m)', 'm/s', cruise),
+    fig('Full-throttle speed (500 m)', 'm/s', full),
+    fig('Turn radius at cruise (70 deg bank)', 'm', await at(() => jet.bankedTurnRadius(cruise, neutral))),
+    fig('Turn radius at full throttle (70 deg bank)', 'm', await at(() => jet.bankedTurnRadius(full, 1))),
+    fig('Loop radius at cruise (full pitch-up)', 'm', await at(() => jet.loopRadius(cruise, 1, neutral))),
+    fig('Loop radius at full throttle (full pitch-up)', 'm', await at(() => jet.loopRadius(full, 1, 1))),
   ]
   detail.push(fig('Vectoring at 12 m/s: pitch rate', 'deg/s', await at(() => jet.vectorRate('y', vector))))
   detail.push(fig('Vectoring at 12 m/s: yaw rate', 'deg/s', await at(() => jet.vectorRate('w', vector))))

@@ -18,8 +18,8 @@ export const jetHoverDrag = defineParam({id:'jet.hoverDrag',label:'Hover drag',g
  * The default puts full throttle near 110 m/s and hands-off half throttle near 55.
  */
 export const jetDrag = defineParam({id:'jet.drag',label:'Flight drag',group:'Jet',scope:'world',default:.0029,min:.0001,max:.01,step:.0001})
-export const jetSteer = defineParam({id:'jet.steer',label:'Steering',group:'Jet',scope:'world',default:20,min:5,max:35,step:1})
-export const jetLift = defineParam({id:'jet.lift',label:'Lift',group:'Jet',scope:'world',default:.5,min:.1,max:.9,step:.01})
+export const jetSteer = defineParam({id:'jet.steer',label:'Steering',group:'Jet',scope:'world',default:28,min:5,max:45,step:1})
+export const jetLift = defineParam({id:'jet.lift',label:'Lift',group:'Jet',scope:'world',default:.75,min:.1,max:.9,step:.01})
 /**
  * Pitch and roll authority of the reaction thrusters in a vacuum, in the units of the control
  * surfaces' authority (which reach about 0.86 at the stall speed at sea level). Scaled by the
@@ -29,8 +29,9 @@ const JET_THRUSTER_AUTHORITY=.85
 /** Per second: how fast the moving parts follow the stick (the input smoothing's rate, Vhicl.cs 269). */
 const CONTROL_GLIDE=10
 /**
- * The angles of attack (radians) the weathervane leaves alone in pitch: the flow up to this far
- * above the nose (the original's lift coefficient saturates at 0.3) or this far below it.
+ * The angles of attack (radians) the weathervane leaves alone in pitch: positive lift AoA
+ * (nose above the velocity vector, local.y < 0 and pitchError < 0, where the original's lift
+ * coefficient saturates at 0.3) and negative AoA (flow above the nose, pitchError > 0).
  */
 const JET_LIFT_BAND_ABOVE=.3
 const JET_LIFT_BAND_BELOW=.05
@@ -58,11 +59,11 @@ export const jetNeutralThrottle = defineParam<number>({id:'jet.neutralThrottle',
  *  - roll level: brings the wings level when no roll is held.
  *  - turn yaw: the rudder A and D add to their roll, for a coordinated turn.
  */
-export const jetWeathervane = defineParam<number>({id:'jet.weathervane',label:'Weathervane',group:'Jet',scope:'world',default:6,min:0,max:20,step:.5})
-export const jetPitchDamping = defineParam<number>({id:'jet.pitchDamping',label:'Pitch damping',group:'Jet',scope:'world',default:3,min:0,max:10,step:.25})
-export const jetRollDamping = defineParam<number>({id:'jet.rollDamping',label:'Roll damping',group:'Jet',scope:'world',default:2,min:0,max:10,step:.25})
+export const jetWeathervane = defineParam<number>({id:'jet.weathervane',label:'Weathervane',group:'Jet',scope:'world',default:7,min:0,max:20,step:.5})
+export const jetPitchDamping = defineParam<number>({id:'jet.pitchDamping',label:'Pitch damping',group:'Jet',scope:'world',default:1.5,min:0,max:10,step:.25})
+export const jetRollDamping = defineParam<number>({id:'jet.rollDamping',label:'Roll damping',group:'Jet',scope:'world',default:2.75,min:0,max:10,step:.25})
 export const jetRollLevel = defineParam<number>({id:'jet.rollLevel',label:'Roll levelling',group:'Jet',scope:'world',default:1.5,min:0,max:6,step:.25})
-export const jetTurnYaw = defineParam<number>({id:'jet.turnYaw',label:'Coordinated turn yaw',group:'Jet',scope:'world',default:1,min:0,max:4,step:.1})
+export const jetTurnYaw = defineParam<number>({id:'jet.turnYaw',label:'Coordinated turn yaw',group:'Jet',scope:'world',default:1.2,min:0,max:4,step:.1})
 /**
  * Entering flight below flying speed: the hover lift fades out as airspeed rises to this share
  * of the stall speed, and vertical speed is damped meanwhile, so switching to flight while
@@ -82,11 +83,11 @@ export const jetDescentRate = defineParam<number>({id:'jet.descentRate',label:'H
 // aerodynamic control torques.
 export const jetVectorResponse = defineParam<number>({id:'jet.vectorResponse',label:'Thrust vectoring',group:'Jet',scope:'world',default:.3,min:.1,max:1,step:.05})
 /** Handling presets for the Jet's Handling dropdown. Default is the settings above. */
-const JET_HANDLING = ['jet.steer', 'jet.controlResponse', 'jet.vectorResponse', 'jet.stall', 'jet.lift', 'jet.flightThrust']
+const JET_HANDLING = ['jet.steer', 'jet.controlResponse', 'jet.vectorResponse', 'jet.stall', 'jet.lift', 'jet.flightThrust', 'jet.pitchDamping', 'jet.rollDamping']
 export const JET_PRESETS = definePresets('Jet', [
   defaultPreset(JET_HANDLING, 'Default', 'The standard jet.'),
-  { name: 'Gentle', description: 'Softer controls and a lower stall speed: easier to fly slowly and to keep level, and slower in a straight line.', values: { 'jet.steer': 14, 'jet.controlResponse': 0.5, 'jet.vectorResponse': 0.2, 'jet.stall': 14, 'jet.lift': 0.6, 'jet.flightThrust': 1.5 } },
-  { name: 'Sharp', description: 'Quick controls, strong thrust vectoring and more thrust: it snaps round and climbs hard, and stalls a little sooner.', values: { 'jet.steer': 28, 'jet.controlResponse': 1, 'jet.vectorResponse': 0.6, 'jet.stall': 22, 'jet.lift': 0.5, 'jet.flightThrust': 2.5 } },
+  { name: 'Gentle', description: 'Softer controls and a lower stall speed: easier to fly slowly and to keep level, and slower in a straight line.', values: { 'jet.steer': 18, 'jet.controlResponse': 0.5, 'jet.vectorResponse': 0.2, 'jet.stall': 14, 'jet.lift': 0.75, 'jet.flightThrust': 1.5, 'jet.pitchDamping': 2.5, 'jet.rollDamping': 2.25 } },
+  { name: 'Sharp', description: 'Quick controls, strong thrust vectoring and more thrust: it snaps round and climbs hard, and stalls a little sooner.', values: { 'jet.steer': 34, 'jet.controlResponse': 1, 'jet.vectorResponse': 0.6, 'jet.stall': 20, 'jet.lift': 0.88, 'jet.flightThrust': 2.5, 'jet.pitchDamping': 2.0, 'jet.rollDamping': 3.25 } },
 ])
 /**
  * Q and E work the jet's lift and thrust axis: lift and lower in hover mode, more and less
@@ -377,15 +378,16 @@ export class Jet extends Vehicle {
     const mass=this.body.mass(),density=this.atmosDensity/1.225
     const airAuthority=lerp(0,1,speed/jetStall.value*.7)*this.atmosDensity
     const w=new THREE.Vector3().copy(this.body.angvel()).applyQuaternion(inv)
-    // Weathervane: nose toward the airflow. Pitch error is the flow's angle above the nose,
-    // yaw error its angle to the right; both read the whole circle, so a tail-first jet turns
-    // round. Stronger with airspeed (squared up to the stall speed). In pitch it leaves alone
-    // the band of angle of attack the wings fly in (VhiclJet.cs 178: lift grows to 0.3), so
-    // ordinary flight keeps its lift and only a stall or worse is pulled back.
+    // Weathervane: nose toward the airflow. Pitch error is the flow's angle above the nose
+    // (negative when nose is pitched up for positive lift), yaw error its angle to the right;
+    // both read the whole circle, so a tail-first jet turns round. Stronger with airspeed
+    // (squared up to the stall speed). In pitch it leaves alone the wing's lift band
+    // ([-0.3, +0.05] rad, VhiclJet.cs 178: lift grows to 0.3), so positive-AoA turns keep
+    // their lift and only a stall or worse is pulled back.
     if(speed>1){
       const vane=jetWeathervane.value*mass*Math.min(1,(speed/jetStall.value)**2)*density
       const pitchError=Math.atan2(local.y,-local.z)
-      out.x+=vane*(pitchError-clamp(pitchError,-JET_LIFT_BAND_BELOW,JET_LIFT_BAND_ABOVE))
+      out.x+=vane*(pitchError-clamp(pitchError,-JET_LIFT_BAND_ABOVE,JET_LIFT_BAND_BELOW))
       out.y-=vane*Math.atan2(local.x,-local.z)
     }
     // Rate damping, scaled like the control surfaces.

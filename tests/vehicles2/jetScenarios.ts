@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { FIXED_DT } from '../../src/core/physics'
-import { Jet, jetVectorResponse } from '../../src/vehicles/Jet'
+import { Jet, jetNeutralThrottle, jetVectorResponse } from '../../src/vehicles/Jet'
 import { harness } from './harness'
 import { worldGravity } from '../../shared/params'
 
@@ -36,7 +36,7 @@ export const vectorRate = (axis: 'y' | 'w', vector: number) => {
       h.step(v, 2)
       v.body.setLinvel({ x: 0, y: 0, z: -12 }, true); v.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
       v.input[axis] = -1
-      h.step(v, 50)
+      h.step(v, 20)
       const w = v.body.angvel()
       return Math.hypot(w.x, w.y, w.z) * 180 / Math.PI
     })
@@ -71,16 +71,74 @@ export const hoverClimb = () => {
   return { up: run(1), down: run(-1) }
 }
 
-/** In flight at `speed` m/s, nose pitched up at full input for `seconds`: turn radius v / pitch rate (m). */
-export const loopRadius = (speed = 60, seconds = 1) =>
+/** Steady flight speed (m/s) at `throttle` held level at `altitude` for `seconds`. */
+export const steadyFlightSpeed = (throttle = jetNeutralThrottle.value, altitude = 500, seconds = 45) =>
+  withJet(altitude, (v, h) => {
+    v.input.special = true; v.input.z = throttle
+    for (let t = 0; t < seconds; t += FIXED_DT) {
+      h.step(v)
+      const l = v.body.linvel()
+      v.body.setLinvel({ x: l.x, y: 0, z: l.z }, true)
+    }
+    return jetSpeed(v)
+  })
+
+/** In flight at `speed` m/s and `throttle`, nose pitched up at full input for `seconds`: turn radius v / pitch rate (m). */
+export const loopRadius = (speed = 60, seconds = 1, throttle = 1) =>
   withJet(1500, (v, h) => {
-    v.input.special = true; v.input.z = 1
+    v.input.special = true; v.input.z = throttle
     h.step(v)
     v.body.setLinvel({ x: 0, y: 0, z: -speed }, true)
     v.input.y = -1
     h.step(v, Math.round(seconds / FIXED_DT))
     const w = v.body.angvel(), rate = Math.hypot(w.x, w.y, w.z)
     return rate > 1e-6 ? jetSpeed(v) / rate : Infinity
+  })
+
+/**
+ * Horizontal turn radius (m) in a sustained banked turn at `bankDeg` with full pitch-up pull.
+ * Integrates horizontal distance and heading change after a 0.4 s entry up to 180 deg.
+ */
+export const bankedTurnRadius = (speed: number, throttle: number, bankDeg = 70, seconds = 5) =>
+  withJet(500, (v, h) => {
+    v.input.special = true; v.input.z = throttle
+    h.step(v)
+    const q0 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, -1), bankDeg * Math.PI / 180)
+    v.body.setRotation({ x: q0.x, y: q0.y, z: q0.z, w: q0.w }, true)
+    v.body.setLinvel({ x: 0, y: 0, z: -speed }, true)
+    const worldUp = new THREE.Vector3(0, 1, 0)
+    const fwd = new THREE.Vector3(), up = new THREE.Vector3(), levelUp = new THREE.Vector3(), levelRight = new THREE.Vector3()
+    const inv = new THREE.Quaternion(), wLoc = new THREE.Vector3(), q = new THREE.Quaternion()
+    let hdgPrev = 0, totalHdg = 0, dist = 0, started = false
+    const steps = Math.round(seconds / FIXED_DT)
+    for (let i = 0; i < steps; i++) {
+      const r = v.body.rotation()
+      q.set(r.x, r.y, r.z, r.w); inv.copy(q).invert()
+      fwd.set(0, 0, -1).applyQuaternion(q)
+      up.set(0, 1, 0).applyQuaternion(q)
+      levelUp.copy(worldUp).addScaledVector(fwd, -worldUp.dot(fwd)).normalize()
+      levelRight.crossVectors(fwd, levelUp).normalize()
+      const bank = Math.atan2(up.dot(levelRight), up.dot(levelUp)) * 180 / Math.PI
+      const av = v.body.angvel()
+      wLoc.set(av.x, av.y, av.z).applyQuaternion(inv)
+      v.input.x = THREE.MathUtils.clamp((bankDeg - bank) * 0.04 + wLoc.z * 0.4, -1, 1)
+      v.input.y = -1
+      h.step(v)
+      const t = (i + 1) * FIXED_DT
+      const l = v.body.linvel()
+      if (t >= 0.4 && Math.abs(totalHdg) < Math.PI) {
+        const hdg = Math.atan2(l.x, -l.z)
+        if (started) {
+          let dh = hdg - hdgPrev
+          while (dh > Math.PI) dh -= 2 * Math.PI
+          while (dh < -Math.PI) dh += 2 * Math.PI
+          totalHdg += dh
+          dist += Math.hypot(l.x, l.z) * FIXED_DT
+        }
+        hdgPrev = hdg; started = true
+      }
+    }
+    return Math.abs(totalHdg) > 0.1 ? dist / Math.abs(totalHdg) : Infinity
   })
 
 /** Flight at `speed` m/s with brakes held and no thrust: metres travelled until under 1 m/s (or after 60 s). */

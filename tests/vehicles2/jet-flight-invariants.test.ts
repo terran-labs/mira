@@ -118,3 +118,24 @@ describe.each([['default', undefined], ['the original authority 1', 1]] as const
     }
   })
 })
+
+describe('jet weathervane lift band', () => {
+  // Bug: inverted lift-band clamp fought positive-AoA pull-ups above 2.86 deg instead of leaving the wing lift band free up to 0.30 rad.
+  it('leaves positive-lift angles of attack inside 0.30 rad free and pulls back stalls and negative angles', () => {
+    const p = pilot({ y: 600, vz: 60, flight: true })
+    try {
+      const rot = new THREE.Quaternion().copy(p.v.body.rotation())
+      p.v.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+      const atAoA = (deg: number) => {
+        const rad = deg * Math.PI / 180
+        const vel = new THREE.Vector3(0, -Math.sin(rad), -Math.cos(rad)).multiplyScalar(60).applyQuaternion(rot)
+        p.v.body.setLinvel({ x: vel.x, y: vel.y, z: vel.z }, true)
+        p.v.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+        return p.v.stabilityTorque().x
+      }
+      expect(atAoA(10)).toBeCloseTo(0, 5)
+      expect(atAoA(30)).toBeLessThan(0)
+      expect(atAoA(-10)).toBeGreaterThan(0)
+    } finally { p.done() }
+  })
+})

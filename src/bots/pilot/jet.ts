@@ -22,7 +22,7 @@
 import * as THREE from 'three/webgpu'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
-import { hoverRightingTorque, jetControlResponse, jetDrag, jetFlightThrust, jetSteer } from '../../vehicles/Jet'
+import { hoverRightingTorque, jetControlResponse, jetDrag, jetFlightThrust, jetLift, jetSteer } from '../../vehicles/Jet'
 import { FIXED_DT } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
@@ -80,8 +80,8 @@ const HOVER_ANGULAR_DRAG = 2
 /** Forward flight torque per unit input at full authority (Jet.ts: mass x jet.steer x .2 or .75 x jet.controlResponse), read live. */
 const flightPitchTorque = () => 200 * jetSteer.value * .2 * jetControlResponse.value
 const flightRollTorque = () => 200 * jetSteer.value * .75 * jetControlResponse.value
-/** Lift per (m/s)^2 per unit of angle of attack near sea level: jet.lift .5 * 1.225 * 15. */
-const LIFT_PER_V2 = .5 * 1.225 * 15
+/** Lift per (m/s)^2 per unit of angle of attack near sea level: jet.lift * 1.225 * 15, read live. */
+const liftPerV2 = () => jetLift.value * 1.225 * 15
 /** Body origin height when resting on the deployed landing gear, at the jet's design size. */
 const GEAR_HEIGHT_AT_DESIGN = 1.3
 const DEG = Math.PI / 180
@@ -316,7 +316,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const turnRate = clamp(err * .6, -tune.maxTurnRate, tune.maxTurnRate)
     const bank = clamp(Math.atan(speed * turnRate / g), -tune.maxBank * DEG, tune.maxBank * DEG)
     // Angle of attack that carries the weight in this bank, plus the climb correction.
-    const need = Math.asin(Math.min(.3, mass * g / (Math.cos(bank) * LIFT_PER_V2 * speed * speed)))
+    const need = Math.asin(Math.min(.3, mass * g / (Math.cos(bank) * liftPerV2() * speed * speed)))
     const alpha = clamp(need + gammaError * .8 + gammaIntegral, -.1, .3)
     // Wanted flight path, its unbanked up and right, then bank and angle of attack.
     fd.set(hx * Math.cos(gammaWant), Math.sin(gammaWant), hz * Math.cos(gammaWant))
