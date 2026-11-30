@@ -20,6 +20,7 @@ import { camMode } from '../../core/ChaseCamera'
 import { easeWake, submergedFraction, verticalHalfExtent, wakePresence } from './waterEffectsMath'
 import { AcrossSurface, trackedAcrossWater } from './acrossSurface'
 import { syncWaterHalves } from './sideOfSurface'
+import { submergedThrusters } from '../../vehicles/thrusterOutlets'
 
 /** Heights (m) of a hovercraft's hull and of a jet above the liquid where they stop disturbing it. */
 const HOVER_REACH=6,JET_REACH=5
@@ -176,6 +177,7 @@ export class WaterEffects implements System {
       const medium=cameraMedium();this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
     }
     this.trailBubbles(dt)
+    this.thrusterBubbles(dt)
     this.sinkInLava()
     this.bubbles.update(dt,waterUnderwater.value)
     this.sortAcrossSurface()
@@ -242,6 +244,15 @@ export class WaterEffects implements System {
     if(terrain.liquidKindAt?.(p.x,p.z)!=='water'||!((terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)>p.y+.4))return
     const v=body.linvel()
     this.bubbles.trail(p.x-v.x*.08,p.y,p.z-v.z*.08,Math.hypot(v.x,v.y,v.z),dt)
+  }
+  /** Every submerged thruster near enough to matter sheds bubbles along its jet (issue 81). */
+  private thrusterBubbles(dt:number){
+    if(!waterUnderwater.value||!submergedThrusters.size)return
+    const eye=this.game.camera.position
+    for(const source of submergedThrusters)source.forEachOutlet((x,y,z,dx,dy,dz,reach,power)=>{
+      // The field keeps bubbles within 12 m of the eye only.
+      if((x-eye.x)**2+(y-eye.y)**2+(z-eye.z)**2<196)this.bubbles.jet(x,y,z,dx,dy,dz,reach,power,dt)
+    })
   }
   private readonly unfollow:()=>void
   private get player():Vehicle {return this.slot.current}

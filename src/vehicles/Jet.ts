@@ -485,7 +485,9 @@ export class Jet extends Vehicle {
     const i=this.input,still=this.zorbed||this.object.userData.materializing===true
     this.controlTarget.set(still?0:clamp(-i.y,-1,1),still?0:clamp(i.x,-1,1),still?0:clamp(this.hoverMode?i.x+i.w:i.w,-1,1))
     this.controls.lerp(this.controlTarget,1-Math.exp(-dt*CONTROL_GLIDE))
-    this.model.update(this.gearAmount, Math.max(0, this.smoothed.z), this.controls, this.hoverMode)
+    this.model.update(this.gearAmount, Math.max(0, this.smoothed.z), this.controls, this.hoverMode, dt)
+    // Under water each thruster turns to a propulsor as it goes under (issue 81).
+    this.model.plume.setWater(this.terrain, dt)
     // A ball carries its vehicle; even idle thrust must stay dark inside it.
     this.model.plume.mesh.visible = !this.zorbed
   }

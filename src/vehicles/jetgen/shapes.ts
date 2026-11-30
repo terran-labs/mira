@@ -15,6 +15,14 @@ export interface Piece { mat: Mat; geometry: THREE.BufferGeometry }
 export interface Leg { hinge: [number, number, number]; fold: 'aft' | 'fore' | 'in' }
 /** Feet rest at this height, the underside of the current jet's landing-gear collider. */
 export const GROUND_Y = -1.283
+/**
+ * The main thruster's four vectoring petals (NextJet): how far they reach past the lip they
+ * hinge on, in metres, and how narrow their exit is as a share of the lip. The boom collars:
+ * how far they reach past the lip and their exit's share of the nozzle radius. The thrust plume
+ * (JetPlume) fits its cones inside these, so both read them from here.
+ */
+export const PETAL = { length: .34, exit: .78 } as const
+export const COLLAR = { reach: .25, exit: .86 } as const
 
 const V = THREE.Vector3
 
@@ -128,7 +136,7 @@ export class Builder {
   readonly hover: [number, number, number][] = []
   /** Rear nozzles: position and half size, for effects. */
   readonly nozzles: { x: number; y: number; z: number; r: number }[] = []
-  /** Exit of the main thruster: centre and half size. Four vectoring vanes hinge on its lip. */
+  /** Exit of the main thruster: centre and half size. Four vectoring vanes hinge on its lip (DEFLECTOR). */
   gimbal?: { y: number; z: number; halfWidth: number; halfHeight: number }
   private fus: number[][] = []
   /**

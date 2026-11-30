@@ -1,4 +1,4 @@
-import type { Builder } from './shapes'
+import { COLLAR, PETAL, type Builder } from './shapes'
 
 /**
  * The one jet the game ships: the Hexring Mk2 the owner approved on 15 November 2026.
@@ -47,11 +47,14 @@ const WING_TIP = WING[WING.length - 1]
  * tests/vehicles2/game-jet.test.ts, so a change of design cannot leave a plume hanging in space.
  */
 export const MK2_FITTINGS = {
-  /** Rear nozzle exits: the pod's and the two booms'. */
+  /**
+   * Rear nozzle exits: the pod's and the two booms'. Each carries the deflector on its lip that
+   * the plume must fit inside (PlumeFittings): the main thruster's petals, the booms' collars.
+   */
   nozzles: [
-    { x: 0, y: POD[POD.length - 1][4], z: POD[POD.length - 1][0], r: POD[POD.length - 1][1] },
-    { x: BOOM_X, y: BOOM[BOOM.length - 1][4], z: BOOM[BOOM.length - 1][0], r: BOOM[BOOM.length - 1][1] },
-    { x: -BOOM_X, y: BOOM[BOOM.length - 1][4], z: BOOM[BOOM.length - 1][0], r: BOOM[BOOM.length - 1][1] },
+    { x: 0, y: POD[POD.length - 1][4], z: POD[POD.length - 1][0], r: POD[POD.length - 1][1], deflector: { reach: PETAL.length, exit: PETAL.exit } },
+    { x: BOOM_X, y: BOOM[BOOM.length - 1][4], z: BOOM[BOOM.length - 1][0], r: BOOM[BOOM.length - 1][1], deflector: { reach: COLLAR.reach, exit: COLLAR.exit } },
+    { x: -BOOM_X, y: BOOM[BOOM.length - 1][4], z: BOOM[BOOM.length - 1][0], r: BOOM[BOOM.length - 1][1], deflector: { reach: COLLAR.reach, exit: COLLAR.exit } },
   ],
   /** Belly hover ports: under the nose and under each boom. */
   ports: [{ x: 0, y: -.262, z: -1.74, r: .24 }, { x: BOOM_X, y: -.39, z: 1.16, r: .16 }, { x: -BOOM_X, y: -.39, z: 1.16, r: .16 }],

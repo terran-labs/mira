@@ -18,7 +18,8 @@ describe('human neutral flight throttle',()=>{
    expect(jetNeutralThrottle.value).toBe(.5);h.step(h.v,30)
    expect(h.v.getState().input.z).toBe(.5);expect(h.game.input.state.z).toBe(0)
    expect(h.v.body.linvel().z).toBeLessThan(-1)
-   h.v.update(1/60,1)
+   // The plume eases to the throttle (jet.plumeEase): let it settle.
+   for(let i=0;i<120;i++)h.v.update(1/60,1)
    const plume=h.v.object.getObjectByName('jet-plume')!.userData.plume
    expect(plume.x).toBeCloseTo(.65,2);expect(plume.y).toBeCloseTo(.9,2)
   }finally{h.close()}

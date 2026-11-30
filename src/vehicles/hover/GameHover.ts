@@ -5,6 +5,7 @@ import { HoverBody, type HoverSpec } from './HoverBody'
 import { HOVER_EYE } from './kit'
 import { JetPlume, createPlumeGeometry, shareable } from '../jetgen/JetPlume'
 import { defineParam } from '../../../shared/params'
+import { criticalEase as ease } from '../damp'
 
 /**
  * The hovercraft's exhaust, on the one thruster shader every vehicle shares (jetgen/JetPlume.ts):
@@ -35,17 +36,6 @@ export const hoverPadPulse = defineParam<number>({ id: 'hover.padPulse', label: 
 export const hoverThrustEase = defineParam<number>({ id: 'hover.thrustEase', label: 'Rear thrust ease, intensity (s)', group: 'Hovercraft', scope: 'world', default: .3, min: 0, max: 1.5, step: .02 })
 export const hoverVectorEase = defineParam<number>({ id: 'hover.vectorEase', label: 'Rear thrust ease, direction (s)', group: 'Hovercraft', scope: 'world', default: .25, min: 0, max: 1.5, step: .02 })
 
-/**
- * One critically damped step toward `target` over `time` seconds: exact for any frame length,
- * so it eases alike at 30 and 144 frames a second. `state` holds the value and its rate.
- */
-function ease(state: { x: number; v: number }, target: number, time: number, dt: number): number {
-  if (time <= 0) { state.x = target; state.v = 0; return target }
-  if (dt <= 0) return state.x
-  const w = 2 / time, e = Math.exp(-w * dt), x = state.x - target, k = (state.v + w * x) * dt
-  state.x = target + (x + k) * e; state.v = (state.v - w * k) * e
-  return state.x
-}
 export const hoverLiftReach = defineParam<number>({ id: 'hover.liftReach', label: 'Hover pad field depth (m)', group: 'Hovercraft', scope: 'world', default: .38, min: .12, max: 1.2, step: .02 })
 /** The rings' drift down the pad fields, rings per second. 0 since the rings bob instead (issue 9). */
 export const hoverRingSpeed = defineParam<number>({ id: 'hover.ringSpeed', label: 'Hover pad field pulse speed', group: 'Hovercraft', scope: 'world', default: 0, min: 0, max: 4, step: .05 })
@@ -114,7 +104,7 @@ export class GameHover {
     const close = this.levels[0], t = close.thruster.position
     this.rear = { x: 0, y: t.y, z: t.z + .1, r: .37, ry: .12 }
     this.liftPorts = close.ports.map(([x, y, z]) => ({ x, y, z, r: PORT_RX, rz: PORT_RZ }))
-    this.plume = new JetPlume({ nozzles: [this.rear], ports: this.liftPorts }, this.geometry())
+    this.plume = new JetPlume({ nozzles: [this.rear], ports: this.liftPorts }, this.geometry(), HOVER_SHAPE)
     this.plume.mesh.name = 'hover-thrust'
     this.object.add(this.plume.mesh)
     this.exhaust(0, 0, 2.5)
