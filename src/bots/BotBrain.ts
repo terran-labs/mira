@@ -171,6 +171,7 @@ export class BotBrain implements System {
   setPeers(vehicles: readonly Vehicle[]) { this.peers = vehicles }
   constructor(private readonly game: Game, private readonly terrain: BotTerrain, readonly vehicle: Vehicle, private localPlayer: Vehicle, readonly index = 0) {
     vehicle.isLocal = false
+    vehicle.botDriven = true
     this.lastPosition.copy(vehicle.body.translation())
     // Original VhiclBot.cs:25 staggered checks randomly. Index gives repeatable staggering.
     this.strategyTime = (index * 0.61803398875 % 1) * p.strategyInterval.value

@@ -116,6 +116,8 @@ export abstract class Vehicle implements System {
   readonly ridePosition?: THREE.Object3D
   /** True when this client simulates and owns the vehicle. */
   isLocal = true
+  /** Driven by a bot's brain (BotBrain), not a person. Assists meant to step aside for a person's own input stay on for bots. */
+  botDriven = false
   /**
    * Wind acceleration in m/s^2, applied at the centre of mass at the end of each fixed step.
    * Zero by default. The weather system (src/world/weather) sets it on the vehicles this

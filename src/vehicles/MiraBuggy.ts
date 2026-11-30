@@ -684,7 +684,8 @@ export class MiraBuggy extends Vehicle {
       // The driver wins: the assist fades as the steering input rises to buggy.steerOverride,
       // and it weakens with each wheel off the ground (last step's count), so a bounce over
       // rough ground does not swing the wheels while they cannot grip.
-      const override = buggySteerOverride.value > 0 ? Math.min(1, Math.abs(smoothed.x) / buggySteerOverride.value) : 0
+      // People only: bot pilots hold heavy lock and lean on the assist to come out of a spin.
+      const override = !this.botDriven && buggySteerOverride.value > 0 ? Math.min(1, Math.abs(smoothed.x) / buggySteerOverride.value) : 0
       const follow = buggySteerFollow.value * THREE.MathUtils.smoothstep(myVelocity, ASSIST_SPEED_MIN, ASSIST_SPEED_FULL) *
         (1 - override) * (this.wheelsGrounded / 4)
       let target = 0

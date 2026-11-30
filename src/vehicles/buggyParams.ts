@@ -221,7 +221,7 @@ export const buggySteerOverride = defineParam({
  */
 export const buggyFollowSmoothing = defineParam({
   id: 'buggy.followSmoothing', label: 'Counter-steer smoothing (s)', group: 'Buggy', scope: 'world',
-  default: 0.2, min: 0, max: 1, step: 0.01,
+  default: 0, min: 0, max: 1, step: 0.01,
 })
 /** Most the counter-steer assist may swing the front wheels, degrees. Was a fixed 45. */
 export const buggyFollowMax = defineParam({
