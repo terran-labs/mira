@@ -55,10 +55,11 @@ for (const mode of ['desktop', 'phone']) {
     for (const section of SECTIONS) {
       // Old card names still find the card that took them over.
       await search.fill(section === 'players' ? 'Players' : section)
-      assert.ok(await page.locator(`.wi-cards > [data-section=${section}]`).isVisible(), `${mode}: ${section} is found by search`)
+      // A search may finish on the next frame: wait for it, briefly.
+      assert.ok(await page.locator(`.wi-cards > [data-section=${section}]`).waitFor({ state: 'visible', timeout: 2000 }).then(() => true, () => false), `${mode}: ${section} is found by search`)
     }
     await search.fill('vehicle')
-    assert.ok(await page.locator('.wi-vehicle-picker').first().isVisible(), `${mode}: "vehicle" finds the vehicle picker`)
+    assert.ok(await page.locator('.wi-vehicle-picker').first().waitFor({ state: 'visible', timeout: 2000 }).then(() => true, () => false), `${mode}: "vehicle" finds the vehicle picker`)
     await search.fill(''); await search.blur()
     if (!touch) {
       await page.keyboard.press('Control+f')

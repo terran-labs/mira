@@ -314,9 +314,12 @@ export class Inspector {
     // One search per frame however fast the keys come (owner, 30 November 2026: search was very
     // slow on an iPhone). The work is the browser laying out the rows a search shows and hides,
     // so keystrokes inside one frame share one pass.
+    // The first key searches at once; keys that follow within the same frame share one pass.
     this.element.querySelector<HTMLInputElement>('.wi-search')!.addEventListener('input', event => {
       this.pendingQuery = (event.target as HTMLInputElement).value
-      if (!this.searchFrame) this.searchFrame = requestAnimationFrame(() => { this.searchFrame = 0; this.search(this.pendingQuery) })
+      if (this.searchFrame) return
+      this.search(this.pendingQuery)
+      this.searchFrame = requestAnimationFrame(() => { this.searchFrame = 0; this.search(this.pendingQuery) })
     })
     // Typing here must not drive the vehicle.
     this.element.addEventListener('keydown', event => { if ((event.target as Element).matches('input[type=search], textarea, input[type=number], .wi-num-edit')) event.stopPropagation() })
