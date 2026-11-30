@@ -36,15 +36,15 @@ import { graphicsLevel, levelNumber } from '../../core/quality'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { warmGear } from '../warm'
 import { CORD_CLEARANCE, drapeCord, type CordSurface } from './drape'
-import { MAX_BOTS } from '../../../shared/protocol'
+import { MAX_BOTS, MAX_ROOM_PLAYERS } from '../../../shared/protocol'
 import { hexToOklab } from '../../vehicles/tints'
 import { vehicleNightAmount } from '../../vehicles/skins/nightReadability'
 
 // TSL nodes are dynamically typed; the effect sprites use the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
 
-/** One cord for each of the default room's 16 players and every permitted bot. */
-export const TETHER_CORDS = 16 + MAX_BOTS
+/** One cord for each permitted player seat plus every permitted bot id slot. */
+export const TETHER_CORDS = MAX_ROOM_PLAYERS + MAX_BOTS
 /** Ribbon segments per cord at the mobile and desktop levels, and at level 0. */
 export const TETHER_SEGMENTS = 24
 const SEGMENTS_LOW = 12

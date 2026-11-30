@@ -1,4 +1,4 @@
-import { worldSeed } from '../../shared/params'
+import { MAX_WORLD_VEHICLES, worldSeed } from '../../shared/params'
 import { uniqueBotName } from '../ui/data/names'
 import { attachVehicleEffects } from '../vehicles/effects'
 import { Vector3, type Mesh, type Object3D } from 'three/webgpu'
@@ -83,12 +83,19 @@ export class BotManager implements System {
     else if (was) this.races.setHooks(this.raceHooks)
   }
   suspendDiagnosticPacing = false
+  private playerCount = 1
+  setPlayerCount(count: number): void {
+    this.playerCount = Math.max(1, Math.floor(Number.isFinite(count) ? count : 1))
+  }
+  get roomBotCap(): number {
+    return Math.max(0, MAX_WORLD_VEHICLES - this.playerCount)
+  }
   get vehicles(): readonly Vehicle[] { return this.bots }
-  /** What the host asked for, within the quality level's budget: never exceeded. */
+  /** What the host asked for, within the world vehicle cap and quality budget: never exceeded. */
   get requested(): number {
     // In a running game a larger level budget waits for the level to settle (BudgetHysteresis).
     const budget = botsKeepCount.value ? Infinity : this.paced ? this.budgetHold.value(qualityBudget().bots, performance.now()) : qualityBudget().bots
-    return Math.max(0, Math.min(budget, Math.floor(botCount.value)))
+    return Math.max(0, Math.min(this.roomBotCap, budget, Math.floor(botCount.value)))
   }
   private readonly budgetHold = new BudgetHysteresis()
   /** The brains, index for index with `vehicles` (chatter and rescues read and steer them). */
@@ -446,6 +453,7 @@ export class BotManager implements System {
    * out. Resolves false when there was nowhere to put it.
    */
   private async arrive(index: number): Promise<boolean> {
+    if (this.bots.length >= this.roomBotCap) return false
     const built = this.build(index)
     if (!built) return false
     this.enter(built.bot, built.place, index)
@@ -470,6 +478,8 @@ export class BotManager implements System {
       while (this.bots.length > wanted) this.removeLast()
       while (this.bots.length < wanted) { const built = this.build(this.bots.length); if (!built) break; this.enter(built.bot, built.place, this.bots.length) }
     } else {
+      // Drop excess bots right away when humans fill the room, without waiting for arrivalInterval.
+      while (this.bots.length > this.roomBotCap) this.depart()
       const governor = (this.game as { quality?: { governor?: { targetMs: number; level: number } } }).quality?.governor
       // A bot still compiling counts as here: it is judged from the moment it was asked for.
       // Wall time: performance.now() and the frame's own duration. Right for players; under a
@@ -479,7 +489,7 @@ export class BotManager implements System {
         have: this.bots.length + (this.arriving ? 1 : 0), wanted, targetMs: governor?.targetMs ?? 1000 / 60, level: governor?.level ?? 0, open: gate !== 'closed', judge: gate === 'playing', keep: botsKeepCount.value,
       })
       if (action === 'remove') { if (!this.arriving) this.depart() }
-      else if (action === 'add' && !this.arriving) {
+      else if (action === 'add' && !this.arriving && this.bots.length < this.roomBotCap) {
         this.arriving = true
         void this.arrive(this.bots.length).catch(error => { console.warn('Bot arrival failed', error); return false }).finally(() => { this.arriving = false })
       }

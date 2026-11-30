@@ -36,7 +36,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'race.auto': 'Lets landmark races begin by themselves while people are driving. Off, nobody is pulled into a race.',
   'koth.targetScore': 'How many seconds on the hill win a round of King of the Hill.',
   'koth.zoneRadius': 'How wide the hill is.',
-  'bots.count': 'How many computer drivers share the world with you.',
+  'bots.count': 'How many computer drivers share the world with you (up to 12 vehicles total with players).',
   'bots.keepCount': 'Keeps that many bots even when the frame rate drops. Off, bots leave a slow device to keep play smooth.',
   'bots.tagBeams': 'Whether computer drivers use Plasma Tag.',
   'camera.mode': 'Where you watch from: behind the vehicle, inside the cockpit, circling it, from a fixed spot, or flying free.',

@@ -3,8 +3,7 @@
  * Defaults follow the original VehicleNet.js.
  */
 import { defineParam, params } from '../../shared/params'
-import { MAX_ROOM_PLAYERS } from '../../shared/protocol'
-import { botCount } from '../bots/params'
+import { MAX_WORLD_VEHICLES } from '../../shared/protocol'
 
 /**
  * Cloudflare's soft limit on requests to one Durable Object, which is one room: 1,000 a second,
@@ -19,18 +18,15 @@ export const ROOM_REQUESTS_PER_SECOND = 1000
  */
 export const STATE_SHARE = 0.9
 /**
- * Vehicle state streams in a full room: every player sends its own, and the host also sends one
- * per bot (each bot's state is its own message). The bots are the room's bot count at its
- * slider's maximum, not MAX_BOTS, which is the range of bot ids (64).
+ * Vehicle state streams in a full world: players and host-simulated bots combined cannot
+ * exceed MAX_WORLD_VEHICLES (12), so the room never sends more than 12 state streams.
  */
-export const MAX_STATE_STREAMS = MAX_ROOM_PLAYERS + (botCount.def.max ?? 16)
+export const MAX_STATE_STREAMS = MAX_WORLD_VEHICLES
 /**
- * The fastest a client may send its states: a full room with the most bots, every client at
- * this rate, stays inside STATE_SHARE of the room's limit. 28 a second for 16 players and 16
- * bots (32 streams, 896 a second). Before 25 November 2026 the slider went to 60, which in
- * such a room is 1,920 a second.
+ * The fastest a client may send its states: a full 12-vehicle world, every client within
+ * the room's per-slot budget (30 Hz) and inside STATE_SHARE of the room's 1,000 req/s limit.
  */
-export const MAX_SEND_RATE = Math.floor((ROOM_REQUESTS_PER_SECOND * STATE_SHARE) / MAX_STATE_STREAMS)
+export const MAX_SEND_RATE = Math.min(30, Math.floor((ROOM_REQUESTS_PER_SECOND * STATE_SHARE) / MAX_STATE_STREAMS))
 
 /**
  * States sent per second. The original sent 15 (Settings.js 1589); the proposal asks for 20.

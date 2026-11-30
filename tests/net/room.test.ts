@@ -52,7 +52,7 @@ describe('Room', () => {
     const settings = Object.fromEntries(Array.from({ length: MAX_EXTRA_ROOM_PARAMS }, (_, i) =>
       [`world.setting.${i}.${'x'.repeat(43)}`, i + 0.25]))
     const host = join('Host', settings, { largeWelcome: true })
-    for (let i = 0; i < MAX_BOTS; i++) {
+    for (let i = 0; i < MAX_ROOM_PLAYERS - 1; i++) {
       room.receive(host.peer, state([i, 0, 0], [0, 0, 0], { bot: true, id: BOT_ID_BASE + i }))
     }
     for (let i = 1; i < MAX_ROOM_PLAYERS - 1; i++) join(`Driver ${i}`, {}, { largeWelcome: true })
@@ -61,7 +61,7 @@ describe('Room', () => {
     expect(packet.length).toBeGreaterThan(MAX_JSON_BYTES)
     const decoded = parseJson<Extract<ServerMessage, { type: 'welcome' }>>(packet, 'welcome')
     expect(decoded?.id).toBe(bob.id)
-    expect(decoded?.players).toHaveLength(MAX_ROOM_PLAYERS + MAX_BOTS)
+    expect(decoded?.players).toHaveLength(MAX_ROOM_PLAYERS)
     expect(decoded?.params).toEqual(room.snapshot().params)
 
     // A frozen page can still recover its seat and all world values from legacy-sized frames.
@@ -1139,22 +1139,81 @@ describe('Room with strangers', () => {
   const here = () => state([0, 0, 0])
   const parked = () => state([0, 0, 0], [0, 0, 0], { paused: true })
 
-  it('takes sixteen players, turns the seventeenth away, and reuses a freed place', () => {
-    const players = Array.from({ length: 16 }, (_, i) => join(`P${i}`))
-    expect(room.playerCount).toBe(16)
-    expect(new Set(players.map((p) => p.peer.last('welcome')!.slot)).size).toBe(16)
+  it('takes twelve players, turns the thirteenth away, and reuses a freed place', () => {
+    const players = Array.from({ length: MAX_ROOM_PLAYERS }, (_, i) => join(`P${i}`))
+    expect(room.playerCount).toBe(MAX_ROOM_PLAYERS)
+    expect(new Set(players.map((p) => p.peer.last('welcome')!.slot)).size).toBe(MAX_ROOM_PLAYERS)
     const late = new FakePeer()
     room.connect(late)
     room.receive(late, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Late', params: {} }))
     expect(late.last('error')).toEqual({ type: 'error', message: 'room is full' })
     expect(late.closed).toBe(true)
     expect(late.last('welcome')).toBeUndefined()
-    expect(room.playerCount).toBe(16)
+    expect(room.playerCount).toBe(MAX_ROOM_PLAYERS)
 
     room.disconnect(players[5].peer)
     const next = join('Next')
     expect(next.peer.last('welcome')!.slot).toBe(5)
-    expect(room.playerCount).toBe(16)
+    expect(room.playerCount).toBe(MAX_ROOM_PLAYERS)
+  })
+
+  it('caps a solo room at eleven bots and rejects the twelfth bot slot', () => {
+    const host = join('Host')
+    for (let i = 0; i < MAX_ROOM_PLAYERS; i++) {
+      room.receive(host.peer, state([i, 0, 0], [0, 0, 0], { bot: true, id: BOT_ID_BASE + i }))
+    }
+    const guest = join('Guest')
+    const roster = guest.peer.last('welcome')!.players
+    const botIds = roster.filter(p => p.bot).map(p => p.id)
+    // Two humans now occupy the room, so joining Guest trimmed one bot down to 10 (12 total).
+    expect(roster).toHaveLength(MAX_ROOM_PLAYERS)
+    expect(botIds).toHaveLength(MAX_ROOM_PLAYERS - 2)
+    expect(botIds).not.toContain(BOT_ID_BASE + (MAX_ROOM_PLAYERS - 1))
+  })
+
+  it('gives incoming humans priority by trimming highest-id bots before welcome and broadcast', () => {
+    const host = join('Host')
+    const others = Array.from({ length: 8 }, (_, i) => join(`P${i + 2}`))
+    expect(room.playerCount).toBe(9)
+    for (let i = 0; i < 4; i++) {
+      room.receive(host.peer, state([i, 0, 0], [0, 0, 0], { bot: true, id: BOT_ID_BASE + i }))
+    }
+    // 4th bot exceeded 9 + 3 = 12, so only ids +0, +1, +2 joined.
+    expect(host.peer.all('join').filter(m => m.player.bot).map(m => m.player.id)).toEqual([BOT_ID_BASE, BOT_ID_BASE + 1, BOT_ID_BASE + 2])
+
+    // 10th human arrives: highest bot (+2) leaves for existing peers before welcome; newcomer sees 10 humans + 2 bots.
+    const p10 = join('P10')
+    expect(p10.peer.all('leave')).toEqual([])
+    expect(host.peer.all('leave').map(m => m.id)).toEqual([BOT_ID_BASE + 2])
+    expect(others[0].peer.all('leave').map(m => m.id)).toEqual([BOT_ID_BASE + 2])
+    const roster = p10.peer.last('welcome')!.players
+    expect(roster).toHaveLength(12)
+    expect(roster.filter(p => !p.bot)).toHaveLength(10)
+    expect(roster.filter(p => p.bot).map(p => p.id)).toEqual([BOT_ID_BASE, BOT_ID_BASE + 1])
+  })
+
+  it('drops all bots at 12 humans, rejects the 13th, and admits one bot back when a human leaves', () => {
+    const host = join('Host')
+    const peers = [host, ...Array.from({ length: 9 }, (_, i) => join(`P${i + 2}`))]
+    for (let i = 0; i < 2; i++) {
+      room.receive(host.peer, state([i, 0, 0], [0, 0, 0], { bot: true, id: BOT_ID_BASE + i }))
+    }
+    peers.push(join('P11'), join('P12'))
+    expect(room.playerCount).toBe(12)
+    expect(peers.at(-1)!.peer.last('welcome')!.players.filter(p => p.bot)).toEqual([])
+    expect(host.peer.all('leave').map(m => m.id)).toEqual([BOT_ID_BASE + 1, BOT_ID_BASE])
+
+    const late = new FakePeer()
+    room.connect(late)
+    room.receive(late, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Late', params: {} }))
+    expect(late.last('error')).toEqual({ type: 'error', message: 'room is full' })
+    expect(late.closed).toBe(true)
+
+    room.disconnect(peers[11].peer)
+    room.receive(host.peer, state([0, 0, 0], [0, 0, 0], { bot: true, id: BOT_ID_BASE }))
+    room.receive(host.peer, state([1, 0, 0], [0, 0, 0], { bot: true, id: BOT_ID_BASE + 1 }))
+    expect(host.peer.all('join').filter(m => m.player.id === BOT_ID_BASE)).toHaveLength(2)
+    expect(host.peer.all('join').filter(m => m.player.id === BOT_ID_BASE + 1)).toHaveLength(1)
   })
 
   it('tells players with the same name apart', () => {

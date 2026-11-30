@@ -3,7 +3,7 @@ import { longFrames } from './longFrames'
 import { flashPostTier, flashSwitches, gateSunShadows, pinnedValue } from './flashSwitches'
 import { midPassCopyProven } from './midPassCopy'
 import { type AdapterProbe, gpuDeadlineMs, graphicsOverride, probeAdapter } from './renderOptions'
-import { defineParam, params, sanitize, type ParamValue } from '../../shared/params'
+import { defineParam, MAX_WORLD_BOTS, params, sanitize, type ParamValue } from '../../shared/params'
 import { PerformanceHistory, RECOMMENDATION_IGNORE_KEY } from './performanceHistory'
 import type { PerformanceBots, PerformanceEnvironment, PerformanceSnapshot } from './performance'
 import type { WebGPURenderer } from 'three/webgpu'
@@ -64,7 +64,7 @@ export const LEVELS: readonly LevelBudget[] = [
   { name: 'Medium', pixelRatio: 1, targetFps: 60, shadows: 1, shading: 1, particles: 960, bots: 4, drawDistance: 1400, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
   { name: 'High', pixelRatio: 1.25, targetFps: 60, shadows: 1, shading: 2, particles: 1600, bots: 6, drawDistance: 2200, detail: 0.9, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'lite' },
   { name: 'Ultra', pixelRatio: 1.5, targetFps: 60, shadows: 2, shading: 3, particles: 2400, bots: 8, drawDistance: 3000, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
-  { name: 'Cinematic', pixelRatio: 2, targetFps: 60, shadows: 3, shading: 3, particles: 4800, bots: 16, drawDistance: 3000, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
+  { name: 'Cinematic', pixelRatio: 2, targetFps: 60, shadows: 3, shading: 3, particles: 4800, bots: MAX_WORLD_BOTS, drawDistance: 3000, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
 ]
 /** Older name for the level table. */
 export const QUALITY = LEVELS

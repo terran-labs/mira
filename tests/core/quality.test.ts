@@ -3,7 +3,7 @@ import { describe, expect, it, afterEach } from 'vitest'
 import { assessCapability, beginLoad, finishLoad, FrameBudgetMonitor, graphicsLevel, LOAD_KEY, qualityBudget, qualityLevel } from '../../src/core/quality'
 import { Scene } from 'three/webgpu'
 import { Emitters } from '../../src/fx/Emitters'
-import { params } from '../../shared/params'
+import { MAX_WORLD_BOTS, params } from '../../shared/params'
 const capable = { memoryGB: 8, adapter: 'available' as const, maxTextureDimension2D: 16384 }
 afterEach(() => params.set(qualityLevel.def.id, 4))
 describe('device quality', () => {
@@ -48,7 +48,7 @@ describe('device quality', () => {
   it('reduces local particle and bot budgets with graphics level', () => {
     params.set('gfx.quality', 0); expect(qualityBudget().particles).toBe(240); expect(qualityBudget().bots).toBe(2)
     params.set('gfx.quality', 2); expect(qualityBudget().pixelRatio).toBe(1); expect(qualityBudget().bots).toBe(4)
-    params.set('gfx.quality', 5); expect(qualityBudget().name).toBe('Cinematic'); expect(qualityBudget().bots).toBe(16)
+    params.set('gfx.quality', 5); expect(qualityBudget().name).toBe('Cinematic'); expect(qualityBudget().bots).toBe(MAX_WORLD_BOTS)
   })
   it('keeps the older three-step value in step with the level, both ways', () => {
     for (const [level, older] of [[0, 0], [1, 1], [2, 1], [3, 2], [4, 2], [5, 2]]) { params.set('gfx.quality', level); expect(graphicsLevel.value).toBe(older) }

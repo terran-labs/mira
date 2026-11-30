@@ -46,7 +46,7 @@ const bots = game.add(new BotManager(game, terrain, player))
 bots.setTargets([player])
 ```
 
-Include `bots` in the `window.mira` debug handles if desired. The module registers the Bots parameters; `params.set('bots.count', 5)` spawns five bots on the next rendered frame. Count defaults to four, with a mixed fleet of buggies, a hovercraft and a jet. The slider accepts up to sixteen, while local graphics budgets cap active host bots at two, four or eight. Import `src/bots/params.ts` on a server that validates shared parameters, or move those declarations into shared code during integration.
+Include `bots` in the `window.mira` debug handles if desired. The module registers the Bots parameters; `params.set('bots.count', 5)` spawns five bots on the next rendered frame. Count defaults to four, with a mixed fleet of buggies, a hovercraft and a jet. The slider accepts up to eleven bots (12 total vehicles in a world including players), while local graphics budgets cap active host bots at two, four, six, eight or eleven. Import `src/bots/params.ts` on a server that validates shared parameters, or move those declarations into shared code during integration.
 
 Every client may create a manager. Networking must set `manager.remote = true` on non-hosts before simulation; this immediately disposes all managed effects, brains and vehicles. Remote managers never spawn bots. Networking owns its separate remote copies. Host takeover spawns fresh vehicles on the next update. `isLocal = false` prevents keyboard reads here; it does not prevent the vehicle's forces from running. Do not give a host-owned bot a remote interpolation controller on the same host.
 

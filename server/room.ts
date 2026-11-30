@@ -1100,6 +1100,8 @@ export class Room {
     player.page = player.token ? page : null
     // Muted for everyone earlier in this room's life: a reload or a fresh tab does not lift it.
     if (this.mutedKeys(player).some(k => this.roomMuted.has(k))) player.info.muted = true
+    // Humans take priority over bots: keep total vehicles (players + bots) within maxPlayers.
+    this.trimBotsToCap(this.players.size + 1)
     this.players.set(peer, player)
     this.scores[info.id] = 0
     this.beginSession(peer, player, msg)
@@ -1206,11 +1208,28 @@ export class Room {
     return true
   }
 
+  private maxBotsAllowed(players = this.players.size): number {
+    return Math.max(0, this.maxPlayers - players)
+  }
+
+  private trimBotsToCap(players = this.players.size): void {
+    const allowed = this.maxBotsAllowed(players)
+    while (this.bots.size > allowed) {
+      let highest = -1
+      for (const id of this.bots.keys()) if (id > highest) highest = id
+      const bot = this.bots.get(highest)
+      if (!bot) break
+      this.removeBot(highest, bot)
+      this.botKinds.delete(highest)
+    }
+  }
+
   /** Only the host simulates bots, so only the host may speak for them. */
   private onBotState(sender: Player, state: WireState, bytes: Uint8Array): void {
     if (sender.info.id !== this.host || !isBotId(state.id)) return
     let bot = this.bots.get(state.id)
     if (!bot) {
+      if (this.bots.size >= this.maxBotsAllowed()) return
       const n = state.id - BOT_ID_BASE
       bot = this.newPlayer({ id: state.id, name: `Bot ${n + 1}`, slot: -1, score: 0, kind: this.botKinds.get(state.id) ?? 'buggy', colors: ['#3a3f47', '#ffb000'], bot: true, ...this.effectiveTraits(state.id) })
       // Bots appear and vanish with a slider; they do not get a newcomer's grace period.
@@ -2522,7 +2541,7 @@ function cleanRaceUpdate(raw: unknown): RaceUpdate | null {
   if (!d || typeof d.label !== 'string' || d.label.length < 1 || d.label.length > 80
     || ![d.x, d.y, d.z].every((n) => Number.isFinite(n) && Math.abs(n) <= 100000)
     || !Number.isFinite(d.radius) || d.radius < 1 || d.radius > 50) return null
-  if (!Array.isArray(r.participants) || r.participants.length < 1 || r.participants.length > 16 + MAX_BOTS) return null
+  if (!Array.isArray(r.participants) || r.participants.length < 1 || r.participants.length > MAX_ROOM_PLAYERS + MAX_BOTS) return null
   const ids = new Set<number>()
   const participants: RaceUpdate['participants'] = []
   for (const p of r.participants) {

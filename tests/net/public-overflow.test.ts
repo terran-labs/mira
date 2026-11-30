@@ -2,7 +2,7 @@
  * Public room overflow (server/registry.ts PublicSeats, server/worker.ts assignPublic).
  *
  * Bugs these guard against, on launch day with hundreds of arrivals at once:
- *  - the seventeenth visitor is refused or plays alone while another public room has people;
+ *  - the thirteenth visitor is refused or plays alone while another public room has people;
  *  - simultaneous arrivals are all sent to the last seat, and some are refused;
  *  - a dropped or reloaded player, or everyone after a deploy, is sent to a different room and
  *    loses their place;
@@ -67,9 +67,10 @@ describe('public seat assignment', () => {
     const r = new RoomRegistry()
     for (let i = 0; i < 4; i++) expect(r.assign({ cap: CAP }, 0)).toBe('lobby')
     r.report('lobby', 4, 100)
-    const next = Array.from({ length: 13 }, () => r.assign({ cap: CAP }, 200))
-    expect(next.filter((x) => x === 'lobby')).toHaveLength(12)
-    expect(next[12]).toBe('lobby#2')
+    const left = CAP - 4
+    const next = Array.from({ length: left + 1 }, () => r.assign({ cap: CAP }, 200))
+    expect(next.filter((x) => x === 'lobby')).toHaveLength(left)
+    expect(next[left]).toBe('lobby#2')
   })
 
   it('lets a reservation lapse after RESERVE_MS when its arrival never turns up', () => {
@@ -101,8 +102,8 @@ describe('public seat assignment', () => {
   })
 
   it('ignores a prefer or full that is not a public room', () => {
-    const r = new RoomRegistry()
     for (const name of ['secret-room', 'lobby-2', 'lobby#1', 'lobby#65', 'lobby#02', '../lobby', '']) {
+      const r = new RoomRegistry()
       expect(r.assign({ cap: CAP, prefer: name }, 0)).toBe('lobby')
       expect(r.assign({ cap: CAP, full: name }, 0)).toBe('lobby')
     }
@@ -192,9 +193,10 @@ describe('public seat assignment', () => {
     expect(r.assign({ cap: CAP, open: false }, 1)).toBe('lobby')
     expect(r.assign({ cap: CAP, open: false, prefer: 'lobby#2' }, 2)).toBe('lobby#2')
     expect(r.assign({ cap: CAP, open: false, prefer: 'lobby#3' }, 3)).toBe('lobby')
-    const next = Array.from({ length: 8 }, (_, i) => r.assign({ cap: CAP }, 4 + i))
-    expect(next.slice(0, 7).every((x) => x === 'lobby#2')).toBe(true)
-    expect(next[7]).toBe('lobby#3')
+    const left = CAP - 9
+    const next = Array.from({ length: left + 1 }, (_, i) => r.assign({ cap: CAP }, 4 + i))
+    expect(next.slice(0, left).every((x) => x === 'lobby#2')).toBe(true)
+    expect(next[left]).toBe('lobby#3')
   })
 
   it('overflow names cannot be typed: no ?room= value becomes one', () => {
@@ -316,7 +318,7 @@ describe('public overflow in the Worker', () => {
     expect(OFF_CACHE_MS).toBeGreaterThan(0)
   })
 
-  it('the switch needs the secret, and with it on the seventeenth arrival goes to the second public room', async () => {
+  it('the switch needs the secret, and with it on the thirteenth arrival goes to the second public room', async () => {
     const { env, reached } = environment('runtime')
     expect((await flip(env, true, 'wrong')).status).toBe(404)
     expect((await worker.fetch(new Request('https://mira.cc/overflow'), env as never)).status).toBe(404)

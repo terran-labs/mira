@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Room, type Peer } from '../../server/room'
-import { BOT_ID_BASE, MAX_BOTS, PROTOCOL_VERSION, encodeState, decodeState, type ServerMessage, type WireState } from '../../shared/protocol'
+import { BOT_ID_BASE, MAX_BOTS, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, encodeState, decodeState, type ServerMessage, type WireState } from '../../shared/protocol'
 import { emptyInputLike } from './helpers'
 
 class FakePeer implements Peer {
@@ -45,18 +45,34 @@ function setup(params: Record<string, number | boolean> = {}, resume?: string) {
 beforeEach(() => { clock = 100_000; room = new Room('bot-gear', { now: () => clock }) })
 
 describe('Host-authorized bot gear', () => {
-  it('delivers every bot at twenty Hz without starving human states, with a per-slot ceiling', () => {
+  it('delivers every bot up to the world cap at thirty Hz without starving human states, and supports high-cap test rooms up to MAX_BOTS', () => {
     const { host, guest } = setup()
     clock += 1000
     guest.peer.states = []
+    const roomCapBots = MAX_ROOM_PLAYERS - 2
     for (let frame = 0; frame < 40; frame++) {
-      for (let slot = 0; slot < MAX_BOTS; slot++) place(host.peer, slot, { bot: true, id: bot + slot })
+      for (let slot = 0; slot < roomCapBots; slot++) place(host.peer, slot, { bot: true, id: bot + slot })
+      // Beyond the 12-vehicle cap (2 humans + 10 bots): rejected on the default room.
+      place(host.peer, roomCapBots, { bot: true, id: bot + roomCapBots })
       place(host.peer, 0)
     }
-    for (let slot = 0; slot < MAX_BOTS; slot++) expect(guest.peer.states.filter((s) => s.id === bot + slot)).toHaveLength(30)
+    for (let slot = 0; slot < roomCapBots; slot++) expect(guest.peer.states.filter((s) => s.id === bot + slot)).toHaveLength(30)
+    expect(guest.peer.states.filter((s) => s.id === bot + roomCapBots)).toEqual([])
     expect(guest.peer.states.filter((s) => s.id === host.id)).toHaveLength(40)
     for (let i = 0; i < 40; i++) place(host.peer, 0)
     expect(guest.peer.states.filter((s) => s.id === host.id)).toHaveLength(70)
+
+    // Custom high-cap rooms still isolate per-bot state budgets across all MAX_BOTS wire slots.
+    room = new Room('bot-gear-64', { now: () => clock, maxPlayers: 2 + MAX_BOTS })
+    const wide = setup()
+    clock += 1000
+    wide.guest.peer.states = []
+    for (let frame = 0; frame < 40; frame++) {
+      for (let slot = 0; slot < MAX_BOTS; slot++) place(wide.host.peer, slot, { bot: true, id: bot + slot })
+      place(wide.host.peer, 0)
+    }
+    for (let slot = 0; slot < MAX_BOTS; slot++) expect(wide.guest.peer.states.filter((s) => s.id === bot + slot)).toHaveLength(30)
+    expect(wide.guest.peer.states.filter((s) => s.id === wide.host.id)).toHaveLength(40)
   })
 
   it('does not grant guest bot budgets or create out-of-range bot slots', () => {

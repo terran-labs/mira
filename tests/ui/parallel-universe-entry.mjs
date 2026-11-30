@@ -30,7 +30,7 @@ const out = process.argv[2]
 const lobbyWait = Number(process.argv[3] ?? 65000)
 if (out) mkdirSync(out, { recursive: true })
 const ws = base.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws'
-const CAP = 16
+const CAP = 12
 const THROTTLE = Number(process.env.THROTTLE ?? 1)
 const ONLY = process.env.PATHS ? new Set(process.env.PATHS.split(',')) : null
 const run = name => !ONLY || ONLY.has(name)

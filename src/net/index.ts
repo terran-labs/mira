@@ -124,6 +124,8 @@ export interface NetBots extends RaceBots {
   setGear?(hooks: BotDecisionHooks | null): void
   /** The host's bots and whom each is after (for aiming a bot's laser). */
   readonly brainList?: readonly { readonly vehicle: Vehicle; readonly target: Vehicle | null }[]
+  /** Total human players currently in the room (1 when offline/solo). */
+  setPlayerCount?(count: number): void
   /** Everyone the bots may play with: the host's own vehicle and every remote person's. */
   setTargets?(vehicles: readonly Vehicle[]): void
   /** A moderator's personality overrides for the bot at this place in the line-up (the host applies them). */
@@ -819,9 +821,11 @@ export class NetClient implements System {
   /** Attach the bot manager once it exists. */
   attachBots(bots: NetBots): void {
     this.bots?.setGear?.(null)
+    this.bots?.setPlayerCount?.(1)
     this.bots = bots
     bots.setGear?.(this.botDecisionHooks)
     bots.remote = !this.isHost
+    this.syncBotPlayerCount()
     this.wasHost = !this.isHost // force the role switch to run on the next frame
   }
 
@@ -1069,6 +1073,7 @@ export class NetClient implements System {
     this.resetGear()
     this.raceBridge.disconnect()
     this.bots?.setGear?.(null)
+    this.bots?.setPlayerCount?.(1)
     for (const controller of this.botGear.values()) controller.dispose()
     this.botGear.clear()
     this.conn.close()
@@ -1388,12 +1393,24 @@ export class NetClient implements System {
       this.botGear.clear()
     }
     if (this.bots) this.bots.remote = !host
+    this.syncBotPlayerCount()
     // A new host, or a new connection, must announce its bots' kinds afresh.
     this.botKinds.clear()
     if (!host) return
     // Take over: drop our replicas of the old host's bots; our own manager simulates them now.
     for (const [id] of [...this.remotes]) if (isBotId(id)) this.removeRemote(id)
     if (this.bots?.vehicles.length) this.event('You are host: simulating bots')
+  }
+
+  private humanCount(): number {
+    if (!this.conn || !this.players || (!this.connected && !this.hostThroughDrop)) return 1
+    let humans = 0
+    for (const p of this.players.values()) if (!p.bot && !isBotId(p.id)) humans++
+    return Math.max(1, humans)
+  }
+
+  private syncBotPlayerCount(): void {
+    this.bots?.setPlayerCount?.(this.humanCount())
   }
 
   private clockShared = false
@@ -1466,6 +1483,7 @@ export class NetClient implements System {
    * the same as the host (the Foreman, 18 November 2026), and which of them may be gone after.
    */
   private syncBotPeople(): void {
+    this.syncBotPlayerCount()
     const bots = this.bots
     if (!bots?.setTargets) return
     const people = [this.ctx.player, ...(this.isHost ? [...this.remotes.values()].map(r => r.vehicle) : [])]
@@ -1930,6 +1948,7 @@ export class NetClient implements System {
         if (this.everWelcomed && !this.welcomed) this.sessionRejoins++
         try { this.ctx.onWelcome?.() } catch (error) { console.error('Mira: the welcome hook failed', error) }
         this.welcomed = true
+        this.syncBotPlayerCount()
         this.raceBridge.receive(msg.race ?? null)
         this.raceBridge.update()
         this.botKinds.clear()
@@ -1951,6 +1970,7 @@ export class NetClient implements System {
       case 'join':
         longFrames.event('network.join')
         this.players.set(msg.player.id, msg.player)
+        this.syncBotPlayerCount()
         if (!msg.player.bot) this.event(`${msg.player.name} joined`)
         break
       case 'profile': {
@@ -1968,6 +1988,7 @@ export class NetClient implements System {
         if (this.departed.size > 32) this.departed.delete(this.departed.keys().next().value!)
         if (!isBotId(msg.id)) this.event(`${this.nameOf(msg.id)} left`)
         this.players.delete(msg.id)
+        this.syncBotPlayerCount()
         this.removeRemote(msg.id, true)
         break
       case 'param':
@@ -2246,6 +2267,7 @@ export class NetClient implements System {
     this.localAfterFull = true
     this.joinStatus = status
     this.updateBotRole()
+    this.syncBotPlayerCount()
     this.uiDirty = true
     this.ctx.onJoinStatus?.(this.joinStatus)
   }

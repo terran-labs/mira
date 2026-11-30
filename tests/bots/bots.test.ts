@@ -10,7 +10,7 @@ import { BotBrain } from '../../src/bots/BotBrain'
 import { BotManager } from '../../src/bots/BotManager'
 import { RaceBridge } from '../../src/net/races'
 import { NetClient } from '../../src/net'
-import { params } from '../../shared/params'
+import { MAX_WORLD_BOTS, MAX_WORLD_VEHICLES, params } from '../../shared/params'
 import '../../src/bots/params'
 import { generateName } from '../../src/ui/data/names'
 const effects = vi.hoisted(() => ({ attached: [] as { vehicle: { body: { isValid(): boolean } }; local: boolean; disposed: boolean }[] }))
@@ -367,5 +367,105 @@ describe('the host\'s bots through a dropped connection', () => {
       expect(h.ids()).toBe(before)
       expect(h.manager.remote).toBe(false)
     } finally { h.restore() }
+  })
+})
+
+describe('twelve-vehicle world cap', () => {
+  it('clamps bots.count at MAX_WORLD_BOTS even at Cinematic quality and with keepCount on', () => {
+    const { game } = harness(), player = stationaryTarget(game)
+    const manager = game.add(new BotManager(game, terrain, player))
+    const prevQuality = params.get('gfx.quality')!.value
+    const prevKeep = params.get('bots.keepCount')!.value
+    try {
+      params.set('gfx.quality', 5)
+      params.set('bots.keepCount', true)
+      params.set('bots.count', 16)
+      expect(params.get('bots.count')!.value).toBe(MAX_WORLD_BOTS)
+      manager.update()
+      expect(manager.vehicles).toHaveLength(MAX_WORLD_BOTS)
+      expect(1 + manager.vehicles.length).toBe(MAX_WORLD_VEHICLES)
+    } finally {
+      manager.dispose()
+      params.set('gfx.quality', prevQuality)
+      params.set('bots.keepCount', prevKeep)
+    }
+  })
+
+  it('caps and trims bots as human players fill the room without overwriting bots.count', () => {
+    const { game } = harness(), player = stationaryTarget(game)
+    const manager = game.add(new BotManager(game, terrain, player))
+    const prevKeep = params.get('bots.keepCount')!.value
+    try {
+      params.set('bots.keepCount', true)
+      params.set('bots.count', 8)
+      manager.setPlayerCount(10)
+      expect(manager.requested).toBe(2)
+      manager.update()
+      expect(manager.vehicles).toHaveLength(2)
+
+      manager.setPlayerCount(12)
+      expect(manager.requested).toBe(0)
+      manager.update()
+      expect(manager.vehicles).toHaveLength(0)
+
+      manager.setPlayerCount(9)
+      expect(manager.requested).toBe(3)
+      manager.update()
+      expect(manager.vehicles).toHaveLength(3)
+      expect(params.get('bots.count')!.value).toBe(8)
+    } finally {
+      manager.dispose()
+      params.set('bots.keepCount', prevKeep)
+    }
+  })
+
+  it('synchronizes BotManager playerCount from NetClient welcome, join, leave, stoppedHere and dispose', () => {
+    const { game } = harness(), player = stationaryTarget(game)
+    const manager = game.add(new BotManager(game, terrain, player))
+    const prevKeep = params.get('bots.keepCount')!.value
+    try {
+      params.set('bots.keepCount', true)
+      params.set('bots.count', 8)
+      const players = new Map<number, { id: number; bot?: boolean }>()
+      for (let id = 1; id <= 10; id++) players.set(id, { id })
+      players.set(0xff00, { id: 0xff00, bot: true })
+
+      const net = Object.create(NetClient.prototype) as Record<string, any>
+      Object.assign(net, {
+        bots: manager, id: 1, game: { host: 1 }, welcomed: true, conn: { state: 'open' },
+        wasHost: false, localAfterFull: false, hostThroughDrop: false,
+        players, botGear: new Map(), botKinds: new Map(), remotes: new Map(), uiDirty: false,
+        departing: new Map(), sessionDrops: 0, clock: { reset() {} }, raceBridge: { disconnect() {} },
+        resetGear() {}, event() {}, pingsSent: 0, syncBotPlayerCount: (NetClient.prototype as any).syncBotPlayerCount,
+        humanCount: (NetClient.prototype as any).humanCount,
+      })
+      net.updateBotRole()
+      manager.update()
+      // Bot entries in players do not reduce the human count; 10 humans leaves 2 bot seats.
+      expect(manager.vehicles).toHaveLength(2)
+
+      // 11th human joins -> 1 bot seat.
+      players.set(11, { id: 11 })
+      net.syncBotPlayerCount()
+      manager.update()
+      expect(manager.vehicles).toHaveLength(1)
+
+      // Human leaves -> 2 bot seats again.
+      players.delete(11)
+      net.syncBotPlayerCount()
+      manager.update()
+      expect(manager.vehicles).toHaveLength(2)
+
+      // Disconnect/dispose resets human count to 1.
+      players.clear()
+      net.welcomed = false
+      net.hostThroughDrop = false
+      net.syncBotPlayerCount()
+      manager.update()
+      expect(manager.vehicles).toHaveLength(8)
+    } finally {
+      manager.dispose()
+      params.set('bots.keepCount', prevKeep)
+    }
   })
 })

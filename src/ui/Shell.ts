@@ -27,7 +27,7 @@ import type { NetClient } from '../net'
 import { botCount } from '../bots/params'
 import { vehicleDetail, type Vehicle } from '../vehicles/Vehicle'
 import type { Terrain } from '../world/Terrain'
-import { params, worldNameSeed, worldSeed } from '../../shared/params'
+import { MAX_WORLD_BOTS, params, worldNameSeed, worldSeed } from '../../shared/params'
 import { GameAudio } from '../audio'
 // Registers the audio settings the lobby's Sound card shows.
 import '../audio/params'
@@ -3366,7 +3366,7 @@ export class Shell implements System {
     this.element.classList.toggle('is-explore', !mode || Number(mode.value) === 2)
     const bots = params.get('bots.count'), botsRow = this.element.querySelector<HTMLElement>('.bots-control')!
     botsRow.hidden = !bots
-    if (bots) { const input = this.element.querySelector<HTMLInputElement>('#bots-count')!; input.disabled = !canManageBots() || invitedOnly; input.min = String(bots.def.min ?? 0); input.max = String(bots.def.max ?? 16); input.value = String(bots.value); botsRow.querySelector('output')!.textContent = String(bots.value) }
+    if (bots) { const input = this.element.querySelector<HTMLInputElement>('#bots-count')!; input.disabled = !canManageBots() || invitedOnly; input.min = String(bots.def.min ?? 0); input.max = String(bots.def.max ?? MAX_WORLD_BOTS); input.value = String(bots.value); botsRow.querySelector('output')!.textContent = String(bots.value) }
     const keep = params.get('bots.keepCount'), keepRow = this.element.querySelector<HTMLElement>('.bots-keep')!
     keepRow.hidden = !bots || !keep
     if (keep) { keepRow.querySelector<HTMLInputElement>('#bots-keep')!.checked = keep.value === true; }

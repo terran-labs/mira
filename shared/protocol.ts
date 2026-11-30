@@ -10,8 +10,10 @@
  *
  * No browser or Node dependencies: the client, the Node server and the Worker share it.
  */
-import { params } from './params'
+import { MAX_WORLD_VEHICLES, params } from './params'
 import { wrapDistance } from './wrap'
+
+export { MAX_WORLD_VEHICLES }
 
 export const PROTOCOL_VERSION = 2
 /** Close code: this player's place was taken over by a newer connection with its secret. */
@@ -33,7 +35,7 @@ export const BIN_BOT_STATE = 2
 
 /** Bots get ids from this base up, so they share the player id space without colliding. */
 export const BOT_ID_BASE = 0xff00
-export const MAX_ROOM_PLAYERS = 16
+export const MAX_ROOM_PLAYERS = MAX_WORLD_VEHICLES
 export const MAX_EXTRA_ROOM_PARAMS = 256
 export const MAX_BOTS = 64
 export const isBotId = (id: number) => id >= BOT_ID_BASE && id < BOT_ID_BASE + MAX_BOTS
