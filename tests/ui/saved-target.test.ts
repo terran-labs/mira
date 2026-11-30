@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { Galaxy } from '../../src/ui/galaxy/Galaxy'
+import { PresentClock } from '../../src/ui/galaxy/presentClock'
 afterEach(() => vi.unstubAllGlobals())
 it('restores the recipe slot and Custom cache after a saved flight and rejects late paint', () => {
   const workers: any[] = []
@@ -16,7 +17,7 @@ it('restores the recipe slot and Custom cache after a saved flight and rejects l
   const original = structuredClone(parent), customBefore = structuredClone(custom), cache = { data: new Uint8Array([4]) }
   const g: any = Object.assign(Object.create(Galaxy.prototype), {
     options: { worlds: [parent, custom] }, maps: new Map([['custom:retained:1024', cache]]), queue: [], worker: null,
-    painting: false, active: true, chosen: -1, layers: ['old'], closeKey: 'custom:retained:1024',
+    painting: false, active: true, chosen: -1, layers: ['old'], closeKey: 'custom:retained:1024', present: new PresentClock(0),
   })
   const release = g.savedWorldTarget('alpine', 99, { 'world.seaKind': 1 }, 'saved-id')
   expect(parent.seed).toBe(99)

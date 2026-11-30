@@ -26,6 +26,7 @@ import { insideDisc, type LabelPlace, type ScreenDisc } from './labels'
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
 import { lobbyZoom, lobbyZoomPortrait, nightSide, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap } from './orbitSpacing'
+import { PresentClock } from './presentClock'
 import { introMode, LEAVING_SECONDS, openingCue, SPIRAL_TURN, leavingMark, openingState, RETURN_MARK_FROM, RETURN_SECONDS, RETURN_VIEW_SECONDS, returningMark, SETTLED, type OpeningMode, type OpeningState, wordmarkFade } from './opening'
 /** The opening plays once per page load: returning from a world goes straight to the lobby. */
 let openingPlayed = false
@@ -933,8 +934,8 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t
 const perFrame = (share: number, dt: number) => 1 - Math.pow(1 - share, dt * 30)
 /**
  * Whether a frame is due. Idle, thirty a second is plenty for a slow orbit. While the view is
- * being handled or is settling (a finger down, a drag, a coast or spring still moving, a flight
- * or arrival), every frame there is, so a 60 or 120 Hz screen shows the motion at its own rate.
+ * being handled or is settling (a finger down, a drag, a coast or spring still moving, a flight,
+ * an arrival or the return home), every frame there is, so a 60 or 120 Hz screen shows the motion at its own rate.
  */
 export function frameDue(sinceLast: number, busy: boolean): boolean { return busy || sinceLast >= 33 }
 /**
@@ -1025,7 +1026,12 @@ export class Galaxy {
   private active = false
   // Seconds of orbit shown. It advances only while the system is not held still.
   private clock = 0
-  private lastClock = performance.now()
+  /**
+   * The time the lobby's motion is drawn against (presentClock.ts): the orbits, the view's swing,
+   * the flights, the return home and the name's fades. A late frame moves them by about one
+   * ordinary frame, never by the whole delay.
+   */
+  private readonly present = new PresentClock(performance.now())
   /** Frames still owed after a change (a tap, a resize, a map arriving), in still mode. */
   private wake = 2
   private settled = false
@@ -1171,7 +1177,11 @@ export class Galaxy {
     this.syncPresence()
     // Each showing of the lobby fades the logo in afresh (a context restore, below, does not),
     // and counts as handling the view, so the resting tilt waits its few seconds again.
-    if (value) { this.logoSeen = false; this.handled = performance.now(); this.acquire() } else this.release()
+    if (!value) { this.release(); return }
+    this.logoSeen = false; this.handled = performance.now()
+    // The time in play is not lobby time: the orbits carry on from where they were left.
+    this.present.resume(performance.now())
+    this.acquire()
   }
   /** Back out to the whole system, for example after returning from a world's panel. */
   /** The view every arrival settles on, for the screen as it is now (arrivalPose). */
@@ -1195,7 +1205,7 @@ export class Galaxy {
     this.away = false
     const to = this.freshPose()
     if (this.reduced?.matches) { this.applyPose(to); this.returnTo = null; this.markRig.pose = null; return }
-    this.returnTo = { start: performance.now(), from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to, target: [...this.target], reach: this.reach }
+    this.returnTo = { start: this.present.now, from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to, target: [...this.target], reach: this.reach }
     this.wake = 2
   }
   /**
@@ -1219,7 +1229,7 @@ export class Galaxy {
     if (Math.abs(to.pitch - this.pitch) < 1e-3 && Math.abs(to.distance / this.distance - 1) < 1e-3 && Math.hypot(...this.target) < 1e-3) return
     this.handled = performance.now(); this.wake = 2
     if (this.reduced?.matches) { this.applyPose(to); this.target = [0, 0, 0]; this.reach = to.distance; this.markRig.pose = null; return }
-    this.returnTo = { start: performance.now(), from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to, target: [...this.target], reach: this.reach, framing: true }
+    this.returnTo = { start: this.present.now, from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to, target: [...this.target], reach: this.reach, framing: true }
   }
   /** True while frameName's ease runs: a sheet over the galaxy follows the name until it ends. */
   get framingName(): boolean { return !!this.returnTo?.framing }
@@ -1235,7 +1245,7 @@ export class Galaxy {
     const r = this.returnTo
     if (!r) return false
     if (this.drag || this.pointers.size > 0) { this.endReturn(); return false }
-    const t = Math.min(1, (performance.now() - r.start) / (r.framing ? FRAME_MS : RETURN_MS))
+    const t = Math.min(1, (this.present.now - r.start) / (r.framing ? FRAME_MS : RETURN_MS))
     const pose = homeward(r.from, r.to, t), e = t >= 1 ? 1 : smootherstep(t)
     this.applyPose(pose)
     this.target = [r.target[0] * (1 - e), r.target[1] * (1 - e), r.target[2] * (1 - e)]
@@ -1251,16 +1261,16 @@ export class Galaxy {
   private endReturn(): void {
     // frameName's ease kept the name lit: nothing to fade in.
     if (this.returnTo?.framing) { this.returnTo = null; this.markRig.pose = null; return }
-    const from = this.returnTo ? this.returnTo.start + RETURN_MARK_FROM * RETURN_MS : performance.now()
+    const from = this.returnTo ? this.returnTo.start + RETURN_MARK_FROM * RETURN_MS : this.present.now
     this.returnTo = null; this.markRig.pose = null
-    this.returning = this.reduced?.matches ? null : Math.min(performance.now(), from)
+    this.returning = this.reduced?.matches ? null : Math.min(this.present.now, from)
   }
   /** For tests: true while returnHome's ease runs. */
   get returningHome(): boolean { return this.returnTo !== null && !this.returnTo.framing }
   home(): void { this.handled = performance.now(); this.wake = 2; this.chosen = -1
     // Back in the lobby with the name gone (a choice cancelled, or the reverse flight out of a
     // world landing, perf/smooth-entry's ascend): it kindles again, once, from here.
-    if (this.leaving !== null && !this.reduced?.matches) this.returning = performance.now()
+    if (this.leaving !== null && !this.reduced?.matches) this.returning = this.present.now
     this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; this.dive = 0; this.flight = undefined; this.flightDone = false; this.blur = 0
     if (this.away) this.startReturn() }
   /** The descent: fall toward a world until its air fills the view. Resolves when it has. `quick` for a player who has seen it. */
@@ -1270,7 +1280,7 @@ export class Galaxy {
     // One timed path from wherever the view is now, so a slow frame never makes it lurch:
     // across the system to the world, round to its lit side, and down into its air.
     this.flightDone = false
-    this.flight = { start: performance.now(), duration: quick ? 1700 : 2400, from: [...this.target], reach: this.reach, yaw: this.yaw, pitch: this.pitch, last: this.reach, at: performance.now() }
+    this.flight = { start: this.present.now, duration: quick ? 1700 : 2400, from: [...this.target], reach: this.reach, yaw: this.yaw, pitch: this.pitch, last: this.reach, at: this.present.now }
     return new Promise(resolve => { const wait = () => { if (!this.active || !this.flight || this.flightDone) resolve(); else setTimeout(wait, 30) }; wait() })
   }
   /**
@@ -1288,7 +1298,7 @@ export class Galaxy {
     // Start where the descent ends: on the world, in its air.
     this.target = [...place.position]; this.reach = place.radius * 1.03; this.dive = 1
     this.flightDone = false
-    const flight = this.flight = { start: Infinity, duration: quick ? 1700 : 2400, from: [0, 0, 0] as Vec, reach: this.distance, yaw, pitch: REST.pitch, last: this.reach, at: performance.now(), reverse: true }
+    const flight = this.flight = { start: Infinity, duration: quick ? 1700 : 2400, from: [0, 0, 0] as Vec, reach: this.distance, yaw, pitch: REST.pitch, last: this.reach, at: this.present.now, reverse: true }
     const done = new Promise<void>(resolve => {
       const wait = () => {
         if (this.flight !== flight) resolve()
@@ -1297,7 +1307,7 @@ export class Galaxy {
       }
       wait()
     })
-    return { launch: () => { if (this.flight === flight && flight.start === Infinity) { flight.start = flight.at = performance.now(); this.wake = 2 } }, done }
+    return { launch: () => { if (this.flight === flight && flight.start === Infinity) { flight.start = flight.at = this.present.now; this.wake = 2 } }, done }
   }
   /** The drop in progress: where it started and when. `reverse` runs it backwards (ascend). */
   private flight?: { start: number; duration: number; from: Vec; reach: number; yaw: number; pitch: number; last: number; at: number; reverse?: boolean }
@@ -1353,13 +1363,6 @@ export class Galaxy {
       this.prepareWordmarkPass()
     }
     const signal = this.abort.signal, options = { signal }
-    // The opening: the first showing after the page loads, unless motion is reduced. Any tap,
-    // click, wheel or key goes straight to the settled lobby.
-    const intro = Math.round(introMode.value)
-    // Every load plays the Big Bang in full. Coming back from a world is not a load: only the
-    // name fades in again (returningMark).
-    if (intro > 0 && !openingPlayed && !this.reduced.matches) { this.opening = { start: null, mode: intro as OpeningMode }; openingPlayed = true }
-    else if (openingPlayed && !this.reduced.matches) this.returning = performance.now()
     // Only once it is playing: a tap while loading, or the tap that begins it (TapToBegin.ts), is not a skip.
     // A press that skips it also keeps where the worlds were shown, so lifting it on a world
     // in flight still picks that world (up), not whatever settled under the finger.
@@ -1412,6 +1415,20 @@ export class Galaxy {
       this.framed = true
       this.applyPose(this.freshPose()); this.reach = this.distance
     }
+    this.show()
+  }
+  /**
+   * Each showing, on a new context or a kept one: the opening or the name's return, the maps,
+   * the canvas at the screen's size, the glass, and the first frame.
+   */
+  private show(): void {
+    // The opening: the first showing after the page loads, unless motion is reduced. Any tap,
+    // click, wheel or key goes straight to the settled lobby.
+    const intro = Math.round(introMode.value)
+    // Every load plays the Big Bang in full. Coming back from a world is not a load: only the
+    // name fades in again (returningMark).
+    if (intro > 0 && !openingPlayed && !this.reduced.matches) { this.opening = { start: null, mode: intro as OpeningMode }; openingPlayed = true }
+    else if (openingPlayed && !this.reduced.matches) this.returning = this.present.now
     this.paintMaps(); this.resize()
     this.refreshGlass()
     this.loop(0)
@@ -1542,16 +1559,20 @@ export class Galaxy {
   private camera(places: OrbitPlace[]) {
     // Ease toward the chosen world; arriving is the camera settling close above it.
     const goal: Vec = this.chosen >= 0 ? places[this.chosen].position : [0, 0, 0]
+    // The return home (stepReturn) carries the centre and the reach on its own clock. Eased here
+    // as well, they ran ahead of it: the first frame after the climb out of a world pulled the
+    // view from the world's air to four times as far in one step (issue 89).
+    const carried = this.returnTo !== null
     const ease = perFrame(this.chosen >= 0 ? 0.08 : 0.06, this.step)
-    this.target = [mix(this.target[0], goal[0], ease), mix(this.target[1], goal[1], ease), mix(this.target[2], goal[2], ease)]
+    if (!carried) this.target = [mix(this.target[0], goal[0], ease), mix(this.target[1], goal[1], ease), mix(this.target[2], goal[2], ease)]
     const wantDistance = this.chosen >= 0 ? places[this.chosen].radius * (this.diving ? 1.03 : 3.1) : this.distance
-    this.reach = mix(this.reach, wantDistance, perFrame(this.diving ? 0.075 : this.chosen >= 0 ? 0.05 : 0.12, this.step))
+    if (!carried) this.reach = mix(this.reach, wantDistance, perFrame(this.diving ? 0.075 : this.chosen >= 0 ? 0.05 : 0.12, this.step))
     const latitude = this.face()
     if (this.flight) {
       // The drop, by the clock: across to the world in the first three quarters, round to its
       // lit side on the way, and in toward its air the whole time, faster at the end. The
       // dive's light rises over the last third.
-      const f = this.flight, now = performance.now(), raw = Math.max(0, Math.min(1, (now - f.start) / f.duration)), t = f.reverse ? 1 - raw : raw
+      const f = this.flight, now = this.present.now, raw = Math.max(0, Math.min(1, (now - f.start) / f.duration)), t = f.reverse ? 1 - raw : raw
       const travel = smootherstep(t / 0.75), close = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2
       this.target = [mix(f.from[0], goal[0], travel), mix(f.from[1], goal[1], travel), mix(f.from[2], goal[2], travel)]
       this.reach = Math.exp(mix(Math.log(f.reach), Math.log(wantDistance), close))
@@ -1609,9 +1630,12 @@ export class Galaxy {
     if (!this.active || document.hidden) return
     this.frame = requestAnimationFrame(this.loop)
     qualityFrame(now)
-    const busy = this.opening !== null || !!this.flight || this.drag !== null || this.pointers.size > 0 || !this.swingResting || (this.chosen >= 0 && !this.arrived)
+    // The return home (returnHome, frameName) swings the whole view in 1.6 s: at thirty frames a
+    // second on a 120 Hz screen the worlds crossed it in steps of up to 170 px (issue 89).
+    const busy = this.opening !== null || !!this.flight || this.returnTo !== null || this.drag !== null || this.pointers.size > 0 || !this.swingResting || (this.chosen >= 0 && !this.arrived)
     if (!force && !frameDue(now - this.last, busy)) return
-    const elapsed = Math.min(0.1, Math.max(0, (now - this.last) / 1000))
+    // Eases and springs step by the presentation clock too: a late frame is one ordinary step.
+    const elapsed = this.present.advance(performance.now()) / 1000
     this.last = now; this.step = elapsed
     this.controller(elapsed)
     const gl = this.gl, u = this.uniforms
@@ -1621,16 +1645,17 @@ export class Galaxy {
     this.dim = Math.abs(this.dim - this.backdrop) < 0.01 ? this.backdrop : mix(this.dim, this.backdrop, perFrame(0.18, elapsed))
     // The worlds fade with the sky, a touch faster, so they are gone before the panel's contents arrive.
     this.worldsShown = Math.abs(this.worldsShown - this.worlds) < 0.01 ? this.worlds : mix(this.worldsShown, this.worlds, perFrame(0.24, elapsed))
-    const still = Boolean(this.options.still?.()) || this.reduced.matches || this.backdrop < 1, wall = performance.now()
-    const wallElapsed = Math.max(0, (wall - this.lastClock) / 1000)
-    if (!still && !this.clockHold) this.clock += Math.min(0.25, wallElapsed)
-    this.lastClock = wall
+    const still = Boolean(this.options.still?.()) || this.reduced.matches || this.backdrop < 1
+    // A flight held before launch shows one still frame (below): the orbits wait with it, or the
+    // first live frame after the climb out of a world found every world (a moon by 40 degrees)
+    // where 2.4 s of orbit had taken it while that frame stood (issue 89).
+    if (!still && !this.clockHold && this.flight?.start !== Infinity) this.clock += elapsed
     if (still !== this.holding) this.wake = 2
     const time = this.clock; this.holding = still
     // The view keeps a little of the last drag's swing, and drifts very slowly when left alone.
     // Not during the opening: it lands on the fresh-load pose (freshPose), the pose a return
     // from a world eases to, and the drift and the resting tilt take over only once it has.
-    this.swing(elapsed, !this.drag && this.chosen < 0 && !still && !this.clockHold && this.opening === null, wallElapsed)
+    this.swing(elapsed, !this.drag && this.chosen < 0 && !still && !this.clockHold && this.opening === null)
     // Behind the loading veil the frame is the veil's own, on every layout: no band for an update
     // banner (it is under the veil, unseen), no short-landscape frame, and no easing (nothing drawn
     // here is seen yet). The sun then lands exactly where the veil drew its point (index.html,
@@ -1662,12 +1687,12 @@ export class Galaxy {
     this.pulses = this.rest.envelope > 0 ? this.rest.at(this.restClock).map((v, i) => worlds[i]?.id === glowing ? 0 : v * this.rest.envelope * idlePeak.value) : this.pulses.fill(0)
     let reveal = this.stepOpening(places)
     // Reduced motion: the name goes at once rather than being swept away.
-    if (this.leaving !== null) reveal = { ...reveal, ...leavingMark(this.reduced.matches ? 1e3 : (performance.now() - this.leaving) / 1000) }
+    if (this.leaving !== null) reveal = { ...reveal, ...leavingMark(this.reduced.matches ? 1e3 : (this.present.now - this.leaving) / 1000) }
     // While returnHome eases the view the name stays dark until the swing's last tenth, where
     // it is within a few pixels of its place, then fades in as the view lands (returningMark).
-    else if (this.returnTo && !this.returnTo.framing) reveal = { ...reveal, ...returningMark((performance.now() - this.returnTo.start - RETURN_MARK_FROM * RETURN_MS) / 1000) }
+    else if (this.returnTo && !this.returnTo.framing) reveal = { ...reveal, ...returningMark((this.present.now - this.returnTo.start - RETURN_MARK_FROM * RETURN_MS) / 1000) }
     else if (this.returning !== null) {
-      const t = (performance.now() - this.returning) / 1000
+      const t = (this.present.now - this.returning) / 1000
       if (t > RETURN_SECONDS) this.returning = null; else reveal = { ...reveal, ...returningMark(t) }
     }
     if (reveal.reach !== 1) view.eye = [this.target[0] + (view.eye[0] - this.target[0]) * reveal.reach, this.target[1] + (view.eye[1] - this.target[1]) * reveal.reach, this.target[2] + (view.eye[2] - this.target[2]) * reveal.reach]
@@ -1695,7 +1720,7 @@ export class Galaxy {
     this.markView = view; this.markPlaced = mark.placement
     this.markShown = mark.placement ? mark.opacity * reveal.mark * (1 - this.dive) : 0
     // Held still, draw only while something is moving; the last frame stays on the canvas.
-    const moving = glowMoving || this.opening !== null || this.returning !== null || (this.leaving !== null && performance.now() - this.leaving < LEAVING_SECONDS * 1000 + 100) || mark.moving || this.resting || framingMoves || !this.facingSettled || this.dim !== this.backdrop || this.worldsShown !== this.worlds || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.diving || this.dive > 0 || (this.chosen >= 0 && !this.arrived) || !this.settled
+    const moving = glowMoving || this.opening !== null || this.returning !== null || (this.leaving !== null && this.present.now - this.leaving < LEAVING_SECONDS * 1000 + 100) || mark.moving || this.resting || framingMoves || !this.facingSettled || this.dim !== this.backdrop || this.worldsShown !== this.worlds || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.diving || this.dive > 0 || (this.chosen >= 0 && !this.arrived) || !this.settled
     const glassBackdrop = !!this.glass?.available && liquidSelected()
     const glassChanged = glassBackdrop !== this.drewGlassBackdrop
     const twinsVisible = !!this.twinRenderer && this.controllable && !veiled() && this.opening === null
@@ -1854,9 +1879,9 @@ export class Galaxy {
   clockHold = false
   private focusId: string | null = null
   private focusCaption(id: string | null): void { if (this.focusId !== id) { this.focusId = id; this.wake = 2 } }
-  /** performance.now() when a world was chosen, while the name un-reveals; null in the lobby. */
+  /** The presentation time (ms) when a world was chosen, while the name un-reveals; null in the lobby. */
   private leaving: number | null = null
-  /** performance.now() when the lobby came back from a world, while the name kindles again. */
+  /** The presentation time (ms) when the lobby came back from a world, while the name kindles again. */
   private returning: number | null = null
   /** The continuous opening, while it plays: started when loading ends (null until then). */
   private opening: { start: number | null; mode: OpeningMode } | null = null
@@ -1915,7 +1940,7 @@ export class Galaxy {
     this.markCrisp = new WordmarkCrisp(VERTEX, FRAGMENT, UNIFORMS)
     this.canvas.after(this.markCrisp.canvas)
   }
-  /** performance.now() when the in-space wordmark was first drawn this showing, for its fade in. */
+  /** The presentation time (ms) when the in-space wordmark was first drawn this showing, for its fade in. */
   private markStart: number | null = null
   private markMode = 0
   /**
@@ -1958,7 +1983,7 @@ export class Galaxy {
     const below = mode >= 4 ? this.aimLift(liftPlacement(placeWordmark(mode, markView, screen, system, true), lift), markView, lift) : null
     const planeShown = below ? this.abovePlane(below, markView) : 1
     this.markFrame = { mode, screen, system }
-    const now = performance.now()
+    const now = this.present.now
     if (this.markStart === null) this.markStart = held ? now - 1e6 : now
     // The opening and a return carry their own fade (opening.ts); otherwise (a placement
     // changed, the context restored) the same curve runs from the first frame here.
@@ -2070,7 +2095,7 @@ export class Galaxy {
     if (!this.gl) { this.options.onArrive(id); return }
     this.chosen = index; this.arriving = 0; this.arrived = false; this.settleTilt()
     // The name goes the way it came, from this instant: see leavingMark.
-    this.leaving ??= performance.now(); this.returning = null; this.opening = null; this.chrome(null)
+    this.leaving ??= this.present.now; this.returning = null; this.opening = null; this.chrome(null)
     // Settle on the lit side, a quarter turn off the sun, on whichever side the view is now.
     const at = this.places(this.clock)[index].position, sun = Math.atan2(-at[0], -at[2])
     const settle = approach(sun, this.spin(index, this.clock), this.yaw); this.facing = settle.facing; this.facingSide = settle.side
