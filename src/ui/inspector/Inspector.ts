@@ -233,6 +233,14 @@ export class Inspector {
   private armed?: ReturnType<typeof setTimeout>
   private pasteTarget: string | null = null
   private beforeSearch?: { cards: boolean[]; folds: boolean[] }
+  private pendingQuery = ''
+  /** Set while a search writes, so the phone layout pass runs once at its end, not once per card. */
+  private syncing = false
+  private searchFrame = 0
+  /** The words last searched, so a keystroke that changes nothing (a trailing space) does nothing. */
+  private lastWords = ''
+  /** Each row's and hand-built control's lower-case search text, built once (search). */
+  private hay = new WeakMap<HTMLElement, string>()
   /** The number being typed into, if any, and how to finish it. */
   private editing: { field: HTMLInputElement; finish(commit: boolean, refocus: boolean): void } | null = null
   /**
@@ -303,7 +311,13 @@ export class Inspector {
     this.element.addEventListener('pointerdown', event => { this.pressed = (event.target as Element).closest<HTMLElement>('.wi-card') }, { signal })
     window.addEventListener('pointerup', () => { this.pressed = null }, { signal }); window.addEventListener('pointercancel', () => { this.pressed = null }, { signal })
     this.element.addEventListener('click', event => this.click(event))
-    this.element.querySelector<HTMLInputElement>('.wi-search')!.addEventListener('input', event => this.search((event.target as HTMLInputElement).value))
+    // One search per frame however fast the keys come (owner, 30 November 2026: search was very
+    // slow on an iPhone). The work is the browser laying out the rows a search shows and hides,
+    // so keystrokes inside one frame share one pass.
+    this.element.querySelector<HTMLInputElement>('.wi-search')!.addEventListener('input', event => {
+      this.pendingQuery = (event.target as HTMLInputElement).value
+      if (!this.searchFrame) this.searchFrame = requestAnimationFrame(() => { this.searchFrame = 0; this.search(this.pendingQuery) })
+    })
     // Typing here must not drive the vehicle.
     this.element.addEventListener('keydown', event => { if ((event.target as Element).matches('input[type=search], textarea, input[type=number], .wi-num-edit')) event.stopPropagation() })
     // Enter and Escape finish a number edit. This listens on the window in the capture phase,
@@ -397,6 +411,8 @@ export class Inspector {
     if (colors) for (const input of this.tintInputs) { const value = colors[input.dataset.tint as 'body' | 'accent']; if (input.value !== value && document.activeElement !== input) input.value = value }
   }
   private build(): void {
+    // Rows are rebuilt: their search text with them, and the next search runs in full.
+    this.hay = new WeakMap(); this.lastWords = ''
     const all = params.all(); this.known = all.length
     const open = new Set([...this.element.querySelectorAll<HTMLElement>('.wi-card.is-open')].map(card => card.dataset.section))
     // A rebuild (a module registering its settings, a card taking or giving back rows) must
@@ -1161,6 +1177,7 @@ export class Inspector {
   private get single(): boolean { return !!this.options.phonePanels?.() && !this.element.classList.contains('is-searching') }
   /** The one-panel state is a class on the stack: CSS hides everything but the open card. */
   private syncSingle(): void {
+    if (this.syncing) return
     const on = this.single && !!this.element.querySelector('.wi-cards > .wi-card.is-open')
     if (this.element.classList.contains('is-single') !== on) this.element.classList.toggle('is-single', on)
   }
@@ -1418,42 +1435,57 @@ export class Inspector {
   }
   private search(query: string): void {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    const key = words.join(' ')
+    if (key === this.lastWords && this.element.classList.contains('is-searching') === words.length > 0) return
+    this.lastWords = key
+    // Write only what changes: every hidden or open flag set to the value it already has still
+    // costs the browser a style pass over the whole panel.
+    const hide = (el: HTMLElement, hidden: boolean) => { if (el.hidden !== hidden) el.hidden = hidden }
+    const haystack = (el: HTMLElement, make: () => string) => { let text = this.hay.get(el); if (text === undefined) { text = make().toLowerCase(); this.hay.set(el, text) } return text }
+    const matches = (text: string) => words.every(word => text.includes(word))
     // A search opens whatever holds a match. Remember how things were, and put them back after.
     const cards = [...this.element.querySelectorAll<HTMLElement>('.wi-card')], folds = [...this.element.querySelectorAll<HTMLDetailsElement>('.wi-group')]
     if (words.length && !this.beforeSearch) this.beforeSearch = { cards: cards.map(card => card.classList.contains('is-open')), folds: folds.map(fold => fold.open) }
     this.element.classList.toggle('is-searching', words.length > 0)
-    for (const card of this.element.querySelectorAll<HTMLElement>('.wi-card')) {
-      const heading = `${card.querySelector('h3')?.textContent ?? ''} ${card.dataset.aliases ?? ''}`.toLowerCase()
-      const headingHit = words.length > 0 && words.every(word => heading.includes(word))
-      let cardHits = headingHit ? 1 : 0
-      for (const control of card.querySelectorAll<HTMLElement>('[data-search]')) {
-        const hit = headingHit || words.every(word => `${control.dataset.search} ${control.textContent}`.toLowerCase().includes(word))
-        control.hidden = words.length > 0 && !hit
-        if (hit) cardHits++
-      }
-      for (const fold of card.querySelectorAll<HTMLDetailsElement>('.wi-group:not(.is-absent)')) {
-        let hits = 0
-        // A group inside a group (Liquid glass in Interface) counts towards both; its rows are
-        // not searched while the group is absent.
-        for (const row of fold.querySelectorAll<HTMLElement>('.wi-row')) {
-          if (row.closest('.wi-group.is-absent')) continue
-          const def = this.rows.get(row.dataset.id!)!.def, hay = `${def.label} ${def.group} ${def.id} ${row.dataset.where ?? ''} ${describe(def)}`.toLowerCase()
-          const hit = headingHit || words.every(word => hay.includes(word)); row.hidden = words.length > 0 && !hit; if (hit) hits++
+    let found = 0
+    this.syncing = true
+    try {
+      for (const card of cards) {
+        const heading = haystack(card, () => `${card.querySelector('h3')?.textContent ?? ''} ${card.dataset.aliases ?? ''}`)
+        const headingHit = words.length > 0 && matches(heading)
+        let cardHits = headingHit ? 1 : 0
+        for (const control of card.querySelectorAll<HTMLElement>('[data-search]')) {
+          const hit = headingHit || matches(haystack(control, () => `${control.dataset.search} ${control.textContent}`))
+          hide(control, words.length > 0 && !hit)
+          if (hit) cardHits++
         }
-        // Controls built by hand in a section (the vehicle picker and Name in Game > Me) match by
-        // their data-search words, set above: a match keeps their section showing and open.
-        if (words.length) for (const control of fold.querySelectorAll<HTMLElement>(':scope > [data-search]')) if (!control.hidden) hits++
-        fold.hidden = words.length > 0 && hits === 0; if (words.length) fold.open = hits > 0
-        if (!fold.parentElement?.closest('.wi-group')) cardHits += hits
+        for (const fold of card.querySelectorAll<HTMLDetailsElement>('.wi-group:not(.is-absent)')) {
+          let hits = 0
+          // A group inside a group (Liquid glass in Interface) counts towards both; its rows are
+          // not searched while the group is absent.
+          for (const row of fold.querySelectorAll<HTMLElement>('.wi-row')) {
+            if (row.closest('.wi-group.is-absent')) continue
+            const hit = headingHit || matches(haystack(row, () => { const def = this.rows.get(row.dataset.id!)!.def; return `${def.label} ${def.group} ${def.id} ${row.dataset.where ?? ''} ${describe(def)}` }))
+            hide(row, words.length > 0 && !hit); if (hit) hits++
+          }
+          // Controls built by hand in a section (the vehicle picker and Name in Game > Me) match by
+          // their data-search words, set above: a match keeps their section showing and open.
+          if (words.length) for (const control of fold.querySelectorAll<HTMLElement>(':scope > [data-search]')) if (!control.hidden) hits++
+          hide(fold, words.length > 0 && hits === 0)
+          if (words.length && fold.open !== hits > 0) fold.open = hits > 0
+          if (!fold.parentElement?.closest('.wi-group')) cardHits += hits
+        }
+        hide(card, words.length > 0 && cardHits === 0)
+        if (words.length && card.classList.contains('is-open') !== cardHits > 0) this.toggle(card, cardHits > 0)
       }
-      card.hidden = words.length > 0 && cardHits === 0
-      if (words.length) this.toggle(card, cardHits > 0)
-    }
-    if (!words.length && this.beforeSearch) {
-      const before = this.beforeSearch; this.beforeSearch = undefined
-      cards.forEach((card, i) => this.toggle(card, before.cards[i] ?? false)); folds.forEach((fold, i) => { fold.open = before.folds[i] ?? false })
-    }
-    this.say(words.length ? `${[...this.rows.values()].filter(r => !r.row.hidden).length} found` : '')
+      if (!words.length && this.beforeSearch) {
+        const before = this.beforeSearch; this.beforeSearch = undefined
+        cards.forEach((card, i) => { const open = before.cards[i] ?? false; if (card.classList.contains('is-open') !== open) this.toggle(card, open) })
+        folds.forEach((fold, i) => { const open = before.folds[i] ?? false; if (fold.open !== open) fold.open = open })
+      }
+      if (words.length) for (const { row } of this.rows.values()) if (!row.hidden) found++
+    } finally { this.syncing = false }
+    this.say(words.length ? `${found} found` : '')
     this.syncSingle()
   }
   /** Feedback stays visible while the inspector suppresses transient game toasts. */
