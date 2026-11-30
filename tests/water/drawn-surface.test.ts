@@ -10,6 +10,7 @@ import { cellTriangle, cellTriangleWeights } from '../../src/world/water/drawnSu
 import { waterDetail } from '../../src/world/water/params'
 import { VISUAL_DETAIL_MAX, cpuDetailHeight, mxPerlin3D } from '../../src/world/water/seaDetail'
 import { Waterline, waterLensDripSeconds, waterLensDrops } from '../../src/world/water/waterline'
+import { presetFor, type QualityLevel } from '../../src/core/quality'
 
 describe('drawn surface', () => {
   it('picks the same triangle of each cell as the clipmap draws', () => {
@@ -58,7 +59,12 @@ describe('drawn surface', () => {
     }
   })
 
-  it('tracks Waterline crossing, surfacing run-off visibility, aspect, and drop toggles cleanly', () => {
+  it('defaults water.lensDrops to off across all quality levels while preserving manual activation', () => {
+    expect(waterLensDrops.def.default).toBe(0)
+    for (const level of [0, 1, 2, 3, 4, 5] as QualityLevel[]) {
+      expect(presetFor(level)['water.lensDrops'], `level ${level}`).toBe(0)
+    }
+
     const scene = new THREE.Scene()
     const wl = new Waterline(scene)
     const cam = new THREE.PerspectiveCamera(60, 0.46, 0.25, 2000)
@@ -66,9 +72,18 @@ describe('drawn surface', () => {
     const prevDrops = waterLensDrops.value
     const prevDrip = waterLensDripSeconds.value
     try {
+      // With default water.lensDrops (0), surfacing shows no run-off sheet away from the crossing.
+      cam.position.set(0, -0.5, 0)
+      cam.updateMatrixWorld()
+      wl.update(cam, 0, 'water', tint, 0.016, 0, 0, 0)
+      cam.position.set(0, 5, 0)
+      cam.updateMatrixWorld()
+      wl.update(cam, 0, 'water', tint, 0.05, 0, 0, 0)
+      expect(wl.mesh.visible).toBe(false)
+
+      // Enabling water.lensDrops explicitly restores the surfacing drip lifecycle cleanly.
       waterLensDrops.value = 1
       waterLensDripSeconds.value = 1.5
-      // Dive underwater then emerge cleanly above the surface: sheet stays visible while dripping.
       cam.position.set(0, -0.5, 0)
       cam.updateMatrixWorld()
       wl.update(cam, 0, 'water', tint, 0.016, 1, 0, 0)
@@ -79,14 +94,6 @@ describe('drawn surface', () => {
 
       // Advance past water.lensDripSeconds: sheet hides cleanly.
       for (let i = 0; i < 16; i++) wl.update(cam, 0, 'water', tint, 0.1, 0, 0, 0)
-      expect(wl.mesh.visible).toBe(false)
-
-      // Emergence with water.lensDrops === 0 shows no run-off sheet away from the crossing.
-      waterLensDrops.value = 0
-      cam.position.set(0, -0.5, 0)
-      wl.update(cam, 0, 'water', tint, 0.016, 0, 0, 0)
-      cam.position.set(0, 5, 0)
-      wl.update(cam, 0, 'water', tint, 0.05, 0, 0, 0)
       expect(wl.mesh.visible).toBe(false)
     } finally {
       waterLensDrops.value = prevDrops

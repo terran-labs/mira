@@ -26,7 +26,7 @@ export const DRIP_SECONDS = 2.2
 
 export const waterLensDrops = defineParam<number>({
   id: 'water.lensDrops', label: 'Lens water drops', group: 'Water', scope: 'client',
-  default: 1, min: 0, max: 2, step: 0.05,
+  default: 0, min: 0, max: 2, step: 0.05,
 })
 export const waterLensDripSeconds = defineParam<number>({
   id: 'water.lensDripSeconds', label: 'Lens clearing time (s)', group: 'Water', scope: 'client',
@@ -148,7 +148,7 @@ export class Waterline {
   private readonly tint = uniform(new T.Color(0.1, 0.4, 0.45))
   private readonly lava = uniform(0)
   private readonly aspect = uniform(1.6)
-  private readonly dropGain = uniform(1)
+  private readonly dropGain = uniform(0)
   private readonly dripDur = uniform(DRIP_SECONDS)
   private wasUnder = false
   private surfaced = 99
