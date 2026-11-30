@@ -69,7 +69,7 @@ function fixture(secondNotes, firstNotes = 'The first.') {
 test('the feed built from a train with the leaking commit lists only the game changes', () => {
   const repo = fixture('Vehicles skip across water.')
   try {
-    const feed = buildFeed(repo, 60, undefined)
+    const feed = buildFeed(repo, 60, '')
     const latest = feed.releases.find(r => r.version === '26.11.2402')
     assert.deepEqual(latest.changes.map(c => c.title), [
       'Skip vehicles across water, and make the wake behind them easy to see',
@@ -82,18 +82,18 @@ test('the feed built from a train with the leaking commit lists only the game ch
 test('a banned word anywhere in the finished feed fails the build', () => {
   const repo = fixture('Tap the version label five times to open the portal.')
   try {
-    assert.throws(() => buildFeed(repo, 60, undefined), /banned words: portal/)
+    assert.throws(() => buildFeed(repo, 60, ''), /banned words: portal/)
   } finally { rmSync(repo, { recursive: true, force: true }) }
 })
 
 test('older releases go to their own file, named by the recent one only when it exists', () => {
   const repo = fixture('Vehicles skip across water.')
   try {
-    const split = buildFeeds(repo, 1, undefined)
+    const split = buildFeeds(repo, 1, '')
     assert.deepEqual(split.recent.releases.map(r => r.version), ['26.11.2402'])
     assert.equal(split.recent.older, '/releases-older.json')
     assert.deepEqual(split.older.releases.map(r => r.version), ['26.11.2401'])
-    const whole = buildFeeds(repo, 60, undefined)
+    const whole = buildFeeds(repo, 60, '')
     assert.equal(whole.older, null)
     assert.equal('older' in whole.recent, false)
   } finally { rmSync(repo, { recursive: true, force: true }) }
@@ -102,6 +102,6 @@ test('older releases go to their own file, named by the recent one only when it 
 test('a banned word in the older history fails the build too', () => {
   const repo = fixture('Vehicles skip across water.', 'Back buttons are easier to hit.')
   try {
-    assert.throws(() => buildFeeds(repo, 1, undefined), /releases-older\.json\) would show players banned words: hit/)
+    assert.throws(() => buildFeeds(repo, 1, ''), /releases-older\.json\) would show players banned words: hit/)
   } finally { rmSync(repo, { recursive: true, force: true }) }
 })

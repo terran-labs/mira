@@ -34,7 +34,7 @@ describe('Updates feed channels', () => {
   })
   it('once promoted, the same version is production and keeps the betas built before it', () => {
     const history = PROD_1605 + 'v26.11.1607\tm-c\tccc2222\t2026-11-16 15:10 PST\tproduction\n'
-    const feed = buildFeed(repoWith(history, BETAS), 60, undefined, new Date('2026-11-16T23:30:00Z'))
+    const feed = buildFeed(repoWith(history, BETAS), 60, '', new Date('2026-11-16T23:30:00Z'))
     expect(feed.build).toBeUndefined()
     expect(feed.releases.map(r => [r.version, r.channel])).toEqual([['26.11.1607', 'production'], ['26.11.1605', 'production']])
     expect(feed.releases[0].date).toBe('2026-11-16 15:10 PST')
@@ -42,7 +42,7 @@ describe('Updates feed channels', () => {
   })
   it('a feed with no betas file is the production list it always was', () => {
     const repo = repoWith(PROD_1605, '')
-    const feed = buildFeed(repo, 60, undefined, new Date('2026-11-16T23:30:00Z'))
+    const feed = buildFeed(repo, 60, '', new Date('2026-11-16T23:30:00Z'))
     expect(feed.releases.map(r => [r.version, r.channel, r.betas])).toEqual([['26.11.1605', 'production', undefined]])
   })
 })

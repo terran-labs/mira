@@ -417,9 +417,11 @@ function runCommand(cmd, args, { cwd = REPO_ROOT, env = {}, stream = false } = {
   return new Promise((done) => {
     const t0 = Date.now()
     const stdout = [], stderr = []
+    const childEnv = { ...process.env, ...env }
+    for (const [k, v] of Object.entries(env)) if (v === undefined) delete childEnv[k]
     const child = spawn(cmd, args, {
       cwd,
-      env: { ...process.env, ...env },
+      env: childEnv,
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -619,9 +621,9 @@ async function runBetaTier(opts) {
   process.env.MIRA_HEAVY_TIMEOUT_S = String(timeout.timeoutS)
 
   const checks = []
-  const runStep = async (name, cmd, args, parse) => {
+  const runStep = async (name, cmd, args, parse, runOpts = {}) => {
     console.log(`-- ${name}: ${cmd} ${args.join(' ')}`)
-    const res = await runCommand(cmd, args)
+    const res = await runCommand(cmd, args, runOpts)
     const parsed = parse(res.output, res.exitCode)
     const entry = { name, ...parsed, durationS: res.durationS }
     checks.push(entry)
@@ -631,9 +633,10 @@ async function runBetaTier(opts) {
   }
 
   const keepGoing = opts.keepGoing
-  let ok = await runStep('typecheck', 'npm', ['run', 'typecheck'], parseTypecheck)
-  if (ok || keepGoing) ok = (await runStep('unit-suite', 'npx', ['vitest', 'run'], parseVitest)) && ok
-  if (ok || keepGoing) ok = (await runStep('tool-tests', 'npm', ['run', 'test:tools'], parseToolTests)) && ok
+  const cleanTierEnv = { env: { MIRA_RELEASE_VERSION: undefined, SYN3H_RELEASE_VERSION: undefined } }
+  let ok = await runStep('typecheck', 'npm', ['run', 'typecheck'], parseTypecheck, cleanTierEnv)
+  if (ok || keepGoing) ok = (await runStep('unit-suite', 'npx', ['vitest', 'run'], parseVitest, cleanTierEnv)) && ok
+  if (ok || keepGoing) ok = (await runStep('tool-tests', 'npm', ['run', 'test:tools'], parseToolTests, cleanTierEnv)) && ok
 
   for (let i = 0; i < opts.extra.length && (ok || keepGoing); i++) {
     const extraCmd = opts.extra[i]
