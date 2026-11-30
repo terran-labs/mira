@@ -19,7 +19,7 @@ in the first bundle and costs no download.
 | Tag beams | beams sent and landed near the listener, being tagged | Heat that decays over about nine seconds; raises intensity and turns the harmony dark |
 | Altitude, height above ground | the local vehicle | Lift: choir, brighter filters, the sequencer line an octave up, dorian harmony |
 | Lava nearby | `lavaProximity` | Phrygian harmony, a growling bass when it is also intense |
-| Submersion | vehicle below `liquidHeightAt` | A lowpass on the whole mix, engine and effects included, and a bigger hall |
+| Submersion | camera below `liquidHeightAt` | A lowpass on the whole mix, engine and effects included, and a bigger hall |
 | Match | `Shell.setMatchState` | Holding the hill is triumph (bells and choir forward), a contested hill is tension |
 | World seed | `worldSeed`, or `audio.score.seed` | Key, chord progressions, arpeggio shapes and melody |
 

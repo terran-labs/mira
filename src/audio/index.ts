@@ -24,9 +24,18 @@ import { WeatherWind } from './weatherWind'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicVolume, muted, playOnSilent } from './params'
+import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
 
 export type Sound = 'laserShot' | 'laserHit' | 'materialize'
 export interface Position { x: number; y: number; z: number }
+
+/** Metres the camera sits below a real liquid surface; 0 above liquid, on dry ground, or on ice. */
+export function cameraSubmersion(position: Position, terrain?: Pick<AudioTerrain, 'liquidHeightAt' | 'liquidKindAt'>): number {
+  if (!terrain) return 0
+  if (terrain.liquidKindAt && !terrain.liquidKindAt(position.x, position.z)) return 0
+  const liquid = terrain.liquidHeightAt?.(position.x, position.z) ?? -Infinity
+  return Number.isFinite(liquid) && liquid > position.y ? liquid - position.y : 0
+}
 // Owner's rule, 15 November 2026: no audio files ship. The generated score (src/audio/score)
 // is the only music, in the lobby and in play, and these three sounds are synthesised
 // (src/audio/Cues.ts). The names are the ones the networking and gear code already call.
@@ -66,7 +75,7 @@ export class GameAudio implements System {
   private world?: WorldAudio
   private weatherWind?: WeatherWind
   private score?: Score
-  /** Lowpass on the whole mix, closed while the player's vehicle is under a liquid surface. */
+  /** Lowpass on the whole mix, closed while the camera is under a liquid surface. */
   private submerge?: BiquadFilterNode
   private local?: Vehicle
   // What the score hears beyond the player's own motion (scoreSenses.ts). Sampled every
@@ -430,11 +439,12 @@ export class GameAudio implements System {
     const local=this.local
     this.relief=this.enabled&&local&&alive(local)&&this.terrain?senseRelief(this.reliefHeights,local.object.position,local.body.linvel(),(x,z)=>this.terrain!.heightAt(x,z)):undefined
   }
-  /** Metres the local vehicle sits below a liquid surface; zero or less when dry. */
+  /** Metres the camera lens sits below a liquid surface; 0 when above liquid, dry, or in the lobby. */
   private submersion():number {
-    if(!this.enabled||!this.local||!alive(this.local))return 0
-    const p=this.local.object.position,liquid=this.terrain?.liquidHeightAt?.(p.x,p.z)??-Infinity
-    return Number.isFinite(liquid)?liquid-p.y:0
+    if(!this.enabled)return 0
+    const rendered=waterUnderwater.value?cameraMediumFor(this.camera):undefined
+    if(rendered)return rendered.kind?rendered.depth:0
+    return cameraSubmersion(this.position,this.terrain)
   }
   cue(cue:Cue,position?:Position,options?:CueOptions):void {
     if(this.context?.state!=='running'||this.cueStops.size>=16)return
@@ -537,9 +547,9 @@ export class GameAudio implements System {
     this.world!.update(this.lavaNear,this.enabled)
     const m=this.motion,submerged=this.submersion()
     if(this.senseFrame++%10===0)this.sense()
-    const wind=this.weatherWind!.update(this.position,this.rotation,this.context.currentTime,this.enabled)
+    const wind=this.weatherWind!.update(this.position,this.rotation,this.context.currentTime,this.enabled&&submerged<=0)
     // `convoy` and `relief` are optional inputs the score reads only when its toggles are on.
-    const heard={playing:this.enabled,speed:m.speed,throttle:m.throttle,airborne:m.airborne,clearance:m.clearance??0,altitude:m.altitude??0,submerged,lava:this.lavaNear,convoy:this.convoy,relief:this.relief,wind}
+    const heard={playing:this.enabled,speed:m.speed,throttle:m.throttle,airborne:m.airborne,clearance:m.clearance??0,altitude:m.altitude??0,submerged,lava:this.lavaNear,convoy:this.convoy,relief:this.relief,wind:submerged>0?0:wind}
     this.score!.update(heard)
     applySubmerge(this.submerge!,this.score!.mood.depth,this.context.currentTime)
     const l = this.context.listener, p = this.position, f = this.forward, u = this.up

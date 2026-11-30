@@ -44,6 +44,8 @@ export const waterCaustics = defineParam({ id: 'water.caustics', label: 'Caustic
 // atmospheric overlays without changing their graph or affecting reflection captures.
 const cameraAmounts = new WeakMap<T.Camera, number>()
 export function underwaterAmountForCamera(camera: T.Camera): number { return cameraAmounts.get(camera) ?? 0 }
+const cameraMedia = new WeakMap<T.Camera, CameraMedium>()
+export function cameraMediumFor(camera: T.Camera): Readonly<CameraMedium> | undefined { return cameraMedia.get(camera) }
 
 /**
  * Which liquid the camera's lens is in, and how deep: the hook for the audio system's
@@ -249,9 +251,13 @@ export class Underwater {
     this.blend.value += Math.max(-step, Math.min(step, target - this.blend.value))
     cameraAmounts.set(this.game.camera, this.blend.value)
     lensBlend.value = this.blend.value
-    medium.kind = wet ? kind : null
-    medium.depth = wet ? depth : 0
+    const mKind = wet ? kind : null, mDepth = wet ? depth : 0
+    medium.kind = mKind
+    medium.depth = mDepth
     medium.amount = this.blend.value
+    let camMedium = cameraMedia.get(this.game.camera)
+    if (!camMedium) { camMedium = { kind: null, depth: 0, amount: 0 }; cameraMedia.set(this.game.camera, camMedium) }
+    camMedium.kind = mKind; camMedium.depth = mDepth; camMedium.amount = this.blend.value
     cameraInWater.value = wet && kind === 'water' ? 1 : 0
 
     const sky = this.findSky()
@@ -303,6 +309,7 @@ export class Underwater {
   dispose() {
     this.restore()
     cameraAmounts.delete(this.game.camera)
+    cameraMedia.delete(this.game.camera)
     medium.kind = null; medium.depth = 0; medium.amount = 0
     if (this.sky) { this.sky.underwaterAmount = 0; this.sky.underwaterCamera = null }
     if (this.game.scene.fogNode === this.fogNode) this.game.scene.fogNode = this.savedFog

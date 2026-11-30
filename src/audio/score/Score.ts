@@ -280,7 +280,7 @@ export class Score {
     m.heat *= Math.exp(-dt / 9)
     this.tension = follow(this.tension, this.match.contested ? 1 : 0, 1.5, dt)
     const lift = input.airborne ? unit(input.clearance / 80) * 0.7 + unit(input.altitude / 400) * 0.3 : unit(input.altitude / 600) * 0.3
-    const depth = unit(input.submerged / 2.5)
+    const depth = unit(input.submerged / 0.6)
     m.lift = follow(m.lift, input.playing ? lift : 0.25, 2.5, dt)
     m.depth = follow(m.depth, input.playing ? depth : 0, 0.25, dt)
     m.triumph = follow(m.triumph, input.playing ? unit((this.match.holding ? 0.6 : 0) + this.match.progress * 0.5) : 0, 3, dt)

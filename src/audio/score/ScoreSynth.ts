@@ -52,7 +52,7 @@ export function whiteNoise(context: BaseAudioContext, seed = 2718): AudioBuffer 
   return buffer
 }
 
-/** Lowpass that turns the whole mix into what a submerged cockpit would hear. */
+/** Lowpass that turns the whole mix into what a submerged camera hears. */
 export function applySubmerge(filter: BiquadFilterNode, depth: number, time: number): void {
   const d = unit(depth)
   filter.frequency.setTargetAtTime(20000 * (320 / 20000) ** d, time, 0.08)
