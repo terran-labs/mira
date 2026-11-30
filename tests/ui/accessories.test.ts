@@ -6,7 +6,7 @@ import { zorbSpeed } from '../../src/vehicles/zorb'
 /** A stand-in for Input: the accessories switch `state` exactly as the keys do. */
 const fakeInput = () => {
   const state = emptyInput()
-  return { state, toggleZorb() { state.zorb = !state.zorb } } as unknown as import('../../src/core/Input').Input
+  return { state, toggleZorb() { state.zorb = !state.zorb }, pressSpecial() { if (state.zorb) { state.zorb = false; state.special = true } else state.special = !state.special } } as unknown as import('../../src/core/Input').Input
 }
 
 describe('vehicle accessories', () => {
@@ -47,8 +47,8 @@ describe('vehicle accessories', () => {
   })
   it('says why a switch cannot be used now', () => {
     const input = fakeInput(), out = newAccessoryState()
-    expect(WINGS.read({ kind: 'buggy', zorbed: true }, input.state, out).unavailable).not.toBe('')
-    expect(WINGS.reasons?.[out.unavailable]).toBeTruthy()
+    // Inside the Zorb the wings stay usable: pressing them closes the ball and opens them.
+    expect(WINGS.read({ kind: 'buggy', zorbed: true }, input.state, out).unavailable).toBe('')
     const before = zorbSpeed.value
     try {
       (zorbSpeed as { value: number }).value = 0

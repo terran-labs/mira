@@ -143,7 +143,7 @@ export class TouchControls {
       button.addEventListener('pointerdown', (event) => {
         if (!this.active || input.suspended) return
         event.preventDefault(); button.setPointerCapture(event.pointerId); pointers.add(event.pointerId)
-        if (action === 'special') input.state.special = !input.state.special
+        if (action === 'special') input.pressSpecial()
         // Zorb mode, the X key: ride inside a ball. A toggle, like the wings.
         else if (action === 'zorb') input.toggleZorb()
         else if (throttle) { this.thrust.add(action); this.syncThrust() }
@@ -417,7 +417,7 @@ export class TouchControls {
     }
     const cord = Boolean(this.gear?.attached())
     for (const button of this.cordButtons) if (button.hidden === cord) button.hidden = !cord
-    // Inside the Zorb, Space and WINGS hop and the wings stay stowed: the button shows them off.
+    // Inside the Zorb the wings are stowed, so the button shows them off; pressing it closes the ball and opens them.
     this.specialButton?.setAttribute('aria-pressed', String(this.input.state.special && !this.input.state.zorb))
     this.zorbButton?.setAttribute('aria-pressed', String(this.input.state.zorb))
   }

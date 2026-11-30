@@ -23,6 +23,9 @@ export interface InputState {
   zorb: boolean
 }
 
+/** Input states whose next Zorb close keeps `special` on (Input.pressSpecial). */
+export const KEEP_SPECIAL_ON_EXIT = new WeakSet<InputState>()
+
 export function emptyInput(): InputState {
   return { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false, zorb: false }
 }
@@ -47,7 +50,7 @@ export class Input {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
       this.keys.add(e.code)
       if (e.code === 'Space') {
-        this.state.special = !this.state.special
+        this.pressSpecial()
         e.preventDefault()
       }
       if (e.code === 'KeyX') this.toggleZorb()
@@ -103,7 +106,7 @@ export class Input {
       s.brakes = s.brakes || Boolean(pad.buttons[1]?.pressed)
       s.fire = s.fire || Boolean(pad.buttons[0]?.pressed)
       const specialDown = Boolean(pad.buttons[3]?.pressed)
-      if (specialDown && !this.padSpecialWasDown) s.special = !s.special
+      if (specialDown && !this.padSpecialWasDown) this.pressSpecial()
       this.padSpecialWasDown = specialDown
     }
     for (const axis of ['x', 'y', 'z', 'w'] as const) {
@@ -148,8 +151,26 @@ export class Input {
    * zorb turns on"). The ball already stowed them for the ride and cleared `special` when it
    * ended (src/vehicles/zorb.ts, `hold`); clearing it here too makes the Wings button go dark
    * with the press, and the same state message carries both changes to other players. Inside
-   * the ball Space still hops: a hop is any change of `special`, from either value.
+   * the ball Space closes it and opens the wings (pressSpecial).
    */
+  /**
+   * The special press (Space, the pad's Y, the touch WINGS or FLIGHT button, the left column's
+   * Wings and Flight): flips the wings or the jet's flight mode. Inside the Zorb it closes the
+   * ball and opens them instead (owner, 30 November 2026: "Tapping the spacebar when the Zorb
+   * is open should close the Zorb and open the wings"). It replaces the Zorb hop on Space. The
+   * ball stows the wings when it closes (zorb.ts, `hold`); KEEP_SPECIAL_ON_EXIT tells it this
+   * close is the one that keeps them open.
+   */
+  pressSpecial(): void {
+    if (this.state.zorb) {
+      this.state.zorb = false
+      this.state.special = true
+      KEEP_SPECIAL_ON_EXIT.add(this.state)
+      return
+    }
+    this.state.special = !this.state.special
+  }
+
   toggleZorb(): void {
     this.state.zorb = !this.state.zorb
     if (this.state.zorb) this.state.special = false

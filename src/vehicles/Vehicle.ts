@@ -257,7 +257,7 @@ export abstract class Vehicle implements System {
     // into the flight pitch filter would leave a nose-down command at handover.
     const escapeThrottle=this.input.y
     if(Number.isFinite(this.liquidState.wingLiftSurface))this.input.y=0
-    // Zorb mode: the controller sees its mechanisms at rest and Space becomes a hop (zorb.ts hold).
+    // Zorb mode: the controller sees its mechanisms at rest (zorb.ts hold); Space leaves the ball (Input.pressSpecial).
     this.zorb.hold(this.input, this.isLocal ? this.game.input.state : null, dt)
     try {this.applyForces(dt)} finally {this.zorb.release(this.input);this.input.y=escapeThrottle}
     if (this.zorbView) this.zorb.drive(this.input, this.zorbView, dt)

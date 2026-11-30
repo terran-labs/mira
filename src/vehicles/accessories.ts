@@ -66,19 +66,19 @@ export const ZORB: Accessory = {
 }
 
 /** The special toggle (Space): the same flip the key makes in src/core/Input.ts. */
-const flipSpecial = (input: Input): void => { input.state.special = !input.state.special }
+const flipSpecial = (input: Input): void => { input.pressSpecial() }
 
 /** The buggy's wings: Space opens and folds them; they animate between the two. */
 export const WINGS: Accessory = {
-  id: 'wings', name: 'Wings', cap: 'Space', code: 'Space', title: 'Wings: open them to glide and fly. Space switches them.', reasons: { 'In Zorb': 'Inside the Zorb, Space hops and the wings stay stowed.' },
+  id: 'wings', name: 'Wings', cap: 'Space', code: 'Space', title: 'Wings: open them to glide and fly. Space switches them.', reasons: {},
   read(vehicle, input, out) {
     const state = vehicle.wingState ?? (input.special ? 1 : 0)
-    // Inside the Zorb, Space hops and flips `special` with each hop; the wings stay stowed and read off.
+    // Inside the Zorb the wings are stowed and read off; Space closes the ball and opens them.
     out.on = input.special && !input.zorb
     out.moving = state > 0 && state < 1 ? state : -1
     out.value = out.moving >= 0 ? (input.special ? 'Opening' : 'Folding') : out.on ? 'Open' : 'Folded'
-    // Inside the Zorb, Space is a hop and the wings stay stowed (zorb.ts, `hold`).
-    out.unavailable = vehicle.zorbed ? 'In Zorb' : ''
+    // Inside the Zorb, Space closes the ball and opens the wings (Input.pressSpecial).
+    out.unavailable = ''
     return out
   },
   toggle: flipSpecial,
@@ -86,10 +86,10 @@ export const WINGS: Accessory = {
 
 /** The jet: Space switches between hovering and forward flight (Jet.hoverMode). */
 export const FLIGHT: Accessory = {
-  id: 'flight', name: 'Flight', cap: 'Space', code: 'Space', title: 'Jet mode: hover in place or fly forward. Space switches it.', reasons: { 'In Zorb': 'Inside the Zorb, Space hops and the jet holds its mode.' },
+  id: 'flight', name: 'Flight', cap: 'Space', code: 'Space', title: 'Jet mode: hover in place or fly forward. Space switches it.', reasons: {},
   read(vehicle, input, out) {
     out.on = input.special && !input.zorb; out.value = out.on ? 'Flight' : 'Hover'; out.moving = -1
-    out.unavailable = vehicle.zorbed ? 'In Zorb' : ''
+    out.unavailable = ''
     return out
   },
   toggle: flipSpecial,

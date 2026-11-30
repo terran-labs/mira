@@ -48,7 +48,7 @@ import { defineParam } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Game, System } from '../core/Game'
 import { graphicsLevel, levelNumber } from '../core/quality'
-import { type InputState, emptyInput } from '../core/Input'
+import { type InputState, KEEP_SPECIAL_ON_EXIT, emptyInput } from '../core/Input'
 import type { Terrain } from '../world/Terrain'
 import { applyWaterForces, planingFactor, skipFactors, waterSinking } from './buoyancy'
 import { type SkipContact, type SkipForce, planingSpeed, skipForce, skipShare, surfaceNormal } from './skip'
@@ -382,7 +382,11 @@ export class ZorbBall {
   hold(input: InputState, owner: InputState | null, dt: number): void {
     this.hopCooldown = Math.max(0, this.hopCooldown - dt)
     if (!this.collider) { this.armed = false; this.hopPending = false; return }
-    if (!this.on && this.armed && owner) { owner.special = false; input.special = false }
+    if (!this.on && this.armed && owner) {
+      // Space inside the ball closes it and opens the wings (Input.pressSpecial): keep them.
+      if (KEEP_SPECIAL_ON_EXIT.has(owner)) KEEP_SPECIAL_ON_EXIT.delete(owner)
+      else { owner.special = false; input.special = false }
+    }
     // An edge only counts once a step has already run with zorb on, so the step that switches
     // it on is never read as a press.
     if (this.on && this.armed && input.special !== this.lastSpecial && !this.tryHop() && this.airborne()) this.buffered = HOP_BUFFER
