@@ -96,6 +96,9 @@ describe('vehicles skipping on water', () => {
     try {
       coastFor(quick, 6); coastFor(slow, 6); coastFor(dive, 6)
       expect(skipCount(quick.trace)).toBeGreaterThanOrEqual(1)
+      // Each tyre's strikes are counted for its own splash and sound (issue 78); a slow entry has none.
+      expect(quick.v.liquidState.wheelSkips.seq.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(1)
+      expect(slow.v.liquidState.wheelSkips.seq.reduce((a, b) => a + b, 0)).toBe(0)
       expect(skipCount(slow.trace)).toBe(0)
       expect(skipCount(dive.trace)).toBe(0)
       for (const r of [quick, slow, dive]) expect(r.trace.every((s) => s.finite)).toBe(true)

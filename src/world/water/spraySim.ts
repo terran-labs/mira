@@ -594,6 +594,16 @@ export class SpraySim {
   /** A splash with no vehicle behind it (a shot hitting the surface): as an entry at that velocity. */
   impact(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number): void { this.splash(x, y, z, vx, vy, vz, scale) }
 
+  /**
+   * One droplet flung off a spinning tyre (src/world/water/WaterEffects.ts `tyreSpray`), or a wisp
+   * of froth when `wisp`. Thinned by the pool's throttle like every other spray, so a crowd of
+   * paddling buggies cannot starve a splash. Draws one number from the shared random sequence.
+   */
+  fling(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, scale: number, wisp = false): void {
+    if (this.random() > this.throttle) return
+    this.drop(x, y, z, vx, vy, vz, size, y, wisp ? 2 : 0, scale)
+  }
+
   private splash(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number, ball = 0) {
     this.entries++
     const impact = SpraySim.impact(vx, vy, vz)

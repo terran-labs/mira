@@ -8,7 +8,8 @@
  *
  * JSON: {durationMs, captureEveryMs, settleMs, events:[{atMs,down:["KeyW"],
  * up:["KeyW"], params:{"bots.count":0}, teleport:{x,z,y?,clearance?:2,heading?:0}}]}.
- * Teleport y defaults to terrain height plus clearance. landmark:"dune" finds a
+ * Teleport y defaults to terrain height plus clearance; turn (radians) turns the heading, speed
+ * (m/s) launches the vehicle along it and drop (m/s) downward (a fast water entry from the sea). landmark:"dune" finds a
  * deterministic local crest and places the car on its approach; inspect the trace to
  * confirm this vehicle actually leaves the ground. This is not a guaranteed jump.
  * Other landmarks: pad (optional index), summit (rim), lava or "lava lake", sea,
@@ -96,7 +97,13 @@ try {
         if (event.teleport) {
           const t = window.resolveCaptureTeleport(s.terrain, event.teleport)
           const position = { x: t.x, y: t.y, z: t.z }
+          // `turn` (radians) turns a landmark's heading; `speed` (m/s) launches along it, `drop` (m/s) downward.
+          if (event.teleport.turn) t.heading = (t.heading ?? 0) + event.teleport.turn
           s.player.teleport(position, t.heading)
+          if (event.teleport.speed || event.teleport.drop) {
+            const h = t.heading ?? 0, v = event.teleport.speed ?? 0
+            s.player.body.setLinvel({ x: -Math.sin(h) * v, y: -(event.teleport.drop ?? 0), z: -Math.cos(h) * v }, true)
+          }
           applied.push({ teleport: { ...position, heading: t.heading ?? 0 }, atMs: performance.now() - start })
         }
         for (const code of event.up ?? []) key(code, false)

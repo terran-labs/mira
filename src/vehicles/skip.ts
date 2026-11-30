@@ -255,6 +255,65 @@ export const KEEL_SLIP = 2
 /** Natural frequency coefficient (1/s) of the aft skeg's critically-damped yaw alignment. */
 const SKEG_WN = 5.5
 
+// ---------------------------------------------------------------------------------------
+// Each tyre skips on its own (issue 78).
+// ---------------------------------------------------------------------------------------
+//
+// The owner, 30 November 2026: "Each tire surface should individually skip off the water and
+// should apply torsion forces that rock the buggy around. You also have vastly too much
+// directional stability when the buggy is skipping. When I enter the water at high speed, I
+// should see it kind of walk skipping across with each tire skipping in turn, rolling it around,
+// touching different waves."
+//
+// A wheeled hull's planing contacts are its four tyres: each tyre's lowest point (its hub, then a
+// radius down in the wheel's own plane, so a rolled buggy meets the water on the tyre's side) on
+// the wavy surface under that tyre, each a quarter of the patch. Each tyre's push and drag act at
+// that tyre (up to `water.buggy.wheelTorque` of its share of the weight, easing off well above the
+// planing speed; the rest through the centre of mass, and the drag at the body's height), so a tyre
+// striking a crest alone lifts, rolls and drags its own corner: the hull rocks, rolls and yaws as
+// the tyres touch in turn. Its bounce and drag are the shared spring's (`skipForce`), with the
+// buggy's own water.buggy.skipKeep and water.buggy.skipFriction.
+
+const WS = { group: 'Water', scope: 'world' as const }
+/** Each tyre's planing lift, a factor on its quarter of the hull's (1: the four carry the hull at its planing speed). */
+export const wheelSkipLift = defineParam({ ...WS, id: 'water.buggy.wheelLift', label: 'Buggy: each tyre\'s skip lift (factor)', default: 1, min: 0, max: 3, step: 0.05 })
+/**
+ * How much of each tyre's skip push (with its drag) acts at the tyre itself, in its share of the
+ * hull's weight: up to this much pushes there, rocking, rolling and yawing the hull by where the
+ * tyre struck; the rest goes through the centre of mass. A cap rather than a share, so a strike
+ * at 100 m/s (lift many times the weight) rocks the hull about as hard as one at 30 m/s instead of
+ * throwing it over. 0 is the old level bounce.
+ */
+export const wheelSkipTorque = defineParam({ ...WS, id: 'water.buggy.wheelTorque', label: 'Buggy: tyre skip torque (× its share of the weight)', default: 1, min: 0, max: 8, step: 0.1 })
+/**
+ * Rate (1/s) at which the tyres' planing damps the hull's pitch and roll while it skips. The
+ * shared SKIP_STEADY (10) held a buggy level through every strike; low lets each tyre rock it.
+ */
+export const wheelSkipSteady = defineParam({ ...WS, id: 'water.buggy.skipSteady', label: 'Buggy: pitch and roll damping while skipping (1/s)', default: 3, min: 0, max: 10, step: 0.1 })
+/** Multiple of the planing speed above which each tyre's torque cap eases off (as the square of planing over speed). */
+export const TYRE_TORQUE_SPEED = 3
+/** Seconds a tyre must be clear of the water before touching it again counts as a new strike (splash and sound). */
+export const WHEEL_STRIKE_DRY = 0.12
+/** Least speed (m/s) into the surface for a tyre's touch to count as a strike. */
+export const WHEEL_STRIKE_SPEED = 0.6
+
+/** A wheeled hull's tyres as its planing contacts: hub half track and half wheelbase (body frame), tyre radius. */
+export interface SkipWheels { x: number; z: number; radius: number }
+/**
+ * Each tyre's strikes on the water, written by `applySkip` and read by the splashes and sounds:
+ * `seq[i]` counts tyre i's strikes (front left, front right, rear left, rear right), and the rest
+ * hold its latest: where it struck (world), how fast into the surface and along it (m/s).
+ */
+export interface WheelSkips {
+  seq: Uint32Array; x: Float32Array; y: Float32Array; z: Float32Array; into: Float32Array; along: Float32Array
+  /** Seconds each tyre has been clear of the water: the liquid step adds its time (`ageWheelSkips`), a touch clears it. */
+  dry: Float32Array
+}
+/** Count one step's time clear of the water on every tyre (a touch this step clears it again). */
+export function ageWheelSkips(s: WheelSkips, dt: number): void { for (let i = 0; i < 4; i++) s.dry[i] = Math.min(10, s.dry[i] + Math.max(0, dt)) }
+export const createWheelSkips = (): WheelSkips => ({ seq: new Uint32Array(4), x: new Float32Array(4), y: new Float32Array(4), z: new Float32Array(4), into: new Float32Array(4), along: new Float32Array(4), dry: new Float32Array(4).fill(1) })
+const tyreDown = new THREE.Vector3(), tyreAxle = new THREE.Vector3(), tyreUp = new THREE.Vector3(), tyreBeside = new THREE.Vector3(), atWheel = { x: 0, y: 0, z: 0 }
+
 const kl = new THREE.Vector3(), corner = new THREE.Vector3(), rq = new THREE.Quaternion(), n = { x: 0, y: 1, z: 0 }, flow = { x: 0, z: 0 }
 const meanN = new THREE.Vector3(), meanFlow = { x: 0, z: 0 }
 const fwdH = new THREE.Vector3(), latH = new THREE.Vector3(), desDir = new THREE.Vector3()
@@ -283,7 +342,7 @@ function waterAt(terrain: SkipTerrain, x: number, z: number): number {
  * `kindFactors` are the vehicle kind's factors on the shared friction and energy kept.
  * Returns the largest lift over weight at any corner this step, 0 when it is not planing.
  */
-export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoyancy: number, factor = 1, bottom?: number, atSurface?: number, kindFactors?: { friction: number; keep: number }, keel?: SkipKeel): number {
+export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoyancy: number, factor = 1, bottom?: number, atSurface?: number, kindFactors?: { friction: number; keep: number }, keel?: SkipKeel, wheels?: SkipWheels, strikes?: WheelSkips): number {
   if (!(buoyancy > 0) || body.isKinematic()) return 0
   const patch = planingPatch(body)
   if (!patch) return 0
@@ -292,15 +351,31 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
   if (!Number.isFinite(planing)) return 0
   const p = body.translation(), r = body.rotation()
   rq.set(r.x, r.y, r.z, r.w)
-  contact.planing = planing; contact.g = g; contact.full = SKIP_FULL_DEPTH; contact.share = 0.25
+  const tyres = wheels && wheels.radius > 0 && body.addForceAtPoint ? wheels : undefined
+  contact.planing = planing; contact.g = g; contact.full = SKIP_FULL_DEPTH; contact.share = tyres ? 0.25 * wheelSkipLift.value : 0.25
   contact.friction = kindFactors?.friction ?? 1; contact.keep = kindFactors?.keep ?? 1
+  // Push (per unit of the hull's mass) a tyre may apply at itself: water.buggy.wheelTorque of its quarter of the weight.
+  const tyreCap = tyres ? Math.max(0, wheelSkipTorque.value) * g * 0.25 : 0
+  if (tyres) {
+    // Each tyre's lowest point: down in the wheel's own plane (across its axle, the body's x).
+    tyreAxle.set(1, 0, 0).applyQuaternion(rq); tyreUp.set(0, 1, 0).applyQuaternion(rq)
+    tyreDown.set(0, -1, 0).addScaledVector(tyreAxle, tyreAxle.y)
+    if (tyreDown.lengthSq() < 1e-6) tyreDown.set(0, -1, 0).applyQuaternion(rq); else tyreDown.normalize()
+  }
   let most = 0, totalPushN = 0
   fsum.x = fsum.y = fsum.z = 0
   meanN.set(0, 0, 0); meanFlow.x = 0; meanFlow.z = 0
   skipFrictionApplied.x = skipFrictionApplied.y = skipFrictionApplied.z = 0
   for (let i = 0; i < 4; i++) {
-    corner.set(i & 1 ? patch.maxX : patch.minX, bottom ?? patch.bottom, i & 2 ? patch.maxZ : patch.minZ).applyQuaternion(rq)
-    corner.x += p.x; corner.y += p.y; corner.z += p.z
+    if (tyres) {
+      // Tyre i: front (−z) for 0 and 1, right (+x) for 1 and 3, as the wet grip numbers them.
+      corner.set(i & 1 ? tyres.x : -tyres.x, (bottom ?? patch.bottom) + tyres.radius, i < 2 ? -tyres.z : tyres.z).applyQuaternion(rq)
+      corner.x += p.x; corner.y += p.y; corner.z += p.z
+      corner.addScaledVector(tyreDown, tyres.radius)
+    } else {
+      corner.set(i & 1 ? patch.maxX : patch.minX, bottom ?? patch.bottom, i & 2 ? patch.maxZ : patch.minZ).applyQuaternion(rq)
+      corner.x += p.x; corner.y += p.y; corner.z += p.z
+    }
     const surface = waterAt(terrain, corner.x, corner.z)
     if (!Number.isFinite(surface)) continue
     const lo = waterAt(terrain, corner.x - SLOPE_SAMPLE, corner.z), hi = waterAt(terrain, corner.x + SLOPE_SAMPLE, corner.z)
@@ -310,6 +385,9 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     surfaceNormal(slope(lo, hi), slope(bk, fw), n)
     const depth = (surface - corner.y) * n.y
     if (!(depth > 0)) continue
+    // Wet now: a strike needs the tyre to have been clear for a moment before this touch.
+    const wasDry = strikes ? strikes.dry[i] >= WHEEL_STRIKE_DRY : false
+    if (strikes) strikes.dry[i] = 0
     // Planing is a surface effect: a hull gone under does not plane. The lift fades as its lowest
     // point goes from SKIP_UNDER[0] to SKIP_UNDER[1] below the surface: past where a floating
     // hull's bottom sits, until the hull itself is under (the old planing term faded within a
@@ -328,10 +406,34 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     contact.vz = v.z - fz
     skipForce(contact, force)
     if (!(force.q > 0) || !Number.isFinite(force.x + force.y + force.z)) continue
-    // Through the centre of mass, as the zorb's skim is: a skip is a bounce, not a wheelie. The
-    // hull's own buoyancy (its columns or corners) keeps its attitude on the water; a push at the
-    // corner pitched a light buggy nose-up on its tail while the tail went on planing.
-    fsum.x += force.x * mass; fsum.y += force.y * mass; fsum.z += force.z * mass
+    // A hull's corners push through the centre of mass, as the zorb's skim does: a skip is a
+    // bounce, not a wheelie. Tyres push partly at themselves (`water.buggy.wheelTorque`), so each
+    // strike rocks and rolls the hull by where it lands; their drag acts beside them at the body's
+    // own height, so a tyre dragging alone yaws the hull without tripping it end over end.
+    const tyreN = force.x * n.x + force.y * n.y + force.z * n.z
+    // Faster than TYRE_TORQUE_SPEED times its planing speed a tyre skims over a crest rather than
+    // digging into it, and the cap eases off with speed: each hop is longer, so spin from a strike
+    // has longer to build, and at top speed a full cap threw the buggy onto its roof.
+    const vtHere = Math.hypot(contact.vx, contact.vy, contact.vz)
+    const atTyre = tyreCap > 0 && tyreN > 0 ? Math.min(1, tyreCap * Math.min(1, (TYRE_TORQUE_SPEED * planing / Math.max(1e-3, vtHere)) ** 2) / tyreN) : 0
+    if (atTyre > 0) {
+      atWheel.x = (force.x - force.fx) * mass * atTyre; atWheel.y = (force.y - force.fy) * mass * atTyre; atWheel.z = (force.z - force.fz) * mass * atTyre
+      body.addForceAtPoint!(atWheel, corner, true)
+      const rise = (p.x - corner.x) * tyreUp.x + (p.y - corner.y) * tyreUp.y + (p.z - corner.z) * tyreUp.z
+      tyreBeside.copy(corner).addScaledVector(tyreUp, rise)
+      atWheel.x = force.fx * mass * atTyre; atWheel.y = force.fy * mass * atTyre; atWheel.z = force.fz * mass * atTyre
+      body.addForceAtPoint!(atWheel, tyreBeside, true)
+      fsum.x += force.x * mass * (1 - atTyre); fsum.y += force.y * mass * (1 - atTyre); fsum.z += force.z * mass * (1 - atTyre)
+    } else { fsum.x += force.x * mass; fsum.y += force.y * mass; fsum.z += force.z * mass }
+    if (strikes) {
+      // A strike: the tyre touching again after a moment clear, moving into the surface.
+      const into = -(contact.vx * n.x + contact.vy * n.y + contact.vz * n.z)
+      if (wasDry && into > WHEEL_STRIKE_SPEED) {
+        strikes.seq[i]++
+        strikes.x[i] = corner.x; strikes.y[i] = surface; strikes.z[i] = corner.z
+        strikes.into[i] = into; strikes.along[i] = Math.hypot(contact.vx, contact.vz)
+      }
+    }
     const pushN = force.x * n.x + force.y * n.y + force.z * n.z
     if (pushN > 0) {
       totalPushN += pushN
@@ -348,7 +450,8 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     // own righting needs it wet, and planing it is mostly not). Damping only: it never spins it.
     const w = body.angvel(), I = body.principalInertia()
     // Only when the lift is carrying the hull (a skip or a plane), not a paddling hull's little lift.
-    const k = SKIP_STEADY * THREE.MathUtils.smoothstep(most, 0.5, 1.5) * (I.x + I.z) / 2
+    // A tyred hull's own, much lower (`water.buggy.skipSteady`): each tyre's strike rocks it.
+    const k = (tyres ? wheelSkipSteady.value : SKIP_STEADY) * THREE.MathUtils.smoothstep(most, 0.5, 1.5) * (I.x + I.z) / 2
     if (Number.isFinite(k + w.x + w.z) && k > 0) body.addTorque({ x: -w.x * k, y: 0, z: -w.z * k }, true)
     if (keel && totalPushN > 0) {
       const nl = meanN.length()
@@ -427,8 +530,12 @@ export const wetGripWallow = defineParam({ ...WG, id: 'water.buggy.wallowGrip', 
  * their planing push (`SkipKeel`): about 4.2 carves wide arcs without spinning.
  */
 export const wetGripSkip = defineParam({ ...WG, id: 'water.buggy.skipGrip', label: 'Buggy: tyre side grip while skipping (× planing push)', default: 4.2, min: 0, max: 6, step: 0.1 })
-/** Aft skeg weathervane grip over planing push (`SkipKeel`), keeps nose aligned behind CoM. */
-export const wetSkeg = defineParam({ ...WG, id: 'water.buggy.skegGrip', label: 'Buggy: aft skeg weathervane grip while skipping (× planing push)', default: 0.8, min: 0, max: 3, step: 0.05 })
+/**
+ * Aft skeg weathervane grip over planing push (`SkipKeel`), turning the nose toward the path. 0.8
+ * until issue 78, which held a skipping buggy's heading rigidly ("vastly too much directional
+ * stability", the owner, 30 November 2026); 0.2 lets each tyre's strike yaw it and only eases it back.
+ */
+export const wetSkeg = defineParam({ ...WG, id: 'water.buggy.skegGrip', label: 'Buggy: aft skeg weathervane grip while skipping (× planing push)', default: 0.2, min: 0, max: 3, step: 0.05 })
 
 /**
  * The rear tyres' share of the skeg nose lead on water: positive aligns the aft skeg slightly into
