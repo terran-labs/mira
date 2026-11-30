@@ -162,17 +162,48 @@ describe('swapping the player vehicle in place',()=>{
   expect(materialize.isHeld(jet)).toBe(false)
   materialize.dispose();swapper.dispose();w.physics.free()
  })
- it('holds a vehicle switched in mid-air where it was, then lets it go with its speed',()=>{
+ it('holds a slow vehicle switched in mid-air where it was, then lets it go with its speed',()=>{
   const w=world(),{slot,swapper}=player(w),materialize=w.game.add(new Materialize(w.game,w.terrain))
-  slot.current.body.setTranslation({x:0,y:40,z:0},true);slot.current.body.setLinvel({x:20,y:-2,z:0},true)
+  slot.current.body.setTranslation({x:0,y:40,z:0},true);slot.current.body.setLinvel({x:1,y:-.5,z:0},true)
   const next=swapper.swap('tank'),v=next.body.linvel()
   void materialize.begin(next,{carry:{linvel:{...v},angvel:{...next.body.angvel()}},holdSeconds:.5})
   w.step(10)
   expect(next.body.translation().y).toBeCloseTo(40,3);expect(materialize.isHeld(next)).toBe(true)
   w.step(20)
   expect(materialize.isHeld(next)).toBe(false)
+  expect(next.body.linvel().x).toBeGreaterThan(.5)
+  materialize.dispose();swapper.dispose();w.physics.free()
+ })
+ // Issue 83: a swap must not stop a moving vehicle. Every kind, from and to, at speed in the air.
+ it.each(KINDS)('never stops a vehicle switched to the %s at speed: no hold, the same velocity',kind=>{
+  const w=world(),{slot,swapper}=player(w,kind==='buggy'?'jet':'buggy'),materialize=w.game.add(new Materialize(w.game,w.terrain))
+  slot.current.body.setTranslation({x:0,y:60,z:0},true);slot.current.body.setLinvel({x:30,y:-2,z:-10},true)
+  const next=swapper.swap(kind),v=next.body.linvel()
+  expect([v.x,v.y,v.z]).toEqual([30,-2,-10].map(n=>expect.closeTo(n,4)))
+  void materialize.begin(next,{carry:{linvel:{...v},angvel:{...next.body.angvel()}}})
+  expect(materialize.isHeld(next)).toBe(false);expect(next.body.isKinematic()).toBe(false)
+  expect(next.object.userData.materializing).toBeUndefined()
+  const x0=next.body.translation().x
+  w.step(15)
   const after=next.body.linvel()
-  expect(after.x).toBeGreaterThan(15);expect(after.y).toBeLessThan(0)
+  expect(Math.hypot(after.x,after.z)).toBeGreaterThan(20)
+  expect(next.body.translation().x-x0).toBeGreaterThan(5)
+  expect(materialize.isMaterializing(next)).toBe(true)
+  materialize.dispose();swapper.dispose();w.physics.free()
+ })
+ it('keeps a vehicle switched on the sea bed on the bed, and lifts one out of lava',()=>{
+  const w=world(),{slot,swapper}=player(w),materialize=w.game.add(new Materialize(w.game,w.terrain))
+  const t=w.terrain as {liquidHeightAt?:(x:number,z:number)=>number;liquidKindAt?:(x:number,z:number)=>'water'|'lava'|null}
+  t.liquidHeightAt=()=>8;t.liquidKindAt=()=>'water'
+  w.step(30)
+  const bedY=slot.current.body.translation().y,jet=swapper.swap('jet')
+  expect(jet.body.translation().y).toBeCloseTo(Math.max(bedY,REST_HEIGHT.jet+SWAP_CLEARANCE),5)
+  materialize.cancel(slot.current);void materialize.begin(jet,{carry:{linvel:{...jet.body.linvel()},angvel:{x:0,y:0,z:0}}})
+  w.step(5)
+  expect(jet.body.translation().y).toBeLessThan(8)
+  materialize.cancel(jet)
+  t.liquidKindAt=()=>'lava'
+  expect(swapper.swap('tank').body.translation().y).toBeCloseTo(8+REST_HEIGHT.tank+SWAP_CLEARANCE,5)
   materialize.dispose();swapper.dispose();w.physics.free()
  })
  it('still removes the old vehicle when a slot listener throws',()=>{

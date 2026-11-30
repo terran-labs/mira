@@ -44,6 +44,16 @@ describe('switch placement', () => {
     expect(nose.dot(oldNose.setY(0).normalize())).toBeCloseTo(1, 6)
   })
 
+  it('keeps a vehicle switched under water on the bed, and lifts one out of lava (issue 81)', () => {
+    for (const kind of KINDS) {
+      const sea = { heightAt: () => -10, liquidHeightAt: () => 2, liquidKindAt: () => 'water' as const }
+      const p = swapPlacement({ position: { x: 0, y: -9.5, z: 0 }, rotation: level, linvel: still, angvel: still }, kind, sea)
+      expect(p.position.y).toBeCloseTo(Math.max(-9.5, -10 + REST_HEIGHT[kind] + SWAP_CLEARANCE), 9)
+      const lava = { ...sea, liquidKindAt: () => 'lava' as const }
+      expect(swapPlacement({ position: { x: 0, y: -9.5, z: 0 }, rotation: level, linvel: still, angvel: still }, kind, lava).position.y).toBeCloseTo(2 + REST_HEIGHT[kind] + SWAP_CLEARANCE, 9)
+    }
+  })
+
   it('never produces a non-finite value', () => {
     const p = swapPlacement({ position: { x: NaN, y: Infinity, z: 0 }, rotation: level, linvel: { x: NaN, y: 0, z: 0 }, angvel: { x: 0, y: NaN, z: 0 } }, 'hovercraft', hills)
     for (const n of [...p.position.toArray(), ...p.linvel.toArray(), ...p.angvel.toArray(), p.heading]) expect(Number.isFinite(n)).toBe(true)

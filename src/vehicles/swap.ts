@@ -10,6 +10,9 @@ import type { PlayerSlot } from './PlayerSlot'
 import { REST_HEIGHT, type Vehicle } from './Vehicle'
 import { drawPlayerVehicleWarm } from './PlayerVehicleWarm'
 import { MiraBuggy } from './MiraBuggy'
+import { seabedFloor } from './effects/Materialize'
+
+export { seabedFloor }
 
 /** Metres of air left under the new vehicle's resting height when it has to be lifted clear. */
 export const SWAP_CLEARANCE = 0.3
@@ -42,7 +45,10 @@ const rotation = new THREE.Quaternion()
  *
  *  - Same place. Raised only as far as the new body needs to clear the ground or the liquid
  *    surface under it (its resting height plus SWAP_CLEARANCE), never lowered: a switch in
- *    mid-air stays in mid-air and falls from there; one inside lava or water comes out on top.
+ *    mid-air stays in mid-air and falls from there; one inside lava comes out on top. Under
+ *    water it stays under water (the owner on v26.11.3006, issue 81: "If I'm on the seafloor
+ *    and I switch from a buggy to the jet, the jet should materialize on the seafloor, not at
+ *    the surface of the ocean"): the bed is its floor there (seabedFloor).
  *  - Same heading, level. The nose's heading carries over; pitch and roll do not, so a switch
  *    while upside down or tumbling comes out the right way up, and a differently shaped body
  *    is never rotated into the ground.
@@ -50,7 +56,7 @@ const rotation = new THREE.Quaternion()
  *    was lifted out of. Of the spin only the yaw rate carries; the rest belonged to a pose
  *    that was just levelled.
  */
-export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt'>): SwapPlacement {
+export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidKindAt'>): SwapPlacement {
   const t = pose.position, r = pose.rotation
   // Heading from the nose projected on the ground; from the roof when the nose points
   // straight up or down. The same rule as Vehicle.uprightRescue.
@@ -59,7 +65,7 @@ export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrai
   if (forward.x * forward.x + forward.z * forward.z < 0.01) forward.set(0, 1, 0).applyQuaternion(rotation).negate()
   const heading = Math.atan2(-forward.x, -forward.z)
   const x = finite(t.x), z = finite(t.z)
-  const surface = Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity)
+  const surface = seabedFloor(terrain, x, z, t.y)
   const floor = surface + (REST_HEIGHT[canonicalVehicleKind(kind)] ?? 0.7) + SWAP_CLEARANCE
   const y = Number.isFinite(t.y) ? Math.max(t.y, floor) : floor
   const lift = Number.isFinite(t.y) ? y - t.y : 0
