@@ -524,6 +524,8 @@ async function main(): Promise<void> {
       voiceSwitches: voiceSwitches(query),
       addVoiceCard: (id, title, body, summary) => shell.addCard(id, title, body, summary),
       removeVoiceCard: id => shell.removeCard(id),
+      voiceOverlay: shell.bottomStack,
+      voicePanelsOpen: () => shell.panelsOpen,
       setStatus: (lines) => { netStatus = lines; shell.setStatus(lines) },
       setMapEntities: (e) => shell.setMapEntities(e),
       setMatchState: (m) => shell.setMatchState(m),

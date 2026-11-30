@@ -336,6 +336,8 @@ export class RoomVoice {
 
   private note(op: string, error: unknown): void {
     const e = error instanceof VoiceProviderError ? error : null
+    // Closing tracks of a session the browser already ended answers 410: expected, not an error.
+    if (e?.op === 'close' && e.status === 410) return
     logEvent('voice_error', { room: this.tag, op: e?.op ?? op, status: e?.status ?? null, code: e?.code ?? null })
   }
 

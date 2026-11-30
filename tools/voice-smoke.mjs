@@ -27,6 +27,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const failures = []
 const check = (ok, line) => { console.log(`VOICE ${ok ? 'PASS' : 'FAIL'} ${line}`); if (!ok) failures.push(line) }
 const browsers = []
+const consoleLines = []
 
 async function open(name) {
   const browser = await chromium.launch({
@@ -47,14 +48,17 @@ async function open(name) {
   })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => failures.push(`${name} pageerror: ${e.message}`))
+  page.on('console', (m) => { const t = m.text(); if (/voice|Voice|microphone|AudioContext/.test(t)) consoleLines.push(`${name} ${m.type()}: ${t.slice(0, 200)}`) })
   await page.goto(`${base}?room=${room}&name=${name}&autoplay=1${relay ? '&voicerelay=1' : ''}`, { waitUntil: 'load' })
   await page.waitForFunction(() => window.mira?.shell, null, { timeout: 30000 })
   await page.evaluate(() => { window.mira.shell.play(); document.activeElement?.blur?.() })
   await page.waitForFunction(() => window.miraNet?.connected && window.miraNet.welcomed, null, { timeout: 30000 })
+  // Voice is offered once the player is in the world (VoiceControl: driving).
+  await page.waitForFunction(() => window.mira.shell.playing, null, { timeout: 30000 })
   return page
 }
 
-const card = (page) => page.evaluate(() => !!document.querySelector('[data-section="voice"]'))
+const card = (page) => page.waitForFunction(() => !!document.querySelector('[data-section="voice"]'), null, { timeout: 20000 }).then(() => true, () => false)
 const click = (page, label) => page.evaluate((label) => {
   const b = [...document.querySelectorAll('[data-section="voice"] button')].find(x => x.textContent === label)
   if (!b) throw new Error(`no voice button "${label}"`)
@@ -66,6 +70,11 @@ const flow = (page) => page.evaluate(async () => {
   return { ...(await s.flow()), pairs: await s.selectedCandidateTypes(), connected: s.hasConnectedPeer }
 })
 const probe = (page) => page.evaluate(() => ({ ...window.__voiceProbe }))
+/** What a page's voice control shows, for a failure: state and the status line, nothing private. */
+const state = (page) => page.evaluate(() => {
+  const v = window.miraNet?.voice
+  return { session: v?.session?.state ?? null, status: document.querySelector('.voice-status')?.textContent ?? null, button: document.querySelector('[data-section="voice"] .voice-actions button')?.textContent ?? null, connected: v?.connected, lastStop: v?.lastStop, driving: v?.driving }
+})
 
 try {
   const a = await open('Ann'), b = await open('Ben')
@@ -82,6 +91,7 @@ try {
   let both = null
   for (let i = 0; i < 60 && !both; i++) { await wait(500); both = await flowing() }
   const [fa, fb] = both ?? [await flow(a), await flow(b)]
+  if (!both) console.log(`VOICE INFO state A ${JSON.stringify(await state(a))} B ${JSON.stringify(await state(b))}`)
   check(!!both, `audio flows both ways through the SFU: A sent ${fa?.bytesSent} B received ${fb?.bytesReceived}; B sent ${fb?.bytesSent} A received ${fa?.bytesReceived} bytes`)
   const pairs = [...(fa?.pairs ?? []), ...(fb?.pairs ?? [])]
   console.log(`VOICE INFO selected pairs ${JSON.stringify(pairs)}`)
@@ -122,5 +132,6 @@ try {
 } finally {
   for (const browser of browsers) await browser.close().catch(() => {})
 }
+if (failures.length) for (const line of consoleLines.slice(-20)) console.log(`VOICE CONSOLE ${line}`)
 console.log(failures.length ? `VOICE SMOKE FAILED (${failures.length})` : 'VOICE SMOKE PASSED')
 process.exit(failures.length ? 1 : 0)

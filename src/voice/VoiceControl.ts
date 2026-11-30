@@ -47,8 +47,10 @@ export interface VoiceHost {
   /** The sidebar: add the card (once). Absent in tests that only drive the session. */
   addCard?(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement
   removeCard?(id: string): void
-  /** Where the mic chip goes over the game. */
+  /** Where the mic chip goes over the game: the shell's bottom stack (bottom-stack.css). */
   overlay?: HTMLElement
+  /** The sidebar covers play: the card has the same controls, so the chip steps aside. */
+  panelsOpen?(): boolean
 }
 
 const endText: Record<VoiceEndReason, string> = {
@@ -87,7 +89,7 @@ export class VoiceControl {
   private lastKey = ''
   private sentMutes = ''
   private readonly unsubscribe: () => void
-  private readonly pageExit = () => this.stop()
+  private readonly pageExit = () => this.stop(true, 'page')
 
   constructor(private readonly host: VoiceHost) {
     const { switches } = host
@@ -120,7 +122,7 @@ export class VoiceControl {
     hostRow.append(this.room)
     this.body.append(this.blurb, actions, this.channels, this.status, this.roster, hostRow, this.readout.element)
 
-    this.join.onclick = () => { if (this.session || this.starting) this.stop(); else void this.start() }
+    this.join.onclick = () => { if (this.session || this.starting) this.stop(true, 'player'); else void this.start() }
     this.mic.onclick = () => this.toggleMute()
     this.chip.className = 'voice-chip'
     this.chip.hidden = true
@@ -145,12 +147,13 @@ export class VoiceControl {
   /** The socket dropped or the room offers no voice: voice ends, the card stays. */
   detach(): void {
     this.connected = false
-    this.stop(false)
+    this.stop(false, 'disconnected')
   }
 
   /** Turn voice on: the microphone request starts in this tap's own stack. */
   async start(): Promise<void> {
-    if (!this.connected || !voiceOn.value || this.starting || this.session) return
+    // Only in the world: voice ends on leaving it, so a tap before arrival would ask for the mic for nothing.
+    if (!this.connected || !voiceOn.value || !this.driving || this.starting || this.session) return
     const epoch = ++this.epoch
     this.starting = true
     this.message = ''
@@ -224,11 +227,14 @@ export class VoiceControl {
 
   /** Per frame: speech follows vehicles; voice ends on leaving play or when the room turns it off. */
   update(driving: boolean): void {
-    if ((!driving || !voiceOn.value) && (this.session || this.starting)) this.stop()
+    if ((!driving || !voiceOn.value) && (this.session || this.starting)) {
+      this.stop(true, driving ? 'room off' : 'not driving')
+      if (!driving) this.message = 'Voice turned off when you left the world.'
+    }
     this.driving = driving
     this.readout.frame(driving, this.live)
     this.positionSpeakers()
-    const key = `${this.host.isHost()}|${voiceOn.value}|${driving}`
+    const key = `${this.host.isHost()}|${voiceOn.value}|${driving}|${this.host.panelsOpen?.() === true}`
     if (key !== this.lastKey) this.render()
   }
 
@@ -291,13 +297,13 @@ export class VoiceControl {
   }
 
   private render(): void {
-    this.lastKey = `${this.host.isHost()}|${voiceOn.value}|${this.driving}`
+    this.lastKey = `${this.host.isHost()}|${voiceOn.value}|${this.driving}|${this.host.panelsOpen?.() === true}`
     const s = this.session?.state
     const live = s?.status === 'live'
     const listen = this.host.switches.listenOnly
     const allowed = voiceOn.value
     setText(this.join, live || this.starting ? 'Turn voice off' : listen ? 'Listen to voice' : 'Turn voice on')
-    this.join.disabled = !this.connected || (!allowed && !live)
+    this.join.disabled = !this.connected || (!live && (!allowed || !this.driving))
     this.join.classList.toggle('is-on', live)
     this.join.setAttribute('aria-pressed', String(live))
     this.mic.hidden = !live || listen
@@ -312,6 +318,7 @@ export class VoiceControl {
     let line = this.message
     if (!this.connected) line = 'Voice is available once you are in a room.'
     else if (!allowed && !live) line = 'The host has turned voice off in this room.'
+    else if (!this.driving && !live && !this.starting) line = this.message || 'Voice is available once you are in the world.'
     else if (this.starting && s?.status === 'requesting') line = 'Asking for the microphone…'
     else if (live && !line) line = this.members.size ? '' : 'Nobody else is in voice yet.'
     setText(this.status, line)
@@ -320,7 +327,7 @@ export class VoiceControl {
     this.room.hidden = !this.host.isHost() || !this.connected
     setText(this.room, allowed ? 'Turn voice off for this room' : 'Allow voice in this room')
     // The chip: one tap to mute while driving, only while voice is on.
-    const chipShown = live && this.driving && !listen
+    const chipShown = live && this.driving && !listen && this.host.panelsOpen?.() !== true
     this.chip.hidden = !chipShown
     if (chipShown) {
       setText(this.chip, s!.muted ? 'Mic muted' : s!.speaking ? 'Speaking' : 'Mic on')
@@ -355,7 +362,11 @@ export class VoiceControl {
   }
 
   /** Leave voice. `notify` false when the socket is already gone. */
-  stop(notify = true): void {
+  /** Why voice last stopped, for diagnostics (no private data). */
+  lastStop = ''
+
+  stop(notify = true, why = 'other'): void {
+    if (this.session || this.starting) this.lastStop = why
     const had = !!this.session || this.starting
     this.epoch++
     this.starting = false

@@ -177,6 +177,9 @@ export interface NetContext {
   voiceSwitches?: VoiceSwitches
   addVoiceCard?(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement
   removeVoiceCard?(id: string): void
+  /** Where the mic button goes while driving (the shell's bottom stack), and whether the panels cover play. */
+  voiceOverlay?: HTMLElement
+  voicePanelsOpen?(): boolean
   /** Visible notice when a full room falls back to local play. */
   onJoinStatus?(message: string): void
   /** Each welcome into the room (first entry and every rejoin). */
@@ -343,6 +346,8 @@ export class NetClient implements System {
         position: peer => this.remotes.get(peer)?.vehicle.object.position,
         addCard: this.ctx.addVoiceCard,
         removeCard: this.ctx.removeVoiceCard,
+        overlay: this.ctx.voiceOverlay,
+        panelsOpen: this.ctx.voicePanelsOpen,
       })
     }
     this.voice.setSelf(id)
