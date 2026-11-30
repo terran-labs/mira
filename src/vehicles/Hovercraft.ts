@@ -1,68 +1,116 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
-import { RAPIER, unityTorque } from '../core/physics'
+import { RAPIER } from '../core/physics'
 import { defineParam } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
-import { seaLevel } from '../world/seaLevel'
 import { Vehicle } from './Vehicle'
-import { UnityBody } from './unityBody'
 import { GameHover } from './hover/GameHover'
 import { LOWWING_SPEC } from './hover/lowwing'
 
-// Settings.js slider defaults. Thrust is the
-// exception: Settings.js has 220, raised to 320 with the livelier glide (see below). Set it back
-// to 220 together with hover.assist 0 for the source feel.
-export const hoverHeight = defineParam({id:'hover.height',label:'Height',group:'Hovercraft',scope:'world',default:15,min:5,max:25,step:.1})
-export const hoverForce = defineParam({id:'hover.force',label:'Hover force',group:'Hovercraft',scope:'world',default:100,min:20,max:180,step:1})
-export const hoverRepel = defineParam({id:'hover.repel',label:'Repel',group:'Hovercraft',scope:'world',default:2.5,min:.5,max:4.5,step:.1})
-export const hoverThrust = defineParam({id:'hover.thrust',label:'Thrust',group:'Hovercraft',scope:'world',default:320,min:20,max:420,step:1})
-
-// Zero restores the source controller. Assistance is a demo adaptation, not recovered Unity code.
-export const hoverAssist = defineParam({id:'hover.assist',label:'Glide assistance',group:'Hovercraft',scope:'world',default:1,min:0,max:1,step:1})
-export const hoverClearance = defineParam({id:'hover.clearance',label:'Glide clearance',group:'Hovercraft',scope:'world',default:2.5,min:.5,max:10,step:.1})
-export const hoverStability = defineParam({id:'hover.stability',label:'Glide stability',group:'Hovercraft',scope:'world',default:8,min:0,max:15,step:.1})
-export const hoverBrakeTime = defineParam({id:'hover.brakeTime',label:'Brake time to 90% stop',group:'Hovercraft',scope:'world',default:1.5,min:.3,max:3,step:.1})
-// Glide handling, tunable live. Like the rest of the glide this is a demo adaptation, not Unity
-// code. The glide first shipped with turn 46, grip .8, drag .12, thrust 220 (Settings.js) and
-// brake 1 s; the owner chose the livelier set below on 14 Nov 2026 from harness measurements:
-// a 90 degree turn's path settles in 2.2 s instead of 3.8 s, 90% of top speed in 11.5 s not 19 s.
-/** Yaw rate the craft settles at with full steering, in degrees per second. */
-export const hoverTurnRate = defineParam({id:'hover.turnRate',label:'Glide turn rate (deg/s)',group:'Hovercraft',scope:'world',default:70,min:20,max:140,step:1})
-/** Sideways velocity damping per second: low slides like a puck, high tracks like a car. */
-export const hoverGrip = defineParam({id:'hover.grip',label:'Glide sideways grip',group:'Hovercraft',scope:'world',default:1.5,min:0,max:6,step:.1})
-/** Horizontal air drag per second. Top speed is thrust / (mass * drag). */
-export const hoverDrag = defineParam({id:'hover.drag',label:'Glide air drag',group:'Hovercraft',scope:'world',default:.2,min:.02,max:.6,step:.01})
-/** Lean into a turn at full steering, in degrees. */
-export const hoverBank = defineParam({id:'hover.bank',label:'Glide bank angle (deg)',group:'Hovercraft',scope:'world',default:12,min:0,max:35,step:1})
 /**
- * Hills (the owner on v26.11.3006: "far too stupidly good at climbing hills"). The glide holds
- * its clearance with a world-up support that follows the ground, and its thrust is level, so the
- * support lifted the craft up any slope for free: it climbed a 30 degree ramp at its flat top
- * speed and anything short of a wall. These put the climb's cost back. Slope gravity is the
- * share of gravity's pull back down the slope while climbing (1 is what a frictionless cushion on
- * the incline would feel, in level terms m g tan(grade)); slope slide the share while stopped or
- * going downhill, so a parked craft creeps rather than runs away; climb limit the grade, in
- * degrees, at which the cushion spills uphill and the thrust's climbing part is gone, fading in
- * from two thirds of it.
+ * The hovercraft rides on four magnetic repulsor pads (the owner on v26.11.3007, issue 98: "It
+ * should function by actually magnetically repulsing off each corner from the terrain under it
+ * at the location of its visible pads"). Each pad looks down the hull's own down axis for the
+ * ground or a liquid's surface and pushes off it along that surface's normal, at that pad,
+ * harder the closer it is:
+ *
+ *   F = strength * (1 / gap^exponent - 1 / range^exponent) - damping * gap rate, 0 to max force
+ *
+ * Nothing holds a height or levels the hull. How high it floats, how it pitches under thrust and
+ * brakes, how it rocks over bumps, which hills it climbs and how it falls off a cliff all follow
+ * from the four pads, the thrust at the rear duct, air drag and gravity.
+ *
+ * Retired with the glide this replaces (they have nothing left to act on): hover.assist and the
+ * original Unity controller it selected (hover.height, hover.force, hover.repel), the glide's
+ * clearance, stability, drag, bank and brake time, and #76's hill and lean terms
+ * (hover.slopeGravity, hover.slopeSlide, hover.climbLimit, hover.throttlePitch,
+ * hover.throttlePitchTime). Hills now cost what gravity takes: the pads push square to the
+ * surface, so on a slope nothing holds the craft up it but thrust. Lean is the duct pushing
+ * above the centre of mass.
  */
-export const hoverSlopeGravity = defineParam({id:'hover.slopeGravity',label:'Glide slope gravity (climbing)',group:'Hovercraft',scope:'world',default:1,min:0,max:2,step:.05})
-export const hoverSlopeSlide = defineParam({id:'hover.slopeSlide',label:'Glide slope slide (stopped or downhill)',group:'Hovercraft',scope:'world',default:.25,min:0,max:1,step:.05})
-export const hoverClimbLimit = defineParam({id:'hover.climbLimit',label:'Glide climb limit (deg)',group:'Hovercraft',scope:'world',default:40,min:10,max:90,step:1})
+/** Pad strength: about the force, in newtons, one pad makes 1 m from the ground. 650 floats a 50 kg craft with its pads about 2 m up. */
+export const hoverPadStrength = defineParam({id:'hover.padStrength',label:'Pad strength (N at 1 m)',group:'Hovercraft',scope:'world',default:650,min:100,max:3000,step:10})
+/** How steeply the push rises as the gap closes: it goes as 1 / gap^exponent. Higher is stiffer near the ground and softer far from it. */
+export const hoverPadExponent = defineParam({id:'hover.padExponent',label:'Pad curve exponent',group:'Hovercraft',scope:'world',default:1.5,min:.5,max:4,step:.1})
+/** Beyond this gap, in metres along the hull's down axis, a pad pushes nothing. */
+export const hoverPadRange = defineParam({id:'hover.padRange',label:'Pad range (m)',group:'Hovercraft',scope:'world',default:4,min:1,max:10,step:.1})
+/** Damping on each pad's gap rate, newtons per metre per second. */
+export const hoverPadDamping = defineParam({id:'hover.padDamping',label:'Pad damping (N s/m)',group:'Hovercraft',scope:'world',default:45,min:0,max:300,step:1})
+/** The most one pad can push, newtons (the craft weighs 490 N). */
+export const hoverPadMaxForce = defineParam({id:'hover.padMaxForce',label:'Pad max force (N)',group:'Hovercraft',scope:'world',default:900,min:150,max:3000,step:10})
 /**
- * Lean into thrust (the owner on v26.11.3006: "roll forward and backward a bit when I apply
- * forward or reverse throttle"): the levelling target dips the nose this many degrees at full
- * throttle and lifts it as much under brakes or reverse, eased over the lean time.
+ * Lava and water give way under a pad: the most a pad pushes off a liquid, as a multiple of its
+ * share of the craft's weight. Above 1 it climbs out of a pool it has sunk into, slowly; at the
+ * full pad force it shot out of 12 m of water 35 m into the air.
  */
-export const hoverThrottlePitch = defineParam({id:'hover.throttlePitch',label:'Glide throttle pitch (deg)',group:'Hovercraft',scope:'world',default:4,min:0,max:12,step:.5})
-export const hoverThrottlePitchTime = defineParam({id:'hover.throttlePitchTime',label:'Glide throttle pitch ease (s)',group:'Hovercraft',scope:'world',default:.35,min:.05,max:1.5,step:.05})
+export const hoverLiquidPush = defineParam({id:'hover.liquidPush',label:'Pad push off a liquid (x its share of the weight)',group:'Hovercraft',scope:'world',default:2,min:1,max:6,step:.05})
+/**
+ * A weak gyro damper: it damps pitch and roll rates, per second, on the ground and in the air. It
+ * never turns the hull toward level: off a cliff the hull keeps whatever attitude the edge and the
+ * fins give it, and an impact can still roll it over. Without it (0) the craft shook itself over
+ * at 100 m/s on rough ground and somersaulted off a 30 m cliff.
+ */
+export const hoverStabiliser = defineParam({id:'hover.stabiliser',label:'Pitch and roll damper (per s)',group:'Hovercraft',scope:'world',default:1,min:0,max:5,step:.05})
+/** Centre of mass height in the craft's frame, metres (the pads sit at 0.04, the rear duct at 0.40). Lower pitches more under thrust and brakes. */
+export const hoverComHeight = defineParam({id:'hover.comHeight',label:'Centre of mass height (m)',group:'Hovercraft',scope:'world',default:0,min:-.3,max:.6,step:.01})
+/**
+ * How far behind the centre of mass the air drag acts, metres (the hull's tail fins and spoiler).
+ * Further back turns the nose into the airflow harder: off a cliff it follows its path down
+ * rather than flipping over backward. 0 puts the drag at the centre, with no fin effect.
+ */
+export const hoverFinArm = defineParam({id:'hover.finArm',label:'Fin arm: drag behind the centre (m)',group:'Hovercraft',scope:'world',default:.6,min:0,max:2,step:.05})
+/** Rear duct thrust at full throttle, newtons, along the hull at the duct. Sets acceleration and the steepest hill: about asin(thrust / weight). */
+export const hoverThrust = defineParam({id:'hover.thrust',label:'Thrust (N)',group:'Hovercraft',scope:'world',default:200,min:50,max:600,step:5})
+/** Top speed on the flat, m/s: air drag is set so full thrust balances it there. 112 m/s (400 km/h) is about a tenth above the buggy's (the owner, issue 98: slower to accelerate, a somewhat higher top speed). */
+export const hoverTopSpeedParam = defineParam({id:'hover.topSpeed',label:'Top speed (m/s)',group:'Hovercraft',scope:'world',default:112,min:10,max:200,step:1})
+/** Reverse thrust on brakes (or reverse), newtons, at the duct; it fades out below 2 m/s, so it never drives backward. */
+export const hoverBrakeForce = defineParam({id:'hover.brakeForce',label:'Brake reverse thrust (N)',group:'Hovercraft',scope:'world',default:300,min:0,max:800,step:5})
+/** Yaw rate the rudders settle at with full steering, in degrees per second. */
+export const hoverTurnRate = defineParam({id:'hover.turnRate',label:'Turn rate (deg/s)',group:'Hovercraft',scope:'world',default:70,min:20,max:140,step:1})
+/** How fast the rudders bring the yaw rate to what the steering asks, per second. */
+const YAW_RESPONSE = 4
+/** Sideways grip of the field on what is under it: sideways velocity damping per second. Higher carves, lower slides. */
+export const hoverGrip = defineParam({id:'hover.grip',label:'Sideways grip (per s)',group:'Hovercraft',scope:'world',default:3,min:0,max:10,step:.1})
+/** The most sideways force the field holds, as a share of what the pads push (1 is about 1 g on the flat). */
+export const hoverGripLimit = defineParam({id:'hover.gripLimit',label:'Sideways grip limit (of pad force)',group:'Hovercraft',scope:'world',default:.9,min:0,max:2,step:.05})
 /** Handling presets for the Hovercraft's Handling dropdown. Default is the settings above. */
-const HOVER_HANDLING = ['hover.assist', 'hover.turnRate', 'hover.grip', 'hover.drag', 'hover.thrust', 'hover.brakeTime']
+const HOVER_HANDLING = ['hover.turnRate', 'hover.grip', 'hover.gripLimit', 'hover.thrust', 'hover.topSpeed', 'hover.brakeForce']
 export const HOVER_PRESETS = definePresets('Hovercraft', [
-  defaultPreset(HOVER_HANDLING, 'Default', 'The glide the owner chose on 14 November: lively turns and quick to top speed.'),
-  { name: 'Gentle', description: 'The glide as it first shipped: slower turns, more slide, gentler thrust and brakes.', values: { 'hover.assist': 1, 'hover.turnRate': 46, 'hover.grip': 0.8, 'hover.drag': 0.12, 'hover.thrust': 220, 'hover.brakeTime': 1 } },
-  { name: 'Raw', description: 'No glide assistance: the original hovercraft controller, floating and drifting on its own.', values: { 'hover.assist': 0, 'hover.turnRate': 70, 'hover.grip': 1.5, 'hover.drag': 0.2, 'hover.thrust': 320, 'hover.brakeTime': 1.5 } },
+  defaultPreset(HOVER_HANDLING, 'Default', 'Carves through corners, about 400 km/h on the flat (a little above the buggy), and climbs what its thrust can.'),
+  { name: 'Gentle', description: 'Slower turns, more slide, gentler thrust and brakes.', values: { 'hover.turnRate': 46, 'hover.grip': 1.5, 'hover.gripLimit': .6, 'hover.thrust': 160, 'hover.topSpeed': 80, 'hover.brakeForce': 200 } },
 ])
+
+/**
+ * The craft is built for the world it is on: its pads, duct, brakes and drag all scale with the
+ * world's gravity against Earth's, so it floats at the same height, pitches and climbs the same
+ * grades and keeps its top speed on the Moon. Unscaled, its Earth pads floated it at the edge of
+ * their range there and the duct's thrust somersaulted it (tests/bots/island-drive, moon).
+ */
+export function gravityScale(gravityY: number): number {
+  return Math.max(.01, -gravityY) / 9.81
+}
+
+/** Air drag coefficient, newtons per (m/s)^2: full thrust balances it at the top speed. */
+export function hoverDragCoefficient(): number {
+  return hoverThrust.value / Math.max(1, hoverTopSpeedParam.value) ** 2
+}
+
+/**
+ * One pad's push, newtons, at `gap` metres opening at `rate` m/s (negative closing), from the
+ * registry, for a world whose gravity is `scale` times Earth's (see `gravityScale`).
+ */
+export function padForce(gap: number, rate = 0, scale = 1): number {
+  const range = hoverPadRange.value
+  if (!(gap < range)) return 0
+  const n = hoverPadExponent.value, g = Math.max(gap, .05)
+  const max = hoverPadMaxForce.value
+  // The spring is capped before damping, so a pad pressed to its limit still damps a rebound.
+  const spring = Math.min(max, hoverPadStrength.value * (g ** -n - range ** -n))
+  // Damping fades out over the last 30% of the range, so the push is continuous at its edge.
+  const damping = hoverPadDamping.value * rate * THREE.MathUtils.clamp((range - gap) / (.3 * range), 0, 1)
+  return THREE.MathUtils.clamp(spring - damping, 0, max) * scale
+}
 
 /**
  * The hovercraft's body: one generated design (src/vehicles/hover/lowwing.ts), with its
@@ -73,56 +121,33 @@ export const HOVER_PRESETS = definePresets('Hovercraft', [
  */
 export const HOVER_DESIGN = LOWWING_SPEC
 
-/** Hull envelope in the craft's frame: x and z start and extent, floor and roof height, in metres. */
-interface Envelope {x:number;w:number;y0:number;y1:number;z:number;l:number}
+const MASS = 50
+/** Gap rates beyond this, m/s, are the ground streaming past at speed, not the craft moving: the damping sees at most this. */
+const MAX_GAP_RATE = 3
 
-/** The assisted glide keeps every point of the hull envelope at least this far above the surface, in metres. */
-const HULL_GUARD=.4
-
-/**
- * A correction deeper than this is not a hull grazing a crest or a wave: the craft is under a
- * liquid (it sank, or a rising sea came over it). The guard then leaves it to buoyancy and
- * its own lift instead of setting it on the surface in one step, which shot a craft on a lava
- * bed 59 m straight up. The owner's rule of 18 November 2026: only physics moves a player
- * for where they drove (AGENTS.md). In metres.
- */
-const HULL_GUARD_REACH=1
-
-/** Hovercraft.js 12-61, with world-down probing and Unity's explicit damping rule. */
 export class Hovercraft extends Vehicle {
   readonly kind = 'hovercraft' as const
   readonly camOffset = 2
   readonly ridePosition = new THREE.Object3D()
   private readonly study: GameHover
-  private readonly envelope: Envelope
   readonly modelReady = Promise.resolve()
-  private readonly unity: UnityBody
   private readonly chassis: RAPIER.Collider
-  private assisted = -1
-  /** Diagnostic count of terrain penetration corrections, independent of the hover force. */
-  clearanceCorrections = 0
-  private lastDistance = 0
-  private targetHeight = 0
-  /** Throttle lean as drawn into the levelling target: tangent of the pitch, nose down positive. */
-  private lean = 0
-  /**
-   * How hard the cushion is working this step beyond holding the craft up, in weights: the
-   * support's excess over gravity (a landing, a bump, the foot of a hill) plus the climb's
-   * slope pull. Drives the maglev pads' flare; 0 on craft this machine does not simulate.
-   */
-  private cushionPush = 0
-  /** The pads' extra effort, each, from the rendered pose and the cushion (GameHover.update). */
+  /** The four pads in the craft's frame, from the generated model (where their fields are drawn). */
+  private readonly pads: readonly THREE.Vector3[]
+  /** The rear duct, where thrust and reverse thrust act, in the craft's frame. */
+  private readonly duct: THREE.Vector3
+  private readonly inertia: THREE.Vector3
+  private comHeight = NaN
+  /** Each pad's push this step, newtons: what the pad's glow, pulse and rings show. */
+  readonly padForces = [0, 0, 0, 0]
+  /** Each pad's gap last step, metres (Infinity out of range, NaN unknown), for its gap rate. */
+  private readonly lastGap = [NaN, NaN, NaN, NaN]
+  /** The pads' extra effort, each, as drawn (GameHover.update). */
   private readonly padPush = [0, 0, 0, 0]
-  private readonly padPoint = new THREE.Vector3()
 
   constructor(game: Game, terrain: Terrain, position: THREE.Vector3, heading = 0) {
     super(game,terrain,position,heading)
     this.object.add(this.ridePosition)
-    this.chassis=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(1,.5,1.5).setTranslation(0,.4,0).setDensity(0).setCollisionGroups(Vehicle.chassisGroups()),this.body)
-    // Hovercraft.js 14-18 explicitly overrides collider-derived inertia.
-    this.body.setAdditionalMassProperties(50,{x:0,y:-.3,z:0},{x:15,y:15,z:15},{x:0,y:0,z:0,w:1},true)
-    this.body.recomputeMassPropertiesFromColliders()
-    this.unity=new UnityBody(this.body,game.world,0,4)
     const study=this.study=new GameHover(HOVER_DESIGN)
     this.object.add(study.object);study.attach()
     this.ridePosition.position.copy(study.eye)
@@ -132,228 +157,163 @@ export class Hovercraft extends Vehicle {
     // add their white lamp spheres: those sit at points for a generic nose and hung in the air
     // ahead of this one (the owner, 15 Nov 2026: "two balls floating in front of it").
     this.object.userData.ownLamps=true
-    // The collision hull and the clearance guard cover the body's whole outline.
-    const b=study.bounds
-    this.envelope={x:b.min.x,w:b.max.x-b.min.x,y0:Math.max(0,b.min.y),y1:b.max.y,z:b.min.z,l:b.max.z-b.min.z}
-    this.configureChassis()
+    this.pads=study.liftPorts.map(p=>new THREE.Vector3(p.x,p.y,p.z))
+    const t=study.levels[0].thruster.position
+    this.duct=new THREE.Vector3(0,t.y,t.z)
+    // The collision hull covers the body's whole outline: when the pads bottom out, it lands on it.
+    const b=study.bounds,e={x:b.min.x,w:b.max.x-b.min.x,y0:Math.max(0,b.min.y),y1:b.max.y,z:b.min.z,l:b.max.z-b.min.z}
+    this.chassis=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(e.w/2,(e.y1-e.y0)/2,e.l/2)
+      .setTranslation(e.x+e.w/2,(e.y0+e.y1)/2,e.z+e.l/2).setDensity(0).setFriction(.1).setCollisionGroups(Vehicle.chassisGroups()),this.body)
+    // A solid box the size of the original hull (2.54 x 1.03 x 3.18 m) with the original's mass.
+    this.inertia=new THREE.Vector3(MASS*(1.03**2+3.18**2)/12,MASS*(2.54**2+3.18**2)/12,MASS*(2.54**2+1.03**2)/12)
+    this.configureMass()
     this.applyColors()
+  }
+
+  /** Mass, centre and inertia; the centre's height is on the registry, so follow it. */
+  private configureMass():void {
+    const y=hoverComHeight.value
+    if(y===this.comHeight)return
+    this.comHeight=y
+    this.body.setAdditionalMassProperties(MASS,{x:0,y,z:0},this.inertia,{x:0,y:0,z:0,w:1},true)
+    this.body.recomputeMassPropertiesFromColliders()
+  }
+
+  // Scratch: the pads run for every hovercraft on every physics step, so they allocate nothing.
+  private readonly q=new THREE.Quaternion()
+  private readonly up=new THREE.Vector3()
+  private readonly down=new THREE.Vector3()
+  private readonly forward=new THREE.Vector3()
+  private readonly right=new THREE.Vector3()
+  private readonly point=new THREE.Vector3()
+  private readonly v=new THREE.Vector3()
+  private readonly w=new THREE.Vector3()
+  private readonly f=new THREE.Vector3()
+  private readonly padPoints=[new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()]
+
+  /** The surface normal under the last `gapAlong` hit: up over a liquid, the ground's slope over ground. */
+  readonly hitNormal=new THREE.Vector3(0,1,0)
+  /** Whether the last `gapAlong` hit a liquid's surface rather than the ground. */
+  hitLiquid=false
+
+  /**
+   * Metres from `p` along `d` (a unit vector pointing down-ish) to the ground or a liquid's
+   * surface, whichever is first; Infinity past twice the pad range. A point at or under the
+   * ground or a liquid's surface is at 0. The ground is the terrain's height function, found by
+   * the secant method (exact on a plane in one step); `hitNormal` is set to the surface's normal
+   * there, from the same height function.
+   */
+  gapAlong(p:THREE.Vector3,d:THREE.Vector3):number {
+    const range=hoverPadRange.value,t=this.terrain,n=this.hitNormal.set(0,1,0)
+    this.hitLiquid=false
+    if(d.y>-.2)return Infinity
+    const f=(s:number)=>p.y+d.y*s-t.heightAt(p.x+d.x*s,p.z+d.z*s)
+    let s0=0,f0=f(0),gap:number
+    if(f0<=0)gap=0
+    else if(f0>2*range)gap=Infinity
+    else{
+      let s1=f0/-d.y,f1=f(s1)
+      for(let i=0;i<3&&Math.abs(f1)>1e-3&&f1!==f0;i++){
+        const s2=Math.min(4*range,Math.max(0,s1-f1*(s1-s0)/(f1-f0)))
+        s0=s1;f0=f1;s1=s2;f1=f(s1)
+      }
+      gap=s1
+    }
+    if(gap<range){
+      // The ground's normal where the pad looks, from its slope over a quarter metre.
+      const x=p.x+d.x*gap,z=p.z+d.z*gap,h=t.heightAt(x,z),e=.25
+      n.set(h-t.heightAt(x+e,z),e,h-t.heightAt(x,z+e)).normalize()
+    }
+    const liquid=t.liquidHeightAt?.(p.x,p.z)
+    if(liquid!==undefined&&Number.isFinite(liquid)){
+      const over=p.y<=liquid?0:(p.y-liquid)/-d.y
+      if(over<gap){gap=over;n.set(0,1,0);this.hitLiquid=true}
+    }
+    return gap
   }
 
   protected applyForces(dt: number): void {
     if (this.body.isKinematic()) return
-    this.configureChassis();this.unity.begin()
-    // Inside a zorb ball the craft rides passively. Its glide support, grip, drag and levelling
-    // damp the ball to a third of its speed, and the legacy 15 m hover would float the ball.
-    if(this.zorbed){this.wheelsGrounded=0;return}
-    if(hoverAssist.value){this.applyGlide(dt);return}
-    const q = new THREE.Quaternion().copy(this.body.rotation()), inv = q.clone().invert()
-    const velocity = new THREE.Vector3().copy(this.body.linvel()), speed = velocity.length()
-    const local = velocity.clone().applyQuaternion(inv)
-    const up = new THREE.Vector3(0,1,0).applyQuaternion(q)
-    let drag = 0, angularDrag = 4
-    if (!this.input.brakes) this.unity.addForce(new THREE.Vector3(-local.x*10,0,-Math.max(0,this.input.y)*hoverThrust.value).applyQuaternion(q))
-    else {drag = speed > 5 ? 1.5 : 100; angularDrag = 20}
-    const position = this.body.translation()
-    const cast = (direction: THREE.Vector3, distance: number) => this.game.world.castRayAndGetNormal(new RAPIER.Ray(position,direction),distance,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,this.body)
-    const hit = cast(new THREE.Vector3(0,-1,0),30)
-    let distance = hit?.timeOfImpact ?? Infinity
-    let normal = hit ? new THREE.Vector3().copy(hit.normal) : new THREE.Vector3(0,1,0)
-    // Hovercraft.js 34-38 treats the nearest liquid plane as supporting terrain.
-    const liquidDistance = Math.max(0,position.y-(this.terrain.liquidHeightAt?.(position.x,position.z)??seaLevel()))
-    if (liquidDistance < 30 && liquidDistance < distance) {distance = liquidDistance; normal.set(0,1,0)}
-    if (distance <= 30) {
-      // Hovercraft.js 40-43: duck toward five metres under an overhang.
-      if (cast(new THREE.Vector3(0,1,0),5)) this.targetHeight = Math.max(5,this.targetHeight-dt*3)
-      else this.targetHeight = Math.min(hoverHeight.value,this.targetHeight+dt*3)
-      if (distance < this.targetHeight) {
-        this.unity.addForce(up.clone().multiplyScalar((this.targetHeight-distance)*hoverForce.value))
-        if (this.lastDistance > distance) this.unity.setVelocity(this.unity.velocity.addScaledVector(normal,Math.min((this.lastDistance-distance)*hoverRepel.value,10)))
-      }
-      const angle = up.angleTo(normal)*180/Math.PI
-      this.unity.addTorque(up.clone().cross(normal).multiplyScalar(angle*.2*(40-Math.min(40,distance))))
-      this.lastDistance = distance
-    } else angularDrag = .5
-    const roll = new THREE.Euler().setFromQuaternion(q,'YXZ').z*180/Math.PI
-    const bank = this.input.x > 0 ? (roll < 40 ? this.input.x : 0) : (roll > -40 ? this.input.x : 0)
-    this.unity.addTorque(new THREE.Vector3().copy(unityTorque(this.input.y*30,this.input.x*100,-bank*200)).applyQuaternion(q))
-    // Hovercraft.js 22-30: PhysX damps after force integration, including gravity.
-    this.unity.drag=drag;this.unity.angularDrag=angularDrag;this.unity.flush(dt)
+    this.configureMass()
+    const forces=this.padForces
+    // Inside a zorb ball the craft rides passively: the ball carries it.
+    if(this.zorbed){this.wheelsGrounded=0;forces.fill(0);this.lastGap.fill(NaN);return}
+    const b=this.body,q=this.q.copy(b.rotation()),pos=b.translation(),mass=b.mass()
+    const up=this.up.set(0,1,0).applyQuaternion(q),down=this.down.copy(up).negate()
+    const forward=this.forward.set(0,0,-1).applyQuaternion(q),right=this.right.set(1,0,0).applyQuaternion(q)
+    const v=this.v.copy(b.linvel()),w=this.w.copy(b.angvel()),scale=gravityScale(this.game.world.gravity.y)
+    // The pads: each pushes off the surface under it, at its own position.
+    let total=0,grounded=0
+    for(let i=0;i<this.pads.length&&i<4;i++){
+      const at=this.padPoints[i].copy(this.pads[i]).applyQuaternion(q).add(pos)
+      const gap=this.gapAlong(at,down),last=this.lastGap[i]
+      // The gap rate, from step to step, limited: past a few metres a second it is the ground's
+      // shape streaming past, not the craft moving, and damping that shook it over bumps at speed.
+      const rate=Number.isFinite(gap)&&Number.isFinite(last)?THREE.MathUtils.clamp((gap-last)/dt,-MAX_GAP_RATE,MAX_GAP_RATE):0
+      this.lastGap[i]=gap
+      // A liquid gives way under a pad pressed into it: within a metre of its surface (and under
+      // it) the push is held down toward liquidPush times the pad's share of the weight.
+      const yielding=hoverLiquidPush.value*mass*Math.max(.1,-this.game.world.gravity.y)/4
+      const force=this.hitLiquid?Math.min(padForce(gap,rate,scale),THREE.MathUtils.lerp(yielding,hoverPadMaxForce.value*scale,Math.min(1,gap))):padForce(gap,rate,scale)
+      forces[i]=force;total+=force
+      // Repulsion acts between the pad and the surface under it: along that surface's normal.
+      if(force>0){grounded++;b.addForceAtPoint(this.f.copy(this.hitNormal).multiplyScalar(force),at,true)}
+    }
+    this.wheelsGrounded=grounded
+    // Sideways grip: the field holds the hull against sliding sideways, up to a share of what the
+    // pads push. It acts at the centre of mass: shared out by load it put most of it on the
+    // front pads (thrust lowers the nose), and at 87 m/s that turned the craft into a spin.
+    const slip=v.dot(right)
+    if(total>0&&hoverGrip.value>0){
+      const grip=THREE.MathUtils.clamp(-slip*mass*hoverGrip.value,-hoverGripLimit.value*total,hoverGripLimit.value*total)
+      b.addForce(this.f.copy(right).multiplyScalar(grip),true)
+    }
+    // Air drag, quadratic, at the centre of pressure: on the hull's axis through the centre of
+    // mass and behind it by the fin arm, so it turns the nose into the airflow like a dart's fins
+    // (higher, it trims the nose well above its path and flips it backward off a cliff).
+    // Full thrust balances it at the top speed.
+    const speed=v.length()
+    if(speed>0)b.addForceAtPoint(this.f.copy(v).multiplyScalar(-hoverDragCoefficient()*scale*speed),this.point.set(0,hoverComHeight.value,hoverFinArm.value).applyQuaternion(q).add(pos),true)
+    // The rear duct: thrust along the hull, or reverse thrust on brakes, at the duct.
+    const duct=this.point.copy(this.duct).applyQuaternion(q).add(pos)
+    const braking=this.input.brakes?1:Math.max(0,-this.input.y)
+    if(braking>0){
+      const along=v.dot(forward)
+      b.addForceAtPoint(this.f.copy(forward).multiplyScalar(-hoverBrakeForce.value*scale*braking*THREE.MathUtils.clamp(along/2,-1,1)),duct,true)
+    }else if(this.input.y>0)b.addForceAtPoint(this.f.copy(forward).multiplyScalar(hoverThrust.value*scale*Math.min(1,this.input.y)),duct,true)
+    // Rudders in the duct's stream turn the hull about its own up axis toward the asked yaw rate.
+    const I=this.inertia
+    const yaw=(-this.input.x*hoverTurnRate.value*Math.PI/180-w.dot(up))*YAW_RESPONSE*I.y
+    // The gyro damper: pitch and roll rates only, never toward level.
+    const damper=hoverStabiliser.value
+    const pitchRate=w.dot(right),rollRate=w.dot(this.f.set(0,0,1).applyQuaternion(q))
+    const torque=this.f.copy(up).multiplyScalar(yaw)
+      .addScaledVector(right,-pitchRate*damper*I.x)
+      .addScaledVector(this.point.set(0,0,1).applyQuaternion(q),-rollRate*damper*I.z)
+    b.addTorque(torque,true)
   }
 
-  private configureChassis():void {
-    const mode=Number(hoverAssist.value>0);if(mode===this.assisted)return
-    this.assisted=mode
-    // The original prefab cuboid 2x1x3 would leave the spoiler and nose outside collision, so
-    // the assisted glide collides with the body's whole envelope.
-    const e=this.envelope
-    this.chassis.setShape(mode?new RAPIER.Cuboid(e.w/2,(e.y1-e.y0)/2,e.l/2):new RAPIER.Cuboid(1,.5,1.5))
-    this.chassis.setTranslationWrtParent(mode?{x:e.x+e.w/2,y:(e.y0+e.y1)/2,z:e.z+e.l/2}:{x:0,y:.4,z:0})
-    this.chassis.setFriction(mode?.1:.5)
-    // Mass, centre and inertia stay those of the original hull, so the generated body drives
-    // exactly as the original did and only what it touches differs.
-    this.body.setAdditionalMassProperties(50,{x:0,y:mode?.25:-.3,z:mode?-.06:0},
-      mode?{x:50*(1.03**2+3.18**2)/12,y:50*(2.54**2+3.18**2)/12,z:50*(2.54**2+1.03**2)/12}:{x:15,y:15,z:15},
-      {x:0,y:0,z:0,w:1},true)
-    this.body.recomputeMassPropertiesFromColliders()
-  }
-
-  private surface(x:number,z:number):number {
-    return Math.max(this.terrain.heightAt(x,z),this.terrain.liquidHeightAt?.(x,z)??-Infinity)
-  }
-
-  // Scratch vectors: the glide and its clearance guard run for every hovercraft on every
-  // physics step and render frame, so they allocate nothing.
-  private readonly gForward=new THREE.Vector3()
-  private readonly gRight=new THREE.Vector3()
-  private readonly gPoints=[new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()]
-  private readonly gHeights=[0,0,0,0]
-  private readonly gA=new THREE.Vector3()
-  private readonly gB=new THREE.Vector3()
-  private readonly gUp=new THREE.Vector3()
-  private readonly gW=new THREE.Vector3()
-  private readonly gP=new THREE.Vector3()
-  private readonly gQ=new THREE.Quaternion()
-
-  private applyGlide(dt:number):void {
-    const u=this.unity,q=u.q,p=u.pos,v=u.velocity,mass=this.body.mass()
-    const forward=this.gForward.set(0,0,-1).applyQuaternion(q);forward.y=0;forward.normalize()
-    const right=this.gRight.set(1,0,0).applyQuaternion(q);right.y=0;right.normalize()
-    // Four footprint samples anticipate slopes instead of letting a centre ray miss the nose.
-    const points=this.gPoints,heights=this.gHeights
-    let distance=0
-    for(let i=0;i<4;i++){
-      const a=points[i].set(i&1?1:-1,0,i<2?-1.3:1.3).applyQuaternion(q).add(p)
-      heights[i]=this.surface(a.x,a.z)
-      distance=distance+a.y-heights[i]
-    }
-    distance/=4
-    const under=distance<30
-    this.wheelsGrounded=under?4:0
-    const target=hoverClearance.value
-    if(under){
-      // Critically damped support in world-up avoids converting lift into runaway thrust.
-      const spring=12,damping=2*Math.sqrt(spring)
-      const forwardSlope=((heights[0]+heights[1])-(heights[2]+heights[3]))/5.2
-      const rightSlope=((heights[1]+heights[3])-(heights[0]+heights[2]))/4
-      const surfaceVelocity=THREE.MathUtils.clamp(forwardSlope*v.dot(forward)+rightSlope*v.dot(right),-12,12)
-      // Damp relative to the rising ground, so a sustained climb does not consume hover clearance.
-      const accel=Math.max(0,Math.min(45,-this.game.world.gravity.y+(target-distance)*spring-(v.y-surfaceVelocity)*damping))
-      u.addForce(this.gA.set(0,accel*mass,0))
-      this.cushionPush=Math.max(0,accel+this.game.world.gravity.y)/Math.max(1,-this.game.world.gravity.y)
-    }else this.cushionPush=0
-    // The ground's rise per metre, level, uphill (its length is tan of the grade), while the cushion is on it.
-    const contact=under?THREE.MathUtils.clamp(1-(distance-target)/3,0,1):0
-    const uphill=this.gUp.set(0,0,0)
-    let grade=0
-    if(contact>0){
-      uphill.addScaledVector(forward,((heights[0]+heights[1])-(heights[2]+heights[3]))/5.2).addScaledVector(right,((heights[1]+heights[3])-(heights[0]+heights[2]))/4)
-      grade=Math.min(uphill.length(),2.75)
-      if(grade>1e-4)uphill.normalize();else grade=0
-    }
-    const horizontal=this.gB.set(v.x,0,v.z)
-    if(this.input.brakes){
-      // Exponential braking: 90% speed loss in the selected time, without arresting gravity.
-      const decay=Math.exp(-Math.LN10*dt/hoverBrakeTime.value)
-      u.setVelocity(this.gA.set(v.x*decay,v.y,v.z*decay))
-    }else{
-      const thrust=this.gA.copy(forward).multiplyScalar(Math.max(0,this.input.y)*hoverThrust.value)
-      if(grade>0){
-        // Past two thirds of the climb limit the cushion spills uphill and the thrust's climbing part fades out.
-        const limit=hoverClimbLimit.value*Math.PI/180,angle=Math.atan(grade)
-        const keep=THREE.MathUtils.clamp((limit-angle)/(limit/3),0,1),up=thrust.dot(uphill)
-        if(up>0)thrust.addScaledVector(uphill,-up*(1-keep)*contact)
-      }
-      u.addForce(thrust)
-      u.addForce(this.gA.copy(right).multiplyScalar(-horizontal.dot(right)*mass*hoverGrip.value))
-      u.addForce(horizontal.multiplyScalar(-mass*hoverDrag.value))
-    }
-    if(grade>0){
-      // Gravity back down the slope, level: full while climbing, the slide share stopped or going down.
-      const climbing=THREE.MathUtils.clamp(this.gW.set(v.x,0,v.z).dot(uphill)/.2,0,1)
-      const share=hoverSlopeSlide.value+(hoverSlopeGravity.value-hoverSlopeSlide.value)*climbing
-      const pull=-this.game.world.gravity.y*grade*share*contact
-      u.addForce(this.gA.copy(uphill).multiplyScalar(-pull*mass))
-      if(climbing>0)this.cushionPush+=pull*climbing/Math.max(1,-this.game.world.gravity.y)
-    }
-    // Lean into thrust: nose down under throttle, up under brakes or reverse, eased.
-    const leanTarget=Math.tan(hoverThrottlePitch.value*Math.PI/180)*(this.input.brakes?-1:THREE.MathUtils.clamp(this.input.y,-1,1))
-    this.lean+=(leanTarget-this.lean)*(1-Math.exp(-dt/hoverThrottlePitchTime.value))
-    // Follow gentle terrain pitch and bank into a turn (12 degrees by default), even over a jump.
-    const pitch=(under?THREE.MathUtils.clamp(((heights[2]+heights[3])-(heights[0]+heights[1]))/5.2,-.3,.3):0)+this.lean
-    const desiredUp=this.gB.set(0,1,0).addScaledVector(forward,pitch).addScaledVector(right,this.input.x*Math.tan(hoverBank.value*Math.PI/180)).normalize()
-    const up=this.gUp.set(0,1,0).applyQuaternion(q),w=this.gW.copy(this.body.angvel())
-    const error=this.gA.copy(up).cross(desiredUp)
-    // The antiparallel case has no cross product; choose a deterministic recovery axis.
-    if(up.dot(desiredUp)<-.95)error.copy(right)
-    const strength=hoverStability.value
-    const acceleration=error.multiplyScalar(strength*2).add(this.gB.set(-w.x*strength*.7,0,-w.z*strength*.7))
-    acceleration.y=(-this.input.x*hoverTurnRate.value*Math.PI/180-w.y)*4
-    u.addTorqueAcceleration(acceleration,dt)
-    u.drag=0;u.angularDrag=0;u.flush(dt)
-  }
-
-  /**
-   * Conservative hull-envelope check also covers narrow terrain crests between the hover rays.
-   *
-   * The full check samples the surface under 9 x 13 points on the hull's floor and roof: 234
-   * lookups, twice per frame, for every hovercraft. Measured on generated terrain that was
-   * 473 lookups and about 230 microseconds per step per craft (tests/vehicles2/hover-cost).
-   * The terrain is linear across 4 m cells, so a quarter of the floor points (every second
-   * one each way, 0.64 m by 0.53 m apart) already bounds it closely: between two of them the
-   * ground cannot rise 0.5 m unless it is steeper than 57 degrees on both sides of a crest
-   * narrower than the gap. So when that coarse pass clears the 0.4 m guard by half a metre
-   * the full pass is skipped. The roof joins the coarse pass once the craft tilts past about
-   * 25 degrees. Anything closer falls through to the original full check, unchanged, so a
-   * correction is computed from exactly the same samples as before.
-   */
-  private hullClearance(p:THREE.Vector3Like,q:THREE.QuaternionLike):number {
-    const point=this.gP,e=this.envelope
-    // World-up component of the craft's own up axis.
-    const roof=1-2*(q.x*q.x+q.z*q.z)<.9
-    let clearance=Infinity
-    for(let ix=0;ix<=8;ix+=2)for(let iz=0;iz<=12;iz+=2)for(let layer=0;layer<(roof?2:1);layer++){
-      point.set(e.x+e.w*ix/8,layer?e.y1:e.y0,e.z+e.l*iz/12).applyQuaternion(q).add(p)
-      clearance=Math.min(clearance,point.y-this.surface(point.x,point.z))
-    }
-    if(clearance>=HULL_GUARD+.5)return clearance
-    clearance=Infinity
-    for(let ix=0;ix<=8;ix++)for(let iz=0;iz<=12;iz++)for(let layer=0;layer<2;layer++){
-      point.set(e.x+e.w*ix/8,layer?e.y1:e.y0,e.z+e.l*iz/12).applyQuaternion(q).add(p)
-      clearance=Math.min(clearance,point.y-this.surface(point.x,point.z))
-    }
-    return clearance
-  }
-  override postPhysics(dt:number):void {
-    if(hoverAssist.value&&!this.body.isKinematic()&&!this.zorbed){
-      const p=this.gA.copy(this.body.translation()),q=this.gQ.copy(this.body.rotation())
-      const clearance=this.hullClearance(p,q)
-      if(clearance<HULL_GUARD&&HULL_GUARD-clearance<=HULL_GUARD_REACH){
-        p.y+=HULL_GUARD-clearance;this.body.setTranslation(p,true);this.clearanceCorrections++
-        const v=this.body.linvel();if(v.y<0)this.body.setLinvel({x:v.x,y:0,z:v.z},true)
-      }
-    }
-    super.postPhysics(dt)
-  }
   override update(dt:number,alpha:number):void {
     super.update(dt,alpha)
     const rest=this.zorbed
     const at=this.object.position
-    // Each pad's extra effort: how far it sits below its resting height over the ground, plus the
-    // cushion's work this step shared toward the pads nearest the ground.
-    const ports=this.study.liftPorts,rise=this.study.padRest,push=this.padPush
+    // Each pad's effort against holding its share of the weight: 0 holding it, 1 pushing twice
+    // as hard, -0.7 (dim) carrying nothing. A craft this machine simulates shows the force its
+    // pads pushed on the last step; a remote copy works it out from its drawn pose.
+    const weight=Math.max(1,MASS*Math.max(.1,-this.game.world.gravity.y)/4)
+    const simulated=!this.body.isKinematic()
+    const q=this.object.quaternion,down=this.down.set(0,-1,0).applyQuaternion(q)
     for(let i=0;i<4;i++){
-      const port=ports[i]
-      if(!port||rest){push[i]=0;continue}
-      const w=this.padPoint.set(port.x,port.y,port.z).applyQuaternion(this.object.quaternion).add(at)
-      const low=THREE.MathUtils.clamp((hoverClearance.value+rise-(w.y-this.surface(w.x,w.z)))/1.2,0,1.5)
-      push[i]=low+this.cushionPush*(.6+low)
+      const pad=this.pads[i]
+      if(!pad||rest){this.padPush[i]=0;continue}
+      const force=simulated?this.padForces[i]:padForce(this.gapAlong(this.point.copy(pad).applyQuaternion(q).add(at),down),0,gravityScale(this.game.world.gravity.y))
+      this.padPush[i]=THREE.MathUtils.clamp(force/weight-1,-.7,3)
     }
-    if(this.body.isKinematic()||this.zorbed)this.cushionPush=0
-    this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&this.input.brakes,!rest,dt,at.y-this.surface(at.x,at.z),push)
+    const ground=at.y-Math.max(this.terrain.heightAt(at.x,at.z),this.terrain.liquidHeightAt?.(at.x,at.z)??-Infinity)
+    const braking=this.input.brakes||this.input.y<0
+    this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&braking,!rest,dt,ground,this.padPush)
     // Under water its rear thrust and pad fields turn to propulsors, each as it goes under.
     this.study.plume.setWater(this.terrain,dt)
-    // Interpolating two valid poses can cut through a sharp crest; keep the rendered hull clear too.
-    if(hoverAssist.value){const c=this.hullClearance(this.object.position,this.object.quaternion);if(c<HULL_GUARD&&HULL_GUARD-c<=HULL_GUARD_REACH)this.object.position.y+=HULL_GUARD-c}
   }
 
   protected override applyColors():void {
@@ -362,13 +322,11 @@ export class Hovercraft extends Vehicle {
   }
   override resetForWorld(): void {
     super.resetForWorld()
-    this.clearanceCorrections = 0
-    this.lean = 0; this.cushionPush = 0
-    this.configureChassis()
+    this.padForces.fill(0);this.lastGap.fill(NaN)
     this.study.resetMotion()
   }
   override teleport(position: THREE.Vector3, heading = 0): void {
-    super.teleport(position,heading); this.lastDistance = 0; this.targetHeight = 0
+    super.teleport(position,heading); this.lastGap.fill(NaN)
   }
   override dispose(): void {
     this.study.dispose()

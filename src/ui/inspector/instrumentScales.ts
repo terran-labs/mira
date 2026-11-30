@@ -43,21 +43,16 @@ export function jetTopSpeed(drag = value('jet.drag', 0.0029), thrust = value('je
   return Math.min(SPEED_CAP, (thrust / 2) * 19.4 / (drag * 1.225 * 50))
 }
 /**
- * The fastest the handling report measures anything going: the jet on today's drag and the
- * hovercraft without its glide assistance both stop at 400 m/s (25 November 2026), a cap in the
- * physics rather than either vehicle's.
+ * The fastest the handling report measures anything going: the jet on today's drag stops at
+ * 400 m/s (25 November 2026), a cap in the physics rather than the vehicle's.
  */
 export const SPEED_CAP = 400
-/** The hovercraft's body mass (the handling report, 25 November 2026). */
-export const HOVER_MASS = 50
 /**
- * The hovercraft's glide top speed: constant thrust against linear drag settles at hover.thrust /
- * (mass x hover.drag) (Hovercraft.ts). The handling report measures 32.0 m/s on the Default preset
- * (320 / (50 x 0.2) = 32). Without glide assistance (hover.assist 0) there is no glide drag and it
- * runs to SPEED_CAP.
+ * The hovercraft's top speed on the flat: its air drag is set so full thrust balances it at
+ * hover.topSpeed (Hovercraft.ts), 112 m/s (400 km/h) by default.
  */
-export function hoverTopSpeed(thrust = value('hover.thrust', 320), drag = value('hover.drag', 0.2), assist = Number(params.get('hover.assist')?.value ?? 1)): number {
-  return assist > 0 ? Math.min(SPEED_CAP, thrust / (HOVER_MASS * drag)) : SPEED_CAP
+export function hoverTopSpeed(top = value('hover.topSpeed', 44)): number {
+  return Math.min(SPEED_CAP, top)
 }
 
 /** Top speed in m/s of the vehicle being driven. */

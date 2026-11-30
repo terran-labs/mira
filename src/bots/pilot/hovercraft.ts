@@ -1,13 +1,12 @@
 /**
  * Hovercraft pilot: drives the hovercraft by writing its InputState.
  *
- * Control signs with glide assistance on (hover.assist 1), measured in
- * tests/bots/pilot/signs.test.ts:
- *   input.y 0..1  thrust toward the nose. There is no reverse.
- *   input.x > 0   turns right: it sets a yaw rate, full input is hover.turnRate (70 deg/s).
- *   brakes        decay all horizontal speed (90 percent in hover.brakeTime), and while held
- *                 there is no thrust and no sideways grip.
- * Sideways grip is weak (hover.grip, 1.5 per second), so the craft slides like a puck.
+ * Control signs, measured in tests/bots/pilot/signs.test.ts:
+ *   input.y 0..1  thrust toward the nose, against quadratic air drag (hover.thrust,
+ *                 hover.topSpeed). There is no reverse.
+ *   input.x > 0   turns right: the rudders drive a yaw rate, full input is hover.turnRate.
+ *   brakes        reverse thrust at the duct (hover.brakeForce), fading out below 2 m/s.
+ * Sideways grip is limited (hover.grip, hover.gripLimit), so the craft can still slide.
  *
  * Steering therefore aims the nose at 2 * wanted velocity - current velocity: when the craft
  * drifts to one side of its track the nose leans the other way, so thrust cancels the drift
@@ -19,7 +18,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { InputState } from '../../core/Input'
-import { hoverAssist, hoverThrust, hoverTurnRate } from '../../vehicles/Hovercraft'
+import { hoverDragCoefficient, hoverThrust, hoverTurnRate } from '../../vehicles/Hovercraft'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { Terrain } from '../../world/Terrain'
 import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
@@ -60,8 +59,6 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
   // starts further away than the best ever distance still gets a fair try.
   let backOff = 0, backOffX = 0, backOffZ = 0, tryBest = Infinity, tryTime = 0
 
-  const surface = (x: number, z: number) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity)
-
   function drive(goal: DriveGoal, input: InputState, dt: number): PilotStatus {
     const tune = hovercraftPilotTuning
     const body = vehicle.body
@@ -74,9 +71,8 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     input.special = false; input.fire = false; input.z = 0; input.w = 0
     input.x = 0; input.y = 0; input.brakes = false
 
-    const assisted = hoverAssist.value > 0
     status.flipped = up.y < .3
-    status.airborne = assisted ? vehicle.wheelsGrounded === 0 : p.y - surface(p.x, p.z) > 30
+    status.airborne = vehicle.wheelsGrounded === 0
 
     const dx = goal.x - p.x, dz = goal.z - p.z, dist = Math.hypot(dx, dz)
     const ux = dist > 1e-3 ? dx / dist : fx, uz = dist > 1e-3 ? dz / dist : fz
@@ -151,7 +147,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const along = (wantX - vx) * fx + (wantZ - vz) * fz
     const wantSpeed = Math.hypot(wantX, wantZ)
     const align = Math.max(0, Math.cos(err))
-    input.y = clamp((along * tune.speedGain + .2 * wantSpeed) / accel * align * align, 0, 1)
+    input.y = clamp((along * tune.speedGain + hoverDragCoefficient() * wantSpeed * wantSpeed / body.mass()) / accel * align * align, 0, 1)
     // Much too fast for what is wanted (a sharp corner or the stop): brake.
     const fastBy = (vx * ux + vz * uz) - wantSpeed
     input.brakes = backOff <= 0 && (fastBy > tune.brakeMargin || (speedNow > wantSpeed + tune.brakeMargin && Math.abs(err) > 1.2))

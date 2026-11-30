@@ -48,7 +48,6 @@
  */
 import * as T from 'three/webgpu'
 import {float,mix,mx_fractal_noise_float,smoothstep,vec3} from 'three/tsl'
-import {params} from '../../../shared/params'
 import type {CoveredWarm,Game,System} from '../../core/Game'
 import {RAPIER} from '../../core/physics'
 import type {Terrain} from '../../world/Terrain'
@@ -184,16 +183,8 @@ const cloudSprite:Sprite=(p:N,seed:N,age:N,octaves:number)=>{
   const body=float(1).sub(r).pow(2),core=float(1).sub(smoothstep(0,.5,r))
   return {rgb:mix(vec3(.55,.75,1),vec3(1,1,1),core),alpha:body.mul(n.mul(.5).add(.8).clamp(.3,1.3)).mul(.45)}
 }
-/** The hovercraft's cushion slider (defined in Hovercraft.ts), looked up when first needed. */
-let hoverClearance:{value:unknown}|null|undefined
-
 /** Height the vehicle's origin rests at above the surface, as Vehicle.heightAboveSurface reads it. */
 export function restHeight(vehicle:Vehicle):number {
-  if(vehicle.kind==='hovercraft'){
-    if(hoverClearance===undefined)hoverClearance=params.get('hover.clearance')??null
-    const slider=Number(hoverClearance?.value)
-    if(Number.isFinite(slider))return slider
-  }
   return vehicle.kind in REST_HEIGHT?vehicle.restHeight():.7
 }
 

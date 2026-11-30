@@ -54,7 +54,6 @@ try {
     await page.waitForFunction(() => window.mira?.game?.tick > 10, null, { timeout: 90000 })
     await page.evaluate(() => { window.mira.shell?.play(); document.activeElement?.blur?.() })
     if (options.network !== 'true') await page.evaluate(() => { window.mira.bots.remote = false })
-    if(options.assist!==undefined)await page.evaluate(v=>window.mira.params.set('hover.assist',Number(v)),options.assist)
     await page.waitForTimeout(scenario.settleMs ?? 1000)
     await page.evaluate(async () => {
       const s=window.mira;await s.player.modelReady
@@ -66,7 +65,7 @@ try {
           point.set(-1.27+2.54*ix/6,y,-1.65+3.18*iz/8).applyQuaternion(q).add(p)
           clearance=Math.min(clearance,point.y-s.terrain.heightAt(point.x,point.z))
         }
-        samples.push({tick:s.game.tick,rendered,clearance,position:{...p},speed:Math.hypot(...Object.values(s.player.body.linvel())),liquid:s.terrain.liquidHeightAt?.(p.x,p.z),corrections:s.player.clearanceCorrections})
+        samples.push({tick:s.game.tick,rendered,clearance,position:{...p},speed:Math.hypot(...Object.values(s.player.body.linvel())),liquid:s.terrain.liquidHeightAt?.(p.x,p.z),pads:[...(s.player.padForces??[])]})
       }
       s.game.add({postPhysics:()=>measure(),update:()=>measure(true)});window.hullSamples=samples
     })

@@ -78,7 +78,7 @@ describe('vehicles and the ground at speed',()=>{
     v.dispose();l.world.free();return {firstClear,lowest,under,hits}
    }
    const without=run(false),guarded=run(true)
-   // The hovercraft's own hull clearance correction already lifts it; the others stay under.
+   // The hovercraft's pads, at their limit under the ground, push it back out; the others stay under.
    if(kind!=='hovercraft'){expect(without.lowest,'without the guard').toBeLessThan(-2);expect(without.under).toBeGreaterThan(5)}
    expect(without.hits).toBe(0)
    // Back above the surface on the very next step, and it stays there.

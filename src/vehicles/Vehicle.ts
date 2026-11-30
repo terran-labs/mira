@@ -13,7 +13,6 @@ import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava
  */
 import { reportRescue } from '../core/rescueLog'
 import * as THREE from 'three/webgpu'
-import { params } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import { type InputState, emptyInput } from '../core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
@@ -82,12 +81,10 @@ const GUARD_EDGE = 120
  * these, which is the cue to update the number.
  *
  * The jet's figure is the bottom of its lowered landing gear (Jet.ts: a 0.5 m half height box
- * centred 0.783 m under the origin). The hovercraft floats at the `hover.clearance` slider,
- * 2.5 m by default; `heightAboveSurface` reads the slider, and this is only the fallback.
+ * centred 0.783 m under the origin). The hovercraft's is where its four repulsor pads balance
+ * its weight with the default pad settings (Hovercraft.ts); it has no height setting of its own.
  */
-export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: 2.5, tank: .69 }
-/** The hovercraft's cushion height slider, looked up once it is first needed (it is defined in Hovercraft.ts). */
-let hoverClearance: { value: unknown } | null | undefined
+export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: 2.13, tank: .69 }
 
 /**
  * While true, every vehicle keeps its close look whatever the camera's distance. Leaving a world
@@ -603,13 +600,7 @@ export abstract class Vehicle implements System {
    */
   contactHeight(): number {
     if (this.zorb.active) return this.zorb.centre(this.zorbCentre).y - this.zorb.radius
-    let rest = this.restHeight()
-    if (this.kind === 'hovercraft') {
-      if (hoverClearance === undefined) hoverClearance = params.get('hover.clearance') ?? null
-      const slider = Number(hoverClearance?.value)
-      if (Number.isFinite(slider)) rest = slider
-    }
-    return this.currPos.y - rest
+    return this.currPos.y - this.restHeight()
   }
 
   /**

@@ -2,16 +2,15 @@
  * Hovercraft pilot on real Rapier with the real Hovercraft. Every test logs its measurements
  * ("hovercraft pilot:" lines) so a run reports times and errors, not only pass or fail.
  */
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, initPhysics, RAPIER } from '../../../src/core/physics'
-import { Hovercraft, hoverAssist } from '../../../src/vehicles/Hovercraft'
+import { Hovercraft } from '../../../src/vehicles/Hovercraft'
 import { createHovercraftPilot } from '../../../src/bots/pilot/hovercraft'
 import type { DriveGoal, Pilot, PilotStatus } from '../../../src/bots/pilot/types'
 import { ridge, testWorld, type HeightFn, type TestWorld } from './world'
 
 beforeAll(initPhysics)
-afterEach(() => { hoverAssist.value = 1 })
 const report = (name: string, values: Record<string, number | string | boolean>) =>
   console.log(`hovercraft pilot: ${name}: ` + Object.entries(values).map(([k, v]) => `${k} ${typeof v === 'number' ? +v.toFixed(2) : v}`).join(', '))
 
@@ -29,7 +28,8 @@ function drive(r: Run, goal: DriveGoal, seconds: number, until?: () => boolean, 
     const a = where(r), ax = a.x, az = a.z
     r.status = r.w.step(r.v, r.pilot, goal); r.t += FIXED_DT
     const b = where(r); r.path += Math.hypot(b.x - ax, b.z - az)
-    r.turned += Math.abs(r.v.body.angvel().y) * FIXED_DT * 180 / Math.PI
+    // Net heading change, signed: the craft rocks and wiggles its nose, but an orbit adds a whole turn.
+    r.turned += r.v.body.angvel().y * FIXED_DT * 180 / Math.PI
     r.maxStuck = Math.max(r.maxStuck, r.status.stuckFor)
     each?.()
     if (until?.()) break
@@ -49,7 +49,7 @@ function course(r: Run, points: { x: number; z: number }[], speed: number, radiu
   return { times, ideal, total: times.reduce((a, b) => a + b, 0) }
 }
 
-describe('hovercraft pilot, glide assistance on', () => {
+describe('hovercraft pilot', () => {
   it('drives a four corner square without orbiting', () => {
     const r = launch()
     const square = [{ x: 0, z: -60 }, { x: 60, z: -60 }, { x: 60, z: 0 }, { x: 0, z: 0 }]
@@ -58,7 +58,7 @@ describe('hovercraft pilot, glide assistance on', () => {
     expect(distTo(r, square[3])).toBeLessThan(4)
     expect(r.path / c.ideal).toBeLessThan(1.2)
     // A square turns 270 degrees in total; an orbit would add 360 more.
-    expect(r.turned).toBeLessThan(450)
+    expect(Math.abs(r.turned)).toBeLessThan(450)
     expect(c.total).toBeLessThan(30)
   })
 
@@ -114,15 +114,14 @@ describe('hovercraft pilot, glide assistance on', () => {
     const goal = { x: 20, z: -130 }
     let flippedOnce = false
     const t = drive(r, { ...goal, speed: 12, stopWithin: 4 }, 40, () => distTo(r, goal) < 4, () => { flippedOnce ||= r.status.flipped })
-    report('ridge and slope', { reached_s: t, path_m: r.path, ideal_m: Math.hypot(20, 130), corrections: r.v.clearanceCorrections })
+    report('ridge and slope', { reached_s: t, path_m: r.path, ideal_m: Math.hypot(20, 130) })
     expect(distTo(r, goal)).toBeLessThan(4)
     expect(flippedOnce).toBe(false)
     expect(r.path / Math.hypot(20, 130)).toBeLessThan(1.2)
   })
 
   it('backs off a wall it is pushing against, reports stuckFor, and gets round', () => {
-    // Note: the assisted hovercraft climbs any slope that matches heightAt (its clearance
-    // correction lifts it), so a solid obstacle stands in for an unclimbable slope.
+    // A solid wall the pads do not see (it is not in the terrain's height), so only the hull meets it.
     const r = launch()
     r.w.world.createCollider(RAPIER.ColliderDesc.cuboid(6, 10, 1).setTranslation(0, 10, -40)); r.w.world.step()
     const goal = { x: 0, z: -100 }
@@ -145,21 +144,5 @@ describe('hovercraft pilot, glide assistance on', () => {
     report('water', { reached_s: t, height_m: where(r).y })
     expect(distTo(r, goal)).toBeLessThan(4)
     expect(r.pilot.profile.liquid).toBe('surface')
-  })
-})
-
-describe('hovercraft pilot, original controller (hover.assist 0)', () => {
-  it('stays sane: upright, finite, heading for the goal', () => {
-    ;(hoverAssist as { value: number }).value = 0
-    const r = launch()
-    const goal = { x: 20, z: -80 }
-    const start = distTo(r, goal)
-    let flipped = 0
-    drive(r, { ...goal, speed: 12, stopWithin: 4 }, 40, undefined, () => { if (r.status.flipped) flipped++ })
-    const p = where(r)
-    report('assist 0', { startDistance_m: start, endDistance_m: distTo(r, goal), closest_m: Math.min(start, distTo(r, goal)), flippedSteps: flipped, height_m: p.y })
-    expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
-    expect(flipped).toBe(0)
-    expect(distTo(r, goal)).toBeLessThan(start * .5)
   })
 })
