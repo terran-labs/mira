@@ -28,8 +28,8 @@ import { defineParam, params } from '../../../shared/params'
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
 /** Centimetre to decimetre grain in the normal near the camera, gone by 60 m; ripples on sand. */
 export const terrainDetailNormal = defineParam({ ...R, id: 'terrain.detailNormal', label: 'Ground: close-up grain' })
-/** Roughness by zone (rock, ash, road) and glitter on sand and snow. */
-export const terrainSurfaceResponse = defineParam({ ...R, id: 'terrain.surfaceResponse', label: 'Ground: surface response and glitter' })
+/** Roughness by zone (rock, ash, road) and glitter on sand and snow. Half by default since 30 November 2026 (owner: "Your ground is too glittery"). */
+export const terrainSurfaceResponse = defineParam({ ...R, default: 0.5, id: 'terrain.surfaceResponse', label: 'Ground: surface response and glitter' })
 /** Hue and value drift every few hundred metres. */
 export const terrainMacroColour = defineParam({ ...R, id: 'terrain.macroColour', label: 'Ground: large colour variation' })
 /** One accent colour per planet, used sparingly. */

@@ -112,7 +112,7 @@ export function postOverride(search: string): boolean | undefined {
  */
 export const CINEMATIC: Readonly<Record<string, number | boolean>> = {
   'post.on': true, 'light.bounce': 1, 'weather.aerial': 1,
-  'terrain.detailNormal': 1, 'terrain.surfaceResponse': 1, 'terrain.macroColour': 1, 'terrain.accent': 1,
+  'terrain.detailNormal': 1, 'terrain.surfaceResponse': 0.5, 'terrain.macroColour': 1, 'terrain.accent': 1,
 }
 
 if (typeof location !== 'undefined') {
