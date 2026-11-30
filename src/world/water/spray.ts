@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cross, dot, float, mix, mx_fractal_noise_float, normalize, positionWorld, renderGroup, select, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, cos, cross, dot, float, mix, mx_fractal_noise_float, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { defineParam, params, worldGravity } from '../../../shared/params'
 import { paletteFor } from '../terrain/palettes'
 import { graphicsLevel } from '../../core/quality'
@@ -99,71 +99,69 @@ function batch(capacity: number, names: string[]) {
  * the camera. Mist uses the same quad unstretched, larger and much softer.
  */
 function dropletMaterial(light: N, tint: N, lava = false) {
-  const a = attribute('sprayA', 'vec4'), b = attribute('sprayB', 'vec4')
-  const centre = a.xyz, size = a.w, velocity = b.xyz, sheet = b.w.greaterThan(3.5), mist = b.w.greaterThan(1.5).and(sheet.not())
+  const a = attribute('sprayA', 'vec4'), b = attribute('sprayB', 'vec4'), c = attribute('sprayC', 'vec4')
+  const centre = a.xyz, size = a.w, velocity = b.xyz
+  const seed = c.x, ageFrac = c.y, kind = c.z, stretch = c.w
+  const mist = kind.greaterThan(.5).and(kind.lessThan(1.5)), wisp = kind.greaterThan(1.5)
   const toCamera = cameraPosition.sub(centre), distance = toCamera.length(), view = toCamera.div(distance.max(1e-4))
   // Never thinner than about a pixel and a half at 720p; a widened drop is fainter in proportion,
   // so distant spray adds up to a haze instead of vanishing or turning into chalk.
-  const radius = size.max(distance.mul(.0016)), cover = size.div(radius)
+  const radius = size.max(distance.mul(.0014)), cover = size.div(radius)
   const across = velocity.sub(view.mul(dot(velocity, view)))
   const speed = across.length()
-  // Motion blur of about a sixtieth of a second, plus the drop itself.
   const axis = select(speed.greaterThan(.05), across.div(speed.max(1e-4)), normalize(cross(view, vec3(1, 0, 0)).add(vec3(0, 1e-4, 0))))
   const side = normalize(cross(axis, view))
-  // Motion blur of about a thirtieth of a second: a fast drop is a streak with a round head at
-  // the drop and a tail that tapers to nothing behind it.
-  const half = select(mist, radius, radius.add(speed.mul(.009)))
+  // Proportional motion blur so drops read as crisp spray beads and droplets, never glass needles.
+  const maxHalf = select(wisp, radius.mul(1.85), radius.mul(2.4))
+  const half = select(mist, radius, radius.add(speed.mul(.0042).mul(stretch)).min(maxHalf))
   const q = uv().mul(2).sub(1)
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
-  // q.y = 1 is the head, one radius ahead of the drop; the quad runs back 2 x half - radius.
   m.positionNode = centre.add(side.mul(q.x.mul(radius))).add(axis.mul(q.y.mul(half).sub(half.sub(radius))))
-  // In drop radii from the drop's centre: `ahead` along the motion (1 at the head), `width` the
-  // tail's taper (1 at the drop, 0 at its end) and `rs` the distance from the drop's outline.
   const ahead = q.y.mul(half).sub(half.sub(radius)).div(radius.max(1e-4))
   const length = half.mul(2).sub(radius).div(radius.max(1e-4)).max(1e-3)
-  // The tail narrows only to 40 per cent and fades: a soft smear behind the drop, not a thorn.
   const fall = ahead.negate().div(length).clamp(0, 1)
-  const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(.6)))
+  const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(select(wisp, float(.48), float(.72)))))
   const rs = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), q.x.abs().div(width.max(.05)))
-  // Everything soft: a smooth falloff to nothing at the outline, no disc edge.
-  const body = float(1).sub(smoothstep(0, 1, rs)).pow(1.3).mul(float(1).sub(fall).pow(1.5))
-  // Light on a drop: a bright rim and a highlight on the head over a clear body tinted like the sea.
-  const rim = smoothstep(.45, .85, rs).mul(float(1).sub(smoothstep(.85, 1, rs))).mul(float(1).sub(fall))
-  const glint = float(1).sub(smoothstep(0, .35, vec2(q.x.add(.3), ahead.sub(.25)).length()))
-  const n = mx_fractal_noise_float(vec3(q.mul(1.7).add(centre.xz.mul(.37)), 0), 2, 2, .5).mul(.5).add(.5)
-  const puff = float(1).sub(smoothstep(.1, 1, q.length().add(n.mul(.3)))).pow(1.5).mul(n.mul(.6).add(.4))
-  // Drops passing right by the lens would fill the screen with blobs: fade them out up close.
-  const near = smoothstep(1.5, 6, distance)
-  const alpha = select(sheet, b.w.sub(4), select(mist, b.w.sub(2), b.w)).mul(near)
-  // Big clots (splash crowns and columns) are churned full of air: a soft white tuft, uneven
-  // with noise, with a faint haze of fine mist round it, never a flat disc.
-  const aerated = smoothstep(.03, .12, size)
-  const tuft = float(1).sub(smoothstep(0, 1, rs.add(n.sub(.5).mul(.45)))).pow(1.4).mul(n.mul(.5).add(.6)).mul(float(1).sub(fall).pow(.8))
-  const drop = body.mul(.65).add(rim.mul(.35)).add(glint.mul(.5)).min(1)
-  // A sheet (a breach's lip) is solid water: a dense body with a soft, uneven rim, never thinned.
-  const solid = float(1).sub(smoothstep(.7, 1, rs.add(n.sub(.5).mul(.3)))).mul(float(1).sub(fall).pow(.6))
-  m.opacityNode = select(sheet, solid.mul(alpha).mul(.97), select(mist, puff.mul(alpha).mul(.6), mix(drop.mul(.8), tuft.mul(.9), aerated).mul(alpha).mul(cover.mul(.75).add(.25))))
-  // A drop is clear water: the sea's colour through it, deeper below and paler where its upper
-  // side catches the sky, with a white glint and rim, so it reads against a pale sky as well as
-  // against the sea. A clot is white with air on top where it catches the sky, and the sea's own
-  // colour on its underside: so a crown or column has form against a bright sky and a bright sea
-  // at noon, not a pale scatter, while everything still scales with the light (dim, not grey,
-  // at night).
-  const up = positionWorld.y.sub(centre.y).div(radius.max(1e-4)).clamp(-1, 1)
-  const water = mix(tint.mul(.9), mix(tint, vec3(.8, .9, 1), .45), smoothstep(-.6, .8, up))
-  const clot = mix(mix(tint.mul(.55), vec3(1, 1, 1), .15), vec3(1.15, 1.18, 1.2), smoothstep(-.7, .55, up))
-  const lit = mix(mix(water, vec3(1.15, 1.18, 1.2), rim.max(glint).mul(.85)), clot, aerated.mul(.85))
-  // Spray thrown into the sun scatters it forward: lit tops of clots and mist read brighter than
-  // lit sand; their shaded sides do not.
-  const sunlit = mix(float(1), float(1.35), aerated.mul(smoothstep(-.2, .8, up)))
-  m.colorNode = select(sheet, clot.mul(mix(float(1), float(1.25), smoothstep(-.2, .8, up))), select(mist, mix(tint, vec3(1, 1, 1), .62).mul(1.2), lit.mul(sunlit))).mul(light)
+  // Two-scale rotated FBM with immutable seed: shredded lacy spray with zero world-space boiling.
+  const ang = seed.mul(6.2831853), ca = cos(ang), sa = sin(ang)
+  const rq = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca)))
+  const coarse = mx_fractal_noise_float(vec3(rq.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), 2, 2, .5).mul(.5).add(.5)
+  const fine = mx_fractal_noise_float(vec3(rq.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), 2, 2, .5).mul(.5).add(.5)
+  // Solid-core glistening droplet streak (no hollow rim ring).
+  const core = float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9)
+  const tailFade = float(1).sub(fall).max(1e-4).pow(1.6)
+  const sparkle = float(1).sub(smoothstep(0, .45, vec2(q.x.add(.18), ahead.sub(.18)).length()))
+  const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), smoothstep(1.3, 3.0, length)))
+  const dropAlpha = bead.add(sparkle.mul(tailFade).mul(.35)).min(1)
+  // Shredded lacy white-water spray wisps (and smoothly blended for larger droplets).
+  const bigDrop = smoothstep(.05, .14, size)
+  const radial = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
+  const envelope = float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32))))
+  const tex = coarse.mul(.48).add(fine.mul(.58))
+  const cut = ageFrac.mul(.26).add(.26)
+  const lacy = smoothstep(cut.sub(.14), cut.add(.22), tex.mul(envelope.max(1e-4).pow(.65)))
+  const wispAlpha = lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76)
+  // Subtle airy mist.
+  const mistEnv = float(1).sub(smoothstep(.04, .92, q.length().add(coarse.sub(.5).mul(.35)).add(ageFrac.mul(.16)))).max(1e-4).pow(1.8)
+  const puffAlpha = mistEnv.mul(coarse.mul(.4).add(.6)).mul(.34)
+  // Smooth distance fades near the camera lens.
+  const nearDrop = smoothstep(1.5, 4.5, distance), nearWisp = smoothstep(3.0, 7.5, distance), nearMist = smoothstep(4.0, 10.0, distance)
+  const nearFactor = select(mist, nearMist, select(wisp, nearWisp, mix(nearDrop, nearWisp, bigDrop)))
+  const rawAlpha = select(wisp, b.w.sub(4), select(mist, b.w.sub(2), b.w)).max(0)
+  const alpha = rawAlpha.mul(nearFactor)
+  const effectiveDrop = mix(dropAlpha.mul(.88).mul(cover.mul(.75).add(.25)), wispAlpha, bigDrop)
+  m.opacityNode = select(wisp, wispAlpha.mul(alpha), select(mist, puffAlpha.mul(alpha), effectiveDrop.mul(alpha)))
+  const water = mix(tint, vec3(.80, .92, .99), .48)
+  const dropLit = mix(water, vec3(1.16, 1.18, 1.2), core.max(sparkle).mul(.85))
+  const wispShadow = mix(tint, vec3(.74, .88, .96), .42)
+  const wispLit = mix(wispShadow, vec3(1.16, 1.18, 1.2), smoothstep(.22, .82, lacy.mul(.55).add(uv().y.mul(.45))))
+  const mistLit = mix(tint, vec3(1, 1, 1), .78).mul(1.06)
+  m.colorNode = select(wisp, wispLit, select(mist, mistLit, mix(dropLit, wispLit, bigDrop))).mul(light)
   if (lava) {
-    // Molten drops glow on their own and cool as they fade: yellow-orange to a dark clot.
-    // Lava "mist" is a hot, dark smoke.
-    const heat = select(mist, b.w.sub(2), b.w).clamp(0, 1)
+    const heat = rawAlpha.clamp(0, 1)
     const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), smoothstep(.15, .6, heat))
-    m.colorNode = select(mist, mix(vec3(.25, .2, .2), vec3(.9, .3, .06), heat.mul(.6)), molten.mul(body.mul(.6).add(.4)))
-    m.opacityNode = select(mist, puff.mul(alpha).mul(.45), body.mul(alpha).mul(cover.mul(.75).add(.25)).mul(.95))
+    m.colorNode = select(mist, mix(vec3(.25, .2, .2), vec3(.9, .3, .06), heat.mul(.6)), molten.mul(select(wisp, wispAlpha, bead).mul(.6).add(.4)))
+    m.opacityNode = select(mist, puffAlpha.mul(alpha), select(wisp, wispAlpha.mul(alpha), bead.mul(alpha).mul(cover.mul(.75).add(.25)).mul(.95)))
   }
   return m
 }
@@ -221,8 +219,11 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const ringFoam = band.mul(arcs).mul(float(1).sub(outerGone)).mul(flecks.mul(.6).add(.55))
   const inside = float(1).sub(smoothstep(.3, .75, rr)).mul(float(1).sub(smoothstep(0, .35, age))).mul(.12)
   const patch = float(1).sub(smoothstep(0, .95, rr)).pow(1.5).mul(smoothstep(.3, .7, flecks.mul(.6).add(lace.mul(.5)))).mul(.6)
-  // A collar: a dense disc of white water with a broken edge, thinning to patches as it ages.
-  const collarFoam = float(1).sub(smoothstep(.45, .95, rr.add(flecks.sub(.5).mul(.25)))).mul(flecks.mul(.35).add(.75)).mul(float(1).sub(smoothstep(.5, 1, age)))
+  // A collar: lacy aerated white-water boil at the breach, opening from the center and dissolving into froth.
+  const boilEdge = float(1).sub(smoothstep(.15, .92, rr.add(around.sub(.5).mul(.24)).add(flecks.sub(.5).mul(.18))))
+  const centreHole = smoothstep(.08, .55, rr.add(age.mul(.35)))
+  const boilWeb = smoothstep(age.mul(.42).add(.26), age.mul(.42).add(.56), flecks.mul(.55).add(lace.mul(.55)))
+  const collarFoam = boilEdge.mul(boilWeb.max(float(1).sub(smoothstep(0, .28, age)).mul(.35))).mul(mix(float(1), centreHole, smoothstep(.15, .75, age))).mul(.72)
   const ringAlpha = select(collar, collarFoam, select(ripplet, patch, ringFoam.add(inside))).mul(float(1).sub(smoothstep(.92, 1, q.length()))).mul(fade)
   const alpha = select(ring, ringAlpha, stripAlpha).clamp(0, 1)
   m.opacityNode = alpha.mul(.95)
@@ -240,7 +241,7 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
 /** Call update once, then vehicle for each wet or recently wet vehicle each frame. */
 export class Spray {
   private sim: SpraySim | null = null
-  private drops: { mesh: T.Mesh<T.InstancedBufferGeometry, T.MeshBasicNodeMaterial>; a: Float32Array; b: Float32Array; attributes: T.InstancedBufferAttribute[] } | null = null
+  private drops: { mesh: T.Mesh<T.InstancedBufferGeometry, T.MeshBasicNodeMaterial>; a: Float32Array; b: Float32Array; c: Float32Array; attributes: T.InstancedBufferAttribute[] } | null = null
   private foam: { mesh: T.Mesh<T.InstancedBufferGeometry, T.MeshBasicNodeMaterial>; arrays: Float32Array[]; attributes: T.InstancedBufferAttribute[] } | null = null
   private tier = -1
   private packed = -1
@@ -260,7 +261,7 @@ export class Spray {
     // Lava drops sink into the crust: no ripplets where they land.
     const cap = { ...sprayCapacity(tier), ...(this.liquid === 'lava' ? { ripplets: 0 } : {}) }
     this.sim = new SpraySim(cap, this.water); this.tier = tier; this.packed = -1
-    const d = batch(cap.droplets, ['sprayA', 'sprayB'])
+    const d = batch(cap.droplets, ['sprayA', 'sprayB', 'sprayC'])
     const lava = this.liquid === 'lava'
     const segments = cap.vehicles * 3 * cap.points + cap.rings + cap.ripplets
     const f = batch(segments, ['foamA', 'foamB', 'foamSide', 'foamLook'])
@@ -285,14 +286,14 @@ export class Spray {
         mesh.onBeforeRender = () => this.pack()
       }
     }
-    this.drops = { mesh: dropMesh, a: d.attributes[0].array as Float32Array, b: d.attributes[1].array as Float32Array, attributes: d.attributes }
+    this.drops = { mesh: dropMesh, a: d.attributes[0].array as Float32Array, b: d.attributes[1].array as Float32Array, c: d.attributes[2].array as Float32Array, attributes: d.attributes }
     this.foam = { mesh: foamMesh, arrays: f.attributes.map(x => x.array as Float32Array), attributes: f.attributes }
   }
   private pack() {
     const sim = this.sim, drops = this.drops, foam = this.foam
     if (!sim || !drops || !foam || this.packed === sim.version) return
     this.packed = sim.version
-    const n = sim.packDroplets(drops.a, drops.b)
+    const n = sim.packDroplets(drops.a, drops.b, drops.c)
     drops.mesh.geometry.instanceCount = n
     for (const a of drops.attributes) { a.clearUpdateRanges(); if (n) { a.addUpdateRange(0, n * 4); a.needsUpdate = true } }
     const [A, B, S, L] = foam.arrays

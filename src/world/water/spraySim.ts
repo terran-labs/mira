@@ -36,8 +36,8 @@ export function sprayCapacity(tier: number): SprayCapacity {
   ][t]
 }
 
-// Droplet record layout.
-const D = 11, DX = 0, DY = 1, DZ = 2, DVX = 3, DVY = 4, DVZ = 5, DAGE = 6, DLIFE = 7, DSIZE = 8, DFLOOR = 9, DKIND = 10
+// Droplet record layout: position, velocity, age, life, radius, floor, kind (0 drop, 1 mist, 2 wisp), seed, velocity stretch.
+const D = 13, DX = 0, DY = 1, DZ = 2, DVX = 3, DVY = 4, DVZ = 5, DAGE = 6, DLIFE = 7, DSIZE = 8, DFLOOR = 9, DKIND = 10, DSEED = 11, DSTRETCH = 12
 // Wake point layout: position, outward drift velocity, age, life, starting half width, strength, linked to previous.
 const W = 12, WX = 0, WY = 1, WZ = 2, WVX = 3, WVZ = 4, WAGE = 5, WLIFE = 6, WWIDTH = 7, WSTRENGTH = 8, WLINK = 9, WSPREAD = 10, WRUN = 11
 // Ring layout.
@@ -198,10 +198,12 @@ interface VehicleState {
   depth: number
   /** Deepest its top went under since it was last wholly under, metres. */
   deepest: number
-  /** A breaching ball still shedding sheets of water: seconds left, the breach's size, carried part of a drop. */
+  /** A breaching ball or hull still shedding water curtains: seconds left, intensity, carry, mode, reach. */
   shed: number
   shedSize: number
   shedCarry: number
+  shedHull: boolean
+  shedReach: number
   /** It has been wholly under since it last came out: an exit may fire. */
   under: boolean
   /** Simulation time of its last exit splash. */
@@ -315,15 +317,15 @@ export class SpraySim {
     if (dt === 0) return
     const d = this.droplets
     for (let i = 0; i < this.dropletCount;) {
-      const o = i * D, mist = d[o + DKIND] === 1
+      const o = i * D, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2
       d[o + DAGE] += dt
-      // Mist hangs and spreads; droplets are small enough that air drag matters a little.
-      const drag = mist ? Math.exp(-2.5 * dt) : Math.exp(-.35 * dt)
+      // Mist hangs and spreads; frothy wisps decelerate rapidly in air; heavy drops arc cleanly.
+      const drag = mist ? Math.exp(-2.5 * dt) : wisp ? Math.exp(-1.15 * dt) : Math.exp(-.35 * dt)
       d[o + DVX] *= drag; d[o + DVZ] *= drag
-      d[o + DVY] = d[o + DVY] * (mist ? drag : 1) - (mist ? .6 : GRAVITY) * dt
+      d[o + DVY] = d[o + DVY] * (mist ? drag : wisp ? Math.exp(-.85 * dt) : 1) - (mist ? .55 : wisp ? GRAVITY * .65 : GRAVITY) * dt
       d[o + DX] += d[o + DVX] * dt; d[o + DY] += d[o + DVY] * dt; d[o + DZ] += d[o + DVZ] * dt
       const landed = !mist && d[o + DVY] < 0 && d[o + DY] <= d[o + DFLOOR]
-      if (landed && d[o + DSIZE] >= RIPPLET_DROP) this.ripplet(d[o + DX], d[o + DFLOOR], d[o + DZ], d[o + DSIZE])
+      if (landed && !wisp && d[o + DSIZE] >= RIPPLET_DROP) this.ripplet(d[o + DX], d[o + DFLOOR], d[o + DZ], d[o + DSIZE])
       if (d[o + DAGE] >= d[o + DLIFE] || landed) {
         this.meanLife += (d[o + DAGE] - this.meanLife) * .01
         const last = (--this.dropletCount) * D
@@ -392,7 +394,7 @@ export class SpraySim {
     }
     this.slotUsed[slot] = 1
     this.armKind.fill(0, slot * ARMS, slot * ARMS + ARMS)
-    s = { slot, seen: this.time, submerged: 0, x, z, dirX: 0, dirZ: 1, bow: 0, tail: 0, mist: 0, touching: false, speed: 0, ball: 0, dry: 0, depth: 0, deepest: 0, under: false, exitAt: -Infinity, clearAt: -Infinity, enterAt: -Infinity, shed: 0, shedSize: 0, shedCarry: 0 }
+    s = { slot, seen: this.time, submerged: 0, x, z, dirX: 0, dirZ: 1, bow: 0, tail: 0, mist: 0, touching: false, speed: 0, ball: 0, dry: 0, depth: 0, deepest: 0, under: false, exitAt: -Infinity, clearAt: -Infinity, enterAt: -Infinity, shed: 0, shedSize: 0, shedCarry: 0, shedHull: false, shedReach: 0 }
     const kept = this.crossings.get(id)
     if (kept) { Object.assign(s, kept, { seen: this.time }); this.crossings.delete(id) }
     this.vehicles.set(id, s)
@@ -489,9 +491,9 @@ export class SpraySim {
     const under = shape.under, height = shape.height
     if (Number.isFinite(under) && Number.isFinite(height) && height! > 0) {
       // The caller's depth of the craft's top: wholly under past the band, out once its hull
-      // clears (a ball: its centre above the surface).
+      // clears (a ball: as its upper dome breaks ~45% of radius above the surface, capped at 1.2 m).
       if (under! > EXIT_BAND) { s.under = true; s.deepest = Math.max(s.deepest, under!) }
-      const clear = ball ? height! * EXIT_OUT : Math.min(height! * EXIT_OUT, .5)
+      const clear = ball ? Math.min(ball * .45, 1.2) : Math.min(height! * EXIT_OUT, .5)
       out = under! < -clear
     } else {
       if (sub < .999) s.depth = sub
@@ -501,21 +503,50 @@ export class SpraySim {
       out = ball ? s.depth < top : sub < EXIT_OUT
     }
     if (s.under && out && vy > EXIT_RISE && !teleported) {
-      const b = this.exitSplash(x, y, z, vx, vy, vz, scale * size, ball, s.deepest)
-      if (ball && b > 0) { s.shed = .35 + .3 * Math.min(1.5, b); s.shedSize = b; s.shedCarry = 0 }
+      const k = this.exitSplash(x, y, z, vx, vy, vz, scale * size, ball, s.deepest)
+      if (ball && k > 0) { s.shed = .65 + .35 * Math.min(1.4, k); s.shedSize = k; s.shedCarry = 0; s.shedHull = false; s.shedReach = ball }
+      else if (!ball && k > .05) { s.shed = .45 + .25 * Math.min(1.2, k); s.shedSize = Math.min(1.5, k); s.shedCarry = 0; s.shedHull = true; s.shedReach = shape.beam ?? 1.2 }
       s.under = false; s.deepest = 0; s.exitAt = this.time
     } else if (s.under && out) { s.under = false; s.deepest = 0 }
-    // Sheets of water running off a breaching ball as it rises clear, from its sides.
-    if (s.shed > 0 && ball && dt > 0) {
+    if (wholeUnder && s.shed > 0) s.shed = 0
+    // Continuous water peeling off an emerging Zorb's waterline and lower curve, or falling from a lifted hull.
+    if (s.shed > 0 && dt > 0) {
       s.shed -= dt
-      const under = Number.isFinite(shape.under) ? shape.under! : -ball, cy = y - under - ball
-      const due = 260 * s.shedSize * dt * Math.min(1, scale) + s.shedCarry, n = Math.floor(due)
-      s.shedCarry = due - n
-      for (let i = 0; i < n; i++) {
-        const a = this.random() * Math.PI * 2, e = (this.random() * .55 - .15) * Math.PI / 2, c = Math.cos(e)
-        const nx = Math.cos(a) * c, ny = Math.sin(e), nz = Math.sin(a) * c, out = .8 + this.random() * 1.6
-        if (cy + ny * ball < y) continue
-        this.drop(x + nx * ball, cy + ny * ball, z + nz * ball, vx + nx * out, vy * (.35 + this.random() * .3), vz + nz * out, (.08 + this.random() * .14) * Math.sqrt(s.shedSize), y, 0, scale, true)
+      if (!s.shedHull && ball > 0) {
+        const u = Number.isFinite(shape.under) ? shape.under! : -ball, cy = y - u - ball
+        const chord = Math.sqrt(Math.max(0, ball * ball - (cy - y) * (cy - y)))
+        const root = Math.sqrt(s.shedSize)
+        const due = 260 * s.shedSize * dt * Math.min(1, scale) + s.shedCarry, n = Math.floor(due)
+        s.shedCarry = due - n
+        for (let i = 0; i < n; i++) {
+          const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+          if (chord > .4 && cy < y + ball * .85 && i % 2 === 0) {
+            // Waterline intersection peel: radial spray plumes and fine drops breaking off where sphere meets sea.
+            const r = chord * (.92 + this.random() * .10), out = (1.4 + this.random() * 1.4) * root
+            const isWisp = i % 5 === 0
+            this.drop(x + ca * r, y + .08, z + sa * r, vx * .35 + ca * out, (isWisp ? 1.8 + this.random() * 2.0 : .9 + this.random() * 1.7) + Math.max(0, vy) * .18, vz * .35 + sa * out, (isWisp ? (.09 + this.random() * .09) : (.015 + this.random() * .017)) * root, y, isWisp ? 2 : 0, scale, true, isWisp ? 1.15 : 1.25, isWisp ? .45 + this.random() * .25 : 0)
+          } else {
+            // Runoff curtain streaming off the lower/equatorial curve, never off the dry top.
+            const e = (cy < y + ball * .85 ? -.65 + this.random() * .75 : -.85 + this.random() * .65) * Math.PI * .5
+            const ce = Math.cos(e), ny = Math.sin(e), py = cy + ny * ball
+            if (py < y + .08) continue
+            const rx = ca * ce, rz = sa * ce, drift = .25 + this.random() * .55
+            const isWisp = i % 5 === 0
+            const vyDrop = Math.min(vy * .22, 1.0) - (.6 + this.random() * 1.3)
+            this.drop(x + rx * ball, py, z + rz * ball, vx * .7 + rx * drift, vyDrop, vz * .7 + rz * drift, (isWisp ? (.08 + this.random() * .07) : (.014 + this.random() * .016)) * root, y, isWisp ? 2 : 0, scale, true, isWisp ? 1.15 : 1.25, isWisp ? .45 + this.random() * .27 : 0)
+          }
+        }
+      } else if (s.shedHull && !ball && !wholeUnder) {
+        const h = Number.isFinite(shape.height) && shape.height! > 0 ? shape.height! : 1.2
+        const topY = Number.isFinite(shape.under) ? y - shape.under! : y + .8
+        const hullY = Math.max(y + .12, topY - h * .45), reach = Math.max(.8, s.shedReach)
+        const due = 125 * s.shedSize * dt * Math.min(1, scale) + s.shedCarry, n = Math.floor(due)
+        s.shedCarry = due - n
+        for (let i = 0; i < n; i++) {
+          const a = this.random() * Math.PI * 2, r = (.35 + .65 * Math.sqrt(this.random())) * reach
+          const isWisp = i % 5 === 0
+          this.drop(x + Math.cos(a) * r, hullY + (this.random() - .5) * .25, z + Math.sin(a) * r, vx * .75 + Math.cos(a) * .4, Math.min(vy * .25, 1.0) - (.4 + this.random() * 1.1), vz * .75 + Math.sin(a) * .4, isWisp ? .07 + this.random() * .06 : .013 + this.random() * .013, y, isWisp ? 2 : 0, scale, false, isWisp ? 1.15 : 1.25, isWisp ? .40 + this.random() * .28 : 0)
+        }
       }
     }
     s.submerged = sub; s.x = x; s.z = z
@@ -523,7 +554,7 @@ export class SpraySim {
     return entering
   }
 
-  private drop(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, floor: number, kind: number, scale: number, priority = false) {
+  private drop(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, floor: number, kind: number, scale: number, priority = false, stretch = 1, life = 0) {
     // When full, new spray is refused; a splash with priority (the Zorb breach) takes the oldest
     // live droplet instead, so the showpiece is whole at the smallest pool.
     let i: number
@@ -534,11 +565,13 @@ export class SpraySim {
     d[o + DX] = x; d[o + DY] = y; d[o + DZ] = z; d[o + DVX] = vx; d[o + DVY] = vy; d[o + DVZ] = vz
     // Ballistic droplets live until they land; the cap only bounds a stray one.
     // Drawn sizes vary (0.6 to 1.7 times), from their own hash so the motion's random
-    // sequence is untouched.
-    // Kind 0 a drop, 1 mist, 2 a sheet (a dense, opaque piece of a breach's lip).
-    const mist = kind === 1
-    d[o + DAGE] = 0; d[o + DLIFE] = mist ? .7 + this.random() * .5 : 3; d[o + DSIZE] = size * scale * (mist ? 1 : .6 + 1.1 * hashUnit(++this.drops) ** 1.5)
+    // sequence is untouched. Kind 0 a drop, 1 mist, 2 a frothy aerated wisp.
+    const mist = kind === 1, wisp = kind === 2, seed = hashUnit(++this.drops)
+    d[o + DAGE] = 0
+    d[o + DLIFE] = life > 0 ? life : mist ? .75 + this.random() * .55 : wisp ? .48 + this.random() * .42 : 3
+    d[o + DSIZE] = size * scale * (mist || wisp ? 1 : .6 + 1.1 * hashUnit(++this.drops) ** 1.5)
     d[o + DFLOOR] = this.surface(x, z, floor); d[o + DKIND] = kind
+    d[o + DSEED] = seed; d[o + DSTRETCH] = mist ? 0 : stretch
   }
 
   /** A mist puff with a given life, drawing nothing from the shared random sequence. */
@@ -547,6 +580,7 @@ export class SpraySim {
     const o = (this.dropletCount++) * D, d = this.droplets
     d[o + DX] = x; d[o + DY] = y; d[o + DZ] = z; d[o + DVX] = vx; d[o + DVY] = vy; d[o + DVZ] = vz
     d[o + DAGE] = 0; d[o + DLIFE] = life; d[o + DSIZE] = size * scale; d[o + DFLOOR] = this.surface(x, z, floor); d[o + DKIND] = 1
+    d[o + DSEED] = hashUnit(++this.drops); d[o + DSTRETCH] = 0
   }
 
   /** Impact speed for an entry: all of the vertical speed and part of the horizontal. */
@@ -656,83 +690,91 @@ export class SpraySim {
     const strength = rise * depth * this.exitScale
     // 0 (a crawl) to 1 (a jet launching out), at most 3.
     const k = Math.min(3, strength / 10)
-    const reach = 1.3
-    const want = Math.max(1, (60 + 40 + 30) * k + 8)
+    const reach = 1.25
+    const want = Math.max(1, (95 + 48 + 24 + 6) * k + 8)
     const share = Math.min(this.throttle * scale, Math.floor(this.cap.droplets * .5) / want)
     const n = (count: number) => Math.round(count * share)
-    // Column: water lifted with the hull, following it briefly and falling back.
-    for (let i = 0, c = n(60 * k); i < c; i++) {
-      const a = this.random() * Math.PI * 2, r = this.random() * reach * .6
-      this.drop(x + Math.cos(a) * r, y + .1, z + Math.sin(a) * r, vx * .5 + Math.cos(a) * .4, rise * (.7 + this.random() * .45), vz * .5 + Math.sin(a) * .4, .08 + this.random() * .12, y, 0, scale)
+    // Clustered spray fans thrown up and outward from the hull's flanks and bow.
+    for (let i = 0, c = n(95 * k); i < c; i++) {
+      const fan = (i % 6) / 6 * Math.PI * 2 + (this.random() - .5) * .35
+      const r = reach * (.4 + this.random() * .6), out = 1.2 + this.random() * 2.6 * Math.min(1.5, k + .3)
+      const up = 3.0 + this.random() * 4.8 * Math.min(1.5, .45 + k * .6) + rise * .4
+      this.drop(x + Math.cos(fan) * r, y + .12, z + Math.sin(fan) * r, vx * .45 + Math.cos(fan) * out, up, vz * .45 + Math.sin(fan) * out, .014 + this.random() * .026, y, 0, scale, false, 1.25)
     }
-    // Sheets shed off the sides.
-    for (let i = 0, c = n(40 * k); i < c; i++) {
-      const a = this.random() * Math.PI * 2, out = 1 + this.random() * 2.2 * Math.min(1.5, k + .3)
-      this.drop(x + Math.cos(a) * reach, y + .2, z + Math.sin(a) * reach, vx * .4 + Math.cos(a) * out, rise * (.1 + this.random() * .3) + .3, vz * .4 + Math.sin(a) * out, .04 + this.random() * .06, y, 0, scale)
+    // Shredded lacy spray fans along the breaking hull wake.
+    for (let i = 0, c = n(48 * k); i < c; i++) {
+      const fan = (i % 6) / 6 * Math.PI * 2 + (this.random() - .5) * .4
+      const r = reach * (.55 + this.random() * .45), out = 1.1 + this.random() * 2.2
+      this.drop(x + Math.cos(fan) * r, y + .14, z + Math.sin(fan) * r, vx * .35 + Math.cos(fan) * out, 2.6 + this.random() * 3.8 + rise * .3, vz * .35 + Math.sin(fan) * out, .11 + this.random() * .10, y, 2, scale, false, 1.15, .52 + this.random() * .40)
     }
-    // Run-off: drips falling from the footprint (all a crawl up a shore gives, with the ring).
-    for (let i = 0, c = n(30 * k + 8); i < c; i++) {
+    // Restrained surface mist.
+    for (let i = 0, c = Math.max(0, Math.round(6 * k * share)); i < c; i++) {
+      const a = this.random() * Math.PI * 2, r = reach * (.6 + this.random() * .5)
+      this.mistAt(x + Math.cos(a) * r, y + .3, z + Math.sin(a) * r, vx * .25 + Math.cos(a) * .9, .5 + this.random() * .7, vz * .25 + Math.sin(a) * .9, .30 + this.random() * .28, y, scale, .75 + this.random() * .45)
+    }
+    // Initial run-off drips falling from the lifted footprint.
+    for (let i = 0, c = n(24 * k + 8); i < c; i++) {
       const a = this.random() * Math.PI * 2, r = Math.sqrt(this.random()) * reach
-      this.drop(x + Math.cos(a) * r, y + .25 + this.random() * .3, z + Math.sin(a) * r, vx * .8, this.random() * .4, vz * .8, .015 + this.random() * .02, y, 0, scale)
+      this.drop(x + Math.cos(a) * r, y + .25 + this.random() * .35, z + Math.sin(a) * r, vx * .75, this.random() * .4, vz * .75, .012 + this.random() * .020, y, 0, scale, false, 1.25)
     }
-    this.ring(x, y, z, reach * 1.8 * scale, Math.min(1, .2 + k * .3), 1.4 + Math.min(2, k))
+    this.ring(x, y, z, reach * 1.15 * scale, Math.min(.75, .25 + k * .32), 1.3 + Math.min(1.2, k), 3)
+    this.ring(x, y, z, reach * 1.85 * scale, Math.min(.7, .22 + k * .28), 1.6 + Math.min(1.5, k))
     return k
   }
 
   /**
-   * The Zorb breach, the largest splash in the game: a ball of radius `ball` bursting up through
-   * the surface at `rise` m/s from `deepest` metres under. Its size `b` is the depth over
-   * water.splash.zorbBreachDepth and the exit speed over 10 m/s, times water.splash.zorbBreach:
-   * from 2.5 m a modest pop (about a quarter), from 8 m at 10 m/s full size. A crown wider than the
-   * ball thrown out and up from its rim, a dome of water lifted on top of it, a column falling back
-   * behind, a cloud of mist round the crown, sheets shed off its sides for a moment after (vehicle,
-   * `shed`) and two rings of foam spreading where it came through. Its drops take priority over
-   * older ones, so it is whole even at the smallest pool. Returns `b`.
+   * The Zorb breach: a ball of radius `ball` bursting through the surface at `rise` m/s from
+   * `deepest` metres under. Emits coherent radial spray ligaments, fine trailing water droplets,
+   * shredded lacy wisps along the base, subtle surface mist, and a compact lacy foam collar + two
+   * rings, followed by continuous peel and runoff in `vehicle` (`shed`). Returns `b`.
    */
   private breach(x: number, y: number, z: number, vx: number, rise: number, vz: number, scale: number, ball: number, deepest: number): number {
     const depth = Math.max(0, Math.min(30, Number.isFinite(deepest) ? deepest : 0))
     const b = Math.max(.15, Math.min(1.5, depth / Math.max(.5, this.zorbBreachDepth))) * Math.max(.4, Math.min(1.5, rise / 10)) * this.zorbBreach
     if (!(b > 0)) return 0
-    const R = ball, grow = Math.sqrt(b)
-    // Drops it wants; the pool is shared out if it cannot hold them all (it can at Low and up).
-    const want = (160 + 26 + 90 + 110) * b
+    const R = ball, grow = Math.sqrt(b), Rscale = Math.min(1.35, .65 + R / 7)
+    const rimR = Math.max(.8, Math.min(R * .96, ballPatch(R, Math.min(R, Math.max(.4, R * .45)))))
+    const want = (210 + 75 + 110 + 16) * b
     const share = Math.min(scale, this.cap.droplets / Math.max(1, want))
     const n = (count: number) => Math.round(count * share)
-    // Lip: a few big, dense sheets of water torn off the rim and thrown out and up, so the crown
-    // has mass that reads against a bright sky and sea, not only a scatter of drops.
-    for (let i = 0, c = n(26 * b); i < c; i++) {
-      const a = (i + this.random() * .6) / Math.max(1, c) * Math.PI * 2, r = R * (.95 + this.random() * .15)
-      const out = (2 + this.random() * 2.5) * grow * Math.min(2, .5 + R / 3), up = (5 + this.random() * 4) * grow
-      this.drop(x + Math.cos(a) * r, y + .15, z + Math.sin(a) * r, vx * .3 + Math.cos(a) * out, up, vz * .3 + Math.sin(a) * out, (.5 + this.random() * .4) * grow, y, 2, scale, true)
+    const clusterCount = Math.max(7, Math.min(13, Math.round(7 + R * .9)))
+    const clusterAngle: number[] = [], clusterPower: number[] = []
+    for (let k = 0; k < clusterCount; k++) {
+      clusterAngle.push((k + (this.random() - .5) * .65) / clusterCount * Math.PI * 2)
+      clusterPower.push(.55 + this.random() * .85)
     }
-    // Crown: thrown out and up from the rim, landing two to three radii out.
-    for (let i = 0, c = n(160 * b); i < c; i++) {
-      const a = i / Math.max(1, c) * Math.PI * 2 + this.random() * .15, r = R * (.85 + this.random() * .3)
-      const out = (2.5 + this.random() * 4.5) * grow * Math.min(2, .5 + R / 3), up = (3.5 + this.random() * 6) * grow
-      this.drop(x + Math.cos(a) * r, y + .1, z + Math.sin(a) * r, vx * .3 + Math.cos(a) * out, up, vz * .3 + Math.sin(a) * out, (.12 + this.random() * .22) * grow, y, 0, scale, true)
+    // Clustered parabolic spray ligaments arching up and out from the breach rim.
+    for (let i = 0, c = n(210 * b); i < c; i++) {
+      const k = i % clusterCount, power = clusterPower[k]
+      const a = clusterAngle[k] + (this.random() - .5) * .32, u = this.random()
+      const r = rimR * (.86 + this.random() * .22)
+      const out = (2.0 + 3.6 * power * (.55 + .45 * u)) * Rscale * grow
+      const up = (4.0 + 5.8 * u * power) * grow + rise * .26
+      const dropR = (.014 + .030 * (1 - .3 * u)) * Math.min(1.2, grow)
+      this.drop(x + Math.cos(a) * r, y + .1, z + Math.sin(a) * r, vx * .3 + Math.cos(a) * out, up, vz * .3 + Math.sin(a) * out, dropR, y, 0, scale, true, 1.25)
     }
-    // Dome: water lifted on the top of the ball, carried up with it and sliding off.
-    for (let i = 0, c = n(90 * b); i < c; i++) {
-      const a = this.random() * Math.PI * 2, r = Math.sqrt(this.random()) * R * .7, out = .5 + this.random() * 1.5
-      this.drop(x + Math.cos(a) * r, y + .2, z + Math.sin(a) * r, vx + Math.cos(a) * out, rise * (.85 + this.random() * .3), vz + Math.sin(a) * out, (.2 + this.random() * .3) * grow, y, 0, scale, true)
+    // Inner trailing water veil rising inside the crater and raining back for ripplets.
+    for (let i = 0, c = n(75 * b); i < c; i++) {
+      const a = this.random() * Math.PI * 2, r = (.25 + .6 * Math.sqrt(this.random())) * rimR
+      const out = (.5 + this.random() * 1.4) * Rscale
+      this.drop(x + Math.cos(a) * r, y + .12, z + Math.sin(a) * r, vx * .4 + Math.cos(a) * out, rise * (.45 + this.random() * .5) + 1.8, vz * .4 + Math.sin(a) * out, (.012 + this.random() * .022) * Math.min(1.15, grow), y, 0, scale, true, 1.2)
     }
-    // Column: the water it pulled up behind it, rising more slowly and falling back.
+    // Shredded lacy white-water spray plumes along the radial fans.
     for (let i = 0, c = n(110 * b); i < c; i++) {
-      const a = this.random() * Math.PI * 2, r = this.random() * R * .45
-      this.drop(x + Math.cos(a) * r, y + .1, z + Math.sin(a) * r, vx * .5 + Math.cos(a) * .3, rise * (.45 + this.random() * .45), vz * .5 + Math.sin(a) * .3, (.1 + this.random() * .2) * grow, y, 0, scale, true)
+      const k = i % clusterCount, power = clusterPower[k]
+      const a = clusterAngle[k] + (this.random() - .5) * .38, r = rimR * (.78 + this.random() * .28)
+      const out = (1.6 + 2.8 * power) * Rscale * grow, up = (3.2 + 4.8 * power) * grow + rise * .15
+      this.drop(x + Math.cos(a) * r, y + .12 + this.random() * .4, z + Math.sin(a) * r, vx * .25 + Math.cos(a) * out, up, vz * .25 + Math.sin(a) * out, (.11 + this.random() * .11) * Math.min(1.12, grow), y, 2, scale, true, 1.15, .62 + this.random() * .53)
     }
-    // Mist: soft puffs round the crown, hanging for a moment.
-    for (let i = 0, c = n(36 * b); i < c; i++) {
-      const a = this.random() * Math.PI * 2, r = R * (1 + this.random() * .8)
-      this.mistAt(x + Math.cos(a) * r, y + .4 + this.random() * R, z + Math.sin(a) * r, Math.cos(a) * (1 + this.random() * 2) * grow, .5 + this.random() * 1.5, Math.sin(a) * (1 + this.random() * 2) * grow, (1 + this.random() * 1.4) * grow, y, scale, 1.1 + this.random() * .9)
+    // Restrained airy mist hugging the waterline.
+    for (let i = 0, c = n(16 * b); i < c; i++) {
+      const a = this.random() * Math.PI * 2, r = rimR * (.85 + this.random() * .35)
+      this.mistAt(x + Math.cos(a) * r, y + .25 + this.random() * .8, z + Math.sin(a) * r, vx * .2 + Math.cos(a) * (.8 + this.random() * 1.1) * grow, .4 + this.random() * .9, vz * .2 + Math.sin(a) * (.8 + this.random() * 1.1) * grow, (.34 + this.random() * .32) * Math.min(1.12, grow), y, scale, .9 + this.random() * .6)
     }
-    // A collar of white water round the ball at the surface, dense from the first frame and lying
-    // for two or three seconds: the base the crown rises out of, which reads by day as white foam
-    // on blue water where white drops on a pale sky do not.
-    this.ring(x, y, z, R * (1.4 + .6 * b) * scale, 1, 2.2 + 1.2 * b, 3)
-    // Foam: a strong ring at the rim and a wider, fainter one, both lingering.
-    this.ring(x, y, z, R * (2.2 + .8 * b) * scale, Math.min(1, .55 + .3 * b), 2.2 + 1.4 * b)
-    this.ring(x, y, z, R * (3.4 + 1.6 * b) * scale, Math.min(1, .3 + .25 * b), 3 + 1.6 * b)
+    // Compact lacy white-water collar hugging the breach plus two spreading broken foam rings.
+    this.ring(x, y, z, R * (.95 + .25 * b) * scale, Math.min(.9, .65 + .2 * b), 1.8 + .9 * b, 3)
+    this.ring(x, y, z, R * (1.45 + .4 * b) * scale, Math.min(.75, .45 + .2 * b), 1.9 + 1.0 * b)
+    this.ring(x, y, z, R * (2.05 + .6 * b) * scale, Math.min(.4, .22 + .15 * b), 2.5 + 1.1 * b)
     return b
   }
 
@@ -862,24 +904,32 @@ export class SpraySim {
   }
 
   /**
-   * Droplets as two vec4 per instance: (x, y, z, radius) and (vx, vy, vz, alpha with mist
-   * flagged as alpha + 2). Returns the instance count.
+   * Droplets as vec4 buffers: `a` (x, y, z, radius), `b` (vx, vy, vz, alpha flagged), and optional
+   * `c` (stable seed, age fraction 0..1, kind, velocity stretch). Returns the instance count.
    */
-  packDroplets(a: Float32Array, b: Float32Array): number {
-    const d = this.droplets, n = Math.min(this.dropletCount, a.length >> 2, b.length >> 2)
+  packDroplets(a: Float32Array, b: Float32Array, c?: Float32Array): number {
+    const d = this.droplets
+    const maxC = c ? c.length >> 2 : Infinity
+    const n = Math.min(this.dropletCount, a.length >> 2, b.length >> 2, maxC)
     for (let i = 0; i < n; i++) {
-      const o = i * D, mist = d[o + DKIND] === 1, age = d[o + DAGE], life = d[o + DLIFE]
+      const o = i * D, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2, age = d[o + DAGE], life = Math.max(1e-3, d[o + DLIFE])
+      const ageFrac = Math.min(1, Math.max(0, age / life))
       let alpha: number
-      if (mist) alpha = Math.sin(Math.PI * Math.min(1, age / life)) * .55
-      else {
+      if (mist) alpha = Math.sin(Math.PI * ageFrac) * .38
+      else if (wisp) {
+        const above = d[o + DY] - d[o + DFLOOR]
+        alpha = Math.min(1, age / .06) * (1 - ageFrac) ** 1.35 * (d[o + DVY] < 0 ? Math.min(1, Math.max(0, above / .35)) : 1)
+      } else {
         // Fade in over the first few frames, out over the last 40 cm of the fall.
         const above = d[o + DY] - d[o + DFLOOR]
         alpha = Math.min(1, age / .04) * (d[o + DVY] < 0 ? Math.min(1, Math.max(0, above / .4)) : 1) * Math.min(1, (life - age) / .2)
       }
-      const size = mist ? d[o + DSIZE] * (1 + age * 1.6) : d[o + DSIZE]
+      const size = mist ? d[o + DSIZE] * (1 + ageFrac * .65) : wisp ? d[o + DSIZE] * (1 + ageFrac * .35) : d[o + DSIZE]
       a[i * 4] = d[o + DX]; a[i * 4 + 1] = d[o + DY]; a[i * 4 + 2] = d[o + DZ]; a[i * 4 + 3] = size
-      // Mist flagged as alpha + 2, a sheet as alpha + 4.
-      b[i * 4] = d[o + DVX]; b[i * 4 + 1] = d[o + DVY]; b[i * 4 + 2] = d[o + DVZ]; b[i * 4 + 3] = mist ? alpha + 2 : d[o + DKIND] === 2 ? alpha + 4 : alpha
+      b[i * 4] = d[o + DVX]; b[i * 4 + 1] = d[o + DVY]; b[i * 4 + 2] = d[o + DVZ]; b[i * 4 + 3] = mist ? alpha + 2 : wisp ? alpha + 4 : alpha
+      if (c) {
+        c[i * 4] = d[o + DSEED]; c[i * 4 + 1] = ageFrac; c[i * 4 + 2] = kind; c[i * 4 + 3] = d[o + DSTRETCH]
+      }
     }
     return n
   }

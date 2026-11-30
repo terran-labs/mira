@@ -249,8 +249,64 @@ describe('the Zorb breach', () => {
     const sim = breach(20, 14, tier), cap = sprayCapacity(tier)
     expect(sim.exits).toBe(1)
     expect(sim.dropletCount).toBeLessThanOrEqual(cap.droplets)
-    const a = new Float32Array(cap.droplets * 4), b = new Float32Array(cap.droplets * 4), n = sim.packDroplets(a, b)
-    for (let i = 0; i < n * 4; i++) expect(Number.isFinite(a[i]) && Number.isFinite(b[i])).toBe(true)
+    const a = new Float32Array(cap.droplets * 4), b = new Float32Array(cap.droplets * 4), c = new Float32Array(cap.droplets * 4)
+    const n = sim.packDroplets(a, b, c)
+    for (let i = 0; i < n * 4; i++) expect(Number.isFinite(a[i]) && Number.isFinite(b[i]) && Number.isFinite(c[i])).toBe(true)
+  })
+
+  it('keeps packed particle seeds stable across frames, advances ageFrac in [0, 1], and bounds radii', () => {
+    const cap = sprayCapacity(2), sim = new SpraySim(cap, flat)
+    let presence = 1, y = -12
+    const r = 2.5, h = 2 * r
+    while (sim.exits === 0 && y < 6) {
+      y += 12 * DT
+      presence = easeWake(presence, wakePresence(y + r, h, 0), DT)
+      const frac = submergedFraction(y - r, y - r + 1, 0) * presence
+      sim.step(DT)
+      sim.vehicle('z', 0, 0, 0, 4, 12, 0, frac, DT, 1, { ball: r, under: -(y + r), height: h })
+    }
+    expect(sim.exits).toBe(1)
+    const a1 = new Float32Array(cap.droplets * 4), b1 = new Float32Array(cap.droplets * 4), c1 = new Float32Array(cap.droplets * 4)
+    const n1 = sim.packDroplets(a1, b1, c1)
+    expect(n1).toBeGreaterThan(20)
+    for (let i = 0; i < n1; i++) {
+      const kind = Math.round(c1[i * 4 + 2]), radius = a1[i * 4 + 3]
+      expect(radius).toBeLessThan(kind === 1 ? 1.4 : .35)
+    }
+    sim.step(DT)
+    const a2 = new Float32Array(cap.droplets * 4), b2 = new Float32Array(cap.droplets * 4), c2 = new Float32Array(cap.droplets * 4)
+    const n2 = sim.packDroplets(a2, b2, c2)
+    expect(n2).toBe(n1)
+    for (let i = 0; i < n1; i++) {
+      expect(c2[i * 4]).toBe(c1[i * 4])
+      expect(c2[i * 4 + 1]).toBeGreaterThanOrEqual(c1[i * 4 + 1])
+      expect(c2[i * 4 + 1]).toBeLessThanOrEqual(1)
+    }
+  })
+})
+
+describe('hull continuous emergence runoff', () => {
+  it('sheds additional runoff droplets after breaking clear of the surface', () => {
+    const sim = new SpraySim(sprayCapacity(2), flat)
+    let presence = 1, y = -4
+    const h = 1.2
+    while (sim.exits === 0 && y < 3) {
+      y += 9 * DT
+      presence = easeWake(presence, wakePresence(y + h / 2, h, 0), DT)
+      const frac = submergedFraction(y - h / 2, y + h / 2, 0) * presence
+      sim.step(DT)
+      sim.vehicle('b', 0, 0, 0, 4, 9, 0, frac, DT, 1, { ball: 0, under: -(y + h / 2), height: h })
+    }
+    expect(sim.exits).toBe(1)
+    const atTrigger = sim.dropletCount
+    for (let s = 0; s < 6; s++) {
+      y += 9 * DT
+      presence = easeWake(presence, wakePresence(y + h / 2, h, 0), DT)
+      const frac = submergedFraction(y - h / 2, y + h / 2, 0) * presence
+      sim.step(DT)
+      sim.vehicle('b', (s + 1) * 4 * DT, 0, 0, 4, 9, 0, frac, DT, 1, { ball: 0, under: -(y + h / 2), height: h })
+    }
+    expect(sim.dropletCount).toBeGreaterThan(atTrigger + 2)
   })
 })
 
