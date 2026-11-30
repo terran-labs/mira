@@ -111,6 +111,10 @@
    itself; it sits on the card. Send is the card's primary action, so it is filled. */
 .chat-form { position: relative; --chat-field-min: 40px; --chat-field-inset: 18px; display: flex; align-items: center; gap: 8px; padding: 8px 0 0; border-top: 1px solid transparent; border-image: var(--rule) 1; }
 :root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form :is(textarea.chat-field.chat-field, textarea.chat-measure.chat-measure) { flex: 1; min-width: 0; height: var(--chat-field-min); min-height: var(--chat-field-min); margin: 0; padding: calc((var(--chat-field-min) - 1lh) / 2) var(--chat-field-inset); box-sizing: border-box; border: 0; background: none; box-shadow: none; resize: none; overflow: hidden; color: inherit; font: 400 14px/1.35 'Barlow', sans-serif; }
+/* The prompt: the browser's own placeholder grey (#757575 in Chrome, faded further in Firefox)
+   vanished into the glass (issue #68). The card's ink, lighter, so it reads on Liquid and Flat
+   over bright and dark scenes and still reads as a prompt beside typed white text. */
+:root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form textarea.chat-field.chat-field::placeholder { color: rgb(255 255 255 / var(--chat-placeholder-alpha, .72)); opacity: 1; }
 :root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form textarea.chat-field.chat-field:focus-visible { outline: none; border-radius: var(--glass-control-radius, 24px); background: rgb(255 255 255 / .06); }
 :root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send { min-height: 40px; padding: 0 18px; border: 1px solid transparent; border-radius: var(--glass-control-radius, 24px); background: rgb(255 255 255 / .2); color: #fff; font: 600 12px 'Barlow', sans-serif; letter-spacing: .06em; cursor: pointer; outline: 1px solid transparent; outline-offset: -1px; transition: background-color .18s, outline-color .18s; }
 :root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:hover { background: rgb(255 255 255 / .28); outline: var(--control-hover-outline); }
