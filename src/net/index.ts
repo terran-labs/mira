@@ -102,6 +102,13 @@ import { grappleGroundHeight } from '../weapons/bungee/drape'
 export interface NetAudio {
   play(sound: 'laserShot' | 'laserHit' | 'materialize', position?: { x: number; y: number; z: number }): void
   impact(strength: number, position?: { x: number; y: number; z: number }): void
+  /**
+   * The player's vehicle running into another (src/audio/Impacts.ts); `speed` when already
+   * known, as for a relayed shove. Optional, like `cue`: without it a contact goes to `impact`.
+   */
+  vehicleContact?(other?: Vehicle, speed?: number): void
+  /** Every physics step the player's vehicle touches another: the scrape as they slide. */
+  vehicleRub?(other: Vehicle): void
   /** Short synthesised cues (src/audio/Cues.ts); optional so older audio builds still fit. */
   // Method syntax on purpose: the audio's own cue list is checked bivariantly, so this fits
   // before and after the Bungee cue names land there.
@@ -1570,7 +1577,7 @@ export class NetClient implements System {
         continue
       }
       const touching = this.touching(this.ctx.player, r.vehicle)
-      if (touching) r.lastContactAt = now
+      if (touching) { r.lastContactAt = now; this.ctx.audio?.vehicleRub?.(r.vehicle) }
       if (touching && !r.touching && now - r.lastRamSent > RAM_REPEAT) {
         r.lastRamSent = now
         this.onContact(id, r.vehicle, r)
@@ -1588,6 +1595,7 @@ export class NetClient implements System {
     if (this.isHost && this.bots) {
       liveBots(this.bots.vehicles, this.ctx.game.world).forEach(([id, bot]) => {
         const touching = this.touching(this.ctx.player, bot)
+        if (touching) this.ctx.audio?.vehicleRub?.(bot)
         const key = bot as Vehicle & { __netTouching?: boolean; __netRamAt?: number }
         if (touching && !key.__netTouching && now - (key.__netRamAt ?? -Infinity) > RAM_REPEAT) {
           key.__netRamAt = now
@@ -1670,7 +1678,9 @@ export class NetClient implements System {
       const v = body.linvel()
       body.setLinvel({ x: v.x + push[0], y: v.y + push[1], z: v.z + push[2] }, true)
       this.stats.shoves++
-      this.ctx.audio?.impact(Math.hypot(...push), body.translation())
+      const audio = this.ctx.audio
+      if (audio?.vehicleContact) audio.vehicleContact(remote.vehicle, Math.hypot(...push))
+      else audio?.impact(Math.hypot(...push), body.translation())
       this.event(`Ram: ${this.nameOf(from)} and you`)
     }
   }
@@ -1678,10 +1688,10 @@ export class NetClient implements System {
   private onContact(id: number, other: Vehicle, remote?: RemotePlayer): void {
     if (materializing(this.ctx.player) || materializing(other)) return
     this.stats.rams++
-    const a = this.ctx.player.body.linvel()
-    const b = other.body.linvel()
     const p = this.ctx.player.body.translation()
-    this.ctx.audio?.impact(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z), p)
+    const audio = this.ctx.audio
+    if (audio?.vehicleContact) audio.vehicleContact(other)
+    else { const a = this.ctx.player.body.linvel(), b = other.body.linvel(); audio?.impact(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z), p) }
     this.event(`Ram: you and ${this.nameOf(id)}`)
     // In tag only contact involving "it" means anything; on the hill every touch may be the
     // push that dunks someone. The server checks again anyway.

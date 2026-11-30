@@ -10,7 +10,7 @@ try {
   await page.goto(`${origin}/audio-routing-test`)
   const results = await page.evaluate(async () => {
     const { GameAudio } = await import('/src/audio/index.ts')
-    const { CrashWatcher } = await import('/src/audio/Impacts.ts')
+    const { ContactLimiter, CrashWatcher } = await import('/src/audio/Impacts.ts')
     const results = {}
     for (const event of ['contact', 'landing', 'terrain', 'zorb']) {
       const context = new OfflineAudioContext(1, 44100 * 3, 44100)
@@ -20,7 +20,7 @@ try {
       const v = { kind: 'tank', zorbed: false, object: { position: p }, body: { isValid: () => true, translation: () => p, linvel: () => velocity }, wheelsGrounded: 4, wingsOpen: false, landedThisStep: false, landingImpact: 15 }
       const audio = Object.assign(Object.create(GameAudio.prototype), {
         context, enabled: true, paused: false, local: v, effects: context.destination,
-        terrain: { surfaceAt: () => 'snow' }, crashes: new CrashWatcher(),
+        terrain: { surfaceAt: () => 'snow' }, crashes: new CrashWatcher(), contacts: new ContactLimiter(), scrapes: new Map(),
         cueStops: new Set(), events: new Map(), remote: new Map(), impactSeed: 0,
       })
       audio.fixedUpdate()

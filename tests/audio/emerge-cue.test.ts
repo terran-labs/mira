@@ -15,7 +15,7 @@ function fixture(zorb = false) {
   const audio = Object.assign(Object.create(GameAudio.prototype), {
     context: { state: 'running', currentTime: 1 }, enabled: true, paused: false, local: vehicle,
     terrain: { surfaceAt: () => 'sand', heightAt: () => -50, liquidHeightAt: () => 0, liquidKindAt: () => liquidKind },
-    crashes: new CrashWatcher(), cueStops: new Set(), events: new Map(), remote: new Map(), impactSeed: 0,
+    crashes: new CrashWatcher(), scrapes: new Map(), cueStops: new Set(), events: new Map(), remote: new Map(), impactSeed: 0,
     output: () => ({ node: {}, dispose: vi.fn() }), cue: vi.fn(),
   }) as any
   /** Move the vehicle's centre to each height in turn, at the vertical speed between them. */
@@ -61,7 +61,7 @@ describe('emerge cue', () => {
     const dispose = vi.fn(), disconnect = vi.fn()
     const audio = Object.assign(Object.create(GameAudio.prototype), {
       context: { state: 'running', currentTime: 1 }, enabled: true, paused: false, local: undefined,
-      crashes: new CrashWatcher(), cueStops: new Set(), events: new Map([[removed, { wings: false, landed: false, liquid: null, planingAt: -Infinity, under: false, deepest: 0 }]]),
+      crashes: new CrashWatcher(), scrapes: new Map(), cueStops: new Set(), events: new Map([[removed, { wings: false, landed: false, liquid: null, planingAt: -Infinity, under: false, deepest: 0 }]]),
       remote: new Map([[removed, { engine: { dispose }, panner: { disconnect } }]]),
       impactSeed: 0, output: () => ({ node: {}, dispose: vi.fn() }), cue: vi.fn(),
     }) as any
