@@ -15,11 +15,18 @@
  * faded by the finest clipmap cell exactly as the vertex stage fades it), shoaled as at the lens,
  * plus the same visual detail nodes the mesh uses (seaDetail.ts).
  *
- * Only while the lens is within LENS_BAND of a water sea (lakes and rivers keep the lens-wide
- * switch); elsewhere a uniform branch skips the work.
+ * Lakes, rivers, pools and lava (issue 79): the same per-pixel rule against a plane fitted to the
+ * liquid's own surface at the lens (setLensPlane), the surface physics floats on. Over the near
+ * plane's few decimetres a wave is a plane, so the split is clean at any pitch and roll.
+ *
+ * Only while the lens is within LENS_BAND of a liquid's surface; elsewhere a uniform branch skips
+ * the work and the lens-wide blend applies, as before. The post chain reads the same medium per
+ * pixel from the scene camera's matrices (screenMedium), so clouds, sun rays and flare stop at the
+ * waterline instead of switching for the whole frame.
  */
 import * as THREE from 'three/webgpu'
-import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, If, max, mix, mod, positionView, renderGroup, select, smoothstep, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
+import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, getViewPosition, If, max, mix, mod, positionView, renderGroup, select, smoothstep, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
+import { defineParam } from '../../../shared/params'
 import { SEA_COMPONENTS, waterTime } from './seaWaves'
 import { waterDetail, waterWaveVisual } from './params'
 import { cpuDetailHeight, seaDetailSnapshot } from './seaDetail'
@@ -30,11 +37,23 @@ type N = any
 /** Metres from the sea's surface within which the lens's medium is decided per pixel. */
 export const LENS_BAND = 1.2
 /**
- * Least underwater look on the water side of the line while the lens is at the surface: about what
- * the lens-wide blend and the old waterline tint gave just under the surface, a light clear teal.
- * The binary users (the sea's underside and haze) pass 1.
+ * The split view (issue 79): lakes, rivers, pools and lava decide the lens's medium per pixel too.
+ * Off returns them to the lens-wide switch at the lens centre (the sea stays per pixel).
  */
-const BELOW_LINE = 0.2
+export const waterSplitView = defineParam<boolean>({
+  id: 'water.splitView', label: 'Split view at the waterline (lakes, rivers, lava)', group: 'Water', scope: 'client', default: true,
+})
+/**
+ * Least underwater look on the water side of the line while the lens is at the surface. 1: pixels
+ * below the line are fully under water (fogged by their own distance through it), as the owner
+ * asked on v26.11.3006; 0.2 was the light clear teal of the first per-pixel sea. The binary users
+ * (the water surface's underside and haze) pass 1.
+ */
+export const waterSplitBelowLine = defineParam<number>({
+  id: 'water.splitBelowLine', label: 'Underwater look below the waterline', group: 'Water', scope: 'client',
+  default: 1, min: 0.2, max: 1, step: 0.05,
+})
+const belowLine = uniform(1).setGroup(renderGroup).onRenderUpdate(() => waterSplitBelowLine.value)
 /**
  * The lens-wide underwater blend (underwater.ts), 0 at the surface to 1 from about 0.45 m down:
  * how much of the water's own look the sea's underside takes regardless of how far it is seen.
@@ -75,6 +94,24 @@ const baseCell = uniform(1).setGroup(renderGroup)
 /** The game's own camera: only its frames decide the medium per pixel (not reflection captures). */
 let lensCamera: THREE.Camera | null = null
 let near = 0
+/** The drawn sea asks for the per-pixel medium (updateDrawnSea). */
+let seaNear = 0
+
+/**
+ * A liquid surface fitted as a plane at the lens (lakes, rivers, pools, lava): its height under the
+ * lens and its rise per metre along x and z there. Takes precedence over the drawn sea while on.
+ */
+const planeState = { on: 0, water: 1, x: 0, z: 0, height: 0, slopeX: 0, slopeZ: 0 }
+const planeAtVal = new THREE.Vector3()
+const planeSlopeVal = new THREE.Vector2()
+const planeOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => planeState.on)
+/** (lens x, lens z, surface height there). */
+const planeAt = uniform(planeAtVal).setGroup(renderGroup).onRenderUpdate(() => planeAtVal.set(planeState.x, planeState.z, planeState.height))
+/** The surface's rise per metre along x and z at the lens. */
+const planeSlope = uniform(planeSlopeVal).setGroup(renderGroup).onRenderUpdate(() => planeSlopeVal.set(planeState.slopeX, planeState.slopeZ))
+/** 0 while the lens's liquid is lava: the water surface's underside must not follow it. */
+const lensWater = uniform(1).setGroup(renderGroup).onRenderUpdate(() => (planeState.on ? planeState.water : 1))
+const refreshNear = () => { near = planeState.on ? 1 : seaNear }
 
 const seaState = {
   level: 0,
@@ -109,7 +146,7 @@ let bakedDetailKey = ''
  * near-plane Y interval `[bandMinVal, bandMaxVal]` so sky and deep-water fragments skip height eval.
  */
 function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Camera | null }): void {
-  if (frame.camera !== lensCamera || !seaState.near) return
+  if (frame.camera !== lensCamera || !seaState.near || planeState.on) return
   const t = waterTime()
   const snap = seaDetailSnapshot(t)
   const detailKey = `${waterDetail.value ? 1 : 0}|${waterWaveVisual.value}|${snap.windCos}|${snap.windSin}|${snap.chopStrength}|${snap.patchDepth}|${snap.seedOx}|${snap.driftDelta}|${snap.phases[0]}|${snap.gustPhaseA}|${snap.noiseT}`
@@ -190,10 +227,60 @@ export const lensNearSea = uniform(0).setGroup(renderGroup).onRenderUpdate((fram
   syncPatch(frame)
   return frame.camera === lensCamera ? near : 0
 })
+/**
+ * The same switch for the post chain, whose passes draw with their own quad camera: on whenever the
+ * game camera's medium is decided per pixel. With the game camera's near distance.
+ */
+const postNear = uniform(0).setGroup(renderGroup).onRenderUpdate(() => near)
+const postNearDistance = uniform(0.1).setGroup(renderGroup).onRenderUpdate(() => (lensCamera as THREE.PerspectiveCamera | null)?.near ?? 0.1)
 /** The camera whose frames the per-pixel medium applies to. */
 export function setLensCamera(camera: THREE.Camera | null): void { lensCamera = camera }
 /** True while the per-pixel medium is on for the game camera (for the CPU side). */
 export const lensNearSeaNow = (): boolean => near > 0
+/** True while the drawn sea itself asks for the per-pixel medium (whatever a lake plane says). */
+export const drawnSeaNearNow = (): boolean => seaNear > 0
+
+/**
+ * Per frame, after the lens is placed: a liquid surface at the lens that is not the drawn sea (a
+ * lake, river or pool, or lava), as a plane. `height` is its height under the lens at (x, z), the
+ * slopes its rise per metre there, `reach` the near plane's half diagonal in metres. `on` false
+ * hands the lens back to the drawn sea or to the lens-wide switch.
+ */
+export function setLensPlane(on: boolean, liquid: 'water' | 'lava' | null = null, x = 0, z = 0, height = 0, slopeX = 0, slopeZ = 0, reach = 0.5): void {
+  const ok = on && Number.isFinite(height) && Number.isFinite(slopeX) && Number.isFinite(slopeZ)
+  const was = planeState.on
+  planeState.on = ok ? 1 : 0
+  planeState.water = liquid === 'lava' ? 0 : 1
+  if (ok) {
+    planeState.x = x; planeState.z = z; planeState.height = height; planeState.slopeX = slopeX; planeState.slopeZ = slopeZ
+    // The plane's span across the near plane, padded by the feather, for the fragment early-out.
+    const span = (Math.abs(slopeX) + Math.abs(slopeZ)) * reach + 0.02
+    const pad = reach * 2 * (FEATHER_PX / REFERENCE_HEIGHT)
+    bandMinVal = height - span - pad
+    bandMaxVal = height + span + pad
+  } else if (was) {
+    // The drawn sea re-bakes its band when it takes the lens back.
+    bakedFrame = -1; bakedCam = null
+  }
+  refreshNear()
+}
+
+/**
+ * Where the game camera's near plane lies against the surface now, from the CPU's conservative
+ * band: 'above' (wholly clear of the liquid), 'under' (wholly in it), 'split', or null while the
+ * medium is not decided per pixel. For skipping work the picture would hide anyway.
+ */
+export function lensCoverNow(camera: THREE.PerspectiveCamera): 'above' | 'under' | 'split' | null {
+  if (!near) return null
+  const n = camera.near, halfH = n * Math.tan((camera.fov * Math.PI) / 360), halfW = halfH * (camera.aspect || 1)
+  const e = camera.matrixWorld.elements
+  // Height of the near plane's centre (the camera looks down its -z), and its corners' reach.
+  const cy = e[13] - e[9] * n
+  const spread = Math.abs(e[1]) * halfW + Math.abs(e[5]) * halfH
+  if (cy - spread > bandMaxVal) return 'above'
+  if (cy + spread < bandMinVal) return 'under'
+  return 'split'
+}
 
 export interface DrawnSeaFrame {
   /** Sea level, metres. */
@@ -241,7 +328,8 @@ export function updateDrawnSea(f: DrawnSeaFrame): void {
   if (f.camX != null) seaState.camX = f.camX
   if (f.camZ != null) seaState.camZ = f.camZ
   baseCell.value = f.cell
-  near = f.near ? 1 : 0
+  seaNear = f.near ? 1 : 0
+  refreshNear()
   for (let i = 0; i < SEA_COMPONENTS; i++) {
     const c = f.components[i]
     if (!c) { seaState.compAmp[i] = 0; continue }
@@ -337,32 +425,52 @@ export function nearPlanePoint(): N {
 }
 
 /**
- * Height of this pixel's near-plane point above the drawn sea, metres: negative where the lens
- * looks out from under the water. Only meaningful while lensNearSea is 1.
+ * Height of world point `p` above the surface the lens is at, metres: the fitted plane of a lake,
+ * river or lava while one is on (a few multiply-adds), else the drawn sea.
+ */
+const heightAbove = Fn(([p]: [N]) => {
+  const h = float(0).toVar()
+  If(planeOn.greaterThan(0.5), () => {
+    h.assign(p.y.sub(planeAt.z.add(planeSlope.x.mul(p.x.sub(planeAt.x))).add(planeSlope.y.mul(p.z.sub(planeAt.y)))))
+  }).Else(() => {
+    h.assign(p.y.sub(drawnSeaHeight(vec2(p.x, p.z))))
+  })
+  return h
+})
+
+/**
+ * Height of this pixel's near-plane point above the surface at the lens, metres: negative where
+ * the lens looks out from under it. Only meaningful while lensNearSea is 1.
  */
 export function heightAtLens(): N {
-  const p = nearPlanePoint()
-  return p.y.sub(drawnSeaHeight(p.xz))
+  return heightAbove(nearPlanePoint())
 }
 
 /**
- * Shared per-pixel sea mask (0 air, 1 water, feathered across FEATHER_PX). Evaluated once per
- * fragment via Fn and guarded by both `lensNearSea` and `[bandMin, bandMax]` so sky and deep
- * water fragments skip `drawnSeaHeight`. Strictly ascending smoothstep avoids WGSL/GLSL UB.
+ * Per-pixel medium at near-plane point `p`: 0 air, 1 liquid, feathered across `feather` metres
+ * either side, guarded by `[bandMin, bandMax]` so sky and deep fragments skip the height. Strictly
+ * ascending smoothstep avoids WGSL/GLSL UB.
+ */
+const underAt = Fn(([p, feather]: [N, N]) => {
+  const under = float(0).toVar()
+  If(p.y.lessThan(bandMin), () => {
+    under.assign(1)
+  }).Else(() => {
+    If(p.y.lessThan(bandMax), () => {
+      under.assign(float(1).sub(smoothstep(feather.negate(), feather, heightAbove(p))))
+    })
+  })
+  return under
+})
+
+/**
+ * Shared per-pixel mask (0 air, 1 liquid, feathered across FEATHER_PX), evaluated once per
+ * fragment and guarded by `lensNearSea`.
  */
 const seaUnderAtLens = Fn(() => {
   const under = float(0).toVar()
   If(lensNearSea.greaterThan(0.5), () => {
-    const p = nearPlanePoint()
-    If(p.y.lessThan(bandMin), () => {
-      under.assign(1)
-    }).Else(() => {
-      If(p.y.lessThan(bandMax), () => {
-        const h = p.y.sub(drawnSeaHeight(p.xz))
-        const feather = nearPixelHeight(FEATHER_PX).max(1e-6)
-        under.assign(float(1).sub(smoothstep(feather.negate(), feather, h)))
-      })
-    })
+    under.assign(underAt(nearPlanePoint(), nearPixelHeight(FEATHER_PX).max(1e-6)))
   })
   return under
 })()
@@ -377,7 +485,7 @@ export function seaMeniscus(px: number = MENISCUS_PX): N {
     If(lensNearSea.greaterThan(0.5), () => {
       const p = nearPlanePoint()
       If(p.y.greaterThanEqual(bandMin).and(p.y.lessThanEqual(bandMax)), () => {
-        const h = p.y.sub(drawnSeaHeight(p.xz))
+        const h = heightAbove(p)
         const width = nearPixelHeight(px).max(1e-6)
         line.assign(float(1).sub(smoothstep(float(0), width, abs(h))))
       })
@@ -388,9 +496,34 @@ export function seaMeniscus(px: number = MENISCUS_PX): N {
 
 /**
  * The medium this pixel is seen from: `wholeLens` (the lens-wide 0..1 blend, as before) away from
- * the sea's surface, and per pixel while the lens is near it: 1 below the drawn surface at the near
- * plane, 0 above, feathered across FEATHER_PX.
+ * a liquid's surface, and per pixel while the lens is near it: 1 below the surface at the near
+ * plane (water.splitBelowLine), 0 above, feathered across FEATHER_PX. A `floor` given (the binary
+ * users: the water surface's underside and haze) means water only: over lava they keep `wholeLens`.
  */
-export function mediumHere(wholeLens: N, floor: number = BELOW_LINE): N {
-  return select(lensNearSea.greaterThan(0.5), seaUnderAtLens.mul(max(float(wholeLens), float(floor))), float(wholeLens))
+export function mediumHere(wholeLens: N, floor?: number): N {
+  const least = floor === undefined ? belowLine : float(floor)
+  const on = floor === undefined ? lensNearSea.greaterThan(0.5) : lensNearSea.greaterThan(0.5).and(lensWater.greaterThan(0.5))
+  return select(on, seaUnderAtLens.mul(max(float(wholeLens), least)), float(wholeLens))
+}
+
+/**
+ * The same medium in a post pass at screen position `at` (the post quad's uv, top-left origin),
+ * from the scene camera's inverse projection and world matrix (three's camera nodes describe the
+ * quad's camera there): `wholeLens` (the lens-wide blend), or per pixel while the lens is at a
+ * surface. Any liquid: clouds, sun rays and flare stop at lava's surface too.
+ */
+export function screenMedium(at: N, projInv: N, camWorld: N, wholeLens: N = lensBlend): N {
+  return Fn(() => {
+    const out = float(wholeLens).toVar()
+    If(postNear.greaterThan(0.5), () => {
+      // Any finite depth gives a point on the pixel's ray; scale it back to the near plane.
+      const v = getViewPosition(at, float(0.5), projInv)
+      const atNear = v.mul(postNearDistance.div(v.z.negate().max(1e-6)))
+      const p = camWorld.mul(vec4(atNear, 1)).xyz
+      // nearPixelHeight from the scene camera: projInv[1][1] is tan(fov / 2).
+      const feather = postNearDistance.mul(2).mul(projInv.element(1).element(1).abs()).mul(FEATHER_PX / REFERENCE_HEIGHT).max(1e-6)
+      out.assign(underAt(p, feather).mul(max(float(wholeLens), belowLine)))
+    })
+    return out
+  })()
 }

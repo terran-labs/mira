@@ -26,6 +26,8 @@ export class Motes {
   /** 0 water, 1 lava. */
   private readonly lava = uniform(0)
   private readonly tint = uniform(new T.Color(0.6, 0.85, 0.9))
+  /** The liquid's surface at the lens while the view is split by it (else far above): motes stay under it. */
+  private readonly surface = uniform(1e9)
 
   constructor(private readonly scene: T.Scene) {
     const plane = new T.PlaneGeometry(1, 1)
@@ -37,7 +39,7 @@ export class Motes {
     for (let i = 0; i < seeds.length; i++) seeds[i] = next()
     g.setAttribute('moteSeed', new T.InstancedBufferAttribute(seeds, 4))
     g.instanceCount = 0
-    for (const u of [this.amount, this.lava, this.tint]) (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
+    for (const u of [this.amount, this.lava, this.tint, this.surface]) (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     const seed = attribute('moteSeed', 'vec4')
     // Water silt drifts slowly sideways and sinks a little; lava grit rises fast and curls.
     const drift = mix(vec3(0.12, -0.03, 0.07), vec3(0.15, 0.9, -0.1), this.lava).mul(time)
@@ -47,7 +49,8 @@ export class Motes {
     const local = fract(home.sub(cameraPosition).div(BOX)).sub(0.5).mul(BOX)
     const material = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending })
     material.fog = false
-    material.positionNode = cameraPosition.add(local).add(curl)
+    const at = cameraPosition.add(local).add(curl)
+    material.positionNode = at
     const size = mix(float(0.025).add(seed.w.mul(0.03)), float(0.04).add(seed.w.mul(0.07)), this.lava)
     material.scaleNode = vec2(size, size)
     const r = uv().sub(0.5).length()
@@ -56,7 +59,8 @@ export class Motes {
     const edge = smoothstep(BOX * 0.5, BOX * 0.3, local.length()).mul(smoothstep(0.2, 0.8, local.length()))
     const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65)
     material.colorNode = mix(this.tint.mul(1.6), vec3(4, 1.4, 0.2), this.lava)
-    material.opacityNode = disc.mul(edge).mul(twinkle).mul(this.amount).mul(mix(float(0.35), float(0.9), this.lava))
+    const inLiquid = smoothstep(0.08, -0.08, at.y.sub(this.surface))
+    material.opacityNode = disc.mul(edge).mul(twinkle).mul(inLiquid).mul(this.amount).mul(mix(float(0.35), float(0.9), this.lava))
     this.mesh = new T.Mesh(g, material)
     this.mesh.name = 'liquid-motes'
     this.mesh.frustumCulled = false
@@ -64,8 +68,12 @@ export class Motes {
     scene.add(this.mesh)
   }
 
-  /** Per frame: the camera's medium and how far into it the view is. */
-  update(kind: 'water' | 'lava' | null, amount: number, tint: T.Color): void {
+  /**
+   * Per frame: the camera's medium and how far into it the view is. `surface`, while the lens is
+   * at a liquid's surface, is its height there: motes then hang only below it.
+   */
+  update(kind: 'water' | 'lava' | null, amount: number, tint: T.Color, surface = Infinity): void {
+    this.surface.value = Number.isFinite(surface) ? surface : 1e9
     const count = kind && amount > 0.01 ? motesFor(qualityBudget().particles) : 0
     this.mesh.geometry.instanceCount = count
     this.amount.value = amount
