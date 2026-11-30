@@ -60,14 +60,14 @@ try {
       const cdp = profiling ? await context.newCDPSession(page) : null
       if (cdp) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start') }
       await page.evaluate(() => {
-        const w = window; w.__f = []; w.__long = []; w.__loaf = []; w.__done = false
-        new PerformanceObserver(list => { for (const e of list.getEntries()) w.__long.push([e.startTime, e.duration]) }).observe({ type: 'longtask' })
+        const w = window; w.__f = []; w.__long = []; w.__loaf = []; w.__done = false; w.__observers = []
+        ;(w.__observers[0] = new PerformanceObserver(list => { for (const e of list.getEntries()) w.__long.push([e.startTime, e.duration]) })).observe({ type: 'longtask' })
         try {
-          new PerformanceObserver(list => { for (const e of list.getEntries()) if (e.duration > 50) w.__loaf.push({ at: e.startTime, ms: e.duration, block: e.blockingDuration, render: e.renderStart ? e.startTime + e.duration - e.renderStart : 0, scripts: e.scripts.map(s => ({ ms: Math.round(s.duration), fn: s.sourceFunctionName, src: (s.sourceURL || '').split('/').slice(-2).join('/').split('?')[0], inv: s.invoker })) }) }).observe({ type: 'long-animation-frame' })
+          ;(w.__observers[1] = new PerformanceObserver(list => { for (const e of list.getEntries()) if (e.duration > 50) w.__loaf.push({ at: e.startTime, ms: e.duration, block: e.blockingDuration, render: e.renderStart ? e.startTime + e.duration - e.renderStart : 0, scripts: e.scripts.map(s => ({ ms: Math.round(s.duration), fn: s.sourceFunctionName, src: (s.sourceURL || '').split('/').slice(-2).join('/').split('?')[0], inv: s.invoker })) }) })).observe({ type: 'long-animation-frame' })
         } catch { /* not supported */ }
         const tick = t => {
           const g = w.mira.shell.galaxy, s = document.querySelector('.mira-shell')
-          w.__f.push({ t, clock: g.clock, yaw: g.yaw, pitch: g.pitch, frames: g.frames, desc: s.classList.contains('is-descending'), home: g.returningHome, pts: (g.screen ?? []).filter(p => p.visible && p.depth > 1 && p.x >= 0 && p.y >= 0 && p.x <= innerWidth && p.y <= innerHeight).map(p => [p.id, p.x, p.y]) })
+          w.__f.push({ t, clock: g.clock, yaw: g.yaw, pitch: g.pitch, frames: g.frames, desc: s.classList.contains('is-descending'), home: g.returningHome, held: g.flight?.start === Infinity, reach: g.reach, pts: (g.screen ?? []).filter(p => p.visible && p.depth > 1 && p.x >= 0 && p.y >= 0 && p.x <= innerWidth && p.y <= innerHeight).map(p => [p.id, p.x, p.y]) })
           if (!w.__done) requestAnimationFrame(tick)
         }
         requestAnimationFrame(tick)
@@ -76,7 +76,7 @@ try {
       })
       await waitForState(page, 'the lobby back', () => !window.mira.shell.transitioning && !window.mira.shell.galaxy.returningHome && window.mira.shell.galaxy.returning === null, undefined, 60)
       await page.waitForTimeout(1500)
-      const info = await page.evaluate(() => { window.__done = true; return { f: window.__f, long: window.__long, loaf: window.__loaf, t0: window.__t0, gl: (window.__gl ?? []).filter(x => x[1] >= window.__t0 - 50) } })
+      const info = await page.evaluate(() => { window.__done = true; for (const o of window.__observers) o?.disconnect(); return { f: window.__f, long: window.__long, loaf: window.__loaf, t0: window.__t0, gl: (window.__gl ?? []).filter(x => x[1] >= window.__t0 - 50) } })
       const profile = cdp ? (await cdp.send('Profiler.stop')).profile : null
       const t0 = info.t0, f = info.f
       const gaps = f.slice(1).map((x, i) => x.t - f[i].t)
@@ -101,6 +101,8 @@ try {
       console.log(`  frame gaps: max ${g.max.toFixed(1)} ms, p95 ${g.p95.toFixed(1)}, median ${g.median.toFixed(1)}; over 33 ms: ${gaps.filter(x => x > 33.4).length}; over 50 ms: ${gaps.filter(x => x > 50).length}`)
       console.log(`  slow frames (ms@ms): ${f.slice(1).map((x, i) => [x.t - f[i].t, f[i].t - t0]).filter(([d]) => d > 33.4).map(([d, at]) => `${Math.round(d)}@${Math.round(at)}`).join(' ')}`)
       console.log(`  lobby galaxy frames: ${lobby.length}; planet step max ${ps.max.toFixed(1)} px, median ${ps.median.toFixed(1)} px; orbit clock step max ${(dc.max * 1000).toFixed(0)} ms, median ${(dc.median * 1000).toFixed(0)} ms`)
+      console.log(`  largest planet steps (px@ms, frame gap, clock step): ${[...lobby].sort((a, b) => b.px - a.px).slice(0, 5).map(s => `${s.px.toFixed(0)}@${Math.round(s.t)} (${Math.round(s.gap)} ms, ${Math.round(s.dclock * 1000)} ms)`).join(' ')}`)
+      if (process.env.DUMP) for (const x of f.filter(x => Math.abs(x.t - t0 - descEnd) < 200)) console.log(`   ${Math.round(x.t - t0)} frames ${x.frames} clock ${x.clock.toFixed(3)} yaw ${x.yaw.toFixed(3)} pitch ${x.pitch.toFixed(3)} held ${x.held} reach ${x.reach?.toFixed(3)} ${JSON.stringify(x.pts.map(p => [p[0], Math.round(p[1]), Math.round(p[2])]).slice(0, 3))}`)
       console.log(`  long tasks: ${info.long.map(([at, d]) => `${Math.round(d)}ms@${Math.round(at - t0)}`).join(' ') || 'none'}`)
       for (const l of info.loaf) console.log(`  LoAF ${Math.round(l.ms)} ms @${Math.round(l.at - t0)} (render ${Math.round(l.render)}): ${l.scripts.filter(s => s.ms >= 5).map(s => `${s.ms}ms ${s.fn || '?'} ${s.src} [${s.inv}]`).join('; ')}`)
       if (info.gl.length) console.log(`  galaxy GL calls over 3 ms: ${info.gl.map(([k, at, ms]) => `${k} ${Math.round(ms)}ms@${Math.round(at - t0)}`).join(' ')}`)

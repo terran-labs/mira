@@ -934,8 +934,8 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t
 const perFrame = (share: number, dt: number) => 1 - Math.pow(1 - share, dt * 30)
 /**
  * Whether a frame is due. Idle, thirty a second is plenty for a slow orbit. While the view is
- * being handled or is settling (a finger down, a drag, a coast or spring still moving, a flight
- * or arrival), every frame there is, so a 60 or 120 Hz screen shows the motion at its own rate.
+ * being handled or is settling (a finger down, a drag, a coast or spring still moving, a flight,
+ * an arrival or the return home), every frame there is, so a 60 or 120 Hz screen shows the motion at its own rate.
  */
 export function frameDue(sinceLast: number, busy: boolean): boolean { return busy || sinceLast >= 33 }
 /**
@@ -1592,10 +1592,14 @@ export class Galaxy {
   private camera(places: OrbitPlace[]) {
     // Ease toward the chosen world; arriving is the camera settling close above it.
     const goal: Vec = this.chosen >= 0 ? places[this.chosen].position : [0, 0, 0]
+    // The return home (stepReturn) carries the centre and the reach on its own clock. Eased here
+    // as well, they ran ahead of it: the first frame after the climb out of a world pulled the
+    // view from the world's air to four times as far in one step (issue 89).
+    const carried = this.returnTo !== null
     const ease = perFrame(this.chosen >= 0 ? 0.08 : 0.06, this.step)
-    this.target = [mix(this.target[0], goal[0], ease), mix(this.target[1], goal[1], ease), mix(this.target[2], goal[2], ease)]
+    if (!carried) this.target = [mix(this.target[0], goal[0], ease), mix(this.target[1], goal[1], ease), mix(this.target[2], goal[2], ease)]
     const wantDistance = this.chosen >= 0 ? places[this.chosen].radius * (this.diving ? 1.03 : 3.1) : this.distance
-    this.reach = mix(this.reach, wantDistance, perFrame(this.diving ? 0.075 : this.chosen >= 0 ? 0.05 : 0.12, this.step))
+    if (!carried) this.reach = mix(this.reach, wantDistance, perFrame(this.diving ? 0.075 : this.chosen >= 0 ? 0.05 : 0.12, this.step))
     const latitude = this.face()
     if (this.flight) {
       // The drop, by the clock: across to the world in the first three quarters, round to its
@@ -1659,7 +1663,9 @@ export class Galaxy {
     if (!this.active || document.hidden) return
     this.frame = requestAnimationFrame(this.loop)
     qualityFrame(now)
-    const busy = this.opening !== null || !!this.flight || this.drag !== null || this.pointers.size > 0 || !this.swingResting || (this.chosen >= 0 && !this.arrived)
+    // The return home (returnHome, frameName) swings the whole view in 1.6 s: at thirty frames a
+    // second on a 120 Hz screen the worlds crossed it in steps of up to 170 px (issue 89).
+    const busy = this.opening !== null || !!this.flight || this.returnTo !== null || this.drag !== null || this.pointers.size > 0 || !this.swingResting || (this.chosen >= 0 && !this.arrived)
     if (!force && !frameDue(now - this.last, busy)) return
     // Eases and springs step by the presentation clock too: a late frame is one ordinary step.
     const elapsed = this.present.advance(performance.now()) / 1000
@@ -1673,7 +1679,10 @@ export class Galaxy {
     // The worlds fade with the sky, a touch faster, so they are gone before the panel's contents arrive.
     this.worldsShown = Math.abs(this.worldsShown - this.worlds) < 0.01 ? this.worlds : mix(this.worldsShown, this.worlds, perFrame(0.24, elapsed))
     const still = Boolean(this.options.still?.()) || this.reduced.matches || this.backdrop < 1
-    if (!still && !this.clockHold) this.clock += elapsed
+    // A flight held before launch shows one still frame (below): the orbits wait with it, or the
+    // first live frame after the climb out of a world found every world (a moon by 40 degrees)
+    // where 2.4 s of orbit had taken it while that frame stood (issue 89).
+    if (!still && !this.clockHold && this.flight?.start !== Infinity) this.clock += elapsed
     if (still !== this.holding) this.wake = 2
     const time = this.clock; this.holding = still
     // The view keeps a little of the last drag's swing, and drifts very slowly when left alone.
