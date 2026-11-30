@@ -434,7 +434,7 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 .galaxy-labels { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
 /* `:not(#galaxy-caption)` lifts these over the shell's and themes' generic button rules (a
    caption is a button), which would otherwise give it a rim and a fill; no element has that id. */
-.mira-shell button.galaxy-label:not(#galaxy-caption) {
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) {
   --caption-tint: #f6f9fc; --caption-accent: #f6f9fc;
   /* Scale the whole button from its top centre. Its layout box stays at the farthest size. */
   font-size: 1px;
@@ -459,47 +459,106 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 .galaxy-caption-text { display: grid; justify-items: center; }
 .galaxy-caption-text > * { width: max-content; }
 /* Move ink toward its globe without shrinking the native hit target. */
-.mira-shell:not(.galaxy-flat) button.galaxy-label:not(#galaxy-caption).is-caption-bottom-aligned { align-content: end; }
-.mira-shell:not(.galaxy-flat) .galaxy-label[data-caption-inline="start"] .galaxy-caption-text { justify-self: stretch; justify-items: start; }
-.mira-shell:not(.galaxy-flat) .galaxy-label[data-caption-inline="end"] .galaxy-caption-text { justify-self: stretch; justify-items: end; }
-.mira-shell button.galaxy-label .galaxy-caption-text > strong { font: 500 10.5em/1.3333 'Barlow', sans-serif; letter-spacing: .24em; text-transform: uppercase; }
-.mira-shell button.galaxy-label .galaxy-caption-text > small { font: 400 9.5em/1.2632 'Barlow', sans-serif; letter-spacing: .08em; text-transform: none; opacity: calc(.72 + .13 * var(--caption-pulse, 0)); transition: opacity .35s ease-out; }
-.mira-shell button.galaxy-label .galaxy-caption-text > small:empty { display: none; }
+.mira-shell:not(.galaxy-flat) button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-caption-bottom-aligned { align-content: end; }
+.mira-shell:not(.galaxy-flat) :is(.galaxy-label, .galaxy-private-caption)[data-caption-inline="start"] .galaxy-caption-text { justify-self: stretch; justify-items: start; }
+.mira-shell:not(.galaxy-flat) :is(.galaxy-label, .galaxy-private-caption)[data-caption-inline="end"] .galaxy-caption-text { justify-self: stretch; justify-items: end; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > strong { font: 500 10.5em/1.3333 'Barlow', sans-serif; letter-spacing: .24em; text-transform: uppercase; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { font: 400 9.5em/1.2632 'Barlow', sans-serif; letter-spacing: .08em; text-transform: none; opacity: calc(.72 + .13 * var(--caption-pulse, 0)); transition: opacity .35s ease-out, visibility 0s linear 0s; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small:empty { display: none; }
 /* Compact captions keep the same measurable row sizes. Only the shown rows take up space. */
-.mira-shell:not(.galaxy-flat) button.galaxy-label:not(#galaxy-caption):is([data-caption-content="with-count"], [data-caption-content="name"]) {
+.mira-shell:not(.galaxy-flat) button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is([data-caption-content="with-count"], [data-caption-content="name"]) {
   min-height: 24px;
 }
 /* A line the name drops (for room) fades rather than vanishing; the name keeps its place. */
-.mira-shell button.galaxy-label .galaxy-caption-text > small { transition: opacity .35s ease-out, visibility 0s linear 0s; }
-.mira-shell:not(.galaxy-flat) .galaxy-label[data-caption-content="with-count"] .galaxy-biome,
-.mira-shell:not(.galaxy-flat) .galaxy-label[data-caption-content="name"] .galaxy-caption-text > small {
+.mira-shell:not(.galaxy-flat) :is(.galaxy-label, .galaxy-private-caption)[data-caption-content="with-count"] .galaxy-biome,
+.mira-shell:not(.galaxy-flat) :is(.galaxy-label, .galaxy-private-caption)[data-caption-content="name"] .galaxy-caption-text > small {
   position: absolute; visibility: hidden; pointer-events: none; opacity: 0;
   transition: opacity .35s ease-out, visibility 0s linear .35s;
 }
 /* A planet hovered (or held under a finger, or its caption focused, or chosen and flown to)
    brings its caption to full strength in its corona's colour, easing in over 220 ms and out over
    the resting 350 ms; the type line rises with it and stays a step quieter (as v26.11.2504). */
-.mira-shell button.galaxy-label:not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) { opacity: min(1, calc(var(--caption-strength) * 100)); color: var(--caption-accent); transition: opacity .22s ease-out, color .22s ease-out, visibility 0s linear 0s; }
-.mira-shell button.galaxy-label:not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) .galaxy-caption-text > small { opacity: .85; transition: opacity .22s ease-out; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) { opacity: min(1, calc(var(--caption-strength) * 100)); color: var(--caption-accent); transition: opacity .22s ease-out, color .22s ease-out, visibility 0s linear 0s; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) .galaxy-caption-text > small { opacity: .85; transition: opacity .22s ease-out; }
 /* Reduced motion keeps the cross-fades: a fade is not movement. */
-.mira-shell button.galaxy-label:not(#galaxy-caption):focus-visible { outline: 1px solid rgb(238 244 248 / .5); outline-offset: 3px; }
-.mira-shell button.galaxy-label:not(#galaxy-caption)[hidden] { display: none; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):focus-visible { outline: 1px solid rgb(238 244 248 / .5); outline-offset: 3px; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption)[hidden] { display: none; }
 .lobby-unsupported { max-width: 420px; margin: 0 auto; font-size: 17px; line-height: 1.4; text-align: center; color: var(--s3-ink); }
 /* The galaxy would not start: its labels become a row of buttons above the help line. */
 .galaxy-flat .galaxy-labels { position: static; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; margin-block: auto; align-self: center; pointer-events: auto; overflow: visible; }
-.mira-shell.galaxy-flat button.galaxy-label:not(#galaxy-caption) { position: static; translate: none; transform: none; opacity: .92; }
-.mira-shell.galaxy-flat button.galaxy-label .galaxy-caption-text > small { opacity: .72; transition: opacity .35s ease-out; }
-.mira-shell.galaxy-flat button.galaxy-label:not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) { color: var(--caption-accent); opacity: 1; }
-.mira-shell.galaxy-flat button.galaxy-label:not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) .galaxy-caption-text > small { opacity: .85; }
+.mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) { position: static; translate: none; transform: none; opacity: .92; }
+.mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { opacity: .72; transition: opacity .35s ease-out; }
+.mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) { color: var(--caption-accent); opacity: 1; }
+.mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) .galaxy-caption-text > small { opacity: .85; }
 @media (prefers-reduced-motion: reduce) {
-  .mira-shell.galaxy-flat button.galaxy-label .galaxy-caption-text > small { transition: none; }
+  .mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { transition: none; }
 }
-.galaxy-open button.galaxy-label:not(#galaxy-caption):not(.is-suppressed) { pointer-events: auto; cursor: pointer; }
+.galaxy-open button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):not(.is-suppressed) { pointer-events: auto; cursor: pointer; }
 /* Reduced motion: a name changing side fades out where it was before it moves (Shell captionMotion). */
-.mira-shell button.galaxy-label:not(#galaxy-caption).is-reflowing { opacity: 0; transition: opacity .35s ease-out; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-reflowing { opacity: 0; transition: opacity .35s ease-out; }
 /* A name that loses its place fades out, then leaves the tab order and hit testing once it is
    gone; one that gets its place back fades in. Never a cut. */
-.mira-shell button.galaxy-label:not(#galaxy-caption).is-suppressed { visibility: hidden; opacity: 0; transition: opacity .35s ease-out, color .35s ease-out, visibility 0s linear .35s; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-suppressed { visibility: hidden; opacity: 0; transition: opacity .35s ease-out, color .35s ease-out, visibility 0s linear .35s; }
+
+.mira-shell button.galaxy-private-caption:not(#galaxy-caption) {
+  --caption-tint: #deefff;
+  --caption-accent: #deefff;
+}
+.mira-shell button.galaxy-private-caption:not(#galaxy-caption) .galaxy-caption-text > strong {
+  font-size: 10em;
+  letter-spacing: .1em;
+  text-transform: none;
+}
+.mira-shell button.galaxy-private-caption:not(#galaxy-caption):hover:not(.is-suppressed) {
+  color: var(--caption-accent);
+  opacity: 1;
+}
+.mira-shell.lobby-twins .galaxy-ui[inert] { visibility: hidden; }
+.mira-shell.lobby-twins.galaxy-flat .galaxy-ui {
+  inset: clamp(120px, 25vh, 255px) 0 0;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 10px 16px max(12px, env(safe-area-inset-bottom));
+}
+.mira-shell.lobby-twins.galaxy-flat .galaxy-labels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(72px, 1fr);
+  align-items: stretch;
+  width: min(100%, 460px);
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px 6px 52px;
+  margin: 0;
+  gap: 8px;
+}
+.mira-shell.lobby-twins.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) {
+  --caption-strength: 1;
+  font-size: 1.3px;
+  align-content: center;
+  min-height: 52px;
+  padding: 5px 9px;
+  border: 1px solid var(--s3-line-quiet);
+  border-radius: 8px;
+  background: var(--s3-panel);
+  touch-action: pan-y;
+  white-space: normal;
+}
+.mira-shell .galaxy-twin-chooser {
+  position: fixed;
+  max-width: min(420px, calc(100% - 32px));
+  padding: 22px;
+  margin: auto;
+  border: 1px solid var(--s3-line-quiet);
+  border-radius: var(--s3-radius);
+  background: var(--s3-space);
+  color: var(--s3-ink);
+  text-align: center;
+}
+.mira-shell .galaxy-twin-chooser::backdrop { background: rgb(0 0 0 / .55); }
+.mira-shell .galaxy-twin-chooser h2 { margin: 0 0 16px; font-size: 28px; }
+.mira-shell .galaxy-twin-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.mira-shell .galaxy-twin-actions button { min-height: 44px; }
 
 /* An omitted caption still has a keyboard choice. The focus cue never intercepts a
    pointer, so near limbs and the sun keep their normal canvas hit testing. */
@@ -581,19 +640,20 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
     justify-content: center; align-items: flex-end;
     padding: 0 max(12px, env(safe-area-inset-right)) 0 0;
   }
+  .mira-shell.lobby-twins.galaxy-flat .galaxy-ui { inset-block-start: min(124px, 35vh); }
   .mira-shell.exploration-ui.galaxy-open .galaxy-links {
     display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 4px 6px; border-radius: 22px;
   }
   .mira-shell.exploration-ui.galaxy-open .galaxy-links button { min-height: 44px; padding: 0 14px; font-size: 12px; }
   /* Smaller captions on a short phone. */
-  .mira-shell button.galaxy-label .galaxy-caption-text > strong { font-size: 9em; line-height: 1.3333; letter-spacing: .2em; }
-  .mira-shell button.galaxy-label .galaxy-caption-text > small { font-size: 8.5em; line-height: 1.1765; }
+  .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > strong { font-size: 9em; line-height: 1.3333; letter-spacing: .2em; }
+  .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { font-size: 8.5em; line-height: 1.1765; }
 }
 
 /* Narrow phones in portrait: the same smaller captions. */
 @media (orientation: portrait) and (max-width: 480px) {
-  .mira-shell button.galaxy-label .galaxy-caption-text > strong { font-size: 9em; line-height: 1.3333; letter-spacing: .2em; }
-  .mira-shell button.galaxy-label .galaxy-caption-text > small { font-size: 8.5em; line-height: 1.1765; }
+  .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > strong { font-size: 9em; line-height: 1.3333; letter-spacing: .2em; }
+  .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { font-size: 8.5em; line-height: 1.1765; }
 }
 
 .entry-warm-progress { position: fixed; z-index: 45; bottom: max(2rem, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); padding: .4rem .8rem; border-radius: .4rem; background: #111a24; color: white; font: inherit; pointer-events: none; white-space: nowrap; }

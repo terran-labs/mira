@@ -17,6 +17,8 @@ import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, randomSeed } from './world/planets'
+import { lobbyTwinsEnabled } from './core/twinPreview'
+import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld } from './core/publicWorlds'
 import { parallelRoomName } from './net/parallel'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine } from './ui/parallelUniverse'
@@ -86,6 +88,10 @@ async function main(): Promise<void> {
   physicsLoadEvents.failed = (error) => { reportEvent('physics_fail'); reportCrash('physics_wasm', new Error(error)) }
   // A full room sends the player to a parallel universe of the world they were entering, and the
   // Players & session card offers one (ui/parallelUniverse.ts). Read at start: why this page is here.
+  const navigateToUniverse = (url: URL, move?: Parameters<typeof moveVeilLine>[0]) => {
+    holdVeil(move ? moveVeilLine(move) : null, () => false)
+    location.replace(url)
+  }
   const universes = new ParallelUniverses({
     // The room actually joined (a planet's public room, a universe), once joined; until then, the one asked for.
     room: () => joinedRoom ?? (shell.room || roomFromQuery(query)),
@@ -93,10 +99,7 @@ async function main(): Promise<void> {
     world: () => encodeWorld(),
     // The loading veil comes up at once with the move's line, so the descent hands straight over
     // to the same veil the next page holds until its game is on screen: one continuous entry.
-    navigate: (url, move) => {
-      holdVeil(moveVeilLine(move), () => false)
-      location.replace(url)
-    },
+    navigate: (url, move) => navigateToUniverse(url, move),
     notice: (text, actions) => shell.showRoomNotice(text, actions),
     setUniverse: state => shell.setUniverse(state),
     copyLink: () => shell.copyRoomLink(),
@@ -133,6 +136,9 @@ async function main(): Promise<void> {
   const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
   const lobby = createLobby(game, physics, query.get('name'))
   const { shell, audio } = lobby
+  if (lobbyTwinsEnabled()) {
+    shell.onPrivateTwin = (recipe, world) => navigateToUniverse(privateTwinURL(recipe, world, room => universes.roomURL(room)))
+  }
   // What exists in the lobby, for checks; replaced by the full set once the world is built.
   Object.assign(window, { mira: { planets, game, params, shell, audio, physics } })
 

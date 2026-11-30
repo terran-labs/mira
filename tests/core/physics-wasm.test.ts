@@ -40,10 +40,11 @@ describe('physics WebAssembly loading', () => {
   // browser's cache with the same bad file.
   it('retries every kind of failure, asking the network and not the cache', async () => {
     for (const [name, failure] of FAILURES) {
-      const { notice, seen } = recorder(), caches: Array<RequestCache | undefined> = []
-      const module = await loadPhysicsWasm('/x.wasm', { ...quick, notice, fetch: (_u, init) => { caches.push(init.cache); return caches.length === 1 ? failure() : Promise.resolve(wasm()) } })
+      const { notice, seen } = recorder(), caches: Array<RequestCache | undefined> = [], referrers: Array<ReferrerPolicy | undefined> = []
+      const module = await loadPhysicsWasm('/x.wasm', { ...quick, notice, fetch: (_u, init) => { caches.push(init.cache); referrers.push(init.referrerPolicy); return caches.length === 1 ? failure() : Promise.resolve(wasm()) } })
       expect(module, name).toBeInstanceOf(WebAssembly.Module)
       expect(caches, name).toEqual([undefined, 'reload'])
+      expect(referrers, name).toEqual(['no-referrer', 'no-referrer'])
       // One calm line while it retries, no final message, and the veil restored.
       expect(seen, name).toEqual(['retrying', 'clear'])
     }

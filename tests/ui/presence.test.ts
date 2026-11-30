@@ -86,4 +86,20 @@ describe('public recipe populations', () => {
     expect(changed.mock.lastCall![0].get('alpine')).toBeNull()
     feed.dispose()
   })
+  it('omits the page referrer on presence polls when ?twins=1 is active', async () => {
+    vi.resetModules()
+    vi.stubGlobal('location', { search: '?twins=1&room=p-secret1234567890123456' })
+    try {
+      const { PresenceFeed: TwinsFeed } = await import('../../src/ui/galaxy/presence')
+      const fetcher = vi.fn().mockResolvedValue(response(payload([row('alpine')])))
+      const feed = new TwinsFeed(['alpine'], () => {}, fetcher as typeof fetch)
+      feed.setActive(true)
+      await Promise.resolve()
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      expect((fetcher.mock.calls[0][1] as RequestInit).referrerPolicy).toBe('no-referrer')
+      feed.dispose()
+    } finally {
+      vi.resetModules()
+    }
+  })
 })

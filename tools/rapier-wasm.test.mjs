@@ -30,9 +30,10 @@ test('starts the download of exactly one emitted binary from the page head', () 
   const tag = physicsEarlyFetchTag(['assets/index-abc.js', 'assets/rapier_wasm3d_bg-Dx9_k2.wasm'], '/')
   assert.deepEqual({ tag: tag.tag, injectTo: tag.injectTo }, { tag: 'script', injectTo: 'head-prepend' })
   // Run the script as the page would: one request, kept with its address for the loader.
-  const calls = [], window = {}
-  new Function('window', 'fetch', tag.children)(window, url => { calls.push(url); return Promise.resolve('response') })
+  const calls = [], inits = [], window = {}
+  new Function('window', 'fetch', tag.children)(window, (url, init) => { calls.push(url); inits.push(init); return Promise.resolve('response') })
   assert.deepEqual(calls, ['/assets/rapier_wasm3d_bg-Dx9_k2.wasm'])
+  assert.equal(inits[0]?.referrerPolicy, 'no-referrer')
   assert.equal(window.__miraPhysicsWasm.url, '/assets/rapier_wasm3d_bg-Dx9_k2.wasm')
   assert.throws(() => physicsEarlyFetchTag(['assets/index-abc.js']), /found 0/)
   assert.throws(() => physicsEarlyFetchTag(['assets/rapier_wasm3d_bg-a.wasm', 'assets/rapier_wasm3d_bg-b.wasm']), /found 2/)

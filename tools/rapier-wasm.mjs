@@ -58,7 +58,7 @@ export function physicsEarlyFetchTag(fileNames, base = '/') {
   // abort: the loader ends a stalled first attempt with it (src/core/physicsWasm.ts), so the
   // request stops, both branches of the body are released and the counter stops counting
   // before a retry starts counting afresh.
-  return { tag: 'script', children: `window.__miraPhysicsUrl=${url};(function(c){window.__miraPhysicsWasm={url:${url},abort:function(){if(c)c.abort()},response:fetch(${url},c?{signal:c.signal}:{}).then(${count}).catch(function(e){return e})}})(typeof AbortController==='function'?new AbortController():null)`, injectTo: 'head-prepend' }
+  return { tag: 'script', children: `window.__miraPhysicsUrl=${url};(function(c){window.__miraPhysicsWasm={url:${url},abort:function(){if(c)c.abort()},response:fetch(${url},c?{signal:c.signal,referrerPolicy:'no-referrer'}:{referrerPolicy:'no-referrer'}).then(${count}).catch(function(e){return e})}})(typeof AbortController==='function'?new AbortController():null)`, injectTo: 'head-prepend' }
 }
 
 export function rapierWasmAsset() {

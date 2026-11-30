@@ -300,6 +300,7 @@ Other switches for this visit:
 | `?water=1` | `1` | Turn on everything the Water Lab built: a water sea, fords, waves, sinking, the underwater camera, ripples and spray. |
 | `?daydream=S` | seconds, `0` for never | Seconds without input before Daydream drives for you. |
 | `?v=VERSION` | a frozen release, such as `26.11.1503` | Serve that accepted release exactly, with its own models and pictures. Invite links keep it. |
+| `?twins=1` | `1` | Preview a private, link-shareable companion beside each public lobby planet. |
 
 Where to start and what to drive, used by invite links and automated checks:
 

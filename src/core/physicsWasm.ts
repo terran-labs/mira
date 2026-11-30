@@ -55,7 +55,7 @@ export interface PhysicsRetryNotice {
   /** The engine arrived: put the veil back as it was. */
   clear(): void
 }
-type Fetch = (url: string, init: { signal: AbortSignal; cache?: RequestCache }) => Promise<Response>
+type Fetch = (url: string, init: { signal: AbortSignal; cache?: RequestCache; referrerPolicy?: ReferrerPolicy }) => Promise<Response>
 export interface PhysicsWasmOptions {
   fetch?: Fetch
   /** Silence that ends one attempt (PHYSICS_STALL_MS). */
@@ -149,7 +149,7 @@ async function attempt(url: string, get: Fetch, stallMs: number, first: boolean,
     const early = first ? w?.__miraPhysicsWasm : undefined
     if (w && first) delete w.__miraPhysicsWasm
     if (early?.url === url) dropEarly = () => { try { early.abort?.() } catch { /* already over */ } }
-    const response = early?.url === url ? await early.response : await get(url, first ? { signal: abort.signal } : { signal: abort.signal, cache: 'reload' })
+    const response = early?.url === url ? await early.response : await get(url, first ? { signal: abort.signal, referrerPolicy: 'no-referrer' } : { signal: abort.signal, cache: 'reload', referrerPolicy: 'no-referrer' })
     if (!(response instanceof Response)) throw response
     heard = true
     if (!response.ok) throw new Error(`HTTP ${response.status}`)

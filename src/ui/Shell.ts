@@ -37,9 +37,11 @@ import { heightFullScale, speedFullScale } from './inspector/instrumentScales'
 import { mountSidebarResize } from './sidebarWidth'
 import { readVehicleChoice, saveVehicleChoice, PLAY_VEHICLES, type VehicleChoice } from './VehicleChoice'
 import { SlidingPanels } from './SlidingPanels'
-import { activePlayersLabel, populationLabel } from './galaxy/presence'
+import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
+import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
+import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
-import { Galaxy, GALAXY_MAX, pickLobbyTarget, type GalaxyWorld } from './galaxy/Galaxy'
+import { Galaxy, GALAXY_MAX, pickLobbyTarget, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
 import { CAPTION_INSET, captionClearance, captionKey, captionLayout, captionOptions, preferPrevious, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
@@ -236,6 +238,13 @@ export interface CinematicCamera {
 export class Shell implements System {
   readonly element = document.createElement('div')
   onPlay?: () => void
+  onPrivateTwin?: (recipeId: string, worldCode: string) => void
+  private readonly twins = lobbyTwinsEnabled()
+  private twinChooser?: HTMLDialogElement
+  private twinChooserWorld?: string
+  private twinChooserOpener?: HTMLElement
+  private twinPadButtons: readonly boolean[] = []
+  private flatTwinPresence?: PresenceFeed
   private readonly abort = new AbortController()
   private readonly nameInput: HTMLInputElement
   private readonly roomInput: HTMLInputElement
@@ -1434,6 +1443,7 @@ export class Shell implements System {
     if (!this.started || this.dropping) return
     this.lobbyAddress?.showPlay(this.room)
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
+    if (this.twins) { this.closeTwinChooser(); this.flatTwinPresence?.setActive(false) }
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
     this.lobbySettings.close(); for (const sheet of this.lobbySheets) sheet.close()
     this.game.input.suspended = false; this.touch.enabled = true; this.audio.enabled = true; this.audio.setLobbyVisible(false); this.paramPanel?.hide()
@@ -1813,6 +1823,22 @@ export class Shell implements System {
   private keydown(event: KeyboardEvent): void {
     // Waiting for the tap that begins (TapToBegin.ts): that press only begins.
     if (document.documentElement.dataset.boot === 'ready') return
+    if (this.twinChooser?.open) {
+      event.stopImmediatePropagation()
+      if (event.key === 'Escape') { event.preventDefault(); this.closeTwinChooser(true) }
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp' || event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+        event.preventDefault()
+        this.focusTwinControl(this.twinControls(), event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1)
+      }
+      return
+    }
+    if (this.twins && this.element.classList.contains('galaxy-flat') && event.target instanceof Element
+      && event.target.closest('.galaxy-labels') && /^Arrow(Left|Right|Up|Down)$/.test(event.key)) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      this.focusTwinControl(this.twinControls(), event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1)
+      return
+    }
     // A lobby sheet is open: it owns the keyboard (LobbySheet), and no shortcut fires behind it.
     if (this.lobbySheets.some(sheet => sheet?.isOpen)) return
     // Report a bug owns the keyboard as the guide does; the dialog's own Escape closes it.
@@ -2059,9 +2085,183 @@ export class Shell implements System {
     this.savedOutcomeStop = stop
     this.abort.signal.addEventListener('abort', stop, { once: true })
   }
+  private lobbyPresenceVisible(): boolean {
+    return this.menuVisible && !this.attracting && !this.inviteOpen && !this.dropping
+  }
+
+  private makePrivateTwinCaption(world: GalaxyWorld): HTMLButtonElement {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'galaxy-private-caption'
+    button.dataset.twinFor = world.id
+    button.disabled = true
+    const caption = document.createElement('span')
+    caption.className = 'galaxy-caption-text'
+    const label = document.createElement('strong')
+    label.id = `twin-private-${world.id}`
+    label.textContent = `Your ${planetLabelText(world).name} · Private to you`
+    const detail = document.createElement('small')
+    detail.textContent = 'Friends can join by link'
+    detail.id = `twin-invite-${world.id}`
+    caption.append(label, detail)
+    button.append(caption)
+    button.setAttribute('aria-labelledby', label.id)
+    button.setAttribute('aria-describedby', detail.id)
+    button.title = detail.textContent
+    const options = { signal: this.abort.signal }
+    button.addEventListener('click', () => this.actOnTwin(world.id, 'private'), options)
+    button.addEventListener('focus', () => this.galaxy?.refreshCaptions(), options)
+    this.chipSizes.observe(button)
+    this.chipSizes.observe(caption)
+    for (const row of caption.children) this.chipSizes.observe(row)
+    return button
+  }
+
+  private updateTwinPresence(values: Populations): void {
+    for (const world of this.galaxyWorlds) {
+      const chip = this.galaxyChips.get(world.id)
+      const count = chip?.querySelector('.galaxy-population')
+      if (!chip || !count) continue
+      const value = values.get(world.recipe ?? world.id) ?? null
+      const detail = populationLabel(value)
+      const text = value ? (value.active ? activePlayersLabel(value.active) : '') : detail
+      if (count.textContent !== text) count.textContent = text
+      const spoken = document.getElementById(`twin-count-${world.id}`)
+      if (spoken && spoken.textContent !== detail) spoken.textContent = detail
+      chip.title = detail
+      this.labelCaption(chip, planetLabelText(world))
+    }
+  }
+
+  private installTwinChooser(): void {
+    const chooser = this.twinChooser = document.createElement('dialog')
+    chooser.className = 'galaxy-twin-chooser'
+    chooser.setAttribute('aria-labelledby', 'twin-chooser-title')
+    chooser.innerHTML = `<h2 id="twin-chooser-title"></h2>
+      <div class="galaxy-twin-actions">
+        <button type="button" data-action="public">Join public</button>
+        <button type="button" data-action="private">Enter private</button>
+        <button type="button">Back</button>
+      </div>`
+    const options = { signal: this.abort.signal }
+    chooser.addEventListener('click', event => {
+      const button = event.target instanceof Element ? event.target.closest('button') : null
+      if (!button) return
+      const action = button.dataset.action
+      const id = this.twinChooserWorld
+      if (id && (action === 'public' || action === 'private')) this.actOnTwin(id, action)
+      else this.closeTwinChooser(true)
+    }, options)
+    chooser.addEventListener('cancel', event => { event.preventDefault(); this.closeTwinChooser(true) }, options)
+    this.overlay.append(chooser)
+  }
+
+  private actOnTwin(id: string, action: TwinAction): void {
+    if (!this.menuVisible || !this.element.classList.contains('galaxy-open') || this.overlay.inert
+      || this.transitioning || this.inviteOpen || this.lobbySheets.some(sheet => sheet.isOpen)) return
+    const world = this.galaxyWorlds.find(world => world.id === id)
+    if (!world || world.forming) return
+    if (action === 'choose') {
+      const chooser = this.twinChooser
+      if (!chooser || chooser.open) return
+      this.twinChooserWorld = id
+      this.twinChooserOpener = this.galaxyChips.get(id)
+      chooser.querySelector('h2')!.textContent = `How do you want to play ${planetLabelText(world).name}?`
+      if (this.galaxy) this.galaxy.backdrop = SHEET_BACKDROP
+      chooser.showModal()
+      this.twinPadButtons = this.readTwinPad()
+      chooser.querySelector('button')?.focus()
+      return
+    }
+    this.closeTwinChooser()
+    if (action === 'public') this.tapWorld(id)
+    else {
+      const recipe = world.recipe ?? world.id
+      this.onPrivateTwin?.(recipe, twinWorldCode(recipe, world.seed, world.nameSeed))
+    }
+  }
+
+  private closeTwinChooser(restoreFocus = false): void {
+    if (!this.twinChooser?.open) return
+    const opener = this.twinChooserOpener
+    this.twinChooser.close()
+    this.twinChooserWorld = undefined
+    this.twinChooserOpener = undefined
+    if (this.galaxy) this.galaxy.backdrop = 1
+    if (restoreFocus && opener?.tabIndex === 0 && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true })
+  }
+
+  private syncTwinLobby(): void {
+    const flat = !this.galaxy?.live
+    if (flat !== this.element.classList.contains('galaxy-flat')) {
+      this.element.classList.toggle('galaxy-flat', flat)
+      if (flat) {
+        for (const chip of this.galaxyChips.values()) {
+          chip.hidden = false
+          chip.disabled = false
+          chip.classList.remove('is-suppressed')
+          chip.tabIndex = 0
+        }
+        for (const key of this.galaxyWorldKeys.values()) {
+          key.disabled = true
+          key.tabIndex = -1
+        }
+      }
+    }
+    const labels = this.element.querySelector('.galaxy-labels')!
+    const description = flat ? 'Worlds' : 'Worlds. Drag to look around.'
+    if (labels.getAttribute('aria-label') !== description) labels.setAttribute('aria-label', description)
+    this.flatTwinPresence?.setActive(flat && this.lobbyPresenceVisible() && !document.hidden)
+  }
+
+  private twinControls(): HTMLButtonElement[] {
+    const root = this.twinChooser?.open ? this.twinChooser : this.overlay.querySelector('.galaxy-labels')!
+    return [...root.querySelectorAll('button')].filter(button => !button.disabled && button.tabIndex >= 0 && !button.closest('[hidden], [inert]'))
+  }
+
+  private focusTwinControl(controls: HTMLButtonElement[], direction: -1 | 1): void {
+    const index = controls.findIndex(control => control === document.activeElement)
+    controls[nextTwinControl(index, controls.length, direction)]?.focus()
+  }
+
+  private readTwinPad(): boolean[] {
+    return navigator.getGamepads?.().find(pad => pad?.connected && pad.mapping === 'standard')
+      ?.buttons.map(button => button.pressed) ?? []
+  }
+
+  private updateTwinController(): void {
+    if (!this.menuVisible || document.hidden) { this.twinPadButtons = []; return }
+    const buttons = this.readTwinPad()
+    const pressed = (index: number) => buttons[index] && !this.twinPadButtons[index]
+    const accept = pressed(0), back = pressed(1), privateEntry = pressed(2)
+    const next = pressed(13) || pressed(15) || pressed(5)
+    const prev = pressed(12) || pressed(14) || pressed(4)
+    this.twinPadButtons = buttons
+    if (this.overlay.inert || this.transitioning || this.inviteOpen || this.lobbySheets.some(sheet => sheet.isOpen)) return
+    if (!this.twinChooser?.open && (!this.element.classList.contains('galaxy-flat') || !this.element.classList.contains('galaxy-open'))) return
+    if (back && this.twinChooser?.open) { this.closeTwinChooser(true); return }
+    if (!next && !prev && !accept && !privateEntry) return
+    if (this.twinChooser?.open) {
+      if ((accept || privateEntry) && this.twinChooserWorld) this.actOnTwin(this.twinChooserWorld, accept ? 'public' : 'private')
+      return
+    }
+    const controls = this.twinControls()
+    const worlds = controls.filter(control => control.dataset.world)
+    const focused = controls.find(control => control === document.activeElement)
+    const id = focused?.dataset.world ?? focused?.dataset.twinFor
+    if (next || prev) {
+      const index = worlds.findIndex(control => control.dataset.world === id)
+      worlds[nextTwinControl(index, worlds.length, next ? 1 : -1)]?.focus()
+    } else {
+      const selected = id ?? worlds[0]?.dataset.world
+      if (selected) this.actOnTwin(selected, accept ? 'public' : 'private')
+    }
+  }
+
   private startGalaxy(): void {
-    // No WebGL 2: the game cannot draw here either, so the index says so plainly.
-    if (!Galaxy.supported()) { this.element.querySelector<HTMLElement>('.lobby-unsupported')!.hidden = false; return }
+    // No WebGL 2: the game cannot draw here either, unless the twin lobby offers the flat list.
+    const supported = Galaxy.supported()
+    if (!supported && !this.twins) { this.element.querySelector<HTMLElement>('.lobby-unsupported')!.hidden = false; return }
     const current = currentPlanet().id, labels = this.element.querySelector<HTMLElement>('.galaxy-labels')!
     // Every planet recipe, up to the galaxy's limit with room for Custom. In development,
     // ?worlds=N repeats the recipes to rehearse a crowded system before new ones land.
@@ -2086,8 +2286,12 @@ export class Shell implements System {
     const updateRing = () => {
       const place = focusedKey && projected.find(place => place.id === focusedKey?.dataset.world)
       const sun = this.galaxy?.sunScreen
-      if (!place?.visible || !sun || place.x < 0 || place.x >= innerWidth || place.y < 0 || place.y >= innerHeight ||
-          pickLobbyTarget(projected, sun, place.x, place.y, 0) !== place.id) {
+      if (!place?.visible || !sun || place.x < 0 || place.x >= innerWidth || place.y < 0 || place.y >= innerHeight) {
+        ring.hidden = true
+        return
+      }
+      const publicPlaces = projected.filter(p => !p.id.endsWith(':private'))
+      if (!place.id.endsWith(':private') && pickLobbyTarget(publicPlaces, sun, place.x, place.y, 0) !== place.id) {
         ring.hidden = true
         return
       }
@@ -2097,6 +2301,12 @@ export class Shell implements System {
     }
     const rows = new Map<string, { name: HTMLElement; biome: HTMLElement; count: HTMLElement | null; moon: boolean }>()
     this.galaxyWorlds = worlds
+    if (this.twins) {
+      this.element.classList.add('lobby-twins')
+      this.installTwinChooser()
+      this.flatTwinPresence = new PresenceFeed(PLANETS.map(planet => planet.id), values => this.updateTwinPresence(values))
+      document.addEventListener('visibilitychange', () => this.syncTwinLobby(), { signal: this.abort.signal })
+    }
     for (const world of worlds) {
       // A caption on the scene, not a plate (the owner, 16 November 2026: the lobby is a quiet
       // picture): the world's name, its biome in small lower case under it, then how many are
@@ -2116,10 +2326,24 @@ export class Shell implements System {
       chip.style.setProperty('--caption-accent', captionAccent(world))
       if (world.id !== 'custom') { count = document.createElement('small'); count.className = 'galaxy-population'; caption.append(count) }
       if (!world.forming) chip.title = `A day lasts ${formatDayLength(planetDayLength(world.recipe ?? world.id))}.`
+      if (this.twins && !world.forming) {
+        name.id = `twin-world-${world.id}`
+        biome.textContent = '· Public and shared'
+        biome.id = `twin-public-${world.id}`
+        const spoken = document.createElement('span')
+        spoken.hidden = true
+        spoken.id = `twin-count-${world.id}`
+        spoken.textContent = count!.textContent = chip.title = populationLabel(null)
+        chip.append(spoken)
+        chip.setAttribute('aria-labelledby', `${name.id} ${biome.id} ${spoken.id}`)
+      }
       const key = document.createElement('button')
       key.type = 'button'; key.className = 'galaxy-world-key'; key.dataset.world = world.id
       key.disabled = true; key.tabIndex = -1
-      key.addEventListener('click', () => this.galaxy?.activate(world.id))
+      key.addEventListener('click', () => {
+        if (this.twins && !world.forming) this.actOnTwin(world.id, 'public')
+        else this.galaxy?.activate(world.id)
+      })
       key.addEventListener('focus', () => { focusedKey = key; updateRing() })
       key.addEventListener('blur', () => {
         focusedKey = undefined
@@ -2135,10 +2359,43 @@ export class Shell implements System {
       rows.set(world.id, { name, biome, count, moon: !!moon })
       for (const row of caption.children) this.chipSizes.observe(row)
       chip.addEventListener('click', event => {
+        if (this.twins && !world.forming && (event.detail === 0 || !this.galaxy?.live)) {
+          this.actOnTwin(world.id, 'public')
+          return
+        }
         // Galaxy handles pointer gestures, including drags that begin on a caption.
         if (event.detail === 0 || !this.galaxy?.live) this.galaxy?.activate(world.id)
       })
       labels.append(chip, key); chips.set(world.id, chip)
+      if (this.twins && !world.forming && world.id === world.recipe) {
+        const privateId = `${world.id}:private`
+        const privateCaption = this.makePrivateTwinCaption(world)
+        const privateKey = document.createElement('button')
+        privateKey.type = 'button'; privateKey.className = 'galaxy-world-key'; privateKey.dataset.world = privateId
+        privateKey.disabled = true; privateKey.tabIndex = -1
+        const privateLabel = `Your ${text.name} · Private to you`
+        privateKey.textContent = privateLabel
+        privateKey.setAttribute('aria-label', `${privateLabel}, Friends can join by link`)
+        privateKey.addEventListener('click', () => this.actOnTwin(world.id, 'private'))
+        privateKey.addEventListener('focus', () => { focusedKey = privateKey; updateRing() })
+        privateKey.addEventListener('blur', () => {
+          focusedKey = undefined
+          ring.hidden = true
+          if (!privateCaption.disabled) {
+            privateKey.disabled = true; privateKey.tabIndex = -1
+            privateCaption.tabIndex = 0
+          }
+        })
+        keys.set(privateId, privateKey)
+        rows.set(privateId, { name: privateCaption.querySelector('strong')!, biome: privateCaption.querySelector('small')!, count: null, moon: false })
+        labels.append(privateCaption, privateKey)
+        chips.set(privateId, privateCaption)
+      }
+    }
+    if (!supported) {
+      this.galaxyFor(this.panels.active || 'index')
+      this.syncTwinLobby()
+      return
     }
     // The top safe area (a notch, in a home-screen app), measured once per resize.
     let safeTopPx = -1
@@ -2208,8 +2465,121 @@ export class Shell implements System {
       cancelAnimationFrame(measureFrame); captionSpace.disconnect(); captionControls.disconnect()
     }, { once: true })
     measure()
+    type WorldPlaces = Parameters<NonNullable<GalaxyOptions['onLayout']>>[0]
+    let basePlaces: WorldPlaces = [], chosenWorld: string | undefined
+    const layoutGalaxyCaptions = (
+      basePlaces: WorldPlaces,
+      chosen: string | undefined,
+      twins: Parameters<NonNullable<GalaxyOptions['onTwinLayout']>>[0],
+    ) => {
+      if (this.twins && !this.galaxy?.live) return
+      const places: WorldPlaces = this.twins ? [...basePlaces, ...twins.flatMap(twin => {
+        const base = basePlaces.find(place => place.id === twin.id)
+        const id = `${twin.id}:private`
+        return base && chips.has(id) ? [{ ...base, ...twin, id, depth: base.depth + 1e-3 }] : []
+      })] : basePlaces
+      projected = places
+      this.savedMoons?.layout(basePlaces, { width: innerWidth, top: this.brandBottom ?? 220, bottom: this.linksTop ?? innerHeight - 128 }, !!chosen || this.dropping || this.panels.active !== 'index')
+      if (!space) return
+      const current = currentPlanet().id, short = Math.min(innerWidth, innerHeight)
+      // Quieter with distance, a step brighter for the world in play (v26.11.2504's strength).
+      const depths = places.filter(p => p.visible).map(p => p.depth), near = Math.min(...depths), far = Math.max(...depths)
+      const sun = this.galaxy?.sunScreen
+      const candidates = []
+      const visible = new Set<string>()
+      const now = performance.now(), still = matchMedia('(prefers-reduced-motion: reduce)').matches
+      this.drawnReservations(now)
+      // A planet that leapt (the clock set, a resize, the galaxy reframed) is a teleport, not an
+      // orbit: its name goes straight to its new place, with no glide, hold or wait to return.
+      const leapt = new Set<string>()
+      for (const place of places) {
+        const last = this.planetDrawn.get(place.id)
+        if (last && Math.hypot(place.x - last.x, place.y - last.y) > CAPTION_TELEPORT_PX) leapt.add(place.id)
+        this.planetDrawn.set(place.id, { x: place.x, y: place.y })
+      }
+      for (const place of places) {
+        const chip = chips.get(place.id)!
+        if (place.visible) visible.add(place.id)
+        chip.classList.toggle('is-chosen', place.id === chosen)
+        if (place.labelled === false) this.captionUnlabelled.add(place.id)
+        if (!place.visible || (chosen && place.id !== chosen) || place.labelled === false) continue
+        const depth = far > near ? (place.depth - near) / (far - near) : 0
+        const strength = (1 - 0.25 * depth + (place.id === current ? 0.2 : 0)).toFixed(2)
+        if (chip.style.getPropertyValue('--caption-strength') !== strength) chip.style.setProperty('--caption-strength', strength)
+        const scale = captionScale(place.radius, short)
+        const cssScale = scale.toFixed(2)
+        if (chip.style.getPropertyValue('--caption-scale') !== cssScale) chip.style.setProperty('--caption-scale', cssScale)
+        const row = rows.get(place.id)!
+        const name = this.chipSize.get(row.name), biome = this.chipSize.get(row.biome)
+        if (!name?.width || !name.height || !biome?.width || !biome.height) continue
+        const count = row.count?.textContent ? this.chipSize.get(row.count) : undefined
+        const options = captionOptions(place, { scale, name, biome, count, moon: row.moon }, space, places, sun)
+        if (!options.length) continue
+        const priority = place.id === chosen ? 4 : chip.classList.contains('is-pointed') ? 3 : chip.contains(document.activeElement) ? 2 : place.id === current ? 1 : 0
+        candidates.push({ id: place.id, options, priority, moon: row.moon })
+      }
+      // A name keeps its side and lines while they still work (labels.ts preferPrevious).
+      const layout = captionLayout(preferPrevious(candidates, this.captionKeys))
+      const byId = new Map(places.map(place => [place.id, place]))
+      const dt = Math.min(0.1, Math.max(0, (now - this.captionClock) / 1000)); this.captionClock = now
+      const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
+      for (const [id, chip] of chips) {
+        let placement = layout.get(id)
+        const unlabelled = byId.get(id)?.labelled === false
+        const fromOpening = !unlabelled && this.captionUnlabelled.delete(id)
+        // A hidden name comes back only once its place has stayed free a moment, so a name at
+        // the edge of a rule does not blink as the planets orbit (the owner: "graceful motion only").
+        if (placement && chip.classList.contains('is-suppressed')) {
+          const since = this.captionFree.get(id) ?? now
+          this.captionFree.set(id, since)
+          if (now - since < CAPTION_SHOW_HOLD_MS && !leapt.has(id) && !fromOpening) placement = undefined
+          // And only where no name is drawn now: a neighbour may still be gliding through its place.
+          else if (this.pathCrosses(id, placement.box, placement.box)) placement = undefined
+        } else if (!placement) this.captionFree.delete(id)
+        const suppressed = !placement
+        // Leaving: its drawn box stays reserved while it fades, so nothing lands on it.
+        if (suppressed && !chip.classList.contains('is-suppressed') && !chip.hidden) {
+          const box = this.drawnBox(id, chip)
+          if (box) this.captionReserve.set(id, { box, until: now + CAPTION_FADE_MS })
+        }
+        const key = keys.get(id)!
+        // Move focus before hiding its current button. If the caption returns while the
+        // fallback has focus, keep that focus until the player leaves the world choice.
+        const useKey = canChoose && (suppressed || focusedKey === key)
+        if (key.disabled === useKey) key.disabled = !useKey
+        const keyTabIndex = useKey ? 0 : -1
+        if (key.tabIndex !== keyTabIndex) key.tabIndex = keyTabIndex
+        if (suppressed && useKey && document.activeElement === chip) key.focus({ preventScroll: true })
+        chip.hidden = !visible.has(id)
+        chip.classList.toggle('is-suppressed', suppressed)
+        if (chip.disabled !== suppressed) chip.disabled = suppressed
+        const tabIndex = suppressed || useKey ? -1 : 0
+        if (chip.tabIndex !== tabIndex) chip.tabIndex = tabIndex
+        if (!placement) continue
+        // Never over a nearer globe or the sun, the rework's rule: a held or gliding name that would be goes straight to its place.
+        const own = places.find(p => p.id === id)
+        const clear = (box: ScreenBox) => !own || captionClearance(box, own, places, sun) >= 0
+        placement = this.captionMotion(id, chip, placement, now, dt, still, leapt.has(id), clear)
+        if (chip.dataset.captionContent !== placement.content) chip.dataset.captionContent = placement.content
+        const inline = placement.inline ?? 'center'
+        if (chip.dataset.captionInline !== inline) chip.dataset.captionInline = inline
+        chip.classList.toggle('is-caption-bottom-aligned', placement.blockEnd === true)
+        const glide = this.captionGlide.get(id)!
+        // Drawn at its place plus whatever is left of a glide from its last one, never past the edge inset.
+        const halfWidth = (placement.box.right - placement.box.left) / 2, boxHeight = placement.box.bottom - placement.box.top
+        const x = clampTo((placement.box.left + placement.box.right) / 2 + glide.x, CAPTION_INSET + halfWidth, innerWidth - CAPTION_INSET - halfWidth)
+        const y = clampTo(placement.box.top + glide.y, CAPTION_INSET, innerHeight - CAPTION_INSET - boxHeight)
+        this.placeChip(chip, x, y)
+      }
+      if (focusedKey) updateRing()
+    }
     this.galaxy = new Galaxy(this.overlay, {
       worlds,
+      ...(this.twins ? {
+        twins: true,
+        onTwinAction: (id, action) => this.actOnTwin(id, action),
+        onTwinLayout: twinPlaces => layoutGalaxyCaptions(basePlaces, chosenWorld, twinPlaces),
+      } satisfies Pick<GalaxyOptions, 'twins' | 'onTwinAction' | 'onTwinLayout'> : {}),
       logo: () => {
         const mark = this.element.querySelector<SVGElement>('.shell-logo')!, box = mark.getBoundingClientRect(), host = this.overlay.getBoundingClientRect()
         return { box: { x: box.x - host.x, y: box.y - host.y, width: box.width, height: box.height }, level: levelNumber(graphicsLevel.value) }
@@ -2219,8 +2589,9 @@ export class Shell implements System {
       // "the Mira logo should be up near the top of the screen, not jamming the rest of the
       // contents down at the middle"). Elsewhere the usual lift.
       liftTop: () => (innerWidth < 600 && innerHeight > innerWidth) || (innerHeight < 500 && innerWidth > innerHeight) ? safeTop() + 12 : undefined,
-      presenceVisible: () => this.menuVisible && !this.attracting && !this.inviteOpen && !this.dropping,
+      presenceVisible: () => this.lobbyPresenceVisible() && (!this.twins || !!this.galaxy?.live),
       onPresence: values => {
+        if (this.twins) { this.updateTwinPresence(values); return }
         for (const world of worlds) {
           if (world.id === 'custom') continue
           const chip = chips.get(world.id)!, value = values.get(world.recipe ?? world.id) ?? null
@@ -2235,7 +2606,10 @@ export class Shell implements System {
       onLogo: drawn => this.element.classList.toggle('has-animated-logo', drawn),
       topInset: () => this.updateBand(),
       still: () => levelNumber(graphicsLevel.value) === 0,
-      onTap: chosen => this.tapWorld(chosen),
+      onTap: chosen => {
+        if (this.twins && !this.galaxy?.live) return true
+        return this.tapWorld(chosen)
+      },
       onFocus: id => {
         const chip = chips.get(id), key = keys.get(id)
         const control = key && !key.disabled ? key : chip
@@ -2271,108 +2645,17 @@ export class Shell implements System {
         return inset > 0 ? [frame[0], frame[1] - inset / 2, frame[2] * (1 - inset)] as const : frame
       },
       onLayout: (places, chosen) => {
-        projected = places
-        this.savedMoons?.layout(places, { width: innerWidth, top: this.brandBottom ?? 220, bottom: this.linksTop ?? innerHeight - 128 }, !!chosen || this.dropping || this.panels.active !== 'index')
-        if (!space) return
-        const current = currentPlanet().id, short = Math.min(innerWidth, innerHeight)
-        // Quieter with distance, a step brighter for the world in play (v26.11.2504's strength).
-        const depths = places.filter(p => p.visible).map(p => p.depth), near = Math.min(...depths), far = Math.max(...depths)
-        const sun = this.galaxy?.sunScreen
-        const candidates = []
-        const visible = new Set<string>()
-        const now = performance.now(), still = matchMedia('(prefers-reduced-motion: reduce)').matches
-        this.drawnReservations(now)
-        // A planet that leapt (the clock set, a resize, the galaxy reframed) is a teleport, not an
-        // orbit: its name goes straight to its new place, with no glide, hold or wait to return.
-        const leapt = new Set<string>()
-        for (const place of places) {
-          const last = this.planetDrawn.get(place.id)
-          if (last && Math.hypot(place.x - last.x, place.y - last.y) > CAPTION_TELEPORT_PX) leapt.add(place.id)
-          this.planetDrawn.set(place.id, { x: place.x, y: place.y })
-        }
-        for (const place of places) {
-          const chip = chips.get(place.id)!
-          if (place.visible) visible.add(place.id)
-          chip.classList.toggle('is-chosen', place.id === chosen)
-          if (place.labelled === false) this.captionUnlabelled.add(place.id)
-          if (!place.visible || (chosen && place.id !== chosen) || place.labelled === false) continue
-          const depth = far > near ? (place.depth - near) / (far - near) : 0
-          const strength = (1 - 0.25 * depth + (place.id === current ? 0.2 : 0)).toFixed(2)
-          if (chip.style.getPropertyValue('--caption-strength') !== strength) chip.style.setProperty('--caption-strength', strength)
-          const scale = captionScale(place.radius, short)
-          const cssScale = scale.toFixed(2)
-          if (chip.style.getPropertyValue('--caption-scale') !== cssScale) chip.style.setProperty('--caption-scale', cssScale)
-          const row = rows.get(place.id)!
-          const name = this.chipSize.get(row.name), biome = this.chipSize.get(row.biome)
-          if (!name?.width || !name.height || !biome?.width || !biome.height) continue
-          const count = row.count?.textContent ? this.chipSize.get(row.count) : undefined
-          const options = captionOptions(place, { scale, name, biome, count, moon: row.moon }, space, places, sun)
-          if (!options.length) continue
-          const priority = place.id === chosen ? 4 : chip.classList.contains('is-pointed') ? 3 : chip === document.activeElement ? 2 : place.id === current ? 1 : 0
-          candidates.push({ id: place.id, options, priority, moon: row.moon })
-        }
-        // A name keeps its side and lines while they still work (labels.ts preferPrevious).
-        const layout = captionLayout(preferPrevious(candidates, this.captionKeys))
-        const byId = new Map(places.map(place => [place.id, place]))
-        const dt = Math.min(0.1, Math.max(0, (now - this.captionClock) / 1000)); this.captionClock = now
-        const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
-        for (const [id, chip] of chips) {
-          let placement = layout.get(id)
-          const unlabelled = byId.get(id)?.labelled === false
-          const fromOpening = !unlabelled && this.captionUnlabelled.delete(id)
-          // A hidden name comes back only once its place has stayed free a moment, so a name at
-          // the edge of a rule does not blink as the planets orbit (the owner: "graceful motion only").
-          if (placement && chip.classList.contains('is-suppressed')) {
-            const since = this.captionFree.get(id) ?? now
-            this.captionFree.set(id, since)
-            if (now - since < CAPTION_SHOW_HOLD_MS && !leapt.has(id) && !fromOpening) placement = undefined
-            // And only where no name is drawn now: a neighbour may still be gliding through its place.
-            else if (this.pathCrosses(id, placement.box, placement.box)) placement = undefined
-          } else if (!placement) this.captionFree.delete(id)
-          const suppressed = !placement
-          // Leaving: its drawn box stays reserved while it fades, so nothing lands on it.
-          if (suppressed && !chip.classList.contains('is-suppressed') && !chip.hidden) {
-            const box = this.drawnBox(id, chip)
-            if (box) this.captionReserve.set(id, { box, until: now + CAPTION_FADE_MS })
-          }
-          const key = keys.get(id)!
-          // Move focus before hiding its current button. If the caption returns while the
-          // fallback has focus, keep that focus until the player leaves the world choice.
-          const useKey = canChoose && (suppressed || focusedKey === key)
-          if (key.disabled === useKey) key.disabled = !useKey
-          const keyTabIndex = useKey ? 0 : -1
-          if (key.tabIndex !== keyTabIndex) key.tabIndex = keyTabIndex
-          if (suppressed && useKey && document.activeElement === chip) key.focus({ preventScroll: true })
-          chip.hidden = !visible.has(id)
-          chip.classList.toggle('is-suppressed', suppressed)
-          if (chip.disabled !== suppressed) chip.disabled = suppressed
-          const tabIndex = suppressed || useKey ? -1 : 0
-          if (chip.tabIndex !== tabIndex) chip.tabIndex = tabIndex
-          if (!placement) continue
-          // Never over a nearer globe or the sun, the rework's rule: a held or gliding name that would be goes straight to its place.
-          const own = places.find(p => p.id === id)
-          const clear = (box: ScreenBox) => !own || captionClearance(box, own, places, sun) >= 0
-          placement = this.captionMotion(id, chip, placement, now, dt, still, leapt.has(id), clear)
-          if (chip.dataset.captionContent !== placement.content) chip.dataset.captionContent = placement.content
-          const inline = placement.inline ?? 'center'
-          if (chip.dataset.captionInline !== inline) chip.dataset.captionInline = inline
-          chip.classList.toggle('is-caption-bottom-aligned', placement.blockEnd === true)
-          const glide = this.captionGlide.get(id)!
-          // Drawn at its place plus whatever is left of a glide from its last one, never past the edge inset.
-          const halfWidth = (placement.box.right - placement.box.left) / 2, boxHeight = placement.box.bottom - placement.box.top
-          const x = clampTo((placement.box.left + placement.box.right) / 2 + glide.x, CAPTION_INSET + halfWidth, innerWidth - CAPTION_INSET - halfWidth)
-          const y = clampTo(placement.box.top + glide.y, CAPTION_INSET, innerHeight - CAPTION_INSET - boxHeight)
-          this.placeChip(chip, x, y)
-        }
-        if (focusedKey) updateRing()
+        if (this.twins) { basePlaces = places; chosenWorld = chosen }
+        else layoutGalaxyCaptions(places, chosen, [])
       },
     })
     this.element.classList.add('is-galaxy'); this.galaxy.enabled = true
     // WebGL 2 exists but the galaxy would not start (a shader the driver refuses): the world
     // names stay, as a row of buttons, so a visitor can still choose one and play.
     if (!this.galaxy.live) for (const chip of chips.values()) chip.disabled = false
-    this.element.classList.toggle('galaxy-flat', !this.galaxy.live)
+    if (!this.twins) this.element.classList.toggle('galaxy-flat', !this.galaxy.live)
     this.galaxyFor(this.panels.active || 'index')
+    if (this.twins) this.syncTwinLobby()
   }
   /**
    * Move a planet label. Called every frame, so it writes only what moved by
@@ -2519,27 +2802,48 @@ export class Shell implements System {
     applyPlanet(galaxyId.split('~')[0], world?.seed, world?.nameSeed !== undefined ? { nameSeed: world.nameSeed } : {})
   }
   private labelCaption(chip: HTMLButtonElement, text: { name: string; biome: string }): void {
+    const key = this.galaxyWorldKeys.get(chip.dataset.world!)
+    if (this.twins) {
+      if (key) {
+        key.textContent = text.name
+        key.setAttribute('aria-label', `${text.name} · Public and shared${chip.title ? ` ${chip.title}` : ''}`)
+      }
+      return
+    }
     const label = `${text.name}, ${text.biome}${chip.title ? `: ${chip.title}` : ''}`
     chip.setAttribute('aria-label', label)
-    const key = this.galaxyWorldKeys.get(chip.dataset.world!)
     if (key) { key.textContent = text.name; key.setAttribute('aria-label', label) }
   }
   /** Labels follow the world in play: its name and seed, and which worlds can be chosen now. */
   private refreshGalaxyLabels(open: boolean): void {
     const current = currentPlanet().id
     for (const [id, chip] of this.galaxyChips) {
+      if (chip.dataset.twinFor) continue
       // The world in play is whatever the room says it is: its sphere and label follow.
       const world = this.galaxyWorlds.find(w => w.id === id)
       // Before entering, a public planet shows its canonical world (core/publicWorlds.ts), not the
       // world this page happened to start on; once in play, or in a private room, the world in play.
       if (world && id === current && !world.forming && (this.started || !isDefaultRoom(this.room))) {
         world.nameSeed = worldNameSeed.value
-        if (world.seed !== worldSeed.value) this.galaxy?.setSeed(id, worldSeed.value)
+        if (world.seed !== worldSeed.value) {
+          if (this.galaxy) this.galaxy.setSeed(id, worldSeed.value)
+          else world.seed = worldSeed.value
+        }
       }
       const name = chip.querySelector('strong')!, text = world && planetLabelText(world)
       if (text && name.textContent !== text.name) {
         name.textContent = text.name
         this.labelCaption(chip, text)
+        const privateId = `${id}:private`
+        const privateChip = this.galaxyChips.get(privateId)
+        const twinName = privateChip?.querySelector('strong')
+        const privateLabel = `Your ${text.name} · Private to you`
+        if (twinName) twinName.textContent = privateLabel
+        const privateKey = this.galaxyWorldKeys.get(privateId)
+        if (privateKey) {
+          privateKey.textContent = privateLabel
+          privateKey.setAttribute('aria-label', `${privateLabel}, Friends can join by link`)
+        }
       }
       chip.classList.toggle('is-current', id === current); chip.classList.toggle('is-selected', id === current)
       chip.classList.toggle('is-locked', !open && id !== current)
@@ -2547,13 +2851,19 @@ export class Shell implements System {
   }
   /** The galaxy is the index; any other panel opens over it. */
   private galaxyFor(panel: string): void {
-    if (!this.galaxy) return
+    if (!this.galaxy && !this.twins) return
     const open = panel === 'index', editing = panel === 'advanced' && this.shapingCustom && this.advancedGroups !== undefined
     this.element.classList.toggle('is-shaping-world', editing)
-    this.galaxy.editing = editing
     this.element.classList.toggle('galaxy-open', open)
     this.element.querySelector<HTMLElement>('.galaxy-labels')!.inert = !open
-    this.element.querySelector<HTMLElement>('.galaxy-ui')!.hidden = false
+    const ui = this.element.querySelector<HTMLElement>('.galaxy-ui')!
+    ui.hidden = false
+    if (this.twins) {
+      ui.inert = !open
+      if (!open) this.closeTwinChooser()
+    }
+    if (!this.galaxy) return
+    this.galaxy.editing = editing
     if (open) this.galaxy.home()
     // Behind a panel the galaxy dims and holds still; behind the name form a little less,
     // since the world just chosen is the picture there.
@@ -2989,6 +3299,7 @@ export class Shell implements System {
   driveGlassFrame?: (playing: boolean, eligible: boolean) => void
 
   update(dt = 0): void {
+    if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
     if (this.tintTransition.update(dt)) this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false)
     this.touch.update()
     if (!this.menuVisible && this.minimap) {
@@ -3062,7 +3373,7 @@ export class Shell implements System {
   }
   dispose(): void {
     this.sessionChatUnsubscribe?.()
-    this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.inspector.dispose(); this.focusHud.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.inspector.dispose(); this.focusHud.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
 }
