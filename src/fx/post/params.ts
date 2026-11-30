@@ -62,6 +62,16 @@ export const postShaftReach = defineParam({ id: 'post.shaftReach', label: 'Sun s
 export const postGapShafts = defineParam({ id: 'post.gapShafts', label: 'Sun rays through gaps: extra strength', group: g, scope: c, default: 2, min: 1, max: 4, step: 0.05 })
 export const postGapContrast = defineParam({ id: 'post.gapContrast', label: 'Sun rays through gaps: extra contrast', group: g, scope: c, default: 1.75, min: 1, max: 3, step: 0.05 })
 export const postLowSun = defineParam({ id: 'post.lowSun', label: 'Extra shafts at low sun', group: g, scope: c, default: 0.6, min: 0, max: 3, step: 0.05 })
+/**
+ * The sun's glare: share of the light round the sun that is the lens's own glare from the sun's
+ * disc, so it goes when something covers the disc. The chain reads how much of the disc is seen
+ * (a 1x1 pass over full-resolution depth and the cloud at the sun); a vehicle passing in front
+ * dims the frame round the sun by up to this, and its struts and edges make it flicker. With the
+ * sun in clear view nothing changes. 0 is the look before 3008.
+ */
+export const postSunGlare = defineParam({ id: 'post.sunGlare', label: 'Sun glare lost when the sun is covered', group: g, scope: c, default: 0.55, min: 0, max: 0.9, step: 0.05 })
+/** How far the sun's glare reaches, in screen heights (it falls off exponentially). */
+export const postSunGlareReach = defineParam({ id: 'post.sunGlareReach', label: 'Sun glare reach (screen heights)', group: g, scope: c, default: 0.3, min: 0.05, max: 1, step: 0.01 })
 export const postFlare = defineParam({ id: 'post.flare', label: 'Lens streak and ghosts', group: g, scope: c, default: 0.5, min: 0, max: 2, step: 0.05 })
 
 export const postMotionBlur = defineParam({ id: 'post.motionBlur', label: 'Motion blur (shutter)', group: g, scope: c, default: 0.5, min: 0, max: 1.5, step: 0.05 })
@@ -76,7 +86,7 @@ export const postCloudDepth = defineParam({ id: 'post.cloudDepth', label: 'Cloud
 export const postAORadius = defineParam({ id: 'post.aoRadius', label: 'Ambient occlusion radius (m)', group: g, scope: c, default: 1.5, min: 0.2, max: 6, step: 0.1 })
 export const postContact = defineParam({ id: 'post.contact', label: 'Contact shadows', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 
-export const postDebug = defineParam({ id: 'post.debug', label: 'Debug view: 0 off, 1 occlusion, 2 contact shadows, 3 sun shaft openness', group: g, scope: c, default: 0, min: 0, max: 3, step: 1 })
+export const postDebug = defineParam({ id: 'post.debug', label: 'Debug view: 0 off, 1 occlusion, 2 contact shadows, 3 sun shaft openness (blue: sun disc seen)', group: g, scope: c, default: 0, min: 0, max: 3, step: 1 })
 export const postToneMap = defineParam({ id: 'post.toneMap', label: 'Tone mapping: 0 ACES, 1 AgX, 2 Neutral', group: g, scope: c, default: 0, min: 0, max: 2, step: 1 })
 
 
