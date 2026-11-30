@@ -35,6 +35,27 @@ export const hoverGrip = defineParam({id:'hover.grip',label:'Glide sideways grip
 export const hoverDrag = defineParam({id:'hover.drag',label:'Glide air drag',group:'Hovercraft',scope:'world',default:.2,min:.02,max:.6,step:.01})
 /** Lean into a turn at full steering, in degrees. */
 export const hoverBank = defineParam({id:'hover.bank',label:'Glide bank angle (deg)',group:'Hovercraft',scope:'world',default:12,min:0,max:35,step:1})
+/**
+ * Hills (the owner on v26.11.3006: "far too stupidly good at climbing hills"). The glide holds
+ * its clearance with a world-up support that follows the ground, and its thrust is level, so the
+ * support lifted the craft up any slope for free: it climbed a 30 degree ramp at its flat top
+ * speed and anything short of a wall. These put the climb's cost back. Slope gravity is the
+ * share of gravity's pull back down the slope while climbing (1 is what a frictionless cushion on
+ * the incline would feel, in level terms m g tan(grade)); slope slide the share while stopped or
+ * going downhill, so a parked craft creeps rather than runs away; climb limit the grade, in
+ * degrees, at which the cushion spills uphill and the thrust's climbing part is gone, fading in
+ * from two thirds of it.
+ */
+export const hoverSlopeGravity = defineParam({id:'hover.slopeGravity',label:'Glide slope gravity (climbing)',group:'Hovercraft',scope:'world',default:1,min:0,max:2,step:.05})
+export const hoverSlopeSlide = defineParam({id:'hover.slopeSlide',label:'Glide slope slide (stopped or downhill)',group:'Hovercraft',scope:'world',default:.25,min:0,max:1,step:.05})
+export const hoverClimbLimit = defineParam({id:'hover.climbLimit',label:'Glide climb limit (deg)',group:'Hovercraft',scope:'world',default:40,min:10,max:90,step:1})
+/**
+ * Lean into thrust (the owner on v26.11.3006: "roll forward and backward a bit when I apply
+ * forward or reverse throttle"): the levelling target dips the nose this many degrees at full
+ * throttle and lifts it as much under brakes or reverse, eased over the lean time.
+ */
+export const hoverThrottlePitch = defineParam({id:'hover.throttlePitch',label:'Glide throttle pitch (deg)',group:'Hovercraft',scope:'world',default:4,min:0,max:12,step:.5})
+export const hoverThrottlePitchTime = defineParam({id:'hover.throttlePitchTime',label:'Glide throttle pitch ease (s)',group:'Hovercraft',scope:'world',default:.35,min:.05,max:1.5,step:.05})
 /** Handling presets for the Hovercraft's Handling dropdown. Default is the settings above. */
 const HOVER_HANDLING = ['hover.assist', 'hover.turnRate', 'hover.grip', 'hover.drag', 'hover.thrust', 'hover.brakeTime']
 export const HOVER_PRESETS = definePresets('Hovercraft', [
@@ -82,6 +103,17 @@ export class Hovercraft extends Vehicle {
   clearanceCorrections = 0
   private lastDistance = 0
   private targetHeight = 0
+  /** Throttle lean as drawn into the levelling target: tangent of the pitch, nose down positive. */
+  private lean = 0
+  /**
+   * How hard the cushion is working this step beyond holding the craft up, in weights: the
+   * support's excess over gravity (a landing, a bump, the foot of a hill) plus the climb's
+   * slope pull. Drives the maglev pads' flare; 0 on craft this machine does not simulate.
+   */
+  private cushionPush = 0
+  /** The pads' extra effort, each, from the rendered pose and the cushion (GameHover.update). */
+  private readonly padPush = [0, 0, 0, 0]
+  private readonly padPoint = new THREE.Vector3()
 
   constructor(game: Game, terrain: Terrain, position: THREE.Vector3, heading = 0) {
     super(game,terrain,position,heading)
@@ -207,6 +239,16 @@ export class Hovercraft extends Vehicle {
       // Damp relative to the rising ground, so a sustained climb does not consume hover clearance.
       const accel=Math.max(0,Math.min(45,-this.game.world.gravity.y+(target-distance)*spring-(v.y-surfaceVelocity)*damping))
       u.addForce(this.gA.set(0,accel*mass,0))
+      this.cushionPush=Math.max(0,accel+this.game.world.gravity.y)/Math.max(1,-this.game.world.gravity.y)
+    }else this.cushionPush=0
+    // The ground's rise per metre, level, uphill (its length is tan of the grade), while the cushion is on it.
+    const contact=under?THREE.MathUtils.clamp(1-(distance-target)/3,0,1):0
+    const uphill=this.gUp.set(0,0,0)
+    let grade=0
+    if(contact>0){
+      uphill.addScaledVector(forward,((heights[0]+heights[1])-(heights[2]+heights[3]))/5.2).addScaledVector(right,((heights[1]+heights[3])-(heights[0]+heights[2]))/4)
+      grade=Math.min(uphill.length(),2.75)
+      if(grade>1e-4)uphill.normalize();else grade=0
     }
     const horizontal=this.gB.set(v.x,0,v.z)
     if(this.input.brakes){
@@ -214,12 +256,30 @@ export class Hovercraft extends Vehicle {
       const decay=Math.exp(-Math.LN10*dt/hoverBrakeTime.value)
       u.setVelocity(this.gA.set(v.x*decay,v.y,v.z*decay))
     }else{
-      u.addForce(this.gA.copy(forward).multiplyScalar(Math.max(0,this.input.y)*hoverThrust.value))
+      const thrust=this.gA.copy(forward).multiplyScalar(Math.max(0,this.input.y)*hoverThrust.value)
+      if(grade>0){
+        // Past two thirds of the climb limit the cushion spills uphill and the thrust's climbing part fades out.
+        const limit=hoverClimbLimit.value*Math.PI/180,angle=Math.atan(grade)
+        const keep=THREE.MathUtils.clamp((limit-angle)/(limit/3),0,1),up=thrust.dot(uphill)
+        if(up>0)thrust.addScaledVector(uphill,-up*(1-keep)*contact)
+      }
+      u.addForce(thrust)
       u.addForce(this.gA.copy(right).multiplyScalar(-horizontal.dot(right)*mass*hoverGrip.value))
       u.addForce(horizontal.multiplyScalar(-mass*hoverDrag.value))
     }
+    if(grade>0){
+      // Gravity back down the slope, level: full while climbing, the slide share stopped or going down.
+      const climbing=THREE.MathUtils.clamp(this.gW.set(v.x,0,v.z).dot(uphill)/.2,0,1)
+      const share=hoverSlopeSlide.value+(hoverSlopeGravity.value-hoverSlopeSlide.value)*climbing
+      const pull=-this.game.world.gravity.y*grade*share*contact
+      u.addForce(this.gA.copy(uphill).multiplyScalar(-pull*mass))
+      if(climbing>0)this.cushionPush+=pull*climbing/Math.max(1,-this.game.world.gravity.y)
+    }
+    // Lean into thrust: nose down under throttle, up under brakes or reverse, eased.
+    const leanTarget=Math.tan(hoverThrottlePitch.value*Math.PI/180)*(this.input.brakes?-1:THREE.MathUtils.clamp(this.input.y,-1,1))
+    this.lean+=(leanTarget-this.lean)*(1-Math.exp(-dt/hoverThrottlePitchTime.value))
     // Follow gentle terrain pitch and bank into a turn (12 degrees by default), even over a jump.
-    const pitch=under?THREE.MathUtils.clamp(((heights[2]+heights[3])-(heights[0]+heights[1]))/5.2,-.3,.3):0
+    const pitch=(under?THREE.MathUtils.clamp(((heights[2]+heights[3])-(heights[0]+heights[1]))/5.2,-.3,.3):0)+this.lean
     const desiredUp=this.gB.set(0,1,0).addScaledVector(forward,pitch).addScaledVector(right,this.input.x*Math.tan(hoverBank.value*Math.PI/180)).normalize()
     const up=this.gUp.set(0,1,0).applyQuaternion(q),w=this.gW.copy(this.body.angvel())
     const error=this.gA.copy(up).cross(desiredUp)
@@ -278,7 +338,18 @@ export class Hovercraft extends Vehicle {
     super.update(dt,alpha)
     const rest=this.zorbed
     const at=this.object.position
-    this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&this.input.brakes,!rest,dt,at.y-this.surface(at.x,at.z))
+    // Each pad's extra effort: how far it sits below its resting height over the ground, plus the
+    // cushion's work this step shared toward the pads nearest the ground.
+    const ports=this.study.liftPorts,rise=this.study.padRest,push=this.padPush
+    for(let i=0;i<4;i++){
+      const port=ports[i]
+      if(!port||rest){push[i]=0;continue}
+      const w=this.padPoint.set(port.x,port.y,port.z).applyQuaternion(this.object.quaternion).add(at)
+      const low=THREE.MathUtils.clamp((hoverClearance.value+rise-(w.y-this.surface(w.x,w.z)))/1.2,0,1.5)
+      push[i]=low+this.cushionPush*(.6+low)
+    }
+    if(this.body.isKinematic()||this.zorbed)this.cushionPush=0
+    this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&this.input.brakes,!rest,dt,at.y-this.surface(at.x,at.z),push)
     // Interpolating two valid poses can cut through a sharp crest; keep the rendered hull clear too.
     if(hoverAssist.value){const c=this.hullClearance(this.object.position,this.object.quaternion);if(c<HULL_GUARD&&HULL_GUARD-c<=HULL_GUARD_REACH)this.object.position.y+=HULL_GUARD-c}
   }
@@ -290,6 +361,7 @@ export class Hovercraft extends Vehicle {
   override resetForWorld(): void {
     super.resetForWorld()
     this.clearanceCorrections = 0
+    this.lean = 0; this.cushionPush = 0
     this.configureChassis()
     this.study.resetMotion()
   }

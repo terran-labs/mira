@@ -15,7 +15,37 @@ import { defineParam } from '../../../shared/params'
 /** Used while thruster.accentColor is off; on, the glow takes the craft's accent colour. */
 export const hoverGlowHue = defineParam<number>({ id: 'hover.glowHue', label: 'Lift and thrust glow colour (hue)', group: 'Hovercraft', scope: 'world', default: 190, min: 0, max: 360, step: 1 })
 export const hoverGlowStrength = defineParam<number>({ id: 'hover.glowStrength', label: 'Rear thrust glow strength', group: 'Hovercraft', scope: 'world', default: 1.3, min: 0, max: 3, step: .05 })
-export const hoverLiftStrength = defineParam<number>({ id: 'hover.liftStrength', label: 'Hover pad field strength', group: 'Hovercraft', scope: 'world', default: .4, min: 0, max: 2, step: .05 })
+/** The pad fields' calm glow at rest. Raised from 0.4 on v26.11.3006 (the owner: "glow more"). */
+export const hoverLiftStrength = defineParam<number>({ id: 'hover.liftStrength', label: 'Hover pad field strength', group: 'Hovercraft', scope: 'world', default: .6, min: 0, max: 2, step: .05 })
+/**
+ * The pads flare as they push off the ground (the owner on v26.11.3006: "animate more when
+ * they're actively pushing off of terrain"). Each pad's effort, from how far it sits below its
+ * resting height and how hard the cushion is working (Hovercraft.update), times the response
+ * is how much brighter it glows, how much further its rings bob and how deeply it pulses, at the
+ * pulse rate. Smoothing is the time a flare takes to build; it settles three times slower.
+ */
+export const hoverPadResponse = defineParam<number>({ id: 'hover.padResponse', label: 'Hover pad push response', group: 'Hovercraft', scope: 'world', default: 1.4, min: 0, max: 4, step: .05 })
+export const hoverPadSmoothing = defineParam<number>({ id: 'hover.padSmoothing', label: 'Hover pad push smoothing (s)', group: 'Hovercraft', scope: 'world', default: .12, min: .02, max: 1, step: .01 })
+export const hoverPadPulse = defineParam<number>({ id: 'hover.padPulse', label: 'Hover pad push pulse rate (per s)', group: 'Hovercraft', scope: 'world', default: 2.4, min: 0, max: 8, step: .1 })
+/**
+ * The rear thrust cone's ease (the owner on v26.11.3006: "animate much more smoothly, both in
+ * terms of intensity and direction"): critically damped settling times, in seconds, for its
+ * length and strength with throttle and for its swing with steering. The rudder vanes follow it.
+ */
+export const hoverThrustEase = defineParam<number>({ id: 'hover.thrustEase', label: 'Rear thrust ease, intensity (s)', group: 'Hovercraft', scope: 'world', default: .3, min: 0, max: 1.5, step: .02 })
+export const hoverVectorEase = defineParam<number>({ id: 'hover.vectorEase', label: 'Rear thrust ease, direction (s)', group: 'Hovercraft', scope: 'world', default: .25, min: 0, max: 1.5, step: .02 })
+
+/**
+ * One critically damped step toward `target` over `time` seconds: exact for any frame length,
+ * so it eases alike at 30 and 144 frames a second. `state` holds the value and its rate.
+ */
+function ease(state: { x: number; v: number }, target: number, time: number, dt: number): number {
+  if (time <= 0) { state.x = target; state.v = 0; return target }
+  if (dt <= 0) return state.x
+  const w = 2 / time, e = Math.exp(-w * dt), x = state.x - target, k = (state.v + w * x) * dt
+  state.x = target + (x + k) * e; state.v = (state.v - w * k) * e
+  return state.x
+}
 export const hoverLiftReach = defineParam<number>({ id: 'hover.liftReach', label: 'Hover pad field depth (m)', group: 'Hovercraft', scope: 'world', default: .38, min: .12, max: 1.2, step: .02 })
 /** The rings' drift down the pad fields, rings per second. 0 since the rings bob instead (issue 9). */
 export const hoverRingSpeed = defineParam<number>({ id: 'hover.ringSpeed', label: 'Hover pad field pulse speed', group: 'Hovercraft', scope: 'world', default: 0, min: 0, max: 4, step: .05 })
@@ -57,7 +87,13 @@ export class GameHover {
   /** The exhaust: one draw on the shared thruster program, shown at every level. */
   readonly plume: JetPlume
   private readonly rear: { x: number; y: number; z: number; r: number; ry: number }
-  private readonly liftPorts: { x: number; y: number; z: number; r: number; rz: number }[]
+  /** The four hover pads in the craft's frame, where the pad fields hang. */
+  readonly liftPorts: { x: number; y: number; z: number; r: number; rz: number }[]
+  /** Eased rear thrust (throttle 0..1) and its swing (radians). */
+  private readonly thrust = { x: 0, v: 0 }
+  private readonly swing = { x: 0, v: 0 }
+  /** Each pad's smoothed push, as drawn. */
+  private readonly pads = [0, 0, 0, 0]
 
   /** Shared exhaust geometry for this hovercraft design: rear plume plus four pad fields. */
   private geometry(): THREE.BufferGeometry {
@@ -100,6 +136,8 @@ export class GameHover {
     this.levels.forEach((h, i) => { h.object.visible = i === level })
   }
   get detail(): 0 | 1 | 2 { return this.level }
+  /** The pads' height in the craft's frame: at rest they hang this far above the glide's clearance. */
+  get padRest(): number { return this.liftPorts.reduce((y, p) => y + p.y, 0) / Math.max(1, this.liftPorts.length) }
 
   /**
    * The exhaust's look and levels. Lift effort grows with throttle; the rings reach the ground
@@ -109,7 +147,7 @@ export class GameHover {
   private exhaust(throttle: number, running: number, ground: number): void {
     const rearLength = .4 + .55 * throttle
     const rearStrength = (.4 + .95 * throttle) * hoverGlowStrength.value * running
-    this.plume.setLook({ hue: hoverGlowHue.value, length: 1, brightness: 1, heat: .08, diamonds: 0, pinch: 0, sheath: .6, flicker: .15, ...HOVER_PORT_LOOK, portSpeed: hoverRingSpeed.value, bob: { rate: hoverRingBobRate.value, spread: hoverRingBobSpread.value, amount: hoverRingBobAmount.value, seed: hoverRingBobSeed.value } })
+    this.plume.setLook({ hue: hoverGlowHue.value, length: 1, brightness: 1, heat: .08, diamonds: 0, pinch: 0, sheath: .6, flicker: .15, ...HOVER_PORT_LOOK, portSpeed: hoverRingSpeed.value, bob: { rate: hoverRingBobRate.value, spread: hoverRingBobSpread.value, amount: hoverRingBobAmount.value, seed: hoverRingBobSeed.value }, portPulse: hoverPadPulse.value })
     // Four compact pad fields sit directly under the hover pads and compress gently near terrain.
     const near = Math.max(0, Math.min(1, 1 - (ground - 1) / 3))
     const designed = HOVER_SHAPE.port * PORT_RX
@@ -119,21 +157,34 @@ export class GameHover {
   }
 
   /**
-   * Steering in -1..1, throttle in 0..1, and the hull's height above the ground in metres.
-   * Only the visible level is touched.
+   * Steering in -1..1, throttle in 0..1, the hull's height above the ground in metres, and how
+   * hard each pad is pushing this frame (0 at rest). The rear cone eases to throttle and
+   * steering and the pads to their push. Only the visible level is touched.
    */
-  update(steer: number, throttle: number, braking: boolean, running = true, dt = 0, ground = 2.5): void {
-    this.exhaust(throttle, running ? 1 : 0, ground)
-    this.plume.setVector(0, steer * .35, 0)
+  update(steer: number, throttle: number, braking: boolean, running = true, dt = 0, ground = 2.5, push?: readonly number[]): void {
+    const step = Math.max(0, Math.min(dt, .1))
+    const eased = Math.max(0, Math.min(1, ease(this.thrust, running ? throttle : 0, hoverThrustEase.value, step)))
+    const yaw = ease(this.swing, steer * .35, hoverVectorEase.value, step)
+    this.exhaust(eased, running ? 1 : 0, ground)
+    this.plume.setVector(0, yaw, 0)
+    const pads = this.pads
+    for (let i = 0; i < 4; i++) {
+      const target = running ? (push?.[i] ?? 0) * hoverPadResponse.value : 0
+      const time = hoverPadSmoothing.value * (target > pads[i] ? 1 : 3)
+      if (step > 0) pads[i] += (target - pads[i]) * (1 - Math.exp(-step / time))
+    }
+    this.plume.setPortPush(pads[0], pads[1], pads[2], pads[3])
     const h = this.levels[this.level]
-    if (this.level === 0) { h.setVector(steer * .35); h.fan?.update(dt, throttle, running) }
-    if (this.level < 2) { h.setThrottle(throttle, running); h.setLights(running, braking) }
+    if (this.level === 0) { h.setVector(yaw); h.fan?.update(dt, eased, running) }
+    if (this.level < 2) { h.setThrottle(eased, running); h.setLights(running, braking) }
   }
 
   resetMotion(): void {
     // Geometry and showroom shading share distance hysteresis. Keep their last
     // selections together when this parked model returns near the boundary.
     this.plume.setVector(0, 0, 0)
+    this.thrust.x = this.thrust.v = this.swing.x = this.swing.v = 0
+    this.pads.fill(0); this.plume.setPortPush(0, 0, 0, 0)
     for (const h of this.levels) {
       h.setVector(0)
       h.setThrottle(0, true)

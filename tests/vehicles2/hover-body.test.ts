@@ -61,10 +61,12 @@ describe('the generated hovercraft body', () => {
     camera.position.set(60, 3, 0); v.update(.02, 1); expect(visible()).toEqual([false, true, false])
     camera.position.set(300, 3, 0); v.update(.02, 1); expect(visible()).toEqual([false, false, true])
     v.isLocal = true; v.update(.02, 1); expect(visible()).toEqual([true, false, false])
-    v.input.x = 1; v.update(.02, 1)
+    // The cone and vanes ease to the steering (hover.vectorEase), so give them two seconds of frames.
+    const settle = () => { for (let i = 0; i < 100; i++) v.update(.02, 1) }
+    v.input.x = 1; settle()
     if (s.levels[0].thruster.children.length) expect(s.levels[0].thruster.rotation.y).toBeCloseTo(.35)
     expect((s.plume.mesh.userData.plumeVector as T.Vector3).y).toBeCloseTo(.35)
-    v.input.x = -1; v.update(.02, 1)
+    v.input.x = -1; settle()
     if (s.levels[0].thruster.children.length) expect(s.levels[0].thruster.rotation.y).toBeCloseTo(-.35)
     expect((s.plume.mesh.userData.plumeVector as T.Vector3).y).toBeCloseTo(-.35)
     v.input.x = 1; v.update(.02, 1)
@@ -123,12 +125,12 @@ describe('the generated hovercraft body', () => {
     // and lift strengths, which the shader multiplies every light by.
     const glow = () => { const [, rear, , lift] = s.plume.levels; return [rear, lift] }
     v.input.x = 1; v.input.y = 1; v.input.brakes = true
-    v.update(.02, 1)
+    for (let i = 0; i < 100; i++) v.update(.02, 1)
     expect(s.levels[0].thruster.rotation.y).toBeCloseTo(.35)
     expect((s.plume.mesh.userData.plumeVector as T.Vector3).y).toBeCloseTo(.35)
     expect(glow().length).toBeGreaterThan(0)
     expect(glow().every(n => n > 0)).toBe(true)
-    v.input.zorb = true; h.step(v, 100); v.update(.02, 1)
+    v.input.zorb = true; h.step(v, 100); for (let i = 0; i < 100; i++) v.update(.02, 1)
     expect(v.zorbed).toBe(true)
     expect(s.levels[0].thruster.rotation.y).toBeCloseTo(0)
     expect(glow().every(n => n === 0)).toBe(true)
@@ -317,10 +319,17 @@ describe('shared thruster shader and pad hover fields', () => {
     try {
       expect(params.get('hover.liftLayout')).toBeUndefined()
       expect(hover.plume.mesh.material).toBe(jet.plume.mesh.material)
+      // The rear cone eases toward the steering and throttle: one frame moves it part way, never
+      // past, and two seconds of frames settle it (no snapping, the owner on v26.11.3006).
+      const yaw = () => (hover.plume.mesh.userData.plumeVector as T.Vector3).y
       hover.update(0.25, 0.8, false, true, 0.02, 2.2)
-      expect((hover.plume.mesh.userData.plumeVector as T.Vector3).y).toBeCloseTo(0.25 * 0.35)
-      hover.update(-0.25, 0.8, false, true, 0.02, 2.2)
-      expect((hover.plume.mesh.userData.plumeVector as T.Vector3).y).toBeCloseTo(-0.25 * 0.35)
+      expect(yaw()).toBeGreaterThan(0); expect(yaw()).toBeLessThan(0.25 * 0.35 * .5)
+      const length = hover.plume.levels[0]
+      for (let i = 0; i < 100; i++) hover.update(0.25, 0.8, false, true, 0.02, 2.2)
+      expect(yaw()).toBeCloseTo(0.25 * 0.35)
+      expect(hover.plume.levels[0]).toBeGreaterThan(length)
+      for (let i = 0; i < 100; i++) hover.update(-0.25, 0.8, false, true, 0.02, 2.2)
+      expect(yaw()).toBeCloseTo(-0.25 * 0.35)
       const geom = hover.plume.mesh.geometry
       const pos = geom.getAttribute('position')
       const plume = geom.getAttribute('plume')
