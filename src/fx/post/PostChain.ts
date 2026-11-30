@@ -54,6 +54,7 @@ import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/s
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
 import { underwaterAmountForCamera } from '../../world/water/underwater'
+import { lensCoverNow, screenMedium } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
 import { motionBlurred } from './motion'
 import { params, type Param, type ParamValue } from '../../../shared/params'
@@ -373,7 +374,10 @@ export class PostChain {
     // v26.11.1713, on an iPhone at the bed of a desert lake). They fade out over the first part
     // of the scene fog's own eased crossing, so they are gone before the medium is thick and
     // come back as the lens clears the surface: no pop, and nothing is drawn below.
-    const dry = rayDryness(underwaterAmountForCamera(camera), RAY_WET_FADE)
+    // With the lens at a surface the medium is decided per pixel (drawnSurface.ts screenMedium):
+    // the rays are drawn unless the whole near plane is in the liquid, and stop at the waterline.
+    const cover = lensCoverNow(camera as THREE.PerspectiveCamera)
+    const dry = rayDryness(cover === null ? underwaterAmountForCamera(camera) : cover === 'under' ? 1 : 0, RAY_WET_FADE)
     const sunVis = this.updateSun(camera, renderer) * dry
     // The rays: drawn here as far as the sun is on screen and post effects are not faded, and
     // by the sky's cheap form for the rest, so the two always add to the set strength in open
@@ -895,8 +899,10 @@ export class PostChain {
       const volume: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs })
       cloudCover = volume
       // Capture the scene camera, not the fullscreen pass camera used by the composite.
-      // Surface crossings update only this uniform and preserve the pipeline graph.
-      const visibility = uniform(1).setGroup(renderGroup).onRenderUpdate(() => 1 - underwaterAmountForCamera(camera))
+      // Surface crossings update only uniforms and preserve the pipeline graph. At a surface the
+      // clouds stop per pixel at the waterline (drawnSurface.ts screenMedium).
+      const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
+      const visibility = float(1).sub(screenMedium(uv(), u.projInv, u.camWorld, wholeLens))
       const composite: N = compositeClouds(color, volume, depth, u.projInv, visibility)
       disposables.push(volume, composite)
       color = composite
@@ -1039,7 +1045,10 @@ export class PostChain {
       const lumWeights = vec3(0.2126, 0.7152, 0.0722)
       const share = min(dot(here.rgb, lumWeights).div(max(dot(hdr, lumWeights), 1e-6)), 1)
       const additive = step(0, swing).mul(float(1).sub(solid))
-      const moved = mix(hdr.mul(swing.mul(share)), here.rgb.mul(swing), additive)
+      // Light through air: at a surface the rays stop per pixel at the waterline (the whole-lens
+      // case is the CPU's dryness, already in u.shafts).
+      const inAir = float(1).sub(screenMedium(at, u.projInv, u.camWorld, float(0)))
+      const moved = mix(hdr.mul(swing.mul(share)), here.rgb.mul(swing), additive).mul(inAir)
       // No channel reaches the tone mapper below zero.
       hdr = max(hdr.add(moved), vec3(0))
 
@@ -1066,7 +1075,9 @@ export class PostChain {
           const tint = vec3(0.75, 0.88, 1.0)
           return sunLight.mul(tint.mul(streak).mul(0.35).add(ghosts.mul(2.2)))
         })
-        hdr = hdr.add(flare().mul(u.flare).mul(u.sunVis).div(u.exposure))
+        // A sun seen from under the line throws no flare; above it, as in air.
+        const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
+        hdr = hdr.add(flare().mul(u.flare).mul(u.sunVis).mul(sunInAir).div(u.exposure))
       }
     }
 

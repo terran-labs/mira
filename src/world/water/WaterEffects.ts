@@ -20,6 +20,7 @@ import { camMode } from '../../core/ChaseCamera'
 import { easeWake, submergedFraction, verticalHalfExtent, wakePresence } from './waterEffectsMath'
 import { AcrossSurface, trackedAcrossWater } from './acrossSurface'
 import { syncWaterHalves } from './sideOfSurface'
+import { lensCoverNow } from './drawnSurface'
 
 /** Heights (m) of a hovercraft's hull and of a jet above the liquid where they stop disturbing it. */
 const HOVER_REACH=6,JET_REACH=5
@@ -173,7 +174,11 @@ export class WaterEffects implements System {
       const at=(x:number,z:number)=>kind?terrain.liquidHeightAt?.(x,z)??-Infinity:-Infinity
       const surface=at(c.x,c.z),e=.25,sx=(at(c.x+e,c.z)-at(c.x-e,c.z))/(2*e),sz=(at(c.x,c.z+e)-at(c.x,c.z-e))/(2*e)
       this.waterline.update(game.camera,surface,kind,this.underwater.tintColour,dt,lensWash(this.lens),Number.isFinite(sx)?sx:0,Number.isFinite(sz)?sz:0)
-      const medium=cameraMedium();this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
+      // At a surface the view is split per pixel (drawnSurface.ts): the motes hang below the line
+      // as soon as any of the lens is in the liquid, and never above it.
+      const medium=cameraMedium(),cover=lensCoverNow(game.camera)
+      if(cover==='split'||cover==='under')this.motes.update(kind,1,this.underwater.tintColour,surface)
+      else this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
     }
     this.trailBubbles(dt)
     this.sinkInLava()

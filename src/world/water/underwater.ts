@@ -16,6 +16,11 @@
  * All of it lives in the scene's fog node, which every material evaluates for its own pixels,
  * so there is no extra pass and nothing new to compile on a crossing: the medium blends in by
  * uniforms only.
+ *
+ * At a surface (within LENS_BAND of the sea, a lake, a river or lava) the medium is decided per
+ * pixel where its sight line leaves the lens (drawnSurface.ts mediumHere): a half-submerged lens
+ * shows a split frame, the water's fog, tint and dimmed light below the line and the air above.
+ * There the light's dimming is applied per pixel in the fog node instead of to the lights.
  */
 import * as T from 'three/webgpu'
 import {
@@ -28,7 +33,7 @@ import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
 import { cameraInWater, liquidDaylight } from './daylight'
-import { lensBlend, lensNearSeaNow, mediumHere, setLensCamera } from './drawnSurface'
+import { LENS_BAND, drawnSeaNearNow, lensBlend, lensNearSeaNow, mediumHere, setLensCamera, setLensPlane, waterSplitView } from './drawnSurface'
 import { waterClarity } from './params'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp } from './waterEffectsMath'
@@ -96,6 +101,8 @@ export class Underwater {
   private seaHue = uniform(new T.Vector3(0.05, 1, 0.93))
   /** Per-metre loss along a sight line through water seen from above: 2.3 / water.clarity. */
   private columnLoss = uniform(0.23)
+  /** The water's light transmission, applied per pixel while the medium is decided per pixel; else 1. */
+  private pixelTransmission = uniform(1)
   private readonly fogNode: T.Node
   private readonly savedFog: T.Scene['fogNode']
   private savedEnvironment = 1
@@ -108,12 +115,12 @@ export class Underwater {
   constructor(private game: Game, private terrain: Terrain) {
     const surfaceLook = underwaterLook(0)
     this.tint.value.setRGB(surfaceLook.red, surfaceLook.green, surfaceLook.blue)
-    for (const u of [this.tint, this.extinction, this.blend, this.lava, this.causticLevel, this.causticGain, this.sunDirection, this.seaHue, this.columnLoss]) {
+    for (const u of [this.tint, this.extinction, this.blend, this.lava, this.causticLevel, this.causticGain, this.sunDirection, this.seaHue, this.columnLoss, this.pixelTransmission]) {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
     this.savedFog = game.scene.fogNode
     const air = (this.savedFog ?? output) as T.Node<'vec4'>
-    const { tint, extinction, blend, lava, causticLevel, causticGain, sunDirection, seaHue, columnLoss } = this
+    const { tint, extinction, blend, lava, causticLevel, causticGain, sunDirection, seaHue, columnLoss, pixelTransmission } = this
     this.fogNode = Fn(() => {
       const p = positionWorld
       // The medium this pixel is seen from: the lens-wide blend, or per pixel at the near plane
@@ -140,7 +147,9 @@ export class Underwater {
         const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
         caustic.assign(lines.mul(lines).mul(patch).mul(near).mul(causticGain).mul(sunUp).mul(1.8))
       })
-      const lit = output.rgb.mul(caustic.add(1))
+      // At a surface the lights are not dimmed for the whole frame: the pixels below the line
+      // take the water's transmission here (1 elsewhere, where the lights carry it).
+      const lit = output.rgb.mul(caustic.add(1)).mul(mix(float(1), pixelTransmission, here))
       // Seen from above the surface, anything under it is seen through the water column: each
       // channel loses light at its own rate (red fastest in a turquoise sea), so the bed of a
       // shallow lagoon reads clear and tinted, deeper water saturates to the planet's colour,
@@ -245,6 +254,7 @@ export class Underwater {
     const surface = waterUnderwater.value && kind ? this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity : -Infinity
     const depth = surface - p.y
     const wet = Number.isFinite(depth) && depth > 0
+    const split = this.lensPlane(kind, surface)
     // The look deepens over the first 0.45 m below the lens, eased, and follows at a bounded
     // rate, so it arrives with the camera during the one-second crossing.
     const target = Math.max(wet ? underwaterRamp(depth) : 0, Number.isFinite(depth) && kind === 'water' ? wash * 0.6 : 0)
@@ -272,7 +282,8 @@ export class Underwater {
     this.settings.daylight = 1 - 0.7 * night
     liquidDaylight.value = this.settings.daylight
     const look = underwaterLook(Math.max(0, Number.isFinite(depth) ? depth : 0), this.settings)
-    if (wet && kind === 'lava') {
+    // At a lava surface the pixels below the line see lava even while the lens centre is above it.
+    if (kind === 'lava' && (wet || split)) {
       this.lava.value = 1
       this.tint.value.setRGB(LAVA_GLOW.x, LAVA_GLOW.y, LAVA_GLOW.z)
       this.extinction.value = 2.3 / LAVA_VISIBILITY
@@ -286,7 +297,8 @@ export class Underwater {
     // Caustics under the camera's water, or on the bed of a water sea seen from above it.
     // A frozen sea is ice, not water: no caustics on what lies under it.
     const seaIsWater = Number(params.get('world.seaKind')?.value ?? 0) === 1 && params.get('world.seaFrozen')?.value !== true
-    this.causticLevel.value = wet && kind === 'water' ? surface : seaIsWater ? seaLevel() : -1e9
+    // At a lake's surface its own level: the fog node measures the water a sight line crosses from it.
+    this.causticLevel.value = (wet || split) && kind === 'water' ? surface : seaIsWater ? seaLevel() : -1e9
     if (wet && kind === 'water') {
       const inland = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) > seaLevel() + 0.05
       setWaterSplitSurface(true, inland ? surface : seaLevel(), !inland && seaIsWater)
@@ -300,7 +312,10 @@ export class Underwater {
     this.seaHue.value.set(r / peak, g / peak, b / peak)
     this.columnLoss.value = 2.3 / Math.max(1, waterClarity.value)
     if (sky) { sky.underwaterAmount = this.blend.value; const c = this.tint.value; sky.underwaterTint.value.set(c.r, c.g, c.b) }
-    if (this.blend.value === 0 || this.lava.value === 1) return
+    // Per pixel at a surface: the fog node dims the pixels below the line, the lights stay whole.
+    const perPixel = lensNearSeaNow()
+    this.pixelTransmission.value = perPixel && this.lava.value === 0 ? look.transmission : 1
+    if (perPixel || this.blend.value === 0 || this.lava.value === 1) return
     const scene = this.game.scene
     const transmission = 1 + (look.transmission - 1) * this.blend.value
     this.savedEnvironment = scene.environmentIntensity
@@ -315,7 +330,30 @@ export class Underwater {
     this.active = true
   }
 
+  /**
+   * A lake, river, pool or lava surface within LENS_BAND of the lens: hand it to the per-pixel
+   * medium as a plane fitted where the lens is (the sea's own drawn surface keeps the lens unless
+   * this liquid is not the sea). True while it does.
+   */
+  private lensPlane(kind: 'water' | 'lava' | null, surface: number): boolean {
+    const camera = this.game.camera, p = camera.position
+    const tanHalf = Math.tan(((camera.fov ?? 60) * Math.PI) / 360)
+    const reach = (camera.near ?? 0.1) * Math.hypot(1, tanHalf, tanHalf * (camera.aspect || 1))
+    let on = waterSplitView.value && !!kind && Number.isFinite(surface) && Math.abs(p.y - surface) < LENS_BAND + reach
+    if (on && kind === 'water' && drawnSeaNearNow()) {
+      // The drawn sea decides the lens over the sea itself; a lake above sea level is its own.
+      on = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) > seaLevel() + 0.05
+    }
+    if (!on) { setLensPlane(false); return false }
+    const at = (x: number, z: number) => this.terrain.liquidHeightAt?.(x, z) ?? surface
+    const e = 0.25
+    const sx = (at(p.x + e, p.z) - at(p.x - e, p.z)) / (2 * e), sz = (at(p.x, p.z + e) - at(p.x, p.z - e)) / (2 * e)
+    setLensPlane(true, kind, p.x, p.z, surface, Number.isFinite(sx) ? sx : 0, Number.isFinite(sz) ? sz : 0, reach)
+    return lensNearSeaNow()
+  }
+
   dispose() {
+    setLensPlane(false)
     resetWaterSplitSurface()
     this.restore()
     cameraAmounts.delete(this.game.camera)
