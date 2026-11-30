@@ -20,6 +20,12 @@ export const impactLight = defineParam({ id: 'fx.impact.light', label: 'Impact g
 /** Radius of that light for Plasma Tag, m; Thunder's is three times it. */
 export const impactLightRadius = defineParam({ id: 'fx.impact.lightRadius', label: 'Impact light radius (m)', group, scope, default: 3, min: 0.5, max: 12, step: 0.25 })
 /** How long a scorch lasts, s; 0 for none. */
+/**
+ * How dark scorches burn, as a share of each gear's own darkness. 0.25 since 30 November 2026:
+ * the owner found the marks "far too dark" and asked for about a quarter of their opacity,
+ * blended into the ground and more irregular.
+ */
+export const impactScorchDark = defineParam({ id: 'fx.impact.scorchDark', label: 'Impact scorch darkness', group, scope, default: 0.25, min: 0, max: 1, step: 0.05 })
 export const impactScorch = defineParam({ id: 'fx.impact.scorch', label: 'Impact scorch (s)', group, scope, default: 6, min: 0, max: 30, step: 0.5 })
 /** Plasma Thunder's fireworks: the narrowest a star may draw, as a share of its distance (about 3 px at 0.0075), so a burst reads across the map and against a noon sky. */
 export const fireworkWidth = defineParam({ id: 'fx.fireworks.width', label: 'Firework star width (share of distance)', group, scope, default: 0.0075, min: 0.002, max: 0.02, step: 0.0005 })
