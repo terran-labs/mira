@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { setWeatherClock } from '../../src/world/weather/wind'
 import { configureWorldWater } from '../../src/world/terrain/ProceduralTerrain'
 import { fieldOffset, liquidWavesAt, type LiquidBody } from '../../src/world/water/liquidWaves'
 
@@ -15,6 +16,10 @@ const heights = (body: LiquidBody, size: number) => {
  * so two players on the same world must compute the same surface, and it must wrap at the seam.
  */
 describe('liquid waves follow the world they are on', () => {
+  // Inland waves turn with the wind, which reads the room clock. In play every player shares
+  // that clock; here it would be wall time, which ticks between the two samples.
+  beforeAll(() => setWeatherClock(() => 1000))
+  afterAll(() => setWeatherClock(() => Date.now() / 1000))
   it('tile at a new world\'s seam after a change of planet size', () => {
     configureWorldWater(2048, 7)
     configureWorldWater(3072, 7)
