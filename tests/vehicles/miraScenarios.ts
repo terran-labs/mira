@@ -377,3 +377,31 @@ export const arrive = async (how: 'spawn' | 'respawn' | 'switch' | 'remote') => 
   m.dispose()
   return { hop: Math.max(...ys.slice(low)) - rest, readout: b.heightAboveSurface(), wheels: b.wheelsGrounded, rest }
 }
+
+/**
+ * A handbrake turn from a cruise at `v`: Shift tapped for `hold` seconds with `steer` and
+ * `throttle` held, steering kept for 0.5 s more, then let go for 3 s. Course change at the end
+ * of the steering (degrees), the largest slide angle, the speed kept, and whether the slide is
+ * over 3 s after letting go. `shift` false runs the same without Shift, for comparison.
+ */
+export const handbrakeTurn = async (v: number, steer: number, throttle: number, shift = true, hold = 0.6) => {
+  const { bed, b } = await cruise(v)
+  const l0 = b.body.linvel(), c0 = Math.atan2(l0.x, -l0.z)
+  const steerEnd = hold + 0.5
+  let t = 0, worstSlip = 0, course = 0, kept = 0, upright = 1, endSlip = 0
+  bed.run(steerEnd + 3, () => {
+    t += FIXED_DT
+    b.input.x = t <= steerEnd ? steer : 0; b.input.y = throttle; b.input.brakes = shift && t <= hold
+    const s = Math.abs(slip(b))
+    worstSlip = Math.max(worstSlip, s); endSlip = s
+    upright = Math.min(upright, axis(b, 0, 1, 0).y)
+    if (Math.abs(t - steerEnd) < FIXED_DT / 2) {
+      const l = b.body.linvel()
+      let d = Math.atan2(l.x, -l.z) - c0
+      d = Math.atan2(Math.sin(d), Math.cos(d))
+      course = Math.abs(d) * THREE.MathUtils.RAD2DEG
+      kept = Math.hypot(l.x, l.z) / v
+    }
+  })
+  return { course, worstSlip, kept, upright, endSlip }
+}

@@ -223,6 +223,28 @@ export const buggyFollowSmoothing = defineParam({
   id: 'buggy.followSmoothing', label: 'Counter-steer smoothing (s)', group: 'Buggy', scope: 'world',
   default: 0, min: 0, max: 1, step: 0.01,
 })
+/**
+ * Shift as a rear handbrake (owner, 30 November 2026: "holding Shift should be more like a rear
+ * axle handbrake that allows me to take turns at speed and drift around corners, especially when
+ * the throttle is also on"). Above buggy.handbrakeStop the rear wheels keep only this share of
+ * their grip, so the tail steps out, while the motor keeps driving the front wheels.
+ * Below it Shift is the full four-wheel brake, so it still stops and parks. 0 keeps the old
+ * four-wheel brake at every speed. Bots keep the four-wheel brake.
+ */
+export const buggyHandbrakeGrip = defineParam({
+  id: 'buggy.handbrakeGrip', label: 'Handbrake rear grip', group: 'Buggy', scope: 'world',
+  default: 0.5, min: 0, max: 1.5, step: 0.05,
+})
+/** Share of the slide-catching assists (counter-steer, fin, stability) the handbrake takes away while held. */
+export const buggyHandbrakeEase = defineParam({
+  id: 'buggy.handbrakeEase', label: 'Handbrake eases assists', group: 'Buggy', scope: 'world',
+  default: 0.5, min: 0, max: 1, step: 0.05,
+})
+/** Speed (m/s) below which Shift is the full brake rather than the rear handbrake. */
+export const buggyHandbrakeStop = defineParam({
+  id: 'buggy.handbrakeStop', label: 'Handbrake below this, full brake (m/s)', group: 'Buggy', scope: 'world',
+  default: 4, min: 0, max: 15, step: 0.5,
+})
 /** Most the counter-steer assist may swing the front wheels, degrees. Was a fixed 45. */
 export const buggyFollowMax = defineParam({
   id: 'buggy.followMax', label: 'Counter-steer limit (deg)', group: 'Buggy', scope: 'world',

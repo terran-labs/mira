@@ -107,6 +107,8 @@ export function escalationTrial(scenario: Hard, seed: number, limit = 600, log?:
     vehicles.push(h.kind === 'hovercraft' ? new Hovercraft(game, terrain, place(h.x, h.z), facing) : new MiraBuggy(game, terrain, place(h.x, h.z), facing))
   }
   for (const v of vehicles) v.isLocal = false
+  // Helpers are bot pilots, as in play (BotBrain); the stuck buggy is a person.
+  for (const v of vehicles) if (v !== stuck) v.botDriven = true
   if (extraMass) stuck.body.setAdditionalMass(extraMass, true)
   const BASE = 0xff00
   const idOf = (v: Vehicle) => BASE + vehicles.indexOf(v)

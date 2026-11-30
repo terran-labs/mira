@@ -142,7 +142,7 @@ export function trial(scenario: Scenario, seed: number, limit = 60, selfTry = 4,
   const kindOf = opts.rescuer ?? 'buggy'
   const facing = Math.atan2(stuckAt.x - start.x, stuckAt.z - start.z)
   const rescuer: Vehicle = kindOf === 'hovercraft' ? new Hovercraft(game, terrain, place(start, 0), facing) : kindOf === 'jet' ? new Jet(game, terrain, place(start, 0), facing) : new MiraBuggy(game, terrain, place(start, 0), facing)
-  rescuer.isLocal = false
+  rescuer.isLocal = false; rescuer.botDriven = true // a bot pilot drives it, as in play (BotBrain)
 
   const ids = new Map<number, Vehicle>([[0xff00, rescuer], [0xff01, stuck]])
   const gear = new BotGear(game, 0xff00, rescuer, {

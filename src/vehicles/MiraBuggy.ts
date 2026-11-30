@@ -19,7 +19,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
   buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyGrip,
-  buggyGripFade, buggyIdleHold, buggyNextGen, buggyPower, buggyRebound, buggyRegen, buggyRideHeight, buggyRearSteerFast, buggyShocks, buggySideGrip, buggySideHold, buggySlide, buggySpeed, buggyStability, buggySteerFollow, buggySteerLimit, buggySteerOverride, buggyFollowSmoothing, buggyFollowMax,
+  buggyGripFade, buggyIdleHold, buggyNextGen, buggyPower, buggyRebound, buggyRegen, buggyRideHeight, buggyRearSteerFast, buggyShocks, buggySideGrip, buggySideHold, buggySlide, buggySpeed, buggyStability, buggySteerFollow, buggySteerLimit, buggySteerOverride, buggyFollowSmoothing, buggyFollowMax, buggyHandbrakeGrip, buggyHandbrakeStop, buggyHandbrakeEase,
   buggyTraction, buggyTyreSize, buggyRoofGrip, buggyBodyGrip, buggySelfRightSpeed, buggySelfRightSpin,
 } from './buggyParams'
 import { applyLava, floatPoints, lavaThickness } from './lava'
@@ -302,6 +302,8 @@ export class MiraBuggy extends Vehicle {
   readonly inputRaw = new THREE.Vector4()
   /** Effective brake flag this step: the player's brakes or the idle auto brake. */
   brakes = false
+  /** Shift as a rear handbrake this step (buggy.handbrakeGrip): rear wheels locked, fronts driven. */
+  handbrake = false
   readonly hitDistance = [-1, -1, -1, -1]
   readonly hitCompress = [0, 0, 0, 0]
   /** Mount velocity in wheel space, Unity components (z forward). */
@@ -571,7 +573,10 @@ export class MiraBuggy extends Vehicle {
     // Me 22-30: the Interact button brakes, and so does doing nothing at walking pace.
     const idle = raw.x === 0 && raw.y === 0 && raw.z === 0 && raw.w === 0
     // Next-gen replaces the auto brake with the drivetrain hold (see drivetrain()).
-    this.brakes = i.brakes || (!buggyNextGen.value && buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)
+    // Next-gen, for a person, above walking pace: Shift is a rear handbrake, not the four-wheel brake.
+    this.handbrake = i.brakes && buggyNextGen.value && !this.botDriven && buggyHandbrakeGrip.value > 0 &&
+      speedSq > buggyHandbrakeStop.value * buggyHandbrakeStop.value
+    this.brakes = (i.brakes && !this.handbrake) || (!buggyNextGen.value && buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)
     // Vhicl 266-270.
     this.inputSmoothed.lerp(raw, Math.min(1, dt * INPUT_SMOOTHING))
     this.shouldWingsBeOpen = i.special
@@ -686,7 +691,7 @@ export class MiraBuggy extends Vehicle {
       // rough ground does not swing the wheels while they cannot grip.
       // People only: bot pilots hold heavy lock and lean on the assist to come out of a spin.
       const override = !this.botDriven && buggySteerOverride.value > 0 ? Math.min(1, Math.abs(smoothed.x) / buggySteerOverride.value) : 0
-      const follow = buggySteerFollow.value * THREE.MathUtils.smoothstep(myVelocity, ASSIST_SPEED_MIN, ASSIST_SPEED_FULL) *
+      const follow = buggySteerFollow.value * (this.handbrake ? 1 - buggyHandbrakeEase.value : 1) * THREE.MathUtils.smoothstep(myVelocity, ASSIST_SPEED_MIN, ASSIST_SPEED_FULL) *
         (1 - override) * (this.wheelsGrounded / 4)
       let target = 0
       if (follow > 0 && vl.z > ASSIST_SPEED_MIN * 0.5) {
@@ -998,6 +1003,10 @@ export class MiraBuggy extends Vehicle {
     // Longitudinal slip acts on the body and the motor together; locked brakes make the motor
     // immovable. Mass terms follow the classic motor reaction (VB 323): dv = F dt / torque.
     const slipX = hv.x
+    // The handbrake loosens the rear wheels (2 and 3): their grip falls to buggy.handbrakeGrip
+    // of its peak, so the tail steps out and the driven rears spin it round under throttle.
+    // Locking them outright spun the buggy half a turn at half lock every time.
+    const rearLoose = this.handbrake && i >= 2
     const slipZ = hv.z - this.motorStep
     // Each wheel drives a quarter of the motor; all four see the same motor speed this step.
     const locked = this.brakes || this.drive === 'regen' || this.drive === 'hold'
@@ -1013,7 +1022,7 @@ export class MiraBuggy extends Vehicle {
     // so a tyre that has let go keeps most of its bite while it is only just sliding. ABS
     // keeps braking at the peak.
     const slip = Math.hypot(slipX, slipZ)
-    let mu = locked ? grip : grip * lerp(1, SLIDE_RATIO, THREE.MathUtils.smoothstep(slip, SLIP_GRIP, SLIP_SLIDE))
+    let mu = (locked ? grip : grip * lerp(1, SLIDE_RATIO, THREE.MathUtils.smoothstep(slip, SLIP_GRIP, SLIP_SLIDE))) * (rearLoose ? buggyHandbrakeGrip.value : 1)
     // A tyre dragged sideways lets go. Steering works the tyre at a modest angle to its travel
     // (the buggy drifts at 20 to 40 degrees), and there it keeps its full grip. Past that, as
     // when the buggy lands or spins broadside, friction falls to buggy.sideGrip, so it slides
@@ -1071,14 +1080,15 @@ export class MiraBuggy extends Vehicle {
       const k = Math.min(speed, AERO_SPEED_MAX) / AERO_SPEED
       ub.addForce(this.v2.copy(this.down).multiplyScalar(down * 9.81 * mass * k * k * (grounded / 4)))
     }
-    const fin = buggyFin.value
+    // The fin and the stability damper exist to catch slides; the handbrake eases them (buggy.handbrakeEase).
+    const fin = buggyFin.value * (this.handbrake ? 1 - buggyHandbrakeEase.value : 1)
     if (fin > 0 && speed > 1 && (grounded > 0 || buggyFinAir.value)) {
       // The tail (our +Z) moves right when the body does, and left of that as it yaws left.
       const tailSide = side + FIN_Z * yawRate
       const right = this.v2.set(1, 0, 0).applyQuaternion(q).multiplyScalar(-fin * FIN * mass * tailSide * Math.min(speed, AERO_SPEED_MAX))
       ub.addForceAtPosition(right, this.v1.set(0, 0, FIN_Z).applyQuaternion(q).add(pos))
     }
-    const assist = buggyStability.value * THREE.MathUtils.smoothstep(speed, ASSIST_SPEED_MIN, ASSIST_SPEED_FULL) * (1 - Math.min(1, Math.abs(steerInput)))
+    const assist = buggyStability.value * (this.handbrake ? 1 - buggyHandbrakeEase.value : 1) * THREE.MathUtils.smoothstep(speed, ASSIST_SPEED_MIN, ASSIST_SPEED_FULL) * (1 - Math.min(1, Math.abs(steerInput)))
     if (assist > 0 && grounded >= 2) ub.addTorqueAcceleration(this.v2.copy(this.up).multiplyScalar(-assist * yawRate), dt)
   }
 
@@ -1435,7 +1445,7 @@ export class MiraBuggy extends Vehicle {
       this.fbSpinners[i].rotation.x = this.spin
     }
     // An EV lights its brake lamps for regeneration as well as the brakes.
-    this.skin?.setLights?.(this.brakes || this.drive === 'regen', !this.zorbed)
+    this.skin?.setLights?.(this.brakes || this.handbrake || this.drive === 'regen', !this.zorbed)
     // The skin rewrites every wing vertex, so only call it when something visible changed.
     const w = this.lastWings
     const ws = this.wingState, wx = this.inputSmoothed.x, wp = this.motorInputSmoothed

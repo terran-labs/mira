@@ -172,6 +172,11 @@ async function miraBuggy(): Promise<VehicleReport> {
     const what = `${seed ? `Island ${seed} (strip within ${r.roughness.toFixed(1)} m)` : 'Flat control'}, ${kick ? `40 deg slide at ${v} m/s, counter-steer` : `${lock === 1 ? 'full' : 'half'} lock for 1 s at ${v} m/s`}`
     detail.push(fig(`${what}: largest slide angle`, 'deg', r.worstSlip), fig(`${what}: settled`, 's', r.settled), fig(`${what}: least upright (1 level)`, '', r.upright))
   }
+  // Shift as a rear handbrake (buggy.handbrakeGrip, 30 November 2026): half steering with throttle.
+  for (const v of [20, 30]) for (const [shift, name] of [[true, 'Shift held'], [false, 'no Shift']] as const) {
+    const r = await at(() => buggy.handbrakeTurn(v, 0.5, 1, shift))
+    detail.push(fig(`Half lock, full throttle, ${name}, 1.5 s at ${v} m/s: course change`, 'deg', r.course), fig(`Half lock, full throttle, ${name}, 1.5 s at ${v} m/s: largest slide angle`, 'deg', r.worstSlip), fig(`Half lock, full throttle, ${name}, 1.5 s at ${v} m/s: speed kept`, '', r.kept))
+  }
   const flick = await at(() => buggy.flick(45))
   detail.push(fig('Flick left-right at 45 m/s: largest slide angle', 'deg', flick.worstSlip), fig('Flick left-right at 45 m/s: slide angle 2 s after letting go', 'deg', flick.endSlip))
   detail.push(fig('In the air yawed 30 deg at 30 m/s: nose turned toward travel in 1 s', 'deg', await at(() => buggy.airStraighten())))
