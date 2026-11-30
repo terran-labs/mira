@@ -43,6 +43,12 @@ export const waterSplashExit=defineParam({id:'water.splash.exit',label:'Exit spl
 export const waterSplashZorbBreach=defineParam({id:'water.splash.zorbBreach',label:'Zorb breach size',group:'Water',scope:'client',default:1,min:0,max:3,step:.05})
 /** How deep (m) a Zorb's top must have gone for its breach to be full size: shallower is smaller. */
 export const waterSplashZorbBreachDepth=defineParam({id:'water.splash.zorbBreachDepth',label:'Zorb breach full-size depth (m)',group:'Water',scope:'client',default:8,min:1,max:30,step:.5})
+/** Size of the splash and ripple each buggy tyre leaves where it skips off the water (issue 78); 0 for none. */
+export const waterSplashWheel=defineParam({id:'water.splash.wheel',label:'Tyre skip splash size',group:'Water',scope:'client',default:1,min:0,max:3,step:.05})
+/** Water flung off each powered buggy tyre in the water (wallowing and paddling): droplets per second at full churn, 0 for none. */
+export const waterTyreSpray=defineParam({id:'water.tyreSpray',label:'Tyre spray amount (drops/s per tyre)',group:'Water',scope:'client',default:60,min:0,max:200,step:1})
+/** Size of the drops flung off the tyres. */
+export const waterTyreSpraySize=defineParam({id:'water.tyreSpraySize',label:'Tyre spray drop size',group:'Water',scope:'client',default:1,min:.25,max:3,step:.05})
 export const waterSplashDepthGain=defineParam({id:'water.splash.depthGain',label:'Exit splash gain per metre deep',group:'Water',scope:'client',default:.08,min:0,max:.3,step:.01})
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
@@ -409,6 +415,38 @@ export class Spray {
     if (!waterSpray.value) return
     if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
     this.sim!.impact(position.x, position.y, position.z, 0, -Math.max(0, speed), 0, waterSprayScale.value * (this.liquid === 'lava' ? .7 : 1))
+  }
+  /**
+   * A tyre skipping off the water (src/vehicles/skip.ts `WheelSkips`): a small splash fanned along
+   * the tyre's travel and a ring of ripples at the tyre, so a buggy walking across the water on its
+   * tyres leaves a mark at each touch. `into` and `along` are the tyre's speeds into and along the
+   * surface (m/s), (`dx`, `dz`) its heading along it.
+   */
+  wheelSkip(position: T.Vector3, dx: number, dz: number, into: number, along: number) {
+    const size = waterSplashWheel.value
+    if (!(size > 0) || this.liquid === 'lava' || !Number.isFinite(into + along + dx + dz)) return
+    // As hard as the tyre struck: mostly its speed into the water, with some of its speed along it.
+    const level = Math.min(1.5, 0.35 + into / 4) * size
+    const impact = Math.hypot(into, .45 * along * .7)
+    this.ripples.splash(position.x, position.z, (.6 + Math.min(1.4, impact * .06)) * size, Math.min(2.5, .5 + impact * .07) * level)
+    if (!waterSpray.value) return
+    if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
+    const h = Math.hypot(dx, dz) || 1, v = along * .7
+    this.sim!.impact(position.x, position.y, position.z, dx / h * v, -Math.max(0, into), dz / h * v, waterSprayScale.value * .45 * level)
+  }
+  /**
+   * Water a powered tyre flings off as it turns in the water: one drop (or a wisp of froth) at
+   * `position`, moving at (`vx`, `vy`, `vz`). WaterEffects decides how many and where.
+   */
+  tyreDrop(position: T.Vector3, vx: number, vy: number, vz: number, size: number, wisp = false) {
+    if (!waterSpray.value || this.liquid === 'lava') return
+    if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
+    this.sim!.fling(position.x, position.y, position.z, vx, vy, vz, size, waterSprayScale.value * waterTyreSpraySize.value, wisp)
+  }
+  /** A little froth worked up where a tyre churns the water: a small, soft ripple. */
+  tyreFoam(x: number, z: number, strength: number) {
+    if (this.liquid === 'lava' || !(strength > 0)) return
+    this.ripples.splash(x, z, .45, Math.min(.8, strength))
   }
   /** The world moved by a whole tile under the player: move what spray has left behind with it. */
   shift(dx: number, dz: number) { this.sim?.shift(dx, dz) }

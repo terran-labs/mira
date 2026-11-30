@@ -1,7 +1,7 @@
 /** Indestructible vehicles: viscous lava, cooling paint and legacy water buoyancy. */
 import * as THREE from 'three/webgpu'
 import { applyWaterForces, waterSinking, hasWaterContact, waterProfiles, waterProfileOf, planingFactor, skipFactors } from './buoyancy'
-import { applySkip, applyWetGrip, skipFrictionApplied, wetGripRear, wetGripSkip, wetSkeg, type SkipKeel, hullGiveWay, planingPatch, planingSpeed, ploughGiveWay } from './skip'
+import { ageWheelSkips, applySkip, applyWetGrip, createWheelSkips, type WheelSkips, skipFrictionApplied, wetGripRear, wetGripSkip, wetSkeg, type SkipKeel, hullGiveWay, planingPatch, planingSpeed, ploughGiveWay } from './skip'
 import { defineParam } from '../../shared/params'
 import { buggySpeed } from './buggyParams'
 import type { RAPIER } from '../core/physics'
@@ -223,8 +223,10 @@ export interface LiquidState {
  hullWet:number
  /** Seconds left of a skim's hold since the tyres last touched the water (water.buggy.skimAbove). */
  skimT:number
+ /** Each tyre's skips on the water (skip.ts `applySkip`), for its own splash and sound. */
+ wheelSkips:WheelSkips
 }
-export function createLiquidState():LiquidState {return {entrySpeed:0,wasImmersed:false,wingWasOpen:false,fastWingContact:false,wingLaunchSpeed:0,wingLiftSpeed:0,wingLiftAvailable:false,wingLiftSurface:-Infinity,lavaDepth:0,skipping:0,stuck:false,heat:0,heatNormal:new THREE.Vector3(0,1,0),heatHeight:-100,hull:createHullState(),wheelSpeed:0,wheel:{x:1.1,z:1.3,radius:.5},preV:new THREE.Vector3(),preW:new THREE.Vector3(),hullWet:0,skimT:0}}
+export function createLiquidState():LiquidState {return {entrySpeed:0,wasImmersed:false,wingWasOpen:false,fastWingContact:false,wingLaunchSpeed:0,wingLiftSpeed:0,wingLiftAvailable:false,wingLiftSurface:-Infinity,lavaDepth:0,skipping:0,stuck:false,heat:0,heatNormal:new THREE.Vector3(0,1,0),heatHeight:-100,hull:createHullState(),wheelSpeed:0,wheel:{x:1.1,z:1.3,radius:.5},preV:new THREE.Vector3(),preW:new THREE.Vector3(),hullWet:0,skimT:0,wheelSkips:createWheelSkips()}}
 const liquidQ=new THREE.Quaternion(),inverseQ=new THREE.Quaternion(),forward=new THREE.Vector3(),angular=new THREE.Vector3(),upAxis=new THREE.Vector3(),wetNormal=new THREE.Vector3(),globalUp=new THREE.Vector3(0,1,0)
 
 /**
@@ -245,6 +247,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  const type=liquidKind(terrain,p.x,p.z)
  state.lavaDepth=type==='lava'&&Number.isFinite(surface)?Math.max(0,surface-p.y):0
  state.stuck=false;state.skipping=0
+ ageWheelSkips(state.wheelSkips,dt)
  state.heat=Math.max(0,state.heat-dt/lavaCoolingTime.value)
  // Contact begins when the lower chassis enters, not while a hover vehicle rides above it.
  const immersion=Number.isFinite(surface)&&type?Math.max(0,surface-p.y+.25):0
@@ -287,7 +290,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   const steerCmd=lava?0:THREE.MathUtils.clamp(input.x,-1,1)
   const skipSteer=0.85*steerCmd*Math.max(0.45,Math.min(1,waterKeelSpeed.value/Math.max(1,sp)))
   skipKeel.grip=wetGripSkip.value;skipKeel.skeg=wetSkeg.value;skipKeel.steer=skipSteer;skipKeel.rearSteer=skipSteer*wetGripRear.value;skipKeel.dt=dt
-  state.skipping=lava?0:applySkip(body,terrain,-world.gravity.y,profile.buoyancy,planingFactor(kind),hullBottom(state.wheel),lava?1:state.hull.lift,skipFactors(kind),skipKeel)
+  state.skipping=lava?0:applySkip(body,terrain,-world.gravity.y,profile.buoyancy,planingFactor(kind),hullBottom(state.wheel),lava?1:state.hull.lift,skipFactors(kind),skipKeel,wheel,state.wheelSkips)
   // Flat out near top speed the tyres hold the skim (water.buggy.skimAbove): they cancel the
   // skip's friction at each touch and drive horizontally toward top speed through wave hops
   // (SKIM_HOLD seconds after a touch), dropping at once when throttle lifts. Coasting does nothing.

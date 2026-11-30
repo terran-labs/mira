@@ -8,6 +8,12 @@ import { synthCue, type Cue, type CueOptions } from './Cues'
 /** Seconds clear of the water before a skip's touchdown splashes again. */
 const SKIP_SPLASH_GAP=.15
 /**
+ * A tyre skipping off the water (issue 78) splashes on its own, at most once a WHEEL_SPLASH_GAP
+ * seconds per tyre and once a WHEELS_SPLASH_GAP across all four, so a walk across the water is a
+ * patter of separate splashes rather than a machine gun.
+ */
+const WHEEL_SPLASH_GAP=.2,WHEELS_SPLASH_GAP=.06
+/**
  * Coming out of the water (the exit splash, src/world/water/spraySim.ts): a hull's centre, or a
  * Zorb ball's top, this far under arms it, so a hull riding the swell never sounds; it sounds as
  * the centre rises back through the surface faster than EMERGE_RISE m/s.
@@ -92,6 +98,9 @@ export class GameAudio implements System {
   private readonly remote = new Map<Vehicle, {engine:Engine;panner:PannerNode}>()
   private readonly cueStops = new Set<() => void>()
   private readonly events = new Map<Vehicle,{wings:boolean;landed:boolean;liquid:'lava'|'water'|null;planingAt:number;under:boolean;deepest:number}>()
+  /** Each vehicle's tyre strikes already heard, when each tyre last splashed, and when any did. */
+  private readonly wheelHeard = new WeakMap<Vehicle,{seq:Uint32Array;at:Float64Array;any:number}>()
+  private readonly wheelPoint = new THREE.Vector3()
   private readonly materializing = new Map<object, MaterializeVoice>()
   private readonly crashes = new CrashWatcher()
   private impactSeed = 0
@@ -482,6 +491,8 @@ export class GameAudio implements System {
       if(entered)this.cue(liquidKind==='lava'?'lava':'splash',p)
       // A skip touching down (src/vehicles/skip.ts): planing again after a moment clear of the
       // water, which the entry above misses when the hop never rose a metre. As loud as the hit.
+      // A tyred hull splashes at each tyre instead (wheelSplashes).
+      else if(this.wheelSplashes(v,now)){/* heard at the tyres */}
       else if(planing&&now-previous.planingAt>SKIP_SPLASH_GAP&&v.body.linvel().y< -touchdownFall(worldGravity.value))this.cue('splash',p,{level:THREE.MathUtils.clamp(Math.abs(v.body.linvel().y)/4,.25,1.2)})
     }
     // Coming out going up: water running off, quieter than the entry, more of a rush, louder the
@@ -500,6 +511,26 @@ export class GameAudio implements System {
       under=false;deepest=0
     }
     this.events.set(v,{wings:v.wingsOpen,landed:v.landedThisStep,liquid:liquidKind,planingAt:planing?now:previous?.planingAt??-Infinity,under,deepest})
+  }
+  /**
+   * A splash at each tyre that struck the water since the last step (src/vehicles/skip.ts
+   * `WheelSkips`), louder the harder it went in, rate-limited per tyre and across them. True when
+   * the vehicle has tyres that skip (its hull's own touchdown cue then stays quiet).
+   */
+  private wheelSplashes(v:Vehicle,now:number):boolean {
+    const s=v.liquidState?.wheelSkips
+    if(!s)return false
+    let h=this.wheelHeard.get(v)
+    if(!h){h={seq:Uint32Array.from(s.seq),at:new Float64Array(4).fill(-Infinity),any:-Infinity};this.wheelHeard.set(v,h);return false}
+    let tyred=false
+    for(let i=0;i<4;i++){
+      if(h.seq[i]===s.seq[i])continue
+      h.seq[i]=s.seq[i];tyred=true
+      if(now-h.at[i]<WHEEL_SPLASH_GAP||now-h.any<WHEELS_SPLASH_GAP)continue
+      h.at[i]=now;h.any=now
+      this.cue('splash',this.wheelPoint.set(s.x[i],s.y[i],s.z[i]),{level:THREE.MathUtils.clamp(s.into[i]/4,.2,1)})
+    }
+    return tyred||now-h.any<SKIP_SPLASH_GAP
   }
   fixedUpdate(): void {
     // A landing flag may clear before the next rendered frame on a slow device.

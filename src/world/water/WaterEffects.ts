@@ -8,7 +8,8 @@ import type { PlayerSlot } from '../../vehicles/PlayerSlot'
 import { net } from '../../net'
 import { nearestImage } from '../../../shared/wrap'
 import { Ripples, rippleField, waterRipples } from './ripples'
-import { Spray, waterSpray } from './spray'
+import { Spray, waterSpray, waterTyreSpray } from './spray'
+import { hullBottom } from '../../vehicles/liquidHull'
 import { setSplash } from './splash'
 import { Underwater, cameraMedium, waterUnderwater } from './underwater'
 import { Motes } from './motes'
@@ -56,8 +57,13 @@ function localBox(c:{shape:unknown}):LocalBox|null{
 /** Register after Environment and ChaseCamera. The live net binding includes later joins. */
 /** Seconds clear of the water before a skip's touchdown splashes again (src/vehicles/skip.ts). */
 const SKIP_TOUCHDOWN_GAP=.15
+/** Metres from a vehicle within which a tyre's strike is fresh enough to splash. */
+const WHEEL_SPLASH_REACH=8
 
 export class WaterEffects implements System {
+  /** Each vehicle's tyre strikes already splashed (src/vehicles/skip.ts `WheelSkips`). */
+  private readonly wheelSeen=new WeakMap<object,Uint32Array>()
+  private readonly wheelAt=new Vector3()
   /** When each vehicle last planed on the water, by this system's clock. */
   private readonly planingAt=new WeakMap<object,number>()
   private time=0
@@ -161,6 +167,8 @@ export class WaterEffects implements System {
         const touchdown=kind==='water'&&planing&&this.time-last>SKIP_TOUCHDOWN_GAP
         if(planing)this.planingAt.set(v,this.time)
         ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,fraction,dt,this.shape,touchdown)
+        this.wheelSplashes(v,x-p.x,z-p.z)
+        if(kind==='water')this.tyreSpray(v,x-p.x,z-p.z,dt)
       }
     }
     this.ripples.update(dt,game.camera.position.x,game.camera.position.z)
@@ -181,6 +189,85 @@ export class WaterEffects implements System {
     this.sortAcrossSurface()
   }
   prepareWorldDraw(){this.sortAcrossSurface()}
+  /** Fractional drops owed to each vehicle's tyres, and the time since each last frothed. */
+  private readonly tyreOwed=new WeakMap<object,{drops:Float32Array;foam:Float32Array}>()
+  private tyreSeed=0x9e3779b9
+  private tyreRandom(){this.tyreSeed=(Math.imul(this.tyreSeed,1664525)+1013904223)>>>0;return this.tyreSeed/4294967296}
+  private readonly tyreQ=new THREE.Quaternion();private readonly tyreHub=new Vector3();private readonly tyreF=new Vector3();private readonly tyreU=new Vector3();private readonly tyreS=new Vector3();private readonly tyreAt=new Vector3()
+  /**
+   * The owner, 30 November 2026: "Even when I'm wallowing and not skipping, the buggy's tires when
+   * the buggy's motor is running should fling a little bit of water around." Each tyre in the
+   * water, turning under power, throws drops off its rim where it comes up out of the water,
+   * along the rim's own motion (up and back behind a tyre driving forward, a rooster tail), more
+   * the faster it spins through the water and the deeper it bites, and works up a little froth
+   * where it churns. `water.tyreSpray` drops a second per tyre at full churn, `water.tyreSpraySize`.
+   */
+  private tyreSpray(v:Vehicle,ox:number,oz:number,dt:number){
+    const rate=waterTyreSpray.value,ls=v.liquidState,w=ls?.wheel
+    if(!(rate>0)||!w||!(w.radius>0)||v.zorbed||!v.kind.includes('buggy')||!(dt>0))return
+    const throttle=Math.abs(v.input.y)
+    if(throttle<.05)return
+    let owed=this.tyreOwed.get(v)
+    if(!owed){owed={drops:new Float32Array(4),foam:new Float32Array(4)};this.tyreOwed.set(v,owed)}
+    const r=v.body.rotation(),p=v.body.translation(),lin=v.body.linvel(),q=this.tyreQ.set(r.x,r.y,r.z,r.w)
+    const f=this.tyreF.set(0,0,-1).applyQuaternion(q),u=this.tyreU.set(0,1,0).applyQuaternion(q),side=this.tyreS.set(1,0,0).applyQuaternion(q)
+    const forward=lin.x*f.x+lin.y*f.y+lin.z*f.z,rim=ls.wheelSpeed,R=w.radius,bottom=hullBottom(w)
+    // How hard the tyres work the water: the motor's effort, more with the rim running through
+    // the water faster than the hull goes (the water drags a wallowing tyre to near the hull's
+    // own speed, so the effort carries most of it), and with the spin itself.
+    const churn=THREE.MathUtils.clamp(throttle*(.45+Math.abs(rim-forward)/6+Math.abs(rim)/25),0,1)
+    if(!(churn>.02))return
+    const dir=Math.sign(rim)||Math.sign(v.input.y)||1
+    // The rim's speed for the throw: its own, but at least what a powered tyre sheds paddling.
+    const throwSpeed=dir*Math.max(Math.abs(rim),3+3*throttle)
+    for(let i=0;i<4;i++){
+      const hub=this.tyreHub.set(i&1?w.x:-w.x,bottom+R,i<2?-w.z:w.z).applyQuaternion(q)
+      hub.x+=p.x+ox;hub.y+=p.y;hub.z+=p.z+oz
+      const surface=this.terrain.liquidKindAt?.(hub.x,hub.z)==='water'?this.terrain.liquidHeightAt?.(hub.x,hub.z)??-Infinity:-Infinity
+      if(!Number.isFinite(surface))continue
+      // Wet from the tyre's bottom; a tyre almost wholly under throws nothing up into the air.
+      const dy=surface-hub.y
+      if(dy<-R||dy>R*.9){owed.drops[i]=0;continue}
+      const bite=THREE.MathUtils.clamp((dy+R)/R,0,1)
+      owed.drops[i]+=rate*churn*bite*dt
+      owed.foam[i]+=dt
+      // Where the rim comes up out of the water: behind the hub for a tyre turning forward.
+      const h=Math.sqrt(Math.max(0,R*R-dy*dy)),a=-h*dir
+      if(owed.foam[i]>.18){owed.foam[i]=0;this.spray.tyreFoam(hub.x+f.x*a,hub.z+f.z*a,.25*churn*bite)}
+      let n=Math.min(12,Math.floor(owed.drops[i]));owed.drops[i]-=n
+      const speed=Math.abs(throwSpeed)
+      while(n-->0){
+        // A point a little along the rim past the waterline, and the rim's own motion there:
+        // (a, b) in the wheel's forward-up plane moves as (b, -a) times the spin.
+        const t=this.tyreRandom()*.6,ca=Math.cos(t),sa=Math.sin(t)
+        const pa=a*ca+dy*sa*dir,pb=dy*ca-a*sa*dir
+        const k=(throwSpeed/R)*(.55+.45*this.tyreRandom()),off=(this.tyreRandom()-.5)*.5
+        const at=this.tyreAt.copy(hub).addScaledVector(f,pa).addScaledVector(u,Math.max(pb,dy)).addScaledVector(side,(i&1?1:-1)*.15+off*.3)
+        const vf=k*pb,vu=Math.abs(k*pa),spread=(this.tyreRandom()-.5)*.35*speed
+        this.spray.tyreDrop(at,lin.x+f.x*vf+u.x*vu+side.x*spread,lin.y+f.y*vf+u.y*vu+side.y*spread+.5,lin.z+f.z*vf+u.z*vu+side.z*spread,.05+.05*this.tyreRandom(),this.tyreRandom()<.2)
+      }
+    }
+  }
+  /**
+   * A splash and ripple at each tyre that skipped off the water since the last frame (issue 78):
+   * the physics counts each tyre's strikes, so none is missed or repeated however the frames and
+   * fixed steps fall. (`ox`, `oz`) moves the strike to the copy of the vehicle nearest the camera.
+   */
+  private wheelSplashes(v:Vehicle,ox:number,oz:number){
+    const s=v.liquidState?.wheelSkips;if(!s)return
+    let seen=this.wheelSeen.get(v)
+    if(!seen){this.wheelSeen.set(v,Uint32Array.from(s.seq));return}
+    const vel=v.body.linvel(),at=v.body.translation()
+    for(let i=0;i<4;i++){
+      if(seen[i]===s.seq[i])continue
+      seen[i]=s.seq[i]
+      // Only a fresh strike, beside the tyre: not one left from before the vehicle came near.
+      if(Math.hypot(s.x[i]-at.x,s.z[i]-at.z)>WHEEL_SPLASH_REACH)continue
+      const x=s.x[i]+ox,z=s.z[i]+oz
+      if(this.terrain.liquidKindAt?.(x,z)!=='water')continue
+      this.spray.wheelSkip(this.wheelAt.set(x,s.y[i],z),vel.x,vel.z,s.into[i],s.along[i])
+    }
+  }
   /**
    * Transparent parts on the far side of the water from the camera draw before it
    * (acrossSurface.ts): vehicles' canopies, wings and glows, zorb shields, non-split weapon

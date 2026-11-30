@@ -10,8 +10,11 @@ import { skipAngle } from '../../src/vehicles/skip'
 import * as buggy from '../vehicles/miraScenarios'
 import { pitchRoll } from '../vehicles/liquidScenarios'
 import { coastFor, skipLaunch, type SkipRun } from './waterSkipScenarios'
+import { setWeatherClock } from '../../src/world/weather'
 
 beforeAll(initPhysics)
+/** A sea state the skip tests use (water-skip.test.ts, issue 55). */
+const WAVES_AT = Date.parse('2026-11-29T02:48:00Z') / 1000
 const course = (l: { x: number; z: number }) => Math.atan2(l.x, -l.z)
 const turned = (from: number, to: number) => { let d = to - from; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d }
 
@@ -53,24 +56,34 @@ describe('steering on water', () => {
     }
   })
 
-  it('straight entry at 50 m/s stays aligned without spinning on flat water or sea waves', () => {
-    for (const waves of [undefined, 'sea'] as const) {
-      for (const throttle of [0, 1]) {
-        const run = skipLaunch('buggy', 50, skipAngle.value / 3, { throttle, waves })
-        try {
-          let maxAbsYaw = 0, minUp = 1
-          for (let i = 0; i < 6; i++) {
-            coastFor(run, 1)
-            const pr = pitchRoll(run.v)
-            maxAbsYaw = Math.max(maxAbsYaw, Math.abs(pr.yaw))
-            minUp = Math.min(minUp, pr.up)
-          }
-          expect(maxAbsYaw).toBeLessThan(35)
-          expect(minUp).toBeGreaterThan(0.7)
-          expect(run.trace.every((s) => s.finite)).toBe(true)
-        } finally { run.dispose() }
+  it('straight entry at 50 m/s rocks on its tyres but never capsizes or turns round, on flat water or sea waves', () => {
+    // Issue 78: each tyre's strike rocks, rolls and yaws a skipping buggy (how much is tuning,
+    // water.buggy.wheelTorque, skipSteady and skegGrip, reported by tools/buggy-skip-probe.ts).
+    // What must hold: it never lands on its roof, never spins round to face back, and is on its
+    // wheels again once the skipping is over. Sea states pinned, so the waves are the same each run.
+    try {
+      for (const clock of [WAVES_AT, WAVES_AT + 97, WAVES_AT + 291]) for (const waves of [undefined, 'sea'] as const) {
+        if (!waves && clock !== WAVES_AT) continue
+        setWeatherClock(() => clock)
+        for (const throttle of [0, 1]) {
+          const run = skipLaunch('buggy', 50, skipAngle.value / 3, { throttle, waves })
+          try {
+            let maxAbsYaw = 0, minUp = 1
+            for (let i = 0; i < 24; i++) {
+              coastFor(run, 0.25)
+              const pr = pitchRoll(run.v)
+              maxAbsYaw = Math.max(maxAbsYaw, Math.abs(pr.yaw))
+              minUp = Math.min(minUp, pr.up)
+            }
+            coastFor(run, 6)
+            expect(maxAbsYaw).toBeLessThan(90)
+            expect(minUp).toBeGreaterThan(0)
+            expect(pitchRoll(run.v).up).toBeGreaterThan(0.7)
+            expect(run.trace.every((s) => s.finite)).toBe(true)
+          } finally { run.dispose() }
+        }
       }
-    }
+    } finally { setWeatherClock(() => Date.now() / 1000) }
   })
 
   it('yawed touchdowns at 50 m/s recover upright without inverting', () => {
