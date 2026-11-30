@@ -65,7 +65,7 @@ const UP = 'E', DOWN = 'Q'
 
 /** The jet's keys on a keyboard, in order. Pull back (S) is nose up in flight (Input.poll: y is W minus S). */
 export const JET_KEYS: readonly { caps: readonly string[]; hover: string; flight: string }[] = [
-  { caps: [UP, DOWN], hover: 'Up / down', flight: 'Thrust / idle' },
+  { caps: [UP, DOWN], hover: 'Up / down', flight: 'Thrust / idle, tap twice to hold' },
   { caps: ['W', 'S'], hover: 'Forward / back', flight: 'Dive / pull up' },
   { caps: ['A', 'D'], hover: 'Turn', flight: 'Bank' },
   { caps: ['Shift'], hover: 'Brake', flight: 'Brake' },

@@ -11,7 +11,7 @@ describe('contextual help', () => {
   it('lists the jet keys only while the cursor is free, in both modes', () => {
     expect(ids({})).toEqual(['jet.0', 'jet.1', 'jet.2', 'jet.3'])
     expect(ids({ locked: true })).toEqual([])
-    expect(helpEntries({ ...base, flight: true })[0].text).toBe('Thrust / idle')
+    expect(helpEntries({ ...base, flight: true })[0].text).toBe('Thrust / idle, tap twice to hold')
     expect(ids({ kind: 'buggy' })).toEqual([])
     expect(ids({ zorbed: true })).toEqual([])
   })
