@@ -44,6 +44,7 @@ import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, startNetworking } from './net'
 import { BOT_ID_BASE } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
+import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
 import { ParamPanel } from './ui/ParamPanel'
 import { LobbyAddress } from './ui/LobbyAddress'
@@ -514,14 +515,15 @@ async function main(): Promise<void> {
       colors: { body: shell.bodyColor, accent: shell.accentColor },
       name,
       room: target.room,
-      voiceRequested: query.get('voice') === '1',
       // A full room: on to a parallel universe (or, failing every room, the local play
       // networking has already started). Any other status is shown as it is.
       onJoinStatus: message => { if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, []) },
       onWelcome: () => universes.onWelcome(),
-      elementVoice: query.get('voiceout') === 'element',
-      listenOnly: query.get('voicelisten') === '1',
-      voiceEchoCancellation: query.get('voiceec') !== '0',
+      // Room voice (src/voice): a Voice card for every player in a room that offers it, off
+      // until the player turns it on. The switches are field diagnostics, read once.
+      voiceSwitches: voiceSwitches(query),
+      addVoiceCard: (id, title, body, summary) => shell.addCard(id, title, body, summary),
+      removeVoiceCard: id => shell.removeCard(id),
       setStatus: (lines) => { netStatus = lines; shell.setStatus(lines) },
       setMapEntities: (e) => shell.setMapEntities(e),
       setMatchState: (m) => shell.setMatchState(m),

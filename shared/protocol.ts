@@ -11,7 +11,7 @@
  * No browser or Node dependencies: the client, the Node server and the Worker share it.
  */
 import { MAX_WORLD_VEHICLES, params } from './params'
-import type { VoiceChannel, VoiceSignal } from './voice'
+import { MAX_VOICE_JSON_BYTES, VOICE_SDP_MESSAGES, type VoiceChannel, type VoiceEndReason, type VoiceIceServer } from './voice'
 import { wrapDistance } from './wrap'
 
 export { MAX_WORLD_VEHICLES }
@@ -419,9 +419,18 @@ export const RACE_RESULT_MS = 8000
 export const RACE_COOLDOWN_MS = 90000
 
 export type ClientMessage =
-  | { type: 'voice-ready'; enabled: boolean }
+  /** Voice (shared/voice.ts). Join asks the room for an SFU session; `listen` publishes no mic. */
+  | { type: 'voice-join'; listen?: boolean }
+  | { type: 'voice-leave' }
+  /** The browser's offer carrying its one microphone track, sent once per generation. */
+  | { type: 'voice-publish'; gen: number; sdp: string; mid: string }
+  /** The browser's answer to an SFU offer (voice-offer). */
+  | { type: 'voice-answer'; gen: number; sdp: string }
+  /** Fresh TURN credentials before the current ones expire. */
+  | { type: 'voice-ice'; gen: number }
   | { type: 'voice-channel'; channel: VoiceChannel }
-  | { type: 'voice-signal'; to: number; signal: VoiceSignal }
+  /** Players this listener has muted: the room stops sending their speech. */
+  | { type: 'voice-mutes'; ids: number[] }
   /**
    * `resume` is a random secret this tab keeps for this room. In a room with `game.rejoin`
    * on, a player who drops and says hello again with the same secret within the grace time
@@ -545,10 +554,18 @@ export type TagEvent =
   | 'mode' | 'capture' | 'contest' | 'free' | 'stuck' | 'dunk' | 'win' | 'reset'
 
 export type ServerMessage =
-  | { type: 'voice-full' }
+  /** Voice (shared/voice.ts): a session for this join, with its ICE servers. */
+  | { type: 'voice-session'; gen: number; iceServers: VoiceIceServer[]; ttl: number }
+  | { type: 'voice-answer'; gen: number; sdp: string }
+  /** The SFU's offer adding subscriptions; each mid plays speaker `from`. */
+  | { type: 'voice-offer'; gen: number; sdp: string; tracks: { mid: string; from: number }[] }
+  /** Subscriptions the room closed (the speaker left, or was muted by this listener). */
+  | { type: 'voice-drop'; gen: number; mids: string[] }
+  | { type: 'voice-ice'; gen: number; iceServers: VoiceIceServer[]; ttl: number }
+  | { type: 'voice-end'; reason: VoiceEndReason }
+  /** Player `from` joined (enabled) or left voice. */
   | { type: 'voice-ready'; from: number; enabled: boolean }
   | { type: 'voice-channel'; from: number; channel: VoiceChannel }
-  | { type: 'voice-signal'; from: number; signal: VoiceSignal }
   | {
       type: 'welcome'
       v: number
@@ -566,7 +583,7 @@ export type ServerMessage =
       race?: RaceState | null
       /** This room understands a ram reported for a bot (`ram.bot`). Absent from older rooms. */
       botRams?: true
-      /** This named room supports opt-in voice signaling. */
+      /** Voice is available in this room (configured and not switched off on the server). */
       voice?: true
     }
   | { type: 'pong'; t: number; serverTime: number }
@@ -634,13 +651,15 @@ export const RENAME_INTERVAL_MS = 2000
 
 /** Parse a control message without throwing. Returns null on anything malformed. */
 export function parseJson<T>(text: string, handshake?: 'hello' | 'welcome', onOversize?: (length: number) => void): T | null {
-  if (text.length > MAX_JSON_BYTES && (!handshake || text.length > (handshake === 'hello' ? maxHelloChars() : maxWelcomeChars()))) {
+  // Voice negotiation carries SDP and may use the larger voice budget (shared/voice.ts).
+  const limit = Math.max(MAX_VOICE_JSON_BYTES, !handshake ? 0 : handshake === 'hello' ? maxHelloChars() : maxWelcomeChars())
+  if (text.length > limit) {
     onOversize?.(text.length)
     return null
   }
   try {
     const v = JSON.parse(text)
-    if (text.length > MAX_JSON_BYTES && v?.type !== handshake) {
+    if (text.length > MAX_JSON_BYTES && v?.type !== handshake && !(text.length <= MAX_VOICE_JSON_BYTES && VOICE_SDP_MESSAGES.has(v?.type))) {
       onOversize?.(text.length)
       return null
     }

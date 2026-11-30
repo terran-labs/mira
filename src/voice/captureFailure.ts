@@ -11,6 +11,8 @@ const failureText = {
   'Game audio unavailable': 'The game audio output could not start.',
   'No live track': 'Capture returned without a live microphone track.',
   'Track ended': 'The system stopped the microphone.',
+  'Negotiation failed': 'The voice connection could not be set up.',
+  'Connection failed': 'The voice connection dropped.',
   InvalidStateError: 'The page is inactive or its audio session cannot capture. Check Voice diagnostics.',
   Error: 'Microphone capture failed.',
   UnknownError: 'Microphone capture failed.',

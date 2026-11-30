@@ -12,7 +12,7 @@ import { longFrames } from '../core/longFrames'
 import * as THREE from 'three/webgpu'
 import { joinedText } from '../ui/toastText'
 import { ChatChannel } from './chat'
-import type { VoiceControl } from '../voice/VoiceControl'
+import type { VoiceControl, VoiceSwitches } from '../voice/VoiceControl'
 import type { GameAudio } from '../audio'
 import { roomLabel } from '../core/roomAddress'
 import { type ParamValue, params, worldSeed } from '../../shared/params'
@@ -170,11 +170,13 @@ export interface NetContext {
   name?: string
   /** Room name from the URL (?room=name). No parameter is the public room, internally 'lobby'. */
   room: string
-  /** Entry-link intent survives the lobby temporarily clearing the address bar. */
-  voiceRequested?: boolean
-  elementVoice?: boolean
-  listenOnly?: boolean
-  voiceEchoCancellation?: boolean
+  /**
+   * Room voice (src/voice): its field diagnostic switches, read once at start, and the sidebar
+   * to put the Voice card in. Without addVoiceCard there is no voice control at all.
+   */
+  voiceSwitches?: VoiceSwitches
+  addVoiceCard?(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement
+  removeVoiceCard?(id: string): void
   /** Visible notice when a full room falls back to local play. */
   onJoinStatus?(message: string): void
   /** Each welcome into the room (first entry and every rejoin). */
@@ -320,33 +322,39 @@ export class NetClient implements System {
   private voice?: VoiceControl
   private voiceRoom = 0
 
-  private async enterVoiceRoom(room: string, id: number) {
+  /** A welcome into a room that offers voice: the control exists from then on, voice still off. */
+  private async enterVoiceRoom(id: number) {
     const epoch = ++this.voiceRoom
     const audio = this.ctx.audio
-    if (!this.ctx.voiceRequested || !audio?.attachSpeech || !audio.unlock) return
-    const { voiceEligible } = await import('../../shared/voice')
-    if (!voiceEligible(room)) return
-    const { VoiceControl } = await import('../voice/VoiceControl')
-    if (epoch !== this.voiceRoom || !this.connected) return
-    this.voice = new VoiceControl({
-      elementVoice: this.ctx.elementVoice === true,
-      listenOnly: this.ctx.listenOnly === true,
-      name: peer => this.players.get(peer)?.name ?? 'Player',
-      otherHumans: () => [...this.players.values()].filter(p => !p.bot && p.id !== this.id).length,
-      echoCancellation: this.ctx.voiceEchoCancellation !== false,
-      id, audio: { get voiceContext() { return audio.voiceContext }, unlock: audio.unlock.bind(audio), attachSpeech: audio.attachSpeech.bind(audio) },
-      send: msg => this.send(msg), isHost: () => this.isHost,
-      muted: peer => this.chat.muted.has(peer),
-      onMuteChange: callback => this.chat.onChange(callback),
-      position: peer => this.remotes.get(peer)?.vehicle.object.position,
-    })
+    if (!this.ctx.addVoiceCard || !audio?.attachSpeech || !audio.unlock) return
+    if (!this.voice) {
+      const { VoiceControl } = await import('../voice/VoiceControl')
+      if (epoch !== this.voiceRoom || !this.connected || this.disposed) return
+      this.voice ??= new VoiceControl({
+        switches: this.ctx.voiceSwitches ?? { elementVoice: false, listenOnly: false, echoCancellation: true, relayOnly: false },
+        name: peer => this.displayName(peer),
+        otherHumans: () => [...this.players.values()].filter(p => !p.bot && p.id !== this.id).length,
+        audio: { get voiceContext() { return audio.voiceContext }, unlock: audio.unlock.bind(audio), attachSpeech: audio.attachSpeech.bind(audio) },
+        send: msg => this.send(msg), isHost: () => this.isHost,
+        muted: peer => this.chat.muted.has(peer),
+        mutedIds: () => [...this.chat.muted],
+        setMuted: (peer, muted) => this.chat.mute(peer, muted),
+        onMuteChange: callback => this.chat.onChange(callback),
+        position: peer => this.remotes.get(peer)?.vehicle.object.position,
+        addCard: this.ctx.addVoiceCard,
+        removeCard: this.ctx.removeVoiceCard,
+      })
+    }
+    this.voice.setSelf(id)
+    this.voice.attach()
   }
 
+  /** The socket dropped, or this room offers no voice: voice ends; the card stays. */
   private leaveVoiceRoom() {
     this.voiceRoom++
-    this.voice?.dispose()
-    this.voice = undefined
+    this.voice?.detach()
   }
+
   id = 0
   slot = 0
   game: GameState = {
@@ -1117,7 +1125,9 @@ export class NetClient implements System {
   }
 
   dispose(): void {
-    this.leaveVoiceRoom()
+    this.voiceRoom++
+    this.voice?.dispose()
+    this.voice = undefined
     this.disposed = true
     if (this.seamVehicle) (this.seamVehicle.object as THREE.Object3D<VehicleObjectEvents>).removeEventListener('tileshift', this.onTileShift)
     this.offRescue()
@@ -1970,10 +1980,14 @@ export class NetClient implements System {
     // Anything the room says may change what the status, scores or tags show.
     this.uiDirty = true
     switch (msg.type) {
-      case 'voice-full':
+      case 'voice-session':
+      case 'voice-answer':
+      case 'voice-offer':
+      case 'voice-drop':
+      case 'voice-ice':
+      case 'voice-end':
       case 'voice-ready':
       case 'voice-channel':
-      case 'voice-signal':
         this.voice?.receive(msg)
         break
       case 'race':
@@ -2006,7 +2020,8 @@ export class NetClient implements System {
         try { this.ctx.onWelcome?.() } catch (error) { console.error('Mira: the welcome hook failed', error) }
         this.welcomed = true
         this.syncBotPlayerCount()
-        if (msg.voice) void this.enterVoiceRoom(msg.room, msg.id)
+        if (msg.voice) void this.enterVoiceRoom(msg.id)
+        else this.leaveVoiceRoom()
         this.raceBridge.receive(msg.race ?? null)
         this.raceBridge.update()
         this.botKinds.clear()

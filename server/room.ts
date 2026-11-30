@@ -80,14 +80,15 @@ import {
 import {
   BOT_CHAT_BURST, BOT_CHAT_REFILL_S, CHAT_BURST, CHAT_REFILL_S, ChatBucket, HOST_ONLY_PARAMS, botChatter, chatOn, cleanChatText, filterChat,
 } from '../shared/chat'
-import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceEligible, voiceOn } from '../shared/voice'
+import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
 import { RoomVoice } from './voice'
+import type { VoiceProvider } from './voiceProvider'
 
 /** One connection, as the room sees it. */
 export interface Peer {
   send(data: string | Uint8Array): void
   close(code?: number, reason?: string): void
-  /** Keep opt-in and speaker channel with a hibernating socket. */
+  /** Keep whether this socket is in voice, and its channel, with a hibernating socket. */
   setVoiceState?(ready: boolean, channel: VoiceChannel): void
 }
 
@@ -109,6 +110,11 @@ export interface RoomOptions {
   /** This world's banishes (server/banish.ts), kept apart from the snapshot, and where to save them. */
   banishes?: unknown
   onBanishes?: (list: Banish[]) => void
+  /**
+   * Cloudflare Realtime SFU and TURN (server/voiceProvider.ts), or null/absent where voice is
+   * not configured or the server's VOICE switch is off: then no room offers voice.
+   */
+  voice?: VoiceProvider | null
 }
 
 /** What a Durable Object stores to survive hibernation. */
@@ -221,7 +227,6 @@ interface Player {
   joinedAt: number
   /** This player's chat allowance, made on its first line. */
   chat: ChatBucket | null
-  voiceReady: boolean
   voiceChannel: VoiceChannel
   voiceBudget: ChatBucket | null
 }
@@ -418,7 +423,7 @@ export class Room {
     this.banished = new BanishList(opts.banishes, this.now)
     this.onBanishes = opts.onBanishes
     this.analytics = opts.analytics
-    this.voice = new RoomVoice(this.players, () => voiceEligible(this.name) && this.paramBool(voiceOn.def), this.now)
+    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag)
     this.maxPlayers = opts.maxPlayers ?? MAX_ROOM_PLAYERS
     this.onPersist = opts.onPersist
     this.creatorHash = cleanKeyHash(opts.creatorKeySha256)
@@ -516,9 +521,9 @@ export class Room {
       if (msg.type === 'hello' && this.pending.has(peer)) this.onHello(peer, msg)
       return
     }
-    // A saturated signaling or JSON budget must never delay withdrawing consent.
-    if (msg.type === 'voice-ready' && msg.enabled === false) {
-      this.voice.disable(peer, player)
+    // A saturated JSON budget must never delay leaving voice.
+    if (msg.type === 'voice-leave') {
+      this.voice.leave(player)
       return
     }
     if (!this.budget(player, 'json')) return
@@ -625,14 +630,23 @@ export class Room {
         if (actor) this.onYoink(peer, actor, msg.y)
         break
       }
-      case 'voice-ready':
-        if (msg.enabled === true) this.voice.enable(peer, player)
+      case 'voice-join':
+        this.voice.join(peer, player, msg.listen)
+        break
+      case 'voice-publish':
+        this.voice.publish(player, msg.gen, msg.sdp, msg.mid)
+        break
+      case 'voice-answer':
+        this.voice.answer(player, msg.gen, msg.sdp)
+        break
+      case 'voice-ice':
+        this.voice.refreshIce(player, msg.gen)
+        break
+      case 'voice-mutes':
+        this.voice.setMutes(player, msg.ids)
         break
       case 'voice-channel':
         this.voice.setChannel(peer, player, msg.channel)
-        break
-      case 'voice-signal':
-        this.voice.relay(player, msg.to, msg.signal)
         break
       case 'chat':
         this.onChat(peer, player, msg.text, msg.bot)
@@ -676,7 +690,7 @@ export class Room {
     this.pending.delete(peer)
     const player = this.players.get(peer)
     if (!player) return
-    this.voice.disable(peer, player)
+    this.voice.leave(player)
     if (this.rejoinOn() && player.token && !player.heldUntil) {
       this.hold(peer, player)
       return
@@ -969,7 +983,7 @@ export class Room {
   }
 
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
-  adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown, voiceReady = false, voiceChannel?: VoiceChannel): void {
+  adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown, wasInVoice = false): void {
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
     // connected player is not absent: it takes its held place, it is not added beside it.
@@ -978,7 +992,7 @@ export class Room {
       this.rekey(key, peer, held)
       held.heldUntil = 0
       held.lastHeardAt = this.now()
-      this.voice.restoreState(held, voiceReady, voiceChannel)
+      this.voice.restoreState(peer, held, wasInVoice)
       if (isToken(token)) held.token = token
       if (paused !== undefined) held.pausedBefore = paused
       held.droppedAt = undefined
@@ -994,7 +1008,7 @@ export class Room {
     const player = this.newPlayer(full)
     // Not a new arrival: waking from hibernation must not make a parked room look active.
     player.joinedAt = 0
-    this.voice.restoreState(player, voiceReady, voiceChannel)
+    this.voice.restoreState(peer, player, wasInVoice)
     player.token = isToken(token) ? token : null
     player.pausedBefore = paused === true
     // The session kept with the socket (a hibernation wake); none from an older attachment.
@@ -1037,7 +1051,7 @@ export class Room {
     if (held) {
       const [key, player] = held
       this.pending.delete(peer)
-      this.voice.disable(key, player)
+      this.voice.leave(player)
       this.rekey(key, peer, player)
       // The replaced connection, if it was still open, is closed. Its close arrives with a
       // peer that no longer has a place, so it does nothing: no hold, no leave, no new host.
@@ -1169,7 +1183,7 @@ export class Room {
       botRams: true,
       roomKind: this.kind(),
       ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}),
-      ...(voiceEligible(this.name) ? { voice: true as const } : {}),
+      ...(this.voice.configured ? { voice: true as const } : {}),
     }
     const text = JSON.stringify(welcome)
     if (largeWelcome || text.length <= MAX_JSON_BYTES) peer.send(text)
@@ -2147,7 +2161,7 @@ export class Room {
     const now = this.now()
     return {
       info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cordTo: null, carry: null, yoinkAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Map(), lastTag: now,
-      windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, chat: null, voiceReady: false, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
+      windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, chat: null, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
     }
   }
 

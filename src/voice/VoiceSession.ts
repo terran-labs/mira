@@ -1,21 +1,42 @@
+/**
+ * One player's voice connection: one RTCPeerConnection to Cloudflare Realtime SFU through the
+ * room (shared/voice.ts, server/voice.ts). Only enable() asks for the microphone, and nothing
+ * makes a peer connection before the room grants a session. The room drives negotiation; this
+ * side runs every step through one queue, so an answer and an offer never overlap.
+ *
+ *   enable()        capture (in the tap's own stack), then ask the room to join
+ *   voice-session   make the connection with the room's ICE servers, offer the mic track
+ *   voice-answer    the SFU's answer to that offer
+ *   voice-offer     the SFU adds subscriptions; each mid is one speaker; answer it
+ *   voice-drop      subscriptions closed by the room
+ *   voice-ice       fresh TURN credentials, applied with setConfiguration
+ *   voice-end       the room ended voice
+ *
+ * Mute disables the microphone track: the sender keeps the publication alive with silence and
+ * no microphone audio leaves the device.
+ */
 import { beginMicrophoneSession } from '../audio/audioSession'
 import { failureName, type CaptureFailure } from './captureFailure'
-import type { VoiceSignal } from '../../shared/voice'
+import type { ClientMessage, ServerMessage } from '../../shared/protocol'
+import { VOICE_TURN_REFRESH, type VoiceEndReason, type VoiceIceServer } from '../../shared/voice'
 
 export interface VoiceState {
   readonly status: 'off' | 'requesting' | 'live' | 'error'
   readonly failure?: CaptureFailure
+  readonly ended?: VoiceEndReason
   readonly muted: boolean
   readonly speaking: boolean
 }
 
+export type VoiceServerMessage = Extract<ServerMessage, { type: 'voice-session' | 'voice-answer' | 'voice-offer' | 'voice-drop' | 'voice-ice' | 'voice-end' }>
+
 export interface VoiceSessionOptions {
   echoCancellation?: boolean
   listenOnly?: boolean
-  localId: number
-  sendSignal(peerId: number, signal: VoiceSignal): void
+  /** Field diagnostic (?voicerelay=1): only TURN relay candidates, to prove the relay path. */
+  relayOnly?: boolean
+  send(message: ClientMessage): void
   onRemoteAudio(peerId: number, stream: MediaStream | null): void
-  sendReadiness?(message: { type: 'voice-ready'; enabled: false }): void
   onState(state: VoiceState): void
   audioContext?: AudioContext
 }
@@ -38,82 +59,59 @@ function candidateType(value: unknown): CandidateType | undefined {
   if (value === 'host' || value === 'srflx' || value === 'prflx' || value === 'relay') return value
 }
 
-interface Peer {
-  connection: RTCPeerConnection
-  signals: Promise<void>
-  candidates: RTCIceCandidateInit[]
-  hasAudio: boolean
-}
-
-type PeerRole = 'offerer' | 'answerer'
-type PeerFailure = 'creation' | 'negotiation' | 'connection'
-
 const connectionStates = ['new', 'connecting', 'connected', 'disconnected', 'failed', 'closed']
 const iceStates = ['new', 'checking', 'connected', 'completed', 'disconnected', 'failed', 'closed']
 const signalingStates = ['stable', 'have-local-offer', 'have-remote-offer', 'have-local-pranswer', 'have-remote-pranswer', 'closed']
-const gatheringStates = ['new', 'gathering', 'complete']
-const directions = ['sendrecv', 'sendonly', 'recvonly', 'inactive', 'stopped']
 
 function label(value: string | null | undefined, allowed: readonly string[]): string {
   return value && allowed.includes(value) ? value : 'unavailable'
 }
 
-function describePeer(role: PeerRole, connection?: RTCPeerConnection): string {
-  if (!connection) return role
-  const audio = connection.getTransceivers?.().find(transceiver => transceiver.receiver.track.kind === 'audio')
-  const requested = label(audio?.direction, directions)
-  const negotiated = label(audio?.currentDirection, directions)
-  return [
-    role,
-    `connection ${label(connection.connectionState, connectionStates)}`,
-    `ICE ${label(connection.iceConnectionState, iceStates)}`,
-    `signaling ${label(connection.signalingState, signalingStates)}`,
-    `gathering ${label(connection.iceGatheringState, gatheringStates)}`,
-    `audio ${requested} · negotiated ${negotiated}`,
-  ].join(' · ')
+/** Byte and packet counters for the audio this connection sent and received (diagnostics, tests). */
+export interface VoiceFlow {
+  bytesSent: number
+  packetsSent: number
+  bytesReceived: number
+  packetsReceived: number
 }
 
-const stun = 'stun:stun.cloudflare.com:3478'
-const maxPendingCandidates = 64
-
-/** One session per room connection. Only enable() requests microphone access. */
 export class VoiceSession {
   private current: VoiceState = { status: 'off', muted: false, speaking: false }
   private disposed = false
   private generation = 0
   private pending?: Promise<boolean>
-  private active = false
   private stream?: MediaStream
-  private peerIds = new Set<number>()
-  private peers = new Map<number, Peer>()
+  private connection?: RTCPeerConnection
+  /** The room's generation for this join, from voice-session. */
+  private gen = 0
+  private queue: Promise<void> = Promise.resolve()
+  /** Subscription mids and whose speech each carries. */
+  private readonly mids = new Map<string, number>()
+  private readonly playing = new Set<number>()
+  private refresh?: ReturnType<typeof setTimeout>
   private releaseAudioSession?: () => void
   private stopMeter?: () => void
-  private readonly sent = { offer: 0, answer: 0, candidate: 0 }
-  private readonly received = { offer: 0, answer: 0, candidate: 0 }
-  private readonly failures = { creation: 0, negotiation: 0, connection: 0 }
-  private lastFailure?: string
+  private readonly counts = { offers: 0, answers: 0, drops: 0, refreshes: 0, failures: 0 }
 
   constructor(private readonly options: VoiceSessionOptions) {}
 
   get state(): VoiceState { return this.current }
 
+  /** The peer connection exists (tests: voice off never makes one). */
+  get hasConnection(): boolean { return this.connection !== undefined }
+
   get hasConnectedPeer(): boolean {
-    return [...this.peers.values()].some(({ connection }) => connection.connectionState === 'connected' ||
-      connection.iceConnectionState === 'connected' || connection.iceConnectionState === 'completed')
+    const c = this.connection
+    return !!c && (c.connectionState === 'connected' || c.iceConnectionState === 'connected' || c.iceConnectionState === 'completed')
   }
 
   connectionSummary(): string {
-    let offerers = 0
-    for (const id of this.peerIds) if (this.role(id) === 'offerer') offerers++
-    const flow = ({ offer, answer, candidate }: typeof this.sent) =>
-      `offers ${offer} · answers ${answer} · ICE ${candidate}`
+    const c = this.connection
     return [
-      `Ready others ${this.peerIds.size} · offerer ${offerers} · answerer ${this.peerIds.size - offerers}`,
-      `Sent ${flow(this.sent)}`,
-      `Received ${flow(this.received)}`,
-      `Failures · creation ${this.failures.creation} · negotiation ${this.failures.negotiation} · connection ${this.failures.connection}`,
-      ...[...this.peers].map(([id, peer]) => describePeer(this.role(id), peer.connection)),
-      ...(this.lastFailure ? [this.lastFailure] : []),
+      `SFU · speakers ${this.mids.size} · playing ${this.playing.size}`,
+      `Offers ${this.counts.offers} · answers ${this.counts.answers} · drops ${this.counts.drops} · TURN refreshes ${this.counts.refreshes}`,
+      c ? `connection ${label(c.connectionState, connectionStates)} · ICE ${label(c.iceConnectionState, iceStates)} · signaling ${label(c.signalingState, signalingStates)}` : 'No connection',
+      ...(this.counts.failures ? [`Negotiation failures ${this.counts.failures}`] : []),
     ].join('\n')
   }
 
@@ -133,59 +131,67 @@ export class VoiceSession {
   }
 
   async selectedCandidateTypes(): Promise<VoiceCandidateTypes[]> {
-    const pairs = await Promise.all([...this.peers].map(async ([id, peer]) => {
-      try {
-        const stats = await peer.connection.getStats()
-        if (!this.isCurrent(id, peer)) return []
-        const selected: VoiceCandidateTypes[] = []
-        const addPair = (pair: { localCandidateId: string; remoteCandidateId: string }) => {
-          const local = candidateType(stats.get(pair.localCandidateId)?.candidateType)
-          const remote = candidateType(stats.get(pair.remoteCandidateId)?.candidateType)
-          if (local || remote) selected.push({ local, remote })
-        }
-        stats.forEach(report => {
-          if (report.type !== 'transport' || !report.selectedCandidatePairId) return
-          const pair = stats.get(report.selectedCandidatePairId)
-          if (pair?.type === 'candidate-pair') addPair(pair)
-        })
-        if (!selected.length) {
-          // Older implementations can mark the selected pair directly.
-          stats.forEach(pair => {
-            if (pair.type === 'candidate-pair' && pair.selected === true) addPair(pair)
-          })
-        }
-        return selected
-      } catch {
-        return []
+    const connection = this.connection
+    if (!connection) return []
+    try {
+      const stats = await connection.getStats()
+      const selected: VoiceCandidateTypes[] = []
+      const addPair = (pair: { localCandidateId: string; remoteCandidateId: string }) => {
+        const local = candidateType(stats.get(pair.localCandidateId)?.candidateType)
+        const remote = candidateType(stats.get(pair.remoteCandidateId)?.candidateType)
+        if (local || remote) selected.push({ local, remote })
       }
-    }))
-    return pairs.flat()
+      stats.forEach(report => {
+        if (report.type !== 'transport' || !report.selectedCandidatePairId) return
+        const pair = stats.get(report.selectedCandidatePairId)
+        if (pair?.type === 'candidate-pair') addPair(pair)
+      })
+      if (!selected.length) stats.forEach(pair => { if (pair.type === 'candidate-pair' && pair.selected === true) addPair(pair) })
+      return selected
+    } catch {
+      return []
+    }
+  }
+
+  /** Audio RTP counters, summed over the connection (no addresses or ids). */
+  async flow(): Promise<VoiceFlow> {
+    const out: VoiceFlow = { bytesSent: 0, packetsSent: 0, bytesReceived: 0, packetsReceived: 0 }
+    const connection = this.connection
+    if (!connection) return out
+    try {
+      const stats = await connection.getStats()
+      stats.forEach(r => {
+        if (r.kind !== 'audio') return
+        if (r.type === 'outbound-rtp') { out.bytesSent += r.bytesSent ?? 0; out.packetsSent += r.packetsSent ?? 0 }
+        if (r.type === 'inbound-rtp') { out.bytesReceived += r.bytesReceived ?? 0; out.packetsReceived += r.packetsReceived ?? 0 }
+      })
+    } catch { /* closed */ }
+    return out
   }
 
   enable(): Promise<boolean> {
     if (this.disposed) return Promise.resolve(false)
-    if (this.active) return Promise.resolve(true)
+    if (this.current.status === 'live') return Promise.resolve(true)
     if (this.pending) return this.pending
-
     const generation = ++this.generation
-    if (this.options.listenOnly) {
-      if (typeof RTCPeerConnection !== 'function') return Promise.resolve(this.fail('WebRTC unavailable'))
-      return Promise.resolve(this.goLive(generation))
-    }
-    this.update({ status: 'requesting', failure: undefined })
+    if (typeof RTCPeerConnection !== 'function') return Promise.resolve(this.fail('WebRTC unavailable'))
+    if (this.options.listenOnly) return Promise.resolve(this.join(generation))
+    this.update({ status: 'requesting', failure: undefined, ended: undefined })
     // Invoke capture in the click handler's stack, before any promise continuation.
     const request = this.capture(generation)
     if (generation === this.generation) this.pending = request
     return request
   }
 
+  /** Leave voice: tell the room, close the connection, release the microphone. */
   disable(): void {
+    if (this.current.status !== 'off' || this.pending || this.gen) this.options.send({ type: 'voice-leave' })
     this.reset('off')
   }
 
   dispose(): void {
-    this.disposed = true
     this.disable()
+    this.disposed = true
   }
 
   setMuted(muted: boolean): void {
@@ -194,68 +200,138 @@ export class VoiceSession {
     this.update({ muted, speaking: muted ? false : this.current.speaking })
   }
 
-  /** Supply the room's current set of eligible, opted-in remote players. */
-  setPeers(ids: Iterable<number>): void {
-    if (this.disposed) return
-    this.peerIds = new Set(ids)
-    this.peerIds.delete(this.options.localId)
-    this.syncPeers()
+  /** A message from the room for this player's voice. */
+  receive(msg: VoiceServerMessage): Promise<void> {
+    if (this.disposed) return Promise.resolve()
+    if (msg.type === 'voice-end') {
+      this.reset(msg.reason === 'off' ? 'off' : 'error', undefined, msg.reason)
+      return Promise.resolve()
+    }
+    if (this.current.status !== 'live') return Promise.resolve()
+    if (msg.type === 'voice-session') {
+      if (this.gen) return Promise.resolve()
+      this.gen = msg.gen
+    } else if (msg.gen !== this.gen) return Promise.resolve()
+    const generation = this.generation
+    this.queue = this.queue.then(async () => {
+      if (generation !== this.generation) return
+      await this.step(msg)
+    }).catch(() => {
+      if (generation !== this.generation) return
+      this.counts.failures++
+      this.disable()
+      this.update({ status: 'error', failure: 'Negotiation failed' })
+    })
+    return this.queue
   }
 
-  receiveSignal(id: number, signal: VoiceSignal): Promise<void> {
-    if (!this.active || !this.peerIds.has(id)) return Promise.resolve()
-    this.received[signal.type]++
-    const initiator = this.role(id) === 'offerer'
-    if (signal.type === (initiator ? 'offer' : 'answer')) return Promise.resolve()
-    const peer = this.peers.get(id) ?? (!initiator ? this.createPeer(id) : undefined)
-    if (!peer) return Promise.resolve()
-
-    return this.queue(id, peer, async () => {
-      const { connection } = peer
-      if (signal.type === 'candidate') {
-        const { candidate, sdpMid, sdpMLineIndex, usernameFragment } = signal
-        const init = { candidate, sdpMid, sdpMLineIndex, usernameFragment }
-        if (connection.remoteDescription) await this.addCandidate(connection, init)
-        else if (peer.candidates.length < maxPendingCandidates) peer.candidates.push(init)
+  private async step(msg: VoiceServerMessage): Promise<void> {
+    switch (msg.type) {
+      case 'voice-session': {
+        const connection = this.connect(msg.iceServers)
+        this.scheduleRefresh(msg.ttl)
+        const track = this.stream?.getAudioTracks().find(t => t.readyState === 'live')
+        if (!track) return // Listening only: the SFU's first subscription offer starts the connection.
+        const transceiver = connection.addTransceiver(track, { direction: 'sendonly', streams: [this.stream!] })
+        const offer = await connection.createOffer()
+        if (!this.isCurrent(connection)) return
+        await connection.setLocalDescription(offer)
+        if (!this.isCurrent(connection) || !transceiver.mid || !connection.localDescription) throw new Error('no mid')
+        this.options.send({ type: 'voice-publish', gen: this.gen, sdp: connection.localDescription.sdp, mid: transceiver.mid })
         return
       }
-
-      const expectedState = initiator ? 'have-local-offer' : 'stable'
-      if (connection.remoteDescription || connection.signalingState !== expectedState) return
-      await connection.setRemoteDescription({ type: signal.type, sdp: signal.sdp })
-      if (!this.isCurrent(id, peer)) return
-      if (signal.type === 'offer' && this.options.listenOnly) {
-        // The offer associates an audio transceiver. A separately created one would not answer its m-line.
-        for (const transceiver of connection.getTransceivers()) {
-          if (transceiver.receiver.track.kind === 'audio' && transceiver.direction !== 'stopped') {
-            transceiver.direction = 'recvonly'
-          }
+      case 'voice-answer': {
+        const connection = this.connection
+        if (!connection || connection.signalingState !== 'have-local-offer') return
+        await connection.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
+        return
+      }
+      case 'voice-offer': {
+        const connection = this.connection
+        if (!connection) return
+        this.counts.offers++
+        for (const { mid, from } of msg.tracks) this.mids.set(mid, from)
+        await connection.setRemoteDescription({ type: 'offer', sdp: msg.sdp })
+        if (!this.isCurrent(connection)) return
+        const answer = await connection.createAnswer()
+        if (!this.isCurrent(connection)) return
+        await connection.setLocalDescription(answer)
+        if (!this.isCurrent(connection) || !connection.localDescription) return
+        this.counts.answers++
+        this.options.send({ type: 'voice-answer', gen: this.gen, sdp: connection.localDescription.sdp })
+        return
+      }
+      case 'voice-drop':
+        for (const mid of msg.mids) {
+          const id = this.mids.get(mid)
+          this.mids.delete(mid)
+          this.counts.drops++
+          if (id !== undefined && ![...this.mids.values()].includes(id) && this.playing.delete(id)) this.options.onRemoteAudio(id, null)
         }
+        return
+      case 'voice-ice': {
+        const connection = this.connection
+        if (!connection) return
+        this.counts.refreshes++
+        connection.setConfiguration({ ...connection.getConfiguration(), iceServers: msg.iceServers })
+        this.scheduleRefresh(msg.ttl)
+        return
       }
-      for (const candidate of peer.candidates.splice(0)) {
-        if (!this.isCurrent(id, peer)) return
-        await this.addCandidate(connection, candidate)
-      }
-      if (signal.type === 'offer' && this.isCurrent(id, peer)) {
-        await this.sendDescription(id, peer, 'answer')
-      }
+    }
+  }
+
+  private connect(iceServers: VoiceIceServer[]): RTCPeerConnection {
+    const connection = new RTCPeerConnection({
+      iceServers, bundlePolicy: 'max-bundle',
+      ...(this.options.relayOnly ? { iceTransportPolicy: 'relay' as const } : {}),
     })
+    this.connection = connection
+    connection.ontrack = ({ track, transceiver }) => {
+      if (!this.isCurrent(connection) || track.kind !== 'audio') return
+      const id = transceiver.mid === null ? undefined : this.mids.get(transceiver.mid)
+      if (id === undefined) return
+      this.playing.add(id)
+      this.options.onRemoteAudio(id, new MediaStream([track]))
+    }
+    const check = () => {
+      if (!this.isCurrent(connection)) return
+      if (connection.connectionState === 'failed' || connection.iceConnectionState === 'failed') {
+        this.counts.failures++
+        this.disable()
+        this.update({ status: 'error', failure: 'Connection failed' })
+      }
+    }
+    connection.onconnectionstatechange = check
+    connection.oniceconnectionstatechange = check
+    return connection
+  }
+
+  private scheduleRefresh(ttlSeconds: number): void {
+    clearTimeout(this.refresh)
+    const ms = Math.max(60, ttlSeconds) * 1000 * VOICE_TURN_REFRESH
+    const gen = this.gen
+    this.refresh = setTimeout(() => {
+      if (this.gen === gen && this.current.status === 'live') this.options.send({ type: 'voice-ice', gen })
+    }, ms)
+  }
+
+  private isCurrent(connection: RTCPeerConnection): boolean {
+    return this.connection === connection && this.current.status === 'live'
   }
 
   private async capture(generation: number): Promise<boolean> {
     if (generation !== this.generation) return false
     try {
       if (typeof navigator.mediaDevices?.getUserMedia !== 'function') return this.fail('Capture API unavailable')
-      if (typeof RTCPeerConnection !== 'function') return this.fail('WebRTC unavailable')
       this.releaseAudioSession = beginMicrophoneSession()
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: this.options.echoCancellation ?? true, noiseSuppression: true, autoGainControl: true },
+        audio: { echoCancellation: this.options.echoCancellation ?? true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       })
       if (generation !== this.generation) {
+        // A grant that arrives after leaving stops at once.
         for (const track of stream.getTracks()) track.stop()
         return false
       }
-
       this.stream = stream
       const tracks = stream.getAudioTracks()
       if (!tracks.some(track => track.readyState === 'live')) return this.fail('No live track')
@@ -263,161 +339,57 @@ export class VoiceSession {
         track.enabled = !this.current.muted
         track.addEventListener('ended', () => {
           if (this.stream === stream && tracks.every(track => track.readyState === 'ended')) {
+            this.options.send({ type: 'voice-leave' })
             this.fail('Track ended')
           }
         }, { once: true })
       }
-
       this.startMeter(stream)
-      return this.goLive(generation)
+      return this.join(generation)
     } catch (error) {
       if (generation === this.generation) this.fail(failureName(error))
       return false
     }
   }
 
-  private goLive(generation: number): boolean {
+  private join(generation: number): boolean {
+    if (generation !== this.generation) return false
     this.pending = undefined
-    this.active = true
-    this.update({ status: 'live', failure: undefined })
-    this.syncPeers()
-    return generation === this.generation
+    this.update({ status: 'live', failure: undefined, ended: undefined })
+    this.options.send({ type: 'voice-join', ...(this.options.listenOnly ? { listen: true } : {}) })
+    return true
   }
 
   private fail(failure: CaptureFailure): false {
     this.reset('error', failure)
-    this.options.sendReadiness?.({ type: 'voice-ready', enabled: false })
     return false
   }
 
-  private reset(status: 'off' | 'error', failure?: CaptureFailure): void {
+  private reset(status: 'off' | 'error', failure?: CaptureFailure, ended?: VoiceEndReason): void {
     ++this.generation
-    this.active = false
     this.pending = undefined
+    this.gen = 0
+    this.queue = Promise.resolve()
+    clearTimeout(this.refresh)
     const stream = this.stream
     this.stream = undefined
-    this.peerIds.clear()
     for (const track of stream?.getTracks() ?? []) track.stop()
     this.releaseAudioSession?.()
     this.releaseAudioSession = undefined
     this.stopMeter?.()
     this.stopMeter = undefined
-    for (const id of this.peers.keys()) this.closePeer(id)
-    this.update({ status, failure, speaking: false })
-  }
-
-  private syncPeers(): void {
-    for (const id of this.peers.keys()) {
-      if (!this.peerIds.has(id)) this.closePeer(id)
+    const connection = this.connection
+    this.connection = undefined
+    if (connection) {
+      connection.ontrack = null
+      connection.onconnectionstatechange = null
+      connection.oniceconnectionstatechange = null
+      connection.close()
     }
-    if (!this.active) return
-    for (const id of this.peerIds) {
-      // The lower room ID makes the offer, so simultaneous readiness cannot cause glare.
-      if (this.role(id) !== 'offerer' || this.peers.has(id)) continue
-      const peer = this.createPeer(id)
-      if (peer) void this.queue(id, peer, () => this.sendDescription(id, peer, 'offer'))
-    }
-  }
-
-  private createPeer(id: number): Peer | undefined {
-    let connection: RTCPeerConnection | undefined
-    try {
-      connection = new RTCPeerConnection({ iceServers: [{ urls: stun }] })
-      const stream = this.stream
-      if (stream) {
-        for (const track of stream.getAudioTracks()) connection.addTrack(track, stream)
-      } else if (this.role(id) === 'offerer') {
-        connection.addTransceiver('audio', { direction: 'recvonly' })
-      }
-    } catch {
-      this.recordFailure('creation', id, connection)
-      connection?.close()
-      return
-    }
-
-    const peer: Peer = { connection, signals: Promise.resolve(), candidates: [], hasAudio: false }
-    this.peers.set(id, peer)
-    connection.onicecandidate = ({ candidate }) => {
-      if (this.isCurrent(id, peer) && candidate) {
-        const { candidate: value, sdpMid, sdpMLineIndex, usernameFragment } = candidate
-        this.send(id, { type: 'candidate', candidate: value, sdpMid, sdpMLineIndex, usernameFragment })
-      }
-    }
-    connection.ontrack = ({ track }) => {
-      if (!this.isCurrent(id, peer) || track.kind !== 'audio') return
-      peer.hasAudio = true
-      this.options.onRemoteAudio(id, new MediaStream([track]))
-    }
-    const checkConnection = () => {
-      if (!this.isCurrent(id, peer)) return
-      if (peer.connection.connectionState === 'failed' || peer.connection.iceConnectionState === 'failed') {
-        this.recordFailure('connection', id, peer.connection)
-        this.closePeer(id)
-      }
-    }
-    connection.onconnectionstatechange = checkConnection
-    connection.oniceconnectionstatechange = checkConnection
-    return peer
-  }
-
-  private queue(id: number, peer: Peer, operation: () => Promise<void>): Promise<void> {
-    peer.signals = peer.signals.then(async () => {
-      if (this.isCurrent(id, peer)) await operation()
-    }).catch(() => {
-      if (this.isCurrent(id, peer)) {
-        this.recordFailure('negotiation', id, peer.connection)
-        this.closePeer(id)
-      }
-    })
-    return peer.signals
-  }
-
-  private async sendDescription(id: number, peer: Peer, type: 'offer' | 'answer'): Promise<void> {
-    const { connection } = peer
-    const description = type === 'offer' ? await connection.createOffer() : await connection.createAnswer()
-    if (!this.isCurrent(id, peer)) return
-    if (!description.sdp) throw new Error('Missing local description')
-    await connection.setLocalDescription(description)
-    if (this.isCurrent(id, peer)) this.send(id, { type, sdp: description.sdp })
-  }
-
-  private send(id: number, signal: VoiceSignal): void {
-    this.options.sendSignal(id, signal)
-    this.sent[signal.type]++
-  }
-
-  private async addCandidate(connection: RTCPeerConnection, candidate: RTCIceCandidateInit): Promise<void> {
-    try {
-      await connection.addIceCandidate(candidate)
-    } catch {
-      // A stale or invalid candidate must not tear down the rest of the negotiation.
-    }
-  }
-
-  private isCurrent(id: number, peer: Peer): boolean {
-    return this.active && this.peers.get(id) === peer
-  }
-
-  private role(id: number): PeerRole {
-    return this.options.localId < id ? 'offerer' : 'answerer'
-  }
-
-  private recordFailure(kind: PeerFailure, id: number, connection?: RTCPeerConnection): void {
-    this.failures[kind]++
-    this.lastFailure = `Last failure · ${kind} · ${describePeer(this.role(id), connection)}`
-  }
-
-  private closePeer(id: number): void {
-    const peer = this.peers.get(id)
-    if (!peer) return
-    this.peers.delete(id)
-    const { connection } = peer
-    connection.onicecandidate = null
-    connection.ontrack = null
-    connection.onconnectionstatechange = null
-    connection.oniceconnectionstatechange = null
-    connection.close()
-    if (peer.hasAudio) this.options.onRemoteAudio(id, null)
+    this.mids.clear()
+    for (const id of this.playing) this.options.onRemoteAudio(id, null)
+    this.playing.clear()
+    this.update({ status, failure, ended, speaking: false })
   }
 
   private startMeter(stream: MediaStream): void {
@@ -460,7 +432,7 @@ export class VoiceSession {
   private update(patch: Partial<VoiceState>): void {
     const next = { ...this.current, ...patch }
     if (next.status === this.current.status && next.muted === this.current.muted &&
-        next.speaking === this.current.speaking && next.failure === this.current.failure) return
+        next.speaking === this.current.speaking && next.failure === this.current.failure && next.ended === this.current.ended) return
     this.current = next
     this.options.onState(next)
   }

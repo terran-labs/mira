@@ -1,187 +1,266 @@
+/**
+ * Room voice as a normal control: a Voice card in the sidebar for every player in a room that
+ * offers voice, and, while voice is on and the player is driving, one mic chip over the game
+ * (Mute / Unmute in one tap). Voice is off until the player turns it on: before that nothing
+ * asks for the microphone or makes a connection.
+ *
+ * The card explains who can hear before the microphone prompt, turns voice on and off, mutes
+ * the microphone, picks Nearby (spatial) or Everyone (global), lists who is in voice with a
+ * Mute for each (the same per-player mute as chat, on this screen: their speech is silenced at
+ * once and the room stops sending it), lets the host turn room voice off, and holds the voice
+ * diagnostics.
+ */
 import './voice.css'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
 import { params } from '../../shared/params'
-import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel } from '../../shared/voice'
+import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason } from '../../shared/voice'
 import type { GameAudio, Position } from '../audio'
-import { VoiceSession } from './VoiceSession'
+import { VoiceSession, type VoiceServerMessage } from './VoiceSession'
 import { describeFailure, failureName } from './captureFailure'
 import { VoiceReadout } from './VoiceReadout'
 import { masterVolume, muted } from '../audio/params'
+import type { VoiceSwitches } from './switches'
 
-interface Host {
-  elementVoice: boolean
-  listenOnly: boolean
+export type { VoiceSwitches }
+
+/** The card's id in the sidebar (src/ui/inspector/model.ts CARD_ORDER). */
+export const VOICE_CARD = 'voice'
+
+function switchLine(s: VoiceSwitches): string {
+  return [s.elementVoice && 'voiceout=element', s.listenOnly && 'voicelisten=1', !s.echoCancellation && 'voiceec=0', s.relayOnly && 'voicerelay=1']
+    .filter(Boolean).join(', ')
+}
+
+export interface VoiceHost {
+  switches: VoiceSwitches
   name(id: number): string
   otherHumans(): number
-  echoCancellation: boolean
-  id: number
   audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'>
   send(message: ClientMessage): void
   position(id: number): Position | undefined
+  /** The shared per-player mute (chat's, src/net/chat.ts). */
   muted(id: number): boolean
+  mutedIds(): number[]
+  setMuted(id: number, muted: boolean): void
   onMuteChange(callback: () => void): () => void
   isHost(): boolean
+  /** The sidebar: add the card (once). Absent in tests that only drive the session. */
+  addCard?(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement
+  removeCard?(id: string): void
+  /** Where the mic chip goes over the game. */
+  overlay?: HTMLElement
 }
 
+const endText: Record<VoiceEndReason, string> = {
+  off: 'Voice is turned off in this room.',
+  full: 'Voice is full in this room. Try again later.',
+  unavailable: 'Voice is not available right now.',
+  error: 'The voice connection failed. Try again.',
+  reset: 'Voice restarted. Turn it on again to rejoin.',
+  timeout: 'The voice connection stopped answering. Try again.',
+}
+
+type Speaker = NonNullable<ReturnType<GameAudio['attachSpeech']>>
+
 export class VoiceControl {
-  private readonly panel = document.createElement('div')
+  private readonly body = document.createElement('div')
+  private readonly blurb = document.createElement('p')
+  private readonly status = document.createElement('p')
+  private readonly join = document.createElement('button')
   private readonly mic = document.createElement('button')
-  private readonly leave = document.createElement('button')
-  private readonly room = document.createElement('button')
-  private readonly disclosure = document.createElement('small')
   private readonly channels = document.createElement('div')
-  private readonly roster = document.createElement('div')
+  private readonly roster = document.createElement('ul')
+  private readonly room = document.createElement('button')
+  private readonly chip = document.createElement('button')
+  private readonly readout: VoiceReadout
+  private session?: VoiceSession
   private channel: VoiceChannel = DEFAULT_VOICE_CHANNEL
   private readonly remoteChannels = new Map<number, VoiceChannel>()
-  private session?: VoiceSession
-  private readonly peers = new Set<number>()
-  private readonly speakers = new Map<number, NonNullable<ReturnType<GameAudio['attachSpeech']>>>()
-  private active = false
+  /** Players in voice, as the room announced them. */
+  private readonly members = new Set<number>()
+  private readonly speakers = new Map<number, Speaker>()
+  private connected = false
+  private driving = false
   private starting = false
   private epoch = 0
-  private lastHost?: boolean
-  private lastAllowed?: boolean
-  private error = ''
+  private message = ''
+  private lastKey = ''
+  private sentMutes = ''
   private readonly unsubscribe: () => void
   private readonly pageExit = () => this.stop()
-  private readonly readout: VoiceReadout
 
-  constructor(private readonly host: Host) {
-    this.readout = new VoiceReadout(() => host.audio.voiceContext, host.listenOnly, host.otherHumans)
-    this.panel.setAttribute('role', 'group')
-    this.panel.setAttribute('aria-label', 'Room voice')
-    this.panel.style.cssText = 'position:fixed;top:max(env(safe-area-inset-top),8px);left:50%;transform:translateX(-50%);z-index:100;width:max-content;max-width:96vw;text-align:center'
-    this.panel.hidden = true
-    this.panel.append(this.mic, this.leave, this.room, this.channels, this.roster)
+  constructor(private readonly host: VoiceHost) {
+    const { switches } = host
+    this.readout = new VoiceReadout(() => host.audio.voiceContext, switches.listenOnly, host.otherHumans, switchLine(switches))
+    this.readout.element.querySelector('summary')!.textContent = switches.elementVoice ? 'Voice diagnostics · element' : 'Voice diagnostics'
+    this.body.className = 'voice-body'
+    this.blurb.className = 'wi-blurb voice-blurb'
+    this.blurb.textContent = 'Talk with players in this room. Nearby players hear you louder the closer they are; Everyone reaches the whole room. Voice goes through Mira’s voice server, so other players never see your network address. Nothing is recorded.'
+    this.status.className = 'voice-status'
+    this.status.setAttribute('aria-live', 'polite')
+    const actions = document.createElement('div')
+    actions.className = 'wi-actions voice-actions'
+    this.join.type = this.mic.type = this.room.type = this.chip.type = 'button'
+    actions.append(this.join, this.mic)
+    this.channels.className = 'wi-seg voice-channels'
+    this.channels.setAttribute('role', 'group')
+    this.channels.setAttribute('aria-label', 'Who hears you')
     for (const channel of ['spatial', 'global'] as const) {
       const button = document.createElement('button')
-      button.textContent = channel === 'spatial' ? 'Spatial voice' : 'Global voice'
+      button.type = 'button'
+      button.textContent = channel === 'spatial' ? 'Nearby' : 'Everyone'
       button.dataset.channel = channel
-      button.onclick = () => {
-        if (this.session?.state.status === 'live') host.send({ type: 'voice-channel', channel })
-      }
+      button.onclick = () => { if (this.live) host.send({ type: 'voice-channel', channel }) }
       this.channels.append(button)
     }
-    this.channels.className = 'voice-channels'
-    this.roster.style.cssText = 'background:#171c23;color:white;font:13px system-ui;overflow-wrap:anywhere'
-    this.disclosure.textContent = 'Direct voice shares your network address with the other caller.'
-    this.disclosure.style.cssText = 'display:block;white-space:normal;text-align:center;background:#171c23;color:white;padding:2px 5px'
-    this.panel.append(this.disclosure)
-    this.readout.element.querySelector('summary')!.textContent = host.elementVoice ? 'Voice diagnostics · element' : 'Voice diagnostics · game mix'
-    this.panel.append(this.readout.element)
-    this.leave.textContent = 'Leave voice'
-    this.leave.onclick = () => this.stop()
+    this.roster.className = 'voice-roster'
+    this.roster.setAttribute('aria-label', 'In voice')
+    const hostRow = document.createElement('div')
+    hostRow.className = 'wi-actions voice-host'
+    hostRow.append(this.room)
+    this.body.append(this.blurb, actions, this.channels, this.status, this.roster, hostRow, this.readout.element)
+
+    this.join.onclick = () => { if (this.session || this.starting) this.stop(); else void this.start() }
+    this.mic.onclick = () => this.toggleMute()
+    this.chip.className = 'voice-chip'
+    this.chip.hidden = true
+    this.chip.onclick = () => this.toggleMute()
     this.room.onclick = () => { if (host.isHost()) params.set(voiceOn.def.id, !voiceOn.value) }
-    this.mic.onclick = () => {
-      if (this.session?.state.status === 'live') this.session.setMuted(!this.session.state.muted)
-      else void this.start()
-    }
-    document.body.append(this.panel)
-    this.unsubscribe = host.onMuteChange(() => this.positionSpeakers())
+
+    host.addCard?.(VOICE_CARD, 'Voice', this.body, () => this.summary())
+    ;(host.overlay ?? document.body).append(this.chip)
+    this.unsubscribe = host.onMuteChange(() => { this.sendMutes(); this.positionSpeakers(); this.render() })
     window.addEventListener('pagehide', this.pageExit)
+    this.render()
   }
 
-  private async start() {
-    if (!this.active || !voiceOn.value || this.starting) return
+  private get live(): boolean { return this.session?.state.status === 'live' }
+
+  /** The room offers voice and the socket is up. */
+  attach(): void {
+    this.connected = true
+    this.render()
+  }
+
+  /** The socket dropped or the room offers no voice: voice ends, the card stays. */
+  detach(): void {
+    this.connected = false
+    this.stop(false)
+  }
+
+  /** Turn voice on: the microphone request starts in this tap's own stack. */
+  async start(): Promise<void> {
+    if (!this.connected || !voiceOn.value || this.starting || this.session) return
     const epoch = ++this.epoch
     this.starting = true
-    this.error = ''
-    this.mic.disabled = true
+    this.message = ''
     try {
-      this.session?.dispose()
       const session = this.session = new VoiceSession({
-        localId: this.host.id,
-        listenOnly: this.host.listenOnly,
-        echoCancellation: this.host.echoCancellation,
+        listenOnly: this.host.switches.listenOnly,
+        echoCancellation: this.host.switches.echoCancellation,
+        relayOnly: this.host.switches.relayOnly,
         audioContext: this.host.audio.voiceContext,
-        sendReadiness: message => this.host.send(message),
-        sendSignal: (to, signal) => this.host.send({ type: 'voice-signal', to, signal }),
-        onRemoteAudio: (id, stream) => {
-          this.speakers.get(id)?.dispose()
-          this.speakers.delete(id)
-          const speaker = stream && (this.host.elementVoice ? this.elementSpeaker(id, stream) : this.host.audio.attachSpeech(stream))
-          if (speaker) this.speakers.set(id, speaker)
-          this.render()
-        },
+        send: message => this.host.send(message),
+        onRemoteAudio: (id, stream) => this.attachSpeaker(id, stream),
         onState: state => {
-          if (state.status === 'error') {
-            this.peers.clear()
-            this.error = describeFailure(state.failure ?? 'UnknownError')
-            this.readout.setFailure(this.error)
+          if (this.session !== session) return
+          if (state.status === 'error' || (state.status === 'off' && state.ended)) {
+            this.message = state.ended ? endText[state.ended] : describeFailure(state.failure ?? 'UnknownError')
+            this.readout.setFailure(this.message)
+            this.clear()
           }
           this.render()
         },
       })
       this.readout.beforeCapture()
-      if (await session.enable() && epoch === this.epoch) {
-        this.readout.afterCapture(session)
-        try {
-          await this.host.audio.unlock()
-        } catch (error) {
-          if (epoch !== this.epoch || session.state.status !== 'live') return
-          this.error = `Game audio unavailable (${failureName(error)})`
-          this.readout.setFailure(this.error)
-          this.stop()
-          return
-        }
-        if (epoch !== this.epoch || session.state.status !== 'live') return
-        if (!this.host.audio.voiceContext) {
-          this.error = describeFailure('Game audio unavailable')
-          this.readout.setFailure(this.error)
-          this.stop()
-          return
-        }
-        this.host.send({ type: 'voice-ready', enabled: true })
+      this.render()
+      const ok = await session.enable()
+      if (epoch !== this.epoch || !ok) return
+      this.readout.afterCapture(session)
+      this.sentMutes = ''
+      this.sendMutes()
+      try {
+        await this.host.audio.unlock()
+      } catch (error) {
+        if (epoch !== this.epoch) return
+        this.message = `Game audio unavailable (${failureName(error)})`
+        this.stop()
       }
     } catch (error) {
       if (epoch !== this.epoch) return
-      this.error = describeFailure(failureName(error))
-      this.readout.setFailure(this.error)
+      this.message = describeFailure(failureName(error))
       this.stop()
     } finally {
       if (epoch === this.epoch) { this.starting = false; this.render() }
     }
   }
 
-  receive(msg: ServerMessage) {
-    if (!this.session || !this.active || !voiceOn.value) return
-    if (msg.type === 'voice-full') {
-      this.error = 'Voice is full · Retry'
-      this.stop()
-    } else if (msg.type === 'voice-ready') {
-      if (msg.enabled) this.peers.add(msg.from)
-      else {
-        this.peers.delete(msg.from)
-        this.remoteChannels.delete(msg.from)
-      }
-      this.session.setPeers(this.peers)
-      this.render()
-    } else if (msg.type === 'voice-channel') {
-      if (msg.from === this.host.id) this.channel = msg.channel
-      else if (this.peers.has(msg.from)) this.remoteChannels.set(msg.from, msg.channel)
-      this.positionSpeakers()
-      this.render()
-    } else if (msg.type === 'voice-signal') void this.session.receiveSignal(msg.from, msg.signal)
+  receive(msg: ServerMessage): void {
+    switch (msg.type) {
+      case 'voice-session': case 'voice-answer': case 'voice-offer': case 'voice-drop': case 'voice-ice': case 'voice-end':
+        void this.session?.receive(msg as VoiceServerMessage)
+        return
+      case 'voice-ready':
+        if (!this.session) return
+        if (msg.enabled) this.members.add(msg.from)
+        else { this.members.delete(msg.from); this.remoteChannels.delete(msg.from) }
+        this.render()
+        return
+      case 'voice-channel':
+        if (!this.session) return
+        if (msg.from === this.self) this.channel = msg.channel
+        else if (this.members.has(msg.from)) this.remoteChannels.set(msg.from, msg.channel)
+        this.positionSpeakers()
+        this.render()
+        return
+    }
   }
 
-  update(driving: boolean) {
+  /** Per frame: speech follows vehicles; voice ends on leaving play or when the room turns it off. */
+  update(driving: boolean): void {
     if ((!driving || !voiceOn.value) && (this.session || this.starting)) this.stop()
-    this.active = driving
-    this.readout.frame(driving, this.session?.state.status === 'live')
-    if (this.panel.hidden === driving) this.panel.hidden = !driving
-    if (this.lastHost !== this.host.isHost() || this.lastAllowed !== voiceOn.value) this.render()
+    this.driving = driving
+    this.readout.frame(driving, this.live)
     this.positionSpeakers()
+    const key = `${this.host.isHost()}|${voiceOn.value}|${driving}`
+    if (key !== this.lastKey) this.render()
   }
 
-  private positionSpeakers() {
-    for (const [id, speaker] of this.speakers)
-      speaker.position(this.host.position(id), this.remoteChannels.get(id), this.host.muted(id))
+  /** The player's own id, so the channel echo can be told apart from others'. */
+  setSelf(id: number): void { this.self = id }
+  private self = 0
+
+  private toggleMute(): void {
+    const s = this.session
+    if (!s || s.state.status !== 'live' || this.host.switches.listenOnly) return
+    s.setMuted(!s.state.muted)
   }
 
-  /** The comparison route plays the original received stream at a fixed distance. */
-  private elementSpeaker(id: number, stream: MediaStream) {
+  private sendMutes(): void {
+    if (!this.session) return
+    const ids = this.host.mutedIds().sort((a, b) => a - b)
+    const key = ids.join(',')
+    if (key === this.sentMutes) return
+    this.sentMutes = key
+    this.host.send({ type: 'voice-mutes', ids })
+  }
+
+  private attachSpeaker(id: number, stream: MediaStream | null): void {
+    this.speakers.get(id)?.dispose()
+    this.speakers.delete(id)
+    const speaker = stream && (this.host.switches.elementVoice ? this.elementSpeaker(id, stream) : this.host.audio.attachSpeech(stream))
+    if (speaker) this.speakers.set(id, speaker)
+    this.positionSpeakers()
+    this.render()
+  }
+
+  private positionSpeakers(): void {
+    for (const [id, speaker] of this.speakers) speaker.position(this.host.position(id), this.remoteChannels.get(id), this.host.muted(id))
+  }
+
+  /** The comparison route (?voiceout=element) plays the received stream at a fixed level. */
+  private elementSpeaker(id: number, stream: MediaStream): Speaker {
     const element = new Audio()
-    let disposed = false
     const position = () => {
       const silent = this.host.muted(id) || muted.value || masterVolume.value === 0
       if (element.muted !== silent) element.muted = silent
@@ -190,72 +269,121 @@ export class VoiceControl {
     }
     position()
     element.srcObject = stream
-    void element.play().catch(() => {
-      if (!disposed) {
-        this.leave.textContent = 'Playback blocked · Leave voice'
-      }
-    })
-    return {
-      position,
-      dispose() {
-        disposed = true
-        element.pause()
-        element.srcObject = null
-      },
-    }
+    void element.play().catch(() => {})
+    return { position, dispose() { element.pause(); element.srcObject = null } }
   }
 
-  private render() {
-    this.lastHost = this.host.isHost()
-    this.lastAllowed = voiceOn.value
+  private summary(): string {
     const s = this.session?.state
-    let label = this.host.listenOnly ? 'Listen only' : 'Turn voice on'
-    if (!voiceOn.value) label = 'Room voice off'
-    else if (s?.status === 'live') {
-      if (this.host.listenOnly) label = 'Listening · Mic off'
-      else if (s.muted) label = 'Mic muted · Unmute'
-      else label = s.speaking ? 'Speaking · Mute' : 'Mic live · Mute'
-    } else if (this.error) label = this.error
-    else if (this.starting) label = this.host.listenOnly ? 'Joining…' : 'Opening mic…'
-    if (this.mic.textContent !== label) this.mic.textContent = label
-    this.mic.disabled = !voiceOn.value || this.starting || (this.host.listenOnly && s?.status === 'live')
-    this.channels.hidden = s?.status !== 'live' || this.host.listenOnly
-    for (const button of this.channels.querySelectorAll('button')) {
-      button.setAttribute('aria-pressed', String(button.dataset.channel === this.channel))
-    }
-    this.roster.textContent = [...this.speakers.keys()].map(id =>
-      this.host.name(id) + ' · ' + (this.remoteChannels.get(id) === 'global' ? 'Global' : 'Spatial')
-    ).join(' / ')
-    this.leave.hidden = !this.session && !this.starting
-    this.room.hidden = !this.host.isHost()
-    this.disclosure.style.display = voiceOn.value && !this.session ? 'block' : 'none'
-    const roomLabel = voiceOn.value ? 'Disable room voice' : 'Allow room voice'
-    if (this.room.textContent !== roomLabel) this.room.textContent = roomLabel
+    if (!this.connected) return ''
+    if (!voiceOn.value) return 'Off in this room'
+    if (s?.status !== 'live') return 'Off'
+    const others = this.members.size
+    const who = others ? ` · ${others} other${others === 1 ? '' : 's'}` : ''
+    if (this.host.switches.listenOnly) return `Listening${who}`
+    return (s.muted ? 'Mic muted' : 'On') + who
   }
 
-  private stop() {
-    const participating = !!this.session || this.starting
+  private render(): void {
+    this.lastKey = `${this.host.isHost()}|${voiceOn.value}|${this.driving}`
+    const s = this.session?.state
+    const live = s?.status === 'live'
+    const listen = this.host.switches.listenOnly
+    const allowed = voiceOn.value
+    setText(this.join, live || this.starting ? 'Turn voice off' : listen ? 'Listen to voice' : 'Turn voice on')
+    this.join.disabled = !this.connected || (!allowed && !live)
+    this.join.classList.toggle('is-on', live)
+    this.join.setAttribute('aria-pressed', String(live))
+    this.mic.hidden = !live || listen
+    setText(this.mic, s?.muted ? 'Unmute mic' : 'Mute mic')
+    this.mic.setAttribute('aria-pressed', String(!!s?.muted))
+    this.channels.hidden = !live || listen
+    for (const button of this.channels.querySelectorAll('button')) {
+      const on = button.dataset.channel === this.channel
+      button.classList.toggle('is-on', on)
+      button.setAttribute('aria-pressed', String(on))
+    }
+    let line = this.message
+    if (!this.connected) line = 'Voice is available once you are in a room.'
+    else if (!allowed && !live) line = 'The host has turned voice off in this room.'
+    else if (this.starting && s?.status === 'requesting') line = 'Asking for the microphone…'
+    else if (live && !line) line = this.members.size ? '' : 'Nobody else is in voice yet.'
+    setText(this.status, line)
+    this.status.hidden = !line
+    this.renderRoster(live)
+    this.room.hidden = !this.host.isHost() || !this.connected
+    setText(this.room, allowed ? 'Turn voice off for this room' : 'Allow voice in this room')
+    // The chip: one tap to mute while driving, only while voice is on.
+    const chipShown = live && this.driving && !listen
+    this.chip.hidden = !chipShown
+    if (chipShown) {
+      setText(this.chip, s!.muted ? 'Mic muted' : s!.speaking ? 'Speaking' : 'Mic on')
+      this.chip.setAttribute('aria-label', s!.muted ? 'Microphone muted. Unmute' : 'Microphone on. Mute')
+      this.chip.dataset.state = s!.muted ? 'muted' : s!.speaking ? 'speaking' : 'on'
+    }
+  }
+
+  private renderRoster(live: boolean): void {
+    const ids = live ? [...this.members].sort((a, b) => a - b) : []
+    const key = ids.map(id => `${id}:${this.host.name(id)}:${this.host.muted(id)}:${this.remoteChannels.get(id) ?? ''}:${this.speakers.has(id)}`).join('|')
+    if (this.roster.dataset.key === key) return
+    this.roster.dataset.key = key
+    this.roster.hidden = !ids.length
+    this.roster.replaceChildren(...ids.map(id => {
+      const row = document.createElement('li')
+      const name = document.createElement('span')
+      name.className = 'voice-name'
+      name.textContent = this.host.name(id)
+      const where = document.createElement('span')
+      where.className = 'voice-where'
+      const isMuted = this.host.muted(id)
+      where.textContent = isMuted ? 'Muted' : this.remoteChannels.get(id) === 'global' ? 'Everyone' : 'Nearby'
+      const mute = document.createElement('button')
+      mute.type = 'button'
+      mute.textContent = isMuted ? 'Unmute' : 'Mute'
+      mute.setAttribute('aria-label', `${isMuted ? 'Unmute' : 'Mute'} ${this.host.name(id)} (voice and chat, on this screen)`)
+      mute.onclick = () => this.host.setMuted(id, !isMuted)
+      row.append(name, where, mute)
+      return row
+    }))
+  }
+
+  /** Leave voice. `notify` false when the socket is already gone. */
+  stop(notify = true): void {
+    const had = !!this.session || this.starting
     this.epoch++
     this.starting = false
-    if (participating) this.host.send({ type: 'voice-ready', enabled: false })
-    this.session?.dispose()
-    if (participating) this.readout.afterLeave()
+    const session = this.session
     this.session = undefined
-    this.leave.textContent = 'Leave voice'
-    this.peers.clear()
+    if (session) {
+      // With the socket gone there is no room to tell; the room ended voice on the drop.
+      if (!notify) void session.receive({ type: 'voice-end', reason: 'reset' })
+      session.dispose()
+    }
+    if (had) this.readout.afterLeave()
+    this.clear()
+    this.render()
+  }
+
+  private clear(): void {
+    this.members.clear()
     this.remoteChannels.clear()
     this.channel = DEFAULT_VOICE_CHANNEL
     for (const speaker of this.speakers.values()) speaker.dispose()
     this.speakers.clear()
-    this.render()
   }
 
-  dispose() {
-    this.active = false
+  dispose(): void {
+    this.connected = false
     this.unsubscribe()
     window.removeEventListener('pagehide', this.pageExit)
     this.stop()
     this.readout.dispose()
-    this.panel.remove()
+    this.chip.remove()
+    this.host.removeCard?.(VOICE_CARD)
   }
+}
+
+function setText(element: HTMLElement, text: string): void {
+  if (element.textContent !== text) element.textContent = text
 }

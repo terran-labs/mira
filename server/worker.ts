@@ -20,6 +20,7 @@ import { PresenceReporter } from './presenceReporter'
 import { ATTACHMENT_PAUSE_MS, CLOCK_MS, type Peer, Room, type RoomSnapshot } from './room'
 import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
+import { CloudflareRealtime, voiceConfig } from './voiceProvider'
 import { roomName } from './util'
 import { channelOf } from '../shared/channel'
 import { logError, logEvent } from './log'
@@ -94,6 +95,16 @@ interface Env {
   PUBLIC_OVERFLOW?: string
   /** Bearer secret for POST /overflow (wrangler secret put OVERFLOW_TOKEN). Unset: no switch. */
   OVERFLOW_TOKEN?: string
+  /**
+   * Room voice (server/voice.ts) through Cloudflare Realtime: the SFU app's id and secret and
+   * the TURN key's id and token, all wrangler secrets. Voice is offered only when all four are
+   * set. VOICE (wrangler.toml [vars]) is the operator's switch: "off" turns voice off everywhere.
+   */
+  VOICE_SFU_APP_ID?: string
+  VOICE_SFU_APP_SECRET?: string
+  VOICE_TURN_KEY_ID?: string
+  VOICE_TURN_KEY_TOKEN?: string
+  VOICE?: string
 }
 
 interface Attachment {
@@ -104,7 +115,7 @@ interface Attachment {
   /** Launch analytics: the player's session (Room.sessionOf) and its version, kept for a wake. */
   session?: SessionRecord
   sv?: number
-  /** Voice consent and channel belong to this socket and survive hibernation. */
+  /** This socket was in voice. Voice does not survive hibernation; a wake tells it so. */
   voiceReady?: boolean
   voiceChannel?: VoiceChannel
   /** Epoch ms the socket was accepted, for the close line's openMs. */
@@ -847,11 +858,12 @@ export class RoomDO {
       // No binding, no analytics work at all: no sessions, copies or extra roster saves.
       analytics: this.env.ANALYTICS ? (event, common, extra) => { this.rows.write(event, common, extra) } : undefined,
       creatorKeySha256: this.env.CREATOR_KEY_SHA256, reservedNames: this.env.CREATOR_RESERVED_NAMES,
+      voice: voiceProvider(this.env),
     })
     if (this.snapshot) room.restore(this.snapshot)
     for (const ws of this.state.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment | null
-      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady, att.voiceChannel)
+      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true)
       else room.connect(this.peer(ws))
     }
     this.room = room
@@ -890,4 +902,10 @@ export class RoomDO {
     }
     return p
   }
+}
+
+/** The room's SFU client, or null where voice is not configured or switched off. */
+function voiceProvider(env: Env) {
+  const config = voiceConfig(env as unknown as Record<string, unknown>)
+  return config ? new CloudflareRealtime(config) : null
 }

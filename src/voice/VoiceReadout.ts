@@ -128,12 +128,11 @@ export class VoiceReadout {
   private readonly onToggle = () => { if (this.element.open) this.render() }
   private readonly onVisibility = () => { if (document.hidden) this.finishWindow() }
 
-  constructor(private readonly context: () => AudioContext | undefined, private readonly listenOnly: boolean, private readonly otherHumans: () => number) {
+  constructor(private readonly context: () => AudioContext | undefined, private readonly listenOnly: boolean, private readonly otherHumans: () => number, private readonly switches = '') {
     const summary = document.createElement('summary')
     summary.textContent = 'Voice diagnostics'
-    this.element.style.cssText = 'box-sizing:border-box;width:max-content;max-width:100%;margin:4px auto 0;background:#171c23;color:white;padding:4px 8px;text-align:left;font:12px/1.4 system-ui,sans-serif;border-radius:4px'
-    summary.style.cursor = 'pointer'
-    this.report.style.cssText = 'max-height:65dvh;overflow:auto;white-space:pre-line;overflow-wrap:anywhere;font-variant-numeric:tabular-nums'
+    this.element.className = 'voice-readout'
+    this.report.className = 'voice-readout-report'
     const label = document.createElement('label')
     label.textContent = 'Output I hear · '
     for (const name of ['', 'Phone speaker', 'Earpiece', 'Headphones', 'Other']) {
@@ -299,6 +298,7 @@ mediaDevices · ${yesNo(!!navigator.mediaDevices)}
 getUserMedia · ${yesNo(typeof navigator.mediaDevices?.getUserMedia === 'function')}
 WebRTC · ${yesNo(typeof RTCPeerConnection === 'function')}
 Microphone permission · ${this.permission?.state ?? 'unavailable'}`,
+      `Voice link switches · ${this.switches || 'none'}`,
       `Other humans on roster · ${this.otherHumans()}`,
       this.connection || 'No voice negotiation sampled',
       describeAudio('Before joining', this.before) + '\nHeard route · ' + (this.heard.before || 'unreported'),

@@ -1695,6 +1695,8 @@ export class Shell implements System {
   }
   /** Add a card to the end of the sidebar's stack (Chat, src/ui/chat/ChatCard.ts). */
   addCard(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement { return this.inspector.addCard(id, title, body, summary) }
+  /** Take an added card out of the stack (the Voice card, src/voice/VoiceControl.ts). */
+  removeCard(id: string): void { this.inspector.removeCard(id) }
   /**
    * Show the panels with this card open (Y and the left column's Chat row). Freeing the cursor
    * returns the interface to Full; the mode the player had comes back with returnToDriving.

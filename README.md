@@ -301,6 +301,12 @@ Other switches for this visit:
 | `?daydream=S` | seconds, `0` for never | Seconds without input before Daydream drives for you. |
 | `?v=VERSION` | a frozen release, such as `26.11.1503` | Serve that accepted release exactly, with its own models and pictures. Invite links keep it. |
 | `?twins=1` | `1` | Preview a private, link-shareable companion beside each public lobby planet. |
+| `?voiceec=0` | `0` | Voice diagnostics: ask for the microphone with echo cancellation off (headphone tests). |
+| `?voiceout=element` | `element` | Voice diagnostics: play received speech through a plain audio element at a fixed level instead of the game's spatial mix. |
+| `?voicelisten=1` | `1` | Voice diagnostics: join voice to listen only, with no microphone. |
+| `?voicerelay=1` | `1` | Voice diagnostics: connect to the voice server only through the TURN relay, to prove the relay path. |
+
+Voice needs no switch: it is a control in the Voice card for every player, off until the player turns it on.
 
 Where to start and what to drive, used by invite links and automated checks:
 
