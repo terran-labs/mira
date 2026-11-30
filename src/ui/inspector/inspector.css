@@ -50,13 +50,14 @@ html[data-gfx="0"] .mira-shell[data-glass] .wi-glass { -webkit-backdrop-filter: 
 .mira-shell .wi-body { padding: 0 12px 12px; }
 .mira-shell .wi-blurb { margin: 8px 2px 6px; color: var(--s3-dim); font-size: 13px; }
 .mira-shell .wi-switch { display: flex; gap: 5px; flex-wrap: wrap; margin: 2px 0 8px; }
-/* Accordion: one fold per group. */
+/* Accordion: one fold per group. Open-state rules use the child combinator (> summary): a
+   descendant selector would turn the arrow of every closed fold nested inside an open one. */
 .mira-shell .wi-group { border-top: 1px solid transparent; border-image: var(--rule) 1; }
 .mira-shell .wi-group:first-of-type { border-top: 0; }
 .mira-shell .wi-group summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; padding: 7px 2px; font-weight: 500; }
 .mira-shell .wi-group summary::-webkit-details-marker { display: none; }
 .mira-shell .wi-group summary::before { content: ""; width: 0; height: 0; border: 4px solid transparent; border-left: 6px solid var(--s3-dim); transition: rotate .2s; transform-origin: 3px 50%; }
-.mira-shell .wi-group[open] summary::before { rotate: 90deg; }
+.mira-shell .wi-group[open] > summary::before { rotate: 90deg; }
 .mira-shell .wi-group summary small { margin-left: auto; color: var(--s3-soft); font-size: 12px; }
 .mira-shell .wi-row { display: grid; grid-template-columns: minmax(0, 1fr) 118px 50px; align-items: center; gap: 8px; padding: 3px 6px 3px 16px; border-radius: 8px; }
 .mira-shell .wi-row[hidden] { display: none; }
@@ -168,3 +169,6 @@ html[data-gfx="0"] .mira-shell[data-glass] .wi-glass { -webkit-backdrop-filter: 
    (Inspector.liquidFold). Absent, not disabled, at Frost or Flat. */
 .mira-shell .world-inspector .wi-group.wi-liquid-group.is-absent { display: none; }
 .mira-shell .world-inspector .wi-group.wi-subgroup { margin: 0; }
+/* A fold inside a fold (Water > Wings in water, Time and weather > Sun) sits indented under its
+   parent, so the nesting reads at a glance; the parent closing hides it with the rest. */
+.mira-shell .world-inspector .wi-group > .wi-group.wi-subgroup { margin-inline-start: var(--wi-subgroup-indent, 14px); }

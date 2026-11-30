@@ -104,7 +104,7 @@
 .mira-shell.exploration-ui .world-inspector .wi-group { border-top: 0; }
 .mira-shell.exploration-ui .world-inspector .wi-group + .wi-group { border-top: 1px solid transparent; border-image: var(--rule) 1; }
 .mira-shell.exploration-ui .world-inspector .wi-group summary { font: 500 11px 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; color: var(--s3-dim); }
-.mira-shell.exploration-ui .world-inspector .wi-group[open] summary { color: var(--s3-ink); }
+.mira-shell.exploration-ui .world-inspector .wi-group[open] > summary { color: var(--s3-ink); }
 .mira-shell.exploration-ui .world-inspector .wi-group summary::before { border-left-color: var(--s3-soft); }
 .mira-shell.exploration-ui .world-inspector .wi-group summary small { font: 400 12px 'Barlow', sans-serif; letter-spacing: 0; text-transform: none; color: var(--s3-soft); }
 .mira-shell.exploration-ui .world-inspector .wi-label { font-size: 13px; color: var(--s3-ink); }
