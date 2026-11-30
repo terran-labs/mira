@@ -4,6 +4,19 @@ Research checked 23 November 2026. The browser findings below come from vendor d
 
 Keep the two-player mesh in the spike. For production, use Cloudflare Realtime SFU with TURN fallback, subject to the owner's approval for account changes and usage charges. Validate iPhone speaker playback before committing to that rollout. An SFU changes where packets go. The iPhone still has to capture and play audio through the same Safari session.
 
+## Phase 2 as built (30 November 2026)
+
+The owner approved Cloudflare Realtime SFU with TURN and asked for voice with no link switch, off by default. The mesh is gone.
+
+- **Transport.** One `RTCPeerConnection` per participant to the SFU, with one mono Opus publication (none when listening only) and one subscription per other speaker. The browser negotiates through one queue. It sends its publish offer once, then answers each SFU offer the room forwards.
+- **Authority.** The room Durable Object holds the SFU app secret and the TURN key and makes every SFU call (`server/voice.ts`, `server/voiceProvider.ts`). The browser never learns a session id or track name. Each join gets a fresh generation number. Publish, answer and TURN-refresh requests must name the player's current generation. A request from an older join, a rejoined socket or another room is ignored. Subscriptions are the room's choice: every other member's track except the ones this listener has muted. One negotiation runs at a time per member, with a 10 s answer deadline.
+- **TURN.** The Worker issues four-hour credentials only to members. The browser asks for fresh ones at three quarters of that time and applies them with `setConfiguration`. Leaving revokes them. Port 53 URLs are dropped.
+- **Controls.** A Voice card in the sidebar for every player in a room that offers voice. It covers on/off, Mute mic, Nearby or Everyone, who is in voice with a per-player Mute (the shared chat mute; the room also stops sending that speech), the host's room switch, and diagnostics. A mic chip at the top centre mutes in one tap while driving with voice on.
+- **Limits and switches.** The pilot cap is eight participants per room (`VOICE_PARTICIPANTS`). Voice is offered only when the Worker has `VOICE_SFU_APP_ID`, `VOICE_SFU_APP_SECRET`, `VOICE_TURN_KEY_ID` and `VOICE_TURN_KEY_TOKEN`. `VOICE = "off"` in `[vars]` turns it off everywhere. The field diagnostics `?voiceec=0`, `?voiceout=element`, `?voicelisten=1` and `?voicerelay=1` (TURN only) stay.
+- **Checks.** `tests/net/voice-room.test.ts`, `tests/net/voice-provider.test.ts` and `tests/voice/session.test.ts` hold the blocking invariants listed at the end of this document. `tools/voice-smoke.mjs` runs two Chromes with fake microphones against a Worker with the secrets, with `--relay` for the TURN path.
+
+The Phase 1 notes below describe the two-person spike and remain the device test plan.
+
 ## Phase 1
 
 ### A. iPhone Safari audio session

@@ -168,6 +168,12 @@ export class VoiceControl {
             this.message = state.ended ? endText[state.ended] : describeFailure(state.failure ?? 'UnknownError')
             this.readout.setFailure(this.message)
             this.clear()
+            // Ended: let go of the session so the player can turn voice on again.
+            this.session = undefined
+            this.starting = false
+            this.epoch++
+            this.readout.afterLeave()
+            session.dispose()
           }
           this.render()
         },
