@@ -24,6 +24,7 @@
  * other and cross-faded. The plasma spills outside the box, so leave room around it: about
  * a third of the box height on every side (glowWidth, plus the particles).
  */
+import { linkProgram } from '../galaxy/programWarm'
 import { ASPECT, buildGlowBand, GLOW_FLOATS_PER_VERTEX, sampleOutline } from './wordmarkMesh'
 import { FIELD_GLSL, WordmarkField } from './wordmarkField'
 
@@ -229,15 +230,9 @@ void main() {
 export const FIELD_UNIT = 7
 
 function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string): WebGLProgram | null {
-  const program = gl.createProgram()
+  // Compiled ahead when the lobby comes back from a world (programWarm.ts).
+  const program = linkProgram(gl, vertex, fragment)
   if (!program) return null
-  const shaders: WebGLShader[] = []
-  for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
-    const shader = gl.createShader(type); if (!shader) return null
-    gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader); shaders.push(shader)
-  }
-  gl.linkProgram(program)
-  for (const shader of shaders) gl.deleteShader(shader)
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     console.warn('Mira logo shader failed; the SVG wordmark stays.', gl.getProgramInfoLog(program))
     gl.deleteProgram(program); return null

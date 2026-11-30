@@ -1,3 +1,4 @@
+import { linkProgram } from './programWarm'
 import type { LabelPlace, ScreenDisc } from './labels'
 import type { TwinPlace } from './twinProjection'
 
@@ -55,14 +56,9 @@ export class TwinRenderer {
   private readonly count: WebGLUniformLocation | null
 
   static create(gl: WebGL2RenderingContext): TwinRenderer | undefined {
-    const program = gl.createProgram()
+    // Compiled ahead when the lobby comes back from a world (programWarm.ts).
+    const program = linkProgram(gl, VERTEX, FRAGMENT)
     if (!program) return
-    for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) {
-      const shader = gl.createShader(type)
-      if (!shader) { gl.deleteProgram(program); return }
-      gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader); gl.deleteShader(shader)
-    }
-    gl.linkProgram(program)
     const vao = gl.createVertexArray(), buffer = gl.createBuffer()
     if (!gl.getProgramParameter(program, gl.LINK_STATUS) || !vao || !buffer) {
       console.warn('Galaxy twin shader unavailable.', gl.getProgramInfoLog(program))
