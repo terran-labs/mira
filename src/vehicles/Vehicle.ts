@@ -1,3 +1,4 @@
+import { COCKPIT_BELOW_EYE, clearCockpit, muzzleLocal, setCockpit } from '../weapons/cockpit'
 import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava'
 /**
  * Vehicle base class.
@@ -200,6 +201,9 @@ export abstract class Vehicle implements System {
         .setCcdEnabled(true),
     )
     registerLiquidTerrain(this.body,terrain,this.liquidState)
+    // Gear leaves from the middle of the cockpit (weapons/cockpit.ts): just below the driver's
+    // eye, read when fired so a seat set later in a subclass counts. No seat: the prefab's 0.95 m.
+    setCockpit(this.body.handle,out=>this.ridePosition?out.copy(this.ridePosition.position).setY(this.ridePosition.position.y-COCKPIT_BELOW_EYE):out.set(0,.95-COCKPIT_BELOW_EYE,0))
     this.object.userData.vehicleHeat=this.liquidState
     this.object.userData.vehicleColors=this.liveColors
     // How the grass reads this vehicle (src/world/terrain/groundcover.ts): what it is and
@@ -519,6 +523,15 @@ export abstract class Vehicle implements System {
     return out.lerpVectors(this.prevPos, this.currPos, alpha)
   }
 
+  /** The cockpit's middle as `update` draws it at blend `alpha`: where the tag beam's tail sits. */
+  drawnCockpit(alpha: number, out: THREE.Vector3): THREE.Vector3 {
+    const local = muzzleLocal(this.body.handle, this.cockpitScratch)
+    const q = this.cockpitQuat.slerpQuaternions(this.prevQuat, this.currQuat, alpha)
+    return this.drawnCentre(alpha, out).add(local.applyQuaternion(q))
+  }
+  private readonly cockpitScratch = new THREE.Vector3()
+  private readonly cockpitQuat = new THREE.Quaternion()
+
   /**
    * Compile every look this vehicle can show before it is first drawn: the close-up and the
    * distant detail levels, and the close-up parts that are hidden until used (folded wings,
@@ -668,6 +681,7 @@ export abstract class Vehicle implements System {
   }
 
   dispose(): void {
+    clearCockpit(this.body.handle)
     this.zorbShield?.dispose()
     this.zorbShield = null
     this.zorb.remove()

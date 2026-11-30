@@ -292,7 +292,7 @@ describe('MiraBuggy', () => {
     bed.run(3)
     if (state === 'regen') b.input.y = -1
     if (state === 'coast') b.input.y = 0
-    if (state === 'hold') { b.input.y = 0; b.input.brakes = true; bed.run(3); b.input.brakes = false }
+    if (state === 'hold') { b.input.y = 0; b.input.brakes = true; bed.run(6); b.input.brakes = false }
     if (state === 'wings') b.input.special = true
     bed.run(0.5)
     if (state !== 'wings') expect(b.drive).toBe(state)

@@ -233,7 +233,7 @@ export const buggyFollowSmoothing = defineParam({
  */
 export const buggyHandbrakeGrip = defineParam({
   id: 'buggy.handbrakeGrip', label: 'Handbrake rear grip', group: 'Buggy', scope: 'world',
-  default: 0.5, min: 0, max: 1.5, step: 0.05,
+  default: 0.7, min: 0, max: 1.5, step: 0.05,
 })
 /** Share of the slide-catching assists (counter-steer, fin, stability) the handbrake takes away while held. */
 export const buggyHandbrakeEase = defineParam({

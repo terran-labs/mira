@@ -13,6 +13,7 @@ import type { Game } from '../core/Game'
 import { GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, RAPIER, groups } from '../core/physics'
 import { laserLifetime, laserSpeed } from './params'
 import { touchAiming } from '../core/touchAim'
+import { muzzleWorld } from './cockpit'
 
 /** Optional input supplied by a bot controller instead of the local keyboard and camera. */
 export interface GearControl {
@@ -66,7 +67,8 @@ export function castAim(game: Game, from: THREE.Vector3, dir: THREE.Vector3, ran
 }
 
 /**
- * Aim from a vehicle body. `up` and `ahead` place the muzzle in the vehicle's frame, metres.
+ * Aim from a vehicle body, from the middle of its cockpit. `up` and `ahead` place the muzzle,
+ * in metres in the vehicle's frame, only for a body with no cockpit registered.
  * `lift` tilts the straight-ahead aim upward, radians, for gear that likes to reach high.
  */
 export function aimFrom(game: Game, body: RAPIER.RigidBody, range: number, up = 0.4, ahead = 2.4, lift = 0, cameraAim = true): Aim {
@@ -74,8 +76,8 @@ export function aimFrom(game: Game, body: RAPIER.RigidBody, range: number, up = 
   const q = new THREE.Quaternion(r.x, r.y, r.z, r.w)
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q)
   const upv = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
-  const t = body.translation()
-  const o = new THREE.Vector3(t.x, t.y, t.z).addScaledVector(fwd, ahead).addScaledVector(upv, up)
+  // The middle of the cockpit (weapons/cockpit.ts); `up` and `ahead` only for a body without one.
+  const o = muzzleWorld(body, new THREE.Vector3(), up, ahead)
   if (cameraAim && cursorAims(game)) {
     const cam = game.camera
     const from = cam.getWorldPosition(new THREE.Vector3())

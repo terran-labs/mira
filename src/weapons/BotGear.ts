@@ -7,6 +7,7 @@ import type { BotGearAction, BotGearOption } from '../bots/gear'
 import { Bungee, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, type BungeeHooks } from './bungee/Bungee'
 import { Yoink, type YoinkHooks } from './yoink/Yoink'
 import { BigRed } from './BigRed'
+import { muzzleWorld } from './cockpit'
 import type { GearControl } from './aim'
 import { bungeeAllowed, bungeeLength, bungeeCooldown } from './bungee/params'
 import { yoinkAllowed, yoinkRange, yoinkCooldown } from './yoink/params'
@@ -89,8 +90,8 @@ export class BotGear {
     const position = this.vehicle.body.translation(), to = this.target.body.translation()
     const q = this.vehicle.body.rotation()
     const bungee = this.selected === 'bungee'
-    const from = new THREE.Vector3(0, bungee ? BUNGEE_MUZZLE_UP : 0.4, -(bungee ? BUNGEE_MUZZLE_AHEAD : 2.4))
-      .applyQuaternion(new THREE.Quaternion(q.x, q.y, q.z, q.w)).add(position)
+    // The gear leaves the cockpit (weapons/cockpit.ts); the old fixed muzzle only without one.
+    const from = muzzleWorld(this.vehicle.body, new THREE.Vector3(), bungee ? BUNGEE_MUZZLE_UP : 0.4, bungee ? BUNGEE_MUZZLE_AHEAD : 2.4)
     const size = this.hooks.wrapSize()
     const delta = (n: number) => size > 0 ? n - Math.round(n / size) * size : n
     const d = new THREE.Vector3(delta(to.x - from.x), to.y + this.aimUp - from.y, delta(to.z - from.z)).normalize()

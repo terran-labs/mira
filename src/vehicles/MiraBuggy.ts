@@ -574,7 +574,8 @@ export class MiraBuggy extends Vehicle {
     const idle = raw.x === 0 && raw.y === 0 && raw.z === 0 && raw.w === 0
     // Next-gen replaces the auto brake with the drivetrain hold (see drivetrain()).
     // Next-gen, for a person, above walking pace: Shift is a rear handbrake, not the four-wheel brake.
-    this.handbrake = i.brakes && buggyNextGen.value && !this.botDriven && buggyHandbrakeGrip.value > 0 &&
+    // Not under Daydream either: the autopilot uses Shift to stop.
+    this.handbrake = i.brakes && buggyNextGen.value && !this.botDriven && !this.object.userData.autopilot && buggyHandbrakeGrip.value > 0 &&
       speedSq > buggyHandbrakeStop.value * buggyHandbrakeStop.value
     this.brakes = (i.brakes && !this.handbrake) || (!buggyNextGen.value && buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)
     // Vhicl 266-270.
@@ -1005,11 +1006,11 @@ export class MiraBuggy extends Vehicle {
     const slipX = hv.x
     // The handbrake loosens the rear wheels (2 and 3): their grip falls to buggy.handbrakeGrip
     // of its peak, so the tail steps out and the driven rears spin it round under throttle.
-    // Locking them outright spun the buggy half a turn at half lock every time.
     const rearLoose = this.handbrake && i >= 2
-    const slipZ = hv.z - this.motorStep
+    // And brakes them: a locked rear tyre turns with nothing, so all of its travel is slip.
+    const slipZ = rearLoose ? hv.z : hv.z - this.motorStep
     // Each wheel drives a quarter of the motor; all four see the same motor speed this step.
-    const locked = this.brakes || this.drive === 'regen' || this.drive === 'hold'
+    const locked = rearLoose || this.brakes || this.drive === 'regen' || this.drive === 'hold'
     const motorMass = locked ? Infinity : this.motorTorque / 4
     const longMass = 1 / (1 / TYRE_MASS + 1 / motorMass)
     const damp = TYRE_DAMP / dt

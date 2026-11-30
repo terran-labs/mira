@@ -22,6 +22,7 @@ import type { Game, System } from '../core/Game'
 import { FIXED_DT, GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, RAPIER, groups } from '../core/physics'
 import { createWeaponEffects } from '../vehicles/effects'
 import { hotExposureDim } from '../vehicles/skins/hotExposure'
+import { muzzleWorld } from './cockpit'
 import { laserGravity, laserLifetime, laserRicochet, laserSpeed } from './params'
 import { bigRedRadius, bigRedSpeed } from './bigRedParams'
 import { warmGear } from './warm'
@@ -253,8 +254,8 @@ export class Lasers implements System {
     const q = new THREE.Quaternion(r.x, r.y, r.z, r.w)
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q)
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
-    const t = body.translation()
-    const o = new THREE.Vector3(t.x, t.y, t.z).addScaledVector(fwd, 2.4).addScaledVector(up, 0.4)
+    // From the middle of the cockpit (weapons/cockpit.ts), not the nose.
+    const o = muzzleWorld(body, new THREE.Vector3())
     const v = body.linvel()
     // Rocket.js 15-18: the launcher's forward speed adds to the laser's.
     const boost = Math.max(0, v.x * fwd.x + v.y * fwd.y + v.z * fwd.z)

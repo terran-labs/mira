@@ -412,7 +412,7 @@ export class NetClient implements System {
       centreOf: (id, alpha, out) => {
         const v = this.vehicleOf(id)
         if (!v) return false
-        v.drawnCentre(alpha, out)
+        v.drawnCockpit(alpha, out)
         return true
       },
       judgedId: (h) => this.judgedId(h),
