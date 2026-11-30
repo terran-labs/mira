@@ -10,6 +10,7 @@
 import * as THREE from 'three/webgpu'
 import { attribute, float, fract, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { windDrift } from '../weather'
+import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 
 export interface Fall {
   /** Canonical tile position of the plunge pool. */
@@ -99,6 +100,7 @@ export class WaterfallMist {
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 2
     this.mesh.name = 'waterfall-mist'
+    registerAcrossWater(this.mesh, 'above')
     this.parent.add(this.mesh)
   }
 
@@ -115,6 +117,7 @@ export class WaterfallMist {
   clear(): void {
     this.falls = []
     if (!this.mesh) return
+    unregisterAcrossWater(this.mesh)
     this.parent.remove(this.mesh)
     this.mesh.geometry.dispose()
     ;(this.mesh.material as THREE.Material).dispose()

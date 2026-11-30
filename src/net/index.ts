@@ -96,6 +96,7 @@ import { RemoteArrivals } from './arrivals'
 import { TintTransition, type TintPair } from '../vehicles/tints'
 import { onRescue } from '../core/rescueLog'
 import { helloCreatorField } from '../core/creatorKey'
+import { grappleGroundHeight } from '../weapons/bungee/drape'
 
 /** The slice of GameAudio (src/audio) networking uses. */
 export interface NetAudio {
@@ -1631,12 +1632,9 @@ export class NetClient implements System {
     return { ...shot, o: [nearestImage(shot.o[0], me.x, size), shot.o[1], nearestImage(shot.o[2], me.z, size)] }
   }
 
-  /** Drape cosmetics over the actual land LOD and liquid skin, without changing physics. */
+  /** Drape cosmetics over solid ground, ice, or opaque lava, letting transparent water show submerged cords. */
   private readonly grappleSurface = {
-    heightAt: (x: number, z: number): number => Math.max(
-      this.ctx.terrain.renderHeightAt?.(x, z) ?? this.ctx.terrain.heightAt(x, z),
-      this.ctx.terrain.liquidHeightAt?.(x, z) ?? -Infinity,
-    ),
+    heightAt: (x: number, z: number): number => grappleGroundHeight(this.ctx.terrain, x, z),
     cellSize: (): number => this.ctx.terrain.renderCellSize ?? 1,
     origin: (): number => -this.ctx.terrain.size / 2,
   }

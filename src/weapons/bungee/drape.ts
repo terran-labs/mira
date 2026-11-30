@@ -7,6 +7,24 @@ export interface CordSurface {
   cellSize(): number
   origin(): number
 }
+export interface GrappleSurfaceTerrain {
+  heightAt(x: number, z: number): number
+  renderHeightAt?(x: number, z: number): number
+  liquidHeightAt?(x: number, z: number): number
+  liquidKindAt?(x: number, z: number): string | null
+  surfaceAt?(x: number, z: number): string
+}
+/**
+ * Visual drape floor for energy grapples: solid terrain, frozen sea ice, or opaque lava, never
+ * transparent water so submerged cords enter water cleanly to their underwater anchors.
+ */
+export function grappleGroundHeight(terrain: GrappleSurfaceTerrain, x: number, z: number): number {
+  const ground = terrain.renderHeightAt?.(x, z) ?? terrain.heightAt(x, z)
+  const liquid = terrain.liquidHeightAt?.(x, z) ?? -Infinity
+  if (liquid > ground && terrain.liquidKindAt?.(x, z) === 'lava') return liquid
+  const ice = liquid === -Infinity && terrain.surfaceAt?.(x, z) === 'ice' ? terrain.heightAt(x, z) : -Infinity
+  return Math.max(ground, ice)
+}
 interface Point { x: number; y: number; z: number }
 export const CORD_CLEARANCE = 0.16
 

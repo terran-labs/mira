@@ -38,11 +38,19 @@ function exposeBatch(mesh: THREE.Mesh): () => void {
   const { start, count } = geometry.drawRange
   const instanced = geometry instanceof THREE.InstancedBufferGeometry ? geometry : null
   const empty = instanced?.instanceCount === 0
+  const hiddenChildren: THREE.Object3D[] = []
+  for (const child of mesh.children) {
+    if (child.userData.splitAcrossWater && !child.visible) {
+      hiddenChildren.push(child)
+      child.visible = true
+    }
+  }
   mesh.visible = true
   if (count === 0) geometry.setDrawRange(0, 3)
   if (instanced && empty) instanced.instanceCount = 1
   return () => {
     mesh.visible = visible
+    for (const child of hiddenChildren) child.visible = false
     if (count === 0) geometry.setDrawRange(start, count)
     if (instanced && empty) instanced.instanceCount = 0
   }

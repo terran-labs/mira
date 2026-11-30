@@ -22,6 +22,7 @@ import { hotExposureDim } from '../../vehicles/skins/hotExposure'
 import { aimFrom, type GearControl } from '../aim'
 import { sharedLook, warmGear } from '../warm'
 import { ringEdges, type RingEdges } from '../pulse'
+import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 import { vehicleNightAmount } from '../../vehicles/skins/nightReadability'
 import { gustPush, holdAccel, type V3 } from './hold'
 import { HeldFire } from '../heldFire'
@@ -242,6 +243,7 @@ export class Yoink implements System {
     for (const to of [...this.carries.keys()]) this.endCarry(to)
     if (mine !== null) this.hooks.send?.({ s: 'drop', to: mine })
     for (const w of this.waves) {
+      unregisterAcrossWater(w.mesh)
       this.game.scene.remove(w.mesh)
       w.busy = false
       this.look.edges.look.set(w.slot, null, 0)
@@ -310,6 +312,7 @@ export class Yoink implements System {
       // By day only (the gust ring is never in your own headlight: it starts at your nose).
       this.look.edges.look.set(w.slot, k < 1 ? this.edgeMatrix : null, Math.max(0, 1 - k) * day, 1.035 / 1.1, 0.035 / 1.1)
       if (k >= 1) {
+        unregisterAcrossWater(w.mesh)
         this.game.scene.remove(w.mesh)
         w.busy = false
         this.waves.splice(i, 1)
@@ -321,6 +324,7 @@ export class Yoink implements System {
   dispose(): void {
     for (const to of [...this.carries.keys()]) this.endCarry(to)
     for (const w of this.waves) {
+      unregisterAcrossWater(w.mesh)
       this.game.scene.remove(w.mesh)
       w.busy = false
       this.look.edges.look.set(w.slot, null, 0)
@@ -436,6 +440,7 @@ export class Yoink implements System {
   private endCarry(to: number): void {
     const c = this.carries.get(to)
     if (!c) return
+    ;(c.field.userData.detachWaterHalf as (() => void) | undefined)?.()
     this.game.scene.remove(c.field)
     this.carries.delete(to)
   }
@@ -507,6 +512,7 @@ export class Yoink implements System {
     w.mesh.lookAt(w.mesh.position.clone().add(d))
     w.mesh.scale.setScalar(1)
     w.mat.opacity = 0.8
+    registerAcrossWater(w.mesh, 'auto')
     this.game.scene.add(w.mesh)
     this.waves.push(w)
   }

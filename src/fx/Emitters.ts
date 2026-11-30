@@ -5,6 +5,7 @@ import { qualityBudget } from '../core/quality'
 import { PARTICLE_SHARES, particleBudget, windX, windZ } from './params'
 import { windDrift } from '../world/weather'
 import { retire } from '../core/retire'
+import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 export type VentKind = 'flame' | 'embers' | 'smoke'
 export interface VentOptions { kind: VentKind; radius: number; height: number; intensity: number }
 interface Vent extends VentOptions { x: number; y: number; z: number; birth: number }
@@ -28,7 +29,7 @@ export class Emitters implements System {
     this.vents.push({ ...options, ...position, birth: this.clock.value }); this.dirty = true
   }
   private release() {
-    for (const mesh of this.meshes) { this.scene.remove(mesh); mesh.geometry.dispose(); retire(mesh) }
+    for (const mesh of this.meshes) { unregisterAcrossWater(mesh); this.scene.remove(mesh); mesh.geometry.dispose(); retire(mesh) }
     this.meshes.length = 0; this.particleCount = 0
   }
   clear() { this.vents.length = 0; this.release(); this.dirty = false }
@@ -59,6 +60,7 @@ export class Emitters implements System {
       const mesh = new Mesh(geometry, material)
       // The vertex shader moves particles outside the base quad's CPU bounds.
       mesh.frustumCulled = false; mesh.renderOrder = kind === 'smoke' ? 2 : 1
+      registerAcrossWater(mesh, 'above')
       this.scene.add(mesh); this.meshes.push(mesh); this.particleCount += count
     }
     this.dirty = false

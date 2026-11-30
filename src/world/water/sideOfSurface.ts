@@ -17,10 +17,11 @@
  * add to one at every fragment, so drawing both is drawing the thing once.
  */
 import * as THREE from 'three/webgpu'
-import { float, mix, renderGroup, sin, smoothstep, uniform, vec2 } from 'three/tsl'
+import { float, mix, renderGroup, select, sin, smoothstep, uniform, vec2 } from 'three/tsl'
 import { liquidWaves, type LiquidBody } from './liquidWaves'
 import { SEA_COMPONENTS } from './seaWaves'
 import { cameraInWaterNode } from './daylight'
+import { orderFor } from './acrossSurface'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -28,6 +29,35 @@ type N = any
 const SEA: LiquidBody = { kind: 'sea', liquid: 'water', frozen: false }
 /** Half width of the soft band at the surface, metres: no hard seam between the halves. */
 export const SIDE_BAND = 0.1
+
+const splitState = { active: 0, level: -1e9, swell: 0, managed: 0 }
+const waterSplitActiveNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() => splitState.active)
+const waterSplitLevelNode = uniform(-1e9).setGroup(renderGroup).onRenderUpdate(() => splitState.level)
+const waterSplitSwellNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() => splitState.swell)
+const waterSplitManagedNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() => splitState.managed)
+const trackedHalves = new Set<THREE.Mesh>()
+
+/** Update the shared transparent-effect split plane for this frame's water surface. */
+export function setWaterSplitSurface(active: boolean, level: number, withSwell: boolean): void {
+  splitState.managed = 1
+  splitState.active = active && Number.isFinite(level) ? 1 : 0
+  splitState.level = Number.isFinite(level) ? level : -1e9
+  splitState.swell = active && withSwell ? 1 : 0
+}
+
+/** Clear managed split state on world tear-down so non-water scenes stay unsplit. */
+export function resetWaterSplitSurface(): void {
+  splitState.active = 0
+  splitState.level = -1e9
+  splitState.swell = 0
+  splitState.managed = 0
+  syncWaterHalves()
+}
+
+/** True when transparent effect batches should also draw their far-side water pass. */
+export function hasWaterSplit(): boolean {
+  return splitState.active > 0.5
+}
 
 /** The sea's swell components now, one vec4 (kx, kz, phase, amplitude) each, refreshed per render. */
 const swell = Array.from({ length: SEA_COMPONENTS }, (_, i) => {
@@ -38,22 +68,64 @@ const swell = Array.from({ length: SEA_COMPONENTS }, (_, i) => {
   })
 })
 
-/** Height of the sea's surface over (x, z) for a sea at rest height `level`: the deep-water swell. */
-export function seaSurfaceNode(xz: N, level: N): N {
-  let h: N = level
+function swellHeightNode(xz: N): N {
+  let h: N = float(0)
   for (const u of swell) h = h.add(u.w.mul(sin(u.x.mul(xz.x).add(u.y.mul(xz.y)).add(u.z))))
   return h
+}
+
+/** Height of the sea's surface over (x, z) for a sea at rest height `level`: the deep-water swell. */
+export function seaSurfaceNode(xz: N, level: N): N {
+  return level.add(swellHeightNode(xz))
 }
 
 /**
  * Weight of a fragment at world position `world` in the half beyond the sea surface from the
  * camera: 1 below the surface seen from above, or above it seen from below; 0 on the camera's
- * side; eased across SIDE_BAND. `level` is the sea's rest height. The near half takes 1 minus it.
+ * side; eased across SIDE_BAND. Uses live managed water state when active, or `level` for standalone
+ * callers; when neither exists, returns 0 so unsplit scenes draw once on the near pass.
  */
-export function beyondSurfaceNode(world: N, level: N): N {
-  const surface = seaSurfaceNode(vec2(world.x, world.z), level)
-  const below = smoothstep(SIDE_BAND, -SIDE_BAND, world.y.sub(surface))
-  return mix(below, float(1).sub(below), cameraInWaterNode)
+export function beyondSurfaceNode(world: N, level?: N): N {
+  const xz = vec2(world.x, world.z)
+  const waveOffset = swellHeightNode(xz)
+  const managedSurf = waterSplitLevelNode.add(waveOffset.mul(waterSplitSwellNode))
+  const surf = level !== undefined ? select(waterSplitManagedNode.greaterThan(0.5), managedSurf, level.add(waveOffset)) : managedSurf
+  const active = level !== undefined ? select(waterSplitManagedNode.greaterThan(0.5), waterSplitActiveNode, float(1)) : waterSplitActiveNode
+  const below = smoothstep(SIDE_BAND, -SIDE_BAND, world.y.sub(surf))
+  return mix(below, float(1).sub(below), cameraInWaterNode).mul(active)
+}
+
+/** Per-fragment weight for either the near (camera-side) or far (beyond-water) half of a split batch. */
+export function waterHalfWeight(world: N, half: 'near' | 'far', level?: N): N {
+  const beyond = beyondSurfaceNode(world, level)
+  return half === 'far' ? beyond : float(1).sub(beyond)
+}
+
+/**
+ * Attach a shared batch's beyond-water clone as a child so parent transforms and scene child counts
+ * stay intact, while drawing before the water surface and skipping AcrossSurface whole-mesh flips.
+ */
+export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrder: number): () => void {
+  parent.userData.splitAcrossWater = true
+  beyond.userData.splitAcrossWater = true
+  beyond.name = `${parent.name || 'fx'}-beyond-water`
+  beyond.renderOrder = orderFor(baseOrder, true)
+  beyond.frustumCulled = false
+  beyond.castShadow = false
+  beyond.receiveShadow = false
+  beyond.visible = hasWaterSplit()
+  parent.add(beyond)
+  trackedHalves.add(beyond)
+  return () => {
+    trackedHalves.delete(beyond)
+    beyond.removeFromParent()
+  }
+}
+
+/** Sync every attached beyond-water clone's visibility with whether a water surface is active. */
+export function syncWaterHalves(): void {
+  const active = hasWaterSplit()
+  for (const mesh of trackedHalves) mesh.visible = active
 }
 
 /** CPU twin of the half weight, for tests: `cameraBelow` 0 or 1, `surface` the sea surface there. */

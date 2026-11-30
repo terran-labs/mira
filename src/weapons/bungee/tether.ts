@@ -39,6 +39,7 @@ import { CORD_CLEARANCE, drapeCord, type CordSurface } from './drape'
 import { MAX_BOTS, MAX_ROOM_PLAYERS } from '../../../shared/protocol'
 import { hexToOklab } from '../../vehicles/tints'
 import { vehicleNightAmount } from '../../vehicles/skins/nightReadability'
+import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 
 // TSL nodes are dynamically typed; the effect sprites use the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -143,6 +144,8 @@ function sparkGeometry(instances: number): THREE.InstancedBufferGeometry {
 export class TetherLook {
   readonly cord: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial>
   readonly sparks: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshBasicNodeMaterial>
+  readonly cordBeyond: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial>
+  readonly sparksBeyond: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshBasicNodeMaterial>
   private readonly clock: N = uniform(0)
   /** 1 by day, 0 at night (vehicleNightAmount): how much of the daytime darkening the cord draws. */
   private readonly day: N = uniform(1)
@@ -182,6 +185,7 @@ export class TetherLook {
   private readonly t2 = new THREE.Vector3()
   private readonly proxies: THREE.BufferGeometry[]
   private readonly unwarm: () => void
+  private readonly detachHalves: (() => void)[]
 
   constructor(private readonly game: Game) {
     const cordGeo = cordGeometry(TETHER_CORDS * CORD_VERTS)
@@ -200,11 +204,17 @@ export class TetherLook {
     this.sK = sparkGeo.getAttribute('gsColor').array as Float32Array
     sparkGeo.instanceCount = 0
 
-    this.cord = new THREE.Mesh(cordGeo, this.cordMaterial())
-    this.sparks = new THREE.Mesh(sparkGeo, this.sparkMaterial())
+    this.cord = new THREE.Mesh(cordGeo, this.cordMaterial('near'))
+    this.cordBeyond = new THREE.Mesh(cordGeo, this.cordMaterial('far'))
+    this.sparks = new THREE.Mesh(sparkGeo, this.sparkMaterial('near'))
+    this.sparksBeyond = new THREE.Mesh(sparkGeo, this.sparkMaterial('far'))
     for (const m of [this.cord, this.sparks]) { m.frustumCulled = false; m.visible = false }
     this.cord.renderOrder = 3
     this.sparks.renderOrder = 4
+    this.detachHalves = [
+      attachWaterHalf(this.cord, this.cordBeyond, 3),
+      attachWaterHalf(this.sparks, this.sparksBeyond, 4),
+    ]
     game.scene.add(this.cord, this.sparks)
     this.retier()
 
@@ -213,11 +223,14 @@ export class TetherLook {
     cordProxy.setIndex([0, 1, 2, 1, 3, 2])
     const sparkProxy = sparkGeometry(1)
     this.proxies = [cordProxy, sparkProxy]
-    this.unwarm = warmGear(game, [[cordProxy, this.cord.material], [sparkProxy, this.sparks.material]], undefined, () => [this.cord, this.sparks])
+    this.unwarm = warmGear(game, [
+      [cordProxy, this.cord.material], [cordProxy, this.cordBeyond.material],
+      [sparkProxy, this.sparks.material], [sparkProxy, this.sparksBeyond.material],
+    ], undefined, () => [this.cord, this.sparks])
   }
 
-  private cordMaterial(): THREE.MeshBasicNodeMaterial {
-    const m = new THREE.MeshBasicNodeMaterial({ name: 'gear bungee tether' })
+  private cordMaterial(sideHalf: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
+    const m = new THREE.MeshBasicNodeMaterial({ name: sideHalf === 'far' ? 'gear bungee tether beyond water' : 'gear bungee tether' })
     tintAndLight(m)
     const along: N = attribute('gtAlong', 'vec4'), col: N = attribute('gtColor', 'vec4'), fade: N = attribute('gtFade', 'float')
     const s = along.x, rest = along.y, across = along.z.abs(), tension = along.w
@@ -253,13 +266,14 @@ export class TetherLook {
     const nightA = soft.pow(2).mul(0.42)
     const dayA = soft.pow(4).mul(DAY_DARKEN)
     const tintA = mix(nightA, dayA, this.day).mul(ends).clamp(0, 1).mul(fade)
-    m.colorNode = light.mul(fade).add(col.xyz.mul(TINT).mul(tintA).mul(float(1).sub(this.day))).mul(hot)
-    m.opacityNode = tintA
+    const w: N = waterHalfWeight(positionWorld, sideHalf)
+    m.colorNode = light.mul(fade).add(col.xyz.mul(TINT).mul(tintA).mul(float(1).sub(this.day))).mul(hot).mul(w)
+    m.opacityNode = tintA.mul(w)
     return m
   }
 
-  private sparkMaterial(): THREE.MeshBasicNodeMaterial {
-    const m = new THREE.MeshBasicNodeMaterial({ name: 'gear bungee spark' })
+  private sparkMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
+    const m = new THREE.MeshBasicNodeMaterial({ name: half === 'far' ? 'gear bungee spark beyond water' : 'gear bungee spark' })
     tintAndLight(m)
     const centre: N = attribute('gsCentre', 'vec4'), axisU: N = attribute('gsAxisU', 'vec4')
     const axisV: N = attribute('gsAxisV', 'vec4'), col: N = attribute('gsColor', 'vec4')
@@ -289,8 +303,9 @@ export class TetherLook {
     const soft = kind.lessThan(0.5).select(s.pow(2), kind.lessThan(1.5).select(tail.mul(0.6), shape.clamp(0, 1).mul(0.55)))
     const tintA = soft.mul(col.w).clamp(0, 1)
     const hot: N = hotExposureNode()
-    m.colorNode = col.xyz.mul(shape.mul(bright)).add(col.xyz.mul(TINT).mul(tintA)).mul(hot)
-    m.opacityNode = tintA
+    const w: N = waterHalfWeight(positionWorld, half)
+    m.colorNode = col.xyz.mul(shape.mul(bright)).add(col.xyz.mul(TINT).mul(tintA)).mul(hot).mul(w)
+    m.opacityNode = tintA.mul(w)
     return m
   }
 
@@ -489,7 +504,9 @@ export class TetherLook {
 
   dispose(): void {
     this.unwarm()
+    for (const detach of this.detachHalves) detach()
     for (const g of this.proxies) g.dispose()
+    for (const m of [this.cordBeyond, this.sparksBeyond]) m.material.dispose()
     for (const m of [this.cord, this.sparks]) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose() }
   }
 

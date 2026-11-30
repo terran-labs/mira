@@ -1,7 +1,8 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {attribute,cameraPosition,cross,float,positionLocal,positionView,smoothstep,uniform,uv,vec3} from 'three/tsl'
+import {attribute,cameraPosition,cross,float,positionLocal,positionView,positionWorld,smoothstep,uniform,uv,vec3} from 'three/tsl'
 import {markEnvelope,markOpacity,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
+import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 
 /** Run distance written where a mark has not ended (yet): far beyond any end fade. */
 export const OPEN_END=1e4
@@ -28,6 +29,7 @@ export const OPEN_END=1e4
  */
 export class RibbonBatch {
   readonly mesh:T.Mesh<T.BufferGeometry,T.MeshBasicNodeMaterial|T.MeshStandardNodeMaterial>
+  readonly beyond:T.Mesh<T.BufferGeometry,T.MeshBasicNodeMaterial|T.MeshStandardNodeMaterial>
   readonly clock=uniform(0)
   /** Tyre marks: multiplies every alpha (markParams.ts). */
   readonly strength=uniform(1)
@@ -50,6 +52,7 @@ export class RibbonBatch {
   /** Facing trails: each vertex's direction along the trail and signed half width. */
   private readonly side?:T.BufferAttribute
   private readonly keepLive:boolean
+  private readonly detachHalf: () => void
   /** Quads still visible. */
   get used(){return this.live}
   /** Quads refused because every one was still visible (keepLive). */
@@ -69,47 +72,39 @@ export class RibbonBatch {
     if(mark){g.setAttribute('fxRun',this.run);g.setAttribute('normal',this.normal)}
     if(o.facing){this.side=new T.BufferAttribute(new Float32Array(capacity*16),4).setUsage(T.StreamDrawUsage);g.setAttribute('fxSide',this.side)}
     // Tyre marks multiply the picture already drawn: out = 2 x src x dst, so a shader colour
-    // of 0.5 leaves the ground as it is, less darkens it and more lightens it. The ground
-    // under a mark is the real, lit, shadowed, patchy terrain pixel, so the mark keeps its
-    // light by day and night and its patches, and reads as the same share darker on pale sand
-    // and on dark swamp. The colour buffer is linear (three renders to a float frame buffer
-    // before its output pass), so 0.5 is exact. Alpha is left as it was. No lighting, fog or
-    // tone mapping on the mark itself: it inherits all three from the ground.
-    const m=mark?new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.CustomBlending,fog:false,toneMapped:false}):new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:additive?T.AdditiveBlending:T.NormalBlending})
-    if(mark){
-      m.blendEquation=T.AddEquation;m.blendSrc=T.DstColorFactor;m.blendDst=T.SrcColorFactor
-      m.blendEquationAlpha=T.AddEquation;m.blendSrcAlpha=T.ZeroFactor;m.blendDstAlpha=T.OneFactor
-      // A mark lies 4 cm above the ground; this keeps it in front where a long quad's chord
-      // passes close to the surface, so it does not shimmer against the terrain at a distance.
-      m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-4
-    }
+    // of 0.5 leaves the ground as it is, less darkens it and more lightens it.
     const d=attribute('fxAge','vec3'),age=this.clock.sub(d.x).div(d.y)
     // rgb, and in w how deep a print the ground takes (tyre marks only; see treads.ts).
     const tint=attribute('fxColor','vec4')
-    if(mark){
-      const r=attribute('fxRun','vec2')
-      const arrive=this.clock.sub(d.x).div(this.fadeIn.max(1e-3)).clamp(0,1)
-      const envelope=markEnvelope(nodeOps,uv().x,r.x,r.y,age,this.softness,endFade,arrive)
-      // Far away a mark gives way to the plain ground, as the fog takes it.
-      const far=float(1).sub(smoothstep(70,160,positionView.length()))
-      const amount=markOpacity(nodeOps,d.z,this.strength).mul(envelope).mul(mark(uv().x,uv().y,tint.w)).mul(far).clamp(0,1)
-      m.colorNode=vec3(1).add(tint.xyz.sub(1).mul(amount)).mul(.5)
-      m.opacityNode=float(1)
-    }else{
-      m.colorNode=tint.xyz.mul(additive?hotExposureNode():unlitShadeNode())
-      const across=float(1).sub(uv().x.sub(.5).abs().mul(2)).pow(2)
-      const opacity=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,age))).mul(age.lessThan(1).select(1,0)).mul(across)
-      if(this.side){
-        // Width toward the camera, from this frame's camera: side = along x (camera - centre).
-        // Seen exactly end-on the cross is zero and the quad has no width, as it should: it
-        // covers no area there either way.
-        const s=attribute('fxSide','vec4'),across3=cross(s.xyz,cameraPosition.sub(positionLocal))
-        m.positionNode=positionLocal.add(across3.div(across3.length().max(1e-5)).mul(s.w))
-        // Born faint: the newest end eases in, so a trail never starts at full brightness.
-        m.opacityNode=opacity.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x)))
-      }else m.opacityNode=opacity
+    const makeMaterial = (half: 'near' | 'far') => {
+      const m=mark?new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.CustomBlending,fog:false,toneMapped:false}):new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:additive?T.AdditiveBlending:T.NormalBlending})
+      if(mark){
+        m.blendEquation=T.AddEquation;m.blendSrc=T.DstColorFactor;m.blendDst=T.SrcColorFactor
+        m.blendEquationAlpha=T.AddEquation;m.blendSrcAlpha=T.ZeroFactor;m.blendDstAlpha=T.OneFactor
+        m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-4
+        const r=attribute('fxRun','vec2')
+        const arrive=this.clock.sub(d.x).div(this.fadeIn.max(1e-3)).clamp(0,1)
+        const envelope=markEnvelope(nodeOps,uv().x,r.x,r.y,age,this.softness,endFade,arrive)
+        const far=float(1).sub(smoothstep(70,160,positionView.length()))
+        const amount=markOpacity(nodeOps,d.z,this.strength).mul(envelope).mul(mark(uv().x,uv().y,tint.w)).mul(far).clamp(0,1).mul(waterHalfWeight(positionWorld,half))
+        m.colorNode=vec3(1).add(tint.xyz.sub(1).mul(amount)).mul(.5)
+        m.opacityNode=float(1)
+      }else{
+        m.colorNode=tint.xyz.mul(additive?hotExposureNode():unlitShadeNode())
+        const across=float(1).sub(uv().x.sub(.5).abs().mul(2)).pow(2)
+        const opacity=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,age))).mul(age.lessThan(1).select(1,0)).mul(across)
+        if(this.side){
+          const s=attribute('fxSide','vec4'),across3=cross(s.xyz,cameraPosition.sub(positionLocal))
+          m.positionNode=positionLocal.add(across3.div(across3.length().max(1e-5)).mul(s.w))
+          m.opacityNode=opacity.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x))).mul(waterHalfWeight(positionWorld,half))
+        }else m.opacityNode=opacity.mul(waterHalfWeight(positionWorld,half))
+      }
+      return m
     }
-    this.mesh=new T.Mesh(g,m);this.mesh.frustumCulled=false;this.mesh.renderOrder=additive?2:1
+    const baseOrder = additive ? 2 : 1
+    this.mesh=new T.Mesh(g,makeMaterial('near'));this.mesh.frustumCulled=false;this.mesh.renderOrder=baseOrder
+    this.beyond=new T.Mesh(g,makeMaterial('far'))
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, baseOrder)
     // For checks and tools that measure what the batch draws.
     this.mesh.userData.ribbon=this
   }
@@ -238,5 +233,5 @@ export class RibbonBatch {
     this.count=this.cursor=this.live=this.oldest=0;this.mesh.geometry.setDrawRange(0,0)
     this.position.clearUpdateRanges();this.data.clearUpdateRanges();this.tint.clearUpdateRanges();this.run.clearUpdateRanges();this.normal.clearUpdateRanges();this.side?.clearUpdateRanges()
   }
-  dispose(){this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose()}
+  dispose(){this.detachHalf();this.beyond.dispose();(this.beyond.material as T.Material).dispose();this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose()}
 }

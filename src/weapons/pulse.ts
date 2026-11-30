@@ -5,10 +5,11 @@
  * procedural material per pool, no image assets.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, float, max, uv, vec3 } from 'three/tsl'
+import { abs, attribute, float, max, positionWorld, uv, vec3 } from 'three/tsl'
 import { vehicleNightAmount } from '../vehicles/skins/nightReadability'
 import type { Game } from '../core/Game'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
+import { attachWaterHalf, waterHalfWeight } from '../world/water/sideOfSurface'
 import { sharedLook, warmGear } from './warm'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -53,32 +54,43 @@ export const EDGE_SLOTS = 48
  */
 export class RingEdges {
   readonly mesh: THREE.InstancedMesh
+  readonly beyond: THREE.InstancedMesh
   private readonly look: THREE.InstancedBufferAttribute
   private next = 0
   private warming = 0
   private readonly unwarm: () => void
+  private readonly detachHalf: () => void
   private readonly hidden = new THREE.Matrix4().makeScale(0, 0, 0)
 
   constructor(private readonly game: Game) {
     const geometry = new THREE.PlaneGeometry(2, 2)
     this.look = new THREE.InstancedBufferAttribute(new Float32Array(EDGE_SLOTS * 4), 4).setUsage(THREE.StreamDrawUsage)
     geometry.setAttribute('edgeLook', this.look)
-    const m = new THREE.MeshBasicNodeMaterial({ name: 'gear ring edge', transparent: true, depthWrite: false, side: THREE.DoubleSide })
-    m.blending = THREE.CustomBlending
-    m.blendSrc = THREE.OneFactor; m.blendDst = THREE.OneMinusSrcAlphaFactor
-    m.blendSrcAlpha = THREE.OneFactor; m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
-    m.fog = false
     const look: N = attribute('edgeLook', 'vec4'), r: N = uv().mul(2).sub(1).length()
     const band: N = max(float(0), float(1).sub(abs(r.sub(look.y)).div(look.z.max(1e-3)))).pow(0.7)
-    m.colorNode = vec3(0, 0, 0)
-    m.opacityNode = band.mul(look.x).mul(EDGE_ALPHA)
-    this.mesh = new THREE.InstancedMesh(geometry, m, EDGE_SLOTS)
+    const makeMat = (half: 'near' | 'far') => {
+      const m = new THREE.MeshBasicNodeMaterial({
+        name: half === 'far' ? 'gear ring edge beyond water' : 'gear ring edge',
+        transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      })
+      m.blending = THREE.CustomBlending
+      m.blendSrc = THREE.OneFactor; m.blendDst = THREE.OneMinusSrcAlphaFactor
+      m.blendSrcAlpha = THREE.OneFactor; m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
+      m.fog = false
+      m.colorNode = vec3(0, 0, 0)
+      m.opacityNode = band.mul(look.x).mul(EDGE_ALPHA).mul(waterHalfWeight(positionWorld, half))
+      return m
+    }
+    this.mesh = new THREE.InstancedMesh(geometry, makeMat('near'), EDGE_SLOTS)
     this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.mesh.frustumCulled = false
     this.mesh.visible = false
     // Darken first, then the rings' light on top.
     this.mesh.renderOrder = 3
     for (let i = 0; i < EDGE_SLOTS; i++) this.mesh.setMatrixAt(i, this.hidden)
+    this.beyond = new THREE.InstancedMesh(geometry, makeMat('far'), EDGE_SLOTS)
+    this.beyond.instanceMatrix = this.mesh.instanceMatrix
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 3)
     game.scene.add(this.mesh)
     this.unwarm = warmGear(game, [], () => { this.warming = 2 }, () => [this.mesh])
   }
@@ -108,7 +120,7 @@ export class RingEdges {
     this.look.needsUpdate = true
   }
 
-  dispose(): void { this.unwarm(); this.mesh.removeFromParent(); this.mesh.dispose(); this.mesh.geometry.dispose(); (this.mesh.material as THREE.Material).dispose() }
+  dispose(): void { this.unwarm(); this.detachHalf(); this.beyond.dispose(); (this.beyond.material as THREE.Material).dispose(); this.mesh.removeFromParent(); this.mesh.dispose(); this.mesh.geometry.dispose(); (this.mesh.material as THREE.Material).dispose() }
 }
 
 /** The game's one ring-edge batch, made by its first user and disposed with its last. */
@@ -119,8 +131,11 @@ export function ringEdges(game: Game): { look: RingEdges; release(): void } {
 /** A bounded pool; a busy scene replaces the oldest ring instead of allocating more. */
 export class ImpactPulses {
   private readonly geometry = new THREE.PlaneGeometry(2, 2)
-  private readonly material = new THREE.MeshBasicNodeMaterial({ name: 'gear impact ring', transparent: true, depthWrite: false, side: THREE.DoubleSide })
+  private readonly material: THREE.MeshBasicNodeMaterial
+  private readonly beyondMaterial: THREE.MeshBasicNodeMaterial
   private readonly mesh: THREE.InstancedMesh
+  private readonly beyond: THREE.InstancedMesh
+  private readonly detachHalf: () => void
   private readonly entries = Array.from({ length: CAPACITY }, () => ({ age: Infinity, seconds: 1, radius: 1, at: new THREE.Vector3(), rotation: new THREE.Quaternion(), color: new THREE.Color(), beam: 0 }))
   private cursor = 0
   private warming = 0
@@ -132,14 +147,22 @@ export class ImpactPulses {
   private readonly edgeFirst: number = -1
 
   constructor(private readonly game: Game, private readonly kind: 'ring' | 'glow' = 'ring') {
-    if (kind === 'glow') this.material.name = 'gear impact light'
     const r: N = uv().mul(2).sub(1).length()
     const band = max(float(0), float(1).sub(r.sub(0.74).abs().div(0.2)))
     const shape = kind === 'glow' ? max(float(0), float(1).sub(r)).pow(2.2) : band.pow(2).add(max(float(0), float(1).sub(r)).pow(3).mul(0.18))
-    this.material.colorNode = shape.mul(hotExposureNode())
-    this.material.opacityNode = shape.mul(kind === 'glow' ? 1 : 0.65)
-    this.material.blending = THREE.AdditiveBlending
-    this.material.fog = false
+    const makeMaterial = (half: 'near' | 'far') => {
+      const m = new THREE.MeshBasicNodeMaterial({
+        name: (kind === 'glow' ? 'gear impact light' : 'gear impact ring') + (half === 'far' ? ' beyond water' : ''),
+        transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      })
+      m.colorNode = shape.mul(hotExposureNode())
+      m.opacityNode = shape.mul(kind === 'glow' ? 1 : 0.65).mul(waterHalfWeight(positionWorld, half))
+      m.blending = THREE.AdditiveBlending
+      m.fog = false
+      return m
+    }
+    this.material = makeMaterial('near')
+    this.beyondMaterial = makeMaterial('far')
     this.mesh = new THREE.InstancedMesh(this.geometry, this.material, CAPACITY)
     this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.mesh.frustumCulled = false
@@ -153,6 +176,10 @@ export class ImpactPulses {
       this.mesh.setColorAt(i, black)
     }
     this.mesh.instanceColor!.setUsage(THREE.StreamDrawUsage)
+    this.beyond = new THREE.InstancedMesh(this.geometry, this.beyondMaterial, CAPACITY)
+    this.beyond.instanceMatrix = this.mesh.instanceMatrix
+    this.beyond.instanceColor = this.mesh.instanceColor
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 4)
     game.scene.add(this.mesh)
     if (kind === 'ring') {
       this.edges = ringEdges(game)
@@ -232,7 +259,7 @@ export class ImpactPulses {
   /** Carry the rings and lights across a world seam with the local player. */
   shift(dx: number, dz: number): void { for (const e of this.entries) { e.at.x += dx; e.at.z += dz } }
   dispose(): void {
-    this.unwarm(); this.mesh.removeFromParent(); this.mesh.dispose(); this.geometry.dispose(); this.material.dispose()
+    this.unwarm(); this.detachHalf(); this.beyond.dispose(); this.beyondMaterial.dispose(); this.mesh.removeFromParent(); this.mesh.dispose(); this.geometry.dispose(); this.material.dispose()
     this.edges?.release()
   }
 }

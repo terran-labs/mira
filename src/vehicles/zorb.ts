@@ -43,7 +43,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, abs, dot, float, mix, mx_fractal_noise_float, mx_noise_vec3, normalView, positionLocal,
-  positionViewDirection, pow, sin, smoothstep, time, uniform, vec3, clamp } from 'three/tsl'
+  positionViewDirection, positionWorld, pow, sin, smoothstep, time, uniform, vec3, clamp } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Game, System } from '../core/Game'
@@ -54,6 +54,7 @@ import { applyWaterForces, planingFactor, skipFactors, waterSinking } from './bu
 import { type SkipContact, type SkipForce, planingSpeed, skipForce, skipShare, surfaceNormal } from './skip'
 import { type LiquidState, lavaCoolingTime, lavaViscosity, liquidKind } from './lava'
 import { hotExposureNode } from './skins/hotExposure'
+import { attachWaterHalf, waterHalfWeight } from '../world/water/sideOfSurface'
 
 // Game/Settings.js 80-83 and 733-780. ramoSpheres defaults to 0 there (shields off) and the
 // "RORBs Enabled" toggle sets it to .5; zorb mode is per player here, so .5 is the default.
@@ -649,7 +650,7 @@ const facingRamp = Fn(() => {
   return mix(float(0.14), float(1), float(1).sub(smoothstep(0.08, 0.78, facing)))
 })
 
-function shieldMaterial(cheap: boolean): THREE.MeshBasicNodeMaterial {
+function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
   const tint = uniform(new THREE.Color()).onObjectUpdate(({ object }) => shieldData(object)?.tint)
   const alpha = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.alpha ?? 0)
   const contact = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.contact ?? 0)
@@ -687,26 +688,41 @@ function shieldMaterial(cheap: boolean): THREE.MeshBasicNodeMaterial {
   // (premultiplied: source + destination * (1 - coverage)). The tint then survives at noon,
   // and at night, where there is little behind it, the result is the additive look as before.
   const strength = colour.mul(alpha)
+  const w = waterHalfWeight(positionWorld, half)
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
-  material.colorNode = tint.mul(strength).mul(SHIELD_GAIN).mul(hotExposureNode())
-  material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7)
-  material.name = cheap ? 'zorb-shield-cheap' : 'zorb-shield'
+  material.colorNode = tint.mul(strength).mul(SHIELD_GAIN).mul(hotExposureNode()).mul(w)
+  material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7).mul(w)
+  material.name = (cheap ? 'zorb-shield-cheap' : 'zorb-shield') + (half === 'far' ? '-beyond-water' : '')
   return material
 }
 
-let shared: { full: THREE.MeshBasicNodeMaterial; cheap: THREE.MeshBasicNodeMaterial; geometry: THREE.SphereGeometry; users: number } | null = null
+let shared: {
+  full: THREE.MeshBasicNodeMaterial
+  fullBeyond: THREE.MeshBasicNodeMaterial
+  cheap: THREE.MeshBasicNodeMaterial
+  cheapBeyond: THREE.MeshBasicNodeMaterial
+  geometry: THREE.SphereGeometry
+  users: number
+} | null = null
 
 function acquireShared() {
-  shared ??= { full: shieldMaterial(false), cheap: shieldMaterial(true), geometry: new THREE.SphereGeometry(1, 64, 32), users: 0 }
+  shared ??= {
+    full: shieldMaterial(false, 'near'),
+    fullBeyond: shieldMaterial(false, 'far'),
+    cheap: shieldMaterial(true, 'near'),
+    cheapBeyond: shieldMaterial(true, 'far'),
+    geometry: new THREE.SphereGeometry(1, 64, 32),
+    users: 0,
+  }
   shared.users++
   return shared
 }
 
 function releaseShared(): void {
   if (!shared || --shared.users > 0) return
-  shared.full.dispose(); shared.cheap.dispose(); shared.geometry.dispose()
+  shared.full.dispose(); shared.fullBeyond.dispose(); shared.cheap.dispose(); shared.cheapBeyond.dispose(); shared.geometry.dispose()
   shared = null
 }
 
@@ -719,7 +735,9 @@ export function warmZorbShields(game: Game): System {
     async warmCovered(warm) {
       await warm.yieldFrame('Preparing Zorb shields')
       materials ??= acquireShared()
-      const variants = levelNumber(graphicsLevel.value) === 0 ? [materials.cheap] : [materials.cheap, materials.full]
+      const variants = levelNumber(graphicsLevel.value) === 0
+        ? [materials.cheap, materials.cheapBeyond]
+        : [materials.cheap, materials.cheapBeyond, materials.full, materials.fullBeyond]
       const forward = game.camera.getWorldDirection(new THREE.Vector3())
       try {
         for (const [i, material] of variants.entries()) {
@@ -747,6 +765,7 @@ export const ZORB_CHEAP_DISTANCE = 120
 /** The rendered shield. Lives in the scene, not under the vehicle, so it never rotates. */
 export class ZorbShield implements ShieldData {
   readonly mesh: THREE.Mesh
+  readonly beyond: THREE.Mesh
   readonly tint = new THREE.Color()
   /** RamoSphere.js colorSet: a fresh shield starts transparent and eases in. */
   alpha = 0
@@ -755,6 +774,7 @@ export class ZorbShield implements ShieldData {
   /** A hop's swell, as a fraction of the radius, easing back to 0. */
   swell = 0
   private readonly materials = acquireShared()
+  private readonly detachHalf: () => void
   private disposed = false
 
   constructor(private readonly scene: THREE.Object3D) {
@@ -764,6 +784,9 @@ export class ZorbShield implements ShieldData {
     this.mesh.receiveShadow = false
     this.mesh.renderOrder = 2
     this.mesh.userData.zorbShield = this
+    this.beyond = new THREE.Mesh(this.materials.geometry, this.materials.fullBeyond)
+    this.beyond.userData.zorbShield = this
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
     scene.add(this.mesh)
   }
 
@@ -796,12 +819,14 @@ export class ZorbShield implements ShieldData {
     this.contactDir.lerp(ball.contactDir, Math.min(1, dt * 8)).normalize()
     this.tint.set(accent)
     this.mesh.material = cheap ? this.materials.cheap : this.materials.full
+    this.beyond.material = cheap ? this.materials.cheapBeyond : this.materials.fullBeyond
     return ball.active || this.alpha > 0.004
   }
 
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.detachHalf()
     this.scene.remove(this.mesh)
     releaseShared()
   }

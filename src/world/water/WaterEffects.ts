@@ -18,7 +18,8 @@ import { UnderwaterBubbles } from './bubbles'
 import { lensWash, newLensState, stepLens } from './underwaterCamera'
 import { camMode } from '../../core/ChaseCamera'
 import { easeWake, submergedFraction, verticalHalfExtent, wakePresence } from './waterEffectsMath'
-import { AcrossSurface } from './acrossSurface'
+import { AcrossSurface, trackedAcrossWater } from './acrossSurface'
+import { syncWaterHalves } from './sideOfSurface'
 
 /** Heights (m) of a hovercraft's hull and of a jet above the liquid where they stop disturbing it. */
 const HOVER_REACH=6,JET_REACH=5
@@ -166,6 +167,7 @@ export class WaterEffects implements System {
     this.ripples.update(dt,game.camera.position.x,game.camera.position.z)
     this.applyLens(dt)
     this.underwater.update(dt,lensWash(this.lens))
+    syncWaterHalves()
     {
       const c=game.camera.position,kind=waterUnderwater.value?terrain.liquidKindAt?.(c.x,c.z)??null:null
       // The surface at the lens and its slope, from the one surface physics floats on.
@@ -179,27 +181,37 @@ export class WaterEffects implements System {
     this.bubbles.update(dt,waterUnderwater.value)
     this.sortAcrossSurface()
   }
+  prepareWorldDraw(){this.sortAcrossSurface()}
   /**
    * Transparent parts on the far side of the water from the camera draw before it
-   * (acrossSurface.ts): vehicles' canopies, wings and glows, zorb shields, and the
-   * underwater bubbles, which are always below it.
+   * (acrossSurface.ts): vehicles' canopies, wings and glows, zorb shields, non-split weapon
+   * effects, and the underwater bubbles, which are always below it.
    */
   private readonly across=new AcrossSurface()
   private readonly waterAt=(x:number,z:number)=>this.terrain.liquidKindAt?.(x,z)==='water'?this.terrain.liquidHeightAt?.(x,z)??-Infinity:-Infinity
   private sortAcrossSurface(){
-    const {game,across}=this,c=game.camera.position
-    across.begin(c.y<this.waterAt(c.x,c.z),this.waterAt)
+    const {game,across}=this,c=game.camera.position,camSurface=this.waterAt(c.x,c.z)
+    across.begin(c.y<camSurface,this.waterAt,camSurface)
     // Vehicles near enough to see; one further off keeps its last order until it comes back.
-    if(this.near(this.player.object))across.tree(this.player.object)
-    for(const v of net?net.audibleVehicles():this.bots.vehicles)if(v!==this.player&&this.near(v.object))across.tree(v.object)
+    if(this.near(this.player.object)){this.player.object.updateWorldMatrix(false,true);across.tree(this.player.object)}
+    for(const v of net?net.audibleVehicles():this.bots.vehicles)if(v!==this.player&&this.near(v.object)){v.object.updateWorldMatrix(false,true);across.tree(v.object)}
     for(const o of game.scene.children)if(o.userData.zorbShield&&this.near(o))across.visit(o)
+    for(const [o,mode] of trackedAcrossWater()){
+      if(!o.parent)continue
+      if(mode==='above')o.traverse(child=>{if((child as THREE.Mesh).isMesh)across.place(child,1,0)})
+      else if(mode==='below')o.traverse(child=>{if((child as THREE.Mesh).isMesh)across.place(child,-1,0)})
+      else if(mode==='origin'){if(this.near(o)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
+      else if(this.near(o)){o.updateWorldMatrix(true,true);across.tree(o)}
+    }
     // Bubbles live under the surface (a metre under a surface at 0 says so): drawn before it
     // whenever the camera is above it.
     across.place(this.bubbles.mesh,-1,0)
   }
   private near(o:THREE.Object3D){
     const c=this.game.camera.position,size=this.terrain.wrapSize??this.terrain.size
-    return Math.hypot(nearestImage(o.position.x,c.x,size)-c.x,nearestImage(o.position.z,c.z,size)-c.z)<SORT_REACH
+    let x=o.position.x,z=o.position.z
+    if(o.parent&&o.parent!==this.game.scene){o.updateWorldMatrix(true,false);x=o.matrixWorld.elements[12];z=o.matrixWorld.elements[14]}
+    return Math.hypot(nearestImage(x,c.x,size)-c.x,nearestImage(z,c.z,size)-c.z)<SORT_REACH
   }
   /** Water-owned lens rule, applied after the chase camera has placed the lens. */
   readonly lens=newLensState()

@@ -55,6 +55,7 @@ import {ParticleBatch} from './ParticleBatch'
 import type {Sprite} from './sprites'
 import {materializeArcs,materializeBrightness,materializeCloudSize,materializeHold,materializeHover} from './materializeParams'
 import {ArrivalLook} from './arrivalLook'
+import {registerAcrossWater,unregisterAcrossWater} from '../../world/water/acrossSurface'
 
 export type MaterializeCue='materializeStart'|'materializeRelease'|'materializeCancel'
 export type MaterializeCueHandler=(cue:MaterializeCue,position:T.Vector3,holdSeconds:number,vehicle:Vehicle)=>void
@@ -214,6 +215,7 @@ export class Materialize implements System {
       this.looks=Array.from({length:LOOKS},()=>new ArrivalLook(level,this.terrain))
       for(const look of this.looks){
         look.prepareSilhouetteWarmup()
+        registerAcrossWater(look.object,'auto')
         this.game.scene.add(look.object)
       }
     }
@@ -454,7 +456,7 @@ export class Materialize implements System {
     this.jetTailSilhouettes.clear()
     this.jetTailGeometry?.dispose()
     this.jetTailGeometry=undefined
-    for(const look of this.looks)look.dispose()
+    for(const look of this.looks){unregisterAcrossWater(look.object);look.dispose()}
     this.looks=[]
     this.buggyStatorGeometry?.dispose()
     this.buggyStatorGeometry=undefined

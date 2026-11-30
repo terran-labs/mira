@@ -1,11 +1,13 @@
 import * as THREE from 'three/webgpu'
 import {
   cameraPosition, cameraProjectionMatrixInverse, cameraViewMatrix, cameraWorldMatrix, clamp, faceDirection, float,
-  getViewPosition, max, positionWorld, renderGroup, screenUV, select, uniform, vec3, vec4,
+  getViewPosition, max, positionView, positionWorld, renderGroup, screenUV, select, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
 import { copyDevice, GatedViewportDepthTexture, GatedViewportTexture, midPassCopyAllowed, type CopyDevice } from '../../core/midPassCopy'
+import { cameraInWaterNode } from './daylight'
+import { mediumHere } from './drawnSurface'
 
 /**
  * Refraction: what lies under the water, seen from above, wobbles with the surface.
@@ -93,16 +95,23 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
   // The tilt of the surface, as seen on screen, smaller with distance; nothing at the shore.
   const tilt = cameraViewMatrix.transformDirection(vec3(slope.x.negate(), 0, slope.z.negate())).xy
   const distance = max(positionWorld.sub(cameraPosition).length(), 2)
-  const deep = clamp(depth.div(REFRACT_DEPTH), 0, 1)
-  const offset = tilt.mul(strength.mul(REFRACT_SCALE).mul(deep).div(distance))
-  const bent = screenUV.add(offset)
-  // The height of whatever the bent sample shows: under this pixel of the surface, or not.
-  const view = getViewPosition(bent, sceneDepth.sample(bent).r, cameraProjectionMatrixInverse)
+  const fromAbove = faceDirection.greaterThan(0)
+  const inWater = mediumHere(cameraInWaterNode, 1) as unknown as THREE.Node<'float'>
+  const deep = select(fromAbove, clamp(depth.div(REFRACT_DEPTH), 0, 1), clamp(depth.div(1.2), 0.3, 1)) as THREE.Node<'float'>
+  const scale = select(fromAbove, float(REFRACT_SCALE), float(-REFRACT_SCALE * 0.55).mul(inWater)) as THREE.Node<'float'>
+  const offset = tilt.mul(strength.mul(scale).mul(deep).div(distance))
+  const bent = clamp(screenUV.add(offset), vec2(0.001), vec2(0.999))
+  // The height of whatever the bent sample shows: beyond the surface pixel on the far side, or not.
+  const sampleDepth = sceneDepth.sample(bent).r
+  const view = getViewPosition(bent, sampleDepth, cameraProjectionMatrixInverse)
   const sampleY = cameraWorldMatrix.mul(vec4(view, 1)).y
-  const under = sampleY.lessThan(positionWorld.y.sub(LEAK_MARGIN))
-  const behind = colour.sample(select(under, bent, screenUV)).rgb
-  // Seen from above only; from below the surface keeps its Snell's window as it is.
-  const use = on.mul(faceDirection.greaterThan(0).select(float(1), float(0)))
+  const validAbove = sampleY.lessThan(positionWorld.y.sub(LEAK_MARGIN))
+  const isSky = sampleDepth.greaterThanEqual(0.9999)
+  const behindSurface = view.z.lessThan(positionView.z)
+  const validBelow = isSky.or(sampleY.greaterThan(positionWorld.y.add(LEAK_MARGIN)).and(behindSurface))
+  const behind = colour.sample(select(select(fromAbove, validAbove, validBelow), bent, screenUV)).rgb
+  // Composite refracted background both from above and looking up through Snell's window from below.
+  const use = on.mul(select(fromAbove, float(1), select(inWater.greaterThan(0.001), float(1), float(0))))
 
   type Setup = (this: unknown, builder: unknown, output: THREE.Node) => THREE.Node
   const m = material as unknown as { setupOutput: Setup }

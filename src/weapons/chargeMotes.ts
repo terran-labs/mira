@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import { graphicsLevel, levelNumber } from '../core/quality'
 import { warmGear } from './warm'
+import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 
 const COUNT = 24
 export class ChargeMotes {
@@ -19,6 +20,7 @@ export class ChargeMotes {
     this.mesh.visible = false
     const hidden = new THREE.Matrix4().makeScale(0, 0, 0)
     for (let i = 0; i < COUNT; i++) this.mesh.setMatrixAt(i, hidden)
+    registerAcrossWater(this.mesh, 'auto')
     game.scene.add(this.mesh)
     this.unwarm = warmGear(game, [], () => { this.warming = 2 }, () => [this.mesh])
   }
@@ -43,5 +45,5 @@ export class ChargeMotes {
   }
 
   hide(): void { this.mesh.visible = false }
-  dispose(): void { this.unwarm(); this.mesh.removeFromParent(); this.mesh.dispose(); this.geometry.dispose() }
+  dispose(): void { unregisterAcrossWater(this.mesh); this.unwarm(); this.mesh.removeFromParent(); this.mesh.dispose(); this.geometry.dispose() }
 }

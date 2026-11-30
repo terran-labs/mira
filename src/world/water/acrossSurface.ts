@@ -56,24 +56,57 @@ type Surface = (x: number, z: number) => number
  */
 const parts = new WeakMap<THREE.Object3D, Part>()
 
+export type AcrossWaterMode = 'auto' | 'above' | 'below' | 'origin'
+
+const acrossTracked = new Map<THREE.Object3D, AcrossWaterMode>()
+
+/** Register a non-vehicle transparent object to be sorted against the water surface each frame. */
+export function registerAcrossWater(object: THREE.Object3D, mode: AcrossWaterMode = 'auto'): void {
+  acrossTracked.set(object, mode)
+}
+
+/** Stop sorting an object against the water surface (call on remove/dispose). */
+export function unregisterAcrossWater(object: THREE.Object3D): void {
+  acrossTracked.delete(object)
+}
+
+/** Live tracked non-vehicle objects and their sorting mode. */
+export function trackedAcrossWater(): ReadonlyMap<THREE.Object3D, AcrossWaterMode> {
+  return acrossTracked
+}
+
 export class AcrossSurface {
   private surface: Surface = () => -Infinity
   private cameraBelow = false
+  private cameraSurface = -Infinity
   private readonly centre = { x: 0, y: 0, z: 0 }
 
   /** Start a frame: where the camera is, and the liquid height (water only; -Infinity for none). */
-  begin(cameraBelow: boolean, surface: Surface): void {
+  begin(cameraBelow: boolean, surface: Surface, cameraSurface = -Infinity): void {
     this.cameraBelow = cameraBelow
     this.surface = surface
+    this.cameraSurface = cameraSurface
   }
 
   /** Every transparent mesh under `root`, sorted by its own centre. */
   tree(root: THREE.Object3D): void { root.traverse(this.visit) }
 
+  /** Sort all transparent meshes under `root` by `root`'s world origin instead of a tall bounding sphere. */
+  visitOrigin(root: THREE.Object3D): void {
+    const e = root.matrixWorld.elements
+    const surface = this.surface(e[12], e[14])
+    const y = e[13]
+    root.traverse((object) => {
+      const mesh = object as THREE.Mesh
+      if (!mesh.isMesh || mesh.userData.splitAcrossWater === true || !transparent(mesh.material)) return
+      this.place(mesh, y, surface)
+    })
+  }
+
   /** One mesh, by its world bounding-sphere centre. */
   readonly visit = (object: THREE.Object3D): void => {
     const mesh = object as THREE.Mesh
-    if (!mesh.isMesh || !transparent(mesh.material)) return
+    if (!mesh.isMesh || mesh.userData.splitAcrossWater === true || !transparent(mesh.material)) return
     const geometry = mesh.geometry
     if (!geometry.boundingSphere) geometry.computeBoundingSphere()
     const c = geometry.boundingSphere!.center, e = mesh.matrixWorld.elements
@@ -83,13 +116,14 @@ export class AcrossSurface {
     this.place(mesh, this.centre.y, this.surface(this.centre.x, this.centre.z))
   }
 
-  /** One object whose height is known, against the surface given. */
+  /** One object whose height is known, against the surface given (falling back to camera water level when submerged over dry land). */
   place(object: THREE.Object3D, y: number, surface: number): void {
     let part = parts.get(object)
     if (!part) { part = { base: object.renderOrder, applied: object.renderOrder, far: false }; parts.set(object, part) }
     // Someone else set the order since (a tier change, a skin rebuild): that is the new base.
     else if (object.renderOrder !== part.applied) part.base = object.renderOrder
-    part.far = farSide(y, surface, this.cameraBelow, part.far)
+    const refSurface = Number.isFinite(surface) ? surface : (this.cameraBelow ? this.cameraSurface : -Infinity)
+    part.far = farSide(y, refSurface, this.cameraBelow, part.far)
     object.renderOrder = part.applied = orderFor(part.base, part.far)
   }
 }

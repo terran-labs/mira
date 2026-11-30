@@ -19,6 +19,7 @@ import * as THREE from 'three/webgpu'
 import { attribute, cos, float, floor, instanceIndex, mix, sin, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { graphicsLevel, levelNumber } from '../../core/quality'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
+import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { pesterGlow, pesterHue, pesterSize } from './params'
 
 // TSL nodes are dynamically typed; the effect sprites use the same alias.
@@ -42,6 +43,8 @@ function hash(i: number, k: number): number {
 export class PesterCloud {
   readonly light: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.SpriteNodeMaterial>
   readonly haze: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.SpriteNodeMaterial>
+  readonly lightBeyond: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.SpriteNodeMaterial>
+  readonly hazeBeyond: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.SpriteNodeMaterial>
   private readonly clock: N = uniform(0)
   private readonly color: N = uniform(new THREE.Color())
   private readonly size: N = uniform(1)
@@ -54,6 +57,7 @@ export class PesterCloud {
   private readonly hazeMotion: THREE.InstancedBufferAttribute
   private readonly role: THREE.InstancedBufferAttribute
   private readonly used = new Array<boolean>(CLOUD_ORBS).fill(false)
+  private readonly detachHalves: (() => void)[]
   private level = -1
   private hue = NaN
   private glow = NaN
@@ -102,40 +106,52 @@ export class PesterCloud {
     const twinkle = sin(t.mul(b.mul(5).add(3)).add(a.mul(60))).mul(0.3).add(0.7)
     const fade = float(1).sub(scatter)
 
-    const light = new THREE.SpriteNodeMaterial({ name: 'gear pester light', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
-    light.positionNode = isCore.select(centre.xyz, centre.xyz.add(wander.mul(reach)).add(wake))
+    const lightPos = isCore.select(centre.xyz, centre.xyz.add(wander.mul(reach)).add(wake))
     const moteSize = this.size.mul(a.mul(0.28).add(0.2)).mul(float(1).sub(lag.mul(0.5)))
     const coreSize = this.size.mul(2.6).mul(breathe).mul(scatter.mul(1.5).add(1))
     const side = isCore.select(coreSize, moteSize).mul(live)
-    light.scaleNode = vec2(side, side)
     const r = uv().mul(2).sub(1).length().clamp(0, 1)
     const soft = float(1).sub(r)
-    // The core is a wide soft glow with a small hot heart; a mote is a tight soft dot.
     const coreLook = soft.pow(2).mul(0.75).add(soft.pow(8).mul(0.6))
     const moteLook = soft.mul(soft).mul(twinkle).mul(float(1).sub(lag.mul(0.6)))
     const bright = energy.mul(0.7).add(0.5)
-    // The falloff goes in the opacity, as the effect sprites do it: additive blending scales
-    // the colour by it, and a pixel outside the glow then writes nothing at all. With the
-    // falloff in the colour and an opacity of one, the whole square showed as a pale box.
-    light.colorNode = this.color.mul(bright).mul(hotExposureNode())
-    light.opacityNode = isCore.select(coreLook, moteLook).mul(fade).clamp(0, 1)
+    const makeLight = (half: 'near' | 'far') => {
+      const m = new THREE.SpriteNodeMaterial({
+        name: half === 'far' ? 'gear pester light beyond water' : 'gear pester light',
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      })
+      m.positionNode = lightPos
+      m.scaleNode = vec2(side, side)
+      m.colorNode = this.color.mul(bright).mul(hotExposureNode())
+      m.opacityNode = isCore.select(coreLook, moteLook).mul(fade).clamp(0, 1).mul(waterHalfWeight(lightPos, half))
+      return m
+    }
 
-    const haze = new THREE.SpriteNodeMaterial({ name: 'gear pester haze', transparent: true, depthWrite: false })
     const hazeCentre: N = attribute('pcCentre', 'vec4'), hazeMotion: N = attribute('pcMotion', 'vec4')
-    haze.positionNode = hazeCentre.xyz
     const hazeSide = this.size.mul(2.4).mul(hazeCentre.w.greaterThan(0).select(1, 0)).mul(hazeMotion.w.mul(1.5).add(1))
-    haze.scaleNode = vec2(hazeSide, hazeSide)
-    // A deeper shade of the same colour, so the cloud keeps its hue over a pale sky.
-    // Normally blended, so it tints what is behind it blue where additive light would only
-    // brighten it: over a bright orange sky that is what keeps the cloud blue.
-    haze.colorNode = this.color.mul(0.45)
-    haze.opacityNode = soft.pow(1.5).mul(0.6).mul(float(1).sub(hazeMotion.w))
+    const makeHaze = (half: 'near' | 'far') => {
+      const m = new THREE.SpriteNodeMaterial({
+        name: half === 'far' ? 'gear pester haze beyond water' : 'gear pester haze',
+        transparent: true, depthWrite: false,
+      })
+      m.positionNode = hazeCentre.xyz
+      m.scaleNode = vec2(hazeSide, hazeSide)
+      m.colorNode = this.color.mul(0.45)
+      m.opacityNode = soft.pow(1.5).mul(0.6).mul(float(1).sub(hazeMotion.w)).mul(waterHalfWeight(hazeCentre.xyz, half))
+      return m
+    }
 
-    this.light = new THREE.Mesh(lightGeo, light)
-    this.haze = new THREE.Mesh(hazeGeo, haze)
+    this.light = new THREE.Mesh(lightGeo, makeLight('near'))
+    this.lightBeyond = new THREE.Mesh(lightGeo, makeLight('far'))
+    this.haze = new THREE.Mesh(hazeGeo, makeHaze('near'))
+    this.hazeBeyond = new THREE.Mesh(hazeGeo, makeHaze('far'))
     for (const m of [this.light, this.haze]) { m.frustumCulled = false; m.visible = false }
     this.haze.renderOrder = 3
     this.light.renderOrder = 4
+    this.detachHalves = [
+      attachWaterHalf(this.haze, this.hazeBeyond, 3),
+      attachWaterHalf(this.light, this.lightBeyond, 4),
+    ]
     this.retier()
   }
 
@@ -206,6 +222,8 @@ export class PesterCloud {
   }
 
   dispose(): void {
+    for (const detach of this.detachHalves) detach()
+    for (const m of [this.lightBeyond, this.hazeBeyond]) { m.dispose(); m.material.dispose() }
     for (const m of [this.light, this.haze]) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose() }
   }
 

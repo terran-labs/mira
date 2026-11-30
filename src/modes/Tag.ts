@@ -7,6 +7,7 @@ import * as THREE from 'three/webgpu'
 import type { Game, System } from '../core/Game'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { Terrain } from '../world/Terrain'
+import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 
 export class TagMarker implements System {
   /** The vehicle that is "it", or null. */
@@ -36,6 +37,7 @@ export class TagMarker implements System {
     beam.position.y = 15
     this.marker.add(gem, ring, beam)
     this.marker.visible = false
+    registerAcrossWater(this.marker, 'origin')
     game.scene.add(this.marker)
   }
 
@@ -50,6 +52,7 @@ export class TagMarker implements System {
   }
 
   dispose(): void {
+    unregisterAcrossWater(this.marker)
     this.game.scene.remove(this.marker)
   }
 }

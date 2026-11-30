@@ -30,6 +30,7 @@ import { paletteFor } from '../terrain/palettes'
 import { cameraInWater, liquidDaylight } from './daylight'
 import { lensBlend, lensNearSeaNow, mediumHere, setLensCamera } from './drawnSurface'
 import { waterClarity } from './params'
+import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp } from './waterEffectsMath'
 
 export const waterUnderwater = defineParam<boolean>({ id: 'water.underwater', label: 'Underwater camera', group: 'Water', scope: 'client', default: true })
@@ -286,6 +287,14 @@ export class Underwater {
     // A frozen sea is ice, not water: no caustics on what lies under it.
     const seaIsWater = Number(params.get('world.seaKind')?.value ?? 0) === 1 && params.get('world.seaFrozen')?.value !== true
     this.causticLevel.value = wet && kind === 'water' ? surface : seaIsWater ? seaLevel() : -1e9
+    if (wet && kind === 'water') {
+      const inland = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) > seaLevel() + 0.05
+      setWaterSplitSurface(true, inland ? surface : seaLevel(), !inland && seaIsWater)
+    } else if (seaIsWater) {
+      setWaterSplitSurface(true, seaLevel(), true)
+    } else {
+      setWaterSplitSurface(false, -1e9, false)
+    }
     this.causticGain.value = waterCaustics.value * (1 - night)
     const [r, g, b] = this.settings.shallow, peak = Math.max(r, g, b, 1e-4)
     this.seaHue.value.set(r / peak, g / peak, b / peak)
@@ -307,6 +316,7 @@ export class Underwater {
   }
 
   dispose() {
+    resetWaterSplitSurface()
     this.restore()
     cameraAmounts.delete(this.game.camera)
     cameraMedia.delete(this.game.camera)

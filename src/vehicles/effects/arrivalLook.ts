@@ -29,6 +29,7 @@ import {abs,clamp,dot,exp,float,mix,mx_fractal_noise_float,normalView,positionLo
 import {hotExposureNode} from '../skins/hotExposure'
 import {vehicleNightAmount} from '../skins/nightReadability'
 import { retire } from '../../core/retire'
+import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -417,6 +418,7 @@ export class ArrivalLook {
       ghost.renderOrder = 6
       ghost.frustumCulled = false
       ghost.castShadow = ghost.receiveShadow = false
+      registerAcrossWater(ghost, 'auto')
       mesh.add(ghost)
       this.ghosts.push(ghost)
       if (!instanced.isInstancedMesh && mesh.geometry.boundingBox === null) mesh.geometry.computeBoundingBox()
@@ -430,7 +432,7 @@ export class ArrivalLook {
   private detachGhosts(): void {
     // Each arrival makes new ghosts: free the old ones in the renderer once they are gone. The hidden
     // warm-up meshes keep the ghost material's pipelines (addSilhouetteWarmMesh).
-    for (const ghost of this.ghosts) { ghost.removeFromParent(); retire(ghost) }
+    for (const ghost of this.ghosts) { unregisterAcrossWater(ghost); ghost.removeFromParent(); retire(ghost) }
     this.ghosts.length = 0
   }
 

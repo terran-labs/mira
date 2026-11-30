@@ -2,6 +2,7 @@ import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
 import {attribute,float,instanceIndex,smoothstep,uniform,uv,vec2} from 'three/tsl'
 import {particleSeed,unlitShadeNode,type Sprite} from './sprites'
+import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 
 const batches = new WeakMap<T.Object3D, ParticleBatch>()
 
@@ -31,12 +32,15 @@ function particleBuffers(capacity: number) {
  */
 export class ParticleBatch {
   readonly mesh:T.Mesh<T.InstancedBufferGeometry,T.SpriteNodeMaterial>
+  readonly beyond:T.Mesh<T.InstancedBufferGeometry,T.SpriteNodeMaterial>
   readonly clock=uniform(0)
   /** Multiplies every particle's opacity, for an owner that fades a whole batch (fireworks smoke by daylight). */
   readonly opacity=uniform(1)
   private octaves = 0
   private readonly selectLook: (octaves: number) => void
   private readonly looks: Map<number, T.SpriteNodeMaterial>
+  private readonly beyondLooks: Map<number, T.SpriteNodeMaterial>
+  private readonly detachHalf: () => void
   private next=0
   private buffers: ReturnType<typeof particleBuffers>
   private disposed = false
@@ -65,8 +69,9 @@ export class ParticleBatch {
     // pipeline when its last material moves to another graph, so switching back (a drop to Minimal
     // in play, or a covered Minimal draw) built it again, in play. Each material keeps its own.
     const looks = new Map<number, T.SpriteNodeMaterial>()
-    const lookMaterial = (count: number, like?: T.Material): T.SpriteNodeMaterial => {
-      let m = looks.get(count)
+    const beyondLooks = new Map<number, T.SpriteNodeMaterial>()
+    const makeLook = (count: number, half: 'near' | 'far', cache: Map<number, T.SpriteNodeMaterial>, like?: T.Material): T.SpriteNodeMaterial => {
+      let m = cache.get(count)
       if (m) return m
       m=new T.SpriteNodeMaterial({transparent:true,depthWrite:false,blending:additive?T.AdditiveBlending:T.NormalBlending})
       if (like && "fog" in like) m.fog = (like as T.SpriteNodeMaterial).fog
@@ -74,16 +79,21 @@ export class ParticleBatch {
       m.scaleNode=vec2(size,size)
       const look=sprite(uv().mul(2).sub(1),particleSeed(cfg.x,float(instanceIndex)),age.max(0),count)
       m.colorNode=attribute('fxTint','vec3').mul(look.rgb).mul(additive?hotExposureNode():unlitShadeNode())
-      m.opacityNode=look.alpha.mul(this.opacity).mul(unit.mul(Math.PI).sin().max(0).mul(age.greaterThanEqual(0).select(1,0)).mul(age.lessThan(cfg.y).select(1,0)).mul(additive?.8:.4).mul(float(1).sub(smoothstep(.42,.5,uv().sub(.5).length()))))
-      looks.set(count, m)
+      m.opacityNode=look.alpha.mul(this.opacity).mul(unit.mul(Math.PI).sin().max(0).mul(age.greaterThanEqual(0).select(1,0)).mul(age.lessThan(cfg.y).select(1,0)).mul(additive?.8:.4).mul(float(1).sub(smoothstep(.42,.5,uv().sub(.5).length())))).mul(waterHalfWeight(positionNode, half))
+      cache.set(count, m)
       return m
     }
     this.looks = looks
-    this.mesh=new T.Mesh(this.buffers.geometry,lookMaterial(octaves));this.mesh.frustumCulled=false;this.mesh.renderOrder=additive?4:3
+    this.beyondLooks = beyondLooks
+    const baseOrder = additive ? 4 : 3
+    this.mesh=new T.Mesh(this.buffers.geometry,makeLook(octaves, 'near', looks));this.mesh.frustumCulled=false;this.mesh.renderOrder=baseOrder
+    this.beyond=new T.Mesh(this.buffers.geometry,makeLook(octaves, 'far', beyondLooks))
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, baseOrder)
     this.octaves = octaves
     this.selectLook = count => {
       if (this.octaves === count) return
-      this.mesh.material = lookMaterial(count, this.mesh.material)
+      this.mesh.material = makeLook(count, 'near', looks, this.mesh.material)
+      this.beyond.material = makeLook(count, 'far', beyondLooks, this.beyond.material)
       this.octaves = count
     }
     batches.set(this.mesh, this)
@@ -91,16 +101,21 @@ export class ParticleBatch {
 
   static drawCoveredMinimal(scene: T.Scene, draw: () => void): void {
     const changed = new Map<ParticleBatch, number>()
+    const beyondShown = new Map<ParticleBatch, boolean>()
     try {
       scene.traverse(object => {
         const batch = batches.get(object)
-        if (batch && batch.octaves !== 1) {
+        if (!batch) return
+        if (batch.octaves !== 1) {
           changed.set(batch, batch.octaves)
           batch.selectLook(1)
         }
+        beyondShown.set(batch, batch.beyond.visible)
+        batch.beyond.visible = true
       })
       draw()
     } finally {
+      for (const [batch, visible] of beyondShown) batch.beyond.visible = visible
       for (const [batch, count] of changed) batch.selectLook(count)
     }
   }
@@ -110,6 +125,7 @@ export class ParticleBatch {
     const previous = this.buffers.geometry
     this.buffers = particleBuffers(capacity)
     this.mesh.geometry = this.buffers.geometry
+    this.beyond.geometry = this.buffers.geometry
     this.next = 0
     this.emitted = 0
     previous.dispose()
@@ -145,10 +161,13 @@ export class ParticleBatch {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.detachHalf()
     batches.delete(this.mesh)
+    this.beyond.dispose()
     this.mesh.removeFromParent()
     this.mesh.dispose()
     this.mesh.geometry.dispose()
     for (const m of this.looks.values()) m.dispose()
+    for (const m of this.beyondLooks.values()) m.dispose()
   }
 }

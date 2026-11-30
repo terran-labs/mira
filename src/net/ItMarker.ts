@@ -16,6 +16,7 @@ import * as THREE from 'three/webgpu'
 import { attribute, float, min, mix, normalView, positionViewDirection, select, smoothstep, uniform, vec3 } from 'three/tsl'
 import type { Game, System } from '../core/Game'
 import type { Vehicle } from '../vehicles/Vehicle'
+import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 import { hotExposureDim } from '../vehicles/skins/hotExposure'
 import { type OwnMarker, stepOwnMarker, itMarkerVisible, localMarkerLift, ownMarkerClear, REMOTE_LIFT } from './itMarkerRules'
 
@@ -165,6 +166,7 @@ export class ItMarker implements System {
     this.mesh.renderOrder = 10
     this.mesh.frustumCulled = false
     this.mesh.visible = false
+    registerAcrossWater(this.mesh, 'origin')
     game.scene.add(this.mesh)
   }
 
@@ -207,6 +209,7 @@ export class ItMarker implements System {
   }
 
   dispose(): void {
+    unregisterAcrossWater(this.mesh)
     this.game.scene.remove(this.mesh)
     this.mesh.geometry.dispose()
     ;(this.mesh.material as THREE.Material).dispose()

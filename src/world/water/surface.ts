@@ -540,26 +540,26 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   material.opacityNode = waterOpacityNode(depth, foam, mode === 'river' ? 2 : 1, behindIsAbove).mul(riverFade)
   const above = mix(lifted, color(FOAM), foam.mul(0.9))
 
-  // From below: Snell's window. The sky shows through a cone round the surface normal (so it
-  // wobbles with every wave, which is how waves read from underneath); outside it the surface
-  // mirrors the lit water below. Self-lit, scaled by daylight, since the lights come from above
-  // and would leave the underside black.
+  // Inside Snell's window, blend overhead refracted light smoothly into underwater haze with distance;
+  // outside Snell's window, keep pure total internal reflection (opacity 1) so no unrefracted
+  // above-water HDR effects bleed through.
   const lookUp = normalize(p.sub(cameraPosition))
   const waveNormal = normalize(vec3(sx.negate(), 1, sz.negate()))
   const cosUp = lookUp.dot(waveNormal)
   const window = smoothstep(SNELL_COS - 0.05, SNELL_COS + 0.05, cosUp)
   const edgeGlow = smoothstep(SNELL_COS - 0.12, SNELL_COS, cosUp).mul(float(1).sub(window))
-  const skyBelow = mix(color(0x9fdcf2), color(0xffffff), smoothstep(0.75, 1, cosUp)).mul(1.7)
+  const skyBelow = mix(color(0x9fdcf2), color(0xffffff), smoothstep(0.75, 1, cosUp)).mul(1.85)
   const mirror = mix(shallowColour.mul(0.55), deepColour.mul(0.9), smoothstep(-0.2, 0.6, lookUp.y.negate()))
   const below = mix(mirror.add(shallowColour.mul(edgeGlow.mul(0.8))), skyBelow, window).mul(liquidDaylightNode)
   const fromAbove = faceDirection.mul(0.5).add(0.5)
   material.colorNode = mix(vec3(0), above, fromAbove)
   material.emissiveNode = below.mul(float(1).sub(fromAbove))
-  // Inside the window the bright sky is the surface's own colour: mostly opaque so it reads
-  // as a window of light rather than the fogged sky dome behind it.
+  // Inside Snell's window keep mostly clear near straight up so overhead objects/effects refract clearly
+  // through the surface, fading into underwater fog with distance. Outside it, 1.0 gives clean TIR.
   // The underside only exists for a camera in the water; from above it would be the far sea
   // turning away past the horizon, drawn as a flat slab in front of the sky.
-  material.opacityNode = mix(mix(float(0.92), float(0.85), window).mul(mediumHere(cameraInWaterNode, 1)), material.opacityNode as THREE.Node<'float'>, fromAbove)
+  const snellOpaque = mix(float(0.68), float(0.92), smoothstep(12, 55, dist))
+  material.opacityNode = mix(mix(float(1.0), snellOpaque, window).mul(mediumHere(cameraInWaterNode, 1)), material.opacityNode as THREE.Node<'float'>, fromAbove)
   // Glassy close up; rougher with distance, where many unresolved facets share a pixel and
   // a mirror would sparkle and alias.
   // Seen from below the surface is not a sky mirror (Snell's window above is the sky): fully

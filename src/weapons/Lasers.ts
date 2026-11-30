@@ -28,6 +28,7 @@ import { warmGear } from './warm'
 import { ImpactPulses } from './pulse'
 import { ImpactFx, viewHeight, type ImpactTerrain } from './impact/ImpactFx'
 import { CLIMB_SECONDS, Fireworks } from './fireworks/Fireworks'
+import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 import { thunderFlareHeight, thunderFuseAir, thunderFuseAirHeight, thunderFuseArm, thunderFuseGround, thunderSkipAngle, thunderSkipBounce, thunderSkipGravity, thunderSkipKeep, thunderSkipPush, thunderSkips, thunderLife as thunderLifeParam } from './thunderParams'
 import { QUENCH_LENGTH, burstKept, thunderLife, fireworkSeed, fuseArmed, fuseRadius, fuseSenses, nearestOnSegment, skipOff, submergedAt, type ThunderCause, type V3 } from './thunderRules'
 import { thunderBlastRadius } from './blastParams'
@@ -295,6 +296,7 @@ export class Lasers implements System {
     }
     p.mesh.position.copy(p.pos)
     p.mesh.visible = false
+    registerAcrossWater(p.mesh, 'auto')
     this.game.scene.add(p.mesh)
     this.shots.push(p)
     let catchUp = Math.min(MAX_CATCH_UP, Math.max(0, age))
@@ -451,11 +453,13 @@ export class Lasers implements System {
     const mesh = new THREE.Mesh(this.glowGeo, red ? this.redGlowMat : this.glowMat)
     mesh.visible = false
     mesh.renderOrder = 1
+    registerAcrossWater(mesh, 'auto')
     this.game.scene.add(mesh)
     this.glows.push({ shooter, age: 0, mesh })
   }
 
   private dropGlow(i: number): void {
+    unregisterAcrossWater(this.glows[i].mesh)
     this.game.scene.remove(this.glows[i].mesh)
     this.glows.splice(i, 1)
   }
@@ -777,6 +781,7 @@ export class Lasers implements System {
 
   private kill(i: number): void {
     if (i < 0) return
+    unregisterAcrossWater(this.shots[i].mesh)
     this.game.scene.remove(this.shots[i].mesh)
     this.shots.splice(i, 1)
   }

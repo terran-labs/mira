@@ -5,6 +5,7 @@ import { paletteFor } from '../terrain/palettes'
 import { graphicsLevel } from '../../core/quality'
 import { applyCurve } from '../curve'
 import type { Ripples } from './ripples'
+import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import { SpraySim, sprayCapacity, type SprayWater, type WakeShape } from './spraySim'
 export const waterSpray=defineParam<boolean>({id:'water.spray',label:'Spray and wakes',group:'Water',scope:'client',default:true})
 export const waterSprayScale=defineParam({id:'water.sprayScale',label:'Spray size',group:'Water',scope:'client',default:1,min:.25,max:3,step:.05})
@@ -281,7 +282,7 @@ export class Spray {
       // After the water (transparent, no depth write) so foam lies on it; droplets after foam.
       foamMesh.renderOrder = 2; dropMesh.renderOrder = 3
       for (const mesh of [dropMesh, foamMesh]) {
-        mesh.frustumCulled = false; applyCurve(mesh.material); this.scene.add(mesh)
+        mesh.frustumCulled = false; applyCurve(mesh.material); registerAcrossWater(mesh, 'above'); this.scene.add(mesh)
         // Pack at most once per change, after this frame's emissions, just before the draw.
         mesh.onBeforeRender = () => this.pack()
       }
@@ -364,6 +365,7 @@ export class Spray {
   shift(dx: number, dz: number) { this.sim?.shift(dx, dz) }
   private release() {
     for (const mesh of [this.drops?.mesh, this.foam?.mesh]) if (mesh) {
+      unregisterAcrossWater(mesh)
       mesh.removeFromParent()
       mesh.dispose()
       mesh.geometry.dispose()

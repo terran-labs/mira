@@ -13,8 +13,9 @@
  * A spark whose life is over (or has not begun) collapses to a point and is never rasterised.
  */
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cross, dot, exp, float, mix, normalize, positionGeometry, smoothstep, uniform, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, cross, dot, exp, float, mix, normalize, positionGeometry, positionWorld, smoothstep, uniform, vec3 } from 'three/tsl'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
+import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
 
@@ -40,6 +41,7 @@ export interface SparkSpec {
 
 export class SparkBatch {
   readonly mesh: T.Mesh
+  readonly beyond: T.Mesh
   readonly clock = uniform(0)
   /** The narrowest a spark draws, as a share of its distance from the camera (0.004: about a pixel and a half). */
   readonly minWidth = uniform(0.004)
@@ -55,6 +57,7 @@ export class SparkBatch {
   private tint!: T.InstancedBufferAttribute
   private next = 0
   private attributes!: readonly (readonly [T.InstancedBufferAttribute, number])[]
+  private readonly detachHalf: () => void
   emitted = 0
 
   /** Multiplies an additive batch's light, for an owner that brightens a whole batch (fireworks at night). */
@@ -82,7 +85,9 @@ export class SparkBatch {
   resetCapacity(capacity: number): void {
     const previous = this.mesh.geometry
     this.capacity = capacity
-    this.mesh.geometry = this.buffers(capacity)
+    const geometry = this.buffers(capacity)
+    this.mesh.geometry = geometry
+    this.beyond.geometry = geometry
     this.next = this.emitted = 0
     this.lo = this.hi = -1
     this.wrapped = false
@@ -101,8 +106,6 @@ export class SparkBatch {
     const k: N = cfg.w.max(0.01), keep: N = exp(k.negate().mul(t))
     const fall: N = vec3(0, -9.8, 0).mul(motion.x)
     const travel: N = v0.mul(float(1).sub(keep).div(k)).add(fall.mul(t.mul(t).mul(0.5)))
-    // Below the plane it was born on, the path is mirrored back above it: one bounce.
-    // rebound 0 (bounce -1) leaves the path alone: no plane.
     const n: N = plane.xyz, under: N = dot(travel, n).min(0), rebound: N = plane.w.add(1).max(0)
     const centre: N = o.add(travel).sub(n.mul(under.mul(rebound)))
     const v: N = v0.mul(keep).add(fall.mul(t))
@@ -110,25 +113,27 @@ export class SparkBatch {
     const speed: N = vel.length()
     const along: N = speed.greaterThan(1e-3).select(vel.div(speed.max(1e-3)), vec3(0, 1, 0))
     const side: N = normalize(cross(along, normalize(cameraPosition.sub(centre))))
-    // Thin, but never thinner than about a pixel and a half on screen (a thinner line flickers
-    // away), and as long as the distance it covers in the streak's time: fast sparks are lines.
     const away: N = cameraPosition.sub(centre).length()
     const width: N = cfg.z.max(away.mul(this.minWidth)).mul(alive), length: N = speed.mul(motion.y).max(width.mul(2)).min(this.maxLength).mul(alive)
     const corner: N = positionGeometry
-    const m = new T.MeshBasicNodeMaterial({ name, transparent: true, depthWrite: false, blending: solid ? T.NormalBlending : T.AdditiveBlending })
-    m.positionNode = centre.add(along.mul(corner.y.mul(length))).add(side.mul(corner.x.mul(width)))
-    // Hot white at birth, cooling to its own colour over the first part of its life.
+    const positionNode = centre.add(along.mul(corner.y.mul(length))).add(side.mul(corner.x.mul(width)))
     const u: N = t.div(life).clamp(0, 1)
-    // White-hot at birth, the tint by a fifth of its life, then cooling dimmer and redder.
     const tint: N = attribute('sparkTint', 'vec3')
     const colour: N = mix(tint, mix(mix(vec3(6, 5.4, 4.4), tint, smoothstep(0, 0.2, u)), tint.mul(vec3(0.9, 0.35, 0.25)), smoothstep(0.45, 1, u)), this.heat)
-    // The quad's own uv, from its corner (-0.5 to 0.5).
     const across: N = float(1).sub(corner.x.mul(2).abs())
     const head: N = corner.y.add(0.5)
-    m.colorNode = solid ? tint : colour.mul(hotExposureNode()).mul(this.glow)
-    m.opacityNode = this.opacity.mul(float(1)).sub(u).pow(1.5).mul(across.pow(1.5)).mul(head.mul(0.75).add(0.25))
-    m.fog = false
-    this.mesh = new T.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4
+    const baseOpacity: N = this.opacity.mul(float(1)).sub(u).pow(1.5).mul(across.pow(1.5)).mul(head.mul(0.75).add(0.25))
+    const makeMaterial = (half: 'near' | 'far') => {
+      const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? `${name} beyond water` : name, transparent: true, depthWrite: false, blending: solid ? T.NormalBlending : T.AdditiveBlending })
+      m.positionNode = positionNode
+      m.colorNode = solid ? tint : colour.mul(hotExposureNode()).mul(this.glow)
+      m.opacityNode = baseOpacity.mul(waterHalfWeight(positionWorld, half))
+      m.fog = false
+      return m
+    }
+    this.mesh = new T.Mesh(g, makeMaterial('near')); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4
+    this.beyond = new T.Mesh(g, makeMaterial('far'))
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 4)
   }
 
   /** One spark, born now or `delay` seconds from now (a firework's later stages). */
@@ -164,5 +169,5 @@ export class SparkBatch {
     this.origin.clearUpdateRanges(); this.origin.addUpdateRange(0, a.length); this.origin.needsUpdate = true
   }
 
-  dispose(): void { this.mesh.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose() }
+  dispose(): void { this.detachHalf(); this.beyond.dispose(); (this.beyond.material as T.Material).dispose(); this.mesh.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose() }
 }

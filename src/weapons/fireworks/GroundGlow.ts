@@ -10,9 +10,10 @@
  * slot is hidden. Grid detail by graphics level.
  */
 import * as T from 'three/webgpu'
-import { float, max, uniform, uv } from 'three/tsl'
+import { float, max, positionWorld, uniform, uv } from 'three/tsl'
 import type { Game } from '../../core/Game'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
+import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
 const SLOTS = 3
@@ -23,6 +24,8 @@ const LIFT = 0.6
 
 interface Slot {
   mesh: T.Mesh<T.PlaneGeometry, T.MeshBasicNodeMaterial>
+  beyond: T.Mesh<T.PlaneGeometry, T.MeshBasicNodeMaterial>
+  detachHalf: () => void
   fade: { value: number }
   tint: { value: T.Color }
   start: number
@@ -50,20 +53,29 @@ export class GroundGlow {
       if (existing) {
         existing.mesh.geometry.dispose()
         existing.mesh.geometry = geometry
+        existing.beyond.geometry = geometry
         continue
       }
       const fade = uniform(0), tint = uniform(new T.Color())
-      const material = new T.MeshBasicNodeMaterial({ name: 'firework ground glow', transparent: true, depthWrite: false, blending: T.AdditiveBlending })
-      const r: N = uv().mul(2).sub(1).length()
-      const shape: N = max(float(0), float(1).sub(r)).pow(2.2)
-      material.colorNode = (tint as N).mul(shape).mul(fade).mul(hotExposureNode())
-      material.opacityNode = shape.mul(fade)
-      material.fog = false
-      material.polygonOffset = true; material.polygonOffsetFactor = -2; material.polygonOffsetUnits = -2
-      const mesh = new T.Mesh(geometry, material)
+      const makeMaterial = (half: 'near' | 'far') => {
+        const material = new T.MeshBasicNodeMaterial({
+          name: half === 'far' ? 'firework ground glow beyond water' : 'firework ground glow',
+          transparent: true, depthWrite: false, blending: T.AdditiveBlending,
+        })
+        const r: N = uv().mul(2).sub(1).length()
+        const shape: N = max(float(0), float(1).sub(r)).pow(2.2)
+        material.colorNode = (tint as N).mul(shape).mul(fade).mul(hotExposureNode())
+        material.opacityNode = shape.mul(fade).mul(waterHalfWeight(positionWorld, half))
+        material.fog = false
+        material.polygonOffset = true; material.polygonOffsetFactor = -2; material.polygonOffsetUnits = -2
+        return material
+      }
+      const mesh = new T.Mesh(geometry, makeMaterial('near'))
       mesh.frustumCulled = false; mesh.visible = false; mesh.renderOrder = 3
+      const beyond = new T.Mesh(geometry, makeMaterial('far'))
+      const detachHalf = attachWaterHalf(mesh, beyond, 3)
       this.game.scene.add(mesh)
-      this.slots.push({ mesh, fade, tint, start: -Infinity, seconds: 1 })
+      this.slots.push({ mesh, beyond, detachHalf, fade, tint, start: -Infinity, seconds: 1 })
     }
   }
 
@@ -117,11 +129,11 @@ export class GroundGlow {
 
   reset(): void { for (const s of this.slots) { s.start = -Infinity; s.fade.value = 0; s.mesh.visible = false } }
 
-  /** Every slot's mesh, hidden until a burst: drawn under the world entry's cover (Game.precompile). */
-  *precompileMeshes(): Iterable<T.Mesh> { for (const s of this.slots) yield s.mesh }
+  /** Every slot's meshes, hidden until a burst: drawn under the world entry's cover (Game.precompile). */
+  *precompileMeshes(): Iterable<T.Mesh> { for (const s of this.slots) { yield s.mesh; yield s.beyond } }
 
   dispose(): void {
-    for (const s of this.slots) { s.mesh.removeFromParent(); s.mesh.geometry.dispose(); s.mesh.material.dispose() }
+    for (const s of this.slots) { s.detachHalf(); s.beyond.dispose(); s.beyond.material.dispose(); s.mesh.removeFromParent(); s.mesh.geometry.dispose(); s.mesh.material.dispose() }
     this.slots = []; this.level = -1
   }
 }

@@ -11,6 +11,7 @@ import { hotExposureDim } from '../vehicles/skins/hotExposure'
 import { aimFrom, type GearControl } from './aim'
 import { bigRedAllowed, bigRedCharge, bigRedCooldown } from './bigRedParams'
 import { sharedLook, warmGear } from './warm'
+import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 import { ChargeMotes } from './chargeMotes'
 import { HeldFire } from './heldFire'
 
@@ -76,6 +77,7 @@ export class BigRed implements System {
     this.core.scale.setScalar(0.6)
     this.core.renderOrder = -1
     this.glow.add(this.core)
+    registerAcrossWater(this.glow, 'auto')
     game.scene.add(this.glow)
   }
 
@@ -162,6 +164,7 @@ export class BigRed implements System {
   }
 
   dispose(): void {
+    unregisterAcrossWater(this.glow)
     this.game.scene.remove(this.glow)
     this.motes.dispose()
     this.shared.release()

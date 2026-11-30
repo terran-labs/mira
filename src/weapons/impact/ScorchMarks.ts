@@ -8,8 +8,9 @@
  * pass both burns the ground and lights it.
  */
 import * as T from 'three/webgpu'
-import { atan, attribute, exp, float, smoothstep, uniform, uv } from 'three/tsl'
+import { atan, attribute, exp, float, positionWorld, smoothstep, uniform, uv } from 'three/tsl'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
+import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
 const UP = new T.Vector3(0, 0, 1)
@@ -17,6 +18,7 @@ export const SCORCH_CAPACITY = 32
 
 export class ScorchMarks {
   readonly mesh: T.InstancedMesh
+  readonly beyond: T.InstancedMesh
   readonly clock = uniform(0)
   /** How many of the pool's slots are used: fewer at lower quality, 0 for none. */
   limit = SCORCH_CAPACITY
@@ -25,6 +27,7 @@ export class ScorchMarks {
   private next = 0
   private readonly place = new T.Object3D()
   private readonly turn = new T.Quaternion()
+  private readonly detachHalf: () => void
 
   constructor() {
     const g = new T.PlaneGeometry(1, 1)
@@ -35,10 +38,6 @@ export class ScorchMarks {
     const s: N = attribute('scorchState', 'vec4') // birth, life, seed, darkness
     const age: N = this.clock.sub(s.x), life: N = s.y.max(0.1)
     const p: N = uv().mul(2).sub(1), r: N = p.length(), a: N = atan(p.y, p.x)
-    // A small dark burn with a slightly ragged edge, a different shape for every mark, and a few
-    // dark streaks thrown out from it. While hot, a thin rim at its edge glows in the gear's
-    // colour, cooling within a fraction of a second; the mark itself never glows (the light on
-    // the ground around an impact is ImpactPulses' glow, and it is brief).
     const edge: N = float(0.42).add(a.mul(5).add(s.z.mul(6.28)).sin().mul(0.03)).add(a.mul(11).add(s.z.mul(17)).sin().mul(0.015))
     const inside: N = float(1).sub(smoothstep(edge.sub(0.12), edge, r))
     const band: N = r.sub(edge.sub(0.04)).div(0.035)
@@ -47,17 +46,25 @@ export class ScorchMarks {
     const live: N = age.greaterThanEqual(0).and(age.lessThan(life)).select(float(1), float(0))
     const heat: N = exp(age.max(0).negate().div(0.15))
     const fade: N = float(1).sub(smoothstep(life.mul(0.55), life, age))
-    const m = new T.MeshBasicNodeMaterial({ name: 'gear scorch', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
-    m.blending = T.CustomBlending; m.blendSrc = T.OneFactor; m.blendDst = T.OneMinusSrcAlphaFactor
-    m.colorNode = attribute('scorchGlow', 'vec3').mul(heat.mul(rim.mul(2.4))).mul(live).mul(hotExposureNode())
-    m.opacityNode = inside.max(rays.mul(0.65)).mul(s.w).mul(fade).mul(smoothstep(0, 0.08, age)).mul(live)
-    // No fog: with this blend, fog added to the clear part of the quad drew it as a pale square.
-    m.fog = false
-    this.mesh = new T.InstancedMesh(g, m, SCORCH_CAPACITY)
+    const baseColor: N = attribute('scorchGlow', 'vec3').mul(heat.mul(rim.mul(2.4))).mul(live).mul(hotExposureNode())
+    const baseOpacity: N = inside.max(rays.mul(0.65)).mul(s.w).mul(fade).mul(smoothstep(0, 0.08, age)).mul(live)
+    const makeMaterial = (half: 'near' | 'far') => {
+      const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? 'gear scorch beyond water' : 'gear scorch', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+      m.blending = T.CustomBlending; m.blendSrc = T.OneFactor; m.blendDst = T.OneMinusSrcAlphaFactor
+      const w: N = waterHalfWeight(positionWorld, half)
+      m.colorNode = baseColor.mul(w)
+      m.opacityNode = baseOpacity.mul(w)
+      m.fog = false
+      return m
+    }
+    this.mesh = new T.InstancedMesh(g, makeMaterial('near'), SCORCH_CAPACITY)
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 2
     this.mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
     const hidden = new T.Matrix4().makeScale(0, 0, 0)
     for (let i = 0; i < SCORCH_CAPACITY; i++) this.mesh.setMatrixAt(i, hidden)
+    this.beyond = new T.InstancedMesh(g, makeMaterial('far'), SCORCH_CAPACITY)
+    this.beyond.instanceMatrix = this.mesh.instanceMatrix
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
   }
 
   /** A scorch at `at`, lying on unit `normal`, `size` m across, lasting `life` s, glowing `glow`. */
@@ -85,5 +92,5 @@ export class ScorchMarks {
     this.mesh.instanceMatrix.needsUpdate = true
   }
 
-  dispose(): void { this.mesh.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose() }
+  dispose(): void { this.detachHalf(); this.beyond.dispose(); (this.beyond.material as T.Material).dispose(); this.mesh.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose() }
 }

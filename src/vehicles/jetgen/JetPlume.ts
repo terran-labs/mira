@@ -1,9 +1,10 @@
 import * as THREE from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import { abs, attribute, clamp, cos, dot, float, fract, mix, normalView, positionLocal, positionViewDirection, sin, smoothstep, tan, time, uniform, vec3 } from 'three/tsl'
+import { abs, attribute, clamp, cos, dot, float, fract, mix, normalView, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, vec3 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { defineParam } from '../../../shared/params'
 import { hotExposureNode } from '../skins/hotExposure'
+import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { loft } from './shapes'
 import { MK2_FITTINGS } from './shipped'
 
@@ -48,7 +49,7 @@ const JET_SHAPE: PlumeShape = { main: MAIN_LENGTH, port: 5.5, ports: 'cone' }
 /** The soft outer sheath round each rear cone: its width against the core, and its length. */
 const SHEATH_WIDTH = 1.8, SHEATH_LENGTH = .8
 
-let shared: THREE.Material | undefined
+let shared: { near?: THREE.Material; far?: THREE.Material } = {}
 /** How far a cone bends with its nozzle, as a share of the nozzle's angle. */
 const BEND = .5
 /** Scale of the added light, before jet.plumeBrightness. */
@@ -96,10 +97,11 @@ const JET_LOOK = { diamonds: 4.5, pinch: .3, sheath: .45, flicker: 1, portRings:
  * compiled with the jet, not at first throttle: the idle glow is always drawn. Every jet shares
  * it; what differs per jet (throttle, nozzle deflection) arrives as object uniforms.
  */
-function plumeMaterial(): THREE.Material {
-  if (shared) return shared
+function plumeMaterial(half: 'near' | 'far'): THREE.Material {
+  const cached = shared[half]
+  if (cached) return cached
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
-  material.name = 'thruster'; material.fog = false; material.forceSinglePass = true
+  material.name = half === 'far' ? 'thruster beyond water' : 'thruster'; material.fog = false; material.forceSinglePass = true
   // Per vertex: x is the distance along the cone 0..1, y is 0 for a rear nozzle and 1 for a belly
   // port; which side the nozzle is on (-1 left boom, 0 main, 1 right boom); the offset from the
   // cone's axis, which the diamonds pinch; and 1 on the outer sheath, 0 on the core.
@@ -174,9 +176,10 @@ function plumeMaterial(): THREE.Material {
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
   const addedScale: N = float(1).add(dayBoost.mul(.45))
   const added: N = hot.mul(coreLight).mul(inner).add(vec3(glow).mul(sheathLight)).mul(ADDED).mul(hotExp).mul(addedScale)
-  material.colorNode = deepTint.mul(alpha).add(added)
-  material.opacityNode = alpha
-  return shared = material
+  const w: N = waterHalfWeight(positionWorld, half)
+  material.colorNode = deepTint.mul(alpha).add(added).mul(w)
+  material.opacityNode = alpha.mul(w)
+  return (shared[half] = material)
 }
 
 /** Core radius along a rear cone, as a share of the nozzle's: wider at the root, then to a point. */
@@ -235,7 +238,9 @@ export const shareable = new WeakSet<THREE.BufferGeometry>()
 
 export class JetPlume {
   readonly mesh: THREE.Mesh
+  readonly beyond: THREE.Mesh
   private readonly ownsGeometry: boolean
+  private readonly detachHalf: () => void
   private readonly state = new THREE.Vector4(.3, .3, .3, 0)
   private readonly colour = new THREE.Color()
   /** The nozzles' deflection the cones bend with: pitch, yaw, roll in radians (NextJet.setVector). */
@@ -251,10 +256,14 @@ export class JetPlume {
       ? (mk2PlumeGeometry ??= createPlumeGeometry(fittings))
       : createPlumeGeometry(fittings)
     this.ownsGeometry = geometry !== mk2PlumeGeometry && !shareable.has(geometry)
-    this.mesh = new THREE.Mesh(geometry, plumeMaterial())
+    this.mesh = new THREE.Mesh(geometry, plumeMaterial('near'))
     this.mesh.name = 'jet-plume'; this.mesh.castShadow = false; this.mesh.receiveShadow = false; this.mesh.renderOrder = 2
     this.mesh.userData.plume = this.state; this.mesh.userData.plumeColor = this.colour; this.mesh.userData.plumeVector = this.vector
     this.mesh.userData.thrusterLook = this.look; this.mesh.userData.thrusterShape = this.shape; this.mesh.userData.thrusterPorts = this.ports; this.mesh.userData.thrusterPortFade = this.portFade
+    this.beyond = new THREE.Mesh(geometry, plumeMaterial('far'))
+    this.beyond.userData.plume = this.state; this.beyond.userData.plumeColor = this.colour; this.beyond.userData.plumeVector = this.vector
+    this.beyond.userData.thrusterLook = this.look; this.beyond.userData.thrusterShape = this.shape; this.beyond.userData.thrusterPorts = this.ports; this.beyond.userData.thrusterPortFade = this.portFade
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
     this.setLook()
   }
 
@@ -294,6 +303,7 @@ export class JetPlume {
   setColor(accent: THREE.ColorRepresentation): void { this.colour.set(accent) }
 
   dispose(): void {
+    this.detachHalf()
     this.mesh.removeFromParent()
     if (this.ownsGeometry) this.mesh.geometry.dispose()
   }

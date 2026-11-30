@@ -9,6 +9,7 @@
 import * as THREE from 'three/webgpu'
 import type { HillZone } from '../../shared/protocol'
 import type { Game, System } from '../core/Game'
+import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 
 export type HillTint = 'free' | 'mine' | 'theirs' | 'contested'
 
@@ -75,6 +76,8 @@ export class HillMarker implements System {
     this.posts.count = 0
     this.group.visible = false
     this.posts.visible = false
+    registerAcrossWater(this.group, 'above')
+    registerAcrossWater(this.posts, 'above')
     game.scene.add(this.group, this.posts)
   }
 
@@ -134,6 +137,8 @@ export class HillMarker implements System {
   }
 
   dispose(): void {
+    unregisterAcrossWater(this.group)
+    unregisterAcrossWater(this.posts)
     this.game.scene.remove(this.group, this.posts)
   }
 
