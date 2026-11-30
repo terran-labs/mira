@@ -204,6 +204,31 @@ export const buggySteerFollow = defineParam({
   default: 1, min: 0, max: 1, step: 0.01,
 })
 /**
+ * How much steering input hands the front wheels fully to the driver (owner, 30 November 2026:
+ * the counter-steer assist "should not overrule my steering inputs when I am actively steering
+ * above 50% left or right input... if I'm steering perhaps 10% left with joystick... blend").
+ * The assist fades out linearly as the input rises to this fraction: at 10% input with 0.5 it
+ * keeps 80% of its pull, at 50% and above it is gone. 0 never lets the driver override it.
+ */
+export const buggySteerOverride = defineParam({
+  id: 'buggy.steerOverride', label: 'Steering that overrides the assist', group: 'Buggy', scope: 'world',
+  default: 0.5, min: 0, max: 1, step: 0.05,
+})
+/**
+ * Seconds the counter-steer assist takes to follow the slide angle. Instant, it chased every
+ * bounce over rough ground and steered hard while a wheel was in the air, which threw the buggy
+ * into spins (owner, 30 November 2026). It also weakens with each wheel off the ground.
+ */
+export const buggyFollowSmoothing = defineParam({
+  id: 'buggy.followSmoothing', label: 'Counter-steer smoothing (s)', group: 'Buggy', scope: 'world',
+  default: 0.2, min: 0, max: 1, step: 0.01,
+})
+/** Most the counter-steer assist may swing the front wheels, degrees. Was a fixed 45. */
+export const buggyFollowMax = defineParam({
+  id: 'buggy.followMax', label: 'Counter-steer limit (deg)', group: 'Buggy', scope: 'world',
+  default: 30, min: 5, max: 45, step: 1,
+})
+/**
  * Next-gen rear steering at speed, as a fraction of the Mira rear angle. Mira steers the
  * rear wheels against the fronts at every speed (1), which tightens slow turns but makes the
  * tail step out at speed. 0 holds the rear wheels straight by the grip fade speed; negative

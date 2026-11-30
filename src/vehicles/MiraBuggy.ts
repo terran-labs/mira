@@ -19,7 +19,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
   buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyGrip,
-  buggyGripFade, buggyIdleHold, buggyNextGen, buggyPower, buggyRebound, buggyRegen, buggyRideHeight, buggyRearSteerFast, buggyShocks, buggySideGrip, buggySideHold, buggySlide, buggySpeed, buggyStability, buggySteerFollow, buggySteerLimit,
+  buggyGripFade, buggyIdleHold, buggyNextGen, buggyPower, buggyRebound, buggyRegen, buggyRideHeight, buggyRearSteerFast, buggyShocks, buggySideGrip, buggySideHold, buggySlide, buggySpeed, buggyStability, buggySteerFollow, buggySteerLimit, buggySteerOverride, buggyFollowSmoothing, buggyFollowMax,
   buggyTraction, buggyTyreSize, buggyRoofGrip, buggyBodyGrip, buggySelfRightSpeed, buggySelfRightSpin,
 } from './buggyParams'
 import { applyLava, floatPoints, lavaThickness } from './lava'
@@ -308,6 +308,8 @@ export class MiraBuggy extends Vehicle {
   readonly hitVelocity = [0, 1, 2, 3].map(() => new THREE.Vector3())
   /** Steering yaw per wheel, radians about our +Y. */
   readonly steer = [0, 0, 0, 0]
+  /** The counter-steer assist's front-wheel swing, degrees, smoothed (buggy.followSmoothing). */
+  private followPast = 0
   /** Next-gen tyres: sliding flag and brush wind up (wheel frame, Unity x lateral, z forward). */
   readonly sliding = [false, false, false, false]
   private readonly windX = [0, 0, 0, 0]
@@ -679,12 +681,20 @@ export class MiraBuggy extends Vehicle {
       // nothing. Past FOLLOW_DEAD the front wheels swing to the direction the front axle is
       // travelling, and the driver's capped steering is added to that, so it always works the
       // front tyres either side of rolling free.
-      const follow = buggySteerFollow.value * THREE.MathUtils.smoothstep(myVelocity, ASSIST_SPEED_MIN, ASSIST_SPEED_FULL)
+      // The driver wins: the assist fades as the steering input rises to buggy.steerOverride,
+      // and it weakens with each wheel off the ground (last step's count), so a bounce over
+      // rough ground does not swing the wheels while they cannot grip.
+      const override = buggySteerOverride.value > 0 ? Math.min(1, Math.abs(smoothed.x) / buggySteerOverride.value) : 0
+      const follow = buggySteerFollow.value * THREE.MathUtils.smoothstep(myVelocity, ASSIST_SPEED_MIN, ASSIST_SPEED_FULL) *
+        (1 - override) * (this.wheelsGrounded / 4)
+      let target = 0
       if (follow > 0 && vl.z > ASSIST_SPEED_MIN * 0.5) {
         const travel = Math.atan2(-(vl.x - this.hubZ * yawRate), vl.z) * DEG
-        const past = Math.min(FOLLOW_MAX, Math.max(0, Math.abs(travel) - FOLLOW_DEAD)) * Math.sign(travel)
-        this.steer[0] = this.steer[1] = this.steer[0] + (follow * past) / DEG
+        target = follow * Math.min(Math.min(FOLLOW_MAX, buggyFollowMax.value), Math.max(0, Math.abs(travel) - FOLLOW_DEAD)) * Math.sign(travel)
       }
+      const tau = buggyFollowSmoothing.value
+      this.followPast += (target - this.followPast) * (tau > 0 ? 1 - Math.exp(-dt / tau) : 1)
+      if (this.followPast !== 0) this.steer[0] = this.steer[1] = this.steer[0] + this.followPast / DEG
     }
 
     // VB 185-197: kinematic copies only place their wheels. Ours are remote players beyond
@@ -1298,6 +1308,7 @@ export class MiraBuggy extends Vehicle {
     this.suspensionRange = 0.4
     this.updateMassProperties()
     this.wheelsGrounded = 0
+    this.followPast = 0
     this.landingSlide = 0
     this.wingTime = 0
     this.blowValid = false
