@@ -21,11 +21,8 @@ import { camMode } from '../../core/ChaseCamera'
 import { easeWake, submergedFraction, verticalHalfExtent, wakePresence } from './waterEffectsMath'
 import { AcrossSurface, trackedAcrossWater } from './acrossSurface'
 import { syncWaterHalves } from './sideOfSurface'
-<<<<<<< HEAD
 import { submergedThrusters } from '../../vehicles/thrusterOutlets'
-=======
 import { lensCoverNow } from './drawnSurface'
->>>>>>> origin/water/underwater-per-pixel-3008
 
 /** Heights (m) of a hovercraft's hull and of a jet above the liquid where they stop disturbing it. */
 const HOVER_REACH=6,JET_REACH=5
