@@ -71,8 +71,8 @@ html[data-glass-material="flat"] {
   --button-on-ring: inset 0 0 0 1.5px rgb(255 255 255 / .9);
 }
 html[data-glass-material="flat"] .liquid-glass:is(:active, .held) { background: var(--button-held-fill); }
-html[data-glass-material="flat"] .liquid-glass[aria-pressed="true"] { background: var(--button-on-fill); box-shadow: var(--button-on-ring); }
-html[data-glass-material="flat"] .liquid-glass[aria-pressed="true"]:is(:active, .held) { background: var(--button-held-on-fill); }
+html[data-glass-material="flat"] .liquid-glass:is([aria-pressed="true"], .is-current) { background: var(--button-on-fill); box-shadow: var(--button-on-ring); }
+html[data-glass-material="flat"] .liquid-glass:is([aria-pressed="true"], .is-current):is(:active, .held) { background: var(--button-held-on-fill); }
 /* Rail buttons use the Flat held fill while pressed. */
 html[data-glass-material="flat"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) :is(.rail-command > button, .rail-foot > button):is(:active, .held):not(:disabled) { background: var(--button-held-fill); }
 html[data-glass-material="flat"] .liquid-glass::before,
@@ -338,13 +338,57 @@ html[data-glass-material="liquid"] {
   --panel-material-filter: none;
   --panel-material-edge: transparent;
   --panel-material-shadow: none;
+  --button-held-fill: color-mix(in srgb, white 32%, var(--interface-tint));
+  --button-on-fill: color-mix(in srgb, white 22%, var(--interface-tint));
+  --button-held-on-fill: color-mix(in srgb, white 44%, var(--interface-tint));
+  --button-on-ring: inset 0 0 0 1.5px rgb(255 255 255 / .9);
 }
-html[data-glass-material="liquid"] .mira-shell.exploration-ui
-:is(.liquid-glass, [data-glass-surface="scroll"], .wi-cards > .wi-card, .wi-ghosts > .wi-ghost,
-    .rail-command > :is(button, input), .rail-foot > button, .performance-recommendation):not([data-glass-surface="shader"]) {
-  background: var(--interface-tint);
+html[data-glass-material="liquid"] .liquid-glass:not([data-glass-surface="shader"]):is(:active, .held) {
+  --liquid-button-fill: var(--button-held-fill);
+}
+html[data-glass-material="liquid"] .liquid-glass:not([data-glass-surface="shader"]):is([aria-pressed="true"], .is-current) {
+  --liquid-button-fill: var(--button-on-fill);
+  --liquid-button-shadow: var(--button-on-ring);
+}
+html[data-glass-material="liquid"] .liquid-glass:not([data-glass-surface="shader"]):is([aria-pressed="true"], .is-current):is(:active, .held) {
+  --liquid-button-fill: var(--button-held-on-fill);
+}
+html[data-glass-material="liquid"] :is(
+  .mira-shell.exploration-ui :is(.liquid-glass, [data-glass-surface="scroll"], .wi-cards > .wi-card, .wi-ghosts > .wi-ghost,
+    .rail-command > :is(button, input), .rail-foot > button, .performance-recommendation),
+  .touch-controls .touch-actions > button.liquid-glass
+):not([data-glass-surface="shader"]) {
+  background: var(--liquid-button-fill, var(--interface-tint));
   border-color: transparent;
-  box-shadow: none;
+  box-shadow: var(--liquid-button-shadow, none);
+  text-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+.mira-shell.exploration-ui .update-banner.liquid-glass:is(:active, .held) { transform: none; }
+html[data-glass-material="flat"] .mira-shell.exploration-ui .update-banner.liquid-glass,
+html[data-glass-material="flat"] .mira-shell.exploration-ui .update-banner.liquid-glass:is(:active, .held),
+html[data-glass-material="liquid"] .mira-shell.exploration-ui .update-banner.liquid-glass:not([data-glass-surface="shader"]):is(:active, .held) {
+  background: var(--interface-tint); border: 0; box-shadow: none; text-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+html:is([data-glass-material="flat"], [data-glass-material="liquid"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass {
+  border: 1px solid var(--s3-line-quiet); background: transparent; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+html:is([data-glass-material="flat"], [data-glass-material="liquid"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass.is-primary {
+  border-color: rgb(255 255 255 / .4); background: rgb(255 255 255 / .18);
+}
+html:is([data-glass-material="flat"], [data-glass-material="liquid"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass:hover {
+  border-color: var(--s3-line); background: rgb(255 255 255 / .1);
+}
+html:is([data-glass-material="flat"], [data-glass-material="liquid"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass.is-primary:hover {
+  border-color: rgb(255 255 255 / .65); background: rgb(255 255 255 / .26);
+}
+html:is([data-glass-material="flat"], [data-glass-material="liquid"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass:is(:active, .held) {
+  background: rgb(255 255 255 / .24);
+}
+html:is([data-glass-material="flat"], [data-glass-material="liquid"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass.is-primary:is(:active, .held) {
+  background: rgb(255 255 255 / .34);
 }

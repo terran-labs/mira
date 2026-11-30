@@ -30,8 +30,8 @@ void main() {
   color = vec4(sum, horizontalPass ? previous : previous + sign(difference)*increment);
 }`
 // Settings owns one surface. The other sheets are text directly over the galaxy.
-const surfaces = '.lobby-gear-dock > button, .lobby-sheet[open] button, #lobby-settings'
-const plain = '.lobby-version, .card-close, .galaxy-label, .saved-world-moon, #lobby-settings button, .update-day-toggle, .update-release-toggle, .lobby-sheet button:has(img, video)'
+const surfaces = '.lobby-gear-dock > button, .lobby-sheet[open] button, #lobby-settings, .update-banner'
+const plain = '.lobby-version, .card-close, .galaxy-label, .saved-world-moon, #lobby-settings button, .update-banner button, .welcome-ring-arrow, .welcome-ring-dot, .update-day-toggle, .update-release-toggle, .lobby-sheet button:has(img, video)'
 type Shape = { el: HTMLElement; x: number; y: number; w: number; h: number; radius: number; alpha: number; clip?: DOMRect; panel: boolean; pressed: boolean }
 
 /** Render after the galaxy and logo. The scene is already display-encoded.
@@ -93,7 +93,7 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
   const phone = matchMedia('(max-width: 700px), (max-height: 500px) and (pointer: coarse)')
   let revision = -1, growth = 0
   const reduced = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)')
-  let changed = true, registered: HTMLElement[] = [], observed: HTMLElement[] = [], shapes: Shape[] = []
+  let changed = true, observing = false, registered: HTMLElement[] = [], observed: HTMLElement[] = [], shapes: Shape[] = []
   let width = 0, height = 0, pw = 1, ph = 1, tw = 1, th = 1, active = false
   const dirty = () => { changed = true }
   const scrollFaces = new ScrollFaces()
@@ -153,20 +153,21 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
     for (const el of owned.keys()) if (!current.has(el)) clear(el)
     registered = candidates
     scrollHosts.clear()
-    if (candidates.length !== observed.length || candidates.some((el,i) => el !== observed[i])) {
+    if (!observing || candidates.length !== observed.length || candidates.some((el,i) => el !== observed[i])) {
       size.disconnect(); size.observe(canvas); attributes.disconnect()
-      const ancestors = new Set<Element>()
+      const ancestors = new Set<Element>([document.documentElement])
       for (const el of candidates) {
         size.observe(el)
         for (let p: Element | null = el; p; p = p.parentElement) ancestors.add(p)
       }
       for (const el of ancestors) attributes.observe(el, { attributes:true, attributeOldValue:true,
-        attributeFilter:['class','style','hidden','aria-expanded','data-gfx','data-ui-frost'] })
+        attributeFilter:['class','style','hidden','aria-expanded','data-gfx','data-ui-frost','data-opening','data-boot'] })
       for (const dialog of scope.querySelectorAll('dialog.lobby-sheet')) {
         membership.observe(dialog, { childList: true, subtree: true })
         attributes.observe(dialog, { attributes: true, attributeOldValue: true, attributeFilter: ['open'] })
       }
       observed = candidates
+      observing = true
     }
     const rect = canvas.getBoundingClientRect()
     pw = Math.max(1,rect.width); ph = Math.max(1,rect.height)
@@ -190,7 +191,7 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
       const r = style.borderTopLeftRadius
       shapes.push({el,x:box.x-rect.x+box.width/2,y:box.y-rect.y+box.height/2,w:box.width/2,h:box.height/2,
         radius:Math.min(half,r.endsWith('%') ? half*parseFloat(r)/50 : parseFloat(r)*box.width/(el.offsetWidth || box.width)),
-        panel:el.id==='lobby-settings',clip:clip && new DOMRect(clip.x-rect.x,clip.y-rect.y,clip.width,clip.height),alpha,pressed:el.matches('button:active')})
+        panel:el.id==='lobby-settings',clip:clip && new DOMRect(clip.x-rect.x,clip.y-rect.y,clip.width,clip.height),alpha,pressed:el.matches('button:is(:active, .held, .is-current)')})
     }
     // Captions and dock labels are DOM siblings of the galaxy. Cut the panel's
     // rounded outline out of that layer so it cannot write across the glass.

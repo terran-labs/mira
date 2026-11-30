@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core'
 
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5213/'
 const controls = [
-  'button.liquid-glass', 'button.wi-glass', 'button.inspector-toggle', 'button.panels-close',
+  'button.liquid-glass', 'button.wi-glass', 'button.inspector-toggle',
   ':is(.liquid-glass, .wi-glass, .lobby-sheet, .in-play-about, .exit-confirm-card, .join-card) :is(button, summary, .s3-switch-field, .wi-row.is-switch)',
   '.rail-command > :is(.wi-search, .rail-search-icon)',
 ].join(',')
@@ -122,12 +122,16 @@ async function lobbyMarkerOwnership(page) {
   await page.evaluate(() => {
     const shell = document.querySelector('.mira-shell')
     const dialog = shell.querySelector('dialog.lobby-sheet[open]')
+    const body = dialog.querySelector('.lobby-sheet-body')
+    const spacer = document.createElement('div')
+    spacer.style.height = '1800px'
     const test = document.createElement('div')
-    test.style.cssText = 'width: 180px; height: 60px; overflow: auto'
+    test.style.cssText = 'width: 180px; padding: 8px'
     const make = (text, marker) => {
       const button = document.createElement('button')
       button.type = 'button'
       button.textContent = text
+      button.style.cssText = 'width: 120px; height: 40px'
       if (marker) button.dataset.glassSurface = marker
       test.append(button)
       return button
@@ -136,28 +140,26 @@ async function lobbyMarkerOwnership(page) {
     persistent.dataset.glassSurface = 'scroll'
     shell.append(persistent)
     window.markerProof = {
-      test, persistent, owned: make('Owned'), removed: make('Removed'),
+      test, spacer, persistent, owned: make('Owned'), removed: make('Removed'),
       external: make('External', 'scroll'), replaced: make('Replaced'),
     }
-    dialog.append(test)
+    body.prepend(test, spacer)
+    body.scrollTop = 0
   })
-  await page.waitForFunction(() => ['owned', 'removed', 'replaced'].every(key => markerProof[key].dataset.glassSurface === 'scroll'))
+  await page.waitForFunction(() => ['owned', 'removed', 'replaced'].every(key => markerProof[key].dataset.glassSurface === 'shader') &&
+    document.querySelector('dialog.lobby-sheet[open] .lobby-sheet-body > canvas.rail-liquid-face'))
   await page.evaluate(() => {
     markerProof.removed.remove()
-    markerProof.test.style.overflow = 'visible'
+    markerProof.replaced.dataset.glassSurface = 'custom'
   })
-  await page.waitForFunction(() => markerProof.removed.dataset.glassSurface === undefined &&
-    markerProof.owned.dataset.glassSurface !== 'scroll')
-  await page.evaluate(() => { markerProof.test.style.overflow = 'auto' })
-  await page.waitForFunction(() => markerProof.owned.dataset.glassSurface === 'scroll')
-  await page.evaluate(() => { markerProof.replaced.dataset.glassSurface = 'shader' })
+  await page.waitForFunction(() => markerProof.removed.dataset.glassSurface === undefined)
   await setMaterial(page, 2, 'flat')
   await page.waitForFunction(() => !document.querySelector('.mira-shell[data-lobby-glass]'))
   assert.deepEqual(await page.evaluate(() => ['owned', 'external', 'persistent', 'replaced'].map(key =>
-    markerProof[key].dataset.glassSurface ?? null)), [null, 'scroll', 'scroll', 'shader'],
+    markerProof[key].dataset.glassSurface ?? null)), [null, 'scroll', 'scroll', 'custom'],
   'disabling lobby glass clears only its own current markers')
   await setMaterial(page, 0, 'liquid')
-  await page.waitForFunction(() => markerProof.owned.dataset.glassSurface === 'scroll')
+  await page.waitForFunction(() => markerProof.owned.dataset.glassSurface === 'shader')
 }
 
 async function railStates(page) {
@@ -214,12 +216,85 @@ try {
         await page.goto(url.href)
         await page.waitForFunction(() => window.mira?.shell && document.documentElement.dataset.boot === 'done')
         await setMaterial(page, value, material)
+        await page.waitForTimeout(350)
         await cleanInk(page, '.mira-shell .galaxy-ui', '.lobby-gear')
+        await page.evaluate(() => mira.shell.updateNotice.show('26.11.9999'))
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        if (material === 'liquid') {
+          await page.waitForFunction(() => document.querySelector('.update-banner')?.dataset.glassSurface === 'shader')
+        }
+        await cleanInk(page, '.mira-shell .galaxy-ui', '.update-banner')
+        const bannerParity = await page.evaluate(() => {
+          const banner = document.querySelector('.update-banner')
+          const actions = [...banner.querySelectorAll('.update-reload, .update-whatsnew')]
+          const style = getComputedStyle(banner)
+          const probe = document.createElement('div')
+          probe.style.background = 'var(--interface-tint)'
+          document.body.append(probe)
+          const tint = getComputedStyle(probe).backgroundColor
+          probe.remove()
+          return {
+            bannerSurface: banner.dataset.glassSurface ?? null,
+            actionSurfaces: actions.map(a => a.dataset.glassSurface ?? null),
+            backdrop: style.backdropFilter || style.webkitBackdropFilter,
+            border: style.borderTopWidth,
+            background: style.backgroundColor,
+            tint,
+          }
+        })
+        assert.deepEqual(bannerParity.actionSurfaces, [null, null], 'update banner pill buttons do not claim shader glass')
+        if (material === 'liquid') {
+          assert.equal(bannerParity.bannerSurface, 'shader', 'update banner uses the Liquid shader in Liquid mode')
+        } else {
+          assert.equal(bannerParity.backdrop, 'none', 'Flat update banner uses no backdrop filter')
+          assert.equal(bannerParity.border, '0px', 'Flat update banner has no border')
+          assert.equal(bannerParity.background, bannerParity.tint, 'Flat update banner matches --interface-tint')
+        }
+        await page.locator('.update-banner .update-dismiss').click()
+        await page.locator('.update-banner').waitFor({ state: 'hidden' })
+        await page.evaluate(() => { try { sessionStorage.removeItem('mira.update.dismissed') } catch {} })
         await page.locator('.lobby-gear').click()
         await cleanInk(page, '#lobby-settings', '#lobby-settings .lobby-settings-close')
         await page.locator('#lobby-settings .lobby-settings-close').click()
         await page.locator('.lobby-about').click()
+        await page.locator('.lobby-sheet[open] .welcome-ring-arrow').first().waitFor({ state: 'visible' })
         await cleanInk(page, '.lobby-sheet[open]', '.lobby-sheet[open] .welcome-ring-arrow')
+        const welcomeParity = await page.evaluate(() => {
+          const dots = [...document.querySelectorAll('.lobby-sheet[open] .welcome-ring-dot')]
+          const arrows = [...document.querySelectorAll('.lobby-sheet[open] .welcome-ring-arrow')]
+          const about = document.querySelector('.lobby-control.lobby-about.is-current')
+          const probe = document.createElement('div')
+          probe.style.background = 'var(--interface-tint)'
+          document.body.append(probe)
+          const tint = getComputedStyle(probe).backgroundColor
+          probe.remove()
+          return {
+            dotSurfaces: dots.map(d => {
+              const s = getComputedStyle(d)
+              return { surface: d.dataset.glassSurface ?? null, backdrop: s.backdropFilter || s.webkitBackdropFilter }
+            }),
+            arrows: arrows.map(a => {
+              const s = getComputedStyle(a)
+              return { surface: a.dataset.glassSurface ?? null, backdrop: s.backdropFilter || s.webkitBackdropFilter }
+            }),
+            aboutCurrent: about ? {
+              surface: about.dataset.glassSurface ?? null,
+              shadow: getComputedStyle(about).boxShadow,
+              bg: getComputedStyle(about).backgroundColor,
+            } : null,
+            tint,
+          }
+        })
+        assert.ok(welcomeParity.dotSurfaces.every(d => d.surface === null && d.backdrop === 'none'), 'carousel pagination dots stay plain without shader surfaces or backdrop blur')
+        assert.ok(welcomeParity.arrows.every(a => a.surface === null && a.backdrop === 'none'), 'Welcome carousel arrows stay plain without shader surfaces or backdrop blur')
+        if (!touch) {
+          assert.ok(welcomeParity.aboutCurrent, 'desktop Welcome sheet marks its dock button .is-current')
+          if (material === 'liquid') assert.equal(welcomeParity.aboutCurrent.surface, 'shader', 'Liquid .is-current dock button stays shader-rendered')
+          else {
+            assert.notEqual(welcomeParity.aboutCurrent.shadow, 'none', 'Flat .is-current dock button shows its on ring')
+            assert.notEqual(welcomeParity.aboutCurrent.bg, welcomeParity.tint, 'Flat .is-current dock button uses the on fill')
+          }
+        }
         if (!touch && material === 'liquid') await lobbyMarkerOwnership(page)
         await page.keyboard.press('Escape')
         await page.evaluate(() => { mira.params.set('bots.count', 0); mira.shell.play(false, true) })
@@ -228,6 +303,7 @@ try {
           assert.deepEqual(await page.evaluate(() => {
             const markers = ['owned', 'external', 'persistent'].map(key => markerProof[key].dataset.glassSurface ?? null)
             markerProof.test.remove()
+            markerProof.spacer.remove()
             markerProof.persistent.remove()
             delete window.markerProof
             return markers
@@ -236,23 +312,41 @@ try {
         if (touch) {
           await page.evaluate(() => mira.shell.returnToDriving())
           await cleanInk(page, '.mira-shell', '.touch-actions .glass-round:not([hidden])')
+          await cleanInk(page, '.touch-controls', '.touch-actions .glass-round:not([hidden])')
           await cleanInk(page, '.mira-shell .hud-navigation', '.hud-navigation .inspector-toggle')
         }
         await page.evaluate(() => mira.shell.showPanels())
+        if (touch) {
+          const closePanels = await page.locator('.mira-shell > .world-inspector:not(.lobby-settings) .panels-close').evaluate(el => {
+            const s = getComputedStyle(el)
+            return { bg: s.backgroundColor, surface: el.dataset.glassSurface ?? null, shadow: s.textShadow }
+          })
+          assert.equal(closePanels.bg, 'rgba(0, 0, 0, 0)', 'Close panels stays bare without a button fill')
+          assert.equal(closePanels.surface, null, 'Close panels never claims a shader glass surface')
+          assert.notEqual(closePanels.shadow, 'none', 'Close panels keeps the world title drop shadow')
+        }
         await railStates(page)
         if (!touch && material === 'liquid') {
-          await page.waitForFunction(() => document.querySelector(
-            '.mira-shell > .world-inspector:not(.lobby-settings) .wi-cards > .wi-card[data-glass-surface="scroll"]'))
+          await page.setViewportSize({ width, height: 220 })
+          try {
+            await page.waitForFunction(() => document.querySelector(
+              '.mira-shell > .world-inspector:not(.lobby-settings) .wi-cards > .wi-card[data-glass-surface="shader"]') &&
+              document.querySelector('.mira-shell > .world-inspector:not(.lobby-settings) .wi-cards > canvas.rail-liquid-face'))
+          } finally {
+            await page.setViewportSize({ width, height })
+          }
           const faces = await page.evaluate(() => {
             const root = document.documentElement
             const shell = document.querySelector('.mira-shell')
-            const card = shell.querySelector('.world-inspector:not(.lobby-settings) .wi-cards > [data-glass-surface="scroll"]')
             const external = document.createElement('aside')
             external.dataset.glassSurface = 'scroll'
             shell.append(external)
+            const probe = document.createElement('div')
+            probe.style.background = 'var(--interface-tint)'
+            shell.append(probe)
             const read = element => {
               const css = getComputedStyle(element)
-              return [css.backgroundColor, css.backdropFilter, css.borderTopColor, css.boxShadow]
+              return [css.backgroundColor, css.backdropFilter || css.webkitBackdropFilter, css.borderTopColor, css.boxShadow]
             }
             const drive = root.getAttribute('data-drive-glass')
             const frost = shell.getAttribute('data-ui-frost')
@@ -262,10 +356,11 @@ try {
                 root.dataset.driveGlass = mode
                 shell.dataset.uiFrost = budget
                 root.dataset.gfx = tier
-                return { mode, budget, tier, card: read(card), external: read(external) }
+                return { mode, budget, tier, tint: getComputedStyle(probe).backgroundColor, external: read(external) }
               })
             } finally {
               external.remove()
+              probe.remove()
               if (drive === null) root.removeAttribute('data-drive-glass')
               else root.setAttribute('data-drive-glass', drive)
               if (frost === null) shell.removeAttribute('data-ui-frost')
@@ -274,9 +369,10 @@ try {
               else root.setAttribute('data-gfx', gfx)
             }
           })
-          for (const { mode, budget, tier, card, external } of faces) {
-            assert.deepEqual(external, card, 'scroll faces share their fill, filter, edge and shadow outside the Inspector')
-            assert.equal(card[1] === 'none', mode === 'shed' || budget === 'off' || tier === '0', 'fallback scroll faces use no backdrop filter')
+          for (const { external, tint } of faces) {
+            assert.equal(external[0], tint, 'scroll faces share the --interface-tint fallback in Liquid mode')
+            assert.equal(external[1], 'none', 'scroll faces use no backdrop filter in Liquid mode')
+            assert.equal(external[3], 'none', 'scroll faces use no box shadow in Liquid mode')
           }
         }
         await page.evaluate(() => mira.shell.requestPause())

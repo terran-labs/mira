@@ -136,6 +136,7 @@
 }
 .mira-shell .welcome-body .welcome-ring-arrow.welcome-ring-arrow::before { content: none; }
 .mira-shell .welcome-body .welcome-ring-arrow.welcome-ring-arrow:is(:hover, :focus-visible) { background: rgb(255 255 255 / .12); border-color: var(--w-ink); }
+.mira-shell .welcome-body .welcome-ring-arrow.welcome-ring-arrow:is(:active, .held) { background: rgb(255 255 255 / .24); border-color: var(--w-ink); }
 .welcome-ring-arrow svg { width: 18px; height: 18px; }
 .welcome-ring-arrow path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* A dot for each picture: the front one's brighter and larger. Each is a 44 px target round a small dot. */

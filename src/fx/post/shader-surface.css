@@ -173,6 +173,11 @@ html .mira-shell.exploration-ui > .world-inspector .rail-command > [data-glass-s
   -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
 }
 html .mira-shell.exploration-ui dialog.lobby-sheet button[data-glass-surface="shader"] {
-  background: transparent; border-color: transparent; box-shadow: none;
-  -webkit-backdrop-filter: none; backdrop-filter: none; color: white;
+  background: transparent !important; border-color: transparent !important; box-shadow: none !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important; color: white;
+}
+html .mira-shell.exploration-ui .update-banner[data-glass-surface="shader"] {
+  background: transparent !important; border-color: transparent !important; box-shadow: none !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  color: white; text-shadow: none;
 }

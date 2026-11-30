@@ -126,7 +126,7 @@
    outline (the owner, 26 November 2026: "Remove the border. Use normal card styling"). :where keeps
    it under the glass materials' own rules (glass.css) while it outranks body .build-banner. */
 .mira-shell.exploration-ui .update-banner { --glass-radius: var(--halo-r, 16px); --glass-body: rgb(12 12 14 / .72); --glass-body-hover: rgb(12 12 14 / .72); --glass-frost: blur(20px) saturate(1.1) brightness(.92); }
-:where(body) .build-banner.update-banner.liquid-glass { border: 0; border-radius: var(--glass-radius); background: var(--glass-body); box-shadow: 0 1px 4px rgb(0 0 0 / .12); -webkit-backdrop-filter: var(--glass-frost); backdrop-filter: var(--glass-frost); }
+:where(body .build-banner).update-banner.liquid-glass { border: 0; border-radius: var(--glass-radius); background: var(--glass-body); box-shadow: 0 1px 4px rgb(0 0 0 / .12); -webkit-backdrop-filter: var(--glass-frost); backdrop-filter: var(--glass-frost); }
 .mira-shell.exploration-ui .galaxy-ui > .build-banner.update-banner { padding: 4px 4px 4px 20px; }
 .mira-shell.exploration-ui .update-banner-actions { gap: 6px; }
 .mira-shell.exploration-ui .update-banner-actions button { min-height: 40px; min-width: 40px; margin: 0; padding: 0 16px; font: 500 13.5px/1.2 'Barlow', sans-serif; letter-spacing: .03em; white-space: nowrap; cursor: pointer; }

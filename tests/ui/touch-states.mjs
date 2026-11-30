@@ -11,21 +11,39 @@ import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NA
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
+import sharp from 'sharp'
 
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5213/'
 const out = process.argv[2]
 if (out) mkdirSync(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--ignore-gpu-blocklist'] })
 const errors = []
-/** What a button looks like: its painted body and ring, and the glass's own on-state numbers. */
+/** What a button looks like: its painted body and ring, or shader presentation state in Liquid. */
 const lookOf = (page, selector) => page.evaluate((sel) => {
   const b = document.querySelector(sel), s = getComputedStyle(b)
+  if (b.dataset.glassSurface === 'shader') {
+    const controls = window.mira?.game?.postChain?.glass?.controls
+    let lift = controls?.presses?.get(b)?.face?.w
+    if (lift === undefined && controls?.drawn) {
+      const slot = [...controls.drawn].indexOf(b)
+      if (slot >= 0) lift = controls.presentation.array[slot]?.w
+    }
+    return `${s.opacity} | shader | pressed=${b.getAttribute('aria-pressed') ?? 'none'} | lift=${Number(lift ?? 0).toFixed(3)}`
+  }
   // A colour as the bytes it paints (the same colour can be written as rgb, oklab or color()).
   const c = (window.__px ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true }))
   const bytes = (colour) => { c.clearRect(0, 0, 1, 1); c.fillStyle = '#000'; c.fillStyle = colour; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].join(',') }
   return [s.opacity, bytes(s.backgroundColor), s.backgroundImage, s.boxShadow.replace(/(rgba?|oklab|color)\([^)]*\)/g, bytes), s.getPropertyValue('--glass-rim').trim(), s.getPropertyValue('--glass-sheen').trim()].join(' | ')
 }, selector)
 const look = (page, action) => lookOf(page, `.touch-actions [data-action=${action}]`)
+async function meanLuma(page, selector) {
+  const box = await page.locator(selector).boundingBox()
+  const png = await page.screenshot({ clip: { x: box.x, y: box.y, width: Math.max(1, box.width), height: Math.max(1, box.height) }, scale: 'css' })
+  const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+  let total = 0
+  for (let i = 0; i < data.length; i += info.channels) total += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+  return total / (info.width * info.height)
+}
 /** A real touch held on a button (CDP, so :active applies as on a phone): its look at 300 ms and 600 ms. */
 async function held(page, cdp, selector) {
   const r = await page.locator(selector).boundingBox(), x = r.x + r.width / 2, y = r.y + r.height / 2
@@ -80,10 +98,24 @@ try {
         await page.waitForTimeout(500)
       }
       for (const action of ['zorb', 'special']) {
+        const sel = `.touch-actions [data-action=${action}]`
         const off = await look(page, action)
+        const offLuma = style === 'liquid' ? await meanLuma(page, sel) : 0
         await tap(page, action)
         await page.waitForFunction((a) => document.querySelector(`.touch-actions [data-action=${a}]`).getAttribute('aria-pressed') === 'true', action, { timeout: 5000 })
         await page.waitForFunction((a) => document.querySelector(`.touch-actions [data-action=${a}]`).getAnimations().every((x) => x.playState !== 'running'), action, { timeout: 5000 })
+        if (style === 'liquid') {
+          await page.waitForFunction((s) => {
+            const b = document.querySelector(s)
+            if (b?.dataset.glassSurface !== 'shader') return true
+            const controls = window.mira?.game?.postChain?.glass?.controls
+            const lift = controls?.presses?.get(b)?.face?.w ?? 0
+            return lift >= 0.75
+          }, sel, { timeout: 5000 })
+          await page.waitForTimeout(150)
+          const onLuma = await meanLuma(page, sel)
+          assert.ok(onLuma > offLuma + 2, `${at}: ${action} on paints brighter pixels (${offLuma.toFixed(1)} -> ${onLuma.toFixed(1)})`)
+        }
         const on = await look(page, action)
         assert.notEqual(on, off, `${at}: ${action} on looks different from off`)
         if (out && action === 'zorb') await page.screenshot({ path: `${out}/${label}-${style}-zorb-on.png` })
@@ -93,6 +125,7 @@ try {
         assert.equal(await look(page, action), on, `${at}: ${action} still looks on after another button is pressed`)
         await tap(page, action)
         await page.waitForFunction((a) => document.querySelector(`.touch-actions [data-action=${a}]`).getAttribute('aria-pressed') === 'false', action, { timeout: 5000 })
+        await page.waitForTimeout(200)
       }
       // The sunk buggy's Zorb cue reaches the button (its look is judged from frames).
       // (The game asks every frame whether to cue, and this buggy is not sunk: hold its answer off.)
