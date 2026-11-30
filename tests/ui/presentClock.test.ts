@@ -10,11 +10,16 @@ const run = (clock: PresentClock, gaps: number[], start = 0) => {
 
 describe('PresentClock', () => {
   it('keeps time with the wall clock at any steady frame rate', () => {
-    for (const gap of [1000 / 120, 1000 / 60, 1000 / 30, 50]) {
+    for (const gap of [1000 / 120, 1000 / 60, 1000 / 30, 50, 100]) {
       const clock = new PresentClock(0)
       run(clock, Array(600).fill(gap))
       expect(clock.now).toBeCloseTo(600 * gap, 0)
     }
+  })
+  it('follows a device that is slow throughout at its own rate', () => {
+    const clock = new PresentClock(0)
+    run(clock, Array(600).fill(80))
+    expect(clock.now / (600 * 80)).toBeGreaterThan(0.97)
   })
   it('moves a stalled frame by about one ordinary frame, then catches up smoothly', () => {
     const clock = new PresentClock(0)

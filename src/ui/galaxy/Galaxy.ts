@@ -1177,16 +1177,12 @@ export class Galaxy {
     this.syncPresence()
     // Each showing of the lobby fades the logo in afresh (a context restore, below, does not),
     // and counts as handling the view, so the resting tilt waits its few seconds again.
-    if (!value) { this.park(); return }
+    if (!value) { this.release(); return }
     this.logoSeen = false; this.handled = performance.now()
     // The time in play is not lobby time: the orbits carry on from where they were left.
     this.present.resume(performance.now())
-    // A context kept from the last showing (park) is shown again as it is: nothing to compile.
-    if (this.gl && !this.lost && !this.gl.isContextLost()) this.show()
-    else { if (this.gl) this.release(); this.acquire() }
+    this.acquire()
   }
-  /** The context was lost while kept: the next showing makes a new one. */
-  private lost = false
   /** Back out to the whole system, for example after returning from a world's panel. */
   /** The view every arrival settles on, for the screen as it is now (arrivalPose). */
   freshPose(): { yaw: number; pitch: number; distance: number } {
@@ -1326,7 +1322,6 @@ export class Galaxy {
     canvas.className = 'galaxy-canvas'; canvas.setAttribute('aria-hidden', 'true'); this.host.prepend(canvas)
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' })
     if (!gl) return
-    this.lost = false
     const program = gl.createProgram()!
     for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) { const shader = gl.createShader(type)!; gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader) }
     gl.linkProgram(program)
@@ -1381,7 +1376,6 @@ export class Galaxy {
     }, { capture: true, passive: true, signal })
     canvas.addEventListener('webglcontextlost', event => {
       if (this.canvas !== canvas || this.gl !== gl) return
-      this.lost = true
       this.glass?.dispose(); this.glass = undefined
       this.clearTwinLayout()
       event.preventDefault(); cancelAnimationFrame(this.frame); this.options.onLogo?.(false); this.markOverlay?.hide()
@@ -1435,35 +1429,9 @@ export class Galaxy {
     // name fades in again (returningMark).
     if (intro > 0 && !openingPlayed && !this.reduced.matches) { this.opening = { start: null, mode: intro as OpeningMode }; openingPlayed = true }
     else if (openingPlayed && !this.reduced.matches) this.returning = this.present.now
-    // A kept logo fades in afresh, as a new one does (a context made above has not drawn yet).
-    if (this.logo && !this.logoSeen && !this.reduced.matches && !this.options.still?.()) this.logo.replayIntro()
     this.paintMaps(); this.resize()
     this.refreshGlass()
     this.loop(0)
-  }
-  /**
-   * Hidden for play: everything the lobby was doing stops, as release() stops it, but the context
-   * and its compiled programs, maps and wordmark field are kept, with the canvas shrunk to a pixel
-   * so its frame costs no memory. Issue 89: making them all again on Exit world (every lobby program,
-   * a field bake read back from the GPU) held the first frame of the climb out of a world for
-   * 70 ms under WebGPU and 650 ms when the game also drew with WebGL 2, and the GPU kept catching
-   * up for the next second and a half. A lost context is made again on the next showing.
-   */
-  private park(): void {
-    if (!this.gl) return
-    this.glass?.draw(false)
-    this.clearTwinLayout()
-    this.markStart = null; this.markRig.pose = null; this.leaving = null
-    if (this.opening) { this.opening = null; this.chrome(null) }
-    this.home()
-    this.options.onLogo?.(false); this.markOverlay?.hide()
-    cancelAnimationFrame(this.frame); this.worker?.terminate(); this.worker = null; this.queue.length = 0; this.painting = false
-    this.pointers.clear(); this.drag = null
-    if (!this.lost && !this.gl.isContextLost()) {
-      const gl = this.gl
-      this.canvas.width = this.canvas.height = 1
-      if (this.target2) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.target2); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); this.target2Size = '1x1' }
-    }
   }
   refreshGlass() {
     this.wake = 2
@@ -1473,7 +1441,6 @@ export class Galaxy {
     catch (error) { console.warn('Lobby glass unavailable; keeping CSS.', error) }
   }
   private release(): void {
-    this.lost = false
     this.glass?.dispose(); this.glass = undefined
     this.twinRenderer?.dispose(); this.twinRenderer = undefined
     this.clearTwinLayout()

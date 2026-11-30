@@ -26,8 +26,9 @@ export class PresentClock {
     const raw = Math.max(0, wall - this.wall)
     this.wall = wall
     const cap = Math.max(1000 / 30, Math.min(PresentClock.MAX_STEP, this.typical * 1.5))
-    // Learn the frame rate from frames that were not stalls, so one slow frame does not widen the cap.
-    if (raw <= cap) this.typical += (raw - this.typical) * 0.1
+    // Learn the frame rate from every frame, a stall counted as at most MAX_STEP: one slow frame
+    // widens the cap a little, and a device that is slow throughout is soon followed at its own rate.
+    this.typical += (Math.min(raw, PresentClock.MAX_STEP) - this.typical) * 0.1
     const step = Math.min(raw, cap)
     // Pay back what earlier stalls held, then hold this one's excess for the frames after it.
     const repay = Math.min(this.owed, step * 0.25)
