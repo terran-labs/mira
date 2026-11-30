@@ -20,6 +20,8 @@ export const jetPlumeHeat = defineParam<number>({ id: 'jet.plumeHeat', label: 'T
  * (the owner: "more purple shockwave cones than just a white triangle").
  */
 export const jetPlumeHue = defineParam<number>({ id: 'jet.plumeHue', label: 'Thrust plume colour (hue)', group: 'Jet', scope: 'world', default: 252, min: 0, max: 360, step: 1 })
+/** Daylight contrast boost shared by every vehicle's thruster and maglev glow over bright ground. */
+export const thrusterDayContrast = defineParam<number>({ id: 'thruster.dayContrast', label: 'Daylight thruster contrast', group: 'Vehicle looks', scope: 'world', default: 1, min: 0, max: 2, step: .05 })
 
 /** Where a jet's thrust leaves it: rear nozzles (exhaust runs toward +Z) and belly ports (downward). */
 export interface PlumeFittings {
@@ -76,6 +78,8 @@ export interface ThrusterLook {
   portRings: number; portSpeed: number; portSolid: number; portSharp: number
   /** How fast a port cone fades along its length (the jet's 1.2; higher keeps only the top bright). */
   portFade?: number
+  /** Daylight contrast scale over bright terrain (defaults to thruster.dayContrast). */
+  dayContrast?: number
 }
 /** The jet's: violet, with shock diamonds. Hue, length, brightness and heat come from the registry. */
 const JET_LOOK = { diamonds: 4.5, pinch: .3, sheath: .45, flicker: 1, portRings: 4.5, portSpeed: 0, portSolid: 1, portSharp: 6 }
@@ -124,11 +128,19 @@ function plumeMaterial(): THREE.Material {
   // Saturated and not too light: added light this bright clips blue first under tone mapping and
   // turns pink, so the colours stay deep and the brightness comes from how much is added.
   const core: N = hsl(0, 1, .5), shock: N = hsl(-10, 1, .6), deep: N = hsl(4, 1, .26), glow: N = hsl(8, 1, .45)
+  const deepDay: N = hsl(4, 1, .11)
+  const hotExp: N = hotExposureNode()
+  const dayFactor: N = smoothstep(.35, .95, hotExp)
+  const dayBoost: N = dayFactor.mul(look4.y)
+  const deepTint: N = mix(vec3(deep), vec3(deepDay), dayBoost.min(1))
   const rear: N = float(1).sub(where.y), inner: N = float(1).sub(sheath)
   const length: N = mix(state.x, state.z, where.y).mul(lengthParam), strength: N = mix(state.y, state.w, where.y)
   const along: N = where.x
-  // Shock diamonds: bright, pinched bands down the core, settling in a little after the root.
-  const band: N = cos(along.mul(DIAMONDS).sub(travel).mul(Math.PI * 2)).mul(.5).add(.5).pow(sharp).mul(mix(smoothstep(.06, .2, along), float(1), port)).mul(inner).mul(DIAMONDS.min(1))
+  // Shock diamonds and maglev rings: clamp base before pow so WebGL 2 never hits pow(0, fractional).
+  const bandMask: N = mix(smoothstep(.06, .2, along), float(1), port).mul(inner).mul(DIAMONDS.min(1))
+  const bandBase: N = cos(along.mul(DIAMONDS).sub(travel).mul(Math.PI * 2)).mul(.5).add(.5)
+  const band: N = bandBase.max(1e-5).pow(sharp).mul(bandMask)
+  const ringHalo: N = bandBase.max(1e-5).pow(sharp.mul(.25)).mul(bandMask)
   const stretch: N = attribute('stretch', 'vec3') as N
   // The cone is modelled one unit long; each vertex carries the vector that stretches it. It
   // bends with its nozzle: exhaust up for positive pitch, right for positive yaw, and the boom
@@ -145,20 +157,25 @@ function plumeMaterial(): THREE.Material {
   const rate: N = time.mul(look2.w)
   const flicker: N = float(1).add(sin(rate.mul(61).add(side.mul(2.1))).mul(.1)).add(sin(rate.mul(37.3).add(along.mul(9)).add(side)).mul(.08))
   const power: N = strength.mul(brightness).mul(flicker)
-  // Core: deep violet blended normally (opacity), then purple, the diamonds and a white-hot root added.
+  // Core: deep saturated tint blended normally (stronger in daylight so bright snow behind it contrasts),
+  // then purple/cyan core, diamonds and white-hot root added.
   const root: N = float(1).sub(smoothstep(0, heat.mul(.3).add(.03), along))
-  // A hollow cone (solid below 1) keeps its deep colour in its bands, so hollow rings still read at noon.
-  const coreAlpha: N = clamp(fade.mul(power).mul(facing.mul(.3).add(.6)), 0, .85).mul(inner).mul(solid.add(band.mul(float(1).sub(solid))))
+  const bandCover: N = band.max(ringHalo.mul(.65).mul(dayBoost.min(1)))
+  const coverScale: N = float(1).add(dayBoost.mul(1.35))
+  const coreAlpha: N = clamp(fade.mul(power).mul(facing.mul(.3).add(.6)).mul(coverScale), 0, .94).mul(inner).mul(solid.add(bandCover.mul(float(1).sub(solid))))
   const hot: N = mix(mix(vec3(core), vec3(shock), band), vec3(1), root)
   const coreLight: N = fade.mul(power).mul(facing.mul(.6).add(.25).mul(solid).add(band.mul(1.6)).add(root.mul(.8).mul(solid)))
-  // Sheath: soft violet added light, fading toward its outline and its tail.
+  // Sheath: soft violet added light, with saturated daylight backing against bright snow.
   const sheathLight: N = float(1).sub(along).pow(1.8).mul(facing.pow(2)).mul(power).mul(look2.z).mul(sheath)
+  const sheathAlpha: N = clamp(sheathLight.mul(.55).mul(dayBoost), 0, .55)
+  const alpha: N = clamp(coreAlpha.add(sheathAlpha), 0, .95)
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
-  const added: N = hot.mul(coreLight).mul(inner).add(vec3(glow).mul(sheathLight)).mul(ADDED).mul(hotExposureNode())
-  material.colorNode = vec3(deep).mul(coreAlpha).add(added)
-  material.opacityNode = coreAlpha
+  const addedScale: N = float(1).add(dayBoost.mul(.45))
+  const added: N = hot.mul(coreLight).mul(inner).add(vec3(glow).mul(sheathLight)).mul(ADDED).mul(hotExp).mul(addedScale)
+  material.colorNode = deepTint.mul(alpha).add(added)
+  material.opacityNode = alpha
   return shared = material
 }
 
@@ -246,7 +263,7 @@ export class JetPlume {
     this.look.set(((look.hue % 360) + 360) % 360 / 360, look.length, look.brightness, look.heat)
     this.shape.set(look.diamonds, look.pinch, look.sheath, look.flicker)
     this.ports.set(look.portRings, look.portSpeed, look.portSolid, look.portSharp)
-    this.portFade.x = look.portFade ?? 1.2
+    this.portFade.set(look.portFade ?? 1.2, look.dayContrast ?? thrusterDayContrast.value, 0, 0)
   }
 
   /** Lengths and strengths as drawn, for a vehicle that sets them itself: rear cones, then ports. */

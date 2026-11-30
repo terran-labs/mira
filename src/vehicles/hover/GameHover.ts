@@ -13,7 +13,7 @@ import { defineParam } from '../../../shared/params'
  * brighter with lift effort and closer to the ground. The rear thrust is a soft short plume.
  */
 export const hoverGlowHue = defineParam<number>({ id: 'hover.glowHue', label: 'Lift and thrust glow colour (hue)', group: 'Hovercraft', scope: 'world', default: 190, min: 0, max: 360, step: 1 })
-export const hoverGlowStrength = defineParam<number>({ id: 'hover.glowStrength', label: 'Lift and thrust glow strength', group: 'Hovercraft', scope: 'world', default: 1, min: 0, max: 3, step: .05 })
+export const hoverGlowStrength = defineParam<number>({ id: 'hover.glowStrength', label: 'Lift and thrust glow strength', group: 'Hovercraft', scope: 'world', default: 1.3, min: 0, max: 3, step: .05 })
 export const hoverRingSpeed = defineParam<number>({ id: 'hover.ringSpeed', label: 'Lift rings travelling down (per second)', group: 'Hovercraft', scope: 'world', default: 1.2, min: 0, max: 4, step: .05 })
 /**
  * Lift glow layouts, while the owner chooses (hover.liftLayout): 0 a column of bands at each
@@ -24,10 +24,10 @@ export const hoverRingSpeed = defineParam<number>({ id: 'hover.ringSpeed', label
 export const hoverLiftLayout = defineParam<number>({ id: 'hover.liftLayout', label: 'Lift glow layout (0 columns, 1 ripples, 2 one under the hull, 3 a field pushed down)', group: 'Hovercraft', scope: 'world', default: 2, min: 0, max: 3, step: 1 })
 const LAYOUTS = [
   { shape: { main: 4, port: 7, ports: 'frustum' as const, portWidth: [.7, 1.6] as const }, rings: 3.5, solid: .12, sharp: 10, reach: 1, hull: false },
-  { shape: { main: 4, port: 7, ports: 'frustum' as const, portWidth: [1.1, 3] as const }, rings: 3, solid: 0, sharp: 30, reach: .85, hull: false },
-  { shape: { main: 4, port: 2.2, ports: 'frustum' as const, portWidth: [.85, 1.9] as const }, rings: 3.5, solid: 0, sharp: 30, reach: .85, hull: true },
+  { shape: { main: 4, port: 7, ports: 'frustum' as const, portWidth: [1.1, 3] as const }, rings: 3, solid: 0, sharp: 20, reach: .85, hull: false },
+  { shape: { main: 4, port: 2.2, ports: 'frustum' as const, portWidth: [.85, 1.9] as const }, rings: 3.5, solid: 0, sharp: 18, reach: .85, hull: true, fade: 1.35 },
   // A field pushed down: the rings travel down, the top one brightest, each lower one fainter and wider.
-  { shape: { main: 4, port: 2.2, ports: 'frustum' as const, portWidth: [.85, 2.7] as const }, rings: 3.5, solid: 0, sharp: 30, reach: .85, hull: true, fade: 3 },
+  { shape: { main: 4, port: 2.2, ports: 'frustum' as const, portWidth: [.85, 2.7] as const }, rings: 3.5, solid: 0, sharp: 18, reach: .85, hull: true, fade: 2.6 },
 ] as { shape: { main: number; port: number; ports: 'frustum'; portWidth: readonly [number, number] }; rings: number; solid: number; sharp: number; reach: number; hull: boolean; fade?: number }[]
 /** Lift-port radius on the Lowwing, metres; the hull-wide set's radius. */
 const PORT_R = .15, HULL_R = .95
@@ -117,7 +117,7 @@ export class GameHover {
     const near = Math.max(0, Math.min(1, 1 - (ground - 1) / 3))
     const designed = l.shape.port * (l.hull ? HULL_R : PORT_R)
     const reach = Math.max(.35, Math.min(3, ground * l.reach / designed))
-    this.plume.setLevels(.35 + .55 * throttle, (.25 + .9 * throttle) * strength, reach, (.35 + .35 * throttle) * (.5 + .5 * near) * strength)
+    this.plume.setLevels(.4 + .55 * throttle, (.4 + .95 * throttle) * strength, reach, (.55 + .45 * throttle) * (.65 + .35 * near) * strength)
   }
 
   /**
@@ -126,6 +126,7 @@ export class GameHover {
    */
   update(steer: number, throttle: number, braking: boolean, running = true, dt = 0, ground = 2.5): void {
     this.exhaust(throttle, running ? 1 : 0, ground)
+    this.plume.setVector(0, -steer * .35, 0)
     const h = this.levels[this.level]
     if (this.level === 0) { h.setVector(steer * .35); h.fan?.update(dt, throttle, running) }
     if (this.level < 2) { h.setThrottle(throttle, running); h.setLights(true, braking) }
@@ -134,6 +135,7 @@ export class GameHover {
   resetMotion(): void {
     // Geometry and showroom shading share distance hysteresis. Keep their last
     // selections together when this parked model returns near the boundary.
+    this.plume.setVector(0, 0, 0)
     for (const h of this.levels) {
       h.setVector(0)
       h.setThrottle(0, true)

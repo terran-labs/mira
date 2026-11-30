@@ -300,3 +300,32 @@ describe('hovercraft lights', () => {
     }
   })
 })
+
+describe('shared thruster shader and maglev layouts', () => {
+  it('shares one thruster material between GameHover and GameJet, survives layout cycling, and exposes params', async () => {
+    const { GameJet } = await import('../../src/vehicles/jetgen/GameJet')
+    const { hoverGlowHue, hoverGlowStrength, hoverLiftLayout, hoverRingSpeed } = await import('../../src/vehicles/hover/GameHover')
+    const { jetPlumeHue, thrusterDayContrast } = await import('../../src/vehicles/jetgen/JetPlume')
+    const savedLayout = hoverLiftLayout.value
+    const hover = new GameHover(HOVER_DESIGN)
+    const jet = new GameJet()
+    try {
+      expect(hover.plume.mesh.material).toBe(jet.plume.mesh.material)
+      const sharedMat = hover.plume.mesh.material
+      for (const layout of [0, 1, 2, 3]) {
+        hoverLiftLayout.value = layout
+        hover.update(0.25, 0.8, false, true, 0.02, 2.2)
+        expect(hover.plume.mesh.material).toBe(sharedMat)
+        const pos = hover.plume.mesh.geometry.getAttribute('position')
+        expect(Array.from(pos.array).every(Number.isFinite)).toBe(true)
+      }
+      for (const p of [thrusterDayContrast, hoverGlowHue, hoverGlowStrength, hoverRingSpeed, hoverLiftLayout, jetPlumeHue]) {
+        expect(params.get(p.def.id)).toBe(p)
+      }
+    } finally {
+      hoverLiftLayout.value = savedLayout
+      hover.dispose()
+      jet.dispose()
+    }
+  })
+})
