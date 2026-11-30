@@ -42,12 +42,12 @@ html[data-gfx="0"] .mira-shell[data-glass] .wi-glass { -webkit-backdrop-filter: 
 
 .mira-shell .wi-cards { display: grid; gap: 8px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .25) transparent; padding: 1px; margin: -1px; flex: 0 1 auto; min-height: 0; }
 .mira-shell .wi-card { flex: none; }
-.mira-shell .world-inspector .wi-head { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: auto 1fr 14px; align-items: baseline; gap: 10px; width: 100%; padding: 10px 14px; }
+.mira-shell .world-inspector .wi-head { all: unset; position: relative; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: auto 1fr 14px; align-items: baseline; gap: 10px; width: 100%; padding: 10px 14px; }
 .mira-shell .wi-head h3 { margin: 0; font: 600 18px/1.2 'Barlow Condensed', 'Arial Narrow', sans-serif; letter-spacing: .03em; color: #fff; }
 .mira-shell .wi-sum { text-align: right; color: var(--s3-dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mira-shell .wi-chev { width: 7px; height: 7px; border-right: 1.5px solid var(--s3-dim); border-bottom: 1.5px solid var(--s3-dim); rotate: -45deg; transition: rotate .2s; align-self: center; }
 .mira-shell .wi-card.is-open .wi-chev { rotate: 45deg; }
-.mira-shell .wi-body { padding: 0 12px 12px; border-top: 1px solid transparent; border-image: var(--rule) 1; }
+.mira-shell .wi-body { padding: 0 12px 12px; }
 .mira-shell .wi-blurb { margin: 8px 2px 6px; color: var(--s3-dim); font-size: 13px; }
 .mira-shell .wi-switch { display: flex; gap: 5px; flex-wrap: wrap; margin: 2px 0 8px; }
 /* Accordion: one fold per group. */

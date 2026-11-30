@@ -9,7 +9,7 @@ export const REPORT_ICON = 'M12 9.2c2.6 0 4.4 2.4 4.4 5.3S14.6 19.8 12 19.8s-4.4
  * reaches each and Enter or Space presses it (tests/ui/reportBug.test.ts holds this).
  */
 export function reportSheetHtml(): string {
-  return `<header><h2 id="report-title" tabindex="-1">Report a bug</h2><button type="button" class="card-close report-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button></header>
+  return `<header data-scroll-header-rule><h2 id="report-title" tabindex="-1">Report a bug</h2><button type="button" class="card-close report-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button></header>
   <div class="report-body">
     <div class="report-shot"><img class="report-thumb" alt="Screenshot of the game as it was paused"><span class="report-shot-wait">Capturing the view</span></div>
     <button type="button" class="panel-action report-save">Save picture</button>

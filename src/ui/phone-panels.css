@@ -83,7 +83,7 @@ html .mira-shell.exploration-ui.has-touch .world-inspector .panels-close .nav-ch
   html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards { overflow: hidden; }
   html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open { min-height: 0; height: 100%; flex: 1 1 auto; display: flex; flex-direction: column; overflow: clip; }
   html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open > .wi-body { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
-  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open > .wi-head { position: static; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 0; }
+  html .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open > .wi-head { position: relative; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 0; }
   /* The open panel's own X (Inspector.panelClose, the shared .card-close) in its upper right is
      the way back to driving (the owner, 22 November 2026), so Close panels steps aside and its
      row's height goes to the panel. Tapping the title still goes back to the list. */

@@ -126,9 +126,9 @@ html .mira-shell.exploration-ui:is([data-glass], *) .world-inspector.lobby-setti
 /* The world's own graphics detail (grass, plants, fog, shadows) acts only in a world: not here. */
 .mira-shell.exploration-ui .world-inspector.lobby-settings .lobby-graphics .wi-fine { display: none; }
 html .mira-shell.exploration-ui:is([data-glass], *) .world-inspector.lobby-settings .wi-card + .wi-card:not([hidden]) { border-top: 1px solid transparent; border-image: var(--rule) 1; }
-/* The stack scrolls under the fixed header, so the header carries the rule; a card's body does
-   not scroll under its own heading here, so it has none (the owner, 22 November 2026: no rule
-   under the Glass heading). */
+/* The stack scrolls under the fixed header, whose scroll-revealed rule stays hidden at top
+   and fades in once scrolled (card-chrome.css); a card's body does not scroll under its own
+   heading here, so it has none (the owner, 22 November 2026: no rule under the Glass heading). */
 html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-body { border-top: 0; border-image: none; }
 .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-cards { overflow-y: auto; min-height: 0; flex: 1 1 auto; overscroll-behavior: contain; }
 /* Unlike the in-game rail, whose cards share its height, here every card takes its natural
@@ -138,7 +138,7 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
 .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card[data-section="glass"].is-open > .wi-body { padding-block-end: 14px; }
 /* A long label wraps to a second line rather than ending in an ellipsis. */
 .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-label { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.2; }
-.mira-shell.exploration-ui .lobby-settings .lobby-settings-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px 6px 14px; flex: 0 0 auto; background: none; border: 0; border-bottom: 1px solid transparent; border-image: var(--rule) 1; }
+.mira-shell.exploration-ui .lobby-settings .lobby-settings-head { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px 7px 14px; flex: 0 0 auto; background: none; border: 0; }
 .mira-shell.exploration-ui .lobby-settings .lobby-settings-head h2 { margin: 0; padding: 0; font: 600 14px/1 'Barlow Condensed', sans-serif; letter-spacing: .22em; text-transform: uppercase; color: var(--s3-ink); }
 /* Close is the shared bare X (.card-close, card-chrome.css). */
 .world-inspector.lobby-settings .host-controls { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }

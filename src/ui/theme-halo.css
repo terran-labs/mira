@@ -98,8 +98,8 @@
 .mira-shell.exploration-ui .world-inspector .wi-chev { width: 6px; height: 6px; border-right: 1px solid var(--s3-soft); border-bottom: 1px solid var(--s3-soft); }
 .mira-shell.exploration-ui .world-inspector .wi-card > .wi-head:hover { background: none; box-shadow: none; }
 .mira-shell.exploration-ui .world-inspector .wi-card > .wi-head:hover h3 { color: #fff; }
-/* A divider that fades at both ends instead of a full-width rule. */
-.mira-shell.exploration-ui .world-inspector .wi-body { border-top: 1px solid transparent; border-image: var(--rule) 1; scrollbar-color: rgb(231 231 231 / .25) transparent; }
+/* The header hairline (card-chrome.css) stays hidden at the top and fades in once the body scrolls. */
+.mira-shell.exploration-ui .world-inspector .wi-body { scrollbar-color: rgb(231 231 231 / .25) transparent; }
 .mira-shell.exploration-ui .world-inspector .wi-blurb { font-size: 13px; color: var(--s3-dim); }
 .mira-shell.exploration-ui .world-inspector .wi-group { border-top: 0; }
 .mira-shell.exploration-ui .world-inspector .wi-group + .wi-group { border-top: 1px solid transparent; border-image: var(--rule) 1; }

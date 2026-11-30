@@ -95,6 +95,7 @@ export class ReportSheet {
     this.element.classList.add('is-capturing')
     this.render()
     this.element.showModal()
+    this.element.querySelector<HTMLElement>('.report-body')!.scrollTop = 0
     // Everything else on screen fades out while the sheet is open (report-sheet.css).
     this.element.parentElement?.classList.add('is-reporting')
     this.element.querySelector<HTMLElement>('h2')!.focus({ preventScroll: true })

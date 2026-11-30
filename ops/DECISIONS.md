@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Monday 30 November: panel scroll header rules hide at top and fade in on scroll
+
+**Decided** by the owner, in their words: "Anywhere we have vertically scrolling contents inside of panels and we're showing these gradient-style lines to delineate between the fixed title and the scrolling contents, you need to hide the line when the contents are at the top, and you need to smoothly, rapidly fade the line in as the contents are scrolled down. Ensure this pattern is applied consistently everywhere and is described in our agent's UX instructions to be applied consistently for future systems as well."
+
+**Why.** At `scrollTop = 0`, nothing is scrolling under the fixed header, so an always-visible divider line creates unnecessary visual separation; revealing the `--rule` hairline only once contents begin moving under the title gives clear depth when scrolling while keeping resting panels clean.
+
+**What it changes.** Shared CSS in `src/ui/card-chrome.css` renders header divider hairlines via `::after` controlled by `--scroll-rule-opacity` (`0` at `scrollTop <= 0.5 px`, fading in linearly over `16 px` of scroll with a `120 ms ease-out` opacity transition, instant under reduced motion), driven centrally by `mountScrollBoundaryFades` (`src/ui/scrollBoundaryFade.ts`). Applied across all in-game sidebar cards, Lobby Settings, Report a bug, and any future panels carrying `data-scroll-header-rule`, and documented in `AGENTS.md`.
+
 ## Wednesday 25 November: beta first, production on the owner's approval
 
 **Decided** by the owner, in their words: "We should also now introduce beta versus production

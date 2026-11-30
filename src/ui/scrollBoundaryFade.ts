@@ -1,9 +1,93 @@
 import './scroll-boundary-fade.css'
 
 const horizontal = '.update-table'
-const vertical = '.wi-body, .wi-sheet, .chat-log, .lobby-sheet-body, .about-updates, .lobby-panels > section, .in-play-about, .performance-body'
+const vertical = '.wi-body, .wi-sheet, .chat-log, .lobby-sheet-body, .about-updates, .lobby-panels > section, .in-play-about, .performance-body, .report-body'
 const targets = `${horizontal}, ${vertical}`
+const ruleScrollers = '.wi-body, .chat-log, .wi-cards, .report-body, [data-scroll-header-body]'
 const edgeEpsilon = 0.5 // scroll offsets can be fractional while scroll extents are rounded
+
+export const SCROLL_RULE_EDGE_PX = 0.5
+export const SCROLL_RULE_RAMP_PX = 16
+
+/** Opacity (0..1) of a fixed panel header's scroll-revealed hairline for a given vertical scroll offset. */
+export function scrollHeaderRuleOpacity(scrollOffsetPx: number): number {
+  if (!Number.isFinite(scrollOffsetPx) || scrollOffsetPx <= SCROLL_RULE_EDGE_PX) return 0
+  return Math.min(1, scrollOffsetPx / SCROLL_RULE_RAMP_PX)
+}
+
+function isRuleScroller(element: Element): boolean {
+  return element.matches(ruleScrollers) || !!element.previousElementSibling?.matches('[data-scroll-header-rule]')
+}
+
+function resolveGenericScroller(header: HTMLElement): HTMLElement | null {
+  const parent = header.parentElement
+  const explicit = parent?.querySelector<HTMLElement>(':scope > [data-scroll-header-body]')
+  if (explicit) return explicit
+  return header.nextElementSibling instanceof HTMLElement ? header.nextElementSibling : null
+}
+
+function stickyOverlap(header: HTMLElement, content: HTMLElement): number {
+  if (getComputedStyle(header).position !== 'sticky') return 0
+  return Math.max(0, header.getBoundingClientRect().bottom - content.getBoundingClientRect().top)
+}
+
+function headerRuleOffset(header: HTMLElement): number {
+  if (header.matches('.wi-head') && !header.closest('.lobby-settings')) {
+    const card = header.parentElement
+    if (!card?.classList.contains('is-open')) return 0
+    const body = card.querySelector<HTMLElement>(':scope > .wi-body')
+    if (!body || body.hidden) return 0
+    const chatLog = body.querySelector<HTMLElement>(':scope > .chat-log')
+    return Math.max(body.scrollTop, chatLog?.scrollTop ?? 0, stickyOverlap(header, body))
+  }
+  if (header.matches('.lobby-settings-head')) {
+    return header.parentElement?.querySelector<HTMLElement>(':scope > .wi-cards')?.scrollTop ?? 0
+  }
+  if (header.matches('.report-sheet > header')) {
+    return header.parentElement?.querySelector<HTMLElement>(':scope > .report-body')?.scrollTop ?? 0
+  }
+  const scroller = resolveGenericScroller(header)
+  if (!scroller) return 0
+  return Math.max(scroller.scrollTop, stickyOverlap(header, scroller))
+}
+
+function headersForScroller(scroller: HTMLElement, into: Set<HTMLElement>): void {
+  const parent = scroller.parentElement
+  if (scroller.matches('.wi-body')) {
+    const head = parent?.querySelector<HTMLElement>(':scope > .wi-head')
+    if (head && !head.closest('.lobby-settings')) into.add(head)
+  }
+  if (scroller.matches('.chat-log')) {
+    const head = scroller.closest('.wi-card')?.querySelector<HTMLElement>(':scope > .wi-head')
+    if (head && !head.closest('.lobby-settings')) into.add(head)
+  }
+  if (scroller.matches('.wi-cards')) {
+    if (parent?.classList.contains('lobby-settings')) {
+      const head = parent.querySelector<HTMLElement>(':scope > .lobby-settings-head')
+      if (head) into.add(head)
+    } else {
+      for (const card of scroller.querySelectorAll<HTMLElement>(':scope > .wi-card.is-open')) {
+        const head = card.querySelector<HTMLElement>(':scope > .wi-head')
+        if (head) into.add(head)
+      }
+    }
+  }
+  if (scroller.matches('.report-body')) {
+    const head = parent?.querySelector<HTMLElement>(':scope > header')
+    if (head) into.add(head)
+  }
+  const prev = scroller.previousElementSibling
+  if (prev instanceof HTMLElement && prev.matches('[data-scroll-header-rule]')) into.add(prev)
+  if (scroller.matches('[data-scroll-header-body]') && parent) {
+    for (const head of parent.querySelectorAll<HTMLElement>(':scope > [data-scroll-header-rule]')) into.add(head)
+  }
+}
+
+function formatRuleOpacity(opacity: number): string {
+  if (opacity <= 0) return ''
+  if (opacity >= 1) return '1'
+  return opacity.toFixed(3)
+}
 
 function boundaryMask(element: HTMLElement): string | null {
   const x = element.matches(horizontal)
@@ -48,35 +132,70 @@ function boundaryMask(element: HTMLElement): string | null {
 
 export function mountScrollBoundaryFades(root: HTMLElement, signal: AbortSignal): void {
   const masks = new Map<HTMLElement, string | null>()
-  const dirty = new Set<HTMLElement>()
+  const ruleValues = new Map<HTMLElement, string>()
+  const dirtyMasks = new Set<HTMLElement>()
+  const dirtyHeaders = new Set<HTMLElement>()
   let frame = 0
 
   const refresh = () => {
     frame = 0
-    // Read every dirty scrollport before setting any inline styles.
-    const updates = [...dirty].map(element => ({
+    // Read every dirty scrollport and header before setting any inline styles.
+    const maskUpdates = [...dirtyMasks].map(element => ({
       element,
       mask: root.contains(element) ? boundaryMask(element) : null,
     }))
-    dirty.clear()
-    for (const { element, mask } of updates) {
+    const ruleUpdates = [...dirtyHeaders].map(header => ({
+      header,
+      value: root.contains(header) ? formatRuleOpacity(scrollHeaderRuleOpacity(headerRuleOffset(header))) : '',
+    }))
+    dirtyMasks.clear()
+    dirtyHeaders.clear()
+    for (const { element, mask } of maskUpdates) {
       if (masks.get(element) !== mask) {
         if (mask) element.style.setProperty('--scroll-boundary-mask', mask)
         else element.style.removeProperty('--scroll-boundary-mask')
         masks.set(element, mask)
       }
     }
+    for (const { header, value } of ruleUpdates) {
+      if ((ruleValues.get(header) ?? '') !== value) {
+        if (value) {
+          header.style.setProperty('--scroll-rule-opacity', value)
+          ruleValues.set(header, value)
+        } else {
+          header.style.removeProperty('--scroll-rule-opacity')
+          ruleValues.delete(header)
+        }
+      }
+    }
   }
 
   const queueFrame = () => {
-    if (dirty.size && !frame) frame = requestAnimationFrame(refresh)
+    if ((dirtyMasks.size || dirtyHeaders.size) && !frame) frame = requestAnimationFrame(refresh)
+  }
+
+  const markHeaderForCardOrNode = (element: Element) => {
+    if (element.matches('.wi-head') && element instanceof HTMLElement) dirtyHeaders.add(element)
+    else if (element.matches('.wi-card')) {
+      const head = element.querySelector<HTMLElement>(':scope > .wi-head')
+      if (head) dirtyHeaders.add(head)
+    } else if (element.matches('.report-sheet')) {
+      const head = element.querySelector<HTMLElement>(':scope > header')
+      if (head) dirtyHeaders.add(head)
+    } else if (element.matches('[data-scroll-header-rule]') && element instanceof HTMLElement) {
+      dirtyHeaders.add(element)
+    }
   }
 
   const schedule = (target: Element) => {
-    let element = target.closest<HTMLElement>(targets)
-    while (element && root.contains(element)) {
-      dirty.add(element)
-      element = element.parentElement?.closest<HTMLElement>(targets) ?? null
+    markHeaderForCardOrNode(target)
+    let cur: Element | null = target
+    while (cur && root.contains(cur)) {
+      if (cur instanceof HTMLElement) {
+        if (cur.matches(targets)) dirtyMasks.add(cur)
+        if (isRuleScroller(cur)) headersForScroller(cur, dirtyHeaders)
+      }
+      cur = cur.parentElement
     }
     queueFrame()
   }
@@ -94,21 +213,46 @@ export function mountScrollBoundaryFades(root: HTMLElement, signal: AbortSignal)
   const unobserve = (element: HTMLElement) => {
     sizes.unobserve(element)
     for (const child of element.children) sizes.unobserve(child)
-    dirty.delete(element)
+    dirtyMasks.delete(element)
     masks.delete(element)
     element.style.removeProperty('--scroll-boundary-mask')
+    const related = new Set<HTMLElement>()
+    headersForScroller(element, related)
+    if (element.matches('.wi-head, .lobby-settings-head, .report-sheet > header, [data-scroll-header-rule]')) related.add(element)
+    for (const head of related) {
+      dirtyHeaders.delete(head)
+      ruleValues.delete(head)
+      head.style.removeProperty('--scroll-rule-opacity')
+    }
   }
 
   const visit = (node: Node, callback: (element: HTMLElement) => void) => {
     if (!(node instanceof HTMLElement)) return
-    if (node.matches(targets)) callback(node)
-    node.querySelectorAll<HTMLElement>(targets).forEach(callback)
+    const visited = new Set<HTMLElement>()
+    const add = (el: HTMLElement) => {
+      if (visited.has(el)) return
+      visited.add(el)
+      callback(el)
+    }
+    if (node.matches(targets) || isRuleScroller(node)) add(node)
+    for (const el of node.querySelectorAll<HTMLElement>(`${targets}, ${ruleScrollers}`)) add(el)
+    const inspectRuleHeader = (head: HTMLElement) => {
+      if (head.nextElementSibling instanceof HTMLElement) add(head.nextElementSibling)
+      dirtyHeaders.add(head)
+    }
+    if (node.matches('[data-scroll-header-rule]')) inspectRuleHeader(node)
+    for (const head of node.querySelectorAll<HTMLElement>('[data-scroll-header-rule]')) inspectRuleHeader(head)
   }
 
   const contents = new MutationObserver(records => {
-    for (const { target, addedNodes, removedNodes } of records) {
+    for (const record of records) {
+      const { target, addedNodes, removedNodes } = record
       if (!(target instanceof Element)) continue
-      const direct = target.matches(targets)
+      if (record.type === 'attributes') {
+        if (target.matches('.wi-card, .wi-body, .report-sheet, [data-scroll-header-rule], [data-scroll-header-body]')) schedule(target)
+        continue
+      }
+      const direct = target.matches(targets) || isRuleScroller(target)
       // Changes to text inside a child are covered by its size observer. Ignore ordinary
       // HUD text replacements here, since they can happen on each rendered frame.
       if (!direct && !Array.from(addedNodes).some(node => node instanceof Element)
@@ -126,20 +270,29 @@ export function mountScrollBoundaryFades(root: HTMLElement, signal: AbortSignal)
       schedule(target)
     }
   })
-  contents.observe(root, { childList: true, subtree: true })
+  contents.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'open'] })
   visit(root, observe)
   root.addEventListener('scroll', event => {
-    if (!(event.target instanceof HTMLElement) || !event.target.matches(targets)) return
-    dirty.add(event.target)
-    queueFrame()
+    if (!(event.target instanceof HTMLElement)) return
+    let changed = false
+    if (event.target.matches(targets)) { dirtyMasks.add(event.target); changed = true }
+    if (isRuleScroller(event.target)) { headersForScroller(event.target, dirtyHeaders); changed = true }
+    if (changed) queueFrame()
   }, { capture: true, passive: true, signal })
   root.addEventListener('toggle', event => {
     if (event.target instanceof Element) schedule(event.target)
   }, { capture: true, signal })
+  window.addEventListener('resize', () => {
+    for (const head of root.querySelectorAll<HTMLElement>('.wi-card.is-open > .wi-head, .lobby-settings-head, .report-sheet > header, [data-scroll-header-rule]')) {
+      dirtyHeaders.add(head)
+    }
+    queueFrame()
+  }, { passive: true, signal })
   signal.addEventListener('abort', () => {
     cancelAnimationFrame(frame)
     contents.disconnect()
     sizes.disconnect()
     for (const element of masks.keys()) element.style.removeProperty('--scroll-boundary-mask')
+    for (const header of ruleValues.keys()) header.style.removeProperty('--scroll-rule-opacity')
   }, { once: true })
 }

@@ -4,9 +4,9 @@
 html .mira-shell.exploration-ui .report-sheet {
   box-sizing: border-box; width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; margin: auto;
   border: 1px solid var(--s3-line); border-radius: var(--halo-r, 16px); background: rgb(3 7 12 / .95); color: var(--s3-ink);
-  overflow: auto; overscroll-behavior: contain; text-align: left;
+  overflow: hidden; text-align: left;
 }
-html .mira-shell.exploration-ui .report-sheet[open] { animation: report-sheet-in .2s ease-out both; }
+html .mira-shell.exploration-ui .report-sheet[open] { display: flex; flex-direction: column; animation: report-sheet-in .2s ease-out both; }
 @keyframes report-sheet-in { from { opacity: 0; } }
 .mira-shell.exploration-ui .report-sheet { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 /* As dark as the in-play Welcome guide's backdrop, and everything else steps out, as it does
@@ -18,13 +18,17 @@ body:has(> .mira-shell.is-reporting) > :is(.touch-controls, .mira-nametags, .day
   transition: opacity .3s ease-out, visibility 0s linear .3s !important;
 }
 .mira-shell.exploration-ui .report-sheet > header {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 22px;
-  border-bottom: 1px solid transparent; border-image: var(--rule) 1;
+  position: relative; flex: 0 0 auto;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 9px 22px;
 }
 .mira-shell.exploration-ui .report-sheet h2 { margin: 0; outline: none; font: 500 13px/1.2 'Barlow', sans-serif; letter-spacing: .26em; text-transform: uppercase; color: var(--s3-accent); }
-.mira-shell .report-body { display: grid; gap: 10px; padding: 16px 22px 20px; }
+.mira-shell .report-body {
+  display: flex; flex-direction: column; gap: 10px; padding: 16px 22px 20px;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgb(231 231 231 / .25) transparent;
+}
+.mira-shell .report-body > * { flex: none; }
 /* The thumbnail's box is fixed before the picture arrives, so nothing shifts when it does. */
-.mira-shell .report-shot { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: rgb(255 255 255 / .05); border: 1px solid var(--s3-line-quiet); }
+.mira-shell .report-shot { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: rgb(255 255 255 / .05); border: 1px solid var(--s3-line-quiet); }
 .mira-shell .report-thumb { display: block; width: 100%; height: 100%; object-fit: cover; }
 .mira-shell .report-thumb:not([src]) { visibility: hidden; }
 .mira-shell .report-shot-wait { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--s3-dim); opacity: 0; transition: opacity .2s ease; }
@@ -48,7 +52,7 @@ html .mira-shell.exploration-ui .report-sheet button.panel-action, html[data-gla
 /* Post in Discord is the primary action: wider, heavier, a brighter body. Still no text shadow. */
 html:is([data-glass-material], *) .mira-shell.exploration-ui .report-sheet .report-actions button.report-discord:not([hidden]) { flex: 1 1 auto; font-weight: 600; border-color: rgb(255 255 255 / .6); background: rgb(255 255 255 / .14); }
 html:is([data-glass-material], *) .mira-shell.exploration-ui .report-sheet .report-actions button.report-discord:not([hidden]):hover { background: rgb(255 255 255 / .2); }
-.mira-shell .report-sheet .report-save { justify-self: start; }
+.mira-shell .report-sheet .report-save { align-self: flex-start; }
 .mira-shell .report-status { min-height: 1.4em; margin: 0; font-size: 13px; color: var(--s3-accent-2); }
 @media (pointer: coarse) { html .mira-shell.exploration-ui .report-sheet button.panel-action, html[data-glass-material] .mira-shell.exploration-ui .report-sheet button.panel-action:not([hidden]) { min-height: 48px; } }
 @media (max-width: 520px) { .mira-shell .report-body { padding: 14px 16px 18px; } .mira-shell .report-actions > * { flex: 1 1 100%; } }

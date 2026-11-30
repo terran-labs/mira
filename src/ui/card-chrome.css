@@ -4,7 +4,14 @@
  *
  *   --rule                    the only horizontal rule: a hairline that fades out at both ends.
  *                             Use it as `border-top: 1px solid transparent; border-image: var(--rule) 1`
- *                             (or as a 1 px background where a border cannot carry it, e.g. a table row).
+ *                             between static sections (or as a 1 px background where a border cannot
+ *                             carry it, e.g. a table row).
+ *                             Do NOT put a static always-visible --rule border between a fixed panel
+ *                             title/header and vertically scrolling contents: mark the fixed header
+ *                             with `data-scroll-header-rule` (and `data-scroll-header-body` on its
+ *                             scroller if not the immediate next sibling) so `scrollBoundaryFade.ts`
+ *                             drives `--scroll-rule-opacity` (`0` at top, smoothly fading in over
+ *                             the first 16 px of scroll).
  *   --glass-control-radius    the one radius for controls (glass.css). 24 px is a full pill for
  *                             anything up to 48 px tall, which is every control in a card.
  *   --control-hover-outline   the outline a control shows under the pointer; a selected option in
@@ -190,3 +197,34 @@ details[open] > summary .accordion-arrow, [aria-expanded="true"] .accordion-arro
 .mira-shell .world-inspector .wi-sum,
 .mira-shell .world-inspector :is(.wi-level-of, .wi-res-size, .performance-history, .performance-long-frames, .performance-diagnostics dl),
 .mira-shell :is(.match-hud, .match-announcement, .race-hud) { font-variant-numeric: tabular-nums; }
+
+/* ---- Scroll-revealed header rule (the owner, 30 November 2026) ----
+   Where a fixed panel header sits above vertically scrolling contents with a gradient hairline
+   (--rule), keep the line hidden at the top and smoothly, rapidly fade it in on scroll.
+   scrollBoundaryFade.ts drives --scroll-rule-opacity (0..1). */
+:where(.mira-shell [data-scroll-header-rule]) { position: relative; }
+:is(
+  .mira-shell .world-inspector:not(.lobby-settings) .wi-card > .wi-head,
+  .mira-shell.exploration-ui .lobby-settings > .lobby-settings-head,
+  .mira-shell.exploration-ui .report-sheet > header,
+  .mira-shell [data-scroll-header-rule]
+)::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 1px;
+  background: var(--rule);
+  pointer-events: none;
+  opacity: var(--scroll-rule-opacity, 0);
+  transition: opacity .12s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    .mira-shell .world-inspector:not(.lobby-settings) .wi-card > .wi-head,
+    .mira-shell.exploration-ui .lobby-settings > .lobby-settings-head,
+    .mira-shell.exploration-ui .report-sheet > header,
+    .mira-shell [data-scroll-header-rule]
+  )::after {
+    transition: none;
+  }
+}

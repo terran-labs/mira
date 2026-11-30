@@ -185,6 +185,14 @@ Never stop processes by name or pattern (`ops/PROTOCOL.md`, section 11).
 - Give an estimate sized to the request. If it sounds large, break it down and cut it to
   what was asked before quoting it.
 
+## UX principles
+
+Apply these rules to every existing and future panel, sheet, dialog, or inspector in `src/ui/`.
+
+- **Scroll-revealed panel header rules (30 November 2026):** Anywhere vertically scrolling contents sit under a fixed panel title or header and a gradient hairline (`--rule` in `src/ui/card-chrome.css`) separates them, hide that hairline while scrolled to the top (`scrollTop <= 0.5 px`) and smoothly, rapidly fade it in as the contents scroll down (`0` to `1` over the first `16 px` of scroll with a `120 ms ease-out` opacity transition, disabled under `prefers-reduced-motion: reduce`).
+- Never draw a fixed always-visible `border-top` or `border-bottom` `--rule` along the seam between a fixed header and vertically scrolling body. Anchor an `::after` hairline (`opacity: var(--scroll-rule-opacity, 0)`) to the fixed header, mark custom/new headers with `data-scroll-header-rule` (and the scroller with `data-scroll-header-body` when it is not the immediate next sibling), and let `mountScrollBoundaryFades` (`src/ui/scrollBoundaryFade.ts`) drive `--scroll-rule-opacity`.
+- Keep all `--rule` dividers inside static non-scrolling sections unchanged.
+
 **How to report.**
 
 - Lead with the point, in plain language. Say plainly whether a thing is proposed, built,
