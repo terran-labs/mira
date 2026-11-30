@@ -82,8 +82,8 @@ actions; remove them once `controls()` lands.
 
 ## Known layout limits
 
-- Touch, every size and orientation: the drum is three 44 px slots in the top left, its top edge
-  on the shared top edge. The status and charge bar sit under the selected name (`.gs-meter`).
-  On portrait phones the world and heading line moves to the top right to clear it
-  (inspector/focus-readouts.css).
+- Touch, every size and orientation: the drum is three 20 px slots in the top left matching the
+  desktop locked column, its top edge aligned to the shared top edge. The status and charge bar
+  sit under the selected name (`.gs-meter`). On portrait phones the world and heading line moves
+  to the top right to clear it (inspector/focus-readouts.css).
 - Desktop: the drum runs from 20 px to about 208 px and the detail column to about 428 px.

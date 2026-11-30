@@ -144,32 +144,31 @@
 @media (max-height: 500px) {
   .gear-selector { --gs-slots: 3; top: var(--gear-top, 40%); }
 }
-/* Every touch screen, phone or tablet, either way up (the owner, 21 November 2026: "always
-   appear as it does on iPhone portrait, visually compacted in the upper left"): three thumb
-   sized slots, the drum alone, its top edge on the shared top edge inside the safe area.
-   The description shows only while the panels do (Shell's .is-panels); phones hide the drum
-   then (exploration.css), so on a phone it never shows. It sits under the drum. */
+/* Every touch screen, phone or tablet, either way up matches the compact desktop locked-mode
+   switcher in the upper left: three 20 px slots, the drum alone, positioned on the shared top edge
+   inside the safe area. The description shows only while the panels do (Shell's .is-panels);
+   phones hide the drum then (exploration.css), so on a phone it never shows. It sits under the drum. */
 :root .gear-selector[data-touch] {
-  /* Tighter rows (the owner, 26 November 2026), each still a full row to tap, and the first
-     name's capitals level with the world name's at the top right (--gear-name-cap, where those
-     capitals start below the top edge; --gear-name-half, the first row's capitals' half height). */
-  --gs-slots: 3; --gs-pitch: 30px; --gs-width: 164px; --gear-detail-width: 0px;
-  top: var(--gear-top, max(env(safe-area-inset-top), calc(var(--gear-name-base, var(--edge-top)) + var(--gear-name-cap, 3px) - var(--gs-pitch) / 2 + var(--gear-name-half, 4px)))); transform: none;
+  /* Match the desktop locked pitch and column width, with the first name's capitals level with the
+     world name's at the top right (--gear-name-cap, where those capitals start below the top edge;
+     --gear-name-half, the first row's capitals' half height). */
+  --gs-slots: 3; --gs-pitch: var(--col-gear-row, 20px); --gs-width: var(--col-w, 210px); --gear-detail-width: 0px;
+  top: var(--gear-top, max(env(safe-area-inset-top), calc(var(--gear-name-base, var(--edge-top)) + var(--gear-name-cap, 3px) - var(--gs-pitch) / 2 + var(--gear-name-half, 3.5px)))); transform: none;
 }
+/* Portrait phones narrow the drum slightly so long gear names still fit beside the top-right readout. */
+@media (max-width: 700px) and (orientation: portrait) { :root .gear-selector[data-touch] { --gs-width: 184px; } }
 /* The world name sits on the top edge only on an upright phone (inspector/focus-readouts.css);
    elsewhere, a phone on its side included, it keeps its 34 px from the top. */
 @media not ((max-width: 700px) and (orientation: portrait)) { :root .gear-selector[data-touch] { --gear-name-base: 34px; } }
 .gear-selector[data-touch] .gs-desc { display: none; }
-/* On touch the drum runs at full strength (outdoors over sky and snow), and small type is thin
-   type: the neighbours draw at least 0.86 of the selected name's size, not 0.76. */
+/* On touch the drum runs at full strength (outdoors over sky and snow), keeping the desktop neighbor scales. */
 :root .gear-selector[data-touch] { opacity: 1; }
-.gear-selector[data-touch] .gs-item:not(.is-active) .gs-label { transform: scale(calc(max(var(--s, 1), .86) * var(--fit, 1))); }
 /* Left-handed play mirrors the touch layout (the stick, the thumb grid, the Panels control and
    the minimap swap sides), and the drum goes with it, to the top right: on a phone on its side
    the left column has no room for both it and the grid with the Panels control. */
 html[data-touch-hand="left"] .gear-selector[data-touch] { left: auto; right: var(--edge-right); }
 html[data-touch-hand="left"] .mira-shell.is-panels .gear-selector[data-touch] .gs-detail { left: auto; right: 0; text-align: right; }
-.mira-shell.is-panels .gear-selector[data-touch] .gs-detail { left: calc(var(--gs-drum-left, 8px) + 18px); top: calc(100% + 6px); width: min(30ch, calc(100vw - 2 * var(--edge))); padding: 0; }
+.mira-shell.is-panels .gear-selector[data-touch] .gs-detail { left: var(--col-inset, 24px); top: calc(100% + 6px); width: min(30ch, calc(100vw - 2 * var(--edge))); padding: 0; }
 .mira-shell.is-panels .gear-selector[data-touch] .gs-desc:not([hidden]) { display: block; font-size: 12.5px; }
 
 /* Extra gear actions on touch: the next column out from the shell's own thumb buttons, the

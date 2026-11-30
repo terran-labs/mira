@@ -53,10 +53,10 @@
   .mira-shell .focus-hud svg g[data-style="0"] { display: none; }
   /* The world and heading line: centred it runs into the gear drum's top slot, which holds
      the top left on touch (gear.css), so it takes the top right, free since the Panels control
-     moved to the thumb grid. It wraps rather than reach the drum (about 196 px wide). */
+     moved to the thumb grid. It wraps rather than reach the drum (about 212 px wide). */
   .mira-shell.has-touch .focus-hud .fh-top {
     left: auto; right: var(--edge-right); top: var(--edge-top); translate: none;
-    text-align: right; justify-items: end; max-width: calc(100% - var(--edge-right) - 196px);
+    text-align: right; justify-items: end; max-width: calc(100% - var(--edge-right) - 212px);
   }
   .mira-shell.has-touch .focus-hud .fh-top small { white-space: normal; }
   /* Left-handed, the drum holds the top right (gear.css): the line takes the top left. */

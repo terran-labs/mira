@@ -28,6 +28,7 @@ try {
     if (await page.locator('.world-inspector').isVisible()) await page.locator('.panels-close').tap()
     await page.locator('.world-inspector').waitFor({ state: 'hidden' })
     await page.locator('.touch-controls').waitFor({ state: 'visible' })
+    await page.waitForFunction(() => !document.querySelector('.mira-shell')?.hasAttribute('data-hud-reveal'), null, { timeout: 10000 })
     await page.evaluate(() => {
       const targets = new Map()
       window.__touch = (type, id, x, y) => {
@@ -150,6 +151,7 @@ try {
     await page.goto(`${base}?autoplay=1&room=touch-aim-desktop-${Date.now()}`)
     await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
+    await page.waitForFunction(() => !document.querySelector('.mira-shell')?.hasAttribute('data-hud-reveal'), null, { timeout: 10000 })
     // Toasts are hidden while the sidebar is open (exploration.css); clicking into the game closes it.
     if (await page.locator('.world-inspector').isVisible()) { await page.mouse.click(720, 650); await page.locator('.world-inspector').waitFor({ state: 'hidden' }) }
     await page.evaluate(() => window.mira.shell.toast('Joined room touch-aim-…794854727 as Bartholomew'))

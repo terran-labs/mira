@@ -778,7 +778,7 @@ export class GearSelector {
         drag.moved = true
         try { drum.setPointerCapture(drag.pointer) } catch { /* the pointer already ended */ }
       }
-      const pitch = this.pitch() * 0.7
+      const pitch = Math.max(this.touch ? 20 : 0, this.pitch() * 0.7)
       if (Math.abs(dy) >= pitch) {
         const steps = Math.trunc(dy / pitch)
         drag.y += steps * pitch

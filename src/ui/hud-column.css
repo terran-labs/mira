@@ -95,7 +95,7 @@
 /* The spine runs past the first and last node, fading out (below). (The drum is a ring, so a gear sits
    above and below the selected one whichever it is), one even line like the rows' below. */
 :root .mira-shell.exploration-ui .gear-selector .gs-spine { left: var(--col-spine); }
-:root .mira-shell.exploration-ui:not(.has-touch) .gear-selector .gs-spine {
+:root .mira-shell.exploration-ui .gear-selector .gs-spine {
   /* Past the first and last node by a row, fading to nothing at both ends, so it reads as a
      longer list turning through the three shown (the owner: "an actual carousel"). */
   top: calc(var(--gs-pitch) / -2); height: calc(100% + var(--gs-pitch));
@@ -146,9 +146,9 @@
   mask-image: linear-gradient(rgb(0 0 0 / .75), #000 30%, #000 70%, rgb(0 0 0 / .75));
 }
 :root .mira-shell.exploration-ui[data-gear-floor="75"] .gear-selector .gs-drum button.gs-item { color: var(--s3-ink); }
-/* The column's placement, desktop only: the drum spans the column from its left edge. */
-:root .mira-shell.exploration-ui:not(.has-touch) .gear-selector .gs-drum { left: 0; width: var(--col-w); }
-:root .mira-shell.exploration-ui:not(.has-touch) .gear-selector .gs-drum button.gs-item { padding-left: var(--col-inset); }
+/* The column's placement, shared across desktop and touch: the drum spans from its left edge. */
+:root .mira-shell.exploration-ui .gear-selector .gs-drum { left: 0; width: var(--gs-width); }
+:root .mira-shell.exploration-ui .gear-selector .gs-drum button.gs-item { padding-left: var(--col-inset); }
 /* The meter (status and bar) starts under the name, which starts at the column's inset. */
 /* One name column (the owner, 25 November 2026: "The P in Plasma Tag and the P in Plasma
    Thunder should align vertically"): each number sits right-aligned in a fixed column
@@ -188,7 +188,7 @@
 @media (prefers-reduced-motion: reduce) {
   :root .mira-shell.exploration-ui:not(.has-touch) .gear-selector :is(.gs-label, .gs-meter) { transition: none; }
 }
-:root .mira-shell.exploration-ui.has-touch .gear-selector { --gs-drum-left: 8px; --gear-left: calc(var(--edge-left) - var(--col-spine)); }
+:root .mira-shell.exploration-ui.has-touch .gear-selector { --gs-drum-left: 0px; --gear-left: calc(var(--edge-left) - var(--col-spine)); }
 /* Its detail (what the gear does, what to press) sits beside the selected gear: its first line
    level with the selected name (the owner, 18 November 2026). It never runs into the speed
    readout: where the two would meet, GearSelector narrows it to the room left (--gs-detail-max),
