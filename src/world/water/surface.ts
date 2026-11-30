@@ -31,7 +31,7 @@ import {
   gustBandsAt, patchAtWind, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
 } from './seaDetail'
 export { CHOP, VISUAL_DETAIL_MAX, visualDetailHeight } from './seaDetail'
-import { waterClarity, waterGlitter, waterReflection, waterRipple, waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth } from './params'
+import { waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth } from './params'
 import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveInverseRadius } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
@@ -489,7 +489,10 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const body = mix(shallowColour, deepColour, grade)
   // Swell crests catch the light: a step toward the shallow colour, brightened. Only the swell:
   // when the chop lifted the colour too, every small cell was printed into the water's body.
-  const lifted = mix(body, shallowColour.mul(1.15), smoothstep(0.2, 1, crestN).mul(0.25).mul(visual.min(1.5)))
+  // Scaled by water.scatter: the water returns only a share of the light that falls on it (#77).
+  // Lit as a paint at full strength, it covered the bed by day and glowed cyan by moonlight.
+  const scatter = uniform(waterScatter.value).setGroup(renderGroup).onRenderUpdate(() => waterScatter.value)
+  const lifted = mix(body, shallowColour.mul(1.15), smoothstep(0.2, 1, crestN).mul(0.25).mul(visual.min(1.5))).mul(scatter)
 
   // Foam.
   const breakup = mode === 'river'
