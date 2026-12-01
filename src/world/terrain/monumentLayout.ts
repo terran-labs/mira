@@ -6,7 +6,7 @@
 import { defineParam } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { TerrainData, TerrainPass } from './generate'
-import { fbm, hash2, rng, smoothstep, subSeed } from './noise'
+import { hash2, rng, smoothstep, subSeed } from './noise'
 import { distanceToPolyline, normalize2 } from './raster'
 import { HeightSampler } from './sampler'
 
@@ -21,6 +21,25 @@ export const worldMonumentEffect = defineParam({
   step: 0.1,
 })
 
+/**
+ * Which landmark design is drawn (src/world/terrain/monumentShapes.ts). -1 is the world's own:
+ * the design that belongs to its look (`MonumentPlacement.kind`). 0..8 draws that design on
+ * any world, for looking at them side by side: 0 Cleft, 1 Gnomon, 2 Oculus, 3 Tidal Arch,
+ * 4 Spire, 5 Shard Crown, 6 Keystone Span, 7 Astrolabe, 8 Dolmen Sanctum. Changing it rebuilds
+ * the landmark's geometry and colliders in place; the placement, the material and its shaders
+ * stay as they are. `?monumentVariant=-1..8` sets it for a visit (MonumentSystem.ts).
+ */
+export const worldMonumentVariant = defineParam({
+  id: 'world.monumentVariant',
+  label: "Landmark design (-1 world's own, 0..8 another world's)",
+  group: 'World',
+  scope: 'world',
+  default: -1,
+  min: -1,
+  max: 8,
+  step: 1,
+})
+
 export interface MonumentPlacement {
   x: number
   y: number
@@ -32,23 +51,62 @@ export interface MonumentPlacement {
   kind: number
   /** Clearing radius around the structure (metres). */
   radius: number
-  /** Visual scale multiplier (0.85..1.18). */
+  /** Visual scale multiplier (0.88..1.14). */
   scale: number
-  /** Per-monument sub-seed for structural nuances and animation phase. */
+  /** Per-monument sub-seed: it shapes the design and sets the animation phase. */
   seed: number
 }
 
-const ARCHETYPE_RADIUS = [
-  11, // 0 Volcanic: Caldera Gate Arch
-  9,  // 1 Desert: Solar Obelisk & Sundial Ring
-  15, // 2 Alpine: Megalithic Stone Circle
-  11, // 3 Archipelago: Coral Sea Gate
-  9,  // 4 Ice moon: Crystalline Prism & Halo
-  13, // 5 Obsidian: Stargate Chevron Ring
-  12, // 6 Badlands: Canyon Keystone Arch
-  10, // 7 Moon: Lunar Monolith & Astrolabe
-  13, // 8 Mire: Bioluminescent Dolmen Circle
+/**
+ * The clearing each world's design needs, metres before scale: its paving's radius and buried
+ * rim (MONUMENT_PAVING_RADIUS in monumentShapes.ts, plus 0.7 m), rounded up. Trees keep 6 m
+ * beyond this and ground cover 4 m, so neither reaches the paving.
+ */
+export const ARCHETYPE_RADIUS = [
+  15, // 0 Volcanic: Cleft
+  15, // 1 Desert: Gnomon
+  15, // 2 Alpine: Oculus
+  14, // 3 Archipelago: Tidal Arch
+  15, // 4 Ice: Spire
+  15, // 5 Obsidian: Shard Crown
+  15, // 6 Badlands: Keystone Span
+  14, // 7 Moon: Astrolabe
+  14, // 8 Mire: Dolmen Sanctum
 ] as const
+
+/** Conservative unscaled maximum local height of each landmark design (metres, matches monumentShapes.ts). */
+export const ARCHETYPE_MAX_HEIGHT = [
+  48, // 0 Volcanic: Cleft
+  34, // 1 Desert: Gnomon
+  29, // 2 Alpine: Oculus
+  26, // 3 Archipelago: Tidal Arch
+  49, // 4 Ice: Spire
+  33, // 5 Obsidian: Shard Crown
+  27, // 6 Badlands: Keystone Span
+  41, // 7 Moon: Astrolabe
+  22, // 8 Mire: Dolmen Sanctum
+] as const
+
+/**
+ * Ground distance (metres) beyond which a landmark of `monumentHeight` sitting at
+ * `monumentY` with clearing `monumentRadius` is hidden past the curved planet horizon from
+ * a spawn camera at `spawnY + 6`. Matches `overHorizon()` in `src/world/curve.ts` (including
+ * its `+ 0.02` angular pad, `+ 2` top pad, and `MonumentSystem`'s `m.radius + 6` margin).
+ */
+export function monumentHorizonDistance(
+  size: number,
+  spawnY: number,
+  monumentY: number,
+  monumentHeight: number,
+  monumentRadius: number,
+  curve = 0.75,
+): number {
+  if (!(curve > 0)) return 0
+  const R = size / (2 * Math.sqrt(Math.PI) * curve)
+  const eye = Math.max(1, spawnY + 6)
+  const top = Math.max(2, monumentY + monumentHeight + 2)
+  return R * (Math.acos(R / (R + eye)) + Math.acos(R / (R + top)) + 0.02) + monumentRadius + 8
+}
 
 const unit = (bits: number): number => (bits >>> 0) / 4294967296
 
@@ -67,7 +125,7 @@ function liquidClear(data: TerrainData, x: number, z: number, pad: number): bool
   if (lake && Math.hypot(wrapDelta(x, lake.x, data.size), wrapDelta(z, lake.z, data.size)) < lake.radius + 35) return false
   if (Math.hypot(wrapDelta(x, v.x, data.size), wrapDelta(z, v.z, data.size)) < v.radius * 1.04) return false
   for (const p of data.lava.pools) {
-    if (Math.hypot(x - p.x, z - p.z) < p.radius + pad) return false
+    if (Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < p.radius + pad) return false
   }
   for (const r of data.lava.rivers) {
     const b = r.bounds
@@ -75,6 +133,38 @@ function liquidClear(data: TerrainData, x: number, z: number, pad: number): bool
     if (distanceToPolyline(r.points, false, x, z) - r.width * 0.5 < pad) return false
   }
   return true
+}
+
+/**
+ * How far the ground under a footprint of radius `r` departs from the height `y` at its
+ * centre, metres; Infinity if any of it is under the sea on a wet world. The landmark's paving
+ * is draped over this ground, so a site beside a cliff would send the paving up the wall.
+ */
+function footprintRelief(s: HeightSampler, x: number, z: number, y: number, r: number, wet: boolean): number {
+  let worst = 0
+  for (let k = 0; k < 12; k++) {
+    // Eight points round the rim and four half way in.
+    const a = (k / (k < 8 ? 8 : 4)) * Math.PI * 2, rr = k < 8 ? r : r * 0.5
+    const h = s.heightAt(x + Math.cos(a) * rr, z + Math.sin(a) * rr)
+    if (wet && h < 0.3) return Infinity
+    worst = Math.max(worst, Math.abs(h - y))
+  }
+  return worst
+}
+
+/** Surrounding terrain relief across 65 m and 135 m rings: rewards canyon walls, ridges, and coasts. */
+function macroRelief(s: HeightSampler, x: number, z: number, y: number): number {
+  let minH = y
+  let maxH = y
+  for (const r of [65, 135]) {
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2
+      const h = s.heightAt(x + Math.cos(a) * r, z + Math.sin(a) * r)
+      if (h < minH) minH = h
+      if (h > maxH) maxH = h
+    }
+  }
+  return Math.max(maxH - y, y - minH)
 }
 
 export const monumentPass: TerrainPass = {
@@ -87,37 +177,54 @@ export const monumentPass: TerrainPass = {
     const kind = Math.max(0, Math.min(8, Math.round(data.settings.look)))
     const scale = 0.88 + next() * 0.26
     const radius = Math.round((ARCHETYPE_RADIUS[kind] ?? 11) * scale)
+    const monHeight = (ARCHETYPE_MAX_HEIGHT[kind] ?? 48) * scale
     const size = data.size
     const half = size / 2
-    const minFootR = L.volcano.radius * (1 + L.volcano.gentleStretch) + 52
-    const maxR = Math.min(half * 0.9, Math.max(minFootR + 90, L.islandRadius * 0.92))
     const dry = data.settings.dry > 0
     const spawnMinDist = Math.max(88, 115 * Math.min(1, size / 2048))
     const n = { x: 0, y: 0, z: 0 }
 
     const candidates: [number, number][] = []
     for (const isle of L.isles) {
-      for (let k = 0; k < 5; k++) {
+      for (let k = 0; k < 12; k++) {
         const [dx, dz] = normalize2(next() * 2 - 1, next() * 2 - 1)
-        const rr = isle.radius * (0.1 + next() * 0.55)
+        const rr = isle.radius * (0.08 + next() * 0.68)
         candidates.push([wrapCoord(isle.x + dx * rr, size), wrapCoord(isle.z + dz * rr, size)])
       }
     }
-    for (let i = 0; i < 160; i++) {
-      const [dx, dz] = normalize2(next() * 2 - 1, next() * 2 - 1)
-      const rr = minFootR + (maxR - minFootR) * (0.12 + 0.88 * next())
-      candidates.push([wrapCoord(dx * rr, size), wrapCoord(dz * rr, size)])
+    const grid = 32
+    for (let gx = 0; gx < grid; gx++) {
+      for (let gz = 0; gz < grid; gz++) {
+        const cx = -half + ((gx + next()) / grid) * size
+        const cz = -half + ((gz + next()) / grid) * size
+        candidates.push([wrapCoord(cx, size), wrapCoord(cz, size)])
+      }
     }
 
+    const padYs = L.spawns.map((p) => s.heightAt(p.x, p.z))
+    const tier4PadMin = Math.max(150, L.spawnRadius * 0.35)
     const tiers = [
-      { minY: 4, minNy: 0.90, roadMin: 36, padMin: spawnMinDist, liqPad: 28 },
-      { minY: 2.5, minNy: 0.82, roadMin: 30, padMin: spawnMinDist * 0.9, liqPad: 24 },
-      { minY: 1, minNy: 0.72, roadMin: 22, padMin: 75, liqPad: 18 },
+      { minY: 4, minNy: 0.90, relief: 0.22, roadMin: 55, liqPad: 30, allPads: true, pad0Horizon: true, padMin: 0 },
+      { minY: 2.5, minNy: 0.80, relief: 0.34, roadMin: 36, liqPad: 24, allPads: true, pad0Horizon: true, padMin: 0 },
+      { minY: 1, minNy: 0.72, relief: 0.50, roadMin: 22, liqPad: 18, allPads: true, pad0Horizon: true, padMin: 0 },
+      { minY: 1.5, minNy: 0.76, relief: 0.42, roadMin: 24, liqPad: 18, allPads: false, pad0Horizon: true, padMin: tier4PadMin },
+      // Last resort for extreme custom worlds: keeps a landmark if no dry ground sits over the horizon.
+      { minY: 1, minNy: 0.72, relief: Infinity, roadMin: 22, liqPad: 18, allPads: false, pad0Horizon: false, padMin: spawnMinDist },
     ]
+
+    interface ScoredCandidate {
+      ci: number
+      x: number
+      y: number
+      z: number
+      baseScore: number
+      tieBreak: number
+    }
 
     let best: MonumentPlacement | null = null
     for (const tier of tiers) {
-      let bestScore = -Infinity
+      const passing: ScoredCandidate[] = []
+      let maxBase = -Infinity
       for (let ci = 0; ci < candidates.length; ci++) {
         const [cx, cz] = candidates[ci]
         const y = s.heightAt(cx, cz)
@@ -127,31 +234,52 @@ export const monumentPass: TerrainPass = {
         if (!liquidClear(data, cx, cz, tier.liqPad)) continue
 
         let padMin = Infinity
-        for (const p of L.spawns) {
-          const d = Math.hypot(wrapDelta(cx, p.x, size), wrapDelta(cz, p.z, size))
-          if (d < padMin) padMin = d
+        let d0 = Infinity
+        let horizonBlocked = false
+        for (let pi = 0; pi < L.spawns.length; pi++) {
+          const p = L.spawns[pi]
+          const dp = Math.hypot(wrapDelta(cx, p.x, size), wrapDelta(cz, p.z, size))
+          if (pi === 0) d0 = dp
+          if (dp < padMin) padMin = dp
+          if (tier.allPads || (pi === 0 && tier.pad0Horizon)) {
+            if (dp <= monumentHorizonDistance(size, padYs[pi], y, monHeight, radius)) {
+              horizonBlocked = true
+              break
+            }
+          }
         }
-        if (padMin < tier.padMin) continue
+        if (horizonBlocked) continue
+        if (!tier.allPads && padMin < tier.padMin) continue
 
         let hitRoad = false
         for (const road of data.roads) {
           if (distanceToPolyline(road.points, road.closed, cx, cz) < tier.roadMin) { hitRoad = true; break }
         }
         if (hitRoad) continue
+        if (tier.relief < Infinity && footprintRelief(s, cx, cz, y, radius, !dry) > tier.relief * radius) continue
 
-        const elev = smoothstep(4, 24, y) * (1 - 0.55 * smoothstep(85, 210, y))
-        const reach = smoothstep(110, 230, padMin) * (1 - 0.35 * smoothstep(450, 760, padMin))
+        const remote = smoothstep(420, 780, padMin) * 1.4 + smoothstep(550, 1200, d0) * 0.7
+        const elev = smoothstep(8, 36, y) * (1 - 0.35 * smoothstep(140, 260, y))
+        const drama = smoothstep(8, 55, macroRelief(s, cx, cz, y))
+        const outer = Math.hypot(cx, cz) > L.islandRadius * 0.92 ? 0.55 : 0
         const flat = (n.y - tier.minNy) / Math.max(0.05, 1 - tier.minNy)
-        const jitter = unit(hash2(ci, data.seed, 809)) * 0.15
-        const score = elev * 1.4 + reach * 1.2 + flat * 1.5 + jitter
-        if (score > bestScore) {
-          bestScore = score
-          const fHash = hash2(ci, data.seed, 811)
+        const baseScore = remote + drama * 1.2 + elev * 0.8 + outer + flat * 0.4
+        if (baseScore > maxBase) maxBase = baseScore
+        passing.push({ ci, x: cx, y, z: cz, baseScore, tieBreak: unit(hash2(ci, data.seed, 809)) })
+      }
+      if (passing.length > 0) {
+        let picked: ScoredCandidate | null = null
+        for (const cand of passing) {
+          if (cand.baseScore < maxBase - 0.75) continue
+          if (!picked || cand.tieBreak > picked.tieBreak) picked = cand
+        }
+        if (picked) {
+          const fHash = hash2(picked.ci, data.seed, 811)
           const [fx, fz] = normalize2(unit(fHash) * 2 - 1, unit(fHash >>> 16) * 2 - 1)
-          best = { x: cx, y, z: cz, dirX: fx, dirZ: fz, kind, radius, scale, seed: fHash >>> 0 }
+          best = { x: picked.x, y: picked.y, z: picked.z, dirX: fx, dirZ: fz, kind, radius, scale, seed: fHash >>> 0 }
+          break
         }
       }
-      if (best) break
     }
     data.monument = best
   },
@@ -191,9 +319,4 @@ export function monumentForceAt(
   out.x += (-dz / Math.max(1, dist)) * swirl * 0.4
   out.z += (dx / Math.max(1, dist)) * swirl * 0.4
   return true
-}
-
-/** Smooth organic rock/crystal modulation helper exported for procedural monument geometry builders. */
-export function monumentReliefNoise(x: number, y: number, seed: number): number {
-  return fbm(x, y, seed, 2)
 }

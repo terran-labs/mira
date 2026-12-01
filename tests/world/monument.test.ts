@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
-import { monumentForceAt } from '../../src/world/terrain/monumentLayout'
+import { ARCHETYPE_MAX_HEIGHT, ARCHETYPE_RADIUS, monumentForceAt, monumentHorizonDistance } from '../../src/world/terrain/monumentLayout'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { MONUMENT_PAVING_RADIUS, MONUMENT_VARIANT_COUNT, buildMonumentShape, resolveMonumentVariant } from '../../src/world/terrain/monumentShapes'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { wrapDelta } from '../../shared/wrap'
@@ -69,6 +71,121 @@ describe('seed-driven procedural biome monuments', () => {
 
     const muted = { x: 0, y: 0, z: 0 }
     expect(monumentForceAt(d, 10, m.x, m.y + 2, m.z, muted, 0)).toBe(false)
+    applyPlanet('volcanic', 1)
+  })
+
+  const SEEDS = [1, 12345, 0x9e3779b1, 4242424242, 77, 2026]
+  const placed = (kind: number, seed: number) => ({ x: 0, y: 10, z: 0, dirX: 0, dirZ: 1, kind, radius: 15, scale: 1.1, seed })
+  const slope = (x: number, z: number): number => 0.05 * x - 0.03 * z
+
+  it('builds every world\'s design, on every seed, as finite outward-facing geometry with real colliders', () => {
+    // Bugs this catches: a design drawn inside-out (lit from the wrong side, see-through with
+    // culling), and a non-finite, empty or skewed collider handed to the physics.
+    expect(MONUMENT_VARIANT_COUNT).toBe(9)
+    for (let kind = 0; kind < MONUMENT_VARIANT_COUNT; kind++) {
+      for (const seed of SEEDS) {
+        const shape = buildMonumentShape(placed(kind, seed), -1, slope)
+        const p = shape.position, n = shape.normal
+        const where = `design ${kind} seed ${seed}`
+        expect(p.length, where).toBeGreaterThan(900)
+        expect(p.length % 9, where).toBe(0)
+        expect(p.every(Number.isFinite) && n.every(Number.isFinite), where).toBe(true)
+        expect(shape.color.every(Number.isFinite) && shape.surf.every(Number.isFinite), where).toBe(true)
+        expect(shape.height, where).toBeGreaterThan(10)
+        let against = 0
+        for (let i = 0; i < p.length; i += 9) {
+          const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2]
+          const vx = p[i + 6] - p[i], vy = p[i + 7] - p[i + 1], vz = p[i + 8] - p[i + 2]
+          const gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx
+          // Every corner's shading normal lies on the side its triangle is wound to face.
+          for (let k = 0; k < 9; k += 3) if (gx * n[i + k] + gy * n[i + k + 1] + gz * n[i + k + 2] <= 0) against++
+        }
+        expect(against, where).toBe(0)
+        expect(shape.colliders.length, where).toBeGreaterThan(1)
+        for (const c of shape.colliders) {
+          expect([...c.p, ...c.h, ...(c.q ?? [0, 0, 0, 1])].every(Number.isFinite), where).toBe(true)
+          expect(c.h[0], where).toBeGreaterThan(0)
+          expect(c.h[1], where).toBeGreaterThan(0)
+          if (c.kind === 'box') expect(c.h[2], where).toBeGreaterThan(0)
+          if (c.q) expect(Math.hypot(...c.q), where).toBeCloseTo(1, 5)
+        }
+      }
+    }
+  })
+
+  it('shapes each design from the seed, and the same seed always gives the same landmark', () => {
+    // Bugs this catches: a design that ignores the planet's seed (every world of a kind gets
+    // the same landmark), and one that differs between two builds of one world, which would
+    // put its colliders somewhere else for each player in a room.
+    const print = (kind: number, seed: number): string => {
+      const s = buildMonumentShape(placed(kind, seed), -1, slope)
+      let sum = 0
+      for (let i = 0; i < s.position.length; i++) sum += s.position[i] * ((i % 7) + 1)
+      const col = s.colliders.map(c => [...c.p, ...c.h, ...(c.q ?? [])].map(v => v.toFixed(3)).join(',')).join(';')
+      return `${s.position.length}|${sum.toFixed(1)}|${col}`
+    }
+    for (let kind = 0; kind < MONUMENT_VARIANT_COUNT; kind++) {
+      const prints = SEEDS.map(seed => print(kind, seed))
+      expect(new Set(prints).size, `design ${kind} varies with the seed`).toBe(SEEDS.length)
+      expect(new Set(prints.map(x => x.split('|')[2])).size, `design ${kind} colliders vary with the seed`).toBe(SEEDS.length)
+      expect(print(kind, SEEDS[1]), `design ${kind} repeats`).toBe(prints[1])
+    }
+  })
+
+  it('draws the world\'s own design unless another is asked for, and clears room for its paving', () => {
+    // Bugs this catches: a world drawing another world's landmark by default, and trees or
+    // ground cover standing in the paving because the clearing is smaller than the design.
+    for (let kind = 0; kind < MONUMENT_VARIANT_COUNT; kind++) {
+      expect(resolveMonumentVariant(-1, kind)).toBe(kind)
+      expect(resolveMonumentVariant(Number.NaN, kind)).toBe(kind)
+      expect(resolveMonumentVariant(3, kind)).toBe(3)
+      expect(ARCHETYPE_RADIUS[kind]).toBeGreaterThanOrEqual(MONUMENT_PAVING_RADIUS[kind] + 0.7)
+      const own = buildMonumentShape(placed(kind, 9), -1)
+      expect(own.position).toEqual(buildMonumentShape(placed(kind, 9), kind).position)
+    }
+    expect(resolveMonumentVariant(99, 2)).toBe(8)
+  })
+
+  it('places every monolith remotely beyond the visible horizon of spawn and varies locations by seed', () => {
+    // Bugs this catches: monoliths placed within eyesight of the spawn pad instead of encouraging
+    // remote exploration across each planet, or pinned to the same coordinates on every seed.
+    const checkSeeds = [1, 7, 17, 42, 888]
+    const all8Guaranteed = new Set(['volcanic', 'desert', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp'])
+    let all8Passed = 0
+    for (const planet of PLANETS) {
+      const coords = new Set<string>()
+      for (const seed of checkSeeds) {
+        applyPlanet(planet.id, seed)
+        const d = sharedTerrain(seed, currentTerrainSettings())
+        const s = new HeightSampler(d)
+        const m = d.monument!
+        expect(m, `${planet.id} seed ${seed} places a monument`).toBeTruthy()
+        const h = (ARCHETYPE_MAX_HEIGHT[m.kind] ?? 48) * m.scale
+        let minPadDist = Infinity
+        let pad0Dist = Infinity
+        let pad0Horizon = 0
+        let all8Clear = true
+        for (let pi = 0; pi < d.layout.spawns.length; pi++) {
+          const pad = d.layout.spawns[pi]
+          const dp = Math.hypot(wrapDelta(m.x, pad.x, d.size), wrapDelta(m.z, pad.z, d.size))
+          const horizon = monumentHorizonDistance(d.size, s.heightAt(pad.x, pad.z), m.y, h, m.radius)
+          if (pi === 0) {
+            pad0Dist = dp
+            pad0Horizon = horizon
+          }
+          if (dp <= horizon) all8Clear = false
+          if (dp < minPadDist) minPadDist = dp
+        }
+        expect(pad0Dist, `${planet.id} seed ${seed} clears Spawn Pad 0 horizon`).toBeGreaterThan(pad0Horizon)
+        if (all8Guaranteed.has(planet.id)) {
+          expect(all8Clear, `${planet.id} seed ${seed} clears all 8 spawn pad horizons (minPadDist=${minPadDist.toFixed(0)})`).toBe(true)
+        }
+        if (all8Clear) all8Passed++
+        coords.add(`${Math.round(m.x)},${Math.round(m.z)}`)
+      }
+      expect(coords.size, `${planet.id} places monuments in distinct locations across seeds`).toBe(checkSeeds.length)
+    }
+    expect(all8Passed).toBeGreaterThanOrEqual(PLANETS.length * checkSeeds.length * 0.95)
     applyPlanet('volcanic', 1)
   })
 })

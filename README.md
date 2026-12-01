@@ -140,6 +140,7 @@ Other switches for this visit:
 | `?water=1` | `1` | Turn on everything the Water Lab built: a water sea, fords, waves, sinking, the underwater camera, ripples and spray. |
 | `?daydream=S` | seconds, `0` for never | Seconds without input before Daydream drives for you. |
 | `?v=VERSION` | a frozen release, such as `26.11.1503` | Serve that accepted release exactly, with its own models and pictures. Invite links keep it. |
+| `?monumentVariant=N` | `-1` to `8` | Draw another world's landmark design on this one for the visit: `0` Cleft, `1` Gnomon, `2` Oculus, `3` Tidal Arch, `4` Spire, `5` Shard Crown, `6` Keystone Span, `7` Astrolabe, `8` Dolmen Sanctum. `-1`, the default, is the world's own. The World setting changes it live. |
 | `?twins=1` | `1` | Preview a private, link-shareable companion beside each public lobby planet. |
 | `?voiceec=0` | `0` | Voice diagnostics: ask for the microphone with echo cancellation off (headphone tests). |
 | `?voiceout=element` | `element` | Voice diagnostics: play received speech through a plain audio element at a fixed level instead of the game's spatial mix. |

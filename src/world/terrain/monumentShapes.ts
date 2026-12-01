@@ -1,0 +1,973 @@
+/**
+ * The landmark's nine designs, one per world (`terrain.look` 0..8), as plain arrays: positions,
+ * normals, colours, a surface channel and primitive colliders. No Three.js, DOM or Rapier
+ * imports, so a design can be built and checked in a headless test, and MonumentSystem.ts only
+ * wraps the result.
+ *
+ * Nothing here is a stored mesh. Each design is a function of the placement's seed, which is
+ * derived from the world's: proportions, angles, counts and inlay rhythm all come off the
+ * seed's dice, and the colliders are laid along the same frames the surface is swept on.
+ *
+ * Everything is a sweep: a profile polygon carried along a row of frames. Normals are crisp
+ * across the profile's edges (bevels, flutes, steps) and optionally smooth along the sweep
+ * (a ring's curve). Winding is settled once per sweep against the frame centres, so a sweep
+ * cannot come out inside-out whichever way its frames happen to be handed.
+ *
+ * Local units are metres before `placement.scale`; +Y is up and 0 is the placement's ground
+ * height. Every mass runs 7 m below that, and the paving round it is draped over the real
+ * ground, so nothing floats or is buried on a slope and the ground stays the only floor.
+ */
+import type { MonumentPlacement } from './monumentLayout'
+import { rng } from './noise'
+import { paletteFor } from './palettes'
+
+/** In `terrain.look` order: the design at index k belongs to world look k. */
+export const MONUMENT_VARIANT_NAMES = ['Cleft', 'Gnomon', 'Oculus', 'Tidal Arch', 'Spire', 'Shard Crown', 'Keystone Span', 'Astrolabe', 'Dolmen Sanctum'] as const
+export const MONUMENT_VARIANT_COUNT = MONUMENT_VARIANT_NAMES.length
+
+type V3 = readonly [number, number, number]
+type RGB = readonly [number, number, number]
+type Profile = readonly (readonly [number, number])[]
+
+/** A profile point (a, b) lands at `o + u * a + v * b`; u and v carry any scale or mitre. */
+interface Frame { o: V3; u: V3; v: V3 }
+/**
+ * Colour (linear), glow 0..1 (accent emissive inlay), gloss 0..1 (polished obsidian) and
+ * course 0..1 (hairline masonry joints, drawn by the material).
+ */
+interface Paint { c: RGB; glow?: number; gloss?: number; course?: number }
+/**
+ * Paint for profile edge `edge` at `t` (0 at the first frame, 1 at the last) on segment `seg`
+ * of the sweep. A paint that reads only `seg` is crisp along the sweep; one that reads `t`
+ * blends. A cap asks with edge -1 and seg -1.
+ */
+type PaintFn = (edge: number, t: number, seg: number) => Paint
+
+interface SweepOptions {
+  smoothAlong?: boolean
+  smoothAround?: boolean
+  capStart?: boolean
+  capEnd?: boolean
+}
+
+/** A primitive collider in local metres. `cyl` reads h as [radius, half height, unused]. */
+export interface MonumentCollider {
+  kind: 'box' | 'cyl'
+  p: V3
+  h: V3
+  /** Local rotation (x, y, z, w); identity when absent. */
+  q?: readonly [number, number, number, number]
+}
+
+export interface MonumentShape {
+  position: Float32Array
+  normal: Float32Array
+  color: Float32Array
+  /** Three floats a vertex: glow, gloss, course. */
+  surf: Float32Array
+  colliders: MonumentCollider[]
+  /** Top of the design above the placement's ground, metres, scale applied. */
+  height: number
+}
+
+/** Ground height at a local point (unscaled metres), relative to the placement's ground. */
+export type GroundFn = (lx: number, lz: number) => number
+
+const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k]
+const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const unit = (a: V3): V3 => {
+  const l = Math.hypot(a[0], a[1], a[2])
+  return l > 1e-9 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 1, 0]
+}
+
+const toLinear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+const rgb = (hex: number): RGB => [toLinear(((hex >> 16) & 255) / 255), toLinear(((hex >> 8) & 255) / 255), toLinear((hex & 255) / 255)]
+const mixc = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+
+/** Rotation taking the local axes onto a right-handed orthonormal basis (x, y, z). */
+function basisQuat(x: V3, y: V3, z: V3): [number, number, number, number] {
+  const m00 = x[0], m01 = y[0], m02 = z[0]
+  const m10 = x[1], m11 = y[1], m12 = z[1]
+  const m20 = x[2], m21 = y[2], m22 = z[2]
+  const tr = m00 + m11 + m22
+  if (tr > 0) {
+    const s = 0.5 / Math.sqrt(tr + 1)
+    return [(m21 - m12) * s, (m02 - m20) * s, (m10 - m01) * s, 0.25 / s]
+  }
+  if (m00 > m11 && m00 > m22) {
+    const s = 2 * Math.sqrt(1 + m00 - m11 - m22)
+    return [0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s]
+  }
+  if (m11 > m22) {
+    const s = 2 * Math.sqrt(1 + m11 - m00 - m22)
+    return [(m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s]
+  }
+  const s = 2 * Math.sqrt(1 + m22 - m00 - m11)
+  return [(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s]
+}
+
+class ShapeBuilder {
+  readonly pos: number[] = []
+  readonly nor: number[] = []
+  readonly col: number[] = []
+  readonly surf: number[] = []
+  readonly colliders: MonumentCollider[] = []
+  top = 0
+
+  private vert(p: V3, n: V3, paint: Paint): void {
+    this.pos.push(p[0], p[1], p[2])
+    this.nor.push(n[0], n[1], n[2])
+    this.col.push(paint.c[0], paint.c[1], paint.c[2])
+    this.surf.push(paint.glow ?? 0, paint.gloss ?? 0, paint.course ?? 0)
+    if (p[1] > this.top) this.top = p[1]
+  }
+
+  /** One flat triangle whose normal is turned to face `facing`. */
+  private flatTri(a: V3, b: V3, c: V3, facing: V3, paint: Paint): void {
+    const raw = cross(sub(b, a), sub(c, a))
+    if (Math.hypot(raw[0], raw[1], raw[2]) < 1e-10) return
+    let n = unit(raw)
+    if (dot(n, facing) < 0) {
+      n = mul(n, -1)
+      const s = b; b = c; c = s
+    }
+    this.vert(a, n, paint); this.vert(b, n, paint); this.vert(c, n, paint)
+  }
+
+  /**
+   * Carry `profile` along `frames`. The profile must be star-shaped about its origin (every
+   * point visible from (0, 0)), which is what lets one vote settle the winding of the sweep.
+   */
+  sweep(frames: readonly Frame[], profile: Profile, paint: PaintFn, o: SweepOptions = {}): this {
+    const F = frames.length, P = profile.length, segs = F - 1
+    const pts: V3[][] = frames.map(f => profile.map(([a, b]) => add(f.o, add(mul(f.u, a), mul(f.v, b)))))
+    const N: V3[][] = []
+    let vote = 0
+    for (let s = 0; s < segs; s++) {
+      const ref = mul(add(frames[s].o, frames[s + 1].o), 0.5)
+      const row: V3[] = []
+      for (let e = 0; e < P; e++) {
+        const e1 = (e + 1) % P
+        const a = pts[s][e], b = pts[s][e1], c = pts[s + 1][e1], d = pts[s + 1][e]
+        const raw = cross(sub(c, a), sub(d, b))
+        const centre = mul(add(add(a, b), add(c, d)), 0.25)
+        vote += dot(raw, sub(centre, ref))
+        row.push(Math.hypot(raw[0], raw[1], raw[2]) < 1e-10 ? [0, 0, 0] : unit(raw))
+      }
+      N.push(row)
+    }
+    const flip = vote < 0
+    if (flip) for (const row of N) for (let e = 0; e < P; e++) row[e] = mul(row[e], -1)
+
+    const normalAt = (f: number, p: number, s: number, e: number): V3 => {
+      const s0 = o.smoothAlong ? Math.max(0, f - 1) : s
+      const s1 = o.smoothAlong ? Math.min(segs - 1, f) : s
+      const e0 = o.smoothAround ? (p - 1 + P) % P : e
+      const e1 = o.smoothAround ? p : e
+      let n: V3 = [0, 0, 0]
+      for (const ss of s0 === s1 ? [s0] : [s0, s1]) for (const ee of e0 === e1 ? [e0] : [e0, e1]) n = add(n, N[ss][ee])
+      return Math.hypot(n[0], n[1], n[2]) < 1e-9 ? N[s][e] : unit(n)
+    }
+    for (let s = 0; s < segs; s++) {
+      const t0 = s / segs, t1 = (s + 1) / segs
+      for (let e = 0; e < P; e++) {
+        const face = N[s][e]
+        if (face[0] === 0 && face[1] === 0 && face[2] === 0) continue
+        const e1 = (e + 1) % P
+        const p0 = paint(e, t0, s), p1 = paint(e, t1, s)
+        const A: [V3, V3, Paint] = [pts[s][e], normalAt(s, e, s, e), p0]
+        const B: [V3, V3, Paint] = [pts[s][e1], normalAt(s, e1, s, e), p0]
+        const C: [V3, V3, Paint] = [pts[s + 1][e1], normalAt(s + 1, e1, s, e), p1]
+        const D: [V3, V3, Paint] = [pts[s + 1][e], normalAt(s + 1, e, s, e), p1]
+        for (const [x, y, z] of flip ? [[A, C, B], [A, D, C]] : [[A, B, C], [A, C, D]]) {
+          // A quad that tapers to a point leaves one sliver triangle with no area: skip it.
+          const area = cross(sub(y[0], x[0]), sub(z[0], x[0]))
+          if (Math.hypot(area[0], area[1], area[2]) < 1e-10) continue
+          this.vert(...x); this.vert(...y); this.vert(...z)
+        }
+      }
+    }
+    const cap = (f: number, away: number, t: number): void => {
+      const facing = sub(frames[f].o, frames[away].o)
+      for (let e = 0; e < P; e++) this.flatTri(frames[f].o, pts[f][e], pts[f][(e + 1) % P], facing, paint(-1, t, -1))
+    }
+    if (o.capStart) cap(0, 1, 0)
+    if (o.capEnd) cap(F - 1, F - 2, 1)
+    return this
+  }
+
+  /**
+   * Paving draped over the real ground: rings of stone 0.16 m above it out to radius R, one
+   * hairline circle of inlay at `circle`, a ring of 24 hairline hour marks outside that, and a
+   * rim that dips under the soil. It has no collider: the ground under it is the floor.
+   */
+  drape(R: number, circle: number, ground: GroundFn, stone: RGB, rim: RGB, inlay: RGB): this {
+    const lift = 0.16, hair = 0.14
+    const marks: [number, number] = [circle + 0.6, circle + 1.35]
+    // 192 columns round, with two extra edges at each hour so its mark is `hair` wide.
+    const angles: number[] = []
+    const marked: boolean[] = []
+    const halfMark = hair / 2 / ((marks[0] + marks[1]) / 2)
+    for (let k = 0; k < 192; k++) {
+      const a = (k / 192) * Math.PI * 2
+      if (k % 8 === 0) {
+        angles.push(a - halfMark, a + halfMark)
+        marked.push(true, false)
+      } else {
+        angles.push(a)
+        marked.push(false)
+      }
+    }
+    const segs = angles.length
+    const special = [circle, circle + hair, marks[0], marks[1], R - 0.55, R, R + 0.7]
+    const radii = [...special]
+    for (let r = 1; r < R - 0.55; r += 1) if (special.every(x => Math.abs(x - r) > 0.3)) radii.push(r)
+    radii.sort((x, y) => x - y)
+    const point = (r: number, k: number): [V3, V3] => {
+      const x = Math.cos(angles[k]) * r, z = Math.sin(angles[k]) * r
+      const y = ground(x, z) + (r > R ? -0.3 : lift)
+      const n = unit([ground(x - 0.4, z) - ground(x + 0.4, z), 0.8, ground(x, z - 0.4) - ground(x, z + 0.4)])
+      return [[x, y, z], n]
+    }
+    const centre: [V3, V3] = [[0, ground(0, 0) + lift, 0], [0, 1, 0]]
+    let inner: [V3, V3][] = []
+    let from = 0
+    for (let i = 0; i < radii.length; i++) {
+      const r = radii[i], mid = (from + r) / 2
+      const outer: [V3, V3][] = []
+      for (let k = 0; k < segs; k++) outer.push(point(r, k))
+      for (let k = 0; k < segs; k++) {
+        const k1 = (k + 1) % segs
+        let paint: Paint
+        if (mid > circle && mid < circle + hair) paint = { c: inlay, glow: 0.8, gloss: 0.3 }
+        else if (mid > marks[0] && mid < marks[1] && marked[k]) paint = { c: inlay, glow: 0.55, gloss: 0.3 }
+        else if (mid > R - 0.55) paint = { c: rim, gloss: 0.05 }
+        else paint = { c: mixc(stone, rim, i % 2 === 0 ? 0 : 0.14), gloss: 0.08 }
+        if (i === 0) {
+          this.vert(...centre, paint); this.vert(...outer[k1], paint); this.vert(...outer[k], paint)
+        } else {
+          this.vert(...inner[k], paint); this.vert(...outer[k1], paint); this.vert(...outer[k], paint)
+          this.vert(...inner[k], paint); this.vert(...inner[k1], paint); this.vert(...outer[k1], paint)
+        }
+      }
+      inner = outer
+      from = r
+    }
+    return this
+  }
+
+  box(p: V3, h: V3, axes?: readonly [V3, V3, V3]): this {
+    this.colliders.push({ kind: 'box', p, h, q: axes ? basisQuat(axes[0], axes[1], axes[2]) : undefined })
+    return this
+  }
+
+  /**
+   * Colliders for a swept bar, from the frames it was swept on: one box a segment, lying along
+   * the chord, turned with the section and sized by the frames' own scale. `ha` and `hb` are the
+   * profile's half sizes. Segments wholly below `minY` are left out.
+   */
+  beams(frames: readonly Frame[], ha: number, hb: number, minY = -1.5): this {
+    for (let i = 0; i < frames.length - 1; i++) {
+      const A = frames[i], B = frames[i + 1]
+      if (A.o[1] < minY && B.o[1] < minY) continue
+      const chord = sub(B.o, A.o), length = Math.hypot(chord[0], chord[1], chord[2])
+      if (length < 1e-6) continue
+      const y = unit(chord)
+      const um = mul(add(A.u, B.u), 0.5), vm = mul(add(A.v, B.v), 0.5)
+      // The section's own axis, with any mitre or shear along the chord taken out.
+      const across = sub(um, mul(y, dot(um, y)))
+      const wide = Math.hypot(across[0], across[1], across[2])
+      if (wide < 1e-6) continue
+      const x = unit(across), z = cross(x, y)
+      this.box(mul(add(A.o, B.o), 0.5), [Math.max(0.05, ha * wide), length / 2 + 0.04, Math.max(0.05, hb * Math.abs(dot(vm, z)))], [x, y, z])
+    }
+    return this
+  }
+
+  /** An upright cylinder from y0 to y1. */
+  cyl(x: number, z: number, y0: number, y1: number, radius: number): this {
+    this.colliders.push({ kind: 'cyl', p: [x, (y0 + y1) / 2, z], h: [radius, (y1 - y0) / 2, 0] })
+    return this
+  }
+}
+
+/** A horizontal frame at height y, scaled and turned about the vertical. */
+function level(x: number, y: number, z: number, sx: number, sz: number, turn = 0): Frame {
+  const c = Math.cos(turn), s = Math.sin(turn)
+  return { o: [x, y, z], u: [c * sx, 0, s * sx], v: [-s * sz, 0, c * sz] }
+}
+
+/** A regular polygon; with `inner` below 1 every other point is pulled in, cutting V flutes. */
+function polygon(points: number, inner = 1): Profile {
+  const out: [number, number][] = []
+  for (let k = 0; k < points; k++) {
+    const a = (k / points) * Math.PI * 2, r = inner < 1 && k % 2 === 1 ? inner : 1
+    out.push([Math.cos(a) * r, Math.sin(a) * r])
+  }
+  return out
+}
+
+const SQUARE: Profile = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+
+/**
+ * A chamfered bar section, `ha` by `hb` half sizes, with a strip `g` wide down the middle of
+ * each `a` face for an inlay. Edges: 0 the -b face, 2..4 the +a face (3 its inlay), 6 the +b
+ * face, 8..10 the -a face (9 its inlay); the odd ones between are chamfers (7 and 11 flank the
+ * -a face). Turning it half way round maps it onto itself, which the Oculus's twist relies on.
+ */
+function bar(ha: number, hb: number, c: number, g: number): Profile {
+  return [
+    [-ha + c, -hb], [ha - c, -hb],
+    [ha, -hb + c], [ha, -g], [ha, g], [ha, hb - c],
+    [ha - c, hb], [-ha + c, hb],
+    [-ha, hb - c], [-ha, g], [-ha, -g], [-ha, -hb + c],
+  ]
+}
+const BAR_CHAMFERS = new Set([1, 5, 7, 11])
+
+/**
+ * Frames for a bar carried along a bent line that lies in the plane square to `v`. At a bend
+ * the section is stretched along the bisector, so the faces of the two legs meet in one mitre.
+ * A profile's +a side faces `cross(direction, v)`.
+ */
+function mitred(points: readonly V3[], v: V3): Frame[] {
+  const side: V3[] = []
+  for (let i = 0; i < points.length - 1; i++) side.push(unit(cross(unit(sub(points[i + 1], points[i])), v)))
+  return points.map((o, i): Frame => {
+    const before = side[Math.max(0, i - 1)], after = side[Math.min(side.length - 1, i)]
+    const bisector = unit(add(before, after))
+    return { o, u: mul(bisector, 1 / Math.max(0.35, dot(bisector, before))), v }
+  })
+}
+
+/**
+ * Steps from 0 to 1 with a pair of extra stops `half` either side of each centre, so a sweep
+ * gets one hairline segment there. `tick[j]` is the centre that segment j lies on, or -1.
+ */
+function tickedSteps(steps: number, centres: readonly number[], half: number): { t: number[]; tick: number[] } {
+  const t: number[] = []
+  for (let k = 0; k <= steps; k++) {
+    const x = k / steps
+    if (k === 0 || k === steps || centres.every(c => Math.abs(c - x) > half * 2.5)) t.push(x)
+  }
+  const used = centres.filter(c => c - half * 2.5 > 0 && c + half * 2.5 < 1)
+  for (const c of used) t.push(c - half, c + half)
+  t.sort((x, y) => x - y)
+  const tick: number[] = []
+  for (let j = 0; j < t.length - 1; j++) {
+    const mid = (t[j] + t[j + 1]) / 2
+    tick.push(t[j + 1] - t[j] < half * 2.2 ? used.findIndex(c => Math.abs(mid - c) < half * 0.6) : -1)
+  }
+  return { t, tick }
+}
+
+/** Turn a point or direction about the X axis. */
+const aboutX = (p: V3, angle: number): V3 => {
+  const c = Math.cos(angle), s = Math.sin(angle)
+  return [p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c]
+}
+
+const rad = (degrees: number): number => (degrees * Math.PI) / 180
+const clamp = (x: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, x))
+
+/** The seed's dice: every design draws its proportions, counts and angles from these. */
+function dice(seed: number): { f: (lo: number, hi: number) => number; i: (lo: number, hi: number) => number; sign: () => number } {
+  const next = rng(seed)
+  return {
+    f: (lo, hi) => lo + (hi - lo) * next(),
+    i: (lo, hi) => Math.min(hi, lo + Math.floor(next() * (hi - lo + 1))),
+    sign: () => (next() < 0.5 ? -1 : 1),
+  }
+}
+
+interface Colours {
+  /** Dark basalt, tinted by the biome: the body of the dark designs. */
+  body: RGB
+  /** Polished near-black glass. */
+  obsidian: RGB
+  /** The biome's pale dressed stone. */
+  pale: RGB
+  /** The paving, and its darker alternate rings and rim. */
+  paving: RGB
+  rim: RGB
+  /** The inlay's own colour; its light is added by the material. */
+  inlay: RGB
+}
+
+const DEEP = -7
+
+/**
+ * How far each design's paving reaches, local metres, before its 0.7 m buried rim. The
+ * layout's clearing radius (ARCHETYPE_RADIUS in monumentLayout.ts) has to cover it.
+ */
+export const MONUMENT_PAVING_RADIUS: readonly number[] = [14, 13.9, 13.5, 13, 14, 13.5, 14.2, 13.2, 12.9]
+
+type Design = (b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number, R: number) => void
+
+/**
+ * 0 Volcanic, the Cleft: one dark monolith, cut once obliquely across its top and then split
+ * down the middle. The facing walls are polished and carry a broken line of ember each. The
+ * seed sets the width of the cleft, the slant of the cut, how unequal the halves are, the
+ * steps at their feet and the rhythm of the ember.
+ */
+const cleft: Design = (b, C, ground, seed, R) => {
+  const d = dice(seed)
+  const gap = d.f(2.2, 3), D = d.f(4.2, 5.4), crown = d.f(33, 42)
+  const acrossSlope = d.sign() * d.f(0.3, 0.7), depthSlope = d.f(-0.4, 0.15)
+  const thick = [d.f(2.5, 3.5), d.f(2.5, 3.5)], outer = [d.f(0.25, 0.5), d.f(0.25, 0.5)]
+  const tiers = d.i(1, 3), dash = d.f(2.2, 6), duty = d.f(0.5, 0.82)
+  b.drape(R, 11.9, ground, C.paving, C.rim, C.inlay)
+  const yl = crown - 11, levels = 40, topT = 0.68, topD = 0.74
+  const st = (y: number): number => 1 - 0.18 * clamp((y - DEEP) / (yl - DEEP), 0, 1) ** 1.3
+  const sd = (y: number): number => 1 - 0.14 * clamp((y - DEEP) / (yl - DEEP), 0, 1) ** 1.3
+  for (const side of [-1, 1]) {
+    const T = thick[side < 0 ? 0 : 1], of = outer[side < 0 ? 0 : 1], inset = 0.4 * T
+    const profile: Profile = [[-inset, -D], [-inset, -0.13], [-inset, 0.13], [-inset, D], [T - inset, D * of], [T - inset, -D * of]]
+    const frames: Frame[] = []
+    const ys: number[] = []
+    for (let i = 0; i <= levels; i++) {
+      const y = DEEP + ((yl - DEEP) * i) / levels
+      ys.push(y)
+      frames.push({ o: [side * (gap + inset * st(y)), y, 0], u: [side * st(y), 0, 0], v: [0, 0, sd(y)] })
+    }
+    // The top is one plane across both halves, so they read as a single stone.
+    const ox = side * (gap + inset * topT)
+    frames.push({ o: [ox, crown + acrossSlope * ox, 0], u: [side * topT, acrossSlope * side * topT, 0], v: [0, depthSlope * topD, topD] })
+    ys.push(crown)
+    b.sweep(frames, profile, (e, t, seg) => {
+      if (e === 1) {
+        const y = seg < 0 ? crown : (ys[seg] + ys[seg + 1]) / 2
+        const lit = y / dash - Math.floor(y / dash) < duty
+        return { c: C.inlay, glow: lit ? 0.35 + 0.65 * t : 0.06, gloss: 0.4 }
+      }
+      if (e === 0 || e === 2) return { c: C.obsidian, gloss: 0.9 }
+      if (e === -1) return { c: C.obsidian, gloss: 0.7 }
+      return { c: mixc(C.body, C.pale, 0.03 + 0.07 * t), gloss: 0.22, course: 1 }
+    }, { smoothAlong: true, capEnd: true })
+    // Two boxes across the tapering section, in three lifts.
+    const top = crown + acrossSlope * side * (gap + T * 0.4) - 0.8
+    for (const [y0, y1] of [[-2, yl * 0.4], [yl * 0.4, yl], [yl, top]]) {
+      const ym = (y0 + y1) / 2, kt = y0 >= yl ? 0.76 : st(ym), kd = y0 >= yl ? 0.8 : sd(ym)
+      for (const f of [0.25, 0.75]) {
+        b.box([side * (gap + T * kt * f), ym, 0], [T * kt * 0.25, (y1 - y0) / 2, D * kd * (1 - (1 - of) * f)])
+      }
+    }
+    // Steps at the foot, set back from the cleft so the way through stays clear.
+    const steps: Frame[] = []
+    for (let k = 0; k < tiers; k++) {
+      const out = 0.7 * (tiers - k), h = 0.6 * (k + 1), hx = (T + out - 0.25) / 2
+      const cx = side * (gap + 0.25 + hx)
+      if (k === 0) steps.push(level(cx, DEEP, 0, hx, D + out))
+      else steps.push(level(cx, h - 0.6, 0, hx, D + out))
+      steps.push(level(cx, h, 0, hx, D + out))
+      b.box([cx, (h - 2) / 2, 0], [hx, (h + 2) / 2, D + out])
+    }
+    b.sweep(steps, SQUARE, () => ({ c: mixc(C.body, C.paving, 0.5), gloss: 0.12, course: 0.4 }), { capEnd: true })
+  }
+}
+
+/**
+ * 1 Desert, the Gnomon: a sundial the size of a hill. A pale blade climbs to a needle point
+ * above its upright; a dark graduated bowl hangs across it at right angles, lifted until
+ * neither horn nor belly cuts into a dune. The seed sets the blade's inclination, the bowl's
+ * sweep and graduations, and the fin behind the upright.
+ */
+const gnomon: Design = (b, C, ground, seed, R) => {
+  const d = dice(seed)
+  const foot: V3 = [0, 0, -d.f(9.5, 11)], apex: V3 = [0, d.f(23, 30), d.f(7, 9)]
+  const sweepAngle = rad(d.f(68, 104)), Rb = d.f(8.8, 10.2), notches = d.i(9, 25)
+  const finShare = d.f(0.3, 0.7), finReach = d.f(1.4, 3.2)
+  b.drape(R, 11.6, ground, C.paving, C.rim, C.inlay)
+  const X: V3 = [1, 0, 0]
+  const along = unit(sub(apex, foot))
+  /** Up and out of the blade's back, in its own plane. */
+  const back: V3 = [0, along[2], -along[1]]
+  const ha = 1.15, hb = 1.3
+  const blade = mitred([sub(foot, mul(along, -DEEP / along[1])), apex, [0, DEEP, apex[2]]], X)
+  b.sweep(blade, bar(ha, hb, 0.22, 0.1), e => {
+    if (e === 9) return { c: C.inlay, glow: 1, gloss: 0.4 }
+    if (BAR_CHAMFERS.has(e)) return { c: mixc(C.pale, C.body, 0.35), gloss: 0.2 }
+    return { c: C.pale, gloss: 0.1, course: 1 }
+  })
+  b.beams(blade, ha, hb)
+
+  // The counter-fin: a thin buttress down the back of the upright.
+  const finTop = apex[1] * finShare, reach = Math.min(finReach, 11.4 - apex[2] - ha)
+  const finLength = (y: number): number => reach * (1 - Math.max(0, y) / finTop)
+  const fin = [DEEP, 0, finTop].map(y => level(0, y, apex[2] + ha + finLength(y) / 2 - 0.1, 0.45, Math.max(0.02, finLength(y) / 2 + 0.1)))
+  b.sweep(fin, SQUARE, () => ({ c: mixc(C.pale, C.body, 0.35), gloss: 0.15, course: 1 }), { capEnd: true })
+  for (const [y0, y1] of [[-2, finTop * 0.45], [finTop * 0.45, finTop * 0.85]]) {
+    const l = finLength((y0 + y1) / 2 + (y1 - y0) / 4)
+    b.box([0, (y0 + y1) / 2, apex[2] + ha + l / 2], [0.45, (y1 - y0) / 2, l / 2])
+  }
+
+  // The bowl: an arc about a point on the blade, in the plane square to it. On flat ground its
+  // belly rests on the paving. On a slope the whole bowl slides up the blade until no part of
+  // its underside, horns included, is below the real ground.
+  const thick = 0.3, wide = 1.35
+  const radial = (phi: number): V3 => sub(mul(X, Math.sin(phi)), mul(back, Math.cos(phi)))
+  const centreAt = (lift: number): V3 => add(foot, mul(along, (-0.05 + (Rb + thick) * back[1] + lift) / along[1]))
+  let lift = 0
+  for (let pass = 0; pass < 4; pass++) {
+    const c = centreAt(lift)
+    let need = -Infinity
+    for (let i = 0; i <= 24; i++) {
+      const er = radial(-sweepAngle + (i / 24) * sweepAngle * 2)
+      for (const w of [-wide, 0, wide]) {
+        const p = add(add(c, mul(er, Rb + thick)), mul(along, w))
+        need = Math.max(need, ground(p[0], p[2]) - 0.05 - p[1])
+      }
+    }
+    lift = clamp(lift + need, -1.5, 9)
+  }
+  const centre = centreAt(lift)
+  const { t: stops, tick } = tickedSteps(48, Array.from({ length: notches }, (_, j) => (j + 0.5) / notches), 0.07 / (Rb * sweepAngle * 2))
+  const frameAt = (t: number): Frame => {
+    const er = radial(-sweepAngle + t * sweepAngle * 2)
+    return { o: add(centre, mul(er, Rb)), u: er, v: along }
+  }
+  b.sweep(stops.map(frameAt), bar(thick, wide, 0.1, 0.09), (e, _t, seg) => {
+    if (e === 9 || (seg >= 0 && tick[seg] >= 0 && !BAR_CHAMFERS.has(e))) return { c: C.inlay, glow: 1, gloss: 0.4 }
+    return { c: C.obsidian, gloss: BAR_CHAMFERS.has(e) ? 0.9 : 0.75 }
+  }, { smoothAlong: true, capStart: true, capEnd: true })
+  b.beams(Array.from({ length: 15 }, (_, k) => frameAt(k / 14)), thick, wide, -30)
+}
+
+/**
+ * 2 Alpine, the Oculus: a single great ring standing on edge, wide enough to drive through.
+ * Its square section turns on the way round, so two hairlines of frost wind over the crown.
+ * The seed sets the ring's radius, how many half turns the section makes and which way, the
+ * depth of its chamfers, a slight lean and the width of the hairlines.
+ */
+const oculus: Design = (b, C, ground, seed, R) => {
+  const d = dice(seed)
+  const radius = d.f(11.2, 14), turns = d.i(1, 3) * d.sign(), lean = rad(d.f(-7, 7)), sink = d.f(3.1, 3.7)
+  const half = Math.min(d.f(1.15, 1.5), 1.15 + (radius - 11.2) * 0.14)
+  const chamfer = half * d.f(0.18, 0.42), hair = d.f(0.07, 0.12)
+  b.drape(R, 4.2, ground, C.paving, C.rim, C.inlay)
+  const cy = radius - sink
+  const frameAt = (s: number): Frame => {
+    // Starts and ends at the buried foot of the ring, where the join cannot be seen.
+    const phi = -Math.PI / 2 + s * Math.PI * 2, twist = s * Math.PI * turns
+    const er: V3 = [Math.cos(phi), Math.sin(phi), 0], ez: V3 = [0, 0, 1]
+    const ct = Math.cos(twist), st = Math.sin(twist)
+    return {
+      o: aboutX([er[0] * radius, cy + er[1] * radius, 0], lean),
+      u: aboutX(add(mul(er, ct), mul(ez, st)), lean),
+      v: aboutX(add(mul(er, -st), mul(ez, ct)), lean),
+    }
+  }
+  const steps = 132
+  b.sweep(Array.from({ length: steps + 1 }, (_, i) => frameAt(i / steps)), bar(half, half, chamfer, hair), e => {
+    if (e === 3 || e === 9) return { c: C.inlay, glow: 1, gloss: 0.4 }
+    if (BAR_CHAMFERS.has(e)) return { c: C.obsidian, gloss: 0.85 }
+    return { c: mixc(C.body, C.pale, 0.06), gloss: 0.3 }
+  }, { smoothAlong: true })
+  b.beams(Array.from({ length: 29 }, (_, i) => frameAt(i / 28)), half, half)
+}
+
+/** A bar section whose +a face carries one glowing strip per entry of `strips` (b centres). */
+function crestBar(hb: number, c: number, strips: readonly number[], g: number): { profile: Profile; glow: Set<number>; chamfer: Set<number> } {
+  const profile: [number, number][] = [[-1 + c, -hb], [1 - c, -hb], [1, -hb + c]]
+  const glow = new Set<number>(), chamfer = new Set<number>([1])
+  for (const s of strips) {
+    glow.add(profile.length)
+    profile.push([1, s - g], [1, s + g])
+  }
+  chamfer.add(profile.length)
+  profile.push([1, hb - c], [1 - c, hb])
+  chamfer.add(profile.length)
+  profile.push([-1 + c, hb], [-1, hb - c])
+  chamfer.add(profile.length)
+  profile.push([-1, -hb + c])
+  return { profile, glow, chamfer }
+}
+
+/**
+ * 3 Archipelago, the Tidal Arch: crescent ribs of stone, deep at the crown and fine at the
+ * feet, arching over a tideway wide enough to drive along. Each carries a crest of aqua light.
+ * The seed sets how many ribs there are, how high they arch for their span, how far they fan
+ * apart and whether the crest runs as one line or two.
+ */
+const tidalArch: Design = (b, C, ground, seed, R) => {
+  const d = dice(seed)
+  const ribs = d.i(2, 4), span = d.f(13, 17), H = clamp(span * d.f(0.72, 1.15), 11, 18)
+  const flare = rad(d.f(6, 20)), split = d.f(0, 1) < 0.5, growth = d.f(-0.12, 0.14), spacing = d.f(2.8, 3.6)
+  b.drape(R, 5.2, ground, C.paving, C.rim, C.inlay)
+  const { profile, glow, chamfer } = crestBar(0.75, 0.16, split ? [-0.36, 0.36] : [0], 0.1)
+  const ax = span / 2 + 0.55, steps = 56
+  for (let j = 0; j < ribs; j++) {
+    const k = j - (ribs - 1) / 2, z = k * spacing, tilt = ribs > 1 ? (flare * k) / ((ribs - 1) / 2) : 0
+    const h = H * (1 + growth * k), buried = Math.asin(Math.min(0.9, -DEEP / h))
+    const frameAt = (t: number): Frame => {
+      const a = -buried + t * (Math.PI + buried * 2), sin = Math.sin(a), cos = Math.cos(a)
+      const depth = 0.45 + 1.35 * Math.max(0, sin) ** 1.3
+      const o = aboutX([-ax * cos, h * sin, 0], tilt)
+      return { o: [o[0], o[1], o[2] + z], u: mul(aboutX(unit([-cos / ax, sin / h, 0]), tilt), depth), v: aboutX([0, 0, 1], tilt) }
+    }
+    const lift = (t: number): number => Math.sin(-buried + t * (Math.PI + buried * 2))
+    b.sweep(Array.from({ length: steps + 1 }, (_, i) => frameAt(i / steps)), profile, (e, t) => {
+      if (glow.has(e)) return { c: C.inlay, glow: clamp(lift(t) * 1.6, 0, 1), gloss: 0.4 }
+      if (chamfer.has(e)) return { c: C.obsidian, gloss: 0.8 }
+      return { c: mixc(C.body, C.pale, 0.2 + 0.1 * Math.max(0, lift(t))), gloss: 0.2, course: 0.6 }
+    }, { smoothAlong: true })
+    b.beams(Array.from({ length: 15 }, (_, i) => frameAt(i / 14)), 1, 0.75)
+  }
+}
+
+/**
+ * 4 Ice, the Spire: a pale fluted tusk on a stepped plinth, its flutes winding on the way to a
+ * lit point. Beside it an arm of leaning crystal needles falls away in height like the
+ * overtones of one note. The seed sets the flutes, their winding, how slender the tusk is,
+ * the plinth's steps, and the needles' number, lean and orbit.
+ */
+const spire: Design = (b, C, ground, seed, R) => {
+  const d = dice(seed)
+  const flutes = d.i(5, 8) * 2, twist = d.sign() * d.f(1.2, 3.4), top = d.f(39, 47), r0 = d.f(2.4, 3.2)
+  const tiers = d.i(2, 4), count = d.i(5, 9), arms = count >= 6 && d.f(0, 1) < 0.5 ? 2 : 1
+  const step = d.f(0.42, 0.7) * d.sign(), tallest = d.f(11, 16), leanOut = Math.tan(rad(d.f(10, 24))), leanRound = Math.tan(rad(d.f(-14, 14)))
+  const start = d.f(0, Math.PI * 2)
+  b.drape(R, 11.9, ground, C.paving, C.rim, C.inlay)
+  const tierRadius = (k: number): number => r0 + 1 + 0.8 * (tiers - k)
+  const plinth: [number, number][] = [[tierRadius(0) + 0.5, DEEP]]
+  for (let k = 0; k < tiers; k++) {
+    const r = tierRadius(k), y = 0.8 * (k + 1)
+    if (k > 0) plinth.push([r + 0.3, y - 0.8])
+    plinth.push([r + 0.2, y - 0.18], [r, y])
+    b.cyl(0, 0, -3, y, r)
+  }
+  b.sweep(plinth.map(([r, y]) => level(0, y, 0, r, r)), polygon(flutes), () => ({ c: mixc(C.paving, C.pale, 0.35), gloss: 0.06, course: 0.5 }), { capEnd: true })
+
+  const taper = (t: number): number => (1 - t) * (1 + 0.4 * t)
+  /** A fluted taper to a point, leaning by `slope` metres a metre of height, lit near the tip. */
+  const tusk = (foot: V3, slope: readonly [number, number], y0: number, y1: number, base: number, sides: number, depth: number, turn0: number, turn: number, rings: number): void => {
+    const frames: Frame[] = []
+    for (let i = 0; i <= rings; i++) {
+      const t = i / rings, y = y0 + (y1 - y0) * t, r = Math.max(0.002, base * taper(t))
+      frames.push(level(foot[0] + slope[0] * y, y, foot[2] + slope[1] * y, r, r, turn0 + t * turn))
+    }
+    b.sweep(frames, polygon(sides * 2, depth), (_e, t) => {
+      const lit = Math.max(0, (t - 0.86) / 0.14)
+      return { c: mixc(mixc(C.pale, C.body, 0.14 * (1 - t)), C.inlay, lit * 0.8), glow: lit, gloss: 0.1 + 0.4 * lit }
+    }, { smoothAlong: true })
+  }
+  const base = 0.8 * tiers - 0.4
+  tusk([0, 0, 0], [0, 0], base, top, r0, flutes, 0.76, 0, twist, 48)
+  for (const [t0, t1] of [[0, 0.3], [0.3, 0.55], [0.55, 0.78], [0.78, 0.93]]) {
+    b.cyl(0, 0, base + (top - base) * t0, base + (top - base) * t1, r0 * taper((t0 + t1) / 2) * 0.92)
+  }
+
+  const orbit = tierRadius(0) + d.f(1.2, 2)
+  for (let k = 0; k < count; k++) {
+    const arm = k % arms, n = Math.floor(k / arms)
+    const a = start + arm * Math.PI + n * step, r = orbit + (n * 1.6 * arms) / count, h = tallest / (1 + 0.38 * n)
+    const er: V3 = [Math.cos(a), 0, Math.sin(a)], et: V3 = [-Math.sin(a), 0, Math.cos(a)]
+    const out = leanOut * (1 + 0.12 * n), round = leanRound + 0.08 * n
+    const slope: [number, number] = [er[0] * out + et[0] * round, er[2] * out + et[2] * round]
+    const foot: V3 = [er[0] * r, 0, er[2] * r]
+    // Each needle starts wide enough below ground to keep its girth where it leaves it.
+    const girth = 0.34 + h * 0.022, t0 = -DEEP / (h - DEEP), wide = girth / taper(t0)
+    tusk(foot, slope, DEEP, h, wide, 4, 0.72, a, 0.9, 14)
+    const at = (y: number): Frame => {
+      const rr = wide * taper((y - DEEP) / (h - DEEP)) * 0.85
+      return { o: [foot[0] + slope[0] * y, y, foot[2] + slope[1] * y], u: [rr, 0, 0], v: [0, 0, rr] }
+    }
+    b.beams([at(-1), at(h * 0.4), at(h * 0.8)], 1, 1, -30)
+  }
+}
+
+/**
+ * 5 Obsidian, the Shard Crown: two rows of volcanic glass shards lean in over the way between
+ * them until their points nearly meet, and every edge between two facets is a seam of light.
+ * The seed sets how many shards there are, how far each leans, how close the points come and
+ * how lopsided each shard's facets are.
+ */
+const shardCrown: Design = (b, C, ground, seed, R) => {
+  const d = dice(seed)
+  const count = d.i(4, 7), heavy = d.sign(), x0 = d.f(6, 7.2), aperture = d.f(1.2, 4.2)
+  const rows = [heavy < 0 ? Math.ceil(count / 2) : Math.floor(count / 2), heavy < 0 ? Math.floor(count / 2) : Math.ceil(count / 2)]
+  const most = Math.max(rows[0], rows[1]), pitch = Math.min(d.f(4.2, 5.4), 12 / Math.max(1, most - 1))
+  b.drape(R, 2.6, ground, C.paving, C.rim, C.inlay)
+  for (const side of [-1, 1]) {
+    const n = rows[side < 0 ? 0 : 1]
+    for (let i = 0; i < n; i++) {
+      const h = d.f(16, 28), z = (i - (n - 1) / 2) * pitch + d.f(-0.5, 0.5)
+      const foot: V3 = [side * x0, 0, z]
+      const tip: V3 = [side * (aperture / 2 + d.f(0, 0.8)), h, z + h * d.f(-0.13, 0.13)]
+      const axis = unit(sub(tip, foot))
+      const inward: V3 = [-side, 0, 0]
+      const u0 = unit(sub(inward, mul(axis, dot(axis, inward)))), v0 = cross(axis, u0)
+      // An uneven polygon, each corner cut by a narrow seam.
+      const corners = d.i(4, 6), hu = 1.5, hv = Math.min(2.3, pitch * 0.44)
+      const ring: [number, number][] = []
+      for (let k = 0; k < corners; k++) {
+        const a = ((k + d.f(-0.22, 0.22)) / corners) * Math.PI * 2, rho = d.f(0.8, 1.15)
+        ring.push([Math.cos(a) * hu * rho, Math.sin(a) * hv * rho])
+      }
+      const profile: [number, number][] = []
+      const seamGlow: number[] = []
+      for (let k = 0; k < corners; k++) {
+        const p = ring[k], before = ring[(k - 1 + corners) % corners], after = ring[(k + 1) % corners]
+        for (const q of [before, after]) {
+          const l = Math.hypot(q[0] - p[0], q[1] - p[1])
+          profile.push([p[0] + ((q[0] - p[0]) / l) * 0.11, p[1] + ((q[1] - p[1]) / l) * 0.11])
+        }
+        seamGlow.push(d.f(0.3, 1))
+      }
+      const turn = d.f(-0.16, 0.16), shearU = d.f(-1.5, 1.5), shearV = d.f(-1.5, 1.5)
+      const frames: Frame[] = []
+      for (const [y, scale, twist, cut] of [[DEEP, 1, 0, 0], [h * 0.42, 0.92, turn, 0], [h * 0.78, 0.66, turn * 2, 0], [h, 0.34, turn * 2, 1]]) {
+        const c = Math.cos(twist), s = Math.sin(twist)
+        const u = add(mul(u0, c), mul(v0, s)), v = add(mul(u0, -s), mul(v0, c))
+        frames.push({
+          o: add(foot, mul(axis, y / axis[1])),
+          u: add(mul(u, scale), mul(axis, cut * shearU * scale)),
+          v: add(mul(v, scale), mul(axis, cut * shearV * scale)),
+        })
+      }
+      b.sweep(frames, profile, (e, t) => {
+        if (e === -1) return { c: C.obsidian, gloss: 0.9 }
+        if (e % 2 === 0) return { c: C.inlay, glow: seamGlow[e / 2] * (0.3 + 0.7 * t), gloss: 0.5 }
+        return { c: mixc(C.obsidian, C.body, ((e - 1) / 2) % 2 === 0 ? 0.15 : 0.6), gloss: ((e - 1) / 2) % 2 === 0 ? 0.92 : 0.7 }
+      }, { capEnd: true })
+      const reachU = Math.max(...ring.map(p => Math.abs(p[0]))) * 0.92, reachV = Math.max(...ring.map(p => Math.abs(p[1]))) * 0.92
+      b.beams(frames, reachU, reachV)
+    }
+  }
+}
+
+/**
+ * 6 Badlands, the Keystone Span: two canyon piers climb, bend and reach in over the way
+ * between them to grip a hanging keystone that glows. Thin struts brace their backs. The seed
+ * sets the width of the span, how the piers overhang, how many struts there are and how far
+ * the keystone drops.
+ */
+const keystoneSpan: Design = (b, C, ground, seed, R) => {
+  const d = dice(seed)
+  const span = d.f(10.5, 14.5), ha = d.f(1.5, 2), hb = d.f(2.6, 3.4), top = d.f(17, 23)
+  const knee = top * d.f(0.4, 0.55), share = d.f(0.3, 0.7), struts = d.i(1, 3), drop = d.f(1.2, 3.6)
+  const keyTop = d.f(3, 4.4), keyFoot = keyTop * d.f(0.45, 0.65), strutShare = d.f(0.7, 1), strutReach = d.f(2.6, 4.4)
+  b.drape(R, 4.6, ground, C.paving, C.rim, C.inlay)
+  const x0 = span / 2 + ha, xk = keyTop * 0.375
+  const Z: V3 = [0, 0, 1]
+  for (const side of [-1, 1]) {
+    const line: V3[] = [[side * x0, DEEP, 0], [side * x0, knee, 0], [side * (x0 - (x0 - xk) * share), top * 0.8, 0], [side * xk, top, 0]]
+    const pier = mitred(line, Z)
+    // Stouter at the foot, finer where it reaches the keystone.
+    const girth = [1.25, 1, 0.92, 0.82]
+    pier.forEach((f, i) => { f.u = mul(f.u, girth[i]) })
+    // The profile's +a side faces +X whichever pier this is, so the inner face swaps sides.
+    const innerHair = side > 0 ? 9 : 3
+    b.sweep(pier, bar(ha, hb, 0.3, 0.09), (e, t) => {
+      if (e === innerHair) return { c: C.inlay, glow: 0.25 + 0.75 * t, gloss: 0.4 }
+      if (BAR_CHAMFERS.has(e)) return { c: mixc(C.body, C.obsidian, 0.5), gloss: 0.5 }
+      return { c: mixc(C.body, C.pale, 0.26 + 0.08 * t), gloss: 0.14, course: 1 }
+    }, { capEnd: true })
+    b.beams(pier, ha, hb)
+    const footX = Math.min(x0 + ha + strutReach, 13.2), headY = knee * strutShare
+    for (let j = 0; j < struts; j++) {
+      const z = struts === 1 ? 0 : (j / (struts - 1) - 0.5) * hb * 1.4
+      const head: V3 = [side * (x0 + ha * 0.3), headY, z], at: V3 = [side * footX, 0, z]
+      const run = unit(sub(head, at))
+      const strut = mitred([add(at, mul(run, DEEP / run[1])), head], Z)
+      b.sweep(strut, bar(0.42, 0.5, 0.1, 0.05), e => (BAR_CHAMFERS.has(e) ? { c: C.obsidian, gloss: 0.6 } : { c: mixc(C.body, C.pale, 0.2), gloss: 0.14, course: 1 }))
+      b.beams(strut, 0.42, 0.5, -30)
+    }
+  }
+  // The keystone: a wedge, wider above, hung between the two pier heads.
+  const kTop = top + 0.9, kh = 0.9 + ha + drop, kz = hb * 0.8
+  const wedge: Profile = [[-keyFoot / 2, -kh / 2], [keyFoot / 2, -kh / 2], [keyTop / 2, kh / 2], [-keyTop / 2, kh / 2]]
+  b.sweep([{ o: [0, kTop - kh / 2, -kz], u: [1, 0, 0], v: [0, 1, 0] }, { o: [0, kTop - kh / 2, kz], u: [1, 0, 0], v: [0, 1, 0] }], wedge, e => {
+    if (e === 0) return { c: C.inlay, glow: 1, gloss: 0.5 }
+    if (e === 2) return { c: C.obsidian, gloss: 0.8 }
+    return { c: C.inlay, glow: 0.55, gloss: 0.5 }
+  }, { capStart: true, capEnd: true })
+  b.box([0, kTop - kh / 2, 0], [(keyTop + keyFoot) / 4, kh / 2, kz])
+}
+
+/**
+ * 7 Moon, the Astrolabe: a slim transit ring standing on edge to drive through, smaller rings
+ * hung inside it on one level axle and tipped over until they clear the way, and a sighting
+ * needle through the crown. Every ring is graduated in silver hairlines. The seed sets how
+ * many rings there are and how they tip, how fast they shrink, the needle's height and the
+ * spacing of the graduations.
+ */
+const astrolabe: Design = (b, C, ground, seed, R) => {
+  const d = dice(seed)
+  const rings = d.i(2, 3), radius = d.f(11.5, 13.5), ratio = d.f(0.74, 0.86), half = d.f(0.5, 0.72)
+  const needle = d.f(6, 15), marks = [24, 36, 48, 60, 72][d.i(0, 4)], firstTip = d.sign()
+  b.drape(R, 6, ground, C.paving, C.rim, C.inlay)
+  const cy = radius - 3.3
+  const centres = Array.from({ length: marks }, (_, j) => (j + 0.5) / marks)
+  for (let k = 0; k < rings; k++) {
+    const r = radius * ratio ** k, ha = half * 0.62 * 0.88 ** k, hb = half * 0.88 ** k
+    // An inner ring tips at least far enough for its low arc to pass over a vehicle.
+    const least = Math.acos(clamp((cy - 4.8 - hb) / r, -1, 0.95))
+    const tip = k === 0 ? 0 : (k % 2 === 1 ? firstTip : -firstTip) * (least + (rad(86) - least) * d.f(0, 0.8))
+    const frameAt = (s: number): Frame => {
+      const phi = -Math.PI / 2 + s * Math.PI * 2
+      const er: V3 = [Math.cos(phi), Math.sin(phi), 0]
+      const o = aboutX(mul(er, r), tip)
+      return { o: [o[0], o[1] + cy, o[2]], u: aboutX(er, tip), v: aboutX([0, 0, 1], tip) }
+    }
+    const { t: stops, tick } = tickedSteps(96, centres, 0.07 / (Math.PI * 2 * r))
+    b.sweep(stops.map(frameAt), bar(ha, hb, Math.min(ha, hb) * 0.3, 0.05), (e, _t, seg) => {
+      const mark = seg >= 0 ? tick[seg] : -1
+      // Every sixth graduation runs right round the bar; the rest mark its two flat faces.
+      if (mark >= 0 && (mark % 6 === 0 || e === 0 || e === 6)) return { c: C.inlay, glow: 0.9, gloss: 0.4 }
+      if (BAR_CHAMFERS.has(e)) return { c: mixc(C.obsidian, C.pale, 0.18), gloss: 0.85 }
+      return { c: mixc(C.body, C.pale, k === 0 ? 0.4 : 0.68), gloss: 0.4 }
+    }, { smoothAlong: true })
+    b.beams(Array.from({ length: 25 }, (_, i) => frameAt(i / 24)), ha, hb)
+    // The axle: a pin each side from this ring to the next one in.
+    if (k + 1 < rings) {
+      for (const side of [-1, 1]) {
+        const pin = [r * ratio - 0.1, r + 0.1].map((x): Frame => ({ o: [side * x, cy, 0], u: [0, 0.22, 0], v: [0, 0, 0.22] }))
+        b.sweep(pin, polygon(6), () => ({ c: mixc(C.body, C.pale, 0.5), gloss: 0.5 }))
+        b.beams(pin, 1, 1)
+      }
+    }
+  }
+  // The needle: a plumb pointer hanging inside the crown and a finial rising above it.
+  const crownY = cy + radius, low = cy + radius * 0.35, tall = crownY + needle
+  const spine: [number, number][] = [[low, 0.01], [crownY - 3, 0.26], [crownY, 0.34], [crownY + needle * 0.5, 0.2], [tall, 0.01]]
+  b.sweep(spine.map(([y, r]) => level(0, y, 0, r, r)), polygon(6), (_e, t) => {
+    const lit = clamp(1 - 4 * Math.min(t, 1 - t), 0, 1)
+    return { c: mixc(C.pale, C.inlay, lit * 0.8), glow: lit, gloss: 0.3 }
+  })
+  b.cyl(0, 0, low + 1, crownY - 3, 0.16).cyl(0, 0, crownY - 3, crownY + needle * 0.8, 0.24)
+}
+
+/**
+ * 8 Mire, the Dolmen Sanctum: old curved piers bow out and lean back in to carry a ring beam,
+ * and on it a crown of radial stone slats with open slots between them, reaching out past the
+ * piers. Moss light climbs the piers' inner chamfers. The seed sets how many piers there are,
+ * the camber of the crown, the spacing of its slots and how high the moss has grown.
+ */
+const dolmen: Design = (b, C, ground, seed, R) => {
+  const d = dice(seed)
+  const piers = d.i(3, 5), r0 = d.f(7.6, 8.8), tall = d.f(12, 16), bow = d.f(0.6, 1.6), rTop = d.f(5.6, 6.6)
+  const camber = d.f(0.5, 1.6) * d.sign(), slats = d.i(9, 18) * 2, slot = d.f(0.25, 0.5), moss = d.f(0.35, 0.9)
+  const start = d.f(0, Math.PI * 2), rIn = d.f(2.6, 3.6), rOut = Math.min(11.4, rTop + d.f(3.4, 4.8))
+  b.drape(R, 10.6, ground, C.paving, C.rim, C.inlay)
+  const stone = mixc(C.body, C.pale, 0.2)
+  for (let k = 0; k < piers; k++) {
+    const a = start + (k / piers) * Math.PI * 2
+    const er: V3 = [Math.cos(a), 0, Math.sin(a)], et: V3 = [-Math.sin(a), 0, Math.cos(a)]
+    const line = (steps: number): Frame[] => {
+      const points: V3[] = [[er[0] * r0, DEEP, er[2] * r0]]
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps, r = r0 + (rTop - r0) * t * t + bow * Math.sin(Math.PI * t)
+        points.push([er[0] * r, tall * t, er[2] * r])
+      }
+      const frames = mitred(points, et)
+      frames.forEach((f, i) => {
+        const girth = 1.15 - 0.3 * Math.max(0, (i - 1) / steps)
+        f.u = mul(f.u, girth)
+        f.v = mul(f.v, girth)
+      })
+      return frames
+    }
+    const steps = 24
+    b.sweep(line(steps), bar(0.95, 1.7, 0.3, 0.08), (e, t) => {
+      const up = Math.max(0, (t * (steps + 1) - 1) / steps)
+      if ((e === 7 || e === 11) && up < moss) {
+        const vein = 0.6 + 0.4 * Math.sin(up * 41 + k * 1.7)
+        return { c: C.inlay, glow: 0.95 * (1 - (up / moss) ** 2) * vein, gloss: 0.2 }
+      }
+      if (BAR_CHAMFERS.has(e)) return { c: mixc(stone, C.obsidian, 0.5), gloss: 0.3 }
+      return { c: mixc(stone, C.pale, 0.1 * up), gloss: 0.1, course: 1 }
+    }, { smoothAlong: true, capEnd: true })
+    b.beams(line(5), 0.95, 1.7)
+  }
+  // The ring beam the piers carry.
+  const beamY = tall + 0.35
+  const beamAt = (s: number): Frame => {
+    const a = s * Math.PI * 2
+    return { o: [Math.cos(a) * rTop, beamY, Math.sin(a) * rTop], u: [Math.cos(a), 0, Math.sin(a)], v: [0, 1, 0] }
+  }
+  b.sweep(Array.from({ length: 65 }, (_, i) => beamAt(i / 64)), bar(0.8, 0.5, 0.16, 0.05), e => {
+    if (e === 11) return { c: C.inlay, glow: 0.45, gloss: 0.2 }
+    return { c: BAR_CHAMFERS.has(e) ? mixc(stone, C.obsidian, 0.5) : stone, gloss: 0.12 }
+  }, { smoothAlong: true })
+  b.beams(Array.from({ length: 17 }, (_, i) => beamAt(i / 16)), 0.8, 0.5)
+  // The crown: slats laid out like spokes, each widening outwards so the slots stay even.
+  const slatY = beamY + 0.5 + 0.3
+  const rise = (r: number): number => camber * ((r - rTop) / (rOut - rTop)) ** 2
+  for (let j = 0; j < slats; j++) {
+    const a = start + ((j + 0.5) / slats) * Math.PI * 2
+    const er: V3 = [Math.cos(a), 0, Math.sin(a)], et: V3 = [-Math.sin(a), 0, Math.cos(a)]
+    const at = (r: number): Frame => ({
+      o: [er[0] * r, slatY + rise(r), er[2] * r],
+      u: [0, 0.3, 0],
+      v: mul(et, Math.max(0.12, (Math.PI * r) / slats - slot / 2)),
+    })
+    const radii = [rIn, (rIn + rTop) / 2, rTop, rTop + (rOut - rTop) * 0.35, rTop + (rOut - rTop) * 0.7, rOut]
+    b.sweep(radii.map(at), SQUARE, (e, t) => {
+      if (e === -1) return t < 0.5 ? { c: C.inlay, glow: 0.7, gloss: 0.2 } : { c: stone, gloss: 0.1 }
+      return { c: mixc(stone, C.pale, e === 1 ? 0.12 : 0), gloss: 0.1 }
+    }, { capStart: true, capEnd: true })
+    b.beams([at(rIn), at(rOut)], 1, 1)
+  }
+}
+
+/** One design per world, in `terrain.look` order. */
+const BUILDERS: readonly Design[] = [cleft, gnomon, oculus, tidalArch, spire, shardCrown, keystoneSpan, astrolabe, dolmen]
+
+/** The accent of each biome (`terrain.look` 0..8): the inlay's colour and the motes'. */
+export const MONUMENT_ACCENT_HEX: readonly number[] = [
+  0xff5a22, // 0 Volcanic ember
+  0xf7c552, // 1 Desert gold
+  0x9ad4f5, // 2 Alpine sky frost
+  0x48e8d8, // 3 Archipelago aqua
+  0x7ef2ff, // 4 Ice cyan
+  0xff36aa, // 5 Obsidian magenta
+  0xff8844, // 6 Badlands ochre glow
+  0xd0e2ff, // 7 Moon silver blue
+  0x66f09e, // 8 Mire bioluminescent moss
+]
+
+/** `world.monumentVariant` as a whole number: -1 for the world's own design, or 0..8. */
+export function clampMonumentVariant(raw: number): number {
+  return Number.isFinite(raw) ? Math.max(-1, Math.min(MONUMENT_VARIANT_COUNT - 1, Math.round(raw))) : -1
+}
+
+/** The design drawn for a setting on a world of `kind`: its own unless one is asked for. */
+export function resolveMonumentVariant(variant: number, kind: number): number {
+  const v = clampMonumentVariant(variant)
+  return v < 0 ? Math.max(0, Math.min(MONUMENT_VARIANT_COUNT - 1, Math.round(kind))) : v
+}
+
+/**
+ * Build a design for a placement: the world's own (`variant` -1) or the one asked for. The
+ * placement's seed shapes it. `ground` gives the real ground under a local point so the
+ * paving can be draped over it; flat ground is assumed without it.
+ */
+export function buildMonumentShape(m: MonumentPlacement, variant: number, ground: GroundFn = () => 0): MonumentShape {
+  const pal = paletteFor(m.kind)
+  const ink = rgb(0x14151a)
+  const C: Colours = {
+    body: mixc(rgb(pal.darkRockA), ink, 0.84),
+    obsidian: mixc(ink, rgb(pal.darkRockA), 0.1),
+    pale: mixc(rgb(pal.rockLight), rgb(0xece6d8), 0.3),
+    paving: mixc(mixc(rgb(pal.rockDark), rgb(pal.darkRockB), 0.5), rgb(0x4a4a4e), 0.35),
+    rim: mixc(mixc(rgb(pal.rockDark), rgb(pal.darkRockB), 0.5), ink, 0.6),
+    inlay: mixc(rgb(MONUMENT_ACCENT_HEX[m.kind] ?? 0x48e8d8), ink, 0.35),
+  }
+  const b = new ShapeBuilder()
+  const design = resolveMonumentVariant(variant, m.kind)
+  BUILDERS[design](b, C, ground, m.seed, MONUMENT_PAVING_RADIUS[design])
+  const position = new Float32Array(b.pos.length)
+  for (let i = 0; i < position.length; i++) position[i] = b.pos[i] * m.scale
+  return {
+    position,
+    normal: new Float32Array(b.nor),
+    color: new Float32Array(b.col),
+    surf: new Float32Array(b.surf),
+    colliders: b.colliders,
+    height: b.top * m.scale,
+  }
+}
