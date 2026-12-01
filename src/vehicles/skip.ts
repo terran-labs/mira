@@ -182,7 +182,7 @@ const pv = new THREE.Vector3(), pq = new THREE.Quaternion(), pt = new THREE.Vect
 interface PatchBody {
   numColliders(): number
   collider(i: number): {
-    isSensor(): boolean; shapeType(): number; halfExtents(): { x: number; y: number; z: number } | null; vertices(): Float32Array
+    isSensor(): boolean; isEnabled?(): boolean; shapeType(): number; halfExtents(): { x: number; y: number; z: number } | null; vertices(): Float32Array
     translationWrtParent(): { x: number; y: number; z: number } | null; rotationWrtParent(): { x: number; y: number; z: number; w: number } | null; handle: number
   }
 }
@@ -194,7 +194,12 @@ interface PatchBody {
  */
 export function planingPatch(body: PatchBody): PlaningPatch | null {
   let key = ''
-  for (let i = 0; i < body.numColliders(); i++) key += body.collider(i).handle + ','
+  for (let i = 0; i < body.numColliders(); i++) {
+    const c = body.collider(i)
+    if (c.isSensor() || (c.isEnabled && !c.isEnabled())) continue
+    const h = c.halfExtents(), t = c.translationWrtParent()
+    key += `${c.handle}:${h ? `${h.x.toFixed(2)},${h.y.toFixed(2)},${h.z.toFixed(2)}` : ''}:${t ? t.y.toFixed(2) : ''},`
+  }
   const cached = patches.get(body)
   if (cached && cached.key === key) return cached.patch
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, bottom = Infinity
@@ -206,7 +211,7 @@ export function planingPatch(body: PatchBody): PlaningPatch | null {
   }
   for (let i = 0; i < body.numColliders(); i++) {
     const c = body.collider(i)
-    if (c.isSensor()) continue
+    if (c.isSensor() || (c.isEnabled && !c.isEnabled())) continue
     const type = c.shapeType(), t = c.translationWrtParent(), r = c.rotationWrtParent()
     if (type === CUBOID || type === ROUND_CUBOID) {
       const h = c.halfExtents()
@@ -342,7 +347,7 @@ function waterAt(terrain: SkipTerrain, x: number, z: number): number {
  * `kindFactors` are the vehicle kind's factors on the shared friction and energy kept.
  * Returns the largest lift over weight at any corner this step, 0 when it is not planing.
  */
-export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoyancy: number, factor = 1, bottom?: number, atSurface?: number, kindFactors?: { friction: number; keep: number }, keel?: SkipKeel, wheels?: SkipWheels, strikes?: WheelSkips): number {
+export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoyancy: number, factor = 1, bottom?: number, atSurface?: number, kindFactors?: { friction: number; keep: number }, keel?: SkipKeel, wheels?: SkipWheels, strikes?: WheelSkips, bowPitch = 0): number {
   if (!(buoyancy > 0) || body.isKinematic()) return 0
   const patch = planingPatch(body)
   if (!patch) return 0
@@ -453,6 +458,17 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     // A tyred hull's own, much lower (`water.buggy.skipSteady`): each tyre's strike rocks it.
     const k = (tyres ? wheelSkipSteady.value : SKIP_STEADY) * THREE.MathUtils.smoothstep(most, 0.5, 1.5) * (I.x + I.z) / 2
     if (Number.isFinite(k + w.x + w.z) && k > 0) body.addTorque({ x: -w.x * k, y: 0, z: -w.z * k }, true)
+    if (!tyres && bowPitch > 0 && totalPushN > 0) {
+      fwdH.set(0, 0, -1).applyQuaternion(rq)
+      const nosePitch = Math.asin(THREE.MathUtils.clamp(fwdH.y, -1, 1))
+      if (nosePitch < 0.14) {
+        const tauMag = bowPitch * THREE.MathUtils.smoothstep(most, 0.5, 1.5) * Math.min(0.35, 0.14 - nosePitch) * I.x * 18
+        if (Number.isFinite(tauMag) && tauMag > 0) {
+          fwdH.set(1, 0, 0).applyQuaternion(rq)
+          body.addTorque({ x: fwdH.x * tauMag, y: fwdH.y * tauMag, z: fwdH.z * tauMag }, true)
+        }
+      }
+    }
     if (keel && totalPushN > 0) {
       const nl = meanN.length()
       if (nl > 1e-6) meanN.multiplyScalar(1 / nl); else meanN.set(0, 1, 0)

@@ -1,0 +1,278 @@
+/**
+ * Feisty bot jet sky-tow (issue #135): a feisty bot in a jet occasionally approaches
+ * another bot, attaches an energy grapple, hoists it into the sky for a bounded window,
+ * and drops the cord cleanly. Strictly targets fellow bots, never human players.
+ *
+ * Host only, ticked from HostBanter alongside PlayDirector and GrappleRideDirector.
+ */
+import { isBotId } from '../../../shared/protocol'
+import type { InputState } from '../../core/Input'
+import type { Vehicle } from '../../vehicles/Vehicle'
+import type { BotBrain, BotTerrain } from '../BotBrain'
+import { botsSkyTow } from '../params'
+import { createPilot } from '../pilot'
+import type { DriveGoal, Pilot } from '../pilot/types'
+import { hashString, seededRandom } from '../random'
+import type { TowGear } from '../rescue/TowRescue'
+
+/** Bounded sky-carry hold window after hooking, seconds. */
+export const SKY_TOW_MIN_HOLD_S = 4
+export const SKY_TOW_MAX_HOLD_S = 6
+/** Seconds to reach firing range before cancelling the attempt. */
+export const SKY_TOW_REACH_S = 12
+/** Seconds to wait for the cord to attach once fired. */
+export const SKY_TOW_HOOK_WAIT_S = 2.5
+/** Minimum room cooldown between sky-tow stunts, seconds. */
+export const SKY_TOW_COOLDOWN_S = 45
+/** Max distance between hoister jet and candidate target bot, metres. */
+export const SKY_TOW_RANGE = 95
+
+const CHECK_INTERVAL_S = 3
+const LINES = [
+  'Going up, friend!',
+  'Express airlift departing now!',
+  'Enjoy the view for a few seconds!',
+]
+
+export interface SkyTowBot {
+  readonly id: number
+  readonly brain: BotBrain
+  readonly vehicle: Vehicle
+  readonly mischief: number
+  readonly boldness: number
+}
+
+export interface SkyTowHooks {
+  now(): number
+  explore(): boolean
+  bots(): readonly SkyTowBot[]
+  terrain: BotTerrain
+  gear(botId: number): TowGear | null
+  rescuing(botId: number): boolean
+  distance(a: Vehicle, b: Vehicle): number
+  say?(botId: number, text: string): boolean
+}
+
+export interface SkyTowOptions {
+  seed?: string
+  cooldownS?: number
+  probabilityPerCheck?: number
+}
+
+interface ActiveSkyTow {
+  readonly hoisterId: number
+  readonly targetId: number
+  readonly target: Vehicle
+  readonly gear: TowGear
+  readonly pilot: Pilot
+  readonly holdS: number
+  phase: 'approach' | 'hook' | 'hoist' | 'done'
+  startedAt: number
+  phaseAt: number
+  elapsed: number
+  readonly directive: { kind: 'control'; step(dt: number, input: InputState): boolean }
+}
+
+export class SkyTowDirector {
+  private activeTow: ActiveSkyTow | null = null
+  private lastCheckAt = -Infinity
+  private cooldownUntil = -Infinity
+  private readonly random: () => number
+  private readonly cooldownS: number
+  private readonly probabilityPerCheck: number
+  private readonly goal: DriveGoal = { x: 0, z: 0, speed: 0 }
+
+  constructor(private readonly hooks: SkyTowHooks, options: SkyTowOptions = {}) {
+    this.random = seededRandom(hashString(`skytow:${options.seed ?? 'room'}`))
+    this.cooldownS = options.cooldownS ?? SKY_TOW_COOLDOWN_S
+    this.probabilityPerCheck = options.probabilityPerCheck ?? 0.08
+  }
+
+  /** Current stunt summary for tests and inspection. */
+  get current(): { hoisterId: number; targetId: number; phase: ActiveSkyTow['phase'] } | null {
+    return this.activeTow
+      ? { hoisterId: this.activeTow.hoisterId, targetId: this.activeTow.targetId, phase: this.activeTow.phase }
+      : null
+  }
+
+  /** True while `botId` is currently the target of an active sky-tow. */
+  isTarget(botId: number): boolean {
+    return this.activeTow?.targetId === botId && this.activeTow.phase !== 'done'
+  }
+
+  /** Ticked every host sample (~0.5 s). */
+  update(): void {
+    const now = this.hooks.now()
+    if (!botsSkyTow.value || !this.hooks.explore()) {
+      this.endActive(now)
+      return
+    }
+    if (this.activeTow) {
+      this.tend(now)
+      return
+    }
+    if (now < this.cooldownUntil || now - this.lastCheckAt < CHECK_INTERVAL_S) return
+    this.lastCheckAt = now
+    if (this.random() >= this.probabilityPerCheck) return
+    this.tryStart(now)
+  }
+
+  dispose(): void { this.endActive(this.hooks.now()) }
+
+  private tryStart(now: number): void {
+    const roster = this.hooks.bots()
+    const hoisters = roster.filter(
+      (b) =>
+        isBotId(b.id) &&
+        b.vehicle.kind === 'jet' &&
+        b.vehicle.body.isValid() &&
+        !b.vehicle.zorbed &&
+        !b.brain.directive &&
+        !b.brain.raceGoal &&
+        !this.hooks.rescuing(b.id) &&
+        (b.mischief >= 0.55 || b.boldness >= 0.6),
+    )
+    if (!hoisters.length) return
+
+    const hoister = hoisters[Math.floor(this.random() * hoisters.length)]
+    const gear = this.hooks.gear(hoister.id)
+    if (!gear) return
+
+    const targets = roster
+      .filter(
+        (b) =>
+          b.id !== hoister.id &&
+          isBotId(b.id) &&
+          b.vehicle.body.isValid() &&
+          !b.vehicle.zorbed &&
+          !b.brain.raceGoal &&
+          !this.hooks.rescuing(b.id),
+      )
+      .map((b) => ({ b, d: this.hooks.distance(hoister.vehicle, b.vehicle) }))
+      .filter((entry) => entry.d <= SKY_TOW_RANGE)
+      .sort((a, b) => a.d - b.d)
+
+    if (!targets.length) return
+    const target = targets[Math.floor(this.random() * Math.min(2, targets.length))].b
+    const pilot = createPilot(hoister.vehicle, this.hooks.terrain)
+    if (!pilot) return
+
+    const holdS = SKY_TOW_MIN_HOLD_S + this.random() * (SKY_TOW_MAX_HOLD_S - SKY_TOW_MIN_HOLD_S)
+    const tow: ActiveSkyTow = {
+      hoisterId: hoister.id,
+      targetId: target.id,
+      target: target.vehicle,
+      gear,
+      pilot,
+      holdS,
+      phase: 'approach',
+      startedAt: now,
+      phaseAt: now,
+      elapsed: 0,
+      directive: {
+        kind: 'control',
+        step: (dt, input) => this.stepTow(tow, hoister.vehicle, dt, input),
+      },
+    }
+    hoister.brain.clearTrouble()
+    hoister.brain.directive = tow.directive
+    this.activeTow = tow
+  }
+
+  private tend(now: number): void {
+    const tow = this.activeTow
+    if (!tow) return
+    const bots = this.hooks.bots()
+    const hoister = bots.find((b) => b.id === tow.hoisterId)
+    const target = bots.find((b) => b.id === tow.targetId)
+    const invalid =
+      !hoister ||
+      !target ||
+      !hoister.vehicle.body.isValid() ||
+      !target.vehicle.body.isValid() ||
+      target.vehicle.zorbed ||
+      hoister.brain.directive !== tow.directive ||
+      this.hooks.rescuing(tow.hoisterId) ||
+      this.hooks.rescuing(tow.targetId)
+
+    if (invalid || tow.phase === 'done') {
+      this.endActive(now)
+      return
+    }
+    const phaseElapsed = now - tow.phaseAt
+    if (tow.phase === 'approach') {
+      const dist = this.hooks.distance(hoister.vehicle, target.vehicle)
+      if (dist < 28) {
+        tow.gear.fire(target.vehicle)
+        tow.phase = 'hook'
+        tow.phaseAt = now
+      } else if (now - tow.startedAt >= SKY_TOW_REACH_S) {
+        this.endActive(now)
+      }
+      return
+    }
+    if (tow.phase === 'hook') {
+      if (tow.gear.attachedTo(target.vehicle)) {
+        tow.phase = 'hoist'
+        tow.phaseAt = now
+        const line = LINES[Math.floor(this.random() * LINES.length)]
+        this.hooks.say?.(tow.hoisterId, line)
+      } else if (!tow.gear.flying() && phaseElapsed >= SKY_TOW_HOOK_WAIT_S) {
+        this.endActive(now)
+      }
+      return
+    }
+    if (tow.phase === 'hoist') {
+      if (!tow.gear.attachedTo(target.vehicle) || phaseElapsed >= tow.holdS) {
+        this.endActive(now)
+      }
+    }
+  }
+
+  private stepTow(tow: ActiveSkyTow, hoister: Vehicle, dt: number, input: InputState): boolean {
+    if (this.activeTow !== tow || !botsSkyTow.value || !this.hooks.explore() || !hoister.body.isValid() || !tow.target.body.isValid()) {
+      tow.gear.release(tow.target)
+      tow.phase = 'done'
+      return false
+    }
+    tow.elapsed += dt
+    const hp = hoister.body.translation()
+    const tp = tow.target.body.translation()
+    const goal = this.goal
+    goal.stopWithin = undefined
+    goal.noReverse = false
+    goal.special = false
+    goal.keepWings = false
+
+    if (tow.phase === 'approach' || tow.phase === 'hook') {
+      goal.x = tp.x
+      goal.z = tp.z
+      goal.speed = tow.phase === 'hook' ? 8 : 24
+      goal.altitude = 16
+    } else if (tow.phase === 'hoist') {
+      if (this.hooks.now() - tow.phaseAt < 2.5) tow.gear.reel(tow.target)
+      else tow.gear.hold(tow.target)
+      const angle = tow.elapsed * 0.45
+      goal.x = hp.x + Math.cos(angle) * 40
+      goal.z = hp.z + Math.sin(angle) * 40
+      goal.speed = 18
+      goal.altitude = 45
+    }
+    tow.pilot.drive(goal, input, dt)
+    return true
+  }
+
+  private endActive(now: number): void {
+    const tow = this.activeTow
+    if (!tow) return
+    this.activeTow = null
+    this.cooldownUntil = now + this.cooldownS
+    tow.phase = 'done'
+    tow.gear.release(tow.target)
+    const hoister = this.hooks.bots().find((b) => b.id === tow.hoisterId)
+    if (hoister && hoister.brain.directive === tow.directive) {
+      hoister.brain.directive = null
+      hoister.brain.mind?.reset()
+    }
+  }
+}

@@ -119,7 +119,7 @@ export class WaterEffects implements System {
         let bottom=Infinity,top=-Infinity
         for(let i=0;i<v.body.numColliders();i++){
           const c=v.body.collider(i),h=c.halfExtents()
-          if(!h||c.isSensor())continue
+          if(!h||c.isSensor()||(c.isEnabled&&!c.isEnabled()))continue
           const half=verticalHalfExtent(h,c.rotation()),y=c.translation().y
           bottom=Math.min(bottom,y-half);top=Math.max(top,y+half)
         }
@@ -132,7 +132,7 @@ export class WaterEffects implements System {
         // hull (no half extents) standing well above the thin plate the cuboids describe.
         let realTop=top,realBottom=bottom
         for(let i=0;i<v.body.numColliders();i++){
-          const c=v.body.collider(i);if(c.isSensor())continue
+          const c=v.body.collider(i);if(c.isSensor()||(c.isEnabled&&!c.isEnabled()))continue
           const box=localBox(c);if(!box)continue
           const q=c.rotation(),t=c.translation()
           // The box centre's height after the collider's rotation, and its half height.
@@ -168,7 +168,8 @@ export class WaterEffects implements System {
         const planing=(v.liquidState?.skipping??0)>0,last=this.planingAt.get(v)??-Infinity
         const touchdown=kind==='water'&&planing&&this.time-last>SKIP_TOUCHDOWN_GAP
         if(planing)this.planingAt.set(v,this.time)
-        ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,fraction,dt,this.shape,touchdown)
+        const sprayFraction=kind==='water'&&planing?Math.max(fraction,Math.min(0.45,(v.liquidState?.skipping??0)*0.18)*presence):fraction
+        ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,sprayFraction,dt,this.shape,touchdown)
         this.wheelSplashes(v,x-p.x,z-p.z)
         if(kind==='water')this.tyreSpray(v,x-p.x,z-p.z,dt)
       }

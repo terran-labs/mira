@@ -34,6 +34,8 @@ import {
   type ServerMessage,
   type WireState,
   type WireVehicleKind,
+  type BotVehicleKind,
+  cleanBotKind,
   cleanColor,
   cleanKind,
   decodeState,
@@ -144,6 +146,10 @@ export interface NetBots extends RaceBots {
   setTargets?(vehicles: readonly Vehicle[]): void
   /** A moderator's personality overrides for the bot at this place in the line-up (the host applies them). */
   setBotTraits?(index: number, traits: BotTraits): void
+  /** Host override for a bot's vehicle at this place in the line-up. */
+  setBotKind?(index: number, kind: string): boolean
+  applyBotKindOverride?(index: number, kind: BotVehicleKind): void
+  onBotBeforeSwap?: (index: number, vehicle: Vehicle) => void
   /** A moderator ejected the bot at this place: the host drops that very one. */
   ejectBot?(index: number): void
   /** The personality of the bot at this place, as it drives now (the host knows it). */
@@ -326,6 +332,8 @@ export class NetClient implements System {
   roomKind: RoomKind | null = null
   /** Bots' personality overrides in this room, by bot id (welcome and 'bot-traits'). */
   readonly botTraits = new Map<number, BotTraits>()
+  /** Bots' vehicle overrides in this room, by bot id (welcome and 'bot-kind'). */
+  readonly botKindOverrides = new Map<number, BotVehicleKind>()
   /** Names of players who just left, so the host line can name a host who has gone. */
   private readonly departed = new Map<number, string>()
   readonly events: NetEvent[] = []
@@ -614,6 +622,16 @@ export class NetClient implements System {
     })
     this.gear.bind({ bungee: this.bungee, yoink: this.yoink, bigRed: this.bigRed, pesters: this.pesters, nameOf: (id) => this.displayName(id) })
     this.bots?.setGear?.(this.botDecisionHooks)
+    if (this.bots) this.bots.onBotBeforeSwap = (index, oldBot) => {
+      const botId = BOT_ID_BASE + index
+      const controller = this.botGear.get(botId)
+      if (controller && controller.vehicle === oldBot) {
+        if (this.isHost) controller.reset()
+        controller.dispose()
+        this.botGear.delete(botId)
+        this.pesters.forget(botId)
+      }
+    }
     this.marker = new TagMarker(game)
     this.marker.local = player
     this.tags = new NameTags(() => game.camera, {
@@ -756,6 +774,7 @@ export class NetClient implements System {
     this.players.clear()
     this.departed.clear()
     this.botTraits.clear()
+    this.botKindOverrides.clear()
     this.botKinds.clear()
     this.unsentWorld.clear()
     this.flares.length = 0
@@ -1455,6 +1474,7 @@ export class NetClient implements System {
   private syncBotGear(): void {
     for (const [id, controller] of this.botGear) {
       if (this.isHost && this.vehicleOf(id) === controller.vehicle) continue
+      if (this.isHost) controller.reset()
       controller.dispose()
       this.botGear.delete(id)
       this.pesters.forget(id)
@@ -2148,6 +2168,11 @@ export class NetClient implements System {
         this.roomKind = msg.roomKind ?? null
         this.botTraits.clear()
         for (const [id, traits] of Object.entries(msg.botTraits ?? {})) this.applyBotTraits(Number(id), traits)
+        this.botKindOverrides.clear()
+        for (const [id, kind] of Object.entries(msg.botKinds ?? {})) {
+          const clean = cleanBotKind(kind)
+          if (clean) this.applyBotKindOverride(Number(id), clean)
+        }
         // The room's world (seed included) first: the terrain regenerates before anything
         // spawns, and onTerrainRegenerated seats us on the new ground.
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
@@ -2291,6 +2316,11 @@ export class NetClient implements System {
       case 'bot-traits':
         this.applyBotTraits(msg.bot, msg.traits)
         break
+      case 'bot-kind': {
+        const clean = cleanBotKind(msg.kind)
+        if (clean) this.applyBotKindOverride(msg.bot, clean)
+        break
+      }
       case 'banishes':
         this.ctx.onBanishes?.(msg.list)
         break
@@ -2338,6 +2368,20 @@ export class NetClient implements System {
   eject(id: number, banish: BanishChoice = 'none'): void { this.send({ type: 'eject', id, banish }) }
   /** Set traits (0..1) or drop overrides (null: back to the bot's nature, PlayerInfo.nature). */
   setBotTraits(bot: number, traits: BotTraitsPatch): void { this.send({ type: 'bot-traits', bot, traits }) }
+  /** Host only: switch a bot's vehicle kind in place and replicate to the room. */
+  setBotKind(bot: number, rawKind: string): boolean {
+    if (!this.moderation(bot).ok || !isBotId(bot)) return false
+    const kind = cleanBotKind(rawKind)
+    if (!kind) return false
+    const swapped = this.ctx.bots?.setBotKind?.(bot - BOT_ID_BASE, kind) ?? false
+    if (!swapped && this.ctx.bots?.setBotKind) return false
+    this.botKindOverrides.set(bot, kind)
+    this.botKinds.set(bot, kind)
+    const info = this.players.get(bot)
+    if (info && info.kind !== kind) { info.kind = kind; this.uiDirty = true }
+    if (this.connected) this.send({ type: 'bot-kind', bot, kind })
+    return true
+  }
   requestBanishes(): void { this.send({ type: 'banishes' }) }
   unbanish(ref: string): void { this.send({ type: 'unbanish', ref }) }
   /** Show my region and country to others, or not: kept on this device and told to the room. */
@@ -2351,6 +2395,16 @@ export class NetClient implements System {
   private applyBotTraits(bot: number, traits: BotTraits): void {
     this.botTraits.set(bot, traits)
     if (this.isHost) this.ctx.bots?.setBotTraits?.(bot - BOT_ID_BASE, traits)
+  }
+  /** One bot's vehicle override: kept across hosts and applied immediately when simulating. */
+  private applyBotKindOverride(bot: number, kind: BotVehicleKind): void {
+    this.botKindOverrides.set(bot, kind)
+    const info = this.players.get(bot)
+    if (info && info.kind !== kind) { info.kind = kind; this.uiDirty = true }
+    if (this.isHost) {
+      this.ctx.bots?.applyBotKindOverride?.(bot - BOT_ID_BASE, kind)
+      this.botKinds.set(bot, kind)
+    }
   }
   /** Ejected, or turned away as banished: no reconnecting, and the UI takes it from here. */
   private onEjected(msg: Extract<ServerMessage, { type: 'ejected' }>): void {
@@ -2388,7 +2442,10 @@ export class NetClient implements System {
         else if (!msg.reason) this.event('You are now the host of this world.')
         try { this.ctx.onHostChange?.(msg.actor ?? 0, msg.from, msg.reason) } catch (error) { console.error('Mira: the host change hook failed', error) }
         // The room's bot overrides outlast the host: the new host's bots take them on.
-        if (msg.actor === this.id) for (const [id, traits] of this.botTraits) this.ctx.bots?.setBotTraits?.(id - BOT_ID_BASE, traits)
+        if (msg.actor === this.id) {
+          for (const [id, traits] of this.botTraits) this.ctx.bots?.setBotTraits?.(id - BOT_ID_BASE, traits)
+          for (const [id, kind] of this.botKindOverrides) this.ctx.bots?.applyBotKindOverride?.(id - BOT_ID_BASE, kind)
+        }
         break
       }
       case 'mute': this.event(msg.muted ? `${b} was muted for everyone` : `${b} can be heard again`); break

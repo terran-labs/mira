@@ -3,6 +3,7 @@ import type { Game, System } from '../core/Game'
 import { emptyInput, type InputState } from '../core/Input'
 import { GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import type { Vehicle } from '../vehicles/Vehicle'
+import { zorbSpeed } from '../vehicles/zorb'
 import type { Terrain } from '../world/Terrain'
 import * as p from './params'
 import { isRoadFord } from './nav/fords'
@@ -109,7 +110,7 @@ export class BotBrain implements System {
     }, (x, z) => isSafeGround(this.terrain, x, z) && (this.navigator?.passable(x, z, GROUND_PROFILE) ?? this.terrain.normalAt(x, z, new Vector3()).y > 0.85))
     this.gear?.setHooks(hooks)
   }
-  dispose() { this.gear?.setHooks(null) }
+  dispose() { this.clearZorb(); this.gear?.setHooks(null) }
   requestRecovery?: () => boolean
   target: Vehicle | null = null
   /**
@@ -161,6 +162,12 @@ export class BotBrain implements System {
   private readonly forward = new Vector3()
   private readonly up = new Vector3()
   private readonly quaternion = new Quaternion()
+  private readonly zorbQuat = new Quaternion()
+  private readonly zorbAxis = new Vector3(0, 1, 0)
+  private readonly zorbNormal = new Vector3()
+  private zorbUntil = 0
+  private zorbCooldownUntil = 0
+  private zorbCheckAt = 0
   private targets: readonly Vehicle[] = []
   private peers: readonly Vehicle[] = []
   /** Baby duck following, while chasing at a playful aggression. See duck.ts. */
@@ -271,7 +278,7 @@ export class BotBrain implements System {
       if (shore) this.mind!.hold({ x: shore.x, y: here.y, z: shore.z }, 3, 15)
     }
     this.liquidTime = afloat && wheeled && this.slow() && Math.abs(input.y) > 0.1 ? this.liquidTime + dt : 0
-    this.flippedTime = status.flipped ? this.flippedTime + dt : 0
+    this.flippedTime = status.flipped && !this.vehicle.zorbed ? this.flippedTime + dt : 0
     // A rescue holds the bot's own recovery, but never for a bot that is lost.
     if (this.holdRecovery) { if (this.lost(here)) { this.rescue(); this.mind!.reset() } return }
     if (this.liquidTime >= p.recoveryTime.value || this.flippedTime >= p.recoveryTime.value / 2 || this.mind!.troubleFor >= p.recoveryTime.value || this.lost(here)) {
@@ -376,9 +383,83 @@ export class BotBrain implements System {
     return this.hunting || (match.it === this.vehicle && this.target === this.gameTarget)
   }
   fixedUpdate(dt: number) {
-    if (this.remote) { this.gear?.cancel(); return }
+    if (this.remote) { this.clearZorb(); this.gear?.cancel(); return }
     this.drive(dt)
     this.gear?.step(dt, this.target, this.vehicle.input, this.mayUseGear(), p.canDrive.value)
+  }
+  private clearZorb(): void {
+    this.zorbUntil = 0
+    if (this.vehicle.zorbView) this.vehicle.zorbView = null
+    this.flippedTime = 0
+  }
+  /** Playful ground bots intermittently activate Zorb mode on slopes or water approaches (#134). */
+  private stepPlayfulZorb(input: InputState): boolean {
+    const eligible =
+      this.vehicle.kind !== 'jet' &&
+      this.mood === 'roam' &&
+      p.freeSpirit.value > 0 &&
+      !this.match &&
+      !this.raceGoal &&
+      !this.directive &&
+      !this.holdRecovery &&
+      p.botsPlayfulZorb.value &&
+      zorbSpeed.value > 0 &&
+      p.playfulness.value > 0 &&
+      p.canDrive.value &&
+      p.topThrottle.value > 0
+    const mischief = this.mind?.personality.mischief ?? 0.5
+    if (!eligible || mischief < 0.4) {
+      if (this.zorbUntil > 0 || this.vehicle.zorbView) this.clearZorb()
+      return false
+    }
+    const here = this.vehicle.body.translation()
+    if (this.clock >= this.zorbUntil) {
+      if (this.vehicle.zorbView) this.clearZorb()
+      if (this.clock < this.zorbCooldownUntil || this.clock < this.zorbCheckAt) return false
+      this.zorbCheckAt = this.clock + 2
+      this.quaternion.copy(this.vehicle.body.rotation())
+      this.forward.set(0, 0, -1).applyQuaternion(this.quaternion)
+      this.terrain.normalAt(here.x, here.z, this.zorbNormal)
+      const slopeTrigger = this.zorbNormal.y < 0.94
+      const isWaterAt = (px: number, pz: number) => {
+        const lh = this.terrain.liquidHeightAt?.(px, pz)
+        if (lh == null || !Number.isFinite(lh)) return false
+        const kind = this.terrain.liquidKindAt?.(px, pz)
+        if (kind && kind !== 'water') return false
+        return this.terrain.heightAt(px, pz) <= lh + 0.3
+      }
+      const fl = Math.hypot(this.forward.x, this.forward.z) || 1
+      const fx = this.forward.x / fl, fz = this.forward.z / fl
+      const waterTrigger = isWaterAt(here.x, here.z) || isWaterAt(here.x + fx * 10, here.z + fz * 10) || isWaterAt(here.x + fx * 18, here.z + fz * 18)
+      if (!slopeTrigger && !waterTrigger) return false
+      const chance = p.playfulness.value * (0.4 + mischief * 0.5)
+      if (this.random() >= chance) return false
+      this.zorbUntil = this.clock + 5 + this.random() * 4
+      this.zorbCooldownUntil = this.zorbUntil + 25 + this.random() * 25
+    }
+    this.terrain.normalAt(here.x, here.z, this.zorbNormal)
+    let dirX = this.zorbNormal.x, dirZ = this.zorbNormal.z
+    if (this.zorbNormal.y >= 0.96 || Math.hypot(dirX, dirZ) < 0.05) {
+      const v = this.vehicle.body.linvel()
+      if (Math.hypot(v.x, v.z) > 1.5) { dirX = v.x; dirZ = v.z }
+      else {
+        this.quaternion.copy(this.vehicle.body.rotation())
+        this.forward.set(0, 0, -1).applyQuaternion(this.quaternion)
+        dirX = this.forward.x; dirZ = this.forward.z
+      }
+    }
+    const yaw = Math.atan2(-dirX, -dirZ)
+    this.zorbQuat.setFromAxisAngle(this.zorbAxis, yaw)
+    this.vehicle.zorbView = this.zorbQuat
+    input.zorb = true
+    input.special = false
+    input.brakes = false
+    input.y = 0.9
+    input.x = Math.sin(this.clock * 2.2) * 0.35
+    this.flippedTime = 0
+    this.liquidTime = 0
+    this.immobileTime = 0
+    return true
   }
   /**
    * The hill in turns. A bot holds the zone for 20 to 35 seconds, then goes elsewhere for 15
@@ -457,7 +538,8 @@ export class BotBrain implements System {
       this.roam(dt, input, this.vehicle.body.translation()); return
     }
     if (this.racing) { this.mind?.reset(); this.racing = false; this.moodTime = 0 }
-    if (this.directive && this.mind && p.canDrive.value && p.topThrottle.value > 0 && this.steerByDirective(dt, input)) return
+    if (this.directive && this.mind && p.canDrive.value && p.topThrottle.value > 0 && this.steerByDirective(dt, input)) { this.clearZorb(); return }
+    if (this.stepPlayfulZorb(input)) return
     // A part in a game (BotManager.assignGames): on the hill, someone in the zone to drive off;
     // in tag, whoever is "it", to take the role. Then the target is theirs.
     {
@@ -510,6 +592,40 @@ export class BotBrain implements System {
       }
       this.moodTime -= dt
       if (this.moodTime <= 0) this.chooseMood(there ? Math.hypot(there.x - here.x, there.z - here.z) : Infinity)
+      // In Explore, bot jets join wingtip formation alongside an airborne flying player jet.
+      if (this.vehicle.kind === 'jet' && !match && p.jetForwardFlight.value && p.jetFormationDist.value > 0) {
+        let flyLeader: Vehicle | null = null
+        let bestDist = p.jetFormationDist.value
+        const wrap = this.terrain.wrapSize
+        const candidates = this.targets.length ? this.targets : [this.localPlayer]
+        for (const cand of candidates) {
+          if (cand === this.vehicle || cand.botDriven || cand.kind !== 'jet' || !cand.body.isValid()) continue
+          const tp = cand.body.translation(), tv = cand.body.linvel()
+          const tSpeed = Math.hypot(tv.x, tv.z)
+          const ground = Math.max(this.terrain.heightAt(tp.x, tp.z), this.terrain.liquidHeightAt?.(tp.x, tp.z) ?? -Infinity)
+          const agl = tp.y - ground
+          const winged = (cand as { wingsOpen?: boolean }).wingsOpen === true || tSpeed > 24
+          if (!winged || agl <= 10 || tSpeed <= 20) continue
+          const d = wrap ? wrapDistance(here.x, here.z, tp.x, tp.z, wrap) : Math.hypot(tp.x - here.x, tp.z - here.z)
+          if (d <= bestDist) { bestDist = d; flyLeader = cand }
+        }
+        if (flyLeader) {
+          let slot = 0
+          const myIdx = this.peers.indexOf(this.vehicle)
+          for (let i = 0; i < this.peers.length; i++) {
+            const peer = this.peers[i]
+            if (peer === this.vehicle || !peer.botDriven || peer.kind !== 'jet' || !peer.body.isValid()) continue
+            if (peer.id && this.vehicle.id ? peer.id < this.vehicle.id : myIdx > i) slot++
+          }
+          this.duck.active = false
+          const status = this.mind.stepFormation(flyLeader, slot, this.peers, dt, input)
+          this.flippedTime = status.flipped ? this.flippedTime + dt : 0
+          if (this.lost(here) || (!this.holdRecovery && this.flippedTime >= p.recoveryTime.value / 2)) {
+            this.rescue(); this.mind.reset()
+          }
+          return
+        }
+      }
       // The original pursuit below steers wheels. A hovercraft or a jet chases through its
       // mind instead: it tails the target with its own pilot.
       const wheeled = this.vehicle.kind !== 'jet' && this.vehicle.kind !== 'hovercraft'
@@ -656,7 +772,7 @@ export class BotBrain implements System {
     const rotation = error / (20 * Math.PI / 180)
     if (p.canDrive.value && p.topThrottle.value > 0 && p.aggression.value > 0) {
       this.strategyTime += dt
-      this.flippedTime = this.up.y < 0.2 ? this.flippedTime + dt : 0
+      this.flippedTime = this.up.y < 0.2 && !this.vehicle.zorbed ? this.flippedTime + dt : 0
       if (this.strategyTime >= p.strategyInterval.value) {
         // VhiclBot.cs:63-74 switches to reverse when movement is below one metre.
         const moved = this.lastPosition.distanceTo(here)

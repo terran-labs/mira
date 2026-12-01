@@ -74,7 +74,7 @@ describe('banish slider', () => {
 
 it('a refused control always says why (a silent disabled button reads as broken)', () => {
   for (const reason of ['public-world', 'not-host', 'target-creator', 'unknown'] as const) {
-    for (const control of ['mute', 'eject', 'traits'] as const) expect(moderationWords(reason, control)).not.toBe('')
+    for (const control of ['mute', 'eject', 'traits', 'vehicle'] as const) expect(moderationWords(reason, control)).not.toBe('')
   }
   expect(moderationWords('public-world', 'mute')).toBe("Only Mira's creator can, in a public world.")
 })

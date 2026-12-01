@@ -78,6 +78,14 @@ export interface DriveGoal {
   noReverse?: boolean
   /** Ask for the vehicle's special mode (buggy wings, jet forward flight) where the pilot supports it. */
   special?: boolean
+  /** Aircraft only: hold winged forward flight through turns and passes (requires stopWithin undefined). */
+  keepWings?: boolean
+  /** Aircraft only: target world Y altitude for formation or flight matching (clamped above terrain floor). */
+  targetAltitudeY?: number
+  /** Aircraft only: target horizontal airspeed in winged flight, m/s. */
+  matchSpeed?: number
+  /** Aircraft only: nearby airborne vehicle positions to keep clear of in flight. */
+  avoidPeers?: readonly { x: number; y: number; z: number }[]
 }
 
 /** What the pilot reports back, so the mind can replan or ask for a rescue. */

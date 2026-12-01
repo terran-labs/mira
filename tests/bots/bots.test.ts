@@ -468,4 +468,41 @@ describe('twelve-vehicle world cap', () => {
       params.set('bots.keepCount', prevKeep)
     }
   })
+
+  it('switches a live bot vehicle in place while keeping its slot, id, name, and personality traits', () => {
+    const { game } = harness(), player = stationaryTarget(game)
+    const manager = game.add(new BotManager(game, terrain, player))
+    const prevKeep = params.get('bots.keepCount')!.value
+    try {
+      params.set('bots.keepCount', true)
+      params.set('bots.count', 2)
+      manager.update()
+      expect(manager.vehicles).toHaveLength(2)
+      const original = manager.vehicles[0], originalId = original.id, originalName = original.name
+      const customTraits = { boldness: 0.91, curiosity: 0.12, sociability: 0.77, mischief: 0.64, patience: 0.25 }
+      manager.setBotTraits(0, customTraits)
+      const beforeSwap = vi.fn()
+      manager.onBotBeforeSwap = beforeSwap
+
+      expect(manager.setBotKind(0, 'tank')).toBe(false)
+      expect(manager.setBotKind(0, 'jet')).toBe(true)
+      expect(beforeSwap).toHaveBeenCalledTimes(1)
+      const swapped = manager.vehicles[0]
+      expect(swapped).not.toBe(original)
+      expect(swapped.kind).toBe('jet')
+      expect(swapped.id).toBe(originalId)
+      expect(swapped.name).toBe(originalName)
+      expect(manager.brainList[0]?.vehicle).toBe(swapped)
+      expect(manager.brainList[0]?.mind?.personality).toMatchObject(customTraits)
+      expect(effects.attached.filter(e => e.disposed)).toHaveLength(1)
+
+      expect(manager.setBotKind(0, 'hovercraft')).toBe(true)
+      expect(manager.vehicles[0]?.kind).toBe('hovercraft')
+      expect(manager.setBotKind(0, 'buggy-syn3h')).toBe(true)
+      expect(manager.vehicles[0]?.kind).toBe('buggy')
+    } finally {
+      manager.dispose()
+      params.set('bots.keepCount', prevKeep)
+    }
+  })
 })

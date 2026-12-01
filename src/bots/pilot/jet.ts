@@ -25,6 +25,7 @@ import type { Vehicle } from '../../vehicles/Vehicle'
 import { hoverRightingTorque, jetControlResponse, jetDrag, jetFlightThrust, jetHoverYaw, jetLift, jetSteer } from '../../vehicles/Jet'
 import { FIXED_DT } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
+import { jetCruiseSpeed } from '../params'
 import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
 
 /** Tuning, shared by every jet pilot. Values a lead might put on sliders. */
@@ -172,7 +173,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const speedNow = vel.length()
     const altitude = goal.altitude ?? tune.cruiseAltitude
     const flightAltitude = Math.max(altitude, tune.flightAltitude)
-    const far = dist > Math.max(tune.returnDistance, speedNow * 4)
+    const keepWings = Boolean(goal.keepWings && goal.stopWithin === undefined)
+    const far = keepWings || dist > Math.max(tune.returnDistance, speedNow * 4)
     if (!goal.special || !far) mode = 'hover'
     else if (mode === 'hover') mode = 'launch'
     else {
@@ -180,12 +182,18 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       // the spot. Pitch authority in forward flight is too weak to hold a steep bank.
       const hs = Math.hypot(vel.x, vel.z)
       const turn = hs > 1 ? Math.abs(headingError(vel.x / hs, vel.z / hs, dx / dist, dz / dist)) : Math.PI
-      if (mode === 'launch' && hs > 17 && turn < .3 && height > flightAltitude * .7 && up.y > .8) { mode = 'flight'; gammaIntegral = 0 }
-      else if (mode === 'flight' && (speedNow < 21 || height < 10 || up.y < .3 || turn > tune.flightMaxTurn * DEG)) mode = 'launch'
+      const launchTurn = keepWings ? .55 : .3
+      const launchFloor = keepWings ? .55 : .7
+      const maxTurnDeg = keepWings ? 115 : tune.flightMaxTurn
+      const minSpeed = keepWings ? 20 : 21
+      const minHeight = keepWings ? 8 : 10
+      const minUp = keepWings ? .25 : .3
+      if (mode === 'launch' && hs > 17 && turn < launchTurn && height > flightAltitude * launchFloor && up.y > .8) { mode = 'flight'; gammaIntegral = 0 }
+      else if (mode === 'flight' && (speedNow < minSpeed || height < minHeight || up.y < minUp || turn > maxTurnDeg * DEG)) mode = 'launch'
     }
     input.special = mode === 'flight'
 
-    if (mode === 'flight') flightControl(goal, input, dt, dist, flightAltitude)
+    if (mode === 'flight') flightControl(goal, input, dt, dist, flightAltitude, keepWings)
     else if (mode === 'launch') {
       // Hover flat out toward the goal and climb, so the wings open above stall speed.
       hoverGoal.x = goal.x; hoverGoal.z = goal.z; hoverGoal.speed = 30; hoverGoal.altitude = flightAltitude; hoverGoal.stopWithin = undefined
@@ -300,22 +308,59 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
    * climb, throttle for speed. The wanted attitude is built as a full orientation: nose along
    * the wanted flight path raised by the angle of attack, up tilted by the bank.
    */
-  function flightControl(goal: DriveGoal, input: InputState, dt: number, dist: number, altitude: number): void {
+  function flightControl(goal: DriveGoal, input: InputState, dt: number, dist: number, altitude: number, keepWings = false): void {
     const tune = jetPilotTuning, g = 9.81, mass = vehicle.body.mass()
     const speed = Math.max(vel.length(), 1)
     const hs = Math.max(Math.hypot(vel.x, vel.z), .1), hx = vel.x / hs, hz = vel.z / hs
-    // Height: the highest surface over the next five seconds of travel, plus the altitude.
-    let ground = surface(pos.x, pos.z)
-    for (let i = 1; i <= 10; i++) { const t = i * .5; ground = Math.max(ground, surface(pos.x + vel.x * t, pos.z + vel.z * t)) }
+    // 3-ray cliff & terrain scan (centre + +/- 20 deg flanks) out to 5-6 seconds ahead.
+    const flankSin = Math.sin(20 * DEG), flankCos = Math.cos(20 * DEG)
+    const lx = hx * flankCos + hz * flankSin, lz = -hx * flankSin + hz * flankCos
+    const rx = hx * flankCos - hz * flankSin, rz = hx * flankSin + hz * flankCos
+    let centerPeak = surface(pos.x, pos.z), leftPeak = centerPeak, rightPeak = centerPeak
+    const samples = keepWings ? 12 : 10
+    for (let i = 1; i <= samples; i++) {
+      const scan = speed * i * .5
+      centerPeak = Math.max(centerPeak, surface(pos.x + hx * scan, pos.z + hz * scan))
+      leftPeak = Math.max(leftPeak, surface(pos.x + lx * scan, pos.z + lz * scan))
+      rightPeak = Math.max(rightPeak, surface(pos.x + rx * scan, pos.z + rz * scan))
+    }
+    const ground = Math.max(centerPeak, leftPeak, rightPeak)
+    let ux = (goal.x - pos.x) / Math.max(dist, 1e-3), uz = (goal.z - pos.z) / Math.max(dist, 1e-3)
+    if (centerPeak - Math.min(leftPeak, rightPeak) > 8 && centerPeak - pos.y > -10) {
+      const clearLeft = leftPeak <= rightPeak
+      ux = ux * .55 + (clearLeft ? lx : rx) * .45
+      uz = uz * .55 + (clearLeft ? lz : rz) * .45
+      const ul = Math.hypot(ux, uz) || 1
+      ux /= ul; uz /= ul
+    }
+    let peerClimbBias = 0
+    if (goal.avoidPeers?.length) {
+      for (const peer of goal.avoidPeers) {
+        const px = pos.x - peer.x, py = pos.y - peer.y, pz = pos.z - peer.z
+        const d3 = Math.hypot(px, py, pz)
+        if (d3 > .1 && d3 < 24) {
+          const wSep = (24 - d3) / 24
+          const hl = Math.hypot(px, pz) || 1
+          ux += (px / hl) * wSep * .85
+          uz += (pz / hl) * wSep * .85
+          peerClimbBias += (py >= 0 ? 1 : -1) * wSep * 8
+        }
+      }
+      const ul = Math.hypot(ux, uz) || 1
+      ux /= ul; uz /= ul
+    }
     const gamma = Math.asin(clamp(vel.y / speed, -1, 1))
-    const gammaWant = clamp((ground + altitude - pos.y) * tune.flightHeightGain / speed, -.2, .3)
+    const floorY = ground + (goal.targetAltitudeY !== undefined ? Math.max(14, altitude * .5) : altitude)
+    const wantY = Math.max(floorY, goal.targetAltitudeY ?? floorY) + peerClimbBias
+    const gammaWant = clamp((wantY - pos.y) * tune.flightHeightGain / speed, -.25, .35)
     const gammaError = gammaWant - gamma
     gammaIntegral = clamp(gammaIntegral + gammaError * dt * .5, -.1, .1)
     // Turn: bank for a turn rate proportional to the heading error of the velocity.
-    const ux = (goal.x - pos.x) / Math.max(dist, 1e-3), uz = (goal.z - pos.z) / Math.max(dist, 1e-3)
     const err = headingError(hx, hz, ux, uz)
-    const turnRate = clamp(err * .6, -tune.maxTurnRate, tune.maxTurnRate)
-    const bank = clamp(Math.atan(speed * turnRate / g), -tune.maxBank * DEG, tune.maxBank * DEG)
+    const maxTurn = keepWings ? .65 : tune.maxTurnRate
+    const maxBank = keepWings ? 45 : tune.maxBank
+    const turnRate = clamp(err * (keepWings ? .85 : .6), -maxTurn, maxTurn)
+    const bank = clamp(Math.atan(speed * turnRate / g), -maxBank * DEG, maxBank * DEG)
     // Angle of attack that carries the weight in this bank, plus the climb correction.
     const need = Math.asin(Math.min(.3, mass * g / (Math.cos(bank) * liftPerV2() * speed * speed)))
     const alpha = clamp(need + gammaError * .8 + gammaIntegral, -.1, .3)
@@ -346,7 +391,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     input.x = clamp(-torque.z / (flightRollTorque() * authority), -1, 1)
     // Yaw only through thrust vectoring: a little, to keep the nose on the flight path.
     input.w = clamp(-(2 * e.y - localSpin.y) * 2, -1, 1)
-    const cruise = Math.max(goal.speed, tune.flightSpeed)
+    const defaultCruise = keepWings ? Math.max(goal.speed, jetCruiseSpeed.value) : Math.max(goal.speed, tune.flightSpeed)
+    const cruise = goal.matchSpeed !== undefined ? clamp(goal.matchSpeed, 24, 95) : defaultCruise
     // Feed forward the throttle that holds this speed against the jet's drag (Jet.ts: a velocity
     // change of -v * drag * density every step, against thrust of flightThrust * 2g * .99).
     const hold = speed * jetDrag.value * density(pos.y) / FIXED_DT / (jetFlightThrust.value * 2 * g * .99)

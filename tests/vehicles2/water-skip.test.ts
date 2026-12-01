@@ -11,7 +11,7 @@ import { setWeatherClock } from '../../src/world/weather'
 import { decodeState, encodeState } from '../../shared/protocol'
 import { emptyInput } from '../../src/core/Input'
 import {
-  type SkipForce, SKIP_ANGLE_FADE, applySkip, planingSpeed, skipAngle, skipForce, skipMinSpeed, skipPlaningScale,
+  type SkipForce, SKIP_ANGLE_FADE, applySkip, planingPatch, planingSpeed, skipAngle, skipForce, skipMinSpeed, skipPlaningScale,
 } from '../../src/vehicles/skip'
 import { BUGGY_TOP_PER_SPEED } from '../../src/vehicles/lava'
 import { buggySpeed } from '../../src/vehicles/buggyParams'
@@ -85,6 +85,20 @@ describe('the planing contact', () => {
     expect(forces).toBe(0)
     // The same hull with reserve buoyancy does plane: the rule, not the numbers, holds it down.
     expect(applySkip(body, water, 9.81, 1)).toBeGreaterThan(0)
+  })
+
+  it('planingPatch skips disabled colliders and updates its cache when enabled state changes', () => {
+    let gearEnabled = true
+    const hull = { isSensor: () => false, isEnabled: () => true, shapeType: () => 1, halfExtents: () => ({ x: 1, y: 0.4, z: 2 }), vertices: () => new Float32Array(), translationWrtParent: () => ({ x: 0, y: 0, z: 0 }), rotationWrtParent: () => ({ x: 0, y: 0, z: 0, w: 1 }), handle: 1 }
+    const gear = { isSensor: () => false, isEnabled: () => gearEnabled, shapeType: () => 1, halfExtents: () => ({ x: 1.75, y: 0.5, z: 1.75 }), vertices: () => new Float32Array(), translationWrtParent: () => ({ x: 0, y: -0.78, z: -0.3 }), rotationWrtParent: () => ({ x: 0, y: 0, z: 0, w: 1 }), handle: 2 }
+    const body = { numColliders: () => 2, collider: (i: number) => (i === 0 ? hull : gear) }
+    const withGear = planingPatch(body)!
+    expect(withGear.bottom).toBeCloseTo(-1.28, 2)
+    expect(withGear.minX).toBeCloseTo(-1.75, 2)
+    gearEnabled = false
+    const stowed = planingPatch(body)!
+    expect(stowed.bottom).toBeCloseTo(-0.4, 2)
+    expect(stowed.minX).toBeCloseTo(-1, 2)
   })
 })
 
@@ -226,6 +240,29 @@ describe('vehicles skipping on water', () => {
       expect(skipCount(entry.trace)).toBeGreaterThanOrEqual(1)
     } finally { entry.dispose() }
   }, 120_000)
+
+  it('a flight-mode jet skips across water at high speed and shallow angle while slow or steep entries go in', () => {
+    const flight = skipLaunch('jet', fast, shallow())
+    const slow = skipLaunch('jet', skipMinSpeed.value * 0.7, shallow())
+    const dive = skipLaunch('jet', fast, steep())
+    try {
+      flight.v.input.special = true
+      slow.v.input.special = true
+      dive.v.input.special = true
+      coastFor(flight, 6)
+      coastFor(slow, 6)
+      coastFor(dive, 6)
+      expect(flight.v.wingsOpen).toBe(true)
+      expect(skipCount(flight.trace)).toBeGreaterThanOrEqual(1)
+      expect(Math.max(...flight.trace.map((s) => s.skipping))).toBeGreaterThan(1)
+      expect(flight.trace.filter((s) => s.skipping > 0.5).length).toBeGreaterThanOrEqual(15)
+      const q = flight.v.body.rotation()
+      expect(1 - 2 * (q.x * q.x + q.z * q.z)).toBeGreaterThan(0.5)
+      expect(skipCount(slow.trace)).toBe(0)
+      expect(skipCount(dive.trace)).toBe(0)
+      for (const r of [flight, slow, dive]) expect(r.trace.every((s) => s.finite)).toBe(true)
+    } finally { flight.dispose(); slow.dispose(); dive.dispose() }
+  })
 
   it('retuning is the registry alone: an entry speed above the launch stops the skip', () => {
     const before = skipLaunch('buggy', fast, shallow())

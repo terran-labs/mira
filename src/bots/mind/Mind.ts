@@ -13,7 +13,7 @@ import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { isSafeGround, type BotTerrain } from '../BotBrain'
 import { roadPaths, roadWaypoint } from '../navigation'
-import { jetForwardFlight, roadSpeed } from '../params'
+import { freeSpirit, jetCruiseSpeed, jetForwardFlight, roadSpeed } from '../params'
 import type { DriveGoal, Navigator, NavPoint, Pilot, PilotStatus, Route } from '../pilot/types'
 import { planningBudget, type PlanningBudget } from '../nav/budget'
 import { hashString, seededRandom } from '../random'
@@ -86,6 +86,7 @@ export class Mind {
   private waypointTime = 0
   private swerveSide = 1
   private lastKind: ActivityKind = 'pause'
+  private passSide = 1
   private bestDistance = Infinity
   private leaderIdle = 0
   private readonly slide: NavPoint = { x: 0, z: 0 }
@@ -101,6 +102,8 @@ export class Mind {
   private readonly q = new Quaternion()
   private readonly forward = new Vector3()
   private readonly normal = new Vector3()
+  private readonly leaderFwd = new Vector3()
+  private readonly avoidBuf: { x: number; y: number; z: number }[] = []
   private readonly idle: PilotStatus = { stuckFor: 0, airborne: false, flipped: false }
   /**
    * Route searches are rationed across every mind on the navigator (see nav/budget.ts). A
@@ -209,7 +212,7 @@ export class Mind {
       } else a.destination = { x: p.x - lv.x / ls * 9 + lv.z / ls * side, z: p.z - lv.z / ls * 9 - lv.x / ls * side }
       // A leader that has stopped is no longer leading anywhere (unless the point is to reach it).
       this.leaderIdle = !this.contact && Math.hypot(lv.x, lv.z) < 1.5 ? this.leaderIdle + dt : 0
-      if (this.leaderIdle > 4) a.until = 0
+      if (this.leaderIdle > (this.pilot.profile.flies ? 10 : 4)) a.until = 0
     }
     if (a.kind === 'flee') {
       // Every couple of seconds, pick somewhere it can stand that puts distance between
@@ -254,6 +257,7 @@ export class Mind {
 
     const goal = this.goal
     goal.special = false; goal.stopWithin = undefined; goal.altitude = undefined
+    goal.keepWings = false; goal.targetAltitudeY = undefined; goal.matchSpeed = undefined; goal.avoidPeers = undefined
     // What is behind matters to a pilot that backs out of trouble: look two lengths back and
     // one, and forbid reversing onto anything this vehicle cannot stand on.
     const flatF = Math.hypot(this.forward.x, this.forward.z) || 1, bx = -this.forward.x / flatF, bz = -this.forward.z / flatF
@@ -312,16 +316,74 @@ export class Mind {
       goal.altitude = this.pilot.profile.cruiseAltitude + Math.min(60, top - base)
       if (grade > 0.2) goal.speed = Math.max(3, Math.min(goal.speed, 3 / grade))
     }
-    // Wings for a long straight leg, where the pilot has them and the owner allows it.
-    if (this.pilot.profile.flies && jetForwardFlight.value && destination && distance > 400 && act.kind !== 'follow' && act.kind !== 'pause') {
-      // The ordinary route aim is only 10 to 30 metres away. Passing that to the jet
-      // permanently selected its arrival/hover mode, even with forward flight enabled.
-      // Offer a long aim only when the whole corridor is clear and the nose is aligned.
-      const dx = destination.x - here.x, dz = destination.z - here.z, d = Math.hypot(dx, dz) || 1
-      const reach = Math.min(d, 260), x = here.x + dx / d * reach, z = here.z + dz / d * reach
-      const aligned = (this.forward.x * dx + this.forward.z * dz) / d > 0.85
-      if (aligned && this.crossable(here.x, here.z, x, z)) {
-        goal.x = x; goal.z = z; goal.altitude = Math.max(30, goal.altitude ?? 0); goal.special = true
+    if (this.pilot.profile.flies && this.options.others) {
+      this.avoidBuf.length = 0
+      const wrap = this.terrain.wrapSize
+      for (const other of this.options.others()) {
+        if (other === this.vehicle || !other.body.isValid()) continue
+        const p = other.body.translation()
+        const ox = wrap ? nearestImage(p.x, here.x, wrap) : p.x
+        const oz = wrap ? nearestImage(p.z, here.z, wrap) : p.z
+        if (Math.hypot(ox - here.x, oz - here.z) < 35 && Math.abs(p.y - here.y) < 20) {
+          this.avoidBuf.push({ x: ox, y: p.y, z: oz })
+        }
+      }
+      if (this.avoidBuf.length) goal.avoidPeers = this.avoidBuf
+    }
+    // Wings for straight legs, overhead passes, and Explore aerial dogfighting.
+    if (this.pilot.profile.flies && jetForwardFlight.value) {
+      if (act.kind === 'follow' && !this.contact && freeSpirit.value > 0 && act.leader?.body.isValid()) {
+        const wrap = this.terrain.wrapSize
+        const rawP = act.leader.body.translation()
+        const lpX = wrap ? nearestImage(rawP.x, here.x, wrap) : rawP.x
+        const lpZ = wrap ? nearestImage(rawP.z, here.z, wrap) : rawP.z
+        const lv = act.leader.body.linvel()
+        const leaderSpeed = Math.hypot(lv.x, lv.z)
+        const leaderAgl = rawP.y - this.surface(lpX, lpZ)
+        if (act.leader.kind === 'jet' && leaderAgl > 8 && leaderSpeed > 16) {
+          const tx = lpX + lv.x, tz = lpZ + lv.z
+          const dx = tx - here.x, dz = tz - here.z, d = Math.hypot(dx, dz) || 1
+          const sideSign = this.personality.mischief >= 0.5 ? 1 : -1
+          goal.x = tx - (dz / d) * 18 * sideSign
+          goal.z = tz + (dx / d) * 18 * sideSign
+          goal.stopWithin = undefined
+          goal.special = true
+          goal.keepWings = true
+          goal.altitude = Math.max(26, leaderAgl)
+          goal.targetAltitudeY = rawP.y + 4
+          goal.matchSpeed = Math.max(34, Math.min(85, Math.max(jetCruiseSpeed.value, leaderSpeed + 6)))
+        } else {
+          const ldx = lpX - here.x, ldz = lpZ - here.z, ld = Math.hypot(ldx, ldz) || 1
+          const speedNow = Math.max(speed, 1)
+          const passed = (v.x * ldx + v.z * ldz) < -0.5 * ld * speedNow && ld > 150
+          if (passed) this.passSide = -this.passSide
+          let dirX = ldx / ld, dirZ = ldz / ld
+          if (ld < 55 && speed > 8) { dirX = v.x / speed; dirZ = v.z / speed }
+          const tx = lpX + dirX * 170 - dirZ * (this.passSide * 22)
+          const tz = lpZ + dirZ * 170 + dirX * (this.passSide * 22)
+          goal.x = tx; goal.z = tz
+          goal.stopWithin = undefined
+          goal.special = true
+          goal.keepWings = true
+          goal.altitude = 26 + this.personality.boldness * 10
+          goal.speed = Math.max(goal.speed, jetCruiseSpeed.value)
+        }
+      } else if (destination && act.kind !== 'follow' && act.kind !== 'pause') {
+        const threshold = act.kind === 'hold' ? 400 : 180
+        if (distance > threshold) {
+          // Offer a long aim only when the corridor is clear and the nose is roughly aligned.
+          const dx = destination.x - here.x, dz = destination.z - here.z, d = Math.hypot(dx, dz) || 1
+          const reach = Math.min(d, 260), x = here.x + dx / d * reach, z = here.z + dz / d * reach
+          const alignMin = act.kind === 'hold' ? 0.85 : 0.72
+          const aligned = (this.forward.x * dx + this.forward.z * dz) / d > alignMin
+          if (aligned && this.crossable(here.x, here.z, x, z)) {
+            goal.x = x; goal.z = z; goal.altitude = Math.max(32, goal.altitude ?? 0); goal.special = true
+            if (act.kind !== 'hold') {
+              goal.speed = Math.max(goal.speed, jetCruiseSpeed.value)
+              goal.keepWings = true
+            }
+          }
+        }
       }
     }
     const status = this.pilot.drive(goal, input, dt)
@@ -439,9 +501,10 @@ export class Mind {
   /** Somewhere drivable it has seen little of, biased to the way it is already facing. */
   private pickFrontier(here: { x: number; z: number }): NavPoint | null {
     const heading = Math.atan2(this.forward.z, this.forward.x), p = this.personality
+    const minR = this.pilot.profile.flies ? 220 : 70, spanR = this.pilot.profile.flies ? 340 : 230
     let best: NavPoint | null = null, bestScore = -Infinity
     for (let i = 0; i < 16; i++) {
-      const angle = heading + (this.random() - 0.5) * Math.PI * 1.6, radius = 70 + this.random() * 230
+      const angle = heading + (this.random() - 0.5) * Math.PI * 1.6, radius = minR + this.random() * spanR
       const x = here.x + Math.cos(angle) * radius, z = here.z + Math.sin(angle) * radius
       if (!this.standable(x, z)) continue
       const seen = this.visits.get(this.cellOf(x, z)) ?? 0
@@ -664,6 +727,67 @@ export class Mind {
     if (this.pilot.profile.liquid === 'blocked') return ground
     const liquid = this.terrain.liquidHeightAt?.(x, z)
     return liquid != null && Number.isFinite(liquid) ? Math.max(ground, liquid) : ground
+  }
+
+  /**
+   * Hold loose wingtip echelon formation alongside an airborne flying leader jet without
+   * mid-air ramming. Returns the pilot status from this step.
+   */
+  stepFormation(leader: Vehicle, slot: number, peers: readonly Vehicle[], dt: number, input: InputState): PilotStatus {
+    const body = this.vehicle.body
+    if (!body.isValid() || !leader.body.isValid()) return this.idle
+    const here = body.translation()
+    const wrap = this.terrain.wrapSize
+    const rawL = leader.body.translation()
+    const lx = wrap ? nearestImage(rawL.x, here.x, wrap) : rawL.x
+    const lz = wrap ? nearestImage(rawL.z, here.z, wrap) : rawL.z
+    const lv = leader.body.linvel()
+    const lSpeed = Math.hypot(lv.x, lv.z)
+    let hx: number, hz: number
+    if (lSpeed > 3) {
+      hx = lv.x / lSpeed; hz = lv.z / lSpeed
+    } else {
+      const lq = leader.body.rotation()
+      this.q.set(lq.x, lq.y, lq.z, lq.w)
+      this.leaderFwd.set(0, 0, -1).applyQuaternion(this.q)
+      const fl = Math.hypot(this.leaderFwd.x, this.leaderFwd.z) || 1
+      hx = this.leaderFwd.x / fl; hz = this.leaderFwd.z / fl
+    }
+    const rx = -hz, rz = hx
+    const tier = Math.floor(slot / 2)
+    const sign = slot % 2 === 0 ? 1 : -1
+    const sideOff = sign * (16 + tier * 14)
+    const backOff = 14 + tier * 14
+    const sx = lx - hx * backOff + rx * sideOff
+    const sz = lz - hz * backOff + rz * sideOff
+    const look = Math.max(55, lSpeed * 1.5)
+    const alongErr = (sx - here.x) * hx + (sz - here.z) * hz
+
+    this.avoidBuf.length = 0
+    this.avoidBuf.push({ x: lx, y: rawL.y, z: lz })
+    for (const peer of peers) {
+      if (peer === this.vehicle || peer === leader || !peer.body.isValid()) continue
+      const rp = peer.body.translation()
+      const px = wrap ? nearestImage(rp.x, here.x, wrap) : rp.x
+      const pz = wrap ? nearestImage(rp.z, here.z, wrap) : rp.z
+      if (Math.hypot(px - here.x, pz - here.z) < 40 && Math.abs(rp.y - here.y) < 25) {
+        this.avoidBuf.push({ x: px, y: rp.y, z: pz })
+      }
+    }
+
+    const goal = this.goal
+    goal.x = sx + hx * look
+    goal.z = sz + hz * look
+    goal.speed = Math.max(24, lSpeed)
+    goal.altitude = 24
+    goal.targetAltitudeY = rawL.y + tier * 4
+    goal.matchSpeed = Math.max(24, Math.min(95, lSpeed + alongErr * 0.45))
+    goal.special = true
+    goal.keepWings = true
+    goal.stopWithin = undefined
+    goal.noReverse = false
+    goal.avoidPeers = this.avoidBuf
+    return this.pilot.drive(goal, input, dt)
   }
 
   private cellOf(x: number, z: number): number {

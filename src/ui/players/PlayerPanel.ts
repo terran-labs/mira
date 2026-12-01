@@ -22,6 +22,7 @@ import './player-panel.css'
 import { CARD_CLOSE } from '../cardClose'
 import { resetAllButton, resetButton, type ResetAllButton, type ResetButton } from '../resetControl'
 import { vehicleIcon, vehicleGlyph, mutedIcon, slottedName } from './icons'
+import { PLAY_VEHICLES } from '../VehicleChoice'
 import { deviceName, placeName } from './rowLabel'
 import { EjectDialog, type BanishStop } from './EjectDialog'
 import type { SessionPlayer } from '../Scoreboard'
@@ -51,11 +52,11 @@ import type { ModerationReason } from '../../../shared/moderation'
 export interface Moderation { ok: boolean; reason: ModerationReason }
 
 /** The words under a control a viewer may not use, by the rule's reason and the control. */
-export function moderationWords(reason: ModerationReason, control: 'mute' | 'eject' | 'traits'): string {
+export function moderationWords(reason: ModerationReason, control: 'mute' | 'eject' | 'traits' | 'vehicle'): string {
   switch (reason) {
     case 'public-world': return "Only Mira's creator can, in a public world."
-    case 'target-creator': return control === 'traits' ? 'Not available.' : "Mira's creator cannot be muted or ejected."
-    case 'not-host': return control === 'mute' ? 'Only the host can mute for everyone.' : control === 'eject' ? 'Only the host can eject.' : 'Only the host can change these.'
+    case 'target-creator': return control === 'traits' || control === 'vehicle' ? 'Not available.' : "Mira's creator cannot be muted or ejected."
+    case 'not-host': return control === 'mute' ? 'Only the host can mute for everyone.' : control === 'eject' ? 'Only the host can eject.' : control === 'vehicle' ? "Only the host can change a bot's vehicle." : 'Only the host can change these.'
     case 'self': return ''
     default: return 'Not available right now.'
   }
@@ -79,6 +80,8 @@ export interface PlayerPanelActions {
   setBotTrait(id: number, trait: BotTrait, value: number | null): void
   /** Return several traits to the bot's nature at once. */
   resetBotTraits(id: number, traits: readonly BotTrait[]): void
+  /** Switch a bot's vehicle type (host only). */
+  setBotKind?(id: number, kind: string): void
   /** Whether I share my place (the "Show my location" switch, Me), for my own panel's note. */
   sharesLocation(): boolean
   /** The phone layout is on: the panel takes the sidebar's place. */
@@ -321,6 +324,7 @@ export class PlayerPanel {
       return
     }
 
+    if (p.bot) el.append(this.vehicleSection(p, mod))
     if (p.bot && hasTraits) el.append(this.traitSection(p, mod))
 
     if (!p.bot) {
@@ -368,6 +372,26 @@ export class PlayerPanel {
     b.append(mutedIcon(), Object.assign(document.createElement('span'), { textContent: text }))
     b.addEventListener('click', () => { if (!b.disabled) run(b.getAttribute('aria-pressed') !== 'true') })
     return b
+  }
+
+  private vehicleSection(p: SessionPlayer, mod: Moderation): HTMLElement {
+    const line = this.line('Vehicle', 'pp-vehicle-pick')
+    const row = document.createElement('div'); row.className = 'pp-vehicles'; row.setAttribute('role', 'group'); row.setAttribute('aria-label', 'Bot vehicle')
+    const currentLabel = vehicleGlyph(p.kind)?.label
+    for (const v of PLAY_VEHICLES) {
+      const b = document.createElement('button')
+      b.type = 'button'; b.className = 'panel-action pp-toggle pp-vehicle-btn'; b.dataset.kind = v.id; b.dataset.label = v.label
+      b.setAttribute('aria-pressed', String(currentLabel === v.label))
+      b.disabled = !mod.ok
+      const icon = vehicleIcon(v.id, 'pp-vehicle-choice')
+      if (icon) { icon.setAttribute('aria-hidden', 'true'); icon.removeAttribute('role'); icon.removeAttribute('aria-label'); b.append(icon) }
+      b.append(Object.assign(document.createElement('span'), { textContent: v.label }))
+      b.addEventListener('click', () => { if (!b.disabled) this.actions.setBotKind?.(p.id, v.id) })
+      row.append(b)
+    }
+    line.append(row)
+    if (!mod.ok) line.append(Object.assign(document.createElement('p'), { className: 'pp-why', textContent: moderationWords(mod.reason, 'vehicle') }))
+    return line
   }
 
   private traitSection(p: SessionPlayer, mod: Moderation): HTMLElement {
@@ -432,9 +456,13 @@ export class PlayerPanel {
     const place = placeName(p, true)
     fact('place', place || (p.self && !this.actions.sharesLocation() ? 'Hidden' : 'Not shown'))
     fact('status', p.paused ? 'Paused' : 'Playing') // Host is on the line under the name
-    for (const b of el.querySelectorAll<HTMLButtonElement>('.pp-toggle')) {
+    for (const b of el.querySelectorAll<HTMLButtonElement>('.pp-toggle[data-mute]')) {
       const on = b.dataset.mute === 'all' ? Boolean(p.mutedForAll) : p.muted
       if (b.getAttribute('aria-pressed') !== String(on)) b.setAttribute('aria-pressed', String(on))
+    }
+    for (const b of el.querySelectorAll<HTMLButtonElement>('.pp-vehicle-btn')) {
+      const active = Boolean(vehicle && b.dataset.label === vehicle)
+      if (b.getAttribute('aria-pressed') !== String(active)) b.setAttribute('aria-pressed', String(active))
     }
     if (traits) for (const trait of BOT_TRAITS) {
       const row = el.querySelector<HTMLElement>(`.pp-trait[data-trait="${trait.key}"]`)

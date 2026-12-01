@@ -11,6 +11,8 @@ import type { Game, System } from '../../core/Game'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { BOT_ID_BASE, MODE_EXPLORE, MODE_TAG } from '../../../shared/protocol'
 import { PlayDirector, type PlayPerson } from '../play/PlayDirector'
+import { GrappleRideDirector } from '../play/GrappleRide'
+import { SkyTowDirector } from '../play/SkyTow'
 import { wrapDistance } from '../../../shared/wrap'
 import { worldLavaAltitude } from '../../../shared/params'
 import { liveBots } from '../../net/bots'
@@ -71,6 +73,10 @@ export class HostBanter implements System {
   rescue: HostRescue | null = null
   /** Bots playing with people in Explore (src/bots/play): a grab for fun, and stop means stop. */
   play: PlayDirector | null = null
+  /** Bots giving players a wild ride when grappled in a hovercraft or jet. */
+  grappleRide: GrappleRideDirector | null = null
+  /** Feisty bot jets occasionally hoisting fellow bots into the sky with Grapple. */
+  skyTow: SkyTowDirector | null = null
   private sampleTime = 0
   private thinkTime = 0
   private readonly tracks = new Map<number, Track>()
@@ -105,14 +111,14 @@ export class HostBanter implements System {
     const elapsed = this.sampleTime
     this.sampleTime = 0
     const net = this.net
-    if (!this.net.connected || !this.net.isHost) { this.play?.dispose(); this.play = null; this.director = null; this.rescue?.dispose(); this.rescue = null; this.tracks.clear(); return }
+    if (!this.net.connected || !this.net.isHost) { this.skyTow?.dispose(); this.skyTow = null; this.grappleRide?.dispose(); this.grappleRide = null; this.play?.dispose(); this.play = null; this.director = null; this.rescue?.dispose(); this.rescue = null; this.tracks.clear(); return }
     this.director ??= new BanterDirector(this.world(), this.hooks(), { seed: `${this.net.id}:${Date.now()}`, onLine: this.onLine })
     this.rescue ??= new HostRescue(this.terrain, {
       get isHost() { return net.isHost }, get connected() { return net.connected }, get mode() { return net.mode },
       vehicleOf: (id) => net.vehicleOf(id), get botGearHooks() { return net.botGearHooks }, botCord: (id) => net.botCord(id),
       displayName: (id) => net.displayName(id), botRole: (id) => net.botRole?.(id) ?? '', people: () => [...net.players.values()].filter((p) => !p.bot).map((p) => p.id),
       playerCord: (id) => net.bungee?.cordOf(id) ?? null,
-    }, this.bots, this.bots.navigator ?? null, (e) => this.director?.rescue(e), (bot) => this.withPlayer(bot), (bot) => this.director?.playerOf(bot) ?? null)
+    }, this.bots, this.bots.navigator ?? null, (e) => this.director?.rescue(e), (bot) => this.withPlayer(bot), (bot) => this.director?.playerOf(bot) ?? null, (bot) => this.skyTow?.isTarget(bot) ?? false)
     this.rescue.update(elapsed)
     this.sample(elapsed)
     if (!this.play) {
@@ -130,11 +136,42 @@ export class HostBanter implements System {
       net.onBotUnhooked = (by, bot) => this.play?.unhooked(by, bot)
     }
     this.play.update()
+    this.grappleRide ??= new GrappleRideDirector({
+      now: () => this.game.time,
+      racing: () => this.bots.brainList.some((b) => b.raceGoal),
+      people: () => [...net.players.values()].filter((p) => !p.bot).map((p) => ({ id: p.id, name: net.displayName(p.id) })),
+      playerCord: (id) => net.bungee?.cordOf(id) ?? null,
+      bot: (botId) => {
+        const brain = this.bots.brainList[botId - BOT_ID_BASE]
+        return brain ? { id: botId, brain, vehicle: brain.vehicle } : null
+      },
+      terrain: this.terrain,
+      rescuing: (botId) => this.rescue?.active().some((r) => r.stuck === botId || r.rescuers.includes(botId)) ?? false,
+      sayEvent: (botId, key, ctx) => this.director?.sayEvent(botId, key, ctx) ?? false,
+    })
+    this.grappleRide.update()
+    this.skyTow ??= new SkyTowDirector({
+      now: () => this.game.time,
+      explore: () => net.mode === MODE_EXPLORE && !this.bots.brainList.some((b) => b.raceGoal),
+      bots: () => this.bots.brainList.map((b, i) => ({
+        id: BOT_ID_BASE + i,
+        brain: b,
+        vehicle: b.vehicle,
+        mischief: b.mind?.personality.mischief ?? 0.5,
+        boldness: b.mind?.personality.boldness ?? 0.5,
+      })),
+      terrain: this.terrain,
+      gear: (botId) => this.rescue?.skyTowGear(botId) ?? null,
+      rescuing: (botId) => this.rescue?.active().some((r) => r.stuck === botId || r.rescuers.includes(botId)) ?? false,
+      distance: (a, b) => { const p = a.body.translation(), q = b.body.translation(), w = this.terrain.wrapSize; return w ? wrapDistance(p.x, p.z, q.x, q.z, w) : Math.hypot(p.x - q.x, p.z - q.z) },
+      say: (bot, text) => this.director?.announce(bot, text) ?? false,
+    }, { seed: `${this.net.id}:${Date.now()}` })
+    this.skyTow.update()
     if (this.thinkTime >= THINK) { this.thinkTime = 0; this.director.tick() }
     this.cost.calls++; this.cost.ms += performance.now() - t0
   }
 
-  dispose(): void { this.unsubscribe(); this.play?.dispose(); this.rescue?.dispose() }
+  dispose(): void { this.unsubscribe(); this.skyTow?.dispose(); this.grappleRide?.dispose(); this.play?.dispose(); this.rescue?.dispose() }
 
   /**
    * The people the bots may play with, and whether each is busy or struggling right now: fast,

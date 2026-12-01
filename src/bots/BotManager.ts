@@ -5,7 +5,8 @@ import { Vector3, type Mesh, type Object3D } from 'three/webgpu'
 import { longFrames } from '../core/longFrames'
 import type { CoveredWarm, Game, System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
-import type { VehicleKind } from '../vehicles'
+import { canonicalVehicleKind, type VehicleKind } from '../vehicles'
+import { swapPlacement } from '../vehicles/swap'
 import type { Vehicle } from '../vehicles/Vehicle'
 import { BotBrain, isSafeGround, type BotMatch, type BotTerrain } from './BotBrain'
 import { BotRenderWarm } from './BotRenderWarm'
@@ -23,12 +24,12 @@ import { BotPacer, BudgetHysteresis } from './pacing'
 import { assignTargets, type Candidate } from './tactics'
 import { difficultyScale, PER_PERSON, skill } from './skills'
 import { wrapDistance } from '../../shared/wrap'
-import { BOT_TRAITS, type BotTraits } from '../../shared/protocol'
+import { BOT_TRAITS, cleanBotKind, type BotTraits, type BotVehicleKind } from '../../shared/protocol'
 import type { Personality } from './mind/personality'
 
 /** The arrival effect (src/vehicles/effects/Materialize.ts), as far as bots use it. */
 export interface BotArrivalEffect {
-  begin(vehicle: Vehicle, options?: { at?: Vector3; heading?: number; hold?: boolean; holdSeconds?: number }): Promise<void>
+  begin(vehicle: Vehicle, options?: { at?: Vector3; heading?: number; hold?: boolean; holdSeconds?: number; carry?: { linvel: { x: number; y: number; z: number }; angvel: { x: number; y: number; z: number } } }): Promise<void>
   /** The arrival in reverse, look only; resolves when the vehicle can be removed inside the cloud. */
   depart?(vehicle: Vehicle, options?: { holdSeconds?: number }): Promise<void>
   cancel(vehicle: Vehicle): void
@@ -282,6 +283,10 @@ export class BotManager implements System {
    */
   /** Personality overrides by place in the line-up (network bot id minus BOT_ID_BASE), from the room. */
   private readonly traitOverrides = new Map<number, BotTraits>()
+  /** Vehicle overrides by place in the line-up, from the room host. */
+  private readonly kindOverrides = new Map<number, BotVehicleKind>()
+  /** Invoked right before a bot's vehicle instance is swapped so network gear resets cleanly. */
+  onBotBeforeSwap?: (index: number, vehicle: Vehicle) => void
   /** A bot's own nature (before overrides), which the host reports so every screen can show it. */
   traitsOf(index: number): BotTraits | undefined {
     const mind = this.brains[index]?.mind
@@ -292,6 +297,68 @@ export class BotManager implements System {
     this.traitOverrides.set(index, traits)
     const mind = this.brains[index]?.mind
     if (mind) applyTraits(mind.personality, { ...natureOf(mind.personality, this.natures), ...traits })
+  }
+  /** Apply a room-stored vehicle override during welcome/host handover. */
+  applyBotKindOverride(index: number, kind: BotVehicleKind): void {
+    this.kindOverrides.set(index, kind)
+    if (index >= 0 && index < this.bots.length && !this.remote) this.setBotKind(index, kind)
+  }
+  /** Replace bot `index` in place with a different vehicle while keeping slot, identity, and personality. */
+  setBotKind(index: number, rawKind: string): boolean {
+    const targetKind = cleanBotKind(rawKind)
+    if (!targetKind || index < 0 || index >= this.bots.length) return false
+    this.kindOverrides.set(index, targetKind)
+    const oldBot = this.bots[index], oldBrain = this.brains[index]
+    if (!oldBot || !oldBrain) return false
+    if (canonicalVehicleKind(oldBot.kind) === targetKind) return true
+    this.onBotBeforeSwap?.(index, oldBot)
+    this.effect?.cancel(oldBot)
+    const place = swapPlacement({
+      position: oldBot.body.translation(),
+      rotation: oldBot.body.rotation(),
+      linvel: oldBot.body.linvel(),
+      angvel: oldBot.body.angvel(),
+    }, targetKind, this.terrain)
+    const prevPersonality = oldBrain.mind?.personality
+    const prevNature = prevPersonality ? { ...natureOf(prevPersonality, this.natures) } : undefined
+    const oldId = oldBot.id, oldName = oldBot.name
+    const oldBody = oldBot.colors.body, oldAccent = oldBot.colors.accent
+    const oldRecovery = oldBrain.requestRecovery
+    this.effects.get(oldBot)?.(); this.effects.delete(oldBot)
+    this.game.remove(oldBrain); this.removeBotVehicle(oldBot)
+    const nextBot = this.acquireBotVehicle(targetKind, place.position, place.heading)
+    nextBot.isLocal = false; nextBot.id = oldId; nextBot.name = oldName
+    nextBot.setColors(oldBody, oldAccent)
+    const nextBrain = new BotBrain(this.game, this.terrain, nextBot, this.player, index)
+    nextBrain.requestRecovery = oldRecovery
+    const pilot = createPilot(nextBot, this.terrain)
+    if (pilot) {
+      nextBrain.mind = new Mind(nextBot, this.terrain, pilot, {
+        seed: `${worldSeed.value}:${nextBot.id}`,
+        navigator: this.navigator,
+        places: this.places,
+        others: () => [...this.targets, ...this.bots],
+      })
+    }
+    if (nextBrain.mind && prevPersonality) {
+      applyTraits(nextBrain.mind.personality, prevPersonality)
+      if (prevNature) this.natures.set(nextBrain.mind.personality, prevNature)
+    }
+    nextBrain.navigator = this.navigator
+    nextBrain.setGear(this.gearHooks)
+    nextBrain.match = this.match
+    nextBrain.remote = this.remote
+    nextBrain.setTargets(this.targets)
+    this.bots[index] = nextBot; this.brains[index] = nextBrain
+    this.game.add(nextBrain); this.game.add(nextBot)
+    this.effects.set(nextBot, attachVehicleEffects(this.game, this.terrain, nextBot, { local: false }))
+    for (const controller of this.brains) controller.setPeers(this.bots)
+    void this.effect?.begin(nextBot, {
+      at: place.position,
+      heading: place.heading,
+      carry: { linvel: place.linvel, angvel: place.angvel },
+    })
+    return true
   }
   /** Each bot's nature, kept before any override touches its personality. */
   private readonly natures = new WeakMap<object, BotTraits>()
@@ -304,6 +371,8 @@ export class BotManager implements System {
   ejectBot(index: number): void {
     const bot = this.bots[index], brain = this.brains[index]
     if (!bot || !brain) return
+    shiftOverrides(this.traitOverrides, index)
+    shiftOverrides(this.kindOverrides, index)
     this.bots.splice(index, 1); this.brains.splice(index, 1)
     for (const controller of this.brains) controller.setPeers(this.bots)
     if (!this.effect) { this.effects.get(bot)?.(); this.effects.delete(bot); this.game.remove(brain); this.removeBotVehicle(bot); return }
@@ -440,7 +509,7 @@ export class BotManager implements System {
   private build(index: number): { bot: Vehicle; place: { position: Vector3; heading: number } } | null {
     const spanStart = longFrames.start()
     try {
-      const kind = Math.round(fleet.value) === 1 ? MIXED_FLEET[index % MIXED_FLEET.length] : 'buggy'
+      const kind = this.kindOverrides.get(index) ?? (Math.round(fleet.value) === 1 ? MIXED_FLEET[index % MIXED_FLEET.length] : 'buggy')
       const place = this.spot(index, kind)
       if (!place) return null
       const start = performance.now()
@@ -589,4 +658,11 @@ function natureOf(p: Personality, natures: WeakMap<object, BotTraits>): BotTrait
   let n = natures.get(p)
   if (!n) { n = { boldness: p.boldness, curiosity: p.curiosity, sociability: p.sociability, mischief: p.mischief, patience: p.patience }; natures.set(p, n) }
   return n
+}
+
+function shiftOverrides<T>(overrides: Map<number, T>, removed: number): void {
+  overrides.delete(removed)
+  for (const [k, v] of [...overrides.entries()].sort((a, b) => a[0] - b[0])) {
+    if (k > removed) { overrides.delete(k); overrides.set(k - 1, v) }
+  }
 }

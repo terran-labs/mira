@@ -173,6 +173,7 @@ export class HostRescue {
      * merely trailing the host does not count, since that is where a person sees the mishap.
      */
     private readonly escorting: (bot: number) => number | null = withPlayer,
+    private readonly ignoreNotice: (bot: number) => boolean = () => false,
   ) {}
 
   /** Call every frame; it works on its own slow timer. */
@@ -241,7 +242,7 @@ export class HostRescue {
   private notice(): void {
     for (let i = 0; i < this.bots.brainList.length; i++) {
       const brain = this.bots.brainList[i], id = BOT_ID_BASE + i, v = this.bots.vehicles[i]
-      if (!v?.body.isValid() || this.rescues.has(id) || this.rescuing(id)) continue
+      if (!v?.body.isValid() || v.zorbed || this.ignoreNotice(id) || this.rescues.has(id) || this.rescuing(id)) continue
       // Left to free itself after a rescue gave up: until it has, or for a while.
       const self = this.selfRescue.get(id)
       if (self && this.time < self.until && brain.rescues === self.recoveries) continue
@@ -511,6 +512,13 @@ export class HostRescue {
         if (brain.directive === directive) { brain.directive = null; brain.mind?.reset() }
       },
     }
+  }
+
+  /** Exposed for playful intra-bot stunts (SkyTow) sharing the room's bungee hook permissions. */
+  skyTowGear(id: number): TowGear | null {
+    const v = this.vehicle(id)
+    if (!v || !v.body.isValid() || !bungeeAllowed.value) return null
+    return this.gearFor(id, v)
   }
 
   /** The grapple through the bots' gear hooks: the same gear, limits and network as a player's. */

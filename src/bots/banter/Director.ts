@@ -310,6 +310,14 @@ export class BanterDirector {
     return true
   }
 
+  /** Expand and announce a keyed event line for a bot, respecting chatter and budget. */
+  sayEvent(bot: number, key: string, ctx: Context = {}, exempt = false): boolean {
+    const s = this.bots.get(bot)
+    if (!s) return false
+    const text = this.line(s, key, ctx)
+    return text ? this.announce(bot, text, exempt) : false
+  }
+
   private readonly budget = new ChatterBudget()
   private allowed(key: string): boolean {
     if (exempt(key) || !this.chatterOn) return true

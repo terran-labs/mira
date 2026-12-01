@@ -44,6 +44,7 @@ import {
   type WireState,
   cleanColor,
   cleanKind,
+  cleanBotKind,
   cleanZone,
   inZone,
   decodeState,
@@ -53,7 +54,7 @@ import {
   parseJson,
   stampStateId,
   tileSize,
-  MAX_BOTS, type WireVehicleKind,
+  MAX_BOTS, type BotVehicleKind, type WireVehicleKind,
   CLOSE_REPLACED,
   cleanDropReport,
 } from '../shared/protocol'
@@ -123,6 +124,8 @@ export interface RoomOptions {
 export interface RoomSnapshot {
   /** Bots' personality overrides by bot id (onBotTraits). */
   botTraits?: Record<number, BotTraits>
+  /** Bots' vehicle overrides by bot id (onBotKindChange). */
+  botKinds?: Record<number, BotVehicleKind>
   params: Record<string, ParamWireValue>
   it: number
   scores: Record<number, number>
@@ -598,6 +601,9 @@ export class Room {
       case 'bot-traits':
         this.onBotTraits(player, msg.bot, msg.traits)
         break
+      case 'bot-kind':
+        this.onBotKindChange(player, msg.bot, msg.kind)
+        break
       case 'banishes':
         if (this.mayModerateHere(player)) this.sendTo(peer, { type: 'banishes', list: this.banished.list() })
         break
@@ -867,7 +873,7 @@ export class Room {
   snapshot(): RoomSnapshot {
     return {
       params: Object.fromEntries(this.values), it: this.it, scores: { ...this.scores }, nextId: this.nextId,
-      host: this.host, locked: this.locked, ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), zone: this.koth.zone, activeAt: this.activeAt, vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
+      host: this.host, locked: this.locked, ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), zone: this.koth.zone, activeAt: this.activeAt, vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
       ...(this.rejoinOn() ? { roster: this.roster() } : {}),
       race: { state: this.race, deadline: this.raceDeadline, cooldownUntil: this.raceCooldownUntil, lastId: this.lastRaceId },
     }
@@ -954,8 +960,12 @@ export class Room {
   }
 
   restore(s: RoomSnapshot): void {
-    // Bots' trait overrides live in the room, so they outlast a host change and hibernation.
+    // Bots' trait and vehicle overrides live in the room, so they outlast a host change and hibernation.
     for (const [id, traits] of Object.entries(s.botTraits ?? {})) if (traits && typeof traits === 'object') this.botTraits.set(Number(id), traits)
+    for (const [id, rawKind] of Object.entries(s.botKinds ?? {})) {
+      const botId = Number(id), kind = cleanBotKind(rawKind)
+      if (isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS && kind) this.botKindOverrides.set(botId, kind)
+    }
     for (const id in s.params) {
       const v = this.validateParam(id, s.params[id])
       if (v !== null) this.values.set(id, v)
@@ -1229,6 +1239,7 @@ export class Room {
       botRams: true,
       roomKind: this.kind(),
       ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}),
+      ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}),
       ...(this.voice.configured ? { voice: true as const } : {}),
     }
     const text = JSON.stringify(welcome)
@@ -1323,7 +1334,7 @@ export class Room {
     if (!bot) {
       if (this.bots.size >= this.maxBotsAllowed()) return
       const n = state.id - BOT_ID_BASE
-      bot = this.newPlayer({ id: state.id, name: `Bot ${n + 1}`, slot: -1, score: 0, kind: this.botKinds.get(state.id) ?? 'buggy', colors: ['#3a3f47', '#ffb000'], bot: true, ...this.effectiveTraits(state.id) })
+      bot = this.newPlayer({ id: state.id, name: `Bot ${n + 1}`, slot: -1, score: 0, kind: this.botKindOverrides.get(state.id) ?? this.botKinds.get(state.id) ?? 'buggy', colors: ['#3a3f47', '#ffb000'], bot: true, ...this.effectiveTraits(state.id) })
       // Bots appear and vanish with a slider; they do not get a newcomer's grace period.
       bot.lastTag = -Infinity
       this.bots.set(state.id, bot)
@@ -1341,6 +1352,8 @@ export class Room {
 
   /** Vehicle kinds the host has announced for its bots, by bot id; a bot not named is a buggy. */
   private readonly botKinds = new Map<number, WireVehicleKind>()
+  /** Persistent host vehicle overrides per bot id; kept across host changes and hibernation. */
+  private readonly botKindOverrides = new Map<number, BotVehicleKind>()
 
   /** The host says which vehicle a bot is. Guests are told when it changes for a bot they see. */
   private onBotKind(sender: Player, id: unknown, kind: unknown): void {
@@ -1348,9 +1361,10 @@ export class Room {
     const clean = cleanKind(kind)
     if (!clean || this.botKinds.get(id) === clean) return
     this.botKinds.set(id, clean)
+    const effective = this.botKindOverrides.get(id) ?? clean
     const bot = this.bots.get(id)
-    if (!bot || bot.info.kind === clean) return
-    bot.info.kind = clean
+    if (!bot || bot.info.kind === effective) return
+    bot.info.kind = effective
     this.broadcast({ type: 'profile', player: bot.info })
   }
 
@@ -1366,7 +1380,7 @@ export class Room {
     this.removeBot(id, bot)
     this.botKinds.delete(id)
     // A bot the host let go: whoever takes its place later starts with its own nature.
-    this.botTraits.delete(id); this.botBase.delete(id)
+    this.botTraits.delete(id); this.botKindOverrides.delete(id); this.botBase.delete(id)
   }
 
   private expireBots(): void {
@@ -2063,7 +2077,7 @@ export class Room {
     return canModerate(this.moderator(p), { id: -1, host: false }, this.kind()).ok
   }
   /** A creator moderating a public world: one line, no names, so misuse of a leaked key shows. */
-  private noteCreator(action: 'mute' | 'eject' | 'bot-traits', actor: Player): void {
+  private noteCreator(action: 'mute' | 'eject' | 'bot-traits' | 'bot-kind', actor: Player): void {
     if (actor.info.role === 'creator' && this.kind() === 'public') logEvent('moderation', { room: this.tag, action, actorRole: 'creator', roomKind: 'public' })
   }
   private saveBanishes(): void { this.onBanishes?.(this.banished.save()) }
@@ -2111,6 +2125,7 @@ export class Room {
       // host's simulation drops that very bot when it sees the event (src/net/index.ts).
       const botId = target.info.id
       this.botTraits.delete(botId)
+      this.botKindOverrides.delete(botId)
       this.broadcastGame('eject', actor.info.id, botId)
       const gone = this.bots.get(botId)
       if (gone) { this.removeBot(botId, gone); this.botKinds.delete(botId) }
@@ -2167,6 +2182,21 @@ export class Room {
     this.noteCreator('bot-traits', actor)
     this.broadcast({ type: 'bot-traits', bot: bot.info.id, traits })
     this.refreshBotTraits(bot.info.id)
+    this.persist()
+  }
+
+  private onBotKindChange(actor: Player, botId: unknown, rawKind: unknown): void {
+    const bot = typeof botId === 'number' && isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS ? this.bots.get(botId) : undefined
+    if (!bot || !botManagement(actor.info.id === this.host).ok) return
+    const clean = cleanBotKind(rawKind)
+    if (!clean) return
+    if (this.botKindOverrides.get(bot.info.id) === clean && bot.info.kind === clean) return
+    this.botKindOverrides.set(bot.info.id, clean)
+    this.botKinds.set(bot.info.id, clean)
+    bot.info.kind = clean
+    this.noteCreator('bot-kind', actor)
+    this.broadcast({ type: 'bot-kind', bot: bot.info.id, kind: clean })
+    this.broadcast({ type: 'profile', player: bot.info })
     this.persist()
   }
 

@@ -277,6 +277,28 @@ describe('bot personality overrides', () => {
     expect(late.peer.last('welcome')?.botTraits).toEqual({ [BOT_ID_BASE]: { boldness: 1, mischief: 0 } })
     expect(room.snapshot().botTraits).toEqual({ [BOT_ID_BASE]: { boldness: 1, mischief: 0 } })
   })
+  it('switches bot vehicle kind for the host only, rejects tank/invalid, and persists across host change', () => {
+    make('public-alpine')
+    const host = join('Host'), guest = join('Guest')
+    room.receive(host.peer, botState(BOT_ID_BASE))
+    send(guest.peer, { type: 'bot-kind', bot: BOT_ID_BASE, kind: 'jet' })
+    expect(roster(guest.peer, BOT_ID_BASE)?.kind).toBe('buggy')
+    expect(host.peer.last('bot-kind')).toBeUndefined()
+    send(host.peer, { type: 'bot-kind', bot: BOT_ID_BASE, kind: 'tank' })
+    expect(roster(guest.peer, BOT_ID_BASE)?.kind).toBe('buggy')
+    send(host.peer, { type: 'bot-kind', bot: BOT_ID_BASE, kind: 'jet' })
+    expect(guest.peer.last('bot-kind')).toEqual({ type: 'bot-kind', bot: BOT_ID_BASE, kind: 'jet' })
+    expect(roster(guest.peer, BOT_ID_BASE)?.kind).toBe('jet')
+    send(host.peer, { type: 'bot-kind', bot: BOT_ID_BASE, kind: 'hovercraft' })
+    expect(roster(guest.peer, BOT_ID_BASE)?.kind).toBe('hovercraft')
+    send(host.peer, { type: 'bot-kind', bot: BOT_ID_BASE, kind: 'buggy-syn3h' })
+    expect(roster(guest.peer, BOT_ID_BASE)?.kind).toBe('buggy')
+    send(host.peer, { type: 'bot-kind', bot: BOT_ID_BASE, kind: 'jet' })
+    room.disconnect(host.peer); clock += 60_000
+    const late = join('Late')
+    expect(late.peer.last('welcome')?.botKinds).toEqual({ [BOT_ID_BASE]: 'jet' })
+    expect(room.snapshot().botKinds).toEqual({ [BOT_ID_BASE]: 'jet' })
+  })
 })
 
 describe('RoomDO banish storage', () => {

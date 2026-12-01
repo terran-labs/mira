@@ -1,6 +1,6 @@
 /** Indestructible vehicles: viscous lava, cooling paint and legacy water buoyancy. */
 import * as THREE from 'three/webgpu'
-import { applyWaterForces, waterSinking, hasWaterContact, waterProfiles, waterProfileOf, planingFactor, skipFactors } from './buoyancy'
+import { applyWaterForces, waterSinking, hasWaterContact, waterProfiles, waterProfileOf, planingFactor, skipFactors, waterJetSkipPitch } from './buoyancy'
 import { ageWheelSkips, applySkip, applyWetGrip, createWheelSkips, type WheelSkips, skipFrictionApplied, wetGripRear, wetGripSkip, wetSkeg, type SkipKeel, hullGiveWay, planingPatch, planingSpeed, ploughGiveWay } from './skip'
 import { defineParam } from '../../shared/params'
 import { buggySpeed } from './buggyParams'
@@ -324,7 +324,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  if(type==='water'&&waterSinking.value){
   // Skipping and planing: the shared planing contact, first, so the bulk drag and heave give way
   // to it by its share. No reserve buoyancy, no planing (the tank).
-  state.skipping=applySkip(body,terrain,-world.gravity.y,waterProfileOf(kind).buoyancy.value,planingFactor(kind),undefined,undefined,skipFactors(kind))
+  state.skipping=applySkip(body,terrain,-world.gravity.y,waterProfileOf(kind).buoyancy.value,planingFactor(kind),undefined,undefined,skipFactors(kind),undefined,undefined,undefined,kind==='jet'?waterJetSkipPitch.value:0)
   applyWaterForces(body,world,terrain,kind,dt,0,undefined,1-hullGiveWay(state.skipping))
   return
  }

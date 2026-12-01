@@ -547,4 +547,38 @@ export const EVENTS: Pools = {
     auditor: ['{player}, from there you can see the underside of the rocks. Lucky.'],
     intern: ['{player} is upside down! Is that good?'],
   },
+
+  'grapple.ride.hovercraft': {
+    any: [
+      'Hold on tight, {player}! Full skirt ahead!',
+      'Wait, you hooked a hovercraft, {player}? Enjoy the drift!',
+      'Next stop, the far canyon! Hang on, {player}!',
+      'You wanted a tow, {player}? Here comes the turbo breeze!',
+    ],
+    inspector: ['{player}, unscheduled towing exceeds corridor guidelines! Holding on!'],
+    clerk: ['Express transit waiver accepted, {player}. Departing immediately!'],
+    pilot: ['Low-level terrain following engaged, {player}. Clear the cockpit!'],
+    probe: ['Wheee, {player}! Skimming fast! Watch for {@snack} stands!'],
+    marshal: ['Wide load coming through, {player}. Clear every cone!'],
+    moon: ['The skirt lifts us away from the pull, {player}! Hold tight!'],
+    auditor: ['Skipping straight over the gravel beds now, {player}! Smooth!'],
+    intern: ['Whoa, {player}! Is this how fast a hovercraft always goes?!'],
+  },
+
+  'grapple.ride.jet': {
+    any: [
+      'Clear for takeoff, {player}! Hope you brought wings!',
+      'Look out below! Taking {player} up into the blue!',
+      'Hold on to that tether, {player}, we are climbing fast!',
+      'Sky tour departing right now, {player}!',
+    ],
+    inspector: ['Seatbelt check, {player}! Ascending past approved ceiling!'],
+    clerk: ['Airborne hitchhiker {player} logged. Preparing altitude clearance!'],
+    pilot: ['Cleared for afterburner climb, {player}! Watch the roll!'],
+    probe: ['Look how small the {@snack} looks from up here, {player}!'],
+    marshal: ['Above all cones now, {player}. Sky lane open!'],
+    moon: ['Climbing straight toward the moon, {player}! Hold on!'],
+    auditor: ['Nice view of the ridges from up here, right, {player}?'],
+    intern: ['We are flying, {player}! I mean, you are flying behind me!'],
+  },
 }

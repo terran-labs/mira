@@ -78,6 +78,19 @@ export const fleet = number('fleet', 'Fleet: 0 buggies, 1 mixed', 1, 0, 1, 1)
  */
 export const jetForwardFlight = defineParam({ id: 'bots.jetForwardFlight', label: 'Self-flying jets use forward flight', group: 'Bots', scope: 'world', default: true })
 
+/** Whether bots react with banter and an energetic maneuver when grappled by a player. */
+export const botsGrappleRide = defineParam({ id: 'bots.grappleRide', label: 'Bots give a wild ride when grappled', group: 'Bots', scope: 'world', default: true })
+
+/** Preferred cruise speed when bot jets open their wings for forward flight, m/s. */
+export const jetCruiseSpeed = number('jetCruiseSpeed', 'Bot jet cruise speed (m/s)', 44, 24, 90, 2)
+/** Distance within which bot jets join wingtip formation alongside a flying player jet, m. */
+export const jetFormationDist = number('jetFormationDist', 'Bot jet formation range (m)', 260, 0, 600, 10)
+
+/** Whether playful bots occasionally pop into Zorb mode on steep slopes or water approaches. */
+export const botsPlayfulZorb = defineParam({ id: 'bots.playfulZorb', label: 'Playful bots use Zorb mode', group: 'Bots', scope: 'world', default: true })
+/** Whether feisty jet bots occasionally hoist other bots into the sky with Grapple. */
+export const botsSkyTow = defineParam({ id: 'bots.skyTow', label: 'Feisty bots hoist other bots with Grapple', group: 'Bots', scope: 'world', default: true })
+
 /**
  * Daydream: seconds without touching the controls before the player's own vehicle starts
  * driving itself. 0 turns it off. Personal, never sent to the room. The settings slider maps

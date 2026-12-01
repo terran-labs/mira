@@ -46,6 +46,9 @@ export const MAX_PLAYER_ID = BOT_ID_BASE - 1
 /** Vehicle kinds a player may announce. Must match VehicleKind in src/vehicles/index.ts. */
 export const VEHICLE_KINDS = ['buggy', 'buggy-classic', 'buggy-syn3h', 'jet', 'hovercraft', 'tank'] as const
 export type WireVehicleKind = (typeof VEHICLE_KINDS)[number]
+/** Player-selectable vehicle kinds usable by bots in a room. */
+export const BOT_VEHICLE_KINDS = ['buggy', 'hovercraft', 'jet'] as const
+export type BotVehicleKind = (typeof BOT_VEHICLE_KINDS)[number]
 export const DEFAULT_COLORS: [string, string] = ['#7a1838', '#e9a6e0']
 const COLOR_PATTERN = /^#[0-9a-f]{6}$/
 
@@ -58,6 +61,13 @@ export function cleanColor(raw: unknown): string | null {
 
 export function cleanKind(raw: unknown): WireVehicleKind | null {
   return typeof raw === 'string' && (VEHICLE_KINDS as readonly string[]).includes(raw) ? (raw as WireVehicleKind) : null
+}
+
+/** Normalize a requested bot vehicle kind to a selectable pool kind, rejecting hidden kinds like tank. */
+export function cleanBotKind(raw: unknown): BotVehicleKind | null {
+  if (raw === 'buggy' || raw === 'buggy-syn3h' || raw === 'buggy-classic') return 'buggy'
+  if (raw === 'hovercraft' || raw === 'jet') return raw
+  return null
 }
 
 /** Input axes are quantised to signed bytes. */
@@ -468,6 +478,8 @@ export type ClientMessage =
   | { type: 'unbanish'; ref: string }
   /** Moderators only: set one bot's personality traits (clamped to 0..1, unknown traits dropped). */
   | { type: 'bot-traits'; bot: number; traits: BotTraitsPatch }
+  /** Host only: switch one bot's vehicle kind. */
+  | { type: 'bot-kind'; bot: number; kind: WireVehicleKind }
   /**
    * The grabbed player asks player (or bot) `from` to let go of the cord it has tied to them: a
    * press of their own Grapple, or a double tap of brake. The room checks that `from`'s cord is
@@ -576,6 +588,8 @@ export type ServerMessage =
       roomKind?: 'public' | 'universe' | 'private'
       /** Bots' personality overrides set in this room, by bot id. */
       botTraits?: Record<number, BotTraits>
+      /** Bots' vehicle overrides set in this room, by bot id. */
+      botKinds?: Record<number, BotVehicleKind>
       players: PlayerInfo[]
       params: Record<string, ParamWireValue>
       game: GameState
@@ -620,6 +634,8 @@ export type ServerMessage =
   | { type: 'banish-refused'; reason: 'full' }
   /** One bot's effective trait overrides, to everyone. */
   | { type: 'bot-traits'; bot: number; traits: BotTraits }
+  /** One bot's host-selected vehicle kind, to everyone. */
+  | { type: 'bot-kind'; bot: number; kind: BotVehicleKind }
   /**
    * The room's world was replaced: set every world parameter to its default, then apply
    * `params`. `idle`: nobody was playing; `host`: player `from` asked for defaults; `join`:
