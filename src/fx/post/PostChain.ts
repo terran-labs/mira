@@ -275,6 +275,7 @@ export class PostChain {
   private readonly grade: Grade = { gain: [1, 1, 1], lift: [0, 0, 0], contrast: 0, saturation: 1 }
   private readonly tmp = new THREE.Vector3()
   private readonly forward = new THREE.Vector3()
+  private readonly drawSize = new THREE.Vector2()
   /** The sky, whose near-sun forward glow the sunburst modulates. */
   private sky: AlienSkyMesh | null = null
   private screenFade = 0
@@ -441,7 +442,8 @@ export class PostChain {
     u.flare.value = P.postFlare.value * fade * dry * (0.25 + 0.75 * lowSunAmount(this.sun.sunDirection.y))
     // The glare's disc reading is only redrawn while the sun is lit (below), so it fades with
     // the same visibility the shafts use and is never read stale.
-    u.glare.value = P.postSunGlare.value * fade * dry * this.screenFade * smooth01(0.001, 0.05, sunVis)
+    const air = this.sun.clouds ? Math.min(1, Math.max(0, this.sun.clouds.atmosphere)) : 1
+    u.glare.value = P.postSunGlare.value * air * fade * dry * this.screenFade * smooth01(0.001, 0.05, sunVis)
     u.glareReach.value = P.postSunGlareReach.value
     const g = gradeFor(lookForKind(params.get('terrain.kind')?.value), P.postLook.value, { contrast: P.postContrast.value, saturation: P.postSaturation.value, warmth: P.postWarmth.value }, this.grade)
     ;(u.gain.value as THREE.Vector3).set(g.gain[0], g.gain[1], g.gain[2])
@@ -466,8 +468,9 @@ export class PostChain {
     // multiplied by a sun visibility of 0, so they are simply not redrawn.
     const built = this.built!
     const sunLit = sunVis > 0.001
-    if (built.maskTex) built.maskTex.autoUpdate = sunLit
-    if (built.sunSeenTex) built.sunSeenTex.autoUpdate = sunLit
+    const debugView = Math.round(P.postDebug.value)
+    if (built.maskTex) built.maskTex.autoUpdate = sunLit && (shaftAmount > 0 || debugView === 3)
+    if (built.sunSeenTex) built.sunSeenTex.autoUpdate = sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3)
     if (built.raysTex) built.raysTex.autoUpdate = sunLit && shaftAmount > 0
     this.setVolumetricCloudsActive(built.clouds)
     this.drewGraph = true
@@ -506,7 +509,7 @@ export class PostChain {
     const effects = drawsEffects(tier)
     const value = <T extends ParamValue>(param: Param<T>) => postValue(param, preset)
     const glowOn = effects && value(P.postBloom) > 0
-    const shaftsOn = effects && (value(P.postShafts) > 0 || value(P.postFlare) > 0)
+    const shaftsOn = effects && (value(P.postShafts) > 0 || value(P.postFlare) > 0 || value(P.postSunGlare) > 0)
     const flareOn = effects && value(P.postFlare) > 0
     const aoOn = effects && value(P.postAO) > 0
     const giOn = effects && value(P.postGI) > 0
@@ -802,7 +805,7 @@ export class PostChain {
   private updateSun(camera: THREE.Camera, renderer: THREE.WebGPURenderer): number {
     const sun = this.sun.sunDirection
     const cam = camera as THREE.PerspectiveCamera
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2())
+    const size = renderer.getDrawingBufferSize(this.drawSize)
     this.u.aspect.value = size.y > 0 ? size.x / size.y : 16 / 9
     camera.getWorldDirection(this.forward)
     const inFront = this.forward.dot(sun) > 0.02
@@ -1097,14 +1100,24 @@ export class PostChain {
       // The sun's glare: with its disc covered, the frame round it loses that share of its light
       // (post.sunGlare); with the disc in view nothing changes.
       const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).div(u.glareReach).negate())
-      hdr = hdr.mul(float(1).sub(u.glare.mul(float(1).sub(seen)).mul(glareAt)))
+      hdr = hdr.mul(float(1).sub(u.glare.mul(float(1).sub(seen)).mul(glareAt).mul(inAir).mul(float(1).sub(solid))))
 
       if (flareOn) {
         const flare = Fn(() => {
           const p = uv()
           // The sun's own light, as much of its disc as is seen: the volcano or a vehicle in
-          // front eclipses it, and a strut or wing edge crossing it makes it flicker.
-          const sunLight = min(color.sample(u.sunUv).rgb.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seen)
+          // front eclipses it, and a strut or wing edge crossing it makes it flicker. Sample a tight
+          // cross around sunUv so a 1-px dark strut does not snap the whole flare to black.
+          const stepU = float(SUN_PROBE * 0.5).div(u.aspect.max(1e-4))
+          const stepV = float(SUN_PROBE * 0.5)
+          const rawSun = max(
+            max(color.sample(u.sunUv).rgb, color.sample(clamp(u.sunUv.add(vec2(stepU, 0)), 0, 1)).rgb),
+            max(
+              max(color.sample(clamp(u.sunUv.sub(vec2(stepU, 0)), 0, 1)).rgb, color.sample(clamp(u.sunUv.add(vec2(0, stepV)), 0, 1)).rgb),
+              color.sample(clamp(u.sunUv.sub(vec2(0, stepV)), 0, 1)).rgb,
+            ),
+          )
+          const sunLight = min(rawSun.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seen)
           const toSun = p.sub(u.sunUv).mul(vec2(u.aspect, 1))
           // Anamorphic streak: thin and long, a little blue, as a coated lens gives.
           const streak = exp(abs(toSun.y).mul(-140)).mul(exp(abs(toSun.x).mul(-2.4)))

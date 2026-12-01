@@ -27,7 +27,7 @@ import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
 import { lobbyZoom, lobbyZoomPortrait, nightSide, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap } from './orbitSpacing'
 import { PresentClock } from './presentClock'
-import { canWarm, linkProgram, programsReady, warmPrograms } from './programWarm'
+import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
 import { introMode, LEAVING_SECONDS, openingCue, SPIRAL_TURN, leavingMark, openingState, RETURN_MARK_FROM, RETURN_SECONDS, RETURN_VIEW_SECONDS, returningMark, SETTLED, type OpeningMode, type OpeningState, wordmarkFade } from './opening'
 /** The opening plays once per page load: returning from a world goes straight to the lobby. */
 let openingPlayed = false
@@ -1083,6 +1083,8 @@ export class Galaxy {
   private readonly pointers = new Map<number, { x: number; y: number }>()
   private pinch = 0
   private readonly abort = new AbortController()
+  private acquireAbort?: AbortController
+  private vao: WebGLVertexArrayObject | null = null
   private readonly resizeObserver: ResizeObserver
 
   constructor(private readonly host: HTMLElement, private readonly options: GalaxyOptions) {
@@ -1107,7 +1109,7 @@ export class Galaxy {
     // screen shows for one frame. So the new size is drawn now. On an iPhone this fires each time
     // the address bar shows or hides; it was a black flash in the lobby, 22 November 2026.
     this.resizeObserver = new ResizeObserver(() => { if (this.resize() && this.active && !document.hidden) { cancelAnimationFrame(this.frame); this.loop(performance.now(), true) } }); this.resizeObserver.observe(host)
-    document.addEventListener('visibilitychange', () => { this.syncPresence(); cancelAnimationFrame(this.frame); if (this.active && !document.hidden) this.loop(0) }, { signal: this.abort.signal })
+    document.addEventListener('visibilitychange', () => { this.syncPresence(); cancelAnimationFrame(this.frame); if (this.active && !document.hidden) { this.last = -Infinity; this.present.resume(performance.now()); this.loop(performance.now(), true) } }, { signal: this.abort.signal })
   }
   /** False when WebGL 2 is not available: the caller keeps the ordinary lobby. */
   static supported(): boolean { try { return Boolean(document.createElement('canvas').getContext('webgl2')) } catch { return false } }
@@ -1333,10 +1335,10 @@ export class Galaxy {
    * the next `enabled = true` takes them, and makes them itself if they are not ready by then.
    */
   prepare(timeoutMs = 3000): Promise<void> {
-    if (this.active || this.prepared) return Promise.resolve()
+    if (this.active || this.prepared || hasParallelCompile() === false) return Promise.resolve()
     const galaxy = Galaxy.context()
     if (!galaxy.gl || !canWarm(galaxy.gl)) { galaxy.gl?.getExtension('WEBGL_lose_context')?.loseContext(); return Promise.resolve() }
-    const crispWanted = !!this.options.logo && wordmarkCrispPass.value && placementOf(wordmarkPlacement.value) !== 0
+    const crispWanted = !!this.options.logo && (devicePixelRatio || 1) > 1.05 && wordmarkCrispPass.value && placementOf(wordmarkPlacement.value) !== 0
     const crisp = crispWanted ? WordmarkCrisp.context() : null
     const prepared = this.prepared = { galaxy, crisp }
     warmPrograms(galaxy.gl)
@@ -1360,104 +1362,115 @@ export class Galaxy {
 
   private acquire(): void {
     const made = this.prepared?.galaxy ?? Galaxy.context()
-    const canvas = this.canvas = made.canvas
-    this.host.prepend(canvas)
-    const gl = made.gl
-    if (!gl) return
-    // Compiled ahead by prepare() when the lobby comes back from a world (programWarm.ts).
-    const program = linkProgram(gl, VERTEX, FRAGMENT)!
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { console.warn('Mira galaxy shader failed.', gl.getProgramInfoLog(program)); return }
-    gl.useProgram(program); gl.bindVertexArray(gl.createVertexArray())
-    for (const name of UNIFORMS) this.uniforms[name] = gl.getUniformLocation(program, name)
-    // One array of small maps on unit 0, the close map on unit 1.
-    const linear = (target: number) => { gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE) }
-    gl.activeTexture(gl.TEXTURE0); this.array = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.array)
-    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, SMALL[0], SMALL[1], MAX); linear(gl.TEXTURE_2D_ARRAY)
-    gl.activeTexture(gl.TEXTURE1); this.close = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.close)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); linear(gl.TEXTURE_2D)
-    gl.uniform1i(this.uniforms.uMaps, 0); gl.uniform1i(this.uniforms.uClose, 1)
-    // The wordmark's field has its own unit; a sampler left on unit 0 would clash with the maps.
-    gl.uniform1i(this.uniforms.uField, FIELD_UNIT)
-    this.layers = []; this.closeKey = undefined; this.closeIndex = -1
-    this.program = program; this.blurProgram = null
-    const blur = linkProgram(gl, VERTEX, BLUR)!
-    if (gl.getProgramParameter(blur, gl.LINK_STATUS)) {
-      this.blurProgram = blur
-      for (const name of ['uScene', 'uBlur', 'uSize']) this.blurUniforms[name] = gl.getUniformLocation(blur, name)
-      this.target2 = gl.createTexture(); this.target2Size = ''; gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.target2)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
-      this.fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.target2, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-      gl.useProgram(blur); gl.uniform1i(this.blurUniforms.uScene, 2); gl.useProgram(program)
+    try {
+      const canvas = this.canvas = made.canvas
+      this.host.prepend(canvas)
+      const gl = made.gl
+      if (!gl) return
+      // Compiled ahead by prepare() when the lobby comes back from a world (programWarm.ts).
+      const program = linkProgram(gl, VERTEX, FRAGMENT)
+      if (!program || !gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        if (program) { console.warn('Mira galaxy shader failed.', gl.getProgramInfoLog(program)); gl.deleteProgram(program) }
+        return
+      }
+      const vao = this.vao = gl.createVertexArray()
+      gl.useProgram(program); gl.bindVertexArray(vao)
+      for (const name of UNIFORMS) this.uniforms[name] = gl.getUniformLocation(program, name)
+      // One array of small maps on unit 0, the close map on unit 1.
+      const linear = (target: number) => { gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE) }
+      gl.activeTexture(gl.TEXTURE0); this.array = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.array)
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, SMALL[0], SMALL[1], MAX); linear(gl.TEXTURE_2D_ARRAY)
+      gl.activeTexture(gl.TEXTURE1); this.close = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.close)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); linear(gl.TEXTURE_2D)
+      gl.uniform1i(this.uniforms.uMaps, 0); gl.uniform1i(this.uniforms.uClose, 1)
+      // The wordmark's field has its own unit; a sampler left on unit 0 would clash with the maps.
+      gl.uniform1i(this.uniforms.uField, FIELD_UNIT)
+      this.layers = []; this.closeKey = undefined; this.closeIndex = -1
+      this.program = program; this.blurProgram = null
+      const blur = linkProgram(gl, VERTEX, BLUR)
+      if (blur && gl.getProgramParameter(blur, gl.LINK_STATUS)) {
+        this.blurProgram = blur
+        for (const name of ['uScene', 'uBlur', 'uSize']) this.blurUniforms[name] = gl.getUniformLocation(blur, name)
+        this.target2 = gl.createTexture(); this.target2Size = ''; gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.target2)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+        this.fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.target2, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+        gl.useProgram(blur); gl.uniform1i(this.blurUniforms.uScene, 2); gl.useProgram(program)
+      } else if (blur) gl.deleteProgram(blur)
+      this.gl = gl
+      if (this.options.twins) this.twinRenderer = TwinRenderer.create(gl, this.vao)
+      if (this.options.logo) {
+        // The galaxy draws the glow; the mark itself is a vector over the canvas, at the
+        // screen's full resolution (see WordmarkOverlay).
+        this.logo = new LogoRenderer(gl, { particles: logoBudget(this.options.logo()?.level ?? 0).particles, drawMark: false })
+        this.markOverlay = new WordmarkOverlay(); canvas.after(this.markOverlay.element)
+        if (!this.logo.ok) { this.logo.dispose(); this.logo = null }
+        else if (this.logoSeen || this.reduced.matches || this.options.still?.()) this.logo.skipIntro()
+        this.prepareWordmarkPass()
+      }
+      this.acquireAbort?.abort()
+      const sessionAbort = this.acquireAbort = new AbortController()
+      const signal = sessionAbort.signal, options = { signal }
+      // Only once it is playing: a tap while loading, or the tap that begins it (TapToBegin.ts), is not a skip.
+      // A press that skips it also keeps where the worlds were shown, so lifting it on a world
+      // in flight still picks that world (up), not whatever settled under the finger.
+      for (const type of ['pointerdown', 'keydown', 'wheel'] as const) window.addEventListener(type, event => {
+        if (!this.opening || veiled()) return
+        // Minimal may show the lobby before its first animation frame. Enter can
+        // skip immediately. Pointer picking still needs a drawn frame.
+        if (this.opening.start === null && !(event instanceof KeyboardEvent && event.key === 'Enter')) return
+        if (event instanceof PointerEvent) this.skipped = { pointer: event.pointerId, screen: this.screen, sun: this.sunScreen }
+        this.opening = null; this.chrome(null); this.wake = 2
+      }, { capture: true, passive: true, signal })
+      canvas.addEventListener('webglcontextlost', event => {
+        if (this.canvas !== canvas || this.gl !== gl) return
+        this.glass?.dispose(); this.glass = undefined
+        this.clearTwinLayout()
+        event.preventDefault(); cancelAnimationFrame(this.frame); this.options.onLogo?.(false); this.markOverlay?.hide()
+        // Until the context comes back (then the name in the scene returns with it), the page's own SVG mark shows.
+        startupTiming.wordmarkFallback = 'the lobby WebGL2 context was lost'
+      }, options)
+      canvas.addEventListener('webglcontextrestored', () => {
+        if (!this.active || this.canvas !== canvas || this.gl !== gl) return
+        const selected = this.options.worlds[this.chosen]?.id
+        this.release(); this.acquire()
+        if (startupTiming.wordmarkFallback === 'the lobby WebGL2 context was lost') startupTiming.wordmarkFallback = undefined
+        if (selected) this.choose(selected)
+      }, options)
+      const label = (target: EventTarget | null) => (target as Element | null)?.closest?.<HTMLElement>('.galaxy-label')?.dataset.world
+      this.host.addEventListener('pointerdown', event => {
+        const caption = label(event.target)
+        if (event.button === 0 && (event.target === canvas || (caption && this.live))) this.down(event, caption)
+      }, options)
+      canvas.addEventListener('pointermove', event => { this.move(event); this.point(event) }, options)
+      this.host.addEventListener('pointermove', event => {
+        const caption = label(event.target)
+        if (caption && event.pointerType === 'mouse') this.point(event, caption)
+      }, options)
+      this.host.addEventListener('pointerout', event => {
+        if (this.drag || event.pointerType !== 'mouse') return
+        const from = label(event.target), to = label(event.relatedTarget)
+        if (event.target !== canvas && (!from || from === to)) return
+        if (event.relatedTarget === canvas || to) this.point(event, to)
+        else this.pointAt(undefined)
+      }, options)
+      this.host.addEventListener('focusin', event => this.focusCaption(label(event.target) ?? null), options)
+      this.host.addEventListener('focusout', () => this.focusCaption(null), options)
+      for (const type of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(type, event => this.up(event, type === 'pointerup'), options)
+      canvas.addEventListener('wheel', event => { event.preventDefault(); this.handled = performance.now(); this.wake = 2; if (this.chosen < 0) this.distance = Math.min(this.farthest, Math.max(6, this.distance * Math.exp(event.deltaY * 0.0012))) }, { signal, passive: false })
+      // The first view is the arrival view for this screen (arrivalPose).
+      if (!this.framed) {
+        this.framed = true
+        this.applyPose(this.freshPose()); this.reach = this.distance
+      }
+      this.show()
+      flushWarmed(gl)
+    } finally {
+      // Drop any unused prepared contexts (especially on early return or disabled crisp pass).
+      if (this.prepared?.galaxy && this.prepared.galaxy.canvas !== this.canvas) this.prepared.galaxy.gl?.getExtension('WEBGL_lose_context')?.loseContext()
+      if (this.prepared?.crisp && this.markCrisp?.canvas !== this.prepared.crisp.canvas) this.prepared.crisp.gl?.getExtension('WEBGL_lose_context')?.loseContext()
+      this.prepared = null
     }
-    this.gl = gl
-    if (this.options.twins) this.twinRenderer = TwinRenderer.create(gl)
-    if (this.options.logo) {
-      // The galaxy draws the glow; the mark itself is a vector over the canvas, at the
-      // screen's full resolution (see WordmarkOverlay).
-      this.logo = new LogoRenderer(gl, { particles: logoBudget(this.options.logo()?.level ?? 0).particles, drawMark: false })
-      this.markOverlay = new WordmarkOverlay(); canvas.after(this.markOverlay.element)
-      if (!this.logo.ok) { this.logo.dispose(); this.logo = null }
-      else if (this.logoSeen || this.reduced.matches || this.options.still?.()) this.logo.skipIntro()
-      this.prepareWordmarkPass()
-    }
-    const signal = this.abort.signal, options = { signal }
-    // Only once it is playing: a tap while loading, or the tap that begins it (TapToBegin.ts), is not a skip.
-    // A press that skips it also keeps where the worlds were shown, so lifting it on a world
-    // in flight still picks that world (up), not whatever settled under the finger.
-    for (const type of ['pointerdown', 'keydown', 'wheel'] as const) window.addEventListener(type, event => {
-      if (!this.opening || veiled()) return
-      // Minimal may show the lobby before its first animation frame. Enter can
-      // skip immediately. Pointer picking still needs a drawn frame.
-      if (this.opening.start === null && !(event instanceof KeyboardEvent && event.key === 'Enter')) return
-      if (event instanceof PointerEvent) this.skipped = { pointer: event.pointerId, screen: this.screen, sun: this.sunScreen }
-      this.opening = null; this.chrome(null); this.wake = 2
-    }, { capture: true, passive: true, signal })
-    canvas.addEventListener('webglcontextlost', event => {
-      if (this.canvas !== canvas || this.gl !== gl) return
-      this.glass?.dispose(); this.glass = undefined
-      this.clearTwinLayout()
-      event.preventDefault(); cancelAnimationFrame(this.frame); this.options.onLogo?.(false); this.markOverlay?.hide()
-      // Until the context comes back (then the name in the scene returns with it), the page's own SVG mark shows.
-      startupTiming.wordmarkFallback = 'the lobby WebGL2 context was lost'
-    }, options)
-    canvas.addEventListener('webglcontextrestored', () => {
-      if (!this.active || this.canvas !== canvas || this.gl !== gl) return
-      const selected = this.options.worlds[this.chosen]?.id
-      this.release(); this.acquire()
-      if (startupTiming.wordmarkFallback === 'the lobby WebGL2 context was lost') startupTiming.wordmarkFallback = undefined
-      if (selected) this.choose(selected)
-    }, options)
-    const label = (target: EventTarget | null) => (target as Element | null)?.closest?.<HTMLElement>('.galaxy-label')?.dataset.world
-    this.host.addEventListener('pointerdown', event => {
-      const caption = label(event.target)
-      if (event.button === 0 && (event.target === canvas || (caption && this.live))) this.down(event, caption)
-    }, options)
-    canvas.addEventListener('pointermove', event => { this.move(event); this.point(event) }, options)
-    this.host.addEventListener('pointermove', event => {
-      const caption = label(event.target)
-      if (caption && event.pointerType === 'mouse') this.point(event, caption)
-    }, options)
-    this.host.addEventListener('pointerout', event => {
-      if (this.drag || event.pointerType !== 'mouse') return
-      const from = label(event.target), to = label(event.relatedTarget)
-      if (event.target !== canvas && (!from || from === to)) return
-      if (event.relatedTarget === canvas || to) this.point(event, to)
-      else this.pointAt(undefined)
-    }, options)
-    this.host.addEventListener('focusin', event => this.focusCaption(label(event.target) ?? null), options)
-    this.host.addEventListener('focusout', () => this.focusCaption(null), options)
-    for (const type of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(type, event => this.up(event, type === 'pointerup'), options)
-    canvas.addEventListener('wheel', event => { event.preventDefault(); this.handled = performance.now(); this.wake = 2; if (this.chosen < 0) this.distance = Math.min(this.farthest, Math.max(6, this.distance * Math.exp(event.deltaY * 0.0012))) }, { signal, passive: false })
-    // The first view is the arrival view for this screen (arrivalPose).
-    if (!this.framed) {
-      this.framed = true
-      this.applyPose(this.freshPose()); this.reach = this.distance
-    }
-    // Taken: a crisp context the pass did not use goes.
-    if (this.prepared?.crisp && this.markCrisp?.canvas !== this.prepared.crisp.canvas) this.prepared.crisp.gl?.getExtension('WEBGL_lose_context')?.loseContext()
-    this.prepared = null
-    this.show()
   }
   /**
    * Each showing, on a new context or a kept one: the opening or the name's return, the maps,
@@ -1473,7 +1486,9 @@ export class Galaxy {
     else if (openingPlayed && !this.reduced.matches) this.returning = this.present.now
     this.paintMaps(); this.resize()
     this.refreshGlass()
-    this.loop(0)
+    this.last = -Infinity
+    this.present.resume(performance.now())
+    this.loop(performance.now(), true)
   }
   refreshGlass() {
     this.wake = 2
@@ -1483,6 +1498,7 @@ export class Galaxy {
     catch (error) { console.warn('Lobby glass unavailable; keeping CSS.', error) }
   }
   private release(): void {
+    this.acquireAbort?.abort(); this.acquireAbort = undefined
     this.dropPrepared()
     this.glass?.dispose(); this.glass = undefined
     this.twinRenderer?.dispose(); this.twinRenderer = undefined
@@ -1496,7 +1512,7 @@ export class Galaxy {
     this.markOverlay?.remove(); this.markOverlay = null
     this.markCrisp?.dispose(); this.markCrisp = null
     cancelAnimationFrame(this.frame); this.worker?.terminate(); this.worker = null; this.queue.length = 0; this.painting = false
-    this.array = this.close = null; this.fbo = null; this.target2 = null; this.target2Size = ''; this.program = null; this.blurProgram = null
+    this.array = this.close = null; this.fbo = null; this.target2 = null; this.target2Size = ''; this.program = null; this.blurProgram = null; this.vao = null
     this.gl?.getExtension('WEBGL_lose_context')?.loseContext(); this.gl = null; this.canvas.remove(); this.pointers.clear(); this.drag = null
   }
   /** Each world's small map, painted off the main thread, one after another. */
@@ -1846,7 +1862,7 @@ export class Galaxy {
         const world = worlds.find(world => world.id === id)
         return !!world && !world.forming && (world.recipe ?? world.id) === id && !world.mapVariant?.startsWith('saved:')
       })
-      this.twinRenderer.draw(this.twinScreen, this.screen, this.sunScreen, width, height)
+      this.twinRenderer.draw(this.twinScreen, this.screen, this.sunScreen, width, height, this.vao)
       gl.useProgram(this.program)
     } else this.clearTwinLayout(false)
     // The main galaxy pass has reached the canvas, through the blur composite if used.
@@ -1979,7 +1995,7 @@ export class Galaxy {
   /** Compile during setup or an explicit tuning change, before the next lobby draw. */
   private prepareWordmarkPass(): void {
     if (this.markCrisp || !this.canvas || !this.logo?.distanceField?.ok) return
-    if (!wordmarkCrispPass.value || placementOf(wordmarkPlacement.value) === 0) return
+    if ((devicePixelRatio || 1) <= 1.05 || !wordmarkCrispPass.value || placementOf(wordmarkPlacement.value) === 0) return
     const crisp = this.prepared?.crisp
     this.markCrisp = crisp ? new WordmarkCrisp(VERTEX, FRAGMENT, UNIFORMS, crisp) : new WordmarkCrisp(VERTEX, FRAGMENT, UNIFORMS)
     this.canvas.after(this.markCrisp.canvas)

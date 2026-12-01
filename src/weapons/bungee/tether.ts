@@ -245,7 +245,7 @@ export class TetherLook {
     const filament = c.mul(c).mul(mix(0.9, 1.5, tension))
     // The pulse: a long soft swell that runs along a taut cord at half the beads' speed.
     const pf = s.add(col.w.mul(0.5)).div(PULSE_SPACING).fract().sub(0.5).abs().div(PULSE_HALF)
-    const pulse = smoothstep(1, 0, pf).mul(tension).mul(ends)
+    const pulse = float(1).sub(smoothstep(0, 1, pf)).mul(tension).mul(ends)
     // The sheath: a wide soft glow that shimmers while slack and brightens under tension.
     const soft = float(1).sub(across)
     const shimmer = sin(s.mul(1.9).sub(this.clock.mul(2.6))).mul(0.5).add(0.5).mul(float(1).sub(tension)).mul(0.6).add(0.7)

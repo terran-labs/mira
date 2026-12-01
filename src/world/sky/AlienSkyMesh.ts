@@ -299,7 +299,7 @@ export class AlienSkyMesh extends Mesh {
         const wanted = max(float(STAR_RADIUS), pixel.mul(this.starSize as N).mul(0.5))
         const radius = min(wanted, STAR_MAX_RADIUS)
         const spread = float(STAR_RADIUS).div(wanted)
-        const core = smoothstep(radius, 0.0, length(offset)).mul(spread.mul(spread))
+        const core = float(1.0).sub(smoothstep(0.0, radius, length(offset))).mul(spread.mul(spread))
         const present = smoothstep(0.93, 0.98, h.x)
         // A slow, smooth swell and dip, set by the star's fixed place in the sky and the clock
         // alone: nothing about the camera or the screen moves it.
@@ -352,7 +352,7 @@ export class AlienSkyMesh extends Mesh {
         const tau = skyHazeDepth(direction, haze as never)
         const colour = hazeTinted(hazeDirectionalColour(direction, haze as never), haze.tint, haze.tintAmount)
         // Faded out before the test's edge, so no line is drawn across the sky there.
-        const fade = smoothstep(SKY_HAZE_TOP, SKY_HAZE_TOP * 0.4, direction.y)
+        const fade = float(1.0).sub(smoothstep(SKY_HAZE_TOP * 0.4, SKY_HAZE_TOP, direction.y))
         texColor.assign(mix(texColor, colour, skyHazeAmount(tau, haze.strength).mul(fade)))
       })
 

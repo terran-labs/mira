@@ -320,6 +320,7 @@ export class SpraySim {
     dt = Math.max(0, Math.min(.1, Number.isFinite(dt) ? dt : 0))
     this.time += dt
     if (dt === 0) return
+    const hadVisible = this.dropletCount > 0 || this.ringCount > 0 || this.rippletCount > 0 || this.wakePoints > 0
     const d = this.droplets
     for (let i = 0; i < this.dropletCount;) {
       const o = i * D, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2
@@ -380,7 +381,7 @@ export class SpraySim {
       else if (this.time - s.seen > .25) for (let a = 0; a < ARMS; a++) this.armHeadActive[s.slot * ARMS + a] = 0
     }
     for (const [id, c] of this.crossings) if (this.time - c.seen > 8) this.crossings.delete(id)
-    this.version++
+    if (hadVisible || this.dropletCount > 0 || this.ringCount > 0 || this.rippletCount > 0 || this.wakePoints > 0) this.version++
   }
 
   private slotFor(id: string, x: number, z: number): VehicleState {
@@ -600,6 +601,7 @@ export class SpraySim {
    * paddling buggies cannot starve a splash. Draws one number from the shared random sequence.
    */
   fling(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, scale: number, wisp = false): void {
+    this.requested++
     if (this.random() > this.throttle) return
     this.drop(x, y, z, vx, vy, vz, size, y, wisp ? 2 : 0, scale)
   }

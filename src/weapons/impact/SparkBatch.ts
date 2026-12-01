@@ -122,7 +122,7 @@ export class SparkBatch {
     const colour: N = mix(tint, mix(mix(vec3(6, 5.4, 4.4), tint, smoothstep(0, 0.2, u)), tint.mul(vec3(0.9, 0.35, 0.25)), smoothstep(0.45, 1, u)), this.heat)
     const across: N = float(1).sub(corner.x.mul(2).abs())
     const head: N = corner.y.add(0.5)
-    const baseOpacity: N = this.opacity.mul(float(1)).sub(u).pow(1.5).mul(across.pow(1.5)).mul(head.mul(0.75).add(0.25))
+    const baseOpacity: N = this.opacity.mul(float(1).sub(u).max(1e-4).pow(1.5)).mul(across.max(1e-4).pow(1.5)).mul(head.mul(0.75).add(0.25))
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? `${name} beyond water` : name, transparent: true, depthWrite: false, blending: solid ? T.NormalBlending : T.AdditiveBlending })
       m.positionNode = positionNode

@@ -17,9 +17,15 @@
 type Sources = readonly [vertex: string, fragment: string]
 const seen = new Map<string, Map<string, Sources>>()
 const ahead = new WeakMap<WebGL2RenderingContext, Map<string, WebGLProgram>>()
+let parallelCompileSupport: boolean | null = null
 
 const roleOf = (gl: WebGL2RenderingContext) => (gl.canvas as HTMLCanvasElement | undefined)?.className ?? ''
 const keyOf = (vertex: string, fragment: string) => `${vertex}\u0000${fragment}`
+
+/** Cached KHR_parallel_shader_compile capability once probed on any lobby WebGL2 context. */
+export function hasParallelCompile(): boolean | null {
+  return parallelCompileSupport
+}
 
 /** Compiles and links without asking for the result. */
 function build(gl: WebGL2RenderingContext, vertex: string, fragment: string): WebGLProgram | null {
@@ -50,16 +56,29 @@ export function linkProgram(gl: WebGL2RenderingContext, vertex: string, fragment
 
 /** True when there is something to warm for this context and the browser can report progress. */
 export function canWarm(gl: WebGL2RenderingContext): boolean {
-  return (seen.get(roleOf(gl))?.size ?? 0) > 0 && !!gl.getExtension('KHR_parallel_shader_compile')
+  const supported = !!gl.getExtension('KHR_parallel_shader_compile')
+  parallelCompileSupport = supported
+  return (seen.get(roleOf(gl))?.size ?? 0) > 0 && supported
 }
 
 /** Starts every program this context's role has used, without waiting for any. */
 export function warmPrograms(gl: WebGL2RenderingContext): void {
   const sources = seen.get(roleOf(gl))
-  if (!sources || !gl.getExtension('KHR_parallel_shader_compile')) return
+  const supported = !!gl.getExtension('KHR_parallel_shader_compile')
+  parallelCompileSupport = supported
+  if (!sources || !supported) return
   const waiting = ahead.get(gl) ?? new Map<string, WebGLProgram>()
   ahead.set(gl, waiting)
   for (const [key, [vertex, fragment]] of sources) if (!waiting.has(key)) { const p = build(gl, vertex, fragment); if (p) waiting.set(key, p) }
+}
+
+/** Delete any warmed programs for `gl` that acquire() did not claim (for example disabled glass). */
+export function flushWarmed(gl: WebGL2RenderingContext): void {
+  const waiting = ahead.get(gl)
+  if (!waiting) return
+  for (const program of waiting.values()) gl.deleteProgram(program)
+  waiting.clear()
+  ahead.delete(gl)
 }
 
 /** True once every warmed program has finished compiling and linking (a non-blocking query). */

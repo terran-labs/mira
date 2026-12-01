@@ -1,7 +1,13 @@
 import * as T from 'three/webgpu'
-import { float, renderGroup, texture, uniform, uv, vec2, vec3, vec4, smoothstep } from 'three/tsl'
+import { Fn, If, float, renderGroup, texture, uniform, uv, vec2, vec3, vec4, smoothstep } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { DisturbanceQueue, RipplePulses, RippleSleep, snappedOrigin } from './rippleMath'
+
+const EMPTY_RIPPLE_TEX = (() => {
+  const tex = new T.DataTexture(new Uint8Array(4), 1, 1)
+  tex.needsUpdate = true
+  return tex
+})()
 
 export const waterRipples = defineParam<boolean>({id:'water.ripples',label:'Simulated ripples',group:'Water',scope:'client',default:true})
 export const waterRippleSize = defineParam({id:'water.rippleSize',label:'Ripple window (m)',group:'Water',scope:'client',default:128,min:32,max:256,step:16})
@@ -38,7 +44,8 @@ export class Ripples {
   private speed = uniform(waterRippleSpeed.value)
   private keep = uniform(.992)
   private events = Array.from({length:32},()=>uniform(new T.Vector4(0,0,1,0)))
-  private source = texture(new T.Texture())
+  private eventCount = uniform(0)
+  private source = texture(EMPTY_RIPPLE_TEX)
   private quad: T.QuadMesh | null = null
   private index = 0
   private accumulator = 0
@@ -89,10 +96,22 @@ export class Ripples {
   private lift = uniform(waterRippleLift.value).setGroup(renderGroup).onRenderUpdate(()=>waterRippleLift.value)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleNormal(worldXZ:any):any {
-    const d=this.extent.div(this.cells)
-    const dx=this.rippleHeight(worldXZ.add(vec2(d,0))).sub(this.rippleHeight(worldXZ.sub(vec2(d,0)))).div(d.mul(2)).mul(RIPPLE_SLOPE)
-    const dz=this.rippleHeight(worldXZ.add(vec2(0,d))).sub(this.rippleHeight(worldXZ.sub(vec2(0,d)))).div(d.mul(2)).mul(RIPPLE_SLOPE)
-    return vec3(dx.negate(),1,dz.negate()).normalize()
+    const compute=Fn(([xz]:[any])=>{
+      const n=vec3(0,1,0).toVar()
+      const delta=xz.sub(this.origin).sub(this.extent.mul(.5))
+      const tile=this.tileSize.max(1)
+      const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.div(tile).add(.5).floor().mul(tile)),delta)
+      const coord=local.div(this.extent).add(.5)
+      const inWindow=coord.x.greaterThan(0).and(coord.x.lessThan(1)).and(coord.y.greaterThan(0)).and(coord.y.lessThan(1))
+      If(this.active.greaterThan(.5).and(inWindow),()=>{
+        const d=this.extent.div(this.cells)
+        const dx=this.rippleHeight(xz.add(vec2(d,0))).sub(this.rippleHeight(xz.sub(vec2(d,0)))).div(d.mul(2)).mul(RIPPLE_SLOPE)
+        const dz=this.rippleHeight(xz.add(vec2(0,d))).sub(this.rippleHeight(xz.sub(vec2(0,d)))).div(d.mul(2)).mul(RIPPLE_SLOPE)
+        n.assign(vec3(dx.negate(),1,dz.negate()).normalize())
+      })
+      return n
+    })
+    return compute(worldXZ)
   }
   private allocate() {
     this.targets=Array.from({length:2},()=>new T.RenderTarget(this.cells,this.cells,{type:T.HalfFloatType,format:T.RGBAFormat,minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:false}))
@@ -100,20 +119,26 @@ export class Ripples {
     // Fresh targets restart the ping-pong. Keeping an old index of 1 made the next step
     // render into targets[0] while sampling it.
     this.source.value=this.targets[0].texture;this.index=0
-    const p=uv().add(this.shift), d=1/this.cells
-    const sample=(offset:any)=>this.source.sample(p.add(offset)).r
-    const h=this.source.sample(p).r, previous=this.source.sample(p).g
-    const lap=sample(vec2(d,0)).add(sample(vec2(-d,0))).add(sample(vec2(0,d))).add(sample(vec2(0,-d))).sub(h.mul(4))
-    const coefficient=this.speed.div(120).div(this.extent.div(this.cells)).pow(2).min(.5)
-    let impulse: any=float(0)
-    const world=uv().mul(this.extent).add(this.origin)
-    for(const e of this.events) impulse=impulse.add(float(1).sub(world.sub(e.xy).length().div(e.z)).max(0).pow(2).mul(e.w))
-    const inside=p.x.greaterThanEqual(0).and(p.x.lessThanEqual(1)).and(p.y.greaterThanEqual(0)).and(p.y.lessThanEqual(1))
-    // Bounded whatever is poured in, so the field can never run away.
-    const next=h.mul(2).sub(previous).mul(this.keep).add(lap.mul(coefficient)).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX)
-    const edge=smoothstep(0,.03,uv().x).mul(smoothstep(0,.03,uv().y)).mul(smoothstep(0,.03,float(1).sub(uv().x))).mul(smoothstep(0,.03,float(1).sub(uv().y)))
     const material=new T.MeshBasicNodeMaterial()
-    material.fragmentNode=vec4(inside.select(this.stepWave.greaterThan(0).select(next,h),0).add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge),inside.select(this.stepWave.greaterThan(0).select(h,previous),0).add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge),0,1)
+    material.fragmentNode=Fn(()=>{
+      const p=uv().add(this.shift), d=1/this.cells
+      const sample=(offset:any)=>this.source.sample(p.add(offset)).r
+      const h=this.source.sample(p).r, previous=this.source.sample(p).g
+      const lap=sample(vec2(d,0)).add(sample(vec2(-d,0))).add(sample(vec2(0,d))).add(sample(vec2(0,-d))).sub(h.mul(4))
+      const coefficient=this.speed.div(120).div(this.extent.div(this.cells)).pow(2).min(.5)
+      const impulse=float(0).toVar()
+      const world=uv().mul(this.extent).add(this.origin)
+      If(this.eventCount.greaterThan(0),()=>{
+        let sum: any=float(0)
+        for(const e of this.events) sum=sum.add(float(1).sub(world.sub(e.xy).length().div(e.z)).max(0).pow(2).mul(e.w))
+        impulse.assign(sum)
+      })
+      const inside=p.x.greaterThanEqual(0).and(p.x.lessThanEqual(1)).and(p.y.greaterThanEqual(0)).and(p.y.lessThanEqual(1))
+      // Bounded whatever is poured in, so the field can never run away.
+      const next=h.mul(2).sub(previous).mul(this.keep).add(lap.mul(coefficient)).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX)
+      const edge=smoothstep(0,.03,uv().x).mul(smoothstep(0,.03,uv().y)).mul(smoothstep(0,.03,float(1).sub(uv().x))).mul(smoothstep(0,.03,float(1).sub(uv().y)))
+      return vec4(inside.select(this.stepWave.greaterThan(0).select(next,h),0).add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge),inside.select(this.stepWave.greaterThan(0).select(h,previous),0).add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge),0,1)
+    })()
     this.quad=new T.QuadMesh(material)
     this.quad.name='water-ripple-simulation'
   }
@@ -178,6 +203,7 @@ export class Ripples {
     this.accumulator+=Math.max(0,Math.min(.05,dt))
     const count=Math.min(6,Math.floor(this.accumulator*120));this.accumulator-=count/120
     const events=this.queue.drain()
+    this.eventCount.value=Math.min(this.events.length,events.length)
     this.events.forEach((u,i)=>{const e=events[i];u.value.set(e?.x??0,e?.z??0,e?.radius??1,e?.strength??0)})
     const saved=this.renderer.getRenderTarget()
     try {
@@ -185,11 +211,12 @@ export class Ripples {
         this.stepWave.value=count>0?1:0
         this.index=1-this.index;this.renderer.setRenderTarget(this.targets[this.index]);this.quad!.render(this.renderer);this.stats.passes++
         this.source.value=this.targets[this.index].texture;this.shift.value.set(0,0)
+        this.eventCount.value=0
         for(const e of this.events)e.value.w=0
       }
     } finally {this.renderer.setRenderTarget(saved)}
   }
-  dispose(){for(const t of this.targets)t.dispose();this.targets=[];(this.quad?.material as T.Material | undefined)?.dispose();this.quad=null;this.resetField()}
+  dispose(){this.source.value=EMPTY_RIPPLE_TEX;for(const t of this.targets)t.dispose();this.targets=[];(this.quad?.material as T.Material | undefined)?.dispose();this.quad?.dispose();this.quad=null;this.resetField()}
 }
 
 /** Shared by the sea shader and the game effects system; no GPU targets until enabled. */

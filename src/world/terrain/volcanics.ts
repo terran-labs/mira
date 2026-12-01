@@ -13,11 +13,9 @@
  * the camera has moved an eighth of a tile.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cameraPosition, cameraViewMatrix, normalize, color, float, mix, mx_noise_float, positionWorld, positionGeometry, smoothstep, time, uniform, vec3 } from 'three/tsl'
 import { worldGravity } from '../../../shared/params'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
-import { overHorizon } from '../curve'
 import type { System } from '../../core/Game'
 import { Emitters } from '../../fx/Emitters'
 import { LavaAmbient } from '../../fx/LavaAmbient'
@@ -25,59 +23,21 @@ import { windDrift } from '../weather'
 import { buildRibbonGeometry } from '../../fx/LavaFlow'
 import { createLavaMaterial } from '../../fx/material'
 import type { TerrainData } from './generate'
-import { CHUNK_CELLS } from './mesh'
 import { createSeaIceMaterial, seaFrozen } from './seaIce'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, worldSeaKind } from './settings'
 import { type RiverDrop, riverSpeed } from './lava'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
-import { SEA_GRID } from '../water/seaWaves'
+import { waterUnderwater } from '../water/underwater'
 import { CLIPMAP_LAYOUTS, Clipmap, clipmapReach } from '../water/clipmap'
 import { qualityLevel } from '../../core/quality'
 import { liquidWaves, type LiquidBody } from '../water/liquidWaves'
-import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurface, createWaterSurface, configureWaterBlending, shoal, waterOpacityNode, type WaterBed } from '../water/surface'
+import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurface, createWaterSurface, shoal, type WaterBed } from '../water/surface'
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { WaterfallMist, fallsFromRivers } from '../water/mist'
 import { createFallMaterial, drapedRivers, receivingWater, riverPieces } from '../water/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
-
-interface Liquid {
-  material: THREE.Material
-  update(dt: number, level?: number, exposureDim?: number): void
-}
-
-/**
- * Water. Lit by the sun and sky like the ground, so it darkens at night. With `shore`, the
- * mesh carries the ground height under each vertex: shallows are turquoise, deep water is
- * navy, and a line of foam follows the coast.
- */
-function createWaterMaterial(shore: boolean): Liquid {
-  const level = uniform(0)
-  const p = positionWorld
-  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.14, metalness: 0, side: THREE.DoubleSide })
-  configureWaterBlending(material)
-  const depth = (shore ? level : positionGeometry.y).sub(attribute<'float'>('groundHeight', 'float'))
-  material.opacityNode = waterOpacityNode(depth, float(0))
-  // The surface is flat: light it as facing straight up, whatever the mesh winding.
-  material.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(0, 1, 0)))
-  const drift = time.mul(0.25)
-  const swell = mx_noise_float(vec3(p.x.mul(0.035), p.z.mul(0.035), drift))
-  const ripple = mx_noise_float(vec3(p.x.mul(0.22), p.z.mul(0.22), drift.mul(2.2)))
-  // Ripples fade with distance, where they would shimmer.
-  const near = smoothstep(500, 60, p.sub(cameraPosition).length())
-  const shade = swell.mul(0.1).add(ripple.mul(0.08).mul(near)).add(1)
-  if (shore) {
-    const water = mix(color(0x2fc4bd), color(0x0a3562), smoothstep(0.5, 22, depth))
-    const foam = smoothstep(1.3, 0.15, depth.add(ripple.mul(0.5))).mul(smoothstep(-0.6, 0.1, depth))
-    material.opacityNode = waterOpacityNode(depth, foam)
-    material.colorNode = mix(water.mul(shade), color(0xf4fbff), foam.mul(0.85))
-  } else {
-    material.colorNode = mix(color(0x1f8fa6), color(0x135f86), swell.mul(0.5).add(0.5)).mul(shade)
-  }
-  material.roughnessNode = float(0.14).add(ripple.mul(0.05))
-  return { material, update(_dt, l = 0) { level.value = l } }
-}
 
 /**
  * Draw order for water surfaces among transparent things. Water writes no depth, so whatever
@@ -95,47 +55,8 @@ const LAVA_BODY: LiquidBody = { kind: 'sea', liquid: 'lava', frozen: false }
 
 /** How far past the simulated square the sea is drawn. Beyond the fog in every direction. */
 const SEA_REACH = 24000
-/** Sea grid resolution over the island: fine enough for the glowing shoreline to follow the coast. */
-const SEA_SEGMENTS = SEA_GRID
-/**
- * Sea chunks per side: the terrain's chunk count (one per 64 cells) so both wrap in step, but
- * at most 8, so the 4 km tile does not spend 256 draws on the sea. There the sea's window
- * snaps to 512 m instead of 256 m, and a sliver at its far edge (over 1.7 km from the camera,
- * inside the fog) is apron without the shoreline glow.
- */
-const seaChunks = (data: TerrainData) => Math.min(8, Math.max(1, Math.round((data.resolution - 1) / CHUNK_CELLS)))
 
 type Ground = { size: number; heightAt(x: number, z: number): number }
-
-/**
- * One square of the sea grid in canonical tile coordinates, carrying the ground height
- * under each vertex (the lava material brightens where the two meet, which draws the
- * glowing shoreline). `uv` is world metres and is rewritten when the chunk moves.
- */
-function seaChunkGeometry(ground: Ground, cx: number, cz: number, chunks: number): THREE.BufferGeometry {
-  const half = ground.size / 2
-  const segs = Math.max(1, Math.round(SEA_SEGMENTS / chunks))
-  const step = ground.size / (segs * chunks)
-  const positions: number[] = []
-  const depth: number[] = []
-  const index: number[] = []
-  for (let iz = 0; iz <= segs; iz++) {
-    for (let ix = 0; ix <= segs; ix++) {
-      const x = -half + (cx * segs + ix) * step
-      const z = -half + (cz * segs + iz) * step
-      positions.push(x, 0, z)
-      // The height field is periodic, so this is the ground under every image of the vertex.
-      depth.push(ground.heightAt(x, z))
-    }
-  }
-  for (let iz = 0; iz < segs; iz++) {
-    for (let ix = 0; ix < segs; ix++) {
-      const a = iz * (segs + 1) + ix
-      index.push(a, a + segs + 1, a + 1, a + 1, a + segs + 1, a + segs + 2)
-    }
-  }
-  return finishSea(positions, depth, index)
-}
 
 /**
  * Apron: a square ring from the edge of a hole (tile-sized, or the clipmap's reach) out to the
@@ -198,17 +119,13 @@ export class Volcanics implements System {
   private readonly lavaSea = createLavaMaterial({ shoreline: true, far: true, clipmap: true })
   private readonly lavaStill = createLavaMaterial({ shoreline: true })
   private readonly lavaRiver = createLavaMaterial({ river: true, shoreline: true })
-  private readonly waterStill: Liquid = createWaterMaterial(false)
-  // The Water Lab's surface (water.waves): one material in three modes.
+  // The sea/still/river water material in three modes.
   private readonly newSea = createWaterSurface('sea')
   private readonly newStill = createWaterSurface('still')
   private readonly newRiver = createWaterSurface('river')
   /** The height field under every water surface, rebuilt with the terrain. */
   private bed: WaterBed | null = null
-  /** Whether the current meshes were built for the new water. */
-  private builtNew = false
   private builtGravity = worldGravity.value
-  private builtLavaSea = false
   /** Quality level the clipmap and the lake, pool and river meshes were built for. */
   private bodyLevel = -1
   private builtRiverSpeed = waterRiverMaxSpeed.value
@@ -216,9 +133,7 @@ export class Volcanics implements System {
   private builtSea = 0
   private readonly mist = new WaterfallMist(this.group)
   private readonly fallMaterial = createFallMaterial()
-  /** Sea grid chunks and the apron round them, all sharing the sea material. Only the old water look uses chunks. */
-  private sea: { mesh: THREE.Mesh; cx: number; cz: number }[] = []
-  /** The sea near the camera for lava and the new water: rings that follow the camera (clipmap.ts). */
+  /** The sea near the camera: clipmap rings that follow the camera (clipmap.ts). */
   private clip: Clipmap | null = null
   private clipLevel = -1
   private apron: THREE.Mesh | null = null
@@ -268,7 +183,6 @@ export class Volcanics implements System {
     const data: TerrainData = this.sampler.data
     const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
 
-    this.builtNew = true
     this.builtGravity = worldGravity.value
     this.builtRiverSpeed = waterRiverMaxSpeed.value
     const palette = paletteFor(data.settings.look)
@@ -285,28 +199,12 @@ export class Volcanics implements System {
     for (const w of [this.newStill, this.newRiver]) w.setWaveSource(() => liquidWaves(INLAND_BODY))
     const seaMaterial = this.seaMaterial()
     // A dry world (the Moon) drains its sea below every valley: draw none of it.
-    const useClip = !data.settings.dry && (this.seaIsLava || this.builtNew)
-    this.builtLavaSea = this.seaIsLava
-    if (useClip) {
+    if (!data.settings.dry) {
       this.clipLevel = Math.round(qualityLevel.value)
       const layout = CLIPMAP_LAYOUTS[Math.max(0, Math.min(5, this.clipLevel))]
       this.clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
       this.group.add(this.clip.group)
       this.apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
-      this.apron.frustumCulled = false
-      this.group.add(this.apron)
-    }
-    const chunks = data.settings.dry || useClip ? 0 : seaChunks(data)
-    for (let cz = 0; cz < chunks; cz++) {
-      for (let cx = 0; cx < chunks; cx++) {
-        const mesh = new THREE.Mesh(seaChunkGeometry(ground, cx, cz, chunks), seaMaterial)
-        mesh.renderOrder = WATER_RENDER_ORDER
-        this.sea.push({ mesh, cx, cz })
-        this.group.add(mesh)
-      }
-    }
-    if (!data.settings.dry && !useClip) {
-      this.apron = new THREE.Mesh(apronGeometry(ground), seaMaterial)
       this.apron.frustumCulled = false
       this.group.add(this.apron)
     }
@@ -328,8 +226,8 @@ export class Volcanics implements System {
       this.meshes.push({ mesh, x: c.x, z: c.z, worldUv })
       this.group.add(mesh)
     }
-    if (!hot && this.builtNew) {
-      // New water: still surfaces with the bed under them, rivers at their true surface.
+    if (!hot) {
+      // Water: still surfaces with the bed under them, rivers at their true surface.
       const still = this.newStill.material
       if (lava.lake) add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing), still, true)
       for (const p of lava.pools) add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing), still, true)
@@ -354,14 +252,14 @@ export class Volcanics implements System {
       return
     }
     this.mist.clear()
-    const still = (hot ? this.lavaStill : this.waterStill).material
+    const still = this.lavaStill.material
     // Lava lakes and pools use the same rings as water, so they can carry a slow swell too.
     if (lava.lake) add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing * 1.5), still, true, stillSpacing * 1.5)
     for (const p of lava.pools) add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5), still, true, stillSpacing * 1.5)
     for (const r of lava.rivers) {
       if (r.points.length < 2) continue
       // A little wider than the planned surface so the ribbon tucks into the channel banks.
-      add(hot ? buildRibbonGeometry(ground, r.points, r.width + 1.5) : buildRiverSurface(ground, r.points, r.width + 1.5, (slope) => riverSpeed(slope, waterRiverMaxSpeed.value)), (hot ? this.lavaRiver : this.waterStill).material, false)
+      add(buildRibbonGeometry(ground, r.points, r.width + 1.5), this.lavaRiver.material, false)
     }
     this.placedVents = []
     this.place()
@@ -371,32 +269,13 @@ export class Volcanics implements System {
   private place(): void {
     const size = this.sampler.data.size
     const half = size / 2
+    const near = (x: number, cam: number) => nearestImage(x, cam, size)
     const cam = this.camera?.position
     const camX = cam?.x ?? 0
     const camZ = cam?.z ?? 0
-    const near = (v: number, ref: number) => size * Math.round((ref - v) / size)
-    const chunk = size / seaChunks(this.sampler.data)
-    // The chunks form a tile-sized window round the camera; the apron's hole follows it.
-    let lowX = Infinity
-    let lowZ = Infinity
-    for (const s of this.sea) {
-      const x0 = -half + s.cx * chunk
-      const z0 = -half + s.cz * chunk
-      const ox = near(x0 + chunk / 2, camX)
-      const oz = near(z0 + chunk / 2, camZ)
-      shiftTo(s.mesh, ox, oz, true)
-      // The sea is flat, so on a round world it is the first thing to drop behind the horizon.
-      s.mesh.visible = !overHorizon(x0 + ox + chunk / 2, z0 + oz + chunk / 2, chunk * 0.7072, 0)
-      lowX = Math.min(lowX, x0 + ox)
-      lowZ = Math.min(lowZ, z0 + oz)
-    }
     if (this.clip) {
       const outer = this.clip.update(camX, camZ, seaLevel())
       this.apron!.position.set(outer.x, seaLevel(), outer.z)
-    } else if (this.apron) {
-      shiftTo(this.apron, lowX + half, lowZ + half, true)
-      // The apron starts half a world away: the far side of a round planet.
-      this.apron.visible = !overHorizon(camX + half, camZ, 0, 0)
     }
     for (const m of this.meshes) shiftTo(m.mesh, near(m.x, camX), near(m.z, camZ), m.worldUv)
     // Re-adding restarts every vent's particles, so only do it once some vent is an eighth
@@ -448,10 +327,6 @@ export class Volcanics implements System {
   }
 
   private syncDrawnSea(level: number): void {
-    if (!this.builtNew) {
-      updateDrawnSea({ level, components: [], shoal: 0, cell: 1, near: false })
-      return
-    }
     const cam = this.camera?.position
     if (cam && this.clip && !this.seaIsLava) {
       const field = liquidWaves(SEA_BODY)
@@ -461,7 +336,7 @@ export class Volcanics implements System {
       updateDrawnSea({
         level, components: field.components, shoal: shoal(depth, field),
         cell: CLIPMAP_LAYOUTS[Math.max(0, Math.min(5, this.clipLevel))].base,
-        near: !SEA_BODY.frozen && depth > 0 && Math.abs(cam.y - level) < LENS_BAND + reach,
+        near: waterUnderwater.value && !SEA_BODY.frozen && depth > 0 && Math.abs(cam.y - level) < LENS_BAND + reach,
         camX: cam.x, camZ: cam.z,
         nearReach: ((this.camera as THREE.PerspectiveCamera)?.near ?? 0.5) * 2.5,
       })
@@ -480,10 +355,6 @@ export class Volcanics implements System {
     if (!this.cameraLed) this.place()
     // The sea kind is a live slider: swap the look the moment it changes.
     const want = this.seaMaterial()
-    for (const s of this.sea) {
-      s.mesh.position.y = level
-      if (s.mesh.material !== want) s.mesh.material = want
-    }
     if (this.clip) {
       this.clip.material = want === this.seaIce ? this.seaIceClip : want
       this.clip.renderOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
@@ -498,13 +369,11 @@ export class Volcanics implements System {
     const over = this.exposure() / Math.max(1e-3, this.dayExposure())
     const dim = over > 1 ? 1 / (over * 0.8 + 0.2) : 1
     this.lavaSea.update(dt, level, dim)
-    if (this.builtNew) {
-      this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0)
-      for (const w of [this.newSea, this.newStill, this.newRiver]) w.setEnvironment(this.scene.environment)
-      this.newSea.update(level)
-      this.newStill.update(0)
-      this.newRiver.update(0)
-    }
+    this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0)
+    for (const w of [this.newSea, this.newStill, this.newRiver]) w.setEnvironment(this.scene.environment)
+    this.newSea.update(level)
+    this.newStill.update(0)
+    this.newRiver.update(0)
     if (!this.cameraLed) this.syncDrawnSea(level)
     this.lavaStill.update(dt, 0, dim)
     this.lavaRiver.update(dt, 0, dim)
@@ -517,12 +386,6 @@ export class Volcanics implements System {
   }
 
   private clear(): void {
-    for (const s of this.sea) {
-      this.group.remove(s.mesh)
-      s.mesh.geometry.dispose()
-      retire(s.mesh)
-    }
-    this.sea = []
     this.clip?.dispose()
     this.clip = null
     if (this.apron) {
@@ -548,7 +411,7 @@ export class Volcanics implements System {
     this.emitters.dispose()
     this.ambient.dispose()
     this.scene.remove(this.group)
-    for (const l of [this.lavaSea, this.lavaStill, this.lavaRiver, this.waterStill, this.newSea, this.newStill, this.newRiver]) l.material.dispose()
+    for (const l of [this.lavaSea, this.lavaStill, this.lavaRiver, this.newSea, this.newStill, this.newRiver]) l.material.dispose()
     this.seaIce.dispose()
     this.seaIceClip.dispose()
   }

@@ -11,7 +11,7 @@ import { Ripples, rippleField, waterRipples } from './ripples'
 import { Spray, waterSpray, waterTyreSpray } from './spray'
 import { hullBottom } from '../../vehicles/liquidHull'
 import { setSplash } from './splash'
-import { Underwater, cameraMedium, waterUnderwater } from './underwater'
+import { Underwater, cameraMedium, liquidSurfaceSlope, waterUnderwater } from './underwater'
 import { Motes } from './motes'
 import { setLavaSunk } from '../../fx/material'
 import { Waterline } from './waterline'
@@ -182,9 +182,9 @@ export class WaterEffects implements System {
     {
       const c=game.camera.position,kind=waterUnderwater.value?terrain.liquidKindAt?.(c.x,c.z)??null:null
       // The surface at the lens and its slope, from the one surface physics floats on.
-      const at=(x:number,z:number)=>kind?terrain.liquidHeightAt?.(x,z)??-Infinity:-Infinity
-      const surface=at(c.x,c.z),e=.25,sx=(at(c.x+e,c.z)-at(c.x-e,c.z))/(2*e),sz=(at(c.x,c.z+e)-at(c.x,c.z-e))/(2*e)
-      this.waterline.update(game.camera,surface,kind,this.underwater.tintColour,dt,lensWash(this.lens),Number.isFinite(sx)?sx:0,Number.isFinite(sz)?sz:0)
+      const surface=kind?terrain.liquidHeightAt?.(c.x,c.z)??-Infinity:-Infinity
+      const slope=liquidSurfaceSlope(terrain,c.x,c.z,surface,kind)
+      this.waterline.update(game.camera,surface,kind,this.underwater.tintColour,dt,lensWash(this.lens),slope.sx,slope.sz)
       // At a surface the view is split per pixel (drawnSurface.ts): the motes hang below the line
       // as soon as any of the lens is in the liquid, and never above it.
       const medium=cameraMedium(),cover=lensCoverNow(game.camera)

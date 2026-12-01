@@ -44,10 +44,13 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
   const dispose: (() => void)[] = []
   const program = (source: string) => {
     // Compiled ahead when the lobby comes back from a world (programWarm.ts).
-    const p = linkProgram(gl, vertexSource, source)!
+    const p = linkProgram(gl, vertexSource, source)
+    if (!p) throw Error('Lobby glass link failed (context unavailable)')
     dispose.push(() => gl.deleteProgram(p))
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-      throw Error(gl.getProgramInfoLog(p) || 'Lobby glass link failed')
+      const log = gl.getProgramInfoLog(p) || 'Lobby glass link failed'
+      gl.deleteProgram(p)
+      throw Error(log)
     }
     return p
   }

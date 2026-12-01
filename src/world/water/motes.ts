@@ -14,6 +14,7 @@ import { qualityBudget } from '../../core/quality'
 
 /** Edge of the box of motes round the camera, metres. */
 const BOX = 14
+const WHITE = new T.Color(1, 1, 1)
 /** Largest batch: the Cinematic share. */
 export const MOTE_CAPACITY = 480
 /** Motes for a level's particle budget: a tenth of it, at most the batch. */
@@ -56,10 +57,10 @@ export class Motes {
     const r = uv().sub(0.5).length()
     const disc = float(1).sub(smoothstep(0.15, 0.5, r))
     // Fade at the edge of the box so the wrap is never seen, and very close to the lens.
-    const edge = smoothstep(BOX * 0.5, BOX * 0.3, local.length()).mul(smoothstep(0.2, 0.8, local.length()))
+    const edge = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, local.length())).mul(smoothstep(0.2, 0.8, local.length()))
     const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65)
     material.colorNode = mix(this.tint.mul(1.6), vec3(4, 1.4, 0.2), this.lava)
-    const inLiquid = smoothstep(0.08, -0.08, at.y.sub(this.surface))
+    const inLiquid = float(1).sub(smoothstep(-0.08, 0.08, at.y.sub(this.surface)))
     material.opacityNode = disc.mul(edge).mul(twinkle).mul(inLiquid).mul(this.amount).mul(mix(float(0.35), float(0.9), this.lava))
     this.mesh = new T.Mesh(g, material)
     this.mesh.name = 'liquid-motes'
@@ -79,7 +80,7 @@ export class Motes {
     this.amount.value = amount
     this.lava.value = kind === 'lava' ? 1 : 0
     // Lift the water's colour toward white: silt catches the light.
-    this.tint.value.copy(tint).lerp(new T.Color(1, 1, 1), 0.5)
+    this.tint.value.copy(tint).lerp(WHITE, 0.5)
   }
 
   get count(): number { return this.mesh.geometry.instanceCount }

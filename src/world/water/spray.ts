@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cos, cross, dot, float, mix, mx_fractal_noise_float, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, mix, mx_fractal_noise_float, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { defineParam, params, worldGravity } from '../../../shared/params'
 import { paletteFor } from '../terrain/palettes'
 import { graphicsLevel } from '../../core/quality'
@@ -118,7 +118,7 @@ function batch(capacity: number, names: string[]) {
  * as seen from the camera (so a fast drop reads as a short streak) and its short axis facing
  * the camera. Mist uses the same quad unstretched, larger and much softer.
  */
-function dropletMaterial(light: N, tint: N, lava = false) {
+function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const a = attribute('sprayA', 'vec4'), b = attribute('sprayB', 'vec4'), c = attribute('sprayC', 'vec4')
   const centre = a.xyz, size = a.w, velocity = b.xyz
   const seed = c.x, ageFrac = c.y, kind = c.z, stretch = c.w
@@ -145,8 +145,8 @@ function dropletMaterial(light: N, tint: N, lava = false) {
   // Two-scale rotated FBM with immutable seed: shredded lacy spray with zero world-space boiling.
   const ang = seed.mul(6.2831853), ca = cos(ang), sa = sin(ang)
   const rq = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca)))
-  const coarse = mx_fractal_noise_float(vec3(rq.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), 2, 2, .5).mul(.5).add(.5)
-  const fine = mx_fractal_noise_float(vec3(rq.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), 2, 2, .5).mul(.5).add(.5)
+  const coarse = mx_fractal_noise_float(vec3(rq.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5)
+  const fine = mx_fractal_noise_float(vec3(rq.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5)
   // Solid-core glistening droplet streak (no hollow rim ring).
   const core = float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9)
   const tailFade = float(1).sub(fall).max(1e-4).pow(1.6)
@@ -211,45 +211,51 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
   m.positionNode = select(ring, disc, strip)
   const fade = select(ring, L.x, mix(L.x, L.y, t)), age = select(ring, L.w, mix(L.z, L.w, t))
-  // Along the strip in metres, across it in its own proportions: patches spread as it widens.
-  const along = dot(positionWorld.xz, vec2(sides.y, sides.x.negate()))
-  const patchy = mx_fractal_noise_float(vec3(q.x.mul(1.7), along.mul(.32), 0), octaves, 2, .5).mul(.5).add(.5)
   const lace = mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5)
-  // Strips: a feathered profile across whose edge wanders, faded smoothly to nothing before the quad edge.
-  const edge = q.x.abs().add(patchy.sub(.5).mul(.4)).max(0)
-  const profile = float(1).sub(smoothstep(.12, 1, edge)).pow(1.3).mul(float(1).sub(smoothstep(.82, 1, q.x.abs())))
-  // Young foam is a blanket; with age it opens into patches over clear water, which thin
-  // until the last pieces go. A churned patch breaks up sooner.
-  const open = age.mul(.85).add(.08)
-  const patches = smoothstep(open.sub(.13), open.add(.13), patchy.mul(.62).add(lace.mul(.5)))
   const blanket = float(1).sub(smoothstep(0, .22, age))
-  const stripAlpha = profile.mul(patches.max(blanket.mul(.85))).mul(fade)
-  // Rings: a band of foam, a few times thicker where it starts, broken into arcs and flecks
-  // from the first frame and fading from the outside in, so no continuous outline ever shows.
-  // A ripplet (where a drop landed) is a soft patch of disturbed water, never an outline.
-  const around = mx_fractal_noise_float(vec3(q.x.mul(2.2), q.y.mul(2.2), A.x.add(A.z).mul(.13)), octaves, 2, .5).mul(.5).add(.5)
-  const flecks = mx_fractal_noise_float(vec3(q.x.mul(7), q.y.mul(7), A.x.sub(A.z).mul(.11).add(7)), octaves, 2, .5).mul(.5).add(.5)
-  const rr = q.length().add(around.sub(.5).mul(.12))
-  const thick = mix(float(.26), float(.09), age.clamp(0, 1)).mul(around.mul(.8).add(.6))
-  const centreR = float(.8)
-  const band = float(1).sub(smoothstep(thick.mul(.2), thick, rr.sub(centreR).abs()))
-  // The outer side of the band goes first.
-  const outerGone = smoothstep(centreR.add(thick.mul(float(1).sub(age.mul(1.3)).max(-1))), centreR.add(thick.mul(float(1).sub(age.mul(1.3)).max(-1))).add(.12), rr)
-  const arcs = smoothstep(.4, .58, around.mul(.55).add(flecks.mul(.55)).sub(age.mul(.25)))
-  const ringFoam = band.mul(arcs).mul(float(1).sub(outerGone)).mul(flecks.mul(.6).add(.55))
-  const inside = float(1).sub(smoothstep(.3, .75, rr)).mul(float(1).sub(smoothstep(0, .35, age))).mul(.12)
-  const patch = float(1).sub(smoothstep(0, .95, rr)).pow(1.5).mul(smoothstep(.3, .7, flecks.mul(.6).add(lace.mul(.5)))).mul(.6)
-  // A collar: lacy aerated white-water boil at the breach, opening from the center and dissolving into froth.
-  const boilEdge = float(1).sub(smoothstep(.15, .92, rr.add(around.sub(.5).mul(.24)).add(flecks.sub(.5).mul(.18))))
-  const centreHole = smoothstep(.08, .55, rr.add(age.mul(.35)))
-  const boilWeb = smoothstep(age.mul(.42).add(.26), age.mul(.42).add(.56), flecks.mul(.55).add(lace.mul(.55)))
-  const collarFoam = boilEdge.mul(boilWeb.max(float(1).sub(smoothstep(0, .28, age)).mul(.35))).mul(mix(float(1), centreHole, smoothstep(.15, .75, age))).mul(.72)
-  const ringAlpha = select(collar, collarFoam, select(ripplet, patch, ringFoam.add(inside))).mul(float(1).sub(smoothstep(.92, 1, q.length()))).mul(fade)
-  const alpha = select(ring, ringAlpha, stripAlpha).clamp(0, 1)
+  const computed = Fn(() => {
+    const out = vec2(0, 1).toVar()
+    If(ring, () => {
+      // Rings: a band of foam, broken into arcs and flecks from the first frame, fading from the outside in.
+      // A ripplet (where a drop landed) is a soft patch of disturbed water, never an outline.
+      const around = mx_fractal_noise_float(vec3(q.x.mul(2.2), q.y.mul(2.2), A.x.add(A.z).mul(.13)), octaves, 2, .5).mul(.5).add(.5)
+      const flecks = mx_fractal_noise_float(vec3(q.x.mul(7), q.y.mul(7), A.x.sub(A.z).mul(.11).add(7)), octaves, 2, .5).mul(.5).add(.5)
+      const rr = q.length().add(around.sub(.5).mul(.12))
+      const thick = mix(float(.26), float(.09), age.clamp(0, 1)).mul(around.mul(.8).add(.6))
+      const centreR = float(.8)
+      const band = float(1).sub(smoothstep(thick.mul(.2), thick, rr.sub(centreR).abs()))
+      const outerGone = smoothstep(centreR.add(thick.mul(float(1).sub(age.mul(1.3)).max(-1))), centreR.add(thick.mul(float(1).sub(age.mul(1.3)).max(-1))).add(.12), rr)
+      const arcs = smoothstep(.4, .58, around.mul(.55).add(flecks.mul(.55)).sub(age.mul(.25)))
+      const ringFoam = band.mul(arcs).mul(float(1).sub(outerGone)).mul(flecks.mul(.6).add(.55))
+      const inside = float(1).sub(smoothstep(.3, .75, rr)).mul(float(1).sub(smoothstep(0, .35, age))).mul(.12)
+      const patch = float(1).sub(smoothstep(0, .95, rr)).pow(1.5).mul(smoothstep(.3, .7, flecks.mul(.6).add(lace.mul(.5)))).mul(.6)
+      // A collar: lacy aerated white-water boil at the breach, opening from the center and dissolving into froth.
+      const boilEdge = float(1).sub(smoothstep(.15, .92, rr.add(around.sub(.5).mul(.24)).add(flecks.sub(.5).mul(.18))))
+      const centreHole = smoothstep(.08, .55, rr.add(age.mul(.35)))
+      const boilWeb = smoothstep(age.mul(.42).add(.26), age.mul(.42).add(.56), flecks.mul(.55).add(lace.mul(.55)))
+      const collarFoam = boilEdge.mul(boilWeb.max(float(1).sub(smoothstep(0, .28, age)).mul(.35))).mul(mix(float(1), centreHole, smoothstep(.15, .75, age))).mul(.72)
+      const ringAlpha = select(collar, collarFoam, select(ripplet, patch, ringFoam.add(inside))).mul(float(1).sub(smoothstep(.92, 1, q.length()))).mul(fade)
+      out.assign(vec2(ringAlpha.clamp(0, 1), ringFoam.mul(.12).add(1)))
+    }).Else(() => {
+      // Along the strip in metres, across it in its own proportions: patches spread as it widens.
+      const along = dot(positionWorld.xz, vec2(sides.y, sides.x.negate()))
+      const patchy = mx_fractal_noise_float(vec3(q.x.mul(1.7), along.mul(.32), 0), octaves, 2, .5).mul(.5).add(.5)
+      // Strips: a feathered profile across whose edge wanders, faded smoothly to nothing before the quad edge.
+      const edge = q.x.abs().add(patchy.sub(.5).mul(.4)).max(0)
+      const profile = float(1).sub(smoothstep(.12, 1, edge)).pow(1.3).mul(float(1).sub(smoothstep(.82, 1, q.x.abs())))
+      // Young foam is a blanket; with age it opens into patches over clear water, which thin until the last pieces go.
+      const open = age.mul(.85).add(.08)
+      const patches = smoothstep(open.sub(.13), open.add(.13), patchy.mul(.62).add(lace.mul(.5)))
+      const stripAlpha = profile.mul(patches.max(blanket.mul(.85))).mul(fade)
+      out.assign(vec2(stripAlpha.clamp(0, 1), float(1)))
+    })
+    return out
+  })()
+  const alpha = computed.x
   m.opacityNode = alpha.mul(.95)
   // Fresh foam is white with air; as it settles it takes the liquid's own colour.
   const fresh = float(1).sub(smoothstep(.05, .7, age))
-  m.colorNode = mix(mix(tint, vec3(1, 1, 1), .55), vec3(.95, .98, 1), fresh).mul(light).mul(lace.mul(.15).add(.95)).mul(select(ring, ringFoam.mul(.12).add(1), float(1)))
+  m.colorNode = mix(mix(tint, vec3(1, 1, 1), .55), vec3(.95, .98, 1), fresh).mul(light).mul(lace.mul(.15).add(.95)).mul(computed.y)
   if (lava) {
     // Churned lava: bright where the crust was broken, crusting over dark as it ages.
     m.colorNode = mix(vec3(3.2, 1.25, .2).mul(lace.mul(.4).add(.8)), vec3(.07, .035, .025), smoothstep(.15, .85, age)).add(vec3(2.5, .9, .1).mul(blanket.mul(.6)))
@@ -333,7 +339,7 @@ export class Spray {
       if (!dropMesh.parent) this.scene.add(dropMesh, foamMesh)
     } else {
       const light = sprayLight()
-      dropMesh = new T.Mesh(d.g, dropletMaterial(light, waterTint(), lava))
+      dropMesh = new T.Mesh(d.g, dropletMaterial(light, waterTint(), lava, octaves))
       foamMesh = new T.Mesh(f.g, foamMaterial(light, waterTint(), lava, octaves))
       dropMesh.name = `${this.liquid}-spray`; foamMesh.name = `${this.liquid}-foam`
       // After the water (transparent, no depth write) so foam lies on it; droplets after foam.

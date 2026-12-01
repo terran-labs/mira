@@ -189,13 +189,17 @@ export class Underwater {
         })
         const water = mix(tint.mul(shafts.mul(1.8).add(1)), absorbed, kept)
         // Lava: incandescent all round, cells of brighter melt drifting through it and darker
-        // crust tumbling past, brightest looking up toward the surface.
-        const cell = mx_noise_float(cameraPosition.add(view.mul(3)).mul(0.35).add(vec3(0, time.mul(0.4), time.mul(0.15)))).mul(0.5).add(0.5)
-        const crust = smoothstep(0.62, 0.75, mx_noise_float(cameraPosition.add(view.mul(2)).mul(0.8).add(vec3(time.mul(0.3), time.mul(-0.5), 0))).mul(0.5).add(0.5))
-        const upward = view.y.mul(0.5).add(0.5)
-        const glow = tint.mul(mix(float(0.55), float(1.5), upward)).mul(cell.mul(0.9).add(0.4)).mul(float(1).sub(crust.mul(0.75)))
-        const molten = mix(glow, lit.add(tint.mul(0.25)), kept)
-        result.assign(mix(air, vec4(mix(water, molten, lava), output.a), here))
+        // crust tumbling past, brightest looking up toward the surface. Skip 3D noise on normal water pixels.
+        const mediumColor = water.toVar()
+        If(lava.greaterThan(0.001), () => {
+          const cell = mx_noise_float(cameraPosition.add(view.mul(3)).mul(0.35).add(vec3(0, time.mul(0.4), time.mul(0.15)))).mul(0.5).add(0.5)
+          const crust = smoothstep(0.62, 0.75, mx_noise_float(cameraPosition.add(view.mul(2)).mul(0.8).add(vec3(time.mul(0.3), time.mul(-0.5), 0))).mul(0.5).add(0.5))
+          const upward = view.y.mul(0.5).add(0.5)
+          const glow = tint.mul(mix(float(0.55), float(1.5), upward)).mul(cell.mul(0.9).add(0.4)).mul(float(1).sub(crust.mul(0.75)))
+          const molten = mix(glow, lit.add(tint.mul(0.25)), kept)
+          mediumColor.assign(mix(water, molten, lava))
+        })
+        result.assign(mix(air, vec4(mediumColor, output.a), here))
       })
       return result
     })()
@@ -345,10 +349,8 @@ export class Underwater {
       on = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) > seaLevel() + 0.05
     }
     if (!on) { setLensPlane(false); return false }
-    const at = (x: number, z: number) => this.terrain.liquidHeightAt?.(x, z) ?? surface
-    const e = 0.25
-    const sx = (at(p.x + e, p.z) - at(p.x - e, p.z)) / (2 * e), sz = (at(p.x, p.z + e) - at(p.x, p.z - e)) / (2 * e)
-    setLensPlane(true, kind, p.x, p.z, surface, Number.isFinite(sx) ? sx : 0, Number.isFinite(sz) ? sz : 0, reach)
+    liquidSurfaceSlope(this.terrain, p.x, p.z, surface, kind, SLOPE_SCRATCH)
+    setLensPlane(true, kind, p.x, p.z, surface, SLOPE_SCRATCH.sx, SLOPE_SCRATCH.sz, reach)
     return lensNearSeaNow()
   }
 
@@ -362,4 +364,32 @@ export class Underwater {
     if (this.sky) { this.sky.underwaterAmount = 0; this.sky.underwaterCamera = null }
     if (this.game.scene.fogNode === this.fogNode) this.game.scene.fogNode = this.savedFog
   }
+}
+
+const SLOPE_SCRATCH = { sx: 0, sz: 0 }
+
+/** Sample local liquid slope without crossing shoreline edges onto lower bodies or terrain. */
+export function liquidSurfaceSlope(
+  terrain: Pick<Terrain, 'liquidHeightAt' | 'liquidKindAt'>,
+  x: number,
+  z: number,
+  surface: number,
+  kind: 'water' | 'lava' | null,
+  out: { sx: number; sz: number } = SLOPE_SCRATCH,
+): { sx: number; sz: number } {
+  if (!kind || !Number.isFinite(surface)) { out.sx = 0; out.sz = 0; return out }
+  const e = 0.25
+  const sample = (px: number, pz: number): number | null => {
+    if (terrain.liquidKindAt && terrain.liquidKindAt(px, pz) !== kind) return null
+    const h = terrain.liquidHeightAt?.(px, pz)
+    return h !== undefined && Number.isFinite(h) && Math.abs(h - surface) < 1.0 ? h : null
+  }
+  const slope = (dx: number, dz: number): number => {
+    const hi = sample(x + dx, z + dz), lo = sample(x - dx, z - dz)
+    const s = hi !== null && lo !== null ? (hi - lo) / (2 * e) : hi !== null ? (hi - surface) / e : lo !== null ? (surface - lo) / e : 0
+    return Number.isFinite(s) ? Math.max(-2, Math.min(2, s)) : 0
+  }
+  out.sx = slope(e, 0)
+  out.sz = slope(0, e)
+  return out
 }

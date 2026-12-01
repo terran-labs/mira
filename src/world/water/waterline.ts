@@ -153,6 +153,8 @@ export class Waterline {
   private wasUnder = false
   private surfaced = 99
   private readonly forward = new T.Vector3()
+  private readonly rightAxis: [number, number, number] = [0, 0, 0]
+  private readonly upAxis: [number, number, number] = [0, 0, 0]
 
   constructor(private readonly scene: T.Scene) {
     for (const u of [this.plane, this.sinceUp, this.tint, this.lava, this.crossing, this.aspect, this.dropGain, this.dripDur]) {
@@ -279,7 +281,9 @@ export class Waterline {
     this.mesh.scale.set(halfW * 2, halfH * 2, 1)
 
     const e = camera.matrixWorld.elements
-    waterlinePlane(height, this.forward, [e[0], e[1], e[2]], [e[4], e[5], e[6]], d, halfW, halfH, slopeX, slopeZ, this.plane.value)
+    this.rightAxis[0] = e[0]; this.rightAxis[1] = e[1]; this.rightAxis[2] = e[2]
+    this.upAxis[0] = e[4]; this.upAxis[1] = e[5]; this.upAxis[2] = e[6]
+    waterlinePlane(height, this.forward, this.rightAxis, this.upAxis, d, halfW, halfH, slopeX, slopeZ, this.plane.value)
     const p = this.plane.value, reach = Math.hypot(p.y, p.z)
     const dropsActive = this.surfaced < dripSeconds && waterLensDrops.value > 0
     const active = (Math.abs(p.x) < reach * 1.2 && crossing > 0.01) || dropsActive || lensNearSeaNow()

@@ -54,8 +54,12 @@ export class TwinRenderer {
   private readonly size: WebGLUniformLocation | null
   private readonly foreground: WebGLUniformLocation | null
   private readonly count: WebGLUniformLocation | null
+  private readonly shownScratch: TwinPlace[] = []
+  private readonly occluderScratch: ScreenDisc[] = []
+  private vertexBuf = new Float32Array(64)
+  private foregroundBuf = new Float32Array(13 * 4)
 
-  static create(gl: WebGL2RenderingContext): TwinRenderer | undefined {
+  static create(gl: WebGL2RenderingContext, restoreVao: WebGLVertexArrayObject | null = null): TwinRenderer | undefined {
     // Compiled ahead when the lobby comes back from a world (programWarm.ts).
     const program = linkProgram(gl, VERTEX, FRAGMENT)
     if (!program) return
@@ -65,35 +69,50 @@ export class TwinRenderer {
       gl.deleteVertexArray(vao); gl.deleteBuffer(buffer); gl.deleteProgram(program)
       return
     }
-    return new TwinRenderer(gl, program, vao, buffer)
+    return new TwinRenderer(gl, program, vao, buffer, restoreVao)
   }
 
-  private constructor(private readonly gl: WebGL2RenderingContext, program: WebGLProgram, vao: WebGLVertexArrayObject, buffer: WebGLBuffer) {
+  private constructor(private readonly gl: WebGL2RenderingContext, program: WebGLProgram, vao: WebGLVertexArrayObject, buffer: WebGLBuffer, restoreVao: WebGLVertexArrayObject | null) {
     this.program = program; this.vao = vao; this.buffer = buffer
     this.size = gl.getUniformLocation(program, 'uSize')
     this.foreground = gl.getUniformLocation(program, 'uForeground')
     this.count = gl.getUniformLocation(program, 'uCount')
-    const prior = gl.getParameter(gl.VERTEX_ARRAY_BINDING)
     gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 20, 0); gl.vertexAttribDivisor(0, 1)
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 20, 16); gl.vertexAttribDivisor(1, 1)
-    gl.bindVertexArray(prior); gl.bindBuffer(gl.ARRAY_BUFFER, null)
+    gl.bindVertexArray(restoreVao); gl.bindBuffer(gl.ARRAY_BUFFER, null)
   }
 
-  draw(twins: readonly TwinPlace[], places: readonly LabelPlace[], sun: ScreenDisc, width: number, height: number): void {
-    const shown = twins.filter(twin => twin.visible).sort((a, b) => b.depth - a.depth)
+  draw(twins: readonly TwinPlace[], places: readonly LabelPlace[], sun: ScreenDisc, width: number, height: number, restoreVao: WebGLVertexArrayObject | null = null): void {
+    const shown = this.shownScratch
+    shown.length = 0
+    for (let i = 0; i < twins.length; i++) if (twins[i].visible) shown.push(twins[i])
     if (!shown.length) return
+    shown.sort((a, b) => b.depth - a.depth)
+    const occluders = this.occluderScratch
+    occluders.length = 0
+    for (let i = 0; i < places.length; i++) if (places[i].visible) occluders.push(places[i])
+    occluders.push(sun)
+    const needVert = shown.length * 5
+    if (this.vertexBuf.length < needVert) this.vertexBuf = new Float32Array(Math.max(needVert, this.vertexBuf.length * 2))
+    for (let i = 0, o = 0; i < shown.length; i++, o += 5) {
+      const twin = shown[i]
+      this.vertexBuf[o] = twin.x; this.vertexBuf[o + 1] = twin.y; this.vertexBuf[o + 2] = twin.radius; this.vertexBuf[o + 3] = twin.depth; this.vertexBuf[o + 4] = twin.rimX
+    }
+    const maxOcc = Math.min(13, occluders.length)
+    for (let i = 0, o = 0; i < maxOcc; i++, o += 4) {
+      const disc = occluders[i]
+      this.foregroundBuf[o] = disc.x; this.foregroundBuf[o + 1] = disc.y; this.foregroundBuf[o + 2] = disc.radius; this.foregroundBuf[o + 3] = disc.depth ?? 1e6
+    }
     const gl = this.gl
-    const occluders = [...places.filter(place => place.visible), sun]
-    const prior = gl.getParameter(gl.VERTEX_ARRAY_BINDING)
     gl.useProgram(this.program); gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(shown.flatMap(twin => [twin.x, twin.y, twin.radius, twin.depth, twin.rimX])), gl.DYNAMIC_DRAW)
+    gl.bufferData(gl.ARRAY_BUFFER, this.vertexBuf.subarray(0, needVert), gl.DYNAMIC_DRAW)
     gl.uniform2f(this.size, width, height)
-    gl.uniform4fv(this.foreground, occluders.flatMap(disc => [disc.x, disc.y, disc.radius, disc.depth ?? 1e6]))
-    gl.uniform1i(this.count, occluders.length)
+    gl.uniform4fv(this.foreground, this.foregroundBuf.subarray(0, maxOcc * 4))
+    gl.uniform1i(this.count, maxOcc)
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE)
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, shown.length)
-    gl.disable(gl.BLEND); gl.bindVertexArray(prior); gl.bindBuffer(gl.ARRAY_BUFFER, null)
+    gl.disable(gl.BLEND); gl.bindVertexArray(restoreVao); gl.bindBuffer(gl.ARRAY_BUFFER, null)
   }
 
   dispose(): void {

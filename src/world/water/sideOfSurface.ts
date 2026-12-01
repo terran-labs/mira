@@ -17,7 +17,7 @@
  * add to one at every fragment, so drawing both is drawing the thing once.
  */
 import * as THREE from 'three/webgpu'
-import { float, mix, renderGroup, select, sin, smoothstep, uniform, vec2 } from 'three/tsl'
+import { Fn, If, float, mix, renderGroup, select, sin, smoothstep, uniform, vec2 } from 'three/tsl'
 import { liquidWaves, type LiquidBody } from './liquidWaves'
 import { SEA_COMPONENTS } from './seaWaves'
 import { cameraInWaterNode } from './daylight'
@@ -86,13 +86,25 @@ export function seaSurfaceNode(xz: N, level: N): N {
  * callers; when neither exists, returns 0 so unsplit scenes draw once on the near pass.
  */
 export function beyondSurfaceNode(world: N, level?: N): N {
-  const xz = vec2(world.x, world.z)
-  const waveOffset = swellHeightNode(xz)
-  const managedSurf = waterSplitLevelNode.add(waveOffset.mul(waterSplitSwellNode))
-  const surf = level !== undefined ? select(waterSplitManagedNode.greaterThan(0.5), managedSurf, level.add(waveOffset)) : managedSurf
-  const active = level !== undefined ? select(waterSplitManagedNode.greaterThan(0.5), waterSplitActiveNode, float(1)) : waterSplitActiveNode
-  const below = smoothstep(SIDE_BAND, -SIDE_BAND, world.y.sub(surf))
-  return mix(below, float(1).sub(below), cameraInWaterNode).mul(active)
+  const compute = Fn(([pos]: [N]) => {
+    const out = float(0).toVar()
+    const managed = level !== undefined ? waterSplitManagedNode.greaterThan(0.5) : float(1).greaterThan(0.5)
+    const active = level !== undefined ? select(managed, waterSplitActiveNode, float(1)) : waterSplitActiveNode
+    If(active.greaterThan(0.5), () => {
+      const xz = vec2(pos.x, pos.z)
+      const waveOffset = float(0).toVar()
+      const wantSwell = level !== undefined ? select(managed, waterSplitSwellNode, float(1)) : waterSplitSwellNode
+      If(wantSwell.greaterThan(0.5), () => {
+        waveOffset.assign(swellHeightNode(xz))
+      })
+      const managedSurf = waterSplitLevelNode.add(waveOffset)
+      const surf = level !== undefined ? select(managed, managedSurf, level.add(waveOffset)) : managedSurf
+      const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, pos.y.sub(surf)))
+      out.assign(mix(below, float(1).sub(below), cameraInWaterNode))
+    })
+    return out
+  })
+  return compute(world)
 }
 
 /** Per-fragment weight for either the near (camera-side) or far (beyond-water) half of a split batch. */

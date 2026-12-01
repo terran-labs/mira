@@ -29,7 +29,7 @@ import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floo
 import { defineParam } from '../../../shared/params'
 import { SEA_COMPONENTS, waterTime } from './seaWaves'
 import { waterDetail, waterWaveVisual } from './params'
-import { cpuDetailHeight, seaDetailSnapshot } from './seaDetail'
+import { VISUAL_DETAIL_MAX, cpuDetailHeight, seaDetailSnapshot } from './seaDetail'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -138,7 +138,17 @@ let bakedRev = -1
 let bakedCamX = NaN
 let bakedCamZ = NaN
 let bakedNear = NaN
-let bakedDetailKey = ''
+let bakedDetail = false
+let bakedWaveVisual = NaN
+let bakedWindCos = NaN
+let bakedWindSin = NaN
+let bakedChopStrength = NaN
+let bakedPatchDepth = NaN
+let bakedSeedOx = NaN
+let bakedDriftDelta = NaN
+let bakedPhase0 = NaN
+let bakedGustPhaseA = NaN
+let bakedNoiseT = NaN
 
 /**
  * Bake the 9x9 clipmap vertex heights around the game camera once per render frame using exact
@@ -148,18 +158,41 @@ let bakedDetailKey = ''
 function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Camera | null }): void {
   if (frame.camera !== lensCamera || !seaState.near || planeState.on) return
   const t = waterTime()
-  const snap = seaDetailSnapshot(t)
-  const detailKey = `${waterDetail.value ? 1 : 0}|${waterWaveVisual.value}|${snap.windCos}|${snap.windSin}|${snap.chopStrength}|${snap.patchDepth}|${snap.seedOx}|${snap.driftDelta}|${snap.phases[0]}|${snap.gustPhaseA}|${snap.noiseT}`
   const fid = frame.frameId ?? -1
   const cam = frame.camera as THREE.PerspectiveCamera
   const camX = cam.position.x
   const camZ = cam.position.z
   const nearDist = Math.max(1e-4, cam.near ?? 0.5)
-  if (fid === bakedFrame && t === bakedTime && detailKey === bakedDetailKey && cam === bakedCam && seaState.rev === bakedRev
-    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear) return
+  const detail = waterDetail.value
+  const waveVisual = waterWaveVisual.value
+  if (fid === bakedFrame && t === bakedTime && cam === bakedCam && seaState.rev === bakedRev
+    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear
+    && detail === bakedDetail && waveVisual === bakedWaveVisual) return
+  const snap = seaDetailSnapshot(t)
+  const phase0 = snap.phases[0] ?? 0
+  if (t === bakedTime && cam === bakedCam && seaState.rev === bakedRev
+    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear
+    && detail === bakedDetail && waveVisual === bakedWaveVisual
+    && snap.windCos === bakedWindCos && snap.windSin === bakedWindSin
+    && snap.chopStrength === bakedChopStrength && snap.patchDepth === bakedPatchDepth
+    && snap.seedOx === bakedSeedOx && snap.driftDelta === bakedDriftDelta
+    && phase0 === bakedPhase0 && snap.gustPhaseA === bakedGustPhaseA && snap.noiseT === bakedNoiseT) {
+    bakedFrame = fid
+    return
+  }
   bakedFrame = fid
   bakedTime = t
-  bakedDetailKey = detailKey
+  bakedDetail = detail
+  bakedWaveVisual = waveVisual
+  bakedWindCos = snap.windCos
+  bakedWindSin = snap.windSin
+  bakedChopStrength = snap.chopStrength
+  bakedPatchDepth = snap.patchDepth
+  bakedSeedOx = snap.seedOx
+  bakedDriftDelta = snap.driftDelta
+  bakedPhase0 = phase0
+  bakedGustPhaseA = snap.gustPhaseA
+  bakedNoiseT = snap.noiseT
   bakedCam = cam
   bakedRev = seaState.rev
   bakedCamX = camX
@@ -261,6 +294,10 @@ export function setLensPlane(on: boolean, liquid: 'water' | 'lava' | null = null
   } else if (was) {
     // The drawn sea re-bakes its band when it takes the lens back.
     bakedFrame = -1; bakedCam = null
+    bandMinVal = seaState.near ? seaState.level - 4 : -1e9
+    bandMaxVal = seaState.near ? seaState.level + 4 : 1e9
+    bandMin.value = bandMinVal
+    bandMax.value = bandMaxVal
   }
   refreshNear()
 }
@@ -330,6 +367,14 @@ export function updateDrawnSea(f: DrawnSeaFrame): void {
   baseCell.value = f.cell
   seaNear = f.near ? 1 : 0
   refreshNear()
+  if (!planeState.on && f.near) {
+    let reach = VISUAL_DETAIL_MAX + 0.05
+    for (let i = 0; i < f.components.length; i++) reach += Math.abs(f.components[i].amplitude)
+    bandMinVal = f.level - reach
+    bandMaxVal = f.level + reach
+    bandMin.value = bandMinVal
+    bandMax.value = bandMaxVal
+  }
   for (let i = 0; i < SEA_COMPONENTS; i++) {
     const c = f.components[i]
     if (!c) { seaState.compAmp[i] = 0; continue }
