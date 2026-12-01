@@ -4,8 +4,8 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { initPhysics } from '../../src/core/physics'
-import { emptyInput } from '../../src/core/Input'
+import { GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
+import { Input, emptyInput } from '../../src/core/Input'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { ZORB_FLOAT_DEPTH, zorbRadius } from '../../src/vehicles/zorb'
@@ -157,8 +157,9 @@ describe('zorb ball physics', () => {
         if (!falling) { peak = Math.max(peak, v.body.translation().y); if (vy < 0) break }
       }
       const flare = v.zorb.takeImpact()
+      const totalImpacts = falling ? v.zorb.impacts : impacts
       done()
-      return { height: peak - v.zorb.radius, impacts, flare }
+      return { height: peak - v.zorb.radius, impacts: totalImpacts, flare }
     }
     const dead = rebound(0), lively = rebound(1)
     expect(lively.height).toBeGreaterThan(dead.height + 2)
@@ -324,5 +325,98 @@ describe('zorb input and replication', () => {
     const legacy = decodeState(encodeState({ ...state, input: { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: true } }))!
     expect(legacy.input.zorb).toBe(false)
     expect(legacy.input.fire).toBe(true)
+  })
+})
+
+describe('pure-marble zorb (#102)', () => {
+  it('caps hovercraft Zorb spin cleanly across flat ground, a 20 deg slope, and water', () => {
+    const cap = 7.5
+    // Flat ground and deep water over flat seabed.
+    for (const water of [false, true]) {
+      const { h, v, done } = spawn('hovercraft')
+      try {
+        if (water) {
+          Object.assign(h.terrain, {
+            liquidHeightAt: () => 8,
+            liquidKindAt: () => 'water' as const,
+          })
+        }
+        v.input.zorb = true; h.step(v, 300)
+        v.zorbView = camera(0)
+        v.input.y = 1; v.input.x = 1
+        let maxSpin = 0
+        for (let i = 0; i < 250; i++) {
+          h.step(v)
+          maxSpin = Math.max(maxSpin, vec(v.body.angvel()).length())
+        }
+        expect(maxSpin, water ? 'water' : 'flat').toBeLessThanOrEqual(cap)
+        expect(vec(v.body.linvel()).setY(0).length(), water ? 'water' : 'flat').toBeGreaterThan(5)
+        expect(finite(v)).toBe(true)
+      } finally { done() }
+    }
+    // 20-degree downhill slope.
+    const h = harness(9.81, false)
+    const slope = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 20 * Math.PI / 180)
+    h.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(500, 0.5, 500)
+        .setTranslation(0, -0.5, 0)
+        .setRotation({ x: slope.x, y: slope.y, z: slope.z, w: slope.w })
+        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
+    )
+    h.world.step()
+    const v = createVehicle(h.game, h.terrain, 'hovercraft', new THREE.Vector3(0, 6, 0))
+    v.isLocal = false
+    try {
+      v.input.zorb = true; h.step(v, 300)
+      v.zorbView = camera(0)
+      v.input.y = 1; v.input.x = 1
+      let maxSpin = 0
+      for (let i = 0; i < 250; i++) {
+        h.step(v)
+        maxSpin = Math.max(maxSpin, vec(v.body.angvel()).length())
+      }
+      expect(maxSpin, 'slope').toBeLessThanOrEqual(cap)
+      expect(finite(v)).toBe(true)
+    } finally { v.dispose(); h.world.free() }
+  })
+
+  it('keeps buggy brakes, wings, and jet thrusters/stabilization passive inside Zorb', () => {
+    const bug = spawn('buggy')
+    try {
+      bug.v.input.zorb = true; bug.h.step(bug.v, 300)
+      bug.v.zorbView = null
+      // Flip buggy upside-down mid-air and hold brakes/steer/throttle; zero control forces should act.
+      bug.v.teleport(new THREE.Vector3(0, 30, 0), 0)
+      bug.v.body.setRotation({ x: 0, y: 0, z: 1, w: 0 }, true)
+      bug.v.input.brakes = true; bug.v.input.y = 1; bug.v.input.x = 1
+      bug.h.step(bug.v, 25)
+      const buggyPriv = bug.v as unknown as { brakes: boolean; handbrake: boolean }
+      expect(buggyPriv.brakes).toBe(false)
+      expect(buggyPriv.handbrake).toBe(false)
+      expect(bug.v.wingsOpen).toBe(false)
+      expect(bug.v.wheelsGrounded).toBe(0)
+      expect(vec(bug.v.body.linvel()).setY(0).length()).toBeLessThan(0.05)
+    } finally { bug.done() }
+
+    const h = harness()
+    const target = new EventTarget() as unknown as Window & { dispatchEvent(e: Event): boolean }
+    const input = new Input(target)
+    ;(h.game as unknown as { input: Input }).input = input
+    const jet = createVehicle(h.game, h.terrain, 'jet', new THREE.Vector3(0, 30, 0))
+    jet.isLocal = true
+    try {
+      input.state.zorb = true; h.step(jet, 300)
+      jet.teleport(new THREE.Vector3(0, 40, 0), 0)
+      jet.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      jet.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+      jet.zorbView = null
+      // Hold KeyE while zorbed: thrusters must stay idle and only gravity accelerates downward.
+      target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyE', repeat: false }))
+      h.step(jet, 20)
+      expect(jet.wingsOpen).toBe(false)
+      expect(jet.wheelsGrounded).toBe(0)
+      expect(jet.body.linvel().y).toBeLessThan(-3)
+      expect(vec(jet.body.linvel()).setY(0).length()).toBeLessThan(0.05)
+    } finally { jet.dispose(); h.world.free() }
   })
 })

@@ -149,7 +149,6 @@ export class ChaseCamera implements System {
   private readonly pivot = new THREE.Vector3()
   private readonly desired = new THREE.Vector3()
   private readonly rotation = new THREE.Quaternion()
-  private readonly automatic = new THREE.Quaternion()
   private readonly autoTarget = new THREE.Quaternion()
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ')
   private readonly direction = new THREE.Vector3()
@@ -182,6 +181,9 @@ export class ChaseCamera implements System {
   private readonly nose = new THREE.Vector3()
   private yaw = 0
   private pitch = 0
+  private shownYaw = 0
+  private shownPitch = 0
+  private shownRoll = 0
   private distance = camDistance.value
   private speed = 0
   private elapsed = 0
@@ -395,7 +397,8 @@ export class ChaseCamera implements System {
     if (reset) {
       this.direction.set(0, 0, -1).applyQuaternion(target.quaternion)
       this.yaw = Math.atan2(-this.direction.x, -this.direction.z); this.pitch = 0
-      this.rotation.setFromEuler(this.euler.set(0, this.yaw, 0)); this.velocity.set(0, 0, 0)
+      this.shownYaw = this.yaw; this.shownPitch = 0; this.shownRoll = 0
+      this.rotation.setFromEuler(this.euler.set(0, this.yaw, 0, 'YXZ')); this.velocity.set(0, 0, 0)
       this.distance = clamp(camDistance.value, ...zoomLimits(vehicle?.kind)); this.speed = 0; this.lastManual = -Infinity
     }
     // Aim by a steadier velocity than the body's own: a wheel over a rock kicks the true one
@@ -467,15 +470,28 @@ export class ChaseCamera implements System {
       // travel by about six degrees on average, close enough to see where you are going.
       const time = 1.35 / (first ? camRideRotation.value : camAutoRotation.value)
       this.yaw = this.damp(this.yaw, wantedYaw, this.turn, 0, time, dt, true)
-      this.pitch = this.damp(this.pitch, wantedPitch, this.turn, 1, first || flight ? time : time * 2, dt, false)
+      this.pitch = clamp(this.damp(this.pitch, wantedPitch, this.turn, 1, first || flight ? time : time * 2, dt, false), -Math.PI * 0.49, Math.PI * 0.49)
     } else this.turn[0] = this.turn[1] = 0
     const wantedRoll = camGyro.value && (flight || first) ? this.euler.setFromQuaternion(target.quaternion, 'YXZ').z : 0
-    this.euler.setFromQuaternion(this.rotation, 'YXZ')
-    const roll = THREE.MathUtils.lerp(this.euler.z, wantedRoll, ease(dt, camHorizonSmoothing.value))
-    this.automatic.setFromEuler(this.euler.set(this.pitch, this.yaw, roll))
     const rate = first ? camRideRotation.value : THREE.MathUtils.lerp(camRotationClose.value, camRotationFar.value, clamp(distance / 25, 0, 1))
-    if (reset || vehicle?.camSmooth === false) this.rotation.copy(this.automatic)
-    else this.rotation.slerp(this.automatic, ease(dt, rate))
+    if (reset || vehicle?.camSmooth === false) {
+      this.shownYaw = this.yaw
+      this.shownPitch = this.pitch
+      this.shownRoll = wantedRoll
+    } else {
+      const turnEase = ease(dt, rate)
+      this.shownYaw = THREE.MathUtils.lerp(this.shownYaw, this.yaw, turnEase)
+      this.shownPitch = clamp(THREE.MathUtils.lerp(this.shownPitch, this.pitch, turnEase), -Math.PI * 0.49, Math.PI * 0.49)
+      const rollDelta = Math.atan2(Math.sin(wantedRoll - this.shownRoll), Math.cos(wantedRoll - this.shownRoll))
+      this.shownRoll += rollDelta * ease(dt, camHorizonSmoothing.value)
+      if (Math.abs(wantedRoll) < 1e-6 && Math.abs(this.shownRoll) < 1e-6) this.shownRoll = 0
+    }
+    if (Math.abs(this.shownYaw) > Math.PI * 4) {
+      const turns = Math.round(this.shownYaw / (Math.PI * 2)) * Math.PI * 2
+      this.shownYaw -= turns
+      this.yaw -= turns
+    }
+    this.rotation.setFromEuler(this.euler.set(this.shownPitch, this.shownYaw, this.shownRoll, 'YXZ'))
     if (mode === 4 && !first) {
       const axis = (positive: string, negative: string) => Number(this.keys.has(positive)) - Number(this.keys.has(negative))
       this.direction.set(axis('KeyD', 'KeyA'), axis('KeyE', 'KeyQ'), -axis('KeyW', 'KeyS')).applyQuaternion(this.rotation)

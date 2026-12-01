@@ -51,7 +51,7 @@ export function freshVehicle(
 ): void {
   // An autopilot run ends first, handing back what it borrowed, so nothing restores a toggle after.
   also.daydream?.noteActivity()
-  input.releaseAll()
+  input.releaseAll(true)
   vehicle.resetForWorld()
   // An arrival still holding the vehicle (a switch a moment ago) would pin it to the old world.
   also.materialize?.cancel(vehicle)

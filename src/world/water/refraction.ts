@@ -102,13 +102,16 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
   const offset = tilt.mul(strength.mul(scale).mul(deep).div(distance))
   const bent = clamp(screenUV.add(offset), vec2(0.001), vec2(0.999))
   // The height of whatever the bent sample shows: beyond the surface pixel on the far side, or not.
+  // Compare sampleY against the surface point in the same bent world space (not flat positionWorld.y)
+  // so planet curvature never causes a sharp distance/grazing cutoff or leaks dry land into water.
   const sampleDepth = sceneDepth.sample(bent).r
   const view = getViewPosition(bent, sampleDepth, cameraProjectionMatrixInverse)
   const sampleY = cameraWorldMatrix.mul(vec4(view, 1)).y
-  const validAbove = sampleY.lessThan(positionWorld.y.sub(LEAK_MARGIN))
-  const isSky = sampleDepth.greaterThanEqual(0.9999)
+  const surfaceWorldY = cameraWorldMatrix.mul(vec4(positionView, 1)).y
   const behindSurface = view.z.lessThan(positionView.z)
-  const validBelow = isSky.or(sampleY.greaterThan(positionWorld.y.add(LEAK_MARGIN)).and(behindSurface))
+  const validAbove = sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)).and(behindSurface)
+  const isSky = sampleDepth.greaterThanEqual(0.9999)
+  const validBelow = isSky.or(sampleY.greaterThan(surfaceWorldY.add(LEAK_MARGIN)).and(behindSurface))
   const behind = colour.sample(select(select(fromAbove, validAbove, validBelow), bent, screenUV)).rgb
   // Composite refracted background both from above and looking up through Snell's window from below.
   const use = on.mul(select(fromAbove, float(1), select(inWater.greaterThan(0.001), float(1), float(0))))

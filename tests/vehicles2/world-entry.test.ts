@@ -120,4 +120,39 @@ describe('entering a world', () => {
       } finally { v.dispose(); h.world.free() }
     }
   })
+
+  for (const code of ['KeyW', 'ArrowUp'] as const) {
+    it(`preserves held ${code} across world entry, suspension, and materialization so the vehicle accelerates immediately (#104)`, () => {
+      const h = harness()
+      const target = new EventTarget() as unknown as Window & { dispatchEvent(e: Event): boolean }
+      const input = new Input(target)
+      ;(h.game as unknown as { input: Input }).input = input
+      const v = createVehicle(h.game, h.terrain, 'buggy', new THREE.Vector3(0, 1.5, 0))
+      v.isLocal = true
+      try {
+        h.step(v, 30)
+        // Enter world while player holds forward drive and before suspension/materialization clear.
+        input.suspended = true
+        v.object.userData.materializing = true
+        target.dispatchEvent(Object.assign(new Event('keydown'), { code, repeat: false }))
+        target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Space', repeat: false }))
+        freshVehicle(v, input)
+        expect(input.poll().y).toBe(0)
+        expect(input.state.special).toBe(false)
+        input.poll()
+        delete v.object.userData.materializing
+        input.suspended = false
+        expect(input.poll().y).toBe(1)
+        const startZ = v.body.translation().z
+        for (let i = 0; i < 40; i++) {
+          input.poll()
+          h.step(v)
+        }
+        // Buggy faces -Z at heading 0: forward acceleration moves toward -Z without re-pressing the key.
+        expect(startZ - v.body.translation().z).toBeGreaterThan(1)
+        target.dispatchEvent(Object.assign(new Event('keyup'), { code }))
+        expect(input.poll().y).toBe(0)
+      } finally { v.dispose(); h.world.free() }
+    })
+  }
 })

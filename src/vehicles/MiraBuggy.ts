@@ -619,10 +619,26 @@ export class MiraBuggy extends Vehicle {
     const smoothed = this.inputSmoothed
 
     this.updateInput(dt, speedSq)
+    if (this.zorbed) {
+      this.isInverted = false
+      this.brakes = false
+      this.handbrake = false
+      this.stuckSteps = 0
+      this.wheelsGrounded = 0
+      this.hitDistance.fill(-1)
+      this.sliding.fill(false)
+      this.brakePower = 0
+      this.regenForce = 0
+      this.drive = 'hold'
+      this.motorSpeed = Math.abs(this.motorSpeed) < 1e-4 ? 0 : this.motorSpeed * Math.max(0, 1 - MOTOR_DRAG * dt)
+      this.wingTime = 0
+      this.wingState = this.wingState < 0.05 ? 0 : this.wingState * Math.max(0, 1 - 8 * dt)
+      this.areWingsOpen = this.wingsOpen = false
+      return
+    }
     this.wingTime = this.shouldWingsBeOpen ? this.wingTime + dt : 0
     // Buggy.js 488 (Mars Explorer): no self righting inside a zorb ball.
-    if (this.zorbed) this.isInverted = false
-    else this.selfRight(dt, speedSq)
+    this.selfRight(dt, speedSq)
     // Body friction follows its settings live.
     if (Math.abs(this.hull.friction() - buggyBodyGrip.value) > 1e-6) this.hull.setFriction(buggyBodyGrip.value)
     if (Math.abs(this.roof.friction() - buggyRoofGrip.value) > 1e-6) this.roof.setFriction(buggyRoofGrip.value)

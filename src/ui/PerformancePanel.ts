@@ -1,6 +1,6 @@
 import { longFrames } from '../core/longFrames'
 import { params } from '../../shared/params'
-import { presetFor, QUALITY, type QualitySource, type QualityState } from '../core/quality'
+import { fpsCap60, presetFor, QUALITY, type QualitySource, type QualityState } from '../core/quality'
 import type { PerformanceSnapshot, PerformanceSource } from '../core/performance'
 import type { Inspector } from './inspector/Inspector'
 import { SETTINGS_TITLE, type PropertyDef } from './inspector/model'
@@ -506,6 +506,7 @@ export class PerformancePanel {
     this.element.querySelector('.performance-history')!.textContent = history.length ? `${history.length}/120 eligible play samples · 0 to ${Math.ceil(ceiling)} ms` : 'Waiting for eligible play samples'
     const rows: [string, string][] = [
       ['FPS / median frame', latest && latest.frameMs > 0 ? `${number(1000 / latest.frameMs, 0)} / ${number(latest.p50Ms)} ms` : 'Unavailable'],
+      ['Display refresh', snapshot.displayHz ? `${snapshot.displayHz} Hz${fpsCap60.value ? ' (60 FPS cap)' : ''}` : 'Measuring'],
       ['Frame / p90 / p95', latest ? `${number(latest.frameMs)} / ${number(latest.p90Ms)} / ${number(latest.p95Ms)} ms` : 'Unavailable'],
       ['Physics', latest ? `${number(latest.physicsMs, 2)} ms` : 'Unavailable'],
       // What this device carries against what the host asked for; a guest's bots are the host's.

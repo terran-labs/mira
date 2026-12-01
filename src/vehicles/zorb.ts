@@ -99,6 +99,10 @@ export const zorbAirHops = defineParam({ id: 'zorb.airHops', label: 'Hop in mid-
 // the vehicle's weight over the ball's floating patch. Old names still arriving are ignored.
 /** Extra shield brightness at the peak of a hop's pulse; it eases back like an impact flare. */
 export const zorbPulseBrightness = defineParam({ id: 'zorb.pulseBrightness', label: 'Hop pulse brightness', group: 'Zorb', scope: 'world', default: 0.8, min: 0, max: 3, step: 0.05 })
+/** Angular damping while riding inside the ball so every vehicle spins smoothly regardless of hull inertia. */
+export const zorbSpinDrag = defineParam({ id: 'zorb.spinDrag', label: 'Spin damping (1/s)', group: 'Zorb', scope: 'world', default: 1.5, min: 0, max: 10, step: 0.1 })
+/** Maximum Zorb angular speed (rad/s), matching the UnityBody angular velocity cap. */
+export const zorbMaxSpin = defineParam({ id: 'zorb.maxSpin', label: 'Max spin rate (rad/s)', group: 'Zorb', scope: 'world', default: 7, min: 1, max: 30, step: 0.5 })
 
 /** XorbBall.physicmaterial dynamic and static friction. */
 export const ZORB_FRICTION = 0.1
@@ -481,6 +485,39 @@ export class ZorbBall {
    *
    * `view` is the camera's world rotation (three.js convention, looking down its -Z).
    */
+  private clampAngvel(w: { x: number; y: number; z: number }, alwaysWrite = true): void {
+    const cap = Math.max(0.1, zorbMaxSpin.value)
+    const magSq = w.x * w.x + w.y * w.y + w.z * w.z
+    if (magSq > cap * cap) {
+      const scale = cap / Math.sqrt(magSq)
+      this.body.setAngvel({ x: w.x * scale, y: w.y * scale, z: w.z * scale }, true)
+    } else if (alwaysWrite) {
+      this.body.setAngvel(w, true)
+    }
+  }
+
+  /** Cap angular speed after a physics step so steep slopes and impacts cannot spin past zorb.maxSpin. */
+  capSpin(): void {
+    if (!this.on || !this.collider || this.body.isKinematic()) return
+    this.clampAngvel(this.body.angvel(), false)
+  }
+
+  /** Apply pure-marble angular damping and spin ceiling while zorbed so all vehicles roll consistently. */
+  dampMotion(dt: number): void {
+    if (!this.on || !this.collider || this.body.isKinematic()) return
+    const drag = Math.max(0, 1 - zorbSpinDrag.value * dt)
+    const cap = Math.max(0.1, zorbMaxSpin.value)
+    const w = this.body.angvel()
+    const x = w.x * drag, y = w.y * drag, z = w.z * drag
+    const magSq = x * x + y * y + z * z
+    if (magSq > cap * cap) {
+      const scale = cap / Math.sqrt(magSq)
+      this.body.setAngvel({ x: x * scale, y: y * scale, z: z * scale }, true)
+    } else if (drag < 1) {
+      this.body.setAngvel({ x, y, z }, true)
+    }
+  }
+
   drive(input: { x: number; y: number }, view: THREE.Quaternion, dt: number): void {
     if (!this.on || !this.collider || this.body.isKinematic() || (!input.x && !input.y)) return
     const speed = zorbSpeed.value
@@ -493,7 +530,7 @@ export class ZorbBall {
     // Acceleration ignores inertia, so it is an angular velocity change, as in UnityBody.
     tmpV.set(-input.y, 0, -input.x).applyQuaternion(view).multiplyScalar(speed * dt)
     const w = this.body.angvel()
-    this.body.setAngvel({ x: w.x + tmpV.x, y: w.y + tmpV.y, z: w.z + tmpV.z }, true)
+    this.clampAngvel({ x: w.x + tmpV.x, y: w.y + tmpV.y, z: w.z + tmpV.z })
   }
 
   /**

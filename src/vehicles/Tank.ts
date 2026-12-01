@@ -148,6 +148,15 @@ export class Tank extends Vehicle {
     const driven=!this.body.isKinematic()
     if(driven&&this.cg!==tankCG.value)this.setMass()
     this.lastLift.set(this.podLift);this.lastRock.set(this.podRock);this.lastRun.set(this.podRun)
+    if(this.zorbed){
+      this.groundedTracks=this.wheelsGrounded=0
+      this.bellyUp=false
+      for(let i=0;i<6;i++){
+        this.podLift[i]+=(-POD_DROOP-this.podLift[i])*Math.min(1,dt*6)
+        this.podRock[i]+=(0-this.podRock[i])*Math.min(1,dt*12)
+      }
+      return
+    }
     // Scratch vectors throughout: this runs for every tank every step and creates nothing.
     const q=Q.copy(this.body.rotation()),inv=INV.copy(q).invert(),position=POSITION.copy(this.body.translation())
     const up=UP.set(0,1,0).applyQuaternion(q),right=RIGHT.set(1,0,0).applyQuaternion(q),down=DOWN.copy(up).negate()

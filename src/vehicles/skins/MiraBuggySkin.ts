@@ -11,6 +11,8 @@ import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness
 import { headlightCones } from '../effects/cones'
 import { params } from '../../../shared/params'
 import { buildParts } from '../buggygen/parts'
+import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
+import { positionWorld } from 'three/tsl'
 import { attribute, clamp, dot, float, length, min, normalView, positionViewDirection, sin, smoothstep, time, uniform, vec2 } from 'three/tsl'
 import {mergeStatic,registerVehicleDetail,detailLevel} from './mergeStatic'
 import type { BuggySkin } from './BuggySkin'
@@ -234,6 +236,7 @@ export class MiraBuggySkin implements BuggySkin {
   /** The wings' force field (see forceField.ts), once built. */
   private wingField?: ForceField
   private wingMesh?: THREE.Mesh
+  private readonly detachWaterHalves: (() => void)[] = []
 
   constructor(private readonly bodySource: BuggyBodySource = buggyBody) {
     // Scripts find the skin by this name (tools/velocity-isolate.mjs).
@@ -375,24 +378,39 @@ export class MiraBuggySkin implements BuggySkin {
     // The lattice is faint until a band or an absorbed blow passes over it.
     const lattice = field.lattice.mul(flow.mul(.55).add(field.absorb.mul(2.5)).add(.12))
     const glow = edge.mul(1.2).add(rim.mul(2.2)).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(field.contact.mul(2.6)).add(field.absorb.mul(1.6)).add(.02)
-    const energy = new THREE.MeshBasicNodeMaterial({transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false})
-    energy.fog = false
-    energy.forceSinglePass = true
-    energy.colorNode = this.energyColor.mul(glow).mul(hotExposureNode())
-    energy.opacityNode = clamp(glow, 0, 1)
     // Additive light washes out to white over a sunlit desert, so a normally blended tint layer
     // underneath keeps the accent hue readable at noon; at night the additive glow dominates.
-    const tint = new THREE.MeshBasicNodeMaterial({transparent: true, side: THREE.DoubleSide, depthWrite: false})
-    tint.fog = false
-    tint.forceSinglePass = true
-    tint.colorNode = this.energyColor.mul(.55).mul(hotExposureNode())
-    tint.opacityNode = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(field.contact.mul(.35)).add(field.absorb.mul(.25)).add(.05), 0, .8)
+    // Both layers split per fragment across the water surface so waves never flip whole wing meshes.
+    const glowAlpha = clamp(glow, 0, 1)
+    const tintAlpha = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(field.contact.mul(.35)).add(field.absorb.mul(.25)).add(.05), 0, .8)
+    const wingEnergy = (half: 'near' | 'far') => {
+      const m = new THREE.MeshBasicNodeMaterial({transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false})
+      m.fog = false
+      m.forceSinglePass = true
+      m.colorNode = this.energyColor.mul(glow).mul(hotExposureNode())
+      m.opacityNode = glowAlpha.mul(waterHalfWeight(positionWorld, half))
+      return m
+    }
+    const wingTint = (half: 'near' | 'far') => {
+      const m = new THREE.MeshBasicNodeMaterial({transparent: true, side: THREE.DoubleSide, depthWrite: false})
+      m.fog = false
+      m.forceSinglePass = true
+      m.colorNode = this.energyColor.mul(.55).mul(hotExposureNode())
+      m.opacityNode = tintAlpha.mul(waterHalfWeight(positionWorld, half))
+      return m
+    }
+    const energy = wingEnergy('near'), energyBeyond = wingEnergy('far')
+    const tint = wingTint('near'), tintBeyond = wingTint('far')
     for (const o of meshes) {
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose()
-      o.material = energy; o.castShadow = false; o.receiveShadow = false
+      o.material = energy; o.castShadow = false; o.receiveShadow = false; o.renderOrder = 0
+      const oBeyond = new THREE.Mesh(o.geometry, energyBeyond)
+      this.detachWaterHalves.push(attachWaterHalf(o, oBeyond, 0))
       const under = new THREE.Mesh(o.geometry, tint)
-      under.renderOrder = -1
+      under.castShadow = false; under.receiveShadow = false; under.renderOrder = -1
       o.add(under)
+      const underBeyond = new THREE.Mesh(o.geometry, tintBeyond)
+      this.detachWaterHalves.push(attachWaterHalf(under, underBeyond, -1))
       this.wings.push({mesh: o, base: new Float32Array(o.geometry.attributes.position.array)})
       this.wingMesh = o
       this.wingTips.push(new WingTipAnchors(o))
@@ -640,7 +658,12 @@ export class MiraBuggySkin implements BuggySkin {
     const hidden: THREE.Object3D[] = []
     try {
       for (const { mesh } of this.wings) {
-        for (let part: THREE.Object3D | null = mesh; part && part !== this.object; part = part.parent) {
+        mesh.traverse(child => {
+          if (child.visible) return
+          hidden.push(child)
+          child.visible = true
+        })
+        for (let part: THREE.Object3D | null = mesh.parent; part && part !== this.object; part = part.parent) {
           if (part.visible) continue
           hidden.push(part)
           part.visible = true
@@ -685,6 +708,8 @@ export class MiraBuggySkin implements BuggySkin {
     this.detachShowroom()
     this.object.removeFromParent()
     release(this.object)
+    for (const detach of this.detachWaterHalves) detach()
+    this.detachWaterHalves.length = 0
     this.object.clear()
   }
 }

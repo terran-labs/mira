@@ -268,7 +268,7 @@ export abstract class Vehicle implements System {
     try {this.applyForces(dt)} finally {this.zorb.release(this.input);this.input.y=escapeThrottle}
     if (this.zorbView) this.zorb.drive(this.input, this.zorbView, dt)
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
-    if(this.zorbed)this.zorb.float(this.terrain,this.liquidState,dt)
+    if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt);this.zorb.dampMotion(dt)}
     else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen)
     if(this.lavaDepth>0 && 'inLiquid' in this)(this as unknown as {inLiquid:boolean}).inLiquid=true
     // Last, so the controllers and the liquid pass are untouched and the force still reaches
@@ -502,6 +502,7 @@ export abstract class Vehicle implements System {
     if (this.zorb.active) {
       const v = this.body.isKinematic() ? this.zorbVelocity.subVectors(this.currPos, this.prevPos).divideScalar(dt) : this.zorbVelocity.copy(this.body.linvel())
       this.zorb.observe(v, this.zorb.centre(this.zorbCentre), this.game.world.gravity, dt, this.terrain)
+      this.zorb.capSpin()
     }
   }
   private readonly zorbVelocity = new THREE.Vector3()

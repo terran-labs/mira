@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import '../../src/fx/params'
 import '../../src/fx/post/params'
-import { GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, PRESET_IDS, QualityController, RUNG_TIMING, STATE_KEY, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, type QualityLevel, type QualityState } from '../../src/core/quality'
+import { GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, PRESET_IDS, QualityController, RUNG_TIMING, STATE_KEY, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, type QualityLevel, type QualityState } from '../../src/core/quality'
+import { postBloom, postClouds, postFlare, postMotionBlur } from '../../src/fx/post/params'
 
 const VSYNC = 1000 / 60
 type Store = { entries: Map<string, string>; getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
@@ -26,7 +27,7 @@ async function boot(device: Device = {}) {
 }
 /** Feed play frames for `ms` of simulated time. */
 function play(c: QualityController, ms: number, frameMs = VSYNC, judge = true) { for (let t = 0; t < ms; t += frameMs) c.frame(metrics(frameMs), judge) }
-afterEach(() => { vi.unstubAllGlobals(); params.set('gfx.auto', true); params.set('gfx.quality', 4); for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) params.set(id, def.default) } })
+afterEach(() => { vi.unstubAllGlobals(); params.set('gfx.auto', true); params.set('gfx.cap60', false); params.set('gfx.quality', 4); for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) params.set(id, def.default) } })
 
 describe('level presets', () => {
   it('names six levels and gives each a complete preset of the registered parameters', () => {
@@ -45,7 +46,8 @@ describe('level presets', () => {
     expect(at(0, 'post.on')).toBe(false); expect(at(1, 'post.on')).toBe(true)
     for (const level of [0, 1, 2, 3, 4, 5] as const) expect(at(level, 'post.shafts')).toBeGreaterThan(0)
     expect(at(3, 'post.bloom')).toBeGreaterThan(0); expect(at(2, 'post.bloom')).toBe(0)
-    for (const id of ['post.ao', 'post.clouds', 'post.contact', 'post.flare', 'post.motionBlur']) { expect(at(3, id), id).toBe(0); expect(at(4, id), id).toBeGreaterThan(0) }
+    for (const id of ['post.clouds', 'post.flare', 'post.motionBlur']) { expect(at(3, id), id).toBeGreaterThan(0); expect(at(2, id), id).toBe(0) }
+    for (const id of ['post.ao', 'post.contact']) { expect(at(3, id), id).toBe(0); expect(at(4, id), id).toBeGreaterThan(0) }
     expect(at(4, 'post.temporal')).toBe(true); expect(at(3, 'post.temporal')).toBe(false)
     // Indirect light is the heaviest by structure: Cinematic only.
     expect(at(4, 'post.gi')).toBe(0); expect(at(5, 'post.gi')).toBeGreaterThan(0)
@@ -244,6 +246,57 @@ describe('levels, fine-tuning and the governor', () => {
     params.set('gfx.level', 0)
     expect(c.getQualityState()).toMatchObject({ level: 0, pinned: true })
     params.set('gfx.level', 1); expect(c.getQualityState().level).toBe(2)
+    c.dispose()
+  })
+
+  it('defers heavy post sliders to release, updates High defaults, wakes shed post effects and routes cold changes through preparePostChange (#103)', async () => {
+    expect(postBloom.value).toBe(1)
+    expect(postMotionBlur.value).toBe(1)
+    expect(postFlare.value).toBe(0.5)
+    expect(postClouds.value).toBe(1)
+    for (const p of [postBloom, postMotionBlur, postFlare, postClouds]) expect(p.def.deferred).toBe(true)
+
+    const { c } = await boot({ adapter: 'available' })
+    c.setLevel(1)
+    expect(c.postTier).toBe('base')
+    params.set('post.clouds', 1)
+    expect(c.postTier).toBe('lite')
+    expect(c.getQualityState().postTier).toBe('lite')
+
+    // When Auto has shed post budget (rung > 0), enabling a post effect or disabling Auto restores full post via preparePostChange.
+    c.setLevel(3); c.setAuto(true); c.setPostActive(true)
+    play(c, 13000, 40)
+    expect(c.getQualityState().easing).toBe('post')
+    expect(c.postBudget).toBeLessThan(1)
+
+    const warmLabels: string[] = []
+    let finishWarm: (() => void) | null = null
+    c.needsPostWarm = (shed?: number) => shed === 0 || c.governor.rung > 0
+    c.preparePostChange = (label, apply) => { warmLabels.push(label); finishWarm = apply }
+
+    params.set('post.ao', 1)
+    expect(warmLabels).toEqual(['Updating post effects'])
+    expect(c.getQualityState().rung).toBe(1)
+    finishWarm!()
+    expect(c.getQualityState().rung).toBe(0)
+
+    play(c, 13000, 40)
+    expect(['post', 'resolution']).toContain(c.getQualityState().easing)
+    expect(c.getQualityState().rung).toBeGreaterThan(0)
+    c.setAuto(false)
+    expect(warmLabels).toHaveLength(2)
+    expect(c.getQualityState().rung).toBeGreaterThan(0)
+    finishWarm!()
+    expect(c.getQualityState()).toMatchObject({ auto: false, rung: 0 })
+    c.dispose()
+  })
+
+  it('reports measured displayHz and keeps gfx.cap60 off by default (#105)', async () => {
+    expect(fpsCap60.def.default).toBe(false)
+    expect(fpsCap60.value).toBe(false)
+    const { c } = await boot({ adapter: 'available' })
+    for (let i = 0; i < 140; i++) c.governor.noteInterval(1000 / 120)
+    expect(c.getPerformanceSnapshot().displayHz).toBe(120)
     c.dispose()
   })
 })

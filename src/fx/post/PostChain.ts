@@ -333,6 +333,22 @@ export class PostChain {
     return !!graph && (!this.glass || glassStyle.value !== 0 || preset.level < 2 || !!graph.glass)
   }
 
+  /** Whether applying the live post settings (optionally at `shedOverride`) requires building a cold graph. */
+  needsLiveBuild(shedOverride?: number): boolean {
+    const scope = this.scope
+    if (!scope) return false
+    const budget = this.host.quality.postBudget
+    const shed = shedOverride ?? (1 - Math.min(1, Math.max(0, budget ?? 1)))
+    const qualityTier = this.host.quality.postTier ?? 'full'
+    const glassOnly = !P.postOn.value && !!this.glass && liquidSelected()
+    const tier = glassOnly ? 'base' : postTier({ on: P.postOn.value, tier: qualityTier, shed })
+    if (tier === 'off') return false
+    const spec = this.describeGraph(scope.renderer, scope.scene, tier)
+    if (this.built?.key === spec.key && !this.needsCoveredGlass(this.built, spec)) return false
+    const hit = this.standby.get(spec.key)
+    return !(hit && !this.needsCoveredGlass(hit, spec))
+  }
+
   /** Submit one production draw under the target post graph, including on a graph cache hit. */
   async warmCovered(warm: Pick<CoveredWarm, 'draw' | 'yieldFrame'>, preset: PostGraphPreset): Promise<void> {
     if (this.disposed) return

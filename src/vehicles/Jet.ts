@@ -275,8 +275,12 @@ export class Jet extends Vehicle {
     const held=(this.game.input as {held?:(code:string)=>boolean}).held
     if(!held) return
     const up=held.call(this.game.input,'KeyE'),down=held.call(this.game.input,'KeyQ')
-    if(this.hoverMode||this.zorbed){
-      // Clear flight latch & tap history in hover/Zorb, while keeping momentary E/Q lift and descent active.
+    if(this.zorbed){
+      // Clear flight latch & tap history inside the Zorb sphere; thrusters stay inactive.
+      this.resetThrottleLatch()
+      return
+    }
+    if(this.hoverMode){
       this.resetThrottleLatch()
     }else{
       const now=(this.tapClock+=dt)
@@ -342,7 +346,7 @@ export class Jet extends Vehicle {
     this.heldThrottle=NaN
     if(this.isLocal) this.liftKeys(dt)
     this.neutralThrottle()
-    this.wingsOpen=!this.hoverMode
+    this.wingsOpen=!this.hoverMode&&!this.zorbed
     // Vhicl.cs 269 smooths all four axes at fixedDeltaTime * 10.
     this.smoothed.lerp(this.inputVecBuf.set(this.input.x,this.input.y,this.input.z,this.input.w),Math.min(1,dt*10))
     const input=this.inputCopy.copy(this.smoothed)
@@ -364,8 +368,11 @@ export class Jet extends Vehicle {
       }
     }
     const gearContact=this.gearAmount>0&&this.gearHasContact()
-    this.wheelsGrounded=this.gearAmount>.5&&gearContact?1:0
-    if(this.body.isKinematic()) return
+    this.wheelsGrounded=!this.zorbed&&this.gearAmount>.5&&gearContact?1:0
+    if(this.body.isKinematic()||this.zorbed){
+      if(this.zorbed){this.stallFactor=0;this.smoothed.set(0,0,0,0)}
+      return
+    }
     const q=this.qBuf.copy(this.body.rotation()), inv=this.invQ.copy(q).invert()
     const velocity=this.vBuf1.copy(this.body.linvel()), speed=velocity.length()
     const local=this.vBuf2.copy(velocity).applyQuaternion(inv), up=this.vBuf3.set(0,1,0).applyQuaternion(q)

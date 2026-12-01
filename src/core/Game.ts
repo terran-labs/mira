@@ -30,7 +30,7 @@ import { ViewFit } from './viewFit'
 import { drawFrame, gpuDeadlineMs, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
-import { QualityController, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
+import { QualityController, fpsCap60, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
@@ -495,8 +495,9 @@ export class Game {
     // the surface drawn into two frames behind the one shown.
     const held = flashSwitches.presentHold && this.gpuBusy && view === 'playing'
     if (held) this.presentHeldFrames++
-    // ?frameCap=30 (flashSwitches.ts): in play, at most one drawn frame every 30 ms.
-    const capped = flashSwitches.frameCap30 && view === 'playing' && now - this.lastDraw < 30
+    // ?frameCap=30 (flashSwitches.ts) or gfx.cap60 power saver: in play, pace to the active cap; otherwise unrestricted.
+    const capMs = flashSwitches.frameCap30 ? 30 : fpsCap60.value ? 1000 / 60 - 0.5 : 0
+    const capped = capMs > 0 && view === 'playing' && now - this.lastDraw < capMs
     const draw = !held && !capped && !this.holdDraws && !this.applyingQuality && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.worldDrawDue(view)
     if (draw) {
       // Before drawing: a size that changed without a usable resize event is applied here, and a
@@ -847,6 +848,11 @@ export class Game {
     return !!this.postChain?.hasRenderPreset?.(this.quality.renderPreset(level, false))
   }
 
+  /** Whether applying the live post settings (or restoring the post rung when shed=0) would compile a cold graph. */
+  postGraphNeedsBuild(shedOverride?: number): boolean {
+    return !!this.postChain?.needsLiveBuild?.(shedOverride)
+  }
+
   /** The caller installs the opaque veil before starting this operation. */
   async prepareManualQuality(apply: () => void, signal: AbortSignal, progress: (phase: string) => void = () => {}, prepareGlass = false): Promise<void> {
     if (signal.aborted) return
@@ -1194,6 +1200,7 @@ export class Game {
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>
     coveredVariantKey?(preset: AdjacentRenderPreset): string | undefined
     hasRenderPreset?(preset: AdjacentRenderPreset): boolean
+    needsLiveBuild?(shedOverride?: number): boolean
   }) | null = null
   /**
    * Hand every frame to a post-processing chain, or pass null to draw straight through the

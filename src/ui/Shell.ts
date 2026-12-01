@@ -509,13 +509,22 @@ export class Shell implements System {
       return people || bots ? `${people} ${people === 1 ? 'player' : 'players'}, ${bots} ${bots === 1 ? 'bot' : 'bots'}` : ''
     }, { after: 'game', owns: () => [botCount.def.id, diagnostics.def.id] })
     // Performance follows World; its controls remain part of the searchable card stack.
-    if (game.quality) game.quality.manualChange = (level, apply) => {
-      // First entry prepares the chosen preset during descent. An existing session
-      // can resume directly from Settings, so prepare a cold preset under its veil.
-      if (!this.started || this.transitioning) { apply(); return }
-      if (!this.qualityVeil && game.manualQualityReady(level)) { apply(); return }
-      this.queuedQuality = { level, apply }
-      if (!this.qualityVeil) void this.applyQualityBehindVeil()
+    if (game.quality) {
+      game.quality.manualChange = (level, apply) => {
+        // First entry prepares the chosen preset during descent. An existing session
+        // can resume directly from Settings, so prepare a cold preset under its veil.
+        if (!this.started || this.transitioning) { apply(); return }
+        if (!this.qualityVeil && game.manualQualityReady(level)) { apply(); return }
+        this.queuedQuality = { level, apply }
+        if (!this.qualityVeil) void this.applyQualityBehindVeil()
+      }
+      game.quality.needsPostWarm = (shedOverride?: number) => game.postGraphNeedsBuild(shedOverride)
+      game.quality.preparePostChange = (label, apply) => {
+        if (!this.started || this.transitioning) { apply(); return }
+        const prev = this.queuedPost?.apply
+        this.queuedPost = { label, apply: () => { prev?.(); apply() } }
+        if (!this.qualityVeil) void this.applyQualityBehindVeil()
+      }
     }
     // The bottom-centre strip has one owner (bottom-stack.css): a column that lays out everything
     // that wants that place, so two can never overlap. The pause bar, the driving notices (the
@@ -1477,6 +1486,7 @@ export class Shell implements System {
 
   private qualityVeil: HTMLDivElement | null = null
   private queuedQuality?: { level: QualityLevel; apply: () => void }
+  private queuedPost?: { label: string; apply: () => void }
   /** A level climb the game takes behind this veil (Game.takeCoveredClimb): shown until it is done. */
   private queuedClimb?: { level: QualityLevel; job: Promise<void> }
   private showCoveredClimb(level: QualityLevel, job: Promise<void>): void {
@@ -1499,7 +1509,7 @@ export class Shell implements System {
     this.qualityVeil = veil
     this.element.append(veil)
     try {
-      while ((this.queuedQuality || this.queuedGlass || this.queuedClimb) && !this.abort.signal.aborted) {
+      while ((this.queuedQuality || this.queuedPost || this.queuedGlass || this.queuedClimb) && !this.abort.signal.aborted) {
         if (this.queuedClimb) {
           const { level, job } = this.queuedClimb
           this.queuedClimb = undefined
@@ -1509,7 +1519,7 @@ export class Shell implements System {
           try { await job } finally { this.game.climbStatus = undefined }
           continue
         }
-        if (!this.queuedQuality && this.queuedGlass) {
+        if (!this.queuedQuality && !this.queuedPost && this.queuedGlass) {
           const load = this.queuedGlass
           this.queuedGlass = undefined
           title.textContent = 'Applying Liquid glass'
@@ -1520,6 +1530,15 @@ export class Shell implements System {
             if (this.playing && liquidSelected()) await this.game.prepareManualQuality(() => {}, this.abort.signal,
               phase => { status.textContent = phase }, true)
           } catch (error) { console.warn('Glass preparation failed', error) }
+          continue
+        }
+        if (this.queuedPost) {
+          const { label, apply } = this.queuedPost
+          this.queuedPost = undefined
+          title.textContent = label
+          status.textContent = 'Preparing post effects'
+          await this.game.prepareManualQuality(apply, this.qualityCheckSignal ?? this.abort.signal,
+            phase => { status.textContent = phase })
           continue
         }
         if (!this.queuedQuality) break

@@ -193,26 +193,31 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
     const out = float(1).toVar()
     const invR = curveInverseRadius
     If(invR.greaterThan(0), () => {
+      const clarity = uniform(waterClarity.value).setGroup(renderGroup).onRenderUpdate(() => waterClarity.value)
       const R = float(1).div(invR.max(1e-9))
       const sinA = bentGrazing(positionWorld, cameraPosition).max(1e-3)
       const chord = sinA.mul(2).mul(R)
+      const reachLimit = chord.mul(0.95).min(clarity.mul(3))
       const flat = vec2(positionWorld.x, positionWorld.z).sub(vec2(cameraPosition.x, cameraPosition.z))
       const d = flat.length(), dir = flat.div(d.max(1e-4))
       // The entry as drawn, the camera at (0, camera height) over its own ground point, the centre at (0, -R).
       const t0 = d.mul(invR).min(Math.PI), r0 = R.add(sy)
       const ex = r0.mul(sin(t0)), ey = r0.mul(cos(t0)).sub(R)
       const ray = vec2(ex, ey.sub(cameraPosition.y)), v = ray.div(ray.length().max(1e-6))
-      let best: Sum = float(-1e9)
+      let best: Sum = float(0)
       let u: THREE.Node<'float'> = max(dep, 0.05).div(sinA)
       for (let k = 0; k < 8; k++) {
-        const s = u.min(chord.mul(0.95))
+        const s = u.min(reachLimit)
         const px = ex.add(v.x.mul(s)), py = ey.add(v.y.mul(s))
         const rho = vec2(px, py.add(R)).length(), t = px.atan(py.add(R))
         const ground = vec2(cameraPosition.x, cameraPosition.z).add(dir.mul(R.mul(t)))
-        best = best.max(bedAt(ground).sub(rho.sub(R)))
+        const hit = smoothstep(0, SIGHT_LINE_MARGIN, bedAt(ground).sub(rho.sub(R)))
+        // Far shores across open water exceed water clarity, so they cannot clear foreground opacity.
+        const withinClarity = float(1).sub(smoothstep(clarity.mul(1.2), clarity.mul(2.8), s))
+        best = best.max(hit.mul(withinClarity))
         u = u.mul(2)
       }
-      out.assign(smoothstep(0, SIGHT_LINE_MARGIN, best))
+      out.assign(best)
     })
     return out
   })(surfaceY, depth)
@@ -298,18 +303,25 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Water depth at rest, per pixel, from the height field itself.
   const surfaceY = mode === 'sea' ? level : positionGeometry.y
   // Filtered by hand: the four texels round the pixel, each read at its centre, blended in full
-  // precision. The sampler's own blend returns a half float, which at a pool 50 m above the sea
-  // holds depth only to 3 cm: across a gently shelving shore that drew the shore's depth bands as
-  // terraces. The same blend gives the bed's slope exactly, for the distance to the shore below.
+  // precision along the same anti-diagonal triangle split the terrain mesh and collider use so
+  // shallow shorelines never slice along bilinear-vs-triangle seams.
   const bedTexels = float(0.5).div(bedFrame.y.max(1e-7))
-  const bedCell = vec2(p.x, p.z).mul(bedFrame.x).add(0.5).mul(bedTexels)
-  const bedBase = bedCell.floor(), bedFrac = bedCell.sub(bedBase)
-  const bedTexel = (dx: number, dz: number) => bedMap.sample(bedBase.add(vec2(dx + 0.5, dz + 0.5)).div(bedTexels)).r
-  const b00 = bedTexel(0, 0), b10 = bedTexel(1, 0), b01 = bedTexel(0, 1), b11 = bedTexel(1, 1)
-  const bedHeight = mix(mix(b00, b10, bedFrac.x), mix(b01, b11, bedFrac.x), bedFrac.y).add(bedFrame.z)
+  const sampleBedTriangle = (xz: THREE.Node<'vec2'>) => {
+    const bedCell = xz.mul(bedFrame.x).add(0.5).mul(bedTexels)
+    const bedBase = bedCell.floor(), bedFrac = bedCell.sub(bedBase)
+    const tex = (dx: number, dz: number) => bedMap.sample(bedBase.add(vec2(dx + 0.5, dz + 0.5)).div(bedTexels)).level(float(0)).r
+    const c00 = tex(0, 0), c10 = tex(1, 0), c01 = tex(0, 1), c11 = tex(1, 1)
+    const tri1 = c00.add(bedFrac.x.mul(c10.sub(c00))).add(bedFrac.y.mul(c01.sub(c00)))
+    const tri2 = c11.add(float(1).sub(bedFrac.x).mul(c01.sub(c11))).add(float(1).sub(bedFrac.y).mul(c10.sub(c11)))
+    const height = select(bedFrac.x.add(bedFrac.y).lessThanEqual(1), tri1, tri2).add(bedFrame.z)
+    const slope = vec2(mix(c10.sub(c00), c11.sub(c01), bedFrac.y), mix(c01.sub(c00), c11.sub(c10), bedFrac.x)).length().mul(bedTexels.mul(bedFrame.x))
+    return { height, slope }
+  }
+  const bed = sampleBedTriangle(vec2(p.x, p.z))
+  const bedHeight = bed.height
   const depth = surfaceY.sub(bedHeight)
   /** Rise of the bed per metre across the ground here (texels per metre times rise per texel). */
-  const bedSlope = vec2(mix(b10.sub(b00), b11.sub(b01), bedFrac.y), mix(b01.sub(b00), b11.sub(b10), bedFrac.x)).length().mul(bedTexels.mul(bedFrame.x))
+  const bedSlope = bed.slope
   /** Metres from here to the water's edge, the bank taken as a plane at this slope. */
   const toShore = max(depth, 0).div(bedSlope.max(0.01))
   const shoalHere = shoalNode(depth)
@@ -318,33 +330,35 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const rippleStrength = uniform(waterRipple.value).setGroup(renderGroup).onRenderUpdate(() => waterRipple.value)
   // Vertex: swell, on the clipmap (clipmap.ts). Every component the shared field holds,
   // evaluated at the morphed world xz; components too short for the level's cells fade out
-  // there and live on in the normals below. Depth for shoaling is the bed texture's, read in
-  // the vertex stage at mip 0, so the waves die on the same shore the foam draws.
+  // there and live on in the normals below. Depth for shoaling matches the terrain triangle split.
   if (mode === 'sea') {
     const grid = clipmapNodes()
     const w = grid.world
-    const bedHere = bedMap.sample(w.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).r.add(bedFrame.z)
+    const bedHere = sampleBedTriangle(w).height
     let h: Sum = float(0)
     for (const u of wave) {
       const length = float(Math.PI * 2).div(vec2(u.x, u.y).length().max(1e-4))
       const fade = smoothstep(grid.fadeCell.mul(3), grid.fadeCell.mul(5), length)
       h = h.add(u.w.mul(fade).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
     }
-    // The simulated ripples (vehicle wakes, splashes) lift the surface too, not only its light.
-    material.positionNode = vec3(grid.local.x, h.mul(shoalNode(level.sub(bedHere))).add(detailHeight(w, grid.fadeCell)).add(rippleField.rippleLift(w)), grid.local.y)
+    // The simulated ripples (vehicle wakes, splashes) and surface detail shoal cleanly with wave height
+    // so ripples and noise never lift water mesh above shallow shoreline sandbars.
+    const shoal = shoalNode(level.sub(bedHere))
+    material.positionNode = vec3(grid.local.x, h.add(detailHeight(w, grid.fadeCell)).add(rippleField.rippleLift(w)).mul(shoal), grid.local.y)
   } else {
     // Lakes, pools and rivers: their own meshes, at their own surface heights, displaced by
     // whatever wave source they are given (`setWaveSource`; flat until one is). The mesh
     // spacing (userData.spacing, metres) decides which components it can carry.
     const spacing = uniform(3).onObjectUpdate(({ object }) => (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3)
     const w = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz
-    const bedHere = bedMap.sample(w.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).r.add(bedFrame.z)
+    const bedHere = sampleBedTriangle(w).height
     let h: Sum = float(0)
     for (const u of wave) {
       const length = float(Math.PI * 2).div(vec2(u.x, u.y).length().max(1e-4))
       h = h.add(u.w.mul(smoothstep(spacing.mul(3), spacing.mul(5), length)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
     }
-    const lift = h.mul(shoalNode(positionGeometry.y.sub(bedHere))).add(detailHeight(w, spacing).mul(mode === 'still' ? 0.7 : 0.4)).add(mode === 'still' ? rippleField.rippleLift(w) : float(0))
+    const shoal = shoalNode(positionGeometry.y.sub(bedHere))
+    const lift = h.add(detailHeight(w, spacing).mul(mode === 'still' ? 0.7 : 0.4)).add(mode === 'still' ? rippleField.rippleLift(w) : float(0)).mul(shoal)
     material.positionNode = positionLocal.add(vec3(0, lift, 0))
   }
 
@@ -512,7 +526,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const shoreWidth = uniform(waterShoreFoamWidth.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoamWidth.value)
   const shoreFoam = uniform(waterShoreFoam.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoam.value)
   const lap = sin((mode === 'river' ? time.mul(0.8) : seaFoamPhase.x).add(breakup.mul(9)))
-  const shoreClear = mode === 'river' ? float(1) : smoothstep(0, shoreFade.max(1e-3), depth.add(lap.mul(0.03)))
+  const shoreClear = mode === 'river' ? float(1) : smoothstep(0, shoreFade.max(1e-3), depth.add(lap.mul(0.03).mul(smoothstep(0, 0.12, depth))))
   let foam: Sum = float(0)
   if (mode !== 'river') {
     const half = shoreWidth.mul(0.5)

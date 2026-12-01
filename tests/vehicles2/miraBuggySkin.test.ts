@@ -4,6 +4,8 @@ import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
 import { buggyBody } from '../../src/vehicles/buggygen/body'
 import { buildParts } from '../../src/vehicles/buggygen/parts'
 import type { VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
+import { AcrossSurface } from '../../src/world/water/acrossSurface'
+import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
@@ -79,6 +81,27 @@ it('builds without any network request, with finite geometry, and moves its part
     expect(skin.getWingTip(-1, tip)).toBe(true)
     expect(tip.x).toBeLessThan(0)
     skin.setDrive(0, 1); skin.setLights(true); skin.setColors(0xff0000, 0x00ff00)
+    // #107: wing energy and tint layers split per fragment across the water surface instead of whole-mesh flipping.
+    const across = new AcrossSurface()
+    across.begin(false, () => 0)
+    skin.object.position.y = -4
+    skin.object.updateMatrixWorld(true)
+    const wingMeshes = (skin as unknown as { wings: { mesh: THREE.Mesh }[] }).wings.map(w => w.mesh)
+    expect(wingMeshes.length).toBeGreaterThan(0)
+    across.tree(skin.object)
+    across.visitOrigin(skin.object)
+    for (const o of wingMeshes) {
+      expect(o.userData.splitAcrossWater).toBe(true)
+      expect(o.renderOrder).toBe(0)
+      const oBeyond = o.children.find(c => c.name.endsWith('-beyond-water') && c.renderOrder === -32)
+      const under = o.children.find(c => !c.name.endsWith('-beyond-water') && c.renderOrder === -1)
+      expect(oBeyond?.userData.splitAcrossWater).toBe(true)
+      expect(under?.userData.splitAcrossWater).toBe(true)
+      const underBeyond = under?.children.find(c => c.name.endsWith('-beyond-water'))
+      expect(underBeyond?.userData.splitAcrossWater).toBe(true)
+      expect(underBeyond!.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
+      expect(under!.renderOrder).toBe(-1)
+    }
   } finally {
     skin.dispose()
   }

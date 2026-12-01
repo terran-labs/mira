@@ -97,6 +97,7 @@ export const SHADING_CAP = [0, 1, 3] as const
 const D = Symbol('default')
 type PresetCell = ParamValue | typeof D
 type PresetRow = readonly [PresetCell, PresetCell, PresetCell, PresetCell, PresetCell, PresetCell]
+const highOn: PresetRow = [0, 0, 0, D, D, D]
 const off4: PresetRow = [0, 0, 0, 0, D, D]
 /**
  * Every parameter a level owns, by level. Client scope only: weather, sky, waves, ground
@@ -134,14 +135,14 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Other vehicles' headlights on the ground (src/vehicles/effects/pools.ts): off at Minimal. Measured
   // within noise from Low to Cinematic, WebGPU and WebGL 2, desktop and phone (24 November 2026).
   'light.groundPools': [0, D, D, D, D, D],
-  'post.bloom': [0, 0, 0, D, D, D],
-  'post.heat': [0, 0, 0, D, D, D],
+  'post.bloom': highOn,
+  'post.heat': highOn,
   'post.temporal': [false, false, false, false, true, true],
   'post.ao': off4,
   'post.contact': off4,
-  'post.clouds': off4,
-  'post.flare': off4,
-  'post.motionBlur': off4,
+  'post.clouds': highOn,
+  'post.flare': highOn,
+  'post.motionBlur': highOn,
   'post.gi': [0, 0, 0, 0, 0, D],
   // Ground cover. The numbers are Vegetation's COVER_LEVELS rows (src/world/terrain/groundcover.ts);
   // the shared amount, terrain.groundCover, is a world parameter and is not touched.
@@ -278,6 +279,9 @@ export function reportLoading(phase: LoadProgress['phase'], progress: number) {
 
 /** Automatic quality. Off keeps each level's fixed budget; only the load crash fallback remains. */
 export const autoQuality = defineParam({ id: 'gfx.auto', label: 'Automatic quality', group: 'Graphics', scope: 'client', default: true })
+/** Optional 60 FPS power-saver cap. Off by default so native refresh rates (such as 120 Hz ProMotion) run unrestricted. */
+export const fpsCap60 = defineParam({ id: 'gfx.cap60', label: '60 FPS power saver', group: 'Graphics', scope: 'client', default: false })
+const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 
 export type RungKind = 'post' | 'resolution'
 /**
@@ -581,6 +585,12 @@ export class QualityGovernor {
     this.rung = 0; this.probe = null
     return this.change('auto-off')
   }
+  /** Clear a post-only shed rung when the player manually enables or turns up a post effect. */
+  restorePostRung(): GovernorChange | null {
+    if (this.rung === 0 || this.settings.post > 0) return null
+    this.rung = 0; this.probe = null
+    return this.change('manual', GOVERNOR.manualSettleMs)
+  }
   private climbTarget() {
     if (this.rung > 0) return { level: this.level, rung: this.rung - 1, timing: RUNG_TIMING[this.ladder[this.rung].kind as RungKind] }
     if (this.levelPinned || this.level >= this.ceiling) return null
@@ -799,6 +809,7 @@ export class QualityController implements QualitySource {
       quality: Object.freeze({...g.settings,level:g.level,rung:g.rung,rungs:g.ladder.length,auto:g.auto,targetFps:Math.round(1000/g.targetMs)}),
       levelPinned:g.levelPinned,qualityReason:this.lastReason,qualityChanges:g.changes,qualityLevelChanges:this.levelChangeCount,
       history:this.history.history,recommendation:this.history.recommendation,
+      displayHz: g.displayMs ? Math.round(1000 / g.displayMs) : null,
       pipelines:this.history.pipelines,longFrames:this.history.longFrames,bots:this.botsNow(),
       environment:Object.freeze(this.environment?.() ?? {backend:'initializing',adapter:null,memoryGB:null,maxTextureSize:null,fallbackReason:null,deviceLost:null}) })
   }
@@ -844,7 +855,7 @@ export class QualityController implements QualitySource {
     if (!this.state) {
       const g = this.governor
       this.state = Object.freeze({ level: g.level, name: LEVELS[g.level].name, auto: g.auto, pinned: g.levelPinned, rung: g.rung, rungs: g.ladder.length,
-        easing: g.rung > 0 ? g.settings.kind as RungKind : null, ceiling: Math.min(this.capability.ceiling, this.crashCap) as QualityLevel, postTier: flashPostTier(LEVELS[g.level].postTier),
+        easing: g.rung > 0 ? g.settings.kind as RungKind : null, ceiling: Math.min(this.capability.ceiling, this.crashCap) as QualityLevel, postTier: this.postTier,
         resolution: g.resolution, pixelRatio: g.settings.pixelRatio, devicePixelRatio: g.devicePixelRatio,
         presetIds: PRESET_IDS, preset: Object.freeze(presetFor(g.level)), overrides: Object.freeze({ ...this.overrides }) })
     }
@@ -902,6 +913,10 @@ export class QualityController implements QualitySource {
   }
   /** The shell can cover cold choices. Standalone viewers and startup apply immediately. */
   manualChange: (level: QualityLevel, apply: () => void) => void = (_level, apply) => apply()
+  /** Checks whether applying current post settings (or rung=0 when shedOverride=0) requires building cold shaders. */
+  needsPostWarm: (shedOverride?: number) => boolean = () => false
+  /** Covers cold post/auto changes behind the transition veil; defaults to immediate execution. */
+  preparePostChange: (label: string, apply: () => void) => void = (_label, apply) => apply()
 
   /** The player chooses a level: its whole preset applies and every override is cleared. */
   setLevel(level: number) {
@@ -921,7 +936,33 @@ export class QualityController implements QualitySource {
   setAuto(on: boolean) {
     if (this.disposed) return
     this.write(autoQuality.def.id, on)
-    this.lastReason = this.governor.setAuto(on).reason; this.apply()
+    this.applyAutoChange(on)
+  }
+  private applyAutoChange(on: boolean) {
+    const commit = () => {
+      if (this.disposed) return
+      this.lastReason = this.governor.setAuto(on).reason
+      this.apply()
+    }
+    const warm = (!on && this.governor.rung > 0 && this.governor.settings.post === 0) || this.needsPostWarm(this.governor.rung > 0 ? 0 : undefined)
+    if (warm) this.preparePostChange(on ? 'Enabling automatic quality' : 'Updating graphics settings', commit)
+    else commit()
+  }
+  private handleManualPostChange(id: string, value: ParamValue) {
+    const enabling = id !== 'post.on' && (typeof value === 'boolean' ? value : Number(value) > 0)
+    const shedBlocked = enabling && this.governor.settings.post === 0
+    const commit = () => {
+      if (this.disposed) return
+      if (shedBlocked && this.governor.restorePostRung()) {
+        this.lastReason = 'manual'
+        this.apply('player')
+      } else {
+        this.publishQuality()
+      }
+    }
+    const warm = (shedBlocked && this.needsPostWarm(0)) || this.needsPostWarm()
+    if (warm || shedBlocked) this.preparePostChange('Updating post effects', commit)
+    else commit()
   }
   /** The player's render resolution, remembered on this device. Auto (null) is the level's budget. */
   setResolution(resolution: number | null) {
@@ -974,8 +1015,22 @@ export class QualityController implements QualitySource {
     this.lastReason = change.reason
     this.apply('governor', true)
   }
+  private hasManualPostEffects(): boolean {
+    for (const id of MANUAL_POST_IDS) {
+      if (!(id in this.overrides)) continue
+      const v = this.overrides[id]
+      if (typeof v === 'boolean' ? v : Number(v) > 0) return true
+    }
+    return false
+  }
+  private tierFor(level: QualityLevel, automatic = true): PostTier {
+    const raw = LEVELS[level].postTier
+    const tier = flashPostTier(raw)
+    if (raw === 'base' && tier === 'base' && automatic && this.hasManualPostEffects()) return 'lite'
+    return tier
+  }
   /** Which parts of the post chain the current level may build. */
-  get postTier(): PostTier { return flashPostTier(LEVELS[this.governor.level].postTier) }
+  get postTier(): PostTier { return this.tierFor(this.governor.level) }
 
   /** Resolve the render inputs without changing settings, including automatic overrides. */
   renderPreset(level: QualityLevel, automatic: boolean, shed = false): AdjacentRenderPreset {
@@ -986,7 +1041,7 @@ export class QualityController implements QualitySource {
     }
     values[qualityLevel.def.id] = level
     values[graphicsLevel.def.id] = legacyTier(level)
-    return { level, tier: flashPostTier(LEVELS[level].postTier), shed,
+    return { level, tier: this.tierFor(level, automatic), shed,
       pixelRatio: buildLadder(level, this.governor.devicePixelRatio, false, this.governor.resolution)[0].pixelRatio,
       value: id => values[id] }
   }
@@ -1023,9 +1078,14 @@ export class QualityController implements QualitySource {
     this.unsubscribe = params.onChange((id, value, source) => {
       if(params.get(id)?.def.scope==='world'){this.history.resetEvidence();this.publishPerformance()}
       if (this.writing) return
+      if (id === fpsCap60.def.id) { this.publishPerformance(); return }
       if (id === qualityLevel.def.id) this.setLevel(Number(value))
-      else if (id === autoQuality.def.id) { this.lastReason = this.governor.setAuto(Boolean(value)).reason; this.apply() }
-      else if (source === 'local' && PRESET_TABLE[id]) { this.transient = false; this.overrides[id] = value; this.publishQuality() }
+      else if (id === autoQuality.def.id) this.applyAutoChange(Boolean(value))
+      else if (source === 'local' && PRESET_TABLE[id]) {
+        this.transient = false; this.overrides[id] = value
+        if (id.startsWith('post.')) this.handleManualPostChange(id, value)
+        else this.publishQuality()
+      }
     })
     this.apply('start')
   }

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { Object3D, PerspectiveCamera, Vector3 } from 'three/webgpu'
+import { Euler, Object3D, PerspectiveCamera, Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { ChaseCamera, constrainCamera, type CameraVehicle } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
@@ -8,7 +8,7 @@ beforeEach(() => { for (const p of params.all().filter(p => p.def.group === 'Cam
 function harness(heightAt = (_x: number, _z: number) => 0, liquidHeightAt?: (x: number, z: number) => number) {
   const camera = new PerspectiveCamera(60), target = new Object3D()
   target.position.set(0, 1, 0)
-  const game = { camera } as Game
+  const game = { camera, input: { suspended: false } } as unknown as Game
   const terrain = { heightAt, liquidHeightAt } as Terrain
   const chase = new ChaseCamera(game, terrain); chase.target = target
   return { camera, target, chase }
@@ -190,5 +190,83 @@ describe('Mira camera', () => {
     const canopy = new Object3D(); canopy.userData.hideInRide = true; target.add(canopy)
     for (let i = 0; i < 31; i++) chase.update(0.02)
     expect(target.visible).toBe(true); expect(canopy.visible).toBe(false)
+  })
+  it('keeps camera roll zeroed when spinning rapidly at the gimbal lock clamp in chase and orbit modes', () => {
+    const right = new Vector3()
+    const up = new Vector3()
+    const euler = new Euler(0, 0, 0, 'YXZ')
+    for (const mode of [0, 2]) {
+      for (const pitchLookDy of [-5000, 5000]) {
+        const { camera, target, chase } = harness()
+        params.set('camera.mode', mode)
+        target.position.set(0, 500, 0)
+        chase.update(1 / 60)
+
+        const checkFrame = (phase: string, step: number) => {
+          right.set(1, 0, 0).applyQuaternion(camera.quaternion)
+          up.set(0, 1, 0).applyQuaternion(camera.quaternion)
+          expect(Math.abs(right.y), `mode=${mode} dy=${pitchLookDy} ${phase}#${step} right.y`).toBeLessThan(1e-6)
+          expect(up.y, `mode=${mode} dy=${pitchLookDy} ${phase}#${step} up.y`).toBeGreaterThan(0)
+          euler.setFromQuaternion(camera.quaternion, 'YXZ')
+          expect(Math.abs(euler.z), `mode=${mode} dy=${pitchLookDy} ${phase}#${step} euler.z`).toBeLessThan(1e-6)
+        }
+
+        // Pitch all the way into the +-88.2 deg gimbal-lock clamp and settle there.
+        chase.look(0, pitchLookDy)
+        for (let i = 0; i < 40; i++) { chase.update(1 / 60); checkFrame('clamp', i) }
+
+        // Spin rapidly at the pole with pure horizontal input.
+        const beforeSpinRight = right.set(1, 0, 0).applyQuaternion(camera.quaternion).clone()
+        for (let i = 0; i < 40; i++) {
+          chase.look(1200, 0)
+          chase.update(1 / 60)
+          checkFrame('pure-spin', i)
+        }
+        const afterSpinRight = right.set(1, 0, 0).applyQuaternion(camera.quaternion).clone()
+        expect(afterSpinRight.angleTo(beforeSpinRight), `mode=${mode} yaw rotated`).toBeGreaterThan(1)
+
+        // Spin rapidly with vertical jitter and reverse spin.
+        for (let i = 0; i < 40; i++) {
+          chase.look(1200, i % 2 === 0 ? 20 : -20)
+          chase.update(1 / 60)
+          checkFrame('jitter-spin', i)
+        }
+        for (let i = 0; i < 20; i++) {
+          chase.look(-1800, 0)
+          chase.update(1 / 60)
+          checkFrame('reverse-spin', i)
+        }
+
+        // Re-clamp to +-0.49*PI then pitch back to level (0 deg) and confirm upright horizon.
+        chase.look(0, pitchLookDy)
+        chase.look(0, pitchLookDy < 0 ? 220.5 : -220.5)
+        for (let i = 0; i < 80; i++) {
+          chase.update(1 / 60)
+          checkFrame('level', i)
+        }
+        up.set(0, 1, 0).applyQuaternion(camera.quaternion)
+        expect(up.y).toBeGreaterThan(0.99)
+        chase.dispose()
+      }
+    }
+  })
+  it('rolls smoothly with flight gyro enabled and levels cleanly back to zero when disabled', () => {
+    const { camera, target, chase } = harness()
+    const euler = new Euler(0, 0, 0, 'YXZ')
+    const right = new Vector3()
+    target.position.set(0, 100, 0)
+    target.rotation.set(0, 0, 0.6)
+    chase.setVehicle({ object: target, wingsOpen: true, body: { linvel: () => ({ x: 0, y: 0, z: 0 }) } } as unknown as CameraVehicle)
+    params.set('camera.gyro', true)
+    for (let i = 0; i < 90; i++) chase.update(1 / 60)
+    euler.setFromQuaternion(camera.quaternion, 'YXZ')
+    expect(Math.abs(euler.z - 0.6)).toBeLessThan(0.05)
+
+    params.set('camera.gyro', false)
+    for (let i = 0; i < 90; i++) chase.update(1 / 60)
+    right.set(1, 0, 0).applyQuaternion(camera.quaternion)
+    euler.setFromQuaternion(camera.quaternion, 'YXZ')
+    expect(Math.abs(right.y)).toBeLessThan(1e-6)
+    expect(Math.abs(euler.z)).toBeLessThan(1e-6)
   })
 })

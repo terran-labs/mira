@@ -69,6 +69,8 @@ export interface PerformanceSnapshot {
   /** null means unavailable on this renderer: show that, never zero. */
   readonly pipelines?: Readonly<PerformancePipelines> | null
   readonly longFrames?: Readonly<PerformanceLongFrames>
+  /** Measured display refresh cadence (Hz) when known from requestAnimationFrame intervals. */
+  readonly displayHz?: number | null
   /** Absent where the game simulates no bots (a guest's bots are the host's). */
   readonly bots?: Readonly<PerformanceBots> | null
 }

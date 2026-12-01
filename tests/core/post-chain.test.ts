@@ -104,4 +104,43 @@ describe('covered post graphs', () => {
       patched.forEach(([param], i) => { (param as Param<ParamValue>).value = original[i] })
     }
   })
+
+  it('reports whether the live post settings require a cold graph build via needsLiveBuild', () => {
+    const pipelineDraw = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const renderer = {
+      toneMapping: THREE.ACESFilmicToneMapping,
+      outputColorSpace: THREE.SRGBColorSpace,
+      toneMappingExposure: 1,
+      getDrawingBufferSize: (size: THREE.Vector2) => size.set(640, 360),
+    } as unknown as THREE.WebGPURenderer
+    const prevClouds = P.postClouds.value, prevOn = P.postOn.value
+    let tier: 'off' | 'base' | 'lite' | 'full' = 'lite'
+    const chain = new LivePostChain({
+      quality: { get postTier() { return tier }, postBudget: 1, getQualityState: () => ({ level: 3 }) },
+    }, {
+      sunDirection: new THREE.Vector3(0, 1, -1).normalize(),
+      clouds: { coverage: 0.5, density: 1, atmosphere: 1, scale: 1, elevation: 0, speed: 0, offset: { x: 0, y: 0 }, worldSize: 2048 },
+    })
+    try {
+      const clouds = P.postClouds as Param<number>
+      P.postOn.value = true
+      clouds.value = 0
+      chain.render(renderer, scene, camera)
+      expect(chain.needsLiveBuild()).toBe(false)
+      clouds.value = 1
+      expect(chain.needsLiveBuild()).toBe(true)
+      chain.render(renderer, scene, camera)
+      expect(chain.needsLiveBuild()).toBe(false)
+      clouds.value = 0.5
+      expect(chain.needsLiveBuild()).toBe(false)
+      clouds.value = 0
+      expect(chain.needsLiveBuild()).toBe(true)
+    } finally {
+      P.postClouds.value = prevClouds
+      P.postOn.value = prevOn
+      chain.dispose()
+      pipelineDraw.mockRestore()
+    }
+  })
 })

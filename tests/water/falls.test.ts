@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type * as THREE from 'three/webgpu'
+import * as THREE from 'three/webgpu'
 import { RIVER_DRAPE_DEPTH, buildFallSheet, riverPieces } from '../../src/world/water/falls'
 import { fallsFromRivers } from '../../src/world/water/mist'
 import { buildRiverSurface } from '../../src/world/water/surface'
@@ -7,6 +7,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { Volcanics } from '../../src/world/terrain/volcanics'
 
 const lip = { x: 0, y: 10, z: 0 }, foot = { x: 8, y: 0, z: 0 }
 const empty = { heightAt: () => -10 }
@@ -114,3 +115,38 @@ function highestFloat(ground: { heightAt(x: number, z: number): number }, waterA
   g.dispose()
   return worst
 }
+
+describe('volcanics waterfall and river placement (#139)', () => {
+  it('places lakes, pools, rivers, and waterfall sheets in canonical world coordinates and wraps by whole tiles', () => {
+    for (const planet of ['archipelago', 'volcanic', 'alpine'] as const) {
+      applyPlanet(planet, 1)
+      const data = generateTerrain(1, currentTerrainSettings())
+      const sampler = new HeightSampler(data)
+      const scene = new THREE.Scene()
+      const camera = new THREE.PerspectiveCamera()
+      camera.position.set(0, 50, 0)
+      const volcanics = new Volcanics(scene, sampler, () => 1, () => 1, camera)
+      try {
+        const entries = (volcanics as unknown as { meshes: { mesh: THREE.Mesh; x: number; z: number }[] }).meshes
+        expect(entries.length, `${planet} has inland/flow meshes`).toBeGreaterThan(0)
+        for (const entry of entries) {
+          expect(entry.mesh.position.x, `${planet} origin shift x`).toBe(0)
+          expect(entry.mesh.position.z, `${planet} origin shift z`).toBe(0)
+        }
+        // Crossing the wrap seam moves meshes only by exact integer multiples of data.size.
+        camera.position.set(data.size * 0.75, 50, -data.size * 0.75)
+        volcanics.afterCamera()
+        for (const entry of entries) {
+          const stepsX = Math.round(entry.mesh.position.x / data.size)
+          const stepsZ = Math.round(entry.mesh.position.z / data.size)
+          expect(entry.mesh.position.x, `${planet} wrap shift x`).toBeCloseTo(stepsX * data.size, 6)
+          expect(entry.mesh.position.z, `${planet} wrap shift z`).toBeCloseTo(stepsZ * data.size, 6)
+          expect(Math.abs(entry.x + entry.mesh.position.x - camera.position.x), `${planet} wrapped center x`).toBeLessThanOrEqual(data.size / 2 + 1e-6)
+          expect(Math.abs(entry.z + entry.mesh.position.z - camera.position.z), `${planet} wrapped center z`).toBeLessThanOrEqual(data.size / 2 + 1e-6)
+        }
+      } finally {
+        volcanics.dispose()
+      }
+    }
+  })
+})

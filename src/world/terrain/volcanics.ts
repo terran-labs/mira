@@ -269,7 +269,7 @@ export class Volcanics implements System {
   private place(): void {
     const size = this.sampler.data.size
     const half = size / 2
-    const near = (x: number, cam: number) => nearestImage(x, cam, size)
+    const near = (x: number, cam: number) => nearestImage(x, cam, size) - x
     const cam = this.camera?.position
     const camX = cam?.x ?? 0
     const camZ = cam?.z ?? 0

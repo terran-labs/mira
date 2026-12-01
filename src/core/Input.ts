@@ -30,6 +30,13 @@ export function emptyInput(): InputState {
   return { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false, zorb: false }
 }
 
+const HELD_DRIVE_KEYS = new Set([
+  'KeyW', 'KeyS', 'KeyA', 'KeyD',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'KeyR', 'KeyF', 'KeyE', 'KeyQ',
+  'ShiftLeft', 'ShiftRight',
+])
+
 export class Input {
   readonly state: InputState = emptyInput()
   /** Additive UI controls. Special and zorb remain toggles on state; see `toggleZorb`. */
@@ -46,8 +53,15 @@ export class Input {
 
   constructor(target: Window = window) {
     target.addEventListener('keydown', (e) => {
-      if (this.suspended || this.typing || e.repeat) return
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+      if (this.typing || e.repeat) return
+      const isField =
+        (typeof HTMLInputElement !== 'undefined' && e.target instanceof HTMLInputElement) ||
+        (typeof HTMLTextAreaElement !== 'undefined' && e.target instanceof HTMLTextAreaElement)
+      if (isField) return
+      if (this.suspended) {
+        if (HELD_DRIVE_KEYS.has(e.code)) this.keys.add(e.code)
+        return
+      }
       this.keys.add(e.code)
       if (e.code === 'Space') {
         this.pressSpecial()
@@ -77,8 +91,12 @@ export class Input {
   /** Call once per rendered frame, before the fixed steps. */
   poll(): InputState {
     const s = this.state
-    if (this.suspended || this.typing) {
+    if (this.typing) {
       this.keys.clear()
+      Object.assign(s, emptyInput(), { special: s.special, zorb: s.zorb })
+      return s
+    }
+    if (this.suspended) {
       Object.assign(s, emptyInput(), { special: s.special, zorb: s.zorb })
       return s
     }
@@ -123,8 +141,12 @@ export class Input {
    * world, where the player arrives in a fresh vehicle (src/core/worldEntry.ts). Suspending
    * input (the menus) keeps the toggles; this does not.
    */
-  releaseAll(): void {
-    this.keys.clear()
+  releaseAll(preserveHeld = false): void {
+    if (preserveHeld) {
+      for (const code of [...this.keys]) if (!HELD_DRIVE_KEYS.has(code)) this.keys.delete(code)
+    } else {
+      this.keys.clear()
+    }
     Object.assign(this.state, emptyInput())
     for (const key of Object.keys(this.external) as (keyof typeof this.external)[]) delete this.external[key]
     this.mouseFire = false
