@@ -104,7 +104,8 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
       return status
     }
 
-    if (backOff <= 0 && tryTime > tune.stuckBackOff) {
+    if (goal.noReverse) backOff = 0
+    if (backOff <= 0 && !goal.noReverse && tryTime > tune.stuckBackOff) {
       // Back off downhill and to one side of the goal, so the retry comes in on a new line.
       const n = terrain.normalAt(p.x, p.z, normal)
       let ax = n.x, az = n.z
