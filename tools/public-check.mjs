@@ -125,10 +125,37 @@ try {
   let hill = { zoned }
   if (zoned) {
     await a.evaluate(() => {
-      const zone = window.miraNet.game.koth.zone, r = (zone.inner + zone.outer) / 2
-      const x = zone.x + Math.cos(0.3) * r, z = zone.z + Math.sin(0.3) * r
-      const v = window.mira.player.object.position.clone(); v.set(x, window.mira.terrain.heightAt(x, z) + 1.2, z)
-      window.mira.player.teleport(v, 0)
+      const zone = window.miraNet.game.koth.zone, { terrain, player } = window.mira, r = (zone.inner + zone.outer) / 2
+      const isDry = (ang, rad) => {
+        const x = zone.x + Math.cos(ang) * rad, z = zone.z + Math.sin(ang) * rad
+        const y = terrain.heightAt(x, z)
+        const liq = terrain.liquidHeightAt?.(x, z) ?? -Infinity
+        return Number.isFinite(y) && !(liq > y - 1) && y >= zone.yMin + 1 && y <= zone.yMax - 2
+      }
+      const isFlat = (ang) => {
+        const hIn = terrain.heightAt(zone.x + Math.cos(ang) * (r - 5), zone.z + Math.sin(ang) * (r - 5))
+        const hOut = terrain.heightAt(zone.x + Math.cos(ang) * (r + 5), zone.z + Math.sin(ang) * (r + 5))
+        return Math.abs(hOut - hIn) < 2.5
+      }
+      let angle = 0.3
+      const offsets = [-0.15, 0, 0.15]
+      let found = false
+      for (let k = 0; k < 64 && !found; k++) {
+        const ang = (k * Math.PI * 2) / 64
+        if (offsets.every((d) => isDry(ang + d, r) && isDry(ang + d, r - 6) && isDry(ang + d, r + 6) && isFlat(ang + d))) {
+          angle = ang
+          found = true
+        }
+      }
+      if (!found) {
+        for (let k = 0; k < 64; k++) {
+          const ang = (k * Math.PI * 2) / 64
+          if (isDry(ang, r)) { angle = ang; break }
+        }
+      }
+      const x = zone.x + Math.cos(angle) * r, z = zone.z + Math.sin(angle) * r
+      const v = player.object.position.clone(); v.set(x, terrain.heightAt(x, z) + 1.2, z)
+      player.teleport(v, 0)
     })
     await b.evaluate(() => { const s = window.mira.terrain.spawnPoint(1); window.mira.player.teleport(s.position, 0) })
     const started = Date.now()

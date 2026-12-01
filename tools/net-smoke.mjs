@@ -705,7 +705,6 @@ try {
     await a.evaluate(() => window.mira.params.set('game.mode', 0))
     await b.waitForFunction(() => window.miraNet.game.mode === 0, null, { timeout: 8000 }).catch(() => {})
   }
-  const stuckBase = await b.evaluate(() => window.miraNet.stats.stuck)
   await b.evaluate(() => {
     window.__match = []
     window.miraNet.ctx.setMatchState = (m) => window.__match.push(m)
@@ -730,7 +729,32 @@ try {
       return { p: [p.x, p.y, p.z], lava: window.mira.terrain.liquidHeightAt?.(x, z) }
     }, { zone, angle })
     const score = (id) => a.evaluate((id) => window.miraNet.game.scores[id] ?? 0, id)
-    const parkedA = await park(a, 0.3)
+    const baseAngle = await a.evaluate((zone) => {
+      const r = (zone.inner + zone.outer) / 2
+      const { terrain } = window.mira
+      const isDry = (ang, rad) => {
+        const x = zone.x + Math.cos(ang) * rad, z = zone.z + Math.sin(ang) * rad
+        const y = terrain.heightAt(x, z)
+        const liq = terrain.liquidHeightAt?.(x, z) ?? -Infinity
+        return Number.isFinite(y) && !(liq > y - 1) && y >= zone.yMin + 1 && y <= zone.yMax - 2
+      }
+      const isFlat = (ang) => {
+        const hIn = terrain.heightAt(zone.x + Math.cos(ang) * (r - 5), zone.z + Math.sin(ang) * (r - 5))
+        const hOut = terrain.heightAt(zone.x + Math.cos(ang) * (r + 5), zone.z + Math.sin(ang) * (r + 5))
+        return Math.abs(hOut - hIn) < 2.5
+      }
+      const offsets = [-0.15, 0, 0.15, 0.30]
+      for (let k = 0; k < 64; k++) {
+        const ang = (k * Math.PI * 2) / 64
+        if (offsets.every((d) => isDry(ang + d, r) && isDry(ang + d, r - 6) && isDry(ang + d, r + 6) && isFlat(ang + d))) return ang
+      }
+      for (let k = 0; k < 64; k++) {
+        const ang = (k * Math.PI * 2) / 64
+        if (isDry(ang, r) && isDry(ang + 0.15, r)) return ang
+      }
+      return 0.3
+    }, zone)
+    const parkedA = await park(a, baseAngle)
     await b.evaluate(() => { const s = window.mira.terrain.spawnPoint(1); window.mira.player.teleport(s.position, 0) })
     // Wait for the server's result, rather than starting a four-second timer while a
     // loaded browser may still be delivering the teleport. Keep the scoring threshold.
@@ -743,7 +767,7 @@ try {
     check('match display: A holds, scores in seconds, target 60', held?.mode === 'koth' && held.holderName === 'Alice' && !held.holderIsYou && held.target === 60 && held.scores.find((x) => x.name === 'Alice')?.score >= 2 && held.scores.some((x) => x.you), held)
     await b.screenshot({ path: '/tmp/syn3h-koth-far.png' })
 
-    await park(b, 0.3 + 0.15)
+    await park(b, baseAngle + 0.15)
     // Both pages must have seen the contest before the baseline is taken. The room sends any
     // point it scored before the hill became contested ahead of the 'contest' update, so a page
     // that shows "contested" has every earlier point. Waiting on B alone and reading the score on
@@ -764,30 +788,42 @@ try {
     // Into the lava lake, if this terrain has one under the zone's centre.
     const lavaAt = await b.evaluate((zone) => window.mira.terrain.liquidHeightAt?.(zone.x, zone.z) ?? -Infinity, zone)
     if (Number.isFinite(lavaAt)) {
-      await b.evaluate(({ zone, lavaAt }) => {
-        const v = window.mira.player.object.position.clone()
-        v.set(zone.x, lavaAt - 0.5, zone.z)
-        window.mira.player.teleport(v, 0)
-      }, { zone, lavaAt })
-      const sunk = await settle(async () => ({
-        outB: await a.evaluate((id) => window.miraNet.game.koth.out[id] ?? 0, idB),
-        // B's own line, from its own physics (the room's echo is for everyone else).
-        stuck: await b.evaluate(() => ({ count: window.miraNet.stats.stuck, visible: window.mira.player.object.visible, hud: document.getElementById('hud').textContent.match(/in the lava: off the hill[^\n]*/i)?.[0] ?? null })),
-        visibleOnA: await a.evaluate((id) => window.miraNet.remotes.get(id)?.vehicle.object.visible === true, idB),
-      }), (v) => v.stuck.count === stuckBase + 1 && v.stuck.visible && v.stuck.hud && v.outB > 0 && v.visibleOnA)
-      const { outB, stuck, visibleOnA } = sunk.value
-      check('lava sticks B: it sits out of the hill count but stays in the world', stuck.count === stuckBase + 1 && stuck.visible && stuck.hud && outB > 0 && visibleOnA, { stuck, outB, visibleOnA, waitedMs: sunk.waitedMs })
-      // Nothing but physics moves a player (AGENTS.md): after the old return delay and more, B is
-      // still where it sank, still off the hill, and its line still says so: a steady line, not a
-      // flicker. The pad is far from the lake, so a return would show as metres moved.
-      const sank = await b.evaluate(() => { const p = window.mira.player.body.translation(); return { x: p.x, z: p.z } })
-      await wait(4000)
-      const after = await b.evaluate((sank) => {
-        const p = window.mira.player.body.translation()
-        return { moved: +Math.hypot(p.x - sank.x, p.z - sank.z).toFixed(1), visible: window.mira.player.object.visible, hud: document.getElementById('hud').textContent.match(/in the lava: off the hill[^\n]*/i)?.[0] ?? null }
-      }, sank)
-      const stillOut = await a.evaluate((id) => window.miraNet.game.koth.out[id] ?? 0, idB)
-      check('B stays in the lava, never moved to its pad, off the hill with a steady line', after.visible && after.moved < 8 && after.hud && stillOut > 0, { ...after, stillOut })
+      const prevGeyser = await a.evaluate(() => window.mira.params.get('world.geyserInterval')?.value ?? null)
+      try {
+        if (prevGeyser !== null && prevGeyser !== 0) {
+          await a.evaluate(() => window.mira.params.set('world.geyserInterval', 0))
+          await b.waitForFunction(() => window.mira.params.get('world.geyserInterval')?.value === 0, null, { timeout: 5000 }).catch(() => {})
+        }
+        const stuckBase = await b.evaluate(() => window.miraNet.stats.stuck)
+        await b.evaluate(({ zone, lavaAt }) => {
+          const v = window.mira.player.object.position.clone()
+          v.set(zone.x, lavaAt - 0.5, zone.z)
+          window.mira.player.teleport(v, 0)
+        }, { zone, lavaAt })
+        const sunk = await settle(async () => ({
+          outB: await a.evaluate((id) => window.miraNet.game.koth.out[id] ?? 0, idB),
+          // B's own line, from its own physics (the room's echo is for everyone else).
+          stuck: await b.evaluate(() => ({ count: window.miraNet.stats.stuck, visible: window.mira.player.object.visible, hud: document.getElementById('hud').textContent.match(/in the lava: off the hill[^\n]*/i)?.[0] ?? null })),
+          visibleOnA: await a.evaluate((id) => window.miraNet.remotes.get(id)?.vehicle.object.visible === true, idB),
+        }), (v) => v.stuck.count === stuckBase + 1 && v.stuck.visible && v.stuck.hud && v.outB > 0 && v.visibleOnA)
+        const { outB, stuck, visibleOnA } = sunk.value
+        check('lava sticks B: it sits out of the hill count but stays in the world', stuck.count === stuckBase + 1 && stuck.visible && stuck.hud && outB > 0 && visibleOnA, { stuck, outB, visibleOnA, waitedMs: sunk.waitedMs })
+        // Nothing but physics moves a player (AGENTS.md): after the old return delay and more, B is
+        // still where it sank, still off the hill, and its line still says so: a steady line, not a
+        // flicker. The pad is far from the lake, so a return would show as metres moved.
+        const sank = await b.evaluate(() => { const p = window.mira.player.body.translation(); return { x: p.x, z: p.z } })
+        await wait(4000)
+        const after = await b.evaluate((sank) => {
+          const p = window.mira.player.body.translation()
+          return { moved: +Math.hypot(p.x - sank.x, p.z - sank.z).toFixed(1), visible: window.mira.player.object.visible, hud: document.getElementById('hud').textContent.match(/in the lava: off the hill[^\n]*/i)?.[0] ?? null }
+        }, sank)
+        const stillOut = await a.evaluate((id) => window.miraNet.game.koth.out[id] ?? 0, idB)
+        check('B stays in the lava, never moved to its pad, off the hill with a steady line', after.visible && after.moved < 8 && after.hud && stillOut > 0, { ...after, stillOut })
+      } finally {
+        if (prevGeyser !== null && prevGeyser !== 0) {
+          await a.evaluate((v) => window.mira.params.set('world.geyserInterval', v), prevGeyser)
+        }
+      }
     } else {
       console.log('SKIP lava: no lava under the zone centre on this terrain')
     }
