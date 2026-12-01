@@ -24,3 +24,24 @@ it('silences the buggy motor while its wings are out, and nothing else',()=>{
  // The jet flies on its engines; a wing state on any other vehicle changes nothing.
  for(const kind of ['jet','hovercraft','tank'])expect(motorLevel({...base,kind,wings:true})).toBe(1)
 })
+it('quiets the jet down to idle when throttle drops to zero or negative Q input',()=>{
+ for(const wings of [false,true]){
+  const down=motionMix({kind:'jet',speed:45,throttle:-1,airborne:wings,wings})
+  const zero=motionMix({kind:'jet',speed:45,throttle:0,airborne:wings,wings})
+  const cruise=motionMix({kind:'jet',speed:45,throttle:0.5,airborne:wings,wings})
+  const full=motionMix({kind:'jet',speed:45,throttle:1,airborne:wings,wings})
+  expect(down).toEqual(zero)
+  expect(zero.engine).toBeLessThan(cruise.engine)
+  expect(cruise.engine).toBeLessThan(full.engine)
+
+  const vDown=voiceProfile({kind:'jet',speed:45,throttle:-1,airborne:wings,wings})
+  const vZero=voiceProfile({kind:'jet',speed:45,throttle:0,airborne:wings,wings})
+  const vCruise=voiceProfile({kind:'jet',speed:45,throttle:0.5,airborne:wings,wings})
+  const vFull=voiceProfile({kind:'jet',speed:45,throttle:1,airborne:wings,wings})
+  expect(vDown).toEqual(vZero)
+  expect(vZero.roar).toBeLessThan(vCruise.roar)
+  expect(vCruise.roar).toBeLessThan(vFull.roar)
+  expect(vZero.cutoff).toBeLessThan(vCruise.cutoff)
+  expect(vZero.pitch).toBeLessThan(vCruise.pitch)
+ }
+})

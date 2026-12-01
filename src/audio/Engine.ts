@@ -3,10 +3,15 @@ import { dirtVolume, engineIdle, engineRange, engineVolume, slipVolume, windVolu
 
 export interface MotionAudio { speed: number; throttle: number; airborne: boolean; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
 export const unit = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
+const throttleLoad = (m: Pick<MotionAudio, 'kind' | 'throttle'>) =>
+  m.kind === 'jet' ? unit(m.throttle) : unit(Math.abs(m.throttle))
 export function motionMix(motion: MotionAudio) {
-  const speed = unit(Math.abs(motion.speed) / 55), load = unit(Math.abs(motion.throttle))
+  const speed = unit(Math.abs(motion.speed) / 55), load = throttleLoad(motion)
+  const engine = motion.kind === 'jet'
+    ? engineVolume.value * (0.05 + load * 0.67 + speed * 0.28 * load)
+    : engineVolume.value * (.22 + load * .5 + speed * .28)
   return { pitch: engineIdle.value + engineRange.value * (speed * .72 + load * .28),
-    engine: engineVolume.value * (.22 + load * .5 + speed * .28),
+    engine,
     dirt: motion.airborne ? 0 : dirtVolume.value * Math.sqrt(speed),
     wind: windVolume.value * unit(speed * speed + (motion.airborne ? .25 : 0) + unit((motion.altitude ?? 0) / 600) * .3) }
 }
@@ -99,9 +104,16 @@ function whiteBuffer(context: BaseAudioContext): AudioBuffer {
 }
 
 export function voiceProfile(m: MotionAudio) {
-  const speed = unit(Math.abs(m.speed) / 55), load = unit(Math.abs(m.throttle)), flight = m.wings ? 1 : 0
+  const speed = unit(Math.abs(m.speed) / 55), load = throttleLoad(m), flight = m.wings ? 1 : 0
   switch (m.kind) {
-    case 'jet': return { pitch: 74 + load * 70 + speed * 25, tone: .5 - flight * .3, roar: .18 + load * (.35 + flight * .8), cutoff: 450 + load * 2200 + flight * 1200, pulse: 24, depth: .04 }
+    case 'jet': return {
+      pitch: 58 + load * 86 + speed * 25 * (0.2 + 0.8 * load),
+      tone: .5 - flight * .3,
+      roar: .05 + load * (.48 + flight * .8),
+      cutoff: 280 + load * (2370 + flight * 1200),
+      pulse: 24,
+      depth: .04,
+    }
     case 'hovercraft': return { pitch: 62 + load * 44 + speed * 20, tone: .65, roar: .35 + load * .25 + .25 * (1 - unit((m.clearance ?? 2) / 8)), cutoff: 500 + speed * 850, pulse: 32 + load * 15, depth: .18 }
     case 'tank': return { pitch: 27 + load * 18 + speed * 22, tone: 1.4, roar: .65, cutoff: 210 + load * 170, pulse: 12 + speed * 36, depth: .55 }
     case 'buggy-classic': return { pitch: motionMix(m).pitch, tone: 1, roar: .45, cutoff: 300 + load * 450 + speed * 400, pulse: 16 + speed * 25, depth: .2 }

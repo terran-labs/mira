@@ -250,7 +250,7 @@ export interface MapMarker {
   heading: number
   color: string
   accent?: string
-  kind?: 'person' | 'bot' | 'zone' | 'flare'
+  kind?: 'person' | 'bot' | 'zone' | 'flare' | 'landmark'
   /** A flare's remaining life, 1 new to 0 gone. */
   fade?: number
   zorbed?: boolean
@@ -1240,6 +1240,11 @@ export class NetClient implements System {
       const k = this.game.koth
       const color = k.contested ? '#bf26ff' : k.holder === this.id ? '#1aff40' : k.holder ? '#ff1f0d' : '#ffb814'
       list.push({ x: zone.x, z: zone.z, heading: 0, color, kind: 'zone' })
+    }
+    if (this.players.get(this.id)?.role === 'creator') {
+      for (const lm of this.ctx.terrain.landmarks?.() ?? []) {
+        list.push({ x: lm.x, z: lm.z, heading: 0, color: '#f4d35e', kind: 'landmark' })
+      }
     }
     return list
   }

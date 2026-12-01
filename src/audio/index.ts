@@ -635,7 +635,7 @@ export class GameAudio implements System {
     const slide=wheels.length>=2?Math.abs(velocity.x*this.right.x+velocity.y*this.right.y+velocity.z*this.right.z):0
     // The ground colours the tyre scrub; it is looked up only while the body slides.
     const surface=slide>SLIP_ALLOW?this.terrain?.surfaceAt?.(p.x,p.z):undefined
-    return {zorbed:v.zorbed,kind:v.kind,speed:Math.hypot(velocity.x,velocity.y,velocity.z),throttle:v.kind==='jet'?v.input.z:v.input.y,airborne:v.wheelsGrounded===0,wings:v.wingsOpen,slip,slide,surface,altitude:Math.max(0,p.y),clearance:Math.max(0,p.y-ground)}
+    return {zorbed:v.zorbed,kind:v.kind,speed:Math.hypot(velocity.x,velocity.y,velocity.z),throttle:v.kind==='jet'?(v.wingsOpen&&v.input.brakes?0:Math.max(0,v.input.z)):v.input.y,airborne:v.wheelsGrounded===0,wings:v.wingsOpen,slip,slide,surface,altitude:Math.max(0,p.y),clearance:Math.max(0,p.y-ground)}
   }
   private vehicleEvents(v:Vehicle):void {
     if (!alive(v)) return

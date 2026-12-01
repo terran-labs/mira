@@ -729,6 +729,11 @@ export class ProceduralTerrain implements Terrain {
     }
   }
 
+  landmarks(): readonly { x: number; z: number }[] {
+    const m = this.data.monument
+    return m ? [{ x: m.x, z: m.z }] : []
+  }
+
   /**
    * Graphics level hook: weaker devices switch to coarser chunks sooner. Nothing is hidden,
    * because the volcano has to stay visible from everywhere, and physics is untouched.

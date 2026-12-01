@@ -3,7 +3,7 @@ import type { Terrain } from '../world/Terrain'
 
 /** What a marker stands for. People and bots are vehicles; a zone is a place (the hill). */
 /** A flare: where a Plasma Thunder burst went up, in its shooter's colour, fading. */
-export type MapKind = 'person' | 'bot' | 'zone' | 'flare'
+export type MapKind = 'person' | 'bot' | 'zone' | 'flare' | 'landmark'
 export interface MapEntity {
   x: number; z: number; heading: number
   /** The vehicle's own tint, '#rrggbb'. Colour on the map means identity, never kind. */
@@ -124,6 +124,7 @@ export function markLook(kind: MapKind, fade: number, out: MarkLook = { radius: 
   // A bot's lightness bends up (fade^.7) so the nearest third of the fade stays clearly visible.
   if (kind === 'bot') { out.alpha = luminance(96 * fade ** .7); out.radius = 2.2 + .9 * fade }
   else if (kind === 'zone' || kind === 'flare') { out.alpha = 1; out.radius = 4 }
+  else if (kind === 'landmark') { out.alpha = 1; out.radius = 6 }
   else { out.alpha = luminance(38 + 62 * fade); out.radius = 3.4 + 1.6 * fade }
   return out
 }
@@ -388,10 +389,12 @@ export class Minimap {
       if (!existed || slot.zorbed !== zorbed) changed = true
       slot.x = entity.x; slot.z = entity.z; slot.heading = entity.heading; slot.zorbed = zorbed
       slot.kind = entity.kind ?? 'person'; slot.it = Boolean(entity.it); slot.self = false
-      slot.color = slot.kind === 'zone' ? (/^#[0-9a-f]{6}$/i.test(entity.color) ? entity.color : '#ffb814') : markColor(entity.color)
+      slot.color = slot.kind === 'zone' || slot.kind === 'landmark'
+        ? (/^#[0-9a-f]{6}$/i.test(entity.color) ? entity.color : slot.kind === 'landmark' ? '#f4d35e' : '#ffb814')
+        : markColor(entity.color)
       slot.life = Math.min(1, Math.max(0, entity.fade ?? 1))
       slot.shades = markShades(slot.color); slot.accent = entity.accent ? markColor(entity.accent) : slot.shades[6]
-      slot.priority = slot.kind === 'person' ? 0 : slot.kind === 'zone' || slot.kind === 'flare' ? 1 : 2
+      slot.priority = slot.kind === 'person' ? 0 : slot.kind === 'zone' || slot.kind === 'flare' || slot.kind === 'landmark' ? 1 : 2
     }
     if (n !== this.count) changed = true
     this.count = n
@@ -487,7 +490,7 @@ export class Minimap {
       // Wrap first (the nearest image round the planet), then turn: turning keeps distances.
       const o = turnOffset(wrapDelta(cx, s.x, size), wrapDelta(cz, s.z, size), this.turn, this.offset)
       placeMark(o.x, o.y, unitsPerMetre, 0, s.place)
-      s.fade = s.kind === 'zone' || s.kind === 'flare' ? 1 : rimFade(s.place.distance, rimDistance, farthest); s.crowd = false
+      s.fade = s.kind === 'zone' || s.kind === 'flare' || s.kind === 'landmark' ? 1 : rimFade(s.place.distance, rimDistance, farthest); s.crowd = false
       markLook(s.kind, s.fade, s.look)
       s.look.radius *= m; s.shown = s.look.alpha * s.place.blend > .01 || s.place.blend < 1
       let j = order.length; order.push(i)
@@ -532,7 +535,7 @@ export class Minimap {
     const rim = this.rim; rim.length = 0
     for (let i = 0; i < this.count; i++) {
       const s = this.slots[i]
-      if (s.kind === 'zone' || s.kind === 'flare' || !s.shown || s.place.blend < .5) continue
+      if (s.kind === 'zone' || s.kind === 'flare' || s.kind === 'landmark' || !s.shown || s.place.blend < .5) continue
       let j = rim.length; rim.push(i)
       while (j > 0 && this.slots[rim[j - 1]].place.bearing > s.place.bearing) { rim[j] = rim[j - 1]; j-- }
       rim[j] = i
@@ -732,8 +735,52 @@ export class Minimap {
     ctx.globalAlpha = 1
     if (s.it) this.itMark(ctx, midX, midY, length * .75 + 2 * m, alpha)
   }
+  /** Creator-only positional pennant flag anchored at a world monument inside the minimap. */
+  private landmarkFlag(ctx: CanvasRenderingContext2D, x: number, y: number, color: string, alpha: number, m: number): void {
+    ctx.globalAlpha = alpha * .45; ctx.drawImage(this.glow(color), x - 8 * m, y - 8 * m, 16 * m, 16 * m)
+    ctx.globalAlpha = alpha; ctx.fillStyle = color
+    ctx.beginPath(); ctx.arc(x, y, 2.1 * m, 0, Math.PI * 2); ctx.fill()
+    ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = this.px; ctx.stroke()
+    const topY = y - 13 * m
+    ctx.globalAlpha = alpha * .75; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 2.4 * this.px
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, topY); ctx.stroke()
+    ctx.globalAlpha = alpha; ctx.strokeStyle = '#fff4c2'; ctx.lineWidth = 1.4 * this.px
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, topY); ctx.stroke()
+    ctx.globalAlpha = alpha; ctx.fillStyle = color
+    ctx.beginPath(); ctx.moveTo(x, topY); ctx.lineTo(x + 9.5 * m, y - 9.8 * m); ctx.lineTo(x, y - 6.5 * m); ctx.closePath(); ctx.fill()
+    ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.2 * this.px; ctx.stroke()
+    ctx.globalAlpha = 1
+  }
+  /** Creator-only full stemmed arrow hanging off the outside of the rim toward an off-map monument. */
+  private landmarkRimArrow(ctx: CanvasRenderingContext2D, s: Slot, alpha: number, m: number): void {
+    const angle = Math.atan2(s.place.y, s.place.x), dx = Math.cos(angle), dy = Math.sin(angle)
+    const base = RIM_UNITS + 1.5 * this.px, len = Math.min(20 * m, UNITS / 2 - base - 3)
+    const midX = dx * (base + len * .55), midY = dy * (base + len * .55), ah = len * 1.1
+    ctx.globalAlpha = alpha * .75; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
+    const px = (along: number, side: number) => dx * (base + len * along) - dy * side
+    const py = (along: number, side: number) => dy * (base + len * along) + dx * side
+    ctx.globalAlpha = alpha; ctx.fillStyle = s.color
+    ctx.beginPath()
+    ctx.moveTo(px(0, -2 * m), py(0, -2 * m))
+    ctx.lineTo(px(.56, -2 * m), py(.56, -2 * m))
+    ctx.lineTo(px(.48, -5.6 * m), py(.48, -5.6 * m))
+    ctx.lineTo(px(1, 0), py(1, 0))
+    ctx.lineTo(px(.48, 5.6 * m), py(.48, 5.6 * m))
+    ctx.lineTo(px(.56, 2 * m), py(.56, 2 * m))
+    ctx.lineTo(px(0, 2 * m), py(0, 2 * m))
+    ctx.closePath(); ctx.fill()
+    ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.2 * this.px; ctx.stroke()
+    ctx.globalAlpha = alpha * .7; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.3 * this.px
+    ctx.beginPath(); ctx.moveTo(px(.1, 0), py(.1, 0)); ctx.lineTo(px(.78, 0), py(.78, 0)); ctx.stroke()
+    ctx.globalAlpha = 1
+  }
   private drawMark(ctx: CanvasRenderingContext2D, s: Slot, m: number): void {
     const { x, y, blend } = s.place, inside = 1 - blend, outside = blend * s.look.alpha
+    if (s.kind === 'landmark') {
+      if (inside > .01) this.landmarkFlag(ctx, x, y, s.color, inside, m)
+      if (outside > .01) this.landmarkRimArrow(ctx, s, outside, m)
+      return
+    }
     if (s.kind === 'zone') {
       // The hill: a place, not a vehicle. A faint disc with a fine ring in its state's colour.
       const r = (7 - 2 * blend) * m

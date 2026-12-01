@@ -295,6 +295,21 @@ describe('Zorb minimap 2D circle markers', () => {
       minimap.update()
       expect(marksOps.some(o => o.op === 'moveTo')).toBe(true)
       expect(marksOps.some(o => o.op === 'arc')).toBe(false)
+
+      // Creator-only landmark renders a positional flag inside the rim and a full rim arrow when outside.
+      expect(markLook('landmark', 0)).toEqual({ alpha: 1, radius: 6 })
+      marksOps.length = 0
+      minimap.setEntities([{ x: 35, z: -20, heading: 0, color: '#f4d35e', kind: 'landmark' }])
+      minimap.update()
+      expect(marksOps.some(o => o.op === 'fill' && o.fillStyle?.toLowerCase() === '#f4d35e')).toBe(true)
+      expect(marksOps.some(o => o.op === 'arc')).toBe(true)
+
+      marksOps.length = 0
+      minimap.setEntities([])
+      minimap.setEntities([{ x: 260, z: 0, heading: 0, color: '#f4d35e', kind: 'landmark' }])
+      minimap.update()
+      expect(marksOps.some(o => o.op === 'fill' && o.fillStyle?.toLowerCase() === '#f4d35e')).toBe(true)
+      expect(marksOps.filter(o => o.op === 'lineTo').length).toBeGreaterThanOrEqual(6)
       minimap.dispose()
     } finally {
       ;(globalThis as unknown as { document: unknown }).document = prevDocument
