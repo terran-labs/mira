@@ -1869,7 +1869,7 @@ export class Galaxy {
     if (this.frames === 0) recordStartupLobbyFrame()
     if (this.markCrisp) {
       const box = crisp ? this.wordmarkScreenBox() : null
-      this.markCrisp.draw(box, this.host.clientWidth, this.host.clientHeight, Math.min(3, devicePixelRatio || 1), mark.pixelsPerUnit, (g, l, w, h, bind) => setFrame(g, l, w, h, bind, 0))
+      this.markCrisp.draw(box, this.host.clientWidth, this.host.clientHeight, Math.min(3, devicePixelRatio || 1), mark.cssPixelsPerUnit, (g, l, w, h, bind) => setFrame(g, l, w, h, bind, 0))
     }
     const logo = this.logo, layout = this.options.logo?.()
     if (mark.placement) { this.options.onLogo?.(true); if (layout) this.markOverlay?.update(layout.box, 0) }
@@ -2008,9 +2008,9 @@ export class Galaxy {
    * rig that trails the camera, how large it is on screen, and whether it is still moving
    * (the rig catching up, or the fade in), which keeps frames coming.
    */
-  private stepMark(elapsed: number, still: boolean): { mode: number; placement: ReturnType<typeof placeWordmark> | null; pixelsPerUnit: number; opacity: number; moving: boolean } {
+  private stepMark(elapsed: number, still: boolean): { mode: number; placement: ReturnType<typeof placeWordmark> | null; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; moving: boolean } {
     const mode = placementOf(wordmarkPlacement.value), layout = this.options.logo?.()
-    const none = { mode: 0, placement: null, pixelsPerUnit: 0, opacity: 0, moving: false }
+    const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, moving: false }
     if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.wake = 2 }
     // The name in space needs only the field's shader to have built. Without it (the device's
     // WebGL2 cannot compile or link it) the flat vector mark stands in, and the reason is kept
@@ -2048,7 +2048,7 @@ export class Galaxy {
     // The opening and a return carry their own fade (opening.ts); otherwise (a placement
     // changed, the context restored) the same curve runs from the first frame here.
     const opacity = this.opening || (this.returnTo && !this.returnTo.framing) || this.returning !== null ? 1 : wordmarkFade((now - this.markStart) / 1000)
-    return { mode, placement, pixelsPerUnit: box.height * sy * 1.1, opacity: opacity * planeShown, moving: rigMoving || opacity < 1 || this.liftShown !== liftGoal }
+    return { mode, placement, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1, opacity: opacity * planeShown, moving: rigMoving || opacity < 1 || this.liftShown !== liftGoal }
   }
   /** For checks: the in-space wordmark's opacity as last drawn (0 when hidden). */
   markShown = 0

@@ -1256,7 +1256,7 @@ export class Inspector {
       first.cancel(); land()
       const now = card.getBoundingClientRect()
       second = [card.animate([{ transform: `translateY(${top - now.top}px)` }, { transform: 'none' }], { duration: settle, easing: 'cubic-bezier(.2,.8,.2,1)' })]
-      const rest = [...this.element.querySelectorAll<HTMLElement>('.rail-command, .rail-foot, .wi-cards > :not([hidden])')].filter(el => el !== card)
+      const rest = [...this.element.querySelectorAll<HTMLElement>('.rail-command, .rail-foot, .wi-cards > :not([hidden]):not(.is-search-hidden)')].filter(el => el !== card)
       for (const el of rest) {
         const above = el.getBoundingClientRect().top < now.top
         second.push(el.animate([{ opacity: 0, transform: `translateY(${above ? -12 : 12}px)` }, { opacity: 1, transform: 'none' }], { duration: Math.min(settle, PHONE_PANEL_MS.ghost), easing: 'ease-out' }))
@@ -1273,7 +1273,7 @@ export class Inspector {
     const host = this.element.getBoundingClientRect()
     const layer = document.createElement('div'); layer.className = 'wi-ghosts'; layer.setAttribute('aria-hidden', 'true'); layer.inert = true
     const motions: Animation[] = []
-    const leaving = [...this.element.querySelectorAll<HTMLElement>('.rail-command, .rail-foot, .wi-cards > :not([hidden])')].filter(el => el !== card)
+    const leaving = [...this.element.querySelectorAll<HTMLElement>('.rail-command, .rail-foot, .wi-cards > :not([hidden]):not(.is-search-hidden)')].filter(el => el !== card)
     for (const el of leaving) {
       const box = el.getBoundingClientRect()
       if (!box.height || box.bottom < host.top || box.top > host.bottom) continue
@@ -1301,7 +1301,7 @@ export class Inspector {
   }
   /** The list arrives a beat behind the stack itself: a short stagger, capped. The glass's own sheen is the only light. */
   private arrive(): void {
-    const items = [...this.element.querySelectorAll<HTMLElement>('.rail-command, .wi-cards > :not([hidden]), .rail-foot, .panels-close')].filter(el => el.getClientRects().length)
+    const items = [...this.element.querySelectorAll<HTMLElement>('.rail-command, .wi-cards > :not([hidden]):not(.is-search-hidden), .rail-foot, .panels-close')].filter(el => el.getClientRects().length)
     items.slice(0, PHONE_PANEL_MS.staggerCap + 2).forEach((el, i) => {
       el.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: PHONE_PANEL_MS.show - 60, delay: Math.min(i, PHONE_PANEL_MS.staggerCap) * PHONE_PANEL_MS.stagger, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' })
     })
@@ -1361,7 +1361,7 @@ export class Inspector {
     // here also closed the card a player had open whenever the panel came back on a phone.
     if (this.options.oneOpen?.()) return
     if (!this.shown || this.element.classList.contains('is-searching') || !stack.clientHeight) return
-    const cards = [...stack.children].filter((el): el is HTMLElement => el instanceof HTMLElement && !el.hidden && el.getClientRects().length > 0)
+    const cards = [...stack.children].filter((el): el is HTMLElement => el instanceof HTMLElement && !el.hidden && !el.classList.contains('is-search-hidden') && el.getClientRects().length > 0)
     // A growing region (the chat log) keeps its distance from its end through the measuring
     // below, which briefly gives it its default height and lets the browser clamp its scroll.
     const grows = [...stack.querySelectorAll<HTMLElement>('.wi-card.is-open [data-card-grow]')].map(el => ({ el, fromEnd: el.scrollHeight - el.scrollTop - el.clientHeight }))
@@ -1443,9 +1443,8 @@ export class Inspector {
     const key = words.join(' ')
     if (key === this.lastWords && this.element.classList.contains('is-searching') === words.length > 0) return
     this.lastWords = key
-    // Write only what changes: every hidden or open flag set to the value it already has still
-    // costs the browser a style pass over the whole panel.
-    const hide = (el: HTMLElement, hidden: boolean) => { if (el.hidden !== hidden) el.hidden = hidden }
+    // Toggle a dedicated class instead of `[hidden]` because WebKit invalidates `:has(... [hidden])` across the shell (~30 ms per row).
+    const hide = (el: HTMLElement, hidden: boolean) => { if (el.classList.contains('is-search-hidden') !== hidden) el.classList.toggle('is-search-hidden', hidden) }
     const haystack = (el: HTMLElement, make: () => string) => { let text = this.hay.get(el); if (text === undefined) { text = make().toLowerCase(); this.hay.set(el, text) } return text }
     const matches = (text: string) => words.every(word => text.includes(word))
     // A search opens whatever holds a match. Remember how things were, and put them back after.
@@ -1476,7 +1475,7 @@ export class Inspector {
           }
           // Controls built by hand in a section (the vehicle picker and Name in Game > Me) match by
           // their data-search words, set above: a match keeps their section showing and open.
-          if (words.length) for (const control of fold.querySelectorAll<HTMLElement>(':scope > [data-search]')) if (!control.hidden) hits++
+          if (words.length) for (const control of fold.querySelectorAll<HTMLElement>(':scope > [data-search]')) if (!control.classList.contains('is-search-hidden') && !control.hidden) hits++
           hide(fold, words.length > 0 && hits === 0)
           if (words.length && fold.open !== hits > 0) fold.open = hits > 0
           if (!fold.parentElement?.closest('.wi-group')) cardHits += hits
@@ -1490,8 +1489,8 @@ export class Inspector {
         folds.forEach((fold, i) => { const open = before.folds[i] ?? false; if (fold.open !== open) fold.open = open })
       }
       if (words.length) {
-        for (const { row } of this.rows.values()) if (!row.hidden && !row.closest('.wi-group.is-absent')) found++
-        for (const control of this.element.querySelectorAll<HTMLElement>('.wi-card:not([hidden]) [data-search]:not([hidden])')) {
+        for (const { row } of this.rows.values()) if (!row.classList.contains('is-search-hidden') && !row.hidden && !row.closest('.wi-group.is-absent')) found++
+        for (const control of this.element.querySelectorAll<HTMLElement>('.wi-card:not([hidden]):not(.is-search-hidden) [data-search]:not([hidden]):not(.is-search-hidden)')) {
           if (!control.closest('.wi-group.is-absent')) found++
         }
       }

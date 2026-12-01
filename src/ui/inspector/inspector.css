@@ -65,6 +65,8 @@ html[data-gfx="0"] .mira-shell[data-glass] .wi-glass { -webkit-backdrop-filter: 
 .mira-shell .world-inspector .wi-row { content-visibility: auto; contain-intrinsic-size: auto var(--wi-row, 44px); }
 .mira-shell .wi-row { display: grid; grid-template-columns: minmax(0, 1fr) 118px 50px; align-items: center; gap: 8px; padding: 3px 6px 3px 16px; border-radius: 8px; }
 .mira-shell .wi-row[hidden] { display: none; }
+/* Dedicated class avoids WebKit :has(... [hidden]) invalidation stalls across 600+ rows on search. */
+html .mira-shell .world-inspector .is-search-hidden { display: none !important; }
 .mira-shell .wi-row.is-selected { background: linear-gradient(90deg, transparent, rgb(130 130 130 / .12) 22%, rgb(130 130 130 / .12) 78%, transparent); }
 .mira-shell .wi-row.is-choice { grid-template-columns: minmax(0, 88px) 1fr; }
 .mira-shell .wi-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

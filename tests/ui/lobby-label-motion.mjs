@@ -76,7 +76,10 @@ try {
       for (const [id, now] of Object.entries(b.names)) {
         const was = a.names[id]
         if (!was) continue
-        if (Math.abs(now.opacity - was.opacity) > FLASH) flashes.push(`${id} ${was.opacity.toFixed(2)} to ${now.opacity.toFixed(2)} at frame ${i}`)
+        // A .35 s ease-out fade legitimately advances past 0.6 during a slow headless frame stall (> 135 ms);
+        // an instant cut still exceeds both FLASH (0.6) and the max fade progress possible in dt.
+        const maxFade = 1 - (1 - Math.min(1, (dt + 0.03) / 0.35)) ** 2.2
+        if (Math.abs(now.opacity - was.opacity) > Math.max(FLASH, maxFade)) flashes.push(`${id} ${was.opacity.toFixed(2)} to ${now.opacity.toFixed(2)} in ${(dt * 1000).toFixed(0)} ms at frame ${i}`)
         if (Math.min(now.opacity, was.opacity) >= SHOWN && now.at.length === 2 && was.at.length === 2 && a.planets[id] && b.planets[id]) {
           const step = Math.hypot((now.at[0] - was.at[0]) - (b.planets[id][0] - a.planets[id][0]), (now.at[1] - was.at[1]) - (b.planets[id][1] - a.planets[id][1]))
           if (step > JUMP) jumps.push(`${id} ${step.toFixed(0)} px at frame ${i}`)

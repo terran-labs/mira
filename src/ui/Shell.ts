@@ -3205,7 +3205,7 @@ export class Shell implements System {
   private updateContextHelp(dt: number): void {
     const now = performance.now(), touch = this.touch.available, vehicle = this.drivenVehicle
     const locked = !touch && this.element.classList.contains('is-focus')
-    if (this.liftOffUntil && (now >= this.liftOffUntil || !vehicle || vehicle.kind !== 'jet' || vehicle.zorbed || this.game.input.state.special || this.telemetry.altitude > 1.5)) {
+    if (this.liftOffUntil && (now >= this.liftOffUntil || !vehicle || vehicle.kind !== 'jet' || vehicle.zorbed || this.game.input.state.special || this.telemetry.altitude >= 2.5)) {
       this.liftOffUntil = 0; this.touch.highlight(null)
     }
     const on = this.playing && !!vehicle

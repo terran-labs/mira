@@ -696,7 +696,7 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
   font: 500 11px/1.2 Barlow, system-ui, sans-serif; letter-spacing: .06em; color: #fff;
   font-variant-numeric: tabular-nums; text-align: right;
 }
-.mira-shell.is-playing:not(.has-touch):not(.is-focus):has(> .world-inspector:not([hidden], .lobby-settings)) > .fps-meter {
+.mira-shell.is-playing:not(.has-touch):not(.is-focus).is-panels > .fps-meter {
   right: calc(min(var(--rail-width, 352px), calc(100vw - 2 * var(--edge, 28px))) + var(--edge-right, max(28px, env(safe-area-inset-right))) + 12px);
   bottom: max(12px, env(safe-area-inset-bottom));
 }
@@ -704,7 +704,7 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
   right: calc(148px + max(16px, env(safe-area-inset-right)) + 12px);
   bottom: max(16px, env(safe-area-inset-bottom));
 }
-.mira-shell:not(.is-playing):has(.world-inspector.lobby-settings:not([hidden])) > .fps-meter {
+.mira-shell:not(.is-playing):has(.lobby-settings-host) > .fps-meter {
   right: calc(min(var(--rail-width, 352px), calc(100vw - 2 * var(--edge, 28px))) + var(--edge-right, max(28px, env(safe-area-inset-right))) + 12px);
 }
 @media (max-width: 700px), (max-height: 500px) {
