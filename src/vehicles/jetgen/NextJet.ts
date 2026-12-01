@@ -129,8 +129,8 @@ export class NextJet {
       for (const n of this.nozzles) {
         if (Math.abs(n.x) < .01) continue
         const group = new THREE.Group(); group.position.set(n.x, n.y, n.z); this.object.add(group)
-        const g = this.own(new THREE.CylinderGeometry(n.r * COLLAR.exit, n.r * 1.05, COLLAR.reach + .05, Math.max(6, Math.round(14 * this.detail)), 1, true))
-        g.rotateX(Math.PI / 2); g.translate(0, 0, (COLLAR.reach - .05) / 2)
+        const g = this.own(new THREE.CylinderGeometry(n.r * COLLAR.exit, n.r * 1.05, COLLAR.reach + .015, Math.max(6, Math.round(14 * this.detail)), 1, true))
+        g.rotateX(Math.PI / 2); g.translate(0, 0, (COLLAR.reach - .015) / 2)
         const mesh = new THREE.Mesh(g, this.petal); mesh.castShadow = true; group.add(mesh)
         this.pods.push({ group, side: Math.sign(n.x) })
       }

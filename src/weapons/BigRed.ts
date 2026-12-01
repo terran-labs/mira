@@ -156,7 +156,8 @@ export class BigRed implements System {
     else if (o) this.offset.set(0, 1.9, -1.2).applyQuaternion(o.quaternion).add(o.position)
     else this.offset.set(0, 0, 0)
     this.motes.update(this.offset, o ? this.charge : -1, this.game.time)
-    if (this.charge < 0 || !o) { this.glow.visible = false; return }
+    const camClose = Boolean(this.game.camera && this.offset.distanceTo(this.game.camera.position) < 0.45)
+    if (this.charge < 0 || !o || camClose) { this.glow.visible = false; return }
     const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
     this.shared.look.mat.color.setRGB(GLOW_RGB[0] * dim, GLOW_RGB[1] * dim, GLOW_RGB[2] * dim)
     const t = this.game.time

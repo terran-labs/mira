@@ -3,7 +3,7 @@ import { attribute, float, smoothstep, uv, vec2, vec3 } from 'three/tsl'
 import { graphicsLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
 
-export interface Bubble { x:number; y:number; z:number; radius:number; age:number; life:number; speed:number; phase:number; drift:number }
+export interface Bubble { x:number; y:number; z:number; radius:number; age:number; life:number; speed:number; phase:number; drift:number; vx?:number; vy?:number; vz?:number; ax?:number; ay?:number; az?:number; jetTime?:number }
 type Water = Pick<Terrain, 'heightAt'|'liquidHeightAt'|'liquidKindAt'>
 // A trail of bubbles off a moving vehicle needs a few dozen live at once to read as a stream.
 const capacities=[24,80,160]
@@ -29,6 +29,14 @@ export class BubbleField {
       this.particles.push({x:px,y:py,z:pz,radius,age:0,life:2+this.random()*3,speed:bubbleRiseSpeed(radius),phase:this.random()*Math.PI*2,drift:.04+this.random()*.08})
     }
   }
+  /** Spawn slipstream bubbles near a thruster nozzle that accelerate along `(dx, dy, dz)`. */
+  emitJet(x:number,y:number,z:number,dx:number,dy:number,dz:number,power:number,spread:number,water:Water,capacity:number){
+    if(this.particles.length>=capacity)return
+    const px=x+(this.random()-.5)*spread,pz=z+(this.random()-.5)*spread,py=y+(this.random()-.5)*spread*.5,radius=.012+this.random()*this.random()*.05
+    if(water.liquidKindAt?.(px,pz)!=='water'||py-radius<=water.heightAt(px,pz)||py+radius>=(water.liquidHeightAt?.(px,pz)??-Infinity))return
+    const v0=.55,acc=5.5+3.5*Math.min(2,Math.max(0,power))
+    this.particles.push({x:px,y:py,z:pz,radius,age:0,life:2+this.random()*3,speed:bubbleRiseSpeed(radius),phase:this.random()*Math.PI*2,drift:.04+this.random()*.08,vx:dx*v0,vy:dy*v0,vz:dz*v0,ax:dx*acc,ay:dy*acc,az:dz*acc,jetTime:.55})
+  }
   step(dt:number,eye:{x:number;y:number;z:number},water:Water,capacity:number,enabled=true,split=false){
     const surface=water.liquidHeightAt?.(eye.x,eye.z)??-Infinity
     if(!enabled||water.liquidKindAt?.(eye.x,eye.z)!=='water'||(!split&&!(eye.y<surface))){this.clear();return}
@@ -39,6 +47,17 @@ export class BubbleField {
     for(const p of this.particles){
       // Rise with a helical wobble: real bubbles of this size zigzag as they climb.
       p.age+=dt;p.y+=p.speed*dt
+      if(p.vx!==undefined&&p.vy!==undefined&&p.vz!==undefined){
+        if(p.jetTime&&p.jetTime>0){
+          const accelStep=Math.min(dt,p.jetTime)
+          p.vx+=(p.ax??0)*accelStep;p.vy+=(p.ay??0)*accelStep;p.vz+=(p.az??0)*accelStep
+          p.jetTime-=accelStep
+        }else{
+          const drag=Math.exp(-dt*4.5)
+          p.vx*=drag;p.vy*=drag;p.vz*=drag
+        }
+        p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt
+      }
       const w=p.phase+p.age*(5+p.radius*40)
       p.x+=Math.cos(w)*dt*p.drift*3;p.z+=Math.sin(w)*dt*p.drift*3
       const top=water.liquidHeightAt?.(p.x,p.z)??-Infinity
@@ -111,8 +130,8 @@ export class UnderwaterBubbles {
     while(this.jetCarry>=1){
       this.jetCarry--
       this.jetSeed=(Math.imul(this.jetSeed,1664525)+1013904223)>>>0
-      const t=this.jetSeed/4294967296,d=reach*t
-      this.field.emit(x+dx*d,y+dy*d,z+dz*d,1,.15+.35*t,this.terrain,capacity)
+      const t=(this.jetSeed/4294967296)**2*.25,d=reach*t
+      this.field.emitJet(x+dx*d,y+dy*d,z+dz*d,dx,dy,dz,power,.12+.2*t,this.terrain,capacity)
     }
   }
   private jetCarry=0

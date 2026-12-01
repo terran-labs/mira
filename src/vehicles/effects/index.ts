@@ -555,15 +555,15 @@ class VehicleEffects {
       const jet=v.kind==='jet',hover=jet&&!v.input.special,rate=100*rateScale
       if(this.exhaustTimer>=1/rate){
         const count=Math.min(12,Math.floor(this.exhaustTimer*rate));this.exhaustTimer=0
-        for(let i=0;i<count;i++){
+        if(!hover)for(let i=0;i<count;i++){
           // terra.jet main: life .3,size1,speed10; Hovercraft: .3,.8,7.
           // Hovercraft: the centre of the duct lip on the generated body.
           this.point(0,jet?0:.395,jet?2.971839:2,at)
-          const throttle=hover?.1:Math.max(.05,this.throttle)
+          const throttle=Math.max(.05,this.throttle)
           velocity.set(0,0,(jet?10:7)*throttle).applyQuaternion(this.q).add(rawVelocity)
           w.energy.emit(at,velocity,.3,(jet?1:.8)*Math.max(.2,throttle),-.95,this.color)
         }
-        if(hover&&this.throttle>.01)for(const [x,z] of HOVER_THRUSTERS){
+        if(hover&&v.wheelsGrounded===0&&this.throttle>.01)for(const [x,z] of HOVER_THRUSTERS){
           // 25/s per thruster, life1, size max(.1,throttle*.3), lateral spread .4.
           if(w.noise()<.25){velocity.set((w.noise()-.5)*.8,-this.throttle,(w.noise()-.5)*.8).applyQuaternion(this.q).add(rawVelocity)
             w.energy.emit(this.point(x,-1.256482,z,at),velocity,1,Math.max(.1,this.throttle*.3),2,this.color)}

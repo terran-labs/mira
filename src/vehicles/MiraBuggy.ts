@@ -78,11 +78,10 @@ export function tyreGeometry(k: number): { radius: number; widthScale: number; x
 }
 export const AXEL_POS = { x: 0.55, y: 0.15, z: 1.2 }
 /**
- * The driver's eye above the origin. The Unity prefab's RideCam sat at 0.95, a hand's width
- * under the canopy. With the cockpit tub the seat is lower: 0.8 is half a metre above the tub
- * floor and a quarter of a metre clear of the canopy.
+ * The driver's eye above the origin, raised toward the Unity prefab's RideCam (0.95) for clearer
+ * forward visibility in cockpit view while remaining clear of the canopy.
  */
-const RIDE_HEIGHT = 0.8
+const RIDE_HEIGHT = 0.94
 /** Prefab WingOpenSpeed. */
 const WING_OPEN_SPEED = 12
 /** Vhicl prefab InputSmoothingFactor. */

@@ -22,7 +22,7 @@ export const GROUND_Y = -1.283
  * (JetPlume) fits its cones inside these, so both read them from here.
  */
 export const PETAL = { length: .34, exit: .78 } as const
-export const COLLAR = { reach: .25, exit: .86 } as const
+export const COLLAR = { reach: .06, exit: .86 } as const
 
 const V = THREE.Vector3
 

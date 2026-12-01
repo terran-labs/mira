@@ -60,7 +60,7 @@ export interface GearControls {
   readonly state: string
   /** Short HUD readout, such as "Cord 42 m" or "Holding Bot 3". */
   readonly status?: string
-  /** 0 to 1, for sound: Grapple tension, Plasma Thunder charge, Yoink 1 while holding. Read live. */
+  /** 0 to 1, for sound and ring gauge: Grapple length share, Plasma Thunder charge, Yoink 1 while holding. Read live. */
   readonly level?: number
   /** Only the actions that apply in this state, in display order. */
   readonly actions: readonly GearAction[]
@@ -229,7 +229,7 @@ export class GearRack implements System {
     if (!sys || (gear !== 'bungee' && gear !== 'yoink' && gear !== 'red')) return Object.freeze(base)
     return Object.freeze(Object.defineProperty(base, 'level', {
       enumerable: true,
-      get: gear === 'bungee' ? () => sys.bungee.tension
+      get: gear === 'bungee' ? () => sys.bungee.lengthRatio
         : gear === 'yoink' ? () => (sys.yoink.holding !== null ? 1 : 0)
           : () => Math.max(0, sys.bigRed.charge),
     }) as GearControls)

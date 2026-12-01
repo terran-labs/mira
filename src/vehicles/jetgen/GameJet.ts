@@ -1,7 +1,6 @@
 import * as THREE from 'three/webgpu'
-import { MK2_FITTINGS, SHIPPED_JET, VANGUARD_EYE } from './shipped'
+import { MK2_EYE, MK2_FITTINGS, SHIPPED_JET } from './shipped'
 import { JetPlume } from './JetPlume'
-import { JetTailLights } from './JetTailLights'
 import { NextJet } from './NextJet'
 import { buildJetSilhouette } from './JetSilhouette'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
@@ -38,10 +37,9 @@ export class GameJet {
   /** Uniform scale from the design to jet.length (./size.ts), applied to the whole model. */
   readonly size = jetScale()
   /** The pilot's eye in the jet's frame, at this size. Known without building the close model. */
-  readonly eye = new THREE.Vector3(...VANGUARD_EYE).multiplyScalar(this.size)
+  readonly eye = new THREE.Vector3(...MK2_EYE).multiplyScalar(this.size)
   /** Thrust cones behind the nozzles and under the hover ports: one draw, shown at every level. */
   readonly plume = new JetPlume(MK2_FITTINGS)
-  readonly tailLights = new JetTailLights()
   private nearModel?: NextJet
   private readonly mediumModels: [NextJet | undefined, NextJet | undefined] = [undefined, undefined]
   private farModel?: ReturnType<typeof buildJetSilhouette>
@@ -57,7 +55,7 @@ export class GameJet {
   private detachDetail = () => {}
   private attached = false
 
-  constructor() { this.object.scale.setScalar(this.size); this.plume.setColor(this.accent); this.object.add(this.plume.mesh, this.tailLights.mesh) }
+  constructor() { this.object.scale.setScalar(this.size); this.plume.setColor(this.accent); this.object.add(this.plume.mesh) }
 
   /** Close model: full cockpit, animated gear and vectoring petals. Built on first use. */
   get near(): NextJet {
@@ -133,7 +131,7 @@ export class GameJet {
    *   there, critically damped (jet.plumeEase, jet.vectorEase), so a change of throttle, stick or
    *   mode never snaps. Without it they are set at once.
    */
-  update(gear: number, throttle: number, controls?: THREE.Vector3, hover = gear >= .5, dt?: number): void {
+  update(gear: number, throttle: number, controls?: THREE.Vector3, hover = gear >= .5, dt?: number, grounded = false, wash?: { pitch: number; rollYaw: number; lift: number }): void {
     this.gear = gear; this.throttle = throttle
     if (controls) this.controls.copy(controls)
     const time = dt === undefined ? 0 : jetVectorEase.value, step = Math.max(0, Math.min(dt ?? 0, .1))
@@ -141,7 +139,22 @@ export class GameJet {
       criticalEase(this.steering[0], this.controls.x, time, step),
       criticalEase(this.steering[1], this.controls.y, time, step),
       criticalEase(this.steering[2], this.controls.z, time, step))
-    this.plume.set(throttle, hover, dt)
+    if (hover) {
+      const steer = wash ? Math.min(1, Math.abs(wash.pitch) * .65 + Math.abs(wash.rollYaw) * .55) : 0
+      const drive = grounded ? Math.max(throttle, steer) : Math.max(throttle, steer * .5)
+      this.plume.set(drive, true, dt, grounded)
+      if ((grounded && drive <= .01) || !wash) this.plume.setPortPush(0, 0, 0, 0)
+      else {
+        const liftBias = THREE.MathUtils.clamp((wash.lift - .5) * 1.1, -.55, .7)
+        const front = THREE.MathUtils.clamp(liftBias - wash.pitch * .85, -.85, 1.4)
+        const rearR = THREE.MathUtils.clamp(liftBias + wash.pitch * .8 - wash.rollYaw * .65, -.85, 1.4)
+        const rearL = THREE.MathUtils.clamp(liftBias + wash.pitch * .8 + wash.rollYaw * .65, -.85, 1.4)
+        this.plume.setPortPush(front, rearR, rearL, 0)
+      }
+    } else {
+      this.plume.set(throttle, false, dt, grounded)
+      this.plume.setPortPush(0, 0, 0, 0)
+    }
     this.show()
   }
 
@@ -150,7 +163,8 @@ export class GameJet {
     this.gear = this.throttle = 0
     this.controls.set(0, 0, 0); this.steered.set(0, 0, 0)
     for (const s of this.steering) s.x = s.v = 0
-    this.plume.set(0, true)
+    this.plume.set(0, true, undefined, true)
+    this.plume.setPortPush(0, 0, 0, 0)
     this.plume.mesh.visible = true
     if (this.nearModel && this.level !== 0) this.poseNear(this.nearModel)
     if (this.level !== 0 || this.nearModel) this.show()
@@ -193,7 +207,7 @@ export class GameJet {
   }
 
   dispose(): void {
-    this.tailLights.dispose(); this.plume.dispose(); this.detachDetail(); this.nearModel?.dispose(); this.mediumModels.forEach(j => j?.dispose())
+    this.plume.dispose(); this.detachDetail(); this.nearModel?.dispose(); this.mediumModels.forEach(j => j?.dispose())
     this.farModel?.material.dispose()
   }
 }

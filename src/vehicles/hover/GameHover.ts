@@ -3,6 +3,7 @@ import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
 import { HoverBody, type HoverSpec } from './HoverBody'
 import { HOVER_EYE } from './kit'
+import { LOWWING, LOWWING_EYE } from './lowwing'
 import { JetPlume, createPlumeGeometry, shareable } from '../jetgen/JetPlume'
 import { defineParam } from '../../../shared/params'
 import { criticalEase as ease } from '../damp'
@@ -75,7 +76,7 @@ export class GameHover {
   readonly object = new THREE.Group()
   readonly levels: [HoverBody, HoverBody, HoverBody]
   /** The driver's eye in the craft's frame. */
-  readonly eye = new THREE.Vector3(...HOVER_EYE)
+  readonly eye: THREE.Vector3
   /** Bounds of the close model in the craft's frame, for the collision hull and clearance guard. */
   readonly bounds = new THREE.Box3()
   private level: 0 | 1 | 2 = 0
@@ -104,6 +105,7 @@ export class GameHover {
   }
 
   constructor(readonly design: HoverSpec) {
+    this.eye = new THREE.Vector3(...(design.id === LOWWING.id ? LOWWING_EYE : HOVER_EYE))
     this.levels = [new HoverBody(design, 0, true), new HoverBody(design, 1, true), new HoverBody(design, 2, true)]
     markReducedShowroomDetail(this.levels[1].object)
     this.object.add(...this.levels.map(h => h.object))
@@ -139,15 +141,15 @@ export class GameHover {
    * (`ground`, metres below the hull) and brighten as it comes closer. A craft that is not
    * running shows nothing.
    */
-  private exhaust(throttle: number, running: number, ground: number): void {
+  private exhaust(throttle: number, running: number, ground: number, jumpFlare = 0): void {
     const rearLength = .4 + .55 * throttle
     const rearStrength = (.4 + .95 * throttle) * hoverGlowStrength.value * running
     this.plume.setLook({ hue: hoverGlowHue.value, length: 1, brightness: 1, heat: .08, diamonds: 0, pinch: 0, sheath: .6, flicker: .15, ...HOVER_PORT_LOOK, portSpeed: hoverRingSpeed.value, bob: { rate: hoverRingBobRate.value, spread: hoverRingBobSpread.value, amount: hoverRingBobAmount.value, seed: hoverRingBobSeed.value }, portPulse: hoverPadPulse.value })
     // Four compact pad fields sit directly under the hover pads and compress gently near terrain.
     const near = Math.max(0, Math.min(1, 1 - (ground - 1) / 3))
     const designed = HOVER_SHAPE.port * PORT_RX
-    const reach = Math.min(hoverLiftReach.value, Math.max(.08, ground * .65)) / designed
-    const portStrength = (.45 + .45 * throttle) * (.65 + .35 * near) * hoverLiftStrength.value * running
+    const reach = (Math.min(hoverLiftReach.value, Math.max(.08, ground * .65)) * (1 + .8 * jumpFlare)) / designed
+    const portStrength = (.45 + .45 * throttle) * (.65 + .35 * near) * hoverLiftStrength.value * running * (1 + 1.8 * jumpFlare)
     this.plume.setLevels(rearLength, rearStrength, reach, portStrength)
   }
 
@@ -156,17 +158,17 @@ export class GameHover {
    * hard each pad is pushing this frame (0 at rest). The rear cone eases to throttle and
    * steering and the pads to their push. Only the visible level is touched.
    */
-  update(steer: number, throttle: number, braking: boolean, running = true, dt = 0, ground = 2.5, push?: readonly number[]): void {
+  update(steer: number, throttle: number, braking: boolean, running = true, dt = 0, ground = 2.5, push?: readonly number[], jumpFlare = 0): void {
     const step = Math.max(0, Math.min(dt, .1))
     const eased = Math.max(0, Math.min(1, ease(this.thrust, running ? throttle : 0, hoverThrustEase.value, step)))
     const yaw = ease(this.swing, steer * .35, hoverVectorEase.value, step)
-    this.exhaust(eased, running ? 1 : 0, ground)
+    this.exhaust(eased, running ? 1 : 0, ground, running ? jumpFlare : 0)
     this.plume.setVector(0, yaw, 0)
     const pads = this.pads
     for (let i = 0; i < 4; i++) {
       // Effort beyond holding its share is scaled by the response; a pad carrying less dims, never below -0.7.
-      const p = push?.[i] ?? 0, target = running ? Math.max(-.7, p > 0 ? p * hoverPadResponse.value : p) : 0
-      const time = hoverPadSmoothing.value * (target > pads[i] ? 1 : 3)
+      const p = (push?.[i] ?? 0) + 2.8 * jumpFlare, target = running ? Math.max(-.7, p > 0 ? p * hoverPadResponse.value : p) : 0
+      const time = hoverPadSmoothing.value * (target > pads[i] ? (jumpFlare > .2 ? .25 : 1) : 3)
       if (step > 0) pads[i] += (target - pads[i]) * (1 - Math.exp(-step / time))
     }
     this.plume.setPortPush(pads[0], pads[1], pads[2], pads[3])

@@ -87,6 +87,7 @@ describe('zorb mode stows the vehicle mechanisms', () => {
     // Needs the Jet.ts hunk (gear follows hover mode only while not zorbed). Until it lands,
     // the masked input puts the jet in hover mode and the gear comes down.
     const { h, v, done } = spawn('jet')
+    v.teleport(new THREE.Vector3(0, 200, 0))
     h.step(v, 50)
     v.input.special = true; h.step(v, 100)
     expect(gear(v)).toBe(0)

@@ -84,7 +84,7 @@ const GUARD_EDGE = 120
  * centred 0.783 m under the origin). The hovercraft's is where its four repulsor pads balance
  * its weight with the default pad settings (Hovercraft.ts); it has no height setting of its own.
  */
-export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: 2.13, tank: .69 }
+export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: .87, tank: .69 }
 
 /**
  * While true, every vehicle keeps its close look whatever the camera's distance. Leaving a world
@@ -530,7 +530,14 @@ export abstract class Vehicle implements System {
     const q = this.cockpitQuat.slerpQuaternions(this.prevQuat, this.currQuat, alpha)
     return this.drawnCentre(alpha, out).add(local.applyQuaternion(q))
   }
+  /** The vehicle's centre of mass as `update` draws it at blend `alpha`, written into `out`. */
+  drawnCom(alpha: number, out: THREE.Vector3): THREE.Vector3 {
+    const com = this.body.localCom()
+    const q = this.cockpitQuat.slerpQuaternions(this.prevQuat, this.currQuat, alpha)
+    return this.drawnCentre(alpha, out).add(this.comScratch.set(com.x, com.y, com.z).applyQuaternion(q))
+  }
   private readonly cockpitScratch = new THREE.Vector3()
+  private readonly comScratch = new THREE.Vector3()
   private readonly cockpitQuat = new THREE.Quaternion()
 
   /**

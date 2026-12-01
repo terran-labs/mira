@@ -117,6 +117,12 @@ export const JET_PRESETS = definePresets('Jet', [
 export const JET_LIFT_KEYS: 1 | -1 = 1
 /** Seconds between two taps of E or Q that latch the flight throttle at full or idle. */
 export const jetDoubleTap = defineParam<number>({ id: 'jet.doubleTap', label: 'Throttle latch double-tap window (s)', group: 'Jet', scope: 'client', default: .3, min: .15, max: .6, step: .01 })
+/** Hover mode yaw torque factor per kilogram (doubled from 4 so hover turning stays nimble). */
+export const jetHoverYaw = defineParam<number>({ id: 'jet.hoverYaw', label: 'Hover yaw rate', group: 'Jet', scope: 'world', default: 8, min: 1, max: 20, step: .5 })
+/** Height above ground at which jet landing gear deploys at low speed or in hover (metres). */
+export const jetGearDeployHeight = defineParam<number>({ id: 'jet.gearDeployHeight', label: 'Gear deploy height (m)', group: 'Jet', scope: 'world', default: 8, min: 2, max: 30, step: .5 })
+/** Forward trajectory lookahead (s) that deploys landing gear before intersecting terrain. */
+export const jetGearLookahead = defineParam<number>({ id: 'jet.gearLookahead', label: 'Gear landing lookahead (s)', group: 'Jet', scope: 'world', default: 2.5, min: .5, max: 6, step: .1 })
 const clamp = THREE.MathUtils.clamp
 const lerp = (a:number,b:number,t:number)=>THREE.MathUtils.lerp(a,b,clamp(t,0,1))
 /** Hover self-righting torque per degree of tilt per kg, with a small-angle floor. */
@@ -132,6 +138,51 @@ const RIGHTING_SCRATCH = new THREE.Vector3()
 export function hoverRightingTorque(up: THREE.Vector3, mass: number, out = new THREE.Vector3()): THREE.Vector3 {
   const deg = Math.max(HOVER_RIGHTING_MIN_DEG, up.angleTo(WORLD_UP) * 180 / Math.PI)
   return out.crossVectors(up, WORLD_UP).multiplyScalar(deg * HOVER_RIGHTING_PER_MASS * mass)
+}
+
+export interface JetGearQuery {
+  hoverMode: boolean
+  zorbed: boolean
+  gearContact: boolean
+  deployed: boolean
+  size: number
+  position: { x: number; y: number; z: number }
+  velocity: { x: number; y: number; z: number }
+  terrain: Pick<Terrain, 'heightAt'>
+  deployHeight?: number
+  lookahead?: number
+}
+
+/**
+ * Intelligent landing gear rule across hover and flight modes: stay stowed well above ground,
+ * stay down while in ground contact, deploy near terrain or when a descending/forward trajectory
+ * will intersect terrain within the lookahead horizon.
+ */
+export function shouldDeployJetGear(q: JetGearQuery): boolean {
+  if (q.zorbed) return false
+  if (q.gearContact) return true
+  const clearance = q.position.y - q.terrain.heightAt(q.position.x, q.position.z)
+  const deployH = Math.max(2.5 * q.size, q.deployHeight ?? jetGearDeployHeight.value)
+  const retractH = deployH + 3
+  const horizSpeed = Math.hypot(q.velocity.x, q.velocity.z)
+  if (q.hoverMode || horizSpeed <= 35) {
+    if (clearance <= (q.deployed ? retractH : deployH)) return true
+  } else {
+    if (clearance <= (q.deployed ? 4.5 * q.size : 3.5 * q.size) && q.velocity.y <= 1) return true
+  }
+  const speed = Math.hypot(q.velocity.x, q.velocity.y, q.velocity.z)
+  if (speed > 0.5 && (q.velocity.y < -0.5 || clearance <= 45)) {
+    const horizon = (q.lookahead ?? jetGearLookahead.value) * (q.deployed ? 1.15 : 1)
+    const margin = (q.deployed ? 2.5 : 1.8) * q.size
+    for (let i = 1; i <= 6; i++) {
+      const t = (i / 6) * horizon
+      const px = q.position.x + q.velocity.x * t
+      const py = q.position.y + q.velocity.y * t
+      const pz = q.position.z + q.velocity.z * t
+      if (py - q.terrain.heightAt(px, pz) <= margin) return true
+    }
+  }
+  return false
 }
 const hullVertices = new Float32Array([-1.086619, -0.316382, -1.978747, 0.0, 0.543169, -2.110775, 0.0, -0.324233, -3.398361, 0.0, 0.482615, 1.50864, -3.851598, 0.125607, 1.143191, 0.0, -0.589476, -2.522558, 0.0, -0.636839, 0.479384, 0.0, -0.166176, 2.98234, -2.551439, 0.855675, 3.431675, 1.086619, -0.316382, -1.978747, 3.851598, 0.125607, 1.143191, 2.551439, 0.855675, 3.431675])
 /** The main nozzle, where flight thrust acts, at the design size (scaled by the jet's size). */
@@ -353,7 +404,9 @@ export class Jet extends Vehicle {
     const vector=this.vectorBuf.copy(this.smoothed).multiplyScalar(jetVectorResponse.value)
     // Keep source force equations; scale digital control authority for demo keyboard use.
     if(!this.hoverMode){input.x*=jetControlResponse.value;input.y*=jetControlResponse.value;input.w*=jetControlResponse.value}
-    this.gearAmount=clamp(this.gearAmount+(this.hoverMode&&!this.zorbed?dt:-dt),0,1)
+    const posNow=this.body.translation(),velNow=this.body.linvel(),prevGearContact=this.gearAmount>0&&this.gearHasContact()
+    const wantGear=shouldDeployJetGear({hoverMode:this.hoverMode,zorbed:this.zorbed,gearContact:prevGearContact,deployed:this.gearAmount>=0.5,size:this.size,position:posNow,velocity:velNow,terrain:this.terrain})
+    this.gearAmount=clamp(this.gearAmount+(wantGear?dt:-dt),0,1)
     // The materializer holds the body kinematically; observe its flag before returning.
     if(this.object.userData.materializing)this.releaseHoverHold()
     // Reshape the gear collider only while the gear moves. Replacing the shape every step made
@@ -416,7 +469,7 @@ export class Jet extends Vehicle {
       // terra.jet.prefab: hoverThrustFactor=2, hoverSteerFactor=4, hoverAngDrag=2.
       this.body.addForce(this.vBuf5.copy(up).multiplyScalar(input.z*2*weight),true)
       this.body.addTorque(hoverRightingTorque(up,mass,RIGHTING_SCRATCH),true)
-      torque(input.y*mass*4,clamp(input.x+input.w,-1,1)*mass*4,-input.x*mass*4)
+      torque(input.y*mass*4,clamp(input.x+input.w,-1,1)*mass*jetHoverYaw.value,-input.x*mass*4)
       drag=jetHoverDrag.value*speed*(this.input.brakes?7:1)
       angularDrag=this.input.brakes?10:2
     }else{
@@ -566,7 +619,10 @@ export class Jet extends Vehicle {
     const i=this.input,still=this.zorbed||this.object.userData.materializing===true
     this.controlTarget.set(still?0:clamp(-i.y,-1,1),still?0:clamp(i.x,-1,1),still?0:clamp(this.hoverMode?i.x+i.w:i.w,-1,1))
     this.controls.lerp(this.controlTarget,1-Math.exp(-dt*CONTROL_GLIDE))
-    this.model.update(this.gearAmount, Math.max(0, this.smoothed.z), this.controls, this.hoverMode, dt)
+    const posNow=this.body.translation()
+    const grounded=this.wheelsGrounded>0||(this.hoverMode&&!this.zorbed&&this.gearAmount>.5&&this.smoothed.z<=.01&&posNow.y-this.terrain.heightAt(posNow.x,posNow.z)<=1.65*this.size)
+    const wash=still?{pitch:0,rollYaw:0,lift:0}:{pitch:clamp(this.smoothed.y,-1,1),rollYaw:clamp(this.smoothed.x+.5*this.smoothed.w,-1,1),lift:clamp(this.smoothed.z,0,1)}
+    this.model.update(this.gearAmount,still?0:Math.max(0,this.smoothed.z),this.controls,this.hoverMode,dt,grounded,wash)
     // A ball carries its vehicle; even idle thrust must stay dark inside it before sampling water outlets.
     this.model.plume.mesh.visible = !this.zorbed
     // Under water each thruster turns to a propulsor as it goes under (issue 81).

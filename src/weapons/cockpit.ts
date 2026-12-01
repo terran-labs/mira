@@ -9,8 +9,8 @@
  */
 import * as THREE from 'three/webgpu'
 
-/** The cockpit centre sits this far below the driver's eye, metres. */
-export const COCKPIT_BELOW_EYE = 0.15
+/** The cockpit centre aligns with the driver's eye, metres. */
+export const COCKPIT_BELOW_EYE = 0
 
 const cockpits = new Map<number, (out: THREE.Vector3) => THREE.Vector3>()
 

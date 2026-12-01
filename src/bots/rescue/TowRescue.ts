@@ -169,7 +169,7 @@ export class TowRescue {
         this.brake(input)
         if (this.inPhase > BRACE_S) { this.gear.fire(this.stuck); return this.set('fire') }
         return this.phase
-      case 'fire':
+      case 'fire': {
         this.brake(input)
         this.gear.reel(this.stuck)
         if (this.gear.attachedTo(this.stuck)) {
@@ -181,6 +181,7 @@ export class TowRescue {
         }
         if (this.inPhase > HOOK_WAIT_S && !this.gear.flying()) return this.retry()
         return this.phase
+      }
       case 'tow': {
         if (!this.gear.attachedTo(this.stuck)) return this.retry()
         // The grapple pulls both ends alike, so reeling all the way in would drag the rescuer
@@ -195,7 +196,8 @@ export class TowRescue {
         const waterClose = wheeled && (this.wet(here.x, here.z) || this.wet(here.x + toward.x * 5, here.z + toward.z * 5))
         if (span > MIN_SPAN && !waterClose) this.gear.reel(this.stuck); else this.gear.hold(this.stuck)
         const a = this.anchor()
-        this.drive(input, dt, a.x + this.pull.x * 30, a.z + this.pull.z * 30, 6)
+        if (this.rescuer.kind === 'hovercraft') this.drive(input, dt, a.x + this.pull.x * 40, a.z + this.pull.z * 40, 24, undefined, true)
+        else this.drive(input, dt, a.x + this.pull.x * 30, a.z + this.pull.z * 30, 6)
         if (this.options.kind === 'flipped') this.rightingTorque(dt)
         if (this.free(dt)) { this.gear.release(this.stuck); return this.set('ease') }
         // Keep pulling while it is coming: every few seconds of real progress along the pull
@@ -341,9 +343,9 @@ export class TowRescue {
     this.stuck.body.applyTorqueImpulse({ x: tx * force * dt, y: ty * force * dt, z: tz * force * dt }, true)
   }
 
-  private drive(input: InputState, dt: number, x: number, z: number, speed: number, stopWithin?: number): void {
+  private drive(input: InputState, dt: number, x: number, z: number, speed: number, stopWithin?: number, noReverse?: boolean): void {
     this.goal.x = x; this.goal.z = z; this.goal.speed = speed; this.goal.stopWithin = stopWithin
-    this.goal.noReverse = undefined; this.goal.altitude = this.rescuer.kind === 'jet' ? 4 : undefined
+    this.goal.noReverse = noReverse; this.goal.altitude = this.rescuer.kind === 'jet' ? 4 : undefined
     this.pilot.drive(this.goal, input, dt)
   }
 

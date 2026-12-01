@@ -376,8 +376,8 @@ export class TouchControls {
     const special = this.element.querySelector<HTMLButtonElement>('[data-action="special"]')
     if (special) {
       // The Liquid Glass press gathers a button's text into one label (src/fx/post/GlassPress.ts): write into it when it is there.
-      (special.querySelector('.glass-press-label') ?? special).textContent = kind === 'jet' ? 'MODE' : 'WINGS'
-      special.hidden = kind === 'hovercraft'
+      (special.querySelector('.glass-press-label') ?? special).textContent = kind === 'jet' ? 'MODE' : kind === 'hovercraft' ? 'HOP' : 'WINGS'
+      special.hidden = kind === 'tank'
     }
   }
   set enabled(value: boolean) {
@@ -418,7 +418,7 @@ export class TouchControls {
     const cord = Boolean(this.gear?.attached())
     for (const button of this.cordButtons) if (button.hidden === cord) button.hidden = !cord
     // Inside the Zorb the wings are stowed, so the button shows them off; pressing it closes the ball and opens them.
-    this.specialButton?.setAttribute('aria-pressed', String(this.input.state.special && !this.input.state.zorb))
+    this.specialButton?.setAttribute('aria-pressed', String(this.kind !== 'hovercraft' && this.input.state.special && !this.input.state.zorb))
     this.zorbButton?.setAttribute('aria-pressed', String(this.input.state.zorb))
   }
   private flipReady = false

@@ -125,10 +125,13 @@ describe('gear controls', () => {
       expect(c.level).toBe(0)
 
       expect(s.bungee.launch(AT_OTHER)).toBe(true)
+      s.step()
       c = s.rack.controls()
       expect(c.state).toBe('flying')
       expect(ids(c)).toEqual(['release'])
       expect(c.status).toBeUndefined()
+      expect(c.level).toBeCloseTo(s.bungee.lengthRatio, 6)
+      expect(c.level).toBeGreaterThan(0)
 
       for (let i = 0; i < 100 && s.bungee.mine?.hook; i++) s.step()
       c = s.rack.controls()
@@ -136,7 +139,8 @@ describe('gear controls', () => {
       expect(ids(c)).toEqual(['reelIn', 'payOut', 'release'])
       expect(c.actions.map(a => a.hold)).toEqual([true, true, false])
       expect(c.status).toMatch(/^Cord \d+ (m|ft)$/)
-      expect(c.level).toBeGreaterThanOrEqual(0)
+      expect(c.level).toBeCloseTo(s.bungee.lengthRatio, 6)
+      expect(c.level).toBeGreaterThan(0)
       expect(c.level).toBeLessThanOrEqual(1)
       // Same rounded length, same object.
       expect(s.rack.controls()).toBe(c)

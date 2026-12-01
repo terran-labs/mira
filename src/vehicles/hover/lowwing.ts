@@ -35,8 +35,9 @@ export interface DuctDesign extends HullShape {
 }
 
 
+export const LOWWING_EYE: [number, number, number] = [0, .82, -.63]
 export const DUCT_BASE = { shoulder: 1, waist: 1, rear: 1, nose: .54, reach: 0, deck: 1, box: 0, tail: .9, blade: 1, vent: 1, coaming: .09, canopy: { z0: -1.37, z1: .43, width: .55, bulge: .43 } }
-export const LOWWING: DuctDesign = { ...DUCT_BASE, id: 'h4-low', name: 'Lowwing', notes: 'No pylon: the wing lies on the duct cowl and its tips dip to meet the rear quarters. The lowest and cleanest of the five.', paint: 0x15191e, accent: 0x38f5a0, waist: .92, deck: .96, rear: 1.02, canopy: { z0: -1.37, z1: .43, width: .55, bulge: .47 }, head: 'visor', duct: 'slot', wing: 'low', stripe: true, chine: 'accent' }
+export const LOWWING: DuctDesign = { ...DUCT_BASE, id: 'h4-low', name: 'Lowwing', notes: 'No pylon: the wing lies on the duct cowl and its tips dip to meet the rear quarters. The lowest and cleanest of the five.', paint: 0x15191e, accent: 0x38f5a0, waist: .92, deck: .96, rear: 1.02, canopy: { z0: -1.37, z1: .43, width: .55, bulge: .60 }, head: 'visor', duct: 'slot', wing: 'low', stripe: true, chine: 'accent' }
 
 export function buildDuctHover(d: DuctDesign, detail: number): HoverBuild {
   const b = new Builder(detail), hull = hoverHull(d)
@@ -57,7 +58,7 @@ export function buildDuctHover(d: DuctDesign, detail: number): HoverBuild {
 
   // Cockpit, and the coaming that lifts the deck to meet it.
   const c = d.canopy
-  b.cockpit(c.z0, c.z1, c.width, HOVER_EYE, { bulge: c.bulge, rim: .022, floor: .65 })
+  b.cockpit(c.z0, c.z1, c.width, d.id === LOWWING.id ? LOWWING_EYE : HOVER_EYE, { bulge: c.bulge, rim: .022, floor: .65 })
   if (near) {
     // The opening's outline, as the shape kit draws it: half width and skin height at its edge.
     const outline = (z: number) => {

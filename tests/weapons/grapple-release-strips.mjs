@@ -96,7 +96,7 @@ try {
       await page.evaluate(() => window.__freeze(true))
     } else {
       await page.evaluate(() => {
-        window.mira.params.set('bungee.length', 120)
+        window.mira.params.set('bungee.length', 300)
         const s = window.mira, n = window.miraNet, a = s.player.body.translation(), b = s.bots.vehicles[0].body.translation()
         n.gear.select('bungee')
         return n.bungee.launch([b.x - a.x, b.y - a.y - 1.1, b.z - a.z])

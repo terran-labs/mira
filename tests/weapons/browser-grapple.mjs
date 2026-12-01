@@ -72,7 +72,7 @@ try {
         await attached(); await page.waitForTimeout(1200)
       })
       await counted('severed', async () => { await act(`${B} b.letGo('severed')`); await page.waitForTimeout(1500) })
-      await counted('miss', async () => { await act(`${B} s.params.set('bungee.length', 25); b.launch([fz, 0.12, -fx])`); await page.waitForTimeout(2500); await act("window.mira.params.set('bungee.length', 120)") })
+      await counted('miss', async () => { await act(`${B} s.params.set('bungee.length', 25); b.launch([fz, 0.12, -fx])`); await page.waitForTimeout(2500); await act("window.mira.params.set('bungee.length', 300)") })
       // The landing marker while aiming: the aim follows the chase camera (as it does with the
       // cursor captured, or the touch aim stick held), which looks down past the car at the
       // ground; the marker must show where the hook would land.

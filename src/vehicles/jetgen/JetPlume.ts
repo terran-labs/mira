@@ -95,7 +95,7 @@ export interface PlumeShape {
  * throttle draws 1.3 of it (the owner: full throttle should look about as half did at twice this).
  */
 const MAIN_LENGTH = 8
-const JET_SHAPE: PlumeShape = { main: MAIN_LENGTH, port: 5.5, ports: 'cone' }
+const JET_SHAPE: PlumeShape = { main: MAIN_LENGTH, port: 2.2, ports: 'frustum', portWidth: [.76, 1.04] }
 /** The soft outer sheath round each rear cone: its width against the core, and its length. */
 const SHEATH_WIDTH = 1.8, SHEATH_LENGTH = .8
 
@@ -145,7 +145,7 @@ export interface ThrusterLook {
   dayContrast?: number
 }
 /** The jet's: violet, with shock diamonds. Hue, length, brightness and heat come from the registry. */
-const JET_LOOK = { diamonds: 4.5, pinch: .3, sheath: .45, flicker: 1, portRings: 4.5, portSpeed: 0, portSolid: 1, portSharp: 6 }
+const JET_LOOK = { diamonds: 4.5, pinch: .3, sheath: .45, flicker: 1, portRings: 2, portSpeed: 0, portSolid: 0, portSharp: 16, portFade: 2.6, portPulse: 2.2 }
 /**
  * One material for every jet's plume: a shockwave cone. A bright core, purple with violet-white
  * shock diamonds that pinch it down its length, white hot at the nozzle, inside a soft violet
@@ -233,7 +233,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const dayFactor: N = smoothstep(.35, .95, hotExp)
   const dayBoost: N = dayFactor.mul(look4.y)
   const deepTint: N = mix(vec3(deep), vec3(deepDay), dayBoost.min(1))
-  const length: N = mix(state.x, state.z, port).mul(lengthParam).mul(nacelleLength).mul(mix(float(1), under.x, sub))
+  const length: N = mix(state.x, state.z, port).mul(lengthParam).mul(nacelleLength).mul(mix(float(1), under.x, sub)).mul(float(1).add(clamp(push, -.75, 1.2).mul(.45).mul(port)))
   const strength: N = mix(state.y, state.w, port).mul(nacellePower)
   const along: N = where.x
   // Each band bobs about its place at its own rate and phase, hashed from the band's index along
@@ -302,10 +302,11 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   // behind it most, with fast streaks of turbulence along it.
   const energy: N = clamp(strength.mul(brightness), 0, 2)
   const rim: N = float(1).sub(facing).pow(1.5), wake: N = float(1).sub(along).pow(1.3)
-  const streak: N = sin(along.mul(40).sub(time.mul(30)).add(angle.mul(5))).mul(.5).add(.5).pow(4)
+  const accelAlong: N = along.add(.03).pow(.52)
+  const streak: N = sin(accelAlong.mul(44).sub(time.mul(26)).add(angle.mul(5))).mul(.5).add(.5).pow(4)
   // Bubbles carried along it: cells round and along the jet, about half holding one bubble
   // each (more with thruster.underwaterBubbles), drawn as a bright rim round a clear middle.
-  const cells: N = vec2(angle.mul(7 / (Math.PI * 2)), reach.mul(7).sub(time.mul(6)))
+  const cells: N = vec2(angle.mul(7 / (Math.PI * 2)), accelAlong.mul(full).mul(8.5).sub(time.mul(6.5)))
   const cell: N = floor(cells), inCell: N = fract(cells).sub(.5)
   const seed: N = cell.x.mul(12.9898).add(cell.y.mul(78.233)).add(portSeed.mul(37.7)).add(side.mul(5.3)).add(sheath.mul(2.1))
   const b1: N = fract(sin(seed).mul(43758.5453)), b2: N = fract(sin(seed.add(1.7)).mul(24634.6345)), b3: N = fract(sin(seed.add(3.1)).mul(12345.678))
@@ -519,15 +520,18 @@ export class JetPlume implements ThrusterOutletSource {
    * A visible idle glow at rest, a strong cone under lift or thrust, a flare near full throttle.
    * Every cone grows in width and height with throttle as well as in length (jet.plumeWidthIdle).
    */
-  set(throttle: number, hover: boolean, dt?: number): void {
+  set(throttle: number, hover: boolean, dt?: number, grounded = false): void {
     this.setLook()
     const t = Math.min(1, Math.max(0, throttle)), flare = Math.max(0, (t - .85) / .15)
     const length = .3 + .7 * t + .3 * flare, strength = .35 + 1.1 * t + .6 * flare
     const idle = jetPlumeWidthIdle.value, width = idle + (1 - idle) * t
-    // The rear nozzles idle in hover; the belly ports are shut in flight.
+    // In hover the rear nozzles stay off and grounded idle hover extinguishes the belly ports;
+    // in flight the belly ports are shut.
     const tgt = this.targetScratch
-    if (hover) { tgt[0] = .3; tgt[1] = .3; tgt[2] = length; tgt[3] = strength; tgt[4] = idle; tgt[5] = width }
-    else { tgt[0] = length; tgt[1] = strength; tgt[2] = .3; tgt[3] = 0; tgt[4] = width; tgt[5] = idle }
+    if (hover) {
+      const off = grounded && t <= .01
+      tgt[0] = 0; tgt[1] = 0; tgt[2] = off ? 0 : length; tgt[3] = off ? 0 : strength; tgt[4] = idle; tgt[5] = width
+    } else { tgt[0] = length; tgt[1] = strength; tgt[2] = .3; tgt[3] = 0; tgt[4] = width; tgt[5] = idle }
     const time = dt === undefined || !this.easedOnce ? 0 : jetPlumeEase.value
     this.easedOnce = true
     const step = Math.max(0, Math.min(dt ?? 0, .1))

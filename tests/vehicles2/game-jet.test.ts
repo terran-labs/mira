@@ -26,15 +26,15 @@ describe('approved Mk2 game model', () => {
       jet.update(gear, .8, new THREE.Vector3(.8, -.3, -.5))
       for (const level of [0, 1, 2] as const) {
         jet.setLevel(level)
-        // Base model budget, then the plume and the fitted tail lights, one draw each whatever their size.
-        jet.plume.mesh.visible = false; jet.tailLights.mesh.visible = false
+        // Base model budget, then the plume, one draw whatever its size.
+        jet.plume.mesh.visible = false
         const cost = visibleCost(jet.object)
-        jet.plume.mesh.visible = true; jet.tailLights.mesh.visible = true
+        jet.plume.mesh.visible = true
         expect(cost.triangles).toBeLessThanOrEqual([12000, 2800, 500][level])
         // Medium: body and glass (the throat is lit by the plume), plus the moving ring surfaces and the petals with the
         // boom collars, which must still be seen to move at that distance.
         expect(cost.draws).toBeLessThanOrEqual([9, 5, 1][level])
-        expect(visibleCost(jet.object).draws - cost.draws).toBe(2)
+        expect(visibleCost(jet.object).draws - cost.draws).toBe(1)
       }
     }
     for (const y of jet.near.footHeights()) expect(y).toBeCloseTo(GROUND_Y, 2)
@@ -79,15 +79,12 @@ describe('approved Mk2 game model', () => {
 
 it('shares fixed jet resources across concurrent actors and retains them when all leave', () => {
   const a = new GameJet(), b = new GameJet()
-  const tail = a.tailLights.mesh, plume = a.plume.mesh, far = a.far
-  const shared = [tail.geometry, tail.material as THREE.Material, plume.geometry, plume.material as THREE.Material, far.geometry]
+  const plume = a.plume.mesh, far = a.far
+  const shared = [plume.geometry, plume.material as THREE.Material, far.geometry]
   let disposals = 0
   const recordDisposal = () => { disposals++ }
   for (const resource of shared) resource.addEventListener('dispose', recordDisposal)
 
-  expect(b.tailLights.mesh).not.toBe(tail)
-  expect(b.tailLights.mesh.geometry).toBe(tail.geometry)
-  expect(b.tailLights.mesh.material).toBe(tail.material)
   expect(b.plume.mesh.geometry).toBe(plume.geometry)
   expect(b.plume.mesh.material).toBe(plume.material)
   expect(b.far.geometry).toBe(far.geometry)
@@ -104,13 +101,10 @@ it('shares fixed jet resources across concurrent actors and retains them when al
   expect(b.far.material.color.getHex()).toBe(b.design.paint)
 
   a.dispose()
-  expect(b.tailLights.mesh.parent).toBe(b.object)
   expect(disposals).toBe(0)
   b.dispose()
   expect(disposals).toBe(0)
   const later = new GameJet()
-  expect(later.tailLights.mesh.geometry).toBe(tail.geometry)
-  expect(later.tailLights.mesh.material).toBe(tail.material)
   expect(later.plume.mesh.geometry).toBe(plume.geometry)
   expect(later.plume.mesh.material).toBe(plume.material)
   expect(later.far.geometry).toBe(far.geometry)
@@ -157,7 +151,7 @@ it('builds a detail level only when it is first shown', () => {
   jet.setLevel(2); jet.update(0, 0); expect(jet.near.gearAmount).toBe(1)
   jet.setLevel(0); expect(jet.near.gearAmount).toBe(0)
   let visible = 0
-  for (const o of jet.object.children) if (o.visible && o !== jet.plume.mesh && o !== jet.tailLights.mesh && (o instanceof THREE.Mesh || o.children.length)) visible++
+  for (const o of jet.object.children) if (o.visible && o !== jet.plume.mesh && (o instanceof THREE.Mesh || o.children.length)) visible++
   expect(visible).toBe(1)
   jet.dispose()
 })
@@ -279,14 +273,17 @@ describe('Mk2 thrust plume', () => {
     b.pieces.forEach(q => q.geometry.dispose()); b.flaps.forEach(f => f.geometry.dispose()); jet.dispose()
   })
 
-  it('glows at idle, grows with throttle, flares at full, and follows hover or flight', () => {
+  it('cuts idle flames when grounded in hover, stays dark astern in hover, and flares in flight', () => {
     const jet = new GameJet(), v = new THREE.Vector3()
-    jet.update(1, 0, v, true)
+    jet.update(1, 0, v, true, undefined, true)
+    const groundedIdle = jet.plume.levels
+    expect(groundedIdle).toEqual([0, 0, 0, 0])
+    jet.update(1, 0, v, true, undefined, false)
     const idle = jet.plume.levels
-    // Hover at rest: the belly ports show a short glow and the rear nozzles idle.
-    expect(idle[3]).toBeGreaterThan(.3); expect(idle[1]).toBeGreaterThan(.2)
-    jet.update(1, .6, v, true); const lift = jet.plume.levels
-    expect(lift[2]).toBeGreaterThan(idle[2] * 2); expect(lift[3]).toBeGreaterThan(idle[3] * 2)
+    // Hover at rest above ground: the belly ports glow softly and the rear nozzles stay off.
+    expect(idle[0]).toBe(0); expect(idle[1]).toBe(0); expect(idle[3]).toBeGreaterThan(.3)
+    jet.update(1, .6, v, true, undefined, false); const lift = jet.plume.levels
+    expect(lift[1]).toBe(0); expect(lift[2]).toBeGreaterThan(idle[2] * 2); expect(lift[3]).toBeGreaterThan(idle[3] * 2)
     // Flight: the rear cones carry it and the ports are dark.
     jet.update(0, .6, v, false); const cruise = jet.plume.levels
     expect(cruise[3]).toBe(0); expect(cruise[0]).toBeCloseTo(lift[2], 5)
@@ -356,35 +353,33 @@ describe('Mk2 thrust plume', () => {
       frames(fps * 2, false, .9)
       expect(jet.plume.levels[3]).toBeLessThan(.01); expect(jet.plume.levels[0]).toBeGreaterThan(.8)
       frames(fps * 2, true, .4)
-      expect(jet.plume.levels[1]).toBeCloseTo(.3, 2)
+      expect(jet.plume.levels[1]).toBeLessThan(.01)
       jet.dispose()
     }
   })
 })
 
 
-describe('Mk2 fitted tail lights',()=>{
- it('backs both red lenses with housings touching the outer nozzle lips',()=>{
-  const jet=new GameJet(),g=jet.tailLights.mesh.geometry,p=g.attributes.position,mask=g.attributes.tailLens
-  expect(g.index!.count/3).toBe(28)
-  for(const n of MK2_FITTINGS.nozzles.filter(n=>n.x!==0)){
-   const housing=new THREE.Box3(),lens=new THREE.Box3()
-   for(let i=0;i<p.count;i++){
-    const point=new THREE.Vector3().fromBufferAttribute(p,i)
-    if(Math.abs(point.x-n.x)>.2)continue
-    ;(mask.getX(i)>0?lens:housing).expandByPoint(point)
-   }
-   expect(housing.min.y).toBeLessThan(n.y+n.r)
-   expect(housing.max.y).toBeGreaterThan(n.y+n.r)
-   expect(housing.max.z).toBeCloseTo(n.z,5)
-   expect(lens.min.z-housing.max.z).toBeCloseTo(.002,5)
-   expect(lens.min.x).toBeGreaterThan(housing.min.x);expect(lens.max.x).toBeLessThan(housing.max.x)
-   expect(lens.min.y).toBeGreaterThan(housing.min.y);expect(lens.max.y).toBeLessThan(housing.max.y)
-  }
-  const colors=Array.from(g.attributes.color.array)
-  jet.setColors('#00ff00','#0000ff');jet.update(0,1)
-  expect(Array.from(g.attributes.color.array)).toEqual(colors)
-  for(const level of [0,1,2] as const){jet.setLevel(level);expect(jet.tailLights.mesh.visible).toBe(true)}
-  jet.dispose()
- })
+describe('Mk2 thruster overhaul', () => {
+  it('omits external tail light housings, uses short boom collars, soft hover frustums, and 3-point wash', () => {
+    const jet = new GameJet()
+    expect(jet.object.getObjectByName('jet-tail-lights')).toBeUndefined()
+    expect(COLLAR.reach).toBeCloseTo(.06, 5)
+    expect(PETAL.length).toBeCloseTo(.34, 5)
+    const pods = (jet.near as unknown as { pods: { group: THREE.Object3D }[] }).pods
+    const box = new THREE.Box3().setFromObject(pods[0].group)
+    expect(box.max.z - box.min.z).toBeLessThan(.1)
+
+    const uPorts = jet.plume.mesh.userData.thrusterPorts as THREE.Vector4
+    expect(uPorts.z).toBe(0)
+    const uPush = jet.plume.mesh.userData.thrusterPush as THREE.Vector4
+    const ctrl = new THREE.Vector3()
+    jet.update(1, .4, ctrl, true, undefined, false, { pitch: 1, rollYaw: 0, lift: .5 })
+    expect(uPush.x).toBeLessThan(0)
+    expect(uPush.y).toBeGreaterThan(.5)
+    expect(uPush.z).toBeGreaterThan(.5)
+    jet.update(1, .4, ctrl, true, undefined, false, { pitch: 0, rollYaw: 1, lift: .5 })
+    expect(uPush.z).toBeGreaterThan(uPush.y)
+    jet.dispose()
+  })
 })

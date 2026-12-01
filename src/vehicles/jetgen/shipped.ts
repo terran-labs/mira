@@ -24,6 +24,8 @@ export interface JetDesign {
 
 /** The pilot's eye in the Vanguard family: low in the pod, a third of the way along the canopy. */
 export const VANGUARD_EYE: [number, number, number] = [0, .28, -1.6]
+/** Raised cockpit eye for the shipped Mk2 with taller canopy bulge for forward visibility. */
+export const MK2_EYE: [number, number, number] = [0, .42, -1.6]
 
 /** Chined, diamond-section cockpit pod that ends in the round main thruster. */
 const POD = [[-3.5, .04, .02, .02, -.02, 1.3], [-2.6, .34, .16, .12, 0, 1.35], [-1.6, .52, .34, .2, .02, 1.4], [-.4, .68, .44, .28, .03, 1.5], [.9, .7, .44, .3, .04, 1.6], [2.0, .52, .38, .32, .05, 1.9], [2.6, .42, .37, .35, .05, 2.1], [2.95, .39, .37, .37, .05, 2.2], [3.08, .35, .34, .34, .05, 2.2]]
@@ -74,7 +76,7 @@ function build(b: Builder): void {
   const bx = BOOM_X, by = -.03
   b.fuselage(POD, { intakes: INTAKES, exhaust: true })
   // A real cockpit: an opening in the hull, an interior tub and a bubble canopy over the pilot.
-  b.cockpit(-2.9, -.7, .6, VANGUARD_EYE, { bulge: .2 })
+  b.cockpit(-2.9, -.7, .6, MK2_EYE, { bulge: .36 })
   b.body('paint', BOOM, { x: bx, mirror: true, around: 20, exhaust: true })
   b.surf([[.5, 0, -.4, 2.2, .08], [bx, -.02, -.2, 2.0, .08]], { round: false })
   b.surf(WING, { tipFrom: .66, tip: 'accent' })

@@ -377,11 +377,11 @@ export class Lasers implements System {
         this.dropGlow(i)
         continue
       }
-      // Swells fast, then sinks back into the vehicle.
+      // Swells fast, then sinks back into the vehicle; hidden at cockpit camera distance.
       const r = (red ? RED_GLOW_RADIUS : GLOW_RADIUS) * Math.sin(Math.PI * Math.sqrt(t))
       g.mesh.position.copy(this.centre).y += GLOW_LIFT
       g.mesh.scale.setScalar(Math.max(1e-3, r))
-      g.mesh.visible = true
+      g.mesh.visible = !this.game.camera || this.centre.distanceTo(this.game.camera.position) >= 0.6
     }
   }
 
@@ -405,19 +405,19 @@ export class Lasers implements System {
     let len = span
     if (p.tied) {
       if (this.hooks.centreOf?.(p.shooter, alpha, this.centre)) {
+        const cockpitView = Boolean(this.game.camera && this.centre.distanceTo(this.game.camera.position) < 0.45)
         const v = this.look.subVectors(front, this.centre)
         const out = v.length()
         // Through the hold the tail stays on the centre however far out the front is.
         if (p.shown <= HOLD) p.reach = Math.max(p.reach, out)
         const allowed = Math.max(span, p.reach - RETRACT * Math.max(0, p.shown - HOLD))
-        // A front still level with or behind the centre (a replica drawn ahead of where the
-        // shot was fired) would draw the beam backwards: hold it hidden until it is out.
-        if (out < 1e-3 || v.dot(dir) <= 0) {
+        // A front still level with or behind the centre (or inside cockpit near plane) holds hidden until clear.
+        if (out < (cockpitView ? 0.25 : 1e-3) || v.dot(dir) <= 0) {
           mesh.visible = false
           return
         }
         if (out <= allowed) {
-          len = out
+          len = Math.max(1e-3, cockpitView ? out - 0.25 : out)
           dir.copy(v).divideScalar(out)
         } else {
           len = allowed

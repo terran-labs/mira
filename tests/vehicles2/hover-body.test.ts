@@ -7,7 +7,7 @@ import { DETAIL_HYSTERESIS, detailDistances, vehicleDetailNear } from '../../src
 import { presetCell, type QualityLevel } from '../../src/core/quality'
 import { Hovercraft, HOVER_DESIGN } from '../../src/vehicles/Hovercraft'
 import { GameHover } from '../../src/vehicles/hover/GameHover'
-import { R3_EYE } from '../../src/vehicles/hovergen/round3'
+import { LOWWING_EYE } from '../../src/vehicles/hover/lowwing'
 import { R4_DESIGNS } from '../../src/vehicles/hovergen/round4'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
@@ -40,7 +40,7 @@ describe('the generated hovercraft body', () => {
     expect(v.object.userData.cockpit).toBe(true)
     // Its lamps are part of the body, so the shared effects add no lamp spheres of their own.
     expect(v.object.userData.ownLamps).toBe(true)
-    expect(v.ridePosition.position.toArray()).toEqual(R3_EYE)
+    expect(v.ridePosition.position.toArray()).toEqual(LOWWING_EYE)
     // The eye is inside the body and clear of every surface (PATTERN.md rule 3).
     expect(s.bounds.containsPoint(v.ridePosition.position)).toBe(true)
     expect(s.levels[0].cockpitClearance).toBeGreaterThanOrEqual(.25)
@@ -52,8 +52,8 @@ describe('the generated hovercraft body', () => {
     expect(half.x * 2).toBeCloseTo(size.x, 4); expect(half.z * 2).toBeCloseTo(size.z, 4)
     expect(centre.y + half.y).toBeCloseTo(s.bounds.max.y, 4)
     expect(centre.z).toBeCloseTo((s.bounds.min.z + s.bounds.max.z) / 2, 4)
-    // It has the original's mass.
-    expect(v.body.mass()).toBeCloseTo(50)
+    // Default hovercraft mass sits below the buggy so high-speed buggy rams push it cleanly.
+    expect(v.body.mass()).toBeCloseTo(12)
     // Remote copies drop to the reduced model past 30 m and the silhouette past 120 m.
     const visible = () => s.levels.map(l => l.object.visible)
     expect(visible()).toEqual([true, false, false])

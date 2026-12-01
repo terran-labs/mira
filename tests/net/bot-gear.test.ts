@@ -179,7 +179,7 @@ describe('Host-authorized bot gear', () => {
 
   it('checks bot origin and reach using its own state, including bounded claimed speed', () => {
     const { host, guest } = setup()
-    place(host.peer, 400, { bot: true, id: bot, v: [10000, 0, 0] })
+    place(host.peer, 700, { bot: true, id: bot, v: [10000, 0, 0] })
     send(host.peer, fire(1))
     send(host.peer, fire(2, bot, { k: 'pester', to: guest.id }))
     send(host.peer, { type: 'cord', bot, cord: { s: 'on', to: guest.id, r: 20 } })
@@ -225,7 +225,7 @@ describe('Host-authorized bot gear', () => {
   it('forces bot cord corrections to the host too, and expires bots without incoming messages', () => {
     const { host, guest } = setup()
     send(host.peer, { type: 'cord', bot, cord: { s: 'on', to: guest.id, r: 20 } })
-    place(guest.peer, 400)
+    place(guest.peer, 700)
     send(host.peer, { type: 'cord', bot, cord: { s: 'on', to: guest.id, r: 20 } })
     expect(host.peer.all('cord').at(-1)).toMatchObject({ from: bot, cord: { s: 'off' } })
     place(guest.peer, 20)

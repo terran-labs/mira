@@ -14,7 +14,7 @@ export const bungeeAllowed = defineParam({
 /** Longest the cord may be, and the hook's reach. */
 export const bungeeLength = defineParam({
   id: 'bungee.length', label: 'Cord length', group, scope: 'world',
-  default: 120, min: 10, max: 300, step: 1,
+  default: 300, min: 10, max: 300, step: 1,
 })
 
 /** Shortest a cord reels in to, so two vehicles on one cord stay apart. */

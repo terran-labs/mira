@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
-import { Jet, JET_LIFT_KEYS, jetFlightThrust, jetHoverHold } from '../../src/vehicles/Jet'
+import { Jet, JET_LIFT_KEYS, jetFlightThrust, jetHoverHold, jetHoverYaw, shouldDeployJetGear } from '../../src/vehicles/Jet'
 import { jetScale } from '../../src/vehicles/jetgen/size'
 import type { GameJet } from '../../src/vehicles/jetgen/GameJet'
 import { harness } from './harness'
@@ -29,12 +29,18 @@ describe('Jet hover and flight',()=>{
   expect(v.body.linvel().z).toBeCloseTo(0)
   v.dispose();h.world.free()
  })
- it('has correct hover yaw direction and density falls with altitude',()=>{
+ it('has doubled configurable hover yaw rate and density falls with altitude',()=>{
   const h=harness();const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,100,0));v.isLocal=false;v.input.w=1
-  h.step(v);expect(v.body.angvel().y).toBeLessThan(0)
-  v.input.special=true;h.step(v);const low=v.atmosDensity
-  v.teleport(new THREE.Vector3(0,6000,0));h.step(v);expect(v.atmosDensity).toBeLessThan(low)
-  v.dispose();h.world.free()
+  const savedYaw=jetHoverYaw.value
+  try{
+   jetHoverYaw.value=4;h.step(v,10);const slowYaw=-v.body.angvel().y
+   v.body.setAngvel({x:0,y:0,z:0},true);v.input.w=1
+   jetHoverYaw.value=savedYaw;h.step(v,10);const fastYaw=-v.body.angvel().y
+   expect(slowYaw).toBeGreaterThan(0)
+   expect(fastYaw/slowYaw).toBeGreaterThan(1.7)
+   v.input.special=true;h.step(v);const low=v.atmosDensity
+   v.teleport(new THREE.Vector3(0,6000,0));h.step(v);expect(v.atmosDensity).toBeLessThan(low)
+  }finally{jetHoverYaw.value=savedYaw;v.dispose();h.world.free()}
  })
  it('stalls at low speed and reduces a downward flight velocity with lift',()=>{
   const h=harness(0,false);const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,100,0));v.isLocal=false;v.input.special=true
@@ -80,20 +86,25 @@ describe('Jet hover and flight',()=>{
    v.input.z=1;h.step(v,25);expect(v.body.linvel().y).toBeGreaterThan(0)}
   finally{jetHoverHold.value=hold;v.dispose();h.world.free()}
  })
- it('landing gear holds a resting jet up and its collider follows the gear when it retracts',()=>{
-  // 2.5 m at the design size: the hold's ground band scales with the jet (jetgen/size.ts).
-  const h=harness();const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,2.5*jetScale(),0));v.isLocal=false
-  // Hover mode lowers the gear in one second; the hold lets go near the ground, so the jet lands.
+ it('deploys landing gear near ground or along descending trajectories and retracts it aloft',()=>{
+  const s=jetScale()
+  expect(shouldDeployJetGear({hoverMode:true,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:25,z:0},velocity:{x:0,y:0,z:0},terrain:{heightAt:()=>0}})).toBe(false)
+  expect(shouldDeployJetGear({hoverMode:true,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:16,z:0},velocity:{x:0,y:-12,z:0},terrain:{heightAt:()=>0}})).toBe(true)
+  expect(shouldDeployJetGear({hoverMode:false,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:18,z:0},velocity:{x:0,y:-10,z:-45},terrain:{heightAt:()=>0}})).toBe(true)
+  expect(shouldDeployJetGear({hoverMode:false,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:40,z:0},velocity:{x:0,y:0,z:-60},terrain:{heightAt:()=>0}})).toBe(false)
+  const h=harness();const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,2.5*s,0));v.isLocal=false
+  // Near ground hover lowers the gear; the hold lets go so the jet lands cleanly without creeping.
   h.step(v,400);const onGear=v.body.translation().y
+  expect((v as unknown as {gearAmount:number}).gearAmount).toBeGreaterThan(.95)
   expect(Math.abs(v.body.linvel().y)).toBeLessThan(.05)
-  // At rest the gear is not moving: the jet must not creep sideways on a level floor.
   const x=v.body.translation().x,z=v.body.translation().z;h.step(v,200)
   expect(Math.hypot(v.body.translation().x-x,v.body.translation().z-z)).toBeLessThan(.05)
-  // Flight mode with no throttle raises the gear, and the hull settles lower.
-  v.input.special=true;h.step(v,400)
-  expect(v.body.translation().y).toBeLessThan(onGear-.05)
-  // Back to hover: the gear comes down again and lifts the hull back to where it stood.
-  v.input.special=false;h.step(v,400)
+  // High above terrain in hover, the gear retracts; climbing and then diving extends it before touchdown.
+  v.teleport(new THREE.Vector3(0,30,0));h.step(v,120)
+  expect((v as unknown as {gearAmount:number}).gearAmount).toBeLessThan(.05)
+  v.teleport(new THREE.Vector3(0,18,0));v.body.setLinvel({x:0,y:-12,z:0},true);h.step(v,45)
+  expect((v as unknown as {gearAmount:number}).gearAmount).toBeGreaterThan(.3)
+  v.teleport(new THREE.Vector3(0,onGear,0));v.body.setLinvel({x:0,y:0,z:0},true);v.input.special=false;h.step(v,200)
   expect(v.body.translation().y).toBeCloseTo(onGear,1)
   v.dispose();h.world.free()
  })
@@ -164,12 +175,13 @@ describe('Jet hover and flight',()=>{
  }))
  it('returns a parked jet to neutral before the next kinematic arrival takes a physics step',()=>{
   const h = harness(0, false), spawn = new THREE.Vector3(0, 6000, 0)
-  const jet = new Jet(h.game, h.terrain, spawn)
+  const jet = new Jet(h.game, h.terrain, new THREE.Vector3(0, 2, 0))
   const { model, gearCollider } = jet as unknown as { model: GameJet; gearCollider: RAPIER.Collider }
   jet.isLocal = false
   const { atmosDensity: freshDensity, stallFactor: freshStall } = jet
   try {
    h.step(jet, 70)
+   jet.teleport(spawn)
    jet.input.special = true
    jet.input.y = -.8
    jet.input.w = .4
@@ -195,7 +207,8 @@ describe('Jet hover and flight',()=>{
    expect(model.near.gear.visible).toBe(false)
    expect(model.near.vector.length()).toBe(0)
    expect(model.near.controls.length()).toBe(0)
-   expect(model.plume.levels[3]).toBeGreaterThan(0)
+   expect(model.plume.levels[1]).toBe(0)
+   expect(model.plume.levels[3]).toBe(0)
    expect(jet.hoverMode).toBe(true)
    expect(jet.wingsOpen).toBe(false)
    expect(jet.atmosDensity).toBe(freshDensity)

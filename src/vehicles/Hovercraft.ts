@@ -29,16 +29,18 @@ import { LOWWING_SPEC } from './hover/lowwing'
  * surface, so on a slope nothing holds the craft up it but thrust. Lean is the duct pushing
  * above the centre of mass.
  */
-/** Pad strength: about the force, in newtons, one pad makes 1 m from the ground. 650 floats a 50 kg craft with its pads about 2 m up. */
-export const hoverPadStrength = defineParam({id:'hover.padStrength',label:'Pad strength (N at 1 m)',group:'Hovercraft',scope:'world',default:650,min:100,max:3000,step:10})
+/** Hovercraft chassis mass in kilograms. Kept below Buggy (30 kg) so high-speed buggy rams push hovercraft cleanly. */
+export const hoverMass = defineParam({ id: 'hover.mass', label: 'Craft mass (kg)', group: 'Hovercraft', scope: 'world', default: 12, min: 5, max: 100, step: 1 })
+/** Pad strength: force, in newtons, one pad makes 1 m from the ground. Tuned so a 12 kg craft floats at bumper-car height with buggies (~0.87 m). */
+export const hoverPadStrength = defineParam({id:'hover.padStrength',label:'Pad strength (N at 1 m)',group:'Hovercraft',scope:'world',default:25,min:0,max:1500,step:1})
 /** How steeply the push rises as the gap closes: it goes as 1 / gap^exponent. Higher is stiffer near the ground and softer far from it. */
-export const hoverPadExponent = defineParam({id:'hover.padExponent',label:'Pad curve exponent',group:'Hovercraft',scope:'world',default:1.5,min:.5,max:4,step:.1})
+export const hoverPadExponent = defineParam({id:'hover.padExponent',label:'Pad curve exponent',group:'Hovercraft',scope:'world',default:2.2,min:.5,max:4,step:.1})
 /** Beyond this gap, in metres along the hull's down axis, a pad pushes nothing. */
 export const hoverPadRange = defineParam({id:'hover.padRange',label:'Pad range (m)',group:'Hovercraft',scope:'world',default:4,min:1,max:10,step:.1})
 /** Damping on each pad's gap rate, newtons per metre per second. */
-export const hoverPadDamping = defineParam({id:'hover.padDamping',label:'Pad damping (N s/m)',group:'Hovercraft',scope:'world',default:45,min:0,max:300,step:1})
-/** The most one pad can push, newtons (the craft weighs 490 N). */
-export const hoverPadMaxForce = defineParam({id:'hover.padMaxForce',label:'Pad max force (N)',group:'Hovercraft',scope:'world',default:900,min:150,max:3000,step:10})
+export const hoverPadDamping = defineParam({id:'hover.padDamping',label:'Pad damping (N s/m)',group:'Hovercraft',scope:'world',default:12,min:0,max:300,step:1})
+/** The most one pad can push, newtons (at 12 kg the craft weighs 118 N). */
+export const hoverPadMaxForce = defineParam({id:'hover.padMaxForce',label:'Pad max force (N)',group:'Hovercraft',scope:'world',default:220,min:50,max:3000,step:10})
 /**
  * Lava and water give way under a pad: the most a pad pushes off a liquid, as a multiple of its
  * share of the craft's weight. Above 1 it climbs out of a pool it has sunk into, slowly; at the
@@ -61,13 +63,19 @@ export const hoverComHeight = defineParam({id:'hover.comHeight',label:'Centre of
  */
 export const hoverFinArm = defineParam({id:'hover.finArm',label:'Fin arm: drag behind the centre (m)',group:'Hovercraft',scope:'world',default:.6,min:0,max:2,step:.05})
 /** Rear duct thrust at full throttle, newtons, along the hull at the duct. Sets acceleration and the steepest hill: about asin(thrust / weight). */
-export const hoverThrust = defineParam({id:'hover.thrust',label:'Thrust (N)',group:'Hovercraft',scope:'world',default:200,min:50,max:600,step:5})
+export const hoverThrust = defineParam({id:'hover.thrust',label:'Thrust (N)',group:'Hovercraft',scope:'world',default:48,min:10,max:600,step:1})
 /** Top speed on the flat, m/s: air drag is set so full thrust balances it there. 112 m/s (400 km/h) is about a tenth above the buggy's (the owner, issue 98: slower to accelerate, a somewhat higher top speed). */
 export const hoverTopSpeedParam = defineParam({id:'hover.topSpeed',label:'Top speed (m/s)',group:'Hovercraft',scope:'world',default:112,min:10,max:200,step:1})
 /** Coasting drag when throttle is off (g), scaled with gravity: stops multi-kilometre coasting without altering full-throttle top speed. */
 export const hoverCoastDrag = defineParam({id:'hover.coastDrag',label:'Coast drag (g)',group:'Hovercraft',scope:'world',default:.15,min:0,max:1.5,step:.05})
 /** Reverse thrust on brakes (or reverse), newtons, at the duct; it fades out below 2 m/s, so it never drives backward. */
-export const hoverBrakeForce = defineParam({id:'hover.brakeForce',label:'Brake reverse thrust (N)',group:'Hovercraft',scope:'world',default:300,min:0,max:800,step:5})
+export const hoverBrakeForce = defineParam({id:'hover.brakeForce',label:'Brake reverse thrust (N)',group:'Hovercraft',scope:'world',default:72,min:10,max:800,step:2})
+/** Collision bounce (restitution) against other hovercraft, combined via Min so terrain stays non-bouncy. */
+export const hoverBounce = defineParam({id:'hover.bounce',label:'Collision bounce',group:'Hovercraft',scope:'world',default:.85,min:0,max:1,step:.05})
+/** Upward velocity pulse (m/s) when triggering the Space maglev jump over ground or liquid. */
+export const hoverJumpSpeed = defineParam({id:'hover.jumpSpeed',label:'Maglev jump impulse (m/s)',group:'Hovercraft',scope:'world',default:7.5,min:0,max:20,step:.5})
+/** Minimum seconds between Space maglev jumps. */
+export const hoverJumpCooldown = defineParam({id:'hover.jumpCooldown',label:'Maglev jump cooldown (s)',group:'Hovercraft',scope:'world',default:.8,min:.1,max:3,step:.05})
 /** Yaw rate the rudders settle at with full steering, in degrees per second. */
 export const hoverTurnRate = defineParam({id:'hover.turnRate',label:'Turn rate (deg/s)',group:'Hovercraft',scope:'world',default:70,min:20,max:140,step:1})
 /** How fast the rudders bring the yaw rate to what the steering asks, per second. */
@@ -80,7 +88,7 @@ export const hoverGripLimit = defineParam({id:'hover.gripLimit',label:'Sideways 
 const HOVER_HANDLING = ['hover.turnRate', 'hover.grip', 'hover.gripLimit', 'hover.thrust', 'hover.topSpeed', 'hover.brakeForce']
 export const HOVER_PRESETS = definePresets('Hovercraft', [
   defaultPreset(HOVER_HANDLING, 'Default', 'Carves through corners, about 400 km/h on the flat (a little above the buggy), and climbs what its thrust can.'),
-  { name: 'Gentle', description: 'Slower turns, more slide, gentler thrust and brakes.', values: { 'hover.turnRate': 46, 'hover.grip': 1.5, 'hover.gripLimit': .6, 'hover.thrust': 160, 'hover.topSpeed': 80, 'hover.brakeForce': 200 } },
+  { name: 'Gentle', description: 'Slower turns, more slide, gentler thrust and brakes.', values: { 'hover.turnRate': 46, 'hover.grip': 1.5, 'hover.gripLimit': .6, 'hover.thrust': 38, 'hover.topSpeed': 80, 'hover.brakeForce': 48 } },
 ])
 
 /**
@@ -128,8 +136,6 @@ export function padForce(gap: number, rate = 0, scale = 1): number {
  */
 export const HOVER_DESIGN = LOWWING_SPEC
 
-const MASS = 50
-
 export class Hovercraft extends Vehicle {
   readonly kind = 'hovercraft' as const
   readonly camOffset = 2
@@ -141,8 +147,17 @@ export class Hovercraft extends Vehicle {
   private readonly pads: readonly THREE.Vector3[]
   /** The rear duct, where thrust and reverse thrust act, in the craft's frame. */
   private readonly duct: THREE.Vector3
-  private readonly inertia: THREE.Vector3
+  private readonly inertia = new THREE.Vector3()
   private comHeight = NaN
+  private lastMass = NaN
+  private lastBounce = NaN
+  private specialSynced = false
+  private lastSpecial = false
+  private wasZorbed = false
+  private jumpCooldown = 0
+  private jumpFlare = 0
+  private lastRemoteSpecial = false
+  private remoteSpecialSynced = false
   /** Each pad's push this step, newtons: what the pad's glow, pulse and rings show. */
   readonly padForces = [0, 0, 0, 0]
   /** The pads' extra effort, each, as drawn (GameHover.update). */
@@ -165,21 +180,30 @@ export class Hovercraft extends Vehicle {
     this.duct=new THREE.Vector3(0,t.y,t.z)
     // The collision hull covers the body's whole outline: when the pads bottom out, it lands on it.
     const b=study.bounds,e={x:b.min.x,w:b.max.x-b.min.x,y0:Math.max(0,b.min.y),y1:b.max.y,z:b.min.z,l:b.max.z-b.min.z}
+    const bounce=hoverBounce.value
+    this.lastBounce=bounce
     this.chassis=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(e.w/2,(e.y1-e.y0)/2,e.l/2)
-      .setTranslation(e.x+e.w/2,(e.y0+e.y1)/2,e.z+e.l/2).setDensity(0).setFriction(.1).setCollisionGroups(Vehicle.chassisGroups()),this.body)
-    // A solid box the size of the original hull (2.54 x 1.03 x 3.18 m) with the original's mass.
-    this.inertia=new THREE.Vector3(MASS*(1.03**2+3.18**2)/12,MASS*(2.54**2+3.18**2)/12,MASS*(2.54**2+1.03**2)/12)
+      .setTranslation(e.x+e.w/2,(e.y0+e.y1)/2,e.z+e.l/2).setDensity(0).setFriction(.1).setRestitution(bounce).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min).setCollisionGroups(Vehicle.chassisGroups()),this.body)
     this.configureMass()
     this.applyColors()
   }
 
-  /** Mass, centre and inertia; the centre's height is on the registry, so follow it. */
+  /** Mass, centre and inertia; the mass and centre height are on the registry, so follow both. */
   private configureMass():void {
-    const y=hoverComHeight.value
-    if(y===this.comHeight)return
-    this.comHeight=y
-    this.body.setAdditionalMassProperties(MASS,{x:0,y,z:0},this.inertia,{x:0,y:0,z:0,w:1},true)
+    const y=hoverComHeight.value,m=hoverMass.value
+    if(y===this.comHeight&&m===this.lastMass)return
+    this.comHeight=y;this.lastMass=m
+    // A solid box the size of the original hull (2.54 x 1.03 x 3.18 m) scaled by current craft mass.
+    this.inertia.set(m*(1.03**2+3.18**2)/12,m*(2.54**2+3.18**2)/12,m*(2.54**2+1.03**2)/12)
+    this.body.setAdditionalMassProperties(m,{x:0,y,z:0},this.inertia,{x:0,y:0,z:0,w:1},true)
     this.body.recomputeMassPropertiesFromColliders()
+  }
+
+  private syncBounce():void {
+    const bounce=hoverBounce.value
+    if(bounce===this.lastBounce)return
+    this.lastBounce=bounce
+    this.chassis.setRestitution(bounce)
   }
 
   // Scratch: the pads run for every hovercraft on every physics step, so they allocate nothing.
@@ -263,12 +287,19 @@ export class Hovercraft extends Vehicle {
     return gap
   }
 
-  protected applyForces(_dt: number): void {
+  protected applyForces(dt: number): void {
     if (this.body.isKinematic()) return
     this.configureMass()
+    this.syncBounce()
     const forces=this.padForces
+    if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt)
     // Inside a zorb ball the craft rides passively: the ball carries it.
-    if(this.zorbed){this.wheelsGrounded=0;forces.fill(0);return}
+    if(this.zorbed){this.wasZorbed=true;this.wheelsGrounded=0;forces.fill(0);return}
+    if (!this.specialSynced || this.wasZorbed) {
+      this.lastSpecial = this.input.special
+      this.specialSynced = true
+      this.wasZorbed = false
+    }
     const b=this.body,q=this.q.copy(b.rotation()),pos=b.translation(),mass=b.mass()
     const up=this.up.set(0,1,0).applyQuaternion(q),down=this.down.copy(up).negate()
     const forward=this.forward.set(0,0,-1).applyQuaternion(q),right=this.right.set(1,0,0).applyQuaternion(q)
@@ -291,6 +322,13 @@ export class Hovercraft extends Vehicle {
       if(force>0){grounded++;b.addForceAtPoint(this.f.copy(n).multiplyScalar(force),at,true)}
     }
     this.wheelsGrounded=grounded
+    const pressedSpecial = this.input.special !== this.lastSpecial
+    this.lastSpecial = this.input.special
+    if (pressedSpecial && grounded > 0 && up.y > .3 && this.jumpCooldown <= 0 && hoverJumpSpeed.value > 0) {
+      b.applyImpulse(this.f.copy(up).multiplyScalar(mass * hoverJumpSpeed.value * Math.sqrt(scale)), true)
+      this.jumpCooldown = hoverJumpCooldown.value
+      this.jumpFlare = 1
+    }
     // Sideways grip: the field holds the hull against sliding sideways, up to a share of what the
     // pads push. It acts at the centre of mass: shared out by load it put most of it on the
     // front pads (thrust lowers the nose), and at 87 m/s that turned the craft into a spin.
@@ -336,7 +374,7 @@ export class Hovercraft extends Vehicle {
     // as hard, -0.7 (dim) carrying nothing. A craft this machine simulates shows the force its
     // pads pushed on the last step; a remote copy works it out from its drawn pose.
     const scale=gravityScale(this.game.world.gravity.y)
-    const padWeight=MASS*Math.max(.01,-this.game.world.gravity.y)/4
+    const padWeight=this.body.mass()*Math.max(.01,-this.game.world.gravity.y)/4
     const weight=Math.max(1,padWeight)
     const simulated=!this.body.isKinematic()
     const q=this.object.quaternion,down=this.down.set(0,-1,0).applyQuaternion(q)
@@ -353,9 +391,21 @@ export class Hovercraft extends Vehicle {
       }
       this.padPush[i]=THREE.MathUtils.clamp(force/weight-1,-.7,3)
     }
+    if (!rest) {
+      if (!this.remoteSpecialSynced) {
+        this.lastRemoteSpecial = this.input.special
+        this.remoteSpecialSynced = true
+      } else if (!simulated && this.input.special !== this.lastRemoteSpecial) {
+        this.lastRemoteSpecial = this.input.special
+        this.jumpFlare = 1
+      }
+    } else {
+      this.remoteSpecialSynced = false
+    }
+    this.jumpFlare = Math.max(0, this.jumpFlare - dt * 2.5)
     const ground=at.y-Math.max(this.terrain.heightAt(at.x,at.z),this.terrain.liquidHeightAt?.(at.x,at.z)??-Infinity)
     const braking=this.input.brakes||this.input.y<0
-    this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&braking,!rest,dt,ground,this.padPush)
+    this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&braking,!rest,dt,ground,this.padPush,this.jumpFlare)
     // Under water its rear thrust and pad fields turn to propulsors, each as it goes under.
     this.study.plume.mesh.visible=!rest
     this.study.plume.setWater(this.terrain,dt)
@@ -368,9 +418,19 @@ export class Hovercraft extends Vehicle {
   override resetForWorld(): void {
     super.resetForWorld()
     this.padForces.fill(0)
+    this.specialSynced = false
+    this.wasZorbed = false
+    this.remoteSpecialSynced = false
+    this.jumpCooldown = 0
+    this.jumpFlare = 0
     this.study.resetMotion()
   }
   override teleport(position: THREE.Vector3, heading = 0): void {
+    this.specialSynced = false
+    this.wasZorbed = false
+    this.remoteSpecialSynced = false
+    this.jumpCooldown = 0
+    this.jumpFlare = 0
     super.teleport(position,heading)
   }
   override dispose(): void {

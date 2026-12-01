@@ -63,3 +63,14 @@ it('rises with size and wobbles sideways',()=>{
  for(let i=0;i<10;i++)b.step(.05,eye,water,64)
  expect(p.y).toBeGreaterThan(y);expect(Math.hypot(p.x-x,p.z-z)).toBeGreaterThan(0)
 })
+it('accelerates slipstream cavitation bubbles along the thruster jet axis',()=>{
+ const b=new BubbleField(),eye={x:0,y:-5,z:0}
+ b.step(0,eye,water,64);b.emitJet(0,-5,0,0,0,1,1,.01,water,64)
+ expect(b.particles).toHaveLength(1)
+ const p=b.particles[0],z0=p.z
+ for(let i=0;i<3;i++)b.step(.05,eye,water,64)
+ const z1=p.z
+ for(let i=0;i<3;i++)b.step(.05,eye,water,64)
+ const z2=p.z
+ expect(z2-z1).toBeGreaterThan((z1-z0)*1.3)
+})

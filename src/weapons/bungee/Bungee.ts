@@ -23,7 +23,7 @@ import type { CordWire } from '../../../shared/protocol'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
 import { GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, RAPIER, groups } from '../../core/physics'
-import { aimFrom, castAim, type GearControl } from '../aim'
+import { aimFrom, type GearControl } from '../aim'
 import { sharedLook } from '../warm'
 import {
   bungeeAllowed, bungeeCooldown, bungeeDamping, bungeeHookSpeed, bungeeLength, bungeeMaxPull, bungeeMinLength,
@@ -44,6 +44,8 @@ export interface BungeeVehicle {
   object: THREE.Object3D
   /** The centre as drawn this frame (Vehicle.drawnCentre); `object` may not have moved yet. */
   drawnCentre?(alpha: number, out: THREE.Vector3): THREE.Vector3
+  /** The centre of mass as drawn this frame (Vehicle.drawnCom). */
+  drawnCom?(alpha: number, out: THREE.Vector3): THREE.Vector3
   /** Its paint (Vehicle.colors): a taut cord glows in its owner's colour. */
   readonly colors?: { readonly body: string; readonly accent: string }
 }
@@ -103,6 +105,7 @@ interface Hook {
   prev: THREE.Vector3
   vel: THREE.Vector3
   travelled: number
+  skipped: Set<number>
 }
 
 interface Cord {
@@ -153,9 +156,47 @@ export const SEGMENTS = 24
 const MIN_SCREEN = 0.03
 /** The cord's strength slider is in multiples of this, whatever the world's gravity. */
 const EARTH_G = 9.81
-/** Roof hitch above a vehicle's centre, metres. Forces act at the centre, so nothing spins. */
-const HITCH = 0.9
-/** Muzzle, in the vehicle's frame. The hook leaves from the roof. */
+const raycasterScratch = new THREE.Raycaster()
+const meshesScratch: THREE.Mesh[] = []
+
+function isOpaqueMaterial(material: THREE.Material | THREE.Material[]): boolean {
+  if (Array.isArray(material)) return material.some(isOpaqueMaterial)
+  return !material.transparent && (material.opacity ?? 1) >= 0.95
+}
+
+/**
+ * Reject grapple hits that strike only transparent meshes (canopies, force-field wings,
+ * shields) without touching any opaque structural mesh along the ray segment.
+ */
+export function isTransparentOnlyHit(root: THREE.Object3D, origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): boolean {
+  meshesScratch.length = 0
+  let hasOpaque = false
+  root.traverseVisible((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return
+    if (obj.name.includes('plume') || obj.name.includes('thrust')) return
+    meshesScratch.push(obj)
+    if (isOpaqueMaterial(obj.material)) hasOpaque = true
+  })
+  // If the vehicle has only a placeholder fallback or no opaque hull meshes yet, do not reject hits.
+  if (!meshesScratch.length || !hasOpaque) return false
+  root.updateMatrixWorld(true)
+  raycasterScratch.set(origin, dir)
+  raycasterScratch.near = 0
+  raycasterScratch.far = maxDist + 6
+  const hits = raycasterScratch.intersectObjects(meshesScratch, false)
+  if (!hits.length) return false
+  for (const hit of hits) {
+    if (isOpaqueMaterial(hit.object instanceof THREE.Mesh ? hit.object.material : [])) return false
+  }
+  return true
+}
+
+function bodyCom(body: RAPIER.RigidBody): THREE.Vector3 {
+  const c = (body as { worldCom?: () => { x: number; y: number; z: number } }).worldCom?.() ?? body.translation()
+  return new THREE.Vector3(c.x, c.y, c.z)
+}
+
+/** Muzzle, in the vehicle's frame when no cockpit is registered. */
 export const BUNGEE_MUZZLE_UP = 1.1
 export const BUNGEE_MUZZLE_AHEAD = 1.2
 /** Straight ahead aim tilts up this much (radians) so a free cursor still reaches ledges. */
@@ -301,6 +342,20 @@ export class Bungee implements System {
   /** Metres of cord out on the local player's cord, or 0. */
   get cordLength(): number {
     return this.attached ? this.mine!.rest : 0
+  }
+
+  /** Active grapple reach in metres: hook travel in flight, COM-to-anchor span while attached, or 0. */
+  get activeLength(): number {
+    const c = this.mine
+    if (!c) return 0
+    if (c.hook) return c.hook.travelled
+    const me = this.hooks.vehicleOf(c.owner)
+    return me ? this.span(c, bodyCom(me.body)) : c.rest
+  }
+
+  /** 0 to 1: active grapple length divided by bungee.length, for the gear selector ring gauge. */
+  get lengthRatio(): number {
+    return Math.min(1, Math.max(0, this.activeLength / Math.max(1, bungeeLength.value)))
   }
 
   /** 0 to 1: how hard the local player's attached cord pulls. For sound and the HUD. */
@@ -493,8 +548,7 @@ export class Bungee implements System {
     const owner = this.hooks.vehicleOf(from)
     // Not here yet: nothing to measure from, and nothing is pulled or drawn until it is.
     if (!owner) return true
-    const t = owner.body.translation()
-    const a = new THREE.Vector3(t.x, t.y, t.z)
+    const a = bodyCom(owner.body)
     return this.nearestTo(new THREE.Vector3(...wire.at), a).distanceTo(a) <= longest * bungeeSnap.value
   }
 
@@ -596,12 +650,12 @@ export class Bungee implements System {
       return
     }
     if (c.hook) return
-    if (pressed) {
+    if (pressed && !control) {
       if (this.game.time - this.lastPress < DOUBLE_TAP) { this.letGo('released'); this.lastPress = -Infinity; return }
       this.lastPress = this.game.time
     }
     const me = this.hooks.vehicleOf(c.owner)
-    const length = me ? this.span(c, me.body.translation()) : c.rest
+    const length = me ? this.span(c, bodyCom(me.body)) : c.rest
     const t = this.tuning()
     // Reeling in never winds the stretch past where the pull saturates: holding the reel
     // against a stuck load waits instead of storing an ever larger spring.
@@ -622,7 +676,7 @@ export class Bungee implements System {
 
   private startHook(owner: number, o: THREE.Vector3, vel: THREE.Vector3): Cord {
     const c = this.makeCord(owner)
-    c.hook = { pos: o.clone(), prev: o.clone(), vel: vel.clone(), travelled: 0 }
+    c.hook = { pos: o.clone(), prev: o.clone(), vel: vel.clone(), travelled: 0, skipped: new Set() }
     return c
   }
 
@@ -648,7 +702,7 @@ export class Bungee implements System {
     const h = c.hook!
     const owner = this.hooks.vehicleOf(c.owner)
     if (!owner) { this.remove(c.owner); return }
-    const ref = owner.body.translation()
+    const ref = bodyCom(owner.body)
     const size = this.hooks.wrapSize()
     if (size > 0) {
       h.pos.x = nearestImage(h.pos.x, ref.x, size)
@@ -660,7 +714,7 @@ export class Bungee implements System {
     const mine = c.owner === this.hooks.self()
     // Only the owner decides what its hook catches; a relayed hook just flies for show until
     // the owner's 'on' or 'off' arrives.
-    const hit = mine ? this.castHook(h.pos, dir, dist, owner.body) : null
+    const hit = mine ? this.castHook(h.pos, dir, dist, owner.body, h.skipped) : null
     h.travelled += dist
     if (!hit) {
       h.pos.addScaledVector(dir, dist)
@@ -689,33 +743,51 @@ export class Bungee implements System {
     this.send(c, true)
   }
 
-  private castHook(from: THREE.Vector3, dir: THREE.Vector3, dist: number, skip: RAPIER.RigidBody) {
+  private castHook(from: THREE.Vector3, dir: THREE.Vector3, dist: number, skip: RAPIER.RigidBody, skipped = new Set<number>()) {
     const self = this.hooks.self()
-    this.ray.origin = { x: from.x, y: from.y, z: from.z }
-    this.ray.dir = { x: dir.x, y: dir.y, z: dir.z }
-    const hit = this.game.world.castRayAndGetNormal(
-      this.ray, dist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID),
-      undefined, skip, (col) => {
-        const p = col.parent()
-        return !p || this.hooks.idOfBody(p.handle) !== self
-      },
-    )
-    if (!hit) return null
-    const parent = hit.collider.parent()
-    return {
-      point: from.clone().addScaledVector(dir, hit.timeOfImpact),
-      normal: new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z),
-      handle: parent && !parent.isFixed() ? parent.handle : null,
+    let remaining = dist
+    const origin = from.clone()
+    for (let attempt = 0; attempt < 4 && remaining > 0.01; attempt++) {
+      this.ray.origin = { x: origin.x, y: origin.y, z: origin.z }
+      this.ray.dir = { x: dir.x, y: dir.y, z: dir.z }
+      const hit = this.game.world.castRayAndGetNormal(
+        this.ray, remaining, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID),
+        undefined, skip, (col) => {
+          const p = col.parent()
+          if (!p) return true
+          if (this.hooks.idOfBody(p.handle) === self) return false
+          return !skipped.has(p.handle)
+        },
+      )
+      if (!hit) return null
+      const parent = hit.collider.parent()
+      const handle = parent && !parent.isFixed() ? parent.handle : null
+      const victim = handle !== null ? this.hooks.idOfBody(handle) : null
+      if (victim !== null) {
+        const target = this.hooks.vehicleOf(victim)
+        if (target && isTransparentOnlyHit(target.object, origin, dir, hit.timeOfImpact)) {
+          skipped.add(handle!)
+          const advance = Math.min(remaining, hit.timeOfImpact + 0.02)
+          origin.addScaledVector(dir, advance)
+          remaining -= advance
+          continue
+        }
+      }
+      return {
+        point: origin.clone().addScaledVector(dir, hit.timeOfImpact),
+        normal: new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z),
+        handle,
+      }
     }
+    return null
   }
 
   /** The two ends of a cord, near each other in the wrapping world, from this client's view. */
   private ends(c: Cord, predicted: boolean): { a: THREE.Vector3; va: THREE.Vector3; b: THREE.Vector3; vb: THREE.Vector3; ma: number; mb: number } | null {
     const owner = this.hooks.vehicleOf(c.owner)
     if (!owner) return null
-    const pa = owner.body.translation()
     const la = owner.body.linvel()
-    const a = new THREE.Vector3(pa.x, pa.y, pa.z)
+    const a = bodyCom(owner.body)
     const va = new THREE.Vector3(la.x, la.y, la.z)
     if (predicted) predictInto(a, va, this.hooks.lagOf(c.owner))
     const ma = massOf(owner.body)
@@ -725,9 +797,8 @@ export class Bungee implements System {
     }
     const other = this.hooks.vehicleOf(c.to)
     if (!other) return null
-    const pb = other.body.translation()
     const lb = other.body.linvel()
-    const b = new THREE.Vector3(pb.x, pb.y, pb.z)
+    const b = bodyCom(other.body)
     const vb = new THREE.Vector3(lb.x, lb.y, lb.z)
     if (predicted) predictInto(b, vb, this.hooks.lagOf(c.to))
     const size = this.hooks.wrapSize()
@@ -769,7 +840,7 @@ export class Bungee implements System {
     if (point) b = point
     else if (to !== null) {
       const v = this.hooks.vehicleOf(to)
-      if (v) { const p = v.body.translation(); b = new THREE.Vector3(p.x, p.y, p.z) }
+      if (v) b = bodyCom(v.body)
     } else if (c.at) b = this.nearestTo(c.at, a)
     if (!b) return c.rest
     const size = this.hooks.wrapSize()
@@ -801,14 +872,15 @@ export class Bungee implements System {
   // ---------------------------------------------------------------------------------------
 
   /**
-   * Where a cord meets a vehicle: its roof hitch, as rendered this frame, into `out`. Remote
-   * vehicles update after the gear does, so their `object` still holds last frame's place;
-   * the drawn centre is read from the vehicle itself.
+   * Where a cord meets a vehicle: its centre of mass as rendered this frame, into `out`.
    */
   private hitch(vehicle: BungeeVehicle, out: THREE.Vector3): THREE.Vector3 {
+    if (vehicle.drawnCom) return vehicle.drawnCom(this.alpha, out)
     const object = vehicle.object
     const centre = vehicle.drawnCentre ? vehicle.drawnCentre(this.alpha, this.drawC) : object.position
-    return out.set(0, HITCH, 0).applyQuaternion(object.quaternion).add(centre)
+    const com = (vehicle.body as { localCom?: () => { x: number; y: number; z: number } }).localCom?.()
+    if (!com) return out.copy(centre)
+    return out.set(com.x, com.y, com.z).applyQuaternion(object.quaternion).add(centre)
   }
   private readonly drawC = new THREE.Vector3()
 
@@ -943,7 +1015,7 @@ export class Bungee implements System {
     if (!show) { this.look.showMarker(this.marker, false); return }
     const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control)
     // The aim may pass the camera's target; check what the hook itself would meet first.
-    const path = castAim(this.game, aim.o, aim.d, bungeeLength.value, me.body)
+    const path = this.castHook(aim.o, aim.d, bungeeLength.value, me.body)
     if (!path) { this.look.showMarker(this.marker, false); return }
     const vehicle = path.handle !== null && this.hooks.idOfBody(path.handle) !== null
     const ok = !vehicle || bungeeVehicles.value

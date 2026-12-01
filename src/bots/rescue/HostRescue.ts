@@ -434,7 +434,7 @@ export class HostRescue {
       // Loyalty binds fully to a player who asked for this bot; merely trailing the host, half.
       // (In a room with one person every bot trails the host, and with full loyalty nobody went.)
       const asked = this.escorting(id) !== null
-      candidates.push({ id, distance: Math.hypot(p.x - s.x, p.z - s.z), loyalty: asked ? voice.loyalty : voice.loyalty * 0.5, withPlayer: this.withPlayer(id) !== null, able: Boolean(free), eager: voice.id === 'intern', floats: v.kind === 'hovercraft' || v.kind === 'jet' })
+      candidates.push({ id, distance: Math.hypot(p.x - s.x, p.z - s.z), loyalty: asked ? voice.loyalty : voice.loyalty * 0.5, withPlayer: this.withPlayer(id) !== null, able: Boolean(free), eager: voice.id === 'intern', floats: v.kind === 'jet' || (v.kind === 'hovercraft' && v.body.mass() >= stuckVehicle.body.mass() * 0.8) })
     }
     const situation = { stuckFor: this.time - r.since, helpers: r.rescuers.size, tag: this.net.mode === MODE_TAG, enabled: Boolean(botRescue.value), liquid: r.kind === 'bogged' }
     const going = chooseRescuers(candidates, situation, undefined, max)

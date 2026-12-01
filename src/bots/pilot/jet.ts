@@ -22,7 +22,7 @@
 import * as THREE from 'three/webgpu'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
-import { hoverRightingTorque, jetControlResponse, jetDrag, jetFlightThrust, jetLift, jetSteer } from '../../vehicles/Jet'
+import { hoverRightingTorque, jetControlResponse, jetDrag, jetFlightThrust, jetHoverYaw, jetLift, jetSteer } from '../../vehicles/Jet'
 import { FIXED_DT } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
@@ -287,8 +287,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     // afterward, in the same body-local frame as the control torques.
     torque.y = (yawRate - localYawRate) * 6
     applyInertia(torque).sub(righting)
+    const yawAuthority = mass * jetHoverYaw.value
     const x = clamp(-torque.z / authority, -1, 1)
-    const sum = clamp(-torque.y / authority, -1, 1)
+    const sum = clamp(-torque.y / yawAuthority, -1, 1)
     input.x = x
     input.y = clamp(-torque.x / authority, -1, 1)
     input.w = clamp(sum - x, -1, 1)
