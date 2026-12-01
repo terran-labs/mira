@@ -484,6 +484,15 @@ export class Monument implements System {
     this.group.visible = dist <= this.drawDistance + m.radius && !overHorizon(wx, wz, m.radius + 6, m.y + 24)
   }
 
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (this.solidMesh) yield this.solidMesh
+    if (this.fxMesh) yield this.fxMesh
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
+  }
+
   update(dt: number): void {
     this.clock.value += dt
     const eff = Math.max(0, Math.min(2, worldMonumentEffect.value))

@@ -137,12 +137,12 @@ export class BenthicReef implements System {
   private readonly rockMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.05 })
   private readonly coralMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.04, side: THREE.DoubleSide })
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
-  private patches: THREE.InstancedMesh[] = []
+  private patches: { mesh: THREE.InstancedMesh; fullCount: number; isRock: boolean }[] = []
   private colliders: { collider: RAPIER.Collider; spire: BenthicSpireCollider; wx: number; wz: number }[] = []
   private built = false
   private builtSea = NaN
   private builtSeaKind = -1
-  private builtQuality = -1
+  private activeQuality = -1
   private drawDistance = 260
   count = 0
 
@@ -174,9 +174,9 @@ export class BenthicReef implements System {
 
   private clear(): void {
     for (const p of this.patches) {
-      this.group.remove(p)
-      p.dispose()
-      retire(p)
+      this.group.remove(p.mesh)
+      p.mesh.dispose()
+      retire(p.mesh)
     }
     this.patches = []
     for (const c of this.colliders) {
@@ -195,23 +195,25 @@ export class BenthicReef implements System {
     this.built = true
     this.builtSea = sea
     this.builtSeaKind = kind
-    this.builtQuality = qLevel
+    this.activeQuality = qLevel
 
-    if (data.settings.dry > 0 || kind !== 1 || QUALITY_DENSITY[qLevel] <= 0) {
+    if (data.settings.dry > 0 || kind !== 1) {
       this.group.visible = false
       return
     }
 
-    this.group.visible = true
-    const layout = buildBenthicLayout(data, sea, QUALITY_DENSITY[qLevel])
+    const layout = buildBenthicLayout(data, sea, 1)
     const inst = layout.instances
-    this.count = inst.length / BENTHIC_STRIDE
-    if (!this.count) return
+    const fullTotal = inst.length / BENTHIC_STRIDE
+    if (!fullTotal) {
+      this.group.visible = false
+      return
+    }
 
     const half = data.size / 2
     const cell = data.size / PATCHES
     const buckets: number[][] = Array.from({ length: PATCHES * PATCHES * BENTHIC_KIND_COUNT }, () => [])
-    for (let i = 0; i < this.count; i++) {
+    for (let i = 0; i < fullTotal; i++) {
       const x = inst[i * BENTHIC_STRIDE]
       const z = inst[i * BENTHIC_STRIDE + 2]
       const k = Math.min(BENTHIC_KIND_COUNT - 1, Math.max(0, inst[i * BENTHIC_STRIDE + 5] | 0))
@@ -258,7 +260,8 @@ export class BenthicReef implements System {
       mesh.castShadow = false
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
-      this.patches.push(mesh)
+      mesh.name = isRock ? 'benthic-rock' : 'benthic-coral'
+      this.patches.push({ mesh, fullCount: list.length, isRock })
       this.group.add(mesh)
     })
 
@@ -276,7 +279,54 @@ export class BenthicReef implements System {
         wz: spire.z,
       })
     }
+    this.applyQuality(qLevel)
     this.update()
+  }
+
+  private applyQuality(qLevel: number): void {
+    const data = this.sampler.data
+    const kind = worldSeaKind.value as number
+    this.activeQuality = qLevel
+    if (data.settings.dry > 0 || kind !== 1 || !this.patches.length) {
+      this.group.visible = false
+      this.count = 0
+      return
+    }
+    const density = QUALITY_DENSITY[qLevel]
+    if (density <= 0) {
+      this.group.visible = false
+      // Keep full instance count while hidden so covered precompile still warms both materials.
+      for (const p of this.patches) p.mesh.count = p.fullCount
+      this.count = 0
+      return
+    }
+    this.group.visible = true
+    let total = 0
+    for (const p of this.patches) {
+      const active = Math.max(1, Math.round(p.fullCount * density))
+      p.mesh.count = active
+      total += active
+    }
+    this.count = total
+  }
+
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    let warmedRock = false
+    let warmedCoral = false
+    for (const p of this.patches) {
+      if (p.isRock && !warmedRock) {
+        warmedRock = true
+        yield p.mesh
+      } else if (!p.isRock && !warmedCoral) {
+        warmedCoral = true
+        yield p.mesh
+      }
+      if (warmedRock && warmedCoral) break
+    }
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
   }
 
   /** Sync hero rock spire colliders to tile images nearest the player (`keepSeam()`). */
@@ -301,15 +351,16 @@ export class BenthicReef implements System {
     if (
       !this.built ||
       kind !== this.builtSeaKind ||
-      qLevel !== this.builtQuality ||
       (sea !== this.builtSea && seaSettled())
     ) {
       this.rebuild()
+      return
     }
+    if (qLevel !== this.activeQuality) this.applyQuality(qLevel)
     if (!this.group.visible || !this.camera) return
     const c = this.camera.position
     const size = this.sampler.data.size
-    for (const p of this.patches) {
+    for (const { mesh: p } of this.patches) {
       const s = p.boundingSphere!
       const ox = size * Math.round((c.x - s.center.x) / size)
       const oz = size * Math.round((c.z - s.center.z) / size)
