@@ -17,15 +17,15 @@ default, with no score to chase.
 
 <!-- showcase:start (written by tools/showcase.mjs; edit the tool, not this block) -->
 
-<a href="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/canyon-convoy.jpg"><img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/canyon-convoy-1600.webp" alt="The buggy in the Badlands at golden hour, a convoy and a jet beyond"></a>
+<a href="https://github.com/terran-labs/mira/releases/download/v26.11.1610/canyon-convoy.jpg"><img src="https://github.com/terran-labs/mira/releases/download/v26.11.1610/canyon-convoy-1600.webp" alt="The buggy in the Badlands at golden hour, a convoy and a jet beyond"></a>
 
-<a href="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/clip-dive.mp4"><img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/clip-dive.webp" alt="From the galaxy lobby down into a world" width="420"></a> <a href="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/clip-wings.mp4"><img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/clip-wings.webp" alt="Off a ridge and into a glide on force-field wings" width="420"></a> <a href="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/clip-jet.mp4"><img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/clip-jet.webp" alt="The jet banking over the curve of the world" width="420"></a> <a href="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/clip-lava.mp4"><img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/clip-lava.webp" alt="Along the lava shore at night" width="420"></a>
+<a href="https://github.com/terran-labs/mira/releases/download/v26.11.1610/clip-dive.mp4"><img src="https://github.com/terran-labs/mira/releases/download/v26.11.1610/clip-dive.webp" alt="From the galaxy lobby down into a world" width="420"></a> <a href="https://github.com/terran-labs/mira/releases/download/v26.11.1610/clip-wings.mp4"><img src="https://github.com/terran-labs/mira/releases/download/v26.11.1610/clip-wings.webp" alt="Off a ridge and into a glide on force-field wings" width="420"></a> <a href="https://github.com/terran-labs/mira/releases/download/v26.11.1610/clip-jet.mp4"><img src="https://github.com/terran-labs/mira/releases/download/v26.11.1610/clip-jet.webp" alt="The jet banking over the curve of the world" width="420"></a> <a href="https://github.com/terran-labs/mira/releases/download/v26.11.1610/clip-lava.mp4"><img src="https://github.com/terran-labs/mira/releases/download/v26.11.1610/clip-lava.webp" alt="Along the lava shore at night" width="420"></a>
 
-<a href="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/lobby.jpg"><img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/lobby-1600.webp" alt="The galaxy lobby: the Mira wordmark and the planets on their orbits" width="420"></a> <a href="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/wings-glide.jpg"><img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/wings-glide-1600.webp" alt="Force-field wings open off a Badlands ridge in the late sun" width="420"></a> <a href="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/jet-tiny-world.jpg"><img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/jet-tiny-world-1600.webp" alt="The jet banking high above the curve of a tiny world" width="420"></a> <a href="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/headlights-night.jpg"><img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/headlights-night-1600.webp" alt="Headlights on rough ground at night, a hovercraft and a jet for company" width="420"></a> <a href="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/swamp-river.jpg"><img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/swamp-river-1600.webp" alt="Tracks and a river on the green slopes of the Mire" width="420"></a> <a href="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/lava-night.jpg"><img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/lava-night-1600.webp" alt="The lava sea at night under the buggy's headlights" width="420"></a>
+<a href="https://github.com/terran-labs/mira/releases/download/v26.11.1610/lobby.jpg"><img src="https://github.com/terran-labs/mira/releases/download/v26.11.1610/lobby-1600.webp" alt="The galaxy lobby: the Mira wordmark and the planets on their orbits" width="420"></a> <a href="https://github.com/terran-labs/mira/releases/download/v26.11.1610/wings-glide.jpg"><img src="https://github.com/terran-labs/mira/releases/download/v26.11.1610/wings-glide-1600.webp" alt="Force-field wings open off a Badlands ridge in the late sun" width="420"></a> <a href="https://github.com/terran-labs/mira/releases/download/v26.11.1610/jet-tiny-world.jpg"><img src="https://github.com/terran-labs/mira/releases/download/v26.11.1610/jet-tiny-world-1600.webp" alt="The jet banking high above the curve of a tiny world" width="420"></a> <a href="https://github.com/terran-labs/mira/releases/download/v26.11.1610/headlights-night.jpg"><img src="https://github.com/terran-labs/mira/releases/download/v26.11.1610/headlights-night-1600.webp" alt="Headlights on rough ground at night, a hovercraft and a jet for company" width="420"></a> <a href="https://github.com/terran-labs/mira/releases/download/v26.11.1610/swamp-river.jpg"><img src="https://github.com/terran-labs/mira/releases/download/v26.11.1610/swamp-river-1600.webp" alt="Tracks and a river on the green slopes of the Mire" width="420"></a> <a href="https://github.com/terran-labs/mira/releases/download/v26.11.1610/lava-night.jpg"><img src="https://github.com/terran-labs/mira/releases/download/v26.11.1610/lava-night-1600.webp" alt="The lava sea at night under the buggy's headlights" width="420"></a>
 
-Without the interface: [The jet above a tiny world, interface hidden (the game's Hidden interface, key I)](https://github.com/terran-labs/syn3h/releases/download/v26.11.1610/jet-tiny-world-clean.jpg).
+Without the interface: [The jet above a tiny world, interface hidden (the game's Hidden interface, key I)](https://github.com/terran-labs/mira/releases/download/v26.11.1610/jet-tiny-world-clean.jpg).
 
-Captured from v26.11.1610 on 2026-11-17 in Chrome on an Apple M2 Max at the Cinematic quality level, rendered at 3840 x 2160 with the interface a player sees while driving. Click any picture for the full-size original; the moving pictures link to 60 fps video. Starting positions were staged; everything after that is the game playing. Every release's pictures are on the [releases page](https://github.com/terran-labs/syn3h/releases).
+Captured from v26.11.1610 on 2026-11-17 in Chrome on an Apple M2 Max at the Cinematic quality level, rendered at 3840 x 2160 with the interface a player sees while driving. Click any picture for the full-size original; the moving pictures link to 60 fps video. Starting positions were staged; everything after that is the game playing. Every release's pictures are on the [releases page](https://github.com/terran-labs/mira/releases).
 
 <!-- showcase:end -->
 
@@ -204,7 +204,7 @@ has its own personality and picks its own route.
 **Can I play an older version?** Accepted releases are kept; withdrawn builds may be unavailable. Add `?v=` and the version to
 the address, for example
 [mira.cc/?v=26.11.1503](https://mira.cc/?v=26.11.1503). The
-[releases page](https://github.com/terran-labs/syn3h/releases) lists them, each with its
+[releases page](https://github.com/terran-labs/mira/releases) lists them, each with its
 playable link.
 
 **Can I use the code?** Yes, for anything noncommercial. The code and the creative work have
@@ -223,8 +223,8 @@ with other people. The vision is a place for unhurried exploration, playful engi
 and the occasional thoroughly unreasonable vehicle experiment.
 
 Read more about [Aubrey Falconer](https://aubreyfalconer.com/), explore the
-[source repository](https://github.com/terran-labs/syn3h), or follow the
-[release notes](https://github.com/terran-labs/syn3h/releases).
+[source repository](https://github.com/terran-labs/mira), or follow the
+[release notes](https://github.com/terran-labs/mira/releases).
 
 ## Run it
 
@@ -409,7 +409,7 @@ one that turns it off, so the gate itself can be tested on the device it protect
 The following sections describe the machinery. The screenshots are versioned captures;
 their release URLs identify the builds they show, which can differ from current play.
 
-<img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1512/readme-lobby.jpg" alt="The galaxy lobby: nine labelled planets on their orbits around a sun" width="420"> <img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1512/readme-alpine.jpg" alt="The buggy on a green meadow under grey granite peaks on the Alpine world" width="420">
+<img src="https://github.com/terran-labs/mira/releases/download/v26.11.1512/readme-lobby.jpg" alt="The galaxy lobby: nine labelled planets on their orbits around a sun" width="420"> <img src="https://github.com/terran-labs/mira/releases/download/v26.11.1512/readme-alpine.jpg" alt="The buggy on a green meadow under grey granite peaks on the Alpine world" width="420">
 
 **A world from a number.** Each planet is generated from a seed and shared settings:
 terraced ground, chains of cellular mountains, volcanic islands with lava lakes,
@@ -429,7 +429,7 @@ terrain beyond the curved horizon. The simulation keeps its wrapping coordinates
 planet roundness controls the displayed curvature. This combination gives a small world
 a horizon you can climb above, while retaining a compact terrain and physics model.
 
-<img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1512/readme-night.jpg" alt="The buggy on the Ice Moon at night, its headlights lighting the ice under a violet sky" width="420"> <img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1508/lava-night.png" alt="A buggy at the shore of a glowing lava sea at night, a volcano on the horizon" width="420">
+<img src="https://github.com/terran-labs/mira/releases/download/v26.11.1512/readme-night.jpg" alt="The buggy on the Ice Moon at night, its headlights lighting the ice under a violet sky" width="420"> <img src="https://github.com/terran-labs/mira/releases/download/v26.11.1508/lava-night.png" alt="A buggy at the shore of a glowing lava sea at night, a volcano on the horizon" width="420">
 
 **Light that agrees with itself.** The sky is physical scattering, evaluated twice: once in
 the shader that draws it and once in plain code that colours the sun, the ambient light and
@@ -439,7 +439,7 @@ screen-space global illumination, soft contact shadows, raymarched clouds that d
 the wind, temporal antialiasing, and a colour grade for each planet. It runs on WebGPU and
 falls back to WebGL.
 
-<img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1512/readme-swells.jpg" alt="The hovercraft afloat on a rolling blue swell" width="420"> <img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1512/readme-underwater.jpg" alt="The buggy sinking toward a sandy seabed, seen from under the surface" width="420">
+<img src="https://github.com/terran-labs/mira/releases/download/v26.11.1512/readme-swells.jpg" alt="The hovercraft afloat on a rolling blue swell" width="420"> <img src="https://github.com/terran-labs/mira/releases/download/v26.11.1512/readme-underwater.jpg" alt="The buggy sinking toward a sandy seabed, seen from under the surface" width="420">
 
 **Water that carries you.** The sea is a short sum of swells with one formula, written once
 for the physics and once for the shader. A floating vehicle rises on exactly the wave you
@@ -448,9 +448,9 @@ project: waves, wrapping, sky maths and the parameter registry are single shared
 definitions read by the game, the room server and the tests, which keeps what you see,
 what you collide with and what the other player sees consistent.
 
-<img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1512/readme-wings-glide.jpg" alt="The buggy gliding on its hexagonal force-field wings over desert dunes" width="420"> <img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1512/readme-jet-plume.jpg" alt="The jet in forward flight past desert buttes, thrust plumes streaming behind" width="420">
+<img src="https://github.com/terran-labs/mira/releases/download/v26.11.1512/readme-wings-glide.jpg" alt="The buggy gliding on its hexagonal force-field wings over desert dunes" width="420"> <img src="https://github.com/terran-labs/mira/releases/download/v26.11.1512/readme-jet-plume.jpg" alt="The jet in forward flight past desert buttes, thrust plumes streaming behind" width="420">
 
-<img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1512/readme-zorb.jpg" alt="The buggy rolling inside a translucent Zorb ball on the dunes" width="420"> <img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1512/readme-lineup.jpg" alt="The jet, hovercraft, buggy and tank parked together on the desert" width="420">
+<img src="https://github.com/terran-labs/mira/releases/download/v26.11.1512/readme-zorb.jpg" alt="The buggy rolling inside a translucent Zorb ball on the dunes" width="420"> <img src="https://github.com/terran-labs/mira/releases/download/v26.11.1512/readme-lineup.jpg" alt="The jet, hovercraft, buggy and tank parked together on the desert" width="420">
 
 **Machines with opinions.** Rapier runs the physics at a fixed step, in its own compiled
 file that loads beside the lobby. A buggy that opens force-field wings and glides, a jet
@@ -463,13 +463,13 @@ whole room feels it, and a world's settings travel in its link.
 from what you are doing, and a synthesiser built from Web Audio worklets plays it: pads,
 choir, plucks, bells, a hall. Engines, wind and impacts are synthesised too.
 
-<img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1512/readme-company.jpg" alt="Bots in a hovercraft, two buggies and a jet closing in on the player across the desert" width="420">
+<img src="https://github.com/terran-labs/mira/releases/download/v26.11.1512/readme-company.jpg" alt="Bots in a hovercraft, two buggies and a jet closing in on the player across the desert" width="420">
 
 **Company.** Bots have a mind that picks a purpose by seeded personality, a navigator that
 plans a route their kind of vehicle can travel, and a pilot that works the same controls
 you do. Leave the keys alone and the same three layers drive your own vehicle on a tour.
 
-<img src="https://github.com/terran-labs/syn3h/releases/download/v26.11.1512/readme-multiplayer-qr.jpg" alt="The Multiplayer panel with the QR code the game draws for its room" width="420">
+<img src="https://github.com/terran-labs/mira/releases/download/v26.11.1512/readme-multiplayer-qr.jpg" alt="The Multiplayer panel with the QR code the game draws for its room" width="420">
 
 **A room that sleeps.** One Cloudflare Worker serves the game and gives each room its own
 Durable Object. WebSocket hibernation lets the room stop running code while idle and retain

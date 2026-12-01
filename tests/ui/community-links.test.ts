@@ -3,7 +3,7 @@ import { communityLinks } from '../../src/ui/communityLinks'
 
 it('leaves Discord out until an invite is configured', () => {
   expect(communityLinks('  ').map(({ href, label }) => [href, label])).toEqual([
-    ['https://github.com/terran-labs/syn3h', 'Mira on GitHub'],
+    ['https://github.com/terran-labs/mira', 'Mira on GitHub'],
     ['https://terranlabs.com', 'Terran Labs'],
   ])
 })

@@ -22,7 +22,7 @@ The Mira name and logo are trademarks of Terran Labs and are not licensed by eit
 licence. CC BY-NC-SA 4.0 states that patent and trademark rights are not licensed.
 
 Commercial use of either part needs a separate licence from Terran Labs. Ask through the
-[project's GitHub page](https://github.com/terran-labs/syn3h).
+[project's GitHub page](https://github.com/terran-labs/mira).
 
 Third-party components keep their own licences and are not covered by either licence
 above: Three.js (MIT), Rapier (Apache 2.0), Tweakpane (MIT), the Barlow fonts (SIL OFL

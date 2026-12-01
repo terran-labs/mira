@@ -29,7 +29,7 @@ describe('Updates feed channels', () => {
     expect(feed.releases.map(r => [r.version, r.channel])).toEqual([['26.11.1607', 'beta'], ['26.11.1605', 'production']])
     expect(feed.releases[0].date).toBe('2026-11-16 14:00 PST')
     expect(feed.releases[0].betas?.map(b => b.version)).toEqual(['26.11.1606'])
-    expect(feed.releases[0].betas?.[0]).toMatchObject({ summary: 'Words for 26.11.1606', url: 'https://github.com/terran-labs/syn3h/blob/main/release-notes/releases/v26.11.1606.md' })
+    expect(feed.releases[0].betas?.[0]).toMatchObject({ summary: 'Words for 26.11.1606', url: 'https://github.com/terran-labs/mira/blob/main/release-notes/releases/v26.11.1606.md' })
     expect(feed.releases[1].betas).toBeUndefined()
   })
   it('once promoted, the same version is production and keeps the betas built before it', () => {

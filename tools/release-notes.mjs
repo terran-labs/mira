@@ -30,7 +30,7 @@ const HISTORY = join(NOTES_ROOT, 'history.tsv')
 // Betas (ops/RELEASE.md): one row per beta shipped to beta.mira.cc, written by release.sh --beta.
 // A beta's version is used even if it is never promoted: it is never given to other bytes.
 const BETAS = join(NOTES_ROOT, 'betas.tsv')
-const GITHUB_REPO = process.env.MIRA_GITHUB_REPO || 'terran-labs/syn3h'
+const GITHUB_REPO = process.env.MIRA_GITHUB_REPO || 'terran-labs/mira'
 const PLAY_URL = 'https://mira.cc/'
 /**
  * Versions up to this one were live at the old address, and their release line says so; later

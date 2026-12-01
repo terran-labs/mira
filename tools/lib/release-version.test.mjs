@@ -207,9 +207,9 @@ test('screenshots come from the manifest, the GIF first', () => {
   const section = body.slice(body.indexOf('### Screenshots'))
   assert.equal(section, [
     '### Screenshots', '',
-    '![Mira showcase](https://github.com/terran-labs/syn3h/releases/download/v26.11.1402/mira-showcase.gif)', '',
-    '![The lobby](https://github.com/terran-labs/syn3h/releases/download/v26.11.1402/01-lobby.png)', '_The lobby_', '',
-    '![King of the Hill](https://github.com/terran-labs/syn3h/releases/download/v26.11.1402/02-hill.png)', '_King of the Hill_', '',
+    '![Mira showcase](https://github.com/terran-labs/mira/releases/download/v26.11.1402/mira-showcase.gif)', '',
+    '![The lobby](https://github.com/terran-labs/mira/releases/download/v26.11.1402/01-lobby.png)', '_The lobby_', '',
+    '![King of the Hill](https://github.com/terran-labs/mira/releases/download/v26.11.1402/02-hill.png)', '_King of the Hill_', '',
   ].join('\n'))
   assert.deepEqual(referencedAssets(body, 'v26.11.1402'), ['mira-showcase.gif', '01-lobby.png', '02-hill.png'])
   // No GIF, and no images at all.

@@ -198,7 +198,7 @@ function code() {
 }
 
 function pullRequests(merges) {
-  const raw = sh('gh', ['pr', 'list', '--repo', 'terran-labs/syn3h', '--state', 'all', '--limit', '500', '--json', 'number,state'])
+  const raw = sh('gh', ['pr', 'list', '--repo', 'terran-labs/mira', '--state', 'all', '--limit', '500', '--json', 'number,state'])
   let list = null
   try { list = JSON.parse(raw) } catch {}
   if (!Array.isArray(list)) return { count: null, note: 'GitHub was not reachable; pull requests not counted.', mergedDirectly: merges }

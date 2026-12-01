@@ -9,7 +9,7 @@ const DISCORD_INVITE = 'https://discord.gg/dxTFZRM'
 
 export function communityLinks(discordInvite = DISCORD_INVITE) {
   return [
-    { href: 'https://github.com/terran-labs/syn3h', label: 'Mira on GitHub', icon: GITHUB_ICON },
+    { href: 'https://github.com/terran-labs/mira', label: 'Mira on GitHub', icon: GITHUB_ICON },
     ...(discordInvite.trim() ? [{ href: discordInvite.trim(), label: 'Join the Mira community on Discord', icon: DISCORD_ICON }] : []),
     { href: 'https://terranlabs.com', label: 'Terran Labs', text: 'terranlabs.com' },
   ]

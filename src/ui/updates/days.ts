@@ -44,7 +44,7 @@ export function channelOf(hostname: string): Channel {
   return host.startsWith('beta.') || host.endsWith('.workers.dev') ? 'beta' : 'production'
 }
 
-export const REPO_URL = 'https://github.com/terran-labs/syn3h'
+export const REPO_URL = 'https://github.com/terran-labs/mira'
 export const RELEASES_URL = `${REPO_URL}/releases`
 /** The GitHub release for one version. Built from the version, so a link never points at another release's tag. */
 export const releaseHref = (version: string): string => `${RELEASES_URL}/tag/v${bareVersion(version) ?? version}`

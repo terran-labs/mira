@@ -1,6 +1,6 @@
 /** Reviewed public copy: ops/ABOUT-EDITORIAL.md. Keep complete licence disclosures below. */
 /** The outside links: the author, the studio, the source and the releases. */
-export const aboutLinksHtml = `<nav class="about-links" aria-label="About links"><a href="https://aubreyfalconer.com" target="_blank" rel="noopener">Aubrey Falconer ↗</a><a href="https://terranlabs.com/" target="_blank" rel="noopener">Terran Labs ↗</a><a href="https://github.com/terran-labs/syn3h" target="_blank" rel="noopener">Explore the source ↗</a><a href="https://github.com/terran-labs/syn3h/releases" target="_blank" rel="noopener">Release history ↗</a></nav>`
+export const aboutLinksHtml = `<nav class="about-links" aria-label="About links"><a href="https://aubreyfalconer.com" target="_blank" rel="noopener">Aubrey Falconer ↗</a><a href="https://terranlabs.com/" target="_blank" rel="noopener">Terran Labs ↗</a><a href="https://github.com/terran-labs/mira" target="_blank" rel="noopener">Explore the source ↗</a><a href="https://github.com/terran-labs/mira/releases" target="_blank" rel="noopener">Release history ↗</a></nav>`
 /**
  * Credits and licences, complete: every bundled licence is linked (tests/core/frozen-resources.test.ts).
  * One card that opens in place, its contents inside its own border (the owner, 22 November 2026);

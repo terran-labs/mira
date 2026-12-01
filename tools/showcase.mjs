@@ -19,7 +19,7 @@
  *   --publish  after capturing, upload the files to the GitHub release <version> and rewrite
  *              the README's showcase block (the change is left uncommitted)
  *   --publish-only  publish an earlier capture in <out>/<version>/ without capturing again
- *   --repo     GitHub repository (default terran-labs/syn3h)
+ *   --repo     GitHub repository (default terran-labs/mira)
  *   --view     WIDTHxHEIGHT[@DPR], another window size, e.g. 1200x630@2 for the share card
  *              (tools/lobby-captures.mjs); not with --publish
  *   --bare     lobby shots only: hide the lobby's buttons, version line and world names with one
@@ -64,7 +64,7 @@ const options = parseArgs(process.argv.slice(2), ['version', 'dir', 'url', 'port
 if (!options.version || !/^v[\w.-]+$/.test(options.version)) throw new Error('--version is required, like v26.11.1607')
 if (options.dir && options.url) throw new Error('Give at most one of --dir or --url')
 const version = options.version
-const repo = typeof options.repo === 'string' ? options.repo : 'terran-labs/syn3h'
+const repo = typeof options.repo === 'string' ? options.repo : 'terran-labs/mira'
 const preview = Boolean(options.preview)
 // --view WIDTHxHEIGHT[@DPR]: another window, for a picture of another shape (the share card,
 // tools/lobby-captures.mjs). The default is the README's 1920 x 1080 at device pixel ratio 2.

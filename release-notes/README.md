@@ -95,7 +95,7 @@ between the two tags inside an HTML comment. It will not replace a file without 
 not in the shape below, still say TODO, contain an en or em dash, or use a word the wording
 rule forbids. With `--assets` it adds the screenshots from that directory's manifest.
 
-`publish` makes the public GitHub release on `terran-labs/syn3h`. It refuses to run without
+`publish` makes the public GitHub release on `terran-labs/mira`. It refuses to run without
 `--yes-publish`; `--dry-run` prints the commit, the assets, every command and the rendered
 body, and changes nothing. A release is not marked Latest unless `--latest` is given, so
 publishing a run of versions in order leaves the one you choose on top. A real run:
@@ -202,8 +202,8 @@ release-2 are v26.11.1412 and v26.11.1413. Until the old releases and tags are g
 For the Foreman, after review:
 
 ```sh
-gh release delete v26.11.1400 --repo terran-labs/syn3h --yes --cleanup-tag
-gh release delete v26.11.1401 --repo terran-labs/syn3h --yes --cleanup-tag
+gh release delete v26.11.1400 --repo terran-labs/mira --yes --cleanup-tag
+gh release delete v26.11.1401 --repo terran-labs/mira --yes --cleanup-tag
 git tag -d v26.11.1400 v26.11.1401
 ```
 

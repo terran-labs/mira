@@ -45,7 +45,7 @@ vantage() {
     [ "$(date +%s)" -lt "$_deadline" ] || break
     sleep 15
   done
-  _url="https://github.com/terran-labs/syn3h/actions/runs/$_run"
+  _url="https://github.com/terran-labs/mira/actions/runs/$_run"
   if [ "$_status" != completed ]; then
     echo "VANTAGE: GitHub public check of $CALVER still running (${_status:-status unknown}) after ${MIRA_VANTAGE_WAIT:-1200} s, not waited for; no result yet: $_url"
   elif [ -z "$_conclusion" ]; then

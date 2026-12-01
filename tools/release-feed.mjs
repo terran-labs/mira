@@ -41,9 +41,9 @@ export const OLDER_FILE = 'releases-older.json'
 // About 18 days at four releases a day: the view folds each day into one entry.
 const LIMIT = 60
 const VERSION = /^v?(\d+)\.(\d+)\.(\d+)$/
-const GITHUB = 'https://github.com/terran-labs/syn3h/releases/tag/'
+const GITHUB = 'https://github.com/terran-labs/mira/releases/tag/'
 // A beta has no GitHub release (only production is published): link its notes file instead.
-const BETA_NOTES = 'https://github.com/terran-labs/syn3h/blob/main/release-notes/releases/'
+const BETA_NOTES = 'https://github.com/terran-labs/mira/blob/main/release-notes/releases/'
 export const SUMMARY_MAX = 70
 
 const compare = (a, b) => {

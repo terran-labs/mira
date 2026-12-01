@@ -9,7 +9,7 @@ import { buildFeed } from '../../tools/release-feed.mjs'
 const out = resolve(process.argv[2] ?? 'tests/ui/artifacts/lobby-community-links')
 const creatorOnly = process.argv.includes('--creator-only')
 const destinations = [
-  ['Mira on GitHub', 'https://github.com/terran-labs/syn3h'],
+  ['Mira on GitHub', 'https://github.com/terran-labs/mira'],
   ['Join the Mira community on Discord', 'https://discord.gg/dxTFZRM'],
   ['Terran Labs', 'https://terranlabs.com'],
 ]

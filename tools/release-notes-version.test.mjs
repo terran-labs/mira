@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { LAST_SYN3H_VERSION, linkedVersions, renameNotes, unshippedNotes, versionProblems } from './release-notes.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const notesFor = (v, link = v) => `## Mira v${v}\n\nA deck line.\n\nReleased at 6:00am Pacific.\n\n### Play\n\nThis exact version stays playable at https://mira.cc/?v=${link}, whatever ships after it.\nSee https://github.com/terran-labs/syn3h/releases/tag/v${link}.\n\n### Known issues\n\n- A player on a version before v26.11.2118 is treated as hidden.\n`
+const notesFor = (v, link = v) => `## Mira v${v}\n\nA deck line.\n\nReleased at 6:00am Pacific.\n\n### Play\n\nThis exact version stays playable at https://mira.cc/?v=${link}, whatever ships after it.\nSee https://github.com/terran-labs/mira/releases/tag/v${link}.\n\n### Known issues\n\n- A player on a version before v26.11.2118 is treated as hidden.\n`
 const digestFor = () => 'A deck\n\n- A point.\n- Another point.\n'
 
 test('versions released as Syn3h keep their heading; later versions must say Mira', () => { // rename-keep

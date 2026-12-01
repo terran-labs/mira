@@ -58,7 +58,7 @@ export const KEEP_TOKENS = [
   { pattern: /WORKER=syn3h\b|service\\?["']?\s*:\s*\\?["']syn3h/g, reason: 'B: the Worker name, which the Custom Domains API addresses (tools/domain.sh)' },
   { pattern: /syn3h-staging/g, reason: 'B: the staging Worker name' },
   { pattern: /(https?:\/\/)?([a-z0-9-]+\\?\.)*syn3h\\?\.com\b/gi, reason: 'B: the old address, which redirects to mira.cc; kept where it names the old host on purpose or is history' },
-  { pattern: /terran-labs\/syn3h/g, reason: 'B: the GitHub repository, renamed by the owner later' },
+  { pattern: /terran-labs\/syn3h/g, reason: 'B: historical references to the old GitHub repository URL before the 1 Dec 2026 rename to terran-labs/mira' },
   { pattern: /\.config\/syn3h\b/g, reason: 'B: the Cloudflare token path outside the repository' },
   { pattern: /\/Users\/vtn\/dev\/Syn3h(-wt|-stable)?/g, reason: 'B: folders on disk, which other tools depend on' },
   { pattern: /Syn3h-(stable|wt)\b/g, reason: 'B: folders on disk, which other tools depend on' },

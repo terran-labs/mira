@@ -40,7 +40,7 @@ function gitState() {
 }
 
 const SITE = 'https://mira.cc/'
-const REPO = 'https://github.com/terran-labs/syn3h'
+const REPO = 'https://github.com/terran-labs/mira'
 /** Today's release train starts here: v26.11.1503 is the build frozen before the noon deadline. */
 const FIRST_LISTED = 'v26.11.1503'
 

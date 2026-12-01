@@ -71,7 +71,7 @@ describe('the release feed', () => {
     for (const r of releases) {
       expect(r.summary.length).toBeLessThan(SUMMARY_MAX)
       expect(r.digest).toMatch(/^- /)
-      expect(r.url).toBe(`https://github.com/terran-labs/syn3h/releases/tag/v${r.version}`)
+      expect(r.url).toBe(`https://github.com/terran-labs/mira/releases/tag/v${r.version}`)
       expect(Object.keys(r)).not.toContain('notes')
     }
   })
@@ -150,12 +150,12 @@ describe('Updates grouped by day', () => {
     // Production links its GitHub release; a beta has none, so it links its own notes file.
     for (const r of entries) {
       expect(r.href).toBe(r.beta
-        ? `https://github.com/terran-labs/syn3h/blob/main/release-notes/releases/v${r.release.version}.md`
-        : `https://github.com/terran-labs/syn3h/releases/tag/v${r.release.version}`)
+        ? `https://github.com/terran-labs/mira/blob/main/release-notes/releases/v${r.release.version}.md`
+        : `https://github.com/terran-labs/mira/releases/tag/v${r.release.version}`)
     }
     expect(entries.filter(r => r.beta).map(r => r.release.version)).toEqual(['26.11.2601'])
     expect(entries[0].changes).toEqual([
-      { title: 'Water', href: 'https://github.com/terran-labs/syn3h/commit/abc1234' }, { title: 'Bad', href: null },
+      { title: 'Water', href: 'https://github.com/terran-labs/mira/commit/abc1234' }, { title: 'Bad', href: null },
     ])
   })
 
@@ -165,10 +165,10 @@ describe('Updates grouped by day', () => {
     const body = { build: '26.11.2602', releases: [rel('26.11.2602', '2026-11-26 10:00 PST', 'P', { channel: 'beta' }), ...feed.releases] }
     const own = (host: string) => planUpdates(parseFeed(body, host), null).days[0].releases[0]
     for (const host of ['mira.cc', 'www.mira.cc']) {
-      expect(own(host)).toMatchObject({ beta: false, href: 'https://github.com/terran-labs/syn3h/releases/tag/v26.11.2602' })
+      expect(own(host)).toMatchObject({ beta: false, href: 'https://github.com/terran-labs/mira/releases/tag/v26.11.2602' })
     }
     for (const host of ['beta.mira.cc', 'mira-staging.example.workers.dev']) {
-      expect(own(host)).toMatchObject({ beta: true, href: 'https://github.com/terran-labs/syn3h/blob/main/release-notes/releases/v26.11.2602.md' })
+      expect(own(host)).toMatchObject({ beta: true, href: 'https://github.com/terran-labs/mira/blob/main/release-notes/releases/v26.11.2602.md' })
     }
     // Older entries are production on either host.
     expect(planUpdates(parseFeed(body, 'beta.mira.cc'), null).days[1].releases.every(r => !r.beta)).toBe(true)

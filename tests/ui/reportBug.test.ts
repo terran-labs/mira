@@ -51,7 +51,7 @@ describe('report a bug', () => {
       const url = githubIssueUrl({ sentence, report: clean })
       expect(url.length).toBeLessThanOrEqual(GITHUB_URL_LIMIT)
       const params = new URL(url).searchParams
-      expect(url.startsWith('https://github.com/terran-labs/syn3h/issues/new?')).toBe(true)
+      expect(url.startsWith('https://github.com/terran-labs/mira/issues/new?')).toBe(true)
       expect(params.get('title')).toMatch(/^Bug/)
       expect(params.get('body')).toContain('Version: v26.11.2405')
     }

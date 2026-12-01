@@ -88,8 +88,8 @@ commercial use requires permission from Terran Labs.
 ## Links and credits
 
 - Aubrey Falconer: https://aubreyfalconer.com/
-- Source and development: https://github.com/terran-labs/syn3h
-- Release history: https://github.com/terran-labs/syn3h/releases
+- Source and development: https://github.com/terran-labs/mira
+- Release history: https://github.com/terran-labs/mira/releases
 
 Preserve the existing complete licence disclosure below these links.
 
