@@ -50,12 +50,12 @@ export const PLACEMENTS: readonly (readonly [number, string])[] = [[7, 'Along an
 /** A value the lobby can draw: anything else is the default, Along an orbit. */
 export const placementOf = (value: number) => PLACEMENTS.some(([v]) => v === Math.round(value)) ? Math.round(value) : 7
 /**
- * The surface a placement draws on. 0: a flat panel (centre, right, up). 1: part of an upright
- * cylinder round the sun (letters along an orbit): its radius, the bearing of the letters'
- * middle, world units per wordmark unit, the middle's height, and which way along the arc
- * reads left to right.
+ * The surface a placement draws on. 0: a flat panel (centre, right, up). +1: concave cylinder
+ * curving with the galaxy's orbits; -1: convex cylinder curving away from the galaxy. Carries
+ * its radius, the bearing from its axis to the letters' middle, world units per wordmark unit,
+ * the middle's height, which way along the arc reads left to right, and the cylinder axis in XZ.
  */
-export interface Shape { kind: 0 | 1; radius: number; bearing: number; size: number; offset: number; flip: number }
+export interface Shape { kind: -1 | 0 | 1; radius: number; bearing: number; size: number; offset: number; flip: number; axisX: number; axisZ: number }
 
 export type Vec3 = [number, number, number]
 export interface View { eye: Vec3; forward: Vec3; right: Vec3; up: Vec3; tan: number }
@@ -84,19 +84,32 @@ export const BAR_LINE: number = (() => {
  * 4.3 times as wide as tall. The Mira mark is about twice as wide as tall (its star adds height),
  * so at 0.72 it drew at under half the width.
  */
-export const wordmarkSize = defineParam({ id: 'lobby.logo.size', lobbyGroup: 'Mira name', label: 'Size of the name', group: 'Lobby logo', scope: 'client', default: 1, min: 0.5, max: 1.8, step: 0.01 })
-/** How high the name's middle stands above the plane, in its own heights. */
+export const wordmarkSize = defineParam({ id: 'lobby.logo.size', lobbyGroup: 'Mira name', label: 'Size of the name', group: 'Lobby logo', scope: 'client', default: 0.55, min: 0.3, max: 1.8, step: 0.01 })
+/** Curvature of the name Along an orbit: +1 curves with the galaxy's orbits, 0 is flat, negative curves away from the galaxy. */
+export const wordmarkCurvature = defineParam({ id: 'lobby.logo.curvature', lobbyGroup: 'Mira name', label: 'Curvature of the name (+ with galaxy, - away)', group: 'Lobby logo', scope: 'client', default: 0, min: -2, max: 2, step: 0.02 })
 /**
- * How the name follows the view as it is turned (the owner, 25 November 2026: "more like it's on
- * a powerful spring than ... a hard edge that it immediately slams left and right in"). It trails
- * the view on a stiff, slightly underdamped spring, and how far it can trail is a soft limit
- * (a tanh), approached with rising resistance, never hit.
+ * How the name follows the view as it is turned: a graceful bounded-pull damped spring with
+ * progressive outward cushioning, so fast rotational flicks glide smoothly without hitting a
+ * hard edge or snapping rapidly back to center.
  */
-export const logoSpring = defineParam({ id: 'lobby.logo.spring', lobbyGroup: 'Mira name', label: 'Name follow: spring stiffness (radians per second)', group: 'Lobby logo', scope: 'client', default: 14, min: 4, max: 40, step: 0.5 })
-export const logoDamping = defineParam({ id: 'lobby.logo.damping', lobbyGroup: 'Mira name', label: 'Name follow: damping ratio (1 settles without bouncing past)', group: 'Lobby logo', scope: 'client', default: 0.85, min: 0.5, max: 1.2, step: 0.01 })
-export const logoLag = defineParam({ id: 'lobby.logo.lag', lobbyGroup: 'Mira name', label: 'Name follow: most it trails a turn (radians, soft)', group: 'Lobby logo', scope: 'client', default: 0.18, min: 0.02, max: 0.5, step: 0.01 })
-/** The name never goes below the orbits' plane: it fades out over this many CSS px instead. */
-export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGroup: 'Mira name', label: 'Name below the plane: fade band (px)', group: 'Lobby logo', scope: 'client', default: 14, min: 2, max: 60, step: 1 })
+export const logoSpring = defineParam({ id: 'lobby.logo.spring', lobbyGroup: 'Mira name', label: 'Name follow: spring stiffness (radians per second)', group: 'Lobby logo', scope: 'client', default: 6, min: 1.5, max: 25, step: 0.5 })
+export const logoDamping = defineParam({ id: 'lobby.logo.damping', lobbyGroup: 'Mira name', label: 'Name follow: damping ratio (1 settles without bouncing past)', group: 'Lobby logo', scope: 'client', default: 1, min: 0.5, max: 1.5, step: 0.01 })
+export const logoLag = defineParam({ id: 'lobby.logo.lag', lobbyGroup: 'Mira name', label: 'Name follow: most it trails a turn (radians, soft)', group: 'Lobby logo', scope: 'client', default: 0.66, min: 0.05, max: 1, step: 0.01 })
+/** Camera height span (±sin of tilt around y = 0) over which the holographic dissolve wipes the name right as the letters cross the galactic plane. */
+export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: span around galactic plane', group: 'Lobby logo', scope: 'client', default: 0.08, min: 0.02, max: 0.25, step: 0.005 })
+
+/**
+ * Holographic vertical dissolve progress (1 fully solid -> 0 dissolved invisible) as a direct
+ * function of the camera's normalized height around the galactic plane (eyeY / distance). Stays
+ * 1.0 above the plane (h >= +halfBand), passes cleanly through 0.5 right as the letters cross
+ * the galactic plane (h = 0), and finishes at 0.0 once the camera dips below (-halfBand).
+ */
+export function planeWipeAtHeight(eyeY: number, distance: number, halfBand: number): number {
+  const h = eyeY / Math.max(1e-6, distance)
+  const span = Math.max(1e-4, halfBand)
+  const t = Math.max(0, Math.min(1, (h + span) / (2 * span)))
+  return 0.5 * t + 0.5 * (t * t * (3 - 2 * t))
+}
 export const wordmarkRise = defineParam({ id: 'lobby.logo.rise', lobbyGroup: 'Mira name', label: 'Height of the name above the plane', group: 'Lobby logo', scope: 'client', default: 0.6, min: 0.2, max: 0.9, step: 0.01 })
 /** Where the wordmark stands for a placement, seen from `view` (the rig, not the live camera). */
 export function placeWordmark(mode: number, view: View, box: ScreenBox, system = 10, below = false): Placement {
@@ -110,7 +123,7 @@ export function placeWordmark(mode: number, view: View, box: ScreenBox, system =
   const centre = add(view.eye, ray, z), size = unit * view.tan * z
   return { centre, right: scale(view.right, size), up: scale(view.up, size), sunDistance: Math.hypot(...centre), shape: FLAT }
 }
-const FLAT: Shape = { kind: 0, radius: 0, bearing: 0, size: 1, offset: 0, flip: 1 }
+const FLAT: Shape = { kind: 0, radius: 0, bearing: 0, size: 1, offset: 0, flip: 1, axisX: 0, axisZ: 0 }
 
 /**
  * The placements that belong to the solar system (4 and up), sized by its outer orbit
@@ -122,9 +135,7 @@ function placeInSystem(mode: number, view: View, system: number, below = false):
   const flat = Math.hypot(view.eye[0], view.eye[2]) || 1
   const far: Vec3 = [-view.eye[0] / flat, 0, -view.eye[2] / flat], side: Vec3 = [-far[2], 0, far[0]]
   const sideways = dot(side, view.right) >= 0 ? side : scale(side, -1)
-  const up: Vec3 = [0, 1, 0], bearing = Math.atan2(far[2], far[0])
-  // Along increasing bearing, which way is the camera's right: the arc must read left to right.
-  const flip = dot([-Math.sin(bearing), 0, Math.cos(bearing)], view.right) >= 0 ? 1 : -1
+  const up: Vec3 = [0, 1, 0]
   // Which side of the plane the name stands on: the camera's. Seen from below, it floats down
   // below the planets. It glides through the plane over a band of the camera's elevation, so
   // there is no pop, and hovering near edge-on moves it only a little, never flips it.
@@ -143,12 +154,23 @@ function placeInSystem(mode: number, view: View, system: number, below = false):
     const size = system * 0.72
     return panel(add(scale(far, system * 2.6), up, size * 0.5 * level), size)
   }
-  // Along an orbit: upright on a circle beyond the outer orbit, following its curve.
+  // Along an orbit: upright at system * 2.6, curving with (+), flat (0), or away from (-) the galaxy.
   const size = system * wordmarkSize.value
+  const dist = system * 2.6
   // Below the plane it hangs a little lower than it stands above, clear of the labels, which
   // sit under their worlds there. Both are zero at edge-on, so the glide is continuous.
-  const shape: Shape = { kind: 1, radius: system * 2.6, bearing, size, offset: size * (level >= 0 ? wordmarkRise.value : wordmarkRise.value + 0.28) * level, flip }
-  return { centre: add(scale(far, shape.radius), up, shape.offset), right: scale(sideways, size), up: scale(up, size), sunDistance: Math.hypot(...add(scale(far, shape.radius), up, shape.offset)), shape }
+  const offset = size * (level >= 0 ? wordmarkRise.value : wordmarkRise.value + 0.28) * level
+  const centre = add(scale(far, dist), up, offset)
+  const curve = wordmarkCurvature.value
+  if (Math.abs(curve) < 1e-4) return panel(centre, size)
+  const kind: -1 | 1 = curve > 0 ? 1 : -1
+  const radius = dist / Math.abs(curve)
+  const axisScale = dist - kind * radius
+  const axisX = far[0] * axisScale, axisZ = far[2] * axisScale
+  const curveBearing = Math.atan2(far[2] * kind, far[0] * kind)
+  const curveFlip = dot([-Math.sin(curveBearing), 0, Math.cos(curveBearing)], view.right) >= 0 ? 1 : -1
+  const shape: Shape = { kind, radius, bearing: curveBearing, size, offset, flip: curveFlip, axisX, axisZ }
+  return { centre, right: scale(sideways, size), up: scale(up, size), sunDistance: Math.hypot(...centre), shape }
 }
 
 /**
@@ -165,7 +187,7 @@ export const LIFT_SCALE = 0.45, LIFT_RISE = 0.3
 export function liftPlacement(p: Placement, lift: number): Placement {
   if (!(lift > 0)) return p
   const k = 1 - (1 - LIFT_SCALE) * lift, height = Math.hypot(...p.up), rise = height * LIFT_RISE * lift
-  if (p.shape.kind === 1) {
+  if (p.shape.kind !== 0) {
     const shape: Shape = { ...p.shape, size: p.shape.size * k, offset: p.shape.offset + rise }
     const centre: Vec3 = [p.centre[0], shape.offset, p.centre[2]]
     return { centre, right: scale(p.right, k), up: scale(p.up, k), sunDistance: Math.hypot(...centre), shape }
@@ -177,7 +199,7 @@ export function liftPlacement(p: Placement, lift: number): Placement {
 /** The placement moved `d` world units straight up (along the placement's own up), size unchanged. */
 export function raisePlacement(p: Placement, d: number): Placement {
   if (!d) return p
-  if (p.shape.kind === 1) {
+  if (p.shape.kind !== 0) {
     const shape: Shape = { ...p.shape, offset: p.shape.offset + d }
     const centre: Vec3 = [p.centre[0], shape.offset, p.centre[2]]
     return { ...p, centre, sunDistance: Math.hypot(...centre), shape }
@@ -200,7 +222,7 @@ export function surfacePoint(p: Placement, x: number, y: number): Vec3 {
   const s = p.shape
   if (s.kind === 0) return add(add(p.centre, p.right, x), p.up, y)
   const bearing = s.bearing + x * s.size / s.radius * s.flip
-  return [Math.cos(bearing) * s.radius, s.offset + y * s.size, Math.sin(bearing) * s.radius]
+  return [s.axisX + Math.cos(bearing) * s.radius, s.offset + y * s.size, s.axisZ + Math.sin(bearing) * s.radius]
 }
 
 /** The camera's pose, as the galaxy keeps it. */
@@ -228,45 +250,53 @@ export class WordmarkRig {
   private trail = [0, 0]
   /**
    * Steps toward `goal`; returns true while it is still moving. `instant` (reduced motion, a first
-   * frame) jumps there. Yaw and pitch trail the view on a damped spring (logoSpring, logoDamping);
-   * what shows is the trail through a soft limit, lag·tanh(trail/lag), so a fast turn eases into
-   * the limit instead of pinning there and snapping across when it reverses. It comes to an exact
-   * rest, so an idle lobby stops drawing.
+   * frame) jumps there. Uses a progressive outward cushion (1 - (x/lag)^2) so fast rotational
+   * flicks blend seamlessly into gliding with the camera without hitting a brick wall, paired with
+   * a soft-saturated restoring pull so the return toward center feels smooth and unhurried instead
+   * of snapping rapidly back. Comes to an exact rest so an idle lobby stops drawing.
    */
   step(goal: Pose, dt: number, instant: boolean): boolean {
     if (!this.pose || instant) { this.pose = { ...goal, target: [...goal.target] }; this.speed = [0, 0]; this.trail = [0, 0]; return false }
     const p = this.pose, k = 1 - Math.exp(-Math.max(0, dt) / WordmarkRig.SECONDS)
     const omega = logoSpring.value, zeta = logoDamping.value, lags = [logoLag.value, logoLag.value * 0.55]
-    // How far the goal moved since the last step: the trail takes it on, then springs back to 0.
-    let turn = goal.yaw - (p.yaw + softTrail(this.trail[0]!, lags[0]!)); turn = Math.atan2(Math.sin(turn), Math.cos(turn))
-    const moved = [turn, goal.pitch - (p.pitch + softTrail(this.trail[1]!, lags[1]!))]
-    // Semi-implicit steps of at most 1/240 s: stable for any stiffness in the registry's range.
+    // How far the goal moved since the last step, distributed evenly across 240 Hz sub-steps.
+    let turn = goal.yaw - (p.yaw + this.trail[0]!); turn = Math.atan2(Math.sin(turn), Math.cos(turn))
+    const moved = [turn, goal.pitch - (p.pitch + this.trail[1]!)]
     const steps = Math.max(1, Math.ceil(Math.max(0, dt) * 240)), h = Math.max(0, dt) / steps
     for (let a = 0; a < 2; a++) {
-      // Re-express the goal's move as trail: what shows stays put this instant, then springs.
-      const shownBefore = softTrail(this.trail[a]!, lags[a]!), shownNow = shownBefore + moved[a]!
-      this.trail[a] = hardTrail(shownNow, lags[a]!)
+      const lag = lags[a]!, stepMove = moved[a]! / steps, soft = lag * 0.9
+      let x = this.trail[a]!, v = this.speed[a]!
       for (let i = 0; i < steps; i++) {
-        this.speed[a]! += (-omega * omega * this.trail[a]! - 2 * zeta * omega * this.speed[a]!) * h
-        this.trail[a]! += this.speed[a]! * h
+        // Outward motion cushions smoothly to 0 as |x| -> lag; inward motion responds immediately.
+        const u = Math.min(1, Math.abs(x) / lag)
+        const cushion = x * stepMove > 0 ? 1 - u * u : 1
+        x += stepMove * cushion
+        // Bounded restoring pull keeps large deflections returning gracefully instead of whipping back.
+        const pull = soft * Math.tanh(x / soft)
+        const edgeBrake = x * v > 0 ? 3 * omega * u * u : 0
+        v += (-omega * omega * pull - (2 * zeta * omega + edgeBrake) * v) * h
+        x += v * h
+        if (Math.abs(x) >= lag * 0.998) {
+          x = Math.sign(x) * lag * 0.998
+          if (x * v > 0) v = 0
+        }
       }
+      this.trail[a] = x
+      this.speed[a] = v
     }
     p.yaw = goal.yaw; p.pitch = goal.pitch
     p.reach += (goal.reach - p.reach) * k
     p.target = [p.target[0] + (goal.target[0] - p.target[0]) * k, p.target[1] + (goal.target[1] - p.target[1]) * k, p.target[2] + (goal.target[2] - p.target[2]) * k]
-    const still = this.trail.every((t, a) => Math.abs(t) < 1e-4 && Math.abs(this.speed[a]!) < 1e-3)
+    const still = this.trail.every((t, a) => Math.abs(t) < 2e-4 && Math.abs(this.speed[a]!) < 2e-3)
     const settled = still && Math.abs(goal.reach - p.reach) < 1e-4 * goal.reach && Math.hypot(...add(goal.target, p.target, -1)) < 1e-4 * goal.reach
     if (still) { this.trail = [0, 0]; this.speed = [0, 0] }
     if (settled) this.pose = { ...goal, target: [...goal.target] }
-    // What is drawn: the goal less the trail, through the soft limit.
-    else { p.yaw = goal.yaw - softTrail(this.trail[0]!, lags[0]!); p.pitch = goal.pitch - softTrail(this.trail[1]!, lags[1]!) }
+    else { p.yaw = goal.yaw - this.trail[0]!; p.pitch = goal.pitch - this.trail[1]! }
     return !settled
   }
 }
-/** The trail as shown: soft-limited to ±lag. */
+/** The trail as shown: soft-limited to ±lag (kept exported for external helpers). */
 export const softTrail = (trail: number, lag: number) => lag * Math.tanh(trail / lag)
-/** The trail that shows as `shown` (softTrail's inverse), kept just inside the limit. */
-const hardTrail = (shown: number, lag: number) => lag * Math.atanh(Math.max(-0.999, Math.min(0.999, shown / lag)))
 
 /**
  * GLSL for the galaxy's fragment shader, before main: the field, the wordmark's uniforms, and
@@ -277,8 +307,8 @@ const hardTrail = (shown: number, lag: number) => lag * Math.atanh(Math.max(-0.9
 export const WORDMARK_SCENE_GLSL = `
 ${FIELD_GLSL}
 uniform int uMarkMode; // 1 behind the sun, 2 in front of it, 3 and up lit by the shafts (see placeWordmark)
-uniform vec4 uMarkShape; uniform vec2 uMarkShape2;  // Shape: kind, radius, bearing, size; offset, flip
-uniform int uMarkModePad; uniform vec3 uMarkCentre, uMarkRight, uMarkUp; uniform float uMarkOpacity, uMarkSun;
+uniform vec4 uMarkShape; uniform vec4 uMarkShape2;  // Shape: kind, radius, bearing, size; offset, flip, axisX, axisZ
+uniform int uMarkModePad; uniform vec3 uMarkCentre, uMarkRight, uMarkUp; uniform float uMarkOpacity, uMarkSun, uMarkWipe;
 vec3 markHit(vec3 eye, vec3 dir) {
   vec3 n = cross(uMarkRight, uMarkUp); float den = dot(dir, n);
   float t = abs(den) > 1e-9 ? dot(uMarkCentre - eye, n) / den : -1.0;
@@ -287,13 +317,20 @@ vec3 markHit(vec3 eye, vec3 dir) {
 }
 // Where a ray meets the wordmark's surface, whichever shape it is: model x, y and the distance.
 vec3 markSurface(vec3 eye, vec3 dir) {
-  if (uMarkShape.x < 0.5) return markHit(eye, dir);
-  float radius = uMarkShape.y, size = uMarkShape.w;
-  // The far wall of an upright cylinder round the sun: the larger root.
-  float a = dot(dir.xz, dir.xz), b = dot(eye.xz, dir.xz), c = dot(eye.xz, eye.xz) - radius * radius, disc = b * b - a * c;
+  if (abs(uMarkShape.x) < 0.5) return markHit(eye, dir);
+  float signK = sign(uMarkShape.x), radius = uMarkShape.y, size = uMarkShape.w;
+  vec2 e = eye.xz - uMarkShape2.zw;
+  // Upright cylinder: far wall when curving with the galaxy (+1), near wall when curving away (-1).
+  float a = dot(dir.xz, dir.xz), b = dot(e, dir.xz), c = dot(e, e) - radius * radius, disc = b * b - a * c;
   if (disc < 0.0 || a < 1e-9) return vec3(0.0, 0.0, -1.0);
-  float t = (-b + sqrt(disc)) / a; vec3 p = eye + dir * t;
-  float turn = atan(p.z, p.x) - uMarkShape.z; turn = mod(turn + 3.14159265, 6.2831853) - 3.14159265;
+  float sd = sqrt(disc);
+  float t = signK > 0.0
+    ? (b >= 0.0 ? -c / max(b + sd, 1e-9) : (-b + sd) / a)
+    : (b <= 0.0 ? c / max(-b + sd, 1e-9) : (-b - sd) / a);
+  if (t <= 0.0) return vec3(0.0, 0.0, -1.0);
+  vec3 p = eye + dir * t;
+  vec2 rel = p.xz - uMarkShape2.zw;
+  float turn = atan(rel.y, rel.x) - uMarkShape.z; turn = mod(turn + 3.14159265, 6.2831853) - 3.14159265;
   float along = turn * radius / size * uMarkShape2.y;
   float across = (p.y - uMarkShape2.x) / size;
   return vec3(along, across, t);

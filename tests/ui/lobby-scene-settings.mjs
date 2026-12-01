@@ -53,7 +53,7 @@ try {
       const registry = await page.evaluate(() => window.mira.params.all()
         .filter(({ def }) => def.lobbyGroup)
         .map(({ def }) => ({ id: def.id, scope: def.scope, group: def.lobbyGroup })))
-      assert.equal(registry.length, 49)
+      assert.equal(registry.length, 50)
       assert.ok(registry.every(({ scope }) => scope === 'client'))
       const rendered = await groups.locator('.wi-row').evaluateAll(rows => rows.map(row => ({
         id: row.dataset.id, scope: 'client', group: row.closest('details').dataset.group,
@@ -63,7 +63,7 @@ try {
       for (const [group, ids] of Object.entries({
         Orbits: ['lobby.orbitInnerRadius', 'lobby.orbitGapTaper', 'lobby.orbitMinGap'],
         Camera: ['lobby.pitchReturn'],
-        'Mira name': ['lobby.logo.spring', 'lobby.logo.damping', 'lobby.logo.lag', 'lobby.logo.planeFade'],
+        'Mira name': ['lobby.logo.size', 'lobby.logo.curvature', 'lobby.logo.spring', 'lobby.logo.damping', 'lobby.logo.lag', 'lobby.logo.planeFade'],
       })) {
         for (const id of ids) assert.ok(rendered.some(row => row.id === id && row.group === group), id)
       }
