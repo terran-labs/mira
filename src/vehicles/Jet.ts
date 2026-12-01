@@ -171,6 +171,21 @@ export class Jet extends Vehicle {
   }
   private readonly gearCollider: RAPIER.Collider
   private readonly smoothed = new THREE.Vector4()
+  private readonly invQ = new THREE.Quaternion()
+  private readonly qBuf = new THREE.Quaternion()
+  private readonly thrustQ = new THREE.Quaternion()
+  private readonly vBuf1 = new THREE.Vector3()
+  private readonly vBuf2 = new THREE.Vector3()
+  private readonly vBuf3 = new THREE.Vector3()
+  private readonly vBuf4 = new THREE.Vector3()
+  private readonly vBuf5 = new THREE.Vector3()
+  private readonly vBuf6 = new THREE.Vector3()
+  private readonly eulerBuf = new THREE.Euler()
+  private readonly inputVecBuf = new THREE.Vector4()
+  private readonly inputCopy = new THREE.Vector4()
+  private readonly vectorBuf = new THREE.Vector4()
+  private readonly torqueScratch = new THREE.Vector3()
+  private readonly torqueOut = new THREE.Vector3()
   /**
    * Stick deflection the moving parts show (ring surfaces, petals, boom collars): pitch, roll,
    * yaw. Smoothed per frame from the input, which remote and bot jets carry too.
@@ -238,26 +253,55 @@ export class Jet extends Vehicle {
    * returns to the neutral half throttle as before. null when nothing is latched.
    */
   private throttleLatch:1|0|null=null
+  /** Latched flight throttle state (1 = full, 0 = idle, null = neutral/momentary). */
+  get throttleLatchState(): 1 | 0 | null { return this.throttleLatch }
   private readonly tapAt={KeyE:-Infinity,KeyQ:-Infinity}
   /** Seconds of this jet's own steps, for telling a double tap from two slow ones. */
   private tapClock=0
   private readonly tapHeld={KeyE:false,KeyQ:false}
+  private resetThrottleLatch(): void {
+    this.throttleLatch = null
+    this.tapAt.KeyE = -Infinity
+    this.tapAt.KeyQ = -Infinity
+    this.tapHeld.KeyE = false
+    this.tapHeld.KeyQ = false
+  }
   private liftKeys(dt=0):void {
-    const held=(this.game.input as {held?:(code:string)=>boolean}).held
-    if(!held) return
-    const up=held.call(this.game.input,'KeyE'),down=held.call(this.game.input,'KeyQ')
-    const now=(this.tapClock+=dt)
-    for(const [code,isDown] of [['KeyE',up],['KeyQ',down]] as const){
-      if(isDown&&!this.tapHeld[code]){
-        // A press: the second within the window latches, any other press lets go.
-        this.throttleLatch=!this.hoverMode&&now-this.tapAt[code]<=jetDoubleTap.value?(code==='KeyE'?1:0):null
-        this.tapAt[code]=this.throttleLatch===null?now:-Infinity
-      }
-      this.tapHeld[code]=isDown
+    const gameInput=this.game.input
+    if(gameInput.suspended||gameInput.typing||this.object.userData.autopilot||this.object.userData.materializing||this.body.isKinematic()){
+      this.resetThrottleLatch()
+      return
     }
-    if(this.hoverMode||this.zorbed)this.throttleLatch=null
+    const held=(gameInput as {held?:(code:string)=>boolean}).held
+    if(!held) return
+    const up=held.call(gameInput,'KeyE'),down=held.call(gameInput,'KeyQ')
+    if(this.hoverMode||this.zorbed){
+      // Clear flight latch & tap history in hover/Zorb, while keeping momentary E/Q lift and descent active.
+      this.resetThrottleLatch()
+    }else{
+      const now=(this.tapClock+=dt)
+      // Unrolled 2-key check to avoid per-step array allocations; never arm a tap while the opposite key is held.
+      if(up&&!this.tapHeld.KeyE){
+        if(down)this.resetThrottleLatch()
+        else{
+          this.throttleLatch=now-this.tapAt.KeyE<=jetDoubleTap.value?(JET_LIFT_KEYS>0?1:0):null
+          this.tapAt.KeyE=this.throttleLatch===null?now:-Infinity
+        }
+      }
+      this.tapHeld.KeyE=up
+      if(down&&!this.tapHeld.KeyQ){
+        if(up)this.resetThrottleLatch()
+        else{
+          this.throttleLatch=now-this.tapAt.KeyQ<=jetDoubleTap.value?(JET_LIFT_KEYS>0?0:1):null
+          this.tapAt.KeyQ=this.throttleLatch===null?now:-Infinity
+        }
+      }
+      this.tapHeld.KeyQ=down
+      // Shift airbrake or an external throttle source (gamepad, touch, R/F) releases the latch.
+      if(this.input.brakes||this.input.z!==0)this.throttleLatch=null
+    }
     if(!up&&!down){
-      if(this.throttleLatch!==null){this.input.w=0;this.input.z=this.throttleLatch}
+      if(this.throttleLatch!==null)this.input.z=this.throttleLatch
       return
     }
     // With either key down the shared yaw axis holds only their value, never the gamepad's.
@@ -293,29 +337,21 @@ export class Jet extends Vehicle {
   }
 
   protected applyForces(dt:number):void {
-    // A hold written last step and not replaced since (a vehicle nobody re-polled) is no command.
-    if(this.input.z===this.heldThrottle)this.input.z=0
+    // A hold written last step and not replaced since (a non-local/test jet nobody re-polled) is no command.
+    if(!this.isLocal&&this.input.z===this.heldThrottle)this.input.z=0
     this.heldThrottle=NaN
     if(this.isLocal) this.liftKeys(dt)
     this.neutralThrottle()
     this.wingsOpen=!this.hoverMode
     // Vhicl.cs 269 smooths all four axes at fixedDeltaTime * 10.
-    this.smoothed.lerp(new THREE.Vector4(this.input.x,this.input.y,this.input.z,this.input.w),Math.min(1,dt*10))
-    const input=this.smoothed.clone()
-    const vector=this.smoothed.clone().multiplyScalar(jetVectorResponse.value)
+    this.smoothed.lerp(this.inputVecBuf.set(this.input.x,this.input.y,this.input.z,this.input.w),Math.min(1,dt*10))
+    const input=this.inputCopy.copy(this.smoothed)
+    const vector=this.vectorBuf.copy(this.smoothed).multiplyScalar(jetVectorResponse.value)
     // Keep source force equations; scale digital control authority for demo keyboard use.
     if(!this.hoverMode){input.x*=jetControlResponse.value;input.y*=jetControlResponse.value;input.w*=jetControlResponse.value}
     this.gearAmount=clamp(this.gearAmount+(this.hoverMode&&!this.zorbed?dt:-dt),0,1)
     // The materializer holds the body kinematically; observe its flag before returning.
     if(this.object.userData.materializing)this.releaseHoverHold()
-    if(this.body.isKinematic()) return
-    const q=new THREE.Quaternion().copy(this.body.rotation()), inv=q.clone().invert()
-    const velocity=new THREE.Vector3().copy(this.body.linvel()), speed=velocity.length()
-    const local=velocity.clone().applyQuaternion(inv), up=new THREE.Vector3(0,1,0).applyQuaternion(q)
-    const position=new THREE.Vector3().copy(this.body.translation()), mass=this.body.mass()
-    const weight=Math.max(0,-this.game.world.gravity.y)*mass
-    const torque=(x:number,y:number,z:number)=>this.body.addTorque(new THREE.Vector3().copy(unityTorque(x,y,z)).applyQuaternion(q),true)
-    let drag=0,angularDrag=3
     // Reshape the gear collider only while the gear moves. Replacing the shape every step made
     // Rapier rebuild a resting jet's ground contacts sixty times a second.
     if(this.gearAmount!==this.colliderGear){
@@ -327,23 +363,35 @@ export class Jet extends Vehicle {
         this.gearCollider.setTranslationWrtParent({x:0,y:(-.083-.7*this.gearAmount)*s,z:-.3*s})
       }
     }
+    const gearContact=this.gearAmount>0&&this.gearHasContact()
+    this.wheelsGrounded=this.gearAmount>.5&&gearContact?1:0
+    if(this.body.isKinematic()) return
+    const q=this.qBuf.copy(this.body.rotation()), inv=this.invQ.copy(q).invert()
+    const velocity=this.vBuf1.copy(this.body.linvel()), speed=velocity.length()
+    const local=this.vBuf2.copy(velocity).applyQuaternion(inv), up=this.vBuf3.set(0,1,0).applyQuaternion(q)
+    const position=this.vBuf4.copy(this.body.translation()), mass=this.body.mass()
+    const weight=Math.max(0,-this.game.world.gravity.y)*mass
+    const torque=(x:number,y:number,z:number)=>this.body.addTorque(this.torqueScratch.copy(unityTorque(x,y,z)).applyQuaternion(q),true)
+    let drag=0,angularDrag=3
     if(this.hoverMode){
       // Not inside a zorb ball: the hold would thrust along the tumbling jet's up axis and carry
       // the ball off sideways or into the air. Manual throttle still works there.
       // Rapier contacts still describe the previous position on the first step after a teleport.
-      if(this.holdReleased&&!this.object.userData.materializing&&(this.input.z>0||(!this.freshHoldRelease&&this.gearHasContact())))this.holdReleased=false
+      if(this.holdReleased&&!this.object.userData.materializing&&(this.input.z>0||(!this.freshHoldRelease&&gearContact)))this.holdReleased=false
       this.freshHoldRelease=false
       if(this.input.z===0&&!this.zorbed&&!this.holdReleased){
         // Half throttle balances weight (hoverThrustFactor 2), corrected for tilt, so hands-off
         // the jet keeps the vertical speed the thrusters gave it (owner, 30 Nov 2026: "It's more
         // fun if it continues moving up and down after I apply the thrusters"). jet.hoverHold
         // adds damping of vertical speed on top: 1 is the old altitude hold, 0 pure momentum.
-        const hold=clamp(.5/Math.max(.3,up.y)-velocity.y*.15*jetHoverHold.value,0,1)
+        // Inverted jets cut hands-off hover lift rather than firing thrust downward into terrain.
+        const upright=clamp(up.y/.3,0,1)
+        const hold=clamp(.5/Math.max(.3,up.y)-velocity.y*.15*jetHoverHold.value,0,1)*upright
         // Fade the hold out near the ground. A jet resting on its gear (hull about 1.3 m up)
         // must keep its weight, or it is frictionless and slides down any slope. Also treat
         // active landing-gear contact as on the ground so a tilted craft's elevated COM never
         // keeps hover hold pushing it across a slope.
-        const nearGround=this.gearHasContact()?0:clamp((position.y-this.terrain.heightAt(position.x,position.z)-1.6*this.size)/this.size,0,1)
+        const nearGround=gearContact?0:clamp((position.y-this.terrain.heightAt(position.x,position.z)-1.6*this.size)/this.size,0,1)
         input.z=lerp(input.z,hold,nearGround);this.smoothed.z=input.z
         // Into the command as well, as neutralThrottle does in flight: it is what this jet flies,
         // so other players' copies draw its plume and the HUD shows its thrust.
@@ -359,7 +407,7 @@ export class Jet extends Vehicle {
       }
       input.z=Math.max(0,input.z)
       // terra.jet.prefab: hoverThrustFactor=2, hoverSteerFactor=4, hoverAngDrag=2.
-      this.body.addForce(up.clone().multiplyScalar(input.z*2*weight),true)
+      this.body.addForce(this.vBuf5.copy(up).multiplyScalar(input.z*2*weight),true)
       this.body.addTorque(hoverRightingTorque(up,mass,RIGHTING_SCRATCH),true)
       torque(input.y*mass*4,clamp(input.x+input.w,-1,1)*mass*4,-input.x*mass*4)
       drag=jetHoverDrag.value*speed*(this.input.brakes?7:1)
@@ -375,13 +423,13 @@ export class Jet extends Vehicle {
       const thrustPitch=-vector.y*lerp(20,5,speed/(jetStall.value*5))*Math.PI/180
       const thrustYaw=(-vector.x+clamp(-local.x*(vector.w===0?1:.5),-10,10)-vector.w*15)*Math.PI/180
       // Mirror Unity's local quaternion: axial X and Y signs reverse in our frame.
-      const thrustRotation=new THREE.Quaternion().setFromEuler(new THREE.Euler(-thrustPitch,-thrustYaw,0,'YXZ'))
+      const thrustRotation=this.thrustQ.setFromEuler(this.eulerBuf.set(-thrustPitch,-thrustYaw,0,'YXZ'))
       // Flight throttle is 0 to 1, as in the original (VhiclMe.cs 18-21, InputThrottle on the jet
       // prefab: (axis + 1) / 2). Q is idle, never reverse thrust: reversed, the jet slewed round
       // and flew on tail-first.
       const throttle=this.input.brakes?0:clamp(input.z,0,1)
-      const thrust=new THREE.Vector3(0,0,-1).applyQuaternion(thrustRotation).applyQuaternion(q).multiplyScalar(throttle*jetFlightThrust.value*weight*.99)
-      const nozzle=this.nozzlePosition.clone().applyQuaternion(q).add(position)
+      const thrust=this.vBuf5.set(0,0,-1).applyQuaternion(thrustRotation).applyQuaternion(q).multiplyScalar(throttle*jetFlightThrust.value*weight*.99)
+      const nozzle=this.vBuf6.copy(this.nozzlePosition).applyQuaternion(q).add(position)
       this.body.addForceAtPoint(thrust,nozzle,true)
       // Control surfaces need air; reaction thrusters take over as it thins, so the jet still
       // pitches and rolls in a vacuum. They are off at full atmosphere: Earthlike flight is unchanged.
@@ -395,21 +443,21 @@ export class Jet extends Vehicle {
       if(this.stallFactor<1){
         // VhiclJet.cs 180 has an asymmetric negative-AoA clamp; preserve it for the port.
         const coefficient=aoa>0?-Math.min(.3,aoa):Math.max(-.3,-aoa)
-        this.body.addForce(up.clone().multiplyScalar(jetLift.value*this.atmosDensity*local.z*local.z*15*coefficient*(1-this.stallFactor)),true)
+        this.body.addForce(this.vBuf5.copy(up).multiplyScalar(jetLift.value*this.atmosDensity*local.z*local.z*15*coefficient*(1-this.stallFactor)),true)
       }
       if(this.stallFactor>=.5){
-        const forward=new THREE.Vector3(0,0,-1).applyQuaternion(q)
+        const forward=this.vBuf5.set(0,0,-1).applyQuaternion(q)
         const angle=speed>1e-8?velocity.angleTo(forward)*180/Math.PI:0
         drag=speed*lerp(jetDrag.value,jetDrag.value*5,angle/90)*this.atmosDensity
       }else{
         // VhiclJet.cs 208 is VelocityChange, so it is deliberately not multiplied by dt.
-        const dv=new THREE.Vector3(-local.x*3,-local.y*3,-local.z).multiplyScalar(jetDrag.value*this.atmosDensity*(this.input.brakes?5:1)).applyQuaternion(q)
+        const dv=this.vBuf5.set(-local.x*3,-local.y*3,-local.z).multiplyScalar(jetDrag.value*this.atmosDensity*(this.input.brakes?5:1)).applyQuaternion(q)
         this.body.applyImpulse(dv.multiplyScalar(mass),true)
       }
     }
     // Mira VhiclJet.cs 213-232 comments out the old liquid buoyancy block.
-    this.body.setLinvel(new THREE.Vector3().copy(this.body.linvel()).multiplyScalar(Math.max(0,1-drag*dt)),true)
-    this.body.setAngvel(new THREE.Vector3().copy(this.body.angvel()).multiplyScalar(Math.max(0,1-angularDrag*dt)),true)
+    this.body.setLinvel(this.vBuf5.copy(this.body.linvel()).multiplyScalar(Math.max(0,1-drag*dt)),true)
+    this.body.setAngvel(this.vBuf5.copy(this.body.angvel()).multiplyScalar(Math.max(0,1-angularDrag*dt)),true)
   }
   /**
    * The share of pitch the thrust vectoring holds, 0 to 1: pitch stick deflection times the
@@ -433,10 +481,10 @@ export class Jet extends Vehicle {
     const stick=this.smoothed.y
     if(stick===0||throttle<=0||jetVectorPitch.value<=0)return
     // Nose up is +x in the jet's frame; pulling back (stick below 0) asks for nose up.
-    const rate=new THREE.Vector3().copy(this.body.angvel()).applyQuaternion(inv).x*-Math.sign(stick)
+    const rate=this.vBuf5.copy(this.body.angvel()).applyQuaternion(inv).x*-Math.sign(stick)
     const fade=clamp(1-rate/(jetVectorMaxRate.value*Math.PI/180),0,1)
     const x=-stick*jetVectorPitch.value*mass*throttle*fade
-    this.body.addTorque(new THREE.Vector3(x,0,0).applyQuaternion(q),true)
+    this.body.addTorque(this.vBuf5.set(x,0,0).applyQuaternion(q),true)
   }
   /**
    * Flight stability (see jetWeathervane and the params beside it): torques in the jet's own
@@ -448,13 +496,13 @@ export class Jet extends Vehicle {
    * yaw that follows a roll input. Public for the bot pilot, which subtracts it from the torque
    * it wants, as it already does for the hover mode's self-righting.
    */
-  stabilityTorque(out=new THREE.Vector3()):THREE.Vector3 {
+  stabilityTorque(out=this.torqueOut):THREE.Vector3 {
     out.set(0,0,0)
-    const q=new THREE.Quaternion().copy(this.body.rotation()),inv=q.clone().invert()
-    const local=new THREE.Vector3().copy(this.body.linvel()).applyQuaternion(inv),speed=local.length()
+    const q=this.qBuf.copy(this.body.rotation()),inv=this.invQ.copy(q).invert()
+    const local=this.vBuf5.copy(this.body.linvel()).applyQuaternion(inv),speed=local.length()
     const mass=this.body.mass(),density=this.atmosDensity/1.225
     const airAuthority=lerp(0,1,speed/jetStall.value*.7)*this.atmosDensity
-    const w=new THREE.Vector3().copy(this.body.angvel()).applyQuaternion(inv)
+    const w=this.vBuf6.copy(this.body.angvel()).applyQuaternion(inv)
     // Weathervane: nose toward the airflow. Pitch error is the flow's angle above the nose
     // (negative when nose is pitched up for positive lift), yaw error its angle to the right;
     // both read the whole circle, so a tail-first jet turns round. Stronger with airspeed
@@ -472,7 +520,7 @@ export class Jet extends Vehicle {
     out.z-=jetRollDamping.value*mass*w.z*airAuthority
     // Wings level when no roll is held: right wing up (right.y > 0) rolls back down.
     if(Math.abs(this.smoothed.x*jetControlResponse.value)<.05){
-      const right=new THREE.Vector3(1,0,0).applyQuaternion(q)
+      const right=this.vBuf5.set(1,0,0).applyQuaternion(q)
       out.z-=jetRollLevel.value*mass*right.y*airAuthority
     }
     return out
@@ -480,10 +528,10 @@ export class Jet extends Vehicle {
 
   private stabilise(local:THREE.Vector3,speed:number,airAuthority:number,rollInput:number,mass:number,weight:number,
     velocity:THREE.Vector3,up:THREE.Vector3,q:THREE.Quaternion,_inv:THREE.Quaternion,throttle:number):void {
-    const t=this.stabilityTorque()
+    const t=this.stabilityTorque(this.torqueOut)
     // Coordinated turn: A and D also yaw the way they roll (rollInput > 0 rolls right).
     t.y-=rollInput*mass*jetSteer.value*.2*jetTurnYaw.value*airAuthority
-    this.body.addTorque(t.applyQuaternion(q),true)
+    this.body.addTorque(this.torqueScratch.copy(t).applyQuaternion(q),true)
     // Handover: below flying speed (forward airspeed against jet.handover x stall speed) hover
     // lift carries the weight, vertical speed is damped and the jet is held level, fading out as
     // the wings take over. Only under power: with the throttle closed (a jet parked in flight
@@ -496,7 +544,7 @@ export class Jet extends Vehicle {
         // damping let go in proportion (issue 74: at the top of a slow loop they rolled the nose
         // back from past vertical to 35 degrees against full pull-back). The weight support stays.
         const hold=1-clamp(Math.abs(this.smoothed.y),0,1)
-        this.body.addForce({x:0,y:k*(weight-velocity.y*mass*1.5*hold),z:0},true)
+        this.body.addForce(this.vBuf5.set(0,k*(weight-velocity.y*mass*1.5*hold),0),true)
         this.body.addTorque(hoverRightingTorque(up,mass,RIGHTING_SCRATCH).multiplyScalar(k*hold),true)
       }
     }
@@ -512,10 +560,10 @@ export class Jet extends Vehicle {
     this.controlTarget.set(still?0:clamp(-i.y,-1,1),still?0:clamp(i.x,-1,1),still?0:clamp(this.hoverMode?i.x+i.w:i.w,-1,1))
     this.controls.lerp(this.controlTarget,1-Math.exp(-dt*CONTROL_GLIDE))
     this.model.update(this.gearAmount, Math.max(0, this.smoothed.z), this.controls, this.hoverMode, dt)
+    // A ball carries its vehicle; even idle thrust must stay dark inside it before sampling water outlets.
+    this.model.plume.mesh.visible = !this.zorbed
     // Under water each thruster turns to a propulsor as it goes under (issue 81).
     this.model.plume.setWater(this.terrain, dt)
-    // A ball carries its vehicle; even idle thrust must stay dark inside it.
-    this.model.plume.mesh.visible = !this.zorbed
   }
   /** The existing gear batch and plume can be submitted even when gameplay hides them. */
   drawCoveredGear(deploy: boolean, draw: () => void): void {
@@ -540,10 +588,15 @@ export class Jet extends Vehicle {
   protected override applyColors():void {
     this.model?.setColors(this.colors.body, this.colors.accent)
   }
-  override teleport(position:THREE.Vector3,heading=0):void {super.teleport(position,heading);this.smoothed.set(0,0,0,0)}
+  override setParked(parked: boolean): void {
+    super.setParked(parked)
+    if (parked) this.resetThrottleLatch()
+  }
+  override teleport(position:THREE.Vector3,heading=0):void {super.teleport(position,heading);this.smoothed.set(0,0,0,0);this.resetThrottleLatch()}
   /** A fresh jet: gear as built and any altitude-hold release from an earlier arrival forgotten. */
   override resetForWorld():void {
     super.resetForWorld()
+    this.resetThrottleLatch()
     this.gearAmount = 0
     this.gearCollider.setEnabled(false)
     this.colliderGear = 0

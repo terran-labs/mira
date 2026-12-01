@@ -300,7 +300,7 @@ export class Shell implements System {
   private readonly raceHud: RaceHud
   onRaceLeave?: () => void
   onRaceCancel?: () => void
-  private telemetry: { speed: number; altitude: number; thrust?: number; seaAltitude: number } = { speed: 0, altitude: 0, seaAltitude: 0 }
+  private telemetry: { speed: number; altitude: number; thrust?: number; thrustHeld?: boolean; seaAltitude: number } = { speed: 0, altitude: 0, seaAltitude: 0 }
   /** The 3D galaxy: the lobby. Absent only where WebGL 2 is, and then the game cannot draw either. */
   private galaxy?: Galaxy
   /** Arrived by an invite link that names a world: that world is the one to enter. */
@@ -1011,7 +1011,7 @@ export class Shell implements System {
    * The player's speed (m/s), height above the ground (m, for the arrival camera) and height
    * above sea level (m, which the focus display's ALT readout shows).
    */
-  setTelemetry(speed: number, altitude: number, thrust?: number, seaAltitude = altitude): void { this.telemetry.speed = speed; this.telemetry.altitude = altitude; this.telemetry.thrust = thrust; this.telemetry.seaAltitude = seaAltitude }
+  setTelemetry(speed: number, altitude: number, thrust?: number, seaAltitude = altitude, thrustHeld = false): void { this.telemetry.speed = speed; this.telemetry.altitude = altitude; this.telemetry.thrust = thrust; this.telemetry.thrustHeld = thrustHeld; this.telemetry.seaAltitude = seaAltitude }
   private inspectorSummary(id: string): string {
     if (id === 'world') {
       const hour = currentHour()
@@ -3372,7 +3372,7 @@ export class Shell implements System {
       const focus = this.element.classList.contains('is-focus')
       if (!focus && this.inspector.open) this.inspector.update()
       const world = `${currentWorldName()} · ${currentPlanet().label}`
-      this.focusHud.update(true, { speed: this.telemetry.speed, speedScale: speedFullScale(this.activeVehicleKind), heightScale: heightFullScale(this.activeVehicleKind), altitude: this.telemetry.seaAltitude, thrust: this.telemetry.thrust, heading: this.compassHeading(), world, hour: currentHour() })
+      this.focusHud.update(true, { speed: this.telemetry.speed, speedScale: speedFullScale(this.activeVehicleKind), heightScale: heightFullScale(this.activeVehicleKind), altitude: this.telemetry.seaAltitude, thrust: this.telemetry.thrust, thrustHeld: this.telemetry.thrustHeld, heading: this.compassHeading(), world, hour: currentHour() })
       if (this.element.dataset.glass !== '1') this.element.dataset.glass = '1'
     }
     // The stylesheet drops frost at the lowest graphics level.
@@ -3579,7 +3579,9 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     shell.setDrivenVehicle(activePlayer)
     // Height above ground (contact surfaces, 0 when resting) for the arrival camera; the ALT
     // readout shows the contact surfaces' height above sea level instead.
-    shell.setTelemetry(speed, height.read(activePlayer, p.y, terrain.heightAt(p.x, p.z)), activePlayer.kind === 'jet' && !activePlayer.zorbed ? ((activePlayer as { thrustReadout?: number }).thrustReadout ?? activePlayer.input.z) : undefined, altitudeAboveSea(activePlayer.contactHeight()))
+    const jet = activePlayer as { thrustReadout?: number; throttleLatchState?: 0 | 1 | null }
+    const latched = activePlayer.kind === 'jet' && !activePlayer.zorbed && (jet.throttleLatchState === 0 || jet.throttleLatchState === 1)
+    shell.setTelemetry(speed, height.read(activePlayer, p.y, terrain.heightAt(p.x, p.z)), activePlayer.kind === 'jet' && !activePlayer.zorbed ? (jet.thrustReadout ?? activePlayer.input.z) : undefined, altitudeAboveSea(activePlayer.contactHeight()), latched)
     audio.motion = { speed, throttle: activePlayer.kind === 'jet' ? activePlayer.input.z : activePlayer.input.y, airborne: p.y - terrain.heightAt(p.x, p.z) > 2 }
     const input = activePlayer.input
     // Only the player's own driving teaches: the arrival's descent sets the jet's throttle itself.

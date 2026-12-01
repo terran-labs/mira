@@ -9,6 +9,7 @@ import type { Game, System } from '../core/Game'
 import type { RAPIER } from '../core/physics'
 import { hotExposureDim } from '../vehicles/skins/hotExposure'
 import { aimFrom, type GearControl } from './aim'
+import { muzzleLocal } from './cockpit'
 import { bigRedAllowed, bigRedCharge, bigRedCooldown } from './bigRedParams'
 import { sharedLook, warmGear } from './warm'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
@@ -150,8 +151,11 @@ export class BigRed implements System {
   }
 
   update(): void {
-    const o = this.hooks.object()
-    this.motes.update(o ? this.offset.set(0, 1.9, -1.2).applyQuaternion(o.quaternion).add(o.position) : this.offset.set(0, 0, 0), o ? this.charge : -1, this.game.time)
+    const o = this.hooks.object(), body = this.hooks.body()
+    if (o && body) muzzleLocal(body.handle, this.offset, 1.9, 1.2).applyQuaternion(o.quaternion).add(o.position)
+    else if (o) this.offset.set(0, 1.9, -1.2).applyQuaternion(o.quaternion).add(o.position)
+    else this.offset.set(0, 0, 0)
+    this.motes.update(this.offset, o ? this.charge : -1, this.game.time)
     if (this.charge < 0 || !o) { this.glow.visible = false; return }
     const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
     this.shared.look.mat.color.setRGB(GLOW_RGB[0] * dim, GLOW_RGB[1] * dim, GLOW_RGB[2] * dim)
@@ -159,7 +163,7 @@ export class BigRed implements System {
     // Grows while charging, then throbs when ready.
     const pulse = this.charge >= 1 ? 1 + 0.18 * Math.sin(t * 22) : 1 + 0.05 * Math.sin(t * 40)
     this.glow.scale.setScalar((0.16 + 0.34 * this.charge) * pulse)
-    this.glow.position.copy(o.position).add(this.offset.set(0, 1.9, -1.2).applyQuaternion(o.quaternion))
+    this.glow.position.copy(this.offset)
     this.glow.visible = true
   }
 

@@ -30,13 +30,13 @@ export const jetPlumeHue = defineParam<number>({ id: 'jet.plumeHue', label: 'Thr
  * hovercraft"). Off, each vehicle's fixed hue applies: jet.plumeHue, hover.glowHue.
  */
 export const thrusterAccent = defineParam<boolean>({ id: 'thruster.accentColor', label: 'Thrust in the accent colour', group: 'Vehicle looks', scope: 'world', default: true })
-/** Daylight contrast boost shared by every vehicle's thruster and maglev glow over bright ground. */
 /**
  * How solid the flame's body is, against its glow (owner, 30 November 2026: the accent-coloured
  * thrusters were "styled so aggressively they almost look like a solid object"). 1 is the old
  * up-to-95%-opaque body that darkened what was behind it; lower leaves mostly the added glow.
  */
 export const thrusterOpacity = defineParam<number>({ id: 'thruster.opacity', label: 'Thrust flame opacity', group: 'Vehicle looks', scope: 'world', default: .4, min: 0, max: 1, step: .05 })
+/** Daylight contrast boost shared by every vehicle's thruster and maglev glow over bright ground. */
 export const thrusterDayContrast = defineParam<number>({ id: 'thruster.dayContrast', label: 'Daylight thruster contrast', group: 'Vehicle looks', scope: 'world', default: 1, min: 0, max: 2, step: .05 })
 /**
  * The cones' width and height at idle, as a share of full throttle's (issue 81, the owner:
@@ -278,7 +278,8 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const rate: N = time.mul(look2.w)
   const flicker: N = float(1).add(sin(rate.mul(61).add(side.mul(2.1))).mul(.1)).add(sin(rate.mul(37.3).add(along.mul(9)).add(side)).mul(.08))
   const pulse: N = sin(time.mul(look4.w).add(portSeed).mul(Math.PI * 2)).mul(.35).add(1)
-  const power: N = strength.mul(brightness).mul(flicker).mul(float(1).add(push.mul(pulse)))
+  // Apply pulse only to pushing (> 0) pads so unloaded airborne pads (-0.7) stay dim instead of strobing.
+  const power: N = strength.mul(brightness).mul(flicker).mul(float(1).add(push.max(0).mul(pulse)).add(push.min(0)).max(0))
   // Core: deep saturated tint blended normally (stronger in daylight so bright snow behind it contrasts),
   // then purple/cyan core, diamonds and white-hot root added.
   const root: N = float(1).sub(smoothstep(0, heat.mul(.3).add(.03), along))
@@ -311,7 +312,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const present: N = b1.greaterThan(float(1).sub(under.y.mul(.45))).select(1, 0)
   const size: N = b2.mul(.16).add(.14)
   const offset: N = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).length()
-  const bubble: N = smoothstep(size, size.mul(.72), offset).sub(smoothstep(size.mul(.7), size.mul(.3), offset).mul(.75)).max(0)
+  const bubble: N = float(1).sub(smoothstep(size.mul(.72), size, offset)).sub(float(1).sub(smoothstep(size.mul(.3), size.mul(.7), offset)).mul(.75)).max(0)
     .mul(present).mul(smoothstep(.02, .12, along)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1))
   // A faint ring of the accent colour round the nozzle, and a trace of it down the jet.
   const ring: N = float(1).sub(smoothstep(0, .07, along)).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4))
@@ -430,8 +431,11 @@ export class JetPlume implements ThrusterOutletSource {
   /** How far under water each rear nozzle (left, main, right) and each of the first four ports is. */
   private readonly subRear = new THREE.Vector4()
   private readonly subPort = new THREE.Vector4()
-  /** The underwater look: length, bubbles, ring glow (thruster.underwater*). */
-  private readonly under = new THREE.Vector4(.5, 1, .5, 0)
+  /** The underwater look and flame opacity: length, bubbles, ring glow, flame opacity (thruster.opacity). */
+  private readonly under = new THREE.Vector4(.5, 1, .5, .4)
+  private readonly defaultLook: ThrusterLook = { hue: 252, length: 1, brightness: 1, heat: .35, ...JET_LOOK }
+  private readonly targetScratch = [0, 0, 0, 0, 1, 1]
+  private readonly easedScratch = [0, 0, 0, 0, 0, 0]
   /** Eased rear length, rear strength, port length, port strength, rear width, port width (set). */
   private readonly eased: Eased[] = Array.from({ length: 6 }, () => ({ x: 0, v: 0 }))
   private easedOnce = false
@@ -464,7 +468,14 @@ export class JetPlume implements ThrusterOutletSource {
   }
 
   /** This exhaust's look (ThrusterLook); by default the jet's, from the registry. Cheap: call per frame. */
-  setLook(look: ThrusterLook = { hue: jetPlumeHue.value, length: jetPlumeLength.value, brightness: jetPlumeBrightness.value, heat: jetPlumeHeat.value, ...JET_LOOK }): void {
+  setLook(look?: ThrusterLook): void {
+    if (!look) {
+      look = this.defaultLook
+      look.hue = jetPlumeHue.value
+      look.length = jetPlumeLength.value
+      look.brightness = jetPlumeBrightness.value
+      look.heat = jetPlumeHeat.value
+    }
     let hue = ((look.hue % 360) + 360) % 360 / 360, saturation = 1
     if (this.accented && thrusterAccent.value) {
       // The hue in linear light, where the shader builds its colours, so the drawn flame keeps
@@ -514,45 +525,50 @@ export class JetPlume implements ThrusterOutletSource {
     const length = .3 + .7 * t + .3 * flare, strength = .35 + 1.1 * t + .6 * flare
     const idle = jetPlumeWidthIdle.value, width = idle + (1 - idle) * t
     // The rear nozzles idle in hover; the belly ports are shut in flight.
-    const target = hover ? [.3, .3, length, strength, idle, width] : [length, strength, .3, 0, width, idle]
+    const tgt = this.targetScratch
+    if (hover) { tgt[0] = .3; tgt[1] = .3; tgt[2] = length; tgt[3] = strength; tgt[4] = idle; tgt[5] = width }
+    else { tgt[0] = length; tgt[1] = strength; tgt[2] = .3; tgt[3] = 0; tgt[4] = width; tgt[5] = idle }
     const time = dt === undefined || !this.easedOnce ? 0 : jetPlumeEase.value
     this.easedOnce = true
     const step = Math.max(0, Math.min(dt ?? 0, .1))
-    const v = target.map((goal, i) => criticalEase(this.eased[i], goal, time, step))
+    const v = this.easedScratch
+    for (let i = 0; i < 6; i++) v[i] = criticalEase(this.eased[i], tgt[i], time, step)
     this.state.set(Math.max(0, v[0]), Math.max(0, v[1]), Math.max(0, v[2]), Math.max(0, v[3]))
     this.widths.set(Math.min(1, Math.max(.05, v[4])), Math.min(1, Math.max(.05, v[5])), jetNacelleScale.value, jetNacelleVector.value)
   }
 
+  private sampleWaterPoint(water: PlumeWater | undefined, m: THREE.Matrix4, step: number, x: number, y: number, z: number, i: number): number {
+    scratch.set(x, y, z).applyMatrix4(m)
+    let goal = 0
+    if (water?.liquidKindAt?.(scratch.x, scratch.z) === 'water') {
+      const under = (water.liquidHeightAt?.(scratch.x, scratch.z) ?? -Infinity) - scratch.y
+      const u = Math.min(1, Math.max(0, (under + WATERLINE_BAND) / (2 * WATERLINE_BAND)))
+      goal = u * u * (3 - 2 * u)
+    }
+    return Math.min(1, Math.max(0, criticalEase(this.wet[i], goal, step > 0 ? WATERLINE_EASE : 0, step)))
+  }
+
   /**
    * Which thrusters are under water now, each eased across the waterline: a submerged one draws
-   * as a propulsor and sheds bubbles (thrusterOutlets.ts). From the plume's last drawn place.
+   * as a propulsor and sheds bubbles (thrusterOutlets.ts).
    * Without `water`, or with dt 0 on the first call, every thruster is in air.
    */
   setWater(water: PlumeWater | undefined, dt: number): void {
+    this.mesh.updateWorldMatrix(true, false)
     const m = this.mesh.matrixWorld, { nozzles, ports } = this.fittings, step = Math.max(0, Math.min(dt, .1))
     let any = 0
-    const depth = (x: number, y: number, z: number, i: number) => {
-      scratch.set(x, y, z).applyMatrix4(m)
-      let goal = 0
-      if (water?.liquidKindAt?.(scratch.x, scratch.z) === 'water') {
-        const under = (water.liquidHeightAt?.(scratch.x, scratch.z) ?? -Infinity) - scratch.y
-        const u = Math.min(1, Math.max(0, (under + WATERLINE_BAND) / (2 * WATERLINE_BAND)))
-        goal = u * u * (3 - 2 * u)
-      }
-      const wet = Math.min(1, Math.max(0, criticalEase(this.wet[i], goal, step > 0 ? WATERLINE_EASE : 0, step)))
-      any = Math.max(any, wet)
-      return wet
-    }
     this.subRear.set(0, 0, 0, 0)
-    nozzles.forEach((n, i) => {
-      const wet = depth(n.x, n.y, n.z, i), side = Math.abs(n.x) < .01 ? 0 : Math.sign(n.x)
+    for (let i = 0; i < nozzles.length; i++) {
+      const n = nozzles[i], wet = this.sampleWaterPoint(water, m, step, n.x, n.y, n.z, i), side = Math.abs(n.x) < .01 ? 0 : Math.sign(n.x)
+      any = Math.max(any, wet)
       if (side < 0) this.subRear.x = wet; else if (side > 0) this.subRear.z = wet; else this.subRear.y = wet
-    })
+    }
     this.subPort.set(0, 0, 0, 0)
-    ports.forEach((p, i) => {
-      const wet = depth(p.x, p.y, p.z, nozzles.length + i)
+    for (let i = 0; i < ports.length; i++) {
+      const p = ports[i], wet = this.sampleWaterPoint(water, m, step, p.x, p.y, p.z, nozzles.length + i)
+      any = Math.max(any, wet)
       if (i < 4) this.subPort.setComponent(i, wet)
-    })
+    }
     if (any > .02 && this.mesh.visible) submergedThrusters.add(this); else submergedThrusters.delete(this)
   }
 

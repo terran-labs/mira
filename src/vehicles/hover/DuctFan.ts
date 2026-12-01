@@ -11,6 +11,7 @@ export const DUCT_FAN = { blades: 7, radius: .095 }
 export const hoverFanIdleRpm = defineParam<number>({ id: 'hover.fanIdleRpm', label: 'Duct fan idle (rpm)', group: 'Hovercraft', scope: 'world', default: 120, min: 0, max: 600, step: 10 })
 export const hoverFanRpm = defineParam<number>({ id: 'hover.fanRpm', label: 'Duct fan at full throttle (rpm)', group: 'Hovercraft', scope: 'world', default: 800, min: 100, max: 3000, step: 10 })
 const RPM = Math.PI * 2 / 60
+const ROT_Y_PI = new T.Matrix4().makeRotationY(Math.PI)
 let sharedGeometry: T.BufferGeometry | undefined
 
 function geometry(): T.BufferGeometry {
@@ -40,11 +41,11 @@ export class DuctFan {
   }
 
   private writePose(): void {
-    for (let i = 0; i < 2; i++) {
-      const side = i === 0 ? -1 : 1
-      this.matrix.makeRotationZ(this.phase * side).setPosition(side * .205, 0, 0)
-      this.object.setMatrixAt(i, this.matrix)
-    }
+    // Rotate the left rotor 180 deg about Y (determinant +1, no face culling flip) so both fans mirror each other cleanly.
+    this.matrix.makeRotationZ(-this.phase).multiply(ROT_Y_PI).setPosition(-.205, 0, 0)
+    this.object.setMatrixAt(0, this.matrix)
+    this.matrix.makeRotationZ(this.phase).setPosition(.205, 0, 0)
+    this.object.setMatrixAt(1, this.matrix)
     this.object.instanceMatrix.needsUpdate = true
   }
 
@@ -57,7 +58,12 @@ export class DuctFan {
     if (!running) return
     const idle = hoverFanIdleRpm.value
     const speed = (idle + Math.max(0, Math.min(1, throttle)) * (hoverFanRpm.value - idle)) * RPM
-    this.phase = (this.phase + Math.max(0, Math.min(dt, .1)) * speed) % (Math.PI * 2)
+    const raw = Math.max(0, Math.min(dt, .1)) * speed
+    const maxStep = (Math.PI * 2 / DUCT_FAN.blades) * .42
+    const half = maxStep * .5
+    // Compress fast frame steps asymptotically under half a blade pitch so 800 RPM spins forward smoothly at 30/60/120 Hz.
+    const step = raw <= half ? raw : half + half * (1 - Math.exp(-(raw - half) / half))
+    this.phase = (this.phase + step) % (Math.PI * 2)
     this.writePose()
   }
 }

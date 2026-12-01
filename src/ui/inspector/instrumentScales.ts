@@ -51,7 +51,7 @@ export const SPEED_CAP = 400
  * The hovercraft's top speed on the flat: its air drag is set so full thrust balances it at
  * hover.topSpeed (Hovercraft.ts), 112 m/s (400 km/h) by default.
  */
-export function hoverTopSpeed(top = value('hover.topSpeed', 44)): number {
+export function hoverTopSpeed(top = value('hover.topSpeed', 112)): number {
   return Math.min(SPEED_CAP, top)
 }
 

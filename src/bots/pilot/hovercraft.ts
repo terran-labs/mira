@@ -18,7 +18,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { InputState } from '../../core/Input'
-import { hoverDragCoefficient, hoverThrust, hoverTurnRate } from '../../vehicles/Hovercraft'
+import { gravityScale, hoverBrakeForce, hoverCoastDecel, hoverDragCoefficient, hoverThrust, hoverTurnRate } from '../../vehicles/Hovercraft'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { Terrain } from '../../world/Terrain'
 import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
@@ -50,7 +50,7 @@ const clamp = THREE.MathUtils.clamp
 const headingError = (fx: number, fz: number, dx: number, dz: number) => Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz)
 
 export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
-  const profile: NavProfile = { maxGrade: .55, liquid: 'surface', flies: false, roadCost: .6, cruiseAltitude: 0 }
+  const profile: NavProfile = { maxGrade: .38, liquid: 'surface', flies: false, roadCost: .6, cruiseAltitude: 0 }
   const status: PilotStatus = { stuckFor: 0, airborne: false, flipped: false }
   const q = new THREE.Quaternion(), forward = new THREE.Vector3(), up = new THREE.Vector3(), normal = new THREE.Vector3()
   let best = Infinity, goalX = NaN, goalZ = NaN
@@ -76,7 +76,8 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
 
     const dx = goal.x - p.x, dz = goal.z - p.z, dist = Math.hypot(dx, dz)
     const ux = dist > 1e-3 ? dx / dist : fx, uz = dist > 1e-3 ? dz / dist : fz
-    const accel = hoverThrust.value / body.mass()
+    const scale = gravityScale(vehicle.worldGravityY)
+    const accel = hoverThrust.value * scale / body.mass()
     const turnRate = hoverTurnRate.value * Math.PI / 180
 
     // Progress bookkeeping first: the back off below depends on it.
@@ -125,7 +126,11 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     } else {
       // Speed: the goal's, capped for the stop and for the turn still to make.
       let speed = Math.max(0, goal.speed)
-      if (stop !== undefined) speed = Math.min(speed, Math.max(1.5, (dist - stop * .3) * tune.stopGain))
+      if (stop !== undefined) {
+        const stopDist = Math.max(0, dist - stop * .3)
+        const brakeDecel = Math.max(1, hoverBrakeForce.value * scale / body.mass() * .7)
+        speed = Math.min(speed, Math.max(1.5, Math.min(stopDist * tune.stopGain, Math.sqrt(2 * brakeDecel * stopDist))))
+      }
       const ref = speedNow > 2 ? headingError(vx / speedNow, vz / speedNow, ux, uz) : headingError(fx, fz, ux, uz)
       const turn = Math.abs(ref)
       // Turning through `turn` at rate w covers an arc of radius speed / w; keep it inside dist.
@@ -147,7 +152,9 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const along = (wantX - vx) * fx + (wantZ - vz) * fz
     const wantSpeed = Math.hypot(wantX, wantZ)
     const align = Math.max(0, Math.cos(err))
-    input.y = clamp((along * tune.speedGain + hoverDragCoefficient() * wantSpeed * wantSpeed / body.mass()) / accel * align * align, 0, 1)
+    const drag = hoverDragCoefficient() * scale * wantSpeed * wantSpeed / body.mass()
+    const coast = hoverCoastDecel(wantSpeed, scale)
+    input.y = clamp(((along * tune.speedGain + drag + coast) / Math.max(1e-3, accel + coast)) * align * align, 0, 1)
     // Much too fast for what is wanted (a sharp corner or the stop): brake.
     const fastBy = (vx * ux + vz * uz) - wantSpeed
     input.brakes = backOff <= 0 && (fastBy > tune.brakeMargin || (speedNow > wantSpeed + tune.brakeMargin && Math.abs(err) > 1.2))

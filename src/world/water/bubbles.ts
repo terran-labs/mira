@@ -29,9 +29,9 @@ export class BubbleField {
       this.particles.push({x:px,y:py,z:pz,radius,age:0,life:2+this.random()*3,speed:bubbleRiseSpeed(radius),phase:this.random()*Math.PI*2,drift:.04+this.random()*.08})
     }
   }
-  step(dt:number,eye:{x:number;y:number;z:number},water:Water,capacity:number,enabled=true){
+  step(dt:number,eye:{x:number;y:number;z:number},water:Water,capacity:number,enabled=true,split=false){
     const surface=water.liquidHeightAt?.(eye.x,eye.z)??-Infinity
-    if(!enabled||water.liquidKindAt?.(eye.x,eye.z)!=='water'||!(eye.y<surface)){this.clear();return}
+    if(!enabled||water.liquidKindAt?.(eye.x,eye.z)!=='water'||(!split&&!(eye.y<surface))){this.clear();return}
     if(Math.hypot(eye.x-this.last.x,eye.y-this.last.y,eye.z-this.last.z)>20)this.clear()
     Object.assign(this.last,eye)
     dt=Math.max(0,Math.min(.1,dt))
@@ -117,9 +117,9 @@ export class UnderwaterBubbles {
   }
   private jetCarry=0
   private jetSeed=977
-  update(dt:number,enabled=true){
+  update(dt:number,enabled=true,split=false){
     const capacity=bubbleCapacity(graphicsLevel.value)
-    this.field.step(dt,this.camera.position,this.terrain,capacity,enabled)
+    this.field.step(dt,this.camera.position,this.terrain,capacity,enabled,split)
     const g=this.mesh.geometry,pos=g.getAttribute('bubblePosition') as T.InstancedBufferAttribute,look=g.getAttribute('bubbleLook') as T.InstancedBufferAttribute
     const n=Math.min(this.capacity,this.field.particles.length)
     if(n===0&&g.instanceCount===0)return

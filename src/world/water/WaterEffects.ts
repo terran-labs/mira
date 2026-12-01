@@ -175,8 +175,10 @@ export class WaterEffects implements System {
     }
     this.ripples.update(dt,game.camera.position.x,game.camera.position.z)
     this.applyLens(dt)
+    game.camera.updateMatrixWorld()
     this.underwater.update(dt,lensWash(this.lens))
     syncWaterHalves()
+    let splitView=false
     {
       const c=game.camera.position,kind=waterUnderwater.value?terrain.liquidKindAt?.(c.x,c.z)??null:null
       // The surface at the lens and its slope, from the one surface physics floats on.
@@ -186,13 +188,14 @@ export class WaterEffects implements System {
       // At a surface the view is split per pixel (drawnSurface.ts): the motes hang below the line
       // as soon as any of the lens is in the liquid, and never above it.
       const medium=cameraMedium(),cover=lensCoverNow(game.camera)
+      splitView=cover==='split'
       if(cover==='split'||cover==='under')this.motes.update(kind,1,this.underwater.tintColour,surface)
       else this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
     }
-    this.trailBubbles(dt)
-    this.thrusterBubbles(dt)
+    this.trailBubbles(dt,splitView)
+    this.thrusterBubbles(dt,splitView)
     this.sinkInLava()
-    this.bubbles.update(dt,waterUnderwater.value)
+    this.bubbles.update(dt,waterUnderwater.value,splitView)
     this.sortAcrossSurface()
   }
   prepareWorldDraw(){this.sortAcrossSurface()}
@@ -263,7 +266,7 @@ export class WaterEffects implements System {
   private wheelSplashes(v:Vehicle,ox:number,oz:number){
     const s=v.liquidState?.wheelSkips;if(!s)return
     let seen=this.wheelSeen.get(v)
-    if(!seen){this.wheelSeen.set(v,Uint32Array.from(s.seq));return}
+    if(!seen){seen=new Uint32Array(4);this.wheelSeen.set(v,seen)}
     const vel=v.body.linvel(),at=v.body.translation()
     for(let i=0;i<4;i++){
       if(seen[i]===s.seq[i])continue
@@ -328,8 +331,10 @@ export class WaterEffects implements System {
     setLavaSunk(surface-p.y>.15?{x:p.x,y:surface,z:p.z}:null)
   }
   /** A moving submerged player vehicle trails bubbles. */
-  private trailBubbles(dt:number){
+  private trailBubbles(dt:number,split=false){
     if(!waterUnderwater.value)return
+    const eye=this.game.camera.position,camSurface=this.waterAt(eye.x,eye.z)
+    if(!split&&!(eye.y<camSurface))return
     const {terrain}=this,body=this.player.body
     if(!this.game.world.getRigidBody(body.handle))return
     const p=body.translation()
@@ -338,9 +343,10 @@ export class WaterEffects implements System {
     this.bubbles.trail(p.x-v.x*.08,p.y,p.z-v.z*.08,Math.hypot(v.x,v.y,v.z),dt)
   }
   /** Every submerged thruster near enough to matter sheds bubbles along its jet (issue 81). */
-  private thrusterBubbles(dt:number){
+  private thrusterBubbles(dt:number,split=false){
     if(!waterUnderwater.value||!submergedThrusters.size)return
-    const eye=this.game.camera.position
+    const eye=this.game.camera.position,camSurface=this.waterAt(eye.x,eye.z)
+    if(!split&&!(eye.y<camSurface))return
     for(const source of submergedThrusters)source.forEachOutlet((x,y,z,dx,dy,dz,reach,power)=>{
       // The field keeps bubbles within 12 m of the eye only.
       if((x-eye.x)**2+(y-eye.y)**2+(z-eye.z)**2<196)this.bubbles.jet(x,y,z,dx,dy,dz,reach,power,dt)

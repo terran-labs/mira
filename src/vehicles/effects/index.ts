@@ -22,6 +22,7 @@ import type {SurfaceKind} from '../../world/terrain/surface'
 import {windDrift} from '../../world/weather'
 import {warmGear} from '../../weapons/warm'
 import {MK2_FITTINGS} from '../jetgen/shipped'
+import {hoverPadRange} from '../Hovercraft'
 import {defineParam} from '../../../shared/params'
 
 /**
@@ -44,12 +45,12 @@ export const DUST_WIND=.6,EXHAUST_WIND=.3
 
 /** `width`: tyre width as a multiple of the standard tyre's (the buggy's tyre size); absent means 1. */
 export interface WheelEffectContact {readonly grounded:boolean;readonly point:T.Vector3;readonly normal:T.Vector3;readonly slip:number;readonly width?:number}
-type EffectsVehicle=Vehicle & {getWheelEffects?():readonly WheelEffectContact[];hoverMode?:boolean}
+type EffectsVehicle=Vehicle & {getWheelEffects?():readonly WheelEffectContact[];hoverMode?:boolean;readonly handbraking?:boolean}
 const worlds=new WeakMap<Game,EffectWorld>()
 const clamp=T.MathUtils.clamp
 /** Integer hashing keeps cosmetic emission reproducible without touching simulation randomness. */
 export function effectNoise(i:number){let n=Math.imul(i+1,0x45d9f3b);n=Math.imul(n^(n>>>16),0x45d9f3b);return ((n^(n>>>16))>>>0)/4294967296}
-const dustColor=new T.Color(.48,.27,.12),markColor=new T.Color(),groundDust=new T.Color()
+const dustColor=new T.Color(.48,.27,.12),markColor=new T.Color(),groundDust=new T.Color(),splashColor=new T.Color()
 /** Spray, not dust, off wet ground by the water: pale, and very little of it. */
 const SPRAY=new T.Color(.72,.78,.84),WET_DUST=.08
 /** The tank's two tracks: half the distance between them, metres, and their mark's width. */
@@ -465,11 +466,11 @@ class VehicleEffects {
     const ground=this.terrain.heightAt(p.x,p.z),height=p.y-ground
     const grounded=v.wheelsGrounded>0
     const impact=this.pendingLanding||(!this.buggy&&grounded&&!this.wasGrounded?-this.lastVertical:0)
-    if(impact>2&&this.dry(p)){const at=new T.Vector3(p.x,ground+.15,p.z),amount=this.dustAt(at,groundDust);w.puff(at,Math.min(2,impact/8)*Math.min(1,.4+amount*.6),groundDust)}
+    if(impact>2&&this.dry(p)){at.set(p.x,ground+.15,p.z);const amount=this.dustAt(at,groundDust);w.puff(at,Math.min(2,impact/8)*Math.min(1,.4+amount*.6),groundDust)}
     this.pendingLanding=0
     const liquid=this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity,inside=p.y<liquid+.15
     if(inside&&!this.inLiquid){const kind=(this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}).liquidKindAt?.(p.x,p.z)
-      w.puff(new T.Vector3(p.x,liquid+.2,p.z),1.5,new T.Color(kind==='water'?.5:.65,kind==='water'?.7:.6,kind==='water'?.8:.55))}
+      w.puff(at.set(p.x,liquid+.2,p.z),1.5,splashColor.setRGB(kind==='water'?.5:.65,kind==='water'?.7:.6,kind==='water'?.8:.55))}
     this.inLiquid=inside
     this.wasGrounded=grounded;this.lastVertical=raw.y
     const tank=v.kind==='tank'
@@ -492,8 +493,10 @@ class VehicleEffects {
         const slip=Math.abs(contact?.slip??this.localVelocity.x)
         // Faint rolling, stronger sliding sideways under throttle, or braking; eased, so the
         // mark darkens and fades along its length rather than in steps.
-        const sliding=slip>Math.abs(this.localVelocity.z)*.3?clamp(Math.max(Math.abs(v.input.y),v.input.brakes?1:0),0,1):0
-        const target=Math.max(sliding,v.input.brakes&&speed>3?.8:0)
+        const hb=!tank&&Boolean((v as EffectsVehicle).handbraking)
+        const wheelBraking=hb?i>=2:v.input.brakes
+        const sliding=slip>Math.abs(this.localVelocity.z)*.3?clamp(Math.max(Math.abs(v.input.y),wheelBraking?1:0),0,1):0
+        const target=Math.max(sliding,wheelBraking&&speed>3?.8:0)
         this.slide[i]+=(target-this.slide[i])*Math.min(1,dt*5)
         if(strength>0){
           const style=this.terrain.surfaceAt?TREADS[kind]:DEFAULT_TREAD
@@ -540,14 +543,15 @@ class VehicleEffects {
         }
       }
       if(this.dustTimer>=1/(25*rateScale))this.dustTimer=0
-    }else if((v.kind==='hovercraft'||v.kind==='jet'&&!v.input.special)&&height<20&&height>0&&this.dry(p)&&this.dustTimer>=1/(50*rateScale)){
-      this.dustTimer=0;const strength=clamp(1-height/20,0,1)*(v.kind==='jet'?this.throttle:1)
-      if(strength>.02){const a=w.noise()*Math.PI*2,r=(v.kind==='hovercraft'?1.8:2)*w.noise();const at=new T.Vector3(p.x+Math.cos(a)*r,ground+.15,p.z+Math.sin(a)*r)
+    }else if((v.kind==='hovercraft'||v.kind==='jet'&&!v.input.special)&&height<(v.kind==='hovercraft'?hoverPadRange.value:20)&&height>0&&this.dry(p)&&this.dustTimer>=1/(50*rateScale)){
+      const maxDust=v.kind==='hovercraft'?hoverPadRange.value:20
+      this.dustTimer=0;const strength=clamp(1-height/maxDust,0,1)*(v.kind==='jet'?this.throttle:1)
+      if(strength>.02){const a=w.noise()*Math.PI*2,r=(v.kind==='hovercraft'?1.8:2)*w.noise();at.set(p.x+Math.cos(a)*r,ground+.15,p.z+Math.sin(a)*r)
         // The ground under the craft colours the dust and says how much of it there is.
         const amount=this.dustAt(at,groundDust)
         if(w.noise()<Math.min(1,amount)){velocity.set(Math.cos(a)*strength*3,.5,Math.sin(a)*strength*3);w.dust.emit(at,velocity,1,.3+strength,2,groundDust)}}
     }
-    if(v.kind==='jet'||v.kind==='hovercraft'){
+    if((v.kind==='jet'||v.kind==='hovercraft')&&p.y>=liquid){
       const jet=v.kind==='jet',hover=jet&&!v.input.special,rate=100*rateScale
       if(this.exhaustTimer>=1/rate){
         const count=Math.min(12,Math.floor(this.exhaustTimer*rate));this.exhaustTimer=0

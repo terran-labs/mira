@@ -427,15 +427,14 @@ async function main(): Promise<void> {
   const swapVehicle = (kind: VehicleKind): Vehicle | null => {
     const previous = slot.current
     try {
+      // Cancel any active materialize hold before swap() reads the body's pose/velocity or parks it.
+      materialize.cancel(previous)
       const next = swapper.swap(kind)
       // The new one arrives where the old one was, moving as it moved (swapPlacement in
       // vehicles/swap.ts). Nearly still, the arrival holds it there in its cloud, then lets it
       // go with that same velocity; faster than materialize.movingSpeed it is not held at all
       // and carries straight on inside a cloud that travels with it (issue 83).
       if (next !== previous) {
-        // Restore the parked body's dynamic type before it is reused. Selecting the same
-        // kind leaves its existing hold alone.
-        materialize.cancel(previous)
         const linvel = next.body.linvel(), angvel = next.body.angvel()
         void materialize.begin(next, { carry: { linvel: { ...linvel }, angvel: { ...angvel } } })
       }

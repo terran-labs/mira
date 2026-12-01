@@ -45,7 +45,7 @@ const SPREAD = Math.PI / 6
 export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank', LampPose>> = {
   // Lamp points as drawn (effects/index.ts lamp glows); rest heights measured at rest in play.
   buggy: { x: .584, y: .036, z: -1.775, restHeight: .54, landing: 6, spread: SPREAD, reach: 50 },
-  hovercraft: { x: .6, y: .215, z: -2.03, restHeight: 2.72, landing: 14, spread: SPREAD, reach: 50 },
+  hovercraft: { x: .6, y: .215, z: -2.03, restHeight: 2.13, landing: 14, spread: SPREAD, reach: 50 },
   jet: { x: 1, y: -.423, z: -3.2756, restHeight: .75, landing: 9, spread: SPREAD, reach: 60 },
   tank: { x: .584, y: .036, z: -1.775, restHeight: .54, landing: 8, spread: SPREAD, reach: 50 },
 }

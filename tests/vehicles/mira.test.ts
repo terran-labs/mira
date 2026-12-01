@@ -595,3 +595,25 @@ describe('MiraBuggy wing flight models', () => {
     expect(Math.abs(classicUp.speed - classicDown.speed)).toBeLessThan(Math.abs(up.speed - down.speed))
   })
 })
+
+describe('MiraBuggy Shift brake vs airbrake', () => {
+  test('Shift deploys winged airbrakes in flight above 4 m/s and engages rear handbrake on the ground', async () => {
+    const air = await flying(30, 30)
+    air.bed.run(0.2)
+    const beforeAirSpeed = speed(air.b)
+    air.b.input.brakes = true
+    air.bed.run(0.8)
+    expect(air.b.brakes).toBe(true)
+    expect(air.b.handbraking).toBe(false)
+    expect(speed(air.b)).toBeLessThan(beforeAirSpeed)
+
+    const ground = await spawn()
+    ground.b.input.y = 1
+    ground.bed.run(2)
+    ground.b.input.y = 0
+    ground.b.input.brakes = true
+    ground.bed.run(0.1)
+    expect(ground.b.handbraking).toBe(true)
+    expect(ground.b.brakes).toBe(false)
+  })
+})

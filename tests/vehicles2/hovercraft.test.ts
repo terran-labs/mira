@@ -98,4 +98,20 @@ describe('hovercraft repulsor pads', () => {
     expect(finite(v)).toBe(true)
     v.dispose(); h.world.free()
   })
+
+  it('surfacing from deep water climbs cleanly without launching metres into the air', () => {
+    const h = harness(9.81, false)
+    h.terrain.heightAt = () => -20; h.terrain.liquidHeightAt = () => 5; h.terrain.liquidKindAt = () => 'water'
+    const v = new Hovercraft(h.game, h.terrain, new T.Vector3(0, -7, 0)); v.isLocal = false
+    let maxY = -Infinity
+    for (let i = 0; i < 600; i++) {
+      h.step(v)
+      maxY = Math.max(maxY, v.body.translation().y)
+    }
+    expect(finite(v)).toBe(true)
+    expect(upOf(v)).toBeGreaterThan(.95)
+    expect(v.body.translation().y).toBeGreaterThan(5)
+    expect(maxY).toBeLessThan(5 + hoverPadRange.value + 1.5)
+    v.dispose(); h.world.free()
+  })
 })

@@ -118,19 +118,13 @@ html[data-gfx="0"] .mira-shell[data-glass] .wi-glass { -webkit-backdrop-filter: 
 .focus-hud .fh-accent { fill: none; stroke: var(--s3-accent-2); stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 1px rgb(0 8 14 / .75)) drop-shadow(0 0 4px rgb(141 141 141 / .9)); }
 .focus-hud .fh-dot { fill: #fff; filter: drop-shadow(0 0 4px rgb(176 176 176 / .95)); }
 .focus-hud [data-style], .focus-hud [data-reticle] { display: none; }
-.focus-hud[data-show-style="0"] [data-style="0"], .focus-hud[data-show-style="1"] [data-style="1"], .focus-hud[data-show-style="2"] [data-style="2"] { display: block; }
+.focus-hud[data-show-style="0"] [data-style="0"] { display: block; }
 /* ~= : the dot group is listed for both looks ("0 1"); an exact match missed it for Dot. */
 .focus-hud[data-show-reticle="0"] [data-reticle~="0"], .focus-hud[data-show-reticle="1"] [data-reticle~="1"] { display: block; }
 .fh-read { position: absolute; display: grid; gap: 5px; }
 .fh-read b { font-weight: 600; font-size: 26px; letter-spacing: .04em; color: #fff; }
 .fh-read small { font-size: 11px; color: #fff; }
 .fh-top { left: 50%; top: 34px; translate: -50% 0; text-align: center; justify-items: center; }
-.fh-corner { padding: 14px 16px; gap: 7px; }
-.fh-corner::before { content: ""; position: absolute; width: 26px; height: 26px; border: 1.2px solid rgb(255 255 255 / .95); filter: var(--hud-line-under); }
-.fh-tl { left: 28px; top: 28px; } .fh-tl::before { left: 0; top: 0; border-right: 0; border-bottom: 0; }
-.fh-tr { right: 28px; top: 28px; text-align: right; } .fh-tr::before { right: 0; top: 0; border-left: 0; border-bottom: 0; }
-.fh-bl { left: 28px; bottom: 28px; } .fh-bl::before { left: 0; bottom: 0; border-right: 0; border-top: 0; }
-.fh-br { right: 28px; bottom: 28px; text-align: right; } .fh-br::before { right: 0; bottom: 0; border-left: 0; border-top: 0; }
 @media (prefers-reduced-motion: reduce) { .world-inspector, .focus-hud, .mira-shell .shell-hud, .mira-shell .hud-navigation, .mira-shell .shell-minimap { transition: none; } }
 
 /* Shell rules for paragraphs, fields and outputs are written for the lobby's large type;
@@ -144,7 +138,7 @@ html[data-gfx="0"] .mira-shell[data-glass] .wi-glass { -webkit-backdrop-filter: 
 /* With the cards open on a wide screen the minimap steps left, out from under them. */
 @media (min-width: 901px) { .mira-shell:not(.has-touch):has(.world-inspector:not([hidden], .lobby-settings)) .shell-minimap { right: calc(min(350px, 100vw - 40px) + 36px); } }
 /* The show rules above set display: block, which would flatten the stacked readouts. */
-.focus-hud[data-show-style="0"] div[data-style="0"], .focus-hud[data-show-style="1"] div[data-style="1"], .focus-hud[data-show-style="2"] div[data-style="2"] { display: grid; }
+.focus-hud[data-show-style="0"] div[data-style="0"] { display: grid; }
 .fh-read small span { font-size: inherit; }
 /* Shell sliders carry lobby-sized margins; rows here are one compact line each. */
 .mira-shell .world-inspector .wi-row input[type=range] { height: 22px; min-height: 0; margin: 0; }

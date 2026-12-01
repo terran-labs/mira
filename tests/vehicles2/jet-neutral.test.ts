@@ -107,4 +107,35 @@ describe('throttle latch by double tap', ()=>{
   const h=setup()
   try{ h.tap('KeyE');h.step(h.v,60);h.tap('KeyE');h.step(h.v,5);expect(h.v.input.z).toBe(.5) }finally{h.close()}
  })
+ it('clears latch and tap state across hover/suspend/teleport and preserves external yaw',()=>{
+  const h=setup()
+  try{
+   // First tap right before hover toggle must not latch on the first flight press later.
+   h.tap('KeyE');h.game.input.state.special=false;h.step(h.v,5)
+   h.game.input.state.special=true;h.step(h.v,2)
+   h.tap('KeyE');expect(h.v.throttleLatchState).toBeNull()
+   // Wait past the double-tap window before testing the two-tap latch cleanly.
+   h.step(h.v,30)
+   // Latch full throttle, verify external yaw w is preserved, then brakes/suspended clear it.
+   h.tap('KeyE');h.tap('KeyE');h.step(h.v,5)
+   expect(h.v.throttleLatchState).toBe(1)
+   h.game.input.state.w=.6;h.step(h.v,2);expect(h.v.input.w).toBeCloseTo(.6,3);expect(h.v.input.z).toBe(1)
+   h.game.input.state.w=0;h.game.input.state.brakes=true;h.step(h.v,2);expect(h.v.throttleLatchState).toBeNull()
+   h.game.input.state.brakes=false;h.tap('KeyE');h.tap('KeyE');h.step(h.v,2);expect(h.v.throttleLatchState).toBe(1)
+   h.game.input.suspended=true;h.step(h.v,2);expect(h.v.throttleLatchState).toBeNull()
+   h.game.input.suspended=false;h.tap('KeyE');h.tap('KeyE');h.step(h.v,2);expect(h.v.throttleLatchState).toBe(1)
+   h.v.teleport(new Vector3(0,100,0));expect(h.v.throttleLatchState).toBeNull()
+  }finally{h.close()}
+ })
+ it('does not wipe local full hover throttle when tilted hands-off hold previously saturated at 1',()=>{
+  const h=setup()
+  try{
+   h.game.input.state.special=false
+   // Tilt ~65 deg so hands-off hover hold would reach 1.0, then command local full throttle (touch/gamepad/R).
+   h.v.body.setRotation({x:.54,y:0,z:0,w:.84},true)
+   h.step(h.v,2)
+   h.game.input.state.z=1;h.step(h.v,5)
+   expect(h.v.input.z).toBe(1)
+  }finally{h.close()}
+ })
 })

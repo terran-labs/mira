@@ -183,6 +183,9 @@ export abstract class Vehicle implements System {
   private readonly currPos = new THREE.Vector3()
   private readonly currQuat = new THREE.Quaternion()
 
+  /** Current world Y gravity acceleration (m/s^2, negative downward). */
+  get worldGravityY(): number { return this.game.world.gravity.y }
+
   constructor(
     protected readonly game: Game,
     protected readonly terrain: Terrain,
@@ -664,6 +667,7 @@ export abstract class Vehicle implements System {
    */
   detach(): void {
     if (this.detached) return
+    clearCockpit(this.body.handle)
     this.zorbShield?.dispose()
     this.zorbShield = null
     this.zorb.remove()

@@ -304,6 +304,7 @@ export class MiraBuggy extends Vehicle {
   brakes = false
   /** Shift as a rear handbrake this step (buggy.handbrakeGrip): rear wheels locked, fronts driven. */
   handbrake = false
+  get handbraking(): boolean { return this.handbrake }
   readonly hitDistance = [-1, -1, -1, -1]
   readonly hitCompress = [0, 0, 0, 0]
   /** Mount velocity in wheel space, Unity components (z forward). */
@@ -573,14 +574,14 @@ export class MiraBuggy extends Vehicle {
     // Me 22-30: the Interact button brakes, and so does doing nothing at walking pace.
     const idle = raw.x === 0 && raw.y === 0 && raw.z === 0 && raw.w === 0
     // Next-gen replaces the auto brake with the drivetrain hold (see drivetrain()).
+    this.shouldWingsBeOpen = i.special
     // Next-gen, for a person, above walking pace: Shift is a rear handbrake, not the four-wheel brake.
     // Not under Daydream either: the autopilot uses Shift to stop.
-    this.handbrake = i.brakes && buggyNextGen.value && !this.botDriven && !this.object.userData.autopilot && buggyHandbrakeGrip.value > 0 &&
+    this.handbrake = i.brakes && !this.shouldWingsBeOpen && buggyNextGen.value && !this.botDriven && !this.object.userData.autopilot && buggyHandbrakeGrip.value > 0 &&
       speedSq > buggyHandbrakeStop.value * buggyHandbrakeStop.value
     this.brakes = (i.brakes && !this.handbrake) || (!buggyNextGen.value && buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)
     // Vhicl 266-270.
     this.inputSmoothed.lerp(raw, Math.min(1, dt * INPUT_SMOOTHING))
-    this.shouldWingsBeOpen = i.special
   }
 
   // ---- FixedUpdate, VB 153-542 -------------------------------------------------------
@@ -1043,7 +1044,7 @@ export class MiraBuggy extends Vehicle {
     const n = Math.hypot(fx, fz)
     this.sliding[i] = n > cap
     // Regen is torque limited: past its force the wheel turns with the ground, not the motor.
-    const regenCap = this.drive === 'regen' && !this.brakes ? this.regenForce / 4 : Infinity
+    const regenCap = this.drive === 'regen' && !this.brakes && !rearLoose ? this.regenForce / 4 : Infinity
     if (this.sliding[i]) {
       // Saturated: the brush cannot wind up any further than the friction it can carry.
       const f = cap / n
@@ -1307,6 +1308,7 @@ export class MiraBuggy extends Vehicle {
     const floor = this.tyreExtra === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
     super.teleport(this.v4.copy(position).setY(Math.max(position.y, floor)), heading)
     this.isInverted = false
+    this.handbrake = false
     this.stuckSteps = 0
     this.motorSpeed = this.motorStep = 0
     this.motorInputSmoothed = 0

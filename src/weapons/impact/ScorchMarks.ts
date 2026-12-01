@@ -8,7 +8,7 @@
  * pass both burns the ground and lights it.
  */
 import * as T from 'three/webgpu'
-import { atan, attribute, exp, float, mx_noise_float, positionWorld, smoothstep, uniform, uv } from 'three/tsl'
+import { atan, attribute, exp, float, mx_noise_float, positionWorld, smoothstep, uniform, uv, vec2 } from 'three/tsl'
 import { impactScorchDark } from './params'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
@@ -38,7 +38,7 @@ export class ScorchMarks {
     g.setAttribute('scorchState', this.state); g.setAttribute('scorchGlow', this.glow)
     const s: N = attribute('scorchState', 'vec4') // birth, life, seed, darkness
     const age: N = this.clock.sub(s.x), life: N = s.y.max(0.1)
-    const p: N = uv().mul(2).sub(1), r: N = p.length(), a: N = atan(p.y, p.x)
+    const p: N = uv().mul(2).sub(1), r: N = p.length(), a: N = atan(p.y, p.x.add(vec2(1e-6, 0).x))
     // Ragged and blended (owner, 30 November 2026): the outline wanders with two octaves of
     // world-space noise as well as its angular wobble, the edge fades over a wide band, and the
     // inside is patchy, darkest at a few burnt spots rather than an even disc.
