@@ -368,7 +368,7 @@ const STAGES = {
   lobby: { page: null, ready: 'lobby', frames: 60 },
 
   'jet-formation': {
-    frames: 150,
+    frames: 64,
     preroll: 28,
     peak: true,
     prepare() { window.showcase.setBotKinds(['jet', 'jet', 'jet', 'jet']) },
@@ -382,10 +382,10 @@ const STAGES = {
       h.place(s.player, x, z, heading, 0, baseY)
       h.setVelocity(s.player.body, { x: f.x * v, y: 0, z: f.z * v })
       const slots = [
-        { back: 12, side: 14, dy: -1 },
-        { back: 12, side: -14, dy: -1 },
-        { back: 24, side: 26, dy: 2 },
-        { back: 24, side: -26, dy: 2 },
+        { back: 9, side: 11, dy: 0 },
+        { back: 9, side: -11, dy: 0 },
+        { back: 18, side: 20, dy: 2 },
+        { back: 18, side: -20, dy: 2 },
       ]
       s.bots.vehicles.forEach((bot, i) => {
         const slot = slots[i % slots.length]
@@ -400,9 +400,9 @@ const STAGES = {
         if (i === 2) h.key('Space', true)
         if (i === 4) h.key('Space', false)
         h.key('KeyE', i > 4 && i < 320)
-        h.key('KeyL', (i > 12 && i % 10 < 5) || i >= 134)
-        h.key('KeyD', i > 85 && i < 125)
-        h.key('KeyA', i > 210 && i < 250)
+        h.key('KeyL', (i > 12 && i % 8 < 5) || (i >= 54 && i <= 76))
+        h.key('KeyD', i > 110 && i < 122)
+        h.key('KeyA', i > 210 && i < 224)
       }
       h.snapCamera(
         { x: x + f.x * 16 - f.z * 6, y: baseY + 5, z: z + f.z * 16 + f.x * 6 },
@@ -522,7 +522,7 @@ const STAGES = {
   },
 
   'water-splash': {
-    frames: 26,
+    frames: 15,
     preroll: 8,
     peak: true,
     prepare() { window.showcase.setBotKinds(['hovercraft', 'buggy', 'jet', 'buggy']) },
@@ -538,30 +538,30 @@ const STAGES = {
       const coast = h._waterCoast ?? h.findCoast('water')
       const f = h.forward(coast.heading), liq = coast.liquidY
       const launch = h.offset(coast, coast.heading, 8, 0)
-      h.place(s.player, launch.x, launch.z, coast.heading, 0, liq + 4.2)
-      h.setVelocity(s.player.body, { x: f.x * 26, y: -11, z: f.z * 26 })
+      h.place(s.player, launch.x, launch.z, coast.heading, 0, liq + 3.2)
+      h.setVelocity(s.player.body, { x: f.x * 34, y: -8.5, z: f.z * 34 })
       h.companions(launch, coast.heading, [
-        { ahead: 10, side: -9, y: liq + 1.3, speed: 22 },
-        { ahead: 5, side: 10, y: liq + 3.8, vy: -10, speed: 22 },
+        { ahead: 10, side: -9, y: liq + 1.4, speed: 24 },
+        { ahead: 5, side: 10, y: liq + 3.6, vy: -11, speed: 24 },
         { ahead: -14, side: 7, air: 15, speed: 30 },
-        { ahead: -4, side: -13, speed: 20 },
+        { ahead: -4, side: -13, speed: 22 },
       ])
       if (s.params.get('bots.tagBeams')) s.params.set('bots.tagBeams', true)
       if (s.params.get('bots.fireInterval')) s.params.set('bots.fireInterval', 0.45)
       if (s.params.get('bots.targetMode')) s.params.set('bots.targetMode', 1)
       h.onFrame = (i) => {
         h.key('KeyW', i < 120)
-        h.key('KeyL', i >= 16 && i <= 26)
+        h.key('KeyL', i >= 12 && i <= 24)
         if (window.__showcaseShot.kind === 'clip' && (i === 95 || i === 96)) h.key('KeyX', i === 95)
       }
       h.snapCamera(
-        { x: launch.x + f.x * 22 - f.z * 11, y: liq + 4.8, z: launch.z + f.z * 22 + f.x * 11 },
-        { x: launch.x + f.x * 5, y: liq + 1.8, z: launch.z + f.z * 5 },
+        { x: launch.x + f.x * 22 - f.z * 11, y: liq + 6.4, z: launch.z + f.z * 22 + f.x * 11 },
+        { x: launch.x + f.x * 5, y: liq + 1.5, z: launch.z + f.z * 5 },
         56,
       )
       h.follow((q, dir) => ({
-        from: { x: q.x + dir.x * 19 - dir.z * 11, y: Math.max(liq + 4.2, q.y + 3.2), z: q.z + dir.z * 19 + dir.x * 11 },
-        to: { x: q.x + dir.x * 2, y: liq + 1.8, z: q.z + dir.z * 2 },
+        from: { x: q.x + dir.x * 19 - dir.z * 11, y: Math.max(liq + 5.8, q.y + 3.8), z: q.z + dir.z * 19 + dir.x * 11 },
+        to: { x: q.x + dir.x * 2, y: liq + 1.5, z: q.z + dir.z * 2 },
       }), 56)
       return { note: `lagoon ${coast.x.toFixed(0)},${coast.z.toFixed(0)}` }
     },
