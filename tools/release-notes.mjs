@@ -13,6 +13,7 @@
 
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { bannedWords, PLAYER_WORDS } from './lib/public-words.mjs'
+import { parseDigest } from './release-feed.mjs'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -221,12 +222,20 @@ export function versionProblems(version, notes, digest) {
   const tag = parseVersion(version).tag, bare = tag.slice(1), problems = []
   if (notes === null) problems.push(`no release notes at release-notes/releases/${tag}.md`)
   else {
-    const heading = notes.replace(/^\(AI Generated\)\r?\n\r?\n/, '').split('\n')[0]
+    const clean = notes.replace(/^\(AI Generated\)\r?\n\r?\n/, '').replace(/<!--[\s\S]*?-->/g, '')
+    const heading = clean.split('\n')[0]
     if (!isHeading(heading, tag)) problems.push(`the notes' heading is "${heading}", not "## Mira ${tag}"`)
     for (const v of linkedVersions(notes)) if (v !== bare) problems.push(`the notes link version ${v}, not ${bare}`)
+    const notesBanned = bannedWords(clean, PLAYER_WORDS)
+    if (notesBanned.length) problems.push(`the notes wording rule: ${notesBanned.join(', ')}`)
   }
   if (digest === null) problems.push(`no player digest at release-notes/player/${tag}.md`)
-  else for (const v of linkedVersions(digest)) if (v !== bare) problems.push(`the player digest links version ${v}, not ${bare}`)
+  else {
+    for (const v of linkedVersions(digest)) if (v !== bare) problems.push(`the player digest links version ${v}, not ${bare}`)
+    for (const p of parseDigest(digest).problems) problems.push(`the player digest: ${p}`)
+    const digestBanned = bannedWords(digest)
+    if (digestBanned.length) problems.push(`the player digest wording rule: ${digestBanned.join(', ')}`)
+  }
   return problems
 }
 

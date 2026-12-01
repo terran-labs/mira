@@ -160,6 +160,7 @@ on shipped work, record it on the matching issue, or open one, before building a
 **Releases** follow `ops/RELEASE.md`: every release is a beta first, and production needs
 the owner's approval of that exact version in their own words. There is no standing
 approval.
+- Player digests (`release-notes/player/v*.md`) must start with a single-line summary strictly under 70 characters, followed by 2 to 5 `- ` bullets and no banned words (`tools/lib/public-words.mjs`). Always run `node tools/release-notes.mjs check <version>` before committing.
 
 **Acceptance.** Nothing rides a release until whoever coordinates the work has reviewed the
 branch's diff and its frames and named its tip as accepted. Check that tip on the remote

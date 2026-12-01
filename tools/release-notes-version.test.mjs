@@ -14,7 +14,7 @@ import { LAST_SYN3H_VERSION, linkedVersions, renameNotes, unshippedNotes, versio
 
 const here = dirname(fileURLToPath(import.meta.url))
 const notesFor = (v, link = v) => `## Mira v${v}\n\nA deck line.\n\nReleased at 6:00am Pacific.\n\n### Play\n\nThis exact version stays playable at https://mira.cc/?v=${link}, whatever ships after it.\nSee https://github.com/terran-labs/syn3h/releases/tag/v${link}.\n\n### Known issues\n\n- A player on a version before v26.11.2118 is treated as hidden.\n`
-const digestFor = () => 'A deck\n\n- A point.\n'
+const digestFor = () => 'A deck\n\n- A point.\n- Another point.\n'
 
 test('versions released as Syn3h keep their heading; later versions must say Mira', () => { // rename-keep
   const old = LAST_SYN3H_VERSION.slice(1), legacy = (v) => notesFor(v).replace('## Mira', '## Syn3h') // rename-keep
@@ -35,7 +35,12 @@ test('heading, every version-bearing link and the player digest must name the ve
   assert.deepEqual(versionProblems('26.11.2200', heading, digestFor()), ['the notes\' heading is "## Mira v26.11.2121", not "## Mira v26.11.2200"'])
   assert.deepEqual(versionProblems('v26.11.2200', notesFor('26.11.2200', '26.11.2121').replace('releases/tag/v26.11.2121', 'releases/tag/v26.11.2200'), digestFor()), ['the notes link version 26.11.2121, not 26.11.2200'])
   assert.deepEqual(versionProblems('v26.11.2200', notesFor('26.11.2200'), null), ['no player digest at release-notes/player/v26.11.2200.md'])
-  assert.deepEqual(versionProblems('v26.11.2200', null, 'See https://mira.cc/?v=26.11.2121\n'), ['no release notes at release-notes/releases/v26.11.2200.md', 'the player digest links version 26.11.2121, not 26.11.2200'])
+  assert.deepEqual(versionProblems('v26.11.2200', null, 'A deck\n\n- One.\n- See https://mira.cc/?v=26.11.2121\n'), ['no release notes at release-notes/releases/v26.11.2200.md', 'the player digest links version 26.11.2121, not 26.11.2200'])
+  // Player digest rules (under 70 char summary, 2 to 5 bullets, no banned words) fail check immediately.
+  assert.ok(versionProblems('v26.11.2200', notesFor('26.11.2200'), `${'a'.repeat(70)}\n\n- One.\n- Two.\n`).some((p) => p.includes('under 70 characters')))
+  assert.ok(versionProblems('v26.11.2200', notesFor('26.11.2200'), 'Short deck\n\n- Only one.\n').some((p) => p.includes('two to five')))
+  assert.ok(versionProblems('v26.11.2200', notesFor('26.11.2200'), 'Short deck\n\n- 1.\n- 2.\n- 3.\n- 4.\n- 5.\n- 6.\n').some((p) => p.includes('two to five')))
+  assert.ok(versionProblems('v26.11.2200', notesFor('26.11.2200'), 'Short deck\n\n- Fires lasers.\n- Two.\n').some((p) => p.includes('wording rule')))
   // An "(AI Generated)" line before the heading is allowed, as for publishing.
   assert.deepEqual(versionProblems('v26.11.2200', '(AI Generated)\n\n' + notesFor('26.11.2200'), digestFor()), [])
 })

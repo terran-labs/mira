@@ -5,6 +5,11 @@ import { DisturbanceQueue, RipplePulses, RippleSleep, snappedOrigin } from './ri
 
 const EMPTY_RIPPLE_TEX = (() => {
   const tex = new T.DataTexture(new Uint8Array(4), 1, 1)
+  tex.minFilter = T.LinearFilter
+  tex.magFilter = T.LinearFilter
+  tex.wrapS = T.ClampToEdgeWrapping
+  tex.wrapT = T.ClampToEdgeWrapping
+  tex.generateMipmaps = false
   tex.needsUpdate = true
   return tex
 })()
@@ -80,15 +85,16 @@ export class Ripples {
   }
   // TSL node arguments intentionally accept any node shape supplied by the sea material.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  rippleHeight(worldXZ:any,vertex=false):any {
+  rippleHeight(worldXZ:any,_vertex=false):any {
     const delta=worldXZ.sub(this.origin).sub(this.extent.mul(.5))
     const tile=this.tileSize.max(1)
     const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.div(tile).add(.5).floor().mul(tile)),delta)
     const p=local.div(this.extent).add(.5)
     const edge=smoothstep(0,.06,p.x).mul(smoothstep(0,.06,p.y)).mul(smoothstep(0,.06,float(1).sub(p.x))).mul(smoothstep(0,.06,float(1).sub(p.y)))
     const sample=this.source.sample(p)
-    // The vertex stage has no derivatives to pick a mip from: read the one level there is.
-    return (vertex?sample.level(float(0)):sample).r.mul(edge).mul(this.active)
+    // Always sample mip 0 explicitly: the field has no mipmaps, and rippleNormal samples inside
+    // a non-uniform If(inWindow) branch where implicit-derivative sampling is invalid in WGSL.
+    return sample.level(float(0)).r.mul(edge).mul(this.active)
   }
   /** Metres to lift a surface vertex at `worldXZ` (water.rippleLift): the field made solid. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

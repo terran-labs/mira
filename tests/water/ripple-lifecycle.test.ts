@@ -33,6 +33,16 @@ const transitions: Record<string, (h: ReturnType<typeof harness>) => void> = {
 }
 
 describe('ripple buffer lifecycle', () => {
+  it('initializes the placeholder ripple texture with LinearFilter so WebGPU never caches a Nearest sampler', () => {
+    const field = new Ripples()
+    const tex = (field as unknown as { source: { value: T.Texture } }).source.value
+    expect(tex.minFilter).toBe(T.LinearFilter)
+    expect(tex.magFilter).toBe(T.LinearFilter)
+    expect(tex.wrapS).toBe(T.ClampToEdgeWrapping)
+    expect(tex.wrapT).toBe(T.ClampToEdgeWrapping)
+    expect(tex.generateMipmaps).toBe(false)
+    field.dispose()
+  })
   it('keeps the prepared solver asleep until the first wake and reuses it for that wake', () => {
     const enabled = waterRipples.value
     waterRipples.value = false
