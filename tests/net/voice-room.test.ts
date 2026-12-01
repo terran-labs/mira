@@ -1,0 +1,347 @@
+/**
+ * Room voice through the SFU (server/voice.ts) with a fake provider. Each test names a bug a
+ * player would hit: someone outside voice (or in another room, or on an old connection)
+ * reaching another player's audio, voice not ending when a player leaves, a muted player still
+ * being sent, the host's off switch not ending voice, or a secret or SDP reaching the logs.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Room, type Peer } from '../../server/room'
+import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
+import { DEFAULT_VOICE_CHANNEL, MAX_VOICE_SDP_BYTES, type VoiceChannel, VOICE_PARTICIPANTS, voiceOn } from '../../shared/voice'
+import { VoiceProviderError, type VoiceProvider } from '../../server/voiceProvider'
+import { VOICE_ANSWER_MS } from '../../server/voice'
+
+const SECRET_MARK = 'TURN-CREDENTIAL-SECRET'
+
+class FakeSfu implements VoiceProvider {
+  sessions = 0
+  calls: { op: string; session?: string; args?: unknown }[] = []
+  revoked: string[] = []
+  failNext: string | null = null
+  private mids = new Map<string, number>()
+
+  private fail(op: string) {
+    if (this.failNext === op) { this.failNext = null; throw new VoiceProviderError(op, 500) }
+  }
+  async newSession() {
+    this.fail('session')
+    const id = `session${String(++this.sessions).padStart(4, '0')}`
+    this.calls.push({ op: 'session', session: id })
+    return id
+  }
+  async publish(session: string, offer: string, mid: string, trackName: string) {
+    this.fail('publish')
+    this.calls.push({ op: 'publish', session, args: { mid, trackName } })
+    return 'v=0\r\nsfu-answer'
+  }
+  async subscribe(session: string, tracks: { sessionId: string; trackName: string }[]) {
+    this.fail('subscribe')
+    this.calls.push({ op: 'subscribe', session, args: tracks })
+    const n = (this.mids.get(session) ?? 0)
+    this.mids.set(session, n + tracks.length)
+    return { offer: 'v=0\r\nsfu-offer', tracks: tracks.map((t, i) => ({ mid: String(n + i + 1), sessionId: t.sessionId, trackName: t.trackName })) }
+  }
+  async renegotiate(session: string, answer: string) {
+    this.fail('renegotiate')
+    this.calls.push({ op: 'renegotiate', session, args: answer })
+  }
+  async close(session: string, mids: string[]) {
+    this.calls.push({ op: 'close', session, args: mids })
+  }
+  async iceServers() {
+    this.fail('turn')
+    const username = `user${this.calls.length}`
+    this.calls.push({ op: 'turn' })
+    return { iceServers: [{ urls: ['stun:stun.cloudflare.com:3478'] }, { urls: ['turn:turn.cloudflare.com:3478?transport=udp'], username, credential: SECRET_MARK }], username }
+  }
+  async revoke(username: string) { this.revoked.push(username) }
+  ops(op: string) { return this.calls.filter(c => c.op === op) }
+}
+
+class TestPeer implements Peer {
+  messages: ServerMessage[] = []
+  inVoice = false
+  channel: VoiceChannel = DEFAULT_VOICE_CHANNEL
+  send(data: string | Uint8Array): void { if (typeof data === 'string') this.messages.push(JSON.parse(data)) }
+  close(): void {}
+  setVoiceState(ready: boolean, channel: VoiceChannel): void { this.inVoice = ready; this.channel = channel }
+  all<T extends ServerMessage['type']>(type: T): Extract<ServerMessage, { type: T }>[] {
+    return this.messages.filter((msg) => msg.type === type) as Extract<ServerMessage, { type: T }>[]
+  }
+  last<T extends ServerMessage['type']>(type: T) { return this.all(type).at(-1) }
+  get id(): number { return this.all('welcome').at(-1)!.id }
+  get gen(): number { return this.last('voice-session')!.gen }
+}
+
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+
+function fixture(name = 'voice-test', sfu: FakeSfu | null = new FakeSfu()) {
+  let now = 100_000
+  let room = new Room(name, { now: () => now, voice: sfu })
+  const send = (peer: TestPeer, msg: object) => room.receive(peer, JSON.stringify(msg))
+  const join = (resume?: string) => {
+    const peer = new TestPeer()
+    room.connect(peer)
+    send(peer, { type: 'hello', v: PROTOCOL_VERSION, name: 'Driver', params: {}, resume })
+    return peer
+  }
+  const voiceJoin = async (peer: TestPeer, listen = false) => { send(peer, { type: 'voice-join', ...(listen ? { listen } : {}) }); await flush() }
+  const publish = async (peer: TestPeer, gen = peer.gen, sdp = 'v=0\r\nmy-offer') => { send(peer, { type: 'voice-publish', gen, sdp, mid: '0' }); await flush() }
+  /** Answer every SFU offer this peer has not answered yet. */
+  const answerAll = async (peer: TestPeer) => {
+    for (let i = 0; i < 10; i++) {
+      const offers = peer.all('voice-offer')
+      const answered = (peer as TestPeer & { answered?: number }).answered ?? 0
+      if (offers.length <= answered) return
+      ;(peer as TestPeer & { answered?: number }).answered = answered + 1
+      send(peer, { type: 'voice-answer', gen: offers[answered].gen, sdp: 'v=0\r\nbrowser-answer' })
+      await flush()
+    }
+  }
+  const speak = async (peer: TestPeer) => { await voiceJoin(peer); await publish(peer) }
+  const wake = (peers: TestPeer[]) => {
+    const previous = room
+    room = new Room(name, { now: () => now, voice: sfu })
+    room.restore(previous.snapshot())
+    for (const peer of peers) room.adopt(peer, previous.info(peer)!, previous.token(peer), false, undefined, peer.inVoice)
+  }
+  return {
+    sfu: sfu!, join, send, voiceJoin, publish, answerAll, speak, wake,
+    advance: (ms: number) => { now += ms },
+    disconnect: (peer: TestPeer) => room.disconnect(peer),
+    switchVoice: (peer: TestPeer, value: boolean) => send(peer, { type: 'param', id: voiceOn.def.id, value }),
+    get room() { return room },
+  }
+}
+
+describe('room voice through the SFU', () => {
+  let logs: string[]
+  beforeEach(() => {
+    logs = []
+    vi.spyOn(console, 'log').mockImplementation((...a) => { logs.push(a.join(' ')) })
+    vi.spyOn(console, 'error').mockImplementation((...a) => { logs.push(a.join(' ')) })
+  })
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+
+  it('offers no voice and calls no provider where voice is not configured', async () => {
+    const f = fixture('voice-test', null)
+    const a = f.join()
+    expect(a.all('welcome')[0].voice).toBeUndefined()
+    await f.voiceJoin(a)
+    expect(a.last('voice-end')).toEqual({ type: 'voice-end', reason: 'unavailable' })
+    expect(a.all('voice-session')).toHaveLength(0)
+  })
+
+  it('offers voice in every room, the public one included, and creates nothing until a player joins', async () => {
+    for (const name of ['lobby', 'voice-room']) {
+      const f = fixture(name)
+      const a = f.join(), b = f.join()
+      expect(a.all('welcome')[0].voice).toBe(true)
+      f.send(b, { type: 'ping', t: 0 })
+      await flush()
+      expect(f.sfu.calls).toHaveLength(0)
+    }
+  })
+
+  it('connects two speakers through the SFU, each subscribed only to the other', async () => {
+    const f = fixture()
+    const a = f.join(), b = f.join()
+    await f.speak(a)
+    const session = a.last('voice-session')!
+    expect(session.iceServers.some(s => s.username && s.credential)).toBe(true)
+    expect(a.last('voice-answer')).toMatchObject({ gen: a.gen })
+    await f.speak(b)
+    await f.answerAll(a); await f.answerAll(b)
+    const [sa, sb] = f.sfu.ops('session').map(c => c.session)
+    // A's session subscribes to B's track and the reverse; nobody subscribes to itself.
+    expect(f.sfu.ops('subscribe').map(c => [c.session, (c.args as { sessionId: string }[]).map(t => t.sessionId)])).toEqual(
+      expect.arrayContaining([[sa, [sb]], [sb, [sa]]]))
+    expect(a.last('voice-offer')!.tracks).toEqual([{ mid: expect.any(String), from: b.id }])
+    expect(b.last('voice-offer')!.tracks).toEqual([{ mid: expect.any(String), from: a.id }])
+    expect(f.sfu.ops('renegotiate').map(c => c.session).sort()).toEqual([sa, sb].sort())
+    // Session ids never reach a browser.
+    for (const peer of [a, b]) expect(JSON.stringify(peer.messages)).not.toMatch(/session0/)
+  })
+
+  it('ignores requests from players not in voice, from an old generation and from another room', async () => {
+    const f = fixture('room-one')
+    const other = fixture('room-two', f.sfu)
+    const a = f.join(), b = f.join(), c = other.join()
+    // Never joined: nothing reaches the provider.
+    f.send(a, { type: 'voice-publish', gen: 1, sdp: 'v=0\r\nx', mid: '0' })
+    f.send(a, { type: 'voice-answer', gen: 1, sdp: 'v=0\r\nx' })
+    f.send(a, { type: 'voice-ice', gen: 1 })
+    await flush()
+    expect(f.sfu.calls).toHaveLength(0)
+    await f.voiceJoin(a)
+    const oldGen = a.gen
+    f.send(a, { type: 'voice-leave' })
+    await f.voiceJoin(a)
+    expect(a.gen).not.toBe(oldGen)
+    await f.publish(a, oldGen)
+    expect(f.sfu.ops('publish')).toHaveLength(0)
+    // B forging A's generation publishes nothing for A or for itself.
+    await f.voiceJoin(b)
+    f.send(b, { type: 'voice-publish', gen: a.gen, sdp: 'v=0\r\nx', mid: '0' })
+    await flush()
+    expect(f.sfu.ops('publish')).toHaveLength(0)
+    // A generation from room one means nothing in room two.
+    await other.voiceJoin(c)
+    other.send(c, { type: 'voice-publish', gen: a.gen, sdp: 'v=0\r\nx', mid: '0' })
+    await flush()
+    expect(f.sfu.ops('publish')).toHaveLength(0)
+    await f.publish(a)
+    expect(f.sfu.ops('publish')).toHaveLength(1)
+  })
+
+  it('rejects malformed and oversized negotiation without calling the provider', async () => {
+    const f = fixture()
+    const a = f.join()
+    await f.voiceJoin(a)
+    await f.publish(a, a.gen, 'not sdp')
+    await f.publish(a, a.gen, 'v=0\r\n' + 'a'.repeat(MAX_VOICE_SDP_BYTES))
+    f.send(a, { type: 'voice-publish', gen: a.gen, sdp: 'v=0\r\nok', mid: '"><script>' })
+    await flush()
+    expect(f.sfu.ops('publish')).toHaveLength(0)
+    await f.publish(a)
+    await f.publish(a)
+    expect(f.sfu.ops('publish')).toHaveLength(1)
+  })
+
+  it(`admits at most ${VOICE_PARTICIPANTS} players to voice`, async () => {
+    const f = fixture()
+    const peers = Array.from({ length: VOICE_PARTICIPANTS + 1 }, () => f.join())
+    for (const p of peers) await f.voiceJoin(p, true)
+    expect(peers.slice(0, -1).every(p => p.all('voice-session').length === 1)).toBe(true)
+    expect(peers.at(-1)!.last('voice-end')).toEqual({ type: 'voice-end', reason: 'full' })
+    expect(f.sfu.ops('session')).toHaveLength(VOICE_PARTICIPANTS)
+  })
+
+  it('ends a leaver\'s voice everywhere: subscribers drop it, its tracks close, its TURN credentials are revoked', async () => {
+    for (const how of ['leave', 'disconnect'] as const) {
+      const f = fixture()
+      const a = f.join(), b = f.join()
+      await f.speak(a); await f.speak(b)
+      await f.answerAll(a); await f.answerAll(b)
+      const midOfB = a.last('voice-offer')!.tracks[0].mid
+      const sb = f.sfu.ops('session')[1].session
+      if (how === 'leave') f.send(b, { type: 'voice-leave' }); else f.disconnect(b)
+      await flush()
+      expect(a.last('voice-ready')).toEqual({ type: 'voice-ready', from: b.id, enabled: false })
+      expect(a.last('voice-drop')).toEqual({ type: 'voice-drop', gen: a.gen, mids: [midOfB] })
+      expect(f.sfu.ops('close').some(c => c.session === sb)).toBe(true)
+      expect(f.sfu.revoked.length).toBeGreaterThan(0)
+      expect(b.inVoice).toBe(false)
+      // B's old generation is dead.
+      f.send(b, { type: 'voice-answer', gen: b.gen, sdp: 'v=0\r\nx' })
+      await flush()
+    }
+  })
+
+  it('stops sending a player\'s speech to a listener who muted them, and resumes on unmute', async () => {
+    const f = fixture()
+    const a = f.join(), b = f.join()
+    await f.speak(a); await f.speak(b)
+    await f.answerAll(a); await f.answerAll(b)
+    const subscribes = f.sfu.ops('subscribe').length
+    const mid = a.last('voice-offer')!.tracks[0].mid
+    f.send(a, { type: 'voice-mutes', ids: [b.id] })
+    await flush()
+    expect(a.last('voice-drop')).toEqual({ type: 'voice-drop', gen: a.gen, mids: [mid] })
+    expect(f.sfu.ops('subscribe')).toHaveLength(subscribes)
+    // B still hears A: a mute is one listener's choice.
+    expect(b.all('voice-drop')).toHaveLength(0)
+    f.send(a, { type: 'voice-mutes', ids: [] })
+    await flush()
+    expect(f.sfu.ops('subscribe')).toHaveLength(subscribes + 1)
+    expect(a.last('voice-offer')!.tracks[0].from).toBe(b.id)
+  })
+
+  it('lets only the host turn room voice off, and turning it off ends everyone\'s voice', async () => {
+    const f = fixture()
+    const host = f.join(), guest = f.join()
+    await f.speak(host); await f.speak(guest)
+    f.switchVoice(guest, false)
+    await flush()
+    expect(guest.all('voice-end')).toHaveLength(0)
+    f.switchVoice(host, false)
+    await flush()
+    expect(host.last('voice-end')).toEqual({ type: 'voice-end', reason: 'off' })
+    expect(guest.last('voice-end')).toEqual({ type: 'voice-end', reason: 'off' })
+    const sessions = f.sfu.ops('session').length
+    await f.voiceJoin(guest)
+    expect(guest.last('voice-end')).toEqual({ type: 'voice-end', reason: 'off' })
+    expect(f.sfu.ops('session')).toHaveLength(sessions)
+  })
+
+  it('fails closed on a provider error and logs no SDP, credential or session id', async () => {
+    const f = fixture()
+    const a = f.join(), b = f.join()
+    await f.speak(a)
+    f.sfu.failNext = 'publish'
+    await f.speak(b)
+    expect(b.last('voice-end')).toEqual({ type: 'voice-end', reason: 'error' })
+    expect(a.last('voice-ready')).toEqual({ type: 'voice-ready', from: b.id, enabled: false })
+    await f.speak(b)
+    await f.answerAll(a); await f.answerAll(b)
+    f.send(a, { type: 'voice-leave' })
+    await flush()
+    const text = logs.join('\n')
+    expect(text).toMatch(/voice_error/)
+    expect(text).toMatch(/voice_join/)
+    for (const secret of [SECRET_MARK, 'v=0', 'session0', 'my-offer', 'browser-answer', 'turn:']) expect(text).not.toContain(secret)
+  })
+
+  it('ends voice when a browser never answers the SFU\'s offer', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    const a = f.join(), b = f.join()
+    await f.speak(a); await f.speak(b)
+    await f.answerAll(a)
+    // B never answers its offer.
+    expect(b.all('voice-offer')).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(VOICE_ANSWER_MS + 10)
+    expect(b.last('voice-end')).toEqual({ type: 'voice-end', reason: 'timeout' })
+    expect(a.last('voice-ready')).toEqual({ type: 'voice-ready', from: b.id, enabled: false })
+  })
+
+  it('tells a socket that was in voice before hibernation that its voice ended', async () => {
+    const f = fixture()
+    const a = f.join(), b = f.join()
+    await f.speak(a)
+    expect(a.inVoice).toBe(true)
+    f.wake([a, b])
+    expect(a.last('voice-end')).toEqual({ type: 'voice-end', reason: 'reset' })
+    expect(a.inVoice).toBe(false)
+    expect(b.all('voice-end')).toHaveLength(0)
+    // The old generation does nothing in the woken room.
+    await f.publish(a, a.gen)
+    expect(f.sfu.ops('publish')).toHaveLength(1)
+  })
+
+  it('refreshes TURN credentials only for a member, at most once a minute', async () => {
+    const f = fixture()
+    const a = f.join(), b = f.join()
+    await f.voiceJoin(a)
+    f.send(b, { type: 'voice-ice', gen: a.gen })
+    f.send(a, { type: 'voice-ice', gen: a.gen })
+    await flush()
+    expect(a.all('voice-ice')).toHaveLength(0)
+    f.advance(61_000)
+    f.send(a, { type: 'voice-ice', gen: a.gen })
+    f.send(a, { type: 'voice-ice', gen: a.gen })
+    await flush()
+    expect(a.all('voice-ice')).toHaveLength(1)
+    expect(b.all('voice-ice')).toHaveLength(0)
+  })
+
+  it('a listener publishes nothing and still hears speakers', async () => {
+    const f = fixture()
+    const talker = f.join(), listener = f.join()
+    await f.speak(talker)
+    await f.voiceJoin(listener, true)
+    await f.publish(listener)
+    expect(f.sfu.ops('publish')).toHaveLength(1)
+    expect(listener.last('voice-offer')!.tracks[0].from).toBe(talker.id)
+  })
+})

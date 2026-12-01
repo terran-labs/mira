@@ -10,11 +10,15 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { CLOCK_MS, type Peer, Room } from './room'
 import { roomName } from './util'
 import { logError, logEvent } from './log'
+import { CloudflareRealtime, voiceConfig } from './voiceProvider'
 import { RoomRegistry } from './registry'
 import { PresenceReporter } from './presenceReporter'
 
 const port = Number(process.env.PORT ?? 8787)
 const rooms = new Map<string, Room>()
+// Room voice, when the four VOICE_* values are in this process's environment (server/voiceProvider.ts).
+const devVoiceConfig = voiceConfig(process.env)
+const devVoice = devVoiceConfig ? new CloudflareRealtime(devVoiceConfig) : null
 const registry = new RoomRegistry()
 const reporters = new Map<string, PresenceReporter>()
 function report(room: Room): void {
@@ -94,7 +98,7 @@ http.on('upgrade', (req, socket, head) => {
 function attach(ws: WebSocket, name: string): void {
   let room = rooms.get(name)
   if (!room) {
-    room = new Room(name, { creatorKeySha256: process.env.CREATOR_KEY_SHA256, reservedNames: process.env.CREATOR_RESERVED_NAMES })
+    room = new Room(name, { creatorKeySha256: process.env.CREATOR_KEY_SHA256, reservedNames: process.env.CREATOR_RESERVED_NAMES, voice: devVoice })
     rooms.set(name, room)
   }
   const r = room
@@ -141,4 +145,5 @@ function attach(ws: WebSocket, name: string): void {
   })
 }
 
-http.listen(port, () => console.log(`Mira room server on ws://localhost:${port}/ws?room=<name>`))
+http.listen({ port, host: process.env.PASEO_PREVIEW_ORIGIN ? '127.0.0.1' : undefined }, () =>
+  console.log(`Mira room server on ws://localhost:${port}/ws?room=<name>`))

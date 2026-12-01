@@ -12,7 +12,9 @@
  *   2  race status (.race-hud)
  *   3  the slow-frames offer (.performance-recommendation)
  *   4  "Preparing world" while entering (.entry-warm-progress)
- *   5  the pause bar: Exit world, Welcome, Screenshot. Lowest: the persistent controls keep the
+ *   5  the pause bar: Exit world, Welcome, Screenshot.
+ *   6  the voice mic button while driving with voice on (.voice-chip, src/voice/voice.css). The
+ *      pause bar and the mic button are the persistent controls; lowest, they keep the
  *      edge, and a notice that arrives appears above them, so the buttons under the thumb and
  *      the pointer never move when it comes or goes.
  *
@@ -40,6 +42,7 @@ html .mira-shell > .bottom-stack > .race-hud { order: 2; }
 html .mira-shell > .bottom-stack > .performance-recommendation { order: 3; }
 html .mira-shell > .bottom-stack > .entry-warm-progress { order: 4; }
 html .mira-shell > .bottom-stack > .pause-actions { position: relative; left: auto; bottom: auto; translate: none; order: 5; animation: bottom-stack-in .3s ease-out both; }
+html .mira-shell > .bottom-stack > .voice-chip { order: 6; }
 @keyframes bottom-stack-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { html .mira-shell > .bottom-stack > .pause-actions { animation: none; } }
 

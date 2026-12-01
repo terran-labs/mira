@@ -13,3 +13,6 @@ captures/
 
 # Python bytecode (tools/heavy.py imports tools/legacy_env.py)
 __pycache__/
+# Local Worker secrets for wrangler dev (room voice keys); never committed.
+.dev.vars
+.dev.vars.*

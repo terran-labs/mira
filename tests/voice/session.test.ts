@@ -1,0 +1,274 @@
+/**
+ * The browser side of SFU voice (src/voice/VoiceSession.ts) with a fake RTCPeerConnection.
+ * Bugs caught: the microphone requested or a connection made before the player turns voice
+ * on, audio still leaving a muted microphone, a late permission grant leaving the mic open,
+ * speech left playing or a connection left open after leaving, a stale room message acting on
+ * a new join, and the Safari audio session not restored.
+ */
+import { declareAudioSession } from '../../src/audio/audioSession'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { VoiceSession, type VoiceSessionOptions } from '../../src/voice/VoiceSession'
+import type { ClientMessage } from '../../shared/protocol'
+
+class Track extends EventTarget {
+  kind = 'audio'
+  enabled = true
+  readyState = 'live'
+  stop = vi.fn(() => { this.readyState = 'ended' })
+}
+
+class Stream {
+  constructor(private tracks: Track[]) {}
+  getTracks = () => this.tracks
+  getAudioTracks = () => this.tracks
+}
+
+class Peer {
+  static instances: Peer[] = []
+  signalingState = 'stable'
+  connectionState = 'new'
+  iceConnectionState = 'new'
+  localDescription: RTCSessionDescriptionInit | null = null
+  ontrack: ((event: { track: Track; transceiver: { mid: string | null } }) => void) | null = null
+  onconnectionstatechange: (() => void) | null = null
+  oniceconnectionstatechange: (() => void) | null = null
+  config: RTCConfiguration
+  log: string[] = []
+  constructor(config: RTCConfiguration) { this.config = config; Peer.instances.push(this) }
+  addTransceiver = vi.fn((_track: unknown, _options: RTCRtpTransceiverInit) => ({ mid: '0' }))
+  close = vi.fn()
+  getConfiguration = () => this.config
+  setConfiguration = vi.fn((config: RTCConfiguration) => { this.config = config })
+  createOffer = vi.fn(async () => { this.log.push('createOffer'); return { type: 'offer', sdp: 'v=0\r\nlocal-offer' } })
+  createAnswer = vi.fn(async () => { this.log.push('createAnswer'); return { type: 'answer', sdp: 'v=0\r\nlocal-answer' } })
+  setLocalDescription = vi.fn(async (d: RTCSessionDescriptionInit) => {
+    this.log.push(`local:${d.type}`)
+    this.localDescription = d
+    this.signalingState = d.type === 'offer' ? 'have-local-offer' : 'stable'
+  })
+  setRemoteDescription = vi.fn(async (d: RTCSessionDescriptionInit) => {
+    this.log.push(`remote:${d.type}`)
+    this.signalingState = d.type === 'offer' ? 'have-remote-offer' : 'stable'
+  })
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+const ICE = [{ urls: ['turn:turn.example:3478'], username: 'u', credential: 'c' }]
+const session = (gen: number) => ({ type: 'voice-session', gen, iceServers: ICE, ttl: 3600 }) as const
+const offer = (gen: number, tracks: { mid: string; from: number }[]) => ({ type: 'voice-offer', gen, sdp: 'v=0\r\nsfu-offer', tracks }) as const
+
+describe('VoiceSession through the SFU', () => {
+  let track: Track
+  let getUserMedia: ReturnType<typeof vi.fn<() => Promise<Stream>>>
+  const sessions: VoiceSession[] = []
+
+  function setup(extra: Partial<VoiceSessionOptions> = {}) {
+    const sent: ClientMessage[] = []
+    const onRemoteAudio = vi.fn()
+    const onState = vi.fn()
+    const voice = new VoiceSession({ send: m => sent.push(m), onRemoteAudio, onState, ...extra })
+    sessions.push(voice)
+    return { voice, sent, onRemoteAudio, onState }
+  }
+
+  beforeEach(() => {
+    Peer.instances = []
+    track = new Track()
+    getUserMedia = vi.fn(async () => new Stream([track]))
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } })
+    vi.stubGlobal('RTCPeerConnection', Peer)
+    vi.stubGlobal('MediaStream', Stream)
+    vi.stubGlobal('AudioContext', undefined)
+  })
+
+  afterEach(() => {
+    for (const s of sessions.splice(0)) s.dispose()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('while off, asks for no microphone, makes no connection and sends nothing, whatever the room says', async () => {
+    const { voice, sent } = setup()
+    await voice.receive(session(5))
+    await voice.receive(offer(5, [{ mid: '1', from: 2 }]))
+    await voice.receive({ type: 'voice-ice', gen: 5, iceServers: ICE, ttl: 3600 })
+    expect(getUserMedia).not.toHaveBeenCalled()
+    expect(Peer.instances).toHaveLength(0)
+    expect(sent).toEqual([])
+    expect(voice.hasConnection).toBe(false)
+  })
+
+  it('captures in the tap, joins, then publishes one mono track on one connection with the room\'s ICE servers', async () => {
+    const { voice, sent } = setup()
+    const attempt = voice.enable()
+    expect(getUserMedia).toHaveBeenCalledOnce() // in the tap's own stack
+    expect(getUserMedia.mock.calls[0]).toEqual([{ audio: expect.objectContaining({ echoCancellation: true, channelCount: 1 }) }])
+    expect(await attempt).toBe(true)
+    expect(sent).toEqual([{ type: 'voice-join' }])
+    expect(Peer.instances).toHaveLength(0)
+    await voice.receive(session(7))
+    const [peer] = Peer.instances
+    expect(Peer.instances).toHaveLength(1)
+    expect(peer.config.iceServers).toEqual(ICE)
+    expect(peer.config.iceTransportPolicy).toBeUndefined()
+    expect(peer.addTransceiver).toHaveBeenCalledExactlyOnceWith(track, expect.objectContaining({ direction: 'sendonly' }))
+    expect(sent.at(-1)).toEqual({ type: 'voice-publish', gen: 7, sdp: 'v=0\r\nlocal-offer', mid: '0' })
+  })
+
+  it('plays each subscription as its speaker and answers the SFU after its own offer, never overlapping', async () => {
+    const { voice, sent, onRemoteAudio } = setup()
+    await voice.enable()
+    // The session, the publish answer and a subscription offer arrive back to back.
+    void voice.receive(session(7))
+    void voice.receive({ type: 'voice-answer', gen: 7, sdp: 'v=0\r\nsfu-answer' })
+    await voice.receive(offer(7, [{ mid: '3', from: 42 }]))
+    const [peer] = Peer.instances
+    expect(peer.log).toEqual(['createOffer', 'local:offer', 'remote:answer', 'remote:offer', 'createAnswer', 'local:answer'])
+    expect(sent.at(-1)).toEqual({ type: 'voice-answer', gen: 7, sdp: 'v=0\r\nlocal-answer' })
+    peer.ontrack!({ track: new Track(), transceiver: { mid: '3' } })
+    expect(onRemoteAudio).toHaveBeenCalledWith(42, expect.any(Stream))
+    // A track on an unknown mid plays as nobody.
+    peer.ontrack!({ track: new Track(), transceiver: { mid: '9' } })
+    expect(onRemoteAudio).toHaveBeenCalledTimes(1)
+    await voice.receive({ type: 'voice-drop', gen: 7, mids: ['3'] })
+    expect(onRemoteAudio).toHaveBeenLastCalledWith(42, null)
+  })
+
+  it('ignores room messages for another generation', async () => {
+    const { voice, sent } = setup()
+    await voice.enable()
+    await voice.receive(session(7))
+    const before = sent.length
+    await voice.receive(offer(6, [{ mid: '1', from: 2 }]))
+    await voice.receive(session(8))
+    expect(Peer.instances).toHaveLength(1)
+    expect(Peer.instances[0].setRemoteDescription).not.toHaveBeenCalled()
+    expect(sent).toHaveLength(before)
+  })
+
+  it('mutes by disabling the microphone track, including a mute chosen during the permission prompt', async () => {
+    const { voice } = setup()
+    const request = voice.enable()
+    voice.setMuted(true)
+    expect(await request).toBe(true)
+    expect(track.enabled).toBe(false)
+    expect(voice.state.speaking).toBe(false)
+    voice.setMuted(false)
+    expect(track.enabled).toBe(true)
+  })
+
+  it('leaving tells the room, closes the connection, stops the microphone and silences every speaker', async () => {
+    const { voice, sent, onRemoteAudio } = setup()
+    await voice.enable()
+    await voice.receive(session(7))
+    await voice.receive(offer(7, [{ mid: '1', from: 2 }]))
+    const [peer] = Peer.instances
+    peer.ontrack!({ track: new Track(), transceiver: { mid: '1' } })
+    voice.disable()
+    expect(sent.at(-1)).toEqual({ type: 'voice-leave' })
+    expect(peer.close).toHaveBeenCalledOnce()
+    expect(track.stop).toHaveBeenCalledOnce()
+    expect(onRemoteAudio).toHaveBeenLastCalledWith(2, null)
+    expect(voice.state.status).toBe('off')
+    expect(voice.hasConnection).toBe(false)
+  })
+
+  it('cleans up when the room ends voice', async () => {
+    const { voice, onRemoteAudio } = setup()
+    await voice.enable()
+    await voice.receive(session(7))
+    await voice.receive(offer(7, [{ mid: '1', from: 2 }]))
+    const [peer] = Peer.instances
+    peer.ontrack!({ track: new Track(), transceiver: { mid: '1' } })
+    await voice.receive({ type: 'voice-end', reason: 'off' })
+    expect(peer.close).toHaveBeenCalledOnce()
+    expect(track.stop).toHaveBeenCalledOnce()
+    expect(onRemoteAudio).toHaveBeenLastCalledWith(2, null)
+    expect(voice.state).toMatchObject({ status: 'off', ended: 'off' })
+  })
+
+  it('stops a microphone granted after the player already left, and joins nothing', async () => {
+    const { voice, sent } = setup()
+    const late = deferred<Stream>()
+    getUserMedia.mockReturnValueOnce(late.promise)
+    const request = voice.enable()
+    voice.disable()
+    late.resolve(new Stream([track]))
+    expect(await request).toBe(false)
+    expect(track.stop).toHaveBeenCalledOnce()
+    expect(sent.some(m => m.type === 'voice-join')).toBe(false)
+    expect(Peer.instances).toHaveLength(0)
+  })
+
+  it('reports a denied microphone and asks again only on an explicit enable', async () => {
+    const { voice, sent } = setup()
+    getUserMedia.mockRejectedValueOnce(new DOMException('private device label', 'NotAllowedError'))
+    expect(await voice.enable()).toBe(false)
+    expect(voice.state).toMatchObject({ status: 'error', failure: 'NotAllowedError' })
+    expect(sent).toEqual([])
+    expect(getUserMedia).toHaveBeenCalledOnce()
+    expect(await voice.enable()).toBe(true)
+    expect(getUserMedia).toHaveBeenCalledTimes(2)
+  })
+
+  it('listening only never asks for the microphone and publishes nothing', async () => {
+    const { voice, sent } = setup({ listenOnly: true })
+    expect(await voice.enable()).toBe(true)
+    expect(sent).toEqual([{ type: 'voice-join', listen: true }])
+    await voice.receive(session(3))
+    await voice.receive(offer(3, [{ mid: '0', from: 9 }]))
+    expect(getUserMedia).not.toHaveBeenCalled()
+    expect(Peer.instances[0].addTransceiver).not.toHaveBeenCalled()
+    expect(sent.some(m => m.type === 'voice-publish')).toBe(false)
+    expect(sent.at(-1)).toMatchObject({ type: 'voice-answer', gen: 3 })
+  })
+
+  it('forces the relay path under the relay switch and applies fresh TURN credentials before expiry', async () => {
+    vi.useFakeTimers()
+    const { voice, sent } = setup({ relayOnly: true })
+    await voice.enable()
+    await voice.receive(session(4))
+    const [peer] = Peer.instances
+    expect(peer.config.iceTransportPolicy).toBe('relay')
+    await vi.advanceTimersByTimeAsync(3600 * 1000)
+    expect(sent.filter(m => m.type === 'voice-ice')).toEqual([{ type: 'voice-ice', gen: 4 }])
+    const fresh = [{ urls: ['turn:turn.example:443'], username: 'u2', credential: 'c2' }]
+    await voice.receive({ type: 'voice-ice', gen: 4, iceServers: fresh, ttl: 3600 })
+    expect(peer.setConfiguration).toHaveBeenCalledWith(expect.objectContaining({ iceServers: fresh, iceTransportPolicy: 'relay' }))
+  })
+
+  it('leaves voice if the microphone disappears', async () => {
+    const { voice, sent } = setup()
+    await voice.enable()
+    await voice.receive(session(7))
+    track.readyState = 'ended'
+    track.dispatchEvent(new Event('ended'))
+    expect(voice.state.status).toBe('error')
+    expect(Peer.instances[0].close).toHaveBeenCalledOnce()
+    expect(sent.some(m => m.type === 'voice-leave')).toBe(true)
+  })
+
+  it('enters a capture-compatible Safari session before the mic request and restores the game setting', async () => {
+    const audioSession = { type: 'playback' }
+    Object.assign(navigator, { audioSession })
+    const { voice } = setup()
+    getUserMedia.mockImplementation(async () => {
+      if (audioSession.type !== 'play-and-record') throw new DOMException('', 'InvalidStateError')
+      return new Stream([track])
+    })
+    expect(await voice.enable()).toBe(true)
+    declareAudioSession(false)
+    expect(audioSession.type).toBe('play-and-record')
+    voice.disable()
+    expect(audioSession.type).toBe('auto')
+    declareAudioSession(true)
+    getUserMedia.mockRejectedValueOnce(new DOMException('', 'NotAllowedError'))
+    expect(await voice.enable()).toBe(false)
+    expect(audioSession.type).toBe('playback')
+  })
+})

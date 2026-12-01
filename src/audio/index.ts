@@ -30,10 +30,16 @@ import { WeatherWind } from './weatherWind'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicVolume, muted, playOnSilent } from './params'
+import { voiceVolume, voiceRange } from '../../shared/params'
+import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
 
 export type Sound = 'laserShot' | 'laserHit' | 'materialize'
 export interface Position { x: number; y: number; z: number }
+
+const SPEECH_NEAR_DISTANCE = 40
+const SPEECH_MAX_GAIN = 2
+const SPEECH_GAIN_TIME = 0.025
 
 /** Metres the camera sits below a real liquid surface; 0 above liquid, on dry ground, or on ice. */
 export function cameraSubmersion(position: Position, terrain?: Pick<AudioTerrain, 'liquidHeightAt' | 'liquidKindAt'>): number {
@@ -373,6 +379,79 @@ export class GameAudio implements System {
     this.worldBus!.gain.setTargetAtTime(worldVolume.value,now,.03)
     this.remoteBus!.gain.setTargetAtTime(remoteVolume.value,now,.03)
   }
+  get voiceContext(): AudioContext | undefined { return this.context }
+
+  /**
+   * Spatial speech uses the game listener. Global speech goes straight to the master.
+   * Pass muted=true to silence either channel. A missing position also silences spatial speech.
+   */
+  attachSpeech(stream: MediaStream) {
+    const context = this.context
+    const master = this.master
+    if (!context || !master) return
+    const listenerPosition = this.position
+    const source = context.createMediaStreamSource(stream)
+    // Chromium can leave a received track silent in Web Audio until a media element
+    // consumes it (crbug.com/933677). The element stays muted in both channels.
+    const playback = new Audio()
+    playback.muted = true
+    playback.srcObject = stream
+    void playback.play().catch(() => {})
+    const gain = context.createGain()
+    gain.gain.value = 0
+    const panner = context.createPanner()
+    panner.panningModel = 'HRTF'
+    // Speech uses its own rolloff curve. The panner supplies direction only.
+    panner.rolloffFactor = 0
+    panner.connect(master)
+    source.connect(gain)
+    let routedChannel: VoiceChannel = 'spatial'
+    let targetGain: number | undefined
+    gain.connect(panner)
+
+    return {
+      position(point?: Position, channel: VoiceChannel = 'spatial', muted = false) {
+        const now = context.currentTime
+        if (muted || voiceVolume.value === 0 || (channel === 'spatial' && !point)) {
+          if (targetGain !== undefined) {
+            gain.gain.cancelScheduledValues(now)
+            gain.gain.setValueAtTime(0, now)
+            targetGain = undefined
+          }
+          return
+        }
+
+        if (channel !== routedChannel) {
+          gain.disconnect()
+          gain.connect(channel === 'global' ? master : panner)
+          routedChannel = channel
+        }
+
+        let level = voiceVolume.value * SPEECH_MAX_GAIN
+        if (channel === 'spatial' && point) {
+          panner.positionX.value = point.x
+          panner.positionY.value = point.y
+          panner.positionZ.value = point.z
+          const distance = Math.hypot(point.x - listenerPosition.x, point.y - listenerPosition.y, point.z - listenerPosition.z)
+          const tail = 1 - unit((distance - SPEECH_NEAR_DISTANCE) / (voiceRange.value - SPEECH_NEAR_DISTANCE))
+          // Smoothstep gives both the near plateau and the outer edge a gentle slope.
+          level *= tail * tail * (3 - 2 * tail)
+        }
+        if (level !== targetGain) {
+          gain.gain.setTargetAtTime(level, now, SPEECH_GAIN_TIME)
+          targetGain = level
+        }
+      },
+      dispose() {
+        playback.pause()
+        playback.srcObject = null
+        source.disconnect()
+        gain.disconnect()
+        panner.disconnect()
+      },
+    }
+  }
+
   private output(position?: Position, bus = this.effects!): { node: AudioNode; dispose: () => void } {
     if (!position) return { node: bus, dispose() {} }
     const panner = this.context!.createPanner()

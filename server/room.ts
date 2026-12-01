@@ -80,11 +80,16 @@ import {
 import {
   BOT_CHAT_BURST, BOT_CHAT_REFILL_S, CHAT_BURST, CHAT_REFILL_S, ChatBucket, HOST_ONLY_PARAMS, botChatter, chatOn, cleanChatText, filterChat,
 } from '../shared/chat'
+import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
+import { RoomVoice } from './voice'
+import type { VoiceProvider } from './voiceProvider'
 
 /** One connection, as the room sees it. */
 export interface Peer {
   send(data: string | Uint8Array): void
   close(code?: number, reason?: string): void
+  /** Keep whether this socket is in voice, and its channel, with a hibernating socket. */
+  setVoiceState?(ready: boolean, channel: VoiceChannel): void
 }
 
 export interface RoomOptions {
@@ -105,6 +110,11 @@ export interface RoomOptions {
   /** This world's banishes (server/banish.ts), kept apart from the snapshot, and where to save them. */
   banishes?: unknown
   onBanishes?: (list: Banish[]) => void
+  /**
+   * Cloudflare Realtime SFU and TURN (server/voiceProvider.ts), or null/absent where voice is
+   * not configured or the server's VOICE switch is off: then no room offers voice.
+   */
+  voice?: VoiceProvider | null
 }
 
 /** What a Durable Object stores to survive hibernation. */
@@ -217,6 +227,8 @@ interface Player {
   joinedAt: number
   /** This player's chat allowance, made on its first line. */
   chat: ChatBucket | null
+  voiceChannel: VoiceChannel
+  voiceBudget: ChatBucket | null
 }
 
 const ID_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
@@ -369,6 +381,7 @@ export class Room {
   /** Connected peers that have not said hello yet. */
   private readonly pending = new Set<Peer>()
   private readonly players = new Map<Peer, Player>()
+  private readonly voice: RoomVoice
   /** Vehicles the host simulates, by bot id. */
   private readonly bots = new Map<number, Player>()
   private readonly values = new Map<string, ParamWireValue>()
@@ -410,6 +423,7 @@ export class Room {
     this.banished = new BanishList(opts.banishes, this.now)
     this.onBanishes = opts.onBanishes
     this.analytics = opts.analytics
+    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag)
     this.maxPlayers = opts.maxPlayers ?? MAX_ROOM_PLAYERS
     this.onPersist = opts.onPersist
     this.creatorHash = cleanKeyHash(opts.creatorKeySha256)
@@ -505,6 +519,11 @@ export class Room {
     const player = this.players.get(peer)
     if (!player) {
       if (msg.type === 'hello' && this.pending.has(peer)) this.onHello(peer, msg)
+      return
+    }
+    // A saturated JSON budget must never delay leaving voice.
+    if (msg.type === 'voice-leave') {
+      this.voice.leave(player)
       return
     }
     if (!this.budget(player, 'json')) return
@@ -611,6 +630,24 @@ export class Room {
         if (actor) this.onYoink(peer, actor, msg.y)
         break
       }
+      case 'voice-join':
+        this.voice.join(peer, player, msg.listen)
+        break
+      case 'voice-publish':
+        this.voice.publish(player, msg.gen, msg.sdp, msg.mid)
+        break
+      case 'voice-answer':
+        this.voice.answer(player, msg.gen, msg.sdp)
+        break
+      case 'voice-ice':
+        this.voice.refreshIce(player, msg.gen)
+        break
+      case 'voice-mutes':
+        this.voice.setMutes(player, msg.ids)
+        break
+      case 'voice-channel':
+        this.voice.setChannel(peer, player, msg.channel)
+        break
       case 'chat':
         this.onChat(peer, player, msg.text, msg.bot)
         break
@@ -653,6 +690,7 @@ export class Room {
     this.pending.delete(peer)
     const player = this.players.get(peer)
     if (!player) return
+    this.voice.leave(player)
     if (this.rejoinOn() && player.token && !player.heldUntil) {
       this.hold(peer, player)
       return
@@ -945,7 +983,7 @@ export class Room {
   }
 
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
-  adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown): void {
+  adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown, wasInVoice = false): void {
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
     // connected player is not absent: it takes its held place, it is not added beside it.
@@ -954,6 +992,7 @@ export class Room {
       this.rekey(key, peer, held)
       held.heldUntil = 0
       held.lastHeardAt = this.now()
+      this.voice.restoreState(peer, held, wasInVoice)
       if (isToken(token)) held.token = token
       if (paused !== undefined) held.pausedBefore = paused
       held.droppedAt = undefined
@@ -969,6 +1008,7 @@ export class Room {
     const player = this.newPlayer(full)
     // Not a new arrival: waking from hibernation must not make a parked room look active.
     player.joinedAt = 0
+    this.voice.restoreState(peer, player, wasInVoice)
     player.token = isToken(token) ? token : null
     player.pausedBefore = paused === true
     // The session kept with the socket (a hibernation wake); none from an older attachment.
@@ -1011,6 +1051,7 @@ export class Room {
     if (held) {
       const [key, player] = held
       this.pending.delete(peer)
+      this.voice.leave(player)
       this.rekey(key, peer, player)
       // The replaced connection, if it was still open, is closed. Its close arrives with a
       // peer that no longer has a place, so it does nothing: no hold, no leave, no new host.
@@ -1061,6 +1102,7 @@ export class Room {
     if (bringsWorld && msg.params && typeof msg.params === 'object') {
       if (msg.sparseWorld === true) this.resetParamValues()
       for (const id in msg.params) {
+        if (id === voiceOn.def.id && this.players.size > 0) continue
         // Frozen protocol-2 clients send Tag as a default, not an explicit choice.
         // They can still choose Tag later through the existing param message.
         if (id === gameMode.def.id && msg.modes !== 2 && msg.params[id] === MODE_TAG) continue
@@ -1141,6 +1183,7 @@ export class Room {
       botRams: true,
       roomKind: this.kind(),
       ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}),
+      ...(this.voice.configured ? { voice: true as const } : {}),
     }
     const text = JSON.stringify(welcome)
     if (largeWelcome || text.length <= MAX_JSON_BYTES) peer.send(text)
@@ -1404,9 +1447,10 @@ export class Room {
 
   private onParam(player: Player, id: unknown, raw: unknown): void {
     if (typeof id !== 'string') return
-    if ((this.locked || HOST_ONLY_PARAMS.has(id)) && player.info.id !== this.host) {
+    const hostOnly = id === voiceOn.def.id || HOST_ONLY_PARAMS.has(id)
+    if ((this.locked || hostOnly) && player.info.id !== this.host) {
       // Snap the sender's slider back to the room's value.
-      const current = this.values.get(id) ?? (HOST_ONLY_PARAMS.has(id) ? registry.get(id)?.def.default : undefined)
+      const current = this.values.get(id) ?? (hostOnly ? registry.get(id)?.def.default : undefined)
       const peer = this.peerOf(player)
       if (current !== undefined && peer) this.sendTo(peer, { type: 'param', id, value: current, from: 0 })
       return
@@ -1418,6 +1462,7 @@ export class Room {
     // Everyone, including the sender, gets the stored value: if the server clamped it, the
     // sender's slider snaps to what the room actually uses.
     this.broadcast({ type: 'param', id, value, from: player.info.id })
+    if (id === voiceOn.def.id && value === false) this.voice.disableAll()
     this.persist()
     if (id === raceAuto.def.id && value === false) this.cancelRace('Automatic races disabled')
     if (id === gameMode.def.id && value !== this.mode) {
@@ -2116,7 +2161,7 @@ export class Room {
     const now = this.now()
     return {
       info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cordTo: null, carry: null, yoinkAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Map(), lastTag: now,
-      windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, chat: null,
+      windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, chat: null, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
     }
   }
 
@@ -2267,9 +2312,12 @@ export class Room {
   }
 
   private resetParamValues(): void {
+    // World resets are available to guests in unlocked rooms. Voice stays the host's choice.
+    const roomVoice = this.players.size > 0 ? this.paramBool(voiceOn.def) : voiceOn.def.default
     this.values.clear()
     this.unknownCount = 0
     for (const p of registry.all()) if (p.def.scope === 'world') this.values.set(p.def.id, p.def.default)
+    this.values.set(voiceOn.def.id, roomVoice)
   }
 
   /**

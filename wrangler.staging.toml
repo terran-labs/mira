@@ -50,8 +50,12 @@ invocation_logs = false
 # The creator key's SHA-256 (server/creator.ts), set with `wrangler secret put` from
 # tools/creator-key.mjs. Required: tools/release.sh refuses to deploy to a Worker without it.
 # Local dev without it simply has no creator and no reserved names.
+# Room voice (server/voice.ts, server/voiceProvider.ts): the Cloudflare Realtime SFU app's id
+# and secret and the TURN key's id and token, from their private files under ~/.config/syn3h/
+# (voice-sfu-app-id, voice-sfu-app-secret, voice-turn-key-id, voice-turn-key-token). Local dev
+# without them simply offers no voice.
 [secrets]
-required = ["CREATOR_KEY_SHA256"]
+required = ["CREATOR_KEY_SHA256", "VOICE_SFU_APP_ID", "VOICE_SFU_APP_SECRET", "VOICE_TURN_KEY_ID", "VOICE_TURN_KEY_TOKEN"]
 
 # Names only the creator may take (server/creator.ts), comma separated; empty reserves none.
 # Applies only while the CREATOR_KEY_SHA256 secret is set (`wrangler secret put`, see
@@ -59,3 +63,7 @@ required = ["CREATOR_KEY_SHA256"]
 [vars]
 CREATOR_RESERVED_NAMES = "Aubrey"
 PUBLIC_OVERFLOW = "runtime"
+# Room voice, the operator's switch: "off" offers no voice in any room and admits nobody to it
+# (a deploy, which resets rooms, also ends every voice session). Anything else: on, when the
+# four VOICE_* secrets are set.
+VOICE = "on"

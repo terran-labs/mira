@@ -12,6 +12,8 @@ import { longFrames } from '../core/longFrames'
 import * as THREE from 'three/webgpu'
 import { joinedText } from '../ui/toastText'
 import { ChatChannel } from './chat'
+import type { VoiceControl, VoiceSwitches } from '../voice/VoiceControl'
+import type { GameAudio } from '../audio'
 import { roomLabel } from '../core/roomAddress'
 import { type ParamValue, params, worldSeed } from '../../shared/params'
 import {
@@ -100,6 +102,9 @@ import { grappleGroundHeight } from '../weapons/bungee/drape'
 
 /** The slice of GameAudio (src/audio) networking uses. */
 export interface NetAudio {
+  voiceContext?: AudioContext
+  unlock?: GameAudio['unlock']
+  attachSpeech?: GameAudio['attachSpeech']
   play(sound: 'laserShot' | 'laserHit' | 'materialize', position?: { x: number; y: number; z: number }): void
   impact(strength: number, position?: { x: number; y: number; z: number }): void
   /**
@@ -165,6 +170,16 @@ export interface NetContext {
   name?: string
   /** Room name from the URL (?room=name). No parameter is the public room, internally 'lobby'. */
   room: string
+  /**
+   * Room voice (src/voice): its field diagnostic switches, read once at start, and the sidebar
+   * to put the Voice card in. Without addVoiceCard there is no voice control at all.
+   */
+  voiceSwitches?: VoiceSwitches
+  addVoiceCard?(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement
+  removeVoiceCard?(id: string): void
+  /** Where the mic button goes while driving (the shell's bottom stack), and whether the panels cover play. */
+  voiceOverlay?: HTMLElement
+  voicePanelsOpen?(): boolean
   /** Visible notice when a full room falls back to local play. */
   onJoinStatus?(message: string): void
   /** Each welcome into the room (first entry and every rejoin). */
@@ -307,6 +322,44 @@ export class NetClient implements System {
   readonly events: NetEvent[] = []
   /** Chat lines, mutes and display rules (src/net/chat.ts). */
   readonly chat: ChatChannel
+  private voice?: VoiceControl
+  private voiceRoom = 0
+
+  /** A welcome into a room that offers voice: the control exists from then on, voice still off. */
+  private async enterVoiceRoom(id: number) {
+    const epoch = ++this.voiceRoom
+    const audio = this.ctx.audio
+    if (!this.ctx.addVoiceCard || !audio?.attachSpeech || !audio.unlock) return
+    if (!this.voice) {
+      const { VoiceControl } = await import('../voice/VoiceControl')
+      if (epoch !== this.voiceRoom || !this.connected || this.disposed) return
+      this.voice ??= new VoiceControl({
+        switches: this.ctx.voiceSwitches ?? { elementVoice: false, listenOnly: false, echoCancellation: true, relayOnly: false },
+        name: peer => this.displayName(peer),
+        otherHumans: () => [...this.players.values()].filter(p => !p.bot && p.id !== this.id).length,
+        audio: { get voiceContext() { return audio.voiceContext }, unlock: audio.unlock.bind(audio), attachSpeech: audio.attachSpeech.bind(audio) },
+        send: msg => this.send(msg), isHost: () => this.isHost,
+        muted: peer => this.chat.muted.has(peer),
+        mutedIds: () => [...this.chat.muted],
+        setMuted: (peer, muted) => this.chat.mute(peer, muted),
+        onMuteChange: callback => this.chat.onChange(callback),
+        position: peer => this.remotes.get(peer)?.vehicle.object.position,
+        addCard: this.ctx.addVoiceCard,
+        removeCard: this.ctx.removeVoiceCard,
+        overlay: this.ctx.voiceOverlay,
+        panelsOpen: this.ctx.voicePanelsOpen,
+      })
+    }
+    this.voice.setSelf(id)
+    this.voice.attach()
+  }
+
+  /** The socket dropped, or this room offers no voice: voice ends; the card stays. */
+  private leaveVoiceRoom() {
+    this.voiceRoom++
+    this.voice?.detach()
+  }
+
   id = 0
   slot = 0
   game: GameState = {
@@ -944,6 +997,7 @@ export class NetClient implements System {
     this.raceBridge.update()
     // Exit world opens the lobby over a still running game: let go of everything on the way out.
     const driving = this.raceBridge.driving
+    this.voice?.update(driving)
     if (this.wasDriving && !driving) this.resetGear()
     this.wasDriving = driving
     for (const controller of this.botGear.values()) controller.update(dt)
@@ -1076,6 +1130,9 @@ export class NetClient implements System {
   }
 
   dispose(): void {
+    this.voiceRoom++
+    this.voice?.dispose()
+    this.voice = undefined
     this.disposed = true
     if (this.seamVehicle) (this.seamVehicle.object as THREE.Object3D<VehicleObjectEvents>).removeEventListener('tileshift', this.onTileShift)
     this.offRescue()
@@ -1928,6 +1985,16 @@ export class NetClient implements System {
     // Anything the room says may change what the status, scores or tags show.
     this.uiDirty = true
     switch (msg.type) {
+      case 'voice-session':
+      case 'voice-answer':
+      case 'voice-offer':
+      case 'voice-drop':
+      case 'voice-ice':
+      case 'voice-end':
+      case 'voice-ready':
+      case 'voice-channel':
+        this.voice?.receive(msg)
+        break
       case 'race':
         this.raceBridge.receive(msg.race)
         break
@@ -1958,6 +2025,8 @@ export class NetClient implements System {
         try { this.ctx.onWelcome?.() } catch (error) { console.error('Mira: the welcome hook failed', error) }
         this.welcomed = true
         this.syncBotPlayerCount()
+        if (msg.voice) void this.enterVoiceRoom(msg.id)
+        else this.leaveVoiceRoom()
         this.raceBridge.receive(msg.race ?? null)
         this.raceBridge.update()
         this.botKinds.clear()
@@ -2189,6 +2258,7 @@ export class NetClient implements System {
   }
 
   private onParamChange(id: string, value: ParamValue, source: string): void {
+    if (id === 'voice.on') this.voice?.update(this.raceBridge.driving)
     if (source === 'remote') return
     // "Bots may play with me" is personal: it goes to the room as part of who we are.
     if (id === playWithMe.def.id) { if (this.connected) this.send({ type: 'profile', play: value !== false }); return }
@@ -2223,6 +2293,7 @@ export class NetClient implements System {
   private hostThroughDrop = false
 
   private onDisconnect(retrying = true): void {
+    this.leaveVoiceRoom()
     if (this.welcomed && retrying) this.sessionDrops++
     this.hostThroughDrop = retrying && this.wasHost
     if (retrying) { try { this.noteDrop() } catch { /* diagnostics only */ } }
