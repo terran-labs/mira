@@ -130,7 +130,7 @@
   position: absolute; inset: 0 auto auto 0; visibility: hidden; pointer-events: none;
   min-height: 0; height: 0; margin: 0; padding-block: 0;
 }
-.mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .chat-body:has(.chat-form.is-multiline) > .chat-log {
+.mira-shell.exploration-ui .world-inspector.is-single .wi-card.is-open > .chat-body:has(.chat-form.is-multiline) > .chat-log {
   flex: 1 1 auto; height: auto; min-height: 0;
 }
 /* A finger: 44 px targets, and 16 px text, below which Safari zooms the page into the field. */

@@ -80,7 +80,7 @@ export class FocusHud {
       <g data-style="0"><path class="fh-faint" d="${arc(150, 210)}"/><path class="fh-faint" d="${arc(30, -30)}"/><path class="fh-accent" data-arc="speed" d=""/><path class="fh-accent" data-arc="altitude" d=""/></g>
     </svg>
     <div class="fh-read fh-left" data-style="0"><b><span data-t="speed"></span><i data-t="speedUnit"></i></b><small>SPEED</small></div>
-    <div class="fh-read fh-right" data-style="0"><b><span data-t="altitude"></span><i data-t="heightUnit"></i></b><small title="Altitude above sea level">ALT ASL</small><small data-thrust hidden>THRUST <span data-t="thrust"></span><span data-thrust-hold hidden> · HOLD</span></small></div>
+    <div class="fh-read fh-right" data-style="0"><b><span data-t="altitude"></span><i data-t="heightUnit"></i></b><small title="Altitude above sea level">ALT</small><small data-thrust hidden>THRUST <span data-t="thrust"></span><span data-thrust-hold hidden> · HOLD</span></small></div>
     <div class="fh-read fh-top" data-style="0"><small data-t="world"></small></div>`
     for (const node of this.element.querySelectorAll<HTMLElement>('[data-t]')) { const key = node.dataset.t!; this.text.set(key, [...(this.text.get(key) ?? []), node]) }
     this.thrustRows = [...this.element.querySelectorAll<HTMLElement>('[data-thrust]')]

@@ -184,6 +184,8 @@ export function captionAccent(world: { land: number; sea: number; glow?: boolean
 }
 /** The sidebar's phone layout, upright or on its side (inspector/motion.css uses the same). */
 const PHONE_SIDEBAR = '(max-width: 700px), (max-height: 500px)'
+/** Small desktop windows match touch single-card expansion so one open card uses the full stack. */
+const COMPACT_SIDEBAR = '(max-width: 1100px), (max-height: 780px)'
 /**
  * Phones' Show panels and Close panels glyphs (phone-panels.css): two chevrons drawn as one
  * vector path, nothing to fetch. Up opens, down closes.
@@ -432,10 +434,10 @@ export class Shell implements System {
       onSaveWorld: () => this.saveWorld(),
       // Phones keep one card open at a time; the query matches the sidebar's phone layout
       // (inspector/motion.css). Which cards are open survives a reload.
-      oneOpen: () => this.touch.available || matchMedia(PHONE_SIDEBAR).matches,
-      // Touch screens: one panel at a time, alone (phone-panels.css). Tablets too since
-      // 30 November 2026 (the owner on an iPad mini); desktops keep the stack.
+      oneOpen: () => this.touch.available || matchMedia(COMPACT_SIDEBAR).matches,
+      // Single-panel view applies to touch screens and compact desktop windows; phone motion/close X stay touch-only.
       closePanels: () => this.returnToDriving(),
+      singlePanel: () => this.touch.available || matchMedia(COMPACT_SIDEBAR).matches,
       phonePanels: () => this.touch.available,
       rememberOpen: 'mira.sidebar.open',
       // Under the Control tips switch: bring every tip back, for a player who wants them again.
@@ -446,8 +448,8 @@ export class Shell implements System {
         again.addEventListener('click', () => { this.tips.forget(); this.inspector.setStatus('Tips will show again for each vehicle.') })
         row.append(again); return row
       },
-      // A new player: Game open on a desktop; touch screens (phones and tablets) start from the list.
-      startOpen: this.touch.available || matchMedia('(pointer: coarse)').matches ? [] : ['game'],
+      // A new player: Game open on a desktop; touch screens and compact desktops start from the list.
+      startOpen: this.touch.available || matchMedia('(pointer: coarse)').matches || matchMedia(COMPACT_SIDEBAR).matches ? [] : ['game'],
     })
     // The owner's rule, 15 November 2026: "Panels being open or closed should be a simple
     // function of cursor locking." With the cursor captured you are driving and only the
@@ -1932,6 +1934,7 @@ export class Shell implements System {
     }
     if (this.started && !this.menuVisible && this.inspector.open && !event.repeat && (event.ctrlKey || event.metaKey) && event.code === 'KeyF') {
       event.preventDefault(); event.stopImmediatePropagation()
+      if (this.inspector.element.classList.contains('is-single')) this.inspector.collapseAll()
       this.inspector.element.querySelector<HTMLInputElement>('.wi-search')!.focus()
       return
     }

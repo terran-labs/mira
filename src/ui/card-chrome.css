@@ -112,6 +112,53 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-choice {
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-choice > .wi-label { flex: 1 1 7em; min-width: 0; }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-choice > .wi-seg { flex: 0 1 auto; margin-left: auto; }
 
+/* Game card Mode selector matches the full-width outlined vehicle switcher row. */
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] {
+  padding-right: 0; align-items: stretch;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-label {
+  flex: 1 1 auto; min-height: 32px; display: flex; align-items: center; padding-right: var(--reset-slot, 24px);
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > button.reset-control {
+  top: 0; bottom: auto; height: 32px; min-height: 32px;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg {
+  flex: 1 0 100%; width: 100%; margin-left: 0; display: flex; flex-wrap: nowrap; gap: 6px;
+  justify-content: stretch; container-type: inline-size;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-vehicle .wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button) {
+  flex: 1 1 0; min-width: 0; min-height: 44px; height: auto; padding: 6px 6px; gap: 6px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; line-height: 1.15; border-radius: var(--glass-control-radius, 24px);
+  background: transparent; border: 1px solid var(--s3-line-quiet, rgb(255 255 255 / .24));
+  outline: 1px solid transparent; outline-offset: -1px; color: var(--s3-ink);
+  text-shadow: none; filter: none;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-vehicle .wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button)::after {
+  inset: 0;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-vehicle .wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button):hover:not(.is-on, [aria-checked="true"], [aria-pressed="true"], :disabled, [aria-disabled="true"]) {
+  background: rgb(255 255 255 / .08); border-color: rgb(255 255 255 / .52); outline-color: transparent;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-vehicle .wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button):is(.is-on, [aria-checked="true"], [aria-pressed="true"]) {
+  background: rgb(255 255 255 / .22); border-color: rgb(255 255 255 / .88);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); color: white; font-weight: 500; outline-color: transparent;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button svg {
+  flex: 0 0 auto; width: 16px; height: 16px; fill: currentColor; opacity: .9;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button span {
+  overflow-wrap: normal; white-space: nowrap;
+}
+@container (max-width: 360px) {
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button {
+    flex-direction: column; gap: 3px; padding: 6px 4px; font-size: 12px;
+  }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button span {
+    white-space: normal; text-align: center;
+  }
+}
+
 /* ---- Actions (Default, Randomize, Roll a name, Reset, Reset all, the quality steps, Auto when
    off): one resting look, a solid hairline pill with no fill; the shared outline under the pointer.
    Auto when on is a state, filled like a switch that is on (motion.css). ---- */

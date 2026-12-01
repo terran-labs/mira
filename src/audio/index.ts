@@ -30,7 +30,7 @@ import { applySubmerge } from './score/ScoreSynth'
 import { WeatherWind } from './weatherWind'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
-import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicVolume, muted, playOnSilent } from './params'
+import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, playOnSilent } from './params'
 import { voiceVolume, voiceRange } from '../../shared/params'
 import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
@@ -297,7 +297,7 @@ export class GameAudio implements System {
     // already running (a key or tap during loading), and nothing may sound at full level meanwhile.
     this.master = context.createGain(); this.master.gain.value = 0; this.master.connect(limiter).connect(ceiling).connect(context.destination); ceiling.connect(this.meter)
     this.worldOut = context.createGain(); this.worldOut.connect(this.submerge).connect(this.master)
-    this.music = context.createGain(); this.music.connect(this.worldOut)
+    this.music = context.createGain(); this.music.gain.value = musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT); this.music.connect(this.worldOut)
     this.effects = context.createGain(); this.effects.connect(this.worldOut)
     this.vehicleImpactCeiling = createImpactCeiling(context, this.effects)
     this.cueBus = context.createGain(); this.cueBus.connect(this.worldOut)
@@ -383,7 +383,7 @@ export class GameAudio implements System {
       this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
     }
     holdGain(this.music!.gain, now)
-    this.music!.gain.setTargetAtTime(musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
+    this.music!.gain.setTargetAtTime(musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
     this.mixedFor = this.enabled
     this.effects!.gain.setTargetAtTime(effectsVolume.value, now, 0.03)
     this.cueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)
@@ -487,7 +487,7 @@ export class GameAudio implements System {
     // When the score plays a note for each tag beam, the beam ducks under it by about 9 dB:
     // the note carries the music, the beam still says where it came from. The tagged sound
     // stays at full level, since it is the confirmation.
-    const duck = sound === 'laserShot' && params.get('audio.score.tagNotes')?.value ? this.context.createGain() : null
+    const duck = sound === 'laserShot' && !musicMuted.value && params.get('audio.score.tagNotes')?.value ? this.context.createGain() : null
     if (duck) { duck.gain.value = 0.35; duck.connect(output.node) }
     let stop: () => void
     stop = synthCue(this.context, duck ?? output.node, cueFor[sound], this.engine!.noise, () => { this.cueStops.delete(stop); duck?.disconnect(); output.dispose() }, options)

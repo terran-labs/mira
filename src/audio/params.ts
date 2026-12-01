@@ -5,6 +5,8 @@ const mix = (id: string, label: string, value: number, lobbyGroup?: LobbySetting
 })
 /** First in the Me card's Audio group: the one sound switch a player reaches for (moved from Players & session, 22 November 2026). */
 export const muted = defineParam({ id: 'audio.muted', label: 'Mute audio', group: 'Audio', scope: 'client', default: false })
+/** Silences score and arrival music while keeping vehicle, world, and voice audio active. */
+export const musicMuted = defineParam({ id: 'audio.musicMuted', label: 'Mute music', group: 'Audio', scope: 'client', default: false })
 export const masterVolume = mix('master', 'Master volume', 0.8)
 export const musicVolume = mix('music', 'Music volume', 0.22)
 export const effectsVolume = mix('effects', 'Effects volume', 0.7)

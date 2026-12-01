@@ -26,7 +26,7 @@ for (const mode of ['desktop', 'phone']) {
   const readSurfaces = () => rail.locator(surfaces).evaluateAll(es => es.map(el => { const s = getComputedStyle(el); return { card: el.dataset.section || 'bottom', open: el.classList.contains('is-open'), background: s.backgroundColor, blur: s.backdropFilter || s.webkitBackdropFilter } }))
   const checkSurfaces = (rows, off = false) => {
    assert.deepEqual(rows.map(r => r.card), ['game', 'players', 'world', 'performance', 'chat'])
-   for (const row of rows) assert.equal(row.blur, off || !row.open ? 'none' : 'blur(4px)', row.card)
+   for (const row of rows) assert.equal(row.blur, off ? 'none' : row.open ? 'blur(18px) saturate(1.35)' : 'blur(14px) saturate(1.25)', row.card)
   }
   const results = []
   for (const [planet, hour] of [['ice', 12], ['volcanic', 0], ['desert', 12]]) {
@@ -87,13 +87,15 @@ for (const mode of ['desktop', 'phone']) {
     }
     return {
      card: filter(card),
-     controls: [...shell.querySelectorAll('.touch-controls .liquid-glass, .hud-navigation .liquid-glass, .rail-command button, .rail-command input, .wi-card button')].map(filter),
+     cardButtons: [...shell.querySelectorAll('.wi-card button')].map(filter),
+     flatControls: [...document.querySelectorAll('.touch-controls .liquid-glass, .hud-navigation .liquid-glass, .rail-command > button, .rail-command > input')].map(filter),
      shed: toggle(shell, 'data-ui-frost', 'off'),
      driveShed: toggle(root, 'data-drive-glass', 'shed'),
     }
    })
-   assert.equal(filters.card, 'blur(4px)')
-   assert.ok(filters.controls.every(value => value === 'none'), `${mode}: Flat controls have no filter`)
+   assert.equal(filters.card, 'blur(18px) saturate(1.35)')
+   assert.ok(filters.cardButtons.every(value => value === 'none'), `${mode}: Flat buttons inside cards have no nested filter`)
+   assert.ok(filters.flatControls.every(value => value === 'blur(14px) saturate(1.25)'), `${mode}: Flat standalone controls use light frost`)
    assert.deepEqual([filters.shed, filters.driveShed], ['none', 'none'])
    await page.evaluate(() => mira.game.quality.setLevel(0))
    await page.waitForFunction(() => document.documentElement.dataset.gfx === '0' && document.querySelector('.mira-shell').dataset.uiFrost === 'off')

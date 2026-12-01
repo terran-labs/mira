@@ -1,4 +1,4 @@
-import { markedName } from '../playerMarks'
+import { badgedName } from '../playerMarks'
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
 import type { Vehicle } from '../../vehicles/Vehicle'
@@ -29,11 +29,13 @@ const PLATE_MIN = 56, PLATE_MAX = 220
 const HEIGHT = { person: [42, 29], bot: [37, 25] } as const
 /** Must match label-plate.css: name and tag fonts, letter spacing in em, and padding plus border. */
 const PERSON_NAME = '600 14px Barlow', BOT_NAME = '500 12px Barlow', NAME_SPACING = .08, PERSON_TAG = '500 10px Barlow', BOT_TAG = '500 9px Barlow', TAG_SPACING = .16
-const PLATE_INSET = 30 // padding, border and 4 px for kerning
+const PLATE_INSET = 26 // balanced horizontal padding, border and kerning
 /** The bot mark and its gap before a bot's name, px at the bot name's 12 px (player-marks.css: 1.1em + .3em). */
 const BOT_MARK_WIDTH = 17
 /** The creator mark and its gap before a person's 14 px name (player-marks.css: 1.15em tall, 200:128 wide, + .3em). */
 const CREATOR_MARK_WIDTH = 30
+/** The tinted circle badge and its gap before a human player's 14 px name (player-marks.css: .68em + .35em). */
+const PERSON_MARK_WIDTH = 15
 /** The stacked count ("+2"): its font (must match nameplates.css) and its gap from the name. */
 const MORE_FONT = '500 10px Barlow', MORE_GAP = 6
 /**
@@ -269,7 +271,7 @@ export class VehicleNameplates {
       const moreWidth = p.moreCount ? Math.ceil(textWidth(`+${p.moreCount}`, MORE_FONT, NAME_SPACING, 10)) + MORE_GAP : 0
       // An even width, so centring by -50% lands on whole pixels and the text stays sharp.
       const width = 2 * Math.round(Math.min(PLATE_MAX, Math.max(PLATE_MIN, PLATE_INSET + moreWidth + Math.max(
-        textWidth(name, t.bot ? BOT_NAME : PERSON_NAME, NAME_SPACING, base) + (t.bot ? BOT_MARK_WIDTH : t.role === 'creator' ? CREATOR_MARK_WIDTH : 0), compact ? 0 : textWidth(tag, t.bot ? BOT_TAG : PERSON_TAG, TAG_SPACING, t.bot ? 9 : 10)))) / 2)
+        textWidth(name, t.bot ? BOT_NAME : PERSON_NAME, NAME_SPACING, base) + (t.bot ? BOT_MARK_WIDTH : t.role === 'creator' ? CREATOR_MARK_WIDTH : PERSON_MARK_WIDTH), compact ? 0 : textWidth(tag, t.bot ? BOT_TAG : PERSON_TAG, TAG_SPACING, t.bot ? 9 : 10)))) / 2)
       const padding = moreWidth ? `${(t.bot ? 9 : 10) + moreWidth}px` : ''
       if (p.el.style.paddingRight !== padding) p.el.style.paddingRight = padding
       const height = HEIGHT[t.bot ? 'bot' : 'person'][compact || !tag ? 1 : 0]
@@ -286,10 +288,9 @@ export class VehicleNameplates {
         p.offered = !(t.bot && p.behind.value)
         if (p.offered) this.candidates.push(c)
       }
-      // Words and styles: written only when they change.
-      const marked = t.bot || t.role === 'creator'
+      // Words and styles: written only when they change (every plate carries a tinted glyph or badge).
       const text = t.bot ? `bot:${name}` : t.role === 'creator' ? `creator:${name}` : name
-      if (p.text !== text || (marked && t.color !== p.color)) { p.text = text; p.name.replaceChildren(...markedName({ name, bot: t.bot, color: t.color, role: t.role })) }
+      if (p.text !== text || t.color !== p.color) { p.text = text; p.name.replaceChildren(...badgedName({ name, bot: t.bot, color: t.color, role: t.role })) }
       if (p.tag !== tag) { p.tag = tag; p.note.textContent = tag }
       p.el.classList.toggle('is-bot', t.bot); p.el.classList.toggle('is-person', !t.bot); p.el.classList.toggle('is-compact', compact)
       // --vehicle-tint is the same colour under the name chat's speaker mark reads (src/ui/chat).

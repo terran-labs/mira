@@ -145,11 +145,10 @@ html[data-glass-material] .world-inspector.is-searching .wi-card.is-open > :is(.
   clip-path: inset(var(--glass-title-overlap, 0px) 0 0);
 }
 
-/* Flat only blurs expanded cards in play. Use a separate
-   filter from --panel-material-filter so collapsed controls and ghosts stay unblurred. */
-html[data-glass-material="flat"]:not([data-gfx="0"], [data-drive-glass="shed"])
-.mira-shell.exploration-ui:not([data-ui-frost="off"]) {
-  --flat-card-filter: var(--flat-card-blur, blur(4px));
+/* Flat blurs cards and standalone controls in play while keeping nested card controls unblurred. */
+html[data-glass-material="flat"]:not([data-gfx="0"], [data-drive-glass="shed"]):has(.mira-shell.exploration-ui:not([data-ui-frost="off"])) {
+  --flat-card-filter: var(--flat-card-blur, blur(18px) saturate(1.35));
+  --flat-control-filter: var(--flat-card-blur, blur(14px) saturate(1.25));
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   html { --flat-card-blur: none; }
@@ -161,12 +160,20 @@ html[data-glass-material="flat"] .mira-shell.exploration-ui .world-inspector .ra
 }
 html[data-glass-material="flat"] #lobby-settings.liquid-glass {
   background: var(--interface-tint);
-  -webkit-backdrop-filter: none; backdrop-filter: none;
+  -webkit-backdrop-filter: var(--flat-card-filter, none); backdrop-filter: var(--flat-card-filter, none);
 }
 html[data-glass-material="flat"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
 .wi-cards > .wi-card.is-open:not([data-glass-surface="shader"]) {
   -webkit-backdrop-filter: var(--flat-card-filter, none);
   backdrop-filter: var(--flat-card-filter, none);
+}
+html[data-glass-material="flat"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
+:is(.wi-cards > .wi-card:not(.is-open), .rail-command > input, .rail-command > button, .rail-foot > button):not([data-glass-surface="shader"]),
+html[data-glass-material="flat"] .touch-controls .liquid-glass:not([data-glass-surface="shader"]),
+html[data-glass-material="flat"] .mira-shell.exploration-ui .hud-navigation .liquid-glass:not([data-glass-surface="shader"]),
+html[data-glass-material="flat"] .mira-shell.exploration-ui .lobby-gear-dock > .lobby-control:not([data-glass-surface="shader"]) {
+  -webkit-backdrop-filter: var(--flat-control-filter, none);
+  backdrop-filter: var(--flat-control-filter, none);
 }
 html[data-glass-material="frost"] #lobby-settings.liquid-glass { background-color: var(--glass-body); }
 

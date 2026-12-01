@@ -58,6 +58,8 @@ export function shownDef<T extends PropertyDef>(def: T): T {
 export interface PartSpec {
   title: string
   groups?: readonly string[]
+  /** Properties pinned to the top of this section in listed order before its groups. */
+  leadIds?: readonly string[]
   ids?: readonly string[]
   /** Open for a player who has never touched it. */
   open?: boolean
@@ -93,13 +95,13 @@ export const RETIRED_CARDS: Readonly<Record<string, string>> = { you: 'game', ve
 
 /** Logical sections (cards) built from the registry, in the order shown. */
 export const SECTIONS: readonly SectionSpec[] = [
-  card({ id: 'game', title: 'Game', blurb: 'You, and the game being played.', scope: 'world', aliases: 'me', parts: [
+  card({ id: 'game', title: 'Game', blurb: '', scope: 'world', aliases: 'me', parts: [
     // The vehicle, colours and name are drawn at the top of Me by the inspector itself.
-    { title: 'Me', groups: ['Me', 'Privacy'], ids: ['bots.playWithMe', 'audio.muted'], open: true, flat: true },
+    { title: 'Me', groups: ['Me', 'Privacy'], ids: ['bots.playWithMe', 'audio.muted', 'audio.musicMuted'], open: true, flat: true },
     { title: 'Game', ids: ['game.mode', 'race.auto'], open: true, flat: true },
   ] }),
   card({ id: 'world', title: 'World', blurb: 'The world and everything in it. Most of it is shared with the room.', scope: 'world', aliases: 'vehicles game', parts: [
-    { title: 'This world', groups: ['World'], open: true },
+    { title: 'This world', leadIds: ['sun.timeOfDay'], groups: ['World'], open: true, flat: true },
     { title: 'Time and weather', groups: ['Sun', 'Sky', 'Weather'] },
     { title: 'Water', groups: ['Water', 'Liquid'], titles: { Water: 'Water and floating', Liquid: 'Wings in water' } },
     { title: 'Terrain', groups: ['Terrain', 'Lava'] },
@@ -161,6 +163,7 @@ export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
   const sections = SECTIONS.map(spec => ({ ...spec, tree: [] as GroupNode[], parts: spec.parts.map(part => ({ title: part.title, open: !!part.open, aliases: part.aliases ?? '', flat: !!part.flat, titles: part.titles ?? {}, groups: [] as GroupNode[], count: 0 })), count: 0 }))
   const byId = new Map<string, [number, number]>(), byGroup = new Map<string, [number, number]>()
   SECTIONS.forEach((spec, s) => spec.parts.forEach((part, p) => {
+    for (const id of part.leadIds ?? []) byId.set(id, [s, p])
     for (const id of part.ids ?? []) byId.set(id, [s, p])
     for (const group of part.groups ?? []) if (!byGroup.has(group)) byGroup.set(group, [s, p])
   }))
@@ -181,8 +184,25 @@ export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
     group.properties.push(def); part.count++; section.count++
   }
   for (const section of sections) {
-    // Listed groups first, in their listed order; anything unlisted after them.
-    for (const part of section.parts) part.groups.sort((a, b) => rank(section.groups, a.name) - rank(section.groups, b.name))
+    // Lead-pinned groups first in leadIds order, then listed groups, then unlisted groups.
+    const spec = SECTIONS.find(s => s.id === section.id)
+    section.parts.forEach((part, pi) => {
+      const lead = spec?.parts[pi]?.leadIds
+      const leadRank = (g: GroupNode) => {
+        if (!lead?.length) return Infinity
+        let best = Infinity
+        for (const prop of g.properties) {
+          const i = lead.indexOf(prop.id)
+          if (i >= 0 && i < best) best = i
+        }
+        return best
+      }
+      part.groups.sort((a, b) => {
+        const la = leadRank(a), lb = leadRank(b)
+        if (la !== lb) return la - lb
+        return rank(section.groups, a.name) - rank(section.groups, b.name)
+      })
+    })
     // Game's Me section holds the vehicle and name even with no registry rows in it.
     section.parts = section.parts.filter(part => part.count > 0 || section.id === 'game' && part.title === 'Me')
     section.tree = section.parts.flatMap(part => part.groups)

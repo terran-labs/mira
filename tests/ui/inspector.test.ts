@@ -18,9 +18,22 @@ describe('the inspector tree', () => {
     expect(tree.find(s => s.id === 'world')!.tree.map(g => g.name)).toContain('Sky')
   })
   it('finds a home for groups nobody listed, by who they affect', () => {
-    expect(tree.find(s => s.id === 'world')!.tree.map(g => g.name)).toEqual(['World', 'Sun', 'Sky', 'Buggy', 'Bots', 'Brand new group'])
+    expect(tree.find(s => s.id === 'world')!.tree.map(g => g.name)).toEqual(['Sun', 'World', 'Sky', 'Buggy', 'Bots', 'Brand new group'])
     expect(tree.find(s => s.id === 'performance')!.tree.map(g => g.name)).toEqual(['Camera', 'Another new group'])
     expect(tree.find(s => s.id === 'world')!.parts.at(-1)!.title).toBe('Brand new group')
+  })
+  it('places Time of day first in World above Gravity without duplicating it in Sun', () => {
+    const ordered = buildTree([
+      def('world.gravity', 'World', 'world', 9.81, 0, 30, 0.01),
+      def('world.seed', 'World', 'world', 1, 1, 999999, 1),
+      def('sun.dayLength', 'Sun', 'world', 600),
+      def('sun.timeOfDay', 'Sun', 'world', 16.5, 0, 24, 0.01),
+    ])
+    const world = ordered.find(s => s.id === 'world')!
+    const thisWorld = world.parts.find(p => p.title === 'This world')!
+    const weather = world.parts.find(p => p.title === 'Time and weather')!
+    expect(thisWorld.groups.flatMap(g => g.properties.map(p => p.id))).toEqual(['sun.timeOfDay', 'world.gravity', 'world.seed'])
+    expect(weather.groups.flatMap(g => g.properties.map(p => p.id))).toEqual(['sun.dayLength'])
   })
   it('nests game and sky groups without duplicating or changing their scopes', () => {
     const groups = ['Game', 'Tag', 'Tag beams', 'Zorb', 'Sun', 'Sky', 'Weather']

@@ -80,11 +80,34 @@ export function creatorMark(color?: string): SVGSVGElement {
   return svg
 }
 
+/** A filled circle glyph in the player's tint for 3D nameplates and player lists. */
+export function tintDot(color?: string): SVGSVGElement {
+  const svg = document.createElementNS(SVG, 'svg')
+  svg.setAttribute('class', 'tint-dot')
+  svg.setAttribute('viewBox', '0 0 10 10')
+  svg.setAttribute('aria-hidden', 'true')
+  if (color) svg.style.color = legibleTint(color)
+  const dot = document.createElementNS(SVG, 'circle')
+  dot.setAttribute('cx', '5'); dot.setAttribute('cy', '5'); dot.setAttribute('r', '5'); dot.setAttribute('fill', 'currentColor')
+  svg.append(dot)
+  return svg
+}
+
 /** The mark a player's name carries, or null. A bot is never the creator. */
 function markFor(player: MarkedPlayer): SVGSVGElement | null {
   if (player.bot) return botMark(player.color)
   if (player.role === 'creator') return creatorMark(player.color)
   return null
+}
+
+/** Nameplate glyph/badge: bots get the bot icon, creator gets creator badge, human guests get a tinted circle. */
+export function badgeFor(player: MarkedPlayer): SVGSVGElement {
+  return markFor(player) ?? tintDot(player.color)
+}
+
+/** Nodes for a vehicle nameplate with its leading glyph/badge and plain text name. */
+export function badgedName(player: MarkedPlayer, shown = player.name): Node[] {
+  return [badgeFor(player), document.createTextNode(shown)]
 }
 
 /** True when this player's name is drawn with a mark before it. */

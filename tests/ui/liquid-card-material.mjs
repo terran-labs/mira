@@ -327,6 +327,7 @@ try {
         }
         await railStates(page)
         if (!touch && material === 'liquid') {
+          await page.evaluate(() => mira.shell.inspector.collapseAll())
           await page.setViewportSize({ width, height: 220 })
           try {
             await page.waitForFunction(() => document.querySelector(

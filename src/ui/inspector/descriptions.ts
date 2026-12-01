@@ -43,6 +43,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'bots.tagBeams': 'Whether computer drivers use Plasma Tag.',
   'camera.mode': 'Where you watch from: behind the vehicle, inside the cockpit, circling it, from a fixed spot, or flying free.',
   'camera.sensitivity': 'How far the view turns for each movement of the mouse.',
+  'audio.musicMuted': 'Silence the music while keeping vehicle, world, and voice audio on.',
   'gfx.quality': 'How much the game draws, in six levels from Minimal to Cinematic. Choosing a level sets every graphics preference that belongs to it; you can fine-tune each one afterwards. With Auto on, the game moves between levels by itself to keep the picture smooth.',
   'gfx.shadowQuality': 'How sharp and far-reaching shadows are.',
   'gfx.cap60': 'Limits drawing to 60 frames per second to save battery on 120 Hz+ ProMotion and high-refresh displays. Off runs at the display\'s native refresh rate.',

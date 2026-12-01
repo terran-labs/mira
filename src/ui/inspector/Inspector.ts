@@ -97,8 +97,11 @@ export interface InspectorOptions {
    */
   oneOpen?(): boolean
   /**
-   * Phones in play (the owner, 19 November 2026): an open card is the only thing on screen,
-   * the list comes back when it closes, and the stack grows out of the Show panels control.
+   * Single-panel mode: an open card hides sibling headers and fills the stack (touch and compact desktop).
+   */
+  singlePanel?(): boolean
+  /**
+   * Phones in play (the owner, 19 November 2026): touch-only reveal/close chrome and collapse-on-open.
    * Asked at every change, so turning the phone counts.
    */
   phonePanels?(): boolean
@@ -130,12 +133,12 @@ interface RowReset {
 }
 interface RowChoices {
   name: string
-  options: readonly { value: number; label: string }[]
+  options: readonly { value: number; label: string; glyph?: string }[]
   selected?(value: number): number
 }
 
 /** "Mode (0 tag, 1 hill)" or "Glass: 0 Clear, 1 Frosted" gives a name and named choices. */
-export function choicesOf(def: PropertyDef): { name: string; options: { value: number; label: string }[] } | null {
+export function choicesOf(def: PropertyDef): { name: string; options: { value: number; label: string; glyph?: string }[] } | null {
   if (def.id === 'game.mode') return { name: 'Mode', options: modeChoices }
   if (typeof def.default !== 'number' || def.min === undefined || def.max === undefined || def.step !== 1) return null
   const found = [...def.label.matchAll(/(\d+)\s+([A-Za-z][A-Za-z ]*?)(?=\s*(?:,|\)|$|\d+\s))/g)].map(m => ({ value: Number(m[1]), label: m[2].trim() }))
@@ -299,7 +302,7 @@ export class Inspector {
     })
     // Space changes (a resize, a phone turning, a fold opening inside a card): refit once,
     // on the next frame, not every frame.
-    window.addEventListener('resize', () => this.queueFit(null), { signal })
+    window.addEventListener('resize', () => { this.reconcileSingle(); this.queueFit(null) }, { signal })
     this.element.addEventListener('toggle', event => { const card = (event.target as Element).closest<HTMLElement>('.wi-card'); this.queueFit(card) }, { capture: true, signal })
     if (typeof ResizeObserver !== 'undefined') { const watch = new ResizeObserver(() => this.queueFit(null)); watch.observe(this.element.querySelector('.wi-cards')!); signal.addEventListener('abort', () => watch.disconnect()) }
     // A card's content changing size (diagnostics lines, a list growing), and a growing region
@@ -483,7 +486,7 @@ export class Inspector {
    * now lives, including the card names it had before, so a search for those still finds it.
    */
   private fillParts(section: SectionNode, body: HTMLElement): void {
-    const blurb = document.createElement('p'); blurb.className = 'wi-blurb'; blurb.textContent = section.blurb; body.append(blurb)
+    if (section.blurb) { const blurb = document.createElement('p'); blurb.className = 'wi-blurb'; blurb.textContent = section.blurb; body.append(blurb) }
     // The Liquid style's own tuning (the Glass and Clear lens groups) is not a section of its
     // own: it folds into Interface under Style and Tint, and only while Liquid is the style.
     const liquid = section.parts.flatMap(part => part.groups).filter(group => LIQUID_TUNING_GROUPS.includes(group.name)).flatMap(group => group.properties)
@@ -874,7 +877,22 @@ export class Inspector {
     } else if (choices) {
       label.textContent = choices.name
       const seg = document.createElement('div'); seg.className = 'wi-seg'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', choices.name)
-      for (const option of choices.options) { const button = document.createElement('button'); button.type = 'button'; button.dataset.value = String(option.value); button.textContent = option.label; button.addEventListener('click', () => params.set(def.id, option.value, 'local')); seg.append(button) }
+      const svgNS = 'http://www.w3.org/2000/svg'
+      let hasGlyph = false
+      for (const option of choices.options) {
+        const button = document.createElement('button'); button.type = 'button'; button.dataset.value = String(option.value)
+        if (option.glyph) {
+          hasGlyph = true
+          const icon = document.createElementNS(svgNS, 'svg'); icon.setAttribute('viewBox', '0 0 20 20'); icon.setAttribute('aria-hidden', 'true'); icon.setAttribute('focusable', 'false')
+          const path = document.createElementNS(svgNS, 'path'); path.setAttribute('d', option.glyph); icon.append(path)
+          const text = document.createElement('span'); text.textContent = option.label
+          button.append(icon, text)
+        } else {
+          button.textContent = option.label
+        }
+        button.addEventListener('click', () => params.set(def.id, option.value, 'local')); seg.append(button)
+      }
+      if (hasGlyph) seg.classList.add('has-icons')
       format = value => choices.options.find(option => option.value === Math.round(Number(value)))?.label ?? show(value, def)
       row.classList.add('is-choice'); row.append(label, seg)
       sync = value => {
@@ -1178,8 +1196,18 @@ export class Inspector {
     close.addEventListener('click', () => this.options.closePanels?.(), { signal: this.abort.signal })
     return close
   }
-  /** Phone panels are on: one card at a time, alone on screen. Not while searching, which opens every card with a match. */
-  private get single(): boolean { return !!this.options.phonePanels?.() && !this.element.classList.contains('is-searching') }
+  /** Single-panel mode is on: one card at a time, alone on screen. Not while searching, which opens every card with a match. */
+  private get single(): boolean { return !!(this.options.singlePanel?.() ?? this.options.phonePanels?.()) && !this.element.classList.contains('is-searching') }
+  /** Collapse extra open cards when shrinking into single-panel mode, and sync `.is-single`. */
+  private reconcileSingle(): void {
+    if (this.single && this.openOrder.length > 1) {
+      const keep = this.openOrder.at(-1)
+      for (const card of this.element.querySelectorAll<HTMLElement>('.wi-cards > .wi-card.is-open')) {
+        if (card.dataset.section !== keep) this.toggle(card, false)
+      }
+    }
+    this.syncSingle()
+  }
   /** The one-panel state is a class on the stack: CSS hides everything but the open card. */
   private syncSingle(): void {
     if (this.syncing) return

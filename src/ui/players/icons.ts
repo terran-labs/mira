@@ -4,7 +4,9 @@
  * (VehicleChoice.ts), as plain white silhouettes; the speaker is one path on a 16 unit grid.
  */
 import { VEHICLE_GLYPHS } from '../VehicleChoice'
-import { legibleTint, markedName, type MarkedPlayer } from '../playerMarks'
+import { markedName, tintDot, type MarkedPlayer } from '../playerMarks'
+
+export { tintDot }
 
 const SVG = 'http://www.w3.org/2000/svg'
 
@@ -50,23 +52,6 @@ export function mutedIcon(label?: string, className = 'muted-mark'): SVGSVGEleme
   cross.setAttribute('d', CROSS); cross.setAttribute('fill', 'none'); cross.setAttribute('stroke', 'currentColor')
   cross.setAttribute('stroke-width', '1.6'); cross.setAttribute('stroke-linecap', 'round')
   svg.append(cone, cross)
-  return svg
-}
-
-/**
- * A person's mark in the Players card (the owner, 25 November 2026: "a circle in front of each
- * player ... colored according to their primary tint, just like the bot icon is"): a filled
- * circle in their vehicle tint, lifted to stay legible the same way the bot mark is.
- */
-export function tintDot(color?: string): SVGSVGElement {
-  const svg = document.createElementNS(SVG, 'svg')
-  svg.setAttribute('class', 'tint-dot')
-  svg.setAttribute('viewBox', '0 0 10 10')
-  svg.setAttribute('aria-hidden', 'true')
-  if (color) svg.style.color = legibleTint(color)
-  const dot = document.createElementNS(SVG, 'circle')
-  dot.setAttribute('cx', '5'); dot.setAttribute('cy', '5'); dot.setAttribute('r', '5'); dot.setAttribute('fill', 'currentColor')
-  svg.append(dot)
   return svg
 }
 

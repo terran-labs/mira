@@ -33,7 +33,7 @@
    is a button) without !important; no element has that id. */
 .s3-plate:not(#s3-plate) {
   --plate-tint: var(--s3-accent, #cdcdcd);
-  box-sizing: border-box; margin: 0; padding: 5px 10px 5px 14px;
+  box-sizing: border-box; margin: 0; padding: 5px 10px;
   border: 1px solid var(--s3-line, rgb(231 231 231 / .5)); border-radius: 10px;
   background: rgb(50 50 50 / .62); background-image: none;
   box-shadow: var(--halo-glow, 0 0 6px rgb(205 205 205 / .14));
@@ -41,12 +41,6 @@
   text-shadow: var(--halo-under, 0 0 1px rgb(0 8 14 / .9), 0 1px 2px rgb(0 8 14 / .55)), 0 0 4px rgb(0 8 14 / .45);
   -webkit-backdrop-filter: none; backdrop-filter: none;
   transition: border-color .18s, box-shadow .18s, background-color .18s, scale .18s;
-}
-/* The accent bar, in the plate's tint. */
-.s3-plate:not(#s3-plate)::before {
-  content: ''; display: block; position: absolute; left: 5px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px;
-  background: var(--plate-tint); box-shadow: 0 0 4px color-mix(in srgb, var(--plate-tint) 45%, transparent);
-  transition: box-shadow .18s, filter .18s;
 }
 /* The name, then smaller lines: a tag in the plate's tint, or quieter detail. */
 .s3-plate:not(#s3-plate) > strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px/16px 'Barlow', sans-serif; letter-spacing: .08em; text-transform: uppercase; color: inherit; }
@@ -60,8 +54,7 @@
 .s3-plate.is-person:not(#s3-plate) > strong { font: 600 14px/17px 'Barlow', sans-serif; letter-spacing: .08em; }
 .s3-plate.is-person:not(#s3-plate) > small { color: var(--s3-ink, #f3fbff); }
 /* A bot: smaller and quieter, a faint rim. */
-.s3-plate.is-bot:not(#s3-plate) { padding: 4px 9px 4px 13px; border-color: var(--s3-line-quiet, rgb(231 231 231 / .2)); box-shadow: none; color: var(--s3-dim, #e6e6e6); }
-.s3-plate.is-bot:not(#s3-plate)::before { top: 5px; bottom: 5px; width: 2px; box-shadow: none; }
+.s3-plate.is-bot:not(#s3-plate) { padding: 4px 9px; border-color: var(--s3-line-quiet, rgb(231 231 231 / .2)); box-shadow: none; color: var(--s3-dim, #e6e6e6); }
 .s3-plate.is-bot:not(#s3-plate) > strong { font: 500 12px/15px 'Barlow', sans-serif; letter-spacing: .08em; }
 .s3-plate.is-bot:not(#s3-plate) > small { font-size: 9px; line-height: 12px; color: var(--s3-soft, #dedede); }
 
@@ -71,7 +64,6 @@
   border-color: color-mix(in srgb, var(--s3-accent-2, #e6e6e6) 85%, transparent);
   box-shadow: var(--halo-glow, 0 0 6px rgb(205 205 205 / .14)), 0 0 10px color-mix(in srgb, var(--plate-tint) 22%, transparent);
 }
-.s3-plate:not(#s3-plate):is(:hover, :focus-visible, .is-selected)::before { filter: brightness(1.25); box-shadow: 0 0 7px color-mix(in srgb, var(--plate-tint) 70%, transparent); }
 .s3-plate:not(#s3-plate):is(:hover, :focus-visible) {
   border-color: var(--s3-accent-2, #e6e6e6); scale: 1.04;
   background: color-mix(in srgb, rgb(50 50 50 / .62), var(--plate-tint) 12%);

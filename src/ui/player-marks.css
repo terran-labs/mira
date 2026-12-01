@@ -5,3 +5,5 @@
    and every rule written for .bot-mark (the chat strip's included). The icon is wide, so it is
    drawn at 1.15em tall and its own width; the creator's name starts a little right of a bot's. */
 .bot-mark.creator-mark { width: auto; height: 1.15em; aspect-ratio: 200 / 128; vertical-align: -.18em; }
+/* Explicit sizing for standalone .tint-dot badges outside .mark-slot (such as 3D vehicle nameplates). */
+.tint-dot { display: inline-block; flex: none; width: .68em; height: .68em; margin: 0 .35em 0 0; vertical-align: -.02em; overflow: visible; }
