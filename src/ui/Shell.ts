@@ -74,7 +74,7 @@ import { markedText } from './playerMarks'
 import { canEditWorld, canManageBots, hostControls, resetWorld } from './worldPermissions'
 import type { ParamPanel } from './ParamPanel'
 import { MatchHud, type MatchState } from './MatchHud'
-import { aboutHtml, fillUpdates, showAboutTab, updatesSheetHtml, type AboutTab } from './updates/about'
+import { aboutHtml, fillUpdates, githubReleasesHtml, showAboutTab, updatesSheetHtml, type AboutTab } from './updates/about'
 import { mountWelcome, WELCOME_WIDTH, type Welcome } from './welcome/welcome'
 import { LobbySheet } from './LobbySheet'
 import { UpdateNotice } from './updates/UpdateNotice'
@@ -604,7 +604,15 @@ export class Shell implements System {
     this.aboutSheet = new LobbySheet(this.element, { name: 'about', title: 'Welcome to Mira', width: WELCOME_WIDTH, bleed: true, edges, following, home: () => this.lobbySettings.about, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyWelcome = mountWelcome(body, { where: 'lobby' }) }, opened: () => this.lobbyWelcome?.opened() })
     this.updatesSheet = new LobbySheet(this.element, {
       name: 'updates', title: 'Updates', edges, following, home: () => this.lobbySettings.version, closed, cue: () => this.audio.cue('click'),
-      fill: body => body.insertAdjacentHTML('beforeend', updatesSheetHtml()), opened: body => { void fillUpdates(body.querySelector<HTMLElement>('.about-updates')!) },
+      fill: (body, panel) => {
+        panel.querySelector('.lobby-sheet-close')!.insertAdjacentHTML('beforebegin', githubReleasesHtml())
+        body.insertAdjacentHTML('beforeend', updatesSheetHtml())
+      },
+      opened: body => {
+        const list = body.querySelector<HTMLElement>('.about-updates')!
+        list.scrollTop = 0
+        void fillUpdates(list)
+      },
     })
     this.lobbySettings.about.addEventListener('click', () => this.openLobbySheet(this.aboutSheet), { signal })
     // Settings opens its own right-hand card (LobbySettings handles its button).
@@ -2676,11 +2684,9 @@ export class Shell implements System {
         const mark = this.element.querySelector<SVGElement>('.shell-logo')!, box = mark.getBoundingClientRect(), host = this.overlay.getBoundingClientRect()
         return { box: { x: box.x - host.x, y: box.y - host.y, width: box.width, height: box.height }, level: levelNumber(graphicsLevel.value) }
       },
-      // A phone, either way up: with a sheet open the name rises to just under the top of the screen
-      // (clear of a notch), and the sheet under it gets the height (the owner, 25 November 2026:
-      // "the Mira logo should be up near the top of the screen, not jamming the rest of the
-      // contents down at the middle"). Elsewhere the usual lift.
-      liftTop: () => (innerWidth < 600 && innerHeight > innerWidth) || (innerHeight < 500 && innerWidth > innerHeight) ? safeTop() + 12 : undefined,
+      // With a lobby sheet open, raise the name to the top of the screen (clear of any notch or
+      // safe area) on every viewport so the sheet contents scroll freely below it.
+      liftTop: () => safeTop() + 12,
       presenceVisible: () => this.lobbyPresenceVisible() && (!this.twins || !!this.galaxy?.live),
       onPresence: values => {
         if (this.twins) { this.updateTwinPresence(values); return }

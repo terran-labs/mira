@@ -101,8 +101,8 @@ export interface GalaxyOptions {
   topInset?(): number
   /**
    * Where the lifted name's top should stand while a lobby sheet is open, in CSS pixels from the
-   * host's top, asked each frame; undefined keeps the usual lift (liftPlacement). A phone held
-   * upright puts it near the top, so the sheet under it gets the screen's height.
+   * host's top, asked each frame; undefined keeps the usual lift (liftPlacement). Raising it to
+   * the top gives the sheet beneath it the screen's full height across phones and desktop.
    */
   liftTop?(): number | undefined
   onPresence?(values: Populations): void
@@ -2102,7 +2102,7 @@ export class Galaxy {
     let d = 0, y = top(p)
     if (!(y > goal)) return p
     const eps = Math.max(0.2, Math.hypot(...p.up) * 0.2)
-    for (let i = 0; i < 6 && Math.abs(y - goal) > 0.5; i++) {
+    for (let i = 0; i < 8 && Math.abs(y - goal) > 0.5; i++) {
       const y1 = top(raisePlacement(p, d + eps))
       const slope = (y - y1) / eps
       if (!(slope > 1e-4)) break

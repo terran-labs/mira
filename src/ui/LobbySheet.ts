@@ -24,7 +24,7 @@ export interface LobbySheetOptions {
   name: string
   title: string
   /** Builds the body the first time the sheet opens; nothing is in the page before then. */
-  fill(body: HTMLElement): void
+  fill(body: HTMLElement, panel: HTMLElement): void
   /** Called on every open, after fill. */
   opened?(body: HTMLElement): void
   /** Called once it has closed. */
@@ -121,7 +121,7 @@ export class LobbySheet {
     const width = phone ? w - 16 : Math.min(this.options.width ?? 680, w - 48)
     // Under the name, which rises to stand over the panel (Galaxy.markLift), so the two read as
     // one object; on a phone as well, while that leaves the panel at least half the screen.
-    const edges = this.options.edges?.(), under = edges ? Math.max(...edges.bottom.map(p => p[1])) + (phone ? 10 : 18) : 0
+    const edges = this.options.edges?.(), under = edges ? Math.max(...edges.bottom.map(p => p[1])) + (phone ? 6 : 14) : 0
     const bottom = h - (phone ? 8 : 24), fallback = phone ? (h < 500 ? 8 : Math.round(h * 0.14)) : Math.round(h * 0.1)
     const top = under > 0 && bottom - under >= h * (phone ? 0.5 : 0.6) ? under : fallback
     const frame = { left: (w - width) / 2, top, width, height: bottom - top }
@@ -174,7 +174,7 @@ export class LobbySheet {
     if (this.shown) return
     this.shown = true; this.fading?.cancel(); this.fading = undefined
     this.opener = opener ?? undefined
-    if (!this.filled) { this.filled = true; this.options.fill(this.body) }
+    if (!this.filled) { this.filled = true; this.options.fill(this.body, this.panel) }
     this.options.opened?.(this.body)
     if (!morph) this.options.cue?.()
     // Shown first, so the buttons beside it have a place to keep clear of.

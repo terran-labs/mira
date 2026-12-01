@@ -23,6 +23,19 @@ const view = page => page.evaluate(() => {
   const g = window.mira.shell.galaxy, panel = document.querySelector('dialog.lobby-sheet[open] .lobby-sheet-panel')?.getBoundingClientRect()
   return { pitch: g.pitch, distance: g.distance, want: g.freshPose(), box: g.wordmarkScreenBox(), shown: g.markShown, panelTop: panel?.top ?? null, w: innerWidth, h: innerHeight }
 })
+const rect = selector => page => page.locator(selector).evaluate(el => {
+  const r = el.getBoundingClientRect()
+  return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+})
+const inside = (r, w, h, label) => {
+  assert.ok(r.width > 1 && r.height > 1, `${label}: rendered (${JSON.stringify(r)})`)
+  assert.ok(r.left >= -1 && r.top >= -1 && r.right <= w + 1 && r.bottom <= h + 1, `${label}: inside ${w}x${h} (${JSON.stringify(r)})`)
+}
+const clear = (a, b, label) => {
+  const gapX = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+  const gapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+  assert.ok(gapX <= 1 || gapY <= 1, `${label}: must not overlap (${JSON.stringify(a)} vs ${JSON.stringify(b)})`)
+}
 function whole(v, what) {
   const tag = `${what} ${JSON.stringify(v)}`
   assert.ok(Math.abs(v.pitch - v.want.pitch) < 1e-3 && Math.abs(v.distance / v.want.distance - 1) < 1e-3, `${what}: at the arrival tilt and distance ${tag}`)
@@ -37,6 +50,7 @@ try {
     const errors = []; page.on('pageerror', e => errors.push(e.message))
     await page.goto(`${base}?room=lobby-sheet-name-${Date.now()}`)
     await arrived(page); await page.waitForTimeout(1200)
+    const phone = options.viewport.width <= 600 || options.viewport.height <= 500
     for (const sheet of ['updatesSheet', 'aboutSheet']) {
       // Swipe up over the galaxy until the name is off the top of the screen.
       const c = await page.locator('.galaxy-canvas').boundingBox()
@@ -47,7 +61,48 @@ try {
       await page.waitForTimeout(1600)
       const open = await view(page)
       whole(open, `${name}, ${sheet} open`)
+      assert.ok(open.box.y <= 32, `${name}, ${sheet} open: the name sits at the full top of the screen (${JSON.stringify(open.box)})`)
       assert.ok(open.panelTop !== null && open.box.y + open.box.height <= open.panelTop + 1, `${name}, ${sheet} open: the name stands above the sheet ${JSON.stringify(open)}`)
+      if (sheet === 'updatesSheet') {
+        await page.locator('dialog.lobby-sheet-updates[open] .updates-days').waitFor({ state: 'visible', timeout: 15000 })
+        const logoBottom = open.box.y + open.box.height
+        const githubBox = await rect('dialog.lobby-sheet-updates[open] .updates-github')(page)
+        const closeBox = await rect('dialog.lobby-sheet-updates[open] .lobby-sheet-close')(page)
+        const titleBefore = await rect('dialog.lobby-sheet-updates[open] .lobby-sheet-title')(page)
+        inside(githubBox, open.w, open.h, `${name}: All releases link`)
+        inside(closeBox, open.w, open.h, `${name}: Updates close button`)
+        clear(githubBox, closeBox, `${name}: All releases vs close`)
+        assert.ok(githubBox.top >= logoBottom - 1 && closeBox.top >= logoBottom - 1, `${name}: controls sit below the Mira logo (logoBottom=${logoBottom}, github=${githubBox.top}, close=${closeBox.top})`)
+        if (phone) {
+          const textBox = await rect('dialog.lobby-sheet-updates[open] .updates-github-text')(page)
+          inside(textBox, open.w, open.h, `${name}: All releases label`)
+          assert.ok(githubBox.top - logoBottom <= 16 && closeBox.top - logoBottom <= 16, `${name}: All releases (${githubBox.top}) and X (${closeBox.top}) sit close to the Mira logo (${logoBottom})`)
+          const scrolled = await page.evaluate(() => {
+            const body = document.querySelector('dialog.lobby-sheet-updates[open] .lobby-sheet-body')
+            body.scrollTop = 120
+            return body.scrollTop
+          })
+          await page.waitForTimeout(50)
+          assert.ok(scrolled > 40, `${name}: updates sheet body scrolled (${scrolled})`)
+          const titleAfter = await rect('dialog.lobby-sheet-updates[open] .lobby-sheet-title')(page)
+          const githubAfter = await rect('dialog.lobby-sheet-updates[open] .updates-github')(page)
+          const closeAfter = await rect('dialog.lobby-sheet-updates[open] .lobby-sheet-close')(page)
+          assert.ok(titleAfter.top < titleBefore.top - 40, `${name}: Updates heading scrolls inside contents (${titleBefore.top} -> ${titleAfter.top})`)
+          assert.ok(Math.abs(githubAfter.top - githubBox.top) < 1 && Math.abs(closeAfter.top - closeBox.top) < 1, `${name}: All releases and X stay pinned on scroll`)
+        } else {
+          const scrolled = await page.evaluate(() => {
+            const list = document.querySelector('dialog.lobby-sheet-updates[open] .about-updates')
+            list.scrollTop = 200
+            return list.scrollTop
+          })
+          await page.waitForTimeout(50)
+          assert.ok(scrolled > 40, `${name}: updates list scrolled (${scrolled})`)
+          const titleAfter = await rect('dialog.lobby-sheet-updates[open] .lobby-sheet-title')(page)
+          const githubAfter = await rect('dialog.lobby-sheet-updates[open] .updates-github')(page)
+          const closeAfter = await rect('dialog.lobby-sheet-updates[open] .lobby-sheet-close')(page)
+          assert.ok(Math.abs(titleAfter.top - titleBefore.top) < 1 && Math.abs(githubAfter.top - githubBox.top) < 1 && Math.abs(closeAfter.top - closeBox.top) < 1, `${name}: Updates header stays fixed while contents scroll`)
+        }
+      }
       await page.keyboard.press('Escape'); await page.waitForTimeout(250)
       // Closed: the view is already there; only the name's own settle from over the sheet remains.
       whole(await view(page), `${name}, ${sheet} just closed`)

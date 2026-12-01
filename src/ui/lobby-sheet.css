@@ -33,18 +33,43 @@
    list below scrolls, so the X never drifts over a release (the owner, 26 November 2026). The X
    comes inside the column, at its right edge, centred on the title row (48 px tall, the body's top
    padding down); All releases stands just left of it. */
-.mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-body { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }
-.mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-title { flex: none; padding-right: 200px; font: 600 34px/1 'Barlow Condensed', 'Arial Narrow', sans-serif; letter-spacing: .03em; color: var(--s3-accent-2); }
-.mira-shell.exploration-ui .lobby-sheet.lobby-sheet-updates .lobby-sheet-close { top: 32px; right: 48px; }
-.mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-body > .updates-github { position: absolute; top: 32px; right: 96px; }
-.mira-shell.exploration-ui .lobby-sheet-updates .about-updates { --scroll-fade-start: 14px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #3a3a3c transparent; padding: 14px 4px 40px 0; }
+.mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-body { display: flex; flex-direction: column; overflow: hidden; padding: 12px 48px 0 8px; -webkit-mask-image: none; mask-image: none; }
+.mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-title { flex: none; margin: 0 0 8px; padding-right: 200px; font: 600 34px/1 'Barlow Condensed', 'Arial Narrow', sans-serif; letter-spacing: .03em; color: var(--s3-accent-2); }
+.mira-shell.exploration-ui .lobby-sheet.lobby-sheet-updates .lobby-sheet-close { top: 14px; right: 48px; }
+.mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-panel > .updates-github { position: absolute; top: 14px; right: 96px; }
+@media (min-width: 601px) and (min-height: 501px) {
+  .mira-shell.exploration-ui.has-touch .lobby-sheet.lobby-sheet-updates .lobby-sheet-close { top: 12px; }
+  .mira-shell.exploration-ui.has-touch .lobby-sheet-updates .lobby-sheet-panel > .updates-github { top: 12px; min-height: 48px; }
+}
+@media (pointer: coarse) and (min-width: 601px) and (min-height: 501px) {
+  .mira-shell.exploration-ui .lobby-sheet.lobby-sheet-updates .lobby-sheet-close { top: 12px; }
+  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-panel > .updates-github { top: 12px; min-height: 48px; }
+}
+.mira-shell.exploration-ui .lobby-sheet-updates .about-updates { --scroll-fade-start: 14px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #3a3a3c transparent; padding: 10px 4px 40px 0; }
 @media (max-width: 600px), (max-height: 500px) {
-  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-body { padding: 22px max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); }
-  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-title { padding-right: 112px; font-size: 28px; }
-  .mira-shell.exploration-ui .lobby-sheet.lobby-sheet-updates .lobby-sheet-close { top: 24px; right: max(12px, env(safe-area-inset-right)); }
-  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-body > .updates-github { top: 24px; right: calc(max(12px, env(safe-area-inset-right)) + 52px); padding: 0 14px; }
-  .mira-shell.exploration-ui .lobby-sheet-updates .updates-github-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .mira-shell.exploration-ui .lobby-sheet-updates .about-updates { padding: 14px 0 max(40px, env(safe-area-inset-bottom)) 0; }
+  /* Small viewports: All releases and X sit pinned up close to the Mira logo, while the Updates
+     heading scrolls inside the body contents below them. */
+  .mira-shell.exploration-ui .lobby-sheet.lobby-sheet-updates .lobby-sheet-close { top: 0; right: max(4px, env(safe-area-inset-right)); }
+  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-panel > .updates-github {
+    top: 0; right: calc(max(4px, env(safe-area-inset-right)) + 52px); min-height: 44px; padding: 0 10px;
+  }
+  .mira-shell.exploration-ui.has-touch .lobby-sheet-updates .lobby-sheet-panel > .updates-github { min-height: 48px; }
+  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-body {
+    display: block; overflow-y: auto; margin-top: 48px;
+    padding: 4px max(12px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    --scroll-fade-start: 14px; --scroll-fade-end: 40px;
+    -webkit-mask-image: var(--scroll-boundary-mask, none); mask-image: var(--scroll-boundary-mask, none);
+  }
+  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-title {
+    min-height: 0; margin: 0 0 8px; padding-right: 0; font-size: 28px;
+  }
+  .mira-shell.exploration-ui .lobby-sheet-updates .about-updates {
+    flex: none; overflow: visible; padding: 6px 0 0;
+    -webkit-mask-image: none; mask-image: none;
+  }
+}
+@media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 500px) {
+  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-panel > .updates-github { min-height: 48px; }
 }
 
 /* Welcome has no visible title: it opens on its first line, "Welcome to Mira, ..." (the owner,
@@ -81,6 +106,6 @@
 @media (max-width: 600px) and (min-height: 501px) { .lobby-sheet-about .lobby-sheet-body { padding-right: 12px; } }
 
 /* Text behind the sheet would read through it and tangle with the sheet's own: the planet
-   captions, the corner icons, the hint, the lobby's buttons and the update banner step aside
-   while one is open. Only the sun and the stars stay, dimmed. */
-.mira-shell.exploration-ui:has(dialog.lobby-sheet[open]) :is(.galaxy-labels, .lobby-version-dock, .galaxy-hint, .lobby-links, .update-banner) { visibility: hidden; }
+   captions, the corner icons, the hint, the lobby's buttons, the update banner and the bottom
+   notice stack step aside while one is open. Only the sun and the stars stay, dimmed. */
+.mira-shell.exploration-ui:has(dialog.lobby-sheet[open]) :is(.galaxy-labels, .lobby-version-dock, .galaxy-hint, .lobby-links, .update-banner, .bottom-stack) { visibility: hidden; }

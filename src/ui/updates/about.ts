@@ -23,7 +23,7 @@ export function aboutHtml(): string {
 }
 
 /** The lobby's Updates sheet body: the release list, filled by fillUpdates when it opens. */
-export const updatesSheetHtml = (): string => `${githubReleasesHtml()}<div class="updates-notice"></div><div class="about-updates" aria-live="polite"></div>`
+export const updatesSheetHtml = (): string => '<div class="updates-notice"></div><div class="about-updates" aria-live="polite"></div>'
 
 export type AboutTab = 'about' | 'updates'
 
