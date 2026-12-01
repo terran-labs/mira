@@ -146,7 +146,7 @@ export const LAKE_DEPTH = 1.5
 const CHANNEL_HALF = 6
 const CHANNEL_DEPTH = 2.4
 /** Lava depth in the channel: the surface sits this far above the bed. */
-const RIVER_LAVA_DEPTH = 1.4
+export const RIVER_LAVA_DEPTH = 1.4
 const RIVER_STEP = 6
 /** Shorter stretches between roads are not worth a river. */
 const MIN_RIVER_LENGTH = 72
@@ -528,9 +528,21 @@ export const ventsPass: TerrainPass = {
     }
     const lakeCount = 4 + Math.floor(next() * 4)
     for (let i = 0; i < lakeCount; i++) lakeVent()
+    const caves = data.caves ?? []
     for (const r of rivers) {
       const src = r.points[0]
-      vents.push({ x: src.x, y: src.y, z: src.z, kind: 'flame', size: 6 })
+      const cave = caves.find((c) => Math.hypot(c.x - src.x, c.z - src.z) < 1)
+      if (cave) {
+        vents.push({
+          x: cave.x + cave.dirX * (cave.depthFront * 0.55),
+          y: Math.min(cave.surfaceY, cave.frontSurfaceY) + 0.3,
+          z: cave.z + cave.dirZ * (cave.depthFront * 0.55),
+          kind: 'embers',
+          size: 2.5,
+        })
+      } else {
+        vents.push({ x: src.x, y: src.y, z: src.z, kind: 'flame', size: 6 })
+      }
     }
     for (const p of pools) vents.push({ x: p.x, y: p.surface, z: p.z, kind: 'smoke', size: 5 })
     for (const c of data.layout.cones) {

@@ -523,6 +523,13 @@ class Layer {
       const mdx = wrapDelta(wx, monument.x, data.size), mdz = wrapDelta(wz, monument.z, data.size)
       if (mdx * mdx + mdz * mdz < mr * mr) return
     }
+    const caves = data.caves
+    if (caves && caves.length) {
+      for (const c of caves) {
+        const cdx = wrapDelta(wx, c.x, data.size), cdz = wrapDelta(wz, c.z, data.size)
+        if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) return
+      }
+    }
     // Clear of the sea by the tallest wave the Water Lab's waves can raise (1.5 m, its
     // WAVE_MAX_AMPLITUDE in shared/water/waves.ts) plus a little.
     const sea = worldLavaAltitude.value

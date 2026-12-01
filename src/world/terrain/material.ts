@@ -35,6 +35,7 @@ export const terrainMacroColour = defineParam({ ...R, id: 'terrain.macroColour',
 /** One accent colour per planet, used sparingly. */
 export const terrainAccent = defineParam({ ...R, id: 'terrain.accent', label: 'Ground: accent colour' })
 export const terrainRelief = defineParam({ ...R, id: 'terrain.relief', label: 'Ground: relief strength', default: 0.2 })
+export const terrainCliffRelief = defineParam({ ...R, id: 'terrain.cliffRelief', label: 'Ground: cliff rock relief', default: 0.35 })
 const RICH = [terrainDetailNormal, terrainSurfaceResponse, terrainMacroColour, terrainAccent]
 
 export interface TerrainMaterial {
@@ -149,6 +150,7 @@ export function createTerrainMaterial(): TerrainMaterial {
   const uMacro = uniform(terrainMacroColour.value)
   const uAccent = uniform(terrainAccent.value)
   const uRelief = uniform(terrainRelief.value)
+  const uCliffRelief = uniform(terrainCliffRelief.value)
   const accent = U(0)
   // x: 1 when this look has an accent; y: 1 for a shore margin, 0 for cliff streaks; z: sand glitter.
   const accentMode = uniform(new THREE.Vector3(0, 0, 0))
@@ -366,6 +368,16 @@ export function createTerrainMaterial(): TerrainMaterial {
         height.addAssign(close.add(ripple.mul(resolved(2))).mul(smoothstep(60, 6, dist)).mul(uDetail))
       })
     }
+    const cliffAmount = cliff.mul(uCliffRelief).toVar()
+    const cliffFade = smoothstep(380, 60, dist).toVar()
+    const bigN = big.toVar()
+    const midN = mid.toVar()
+    If(cliffAmount.greaterThan(0.01).and(dist.lessThan(380)), () => {
+      const ledges = sin(p.y.mul(0.95).add(bigN.mul(5.5)).add(midN.mul(2.2))).mul(0.28).mul(resolved(0.5))
+      const crag = mx_noise_float(vec3(p.x.mul(0.32), p.y.mul(0.68), p.z.mul(0.32)).add(19)).mul(0.32).mul(resolved(0.68))
+      const grit = mx_noise_float(p.mul(1.8).add(43)).mul(0.08).mul(resolved(1.8))
+      height.addAssign(ledges.add(crag).add(grit).mul(cliffAmount).mul(cliffFade).mul(2.4))
+    })
     // The old metre-scale amplitudes tilt normals enough to paint broad black bands
     // under low sunlight. Keep relief subtle; 1 on the slider restores the old amplitude.
     const dH = vec2(height.dFdx(), height.dFdy()).mul(uRelief)
@@ -410,6 +422,7 @@ export function createTerrainMaterial(): TerrainMaterial {
   }
   params.onChange((id) => {
     if (id === terrainRelief.def.id) { uRelief.value = terrainRelief.value; return }
+    if (id === terrainCliffRelief.def.id) { uCliffRelief.value = terrainCliffRelief.value; return }
     if (RICH.some((r) => r.def.id === id)) applyRich()
   })
   /** Push the sliders, capped by the performance tier, to the shader. */

@@ -20,6 +20,7 @@ import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { BenthicReef } from './BenthicReef'
+import { SpringCaves } from './SpringCaves'
 import { weatherTime } from '../weather/wind'
 import { waterRiverLines } from '../water/falls'
 import { seaWaves, setWaterClock } from '../water/seaWaves'
@@ -111,6 +112,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly trees: Trees
   private readonly monument: Monument
   private readonly benthic: BenthicReef
+  private readonly caves: SpringCaves
   private readonly cover: GroundCover
 
   constructor(private readonly game: Game, private seed: number) {
@@ -158,6 +160,7 @@ export class ProceduralTerrain implements Terrain {
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera), 'Trees')
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera), 'Benthic reef')
+    this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look), 'Spring caves')
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, Number(params.get('sky.exposure')?.value ?? game.renderer.toneMappingExposure)),
@@ -278,6 +281,7 @@ export class ProceduralTerrain implements Terrain {
     if (Math.abs(px - this.colliderX) > 96 || Math.abs(pz - this.colliderZ) > 96) this.moveCollider(px, pz)
     this.monument.syncColliders(px, pz)
     this.benthic.syncColliders(px, pz)
+    this.caves.syncColliders(px, pz)
   }
 
   /** The frozen sea's slab, when the sea is frozen; see seaIce.ts. */
@@ -536,6 +540,7 @@ export class ProceduralTerrain implements Terrain {
       this.trees.rebuild()
       this.monument.rebuild()
       this.benthic.rebuild()
+      this.caves.rebuild()
     } finally {
       longFrames.end('terrain.rebuild.trees', treesStart)
     }
@@ -749,6 +754,7 @@ export class ProceduralTerrain implements Terrain {
     this.trees.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.monument.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.benthic.setDrawDistance(quality.drawDistance)
+    this.caves.setDrawDistance(Math.min(1800, quality.drawDistance))
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
     this.look.setDetail(quality.detail)
     // Grass and flowers: everything on desktop, a thinner and nearer cover on phones and
@@ -780,6 +786,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.trees)
     this.game.remove(this.monument)
     this.game.remove(this.benthic)
+    this.game.remove(this.caves)
     this.game.remove(this.cover)
     this.listeners.clear()
     this.game.scene.remove(this.meshes.group)

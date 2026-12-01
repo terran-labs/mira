@@ -1,0 +1,553 @@
+/**
+ * Renders procedural 3D rock hood/arch overlays over mountain spring caves (`data.caves`)
+ * and maintains their wrapped primitive Rapier colliders.
+ *
+ * Uses one persistent `MeshStandardNodeMaterial` wired to `TerrainMaterial.groundColour(...)`
+ * (when provided) modulated by interior ambient occlusion so exterior rock strata, hues, and
+ * snow caps match the surrounding mountain seamlessly without rebuilding shaders on quality changes.
+ */
+import * as THREE from 'three/webgpu'
+import { attribute, float, mx_noise_float, normalGeometry, positionWorld, sin, uniform, vec3 } from 'three/tsl'
+import type { System } from '../../core/Game'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { retire } from '../../core/retire'
+import { nearestImage } from '../../../shared/wrap'
+import { applyCurve, overHorizon } from '../curve'
+import type { TerrainMaterial } from './material'
+import { smoothstep } from './noise'
+import { paletteFor } from './palettes'
+import type { HeightSampler } from './sampler'
+import { sampleGrid } from './surface'
+import {
+  caveReliefNoise,
+  worldSpringCaveGlow,
+  worldSpringCaves,
+  type SpringCavePlacement,
+} from './springCaveLayout'
+
+interface PlacedCollider {
+  collider: RAPIER.Collider
+  ox: number
+  oy: number
+  oz: number
+}
+
+interface CaveEntry {
+  placement: SpringCavePlacement
+  mesh: THREE.Mesh
+  colliders: PlacedCollider[]
+  colTileX: number
+  colTileZ: number
+}
+
+interface GridNode {
+  x: number
+  y: number
+  z: number
+  c: THREE.Color
+  ao: number
+  g: number
+  vol: number
+  nx: number
+  ny: number
+  nz: number
+}
+
+const R_SEGS = 8
+const A_SEGS = 16
+
+function makeNode(
+  x: number,
+  y: number,
+  z: number,
+  c: THREE.Color,
+  ao: number,
+  g: number,
+  vol: number,
+): GridNode {
+  return { x, y, z, c, ao, g, vol, nx: 0, ny: 0, nz: 0 }
+}
+
+function accumulateTriNormal(a: GridNode, b: GridNode, c: GridNode): void {
+  const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z
+  const vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z
+  const nx = uy * vz - uz * vy
+  const ny = uz * vx - ux * vz
+  const nz = ux * vy - uy * vx
+  a.nx += nx; a.ny += ny; a.nz += nz
+  b.nx += nx; b.ny += ny; b.nz += nz
+  c.nx += nx; c.ny += ny; c.nz += nz
+}
+
+function accumulateQuadNormals(p0: GridNode, p1: GridNode, p2: GridNode, p3: GridNode): void {
+  accumulateTriNormal(p0, p1, p2)
+  accumulateTriNormal(p0, p2, p3)
+}
+
+function emitSmoothTri(
+  pos: number[],
+  nor: number[],
+  col: number[],
+  aoArr: number[],
+  glow: number[],
+  volArr: number[],
+  a: GridNode,
+  b: GridNode,
+  c: GridNode,
+): void {
+  const pushN = (v: GridNode) => {
+    const l = Math.hypot(v.nx, v.ny, v.nz)
+    if (l > 1e-8) nor.push(v.nx / l, v.ny / l, v.nz / l)
+    else nor.push(0, 1, 0)
+  }
+  pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
+  pushN(a); pushN(b); pushN(c)
+  col.push(a.c.r, a.c.g, a.c.b, b.c.r, b.c.g, b.c.b, c.c.r, c.c.g, c.c.b)
+  aoArr.push(a.ao, b.ao, c.ao)
+  glow.push(a.g, b.g, c.g)
+  volArr.push(a.vol, b.vol, c.vol)
+}
+
+function emitSmoothQuad(
+  pos: number[],
+  nor: number[],
+  col: number[],
+  aoArr: number[],
+  glow: number[],
+  volArr: number[],
+  p0: GridNode,
+  p1: GridNode,
+  p2: GridNode,
+  p3: GridNode,
+): void {
+  emitSmoothTri(pos, nor, col, aoArr, glow, volArr, p0, p1, p2)
+  emitSmoothTri(pos, nor, col, aoArr, glow, volArr, p0, p2, p3)
+}
+
+function emitFlatTri(
+  pos: number[],
+  nor: number[],
+  col: number[],
+  aoArr: number[],
+  glow: number[],
+  volArr: number[],
+  a: GridNode,
+  b: GridNode,
+  c: GridNode,
+): void {
+  const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z
+  const vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z
+  let nx = uy * vz - uz * vy
+  let ny = uz * vx - ux * vz
+  let nz = ux * vy - uy * vx
+  const l = Math.hypot(nx, ny, nz)
+  if (l < 1e-8) return
+  nx /= l; ny /= l; nz /= l
+  pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
+  nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz)
+  col.push(a.c.r, a.c.g, a.c.b, b.c.r, b.c.g, b.c.b, c.c.r, c.c.g, c.c.b)
+  aoArr.push(a.ao, b.ao, c.ao)
+  glow.push(a.g, b.g, c.g)
+  volArr.push(a.vol, b.vol, c.vol)
+}
+
+/** Build smooth, hillside-embedded rock hood BufferGeometry for a spring cave. */
+export function buildCaveHoodGeometry(
+  cave: SpringCavePlacement,
+  sampler: HeightSampler,
+  look: number,
+  snowHeight: number,
+): THREE.BufferGeometry {
+  const pal = paletteFor(look)
+  const deepDark = new THREE.Color(pal.darkRockA)
+  const rockDark = new THREE.Color(pal.rockDark)
+  const rockLit = new THREE.Color(pal.rockLight)
+  const snowCol = new THREE.Color(pal.snow)
+
+  const sampleLocalTerrain = (lx: number, lz: number): { groundY: number; vol: number } => {
+    const wx = cave.x + lx * cave.dirZ + lz * cave.dirX
+    const wz = cave.z - lx * cave.dirX + lz * cave.dirZ
+    return {
+      groundY: sampler.heightAt(wx, wz) - cave.y,
+      vol: sampleGrid(sampler.data, sampler.data.volcanic, wx, wz),
+    }
+  }
+
+  const streamDrop = Math.min(0, cave.frontSurfaceY - cave.surfaceY)
+  const inner: GridNode[][] = []
+  const outer: GridNode[][] = []
+
+  for (let r = 0; r <= R_SEGS; r++) {
+    const rt = r / R_SEGS
+    const innerRow: GridNode[] = []
+    const outerRow: GridNode[] = []
+
+    const innerDrop = streamDrop * 0.55 * rt
+    const widthScale = r === 0 ? 0.62 : 0.88 + 0.16 * smoothstep(0, 0.7, rt)
+    const archScale = r === 0 ? 0.56 : 0.88 + 0.14 * smoothstep(0, 0.45, rt) - 0.06 * smoothstep(0.75, 1, rt)
+    const outerThickScale = 1.15 - 0.55 * smoothstep(0.4, 1, rt)
+
+    for (let a = 0; a <= A_SEGS; a++) {
+      const u = a / A_SEGS
+      const alpha = Math.PI * (1 - u) // PI (left base) -> PI/2 (crown) -> 0 (right base)
+      const cosA = Math.cos(alpha)
+      const sinA = Math.sin(alpha)
+      const isFoot = a === 0 || a === A_SEGS
+
+      // Inner cavern tunnel vertices
+      const crag = caveReliefNoise(cosA * 1.4 + rt * 1.7, sinA * 1.3, rt * 2.1, cave.seed)
+      const browJut = r === R_SEGS ? crag * 0.85 : crag * 0.42
+      const rearZ = -cave.depthBack * 0.38 - sinA * 0.55
+      const iz = r === 0 ? rearZ : rearZ + (cave.depthFront - rearZ) * rt + browJut
+
+      const ix = cosA * cave.halfWidth * widthScale * (1 + (isFoot ? 0 : crag * 0.09))
+      const innerTerrain = sampleLocalTerrain(ix, iz)
+      const localTerrainI = innerTerrain.groundY
+      let iy = isFoot
+        ? Math.min(-1.8 + innerDrop, localTerrainI - 2.5)
+        : sinA * cave.archHeight * archScale + innerDrop + crag * 0.45 * Math.min(1, sinA * 2)
+      if (!isFoot && r > 0 && sinA > 0.45) {
+        iy = Math.max(iy, 4.4 + innerDrop)
+      }
+
+      const depthAO = 0.14 + 0.46 * smoothstep(0, 0.9, rt)
+      const cIn = deepDark.clone().lerp(rockDark, depthAO)
+      const glowVal = cave.hot ? (0.5 + 0.5 * (1 - sinA * 0.65)) * (1 - 0.55 * smoothstep(0.65, 1, rt)) : 0
+      innerRow.push(makeNode(ix, iy, iz, cIn, depthAO, glowVal, innerTerrain.vol))
+
+      // Outer hillside rock hood vertices with compact portal shoulders buried into the slope
+      const backButtress = 1 - smoothstep(0.35, 0.95, rt)
+      const sideFlare = Math.pow(1 - sinA, 2.0) * 5.0 * backButtress
+      const oCrag = caveReliefNoise(cosA * 1.9 + rt * 1.4 + 3.1, sinA * 1.7, rt * 1.8, cave.seed + 13)
+      const wThick = cave.wallThick * outerThickScale + sideFlare
+      const ox = cosA * (cave.halfWidth + wThick + oCrag * 0.9 * (isFoot ? 0.4 : 1))
+      const oz = -(cave.depthBack + 3.5) + (cave.depthFront + browJut + 0.25 + cave.depthBack + 3.5) * rt
+        + (r === 0 || r === R_SEGS ? 0 : oCrag * 0.6)
+
+      const outerTerrain = sampleLocalTerrain(ox, oz)
+      const localTerrainO = outerTerrain.groundY
+      const skirtY = Math.min(localTerrainO - 1.8, iy - 0.4)
+      const archDomeY = Math.max(
+        iy + 0.85,
+        sinA * (cave.archHeight + cave.roofThick * (1.1 - 0.5 * rt)) + innerDrop * 0.25 + oCrag * 0.65 * sinA,
+      )
+      const skirtBlend = 1 - smoothstep(0.12, 0.52, sinA) * smoothstep(0.0, 0.36, rt)
+      let oy = archDomeY * (1 - skirtBlend) + skirtY * skirtBlend
+      if (isFoot) {
+        oy = Math.min(oy, localTerrainO - 2.2, iy - 0.5)
+      } else if (sinA >= 0.48) {
+        oy = Math.max(oy, iy + 0.65)
+      }
+
+      const cOut = rockDark.clone().lerp(rockLit, 0.25 + 0.55 * sinA)
+      if (sinA > 0.55 && cave.y + oy > snowHeight) {
+        cOut.lerp(snowCol, Math.min(0.85, smoothstep(snowHeight, snowHeight + 35, cave.y + oy) * (sinA - 0.45)))
+      }
+      outerRow.push(makeNode(ox, oy, oz, cOut, 1.0, 0, outerTerrain.vol))
+    }
+
+    inner.push(innerRow)
+    outer.push(outerRow)
+  }
+
+  // Beveled mid-ring along front portal lip (`r = R_SEGS`) joining inner -> rim -> outer.
+  const rim: GridNode[] = []
+  for (let a = 0; a <= A_SEGS; a++) {
+    const pIn = inner[R_SEGS][a]
+    const pOut = outer[R_SEGS][a]
+    const crag = caveReliefNoise(a * 0.45, pIn.y * 0.2, pIn.z * 0.2, cave.seed + 29)
+    const sinA = Math.sin(Math.PI * (1 - a / A_SEGS))
+    const rx = (pIn.x + pOut.x) * 0.5
+    const ry = a === 0 || a === A_SEGS ? Math.min(pIn.y, pOut.y) : (pIn.y + pOut.y) * 0.5 + 0.2 * sinA
+    const jut = (0.35 + 0.2 * crag) * smoothstep(0.05, 0.45, sinA) + 0.12
+    const rz = Math.max(pIn.z, pOut.z) + jut
+    const cRim = rockDark.clone().lerp(rockLit, 0.4 * sinA)
+    const rVol = (pIn.vol + pOut.vol) * 0.5
+    rim.push(makeNode(rx, ry, rz, cRim, 0.86, cave.hot ? pIn.g * 0.35 : 0, rVol))
+  }
+
+  // Accumulate smooth vertex normals over continuous patches.
+  for (let r = 0; r < R_SEGS; r++) {
+    for (let a = 0; a < A_SEGS; a++) {
+      accumulateQuadNormals(outer[r][a], outer[r + 1][a], outer[r + 1][a + 1], outer[r][a + 1])
+      accumulateQuadNormals(inner[r][a], inner[r][a + 1], inner[r + 1][a + 1], inner[r + 1][a])
+    }
+  }
+  for (let a = 0; a < A_SEGS; a++) {
+    accumulateQuadNormals(inner[R_SEGS][a], inner[R_SEGS][a + 1], rim[a + 1], rim[a])
+    accumulateQuadNormals(rim[a], rim[a + 1], outer[R_SEGS][a + 1], outer[R_SEGS][a])
+  }
+
+  const pos: number[] = []
+  const nor: number[] = []
+  const col: number[] = []
+  const aoArr: number[] = []
+  const glow: number[] = []
+  const volArr: number[] = []
+
+  // Emit outer hillside shell, inner tunnel vault, and beveled front rim.
+  for (let r = 0; r < R_SEGS; r++) {
+    for (let a = 0; a < A_SEGS; a++) {
+      emitSmoothQuad(pos, nor, col, aoArr, glow, volArr, outer[r][a], outer[r + 1][a], outer[r + 1][a + 1], outer[r][a + 1])
+      emitSmoothQuad(pos, nor, col, aoArr, glow, volArr, inner[r][a], inner[r][a + 1], inner[r + 1][a + 1], inner[r + 1][a])
+    }
+  }
+  for (let a = 0; a < A_SEGS; a++) {
+    emitSmoothQuad(pos, nor, col, aoArr, glow, volArr, inner[R_SEGS][a], inner[R_SEGS][a + 1], rim[a + 1], rim[a])
+    emitSmoothQuad(pos, nor, col, aoArr, glow, volArr, rim[a], rim[a + 1], outer[R_SEGS][a + 1], outer[R_SEGS][a])
+  }
+
+  // Solid recessed rear bulkhead sealing upstream behind `p0` (`+Z` forward normals).
+  let minBackFloor = Math.min(-2.5, inner[0][0].y, inner[0][A_SEGS].y)
+  for (const lz of [-cave.depthBack * 0.38, 0, Math.min(1.5, cave.depthFront * 0.5)]) {
+    for (const lx of [-cave.halfWidth, 0, cave.halfWidth]) {
+      minBackFloor = Math.min(minBackFloor, sampleLocalTerrain(lx, lz).groundY - 2.5)
+    }
+  }
+  const rearVol = sampleLocalTerrain(0, -cave.depthBack * 0.42).vol
+  const rearHub = makeNode(
+    0,
+    Math.min(1.8, cave.archHeight * 0.32),
+    -cave.depthBack * 0.45,
+    deepDark.clone(),
+    0.14,
+    cave.hot ? 0.95 : 0,
+    rearVol,
+  )
+  for (let a = 0; a < A_SEGS; a++) {
+    emitFlatTri(pos, nor, col, aoArr, glow, volArr, rearHub, inner[0][a + 1], inner[0][a])
+  }
+  const footY = Math.min(minBackFloor, inner[0][0].y - 0.5, inner[0][A_SEGS].y - 0.5)
+  const footL = makeNode(inner[0][0].x, footY, inner[0][0].z, rearHub.c, 0.14, rearHub.g, inner[0][0].vol)
+  const footR = makeNode(inner[0][A_SEGS].x, footY, inner[0][A_SEGS].z, rearHub.c, 0.14, rearHub.g, inner[0][A_SEGS].vol)
+  emitFlatTri(pos, nor, col, aoArr, glow, volArr, footL, footR, rearHub)
+  emitFlatTri(pos, nor, col, aoArr, glow, volArr, inner[0][0], footL, rearHub)
+  emitFlatTri(pos, nor, col, aoArr, glow, volArr, footR, inner[0][A_SEGS], rearHub)
+
+  for (let i = 0; i < pos.length; i++) {
+    if (!Number.isFinite(pos[i])) pos[i] = 0
+    if (!Number.isFinite(nor[i])) nor[i] = i % 3 === 1 ? 1 : 0
+    if (!Number.isFinite(col[i])) col[i] = 0.3
+  }
+  for (let i = 0; i < aoArr.length; i++) {
+    if (!Number.isFinite(aoArr[i])) aoArr[i] = 1
+    if (!Number.isFinite(glow[i])) glow[i] = 0
+    const v = volArr[i]
+    volArr[i] = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0
+  }
+
+  const g = new THREE.BufferGeometry()
+  g.name = 'spring-cave-hood'
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+  g.setAttribute('caveAO', new THREE.Float32BufferAttribute(aoArr, 1))
+  g.setAttribute('caveGlow', new THREE.Float32BufferAttribute(glow, 1))
+  g.setAttribute('volcanic', new THREE.Float32BufferAttribute(volArr, 1))
+  g.computeBoundingBox()
+  g.computeBoundingSphere()
+  return g
+}
+
+export class SpringCaves implements System {
+  private readonly group = new THREE.Group()
+  private readonly material: THREE.MeshStandardNodeMaterial
+  private readonly lavaGlow = uniform(1)
+  private readonly clock = uniform(0)
+  private readonly entries: CaveEntry[] = []
+  private drawDistance = 1600
+  private enabled: boolean = Boolean(worldSpringCaves.value)
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly world: RAPIER.World,
+    private readonly sampler: HeightSampler,
+    private readonly camera?: THREE.Camera,
+    private readonly look?: TerrainMaterial,
+  ) {
+    this.group.name = 'spring-caves'
+    this.group.visible = this.enabled
+
+    const p = positionWorld
+    const grain = float(0.94)
+      .add(mx_noise_float(p.mul(0.55)).mul(0.08))
+      .add(mx_noise_float(p.mul(1.6)).mul(0.04))
+
+    const mat = new THREE.MeshStandardNodeMaterial({
+      vertexColors: !look,
+      roughness: 0.92,
+      metalness: 0,
+    })
+    const ao = attribute<'float'>('caveAO', 'float')
+    const volcanic = attribute<'float'>('volcanic', 'float')
+    mat.colorNode = look
+      ? look.groundColour(p, normalGeometry.y, volcanic).mul(ao).mul(grain)
+      : attribute<'vec3'>('color', 'vec3').mul(ao).mul(grain)
+    mat.emissiveNode = vec3(1.25, 0.28, 0.03)
+      .mul(attribute<'float'>('caveGlow', 'float'))
+      .mul(this.lavaGlow)
+      .mul(sin(this.clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94))
+    applyCurve(mat)
+    this.material = mat
+
+    scene.add(this.group)
+    this.rebuild()
+  }
+
+  setDrawDistance(metres: number): void {
+    this.drawDistance = metres
+  }
+
+  private clear(): void {
+    for (const entry of this.entries) {
+      this.group.remove(entry.mesh)
+      entry.mesh.geometry.dispose()
+      retire(entry.mesh)
+      for (const c of entry.colliders) {
+        if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
+      }
+    }
+    this.entries.length = 0
+  }
+
+  rebuild(): void {
+    this.clear()
+    const caves = this.sampler.data.caves ?? []
+    if (!caves.length) return
+
+    const d = this.sampler.data
+    const line = d.settings.snowLine
+    const snowHeight = line >= 2 ? 1e6 : d.layout.summitHeight * line
+    const lookIdx = d.settings.look
+    this.enabled = Boolean(worldSpringCaves.value)
+    this.group.visible = this.enabled
+
+    for (const c of caves) {
+      const geometry = buildCaveHoodGeometry(c, this.sampler, lookIdx, snowHeight)
+      const mesh = new THREE.Mesh(geometry, this.material)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.name = 'spring-cave'
+      const yaw = Math.atan2(c.dirX, c.dirZ)
+      mesh.rotation.y = yaw
+      mesh.position.set(c.x, c.y, c.z)
+      this.group.add(mesh)
+
+      // Primitive Rapier cuboids for side buttresses, overhead roof arch, and rear chamber bulkhead.
+      const qHalf = Math.sin(yaw * 0.5)
+      const qW = Math.cos(yaw * 0.5)
+      const cosY = Math.cos(yaw)
+      const sinY = Math.sin(yaw)
+
+      const lenHalf = (c.depthFront + 1.2) * 0.5
+      const centerLz = (c.depthFront - 1.2) * 0.5
+      const sideHx = c.wallThick * 0.5
+      const sideLx = c.halfWidth + sideHx - 0.15
+      const bedMin = Math.min(-2.5, this.sampler.heightAt(c.x, c.z) - c.y - 2.0)
+      const wallTop = c.archHeight + 0.5
+      const wallHy = (wallTop - bedMin) * 0.5
+      const wallLy = (wallTop + bedMin) * 0.5
+
+      const roofHy = Math.max(1.0, c.roofThick * 0.5)
+      const roofLy = c.archHeight - 0.35 + roofHy
+
+      const specs = [
+        { lx: -sideLx, ly: wallLy, lz: centerLz, hx: sideHx, hy: wallHy, hz: lenHalf },
+        { lx: sideLx, ly: wallLy, lz: centerLz, hx: sideHx, hy: wallHy, hz: lenHalf },
+        { lx: 0, ly: roofLy, lz: centerLz, hx: c.halfWidth + sideHx, hy: roofHy, hz: lenHalf },
+        { lx: 0, ly: wallLy, lz: -0.8, hx: c.halfWidth + sideHx, hy: wallHy, hz: 1.4 },
+      ]
+
+      const colliders: PlacedCollider[] = []
+      for (const spec of specs) {
+        const ox = spec.lx * cosY + spec.lz * sinY
+        const oz = -spec.lx * sinY + spec.lz * cosY
+        const desc = RAPIER.ColliderDesc.cuboid(spec.hx, spec.hy, spec.hz)
+          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+          .setFriction(0.8)
+          .setRotation({ x: 0, y: qHalf, z: 0, w: qW })
+          .setTranslation(c.x + ox, c.y + spec.ly, c.z + oz)
+        const collider = this.world.createCollider(desc)
+        collider.setEnabled(this.enabled)
+        colliders.push({ collider, ox, oy: spec.ly, oz })
+      }
+
+      this.entries.push({
+        placement: c,
+        mesh,
+        colliders,
+        colTileX: c.x,
+        colTileZ: c.z,
+      })
+    }
+    this.place()
+  }
+
+  private syncEnabled(): boolean {
+    const enabled = Boolean(worldSpringCaves.value)
+    if (enabled === this.enabled) return enabled
+    this.enabled = enabled
+    this.group.visible = enabled
+    for (const entry of this.entries) {
+      for (const c of entry.colliders) {
+        if (c.collider.isValid()) c.collider.setEnabled(enabled)
+      }
+    }
+    return enabled
+  }
+
+  /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`). */
+  syncColliders(px: number, pz: number): void {
+    this.syncEnabled()
+    if (!this.entries.length) return
+    const size = this.sampler.data.size
+    for (const entry of this.entries) {
+      const m = entry.placement
+      const wx = nearestImage(m.x, px, size)
+      const wz = nearestImage(m.z, pz, size)
+      if (wx === entry.colTileX && wz === entry.colTileZ) continue
+      entry.colTileX = wx
+      entry.colTileZ = wz
+      for (const c of entry.colliders) {
+        if (c.collider.isValid()) c.collider.setTranslation({ x: wx + c.ox, y: m.y + c.oy, z: wz + c.oz })
+      }
+    }
+  }
+
+  private place(): void {
+    if (!this.entries.length || !this.camera) return
+    const cam = this.camera.position
+    const size = this.sampler.data.size
+    for (const entry of this.entries) {
+      const c = entry.placement
+      const wx = nearestImage(c.x, cam.x, size)
+      const wz = nearestImage(c.z, cam.z, size)
+      entry.mesh.position.set(wx, c.y, wz)
+      const dist = Math.hypot(wx - cam.x, wz - cam.z)
+      entry.mesh.visible = this.enabled
+        && dist <= this.drawDistance + c.clearRadius
+        && !overHorizon(wx, wz, c.clearRadius + 6, c.y + c.archHeight + c.roofThick + 12)
+    }
+  }
+
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    for (const entry of this.entries) yield entry.mesh
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
+  }
+
+  update(dt: number): void {
+    this.clock.value += dt
+    this.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))
+    this.syncEnabled()
+    this.place()
+  }
+
+  dispose(): void {
+    this.clear()
+    this.material.dispose()
+    this.scene.remove(this.group)
+  }
+}

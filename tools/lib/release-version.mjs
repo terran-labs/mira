@@ -143,7 +143,7 @@ export function parseHistory(text, used = []) {
     }
     const sameDay = prev && prev.parsed.yy === v.yy && prev.parsed.month === v.month && prev.parsed.day === v.day
     let expected = sameDay ? prev.parsed.build + 1 : 0
-    const tagOf = (build) => `v${v.yy}.${v.month}.${String(v.day).padStart(2, '0')}${String(build).padStart(2, '0')}`
+    const tagOf = (build) => `v${formatVersion({ yy: v.yy, month: v.month, day: v.day, build })}`
     while (taken.has(tagOf(expected)) && expected < v.build) expected++
     if (v.build !== expected) throw new Error(`${where}: ${v.tag} should be build ${String(expected).padStart(2, '0')} of its day`)
     rows.push({ version: v.tag, milestone, commit, time, channel, preview: preview === 'yes', parsed: v, hour: Number(when[4]), minute: Number(when[5]) })

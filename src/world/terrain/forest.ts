@@ -93,6 +93,7 @@ export const forestPass: TerrainPass = {
     const lake = data.lava.lake
     const monument = data.monument
     const monR2 = monument ? (monument.radius + 6) * (monument.radius + 6) : 0
+    const caves = data.caves ?? []
     const n = { x: 0, y: 0, z: 0 }
     const out: number[] = []
     const cells = Math.floor(data.size / SPACING)
@@ -114,6 +115,15 @@ export const forestPass: TerrainPass = {
           const mdx = wrapDelta(x, monument.x, data.size)
           const mdz = wrapDelta(z, monument.z, data.size)
           if (mdx * mdx + mdz * mdz < monR2) continue
+        }
+        if (caves.length) {
+          let inCave = false
+          for (const c of caves) {
+            const cdx = wrapDelta(x, c.x, data.size)
+            const cdz = wrapDelta(z, c.z, data.size)
+            if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) { inCave = true; break }
+          }
+          if (inCave) continue
         }
         const roll = unit(h >>> 20)
         const pick = unit(h2 >>> 10)

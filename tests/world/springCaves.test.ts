@@ -1,0 +1,199 @@
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { initPhysics, RAPIER, createWorld } from '../../src/core/physics'
+import { TREE_STRIDE } from '../../src/world/terrain/forest'
+import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain } from '../../src/world/terrain/generate'
+import { distanceToPolyline } from '../../src/world/terrain/raster'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { buildCaveHoodGeometry, SpringCaves } from '../../src/world/terrain/SpringCaves'
+import { worldSpringCaves } from '../../src/world/terrain/springCaveLayout'
+import { applyPlanet } from '../../src/world/planets'
+import { params } from '../../shared/params'
+import { wrapDelta } from '../../shared/wrap'
+import { sharedTerrain } from './sharedTerrain'
+
+beforeAll(initPhysics)
+afterEach(() => {
+  applyPlanet('volcanic', 1)
+  params.set(worldSpringCaves.def.id, worldSpringCaves.def.default)
+})
+
+const TEST_BIOMES = ['volcanic', 'alpine', 'desert', 'archipelago', 'ice', 'badlands', 'swamp', 'obsidian'] as const
+
+describe('mountain spring caves (#132)', () => {
+  it('deterministically places caves on wet/volcanic river springs and places none on dry worlds', () => {
+    let biomesWithCaves = 0
+    for (const biome of TEST_BIOMES) {
+      applyPlanet(biome, 1)
+      const settings = currentTerrainSettings()
+      const a = sharedTerrain(1, settings)
+      const b = generateTerrain(1, settings)
+      expect(a.caves).toEqual(b.caves)
+      if ((a.caves?.length ?? 0) > 0) biomesWithCaves++
+      for (const c of a.caves ?? []) {
+        expect([c.x, c.y, c.z, c.surfaceY, c.frontSurfaceY, c.dirX, c.dirZ, c.halfWidth, c.archHeight, c.depthBack, c.depthFront]).toSatisfy(
+          (vals: number[]) => vals.every(Number.isFinite),
+        )
+        expect(c.halfWidth).toBeGreaterThan(4.5)
+        expect(c.archHeight).toBeGreaterThan(5.0)
+        expect(c.depthFront).toBeGreaterThan(2.0)
+        expect(c.clearRadius).toBeGreaterThan(c.halfWidth)
+        // Must sit at a non-overflow river source.
+        const matchingRiver = a.lava.rivers.find((r) => !r.overflow && Math.hypot(r.points[0].x - c.x, r.points[0].z - c.z) < 0.01)
+        expect(matchingRiver).toBeTruthy()
+      }
+    }
+    expect(biomesWithCaves).toBeGreaterThanOrEqual(4)
+
+    applyPlanet('moon', 1)
+    const moon = sharedTerrain(1, currentTerrainSettings())
+    expect(moon.caves).toEqual([])
+  })
+
+  it('respects road, spawn, caldera, and neighbor clearances and keeps alcove floors valid for river drape and localSafety', () => {
+    for (const biome of ['volcanic', 'alpine', 'archipelago'] as const) {
+      for (const seed of [1, 3]) {
+        applyPlanet(biome, seed)
+        const settings = currentTerrainSettings()
+        const d = sharedTerrain(seed, settings)
+        const withoutCaves = generateTerrain(seed, settings, {
+          passes: defaultPasses().filter((p) => p.name !== 'springCaves'),
+        })
+        const s = new HeightSampler(d)
+        const sBefore = new HeightSampler(withoutCaves)
+        const caves = d.caves ?? []
+        for (let i = 0; i < caves.length; i++) {
+          const c = caves[i]
+          const ground = s.heightAt(c.x, c.z)
+          expect(ground).toBeLessThan(c.surfaceY)
+          // No grid cell in the cave's footprint is carved below `min(before, floorY)` of nearby caves.
+          const minNearbyFloor = caves.reduce(
+            (minY, o) => (Math.hypot(o.x - c.x, o.z - c.z) < 60 ? Math.min(minY, o.y) : minY),
+            c.y,
+          )
+          const half = d.size / 2
+          const cix = Math.max(0, Math.min(d.resolution - 1, Math.round((c.x + half) / d.cell)))
+          const ciz = Math.max(0, Math.min(d.resolution - 1, Math.round((c.z + half) / d.cell)))
+          for (let dz = -3; dz <= 3; dz++) {
+            for (let dx = -3; dx <= 3; dx++) {
+              const ix = Math.max(0, Math.min(d.resolution - 1, cix + dx))
+              const iz = Math.max(0, Math.min(d.resolution - 1, ciz + dz))
+              const idx = iz * d.resolution + ix
+              expect(d.heights[idx]).toBeLessThanOrEqual(withoutCaves.heights[idx] + 1e-5)
+              expect(d.heights[idx]).toBeGreaterThanOrEqual(Math.min(withoutCaves.heights[idx], minNearbyFloor) - 1e-4)
+            }
+          }
+
+          if (d.lava.lake) {
+            expect(Math.hypot(c.x - d.lava.lake.x, c.z - d.lava.lake.z)).toBeGreaterThanOrEqual(d.lava.lake.radius + 20)
+          }
+          for (const pad of d.layout.spawns) {
+            expect(Math.hypot(c.x - pad.x, c.z - pad.z)).toBeGreaterThanOrEqual(SPAWN_BLEND_RADIUS + 16)
+          }
+          for (const road of d.roads) {
+            expect(distanceToPolyline(road.points, road.closed, c.x, c.z)).toBeGreaterThanOrEqual(ROAD_FLAT_HALF + ROAD_SHOULDER + 2.5)
+          }
+          for (let j = i + 1; j < caves.length; j++) {
+            expect(Math.hypot(c.x - caves[j].x, c.z - caves[j].z)).toBeGreaterThanOrEqual(29.5)
+          }
+        }
+      }
+    }
+  })
+
+  it('clears trees and shrubs outside each cave clearing radius', () => {
+    for (const biome of ['volcanic', 'alpine', 'archipelago', 'desert'] as const) {
+      applyPlanet(biome, 1)
+      const d = generateTerrain(1, { ...currentTerrainSettings(), treeCover: 1 })
+      const caves = d.caves ?? []
+      if (!caves.length) continue
+      for (let i = 0; i < d.trees.length; i += TREE_STRIDE) {
+        const tx = d.trees[i]
+        const tz = d.trees[i + 2]
+        for (const c of caves) {
+          const dist = Math.hypot(wrapDelta(tx, c.x, d.size), wrapDelta(tz, c.z, d.size))
+          expect(dist).toBeGreaterThanOrEqual(c.clearRadius - 0.05)
+        }
+      }
+    }
+  })
+
+  it('builds finite rock hood geometry, exposes precompile hooks, wraps Rapier colliders across seams, and toggles cleanly', () => {
+    applyPlanet('volcanic', 1)
+    const d = sharedTerrain(1, currentTerrainSettings())
+    const caves = d.caves ?? []
+    expect(caves.length).toBeGreaterThan(0)
+    const sampler = new HeightSampler(d)
+    const cave = caves[0]
+
+    const geom = buildCaveHoodGeometry(cave, sampler, d.settings.look, 1e6)
+    const pos = geom.getAttribute('position')
+    const nor = geom.getAttribute('normal')
+    const col = geom.getAttribute('color')
+    const ao = geom.getAttribute('caveAO')
+    const glow = geom.getAttribute('caveGlow')
+    const vol = geom.getAttribute('volcanic')
+    expect(pos.count).toBeGreaterThan(200)
+    expect(ao).toBeTruthy()
+    expect(vol).toBeTruthy()
+    expect(vol.count).toBe(pos.count)
+    for (let i = 0; i < pos.count * 3; i++) {
+      expect(Number.isFinite(pos.array[i])).toBe(true)
+      expect(Number.isFinite(nor.array[i])).toBe(true)
+      expect(Number.isFinite(col.array[i])).toBe(true)
+    }
+    for (let i = 0; i < ao.count; i++) {
+      expect(Number.isFinite(ao.array[i])).toBe(true)
+    }
+    for (let i = 0; i < glow.count; i++) {
+      expect(Number.isFinite(glow.array[i])).toBe(true)
+    }
+    for (let i = 0; i < vol.count; i++) {
+      expect(Number.isFinite(vol.array[i])).toBe(true)
+      expect(vol.array[i]).toBeGreaterThanOrEqual(0)
+      expect(vol.array[i]).toBeLessThanOrEqual(1)
+    }
+    geom.dispose()
+
+    const scene = new THREE.Scene()
+    const world = createWorld(9.81)
+    const cam = new THREE.PerspectiveCamera()
+    cam.position.set(cave.x, cave.y + 4, cave.z + 20)
+    const sys = new SpringCaves(scene, world, sampler, cam)
+    try {
+      const pre = [...sys.precompileMeshes()]
+      const preQ = [...sys.precompileQualityMeshes()]
+      expect(pre.length).toBe(caves.length)
+      expect(preQ.length).toBe(caves.length)
+
+      world.step()
+      // Overhead ray outside cave mouth hits the solid rock roof cuboid above the cave stream floor.
+      const frontX = cave.x + cave.dirX * (cave.depthFront * 0.45)
+      const frontZ = cave.z + cave.dirZ * (cave.depthFront * 0.45)
+      const roofHit = world.castRay(new RAPIER.Ray({ x: frontX, y: cave.y + cave.archHeight + 8, z: frontZ }, { x: 0, y: -1, z: 0 }), 30, true)
+      expect(roofHit).not.toBeNull()
+      const hitY = cave.y + cave.archHeight + 8 - roofHit!.timeOfImpact
+      expect(hitY).toBeGreaterThan(cave.y + cave.archHeight - 0.5)
+
+      // Crossing the world wrap seam shifts colliders by an exact whole tile.
+      const wrappedX = cave.x + d.size
+      const wrappedZ = cave.z - d.size
+      sys.syncColliders(wrappedX, wrappedZ)
+      world.step()
+      const wrapHit = world.castRay(new RAPIER.Ray({ x: frontX + d.size, y: cave.y + cave.archHeight + 8, z: frontZ - d.size }, { x: 0, y: -1, z: 0 }), 30, true)
+      expect(wrapHit).not.toBeNull()
+
+      // Live disable turns off group visibility and Rapier colliders cleanly.
+      params.set(worldSpringCaves.def.id, false)
+      sys.syncColliders(wrappedX, wrappedZ)
+      world.step()
+      const offHit = world.castRay(new RAPIER.Ray({ x: frontX + d.size, y: cave.y + cave.archHeight + 8, z: frontZ - d.size }, { x: 0, y: -1, z: 0 }), 30, true)
+      expect(offHit).toBeNull()
+    } finally {
+      sys.dispose()
+      world.free()
+    }
+  })
+})

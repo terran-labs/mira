@@ -1,6 +1,7 @@
 /**
  * Terrain render geometry: the grid split into square chunks, each with three levels of
- * detail (every sample, every 2nd, every 4th) chosen by distance from the camera.
+ * detail (every sample, every 2nd, every 4th) chosen by distance from the camera weighted
+ * by each chunk's geometric error.
  *
  *  - Chunks let the camera and the shadow pass frustum cull most of the world.
  *  - Levels share one vertex buffer per chunk and differ only in their index buffer, so
@@ -8,8 +9,11 @@
  *  - Neighbouring chunks at different levels leave cracks along their shared edge. Each
  *    chunk hangs a skirt (a strip of vertical triangles, both windings) from its border
  *    to hide them, which is simpler than stitching edges and costs a few hundred triangles.
- *  - The full level uses Rapier's triangle split, so up close the visible surface is the
- *    collided surface. Coarser levels are only used beyond LOD_NEAR.
+ *  - At the full level (`stride = 1`), drivable ground and roads use Rapier's fixed
+ *    anti-diagonal split so visible surface and collision agree. Strictly non-drivable
+ *    steep cliff cells (> ~42 deg, clear of roads) flip to the contour-aligned diagonal
+ *    when it reduces sawtooth error. Coarser levels use error-scaled distances beyond
+ *    `LOD_NEAR` so cliffs stay crisp while flat plains coarsen earlier.
  *  - The world wraps. Each chunk is drawn once, at whichever image of it (the tile repeats
  *    every `size` metres) is nearest the camera, so the 8 x 8 chunks always surround the
  *    camera and there is ground in every direction. The shift is a whole tile, so it is
@@ -17,9 +21,11 @@
  */
 import * as THREE from 'three/webgpu'
 import { longFrames } from '../../core/longFrames'
+import { defineParam } from '../../../shared/params'
 import { wrapCoord } from '../../../shared/wrap'
 import { overHorizon } from '../curve'
 import type { TerrainData } from './generate'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 
 /** Cells per chunk side. 512 cells / 64 = 8 x 8 chunks. */
 export const CHUNK_CELLS = 64
@@ -31,6 +37,27 @@ export const LOD_NEAR = 250
 export const LOD_FAR = 900
 /** How far skirts hang below the border, enough to cover the worst crack on a steep flank. */
 const SKIRT_DEPTH = 15
+
+/** Cell normal-Y threshold below which a cliff (> ~42 deg) may adapt its diagonal split. */
+const CLIFF_FLIP_NY = 0.74
+/** Minimum metre advantage needed to flip a cliff diagonal, keeping planar cells Rapier-exact. */
+const CLIFF_FLIP_HYST = 0.15
+/** Minimum distance from any road centreline before diagonal adaptation is permitted. */
+const CLIFF_ROAD_CLEAR = ROAD_FLAT_HALF + ROAD_SHOULDER + 2
+/** Minimum floor references for RMS+peak chunk error calibration across worlds. */
+const MIN_REF_ERR1 = 0.8
+const MIN_REF_ERR2 = 2.0
+
+export const terrainLodError = defineParam({
+  id: 'terrain.lodError',
+  label: 'Terrain: error-metric cliff detail',
+  group: 'Terrain',
+  scope: 'client',
+  default: 1,
+  min: 0,
+  max: 2,
+  step: 0.1,
+})
 
 export interface TriangleStats {
   /** Triangles in the visible chunks at their current levels. */
@@ -86,7 +113,55 @@ function chunkIndices(cells: number, stride: number): Uint32Array {
   return new Uint32Array(out)
 }
 
-function fillChunk(geometry: THREE.BufferGeometry, data: TerrainData, x0: number, z0: number, cells: number): void {
+/** RMS + 5% peak vertical deviation (m) of the coarser `stride` mesh vs the full grid. */
+function chunkErrorMetric(P: Float32Array, cells: number, stride: number): number {
+  if (cells < stride || stride <= 1) return 0
+  const v = cells + 1
+  let worst = 0
+  let sumSq = 0
+  let count = 0
+  for (let mz = 0; mz + stride <= cells; mz += stride) {
+    for (let mx = 0; mx + stride <= cells; mx += stride) {
+      const i00 = mz * v + mx
+      const h00 = P[i00 * 3 + 1]
+      const h10 = P[(i00 + stride) * 3 + 1]
+      const h01 = P[(i00 + stride * v) * 3 + 1]
+      const h11 = P[(i00 + stride * v + stride) * 3 + 1]
+      for (let dz = 0; dz <= stride; dz++) {
+        const fz = dz / stride
+        const row = (mz + dz) * v + mx
+        for (let dx = 0; dx <= stride; dx++) {
+          if ((dx === 0 || dx === stride) && (dz === 0 || dz === stride)) continue
+          const fx = dx / stride
+          const approx = fx + fz <= 1
+            ? h00 + (h10 - h00) * fx + (h01 - h00) * fz
+            : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
+          const diff = Math.abs(P[(row + dx) * 3 + 1] - approx)
+          if (diff > worst) worst = diff
+          sumSq += diff * diff
+          count++
+        }
+      }
+    }
+  }
+  return count > 0 ? Math.sqrt(sumSq / count) + 0.05 * worst : 0
+}
+
+interface ChunkMetrics {
+  err1: number
+  err2: number
+  hasRoad: boolean
+}
+
+function fillChunk(
+  geometry: THREE.BufferGeometry,
+  data: TerrainData,
+  x0: number,
+  z0: number,
+  cells: number,
+  level0Index: THREE.BufferAttribute,
+  flipped: Uint8Array,
+): ChunkMetrics {
   const n = data.resolution
   const h = data.heights
   const c = data.cell
@@ -99,6 +174,8 @@ function fillChunk(geometry: THREE.BufferGeometry, data: TerrainData, x0: number
   const N = nor.array as Float32Array
   const V = vol.array as Float32Array
   const RD = road.array as Float32Array
+  const roadEdge = ROAD_FLAT_HALF + ROAD_SHOULDER
+  let hasRoad = false
   const copy = (to: number, from: number, dy: number) => {
     P[to * 3] = P[from * 3]
     P[to * 3 + 1] = P[from * 3 + 1] - dy
@@ -132,7 +209,9 @@ function fillChunk(geometry: THREE.BufferGeometry, data: TerrainData, x0: number
       N[k * 3 + 1] = inv
       N[k * 3 + 2] = -dz * inv
       V[k] = data.volcanic[i]
-      RD[k] = data.roadDist[i]
+      const rd = data.roadDist[i]
+      RD[k] = rd
+      if (rd < roadEdge) hasRoad = true
     }
   }
   const v = cells + 1
@@ -143,12 +222,65 @@ function fillChunk(geometry: THREE.BufferGeometry, data: TerrainData, x0: number
     copy(skirtBase + 2 * v + j, j * v, SKIRT_DEPTH)
     copy(skirtBase + 3 * v + j, j * v + cells, SKIRT_DEPTH)
   }
+
+  // Steep-only adaptive diagonal split on non-drivable cliff cells (stride 1).
+  const idxArr = level0Index.array as Uint32Array
+  const inv2c = 0.5 / c
+  let pIdx = 0
+  let cellIdx = 0
+  for (let z = 0; z < cells; z++) {
+    for (let x = 0; x < cells; x++, cellIdx++) {
+      const a = z * v + x
+      const b = a + 1
+      const cIdx = a + v
+      const e = cIdx + 1
+      const h00 = P[a * 3 + 1]
+      const h10 = P[b * 3 + 1]
+      const h01 = P[cIdx * 3 + 1]
+      const h11 = P[e * 3 + 1]
+      const gx = (h10 - h00 + (h11 - h01)) * inv2c
+      const gz = (h01 - h00 + (h11 - h10)) * inv2c
+      const cellNy = 1 / Math.sqrt(gx * gx + 1 + gz * gz)
+      const clearOfRoad = RD[a] > CLIFF_ROAD_CLEAR
+        && RD[b] > CLIFF_ROAD_CLEAR
+        && RD[cIdx] > CLIFF_ROAD_CLEAR
+        && RD[e] > CLIFF_ROAD_CLEAR
+      const flip = cellNy < CLIFF_FLIP_NY
+        && clearOfRoad
+        && Math.abs(h00 - h11) + CLIFF_FLIP_HYST < Math.abs(h10 - h01)
+      if (flip) {
+        flipped[cellIdx] = 1
+        idxArr[pIdx++] = a
+        idxArr[pIdx++] = cIdx
+        idxArr[pIdx++] = e
+        idxArr[pIdx++] = a
+        idxArr[pIdx++] = e
+        idxArr[pIdx++] = b
+      } else {
+        flipped[cellIdx] = 0
+        idxArr[pIdx++] = a
+        idxArr[pIdx++] = cIdx
+        idxArr[pIdx++] = b
+        idxArr[pIdx++] = b
+        idxArr[pIdx++] = cIdx
+        idxArr[pIdx++] = e
+      }
+    }
+  }
+  level0Index.needsUpdate = true
+
   pos.needsUpdate = true
   nor.needsUpdate = true
   vol.needsUpdate = true
   road.needsUpdate = true
   geometry.computeBoundingBox()
   geometry.computeBoundingSphere()
+
+  return {
+    err1: chunkErrorMetric(P, cells, Math.min(2, cells)),
+    err2: chunkErrorMetric(P, cells, Math.min(4, cells)),
+    hasRoad,
+  }
 }
 
 interface Chunk {
@@ -158,6 +290,14 @@ interface Chunk {
   levels: THREE.Mesh[]
   /** The geometry whose attributes all levels share. */
   base: THREE.BufferGeometry
+  /** Per-chunk level-0 index buffer carrying steep-only adaptive cliff diagonals. */
+  level0Index: THREE.BufferAttribute
+  /** Compact cell bitmask (`1` = main diagonal `a-e`, `0` = Rapier anti-diagonal `b-c`). */
+  flipped: Uint8Array
+  /** Geometric error (m) vs stride 2 and stride 4, plus road presence for LOD selection. */
+  err1: number
+  err2: number
+  hasRoad: boolean
   /** Bounding box at the drawn image, used for culling stats and level of detail. */
   box: THREE.Box3
   level: number
@@ -185,7 +325,12 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
   const cells = Math.min(CHUNK_CELLS, cellsPerSide)
   if (cellsPerSide % cells !== 0) throw new Error(`terrain cells ${cellsPerSide} not a multiple of ${cells}`)
   const perSide = cellsPerSide / cells
-  const indices = STRIDES.map((s) => new THREE.BufferAttribute(chunkIndices(cells, Math.min(s, cells)), 1))
+  const baseLevel0Template = chunkIndices(cells, 1)
+  const sharedCoarse = [
+    null,
+    new THREE.BufferAttribute(chunkIndices(cells, Math.min(STRIDES[1], cells)), 1),
+    new THREE.BufferAttribute(chunkIndices(cells, Math.min(STRIDES[2], cells)), 1),
+  ] as const
   const chunks: Chunk[] = []
 
   for (let cz = 0; cz < perSide; cz++) {
@@ -197,15 +342,33 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       base.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(verts * 3), 3))
       base.setAttribute('volcanic', new THREE.BufferAttribute(new Float32Array(verts), 1))
       base.setAttribute('road', new THREE.BufferAttribute(new Float32Array(verts), 1))
+      const level0Index = new THREE.BufferAttribute(new Uint32Array(baseLevel0Template), 1)
+      const flipped = new Uint8Array(cells * cells)
+      const x0 = cx * cells
+      const z0 = cz * cells
+      const metrics = fillChunk(base, data, x0, z0, cells, level0Index, flipped)
       const chunk: Chunk = {
-        x0: cx * cells, z0: cz * cells, cells, levels: [], base, box: new THREE.Box3(), level: 0, ox: 0, oz: 0,
-        cx: -data.size / 2 + (cx + 0.5) * cells * data.cell, cz: -data.size / 2 + (cz + 0.5) * cells * data.cell,
+        x0,
+        z0,
+        cells,
+        levels: [],
+        base,
+        level0Index,
+        flipped,
+        err1: metrics.err1,
+        err2: metrics.err2,
+        hasRoad: metrics.hasRoad,
+        box: new THREE.Box3(),
+        level: 0,
+        ox: 0,
+        oz: 0,
+        cx: -data.size / 2 + (cx + 0.5) * cells * data.cell,
+        cz: -data.size / 2 + (cz + 0.5) * cells * data.cell,
       }
-      fillChunk(base, data, chunk.x0, chunk.z0, cells)
-      chunk.levels = indices.map((index, level) => {
+      chunk.levels = STRIDES.map((_, level) => {
         const g = level === 0 ? base : new THREE.BufferGeometry()
         if (level > 0) for (const name in base.attributes) g.setAttribute(name, base.attributes[name])
-        g.setIndex(index)
+        g.setIndex(level === 0 ? level0Index : sharedCoarse[level]!)
         g.boundingBox = base.boundingBox
         g.boundingSphere = base.boundingSphere
         const mesh = new THREE.Mesh(g, material)
@@ -222,6 +385,17 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       chunks.push(chunk)
     }
   }
+
+  let refErr1 = MIN_REF_ERR1
+  let refErr2 = MIN_REF_ERR2
+  const updateErrorRefs = () => {
+    const e1 = chunks.map((ch) => ch.err1).sort((a, b) => a - b)
+    const e2 = chunks.map((ch) => ch.err2).sort((a, b) => a - b)
+    const p = Math.min(chunks.length - 1, Math.floor(chunks.length * 0.6))
+    refErr1 = Math.max(MIN_REF_ERR1, e1[p] ?? 0)
+    refErr2 = Math.max(MIN_REF_ERR2, e2[p] ?? 0)
+  }
+  updateErrorRefs()
 
   const size = data.size
   /** Move a chunk to the image nearest (x, z). */
@@ -263,6 +437,11 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       const row = cells + 1, i = iz * row + ix
       const h00 = positions.getY(i), h10 = positions.getY(i + stride)
       const h01 = positions.getY(i + stride * row), h11 = positions.getY(i + stride * (row + 1))
+      if (stride === 1 && ch.flipped[iz * cells + ix] === 1) {
+        return fz >= fx
+          ? h00 + (h11 - h01) * fx + (h01 - h00) * fz
+          : h00 + (h10 - h00) * fx + (h11 - h10) * fz
+      }
       return fx + fz <= 1 ? h00 + (h10 - h00) * fx + (h01 - h00) * fz
         : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
     },
@@ -273,7 +452,10 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       for (const ch of chunks) {
         const spanStart = longFrames.start()
         try {
-          fillChunk(ch.base, next, ch.x0, ch.z0, ch.cells)
+          const metrics = fillChunk(ch.base, next, ch.x0, ch.z0, ch.cells, ch.level0Index, ch.flipped)
+          ch.err1 = metrics.err1
+          ch.err2 = metrics.err2
+          ch.hasRoad = metrics.hasRoad
           ch.box.copy(ch.base.boundingBox!).translate(new THREE.Vector3(ch.ox, 0, ch.oz))
           for (const m of ch.levels) {
             m.geometry.boundingBox = ch.base.boundingBox
@@ -284,12 +466,31 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         }
         yield
       }
+      updateErrorRefs()
     },
     updateLod(camera) {
+      const w = Math.max(0, Math.min(2, Number(terrainLodError.value)))
+      const nearFloor = Math.min(lodNear, 48)
       for (const ch of chunks) {
         place(ch, camera.x, camera.z)
         const d = ch.box.distanceToPoint(camera)
-        setLevel(ch, d < lodNear ? 0 : d < lodFar ? 1 : 2)
+        let effNear = lodNear
+        let effFar = lodFar
+        if (w > 0) {
+          const rawNearMul = Math.min(1.75, Math.max(ch.hasRoad ? 0.9 : 0.45, ch.err1 / refErr1))
+          const rawFarMul = Math.min(1.45, Math.max(ch.hasRoad ? 0.85 : 0.48, ch.err2 / refErr2))
+          const targetNear = Math.max(nearFloor, lodNear * rawNearMul)
+          const targetFar = Math.max(targetNear, lodFar * rawFarMul)
+          if (w <= 1) {
+            effNear = lodNear + (targetNear - lodNear) * w
+            effFar = Math.max(effNear, lodFar + (targetFar - lodFar) * w)
+          } else {
+            const extra = w - 1
+            effNear = Math.min(lodNear * 2.4, targetNear * (1 + extra * 0.4))
+            effFar = Math.max(effNear, Math.min(lodFar * 2.0, targetFar * (1 + extra * 0.35)))
+          }
+        }
+        setLevel(ch, d < effNear ? 0 : d < effFar ? 1 : 2)
         // On a round world, most chunks are behind the planet: do not draw those.
         const b = ch.box
         const hx = (b.max.x - b.min.x) / 2
@@ -312,8 +513,8 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       const out: TriangleStats = { drawn: 0, full: 0, levels: STRIDES.map(() => 0) }
       for (const ch of chunks) {
         if (frustum && !frustum.intersectsBox(ch.box)) continue
-        out.drawn += indices[ch.level].count / 3
-        out.full += indices[0].count / 3
+        out.drawn += ch.levels[ch.level].geometry.index!.count / 3
+        out.full += ch.levels[0].geometry.index!.count / 3
         out.levels[ch.level]++
       }
       return out

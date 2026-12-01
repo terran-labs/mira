@@ -1,0 +1,230 @@
+/**
+ * Seed-driven mountain spring cave layout and recessed heightfield alcove pass.
+ *
+ * Places rocky cavern mouths over selected non-overflow mountain spring origins (`data.lava.rivers`)
+ * and carves a U-shaped recessed floor alcove into `data.heights` down to the stream bed so
+ * `HeightSampler.heightAt`, Rapier HeightField physics, `Vehicle.localSafety()`, and `ChaseCamera`
+ * clearance all work natively inside the entrance.
+ *
+ * Pure TypeScript with zero Three.js or Rapier imports so generation matches identically across
+ * Web Workers, headless tests, and the server.
+ */
+import { defineParam } from '../../../shared/params'
+import { type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS } from './generate'
+import { RIVER_LAVA_DEPTH } from './lava'
+import { perlin, rng, smoothstep, subSeed } from './noise'
+import { distanceToPolyline, normalize2 } from './raster'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
+import { HeightSampler } from './sampler'
+import { KIND_VOLCANIC } from './settings'
+
+export const worldSpringCaves = defineParam({
+  id: 'world.springCaves',
+  label: 'Mountain spring caves',
+  group: 'World',
+  scope: 'world',
+  default: true as boolean,
+})
+
+export const worldSpringCaveGlow = defineParam({
+  id: 'world.springCaveGlow',
+  label: 'Lava cave inner glow',
+  group: 'World',
+  scope: 'world',
+  default: 1,
+  min: 0,
+  max: 2,
+  step: 0.1,
+})
+
+export interface SpringCavePlacement {
+  /** Spring origin (matches river.points[0] xz) in canonical tile metres. */
+  x: number
+  /** Carved cave floor elevation (`surfaceY - RIVER_LAVA_DEPTH`) in metres. */
+  y: number
+  z: number
+  /** Liquid surface elevation at `river.points[0]`. */
+  surfaceY: number
+  /** Liquid surface elevation near the front overhang lip (`+depthFront`). */
+  frontSurfaceY: number
+  /** Downstream unit vector in XZ (`p0 -> p2`). */
+  dirX: number
+  dirZ: number
+  /** Inner arch half-width at liquid height (m). */
+  halfWidth: number
+  /** Inner arch crown height above `y` (m). */
+  archHeight: number
+  /** Alcove depth behind `p0` into the mountainside (m). */
+  depthBack: number
+  /** Overhanging brow length downstream over the emerging stream (m). */
+  depthFront: number
+  /** Rock side buttress thickness (m). */
+  wallThick: number
+  /** Rock roof thickness at crown (m). */
+  roofThick: number
+  /** Clearing radius for trees and groundcover (m). */
+  clearRadius: number
+  /** True when the world's inland rivers are lava (`KIND_VOLCANIC`). */
+  hot: boolean
+  /** Deterministic sub-seed for craggy rock displacement. */
+  seed: number
+}
+
+const MAX_SPRING_CAVES = 6
+
+/** Seeded 3D Perlin noise used for faceted cave rock displacement. */
+export function caveReliefNoise(x: number, y: number, z: number, seed: number): number {
+  return perlin(x + y * 0.43, z - y * 0.37, seed)
+}
+
+/** Sample liquid surface height at downstream travel distance `dist` along `pts`. */
+function sampleSurfaceAlongRiver(pts: readonly { x: number; y: number; z: number }[], dist: number): number {
+  let acc = 0
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i]
+    const b = pts[i + 1]
+    const segLen = Math.hypot(b.x - a.x, b.z - a.z)
+    if (segLen < 1e-6) continue
+    if (acc + segLen >= dist) {
+      const t = Math.max(0, Math.min(1, (dist - acc) / segLen))
+      return Math.min(pts[0].y, a.y + (b.y - a.y) * t)
+    }
+    acc += segLen
+  }
+  return Math.min(pts[0].y, pts[pts.length - 1].y)
+}
+
+export const springCavesPass: TerrainPass = {
+  name: 'springCaves',
+  run(data: TerrainData): void {
+    if (data.settings.dry > 0 || data.lava.rivers.length === 0) {
+      data.caves = []
+      return
+    }
+    const s = new HeightSampler(data)
+    const half = data.size / 2
+    const lake = data.lava.lake
+    const hot = data.settings.kind === KIND_VOLCANIC
+    const roadClear = ROAD_FLAT_HALF + ROAD_SHOULDER + 3
+    const spawnClear = SPAWN_BLEND_RADIUS + 18
+    const caves: SpringCavePlacement[] = []
+
+    for (let ri = 0; ri < data.lava.rivers.length && caves.length < MAX_SPRING_CAVES; ri++) {
+      const r = data.lava.rivers[ri]
+      if (r.overflow || r.points.length < 4) continue
+      const p0 = r.points[0]
+      const p2 = r.points[2]
+      const [dirX, dirZ] = normalize2(p2.x - p0.x, p2.z - p0.z)
+      const caveSeed = subSeed(data.seed, 55 + ri * 7)
+      const next = rng(caveSeed)
+
+      const halfWidth = 5.3 + next() * 0.7
+      const archHeight = 5.8 + next() * 1.1
+      const depthBack = 6.8 + next() * 1.6
+      const depthFront = 2.6 + next() * 1.2
+      const wallThick = 4.2 + next() * 1.2
+      const roofThick = 2.4 + next() * 1.0
+
+      const floorY = p0.y - RIVER_LAVA_DEPTH
+      const backGround = s.heightAt(p0.x - dirX * 14, p0.z - dirZ * 14)
+      const frontGround = s.heightAt(p0.x + dirX * 12, p0.z + dirZ * 12)
+      if (backGround - floorY < 2.0 || backGround - frontGround < 2.5) continue
+
+      if (half - Math.max(Math.abs(p0.x), Math.abs(p0.z)) < 48) continue
+      if (lake && Math.hypot(p0.x - lake.x, p0.z - lake.z) < lake.radius + 22) continue
+      if (data.layout.spawns.some((pad) => Math.hypot(p0.x - pad.x, p0.z - pad.z) < spawnClear)) continue
+
+      const backX = p0.x - dirX * (depthBack + 4)
+      const backZ = p0.z - dirZ * (depthBack + 4)
+      const sideX = dirZ * (halfWidth + wallThick * 0.5)
+      const sideZ = -dirX * (halfWidth + wallThick * 0.5)
+      const checkPts: [number, number][] = [
+        [p0.x, p0.z],
+        [backX, backZ],
+        [p0.x + sideX, p0.z + sideZ],
+        [p0.x - sideX, p0.z - sideZ],
+      ]
+      let roadOk = true
+      for (const road of data.roads) {
+        for (const [qx, qz] of checkPts) {
+          if (distanceToPolyline(road.points, road.closed, qx, qz) < roadClear) {
+            roadOk = false
+            break
+          }
+        }
+        if (!roadOk) break
+      }
+      if (!roadOk) continue
+
+      if (caves.some((other) => Math.hypot(p0.x - other.x, p0.z - other.z) < 30)) continue
+
+      const frontSurfaceY = sampleSurfaceAlongRiver(r.points, depthFront)
+      const clearRadius = Math.max(halfWidth + wallThick + 3, Math.max(depthBack, depthFront) + 4)
+      caves.push({
+        x: p0.x,
+        y: floorY,
+        z: p0.z,
+        surfaceY: p0.y,
+        frontSurfaceY,
+        dirX,
+        dirZ,
+        halfWidth,
+        archHeight,
+        depthBack,
+        depthFront,
+        wallThick,
+        roofThick,
+        clearRadius,
+        hot,
+        seed: caveSeed,
+      })
+    }
+
+    // Carve a recessed U-shaped floor alcove into data.heights for each accepted cave.
+    const n = data.resolution
+    const cell = data.cell
+    const h = data.heights
+    const guardLo = ROAD_FLAT_HALF + ROAD_SHOULDER + 2
+    const guardHi = ROAD_FLAT_HALF + ROAD_SHOULDER + 10
+    for (const c of caves) {
+      const reach = Math.max(c.depthBack, c.depthFront) + c.halfWidth + c.wallThick + 8
+      const minIx = Math.max(0, Math.floor((c.x - reach + half) / cell))
+      const maxIx = Math.min(n - 1, Math.ceil((c.x + reach + half) / cell))
+      const minIz = Math.max(0, Math.floor((c.z - reach + half) / cell))
+      const maxIz = Math.min(n - 1, Math.ceil((c.z + reach + half) / cell))
+      const minLz = -(c.depthBack + 4.5)
+      const maxLz = c.depthFront + 2.5
+      const maxLx = c.halfWidth + 5.5
+
+      for (let iz = minIz; iz <= maxIz; iz++) {
+        const z = -half + iz * cell
+        const dz = z - c.z
+        const row = iz * n
+        for (let ix = minIx; ix <= maxIx; ix++) {
+          const x = -half + ix * cell
+          const dx = x - c.x
+          const lx = dx * c.dirZ - dz * c.dirX
+          const lz = dx * c.dirX + dz * c.dirZ
+          if (lz < minLz || lz > maxLz || Math.abs(lx) > maxLx) continue
+
+          const i = row + ix
+          const lat = smoothstep(c.halfWidth + 4.5, c.halfWidth * 0.72, Math.abs(lx))
+          const rear = smoothstep(-(c.depthBack + 4.0), -(c.depthBack - 1.2), lz)
+          const front = smoothstep(c.depthFront + 2.2, 0.8, lz)
+          const roadGuard = smoothstep(guardLo, guardHi, data.roadDist[i])
+          const mask = lat * rear * front * roadGuard
+          if (mask <= 0) continue
+
+          // Only carve downward to `c.y` (`surfaceY - RIVER_LAVA_DEPTH`) so stream drape and vehicle safety never break.
+          const target = h[i] + (c.y - h[i]) * mask
+          if (target < h[i]) h[i] = target
+
+          const dark = 0.65 * mask
+          if (dark > data.volcanic[i]) data.volcanic[i] = dark
+        }
+      }
+    }
+
+    data.caves = caves
+  },
+}

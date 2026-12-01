@@ -131,6 +131,7 @@ test('a bad history is rejected', () => {
   assert.throws(() => parseHistory([row('v26.11.1400', '14:00'), row('v26.11.1402', '15:00')].join('\n')), /should be build 01/)
   // Betas take their numbers for good, so production after them skips exactly those.
   assert.equal(parseHistory([row('v26.11.1400', '14:00'), row('v26.11.1403', '15:00')].join('\n'), ['v26.11.1401', 'v26.11.1402']).length, 2)
+  assert.equal(parseHistory('v26.12.102\tm\tabc1234\t2026-12-01 09:41 PST\tproduction\n', ['v26.12.100', 'v26.12.101', 'v26.12.102']).length, 1)
   assert.throws(() => parseHistory([row('v26.11.1400', '14:00'), row('v26.11.1403', '15:00')].join('\n'), ['v26.11.1401']), /should be build 02/)
   assert.throws(() => parseHistory([row('v26.11.1401', '14:00'), row('v26.11.1400', '15:00')].join('\n')), /should be build 00/)
   assert.throws(() => parseHistory([row('v26.11.1400', '14:00'), row('v26.11.1401', '13:00')].join('\n')), /earlier than/)
