@@ -111,6 +111,8 @@ export class ChatChannel {
       if (msg.reason === 'rate') {
         this.refusedUntil = this.now() + (msg.wait ?? 2) * 1000
         this.note('Slow down a little: one line every couple of seconds.')
+      } else if (msg.reason === 'muted') {
+        this.note('You are muted in this room.')
       } else this.note('The host has turned chat off for this room.')
       this.awaitingEcho = 0
       return true

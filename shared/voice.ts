@@ -37,12 +37,12 @@ export type VoiceEndReason = 'off' | 'full' | 'unavailable' | 'error' | 'reset' 
 /** Largest SDP the room accepts from a browser or forwards to one. An audio-only offer with
  *  eight subscriptions is a few kilobytes; this leaves room for churned transceivers. */
 export const MAX_VOICE_SDP_BYTES = 20_000
-/** Voice negotiation frames may exceed the ordinary JSON budget, up to this many characters. */
-export const MAX_VOICE_JSON_BYTES = MAX_VOICE_SDP_BYTES + 2_048
+/** Voice negotiation frames may exceed the ordinary JSON budget, up to this many characters (including JSON escapes). */
+export const MAX_VOICE_JSON_BYTES = MAX_VOICE_SDP_BYTES + 8_192
 /** Message types allowed the larger budget above. */
 export const VOICE_SDP_MESSAGES: ReadonlySet<string> = new Set(['voice-publish', 'voice-answer', 'voice-offer'])
-/** TURN credential lifetime the room asks for, seconds. Cloudflare allows 48 hours. */
-export const VOICE_TURN_TTL_S = 4 * 60 * 60
+/** TURN credential lifetime the room asks for, seconds. Refreshed before expiry while in voice. */
+export const VOICE_TURN_TTL_S = 30 * 60
 /** The browser asks for fresh TURN credentials this far into their lifetime. */
 export const VOICE_TURN_REFRESH = 0.75
 
@@ -55,6 +55,86 @@ function boundedText(value: unknown, maxBytes: number): value is string {
 /** An SDP from a browser: bounded, and shaped like a session description. */
 export function cleanSdp(value: unknown): string | null {
   return boundedText(value, MAX_VOICE_SDP_BYTES) && /^v=0\r?\n/.test(value) ? value : null
+}
+
+/**
+ * A browser's `voice-publish` SDP offer: exactly one `m=audio` section matching `mid`, offering
+ * Opus at 48 kHz, and clamped to mono 48 kbit/s (`b=AS:64`, `maxaveragebitrate=48000`, `stereo=0`)
+ * so a modified client cannot push high-bitrate video or stereo egress through the SFU.
+ */
+export function cleanPublishSdp(value: unknown, mid: string): string | null {
+  const sdp = cleanSdp(value)
+  if (!sdp || !mid) return null
+  const endsWithCrLf = sdp.endsWith('\r\n')
+  const endsWithLf = sdp.endsWith('\n')
+  const rawLines = sdp.split(/\r?\n/)
+  if (endsWithLf && rawLines.at(-1) === '') rawLines.pop()
+  let mediaIndex = -1
+  for (let i = 0; i < rawLines.length; i++) {
+    if (!rawLines[i].startsWith('m=')) continue
+    if (mediaIndex >= 0 || !rawLines[i].startsWith('m=audio ')) return null
+    mediaIndex = i
+  }
+  if (mediaIndex < 0) return null
+  const mediaLines = rawLines.slice(mediaIndex)
+  if (!mediaLines.some(line => line === `a=mid:${mid}`)) return null
+  const opusPts = new Set<string>()
+  for (const line of mediaLines) {
+    const match = /^a=rtpmap:(\d+)\s+opus\/48000(?:\/\d+)?$/i.exec(line)
+    if (match) opusPts.add(match[1])
+  }
+  if (!opusPts.size) return null
+
+  const out: string[] = []
+  let hasAs = false
+  let firstAttrAt = -1
+  const seenFmtp = new Set<string>()
+  for (let i = 0; i < rawLines.length; i++) {
+    let line = rawLines[i]
+    if (i > mediaIndex) {
+      if (firstAttrAt < 0 && line.startsWith('a=')) firstAttrAt = out.length
+      const asMatch = /^b=AS:(\d+)$/i.exec(line)
+      if (asMatch) {
+        hasAs = true
+        line = `b=AS:${Math.min(64, Number(asMatch[1]))}`
+      } else {
+        const fmtpMatch = /^a=fmtp:(\d+)\s+(.+)$/i.exec(line)
+        if (fmtpMatch && opusPts.has(fmtpMatch[1])) {
+          seenFmtp.add(fmtpMatch[1])
+          line = `a=fmtp:${fmtpMatch[1]} ${clampOpusFmtp(fmtpMatch[2])}`
+        }
+      }
+    }
+    out.push(line)
+  }
+  if (!hasAs) {
+    const at = firstAttrAt >= 0 ? firstAttrAt : out.length
+    out.splice(at, 0, 'b=AS:64')
+  }
+  for (const pt of opusPts) {
+    if (!seenFmtp.has(pt)) out.push(`a=fmtp:${pt} minptime=10;useinbandfec=1;stereo=0;sprop-stereo=0;maxaveragebitrate=48000`)
+  }
+  const joined = out.join('\r\n') + (endsWithCrLf || endsWithLf ? '\r\n' : '')
+  return encoder.encode(joined).length <= MAX_VOICE_SDP_BYTES ? joined : null
+}
+
+function clampOpusFmtp(params: string): string {
+  const parts = params.split(';').map(p => p.trim()).filter(Boolean)
+  const kept: string[] = []
+  let bitrate = 48_000
+  for (const part of parts) {
+    const eq = part.indexOf('=')
+    const key = (eq >= 0 ? part.slice(0, eq) : part).trim().toLowerCase()
+    const val = eq >= 0 ? Number(part.slice(eq + 1).trim()) : NaN
+    if (key === 'stereo' || key === 'sprop-stereo') continue
+    if (key === 'maxaveragebitrate') {
+      if (Number.isFinite(val) && val > 0) bitrate = Math.min(bitrate, Math.round(val))
+      continue
+    }
+    kept.push(part)
+  }
+  kept.push('stereo=0', 'sprop-stereo=0', `maxaveragebitrate=${bitrate}`)
+  return kept.join(';')
 }
 
 /** A media id as the browser reports it: short, printable. */

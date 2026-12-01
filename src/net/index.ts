@@ -324,6 +324,8 @@ export class NetClient implements System {
   readonly chat: ChatChannel
   private voice?: VoiceControl
   private voiceRoom = 0
+  private readonly listenerAbort = new AbortController()
+  private readonly offHooks: (() => void)[] = []
 
   /** A welcome into a room that offers voice: the control exists from then on, voice still off. */
   private async enterVoiceRoom(id: number) {
@@ -671,21 +673,23 @@ export class NetClient implements System {
       else this.onDisconnect()
     }
 
-    params.onChange((id, value, source) => this.onParamChange(id, value, source))
+    const { signal } = this.listenerAbort
+    this.offHooks.push(params.onChange((id, value, source) => this.onParamChange(id, value, source)))
     // Registered after main.ts's listener, so this runs last and wins: our own slot, not 0.
-    ctx.terrain.onRegenerate?.(() => this.onTerrainRegenerated())
-    document.addEventListener('visibilitychange', () => this.onVisibility())
+    const offRegen = ctx.terrain.onRegenerate?.(() => this.onTerrainRegenerated())
+    if (offRegen) this.offHooks.push(offRegen)
+    document.addEventListener('visibilitychange', () => this.onVisibility(), { signal })
     // For the drop report: when the page was last hidden or frozen (a locked phone, an app
     // switch, a suspended background tab can kill the socket on this side only).
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.hiddenAt = performance.now() })
-    document.addEventListener('freeze', () => { this.frozenAt = performance.now() })
-    document.addEventListener('resume', () => { this.frozenAt = performance.now() })
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.hiddenAt = performance.now() }, { signal })
+    document.addEventListener('freeze', () => { this.frozenAt = performance.now() }, { signal })
+    document.addEventListener('resume', () => { this.frozenAt = performance.now() }, { signal })
 
     // The original fired with the mouse; nothing else uses a canvas click yet.
     const canvas = game.renderer.domElement
-    canvas.addEventListener('pointerdown', (e) => { if (pressHoldsFire(e)) game.input.mouseFire = true })
-    window.addEventListener('pointerup', () => { game.input.mouseFire = false })
-    window.addEventListener('blur', () => { game.input.mouseFire = false })
+    canvas.addEventListener('pointerdown', (e) => { if (pressHoldsFire(e)) game.input.mouseFire = true }, { signal })
+    window.addEventListener('pointerup', () => { game.input.mouseFire = false }, { signal })
+    window.addEventListener('blur', () => { game.input.mouseFire = false }, { signal })
   }
 
   start(): void {
@@ -1130,6 +1134,9 @@ export class NetClient implements System {
   }
 
   dispose(): void {
+    this.listenerAbort.abort()
+    for (const off of this.offHooks.splice(0)) off()
+    this.chat.dispose()
     this.voiceRoom++
     this.voice?.dispose()
     this.voice = undefined
@@ -2057,7 +2064,10 @@ export class NetClient implements System {
         this.players.set(msg.player.id, msg.player)
         this.applyProfile(msg.player)
         // Name tags, the Players list and later messages read the roster, so they follow at once.
-        if (before && before !== msg.player.name && msg.player.id !== this.id && !msg.player.bot) this.event(`${before} is now ${msg.player.name}`)
+        if (before && before !== msg.player.name) {
+          this.voice?.refreshRoster()
+          if (msg.player.id !== this.id && !msg.player.bot) this.event(`${before} is now ${msg.player.name}`)
+        }
         break
       }
       case 'leave':

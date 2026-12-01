@@ -115,6 +115,8 @@ export interface RoomOptions {
    * not configured or the server's VOICE switch is off: then no room offers voice.
    */
   voice?: VoiceProvider | null
+  /** Register asynchronous work (SFU/TURN calls) so a Durable Object keeps it alive across teardown. */
+  track?: (p: Promise<unknown>) => void
 }
 
 /** What a Durable Object stores to survive hibernation. */
@@ -378,8 +380,8 @@ export class Room {
   private readonly analytics?: RoomOptions['analytics']
   /** Where each connected peer is (the Worker's request.cf codes), until its hello. */
   private readonly geo = new WeakMap<Peer, Geo>()
-  /** Connected peers that have not said hello yet. */
-  private readonly pending = new Set<Peer>()
+  /** Connected peers that have not said hello yet, mapped to connection timestamp (ms). */
+  private readonly pending = new Map<Peer, number>()
   private readonly players = new Map<Peer, Player>()
   private readonly voice: RoomVoice
   /** Vehicles the host simulates, by bot id. */
@@ -423,7 +425,7 @@ export class Room {
     this.banished = new BanishList(opts.banishes, this.now)
     this.onBanishes = opts.onBanishes
     this.analytics = opts.analytics
-    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag)
+    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track)
     this.maxPlayers = opts.maxPlayers ?? MAX_ROOM_PLAYERS
     this.onPersist = opts.onPersist
     this.creatorHash = cleanKeyHash(opts.creatorKeySha256)
@@ -497,7 +499,12 @@ export class Room {
   // -------------------------------------------------------------------------------------
 
   connect(peer: Peer): void {
-    this.pending.add(peer)
+    const cap = Math.max(32, this.maxPlayers * 2)
+    if (this.pending.size >= cap) {
+      peer.close(4001, 'busy')
+      return
+    }
+    this.pending.set(peer, this.now())
   }
 
   receive(peer: Peer, data: string | ArrayBuffer | Uint8Array): void {
@@ -505,20 +512,33 @@ export class Room {
     const heard = this.players.get(peer)
     if (heard) heard.lastHeardAt = this.now()
     this.tick()
+    const isPending = this.pending.has(peer)
     if (typeof data !== 'string') {
       const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
       const player = this.players.get(peer)
       if (player && !this.onState(player, bytes)) this.malformed(peer, 'state', bytes.byteLength)
+      else if (isPending) {
+        this.pending.delete(peer)
+        peer.close(4002, 'expected hello')
+      }
       return
     }
-    const msg = parseJson<ClientMessage>(data, this.pending.has(peer) ? 'hello' : undefined)
+    const msg = parseJson<ClientMessage>(data, isPending ? 'hello' : undefined)
     if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') {
       this.malformed(peer, 'json', data.length)
+      if (isPending) {
+        this.pending.delete(peer)
+        peer.close(4002, 'expected hello')
+      }
       return
     }
     const player = this.players.get(peer)
     if (!player) {
-      if (msg.type === 'hello' && this.pending.has(peer)) this.onHello(peer, msg)
+      if (msg.type === 'hello' && isPending) this.onHello(peer, msg)
+      else if (isPending) {
+        this.pending.delete(peer)
+        peer.close(4002, 'expected hello')
+      }
       return
     }
     // A saturated JSON budget must never delay leaving voice.
@@ -804,6 +824,7 @@ export class Room {
 
   private leave(peer: Peer, player: Player): void {
     this.endSession(player)
+    this.voice.leave(player)
     if (player.info.id === this.host) this.cancelRace('Host disconnected')
     else this.withdrawRace(player.info.id)
     const wasActive = this.isActive(player, this.now())
@@ -2037,6 +2058,7 @@ export class Room {
     if (muted) target.info.muted = true; else delete target.info.muted
     for (const key of this.mutedKeys(target)) if (muted) this.roomMuted.add(key); else this.roomMuted.delete(key)
     this.noteCreator('mute', actor)
+    this.voice.muteChanged(target)
     this.broadcast({ type: 'profile', player: target.info })
     this.broadcastGame('mute', actor.info.id, target.info.id, { muted })
   }
@@ -2218,6 +2240,11 @@ export class Room {
 
   /** Close connections that have gone completely quiet; see SILENT_MS. */
   private tickSilent(now: number): void {
+    for (const [peer, at] of [...this.pending]) {
+      if (now - at <= 10_000) continue
+      this.pending.delete(peer)
+      peer.close(4000, 'timeout')
+    }
     for (const [peer, p] of [...this.players]) {
       // A held place has no connection to close; it expires on its own clock.
       if (p.heldUntil || now - p.lastHeardAt <= SILENT_MS) continue

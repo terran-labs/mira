@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import { geoOf, geoFromHeader, geoHeader, type Geo } from '../../server/analytics'
 import { BANISH_CAP, BanishList } from '../../server/banish'
+import { RoomDO } from '../../server/worker'
 import { BOT_ID_BASE, CLOSE_EJECTED, PROTOCOL_VERSION, type ServerMessage, type WireState, encodeState } from '../../shared/protocol'
 import { canModerate } from '../../shared/moderation'
 import { emptyInputLike } from './helpers'
@@ -275,5 +276,56 @@ describe('bot personality overrides', () => {
     const late = join('Late')
     expect(late.peer.last('welcome')?.botTraits).toEqual({ [BOT_ID_BASE]: { boldness: 1, mischief: 0 } })
     expect(room.snapshot().botTraits).toEqual({ [BOT_ID_BASE]: { boldness: 1, mischief: 0 } })
+  })
+})
+
+describe('RoomDO banish storage', () => {
+  it('deletes only the room snapshot when emptying, preserving banishes across DO eviction', async () => {
+    const store = new Map<string, unknown>()
+    const mkState = (sockets: unknown[]) => ({
+      storage: {
+        get: async (k: string) => store.get(k),
+        put: async (k: string, v: unknown) => { store.set(k, v) },
+        delete: async (k: string) => store.delete(k),
+        deleteAll: async () => { store.clear() },
+        setAlarm: async () => {},
+      },
+      waitUntil: () => {},
+      acceptWebSocket: () => {},
+      getWebSockets: () => sockets,
+      blockConcurrencyWhile: async <T>(fn: () => Promise<T>) => fn(),
+    })
+    const makeWs = () => {
+      const sent: string[] = []
+      let closed = 0
+      return {
+        sent,
+        get closed() { return closed },
+        att: { room: 'friends', at: 1000 } as unknown,
+        send(d: string) { sent.push(d) },
+        close(code?: number) { closed = code ?? 1000 },
+        serializeAttachment(v: unknown) { this.att = v },
+        deserializeAttachment() { return this.att },
+      }
+    }
+    const env = { ROOMS: { idFromName: () => ({}), get: () => ({ fetch: async () => new Response(null, { status: 204 }) }) } }
+    const host = makeWs(), guest = makeWs()
+    const do1 = new RoomDO(mkState([host, guest]) as never, env as never)
+    await Promise.resolve(); await Promise.resolve()
+    do1.webSocketMessage(host as never, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Host', params: {} }))
+    do1.webSocketMessage(guest as never, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Guest', aid: 'e'.repeat(32), params: {} }))
+    const guestId = (JSON.parse(guest.sent.find(s => s.includes('"welcome"'))!) as { id: number }).id
+    do1.webSocketMessage(host as never, JSON.stringify({ type: 'eject', id: guestId, banish: 'permanent' }))
+    expect(store.has('banishes')).toBe(true)
+    do1.webSocketClose(host as never, 1000, '', true)
+    expect(store.has('room')).toBe(false)
+    expect(store.has('banishes')).toBe(true)
+
+    const again = makeWs()
+    const do2 = new RoomDO(mkState([again]) as never, env as never)
+    await Promise.resolve(); await Promise.resolve()
+    do2.webSocketMessage(again as never, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Guest', aid: 'e'.repeat(32), params: {} }))
+    expect(again.sent.some(s => s.includes('"ejected"'))).toBe(true)
+    expect(again.closed).toBe(CLOSE_EJECTED)
   })
 })

@@ -22,7 +22,7 @@
 import { ChatBucket } from '../shared/chat'
 import { type ServerMessage } from '../shared/protocol'
 import {
-  cleanIds, cleanMid, cleanSdp, DEFAULT_VOICE_CHANNEL, isVoiceChannel, isVoiceGen, MAX_VOICE_JSON_BYTES,
+  cleanIds, cleanMid, cleanPublishSdp, cleanSdp, DEFAULT_VOICE_CHANNEL, isVoiceChannel, isVoiceGen, MAX_VOICE_JSON_BYTES,
   type VoiceChannel, type VoiceEndReason, VOICE_PARTICIPANTS, VOICE_TURN_TTL_S,
 } from '../shared/voice'
 import type { Peer } from './room'
@@ -33,21 +33,26 @@ import { VoiceProviderError, type VoiceProvider } from './voiceProvider'
 // mute change. The bucket stops a flood without touching ordinary use.
 const VOICE_BURST = 24
 const VOICE_REFILL_S = 0.25
+const VOICE_JOIN_BURST = 3
+const VOICE_JOIN_REFILL_S = 4
+/** A browser has this long to publish its mic track after receiving voice-session. */
+export const VOICE_PUBLISH_MS = 15_000
 /** A browser has this long to answer an SFU offer. */
 export const VOICE_ANSWER_MS = 10_000
 /** A subscription the SFU could not give yet is retried after this long, a few times. */
 export const VOICE_RETRY_MS = 1_500
 const VOICE_RETRIES = 5
 /** TURN refreshes one member may ask for, at most one per this many ms. */
-const ICE_REFRESH_MS = 60_000
+export const ICE_REFRESH_MS = 300_000
 /** The one track a member publishes. */
 const TRACK = 'mic'
 
 export interface VoicePlayer {
-  info: { id: number }
+  info: { id: number; muted?: boolean }
   heldUntil: number
   voiceChannel: VoiceChannel
   voiceBudget: ChatBucket | null
+  voiceJoinBudget?: ChatBucket | null
 }
 
 interface Member {
@@ -68,8 +73,9 @@ interface Member {
   busy: boolean
   awaiting: { resolve(sdp: string): void; reject(error: Error): void } | null
   mutes: Set<number>
-  misses: Map<number, number>
+  misses: Map<number, { gen: number; count: number }>
   retry: ReturnType<typeof setTimeout> | null
+  pubTimer: ReturnType<typeof setTimeout> | null
 }
 
 function sendTo(peer: Peer, message: ServerMessage): boolean {
@@ -92,6 +98,7 @@ export class RoomVoice {
     private readonly allowed: () => boolean,
     private readonly now: () => number,
     private readonly tag: string,
+    private readonly track: (p: Promise<unknown>) => void = p => { void p },
   ) {}
 
   /** Voice is configured on this server (the welcome's `voice`). */
@@ -104,30 +111,30 @@ export class RoomVoice {
 
   join(peer: Peer, player: VoicePlayer, listen: unknown): void {
     if (this.members.has(player)) { this.rejected++; return }
-    if (!this.takeBudget(player)) return
+    if (!this.takeBudget(player) || !this.takeJoinBudget(player)) { this.rejected++; return }
     if (!this.provider || !this.allowed()) { sendTo(peer, { type: 'voice-end', reason: this.provider ? 'off' : 'unavailable' }); return }
+    if (player.info.muted && listen !== true) { sendTo(peer, { type: 'voice-end', reason: 'off' }); return }
     if (this.members.size >= VOICE_PARTICIPANTS) { sendTo(peer, { type: 'voice-end', reason: 'full' }); return }
     const member: Member = {
       peer, player, gen: this.nextGen++, listen: listen === true, joinedAt: this.now(), sessionId: null, turnUsers: [], iceAt: this.now(),
-      pubMid: null, ready: false, subs: new Map(), busy: true, awaiting: null, mutes: new Set(), misses: new Map(), retry: null,
+      pubMid: null, ready: false, subs: new Map(), busy: true, awaiting: null, mutes: new Set(), misses: new Map(), retry: null, pubTimer: null,
     }
     this.members.set(player, member)
     player.voiceChannel = DEFAULT_VOICE_CHANNEL
     peer.setVoiceState?.(true, player.voiceChannel)
-    void this.open(member)
+    this.track(this.open(member))
   }
 
   private async open(m: Member): Promise<void> {
     const provider = this.provider!
-    let sessionId: string, ice: Awaited<ReturnType<VoiceProvider['iceServers']>>
-    try {
-      [sessionId, ice] = await Promise.all([provider.newSession(), provider.iceServers(VOICE_TURN_TTL_S)])
-    } catch (error) {
-      this.fail(m, error)
+    const [sessionRes, iceRes] = await Promise.allSettled([provider.newSession(), provider.iceServers(VOICE_TURN_TTL_S)])
+    const ice = iceRes.status === 'fulfilled' ? iceRes.value : null
+    if (ice?.username) m.turnUsers.push(ice.username)
+    if (sessionRes.status !== 'fulfilled' || !ice) {
+      this.fail(m, sessionRes.status === 'rejected' ? sessionRes.reason : (iceRes as PromiseRejectedResult).reason)
       return
     }
-    if (ice.username) m.turnUsers.push(ice.username)
-    m.sessionId = sessionId
+    m.sessionId = sessionRes.value
     if (!this.current(m)) { this.release(m); return }
     m.busy = false
     sendTo(m.peer, { type: 'voice-session', gen: m.gen, iceServers: ice.iceServers, ttl: VOICE_TURN_TTL_S })
@@ -141,16 +148,24 @@ export class RoomVoice {
       sendTo(m.peer, { type: 'voice-channel', from: other.player.info.id, channel: other.player.voiceChannel })
     }
     if (m.listen) { m.ready = true; this.pump(m) }
+    else {
+      m.pubTimer = setTimeout(() => {
+        m.pubTimer = null
+        if (this.current(m) && m.pubMid === null) this.end(m, 'timeout', 'publish_timeout')
+      }, VOICE_PUBLISH_MS)
+    }
   }
 
   publish(player: VoicePlayer, gen: unknown, sdp: unknown, mid: unknown): void {
     const m = this.member(player, gen)
     if (!m) return
-    const offer = cleanSdp(sdp), cleanedMid = cleanMid(mid)
-    if (m.listen || m.pubMid !== null || m.busy || m.sessionId === null || !offer || !cleanedMid) { this.rejected++; return }
+    const cleanedMid = cleanMid(mid)
+    const offer = cleanedMid ? cleanPublishSdp(sdp, cleanedMid) : null
+    if (player.info.muted || m.listen || m.pubMid !== null || m.busy || m.sessionId === null || !offer || !cleanedMid) { this.rejected++; return }
     if (!this.takeBudget(player)) return
+    if (m.pubTimer) { clearTimeout(m.pubTimer); m.pubTimer = null }
     m.busy = true
-    void (async () => {
+    this.track((async () => {
       let answer: string
       try {
         answer = await this.provider!.publish(m.sessionId!, offer, cleanedMid, TRACK)
@@ -158,13 +173,19 @@ export class RoomVoice {
         this.fail(m, error)
         return
       }
-      if (!this.current(m)) return
+      if (!this.current(m)) {
+        this.track(this.provider!.close(m.sessionId!, [cleanedMid]).catch(error => this.note('close', error)))
+        return
+      }
       m.pubMid = cleanedMid
       m.busy = false
       m.ready = true
-      sendTo(m.peer, { type: 'voice-answer', gen: m.gen, sdp: answer })
+      if (!sendTo(m.peer, { type: 'voice-answer', gen: m.gen, sdp: answer })) {
+        this.fail(m, new VoiceProviderError('publish', 200, 'size'))
+        return
+      }
       for (const other of this.members.values()) this.pump(other)
-    })()
+    })())
   }
 
   answer(player: VoicePlayer, gen: unknown, sdp: unknown): void {
@@ -182,11 +203,15 @@ export class RoomVoice {
     if (!m || m.sessionId === null) return
     if (this.now() - m.iceAt < ICE_REFRESH_MS || !this.takeBudget(player)) { this.rejected++; return }
     m.iceAt = this.now()
-    void this.provider!.iceServers(VOICE_TURN_TTL_S).then(ice => {
+    this.track(this.provider!.iceServers(VOICE_TURN_TTL_S).then(ice => {
       if (ice.username) m.turnUsers.push(ice.username)
       if (!this.current(m)) { this.release(m); return }
+      while (m.turnUsers.length > 2) {
+        const stale = m.turnUsers.shift()!
+        this.track(this.provider!.revoke(stale).catch(error => this.note('revoke', error)))
+      }
       sendTo(m.peer, { type: 'voice-ice', gen: m.gen, iceServers: ice.iceServers, ttl: VOICE_TURN_TTL_S })
-    }, error => this.fail(m, error))
+    }, error => this.fail(m, error)))
   }
 
   setMutes(player: VoicePlayer, ids: unknown): void {
@@ -194,8 +219,16 @@ export class RoomVoice {
     const list = cleanIds(ids)
     if (!m || !list) { this.rejected++; return }
     if (!this.takeBudget(player)) return
-    m.mutes = new Set(list)
+    const next = new Set(list)
+    for (const id of m.mutes) if (!next.has(id)) m.misses.delete(id)
+    m.mutes = next
     this.pump(m)
+  }
+
+  muteChanged(player: VoicePlayer): void {
+    const m = this.members.get(player)
+    if (!m) return
+    if (player.info.muted && !m.listen) this.end(m, 'off', 'muted')
   }
 
   setChannel(peer: Peer, player: VoicePlayer, channel: unknown): void {
@@ -245,12 +278,30 @@ export class RoomVoice {
     return player.voiceBudget.take(now)
   }
 
+  private takeJoinBudget(player: VoicePlayer): boolean {
+    const now = this.now()
+    player.voiceJoinBudget ??= new ChatBucket(VOICE_JOIN_BURST, VOICE_JOIN_REFILL_S, now)
+    return player.voiceJoinBudget.take(now)
+  }
+
+  private missCount(m: Member, speaker: Member): number {
+    const entry = m.misses.get(speaker.player.info.id)
+    return entry && entry.gen === speaker.gen ? entry.count : 0
+  }
+
+  private bumpMiss(m: Member, speaker: Member): void {
+    const id = speaker.player.info.id
+    const prev = m.misses.get(id)
+    const count = prev && prev.gen === speaker.gen ? prev.count + 1 : 1
+    m.misses.set(id, { gen: speaker.gen, count })
+  }
+
   /** One negotiation at a time: drop what should not be heard, then add what should. */
   private pump(m: Member): void {
     if (!this.current(m) || m.busy || !m.ready || m.sessionId === null) return
     const speakers = new Map<number, Member>()
     for (const other of this.members.values()) {
-      if (other === m || other.pubMid === null || other.sessionId === null || other.player.heldUntil) continue
+      if (other === m || other.pubMid === null || other.sessionId === null || other.player.heldUntil || other.player.info.muted) continue
       if (m.mutes.has(other.player.info.id)) continue
       speakers.set(other.player.info.id, other)
     }
@@ -261,15 +312,15 @@ export class RoomVoice {
     if (drop.length) {
       sendTo(m.peer, { type: 'voice-drop', gen: m.gen, mids: drop })
       m.busy = true
-      void this.provider!.close(m.sessionId, drop).catch(error => this.note('close', error)).finally(() => {
+      this.track(this.provider!.close(m.sessionId, drop).catch(error => this.note('close', error)).finally(() => {
         if (!this.current(m)) return
         m.busy = false
         this.pump(m)
-      })
+      }))
       return
     }
-    const want = [...speakers.values()].filter(s => !m.subs.has(s.player.info.id) && (m.misses.get(s.player.info.id) ?? 0) < VOICE_RETRIES)
-    if (want.length) void this.subscribe(m, want)
+    const want = [...speakers.values()].filter(s => !m.subs.has(s.player.info.id) && this.missCount(m, s) < VOICE_RETRIES)
+    if (want.length) this.track(this.subscribe(m, want))
   }
 
   private async subscribe(m: Member, speakers: Member[]): Promise<void> {
@@ -281,7 +332,7 @@ export class RoomVoice {
       if (!this.current(m)) return
       if (error instanceof VoiceProviderError && error.op === 'subscribe' && error.code === 'tracks') {
         // Not available yet (a speaker still connecting): try again shortly.
-        for (const s of speakers) m.misses.set(s.player.info.id, (m.misses.get(s.player.info.id) ?? 0) + 1)
+        for (const s of speakers) this.bumpMiss(m, s)
         m.busy = false
         this.retryLater(m)
         return
@@ -289,7 +340,11 @@ export class RoomVoice {
       this.fail(m, error)
       return
     }
-    if (!this.current(m)) return
+    if (!this.current(m)) {
+      const staleMids = result.tracks.map(t => t.mid)
+      if (staleMids.length) this.track(this.provider!.close(m.sessionId!, staleMids).catch(error => this.note('close', error)))
+      return
+    }
     const bySession = new Map(speakers.map(s => [s.sessionId!, s]))
     const tracks: { mid: string; from: number }[] = []
     for (const t of result.tracks) {
@@ -299,7 +354,7 @@ export class RoomVoice {
       m.misses.delete(s.player.info.id)
       tracks.push({ mid: t.mid, from: s.player.info.id })
     }
-    for (const s of speakers) if (!tracks.some(t => t.from === s.player.info.id)) m.misses.set(s.player.info.id, (m.misses.get(s.player.info.id) ?? 0) + 1)
+    for (const s of speakers) if (!tracks.some(t => t.from === s.player.info.id)) this.bumpMiss(m, s)
     if (!sendTo(m.peer, { type: 'voice-offer', gen: m.gen, sdp: result.offer, tracks })) { this.fail(m, new VoiceProviderError('offer', 200, 'size')); return }
     let answer: string
     try {
@@ -313,12 +368,13 @@ export class RoomVoice {
       if (!this.current(m)) return
       await this.provider!.renegotiate(m.sessionId!, answer)
     } catch (error) {
+      if (!this.current(m) && error instanceof VoiceProviderError && error.code === 'ended') return
       this.fail(m, error)
       return
     }
     if (!this.current(m)) return
     m.busy = false
-    if ([...m.misses.values()].some(n => n < VOICE_RETRIES)) this.retryLater(m)
+    if ([...m.misses.values()].some(entry => entry.count < VOICE_RETRIES)) this.retryLater(m)
     this.pump(m)
   }
 
@@ -344,6 +400,8 @@ export class RoomVoice {
   private end(m: Member, reason: VoiceEndReason | undefined, why: string): void {
     if (!this.current(m)) return
     this.members.delete(m.player)
+    if (m.pubTimer) clearTimeout(m.pubTimer)
+    m.pubTimer = null
     if (m.retry) clearTimeout(m.retry)
     m.retry = null
     m.awaiting?.reject(new VoiceProviderError('answer', 0, 'ended'))
@@ -353,6 +411,7 @@ export class RoomVoice {
     if (reason) sendTo(m.peer, { type: 'voice-end', reason })
     logEvent('voice_leave', { room: this.tag, player: m.player.info.id, why, seconds: Math.round((this.now() - m.joinedAt) / 1000), members: this.members.size })
     for (const other of this.members.values()) {
+      other.misses.delete(m.player.info.id)
       if (other.sessionId !== null) sendTo(other.peer, { type: 'voice-ready', from: m.player.info.id, enabled: false })
       this.pump(other)
     }
@@ -364,8 +423,9 @@ export class RoomVoice {
     const provider = this.provider
     if (!provider) return
     const mids = [...(m.pubMid ? [m.pubMid] : []), ...[...m.subs.values()].map(s => s.mid)]
+    m.pubMid = null
     m.subs.clear()
-    if (m.sessionId && mids.length) void provider.close(m.sessionId, mids).catch(error => this.note('close', error))
-    for (const user of m.turnUsers.splice(0)) void provider.revoke(user).catch(error => this.note('revoke', error))
+    if (m.sessionId && mids.length) this.track(provider.close(m.sessionId, mids).catch(error => this.note('close', error)))
+    for (const user of m.turnUsers.splice(0)) this.track(provider.revoke(user).catch(error => this.note('revoke', error)))
   }
 }

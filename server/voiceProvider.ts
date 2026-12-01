@@ -101,7 +101,7 @@ export class CloudflareRealtime implements VoiceProvider {
   }
 
   async publish(sessionId: string, offer: string, mid: string, trackName: string): Promise<string> {
-    const json = await this.call('publish', 'POST', this.sfu(`/sessions/${sessionId}/tracks/new`), this.config.appSecret, {
+    const json = await this.call('publish', 'POST', this.sfu(`/sessions/${encodeURIComponent(sessionId)}/tracks/new`), this.config.appSecret, {
       sessionDescription: { type: 'offer', sdp: offer },
       tracks: [{ location: 'local', mid, trackName }],
     }) as TracksResponse | null
@@ -112,7 +112,7 @@ export class CloudflareRealtime implements VoiceProvider {
   }
 
   async subscribe(sessionId: string, tracks: { sessionId: string; trackName: string }[]): Promise<{ offer: string; tracks: VoiceSubscription[] }> {
-    const json = await this.call('subscribe', 'POST', this.sfu(`/sessions/${sessionId}/tracks/new`), this.config.appSecret, {
+    const json = await this.call('subscribe', 'POST', this.sfu(`/sessions/${encodeURIComponent(sessionId)}/tracks/new`), this.config.appSecret, {
       tracks: tracks.map(t => ({ location: 'remote', sessionId: t.sessionId, trackName: t.trackName })),
     }) as TracksResponse | null
     const sdp = json?.sessionDescription?.sdp
@@ -128,14 +128,14 @@ export class CloudflareRealtime implements VoiceProvider {
   }
 
   async renegotiate(sessionId: string, answer: string): Promise<void> {
-    await this.call('renegotiate', 'PUT', this.sfu(`/sessions/${sessionId}/renegotiate`), this.config.appSecret, {
+    await this.call('renegotiate', 'PUT', this.sfu(`/sessions/${encodeURIComponent(sessionId)}/renegotiate`), this.config.appSecret, {
       sessionDescription: { type: 'answer', sdp: answer },
     })
   }
 
   async close(sessionId: string, mids: string[]): Promise<void> {
     if (!mids.length) return
-    await this.call('close', 'PUT', this.sfu(`/sessions/${sessionId}/tracks/close`), this.config.appSecret, {
+    await this.call('close', 'PUT', this.sfu(`/sessions/${encodeURIComponent(sessionId)}/tracks/close`), this.config.appSecret, {
       tracks: mids.map(mid => ({ mid })), force: true,
     })
   }

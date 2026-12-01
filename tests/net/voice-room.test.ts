@@ -9,7 +9,7 @@ import { Room, type Peer } from '../../server/room'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { DEFAULT_VOICE_CHANNEL, MAX_VOICE_SDP_BYTES, type VoiceChannel, VOICE_PARTICIPANTS, voiceOn } from '../../shared/voice'
 import { VoiceProviderError, type VoiceProvider } from '../../server/voiceProvider'
-import { VOICE_ANSWER_MS } from '../../server/voice'
+import { ICE_REFRESH_MS, VOICE_ANSWER_MS, VOICE_PUBLISH_MS } from '../../server/voice'
 
 const SECRET_MARK = 'TURN-CREDENTIAL-SECRET'
 
@@ -75,6 +75,8 @@ class TestPeer implements Peer {
 
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
 
+const VALID_OFFER_SDP = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\na=sendonly\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1\r\n'
+
 function fixture(name = 'voice-test', sfu: FakeSfu | null = new FakeSfu()) {
   let now = 100_000
   let room = new Room(name, { now: () => now, voice: sfu })
@@ -86,7 +88,7 @@ function fixture(name = 'voice-test', sfu: FakeSfu | null = new FakeSfu()) {
     return peer
   }
   const voiceJoin = async (peer: TestPeer, listen = false) => { send(peer, { type: 'voice-join', ...(listen ? { listen } : {}) }); await flush() }
-  const publish = async (peer: TestPeer, gen = peer.gen, sdp = 'v=0\r\nmy-offer') => { send(peer, { type: 'voice-publish', gen, sdp, mid: '0' }); await flush() }
+  const publish = async (peer: TestPeer, gen = peer.gen, sdp = VALID_OFFER_SDP) => { send(peer, { type: 'voice-publish', gen, sdp, mid: '0' }); await flush() }
   /** Answer every SFU offer this peer has not answered yet. */
   const answerAll = async (peer: TestPeer) => {
     for (let i = 0; i < 10; i++) {
@@ -194,18 +196,28 @@ describe('room voice through the SFU', () => {
     expect(f.sfu.ops('publish')).toHaveLength(1)
   })
 
-  it('rejects malformed and oversized negotiation without calling the provider', async () => {
+  it('rejects malformed, video/multi-track, wrong-mid and oversized negotiation without calling the provider', async () => {
     const f = fixture()
     const a = f.join()
     await f.voiceJoin(a)
     await f.publish(a, a.gen, 'not sdp')
     await f.publish(a, a.gen, 'v=0\r\n' + 'a'.repeat(MAX_VOICE_SDP_BYTES))
-    f.send(a, { type: 'voice-publish', gen: a.gen, sdp: 'v=0\r\nok', mid: '"><script>' })
+    await f.publish(a, a.gen, 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:0\r\na=rtpmap:96 VP8/90000\r\n')
+    await f.publish(a, a.gen, VALID_OFFER_SDP + 'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:1\r\na=rtpmap:96 VP8/90000\r\n')
+    await f.publish(a, a.gen, 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:9\r\na=rtpmap:111 opus/48000/2\r\n')
+    await f.publish(a, a.gen, 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 0\r\na=mid:0\r\na=rtpmap:0 PCMU/8000\r\n')
+    f.send(a, { type: 'voice-publish', gen: a.gen, sdp: VALID_OFFER_SDP, mid: '"><script>' })
     await flush()
     expect(f.sfu.ops('publish')).toHaveLength(0)
-    await f.publish(a)
+    // Caps stereo & inflated Opus bitrate to mono 48 kbit/s before reaching the SFU.
+    const capturedOffers: string[] = []
+    const origPublish = f.sfu.publish.bind(f.sfu)
+    f.sfu.publish = async (session, offer, mid, trackName) => { capturedOffers.push(offer); return origPublish(session, offer, mid, trackName) }
+    await f.publish(a, a.gen, 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nb=AS:512\r\na=mid:0\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 stereo=1;sprop-stereo=1;maxaveragebitrate=510000\r\n')
     await f.publish(a)
     expect(f.sfu.ops('publish')).toHaveLength(1)
+    expect(capturedOffers[0]).toContain('b=AS:64')
+    expect(capturedOffers[0]).toContain('stereo=0;sprop-stereo=0;maxaveragebitrate=48000')
   })
 
   it(`admits at most ${VOICE_PARTICIPANTS} players to voice`, async () => {
@@ -319,7 +331,7 @@ describe('room voice through the SFU', () => {
     expect(f.sfu.ops('publish')).toHaveLength(1)
   })
 
-  it('refreshes TURN credentials only for a member, at most once a minute', async () => {
+  it('refreshes TURN credentials only for a member, on cooldown', async () => {
     const f = fixture()
     const a = f.join(), b = f.join()
     await f.voiceJoin(a)
@@ -327,7 +339,7 @@ describe('room voice through the SFU', () => {
     f.send(a, { type: 'voice-ice', gen: a.gen })
     await flush()
     expect(a.all('voice-ice')).toHaveLength(0)
-    f.advance(61_000)
+    f.advance(ICE_REFRESH_MS + 1000)
     f.send(a, { type: 'voice-ice', gen: a.gen })
     f.send(a, { type: 'voice-ice', gen: a.gen })
     await flush()
@@ -343,5 +355,43 @@ describe('room voice through the SFU', () => {
     await f.publish(listener)
     expect(f.sfu.ops('publish')).toHaveLength(1)
     expect(listener.last('voice-offer')!.tracks[0].from).toBe(talker.id)
+  })
+
+  it('ends an ejected player\'s voice session, closes SFU tracks, revokes TURN, and frees the slot', async () => {
+    const f = fixture()
+    const host = f.join(), guest = f.join()
+    await f.speak(host); await f.speak(guest)
+    await f.answerAll(host); await f.answerAll(guest)
+    const sg = f.sfu.ops('session')[1].session
+    f.send(host, { type: 'eject', id: guest.id, banish: 'none' })
+    await flush()
+    expect(guest.inVoice).toBe(false)
+    expect(f.room['voice'].size).toBe(1)
+    expect(host.last('voice-ready')).toEqual({ type: 'voice-ready', from: guest.id, enabled: false })
+    expect(f.sfu.ops('close').some(c => c.session === sg)).toBe(true)
+    expect(f.sfu.revoked.length).toBeGreaterThan(0)
+  })
+
+  it('stops a room-muted speaker from broadcasting or joining as a speaker', async () => {
+    const f = fixture('friends')
+    const host = f.join(), guest = f.join()
+    await f.speak(host); await f.speak(guest)
+    f.send(host, { type: 'mute', id: guest.id, muted: true })
+    await flush()
+    expect(guest.last('voice-end')).toEqual({ type: 'voice-end', reason: 'off' })
+    expect(host.last('voice-ready')).toEqual({ type: 'voice-ready', from: guest.id, enabled: false })
+    await f.voiceJoin(guest)
+    expect(guest.last('voice-end')).toEqual({ type: 'voice-end', reason: 'off' })
+  })
+
+  it('times out a speaker slot that joins without publishing', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    const a = f.join()
+    await f.voiceJoin(a)
+    expect(f.room['voice'].size).toBe(1)
+    await vi.advanceTimersByTimeAsync(VOICE_PUBLISH_MS + 50)
+    expect(a.last('voice-end')).toEqual({ type: 'voice-end', reason: 'timeout' })
+    expect(f.room['voice'].size).toBe(0)
   })
 })

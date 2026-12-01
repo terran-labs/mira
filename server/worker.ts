@@ -39,6 +39,7 @@ interface Fetcher {
 interface DurableObjectStorage {
   get<T>(key: string): Promise<T | undefined>
   put(key: string, value: unknown): Promise<void>
+  delete?(key: string): Promise<boolean>
   deleteAll(): Promise<void>
   setAlarm(at: number): Promise<void>
 }
@@ -131,10 +132,21 @@ export default {
     const url = new URL(req.url)
     // Production hosts get exactly what route() answers. Beta hosts (shared/channel.ts) are never
     // indexed and share themselves, not production (forBeta).
-    if (channelOf(url.hostname) !== 'beta') return route(req, env, url)
-    if (url.pathname === '/robots.txt') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } })
-    return forBeta(await route(req, env, url), url.origin)
+    if (channelOf(url.hostname) !== 'beta') return withSecurityHeaders(await route(req, env, url))
+    if (url.pathname === '/robots.txt') return withSecurityHeaders(new Response('User-agent: *\nDisallow: /\n', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } }))
+    return withSecurityHeaders(await forBeta(await route(req, env, url), url.origin))
   },
+}
+
+/** Baseline HTTP hardening headers; WebSocket upgrades pass through untouched. */
+function withSecurityHeaders(res: Response): Response {
+  if (res.status === 101 || (res as { webSocket?: unknown }).webSocket) return res
+  const headers = new Headers(res.headers)
+  if (!headers.has('x-content-type-options')) headers.set('x-content-type-options', 'nosniff')
+  if (!headers.has('referrer-policy')) headers.set('referrer-policy', 'strict-origin-when-cross-origin')
+  if (!headers.has('x-frame-options')) headers.set('x-frame-options', 'DENY')
+  if (!headers.has('permissions-policy')) headers.set('permissions-policy', 'microphone=(self), camera=(), geolocation=()')
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
 }
 
 /**
@@ -161,6 +173,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('expected a websocket', { status: 426 })
     }
+    const origin = req.headers.get('Origin')
+    if (origin && origin !== url.origin) return new Response('forbidden origin', { status: 403 })
     // Where the connection came from, for analytics: request.cf's country and continent codes
     // and the channel by hostname, never the address. Only this Worker sets GEO_HEADER and PUBLIC_ROOM_HEADER.
     const headers = new Headers(req.headers)
@@ -307,6 +321,8 @@ const postLimiter = new PostLimiter(() => Date.now())
 async function clientPost(req: Request, url: URL, env: Env): Promise<Response> {
   const done = (status = 204) => { void req.body?.cancel().catch(() => {}); return new Response(null, { status, headers: { 'cache-control': 'no-store' } }) }
   if (req.method !== 'POST') return new Response('POST only', { status: 405, headers: { allow: 'POST' } })
+  const origin = req.headers.get('Origin')
+  if (origin && origin !== url.origin) return done()
   try {
     if (!env.ANALYTICS) return done()
     const key = postKey(url.searchParams.get('k'))
@@ -416,7 +432,10 @@ function ownVersion(req: Request, env: Env): Promise<string | null> {
 export function forgetOwnVersion(): void { own = undefined }
 /** A response from this deployment's own static assets, marked as `version`. */
 async function fromOwnAssets(req: Request, env: Env, path: string, version: string, kind: 'document' | 'routed' | 'direct'): Promise<Response> {
-  const got = await env.ASSETS.fetch(new Request(new URL(path, req.url), { method: req.method, headers: req.headers }))
+  const target = new URL(req.url)
+  target.pathname = path
+  target.search = ''
+  const got = await env.ASSETS.fetch(new Request(target, { method: req.method, headers: req.headers }))
   const out = new Response(got.body, got)
   if (!got.ok && got.status !== 304) return out
   out.headers.set('x-syn3h-version', version)
@@ -425,7 +444,8 @@ async function fromOwnAssets(req: Request, env: Env, path: string, version: stri
   return out
 }
 const notFound = () => new Response('not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } })
-const DIRECT = /^\/v\/(\d+\.\d+\.\d+)(\/.+)$/
+const DIRECT = /^\/v\/(\d+\.\d+\.\d+)(\/(?![/\\])[^\\]+)$/
+const HASHED_ASSET = /^\/assets\/.*-[A-Za-z0-9_-]{8}\.(?:js|css|wasm|glb|md|json)$/
 async function serveVersioned(req: Request, url: URL, env: Env): Promise<Response> {
   if (req.method !== 'GET' && req.method !== 'HEAD') return env.ASSETS.fetch(req)
   if (url.pathname === '/v/versions.json') return env.ASSETS.fetch(req)
@@ -455,7 +475,7 @@ async function serveVersioned(req: Request, url: URL, env: Env): Promise<Respons
     // A root file this version never had: the latest build's, as a browser would get it.
   }
   const latest = await env.ASSETS.fetch(req)
-  if (latest.status !== 404 || isDocument || !HASHED.test(url.pathname)) return latest
+  if (latest.status !== 404 || isDocument || !HASHED_ASSET.test(url.pathname)) return latest
   // A content-hashed file the latest build no longer has, asked without a usable Referer: the
   // release that owns it is in R2. Only hashed names are searched.
   const mine = await ownVersion(req, env)
@@ -493,7 +513,7 @@ async function searchHashed(req: Request, env: Env, url: URL, versions: string[]
 }
 function unknownVersion(asked: string, versions: string[]): Response {
   const list = versions.map(v => `https://mira.cc/?v=${v}`).join('\n')
-  return new Response(`Mira has no frozen version "${asked}".\n\nFrozen versions:\n${list}\n`, {
+  return new Response(`Mira has no frozen version "${asked.slice(0, 64)}".\n\nFrozen versions:\n${list}\n`, {
     status: 404,
     headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
   })
@@ -738,7 +758,9 @@ export class RoomDO {
     if (room.connectionCount === 0) {
       this.stopClock(room, 'empty')
       logEvent('room_cleanup', { room: room.tag, reason: 'empty' })
-      this.state.storage.deleteAll()
+      // Keep 'banishes' apart from 'room' so 24 h and permanent banishes outlive an emptied room.
+      if (this.state.storage.delete) this.state.waitUntil(this.state.storage.delete('room'))
+      else this.state.storage.deleteAll()
       this.snapshot = undefined
     } else if (room.heldCount === room.connectionCount) {
       // Nobody is connected, but places are held for players who may rejoin (game.rejoin).
@@ -818,7 +840,8 @@ export class RoomDO {
     if (!room) this.endRosterSessions()
     if (!room || room.connectionCount === 0) {
       logEvent('room_cleanup', { room: this.tag(), reason: 'holds_expired' })
-      await this.state.storage.deleteAll()
+      if (this.state.storage.delete) await this.state.storage.delete('room')
+      else await this.state.storage.deleteAll()
       this.snapshot = undefined
     }
   }
@@ -859,6 +882,7 @@ export class RoomDO {
       analytics: this.env.ANALYTICS ? (event, common, extra) => { this.rows.write(event, common, extra) } : undefined,
       creatorKeySha256: this.env.CREATOR_KEY_SHA256, reservedNames: this.env.CREATOR_RESERVED_NAMES,
       voice: voiceProvider(this.env),
+      track: p => this.state.waitUntil(p),
     })
     if (this.snapshot) room.restore(this.snapshot)
     for (const ws of this.state.getWebSockets()) {
@@ -882,8 +906,12 @@ export class RoomDO {
           }
         },
         setVoiceState(ready, channel) {
-          const att = ws.deserializeAttachment() as Attachment | null
-          if (att?.info) ws.serializeAttachment({ ...att, voiceReady: ready, voiceChannel: channel } satisfies Attachment)
+          try {
+            const att = ws.deserializeAttachment() as Attachment | null
+            if (att?.info) ws.serializeAttachment({ ...att, voiceReady: ready, voiceChannel: channel } satisfies Attachment)
+          } catch {
+            // The socket closed under us; nothing to persist.
+          }
         },
         close(code, reason) {
           // A socket the room closes (replaced by its own player's new connection, silent,

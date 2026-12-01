@@ -6,7 +6,7 @@
  */
 import { nearestImage } from '../../shared/wrap'
 import * as THREE from 'three/webgpu'
-import type { PlayerInfo, WireState } from '../../shared/protocol'
+import { isBotId, type PlayerInfo, type WireState } from '../../shared/protocol'
 import { RAPIER } from '../core/physics'
 import type { Vehicle } from '../vehicles/Vehicle'
 import { emptySample, type Sample, SnapshotBuffer } from './SnapshotBuffer'
@@ -71,6 +71,7 @@ export class RemotePlayer {
    */
   constructor(public info: PlayerInfo, public vehicle: Vehicle, readonly owned = true) {
     vehicle.isLocal = false
+    vehicle.botDriven = isBotId(info.id)
     vehicle.id = String(info.id)
     vehicle.name = info.name
     this.physical = vehicle.body.bodyType() === RAPIER.RigidBodyType.Dynamic

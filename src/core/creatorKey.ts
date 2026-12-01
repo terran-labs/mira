@@ -34,8 +34,10 @@ export function takeCreatorKey(href: string): { key: string | null; href: string
   for (const part of parts) {
     if (part.startsWith('creator=')) {
       found = true
-      const value = decodeURIComponent(part.slice('creator='.length))
-      if (KEY_PATTERN.test(value)) key = value
+      try {
+        const value = decodeURIComponent(part.slice('creator='.length))
+        if (KEY_PATTERN.test(value)) key = value
+      } catch { /* malformed percent-encoding still strips the fragment parameter */ }
     } else if (part) keep.push(part)
   }
   if (!found) return null

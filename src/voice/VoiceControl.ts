@@ -81,6 +81,7 @@ export class VoiceControl {
   /** Players in voice, as the room announced them. */
   private readonly members = new Set<number>()
   private readonly speakers = new Map<number, Speaker>()
+  private readonly pendingStreams = new Map<number, MediaStream>()
   private connected = false
   private driving = false
   private starting = false
@@ -90,6 +91,15 @@ export class VoiceControl {
   private sentMutes = ''
   private readonly unsubscribe: () => void
   private readonly pageExit = () => this.stop(true, 'page')
+  private readonly onKeyDown = (event: KeyboardEvent) => {
+    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+    if (event.code !== 'KeyM') return
+    if (!this.live || !this.driving || this.host.switches.listenOnly) return
+    const target = event.target as HTMLElement | null
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
+    event.preventDefault()
+    this.toggleMute()
+  }
 
   constructor(private readonly host: VoiceHost) {
     const { switches } = host
@@ -133,6 +143,7 @@ export class VoiceControl {
     ;(host.overlay ?? document.body).append(this.chip)
     this.unsubscribe = host.onMuteChange(() => { this.sendMutes(); this.positionSpeakers(); this.render() })
     window.addEventListener('pagehide', this.pageExit)
+    window.addEventListener('keydown', this.onKeyDown)
     this.render()
   }
 
@@ -183,13 +194,22 @@ export class VoiceControl {
       })
       this.readout.beforeCapture()
       this.render()
-      const ok = await session.enable()
+      const enablePromise = session.enable()
+      const unlockPromise = this.host.audio.unlock()
+      const ok = await enablePromise
       if (epoch !== this.epoch || !ok) return
       this.readout.afterCapture(session)
       this.sentMutes = ''
       this.sendMutes()
       try {
-        await this.host.audio.unlock()
+        await unlockPromise
+        if (epoch !== this.epoch) return
+        if (this.pendingStreams.size) {
+          for (const [id, stream] of [...this.pendingStreams]) {
+            this.pendingStreams.delete(id)
+            if (this.session === session) this.attachSpeaker(id, stream)
+          }
+        }
       } catch (error) {
         if (epoch !== this.epoch) return
         this.message = `Game audio unavailable (${failureName(error)})`
@@ -242,6 +262,11 @@ export class VoiceControl {
   setSelf(id: number): void { this.self = id }
   private self = 0
 
+  /** Refresh the voice roster when a remote player's profile name changes. */
+  refreshRoster(): void {
+    if (this.session) this.render()
+  }
+
   private toggleMute(): void {
     const s = this.session
     if (!s || s.state.status !== 'live' || this.host.switches.listenOnly) return
@@ -260,8 +285,10 @@ export class VoiceControl {
   private attachSpeaker(id: number, stream: MediaStream | null): void {
     this.speakers.get(id)?.dispose()
     this.speakers.delete(id)
-    const speaker = stream && (this.host.switches.elementVoice ? this.elementSpeaker(id, stream) : this.host.audio.attachSpeech(stream))
-    if (speaker) this.speakers.set(id, speaker)
+    if (!stream) { this.pendingStreams.delete(id); this.render(); return }
+    const speaker = this.host.switches.elementVoice ? this.elementSpeaker(id, stream) : this.host.audio.attachSpeech(stream)
+    if (speaker) { this.pendingStreams.delete(id); this.speakers.set(id, speaker) }
+    else this.pendingStreams.set(id, stream)
     this.positionSpeakers()
     this.render()
   }
@@ -308,6 +335,7 @@ export class VoiceControl {
     this.join.setAttribute('aria-pressed', String(live))
     this.mic.hidden = !live || listen
     setText(this.mic, s?.muted ? 'Unmute mic' : 'Mute mic')
+    this.mic.title = s?.muted ? 'Unmute mic (M)' : 'Mute mic (M)'
     this.mic.setAttribute('aria-pressed', String(!!s?.muted))
     this.channels.hidden = !live || listen
     for (const button of this.channels.querySelectorAll('button')) {
@@ -326,12 +354,12 @@ export class VoiceControl {
     this.renderRoster(live)
     this.room.hidden = !this.host.isHost() || !this.connected
     setText(this.room, allowed ? 'Turn voice off for this room' : 'Allow voice in this room')
-    // The chip: one tap to mute while driving, only while voice is on.
+    // The chip: one tap (or M) to mute while driving, only while voice is on.
     const chipShown = live && this.driving && !listen && this.host.panelsOpen?.() !== true
     this.chip.hidden = !chipShown
     if (chipShown) {
-      setText(this.chip, s!.muted ? 'Mic muted' : s!.speaking ? 'Speaking' : 'Mic on')
-      this.chip.setAttribute('aria-label', s!.muted ? 'Microphone muted. Unmute' : 'Microphone on. Mute')
+      setText(this.chip, s!.muted ? 'Mic muted · M' : s!.speaking ? 'Speaking · M' : 'Mic on · M')
+      this.chip.setAttribute('aria-label', s!.muted ? 'Microphone muted. Unmute (M)' : 'Microphone on. Mute (M)')
       this.chip.dataset.state = s!.muted ? 'muted' : s!.speaking ? 'speaking' : 'on'
     }
   }
@@ -372,11 +400,8 @@ export class VoiceControl {
     this.starting = false
     const session = this.session
     this.session = undefined
-    if (session) {
-      // With the socket gone there is no room to tell; the room ended voice on the drop.
-      if (!notify) void session.receive({ type: 'voice-end', reason: 'reset' })
-      session.dispose()
-    }
+    if (!notify && had && !this.message) this.message = endText.reset
+    if (session) session.dispose()
     if (had) this.readout.afterLeave()
     this.clear()
     this.render()
@@ -385,6 +410,7 @@ export class VoiceControl {
   private clear(): void {
     this.members.clear()
     this.remoteChannels.clear()
+    this.pendingStreams.clear()
     this.channel = DEFAULT_VOICE_CHANNEL
     for (const speaker of this.speakers.values()) speaker.dispose()
     this.speakers.clear()
@@ -394,6 +420,7 @@ export class VoiceControl {
     this.connected = false
     this.unsubscribe()
     window.removeEventListener('pagehide', this.pageExit)
+    window.removeEventListener('keydown', this.onKeyDown)
     this.stop()
     this.readout.dispose()
     this.chip.remove()

@@ -125,7 +125,11 @@ export class VoiceReadout {
   private readonly completed = new Map<boolean, FrameSummary>()
   private nextRenderAt = 0
   private disposed = false
-  private readonly onToggle = () => { if (this.element.open) this.render() }
+  private readonly onToggle = () => {
+    if (!this.element.open) return
+    if (this.capture && !this.timer) void this.poll(this.capture)
+    this.render()
+  }
   private readonly onVisibility = () => { if (document.hidden) this.finishWindow() }
 
   constructor(private readonly context: () => AudioContext | undefined, private readonly listenOnly: boolean, private readonly otherHumans: () => number, private readonly switches = '') {
@@ -215,12 +219,12 @@ export class VoiceReadout {
     this.mic = session.micSettings()
     const capture = this.capture = { session }
     this.render()
-    void this.poll(capture)
+    if (this.element.open) void this.poll(capture)
   }
 
   frame(driving: boolean, live: boolean): void {
     if (this.disposed) return
-    if (!driving || document.hidden) {
+    if (!driving || document.hidden || (!this.element.open && !live)) {
       this.finishWindow()
       return
     }
@@ -263,12 +267,12 @@ export class VoiceReadout {
   private async poll(capture: { session: VoiceSession }): Promise<void> {
     this.timer = undefined
     const { session } = capture
-    if (this.capture !== capture || session.state.status !== 'live') return
+    if (!this.element.open || this.capture !== capture || session.state.status !== 'live') return
     const pairs = await session.selectedCandidateTypes()
-    if (this.capture !== capture || session.state.status !== 'live') return
+    if (!this.element.open || this.capture !== capture || session.state.status !== 'live') return
     this.pairs = pairs
     this.connection = session.connectionSummary()
-    if (this.element.open) this.render()
+    this.render()
     this.timer = setTimeout(() => void this.poll(capture), refreshMs)
   }
 

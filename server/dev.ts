@@ -86,9 +86,20 @@ const http = createServer((req, res) => {
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: maxClientFrameBytes() })
 
+function allowedDevOrigin(origin: string | undefined): boolean {
+  if (!origin) return true
+  if (process.env.PASEO_PREVIEW_ORIGIN && origin === process.env.PASEO_PREVIEW_ORIGIN) return true
+  try {
+    const u = new URL(origin)
+    return u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]' || u.hostname === '::1'
+  } catch {
+    return false
+  }
+}
+
 http.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url ?? '/', 'http://localhost')
-  if (url.pathname !== '/ws') {
+  if (url.pathname !== '/ws' || !allowedDevOrigin(req.headers.origin)) {
     socket.destroy()
     return
   }
@@ -145,5 +156,5 @@ function attach(ws: WebSocket, name: string): void {
   })
 }
 
-http.listen({ port, host: process.env.PASEO_PREVIEW_ORIGIN ? '127.0.0.1' : undefined }, () =>
+http.listen({ port, host: process.env.HOST ?? '127.0.0.1' }, () =>
   console.log(`Mira room server on ws://localhost:${port}/ws?room=<name>`))

@@ -79,6 +79,7 @@ export class VoiceSession {
   private current: VoiceState = { status: 'off', muted: false, speaking: false }
   private disposed = false
   private generation = 0
+  private joined = false
   private pending?: Promise<boolean>
   private stream?: MediaStream
   private connection?: RTCPeerConnection
@@ -185,7 +186,7 @@ export class VoiceSession {
 
   /** Leave voice: tell the room, close the connection, release the microphone. */
   disable(): void {
-    if (this.current.status !== 'off' || this.pending || this.gen) this.options.send({ type: 'voice-leave' })
+    if (this.joined) this.options.send({ type: 'voice-leave' })
     this.reset('off')
   }
 
@@ -273,7 +274,15 @@ export class VoiceSession {
         const connection = this.connection
         if (!connection) return
         this.counts.refreshes++
-        connection.setConfiguration({ ...connection.getConfiguration(), iceServers: msg.iceServers })
+        try {
+          connection.setConfiguration({
+            iceServers: msg.iceServers,
+            bundlePolicy: 'max-bundle',
+            ...(this.options.relayOnly ? { iceTransportPolicy: 'relay' as const } : {}),
+          })
+        } catch {
+          // Some browsers reject setConfiguration changes mid-call; keep existing connection alive.
+        }
         this.scheduleRefresh(msg.ttl)
         return
       }
@@ -355,6 +364,7 @@ export class VoiceSession {
   private join(generation: number): boolean {
     if (generation !== this.generation) return false
     this.pending = undefined
+    this.joined = true
     this.update({ status: 'live', failure: undefined, ended: undefined })
     this.options.send({ type: 'voice-join', ...(this.options.listenOnly ? { listen: true } : {}) })
     return true
@@ -367,6 +377,7 @@ export class VoiceSession {
 
   private reset(status: 'off' | 'error', failure?: CaptureFailure, ended?: VoiceEndReason): void {
     ++this.generation
+    this.joined = false
     this.pending = undefined
     this.gen = 0
     this.queue = Promise.resolve()
