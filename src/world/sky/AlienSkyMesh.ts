@@ -198,6 +198,7 @@ export class AlienSkyMesh extends Mesh {
   readonly cloudCoverage = uniform(0.4)
   readonly cloudDensity = uniform(0.4)
   readonly cloudElevation = uniform(0.5)
+  readonly cloudNightGlow = uniform(1)
   /** Camera fallback only. Reflection captures temporarily enable this layer. */
   cloudLayerVisible = true
   private readonly cloudVisibility = uniform(1).setGroup(renderGroup).onRenderUpdate(() => this.cloudLayerVisible ? 1 : 0)
@@ -217,6 +218,7 @@ export class AlienSkyMesh extends Mesh {
    */
   readonly haze = {
     strength: uniform(0), density: uniform(0), height: uniform(40), aerialDensity: uniform(0), aerialHeight: uniform(1600),
+    uniformDensity: uniform(0),
     camAbove: uniform(2), invR: uniform(0),
     toward: uniform(new Vector3()), side: uniform(new Vector3()), away: uniform(new Vector3()),
     sunXZ: uniform(new Vector2(1, 0)), lobe: uniform(4), tint: uniform(new Vector3(1, 1, 1)), tintAmount: uniform(0),
@@ -336,9 +338,14 @@ export class AlienSkyMesh extends Mesh {
         const silver = float(0.51).div(pow(sub(1.49, cosTheta.mul(1.4)), 1.5)).clamp(0.0, 3.0)
         const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0)
 
-        const cloudColor = skyAmbient.add(sunColor.mul(shade)).toVar() as N
-        cloudColor.addAssign(sunColor.mul(silver).mul(edge).mul(0.6))
-        cloudColor.mulAssign(max(dayFactor, 0.03))
+        const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02))
+        const nightGlow = float(1.0).sub(smoothstep(-0.2, 0.0, sunDir.y)).mul(this.cloudNightGlow)
+        const moonDir = sunDir.negate()
+        const moonCos = dot(direction, moonDir)
+        const moonSilver = float(0.45).div(pow(sub(1.45, moonCos.mul(1.35)).max(0.05), 1.5)).clamp(0.0, 2.5)
+        const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65)
+        const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25))).add(moonLight.mul(moonSilver).mul(edge).mul(0.55))
+        const cloudColor = mix(dayCloud, nightCloud, nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)))
 
         const alpha = field.opacity
         texColor.subAssign(L0.mul(0.04).add(sundiscColor).mul(alpha))
@@ -352,13 +359,14 @@ export class AlienSkyMesh extends Mesh {
         const tau = skyHazeDepth(direction, haze as never)
         const colour = hazeTinted(hazeDirectionalColour(direction, haze as never), haze.tint, haze.tintAmount)
         // Faded out before the test's edge, so no line is drawn across the sky there.
-        const fade = float(1.0).sub(smoothstep(SKY_HAZE_TOP * 0.4, SKY_HAZE_TOP, direction.y))
+        const fade = float(1.0).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
         texColor.assign(mix(texColor, colour, skyHazeAmount(tau, haze.strength).mul(fade)))
       })
 
       // The medium this pixel is seen from: per pixel at the sea's surface (water/drawnSurface.ts),
       // so the sky below the waterline on the lens takes the water's colour and above it does not.
-      return vec4(mix(max(texColor, vec3(0.0)), this.underwaterTint, mediumHere(this.underwaterMix)), 1.0)
+      const overheadClear = float(1.0).sub(smoothstep(0.45, 0.72, direction.y).mul(0.65))
+      return vec4(mix(max(texColor, vec3(0.0)), this.underwaterTint, mediumHere(this.underwaterMix).mul(overheadClear)), 1.0)
     })()
 
     material.side = BackSide

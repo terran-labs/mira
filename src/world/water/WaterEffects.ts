@@ -13,7 +13,7 @@ import { hullBottom } from '../../vehicles/liquidHull'
 import { setSplash } from './splash'
 import { Underwater, cameraMedium, liquidSurfaceSlope, waterUnderwater } from './underwater'
 import { Motes } from './motes'
-import { setLavaSunk } from '../../fx/material'
+import { setLavaContacts, type LavaContact } from '../../fx/material'
 import { Waterline } from './waterline'
 import { UnderwaterBubbles } from './bubbles'
 import { lensWash, newLensState, stepLens } from './underwaterCamera'
@@ -229,7 +229,7 @@ export class WaterEffects implements System {
     if(!(churn>.02))return
     const dir=Math.sign(rim)||Math.sign(v.input.y)||1
     // The rim's speed for the throw: its own, but at least what a powered tyre sheds paddling.
-    const throwSpeed=dir*Math.max(Math.abs(rim),3+3*throttle)
+    const throwSpeed=dir*Math.min(10,Math.max(Math.abs(rim)*.55,2.2+2*throttle))
     for(let i=0;i<4;i++){
       const hub=this.tyreHub.set(i&1?w.x:-w.x,bottom+R,i<2?-w.z:w.z).applyQuaternion(q)
       hub.x+=p.x+ox;hub.y+=p.y;hub.z+=p.z+oz
@@ -253,8 +253,8 @@ export class WaterEffects implements System {
         const pa=a*ca+dy*sa*dir,pb=dy*ca-a*sa*dir
         const k=(throwSpeed/R)*(.55+.45*this.tyreRandom()),off=(this.tyreRandom()-.5)*.5
         const at=this.tyreAt.copy(hub).addScaledVector(f,pa).addScaledVector(u,Math.max(pb,dy)).addScaledVector(side,(i&1?1:-1)*.15+off*.3)
-        const vf=k*pb,vu=Math.abs(k*pa),spread=(this.tyreRandom()-.5)*.35*speed
-        this.spray.tyreDrop(at,lin.x+f.x*vf+u.x*vu+side.x*spread,lin.y+f.y*vf+u.y*vu+side.y*spread+.5,lin.z+f.z*vf+u.z*vu+side.z*spread,.05+.05*this.tyreRandom(),this.tyreRandom()<.2)
+        const vf=k*pb,vu=Math.min(4.8,Math.abs(k*pa)*.45),spread=(this.tyreRandom()-.5)*.22*speed
+        this.spray.tyreDrop(at,lin.x+f.x*vf+u.x*vu+side.x*spread,lin.y+f.y*vf+u.y*vu+side.y*spread+.2,lin.z+f.z*vf+u.z*vu+side.z*spread,.025+.03*this.tyreRandom(),this.tyreRandom()<.1)
       }
     }
   }
@@ -320,15 +320,29 @@ export class WaterEffects implements System {
     p.y=stepLens(this.lens,p.y,surface,dt)
   }
   /**
-   * The player's vehicle sinking into lava: the lava's top layer thins round it so it glows
-   * through (fx/material.ts setLavaSunk). Only once it is properly in, not wading.
+   * Nearby vehicles intersecting or submerged in lava drive fiery surface contact collars
+   * and intersection flames (`fx/material.ts setLavaContacts`, up to 8 nearest).
    */
+  private readonly lavaHits: { d2: number; c: LavaContact }[] = []
   private sinkInLava(){
-    const {terrain}=this,body=this.player.body
-    if(!this.game.world.getRigidBody(body.handle)){setLavaSunk(null);return}
-    const p=body.translation()
-    const surface=terrain.liquidKindAt?.(p.x,p.z)==='lava'?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity
-    setLavaSunk(surface-p.y>.15?{x:p.x,y:surface,z:p.z}:null)
+    const {game,terrain}=this,size=terrain.wrapSize??terrain.size,cam=game.camera.position
+    const hits=this.lavaHits;hits.length=0
+    const seen=new Set<Vehicle>([this.player,...(net?net.audibleVehicles():this.bots.vehicles)])
+    for(const v of seen){
+      if(!game.world.getRigidBody(v.body.handle))continue
+      const p=v.body.translation()
+      const x=nearestImage(p.x,cam.x,size),z=nearestImage(p.z,cam.z,size)
+      if(terrain.liquidKindAt?.(x,z)!=='lava')continue
+      const surface=terrain.liquidHeightAt?.(x,z)??-Infinity
+      if(!Number.isFinite(surface))continue
+      const minSubmerge=v.kind==='hovercraft'&&!v.zorbed?0:-0.35
+      if(!(surface-p.y>minSubmerge))continue
+      const radius=v.zorbed?Math.max(1.8,v.zorb.radius*1.15):v.kind==='jet'?2.9:2.2
+      const dx=x-cam.x,dz=z-cam.z
+      hits.push({d2:dx*dx+dz*dz,c:{x,y:surface,z,radius}})
+    }
+    hits.sort((a,b)=>a.d2-b.d2)
+    setLavaContacts(hits.slice(0,8).map(h=>h.c))
   }
   /** A moving submerged player vehicle trails bubbles. */
   private trailBubbles(dt:number,split=false){
@@ -364,5 +378,5 @@ export class WaterEffects implements System {
   prepareClimb(){this.spray.prepareClimb();this.lavaSpray.prepareClimb()}
   *precompileMeshes(){yield this.waterline.mesh}
   precompileQualityMeshes(){return this.precompileMeshes()}
-  dispose(){setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.spray.dispose();this.lavaSpray.dispose();setLavaSunk(null);this.ripples.dispose()}
+  dispose(){setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts([]);this.ripples.dispose()}
 }

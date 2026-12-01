@@ -17,11 +17,28 @@ const noise = (v: Node<'vec2'>) => {
   return mix(mix(hash(i), hash(i.add(vec2(1, 0))), u.x), mix(hash(i.add(vec2(0, 1))), hash(i.add(vec2(1, 1))), u.x), u.y)
 }
 
-/** Every lava surface's `setSunk`, so the vehicle effects can thin them all at once. */
-const sinkers = new Set<(at: { x: number; y: number; z: number } | null, radius?: number) => void>()
-/** Thin the top layer of every lava surface round a sinking vehicle, or clear it with null. */
-export function setLavaSunk(at: { x: number; y: number; z: number } | null, radius?: number): void {
-  for (const set of sinkers) set(at, radius)
+/** Maximum simultaneous vehicle-lava contact collars driven in shader uniforms (WebGPU + WebGL 2 safe). */
+export const LAVA_CONTACTS = 8
+export interface LavaContact { x: number; y: number; z: number; radius: number }
+
+let currentContacts: LavaContact[] = []
+/** Every lava surface's `setContacts`, so vehicle effects update them all together. */
+const sinkers = new Set<(list: readonly LavaContact[]) => void>()
+
+/** Update the active list of vehicles intersecting lava (up to LAVA_CONTACTS nearest). */
+export function setLavaContacts(list: readonly LavaContact[]): void {
+  currentContacts = list.slice(0, LAVA_CONTACTS).map((c) => ({ ...c }))
+  for (const set of sinkers) set(currentContacts)
+}
+
+/** Read current vehicle-lava contact collars for ambient intersection flames. */
+export function getLavaContacts(): readonly LavaContact[] {
+  return currentContacts
+}
+
+/** Compatibility helper setting slot 0 or clearing all contacts when null. */
+export function setLavaSunk(at: { x: number; y: number; z: number } | null, radius = 3.2): void {
+  setLavaContacts(at ? [{ x: at.x, y: at.y, z: at.z, radius }] : [])
 }
 
 /** Swell components a lava surface carries (the liquid-feel lava field has four). */
@@ -72,8 +89,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const s = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5)))
     return (vertex ? s.level(float(0)) : s).r.add(bedFrame.z)
   }
-  /** A sinking vehicle: (x, y, z, radius); radius 0 when none. */
-  const sunk = uniform(new Vector4(0, -1e6, 0, 0))
+  /** Active vehicles intersecting lava: (x, surfaceY, z, radius); radius 0 when unused. */
+  const contacts = Array.from({ length: LAVA_CONTACTS }, () => uniform(new Vector4(0, -1e6, 0, 0)))
+  const contactGlow = uniform(1)
   // Swell: (kx, kz, phase, amplitude) per component and the shoaling numbers.
   const swell = Array.from({ length: SWELL }, () => uniform(new Vector4()))
   const shoalDepth = uniform(1.6), shoalFloor = uniform(0.35), shoalLip = uniform(0.3)
@@ -160,32 +178,55 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const surfaceY = o.clipmap ? altitude : positionWorld.y
     const depth = surfaceY.sub(bedAt(positionWorld.xz))
     const creep = sin(clock.mul(0.5).add(noise(metres.mul(0.08)).mul(6.28))).mul(0.18).add(noise(metres.mul(0.4).add(clock.mul(0.1))).mul(0.2))
-    rim = smoothstep(0.55, 0, depth.add(creep)).mul(smoothstep(-0.5, 0, depth))
+    rim = float(1).sub(smoothstep(0, 0.55, depth.add(creep))).mul(smoothstep(-0.5, 0, depth))
       .mul(sin(clock.mul(1.3).add(metres.x.mul(0.21)).add(metres.y.mul(0.17))).mul(0.2).add(0.9))
     // Inside the rim a band of cooler crust whose cracks re-melt now and then.
-    const band = smoothstep(0.35, 0.9, depth).mul(smoothstep(2.8, 1.4, depth))
+    const band = smoothstep(0.35, 0.9, depth).mul(float(1).sub(smoothstep(1.4, 2.8, depth)))
     const remelt = smoothstep(0.7, 0.92, noise(coordinates.mul(0.7).add(clock.mul(0.08))))
     cracks = cracks.mul(float(1).sub(band.mul(0.8)).add(band.mul(remelt)))
   }
 
+  // Fiery molten contact collar around any intersecting or submerged vehicle hull.
+  const hullGlow = Fn(() => {
+    const hRim = float(0).toVar(), hCore = float(0).toVar()
+    const pulse = sin(clock.mul(3.4).add(metres.x.mul(0.85)).add(metres.y.mul(0.72))).mul(0.18).add(1.0)
+    for (const c of contacts) {
+      If(c.w.greaterThan(0), () => {
+        const dXZ = positionWorld.xz.sub(c.xz).length()
+        const inY = float(1).sub(smoothstep(0.5, 3.5, positionWorld.y.sub(c.y).abs()))
+        const safeR = max(c.w, float(0.25))
+        const wobble = noise(positionWorld.xz.mul(0.9).add(clock.mul(0.4))).sub(0.5).mul(0.45)
+        const dWobble = max(float(0), dXZ.add(wobble))
+        const outer = float(1).sub(smoothstep(safeR.mul(0.78), safeR.mul(1.8), dWobble))
+        const collar = smoothstep(safeR.mul(0.35), safeR.mul(0.88), dWobble).mul(outer)
+        const pool = float(1).sub(smoothstep(float(0), safeR.mul(0.95), dWobble)).mul(0.55)
+        const strength = collar.mul(1.35).max(pool).mul(inY).mul(pulse).mul(contactGlow)
+        hRim.assign(hRim.max(strength))
+        hCore.assign(hCore.max(collar.mul(inY).mul(contactGlow)))
+      })
+    }
+    return vec2(hRim, hCore)
+  })()
+  const hullRim = hullGlow.x
+  const hullCore = hullGlow.y
+
   const distance = positionWorld.sub(cameraPosition).length()
   const farFade = o.far ? smoothstep(250, 1400, distance) : float(0)
-  const heatNear = max(max(cracks, bubble), rim)
-  const heat = mix(heatNear, float(0.09), farFade).max(rim.mul(0.6))
+  const heatNear = max(max(cracks, bubble), max(rim, hullRim))
+  const heat = mix(heatNear, float(0.09), farFade).max(max(rim, hullRim).mul(0.6))
   const hot = molten.mul(glow).mul(dim)
   const white = vec3(1, 0.62, 0.22).mul(glow).mul(dim).mul(1.25)
   const crustColour = vec3(0.09, 0.05, 0.045).mul(dim).add(hot.mul(ember.mul(float(1).sub(farFade))))
-  const lit = mix(hot, white, max(core.mul(cracks), rim.mul(0.6)).mul(float(1).sub(farFade)))
+  const lit = mix(hot, white, max(max(core.mul(cracks), rim.mul(0.6)), hullCore.mul(0.9)).mul(float(1).sub(farFade)))
   // Unlit HDR colour is emissive without adding any real lights or requiring sunlight.
   material.colorNode = mix(crustColour, lit, heat).mul(float(1).sub(rimDarkNow.mul(0.5)))
-  // Round a sinking vehicle the top layer is thin enough to see it glow through.
-  const nearSunk = smoothstep(sunk.w, sunk.w.mul(0.55), positionWorld.sub(sunk.xyz).length()).mul(sunk.w.greaterThan(0).select(1, 0))
-  material.transparent = true
+  // Lava is 100% opaque so plunging vehicles disappear beneath the surface rather than showing through.
+  material.transparent = false
   material.depthWrite = true
-  material.opacityNode = float(1).sub(nearSunk.mul(0.42))
 
   const update = (dt: number, level = 0, exposureDim = 1) => {
     dim.value = exposureDim
+    contactGlow.value = p.contactGlow.value
     detail.value = Math.round(qualityLevel.value) >= 2 ? 1 : 0
     clock.value += dt; speed.value = p.flowSpeed.value; scale.value = p.noiseScale.value
     crust.value = p.crustAmount.value; glow.value = p.glowIntensity.value; altitude.value = level
@@ -206,14 +247,21 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   }
   /** The shared field's swell for this surface's body. */
   const setWaveSource = (next: WaveSource | null) => { source = next }
-  /** A vehicle sinking in this lava, or null: the top layer thins round it. */
-  const setSunk = (at: { x: number; y: number; z: number } | null, radius = 3.2) => {
-    if (at) sunk.value.set(at.x, at.y, at.z, radius)
-    else sunk.value.w = 0
+  /** Update the 8 active vehicle contact collars on this lava surface. */
+  const setContacts = (list: readonly LavaContact[]) => {
+    for (let i = 0; i < LAVA_CONTACTS; i++) {
+      const c = list[i]
+      if (c) contacts[i].value.set(c.x, c.y, c.z, c.radius)
+      else contacts[i].value.w = 0
+    }
   }
-  sinkers.add(setSunk)
+  const setSunk = (at: { x: number; y: number; z: number } | null, radius = 3.2) => {
+    setContacts(at ? [{ x: at.x, y: at.y, z: at.z, radius }] : [])
+  }
+  sinkers.add(setContacts)
+  setContacts(currentContacts)
   update(0)
-  // Drawn first among transparent things, so flames and smoke over it are not overwritten.
+  // Drawn first among opaque/liquid things before flames and smoke.
   const renderOrder = -10
-  return { material, update, setBed, setWaveSource, setSunk, renderOrder }
+  return { material, update, setBed, setWaveSource, setSunk, setContacts, renderOrder }
 }

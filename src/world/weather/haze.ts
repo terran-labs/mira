@@ -20,7 +20,7 @@
  * for the fog node and the sky band, so the two can never drift apart.
  */
 import { defineParam } from '../../../shared/params'
-import { dot, exp, float, max, mix, pow, vec2, vec3 } from 'three/tsl'
+import { dot, exp, float, max, min, mix, pow, vec2, vec3 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -75,10 +75,12 @@ export interface SkyHazeInputs {
   camAbove: N
   /** 1 / the drawn planet radius (0 for a flat world). */
   invR: N
+  /** Optional uniform exponential-squared fog density matched from heightFog. */
+  uniformDensity?: N
 }
 
 /** Sky directions (sine of elevation) above which the band is faded to nothing. */
-export const SKY_HAZE_TOP = 0.3
+export const SKY_HAZE_TOP = 0.42
 
 /** Steps of the sky ray's haze integral, and the longest ray it follows (m). */
 export const SKY_HAZE_STEPS = 8
@@ -104,6 +106,11 @@ export function skyHazeDepth(dir: N, u: SkyHazeInputs): N {
     const h = max(u.camAbove.add(s.mul(dir.y)).add(s.mul(s).mul(u.invR).mul(0.5)), 0.0) as N
     const sigma = u.density.mul(exp(h.div(u.height).negate())).add(u.aerialDensity.mul(exp(h.div(u.aerialHeight).negate())))
     tau.addAssign(sigma.mul(ds))
+  }
+  if (u.uniformDensity) {
+    const fogSpan = min(float(2800), float(420).div(max(dir.y, 0.08).add(0.04)))
+    const uni = fogSpan.mul(u.uniformDensity)
+    tau.addAssign(uni.mul(uni).mul(0.5))
   }
   return tau
 }

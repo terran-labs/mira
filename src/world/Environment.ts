@@ -25,11 +25,11 @@ import * as P from './sky/skyParams'
 import { bindDayClock, currentHour, followHour } from './sky/dayCycle'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
-import { AERIAL_HEIGHT, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
+import { AERIAL_HEIGHT, aerialDensityNow, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
 import { horizonHaze } from './weather/haze'
 import { curveFactor } from './curve'
 import { advanceCloudDrift } from './weather/clouds'
-import { atmosphereValue } from './weather/params'
+import { atmosphereValue, nightClouds } from './weather/params'
 
 /** Live sky settings. Offset is locally accumulated wind drift, not a shared room phase. */
 export interface CloudInputs {
@@ -247,7 +247,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // Only while the sun is up: after sunset every surface faces from it, and the twilight in
   // the far haze is the sky's light, which stays.
   const sunUp = smoothNode(-0.05, 0.02, (fogSunDir as N).y)
-  const airLit = mix(float(1), smoothNode(FOG_AIR_SHADE_FROM, FOG_AIR_SHADE_TO, dot(normalWorld, fogSunDir as N)), sunUp) as N
+  const distCam = (positionWorld as N).sub(cameraPosition).length()
+  const airLitLocal = mix(float(1), smoothNode(FOG_AIR_SHADE_FROM, FOG_AIR_SHADE_TO, dot(normalWorld, fogSunDir as N)), sunUp)
+  // Blend distant fog lighting toward neutral so far horizon silhouettes match the sky haze.
+  const airLit = mix(airLitLocal, float(1), smoothNode(400, 1800, distCam)) as N
   const towardW = pow(max(cosA, 0.0), fogLobe as N).mul(airLit)
   const awayW = max(cosA.negate(), 0.0)
   const side = fogSide as N
@@ -259,7 +262,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // The sun is read at render time, after the state below exists.
   // Fog banks (src/world/weather/fogMap.ts): built from the terrain and seed, rebuilt with it.
   const banks = createFogBanks(_terrain)
-  const haze = heightFog(max(fogColor, vec3(0.0)), fogDensityU, { direction: () => sunDirection, color: () => sunColor, lit: airLit, sky: () => hemi.color }, banks.input)
+  const haze = heightFog(max(fogColor, vec3(0.0)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, lit: airLit, sky: () => hemi.color }, banks.input)
   ;(scene as unknown as { fogNode: unknown }).fogNode = weatherFog(haze)
 
   // State ---------------------------------------------------------------------------------
@@ -290,6 +293,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.cloudScale.value = P.cloudScale.value
     sky.cloudSpeed.value = P.cloudSpeed.value
     sky.cloudElevation.value = P.cloudElevation.value
+    sky.cloudNightGlow.value = nightClouds.value
     fogState.density = P.fogDensity.value
   }
   applyUniforms()
@@ -413,14 +417,13 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
 
     // The sky's horizon haze band (src/world/weather/haze.ts): the same haze and the same
     // colour the land fades into, so the planet's edge melts into the sky.
-    const hz = sky.haze, h = hazeNow(skyHazeState)
-    hz.strength.value = h.density > 0 ? horizonHaze.value : 0
+    const hz = sky.haze, h = hazeNow(skyHazeState), air = Math.max(0, Math.min(1, atmosphereValue())), aer = aerialDensityNow()
+    hz.strength.value = (h.density > 0 || fogState.density * air > 0 || aer > 0) ? horizonHaze.value : 0
     hz.density.value = h.density
     hz.height.value = h.height
-    // The height haze only: the thin aerial layer is the sky's own scattering already, and
-    // counted again it whitened the whole lower sky.
-    hz.aerialDensity.value = 0
+    hz.aerialDensity.value = aer * 0.45
     hz.aerialHeight.value = AERIAL_HEIGHT
+    hz.uniformDensity.value = fogState.density * air
     hz.camAbove.value = Math.max(0, game.camera.position.y - h.sea)
     hz.invR.value = curveFactor()
     ;(hz.toward.value as THREE.Vector3).copy(fogState.toward)

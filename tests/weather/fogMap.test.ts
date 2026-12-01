@@ -64,6 +64,9 @@ describe('fog by the hour', () => {
     expect(fogHourWeights(12, 0.25).coast).toBeGreaterThanOrEqual(0.25)
     expect(fogHourWeights(12, 0.25).valley).toBeGreaterThanOrEqual(0.25)
   })
+  it('keeps midnight coastal mist active overnight', () => {
+    expect(fogHourWeights(0).coast).toBeGreaterThan(0.15)
+  })
 })
 
 // Bug this catches: a fog graph that throws while it is built (an If outside a shader

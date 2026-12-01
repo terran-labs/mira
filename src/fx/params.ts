@@ -16,6 +16,8 @@ export const particleBudget = defineParam({ id: 'lava.particleBudget', label: 'P
 export const lavaFire = defineParam({ id: 'lava.fire', label: 'Flames on lava', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
 /** Embers and sparks rising from lava and its shore. 0 turns them off. */
 export const lavaEmbers = defineParam({ id: 'lava.embers', label: 'Embers and sparks', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
+/** Molten rim glow where vehicles intersect lava. 0 turns it off. */
+export const contactGlow = defineParam({ id: 'lava.contactGlow', label: 'Contact rim glow', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
 
 /**
  * How the lava particle budget (the smaller of lava.particleBudget and the quality level's

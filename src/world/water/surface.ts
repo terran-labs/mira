@@ -31,7 +31,10 @@ import {
   gustBandsAt, patchAtWind, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
 } from './seaDetail'
 export { CHOP, VISUAL_DETAIL_MAX, visualDetailHeight } from './seaDetail'
-import { waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth } from './params'
+import {
+  waterAltitudeBreakup, waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter,
+  waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth, waterUnderTirAngle, waterUnderWindowOpacity,
+} from './params'
 import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveInverseRadius } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
@@ -328,6 +331,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
 
   const glitter = uniform(waterGlitter.value).setGroup(renderGroup).onRenderUpdate(() => waterGlitter.value)
   const rippleStrength = uniform(waterRipple.value).setGroup(renderGroup).onRenderUpdate(() => waterRipple.value)
+  const altBreakup = uniform(waterAltitudeBreakup.value).setGroup(renderGroup).onRenderUpdate(() => waterAltitudeBreakup.value)
+  const underTirCos = uniform(Math.cos((waterUnderTirAngle.value * Math.PI) / 180)).setGroup(renderGroup).onRenderUpdate(() => Math.cos((waterUnderTirAngle.value * Math.PI) / 180))
+  const underWindowOpacity = uniform(waterUnderWindowOpacity.value).setGroup(renderGroup).onRenderUpdate(() => waterUnderWindowOpacity.value)
   // Vertex: swell, on the clipmap (clipmap.ts). Every component the shared field holds,
   // evaluated at the morphed world xz; components too short for the level's cells fade out
   // there and live on in the normals below. Depth for shoaling matches the terrain triangle split.
@@ -387,18 +393,44 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   let sx: Sum = float(0)
   let sz: Sum = float(0)
   let crest: Sum = float(0)
+  const isSea = mode === 'sea'
+  const camAlt = max(cameraPosition.y.sub(level), float(0))
+  const farBreak = isSea ? max(smoothstep(55, 240, camAlt), smoothstep(140, 620, dist)).mul(altBreakup.min(2)) : float(0)
+  const macroT = seaNoiseTime.mul(0.06)
+  const mQ1 = vec3(p.x.mul(0.0065).add(seaSeedOffset.x), p.z.mul(0.0065).add(seaSeedOffset.y), macroT)
+  const mQ2 = vec3(p.x.mul(0.017).add(seaSeedOffset.x).add(41.3), p.z.mul(0.017).add(seaSeedOffset.y).add(19.7), macroT.mul(1.7))
+  const mN1 = isSea ? mx_noise_float(mQ1) : float(0)
+  const mN2 = isSea ? mx_noise_float(mQ2) : float(0)
+  const mN1b = isSea ? mx_noise_float(mQ1.add(vec3(29.1, 13.7, 5.3))) : float(0)
+  const mN2b = isSea ? mx_noise_float(mQ2.add(vec3(11.4, 37.9, 8.1))) : float(0)
+  const warpX = mN1.mul(22).add(mN2.mul(8)).mul(farBreak.min(1.5))
+  const warpZ = mN1b.mul(22).add(mN2b.mul(8)).mul(farBreak.min(1.5))
+  const swellKeep = float(1).sub(farBreak.min(1.25).mul(0.58)).max(0.22)
   {
     for (let i = 0; i < WAVE_COUNT; i++) {
       const u = wave[i]
-      const arg = u.x.mul(p.x).add(u.y.mul(p.z)).add(u.z)
+      const arg = isSea ? u.x.mul(p.x.add(warpX)).add(u.y.mul(p.z.add(warpZ))).add(u.z) : u.x.mul(p.x).add(u.y.mul(p.z)).add(u.z)
       // Geometric components at full strength, light-only ones fade out with distance.
       const a = u.w.add(shadeAmp[i].sub(u.w).mul(float(1).sub(smoothstep(150, 900, dist))))
       const k = vec2(u.x, u.y).length()
       const w = filtered(float(Math.PI * 2).div(k.max(1e-4)), a.mul(k))
-      const c = cos(arg).mul(a).mul(w)
+      if (isSea) {
+        const sw = a.mul(k).mul(w)
+        lost = lost.add(sw.mul(sw).mul(0.5).mul(float(1).sub(swellKeep.mul(swellKeep))))
+      }
+      const c = cos(arg).mul(a).mul(w).mul(isSea ? swellKeep : float(1))
       sx = sx.add(c.mul(u.x))
       sz = sz.add(c.mul(u.y))
       crest = crest.add(sin(arg).mul(u.w))
+    }
+    if (isSea) {
+      const alongM = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y))
+      const acrossM = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y))
+      const macroScale = farBreak.min(1.2).mul(resolved(float(45))).mul(0.055)
+      const macroX = mx_noise_float(vec3(alongM.mul(0.007).add(seaSeedOffset.x), acrossM.mul(0.019).add(seaSeedOffset.y), macroT.mul(1.3)))
+      const macroZ = mx_noise_float(vec3(alongM.mul(0.007).add(seaSeedOffset.x).add(23.7), acrossM.mul(0.019).add(seaSeedOffset.y).add(11.9), macroT.mul(1.3).add(4.1)))
+      sx = sx.add(macroX.mul(macroScale))
+      sz = sz.add(macroZ.mul(macroScale))
     }
     // No steepening with distance: the old far-field boost (up to 2.6 times) printed the
     // swell's interference lattice to the horizon. The far sea reads by its sheen instead.
@@ -431,7 +463,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         nx.assign(n1)
         const along = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y))
         const across = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y))
-        const patch = patchAtWind(along, across)
+        const patch = isSea ? patchAtWind(along.add(mN1.mul(65).mul(farBreak.min(1))), across.add(mN1b.mul(45).mul(farBreak.min(1)))) : patchAtWind(along, across)
         const still = mode === 'still' ? 0.45 : 1
         // Strong contrast between sheltered mirror lulls and wind-ruffled gust patches.
         const chopShare = chop.mul(still).mul(float(0.35).add(patch.mul(0.65)))
@@ -607,20 +639,23 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const lookUp = normalize(p.sub(cameraPosition))
   const waveNormal = normalize(vec3(sx.negate(), 1, sz.negate()))
   const cosUp = lookUp.dot(waveNormal)
-  const window = smoothstep(SNELL_COS - 0.05, SNELL_COS + 0.05, cosUp)
-  const edgeGlow = smoothstep(SNELL_COS - 0.12, SNELL_COS, cosUp).mul(float(1).sub(window))
-  const skyBelow = mix(color(0x9fdcf2), color(0xffffff), smoothstep(0.75, 1, cosUp)).mul(1.85)
+  const window = smoothstep(underTirCos.sub(0.1), underTirCos.add(0.14), cosUp)
+  const edgeGlow = smoothstep(underTirCos.sub(0.2), underTirCos.add(0.02), cosUp).mul(float(1).sub(window))
+  const skyBelow = mix(color(0x9fdcf2), color(0xffffff), smoothstep(0.68, 1, cosUp)).mul(1.15)
   const mirror = mix(shallowColour.mul(0.55), deepColour.mul(0.9), smoothstep(-0.2, 0.6, lookUp.y.negate()))
-  const below = mix(mirror.add(shallowColour.mul(edgeGlow.mul(0.8))), skyBelow, window).mul(liquidDaylightNode)
+  const below = mix(mirror.add(shallowColour.mul(edgeGlow.mul(0.75))), skyBelow, window).mul(liquidDaylightNode)
   const fromAbove = faceDirection.mul(0.5).add(0.5)
   material.colorNode = mix(vec3(0), above, fromAbove)
   material.emissiveNode = below.mul(float(1).sub(fromAbove))
   // Inside Snell's window keep mostly clear near straight up so overhead objects/effects refract clearly
-  // through the surface, fading into underwater fog with distance. Outside it, 1.0 gives clean TIR.
+  // through the surface, fading into underwater fog with distance. Outside it, near-field shallow
+  // grazing rays blend cleanly while far grazing holds full TIR reflection.
   // The underside only exists for a camera in the water; from above it would be the far sea
   // turning away past the horizon, drawn as a flat slab in front of the sky.
-  const snellOpaque = mix(float(0.68), float(0.92), smoothstep(12, 55, dist))
-  material.opacityNode = mix(mix(float(1.0), snellOpaque, window).mul(mediumHere(cameraInWaterNode, 1)), material.opacityNode as THREE.Node<'float'>, fromAbove)
+  const snellOpaque = mix(underWindowOpacity, float(0.84), smoothstep(14, 70, dist))
+  const nearTir = float(1).sub(smoothstep(6, 22, dist)).mul(smoothstep(0.15, 0.45, lookUp.y))
+  const tirOpaque = mix(float(1.0), float(0.86), nearTir)
+  material.opacityNode = mix(mix(tirOpaque, snellOpaque, window).mul(mediumHere(cameraInWaterNode, 1)), material.opacityNode as THREE.Node<'float'>, fromAbove)
   // Glassy close up; rougher with distance, where many unresolved facets share a pixel and
   // a mirror would sparkle and alias.
   // Seen from below the surface is not a sky mirror (Snell's window above is the sky): fully

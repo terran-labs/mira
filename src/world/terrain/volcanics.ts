@@ -21,7 +21,7 @@ import { Emitters } from '../../fx/Emitters'
 import { LavaAmbient } from '../../fx/LavaAmbient'
 import { windDrift } from '../weather'
 import { buildRibbonGeometry } from '../../fx/LavaFlow'
-import { createLavaMaterial } from '../../fx/material'
+import { createLavaMaterial, getLavaContacts } from '../../fx/material'
 import type { TerrainData } from './generate'
 import { createSeaIceMaterial, seaFrozen } from './seaIce'
 import type { HeightSampler } from './sampler'
@@ -379,10 +379,10 @@ export class Volcanics implements System {
     this.lavaRiver.update(dt, 0, dim)
     if (this.camera) { this.emitters.listener.x = this.camera.position.x; this.emitters.listener.y = this.camera.position.y; this.emitters.listener.z = this.camera.position.z }
     this.emitters.update(dt)
-    this.ambient.on = this.seaIsLava && !this.sampler.data.settings.dry
+    this.ambient.on = (this.seaIsLava || getLavaContacts().length > 0) && !this.sampler.data.settings.dry
     const cam = this.camera?.position
     if (cam) windDrift(cam.x, cam.y, cam.z, this.wind)
-    this.ambient.update(dt, level, dim, this.wind, liquidWaves(LAVA_BODY))
+    this.ambient.update(dt, level, dim, this.wind, liquidWaves(LAVA_BODY), this.seaIsLava && !this.sampler.data.settings.dry)
   }
 
   private clear(): void {

@@ -115,6 +115,18 @@ export const waterSeaFrozen = defineParam<boolean>({ ...P, id: 'world.seaFrozen'
 export const waterRiverMaxSpeed = defineParam({
   ...P, id: 'water.riverMaxSpeed', label: 'River speed cap (m/s)', default: 6, min: 0, max: 15, step: 0.1,
 })
+/** Breaks up regular ocean wave tiling when viewed from high altitude (0 off, 1 default). */
+export const waterAltitudeBreakup = defineParam({
+  ...P, id: 'water.altitudeBreakup', label: 'High-altitude wave breakup', default: 1, min: 0, max: 2, step: 0.05,
+})
+/** Opacity inside Snell's window looking up from underwater (0.22 translucent, 0.9 nearly opaque). */
+export const waterUnderWindowOpacity = defineParam({
+  ...P, id: 'water.underWindowOpacity', label: 'Underwater sky window opacity', default: 0.22, min: 0.05, max: 0.9, step: 0.02,
+})
+/** Critical angle (degrees from vertical) for underwater total internal reflection (default 66). */
+export const waterUnderTirAngle = defineParam({
+  ...P, id: 'water.underTirAngle', label: 'Underwater TIR angle (deg)', default: 66, min: 45, max: 82, step: 1,
+})
 
 /**
  * `?water=1` in the page address turns on everything the Water Lab built, for previews:

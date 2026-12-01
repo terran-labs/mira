@@ -10,6 +10,8 @@ import {
   screenCoordinate, smoothstep, sqrt, time, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
+import { nightAmount } from '../../world/sky/skyMath'
+import { nightClouds } from '../../world/weather/params'
 import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { postCloudBase, postCloudDepth, postClouds } from './params'
@@ -65,6 +67,7 @@ export function cloudVolume(depth: N, camera: { projInv: N; camWorld: N; camPos:
   const ambient = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
     const c = source.horizonColor; self.value.set(c?.r ?? 0, c?.g ?? 0, c?.b ?? 0)
   })
+  const night = live(() => nightAmount(source.sunDirection?.y ?? 1) * nightClouds.value)
   const radius: N = float(1).div(invR.max(1e-6))
   const centre: N = vec3(camera.camPos.x, radius.negate(), camera.camPos.z)
 
@@ -165,9 +168,13 @@ export function cloudVolume(depth: N, camera: { projInv: N; camWorld: N; camPos:
           const opticalDepth = float(0).toVar()
           for (let j = 0; j < 3; j++) opticalDepth.addAssign(sampleDensity(point.add(towardLight.mul(lightStep.mul(j + 0.5)))).mul(lightStep))
           const lit = exp(opticalDepth.mul(-0.025))
-          const illumination = ambient.mul(0.08).add(sunlight.mul(lit).mul(phase.mul(0.04).add(0.03)))
+          const nightBlend = night.min(1.5)
+          const ambWeight = mix(float(0.08), float(0.75), nightBlend)
+          const phaseWeight = mix(float(0.04), float(0.11), nightBlend)
+          const baseWeight = mix(float(0.03), float(0.06), nightBlend)
+          const illumination = ambient.mul(ambWeight).add(sunlight.mul(lit).mul(phase.mul(phaseWeight).add(baseWeight)))
           const alpha = float(1).sub(exp(rho.mul(step).mul(-0.025)))
-          const haze = float(1).sub(exp(distance.mul(-0.00005)))
+          const haze = float(1).sub(exp(distance.mul(mix(float(-0.00005), float(-0.00018), night.min(1)))))
           radiance.addAssign(mix(illumination, ambient, haze).mul(alpha).mul(transmission))
           transmission.mulAssign(float(1).sub(alpha))
         })

@@ -48,6 +48,12 @@ export const windDirection = defineParam({
   default: 0, min: 0, max: 360, step: 1,
 })
 
+/** Brightness and moonlit scattering of clouds at night (0 off, 1 default, 2 strong). */
+export const nightClouds = defineParam({
+  id: 'post.nightClouds', label: 'Night cloud glow', group, scope: w,
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+
 /**
  * The planet's air, 0 vacuum to 1. Terrain Lab registers `world.atmosphere`; until that is
  * on trunk this reads as 1, Earthlike.

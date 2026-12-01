@@ -228,9 +228,10 @@ export function fogHourWeights(hour: number, allDay = 0): { coast: number; valle
   const h = ((hour % 24) + 24) % 24
   const bell = (centre: number, width: number) => { let d = Math.abs(h - centre); d = Math.min(d, 24 - d); return Math.exp(-(d * d) / (2 * width * width)) }
   const dawn = bell(FOG_DAWN.peak, FOG_DAWN.spread)
-  const coast = Math.max(dawn, NIGHT_SHARE * bell(20.5, 1.5))
   // Night: from 21 h to 7.5 h, easing out by 10 h and in from 18.5 h.
   const night = h >= 21 || h <= 7.5 ? 1 : h < 10 ? 1 - smooth(7.5, 10, h) : h > 18.5 ? smooth(18.5, 21, h) : 0
+  const coastNight = Math.max(bell(20.5, 1.5), 0.75 * night)
+  const coast = Math.max(dawn, NIGHT_SHARE * coastNight)
   const valley = Math.max(dawn, NIGHT_SHARE * night)
   return { coast: allDay + (1 - allDay) * coast, valley: allDay + (1 - allDay) * valley }
 }
