@@ -297,6 +297,8 @@ const IT_ABSENT_MS = 8000
  * hold a place in the room and a line in everyone's player list. If it comes back, it rejoins.
  */
 const SILENT_MS = 180_000
+/** Grace for a newly upgraded socket to finish client startup/precompile and send hello, ms. */
+const PENDING_HELLO_MS = 60_000
 /** No carry lasts longer than this, whatever the sliders say, ms. */
 const YOINK_MAX_CARRY_MS = 30_000
 /** Grace past the carry time limit before the room ends a carry itself, ms. */
@@ -511,6 +513,7 @@ export class Room {
     // Before the tick, which closes connections that have gone silent: this one just spoke.
     const heard = this.players.get(peer)
     if (heard) heard.lastHeardAt = this.now()
+    if (this.pending.has(peer)) this.pending.set(peer, this.now())
     this.tick()
     const isPending = this.pending.has(peer)
     if (typeof data !== 'string') {
@@ -2241,7 +2244,7 @@ export class Room {
   /** Close connections that have gone completely quiet; see SILENT_MS. */
   private tickSilent(now: number): void {
     for (const [peer, at] of [...this.pending]) {
-      if (now - at <= 10_000) continue
+      if (now - at <= PENDING_HELLO_MS) continue
       this.pending.delete(peer)
       peer.close(4000, 'timeout')
     }

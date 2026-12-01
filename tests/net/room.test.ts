@@ -1486,3 +1486,39 @@ describe('Room rejoin from the same page load (hello page marker)', () => {
     expect(copy.peer.last('welcome')!.game.host).toBe(a.id)
   })
 })
+
+describe('Room pending handshake timeout', () => {
+  const here = () => state([0, 0, 0])
+
+  it('keeps a newly opened socket alive for slow startup past 10 s and welcomes hello at 15 s', () => {
+    const a = join('Alice')
+    const bob = new FakePeer()
+    room.connect(bob)
+    for (let s = 1; s <= 15; s++) {
+      clock += 1000
+      room.receive(a.peer, here())
+    }
+    expect(bob.closed).toBe(false)
+    room.receive(bob, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Bob', params: {} }))
+    expect(bob.closed).toBe(false)
+    expect(bob.last('welcome')?.id).toBeTypeOf('number')
+    expect(room.playerCount).toBe(2)
+  })
+
+  it('closes an idle pending socket after 60 s on another tick, but processes a late hello that speaks first', () => {
+    const a = join('Alice')
+    const stale = new FakePeer()
+    room.connect(stale)
+    clock += 61_000
+    room.receive(a.peer, here())
+    expect(stale.closed).toBe(true)
+
+    const late = new FakePeer()
+    room.connect(late)
+    clock += 61_000
+    room.receive(late, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Late', params: {} }))
+    expect(late.closed).toBe(false)
+    expect(late.last('welcome')?.id).toBeTypeOf('number')
+    expect(room.playerCount).toBe(2)
+  })
+})
