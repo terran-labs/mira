@@ -154,9 +154,10 @@ export interface RoomSnapshot {
   /**
    * With `game.rejoin` on: who was in the room, by their rejoin secret, so that a room
    * rebuilt from storage (a release reset it, everyone dropped at once) can hold their
-   * places. `at` is server ms when the entry was written.
+   * places. `at` is server ms when the entry was written. `state` carries the last binary
+   * vehicle state in base64 so newcomers still see parked players after eviction.
    */
-  roster?: { token: string; info: PlayerInfo; at: number; paused?: boolean; session?: SessionRecord }[]
+  roster?: { token: string; info: PlayerInfo; at: number; paused?: boolean; state?: string; session?: SessionRecord }[]
   race?: { state: RaceState | null; deadline: number; cooldownUntil: number; lastId: string }
 }
 
@@ -876,6 +877,7 @@ export class Room {
     const at = this.now()
     return [...this.players.values()].filter((p) => p.token).map((p) => ({
       token: p.token!, info: { ...p.info }, at, ...(this.isPaused(p) ? { paused: true } : {}),
+      ...(p.lastState ? { state: toBase64(encodeStored(p)) } : {}),
       ...(p.session ? { session: sessionSnapshot(p.session, p.droppedAt ?? at) } : {}),
     }))
   }
@@ -945,6 +947,12 @@ export class Room {
     return p ? this.isPaused(p) : false
   }
 
+  /** Base64-encoded last binary vehicle state for hibernation recovery (adopt). */
+  stateOf(peer: Peer): string | undefined {
+    const p = this.players.get(peer)
+    return p?.lastState ? toBase64(encodeStored(p)) : undefined
+  }
+
   restore(s: RoomSnapshot): void {
     // Bots' trait overrides live in the room, so they outlast a host change and hibernation.
     for (const [id, traits] of Object.entries(s.botTraits ?? {})) if (traits && typeof traits === 'object') this.botTraits.set(Number(id), traits)
@@ -987,6 +995,11 @@ export class Room {
         player.token = entry.token
         player.joinedAt = 0
         if (entry.paused === true) player.pausedBefore = true
+        const restoredState = typeof entry.state === 'string' ? decodeStoredBase64(entry.state, entry.info.id) : null
+        if (restoredState) {
+          player.lastState = restoredState
+          player.lastStateAt = entry.at
+        }
         // Its session carries on if it rejoins; if not, it ends as of when the room last saved it.
         player.session = cleanSession(entry.session)
         if (player.session) sessionPaused(player.session, entry.at, true)
@@ -1007,10 +1020,11 @@ export class Room {
   }
 
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
-  adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown, wasInVoice = false): void {
+  adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown, wasInVoice = false, state?: string | null): void {
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
     // connected player is not absent: it takes its held place, it is not added beside it.
+    const adoptedState = typeof state === 'string' ? decodeStoredBase64(state, info.id) : null
     for (const [key, held] of this.players) {
       if (!held.heldUntil || held.info.id !== info.id) continue
       this.rekey(key, peer, held)
@@ -1019,6 +1033,10 @@ export class Room {
       this.voice.restoreState(peer, held, wasInVoice)
       if (isToken(token)) held.token = token
       if (paused !== undefined) held.pausedBefore = paused
+      if (adoptedState && (!held.lastState || adoptedState.t >= held.lastState.t)) {
+        held.lastState = adoptedState
+        held.lastStateAt = this.now()
+      }
       held.droppedAt = undefined
       const kept = cleanSession(session)
       if (kept) held.session = kept
@@ -1035,6 +1053,10 @@ export class Room {
     this.voice.restoreState(peer, player, wasInVoice)
     player.token = isToken(token) ? token : null
     player.pausedBefore = paused === true
+    if (adoptedState) {
+      player.lastState = adoptedState
+      player.lastStateAt = this.now()
+    }
     // The session kept with the socket (a hibernation wake); none from an older attachment.
     player.session = cleanSession(session)
     this.players.set(peer, player)
@@ -1227,9 +1249,12 @@ export class Room {
       for (const p of others) this.sendTo(peer, { type: 'profile', player: p })
       if (sendRace) this.sendTo(peer, { type: 'race', race: race ?? null })
     }
-    // Show the newcomer where everyone already is, even players who are standing still.
+    // Show the newcomer where everyone already is, even players and bots standing still.
     for (const other of this.players.values()) {
       if (other !== player && other.lastState) peer.send(encodeStored(other))
+    }
+    for (const bot of this.bots.values()) {
+      if (bot.lastState) peer.send(encodeStored(bot))
     }
   }
 
@@ -1346,9 +1371,18 @@ export class Room {
 
   private expireBots(): void {
     const now = this.now()
+    const host = this.host ? this.byId(this.host) : undefined
+    // Keep the host's bots standing still while the host has actively user-paused within grace.
+    const hostUserPaused = Boolean(
+      host && !host.heldUntil && host.lastState?.paused && host.lastState.userPaused
+      && now - host.lastStateAt <= BOT_EXPIRY_MS
+      && (!this.hostPausedSince || now - this.hostPausedSince <= HOST_USER_PAUSE_MS),
+    )
+    if (hostUserPaused) return
     for (const [id, bot] of this.bots) {
       if (now - bot.lastStateAt < BOT_EXPIRY_MS) continue
       this.removeBot(id, bot)
+      this.botKinds.delete(id)
     }
   }
 
@@ -2552,6 +2586,27 @@ function emptyKoth(): KothState {
 
 function encodeStored(p: Player): Uint8Array {
   return encodeState(p.lastState!)
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let s = ''
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i])
+  return btoa(s)
+}
+
+function decodeStoredBase64(encoded: string, id: number): WireState | null {
+  try {
+    const raw = atob(encoded)
+    if (raw.length !== STATE_BYTES) return null
+    const bytes = new Uint8Array(STATE_BYTES)
+    for (let i = 0; i < STATE_BYTES; i++) bytes[i] = raw.charCodeAt(i)
+    const state = decodeState(bytes)
+    if (!state) return null
+    state.id = id
+    return state
+  } catch {
+    return null
+  }
 }
 
 /** A rejoin secret: long enough not to be guessed, plain characters only. */

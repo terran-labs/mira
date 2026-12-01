@@ -66,6 +66,24 @@ export class Connection {
     ws?.close()
   }
 
+  /**
+   * Drop the active socket (if any) and schedule a fresh connection attempt after `delayMs`.
+   * Used when an overflow or busy close asks for an immediate retry on another seat URL.
+   */
+  reconnectSoon(delayMs = 150): void {
+    if (this.stopped) return
+    this.clearTimer()
+    const ws = this.ws
+    this.ws = null
+    if (ws) {
+      try { ws.close() } catch { /* already closing */ }
+    }
+    this.state = 'closed'
+    this.backoff = Math.max(0, delayMs)
+    this.scheduleRetry()
+    this.backoff = 500
+  }
+
   send(data: string | Uint8Array<ArrayBuffer>): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) { this.ws.send(data); this.lastTx = performance.now() }
   }

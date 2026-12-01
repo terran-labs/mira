@@ -60,6 +60,8 @@ export class RemotePlayer {
   clearance = MAX_CLEARANCE
   /** The body was moved by a whole tile on the last step (for tests and diagnostics). */
   jumped = false
+  /** Local arrival clock (`performance.now()`) of the latest pushed state snapshot. */
+  lastPushedAt = -Infinity
   /** Removes this vehicle's effects; call before removing the vehicle. */
   disposeEffects: () => void = () => {}
   private readonly q = new THREE.Quaternion()
@@ -78,6 +80,7 @@ export class RemotePlayer {
   }
 
   push(s: WireState, now: number, sendRate: number, measure = true): void {
+    this.lastPushedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
     let p = s.p
     const head = this.buffer.newest
     if (this.wrapSize > 0 && head) p = [nearestImage(p[0], head.p[0], this.wrapSize), p[1], nearestImage(p[2], head.p[2], this.wrapSize)]
@@ -158,14 +161,28 @@ export class RemotePlayer {
    * The terrain changed under us: park on the new ground until fresh states arrive. In a
    * different world (`entered`), its owner arrives in a fresh vehicle too: drop the copy's Zorb
    * ball and toggles now, so it shows no ball or open wings while its first state is on the way.
+   * When `preserveNewest` is true (same-world rebuild, or a post-welcome snapshot already arrived
+   * from the new room while terrain staged asynchronously), keep the newest snapshot so paused
+   * or stationary players remain visible.
    */
-  reseat(heightAt: (x: number, z: number) => number, entered = false): void {
-    if (entered) { Object.assign(this.vehicle.input, emptyInput()); this.vehicle.zorb.remove() }
+  reseat(heightAt: (x: number, z: number) => number, entered = false, preserveNewest = !entered): void {
+    const newest = this.buffer.newest
+    if (entered && !preserveNewest) { Object.assign(this.vehicle.input, emptyInput()); this.vehicle.zorb.remove() }
     this.buffer.clear()
     this.setPhysical(false)
     const t = this.vehicle.body.translation()
-    const y = heightAt(t.x, t.z) + 1.5
+    const groundY = heightAt(t.x, t.z)
+    const y = preserveNewest && newest
+      ? Math.max(newest.p[1], (Number.isFinite(groundY) ? groundY : 0) + 0.25)
+      : (Number.isFinite(groundY) ? groundY : 0) + 1.5
     this.vehicle.body.setTranslation({ x: t.x, y, z: t.z }, true)
     this.vehicle.body.setNextKinematicTranslation({ x: t.x, y, z: t.z })
+    if (preserveNewest && newest) {
+      this.buffer.push({
+        ...newest,
+        p: [t.x, y, t.z],
+        ...(newest.paused ? { v: [0, 0, 0], w: [0, 0, 0] } : {}),
+      }, newest.t, 20, false)
+    }
   }
 }

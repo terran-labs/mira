@@ -331,12 +331,16 @@ export interface BotRelief {
   carried(): number
   /** What the host asked for, within the level's budget. */
   requested(): number
+  /** What the host's Bots slider asks for before quality capping (optional). */
+  asked?(): number
   /** True when the bots carried measurably cost frame time at this target. */
   costly(targetMs: number): boolean
   /** Carry one fewer. True when that changed anything. `byPlayer`: the player asked, so it is not undone on its own. */
   shed(byPlayer?: boolean): boolean
   /** Allow one more, up to what was requested. True when that changed anything. */
   climb(): boolean
+  /** Clear temporary performance locks (e.g. when automatic quality turns off). */
+  release?(): void
 }
 /** Bots react like a rung: two seconds of slow frames to send one away, ten clean to let one back. */
 export const BOT_TIMING = { shedMs: 2000, climbMs: 10000 }
@@ -583,6 +587,7 @@ export class QualityGovernor {
     this.auto = on
     if (on) { this.levelPinned = false; this.rung = 0; return this.change('auto-on', GOVERNOR.manualSettleMs) }
     this.rung = 0; this.probe = null
+    this.bots?.release?.()
     return this.change('auto-off')
   }
   /** Clear a post-only shed rung when the player manually enables or turns up a post effect. */
@@ -926,6 +931,7 @@ export class QualityController implements QualitySource {
       if (this.disposed) return
       this.transient = false
       this.governor.setManualLevel(target)
+      this.governor.bots?.release?.()
       this.lastReason = 'manual'
       this.reapply = true
       this.apply('player')
@@ -1158,7 +1164,7 @@ export class QualityController implements QualitySource {
   private botChangesSeen = 0
   private botsNow(): PerformanceBots | null {
     const b = this.governor.bots
-    return b ? { carried: b.carried(), requested: b.requested(), costly: b.costly(this.governor.targetMs) } : null
+    return b ? { carried: b.carried(), requested: b.requested(), ...(b.asked ? { asked: b.asked() } : {}), costly: b.costly(this.governor.targetMs) } : null
   }
   /** The player accepted fewer bots: one leaves now. Their level is untouched. */
   fewerRecommendedBots(): boolean {

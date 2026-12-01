@@ -433,6 +433,8 @@ export class Game {
 
   /** Frames the loop has run since start, drawn or not. Stands still while paused. */
   frames = 0
+  /** Unclamped wall duration of the latest frame, ms (used by BotPacer to filter stalls). */
+  lastFrameMs = 0
 
   /**
    * One animation frame, inside the device-loss guard (deviceLoss.ts runGuarded): once the
@@ -450,6 +452,7 @@ export class Game {
     longFrames.begin(now, this.frames, this.backend, this.quality.governor.level, this.vehicleKind())
     if (this.loopStart) { recordStartupPhase('game.start to first animation frame', this.loopStart); this.loopStart = 0 }
     const frameMs = now - this.last
+    this.lastFrameMs = frameMs
     const frameDt = Math.min(0.25, frameMs / 1000)
     this.last = now
     if (frameMs > 0) {

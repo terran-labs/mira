@@ -56,6 +56,6 @@
 
 /* Switches that stand alone in a list (the rail, the lobby's Controls and Room cards): the full
    width, text on the left, switch and word lined up on the right, one under another. */
-.mira-shell label.s3-switch-field.s3-switch-field:is(.rail-diagnostics, .rail-mute, .presentation-toggle, .host-lock) { display: flex; width: 100%; min-height: 40px; }
-.mira-shell label.s3-switch-field.s3-switch-field:is(.rail-diagnostics, .rail-mute, .presentation-toggle, .host-lock)[hidden] { display: none; }
-.mira-shell .s3-switch-field:is(.rail-diagnostics, .rail-mute, .presentation-toggle, .host-lock) .s3-switch-word { width: 2.4em; }
+.mira-shell label.s3-switch-field.s3-switch-field:is(.rail-diagnostics, .rail-bots-keep, .rail-mute, .presentation-toggle, .host-lock) { display: flex; width: 100%; min-height: 40px; }
+.mira-shell label.s3-switch-field.s3-switch-field:is(.rail-diagnostics, .rail-bots-keep, .rail-mute, .presentation-toggle, .host-lock)[hidden] { display: none; }
+.mira-shell .s3-switch-field:is(.rail-diagnostics, .rail-bots-keep, .rail-mute, .presentation-toggle, .host-lock) .s3-switch-word { width: 2.4em; }

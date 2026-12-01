@@ -117,7 +117,8 @@ export class BotPacer {
     if (this.level !== state.level) {
       // A new level is a new device budget: start from what it carried before, if anything.
       // Never more than the session's performance ceiling: a level change does not readmit.
-      this.level = state.level; this.allowed = Math.min(this.comfort.get(state.level) ?? Infinity, this.performanceCap); this.measuring = null
+      // Clear stale per-bot marginal costs measured at another quality level.
+      this.level = state.level; this.allowed = Math.min(this.comfort.get(state.level) ?? Infinity, this.performanceCap); this.marginal.clear(); this.measuring = null
     }
     // Opening (the player can drive) starts the clock: the first bot comes an interval later,
     // not in the frame the player lands.
@@ -234,6 +235,23 @@ export class BotPacer {
     return total >= targetMs * 0.1
   }
 
+  /** Release performance locks (when automatic quality turns off or the player changes quality level). */
+  releasePerformanceCap(): void {
+    this.allowed = Infinity
+    this.performanceCap = Infinity
+    this.heldUntil = -Infinity
+    this.comfort.clear()
+    this.marginal.clear()
+    this.measuring = null
+  }
+
+  /** Clear both performance locks and player-accepted ceilings after a local Bots slider change. */
+  resetUserChoice(): void {
+    this.releasePerformanceCap()
+    this.ceiling = Infinity
+    this.last = -Infinity
+  }
+
   /** Forget the pace (a new world): the next bot may come at once, and is judged afresh. */
   restart(): void { this.last = -Infinity; this.measuring = null; this.recent = [] }
 }
@@ -253,4 +271,6 @@ export class BudgetHysteresis {
     if (now - this.risingSince >= PACING.budgetRiseMs) { this.held = budget; this.risingSince = null }
     return this.held
   }
+  /** Drop any lagging quality-budget hold so explicit user choices apply immediately. */
+  reset(): void { this.held = Infinity; this.risingSince = null }
 }

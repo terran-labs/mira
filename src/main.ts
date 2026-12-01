@@ -29,7 +29,7 @@ import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { shareLocation } from './ui/players/shareLocation'
 import { BotManager } from './bots/BotManager'
-import { botsKeepCount } from './bots/params'
+import { botCount, botsKeepCount } from './bots/params'
 import { ChaseCamera } from './core/ChaseCamera'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
@@ -48,7 +48,7 @@ import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
 import { ParamPanel } from './ui/ParamPanel'
 import { LobbyAddress } from './ui/LobbyAddress'
-import { isDefaultRoom, roomFromQuery } from './core/roomAddress'
+import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
 import { attachGameShell, createLobby } from './ui/Shell'
 import { readVehicleChoice, saveVehicleChoice } from './ui/VehicleChoice'
@@ -385,10 +385,16 @@ async function main(): Promise<void> {
   game.quality.attachBots({
     carried: () => bots.remote ? 0 : bots.vehicles.length,
     requested: () => bots.remote ? 0 : bots.requested,
+    asked: () => bots.remote ? 0 : Math.floor(botCount.value),
     // A host keeping its count (bots.keepCount): bots are never the governor's to shed.
     costly: targetMs => !bots.remote && !botsKeepCount.value && bots.pacer.costly(bots.vehicles.length, targetMs),
     shed: byPlayer => !bots.remote && (byPlayer || !botsKeepCount.value) && bots.pacer.shed(bots.vehicles.length, byPlayer),
     climb: () => !bots.remote && bots.pacer.climb(bots.vehicles.length, bots.requested),
+    release: () => { if (!bots.remote) bots.pacer.releasePerformanceCap() },
+  })
+  shell.setLocalBotStatus({
+    count: () => bots.vehicles.length,
+    cap: () => bots.remote ? null : bots.capReason(),
   })
   // The descent from the galaxy poses this camera.
   shell.setCinematicCamera(camera)
@@ -608,9 +614,20 @@ async function main(): Promise<void> {
     Object.assign(window, { miraChat: { net: connection, panel: chat, banter } })
     // Remote players and bots are audible, positioned in space.
     audio.setVehicles(() => connection.audibleVehicles())
-    game.add(new ResumeSession({ game, terrain, get player() { return slot.current }, room: target.room, saved, network: connection, entrySearch: lobbyAddress.playURL().search }), 'Session resume')
+    game.add(new ResumeSession({ game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room }, saved, network: connection, entrySearch: lobbyAddress.playURL().search }), 'Session resume')
   }
   shell.onPlay = join
+  shell.onSwitchPublicWorld = (recipe: string): boolean => {
+    if (!joined || !sessionNetwork || !isDefaultRoom(joinedRoom)) return false
+    const next = joinRoom(DEFAULT_ROOM, recipe)
+    if (next.room === joinedRoom) return false
+    joinedRoom = next.room
+    lobbyAddress.showPlay(joinedRoom)
+    sessionNetwork.switchRoom(next.room, () => {
+      applyPlanet(recipe, canonicalSeed(recipe), { nameSeed: canonicalNameSeed(recipe), source: 'preset' })
+    })
+    return true
+  }
   // The Me settings' "Show my location" switch goes to the room joined now (join sets shareTo).
   params.onChange((id, value) => { if (id === shareLocation.def.id) shareTo?.(value !== false) })
   // The in-play vehicle selector calls this; the shell takes it if it has the hook.

@@ -53,7 +53,7 @@ export interface PerformanceRecommendation {
   readonly fewerBots?: boolean
 }
 /** Bots this device carries against what the host asked for, for the Performance card. */
-export interface PerformanceBots { readonly carried: number; readonly requested: number; readonly costly: boolean }
+export interface PerformanceBots { readonly carried: number; readonly requested: number; readonly asked?: number; readonly costly: boolean }
 export interface PerformanceSnapshot {
   readonly visible: boolean
   readonly quality: Readonly<EffectiveQuality>

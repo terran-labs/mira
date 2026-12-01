@@ -510,7 +510,11 @@ export class PerformancePanel {
       ['Frame / p90 / p95', latest ? `${number(latest.frameMs)} / ${number(latest.p90Ms)} / ${number(latest.p95Ms)} ms` : 'Unavailable'],
       ['Physics', latest ? `${number(latest.physicsMs, 2)} ms` : 'Unavailable'],
       // What this device carries against what the host asked for; a guest's bots are the host's.
-      ['Bots carried / asked for', snapshot.bots ? `${snapshot.bots.carried} / ${snapshot.bots.requested}` : 'Simulated by the host'],
+      ['Bots carried / asked for', snapshot.bots
+        ? snapshot.bots.asked !== undefined && snapshot.bots.asked !== snapshot.bots.requested
+          ? `${snapshot.bots.carried} / ${snapshot.bots.asked} (budget ${snapshot.bots.requested})`
+          : `${snapshot.bots.carried} / ${snapshot.bots.requested}`
+        : 'Simulated by the host'],
       ['Draws / triangles', latest ? `${number(latest.drawCalls, 0)} / ${number(latest.triangles, 0)}` : 'Unavailable'],
       ['Stalls / frames', latest ? `${latest.stalls} / ${latest.frames}` : 'Unavailable'],
       ['Backend', environment.backend || 'Unavailable'], ['Graphics hardware', environment.adapter || 'Unavailable'],

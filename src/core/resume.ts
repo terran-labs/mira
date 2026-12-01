@@ -19,6 +19,7 @@ export interface ResumeSnapshot {
   wingsOpen: boolean; special: boolean; cameraMode: number; timeOfDay: number
 }
 import { canonicalRoom, isDefaultRoom, roomFromQuery } from './roomAddress'
+import { publicRecipeOf } from './publicWorlds'
 import { sessionStore } from './safeStorage'
 export { canonicalRoom }
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -54,6 +55,10 @@ export function prepareResume(query: URLSearchParams, storage: Pick<Storage, 'ge
   let saved: ResumeSnapshot | null
   try { saved = parseResume(storage.getItem(RESUME_KEY), roomFromQuery(query)) } catch { return null }
   if (!saved) return null
+  // An explicit ?planet=<id> invite points at that planet's public world: never let a prior
+  // public session on another planet overwrite it. Reloading the same planet still resumes.
+  const linkPlanet = query.get('planet')?.trim().toLowerCase()
+  if (linkPlanet && publicRecipeOf(saved.room) !== linkPlanet) return null
   // The unchanged URL can still contain the seed from before a host edited it. A link to a
   // different seed (?seed= or ?world=recipe.seed) is a new destination and wins.
   const link = linkSeed(query)
@@ -109,9 +114,7 @@ export class ResumeSession implements System {
   private world: Record<string, ParamValue>
   private readonly unsubscribe: () => void
   private readonly onHide = () => this.save()
-  private readonly room: string
   constructor(private readonly options: ResumeOptions) {
-    this.room = canonicalRoom(options.room)
     this.world = { ...(options.saved?.world ?? {}) }
     this.unsubscribe = params.onChange((id, value, source) => {
       if (source !== 'remote' && (!options.network || options.network.isHost) && params.get(id)?.def.scope === 'world') this.world[id] = value
@@ -119,13 +122,16 @@ export class ResumeSession implements System {
     window.addEventListener('pagehide', this.onHide)
     document.addEventListener('visibilitychange', this.onHide)
   }
+  private currentRoom(): string {
+    return canonicalRoom(this.options.room)
+  }
   update(dt: number): void {
     const o = this.options
     if (!this.settled) {
       if (o.network && !o.network.connected) return
       this.settled = true
       const s = o.saved
-      if (s && Date.now() - s.savedAt < RESUME_MAX_AGE && s.room === this.room && s.seed === worldSeed.value && normalizeKind(s.kind) === normalizeKind(o.player.kind)) {
+      if (s && Date.now() - s.savedAt < RESUME_MAX_AGE && s.room === this.currentRoom() && s.seed === worldSeed.value && normalizeKind(s.kind) === normalizeKind(o.player.kind)) {
         if (safeResumePosition(s, o.terrain)) {
           o.player.teleport(new Vector3(...s.p))
           const q = new Quaternion(...s.q).normalize()
@@ -155,7 +161,7 @@ export class ResumeSession implements System {
     const o = this.options, state = o.player.getState()
     const entry = new URLSearchParams(o.entrySearch ?? (typeof location !== 'undefined' ? new URL(location.href).search : ''))
     const saved: ResumeSnapshot = {
-      version: 1, savedAt: Date.now(), room: this.room, seed: worldSeed.value,
+      version: 1, savedAt: Date.now(), room: this.currentRoom(), seed: worldSeed.value,
       entrySeed: linkSeed(entry),
       wasHost: !o.network || o.network.isHost, world: { ...this.world },
       kind: o.player.kind, colors: { ...o.player.colors }, p: state.p, q: state.q, v: state.v, w: state.w,

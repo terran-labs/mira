@@ -130,6 +130,8 @@ html[data-cutout-side="right"] { --safe-left: 0px; }
 .mira-shell.exploration-ui .rail-bot-controls > .rail-bot-step:disabled {
   opacity: .55; cursor: default;
 }
+.mira-shell.exploration-ui .rail-player-body .rail-bot-note { order: 2; margin: 4px 0 2px; font-size: 11px; line-height: 1.35; color: var(--s3-dim); }
+.mira-shell.exploration-ui .rail-player-body .rail-bots-keep { order: 2; display: flex; align-items: center; gap: 8px; margin: 2px 0; font-size: 12px; color: var(--s3-dim); }
 .mira-shell.exploration-ui .rail-player-body .rail-diagnostics { order: 3; }
 .mira-shell.exploration-ui .rail-player-body .score-detail { order: 4; display: none; }
 .mira-shell.exploration-ui.show-diagnostics .rail-player-body .score-detail { display: block; padding: 1px 0; font: 400 11px/1.5 ui-monospace, Menlo, 'SF Mono', monospace; color: var(--s3-soft, #cfcfcf); overflow-wrap: anywhere; }

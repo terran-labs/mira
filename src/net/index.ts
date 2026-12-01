@@ -14,10 +14,11 @@ import { joinedText } from '../ui/toastText'
 import { ChatChannel } from './chat'
 import type { VoiceControl, VoiceSwitches } from '../voice/VoiceControl'
 import type { GameAudio } from '../audio'
-import { roomLabel } from '../core/roomAddress'
+import { roomLabel, canonicalRoom, isDefaultRoom } from '../core/roomAddress'
 import { type ParamValue, params, worldSeed } from '../../shared/params'
 import {
   BOT_ID_BASE,
+  CLOSE_BUSY,
   type ClientMessage,
   type DropReport,
   DEFAULT_COLORS,
@@ -297,7 +298,15 @@ export class NetClient implements System {
   private readonly raceBridge: RaceBridge
   readonly conn: Connection
   private localAfterFull = false
-  private joinStatus = ''
+  joinStatus = ''
+  /** Overflow public room handed out by the Worker ('lobby#2', 'public-alpine#2', etc.), when active. */
+  private assignedRoom: string | null = null
+  /** Public room that just refused us as full, so the next assign skips it. */
+  private refusedRoom: string | null = null
+  private overflowRetries = 0
+  private busyRetries = 0
+  private helloSent = false
+  private welcomedAt = -Infinity
   readonly lasers: Lasers
   /** Impacts push nearby vehicles this client simulates (Weapons lane). */
   readonly blast: Blast
@@ -442,7 +451,8 @@ export class NetClient implements System {
     this.colors = [cleanColor(ctx.colors?.body) ?? DEFAULT_COLORS[0], cleanColor(ctx.colors?.accent) ?? DEFAULT_COLORS[1]]
     this.bots = ctx.bots ?? null
     if (this.bots) this.bots.remote = true
-    this.conn = new Connection(serverUrl(ctx.room))
+    this.assignedRoom = this.loadAssignedSeat(this.ctx.room)
+    this.conn = new Connection(() => this.wsUrl())
     this.chat = new ChatChannel({
       selfId: () => this.id,
       nameOf: (id) => this.displayName(id),
@@ -635,22 +645,30 @@ export class NetClient implements System {
     })
 
     this.conn.onOpen = () => {
+      const safe = <T>(fn: () => T, fallback: T): T => {
+        try { return fn() } catch { return fallback }
+      }
+      const dev = safe(() => deviceFacts(this.ctx.game), undefined)
+      const deviceLabel = safe(() => deviceLabelSync(), undefined)
       this.send({
-        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, name: playerName(), params: params.snapshot('world', true),
-        kind: this.kind, colors: this.colors, resume: rejoinSecret(this.ctx.room), page: PAGE_LOAD,
+        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, name: safe(() => playerName(), 'Explorer'), params: params.snapshot('world', true),
+        kind: this.kind, colors: this.colors, resume: safe(() => rejoinSecret(canonicalRoom(this.ctx.room)), undefined), page: PAGE_LOAD,
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,
         // quality and the entry campaign tag. An older room ignores them.
-        ...clientFacts(this.ctx.game.backend),
+        ...safe(() => clientFacts(this.ctx.game.backend), { device: 'desktop', quality: 0 }),
         // Device and graphics capability (src/net/deviceFacts.ts): one device row per session.
-        dev: deviceFacts(this.ctx.game),
+        ...(dev ? { dev } : {}),
         ...(this.dropReport ? { drop: this.dropReport } : {}),
         // "Bots may play with me": only a no is sent; an older room ignores the field.
         ...(playWithMe.value ? {} : { play: false }),
         // The creator key, if this device holds one: the room grants the creator role for it.
-        ...helloCreatorField(),
+        ...safe(() => helloCreatorField(), {}),
         // Roster: region and country shown unless the player said no; the device, display only.
-        ...(shareLocationPreference() ? {} : { shareLocation: false }), deviceLabel: deviceLabelSync(), ...(DEVICE_MODEL.value ? { deviceModel: DEVICE_MODEL.value } : {}),
+        ...(safe(() => shareLocationPreference(), true) ? {} : { shareLocation: false }),
+        ...(deviceLabel ? { deviceLabel } : {}),
+        ...(DEVICE_MODEL.value ? { deviceModel: DEVICE_MODEL.value } : {}),
       })
+      this.helloSent = true
       this.dropReport = null
     }
     this.conn.onFailedAttempt = (inARow) => {
@@ -670,6 +688,12 @@ export class NetClient implements System {
     this.conn.onClose = (code) => {
       if (code === CLOSE_REPLACED) this.onReplaced()
       else if (code === CLOSE_EJECTED) { this.conn.close(); try { this.onDisconnect(false) } finally { this.stoppedHere('You were ejected from this world.') } }
+      else if (code === CLOSE_BUSY) {
+        this.refusedRoom = null
+        this.busyRetries++
+        this.onDisconnect(true)
+        if (this.busyRetries <= 2) this.conn.reconnectSoon(250)
+      }
       else this.onDisconnect()
     }
 
@@ -711,6 +735,93 @@ export class NetClient implements System {
     const state = this.connected ? 'connected' : this.conn.state === 'open' ? 'awaiting welcome' : this.conn.state
     const rtt = this.connected && this.clock.synced ? Math.round(1000 * this.clock.rtt) + ' ms' : 'unavailable'
     return `Room connection: ${state}, drops ${this.sessionDrops}, rejoins ${this.sessionRejoins}, RTT ${rtt}, oversized messages dropped ${this.oversizedMessages}`
+  }
+
+  get room(): string {
+    return this.ctx.room
+  }
+
+  /**
+   * Switch to another room in place (e.g. leaving Volcanic for Alpine via the galaxy lobby).
+   * Closes the current socket cleanly, tears down per-room state, runs `beforeOpen` so world
+   * parameters apply before the new hello without leaking to the old room, and connects.
+   */
+  switchRoom(nextRoom: string, beforeOpen?: () => void): void {
+    this.conn.close()
+    this.leaveVoiceRoom()
+    this.resetGear()
+    this.raceBridge.disconnect()
+    for (const id of [...this.remotes.keys()]) this.removeRemote(id)
+    this.finishRemoteDepartures()
+    this.players.clear()
+    this.departed.clear()
+    this.botTraits.clear()
+    this.botKinds.clear()
+    this.unsentWorld.clear()
+    this.flares.length = 0
+    this.hitAt.clear()
+    this.welcomed = false
+    this.everWelcomed = false
+    this.helloSent = false
+    this.welcomedAt = -Infinity
+    this.localAfterFull = false
+    this.hostThroughDrop = false
+    this.joinStatus = ''
+    this.roomKind = null
+    this.id = 0
+    this.slot = 0
+    this.refusedRoom = null
+    this.overflowRetries = 0
+    this.busyRetries = 0
+    this.clock.reset()
+    this.pingsSent = 0
+    this.wasHost = false
+    if (this.bots) this.bots.remote = true
+    this.syncBotPlayerCount()
+    this.ctx.room = nextRoom
+    this.assignedRoom = this.loadAssignedSeat(nextRoom)
+    this.uiDirty = true
+    beforeOpen?.()
+    this.conn.open()
+  }
+
+  private publicSeatKey(room: string): string {
+    return `mira.publicSeat.${canonicalRoom(room)}`
+  }
+
+  private loadAssignedSeat(room: string): string | null {
+    if (!isDefaultRoom(room)) return null
+    const base = canonicalRoom(room)
+    try {
+      const saved = sessionStorage.getItem(this.publicSeatKey(base))
+      return saved && (saved === base || saved.startsWith(`${base}#`)) ? saved : null
+    } catch {
+      return null
+    }
+  }
+
+  private saveAssignedSeat(base: string, seat: string): void {
+    try {
+      sessionStorage.setItem(this.publicSeatKey(base), seat)
+    } catch { /* sessionStorage optional */ }
+  }
+
+  private clearAssignedSeat(base: string): void {
+    try {
+      sessionStorage.removeItem(this.publicSeatKey(base))
+    } catch { /* sessionStorage optional */ }
+  }
+
+  private wsUrl(): string {
+    const room = this.ctx.room
+    if (!isDefaultRoom(room)) return serverUrl(room)
+    const base = canonicalRoom(room)
+    const extra: Record<string, string> = { assign: '1' }
+    if (this.assignedRoom && this.assignedRoom !== this.refusedRoom && (this.assignedRoom === base || this.assignedRoom.startsWith(`${base}#`))) {
+      extra.prefer = this.assignedRoom
+    }
+    if (this.refusedRoom) extra.full = this.refusedRoom
+    return serverUrl(base, extra)
   }
 
   get connected(): boolean {
@@ -1786,6 +1897,7 @@ export class NetClient implements System {
     const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
     ;(vehicle as VehicleExtras).setColors?.(body, accent)
     const r = new RemotePlayer(info, vehicle)
+    r.wrapSize = this.wrapSize
     r.groundAt = this.groundAt
     r.disposeEffects = this.attachEffects(vehicle)
     this.remotes.set(info.id, r)
@@ -1886,6 +1998,7 @@ export class NetClient implements System {
       v.body.setRotation(q, true)
       this.ctx.game.add(v)
       const next = new RemotePlayer(info, v)
+      next.wrapSize = this.wrapSize
       next.groundAt = this.groundAt
       next.clearance = r.clearance
       next.disposeEffects = this.attachEffects(v)
@@ -1925,7 +2038,10 @@ export class NetClient implements System {
     // A different world: our pad. The same world rebuilt: where we are (seatAfterRebuild).
     if (this.everWelcomed) seatAfterRebuild(this.ctx.player, this.ctx.terrain, entered, this.slot)
     const h = (x: number, z: number) => this.ctx.terrain.heightAt(x, z)
-    for (const r of this.remotes.values()) r.reseat(h, entered)
+    for (const r of this.remotes.values()) {
+      const preserveNewest = !entered || r.lastPushedAt >= this.welcomedAt
+      r.reseat(h, entered, preserveNewest)
+    }
   }
 
   // -------------------------------------------------------------------------------------
@@ -2007,12 +2123,20 @@ export class NetClient implements System {
         break
       case 'welcome': {
         longFrames.event('network.welcome')
+        this.welcomedAt = performance.now()
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.localAfterFull = false
         // From here the room says who hosts (see updateBotRole).
         this.hostThroughDrop = false
         this.joinStatus = ''
+        this.overflowRetries = 0
+        this.busyRetries = 0
+        this.refusedRoom = null
+        if (isDefaultRoom(this.ctx.room) && typeof msg.room === 'string' && msg.room) {
+          this.assignedRoom = msg.room
+          this.saveAssignedSeat(canonicalRoom(this.ctx.room), msg.room)
+        }
         this.id = msg.id
         this.slot = msg.slot
         // The vehicle's own fall and underground rescue puts it back at this slot.
@@ -2046,6 +2170,14 @@ export class NetClient implements System {
         }
         this.everWelcomed = true
         this.resendUnsent()
+        // Announce our pose immediately (paused heartbeat if hidden/paused, else live state)
+        // so players already in the room see us without waiting for a throttled background timer.
+        if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
+          this.sendHeartbeat()
+        } else {
+          this.sendTimer = 0
+          this.sendState()
+        }
         this.event(joinedText(msg.room, this.players.get(msg.id)?.name))
         break
       }
@@ -2075,6 +2207,7 @@ export class NetClient implements System {
         this.departed.set(msg.id, this.displayName(msg.id))
         if (this.departed.size > 32) this.departed.delete(this.departed.keys().next().value!)
         if (!isBotId(msg.id)) this.event(`${this.nameOf(msg.id)} left`)
+        this.botKinds.delete(msg.id)
         this.players.delete(msg.id)
         this.syncBotPlayerCount()
         this.removeRemote(msg.id, true)
@@ -2165,7 +2298,20 @@ export class NetClient implements System {
         this.ctx.onBanishRefused?.()
         break
       case 'error':
-        if (msg.message === 'room is full') { this.onRoomFull(); break }
+        if (msg.message === 'busy') break
+        if (msg.message === 'room is full') {
+          if (isDefaultRoom(this.ctx.room) && this.overflowRetries < 2) {
+            const base = canonicalRoom(this.ctx.room)
+            this.refusedRoom = (msg as { room?: string }).room ?? this.assignedRoom ?? base
+            this.assignedRoom = null
+            this.clearAssignedSeat(base)
+            this.overflowRetries++
+            this.conn.reconnectSoon(150)
+            break
+          }
+          this.onRoomFull()
+          break
+        }
         this.event(`Server: ${msg.message}`)
         if (msg.message.includes('protocol')) reloadForNewProtocol()
         break
@@ -2274,9 +2420,9 @@ export class NetClient implements System {
     if (id === playWithMe.def.id) { if (this.connected) this.send({ type: 'profile', play: value !== false }); return }
     const p = params.get(id)
     if (!p || p.def.scope !== 'world') return
-    // Before the first welcome the hello carries our world; after it, a change made while the
-    // connection is down would be dropped, so it waits for the next welcome.
-    if (!this.connected) { if (this.everWelcomed) this.unsentWorld.set(id, value); return }
+    // Before hello carries our world; once hello is in flight or a welcome has arrived, a change
+    // made while disconnected or awaiting welcome waits in unsentWorld so we apply it if host.
+    if (!this.connected) { if (this.everWelcomed || this.helloSent) this.unsentWorld.set(id, value); return }
     // Presets are local actions too, so they sync like slider moves.
     this.send({ type: 'param', id, value })
   }
@@ -2309,6 +2455,7 @@ export class NetClient implements System {
     if (retrying) { try { this.noteDrop() } catch { /* diagnostics only */ } }
     // A reconnect is a new connection: our bots' kinds are announced to the room afresh.
     this.botKinds.clear()
+    this.helloSent = false
     // The room drops our cord and carry when it loses us; drop everything here too, since a
     // reconnect may land in a world that has changed meanwhile. The connection's own state
     // goes first, and each cleanup step runs even if an earlier one throws (a renderer that
@@ -2552,6 +2699,14 @@ function reloadForNewProtocol(): void {
   } catch {
     return
   }
+  try {
+    const url = new URL(location.href)
+    if (url.searchParams.has('v')) {
+      url.searchParams.delete('v')
+      location.replace(url.href)
+      return
+    }
+  } catch { /* fall back to reload */ }
   location.reload()
 }
 

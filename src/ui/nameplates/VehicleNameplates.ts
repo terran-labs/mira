@@ -237,11 +237,14 @@ export class VehicleNameplates {
       this.anchor.set(this.center.x, body.top + ANCHOR_RISE, this.center.z)
       this.projection.project(this.anchor, this.bend, this.camera, w, h, this.projected)
       const x = this.projected.x, y = this.projected.y, depth = this.projected.z
+      const beyondHorizon = overHorizon(this.center.x, this.center.z, Math.max(body.radius, body.reach), this.center.y + body.rise)
+      const nearHemisphere = t.bot || !(this.bend.z > 0) || Math.hypot(this.center.x - this.bend.x, this.center.z - this.bend.y) * this.bend.z < Math.PI * 0.48
       // Hard limits, decided every frame without hold: these are facts, not judgements.
       const usable = Number.isFinite(x + y + depth + distance) && depth > this.camera.near && depth < this.camera.far &&
         x > -OFF_SCREEN && x < w + OFF_SCREEN && y > -OFF_SCREEN && y < h + OFF_SCREEN &&
-        // Never a name in empty sky: nothing beyond the far plane, hidden, or over the planet's curve.
-        object.visible && !overHorizon(this.center.x, this.center.z, Math.max(body.radius, body.reach), this.center.y + body.rise) && !(mode === 1 && t.bot) && distance < (t.bot ? DISTANCE.bot.range : DISTANCE.person.range) &&
+        // Never a name in empty sky: nothing beyond the far plane or over the planet's curve for bots;
+        // people within person.range keep a dimmed marker on the near hemisphere so friends find each other.
+        object.visible && (!beyondHorizon || (!t.bot && nearHemisphere)) && !(mode === 1 && t.bot) && distance < (t.bot ? DISTANCE.bot.range : DISTANCE.person.range) &&
         !(t.bot && 2 * Math.max(body.radius, body.reach) * focal < BOT_MIN_PIXELS * depth)
       // The hold restarts from nothing, so the label returns at once when the vehicle does.
       if (!usable) {
@@ -278,7 +281,7 @@ export class VehicleNameplates {
         // middle grazed the slope a car was parked on). Held, so a vehicle running along a ridge
         // line does not blink. Your own vehicle never counts.
         bendPoint(this.anchor, this.bend, this.bent)
-        hold(p.behind, curvedTerrainOccluded(this.eye, this.bent, this.bend, size, this.hitTerrain), now)
+        hold(p.behind, beyondHorizon || curvedTerrainOccluded(this.eye, this.bent, this.bend, size, this.hitTerrain), now)
         // A bot behind terrain is not named; a person is, dimmed, so they can be found.
         p.offered = !(t.bot && p.behind.value)
         if (p.offered) this.candidates.push(c)

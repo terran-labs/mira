@@ -123,6 +123,8 @@ interface Attachment {
   at?: number
   /** The player was paused as last seen (Room.pausedOf), so a wake counts them right (adopt). */
   paused?: boolean
+  /** Last binary vehicle state (base64), kept for hibernation wakes so newcomers see parked players. */
+  state?: string
   // The hello's page marker is not kept here: after a hibernation wake, a same-page reconnect
   // within 1.5 s of the place's last message falls back to the quiet rule (Room.quietFor).
 }
@@ -223,7 +225,7 @@ export function forgetOverflowCache(): void { flag = null }
  */
 async function assignPublic(env: Env, base: string, prefer: string | null, full: string | null): Promise<string | null> {
   const returning = isPublicRoom(prefer, base) && prefer !== base && prefer !== full ? prefer : null
-  if (flag && !flag.on && Date.now() - flag.at < OFF_CACHE_MS && !returning) return base
+  if (flag && !flag.on && Date.now() - flag.at < OFF_CACHE_MS && !returning && !full) return base
   let timer: ReturnType<typeof setTimeout> | undefined
   const started = Date.now()
   let outcome = 'ok'
@@ -304,6 +306,7 @@ async function overflowSwitch(req: Request, env: Env): Promise<Response> {
   const got = await env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
     .fetch(new Request('https://registry/overflow', { method: on === undefined ? 'GET' : 'POST', body: on === undefined ? undefined : JSON.stringify({ on }) }))
   const nextFlag = (await got.json()) as { on: boolean }
+  if (on !== undefined) flag = { on: nextFlag.on, at: Date.now() }
   return new Response(JSON.stringify({ master: env.PUBLIC_OVERFLOW === 'runtime', on: nextFlag.on }), {
     headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
   })
@@ -533,8 +536,10 @@ export class RoomDO {
   private room: Room | null = null
   private snapshot: RoomSnapshot | undefined
   private readonly peers = new WeakMap<WebSocket, Peer>()
-  /** When each socket's attachment last took a pause change (ms): see ATTACHMENT_PAUSE_MS. */
+  /** When each socket's attachment last took a pause/session change (ms): see ATTACHMENT_PAUSE_MS. */
   private readonly pauseWrittenAt = new WeakMap<WebSocket, number>()
+  /** When each socket's attachment last refreshed its compact vehicle state (ms). */
+  private readonly stateWrittenAt = new WeakMap<WebSocket, number>()
   /**
    * Epoch ms of the clock alarm this object last set, or 0 when none is pending. In memory
    * only: after an eviction it reads 0, and the next message sets the alarm again, which
@@ -706,20 +711,33 @@ export class RoomDO {
       if (!att.info) {
         const info = room.info(peer)
         if (info) {
+          const state = room.stateOf(peer)
           const kept = room.sessionOf(peer)
-          ws.serializeAttachment({ ...att, info, token: room.token(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}) } satisfies Attachment)
+          ws.serializeAttachment({ ...att, info, token: room.token(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}) } satisfies Attachment)
+          if (state) this.stateWrittenAt.set(ws, Date.now())
         }
       } else {
-        // Cheap checks first (a bit and a number); the session is copied only when a rewrite is due.
+        // Cheap checks first (a bit and a number); the session and base64 state are copied only when a rewrite is due.
+        const now = Date.now()
         const version = room.sessionVersionOf(peer)
-        if ((room.pausedOf(peer) !== Boolean(att.paused) || (version >= 0 && version !== att.sv)) && Date.now() - (this.pauseWrittenAt.get(ws) ?? 0) >= ATTACHMENT_PAUSE_MS) {
+        const pauseOrSessionChanged = room.pausedOf(peer) !== Boolean(att.paused) || (version >= 0 && version !== att.sv)
+        if (pauseOrSessionChanged && now - (this.pauseWrittenAt.get(ws) ?? 0) >= ATTACHMENT_PAUSE_MS) {
           // Pausing, resuming or a vehicle change: kept with the socket for a hibernation wake.
           // At most one rewrite per socket per ATTACHMENT_PAUSE_MS, however fast a client flips;
           // the latest value goes with the first message after that (a paused page sends one a second).
+          const state = room.stateOf(peer)
           const kept = room.sessionOf(peer)
-          const { paused: _was, session: _s, sv: _v, ...rest } = att
-          ws.serializeAttachment({ ...rest, ...(room.pausedOf(peer) ? { paused: true } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}) } satisfies Attachment)
-          this.pauseWrittenAt.set(ws, Date.now())
+          const { paused: _was, state: _st, session: _s, sv: _v, ...rest } = att
+          ws.serializeAttachment({ ...rest, ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}) } satisfies Attachment)
+          this.pauseWrittenAt.set(ws, now)
+          if (state) this.stateWrittenAt.set(ws, now)
+        } else if (!att.state || now - (this.stateWrittenAt.get(ws) ?? 0) >= 5_000) {
+          // Capture the initial state immediately and refresh active poses periodically without copying analytics sessions.
+          const state = room.stateOf(peer)
+          this.stateWrittenAt.set(ws, now)
+          if (state && state !== att.state) {
+            ws.serializeAttachment({ ...att, state } satisfies Attachment)
+          }
         }
       }
     } catch (error) {
@@ -887,7 +905,7 @@ export class RoomDO {
     if (this.snapshot) room.restore(this.snapshot)
     for (const ws of this.state.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment | null
-      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true)
+      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state)
       else room.connect(this.peer(ws))
     }
     this.room = room

@@ -25,7 +25,7 @@ import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldPlan, worldIden
 import { SavedMoons } from './galaxy/SavedMoons'
 import type { Game, System } from '../core/Game'
 import type { NetClient } from '../net'
-import { botCount } from '../bots/params'
+import { botCount, botsKeepCount } from '../bots/params'
 import { vehicleDetail, type Vehicle } from '../vehicles/Vehicle'
 import type { Terrain } from '../world/Terrain'
 import { MAX_WORLD_BOTS, params, worldNameSeed, worldSeed } from '../../shared/params'
@@ -62,7 +62,7 @@ import { RESUME_KEY } from '../core/resume'
 import { qualityLevel } from './quality/ladder'
 import { Vector3 } from 'three/webgpu'
 import { PLANETS } from '../world/planets'
-import { graphicsLevel, levelNumber, qualityBudget, LEVELS, type QualityLevel } from '../core/quality'
+import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, LEVELS, type QualityLevel } from '../core/quality'
 import { camDistance, camFov, camHeight, camOffset } from '../core/ChaseCamera'
 import { arrivalPath } from '../core/arrival'
 import { applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, planetById, randomSeed } from '../world/planets'
@@ -240,6 +240,7 @@ export interface CinematicCamera {
 export class Shell implements System {
   readonly element = document.createElement('div')
   onPlay?: () => void
+  onSwitchPublicWorld?: (recipeId: string) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
   private readonly twins = lobbyTwinsEnabled()
   private twinChooser?: HTMLDialogElement
@@ -456,7 +457,7 @@ export class Shell implements System {
     clipSearchResults(this.inspector.element, signal)
     const railTop = this.inspector.element.querySelector('.wi-top')!
     const players = document.createElement('div')
-    players.innerHTML = `<div class="rail-player-body" data-search="players roster room invite welcome about how to play help connection diagnostics mute bots bot count">
+    players.innerHTML = `<div class="rail-player-body" data-search="players roster room invite welcome about how to play help connection diagnostics mute bots bot count keep full count">
       <div class="rail-universe" hidden></div>
       <div class="rail-session-bots">
         <div class="rail-bot-heading"><label for="session-bot-count">Bots</label><output for="session-bot-count"></output></div>
@@ -466,6 +467,8 @@ export class Shell implements System {
           <button type="button" class="rail-bot-step" data-step="1" aria-label="More bots">+</button>
         </div>
       </div>
+      <p class="rail-bot-note" hidden></p>
+      ${switchHtml('rail-bots-keep', 'Keep full count')}
       ${switchHtml('rail-diagnostics', 'Connection diagnostics')}
       <div class="rail-banished" hidden></div>
       <div class="card-actions rail-actions rail-session-actions"><button type="button" class="panel-action rail-invite">Invite players</button><button type="button" class="panel-action rail-about" aria-haspopup="dialog">Welcome &amp; how to play</button></div>
@@ -494,6 +497,19 @@ export class Shell implements System {
     this.sessionBotsReset = resetButton(() => this.setRequestedBots(botCount.def.default))
     botControls.dataset.settingId = botCount.def.id; botControls.classList.add('has-reset'); botControls.append(this.sessionBotsReset.element)
     this.sessionBots = { input: botInput, output: botControls.querySelector('output')!, minus, plus }
+    this.sessionBotsNote = players.querySelector<HTMLElement>('.rail-bot-note')!
+    const keepField = players.querySelector<HTMLElement>('.rail-bots-keep')!, keepReset = resetButton(() => { if (canManageBots()) params.set(botsKeepCount.def.id, botsKeepCount.def.default, 'local') })
+    keepField.dataset.settingId = botsKeepCount.def.id; keepField.classList.add('has-reset'); keepField.append(keepReset.element)
+    const keepInput = keepField.querySelector<HTMLInputElement>('input')!
+    const setKeep = this.bindField(keepField, signal)
+    keepInput.addEventListener('change', event => {
+      if (canManageBots()) params.set(botsKeepCount.def.id, (event.target as HTMLInputElement).checked)
+    }, { signal })
+    this.sessionBotsKeep = {
+      field: keepField,
+      input: keepInput,
+      set: on => { setKeep(on); keepReset.set({ changed: canManageBots() && on !== botsKeepCount.def.default, defaultText: switchWord(botsKeepCount.def.default), name: 'Keep full count' }) },
+    }
     botInput.min = String(botCount.def.min)
     botInput.max = String(botCount.def.max)
     botInput.step = String(botCount.def.step)
@@ -501,13 +517,15 @@ export class Shell implements System {
     for (const button of [minus, plus]) {
       button.addEventListener('click', () => this.setRequestedBots(botCount.value + Number(button.dataset.step) * Number(botInput.step)), { signal })
     }
-    const unsubscribeBots = params.onChange(id => { if (id === botCount.def.id) this.syncSessionBots() })
+    const unsubscribeBots = params.onChange(id => {
+      if (id === botCount.def.id || id === botsKeepCount.def.id || id === qualityParam.def.id || id === graphicsLevel.def.id) this.syncSessionBots()
+    })
     signal.addEventListener('abort', unsubscribeBots)
     this.syncSessionBots()
     this.sessionCard = this.inspector.addCard('players', 'Players', players, () => {
       const people = this.playerCount, bots = this.sessionBotCount
       return people || bots ? `${people} ${people === 1 ? 'player' : 'players'}, ${bots} ${bots === 1 ? 'bot' : 'bots'}` : ''
-    }, { after: 'game', owns: () => [botCount.def.id, diagnostics.def.id] })
+    }, { after: 'game', owns: () => [botCount.def.id, botsKeepCount.def.id, diagnostics.def.id] })
     // Performance follows World; its controls remain part of the searchable card stack.
     if (game.quality) {
       game.quality.manualChange = (level, apply) => {
@@ -1132,6 +1150,11 @@ export class Shell implements System {
     this.started = true; this.worldDirty = true; this.nameInput.disabled = true; this.roomInput.disabled = true
     this.element.querySelector<HTMLButtonElement>('.shell-play')!.textContent = 'Return to Game ›'
   }
+  private canSwitchPublicPlanet(id: string): boolean {
+    const netRoom = this.sessionNet()?.room
+    return this.started && isDefaultRoom(netRoom ?? this.room) && id !== currentPlanet().id && Boolean(this.onSwitchPublicWorld)
+  }
+
   /**
    * A world tapped in the galaxy. Any world but Custom is a drop, straight from the tap: no
    * form, no pause. Returns true when the tap is dealt with here (a drop, or a refusal).
@@ -1141,7 +1164,7 @@ export class Shell implements System {
     if (this.dropping) return true
     if (id === 'custom') return false
     if (this.invited && !this.started && id !== current) { this.say('You were invited to another world. You can change it once you are in, if the host allows.'); return true }
-    if (!canEditWorld() && id !== current) { this.say('The host has locked this world.'); return true }
+    if (!canEditWorld() && id !== current && !this.canSwitchPublicPlanet(id)) { this.say('The host has locked this world.'); return true }
     if (this.deferEntry?.(() => { this.tapWorld(galaxyId) })) return true
     if (!this.started) recordStartupPlayRequest()
     this.stopAttract()
@@ -1153,6 +1176,7 @@ export class Shell implements System {
     if (!this.started) { this.requestEntryCursor(); this.unlockAudio() }
     void this.descent(galaxyId, () => {
       // Under the light, where a hitch cannot be seen: the world is built and the room joined.
+      if (this.started && id !== currentPlanet().id && this.onSwitchPublicWorld?.(id)) return
       if (id !== currentPlanet().id) this.applyGalaxyWorld(galaxyId)
       if (!this.started) { this.begin(); this.onPlay?.() }
     })
@@ -1160,9 +1184,10 @@ export class Shell implements System {
   }
   private enterGalaxyWithoutFlight(galaxyId: string): void {
     if (this.dropping) return
-    const changed = galaxyId.split('~')[0] !== currentPlanet().id
+    const id = galaxyId.split('~')[0]
+    const changed = id !== currentPlanet().id
     if (this.started) {
-      if (changed) void this.enterWithoutFlight(() => this.applyGalaxyWorld(galaxyId))
+      if (changed) void this.enterWithoutFlight(() => { if (!this.onSwitchPublicWorld?.(id)) this.applyGalaxyWorld(galaxyId) })
       else this.closeMenu()
     } else {
       if (changed) this.applyGalaxyWorld(galaxyId)
@@ -1198,9 +1223,9 @@ export class Shell implements System {
   /** A room welcome may replace the selected planet. Compile against the settled world. */
   private async waitForEntryWorld() {
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-    const joinBy = performance.now() + 5000
-    const net = () => (window as { miraNet?: { connected?: boolean } }).miraNet
-    while (net() && !net()!.connected && performance.now() < joinBy) await frame()
+    const joinBy = performance.now() + 8000
+    const net = () => (window as { miraNet?: { connected?: boolean; joinStatus?: string } }).miraNet
+    while (net() && !net()!.connected && !net()!.joinStatus && performance.now() < joinBy) await frame()
     await frame()
     while (this.ground?.ready === false) await this.ground.whenReady?.()
   }
@@ -3320,10 +3345,20 @@ export class Shell implements System {
   }
 
   private sessionBotsReset?: ReturnType<typeof resetButton>
+  private sessionBotsNote?: HTMLElement
+  private sessionBotsKeep?: { field: HTMLElement; input: HTMLInputElement; set(on: boolean): void }
+  private localBotStatus?: { count(): number; cap(): { reason: 'quality' | 'room' | 'performance'; limit: number } | null }
+  setLocalBotStatus(hooks: { count(): number; cap(): { reason: 'quality' | 'room' | 'performance'; limit: number } | null }): void {
+    this.localBotStatus = hooks
+    this.syncSessionRoster(true)
+  }
   private syncSessionBots(): void {
     const { input, output, minus, plus } = this.sessionBots
-    const count = botCount.value, editable = canManageBots()
-    const key = `${count}:${this.sessionBotCount}:${editable}`
+    const net = this.sessionNet()
+    const count = botCount.value, editable = canManageBots(), keep = botsKeepCount.value
+    const cap = (!net?.connected || net.isHost) ? (this.localBotStatus?.cap() ?? null) : null
+    const capKey = cap ? `${cap.reason}:${cap.limit}:${qualityBudget().name}` : ''
+    const key = `${count}:${this.sessionBotCount}:${editable}:${keep}:${capKey}`
     if (input.value !== String(count)) input.value = String(count)
     if (key === this.sessionBotsKey) return
     this.sessionBotsKey = key
@@ -3334,6 +3369,21 @@ export class Shell implements System {
     this.sessionBotsReset?.set({ changed: editable && count !== botCount.def.default, defaultText: String(botCount.def.default), name: 'Bots' })
     minus.disabled = !editable || count <= Number(input.min)
     plus.disabled = !editable || count >= Number(input.max)
+    if (this.sessionBotsKeep) {
+      this.sessionBotsKeep.field.classList.toggle('is-locked', !editable)
+      this.sessionBotsKeep.input.disabled = !editable
+      this.sessionBotsKeep.set(keep)
+    }
+    if (this.sessionBotsNote) {
+      let note = ''
+      if (cap && count !== this.sessionBotCount) {
+        if (cap.reason === 'quality') note = `Capped at ${cap.limit} by ${qualityBudget().name} quality. Turn on Keep full count to override.`
+        else if (cap.reason === 'room') note = `Limited to ${cap.limit} by room capacity (12 vehicles max).`
+        else note = `Paced to ${cap.limit} for frame rate. Turn on Keep full count to override.`
+      }
+      this.sessionBotsNote.textContent = note
+      this.sessionBotsNote.hidden = !note
+    }
   }
 
   private syncSessionRoster(force = false): void {
@@ -3342,7 +3392,8 @@ export class Shell implements System {
     // its row text or membership changes; pause and chat settings can refresh it independently.
     const rows = this.sessionLines.filter(line => /^([ >]) /.test(line)).join('\n')
     const peers = net?.connected ? net.players : undefined
-    const key = `${peers ? net?.id : ''}:${net?.hostId ?? 0}\n${rows}`
+    const localCount = !net?.connected ? (this.localBotStatus?.count() ?? 0) : ''
+    const key = `${peers ? net?.id : ''}:${net?.hostId ?? 0}:${localCount}\n${rows}`
     let membershipChanged = peers?.size !== this.sessionPeers?.size
     if (!membershipChanged && peers) {
       for (const [id, peer] of peers) {
@@ -3377,7 +3428,7 @@ export class Shell implements System {
     }
     this.sessionPlayers = players
     this.playerPanel?.update(players, id => this.hudBoard.nameButton(id))
-    this.sessionBotCount = players?.filter(player => player.bot).length ?? 0
+    this.sessionBotCount = players ? players.filter(player => player.bot).length : (this.localBotStatus?.count() ?? 0)
     const people = players ? players.length - this.sessionBotCount : this.sessionLines.filter(line => parseScoreRow(line)).length
     if (people !== this.playerCount) { this.playerCount = people; this.updateInvite() }
   }

@@ -1,4 +1,4 @@
-import { MAX_WORLD_VEHICLES, worldSeed } from '../../shared/params'
+import { MAX_WORLD_VEHICLES, params, worldSeed } from '../../shared/params'
 import { uniqueBotName } from '../ui/data/names'
 import { attachVehicleEffects } from '../vehicles/effects'
 import { Vector3, type Mesh, type Object3D } from 'three/webgpu'
@@ -103,6 +103,7 @@ export class BotManager implements System {
   /** The player's own vehicle driving itself after a spell of no input. See Daydream.ts. */
   readonly daydream: Daydream
   readonly races: BotRaces
+  private readonly offParams: () => void
   /** The race hooks last given, kept while the bots are remote so they apply on becoming host. */
   private raceHooks: BotRaceHooks | null = null
   setRaces(hooks: BotRaceHooks | null) { this.raceHooks = hooks; this.races.setHooks(this.remote ? null : hooks) }
@@ -126,7 +127,28 @@ export class BotManager implements System {
       this.covered.worldChanged()
       this.world++; this.clearBots(); this.pacer.restart()
     })
+    this.offParams = params.onChange((id, value, source) => {
+      if (id === botCount.def.id && source === 'local') {
+        // Explicit user choice clears prior frame-rate lockouts and budget hysteresis immediately.
+        this.pacer.resetUserChoice()
+        this.budgetHold.reset()
+      } else if (id === botsKeepCount.def.id && value === true) {
+        this.budgetHold.reset()
+      }
+    })
     this.daydream = new Daydream(game, terrain, player, { navigator: this.navigator, places: this.places, others: () => [...this.targets, ...this.bots] })
+  }
+
+  /** Explain why fewer bots are targeted than requested on the Bots slider, or null if uncapped. */
+  capReason(): { reason: 'quality' | 'room' | 'performance'; limit: number } | null {
+    const asked = Math.max(0, Math.floor(botCount.value))
+    const wanted = this.requested
+    const pacerGoal = this.pacer.goal({ wanted, keep: botsKeepCount.value })
+    if (pacerGoal >= asked) return null
+    if (pacerGoal < wanted) return { reason: 'performance', limit: pacerGoal }
+    const qualityLimit = botsKeepCount.value ? Infinity : this.paced ? this.budgetHold.value(qualityBudget().bots, performance.now()) : qualityBudget().bots
+    if (this.roomBotCap < asked && this.roomBotCap <= qualityLimit) return { reason: 'room', limit: this.roomBotCap }
+    return { reason: 'quality', limit: wanted }
   }
   drawReliefFleet(minimal: boolean, draw: () => void): void { this.covered.drawReliefFleet(minimal, draw) }
   drawClimbFleet(draw: () => void): void { this.covered.drawClimbFleet(draw) }
@@ -383,13 +405,33 @@ export class BotManager implements System {
     }
     // Nowhere near the player can take it: a player sitting in a lava lake, or hemmed in by
     // slopes. Then a spawn point, as a stuck bot's recovery uses (see enter), held to the same
-    // ground rules, so a host there still gets its bots. It is a far bot from the start and
-    // drives over like any other.
+    // ground/water rules, so a host there still gets its bots.
     for (let attempt = 0; attempt < 16; attempt++) {
       const spawn = this.terrain.spawnPoint(index + attempt + 1), { x, z } = spawn.position
-      if (!isSafeGround(this.terrain, x, z) || this.terrain.normalAt(x, z, new Vector3()).y < 0.65) continue
+      const ground = this.terrain.heightAt(x, z)
+      if (!Number.isFinite(ground)) continue
+      if (floats) {
+        if (this.terrain.liquidKindAt?.(x, z) === 'lava') continue
+      } else if (!isSafeGround(this.terrain, x, z) || this.terrain.normalAt(x, z, new Vector3()).y < 0.65) continue
       if (others.some(o => { const q = o.body.translation(); return Math.hypot(q.x - x, q.z - z) < 7 })) continue
-      return { position: spawn.position.clone(), heading: spawn.heading }
+      const surface = floats ? Math.max(ground, this.terrain.liquidHeightAt?.(x, z) ?? -Infinity) + 2 : spawn.position.y
+      return { position: new Vector3(x, Math.max(spawn.position.y, surface), z), heading: spawn.heading }
+    }
+    // If spawn pads are crowded, offset radially around a safe spawn point with tighter clearance.
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const spawn = this.terrain.spawnPoint(index + attempt + 1)
+      for (let side = 0; side < 4; side++) {
+        const a = spawn.heading + side * (Math.PI / 2)
+        const x = spawn.position.x + Math.sin(a) * 8, z = spawn.position.z + Math.cos(a) * 8
+        const ground = this.terrain.heightAt(x, z)
+        if (!Number.isFinite(ground)) continue
+        if (floats) {
+          if (this.terrain.liquidKindAt?.(x, z) === 'lava') continue
+        } else if (!isSafeGround(this.terrain, x, z) || this.terrain.normalAt(x, z, new Vector3()).y < 0.65) continue
+        if (others.some(o => { const q = o.body.translation(); return Math.hypot(q.x - x, q.z - z) < 4 })) continue
+        const surface = floats ? Math.max(ground, this.terrain.liquidHeightAt?.(x, z) ?? -Infinity) : ground
+        return { position: new Vector3(x, surface + 2, z), heading: spawn.heading }
+      }
     }
     return null
   }
@@ -485,7 +527,9 @@ export class BotManager implements System {
       // Wall time: performance.now() and the frame's own duration. Right for players; under a
       // capture tool's virtual clock frames look free or costly regardless of the real work.
       const gate = this.gate()
-      const action = this.pacer.step(performance.now(), dt * 1000, {
+      const rawFrameMs = (this.game as { lastFrameMs?: number }).lastFrameMs
+      const frameMs = typeof rawFrameMs === 'number' && rawFrameMs > 0 ? rawFrameMs : dt * 1000
+      const action = this.pacer.step(performance.now(), frameMs, {
         have: this.bots.length + (this.arriving ? 1 : 0), wanted, targetMs: governor?.targetMs ?? 1000 / 60, level: governor?.level ?? 0, open: gate !== 'closed', judge: gate === 'playing', keep: botsKeepCount.value,
       })
       if (action === 'remove') { if (!this.arriving) this.depart() }
@@ -523,6 +567,7 @@ export class BotManager implements System {
   }
   dispose() {
     this.disposed = true
+    this.offParams()
     this.covered.dispose()
     this.races.setHooks(null)
     this.daydream.dispose(); this.navigator.dispose?.()
