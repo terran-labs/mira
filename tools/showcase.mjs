@@ -148,6 +148,10 @@ function installClock() {
       const s = window.mira, want = Math.min(4, s.params.get('bots.count')?.value ?? 4)
       return s.bots.vehicles.length >= want && !s.bots.arriving
     },
+    botsSolid() {
+      const list = window.mira?.bots?.vehicles ?? []
+      return list.length > 0 && list.every((b) => !b.object?.userData?.materializing && !b.body?.isKinematic?.())
+    },
   }
   const gpuIdle = () => window.mira?.game?.renderer?.backend?.device?.queue.onSubmittedWorkDone()
   const clock = window.__showcaseClock = {
@@ -214,9 +218,90 @@ function pageHelpers() {
       s.bots.vehicles.forEach((bot, i) => {
         const spot = spots[i % spots.length], at = h.offset(p, heading, spot.ahead, spot.side)
         const air = bot.kind === 'jet' ? (spot.air ?? 14) : 0
-        h.place(bot, at.x, at.z, heading + (spot.turn ?? 0), 1.2 + air)
-        if (spot.speed) { const f = h.forward(heading); h.setVelocity(bot.body, { x: f.x * spot.speed, y: 0, z: f.z * spot.speed }) }
+        const botHeading = heading + (spot.turn ?? 0)
+        h.place(bot, at.x, at.z, botHeading, 1.2 + air, spot.y)
+        if (spot.speed || spot.vy) {
+          const f = h.forward(botHeading)
+          h.setVelocity(bot.body, { x: f.x * (spot.speed ?? 0), y: spot.vy ?? 0, z: f.z * (spot.speed ?? 0) })
+        }
       })
+    },
+    setBotKinds(kinds) {
+      kinds.forEach((kind, i) => {
+        if (i < s.bots.vehicles.length) s.bots.setBotKind?.(i, kind)
+      })
+    },
+    findCoast(mode = 'water') {
+      const t = s.terrain, sun = h.sunHeading()
+      const kindOk = (x, z) => {
+        if (!h.wet(x, z)) return false
+        const kind = t.liquidKindAt?.(x, z)
+        return mode === 'lava' ? (!kind || kind === 'lava') : kind !== 'lava'
+      }
+      const best = h.search((x, z, heading) => {
+        if (h.wet(x, z)) return -Infinity
+        const f = h.forward(heading), at = (d, side = 0) => ({ x: x + f.x * d - f.z * side, z: z + f.z * d + f.x * side })
+        if (h.wet(at(-12).x, at(-12).z)) return -Infinity
+        let liqY = null
+        for (const d of [14, 28, 48, 76]) {
+          const q = at(d)
+          if (!kindOk(q.x, q.z)) return -Infinity
+          liqY ??= t.liquidHeightAt?.(q.x, q.z)
+        }
+        for (const side of [-14, 14]) {
+          const q = at(34, side)
+          if (!kindOk(q.x, q.z)) return -Infinity
+        }
+        const shore = t.heightAt(x, z) - (liqY ?? 0)
+        if (shore < 0.8 || shore > 5.5) return -Infinity
+        const sideSun = Math.abs(Math.sin(heading - sun))
+        return sideSun * 10 - Math.abs(shore - 2.4) * 2
+      }, { step: 20 })
+      if (best) {
+        const f = h.forward(best.heading)
+        return { ...best, liquidY: t.liquidHeightAt?.(best.x + f.x * 28, best.z + f.z * 28) ?? 0 }
+      }
+      const summit = t.summit?.() ?? { x: 0, z: 0 }
+      for (let i = 0; i < 120; i++) {
+        const a = i * Math.PI / 60, dx = -Math.cos(a), dz = -Math.sin(a)
+        let x = summit.x + Math.cos(a) * t.size * 0.49, z = summit.z + Math.sin(a) * t.size * 0.49
+        if (!kindOk(x, z)) continue
+        for (let k = 0; k < 600 && h.wet(x, z); k++) { x += dx; z += dz }
+        const heading = Math.atan2(-dx, -dz) + 0.25, f = h.forward(heading)
+        if (kindOk(x + f.x * 25, z + f.z * 25)) {
+          return { x: x - f.x * 4, z: z - f.z * 4, heading, liquidY: t.liquidHeightAt?.(x + f.x * 25, z + f.z * 25) ?? 0 }
+        }
+      }
+      throw new Error(`no ${mode} coast found`)
+    },
+    /** Search an open terrain patch with bounded slope and height variation over the full bounding box. */
+    findOpenPlain(step = 24, maxRough = 4) {
+      const t = s.terrain, sun = h.sunHeading()
+      const best = h.search((x, z, heading) => {
+        if (h.wet(x, z)) return -Infinity
+        const f = h.forward(heading), y = t.heightAt(x, z)
+        let rough = 0
+        for (const d of [-22, -8, 0, 12, 26, 42]) {
+          for (const side of [-20, -10, 0, 10, 20]) {
+            const qx = x + f.x * d - f.z * side, qz = z + f.z * d + f.x * side
+            if (h.wet(qx, qz)) return -Infinity
+            rough = Math.max(rough, Math.abs(t.heightAt(qx, qz) - y))
+          }
+        }
+        if (rough >= maxRough) return -Infinity
+        const sideSun = Math.abs(Math.sin(heading - sun))
+        return sideSun * 4 - rough
+      }, { step })
+      return best
+    },
+    snapCamera(from, to, fov = 55) {
+      s.camera.clearCinematicPose?.(0)
+      s.game.camera.position.set(from.x, from.y, from.z)
+      s.game.camera.up.set(0, 1, 0)
+      s.game.camera.lookAt(to.x, to.y, to.z)
+      s.game.camera.fov = fov
+      s.game.camera.updateProjectionMatrix()
+      s.camera.setCinematicPose(new V(from.x, from.y, from.z), new V(to.x, to.y, to.z), fov)
     },
     /** Drive along a road (or straight) with a simple steering controller, on the frame clock. */
     driveRoad(kind = 'volcano', throttle = true) {
@@ -282,195 +367,250 @@ const STAGES = {
   // machine cannot catch the wordmark mid-reveal.
   lobby: { page: null, ready: 'lobby', frames: 60 },
 
-  'canyon-convoy': {
-    frames: 200,
-    page() {
-      const s = window.mira, h = window.showcase, t = s.terrain
-      // The sun behind and to the right: the haze glows less and the vehicles are lit.
-      const spawn = s.terrain.spawnPoint(0), p = spawn.position
-      const heading = h.sunHeading() + Math.PI * 0.8
-      h.place(s.player, p.x, p.z, heading)
-      h.companions(p, heading, [{ ahead: 34, side: -9, speed: 12 }, { ahead: 44, side: 8, speed: 12 }, { ahead: 28, side: 15, speed: 10 }, { ahead: 52, side: -2, air: 22, speed: 20 }])
-      // A short push, then coast: the convoy stays ahead instead of being overtaken.
-      h.onFrame = (i) => h.key('KeyW', i < 50)
-    },
-  },
-
-  'volcano-fleet': {
-    frames: 220,
-    page() {
-      const s = window.mira, h = window.showcase
-      // On the volcano's flank, the low sun behind and to the left, the cone in view.
-      const at = window.resolveCaptureTeleport(s.terrain, { landmark: 'slope' })
-      const summit = s.terrain.summit()
-      const back = { x: at.x + (at.x - summit.x) * 0.6, z: at.z + (at.z - summit.z) * 0.6 }
-      const toCone = Math.atan2(back.x - summit.x, back.z - summit.z), sun = h.sunHeading()
-      const d = Math.atan2(Math.sin(toCone - sun), Math.cos(toCone - sun))
-      const heading = Math.abs(d) < Math.PI * 0.45 ? sun + Math.sign(d || 1) * Math.PI * 0.45 : toCone
-      h.place(s.player, back.x, back.z, heading)
-      h.companions(back, heading, [{ ahead: 30, side: -10, speed: 11 }, { ahead: 38, side: 10, speed: 11 }, { ahead: 46, side: -3, speed: 11 }, { ahead: 40, side: 5, air: 16, speed: 18 }])
-      h.onFrame = (i) => h.key('KeyW', i < 50)
-    },
-  },
-
-  'wings-glide': {
-    frames: 80,
-    // Clips start recording after this many staged frames: the camera has eased onto the car.
-    preroll: 30,
-    page() {
-      const s = window.mira, h = window.showcase, t = s.terrain
-      // A crest with a long drop ahead: the glide has room to show.
-      const sun = h.sunHeading()
-      const best = h.search((x, z, heading) => {
-        if (h.wet(x, z)) return -Infinity
-        const f = h.forward(heading), y = t.heightAt(x, z)
-        const drop = y - Math.min(t.heightAt(x + f.x * 40, z + f.z * 40), t.heightAt(x + f.x * 80, z + f.z * 80))
-        const behind = y - t.heightAt(x - f.x * 20, z - f.z * 20)
-        if (!(drop > 18 && drop < 80 && behind > -4)) return -Infinity
-        // Depth beyond the glide: water (a coast) 100 to 220 m ahead counts for a lot.
-        // A coastline that runs along the glide: water on one side ahead, land on the other.
-        let coast = 0
-        for (let d = 80; d <= 200; d += 40) {
-          const l = h.wet(x + f.x * d + f.z * 50, z + f.z * d - f.x * 50), r = h.wet(x + f.x * d - f.z * 50, z + f.z * d + f.x * 50)
-          if (l !== r) coast++
-        }
-        // Keep the sun to the side: facing into it washes the haze out.
-        const off = Math.abs(Math.atan2(Math.sin(heading - sun), Math.cos(heading - sun)))
-        return -Math.abs(drop - 40) - Math.abs(behind) + coast * 12 - (off < 1 ? 40 : 0)
-      }, { step: 32 })
-      if (!best) throw new Error('no ridge found')
-      const f = h.forward(best.heading)
-      h.place(s.player, best.x, best.z, best.heading, 3)
-      h.setVelocity(s.player.body, { x: f.x * 26, y: 4, z: f.z * 26 })
-      // Wings at 0.8 s: off the crest first, then open, so a clip shows both.
-      h.onFrame = (i) => { if (i === 48) h.key('Space', true); if (i === 54) h.key('Space', false) }
-      // Behind and above, looking down the glide, as in the owner's canyon reference.
-      h.follow((p, f) => ({ from: { x: p.x - f.x * 10 + f.z * 6, y: p.y + 5, z: p.z - f.z * 10 - f.x * 6 }, to: { x: p.x + f.x * 16 - f.z * 3, y: p.y - 5, z: p.z + f.z * 16 + f.x * 3 } }), 60)
-      return { note: `ridge ${best.x.toFixed(0)},${best.z.toFixed(0)}` }
-    },
-    check() { const s = window.mira, h = window.showcase, p = h.pos(); const up = p.y - h.ground(p.x, p.z); return { ok: s.player.wingsOpen && up > 3, note: `wings ${s.player.wingsOpen ? 'open' : 'closed'}, ${up.toFixed(1)} m up` } },
-  },
-
-  'jet-tiny-world': {
-    frames: 240,
+  'jet-formation': {
+    frames: 150,
+    preroll: 28,
+    peak: true,
+    prepare() { window.showcase.setBotKinds(['jet', 'jet', 'jet', 'jet']) },
     page() {
       const s = window.mira, h = window.showcase, t = s.terrain
       const summit = t.summit?.() ?? { x: 0, z: 0 }
-      const x = summit.x + t.size * 0.22, z = summit.z + t.size * 0.1
-      const heading = Math.atan2(x - summit.x, z - summit.z)
-      h.place(s.player, x, z, heading, 0, h.ground(x, z) + 850)
-      const f = h.forward(heading)
-      h.setVelocity(s.player.body, { x: f.x * 70, y: 0, z: f.z * 70 })
-      // Flight mode, then hold a gentle bank for the last stretch.
+      const x = summit.x + t.size * 0.18, z = summit.z + t.size * 0.08
+      const heading = h.sunHeading() + Math.PI * 0.68
+      const baseY = h.ground(x, z) + 210
+      const f = h.forward(heading), v = 55
+      h.place(s.player, x, z, heading, 0, baseY)
+      h.setVelocity(s.player.body, { x: f.x * v, y: 0, z: f.z * v })
+      const slots = [
+        { back: 12, side: 14, dy: -1 },
+        { back: 12, side: -14, dy: -1 },
+        { back: 24, side: 26, dy: 2 },
+        { back: 24, side: -26, dy: 2 },
+      ]
+      s.bots.vehicles.forEach((bot, i) => {
+        const slot = slots[i % slots.length]
+        const at = h.offset({ x, z }, heading, -slot.back, slot.side)
+        h.place(bot, at.x, at.z, heading, 0, baseY + slot.dy)
+        h.setVelocity(bot.body, { x: f.x * v, y: 0, z: f.z * v })
+      })
+      if (s.params.get('bots.tagBeams')) s.params.set('bots.tagBeams', true)
+      if (s.params.get('bots.fireInterval')) s.params.set('bots.fireInterval', 0.45)
+      if (s.params.get('bots.targetMode')) s.params.set('bots.targetMode', 0)
       h.onFrame = (i) => {
-        if (i === 2) h.key('Space', true); if (i === 4) h.key('Space', false)
-        h.key('KeyE', i > 4 && i < 60)
-        h.key('KeyD', i > 60 && i < 100)
-        // Look down past the jet, as a player does with the mouse: the game's own look input,
-        // in CSS pixels per frame, then held so the chase camera keeps the manual view.
-        window.dispatchEvent(new CustomEvent('mira:look', { detail: { dx: 0, dy: i > 20 && i < 56 ? 4 : 0 } }))
+        if (i === 2) h.key('Space', true)
+        if (i === 4) h.key('Space', false)
+        h.key('KeyE', i > 4 && i < 320)
+        h.key('KeyL', (i > 12 && i % 10 < 5) || i >= 134)
+        h.key('KeyD', i > 85 && i < 125)
+        h.key('KeyA', i > 210 && i < 250)
       }
+      h.snapCamera(
+        { x: x + f.x * 16 - f.z * 6, y: baseY + 5, z: z + f.z * 16 + f.x * 6 },
+        { x: x - f.x * 10, y: baseY - 2.5, z: z - f.z * 10 },
+        50,
+      )
+      h.follow((p, dir) => ({
+        from: { x: p.x + dir.x * 16 - dir.z * 6, y: p.y + 5, z: p.z + dir.z * 16 + dir.x * 6 },
+        to: { x: p.x - dir.x * 10, y: p.y - 2.5, z: p.z - dir.z * 10 },
+      }), 50)
+      return { note: `alt ${baseY.toFixed(0)} m, bots ${s.bots.vehicles.length}` }
     },
     check() {
-      const s = window.mira, h = window.showcase, p = h.pos(), c = s.game.camera.position, up = p.y - h.ground(p.x, p.z)
+      const s = window.mira, h = window.showcase, p = h.pos()
+      const up = p.y - h.ground(p.x, p.z)
+      const near = s.bots.vehicles.filter((b) => {
+        const bp = b.body.translation()
+        return b.kind === 'jet' && Math.hypot(bp.x - p.x, bp.y - p.y, bp.z - p.z) < 140
+      }).length
       const seen = s.player.object.visible !== false
-      return { ok: up > 200 && seen, note: `${up.toFixed(0)} m above ground; camera offset ${(c.x - p.x).toFixed(0)},${(c.y - p.y).toFixed(0)},${(c.z - p.z).toFixed(0)}; jet ${seen ? 'drawn' : 'hidden'}; v ${JSON.stringify(s.player.body.linvel(), (k, v) => typeof v === 'number' ? Math.round(v) : v)}` }
+      return { ok: up > 50 && seen && near >= 2, note: `${up.toFixed(0)} m up, ${near} jets in formation` }
     },
   },
 
-  'headlights-night': {
-    frames: 160,
+  'canyon-convoy': {
+    frames: 90,
+    peak: true,
+    prepare() { window.showcase.setBotKinds(['buggy', 'hovercraft', 'jet', 'buggy']) },
     page() {
       const s = window.mira, h = window.showcase, t = s.terrain
-      const summit = t.summit?.() ?? { x: 0, z: 0 }
-      const spawn = t.spawnPoint(0), p = spawn.position
-      const heading = Math.atan2(p.x - summit.x, p.z - summit.z)
-      h.place(s.player, p.x, p.z, heading)
-      h.companions(p, heading, [{ ahead: 22, side: -10, turn: 0.6 }, { ahead: 28, side: 11, turn: -0.5 }, { ahead: 34, side: -4 }, { ahead: 26, side: 6, air: 12, speed: 6 }])
-      h.onFrame = (i) => h.key('KeyW', i < 50)
-    },
-  },
-
-  'swamp-river': {
-    frames: 140,
-    page() {
-      const s = window.mira, h = window.showcase, t = s.terrain
-      // A bank a few metres above a river: dry for 25 m ahead, water across the middle of the
-      // view, a far shore beyond it, so the river reads as a river and leads the eye.
-      const best = h.search((x, z, heading) => {
-        const f = h.forward(heading), at = (d, side = 0) => ({ x: x + f.x * d - f.z * side, z: z + f.z * d + f.x * side })
-        for (const d of [0, 10, 20, 25]) { const q = at(d); if (h.wet(q.x, q.z)) return -Infinity }
-        let water = 0, level = null
-        for (const d of [35, 45, 55]) for (const side of [-12, 0, 12]) { const q = at(d, side); if (h.wet(q.x, q.z)) { water++; level = t.liquidHeightAt(q.x, q.z) } }
-        let far = 0
-        for (const d of [90, 120, 150]) { const q = at(d); if (!h.wet(q.x, q.z)) far++ }
-        const y = t.heightAt(x, z), above = level === null ? -1 : y - level
-        let rough = 0
-        for (const [a, b] of [[8, 0], [-8, 0], [0, 8], [0, -8]]) { const q = at(a, b); rough = Math.max(rough, Math.abs(t.heightAt(q.x, q.z) - y)) }
-        return water >= 6 && far >= 1 && above > 1 && above < 10 && rough < 2 ? water + far * 2 - rough * 2 : -Infinity
-      }, { step: 24 })
-      if (!best) throw new Error('no river bank found')
-      h.place(s.player, best.x, best.z, best.heading)
-      // Companions on the near bank to either side, so the water in the middle stays clear.
-      h.companions(best, best.heading, [{ ahead: 16, side: -17 }, { ahead: 22, side: 18 }, { ahead: 10, side: -28 }, { ahead: 34, side: 9, air: 12 }])
-      h.onFrame = (i) => h.key('KeyW', i < 18)
-      h.follow((p, f) => ({ from: { x: p.x - f.x * 10 + f.z * 2, y: p.y + 6, z: p.z - f.z * 10 - f.x * 2 }, to: { x: p.x + f.x * 40, y: p.y - 5, z: p.z + f.z * 40 } }), 64)
-      return { note: `bank ${best.x.toFixed(0)},${best.z.toFixed(0)}` }
-    },
-  },
-
-  'lava-night': {
-    frames: 160,
-    page() {
-      const s = window.mira, h = window.showcase, t = s.terrain
-      const summit = t.summit()
-      let best = null
-      for (let i = 0; i < 96; i++) {
-        const a = i * Math.PI / 48, dx = -Math.cos(a), dz = -Math.sin(a)
-        let x = summit.x + Math.cos(a) * t.size * 0.49, z = summit.z + Math.sin(a) * t.size * 0.49
-        if (!h.wet(x, z)) continue
-        for (let k = 0; k < 600 && h.wet(x, z); k++) { x += dx; z += dz }
-        x += dx * 10; z += dz * 10
-        const slope = Math.abs(t.heightAt(x + dx * 4, z + dz * 4) - t.heightAt(x - dx * 4, z - dz * 4)) + Math.abs(t.heightAt(x + dz * 3, z - dx * 3) - t.heightAt(x - dz * 3, z + dx * 3))
-        const drop = t.heightAt(x, z) - (t.liquidHeightAt?.(x, z) ?? 0)
-        const score = slope + Math.abs(drop - 1.5) * 0.5
-        if (h.wet(x - dx * 25, z - dz * 25) && (!best || score < best.score)) best = { x, z, heading: Math.atan2(dx, dz), score }
+      const best = h.findOpenPlain(24, 4.5) ?? h.findOpenPlain(24, 8)
+      const p = best ?? t.spawnPoint(0).position
+      const heading = best ? best.heading : h.sunHeading() + Math.PI * 0.72
+      const f = h.forward(heading)
+      h.place(s.player, p.x, p.z, heading, 1.1)
+      h.setVelocity(s.player.body, { x: f.x * 14, y: 0, z: f.z * 14 })
+      h.companions(p, heading, [
+        { ahead: 4, side: -9, speed: 13 },
+        { ahead: 6, side: 9, speed: 12 },
+        { ahead: -30, side: -6, air: 16, speed: 30 },
+        { ahead: -4, side: 14, speed: 12 },
+      ])
+      if (s.params.get('bots.tagBeams')) s.params.set('bots.tagBeams', true)
+      if (s.params.get('bots.fireInterval')) s.params.set('bots.fireInterval', 0.4)
+      if (s.params.get('bots.targetMode')) s.params.set('bots.targetMode', 1)
+      h.onFrame = (i) => {
+        h.key('KeyW', i < 95)
+        h.key('KeyL', (i > 10 && i % 12 < 4) || i >= 80)
+        if (i === 30) h.key('KeyX', true)
+        if (i === 31) h.key('KeyX', false)
       }
-      if (!best) throw new Error('no lava shore found')
-      // Face along the shore, the lava on the left, so the drive follows the beach.
-      const along = best.heading + Math.PI / 2
-      h.place(s.player, best.x, best.z, along)
-      if (!window.__showcaseShot.drive) {
-        // Two buggies parked on the beach ahead, 15 to 30 m off, with the game's own switch
-        // that stops bots driving (bots.canDrive); the hovercraft and jet wait out of shot.
-        s.params.set('bots.canDrive', false)
-        // The beach side is the side with less lava across 5 to 40 m.
-        const lava = (sign) => [5, 10, 20, 30, 40].reduce((n, d) => n + [10, 20, 30].filter((a) => { const q = h.offset(best, along, a, d * sign); return h.wet(q.x, q.z) }).length, 0)
-        const land = lava(1) <= lava(-1) ? 1 : -1
-        const buggies = s.bots.vehicles.filter((b) => b.kind.startsWith('buggy')), others = s.bots.vehicles.filter((b) => !b.kind.startsWith('buggy'))
-        const spots = [{ ahead: 18, side: 12 * land, turn: -0.7 * land }, { ahead: 30, side: 6 * land, turn: 0.4 * land }]
-        buggies.slice(0, 2).forEach((b, i) => { const q = h.offset(best, along, spots[i].ahead, spots[i].side); h.place(b, q.x, q.z, along + spots[i].turn) })
-        others.concat(buggies.slice(2)).forEach((b, i) => { const q = h.offset(best, along, -90 - i * 15, 20 * land); h.place(b, q.x, q.z, along) })
-      }
-      if (window.__showcaseShot.drive) h.onFrame = (i) => { h.key('KeyW', true); const f = h.forward(h.heading()), p = h.pos(); const left = h.wet(p.x + f.z * 9, p.z - f.x * 9); h.key('KeyA', !left); h.key('KeyD', h.wet(p.x + f.z * 4, p.z - f.x * 4)) }
+      const py = h.ground(p.x, p.z) + 1.2
+      h.snapCamera(
+        { x: p.x + f.x * 24 - f.z * 9, y: py + 4.8, z: p.z + f.z * 24 + f.x * 9 },
+        { x: p.x + f.x * 2, y: py + 1.4, z: p.z + f.z * 2 },
+        54,
+      )
+      h.follow((q, dir) => ({
+        from: { x: q.x + dir.x * 24 - dir.z * 9, y: q.y + 4.8, z: q.z + dir.z * 24 + dir.x * 9 },
+        to: { x: q.x + dir.x * 2, y: q.y + 1.4, z: q.z + dir.z * 2 },
+      }), 54)
     },
-    check() { return { ok: window.showcase.upright() > 0.85, note: `upright ${window.showcase.upright().toFixed(2)}` } },
+    check() { const z = window.mira.player.zorbed; return { ok: Boolean(z), note: `zorbed ${z}` } },
   },
 
-  'lagoon-hovercraft': {
-    frames: 200,
+  'grapple-zorb': {
+    frames: 72,
+    preroll: 22,
+    peak: true,
+    prepare() { window.showcase.setBotKinds(['hovercraft', 'buggy', 'jet', 'buggy']) },
+    page() {
+      const s = window.mira, h = window.showcase, t = s.terrain
+      const best = h.findOpenPlain(24, 4.0) ?? h.findOpenPlain(24, 7.5)
+      const p = best ?? t.spawnPoint(0).position
+      const heading = best ? best.heading : h.sunHeading() + Math.PI * 0.72
+      const f = h.forward(heading)
+      h.place(s.player, p.x, p.z, heading, 0.75)
+      const py = h.pos().y
+      const hoverY = Math.max(h.ground(p.x + f.x * 18, p.z + f.z * 18) + 0.9, py + 0.95 + 18 * Math.tan(0.12) - 0.5)
+      h.companions(p, heading, [
+        { ahead: 18, side: 0, y: hoverY },
+        { ahead: 4, side: -14, speed: 11 },
+        { ahead: -26, side: 8, air: 16, speed: 28 },
+        { ahead: 12, side: 14, speed: 10 },
+      ])
+      if (s.params.get('bots.canDrive')) s.params.set('bots.canDrive', false)
+      h.onFrame = (i) => {
+        if (i === 2) h.key('Digit4', true)
+        if (i === 3) h.key('Digit4', false)
+        // Hold KeyL briefly to attach hook, then release so the cord stays stretched ~16-24 m instead of reeling to 4 m.
+        h.key('KeyL', i >= 4 && i < 16)
+        h.key('KeyV', i >= 20 && i < 42)
+        if (i === 16) {
+          if (s.params.get('bots.canDrive')) s.params.set('bots.canDrive', true)
+          if (s.params.get('bots.tagBeams')) s.params.set('bots.tagBeams', true)
+          if (s.params.get('bots.fireInterval')) s.params.set('bots.fireInterval', 0.5)
+          if (s.params.get('bots.targetMode')) s.params.set('bots.targetMode', 1)
+        }
+        if (i === 24) h.key('KeyX', true)
+        if (i === 25) h.key('KeyX', false)
+      }
+      h.snapCamera(
+        { x: p.x + f.x * 16 - f.z * 20, y: py + 5.5, z: p.z + f.z * 16 + f.x * 20 },
+        { x: p.x + f.x * 9, y: py + 1.8, z: p.z + f.z * 9 },
+        56,
+      )
+      h.follow((q, dir) => ({
+        from: { x: q.x + dir.x * 16 - dir.z * 20, y: q.y + 5.5, z: q.z + dir.z * 16 + dir.x * 20 },
+        to: { x: q.x + dir.x * 9, y: q.y + 1.8, z: q.z + dir.z * 9 },
+      }), 56)
+    },
+    check() {
+      const s = window.mira
+      const cord = /Cord\s+\d+/i.test(document.body.innerText)
+      return { ok: Boolean(s.player.zorbed), note: `zorbed ${s.player.zorbed}, hudCord ${cord}` }
+    },
+  },
+
+  'water-splash': {
+    frames: 26,
+    preroll: 8,
+    peak: true,
+    prepare() { window.showcase.setBotKinds(['hovercraft', 'buggy', 'jet', 'buggy']) },
+    preplace() {
+      const h = window.showcase
+      const coast = h.findCoast('water')
+      h._waterCoast = coast
+      h.place(window.mira.player, coast.x, coast.z, coast.heading, 2)
+      return { note: `coast ${coast.x.toFixed(0)},${coast.z.toFixed(0)}` }
+    },
     page() {
       const s = window.mira, h = window.showcase
-      const sea = window.resolveCaptureTeleport(s.terrain, { landmark: 'sea', clearance: 1.5 })
-      const summit = s.terrain.summit?.() ?? { x: 0, z: 0 }
-      // Toward the islands, unless that faces the sun; then along the coast.
-      let heading = Math.atan2(sea.x - summit.x, sea.z - summit.z)
-      const sun = h.sunHeading(), d = Math.atan2(Math.sin(heading - sun), Math.cos(heading - sun))
-      if (Math.abs(d) < Math.PI / 2) heading += Math.sign(d || 1) * (Math.PI / 2 - Math.abs(d) + 0.3)
-      h.place(s.player, sea.x, sea.z, heading, 1.5)
-      h.companions(sea, heading, [{ ahead: 34, side: -12, speed: 12 }, { ahead: 42, side: 12, speed: 12 }, { ahead: 50, side: 0, speed: 12 }, { ahead: 40, side: 6, air: 16, speed: 16 }])
-      h.onFrame = (i) => h.key('KeyW', i < 60)
+      const coast = h._waterCoast ?? h.findCoast('water')
+      const f = h.forward(coast.heading), liq = coast.liquidY
+      const launch = h.offset(coast, coast.heading, 8, 0)
+      h.place(s.player, launch.x, launch.z, coast.heading, 0, liq + 4.2)
+      h.setVelocity(s.player.body, { x: f.x * 26, y: -11, z: f.z * 26 })
+      h.companions(launch, coast.heading, [
+        { ahead: 10, side: -9, y: liq + 1.3, speed: 22 },
+        { ahead: 5, side: 10, y: liq + 3.8, vy: -10, speed: 22 },
+        { ahead: -14, side: 7, air: 15, speed: 30 },
+        { ahead: -4, side: -13, speed: 20 },
+      ])
+      if (s.params.get('bots.tagBeams')) s.params.set('bots.tagBeams', true)
+      if (s.params.get('bots.fireInterval')) s.params.set('bots.fireInterval', 0.45)
+      if (s.params.get('bots.targetMode')) s.params.set('bots.targetMode', 1)
+      h.onFrame = (i) => {
+        h.key('KeyW', i < 120)
+        h.key('KeyL', i >= 16 && i <= 26)
+        if (window.__showcaseShot.kind === 'clip' && (i === 95 || i === 96)) h.key('KeyX', i === 95)
+      }
+      h.snapCamera(
+        { x: launch.x + f.x * 22 - f.z * 11, y: liq + 4.8, z: launch.z + f.z * 22 + f.x * 11 },
+        { x: launch.x + f.x * 5, y: liq + 1.8, z: launch.z + f.z * 5 },
+        56,
+      )
+      h.follow((q, dir) => ({
+        from: { x: q.x + dir.x * 19 - dir.z * 11, y: Math.max(liq + 4.2, q.y + 3.2), z: q.z + dir.z * 19 + dir.x * 11 },
+        to: { x: q.x + dir.x * 2, y: liq + 1.8, z: q.z + dir.z * 2 },
+      }), 56)
+      return { note: `lagoon ${coast.x.toFixed(0)},${coast.z.toFixed(0)}` }
     },
+  },
+
+  'lava-splash': {
+    frames: 36,
+    preroll: 8,
+    peak: true,
+    prepare() { window.showcase.setBotKinds(['hovercraft', 'buggy', 'jet', 'buggy']) },
+    preplace() {
+      const h = window.showcase
+      const coast = h.findCoast('lava')
+      h._lavaCoast = coast
+      h.place(window.mira.player, coast.x, coast.z, coast.heading, 2)
+      return { note: `lava ${coast.x.toFixed(0)},${coast.z.toFixed(0)}` }
+    },
+    page() {
+      const s = window.mira, h = window.showcase
+      const coast = h._lavaCoast ?? h.findCoast('lava')
+      const f = h.forward(coast.heading), liq = coast.liquidY
+      const launch = h.offset(coast, coast.heading, 8, 0)
+      h.place(s.player, launch.x, launch.z, coast.heading, 0, liq + 4.2)
+      h.setVelocity(s.player.body, { x: f.x * 24, y: -11, z: f.z * 24 })
+      h.companions(launch, coast.heading, [
+        { ahead: 10, side: 10, y: liq + 1.5, speed: 22 },
+        { ahead: 5, side: -10, y: liq + 3.8, vy: -10, speed: 20 },
+        { ahead: -16, side: -8, air: 17, speed: 30 },
+        { ahead: -5, side: 14, speed: 18 },
+      ])
+      if (s.params.get('bots.tagBeams')) s.params.set('bots.tagBeams', true)
+      if (s.params.get('bots.fireInterval')) s.params.set('bots.fireInterval', 0.45)
+      if (s.params.get('bots.targetMode')) s.params.set('bots.targetMode', 1)
+      h.onFrame = (i) => {
+        h.key('KeyW', i < 120)
+        h.key('KeyL', i >= 26 && i <= 36)
+      }
+      h.snapCamera(
+        { x: launch.x + f.x * 24 - f.z * 12, y: liq + 5.2, z: launch.z + f.z * 24 + f.x * 12 },
+        { x: launch.x + f.x * 6, y: liq + 2.2, z: launch.z + f.z * 6 },
+        56,
+      )
+      h.follow((q, dir) => ({
+        from: { x: q.x + dir.x * 21 - dir.z * 12, y: Math.max(liq + 4.2, q.y + 3.2), z: q.z + dir.z * 21 + dir.x * 12 },
+        to: { x: q.x + dir.x * 2, y: liq + 2.2, z: q.z + dir.z * 2 },
+      }), 56)
+      return { note: `lava ${coast.x.toFixed(0)},${coast.z.toFixed(0)}` }
+    },
+    check() { return { ok: window.showcase.upright() > 0.4, note: `upright ${window.showcase.upright().toFixed(2)}` } },
   },
 }
 
@@ -478,9 +618,13 @@ const STAGES = {
 async function features(page) {
   return page.evaluate(() => {
     const s = window.mira
+    const paramIds = s.params.all().map((p) => p.def?.id ?? p.id)
+    const vehicles = [s.player?.kind].filter(Boolean)
+    if (paramIds.some((id) => id.startsWith('hover.'))) vehicles.push('hovercraft')
+    if (paramIds.some((id) => id.startsWith('jet.'))) vehicles.push('jet')
     return {
-      params: s.params.all().map((p) => p.def?.id ?? p.id),
-      vehicles: [s.player?.kind].filter(Boolean),
+      params: paramIds,
+      vehicles,
       planets: (s.planets?.PLANETS ?? []).map((p) => p.id),
     }
   })
@@ -567,13 +711,20 @@ async function stage(page, shot, { clip = false } = {}) {
   await page.evaluate(() => window.__showcaseClock.start())
   let settle = null
   if (recipe.ready && await page.evaluate((name) => window.__showcaseClock.until(name, 1800), recipe.ready) < 0) throw new Error(`${id}: not ready (${recipe.ready}) within 30 s of game time`)
-  if (clip) settle = await page.evaluate((o) => window.__showcaseClock.settle(o), SETTLE)
+  if (recipe.prepare) {
+    await page.evaluate(`(function ${recipe.prepare.toString()})()`)
+    if (await page.evaluate(() => window.__showcaseClock.until('botsSolid', 360)) < 0) console.log(`  ${id}: some bots still materializing`)
+  }
+  if (clip || recipe.peak) {
+    if (recipe.preplace) await page.evaluate(`(function ${recipe.preplace.toString()})()`)
+    settle = await page.evaluate((o) => window.__showcaseClock.settle(o), SETTLE)
+  }
   // Staging counts its frames from here.
   await page.evaluate(() => { window.showcase.t0 = window.__showcaseClock.frames })
   const note = recipe.page ? await page.evaluate(`(function ${recipe.page.toString()})()`) : null
-  if (clip) { await page.evaluate((n) => window.__showcaseClock.step(n), recipe.preroll ?? 6); return { note: note?.note ?? null, settle, check: recipe.check } }
+  if (clip) { await page.evaluate((n) => window.__showcaseClock.step(n), recipe.preroll ?? 12); return { note: note?.note ?? null, settle, check: recipe.check } }
   await page.evaluate((n) => window.__showcaseClock.step(n), recipe.frames)
-  settle = await page.evaluate((o) => window.__showcaseClock.settle(o), SETTLE)
+  settle = await page.evaluate((o) => window.__showcaseClock.settle(o), recipe.peak ? { min: 4, quiet: 4, max: 30 } : SETTLE)
   const check = recipe.check ? await page.evaluate(`(function ${recipe.check.toString()})()`) : { ok: true }
   return { ok: check.ok, note: [note?.note, check.note].filter(Boolean).join('; ') || null, settle }
 }
@@ -619,6 +770,7 @@ async function captureShot(browser, shot) {
     if (shot.hud === 'lobby') {
       await page.evaluate(() => { const s = window.mira; if (s.params.get('hud.mode')) s.params.set('hud.mode', 1); s.params.set('gfx.auto', false); s.params.set('gfx.quality', 5) })
       await page.evaluate(() => window.__showcaseClock.start())
+      if (await page.evaluate(() => window.__showcaseClock.until('lobby', 1800)) < 0) throw new Error(`${shot.id}: lobby not ready within 30 s of game time`)
       await page.evaluate((o) => window.__showcaseClock.settle(o), SETTLE)
       await page.locator('.galaxy-label.is-current').focus()
       await page.keyboard.press('Enter')
@@ -646,7 +798,7 @@ async function captureShot(browser, shot) {
   }
 }
 
-const pick = (shot) => ({ id: shot.id, kind: shot.kind, hud: shot.hud, title: shot.title, staging: shot.staging, planet: shot.planet ?? null, seed: shot.seed, vehicle: shot.vehicle ?? null, params: shot.params ?? {}, reference: shot.reference, extra: Boolean(shot.extra) })
+const pick = (shot) => ({ id: shot.id, kind: shot.kind, lead: Boolean(shot.lead), hud: shot.hud, title: shot.title, staging: shot.staging, planet: shot.planet ?? null, seed: shot.seed, vehicle: shot.vehicle ?? null, params: shot.params ?? {}, reference: shot.reference, extra: Boolean(shot.extra) })
 
 // --- encoding ---------------------------------------------------------------------------
 async function encodeStill(record) {
@@ -673,8 +825,9 @@ async function encodeClip(record) {
   // The README copy: every second frame (30 fps), scaled, as an animated WebP.
   const small = join(frames, 'small')
   await mkdir(small, { recursive: true })
+  const webpWidth = record.lead ? (CLIP.leadWebpWidth ?? CLIP.webpWidth) : CLIP.webpWidth
   await run(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-framerate', String(CLIP.fps), '-i', join(frames, '%04d.jpg'),
-    '-vf', `fps=${CLIP.webpFps},scale=${CLIP.webpWidth}:-2:flags=lanczos`, '-q:v', '2', join(small, '%04d.jpg')])
+    '-vf', `fps=${CLIP.webpFps},scale=${webpWidth}:-2:flags=lanczos`, '-q:v', '2', join(small, '%04d.jpg')])
   const list = (await readdir(small)).filter((f) => f.endsWith('.jpg')).sort().map((f) => join(small, f))
   await run(IMG2WEBP, webpAnimArgs({ frames: list, output: join(outDir, record.files.webp) }), { maxBuffer: 1 << 26 })
   await run(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-i', list[Math.floor(list.length / 2)], '-q:v', '2', join(outDir, record.files.poster)])

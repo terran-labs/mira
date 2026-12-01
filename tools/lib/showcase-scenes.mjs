@@ -25,97 +25,83 @@
  */
 export const SHOTS = Object.freeze([
   {
+    id: 'clip-jet-formation', kind: 'clip', lead: true, hud: 'driving', planet: 'badlands', seed: 7, vehicle: 'jet', seconds: 6, reference: 6,
+    title: 'Jets flying in formation toward the camera over a curved world with moving plasma streaks',
+    params: { 'sun.timeOfDay': 16.0 }, stage: 'jet-formation',
+    staging: 'Player and three bot jets placed airborne in V-formation; pilot flight controls and wingtip formation run from frame 1.',
+    requires: ['param:hud.mode'],
+  },
+  {
+    id: 'clip-dive', kind: 'clip', hud: 'lobby', seed: 7, seconds: 7, reference: null,
+    title: 'From the galaxy lobby and the Mira wordmark down into a world',
+    staging: 'None: Enter on the current planet in the lobby, recorded as it plays.',
+  },
+  {
+    id: 'clip-grapple-zorb', kind: 'clip', hud: 'driving', planet: 'badlands', seed: 7, vehicle: 'buggy-syn3h', seconds: 6, reference: 3,
+    title: 'An energy grapple towing a Zorb ball behind a hovercraft with plasma streaks in the Badlands',
+    params: { 'sun.timeOfDay': 16.2 }, stage: 'grapple-zorb',
+    staging: 'Buggy, hovercraft, and companions placed on open canyon floor; player launches Grapple, wraps in Zorb, and bots drive and tag freely.',
+    requires: ['param:hud.mode'],
+  },
+  {
+    id: 'clip-water-splash', kind: 'clip', hud: 'driving', planet: 'archipelago', seed: 11, vehicle: 'buggy-syn3h', seconds: 6, reference: 2,
+    title: 'Vehicles plunging into Archipelago waves throwing water spray and rolling in a Zorb',
+    params: { 'sun.timeOfDay': 15.0 }, stage: 'water-splash',
+    staging: 'Buggy, hovercraft, and companions launched off a sunlit shoreline into the lagoon under normal controls.',
+    requires: ['param:hud.mode', 'vehicle:hovercraft'],
+  },
+  {
+    id: 'clip-lava-splash', kind: 'clip', hud: 'driving', planet: 'volcanic', seed: 7, vehicle: 'buggy-syn3h', seconds: 6, reference: 5,
+    title: 'Vehicles rushing along a glowing volcanic night shore with lava splashes and plasma streaks',
+    params: { 'sun.timeOfDay': 21.8 }, stage: 'lava-splash',
+    staging: 'Buggy, hovercraft, and companions placed along a volcanic shoreline driving through shallow glowing lava under normal controls.',
+    requires: ['param:hud.mode'],
+  },
+  {
     id: 'lobby', kind: 'still', hud: 'lobby', seed: 7, reference: null,
     title: 'The galaxy lobby: the Mira wordmark and the planets on their orbits',
     staging: 'None: the lobby as it opens.',
   },
   {
+    id: 'jet-formation', kind: 'still', hud: 'driving', planet: 'badlands', seed: 7, vehicle: 'jet', reference: 6,
+    title: 'Jets flying in formation toward the camera above a curved world with plasma streaks',
+    params: { 'sun.timeOfDay': 16.0 },
+    staging: 'Player and three bot jets placed airborne in V-formation; pilot flight controls and wingtip formation run from frame 1.',
+    requires: ['param:hud.mode'],
+  },
+  {
     id: 'canyon-convoy', kind: 'still', hud: 'driving', planet: 'badlands', seed: 7, vehicle: 'buggy-syn3h', reference: 3,
-    title: 'The buggy in the Badlands at golden hour, a convoy and a jet beyond',
+    title: 'Multi-vehicle Badlands action at golden hour with plasma streaks, a Zorb ball, and an incoming jet',
     params: { 'sun.timeOfDay': 16.4 },
-    staging: 'Player and bots placed on a canyon floor; they drive themselves from there.',
+    staging: 'Player and mixed bots placed on a canyon floor; player pops into a Zorb while bots drive, fly, and exchange plasma streaks.',
     requires: ['param:hud.mode'],
   },
   {
-    id: 'volcano-fleet', kind: 'still', hud: 'driving', planet: 'volcanic', seed: 7, vehicle: 'buggy-syn3h', reference: 1, readme: false,
-    title: 'A mixed fleet under the volcano at dusk',
-    params: { 'sun.timeOfDay': 17.9 },
-    staging: 'Player placed on the volcano road, bots placed around it; they drive themselves from there.',
+    id: 'grapple-tether', kind: 'still', hud: 'driving', planet: 'badlands', seed: 7, vehicle: 'buggy-syn3h', reference: 3,
+    title: 'Glowing energy grapple stretched between a Zorb-wrapped buggy and hovercraft with plasma streaks',
+    params: { 'sun.timeOfDay': 16.2 }, stage: 'grapple-zorb',
+    staging: 'Same grapple and Zorb staging as clip-grapple-zorb, captured at peak tether tension.',
     requires: ['param:hud.mode'],
   },
   {
-    id: 'wings-glide', kind: 'still', hud: 'driving', planet: 'badlands', seed: 11, vehicle: 'buggy-syn3h', reference: 4,
-    title: 'Force-field wings open off a Badlands ridge in the late sun',
-    params: { 'sun.timeOfDay': 16.8 },
-    staging: 'The buggy is placed above a ridge with forward speed; the wings open with the normal control and physics flies it.',
-    requires: ['param:hud.mode'],
-  },
-  {
-    id: 'jet-tiny-world', kind: 'still', hud: 'driving', planet: 'badlands', seed: 7, vehicle: 'jet', reference: 6,
-    title: 'The jet banking high above the curve of a tiny world',
-    params: { 'sun.timeOfDay': 14.5 },
-    staging: 'The jet is placed high above the world in forward flight; it banks under the normal roll control.',
-    requires: ['param:hud.mode'],
-  },
-  {
-    id: 'headlights-night', kind: 'still', hud: 'driving', planet: 'badlands', seed: 7, vehicle: 'buggy-syn3h', reference: 5,
-    title: 'Headlights on rough ground at night, a hovercraft and a jet for company',
-    params: { 'sun.timeOfDay': 22.8 },
-    staging: 'Player and bots placed on open ground; bots drive themselves.',
-    requires: ['param:hud.mode'],
-  },
-  {
-    id: 'swamp-river', kind: 'still', hud: 'driving', planet: 'swamp', seed: 7, vehicle: 'buggy-syn3h', reference: 2,
-    title: 'Tracks and a river on the green slopes of the Mire',
-    params: { 'sun.timeOfDay': 13.5 },
-    staging: 'Player placed above a river bank and driven a short way under normal input.',
-    requires: ['param:hud.mode', 'planet:swamp'],
-  },
-  {
-    id: 'lava-night', kind: 'still', hud: 'driving', planet: 'volcanic', seed: 7, vehicle: 'buggy-syn3h', reference: 5,
-    title: 'The lava sea at night under the buggy\'s headlights',
-    params: { 'sun.timeOfDay': 22.5 },
-    staging: 'Player placed on a gentle lava beach; two bots parked on the beach ahead with the game\'s bot-driving switch off.',
-    requires: ['param:hud.mode'],
-  },
-  {
-    id: 'lagoon-hovercraft', kind: 'still', hud: 'driving', planet: 'archipelago', seed: 11, vehicle: 'hovercraft', reference: 2, readme: false,
-    title: 'The hovercraft crossing the lagoon toward the islands',
-    params: { 'sun.timeOfDay': 15 },
-    staging: 'Hovercraft placed on open water; it drives under normal input.',
+    id: 'lagoon-splash', kind: 'still', hud: 'driving', planet: 'archipelago', seed: 11, vehicle: 'buggy-syn3h', reference: 2,
+    title: 'Buggy and hovercraft throwing water splashes across an Archipelago lagoon',
+    params: { 'sun.timeOfDay': 15.0 }, stage: 'water-splash',
+    staging: 'Buggy, hovercraft, and companions launched off a sunlit shoreline into the lagoon under normal controls.',
     requires: ['param:hud.mode', 'vehicle:hovercraft'],
   },
   {
-    id: 'jet-tiny-world-clean', kind: 'still', hud: 'hidden', planet: 'badlands', seed: 7, vehicle: 'jet', reference: 6, extra: true,
-    title: 'The jet above a tiny world, interface hidden (the game\'s Hidden interface, key I)',
-    params: { 'sun.timeOfDay': 14.5 }, stage: 'jet-tiny-world',
+    id: 'lava-splash', kind: 'still', hud: 'driving', planet: 'volcanic', seed: 7, vehicle: 'buggy-syn3h', reference: 5,
+    title: 'Vehicles throwing glowing lava splashes and plasma streaks along a volcanic shore at night',
+    params: { 'sun.timeOfDay': 21.8 }, stage: 'lava-splash',
+    staging: 'Vehicles launched along a glowing lava shoreline under normal driving and Plasma Tag input.',
+    requires: ['param:hud.mode'],
+  },
+  {
+    id: 'jet-formation-clean', kind: 'still', hud: 'hidden', planet: 'badlands', seed: 7, vehicle: 'jet', reference: 6, extra: true,
+    title: 'Jets flying in formation toward the camera, interface hidden (the game\'s Hidden interface, key I)',
+    params: { 'sun.timeOfDay': 16.0 }, stage: 'jet-formation',
     staging: 'As the HUD version; the interface is hidden with the game\'s own Interface: Hidden setting.',
-    requires: ['param:hud.mode'],
-  },
-  {
-    id: 'clip-dive', kind: 'clip', hud: 'lobby', seed: 7, seconds: 7, reference: null,
-    title: 'From the galaxy lobby down into a world',
-    staging: 'None: Enter on the current planet in the lobby, recorded as it plays.',
-  },
-  {
-    id: 'clip-wings', kind: 'clip', hud: 'driving', planet: 'badlands', seed: 11, vehicle: 'buggy-syn3h', seconds: 6, reference: 4,
-    title: 'Off a ridge and into a glide on force-field wings',
-    params: { 'sun.timeOfDay': 15.2 }, stage: 'wings-glide',
-    staging: 'The buggy is placed above a ridge with forward speed; the wings open with the normal control.',
-    requires: ['param:hud.mode'],
-  },
-  {
-    id: 'clip-jet', kind: 'clip', hud: 'driving', planet: 'badlands', seed: 7, vehicle: 'jet', seconds: 6, reference: 6,
-    title: 'The jet banking over the curve of the world',
-    params: { 'sun.timeOfDay': 14.5 }, stage: 'jet-tiny-world',
-    staging: 'The jet is placed high above the world in forward flight; it banks under the normal roll control.',
-    requires: ['param:hud.mode'],
-  },
-  {
-    id: 'clip-lava', kind: 'clip', hud: 'driving', planet: 'volcanic', seed: 7, vehicle: 'buggy-syn3h', seconds: 6, reference: 5,
-    title: 'Along the lava shore at night',
-    params: { 'sun.timeOfDay': 22.5 }, stage: 'lava-night', drive: true,
-    staging: 'Player placed on a lava beach and driven along it under normal input.',
     requires: ['param:hud.mode'],
   },
 ])
@@ -205,7 +191,7 @@ export function judgeFrame(stats, limits = FRAME_LIMITS) {
 /** Width of the README copy of each still: sharp on a wide or high-density screen, small to load. */
 export const README_WIDTH = 1600
 /** Clip sizes: the MP4 is the download, the animated WebP plays in the README. */
-export const CLIP = Object.freeze({ fps: 60, mp4Width: 1920, webpWidth: 640, webpFps: 30 })
+export const CLIP = Object.freeze({ fps: 60, mp4Width: 1920, webpWidth: 640, leadWebpWidth: 960, webpFps: 30 })
 
 /** The published file names for one shot. */
 export function assetNames(shot) {
@@ -240,32 +226,28 @@ export const README_START = '<!-- showcase:start (written by tools/showcase.mjs;
 export const README_END = '<!-- showcase:end -->'
 
 /**
- * The README's showcase block for one capture: the lead still, the motion clips, then the
- * gallery, each README-width image linked to its full-size original. The caption names the
- * version the pictures really come from.
+ * The README's showcase block for one capture: the lead animation (or still if no clips),
+ * remaining motion clips, then stills, each linked to its 60 fps MP4 or full-size original.
  */
-export function renderReadmeSection({ repo, version, captured, date }) {
+export function renderReadmeSection({ repo, version, captured }) {
   const url = (file) => assetUrl(repo, version, file)
   const shown = (c) => SHOTS.find((s) => s.id === c.id)?.readme !== false
   const stills = captured.filter((c) => c.kind === 'still' && !c.extra && shown(c))
-  const clips = captured.filter((c) => c.kind === 'clip')
+  const clips = captured.filter((c) => c.kind === 'clip' && shown(c))
   const extras = captured.filter((c) => c.kind === 'still' && c.extra)
-  const lead = stills.find((c) => c.hud === 'driving') ?? stills[0]
+  const leadClip = clips.find((c) => c.lead || SHOTS.find((s) => s.id === c.id)?.lead) ?? clips[0] ?? null
+  const leadStill = leadClip ? null : (stills.find((c) => c.hud === 'driving') ?? stills[0] ?? null)
   const img = (c, width) => `<a href="${url(c.files.full)}"><img src="${url(c.files.readme)}" alt="${escapeHtml(c.title)}"${width ? ` width="${width}"` : ''}></a>`
+  const clip = (c, width) => `<a href="${url(c.files.mp4)}"><img src="${url(c.files.webp)}" alt="${escapeHtml(c.title)}"${width ? ` width="${width}"` : ''}></a>`
   const lines = [README_START, '']
-  if (lead) lines.push(img(lead), '')
-  if (clips.length) {
-    lines.push(clips.map((c) => `<a href="${url(c.files.mp4)}"><img src="${url(c.files.webp)}" alt="${escapeHtml(c.title)}" width="420"></a>`).join(' '), '')
-  }
-  const rest = stills.filter((c) => c !== lead)
-  if (rest.length) lines.push(rest.map((c) => img(c, 420)).join(' '), '')
+  if (leadClip) lines.push(clip(leadClip), '')
+  else if (leadStill) lines.push(img(leadStill), '')
+  const restClips = clips.filter((c) => c !== leadClip)
+  if (restClips.length) lines.push(restClips.map((c) => clip(c, 420)).join(' '), '')
+  const restStills = stills.filter((c) => c !== leadStill)
+  if (restStills.length) lines.push(restStills.map((c) => img(c, 420)).join(' '), '')
   if (extras.length) lines.push(`Without the interface: ${extras.map((c) => `[${c.title.replace(/[[\]]/g, '')}](${url(c.files.full)})`).join(', ')}.`, '')
-  lines.push(
-    `Captured from ${version}${date ? ` on ${date}` : ''} in Chrome on an Apple M2 Max at the Cinematic quality level, ` +
-    'rendered at 3840 x 2160 with the interface a player sees while driving. Click any picture for the full-size original; ' +
-    'the moving pictures link to 60 fps video. Starting positions were staged; everything after that is the game playing. ' +
-    'Every release\'s pictures are on the [releases page](https://github.com/' + repo + '/releases).',
-    '', README_END)
+  lines.push(README_END)
   return lines.join('\n')
 }
 

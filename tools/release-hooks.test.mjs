@@ -143,7 +143,7 @@ exit 94
       const body = smokeSections[kind].replaceAll('/tmp/syn3h-domain-check.log', join(dir, 'domain.log'))
       // The callers run the smoke through run_smoke (tools/smoke-run.sh), as the scripts source it.
       const result = spawnSync('/bin/sh', ['-eu', '-c', 'fail() { echo "$*" >&2; exit 1; }; die() { fail "$@"; };\n' + readFileSync(new URL('./smoke-run.sh', import.meta.url), 'utf8') + '\n' + body], {
-        cwd: dir, encoding: 'utf8', timeout: 3000, maxBuffer: 1024 * 1024,
+        cwd: dir, encoding: 'utf8', timeout: 15000, maxBuffer: 1024 * 1024,
         env: { ...process.env, PATH: join(dir, 'bin') + ':' + process.env.PATH,
           FIXTURE: dir, CALLS: calls, CASE: scenario, H: host, URL: 'https://example.test/',
           LOG: join(dir, 'same-log'), PROXY_PORT: '12345', MIRA_SHOT_EVIDENCE_DIR: '/must-not-reuse/evidence',

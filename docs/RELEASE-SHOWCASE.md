@@ -51,8 +51,10 @@ runs): without it, an automated window shows the free-cursor panels, not the dri
   allowed to fade first.
 - **Lossless, then encoded.** Stills are saved as PNG from the screen, then encoded: a
   full-size JPEG (libjpeg-turbo quality 93, 4:4:4) and a 1600 px wide WebP for the README.
-  Clips are 60 fps JPEG frames encoded to an H.264 MP4 at 1920 px and a 640 px, 30 fps
-  animated WebP for the README (640 px, shown at 420).
+  Clips are 60 fps JPEG frames encoded to an H.264 MP4 at 1920 px and an animated WebP at
+  30 fps for the README (960 px for the opening clip, 640 px shown at 420 px for the grid).
+  The README showcase opens with the lead animated clip, followed by the rest of the clips
+  and stills, with no hardware or capture-date boilerplate paragraph.
 - **The interface a player sees.** Gameplay shots use `hud.mode` 1, Driving: exactly the
   view shown while the cursor is captured (one shared decision in `src/ui/Shell.ts`).
   Shots without the interface use `hud.mode` 2, Hidden, the game's own setting, and are
@@ -78,20 +80,18 @@ never commit or publish them).
 
 | Shot | Picture | Reference |
 | --- | --- | --- |
-| `lobby` | The galaxy lobby and wordmark | |
-| `canyon-convoy` | Buggy in the Badlands at golden hour, convoy and jet beyond | 3 |
-| `volcano-fleet` | Mixed fleet under the volcano at dusk (not in the README yet: the fleet sits too far off) | 1 |
-| `wings-glide` | Force-field wings open off a Badlands ridge in the late sun | 4 |
-| `jet-tiny-world` | Jet banking high over the curve of a tiny world | 6 |
-| `headlights-night` | Headlights on rough ground at night with company | 5 |
-| `swamp-river` | Tracks on the green slopes of the Methane Swamp | 2 |
-| `lava-night` | The lava sea at night under the headlights | 5 |
-| `lagoon-hovercraft` | Hovercraft on the lagoon toward the islands (not in the README yet: companions too small) | 2 |
-| `jet-tiny-world-clean` | The tiny world with the interface hidden (extra) | 6 |
-| `clip-dive` | From the galaxy lobby down into a world | |
-| `clip-wings` | Off a ridge and into a glide | 4 |
-| `clip-jet` | The jet pitching down to the curve of the world | 6 |
-| `clip-lava` | Along the lava shore at night | 5 |
+| `clip-jet-formation` | Opening clip: jets in formation flying toward the camera with plasma streaks | 6 |
+| `clip-dive` | From the galaxy lobby and the Mira wordmark down into a world | |
+| `clip-grapple-zorb` | Energy grapple towing a Zorb ball behind a hovercraft with plasma streaks | 3 |
+| `clip-water-splash` | Vehicles plunging into Archipelago waves with water spray and a Zorb ball | 2 |
+| `clip-lava-splash` | Vehicles rushing along a volcanic night shore with lava splashes and plasma streaks | 5 |
+| `lobby` | The galaxy lobby with the Mira wordmark and orbiting planets | |
+| `jet-formation` | Jets flying in formation toward the camera above a curved world | 6 |
+| `canyon-convoy` | Multi-vehicle Badlands action at golden hour with plasma streaks, Zorb, and incoming jet | 3 |
+| `grapple-tether` | Glowing energy grapple stretched between a Zorb-wrapped buggy and hovercraft | 3 |
+| `lagoon-splash` | Buggy and hovercraft throwing water splashes across an Archipelago lagoon | 2 |
+| `lava-splash` | Vehicles throwing glowing lava splashes and plasma streaks at night | 5 |
+| `jet-formation-clean` | Jets in formation toward the camera with the interface hidden (extra) | 6 |
 
 ## What a shot must show
 
@@ -119,5 +119,6 @@ node --test tools/showcase.test.mjs
 
 They check that a black or blank frame is rejected, that every shot can be opened, that
 gameplay uses the driving interface, that the manifest names what was captured and
-skipped, that the README block names its version and links each picture to its original,
-and that a version resolves to its frozen build.
+skipped, that the README block opens with the lead clip without capture boilerplate and
+links each picture to its original, that shot titles avoid banned player words, and that
+a version resolves to its frozen build.

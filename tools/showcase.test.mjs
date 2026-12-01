@@ -9,6 +9,7 @@ import {
   FRAME_LIMITS, README_END, README_START, SHOTS, SHOT_IDS, assetNames, buildManifest, frameStats, frozenIdFor,
   hudModeOf, judgeFrame, missingFeature, parseArgs, renderReadmeSection, replaceReadmeSection, sceneRoom, sceneUrl, selectShots,
 } from './lib/showcase-scenes.mjs'
+import { bannedWords } from './lib/public-words.mjs'
 
 const solid = (r, g, b, n = 1000) => Buffer.from(Array.from({ length: n }, () => [r, g, b]).flat())
 const noise = (n = 4000, seed = 1) => {
@@ -54,18 +55,36 @@ test('the manifest names what was captured and what was skipped, with the reason
   assert.deepEqual(m.skipped, skipped)
 })
 
-test('the README block shows the version it comes from and links each picture to its original', () => {
+test('the README block opens with the lead clip, falls back to a still, and omits capture boilerplate', () => {
   const still = { ...SHOTS.find((s) => s.id === 'canyon-convoy'), files: assetNames(SHOTS.find((s) => s.id === 'canyon-convoy')) }
-  const clip = { ...SHOTS.find((s) => s.kind === 'clip'), files: assetNames(SHOTS.find((s) => s.kind === 'clip')) }
-  const block = renderReadmeSection({ repo: 'o/r', version: 'v26.11.1700', captured: [still, clip] })
-  assert.match(block, /Captured from v26\.11\.1700/)
-  assert.ok(block.includes(`<a href="https://github.com/o/r/releases/download/v26.11.1700/${still.files.full}"><img src="https://github.com/o/r/releases/download/v26.11.1700/${still.files.readme}"`))
-  assert.ok(block.includes(`releases/download/v26.11.1700/${clip.files.webp}`))
+  const nonLeadClip = { ...SHOTS.find((s) => s.id === 'clip-dive'), files: assetNames(SHOTS.find((s) => s.id === 'clip-dive')) }
+  const leadClip = { ...SHOTS.find((s) => s.lead), files: assetNames(SHOTS.find((s) => s.lead)) }
+  const block = renderReadmeSection({ repo: 'o/r', version: 'v26.11.1700', captured: [still, nonLeadClip, leadClip] })
+  assert.doesNotMatch(block, /Captured from/)
+  const leadHref = `<a href="https://github.com/o/r/releases/download/v26.11.1700/${leadClip.files.mp4}"><img src="https://github.com/o/r/releases/download/v26.11.1700/${leadClip.files.webp}" alt="`
+  const stillHref = `<a href="https://github.com/o/r/releases/download/v26.11.1700/${still.files.full}"><img src="https://github.com/o/r/releases/download/v26.11.1700/${still.files.readme}"`
+  const leadIdx = block.indexOf(leadHref)
+  const nonLeadIdx = block.indexOf(`releases/download/v26.11.1700/${nonLeadClip.files.webp}`)
+  const stillIdx = block.indexOf(stillHref)
+  assert.ok(leadIdx >= 0 && nonLeadIdx > leadIdx && stillIdx > nonLeadIdx)
+  assert.ok(!block.slice(leadIdx, nonLeadIdx).includes('width="420"'))
+  assert.ok(block.slice(nonLeadIdx, stillIdx).includes('width="420"'))
+
+  const stillsOnly = renderReadmeSection({ repo: 'o/r', version: 'v26.11.1700', captured: [still] })
+  assert.ok(stillsOnly.includes(stillHref))
+  assert.doesNotMatch(stillsOnly, /Captured from/)
+
   const readme = `# T\n\nintro\n\n${README_START}\nold\n${README_END}\n\n## Next\n`
   const out = replaceReadmeSection(readme, block)
   assert.ok(out.startsWith('# T\n\nintro\n\n') && out.endsWith('\n\n## Next\n'))
   assert.ok(!out.includes('\nold\n'))
   assert.throws(() => replaceReadmeSection('# no markers', block))
+})
+
+test('shot titles stay free of banned player-facing words', () => {
+  for (const shot of SHOTS) {
+    assert.deepEqual(bannedWords(shot.title), [], `${shot.id}: ${shot.title}`)
+  }
 })
 
 test('a release version resolves to its frozen build; a withdrawn version does not', () => {
