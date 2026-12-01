@@ -527,7 +527,7 @@ class PhaseTests(unittest.TestCase):
         env = {**self.env, 'MIRA_RELEASE_NOTES_DIR': str(root)}
         version = version or subprocess.run(['node', str(NOTES_TOOL), 'next'], env=env, capture_output=True, text=True, check=True).stdout.strip()
         (root / 'releases' / f'{version}.md').write_text(f'## Mira {version}\n\nDeck.\n\nhttps://mira.cc/?v={version[1:]}\n')
-        (root / 'player' / f'{version}.md').write_text('Deck\n')
+        (root / 'player' / f'{version}.md').write_text('Deck\n\n- First change.\n- Second change.\n')
         return root
 
     def ship(self, load_file, release, extra=None):
