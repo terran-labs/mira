@@ -19,7 +19,8 @@ const WHEEL_SPLASH_GAP=.2,WHEELS_SPLASH_GAP=.06
  * the centre rises back through the surface faster than EMERGE_RISE m/s.
  */
 const EMERGE_UNDER=1.3,EMERGE_RISE=.3
-import { CONTACT_FLOOR, ContactLimiter, CrashWatcher, ScrapeVoice, contactStrength, impactStrength, synthImpact, type ImpactKind } from './Impacts'
+import { CONTACT_FLOOR, ContactLimiter, CrashWatcher, ScrapeVoice, contactStrength, createImpactCeiling, impactStrength, synthImpact, type ImpactKind } from './Impacts'
+const UI_CUES = new Set<Cue>(['click', 'capture', 'win', 'tag', 'tick', 'join', 'leave', 'contested', 'lost'])
 import { synthMaterialize, synthZorbPulse, type MaterializeVoice } from './VehicleCues'
 import type { SurfaceKind } from '../world/terrain/surface'
 import { WorldAudio, lavaProximity, type AudioTerrain } from './WorldAudio'
@@ -78,10 +79,13 @@ const RETIRED_TRACK_KEY = 'mira.musicTrack'
 export class GameAudio implements System {
   private context?: AudioContext
   private master?: GainNode
+  private worldOut?: GainNode
   private music?: GainNode
   private effects?: GainNode
   private engine?: Engine
   private cueBus?: GainNode
+  private uiCueBus?: GainNode
+  private vehicleImpactCeiling?: { input: AudioNode; dispose: () => void }
   private worldBus?: GainNode
   private remoteBus?: GainNode
   private world?: WorldAudio
@@ -291,20 +295,23 @@ export class GameAudio implements System {
     this.meter = context.createAnalyser(); this.meter.fftSize = 2048; this.meterData = new Float32Array(this.meter.fftSize)
     // Silent until the arrival fade raises it (start). The graph may be built on a clock that is
     // already running (a key or tap during loading), and nothing may sound at full level meanwhile.
-    this.master = context.createGain(); this.master.gain.value = 0; this.master.connect(this.submerge).connect(limiter).connect(ceiling).connect(context.destination); ceiling.connect(this.meter)
-    this.music = context.createGain(); this.music.connect(this.master)
-    this.effects = context.createGain(); this.effects.connect(this.master)
-    this.cueBus=context.createGain();this.cueBus.connect(this.master)
-    this.worldBus=context.createGain();this.worldBus.connect(this.master)
-    this.remoteBus=context.createGain();this.remoteBus.connect(this.master)
+    this.master = context.createGain(); this.master.gain.value = 0; this.master.connect(limiter).connect(ceiling).connect(context.destination); ceiling.connect(this.meter)
+    this.worldOut = context.createGain(); this.worldOut.connect(this.submerge).connect(this.master)
+    this.music = context.createGain(); this.music.connect(this.worldOut)
+    this.effects = context.createGain(); this.effects.connect(this.worldOut)
+    this.vehicleImpactCeiling = createImpactCeiling(context, this.effects)
+    this.cueBus = context.createGain(); this.cueBus.connect(this.worldOut)
+    this.uiCueBus = context.createGain(); this.uiCueBus.connect(this.master)
+    this.worldBus = context.createGain(); this.worldBus.connect(this.worldOut)
+    this.remoteBus = context.createGain(); this.remoteBus.connect(this.worldOut)
     // The score first: it is what the lobby plays, so it should be the first thing ready.
     this.score = new Score(context, this.music, scoreSeed.value || worldSeed.value)
     this.score.setMatch(this.match)
     this.unlockCost.score = lap()
     await breathe(); if (this.disposed || this.pending !== context) return
-    this.engine = new Engine(context, this.master)
-    this.world = new WorldAudio(context,this.worldBus,this.engine.noise)
-    this.weatherWind = new WeatherWind(context, this.master)
+    this.engine = new Engine(context, this.worldOut)
+    this.world = new WorldAudio(context, this.worldBus, this.engine.noise)
+    this.weatherWind = new WeatherWind(context, this.worldOut)
     this.unlockCost.voices = lap()
   }
   /** Release every node of the mix. The context itself is closed by the caller. */
@@ -316,8 +323,9 @@ export class GameAudio implements System {
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
     this.remote.clear();this.events.clear();this.world?.dispose();this.weatherWind?.dispose();this.weatherWind=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
-    for(const bus of [this.master,this.music,this.effects,this.cueBus,this.worldBus,this.remoteBus])bus?.disconnect()
-    this.master=this.music=this.effects=this.cueBus=this.worldBus=this.remoteBus=undefined
+    this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
+    for(const bus of [this.master,this.worldOut,this.music,this.effects,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
+    this.master=this.worldOut=this.music=this.effects=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
     this.voices.clear()
   }
   /** Resolves once the first unlock has built the mix. Nothing is downloaded or decoded. */
@@ -335,11 +343,11 @@ export class GameAudio implements System {
   pause(seconds = 0.5): void {
     if (this.paused || this.disposed) return
     this.paused = true
-    this.crashes.reset(); this.sweepScrapes(true)
+    this.crashes.reset(); this.sweepScrapes(true, seconds <= 0.35)
     const context = this.context
     if (!context || !this.master) return
     const now = context.currentTime
-    this.master.gain.cancelScheduledValues(now); this.master.gain.setValueAtTime(this.master.gain.value, now)
+    holdGain(this.master.gain, now)
     this.master.gain.linearRampToValueAtTime(0, now + seconds)
     clearTimeout(this.pauseTimer)
     this.pauseTimer = setTimeout(() => { if (this.paused && !this.disposed) void context.suspend() }, seconds * 1000 + 60)
@@ -370,12 +378,16 @@ export class GameAudio implements System {
     if (!this.context) return
     const now = this.context.currentTime
     // A pause owns the master gain until it ends; the other buses can still follow their sliders.
-    if (!this.paused) this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
+    if (!this.paused) {
+      holdGain(this.master!.gain, now)
+      this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
+    }
     holdGain(this.music!.gain, now)
     this.music!.gain.setTargetAtTime(musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
     this.mixedFor = this.enabled
     this.effects!.gain.setTargetAtTime(effectsVolume.value, now, 0.03)
     this.cueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)
+    this.uiCueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)
     this.worldBus!.gain.setTargetAtTime(worldVolume.value,now,.03)
     this.remoteBus!.gain.setTargetAtTime(remoteVolume.value,now,.03)
   }
@@ -452,7 +464,7 @@ export class GameAudio implements System {
     }
   }
 
-  private output(position?: Position, bus = this.effects!): { node: AudioNode; dispose: () => void } {
+  private output(position?: Position, bus: AudioNode = this.effects!): { node: AudioNode; dispose: () => void } {
     if (!position) return { node: bus, dispose() {} }
     const panner = this.context!.createPanner()
     panner.panningModel = 'HRTF'; panner.distanceModel = 'inverse'; panner.refDistance = 8; panner.maxDistance = 600; panner.rolloffFactor = 1
@@ -533,11 +545,12 @@ export class GameAudio implements System {
     const gain = this.contacts.admit(other ?? 'relayed', strength, now)
     if (!gain) return
     this.crashes.suppress(now)
-    const output = this.output(at)
+    const ceilingBus = this.vehicleImpactCeiling?.input
+    const output = this.output(at, ceilingBus ?? this.effects!)
     let stop: () => void
     stop = synthImpact(this.context, output.node, { kind: 'vehicle', hull: me?.kind, other: other?.kind, strength, gain, seed: ++this.impactSeed }, () => {
       this.cueStops.delete(stop); output.dispose()
-    })
+    }, ceilingBus ? { sharedCeiling: true } : undefined)
     this.cueStops.add(stop)
   }
   /** Called every physics step while the player's vehicle touches `other`: the scrape as they slide. */
@@ -562,9 +575,9 @@ export class GameAudio implements System {
     scrape.voice.update(pair.slide, unit(0.3 + Math.max(0, pair.along) / 3))
   }
   /** Release scrapes whose contact has ended (no `vehicleRub` for a few steps). */
-  private sweepScrapes(all = false): void {
+  private sweepScrapes(all = false, immediate = false): void {
     const now = this.context?.currentTime ?? 0
-    for (const [other, scrape] of this.scrapes) if (all || now - scrape.at > 0.1 || !alive(other)) { scrape.voice.release(); this.scrapes.delete(other) }
+    for (const [other, scrape] of this.scrapes) if (all || now - scrape.at > 0.1 || !alive(other)) { if (immediate) scrape.voice.stop(); else scrape.voice.release(); this.scrapes.delete(other) }
   }
   /** Relative motion of the player and `other`: closing speed along the line between them, sliding speed across it, total, and the point between them. */
   private pair(me: Vehicle, other: Vehicle): { along: number; slide: number; total: number; at: Position } {
@@ -605,7 +618,8 @@ export class GameAudio implements System {
     if(this.context?.state!=='running'||this.cueStops.size>=16)return
     if(cue==='tag')this.score?.combat(.5)
     else if(cue==='capture'||cue==='win')this.score?.accent(cue==='win'?1:.6)
-    const out=position?this.output(position,this.cueBus!):{node:this.cueBus!,dispose(){}}
+    const bus = !position && UI_CUES.has(cue) ? (this.uiCueBus ?? this.cueBus!) : this.cueBus!
+    const out = position ? this.output(position, bus) : { node: bus, dispose() {} }
     let stop:()=>void
     stop=synthCue(this.context,out.node,cue,this.engine!.noise,()=>{this.cueStops.delete(stop);out.dispose()},options)
     this.cueStops.add(stop)

@@ -1,3 +1,4 @@
+import { holdGain } from './holdGain'
 import { impactBrightness, impactVolume, scrapeVolume } from './params'
 
 /**
@@ -99,6 +100,13 @@ const CEILING = (() => {
   }
   return curve
 })()
+/** Shared soft ceiling bus for vehicle impacts, rounding crashes without per-hit allocation. */
+export function createImpactCeiling(context: BaseAudioContext, output: AudioNode): { input: AudioNode; dispose: () => void } {
+  const into = context.createGain(), ceiling = context.createWaveShaper()
+  into.gain.value = 0.5; ceiling.curve = CEILING; ceiling.oversample = '2x'
+  into.connect(ceiling).connect(output)
+  return { input: into, dispose: () => { into.disconnect(); ceiling.disconnect() } }
+}
 /** Below this closing speed two vehicles touching make no sound. */
 export const CONTACT_FLOOR = 0.5
 
@@ -126,14 +134,14 @@ function whiteNoise(context: BaseAudioContext): AudioBuffer {
  * Play one impact into `output`. A bounded one-shot: every node is stopped and disconnected
  * when it ends, and `onEnd` is called. The returned function ends it at once.
  */
-export function synthImpact(context: BaseAudioContext, output: AudioNode, impact: Impact, onEnd: () => void = () => {}): () => void {
+export function synthImpact(context: BaseAudioContext, output: AudioNode, impact: Impact, onEnd: () => void = () => {}, options?: { sharedCeiling?: boolean }): () => void {
   const now = context.currentTime, s = unit(impact.strength), level = 0.22 + 0.78 * s
   const nodes: AudioNode[] = [], sources: AudioScheduledSourceNode[] = []
   let seed = (impact.seed ?? 1) * 2654435761 >>> 0, end = now, lastSource: AudioScheduledSourceNode | undefined
   /** Remember which source stops last: when it ends, the whole impact has. */
   const until = (time: number, source: AudioScheduledSourceNode) => { if (time >= end) { end = time; lastSource = source } }
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
-  const master = context.createGain(); master.gain.value = level; master.connect(output); nodes.push(master)
+  const master = context.createGain(); master.gain.value = level; nodes.push(master)
   /** Where the voices go: the master, or for a vehicle a lowpass in front of it that opens with strength. */
   let bus: AudioNode = master
 
@@ -142,7 +150,7 @@ export function synthImpact(context: BaseAudioContext, output: AudioNode, impact
     const at = now + (o.delay ?? 0), osc = context.createOscillator(), gain = context.createGain()
     osc.type = o.type ?? 'sine'; osc.frequency.setValueAtTime(hz, at)
     if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, at + decay)
-    gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(peak, at + 0.002); gain.gain.exponentialRampToValueAtTime(0.0001, at + decay)
+    gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(Math.max(1e-4, peak), at + 0.002); gain.gain.exponentialRampToValueAtTime(0.0001, at + decay)
     osc.connect(gain).connect(bus); osc.start(at); osc.stop(at + decay + 0.02)
     nodes.push(osc, gain); sources.push(osc); until(at + decay + 0.02, osc)
   }
@@ -152,12 +160,13 @@ export function synthImpact(context: BaseAudioContext, output: AudioNode, impact
     source.buffer = whiteNoise(context); source.loop = true
     filter.type = type; filter.Q.value = q; filter.frequency.setValueAtTime(hz, at)
     if (o.sweep) filter.frequency.exponentialRampToValueAtTime(o.sweep, at + attack + decay)
-    gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(peak, at + attack); gain.gain.exponentialRampToValueAtTime(0.0001, at + attack + decay)
+    gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(Math.max(1e-4, peak), at + attack); gain.gain.exponentialRampToValueAtTime(0.0001, at + attack + decay)
     source.connect(filter).connect(gain).connect(bus); source.start(at, random()); source.stop(at + attack + decay + 0.02)
     nodes.push(source, filter, gain); sources.push(source); until(at + attack + decay + 0.02, source)
   }
   // A harder blow is longer as well as louder.
   const long = 0.6 + 0.8 * s, tune = 0.94 + 0.12 * random()
+  let directOut = true
 
   switch (impact.kind) {
     case 'vehicle': {
@@ -166,11 +175,13 @@ export function synthImpact(context: BaseAudioContext, output: AudioNode, impact
       shade.type = 'lowpass'; shade.Q.value = 0.5
       shade.frequency.value = Math.min(18000, (2000 + 12000 * s ** 1.3) * impactBrightness.value)
       shade.connect(master); bus = shade
-      // A soft ceiling after the level: the loudest crashes round off into a little grit
-      // instead of clipping; anything quieter passes untouched.
-      const into = context.createGain(), ceiling = context.createWaveShaper(); nodes.push(into, ceiling)
-      into.gain.value = 0.5; ceiling.curve = CEILING; ceiling.oversample = '2x'
-      master.disconnect(); master.connect(into).connect(ceiling).connect(output)
+      if (!options?.sharedCeiling) {
+        // Standalone callers without a shared bus get a local soft ceiling.
+        const into = context.createGain(), ceiling = context.createWaveShaper(); nodes.push(into, ceiling)
+        into.gain.value = 0.5; ceiling.curve = CEILING; ceiling.oversample = '2x'
+        master.connect(into).connect(ceiling).connect(output)
+        directOut = false
+      }
       vehicleClash(s, hullOf(impact.hull), impact.other ? hullOf(impact.other) : undefined, { tone, burst, random })
       break
     }
@@ -221,6 +232,7 @@ export function synthImpact(context: BaseAudioContext, output: AudioNode, impact
       burst('bandpass', 2200, 0.7, 0.08, 0.004, 0.09)
       break
   }
+  if (directOut) master.connect(output)
 
   let ended = false
   const clean = () => { if (ended) return; ended = true; for (const node of nodes) node.disconnect(); onEnd() }
@@ -346,7 +358,7 @@ export class ScrapeVoice {
     if (this.released) return
     this.released = true
     const t = this.context.currentTime
-    this.out.gain.cancelScheduledValues(t); this.out.gain.setTargetAtTime(0, t, 0.05)
+    holdGain(this.out.gain, t); this.out.gain.setTargetAtTime(0, t, 0.05)
     this.sources[this.sources.length - 1].onended = () => this.clean()
     for (const source of this.sources) source.stop(t + 0.35)
   }

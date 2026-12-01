@@ -222,4 +222,22 @@ describe('caption placement', () => {
     expect(options.every(({ box }) => captionClearance(box, world, [front], sun) > 1)).toBe(true)
     expect(captionOptions(world, metrics, space, [world], { ...world, depth: 5 })).toEqual([])
   })
+
+  it('avoids another caption reserved box while allowing a caption to reuse its own', () => {
+    const opt = (left: number, top: number): CaptionOption => ({
+      content: 'full', anchor: 'below',
+      box: { left, top, right: left + 60, bottom: top + 24 },
+    })
+    const candidates = [
+      { id: 'desert', priority: 1, options: [opt(100, 100), opt(200, 100)] },
+      { id: 'volcanic', priority: 1, options: [opt(200, 100), opt(300, 100)] },
+    ]
+    const reserved = new Map([['desert', { left: 200, top: 100, right: 260, bottom: 124 }]])
+    const out = captionLayout(candidates, reserved)
+    expect(out.get('desert')?.box.left).toBe(100)
+    expect(out.get('volcanic')?.box.left).toBe(300)
+    // Desert itself can still take its own reserved box when its preferred option is unavailable
+    const ownOnly = [{ id: 'desert', priority: 1, options: [opt(200, 100)] }]
+    expect(captionLayout(ownOnly, reserved).get('desert')?.box.left).toBe(200)
+  })
 })

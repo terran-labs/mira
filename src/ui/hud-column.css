@@ -351,7 +351,7 @@
 /* No Chat row: the stack follows the last accessory. */
 .mira-shell:has(> .hud-chat[hidden]) .hud-help { top: calc(var(--col-chat-top, 200px) + var(--col-gap, 8px)); }
 /* Cursor captured: the drum is all the column shows. */
-:root .mira-shell .hud-help[data-anchor=drum] { top: var(--col-acc-top, 96px); }
+:root .mira-shell:not(.has-touch) .hud-help[data-anchor=drum] { top: var(--col-acc-top, 96px); }
 .hud-help[hidden] { display: none; }
 .hud-help.is-moving { opacity: 0; }
 :root .mira-shell .hud-help .hh-row {

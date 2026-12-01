@@ -27,7 +27,7 @@ import { keycap } from './keycap'
 
 export type HelpKind = 'keys' | 'prompt'
 /** What tapping or clicking a row does. Rows without one are text. */
-export type HelpAction = 'zorb' | 'flip' | 'dismiss'
+export type HelpAction = 'zorb' | 'flip' | 'flight' | 'dismiss'
 export interface HelpEntry {
   /** Stable per row: the DOM row is kept while its id stays. */
   readonly id: string
@@ -93,7 +93,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   // A key names nothing by itself, so its words say what it is; a thumb button already does.
   // Owner, 30 November 2026: a slow jet hovering near the ground gets "Space to fly", styled and
   // placed as the Zorb prompt is.
-  if (s.toFly && s.kind === 'jet' && !s.zorbed && !s.flight && !s.liftOff && !s.sunk) out.push({ id: 'fly', kind: 'prompt', priority: 21, caps: [s.touch ? 'MODE' : 'Space'], text: 'To fly' })
+  if (s.toFly && s.kind === 'jet' && !s.zorbed && !s.flight && !s.liftOff && !s.sunk && !s.jetIntro) out.push({ id: 'fly', kind: 'prompt', priority: 21, caps: [s.touch ? 'MODE' : 'Space'], text: 'To fly', action: 'flight' })
   if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: [s.touch ? 'ZORB' : 'X'], text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: [s.touch ? 'WINGS' : 'Space'], text: s.touch ? 'Lift you out' : 'Wings lift you out' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: [s.touch ? 'FLIP' : 'U'], text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
@@ -145,6 +145,9 @@ export class ContextHelp {
       this.key = ''
       this.element.classList.remove('is-moving')
       this.element.hidden = !this.rows.length
+    } else if (this.moveAt > 0) {
+      this.moveAt = 0
+      this.element.classList.remove('is-moving')
     }
     const key = entries.map(e => `${e.id}:${e.text}:${e.caps.join('+')}`).join('|')
     if (key === this.key) return

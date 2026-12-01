@@ -22,7 +22,7 @@
   }
   .mira-shell.exploration-ui .world-inspector > .rail-resize.is-dragging > .rail-resize-bar { opacity: 1; }
   @media (hover: hover) { .mira-shell.exploration-ui:not(.has-touch) .world-inspector > .rail-resize:hover > .rail-resize-bar { opacity: 1; } }
-  .mira-shell.exploration-ui .world-inspector > .rail-resize:focus-visible > .rail-resize-bar { opacity: 1; outline: 2px solid white; outline-offset: 2px; }
+  .mira-shell.exploration-ui:not(.has-touch) .world-inspector > .rail-resize:focus-visible > .rail-resize-bar { opacity: 1; outline: 2px solid white; outline-offset: 2px; }
   /* Touch: shown only while it is being dragged (owner, 30 November 2026). */
   .mira-shell.exploration-ui.has-touch .world-inspector > .rail-resize > .rail-resize-bar { opacity: 0; }
   .mira-shell.exploration-ui.has-touch .world-inspector > .rail-resize.is-dragging > .rail-resize-bar { opacity: 1; }

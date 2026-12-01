@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { helpEntries, type HelpState } from '../../src/ui/ContextHelp'
+import { ContextHelp, HELP_FADE_MS, helpEntries, type HelpState } from '../../src/ui/ContextHelp'
 
 const base: HelpState = { kind: 'jet', touch: false, locked: false, zorbed: false, flight: false, canFlip: false, sunk: null, liftOff: false, jetIntro: false }
 const ids = (s: Partial<HelpState>) => helpEntries({ ...base, ...s }).map(e => e.id)
@@ -33,13 +33,87 @@ describe('contextual help', () => {
 describe('Space to fly', () => {
   // Owner, 30 November 2026: a slow jet hovering near the ground is told how to fly.
   const base = { kind: 'jet', touch: false, locked: true, zorbed: false, flight: false, canFlip: false, sunk: null, liftOff: false, jetIntro: false } as const
-  it('shows for a slow hovering jet near the ground, as a prompt', () => {
+  it('shows for a slow hovering jet near the ground, as an actionable prompt', () => {
     const row = helpEntries({ ...base, toFly: true }).find(e => e.id === 'fly')
-    expect(row?.kind).toBe('prompt'); expect(row?.caps).toEqual(['Space'])
+    expect(row?.kind).toBe('prompt'); expect(row?.caps).toEqual(['Space']); expect(row?.action).toBe('flight')
   })
-  it('does not show in flight, sunk, or for other vehicles', () => {
+  it('does not show in flight, sunk, during touch jet intro, or for other vehicles', () => {
     expect(helpEntries({ ...base, toFly: true, flight: true }).some(e => e.id === 'fly')).toBe(false)
     expect(helpEntries({ ...base, toFly: true, sunk: 'zorb' }).some(e => e.id === 'fly')).toBe(false)
+    expect(helpEntries({ ...base, toFly: true, touch: true, jetIntro: true }).some(e => e.id === 'fly')).toBe(false)
     expect(helpEntries({ ...base, toFly: true, kind: 'buggy' }).some(e => e.id === 'fly')).toBe(false)
+  })
+  it('clears pending move fade when anchor returns before fade finishes', () => {
+    const makeEl = (tag = 'div') => {
+      const classes = new Set<string>()
+      const el: any = {
+        tagName: tag.toUpperCase(),
+        children: [] as any[],
+        parentElement: null as any,
+        hidden: false,
+        dataset: {} as Record<string, string>,
+        className: '',
+        textContent: '',
+        type: '',
+        classList: {
+          add: (...c: string[]) => c.forEach(x => classes.add(x)),
+          remove: (...c: string[]) => c.forEach(x => classes.delete(x)),
+          contains: (c: string) => classes.has(c),
+        },
+        setAttribute() {},
+        addEventListener() {},
+        blur() {},
+        get firstChild() { return el.children[0] ?? null },
+        get nextSibling() {
+          if (!el.parentElement) return null
+          const idx = el.parentElement.children.indexOf(el)
+          return idx >= 0 ? el.parentElement.children[idx + 1] ?? null : null
+        },
+        append(...nodes: any[]) {
+          for (const n of nodes) {
+            if (typeof n === 'string') continue
+            n.parentElement = el
+            el.children.push(n)
+          }
+        },
+        insertBefore(node: any, ref: any) {
+          node.parentElement = el
+          const idx = ref ? el.children.indexOf(ref) : -1
+          if (idx >= 0) el.children.splice(idx, 0, node)
+          else el.children.push(node)
+        },
+        replaceChildren(...nodes: any[]) {
+          el.children = []
+          el.append(...nodes)
+        },
+        remove() {
+          if (!el.parentElement) return
+          const i = el.parentElement.children.indexOf(el)
+          if (i >= 0) el.parentElement.children.splice(i, 1)
+          el.parentElement = null
+        },
+      }
+      return el
+    }
+    const prevDoc = globalThis.document
+    const prevBtn = globalThis.HTMLButtonElement
+    globalThis.HTMLButtonElement = class FakeButton {} as unknown as typeof HTMLButtonElement
+    globalThis.document = {
+      createElement: (tag: string) => (tag === 'button' ? Object.assign(new (globalThis.HTMLButtonElement as unknown as new () => any)(), makeEl(tag)) : makeEl(tag)),
+      createTextNode: (t: string) => t,
+    } as unknown as Document
+    try {
+      const help = new ContextHelp(makeEl(), () => {})
+      const rows = helpEntries({ ...base, locked: true, toFly: true })
+      help.update(rows, 'column', 100)
+      help.update(rows, 'drum', 150)
+      expect(help.element.classList.contains('is-moving')).toBe(true)
+      // Anchor reverts before HELP_FADE_MS finishes
+      help.update(rows, 'column', 150 + HELP_FADE_MS / 2)
+      expect(help.element.classList.contains('is-moving')).toBe(false)
+    } finally {
+      globalThis.document = prevDoc
+      globalThis.HTMLButtonElement = prevBtn
+    }
   })
 })

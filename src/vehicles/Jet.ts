@@ -272,9 +272,9 @@ export class Jet extends Vehicle {
       this.resetThrottleLatch()
       return
     }
-    const held=(gameInput as {held?:(code:string)=>boolean}).held
+    const held=(this.game.input as {held?:(code:string)=>boolean}).held
     if(!held) return
-    const up=held.call(gameInput,'KeyE'),down=held.call(gameInput,'KeyQ')
+    const up=held.call(this.game.input,'KeyE'),down=held.call(this.game.input,'KeyQ')
     if(this.hoverMode||this.zorbed){
       // Clear flight latch & tap history in hover/Zorb, while keeping momentary E/Q lift and descent active.
       this.resetThrottleLatch()

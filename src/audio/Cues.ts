@@ -26,7 +26,7 @@ export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise
   const duration=cue==='lava'?.75:sequence.length*step+.15
   const level=Math.max(0,Math.min(2,options.level??1))
   gain.gain.setValueAtTime(0,now);gain.gain.linearRampToValueAtTime((cue==='click'?.025:cue==='lava'?.34:.12)*level+1e-4,now+.008);gain.gain.exponentialRampToValueAtTime(.0001,now+duration)
-  const o=context.createOscillator();o.type='sine';o.frequency.value=sequence[0]
+  const o=context.createOscillator();o.type='sine';o.frequency.value=sequence[0];o.frequency.setValueAtTime(sequence[0],now)
   sequence.forEach((frequency,i)=>o.frequency.exponentialRampToValueAtTime(frequency,now+.008+i*step));o.connect(gain);o.start(now);o.stop(now+duration+.02);nodes.push(o);sources.push(o)
   if(cue==='lava') {const n=context.createBufferSource(),f=context.createBiquadFilter();n.buffer=noise;f.type='lowpass';f.frequency.value=240;f.Q.value=1;n.connect(f).connect(gain);n.start(now);n.stop(now+duration+.02);nodes.push(n,f);sources.push(n)}
   let ended=false

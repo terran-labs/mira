@@ -41,14 +41,14 @@ try {
       const drawn = await page.evaluate(() => window.mira.shell.galaxy.frames)
       await waitForState(page, 'the settled lobby (opening over, frames drawn)', drawn => !window.mira.shell.galaxy.opening && window.mira.shell.galaxy.frames > drawn + 3, drawn, 60)
       const state = await page.evaluate(() => {
-        const labels = [...document.querySelectorAll('.galaxy-label')].map(l => { const r = l.getBoundingClientRect(); return { id: l.dataset.world, hidden: l.hidden, crowded: l.classList.contains('is-crowded'), left: r.left, top: r.top, right: r.right, bottom: r.bottom } })
+        const labels = [...document.querySelectorAll('.galaxy-label')].map(l => { const r = l.getBoundingClientRect(); return { id: l.dataset.world, hidden: l.hidden, crowded: l.classList.contains('is-crowded'), suppressed: l.classList.contains('is-suppressed'), left: r.left, top: r.top, right: r.right, bottom: r.bottom } })
         return { labels, screen: window.mira.shell.galaxy.screen.map(s => ({ id: s.id, x: s.x, y: s.y, r: s.radius, visible: s.visible })) }
       })
       assert.equal(state.screen.length, state.labels.length, `${view.name} ${count}: a traced world for every label`)
       // Twelve with the forming world, eleven while the lobby hides it.
       if (count !== 'default') assert.ok(state.screen.length >= count - 1 && state.screen.length <= count, `${view.name}: ${state.screen.length} worlds traced of ${count}`)
       const onScreen = new Set(state.screen.filter(s => s.visible && s.x >= 0 && s.x <= view.viewport.width && s.y >= 0 && s.y <= view.viewport.height).map(s => s.id))
-      const shown = state.labels.filter(l => !l.hidden && !l.crowded)
+      const shown = state.labels.filter(l => !l.hidden && !l.crowded && !l.suppressed)
       // A world on screen keeps its caption's anchor, the top centre under the planet, on screen
       // too: a caption detached from its planet fails here, one clipped at the edge does not.
       for (const l of shown.filter(l => onScreen.has(l.id))) { const x = (l.left + l.right) / 2; assert.ok(x >= 0 && x <= view.viewport.width && l.top >= 0 && l.top <= view.viewport.height, `${view.name} ${count}: the ${l.id} caption is anchored off the screen`) }

@@ -38,7 +38,9 @@ function headerRuleOffset(header: HTMLElement): number {
     const body = card.querySelector<HTMLElement>(':scope > .wi-body')
     if (!body || body.hidden) return 0
     const chatLog = body.querySelector<HTMLElement>(':scope > .chat-log')
-    return Math.max(body.scrollTop, chatLog?.scrollTop ?? 0, stickyOverlap(header, body))
+    const direct = Math.max(body.scrollTop, chatLog?.scrollTop ?? 0)
+    if (direct >= SCROLL_RULE_RAMP_PX) return direct
+    return Math.max(direct, stickyOverlap(header, body))
   }
   if (header.matches('.lobby-settings-head')) {
     return header.parentElement?.querySelector<HTMLElement>(':scope > .wi-cards')?.scrollTop ?? 0
@@ -48,6 +50,7 @@ function headerRuleOffset(header: HTMLElement): number {
   }
   const scroller = resolveGenericScroller(header)
   if (!scroller) return 0
+  if (scroller.scrollTop >= SCROLL_RULE_RAMP_PX) return scroller.scrollTop
   return Math.max(scroller.scrollTop, stickyOverlap(header, scroller))
 }
 
@@ -151,10 +154,15 @@ export function mountScrollBoundaryFades(root: HTMLElement, signal: AbortSignal)
     dirtyMasks.clear()
     dirtyHeaders.clear()
     for (const { element, mask } of maskUpdates) {
-      if (masks.get(element) !== mask) {
-        if (mask) element.style.setProperty('--scroll-boundary-mask', mask)
-        else element.style.removeProperty('--scroll-boundary-mask')
-        masks.set(element, mask)
+      const prev = masks.get(element) ?? null
+      if (prev !== mask) {
+        if (mask) {
+          element.style.setProperty('--scroll-boundary-mask', mask)
+          masks.set(element, mask)
+        } else {
+          element.style.removeProperty('--scroll-boundary-mask')
+          masks.delete(element)
+        }
       }
     }
     for (const { header, value } of ruleUpdates) {
@@ -226,7 +234,7 @@ export function mountScrollBoundaryFades(root: HTMLElement, signal: AbortSignal)
     }
   }
 
-  const visit = (node: Node, callback: (element: HTMLElement) => void) => {
+  const visit = (node: Node, callback: (element: HTMLElement) => void, removing = false) => {
     if (!(node instanceof HTMLElement)) return
     const visited = new Set<HTMLElement>()
     const add = (el: HTMLElement) => {
@@ -238,7 +246,8 @@ export function mountScrollBoundaryFades(root: HTMLElement, signal: AbortSignal)
     for (const el of node.querySelectorAll<HTMLElement>(`${targets}, ${ruleScrollers}`)) add(el)
     const inspectRuleHeader = (head: HTMLElement) => {
       if (head.nextElementSibling instanceof HTMLElement) add(head.nextElementSibling)
-      dirtyHeaders.add(head)
+      if (removing) add(head)
+      else dirtyHeaders.add(head)
     }
     if (node.matches('[data-scroll-header-rule]')) inspectRuleHeader(node)
     for (const head of node.querySelectorAll<HTMLElement>('[data-scroll-header-rule]')) inspectRuleHeader(head)
@@ -259,7 +268,7 @@ export function mountScrollBoundaryFades(root: HTMLElement, signal: AbortSignal)
         && !Array.from(removedNodes).some(node => node instanceof Element)) continue
       for (const node of removedNodes) {
         if (!(node instanceof Element)) continue
-        if (!root.contains(node)) visit(node, unobserve)
+        if (!root.contains(node)) visit(node, unobserve, true)
         if (direct && (!root.contains(node) || (!node.matches(targets) && !node.parentElement?.matches(targets)))) sizes.unobserve(node)
       }
       for (const node of addedNodes) {

@@ -371,4 +371,31 @@ describe('mountScrollBoundaryFades header rule sync', () => {
     expect(reportHead.style.getPropertyValue('--scroll-rule-opacity')).toBe('')
     expect(customHead.style.getPropertyValue('--scroll-rule-opacity')).toBe('')
   })
+
+  it('cleans up detached scroll-header-rule panels without re-dirtying headers', () => {
+    const { flush, mutationCallbacks } = installDom()
+    const root = new FakeElement('div', ['mira-shell', 'exploration-ui'])
+    const panel = new FakeElement('section', ['detached-panel'])
+    const head = new FakeElement('header')
+    head.dataset.scrollHeaderRule = ''
+    const body = new FakeElement('div', ['wi-body'])
+    body.scrollHeight = 400
+    body.scrollTop = 24
+    panel.append(head, body)
+    root.append(panel)
+
+    const controller = new AbortController()
+    mountScrollBoundaryFades(root as unknown as HTMLElement, controller.signal)
+    flush()
+    expect(head.style.getPropertyValue('--scroll-rule-opacity')).toBe('1')
+
+    root.children.splice(root.children.indexOf(panel), 1)
+    panel.parentElement = null
+    for (const cb of mutationCallbacks) cb([{ type: 'childList', target: root, addedNodes: [], removedNodes: [panel] }])
+    expect(head.style.getPropertyValue('--scroll-rule-opacity')).toBe('')
+
+    flush()
+    expect(head.style.getPropertyValue('--scroll-rule-opacity')).toBe('')
+    controller.abort()
+  })
 })

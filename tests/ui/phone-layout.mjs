@@ -97,8 +97,9 @@ for (const view of layouts) {
     }
     // Fixtures stand in for the room server so every state is the same on every run.
     await page.evaluate(() => { const s = window.mira.shell; s.onPlay = () => {}; s.play() })
+    await page.waitForFunction(() => !!document.querySelector('.mira-shell.is-playing:not([data-hud-reveal])'), null, { timeout: 30000 })
     await page.evaluate(lines => window.mira.shell.setStatus(lines), status(['Gevotek Spare Pilot joined']))
-    await page.waitForTimeout(1200)
+    await page.waitForTimeout(300)
     await shot('game')                                   // controls card and a toast on screen
     // Last of the measured states, so it cannot shift the others: on its roof and still, Flip
     // upright takes BRAKE's place in the thumb grid (TouchControls setFlipReady). The vehicle

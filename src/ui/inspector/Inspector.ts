@@ -473,6 +473,8 @@ export class Inspector {
     this.restoreView(view)
     this.editable = !canEditWorld(); this.update()
     this.refreshResets()
+    const query = this.pendingQuery || this.element.querySelector<HTMLInputElement>('.wi-search')?.value || ''
+    if (query.trim()) this.search(query)
   }
   /**
    * A card's sections, each a fold (open for a new player only where the spec says so). A
@@ -1458,6 +1460,7 @@ export class Inspector {
         const headingHit = words.length > 0 && matches(heading)
         let cardHits = headingHit ? 1 : 0
         for (const control of card.querySelectorAll<HTMLElement>('[data-search]')) {
+          if (control.closest('.wi-group.is-absent')) { hide(control, true); continue }
           const hit = headingHit || matches(haystack(control, () => `${control.dataset.search} ${control.textContent}`))
           hide(control, words.length > 0 && !hit)
           if (hit) cardHits++
@@ -1486,7 +1489,12 @@ export class Inspector {
         cards.forEach((card, i) => { const open = before.cards[i] ?? false; if (card.classList.contains('is-open') !== open) this.toggle(card, open) })
         folds.forEach((fold, i) => { const open = before.folds[i] ?? false; if (fold.open !== open) fold.open = open })
       }
-      if (words.length) for (const { row } of this.rows.values()) if (!row.hidden) found++
+      if (words.length) {
+        for (const { row } of this.rows.values()) if (!row.hidden && !row.closest('.wi-group.is-absent')) found++
+        for (const control of this.element.querySelectorAll<HTMLElement>('.wi-card:not([hidden]) [data-search]:not([hidden])')) {
+          if (!control.closest('.wi-group.is-absent')) found++
+        }
+      }
     } finally { this.syncing = false }
     this.say(words.length ? `${found} found` : '')
     this.syncSingle()
@@ -1550,5 +1558,5 @@ export class Inspector {
     this.element.querySelector<HTMLElement>('.wi-sheet')!.hidden = true
     const line = pasteSummary(result); this.say(line); return line
   }
-  dispose(): void { this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort(); clearTimeout(this.armed); clearTimeout(this.tooltipTimer); this.tooltip.remove(); this.element.remove() }
+  dispose(): void { if (this.searchFrame) { cancelAnimationFrame(this.searchFrame); this.searchFrame = 0 } this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort(); clearTimeout(this.armed); clearTimeout(this.tooltipTimer); this.tooltip.remove(); this.element.remove() }
 }

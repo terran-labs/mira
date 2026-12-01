@@ -291,13 +291,19 @@ export function preferPrevious(captions: readonly CaptionCandidate[], previous: 
  * Keep priority order for unavoidable suppression. Before giving up, try moving up to three
  * other names. Every successful branch keeps all the earlier names, even if one loses a line.
  */
-export function captionLayout(captions: readonly CaptionCandidate[]): Map<string, CaptionOption> {
+export function captionLayout(captions: readonly CaptionCandidate[], reserved?: ReadonlyMap<string, ScreenBox>): Map<string, CaptionOption> {
+  const hitsReserved = (id: string, box: ScreenBox, sep: number): boolean => {
+    if (!reserved) return false
+    for (const [otherId, rbox] of reserved) if (otherId !== id && boxesOverlap(box, rbox, sep)) return true
+    return false
+  }
   let placed = new Map<CaptionCandidate, CaptionOption>()
   for (const caption of [...captions].sort((a, b) => Number(!!a.moon) - Number(!!b.moon) || b.priority - a.priority)) {
     const occupied = [...placed.values()]
     const separation = caption.moon ? MOON_CLEARANCE : CAPTION_SEPARATION
     const free = (options: readonly CaptionOption[]) => options.find(option =>
-      occupied.every(other => !boxesOverlap(option.box, other.box, separation)))
+      !hitsReserved(caption.id, option.box, separation)
+      && occupied.every(other => !boxesOverlap(option.box, other.box, separation)))
     const clear = caption.options.filter(option => !option.inGlare)
     const clearSpot = free(clear)
     if (clearSpot) { placed.set(caption, clearSpot); continue }
@@ -313,6 +319,7 @@ export function captionLayout(captions: readonly CaptionCandidate[]): Map<string
       for (const option of next.options) {
         if (clearOnly && option.inGlare && (next === caption || !placed.get(next)?.inGlare)) continue
         if (budget-- <= 0) return
+        if (hitsReserved(next.id, option.box, CAPTION_SEPARATION)) continue
         const conflicts = [...current].filter(([, other]) => overlaps(option, other))
         if (conflicts.length > movesLeft || conflicts.some(([other]) => fixed.has(other))) continue
         const draft = new Map(current), moved = conflicts.map(([other]) => other)

@@ -296,7 +296,7 @@ export class Shell implements System {
   private readonly inspector: Inspector
   private readonly focusHud: FocusHud
   /** The frame rate meter (Settings > Diagnostics), over everything in the lower right. */
-  private readonly fpsMeter = new FpsMeter()
+  private readonly fpsMeter: FpsMeter
   private readonly raceHud: RaceHud
   onRaceLeave?: () => void
   onRaceCancel?: () => void
@@ -364,6 +364,7 @@ export class Shell implements System {
     // Rewrite only the two guide disclosures, never invite or networking links.
     pinLicenses(this.element.querySelector('.in-play-about')!)
     document.body.append(this.element); document.body.classList.add('has-game-shell')
+    this.fpsMeter = new FpsMeter(this.element)
     this.invite = new InviteView(this.element, () => this.closeJoin(), () => { void this.copyInvite() })
     this.matchHud = new MatchHud(this.element, () => audio.cue('tick'))
     this.overlay = this.element.querySelector('.shell-overlay')!
@@ -2503,7 +2504,7 @@ export class Shell implements System {
       const candidates = []
       const visible = new Set<string>()
       const now = performance.now(), still = matchMedia('(prefers-reduced-motion: reduce)').matches
-      this.drawnReservations(now)
+      const reserved = this.drawnReservations(now)
       // A planet that leapt (the clock set, a resize, the galaxy reframed) is a teleport, not an
       // orbit: its name goes straight to its new place, with no glide, hold or wait to return.
       const leapt = new Set<string>()
@@ -2534,10 +2535,17 @@ export class Shell implements System {
         candidates.push({ id: place.id, options, priority, moon: row.moon })
       }
       // A name keeps its side and lines while they still work (labels.ts preferPrevious).
-      const layout = captionLayout(preferPrevious(candidates, this.captionKeys))
+      const layout = captionLayout(preferPrevious(candidates, this.captionKeys), reserved)
       const byId = new Map(places.map(place => [place.id, place]))
       const dt = Math.min(0.1, Math.max(0, (now - this.captionClock) / 1000)); this.captionClock = now
       const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
+      const placedChips: { chip: HTMLButtonElement; placement: CaptionOption; glide: { x: number; y: number }; x: number; y: number; box: ScreenBox }[] = []
+      const computeAt = (placement: CaptionOption, gx: number, gy: number) => {
+        const halfWidth = (placement.box.right - placement.box.left) / 2, boxHeight = placement.box.bottom - placement.box.top
+        const x = clampTo((placement.box.left + placement.box.right) / 2 + gx, CAPTION_INSET + halfWidth, innerWidth - CAPTION_INSET - halfWidth)
+        const y = clampTo(placement.box.top + gy, CAPTION_INSET, innerHeight - CAPTION_INSET - boxHeight)
+        return { x, y, box: { left: x - halfWidth, right: x + halfWidth, top: y, bottom: y + boxHeight } }
+      }
       for (const [id, chip] of chips) {
         let placement = layout.get(id)
         const unlabelled = byId.get(id)?.labelled === false
@@ -2547,9 +2555,9 @@ export class Shell implements System {
         if (placement && chip.classList.contains('is-suppressed')) {
           const since = this.captionFree.get(id) ?? now
           this.captionFree.set(id, since)
-          if (now - since < CAPTION_SHOW_HOLD_MS && !leapt.has(id) && !fromOpening) placement = undefined
+          if (now - since < CAPTION_SHOW_HOLD_MS && !leapt.has(id) && !fromOpening && !still) placement = undefined
           // And only where no name is drawn now: a neighbour may still be gliding through its place.
-          else if (this.pathCrosses(id, placement.box, placement.box)) placement = undefined
+          else if (this.pathCrosses(id, placement.box, placement.box, layout)) placement = undefined
         } else if (!placement) this.captionFree.delete(id)
         const suppressed = !placement
         // Leaving: its drawn box stays reserved while it fades, so nothing lands on it.
@@ -2574,18 +2582,39 @@ export class Shell implements System {
         // Never over a nearer globe or the sun, the rework's rule: a held or gliding name that would be goes straight to its place.
         const own = places.find(p => p.id === id)
         const clear = (box: ScreenBox) => !own || captionClearance(box, own, places, sun) >= 0
-        placement = this.captionMotion(id, chip, placement, now, dt, still, leapt.has(id), clear)
+        placement = this.captionMotion(id, chip, placement, now, dt, still, leapt.has(id), clear, layout)
         if (chip.dataset.captionContent !== placement.content) chip.dataset.captionContent = placement.content
         const inline = placement.inline ?? 'center'
         if (chip.dataset.captionInline !== inline) chip.dataset.captionInline = inline
         chip.classList.toggle('is-caption-bottom-aligned', placement.blockEnd === true)
         const glide = this.captionGlide.get(id)!
         // Drawn at its place plus whatever is left of a glide from its last one, never past the edge inset.
-        const halfWidth = (placement.box.right - placement.box.left) / 2, boxHeight = placement.box.bottom - placement.box.top
-        const x = clampTo((placement.box.left + placement.box.right) / 2 + glide.x, CAPTION_INSET + halfWidth, innerWidth - CAPTION_INSET - halfWidth)
-        const y = clampTo(placement.box.top + glide.y, CAPTION_INSET, innerHeight - CAPTION_INSET - boxHeight)
-        this.placeChip(chip, x, y)
+        const { x, y, box } = computeAt(placement, glide.x, glide.y)
+        placedChips.push({ chip, placement, glide, x, y, box })
       }
+      // Prevent active glides from colliding with any other shown caption's current box this frame.
+      for (let pass = 0; pass < 3; pass++) {
+        let cleared = false
+        for (let i = 0; i < placedChips.length; i++) {
+          for (let j = i + 1; j < placedChips.length; j++) {
+            const a = placedChips[i], b = placedChips[j]
+            if (a.box.left < b.box.right && a.box.right > b.box.left && a.box.top < b.box.bottom && a.box.bottom > b.box.top) {
+              if (a.glide.x || a.glide.y) {
+                a.glide.x = a.glide.y = 0
+                Object.assign(a, computeAt(a.placement, 0, 0))
+                cleared = true
+              }
+              if (b.glide.x || b.glide.y) {
+                b.glide.x = b.glide.y = 0
+                Object.assign(b, computeAt(b.placement, 0, 0))
+                cleared = true
+              }
+            }
+          }
+        }
+        if (!cleared) break
+      }
+      for (const item of placedChips) this.placeChip(item.chip, item.x, item.y)
       if (focusedKey) updateRing()
     }
     this.galaxy = new Galaxy(this.overlay, {
@@ -2707,7 +2736,7 @@ export class Shell implements System {
    * old one and eases away (about 95 percent in .35 s), so the text never jumps. With reduced
    * motion it does not move: it fades out where it was, takes its new place, and fades back in.
    */
-  private captionMotion(id: string, chip: HTMLButtonElement, placement: CaptionOption, now: number, dt: number, still: boolean, leapt = false, clear: (box: ScreenBox) => boolean = () => true): CaptionOption {
+  private captionMotion(id: string, chip: HTMLButtonElement, placement: CaptionOption, now: number, dt: number, still: boolean, leapt = false, clear: (box: ScreenBox) => boolean = () => true, layout?: ReadonlyMap<string, CaptionOption>): CaptionOption {
     const key = captionKey(placement)
     let glide = this.captionGlide.get(id)
     if (!glide) { glide = { x: 0, y: 0, key, left: placement.box.left, top: placement.box.top, until: 0 }; this.captionGlide.set(id, glide) }
@@ -2720,8 +2749,10 @@ export class Shell implements System {
       // Glide only along a clear path, clear of every name still on screen (shown, gliding, or
       // fading out): otherwise it fades out where it was, moves unseen, and fades in.
       const from = this.drawnBox(id, chip)
-      const crossing = !still && !!from && (this.pathCrosses(id, from, placement.box) || !this.pathClear(from, placement.box, clear))
-      if (still || crossing) {
+      const crossing = !still && !!from && (this.pathCrosses(id, from, placement.box, layout) || !this.pathClear(from, placement.box, clear))
+      if (still) {
+        glide.held = undefined; chip.classList.remove('is-reflowing'); glide.x = glide.y = 0
+      } else if (crossing) {
         // Fade out in place first; the change is applied once the name is gone.
         if (!glide.held) {
           glide.held = this.lastPlacement.get(id) ?? placement; glide.until = now + CAPTION_FADE_MS; chip.classList.add('is-reflowing')
@@ -2779,14 +2810,15 @@ export class Shell implements System {
     }
     return true
   }
-  /** Whether a straight glide from one box to another would pass over another shown name. */
-  private pathCrosses(id: string, from: ScreenBox, to: ScreenBox): boolean {
+  /** Whether a straight glide from one box to another would pass over another shown or placed name. */
+  private pathCrosses(id: string, from: ScreenBox, to: ScreenBox, layout?: ReadonlyMap<string, CaptionOption>): boolean {
     const chips = this.galaxyChips
     if (!chips) return false
     const others: ScreenBox[] = []
     for (const [other, chip] of chips) {
       if (other === id || chip.hidden || chip.classList.contains('is-suppressed')) continue
       const box = this.drawnBox(other, chip); if (box) others.push(box)
+      const target = layout?.get(other)?.box; if (target) others.push(target)
     }
     // A name fading out still shows until it has gone.
     const now = performance.now()
@@ -3173,7 +3205,9 @@ export class Shell implements System {
   private updateContextHelp(dt: number): void {
     const now = performance.now(), touch = this.touch.available, vehicle = this.drivenVehicle
     const locked = !touch && this.element.classList.contains('is-focus')
-    if (this.liftOffUntil && now >= this.liftOffUntil) { this.liftOffUntil = 0; this.touch.highlight(null) }
+    if (this.liftOffUntil && (now >= this.liftOffUntil || !vehicle || vehicle.kind !== 'jet' || vehicle.zorbed || this.game.input.state.special || this.telemetry.altitude > 1.5)) {
+      this.liftOffUntil = 0; this.touch.highlight(null)
+    }
     const on = this.playing && !!vehicle
     // The control tips, when a player turns them on, already teach the jet's buttons.
     const jetTouch = on && touch && vehicle!.kind === 'jet' && !vehicle!.zorbed && !controlTips.value
@@ -3189,7 +3223,9 @@ export class Shell implements System {
   /** A tap or click on a help row: the same as the key or button it names. */
   private helpAction(action: HelpAction): void {
     if (action === 'dismiss') { this.jetIntro.done(); return }
-    if (action === 'zorb') this.game.input.toggleZorb(); else this.game.input.requestFlip()
+    if (action === 'flight') this.game.input.pressSpecial()
+    else if (action === 'zorb') this.game.input.toggleZorb()
+    else this.game.input.requestFlip()
     this.audio.cue('click')
   }
   /**

@@ -62,7 +62,7 @@ html[data-gfx="0"] .mira-shell[data-glass] .wi-glass { -webkit-backdrop-filter: 
 /* Rows out of view are not laid out or painted (owner, 30 November 2026: search was slow on an
    iPhone; a search opens every card with a match, hundreds of rows at once). The browser keeps
    each row's last height so the scroll does not jump. */
-.mira-shell .world-inspector .wi-row { content-visibility: auto; contain-intrinsic-size: auto 38px; }
+.mira-shell .world-inspector .wi-row { content-visibility: auto; contain-intrinsic-size: auto var(--wi-row, 44px); }
 .mira-shell .wi-row { display: grid; grid-template-columns: minmax(0, 1fr) 118px 50px; align-items: center; gap: 8px; padding: 3px 6px 3px 16px; border-radius: 8px; }
 .mira-shell .wi-row[hidden] { display: none; }
 .mira-shell .wi-row.is-selected { background: linear-gradient(90deg, transparent, rgb(130 130 130 / .12) 22%, rgb(130 130 130 / .12) 78%, transparent); }
