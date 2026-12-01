@@ -15,7 +15,7 @@ import { PresenceFeed, type Populations } from './presence'
 import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
-import { liftPlacement, placementOf, placeWordmark, poseView, raisePlacement, surfacePoint, logoPlaneFade, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
+import { liftPlacement, placementOf, placeWordmark, planeWipeAtHeight, poseView, raisePlacement, surfacePoint, logoPlaneFade, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
 import { ASPECT } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
 import { recordStartupLobbyFrame, startupTiming } from '../../core/diagnostics'
@@ -727,14 +727,31 @@ void main() {
     float resolved = (1.0 - smoothstep(0.03, 0.12, markW)) * (1.0 - smoothstep(uRevealMark - 0.3, uRevealMark, sunDistance));
     // A nearer world hides the letters, less as the worlds fade (uWorlds).
     float clear = markAt.z < nearest ? 1.0 : 1.0 - uWorlds;
-    float d = wordmarkDistance(markAt.xy), cover = clear > 0.0 ? wordmarkCoverage(d, markW) * uMarkOpacity * resolved * clear : 0.0;
+    // Holographic noise dissolve right as the letters cross the galactic plane (uMarkWipe: 1 solid -> 0 invisible).
+    float wipeW = clamp(uMarkWipe, 0.0, 1.0);
+    float wipeV = clamp((markAt.y - uFieldBounds.y) / max(uFieldBounds.w, 1e-4), 0.0, 1.0);
+    float wipeActive = sin(wipeW * 3.14159265);
+    float holoN1 = noise(vec3(markAt.xy * vec2(11.0, 15.0), uTime * 0.55));
+    float holoN2 = noise(vec3(markAt.xy * vec2(30.0, 44.0), uTime * 1.35 + 4.3));
+    float holoGrain = holoN1 * 0.62 + holoN2 * 0.38;
+    float holoScan = 0.5 + 0.5 * sin(markAt.y * 140.0 - uTime * 11.0);
+    float holoNoise = mix(holoGrain, holoGrain * (0.66 + 0.34 * holoScan), 0.55);
+    float wipeFront = mix(-0.30, 1.30, 1.0 - wipeW);
+    float wipeDist = (wipeV + (holoNoise - 0.5) * 0.44 * wipeActive) - wipeFront;
+    float wipeFade = smoothstep(0.0, 0.06, wipeW);
+    float holoZone = (1.0 - smoothstep(0.0, 0.28, abs(wipeDist))) * wipeActive;
+    float wipeMask = wipeW >= 0.999 ? 1.0 : smoothstep(-0.15, 0.13, wipeDist) * mix(1.0, 0.58 + 0.42 * holoScan, holoZone) * wipeFade;
+    float wipeSeam = wipeW >= 0.999 ? 0.0 : exp(-pow(wipeDist / 0.06, 2.0)) * wipeActive * wipeFade;
+    float holoSparks = wipeW >= 0.999 ? 0.0 : smoothstep(0.64, 0.90, holoN2) * exp(-pow((wipeDist + 0.06) / 0.11, 2.0)) * wipeActive * wipeFade;
+    float d = wordmarkDistance(markAt.xy), cover = clear > 0.0 ? wordmarkCoverage(d, markW) * uMarkOpacity * wipeMask * resolved * clear : 0.0;
     vec3 at = uEye + ray * markAt.z;
     // A quiet cousin of the flat logo's plasma: a warm halo on the plane round the letters,
     // flowing slowly, so the letterforms hold against the sky when the shafts move off them.
-    if (clear > 0.0 && d > 0.0 && d < 0.3 && resolved > 0.0) {
+    if (clear > 0.0 && d > 0.0 && d < 0.3 && resolved > 0.0 && wipeW > 0.001) {
       float flow = 0.6 + 0.4 * noise(vec3(markAt.xy * vec2(2.2, 3.1), uTime * 0.12));
-      float halo = exp(-d / 0.06) * (1.0 - smoothstep(0.16, 0.29, d)) * flow * uMarkOpacity * resolved * clear;
-      c += mix(mix(vec3(1.0, 0.86, 0.66), WARM, 0.3), vec3(0.56, 0.89, 1.0), 0.15) * halo * (uMarkMode == 2 ? 0.5 : 0.38) * (uMarkSolid > 0.5 ? uMetalD.w : 1.0);
+      float halo = exp(-d / 0.06) * (1.0 - smoothstep(0.16, 0.29, d)) * flow * uMarkOpacity * clamp(wipeMask + wipeSeam * 1.45 + holoSparks * 0.9, 0.0, 1.8) * resolved * clear;
+      vec3 haloTintMark = mix(mix(vec3(1.0, 0.86, 0.66), WARM, 0.3), vec3(0.48, 0.88, 1.0), 0.15 + 0.65 * clamp(wipeSeam + holoZone * 0.4, 0.0, 1.0));
+      c += haloTintMark * halo * (uMarkMode == 2 ? 0.5 : 0.38) * (uMarkSolid > 0.5 ? uMetalD.w : 1.0);
       if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; c += vec3(1.0, 0.86, 0.66) * halo * 1.6 * (k > 0.0 ? exp(-k / 0.25) : exp(-pow(k / 0.07, 2.0))); }
     }
     if (cover > 0.0) {
@@ -742,7 +759,8 @@ void main() {
       float line = 1.0 - wordmarkCoverage(d + max(0.012, 1.5 * markW), markW), lineStrength = 0.85;
       if (uMarkMode != 2) {
         // Behind the sun: its face is lit by it, warmest nearest, and worlds between throw shadows.
-        vec3 n = uMarkShape.x < 0.5 ? normalize(cross(uMarkRight, uMarkUp)) : normalize(vec3(at.x, 0.0, at.z));
+        vec3 markRad = vec3(at.x - uMarkShape2.z, 0.0, at.z - uMarkShape2.w);
+        vec3 n = abs(uMarkShape.x) < 0.5 ? normalize(cross(uMarkRight, uMarkUp)) : normalize(markRad);
         n *= -sign(dot(n, ray));
         float far = length(at); vec3 l = -at / far;
         float lit = max(0.0, dot(n, l)) * uMarkSun * uMarkSun / (far * far), shadow = 1.0;
@@ -764,7 +782,7 @@ void main() {
           float edge = 1.0 - smoothstep(0.0, max(uMetalA.z, 1e-4), -d);
           vec3 rp = vec3(markAt.xy * uMetalB.y, uTime * uMetalB.z); float r0 = noise(rp);
           vec2 slope = g * edge * uMetalA.w + vec2(noise(rp + vec3(0.35, 0.0, 0.0)) - r0, noise(rp + vec3(0.0, 0.35, 0.0)) - r0) * uMetalB.x * 3.0;
-          vec3 T = uMarkShape.x < 0.5 ? normalize(uMarkRight) : normalize(vec3(n.z, 0.0, -n.x)) * uMarkShape2.y * sign(dot(n, -normalize(vec3(at.x, 0.0, at.z))) + 1e-6);
+          vec3 T = abs(uMarkShape.x) < 0.5 ? normalize(uMarkRight) : normalize(vec3(-markRad.z, 0.0, markRad.x)) * uMarkShape2.y;
           vec3 N = normalize(n + (T * slope.x + vec3(0.0, 1.0, 0.0) * slope.y));
           vec3 H = normalize(l - ray);
           float ndl = max(dot(N, l), 0.0), ndh = max(dot(N, H), 0.0);
@@ -790,6 +808,12 @@ void main() {
         mark += rimColour * rim * 1.6 + rimColour * 0.03; lineStrength = 0.3;
       }
       mark = mix(mark, vec3(1.0, 0.93, 0.84), line * lineStrength);
+      // Holographic cyan-white shimmer and noise grain sparks along the plane-crossing dissolve frontier.
+      if (wipeActive > 0.001) {
+        vec3 holoCyan = mix(vec3(0.56, 0.90, 1.0), vec3(1.0, 0.94, 0.80), 0.28);
+        mark = mix(mark, holoCyan * (0.85 + 0.45 * holoScan), clamp(holoZone * 0.55 + wipeSeam * 0.5, 0.0, 0.85));
+        mark += vec3(0.76, 0.96, 1.0) * (wipeSeam * 2.1 + holoSparks * 2.8);
+      }
       // The opening: the shafts' front lights the letters as it sweeps across them.
       // Each letter kindles as the front reaches it, then settles back to its resting glow.
       if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; mark += rimColour * 2.4 * (k > 0.0 ? exp(-k / 0.2) : exp(-pow(k / 0.05, 2.0))); }
@@ -898,7 +922,7 @@ void main() {
   color = vec4(c / 12.0, 1.0);
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -915,8 +939,8 @@ export function arrivalPose(bodies: readonly OrbitBody[], width: number, height:
 }
 /** Milliseconds returnHome takes back to the fresh-load view. */
 const RETURN_MS = RETURN_VIEW_SECONDS * 1000
-/** How far the Mira mark's star stands above its letters' top line, as a share of their height (aimLift). */
-const MARK_STAR = 0.4
+/** Extra headroom above the Mira mark's top box edge for aimLift (star tip sits inside WORDMARK_HEIGHT). */
+const MARK_STAR = 0.05
 /** Milliseconds frameName takes to bring the name into view behind a lobby sheet. */
 const FRAME_MS = 900
 const smootherstep = (t: number) => { t = Math.min(1, Math.max(0, t)); return t * t * t * (t * (t * 6 - 15) + 10) }
@@ -1775,9 +1799,9 @@ export class Galaxy {
       const moved = Math.hypot(place.position[0] - from[0], place.position[1] - from[1], place.position[2] - from[2])
       trails.push(...from, Math.min(1, moved / Math.max(0.05, place.radius * 1.5)))
     })
-    const mark = this.stepMark(elapsed, still)
+    const mark = this.stepMark(elapsed, still, view)
     this.markView = view; this.markPlaced = mark.placement
-    this.markShown = mark.placement ? mark.opacity * reveal.mark * (1 - this.dive) : 0
+    this.markShown = mark.placement ? mark.opacity * mark.wipe * reveal.mark * (1 - this.dive) : 0
     // Held still, draw only while something is moving; the last frame stays on the canvas.
     const moving = glowMoving || this.opening !== null || this.returning !== null || (this.leaving !== null && this.present.now - this.leaving < LEAVING_SECONDS * 1000 + 100) || mark.moving || this.resting || framingMoves || !this.facingSettled || this.dim !== this.backdrop || this.worldsShown !== this.worlds || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.diving || this.dive > 0 || (this.chosen >= 0 && !this.arrived) || !this.settled
     const glassBackdrop = !!this.glass?.available && liquidSelected()
@@ -1800,8 +1824,8 @@ export class Galaxy {
       if (mark.placement) {
         const p = mark.placement
         gl.uniform3f(u.uMarkCentre, ...p.centre); gl.uniform3f(u.uMarkRight, ...p.right); gl.uniform3f(u.uMarkUp, ...p.up)
-        gl.uniform1f(u.uMarkOpacity, mark.opacity * reveal.mark * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance)
-        gl.uniform4f(u.uMarkShape, p.shape.kind, p.shape.radius, p.shape.bearing, p.shape.size); gl.uniform2f(u.uMarkShape2, p.shape.offset, p.shape.flip)
+        gl.uniform1f(u.uMarkOpacity, mark.opacity * reveal.mark * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance); gl.uniform1f(u.uMarkWipe, mark.wipe)
+        gl.uniform4f(u.uMarkShape, p.shape.kind, p.shape.radius, p.shape.bearing, p.shape.size); gl.uniform4f(u.uMarkShape2, p.shape.offset, p.shape.flip, p.shape.axisX, p.shape.axisZ)
         bindField()
       }
       gl.uniform3f(u.uFrame, ...this.framing)
@@ -2008,9 +2032,9 @@ export class Galaxy {
    * rig that trails the camera, how large it is on screen, and whether it is still moving
    * (the rig catching up, or the fade in), which keeps frames coming.
    */
-  private stepMark(elapsed: number, still: boolean): { mode: number; placement: ReturnType<typeof placeWordmark> | null; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; moving: boolean } {
+  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>): { mode: number; placement: ReturnType<typeof placeWordmark> | null; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean } {
     const mode = placementOf(wordmarkPlacement.value), layout = this.options.logo?.()
-    const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, moving: false }
+    const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, wipe: 1, moving: false }
     if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.wake = 2 }
     // The name in space needs only the field's shader to have built. Without it (the device's
     // WebGL2 cannot compile or link it) the flat vector mark stands in, and the reason is kept
@@ -2039,16 +2063,16 @@ export class Galaxy {
     const lift = this.liftShown * this.liftShown * (3 - 2 * this.liftShown)
     const markView = poseView(this.markRig.pose!, VIEW_TAN)
     const placement = this.aimLift(liftPlacement(placeWordmark(mode, markView, screen, system), lift), markView, lift)
-    // Where it would have gone seen from below the plane: it stays at the plane and fades instead.
-    const below = mode >= 4 ? this.aimLift(liftPlacement(placeWordmark(mode, markView, screen, system, true), lift), markView, lift) : null
-    const planeShown = below ? this.abovePlane(below, markView) : 1
+    // Holographic vertical dissolve is a direct function of the live camera's height around the
+    // galactic plane (y = 0): solid above +logoPlaneFade, mid-dissolve at 0, invisible below -logoPlaneFade.
+    const wipe = mode >= 4 ? planeWipeAtHeight(view.eye[1], Math.hypot(...view.eye), logoPlaneFade.value) : 1
     this.markFrame = { mode, screen, system }
     const now = this.present.now
     if (this.markStart === null) this.markStart = held ? now - 1e6 : now
     // The opening and a return carry their own fade (opening.ts); otherwise (a placement
     // changed, the context restored) the same curve runs from the first frame here.
     const opacity = this.opening || (this.returnTo && !this.returnTo.framing) || this.returning !== null ? 1 : wordmarkFade((now - this.markStart) / 1000)
-    return { mode, placement, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1, opacity: opacity * planeShown, moving: rigMoving || opacity < 1 || this.liftShown !== liftGoal }
+    return { mode, placement, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1, opacity, wipe, moving: rigMoving || opacity < 1 || this.liftShown !== liftGoal }
   }
   /** For checks: the in-space wordmark's opacity as last drawn (0 when hidden). */
   markShown = 0
@@ -2063,8 +2087,7 @@ export class Galaxy {
   liftShown = 0
   /**
    * The lifted name raised further, so its top stands at liftTop() (CSS px from the host's top),
-   * in proportion to `lift`. Only ever up: a name already above that line stays. Its height on
-   * screen changes little with a small rise, so one secant step from two projections lands it.
+   * in proportion to `lift`. Only ever up: a name already above that line stays.
    */
   private aimLift(p: Placement, v: ReturnType<typeof poseView>, lift: number): Placement {
     const goal = lift > 0 ? this.options.liftTop?.() : undefined
@@ -2074,36 +2097,19 @@ export class Galaxy {
       const t = Math.min(...this.projectLine(q, v, 0.5, 6).map(pt => pt[1])), b = Math.max(...this.projectLine(q, v, -0.5, 6).map(pt => pt[1]))
       return t - (b - t) * MARK_STAR
     }
-    // A few secant steps: the cylinder and the perspective make the rise a little non-linear.
+    // A few Newton steps: the perspective makes the rise slightly non-linear, and the slope
+    // stays strictly positive as d increases, so it converges cleanly from either side of goal.
     let d = 0, y = top(p)
     if (!(y > goal)) return p
-    let step = Math.hypot(...p.up) * 0.25
-    for (let i = 0; i < 4 && Math.abs(y - goal) > 0.5; i++) {
-      const y1 = top(raisePlacement(p, d + step))
-      if (!(y1 < y)) break
-      const next = d + (y - goal) / (y - y1) * step
-      step = next - d; d = next; y = top(raisePlacement(p, d))
+    const eps = Math.max(0.2, Math.hypot(...p.up) * 0.2)
+    for (let i = 0; i < 6 && Math.abs(y - goal) > 0.5; i++) {
+      const y1 = top(raisePlacement(p, d + eps))
+      const slope = (y - y1) / eps
+      if (!(slope > 1e-4)) break
+      d = Math.max(0, d + (y - goal) / slope)
+      y = top(raisePlacement(p, d))
     }
     return raisePlacement(p, Math.max(0, d) * lift)
-  }
-  /**
-   * 1 while the name's lower edge is above the orbits' plane on screen, 0 once it is below, over a
-   * band of logoPlaneFade px: each point of the lower edge against its own foot on the plane
-   * (y = 0 under it), projected the same way, so the test follows the scene as it is drawn.
-   */
-  private abovePlane(p: Placement, v: ReturnType<typeof poseView>): number {
-    const edge = this.projectLine(p, v, -0.5, 6)
-    let depth = -Infinity
-    for (let i = 0; i <= 6; i++) {
-      const w = surfacePoint(p, (i / 6 - 0.5) * ASPECT, -0.5), foot = this.projectPoint([w[0], 0, w[2]], v)
-      depth = Math.max(depth, edge[i]![1] - foot[1])
-    }
-    return planeShown(depth, logoPlaneFade.value)
-  }
-  private projectPoint(w: Vec, v: ReturnType<typeof poseView>): [number, number] {
-    const width = this.host.clientWidth, height = this.host.clientHeight, short = Math.min(width, height) * this.framing[2]
-    const d = sub(w, v.eye), z = Math.max(0.001, dot(d, v.forward))
-    return [width * this.framing[0] + dot(d, v.right) / (z * v.tan) * short / 2, height * (1 - this.framing[1]) - dot(d, v.up) / (z * v.tan) * short / 2]
   }
   /** A line across the name (`along` from -0.5 bottom to 0.5 top) on screen, CSS px of the host. */
   private projectLine(p: Placement, v: ReturnType<typeof poseView>, along: number, steps: number): [number, number][] {

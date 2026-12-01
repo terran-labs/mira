@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { logoDamping, logoLag, logoSpring, placeWordmark, poseView, WordmarkRig } from '../../src/ui/brand/wordmarkScene'
+import { params } from '../../shared/params'
+import { logoDamping, logoLag, logoPlaneFade, logoSpring, placeWordmark, planeWipeAtHeight, poseView, surfacePoint, wordmarkCurvature, WordmarkRig } from '../../src/ui/brand/wordmarkScene'
 
 describe('wordmark in space', () => {
   // Bugs caught: the name pinned at a hard edge and snapping across when a turn reverses (the
@@ -58,6 +59,64 @@ describe('wordmark in space', () => {
       expect(d.reduce((s, v, i) => s + v * view.right[i], 0) / (z * view.tan)).toBeCloseTo(box.x, 6)
       expect(d.reduce((s, v, i) => s + v * view.up[i], 0) / (z * view.tan)).toBeCloseTo(box.y, 6)
     }
+  })
+  it('curves with the galaxy at positive curvature, flat at 0, and away at negative curvature without flipping left-to-right', () => {
+    const view = poseView({ yaw: 0.6, pitch: 0.4, reach: 16, target: [0, 0, 0] }, 0.62)
+    const box = { x: 0, y: 0.5, unit: 0.3 }
+    const dist = (pt: [number, number, number]) => Math.hypot(pt[0] - view.eye[0], pt[2] - view.eye[2])
+    const prev = wordmarkCurvature.value
+    try {
+      params.set('lobby.logo.curvature', 1, 'preset')
+      const pos = placeWordmark(7, view, box, 10)
+      const posC = surfacePoint(pos, 0, 0), posR = surfacePoint(pos, 1, 0), posL = surfacePoint(pos, -1, 0)
+      // Positive curvature curves with the orbit (edges bend closer to the camera than the centre).
+      expect(pos.shape.kind).toBe(1)
+      expect(dist(posR)).toBeLessThan(dist(posC))
+      expect(dist(posL)).toBeLessThan(dist(posC))
+
+      params.set('lobby.logo.curvature', 0, 'preset')
+      const flat = placeWordmark(7, view, box, 10)
+      expect(flat.shape.kind).toBe(0)
+      const flatC = surfacePoint(flat, 0, 0), flatR = surfacePoint(flat, 1, 0)
+      expect(flatC[0]).toBeCloseTo(posC[0], 5); expect(flatC[2]).toBeCloseTo(posC[2], 5)
+
+      params.set('lobby.logo.curvature', -1, 'preset')
+      const neg = placeWordmark(7, view, box, 10)
+      const negC = surfacePoint(neg, 0, 0), negR = surfacePoint(neg, 1, 0), negL = surfacePoint(neg, -1, 0)
+      // Negative curvature curves away from the galaxy (edges bend farther from the camera than the centre).
+      expect(neg.shape.kind).toBe(-1)
+      expect(negC[0]).toBeCloseTo(posC[0], 5); expect(negC[2]).toBeCloseTo(posC[2], 5)
+      expect(dist(negR)).toBeGreaterThan(dist(negC))
+      expect(dist(negL)).toBeGreaterThan(dist(negC))
+      // Moving +x along the wordmark always moves in the camera's +right direction for all signs.
+      const toRight = (a: [number, number, number], b: [number, number, number]) =>
+        (b[0] - a[0]) * view.right[0] + (b[2] - a[2]) * view.right[2]
+      expect(toRight(posC, posR)).toBeGreaterThan(0)
+      expect(toRight(flatC, flatR)).toBeGreaterThan(0)
+      expect(toRight(negC, negR)).toBeGreaterThan(0)
+    } finally {
+      params.set('lobby.logo.curvature', prev, 'preset')
+    }
+  })
+  it('drives the holographic dissolve right as the letters cross the galactic plane', () => {
+    const halfBand = logoPlaneFade.value
+    // Fully solid while above the galactic plane (including resting 20 deg and low 10 deg views).
+    expect(planeWipeAtHeight(Math.sin(20 * Math.PI / 180) * 16, 16, halfBand)).toBe(1)
+    expect(planeWipeAtHeight(Math.sin(10 * Math.PI / 180) * 16, 16, halfBand)).toBe(1)
+    expect(planeWipeAtHeight(halfBand * 16, 16, halfBand)).toBe(1)
+    // Passes cleanly through 0.5 right as the letters cross y = 0, and reaches 0 below (-halfBand).
+    expect(planeWipeAtHeight(0, 16, halfBand)).toBeCloseTo(0.5, 6)
+    expect(planeWipeAtHeight(-halfBand * 16, 16, halfBand)).toBe(0)
+    expect(planeWipeAtHeight(-4, 16, halfBand)).toBe(0)
+    // Strictly monotonic scrub across [-halfBand, +halfBand].
+    let prev = 0
+    for (let i = 1; i <= 10; i++) {
+      const h = -halfBand + (i / 10) * (2 * halfBand)
+      const w = planeWipeAtHeight(h * 16, 16, halfBand)
+      expect(w).toBeGreaterThan(prev)
+      prev = w
+    }
+    expect(prev).toBe(1)
   })
 })
 
