@@ -65,7 +65,7 @@ export const hoverThrust = defineParam({id:'hover.thrust',label:'Thrust (N)',gro
 /** Top speed on the flat, m/s: air drag is set so full thrust balances it there. 112 m/s (400 km/h) is about a tenth above the buggy's (the owner, issue 98: slower to accelerate, a somewhat higher top speed). */
 export const hoverTopSpeedParam = defineParam({id:'hover.topSpeed',label:'Top speed (m/s)',group:'Hovercraft',scope:'world',default:112,min:10,max:200,step:1})
 /** Coasting drag when throttle is off (g), scaled with gravity: stops multi-kilometre coasting without altering full-throttle top speed. */
-export const hoverCoastDrag = defineParam({id:'hover.coastDrag',label:'Coast drag (g)',group:'Hovercraft',scope:'world',default:.1,min:0,max:1.5,step:.05})
+export const hoverCoastDrag = defineParam({id:'hover.coastDrag',label:'Coast drag (g)',group:'Hovercraft',scope:'world',default:.15,min:0,max:1.5,step:.05})
 /** Reverse thrust on brakes (or reverse), newtons, at the duct; it fades out below 2 m/s, so it never drives backward. */
 export const hoverBrakeForce = defineParam({id:'hover.brakeForce',label:'Brake reverse thrust (N)',group:'Hovercraft',scope:'world',default:300,min:0,max:800,step:5})
 /** Yaw rate the rudders settle at with full steering, in degrees per second. */
