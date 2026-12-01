@@ -164,6 +164,8 @@ export interface Terrain {
   wrapPosition?(p: { x: number; z: number }): boolean
   /** The image of (x, z) nearest to (refX, refZ), written to `out`. */
   nearestTo?(x: number, z: number, refX: number, refZ: number, out: { x: number; z: number }): { x: number; z: number }
+  /** World-driven physical acceleration (m/s^2) at (x, y, z), written to `out` (geysers, landmark fields). */
+  worldForceAt?(x: number, y: number, z: number, out: { x: number; y: number; z: number }): void
   dispose(): void
 }
 

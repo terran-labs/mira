@@ -78,7 +78,8 @@ export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number): r
   const known = kept.find((k) => k.sea === sea && k.ground === ground)
   if (known) return known.rivers
   const waterAt = receivingWater(lava, sea)
-  const rivers = lava.rivers.map((r) => (r.points.length < 2 ? [] : drapeRiver(ground, r.points, waterAt)))
+  const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, sea)
+  const rivers = lava.rivers.map((r) => (r.points.length < 2 ? [] : drapeRiver(ground, r.points, r.overflow ? poolAndSea : waterAt)))
   kept.unshift({ sea, ground, rivers })
   kept.length = Math.min(kept.length, DRAPES_KEPT)
   return rivers

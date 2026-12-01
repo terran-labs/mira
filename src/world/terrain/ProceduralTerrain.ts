@@ -16,6 +16,11 @@ import type { SpawnPoint, Terrain, TerrainRenderQuality, TerrainRoadPath, Terrai
 import { createTerrainCollider } from './collider'
 import { createSeaIceCollider, seaFrozen } from './seaIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
+import { magmaGeyserForce } from './geysers'
+import { monumentForceAt } from './monumentLayout'
+import { Monument } from './MonumentSystem'
+import { BenthicReef } from './BenthicReef'
+import { weatherTime } from '../weather/wind'
 import { waterRiverLines } from '../water/falls'
 import { seaWaves, setWaterClock } from '../water/seaWaves'
 import { configureLiquidWaves, liquidWaveOffset, liquidWaveSpeed, type LiquidBody } from '../water/liquidWaves'
@@ -104,6 +109,8 @@ export class ProceduralTerrain implements Terrain {
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
   private readonly trees: Trees
+  private readonly monument: Monument
+  private readonly benthic: BenthicReef
   private readonly cover: GroundCover
 
   constructor(private readonly game: Game, private seed: number) {
@@ -149,6 +156,8 @@ export class ProceduralTerrain implements Terrain {
       game.camera,
     ), 'Lava and sea')
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera), 'Trees')
+    this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
+    this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera), 'Benthic reef')
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, Number(params.get('sky.exposure')?.value ?? game.renderer.toneMappingExposure)),
@@ -267,6 +276,8 @@ export class ProceduralTerrain implements Terrain {
       if (ox || oz) v.shiftBy(ox, oz)
     }
     if (Math.abs(px - this.colliderX) > 96 || Math.abs(pz - this.colliderZ) > 96) this.moveCollider(px, pz)
+    this.monument.syncColliders(px, pz)
+    this.benthic.syncColliders(px, pz)
   }
 
   /** The frozen sea's slab, when the sea is frozen; see seaIce.ts. */
@@ -523,6 +534,8 @@ export class ProceduralTerrain implements Terrain {
     const treesStart = longFrames.start()
     try {
       this.trees.rebuild()
+      this.monument.rebuild()
+      this.benthic.rebuild()
     } finally {
       longFrames.end('terrain.rebuild.trees', treesStart)
     }
@@ -663,6 +676,16 @@ export class ProceduralTerrain implements Terrain {
     return liquidFlowAt(this.data.lava, wrapCoord(x, this.data.size), wrapCoord(z, this.data.size), waterRiverMaxSpeed.value, out)
   }
 
+  /** World acceleration (m/s^2) at (x, y, z) from synced caldera magma geysers and landmarks. */
+  worldForceAt(x: number, y: number, z: number, out: { x: number; y: number; z: number }): void {
+    out.x = 0
+    out.y = 0
+    out.z = 0
+    const t = weatherTime()
+    magmaGeyserForce(this.data, t, x, y, z, out)
+    monumentForceAt(this.data, t, x, y, z, out)
+  }
+
   /**
    * What the liquid at (x, z) is, or null where the ground is dry. The sea and everything
    * that flows from the volcano are lava on this world.
@@ -719,6 +742,8 @@ export class ProceduralTerrain implements Terrain {
     this.meshes.setLodDistances(near, far)
     // Forest out to the level's draw distance: 700 m on the weakest phones.
     this.trees.setDrawDistance(Math.min(1800, quality.drawDistance))
+    this.monument.setDrawDistance(Math.min(1800, quality.drawDistance))
+    this.benthic.setDrawDistance(quality.drawDistance)
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
     this.look.setDetail(quality.detail)
     // Grass and flowers: everything on desktop, a thinner and nearer cover on phones and
@@ -748,6 +773,8 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.lodSystem)
     this.game.remove(this.volcanics)
     this.game.remove(this.trees)
+    this.game.remove(this.monument)
+    this.game.remove(this.benthic)
     this.game.remove(this.cover)
     this.listeners.clear()
     this.game.scene.remove(this.meshes.group)

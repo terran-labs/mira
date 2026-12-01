@@ -275,7 +275,10 @@ export abstract class Vehicle implements System {
     // the integrator. A force, never a velocity write: buggies integrate their own accelerations.
     const w=this.wind
     if((w.x!==0||w.y!==0||w.z!==0)&&!this.body.isKinematic()){const m=this.body.mass();this.body.addForce({x:w.x*m,y:w.y*m,z:w.z*m},true)}
+    if(this.terrain.worldForceAt&&!this.body.isKinematic()){const p=this.body.translation();this.terrain.worldForceAt(p.x,p.y,p.z,this.worldForce);const f=this.worldForce;if(f.x!==0||f.y!==0||f.z!==0){const m=this.body.mass();this.body.addForce({x:f.x*m,y:f.y*m,z:f.z*m},true)}}
   }
+
+  private readonly worldForce = { x: 0, y: 0, z: 0 }
 
   /**
    * Spawn slot used by `localSafety` when the vehicle falls off the world: it respawns at

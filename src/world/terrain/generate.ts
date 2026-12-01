@@ -25,6 +25,7 @@
 import { hash2, perlin, pfbm, phash2, pperlin, pridged, ridged, rng, smoothstep, subSeed } from './noise'
 import { type LavaFeatures, type Vent, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
+import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, type TerrainSettings } from './settings'
 import { tileSize } from '../../../shared/protocol'
@@ -234,6 +235,8 @@ export interface TerrainLayout {
   /** Unit wind direction: dune crests run across it. */
   windX: number
   windZ: number
+  /** Direction of the summit crater overflow spillway breach, if any. */
+  spillway?: { dirX: number; dirZ: number } | null
   /** Slowly varying noise layers, precomputed on a coarse lattice. See `LowFields`. */
   fields: LowFields
   seeds: {
@@ -266,6 +269,8 @@ export interface TerrainData {
   vents: Vent[]
   /** Trees, four numbers each: x, y, z, scale. Filled by the forest pass. See forest.ts. */
   trees: Float32Array
+  /** One seed-driven landmark placement for this world, if placed. See monument.ts. */
+  monument?: MonumentPlacement | null
   /** Milliseconds spent in each pass, for profiling. */
   timings: Record<string, number>
 }
@@ -358,6 +363,7 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   const L: TerrainLayout = {
     half, volcano, cones: [], mesas: [], islandRadius, isles, peaks: [], spawnRadius: ringR, summitHeight, spawns,
     continentLevel: continentLevel(fields, islandRadius, s, isles, size),
+    spillway: null,
     windX, windZ, fields, seeds,
   }
   L.peaks = placePeaks(seed, Math.round(s.landforms), size, s.look, s.mesaHeight, {
@@ -840,7 +846,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, roadsPass, lavaPass, ventsPass, forestPass]
+  return [shapePass, roadsPass, lavaPass, ventsPass, monumentPass, forestPass]
 }
 
 /** Only for profiling: never feeds into heights. */
@@ -863,6 +869,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     volcanic: new Float32Array(resolution * resolution),
     roadDist: new Float32Array(resolution * resolution).fill(ROAD_DIST_CAP),
     roads: [], lava: { lake: null, rivers: [], pools: [] }, vents: [], trees: new Float32Array(0),
+    monument: null,
     layout, timings,
   }
   for (const pass of options.passes ?? defaultPasses()) {

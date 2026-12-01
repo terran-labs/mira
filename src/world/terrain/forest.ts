@@ -22,6 +22,7 @@
  * clear of roads, spawn pads, rivers, pools and the lake. `treeCover` scales how much grows.
  */
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
+import { wrapDelta } from '../../../shared/wrap'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { distanceToPolyline } from './raster'
 import { ROAD_FLAT_HALF } from './roadConstants'
@@ -90,6 +91,8 @@ export const forestPass: TerrainPass = {
     // Trees thin out toward the tree line, well below the snow.
     const treeLine = L.summitHeight * 0.3
     const lake = data.lava.lake
+    const monument = data.monument
+    const monR2 = monument ? (monument.radius + 6) * (monument.radius + 6) : 0
     const n = { x: 0, y: 0, z: 0 }
     const out: number[] = []
     const cells = Math.floor(data.size / SPACING)
@@ -107,6 +110,11 @@ export const forestPass: TerrainPass = {
         if (x * x + z * z > reach * reach) continue
         const y = s.heightAt(x, z)
         if (y < MIN_PLANT_HEIGHT) continue
+        if (monument) {
+          const mdx = wrapDelta(x, monument.x, data.size)
+          const mdz = wrapDelta(z, monument.z, data.size)
+          if (mdx * mdx + mdz * mdz < monR2) continue
+        }
         const roll = unit(h >>> 20)
         const pick = unit(h2 >>> 10)
 

@@ -106,13 +106,14 @@ export interface LavaRiver {
   points: LavaRiverPoint[]
   width: number
   pool: LavaPool
-  /**
-   * Steep runs of the river: places for a waterfall. `start` and `end` are indices into
+  /** Steep runs of the river: places for a waterfall. `start` and `end` are indices into
    * `points` and `height` is how far the bed falls between them, in metres. A run is steep
    * where the bed falls more than DROP_FALL over DROP_RUN of travel; overlapping runs are
    * merged. Often empty: most rivers descend smoothly.
    */
   drops: RiverDrop[]
+  /** True for a river that overflows directly out of the summit crater lake through a rim breach. */
+  overflow?: boolean
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number }
 }
 
@@ -157,6 +158,7 @@ interface Planned {
   pts: { x: number; z: number }[]
   dirX: number
   dirZ: number
+  overflow?: boolean
 }
 
 function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
@@ -209,8 +211,67 @@ function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
   // and every stretch clear of roads gets its own river, which ends in a pool where the
   // next road is. Seen from below, the lava runs down to the road, vanishes, and comes out
   // again beneath it, like a flow that has gone through a tube.
+  // First: breach the summit crater itself along the spillway azimuth so caldera lava or tarn
+  // water visibly overflows the rim and cascades down the mountainside.
   const footR = v.radius * (1 + v.gentleStretch)
   let directions = 0
+  const ringR = rimRoadRadius(data)
+  if (L.spillway) {
+    const sx = L.spillway.dirX
+    const sz = L.spillway.dirZ
+    const pts: { x: number; z: number }[] = []
+    let x = v.x + sx * (v.calderaRadius * 0.78)
+    let z = v.z + sz * (v.calderaRadius * 0.78)
+    let length = 0
+    let ok = roadClear(x, z)
+    if (ok) {
+      pts.push({ x, z })
+      const breachEnd = ringR + 28
+      for (let r = v.calderaRadius * 0.78 + RIVER_STEP; r <= breachEnd; r += RIVER_STEP) {
+        const nx = v.x + sx * r
+        const nz = v.z + sz * r
+        if (!roadClear(nx, nz)) { ok = false; break }
+        x = nx
+        z = nz
+        length += RIVER_STEP
+        pts.push({ x, z })
+      }
+      if (ok) {
+        let hx = sx
+        let hz = sz
+        for (let step = 0; step < 220; step++) {
+          const gx = (s.heightAt(x + 6, z) - s.heightAt(x - 6, z)) / 12
+          const gz = (s.heightAt(x, z + 6) - s.heightAt(x, z - 6)) / 12
+          const slope = Math.sqrt(gx * gx + gz * gz)
+          let [ddx, ddz] = normalize2(-gx, -gz)
+          if (fords && slope < 0.05) {
+            const [ox, oz] = normalize2(x - v.x, z - v.z)
+            const k = slope / 0.05
+            ;[ddx, ddz] = normalize2(ddx * k + ox * (1 - k), ddz * k + oz * (1 - k))
+          }
+          const m = 0.25 * perlin(length * 0.012, accepted.length * 7.3, meanderSeed)
+          const [wx, wz] = normalize2(hx * 0.55 + ddx * 0.45 - hz * m, hz * 0.55 + ddz * 0.45 + hx * m)
+          ;[hx, hz] = steer(hx, hz, wx, wz, TURN_GENTLE)
+          const nx = x + hx * RIVER_STEP
+          const nz = z + hz * RIVER_STEP
+          const edge = half - Math.max(Math.abs(nx), Math.abs(nz))
+          if (edge < 200 || !roadClear(nx, nz) || !riverClear(nx, nz) || !featureClear(nx, nz)) break
+          if (s.heightAt(nx, nz) > s.heightAt(x, z) + (fords ? 1.5 : 0.5)) break
+          if (s.heightAt(nx, nz) < 2) break
+          x = nx
+          z = nz
+          length += RIVER_STEP
+          pts.push({ x, z })
+          if (!fords && volcanoT(v, x, z) > 1.0 && slope < 0.03) break
+        }
+        if (length >= MIN_RIVER_LENGTH) {
+          accepted.push({ pts, dirX: sx, dirZ: sz, overflow: true })
+          directions++
+        }
+      }
+    }
+  }
+
   for (const [dx0, dz0] of dirs) {
     if (directions >= want) break
     // At least ~50 degrees from the directions already used.
@@ -309,12 +370,16 @@ export const lavaPass: TerrainPass = {
       // Pool at the river mouth, backing up the river if the pool would touch a road.
       let pts = plan.pts
       let pool: LavaPool | null = null
-      for (let back = 0; back < 5 && pts.length > 9 && !pool; back++) {
+      const maxBack = plan.overflow ? 10 : 5
+      const basePoolRoll = next()
+      for (let back = 0; back < maxBack && pts.length > 9 && !pool; back++) {
         const end = pts[pts.length - 1]
         const prev = pts[Math.max(0, pts.length - 4)]
         const [dx, dz] = normalize2(end.x - prev.x, end.z - prev.z)
         // A short stretch between two wraps of the road gets a small pool that fits there.
-        const radius = pts.length < 34 ? 9 + next() * 5 : 18 + next() * 18
+        const radius = pts.length < 34 || (plan.overflow && back >= 4)
+          ? 9 + basePoolRoll * 5
+          : 18 + basePoolRoll * 18
         const px = end.x + dx * radius * 0.7
         const pz = end.z + dz * radius * 0.7
         const clear = data.roads.every(
@@ -331,28 +396,36 @@ export const lavaPass: TerrainPass = {
 
       // Bed follows the ground down, never rising, so the lava always flows downhill.
       const points: LavaRiverPoint[] = []
-      let bed = Infinity
+      const ringR = rimRoadRadius(data)
+      let bed = plan.overflow ? lake.surface - RIVER_LAVA_DEPTH + 0.05 : Infinity
       const fording = fordsOn(data)
-      for (const p of pts) {
-        // Toward a road the channel shallows, so the water arrives level with the road and
-        // crosses it as a ford instead of in a trench.
-        let target = s.heightAt(p.x, p.z) - CHANNEL_DEPTH
-        if (fording) {
-          // The nearest point of any road, and the road's height there.
-          let near = Infinity
-          let roadY = 0
-          for (const r of data.roads) {
-            if (r.kind !== 'plain') continue
-            for (const q of r.points) {
-              const d2 = sq(q.x - p.x) + sq(q.z - p.z)
-              if (d2 < near) { near = d2; roadY = q.y }
+      for (let pi = 0; pi < pts.length; pi++) {
+        const p = pts[pi]
+        let target: number
+        if (plan.overflow && Math.hypot(p.x - v.x, p.z - v.z) < ringR + 24) {
+          // Spillway notch across the caldera rim: gentle drop straight out of the lake surface.
+          target = lake.surface - RIVER_LAVA_DEPTH - pi * 0.05
+        } else {
+          // Toward a road the channel shallows, so the water arrives level with the road and
+          // crosses it as a ford instead of in a trench.
+          target = s.heightAt(p.x, p.z) - CHANNEL_DEPTH
+          if (fording) {
+            // The nearest point of any road, and the road's height there.
+            let near = Infinity
+            let roadY = 0
+            for (const r of data.roads) {
+              if (r.kind !== 'plain') continue
+              for (const q of r.points) {
+                const d2 = sq(q.x - p.x) + sq(q.z - p.z)
+                if (d2 < near) { near = d2; roadY = q.y }
+              }
             }
+            near = Math.sqrt(near)
+            // Over the road the water lies level with the road it crosses; the carve then
+            // lowers the road by FORD_DEPTH under it.
+            if (near < FORD_HALF) target = roadY - RIVER_LAVA_DEPTH
+            else target = s.heightAt(p.x, p.z) - (RIVER_LAVA_DEPTH + (CHANNEL_DEPTH - RIVER_LAVA_DEPTH) * smoothstep(FORD_HALF, FORD_HALF + 20, near))
           }
-          near = Math.sqrt(near)
-          // Over the road the water lies level with the road it crosses; the carve then
-          // lowers the road by FORD_DEPTH under it.
-          if (near < FORD_HALF) target = roadY - RIVER_LAVA_DEPTH
-          else target = s.heightAt(p.x, p.z) - (RIVER_LAVA_DEPTH + (CHANNEL_DEPTH - RIVER_LAVA_DEPTH) * smoothstep(FORD_HALF, FORD_HALF + 20, near))
         }
         bed = Math.min(target, bed - 0.05)
         points.push({ x: p.x, y: bed + RIVER_LAVA_DEPTH, z: p.z })
@@ -369,6 +442,7 @@ export const lavaPass: TerrainPass = {
         width: 2 * CHANNEL_HALF * Math.sqrt(RIVER_LAVA_DEPTH / CHANNEL_DEPTH),
         pool,
         drops: findDrops(points),
+        overflow: plan.overflow,
         bounds: { minX, maxX, minZ, maxZ },
       })
       pools.push(pool)
@@ -376,13 +450,18 @@ export const lavaPass: TerrainPass = {
 
     // Carve after planning, so every river was traced on the same ground.
     const fording = fordsOn(data)
+    const rimBreachOuter = rimRoadRadius(data) + 32
     for (const r of rivers) {
       const pts = r.points
-      visitNearPolyline(data, pts, false, SCORCH_RADIUS, (i, d, seg, t) => {
-        scorch(data, i, d)
-        if (d > CHANNEL_HALF * 1.6) return
+      const outerWall = r.overflow ? 22 : SCORCH_RADIUS
+      visitNearPolyline(data, pts, false, Math.max(SCORCH_RADIUS, outerWall), (i, d, seg, t) => {
+        if (d <= SCORCH_RADIUS) scorch(data, i, d)
         const a = pts[seg]
         const b = pts[seg + 1]
+        const rx = a.x + (b.x - a.x) * t
+        const rz = a.z + (b.z - a.z) * t
+        const inSpillway = Boolean(r.overflow && Math.hypot(rx - v.x, rz - v.z) < rimBreachOuter)
+        if (d > CHANNEL_HALF * 1.6 && !inSpillway) return
         const surface = a.y + (b.y - a.y) * t
         // On a road the river is a ford: a flat floor FORD_DEPTH under the water across the
         // channel, with eased banks, deepening back to the full channel beyond the road.
@@ -391,7 +470,12 @@ export const lavaPass: TerrainPass = {
         const flat = CHANNEL_HALF * onRoad
         const out = d > flat ? (d - flat) / CHANNEL_HALF : 0
         const target = surface - floor + CHANNEL_DEPTH * out * out
-        if (target < h[i]) h[i] = target
+        if (d <= CHANNEL_HALF * 1.6) {
+          if (target < h[i]) h[i] = target
+        } else if (inSpillway && d < outerWall) {
+          const blended = h[i] + (target - h[i]) * (1 - smoothstep(CHANNEL_HALF * 1.6, outerWall, d))
+          if (blended < h[i]) h[i] = blended
+        }
       })
     }
     for (const p of pools) {

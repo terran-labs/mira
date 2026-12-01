@@ -24,8 +24,8 @@
 import {
   FOOT_RING, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, type TerrainPass, approachMeander, rimRadius,
 } from './generate'
-import { hash2, smoothstep } from './noise'
-import { TURN_GENTLE, normalize2, sq, steer, visitNearPolyline } from './raster'
+import { hash2, rng, smoothstep, subSeed } from './noise'
+import { TURN_GENTLE, distanceToPolyline, normalize2, sq, steer, visitNearPolyline } from './raster'
 import { HeightSampler } from './sampler'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
@@ -289,12 +289,102 @@ export function flattenRoads(data: TerrainData, roads: readonly Road[]): void {
   }
 }
 
+/**
+ * Pick one seeded direction round the summit for an overflowing crater river breach, keeping
+ * clear of the volcano road's summit junction and the gentle-flank summit sample tested intact.
+ */
+function chooseSpillway(
+  data: TerrainData, main: Road, gapClearance: number,
+): { dirX: number; dirZ: number } | null {
+  const v = data.layout.volcano
+  const ringR = rimRoadRadius(data)
+  const footR = v.radius * (1 + v.gentleStretch)
+  const mainEnd = main.points[main.points.length - 1]
+  const mx = mainEnd.x - v.x
+  const mz = mainEnd.z - v.z
+  const sxTest = -v.gentleX * ringR
+  const szTest = -v.gentleZ * ringR
+  const next = rng(subSeed(data.seed, 49))
+  const C15 = 0.9659258262890683
+  const S15 = 0.25881904510252074
+  let [ux, uz] = normalize2(v.gentleZ, -v.gentleX)
+  let bestScore = -Infinity
+  let bestDir: { dirX: number; dirZ: number } | null = null
+
+  const rayDist = (px: number, pz: number, dx: number, dz: number): number => {
+    const t = Math.max(0, px * dx + pz * dz)
+    return Math.hypot(px - dx * t, pz - dz * t)
+  }
+
+  for (let i = 0; i < 24; i++) {
+    const jitter = next()
+    // Keep the summit junction of the volcano road well inside the surviving C-arc.
+    if (rayDist(mx, mz, ux, uz) >= gapClearance + 25 && rayDist(sxTest, szTest, ux, uz) >= gapClearance + 8) {
+      let clearLen = 0
+      for (let r = ringR; r <= footR; r += 6) {
+        if (distanceToPolyline(main.points, false, v.x + ux * r, v.z + uz * r) < 36) break
+        clearLen = r - ringR
+      }
+      if (clearLen >= 40) {
+        const score = clearLen + jitter * 18
+        if (score > bestScore) {
+          bestScore = score
+          bestDir = { dirX: ux, dirZ: uz }
+        }
+      }
+    }
+    const nx = ux * C15 - uz * S15
+    uz = ux * S15 + uz * C15
+    ux = nx
+  }
+  return bestDir
+}
+
+/** Open the closed rim ring into a single continuous C-arc around the breached spillway ray. */
+function openRimSpillway(rimFull: Road, vx: number, vz: number, sx: number, sz: number, gapClearance: number): Road | null {
+  const pts = rimFull.points
+  const n = pts.length
+  const keep = pts.map((p) => {
+    const rx = p.x - vx
+    const rz = p.z - vz
+    const t = Math.max(0, rx * sx + rz * sz)
+    return Math.hypot(rx - sx * t, rz - sz * t) >= gapClearance
+  })
+  let start = -1
+  for (let i = 0; i < n; i++) {
+    if (keep[i] && !keep[(i - 1 + n) % n]) { start = i; break }
+  }
+  if (start < 0) return null
+  const arc: RoadPoint[] = []
+  for (let step = 0; step < n; step++) {
+    const idx = (start + step) % n
+    if (!keep[idx]) break
+    arc.push({ ...pts[idx] })
+  }
+  if (arc.length < 24) return null
+  return { kind: 'rim', closed: false, width: ROAD_WIDTH, points: arc, fords: [] }
+}
+
 export const roadsPass: TerrainPass = {
   name: 'roads',
   run(data) {
     const s = new HeightSampler(data)
-    const rim = rimRoad(data, s)
-    const main = volcanoRoad(data, s, rim)
+    const rimFull = rimRoad(data, s)
+    const main = volcanoRoad(data, s, rimFull)
+    let rim = rimFull
+    data.layout.spillway = null
+    if (data.settings.dry === 0) {
+      const ringR = rimRoadRadius(data)
+      const gapClearance = Math.max(ROAD_FLAT_HALF + ROAD_SHOULDER + 15.6, Math.min(ROAD_FLAT_HALF + ROAD_SHOULDER + 25.6, ringR * 0.85))
+      const spillway = chooseSpillway(data, main, gapClearance)
+      if (spillway) {
+        const breached = openRimSpillway(rimFull, data.layout.volcano.x, data.layout.volcano.z, spillway.dirX, spillway.dirZ, gapClearance)
+        if (breached) {
+          rim = breached
+          data.layout.spillway = spillway
+        }
+      }
+    }
     data.roads = [main, rim, footRoad(data, s), ...approachRoads(data, s)]
     flattenRoads(data, data.roads)
   },

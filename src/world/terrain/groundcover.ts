@@ -26,7 +26,7 @@ import {
   varying, vec2, vec3,
 } from 'three/tsl'
 import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
-import { wrapCoord } from '../../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { FLORA, type Ground, type LayerSpec, type Plant, unit } from './flora'
 import { lavaSurfaceAt } from './lava'
@@ -517,6 +517,12 @@ class Layer {
     O[s * 3 + 1] = y
     // Dry, gentle ground, off the roads.
     const wx = wrapCoord(x, data.size), wz = wrapCoord(z, data.size)
+    const monument = data.monument
+    if (monument) {
+      const mr = monument.radius + 4
+      const mdx = wrapDelta(wx, monument.x, data.size), mdz = wrapDelta(wz, monument.z, data.size)
+      if (mdx * mdx + mdz * mdz < mr * mr) return
+    }
     // Clear of the sea by the tallest wave the Water Lab's waves can raise (1.5 m, its
     // WAVE_MAX_AMPLITUDE in shared/water/waves.ts) plus a little.
     const sea = worldLavaAltitude.value

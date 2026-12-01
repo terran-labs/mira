@@ -13,6 +13,7 @@
  * the camera has moved an eighth of a tile.
  */
 import * as THREE from 'three/webgpu'
+import { attribute, float, fract, mix, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { worldGravity } from '../../../shared/params'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
@@ -20,9 +21,13 @@ import type { System } from '../../core/Game'
 import { Emitters } from '../../fx/Emitters'
 import { LavaAmbient } from '../../fx/LavaAmbient'
 import { windDrift } from '../weather'
+import { weatherTime } from '../weather/wind'
 import { buildRibbonGeometry } from '../../fx/LavaFlow'
 import { createLavaMaterial, getLavaContacts } from '../../fx/material'
+import { applyCurve } from '../curve'
+import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { TerrainData } from './generate'
+import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createSeaIceMaterial, seaFrozen } from './seaIce'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, worldSeaKind } from './settings'
@@ -113,6 +118,116 @@ function shiftTo(mesh: THREE.Mesh, ox: number, oz: number, worldUv: boolean): vo
   uv.needsUpdate = true
 }
 
+function geyserHash(i: number): number {
+  let n = Math.imul(i + 1, 0x45d9f3b)
+  n = Math.imul(n ^ (n >>> 16), 0x45d9f3b)
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296
+}
+
+/** GPU-animated magma & ash geyser plume drawn with two reusable instanced sprite batches. */
+class GeyserPlume {
+  private readonly group = new THREE.Group()
+  private readonly origin = uniform(new THREE.Vector3())
+  private readonly size = uniform(new THREE.Vector2(10, 55))
+  private readonly intensity = uniform(0)
+  private readonly telegraph = uniform(0)
+  private readonly clock = uniform(0)
+  private readonly dim = uniform(1)
+  private readonly wind = uniform(new THREE.Vector2())
+  private readonly meshes: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.SpriteNodeMaterial>[] = []
+  private built = false
+
+  constructor(private readonly parent: THREE.Object3D) {
+    this.group.name = 'magma-geyser'
+    this.group.visible = false
+    parent.add(this.group)
+  }
+
+  private ensureBuilt(): void {
+    if (this.built) return
+    this.built = true
+    const buildLayer = (count: number, smoke: boolean) => {
+      const seeds = new Float32Array(count * 3)
+      for (let i = 0; i < count; i++) {
+        seeds[i * 3] = geyserHash(i * 3 + (smoke ? 7001 : 17))
+        seeds[i * 3 + 1] = geyserHash(i * 3 + 1 + (smoke ? 7001 : 17))
+        seeds[i * 3 + 2] = geyserHash(i * 3 + 2 + (smoke ? 7001 : 17))
+      }
+      const plane = new THREE.PlaneGeometry(1, 1)
+      const geometry = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
+      plane.dispose()
+      geometry.instanceCount = count
+      geometry.setAttribute('geyserSeed', new THREE.InstancedBufferAttribute(seeds, 3))
+
+      const seed = attribute('geyserSeed', 'vec3')
+      const life = float(smoke ? 3.2 : 1.35)
+      const age = fract(this.clock.div(life).add(seed.x))
+      const reach = this.size.y.mul(this.intensity).max(this.telegraph.mul(5.5))
+      const angle = seed.y.mul(Math.PI * 2).add(age.mul(seed.z.sub(0.5).mul(6.5)))
+      const spread = smoke ? mix(float(0.32), float(1.75), age) : mix(float(0.18), float(1.05), age)
+      const rad = this.size.x.mul(spread).mul(seed.z.mul(0.6).add(0.4))
+      const drift = this.wind.mul(age).mul(smoke ? 3.2 : 1.2)
+      const rise = age.mul(reach).mul(smoke ? 1.25 : seed.z.mul(0.4).add(0.65))
+
+      const material = new THREE.SpriteNodeMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: smoke ? THREE.NormalBlending : THREE.AdditiveBlending,
+      })
+      material.positionNode = this.origin.add(vec3(angle.cos().mul(rad).add(drift.x), rise, angle.sin().mul(rad).add(drift.y)))
+      const scale = this.size.x.mul(smoke ? mix(float(0.55), float(1.4), age) : mix(float(0.58), float(0.28), age))
+      material.scaleNode = vec2(scale, smoke ? scale : scale.mul(2.15))
+
+      const disc = float(1).sub(smoothstep(0.06, 0.5, uv().sub(0.5).length()))
+      const fade = smoothstep(0, 0.12, age).mul(float(1).sub(smoothstep(0.45, 1, age)))
+      const active = this.intensity.max(this.telegraph.mul(0.42))
+      material.opacityNode = disc.mul(disc).mul(fade).mul(active).mul(smoke ? 0.24 : 0.56)
+      material.colorNode = smoke
+        ? mix(vec3(0.95, 0.34, 0.08), vec3(0.22, 0.2, 0.24), smoothstep(0.05, 0.5, age)).mul(this.dim)
+        : mix(vec3(2.8, 1.05, 0.16), vec3(1.1, 0.12, 0.01), smoothstep(0, 0.72, age)).mul(this.dim)
+      applyCurve(material)
+
+      const mesh = new THREE.Mesh(geometry, material)
+      mesh.frustumCulled = false
+      mesh.renderOrder = smoke ? 3 : 2
+      mesh.name = smoke ? 'geyser-smoke' : 'geyser-flame'
+      registerAcrossWater(mesh, 'above')
+      this.group.add(mesh)
+      this.meshes.push(mesh)
+    }
+    buildLayer(96, false)
+    buildLayer(72, true)
+  }
+
+  update(state: MagmaGeyserState | null, wx: number, wz: number, dim: number, wind: { x: number; z: number }, clockSec: number): void {
+    if (!state || (state.intensity <= 0.005 && state.telegraph <= 0.005)) {
+      this.group.visible = false
+      return
+    }
+    this.ensureBuilt()
+    this.group.visible = true
+    this.origin.value.set(wx, state.y + 0.35, wz)
+    this.size.value.set(state.radius * 0.55, state.height)
+    this.intensity.value = state.intensity
+    this.telegraph.value = state.telegraph
+    this.clock.value = clockSec
+    this.dim.value = dim
+    this.wind.value.set(wind.x, wind.z)
+  }
+
+  dispose(): void {
+    for (const mesh of this.meshes) {
+      unregisterAcrossWater(mesh)
+      this.group.remove(mesh)
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+      retire(mesh)
+    }
+    this.meshes.length = 0
+    this.parent.remove(this.group)
+  }
+}
+
 export class Volcanics implements System {
   private readonly group = new THREE.Group()
   // Both looks of the sea are built once and swapped, so changing the sea is instant.
@@ -148,6 +263,7 @@ export class Volcanics implements System {
   private readonly wind = { x: 0, y: 0, z: 0 }
   /** Where each vent is drawn now; empty forces a placement. */
   private placedVents: { x: number; z: number }[] = []
+  private readonly geyser: GeyserPlume
   private cameraLed = false
 
   /**
@@ -164,6 +280,7 @@ export class Volcanics implements System {
     scene.add(this.group)
     this.emitters = new Emitters(scene)
     this.ambient = new LavaAmbient(scene)
+    this.geyser = new GeyserPlume(this.group)
     this.rebuild()
   }
 
@@ -234,13 +351,14 @@ export class Volcanics implements System {
       // Receiving water for a river's mouth: the lake, a pool or the sea, never a river.
       const seaLevel = data.settings.dry ? -Infinity : this.builtSea
       const waterAt = receivingWater(lava, seaLevel)
+      const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, seaLevel)
       const drawn: { points: { x: number; y: number; z: number }[]; drops: RiverDrop[] }[] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
       const lines = drapedRivers(lava, this.sampler, seaLevel)
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
-        const pieces = riverPieces(ground, r.points, r.width, waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri])
+        const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri])
         if (pieces.points.length < 2) continue
         add(buildRiverSurface(ground, pieces.points, r.width + 1.5, (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), riverStep), this.newRiver.material, false, riverStep)
         for (const sheet of pieces.sheets) add(sheet, this.fallMaterial, false)
@@ -383,6 +501,15 @@ export class Volcanics implements System {
     const cam = this.camera?.position
     if (cam) windDrift(cam.x, cam.y, cam.z, this.wind)
     this.ambient.update(dt, level, dim, this.wind, liquidWaves(LAVA_BODY), this.seaIsLava && !this.sampler.data.settings.dry)
+    const nowSec = weatherTime()
+    const gState = this.flowsAreLava ? sampleMagmaGeyser(this.sampler.data, nowSec) : null
+    if (gState) {
+      const gx = nearestImage(gState.x, cam?.x ?? 0, this.sampler.data.size)
+      const gz = nearestImage(gState.z, cam?.z ?? 0, this.sampler.data.size)
+      this.geyser.update(gState, gx, gz, dim, this.wind, nowSec)
+    } else {
+      this.geyser.update(null, 0, 0, dim, this.wind, nowSec)
+    }
   }
 
   private clear(): void {
@@ -406,6 +533,7 @@ export class Volcanics implements System {
   dispose(): void {
     this.clear()
     this.mist.clear()
+    this.geyser.dispose()
     this.fallMaterial.dispose()
     this.bed?.texture.dispose()
     this.emitters.dispose()
