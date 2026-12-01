@@ -76,7 +76,8 @@ const buggyTopSpeed = async () => {
   b.input.y = 1
   const trace: number[] = []
   bed.run(90, () => trace.push(buggy.speed(b)))
-  return settle(trace, FIXED_DT)
+  const i = trace.findIndex((s) => s >= 100 / 3.6)
+  return { ...settle(trace, FIXED_DT), to100: i >= 0 ? (i + 1) * FIXED_DT : Infinity }
 }
 
 /** Up to `v0` m/s under throttle, then brakes: metres and seconds to under 0.5 m/s. */
@@ -537,9 +538,9 @@ async function buggyOnWater(): Promise<Figure[]> {
 // ---- Hovercraft ----------------------------------------------------------------------
 
 /**
- * Full throttle from rest on the flat for 60 s: the glide speed it settles at, and the body's mass.
- * Its glide is a constant thrust against linear drag, so it settles at hover.thrust / (mass *
- * hover.drag) (Hovercraft.ts); the instrument scale reads that relation (instrumentScales.ts).
+ * Full throttle from rest on the flat for 150 s: the speed it settles at, and the body's mass.
+ * Its air drag is set so full thrust balances it at hover.topSpeed (Hovercraft.ts); the
+ * instrument scale reads that setting (instrumentScales.ts).
  */
 const hoverTopSpeed = async () => {
   const bed = await makeBed()
@@ -548,14 +549,14 @@ const hoverTopSpeed = async () => {
   bed.run(2)
   h.input.y = 1
   const trace: number[] = []
-  bed.run(60, () => { const v = h.body.linvel(); trace.push(Math.hypot(v.x, v.z)) })
+  bed.run(150, () => { const v = h.body.linvel(); trace.push(Math.hypot(v.x, v.z)) })
   return { ...settle(trace, FIXED_DT), mass: h.body.mass() }
 }
 /**
  * Full throttle from rest 20 m before the foot of an endless straight ramp of `deg` degrees, for
- * 40 s. The ramp is both the terrain's height (the glide samples it) and a collider (the raw
- * controller casts rays at it). Returns the horizontal speed over the last 5 s, with its sign
- * uphill (negative when it slides back), and the height gained.
+ * 40 s. The ramp is both the terrain's height (the pads look at it) and a collider (the hull
+ * meets it). Returns the horizontal speed over the last 5 s, with its sign uphill (negative when
+ * it slides back), the height gained, and whether it ever slid back 5 m from its highest point.
  */
 const hoverClimb = async (deg: number) => {
   const bed = await makeBed(), a = deg * THREE.MathUtils.DEG2RAD, t = Math.tan(a), L = 4000
@@ -572,23 +573,164 @@ const hoverClimb = async (deg: number) => {
   const zs: number[] = []
   bed.run(40, () => zs.push(h.body.translation().z))
   const back = Math.round(5 / FIXED_DT)
-  return { speed: (zs[zs.length - 1 - back] - zs[zs.length - 1]) / 5, gained: h.body.translation().y - y0 }
+  // Sliding back to the flat and charging again looks like climbing in the last 5 s; it is not.
+  let best = Infinity, slid = false
+  for (const z of zs) { best = Math.min(best, z); if (z > best + 5) slid = true }
+  return { speed: (zs[zs.length - 1 - back] - zs[zs.length - 1]) / 5, gained: h.body.translation().y - y0, slid }
 }
-/** The steepest ramp, to half a degree, on which full throttle is still climbing at 0.5 m/s or more after 40 s. */
+/** The steepest ramp, to half a degree, that full throttle climbs without sliding back and is still climbing at 0.5 m/s after 40 s. */
 const hoverMaxGrade = async () => {
   let lo = 0, hi = 70
-  while (hi - lo > .5) { const mid = (lo + hi) / 2; if ((await at(() => hoverClimb(mid))).speed >= .5) lo = mid; else hi = mid }
+  while (hi - lo > .5) { const mid = (lo + hi) / 2, c = await at(() => hoverClimb(mid)); if (c.speed >= .5 && !c.slid) lo = mid; else hi = mid }
   return lo
+}
+/** Nose-up pitch of a body in degrees (forward is -Z). */
+const pitchOf = (v: { body: { rotation(): THREE.QuaternionLike } }) => Math.asin(THREE.MathUtils.clamp(new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion().copy(v.body.rotation())).y, -1, 1)) * THREE.MathUtils.RAD2DEG
+/** Right-side-up roll of a body in degrees. */
+const rollOf = (v: { body: { rotation(): THREE.QuaternionLike } }) => Math.asin(THREE.MathUtils.clamp(new THREE.Vector3(1, 0, 0).applyQuaternion(new THREE.Quaternion().copy(v.body.rotation())).y, -1, 1)) * THREE.MathUtils.RAD2DEG
+const upOf = (v: { body: { rotation(): THREE.QuaternionLike } }) => new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion().copy(v.body.rotation())).y
+const flatSpeed = (v: { body: { linvel(): THREE.Vector3Like } }) => { const l = v.body.linvel(); return Math.hypot(l.x, l.z) }
+
+/**
+ * Pitch under the controls on the flat: the most nose-down (negative) in the first 3 s of full
+ * throttle from rest, the seconds to 100 km/h, then the most nose-up in the first 3 s of full
+ * brakes from 30 m/s (or its top speed, if lower).
+ */
+const hoverPitch = async () => {
+  const bed = await makeBed()
+  const h = bed.add(new Hovercraft(bed.game, bed.terrain, new THREE.Vector3(0, 3, 0), 0))
+  h.isLocal = false
+  bed.run(3)
+  const rest = pitchOf(h)
+  h.input.y = 1
+  let throttle = 0, t = 0, to100 = Infinity
+  bed.run(3, () => { t += FIXED_DT; throttle = Math.min(throttle, pitchOf(h) - rest); if (to100 === Infinity && flatSpeed(h) >= 100 / 3.6) to100 = t })
+  for (let i = 0; i < 3000 && flatSpeed(h) < 30; i++) { bed.run(FIXED_DT); t += FIXED_DT; if (to100 === Infinity && flatSpeed(h) >= 100 / 3.6) to100 = t }
+  h.input.y = 0; h.input.brakes = true
+  let brake = 0
+  bed.run(3, () => { brake = Math.max(brake, pitchOf(h) - rest) })
+  return { throttle, brake, to100 }
+}
+/**
+ * Full throttle straight across rolling ground (bumps up to 0.6 m high, 5 to 11 m apart) for
+ * 20 s: the spread (standard deviation) of pitch and roll over the last 15 s, in degrees.
+ */
+const hoverRough = async (launch = 0) => {
+  const bed = await makeBed()
+  bed.terrain.heightAt = (x, z) => .6 + .35 * Math.sin(x / 1.7) * Math.sin(z / 2.3) + .25 * Math.sin(z / 1.9 + x / 3.1)
+  const h = bed.add(new Hovercraft(bed.game, bed.terrain, new THREE.Vector3(0, 4, 0), 0))
+  h.isLocal = false
+  bed.run(2)
+  h.input.y = 1
+  // Launched along its nose at `launch` m/s, so the spread is measured at that speed.
+  if (launch) h.body.setLinvel({ x: 0, y: 0, z: -launch }, true)
+  const p: number[] = [], r: number[] = [], s: number[] = []
+  let t = 0, high = 0, least = 1
+  bed.run(20, () => {
+    t += FIXED_DT
+    if (t > 5) {
+      p.push(pitchOf(h)); r.push(rollOf(h)); s.push(flatSpeed(h))
+      const at = h.body.translation(); high = Math.max(high, at.y - bed.terrain.heightAt(at.x, at.z)); least = Math.min(least, upOf(h))
+    }
+  })
+  const sd = (a: number[]) => { const m = a.reduce((x, y) => x + y, 0) / a.length; return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / a.length) }
+  return { pitch: sd(p), roll: sd(r), speed: s.reduce((x, y) => x + y, 0) / s.length, high, least, finite: [p, r].every(a => a.every(Number.isFinite)) }
+}
+/**
+ * Round a 40 m radius circle on the flat for 40 s, steering for a point 12 m ahead on it, at full
+ * throttle unless it has run more than 1.5 m wide (then off throttle, and brakes past 4 m above 8 m/s): the
+ * mean speed over the last 20 s and how far off the line it ran on average, in metres.
+ */
+const hoverCorner = async (R = 40) => {
+  const bed = await makeBed()
+  const h = bed.add(new Hovercraft(bed.game, bed.terrain, new THREE.Vector3(0, 3, 0), 0))
+  h.isLocal = false
+  bed.run(2)
+  // The circle's centre is to the right of the start; the craft goes round clockwise seen from above.
+  const cx = R, cz = 0
+  const speeds: number[] = [], errors: number[] = []
+  let t = 0
+  const q = new THREE.Quaternion(), f = new THREE.Vector3()
+  bed.run(40, () => {
+    t += FIXED_DT
+    const p = h.body.translation(), dx = p.x - cx, dz = p.z - cz, r = Math.hypot(dx, dz)
+    const a = Math.atan2(dz, dx) - 12 / R
+    const tx = cx + R * Math.cos(a), tz = cz + R * Math.sin(a)
+    q.copy(h.body.rotation()); f.set(0, 0, -1).applyQuaternion(q)
+    const ux = tx - p.x, uz = tz - p.z, err = Math.atan2(f.x * uz - f.z * ux, f.x * ux + f.z * uz)
+    h.input.x = THREE.MathUtils.clamp(err / .35, -1, 1)
+    h.input.y = r - R > 1.5 ? 0 : 1
+    h.input.brakes = r - R > 4 && flatSpeed(h) > 8
+    if (t > 20) { speeds.push(flatSpeed(h)); errors.push(Math.abs(r - R)) }
+  })
+  const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length
+  return { speed: mean(speeds), off: mean(errors) }
+}
+/**
+ * Off a 30 m cliff: full throttle from 150 m back on a plateau (a collider and the terrain's
+ * height), throttle off at the edge. Speed at the edge, the most nose-down pitch and the least
+ * upright it reached in the 4 s after the edge, its peak pitch rate, and, 10 s after the edge,
+ * how upright it rests (1 level) and its height above the ground below.
+ */
+const hoverCliff = async () => {
+  const bed = await makeBed(), edge = -40, drop = 30
+  bed.terrain.heightAt = (_x, z) => (z > edge ? drop : 0)
+  bed.game.world.createCollider(RAPIER.ColliderDesc.cuboid(200, drop / 2, 200).setTranslation(0, drop / 2, edge + 200).setFriction(1).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  const h = bed.add(new Hovercraft(bed.game, bed.terrain, new THREE.Vector3(0, drop + 3, edge + 150), 0))
+  h.isLocal = false
+  bed.run(2)
+  h.input.y = 1
+  for (let i = 0; i < 3000 && h.body.translation().z > edge; i++) bed.run(FIXED_DT)
+  const speed = flatSpeed(h)
+  h.input.y = 0
+  let pitch = 0, least = 1, rate = 0, t = 0, finite = true
+  bed.run(10, () => {
+    t += FIXED_DT
+    const w = h.body.angvel(), p = h.body.translation()
+    finite &&= [p.x, p.y, p.z, w.x, w.y, w.z].every(Number.isFinite)
+    if (t <= 4) { pitch = Math.min(pitch, pitchOf(h)); least = Math.min(least, upOf(h)); rate = Math.max(rate, Math.hypot(w.x, w.z)) }
+  })
+  const p = h.body.translation()
+  return { speed, pitch, least, rate, up: upOf(h), height: p.y - bed.terrain.heightAt(p.x, p.z), finite }
 }
 async function hovercraftReport(): Promise<VehicleReport> {
   const top = await at(hoverTopSpeed)
+  // The owner on v26.11.3009 (issue 98): slower to accelerate than the buggy, a somewhat higher top speed.
+  const car = await atWorld(buggyTopSpeed)
   const detail = [fig('Body mass', 'kg', top.mass)]
+  const pitch = await at(hoverPitch)
+  detail.push(fig('0 to 100 km/h, full throttle on the flat', 's', pitch.to100))
+  detail.push(fig('Buggy (its defaults) for comparison: top speed on the flat', 'm/s', car.top))
+  detail.push(fig('Buggy (its defaults) for comparison: 0 to 100 km/h', 's', car.to100))
+  detail.push(fig('Buggy (its defaults) for comparison: to 95% of top', 's', car.toTop))
+  detail.push(fig('Top speed over the buggy\'s', 'ratio', (top.top ?? NaN) / car.top))
+  detail.push(fig('Pitch, full throttle from rest: most nose-down in 3 s', 'deg', pitch.throttle))
+  detail.push(fig('Pitch, full brakes from 30 m/s: most nose-up in 3 s', 'deg', pitch.brake))
+  const rough = await at(() => hoverRough())
+  detail.push(fig('Rolling ground at full throttle: pitch spread (sd)', 'deg', rough.pitch))
+  detail.push(fig('Rolling ground at full throttle: roll spread (sd)', 'deg', rough.roll))
+  const fast = await at(() => hoverRough(top.top * .95))
+  detail.push(fig('Rolling ground launched at 95% of top speed: mean speed held', 'm/s', fast.speed))
+  detail.push(fig('Rolling ground at 95% of top: pitch spread (sd)', 'deg', fast.pitch))
+  detail.push(fig('Rolling ground at 95% of top: roll spread (sd)', 'deg', fast.roll))
+  detail.push(fig('Rolling ground at 95% of top: highest the hull rose above the ground', 'm', fast.high))
+  detail.push(fig('Rolling ground at 95% of top: least upright (1 level)', '', fast.least))
+  const corner = await at(() => hoverCorner(40))
+  detail.push(fig('40 m radius circle: mean speed held', 'm/s', corner.speed))
+  detail.push(fig('40 m radius circle: mean distance off the line', 'm', corner.off))
   for (const deg of [10, 20, 30]) {
     const c = await at(() => hoverClimb(deg))
     detail.push(fig(`Full throttle up a ${deg} degree ramp: speed after 40 s (horizontal, uphill)`, 'm/s', c.speed))
     detail.push(fig(`Full throttle up a ${deg} degree ramp: height gained in 40 s`, 'm', c.gained))
   }
-  detail.push(fig('Steepest ramp still climbed at 0.5 m/s after 40 s', 'deg', await hoverMaxGrade()))
+  detail.push(fig('Steepest ramp climbed without sliding back, still at 0.5 m/s after 40 s', 'deg', await hoverMaxGrade()))
+  const cliff = await at(hoverCliff)
+  detail.push(fig('Off a 30 m cliff: speed at the edge', 'm/s', cliff.speed))
+  detail.push(fig('Off a 30 m cliff: most nose-down pitch in 4 s', 'deg', cliff.pitch))
+  detail.push(fig('Off a 30 m cliff: least upright in 4 s (1 level, below 0 inverted)', '', cliff.least))
+  detail.push(fig('Off a 30 m cliff: peak pitch and roll rate', 'rad/s', cliff.rate))
+  detail.push(fig('Off a 30 m cliff: upright 10 s after the edge', '', cliff.up))
+  detail.push(fig('Off a 30 m cliff: height above the ground 10 s after the edge', 'm', cliff.height))
   return { summary: { ...NO_SUMMARY, topSpeed: finite(top.top), toTop: finite(top.toTop) }, detail }
 }
 
@@ -603,7 +745,7 @@ const vehicles: Record<string, { run: () => Promise<VehicleReport>; presets: rea
   },
   hovercraft: {
     run: hovercraftReport, presets: HOVER_PRESETS,
-    how: 'Top speed: full throttle from rest on the flat, gliding (thrust against drag). Climbing: full throttle from rest up a straight ramp for 40 s. Braking and turn radius are not measured yet.',
+    how: 'Top speed: full throttle from rest on the flat. Pitch: full throttle from rest, then full brakes from 30 m/s. Rolling ground: bumps up to 0.6 m. Circle: steering for a point 12 m ahead on a 40 m radius. Climbing: full throttle from rest up a straight ramp for 40 s. Cliff: off a 30 m drop, throttle off at the edge. Braking distance and turn radius are not measured yet.',
   },
   'hovercraft liquids': {
     run: async () => ({ summary: NO_SUMMARY, detail: await liquids('hovercraft') }), presets: [{ name: 'default', description: '', values: {} }],

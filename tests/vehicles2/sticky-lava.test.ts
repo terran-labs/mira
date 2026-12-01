@@ -7,6 +7,7 @@ import {waterSinking} from '../../src/vehicles/buoyancy'
 import {Jet} from '../../src/vehicles/Jet'
 import {Hovercraft} from '../../src/vehicles/Hovercraft'
 import {Tank} from '../../src/vehicles/Tank'
+import {REST_HEIGHT} from '../../src/vehicles/Vehicle'
 import {harness} from './harness'
 beforeAll(initPhysics)
 afterEach(()=>{for(const p of params.all())params.set(p.def.id,p.def.default)})
@@ -15,7 +16,6 @@ const kinds=[Jet,Hovercraft,Tank]
 describe('indestructible viscous lava',()=>{
  it.each(kinds)('%s does not skim, and its own power gets it out',Kind=>{
   const h=harness();h.terrain.liquidHeightAt=()=>4;h.terrain.liquidKindAt=()=> 'lava'
-  if(Kind===Hovercraft)params.set('hover.assist',0)
   // The jet gives no lift (its throttle is lift); the others drive ahead.
   const v=new Kind(h.game,h.terrain,new T.Vector3(0,3.5,0));v.isLocal=false;v.input.y=1;v.input.z=Kind===Jet?0:1
   v.body.setLinvel({x:0,y:0,z:-30},true)
@@ -44,7 +44,8 @@ describe('indestructible viscous lava',()=>{
   params.set('jet.hoverHold',1)
   for(const Kind of [Hovercraft,Jet]){
    const h=harness();h.terrain.liquidHeightAt=()=>4;h.terrain.liquidKindAt=()=> 'lava'
-   const v=new Kind(h.game,h.terrain,new T.Vector3(0,12,0));v.isLocal=false;h.step(v,100)
+   // The hovercraft starts riding on its pads: dropped 8 m it would plunge in, as a heavy landing on a liquid does.
+   const v=new Kind(h.game,h.terrain,new T.Vector3(0,Kind===Hovercraft?4+REST_HEIGHT.hovercraft:12,0));v.isLocal=false;h.step(v,100)
    expect(v.lavaDepth).toBe(0);expect(v.stuck).toBe(false);expect(v.liquidState.heat).toBe(0)
    v.dispose();h.world.free()
   }

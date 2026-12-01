@@ -115,6 +115,8 @@ export const JET_PRESETS = definePresets('Jet', [
  * roam camera; -1 swaps them. The owner asked for these keys on 15 November 2026.
  */
 export const JET_LIFT_KEYS: 1 | -1 = 1
+/** Seconds between two taps of E or Q that latch the flight throttle at full or idle. */
+export const jetDoubleTap = defineParam<number>({ id: 'jet.doubleTap', label: 'Throttle latch double-tap window (s)', group: 'Jet', scope: 'client', default: .3, min: .15, max: .6, step: .01 })
 const clamp = THREE.MathUtils.clamp
 const lerp = (a:number,b:number,t:number)=>THREE.MathUtils.lerp(a,b,clamp(t,0,1))
 /** Hover self-righting torque per degree of tilt per kg, with a small-angle floor. */
@@ -230,11 +232,34 @@ export class Jet extends Vehicle {
    * keys are read directly and their yaw is taken back out. The input is rewritten in place:
    * what is sent to other players is then what this jet flew.
    */
-  private liftKeys():void {
+  /**
+   * Flight throttle latched by a double tap (owner, 30 November 2026): E twice holds full
+   * throttle, Q twice holds idle, and a single tap of either lets go, so releasing the key
+   * returns to the neutral half throttle as before. null when nothing is latched.
+   */
+  private throttleLatch:1|0|null=null
+  private readonly tapAt={KeyE:-Infinity,KeyQ:-Infinity}
+  /** Seconds of this jet's own steps, for telling a double tap from two slow ones. */
+  private tapClock=0
+  private readonly tapHeld={KeyE:false,KeyQ:false}
+  private liftKeys(dt=0):void {
     const held=(this.game.input as {held?:(code:string)=>boolean}).held
     if(!held) return
     const up=held.call(this.game.input,'KeyE'),down=held.call(this.game.input,'KeyQ')
-    if(!up&&!down) return
+    const now=(this.tapClock+=dt)
+    for(const [code,isDown] of [['KeyE',up],['KeyQ',down]] as const){
+      if(isDown&&!this.tapHeld[code]){
+        // A press: the second within the window latches, any other press lets go.
+        this.throttleLatch=!this.hoverMode&&now-this.tapAt[code]<=jetDoubleTap.value?(code==='KeyE'?1:0):null
+        this.tapAt[code]=this.throttleLatch===null?now:-Infinity
+      }
+      this.tapHeld[code]=isDown
+    }
+    if(this.hoverMode||this.zorbed)this.throttleLatch=null
+    if(!up&&!down){
+      if(this.throttleLatch!==null){this.input.w=0;this.input.z=this.throttleLatch}
+      return
+    }
     // With either key down the shared yaw axis holds only their value, never the gamepad's.
     this.input.w=0
     this.input.z=clamp(this.input.z+JET_LIFT_KEYS*((up?1:0)-(down?1:0)),-1,1)
@@ -243,7 +268,8 @@ export class Jet extends Vehicle {
   /** Resolve the human's neutral command before smoothing and replication. Pilots own theirs. */
   private neutralThrottle():void {
     if(!this.hoverMode&&this.input.z>0&&!this.object.userData.materializing)this.holdReleased=false
-    if(!this.isLocal||this.hoverMode||this.zorbed||this.input.z!==0||this.input.brakes||
+    // A latched idle (Q twice) is a real zero, not hands off.
+    if(!this.isLocal||this.hoverMode||this.zorbed||this.input.z!==0||this.input.brakes||this.throttleLatch!==null||
       this.game.input.suspended||this.object.userData.autopilot||this.object.userData.materializing||
       this.body.isKinematic()||this.holdReleased)return
     // Opposing held throttle keys mean an intentional zero, not hands off.
@@ -270,7 +296,7 @@ export class Jet extends Vehicle {
     // A hold written last step and not replaced since (a vehicle nobody re-polled) is no command.
     if(this.input.z===this.heldThrottle)this.input.z=0
     this.heldThrottle=NaN
-    if(this.isLocal) this.liftKeys()
+    if(this.isLocal) this.liftKeys(dt)
     this.neutralThrottle()
     this.wingsOpen=!this.hoverMode
     // Vhicl.cs 269 smooths all four axes at fixedDeltaTime * 10.

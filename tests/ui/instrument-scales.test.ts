@@ -33,9 +33,7 @@ it('reads the jet from its drag and thrust: more drag, slower; more thrust, fast
   expect(jetTopSpeed(0.0001, 2)).toBe(SPEED_CAP)
 })
 
-it('reads the hovercraft from its thrust and glide drag, and the cap without glide assistance', () => {
-  const base = hoverTopSpeed(300, 0.2, 1)
-  expect(hoverTopSpeed(300, 0.4, 1)).toBeCloseTo(base / 2, 6)
-  expect(hoverTopSpeed(450, 0.2, 1)).toBeCloseTo(base * 1.5, 6)
-  expect(hoverTopSpeed(300, 0.2, 0)).toBe(SPEED_CAP)
+it('reads the hovercraft from its top speed setting, under the cap', () => {
+  expect(hoverTopSpeed(30)).toBe(30)
+  expect(hoverTopSpeed(1e4)).toBe(SPEED_CAP)
 })

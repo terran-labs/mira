@@ -3178,6 +3178,8 @@ export class Shell implements System {
     const entries = on ? helpEntries({
       kind: vehicle!.kind, touch, locked, zorbed: Boolean(vehicle!.zorbed), flight: this.game.input.state.special,
       canFlip: Boolean(vehicle!.canFlip), sunk: this.sunk, liftOff: this.liftOffUntil > 0,
+      // Slow (under 8 m/s) and within 12 m of the ground in hover mode: Space to fly.
+      toFly: this.telemetry.speed < 8 && this.telemetry.altitude < 12,
       jetIntro: jetTouch && this.jetIntro.pending(dt, !this.element.classList.contains('is-panels')),
     }) : []
     this.help.update(entries, touch || locked ? 'drum' : 'column', now)

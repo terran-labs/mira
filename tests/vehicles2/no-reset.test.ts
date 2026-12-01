@@ -27,18 +27,12 @@ afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.defau
 /** A pool 20 m deep over flat ground: deep enough that nothing touches the bed while floating. */
 const SURFACE = 20
 
-/**
- * Every non-physics write of the vehicle's position, with what made it. The hovercraft's hull
- * guard is part of how it glides: it keeps the hull a few tenths of a metre clear of the
- * surface each step, so a correction under a metre from it is its own handling, not a move.
- */
+/** Every non-physics write of the vehicle's position, with what made it. */
 function watchWrites(v: Vehicle): string[] {
   const writes: string[] = []
   const set = v.body.setTranslation.bind(v.body)
   v.body.setTranslation = (p, wake) => {
-    const at = new Error().stack?.split('\n')[2]?.trim() ?? 'setTranslation', was = v.body.translation()
-    const glide = at.includes('Hovercraft.postPhysics') && Math.hypot(p.x - was.x, p.y - was.y, p.z - was.z) < 1
-    if (!glide) writes.push(at)
+    writes.push(new Error().stack?.split('\n')[2]?.trim() ?? 'setTranslation')
     set(p, wake)
   }
   const teleport = v.teleport.bind(v)

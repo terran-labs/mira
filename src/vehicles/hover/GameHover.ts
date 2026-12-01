@@ -20,10 +20,12 @@ export const hoverGlowStrength = defineParam<number>({ id: 'hover.glowStrength',
 export const hoverLiftStrength = defineParam<number>({ id: 'hover.liftStrength', label: 'Hover pad field strength', group: 'Hovercraft', scope: 'world', default: .6, min: 0, max: 2, step: .05 })
 /**
  * The pads flare as they push off the ground (the owner on v26.11.3006: "animate more when
- * they're actively pushing off of terrain"). Each pad's effort, from how far it sits below its
- * resting height and how hard the cushion is working (Hovercraft.update), times the response
- * is how much brighter it glows, how much further its rings bob and how deeply it pulses, at the
- * pulse rate. Smoothing is the time a flare takes to build; it settles three times slower.
+ * they're actively pushing off of terrain"; on v26.11.3007: "I want to see the repulsor pads
+ * working harder"). Each pad's effort is the force its repulsor pushed on the last physics step
+ * against its share of the craft's weight (Hovercraft.update): 0 holding its share, 1 pushing
+ * twice that, negative (dimmer) carrying less, as off a cliff. Times the response, that is how
+ * much brighter it glows, how much further its rings bob and how deeply it pulses, at the pulse
+ * rate. Smoothing is the time a flare takes to build; it settles three times slower.
  */
 export const hoverPadResponse = defineParam<number>({ id: 'hover.padResponse', label: 'Hover pad push response', group: 'Hovercraft', scope: 'world', default: 1.4, min: 0, max: 4, step: .05 })
 export const hoverPadSmoothing = defineParam<number>({ id: 'hover.padSmoothing', label: 'Hover pad push smoothing (s)', group: 'Hovercraft', scope: 'world', default: .12, min: .02, max: 1, step: .01 })
@@ -36,7 +38,12 @@ export const hoverPadPulse = defineParam<number>({ id: 'hover.padPulse', label: 
 export const hoverThrustEase = defineParam<number>({ id: 'hover.thrustEase', label: 'Rear thrust ease, intensity (s)', group: 'Hovercraft', scope: 'world', default: .3, min: 0, max: 1.5, step: .02 })
 export const hoverVectorEase = defineParam<number>({ id: 'hover.vectorEase', label: 'Rear thrust ease, direction (s)', group: 'Hovercraft', scope: 'world', default: .25, min: 0, max: 1.5, step: .02 })
 
-export const hoverLiftReach = defineParam<number>({ id: 'hover.liftReach', label: 'Hover pad field depth (m)', group: 'Hovercraft', scope: 'world', default: .38, min: .12, max: 1.2, step: .02 })
+/**
+ * Ring height: how far below the pads the maglev field and its rings reach, metres. 0.38 until
+ * v26.11.3007; lowered so the rings hug the body as a field effect (the owner, issue 98: "not
+ * just like donuts hovering in the air").
+ */
+export const hoverLiftReach = defineParam<number>({ id: 'hover.liftReach', label: 'Hover ring height below the pads (m)', group: 'Hovercraft', scope: 'world', default: .2, min: .08, max: 1.2, step: .02 })
 /** The rings' drift down the pad fields, rings per second. 0 since the rings bob instead (issue 9). */
 export const hoverRingSpeed = defineParam<number>({ id: 'hover.ringSpeed', label: 'Hover pad field pulse speed', group: 'Hovercraft', scope: 'world', default: 0, min: 0, max: 4, step: .05 })
 /**
@@ -48,7 +55,7 @@ export const hoverRingSpeed = defineParam<number>({ id: 'hover.ringSpeed', label
  */
 export const hoverRingBobRate = defineParam<number>({ id: 'hover.ringBobRate', label: 'Hover ring bob rate (per s)', group: 'Hovercraft', scope: 'world', default: .7, min: 0, max: 3, step: .05 })
 export const hoverRingBobSpread = defineParam<number>({ id: 'hover.ringBobSpread', label: 'Hover ring bob rate spread', group: 'Hovercraft', scope: 'world', default: .6, min: 0, max: 1, step: .05 })
-export const hoverRingBobAmount = defineParam<number>({ id: 'hover.ringBobAmount', label: 'Hover ring bob distance', group: 'Hovercraft', scope: 'world', default: .2, min: 0, max: .3, step: .01 })
+export const hoverRingBobAmount = defineParam<number>({ id: 'hover.ringBobAmount', label: 'Hover ring bob distance', group: 'Hovercraft', scope: 'world', default: .12, min: 0, max: .3, step: .01 })
 export const hoverRingBobSeed = defineParam<number>({ id: 'hover.ringBobSeed', label: 'Hover ring bob seed', group: 'Hovercraft', scope: 'world', default: 1, min: 0, max: 99, step: 1 })
 
 /** Lift-pad oval semi-axes tucked cleanly inside Lowwing's four dark pad recesses, metres. */
@@ -126,8 +133,6 @@ export class GameHover {
     this.levels.forEach((h, i) => { h.object.visible = i === level })
   }
   get detail(): 0 | 1 | 2 { return this.level }
-  /** The pads' height in the craft's frame: at rest they hang this far above the glide's clearance. */
-  get padRest(): number { return this.liftPorts.reduce((y, p) => y + p.y, 0) / Math.max(1, this.liftPorts.length) }
 
   /**
    * The exhaust's look and levels. Lift effort grows with throttle; the rings reach the ground
@@ -141,7 +146,7 @@ export class GameHover {
     // Four compact pad fields sit directly under the hover pads and compress gently near terrain.
     const near = Math.max(0, Math.min(1, 1 - (ground - 1) / 3))
     const designed = HOVER_SHAPE.port * PORT_RX
-    const reach = Math.min(hoverLiftReach.value, Math.max(.12, ground * .65)) / designed
+    const reach = Math.min(hoverLiftReach.value, Math.max(.08, ground * .65)) / designed
     const portStrength = (.45 + .45 * throttle) * (.65 + .35 * near) * hoverLiftStrength.value * running
     this.plume.setLevels(rearLength, rearStrength, reach, portStrength)
   }
@@ -159,7 +164,8 @@ export class GameHover {
     this.plume.setVector(0, yaw, 0)
     const pads = this.pads
     for (let i = 0; i < 4; i++) {
-      const target = running ? (push?.[i] ?? 0) * hoverPadResponse.value : 0
+      // Effort beyond holding its share is scaled by the response; a pad carrying less dims, never below -0.7.
+      const p = push?.[i] ?? 0, target = running ? Math.max(-.7, p > 0 ? p * hoverPadResponse.value : p) : 0
       const time = hoverPadSmoothing.value * (target > pads[i] ? 1 : 3)
       if (step > 0) pads[i] += (target - pads[i]) * (1 - Math.exp(-step / time))
     }

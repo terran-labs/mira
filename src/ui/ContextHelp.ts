@@ -58,6 +58,8 @@ export interface HelpState {
   readonly liftOff: boolean
   /** Touch: the jet's first-use list is still to be seen on this device. */
   readonly jetIntro: boolean
+  /** A jet hovering slowly near the ground, where Space (flight mode) is what gets it going. */
+  readonly toFly?: boolean
 }
 
 /** E up and Q down, as Jet.ts JET_LIFT_KEYS (1) sets them; not imported, to keep the jet out of the HUD's bundle. */
@@ -65,7 +67,7 @@ const UP = 'E', DOWN = 'Q'
 
 /** The jet's keys on a keyboard, in order. Pull back (S) is nose up in flight (Input.poll: y is W minus S). */
 export const JET_KEYS: readonly { caps: readonly string[]; hover: string; flight: string }[] = [
-  { caps: [UP, DOWN], hover: 'Up / down', flight: 'Thrust / idle' },
+  { caps: [UP, DOWN], hover: 'Up / down', flight: 'Thrust / idle, tap twice to hold' },
   { caps: ['W', 'S'], hover: 'Forward / back', flight: 'Dive / pull up' },
   { caps: ['A', 'D'], hover: 'Turn', flight: 'Bank' },
   { caps: ['Shift'], hover: 'Brake', flight: 'Brake' },
@@ -89,6 +91,9 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (jet && s.touch && s.jetIntro) JET_TOUCH.forEach((row, i) => out.push({ id: `jet.touch.${i}`, kind: 'keys', priority: 10 + i, caps: row.caps, text: row[mode], action: 'dismiss' }))
   if (s.liftOff && s.kind === 'jet') out.push({ id: 'liftoff', kind: 'prompt', priority: 20, caps: [s.touch ? 'THR +' : UP], text: 'Hold to lift off' })
   // A key names nothing by itself, so its words say what it is; a thumb button already does.
+  // Owner, 30 November 2026: a slow jet hovering near the ground gets "Space to fly", styled and
+  // placed as the Zorb prompt is.
+  if (s.toFly && s.kind === 'jet' && !s.zorbed && !s.flight && !s.liftOff && !s.sunk) out.push({ id: 'fly', kind: 'prompt', priority: 21, caps: [s.touch ? 'MODE' : 'Space'], text: 'To fly' })
   if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: [s.touch ? 'ZORB' : 'X'], text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: [s.touch ? 'WINGS' : 'Space'], text: s.touch ? 'Lift you out' : 'Wings lift you out' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: [s.touch ? 'FLIP' : 'U'], text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })

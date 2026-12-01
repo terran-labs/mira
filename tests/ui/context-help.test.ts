@@ -11,7 +11,7 @@ describe('contextual help', () => {
   it('lists the jet keys only while the cursor is free, in both modes', () => {
     expect(ids({})).toEqual(['jet.0', 'jet.1', 'jet.2', 'jet.3'])
     expect(ids({ locked: true })).toEqual([])
-    expect(helpEntries({ ...base, flight: true })[0].text).toBe('Thrust / idle')
+    expect(helpEntries({ ...base, flight: true })[0].text).toBe('Thrust / idle, tap twice to hold')
     expect(ids({ kind: 'buggy' })).toEqual([])
     expect(ids({ zorbed: true })).toEqual([])
   })
@@ -27,5 +27,19 @@ describe('contextual help', () => {
     expect(ids({ touch: true })).toEqual([])
     expect(helpEntries({ ...base, touch: true, jetIntro: true }).flatMap(e => e.caps)).toEqual(['THR +', 'THR −', 'MODE'])
     expect(helpEntries({ ...base, touch: true, kind: 'buggy', sunk: 'zorb', canFlip: true }).map(e => e.caps[0])).toEqual(['ZORB', 'FLIP'])
+  })
+})
+
+describe('Space to fly', () => {
+  // Owner, 30 November 2026: a slow jet hovering near the ground is told how to fly.
+  const base = { kind: 'jet', touch: false, locked: true, zorbed: false, flight: false, canFlip: false, sunk: null, liftOff: false, jetIntro: false } as const
+  it('shows for a slow hovering jet near the ground, as a prompt', () => {
+    const row = helpEntries({ ...base, toFly: true }).find(e => e.id === 'fly')
+    expect(row?.kind).toBe('prompt'); expect(row?.caps).toEqual(['Space'])
+  })
+  it('does not show in flight, sunk, or for other vehicles', () => {
+    expect(helpEntries({ ...base, toFly: true, flight: true }).some(e => e.id === 'fly')).toBe(false)
+    expect(helpEntries({ ...base, toFly: true, sunk: 'zorb' }).some(e => e.id === 'fly')).toBe(false)
+    expect(helpEntries({ ...base, toFly: true, kind: 'buggy' }).some(e => e.id === 'fly')).toBe(false)
   })
 })

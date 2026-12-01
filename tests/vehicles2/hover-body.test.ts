@@ -52,8 +52,7 @@ describe('the generated hovercraft body', () => {
     expect(half.x * 2).toBeCloseTo(size.x, 4); expect(half.z * 2).toBeCloseTo(size.z, 4)
     expect(centre.y + half.y).toBeCloseTo(s.bounds.max.y, 4)
     expect(centre.z).toBeCloseTo((s.bounds.min.z + s.bounds.max.z) / 2, 4)
-    // It glides at the usual clearance with the original's mass.
-    expect(v.body.translation().y).toBeCloseTo(2.5, 1)
+    // It has the original's mass.
     expect(v.body.mass()).toBeCloseTo(50)
     // Remote copies drop to the reduced model past 30 m and the silhouette past 120 m.
     const visible = () => s.levels.map(l => l.object.visible)

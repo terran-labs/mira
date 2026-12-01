@@ -175,9 +175,10 @@ describe('vehicles skipping on water', () => {
         coastFor(r, 25)
         expect(r.trace.every((s) => s.finite)).toBe(true)
         const end = r.trace[r.trace.length - 1]
-        // No longer planing, and slower than any planing could begin.
+        // No longer planing, and slower than any planing could begin. The hovercraft rides on its
+        // pads, clear of the water, and coasts on air drag alone, so only its planing is checked.
         expect(end.skipping).toBe(0)
-        expect(end.speed).toBeLessThan(skipMinSpeed.value)
+        if (kind !== 'hovercraft') expect(end.speed).toBeLessThan(skipMinSpeed.value)
       } finally { r.dispose() }
     }
   })

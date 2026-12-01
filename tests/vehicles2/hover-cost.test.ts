@@ -44,9 +44,8 @@ function drive(seed: number) {
     v.postPhysics(1 / 50); v.update(.02, .5); own += performance.now() - t
     if (i % 100 === 99) { const p = v.body.translation(), o = v.object.position; path.push(p.x, p.y, p.z, o.y) }
   }
-  const corrections = v.clearanceCorrections
   v.dispose(); h.world.free()
-  return { path, own, lookups, corrections }
+  return { path, own, lookups }
 }
 
 it('follows the recorded island path and reports its simulation cost', () => {
@@ -54,7 +53,7 @@ it('follows the recorded island path and reports its simulation cost', () => {
   // Warm run for timing; the first includes JIT warm-up.
   const second = drive(1)
   expect(second.path).toEqual(first.path)
-  if (process.env.HOVER_COST) console.log(`hover cost: ${(second.own / 1000 * 1000).toFixed(1)} us/step, ${second.lookups / 1000} height lookups/step, ${second.corrections} corrections`)
+  if (process.env.HOVER_COST) console.log(`hover cost: ${(second.own / 1000 * 1000).toFixed(1)} us/step, ${second.lookups / 1000} height lookups/step`)
   if (process.env.HOVER_PATH) console.log('hover path: ' + JSON.stringify(first.path.map(n => +n.toFixed(6))))
   expect(first.path.every(Number.isFinite)).toBe(true)
   // Four glide samples plus two coarse guard passes is 74; steep ground adds full passes.

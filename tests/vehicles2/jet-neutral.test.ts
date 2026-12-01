@@ -29,6 +29,8 @@ describe('human neutral flight throttle',()=>{
   try{
    h.keys.add('KeyE');h.step(h.v);expect(h.v.input.z).toBe(1)
    h.keys.clear();h.step(h.v);expect(h.v.input.z).toBe(.5)
+   // Half a second on, so the next E is not a double tap (that latches full throttle).
+   h.step(h.v,30)
    h.keys.add('KeyQ');h.step(h.v);expect(h.v.input.z).toBe(-1)
    h.keys.add('KeyE');h.step(h.v);expect(h.v.input.z).toBe(0)
    h.keys.clear();h.game.input.state.z=.25;h.step(h.v);expect(h.v.input.z).toBe(.25)
@@ -75,5 +77,34 @@ describe('human neutral flight throttle',()=>{
    jetNeutralThrottle.value=.3;h.step(h.v);expect(h.v.input.z).toBe(.3)
    jetNeutralThrottle.value=0;h.step(h.v);expect(h.v.input.z).toBe(0)
   }finally{jetNeutralThrottle.value=original;h.close()}
+ })
+})
+
+describe('throttle latch by double tap', ()=>{
+ // Owner, 30 November 2026: E twice holds full throttle, Q twice holds idle, one tap lets go.
+ const setup=()=>{
+  const h=harness(),v=new Jet(h.game,h.terrain,new Vector3(0,100,0))
+  v.isLocal=true;h.game.input.state.special=true
+  const keys=new Set<string>();h.game.input.held=code=>keys.has(code)
+  const tap=(code:string)=>{keys.add(code);h.step(v,2);keys.delete(code);h.step(v,2)}
+  return {...h,v,keys,tap,close(){v.dispose();h.world.free()}}
+ }
+ it('E twice holds full throttle; a single tap lets go back to neutral',()=>{
+  const h=setup()
+  try{
+   h.tap('KeyE');h.tap('KeyE');h.step(h.v,30);expect(h.v.input.z).toBe(1)
+   h.step(h.v,60);h.tap('KeyE');h.step(h.v,5);expect(h.v.input.z).toBe(.5)
+  }finally{h.close()}
+ })
+ it('Q twice holds idle, a real zero rather than neutral',()=>{
+  const h=setup()
+  try{
+   h.tap('KeyQ');h.tap('KeyQ');h.step(h.v,30);expect(h.v.input.z).toBe(0)
+   h.step(h.v,60);h.tap('KeyQ');h.step(h.v,5);expect(h.v.input.z).toBe(.5)
+  }finally{h.close()}
+ })
+ it('two slow taps do not latch',()=>{
+  const h=setup()
+  try{ h.tap('KeyE');h.step(h.v,60);h.tap('KeyE');h.step(h.v,5);expect(h.v.input.z).toBe(.5) }finally{h.close()}
  })
 })

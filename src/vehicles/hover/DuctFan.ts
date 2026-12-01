@@ -1,8 +1,16 @@
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { defineParam } from '../../../shared/params'
 
 /** A shallow rotor contained by the existing oval duct, with no new light or material. */
-export const DUCT_FAN = { blades: 7, radius: .095, idleSpeed: 3, throttleSpeed: 15 }
+export const DUCT_FAN = { blades: 7, radius: .095 }
+/**
+ * The duct fans' speed, revolutions per minute, idling and at full throttle (the owner on
+ * v26.11.3007, issue 98: about 800 at full throttle). Between them it follows the eased throttle.
+ */
+export const hoverFanIdleRpm = defineParam<number>({ id: 'hover.fanIdleRpm', label: 'Duct fan idle (rpm)', group: 'Hovercraft', scope: 'world', default: 120, min: 0, max: 600, step: 10 })
+export const hoverFanRpm = defineParam<number>({ id: 'hover.fanRpm', label: 'Duct fan at full throttle (rpm)', group: 'Hovercraft', scope: 'world', default: 800, min: 100, max: 3000, step: 10 })
+const RPM = Math.PI * 2 / 60
 let sharedGeometry: T.BufferGeometry | undefined
 
 function geometry(): T.BufferGeometry {
@@ -47,7 +55,8 @@ export class DuctFan {
 
   update(dt: number, throttle: number, running: boolean): void {
     if (!running) return
-    const speed = DUCT_FAN.idleSpeed + Math.max(0, Math.min(1, throttle)) * DUCT_FAN.throttleSpeed
+    const idle = hoverFanIdleRpm.value
+    const speed = (idle + Math.max(0, Math.min(1, throttle)) * (hoverFanRpm.value - idle)) * RPM
     this.phase = (this.phase + Math.max(0, Math.min(dt, .1)) * speed) % (Math.PI * 2)
     this.writePose()
   }
