@@ -95,6 +95,7 @@ import { announcedKind, needsRebuild } from './kinds'
 import { type BotMatchInfo, audibleVehicles, bodyAlive, hillHold, liveBots } from './bots'
 import { ShoveQueue, cleanShove, shoveFor } from './shove'
 import { nearestImage, wrapCoord, wrapDistance } from '../../shared/wrap'
+import { STACK_RADIUS, STACK_STEP_Y } from '../world/terrain/spawn'
 import { setWaterClock, waterTime } from '../world/water/seaWaves'
 import { RaceBridge, type RaceBots, type RacePresentation } from './races'
 import { RemoteArrivals } from './arrivals'
@@ -2193,10 +2194,24 @@ export class NetClient implements System {
         this.botKinds.clear()
         this.bounds.slot = msg.slot
         if (!this.everWelcomed) {
-          // Spread players out; on a reconnect, stay where we are.
-          const s = this.ctx.terrain.spawnPoint(msg.slot)
-          this.ctx.player.teleport(s.position, s.heading)
-          this.ctx.audio?.play('materialize', s.position)
+          // Enter at the planet's designated materialization point, stacking cleanly if occupied.
+          const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
+          const pos = pad.position.clone()
+          const occupants: { x: number; y: number; z: number }[] = []
+          for (const [id, r] of this.remotes) {
+            if (!this.shown(id)) continue
+            occupants.push(r.vehicle.body.translation())
+          }
+          for (const b of this.bots?.vehicles ?? []) occupants.push(b.body.translation())
+          const wrap = this.ctx.terrain.wrapSize
+          let highestY = -Infinity
+          for (const o of occupants) {
+            const dist = wrap ? wrapDistance(o.x, o.z, pos.x, pos.z, wrap) : Math.hypot(o.x - pos.x, o.z - pos.z)
+            if (dist < STACK_RADIUS && Number.isFinite(o.y) && o.y > highestY) highestY = o.y
+          }
+          if (highestY > -Infinity) pos.y = Math.max(pos.y, highestY + STACK_STEP_Y)
+          this.ctx.player.teleport(pos, pad.heading)
+          this.ctx.audio?.play('materialize', pos)
         }
         this.everWelcomed = true
         this.resendUnsent()

@@ -67,6 +67,7 @@ import { WaterEffects } from './world/water/WaterEffects'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
 import { setDayClock } from './world/sky/dayCycle'
+import { wrapHour } from './world/sky/skyMath'
 import { screenEdgesLine } from './ui/screenEdges'
 import { restoreHeadlightPreferences } from './vehicles/effects/headlights'
 import { sessionStore } from './core/safeStorage'
@@ -236,7 +237,7 @@ async function main(): Promise<void> {
     // ?post=off (core/flashSwitches.ts): the scene straight to the canvas, no post chain.
     game.setPostChain(flashSwitches.post === 'off' ? null : post)
 
-    const spawn = terrain.spawnPoint(0)
+    const spawn = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
     // The vehicle comes from ?vehicle=..., else the choice saved by the lobby, else the Mira buggy.
     const choice = saved ? { vehicleKind: saved.kind, bodyColor: saved.colors.body, accentColor: saved.colors.accent } : readVehicleChoice()
     if (saved) saveVehicleChoice(choice)
@@ -456,7 +457,7 @@ async function main(): Promise<void> {
   let perfFrom: { at: number; level: number } | null = null
   /** Where the location switch's changes go: the room joined now (set in join). */
   let shareTo: ((on: boolean) => void) | null = null
-  const join = () => {
+  const join = (entry?: { timeOfDay?: number }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }
     // Also restore after returning from an already joined galaxy menu.
@@ -491,11 +492,22 @@ async function main(): Promise<void> {
     joined = true
     // A public join goes to this planet's own public room, which starts as the planet's canonical
     // world (core/publicWorlds.ts); an occupied room's own world still replaces it on welcome.
+    const freshTime = !saved && !query.has('world') && !query.has('time') && !query.has('autoplay') ? entry?.timeOfDay : undefined
     const target = joinRoom(asked, currentPlanet().id)
     joinedRoom = target.room
+    let appliedPreset = false
     if (target.recipe) {
       const seed = canonicalSeed(target.recipe), nameSeed = canonicalNameSeed(target.recipe)
-      if (currentPlanet().id !== target.recipe || worldSeed.value !== seed || worldNameSeed.value !== nameSeed) applyPlanet(target.recipe, seed, { nameSeed, source: 'preset' })
+      if (currentPlanet().id !== target.recipe || worldSeed.value !== seed || worldNameSeed.value !== nameSeed) {
+        applyPlanet(target.recipe, seed, {
+          nameSeed, source: 'preset',
+          ...(freshTime !== undefined ? { timeOfDay: freshTime } : {}),
+        })
+        appliedPreset = true
+      }
+    }
+    if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
+      params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
     }
     const name = shell.playerName
     player.name = name
@@ -620,14 +632,17 @@ async function main(): Promise<void> {
     game.add(new ResumeSession({ game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room }, saved, network: connection, entrySearch: lobbyAddress.playURL().search }), 'Session resume')
   }
   shell.onPlay = join
-  shell.onSwitchPublicWorld = (recipe: string): boolean => {
+  shell.onSwitchPublicWorld = (recipe: string, timeOfDay?: number): boolean => {
     if (!joined || !sessionNetwork || !isDefaultRoom(joinedRoom)) return false
     const next = joinRoom(DEFAULT_ROOM, recipe)
     if (next.room === joinedRoom) return false
     joinedRoom = next.room
     lobbyAddress.showPlay(joinedRoom)
     sessionNetwork.switchRoom(next.room, () => {
-      applyPlanet(recipe, canonicalSeed(recipe), { nameSeed: canonicalNameSeed(recipe), source: 'preset' })
+      applyPlanet(recipe, canonicalSeed(recipe), {
+        nameSeed: canonicalNameSeed(recipe), source: 'preset',
+        ...(timeOfDay !== undefined ? { timeOfDay } : {}),
+      })
     })
     return true
   }

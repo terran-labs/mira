@@ -10,7 +10,8 @@ import { swapPlacement } from '../vehicles/swap'
 import type { Vehicle } from '../vehicles/Vehicle'
 import { BotBrain, isSafeGround, type BotMatch, type BotTerrain } from './BotBrain'
 import { BotRenderWarm } from './BotRenderWarm'
-import { botCount, botsKeepCount, fleet, spawnRadius } from './params'
+import { botCount, botsKeepCount, botsSpawnNearPlayer, fleet, spawnRadius } from './params'
+import { SPAWN_CLEARANCE, STACK_RADIUS, STACK_STEP_Y } from '../world/terrain/spawn'
 import { Daydream } from './Daydream'
 import { curveFactor, overHorizon } from '../world/curve'
 import { Mind } from './mind/Mind'
@@ -29,7 +30,7 @@ import type { Personality } from './mind/personality'
 
 /** The arrival effect (src/vehicles/effects/Materialize.ts), as far as bots use it. */
 export interface BotArrivalEffect {
-  begin(vehicle: Vehicle, options?: { at?: Vector3; heading?: number; hold?: boolean; holdSeconds?: number; carry?: { linvel: { x: number; y: number; z: number }; angvel: { x: number; y: number; z: number } } }): Promise<void>
+  begin(vehicle: Vehicle, options?: { at?: Vector3; heading?: number; hold?: boolean; holdSeconds?: number; stack?: boolean; carry?: { linvel: { x: number; y: number; z: number }; angvel: { x: number; y: number; z: number } } }): Promise<void>
   /** The arrival in reverse, look only; resolves when the vehicle can be removed inside the cloud. */
   depart?(vehicle: Vehicle, options?: { holdSeconds?: number }): Promise<void>
   cancel(vehicle: Vehicle): void
@@ -438,43 +439,63 @@ export class BotManager implements System {
     }
   }
   /**
-   * A place for a new bot near the player, wherever they are: on ground its vehicle can use
-   * (water only for a hovercraft or a jet, never lava), clear of every other vehicle, out of
-   * the player's way ahead, and close enough to be seen arriving: off to one side and a little
-   * ahead first, where the chase camera looks, then further round. Failing all of those, a
-   * spawn point. Null when there is none.
+   * Choose where a new bot materializes: by default at the planet's designated materialization
+   * point, vertically stacking above any vehicle already on the pad; or near the player when
+   * `bots.spawnNearPlayer` is enabled. Failing all of those, a fallback spawn pad.
    */
-  private spot(index: number, kind: string): { position: Vector3; heading: number } | null {
-    const p = this.player.body.translation(), v = this.player.body.linvel()
-    // Where the player is heading: the way they are moving, or the way the vehicle faces.
-    const moving = Math.hypot(v.x, v.z) > 2
-    const r = this.player.body.rotation()
-    const facing = moving ? Math.atan2(v.x, v.z) : Math.atan2(2 * (r.w * r.y + r.x * r.z), 1 - 2 * (r.y * r.y + r.x * r.x))
+  private spot(index: number, kind: string): { position: Vector3; heading: number; stacked?: boolean } | null {
     const floats = kind === 'hovercraft' || kind === 'jet'
     const others = [...this.targets, ...this.bots, ...this.leaving.keys()]
-    // Bands of bearing off the heading, best first, each tried on both sides and at a few distances.
-    const bands: [number, number][] = [[0.75, 1.1], [1.1, 1.75], [1.75, 2.6], [2.6, Math.PI]]
-    const side = index % 2 ? 1 : -1
-    for (const [from, to] of bands) {
-      for (let attempt = 0; attempt < 12; attempt++) {
-        const off = from + (to - from) * ((attempt * 0.618 + index * 0.31) % 1)
-        const angle = facing + (attempt % 2 ? -side : side) * off
-        const radius = spawnRadius.value * (0.75 + 0.15 * (attempt % 4))
-        const x = p.x + Math.sin(angle) * radius, z = p.z + Math.cos(angle) * radius
-        const ground = this.terrain.heightAt(x, z)
-        if (!Number.isFinite(ground)) continue
-        if (floats) {
-          if (this.terrain.liquidKindAt?.(x, z) === 'lava') continue
-        } else if (!isSafeGround(this.terrain, x, z) || this.terrain.normalAt(x, z, new Vector3()).y < 0.65) continue
-        if (others.some(o => { const q = o.body.translation(); return Math.hypot(q.x - x, q.z - z) < 7 })) continue
-        // Facing roughly the player's way, so it falls in alongside rather than head on.
-        const surface = floats ? Math.max(ground, this.terrain.liquidHeightAt?.(x, z) ?? -Infinity) : ground
-        return { position: new Vector3(x, surface + 2, z), heading: facing }
+    if (!botsSpawnNearPlayer.value) {
+      const pad = this.terrain.materializationPoint?.() ?? this.terrain.spawnPoint(0)
+      const { x, z } = pad.position
+      const ground = this.terrain.heightAt(x, z)
+      const safe = Number.isFinite(ground) && (floats
+        ? this.terrain.liquidKindAt?.(x, z) !== 'lava'
+        : (isSafeGround(this.terrain, x, z) && this.terrain.normalAt(x, z, new Vector3()).y >= 0.65))
+      if (safe) {
+        const baseSurface = floats ? Math.max(ground, this.terrain.liquidHeightAt?.(x, z) ?? -Infinity) : ground
+        const baseY = Math.max(pad.position.y, baseSurface + SPAWN_CLEARANCE)
+        const wrapSize = this.terrain.wrapSize
+        let highestY = -Infinity
+        for (const o of others) {
+          const q = o.body.translation()
+          const dist = wrapSize ? wrapDistance(q.x, q.z, x, z, wrapSize) : Math.hypot(q.x - x, q.z - z)
+          if (dist < STACK_RADIUS && Number.isFinite(q.y) && q.y >= baseSurface - 4 && q.y <= baseY + 60 && q.y > highestY) {
+            highestY = q.y
+          }
+        }
+        const y = highestY > -Infinity ? Math.max(baseY, highestY + STACK_STEP_Y) : baseY
+        return { position: new Vector3(x, y, z), heading: pad.heading, stacked: true }
+      }
+    } else {
+      const p = this.player.body.translation(), v = this.player.body.linvel()
+      // Where the player is heading: the way they are moving, or the way the vehicle faces.
+      const moving = Math.hypot(v.x, v.z) > 2
+      const r = this.player.body.rotation()
+      const facing = moving ? Math.atan2(v.x, v.z) : Math.atan2(2 * (r.w * r.y + r.x * r.z), 1 - 2 * (r.y * r.y + r.x * r.x))
+      // Bands of bearing off the heading, best first, each tried on both sides and at a few distances.
+      const bands: [number, number][] = [[0.75, 1.1], [1.1, 1.75], [1.75, 2.6], [2.6, Math.PI]]
+      const side = index % 2 ? 1 : -1
+      for (const [from, to] of bands) {
+        for (let attempt = 0; attempt < 12; attempt++) {
+          const off = from + (to - from) * ((attempt * 0.618 + index * 0.31) % 1)
+          const angle = facing + (attempt % 2 ? -side : side) * off
+          const radius = spawnRadius.value * (0.75 + 0.15 * (attempt % 4))
+          const x = p.x + Math.sin(angle) * radius, z = p.z + Math.cos(angle) * radius
+          const ground = this.terrain.heightAt(x, z)
+          if (!Number.isFinite(ground)) continue
+          if (floats) {
+            if (this.terrain.liquidKindAt?.(x, z) === 'lava') continue
+          } else if (!isSafeGround(this.terrain, x, z) || this.terrain.normalAt(x, z, new Vector3()).y < 0.65) continue
+          if (others.some(o => { const q = o.body.translation(); return Math.hypot(q.x - x, q.z - z) < 7 })) continue
+          // Facing roughly the player's way, so it falls in alongside rather than head on.
+          const surface = floats ? Math.max(ground, this.terrain.liquidHeightAt?.(x, z) ?? -Infinity) : ground
+          return { position: new Vector3(x, surface + 2, z), heading: facing }
+        }
       }
     }
-    // Nowhere near the player can take it: a player sitting in a lava lake, or hemmed in by
-    // slopes. Then a spawn point, as a stuck bot's recovery uses (see enter), held to the same
-    // ground/water rules, so a host there still gets its bots.
+    // Fallback when the chosen spot is unavailable: a secondary coastal spawn pad.
     for (let attempt = 0; attempt < 16; attempt++) {
       const spawn = this.terrain.spawnPoint(index + attempt + 1), { x, z } = spawn.position
       const ground = this.terrain.heightAt(x, z)
@@ -506,7 +527,7 @@ export class BotManager implements System {
   }
 
   /** Build the vehicle for bot `index` at a place near the player, or null when there is none. */
-  private build(index: number): { bot: Vehicle; place: { position: Vector3; heading: number } } | null {
+  private build(index: number): { bot: Vehicle; place: { position: Vector3; heading: number; stacked?: boolean } } | null {
     const spanStart = longFrames.start()
     try {
       const kind = this.kindOverrides.get(index) ?? (Math.round(fleet.value) === 1 ? MIXED_FLEET[index % MIXED_FLEET.length] : 'buggy')
@@ -524,7 +545,7 @@ export class BotManager implements System {
   }
 
   /** Put a built bot into play: its brain, mind, effects and the arrival cloud. */
-  private enter(bot: Vehicle, place: { position: Vector3; heading: number }, index: number): void {
+  private enter(bot: Vehicle, place: { position: Vector3; heading: number; stacked?: boolean }, index: number): void {
     const spanStart = longFrames.start()
     try {
       longFrames.event('bot.add')
@@ -552,7 +573,7 @@ export class BotManager implements System {
       this.game.add(brain); this.game.add(bot); this.brains.push(brain); this.bots.push(bot)
       this.effects.set(bot, attachVehicleEffects(this.game, this.terrain, bot, { local: false }))
       for (const controller of this.brains) controller.setPeers(this.bots)
-      void this.effect?.begin(bot, { at: place.position, heading: place.heading })
+      void this.effect?.begin(bot, { at: place.position, heading: place.heading, stack: place.stacked })
     } finally {
       longFrames.end('bot.add', spanStart)
     }

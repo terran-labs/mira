@@ -1,0 +1,231 @@
+/**
+ * Procedural visual pad marking each planet's designated materialization point (Pad 0,
+ * at the foot of the volcano road). Zero external models or bitmaps: 1 beveled deck mesh
+ * with procedural rings and direction chevron, plus 1 additive rising shimmer mote layer.
+ * Built once and updated on terrain regeneration with zero shader recompilation.
+ */
+import * as THREE from 'three/webgpu'
+import {
+  abs, atan, attribute, float, fract, length, max, mix, mx_noise_float, positionLocal,
+  sin, smoothstep, step, uniform, uv, vec2, vec3,
+} from 'three/tsl'
+import type { System } from '../../core/Game'
+import { nearestImage } from '../../../shared/wrap'
+import { applyCurve, overHorizon } from '../curve'
+import { seaLevel } from '../seaLevel'
+import { registerAcrossWater } from '../water/acrossSurface'
+import type { HeightSampler } from './sampler'
+import { materializationPointOf } from './spawn'
+
+const PAD_OUTER_RADIUS = 6.8
+const MOTE_COUNT = 18
+
+function hash(i: number): number {
+  let n = Math.imul(i + 1, 0x45d9f3b)
+  n = Math.imul(n ^ (n >>> 16), 0x45d9f3b)
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296
+}
+
+/** Build the low-profile beveled disc geometry once in local XZ coordinates (-Z faces heading). */
+function buildPadGeometry(): THREE.BufferGeometry {
+  const segs = 48
+  const rings: { r: number; y: number }[] = [
+    { r: 0.0, y: 0.036 },
+    { r: 1.5, y: 0.036 },
+    { r: 2.1, y: 0.026 },
+    { r: 4.5, y: 0.026 },
+    { r: 5.15, y: 0.052 },
+    { r: 5.65, y: 0.048 },
+    { r: PAD_OUTER_RADIUS, y: -0.025 },
+  ]
+  const positions: number[] = []
+  const indices: number[] = []
+  // Center vertex
+  positions.push(0, rings[0].y, 0)
+  for (let ri = 1; ri < rings.length; ri++) {
+    const { r, y } = rings[ri]
+    for (let s = 0; s < segs; s++) {
+      const a = (s / segs) * Math.PI * 2
+      positions.push(Math.cos(a) * r, y, Math.sin(a) * r)
+    }
+  }
+  // Center fan (CCW looking from +Y -> normal +Y)
+  for (let s = 0; s < segs; s++) {
+    const a = 1 + s
+    const b = 1 + ((s + 1) % segs)
+    indices.push(0, b, a)
+  }
+  // Concentric quad bands
+  for (let ri = 1; ri < rings.length - 1; ri++) {
+    const row0 = 1 + (ri - 1) * segs
+    const row1 = 1 + ri * segs
+    for (let s = 0; s < segs; s++) {
+      const n = (s + 1) % segs
+      const i00 = row0 + s, i01 = row0 + n
+      const i10 = row1 + s, i11 = row1 + n
+      indices.push(i00, i01, i11, i00, i11, i10)
+    }
+  }
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geom.setIndex(indices)
+  geom.computeVertexNormals()
+  return geom
+}
+
+export class MaterializationPad implements System {
+  private readonly group = new THREE.Group()
+  private readonly padMaterial: THREE.MeshStandardNodeMaterial
+  private readonly fxMaterial: THREE.SpriteNodeMaterial
+  private readonly padMesh: THREE.Mesh
+  private readonly fxMesh: THREE.Mesh
+  private readonly clock = uniform(0)
+  private readonly fxActive = uniform(1)
+  private readonly fxColor = uniform(new THREE.Color(0x5ae8ff))
+  private pad = { x: 0, y: 14, z: 0, heading: 0 }
+  private drawDistance = 1600
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly sampler: HeightSampler,
+    private readonly camera?: THREE.Camera,
+  ) {
+    this.group.name = 'materialization-pad'
+
+    const padGeom = buildPadGeometry()
+    const mat = new THREE.MeshStandardNodeMaterial({
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+    const pos = positionLocal
+    const r = length(vec2(pos.x, pos.z))
+    const angle = atan(pos.x, pos.z)
+    const grain = mx_noise_float(pos.mul(1.8)).mul(0.08)
+
+    // Perimeter glowing ring at r = 5.15 m broken by 8 clean sector ticks.
+    const outerRing = float(1).sub(smoothstep(0.06, 0.16, r.sub(5.15).abs()))
+    const sectorPhase = fract(angle.div(Math.PI * 0.25).add(0.5)).sub(0.5).abs()
+    const sectorGap = smoothstep(0.04, 0.08, sectorPhase)
+    // Inner target ring at r = 1.85 m.
+    const innerRing = float(1).sub(smoothstep(0.04, 0.12, r.sub(1.85).abs()))
+    // Forward exit chevron pointing toward -Z (volcano road direction).
+    const fwdDist = abs(pos.z.add(4.2).sub(abs(pos.x).mul(0.85)))
+    const chevronBand = float(1).sub(smoothstep(0.06, 0.16, fwdDist))
+    const chevronSpan = step(pos.z, -2.6).mul(step(abs(pos.x), 1.35))
+    const chevron = chevronBand.mul(chevronSpan)
+
+    const inlay = max(max(outerRing.mul(sectorGap), innerRing.mul(0.8)), chevron)
+    const trimMask = smoothstep(4.5, 5.65, r).mul(float(1).sub(smoothstep(5.65, PAD_OUTER_RADIUS, r)))
+    const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))
+    mat.colorNode = mix(deckColor, this.fxColor, inlay.mul(0.45))
+    mat.roughnessNode = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
+    mat.metalnessNode = mix(float(0.12), float(0.55), trimMask)
+    const breath = sin(this.clock.mul(1.6)).mul(0.18).add(0.82)
+    mat.emissiveNode = this.fxColor.mul(inlay).mul(breath).mul(1.6)
+    applyCurve(mat)
+    this.padMaterial = mat
+
+    const padMesh = new THREE.Mesh(padGeom, mat)
+    padMesh.name = 'materialization-pad-deck'
+    padMesh.receiveShadow = true
+    padMesh.castShadow = false
+    this.group.add(padMesh)
+    this.padMesh = padMesh
+
+    // Restrained vertical shimmer motes drifting upward along the pad perimeter ring.
+    const seeds = new Float32Array(MOTE_COUNT * 3)
+    for (let i = 0; i < MOTE_COUNT; i++) {
+      seeds[i * 3] = hash(i * 3 + 17)
+      seeds[i * 3 + 1] = hash(i * 3 + 18)
+      seeds[i * 3 + 2] = hash(i * 3 + 19)
+    }
+    const plane = new THREE.PlaneGeometry(1, 1)
+    const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
+    plane.dispose()
+    fxGeom.instanceCount = MOTE_COUNT
+    fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
+
+    const mSeed = attribute('moteSeed', 'vec3')
+    const age = fract(this.clock.div(4.2).add(mSeed.x))
+    const moteAngle = mSeed.y.mul(Math.PI * 2).add(age.mul(1.2))
+    const rad = float(4.85).add(mSeed.z.mul(0.55))
+    const rise = float(0.25).add(age.mul(5.2))
+    const fxMat = new THREE.SpriteNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+    fxMat.positionNode = vec3(moteAngle.cos().mul(rad), rise, moteAngle.sin().mul(rad))
+    const sz = float(0.32).add(mSeed.z.mul(0.28))
+    fxMat.scaleNode = vec2(sz, sz)
+    const disc = float(1).sub(smoothstep(0.05, 0.5, uv().sub(0.5).length()))
+    const fade = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age)))
+    fxMat.opacityNode = disc.mul(disc).mul(fade).mul(0.42).mul(this.fxActive)
+    fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
+    applyCurve(fxMat)
+    this.fxMaterial = fxMat
+
+    const fxMesh = new THREE.Mesh(fxGeom, fxMat)
+    fxMesh.frustumCulled = false
+    fxMesh.renderOrder = 2
+    fxMesh.name = 'materialization-pad-motes'
+    registerAcrossWater(fxMesh, 'above')
+    this.group.add(fxMesh)
+    this.fxMesh = fxMesh
+
+    scene.add(this.group)
+    this.rebuild()
+  }
+
+  rebuild(): void {
+    const spot = materializationPointOf(this.sampler)
+    const groundY = this.sampler.heightAt(spot.x, spot.z)
+    this.pad = { x: spot.x, y: groundY, z: spot.z, heading: spot.heading }
+    this.group.rotation.y = spot.heading
+    this.place()
+  }
+
+  setDrawDistance(metres: number): void {
+    this.drawDistance = metres
+  }
+
+  private place(): void {
+    if (!this.camera) {
+      this.group.position.set(this.pad.x, this.pad.y, this.pad.z)
+      this.group.visible = true
+      return
+    }
+    const cam = this.camera.position
+    const size = this.sampler.data.size
+    const wx = nearestImage(this.pad.x, cam.x, size)
+    const wz = nearestImage(this.pad.z, cam.z, size)
+    this.group.position.set(wx, this.pad.y, wz)
+    const dist = Math.hypot(wx - cam.x, wz - cam.z)
+    this.group.visible = dist <= this.drawDistance + PAD_OUTER_RADIUS && !overHorizon(wx, wz, PAD_OUTER_RADIUS + 4, this.pad.y + 6)
+    const submerged = this.pad.y < seaLevel() - 0.15
+    this.fxActive.value = submerged ? 0 : 1
+  }
+
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    yield this.padMesh
+    yield this.fxMesh
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
+  }
+
+  update(dt: number): void {
+    this.clock.value += dt
+    this.place()
+  }
+
+  dispose(): void {
+    this.padMesh.geometry.dispose()
+    this.fxMesh.geometry.dispose()
+    this.padMaterial.dispose()
+    this.fxMaterial.dispose()
+    this.scene.remove(this.group)
+  }
+}

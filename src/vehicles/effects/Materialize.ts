@@ -72,6 +72,8 @@ export interface MaterializeOptions {
   at?:T.Vector3
   /** Heading in radians, as `teleport` takes it. Defaults to the vehicle's own heading. */
   heading?:number
+  /** Keep the passed vertical coordinate if higher than ground hover (for stacked arrivals). */
+  stack?:boolean
   /**
    * False plays only the look and the cues and leaves the body alone: for a vehicle this
    * client does not own (a remote copy placed by the network).
@@ -344,8 +346,8 @@ export class Materialize implements System {
     const t=body.translation(),at=options.at??t
     const surface=seabedFloor(this.terrain,at.x,at.z,at.y)
     hold.point.set(at.x,surface+restHeight(vehicle)+hover,at.z)
+    if((carry||options.stack)&&Number.isFinite(at.y))hold.point.y=Math.max(hold.point.y,at.y)
     if(carry){
-      if(Number.isFinite(at.y))hold.point.y=Math.max(hold.point.y,at.y)
       hold.linvel.copy(carry.linvel);hold.angvel.copy(carry.angvel)
     }else{hold.linvel.set(0,0,0);hold.angvel.set(0,0,0)}
     const heading=options.heading??headingOf(body.rotation())

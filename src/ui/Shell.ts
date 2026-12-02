@@ -25,7 +25,7 @@ import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldPlan, worldIden
 import { SavedMoons } from './galaxy/SavedMoons'
 import type { Game, System } from '../core/Game'
 import type { NetClient } from '../net'
-import { botCount, botsKeepCount } from '../bots/params'
+import { botCount, botsKeepCount, botsSpawnNearPlayer } from '../bots/params'
 import { vehicleDetail, type Vehicle } from '../vehicles/Vehicle'
 import type { Terrain } from '../world/Terrain'
 import { MAX_WORLD_BOTS, params, worldNameSeed, worldSeed } from '../../shared/params'
@@ -42,7 +42,7 @@ import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } f
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
-import { Galaxy, GALAXY_MAX, pickLobbyTarget, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
+import { bodyOf, Galaxy, GALAXY_MAX, orbitLayout, PLANET_SPIN_RATE, pickLobbyTarget, planetSolarHour, worldSpinAt, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
 import { CAPTION_INSET, captionClearance, captionKey, captionLayout, captionOptions, preferPrevious, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
@@ -242,8 +242,8 @@ export interface CinematicCamera {
 }
 export class Shell implements System {
   readonly element = document.createElement('div')
-  onPlay?: () => void
-  onSwitchPublicWorld?: (recipeId: string) => boolean
+  onPlay?: (entry?: { timeOfDay?: number }) => void
+  onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
   private readonly twins = lobbyTwinsEnabled()
   private twinChooser?: HTMLDialogElement
@@ -347,7 +347,7 @@ export class Shell implements System {
           <button class="shell-play is-primary" type="submit">Enter World ›</button></form>${back}
         </section>
         <section data-panel="worlds">${heading('Worlds to Explore')}
-          <p class="planet-current"></p><fieldset class="world-controls"><legend>World</legend><label for="world-seed">Seed</label><div class="input-action"><input id="world-seed" type="number" min="1" max="999999" step="1"><button id="new-world" type="button">New world</button></div><label class="bots-control" hidden>Bots <output></output><input id="bots-count" type="range" step="1"></label><label class="bots-keep" hidden><input id="bots-keep" type="checkbox"> Keep this many bots whatever the frame rate<small>Off, bots leave a slow device to keep play smooth.</small></label></fieldset>
+          <p class="planet-current"></p><fieldset class="world-controls"><legend>World</legend><label for="world-seed">Seed</label><div class="input-action"><input id="world-seed" type="number" min="1" max="999999" step="1"><button id="new-world" type="button">New world</button></div><label class="bots-control" hidden>Bots <output></output><input id="bots-count" type="range" step="1"></label><label class="bots-keep" hidden><input id="bots-keep" type="checkbox"> Keep this many bots whatever the frame rate<small>Off, bots leave a slow device to keep play smooth.</small></label><label class="bots-near" hidden><input id="bots-near" type="checkbox"> Materialize bots near player<small>Off, bots arrive at the planet’s materialization point and stack vertically.</small></label></fieldset>
           <fieldset class="world-controls"><legend>Sky</legend><div class="sky-presets">${SKY_PRESET_NAMES.map(name => `<button type="button" data-sky="${name}">${name}</button>`).join('')}</div><label for="sky-time">Time of day <output id="sky-time-value"></output></label><input id="sky-time" type="range" min="0" max="24" step="0.05"></fieldset>
           <p class="world-lock-note" hidden>Sliders locked by host.</p><button data-goto="explore">Explore this world ›</button>${back}
         </section>
@@ -460,7 +460,7 @@ export class Shell implements System {
     clipSearchResults(this.inspector.element, signal)
     const railTop = this.inspector.element.querySelector('.wi-top')!
     const players = document.createElement('div')
-    players.innerHTML = `<div class="rail-player-body" data-search="players roster room invite welcome about how to play help connection diagnostics mute bots bot count keep full count">
+    players.innerHTML = `<div class="rail-player-body" data-search="players roster room invite welcome about how to play help connection diagnostics mute bots bot count keep full count materialize near player spawn point">
       <div class="rail-universe" hidden></div>
       <div class="rail-session-bots">
         <div class="rail-bot-heading"><label for="session-bot-count">Bots</label><output for="session-bot-count"></output></div>
@@ -472,6 +472,7 @@ export class Shell implements System {
       </div>
       <p class="rail-bot-note" hidden></p>
       ${switchHtml('rail-bots-keep', 'Keep full count')}
+      ${switchHtml('rail-bots-near', 'Materialize near player')}
       ${switchHtml('rail-diagnostics', 'Connection diagnostics')}
       <div class="rail-banished" hidden></div>
       <div class="card-actions rail-actions rail-session-actions"><button type="button" class="panel-action rail-invite">Invite players</button><button type="button" class="panel-action rail-about" aria-haspopup="dialog">Welcome &amp; how to play</button></div>
@@ -514,6 +515,18 @@ export class Shell implements System {
       input: keepInput,
       set: on => { setKeep(on); keepReset.set({ changed: canManageBots() && on !== botsKeepCount.def.default, defaultText: switchWord(botsKeepCount.def.default), name: 'Keep full count' }) },
     }
+    const nearField = players.querySelector<HTMLElement>('.rail-bots-near')!, nearReset = resetButton(() => { if (canManageBots()) params.set(botsSpawnNearPlayer.def.id, botsSpawnNearPlayer.def.default, 'local') })
+    nearField.dataset.settingId = botsSpawnNearPlayer.def.id; nearField.classList.add('has-reset'); nearField.append(nearReset.element)
+    const nearInput = nearField.querySelector<HTMLInputElement>('input')!
+    const setNear = this.bindField(nearField, signal)
+    nearInput.addEventListener('change', event => {
+      if (canManageBots()) params.set(botsSpawnNearPlayer.def.id, (event.target as HTMLInputElement).checked)
+    }, { signal })
+    this.sessionBotsNear = {
+      field: nearField,
+      input: nearInput,
+      set: on => { setNear(on); nearReset.set({ changed: canManageBots() && on !== botsSpawnNearPlayer.def.default, defaultText: switchWord(botsSpawnNearPlayer.def.default), name: 'Materialize near player' }) },
+    }
     botInput.min = String(botCount.def.min)
     botInput.max = String(botCount.def.max)
     botInput.step = String(botCount.def.step)
@@ -522,14 +535,14 @@ export class Shell implements System {
       button.addEventListener('click', () => this.setRequestedBots(botCount.value + Number(button.dataset.step) * Number(botInput.step)), { signal })
     }
     const unsubscribeBots = params.onChange(id => {
-      if (id === botCount.def.id || id === botsKeepCount.def.id || id === qualityParam.def.id || id === graphicsLevel.def.id) this.syncSessionBots()
+      if (id === botCount.def.id || id === botsKeepCount.def.id || id === botsSpawnNearPlayer.def.id || id === qualityParam.def.id || id === graphicsLevel.def.id) this.syncSessionBots()
     })
     signal.addEventListener('abort', unsubscribeBots)
     this.syncSessionBots()
     this.sessionCard = this.inspector.addCard('players', 'Players', players, () => {
       const people = this.playerCount, bots = this.sessionBotCount
       return people || bots ? `${people} ${people === 1 ? 'player' : 'players'}, ${bots} ${bots === 1 ? 'bot' : 'bots'}` : ''
-    }, { after: 'game', owns: () => [botCount.def.id, botsKeepCount.def.id, diagnostics.def.id] })
+    }, { after: 'game', owns: () => [botCount.def.id, botsKeepCount.def.id, botsSpawnNearPlayer.def.id, diagnostics.def.id] })
     // Performance follows World; its controls remain part of the searchable card stack.
     if (game.quality) {
       game.quality.manualChange = (level, apply) => {
@@ -790,6 +803,7 @@ export class Shell implements System {
     this.element.querySelector('#sky-time')!.addEventListener('input', event => { if (canEditWorld()) params.set('sun.timeOfDay', (event.target as HTMLInputElement).value) }, { signal })
     this.element.querySelector('#bots-count')!.addEventListener('input', event => this.setRequestedBots((event.target as HTMLInputElement).value), { signal })
     this.element.querySelector('#bots-keep')!.addEventListener('change', event => { if (canEditWorld()) params.set('bots.keepCount', (event.target as HTMLInputElement).checked) }, { signal })
+    this.element.querySelector('#bots-near')!.addEventListener('change', event => { if (canEditWorld()) params.set(botsSpawnNearPlayer.def.id, (event.target as HTMLInputElement).checked) }, { signal })
     // Two presses: the first asks, the second (within four seconds) does it. No modal dialog.
     const reset = this.hostControls.querySelector<HTMLButtonElement>('.world-reset')!
     let resetArmed: ReturnType<typeof setTimeout> | undefined
@@ -1147,15 +1161,16 @@ export class Shell implements System {
    */
   deferEntry?: (enter: () => void) => boolean
 
-  play(descend = false, automatic = false): void {
+  play(descend = false, automatic = false, capturedTime?: number): void {
     this.stopAttract()
     if (this.started) { this.closeMenu(); return }
-    if (this.deferEntry?.(() => this.play(descend, automatic))) return
+    if (this.deferEntry?.(() => this.play(descend, automatic, capturedTime))) return
     recordStartupPlayRequest()
     if (!automatic) this.requestEntryCursor()
+    const timeOfDay = automatic || this.invited ? undefined : (capturedTime ?? this.lobbySolarHour(currentPlanet().id))
     this.unlockAudio(); this.begin()
-    if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { this.onPlay?.(); void this.descent(currentPlanet().id); return }
-    this.onPlay?.(); void this.enterWithoutFlight()
+    if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { this.onPlay?.({ timeOfDay }); void this.descent(currentPlanet().id); return }
+    this.onPlay?.({ timeOfDay }); void this.enterWithoutFlight()
   }
   /** Audio may only start inside a tap or a key press: call this from one. */
   private unlockAudio(): void {
@@ -1189,30 +1204,33 @@ export class Shell implements System {
     if (this.deferEntry?.(() => { this.tapWorld(galaxyId) })) return true
     if (!this.started) recordStartupPlayRequest()
     this.stopAttract()
+    const timeOfDay = this.invited && !this.started ? undefined : this.lobbySolarHour(galaxyId)
     // No galaxy to fly through (or no motion wanted): straight in.
     if (!this.galaxy?.live || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      this.enterGalaxyWithoutFlight(galaxyId)
+      this.enterGalaxyWithoutFlight(galaxyId, timeOfDay)
       return true
     }
     if (!this.started) { this.requestEntryCursor(); this.unlockAudio() }
     void this.descent(galaxyId, () => {
       // Under the light, where a hitch cannot be seen: the world is built and the room joined.
-      if (this.started && id !== currentPlanet().id && this.onSwitchPublicWorld?.(id)) return
-      if (id !== currentPlanet().id) this.applyGalaxyWorld(galaxyId)
-      if (!this.started) { this.begin(); this.onPlay?.() }
+      if (this.started && id !== currentPlanet().id && this.onSwitchPublicWorld?.(id, timeOfDay)) return
+      if (id !== currentPlanet().id) this.applyGalaxyWorld(galaxyId, timeOfDay)
+      if (!this.started) { this.begin(); this.onPlay?.({ timeOfDay }) }
     })
     return true
   }
-  private enterGalaxyWithoutFlight(galaxyId: string): void {
+  private enterGalaxyWithoutFlight(galaxyId: string, capturedTimeOfDay?: number): void {
     if (this.dropping) return
     const id = galaxyId.split('~')[0]
     const changed = id !== currentPlanet().id
+    const timeOfDay = capturedTimeOfDay ?? (this.invited && !this.started ? undefined : this.lobbySolarHour(galaxyId))
     if (this.started) {
-      if (changed) void this.enterWithoutFlight(() => { if (!this.onSwitchPublicWorld?.(id)) this.applyGalaxyWorld(galaxyId) })
+      if (changed) void this.enterWithoutFlight(() => { if (!this.onSwitchPublicWorld?.(id, timeOfDay)) this.applyGalaxyWorld(galaxyId, timeOfDay) })
       else this.closeMenu()
     } else {
-      if (changed) this.applyGalaxyWorld(galaxyId)
-      this.play()
+      if (changed) this.applyGalaxyWorld(galaxyId, timeOfDay)
+      if (timeOfDay !== undefined && !changed) this.applyGalaxyTime(timeOfDay)
+      this.play(false, false, timeOfDay)
     }
   }
   /** True from a drop's tap until the player is on the ground. */
@@ -1419,8 +1437,9 @@ export class Shell implements System {
       // fade in at the latest. Made and compiled at once here, they held the climb's first frame
       // for 60 to 130 ms, and up to 650 ms with the game on WebGL 2.
       const planet = currentPlanet().id
+      const exitLook = lobbyLook(planet, params.snapshot('world'))
       let flight: ReturnType<typeof galaxy.ascend> | undefined
-      const wake = () => { if (flight || !this.dropping) return; galaxy.enabled = true; flight = galaxy.ascend(planet, quick) }
+      const wake = () => { if (flight || !this.dropping) return; galaxy.enabled = true; flight = galaxy.ascend(planet, quick, exitLook) }
       void galaxy.prepare().then(wake)
       // Every vehicle keeps its close look on the way up (see vehicleDetail).
       vehicleDetail.holdNear = true
@@ -1455,7 +1474,7 @@ export class Shell implements System {
       // flying its close-up of the world back out: that fly-out, the first close-up a freshly
       // made galaxy context drew, stalled the GPU for up to 2 s in some exits at High. Without
       // it no exit frame passed 100 ms, and leaving is shorter. The name kindles once, here.
-      galaxy.returnHome()
+      galaxy.returnHome(true)
       root.classList.remove('is-descending')
       camera?.clearCinematicPose()
       await flight?.done
@@ -2908,9 +2927,31 @@ export class Shell implements System {
    * Make a galaxy world the world: its recipe, and the seed and name its sphere and label
    * showed, so what the player saw is where they land.
    */
-  private applyGalaxyWorld(galaxyId: string): void {
+  private applyGalaxyWorld(galaxyId: string, timeOfDay?: number): void {
     const world = this.galaxyWorlds.find(w => w.id === galaxyId)
-    applyPlanet(galaxyId.split('~')[0], world?.seed, world?.nameSeed !== undefined ? { nameSeed: world.nameSeed } : {})
+    applyPlanet(galaxyId.split('~')[0], world?.seed, {
+      ...(world?.nameSeed !== undefined ? { nameSeed: world.nameSeed } : {}),
+      ...(timeOfDay !== undefined ? { timeOfDay } : {}),
+    })
+  }
+  private applyGalaxyTime(timeOfDay: number): void {
+    if (Number.isFinite(timeOfDay)) params.set('sun.timeOfDay', timeOfDay, 'preset')
+  }
+  /** Local solar hour on `galaxyId` from the lobby planet's physical orientation toward the sun. */
+  private lobbySolarHour(galaxyId: string): number {
+    const fromGalaxy = this.galaxy?.solarHour(galaxyId)
+    if (typeof fromGalaxy === 'number' && Number.isFinite(fromGalaxy)) return fromGalaxy
+    const recipe = galaxyId.split('~')[0]
+    let index = this.galaxyWorlds.findIndex(w => w.id === galaxyId)
+    if (index < 0) index = this.galaxyWorlds.findIndex(w => w.id === recipe || w.recipe === recipe)
+    if (index >= 0) {
+      const place = orbitLayout(this.galaxyWorlds.map(bodyOf), 0)[index]
+      if (place) {
+        const spinBase = ((Date.now() / 1000) * PLANET_SPIN_RATE) % (Math.PI * 2)
+        return planetSolarHour(place.position, worldSpinAt(index, 0, spinBase))
+      }
+    }
+    return 7.5 + Math.random() * 9
   }
   private labelCaption(chip: HTMLButtonElement, text: { name: string; biome: string }): void {
     const key = this.galaxyWorldKeys.get(chip.dataset.world!)
@@ -3367,6 +3408,7 @@ export class Shell implements System {
   private sessionBotsReset?: ReturnType<typeof resetButton>
   private sessionBotsNote?: HTMLElement
   private sessionBotsKeep?: { field: HTMLElement; input: HTMLInputElement; set(on: boolean): void }
+  private sessionBotsNear?: { field: HTMLElement; input: HTMLInputElement; set(on: boolean): void }
   private localBotStatus?: { count(): number; cap(): { reason: 'quality' | 'room' | 'performance'; limit: number } | null }
   setLocalBotStatus(hooks: { count(): number; cap(): { reason: 'quality' | 'room' | 'performance'; limit: number } | null }): void {
     this.localBotStatus = hooks
@@ -3375,10 +3417,10 @@ export class Shell implements System {
   private syncSessionBots(): void {
     const { input, output, minus, plus } = this.sessionBots
     const net = this.sessionNet()
-    const count = botCount.value, editable = canManageBots(), keep = botsKeepCount.value
+    const count = botCount.value, editable = canManageBots(), keep = botsKeepCount.value, near = botsSpawnNearPlayer.value
     const cap = (!net?.connected || net.isHost) ? (this.localBotStatus?.cap() ?? null) : null
     const capKey = cap ? `${cap.reason}:${cap.limit}:${qualityBudget().name}` : ''
-    const key = `${count}:${this.sessionBotCount}:${editable}:${keep}:${capKey}`
+    const key = `${count}:${this.sessionBotCount}:${editable}:${keep}:${near}:${capKey}`
     if (input.value !== String(count)) input.value = String(count)
     if (key === this.sessionBotsKey) return
     this.sessionBotsKey = key
@@ -3393,6 +3435,11 @@ export class Shell implements System {
       this.sessionBotsKeep.field.classList.toggle('is-locked', !editable)
       this.sessionBotsKeep.input.disabled = !editable
       this.sessionBotsKeep.set(keep)
+    }
+    if (this.sessionBotsNear) {
+      this.sessionBotsNear.field.classList.toggle('is-locked', !editable)
+      this.sessionBotsNear.input.disabled = !editable
+      this.sessionBotsNear.set(near)
     }
     if (this.sessionBotsNote) {
       let note = ''
@@ -3544,6 +3591,9 @@ export class Shell implements System {
     const keep = params.get('bots.keepCount'), keepRow = this.element.querySelector<HTMLElement>('.bots-keep')!
     keepRow.hidden = !bots || !keep
     if (keep) { keepRow.querySelector<HTMLInputElement>('#bots-keep')!.checked = keep.value === true; }
+    const near = params.get(botsSpawnNearPlayer.def.id), nearRow = this.element.querySelector<HTMLElement>('.bots-near')!
+    nearRow.hidden = !bots || !near
+    if (near) { nearRow.querySelector<HTMLInputElement>('#bots-near')!.checked = near.value === true; }
   }
   dispose(): void {
     this.sessionChatUnsubscribe?.()

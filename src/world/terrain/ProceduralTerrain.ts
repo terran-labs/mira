@@ -19,6 +19,7 @@ import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
+import { MaterializationPad } from './MaterializationPad'
 import { BenthicReef } from './BenthicReef'
 import { SpringCaves } from './SpringCaves'
 import { weatherTime } from '../weather/wind'
@@ -38,7 +39,7 @@ import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, currentTerrainSettings, terrainRoadSt
 import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID } from './mapColours'
 import { type SurfaceKind, classifySurface, sampleGrid } from './surface'
-import { spawnPointAt } from './spawn'
+import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover } from './groundcover'
 import { Trees } from './trees'
 import { Volcanics } from './volcanics'
@@ -111,6 +112,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly volcanics: Volcanics
   private readonly trees: Trees
   private readonly monument: Monument
+  private readonly spawnPad: MaterializationPad
   private readonly benthic: BenthicReef
   private readonly caves: SpringCaves
   private readonly cover: GroundCover
@@ -159,6 +161,7 @@ export class ProceduralTerrain implements Terrain {
     ), 'Lava and sea')
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera), 'Trees')
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
+    this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera), 'Benthic reef')
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look), 'Spring caves')
     this.cover = game.add(new GroundCover(
@@ -539,6 +542,7 @@ export class ProceduralTerrain implements Terrain {
     try {
       this.trees.rebuild()
       this.monument.rebuild()
+      this.spawnPad.rebuild()
       this.benthic.rebuild()
       this.caves.rebuild()
     } finally {
@@ -701,6 +705,11 @@ export class ProceduralTerrain implements Terrain {
     return body && !body.frozen ? body.liquid : null
   }
 
+  materializationPoint(): SpawnPoint {
+    const s = materializationPointOf(this.sampler)
+    return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
+  }
+
   spawnPoint(index: number): SpawnPoint {
     const s = spawnPointAt(this.sampler, index)
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
@@ -753,6 +762,7 @@ export class ProceduralTerrain implements Terrain {
     // Forest out to the level's draw distance: 700 m on the weakest phones.
     this.trees.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.monument.setDrawDistance(Math.min(1800, quality.drawDistance))
+    this.spawnPad.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.benthic.setDrawDistance(quality.drawDistance)
     this.caves.setDrawDistance(Math.min(1800, quality.drawDistance))
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
@@ -785,6 +795,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.volcanics)
     this.game.remove(this.trees)
     this.game.remove(this.monument)
+    this.game.remove(this.spawnPad)
     this.game.remove(this.benthic)
     this.game.remove(this.caves)
     this.game.remove(this.cover)

@@ -127,7 +127,69 @@ const PITCH_LOW = -0.2, PITCH_HIGH = 1.25
  * between the surfaces of worlds on neighbouring orbits; the innermost world's turn per second.
  */
 const PLANET = 0.5, INNER = 1.4, CLEAR = 0.08, RATE = 0.07
-/** The view's half angle on the short side of the screen, as a tangent. */
+export const PLANET_SPIN_RATE = 0.07
+
+/**
+ * Derive the entry/exit dive veil and rush streak colours from a planet's atmospheric look.
+ * Airless worlds (airDepth near zero, such as Moon) blend cleanly toward lunar silver instead
+ * of keeping an unscaled Rayleigh hue.
+ */
+export function diveWarpColours(
+  look: Pick<LobbyLook, 'air' | 'airDepth'>,
+): { veil: [number, number, number]; streak: [number, number, number] } {
+  const airWeight = Math.min(1, Math.max(0, look.airDepth / 0.25))
+  const neutral: [number, number, number] = [0.72, 0.74, 0.78]
+  const tint: [number, number, number] = [
+    neutral[0] + (look.air[0] - neutral[0]) * airWeight,
+    neutral[1] + (look.air[1] - neutral[1]) * airWeight,
+    neutral[2] + (look.air[2] - neutral[2]) * airWeight,
+  ]
+  const peak = Math.max(tint[0], tint[1], tint[2], 1e-3)
+  const scale = 0.96 / peak
+  const veil: [number, number, number] = [
+    Math.min(1, tint[0] * scale),
+    Math.min(1, tint[1] * scale),
+    Math.min(1, tint[2] * scale),
+  ]
+  const streak: [number, number, number] = [
+    veil[0] * 0.55 + 0.45,
+    veil[1] * 0.55 + 0.45,
+    veil[2] * 0.55 + 0.45,
+  ]
+  return { veil, streak }
+}
+
+/**
+ * Local solar hour [0, 24) at the planet's island (longitude 0, latitude 0) given its
+ * orbital position relative to the sun at the origin and its current spin angle. Uses the
+ * exact axial tilt and spin transform of the galaxy sphere shader so lit sides give daylight
+ * (06:00 to 18:00), dark sides give night, and advancing spin moves time forward.
+ */
+export function planetSolarHour(position: readonly [number, number, number], spin: number): number {
+  const light = unit([-position[0], -position[1], -position[2]])
+  const ct = Math.cos(TILT), st = Math.sin(TILT)
+  const l1x = light[0]
+  const l1y = ct * light[1] - st * light[2]
+  const l1z = st * light[1] + ct * light[2]
+  void l1y
+  const cs = Math.cos(spin), ss = Math.sin(spin)
+  const lx = cs * l1x + ss * l1z
+  const lz = -ss * l1x + cs * l1z
+  if (Math.hypot(lx, lz) < 1e-6) return 12
+  const angle = Math.atan2(lx, lz)
+  const raw = ((12 + (angle / (Math.PI * 2)) * 24) % 24 + 24) % 24
+  const rounded = Math.round(raw * 100) / 100
+  return rounded >= 24 ? 0 : rounded
+}
+
+/** Each world's slow turn on its axis from wall clock and world index. */
+export function worldSpinAt(index: number, clockSeconds: number, spinBase = 0): number {
+  return spinBase + clockSeconds * PLANET_SPIN_RATE + index * 2.1
+}
+
+/**
+ * The view's half angle on the short side of the screen, as a tangent.
+ */
 const VIEW_TAN = 0.62
 /**
  * The strength of the sun's god rays in the lobby. 0.95 until the owner asked for them at about
@@ -460,6 +522,8 @@ uniform vec2 uSize; uniform vec3 uFrame; uniform float uTime; uniform float uSca
 uniform vec2 uShed;                 // quality ladder: x sheds post effects, y shader cost
 uniform float uAmbience;            // 1 keeps twinkle and drifting cloud, 0 sheds them
 uniform float uDive;                // 0 in orbit, 1 through the atmosphere of the chosen world
+uniform vec3 uDiveVeil;             // atmospheric tint of the warp veil
+uniform vec3 uDiveStreak;           // atmospheric tint of the rush streaks
 uniform float uDim;                 // 1 as the lobby itself; lower behind an open panel
 uniform float uWorlds;              // 1 as the lobby itself; 0 behind a lobby sheet: the worlds, their lines and lights fade out
 uniform float uRays;               // the sun's god rays: their strength in the settled lobby
@@ -851,8 +915,8 @@ void main() {
   if (uDive > 0.0) {
     float rush = pow(noise(vec3(normalize(q + 0.0001) * 11.0, uTime * 3.2)), 3.0) * smoothstep(0.15, 1.3, length(q));
     // Air, never a flat sheet: the streaks keep rushing through it to the last frame.
-    c = mix(c, vec3(0.62, 0.8, 1.0), smoothstep(0.5, 1.0, uDive) * 0.68);
-    c += vec3(0.8, 0.92, 1.0) * rush * uDive * 1.3;
+    c = mix(c, uDiveVeil, smoothstep(0.5, 1.0, uDive) * 0.68);
+    c += uDiveStreak * rush * uDive * 1.3;
   }
   // The glow round the world under the pointer, in focus or pressed: over the shafts, under the grade.
   // The Big Bang: each flung world's trail, a soft streak on screen from where it was to where
@@ -926,7 +990,7 @@ void main() {
   color = vec4(c / 12.0, 1.0);
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -1104,6 +1168,8 @@ export class Galaxy {
   private chosen = -1
   private diving = false
   private dive = 0
+  private diveLook: Pick<LobbyLook, 'air' | 'airDepth'> | null = null
+  private readonly spinBase = ((Date.now() / 1000) * PLANET_SPIN_RATE) % (Math.PI * 2)
   private shownScale = 0
   private arriving = 0
   private arrived = false
@@ -1225,7 +1291,7 @@ export class Galaxy {
    * home() alone left it there (the name under the planets). The heading turns the short way,
    * the tilt rises straight to the resting tilt, and any touch ends the return where it is.
    */
-  returnHome(): void { this.away = true; this.home() }
+  returnHome(fadeDive = false): void { this.away = true; this.home(fadeDive) }
   /**
    * True from a descent or ascent until the view is home: the view is still where the flight
    * left it. Every route back to the galaxy (the climb, reduced motion, a panel opened from play
@@ -1298,15 +1364,18 @@ export class Galaxy {
   }
   /** For tests: true while returnHome's ease runs. */
   get returningHome(): boolean { return this.returnTo !== null && !this.returnTo.framing }
-  home(): void { this.handled = performance.now(); this.wake = 2; this.chosen = -1
+  home(fadeDive = false): void { this.handled = performance.now(); this.wake = 2; this.chosen = -1
     // Back in the lobby with the name gone (a choice cancelled, or the reverse flight out of a
     // world landing, perf/smooth-entry's ascend): it kindles again, once, from here.
     if (this.leaving !== null && !this.reduced?.matches) this.returning = this.present.now
-    this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; this.dive = 0; this.flight = undefined; this.flightDone = false; this.blur = 0
+    const keepDive = fadeDive && !this.reduced?.matches && this.dive > 0
+    this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; if (!keepDive) { this.dive = 0; this.diveLook = null }; this.flight = undefined; this.flightDone = false; this.blur = 0
     if (this.away) this.startReturn() }
   /** The descent: fall toward a world until its air fills the view. Resolves when it has. `quick` for a player who has seen it. */
   descend(id: string, quick = false): Promise<void> {
     if (!this.gl) return Promise.resolve()
+    const targetWorld = this.options.worlds.find(w => w.id === id)
+    this.diveLook = targetWorld ? this.lookOf(targetWorld) : null
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
     // One timed path from wherever the view is now, so a slow frame never makes it lurch:
     // across the system to the world, round to its lit side, and down into its air.
@@ -1320,10 +1389,11 @@ export class Galaxy {
    * the galaxy in over the game first). Then it climbs out of the air, back across the system
    * to the whole view at the resting tilt, and lets go there. `done` resolves when it has.
    */
-  ascend(id: string, quick = false): { launch(): void; done: Promise<void> } {
+  ascend(id: string, quick = false, look?: Pick<LobbyLook, 'air' | 'airDepth'>): { launch(): void; done: Promise<void> } {
     const index = this.options.worlds.findIndex(world => world.id === id)
     if (!this.gl || index < 0 || index >= MAX) { this.home(); return { launch() {}, done: Promise.resolve() } }
     const yaw = this.yaw
+    this.diveLook = look ?? this.lookOf(this.options.worlds[index])
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
     const place = this.places(this.clock)[index]
     // Start where the descent ends: on the world, in its air.
@@ -1675,7 +1745,10 @@ export class Galaxy {
     // frame left on screen is where the camera was going.
     this.settled = Math.abs(this.reach - wantDistance) < 0.01 * wantDistance && Math.hypot(...sub(this.target, goal)) < 0.01 * wantDistance
     if (this.settled && this.holding) { this.target = goal; this.reach = wantDistance }
-    if (!this.flight) this.dive = Math.max(0, this.dive - 1.5 * this.step)
+    if (!this.flight) {
+      this.dive = Math.max(0, this.dive - 1.5 * this.step)
+      if (this.dive <= 0 && this.chosen < 0) this.diveLook = null
+    }
     const cp = Math.cos(this.pitch), eye: Vec = [this.target[0] + Math.sin(this.yaw) * cp * this.reach, this.target[1] + Math.sin(this.pitch) * this.reach, this.target[2] + Math.cos(this.yaw) * cp * this.reach]
     const forward = unit(sub(this.target, eye)), right = unit(cross(forward, [0, 1, 0])), up = cross(right, forward)
     return { eye, forward, right, up, // The short side of the screen always spans the same slice of space, so the system fills
@@ -1690,8 +1763,18 @@ export class Galaxy {
   private facingSettled = true
   /** The side of the sun the camera took round the chosen world, kept until another is chosen. */
   private facingSide: 1 | -1 = 1
+  /** Current local solar hour [0, 24) on `id`'s island from its live orbital position and spin. */
+  solarHour(id: string): number | null {
+    const recipe = id.split('~')[0]
+    let index = this.options.worlds.findIndex(world => world.id === id)
+    if (index < 0) index = this.options.worlds.findIndex(world => world.id === recipe || world.recipe === recipe)
+    if (index < 0 || index >= MAX) return null
+    const place = this.places(this.clock)[index]
+    if (!place) return null
+    return planetSolarHour(place.position, this.spin(index, this.clock))
+  }
   /** Each world's slow turn on its axis. Nothing else turns a world. */
-  private spin(i: number, time: number): number { return time * 0.05 + i * 2.1 }
+  private spin(i: number, time: number): number { return worldSpinAt(i, time, this.spinBase) }
   /**
    * Flying to a world, only the camera moves: the world keeps its own slow turn and is never
    * turned to meet the view. The camera swings round the world as it falls, a curving,
@@ -1835,7 +1918,9 @@ export class Galaxy {
       gl.uniform3f(u.uFrame, ...this.framing)
       gl.uniform2f(u.uSize, width, height); gl.uniform1f(u.uTime, time); gl.uniform1f(u.uScale, width / Math.max(1, this.host.clientWidth))
       gl.uniform3f(u.uEye, ...view.eye); gl.uniform3f(u.uRight, ...view.right); gl.uniform3f(u.uUp, ...view.up); gl.uniform3f(u.uForward, ...view.forward); gl.uniform1f(u.uTan, view.tan)
-      gl.uniform2f(u.uShed, qualityShed(2), qualityShed(3)); gl.uniform1f(u.uAmbience, 1 - qualityShed(1)); gl.uniform1f(u.uDive, this.dive); gl.uniform1f(u.uDim, this.dim); gl.uniform1f(u.uWorlds, this.worldsShown)
+      const activeDiveLook = this.diveLook ?? (this.chosen >= 0 && worlds[this.chosen] ? this.lookOf(worlds[this.chosen]) : { air: [0.62, 0.8, 1.0] as [number, number, number], airDepth: 1 })
+      const diveTint = diveWarpColours(activeDiveLook)
+      gl.uniform2f(u.uShed, qualityShed(2), qualityShed(3)); gl.uniform1f(u.uAmbience, 1 - qualityShed(1)); gl.uniform1f(u.uDive, this.dive); gl.uniform3f(u.uDiveVeil, ...diveTint.veil); gl.uniform3f(u.uDiveStreak, ...diveTint.streak); gl.uniform1f(u.uDim, this.dim); gl.uniform1f(u.uWorlds, this.worldsShown)
       gl.uniform1i(u.uOnly, this.editing ? this.chosen : -1)
       gl.uniform1fv(u.uPopulation, worlds.slice(0, MAX).map(w => w.id === 'custom' || w.mapVariant?.startsWith('saved:') ? -1 : this.population.get(w.recipe ?? w.id)?.active ?? -1))
       gl.uniform1i(u.uCount, Math.min(MAX, worlds.length))

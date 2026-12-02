@@ -12,6 +12,7 @@
 import { BIOME_NAMES, recipeIdForLook } from '../../shared/recipes'
 import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
 import { randomNameSeed, seedName, worldName } from './worldName'
+import { wrapHour } from './sky/skyMath'
 import { SKY_PRESETS } from './sky/presets'
 // Imported for their side effect: they register the sliders the recipes set.
 import './sky/skyParams'
@@ -233,7 +234,7 @@ export function randomSeed(): number {
  * registry, so sliders, the terrain and the network all see it. Returns the seed used.
  */
 export function applyPlanet(
-  id: string, seed?: number, options: { size?: IslandSize; source?: ParamSource; nameSeed?: number } = {},
+  id: string, seed?: number, options: { size?: IslandSize; source?: ParamSource; nameSeed?: number; timeOfDay?: number } = {},
 ): number {
   // A newly rolled world gets a name of its own. A given seed (a link, a saved session)
   // keeps the name that seed has always given, unless the caller names it.
@@ -247,7 +248,10 @@ export function applyPlanet(
     const def = params.get(id)?.def
     if (def) values[id] = def.default as ParamValue
   }
-  params.applySnapshot({ ...values, ...recipe.values }, source)
+  const timeOverride = options.timeOfDay !== undefined && Number.isFinite(options.timeOfDay)
+    ? { 'sun.timeOfDay': wrapHour(options.timeOfDay) }
+    : {}
+  params.applySnapshot({ ...values, ...recipe.values, ...timeOverride }, source)
   if (options.size) params.set('terrain.islandRadius', ISLAND_SIZES[options.size], source)
   params.set(worldSeed.def.id, seed, source)
   params.set(worldNameSeed.def.id, nameSeed, source)

@@ -179,7 +179,8 @@ describe('bot population', () => {
       // And it stays so after the bots' own target refresh.
       for (let i = 0; i < 150; i++) step()
       expect(brains.every(b => b.target === next)).toBe(true)
-      // New bots spawn round the new vehicle, not the old.
+      // New bots spawn round the new vehicle when materialize-near-player is enabled.
+      params.set('bots.spawnNearPlayer', true)
       params.set('bots.count', 3); manager.update()
       const fresh = manager.vehicles[2].body.translation()
       expect(Math.hypot(fresh.x - 60, fresh.z - 60)).toBeLessThan(40)
@@ -187,7 +188,11 @@ describe('bot population', () => {
       for (let i = 0; i < 4; i++) manager.update(0.5)
       expect(manager.daydream.active).toBe(true)
       expect(manager.daydream.mind?.vehicle).toBe(next)
-    } finally { manager.dispose(); params.set('daydream.seconds', params.get('daydream.seconds')!.def.default) }
+    } finally {
+      manager.dispose()
+      params.set('bots.spawnNearPlayer', params.get('bots.spawnNearPlayer')!.def.default)
+      params.set('daydream.seconds', params.get('daydream.seconds')!.def.default)
+    }
   })
 
   it('owns no vehicles remotely and creates fresh named bots on takeover', () => {
@@ -211,6 +216,35 @@ describe('bot population', () => {
     expect(manager.vehicles.every(v => !old.includes(v))).toBe(true)
     manager.dispose(); expect(effects.attached.every(e => e.disposed)).toBe(true)
   })
+  it('spawns bots vertically stacked at the materialization point by default and near player when toggled', () => {
+    const { game } = harness()
+    const padTerrain: Terrain = {
+      ...terrain,
+      materializationPoint: () => ({ position: new Vector3(42, 2, -18), heading: 0.4 }),
+    }
+    const player = stationaryTarget(game, new Vector3(-60, 0.5, 60))
+    const manager = game.add(new BotManager(game, padTerrain, player))
+    try {
+      expect(params.get('bots.spawnNearPlayer')!.value).toBe(false)
+      params.set('bots.count', 3); manager.update()
+      expect(manager.vehicles).toHaveLength(3)
+      const [b0, b1, b2] = manager.vehicles.map(v => v.body.translation())
+      expect(Math.hypot(b0.x - 42, b0.z + 18)).toBeLessThan(0.5)
+      expect(Math.hypot(b1.x - 42, b1.z + 18)).toBeLessThan(0.5)
+      expect(Math.hypot(b2.x - 42, b2.z + 18)).toBeLessThan(0.5)
+      expect(b1.y - b0.y).toBeGreaterThanOrEqual(3.1)
+      expect(b2.y - b1.y).toBeGreaterThanOrEqual(3.1)
+
+      params.set('bots.spawnNearPlayer', true)
+      params.set('bots.count', 4); manager.update()
+      const near = manager.vehicles[3].body.translation()
+      expect(Math.hypot(near.x - (-60), near.z - 60)).toBeLessThan(40)
+    } finally {
+      manager.dispose()
+      params.set('bots.spawnNearPlayer', false)
+    }
+  })
+
   it('spawns and removes bodies and systems when count changes', () => {
     const { game, systems } = harness(), player = stationaryTarget(game)
     const manager = new BotManager(game, terrain, player)

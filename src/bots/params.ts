@@ -8,6 +8,8 @@ export { botCount } from '../../shared/params'
  * quality dropping a level). Off by default.
  */
 export const botsKeepCount = defineParam({ id: 'bots.keepCount', label: 'Keep this many bots whatever the frame rate', group: 'Bots', scope: 'world', default: false })
+/** Off: bots materialize at the planet's designated pad and stack vertically. On: near the player. */
+export const botsSpawnNearPlayer = defineParam({ id: 'bots.spawnNearPlayer', label: 'Materialize bots near player', group: 'Bots', scope: 'world', default: false })
 /**
  * How hard a chasing bot drives at its target: steering gain, throttle and how far it leads
  * a moving target. At or below RAM_AGGRESSION a bot never drives into anyone on purpose: it

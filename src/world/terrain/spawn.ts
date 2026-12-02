@@ -12,12 +12,28 @@ const GOLDEN_ANGLE = 2.399963229728653
 const SPACING = 7
 /** Spawn this far above the ground so wheels settle instead of starting interpenetrated. */
 export const SPAWN_CLEARANCE = 2
+/** Vertical offset per stacked vehicle when spawning onto the designated materialization pad. */
+export const STACK_STEP_Y = 3.2
+/** Horizontal radius around the materialization pad centre checked for existing stack occupants. */
+export const STACK_RADIUS = 6
 
 export interface SpawnSpot {
   x: number
   y: number
   z: number
   heading: number
+}
+
+/**
+ * The planet's single designated materialization point at the primary landing pad (Pad 0,
+ * at the foot of the volcano road). New players and default-spawning bots enter here.
+ */
+export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
+  const L = sampler.data.layout
+  const pad = L.spawns[0]
+  const v = L.volcano
+  const heading = Math.atan2(-(v.x - pad.x), -(v.z - pad.z))
+  return { x: pad.x, y: sampler.heightAt(pad.x, pad.z) + SPAWN_CLEARANCE, z: pad.z, heading }
 }
 
 export function spawnPointAt(sampler: HeightSampler, index: number): SpawnSpot {
