@@ -2,11 +2,10 @@
   "schema": "vorteo-factory",
   "version": 1,
   "mode": "lean",
-  "about": "Lean Vorteo Factory settings for Mira. Owner-only: Factory never merges a change to this file. Starts in shadow dry-run: merging lets the Factory plan, not act. release.baselineCommit is provisional (main on 29 November 2026) and must be re-pinned to main's head at the actual cutover.",
+  "about": "Lean Vorteo Factory settings for Mira (live mode, Host runners, Codex builder and Codex reviewer). Owner-only: Factory never merges a change to this file.",
   "order": [
     "srv_dDYiqxDpCkRy/prj_c17e23b3c177560d"
   ],
-  "shadow": "dry-run",
   "runners": {
     "placement": "host"
   },
@@ -14,7 +13,7 @@
     "provider": "codex"
   },
   "reviewer": {
-    "provider": "claude"
+    "provider": "codex"
   },
   "sensitivePaths": [
     "server/**",
@@ -104,13 +103,13 @@
     }
   ],
   "release": {
-    "about": "tools/ship.sh exits 0 even when a release fails; it reports through /tmp/mira-ship-N.done. Factory therefore decides success only from the verify steps, which read what beta.mira.cc and mira.cc actually serve, the way tools/release.sh verifies: the served build.json id and version must name the frozen copy, and tools/frozen-versions.mjs check must pass against it. Live delivery is blocked until the owner replaces the placeholder link target with the exact private directory recorded in the private handover, and the cutover preflight verifies it: the directory exists, is owned by the daemon user, has mode 0700, sits under the daemon's private home and outside every Dev container mount. Frozen releases are not moved there by this file.",
+    "about": "tools/ship.sh exits 0 even when a release fails; it reports through /tmp/mira-ship-N.done. Factory therefore decides success only from the verify steps, which read what beta.mira.cc and mira.cc actually serve, the way tools/release.sh verifies: the served build.json id and version must name the frozen copy, and tools/frozen-versions.mjs check must pass against it. Syn3h-stable points to a verified 0700 Host-private directory under the daemon home outside all Dev container mounts.",
     "checkout": {
       "name": "Syn3h-factory",
       "links": [
         {
           "name": "Syn3h-stable",
-          "target": "/REPLACE-WITH-VERIFIED-PRIVATE-STABLE-DIRECTORY"
+          "target": "/Users/vtn/.local/share/vorteo-host/state/host/artifacts/Syn3h-stable"
         }
       ]
     },
@@ -156,7 +155,7 @@
         "lockfile": ".package-lock.json"
       }
     },
-    "baselineCommit": "b5e18b7908e009299ed812f530d8c353001acdea",
+    "baselineCommit": "a389b81e05d8b991890971b7c0e588b35604f927",
     "version": {
       "where": "host",
       "run": "node tools/release-notes.mjs next"
