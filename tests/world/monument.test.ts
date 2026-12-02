@@ -5,6 +5,7 @@ import { ARCHETYPE_MAX_HEIGHT, ARCHETYPE_RADIUS, monumentForceAt, monumentHorizo
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { MONUMENT_PAVING_RADIUS, MONUMENT_VARIANT_COUNT, buildMonumentShape, resolveMonumentVariant } from '../../src/world/terrain/monumentShapes'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
+import { canonicalSeed } from '../../src/core/publicWorlds'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { wrapDelta } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
@@ -186,6 +187,56 @@ describe('seed-driven procedural biome monuments', () => {
       expect(coords.size, `${planet.id} places monuments in distinct locations across seeds`).toBe(checkSeeds.length)
     }
     expect(all8Passed).toBeGreaterThanOrEqual(PLANETS.length * checkSeeds.length * 0.95)
+    applyPlanet('volcanic', 1)
+  })
+
+  it('anchors every design below depressed or steeply sloped ground with outward winding and finite colliders', () => {
+    const steepSlope = (x: number, z: number): number => 0.45 * x - 0.35 * z
+    const depressedSlope = (x: number, z: number): number => -8 + 0.25 * x - 0.2 * z
+    for (let kind = 0; kind < MONUMENT_VARIANT_COUNT; kind++) {
+      for (const seed of [1, 17, 2026]) {
+        const sSteep = buildMonumentShape(placed(kind, seed), -1, steepSlope)
+        const sDep = buildMonumentShape(placed(kind, seed), -1, depressedSlope)
+        for (const [label, s] of [['steep', sSteep], ['depressed', sDep]] as const) {
+          const p = s.position, n = s.normal
+          let against = 0
+          let minSolidY = Infinity
+          for (let i = 0; i < p.length; i += 9) {
+            const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2]
+            const vx = p[i + 6] - p[i], vy = p[i + 7] - p[i + 1], vz = p[i + 8] - p[i + 2]
+            const gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx
+            for (let k = 0; k < 9; k += 3) if (gx * n[i + k] + gy * n[i + k + 1] + gz * n[i + k + 2] <= 0) against++
+          }
+          for (let i = 1; i < p.length; i += 3) if (p[i] < minSolidY) minSolidY = p[i]
+          expect(against, `${label} design ${kind} seed ${seed}`).toBe(0)
+          expect(s.colliders.length, `${label} design ${kind} seed ${seed}`).toBeGreaterThan(1)
+          for (const c of s.colliders) {
+            expect([...c.p, ...c.h, ...(c.q ?? [0, 0, 0, 1])].every(Number.isFinite)).toBe(true)
+            expect(c.h[0]).toBeGreaterThan(0)
+            expect(c.h[1]).toBeGreaterThan(0)
+            if (c.kind === 'box') expect(c.h[2]).toBeGreaterThan(0)
+          }
+          if (label === 'depressed') {
+            expect(minSolidY, `depressed footing depth for design ${kind} seed ${seed}`).toBeLessThan(-12 * 1.1)
+          }
+        }
+      }
+    }
+  })
+
+  it('keeps canonical world monoliths well beyond the horizon of Spawn Pad 0 across all 9 planets', () => {
+    for (const planet of PLANETS) {
+      const seed = canonicalSeed(planet.id)
+      applyPlanet(planet.id, seed)
+      const d = sharedTerrain(seed, currentTerrainSettings())
+      const s = new HeightSampler(d)
+      const m = d.monument!
+      const h = (ARCHETYPE_MAX_HEIGHT[m.kind] ?? 48) * m.scale
+      const pad0 = d.layout.spawns[0]
+      const dp = Math.hypot(wrapDelta(m.x, pad0.x, d.size), wrapDelta(m.z, pad0.z, d.size))
+      const horizon = monumentHorizonDistance(d.size, s.heightAt(pad0.x, pad0.z), m.y, h, m.radius)
+      expect(dp, `${planet.id} canonical Pad 0 distance (${dp.toFixed(0)}m vs horizon ${horizon.toFixed(0)}m)`).toBeGreaterThan(horizon + 15)
+    }
     applyPlanet('volcanic', 1)
   })
 })

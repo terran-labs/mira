@@ -77,8 +77,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const river = !!o.river
   const clock = uniform(0), speed = uniform(0), scale = uniform(0), crust = uniform(0), glow = uniform(0)
   // 0..1: turns the glow down when the camera's exposure is turned up at night, so lava stays
-  // orange instead of burning out to white.
-  const dim = uniform(1)
+  // orange instead of burning out to white, and drops cooled crust emission much further.
+  const dim = uniform(1), crustDim = uniform(1), crustGlowU = uniform(0.35), fissureGap = uniform(1.6)
   /** 1 at Medium quality and up: the domain warp and the bubbles. */
   const detail = uniform(1)
   const direction = uniform(new Vector2()), molten = uniform(new Color()), altitude = uniform(0)
@@ -120,7 +120,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   }
 
   const metres = river ? uv() : positionWorld.xz
-  const coordinates = metres.mul(scale)
+  const coordinates = metres.mul(scale.div(max(float(0.25), fissureGap)))
   const offset = direction.mul(clock).mul(speed)
   // Domain warp: the flow bends round slow eddies. Medium and up only: at Low and below the
   // branch is skipped (a uniform branch costs nothing) so lava costs on a phone what it did.
@@ -138,12 +138,13 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const field = a.mul(0.6).add(b.mul(0.26)).add(c.mul(0.14))
   // Cracks breathe: slowly wider and narrower across the surface.
   const open = noise(coordinates.mul(0.18).add(vec2(clock.mul(0.05), clock.mul(-0.04))))
-  const width = float(0.2).sub(crust.mul(0.16)).mul(open.mul(0.8).add(0.55))
+  const width = float(0.18).sub(crust.mul(0.14)).mul(open.mul(0.75).add(0.55))
   const gap = field.sub(0.5).abs()
-  let cracks: Node<'float'> = float(1).sub(smoothstep(float(0.02), width, gap))
-  const core = float(1).sub(smoothstep(float(0), width.mul(0.35), gap))
-  // Cooling crust glows faintly from below in patches.
-  const ember = noise(q.mul(3.1)).pow(4).mul(0.18)
+  let cracks: Node<'float'> = float(1).sub(smoothstep(float(0.015), width, gap))
+  const veinGate = smoothstep(0.28, 0.64, noise(q.mul(0.42).add(vec2(7.3, -4.1))))
+  const core = float(1).sub(smoothstep(float(0), width.mul(0.28), gap)).mul(mix(float(0.35), float(1.0), veinGate))
+  // Cooling crust glows faintly from below in tight patches, scaled by crust emission.
+  const ember = noise(q.mul(3.1)).pow(5).mul(0.09).mul(crustGlowU)
 
   // Bubbles (Medium and up), in world metres: one possible bubble per 6 m cell, about a third of cells active.
   const cellSize = 6
@@ -213,10 +214,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const distance = positionWorld.sub(cameraPosition).length()
   const farFade = o.far ? smoothstep(250, 1400, distance) : float(0)
   const heatNear = max(max(cracks, bubble), max(rim, hullRim))
-  const heat = mix(heatNear, float(0.09), farFade).max(max(rim, hullRim).mul(0.6))
+  const farFloor = float(0.028).mul(mix(float(0.45), float(1), crustDim))
+  const heat = mix(heatNear, farFloor, farFade).max(max(rim, hullRim).mul(0.6))
   const hot = molten.mul(glow).mul(dim)
-  const white = vec3(1, 0.62, 0.22).mul(glow).mul(dim).mul(1.25)
-  const crustColour = vec3(0.09, 0.05, 0.045).mul(dim).add(hot.mul(ember.mul(float(1).sub(farFade))))
+  const white = vec3(1, 0.64, 0.24).mul(glow).mul(dim).mul(1.2)
+  const crustBase = vec3(0.032, 0.02, 0.022).mul(crustDim).mul(mix(float(0.35), float(1), crustGlowU))
+  const crustColour = crustBase.add(molten.mul(glow).mul(crustDim).mul(ember.mul(float(1).sub(farFade))))
   const lit = mix(hot, white, max(max(core.mul(cracks), rim.mul(0.6)), hullCore.mul(0.9)).mul(float(1).sub(farFade)))
   // Unlit HDR colour is emissive without adding any real lights or requiring sunlight.
   material.colorNode = mix(crustColour, lit, heat).mul(float(1).sub(rimDarkNow.mul(0.5)))
@@ -224,8 +227,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   material.transparent = false
   material.depthWrite = true
 
-  const update = (dt: number, level = 0, exposureDim = 1) => {
+  const update = (dt: number, level = 0, exposureDim = 1, crustExposureDim = exposureDim) => {
     dim.value = exposureDim
+    crustDim.value = crustExposureDim
+    crustGlowU.value = p.crustGlow.value
+    fissureGap.value = p.fissureSpacing.value
     contactGlow.value = p.contactGlow.value
     detail.value = Math.round(qualityLevel.value) >= 2 ? 1 : 0
     clock.value += dt; speed.value = p.flowSpeed.value; scale.value = p.noiseScale.value

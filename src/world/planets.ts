@@ -20,6 +20,7 @@ import './terrain/settings'
 import { planetWeather } from './weather/planetWeather'
 // Registers the water's sliders, among them world.seaFrozen once the liquids work defines it.
 import './water/params'
+import '../fx/params'
 
 /**
  * A world as a body in the lobby's solar system. Both are read by the galaxy to lay the
@@ -153,6 +154,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
       'terrain.volcanoHeight': 600, 'terrain.volcanoRadius': 330, 'terrain.calderaSize': 62,
       'terrain.mesaHeight': 150, 'terrain.cragDensity': 0.3, 'terrain.spireHeight': 300,
       'terrain.duneHeight': 0, 'terrain.roughness': 0.8, 'terrain.treeCover': 0,
+      'lava.fissureSpacing': 2.1, 'lava.crust': 0.56, 'lava.crustGlow': 0.25, 'lava.glow': 3.6,
     },
   },
   {

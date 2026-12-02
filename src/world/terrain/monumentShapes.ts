@@ -399,6 +399,30 @@ interface Colours {
 
 const DEEP = -7
 
+/** Local Y depth guaranteed at least `extra` metres below the lowest terrain under a foot. */
+function anchorY(ground: GroundFn, x: number, z: number, sampleRadius = 2.6, extra = 5): number {
+  let low = Math.min(0, ground(x, z))
+  if (sampleRadius > 0) {
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2
+      low = Math.min(low, ground(x + Math.cos(a) * sampleRadius, z + Math.sin(a) * sampleRadius))
+    }
+  }
+  return Math.min(DEEP, low - extra)
+}
+
+/** Local terrain crest under a foot, used to seat socket collars cleanly without hovering. */
+function collarY(ground: GroundFn, x: number, z: number, sampleRadius = 2.0): number {
+  let hi = ground(x, z)
+  if (sampleRadius > 0) {
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2
+      hi = Math.max(hi, ground(x + Math.cos(a) * sampleRadius, z + Math.sin(a) * sampleRadius))
+    }
+  }
+  return hi
+}
+
 /**
  * How far each design's paving reaches, local metres, before its 0.7 m buried rim. The
  * layout's clearing radius (ARCHETYPE_RADIUS in monumentLayout.ts) has to cover it.
@@ -421,15 +445,18 @@ const cleft: Design = (b, C, ground, seed, R) => {
   const tiers = d.i(1, 3), dash = d.f(2.2, 6), duty = d.f(0.5, 0.82)
   b.drape(R, 11.9, ground, C.paving, C.rim, C.inlay)
   const yl = crown - 11, levels = 40, topT = 0.68, topD = 0.74
-  const st = (y: number): number => 1 - 0.18 * clamp((y - DEEP) / (yl - DEEP), 0, 1) ** 1.3
-  const sd = (y: number): number => 1 - 0.14 * clamp((y - DEEP) / (yl - DEEP), 0, 1) ** 1.3
   for (const side of [-1, 1]) {
     const T = thick[side < 0 ? 0 : 1], of = outer[side < 0 ? 0 : 1], inset = 0.4 * T
+    const cxFoot = side * (gap + T * 0.5)
+    const footDeep = anchorY(ground, cxFoot, 0, D + 2, 5)
+    const stepColBot = Math.min(-2, footDeep + 1.5)
+    const st = (y: number): number => 1 - 0.18 * clamp((y - footDeep) / (yl - footDeep), 0, 1) ** 1.3
+    const sd = (y: number): number => 1 - 0.14 * clamp((y - footDeep) / (yl - footDeep), 0, 1) ** 1.3
     const profile: Profile = [[-inset, -D], [-inset, -0.13], [-inset, 0.13], [-inset, D], [T - inset, D * of], [T - inset, -D * of]]
     const frames: Frame[] = []
     const ys: number[] = []
     for (let i = 0; i <= levels; i++) {
-      const y = DEEP + ((yl - DEEP) * i) / levels
+      const y = footDeep + ((yl - footDeep) * i) / levels
       ys.push(y)
       frames.push({ o: [side * (gap + inset * st(y)), y, 0], u: [side * st(y), 0, 0], v: [0, 0, sd(y)] })
     }
@@ -447,25 +474,47 @@ const cleft: Design = (b, C, ground, seed, R) => {
       if (e === -1) return { c: C.obsidian, gloss: 0.7 }
       return { c: mixc(C.body, C.pale, 0.03 + 0.07 * t), gloss: 0.22, course: 1 }
     }, { smoothAlong: true, capEnd: true })
-    // Two boxes across the tapering section, in three lifts.
+    // Two boxes across the tapering section, in three lifts reaching below local terrain.
     const top = crown + acrossSlope * side * (gap + T * 0.4) - 0.8
-    for (const [y0, y1] of [[-2, yl * 0.4], [yl * 0.4, yl], [yl, top]]) {
+    for (const [y0, y1] of [[stepColBot, yl * 0.4], [yl * 0.4, yl], [yl, top]]) {
       const ym = (y0 + y1) / 2, kt = y0 >= yl ? 0.76 : st(ym), kd = y0 >= yl ? 0.8 : sd(ym)
       for (const f of [0.25, 0.75]) {
         b.box([side * (gap + T * kt * f), ym, 0], [T * kt * 0.25, (y1 - y0) / 2, D * kd * (1 - (1 - of) * f)])
       }
     }
-    // Steps at the foot, set back from the cleft so the way through stays clear.
+    // Outer buttress ribs flanking each monolith slab for heavy basalt silhouette depth.
+    for (const zs of [-1, 1]) {
+      const bz = zs * D * 0.54
+      const bx0 = side * (gap + T * 1.38)
+      const bDeep = anchorY(ground, bx0, bz, 1.8, 5)
+      const bH = yl * 0.56
+      const rib = mitred([[bx0, bDeep, bz], [bx0, Math.max(2, ground(bx0, bz) + 2.2), bz], [side * (gap + T * 0.55), bH, bz]], [0, 0, 1])
+      b.sweep(rib, bar(0.45, 0.62, 0.12, 0.06), e => (BAR_CHAMFERS.has(e) ? { c: C.obsidian, gloss: 0.8 } : { c: mixc(C.body, C.pale, 0.08), gloss: 0.18, course: 1 }), { capEnd: true })
+      b.beams(rib, 0.45, 0.62, Math.min(-2, bDeep + 1.5))
+    }
+    // Steps at the foot, set back from the cleft and rooted beneath local terrain.
     const steps: Frame[] = []
     for (let k = 0; k < tiers; k++) {
-      const out = 0.7 * (tiers - k), h = 0.6 * (k + 1), hx = (T + out - 0.25) / 2
+      const out = 0.7 * (tiers - k), topY = Math.max(collarY(ground, cxFoot, 0, D) + 0.6 * (k + 1), 0.6 * (k + 1))
+      const hx = (T + out - 0.25) / 2
       const cx = side * (gap + 0.25 + hx)
-      if (k === 0) steps.push(level(cx, DEEP, 0, hx, D + out))
-      else steps.push(level(cx, h - 0.6, 0, hx, D + out))
-      steps.push(level(cx, h, 0, hx, D + out))
-      b.box([cx, (h - 2) / 2, 0], [hx, (h + 2) / 2, D + out])
+      if (k === 0) steps.push(level(cx, footDeep, 0, hx, D + out))
+      else steps.push(level(cx, topY - 0.6, 0, hx, D + out))
+      steps.push(level(cx, topY, 0, hx, D + out))
+      b.box([cx, (topY + stepColBot) / 2, 0], [hx, (topY - stepColBot) / 2, D + out])
     }
     b.sweep(steps, SQUARE, () => ({ c: mixc(C.body, C.paving, 0.5), gloss: 0.12, course: 0.4 }), { capEnd: true })
+  }
+  // High architectural lintel tie-beams bridging the upper cleft (drivable way stays open below).
+  for (const frac of [0.64, 0.78]) {
+    const ly = crown * frac
+    const span = gap + 0.9
+    const beam = [
+      { o: [-span, ly, 0] as V3, u: [0, 0.68, 0] as V3, v: [0, 0, 0.95] as V3 },
+      { o: [span, ly, 0] as V3, u: [0, 0.68, 0] as V3, v: [0, 0, 0.95] as V3 },
+    ]
+    b.sweep(beam, bar(1, 1, 0.2, 0.08), e => (e === 3 || e === 9 ? { c: C.inlay, glow: 0.85, gloss: 0.4 } : { c: C.obsidian, gloss: 0.75, course: 0.5 }))
+    b.box([0, ly, 0], [span, 0.68, 0.95])
   }
 }
 
@@ -486,20 +535,42 @@ const gnomon: Design = (b, C, ground, seed, R) => {
   /** Up and out of the blade's back, in its own plane. */
   const back: V3 = [0, along[2], -along[1]]
   const ha = 1.15, hb = 1.3
-  const blade = mitred([sub(foot, mul(along, -DEEP / along[1])), apex, [0, DEEP, apex[2]]], X)
+  const footDeep = anchorY(ground, foot[0], foot[2], 2.5, 5)
+  const apexDeep = anchorY(ground, apex[0], apex[2], 2.5, 5)
+  const colMin = Math.min(-2, Math.min(footDeep, apexDeep) + 1.5)
+  const blade = mitred([sub(foot, mul(along, -footDeep / along[1])), apex, [0, apexDeep, apex[2]]], X)
   b.sweep(blade, bar(ha, hb, 0.22, 0.1), e => {
     if (e === 9) return { c: C.inlay, glow: 1, gloss: 0.4 }
     if (BAR_CHAMFERS.has(e)) return { c: mixc(C.pale, C.body, 0.35), gloss: 0.2 }
     return { c: C.pale, gloss: 0.1, course: 1 }
   })
-  b.beams(blade, ha, hb)
+  b.beams(blade, ha, hb, colMin)
 
-  // The counter-fin: a thin buttress down the back of the upright.
+  // Stepped stone socket pedestal grounding the upright pier on slopes.
+  const pedTop = Math.max(1.2, collarY(ground, 0, apex[2], 2.2) + 0.85)
+  const ped = [
+    level(0, apexDeep, apex[2], 2.35, 2.55, Math.PI / 8),
+    level(0, pedTop - 0.55, apex[2], 2.25, 2.45, Math.PI / 8),
+    level(0, pedTop, apex[2], 1.8, 1.95, Math.PI / 8),
+  ]
+  b.sweep(ped, polygon(8), () => ({ c: mixc(C.pale, C.body, 0.42), gloss: 0.12, course: 0.8 }), { capEnd: true })
+  b.cyl(0, apex[2], Math.min(-2, apexDeep + 1.5), pedTop, 2.0)
+
+  // Solar sighting halo crowning the blade apex.
+  const haloR = d.f(1.5, 2.05)
+  const haloAt = (s: number): Frame => {
+    const a = s * Math.PI * 2
+    return { o: [Math.cos(a) * haloR, apex[1] + 0.35, apex[2] + Math.sin(a) * haloR], u: [Math.cos(a) * 0.2, 0, Math.sin(a) * 0.2], v: [0, 0.2, 0] }
+  }
+  b.sweep(Array.from({ length: 25 }, (_, i) => haloAt(i / 24)), polygon(6), e => (e % 2 === 0 ? { c: C.inlay, glow: 0.9, gloss: 0.4 } : { c: C.obsidian, gloss: 0.8 }), { smoothAlong: true })
+
+  // The counter-fin: a thin buttress down the back of the upright, anchored below local ground.
   const finTop = apex[1] * finShare, reach = Math.min(finReach, 11.4 - apex[2] - ha)
+  const finDeep = Math.min(apexDeep, anchorY(ground, 0, apex[2] + ha + reach * 0.5, 2.2, 5))
   const finLength = (y: number): number => reach * (1 - Math.max(0, y) / finTop)
-  const fin = [DEEP, 0, finTop].map(y => level(0, y, apex[2] + ha + finLength(y) / 2 - 0.1, 0.45, Math.max(0.02, finLength(y) / 2 + 0.1)))
+  const fin = [finDeep, 0, finTop].map(y => level(0, y, apex[2] + ha + finLength(y) / 2 - 0.1, 0.45, Math.max(0.02, finLength(y) / 2 + 0.1)))
   b.sweep(fin, SQUARE, () => ({ c: mixc(C.pale, C.body, 0.35), gloss: 0.15, course: 1 }), { capEnd: true })
-  for (const [y0, y1] of [[-2, finTop * 0.45], [finTop * 0.45, finTop * 0.85]]) {
+  for (const [y0, y1] of [[Math.min(-2, finDeep + 1.5), finTop * 0.45], [finTop * 0.45, finTop * 0.85]]) {
     const l = finLength((y0 + y1) / 2 + (y1 - y0) / 4)
     b.box([0, (y0 + y1) / 2, apex[2] + ha + l / 2], [0.45, (y1 - y0) / 2, l / 2])
   }
@@ -549,6 +620,7 @@ const oculus: Design = (b, C, ground, seed, R) => {
   const chamfer = half * d.f(0.18, 0.42), hair = d.f(0.07, 0.12)
   b.drape(R, 4.2, ground, C.paving, C.rim, C.inlay)
   const cy = radius - sink
+  const xEnter = Math.sqrt(Math.max(1, radius * radius - cy * cy))
   const frameAt = (s: number): Frame => {
     // Starts and ends at the buried foot of the ring, where the join cannot be seen.
     const phi = -Math.PI / 2 + s * Math.PI * 2, twist = s * Math.PI * turns
@@ -566,7 +638,26 @@ const oculus: Design = (b, C, ground, seed, R) => {
     if (BAR_CHAMFERS.has(e)) return { c: C.obsidian, gloss: 0.85 }
     return { c: mixc(C.body, C.pale, 0.06), gloss: 0.3 }
   }, { smoothAlong: true })
-  b.beams(Array.from({ length: 29 }, (_, i) => frameAt(i / 28)), half, half)
+  b.beams(Array.from({ length: 29 }, (_, i) => frameAt(i / 28)), half, half, -20)
+
+  // Dual granite anchor cradle piers clamping the ring sides well beneath sloped terrain.
+  for (const side of [-1, 1]) {
+    const px = side * xEnter
+    const footDeep = anchorY(ground, px, 0, 3.2, 5.5)
+    const cradleTop = Math.max(collarY(ground, px, 0, 2.0) + 1.35, half * 1.9)
+    const pier: Frame[] = [
+      level(px, footDeep, 0, half * 1.65, half * 1.9),
+      level(px, cradleTop - 0.65, 0, half * 1.48, half * 1.72),
+      level(px, cradleTop, 0, half * 1.25, half * 1.48),
+    ]
+    b.sweep(pier, bar(1, 1, 0.24, 0.07), e => {
+      if (e === 3 || e === 9) return { c: C.inlay, glow: 0.7, gloss: 0.3 }
+      if (BAR_CHAMFERS.has(e)) return { c: C.obsidian, gloss: 0.8 }
+      return { c: mixc(C.body, C.pale, 0.14), gloss: 0.16, course: 1 }
+    }, { capEnd: true })
+    const colBot = Math.min(-2, footDeep + 1.5)
+    b.box([px, (colBot + cradleTop) / 2, 0], [half * 1.35, (cradleTop - colBot) / 2, half * 1.55])
+  }
 }
 
 /** A bar section whose +a face carries one glowing strip per entry of `strips` (b centres). */
@@ -599,9 +690,17 @@ const tidalArch: Design = (b, C, ground, seed, R) => {
   b.drape(R, 5.2, ground, C.paving, C.rim, C.inlay)
   const { profile, glow, chamfer } = crestBar(0.75, 0.16, split ? [-0.36, 0.36] : [0], 0.1)
   const ax = span / 2 + 0.55, steps = 56
+  const ribZ: number[] = []
+  const ribH: number[] = []
+  const ribTilt: number[] = []
   for (let j = 0; j < ribs; j++) {
     const k = j - (ribs - 1) / 2, z = k * spacing, tilt = ribs > 1 ? (flare * k) / ((ribs - 1) / 2) : 0
-    const h = H * (1 + growth * k), buried = Math.asin(Math.min(0.9, -DEEP / h))
+    const h = H * (1 + growth * k)
+    ribZ.push(z); ribH.push(h); ribTilt.push(tilt)
+    const leftDeep = anchorY(ground, -ax, z, 2.2, 5)
+    const rightDeep = anchorY(ground, ax, z, 2.2, 5)
+    const footDeep = Math.min(leftDeep, rightDeep)
+    const buried = Math.asin(Math.min(0.96, Math.max(0.25, -footDeep / h)))
     const frameAt = (t: number): Frame => {
       const a = -buried + t * (Math.PI + buried * 2), sin = Math.sin(a), cos = Math.cos(a)
       const depth = 0.45 + 1.35 * Math.max(0, sin) ** 1.3
@@ -614,7 +713,34 @@ const tidalArch: Design = (b, C, ground, seed, R) => {
       if (chamfer.has(e)) return { c: C.obsidian, gloss: 0.8 }
       return { c: mixc(C.body, C.pale, 0.2 + 0.1 * Math.max(0, lift(t))), gloss: 0.2, course: 0.6 }
     }, { smoothAlong: true })
-    b.beams(Array.from({ length: 15 }, (_, i) => frameAt(i / 14)), 1, 0.75)
+    b.beams(Array.from({ length: 15 }, (_, i) => frameAt(i / 14)), 1, 0.75, Math.min(-1.5, footDeep + 1.5))
+
+    // Coastal abutment plinth sockets anchoring both feet on sloped shorelines.
+    for (const side of [-1, 1]) {
+      const fx = side * ax
+      const aDeep = side < 0 ? leftDeep : rightDeep
+      const colTop = Math.max(1.1, collarY(ground, fx, z, 1.8) + 0.9)
+      const abut = [
+        level(fx, aDeep, z, 1.45, 1.15),
+        level(fx, colTop - 0.5, z, 1.32, 1.05),
+        level(fx, colTop, z, 1.05, 0.88),
+      ]
+      b.sweep(abut, bar(1, 1, 0.22, 0.08), e => (e === 3 || e === 9 ? { c: C.inlay, glow: 0.65, gloss: 0.3 } : { c: mixc(C.body, C.pale, 0.16), gloss: 0.15, course: 0.8 }), { capEnd: true })
+      const colBot = Math.min(-2, aDeep + 1.5)
+      b.box([fx, (colBot + colTop) / 2, z], [1.25, (colTop - colBot) / 2, 0.95])
+    }
+  }
+  // Upper longitudinal tie-beams linking the arched ribs well above the drivable tideway.
+  if (ribs >= 2) {
+    for (const ang of [1.05, Math.PI - 1.05]) {
+      const link: Frame[] = []
+      for (let j = 0; j < ribs; j++) {
+        const o = aboutX([-ax * Math.cos(ang), ribH[j] * Math.sin(ang), 0], ribTilt[j])
+        link.push({ o: [o[0], o[1], o[2] + ribZ[j]], u: [0.35, 0, 0], v: [0, 0.42, 0] })
+      }
+      b.sweep(link, SQUARE, e => (e === 0 || e === 2 ? { c: C.inlay, glow: 0.75, gloss: 0.35 } : { c: mixc(C.body, C.pale, 0.18), gloss: 0.2 }))
+      b.beams(link, 0.35, 0.42)
+    }
   }
 }
 
@@ -632,12 +758,15 @@ const spire: Design = (b, C, ground, seed, R) => {
   const start = d.f(0, Math.PI * 2)
   b.drape(R, 11.9, ground, C.paving, C.rim, C.inlay)
   const tierRadius = (k: number): number => r0 + 1 + 0.8 * (tiers - k)
-  const plinth: [number, number][] = [[tierRadius(0) + 0.5, DEEP]]
+  const plinthDeep = anchorY(ground, 0, 0, tierRadius(0) + 1.2, 5.5)
+  const plinthLift = Math.max(0, collarY(ground, 0, 0, tierRadius(0)) + 0.3)
+  const colBot = Math.min(-3, plinthDeep + 1.5)
+  const plinth: [number, number][] = [[tierRadius(0) + 0.5, plinthDeep]]
   for (let k = 0; k < tiers; k++) {
-    const r = tierRadius(k), y = 0.8 * (k + 1)
+    const r = tierRadius(k), y = plinthLift + 0.8 * (k + 1)
     if (k > 0) plinth.push([r + 0.3, y - 0.8])
     plinth.push([r + 0.2, y - 0.18], [r, y])
-    b.cyl(0, 0, -3, y, r)
+    b.cyl(0, 0, colBot, y, r)
   }
   b.sweep(plinth.map(([r, y]) => level(0, y, 0, r, r)), polygon(flutes), () => ({ c: mixc(C.paving, C.pale, 0.35), gloss: 0.06, course: 0.5 }), { capEnd: true })
 
@@ -654,11 +783,21 @@ const spire: Design = (b, C, ground, seed, R) => {
       return { c: mixc(mixc(C.pale, C.body, 0.14 * (1 - t)), C.inlay, lit * 0.8), glow: lit, gloss: 0.1 + 0.4 * lit }
     }, { smoothAlong: true })
   }
-  const base = 0.8 * tiers - 0.4
+  const base = plinthLift + 0.8 * tiers - 0.4
   tusk([0, 0, 0], [0, 0], base, top, r0, flutes, 0.76, 0, twist, 48)
   for (const [t0, t1] of [[0, 0.3], [0.3, 0.55], [0.55, 0.78], [0.78, 0.93]]) {
     b.cyl(0, 0, base + (top - base) * t0, base + (top - base) * t1, r0 * taper((t0 + t1) / 2) * 0.92)
   }
+
+  // Mid-spire crystalline collar band emphasizing vertical proportion against snow horizons.
+  const haloY = base + (top - base) * 0.54
+  const haloR = r0 * taper(0.54) * 1.48
+  const haloBand = [
+    level(0, haloY - 0.45, 0, haloR * 0.75, haloR * 0.75, twist * 0.54),
+    level(0, haloY, 0, haloR, haloR, twist * 0.54),
+    level(0, haloY + 0.5, 0, haloR * 0.75, haloR * 0.75, twist * 0.54),
+  ]
+  b.sweep(haloBand, polygon(flutes, 0.72), () => ({ c: mixc(C.pale, C.obsidian, 0.25), gloss: 0.35 }), { capStart: true, capEnd: true })
 
   const orbit = tierRadius(0) + d.f(1.2, 2)
   for (let k = 0; k < count; k++) {
@@ -668,14 +807,20 @@ const spire: Design = (b, C, ground, seed, R) => {
     const out = leanOut * (1 + 0.12 * n), round = leanRound + 0.08 * n
     const slope: [number, number] = [er[0] * out + et[0] * round, er[2] * out + et[2] * round]
     const foot: V3 = [er[0] * r, 0, er[2] * r]
-    // Each needle starts wide enough below ground to keep its girth where it leaves it.
-    const girth = 0.34 + h * 0.022, t0 = -DEEP / (h - DEEP), wide = girth / taper(t0)
-    tusk(foot, slope, DEEP, h, wide, 4, 0.72, a, 0.9, 14)
+    const needleDeep = anchorY(ground, foot[0], foot[2], 1.8, 5)
+    // Each needle anchors below its local terrain while preserving full trunk girth above ground.
+    const girth = 0.34 + h * 0.022, t0 = Math.min(0.85, -needleDeep / (h - needleDeep)), wide = girth / Math.max(0.15, taper(t0))
+    tusk(foot, slope, needleDeep, h, wide, 4, 0.72, a, 0.9, 14)
+    const colTop = Math.max(0.75, collarY(ground, foot[0], foot[2], 1.4) + 0.65)
+    b.sweep([
+      level(foot[0], needleDeep, foot[2], girth * 1.4, girth * 1.4, a),
+      level(foot[0], colTop, foot[2], girth * 1.1, girth * 1.1, a),
+    ], polygon(6), () => ({ c: mixc(C.paving, C.pale, 0.4), gloss: 0.14, course: 0.6 }), { capEnd: true })
     const at = (y: number): Frame => {
-      const rr = wide * taper((y - DEEP) / (h - DEEP)) * 0.85
+      const rr = wide * taper((y - needleDeep) / (h - needleDeep)) * 0.85
       return { o: [foot[0] + slope[0] * y, y, foot[2] + slope[1] * y], u: [rr, 0, 0], v: [0, 0, rr] }
     }
-    b.beams([at(-1), at(h * 0.4), at(h * 0.8)], 1, 1, -30)
+    b.beams([at(Math.min(-1, needleDeep + 1.5)), at(h * 0.4), at(h * 0.8)], 1, 1, Math.min(-3, needleDeep + 1))
   }
 }
 
@@ -685,58 +830,112 @@ const spire: Design = (b, C, ground, seed, R) => {
  * The seed sets how many shards there are, how far each leans, how close the points come and
  * how lopsided each shard's facets are.
  */
+/**
+ * 5 Obsidian, the Shard Crown: twin jagged ranks of towering volcanic glass cathedral spires
+ * plus outer crystal buttresses, every blade grounded inside its own basalt socket collar and
+ * crowning a suspended faceted hearth prism over a wide drivable nave.
+ */
 const shardCrown: Design = (b, C, ground, seed, R) => {
   const d = dice(seed)
-  const count = d.i(4, 7), heavy = d.sign(), x0 = d.f(6, 7.2), aperture = d.f(1.2, 4.2)
+  const count = d.i(6, 9), heavy = d.sign(), x0 = d.f(7.0, 8.4), aperture = d.f(2.8, 4.8)
   const rows = [heavy < 0 ? Math.ceil(count / 2) : Math.floor(count / 2), heavy < 0 ? Math.floor(count / 2) : Math.ceil(count / 2)]
-  const most = Math.max(rows[0], rows[1]), pitch = Math.min(d.f(4.2, 5.4), 12 / Math.max(1, most - 1))
+  const most = Math.max(rows[0], rows[1]), pitch = Math.min(d.f(4.0, 5.0), 12 / Math.max(1, most - 1))
   b.drape(R, 2.6, ground, C.paving, C.rim, C.inlay)
+  let maxSpireH = 24
+
+  const buildShard = (fx: number, fz: number, tipX: number, h: number, tipZ: number, side: number, huBase: number, hvBase: number) => {
+    const footDeep = anchorY(ground, fx, fz, 3.0, 6)
+    const colTop = Math.max(1.2, collarY(ground, fx, fz, 2.2) + 1.1)
+    const foot: V3 = [fx, 0, fz]
+    const tip: V3 = [tipX, h, tipZ]
+    const axis = unit(sub(tip, foot))
+    const inward: V3 = [-side, 0, 0]
+    const u0 = unit(sub(inward, mul(axis, dot(axis, inward)))), v0 = cross(axis, u0)
+
+    // Stepped chamfered basalt cradle collar with narrow hairline trim (never neon block panels).
+    const colYaw = Math.atan2(tipZ - fz, tipX - fx)
+    b.sweep([
+      level(fx, footDeep, fz, huBase * 1.44, hvBase * 1.44, colYaw),
+      level(fx, colTop - 0.4, fz, huBase * 1.3, hvBase * 1.3, colYaw),
+      level(fx, colTop + 0.15, fz, huBase * 1.08, hvBase * 1.08, colYaw),
+    ], bar(1, 1, 0.28, 0.06), e => {
+      if (e === 3 || e === 9) return { c: C.inlay, glow: 0.65, gloss: 0.4 }
+      if (BAR_CHAMFERS.has(e)) return { c: C.obsidian, gloss: 0.85 }
+      return { c: mixc(C.body, C.paving, 0.3), gloss: 0.18, course: 0.9 }
+    }, { capEnd: true })
+    b.cyl(fx, fz, Math.min(-2, footDeep + 1.5), colTop, Math.max(huBase, hvBase) * 1.15)
+
+    // Razor-faceted spire with magenta light seams along every edge.
+    const corners = d.i(4, 6), hu = huBase, hv = hvBase
+    const ring: [number, number][] = []
+    for (let k = 0; k < corners; k++) {
+      const a = ((k + d.f(-0.22, 0.22)) / corners) * Math.PI * 2, rho = d.f(0.8, 1.15)
+      ring.push([Math.cos(a) * hu * rho, Math.sin(a) * hv * rho])
+    }
+    const profile: [number, number][] = []
+    const seamGlow: number[] = []
+    for (let k = 0; k < corners; k++) {
+      const p = ring[k], before = ring[(k - 1 + corners) % corners], after = ring[(k + 1) % corners]
+      for (const q of [before, after]) {
+        const l = Math.hypot(q[0] - p[0], q[1] - p[1])
+        profile.push([p[0] + ((q[0] - p[0]) / l) * 0.11, p[1] + ((q[1] - p[1]) / l) * 0.11])
+      }
+      seamGlow.push(d.f(0.4, 1))
+    }
+    const turn = d.f(-0.18, 0.18), shearU = d.f(-1.4, 1.4), shearV = d.f(-1.4, 1.4)
+    const frames: Frame[] = []
+    for (const [y, sc, twist, cut] of [[footDeep, 1.05, 0, 0], [h * 0.36, 0.9, turn, 0], [h * 0.74, 0.6, turn * 2, 0], [h, 0.24, turn * 2, 1]]) {
+      const c = Math.cos(twist), s = Math.sin(twist)
+      const u = add(mul(u0, c), mul(v0, s)), v = add(mul(u0, -s), mul(v0, c))
+      frames.push({
+        o: add(foot, mul(axis, y / axis[1])),
+        u: add(mul(u, sc), mul(axis, cut * shearU * sc)),
+        v: add(mul(v, sc), mul(axis, cut * shearV * sc)),
+      })
+    }
+    b.sweep(frames, profile, (e, t) => {
+      if (e === -1) return { c: C.obsidian, gloss: 0.92 }
+      if (e % 2 === 0) return { c: C.inlay, glow: seamGlow[e / 2] * (0.35 + 0.65 * t), gloss: 0.55 }
+      return { c: mixc(C.obsidian, C.body, ((e - 1) / 2) % 2 === 0 ? 0.12 : 0.52), gloss: ((e - 1) / 2) % 2 === 0 ? 0.94 : 0.7 }
+    }, { capEnd: true })
+    const reachU = Math.max(...ring.map(p => Math.abs(p[0]))) * 0.92, reachV = Math.max(...ring.map(p => Math.abs(p[1]))) * 0.92
+    b.beams(frames, reachU, reachV, Math.min(-2, footDeep + 2))
+  }
+
   for (const side of [-1, 1]) {
     const n = rows[side < 0 ? 0 : 1]
     for (let i = 0; i < n; i++) {
-      const h = d.f(16, 28), z = (i - (n - 1) / 2) * pitch + d.f(-0.5, 0.5)
-      const foot: V3 = [side * x0, 0, z]
-      const tip: V3 = [side * (aperture / 2 + d.f(0, 0.8)), h, z + h * d.f(-0.13, 0.13)]
-      const axis = unit(sub(tip, foot))
-      const inward: V3 = [-side, 0, 0]
-      const u0 = unit(sub(inward, mul(axis, dot(axis, inward)))), v0 = cross(axis, u0)
-      // An uneven polygon, each corner cut by a narrow seam.
-      const corners = d.i(4, 6), hu = 1.5, hv = Math.min(2.3, pitch * 0.44)
-      const ring: [number, number][] = []
-      for (let k = 0; k < corners; k++) {
-        const a = ((k + d.f(-0.22, 0.22)) / corners) * Math.PI * 2, rho = d.f(0.8, 1.15)
-        ring.push([Math.cos(a) * hu * rho, Math.sin(a) * hv * rho])
-      }
-      const profile: [number, number][] = []
-      const seamGlow: number[] = []
-      for (let k = 0; k < corners; k++) {
-        const p = ring[k], before = ring[(k - 1 + corners) % corners], after = ring[(k + 1) % corners]
-        for (const q of [before, after]) {
-          const l = Math.hypot(q[0] - p[0], q[1] - p[1])
-          profile.push([p[0] + ((q[0] - p[0]) / l) * 0.11, p[1] + ((q[1] - p[1]) / l) * 0.11])
-        }
-        seamGlow.push(d.f(0.3, 1))
-      }
-      const turn = d.f(-0.16, 0.16), shearU = d.f(-1.5, 1.5), shearV = d.f(-1.5, 1.5)
-      const frames: Frame[] = []
-      for (const [y, scale, twist, cut] of [[DEEP, 1, 0, 0], [h * 0.42, 0.92, turn, 0], [h * 0.78, 0.66, turn * 2, 0], [h, 0.34, turn * 2, 1]]) {
-        const c = Math.cos(twist), s = Math.sin(twist)
-        const u = add(mul(u0, c), mul(v0, s)), v = add(mul(u0, -s), mul(v0, c))
-        frames.push({
-          o: add(foot, mul(axis, y / axis[1])),
-          u: add(mul(u, scale), mul(axis, cut * shearU * scale)),
-          v: add(mul(v, scale), mul(axis, cut * shearV * scale)),
-        })
-      }
-      b.sweep(frames, profile, (e, t) => {
-        if (e === -1) return { c: C.obsidian, gloss: 0.9 }
-        if (e % 2 === 0) return { c: C.inlay, glow: seamGlow[e / 2] * (0.3 + 0.7 * t), gloss: 0.5 }
-        return { c: mixc(C.obsidian, C.body, ((e - 1) / 2) % 2 === 0 ? 0.15 : 0.6), gloss: ((e - 1) / 2) % 2 === 0 ? 0.92 : 0.7 }
-      }, { capEnd: true })
-      const reachU = Math.max(...ring.map(p => Math.abs(p[0]))) * 0.92, reachV = Math.max(...ring.map(p => Math.abs(p[1]))) * 0.92
-      b.beams(frames, reachU, reachV)
+      const h = d.f(23, 38)
+      if (h > maxSpireH) maxSpireH = h
+      const z = (i - (n - 1) / 2) * pitch + d.f(-0.45, 0.45)
+      buildShard(side * x0, z, side * (aperture / 2 + d.f(0, 0.9)), h, z + h * d.f(-0.11, 0.11), side, 1.5, Math.min(2.2, pitch * 0.42))
+    }
+    // Outer crystal buttresses framing each colonnade flank.
+    const buttressN = d.i(2, 3)
+    for (let j = 0; j < buttressN; j++) {
+      const bz = (j - (buttressN - 1) / 2) * 5.2 + d.f(-0.6, 0.6)
+      const bx = side * (x0 + d.f(2.0, 3.0))
+      const bh = d.f(11, 18.5)
+      buildShard(bx, bz, side * (x0 - d.f(0.4, 1.4)), bh, bz + d.f(-1.2, 1.2), side, 1.0, 1.28)
     }
   }
+
+  // Suspended octagonal obsidian hearth prism hovering high inside the upper nave.
+  const prismY = clamp(maxSpireH * d.f(0.56, 0.66), 14, maxSpireH - 6.5)
+  const prismSpin = d.f(0, Math.PI)
+  const prismFrames: Frame[] = [
+    level(0, prismY - 3.6, 0, 0.08, 0.08, prismSpin),
+    level(0, prismY - 1.9, 0, 1.55, 1.55, prismSpin),
+    level(0, prismY, 0, 2.25, 2.25, prismSpin),
+    level(0, prismY + 1.9, 0, 1.55, 1.55, prismSpin),
+    level(0, prismY + 3.8, 0, 0.08, 0.08, prismSpin),
+  ]
+  b.sweep(prismFrames, bar(1, 1, 0.25, 0.08), e => {
+    if (e === 3 || e === 9) return { c: C.inlay, glow: 1, gloss: 0.55 }
+    if (BAR_CHAMFERS.has(e)) return { c: C.obsidian, gloss: 0.94 }
+    return { c: mixc(C.obsidian, C.body, 0.15), gloss: 0.96 }
+  }, { capStart: true, capEnd: true })
+  b.cyl(0, 0, prismY - 3.2, prismY + 3.4, 1.75)
 }
 
 /**
@@ -754,10 +953,12 @@ const keystoneSpan: Design = (b, C, ground, seed, R) => {
   const x0 = span / 2 + ha, xk = keyTop * 0.375
   const Z: V3 = [0, 0, 1]
   for (const side of [-1, 1]) {
-    const line: V3[] = [[side * x0, DEEP, 0], [side * x0, knee, 0], [side * (x0 - (x0 - xk) * share), top * 0.8, 0], [side * xk, top, 0]]
+    const px = side * x0
+    const pierDeep = anchorY(ground, px, 0, 3.2, 5.5)
+    const line: V3[] = [[px, pierDeep, 0], [px, knee, 0], [side * (x0 - (x0 - xk) * share), top * 0.8, 0], [side * xk, top, 0]]
     const pier = mitred(line, Z)
     // Stouter at the foot, finer where it reaches the keystone.
-    const girth = [1.25, 1, 0.92, 0.82]
+    const girth = [1.28, 1, 0.92, 0.82]
     pier.forEach((f, i) => { f.u = mul(f.u, girth[i]) })
     // The profile's +a side faces +X whichever pier this is, so the inner face swaps sides.
     const innerHair = side > 0 ? 9 : 3
@@ -766,15 +967,30 @@ const keystoneSpan: Design = (b, C, ground, seed, R) => {
       if (BAR_CHAMFERS.has(e)) return { c: mixc(C.body, C.obsidian, 0.5), gloss: 0.5 }
       return { c: mixc(C.body, C.pale, 0.26 + 0.08 * t), gloss: 0.14, course: 1 }
     }, { capEnd: true })
-    b.beams(pier, ha, hb)
+    b.beams(pier, ha, hb, Math.min(-2, pierDeep + 1.5))
+
+    // Sandstone pier socket collar & capstone finial.
+    const colTop = Math.max(1.1, collarY(ground, px, 0, 2.4) + 0.85)
+    b.sweep([
+      level(px, pierDeep, 0, ha * 1.65, hb * 1.25),
+      level(px, colTop, 0, ha * 1.45, hb * 1.15),
+    ], bar(1, 1, 0.22, 0.06), () => ({ c: mixc(C.body, C.paving, 0.4), gloss: 0.1, course: 1 }), { capEnd: true })
+    const finH = d.f(2.6, 4.4), finX = side * (x0 - (x0 - xk) * share * 0.55)
+    b.sweep([
+      level(finX, top - 0.6, 0, ha * 0.62, hb * 0.58),
+      level(finX, top + finH, 0, 0.16, 0.22),
+    ], bar(1, 1, 0.24, 0.07), e => (e === 3 || e === 9 ? { c: C.inlay, glow: 0.75, gloss: 0.35 } : { c: mixc(C.body, C.pale, 0.3), gloss: 0.14, course: 1 }), { capEnd: true })
+
     const footX = Math.min(x0 + ha + strutReach, 13.2), headY = knee * strutShare
     for (let j = 0; j < struts; j++) {
       const z = struts === 1 ? 0 : (j / (struts - 1) - 0.5) * hb * 1.4
-      const head: V3 = [side * (x0 + ha * 0.3), headY, z], at: V3 = [side * footX, 0, z]
+      const sx = side * footX
+      const strutDeep = anchorY(ground, sx, z, 2.0, 5.5)
+      const head: V3 = [side * (x0 + ha * 0.3), headY, z], at: V3 = [sx, 0, z]
       const run = unit(sub(head, at))
-      const strut = mitred([add(at, mul(run, DEEP / run[1])), head], Z)
+      const strut = mitred([add(at, mul(run, strutDeep / run[1])), head], Z)
       b.sweep(strut, bar(0.42, 0.5, 0.1, 0.05), e => (BAR_CHAMFERS.has(e) ? { c: C.obsidian, gloss: 0.6 } : { c: mixc(C.body, C.pale, 0.2), gloss: 0.14, course: 1 }))
-      b.beams(strut, 0.42, 0.5, -30)
+      b.beams(strut, 0.42, 0.5, Math.min(-2, strutDeep + 1.5))
     }
   }
   // The keystone: a wedge, wider above, hung between the two pier heads.
@@ -801,6 +1017,7 @@ const astrolabe: Design = (b, C, ground, seed, R) => {
   const needle = d.f(6, 15), marks = [24, 36, 48, 60, 72][d.i(0, 4)], firstTip = d.sign()
   b.drape(R, 6, ground, C.paving, C.rim, C.inlay)
   const cy = radius - 3.3
+  const xEnter = Math.sqrt(Math.max(1, radius * radius - cy * cy))
   const centres = Array.from({ length: marks }, (_, j) => (j + 0.5) / marks)
   for (let k = 0; k < rings; k++) {
     const r = radius * ratio ** k, ha = half * 0.62 * 0.88 ** k, hb = half * 0.88 ** k
@@ -821,7 +1038,7 @@ const astrolabe: Design = (b, C, ground, seed, R) => {
       if (BAR_CHAMFERS.has(e)) return { c: mixc(C.obsidian, C.pale, 0.18), gloss: 0.85 }
       return { c: mixc(C.body, C.pale, k === 0 ? 0.4 : 0.68), gloss: 0.4 }
     }, { smoothAlong: true })
-    b.beams(Array.from({ length: 25 }, (_, i) => frameAt(i / 24)), ha, hb)
+    b.beams(Array.from({ length: 25 }, (_, i) => frameAt(i / 24)), ha, hb, -20)
     // The axle: a pin each side from this ring to the next one in.
     if (k + 1 < rings) {
       for (const side of [-1, 1]) {
@@ -831,6 +1048,18 @@ const astrolabe: Design = (b, C, ground, seed, R) => {
       }
     }
   }
+  // Dual lunar cradle piers grounding the outer transit ring below steep craters/slopes.
+  for (const side of [-1, 1]) {
+    const px = side * xEnter
+    const footDeep = anchorY(ground, px, 0, 3.0, 5.5)
+    const cradleTop = Math.max(collarY(ground, px, 0, 1.8) + 1.15, half * 2.1)
+    b.sweep([
+      level(px, footDeep, 0, half * 1.9, half * 1.9),
+      level(px, cradleTop, 0, half * 1.35, half * 1.35),
+    ], bar(1, 1, 0.24, 0.06), e => (BAR_CHAMFERS.has(e) ? { c: C.obsidian, gloss: 0.7 } : { c: mixc(C.body, C.pale, 0.45), gloss: 0.3 }), { capEnd: true })
+    const colBot = Math.min(-2, footDeep + 1.5)
+    b.box([px, (colBot + cradleTop) / 2, 0], [half * 1.4, (cradleTop - colBot) / 2, half * 1.4])
+  }
   // The needle: a plumb pointer hanging inside the crown and a finial rising above it.
   const crownY = cy + radius, low = cy + radius * 0.35, tall = crownY + needle
   const spine: [number, number][] = [[low, 0.01], [crownY - 3, 0.26], [crownY, 0.34], [crownY + needle * 0.5, 0.2], [tall, 0.01]]
@@ -838,6 +1067,12 @@ const astrolabe: Design = (b, C, ground, seed, R) => {
     const lit = clamp(1 - 4 * Math.min(t, 1 - t), 0, 1)
     return { c: mixc(C.pale, C.inlay, lit * 0.8), glow: lit, gloss: 0.3 }
   })
+  const bossY = crownY + needle * 0.25
+  b.sweep([
+    level(0, bossY - 1.1, 0, 0.06, 0.06),
+    level(0, bossY, 0, 0.78, 0.78),
+    level(0, bossY + 1.1, 0, 0.06, 0.06),
+  ], bar(1, 1, 0.26, 0.08), e => (e === 3 || e === 9 ? { c: C.inlay, glow: 0.9, gloss: 0.5 } : { c: mixc(C.body, C.pale, 0.55), gloss: 0.45 }), { capStart: true, capEnd: true })
   b.cyl(0, 0, low + 1, crownY - 3, 0.16).cyl(0, 0, crownY - 3, crownY + needle * 0.8, 0.24)
 }
 
@@ -857,8 +1092,11 @@ const dolmen: Design = (b, C, ground, seed, R) => {
   for (let k = 0; k < piers; k++) {
     const a = start + (k / piers) * Math.PI * 2
     const er: V3 = [Math.cos(a), 0, Math.sin(a)], et: V3 = [-Math.sin(a), 0, Math.cos(a)]
+    const px = er[0] * r0, pz = er[2] * r0
+    const pierDeep = anchorY(ground, px, pz, 2.6, 5.5)
+    const pierColTop = Math.max(0.85, collarY(ground, px, pz, 2.0) + 0.85)
     const line = (steps: number): Frame[] => {
-      const points: V3[] = [[er[0] * r0, DEEP, er[2] * r0]]
+      const points: V3[] = [[px, pierDeep, pz]]
       for (let i = 0; i <= steps; i++) {
         const t = i / steps, r = r0 + (rTop - r0) * t * t + bow * Math.sin(Math.PI * t)
         points.push([er[0] * r, tall * t, er[2] * r])
@@ -881,7 +1119,13 @@ const dolmen: Design = (b, C, ground, seed, R) => {
       if (BAR_CHAMFERS.has(e)) return { c: mixc(stone, C.obsidian, 0.5), gloss: 0.3 }
       return { c: mixc(stone, C.pale, 0.1 * up), gloss: 0.1, course: 1 }
     }, { smoothAlong: true, capEnd: true })
-    b.beams(line(5), 0.95, 1.7)
+    b.beams(line(5), 0.95, 1.7, Math.min(-2, pierDeep + 1.5))
+
+    // Stepped mossy pedestal collar grounding each curved pier.
+    b.sweep([
+      level(px, pierDeep, pz, 1.45, 2.25, a),
+      level(px, pierColTop, pz, 1.25, 2.0, a),
+    ], bar(1, 1, 0.24, 0.06), e => (e === 11 ? { c: C.inlay, glow: 0.75, gloss: 0.2 } : { c: mixc(stone, C.paving, 0.45), gloss: 0.08, course: 1 }), { capEnd: true })
   }
   // The ring beam the piers carry.
   const beamY = tall + 0.35

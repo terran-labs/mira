@@ -482,19 +482,20 @@ export class Volcanics implements System {
       this.apron.renderOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
       if (this.apron.material !== want) this.apron.material = want
     }
-    // Hold lava at roughly its daytime brightness on screen, letting a little of the extra
-    // exposure through so it still reads as the brightest thing at night.
+    // Hold lava fissures readable at night while keeping dark basalt crust genuinely low-emissive
+    // under high night exposure.
     const over = this.exposure() / Math.max(1e-3, this.dayExposure())
-    const dim = over > 1 ? 1 / (over * 0.8 + 0.2) : 1
-    this.lavaSea.update(dt, level, dim)
+    const dim = over > 1 ? 1 / (over * 1.15 - 0.15) : 1
+    const crustDim = over > 1 ? 1 / (over * 2.8 - 1.8) : 1
+    this.lavaSea.update(dt, level, dim, crustDim)
     this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0)
     for (const w of [this.newSea, this.newStill, this.newRiver]) w.setEnvironment(this.scene.environment)
     this.newSea.update(level)
     this.newStill.update(0)
     this.newRiver.update(0)
     if (!this.cameraLed) this.syncDrawnSea(level)
-    this.lavaStill.update(dt, 0, dim)
-    this.lavaRiver.update(dt, 0, dim)
+    this.lavaStill.update(dt, 0, dim, crustDim)
+    this.lavaRiver.update(dt, 0, dim, crustDim)
     if (this.camera) { this.emitters.listener.x = this.camera.position.x; this.emitters.listener.y = this.camera.position.y; this.emitters.listener.z = this.camera.position.z }
     this.emitters.update(dt)
     this.ambient.on = (this.seaIsLava || getLavaContacts().length > 0) && !this.sampler.data.settings.dry

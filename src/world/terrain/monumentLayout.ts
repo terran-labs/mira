@@ -81,7 +81,7 @@ export const ARCHETYPE_MAX_HEIGHT = [
   29, // 2 Alpine: Oculus
   26, // 3 Archipelago: Tidal Arch
   49, // 4 Ice: Spire
-  33, // 5 Obsidian: Shard Crown
+  42, // 5 Obsidian: Shard Crown
   27, // 6 Badlands: Keystone Span
   41, // 7 Moon: Astrolabe
   22, // 8 Mire: Dolmen Sanctum
@@ -181,18 +181,18 @@ export const monumentPass: TerrainPass = {
     const size = data.size
     const half = size / 2
     const dry = data.settings.dry > 0
-    const spawnMinDist = Math.max(88, 115 * Math.min(1, size / 2048))
+    const spawnMinDist = Math.max(260, 320 * Math.min(1, size / 2048))
     const n = { x: 0, y: 0, z: 0 }
 
     const candidates: [number, number][] = []
     for (const isle of L.isles) {
-      for (let k = 0; k < 12; k++) {
+      for (let k = 0; k < 18; k++) {
         const [dx, dz] = normalize2(next() * 2 - 1, next() * 2 - 1)
         const rr = isle.radius * (0.08 + next() * 0.68)
         candidates.push([wrapCoord(isle.x + dx * rr, size), wrapCoord(isle.z + dz * rr, size)])
       }
     }
-    const grid = 32
+    const grid = 40
     for (let gx = 0; gx < grid; gx++) {
       for (let gz = 0; gz < grid; gz++) {
         const cx = -half + ((gx + next()) / grid) * size
@@ -202,14 +202,14 @@ export const monumentPass: TerrainPass = {
     }
 
     const padYs = L.spawns.map((p) => s.heightAt(p.x, p.z))
-    const tier4PadMin = Math.max(150, L.spawnRadius * 0.35)
+    const tier4PadMin = Math.max(360, L.spawnRadius * 0.65)
     const tiers = [
-      { minY: 4, minNy: 0.90, relief: 0.22, roadMin: 55, liqPad: 30, allPads: true, pad0Horizon: true, padMin: 0 },
-      { minY: 2.5, minNy: 0.80, relief: 0.34, roadMin: 36, liqPad: 24, allPads: true, pad0Horizon: true, padMin: 0 },
-      { minY: 1, minNy: 0.72, relief: 0.50, roadMin: 22, liqPad: 18, allPads: true, pad0Horizon: true, padMin: 0 },
-      { minY: 1.5, minNy: 0.76, relief: 0.42, roadMin: 24, liqPad: 18, allPads: false, pad0Horizon: true, padMin: tier4PadMin },
+      { minY: 4, minNy: 0.93, relief: 0.16, roadMin: 55, liqPad: 30, allPads: true, pad0Horizon: true, pad0Extra: 80, otherExtra: 35, padMin: 0 },
+      { minY: 2.5, minNy: 0.86, relief: 0.24, roadMin: 40, liqPad: 24, allPads: true, pad0Horizon: true, pad0Extra: 45, otherExtra: 20, padMin: 0 },
+      { minY: 1, minNy: 0.72, relief: 0.50, roadMin: 22, liqPad: 18, allPads: true, pad0Horizon: true, pad0Extra: 0, otherExtra: 0, padMin: 0 },
+      { minY: 1.5, minNy: 0.76, relief: 0.42, roadMin: 24, liqPad: 18, allPads: false, pad0Horizon: true, pad0Extra: 0, otherExtra: 0, padMin: tier4PadMin },
       // Last resort for extreme custom worlds: keeps a landmark if no dry ground sits over the horizon.
-      { minY: 1, minNy: 0.72, relief: Infinity, roadMin: 22, liqPad: 18, allPads: false, pad0Horizon: false, padMin: spawnMinDist },
+      { minY: 1, minNy: 0.72, relief: 0.55, roadMin: 22, liqPad: 18, allPads: false, pad0Horizon: false, pad0Extra: 0, otherExtra: 0, padMin: spawnMinDist },
     ]
 
     interface ScoredCandidate {
@@ -221,12 +221,12 @@ export const monumentPass: TerrainPass = {
       tieBreak: number
     }
 
-    let best: MonumentPlacement | null = null
-    for (const tier of tiers) {
+    type Tier = (typeof tiers)[number]
+    const pickFrom = (list: readonly [number, number][], tier: Tier): MonumentPlacement | null => {
       const passing: ScoredCandidate[] = []
       let maxBase = -Infinity
-      for (let ci = 0; ci < candidates.length; ci++) {
-        const [cx, cz] = candidates[ci]
+      for (let ci = 0; ci < list.length; ci++) {
+        const [cx, cz] = list[ci]
         const y = s.heightAt(cx, cz)
         if (!dry && y < tier.minY) continue
         if (s.normalAt(cx, cz, n).y < tier.minNy) continue
@@ -242,7 +242,8 @@ export const monumentPass: TerrainPass = {
           if (pi === 0) d0 = dp
           if (dp < padMin) padMin = dp
           if (tier.allPads || (pi === 0 && tier.pad0Horizon)) {
-            if (dp <= monumentHorizonDistance(size, padYs[pi], y, monHeight, radius)) {
+            const extra = pi === 0 ? tier.pad0Extra : tier.otherExtra
+            if (dp <= monumentHorizonDistance(size, padYs[pi], y, monHeight, radius) + extra) {
               horizonBlocked = true
               break
             }
@@ -258,27 +259,49 @@ export const monumentPass: TerrainPass = {
         if (hitRoad) continue
         if (tier.relief < Infinity && footprintRelief(s, cx, cz, y, radius, !dry) > tier.relief * radius) continue
 
-        const remote = smoothstep(420, 780, padMin) * 1.4 + smoothstep(550, 1200, d0) * 0.7
+        const remote = smoothstep(520, 950, padMin) * 1.8 + smoothstep(700, 1350, d0) * 1.2
         const elev = smoothstep(8, 36, y) * (1 - 0.35 * smoothstep(140, 260, y))
         const drama = smoothstep(8, 55, macroRelief(s, cx, cz, y))
         const outer = Math.hypot(cx, cz) > L.islandRadius * 0.92 ? 0.55 : 0
         const flat = (n.y - tier.minNy) / Math.max(0.05, 1 - tier.minNy)
-        const baseScore = remote + drama * 1.2 + elev * 0.8 + outer + flat * 0.4
+        const baseScore = remote + drama * 1.1 + elev * 0.75 + outer + flat * 0.9
         if (baseScore > maxBase) maxBase = baseScore
         passing.push({ ci, x: cx, y, z: cz, baseScore, tieBreak: unit(hash2(ci, data.seed, 809)) })
       }
-      if (passing.length > 0) {
-        let picked: ScoredCandidate | null = null
-        for (const cand of passing) {
-          if (cand.baseScore < maxBase - 0.75) continue
-          if (!picked || cand.tieBreak > picked.tieBreak) picked = cand
+      if (passing.length === 0) return null
+      let picked: ScoredCandidate | null = null
+      for (const cand of passing) {
+        if (cand.baseScore < maxBase - 0.75) continue
+        if (!picked || cand.tieBreak > picked.tieBreak) picked = cand
+      }
+      if (!picked) return null
+      const fHash = hash2(picked.ci, data.seed, 811)
+      const [fx, fz] = normalize2(unit(fHash) * 2 - 1, unit(fHash >>> 16) * 2 - 1)
+      return { x: picked.x, y: picked.y, z: picked.z, dirX: fx, dirZ: fz, kind, radius, scale, seed: fHash >>> 0 }
+    }
+
+    let best: MonumentPlacement | null = null
+    for (let ti = 0; ti < 3; ti++) {
+      best = pickFrom(candidates, tiers[ti])
+      if (best) break
+    }
+    if (!best) {
+      // Fine ~25 m deterministic sweep so tight remote pockets still clear all 8 spawn pad horizons.
+      const dense: [number, number][] = []
+      const denseGrid = 80
+      for (let gx = 0; gx < denseGrid; gx++) {
+        for (let gz = 0; gz < denseGrid; gz++) {
+          const cx = wrapCoord(-half + ((gx + 0.5) / denseGrid) * size, size)
+          const cz = wrapCoord(-half + ((gz + 0.5) / denseGrid) * size, size)
+          if (dry || s.heightAt(cx, cz) >= 1) dense.push([cx, cz])
         }
-        if (picked) {
-          const fHash = hash2(picked.ci, data.seed, 811)
-          const [fx, fz] = normalize2(unit(fHash) * 2 - 1, unit(fHash >>> 16) * 2 - 1)
-          best = { x: picked.x, y: picked.y, z: picked.z, dirX: fx, dirZ: fz, kind, radius, scale, seed: fHash >>> 0 }
-          break
-        }
+      }
+      best = pickFrom(dense, tiers[2])
+    }
+    if (!best) {
+      for (let ti = 3; ti < tiers.length; ti++) {
+        best = pickFrom(candidates, tiers[ti])
+        if (best) break
       }
     }
     data.monument = best
