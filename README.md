@@ -1,6 +1,6 @@
 # Mira
 
-Mira is a shared sci-fi wonderland of tiny, curved procedural worlds right in your browser. Unfold hexagonal force-field wings and glide off an obsidian volcano, scream past canyon spires in formation, skim glowing alien seas in a hovercraft, or wrap yourself in a Zorb ball and dive into bioluminescent depths with friends.
+Mira is a shared sci-fi wonderland for driving, flying, and exploring tiny procedural worlds in your browser. Unfold your buggy's force-field wings off a volcano rim, fly jets in formation, skim the sea in a hovercraft, roll down a waterfall inside a Zorb ball, and host multiplayer zen sessions in a planet of your own.
 
 **Play it now at [mira.cc](https://mira.cc/).**
 
