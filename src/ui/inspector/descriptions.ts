@@ -10,6 +10,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'world.gravity': 'How hard the planet pulls. Lower it and vehicles float over jumps; raise it and they hug the ground.',
   'world.lavaAltitude': 'How high the sea stands. Raise it and the coast floods; lower it and more land appears.',
   'world.seaKind': 'What fills the sea: glowing, sticky lava or ordinary water.',
+  'world.sunkenGateBoost': 'Strength of the gentle underwater current and buoyant lift inside sunken alien ring gates.',
+  'world.sunkenGlow': 'Brightness of lost-fleet wreck lights, alien gate conduits, and underwater signal beams.',
   'terrain.kind': 'What stands at the centre of the planet: a volcano, a great mesa or a horn peak. The colours come from the biome.',
   'terrain.look': 'The biome: the colours of the ground, sea shore, snow and plants, and the planet\'s name. It does not change the shape of the land.',
   'world.curve': 'How round the planet is drawn. 1 is the true sphere with the same ground area as the world, lower is larger and flatter, 0 is flat. Only the picture bends: driving and physics stay the same.',

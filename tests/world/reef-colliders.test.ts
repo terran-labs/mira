@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
+import { qualityLevel } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { BenthicReef } from '../../src/world/terrain/BenthicReef'
 import { SunkenStructures } from '../../src/world/terrain/SunkenStructureSystem'
@@ -8,7 +9,7 @@ import { BENTHIC_KIND, BENTHIC_KIND_COUNT, buildBenthicLayout, type BenthicColli
 import { buildReefShape, type SolidMesh } from '../../src/world/terrain/reefShapes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { SUNKEN_KIND, buildSunkenLayout, buildSunkenShape } from '../../src/world/terrain/sunkenStructures'
+import { SUNKEN_KIND, buildSunkenLayout, buildSunkenShape, starshipRearTunnel } from '../../src/world/terrain/sunkenStructures'
 import { sharedTerrain } from './sharedTerrain'
 
 beforeAll(initPhysics)
@@ -95,13 +96,23 @@ describe('seabed colliders (issue #145)', () => {
         }
       }
     }
+    const prevQ = qualityLevel.value
+    try {
+      qualityLevel.value = 0
+      reef.update()
+      const patches = (reef as unknown as { patches: { mesh: { count: number }; solidCount: number }[] }).patches
+      expect(patches.length).toBeGreaterThan(0)
+      expect(patches.every(p => p.mesh.count >= p.solidCount)).toBe(true)
+    } finally {
+      qualityLevel.value = prevQ
+    }
     reef.dispose()
     expect(held.some(h => h.collider.isValid())).toBe(false)
     world.free()
     applyPlanet('volcanic', 1)
   })
 
-  it('makes every sunken structure solid where it is drawn, and leaves the gate and the nave open', () => {
+  it('makes every sunken structure solid where it is drawn, and leaves the starship tunnel, alien gate and nave open', () => {
     // Bugs this catches: a wreck with no collision, colliders left behind when the world
     // changes, and a drive-through design that cannot be driven through.
     applyPlanet('archipelago', 17)
@@ -125,6 +136,15 @@ describe('seabed colliders (issue #145)', () => {
         const reach = site.kind === SUNKEN_KIND.ribs ? 19 : 8
         const ray = new RAPIER.Ray(toWorld(p, 0, 1.6, -reach), turn(p, 0, 0, 1))
         expect(world.castRay(ray, 2 * reach * site.scale, true, undefined, undefined, undefined, undefined, own), `${where}: way through`).toBeNull()
+      } else if (site.kind === SUNKEN_KIND.starship) {
+        const t = starshipRearTunnel(site)
+        const start = {
+          x: t.center[0] - t.along[0] * 11,
+          y: t.center[1] - t.along[1] * 11,
+          z: t.center[2] - t.along[2] * 11,
+        }
+        const ray = new RAPIER.Ray(toWorld(p, start.x, start.y, start.z), turn(p, t.along[0], t.along[1], t.along[2]))
+        expect(world.castRay(ray, 22 * site.scale, true, undefined, undefined, undefined, undefined, own), `${where}: rear tunnel through`).toBeNull()
       }
     })
     system.dispose()

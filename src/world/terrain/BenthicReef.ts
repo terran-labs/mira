@@ -68,7 +68,7 @@ export class BenthicReef implements System {
     this.rockMaterial.colorNode = vec3(mottle)
     this.coralMaterial.colorNode = vec3(mottle)
     // Coral lights its own lips, throats and tips: `surf.x` is the share of its colour it emits.
-    this.coralMaterial.emissiveNode = attribute('color', 'vec3').mul(attribute('surf', 'vec2').x).mul(4)
+    this.coralMaterial.emissiveNode = attribute('color', 'vec3').mul(attribute('surf', 'vec2').x).mul(5.5)
     applyCurve(this.rockMaterial)
     applyCurve(this.coralMaterial)
     scene.add(this.group)

@@ -57,39 +57,114 @@ const subjects = () => {
   for (const p of sunken) {
     if (seen.has(p.site.kind)) continue
     seen.add(p.site.kind)
-    list.push({ name: `sunken-${WRECKS[p.site.kind]}`, x: p.site.x, y: p.site.y, z: p.site.z, size: p.height, radius: p.site.radius, yaw: Math.atan2(p.site.dirX, p.site.dirZ), wreck: true, through: p.site.kind !== 2, depth: -p.site.y, colliders: p.colliders.length })
+    list.push({
+      name: `sunken-${WRECKS[p.site.kind]}`,
+      x: p.site.x, y: p.site.y, z: p.site.z,
+      size: p.height, radius: p.site.radius, scale: p.site.scale,
+      yaw: Math.atan2(p.site.dirX, p.site.dirZ),
+      wreck: true, through: p.site.kind !== 2,
+      tunnel: p.tunnel ?? null,
+      depth: -p.site.y, colliders: p.colliders.length,
+    })
   }
-  return { list, reef: { instances: n, solid: reef.colliders.length, colliders: s.terrain.benthic.colliders.length }, sunken: sunken.map(p => ({ kind: p.site.kind, x: Math.round(p.site.x), z: Math.round(p.site.z), depth: +(-p.site.y).toFixed(1), scale: +p.site.scale.toFixed(2), colliders: p.colliders.length })) }
+  const breach = sunken.find(p => p.site.breaching)
+  if (breach) {
+    list.push({
+      name: 'sunken-coastal-breach',
+      x: breach.site.x, y: breach.site.y, z: breach.site.z,
+      size: breach.height, radius: breach.site.radius, scale: breach.site.scale,
+      yaw: Math.atan2(breach.site.dirX, breach.site.dirZ),
+      breach: true, depth: -breach.site.y, colliders: breach.colliders.length,
+    })
+  }
+  const deepBeam = sunken.find(p => !p.site.breaching && (p.site.kind === 1 || p.site.kind === 2))
+  if (deepBeam) {
+    list.push({
+      name: 'sunken-deep-beams',
+      x: deepBeam.site.x, y: deepBeam.site.y, z: deepBeam.site.z,
+      size: deepBeam.height, radius: deepBeam.site.radius, scale: deepBeam.site.scale,
+      yaw: Math.atan2(deepBeam.site.dirX, deepBeam.site.dirZ),
+      deepBeam: true, depth: -deepBeam.site.y, colliders: deepBeam.colliders.length,
+    })
+  }
+  return { list, reef: { instances: n, solid: reef.colliders.length, colliders: s.terrain.benthic.colliders.length }, sunken: sunken.map(p => ({ kind: p.site.kind, breaching: !!p.site.breaching, x: Math.round(p.site.x), z: Math.round(p.site.z), depth: +(-p.site.y).toFixed(1), scale: +p.site.scale.toFixed(2), colliders: p.colliders.length })) }
 }
 
-/** Aim the camera at a subject. `view` is 'wide', 'close' or 'through'. Runs in the page. */
+/** Aim the camera at a subject. `view` is 'wide', 'close', 'through', or 'phone'. Runs in the page. */
 const pose = ({ t, view }) => {
   const s = window.mira, V = s.game.camera.position.constructor
+  const ground = (x, z) => s.terrain.heightAt(x, z)
   let sun = { x: 0.6, z: 0.8 }
   s.game.scene.traverse(o => { if (o.isDirectionalLight && o.intensity > 0) sun = { x: o.position.x - o.target.position.x, z: o.position.z - o.target.position.z } })
   const sl = Math.hypot(sun.x, sun.z) || 1
   let dx = sun.x / sl, dz = sun.z / sl
+
+  if (t.breach) {
+    const sea = s.params.get('world.lavaAltitude')?.value ?? 0
+    const dist = 46
+    const cx = t.x + dx * dist, cz = t.z + dz * dist
+    const position = new V(cx, Math.max(ground(cx, cz) + 2.5, sea + 6.5), cz)
+    const carX = t.x + dx * 20 - dz * 12, carZ = t.z + dz * 20 + dx * 12
+    s.player.teleport(new V(carX, Math.max(ground(carX, carZ) + 0.8, sea + 0.4), carZ), Math.atan2(carX - t.x, carZ - t.z))
+    s.camera.setCinematicPose(position, new V(t.x, sea + 2.2, t.z), view === 'phone' ? 62 : 52)
+    return { camera: { x: +position.x.toFixed(1), y: +position.y.toFixed(1), z: +position.z.toFixed(1) }, car: { x: carX, z: carZ } }
+  }
+
+  if (t.deepBeam) {
+    const dist = 52
+    const cx = t.x + dx * dist, cz = t.z + dz * dist
+    const position = new V(cx, Math.max(ground(cx, cz) + 2.0, t.y + 9), cz)
+    const carX = t.x - dz * 9 + dx * 16, carZ = t.z + dx * 9 + dz * 16
+    s.player.teleport(new V(carX, ground(carX, carZ) + 1.0, carZ), Math.atan2(carX - t.x, carZ - t.z))
+    s.camera.setCinematicPose(position, new V(t.x, t.y + Math.min(20, t.size * 0.85), t.z), 58)
+    return { camera: { x: +position.x.toFixed(1), y: +position.y.toFixed(1), z: +position.z.toFixed(1) }, car: { x: carX, z: carZ } }
+  }
+
+  if (view === 'through' && t.tunnel) {
+    const cy = Math.cos(t.yaw), sy = Math.sin(t.yaw), sc = t.scale ?? 1
+    const mid = [
+      t.x + (t.tunnel.center[0] * cy + t.tunnel.center[2] * sy) * sc,
+      t.y + t.tunnel.center[1] * sc,
+      t.z + (-t.tunnel.center[0] * sy + t.tunnel.center[2] * cy) * sc,
+    ]
+    const raw = [
+      t.tunnel.along[0] * cy + t.tunnel.along[2] * sy,
+      t.tunnel.along[1],
+      -t.tunnel.along[0] * sy + t.tunnel.along[2] * cy,
+    ]
+    const rl = Math.hypot(raw[0], raw[1], raw[2]) || 1
+    const ax = raw[0] / rl, ay = raw[1] / rl, az = raw[2] / rl
+    const cx = mid[0] - ax * 18.5 * sc, cz = mid[2] - az * 18.5 * sc
+    const position = new V(cx, Math.max(ground(cx, cz) + 1.5, mid[1] - ay * 18.5 * sc + 0.6), cz)
+    const carX = mid[0] - ax * 4.5 * sc, carZ = mid[2] - az * 4.5 * sc
+    s.player.teleport(new V(carX, ground(carX, carZ) + 0.9, carZ), Math.atan2(ax, az))
+    s.camera.setCinematicPose(position, new V(mid[0] + ax * 14 * sc, mid[1] + ay * 14 * sc + 0.5, mid[2] + az * 14 * sc), 62)
+    return { camera: { x: +position.x.toFixed(1), y: +position.y.toFixed(1), z: +position.z.toFixed(1) }, car: { x: carX, z: carZ } }
+  }
+
   // Local +Z of the subject, for looking along the way through it.
   const fz = { x: Math.sin(t.yaw ?? 0), z: Math.cos(t.yaw ?? 0) }
-  // Sea water hides anything past 25 m or so: stand close.
-  let dist = t.wreck ? Math.min(view === 'close' ? 20 : 34, t.radius * (view === 'close' ? 0.8 : 1.2)) : t.wide ? 20 : Math.max(t.size * 0.75, Math.min(view === 'close' ? 11 : 19, Math.max(6, t.size * (view === 'close' ? 1.0 : 1.8))))
+  // Sea water hides anything past 25 m or so: stand close, leaving boulders and spires framed clearly.
+  let dist = t.wreck
+    ? Math.min(view === 'close' ? 21 : 34, t.radius * (view === 'close' ? 0.85 : 1.2))
+    : t.wide
+      ? 20
+      : view === 'close'
+        ? Math.max(8.5, Math.min(13.5, t.size * 1.15))
+        : Math.max(11.5, Math.min(19.5, t.size * 1.85))
   let eye = t.wreck ? Math.max(3, t.size * 0.3) : Math.max(1.8, t.size * 0.3)
   let look = t.size * (t.wide ? 0.1 : 0.42)
   if (view === 'through') {
-    // Stand on the axis, on whichever end the sun lights, low, as a driver would see it.
-    // The starship's tunnel opens at its tail, which is local -Z.
-    const lit = t.name.includes('starship') ? -1 : fz.x * dx + fz.z * dz > 0 ? 1 : -1
+    const lit = fz.x * dx + fz.z * dz > 0 ? 1 : -1
     dx = fz.x * lit; dz = fz.z * lit
-    dist = t.name.includes('starship') ? t.radius * 0.93 : t.wreck ? Math.min(26, t.radius * 0.9) : Math.min(16, t.size * 1.4)
+    dist = t.wreck ? Math.min(26, t.radius * 0.9) : Math.min(16, t.size * 1.4)
     eye = 2.2
     look = Math.min(3.5, t.size * 0.3)
   } else if (t.yaw !== undefined && t.through) {
-    // A drive-through subject seen three-quarters on, not edge-on.
     const side = { x: fz.z, z: -fz.x }
     const lit = fz.x * dx + fz.z * dz > 0 ? 1 : -1, ls = side.x * dx + side.z * dz > 0 ? 1 : -1
     dx = fz.x * lit * 0.8 + side.x * ls * 0.6; dz = fz.z * lit * 0.8 + side.z * ls * 0.6
   }
-  const ground = (x, z) => s.terrain.heightAt(x, z)
   const cx = t.x + dx * dist, cz = t.z + dz * dist
   const position = new V(cx, Math.max(ground(cx, cz) + 1.6, t.y + eye), cz)
   for (let tries = 0; tries < 40; tries++) {
@@ -157,15 +232,27 @@ try {
   console.log(`sunken ${JSON.stringify(found.sunken)}`)
   for (const t of found.list) {
     if (only && !t.name.includes(only)) continue
-    const views = t.wreck ? (t.through ? ['wide', 'close', 'through'] : ['wide', 'close']) : t.through ? ['wide', 'through'] : t.wide ? ['wide'] : ['wide', 'close']
+    const views = t.breach
+      ? ['wide', 'phone']
+      : t.deepBeam
+        ? ['wide']
+        : t.wreck
+          ? (t.through ? ['wide', 'close', 'through'] : ['wide', 'close'])
+          : t.through
+            ? ['wide', 'through']
+            : t.wide
+              ? ['wide']
+              : ['wide', 'close']
     for (const view of views) {
+      if (view === 'phone') await page.setViewportSize({ width: 390, height: 844 })
       const placed = await page.evaluate(pose, { t, view })
       // Let the camera settle and the patches near it draw, then put the buggy back on the bed.
-      await ticks(page, 260)
+      await ticks(page, view === 'phone' ? 20 : 260)
       await page.evaluate(pose, { t, view })
       await ticks(page, 8)
       const file = `${out}/${t.name}-${view}.png`
       await page.screenshot({ path: file })
+      if (view === 'phone') await page.setViewportSize({ width: 1440, height: 900 })
       const row = { file, name: t.name, view, depth: +t.depth.toFixed(1), size: +t.size.toFixed(1), colliders: t.colliders, errors: errors.splice(0), ...placed }
       report.push(row)
       console.log(`${file} depth=${row.depth} size=${row.size} errors=${row.errors.length}`)

@@ -22,6 +22,7 @@ import { Monument } from './MonumentSystem'
 import { MaterializationPad } from './MaterializationPad'
 import { BenthicReef } from './BenthicReef'
 import { SunkenStructures } from './SunkenStructureSystem'
+import { sunkenGateForceAt } from './sunkenStructures'
 import { SpringCaves } from './SpringCaves'
 import { weatherTime } from '../weather/wind'
 import { waterRiverLines } from '../water/falls'
@@ -690,14 +691,15 @@ export class ProceduralTerrain implements Terrain {
     return liquidFlowAt(this.data.lava, wrapCoord(x, this.data.size), wrapCoord(z, this.data.size), waterRiverMaxSpeed.value, out)
   }
 
-  /** World acceleration (m/s^2) at (x, y, z) from synced caldera magma geysers and landmarks. */
-  worldForceAt(x: number, y: number, z: number, out: { x: number; y: number; z: number }): void {
+  /** World acceleration (m/s^2) at (x, y, z) from synced caldera magma geysers, landmarks and sunken gates. */
+  worldForceAt(x: number, y: number, z: number, out: { x: number; y: number; z: number }, vx = 0, vz = 0): void {
     out.x = 0
     out.y = 0
     out.z = 0
     const t = weatherTime()
     magmaGeyserForce(this.data, t, x, y, z, out)
     monumentForceAt(this.data, t, x, y, z, out)
+    sunkenGateForceAt(this.data, seaLevel(), worldSeaKind.value as number, t, x, y, z, out, vx, vz)
   }
 
   /**
