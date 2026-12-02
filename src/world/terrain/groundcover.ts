@@ -28,6 +28,7 @@ import {
 import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
+import { markStaticCurveTree } from '../curve'
 import { FLORA, type Ground, type LayerSpec, type Plant, unit } from './flora'
 import { lavaSurfaceAt } from './lava'
 import { waterRiverLines } from '../water/falls'
@@ -931,6 +932,7 @@ export class GroundCover implements System {
       this.group.add(...layer.meshes)
       return layer
     })
+    markStaticCurveTree(this.group)
     this.amount = groundCover.value
     this.planted = this.sliders()
   }

@@ -23,7 +23,7 @@ import * as THREE from 'three/webgpu'
 import { longFrames } from '../../core/longFrames'
 import { defineParam } from '../../../shared/params'
 import { wrapCoord } from '../../../shared/wrap'
-import { overHorizon } from '../curve'
+import { markStaticCurveTree, overHorizon } from '../curve'
 import type { TerrainData } from './generate'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 
@@ -396,8 +396,10 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
     refErr2 = Math.max(MIN_REF_ERR2, e2[p] ?? 0)
   }
   updateErrorRefs()
+  markStaticCurveTree(group)
 
   const size = data.size
+  const wrapShift = new THREE.Vector3()
   /** Move a chunk to the image nearest (x, z). */
   const place = (ch: Chunk, x: number, z: number) => {
     const ox = size * Math.round((x - ch.cx) / size)
@@ -409,7 +411,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       m.position.set(ox, 0, oz)
       m.updateMatrix()
     }
-    ch.box.copy(ch.base.boundingBox!).translate(new THREE.Vector3(ox, 0, oz))
+    ch.box.copy(ch.base.boundingBox!).translate(wrapShift.set(ox, 0, oz))
   }
   let lodNear = LOD_NEAR
   let lodFar = LOD_FAR
@@ -456,7 +458,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
           ch.err1 = metrics.err1
           ch.err2 = metrics.err2
           ch.hasRoad = metrics.hasRoad
-          ch.box.copy(ch.base.boundingBox!).translate(new THREE.Vector3(ch.ox, 0, ch.oz))
+          ch.box.copy(ch.base.boundingBox!).translate(wrapShift.set(ch.ox, 0, ch.oz))
           for (const m of ch.levels) {
             m.geometry.boundingBox = ch.base.boundingBox
             m.geometry.boundingSphere = ch.base.boundingSphere

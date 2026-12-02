@@ -9,7 +9,7 @@ import { defineParam } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS } from './generate'
 import { distanceToPolyline } from './raster'
-import { rng, subSeed } from './noise'
+import { rng, smoothstep, subSeed } from './noise'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
 
@@ -19,6 +19,17 @@ export const worldArches = defineParam({
   group: 'World',
   scope: 'world',
   default: true as boolean,
+})
+
+export const worldArchDraft = defineParam({
+  id: 'world.archDraft',
+  label: 'Natural arch slipstream',
+  group: 'World',
+  scope: 'world',
+  default: 1,
+  min: 0,
+  max: 2,
+  step: 0.1,
 })
 
 export interface ArchPlacement {
@@ -57,6 +68,80 @@ export function archPierPositions(a: Pick<ArchPlacement, 'x' | 'z' | 'yaw' | 'ha
     { x: a.x - off * cosY, z: a.z + off * sinY },
     { x: a.x + off * cosY, z: a.z - off * sinY },
   ]
+}
+
+function archSlipstreamSample(
+  data: TerrainData,
+  x: number,
+  y: number,
+  z: number,
+  out: { x: number; y: number; z: number } | null,
+  vx = 0,
+  vz = 0,
+  strength: number = worldArchDraft.value,
+): number {
+  if (!worldArches.value || !(strength > 0) || !data.arches?.length) return 0
+  const sClamped = Math.min(2, strength)
+  let peak = 0
+  for (const a of data.arches) {
+    const dx = wrapDelta(a.x, x, data.size)
+    const dz = wrapDelta(a.z, z, data.size)
+    const sinY = Math.sin(a.yaw)
+    const cosY = Math.cos(a.yaw)
+    const along = dx * sinY + dz * cosY
+    const across = dx * cosY - dz * sinY
+    const relY = y - a.y
+    const maxAlong = Math.max(12, a.pierRadius * 2.4 + 6)
+    const maxAcross = a.halfSpan * 0.85
+    if (Math.abs(along) >= maxAlong || Math.abs(across) >= maxAcross || relY < -1.0 || relY > a.archHeight * 0.94) continue
+
+    const vAlong = (Number.isFinite(vx) ? vx : 0) * sinY + (Number.isFinite(vz) ? vz : 0) * cosY
+    const speedAlong = Math.abs(vAlong)
+    if (speedAlong < 2.5) continue
+
+    const axial = smoothstep(maxAlong, maxAlong * 0.25, Math.abs(along))
+    const lateral = smoothstep(maxAcross, maxAcross * 0.2, Math.abs(across))
+    const vert = smoothstep(a.archHeight * 0.94, a.archHeight * 0.55, relY)
+    const speedScale = smoothstep(2.5, 14, speedAlong)
+    const env = axial * lateral * vert * speedScale
+    if (env <= 0) continue
+    if (env > peak) peak = env
+
+    if (out) {
+      const push = 11.0 * env * sClamped * (vAlong >= 0 ? 1 : -1)
+      const center = -(across / maxAcross) * 2.0 * env * sClamped
+      out.x += sinY * push + cosY * center
+      out.z += cosY * push - sinY * center
+    }
+  }
+  return Math.min(1, peak * sClamped)
+}
+
+/** Smooth Venturi slipstream acceleration and centering while threading any natural arch opening. */
+export function archSlipstreamForceAt(
+  data: TerrainData,
+  x: number,
+  y: number,
+  z: number,
+  out: { x: number; y: number; z: number },
+  vx = 0,
+  vz = 0,
+  strength: number = worldArchDraft.value,
+): number {
+  return archSlipstreamSample(data, x, y, z, out, vx, vz, strength)
+}
+
+/** Normalized [0, 1] tunnel slipstream intensity at a position and horizontal velocity. */
+export function archDraftIntensityAt(
+  data: TerrainData,
+  x: number,
+  y: number,
+  z: number,
+  vx = 0,
+  vz = 0,
+  strength: number = worldArchDraft.value,
+): number {
+  return archSlipstreamSample(data, x, y, z, null, vx, vz, strength)
 }
 
 function targetArchCount(look: number): number {

@@ -119,6 +119,8 @@ export class GameAudio implements System {
   private readonly scrapes = new Map<Vehicle, { voice: ScrapeVoice; panner: { node: AudioNode; dispose: () => void }; at: number }>()
   private nextSpatial = 0
   private lavaNear = 0
+  private waterfallNear = 0
+  private monumentNear = 0
   private match: MatchMood | null = null
   private readonly voices = new Set<AudioBufferSourceNode>()
   /** Taps the final output so a check can prove the mix is audible. Never read during play. */
@@ -731,12 +733,15 @@ export class GameAudio implements System {
       for(const [v,voice] of this.remote)if(!nearest.includes(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
       for(const v of nearest)if(!this.remote.has(v)){const panner=this.context.createPanner();panner.panningModel='HRTF';panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise)})}
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
+      this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0
+      this.monumentNear=this.terrain?.monumentProximity?.(this.position)??0
     }
     // A bot or remote vehicle can be removed between the throttled nearest-list refreshes.
     // Reading a removed Rapier body corrupts the physics world, so drop its voice first.
     for(const [v,voice] of this.remote)if(!alive(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
     for(const [v,voice] of this.remote){const p=v.object.position;voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z;voice.engine.update(this.readVehicle(v),this.enabled);this.vehicleEvents(v)}
-    this.world!.update(this.lavaNear,this.enabled)
+    const archDraft=this.enabled&&this.local&&alive(this.local)?(this.terrain?.archDraftIntensity?.(this.local.body.translation(),this.local.body.linvel())??0):0
+    this.world!.update(this.lavaNear,this.enabled,{waterfall:this.waterfallNear,monument:this.monumentNear,archDraft})
     const m=this.motion,submerged=this.submersion()
     if(this.senseFrame++%10===0)this.sense()
     const wind=this.weatherWind!.update(this.position,this.rotation,this.context.currentTime,this.enabled&&submerged<=0)

@@ -5,7 +5,13 @@ import { createNavigator } from '../../src/bots/nav/grid'
 import type { NavProfile } from '../../src/bots/pilot/types'
 import { applyPlanet } from '../../src/world/planets'
 import type { Terrain } from '../../src/world/Terrain'
-import { archPierPositions, worldArches } from '../../src/world/terrain/archLayout'
+import {
+  archDraftIntensityAt,
+  archPierPositions,
+  archSlipstreamForceAt,
+  worldArchDraft,
+  worldArches,
+} from '../../src/world/terrain/archLayout'
 import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
 import { ROAD_WIDTH } from '../../src/world/terrain/roads'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -94,5 +100,74 @@ describe('natural drive-through stone and ice arches (#21)', () => {
     const peakY = Math.max(...flyRoute!.points.map((p) => p.y ?? 0))
     expect(peakY).toBeGreaterThanOrEqual(30 + airProfile.cruiseAltitude - 1e-4)
     nav.dispose()
+  })
+
+  it('applies bounded Venturi slipstream and centering inside arch portals across speeds and wrap seams', () => {
+    try {
+      applyPlanet('alpine', 1)
+      const data = sharedTerrain(1, currentTerrainSettings())
+      const arch = data.arches?.[0]
+      expect(arch).toBeDefined()
+      if (!arch) return
+
+      const sinY = Math.sin(arch.yaw)
+      const cosY = Math.cos(arch.yaw)
+      const portalY = arch.y + Math.min(2, arch.archHeight * 0.25)
+
+      // Parked or creeping (< 2.5 m/s) receives zero draft.
+      const parkedForce = { x: 0, y: 0, z: 0 }
+      expect(archSlipstreamForceAt(data, arch.x, portalY, arch.z, parkedForce, sinY * 1.5, cosY * 1.5)).toBe(0)
+      expect(parkedForce).toEqual({ x: 0, y: 0, z: 0 })
+
+      // Driving forward (+dir) and reverse (-dir) both boost along travel direction without vertical drift.
+      const fwdForce = { x: 0, y: 0, z: 0 }
+      const fwdIntensity = archSlipstreamForceAt(data, arch.x, portalY, arch.z, fwdForce, sinY * 18, cosY * 18)
+      expect(fwdIntensity).toBeGreaterThan(0.2)
+      expect(fwdIntensity).toBeLessThanOrEqual(1)
+      expect(fwdForce.x * sinY + fwdForce.z * cosY).toBeGreaterThan(1)
+      expect(fwdForce.y).toBe(0)
+      expect(Number.isFinite(fwdForce.x) && Number.isFinite(fwdForce.z)).toBe(true)
+
+      const revForce = { x: 0, y: 0, z: 0 }
+      const revIntensity = archSlipstreamForceAt(data, arch.x, portalY, arch.z, revForce, -sinY * 18, -cosY * 18)
+      expect(revIntensity).toBeCloseTo(fwdIntensity, 6)
+      expect(revForce.x * -sinY + revForce.z * -cosY).toBeGreaterThan(1)
+
+      // Lateral offset pulls gently back toward centerline (right side = +across along (cosY, -sinY)).
+      const offsetX = arch.x + cosY * (arch.halfSpan * 0.45)
+      const offsetZ = arch.z - sinY * (arch.halfSpan * 0.45)
+      const sideForce = { x: 0, y: 0, z: 0 }
+      const sideIntensity = archSlipstreamForceAt(data, offsetX, portalY, offsetZ, sideForce, sinY * 18, cosY * 18)
+      expect(sideIntensity).toBeGreaterThan(0)
+      expect(sideForce.x * cosY + sideForce.z * -sinY).toBeLessThan(0)
+
+      // Torus wrap produces identical force and intensity.
+      const wrapForce = { x: 0, y: 0, z: 0 }
+      const wrapIntensity = archSlipstreamForceAt(
+        data,
+        arch.x + data.size,
+        portalY,
+        arch.z - data.size,
+        wrapForce,
+        sinY * 18,
+        cosY * 18,
+      )
+      expect(wrapIntensity).toBeCloseTo(fwdIntensity, 6)
+      expect(wrapForce.x).toBeCloseTo(fwdForce.x, 6)
+      expect(wrapForce.z).toBeCloseTo(fwdForce.z, 6)
+      expect(archDraftIntensityAt(data, arch.x, portalY, arch.z, sinY * 18, cosY * 18)).toBeCloseTo(fwdIntensity, 6)
+
+      // Disabling worldArchDraft or moving well outside portal yields zero force.
+      ;(worldArchDraft as { value: number }).value = 0
+      const disabledForce = { x: 0, y: 0, z: 0 }
+      expect(archSlipstreamForceAt(data, arch.x, portalY, arch.z, disabledForce, sinY * 18, cosY * 18)).toBe(0)
+      expect(disabledForce).toEqual({ x: 0, y: 0, z: 0 })
+
+      ;(worldArchDraft as { value: number }).value = worldArchDraft.def.default
+      const farForce = { x: 0, y: 0, z: 0 }
+      expect(archSlipstreamForceAt(data, arch.x + 120, portalY, arch.z + 120, farForce, sinY * 18, cosY * 18)).toBe(0)
+    } finally {
+      worldArchDraft.value = worldArchDraft.def.default
+    }
   })
 })

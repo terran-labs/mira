@@ -15,7 +15,7 @@ import {
 import type { System } from '../../core/Game'
 import { retire } from '../../core/retire'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
-import { applyCurve, overHorizon } from '../curve'
+import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { waterKelpGlow, waterSeabedLife } from '../water/params'
 import type { TerrainData } from './generate'
@@ -1224,6 +1224,7 @@ export class SeabedLife implements System {
       this.group.add(mesh)
     }
 
+    markStaticCurveTree(this.group)
     this.update()
   }
 

@@ -5,12 +5,12 @@
 import * as THREE from 'three/webgpu'
 import { params, worldSeed } from '../../../shared/params'
 import { seaLevel, seaLevelSpeed, snapSeaLevel } from '../seaLevel'
-import { nearestImage, wrapCoord } from '../../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { longFrames } from '../../core/longFrames'
 import { recordInitialTerrainGeneration } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
-import { applyCurve, curveParam, updateCurve } from '../curve'
+import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { SpawnPoint, Terrain, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { createTerrainCollider } from './collider'
@@ -20,7 +20,7 @@ import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { worldArchitecture } from './architectureLayout'
-import { archPierPositions, worldArches } from './archLayout'
+import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
 import { NaturalArches } from './NaturalArches'
 import { MaterializationPad } from './MaterializationPad'
 import { BenthicReef } from './BenthicReef'
@@ -90,6 +90,8 @@ export class ProceduralTerrain implements Terrain {
   data: TerrainData
   /** Milliseconds the last generation took (generation only, not upload). */
   lastGenerateMs = 0
+  /** Nodes inspected during the latest syncSceneCurve pass (diagnostic perf counter). */
+  lastCurveNodesVisited = 0
   private readonly sampler: HeightSampler
   private readonly surfaceNormal = { x: 0, y: 1, z: 0 }
   private meshes: TerrainMeshes
@@ -236,19 +238,7 @@ export class ProceduralTerrain implements Terrain {
   private syncSceneCurve(): void {
     const round = curveParam.value > 0
     if (round || this.wasRound) {
-      this.game.scene.traverse((o) => {
-        const m = (o as THREE.Mesh).material
-        if (!m || o instanceof AlienSkyMesh) return
-        if (round) {
-          if (Array.isArray(m)) for (const x of m) applyCurve(x)
-          else applyCurve(m)
-        }
-        // On a sphere, ground that is off screen on the flat world can be in view (the
-        // far limb from high up), so the flat world's culling boxes are wrong.
-        const u = o.userData as { flatCulled?: boolean }
-        if (round && o.frustumCulled) { u.flatCulled = true; o.frustumCulled = false }
-        else if (!round && u.flatCulled) { u.flatCulled = false; o.frustumCulled = true }
-      })
+      this.lastCurveNodesVisited = syncCurveObject(this.game.scene, round, (o) => o instanceof AlienSkyMesh)
       this.wasRound = round
     }
   }
@@ -733,7 +723,7 @@ export class ProceduralTerrain implements Terrain {
     return liquidFlowAt(this.data.lava, wrapCoord(x, this.data.size), wrapCoord(z, this.data.size), waterRiverMaxSpeed.value, out)
   }
 
-  /** World acceleration (m/s^2) at (x, y, z) from synced caldera magma geysers, landmarks and sunken gates. */
+  /** World acceleration (m/s^2) at (x, y, z) from synced caldera magma geysers, landmarks, arches and sunken gates. */
   worldForceAt(x: number, y: number, z: number, out: { x: number; y: number; z: number }, vx = 0, vz = 0): void {
     out.x = 0
     out.y = 0
@@ -742,6 +732,39 @@ export class ProceduralTerrain implements Terrain {
     magmaGeyserForce(this.data, t, x, y, z, out)
     monumentForceAt(this.data, t, x, y, z, out)
     sunkenGateForceAt(this.data, seaLevel(), worldSeaKind.value as number, t, x, y, z, out, vx, vz)
+    archSlipstreamForceAt(this.data, x, y, z, out, vx, vz)
+  }
+
+  waterfallProximity(p: { x: number; y: number; z: number }): number {
+    if (this.data.settings.dry > 0 || (worldSeaKind.value as number) !== 1) return 0
+    let near = 0
+    const size = this.data.size
+    for (const r of this.data.lava.rivers) {
+      for (const drop of r.drops) {
+        const q = r.points[(drop.start + drop.end) >> 1]
+        if (!q) continue
+        const dx = wrapDelta(p.x, q.x, size)
+        const dz = wrapDelta(p.z, q.z, size)
+        const dist = Math.hypot(dx, p.y - q.y, dz)
+        const prox = 1 - dist / 95
+        if (prox > near) near = prox
+      }
+    }
+    return near < 0 ? 0 : near > 1 ? 1 : near
+  }
+
+  monumentProximity(p: { x: number; y: number; z: number }): number {
+    const m = this.data.monument
+    if (!m) return 0
+    const dx = wrapDelta(p.x, m.x, this.data.size)
+    const dz = wrapDelta(p.z, m.z, this.data.size)
+    const dist = Math.hypot(dx, p.y - (m.y + 10), dz)
+    const prox = 1 - dist / 85
+    return prox < 0 ? 0 : prox > 1 ? 1 : prox
+  }
+
+  archDraftIntensity(p: { x: number; y: number; z: number }, v: { x: number; z: number }): number {
+    return archDraftIntensityAt(this.data, p.x, p.y, p.z, v.x, v.z)
   }
 
   /**

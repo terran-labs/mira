@@ -12,7 +12,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
-import { applyCurve, overHorizon } from '../curve'
+import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
@@ -226,6 +226,7 @@ export class BenthicReef implements System {
       }
     }
     this.applyQuality(qLevel)
+    markStaticCurveTree(this.group)
     this.update()
   }
 

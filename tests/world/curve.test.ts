@@ -58,3 +58,49 @@ describe('sphere mapping', () => {
     curveParam.value = curveParam.def.default
   })
 })
+
+describe('static curve subtree pruning', () => {
+  it('skips unchanged static subtrees on steady frames and resyncs on rebuild, round toggle, or skip', async () => {
+    const { Group, Mesh, MeshStandardMaterial, BoxGeometry } = await import('three/webgpu')
+    const { markStaticCurveTree, syncCurveObject } = await import('../../src/world/curve')
+
+    const geom = new BoxGeometry(1, 1, 1)
+    const root = new Group()
+    const staticGroup = new Group()
+    for (let i = 0; i < 40; i++) {
+      staticGroup.add(new Mesh(geom, new MeshStandardMaterial()))
+    }
+    markStaticCurveTree(staticGroup)
+
+    const dynamicMesh = new Mesh(geom, new MeshStandardMaterial())
+    const skippedGroup = new Group()
+    for (let i = 0; i < 10; i++) {
+      skippedGroup.add(new Mesh(geom, new MeshStandardMaterial()))
+    }
+
+    root.add(staticGroup, dynamicMesh, skippedGroup)
+    const skipSky = (node: unknown) => node === skippedGroup
+
+    const initialVisited = syncCurveObject(root, true, skipSky)
+    const steadyVisited = syncCurveObject(root, true, skipSky)
+    expect(initialVisited).toBeGreaterThanOrEqual(42)
+    expect(steadyVisited).toBeLessThan(10)
+
+    // Adding more static children and bumping the static marker re-syncs once, then settles back.
+    for (let i = 0; i < 40; i++) {
+      staticGroup.add(new Mesh(geom, new MeshStandardMaterial()))
+    }
+    markStaticCurveTree(staticGroup)
+
+    const rebuildVisited = syncCurveObject(root, true, skipSky)
+    const postRebuildSteady = syncCurveObject(root, true, skipSky)
+    expect(rebuildVisited).toBeGreaterThanOrEqual(82)
+    expect(postRebuildSteady).toBe(steadyVisited)
+
+    // Toggling roundness forces one full re-sync of static subtrees, then settles again.
+    const toggleVisited = syncCurveObject(root, false, skipSky)
+    const postToggleSteady = syncCurveObject(root, false, skipSky)
+    expect(toggleVisited).toBeGreaterThanOrEqual(82)
+    expect(postToggleSteady).toBe(steadyVisited)
+  })
+})

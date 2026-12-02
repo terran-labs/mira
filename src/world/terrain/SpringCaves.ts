@@ -12,7 +12,7 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
-import { applyCurve, overHorizon } from '../curve'
+import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import type { TerrainMaterial } from './material'
 import { smoothstep } from './noise'
 import { paletteFor } from './palettes'
@@ -480,6 +480,7 @@ export class SpringCaves implements System {
         colTileZ: c.z,
       })
     }
+    markStaticCurveTree(this.group)
     this.place()
   }
 

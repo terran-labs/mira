@@ -61,6 +61,7 @@ export type IslandSize = keyof typeof ISLAND_SIZES
 
 const MARS: Record<string, ParamValue> = {
   ...SKY_PRESETS['Mars day'],
+  'sky.aurora': 0.6, 'sky.meteors': 1.0,
   'terrain.kind': 0, 'terrain.look': 0, 'world.seaKind': 0, 'world.lavaAltitude': 0,
   'terrain.islandRadius': 800, 'terrain.coastWobble': 0.2,
   'terrain.volcanoHeight': 540, 'terrain.volcanoRadius': 360, 'terrain.calderaSize': 62,
@@ -81,7 +82,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     swatch: [0xe6b866, 0x2fb7b0], body: { size: 1.0, heat: 0.75 },
     values: {
       ...planetWeather('desert'),
-      ...SKY_PRESETS['Earthlike'], 'sky.turbidity': 5, 'weather.cloudCoverage': 0.12, 'weather.fogDensity': 0.00022,
+      ...SKY_PRESETS['Earthlike'], 'sky.turbidity': 5, 'sky.aurora': 0.35, 'sky.meteors': 1.35, 'weather.cloudCoverage': 0.12, 'weather.fogDensity': 0.00022,
       'terrain.kind': 1, 'terrain.look': 1, 'world.seaKind': 1, 'world.lavaAltitude': 0,
       // A dry world (the owner, 16 November 2026): land almost everywhere, the sea shrunk to
       // a remnant between the dunes. Its rivers, oasis and pools stay.
@@ -98,7 +99,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     swatch: [0x5f8a3a, 0x1c5f9a], body: { size: 1.0, heat: 0.4 },
     values: {
       ...planetWeather('alpine'),
-      ...SKY_PRESETS['Earthlike'], 'weather.cloudCoverage': 0.45, 'weather.fogDensity': 0.0003,
+      ...SKY_PRESETS['Earthlike'], 'sky.aurora': 1.05, 'sky.meteors': 1.0, 'weather.cloudCoverage': 0.45, 'weather.fogDensity': 0.0003,
       'terrain.kind': 2, 'terrain.look': 2, 'terrain.snowLine': 0.36, 'world.seaKind': 1, 'world.lavaAltitude': 0,
       'terrain.islandRadius': 800, 'terrain.coastWobble': 0.3,
       'terrain.volcanoHeight': 600, 'terrain.volcanoRadius': 380, 'terrain.calderaSize': 55,
@@ -112,7 +113,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     swatch: [0xa6c95e, 0x58ecd8], body: { size: 0.9, heat: 0.5 },
     values: {
       ...planetWeather('archipelago'),
-      ...SKY_PRESETS['Earthlike'], 'weather.cloudCoverage': 0.3, 'weather.fogDensity': 0.00016,
+      ...SKY_PRESETS['Earthlike'], 'sky.aurora': 0.5, 'sky.meteors': 1.0, 'weather.cloudCoverage': 0.3, 'weather.fogDensity': 0.00016,
       'terrain.kind': 1, 'terrain.look': 3, 'world.seaKind': 1, 'world.lavaAltitude': 0,
       // A real archipelago: a medium tile, a modest home island round the landing point,
       // and a scatter of isles across the rest with channels between them (landforms.ts).
@@ -129,7 +130,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     swatch: [0xd6e8f4, 0x1f5f8a], body: { size: 0.5, heat: 0.05 },
     values: {
       ...planetWeather('ice'),
-      ...SKY_PRESETS['Glacial haze'], 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 16.0,
+      ...SKY_PRESETS['Glacial haze'], 'sky.aurora': 1.45, 'sky.meteors': 1.1, 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 16.0,
       'terrain.kind': 2, 'terrain.look': 4, 'terrain.snowLine': 0.03, 'world.seaKind': 1, 'world.lavaAltitude': 0,
       'terrain.islandRadius': 800, 'terrain.coastWobble': 0.24,
       'terrain.volcanoHeight': 520, 'terrain.volcanoRadius': 400, 'terrain.calderaSize': 70,
@@ -148,7 +149,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     swatch: [0x262130, 0xff5a1a], body: { size: 0.8, heat: 0.9 },
     values: {
       ...planetWeather('obsidian'),
-      ...SKY_PRESETS['Violet dusk'], 'weather.cloudCoverage': 0.12, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.35,
+      ...SKY_PRESETS['Violet dusk'], 'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.35,
       'terrain.kind': 0, 'terrain.look': 5, 'world.seaKind': 0, 'world.lavaAltitude': 0,
       'terrain.islandRadius': 800, 'terrain.coastWobble': 0.28,
       'terrain.volcanoHeight': 600, 'terrain.volcanoRadius': 330, 'terrain.calderaSize': 62,
@@ -163,7 +164,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     swatch: [0xd27a4a, 0x3fb0a0], body: { size: 1.05, heat: 0.65 },
     values: {
       ...planetWeather('badlands'),
-      ...SKY_PRESETS['Mars day'], 'sky.turbidity': 4, 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 15.5,
+      ...SKY_PRESETS['Mars day'], 'sky.turbidity': 4, 'sky.aurora': 0.65, 'sky.meteors': 1.2, 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 15.5,
       'terrain.kind': 1, 'terrain.look': 6, 'world.seaKind': 1, 'world.lavaAltitude': 0,
       'terrain.landShare': 0.85, 'terrain.fords': 1,
       'terrain.islandRadius': 824, 'terrain.coastWobble': 0.3,
@@ -180,7 +181,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
       ...planetWeather('moon'),
       'sky.rayleighR': 5.8, 'sky.rayleighG': 13.5, 'sky.rayleighB': 30, 'sky.rayleigh': 0,
       'sky.turbidity': 0, 'sky.mieCoefficient': 0, 'sky.mieDirectionalG': 0.8,
-      'sky.nightBrightness': 3, 'weather.cloudCoverage': 0, 'weather.fogDensity': 0,
+      'sky.nightBrightness': 3, 'sky.aurora': 0, 'sky.meteors': 1.7, 'weather.cloudCoverage': 0, 'weather.fogDensity': 0,
       'sun.timeOfDay': 15.2,
       // No sky to meter from: a black sky would push the auto exposure until the dust burns white.
       'sky.autoExposure': 0, 'sky.exposure': 0.28,
@@ -202,7 +203,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     swatch: [0x8c8a3a, 0x4a5228], body: { size: 1.25, heat: 0.58 },
     values: {
       ...planetWeather('swamp'),
-      ...SKY_PRESETS['Mire green'], 'weather.cloudCoverage': 0.7, 'weather.fogDensity': 0.00067, 'world.atmosphere': 1.65,
+      ...SKY_PRESETS['Mire green'], 'sky.aurora': 0.9, 'sky.meteors': 0.8, 'weather.cloudCoverage': 0.7, 'weather.fogDensity': 0.00067, 'world.atmosphere': 1.65,
       // Murky: a tenth of the bed's light is left after 6 m of water, not the clear default's 15 (#77).
       'water.clarity': 6,
       'terrain.kind': 1, 'terrain.look': 8, 'world.seaKind': 1, 'world.lavaAltitude': 0,

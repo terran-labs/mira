@@ -31,6 +31,19 @@ import { curveFactor } from './curve'
 import { advanceCloudDrift } from './weather/clouds'
 import { atmosphereValue, nightClouds } from './weather/params'
 
+/** Polar aurora [horizonRGB, crestRGB] pairs indexed by `terrain.look` (0..8). */
+const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [number, number, number]][] = [
+  [[0.18, 0.96, 0.56], [0.95, 0.24, 0.42]], // 0 volcanic
+  [[0.96, 0.72, 0.24], [0.30, 0.48, 0.96]], // 1 desert
+  [[0.12, 0.98, 0.56], [0.42, 0.24, 0.96]], // 2 alpine
+  [[0.14, 0.96, 0.82], [0.22, 0.50, 0.98]], // 3 archipelago
+  [[0.16, 1.00, 0.78], [0.56, 0.28, 1.00]], // 4 ice
+  [[0.58, 0.24, 1.00], [0.16, 0.92, 0.96]], // 5 obsidian
+  [[0.20, 0.92, 0.76], [0.94, 0.36, 0.52]], // 6 badlands
+  [[0.00, 0.00, 0.00], [0.00, 0.00, 0.00]], // 7 moon
+  [[0.22, 0.98, 0.44], [0.16, 0.82, 0.88]], // 8 swamp
+]
+
 /** Live sky settings. Offset is locally accumulated wind drift, not a shared room phase. */
 export interface CloudInputs {
   readonly coverage: number
@@ -348,6 +361,14 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.starBrightness.value = night * P.skyStars.value
     sky.starTwinkle.value = P.skyStarTwinkle.value
     sky.starSize.value = P.skyStarSize.value
+    const airVis = Math.min(1, Math.max(0, atmosphereValue()))
+    const nightVis = Math.max(night, Math.min(1, twilightAmount(sun[1]) * 0.55))
+    sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis
+    const lookIdx = Math.round(Number(params.get('terrain.look')?.value ?? 2))
+    const [aurA, aurB] = AURORA_PALETTES[lookIdx] ?? AURORA_PALETTES[2]
+    sky.auroraColorA.value.set(aurA[0], aurA[1], aurA[2])
+    sky.auroraColorB.value.set(aurB[0], aurB[1], aurB[2])
+    sky.meteorStrength.value = night * P.skyMeteors.value * (P.skyStars.value > 0 ? 1 : 0)
     sky.position.copy(game.camera.position)
 
     // Direct light: the sun until it stops lighting the sky, then the moon opposite it.

@@ -10,7 +10,7 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
-import { applyCurve, overHorizon } from '../curve'
+import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { solidGeometry } from './BenthicReef'
@@ -238,6 +238,7 @@ export class SunkenStructures implements System {
       const tunnel = site.kind === SUNKEN_KIND.starship ? starshipRearTunnel(site) : null
       this.placed.push({ site, mesh, beam: beamMesh, tunnel, height: shape.top * site.scale, colliders, tileX: site.x, tileZ: site.z })
     }
+    markStaticCurveTree(this.group)
     this.place()
   }
 

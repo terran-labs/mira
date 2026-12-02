@@ -184,6 +184,12 @@ export interface Terrain {
   nearestTo?(x: number, z: number, refX: number, refZ: number, out: { x: number; z: number }): { x: number; z: number }
   /** World-driven physical acceleration (m/s^2) at (x, y, z), written to `out` (geysers, landmark fields). */
   worldForceAt?(x: number, y: number, z: number, out: { x: number; y: number; z: number }, vx?: number, vz?: number): void
+  /** Proximity [0, 1] to the nearest cascading waterfall drop, for ambient audio. */
+  waterfallProximity?(p: { x: number; y: number; z: number }): number
+  /** Proximity [0, 1] to the planet monolith landmark, for resonant ambient audio. */
+  monumentProximity?(p: { x: number; y: number; z: number }): number
+  /** Normalized [0, 1] Venturi tunnel intensity when driving or flying through a natural arch. */
+  archDraftIntensity?(p: { x: number; y: number; z: number }, v: { x: number; z: number }): number
   dispose(): void
 }
 

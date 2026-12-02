@@ -17,8 +17,8 @@ import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
 import { BackSide, BoxGeometry, Mesh, NodeMaterial, Vector2, Vector3, type Camera } from 'three/webgpu'
 import {
-  Fn, If, acos, add, cameraPosition, clamp, cos, dFdx, dFdy, dot, exp, float, floor, fract, length, max, min, mix,
-  modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, sin, smoothstep, sub, time, uniform, vec2, vec3, vec4,
+  Fn, If, abs, acos, add, cameraPosition, clamp, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, length, max, min, mix,
+  modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, sin, smoothstep, sqrt, sub, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
@@ -192,6 +192,14 @@ export class AlienSkyMesh extends Mesh {
   readonly starTwinkle = uniform(0.25)
   /** The smallest a star is drawn across, in pixels (sky.starSize); its light is spread, not added. */
   readonly starSize = uniform(1.8)
+  /** Night polar aurora curtain strength (sky.aurora). */
+  readonly auroraStrength = uniform(0)
+  /** Lower horizon aurora ribbon tint. */
+  readonly auroraColorA = uniform(new Vector3(0.12, 0.98, 0.56))
+  /** Upper altitude aurora crest tint. */
+  readonly auroraColorB = uniform(new Vector3(0.42, 0.24, 0.96))
+  /** Periodic night shooting-star intensity (sky.meteors). */
+  readonly meteorStrength = uniform(0)
   readonly cloudScale = uniform(0.0002)
   readonly cloudSpeed = uniform(0.00002)
   /** Cloud pattern offset, advanced each frame downwind by src/world/weather/clouds.ts. */
@@ -315,6 +323,64 @@ export class AlienSkyMesh extends Mesh {
         const moonCos = dot(direction, sunDir.negate())
         const moon = smoothstep(0.99985, 0.99992, moonCos)
         texColor.addAssign(vec3(0.75, 0.8, 0.9).mul(moon).mul(stars).mul(0.5).mul(Fex))
+      })
+
+      // Procedural polar aurora curtains folded by drifting simplex noise (0 extra draw calls).
+      const auroraStr = this.auroraStrength as N
+      If(auroraStr.greaterThan(0.0).and(direction.y.greaterThan(0.04)), () => {
+        const skyXZ = direction.xz.div(direction.y.add(0.18)).toVar() as N
+        const t1 = time.mul(0.032)
+        const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6))))
+        const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9))))
+        const fold1 = skyXZ.x.mul(1.35).add(skyXZ.y.mul(0.9)).add(warp1.mul(1.75)).add(warp2.mul(0.42))
+        const fold2 = skyXZ.x.mul(-0.95).add(skyXZ.y.mul(1.45)).add(warp2.mul(1.55)).sub(t1.mul(1.4))
+        const ridge1 = float(1.0).sub(abs(sin(fold1)).min(1.0)).max(1e-5).pow(4.5)
+        const ridge2 = float(1.0).sub(abs(sin(fold2)).min(1.0)).max(1e-5).pow(5.0)
+        const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2))
+        const rays1 = sin(az.add(warp1.mul(6.0)).add(time.mul(0.45))).mul(0.32).add(0.68)
+        const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(time.mul(0.35))).mul(0.28).add(0.72)
+        const hMask = smoothstep(0.04, 0.18, direction.y).mul(float(1.0).sub(smoothstep(0.32, 0.82, direction.y)))
+        const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
+        const curtainColor = mix(this.auroraColorA as N, this.auroraColorB as N, smoothstep(0.12, 0.56, direction.y))
+        texColor.addAssign(curtainColor.mul(bandMask).mul(auroraStr).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
+      })
+
+      // Periodic deterministic shooting stars racing across the night sky dome.
+      const meteorStr = this.meteorStrength as N
+      If(meteorStr.greaterThan(0.0).and(direction.y.greaterThan(0.05)), () => {
+        for (let lane = 0; lane < 2; lane++) {
+          const period = float(5.2)
+          const cycle = time.add(float(lane * 2.45)).div(period)
+          const slot = floor(cycle)
+          const frac = fract(cycle)
+          const hA = hash3(vec3(slot, float(lane * 13.7 + 1.1), float(7.3)))
+          const hB = hash3(vec3(slot.add(19.0), float(lane * 5.9 + 3.7), float(11.1)))
+          const chance = smoothstep(0.25, 0.35, hB.x)
+          const span = float(0.16)
+          const active = float(1.0).sub(smoothstep(span.sub(0.01), span, frac)).mul(chance)
+          const u = clamp(frac.div(span), 0.0, 1.0)
+          const env = smoothstep(0.0, 0.1, u).mul(float(1.0).sub(smoothstep(0.62, 1.0, u)))
+          const sy = mix(0.28, 0.86, hA.x)
+          const rXZ = sqrt(max(0.2, float(1.0).sub(sy.mul(sy))))
+          const phi = hA.y.mul(6.283185)
+          const startDir = vec3(cos(phi).mul(rXZ), sy, sin(phi).mul(rXZ))
+          const rightXZ = normalize(vec3(startDir.z.negate(), float(0.0), startDir.x))
+          const downTan = normalize(cross(startDir, rightXZ))
+          const tilt = hA.z.sub(0.5).mul(2.2)
+          const tanDir = normalize(rightXZ.mul(sin(tilt)).add(downTan.mul(cos(tilt).mul(0.55).add(0.45))))
+          const headDir = normalize(startDir.add(tanDir.mul(u.mul(0.36))))
+          const rel = direction.sub(headDir)
+          const along = dot(rel, tanDir)
+          const perpSq = max(0.0, dot(rel, rel).sub(along.mul(along)))
+          const tailLen = float(0.085)
+          const behind = clamp(along.negate().div(tailLen), 0.0, 1.0)
+          const inSpan = smoothstep(0.004, 0.0, along).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
+          const headGlow = exp(dot(rel, rel).mul(-90000.0))
+          const trail = exp(perpSq.mul(-180000.0)).mul(inSpan).mul(float(1.0).sub(behind))
+          const streakLum = headGlow.mul(1.8).add(trail.mul(1.1)).mul(env).mul(active)
+          const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), hB.z)
+          texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
+        }
       })
 
       const coverage = this.cloudCoverage as N

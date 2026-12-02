@@ -34,6 +34,8 @@ export const skyStars = defineParam({ id: 'sky.stars', label: 'Stars', group: 'S
 export const skyStarTwinkle = defineParam({ id: 'sky.starTwinkle', label: 'Star twinkle', group: 'Sky', scope: w, default: 0.25, min: 0, max: 1, step: 0.01 })
 /** The smallest a star is drawn across, in pixels. Below about 1.5 a turning camera makes stars strobe (issue #70). */
 export const skyStarSize = defineParam({ id: 'sky.starSize', label: 'Star size (px)', group: 'Sky', scope: w, default: 1.8, min: 1, max: 4, step: 0.05 })
+export const skyAurora = defineParam({ id: 'sky.aurora', label: 'Aurora curtains', group: 'Sky', scope: w, default: 0.75, min: 0, max: 2, step: 0.05 })
+export const skyMeteors = defineParam({ id: 'sky.meteors', label: 'Falling stars', group: 'Sky', scope: w, default: 1, min: 0, max: 2, step: 0.05 })
 
 // Sun ----------------------------------------------------------------------------------
 /**

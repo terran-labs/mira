@@ -244,6 +244,64 @@ export function applyCurve(material: Material): void {
   m.needsUpdate = true
 }
 
+export interface CurveNodeLike {
+  children?: readonly CurveNodeLike[]
+  material?: Material | Material[]
+  frustumCulled?: boolean
+  userData: Record<string, unknown>
+}
+
+/**
+ * Mark a static scenery/terrain subtree whose meshes already share curved materials, bumping its
+ * version so `syncCurveObject` walks it once after construction or rebuild and skips it every
+ * steady frame thereafter.
+ */
+export function markStaticCurveTree(group: { userData: Record<string, unknown> }): void {
+  const u = group.userData
+  u.staticCurveTree = true
+  u.curveVersion = (typeof u.curveVersion === 'number' ? u.curveVersion : 0) + 1
+}
+
+/**
+ * Synchronise planet-curve shader hooks and frustum-culling flags across a scene graph without
+ * re-walking static subtrees already synced for the current `round` and `curveVersion`.
+ * Returns the number of visited nodes.
+ */
+export function syncCurveObject(
+  root: CurveNodeLike,
+  round: boolean,
+  skip?: (node: unknown) => boolean,
+): number {
+  let visited = 0
+  const walk = (node: CurveNodeLike) => {
+    if (skip?.(node)) return
+    const u = node.userData
+    const ver = typeof u.curveVersion === 'number' ? u.curveVersion : 0
+    if (u.staticCurveTree === true && u.curveSyncedRound === round && u.curveSyncedVersion === ver) {
+      return
+    }
+    visited++
+    const m = node.material
+    if (m) {
+      if (round) {
+        if (Array.isArray(m)) for (const x of m) applyCurve(x)
+        else applyCurve(m)
+      }
+      if (round && node.frustumCulled) { u.flatCulled = true; node.frustumCulled = false }
+      else if (!round && u.flatCulled) { u.flatCulled = false; node.frustumCulled = true }
+    }
+    if (node.children) {
+      for (let i = 0; i < node.children.length; i++) walk(node.children[i])
+    }
+    if (u.staticCurveTree === true) {
+      u.curveSyncedRound = round
+      u.curveSyncedVersion = ver
+    }
+  }
+  walk(root)
+  return visited
+}
+
 // Debug handle for tools/terrainlab/curve-shots.mjs: bend materials owned by other lanes at
 // run time without editing them.
 if (typeof window !== 'undefined') {
