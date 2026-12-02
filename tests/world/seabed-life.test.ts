@@ -6,13 +6,15 @@ import { applyPlanet } from '../../src/world/planets'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { SeabedLife, buildSeabedLifeLayout } from '../../src/world/terrain/SeabedLife'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { waterKelpGlow, waterSeabedLife, waterSunPath } from '../../src/world/water/params'
+import { waterBioPulse, waterKelpGlow, waterNightGlow, waterSeabedLife, waterSunPath } from '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
 
 afterEach(() => {
   applyPlanet('volcanic', 1)
   params.set(waterSeabedLife.def.id, waterSeabedLife.def.default)
   params.set(waterKelpGlow.def.id, waterKelpGlow.def.default)
+  params.set(waterBioPulse.def.id, waterBioPulse.def.default)
+  params.set(waterNightGlow.def.id, waterNightGlow.def.default)
   params.set(waterSunPath.def.id, waterSunPath.def.default)
 })
 
@@ -31,6 +33,8 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
       expect(a.fish.length, biome).toBeGreaterThan(20)
       expect(a.kelp.length, `${biome} alien kelp forests`).toBeGreaterThan(20)
       expect(a.seaweed.length, `${biome} exotic seaweeds`).toBeGreaterThan(25)
+      expect(a.mushrooms.length, `${biome} glowing sea mushrooms`).toBeGreaterThan(15)
+      expect(a.lanterns.length, `${biome} luminous lantern plumes`).toBeGreaterThan(15)
 
       const n = new THREE.Vector3()
       for (const c of a.cobbles) {
@@ -60,6 +64,20 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
         expect(w.height).toBeGreaterThanOrEqual(0.65)
         expect(w.y + w.height).toBeLessThanOrEqual(sea - 0.55)
       }
+      for (const m of a.mushrooms) {
+        const depth = sea - m.y
+        expect(depth).toBeGreaterThanOrEqual(1.0 - 1e-4)
+        expect(depth).toBeLessThanOrEqual(28 + 1e-4)
+        expect(m.height).toBeGreaterThanOrEqual(0.65)
+        expect(m.y + m.height).toBeLessThanOrEqual(sea - 0.6)
+      }
+      for (const l of a.lanterns) {
+        const depth = sea - l.y
+        expect(depth).toBeGreaterThanOrEqual(1.4 - 1e-4)
+        expect(depth).toBeLessThanOrEqual(30 + 1e-4)
+        expect(l.height).toBeGreaterThanOrEqual(0.85)
+        expect(l.y + l.height).toBeLessThanOrEqual(sea - 0.65)
+      }
       for (const f of a.fish) {
         expect(f.cy + f.bobAmp).toBeLessThanOrEqual(sea - 0.5)
         expect(Number.isFinite(f.radius) && f.radius > 1).toBe(true)
@@ -68,7 +86,7 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
   })
 
   it('produces zero seabed life on dry, lava-sea, or frozen-sea worlds', () => {
-    const empty = { cobbles: [], grass: [], fish: [], kelp: [], seaweed: [] }
+    const empty = { cobbles: [], grass: [], fish: [], kelp: [], seaweed: [], mushrooms: [], lanterns: [] }
     applyPlanet('moon', 1)
     const moon = sharedTerrain(1, currentTerrainSettings())
     expect(buildSeabedLifeLayout(moon, 0, 1, false)).toEqual(empty)
@@ -94,9 +112,11 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
     expect(presetFor(1)['water.seabedLife']).toBe(0)
     expect(Number(presetFor(2)['water.seabedLife'])).toBeGreaterThan(0)
     expect(waterKelpGlow.value).toBe(1)
+    expect(waterBioPulse.value).toBe(1)
+    expect(waterNightGlow.value).toBe(1.25)
 
-    applyPlanet('archipelago', 1)
-    const data = sharedTerrain(1, currentTerrainSettings())
+    applyPlanet('swamp', 9)
+    const data = sharedTerrain(9, currentTerrainSettings())
     const scene = new THREE.Scene()
     const life = new SeabedLife(scene, new HeightSampler(data))
     const group = scene.getObjectByName('seabed-life')!
@@ -104,6 +124,8 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
     expect(group.visible).toBe(true)
     expect(life.kelpCount).toBeGreaterThan(20)
     expect(life.seaweedCount).toBeGreaterThan(25)
+    expect(life.mushroomCount).toBeGreaterThan(15)
+    expect(life.lanternCount).toBeGreaterThan(15)
 
     life.setVehicle(120, -4, 80, 14)
     params.set('water.kelpGlow', 1.4)

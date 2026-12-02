@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   SUNKEN_BREACH_MIN, SUNKEN_HEADROOM, SUNKEN_KIND, SUNKEN_KIND_COUNT, SUNKEN_KIND_HEIGHT, SUNKEN_KIND_RADIUS,
-  buildSunkenLayout, buildSunkenShape, sunkenGateForceAt,
+  biomeSunkenKinds, buildSunkenLayout, buildSunkenShape, sunkenGateForceAt,
 } from '../../src/world/terrain/sunkenStructures'
 import { BENTHIC_STRIDE, buildBenthicLayout } from '../../src/world/terrain/benthic'
 import { applyPlanet } from '../../src/world/planets'
@@ -44,17 +44,21 @@ describe('sunken structures on ocean beds (issue #145)', () => {
     expect(diff, 'alien ring gate colors adapt to biome look').toBeGreaterThan(0.05)
   })
 
-  it('lays one breaching coastal landmark plus submerged wrecks per ocean world, and none on dry ones', () => {
+  it('lays one breaching coastal landmark plus biome-curated wrecks per ocean world, and none on dry ones', () => {
     // Bugs this catches: missing coastal surface landmark, deep wrecks breaching surface,
     // two sites piled on each other, unstable placement, and reef growing through a hull.
+    const seenAcrossBiomes = new Set<number>()
     for (const [planet, seed] of [['archipelago', 17], ['alpine', 4], ['swamp', 9]] as const) {
       applyPlanet(planet, seed)
       const data = sharedTerrain(seed, currentTerrainSettings())
       const sampler = new HeightSampler(data)
       const sites = buildSunkenLayout(data, 0)
       const where = `${planet} seed ${seed}`
-      expect(sites.length, where).toBeGreaterThanOrEqual(SUNKEN_KIND_COUNT)
-      expect(new Set(sites.map(s => s.kind)).size, where).toBe(SUNKEN_KIND_COUNT)
+      const expectedKinds = new Set(biomeSunkenKinds(Math.round(data.settings.look)))
+      expect(sites.length, where).toBeGreaterThanOrEqual(5)
+      const foundKinds = new Set(sites.map(s => s.kind))
+      for (const k of expectedKinds) expect(foundKinds.has(k), `${where} includes biome structure ${k}`).toBe(true)
+      for (const k of foundKinds) seenAcrossBiomes.add(k)
       expect(buildSunkenLayout(data, 0), where).toEqual(sites)
       const breaching = sites.filter(s => s.breaching)
       expect(breaching.length, `${where}: exactly one breaching coastal landmark`).toBe(1)
@@ -80,6 +84,7 @@ describe('sunken structures on ocean beds (issue #145)', () => {
         }
       }
     }
+    expect(seenAcrossBiomes.size, 'all 7 sunken structure designs appear across ocean biomes').toBe(SUNKEN_KIND_COUNT)
     applyPlanet('moon', 3)
     expect(buildSunkenLayout(sharedTerrain(3, currentTerrainSettings()), 0)).toEqual([])
     applyPlanet('volcanic', 1)

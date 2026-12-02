@@ -38,11 +38,14 @@ export interface BenthicLayout {
   colliders: BenthicCollider[]
   /** Seed of this world's formation shapes (`buildReefShape`). */
   shapeSeed: number
+  /** Biome palette index (`terrain.look` 0..8) used to build reef shapes and colors. */
+  look: number
 }
 
 /**
  * Whether a formation is solid to vehicles. Spires, arches and the larger boulders, tables,
- * tube stands and domes are; antlers, fans and small growth are brushed through like plants.
+ * tube stands, domes, giant mushrooms, crystals, and chimneys are; antlers, fans, anemones
+ * and small growth are brushed through like plants.
  * It depends only on the layout, never on the graphics level, so every player in a room
  * meets the same obstacles.
  */
@@ -54,11 +57,65 @@ export function benthicSolid(kind: number, scale: number): boolean {
     case REEF_KIND.tableCoral: return scale >= 1.3
     case REEF_KIND.tubeCoral: return scale >= 1.15
     case REEF_KIND.brainCoral: return scale >= 1.4
+    case REEF_KIND.seaMushroom: return scale >= 1.25
+    case REEF_KIND.crystalCluster: return scale >= 1.2
+    case REEF_KIND.hydroChimney: return scale >= 1.0
     default: return false
   }
 }
 
 const unit = (bits: number): number => (bits >>> 0) / 4294967296
+
+const ARCHIPELAGO_WEIGHTS: readonly (readonly [number, number])[] = [
+  [REEF_KIND.tableCoral, 0.14], [REEF_KIND.staghornCoral, 0.14], [REEF_KIND.tubeCoral, 0.14],
+  [REEF_KIND.fanCoral, 0.13], [REEF_KIND.brainCoral, 0.12], [REEF_KIND.seaMushroom, 0.11],
+  [REEF_KIND.anemoneCrown, 0.10], [REEF_KIND.crystalCluster, 0.06], [REEF_KIND.hydroChimney, 0.06],
+]
+const MIRE_WEIGHTS: readonly (readonly [number, number])[] = [
+  [REEF_KIND.seaMushroom, 0.34], [REEF_KIND.anemoneCrown, 0.18], [REEF_KIND.hydroChimney, 0.15],
+  [REEF_KIND.tubeCoral, 0.11], [REEF_KIND.fanCoral, 0.09], [REEF_KIND.brainCoral, 0.07],
+  [REEF_KIND.crystalCluster, 0.06],
+]
+const ALPINE_WEIGHTS: readonly (readonly [number, number])[] = [
+  [REEF_KIND.crystalCluster, 0.28], [REEF_KIND.seaMushroom, 0.22], [REEF_KIND.hydroChimney, 0.18],
+  [REEF_KIND.tubeCoral, 0.11], [REEF_KIND.staghornCoral, 0.09], [REEF_KIND.fanCoral, 0.07],
+  [REEF_KIND.anemoneCrown, 0.05],
+]
+const BADLANDS_WEIGHTS: readonly (readonly [number, number])[] = [
+  [REEF_KIND.hydroChimney, 0.28], [REEF_KIND.crystalCluster, 0.24], [REEF_KIND.tableCoral, 0.14],
+  [REEF_KIND.anemoneCrown, 0.14], [REEF_KIND.seaMushroom, 0.10], [REEF_KIND.brainCoral, 0.05],
+  [REEF_KIND.fanCoral, 0.05],
+]
+const DESERT_WEIGHTS: readonly (readonly [number, number])[] = [
+  [REEF_KIND.tableCoral, 0.24], [REEF_KIND.anemoneCrown, 0.18], [REEF_KIND.crystalCluster, 0.16],
+  [REEF_KIND.fanCoral, 0.15], [REEF_KIND.brainCoral, 0.12], [REEF_KIND.hydroChimney, 0.09],
+  [REEF_KIND.seaMushroom, 0.06],
+]
+const VOLCANIC_WEIGHTS: readonly (readonly [number, number])[] = [
+  [REEF_KIND.crystalCluster, 0.28], [REEF_KIND.hydroChimney, 0.24], [REEF_KIND.seaMushroom, 0.22],
+  [REEF_KIND.anemoneCrown, 0.14], [REEF_KIND.tubeCoral, 0.12],
+]
+
+function biomeWeightsForLook(look: number): readonly (readonly [number, number])[] {
+  if (look === 3) return ARCHIPELAGO_WEIGHTS
+  if (look === 8) return MIRE_WEIGHTS
+  if (look === 2) return ALPINE_WEIGHTS
+  if (look === 6) return BADLANDS_WEIGHTS
+  if (look === 1) return DESERT_WEIGHTS
+  return VOLCANIC_WEIGHTS
+}
+
+function pickBiomeCoralKind(look: number, roll: number, archFits: boolean): number {
+  if (roll < 0.07 && archFits) return REEF_KIND.coralArch
+  const u = Math.max(0, Math.min(0.999999, (roll - 0.07) / 0.93))
+  const weights = biomeWeightsForLook(look)
+  let acc = 0
+  for (let i = 0; i < weights.length; i++) {
+    acc += weights[i][1]
+    if (u < acc) return weights[i][0]
+  }
+  return weights[weights.length - 1][0]
+}
 
 /**
  * Deterministic deep-ocean rock spire and coral formation layout for a world & sea level.
@@ -71,8 +128,9 @@ export function buildBenthicLayout(
   densityScale = 1,
 ): BenthicLayout {
   const shapeSeed = subSeed(data.seed, 88)
+  const look = Math.max(0, Math.min(8, Math.round(data.settings.look)))
   if (data.settings.dry > 0 || !(densityScale > 0) || !Number.isFinite(sea)) {
-    return { instances: new Float32Array(0), colliders: [], shapeSeed }
+    return { instances: new Float32Array(0), colliders: [], shapeSeed, look }
   }
   const s = new HeightSampler(data)
   const seed = subSeed(data.seed, 85)
@@ -81,7 +139,7 @@ export function buildBenthicLayout(
   const spacing = Math.max(26, data.size / 84)
   const cells = Math.floor(data.size / spacing)
   const maxCount = Math.max(0, Math.min(MAX_BENTHIC_INSTANCES, Math.round(MAX_BENTHIC_INSTANCES * densityScale)))
-  const iceBiome = Math.round(data.settings.look) === 4
+  const iceBiome = look === 4
   const n = { x: 0, y: 0, z: 0 }
   const wrecks = buildSunkenLayout(data, sea)
 
@@ -119,22 +177,22 @@ export function buildBenthicLayout(
         // Groves are thickest in the lit shallows and thin out, but do not stop, in the deep.
         const groveChance = smoothstep(-0.08, 0.28, reefNoise) * 0.9 * densityScale * (1 - 0.5 * smoothstep(28, 58, depth))
         if (roll < groveChance) {
-          kind = pick < 0.07 && archFits ? BENTHIC_KIND.coralArch
-            : pick < 0.27 ? BENTHIC_KIND.tableCoral
-            : pick < 0.47 ? BENTHIC_KIND.staghornCoral
-            : pick < 0.67 ? BENTHIC_KIND.tubeCoral
-            : pick < 0.85 ? BENTHIC_KIND.fanCoral
-            : BENTHIC_KIND.brainCoral
-          scale = kind === BENTHIC_KIND.coralArch ? 0.9 + sizeRoll * 0.6 : 0.9 + sizeRoll * 1.35
+          kind = pickBiomeCoralKind(look, pick, archFits)
+          scale = kind === BENTHIC_KIND.coralArch
+            ? 0.9 + sizeRoll * 0.6
+            : kind === BENTHIC_KIND.seaMushroom || kind === BENTHIC_KIND.anemoneCrown
+              ? 0.92 + sizeRoll * 1.25
+              : 0.9 + sizeRoll * 1.35
         }
       }
 
       if (kind < 0 && depth >= 11) {
         const rockChance = (0.2 + 0.6 * smoothstep(0.02, 0.42, rockNoise)) * densityScale * smoothstep(11, 20, depth)
         if (roll < rockChance) {
-          // Out in the deep, the odd arch stands among the rocks. Ice seas keep to rock.
+          // Out in the deep, chimneys and crystal clusters dot rocky fissures; Ice seas keep strictly to rock.
           kind = pick < 0.05 && archFits && !iceBiome ? BENTHIC_KIND.coralArch
-            : pick < 0.4 ? BENTHIC_KIND.rockSpire
+            : !iceBiome && pick < 0.14 ? (look === 2 || look === 5 ? BENTHIC_KIND.crystalCluster : BENTHIC_KIND.hydroChimney)
+            : pick < 0.44 ? BENTHIC_KIND.rockSpire
             : BENTHIC_KIND.boulderCluster
           scale = kind === BENTHIC_KIND.coralArch ? 0.9 + sizeRoll * 0.6
             : kind === BENTHIC_KIND.rockSpire ? 0.85 + sizeRoll * 1.55
@@ -166,5 +224,5 @@ export function buildBenthicLayout(
     }
   }
 
-  return { instances: new Float32Array(out), colliders, shapeSeed }
+  return { instances: new Float32Array(out), colliders, shapeSeed, look }
 }

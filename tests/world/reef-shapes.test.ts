@@ -39,5 +39,14 @@ describe('generated reef formations (issue #145)', () => {
       expect(new Set(prints).size, `kind ${kind} varies with the seed`).toBe(SEEDS.length)
       expect(printOf(buildReefShape(kind, SEEDS[2])), `kind ${kind} repeats`).toBe(prints[2])
     }
+
+    // Biome palette differentiation on organic & chemical formations.
+    for (const kind of [REEF_KIND.seaMushroom, REEF_KIND.crystalCluster, REEF_KIND.hydroChimney]) {
+      const a = buildReefShape(kind, 77, 3)
+      const b = buildReefShape(kind, 77, 8)
+      let colorDiff = 0
+      for (let i = 0; i < a.color.length; i++) colorDiff = Math.max(colorDiff, Math.abs(a.color[i] - b.color[i]))
+      expect(colorDiff, `kind ${kind} adapts colors by biome`).toBeGreaterThan(0.08)
+    }
   })
 })

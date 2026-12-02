@@ -14,6 +14,7 @@ import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { solidGeometry } from './BenthicReef'
+import { bioEmissive, nightVisNode } from './bioGlow'
 import { MONUMENT_ACCENT_HEX } from './monumentShapes'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
@@ -88,6 +89,24 @@ function beamGeometry(site: SunkenSite, sea: number): THREE.BufferGeometry {
     height = Math.max(12, Math.min(26, (sea - site.y) - baseY - 0.5))
     w0 = 3.0 * s; w1 = 5.6 * s
     baseStrength = 0.22
+  } else if (site.kind === SUNKEN_KIND.sunkenTemple) {
+    color = new THREE.Color(MONUMENT_ACCENT_HEX[site.look] ?? 0x48e8d8)
+    cx = 0; baseY = 9.0 * s; cz = 0
+    height = Math.max(14, Math.min(30, (sea - site.y) - baseY - 0.5))
+    w0 = 3.0 * s; w1 = 6.6 * s
+    baseStrength = 0.30
+  } else if (site.kind === SUNKEN_KIND.hydroObservatory) {
+    color = new THREE.Color(0x7ef7ff)
+    cx = 0; baseY = 12.0 * s; cz = 0
+    height = Math.max(14, Math.min(34, (sea - site.y) - baseY - 0.5))
+    w0 = 3.2 * s; w1 = 7.4 * s
+    baseStrength = 0.34
+  } else if (site.kind === SUNKEN_KIND.sporeSpire) {
+    color = new THREE.Color(MONUMENT_ACCENT_HEX[site.look] ?? 0x52ff9a)
+    cx = 0; baseY = 10.0 * s; cz = 0
+    height = Math.max(14, Math.min(34, (sea - site.y) - baseY - 0.5))
+    w0 = 3.4 * s; w1 = 7.6 * s
+    baseStrength = 0.36
   } else {
     cx = 0; baseY = 7.6 * s; cz = 0
     height = Math.max(12, Math.min(26, (sea - site.y) - baseY - 0.5))
@@ -114,6 +133,8 @@ export class SunkenStructures implements System {
   private readonly clock = uniform(0)
   private readonly glowScale = uniform(1)
   private readonly seaUniform = uniform(0)
+  private readonly growthTintVec = new THREE.Vector3(0.27, 0.72, 0.60)
+  private readonly growthTint = uniform(this.growthTintVec)
   private placed: Placed[] = []
   private built = false
   private builtSea = NaN
@@ -136,11 +157,17 @@ export class SunkenStructures implements System {
     const growth = smoothstep(0.35, 0.95, settled).mul(float(1).sub(surf.x)).mul(float(1).sub(surf.y.mul(0.5))).mul(submerged)
     const base = attribute('color', 'vec3').mul(mottle.add(1))
     const mat = this.material
-    mat.colorNode = mix(vec3(1, 1, 1), vec3(0.42, 0.95, 0.72).mul(0.55), growth).mul(mottle.add(1))
+    mat.colorNode = mix(vec3(1, 1, 1), this.growthTint.mul(0.62), growth).mul(mottle.add(1))
     mat.roughnessNode = mix(mix(float(0.82), float(0.3), surf.y), float(0.95), growth)
     mat.metalnessNode = mix(float(0.1), float(0.45), surf.y).mul(float(1).sub(growth))
-    const pulse = sin(this.clock.mul(1.3).add(positionLocal.z.mul(0.35))).mul(0.18).add(0.82)
-    mat.emissiveNode = base.mul(surf.x).mul(pulse).mul(12).mul(this.glowScale)
+    mat.emissiveNode = bioEmissive(
+      base,
+      surf.x,
+      positionWorld,
+      positionLocal.y.mul(0.28).add(positionLocal.z.mul(0.16)),
+      positionWorld.x.mul(0.11).add(positionWorld.z.mul(0.09)),
+      { dayMotion: 0.42, waveFreq: 3.4, waveSpeed: 1.8, strobeFreq: 7.4, strobeSpeed: 4.8, strobeGain: 1.05, baseFloor: 0.56 },
+    ).mul(6.8).mul(this.glowScale)
     applyCurve(mat)
 
     // One shared additive beam material for deep wreck beacons & alien gate resonance columns.
@@ -153,9 +180,9 @@ export class SunkenStructures implements System {
     })
     const uEdge = smoothstep(float(0), float(0.5), uv().x).mul(smoothstep(float(1), float(0.5), uv().x))
     const vFade = smoothstep(float(0), float(0.08), uv().y).mul(float(1).sub(smoothstep(float(0.18), float(1), uv().y)).pow(1.4))
-    const beamPulse = sin(this.clock.mul(1.25).sub(uv().y.mul(2.4))).mul(0.14).add(0.86)
+    const beamPulse = sin(this.clock.mul(1.25).sub(uv().y.mul(2.4))).mul(0.16).add(0.84)
     beamMat.colorNode = attribute('color', 'vec3')
-    beamMat.opacityNode = uEdge.pow(1.4).mul(vFade).mul(beamPulse).mul(attribute('beamAlpha', 'float')).mul(this.glowScale)
+    beamMat.opacityNode = uEdge.pow(1.4).mul(vFade).mul(beamPulse).mul(attribute('beamAlpha', 'float')).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.85)))
     applyCurve(beamMat)
     this.beamMaterial = beamMat
 
@@ -197,6 +224,10 @@ export class SunkenStructures implements System {
     this.builtSea = sea
     this.builtSeaKind = kind
     this.seaUniform.value = Number.isFinite(sea) ? sea : 0
+    const look = Math.max(0, Math.min(8, Math.round(data.settings.look)))
+    const tintHex = look === 8 ? 0x72d85a : look === 2 || look === 4 ? 0x58c4d8 : look === 3 ? 0x42e096 : look === 6 || look === 1 ? 0xd48e48 : 0x46b89a
+    const c = new THREE.Color(tintHex)
+    this.growthTintVec.set(c.r, c.g, c.b)
     if (data.settings.dry > 0 || kind !== 1) return
 
     const scaled: number[] = []

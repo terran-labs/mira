@@ -67,9 +67,13 @@ describe('seabed colliders (issue #145)', () => {
 
     const byKind: BenthicCollider[][] = Array.from({ length: BENTHIC_KIND_COUNT }, () => [])
     for (const c of layout.colliders) if (byKind[c.kind].length < 4) byKind[c.kind].push(c)
-    for (const kind of [BENTHIC_KIND.rockSpire, BENTHIC_KIND.boulderCluster, BENTHIC_KIND.tableCoral, BENTHIC_KIND.tubeCoral, BENTHIC_KIND.coralArch, BENTHIC_KIND.brainCoral]) {
+    for (const kind of [
+      BENTHIC_KIND.rockSpire, BENTHIC_KIND.boulderCluster, BENTHIC_KIND.tableCoral, BENTHIC_KIND.tubeCoral,
+      BENTHIC_KIND.coralArch, BENTHIC_KIND.brainCoral, BENTHIC_KIND.seaMushroom, BENTHIC_KIND.crystalCluster,
+      BENTHIC_KIND.hydroChimney,
+    ]) {
       expect(byKind[kind].length, `kind ${kind} has solid instances`).toBeGreaterThan(0)
-      const shape = buildReefShape(kind, layout.shapeSeed)
+      const shape = buildReefShape(kind, layout.shapeSeed, layout.look)
       for (const c of byKind[kind]) {
         const handles = new Set(held.filter(h => h.x === c.x && h.z === c.z).map(h => h.collider.handle))
         const own = (col: RAPIER.Collider): boolean => handles.has(col.handle)
@@ -115,41 +119,55 @@ describe('seabed colliders (issue #145)', () => {
   it('makes every sunken structure solid where it is drawn, and leaves the starship tunnel, alien gate and nave open', () => {
     // Bugs this catches: a wreck with no collision, colliders left behind when the world
     // changes, and a drive-through design that cannot be driven through.
-    applyPlanet('archipelago', 17)
-    const data = sharedTerrain(17, currentTerrainSettings())
-    const world = createWorld(9.81)
-    const system = new SunkenStructures(new THREE.Scene(), world, new HeightSampler(data))
-    const placed = (system as unknown as { placed: { colliders: Held[] }[] }).placed
-    world.step()
-    const sites = buildSunkenLayout(data, 0)
-    expect(placed.length).toBe(sites.length)
-    expect(system.sites().map(s => [s.x, s.z])).toEqual(sites.map(s => [s.x, s.z]))
-    sites.forEach((site, i) => {
-      const shape = buildSunkenShape(site)
-      const p: Placement = { x: site.x, y: site.y, z: site.z, scale: site.scale, girth: site.scale, yaw: Math.atan2(site.dirX, site.dirZ) }
-      const handles = new Set(placed[i].colliders.map(h => h.collider.handle))
-      const own = (col: RAPIER.Collider): boolean => handles.has(col.handle)
-      const where = `site ${i} kind ${site.kind}`
-      expect(handles.size, where).toBeGreaterThan(4)
-      expect(covered(world, shape, p, own), `${where}: drawn surface the physics covers`).toBeGreaterThan(0.85)
-      if (site.kind === SUNKEN_KIND.ringGate || site.kind === SUNKEN_KIND.ribs) {
-        const reach = site.kind === SUNKEN_KIND.ribs ? 19 : 8
-        const ray = new RAPIER.Ray(toWorld(p, 0, 1.6, -reach), turn(p, 0, 0, 1))
-        expect(world.castRay(ray, 2 * reach * site.scale, true, undefined, undefined, undefined, undefined, own), `${where}: way through`).toBeNull()
-      } else if (site.kind === SUNKEN_KIND.starship) {
-        const t = starshipRearTunnel(site)
-        const start = {
-          x: t.center[0] - t.along[0] * 11,
-          y: t.center[1] - t.along[1] * 11,
-          z: t.center[2] - t.along[2] * 11,
+    for (const [planet, seed] of [['archipelago', 17], ['swamp', 9], ['alpine', 4]] as const) {
+      applyPlanet(planet, seed)
+      const data = sharedTerrain(seed, currentTerrainSettings())
+      const world = createWorld(9.81)
+      const system = new SunkenStructures(new THREE.Scene(), world, new HeightSampler(data))
+      const placed = (system as unknown as { placed: { colliders: Held[] }[] }).placed
+      world.step()
+      const sites = buildSunkenLayout(data, 0)
+      expect(placed.length).toBe(sites.length)
+      expect(system.sites().map(s => [s.x, s.z])).toEqual(sites.map(s => [s.x, s.z]))
+      sites.forEach((site, i) => {
+        const shape = buildSunkenShape(site)
+        const p: Placement = { x: site.x, y: site.y, z: site.z, scale: site.scale, girth: site.scale, yaw: Math.atan2(site.dirX, site.dirZ) }
+        const handles = new Set(placed[i].colliders.map(h => h.collider.handle))
+        const own = (col: RAPIER.Collider): boolean => handles.has(col.handle)
+        const where = `${planet} site ${i} kind ${site.kind}`
+        expect(handles.size, where).toBeGreaterThan(4)
+        expect(covered(world, shape, p, own), `${where}: drawn surface the physics covers`).toBeGreaterThan(0.85)
+        if (
+          site.kind === SUNKEN_KIND.ringGate
+          || site.kind === SUNKEN_KIND.ribs
+          || site.kind === SUNKEN_KIND.sunkenTemple
+          || site.kind === SUNKEN_KIND.hydroObservatory
+          || site.kind === SUNKEN_KIND.sporeSpire
+        ) {
+          const reach = site.kind === SUNKEN_KIND.ribs
+            ? 19
+            : site.kind === SUNKEN_KIND.sunkenTemple
+              ? 14
+              : site.kind === SUNKEN_KIND.hydroObservatory || site.kind === SUNKEN_KIND.sporeSpire
+                ? 11
+                : 8
+          const ray = new RAPIER.Ray(toWorld(p, 0, 1.6, -reach), turn(p, 0, 0, 1))
+          expect(world.castRay(ray, 2 * reach * site.scale, true, undefined, undefined, undefined, undefined, own), `${where}: way through`).toBeNull()
+        } else if (site.kind === SUNKEN_KIND.starship) {
+          const t = starshipRearTunnel(site)
+          const start = {
+            x: t.center[0] - t.along[0] * 11,
+            y: t.center[1] - t.along[1] * 11,
+            z: t.center[2] - t.along[2] * 11,
+          }
+          const ray = new RAPIER.Ray(toWorld(p, start.x, start.y, start.z), turn(p, t.along[0], t.along[1], t.along[2]))
+          expect(world.castRay(ray, 22 * site.scale, true, undefined, undefined, undefined, undefined, own), `${where}: rear tunnel through`).toBeNull()
         }
-        const ray = new RAPIER.Ray(toWorld(p, start.x, start.y, start.z), turn(p, t.along[0], t.along[1], t.along[2]))
-        expect(world.castRay(ray, 22 * site.scale, true, undefined, undefined, undefined, undefined, own), `${where}: rear tunnel through`).toBeNull()
-      }
-    })
-    system.dispose()
-    expect(placed.some(site => site.colliders.some(h => h.collider.isValid()))).toBe(false)
-    world.free()
+      })
+      system.dispose()
+      expect(placed.some(site => site.colliders.some(h => h.collider.isValid()))).toBe(false)
+      world.free()
+    }
     applyPlanet('volcanic', 1)
   })
 })

@@ -7,6 +7,9 @@
  *   1 Ring gate       ancient alien monolith gate tuned to the biome, giving a gentle current boost
  *   2 Beacon tower    lost-fleet coastal/abyssal signal tower on a braced plinth with Fresnel lamp
  *   3 Hull ribs       lost-fleet sister hull ribs forming a wide-open drivable nave
+ *   4 Sunken colonnade carved biome-stone colonnade archway with inlaid glyph lintels
+ *   5 Deep observatory elevated tripod research dome with glowing panoramic viewport
+ *   6 Bioluminescent sanctuary arching coral-basalt ribs cradling a suspended spore lantern crown
  *
  * Local units are metres before `site.scale`; +Y is up, 0 is the seabed at the site and +Z
  * is the way the site faces. Masses run below 0 so they read as settled into the bed, and
@@ -46,13 +49,37 @@ export const worldSunkenGlow = defineParam({
   step: 0.1,
 })
 
-export const SUNKEN_KIND = { starship: 0, ringGate: 1, beacon: 2, ribs: 3 } as const
-export const SUNKEN_KIND_COUNT = 4
-export const SUNKEN_KIND_NAMES = ['Starship hull', 'Alien ring gate', 'Beacon tower', 'Hull ribs'] as const
+export const SUNKEN_KIND = {
+  starship: 0,
+  ringGate: 1,
+  beacon: 2,
+  ribs: 3,
+  sunkenTemple: 4,
+  hydroObservatory: 5,
+  sporeSpire: 6,
+} as const
+export const SUNKEN_KIND_COUNT = 7
+export const SUNKEN_KIND_NAMES = [
+  'Starship hull',
+  'Alien ring gate',
+  'Beacon tower',
+  'Hull ribs',
+  'Sunken colonnade',
+  'Deep observatory',
+  'Bioluminescent sanctuary',
+] as const
 /** Footprint radius of each design, metres before scale. The reef keeps clear of it. */
-export const SUNKEN_KIND_RADIUS: readonly number[] = [40, 28, 17, 28]
+export const SUNKEN_KIND_RADIUS: readonly number[] = [40, 28, 17, 28, 26, 24, 24]
 /** Top of each design above the bed, metres before scale. Submerged placement keeps it under the sea. */
-export const SUNKEN_KIND_HEIGHT: readonly number[] = [15.5, 22, 25, 12.5]
+export const SUNKEN_KIND_HEIGHT: readonly number[] = [15.5, 22, 25, 12.5, 17.5, 18, 21]
+
+/** Biome-curated structure set for each world look (`terrain.look` 0..8). */
+export function biomeSunkenKinds(look: number): readonly number[] {
+  if (look === 3) return [0, 1, 2, 3, 4]
+  if (look === 8) return [6, 4, 1, 3, 2]
+  if (look === 2 || look === 4) return [5, 2, 1, 0, 4]
+  return [5, 6, 0, 1, 2]
+}
 /** Water kept over the top of every submerged structure, metres. */
 export const SUNKEN_HEADROOM = 2.5
 /** Minimum crown height above sea level for the single breaching coastal landmark, metres. */
@@ -101,9 +128,9 @@ export function buildSunkenLayout(data: TerrainData, sea: number): readonly Sunk
   const next = rng(seed)
   const size = data.size, half = size / 2
   const look = Math.max(0, Math.min(8, Math.round(data.settings.look)))
-  const want = Math.max(4, Math.min(8, Math.round(size / 512)))
-  // The order designs are handed out in: a seeded shuffle, so worlds differ in which deep sites come first.
-  const order = [0, 1, 2, 3]
+  const want = Math.max(5, Math.min(8, Math.round(size / 460)))
+  // The biome-curated order designs are handed out in: a seeded shuffle per world seed.
+  const order = [...biomeSunkenKinds(look)]
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(next() * (i + 1))
     const t = order[i]; order[i] = order[j]; order[j] = t
@@ -151,7 +178,7 @@ export function buildSunkenLayout(data: TerrainData, sea: number): readonly Sunk
     return true
   }
 
-  const spacing = size * 0.2
+  const spacing = size * 0.18
   const sites: SunkenSite[] = []
 
   // Slot 0: one coastal landmark whose submerged base sits on a shallow shelf while its crown breaks above sea.
@@ -626,8 +653,212 @@ function ribs(b: SolidBuilder, d: Dice, salt: number): void {
   wrapSpans(b, sheet, 4, 1, Math.PI / 4)
 }
 
+/**
+ * 4 Sunken colonnade (Biome Ruin). Twin dark-stone plinth rails flanking a wide open avenue,
+ * fluted biome-accented monolith columns, overhead arched lintels with inlaid conduits, and a
+ * fallen drum beside the colonnade.
+ */
+function sunkenTemple(b: SolidBuilder, d: Dice, _salt: number, ctx: ShapeContext): void {
+  const pal = paletteFor(ctx.look)
+  const stone = mixc(rgb(pal.darkRockA), rgb(0x181c22), 0.65)
+  const trim = mixc(rgb(pal.rockLight), stone, 0.45)
+  const inlay = rgb(MONUMENT_ACCENT_HEX[ctx.look] ?? 0x48e8d8)
+
+  // Parallel plinth rails leaving |x| < 5 open down the central axis.
+  for (const sx of [-1, 1] as const) {
+    beam(b, [[sx * 7.5, -0.5, -14.5], [sx * 7.5, -0.5, 14.5]], () => 2.2, 1.5, [1, 0, 0], t => ({
+      c: Math.abs(t - 0.5) < 0.08 ? trim : stone,
+      gloss: 0.22,
+    }))
+  }
+
+  const colZ = [-10, 0, 10]
+  const brokenColSide = d.sign()
+  const brokenColIdx = d.i(0, 2)
+  for (const sx of [-1, 1] as const) {
+    for (let zi = 0; zi < colZ.length; zi++) {
+      const broken = sx === brokenColSide && zi === brokenColIdx && zi !== 1
+      const topH = broken ? d.f(5.2, 7.6) : 11.4
+      const profile: LathePoint[] = [
+        { r: 1.45, y: -1.6, c: stone },
+        { r: 1.45, y: 0.9, c: stone },
+        { r: 1.12, y: 1.4, c: trim, gloss: 0.28 },
+        { r: 1.0, y: topH * 0.52, c: stone, gloss: 0.24 },
+        { r: 0.92, y: topH - 0.6, c: trim, glow: 0.28, gloss: 0.35 },
+        { r: 1.32, y: topH, c: broken ? stone : inlay, glow: broken ? 0.15 : 0.72, gloss: 0.45 },
+        { r: 1.24, y: topH + 0.5, c: trim, gloss: 0.35 },
+      ]
+      const rings = lathe(profile, [sx * 7.5, 0, colZ[zi]])
+      b.loft(rings, 12, {
+        creases: [1, 2, 5, 6],
+        radial: (a, idx) => (idx >= 2 && idx <= 4 ? 1 + 0.08 * Math.cos(6 * a) : 1),
+      })
+      b.hull([...ringPoints(rings[0], 8, 1.05), ...ringPoints(rings[3], 8, 1.05)])
+      b.hull([...ringPoints(rings[3], 8, 1.05), ...ringPoints(rings[5], 8, 1.08), ...ringPoints(rings[6], 6, 1.05)])
+    }
+
+    // Overhead longitudinal architrave linking the row of columns.
+    beam(b, [[sx * 7.5, 12.4, -11.8], [sx * 7.5, 12.4, 11.8]], () => 1.35, 0.72, [1, 0, 0], t => ({
+      c: Math.abs(Math.sin(t * Math.PI * 3)) < 0.35 ? inlay : stone,
+      glow: Math.abs(Math.sin(t * Math.PI * 3)) < 0.35 ? 0.65 : 0.08,
+      gloss: 0.38,
+    }))
+  }
+
+  // Two high overhead arched lintels keeping > 12 m headroom above the bed.
+  for (const az of [0, brokenColSide === 1 ? -10 : 10]) {
+    const pts: V3[] = [-7.5, -4.8, -2.2, 0, 2.2, 4.8, 7.5].map((x) => [
+      x, 12.6 + 2.4 * Math.cos((x / 7.5) * (Math.PI * 0.45)), az,
+    ])
+    beam(b, pts, t => 1.15 - 0.2 * Math.sin(t * Math.PI), 0.7, [0, 0, 1], t => ({
+      c: Math.abs(t - 0.5) < 0.16 ? inlay : trim,
+      glow: Math.abs(t - 0.5) < 0.16 ? 0.85 : 0.12,
+      gloss: 0.45,
+    }))
+  }
+
+  // Crown rune spire on top of the central archway (kept <= 17 m).
+  const crest = lathe([
+    { r: 1.8, y: 14.4, c: stone, gloss: 0.35 },
+    { r: 1.5, y: 15.6, c: inlay, glow: 0.92, gloss: 0.65 },
+    { r: 0.75, y: 16.5, c: inlay, glow: 0.78, gloss: 0.65 },
+    { r: 0.25, y: 17.0, c: trim, gloss: 0.45 },
+  ])
+  b.loft(crest, 6, { creases: [1, 2] })
+  b.hull([...ringPoints(crest[0], 6, 1.06), ...ringPoints(crest[1], 6, 1.06), ...ringPoints(crest[2], 6, 1.06), crest[3].o])
+
+  // Toppled drum resting outside the corridor.
+  const drumSide = brokenColSide
+  const dYaw = d.f(0.2, 0.8) * drumSide
+  const f = frameFor(unit([Math.sin(dYaw), 0.05, Math.cos(dYaw)]), [0, 1, 0])
+  const drum = lathe([
+    { r: 1.05, y: 0, c: stone },
+    { r: 1.15, y: 0.5, c: trim },
+    { r: 1.05, y: 3.4, c: stone },
+    { r: 1.1, y: 3.9, c: inlay, glow: 0.4 },
+  ], [drumSide * 13.8, 0.8, d.f(-4.5, 4.5)], f.u, f.v)
+  b.loft(drum, 10, { creases: [1, 2] })
+  b.hull([...ringPoints(drum[0], 6), ...ringPoints(drum[3], 6)])
+}
+
+/**
+ * 5 Deep observatory (Lost Fleet Benthic Lab). Elevated octagonal deck carried on four angled
+ * tripod legs, with an open 9 m central drive-through underpass and a glowing sapphire cupola.
+ */
+function hydroObservatory(b: SolidBuilder, d: Dice, salt: number, ctx: ShapeContext): void {
+  const accent = rgb(MONUMENT_ACCENT_HEX[ctx.look] ?? 0x4ef2ff)
+  const yawOff = d.f(-0.18, 0.18)
+
+  // Four diagonal legs at 45 deg intervals so both X=0 and Z=0 avenues stay clear underneath.
+  for (let k = 0; k < 4; k++) {
+    const a = yawOff + (k / 4) * TAU + Math.PI / 4
+    const ca = Math.cos(a), sa = Math.sin(a)
+    const pts: V3[] = [
+      [ca * 13.5, -2.2, sa * 13.5],
+      [ca * 9.0, 4.4, sa * 9.0],
+      [ca * 4.4, 9.8, sa * 4.4],
+    ]
+    const ref: V3 = [-sa, 0, ca]
+    beam(b, pts, t => 1.05 - 0.25 * t, 0.85, ref, t => ({
+      c: t > 0.72 ? TRIM : t > 0.35 ? ALLOY : DARK,
+      glow: t > 0.42 && t < 0.58 ? 0.55 : 0,
+      gloss: 0.5,
+    }))
+    const foot = lathe([
+      { r: 2.3, y: -2.2, c: DARK },
+      { r: 2.1, y: 0.4, c: PLATE, gloss: 0.35 },
+      { r: 1.35, y: 1.2, c: ALLOY, gloss: 0.45 },
+    ], [ca * 13.5, 0, sa * 13.5])
+    b.loft(foot, 8, { creases: [1] })
+    b.hull([...ringPoints(foot[0], 8, 1.05), ...ringPoints(foot[1], 8, 1.05), ...ringPoints(foot[2], 6, 1.05)])
+  }
+
+  // Elevated observation ring & faceted dome with luminous viewport slit.
+  const dome = lathe([
+    { r: 4.8, y: 9.0, c: DARK, gloss: 0.35 },
+    { r: 7.2, y: 10.1, c: plating(1, 0, salt).c!, gloss: 0.45 },
+    { r: 7.2, y: 11.4, c: CERAMIC, gloss: 0.55 },
+    { r: 6.2, y: 12.1, c: accent, glow: 0.95, gloss: 0.85 },
+    { r: 6.2, y: 13.2, c: accent, glow: 0.95, gloss: 0.85 },
+    { r: 5.5, y: 13.8, c: CERAMIC, gloss: 0.55 },
+    { r: 3.6, y: 15.6, c: ALLOY, gloss: 0.6 },
+    { r: 1.2, y: 16.4, c: LIVERY, gloss: 0.5 },
+    { r: 0.48, y: 16.5, c: DARK, gloss: 0.4 },
+    { r: 0.28, y: 17.6, c: CYAN, glow: 0.85, gloss: 0.7 },
+  ])
+  b.loft(dome, 16, {
+    creases: [1, 2, 3, 4, 5, 7, 8],
+    paint: (i, k) => (i === 3 || i === 4 ? { c: k % 2 === 0 ? accent : CYAN, glow: k % 2 === 0 ? 0.96 : 0.78, gloss: 0.85 } : undefined),
+  })
+  b.hull([...ringPoints(dome[0], 8, 1.05), ...ringPoints(dome[1], 8, 1.05), ...ringPoints(dome[2], 8, 1.05)])
+  b.hull([...ringPoints(dome[2], 8, 1.05), ...ringPoints(dome[4], 8, 1.05), ...ringPoints(dome[5], 8, 1.05)])
+  b.hull([...ringPoints(dome[5], 8, 1.05), ...ringPoints(dome[6], 8, 1.05), ...ringPoints(dome[7], 6, 1.06), dome[9].o])
+}
+
+/**
+ * 6 Bioluminescent sanctuary (Reef Architecture). Three sweeping coral-basalt ribs arcing overhead
+ * around a suspended crystalline spore-lantern heart, leaving an open central drive-through bowl.
+ */
+function sporeSpire(b: SolidBuilder, d: Dice, _salt: number, ctx: ShapeContext): void {
+  const pal = paletteFor(ctx.look)
+  const rock = mixc(rgb(pal.darkRockA), rgb(0x161c20), 0.55)
+  const coral = mixc(rgb(pal.rockLight), rock, 0.35)
+  const bio = rgb(MONUMENT_ACCENT_HEX[ctx.look] ?? 0x52ff9a)
+  const phase = d.f(-0.12, 0.12)
+
+  // Three curved organic arch ribs starting at r = 11.8 m, keeping the X=0 central avenue open.
+  for (let i = 0; i < 3; i++) {
+    const a = phase + (i / 3) * TAU
+    const ca = Math.cos(a), sa = Math.sin(a)
+    const sweep: V3[] = [
+      [ca * 11.8, -2.0, sa * 11.8],
+      [ca * 10.2, 3.2, sa * 10.2],
+      [ca * 7.8, 8.6, sa * 7.8],
+      [ca * 4.8, 13.8, sa * 4.8],
+      [ca * 3.1, 17.6, sa * 3.1],
+      [ca * 4.2, 19.6, sa * 4.2],
+    ]
+    const ref: V3 = [-sa, 0, ca]
+    const rib = pathRings(sweep, (t, idx) => ({
+      r: (1.55 - 0.95 * t) * (idx === 4 ? 1.15 : 1),
+      c: t > 0.7 ? bio : idx % 2 ? coral : rock,
+      glow: t > 0.65 ? 0.85 : t > 0.35 ? 0.25 : 0.05,
+      gloss: 0.28,
+    }), 1, ref)
+    b.loft(rib, 10, {
+      radial: (ang) => 1 + 0.1 * Math.cos(4 * ang + i),
+    })
+    wrapSpans(b, rib, 6, 1)
+
+    // Root cluster of glowing basal spore bulbs outside the arch legs and central corridor.
+    const ba = a + (i === 0 ? d.f(-0.22, 0.22) : i === 1 ? 0.08 : -0.08)
+    const bulb = lathe([
+      { r: 1.75, y: -1.4, c: rock },
+      { r: 1.95, y: 0.8, c: coral, glow: 0.32 },
+      { r: 1.45, y: 2.3, c: bio, glow: 0.88, gloss: 0.45 },
+      { r: 0.55, y: 3.1, c: bio, glow: 0.96, gloss: 0.5 },
+    ], [Math.cos(ba) * 12.6, 0, Math.sin(ba) * 12.6])
+    b.loft(bulb, 10, { creases: [1] })
+    b.hull([...ringPoints(bulb[0], 6, 1.06), ...ringPoints(bulb[1], 6, 1.06), ...ringPoints(bulb[2], 6, 1.06), ...ringPoints(bulb[3], 6, 1.06)])
+  }
+
+  // Suspended spore-heart crystal lantern hanging high at y = 11.4..16.2 m.
+  const heart = lathe([
+    { r: 0.36, y: 11.4, c: bio, glow: 0.95, gloss: 0.65 },
+    { r: 1.95, y: 12.6, c: bio, glow: 0.92, gloss: 0.6 },
+    { r: 2.75, y: 14.0, c: coral, glow: 0.68, gloss: 0.45 },
+    { r: 1.8, y: 15.4, c: bio, glow: 0.95, gloss: 0.65 },
+    { r: 0.42, y: 16.4, c: bio, glow: 0.85, gloss: 0.5 },
+  ])
+  b.loft(heart, 8, {
+    creases: [1, 2, 3],
+    radial: (ang, idx) => (idx === 2 ? 1 + 0.14 * Math.cos(4 * ang) : 1),
+  })
+  b.hull([heart[0].o, ...ringPoints(heart[1], 6, 1.06), ...ringPoints(heart[2], 6, 1.08), ...ringPoints(heart[3], 6, 1.06), heart[4].o])
+}
+
 const SUNKEN_BUILDERS: readonly ((b: SolidBuilder, d: Dice, salt: number, ctx: ShapeContext) => void)[] = [
-  starship, ringGate, beacon, ribs,
+  starship, ringGate, beacon, ribs, sunkenTemple, hydroObservatory, sporeSpire,
 ]
 
 /** The structure at `site`, in local metres before its scale. The same seed gives the same wreck. */

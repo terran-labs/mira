@@ -18,6 +18,7 @@ import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { waterKelpGlow, waterSeabedLife } from '../water/params'
+import { bioEmissive, nightVisNode, type BioEmissiveOptions } from './bioGlow'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
@@ -30,6 +31,8 @@ const MAX_COBBLES = 1800
 const MAX_SEAGRASS = 4200
 const MAX_KELP = 2200
 const MAX_SEAWEED = 2400
+const MAX_MUSHROOMS = 1800
+const MAX_LANTERNS = 1600
 const MAX_SHOALS = 22
 const MAX_FISH_PER_SHOAL = 18
 
@@ -107,6 +110,8 @@ export interface SeabedLifeLayout {
   fish: SeabedFishItem[]
   kelp: SeabedKelpItem[]
   seaweed: SeabedSeaweedItem[]
+  mushrooms: SeabedSeaweedItem[]
+  lanterns: SeabedSeaweedItem[]
 }
 
 const unit = (bits: number): number => (bits >>> 0) / 4294967296
@@ -155,9 +160,32 @@ function kelpPalette(look: number, t: number, accentPick: number): {
       r: 0.16 + 0.12 * t,
       g: 0.50 + 0.20 * t,
       b: 0.36 + 0.14 * (1 - t),
-      glowR: 0.36,
+      glowR: accentPick > 0.7 ? 0.52 : 0.36,
       glowG: 0.96,
       glowB: 1.0,
+    }
+  }
+  if (look === 4) {
+    // Ice Moon open water: frost-silver jade ribbons with diamond-cyan bladders.
+    return {
+      r: 0.26 + 0.14 * t,
+      g: 0.62 + 0.22 * t,
+      b: 0.68 + 0.20 * (1 - t),
+      glowR: 0.56,
+      glowG: 0.98,
+      glowB: 1.0,
+    }
+  }
+  if (look === 0 || look === 5 || look === 7) {
+    // Obsidian / Volcanic / Moon water: dark indigo ribbons with magenta or electric-cyan bladders.
+    const mag = accentPick > 0.55
+    return {
+      r: 0.28 + 0.18 * t,
+      g: 0.24 + 0.18 * (1 - t),
+      b: 0.48 + 0.24 * t,
+      glowR: mag ? 1.0 : 0.34,
+      glowG: mag ? 0.38 : 0.96,
+      glowB: mag ? 0.88 : 1.0,
     }
   }
   return {
@@ -184,9 +212,18 @@ function seaweedPalette(look: number, t: number, huePick: number): {
     if (huePick < 0.5) return { r: 0.56, g: 0.32, b: 0.78 + 0.14 * t, glowR: 0.76, glowG: 0.52, glowB: 1.0 }
     return { r: 0.34, g: 0.78 + 0.14 * t, b: 0.42, glowR: 0.52, glowG: 1.0, glowB: 0.55 }
   }
+  if (look === 2 || look === 4) {
+    // Cold glacial ribbons & sapphire-mint lace fans.
+    if (huePick < 0.5) return { r: 0.26, g: 0.66 + 0.18 * t, b: 0.86, glowR: 0.48, glowG: 0.94, glowB: 1.0 }
+    return { r: 0.34, g: 0.84, b: 0.72 + 0.18 * t, glowR: 0.44, glowG: 1.0, glowB: 0.88 }
+  }
   if (look === 6 || look === 1) {
     if (huePick < 0.5) return { r: 0.88, g: 0.38 + 0.14 * t, b: 0.34, glowR: 1.0, glowG: 0.56, glowB: 0.3 }
     return { r: 0.28, g: 0.74, b: 0.66 + 0.14 * t, glowR: 0.36, glowG: 1.0, glowB: 0.88 }
+  }
+  if (look === 0 || look === 5 || look === 7) {
+    if (huePick < 0.5) return { r: 0.78, g: 0.28, b: 0.76 + 0.16 * t, glowR: 1.0, glowG: 0.42, glowB: 0.92 }
+    return { r: 0.24, g: 0.68 + 0.16 * t, b: 0.88, glowR: 0.34, glowG: 0.96, glowB: 1.0 }
   }
   return {
     r: 0.30 + 0.22 * huePick,
@@ -196,6 +233,49 @@ function seaweedPalette(look: number, t: number, huePick: number): {
     glowG: 0.95,
     glowB: 0.9,
   }
+}
+
+function mushroomPalette(look: number, t: number, huePick: number): {
+  r: number; g: number; b: number; glowR: number; glowG: number; glowB: number
+} {
+  if (look === 8) {
+    if (huePick < 0.55) return { r: 0.48, g: 0.26 + 0.14 * t, b: 0.82, glowR: 0.62, glowG: 1.0, glowB: 0.36 }
+    return { r: 0.24, g: 0.64 + 0.2 * t, b: 0.58, glowR: 0.38, glowG: 1.0, glowB: 0.84 }
+  }
+  if (look === 3) {
+    if (huePick < 0.5) return { r: 0.26, g: 0.76 + 0.14 * t, b: 0.84, glowR: 0.36, glowG: 1.0, glowB: 0.96 }
+    return { r: 0.88, g: 0.38 + 0.16 * t, b: 0.74, glowR: 1.0, glowG: 0.52, glowB: 0.88 }
+  }
+  if (look === 2 || look === 4) {
+    return { r: 0.32, g: 0.68 + 0.18 * t, b: 0.92, glowR: huePick > 0.5 ? 0.54 : 0.4, glowG: 0.98, glowB: 1.0 }
+  }
+  if (look === 6 || look === 1) {
+    if (huePick < 0.55) return { r: 0.86, g: 0.42 + 0.18 * t, b: 0.24, glowR: 1.0, glowG: 0.78, glowB: 0.32 }
+    return { r: 0.28, g: 0.74 + 0.16 * t, b: 0.72, glowR: 0.38, glowG: 1.0, glowB: 0.9 }
+  }
+  return { r: 0.66, g: 0.28 + 0.16 * t, b: 0.86, glowR: 1.0, glowG: 0.48, glowB: 0.94 }
+}
+
+function lanternPalette(look: number, t: number, huePick: number): {
+  r: number; g: number; b: number; glowR: number; glowG: number; glowB: number
+} {
+  if (look === 8) {
+    if (huePick < 0.5) return { r: 0.44, g: 0.86, b: 0.56 + 0.18 * t, glowR: 0.58, glowG: 1.0, glowB: 0.46 }
+    return { r: 0.72, g: 0.42, b: 0.94 + 0.06 * t, glowR: 0.88, glowG: 0.54, glowB: 1.0 }
+  }
+  if (look === 3) {
+    if (huePick < 0.45) return { r: 0.34, g: 0.92, b: 0.88 + 0.12 * t, glowR: 0.36, glowG: 1.0, glowB: 0.96 }
+    if (huePick < 0.78) return { r: 0.96, g: 0.48 + 0.18 * t, b: 0.76, glowR: 1.0, glowG: 0.64, glowB: 0.88 }
+    return { r: 0.96, g: 0.82 + 0.12 * t, b: 0.42, glowR: 1.0, glowG: 0.9, glowB: 0.45 }
+  }
+  if (look === 2 || look === 4) {
+    return { r: 0.42, g: 0.86 + 0.1 * t, b: 1.0, glowR: 0.56, glowG: 0.96, glowB: 1.0 }
+  }
+  if (look === 6 || look === 1) {
+    if (huePick < 0.6) return { r: 0.94, g: 0.64 + 0.16 * t, b: 0.28, glowR: 1.0, glowG: 0.82, glowB: 0.38 }
+    return { r: 0.36, g: 0.88, b: 0.82 + 0.12 * t, glowR: 0.44, glowG: 1.0, glowB: 0.94 }
+  }
+  return { r: 0.78, g: 0.36 + 0.2 * t, b: 0.94, glowR: 0.96, glowG: 0.46, glowB: 1.0 }
 }
 
 /**
@@ -215,8 +295,10 @@ export function buildSeabedLifeLayout(
   const fish: SeabedFishItem[] = []
   const kelp: SeabedKelpItem[] = []
   const seaweed: SeabedSeaweedItem[] = []
+  const mushrooms: SeabedSeaweedItem[] = []
+  const lanterns: SeabedSeaweedItem[] = []
   if (data.settings.dry > 0 || seaKind !== 1 || frozen || !Number.isFinite(sea)) {
-    return { cobbles, grass, fish, kelp, seaweed }
+    return { cobbles, grass, fish, kelp, seaweed, mushrooms, lanterns }
   }
 
   const s = new HeightSampler(data)
@@ -230,6 +312,8 @@ export function buildSeabedLifeLayout(
   const meadowSeed = subSeed(data.seed, 92)
   const kelpSeed = subSeed(data.seed, 94)
   const weedSeed = subSeed(data.seed, 95)
+  const mushSeed = subSeed(data.seed, 96)
+  const lanternSeed = subSeed(data.seed, 97)
   const look = Math.round(data.settings.look)
   const tropical = look === 3
   const iceLook = look === 4
@@ -354,6 +438,52 @@ export function buildSeabedLifeLayout(
           }
         }
       }
+
+      // Glowing sea-mushroom carpets (dense on Mire & Alpine shelves, reef pockets elsewhere)
+      if (mushrooms.length < MAX_MUSHROOMS && depth >= 1.0 && depth <= 28 && slopeDiff < 0.45) {
+        const mushScale = look === 8 ? 1.55 : look === 2 ? 1.15 : iceLook ? 0.25 : 0.82
+        const mushPatch = fbm(x * 0.014, z * 0.014, mushSeed, 2)
+        const mushChance = Math.min(0.92, smoothstepNum(-0.22, 0.24, mushPatch) * 0.52 * mushScale * smoothstepNum(1.0, 2.4, depth) * (1 - 0.4 * smoothstepNum(18, 28, depth)))
+        if (r01(327) < mushChance) {
+          const height = Math.min(depth - 0.65, 0.75 + 2.65 * r01(331))
+          if (height >= 0.65) {
+            const pal = mushroomPalette(look, r01(353), r01(359))
+            mushrooms.push({
+              x,
+              y,
+              z,
+              yaw: r01(337) * Math.PI * 2,
+              phase: r01(341) * Math.PI * 2,
+              height,
+              scaleXZ: 0.85 + 0.9 * r01(347),
+              ...pal,
+            })
+          }
+        }
+      }
+
+      // Luminous sea-pen & pearl-lantern plumes (depth 1.4..30 m)
+      if (lanterns.length < MAX_LANTERNS && depth >= 1.4 && depth <= 30 && slopeDiff < 0.48) {
+        const lanScale = look === 3 ? 1.25 : look === 8 ? 1.3 : iceLook ? 0.3 : 0.95
+        const lanPatch = fbm(x * 0.012 + 19, z * 0.012 - 11, lanternSeed, 2)
+        const lanChance = Math.min(0.9, smoothstepNum(-0.2, 0.28, lanPatch) * 0.44 * lanScale * smoothstepNum(1.4, 3.2, depth) * (1 - 0.4 * smoothstepNum(20, 30, depth)))
+        if (r01(367) < lanChance) {
+          const height = Math.min(depth - 0.7, 0.95 + 3.25 * r01(373))
+          if (height >= 0.85) {
+            const pal = lanternPalette(look, r01(397), r01(401))
+            lanterns.push({
+              x,
+              y,
+              z,
+              yaw: r01(379) * Math.PI * 2,
+              phase: r01(383) * Math.PI * 2,
+              height,
+              scaleXZ: 0.82 + 0.85 * r01(389),
+              ...pal,
+            })
+          }
+        }
+      }
     }
   }
 
@@ -428,7 +558,7 @@ export function buildSeabedLifeLayout(
     }
   }
 
-  return { cobbles, grass, fish, kelp, seaweed }
+  return { cobbles, grass, fish, kelp, seaweed, mushrooms, lanterns }
 }
 
 function pushTri(
@@ -812,6 +942,183 @@ function buildFishBase(): IndexedBase {
   }
 }
 
+/**
+ * Bioluminescent sea-mushroom cluster (3 curved stalks topped by fluted gill skirts and spotted caps)
+ * in unit height (0..1 before `height` scale). Radial `frondPhase` around the gills lets artistic
+ * strobe trains ring around each mushroom cap at night.
+ */
+function buildMushroomFloraBase(): IndexedBase {
+  const pos: number[] = [], nor: number[] = [], col: number[] = [], surf: number[] = []
+  const cStemBase: [number, number, number] = [0.24, 0.25, 0.30]
+  const cStemTop: [number, number, number] = [0.56, 0.62, 0.68]
+  const cGill: [number, number, number] = [0.92, 0.96, 0.98]
+  const cCapEdge: [number, number, number] = [0.68, 0.74, 0.80]
+  const cCapCrown: [number, number, number] = [0.46, 0.50, 0.56]
+
+  const specs = [
+    { ox: 0.0, oz: 0.0, leanX: 0.05, leanZ: 0.02, h: 1.0, r: 0.40, phase: 0.0 },
+    { ox: 0.28, oz: 0.16, leanX: 0.16, leanZ: 0.09, h: 0.72, r: 0.28, phase: 2.1 },
+    { ox: -0.24, oz: 0.20, leanX: -0.14, leanZ: 0.10, h: 0.52, r: 0.22, phase: 4.3 },
+  ] as const
+
+  const STEM_SEGS = 4
+  const SLICES = 8
+  for (const sp of specs) {
+    const stemTopY = sp.h * 0.78
+    const rimY = sp.h * 0.76
+    const midY = sp.h * 0.91
+    const apexY = sp.h
+    const topX = sp.ox + sp.leanX
+    const topZ = sp.oz + sp.leanZ
+
+    // Curved tapered stem from root (-0.12) to cap center.
+    let prevX: number = sp.ox, prevY = -0.12, prevZ: number = sp.oz
+    let prevR = sp.r * 0.26
+    for (let k = 1; k <= STEM_SEGS; k++) {
+      const f = k / STEM_SEGS
+      const f0 = (k - 1) / STEM_SEGS
+      const curX = sp.ox + sp.leanX * Math.sin(f * Math.PI * 0.5)
+      const curZ = sp.oz + sp.leanZ * Math.sin(f * Math.PI * 0.5)
+      const curY = -0.12 + f * (stemTopY + 0.12)
+      const curR = sp.r * (0.26 - 0.11 * Math.sin(f * Math.PI * 0.75))
+      const u0 = Math.max(0, prevY), u1 = Math.max(0, Math.min(1, curY))
+      const c0 = k <= 2 ? cStemBase : cStemTop
+      const c1 = cStemTop
+      const s0: [number, number, number] = [u0, sp.phase + f0 * 1.4, f0 * 0.18]
+      const s1: [number, number, number] = [u1, sp.phase + f * 1.4, 0.08 + f * 0.24]
+      for (let i = 0; i < SLICES; i++) {
+        const a0 = (i / SLICES) * Math.PI * 2
+        const a1 = ((i + 1) / SLICES) * Math.PI * 2
+        const ax0 = prevX + Math.cos(a0) * prevR, az0 = prevZ + Math.sin(a0) * prevR
+        const ax1 = prevX + Math.cos(a1) * prevR, az1 = prevZ + Math.sin(a1) * prevR
+        const bx0 = curX + Math.cos(a0) * curR, bz0 = curZ + Math.sin(a0) * curR
+        const bx1 = curX + Math.cos(a1) * curR, bz1 = curZ + Math.sin(a1) * curR
+        pushTri(pos, nor, col, surf, ax0, prevY, az0, c0, s0, bx1, curY, bz1, c1, s1, ax1, prevY, az1, c0, s0)
+        pushTri(pos, nor, col, surf, ax0, prevY, az0, c0, s0, bx0, curY, bz0, c1, s1, bx1, curY, bz1, c1, s1)
+      }
+      prevX = curX; prevY = curY; prevZ = curZ; prevR = curR
+    }
+
+    // Fluted glowing underside gills + domed spotted cap.
+    const neckR = sp.r * 0.20
+    const midR = sp.r * 0.64
+    for (let i = 0; i < SLICES; i++) {
+      const a0 = (i / SLICES) * Math.PI * 2
+      const a1 = ((i + 1) / SLICES) * Math.PI * 2
+      const fl0 = 1 + 0.08 * Math.sin(i * 3.0)
+      const fl1 = 1 + 0.08 * Math.sin((i + 1) * 3.0)
+      const n0x = topX + Math.cos(a0) * neckR, n0z = topZ + Math.sin(a0) * neckR
+      const n1x = topX + Math.cos(a1) * neckR, n1z = topZ + Math.sin(a1) * neckR
+      const r0x = topX + Math.cos(a0) * sp.r * fl0, r0z = topZ + Math.sin(a0) * sp.r * fl0
+      const r1x = topX + Math.cos(a1) * sp.r * fl1, r1z = topZ + Math.sin(a1) * sp.r * fl1
+      const m0x = topX + Math.cos(a0) * midR, m0z = topZ + Math.sin(a0) * midR
+      const m1x = topX + Math.cos(a1) * midR, m1z = topZ + Math.sin(a1) * midR
+
+      const ph0 = sp.phase + (i / SLICES) * Math.PI * 2
+      const ph1 = sp.phase + ((i + 1) / SLICES) * Math.PI * 2
+      const sgN0: [number, number, number] = [stemTopY / sp.h, ph0, 0.94]
+      const sgN1: [number, number, number] = [stemTopY / sp.h, ph1, 0.94]
+      const sgR0: [number, number, number] = [rimY / sp.h, ph0 + 0.7, 0.88]
+      const sgR1: [number, number, number] = [rimY / sp.h, ph1 + 0.7, 0.88]
+      const scM0: [number, number, number] = [midY / sp.h, ph0 + 1.1, i % 2 === 0 ? 0.58 : 0.22]
+      const scM1: [number, number, number] = [midY / sp.h, ph1 + 1.1, (i + 1) % 2 === 0 ? 0.58 : 0.22]
+      const scTop: [number, number, number] = [1.0, sp.phase + 2.4, 0.44]
+
+      // Underside gill skirt (facing outward/downward).
+      pushTri(pos, nor, col, surf, n0x, stemTopY, n0z, cGill, sgN0, r1x, rimY, r1z, cGill, sgR1, n1x, stemTopY, n1z, cGill, sgN1)
+      pushTri(pos, nor, col, surf, n0x, stemTopY, n0z, cGill, sgN0, r0x, rimY, r0z, cGill, sgR0, r1x, rimY, r1z, cGill, sgR1)
+      // Upper domed cap body & crown.
+      pushTri(pos, nor, col, surf, r0x, rimY, r0z, cCapEdge, sgR0, m1x, midY, m1z, cCapEdge, scM1, r1x, rimY, r1z, cCapEdge, sgR1)
+      pushTri(pos, nor, col, surf, r0x, rimY, r0z, cCapEdge, sgR0, m0x, midY, m0z, cCapEdge, scM0, m1x, midY, m1z, cCapEdge, scM1)
+      pushTri(pos, nor, col, surf, m0x, midY, m0z, cCapCrown, scM0, topX, apexY, topZ, cCapCrown, scTop, m1x, midY, m1z, cCapCrown, scM1)
+    }
+  }
+
+  return {
+    pos: new Float32Array(pos),
+    nor: new Float32Array(nor),
+    col: new Float32Array(col),
+    surf: new Float32Array(surf),
+  }
+}
+
+/**
+ * Luminous sea-pen & pearl-lantern plume clump (3 gracefully arcing feathery stalks carrying
+ * pearl lantern bulbs) in unit height (0..1 before `height` scale). Monotonic `frondPhase`
+ * creates upward traveling light-communication waves along the barbs and pearls.
+ */
+function buildLanternPlumeBase(): IndexedBase {
+  const pos: number[] = [], nor: number[] = [], col: number[] = [], surf: number[] = []
+  const cBase: [number, number, number] = [0.22, 0.28, 0.34]
+  const cMid: [number, number, number] = [0.68, 0.84, 0.88]
+  const cTip: [number, number, number] = [0.96, 1.0, 0.98]
+
+  const heights = [1.0, 0.8, 0.62]
+  const angles = [0.2, 2.3, 4.4]
+  const SEGS = 6
+
+  for (let pi = 0; pi < heights.length; pi++) {
+    const hCap = heights[pi]
+    const ang = angles[pi]
+    const phase = pi * 2.1
+    const dx = Math.cos(ang), dz = Math.sin(ang)
+    const sx = -dz, sz = dx
+    const ox = dx * (pi === 0 ? 0.06 : 0.18)
+    const oz = dz * (pi === 0 ? 0.06 : 0.18)
+    const lean = pi === 0 ? 0.24 : 0.42
+
+    let px = ox, py = -0.12, pz = oz
+    for (let k = 1; k <= SEGS; k++) {
+      const f = k / SEGS
+      const f0 = (k - 1) / SEGS
+      const nx = ox + dx * lean * Math.sin(f * Math.PI * 0.72) + sx * Math.sin(f * 3.1 + phase) * 0.06
+      const nz = oz + dz * lean * Math.sin(f * Math.PI * 0.72) + sz * Math.sin(f * 3.1 + phase) * 0.06
+      const ny = -0.12 + f * (hCap + 0.12)
+      const w0 = 0.055 * (1 - 0.5 * f0)
+      const w1 = 0.055 * (1 - 0.5 * f)
+      const s0: [number, number, number] = [Math.max(0, py), phase + f0 * 3.6, 0.08 + f0 * 0.3]
+      const s1: [number, number, number] = [Math.max(0, Math.min(1, ny)), phase + f * 3.6, 0.12 + f * 0.38]
+      const c0 = k <= 2 ? cBase : cMid
+      const c1 = k >= 5 ? cTip : cMid
+      pushTri(pos, nor, col, surf,
+        px - sx * w0, py, pz - sz * w0, c0, s0,
+        px + sx * w0, py, pz + sz * w0, c0, s0,
+        nx + sx * w1, ny, nz + sz * w1, c1, s1)
+      pushTri(pos, nor, col, surf,
+        px - sx * w0, py, pz - sz * w0, c0, s0,
+        nx + sx * w1, ny, nz + sz * w1, c1, s1,
+        nx - sx * w1, ny, nz - sz * w1, c1, s1)
+
+      // Paired glowing pinnate feather barbs & hanging pearl lantern bulbs.
+      if (k >= 2 && k <= 5) {
+        const reach = 0.22 + 0.14 * Math.sin(f * Math.PI)
+        const sTip: [number, number, number] = [Math.min(1, Math.max(0, ny + 0.04)), phase + f * 3.8 + 0.5, 0.65]
+        for (const sideSign of [-1, 1] as const) {
+          const bx = nx + sx * reach * sideSign + dx * 0.08
+          const bz = nz + sz * reach * sideSign + dz * 0.08
+          const by = ny + 0.045
+          pushTri(pos, nor, col, surf,
+            nx, ny - 0.03, nz, cMid, s1,
+            nx, ny + 0.03, nz, cTip, s1,
+            bx, by, bz, cTip, sTip)
+          if ((k + (sideSign > 0 ? 1 : 0)) % 2 === 0) {
+            addBulbOctahedron(pos, nor, col, surf, bx, by - 0.015, bz, 0.068, 0.036, 0.068, sTip[0], sTip[1] + 0.4, 0.96)
+          }
+        }
+      }
+      px = nx; py = ny; pz = nz
+    }
+    addBulbOctahedron(pos, nor, col, surf, px, py + 0.012, pz, 0.095, 0.045, 0.095, hCap, phase + 4.4, 1.0)
+  }
+
+  return {
+    pos: new Float32Array(pos),
+    nor: new Float32Array(nor),
+    col: new Float32Array(col),
+    surf: new Float32Array(surf),
+  }
+}
+
 interface PatchEntry {
   mesh: THREE.Mesh
   fullCount: number
@@ -824,11 +1131,15 @@ export class SeabedLife implements System {
   private readonly grassBase = buildSeagrassBase()
   private readonly kelpBase = buildKelpBase()
   private readonly seaweedBase = buildSeaweedBase()
+  private readonly mushroomBase = buildMushroomFloraBase()
+  private readonly lanternBase = buildLanternPlumeBase()
   private readonly fishBase = buildFishBase()
   private readonly cobbleMat: THREE.MeshStandardNodeMaterial
   private readonly grassMat: THREE.MeshStandardNodeMaterial
   private readonly kelpMat: THREE.MeshStandardNodeMaterial
   private readonly seaweedMat: THREE.MeshStandardNodeMaterial
+  private readonly mushroomMat: THREE.MeshStandardNodeMaterial
+  private readonly lanternMat: THREE.MeshStandardNodeMaterial
   private readonly fishMat: THREE.MeshStandardNodeMaterial
   private readonly vehicleVec = new THREE.Vector4(1e6, 1e6, 1e6, 0)
   private worldSizeVal = 2048
@@ -842,6 +1153,8 @@ export class SeabedLife implements System {
   grassCount = 0
   kelpCount = 0
   seaweedCount = 0
+  mushroomCount = 0
+  lanternCount = 0
   fishCount = 0
 
   constructor(
@@ -850,6 +1163,10 @@ export class SeabedLife implements System {
     private readonly camera?: THREE.Camera,
   ) {
     this.group.name = 'seabed-life'
+
+    const worldSizeU = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => this.worldSizeVal)
+    const kelpGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, waterKelpGlow.value)))
+    const vehiclePosU = uniform(this.vehicleVec).setGroup(renderGroup).onRenderUpdate(() => this.vehicleVec)
 
     const cobbleMat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.04 })
     const mottle = mx_noise_float(positionLocal.mul(2.1)).mul(0.14).add(1)
@@ -870,20 +1187,31 @@ export class SeabedLife implements System {
     const swayAngle = time.mul(1.45).add(gSpin.y).add(ly.mul(1.8)).add(gSurf.y)
     const sway = sin(swayAngle).mul(gSurf.x).mul(gSurf.x).mul(0.28).mul(gOrig.w)
     const swayZ = cos(swayAngle.mul(0.73).add(1.1)).mul(gSurf.x).mul(gSurf.x).mul(0.14).mul(gOrig.w)
-    grassMat.positionNode = vec3(gOrig.x.add(rx).add(sway), gOrig.y.add(ly), gOrig.z.add(rz).add(swayZ))
+    const grassPos = vec3(gOrig.x.add(rx).add(sway), gOrig.y.add(ly), gOrig.z.add(rz).add(swayZ))
+    grassMat.positionNode = grassPos
     const gnAttr = attribute('normal', 'vec3')
     const gNrx = gnAttr.x.mul(cy).sub(gnAttr.z.mul(sy))
     const gNrz = gnAttr.x.mul(sy).add(gnAttr.z.mul(cy))
     grassMat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(gNrx, gnAttr.y, gNrz)))
     grassMat.colorNode = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3'))
+    grassMat.emissiveNode = bioEmissive(
+      attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86)),
+      gSurf.x.mul(gSurf.x).mul(0.22).mul(nightVisNode),
+      grassPos,
+      gSurf.x.mul(2.5),
+      gSpin.y.add(gSurf.y),
+      { dayMotion: 0.15, waveFreq: 3.2, waveSpeed: 1.6, strobeFreq: 5.5, strobeSpeed: 4.0, strobeGain: 0.9, baseFloor: 0.32 },
+    ).mul(kelpGlowU)
     applyCurve(grassMat)
     this.grassMat = grassMat
 
-    const worldSizeU = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => this.worldSizeVal)
-    const kelpGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, waterKelpGlow.value)))
-    const vehiclePosU = uniform(this.vehicleVec).setGroup(renderGroup).onRenderUpdate(() => this.vehicleVec)
-
-    const createFloraMaterial = (swaySpeed: number, swayAmp: number, waveTravel: number, roughness: number) => {
+    const createFloraMaterial = (
+      swaySpeed: number,
+      swayAmp: number,
+      waveTravel: number,
+      roughness: number,
+      bioOpts: BioEmissiveOptions,
+    ) => {
       const mat = new THREE.MeshStandardNodeMaterial({
         vertexColors: false, roughness, metalness: 0.04, side: THREE.DoubleSide,
       })
@@ -904,7 +1232,7 @@ export class SeabedLife implements System {
       const swayX = sin(phase).mul(amp)
       const swayZ = cos(phase.mul(0.76).add(1.3)).mul(amp).mul(0.68)
 
-      // Smooth torus-wrapped radial vehicle parting wake.
+      // Smooth torus-wrapped radial vehicle parting wake + living bioluminescent wake flare.
       const rawDx = fOrig.x.sub(vehiclePosU.x)
       const rawDz = fOrig.z.sub(vehiclePosU.z)
       const dx = rawDx.sub(floor(rawDx.div(worldSizeU).add(0.5)).mul(worldSizeU))
@@ -922,20 +1250,38 @@ export class SeabedLife implements System {
       const totZ = swayZ.add(pushZ)
       const dropY = min(fOrig.w.mul(0.16), totX.mul(totX).add(totZ.mul(totZ)).div(fOrig.w.mul(2.4).add(0.8)))
 
-      mat.positionNode = vec3(fOrig.x.add(rxF).add(totX), fOrig.y.add(syL).sub(dropY), fOrig.z.add(rzF).add(totZ))
+      const floraPos = vec3(fOrig.x.add(rxF).add(totX), fOrig.y.add(syL).sub(dropY), fOrig.z.add(rzF).add(totZ))
+      mat.positionNode = floraPos
       const fnAttr = attribute('normal', 'vec3')
       const fnrx = fnAttr.x.mul(cyF).sub(fnAttr.z.mul(syF))
       const fnrz = fnAttr.x.mul(syF).add(fnAttr.z.mul(cyF))
       mat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(fnrx, fnAttr.y, fnrz)))
       mat.colorNode = attribute('color', 'vec3').mul(attribute('floraTint', 'vec3'))
-      const pulse = sin(time.mul(1.35).add(fSpin.y).add(fSurf.y.mul(2.1))).mul(0.28).add(0.82)
-      mat.emissiveNode = attribute('floraGlow', 'vec3').mul(fSurf.z).mul(pulse).mul(kelpGlowU).mul(1.45)
+      const wakeFlare = min(float(1.4), push.mul(1.8))
+      mat.emissiveNode = bioEmissive(
+        attribute('floraGlow', 'vec3'),
+        fSurf.z,
+        floraPos,
+        fSurf.x.add(fSurf.y.mul(0.22)),
+        fSpin.y,
+        { ...bioOpts, extraBoost: wakeFlare },
+      ).mul(kelpGlowU).mul(1.05)
       applyCurve(mat)
       return mat
     }
 
-    this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62)
-    this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56)
+    this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, {
+      dayMotion: 0.42, waveFreq: 3.8, waveSpeed: 1.9, strobeFreq: 7.5, strobeSpeed: 5.2, strobeGain: 1.25, baseFloor: 0.54,
+    })
+    this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, {
+      dayMotion: 0.48, waveFreq: 4.8, waveSpeed: 2.5, strobeFreq: 9.8, strobeSpeed: 6.4, strobeGain: 1.5, baseFloor: 0.50,
+    })
+    this.mushroomMat = createFloraMaterial(0.72, 0.055, 1.1, 0.48, {
+      dayMotion: 0.50, waveFreq: 4.2, waveSpeed: 2.2, strobeFreq: 8.6, strobeSpeed: 5.8, strobeGain: 1.65, baseFloor: 0.52,
+    })
+    this.lanternMat = createFloraMaterial(1.42, 0.19, 2.8, 0.42, {
+      dayMotion: 0.55, waveFreq: 5.6, waveSpeed: 3.1, strobeFreq: 11.4, strobeSpeed: 7.4, strobeGain: 1.85, baseFloor: 0.46,
+    })
 
     const fishMat = new THREE.MeshStandardNodeMaterial({
       vertexColors: false, roughness: 0.28, metalness: 0.16, side: THREE.DoubleSide,
@@ -959,12 +1305,21 @@ export class SeabedLife implements System {
     const wx = rightX.mul(flx).add(fwdX.mul(flz))
     const wz = rightZ.mul(flx).add(fwdZ.mul(flz))
     const bob = sin(time.mul(1.9).add(fOrbit.z.mul(2.3))).mul(fOrbit.w)
-    fishMat.positionNode = vec3(fCenter.x.add(orbX).add(wx), fCenter.y.add(bob).add(fly), fCenter.z.add(orbZ).add(wz))
+    const fishPos = vec3(fCenter.x.add(orbX).add(wx), fCenter.y.add(bob).add(fly), fCenter.z.add(orbZ).add(wz))
+    fishMat.positionNode = fishPos
     const fnAttr = attribute('normal', 'vec3')
     const fnx = rightX.mul(fnAttr.x).add(fwdX.mul(fnAttr.z))
     const fnz = rightZ.mul(fnAttr.x).add(fwdZ.mul(fnAttr.z))
     fishMat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(fnx, fnAttr.y, fnz)))
     fishMat.colorNode = attribute('color', 'vec3').mul(vec3(fTint.x, fTint.y, fTint.z))
+    fishMat.emissiveNode = bioEmissive(
+      vec3(fTint.x, fTint.y, fTint.z),
+      fSurf.x.mul(0.32).add(0.06).mul(nightVisNode),
+      fishPos,
+      fSurf.y.mul(3.2),
+      fOrbit.z,
+      { dayMotion: 0.25, waveFreq: 5.8, waveSpeed: 4.5, strobeFreq: 11.0, strobeSpeed: 8.5, strobeGain: 1.65, baseFloor: 0.30 },
+    ).mul(kelpGlowU)
     applyCurve(fishMat)
     this.fishMat = fishMat
 
@@ -994,6 +1349,8 @@ export class SeabedLife implements System {
     this.grassCount = 0
     this.kelpCount = 0
     this.seaweedCount = 0
+    this.mushroomCount = 0
+    this.lanternCount = 0
     this.fishCount = 0
   }
 
@@ -1081,8 +1438,10 @@ export class SeabedLife implements System {
     this.grassCount = layout.grass.length
     this.kelpCount = layout.kelp.length
     this.seaweedCount = layout.seaweed.length
+    this.mushroomCount = layout.mushrooms.length
+    this.lanternCount = layout.lanterns.length
     this.fishCount = layout.fish.length
-    if (!this.cobbleCount && !this.grassCount && !this.kelpCount && !this.seaweedCount && !this.fishCount) {
+    if (!this.cobbleCount && !this.grassCount && !this.kelpCount && !this.seaweedCount && !this.mushroomCount && !this.lanternCount && !this.fishCount) {
       this.group.visible = false
       return
     }
@@ -1173,9 +1532,11 @@ export class SeabedLife implements System {
       this.group.add(mesh)
     }
 
-    // 3. Alien kelp forests and exotic seaweeds (InstancedBufferGeometry per patch)
+    // 3. Alien kelp forests, exotic seaweeds, glowing sea-mushrooms, and lantern plumes (InstancedBufferGeometry per patch)
     this.buildFloraPatches(layout.kelp, this.kelpBase, this.kelpMat, 'seabed-kelp', item => item.girth, patchIdx, 14)
     this.buildFloraPatches(layout.seaweed, this.seaweedBase, this.seaweedMat, 'seabed-seaweed', item => item.scaleXZ, patchIdx, 10)
+    this.buildFloraPatches(layout.mushrooms, this.mushroomBase, this.mushroomMat, 'seabed-mushrooms', item => item.scaleXZ, patchIdx, 8)
+    this.buildFloraPatches(layout.lanterns, this.lanternBase, this.lanternMat, 'seabed-lanterns', item => item.scaleXZ, patchIdx, 9)
 
     // 4. Fish shoals (InstancedBufferGeometry per patch)
     const fishBuckets: SeabedFishItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
@@ -1234,7 +1595,7 @@ export class SeabedLife implements System {
       if (seen.has(entry.mesh.name)) continue
       seen.add(entry.mesh.name)
       yield entry.mesh
-      if (seen.size === 5) break
+      if (seen.size === 7) break
     }
   }
 
@@ -1294,6 +1655,8 @@ export class SeabedLife implements System {
     this.grassMat.dispose()
     this.kelpMat.dispose()
     this.seaweedMat.dispose()
+    this.mushroomMat.dispose()
+    this.lanternMat.dispose()
     this.fishMat.dispose()
   }
 }

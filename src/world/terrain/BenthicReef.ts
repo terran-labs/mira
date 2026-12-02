@@ -6,7 +6,7 @@
  * the world's seed: no models, no bitmaps.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, mx_noise_float, positionLocal, vec3 } from 'three/tsl'
+import { attribute, float, mx_noise_float, positionLocal, positionWorld, vec3 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel } from '../../core/quality'
@@ -14,6 +14,7 @@ import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
+import { bioEmissive } from './bioGlow'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
@@ -42,6 +43,7 @@ export class BenthicReef implements System {
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private readonly shapes = new Map<number, SolidMesh>()
   private shapeSeed = -1
+  private shapeLook = -1
   /** What is built now, kept for capture tools and diagnostics. */
   private layout: BenthicLayout | null = null
   private patches: { mesh: THREE.InstancedMesh; fullCount: number; solidCount: number; isRock: boolean }[] = []
@@ -68,8 +70,13 @@ export class BenthicReef implements System {
     const mottle = mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(mx_noise_float(positionLocal.mul(6.5)).mul(0.07)).add(1)
     this.rockMaterial.colorNode = vec3(mottle)
     this.coralMaterial.colorNode = vec3(mottle)
-    // Coral lights its own lips, throats and tips: `surf.x` is the share of its colour it emits.
-    this.coralMaterial.emissiveNode = attribute('color', 'vec3').mul(attribute('surf', 'vec2').x).mul(5.5)
+    // Coral, mushrooms, anemones, and chimneys breathe with reef-wide waves and cuttlefish strobes at night.
+    const emitBase = attribute('color', 'vec3').mul(attribute('surf', 'vec2').x).mul(3.1)
+    const travel = positionLocal.y.mul(0.55).add(positionLocal.xz.length().mul(0.45))
+    const phaseSeed = positionWorld.x.mul(0.37).add(positionWorld.z.mul(0.29))
+    this.coralMaterial.emissiveNode = bioEmissive(emitBase, float(1.0), positionWorld, travel, phaseSeed, {
+      waveFreq: 3.4, waveSpeed: 2.1, strobeFreq: 7.2, strobeSpeed: 5.0, strobeGain: 1.05,
+    })
     applyCurve(this.rockMaterial)
     applyCurve(this.coralMaterial)
     scene.add(this.group)
@@ -85,7 +92,7 @@ export class BenthicReef implements System {
 
   private shapeFor(kind: number): SolidMesh {
     let shape = this.shapes.get(kind)
-    if (!shape) this.shapes.set(kind, (shape = buildReefShape(kind, this.shapeSeed)))
+    if (!shape) this.shapes.set(kind, (shape = buildReefShape(kind, this.shapeSeed, this.shapeLook)))
     return shape
   }
 
@@ -95,10 +102,11 @@ export class BenthicReef implements System {
     return g
   }
 
-  /** Another world grows other corals: drop the shapes built for the last seed. */
-  private useShapeSeed(seed: number): void {
-    if (seed === this.shapeSeed) return
+  /** Another world grows other corals: drop the shapes built for the last seed or biome look. */
+  private useShapeSeed(seed: number, look: number): void {
+    if (seed === this.shapeSeed && look === this.shapeLook) return
     this.shapeSeed = seed
+    this.shapeLook = look
     for (const g of this.geometries.values()) g.dispose()
     this.geometries.clear()
     this.shapes.clear()
@@ -139,7 +147,7 @@ export class BenthicReef implements System {
 
     const layout = buildBenthicLayout(data, sea, 1)
     this.layout = layout
-    this.useShapeSeed(layout.shapeSeed)
+    this.useShapeSeed(layout.shapeSeed, layout.look)
     const inst = layout.instances
     const fullTotal = inst.length / BENTHIC_STRIDE
     if (!fullTotal) {

@@ -276,7 +276,7 @@ const TAU = Math.PI * 2
 const hashUnit = (a: number, b: number, seed: number): number => (hash2(a, b, seed) >>> 0) / 4294967296
 
 // ---------------------------------------------------------------------------------------
-// The reef's formations
+// The reef's formations & per-biome palettes
 // ---------------------------------------------------------------------------------------
 
 export const REEF_KIND = {
@@ -288,13 +288,153 @@ export const REEF_KIND = {
   coralArch: 5,
   fanCoral: 6,
   brainCoral: 7,
+  seaMushroom: 8,
+  anemoneCrown: 9,
+  crystalCluster: 10,
+  hydroChimney: 11,
 } as const
-export const REEF_KIND_COUNT = 8
-/** Kinds drawn in rock; the rest are coral, with a lit rim and throat. */
+export const REEF_KIND_COUNT = 12
+/** Kinds drawn in rock; the rest are coral, mushrooms, crystals, anemones, and chimneys with living glow. */
 export const reefKindIsRock = (kind: number): boolean => kind === REEF_KIND.rockSpire || kind === REEF_KIND.boulderCluster
 
 /** Tallest point of each kind above the seabed, metres before scale. Layout keeps it under the sea. */
-export const REEF_KIND_HEIGHT: readonly number[] = [10.2, 3.2, 3.4, 4.8, 4.6, 11.8, 3.9, 2.0]
+export const REEF_KIND_HEIGHT: readonly number[] = [10.2, 3.2, 3.4, 4.8, 4.6, 11.8, 3.9, 2.0, 4.6, 3.0, 5.8, 6.4]
+
+interface ReefPalette {
+  rock: readonly [RGB, RGB, RGB]
+  table: readonly [RGB, RGB, RGB, RGB] // stem, shelf, rim, dish
+  stag: readonly [RGB, RGB, RGB]       // root, mid, tip
+  tube: readonly [RGB, RGB, RGB]       // foot, crest, throat
+  tubeBase: readonly [RGB, RGB]
+  arch: readonly [RGB, RGB, RGB]       // rock, crust, crown
+  fan: readonly [RGB, RGB, RGB]        // stem, web, tip
+  brain: readonly [RGB, RGB]           // valley, crest
+  mushroom: readonly [RGB, RGB, RGB, RGB] // stem, cap, rim, gill
+  anemone: readonly [RGB, RGB, RGB]    // base, stalk, bulb
+  crystal: readonly [RGB, RGB, RGB]    // rock, shaft, tip
+  chimney: readonly [RGB, RGB, RGB]    // crust, collar, throat
+}
+
+const ARCHIPELAGO_PAL: ReefPalette = {
+  rock: [rgb(0x1b2229), rgb(0x3b4854), rgb(0x6e838c)],
+  table: [rgb(0x7a3428), rgb(0xff5e42), rgb(0xffcb74), rgb(0xd93c4e)],
+  stag: [rgb(0x7c2d18), rgb(0xff6a2b), rgb(0xffe578)],
+  tube: [rgb(0x5c1f74), rgb(0xff6be0), rgb(0x8a3dff)],
+  tubeBase: [rgb(0x1b3740), rgb(0x2a666d)],
+  arch: [rgb(0x323b46), rgb(0xb04e7a), rgb(0xff9470)],
+  fan: [rgb(0x4e1e68), rgb(0xd938a8), rgb(0xffab4a)],
+  brain: [rgb(0x264416), rgb(0xdcf252)],
+  mushroom: [rgb(0x1e4a52), rgb(0x268896), rgb(0x58f4e8), rgb(0xff84c8)],
+  anemone: [rgb(0x3d1c4a), rgb(0xe85a98), rgb(0x6effe8)],
+  crystal: [rgb(0x223642), rgb(0x2aa8c8), rgb(0x9afff6)],
+  chimney: [rgb(0x2a353e), rgb(0x5c7c88), rgb(0x4cf4e0)],
+}
+
+const MIRE_PAL: ReefPalette = {
+  rock: [rgb(0x1b2216), rgb(0x344226), rgb(0x5a6e42)],
+  table: [rgb(0x38244a), rgb(0x683892), rgb(0xb8ff4a), rgb(0x462c6e)],
+  stag: [rgb(0x2c4220), rgb(0x58a842), rgb(0xc8ff64)],
+  tube: [rgb(0x2b1b52), rgb(0x9a4eff), rgb(0x54ff9e)],
+  tubeBase: [rgb(0x1d2b18), rgb(0x324b28)],
+  arch: [rgb(0x252c1e), rgb(0x523b7a), rgb(0x8cf468)],
+  fan: [rgb(0x3e1e5c), rgb(0xa84ae6), rgb(0x84ff6a)],
+  brain: [rgb(0x1e2c14), rgb(0x8aff58)],
+  mushroom: [rgb(0x2d2448), rgb(0x5e2c94), rgb(0xa4ff54), rgb(0x58ff9a)],
+  anemone: [rgb(0x281e3c), rgb(0x9048d6), rgb(0x9eff5a)],
+  crystal: [rgb(0x1f2a1d), rgb(0x548c62), rgb(0xb4ff78)],
+  chimney: [rgb(0x232d1c), rgb(0x465c34), rgb(0x7eff5c)],
+}
+
+const ALPINE_PAL: ReefPalette = {
+  rock: [rgb(0x222934), rgb(0x465466), rgb(0x7c90a4)],
+  table: [rgb(0x203a4e), rgb(0x347ca2), rgb(0x7ef2ff), rgb(0x285a7a)],
+  stag: [rgb(0x1e3c48), rgb(0x3696b4), rgb(0x92f8ff)],
+  tube: [rgb(0x1e2c5c), rgb(0x4892ff), rgb(0x72ffe8)],
+  tubeBase: [rgb(0x1c2c38), rgb(0x2c4c5e)],
+  arch: [rgb(0x2a3544), rgb(0x3b6890), rgb(0x7ae2ff)],
+  fan: [rgb(0x223258), rgb(0x4884d6), rgb(0x8cf8ff)],
+  brain: [rgb(0x183440), rgb(0x58e4d8)],
+  mushroom: [rgb(0x213646), rgb(0x2e648c), rgb(0x7cefff), rgb(0x4cf2b8)],
+  anemone: [rgb(0x1c2c44), rgb(0x468ad8), rgb(0x9efeff)],
+  crystal: [rgb(0x243442), rgb(0x3a94e0), rgb(0xb8faff)],
+  chimney: [rgb(0x26323e), rgb(0x4a687c), rgb(0x64ecff)],
+}
+
+const BADLANDS_PAL: ReefPalette = {
+  rock: [rgb(0x381d18), rgb(0x723224), rgb(0xb06244)],
+  table: [rgb(0x66221c), rgb(0xd44e32), rgb(0xffb458), rgb(0x9c282a)],
+  stag: [rgb(0x5e2418), rgb(0xe46834), rgb(0xffdb6e)],
+  tube: [rgb(0x562428), rgb(0xe65c44), rgb(0x4ae8d2)],
+  tubeBase: [rgb(0x38201b), rgb(0x5c362c)],
+  arch: [rgb(0x4a241c), rgb(0xb44c34), rgb(0xffa65e)],
+  fan: [rgb(0x5c1e2a), rgb(0xda4a48), rgb(0xffcf6a)],
+  brain: [rgb(0x3c2214), rgb(0xffc04c)],
+  mushroom: [rgb(0x48221e), rgb(0xb03c2c), rgb(0xffc45e), rgb(0x54f0d8)],
+  anemone: [rgb(0x4a1d28), rgb(0xd84e58), rgb(0xffcf6a)],
+  crystal: [rgb(0x3e2620), rgb(0xd4842c), rgb(0xffe06e)],
+  chimney: [rgb(0x3c221a), rgb(0x88422c), rgb(0xff9a38)],
+}
+
+const DESERT_PAL: ReefPalette = {
+  rock: [rgb(0x46301c), rgb(0x8a5e34), rgb(0xc89a64)],
+  table: [rgb(0x6a4420), rgb(0x2e9a92), rgb(0xffe070), rgb(0xc8742a)],
+  stag: [rgb(0x68421c), rgb(0xd48c32), rgb(0xffe880)],
+  tube: [rgb(0x1f5256), rgb(0x40d8c8), rgb(0xffc454)],
+  tubeBase: [rgb(0x383224), rgb(0x524c34)],
+  arch: [rgb(0x543c24), rgb(0x2b8882), rgb(0xffd06a)],
+  fan: [rgb(0x562e42), rgb(0xd87c4a), rgb(0x6cf6e0)],
+  brain: [rgb(0x284a3e), rgb(0xf4d454)],
+  mushroom: [rgb(0x4a3420), rgb(0x2e8280), rgb(0xffd466), rgb(0x68f8e6)],
+  anemone: [rgb(0x4a2c24), rgb(0xe07842), rgb(0x74fce8)],
+  crystal: [rgb(0x423624), rgb(0x34a89e), rgb(0x9effec)],
+  chimney: [rgb(0x443222), rgb(0x7e5e3c), rgb(0xffc24a)],
+}
+
+const ICE_PAL: ReefPalette = {
+  rock: [rgb(0x243444), rgb(0x526e84), rgb(0x9ab8cc)],
+  table: ALPINE_PAL.table,
+  stag: ALPINE_PAL.stag,
+  tube: ALPINE_PAL.tube,
+  tubeBase: [rgb(0x223646), rgb(0x3c5c74)],
+  arch: ALPINE_PAL.arch,
+  fan: ALPINE_PAL.fan,
+  brain: ALPINE_PAL.brain,
+  mushroom: ALPINE_PAL.mushroom,
+  anemone: ALPINE_PAL.anemone,
+  crystal: ALPINE_PAL.crystal,
+  chimney: ALPINE_PAL.chimney,
+}
+
+const OBSIDIAN_PAL: ReefPalette = {
+  rock: [rgb(0x12101a), rgb(0x262036), rgb(0x4a3e60)],
+  table: [rgb(0x241634), rgb(0x8c287a), rgb(0xff64d4), rgb(0x42185c)],
+  stag: [rgb(0x2a1430), rgb(0xc4369a), rgb(0x64f2ff)],
+  tube: [rgb(0x221038), rgb(0xe048ff), rgb(0x58efff)],
+  tubeBase: [rgb(0x161224), rgb(0x2a2040)],
+  arch: [rgb(0x1a1524), rgb(0x7c2a78), rgb(0x5ceeff)],
+  fan: [rgb(0x261238), rgb(0xd43cb2), rgb(0x70f8ff)],
+  brain: [rgb(0x18142e), rgb(0xe664ff)],
+  mushroom: [rgb(0x1e1632), rgb(0x6c2484), rgb(0xff6ad8), rgb(0x54f2ff)],
+  anemone: [rgb(0x24122c), rgb(0xc8389c), rgb(0x64f4ff)],
+  crystal: [rgb(0x181426), rgb(0x9c38d8), rgb(0xff84e8)],
+  chimney: [rgb(0x181420), rgb(0x38284a), rgb(0xff5a2c)],
+}
+
+const REEF_PALETTES: readonly ReefPalette[] = [
+  OBSIDIAN_PAL,     // 0 volcanic
+  DESERT_PAL,       // 1 desert
+  ALPINE_PAL,       // 2 alpine
+  ARCHIPELAGO_PAL,  // 3 archipelago
+  ICE_PAL,          // 4 ice
+  OBSIDIAN_PAL,     // 5 obsidian
+  BADLANDS_PAL,     // 6 badlands
+  ALPINE_PAL,       // 7 moon
+  MIRE_PAL,         // 8 swamp (Mire)
+]
+
+function reefPaletteFor(look: number): ReefPalette {
+  return REEF_PALETTES[Math.max(0, Math.min(8, Math.round(look)))] ?? ARCHIPELAGO_PAL
+}
 
 /** A craggy stratified basalt pinnacle from 2.8 m under the bed to `h`, leaning by `lean` at its tip. */
 function pinnacle(b: SolidBuilder, d: Dice, x: number, z: number, h: number, r0: number, lean: V3, cols: readonly [RGB, RGB, RGB]): Ring[] {
@@ -324,9 +464,9 @@ function pinnacle(b: SolidBuilder, d: Dice, x: number, z: number, h: number, r0:
   return rings
 }
 
-/** Clustered stratified basalt spires: a 10 m crag, two leaning spurs and a low rock shoulder. */
-function rockSpire(b: SolidBuilder, d: Dice): void {
-  const cols = [rgb(0x1b2229), rgb(0x3b4854), rgb(0x6e838c)] as const
+/** Clustered stratified rock spires: a 10 m crag, leaning spurs and a low rock shoulder. */
+function rockSpire(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
+  const cols = pal.rock
   const main = pinnacle(b, d, 0, 0, d.f(9.2, 10.0), 3.1, [d.f(-0.7, 0.7), 0, d.f(-0.7, 0.7)], cols)
   const a1 = d.f(0, TAU), a2 = a1 + d.f(1.8, 2.8), a3 = a1 - d.f(1.7, 2.5)
   const second = pinnacle(b, d, Math.cos(a1) * 2.0, Math.sin(a1) * 2.0, d.f(5.4, 6.8), 1.9, [Math.cos(a1) * 0.9, 0, Math.sin(a1) * 0.9], cols)
@@ -365,9 +505,9 @@ function blob(b: SolidBuilder, d: Dice, c: V3, rx: number, ry: number, rz: numbe
   return rings
 }
 
-/** A fractured basalt outcrop mound of four bedded stones. */
-function boulderCluster(b: SolidBuilder, d: Dice): void {
-  const cols = [rgb(0x1b2229), rgb(0x6b7f86)] as const
+/** A fractured outcrop mound of four bedded stones. */
+function boulderCluster(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
+  const cols: readonly [RGB, RGB] = [pal.rock[0], pal.rock[2]]
   const a = d.f(0, TAU)
   const one = blob(b, d, [0, 0.35, 0], 2.7, 2.55, 2.4, cols, { rock: true })
   const two = blob(b, d, [Math.cos(a) * 2.2, -0.1, Math.sin(a) * 2.2], 1.75, 1.7, 1.65, cols, { rock: true })
@@ -383,8 +523,8 @@ function boulderCluster(b: SolidBuilder, d: Dice): void {
  * One coral table: a flared buttress stem that expands into a scalloped dished plate with a
  * thick rolled rim. The profile ends in the dish, so the top is a recessed face, not an open hole.
  */
-function plate(b: SolidBuilder, d: Dice, origin: V3, k: number, axis: V3 = [0, 1, 0], stem = 2.4): Ring[] {
-  const stemC = rgb(0x7a3428), shelf = rgb(0xff5e42), rim = rgb(0xffcb74), dish = rgb(0xd93c4e)
+function plate(b: SolidBuilder, d: Dice, origin: V3, k: number, cols: readonly [RGB, RGB, RGB, RGB], axis: V3 = [0, 1, 0], stem = 2.4): Ring[] {
+  const [stemC, shelf, rim, dish] = cols
   const f = frameFor(axis, [0, 0, 1])
   const profile: LathePoint[] = [
     { r: 0.78 * k, y: -stem * k, c: stemC },
@@ -409,19 +549,19 @@ function plate(b: SolidBuilder, d: Dice, origin: V3, k: number, axis: V3 = [0, 1
 }
 
 /** Tiered table coral: three deeply rooted cascading plates. */
-function tableCoral(b: SolidBuilder, d: Dice): void {
+function tableCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
   const a = d.f(0, TAU)
-  const low = plate(b, d, [0, 1.75, 0], 1, [d.f(-0.07, 0.07), 1, d.f(-0.07, 0.07)], 4.95)
-  const high = plate(b, d, [Math.cos(a) * 1.05, 2.85, Math.sin(a) * 1.05], 0.68, [Math.cos(a) * 0.12, 1, Math.sin(a) * 0.12], 8.9)
-  const small = plate(b, d, [Math.cos(a + 2.3) * 1.1, 1.05, Math.sin(a + 2.3) * 1.1], 0.54, [Math.cos(a + 2.3) * 0.15, 1, Math.sin(a + 2.3) * 0.15], 7.9)
+  const low = plate(b, d, [0, 1.75, 0], 1, pal.table, [d.f(-0.07, 0.07), 1, d.f(-0.07, 0.07)], 4.95)
+  const high = plate(b, d, [Math.cos(a) * 1.05, 2.85, Math.sin(a) * 1.05], 0.68, pal.table, [Math.cos(a) * 0.12, 1, Math.sin(a) * 0.12], 8.9)
+  const small = plate(b, d, [Math.cos(a + 2.3) * 1.1, 1.05, Math.sin(a + 2.3) * 1.1], 0.54, pal.table, [Math.cos(a + 2.3) * 0.15, 1, Math.sin(a + 2.3) * 0.15], 7.9)
   for (const p of [low, high, small]) {
     b.hull([...ringPoints(p[1], 6, 1.1), ...ringPoints(p[3], 8), ...ringPoints(p[6], 10), ...ringPoints(p[7], 10)])
   }
 }
 
 /** Branching staghorn coral: smooth embedded crotches and blunt bioluminescent polyp tips. */
-function staghornCoral(b: SolidBuilder, d: Dice): void {
-  const root = rgb(0x7c2d18), mid = rgb(0xff6a2b), tip = rgb(0xffe578)
+function staghornCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
+  const [root, mid, tip] = pal.stag
   const grow = (p0: V3, dir: V3, len: number, r0: number, level: number): void => {
     const last = level === 2
     const lift: V3 = [0, len * 0.28, 0]
@@ -485,9 +625,9 @@ function trumpet(b: SolidBuilder, d: Dice, base: V3, top: V3, r0: number, cols: 
 }
 
 /** A stand of six trumpets of different heights leaning out of one deep-bedded mound. */
-function tubeCoral(b: SolidBuilder, d: Dice): void {
-  const cols = [rgb(0x5c1f74), rgb(0xff6be0), rgb(0x8a3dff)] as const
-  const mound = blob(b, d, [0, -0.6, 0], 1.75, 1.25, 1.75, [rgb(0x1b3740), rgb(0x2a666d)])
+function tubeCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
+  const cols = pal.tube
+  const mound = blob(b, d, [0, -0.6, 0], 1.75, 1.25, 1.75, pal.tubeBase)
   b.hull([...ringPoints(mound[1], 8), ...ringPoints(mound[3], 8), mound[6].o])
   const turn = d.f(0, TAU)
   const stand: V3[] = [...ringPoints(mound[2], 8)]
@@ -513,8 +653,8 @@ function tubeCoral(b: SolidBuilder, d: Dice): void {
  * one, grown over with plates and trumpets. Its span runs along local X, so the way through
  * is along Z. The physics gets one wrap per stretch of the arch, never one across the gap.
  */
-function coralArch(b: SolidBuilder, d: Dice): void {
-  const rock = rgb(0x323b46), crust = rgb(0xb04e7a), crown = rgb(0xff9470)
+function coralArch(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
+  const [rock, crust, crown] = pal.arch
   const n = 20, halfSpan = 8.2, rise = 8.6
   const p1 = d.f(0, TAU), p2 = d.f(0, TAU), sway = d.f(-0.8, 0.8)
   const pts: V3[] = []
@@ -528,7 +668,7 @@ function coralArch(b: SolidBuilder, d: Dice): void {
     return {
       r: (2.25 - 1.0 * s) * (1 + 0.1 * Math.sin(i * 1.7 + p1)),
       c: s < 0.5 ? mixc(rock, crust, s * 2) : mixc(crust, crown, (s - 0.5) * 2),
-      glow: 0.14 * s,
+      glow: 0.16 * s,
     }
   }, 1, [0, 0, 1])
   b.loft(rings, 14, {
@@ -536,10 +676,10 @@ function coralArch(b: SolidBuilder, d: Dice): void {
   })
   for (let i = 0; i < n; i += 2) b.hull([...ringPoints(rings[i], 6, 1.05), ...ringPoints(rings[i + 1], 6, 1.05), ...ringPoints(rings[i + 2], 6, 1.05)])
   // Growth on the crown and shoulders: tables on the outside of the curve, trumpets on top.
-  const cols = [rgb(0x235860), rgb(0x4fdcc4), rgb(0x1ca898)] as const
+  const cols = pal.tube
   for (const i of [5, 14]) {
     const g = rings[i], out = unit([g.o[0], g.o[1] + 3, 0])
-    const shelf = plate(b, d, add(g.o, mul(out, g.r + 0.6)), d.f(0.55, 0.75), out, 1.6)
+    const shelf = plate(b, d, add(g.o, mul(out, g.r + 0.6)), d.f(0.55, 0.75), pal.table, out, 1.6)
     b.hull([...ringPoints(shelf[1], 5), ...ringPoints(shelf[6], 8), ...ringPoints(shelf[7], 8)])
   }
   // One wrap over the crown's trumpets: it sits on top of the arch, clear of the way under it.
@@ -554,8 +694,8 @@ function coralArch(b: SolidBuilder, d: Dice): void {
 }
 
 /** Gorgonian sea fans: 2-3 curved branching lacy lattices rising from a shared buried holdfast. */
-function fanCoral(b: SolidBuilder, d: Dice): void {
-  const stemC = rgb(0x4e1e68), webC = rgb(0xd938a8), tipC = rgb(0xffab4a)
+function fanCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
+  const [stemC, webC, tipC] = pal.fan
   b.loft(lathe([
     { r: 0.58, y: -1.7, c: stemC },
     { r: 0.38, y: -0.6, c: stemC },
@@ -614,9 +754,9 @@ function fanCoral(b: SolidBuilder, d: Dice): void {
   }
 }
 
-/** Meandering labyrinth brain coral dome: recessed olive valleys and glowing chartreuse ridges. */
-function brainDome(b: SolidBuilder, d: Dice, c: V3, rx: number, ry: number, rz: number): Ring[] {
-  const valley = rgb(0x264416), crest = rgb(0xdcf252)
+/** Meandering labyrinth brain coral dome: recessed valleys and glowing ridges. */
+function brainDome(b: SolidBuilder, d: Dice, c: V3, rx: number, ry: number, rz: number, cols: readonly [RGB, RGB]): Ring[] {
+  const [valley, crest] = cols
   const n = 14, seg = 28
   const p1 = d.f(0, TAU), p2 = d.f(0, TAU)
   const profile: LathePoint[] = []
@@ -637,34 +777,219 @@ function brainDome(b: SolidBuilder, d: Dice, c: V3, rx: number, ry: number, rz: 
   b.loft(rings, seg, {
     radial: (a, i) => 1 - 0.11 * env(i) * (1 - ridgeAt(a, i)),
     paint: (i, k) => {
-      if (i === n - 1) return { c: crest, glow: 0.18 }
+      if (i === n - 1) return { c: crest, glow: 0.22 }
       const rg = ridgeAt((k / seg) * TAU, i)
       const t = i / (n - 1)
-      return { c: mixc(valley, crest, rg), glow: 0.24 * rg * (0.25 + 0.75 * t) }
+      return { c: mixc(valley, crest, rg), glow: 0.28 * rg * (0.25 + 0.75 * t) }
     },
   })
   return rings
 }
 
 /** Brain coral: three grooved labyrinth domes. */
-function brainCoral(b: SolidBuilder, d: Dice): void {
+function brainCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
   const a = d.f(0, TAU)
-  const one = brainDome(b, d, [0, 0.05, 0], 1.95, 1.75, 1.85)
-  const two = brainDome(b, d, [Math.cos(a) * 1.85, -0.2, Math.sin(a) * 1.85], 1.15, 1.15, 1.1)
-  const three = brainDome(b, d, [Math.cos(a + 2.3) * 1.65, -0.28, Math.sin(a + 2.3) * 1.65], 0.95, 0.95, 0.95)
+  const one = brainDome(b, d, [0, 0.05, 0], 1.95, 1.75, 1.85, pal.brain)
+  const two = brainDome(b, d, [Math.cos(a) * 1.85, -0.2, Math.sin(a) * 1.85], 1.15, 1.15, 1.1, pal.brain)
+  const three = brainDome(b, d, [Math.cos(a + 2.3) * 1.65, -0.28, Math.sin(a + 2.3) * 1.65], 0.95, 0.95, 0.95, pal.brain)
   b.hull([...ringPoints(one[1], 8), ...ringPoints(one[6], 10, 1.03), ...ringPoints(one[10], 8), one[13].o])
   b.hull([...ringPoints(two[2], 6), ...ringPoints(two[7], 8, 1.03), two[13].o])
   b.hull([...ringPoints(three[2], 6), ...ringPoints(three[7], 8, 1.03), three[13].o])
 }
 
-const REEF_BUILDERS: readonly ((b: SolidBuilder, d: Dice) => void)[] = [
+/**
+ * Giant undersea mushroom cluster: three curving fluted stalks topped with scalloped flared
+ * umbrella caps carrying luminous underside radial gills and glowing spotted edges.
+ */
+function seaMushroom(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
+  const [stemC, capC, rimC, gillC] = pal.mushroom
+  const seg = 20
+  const growShroom = (ox: number, oz: number, h: number, leanX: number, leanZ: number, capR: number, stemR: number, isMain: boolean): void => {
+    const foot: V3 = [ox, -1.8, oz]
+    const neck: V3 = [ox + leanX, h - 0.55 * capR, oz + leanZ]
+    const mid = add(lerp3(foot, neck, 0.5), [leanZ * 0.25, 0.1, -leanX * 0.25] as V3)
+    const stemPts = bend(foot, mid, neck, 6)
+    const stemRings = pathRings(stemPts, t => ({
+      r: stemR * (1.28 - 0.55 * Math.sin(t * Math.PI * 0.75) + 0.14 * t * t),
+      c: mixc(stemC, gillC, t * 0.35),
+      glow: t > 0.72 ? (t - 0.72) * 0.55 : 0.04 * t,
+    }))
+    b.loft(stemRings, 12, { creases: [0, 6] })
+    b.hull([...ringPoints(stemRings[0], 6, 1.06), ...ringPoints(stemRings[3], 6, 1.06), ...ringPoints(stemRings[6], 6, 1.08)])
+
+    // Umbrella cap centered slightly below the neck top so stem and cap intersect solidly.
+    const capAxis = unit([leanX * 0.22, h * 0.9, leanZ * 0.22])
+    const f = frameFor(capAxis, [0, 0, 1])
+    const origin: V3 = add(neck, mul(capAxis, -0.08 * capR))
+    const profile: LathePoint[] = [
+      { r: stemR * 0.65, y: 0.02 * capR, c: gillC, glow: 0.7 },
+      { r: capR * 0.62, y: 0.05 * capR, c: mixc(gillC, capC, 0.2), glow: 0.88 },
+      { r: capR * 0.96, y: 0.08 * capR, c: mixc(gillC, rimC, 0.55), glow: 0.95 },
+      { r: capR * 1.02, y: 0.22 * capR, c: rimC, glow: 0.85 },
+      { r: capR * 0.84, y: 0.42 * capR, c: mixc(capC, rimC, 0.45), glow: 0.36 },
+      { r: capR * 0.52, y: 0.60 * capR, c: capC, glow: 0.16 },
+      { r: capR * 0.18, y: 0.70 * capR, c: mixc(capC, rimC, 0.25), glow: 0.42 },
+    ]
+    const capRings = lathe(profile, origin, f.u, f.v)
+    const p1 = d.f(0, TAU), p2 = d.f(0, TAU), lobes = d.i(6, 9)
+    b.loft(capRings, seg, {
+      creases: [0, 2, 3],
+      radial: (a, i) => (i === 0 ? 1 : 1 + 0.065 * Math.cos(lobes * a + p1) + 0.03 * Math.cos(13 * a + p2)),
+      paint: (i, k) => {
+        const spot = 0.5 + 0.5 * Math.sin(k * 2.5 + i * 2.1 + p1) * Math.cos(k * 1.7 - i * 1.4 + p2)
+        if (i === 1) return { c: k % 2 === 0 ? gillC : mixc(gillC, capC, 0.45), glow: k % 2 === 0 ? 0.98 : 0.45 }
+        if (i === 2 || i === 3) return { c: mixc(rimC, gillC, 0.3), glow: 0.88 }
+        if (i >= 4 && spot > 0.72) return { c: rimC, glow: 0.82 }
+        return undefined
+      },
+    })
+    b.hull([
+      ...ringPoints(capRings[1], isMain ? 10 : 8, 1.04),
+      ...ringPoints(capRings[3], isMain ? 10 : 8, 1.05),
+      ...ringPoints(capRings[5], 8, 1.04),
+      capRings[6].o,
+    ])
+  }
+
+  const a1 = d.f(0, TAU), a2 = a1 + d.f(1.9, 2.7), a3 = a1 - d.f(1.8, 2.6)
+  growShroom(0, 0, d.f(3.05, 3.4), d.f(-0.22, 0.22), d.f(-0.22, 0.22), d.f(1.55, 1.75), 0.34, true)
+  growShroom(Math.cos(a1) * 1.55, Math.sin(a1) * 1.55, d.f(1.85, 2.25), Math.cos(a1) * 0.45, Math.sin(a1) * 0.45, d.f(0.95, 1.15), 0.24, false)
+  growShroom(Math.cos(a2) * 1.35, Math.sin(a2) * 1.35, d.f(1.25, 1.55), Math.cos(a2) * 0.35, Math.sin(a2) * 0.35, d.f(0.72, 0.88), 0.19, false)
+  void a3
+}
+
+/**
+ * Giant undersea anemone crown: fleshy buried cushion sprouting outer and inner rings of thick
+ * curving tentacles tipped with radiant bioluminescent bulbs.
+ */
+function anemoneCrown(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
+  const [baseC, stalkC, bulbC] = pal.anemone
+  const dome = blob(b, d, [0, -0.35, 0], 1.45, 0.92, 1.45, [baseC, stalkC])
+  const growTentacle = (a: number, rOff: number, reach: number, h: number, r0: number): void => {
+    const dx = Math.cos(a), dz = Math.sin(a)
+    const p0: V3 = [dx * rOff, -0.25, dz * rOff]
+    const p1: V3 = [dx * (rOff + reach * 0.38), h * 0.62, dz * (rOff + reach * 0.38)]
+    const p2: V3 = [dx * (rOff + reach), h, dz * (rOff + reach)]
+    const pts = [...bend(p0, p1, p2, 5), add(p2, mul(unit(sub(p2, p1)), r0 * 0.55))]
+    const rings = pathRings(pts, (t, i) => {
+      const tipSwelling = i >= 4 ? 1.18 : 1.0 - 0.38 * t
+      const last = i === pts.length - 1
+      return {
+        r: Math.max(0.055, r0 * (last ? 0.5 : tipSwelling)),
+        c: t < 0.55 ? mixc(baseC, stalkC, t / 0.55) : mixc(stalkC, bulbC, (t - 0.55) / 0.45),
+        glow: t > 0.62 ? (t - 0.62) * 2.5 : 0.08 * t,
+      }
+    })
+    b.loft(rings, 8)
+  }
+  const outerN = 9
+  const turn = d.f(0, TAU)
+  for (let i = 0; i < outerN; i++) {
+    const a = turn + (i / outerN) * TAU + d.f(-0.14, 0.14)
+    growTentacle(a, d.f(0.65, 0.85), d.f(1.25, 1.7), d.f(1.55, 2.25), d.f(0.16, 0.21))
+  }
+  const innerN = 5
+  for (let i = 0; i < innerN; i++) {
+    const a = turn + (i / innerN) * TAU + 0.32 + d.f(-0.12, 0.12)
+    growTentacle(a, d.f(0.28, 0.45), d.f(0.75, 1.05), d.f(2.1, 2.75), d.f(0.15, 0.2))
+  }
+  void dome
+}
+
+/**
+ * Bioluminescent deep-sea crystal cluster: faceted dark mineral base erupting in 6 canted
+ * hexagonal quartz spires with glowing tips and internal fracture illumination.
+ */
+function crystalCluster(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
+  const [rockC, shaftC, tipC] = pal.crystal
+  const mound = blob(b, d, [0, -0.5, 0], 1.8, 1.25, 1.8, [rockC, shaftC], { rock: true })
+  b.hull([...ringPoints(mound[1], 8, 1.06), ...ringPoints(mound[4], 8, 1.06), mound[7].o])
+
+  const buildPrism = (ox: number, oz: number, leanX: number, leanZ: number, h: number, r0: number): void => {
+    const axis = unit([leanX, h, leanZ])
+    const f = frameFor(axis, [0, 0, 1])
+    const profile: LathePoint[] = [
+      { r: r0, y: 0, c: rockC, glow: 0.04 },
+      { r: r0 * 0.94, y: h * 0.68, c: shaftC, glow: 0.36 },
+      { r: r0 * 0.82, y: h * 0.84, c: mixc(shaftC, tipC, 0.65), glow: 0.72 },
+      { r: r0 * 0.22, y: h, c: tipC, glow: 0.98 },
+    ]
+    const rings = lathe(profile, [ox, -1.3, oz], f.u, f.v)
+    b.loft(rings, 6, {
+      flat: true,
+      creases: [1, 2],
+      paint: (i, k) => {
+        const edgeLit = (k % 2 === 0 ? 1 : 0.72)
+        if (i >= 2) return { c: tipC, glow: 0.95 * edgeLit }
+        if (i === 1) return { c: mixc(shaftC, tipC, 0.45 * edgeLit), glow: 0.42 * edgeLit }
+        return { c: mixc(rockC, shaftC, 0.35), glow: 0.14 }
+      },
+    })
+    b.hull([
+      ...ringPoints(rings[0], 6, 1.06),
+      ...ringPoints(rings[1], 6, 1.06),
+      ...ringPoints(rings[2], 6, 1.06),
+      ...ringPoints(rings[3], 6, 1.06),
+    ])
+  }
+
+  buildPrism(0, 0, d.f(-0.45, 0.45), d.f(-0.45, 0.45), d.f(6.2, 6.8), d.f(0.68, 0.8))
+  const turn = d.f(0, TAU)
+  for (let i = 0; i < 5; i++) {
+    const a = turn + (i / 5) * TAU + d.f(-0.22, 0.22)
+    const off = d.f(0.85, 1.45)
+    buildPrism(Math.cos(a) * off, Math.sin(a) * off, Math.cos(a) * d.f(1.2, 2.3), Math.sin(a) * d.f(1.2, 2.3), d.f(3.4, 4.9), d.f(0.42, 0.56))
+  }
+}
+
+/**
+ * Tiered hydrothermal mineral chimney: sculpted volcanic/calcite stack with flared glowing
+ * mineral collars and an incandescent deep vent throat flanked by side pipes.
+ */
+function hydroChimney(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
+  const [crustC, collarC, throatC] = pal.chimney
+  const buildStack = (ox: number, oz: number, h: number, r0: number, isMain: boolean): void => {
+    const axis = unit([d.f(-0.08, 0.08), 1, d.f(-0.08, 0.08)])
+    const f = frameFor(axis, [0, 0, 1])
+    const profile: LathePoint[] = [
+      { r: r0 * 1.15, y: -1.8, c: crustC },
+      { r: r0 * 0.92, y: 0.4, c: crustC },
+      { r: r0 * 1.24, y: h * 0.28, c: collarC, glow: 0.24 },
+      { r: r0 * 0.78, y: h * 0.34, c: crustC, glow: 0.08 },
+      { r: r0 * 1.12, y: h * 0.62, c: collarC, glow: 0.42 },
+      { r: r0 * 0.68, y: h * 0.68, c: mixc(crustC, collarC, 0.4), glow: 0.14 },
+      { r: r0 * 0.88, y: h * 0.94, c: mixc(collarC, throatC, 0.6), glow: 0.75 },
+      { r: r0 * 0.72, y: h, c: throatC, glow: 0.98 },
+      { r: r0 * 0.48, y: h * 0.92, c: throatC, glow: 0.95 },
+      { r: r0 * 0.38, y: h * 0.62, c: mixc(collarC, throatC, 0.8), glow: 0.85 },
+    ]
+    const rings = lathe(profile, [ox, 0, oz], f.u, f.v)
+    const p1 = d.f(0, TAU)
+    b.loft(rings, 14, {
+      creases: [2, 3, 4, 5, 6, 7],
+      radial: (a, i) => (i <= 7 ? 1 + 0.11 * Math.cos(5 * a + p1 + i * 0.9) + 0.06 * Math.cos(8 * a - i) : 1),
+    })
+    const nPts = isMain ? 8 : 6
+    b.hull([...ringPoints(rings[0], nPts, 1.06), ...ringPoints(rings[2], nPts, 1.12), ...ringPoints(rings[4], nPts, 1.1)])
+    b.hull([...ringPoints(rings[4], nPts, 1.08), ...ringPoints(rings[6], nPts, 1.08), ...ringPoints(rings[7], nPts, 1.06)])
+  }
+
+  buildStack(0, 0, d.f(5.6, 6.2), 1.48, true)
+  const a1 = d.f(0, TAU), a2 = a1 + d.f(2.0, 2.8)
+  buildStack(Math.cos(a1) * 1.9, Math.sin(a1) * 1.9, d.f(3.0, 3.8), 0.94, false)
+  buildStack(Math.cos(a2) * 1.75, Math.sin(a2) * 1.75, d.f(2.0, 2.7), 0.76, false)
+}
+
+const REEF_BUILDERS: readonly ((b: SolidBuilder, d: Dice, pal: ReefPalette) => void)[] = [
   rockSpire, boulderCluster, tableCoral, staghornCoral, tubeCoral, coralArch, fanCoral, brainCoral,
+  seaMushroom, anemoneCrown, crystalCluster, hydroChimney,
 ]
 
-/** The formation of `kind` for a world's reef `seed`. The same seed always gives the same shape. */
-export function buildReefShape(kind: number, seed: number): SolidMesh {
+/** The formation of `kind` for a world's reef `seed` and biome `look`. The same inputs always give the same shape. */
+export function buildReefShape(kind: number, seed: number, look = 3): SolidMesh {
   const k = Math.max(0, Math.min(REEF_KIND_COUNT - 1, kind | 0))
+  const pal = reefPaletteFor(look)
   const b = new SolidBuilder()
-  REEF_BUILDERS[k](b, dice(hash2(k, 97, seed >>> 0)))
+  REEF_BUILDERS[k](b, dice(hash2(k, 97, seed >>> 0)), pal)
   return b.build()
 }

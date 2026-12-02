@@ -161,3 +161,11 @@ export const waterSeabedLife = defineParam({
 export const waterKelpGlow = defineParam({
   id: 'water.kelpGlow', label: 'Alien kelp and seaweed glow', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
 })
+/** Traveling wave pulses and artistic cuttlefish strobe ripples across undersea bioluminescence (client uniform). */
+export const waterBioPulse = defineParam({
+  id: 'water.bioPulse', label: 'Bioluminescent wave pulses', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
+})
+/** Nighttime bioluminescent bloom boost visible after dusk and underwater at night (client uniform). */
+export const waterNightGlow = defineParam({
+  id: 'water.nightGlow', label: 'Night underwater bloom', group: 'Water', scope: 'client', default: 1.25, min: 0, max: 2.5, step: 0.05,
+})
