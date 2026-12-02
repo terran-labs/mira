@@ -25,7 +25,7 @@ import { GLOW_GLSL, glowColour, GlowState, glowTarget, hoverGlowIntensity, hover
 import { insideDisc, type LabelPlace, type ScreenDisc } from './labels'
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
 import { lobbyZoom, lobbyZoomPortrait, nightSide, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
-import { orbitGapTaper, orbitInnerRadius, orbitMinGap } from './orbitSpacing'
+import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap } from './orbitSpacing'
 import { PresentClock } from './presentClock'
 import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
 import { introMode, LEAVING_SECONDS, openingCue, SPIRAL_TURN, leavingMark, openingState, RETURN_MARK_FROM, RETURN_SECONDS, RETURN_VIEW_SECONDS, returningMark, SETTLED, type OpeningMode, type OpeningState, wordmarkFade } from './opening'
@@ -471,6 +471,7 @@ uniform float uMarkSolid;           // 1 draws the letters as a solid lit face; 
 uniform float uMarkCrisp;           // 1 when the wordmark's letters are drawn by its own full-resolution pass
 uniform vec4 uReveal;               // the opening (opening.ts): sun, shafts' front, stars, the point's swell
 uniform float uOrbit[${MAX}];       // the opening: how much of each world's orbit line is drawn
+uniform float uOrbitLine;         // orbital path line brightness (lobby.orbitLineOpacity)
 uniform float uRevealMark;          // the opening: how far the wordmark's reveal has swept from the sun
 uniform float uSunPoint;            // the opening: the sun's size as the point of light it starts as
 uniform float uArrive[${MAX}];      // the opening: each world's arrival, 0 to 1
@@ -535,25 +536,28 @@ void main() {
   if (uAmbience > 0.0) sky += vec3(0.02, 0.06, 0.24) * smoothstep(0.38, 0.8, fbm(ray * 2.2 + 7.0)) * 0.5 * uAmbience;
 #endif
 
-  // The nearest world along this ray.
-  // Where this ray meets the orbital plane, for the faint trace of each orbit. One line a
-  // pixel wide however far off; it fades toward the horizon, where a pixel spans many orbits.
-  float planeT = -uEye.y / (abs(ray.y) > 1e-4 ? ray.y : 1e-4), planeR = length((uEye + ray * planeT).xz), planeW = fwidth(planeR), trace = 0.0;
-  // The opening draws the orbit lines round from the far side, both ways at once.
-  vec3 planeAt = uEye + ray * planeT;
-  float around = abs(mod(atan(planeAt.z, planeAt.x) - atan(-uEye.z, -uEye.x) + 3.14159265, 6.2831853) - 3.14159265) / 3.14159265;
-  // (Each world's orbit line is drawn round from the far side, ahead of its world: uOrbit.)
+  // Each planet's tilted orbital ellipse: constant CSS-pixel width across DPI scales,
+  // fading smoothly toward its own horizon where one pixel spans many orbits.
+  float trace = 0.0, traceT = 1e9;
   float nearest = 1e9; int found = -1; vec3 normal = vec3(0.0); float halo = 0.0; vec3 haloTint = vec3(0.0); float haloNear = 1e9; vec3 haloFront = vec3(0.0);
   for (int i = 0; i < ${MAX}; i++) {
     if (i >= uCount) break;
     if (uOnly >= 0 && i != uOnly) continue;
     vec3 oc = uEye - uWorld[i].xyz; float r = uWorld[i].w;
     if (uPathN[i].w > 0.0) {
-      float pt = -dot(uEye, uPathN[i].xyz) / dot(ray, uPathN[i].xyz); vec3 pp = uEye + ray * pt; float pr = length(pp), e = uPathP[i].w;
+      float pd = dot(ray, uPathN[i].xyz);
+      float pt = -dot(uEye, uPathN[i].xyz) / (abs(pd) > 1e-4 ? pd : (pd < 0.0 ? -1e-4 : 1e-4));
+      vec3 pp = uEye + ray * pt; float pr = length(pp), pw = fwidth(pr), e = uPathP[i].w;
       // The opening draws each orbit line round from the far side, ahead of its world (uOrbit).
       float roundFar = abs(mod(atan(pp.z, pp.x) - atan(-uEye.z, -uEye.x) + 3.14159265, 6.2831853) - 3.14159265) / 3.14159265;
-      trace += step(0.0, pt) * (1.0 - smoothstep(0.0, fwidth(pr) * 1.5 + 1e-5, abs(pr - uPathN[i].w * (1.0 - e * e) / (1.0 + e * dot(pp / max(pr, 1e-5), uPathP[i].xyz)))))   // this orbit's own tilted, oval path
+      float cssScale = max(uScale, 1.0);
+      float lineW = pw * 1.5 * cssScale + 1e-5;
+      float orbitDist = abs(pr - uPathN[i].w * (1.0 - e * e) / (1.0 + e * dot(pp / max(pr, 1e-5), uPathP[i].xyz)));
+      float hit = step(0.01, pt) * (1.0 - smoothstep(0.0, lineW, orbitDist))
+        * clamp(1.0 - pw * cssScale * 2.5, 0.0, 1.0)
         * (1.0 - smoothstep(uOrbit[i] * 1.06 - 0.06, uOrbit[i] * 1.06, roundFar));
+      trace += hit;
+      if (hit > 0.01) traceT = min(traceT, pt);
     }
     float b = dot(oc, ray), cc = dot(oc, oc) - r * r, disc = b * b - cc;
     if (disc > 0.0) { float t = -b - sqrt(disc); if (t > 0.0 && t < nearest) { nearest = t; found = i; normal = normalize(oc + ray * t); } }
@@ -638,7 +642,7 @@ void main() {
   vec3 orbitLines = vec3(0.0);
 #ifdef MARK_ONLY
   // The wordmark's own pass (WordmarkCrisp) needs only what crosses the letters.
-  if (found < 0 && planeT > 0.01 && uOnly < 0) orbitLines = vec3(0.45, 0.62, 0.9) * min(trace, 1.0) * clamp(1.0 - planeW * 2.5, 0.0, 1.0) * 0.1 * (1.0 - uShed.y) * (1.0 - uDive) * uWorlds;
+  if (found < 0 && trace > 0.0 && uOnly < 0) orbitLines = vec3(0.45, 0.62, 0.9) * min(trace, 1.0) * uOrbitLine * (1.0 - uDive) * uWorlds;
 #else
   if (found >= 0) {
     vec3 at = uEye + ray * nearest, centre = uWorld[found].xyz;
@@ -715,7 +719,7 @@ void main() {
     sunLight *= mix(1.0, 0.06, before); sunHaze *= mix(1.0, mix(0.35, 0.06, before), uWorlds); sunShafts *= mix(1.0, mix(0.12, 0.0, before), uWorlds);
   } else {
     c += sky * smoothstep(0.08, 0.5, sunDistance) * uReveal.z + haloTint * uWorlds;
-    if (planeT > 0.01 && uOnly < 0) { orbitLines = vec3(0.45, 0.62, 0.9) * min(trace, 1.0) * clamp(1.0 - planeW * 2.5, 0.0, 1.0) * 0.1 * (1.0 - uShed.y) * (1.0 - uDive) * uWorlds; c += orbitLines; }
+    if (trace > 0.0 && uOnly < 0) { orbitLines = vec3(0.45, 0.62, 0.9) * min(trace, 1.0) * uOrbitLine * (1.0 - uDive) * uWorlds; c += orbitLines; }
   }
 #endif
   vec3 markColour = vec3(0.0); float markCover = 0.0;
@@ -818,7 +822,7 @@ void main() {
       // Each letter kindles as the front reaches it, then settles back to its resting glow.
       if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; mark += rimColour * 2.4 * (k > 0.0 ? exp(-k / 0.2) : exp(-pow(k / 0.05, 2.0))); }
       // Orbit lines nearer than the letters still cross them.
-      if (planeT > 0.0 && planeT < markAt.z - 0.05) mark += orbitLines;
+      if (traceT < markAt.z - 0.05) mark += orbitLines;
       markColour = mark; markCover = cover;
       // With the crisp pass on, the letters are drawn there, at the screen's full resolution.
       if (uMarkCrisp < 0.5) c = mix(c, mark, cover);
@@ -922,7 +926,7 @@ void main() {
   color = vec4(c / 12.0, 1.0);
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -1839,6 +1843,7 @@ export class Galaxy {
       const settled = reveal === SETTLED
       gl.uniform4f(u.uReveal, reveal.sun, settled ? 99 : reveal.front, reveal.stars, reveal.sun > 0 ? 0 : reveal.swell); gl.uniform1f(u.uRevealMark, settled ? 99 : reveal.markFront)
       gl.uniform1fv(u.uOrbit, places.length ? places.map((_, i) => reveal.orbits[this.lanes(places)[i]] ?? 1) : [1])
+      gl.uniform1f(u.uOrbitLine, orbitLineOpacity.value)
       gl.uniform1fv(u.uArrive, arrival.length ? arrival : [1])
       const glowAt = this.glow.id ? worlds.findIndex(w => w.id === this.glow.id) : -1, glowWorld = worlds[glowAt]
       gl.uniform1i(u.uGlowIndex, glowAt < MAX ? glowAt : -1); gl.uniform1f(u.uGlowTime, (performance.now() / 1000) % 1000)
