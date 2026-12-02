@@ -80,7 +80,7 @@
     "tools/lib/served.mjs",
     "tools/lib/showcase-scenes.mjs",
     "tools/lib/smoke-retry.mjs",
-    ".github/workflows/pr-checks.yml"
+    ".github/workflows/public-check.yml"
   ],
   "issueGates": [
     {
