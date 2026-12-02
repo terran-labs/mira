@@ -1817,10 +1817,12 @@ export class Shell implements System {
       if (locked && focused instanceof HTMLElement && this.gearSelector.element.contains(focused)) focused.blur()
     }
   }
-  /** Add a card to the end of the sidebar's stack (Chat, src/ui/chat/ChatCard.ts). */
+  /** Add a card to the end of the sidebar's stack (Players, Chat). */
   addCard(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement { return this.inspector.addCard(id, title, body, summary) }
-  /** Take an added card out of the stack (the Voice card, src/voice/VoiceControl.ts). */
+  /** Take an added card out of the stack. */
   removeCard(id: string): void { this.inspector.removeCard(id) }
+  /** Refit an open card after an internal view or tab switch. */
+  refitCard(id: string): void { this.inspector.refitCard(id) }
   /**
    * Show the panels with this card open (Y and the left column's Chat row). Freeing the cursor
    * returns the interface to Full; the mode the player had comes back with returnToDriving.

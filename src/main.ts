@@ -512,6 +512,9 @@ async function main(): Promise<void> {
     const name = shell.playerName
     player.name = name
     player.setColors?.(shell.bodyColor, shell.accentColor)
+    let chat: ChatCard | undefined
+    const pendingVoice: { current: { body: HTMLElement; summary: () => string } | null } = { current: null }
+    let notifyVoice: (() => void) | undefined
     const connection = startNetworking({
       game, terrain, player, audio, bots,
       nameplates: {
@@ -538,11 +541,22 @@ async function main(): Promise<void> {
       // networking has already started). Any other status is shown as it is.
       onJoinStatus: message => { if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, []) },
       onWelcome: () => universes.onWelcome(),
-      // Room voice (src/voice): a Voice card for every player in a room that offers it, off
-      // until the player turns it on. The switches are field diagnostics, read once.
+      // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
+      // off until the player turns it on. The switches are field diagnostics, read once.
       voiceSwitches: voiceSwitches(query),
-      addVoiceCard: (id, title, body, summary) => shell.addCard(id, title, body, summary),
-      removeVoiceCard: id => shell.removeCard(id),
+      mountVoice: (body, summary) => {
+        if (chat) {
+          notifyVoice = chat.attachVoice(body, summary)
+          return () => notifyVoice?.()
+        }
+        pendingVoice.current = { body, summary }
+        return () => notifyVoice?.()
+      },
+      unmountVoice: () => {
+        pendingVoice.current = null
+        notifyVoice = undefined
+        chat?.detachVoice()
+      },
       voiceOverlay: shell.bottomStack,
       voicePanelsOpen: () => shell.panelsOpen,
       setStatus: (lines) => { netStatus = lines; shell.setStatus(lines) },
@@ -579,10 +593,11 @@ async function main(): Promise<void> {
     connection.setPaused(pause.paused, pause.reason)
     // Chat (src/ui/chat): the last card in the sidebar's stack, and a strip of new lines over
     // the game. Y, the card's header and the left column's Chat row open it.
-    const chat = new ChatCard({
+    chat = new ChatCard({
       element: shell.element,
       addCard: (id, title, body, summary) => shell.addCard(id, title, body, summary),
       showCard: (id) => shell.showCard(id),
+      refitCard: (id) => shell.refitCard(id),
       drive: () => shell.returnToDriving(),
       panelsOpen: () => shell.panelsOpen,
     }, {
@@ -590,6 +605,10 @@ async function main(): Promise<void> {
       input: game.input,
       canOpen: () => shell.playing && !game.input.suspended,
     })
+    if (pendingVoice.current) {
+      notifyVoice = chat.attachVoice(pendingVoice.current.body, pendingVoice.current.summary)
+      pendingVoice.current = null
+    }
     // Who is in the room as names are shown: the Players & session rows, the match board and
     // toasts mark each bot with the bot icon in its colour (src/ui/playerMarks.ts).
     // The Players card also shows each vehicle, device and place, and the room's mute.

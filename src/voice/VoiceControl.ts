@@ -1,10 +1,10 @@
 /**
- * Room voice as a normal control: a Voice card in the sidebar for every player in a room that
- * offers voice, and, while voice is on and the player is driving, one mic chip over the game
- * (Mute / Unmute in one tap). Voice is off until the player turns it on: before that nothing
- * asks for the microphone or makes a connection.
+ * Room voice as a normal control: a Voice tab inside the Chat card for every player in a room
+ * that offers voice, and, while voice is on and the player is driving, one mic chip over the
+ * game (Mute / Unmute in one tap). Voice is off until the player turns it on: before that
+ * nothing asks for the microphone or makes a connection.
  *
- * The card explains who can hear before the microphone prompt, turns voice on and off, mutes
+ * The tab explains who can hear before the microphone prompt, turns voice on and off, mutes
  * the microphone, picks Nearby (spatial) or Everyone (global), lists who is in voice with a
  * Mute for each (the same per-player mute as chat, on this screen: their speech is silenced at
  * once and the room stops sending it), lets the host turn room voice off, and holds the voice
@@ -22,9 +22,6 @@ import { masterVolume, muted } from '../audio/params'
 import type { VoiceSwitches } from './switches'
 
 export type { VoiceSwitches }
-
-/** The card's id in the sidebar (src/ui/inspector/model.ts CARD_ORDER). */
-export const VOICE_CARD = 'voice'
 
 function switchLine(s: VoiceSwitches): string {
   return [s.elementVoice && 'voiceout=element', s.listenOnly && 'voicelisten=1', !s.echoCancellation && 'voiceec=0', s.relayOnly && 'voicerelay=1']
@@ -44,9 +41,9 @@ export interface VoiceHost {
   setMuted(id: number, muted: boolean): void
   onMuteChange(callback: () => void): () => void
   isHost(): boolean
-  /** The sidebar: add the card (once). Absent in tests that only drive the session. */
-  addCard?(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement
-  removeCard?(id: string): void
+  /** The sidebar: mount inside the Chat card's Voice tab (once). Absent in tests that only drive the session. */
+  mountVoice?(body: HTMLElement, summary: () => string): (() => void) | void
+  unmountVoice?(): void
   /** Where the mic chip goes over the game: the shell's bottom stack (bottom-stack.css). */
   overlay?: HTMLElement
   /** The sidebar covers play: the card has the same controls, so the chip steps aside. */
@@ -89,6 +86,7 @@ export class VoiceControl {
   private message = ''
   private lastKey = ''
   private sentMutes = ''
+  private readonly onVoiceChange?: () => void
   private readonly unsubscribe: () => void
   private readonly pageExit = () => this.stop(true, 'page')
   private readonly onKeyDown = (event: KeyboardEvent) => {
@@ -139,7 +137,7 @@ export class VoiceControl {
     this.chip.onclick = () => this.toggleMute()
     this.room.onclick = () => { if (host.isHost()) params.set(voiceOn.def.id, !voiceOn.value) }
 
-    host.addCard?.(VOICE_CARD, 'Voice', this.body, () => this.summary())
+    this.onVoiceChange = host.mountVoice?.(this.body, () => this.summary()) ?? undefined
     ;(host.overlay ?? document.body).append(this.chip)
     this.unsubscribe = host.onMuteChange(() => { this.sendMutes(); this.positionSpeakers(); this.render() })
     window.addEventListener('pagehide', this.pageExit)
@@ -362,6 +360,7 @@ export class VoiceControl {
       this.chip.setAttribute('aria-label', s!.muted ? 'Microphone muted. Unmute (M)' : 'Microphone on. Mute (M)')
       this.chip.dataset.state = s!.muted ? 'muted' : s!.speaking ? 'speaking' : 'on'
     }
+    this.onVoiceChange?.()
   }
 
   private renderRoster(live: boolean): void {
@@ -424,7 +423,7 @@ export class VoiceControl {
     this.stop()
     this.readout.dispose()
     this.chip.remove()
-    this.host.removeCard?.(VOICE_CARD)
+    this.host.unmountVoice?.()
   }
 }
 

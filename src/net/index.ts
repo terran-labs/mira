@@ -179,12 +179,12 @@ export interface NetContext {
   /** Room name from the URL (?room=name). No parameter is the public room, internally 'lobby'. */
   room: string
   /**
-   * Room voice (src/voice): its field diagnostic switches, read once at start, and the sidebar
-   * to put the Voice card in. Without addVoiceCard there is no voice control at all.
+   * Room voice (src/voice): its field diagnostic switches, read once at start, and hooks to
+   * mount it into the Chat card's Voice tab. Without mountVoice there is no voice control at all.
    */
   voiceSwitches?: VoiceSwitches
-  addVoiceCard?(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement
-  removeVoiceCard?(id: string): void
+  mountVoice?(body: HTMLElement, summary: () => string): (() => void) | void
+  unmountVoice?(): void
   /** Where the mic button goes while driving (the shell's bottom stack), and whether the panels cover play. */
   voiceOverlay?: HTMLElement
   voicePanelsOpen?(): boolean
@@ -349,7 +349,7 @@ export class NetClient implements System {
   private async enterVoiceRoom(id: number) {
     const epoch = ++this.voiceRoom
     const audio = this.ctx.audio
-    if (!this.ctx.addVoiceCard || !audio?.attachSpeech || !audio.unlock) return
+    if (!this.ctx.mountVoice || !audio?.attachSpeech || !audio.unlock) return
     if (!this.voice) {
       const { VoiceControl } = await import('../voice/VoiceControl')
       if (epoch !== this.voiceRoom || !this.connected || this.disposed) return
@@ -364,8 +364,8 @@ export class NetClient implements System {
         setMuted: (peer, muted) => this.chat.mute(peer, muted),
         onMuteChange: callback => this.chat.onChange(callback),
         position: peer => this.remotes.get(peer)?.vehicle.object.position,
-        addCard: this.ctx.addVoiceCard,
-        removeCard: this.ctx.removeVoiceCard,
+        mountVoice: this.ctx.mountVoice,
+        unmountVoice: this.ctx.unmountVoice,
         overlay: this.ctx.voiceOverlay,
         panelsOpen: this.ctx.voicePanelsOpen,
       })
@@ -374,7 +374,7 @@ export class NetClient implements System {
     this.voice.attach()
   }
 
-  /** The socket dropped, or this room offers no voice: voice ends; the card stays. */
+  /** The socket dropped, or this room offers no voice: voice ends; the Voice tab stays. */
   private leaveVoiceRoom() {
     this.voiceRoom++
     this.voice?.detach()

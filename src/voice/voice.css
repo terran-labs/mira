@@ -1,4 +1,4 @@
-/* Room voice (src/voice/VoiceControl.ts): the Voice card's body and the mic chip over the game. */
+/* Room voice (src/voice/VoiceControl.ts): the Voice tab's body in Chat and the mic chip over the game. */
 .mira-shell .voice-body { display: flex; flex-direction: column; gap: 8px; padding-bottom: 6px; }
 .mira-shell .voice-body .voice-actions, .mira-shell .voice-body .voice-host { justify-content: flex-start; }
 .mira-shell .voice-body .voice-channels { justify-content: flex-start; }

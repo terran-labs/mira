@@ -1255,7 +1255,8 @@ export class Inspector {
     // room for another) takes the tooltip with it.
     if (!open && this.selected && card.querySelector(`.wi-row[data-id="${CSS.escape(this.selected)}"]`)) this.hideTooltip()
     const body = card.querySelector<HTMLElement>('.wi-body')!
-    card.classList.toggle('is-open', open); body.hidden = !open; body.inert = !open; card.querySelector('.wi-head')!.setAttribute('aria-expanded', String(open))
+    const toggleButton = card.querySelector(':scope > .wi-head [data-wi="toggle"]') ?? card.querySelector(':scope > .wi-head')!
+    card.classList.toggle('is-open', open); body.hidden = !open; body.inert = !open; toggleButton.setAttribute('aria-expanded', String(open))
     if (open !== (at >= 0)) this.remember()
     this.syncSingle()
   }
@@ -1474,6 +1475,11 @@ export class Inspector {
       this.moving.set(card, motion)
     })
   }
+  /** Refit an open card after its internal layout or active tab changes. */
+  refitCard(id: string): void {
+    const card = this.element.querySelector<HTMLElement>(`.wi-card[data-section="${CSS.escape(id)}"]`)
+    if (card?.classList.contains('is-open')) this.queueFit(card)
+  }
   private queueFit(keep: HTMLElement | null): void {
     if (this.fitQueued) return
     this.fitQueued = true
@@ -1506,9 +1512,10 @@ export class Inspector {
     if (this.options.oneOpen?.()) return
     if (!this.shown || this.element.classList.contains('is-searching') || !stack.clientHeight) return
     const cards = [...stack.children].filter((el): el is HTMLElement => el instanceof HTMLElement && !el.hidden && !el.classList.contains('is-search-hidden') && el.getClientRects().length > 0)
+    const visibleGrows = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>('[data-card-grow]')].filter(el => el.getClientRects().length > 0)
     // A growing region (the chat log) keeps its distance from its end through the measuring
     // below, which briefly gives it its default height and lets the browser clamp its scroll.
-    const grows = [...stack.querySelectorAll<HTMLElement>('.wi-card.is-open [data-card-grow]')].map(el => ({ el, fromEnd: el.scrollHeight - el.scrollTop - el.clientHeight }))
+    const grows = [...stack.querySelectorAll<HTMLElement>('.wi-card.is-open [data-card-grow]')].filter(el => el.getClientRects().length > 0).map(el => ({ el, fromEnd: el.scrollHeight - el.scrollTop - el.clientHeight }))
     // Measure every card at its own height: last fit's sizes come off first.
     for (const card of cards) if (card.classList.contains('is-sized')) { card.style.removeProperty('flex'); card.classList.remove('is-sized') }
     const measured = new Map<HTMLElement, FitCard>()
@@ -1522,7 +1529,7 @@ export class Inspector {
       // the box it is drawn in: a chat with one line is a short card, one with a long history
       // wants every line.
       let natural = open ? height - body.clientHeight + body.scrollHeight : closed
-      if (open) for (const grow of body.querySelectorAll<HTMLElement>('[data-card-grow]')) natural += Math.max(GROW_MIN_PX, contentHeight(grow)) - grow.clientHeight
+      if (open) for (const grow of visibleGrows(body)) natural += Math.max(GROW_MIN_PX, contentHeight(grow)) - grow.clientHeight
       measured.set(card, { id: card.dataset.section!, open, closed, natural, closable: !this.busy(card) })
     }
     const gap = parseFloat(getComputedStyle(stack).rowGap) || 0
@@ -1539,7 +1546,7 @@ export class Inspector {
       card.style.removeProperty('min-height')
       // Held at its share. A card that wants no more than its share keeps its own height,
       // unless it has a growing region, which then shows all its lines.
-      if (height < fit.natural - 0.5 || card.querySelector('[data-card-grow]')) { card.style.flex = `0 0 ${height}px`; card.classList.add('is-sized') }
+      if (height < fit.natural - 0.5 || visibleGrows(card).length > 0) { card.style.flex = `0 0 ${height}px`; card.classList.add('is-sized') }
     }
     for (const { el, fromEnd } of grows) el.scrollTop = el.scrollHeight - el.clientHeight - fromEnd
     // Only a card the player has just opened is scrolled to; a fold opening inside a card

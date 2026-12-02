@@ -36,6 +36,8 @@ export interface ChatHost {
   addCard(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement
   /** Show the panels with this card open. */
   showCard(id: string): void
+  /** Refit the card after switching between Messages and Voice tabs. */
+  refitCard?(id: string): void
   /** Hide the panels and go back to driving (captures the cursor on a desktop). */
   drive(): void
   /** True while the sidebar is showing. */
@@ -64,12 +66,41 @@ export const CHAT_KEY = 'KeyY'
 // the tests and callers that know them as chat's.
 export { CHAT_NAME_CONTRAST, CHAT_NAME_SURFACE, contrastRatio, legibleTint } from '../playerMarks'
 
+export type ChatTab = 'messages' | 'voice'
+
+export interface ChatTabSummaryOptions {
+  tab: ChatTab
+  unread: number
+  hasVoice: boolean
+  voiceSummary?: string
+}
+
 /**
  * The card's summary shows the unread count while lines wait. A line is read once the card
  * is open with the panels showing and the log scrolled to its end (readIfSeen).
  */
 export function chatSummary(unread: number): string {
   return unread > 0 ? `${unread > 99 ? '99+' : unread} unread` : ''
+}
+
+/**
+ * Collapsed Chat header summary: shows the active tab selection on the right edge when room
+ * voice is present, along with unread chat count and live voice state.
+ */
+export function chatTabSummary({ tab, unread, hasVoice, voiceSummary = '' }: ChatTabSummaryOptions): string {
+  const unreadText = chatSummary(unread)
+  if (!hasVoice) return unreadText
+  const voice = voiceSummary.trim()
+  if (tab === 'voice') return ['Voice', voice, unreadText].filter(Boolean).join(' · ')
+  const activeVoice = voice && voice !== 'Off' && voice !== 'Off in this room' ? `Voice ${voice.toLowerCase()}` : ''
+  return ['Messages', unreadText, activeVoice].filter(Boolean).join(' · ')
+}
+
+function voiceLiveState(voiceSummary: string): 'off' | 'on' | 'muted' {
+  const text = voiceSummary.trim()
+  if (!text || text === 'Off' || text === 'Off in this room') return 'off'
+  if (text.startsWith('Mic muted')) return 'muted'
+  return 'on'
 }
 
 const timeOf = (wall: number) => new Date(wall).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -81,6 +112,13 @@ export class ChatCard {
   private readonly strip = document.createElement('div')
   private readonly menu = document.createElement('div')
   private readonly live = document.createElement('div')
+  private readonly headToggle: HTMLButtonElement
+  private readonly tabsBar: HTMLElement
+  private readonly messagesTab: HTMLButtonElement
+  private readonly voiceTab: HTMLButtonElement
+  private readonly tabCount: HTMLElement
+  private readonly messagesPane: HTMLElement
+  private readonly voicePane: HTMLElement
   private readonly log: HTMLOListElement
   private readonly field: HTMLTextAreaElement
   private readonly measure: HTMLTextAreaElement
@@ -89,6 +127,9 @@ export class ChatCard {
   private shiftReturn = false
   private readonly form: HTMLFormElement
   private readonly status: HTMLElement
+  private activeTab: ChatTab = 'messages'
+  private hasVoice = false
+  private voiceSummary: (() => string) | null = null
   private unread = 0
   /** The log was scrolled to its newest line when last looked at. */
   private pinned = true
@@ -102,14 +143,18 @@ export class ChatCard {
   constructor(private readonly host: ChatHost, private readonly options: ChatCardOptions) {
     this.body.className = 'chat-body'
     this.body.innerHTML = `
-      <ol class="chat-log" tabindex="0" aria-label="Chat log" data-card-grow></ol>
-      <p class="chat-status" hidden></p>
-      <form class="chat-form" autocomplete="off">
-        <textarea class="chat-field" rows="1" enterkeyhint="send" autocomplete="off" autocorrect="on" spellcheck="true" aria-label="Chat" placeholder="Say something nice" maxlength="${MAX_CHAT_LENGTH}"></textarea>
-        <textarea class="chat-measure" rows="1" aria-hidden="true" tabindex="-1" readonly></textarea>
-        <button type="submit" class="chat-send">Send</button>
-      </form>`
+      <div class="chat-pane chat-pane-messages" id="chat-panel-messages" role="tabpanel" aria-labelledby="chat-tab-messages">
+        <ol class="chat-log" tabindex="0" aria-label="Chat log" data-card-grow></ol>
+        <p class="chat-status" hidden></p>
+        <form class="chat-form" autocomplete="off">
+          <textarea class="chat-field" rows="1" enterkeyhint="send" autocomplete="off" autocorrect="on" spellcheck="true" aria-label="Chat" placeholder="Say something nice" maxlength="${MAX_CHAT_LENGTH}"></textarea>
+          <textarea class="chat-measure" rows="1" aria-hidden="true" tabindex="-1" readonly></textarea>
+          <button type="submit" class="chat-send">Send</button>
+        </form>
+      </div>
+      <div class="chat-pane chat-pane-voice" id="chat-panel-voice" role="tabpanel" aria-labelledby="chat-tab-voice" data-scroll-header-body hidden></div>`
     const q = <T extends HTMLElement>(s: string) => this.body.querySelector<T>(s)!
+    this.messagesPane = q('.chat-pane-messages'); this.voicePane = q('.chat-pane-voice')
     this.log = q<HTMLOListElement>('.chat-log'); this.field = q<HTMLTextAreaElement>('.chat-field'); this.form = q<HTMLFormElement>('.chat-form')
     this.measure = q('.chat-measure'); this.send = q('.chat-send')
     this.status = q('.chat-status')
@@ -121,8 +166,55 @@ export class ChatCard {
     host.element.append(this.strip)
     host.element.append(this.menu, this.live)
     this.card = host.addCard(CHAT_CARD, 'Chat', this.body, () => this.summary())
+    this.card.dataset.aliases = 'messages voice microphone mic mute talk'
+    const oldHead = this.card.querySelector(':scope > .wi-head')!
+    const head = document.createElement('div')
+    head.className = 'wi-head chat-head'
+    head.innerHTML = `
+      <button type="button" class="wi-head-toggle" data-wi="toggle" aria-expanded="false">
+        <h3>Chat</h3>
+        <span class="wi-sum"></span>
+        <span class="wi-chev" aria-hidden="true"></span>
+      </button>
+      <div class="chat-tabs wi-seg" role="tablist" aria-label="Chat sections" hidden>
+        <button type="button" role="tab" class="chat-tab is-on" id="chat-tab-messages" data-chat-tab="messages" aria-selected="true" aria-controls="chat-panel-messages" tabindex="0">Messages<span class="chat-tab-count" hidden></span></button>
+        <button type="button" role="tab" class="chat-tab" id="chat-tab-voice" data-chat-tab="voice" aria-selected="false" aria-controls="chat-panel-voice" tabindex="-1">Voice<span class="chat-tab-dot" aria-hidden="true"></span></button>
+      </div>`
+    oldHead.replaceWith(head)
+    this.headToggle = head.querySelector<HTMLButtonElement>('.wi-head-toggle')!
+    this.headToggle.setAttribute('aria-expanded', String(this.card.classList.contains('is-open')))
+    this.tabsBar = head.querySelector<HTMLElement>('.chat-tabs')!
+    this.messagesTab = head.querySelector<HTMLButtonElement>('#chat-tab-messages')!
+    this.voiceTab = head.querySelector<HTMLButtonElement>('#chat-tab-voice')!
+    this.tabCount = head.querySelector<HTMLElement>('.chat-tab-count')!
 
     const signal = this.abort.signal
+    head.addEventListener('click', (e) => {
+      if (e.target === head) this.headToggle.click()
+    }, { signal })
+    this.tabsBar.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const button = (e.target as Element).closest<HTMLButtonElement>('[data-chat-tab]')
+      if (button) this.setTab(button.dataset.chatTab as ChatTab)
+    }, { signal })
+    this.tabsBar.addEventListener('keydown', (e) => {
+      const tabs = [this.messagesTab, this.voiceTab]
+      const at = tabs.indexOf(document.activeElement as HTMLButtonElement)
+      let next = -1
+      if (e.key === 'ArrowRight') next = at < 0 ? 0 : (at + 1) % tabs.length
+      else if (e.key === 'ArrowLeft') next = at < 0 ? tabs.length - 1 : (at - 1 + tabs.length) % tabs.length
+      else if (e.key === 'Home') next = 0
+      else if (e.key === 'End') next = tabs.length - 1
+      if (next >= 0) {
+        e.preventDefault()
+        e.stopPropagation()
+        const target = tabs[next]!
+        target.focus()
+        this.setTab(target.dataset.chatTab as ChatTab)
+        return
+      }
+      if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
+    }, { signal })
     this.form.addEventListener('submit', (e) => { e.preventDefault(); this.submit() }, { signal })
     this.field.addEventListener('focus', () => { options.input.typing = true; this.followKeyboard(true) }, { signal })
     this.field.addEventListener('blur', () => {
@@ -201,16 +293,72 @@ export class ChatCard {
     chatLink.setPersonMenu((id, anchor, name) => this.showMenu(id, anchor, name))
     this.stripTimer = setInterval(() => this.fadeStrip(), 1000)
     this.syncHand()
+    this.syncTabs()
     this.redraw()
+    this.onShown()
   }
 
   /** The card is open and the panels are showing: the log is in front of the player. */
   get isOpen(): boolean { return this.card.classList.contains('is-open') && this.host.panelsOpen() }
+  get isMessagesVisible(): boolean { return this.isOpen && this.activeTab === 'messages' }
+  get currentTab(): ChatTab { return this.activeTab }
   get unreadCount(): number { return this.unread }
 
-  /** Show the panels on the Chat card and put the caret in the field. */
+  /** Switch between Messages and Voice tabs inside the Chat card. */
+  setTab(tab: ChatTab): void {
+    if (tab === 'voice' && !this.hasVoice) tab = 'messages'
+    if (this.activeTab === tab) return
+    this.activeTab = tab
+    this.syncTabs()
+    if (tab === 'messages' && this.isOpen) {
+      this.renderLog()
+      if (this.pinned) this.log.scrollTop = this.log.scrollHeight
+      this.syncStatus()
+      this.resizeComposer()
+      this.readIfSeen()
+    }
+    this.syncSummary()
+    this.host.refitCard?.(CHAT_CARD)
+  }
+
+  /** Mount room voice inside the Chat card's Voice tab; returns an update callback for state changes. */
+  attachVoice(body: HTMLElement, summary: () => string): () => void {
+    this.voiceSummary = summary
+    this.hasVoice = true
+    this.voicePane.replaceChildren(body)
+    this.card.classList.add('has-voice')
+    this.syncTabs()
+    this.syncSummary()
+    this.host.refitCard?.(CHAT_CARD)
+    return () => {
+      this.syncTabCues()
+      this.syncSummary()
+    }
+  }
+
+  /** Remove room voice from the Chat card and return to the Messages tab. */
+  detachVoice(): void {
+    this.hasVoice = false
+    this.voiceSummary = null
+    this.voicePane.replaceChildren()
+    this.card.classList.remove('has-voice')
+    this.activeTab = 'messages'
+    this.syncTabs()
+    this.syncSummary()
+    if (this.isOpen) {
+      this.renderLog()
+      if (this.pinned) this.log.scrollTop = this.log.scrollHeight
+      this.syncStatus()
+      this.resizeComposer()
+      this.readIfSeen()
+    }
+    this.host.refitCard?.(CHAT_CARD)
+  }
+
+  /** Show the panels on the Chat card (Messages tab) and put the caret in the field. */
   openAndFocus(): void {
     if (!chatShow.value) return
+    this.setTab('messages')
     this.host.showCard(CHAT_CARD)
     // Focus now, inside the key press or tap, or a phone will not raise its keyboard. The card
     // eases open; bring the field into view once it has.
@@ -244,22 +392,59 @@ export class ChatCard {
   }
 
   private summary(): string {
-    return chatSummary(this.unread)
+    return chatTabSummary({
+      tab: this.activeTab,
+      unread: this.unread,
+      hasVoice: this.hasVoice,
+      voiceSummary: this.voiceSummary?.() ?? '',
+    })
+  }
+
+  private syncTabs(): void {
+    const cardOpen = this.card.classList.contains('is-open')
+    this.tabsBar.hidden = !this.hasVoice || !cardOpen
+    const messagesOn = this.activeTab === 'messages' || !this.hasVoice
+    this.messagesTab.classList.toggle('is-on', messagesOn)
+    this.messagesTab.setAttribute('aria-selected', String(messagesOn))
+    this.messagesTab.tabIndex = messagesOn ? 0 : -1
+    const voiceOn = this.hasVoice && !messagesOn
+    this.voiceTab.classList.toggle('is-on', voiceOn)
+    this.voiceTab.setAttribute('aria-selected', String(voiceOn))
+    this.voiceTab.tabIndex = voiceOn ? 0 : -1
+    this.messagesPane.hidden = !messagesOn
+    this.voicePane.hidden = !voiceOn
+    this.syncTabCues()
+  }
+
+  private syncTabCues(): void {
+    const showUnread = this.unread > 0 && this.activeTab !== 'messages'
+    this.tabCount.hidden = !showUnread
+    this.tabCount.textContent = showUnread ? (this.unread > 99 ? '99+' : String(this.unread)) : ''
+    this.messagesTab.setAttribute('aria-label', showUnread ? `Messages, ${chatSummary(this.unread)}` : 'Messages')
+    const voiceText = this.voiceSummary?.().trim() ?? ''
+    const liveState = this.hasVoice && this.activeTab !== 'voice' ? voiceLiveState(voiceText) : 'off'
+    this.voiceTab.classList.toggle('is-voice-live', liveState !== 'off')
+    if (liveState === 'off') delete this.voiceTab.dataset.voiceState
+    else this.voiceTab.dataset.voiceState = liveState
+    this.voiceTab.setAttribute('aria-label', liveState !== 'off' ? `Voice, ${voiceText}` : 'Voice')
   }
 
   private wasOpen = false
   private onShown(): void {
+    this.syncTabs()
     // Only a change between closed and open matters; the stack toggles other classes as it eases.
     const open = this.isOpen
     if (open === this.wasOpen) return
     this.wasOpen = open
     this.renderStrip()
     if (!open) return
-    this.renderLog()
-    this.log.scrollTop = this.log.scrollHeight
-    this.syncStatus()
-    this.resizeComposer()
-    this.readIfSeen()
+    if (this.activeTab === 'messages') {
+      this.renderLog()
+      this.log.scrollTop = this.log.scrollHeight
+      this.syncStatus()
+      this.resizeComposer()
+      this.readIfSeen()
+    }
   }
 
   private resizeComposer(): void {
@@ -361,7 +546,7 @@ export class ChatCard {
 
   private onLine(line: ChatLine): void {
     if (line.system || !line.bot) this.announce(line)
-    if (this.isOpen) {
+    if (this.isMessagesVisible) {
       const stick = this.atBottom()
       this.log.querySelector('.chat-empty')?.remove()
       this.log.append(this.lineElement(line, true))
@@ -392,19 +577,19 @@ export class ChatCard {
 
   /** The log is open and its newest lines are in view: they have been read. */
   private readIfSeen(): void {
-    if (!this.unread || !this.isOpen || !this.atBottom()) return
+    if (!this.unread || !this.isMessagesVisible || !this.atBottom()) return
     this.unread = 0; this.unreadPerson = null
     this.publishUnread()
   }
 
-  /** One source for the unread count: the card's summary and the left column's row. */
+  /** One source for the unread count: the card's summary, tab pill and left column's row. */
   private publishUnread(): void {
     chatLink.setUnread(this.unread, !!this.unreadPerson)
     this.syncSummary()
+    this.syncTabCues()
     this.card.classList.toggle('has-unread', this.unread > 0)
-    const head = this.card.querySelector('.wi-head')
     const who = this.unreadPerson ? `, including one from ${this.unreadPerson.name}` : ''
-    head?.setAttribute('aria-label', this.unread ? `Chat, ${this.unread} unread${who}` : 'Chat')
+    this.headToggle.setAttribute('aria-label', this.unread ? `Chat, ${this.unread} unread${who}` : 'Chat')
   }
 
   private atBottom(): boolean {
@@ -422,7 +607,7 @@ export class ChatCard {
     if (this.unread) this.unread = Math.min(this.unread, visible.filter((l) => !l.mine && !l.system).length)
     this.publishUnread()
     this.renderStrip()
-    if (this.isOpen) { this.renderLog(); this.syncStatus() }
+    if (this.isMessagesVisible) { this.renderLog(); this.syncStatus() }
   }
 
   private renderLog(): void {
