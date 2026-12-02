@@ -1,17 +1,81 @@
 import { Group, Mesh } from 'three/webgpu'
-import { expect, it } from 'vitest'
-import { WaterfallMist } from '../../src/world/water/mist'
+import { afterEach, describe, expect, it } from 'vitest'
+import { WaterfallMist, fallsFromRivers, waterfallMist } from '../../src/world/water/mist'
 
-it('keeps the submitted plume for unchanged falls and removes it when the last fall disappears', () => {
-  const group = new Group(), mist = new WaterfallMist(group)
-  const fall = { x: 4, y: 0, z: 1, height: 12 }
-  mist.set([fall], 2048)
-  const plume = group.children[0] as Mesh
-  expect(plume.name).toBe('waterfall-mist')
-  const material = plume.material
-  mist.set([{ ...fall }], 2048)
-  expect(group.children[0]).toBe(plume)
-  expect(plume.material).toBe(material)
-  mist.set([], 2048)
-  expect(group.children).toHaveLength(0)
+describe('WaterfallMist', () => {
+  afterEach(() => {
+    waterfallMist.value = waterfallMist.def.default
+  })
+
+  it('defaults water.fallMist to 0.65', () => {
+    expect(waterfallMist.def.default).toBe(0.65)
+    expect(waterfallMist.value).toBe(0.65)
+  })
+
+  it('keeps the submitted plume for unchanged falls and removes it when the last fall disappears', () => {
+    const group = new Group(), mist = new WaterfallMist(group)
+    const fall = { x: 4, y: 0, z: 1, height: 12 }
+    mist.set([fall], 2048)
+    const plume = group.children[0] as Mesh
+    expect(plume.name).toBe('waterfall-mist')
+    const material = plume.material
+    mist.set([{ ...fall }], 2048)
+    expect(group.children[0]).toBe(plume)
+    expect(plume.material).toBe(material)
+    mist.set([], 2048)
+    expect(group.children).toHaveLength(0)
+  })
+
+  it('preserves mistOrigin plunge coordinates, spreads mistOffset laterally, and bends with planet curvature', () => {
+    const group = new Group(), mist = new WaterfallMist(group)
+    mist.set([{ x: 100, y: 5, z: -40, height: 16, width: 10, dirX: 1, dirZ: 0 }], 2048)
+    const plume = group.children[0] as Mesh
+    const origin = plume.geometry.getAttribute('mistOrigin')
+    const offset = plume.geometry.getAttribute('mistOffset')
+    expect(origin.count).toBeGreaterThan(20)
+    let minZ = Infinity
+    let maxZ = -Infinity
+    for (let i = 0; i < origin.count; i++) {
+      expect(origin.getX(i)).toBe(100)
+      expect(origin.getY(i)).toBe(5)
+      expect(origin.getZ(i)).toBe(-40)
+      minZ = Math.min(minZ, offset.getZ(i))
+      maxZ = Math.max(maxZ, offset.getZ(i))
+    }
+    expect(maxZ - minZ).toBeGreaterThan(4)
+    expect((plume.material as { curved?: boolean }).curved).toBe(true)
+  })
+
+  it('propagates river width and normalized flow direction in fallsFromRivers', () => {
+    const falls = fallsFromRivers([
+      {
+        width: 12,
+        points: [
+          { x: 10, y: 30, z: 20 },
+          { x: 13, y: 20, z: 24 },
+          { x: 16, y: 10, z: 28 },
+        ],
+        drops: [{ height: 20, steepest: { start: 0, end: 2, height: 20 } }],
+      },
+    ])
+    expect(falls).toHaveLength(1)
+    expect(falls[0].width).toBe(12)
+    expect(falls[0].dirX).toBeCloseTo(0.6, 5)
+    expect(falls[0].dirZ).toBeCloseTo(0.8, 5)
+  })
+
+  it('toggles visibility via water.fallMist and accepts night exposure attenuation', () => {
+    const group = new Group(), mist = new WaterfallMist(group)
+    mist.set([{ x: 4, y: 0, z: 1, height: 12 }], 2048)
+    const plume = group.children[0] as Mesh
+    expect(plume.visible).toBe(true)
+
+    waterfallMist.value = 0
+    mist.update(0.016, 0, 0, 0, 0.25)
+    expect(plume.visible).toBe(false)
+
+    waterfallMist.value = 0.65
+    mist.update(0.016, 0, 0, 0, 0.25)
+    expect(plume.visible).toBe(true)
+  })
 })

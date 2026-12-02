@@ -1,16 +1,17 @@
 /**
- * Mist at the foot of every waterfall: one instanced sprite batch, one draw, animated wholly
- * on the GPU (no per particle work on the CPU). Each fall is drawn at its image nearest the
- * camera, worked out in the shader, so the batch needs no moving as the world wraps.
- *
- * The amount of mist follows the energy of the fall: particle count and plume size grow
- * with the square root of the drop height (the speed water reaches falling h metres is
- * sqrt(2 g h)).
+ * Procedural lit mist at the foot of every waterfall: one instanced quad batch, one draw,
+ * animated and shaded on the GPU. Each fall is wrapped to its image nearest the camera and
+ * bent with the curved planet, lit by the scene's sun and sky with forward sun scatter and
+ * night exposure attenuation so daytime spray looks airy and night vapour stays dark.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, fract, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
-import { defineParam } from '../../../shared/params'
-import { liquidDaylightNode } from './daylight'
+import {
+  attribute, cameraPosition, cos, cross, float, fract, mix, mx_fractal_noise_float, normalize, renderGroup,
+  select, sin, smoothstep, uniform, uv, vec2, vec3,
+} from 'three/tsl'
+import { defineParam, params } from '../../../shared/params'
+import { applyCurve } from '../curve'
+import { paletteFor } from '../terrain/palettes'
 import { windDrift } from '../weather'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 
@@ -21,7 +22,15 @@ export interface Fall {
   z: number
   /** Height of the fall, metres. */
   height: number
+  /** River channel width at the plunge pool, metres. */
+  width?: number
+  /** Horizontal unit flow direction at the drop. */
+  dirX?: number
+  dirZ?: number
 }
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
 
 /** Stable hash to [0, 1). */
 function hash(i: number): number {
@@ -33,14 +42,80 @@ function hash(i: number): number {
 const LIFETIME = 5
 
 /**
- * How much mist rises at the foot of a waterfall, 0 for none. Off by default since 30 November
- * 2026: the owner saw one glowing white ball on a river at night ("If these particle effects
- * were supposed to be mist rising off a waterfall, you failed spectacularly. Make them a lot
- * better or remove them entirely"). The sprites were unlit, so they glowed at night, and a few
- * dozen large discs overlapped into one solid puff. They now dim with the daylight (squared:
- * 0.09 at night) and this scales them; a proper volumetric mist is future work.
+ * Strength of procedural lit mist rising at waterfall plunge pools (0 to 1, 0 turns it off).
  */
-export const waterfallMist = defineParam({ id: 'water.fallMist', label: 'Waterfall mist', group: 'Water', scope: 'client', default: 0, min: 0, max: 1, step: 0.05 })
+export const waterfallMist = defineParam<number>({
+  id: 'water.fallMist', label: 'Waterfall mist', group: 'Water', scope: 'client',
+  default: 0.65, min: 0, max: 1, step: 0.05,
+})
+
+function waterTint(): N {
+  const colour = new THREE.Color()
+  let look = -1
+  return uniform(new THREE.Color(0.2, 0.6, 0.7)).setGroup(renderGroup).onRenderUpdate(() => {
+    const now = Number(params.get('terrain.look')?.value ?? 0)
+    if (now !== look) { look = now; colour.set(paletteFor(now).seaShallow) }
+    return colour
+  })
+}
+
+function createMistLighting(): { sunDir: N; sunRad: N; skyRad: N; groundRad: N } {
+  let sun: THREE.DirectionalLight | null = null
+  let hemi: THREE.HemisphereLight | null = null
+  let search = 0
+  const sunDirValue = new THREE.Vector3(0, 1, 0)
+  const sunRadValue = new THREE.Color(0.65, 0.65, 0.65)
+  const skyRadValue = new THREE.Color(0.35, 0.35, 0.35)
+  const groundRadValue = new THREE.Color(0.2, 0.2, 0.2)
+  const tmpDir = new THREE.Vector3()
+
+  const sync = (scene: THREE.Scene) => {
+    if ((!sun || sun.parent === null || !hemi || hemi.parent === null) && search-- <= 0) {
+      sun = null
+      hemi = null
+      search = 120
+      scene.traverse((o) => {
+        if (!sun && (o as THREE.DirectionalLight).isDirectionalLight) sun = o as THREE.DirectionalLight
+        if (!hemi && (o as THREE.HemisphereLight).isHemisphereLight) hemi = o as THREE.HemisphereLight
+      })
+    }
+    if (!sun && !hemi) {
+      sunDirValue.set(0, 1, 0)
+      sunRadValue.setRGB(0.65, 0.65, 0.65)
+      skyRadValue.setRGB(0.35, 0.35, 0.35)
+      groundRadValue.setRGB(0.2, 0.2, 0.2)
+      return
+    }
+    if (sun) {
+      tmpDir.copy(sun.position).sub(sun.target.position)
+      if (tmpDir.lengthSq() > 1e-6) sunDirValue.copy(tmpDir).normalize()
+      else sunDirValue.set(0, 1, 0)
+      const k = sun.intensity / Math.PI
+      sunRadValue.setRGB(sun.color.r * k, sun.color.g * k, sun.color.b * k)
+    } else {
+      sunDirValue.set(0, 1, 0)
+      sunRadValue.setRGB(0, 0, 0)
+    }
+    if (hemi) {
+      const k = hemi.intensity / Math.PI
+      skyRadValue.setRGB(hemi.color.r * k, hemi.color.g * k, hemi.color.b * k)
+      groundRadValue.setRGB(hemi.groundColor.r * k, hemi.groundColor.g * k, hemi.groundColor.b * k)
+    } else {
+      skyRadValue.setRGB(0, 0, 0)
+      groundRadValue.setRGB(0, 0, 0)
+    }
+  }
+
+  return {
+    sunDir: uniform(sunDirValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+      sync(frame.scene as THREE.Scene)
+      return sunDirValue
+    }),
+    sunRad: uniform(sunRadValue).setGroup(renderGroup).onRenderUpdate(() => sunRadValue),
+    skyRad: uniform(skyRadValue).setGroup(renderGroup).onRenderUpdate(() => skyRadValue),
+    groundRad: uniform(groundRadValue).setGroup(renderGroup).onRenderUpdate(() => groundRadValue),
+  }
+}
 
 export class WaterfallMist {
   private mesh: THREE.Mesh | null = null
@@ -49,7 +124,8 @@ export class WaterfallMist {
   private readonly wind = uniform(new THREE.Vector2())
   private readonly camera = uniform(new THREE.Vector2())
   private readonly tile = uniform(1)
-  private readonly strength = uniform(0)
+  private readonly strength = uniform(waterfallMist.value)
+  private readonly exposureDim = uniform(1)
 
   constructor(private readonly parent: THREE.Object3D) {}
 
@@ -60,68 +136,153 @@ export class WaterfallMist {
     // exactly where they were. Keep their submitted mesh and material on that path.
     if (falls.length === this.falls.length && falls.every((fall, i) => {
       const old = this.falls[i]
-      return fall.x === old.x && fall.y === old.y && fall.z === old.z && fall.height === old.height
+      return fall.x === old.x
+        && fall.y === old.y
+        && fall.z === old.z
+        && fall.height === old.height
+        && fall.width === old.width
+        && fall.dirX === old.dirX
+        && fall.dirZ === old.dirZ
     })) return
     this.clear()
     this.falls = falls.map(fall => ({ ...fall }))
     const origins: number[] = []
+    const offsets: number[] = []
     const settings: number[] = []
     const seeds: number[] = []
     falls.forEach((f, index) => {
       const energy = Math.sqrt(Math.max(1, f.height))
-      const count = Math.min(64, Math.round(10 + energy * 6))
+      const count = Math.min(56, Math.round(14 + energy * 7))
+      const fallWidth = Math.max(2, f.width ?? (2.5 + energy * 0.6))
+      const hasDir = Number.isFinite(f.dirX) && Number.isFinite(f.dirZ)
+      const dx = hasDir ? f.dirX! : Math.cos(index * 1.7)
+      const dz = hasDir ? f.dirZ! : Math.sin(index * 1.7)
+      const sx = -dz
+      const sz = dx
+      const latSpan = Math.max(3.5, fallWidth * 1.15)
+      const fwdSpan = Math.max(2.5, fallWidth * 0.6)
+      const plumeRadius = 1.4 + energy * 0.75 + Math.min(2.2, fallWidth * 0.12)
+      const riseHeight = 2.6 + energy * 1.35
+      const puffOpacity = Math.min(0.45, 0.22 + energy * 0.055)
       for (let i = 0; i < count; i++) {
         origins.push(f.x, f.y, f.z)
-        // Plume radius, rise height, opacity.
-        settings.push(1.2 + energy * 0.7, 2 + energy * 1.2, Math.min(1, 0.25 + energy * 0.08))
-        seeds.push(hash(index * 97 + i), hash(index * 97 + i + 50021))
+        const r0 = hash(index * 131 + i)
+        const r1 = hash(index * 131 + i + 17011)
+        const r2 = hash(index * 131 + i + 39019)
+        const r3 = hash(index * 131 + i + 61001)
+        const lat = (r0 - 0.5) * latSpan
+        const fwd = (0.1 + 0.65 * r1) * fwdSpan
+        offsets.push(sx * lat + dx * fwd, r2 * 0.45, sz * lat + dz * fwd)
+        settings.push(plumeRadius, riseHeight, puffOpacity)
+        seeds.push(r0, r1 * Math.PI * 2, r3)
       }
     })
-    const count = seeds.length / 2
+    const count = seeds.length / 3
     if (!count) return
     const plane = new THREE.PlaneGeometry(1, 1)
     const geometry = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
     plane.dispose()
     geometry.instanceCount = count
     geometry.setAttribute('mistOrigin', new THREE.InstancedBufferAttribute(new Float32Array(origins), 3))
+    geometry.setAttribute('mistOffset', new THREE.InstancedBufferAttribute(new Float32Array(offsets), 3))
     geometry.setAttribute('mistSettings', new THREE.InstancedBufferAttribute(new Float32Array(settings), 3))
-    geometry.setAttribute('mistSeed', new THREE.InstancedBufferAttribute(new Float32Array(seeds), 2))
+    geometry.setAttribute('mistSeed', new THREE.InstancedBufferAttribute(new Float32Array(seeds), 3))
+
     const origin = attribute('mistOrigin', 'vec3')
+    const offset = attribute('mistOffset', 'vec3')
     const config = attribute('mistSettings', 'vec3')
-    const random = attribute('mistSeed', 'vec2')
+    const random = attribute('mistSeed', 'vec3')
 
     // The image of the fall nearest the camera.
     const shift = this.camera.sub(origin.xz).div(this.tile).round().mul(this.tile)
     const age = fract(this.clock.div(LIFETIME).add(random.x))
-    const angle = random.y.mul(Math.PI * 2)
-    // Billows out fast, then slows: radius grows as the square root of age.
-    const radius = config.x.mul(age.sqrt()).mul(random.y.mul(0.6).add(0.4))
-    const drift = this.wind.mul(age).mul(LIFETIME * 0.5)
-    const material = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false })
-    material.positionNode = vec3(
-      origin.x.add(shift.x).add(angle.cos().mul(radius)).add(drift.x),
-      origin.y.add(age.mul(config.y)).add(0.4),
-      origin.z.add(shift.y).add(angle.sin().mul(radius)).add(drift.y),
+    const angle = random.y
+    const spread = config.x.mul(age.sqrt()).mul(random.z.mul(0.55).add(0.45))
+    const drift = this.wind.mul(age).mul(LIFETIME * 0.45)
+    const centre = vec3(
+      origin.x.add(shift.x).add(offset.x).add(angle.cos().mul(spread)).add(drift.x),
+      origin.y.add(offset.y).add(age.mul(config.y)).add(0.35),
+      origin.z.add(shift.y).add(offset.z).add(angle.sin().mul(spread)).add(drift.y),
     )
-    const size = config.x.mul(age.mul(1.4).add(0.6))
-    material.scaleNode = vec2(size, size)
-    const disc = float(1).sub(smoothstep(0.05, 0.5, uv().sub(0.5).length()))
-    const fade = smoothstep(0, 0.15, age).mul(float(1).sub(smoothstep(0.4, 1, age)))
-    material.opacityNode = disc.mul(fade).mul(config.z).mul(0.32).mul(this.strength)
-    material.colorNode = vec3(0.93, 0.97, 1).mul(liquidDaylightNode.mul(liquidDaylightNode))
+
+    const toCamera = cameraPosition.sub(centre)
+    const dist = toCamera.length().max(1e-4)
+    const view = toCamera.div(dist)
+    const rawRight = cross(vec3(0, 1, 0), view)
+    const right = normalize(select(rawRight.length().greaterThan(1e-4), rawRight, cross(vec3(0, 0, 1), view)))
+    const up = normalize(cross(view, right))
+
+    const q = uv().mul(2).sub(1)
+    const spinDir = random.z.sub(0.5).sign()
+    const spin = random.y.add(age.mul(0.6).mul(spinDir))
+    const cs = cos(spin)
+    const sn = sin(spin)
+    const rq = vec2(q.x.mul(cs).sub(q.y.mul(sn)), q.x.mul(sn).add(q.y.mul(cs)))
+
+    const halfSize = config.x.mul(age.mul(1.25).add(0.55)).mul(0.55)
+    const material = new THREE.MeshBasicNodeMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    })
+    material.positionNode = centre.add(right.mul(q.x.mul(halfSize))).add(up.mul(q.y.mul(halfSize)))
+
+    const noiseCoord = vec3(
+      rq.mul(1.85).add(vec2(random.z.mul(41.7), random.y.mul(11.3))),
+      age.mul(0.55).add(random.x.mul(19.1)),
+    )
+    const coarse = mx_fractal_noise_float(noiseCoord, 2, 2, 0.5).mul(0.5).add(0.5)
+    const fine = mx_fractal_noise_float(
+      vec3(rq.mul(4.1).add(vec2(random.x.mul(29.3), random.z.mul(53.1))), age.mul(0.85)),
+      2, 2, 0.5,
+    ).mul(0.5).add(0.5)
+    const fbm = coarse.mul(0.62).add(fine.mul(0.38))
+
+    const radialDist = q.length().add(coarse.sub(0.5).mul(0.42))
+    const softDisc = float(1).sub(smoothstep(0.08, 0.98, radialDist)).max(0)
+    const wispMask = smoothstep(0.18, 0.78, fbm.mul(softDisc.max(1e-4).pow(0.7)))
+    const lifeFade = smoothstep(0, 0.16, age).mul(float(1).sub(smoothstep(0.38, 1, age)))
+    const nearFade = smoothstep(2, 7, dist)
+    const farFade = float(1).sub(smoothstep(130, 240, dist))
+    material.opacityNode = softDisc
+      .mul(mix(0.35, 1, wispMask))
+      .mul(lifeFade)
+      .mul(nearFade)
+      .mul(farFade)
+      .mul(config.z)
+      .mul(this.strength)
+
+    const light = createMistLighting()
+    const tint = waterTint()
+    const zBulge = float(1).sub(q.lengthSq()).max(0.08).sqrt()
+    const puffNormal = normalize(right.mul(q.x).add(up.mul(q.y)).add(view.mul(zBulge)))
+    const ndotl = puffNormal.dot(light.sunDir).clamp(-1, 1)
+    const wrapDiffuse = smoothstep(-0.35, 0.85, ndotl)
+    const forwardScatter = view.negate().dot(light.sunDir).max(0).pow(3).mul(0.55)
+    const hemiFactor = puffNormal.y.mul(0.5).add(0.5)
+    const ambient = mix(light.groundRad, light.skyRad, hemiFactor)
+    const direct = light.sunRad.mul(wrapDiffuse.add(forwardScatter))
+    const mistTint = mix(tint, vec3(0.95, 0.98, 1), 0.72)
+    const densityShade = mix(0.82, 1.08, coarse)
+    material.colorNode = mistTint
+      .mul(ambient.add(direct))
+      .mul(densityShade)
+      .mul(this.exposureDim)
+
+    applyCurve(material)
     this.mesh = new THREE.Mesh(geometry, material)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 2
     this.mesh.name = 'waterfall-mist'
+    this.mesh.visible = waterfallMist.value > 0
     registerAcrossWater(this.mesh, 'above')
     this.parent.add(this.mesh)
   }
 
   private readonly drift = { x: 0, y: 0, z: 0 }
 
-  update(dt: number, cameraX: number, cameraZ: number, cameraY = 0): void {
+  update(dt: number, cameraX: number, cameraZ: number, cameraY = 0, exposureDim = 1): void {
     this.clock.value += dt
     this.strength.value = waterfallMist.value
+    this.exposureDim.value = exposureDim
     if (this.mesh) this.mesh.visible = waterfallMist.value > 0
     // The wind where the camera is: mist is only seen nearby, and one sample keeps it one draw.
     windDrift(cameraX, cameraY, cameraZ, this.drift)
@@ -141,14 +302,31 @@ export class WaterfallMist {
 }
 
 /** Falls from the river data: the foot of the steepest stretch of every drop. */
-export function fallsFromRivers(rivers: readonly { points: readonly { x: number; y: number; z: number }[]; drops?: readonly { height: number; steepest?: { start: number; end: number; height: number } }[] }[]): Fall[] {
+export function fallsFromRivers(
+  rivers: readonly {
+    points: readonly { x: number; y: number; z: number }[]
+    width?: number
+    drops?: readonly { height: number; steepest?: { start: number; end: number; height: number } }[]
+  }[],
+): Fall[] {
   const falls: Fall[] = []
   for (const r of rivers) {
     for (const d of r.drops ?? []) {
       const s = d.steepest
       if (!s) continue
+      const lip = r.points[Math.min(r.points.length - 1, Math.max(0, s.start))]
       const foot = r.points[Math.min(r.points.length - 1, s.end)]
-      falls.push({ x: foot.x, y: foot.y, z: foot.z, height: s.height })
+      const dx = foot.x - lip.x
+      const dz = foot.z - lip.z
+      const len = Math.hypot(dx, dz)
+      falls.push({
+        x: foot.x,
+        y: foot.y,
+        z: foot.z,
+        height: s.height,
+        width: r.width,
+        ...(len > 1e-4 ? { dirX: dx / len, dirZ: dz / len } : {}),
+      })
     }
   }
   return falls

@@ -352,7 +352,7 @@ export class Volcanics implements System {
       const seaLevel = data.settings.dry ? -Infinity : this.builtSea
       const waterAt = receivingWater(lava, seaLevel)
       const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, seaLevel)
-      const drawn: { points: { x: number; y: number; z: number }[]; drops: RiverDrop[] }[] = []
+      const drawn: { points: { x: number; y: number; z: number }[]; width: number; drops: RiverDrop[] }[] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
       const lines = drapedRivers(lava, this.sampler, seaLevel)
       for (const [ri, r] of lava.rivers.entries()) {
@@ -362,7 +362,7 @@ export class Volcanics implements System {
         if (pieces.points.length < 2) continue
         add(buildRiverSurface(ground, pieces.points, r.width + 1.5, (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), riverStep), this.newRiver.material, false, riverStep)
         for (const sheet of pieces.sheets) add(sheet, this.fallMaterial, false)
-        drawn.push(pieces)
+        drawn.push({ ...pieces, width: r.width })
       }
       this.mist.set(fallsFromRivers(drawn), data.size)
       this.placedVents = []
@@ -487,8 +487,9 @@ export class Volcanics implements System {
     const over = this.exposure() / Math.max(1e-3, this.dayExposure())
     const dim = over > 1 ? 1 / (over * 1.15 - 0.15) : 1
     const crustDim = over > 1 ? 1 / (over * 2.8 - 1.8) : 1
+    const mistDim = over > 1 ? 1 / (over * 1.8 - 0.8) : 1
     this.lavaSea.update(dt, level, dim, crustDim)
-    this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0)
+    this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0, mistDim)
     for (const w of [this.newSea, this.newStill, this.newRiver]) w.setEnvironment(this.scene.environment)
     this.newSea.update(level)
     this.newStill.update(0)
