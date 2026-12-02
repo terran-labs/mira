@@ -16,6 +16,7 @@ import {
   type PwaInstallController,
   type PwaPlatform,
 } from '../pwa/install'
+import { miraAppIconSvg } from './mobileNudge'
 import './keep.css'
 
 export const KEEP_WIDTH = 720
@@ -37,6 +38,8 @@ const INSTALL_CUE = '<svg class="keep-cue" viewBox="0 0 20 20" aria-hidden="true
 const DOCK_CUE = '<svg class="keep-cue" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><rect x="3" y="3.5" width="14" height="13" rx="2.5"/><path d="M5.5 13.5h9"/></svg>'
 const CHECK_ICON = '<svg class="keep-badge-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="7.5"/><path d="M6.8 10.2l2.1 2.2 4.4-4.6"/></svg>'
 const COPY_ICON = '<svg class="keep-inline-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><rect x="7" y="7" width="9.5" height="9.5" rx="2"/><path d="M13 7V5.2A1.7 1.7 0 0 0 11.3 3.5H5.2A1.7 1.7 0 0 0 3.5 5.2v6.1A1.7 1.7 0 0 0 5.2 13H7"/></svg>'
+const SHARE_ICON = '<svg class="keep-inline-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="14.5" cy="4.5" r="2"/><circle cx="5.5" cy="10" r="2"/><circle cx="14.5" cy="15.5" r="2"/><path d="M7.3 9l5.4-3.4"/><path d="M7.3 11l5.4 3.4"/></svg>'
+const DOWN_ARROW_CUE = '<svg class="keep-cue" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 3.5v12"/><path d="M6 11.5L10 15.5l4-4"/></svg>'
 
 const TABS: readonly { id: PwaGuideTab; label: string }[] = [
   { id: 'ios', label: 'iPhone & iPad' },
@@ -67,7 +70,7 @@ function guideContent(tab: PwaGuideTab, platform: PwaPlatform): { steps: StepIte
         ],
         note: platform === 'android-firefox'
           ? 'In Firefox for Android, open the three-dot menu and choose Install.'
-          : 'When supported, the one-tap Install Mira button above opens this prompt directly.',
+          : 'When supported, the one-tap Add Mira to Home Screen button above opens this prompt directly.',
       }
     case 'macos':
       return {
@@ -107,12 +110,31 @@ function copyFallback(text: string): boolean {
   }
 }
 
+async function copyUrl(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // Fall through to execCommand fallback when Clipboard API is unavailable or denied.
+  }
+  return copyFallback(text)
+}
+
+function buildPreviewStage(): HTMLElement {
+  const stage = document.createElement('div')
+  stage.className = 'keep-preview-stage'
+  stage.innerHTML = `<div class="keep-dock-preview"><span class="keep-ghost-tile" aria-hidden="true"></span><span class="keep-ghost-tile keep-ghost-tile-dim" aria-hidden="true"></span><div class="keep-hero-tile">${miraAppIconSvg(56, 'keep-stage')}<span class="keep-hero-label">Mira</span></div><span class="keep-ghost-tile" aria-hidden="true"></span><span class="keep-ghost-tile keep-ghost-tile-dim" aria-hidden="true"></span></div><ul class="keep-benefits" aria-label="Home screen benefits"><li>Full screen</li><li>1-tap launch</li><li>Instant updates</li></ul>`
+  return stage
+}
+
 export function mountKeep(body: HTMLElement, controller: PwaInstallController = pwaInstall): KeepView {
   body.classList.add('keep-body')
 
   const lede = document.createElement('p')
   lede.className = 'keep-lede'
-  lede.textContent = 'Keep Mira close. Pin it to your home screen or desktop for one-tap launch, and join the newsletter for new worlds and releases.'
+  lede.textContent = 'Put a galaxy on your home screen. Launch Mira in one tap with full edge-to-edge worlds and zero browser bars, and get short notes when new planets and vehicles arrive.'
 
   const pinCard = document.createElement('section')
   pinCard.className = 'keep-card keep-pin-card'
@@ -122,11 +144,12 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
   newsletterCard.className = 'keep-card keep-newsletter-card'
   newsletterCard.setAttribute('aria-labelledby', 'keep-news-heading')
   newsletterCard.innerHTML = `
-    <h3 id="keep-news-heading">Newsletter</h3>
-    <p>Occasional dispatches from Terran Labs when new worlds, vehicles, and major updates land. Unsubscribe anytime.</p>
+    <h3 id="keep-news-heading">Dispatches from Terran Labs</h3>
+    <p>New worlds, vehicles, and major updates as they ship. Short notes, never spam, unsubscribe anytime.</p>
     <nav class="keep-actions" aria-label="Newsletter and community">
-      <a class="keep-pill-btn keep-pill-newsletter" href="${NEWSLETTER_URL}" target="_blank" rel="noopener noreferrer">${DISPATCH_ICON}<span>Join the newsletter</span></a>
+      <a class="keep-pill-btn keep-pill-newsletter is-accent" href="${NEWSLETTER_URL}" target="_blank" rel="noopener noreferrer">${DISPATCH_ICON}<span>Join the newsletter</span></a>
       <a class="keep-pill-btn keep-pill-discord" href="${DISCORD_INVITE}" target="_blank" rel="noopener noreferrer">${DISCORD_ICON}<span>Join Discord</span></a>
+      <button type="button" class="keep-pill-btn keep-copy-btn keep-pill-share">${SHARE_ICON}<span>Share Mira</span></button>
     </nav>
   `
 
@@ -135,49 +158,65 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
   const abort = new AbortController()
   let activeTab: PwaGuideTab | null = null
   let statusText = ''
-  let copyTimer = 0
   let qrOpened = false
+  let manualOpened = false
+  let otherOpened = false
+  const labelTimers = new Map<HTMLElement, number>()
 
-  const buildPinCard = () => {
-    const snap = controller.snapshot()
-    const detected = defaultGuideTab(snap.platform)
-    if (!activeTab) activeTab = detected
-    const installed = snap.standalone || snap.justInstalled
-    const appUrl = canonicalAppUrl()
-    const { steps, note } = guideContent(activeTab, snap.platform)
+  const flashLabel = (button: HTMLButtonElement, message: string, fallbackLabel: string) => {
+    const word = button.querySelector('span')
+    if (!word) return
+    word.textContent = message
+    const prev = labelTimers.get(button)
+    if (prev) clearTimeout(prev)
+    const id = Number(setTimeout(() => {
+      labelTimers.delete(button)
+      word.textContent = fallbackLabel
+    }, 2000))
+    labelTimers.set(button, id)
+  }
+
+  const wireCopyButton = (button: HTMLButtonElement, url: string, copiedLabel: string, defaultLabel: string) => {
+    button.addEventListener('click', async () => {
+      const ok = await copyUrl(url)
+      flashLabel(button, ok ? copiedLabel : 'Copy unavailable', defaultLabel)
+    }, { signal: abort.signal })
+  }
+
+  const wireShareButton = (button: HTMLButtonElement, url: string) => {
+    button.addEventListener('click', async () => {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
+          await navigator.share({
+            title: 'Mira',
+            text: 'Drive, fly, and explore alien worlds together in your browser.',
+            url,
+          })
+          flashLabel(button, 'Shared', 'Share Mira')
+          return
+        } catch (error) {
+          if (error instanceof Error && error.name === 'AbortError') return
+        }
+      }
+      const ok = await copyUrl(url)
+      flashLabel(button, ok ? 'Link copied' : 'Copy unavailable', 'Share Mira')
+    }, { signal: abort.signal })
+  }
+
+  const newsShareBtn = newsletterCard.querySelector<HTMLButtonElement>('.keep-pill-share')!
+  wireShareButton(newsShareBtn, canonicalAppUrl())
+
+  const buildGuideInner = (
+    detected: PwaGuideTab,
+    platform: PwaPlatform,
+    appUrl: string,
+    showSafariCue: boolean,
+  ): HTMLElement => {
+    const currentTab = activeTab ?? detected
+    const { steps, note } = guideContent(currentTab, platform)
 
     const guideInner = document.createElement('div')
     guideInner.className = 'keep-guide-inner'
-
-    if (!installed && snap.canPrompt) {
-      const promptWrap = document.createElement('div')
-      promptWrap.className = 'keep-prompt-wrap'
-      const installBtn = document.createElement('button')
-      installBtn.type = 'button'
-      installBtn.className = 'keep-action-btn keep-install-btn'
-      installBtn.innerHTML = `${INSTALL_CUE}<span>Install Mira</span>`
-      const statusEl = document.createElement('p')
-      statusEl.className = 'keep-status'
-      statusEl.setAttribute('role', 'status')
-      statusEl.setAttribute('aria-live', 'polite')
-      statusEl.textContent = statusText
-      installBtn.addEventListener('click', async () => {
-        installBtn.disabled = true
-        statusText = 'Opening install prompt...'
-        statusEl.textContent = statusText
-        const outcome = await controller.prompt()
-        installBtn.disabled = false
-        statusText = outcome === 'accepted' ? 'Pinned on this device.' : ''
-        buildPinCard()
-      }, { signal: abort.signal })
-      const orLabel = document.createElement('p')
-      orLabel.className = 'keep-or'
-      orLabel.textContent = 'Or pin manually:'
-      promptWrap.append(installBtn)
-      if (statusText) promptWrap.append(statusEl)
-      promptWrap.append(orLabel)
-      guideInner.append(promptWrap)
-    }
 
     const tabs = document.createElement('div')
     tabs.className = 'keep-tabs'
@@ -188,7 +227,7 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
       btn.type = 'button'
       btn.className = 'keep-tab'
       btn.dataset.tab = tab.id
-      btn.setAttribute('aria-pressed', String(tab.id === activeTab))
+      btn.setAttribute('aria-pressed', String(tab.id === currentTab))
       if (tab.id === detected) btn.dataset.detected = 'true'
       btn.textContent = tab.label
       btn.addEventListener('click', () => {
@@ -210,6 +249,15 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
     noteEl.className = 'keep-platform-note'
     noteEl.textContent = note
 
+    guideInner.append(tabs, list, noteEl)
+
+    if (showSafariCue && currentTab === 'ios') {
+      const safariCue = document.createElement('div')
+      safariCue.className = 'keep-safari-cue'
+      safariCue.innerHTML = `${DOWN_ARROW_CUE}<span>Tap <strong>Share</strong> in Safari's bar below, then <strong>Add to Home Screen</strong></span>`
+      guideInner.append(safariCue)
+    }
+
     const cross = document.createElement('div')
     cross.className = 'keep-cross-device'
 
@@ -217,22 +265,7 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
     copyBtn.type = 'button'
     copyBtn.className = 'keep-copy-btn'
     copyBtn.innerHTML = `${COPY_ICON}<span>Copy link</span>`
-    copyBtn.addEventListener('click', async () => {
-      let ok = false
-      try {
-        if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(appUrl)
-          ok = true
-        }
-      } catch {
-        ok = false
-      }
-      if (!ok) ok = copyFallback(appUrl)
-      const word = copyBtn.querySelector('span')!
-      word.textContent = ok ? 'Copied' : 'Copy unavailable'
-      clearTimeout(copyTimer)
-      copyTimer = window.setTimeout(() => { word.textContent = 'Copy link' }, 2000)
-    }, { signal: abort.signal })
+    wireCopyButton(copyBtn, appUrl, 'Copied', 'Copy link')
 
     const qrFold = document.createElement('details')
     qrFold.className = 'keep-qr-fold'
@@ -243,12 +276,15 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
     qrWrap.className = 'keep-qr-wrap'
     const ensureQr = () => {
       if (qrWrap.childElementCount > 0) return
+      const hint = document.createElement('p')
+      hint.className = 'keep-qr-hint'
+      hint.textContent = 'Pin on your phone in 10 seconds: scan with your camera'
       const svg = qrSvg(appUrl)
       svg.setAttribute('aria-label', 'Scan to open Mira on your phone')
       const cap = document.createElement('span')
       cap.className = 'keep-qr-caption'
       cap.textContent = appUrl
-      qrWrap.append(svg, cap)
+      qrWrap.append(hint, svg, cap)
     }
     if (qrOpened) ensureQr()
     qrFold.addEventListener('toggle', () => {
@@ -258,30 +294,100 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
     qrFold.append(qrSummary, qrWrap)
 
     cross.append(copyBtn, qrFold)
-    guideInner.append(tabs, list, noteEl, cross)
+    guideInner.append(cross)
+    return guideInner
+  }
+
+  const buildPinCard = () => {
+    const snap = controller.snapshot()
+    const detected = defaultGuideTab(snap.platform)
+    if (!activeTab) activeTab = detected
+    const installed = snap.standalone || snap.justInstalled
+    const appUrl = canonicalAppUrl()
+    const guideInner = buildGuideInner(detected, snap.platform, appUrl, !installed && snap.platform === 'ios-safari')
 
     pinCard.replaceChildren()
     const heading = document.createElement('h3')
     heading.id = 'keep-pin-heading'
     heading.textContent = 'Pin Mira to your device'
-    pinCard.append(heading)
+    pinCard.append(heading, buildPreviewStage())
 
     if (installed) {
       const badge = document.createElement('p')
       badge.className = 'keep-installed-badge'
-      badge.innerHTML = `${CHECK_ICON}<span>Pinned on this device</span>`
+      badge.innerHTML = `${CHECK_ICON}<span>Mira is on your home screen</span>`
       const installedCopy = document.createElement('p')
       installedCopy.className = 'keep-installed-note'
-      installedCopy.textContent = 'Mira is running as an installed app window with one-tap access from your dock or home screen.'
+      installedCopy.textContent = 'Mira is running in its own full-screen window with one-tap access from your home screen or dock.'
+      const shareWrap = document.createElement('div')
+      shareWrap.className = 'keep-prompt-wrap'
+      const shareBtn = document.createElement('button')
+      shareBtn.type = 'button'
+      shareBtn.className = 'keep-action-btn keep-share-btn'
+      shareBtn.innerHTML = `${SHARE_ICON}<span>Share Mira</span>`
+      wireShareButton(shareBtn, appUrl)
+      shareWrap.append(shareBtn)
       const otherFold = document.createElement('details')
       otherFold.className = 'keep-other-devices'
+      if (otherOpened) otherFold.open = true
+      otherFold.addEventListener('toggle', () => { otherOpened = otherFold.open }, { signal: abort.signal })
       const summary = document.createElement('summary')
       summary.innerHTML = `<span>Pin on another device</span>${ACCORDION_ARROW}`
       otherFold.append(summary, guideInner)
-      pinCard.append(badge, installedCopy, otherFold)
-    } else {
-      pinCard.append(guideInner)
+      pinCard.append(badge, installedCopy, shareWrap, otherFold)
+      return
     }
+
+    if (snap.inAppIos) {
+      const callout = document.createElement('div')
+      callout.className = 'keep-callout-inapp'
+      callout.innerHTML = '<p class="keep-callout-title">Open in Safari to pin</p><p class="keep-callout-text">In-app browsers block home screen pinning. Tap the browser menu and choose <strong>Open in Safari</strong>, or copy the link below.</p>'
+      const copySafariBtn = document.createElement('button')
+      copySafariBtn.type = 'button'
+      copySafariBtn.className = 'keep-action-btn keep-inapp-copy-btn'
+      copySafariBtn.innerHTML = `${COPY_ICON}<span>Copy link for Safari</span>`
+      wireCopyButton(copySafariBtn, appUrl, 'Copied for Safari', 'Copy link for Safari')
+      callout.append(copySafariBtn)
+      pinCard.append(callout, guideInner)
+      return
+    }
+
+    if (snap.canPrompt) {
+      const promptWrap = document.createElement('div')
+      promptWrap.className = 'keep-prompt-wrap'
+      const installBtn = document.createElement('button')
+      installBtn.type = 'button'
+      installBtn.className = 'keep-action-btn keep-install-btn'
+      installBtn.innerHTML = `${INSTALL_CUE}<span>Add Mira to Home Screen</span>`
+      const statusEl = document.createElement('p')
+      statusEl.className = 'keep-status'
+      statusEl.setAttribute('role', 'status')
+      statusEl.setAttribute('aria-live', 'polite')
+      statusEl.textContent = statusText
+      installBtn.addEventListener('click', async () => {
+        installBtn.disabled = true
+        statusText = 'Opening install prompt...'
+        statusEl.textContent = statusText
+        const outcome = await controller.prompt()
+        installBtn.disabled = false
+        statusText = outcome === 'accepted' ? 'Pinned on this device.' : ''
+        buildPinCard()
+      }, { signal: abort.signal })
+      promptWrap.append(installBtn)
+      if (statusText) promptWrap.append(statusEl)
+
+      const manualFold = document.createElement('details')
+      manualFold.className = 'keep-manual-fold'
+      if (manualOpened) manualFold.open = true
+      manualFold.addEventListener('toggle', () => { manualOpened = manualFold.open }, { signal: abort.signal })
+      const manualSummary = document.createElement('summary')
+      manualSummary.innerHTML = `<span>Manual steps or another device</span>${ACCORDION_ARROW}`
+      manualFold.append(manualSummary, guideInner)
+      pinCard.append(promptWrap, manualFold)
+      return
+    }
+
+    pinCard.append(guideInner)
   }
 
   buildPinCard()
@@ -290,7 +396,8 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
   return {
     refresh: () => buildPinCard(),
     dispose: () => {
-      clearTimeout(copyTimer)
+      for (const timer of labelTimers.values()) clearTimeout(timer)
+      labelTimers.clear()
       unsub()
       abort.abort()
     },

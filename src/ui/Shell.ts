@@ -77,6 +77,8 @@ import { MatchHud, type MatchState } from './MatchHud'
 import { aboutHtml, fillUpdates, githubReleasesHtml, showAboutTab, updatesSheetHtml, type AboutTab } from './updates/about'
 import { mountWelcome, WELCOME_WIDTH, type Welcome } from './welcome/welcome'
 import { KEEP_WIDTH, mountKeep, type KeepView } from './keep/keep'
+import { mountMobileNudge, type MobileNudgeView } from './keep/mobileNudge'
+import { isMobilePwaPlatform, pwaInstall } from './pwa/install'
 import { LobbySheet } from './LobbySheet'
 import { UpdateNotice } from './updates/UpdateNotice'
 import { rollPlayerName } from './data/names'
@@ -582,7 +584,7 @@ export class Shell implements System {
     this.lobbySettings = new LobbySettings(this.element, {
       quality: this.game.quality, host: this.hostControls, build,
       // The card and a sheet never show together: the card takes over from an open sheet.
-      opening: () => { for (const sheet of this.lobbySheets) sheet.close(false) },
+      opening: () => { for (const sheet of this.lobbySheets) sheet.close(false); this.mobileNudge?.sync() },
       canReplayOpening: () => !!this.galaxy && !this.playing && !this.dropping && this.panels.active === 'index' && levelNumber(graphicsLevel.value) > 0,
       replayOpening: mode => this.galaxy?.replayOpening(mode),
       hostSummary: () => this.hostControls.querySelector('.host-note')!.textContent ?? '', inRoom: () => { const net = hostControls(); return !!net && (net.isHost || canEditWorld()) }, cue: () => this.audio.cue('click'),
@@ -610,6 +612,7 @@ export class Shell implements System {
       this.lobbySettings.keep.classList.remove('is-current'); this.lobbySettings.keep.removeAttribute('aria-current')
       if (this.galaxy) { this.galaxy.markLift = 0; this.galaxy.worlds = 1 }
       if (this.galaxy && this.panels.active === 'index' && !this.playing) this.galaxy.backdrop = 1
+      this.mobileNudge?.sync()
     }
     // While the name rises to stand over an open sheet, the sheet follows it (LobbySheet).
     // (While the view eases to bring the name into view, Galaxy.frameName, the edges are where
@@ -711,7 +714,7 @@ export class Shell implements System {
     this.playWelcome = mountWelcome(aboutPane, { where: 'play' })
     // A newer live version: a banner in the lobby, a chip in the sidebar in play. What's new
     // opens Updates wherever the player is, and the lobby's Updates icon carries a quiet mark.
-    this.updateNotice = new UpdateNotice(() => this.showUpdates(), signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version) })
+    this.updateNotice = new UpdateNotice(() => this.showUpdates(), signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version); this.mobileNudge?.sync() })
     // With the galaxy, so it goes when a panel opens, play starts or the descent begins. It
     // sits just under the wordmark, and the galaxy leaves it that band (updateBand).
     this.element.querySelector('.galaxy-ui')!.prepend(this.updateNotice.banner)
@@ -762,6 +765,23 @@ export class Shell implements System {
     signal.addEventListener('abort', () => { unsubscribeInterface(); this.interfaceVeil.dispose() })
     mountScrollBoundaryFades(this.element, signal)
     this.glass(signal)
+    this.mobileNudge = mountMobileNudge(this.element.querySelector('.galaxy-ui')!, {
+      onOpenKeep: () => { this.audio.cue('click'); this.showLobbyKeep() },
+      isSuppressed: () => this.playing
+        || this.dropping
+        || this.savedEntering
+        || this.inviteOpen
+        || this.panels.active !== 'index'
+        || this.lobbySettings.isOpen
+        || this.lobbySheets.some(s => s.isOpen)
+        || !this.updateNotice.banner.hidden
+        || document.documentElement.dataset.opening === 'playing',
+    })
+    if (isMobilePwaPlatform(pwaInstall.snapshot().platform)) {
+      this.mobileNudgeTimer = setTimeout(() => {
+        if (!this.playing && this.menuVisible && !this.dropping) this.mobileNudge.notifyWorldReturn()
+      }, 15000)
+    }
     installTooltips(signal)
     trackFocusModality(signal)
     for (const slider of this.element.querySelectorAll<HTMLInputElement>('[data-param]')) slider.addEventListener('input', () => params.set(slider.dataset.param!, Number(slider.value)), { signal })
@@ -879,6 +899,7 @@ export class Shell implements System {
     this.joinOpener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined
     if (this.inviteFromGame) { this.releaseCursor(); this.game.input.suspended = true; this.game.input.mouseFire = false; this.touch.enabled = false }
     this.inviteOpen = true; this.overlay.inert = true; this.invite.show(); this.updateInvite()
+    this.mobileNudge.sync()
   }
   private aboutOpen = false
   private aboutOpener?: HTMLElement
@@ -918,6 +939,8 @@ export class Shell implements System {
   private readonly keepSheet: LobbySheet
   private lobbyWelcome?: Welcome
   private lobbyKeep?: KeepView
+  private readonly mobileNudge: MobileNudgeView
+  private mobileNudgeTimer?: ReturnType<typeof setTimeout>
   private readonly playWelcome: Welcome
   private readonly updatesSheet: LobbySheet
   private get lobbySheets(): LobbySheet[] { return [this.aboutSheet, this.keepSheet, this.updatesSheet] }
@@ -946,6 +969,7 @@ export class Shell implements System {
     const keep = this.lobbySettings.keep, isKeep = sheet === this.keepSheet
     keep.classList.toggle('is-current', isKeep); if (isKeep) keep.setAttribute('aria-current', 'true'); else keep.removeAttribute('aria-current')
     sheet.open(opener, !!current)
+    this.mobileNudge.sync()
   }
   openAbout(tab?: AboutTab): void {
     if (!this.playing || this.aboutOpen || this.inviteOpen || this.exitAsking || this.dropping) return
@@ -1000,6 +1024,7 @@ export class Shell implements System {
       else (document.activeElement as HTMLElement | null)?.blur()
     }
     this.joinOpener = undefined
+    this.mobileNudge.sync()
   }
   get vehicleKind(): VehicleChoice['vehicleKind'] { return this.choice.vehicleKind }
   get bodyColor(): string { return this.choice.bodyColor }
@@ -1138,7 +1163,9 @@ export class Shell implements System {
         this.galaxyFor(id)
         ;(this.element.querySelector<HTMLElement>('.galaxy-links button') ?? this.lobbySettings.about).focus({ preventScroll: true })
       }
+      this.mobileNudge.sync()
     })
+    this.mobileNudge.sync()
   }
   /**
    * Enter the world. From the lobby's own button (`descend`), with the galaxy up, the entry is
@@ -1241,6 +1268,7 @@ export class Shell implements System {
   get enteringSavedWorld(): boolean { return this.savedEntering }
   openMenu(panel = 'index'): void {
     if (!this.started) return
+    const fromPlay = !this.menuVisible
     this.closeAbout()
     this.lobbyAddress?.showLobby()
     if (this.exitAsking) { this.exitAsking = false; this.element.querySelector<HTMLElement>('.exit-confirm')!.hidden = true }
@@ -1249,6 +1277,8 @@ export class Shell implements System {
     this.game.input.suspended = true; this.game.input.mouseFire = false; this.game.input.poll(); this.touch.enabled = false
     this.audio.enabled = false; this.audio.setLobbyVisible(true); this.element.classList.remove('is-playing'); this.showPanel(panel)
     this.hidePlayControls()
+    if (fromPlay) this.mobileNudge.notifyWorldReturn()
+    else this.mobileNudge.sync()
   }
   /**
    * The in-play controls go with play: left attached, the Panels control rose over the lobby
@@ -1534,6 +1564,8 @@ export class Shell implements System {
     if (this.twins) { this.closeTwinChooser(); this.flatTwinPresence?.setActive(false) }
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
     this.lobbySettings.close(); for (const sheet of this.lobbySheets) sheet.close()
+    clearTimeout(this.mobileNudgeTimer); this.mobileNudgeTimer = undefined
+    this.mobileNudge.sync()
     this.game.input.suspended = false; this.touch.enabled = true; this.audio.enabled = true; this.audio.setLobbyVisible(false); this.paramPanel?.hide()
     this.element.classList.add('is-playing')
     this.element.querySelector<HTMLElement>('.shell-hud')!.hidden = false
@@ -2507,7 +2539,7 @@ export class Shell implements System {
     window.addEventListener('resize', () => { safeTopPx = -1 }, { signal: this.abort.signal })
     const brand = this.element.querySelector<HTMLElement>('.lobby-brand')!
     const nav = this.element.querySelector<HTMLElement>('.galaxy-links')!
-    const controls = [this.lobbySettings.dock, this.lobbySettings.versionDock, this.updateNotice.banner, nav]
+    const controls = [this.lobbySettings.dock, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav]
     let settings: HTMLElement | null = null, measureFrame = 0
     let space: CaptionSpace | undefined
     const measure = () => {
@@ -3559,6 +3591,7 @@ export class Shell implements System {
     if (document.documentElement.dataset.gfx !== gfx) document.documentElement.dataset.gfx = gfx
     if (!this.menuVisible) return
     this.lobbySettings.update()
+    this.mobileNudge.sync()
     const seed = this.element.querySelector<HTMLInputElement>('#world-seed')!
     if (document.activeElement !== seed && seed.dataset.dirty !== 'true') seed.value = String(worldSeed.value)
     const time = currentHour()
@@ -3597,7 +3630,7 @@ export class Shell implements System {
   }
   dispose(): void {
     this.sessionChatUnsubscribe?.()
-    this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
 }

@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  NUDGE_COOLDOWN_MS,
+  NUDGE_DISMISS_KEY,
   PwaInstallController,
   canonicalAppUrl,
   defaultGuideTab,
   detectPwaPlatform,
+  dismissMobileNudge,
+  isInAppIosBrowser,
+  isMobilePwaPlatform,
+  shouldShowMobileNudge,
 } from '../../src/ui/pwa/install'
 
 describe('PWA install detection', () => {
@@ -55,6 +61,72 @@ describe('PWA install detection', () => {
     expect(canonicalAppUrl('https://beta.mira.cc/v/26.12.1/?seed=7')).toBe('https://beta.mira.cc/')
     expect(canonicalAppUrl('not-a-url')).toBe('https://mira.cc/')
   })
+
+  it('identifies mobile PWA platforms and iOS in-app browsers accurately', () => {
+    expect(isMobilePwaPlatform('ios-safari')).toBe(true)
+    expect(isMobilePwaPlatform('ios-other')).toBe(true)
+    expect(isMobilePwaPlatform('android-chromium')).toBe(true)
+    expect(isMobilePwaPlatform('android-firefox')).toBe(true)
+    expect(isMobilePwaPlatform('macos-safari')).toBe(false)
+    expect(isMobilePwaPlatform('desktop-chromium')).toBe(false)
+    expect(isMobilePwaPlatform('desktop-firefox')).toBe(false)
+    expect(isMobilePwaPlatform('other')).toBe(false)
+
+    // iOS in-app browsers across social/search wrappers + bare WebKit without Safari/
+    for (const token of ['FBAN/FBIOS', 'FBAV/480.0', 'Instagram 357.0', 'Line/14.0', 'Twitter', 'LinkedInApp', 'Discord/250', 'MicroMessenger/8.0', 'Snapchat/13', 'TikTok 36.0', 'GSA/340.0']) {
+      const ua = `Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 ${token}`
+      expect(isInAppIosBrowser({ userAgent: ua }), token).toBe(true)
+      expect(detectPwaPlatform({ userAgent: ua }), token).toBe('ios-other')
+    }
+    expect(isInAppIosBrowser({
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+    })).toBe(true)
+
+    // Standalone browsers on iOS and non-iOS browsers are not flagged as in-app iOS
+    expect(isInAppIosBrowser({
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+    })).toBe(false)
+    expect(isInAppIosBrowser({
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1',
+    })).toBe(false)
+    expect(isInAppIosBrowser({
+      userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Instagram 357.0',
+    })).toBe(false)
+  })
+})
+
+describe('mobile PWA nudge cooldown and storage safety', () => {
+  it('enforces eligibility, 7-day dismissal cooldown, and graceful storage failure handling', () => {
+    const map = new Map<string, string>()
+    const store = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => { map.set(k, v) },
+    } as unknown as Storage
+
+    const iosSnap = { platform: 'ios-safari' as const, standalone: false, justInstalled: false }
+    const desktopSnap = { platform: 'desktop-chromium' as const, standalone: false, justInstalled: false }
+    const installedSnap = { platform: 'android-chromium' as const, standalone: true, justInstalled: false }
+    const justInstalledSnap = { platform: 'android-chromium' as const, standalone: false, justInstalled: true }
+
+    expect(shouldShowMobileNudge(iosSnap, store, 1_000_000)).toBe(true)
+    expect(shouldShowMobileNudge(desktopSnap, store, 1_000_000)).toBe(false)
+    expect(shouldShowMobileNudge(installedSnap, store, 1_000_000)).toBe(false)
+    expect(shouldShowMobileNudge(justInstalledSnap, store, 1_000_000)).toBe(false)
+
+    dismissMobileNudge(store, 1_000_000)
+    expect(map.get(NUDGE_DISMISS_KEY)).toBe('1000000')
+    expect(shouldShowMobileNudge(iosSnap, store, 1_000_000 + 60_000)).toBe(false)
+    expect(shouldShowMobileNudge(iosSnap, store, 1_000_000 + NUDGE_COOLDOWN_MS - 1)).toBe(false)
+    expect(shouldShowMobileNudge(iosSnap, store, 1_000_000 + NUDGE_COOLDOWN_MS)).toBe(true)
+
+    // Throwing storage never breaks callers
+    const brokenStore = {
+      getItem: () => { throw new Error('blocked') },
+      setItem: () => { throw new Error('quota') },
+    } as unknown as Storage
+    expect(() => dismissMobileNudge(brokenStore, 100)).not.toThrow()
+    expect(shouldShowMobileNudge(iosSnap, brokenStore, 100)).toBe(true)
+  })
 })
 
 describe('PwaInstallController', () => {
@@ -77,6 +149,8 @@ describe('PwaInstallController', () => {
 
     expect(ctrl.snapshot().canPrompt).toBe(false)
     expect(ctrl.snapshot().platform).toBe('desktop-chromium')
+    expect(ctrl.snapshot().isMobile).toBe(false)
+    expect(ctrl.snapshot().inAppIos).toBe(false)
     expect(await ctrl.prompt()).toBe('unavailable')
 
     // Dismissed prompt consumes the single-use event and leaves justInstalled false

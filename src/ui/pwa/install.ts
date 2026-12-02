@@ -31,18 +31,83 @@ export interface PwaInstallSnapshot {
   standalone: boolean
   canPrompt: boolean
   justInstalled: boolean
+  isMobile: boolean
+  inAppIos: boolean
 }
 
-const IOS_OTHER_BROWSER = /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo|FBAN|FBAV|Instagram|Line\/|Twitter|LinkedInApp/i
+const IOS_STANDALONE_BROWSER = /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/i
+const IOS_IN_APP_BROWSER = /FBAN|FBAV|Instagram|Line\/|Twitter|LinkedInApp|Discord|MicroMessenger|Snapchat|TikTok|GSA\//i
 const CHROMIUM_UA = /Chrome|Chromium|Edg|OPR|Brave|Vivaldi|Arc/i
 
-export function detectPwaPlatform(env: PwaEnv): PwaPlatform {
+export const NUDGE_DISMISS_KEY = 'mira.keep.nudgeDismissedAt'
+export const NUDGE_COOLDOWN_MS = 7 * 86400_000
+
+function isIosDevice(env: PwaEnv): boolean {
   const ua = env.userAgent ?? ''
   const plat = env.platform ?? ''
   const touch = env.maxTouchPoints ?? 0
-  const isIosDevice = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh|MacIntel/i.test(`${ua} ${plat}`) && touch > 1)
-  if (isIosDevice) {
-    if (IOS_OTHER_BROWSER.test(ua)) return 'ios-other'
+  return /iPhone|iPad|iPod/i.test(ua) || (/Macintosh|MacIntel/i.test(`${ua} ${plat}`) && touch > 1)
+}
+
+export function isMobilePwaPlatform(platform: PwaPlatform): boolean {
+  return platform === 'ios-safari' || platform === 'ios-other' || platform === 'android-chromium' || platform === 'android-firefox'
+}
+
+export function isInAppIosBrowser(env: PwaEnv): boolean {
+  if (!isIosDevice(env)) return false
+  const ua = env.userAgent ?? ''
+  if (IOS_IN_APP_BROWSER.test(ua)) return true
+  if (IOS_STANDALONE_BROWSER.test(ua)) return false
+  return /AppleWebKit/i.test(ua) && !/Safari\//i.test(ua)
+}
+
+function safeLocalStorage(): Storage | undefined {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function shouldShowMobileNudge(
+  snap: Pick<PwaInstallSnapshot, 'platform' | 'standalone' | 'justInstalled'>,
+  storage: Pick<Storage, 'getItem'> | undefined = safeLocalStorage(),
+  now = Date.now(),
+): boolean {
+  if (snap.standalone || snap.justInstalled) return false
+  if (!isMobilePwaPlatform(snap.platform)) return false
+  if (storage) {
+    try {
+      const raw = storage.getItem(NUDGE_DISMISS_KEY)
+      if (raw !== null && raw !== '') {
+        const dismissedAt = Number(raw)
+        if (Number.isFinite(dismissedAt) && now >= dismissedAt && now - dismissedAt < NUDGE_COOLDOWN_MS) {
+          return false
+        }
+      }
+    } catch {
+      // Storage access is optional in private browsing.
+    }
+  }
+  return true
+}
+
+export function dismissMobileNudge(
+  storage: Pick<Storage, 'setItem'> | undefined = safeLocalStorage(),
+  now = Date.now(),
+): void {
+  if (!storage) return
+  try {
+    storage.setItem(NUDGE_DISMISS_KEY, String(now))
+  } catch {
+    // Storage access is optional.
+  }
+}
+
+export function detectPwaPlatform(env: PwaEnv): PwaPlatform {
+  const ua = env.userAgent ?? ''
+  if (isIosDevice(env)) {
+    if (IOS_STANDALONE_BROWSER.test(ua) || IOS_IN_APP_BROWSER.test(ua)) return 'ios-other'
     return /Safari/i.test(ua) ? 'ios-safari' : 'ios-other'
   }
   if (/Android/i.test(ua)) {
@@ -129,17 +194,20 @@ export class PwaInstallController {
 
   snapshot(): PwaInstallSnapshot {
     const n = this.nav ?? (typeof navigator !== 'undefined' ? navigator : undefined)
-    const platform = detectPwaPlatform({
+    const env: PwaEnv = {
       userAgent: n?.userAgent ?? '',
       platform: n?.platform,
       maxTouchPoints: n?.maxTouchPoints,
-    })
+    }
+    const platform = detectPwaPlatform(env)
     return {
       platform,
       tab: defaultGuideTab(platform),
       standalone: isStandaloneDisplay(this.win, this.nav),
       canPrompt: this.deferredPrompt !== null,
       justInstalled: this.justInstalled,
+      isMobile: isMobilePwaPlatform(platform),
+      inAppIos: isInAppIosBrowser(env),
     }
   }
 
