@@ -148,7 +148,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     swatch: [0x262130, 0xff5a1a], body: { size: 0.8, heat: 0.9 },
     values: {
       ...planetWeather('obsidian'),
-      ...SKY_PRESETS['Violet dusk'], 'weather.cloudCoverage': 0.12, 'sun.timeOfDay': 16.3,
+      ...SKY_PRESETS['Violet dusk'], 'weather.cloudCoverage': 0.12, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.35,
       'terrain.kind': 0, 'terrain.look': 5, 'world.seaKind': 0, 'world.lavaAltitude': 0,
       'terrain.islandRadius': 800, 'terrain.coastWobble': 0.28,
       'terrain.volcanoHeight': 600, 'terrain.volcanoRadius': 330, 'terrain.calderaSize': 62,
@@ -202,7 +202,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     swatch: [0x8c8a3a, 0x4a5228], body: { size: 1.25, heat: 0.58 },
     values: {
       ...planetWeather('swamp'),
-      ...SKY_PRESETS['Mire green'], 'weather.cloudCoverage': 0.7, 'weather.fogDensity': 0.0011,
+      ...SKY_PRESETS['Mire green'], 'weather.cloudCoverage': 0.7, 'weather.fogDensity': 0.00067, 'world.atmosphere': 1.65,
       // Murky: a tenth of the bed's light is left after 6 m of water, not the clear default's 15 (#77).
       'water.clarity': 6,
       'terrain.kind': 1, 'terrain.look': 8, 'world.seaKind': 1, 'world.lavaAltitude': 0,

@@ -631,7 +631,7 @@ void main() {
       vec3 air = uAir[i].rgb;
       float toward = 0.3 + 0.7 * clamp(dot(normalize(-uWorld[i].xyz), normalize(oc + ray * (-b))) * 0.5 + 0.5, 0.0, 1.0);
       // Tint and strength add up, so where two halos overlap the colour blends, not switches.
-      float h = pow(clamp(1.0 - miss / (r * 0.14 * sqrt(uAir[i].w) + 1e-5), 0.0, 1.0), 2.5) * toward * 0.6 * min(uAir[i].w, 1.2); halo += h; haloTint += air * h;
+      float h = pow(clamp(1.0 - miss / (r * 0.14 * sqrt(uAir[i].w) + 1e-5), 0.0, 1.0), 2.5) * toward * 0.6 * min(uAir[i].w, 1.5); halo += h; haloTint += air * h;
       // The nearest halo on this ray is kept apart: it also shows over a world farther off.
       if (h > 0.0 && -b < haloNear) { haloNear = -b; haloFront = air * h; }
     }

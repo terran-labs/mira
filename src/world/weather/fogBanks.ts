@@ -64,7 +64,7 @@ export function createFogBanks(terrain: Terrain): FogBanks {
       // Lit by day: brighter than the haze while the sun is up, as the haze itself at night.
       const day = Math.min(1, Math.max(0, (sunY + 0.05) / 0.2))
       glow.value = 1 + FOG_BANK_GLOW * day * day * (3 - 2 * day)
-      const air = Math.max(0, Math.min(1, atmosphereValue()))
+      const air = Math.max(0, Math.min(2.5, atmosphereValue()))
       const strength = fogBanks.value * air * FOG_BANK_DENSITY
       const w = fogHourWeights(hour, fogAllDay.value)
       ;(weights.value as THREE.Vector2).set(strength * fogCoast.value * w.coast, strength * fogValley.value * w.valley)

@@ -39,6 +39,8 @@ export interface SkyParams {
   mieDirectionalG: number
   /** Brightness of the moonlit night sky, 0 for black. */
   nightBrightness: number
+  /** Atmospheric density multiplier (0 vacuum, 1 Earthlike, >1 dense). Defaults to 1. */
+  atmosphere?: number
 }
 
 export const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x))
@@ -94,14 +96,22 @@ export function nightAmount(sunY: number): number {
   return 1 - smoothstep(-0.2, 0.0, sunY)
 }
 
+/** Clamp atmospheric density multiplier to a finite non-negative range. */
+export function atmosphereOpticalScale(atmosphere = 1): number {
+  return Number.isFinite(atmosphere) ? Math.max(0, atmosphere) : 1
+}
+
 export function betaR(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
-  for (let i = 0; i < 3; i++) out[i] = Math.max(0, p.rayleighColor[i]) * 1e-6 * Math.max(0, p.rayleigh)
+  const air = atmosphereOpticalScale(p.atmosphere)
+  for (let i = 0; i < 3; i++) out[i] = Math.max(0, p.rayleighColor[i]) * 1e-6 * Math.max(0, p.rayleigh) * air
   return out
 }
 
 export function betaM(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
+  const a = atmosphereOpticalScale(p.atmosphere)
+  const mieAir = a <= 1 ? a : 1 + (a - 1) * 0.65
   const c = 0.2 * p.turbidity * 10e-18
-  for (let i = 0; i < 3; i++) out[i] = Math.max(0, 0.434 * c * MIE_CONST[i] * p.mieCoefficient)
+  for (let i = 0; i < 3; i++) out[i] = Math.max(0, 0.434 * c * MIE_CONST[i] * p.mieCoefficient) * mieAir
   return out
 }
 

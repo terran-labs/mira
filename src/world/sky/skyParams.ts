@@ -11,6 +11,7 @@
  * is where each visit to that planet starts.
  */
 import { defineParam } from '../../../shared/params'
+import { atmosphereValue } from '../weather/params'
 import type { SkyParams } from './skyMath'
 
 const w = 'world' as const
@@ -74,7 +75,7 @@ export const skyPresetPicker = defineParam({
 })
 
 const _sky: SkyParams = {
-  rayleighColor: [0, 0, 0], rayleigh: 1, turbidity: 2, mieCoefficient: 0.005, mieDirectionalG: 0.8, nightBrightness: 1,
+  rayleighColor: [0, 0, 0], rayleigh: 1, turbidity: 2, mieCoefficient: 0.005, mieDirectionalG: 0.8, nightBrightness: 1, atmosphere: 1,
 }
 /** Current scattering parameters as one object. Reuses storage, so copy if you keep it. */
 export function currentSkyParams(): SkyParams {
@@ -86,5 +87,6 @@ export function currentSkyParams(): SkyParams {
   _sky.mieCoefficient = skyMieCoefficient.value
   _sky.mieDirectionalG = skyMieDirectionalG.value
   _sky.nightBrightness = skyNightBrightness.value
+  _sky.atmosphere = Math.max(0, atmosphereValue())
   return _sky
 }

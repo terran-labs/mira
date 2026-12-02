@@ -1181,11 +1181,9 @@ export class MiraBuggy extends Vehicle {
       0.8,
     )
     const mis = this.motorInputSmoothed
-    const stallSpeed = 16
-    // The wings fly on air. The planet's own (world.atmosphere, 0 vacuum to 1 Earthlike) scales
-    // every aerodynamic effect below; on an airless world the buggy follows a ballistic arc
-    // with its wings out. At 1 nothing changes.
-    const air = THREE.MathUtils.clamp(atmosphereValue(), 0, 1)
+    const air = Math.max(0, atmosphereValue())
+    const stallSpeed = air > 1 ? 16 / air : 16
+    const aeroTorque = air <= 1 ? air : 1 + (air - 1) * 0.45
     const vel = ub.velocity
     const locVel = ub.inverseTransformDirectionUnity(vel, this.v1)
     const e = unityEulerAngles(q, this.euler)
@@ -1200,7 +1198,7 @@ export class MiraBuggy extends Vehicle {
         if (this.brakePower < 1) this.brakePower += dt * 0.15
         const m = -this.brakePower * 2 * air
         ub.addRelativeForce(locVel.x * m * 5, locVel.y * m * 100, locVel.z * 150 * m)
-        ub.addRelativeTorque((pitch + smoothed.y * -100) * -2 * air, smoothed.x * 280 * air, roll * -1 * air)
+        ub.addRelativeTorque((pitch + smoothed.y * -100) * -2 * aeroTorque, smoothed.x * 280 * aeroTorque, roll * -1 * aeroTorque)
       } else {
         // Standard flight, VB 411-434: velocity follows the nose.
         this.brakePower = 0
@@ -1221,7 +1219,7 @@ export class MiraBuggy extends Vehicle {
           // How far (radians) the wings may turn the motion toward the nose this step.
           const turn = model === 1 && this.wingTime < CATCH_TIME
             ? ((CATCH_START + (CATCH_END - CATCH_START) * (this.wingTime / CATCH_TIME) ** 2) / DEG) * dt
-            : model === 2 ? Math.min(GLIDE_LIFT * myVelocity, (GLIDE_G * 9.81) / Math.max(myVelocity, 1)) * dt : Infinity
+            : model === 2 ? Math.min(GLIDE_LIFT * Math.min(air, 2.5) * myVelocity, (GLIDE_G * 9.81) / Math.max(myVelocity, 1)) * dt : Infinity
           const dir = this.v3.copy(vel).normalize()
           const off = dir.angleTo(fwd)
           if (off <= turn) {
@@ -1239,28 +1237,28 @@ export class MiraBuggy extends Vehicle {
         }
         // Thinner air: the wings turn the motion only part of the way toward the nose.
         if (air < 1) ub.setVelocity(this.v2.copy(ub.velocity).lerp(vel, 1 - air))
-        ub.addRelativeTorqueAcceleration(mis * 10 * agility * air, 0, smoothed.x * -13 * agility * air, dt)
+        ub.addRelativeTorqueAcceleration(mis * 10 * agility * aeroTorque, 0, smoothed.x * -13 * agility * aeroTorque, dt)
       }
 
       // Dihedral, VB 436-451.
       if (Math.abs(smoothed.x) < 0.01 && (e.z < 90 || e.z > 270)) {
-        ub.addRelativeTorque(0, roll * -0.6 * air, e.z < 20 || e.z > 340 ? roll * -0.5 * air : 0)
+        ub.addRelativeTorque(0, roll * -0.6 * aeroTorque, e.z < 20 || e.z > 340 ? roll * -0.5 * aeroTorque : 0)
       } else if (Math.abs(smoothed.x) < 0.01) {
-        ub.addRelativeTorque(0, (e.z - 180) * 0.4 * air, 0)
+        ub.addRelativeTorque(0, (e.z - 180) * 0.4 * aeroTorque, 0)
       }
 
       // Lava thermals, VB 459-466: lift within 10 m above lava or sea.
       const liquid = this.liquidAt(ub.pos.x, ub.pos.z)
       const d = ub.pos.y - liquid
       if (ub.pos.y < seaLevel() + 10 && d >= 0 && d <= 10) {
-        ub.addForce(this.v2.set(0, (10 - d) * 40 * air, 0))
+        ub.addForce(this.v2.set(0, (10 - d) * 40 * Math.min(air, 2.0), 0))
       }
-      ub.angularDrag = 5
+      ub.angularDrag = 5 * (air > 1 ? 1 + (air - 1) * 0.35 : 1)
     } else {
       // Stalling, VB 474-479. `y + 0.5 * 100` is the source's precedence: y + 50.
       ub.angularDrag = 1
       ub.drag = (myVelocity / buggyFlightDrag.value) * 9 * air
-      ub.addRelativeTorque((smoothed.y + 0.5 * 100) * air, 0, smoothed.x * -30 * air)
+      ub.addRelativeTorque((smoothed.y + 0.5 * 100) * aeroTorque, 0, smoothed.x * -30 * aeroTorque)
     }
   }
 

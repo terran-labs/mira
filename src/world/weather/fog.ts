@@ -86,7 +86,7 @@ export function aerialWeights(out = new THREE.Vector3()): THREE.Vector3 {
 
 /** The aerial layer's extinction per metre at sea level now: 0 with weather.aerial 0 or no air. */
 export function aerialDensityNow(): number {
-  return AERIAL_DENSITY * aerial.value * Math.max(0, Math.min(1, atmosphereValue()))
+  return AERIAL_DENSITY * aerial.value * Math.max(0, atmosphereValue())
 }
 
 /** How much a gale (storminess 1) thickens and lifts the haze, beyond the calm values. */
@@ -95,7 +95,7 @@ export const STORM_LIFT = 0.3
 
 /** The haze numbers the shader uses now, from the sliders, storminess and the atmosphere. */
 export function hazeNow(out = { density: 0, height: 70, sea: 0 }): { density: number; height: number; sea: number } {
-  const air = Math.max(0, Math.min(1, atmosphereValue()))
+  const air = Math.max(0, atmosphereValue())
   const s = storminess.value
   out.density = air > 0 ? hazeDensity.value * air * (1 + STORM_THICKEN * s) : 0
   out.height = hazeHeight.value * (1 + STORM_LIFT * s)

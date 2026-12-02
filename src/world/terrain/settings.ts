@@ -73,11 +73,11 @@ export const terrainTreeCover = defineParam({
   ...P, id: 'terrain.treeCover', label: 'Plant cover (off: no worlds grow trees or cacti)', default: 0, min: 0, max: 1, step: 0.01,
 })
 /**
- * How much air the world has, 0 to 1. Read by the weather (wind force, wind sound, fog):
- * 1 is a full atmosphere, 0 is a vacuum with no wind, no wind sound and no fog (the Moon).
+ * How much air the world has, 0 to 3. Read by the sky, fog, wind, clouds and flight:
+ * 0 is a vacuum (the Moon), 1 is Earthlike, up to 3 is a dense atmosphere.
  */
 export const worldAtmosphere = defineParam({
-  id: 'world.atmosphere', label: 'Atmosphere (0 vacuum, 1 full)', group: 'World', scope: 'world', default: 1, min: 0, max: 1, step: 0.01,
+  id: 'world.atmosphere', label: 'Atmosphere (0 vacuum, 1 Earth, >1 dense)', group: 'World', scope: 'world', default: 1, min: 0, max: 3, step: 0.01,
 })
 /**
  * How roads are drawn: 0 as the planet's palette says (a made road on alpine worlds, worn

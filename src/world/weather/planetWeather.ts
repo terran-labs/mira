@@ -42,11 +42,11 @@ export const PLANET_WEATHER: Record<string, Record<string, ParamValue>> = {
   /** Pale winter crystal haze; sea smoke over the frozen sea. */
   ice: { ...haze(0.0015, 42, [0.78, 0.9, 1], 0.45), ...banks(0.8, 20, 1, 1) },
   /** Dark smoke over black glass. */
-  obsidian: { ...haze(0.002, 45, [0.45, 0.4, 0.52], 0.4), ...banks(0.2, 25, 0.6, 0.8) },
+  obsidian: { ...haze(0.00155, 45, [0.45, 0.4, 0.52], 0.4), ...banks(0.2, 25, 0.6, 0.8) },
   /** Ochre dust. */
   badlands: { ...haze(0.002, 45, [1, 0.7, 0.45], 0.45), ...banks(0.15, 20, 0.5, 0.8) },
   /** The Mire's warm green mist, thick and low over the water, there all day. */
-  swamp: { ...haze(0.0016, 30, [0.7, 0.9, 0.5], 0.5), ...banks(0.8, 15, 1, 1, 0.25) },
+  swamp: { ...haze(0.00095, 30, [0.7, 0.9, 0.5], 0.5), ...banks(0.48, 15, 1, 1, 0.25) },
   /** No air: no haze. */
   moon: { ...haze(0, 70, [1, 1, 1], 0), ...banks(0, 25, 0, 0) },
 }

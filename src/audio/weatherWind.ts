@@ -46,7 +46,7 @@ export function windVoice(airspeed: number, air: number) {
   const s = unit((airspeed - WIND_QUIET) / (WIND_LOUD - WIND_QUIET))
   return {
     level: unit(air) * s ** 1.5,
-    body: 160 + 2600 * s ** 1.2,
+    body: (160 + 2600 * s ** 1.2) / (1 + Math.max(0, air - 1) * 0.25),
     whistle: 320 + 1300 * s,
     whistleLevel: 0.3 * s * s,
   }

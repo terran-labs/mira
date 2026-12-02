@@ -54,9 +54,12 @@ export const nightClouds = defineParam({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
+/** Maximum atmosphere density multiplier supported by `world.atmosphere`. */
+export const MAX_ATMOSPHERE = 3
+
 /**
- * The planet's air, 0 vacuum to 1. Terrain Lab registers `world.atmosphere`; until that is
- * on trunk this reads as 1, Earthlike.
+ * The planet's air, 0 vacuum to MAX_ATMOSPHERE dense (1 Earthlike). Terrain Lab
+ * registers `world.atmosphere`; until that is on trunk this reads as 1, Earthlike.
  */
 export function atmosphereValue(): number {
   const v = params.get('world.atmosphere')?.value

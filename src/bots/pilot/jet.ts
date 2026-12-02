@@ -22,9 +22,10 @@
 import * as THREE from 'three/webgpu'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
-import { hoverRightingTorque, jetControlResponse, jetDrag, jetFlightThrust, jetHoverYaw, jetLift, jetSteer } from '../../vehicles/Jet'
+import { hoverRightingTorque, jetControlResponse, jetDrag, jetFlightThrust, jetHoverYaw, jetLift, jetStall, jetSteer } from '../../vehicles/Jet'
 import { FIXED_DT } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
+import { atmosphereValue } from '../../world/weather/params'
 import { jetCruiseSpeed } from '../params'
 import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
 
@@ -81,14 +82,14 @@ const HOVER_ANGULAR_DRAG = 2
 /** Forward flight torque per unit input at full authority (Jet.ts: mass x jet.steer x .2 or .75 x jet.controlResponse), read live. */
 const flightPitchTorque = () => 200 * jetSteer.value * .2 * jetControlResponse.value
 const flightRollTorque = () => 200 * jetSteer.value * .75 * jetControlResponse.value
-/** Lift per (m/s)^2 per unit of angle of attack near sea level: jet.lift * 1.225 * 15, read live. */
-const liftPerV2 = () => jetLift.value * 1.225 * 15
+/** Lift per (m/s)^2 per unit of angle of attack near sea level: jet.lift * 1.225 * air * 15, read live. */
+const liftPerV2 = () => jetLift.value * 1.225 * Math.max(0.15, atmosphereValue()) * 15
 /** Body origin height when resting on the deployed landing gear, at the jet's design size. */
 const GEAR_HEIGHT_AT_DESIGN = 1.3
 const DEG = Math.PI / 180
 const clamp = THREE.MathUtils.clamp
-/** Air density at a height, as Jet.ts reads it (the world's own air scaling aside). */
-const density = (y: number) => (y < 15240 ? THREE.MathUtils.lerp(1.225, .18756, Math.max(0, y) / 15240) : .18756)
+/** Air density at a height, matching Jet.ts including the planet's `world.atmosphere`. */
+const density = (y: number) => (y < 15240 ? THREE.MathUtils.lerp(1.225, .18756, Math.max(0, y) / 15240) : .18756) * Math.max(0, atmosphereValue())
 const stability = new THREE.Vector3()
 
 /** Positive means turn right. Forward is -Z; positive rotation about +Y turns left. */
@@ -378,7 +379,10 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const e = qWant.premultiply(inv)
     if (e.w < 0) { e.x = -e.x; e.y = -e.y; e.z = -e.z; e.w = -e.w }
     localSpin.copy(angvel).applyQuaternion(inv)
-    const authority = clamp(speed / 20 * .7, .05, 1)
+    const air = Math.max(0, atmosphereValue())
+    const effStall = air > 1 ? jetStall.value / Math.sqrt(air) : jetStall.value
+    const airFactor = Math.max(0.25, density(pos.y) / 1.225)
+    const authority = clamp((speed / effStall) * .7, .05, 1) * airFactor
     // Local torque from inputs (Jet.ts flight): x axis -y * pitch torque, z axis -x * roll torque.
     torque.set(2 * e.x * 3 - localSpin.x * 1.5, 0, 2 * e.z * 5 - localSpin.z * 1.5)
     applyInertia(torque)

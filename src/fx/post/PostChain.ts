@@ -458,7 +458,7 @@ export class PostChain {
     u.flare.value = P.postFlare.value * fade * dry * (0.25 + 0.75 * lowSunAmount(this.sun.sunDirection.y))
     // The glare's disc reading is only redrawn while the sun is lit (below), so it fades with
     // the same visibility the shafts use and is never read stale.
-    const air = this.sun.clouds ? Math.min(1, Math.max(0, this.sun.clouds.atmosphere)) : 1
+    const air = this.sun.clouds ? Math.min(1.5, Math.max(0, this.sun.clouds.atmosphere)) : 1
     u.glare.value = P.postSunGlare.value * air * fade * dry * this.screenFade * smooth01(0.001, 0.05, sunVis)
     u.glareReach.value = P.postSunGlareReach.value
     const g = gradeFor(lookForKind(params.get('terrain.kind')?.value), P.postLook.value, { contrast: P.postContrast.value, saturation: P.postSaturation.value, warmth: P.postWarmth.value }, this.grade)

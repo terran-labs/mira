@@ -470,16 +470,18 @@ export class Jet extends Vehicle {
       this.body.addForce(this.vBuf5.copy(up).multiplyScalar(input.z*2*weight),true)
       this.body.addTorque(hoverRightingTorque(up,mass,RIGHTING_SCRATCH),true)
       torque(input.y*mass*4,clamp(input.x+input.w,-1,1)*mass*jetHoverYaw.value,-input.x*mass*4)
-      drag=jetHoverDrag.value*speed*(this.input.brakes?7:1)
+      const hoverAir=Math.max(0,atmosphereValue())
+      drag=jetHoverDrag.value*speed*(this.input.brakes?7:1)*(hoverAir>1?1+(hoverAir-1)*0.45:1)
       angularDrag=this.input.brakes?10:2
     }else{
       // VhiclJet.cs 151-159 preserves the original clamped two-piece atmosphere and stall curves.
-      // That curve is Earth's; the planet's own air (world.atmosphere, 0 vacuum to 1 Earthlike)
-      // scales it, so lift, drag and control surfaces all fade out on an airless world.
-      const air=clamp(atmosphereValue(),0,1)
+      // That curve is Earth's; the planet's own air (world.atmosphere, 0 vacuum to 1 Earthlike, >1 dense)
+      // scales it, so lift, drag and control surfaces scale with air density across thin and dense worlds.
+      const air=Math.max(0,atmosphereValue())
       this.atmosDensity=(position.y<15240?lerp(1.225,.18756,position.y/15240):lerp(.18756,.017102,position.y/30480))*air
+      const effStall=air>1?jetStall.value/Math.sqrt(air):jetStall.value
       const aoa=speed>1e-8?local.y/speed:0
-      this.stallFactor=speed<jetStall.value?lerp(1,0,((speed-jetStall.value*.8)/jetStall.value)*10):clamp(Math.abs(aoa)-.65-this.vectorShare()*JET_VECTOR_STALL_EASE,0,.1)*10
+      this.stallFactor=speed<effStall?lerp(1,0,((speed-effStall*.8)/effStall)*10):clamp(Math.abs(aoa)-.65-this.vectorShare()*JET_VECTOR_STALL_EASE,0,.1)*10
       const thrustPitch=-vector.y*lerp(20,5,speed/(jetStall.value*5))*Math.PI/180
       const thrustYaw=(-vector.x+clamp(-local.x*(vector.w===0?1:.5),-10,10)-vector.w*15)*Math.PI/180
       // Mirror Unity's local quaternion: axial X and Y signs reverse in our frame.
@@ -495,8 +497,8 @@ export class Jet extends Vehicle {
       // pitches and rolls in a vacuum. They are off at full atmosphere: Earthlike flight is unchanged.
       // The original reversed the control surfaces when moving backwards (locvel.z > 0 ? 1 : -1);
       // with the jet flying tail-first that turned every input around. They act one way only.
-      const airAuthority=lerp(0,1,speed/jetStall.value*.7)*this.atmosDensity
-      const authority=airAuthority+(1-air)*JET_THRUSTER_AUTHORITY
+      const airAuthority=lerp(0,1,(speed/effStall)*.7)*this.atmosDensity
+      const authority=airAuthority+Math.max(0,1-air)*JET_THRUSTER_AUTHORITY
       torque(input.y*mass*jetSteer.value*.2*authority,0,-input.x*mass*jetSteer.value*.75*authority)
       this.vectorPitch(q,inv,throttle,mass)
       this.stabilise(local,speed,airAuthority,input.x,mass,weight,velocity,up,q,inv,throttle)
@@ -511,7 +513,10 @@ export class Jet extends Vehicle {
         drag=speed*lerp(jetDrag.value,jetDrag.value*5,angle/90)*this.atmosDensity
       }else{
         // VhiclJet.cs 208 is VelocityChange, so it is deliberately not multiplied by dt.
-        const dv=this.vBuf5.set(-local.x*3,-local.y*3,-local.z).multiplyScalar(jetDrag.value*this.atmosDensity*(this.input.brakes?5:1)).applyQuaternion(q)
+        const k=jetDrag.value*this.atmosDensity*(this.input.brakes?5:1)
+        const lat=Math.min(.85,k*3)
+        const fwd=Math.min(.85,k)
+        const dv=this.vBuf5.set(-local.x*lat,-local.y*lat,-local.z*fwd).applyQuaternion(q)
         this.body.applyImpulse(dv.multiplyScalar(mass),true)
       }
     }
@@ -561,7 +566,10 @@ export class Jet extends Vehicle {
     const q=this.qBuf.copy(this.body.rotation()),inv=this.invQ.copy(q).invert()
     const local=this.vBuf5.copy(this.body.linvel()).applyQuaternion(inv),speed=local.length()
     const mass=this.body.mass(),density=this.atmosDensity/1.225
-    const airAuthority=lerp(0,1,speed/jetStall.value*.7)*this.atmosDensity
+    const air=Math.max(0,atmosphereValue())
+    const effStall=air>1?jetStall.value/Math.sqrt(air):jetStall.value
+    const airAuthority=lerp(0,1,(speed/effStall)*.7)*this.atmosDensity
+    const dampAuth=Math.min(airAuthority,3.2)
     const w=this.vBuf6.copy(this.body.angvel()).applyQuaternion(inv)
     // Weathervane: nose toward the airflow. Pitch error is the flow's angle above the nose
     // (negative when nose is pitched up for positive lift), yaw error its angle to the right;
@@ -570,14 +578,14 @@ export class Jet extends Vehicle {
     // ([-0.3, +0.05] rad, VhiclJet.cs 178: lift grows to 0.3), so positive-AoA turns keep
     // their lift and only a stall or worse is pulled back.
     if(speed>1){
-      const vane=jetWeathervane.value*mass*Math.min(1,(speed/jetStall.value)**2)*density
+      const vane=jetWeathervane.value*mass*Math.min(1,(speed/effStall)**2)*density
       const pitchError=Math.atan2(local.y,-local.z)
       out.x+=vane*(pitchError-clamp(pitchError,-JET_LIFT_BAND_ABOVE,JET_LIFT_BAND_BELOW))
       out.y-=vane*Math.atan2(local.x,-local.z)
     }
-    // Rate damping, scaled like the control surfaces.
-    out.x-=jetPitchDamping.value*mass*w.x*airAuthority
-    out.z-=jetRollDamping.value*mass*w.z*airAuthority
+    // Rate damping, scaled like the control surfaces (capped so Euler step stays stable in dense air).
+    out.x-=jetPitchDamping.value*mass*w.x*dampAuth
+    out.z-=jetRollDamping.value*mass*w.z*dampAuth
     // Wings level when no roll is held: right wing up (right.y > 0) rolls back down.
     if(Math.abs(this.smoothed.x*jetControlResponse.value)<.05){
       const right=this.vBuf5.set(1,0,0).applyQuaternion(q)

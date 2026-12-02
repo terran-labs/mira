@@ -227,7 +227,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const fogAway = live(new THREE.Vector3(), () => fogState.away)
   const fogSide = live(new THREE.Vector3(), () => fogState.side)
   const fogSunXZ = live(new THREE.Vector2(1, 0), () => fogState.sunXZ)
-  const fogDensityU = live(fogState.density, () => fogState.density)
+  const fogDensityU = live(fogState.density, () => fogState.density * Math.max(0, atmosphereValue()))
   const fogLobe = live(FOG_LOBE_DAY, () => fogState.lobe)
   const view = normalize((positionWorld as N).sub(cameraPosition)) as N
   // How far the view ray points toward the sun's bearing. The horizontal part of the unit
@@ -304,7 +304,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     get elevation() { return sky.cloudElevation.value },
     get speed() { return sky.cloudSpeed.value },
     offset: { get x() { return sky.cloudOffset.value.x }, get y() { return sky.cloudOffset.value.y } },
-    get atmosphere() { return Math.max(0, Math.min(1, atmosphereValue())) },
+    get atmosphere() { return Math.max(0, Math.min(2.2, atmosphereValue())) },
     get worldSize() { return _terrain.size },
   }
 
@@ -417,7 +417,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
 
     // The sky's horizon haze band (src/world/weather/haze.ts): the same haze and the same
     // colour the land fades into, so the planet's edge melts into the sky.
-    const hz = sky.haze, h = hazeNow(skyHazeState), air = Math.max(0, Math.min(1, atmosphereValue())), aer = aerialDensityNow()
+    const hz = sky.haze, h = hazeNow(skyHazeState), air = Math.max(0, atmosphereValue()), aer = aerialDensityNow()
     hz.strength.value = (h.density > 0 || fogState.density * air > 0 || aer > 0) ? horizonHaze.value : 0
     hz.density.value = h.density
     hz.height.value = h.height

@@ -13,17 +13,17 @@ import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { AERIAL_HEIGHT, aerialDensityNow, hazeDepth, hazeNow } from '../../src/world/weather/fog'
 import { skyHazeDepthCpu } from '../../src/world/weather/haze'
 import { FOG_BANK_DENSITY, FOG_DAWN, fogAllDay, fogBanks, fogCoast, fogHourWeights, fogValley } from '../../src/world/weather/fogMap'
-import { storminess } from '../../src/world/weather/params'
+import { atmosphereValue, storminess } from '../../src/world/weather/params'
 
 afterEach(() => { applyPlanet('volcanic', 1, { source: 'preset' }); params.set(storminess.def.id, storminess.def.default) })
 
 /** Distance (m) at which a target at the eye's height keeps `contrast` of itself, looking level, at `hour` at the densest point of a fog bank. */
 function visible(contrast: number, eye: number, hour: number): number {
   const h = hazeNow(), a = { density: aerialDensityNow(), height: AERIAL_HEIGHT, sea: h.sea }
-  const fog = Number(params.get('weather.fogDensity')?.value ?? 0)
+  const fog = Number(params.get('weather.fogDensity')?.value ?? 0) * Math.max(0, atmosphereValue())
   const w = fogHourWeights(hour, fogAllDay.value)
   // The worst fog bank: a cell at full density, at the bank's floor.
-  const bank = FOG_BANK_DENSITY * fogBanks.value * Math.max(fogCoast.value * w.coast, fogValley.value * w.valley)
+  const bank = FOG_BANK_DENSITY * Math.min(2.5, Math.max(0, atmosphereValue())) * fogBanks.value * Math.max(fogCoast.value * w.coast, fogValley.value * w.valley)
   const at = { x: 0, y: h.sea + eye, z: 0 }
   let L = 1
   while (L < 20000) {
