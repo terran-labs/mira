@@ -86,3 +86,17 @@ export function easeWake(shown: number, target: number, dt: number): number {
   // Settle at the ends: a sunk vehicle's wake is exactly none, not a vanishing trace of one.
   return next < .01 ? 0 : next > .99 ? 1 : next
 }
+
+/** Scattered skylight persists through twilight. Direct beams need the sun above the horizon. */
+export function underwaterLighting(sunY: number, nightFloor: number) {
+  const ramp = (t: number) => { const x = Math.max(0, Math.min(1, t)); return x * x * (3 - 2 * x) }
+  return {
+    ambient: nightFloor + (1 - nightFloor) * ramp((sunY + 0.1) / 0.45),
+    direct: ramp(sunY / 0.12),
+  }
+}
+
+/** Depth at which the caustic network reaches full strength from each side of the surface. */
+export function causticDepthRange(beachDepth: number) {
+  return { above: Math.max(0.6, beachDepth), submerged: 0.6 }
+}

@@ -13,6 +13,7 @@
  *    glow, because Preetham's sky goes black two degrees after sunset.
  *  - The ratio betaTheta / beta is guarded so zeroing every channel cannot produce NaN.
  */
+import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
 import { BackSide, BoxGeometry, Mesh, NodeMaterial, Vector2, Vector3, type Camera } from 'three/webgpu'
 import {
@@ -229,6 +230,7 @@ export class AlienSkyMesh extends Mesh {
 
   /** Camera-only water attenuation. The shared PMREM proxy uses other cameras. */
   underwaterCamera: Camera | null = null
+  readonly underwaterShaftState = uniform(new Vector2()).setGroup(renderGroup).onRenderUpdate((): Vector2 => this.underwaterShaftState.value)
   underwaterAmount = 0
   private readonly underwaterColor = new Vector3(.018, .16, .21)
   readonly underwaterTint = uniform(this.underwaterColor).setGroup(renderGroup).onRenderUpdate(() => this.underwaterColor)
@@ -366,7 +368,18 @@ export class AlienSkyMesh extends Mesh {
       // The medium this pixel is seen from: per pixel at the sea's surface (water/drawnSurface.ts),
       // so the sky below the waterline on the lens takes the water's colour and above it does not.
       const overheadClear = float(1.0).sub(smoothstep(0.45, 0.72, direction.y).mul(0.65))
-      return vec4(mix(max(texColor, vec3(0.0)), this.underwaterTint, mediumHere(this.underwaterMix).mul(overheadClear)), 1.0)
+      const medium = mediumHere(this.underwaterMix)
+      const water = this.underwaterTint.toVar()
+      If(medium.greaterThan(0).and(this.underwaterShaftState.y.greaterThan(0)), () => {
+        const level = this.underwaterShaftState.x
+        const reach = float(SHAFT_REACH).toVar()
+        If(direction.y.greaterThan(0), () => {
+          reach.assign(level.sub(cameraPosition.y).max(0).div(direction.y).min(SHAFT_REACH))
+        })
+        const shafts = underwaterShafts(direction, reach, level, sunDir, this.underwaterShaftState.y)
+        water.addAssign(this.underwaterTint.mul(shafts))
+      })
+      return vec4(mix(max(texColor, vec3(0.0)), water, medium.mul(overheadClear)), 1.0)
     })()
 
     material.side = BackSide

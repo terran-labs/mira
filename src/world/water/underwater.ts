@@ -34,9 +34,10 @@ import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
 import { cameraInWater, liquidDaylight } from './daylight'
 import { LENS_BAND, drawnSeaNearNow, lensBlend, lensNearSeaNow, mediumHere, setLensCamera, setLensPlane, waterSplitView } from './drawnSurface'
-import { waterClarity } from './params'
+import { underwaterShafts } from './shafts'
+import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
-import { UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp } from './waterEffectsMath'
+import { UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
 
 export const waterUnderwater = defineParam<boolean>({ id: 'water.underwater', label: 'Underwater camera', group: 'Water', scope: 'client', default: true })
 /** How much light there is under water. 1 ships; the floor with depth holds at any setting. */
@@ -63,7 +64,7 @@ const medium: CameraMedium = { kind: null, depth: 0, amount: 0 }
 export function cameraMedium(): Readonly<CameraMedium> { return medium }
 
 /** Narrow seam on AlienSkyMesh: see src/world/sky/AlienSkyMesh.ts. */
-interface SkySeam { underwaterCamera: T.Camera | null; underwaterAmount: number; underwaterTint: { value: T.Vector3 }; sunDirection?: { value: T.Vector3 } }
+interface SkySeam { underwaterCamera: T.Camera | null; underwaterAmount: number; underwaterTint: { value: T.Vector3 }; underwaterShaftState?: { value: T.Vector2 }; sunDirection?: { value: T.Vector3 } }
 interface LightState { light: T.Light; before: number; applied: number }
 
 const srgbToLinear = (hex: number): [number, number, number] => {
@@ -121,6 +122,11 @@ export class Underwater {
     this.savedFog = game.scene.fogNode
     const air = (this.savedFog ?? output) as T.Node<'vec4'>
     const { tint, extinction, blend, lava, causticLevel, causticGain, sunDirection, seaHue, columnLoss, pixelTransmission } = this
+    const depths = new T.Vector2()
+    const causticDepth = uniform(depths).setGroup(renderGroup).onRenderUpdate(() => {
+      const range = causticDepthRange(waterCausticDepth.value)
+      return depths.set(range.above, range.submerged)
+    })
     this.fogNode = Fn(() => {
       const p = positionWorld
       // The medium this pixel is seen from: the lens-wide blend, or per pixel at the near plane
@@ -128,15 +134,14 @@ export class Underwater {
       // exactly where the drawn water does.
       const here = mediumHere(blend).toVar()
       const distance = positionView.length()
-      const sunUp = smoothstep(0.0, 0.3, sunDirection.y)
       // Caustics: where light focused by the waves above lands. The zero crossings of a sum
       // of three warped travelling sines form a network of thin bright curves, like the real
       // pattern, for six sines a pixel. They fade with depth and are strongest just under the
       // surface, and are lit by the sun only.
       const below = causticLevel.sub(p.y)
-      const near = smoothstep(0.05, 0.6, below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(40, 160, distance)))
+      const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(40, 160, distance)))
       const caustic = float(0).toVar()
-      If(near.mul(causticGain).mul(sunUp).greaterThan(0.002), () => {
+      If(near.mul(causticGain).greaterThan(0.002), () => {
         const q = p.xz.mul(0.55)
         const t = time.mul(0.9)
         const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
@@ -145,7 +150,7 @@ export class Underwater {
         const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs()))
         // A slow second pattern dims and brightens the network so it never reads as a grid.
         const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
-        caustic.assign(lines.mul(lines).mul(patch).mul(near).mul(causticGain).mul(sunUp).mul(1.8))
+        caustic.assign(lines.mul(lines).mul(patch).mul(near).mul(causticGain).mul(1.8))
       })
       // At a surface the lights are not dimmed for the whole frame: the pixels below the line
       // take the water's transmission here (1 elsewhere, where the lights carry it).
@@ -172,22 +177,8 @@ export class Underwater {
         // Water: the object's colour, absorbed toward the water's hue, then in-scattered light.
         const hue = tint.div(tint.r.max(tint.g).max(tint.b).max(1e-4))
         const absorbed = lit.mul(mix(hue, vec3(1), kept))
-        // Shafts: sample the light pattern a few times along the sight line, each where the
-        // sun's ray through it crossed the surface. Strongest looking toward the sun.
-        const shafts = float(0).toVar()
-        If(causticGain.mul(sunUp).greaterThan(0.01).and(lava.lessThan(0.5)), () => {
-          const slant = sunDirection.xz.div(sunDirection.y.max(0.25)).mul(0.75)
-          const reach = waterDist.min(28)
-          for (const f of [0.15, 0.35, 0.6, 0.9]) {
-            const at = cameraPosition.add(view.mul(reach.mul(f)))
-            const uvS = at.xz.add(slant.mul(causticLevel.sub(at.y).max(0))).mul(0.12)
-            const band = sin(uvS.x.mul(2.3).add(time.mul(0.25))).mul(sin(uvS.y.mul(1.7).sub(time.mul(0.2)))).add(sin(uvS.x.add(uvS.y).mul(3.1).add(time.mul(0.33))).mul(0.5))
-            shafts.addAssign(smoothstep(0.35, 1.2, band).mul(0.25))
-          }
-          const toward = view.dot(normalize(vec3(sunDirection.x.negate().mul(0.75), sunDirection.y.max(0.25), sunDirection.z.negate().mul(0.75))).negate()).mul(0.5).add(0.5)
-          shafts.assign(shafts.mul(causticGain).mul(sunUp).mul(toward.mul(0.7).add(0.3)).mul(float(1).sub(kept)))
-        })
-        const water = mix(tint.mul(shafts.mul(1.8).add(1)), absorbed, kept)
+        const shafts = underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava)))
+        const water = mix(tint, absorbed, kept).add(tint.mul(shafts))
         // Lava: incandescent all round, cells of brighter melt drifting through it and darker
         // crust tumbling past, brightest looking up toward the surface. Skip 3D noise on normal water pixels.
         const mediumColor = water.toVar()
@@ -276,14 +267,13 @@ export class Underwater {
     cameraInWater.value = wet && kind === 'water' ? 1 : 0
 
     const sky = this.findSky()
-    // The same night ramp as the vehicles' (nightReadability.ts), from the sun's height.
     const sunY = sky?.sunDirection?.value?.y ?? 1
-    const night = Math.min(1, Math.max(0, (0.08 - sunY) / 0.18))
+    const lighting = underwaterLighting(sunY, waterNightLight.value)
     if (sky?.sunDirection?.value) this.sunDirection.value.copy(sky.sunDirection.value)
     this.planetColours()
     this.settings.brightness = waterUnderBrightness.value
     this.settings.visibility = waterUnderVisibility.value
-    this.settings.daylight = 1 - 0.7 * night
+    this.settings.daylight = lighting.ambient
     liquidDaylight.value = this.settings.daylight
     const look = underwaterLook(Math.max(0, Number.isFinite(depth) ? depth : 0), this.settings)
     // At a lava surface the pixels below the line see lava even while the lens centre is above it.
@@ -311,7 +301,8 @@ export class Underwater {
     } else {
       setWaterSplitSurface(false, -1e9, false)
     }
-    this.causticGain.value = waterCaustics.value * (1 - night)
+    this.causticGain.value = waterCaustics.value * lighting.direct
+    sky?.underwaterShaftState?.value.set(this.causticLevel.value, this.lava.value ? 0 : this.causticGain.value)
     const [r, g, b] = this.settings.shallow, peak = Math.max(r, g, b, 1e-4)
     this.seaHue.value.set(r / peak, g / peak, b / peak)
     this.columnLoss.value = 2.3 / Math.max(1, waterClarity.value)
@@ -321,7 +312,7 @@ export class Underwater {
     this.pixelTransmission.value = perPixel && this.lava.value === 0 ? look.transmission : 1
     if (perPixel || this.blend.value === 0 || this.lava.value === 1) return
     const scene = this.game.scene
-    const transmission = 1 + (look.transmission - 1) * this.blend.value
+    const transmission = 1 + (look.transmission * lighting.ambient - 1) * this.blend.value
     this.savedEnvironment = scene.environmentIntensity
     this.appliedEnvironment = this.savedEnvironment * transmission
     scene.environmentIntensity = this.appliedEnvironment

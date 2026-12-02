@@ -1,5 +1,5 @@
 /**
- * How much daylight falls on liquids, 1 at noon down to 0.3 at night: one render-group uniform
+ * How much daylight falls on liquids, from the night ambient setting to 1 in daylight: one render-group uniform
  * that water surfaces seen from below and splashes multiply their self-lit colours by, since
  * those are unlit and would otherwise glow at night. Set once a frame by `Underwater.update`.
  */

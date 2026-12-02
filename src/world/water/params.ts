@@ -139,3 +139,13 @@ export function applyWaterQuery(search: string = typeof location === 'undefined'
     'world.seaKind': 1, 'terrain.fords': 1, 'water.sinking': true, 'water.underwater': true, 'water.ripples': true, 'water.spray': true,
   })) params.set(id, value, 'local')
 }
+
+export const waterNightLight = defineParam({
+  ...P, id: 'water.nightLight', label: 'Underwater night ambient', default: 0.025, min: 0, max: 0.3, step: 0.005,
+})
+export const waterShaftGain = defineParam({
+  ...P, id: 'water.shaftGain', label: 'Underwater sun shafts', default: 3.5, min: 0, max: 8, step: 0.1,
+})
+export const waterCausticDepth = defineParam({
+  ...P, id: 'water.causticDepth', label: 'Depth for full beach caustics (m)', default: 4, min: 0.6, max: 12, step: 0.1,
+})
