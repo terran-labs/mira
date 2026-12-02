@@ -56,6 +56,15 @@ export interface TerrainSummit {
   lake: { radius: number; surface: number } | null
 }
 
+/** Static landmark/pier obstacle footprint used for ground steering and aircraft clearance. */
+export interface TerrainStaticObstacle {
+  x: number
+  z: number
+  radius: number
+  topY: number
+  airOnly?: boolean
+}
+
 /** Render detail request from the graphics level system. Never changes heights or physics. */
 export interface TerrainRenderQuality {
   /** 0 weakest phone, 1 mobile, 2 desktop. */
@@ -158,6 +167,8 @@ export interface Terrain {
    * `color` is a #rrggbb for the creator's map marker; the map's own gold when absent.
    */
   landmarks?(): readonly { x: number; z: number; color?: string }[]
+  /** Static obstacle cylinders (monuments, caves, arch piers/crowns) for bot pathing. */
+  staticObstacles?(): readonly TerrainStaticObstacle[]
   /** Reduce or restore render detail (level of detail distances). Visual only. */
   setRenderQuality?(quality: TerrainRenderQuality): void
   /**

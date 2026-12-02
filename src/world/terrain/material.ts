@@ -44,6 +44,8 @@ export interface TerrainMaterial {
   setSummit(height: number): void
   /** Height of the sea surface: the shore is scorched and glows just above it. */
   setSea(level: number): void
+  /** Direction toward the sun and normalized daylight [0, 1] for cool snow shadows. */
+  setSun(dir: THREE.Vector3, daylight: number): void
   /**
    * Recolour the ground for a look (an index into palettes.ts). `lavaSea` and `lavaLake` say
    * whether those glow and scorch; `snowHeight` is where snow starts (a huge number for none).
@@ -58,7 +60,7 @@ export interface TerrainMaterial {
    * It follows setLook, setSea and the snow line, so anything coloured with it recolours
    * with the ground.
    */
-  groundColour(at: GroundNode, normalY: GroundNode, rockMask: GroundNode): GroundNode
+  groundColour(at: GroundNode, normalY: GroundNode, rockMask: GroundNode, rockOnly?: boolean): GroundNode
   /**
    * Shade the ground under plants: `fn` receives the world position and the ground colour
    * (before roads) and returns the colour to use. Pass null to remove it. Rebuilds the
@@ -130,6 +132,8 @@ export function createTerrainMaterial(): TerrainMaterial {
   // 1 on the alpine look, 0 elsewhere.
   const alpine = uniform(0)
   const snowColour = U(0xeef2f6)
+  const sunDir = uniform(new THREE.Vector3(0.4, 0.5, 0.7))
+  const sunDaylight = uniform(1)
   // Wet ice and volcanic glass are smoother than dust.
   const gloss = uniform(0)
   // Glowing seams in the rock; black turns them off.
@@ -163,7 +167,7 @@ export function createTerrainMaterial(): TerrainMaterial {
    * same function, so the two cannot drift apart.
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const ground = (at: any, normalY: any, rockMask: any) => {
+  const ground = (at: any, normalY: any, rockMask: any, rockOnly = false) => {
     // Per vertex for the terrain itself; evaluated in place for anything else (plants).
     const slow = at === p ? terrainSlow : slowNoise(at)
     const huge = slow.x // ~400 m regions
@@ -178,7 +182,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     // Kept faint and broken up by noise: strong regular bands read as turned wood.
     const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
     const rock = mix(pal.rockDark, pal.rockLight, strata.mul(0.22).add(mid.mul(0.45)).add(0.35))
-    const cliff = smoothstep(0.16, 0.38, slope.add(mid.mul(0.05)))
+    const cliff = rockOnly ? float(1) : smoothstep(0.16, 0.38, slope.add(mid.mul(0.05)))
     col = mix(col, rock, cliff)
 
     // Basalt on volcanoes: darkest where steep, dusted where flat.
@@ -187,7 +191,8 @@ export function createTerrainMaterial(): TerrainMaterial {
     col = mix(col, basalt, basaltAmount.clamp(0, 1))
 
     // Scorched shore: ground just above the liquid is burnt black round lava, pale by water.
-    col = mix(col, pal.shore, smoothstep(8, 2, at.y.sub(sea)).mul(0.9))
+    const shoreAmt = rockOnly ? smoothstep(5, 0, at.y.sub(sea)).mul(0.4) : smoothstep(8, 2, at.y.sub(sea)).mul(0.9)
+    col = mix(col, pal.shore, shoreAmt)
 
     if (rich) {
       // Large drift in value and in warmth, so an island is not one swatch from the air.
@@ -278,6 +283,9 @@ export function createTerrainMaterial(): TerrainMaterial {
       return c
     })()
     if (coverShade) col = coverShade(p, col)
+    // Glacial blue shadows on sun-averted snowfields, fading to zero at night.
+    const snowAway = smoothstep(0.35, -0.18, normalGeometry.dot(sunDir))
+    col = mix(col, col.mul(vec3(0.76, 0.89, 1.16)), snowAmount.mul(float(1).sub(paved)).mul(snowAway).mul(sunDaylight).mul(0.85))
     const packed = mix(pal.roadDark, pal.roadLight, smoothstep(-0.6, 0.6, mid.add(fine.mul(0.3))))
     // A made road is its own surface. A track is the ground itself, compacted: the ground
     // colour darkened and pulled part of the way to the road colour, so it belongs to
@@ -313,7 +321,9 @@ export function createTerrainMaterial(): TerrainMaterial {
   const vein = smoothstep(0.014, 0.0, big.add(mid.mul(0.12)).abs())
     .mul(smoothstep(-0.25, 0.35, mx_noise_float(p.mul(0.004).add(17)).toVarying()))
     .mul(float(1).sub(paved))
-  material.emissiveNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55))
+  const snowAwayEmissive = smoothstep(0.35, -0.18, normalGeometry.dot(sunDir))
+  const snowSkyShadow = vec3(0.055, 0.125, 0.25).mul(snowAmount).mul(float(1).sub(paved)).mul(snowAwayEmissive).mul(sunDaylight).mul(0.45)
+  material.emissiveNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
   const camDist = p.sub(cameraPosition).length()
   // Glitter: about one grain in fifteen, in 2 cm cells, on loose sand and on snow. Each
   // grain is a tiny mirror with its own tilt, so the real sun lights it and nothing
@@ -337,6 +347,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     // packed road a little polished.
     let zoned = mix(float(0.9), float(0.52), rockAmount).sub(smoothstep(12, 1, aboveSea).mul(glow).mul(0.12))
     zoned = mix(zoned, float(0.8), cliff.mul(float(1).sub(rockAmount)))
+    zoned = mix(zoned, float(0.42), snowAmount.mul(float(1).sub(paved)))
     zoned = mix(zoned, float(0.7), paved)
     return mix(mix(plain, zoned, uResponse), float(0.1), spark).sub(gloss).max(0.08)
   }
@@ -473,8 +484,8 @@ export function createTerrainMaterial(): TerrainMaterial {
       snowLine.value = snowHeight
       alpine.value = look === LOOK_ALPINE ? 1 : 0
     },
-    groundColour(at, normalY, rockMask) {
-      return ground(at, normalY, rockMask).col
+    groundColour(at, normalY, rockMask, rockOnly) {
+      return ground(at, normalY, rockMask, rockOnly).col
     },
     setDetail(share) {
       const next = groundTier(share)
@@ -500,6 +511,10 @@ export function createTerrainMaterial(): TerrainMaterial {
     },
     setSea(level) {
       sea.value = level
+    },
+    setSun(dir, daylight) {
+      sunDir.value.copy(dir).normalize()
+      sunDaylight.value = daylight
     },
   }
 }

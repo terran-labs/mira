@@ -34,6 +34,7 @@ import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
 import { phash2, pperlin } from './noise'
 import { distanceToPolyline } from './raster'
+import { archPierPositions } from './archLayout'
 import type { HeightSampler } from './sampler'
 
 // Registered in settings.ts, which has no renderer imports, so planet recipes, tests and
@@ -528,6 +529,17 @@ class Layer {
       for (const c of caves) {
         const cdx = wrapDelta(wx, c.x, data.size), cdz = wrapDelta(wz, c.z, data.size)
         if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) return
+      }
+    }
+    const arches = data.arches
+    if (arches && arches.length) {
+      for (const a of arches) {
+        const pr = a.pierRadius + 4
+        const pr2 = pr * pr
+        for (const pier of archPierPositions(a)) {
+          const adx = wrapDelta(wx, pier.x, data.size), adz = wrapDelta(wz, pier.z, data.size)
+          if (adx * adx + adz * adz < pr2) return
+        }
       }
     }
     // Clear of the sea by the tallest wave the Water Lab's waves can raise (1.5 m, its

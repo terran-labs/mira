@@ -118,6 +118,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // The sea's chop and fine ripples (surface.ts): weak phones keep the swell and its sheen only.
   'water.detail': [false, false, true, true, true, true],
   'water.caustics': [0, D, D, D, D, D],
+  'water.sunPath': [0, 0.35, 0.75, D, D, D],
+  'water.seabedLife': [0, 0, 0.45, 0.75, D, D],
   // Wet lens droplets (src/world/water/waterline.ts): off by default across every level for now.
   'water.lensDrops': [0, 0, 0, 0, 0, 0],
   'terrain.detailNormal': [0, D, D, D, D, D],

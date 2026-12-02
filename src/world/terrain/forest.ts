@@ -22,6 +22,7 @@
  * clear of roads, spawn pads, rivers, pools and the lake. `treeCover` scales how much grows.
  */
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
+import { archPierPositions } from './archLayout'
 import { wrapDelta } from '../../../shared/wrap'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { distanceToPolyline } from './raster'
@@ -94,6 +95,7 @@ export const forestPass: TerrainPass = {
     const monument = data.monument
     const monR2 = monument ? (monument.radius + 6) * (monument.radius + 6) : 0
     const caves = data.caves ?? []
+    const arches = data.arches ?? []
     const n = { x: 0, y: 0, z: 0 }
     const out: number[] = []
     const cells = Math.floor(data.size / SPACING)
@@ -124,6 +126,19 @@ export const forestPass: TerrainPass = {
             if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) { inCave = true; break }
           }
           if (inCave) continue
+        }
+        if (arches.length) {
+          let inPier = false
+          for (const a of arches) {
+            const pr2 = (a.pierRadius + 4) * (a.pierRadius + 4)
+            for (const pier of archPierPositions(a)) {
+              const adx = wrapDelta(x, pier.x, data.size)
+              const adz = wrapDelta(z, pier.z, data.size)
+              if (adx * adx + adz * adz < pr2) { inPier = true; break }
+            }
+            if (inPier) break
+          }
+          if (inPier) continue
         }
         const roll = unit(h >>> 20)
         const pick = unit(h2 >>> 10)

@@ -125,11 +125,11 @@ export const PLANETS: readonly PlanetRecipe[] = [
   },
   {
     id: 'ice', label: BIOME_NAMES[4], centre: 'A frozen horn with a tarn at its summit',
-    blurb: 'White ice plains and pale cliffs round a frozen sea you can drive on, under a violet dusk.',
+    blurb: 'White ice plains and pale cliffs round a frozen sea you can drive on, under a low hazy winter sun.',
     swatch: [0xd6e8f4, 0x1f5f8a], body: { size: 0.5, heat: 0.05 },
     values: {
       ...planetWeather('ice'),
-      ...SKY_PRESETS['Violet dusk'], 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 16.6,
+      ...SKY_PRESETS['Glacial haze'], 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 16.0,
       'terrain.kind': 2, 'terrain.look': 4, 'terrain.snowLine': 0.03, 'world.seaKind': 1, 'world.lavaAltitude': 0,
       'terrain.islandRadius': 800, 'terrain.coastWobble': 0.24,
       'terrain.volcanoHeight': 520, 'terrain.volcanoRadius': 400, 'terrain.calderaSize': 70,

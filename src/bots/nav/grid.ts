@@ -26,7 +26,8 @@
  * Deterministic: no clocks, no random numbers, fixed tie breaking.
  */
 import type { NavPoint, NavProfile, Navigator, Route } from '../pilot/types'
-import type { Terrain } from '../../world/Terrain'
+import type { Terrain, TerrainStaticObstacle } from '../../world/Terrain'
+import { wrapDelta } from '../../../shared/wrap'
 import { NodeHeap } from './heap'
 import { isRoadFord } from './fords'
 import { onSeaSettled } from '../../world/seaLevel'
@@ -132,6 +133,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   let stamp = 0
   /** Per profile: the cost of each of the 8 steps out of every cell. NaN until computed. */
   let edgeCaches: { key: string; cost: Float32Array }[] = []
+  let obstacles: readonly TerrainStaticObstacle[] | null = null
   const heap = new NodeHeap()
   const lastQuery = { expansions: 0, capped: false }
 
@@ -152,6 +154,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     }
     ground.fill(NaN)
     edgeCaches = []
+    obstacles = null
     road.fill(0)
     seen.fill(0)
     closed.fill(0)
@@ -195,11 +198,31 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   let gradX = 0
   let gradZ = 0
 
+  function getObstacles(): readonly TerrainStaticObstacle[] {
+    if (obstacles === null) obstacles = terrain.staticObstacles?.() ?? []
+    return obstacles
+  }
+
+  function blockedByObstacle(x: number, z: number): boolean {
+    const obs = getObstacles()
+    if (!obs.length) return false
+    const size = terrain.size
+    for (let i = 0; i < obs.length; i++) {
+      const o = obs[i]
+      if (o.airOnly) continue
+      const dx = wrapDelta(x, o.x, size)
+      const dz = wrapDelta(z, o.z, size)
+      if (dx * dx + dz * dz < o.radius * o.radius) return true
+    }
+    return false
+  }
+
   /** True when the profile may stand at fine node (fx, fz). Leaves the surface gradient in gradX, gradZ. */
   function stand(fx: number, fz: number, L: Limits): boolean {
     const x = -half + fx * FINE
     const z = -half + fz * FINE
     if (!inside(x, z)) return false
+    if (L.mode !== LIQUID_IGNORED && blockedByObstacle(x, z)) return false
     const k = fz * nf + fx
     load(k)
     if (L.mode === LIQUID_BLOCKED && ground[k] < liquid[k] + WET_CLEARANCE && !isRoadFord(terrain, x, z)) return false
@@ -492,16 +515,27 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     // plain line sample would slip past on a crag.
     const samples = Math.max(1, Math.ceil(len / (FINE / 2)))
     const tops = new Float64Array(samples + 1)
+    const obs = getObstacles()
+    const size = terrain.size
     for (let s = 0; s <= samples; s++) {
       const t = s / samples
-      const fx = fineIndex(from.x + (to.x - from.x) * t)
-      const fz = fineIndex(from.z + (to.z - from.z) * t)
+      const sx = from.x + (to.x - from.x) * t
+      const sz = from.z + (to.z - from.z) * t
+      const fx = fineIndex(sx)
+      const fz = fineIndex(sz)
       let top = -Infinity
       for (let dz = -1; dz <= 1; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
           const y = surface(clampF(fz + dz) * nf + clampF(fx + dx), LIQUID_SURFACE)
           if (y > top) top = y
         }
+      }
+      for (let oi = 0; oi < obs.length; oi++) {
+        const o = obs[oi]
+        const dx = wrapDelta(sx, o.x, size)
+        const dz = wrapDelta(sz, o.z, size)
+        const r = o.radius + 14
+        if (dx * dx + dz * dz <= r * r && o.topY > top) top = o.topY
       }
       tops[s] = top
     }
@@ -560,6 +594,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   function passable(x: number, z: number, profile: NavProfile): boolean {
     if (!inside(x, z)) return false
     if (profile.flies) return true
+    if (blockedByObstacle(x, z)) return false
     const L = limitsFor(profile)
     if (L.mode === LIQUID_BLOCKED && terrain.heightAt(x, z) < liquidAt(x, z) + WET_CLEARANCE && !isRoadFord(terrain, x, z)) return false
     const e = FINE

@@ -147,5 +147,13 @@ export const waterShaftGain = defineParam({
   ...P, id: 'water.shaftGain', label: 'Underwater sun shafts', default: 3.5, min: 0, max: 8, step: 0.1,
 })
 export const waterCausticDepth = defineParam({
-  ...P, id: 'water.causticDepth', label: 'Depth for full beach caustics (m)', default: 4, min: 0.6, max: 12, step: 0.1,
+  ...P, id: 'water.causticDepth', label: 'Depth for full beach caustics (m)', default: 2.2, min: 0.6, max: 12, step: 0.1,
+})
+/** Stretched low-sun specular shimmer column on water surfaces (client quality-gated). */
+export const waterSunPath = defineParam({
+  id: 'water.sunPath', label: 'Sun path glitter', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
+})
+/** Shallow seabed cobbles, swaying seagrass meadows, and schooling fish (client quality-gated). */
+export const waterSeabedLife = defineParam({
+  id: 'water.seabedLife', label: 'Seabed grass and fish', group: 'Water', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
 })

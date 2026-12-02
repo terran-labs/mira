@@ -41,7 +41,8 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
       c = mixHex(pal.groundDark, pal.groundLight, 0.3 + 0.6 * Math.max(0, h) / summit)
       c = mixHex(c, pal.rockDark, (slope - 0.12) * 4)
       if (!dry) c = mixHex(c, pal.shore, (6 - (h - sea.sea)) / 4)
-      if (h > sea.snow) c = mixHex(c, pal.snow, (h - sea.snow) / 30)
+      const snowSlope = Math.max(0, Math.min(1, (0.48 - slope) / 0.26))
+      if (h > sea.snow && snowSlope > 0) c = mixHex(c, pal.snow, Math.min(1, (h - sea.snow) / 30) * snowSlope)
       // Lake, pools and rivers above the sea: lava on a volcano's world, else water.
       if (!dry && lavaSurfaceAt(data.lava, x, z, -Infinity, rivers) > h - 0.5) c = lakeIsLava ? 0xff7a1a : mixHex(pal.seaDeep, pal.seaShallow, 0.6)
     }

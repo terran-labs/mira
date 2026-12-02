@@ -69,8 +69,8 @@ export const shadowQuality = defineParam({
 })
 /** UI action: 1 to 4 applies a preset from presets.ts, 0 does nothing. Personal, never sent. */
 export const skyPresetPicker = defineParam({
-  id: 'sky.preset', label: 'Preset 1 Mars 2 Earth 3 Green 4 Violet', group: 'Sky', scope: 'client',
-  default: 0, min: 0, max: 4, step: 1, deferred: true,
+  id: 'sky.preset', label: 'Preset 1 Mars 2 Earth 3 Green 4 Violet 5 Glacial', group: 'Sky', scope: 'client',
+  default: 0, min: 0, max: 5, step: 1, deferred: true,
 })
 
 const _sky: SkyParams = {

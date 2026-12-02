@@ -129,20 +129,24 @@ export class Underwater {
     })
     this.fogNode = Fn(() => {
       const p = positionWorld
+      // Upward-facing slope factor stays outside uniform control flow so derivatives compile on WebGPU and WebGL 2.
+      const dpx = p.dFdx()
+      const dpy = p.dFdy()
+      const flatN = dpx.cross(dpy)
+      const upFace = smoothstep(0.12, 0.55, flatN.y.abs().div(flatN.length().max(1e-5)))
       // The medium this pixel is seen from: the lens-wide blend, or per pixel at the near plane
       // while the lens is at the sea's surface (drawnSurface.ts), so the underwater look ends
       // exactly where the drawn water does.
       const here = mediumHere(blend).toVar()
       const distance = positionView.length()
-      // Caustics: where light focused by the waves above lands. The zero crossings of a sum
-      // of three warped travelling sines form a network of thin bright curves, like the real
-      // pattern, for six sines a pixel. They fade with depth and are strongest just under the
-      // surface, and are lit by the sun only.
+      // Caustics: where light focused by the waves above lands, projected along the refracted sun ray
+      // onto upward-facing beds with subtle warm-gold and aqua dispersion.
       const below = causticLevel.sub(p.y)
       const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(40, 160, distance)))
-      const caustic = float(0).toVar()
+      const caustic = vec3(0).toVar()
       If(near.mul(causticGain).greaterThan(0.002), () => {
-        const q = p.xz.mul(0.55)
+        const proj = p.xz.sub(sunDirection.xz.mul(below.max(0).div(sunDirection.y.max(0.32)).mul(0.65)))
+        const q = proj.mul(0.55)
         const t = time.mul(0.9)
         const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
         const r = q.add(warp)
@@ -150,11 +154,17 @@ export class Underwater {
         const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs()))
         // A slow second pattern dims and brightens the network so it never reads as a grid.
         const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
-        caustic.assign(lines.mul(lines).mul(patch).mul(near).mul(causticGain).mul(1.8))
+        const mainC = lines.mul(lines).mul(patch)
+        const shift = r.add(sunDirection.xz.mul(0.09))
+        const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(shift.x.mul(-0.95).add(shift.y.mul(1.65)).add(t.mul(1.13)))).add(sin(shift.x.mul(-0.95).sub(shift.y.mul(1.65)).sub(t.mul(0.87))))
+        const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs()))
+        const dispC = lines2.mul(lines2).mul(patch)
+        const caustRgb = vec3(mix(mainC, dispC, 0.35), mainC, mix(mainC, dispC, 0.25))
+        caustic.assign(caustRgb.mul(near).mul(causticGain).mul(upFace).mul(1.9))
       })
       // At a surface the lights are not dimmed for the whole frame: the pixels below the line
       // take the water's transmission here (1 elsewhere, where the lights carry it).
-      const lit = output.rgb.mul(caustic.add(1)).mul(mix(float(1), pixelTransmission, here))
+      const lit = output.rgb.mul(caustic.add(vec3(1, 1, 1))).mul(mix(float(1), pixelTransmission, here))
       // Seen from above the surface, anything under it is seen through the water column: each
       // channel loses light at its own rate (red fastest in a turquoise sea), so the bed of a
       // shallow lagoon reads clear and tinted, deeper water saturates to the planet's colour,

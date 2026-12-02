@@ -53,6 +53,7 @@ export class BenthicReef implements System {
   private builtSeaKind = -1
   private activeQuality = -1
   private drawDistance = 260
+  private requestedDrawDistance = 260
   count = 0
 
   constructor(
@@ -76,7 +77,10 @@ export class BenthicReef implements System {
   }
 
   setDrawDistance(metres: number): void {
-    this.drawDistance = Math.max(80, Math.min(260, metres))
+    this.requestedDrawDistance = metres
+    const level = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
+    const caps = [0, 120, 180, 220, 260, 260] as const
+    this.drawDistance = Math.min(caps[level], Math.max(0, Math.min(260, metres)))
   }
 
   private shapeFor(kind: number): SolidMesh {
@@ -229,6 +233,7 @@ export class BenthicReef implements System {
     const data = this.sampler.data
     const kind = worldSeaKind.value as number
     this.activeQuality = qLevel
+    this.setDrawDistance(this.requestedDrawDistance)
     if (data.settings.dry > 0 || kind !== 1 || !this.patches.length) {
       this.group.visible = false
       this.count = 0

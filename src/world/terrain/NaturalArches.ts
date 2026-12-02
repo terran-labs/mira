@@ -1,0 +1,371 @@
+/**
+ * Procedural stone and glacier-ice drive-through arches (`data.arches`) with terrain-matched
+ * slope-settled snow/rock shading and primitive Rapier colliders leaving the portal wide open (#21).
+ *
+ * One persistent MeshStandardNodeMaterial (curved via `applyCurve`), zero textures, zero terrain
+ * modifications. Colliders wrap cleanly across the torus seam in `syncColliders(px, pz)`.
+ */
+import * as THREE from 'three/webgpu'
+import { attribute, float, mix, mx_noise_float, normalGeometry, positionWorld, uniform, vec3 } from 'three/tsl'
+import type { System } from '../../core/Game'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { retire } from '../../core/retire'
+import { nearestImage } from '../../../shared/wrap'
+import { applyCurve, overHorizon } from '../curve'
+import { type TerrainMaterial } from './material'
+import { caveReliefNoise } from './springCaveLayout'
+import type { HeightSampler } from './sampler'
+import { worldArches, type ArchPlacement } from './archLayout'
+
+interface PlacedCollider {
+  collider: RAPIER.Collider
+  ox: number
+  oy: number
+  oz: number
+}
+
+interface ArchEntry {
+  placement: ArchPlacement
+  mesh: THREE.Mesh
+  colliders: PlacedCollider[]
+  colTileX: number
+  colTileZ: number
+}
+
+function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.BufferGeometry {
+  const SEG_U = 18
+  const SIDES = 7
+  const leftOffY = a.footLeftY - a.y - 6.5
+  const rightOffY = a.footRightY - a.y - 6.5
+  const pierCenter = a.halfSpan + a.pierRadius * 1.15
+  const kneeY = a.archHeight * 0.45
+  const crownY = a.archHeight + a.crownThick * 0.55
+  const cosY = Math.cos(a.yaw)
+  const sinY = Math.sin(a.yaw)
+  const centerSample = sampler.data.volcanic[
+    Math.min(sampler.data.resolution - 1, Math.max(0, Math.round((a.z + sampler.data.size / 2) / sampler.data.cell))) *
+      sampler.data.resolution +
+    Math.min(sampler.data.resolution - 1, Math.max(0, Math.round((a.x + sampler.data.size / 2) / sampler.data.cell)))
+  ] ?? 0
+
+  const centerAt = (u: number): THREE.Vector3 => {
+    let cx = 0, cy = 0
+    if (u < 0.26) {
+      const k = 1 - u / 0.26 // 1 at base -> 0 at knee
+      cx = -pierCenter * (1 + 0.1 * k)
+      cy = kneeY + (leftOffY - kneeY) * k
+    } else if (u > 0.74) {
+      const k = (u - 0.74) / 0.26 // 0 at knee -> 1 at base
+      cx = pierCenter * (1 + 0.1 * k)
+      cy = kneeY + (rightOffY - kneeY) * k
+    } else {
+      const phi = ((u - 0.26) / 0.48) * Math.PI // 0..PI over vault
+      cx = -Math.cos(phi) * pierCenter
+      cy = kneeY + Math.sin(phi) * (crownY - kneeY)
+    }
+    const crownWeight = Math.sin(Math.PI * u)
+    const wobbleZ = caveReliefNoise(cx * 0.08, cy * 0.08, u * 4, a.seed) * 0.85 * crownWeight
+    return new THREE.Vector3(cx, cy, wobbleZ)
+  }
+
+  const centers: THREE.Vector3[] = []
+  for (let i = 0; i <= SEG_U; i++) centers.push(centerAt(i / SEG_U))
+
+  const pos: number[] = []
+  const aoArr: number[] = []
+  const volArr: number[] = []
+  const iceArr: number[] = []
+  const indices: number[] = []
+  const ringStride = SIDES + 1
+  const tangent = new THREE.Vector3()
+  const sideB = new THREE.Vector3(0, 0, 1)
+  const radA = new THREE.Vector3()
+
+  for (let iu = 0; iu <= SEG_U; iu++) {
+    const prev = centers[Math.max(0, iu - 1)]
+    const next = centers[Math.min(SEG_U, iu + 1)]
+    tangent.copy(next).sub(prev).normalize()
+    radA.crossVectors(tangent, sideB).normalize()
+    const c = centers[iu]
+    const u = iu / SEG_U
+    const crownMix = Math.sin(u * Math.PI) // 0 at feet -> 1 at crown
+    const footMix = Math.pow(1 - crownMix, 1.8)
+    const legRx = a.pierRadius * (0.98 + 0.44 * footMix)
+    const crownRx = Math.max(1.6, a.crownThick * 0.82)
+    const rxBase = legRx * (1 - crownMix * 0.4) + crownRx * (crownMix * 0.4)
+    const rzBase = a.pierRadius * (1.02 + 0.45 * footMix + 0.12 * crownMix)
+
+    for (let it = 0; it <= SIDES; it++) {
+      // Seam-matched angle so wrap vertex it === SIDES gets identical displacement to it === 0.
+      const wrapIt = it % SIDES
+      const th = (wrapIt / SIDES) * Math.PI * 2 + 0.35
+      const cs = Math.cos(th), sn = Math.sin(th)
+      const ox = radA.x * cs * rxBase + sideB.x * sn * rzBase
+      const oy = radA.y * cs * rxBase + sideB.y * sn * rzBase
+      const oz = radA.z * cs * rxBase + sideB.z * sn * rzBase
+      const crag = caveReliefNoise(
+        (c.x + ox) * 0.24 + 11,
+        (c.y + oy) * 0.28,
+        (c.z + oz) * 0.24 - 7,
+        a.seed + 17,
+      )
+      const ledge = caveReliefNoise(c.x * 0.15, c.y * 0.45, u * 5, a.seed + 41) * 0.12
+      const disp = 1 + crag * 0.3 + ledge
+      // Keep inner portal clearance intact so bold rock ridges only jut outward/upward.
+      const innerFace = cs * (iu <= SEG_U / 2 ? 1 : -1)
+      const safeDisp = innerFace > 0.25 && c.y < a.archHeight * 0.88 ? Math.min(1.06, disp) : disp
+      const vx = c.x + ox * safeDisp
+      const vy = c.y + oy * safeDisp
+      const vz = c.z + oz * safeDisp
+
+      const wx = a.x + vx * cosY + vz * sinY
+      const wz = a.z - vx * sinY + vz * cosY
+      const ao = 0.7 + 0.3 * Math.max(0, Math.min(1, (vy + 1) / (a.archHeight * 0.5)))
+      const localVol = sampler.data.volcanic[
+        Math.min(sampler.data.resolution - 1, Math.max(0, Math.round((wz + sampler.data.size / 2) / sampler.data.cell))) *
+          sampler.data.resolution +
+        Math.min(sampler.data.resolution - 1, Math.max(0, Math.round((wx + sampler.data.size / 2) / sampler.data.cell)))
+      ] ?? centerSample
+
+      pos.push(vx, vy, vz)
+      aoArr.push(ao)
+      volArr.push(localVol)
+      iceArr.push(a.ice ? 1 : 0)
+    }
+  }
+
+  for (let iu = 0; iu < SEG_U; iu++) {
+    for (let it = 0; it < SIDES; it++) {
+      const aIdx = iu * ringStride + it
+      const bIdx = (iu + 1) * ringStride + it
+      const cIdx = iu * ringStride + it + 1
+      const dIdx = (iu + 1) * ringStride + it + 1
+      indices.push(aIdx, bIdx, cIdx)
+      indices.push(cIdx, bIdx, dIdx)
+    }
+  }
+
+  const indexed = new THREE.BufferGeometry()
+  indexed.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  indexed.setAttribute('archAO', new THREE.Float32BufferAttribute(aoArr, 1))
+  indexed.setAttribute('volcanic', new THREE.Float32BufferAttribute(volArr, 1))
+  indexed.setAttribute('iceLook', new THREE.Float32BufferAttribute(iceArr, 1))
+  indexed.setIndex(indices)
+  const g = indexed.toNonIndexed()
+  indexed.dispose()
+  g.name = 'natural-arch-mesh'
+  g.computeVertexNormals()
+  g.computeBoundingBox()
+  g.computeBoundingSphere()
+  return g
+}
+
+export class NaturalArches implements System {
+  private readonly group = new THREE.Group()
+  private readonly material: THREE.MeshStandardNodeMaterial
+  private readonly entries: ArchEntry[] = []
+  private readonly sunLightTint = uniform(0.85)
+  private drawDistance = 1600
+  private enabled: boolean = Boolean(worldArches.value)
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly world: RAPIER.World,
+    private readonly sampler: HeightSampler,
+    private readonly camera?: THREE.Camera,
+    private readonly look?: TerrainMaterial,
+  ) {
+    this.group.name = 'natural-arches'
+    this.group.visible = this.enabled
+
+    const p = positionWorld
+    const grain = float(0.93)
+      .add(mx_noise_float(p.mul(0.45)).mul(0.09))
+      .add(mx_noise_float(p.mul(1.5)).mul(0.04))
+    const ao = attribute<'float'>('archAO', 'float')
+    const volcanic = attribute<'float'>('volcanic', 'float')
+    const iceLook = attribute<'float'>('iceLook', 'float')
+
+    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.88, metalness: 0.02 })
+    const baseCol = look
+      ? look.groundColour(p, normalGeometry.y, volcanic, true)
+      : vec3(0.55, 0.56, 0.58)
+    // Exposed glacier-blue inner rock strata on Ice Moon arches while upper flat faces stay snowy white.
+    const iceTint = mix(vec3(0.54, 0.78, 0.94), baseCol, float(0.35).add(normalGeometry.y.max(0).mul(0.65)))
+    const finalCol = mix(baseCol, iceTint, iceLook.mul(this.sunLightTint))
+    mat.colorNode = finalCol.mul(ao).mul(grain)
+    applyCurve(mat)
+    this.material = mat
+
+    scene.add(this.group)
+    this.rebuild()
+  }
+
+  setDrawDistance(metres: number): void {
+    this.drawDistance = metres
+  }
+
+  private clear(): void {
+    for (const entry of this.entries) {
+      this.group.remove(entry.mesh)
+      entry.mesh.geometry.dispose()
+      retire(entry.mesh)
+      for (const c of entry.colliders) {
+        if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
+      }
+    }
+    this.entries.length = 0
+  }
+
+  rebuild(): void {
+    this.clear()
+    const arches = this.sampler.data.arches ?? []
+    if (!arches.length) return
+
+    this.enabled = Boolean(worldArches.value)
+    this.group.visible = this.enabled
+
+    const qYaw = new THREE.Quaternion()
+    const qRoll = new THREE.Quaternion()
+    const qFinal = new THREE.Quaternion()
+    const zAxis = new THREE.Vector3(0, 0, 1)
+    const yAxis = new THREE.Vector3(0, 1, 0)
+
+    for (const a of arches) {
+      const geometry = buildArchGeometry(a, this.sampler)
+      const mesh = new THREE.Mesh(geometry, this.material)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.name = 'natural-arch'
+      mesh.rotation.y = a.yaw
+      mesh.position.set(a.x, a.y, a.z)
+      this.group.add(mesh)
+
+      const cosY = Math.cos(a.yaw)
+      const sinY = Math.sin(a.yaw)
+      qYaw.setFromAxisAngle(yAxis, a.yaw)
+
+      const bottomY = Math.min(a.footLeftY, a.footRightY) - a.y - 6.0
+      const pierTopY = a.archHeight * 0.62
+      const pierHy = Math.max(1.5, (pierTopY - bottomY) * 0.5)
+      const pierLy = (pierTopY + bottomY) * 0.5
+      const pierLx = a.halfSpan + a.pierRadius * 1.1
+      const pierHx = a.pierRadius * 0.9
+      const pierHz = a.pierRadius * 0.95
+
+      const keystoneLy = a.archHeight + a.crownThick * 0.35
+      const keystoneHx = a.halfSpan * 0.55
+      const keystoneHy = a.crownThick * 0.52
+
+      // Angled shoulder haunches connect pier tops to keystone ends while leaving center clearance untouched.
+      const haunchStartX = pierLx - a.pierRadius * 0.15
+      const haunchEndX = keystoneHx * 0.85
+      const haunchDy = keystoneLy - pierTopY
+      const haunchDx = haunchStartX - haunchEndX
+      const haunchLen = Math.hypot(haunchDx, haunchDy)
+      const haunchTilt = Math.atan2(haunchDy, Math.max(0.5, haunchDx))
+      const haunchMx = (haunchStartX + haunchEndX) * 0.5
+      const haunchMy = (pierTopY + keystoneLy) * 0.5
+
+      const specs: { lx: number; ly: number; lz: number; hx: number; hy: number; hz: number; roll: number }[] = [
+        { lx: -pierLx, ly: pierLy, lz: 0, hx: pierHx, hy: pierHy, hz: pierHz, roll: 0 },
+        { lx: pierLx, ly: pierLy, lz: 0, hx: pierHx, hy: pierHy, hz: pierHz, roll: 0 },
+        { lx: -haunchMx, ly: haunchMy, lz: 0, hx: haunchLen * 0.5, hy: a.crownThick * 0.44, hz: pierHz * 0.92, roll: haunchTilt },
+        { lx: haunchMx, ly: haunchMy, lz: 0, hx: haunchLen * 0.5, hy: a.crownThick * 0.44, hz: pierHz * 0.92, roll: -haunchTilt },
+        { lx: 0, ly: keystoneLy, lz: 0, hx: keystoneHx, hy: keystoneHy, hz: pierHz * 0.95, roll: 0 },
+      ]
+
+      const colliders: PlacedCollider[] = []
+      for (const spec of specs) {
+        const ox = spec.lx * cosY + spec.lz * sinY
+        const oz = -spec.lx * sinY + spec.lz * cosY
+        qRoll.setFromAxisAngle(zAxis, spec.roll)
+        qFinal.copy(qYaw).multiply(qRoll)
+        const desc = RAPIER.ColliderDesc.cuboid(spec.hx, spec.hy, spec.hz)
+          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+          .setFriction(0.8)
+          .setRotation({ x: qFinal.x, y: qFinal.y, z: qFinal.z, w: qFinal.w })
+          .setTranslation(a.x + ox, a.y + spec.ly, a.z + oz)
+        const collider = this.world.createCollider(desc)
+        collider.setEnabled(this.enabled)
+        colliders.push({ collider, ox, oy: spec.ly, oz })
+      }
+
+      this.entries.push({
+        placement: a,
+        mesh,
+        colliders,
+        colTileX: a.x,
+        colTileZ: a.z,
+      })
+    }
+    this.place()
+  }
+
+  private syncEnabled(): boolean {
+    const enabled = Boolean(worldArches.value)
+    if (enabled === this.enabled) return enabled
+    this.enabled = enabled
+    this.group.visible = enabled
+    for (const entry of this.entries) {
+      for (const c of entry.colliders) {
+        if (c.collider.isValid()) c.collider.setEnabled(enabled)
+      }
+    }
+    return enabled
+  }
+
+  /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`). */
+  syncColliders(px: number, pz: number): void {
+    this.syncEnabled()
+    if (!this.entries.length) return
+    const size = this.sampler.data.size
+    for (const entry of this.entries) {
+      const m = entry.placement
+      const wx = nearestImage(m.x, px, size)
+      const wz = nearestImage(m.z, pz, size)
+      if (wx === entry.colTileX && wz === entry.colTileZ) continue
+      entry.colTileX = wx
+      entry.colTileZ = wz
+      for (const c of entry.colliders) {
+        if (c.collider.isValid()) c.collider.setTranslation({ x: wx + c.ox, y: m.y + c.oy, z: wz + c.oz })
+      }
+    }
+  }
+
+  private place(): void {
+    if (!this.entries.length || !this.camera) return
+    const cam = this.camera.position
+    const size = this.sampler.data.size
+    for (const entry of this.entries) {
+      const a = entry.placement
+      const wx = nearestImage(a.x, cam.x, size)
+      const wz = nearestImage(a.z, cam.z, size)
+      entry.mesh.position.set(wx, a.y, wz)
+      const span = a.halfSpan + a.pierRadius * 2 + 4
+      const dist = Math.hypot(wx - cam.x, wz - cam.z)
+      entry.mesh.visible = this.enabled
+        && dist <= this.drawDistance + span
+        && !overHorizon(wx, wz, span + 6, a.y + a.archHeight + a.crownThick + 12)
+    }
+  }
+
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    for (const entry of this.entries) yield entry.mesh
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
+  }
+
+  update(): void {
+    this.syncEnabled()
+    this.place()
+  }
+
+  dispose(): void {
+    this.clear()
+    this.material.dispose()
+    this.scene.remove(this.group)
+  }
+}

@@ -265,6 +265,9 @@ export class Volcanics implements System {
   private placedVents: { x: number; z: number }[] = []
   private readonly geyser: GeyserPlume
   private cameraLed = false
+  private sunLight: THREE.DirectionalLight | null = null
+  private readonly sunDirScratch = new THREE.Vector3()
+  private readonly sunColScratch = new THREE.Color()
 
   /**
    * `exposure` reports the camera exposure in use (it rises at night) and `dayExposure` the
@@ -490,7 +493,25 @@ export class Volcanics implements System {
     const mistDim = over > 1 ? 1 / (over * 1.8 - 0.8) : 1
     this.lavaSea.update(dt, level, dim, crustDim)
     this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0, mistDim)
-    for (const w of [this.newSea, this.newStill, this.newRiver]) w.setEnvironment(this.scene.environment)
+    if (!this.sunLight || this.sunLight.parent !== this.scene) {
+      this.sunLight = null
+      for (const o of this.scene.children) {
+        if (o instanceof THREE.DirectionalLight) { this.sunLight = o; break }
+      }
+    }
+    if (this.sunLight) {
+      this.sunDirScratch.copy(this.sunLight.position)
+      if (this.sunDirScratch.lengthSq() > 1e-6) this.sunDirScratch.normalize()
+      else this.sunDirScratch.set(0, 1, 0)
+      this.sunColScratch.copy(this.sunLight.color).multiplyScalar(this.sunLight.intensity)
+    } else {
+      this.sunDirScratch.set(0.4, 0.5, 0.7).normalize()
+      this.sunColScratch.setRGB(1, 1, 1)
+    }
+    for (const w of [this.newSea, this.newStill, this.newRiver]) {
+      w.setEnvironment(this.scene.environment)
+      w.setSun(this.sunDirScratch, this.sunColScratch)
+    }
     this.newSea.update(level)
     this.newStill.update(0)
     this.newRiver.update(0)

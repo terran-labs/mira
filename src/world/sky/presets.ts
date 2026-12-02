@@ -45,6 +45,13 @@ export const SKY_PRESETS = {
     'sky.nightBrightness': 2, 'weather.cloudCoverage': 0.3, 'weather.fogDensity': 0.00025,
     'sun.timeOfDay': 17.4,
   },
+  /** Pale winter scattering with low hazy golden-blue sunlight. */
+  'Glacial haze': {
+    'sky.rayleighR': 6.0, 'sky.rayleighG': 13.8, 'sky.rayleighB': 33.0, 'sky.rayleigh': 1.05,
+    'sky.turbidity': 5.2, 'sky.mieCoefficient': 0.011, 'sky.mieDirectionalG': 0.84,
+    'sky.nightBrightness': 1.4, 'weather.cloudCoverage': 0.25, 'weather.fogDensity': 0.00024,
+    'sun.timeOfDay': 15.8,
+  },
 } satisfies Record<string, SkyPreset>
 
 export type SkyPresetName = keyof typeof SKY_PRESETS

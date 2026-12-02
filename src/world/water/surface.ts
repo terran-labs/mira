@@ -33,7 +33,7 @@ import {
 export { CHOP, VISUAL_DETAIL_MAX, visualDetailHeight } from './seaDetail'
 import {
   waterAltitudeBreakup, waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter,
-  waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth, waterUnderTirAngle, waterUnderWindowOpacity,
+  waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth, waterSunPath, waterUnderTirAngle, waterUnderWindowOpacity,
 } from './params'
 import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveInverseRadius } from '../curve'
@@ -61,6 +61,8 @@ export interface WaterSurface {
   setBed(bed: WaterBed): void
   /** The sky reflection capture. Mirrored at full strength, not at the scene's subdued fill. */
   setEnvironment(texture: THREE.Texture | null): void
+  /** Direction toward the active directional light (sun/moon) and its linear radiance. */
+  setSun(dir: THREE.Vector3, color: THREE.Color): void
   /**
    * The waves this surface shows: the shared field for its body, `() => liquidWaves(body)`
    * (liquidWaves.ts), so what floats and what is drawn are the same surface. Flat until set.
@@ -334,6 +336,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const altBreakup = uniform(waterAltitudeBreakup.value).setGroup(renderGroup).onRenderUpdate(() => waterAltitudeBreakup.value)
   const underTirCos = uniform(Math.cos((waterUnderTirAngle.value * Math.PI) / 180)).setGroup(renderGroup).onRenderUpdate(() => Math.cos((waterUnderTirAngle.value * Math.PI) / 180))
   const underWindowOpacity = uniform(waterUnderWindowOpacity.value).setGroup(renderGroup).onRenderUpdate(() => waterUnderWindowOpacity.value)
+  const sunDir = uniform(new THREE.Vector3(0.4, 0.5, 0.7)).setGroup(renderGroup)
+  const sunLightCol = uniform(new THREE.Color(1, 1, 1)).setGroup(renderGroup)
+  const sunPathStrength = uniform(waterSunPath.value).setGroup(renderGroup).onRenderUpdate(() => waterSunPath.value)
   // Vertex: swell, on the clipmap (clipmap.ts). Every component the shared field holds,
   // evaluated at the morphed world xz; components too short for the level's cells fade out
   // there and live on in the normals below. Depth for shoaling matches the terrain triangle split.
@@ -646,7 +651,37 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const below = mix(mirror.add(shallowColour.mul(edgeGlow.mul(0.75))), skyBelow, window).mul(liquidDaylightNode)
   const fromAbove = faceDirection.mul(0.5).add(0.5)
   material.colorNode = mix(vec3(0), above, fromAbove)
-  material.emissiveNode = below.mul(float(1).sub(fromAbove))
+  // Anisotropic grazing low-sun specular glitter column plus distant micro-facets kept alive toward the horizon.
+  const sunPathGlow = Fn(() => {
+    const viewDir = normalize(cameraPosition.sub(p).add(vec3(0, 1e-4, 0)))
+    const sDir = normalize(sunDir.add(vec3(0, 1e-4, 0)))
+    const surfUp = normalize(vec3(sx.negate(), 1, sz.negate()))
+    const H = normalize(sDir.add(viewDir).add(vec3(0, 1e-4, 0)))
+    const viewHoriz = normalize(vec3(viewDir.x.add(1e-4), 0, viewDir.z.add(1e-5)))
+    const crossN = normalize(vec3(viewHoriz.z.negate(), 0, viewHoriz.x))
+    const glintFade = float(1).sub(smoothstep(220, 950, dist))
+    const gWave1 = mx_noise_float(vec3(p.x.mul(0.45).add(time.mul(0.55)), p.z.mul(0.45).sub(time.mul(0.4)), time.mul(0.25)))
+    const gWave2 = mx_noise_float(vec3(p.x.mul(1.9).sub(time.mul(0.7)), p.z.mul(1.9).add(time.mul(0.6)), time.mul(0.35)))
+    const facetNormal = normalize(surfUp.add(vec3(gWave1.mul(0.08).add(gWave2.mul(0.05)).mul(glintFade), 0, gWave2.mul(0.08).sub(gWave1.mul(0.05)).mul(glintFade))))
+    const crossAlign = abs(H.dot(crossN))
+    const crossWidth = float(0.045).add(foam.mul(0.03))
+    const crossLobe = float(1).sub(smoothstep(float(0), crossWidth, crossAlign))
+    const hDotN = max(H.dot(facetNormal), float(0))
+    const lowSunBoost = mix(float(1.0), float(2.4), smoothstep(0.55, 0.06, sDir.y))
+    const alongExp = mix(float(28), float(9), smoothstep(0.55, 0.06, sDir.y))
+    const alongLobe = hDotN.pow(alongExp)
+    const sparkleNoise = gWave1.mul(0.5).add(gWave2.mul(0.5)).mul(0.5).add(0.5).clamp(0, 1)
+    const sparkle = sparkleNoise.pow(6).mul(2.8).add(0.32)
+    const grazingAbove = abs(bentGrazing(p, cameraPosition)).min(1)
+    const fresnelAbove = float(1).sub(grazingAbove).pow(5).mul(0.98).add(0.02)
+    const sunAbove = smoothstep(0.0, 0.04, sDir.y)
+    const foamMask = float(1).sub(foam.mul(0.85)).max(0)
+    const depthMask = mode === 'sea' ? shoreClear : riverFade
+    const sunPathScalar = crossLobe.mul(alongLobe).mul(sparkle).mul(lowSunBoost).mul(fresnelAbove).mul(sunAbove).mul(foamMask).mul(depthMask).mul(glitter).mul(sunPathStrength).mul(0.65)
+    const sunMax = max(sunLightCol.r, max(sunLightCol.g, sunLightCol.b)).max(1e-4)
+    return sunLightCol.mul(sunPathScalar.mul(sunMax).min(3.5).div(sunMax))
+  })()
+  material.emissiveNode = below.mul(float(1).sub(fromAbove)).add(sunPathGlow.mul(fromAbove))
   // Inside Snell's window keep mostly clear near straight up so overhead objects/effects refract clearly
   // through the surface, fading into underwater fog with distance. Outside it, near-field shallow
   // grazing rays blend cleanly while far grazing holds full TIR reflection.
@@ -706,6 +741,10 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       // Null to a capture happens once, at load; the capture target is reused afterwards.
       material.envMap = texture
       material.needsUpdate = true
+    },
+    setSun(dir: THREE.Vector3, lightColor: THREE.Color) {
+      sunDir.value.copy(dir).normalize()
+      sunLightCol.value.copy(lightColor)
     },
     setWaveSource(next: WaveSource | null) { source = next },
     update(l: number) {

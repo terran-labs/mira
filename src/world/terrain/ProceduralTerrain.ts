@@ -12,17 +12,21 @@ import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
 import { applyCurve, curveParam, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
-import type { SpawnPoint, Terrain, TerrainRenderQuality, TerrainRoadPath, TerrainSummit, TerrainVent } from '../Terrain'
+import type { SpawnPoint, Terrain, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { createTerrainCollider } from './collider'
 import { createSeaIceCollider, seaFrozen } from './seaIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
+import { archPierPositions, worldArches } from './archLayout'
+import { NaturalArches } from './NaturalArches'
 import { MaterializationPad } from './MaterializationPad'
 import { BenthicReef } from './BenthicReef'
+import { SeabedLife } from './SeabedLife'
 import { SunkenStructures } from './SunkenStructureSystem'
 import { sunkenGateForceAt } from './sunkenStructures'
+import { worldSpringCaves } from './springCaveLayout'
 import { SpringCaves } from './SpringCaves'
 import { weatherTime } from '../weather/wind'
 import { waterRiverLines } from '../water/falls'
@@ -99,6 +103,9 @@ export class ProceduralTerrain implements Terrain {
   private wasRound = false
   private cameraLed = false
   private followCamera: () => void = () => {}
+  private skyMesh: AlienSkyMesh | null = null
+  private sunLight: THREE.DirectionalLight | null = null
+  private readonly sunDirScratch = new THREE.Vector3(0.4, 0.5, 0.7)
 
   /**
    * Call once per frame after the camera has moved (register a system after the camera's).
@@ -116,9 +123,13 @@ export class ProceduralTerrain implements Terrain {
   private readonly monument: Monument
   private readonly spawnPad: MaterializationPad
   private readonly benthic: BenthicReef
+  private readonly seabed: SeabedLife
   private readonly sunken: SunkenStructures
   private readonly caves: SpringCaves
+  private readonly arches: NaturalArches
   private readonly cover: GroundCover
+  private staticObstacleCache: TerrainStaticObstacle[] = []
+  private staticObstacleKey = ''
 
   constructor(private readonly game: Game, private seed: number) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
@@ -154,6 +165,29 @@ export class ProceduralTerrain implements Terrain {
         // After the curve: level of detail also hides chunks that are over the horizon.
         this.meshes.updateLod(game.camera.position)
         this.look.setSea(seaLevel())
+        if (!this.skyMesh || this.skyMesh.parent !== game.scene) {
+          this.skyMesh = null
+          for (const o of game.scene.children) {
+            if (o instanceof AlienSkyMesh) { this.skyMesh = o; break }
+          }
+        }
+        if (!this.sunLight || this.sunLight.parent !== game.scene) {
+          this.sunLight = null
+          for (const o of game.scene.children) {
+            if (o instanceof THREE.DirectionalLight) { this.sunLight = o; break }
+          }
+        }
+        if (this.skyMesh) {
+          this.sunDirScratch.copy(this.skyMesh.sunDirection.value)
+          if (this.sunDirScratch.lengthSq() > 1e-6) this.sunDirScratch.normalize()
+          else this.sunDirScratch.set(0, 1, 0)
+          this.look.setSun(this.sunDirScratch, Math.max(0, Math.min(1, this.sunDirScratch.y * 5)))
+        } else if (this.sunLight) {
+          this.sunDirScratch.copy(this.sunLight.position)
+          if (this.sunDirScratch.lengthSq() > 1e-6) this.sunDirScratch.normalize()
+          else this.sunDirScratch.set(0, 1, 0)
+          this.look.setSun(this.sunDirScratch, Math.max(0, Math.min(1, this.sunDirScratch.y * 5)))
+        }
       }
     }
     this.volcanics = game.add(new Volcanics(
@@ -166,8 +200,10 @@ export class ProceduralTerrain implements Terrain {
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera), 'Benthic reef')
+    this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera), 'Seabed life')
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera), 'Sunken structures')
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look), 'Spring caves')
+    this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, Number(params.get('sky.exposure')?.value ?? game.renderer.toneMappingExposure)),
@@ -290,6 +326,7 @@ export class ProceduralTerrain implements Terrain {
     this.benthic.syncColliders(px, pz)
     this.sunken.syncColliders(px, pz)
     this.caves.syncColliders(px, pz)
+    this.arches.syncColliders(px, pz)
   }
 
   /** The frozen sea's slab, when the sea is frozen; see seaIce.ts. */
@@ -549,8 +586,10 @@ export class ProceduralTerrain implements Terrain {
       this.monument.rebuild()
       this.spawnPad.rebuild()
       this.benthic.rebuild()
+      this.seabed.rebuild()
       this.sunken.rebuild()
       this.caves.rebuild()
+      this.arches.rebuild()
     } finally {
       longFrames.end('terrain.rebuild.trees', treesStart)
     }
@@ -756,6 +795,33 @@ export class ProceduralTerrain implements Terrain {
     return [...(m ? [{ x: m.x, z: m.z }] : []), ...this.sunken.sites()]
   }
 
+  staticObstacles(): readonly TerrainStaticObstacle[] {
+    const archesOn = Boolean(worldArches.value)
+    const cavesOn = Boolean(worldSpringCaves.value)
+    const key = `${this.version}:${archesOn ? 1 : 0}:${cavesOn ? 1 : 0}`
+    if (key === this.staticObstacleKey) return this.staticObstacleCache
+    const obs: TerrainStaticObstacle[] = []
+    const m = this.data.monument
+    if (m) obs.push({ x: m.x, z: m.z, radius: m.radius + 2.5, topY: m.y + 45 })
+    if (cavesOn && this.data.caves) {
+      for (const c of this.data.caves) {
+        obs.push({ x: c.x, z: c.z, radius: c.halfWidth + c.wallThick, topY: c.y + c.archHeight + c.roofThick })
+      }
+    }
+    if (archesOn && this.data.arches) {
+      for (const a of this.data.arches) {
+        const topY = a.y + a.archHeight + a.crownThick
+        for (const p of archPierPositions(a)) {
+          obs.push({ x: p.x, z: p.z, radius: a.pierRadius + 2.2, topY })
+        }
+        obs.push({ x: a.x, z: a.z, radius: a.halfSpan + a.pierRadius, topY: topY + 2, airOnly: true })
+      }
+    }
+    this.staticObstacleCache = obs
+    this.staticObstacleKey = key
+    return obs
+  }
+
   /**
    * Graphics level hook: weaker devices switch to coarser chunks sooner. Nothing is hidden,
    * because the volcano has to stay visible from everywhere, and physics is untouched.
@@ -772,8 +838,10 @@ export class ProceduralTerrain implements Terrain {
     this.monument.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.spawnPad.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.benthic.setDrawDistance(quality.drawDistance)
+    this.seabed.setDrawDistance(quality.drawDistance)
     this.sunken.setDrawDistance(Math.min(1200, quality.drawDistance))
     this.caves.setDrawDistance(Math.min(1800, quality.drawDistance))
+    this.arches.setDrawDistance(Math.min(1800, quality.drawDistance))
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
     this.look.setDetail(quality.detail)
     // Grass and flowers: everything on desktop, a thinner and nearer cover on phones and
@@ -806,8 +874,10 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.monument)
     this.game.remove(this.spawnPad)
     this.game.remove(this.benthic)
+    this.game.remove(this.seabed)
     this.game.remove(this.sunken)
     this.game.remove(this.caves)
+    this.game.remove(this.arches)
     this.game.remove(this.cover)
     this.listeners.clear()
     this.game.scene.remove(this.meshes.group)
