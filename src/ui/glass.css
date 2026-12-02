@@ -373,7 +373,9 @@ html[data-glass-material="liquid"] :is(
   backdrop-filter: none;
 }
 
-.mira-shell.exploration-ui .update-banner.liquid-glass:is(:active, .held) { transform: none; }
+/* The update banner is a container, not a button: keep it stationary when a button inside it is pressed. */
+.mira-shell.exploration-ui .update-banner.liquid-glass,
+.mira-shell.exploration-ui .update-banner.liquid-glass:is(:active, .held) { transform: none; transition: none; }
 html[data-glass-material="flat"] .mira-shell.exploration-ui .update-banner.liquid-glass,
 html[data-glass-material="flat"] .mira-shell.exploration-ui .update-banner.liquid-glass:is(:active, .held),
 html[data-glass-material="liquid"] .mira-shell.exploration-ui .update-banner.liquid-glass:not([data-glass-surface="shader"]):is(:active, .held) {
