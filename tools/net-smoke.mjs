@@ -583,6 +583,7 @@ try {
     s.position.z += 24
     s.position.y = window.mira.terrain.heightAt(s.position.x, s.position.z) + 1.5
     window.mira.player.teleport(s.position, 0)
+    window.mira.camera?.clearCinematicPose?.(0)
   })
   const tagged = await settle(() => b.evaluate(() => [...document.querySelectorAll('.mira-nametags div')].map((d) => ({ text: d.textContent, display: d.style.display, opacity: d.style.opacity }))),
     (tags) => tags.some((t) => t.text.startsWith('Alice') && t.display === 'block' && Number(t.opacity) > 0.5))
