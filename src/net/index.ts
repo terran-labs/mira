@@ -403,6 +403,15 @@ export class NetClient implements System {
   private sessionDrops = 0
   private sessionRejoins = 0
   private everWelcomed = false
+  private pendingPadStack: {
+    pad: THREE.Vector3
+    heading: number
+    expected: Set<number>
+    seen: Set<number>
+    highestY: number
+    count: number
+    deadline: number
+  } | null = null
   /**
    * World settings changed here while the connection was down, newest value each: the socket
    * drops what is sent while it is closed, and the welcome then replaces our world with the
@@ -782,6 +791,7 @@ export class NetClient implements System {
     this.hitAt.clear()
     this.welcomed = false
     this.everWelcomed = false
+    this.pendingPadStack = null
     this.helloSent = false
     this.welcomedAt = -Infinity
     this.localAfterFull = false
@@ -1116,6 +1126,14 @@ export class NetClient implements System {
     else this.rescue.release()
     this.cordHint()
     if (!this.connected) return
+    if (this.pendingPadStack) {
+      if (performance.now() >= this.pendingPadStack.deadline) {
+        this.finishPadStack()
+      } else {
+        this.ctx.player.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+        return
+      }
+    }
     if (this.isHost && this.mode === MODE_KOTH) this.checkBotsStuck()
     this.detectRams()
     this.sendTimer += dt
@@ -1128,6 +1146,7 @@ export class NetClient implements System {
   }
 
   update(dt: number): void {
+    if (this.pendingPadStack && performance.now() >= this.pendingPadStack.deadline) this.finishPadStack()
     this.arrivals?.update()
     this.raceBridge.update()
     // Exit world opens the lobby over a still running game: let go of everything on the way out.
@@ -1270,6 +1289,7 @@ export class NetClient implements System {
   }
 
   dispose(): void {
+    this.pendingPadStack = null
     this.listenerAbort.abort()
     for (const off of this.offHooks.splice(0)) off()
     this.chat.dispose()
@@ -1887,7 +1907,7 @@ export class NetClient implements System {
   }
 
   private onContact(id: number, other: Vehicle, remote?: RemotePlayer): void {
-    if (materializing(this.ctx.player) || materializing(other)) return
+    if (this.pendingPadStack || materializing(this.ctx.player) || materializing(other)) return
     this.stats.rams++
     const p = this.ctx.player.body.translation()
     const audio = this.ctx.audio
@@ -2053,6 +2073,7 @@ export class NetClient implements System {
     // A new world (another planet, a new seed, the room's world on joining) is built in place,
     // under the same gear systems: a cord anchored in the old ground would hang in the new
     // sky, and a carry or shot would continue in a world it never belonged to.
+    this.pendingPadStack = null
     this.resetGear()
     // Re-seated on the new ground: a stuck state from before is void (noticed afresh if it
     // is still in the lava), so the room counts the player on the hill again meanwhile.
@@ -2097,9 +2118,39 @@ export class NetClient implements System {
 
   private sendHeartbeat(): void {
     if (!this.connected) return
+    if (this.pendingPadStack) {
+      if (performance.now() < this.pendingPadStack.deadline) return
+      this.finishPadStack()
+      return
+    }
     const s = this.ctx.player.getState()
     this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, userPaused: this.pauseReason === 'user' }) as Uint8Array<ArrayBuffer>)
     this.stats.heartbeats++
+  }
+
+  private finishPadStack(): void {
+    const pending = this.pendingPadStack
+    if (!pending) return
+    this.pendingPadStack = null
+    const pos = pending.pad.clone()
+    if (pending.highestY > -Infinity) {
+      const spill = stackSpill(pending.heading, this.id + pending.count)
+      pos.x += spill.ox
+      pos.z += spill.oz
+      pos.y = Math.max(pos.y, pending.highestY + STACK_STEP_Y)
+      this.ctx.player.teleport(pos, pending.heading)
+      this.ctx.player.body.setLinvel({ x: spill.vx, y: spill.vy, z: spill.vz }, true)
+    } else {
+      this.ctx.player.teleport(pos, pending.heading)
+    }
+    this.ctx.audio?.play('materialize', pos)
+    if (!this.connected) return
+    if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
+      this.sendHeartbeat()
+    } else {
+      this.sendTimer = 0
+      this.sendState()
+    }
   }
 
   // -------------------------------------------------------------------------------------
@@ -2128,6 +2179,21 @@ export class NetClient implements System {
     const measure = at - this.frameAt < LOCAL_STALL_MS && at > this.stallUntil
     r.push(s, this.clock.now(), netSendRate.value, measure)
     this.stats.statesReceived++
+    if (this.pendingPadStack) {
+      if (this.pendingPadStack.expected.has(s.id) && !this.pendingPadStack.seen.has(s.id)) {
+        this.pendingPadStack.seen.add(s.id)
+        const d = this.wrapSize > 0
+          ? wrapDistance(s.p[0], s.p[2], this.pendingPadStack.pad.x, this.pendingPadStack.pad.z, this.wrapSize)
+          : Math.hypot(s.p[0] - this.pendingPadStack.pad.x, s.p[2] - this.pendingPadStack.pad.z)
+        if (d < STACK_RADIUS && Number.isFinite(s.p[1])) {
+          this.pendingPadStack.count++
+          if (s.p[1] > this.pendingPadStack.highestY) this.pendingPadStack.highestY = s.p[1]
+        }
+      }
+      if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size || performance.now() >= this.pendingPadStack.deadline) {
+        this.finishPadStack()
+      }
+    }
   }
 
   private onMessage(msg: ServerMessage): void {
@@ -2215,27 +2281,46 @@ export class NetClient implements System {
               occupantCount++
             }
           }
-          if (highestY > -Infinity) {
+          const expected = new Set<number>()
+          for (const p of msg.players) {
+            if (p.id !== msg.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
+          }
+          if (expected.size > 0) {
+            const hover = new THREE.Vector3(pad.position.x, Math.max(pad.position.y, highestY > -Infinity ? highestY : pad.position.y) + STACK_STEP_Y, pad.position.z)
+            this.ctx.player.teleport(hover, pad.heading)
+            this.pendingPadStack = {
+              pad: pad.position.clone(),
+              heading: pad.heading,
+              expected,
+              seen: new Set(),
+              highestY,
+              count: occupantCount,
+              deadline: performance.now() + 250,
+            }
+          } else if (highestY > -Infinity) {
             const spill = stackSpill(pad.heading, this.id + occupantCount)
             pos.x += spill.ox
             pos.z += spill.oz
             pos.y = Math.max(pos.y, highestY + STACK_STEP_Y)
             this.ctx.player.teleport(pos, pad.heading)
             this.ctx.player.body.setLinvel({ x: spill.vx, y: spill.vy, z: spill.vz }, true)
+            this.ctx.audio?.play('materialize', pos)
           } else {
             this.ctx.player.teleport(pos, pad.heading)
+            this.ctx.audio?.play('materialize', pos)
           }
-          this.ctx.audio?.play('materialize', pos)
         }
         this.everWelcomed = true
         this.resendUnsent()
         // Announce our pose immediately (paused heartbeat if hidden/paused, else live state)
         // so players already in the room see us without waiting for a throttled background timer.
-        if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
-          this.sendHeartbeat()
-        } else {
-          this.sendTimer = 0
-          this.sendState()
+        if (!this.pendingPadStack) {
+          if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
+            this.sendHeartbeat()
+          } else {
+            this.sendTimer = 0
+            this.sendState()
+          }
         }
         this.event(joinedText(msg.room, this.players.get(msg.id)?.name))
         break

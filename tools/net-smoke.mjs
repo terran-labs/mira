@@ -343,7 +343,6 @@ try {
   const a = await open('Alice')
   await a.waitForFunction(() => window.miraNet?.connected, null, { timeout: 30000 })
   check('new room defaults to Explore', await a.evaluate(() => window.miraNet.game.mode === 2 && window.miraNet.game.it === 0))
-  await a.evaluate(() => window.mira.params.set('game.mode', 0))
   // The host keeps the bots it asked for whatever its frame rate (bots.keepCount, v26.11.1713):
   // on a loaded test machine the pacer otherwise judges the first bot costly and allows none
   // (v26.11.1803's dry run, 18 Nov: added at 8.5 s, removed at 12.6 s, allowed 0). The smoke
