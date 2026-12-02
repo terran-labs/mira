@@ -314,7 +314,14 @@ export class LobbySettings {
     for (const type of ['pointerdown', 'click'] as const) window.addEventListener(type, outside, { capture: true, signal })
     window.addEventListener('keydown', event => {
       if (!this.shown) return
-      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); this.close(); return }
+      if (event.key === 'Escape') {
+        const sheet = this.inspector.element.querySelector<HTMLElement>('.wi-sheet')
+        if (sheet && !sheet.hidden) {
+          sheet.querySelector<HTMLButtonElement>('[data-wi="close"]')?.click()
+          event.preventDefault(); event.stopImmediatePropagation(); return
+        }
+        event.preventDefault(); event.stopImmediatePropagation(); this.close(); return
+      }
       if (event.key === 'Tab') {
         // The panel owns Tab while open; the lobby's own trap would pull focus back to the galaxy.
         const next = cycleFocus(this.focusable(), document.activeElement as HTMLElement | null, event.shiftKey)
@@ -381,7 +388,7 @@ export class LobbySettings {
   }
 
   private focusable(): HTMLElement[] {
-    return [...this.inspector.element.querySelectorAll<HTMLElement>('button, input, select, summary, [tabindex]:not([tabindex="-1"])')]
+    return [...this.inspector.element.querySelectorAll<HTMLElement>('button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])')]
       .filter(el => !(el as HTMLButtonElement).disabled && !el.closest('[hidden], [inert]') && el.getClientRects().length > 0)
   }
 

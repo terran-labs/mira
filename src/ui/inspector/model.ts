@@ -266,6 +266,12 @@ export function exportSection(section: SectionNode, valueOf: (id: string) => num
   for (const group of section.tree) for (const def of group.properties) { const value = valueOf(def.id); if (value !== undefined) values[def.id] = value }
   return { mira: 'section', version: 1, section: section.id, values }
 }
+/** Write out an explicit list of settings as a section JSON block. */
+export function exportDefs(section: string, defs: readonly PropertyDef[], valueOf: (id: string) => number | boolean | undefined): WorldJson {
+  const values: Record<string, number | boolean> = {}
+  for (const def of defs) { const value = valueOf(def.id); if (value !== undefined) values[def.id] = value }
+  return { mira: 'section', version: 1, section, values }
+}
 export interface PasteEntry { id: string; value: number | boolean; adjusted: boolean }
 export type PasteResult =
   | { ok: true; kind: 'world' | 'section'; entries: PasteEntry[]; skipped: { id: string; why: string }[] }
@@ -285,7 +291,7 @@ export function parseWorld(text: string, defs: readonly PropertyDef[], options: 
   const record = data as Record<string, unknown>
   // Copies made before the rename to Mira carry the old tag; they still paste. rename-keep
   const tag = record.mira ?? record.syn3h // rename-keep
-  const kind = tag === 'section' ? 'section' : 'world'
+  const kind = tag === 'section' || (tag === undefined && options.personal) ? 'section' : 'world'
   // Accept the wrapped form and a bare { id: value } object.
   const values = record.values && typeof record.values === 'object' && !Array.isArray(record.values) ? record.values as Record<string, unknown> : tag === undefined ? record : null
   if (!values) return { ok: false, why: 'That JSON has no values in it.' }

@@ -13,7 +13,7 @@ import { modeChoices } from '../modeAvailability'
 import { params, type ParamValue } from '../../../shared/params'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
 import { canEditWorld, resetWorld } from '../worldPermissions'
-import { buildTree, migrateOpenCards, CARD_ORDER, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
+import { buildTree, migrateOpenCards, CARD_ORDER, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
 import './params'
 import { dayToPosition, fillDayLengthRow, showDay } from './dayLength'
 import { effectiveDayLength } from '../../world/sky/dayCycle'
@@ -45,10 +45,14 @@ function contentHeight(el: HTMLElement): number {
   if (!first || !last) return pad
   return Math.ceil(last.getBoundingClientRect().bottom - first.getBoundingClientRect().top + pad)
 }
+const COPY_PATH = 'M5.5 5.5V3a1 1 0 0 1 1-1H13a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-2.5M3 5.5h6.5a1 1 0 0 1 1 1V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1Z'
+const APPLY_PATH = 'M5.5 3H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1h-1.5M6 2h4v2H6ZM8 6.5v5M5.8 9.4 8 11.6l2.2-2.2'
+const CHECK_PATH = 'M3 8.5l3 3 7-7'
 const GLYPH = (d: string) => `<svg class="wi-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`
+const jsonGlyph = (d: string) => `<svg class="wi-json-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`
 const WORLD_ACTIONS = `<div class="wi-world-actions" role="group" aria-label="World actions">`
-  + `<button type="button" class="panel-action" data-wi="copy-world" aria-label="Copy world">${GLYPH('M5.5 5.5V3a1 1 0 0 1 1-1H13a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-2.5M3 5.5h6.5a1 1 0 0 1 1 1V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1Z')}<span>Copy</span></button>`
-  + `<button type="button" class="panel-action" data-wi="paste-world" aria-label="Paste world">${GLYPH('M5.5 3H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1h-1.5M6 2h4v2H6ZM8 6.5v5M5.8 9.4 8 11.6l2.2-2.2')}<span>Paste</span></button>`
+  + `<button type="button" class="panel-action" data-wi="copy-world" aria-label="Copy world">${GLYPH(COPY_PATH)}<span>Copy</span></button>`
+  + `<button type="button" class="panel-action" data-wi="paste-world" aria-label="Paste world">${GLYPH(APPLY_PATH)}<span>Paste</span></button>`
   + `<button type="button" data-wi="reset" class="wi-reset" aria-label="Reset world to defaults">${GLYPH('M3 8a5 5 0 1 0 1.5-3.6M3 2.5V5h2.5')}<span>Reset</span></button></div>`
 
 /**
@@ -57,8 +61,8 @@ const WORLD_ACTIONS = `<div class="wi-world-actions" role="group" aria-label="Wo
  * section has its own (resetControl).
  */
 const SETTINGS_ACTIONS = `<div class="wi-world-actions wi-settings-actions" role="group" aria-label="Settings actions">`
-  + `<button type="button" class="panel-action" data-wi="copy-section" aria-label="Copy these settings as JSON">${GLYPH('M5.5 5.5V3a1 1 0 0 1 1-1H13a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-2.5M3 5.5h6.5a1 1 0 0 1 1 1V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1Z')}<span>Copy</span></button>`
-  + `<button type="button" class="panel-action" data-wi="paste-section" aria-label="Paste settings from JSON">${GLYPH('M5.5 3H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1h-1.5M6 2h4v2H6ZM8 6.5v5M5.8 9.4 8 11.6l2.2-2.2')}<span>Paste</span></button></div>`
+  + `<button type="button" class="panel-action" data-wi="copy-section" aria-label="Copy these settings as JSON">${GLYPH(COPY_PATH)}<span>Copy</span></button>`
+  + `<button type="button" class="panel-action" data-wi="paste-section" aria-label="Paste settings from JSON">${GLYPH(APPLY_PATH)}<span>Paste</span></button></div>`
 
 export interface InspectorOptions {
   /** One line for a closed card, for example "Alpine · Harimos". Empty hides it. */
@@ -222,7 +226,9 @@ export class Inspector {
    * regrouping the cards changes nothing here.
    */
   private readonly resets = new Map<HTMLElement, RowReset>()
-  private readonly groupResets = new WeakMap<HTMLElement, ResetAllButton>()
+  private readonly groupResets = new WeakMap<HTMLElement, { reset: ResetAllButton; json: HTMLElement; foot?: HTMLElement }>()
+  private readonly buttonTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>()
+  private readonly activeTimers = new Set<ReturnType<typeof setTimeout>>()
   private readonly extras = new Map<string, ExtraCard>()
   private readonly unsubscribe: () => void
   /** Remembered open cards whose card has not been built yet (extras arrive after the first build). */
@@ -235,6 +241,8 @@ export class Inspector {
   private editable = true
   private armed?: ReturnType<typeof setTimeout>
   private pasteTarget: string | null = null
+  private pasteDefs: PropertyDef[] | null = null
+  private pasteTitle?: string
   private beforeSearch?: { cards: boolean[]; folds: boolean[] }
   private pendingQuery = ''
   /** Set while a search writes, so the phone layout pass runs once at its end, not once per card. */
@@ -449,16 +457,15 @@ export class Inspector {
       if (section.id === 'world') body.insertAdjacentHTML('beforeend', WORLD_ACTIONS)
       this.fillParts(section, body)
       const foot = document.createElement('div'); foot.className = 'wi-actions wi-foot card-actions'
-      // No section copy in a card footer: World copies the whole world from its action row,
-      // Settings copies your own settings from its row, and Game's few rows (the mode, your
-      // switches) are set by hand (the Foreman, 25 November 2026).
       if (section.id === 'world' && this.options.onSaveWorld) {
+        const saveRow = document.createElement('div'); saveRow.className = 'wi-actions wi-world-save card-actions'
         const save = document.createElement('button'); save.type = 'button'; save.className = 'panel-action'; save.dataset.wi = 'save-world'; save.textContent = 'Save current world'
         // Saving a local copy does not edit the shared world, even for a locked guest.
         // Keep native keyboard activation, but do not send Enter/Space to driving input.
         // Keyup still bubbles so a previously held driving key can be released here.
         save.addEventListener('keydown', event => event.stopPropagation())
-        foot.append(save)
+        saveRow.append(save)
+        body.append(saveRow)
       }
       body.append(foot); card.append(head, this.panelClose(), body); cards.append(card); this.watchContent(card)
       if (open.has(section.id)) this.toggle(card, true)
@@ -1030,14 +1037,112 @@ export class Inspector {
     }
     this.refreshGroupResets()
   }
-  /** A row whose reset would act now: changed, editable by this player, and not set aside. */
-  private resettable(row: HTMLElement, entry: RowReset): boolean {
-    if (!entry.control.changed || (entry.def.scope === 'world' && !canEditWorld())) return false
+  /** A row that is currently active: editable scope aside, not inside an absent or hidden fold. */
+  private rowActive(row: HTMLElement): boolean {
     // Set aside: inside a fold that is not there now (Liquid glass at another style). A card's
     // own body counts as present even while the card is closed.
     for (let el = row.parentElement; el && !el.classList.contains('wi-card'); el = el.parentElement)
       if (el.classList.contains('is-absent') || (el.hidden && !el.classList.contains('wi-body'))) return false
     return true
+  }
+  /** A row whose reset would act now: changed, editable by this player, and not set aside. */
+  private resettable(row: HTMLElement, entry: RowReset): boolean {
+    if (!entry.control.changed || (entry.def.scope === 'world' && !canEditWorld())) return false
+    return this.rowActive(row)
+  }
+  private scopeMeta(scopeEl: HTMLElement): { key: string; title: string } {
+    const card = scopeEl.closest<HTMLElement>('.wi-card') ?? scopeEl
+    const cardId = card.dataset.section || 'settings'
+    if (scopeEl.matches('.wi-card')) {
+      const title = scopeEl.querySelector<HTMLElement>(':scope > .wi-head h3')?.textContent?.trim() || cardId
+      return { key: cardId, title }
+    }
+    const names: string[] = []
+    for (let el: HTMLElement | null = scopeEl; el && el !== card; el = el.parentElement) {
+      if (el.tagName === 'DETAILS') {
+        const name = el.dataset.group || el.querySelector(':scope > summary > span')?.textContent?.trim()
+        if (name) names.unshift(name)
+      }
+    }
+    return { key: [cardId, ...names].join('/'), title: names.at(-1) || 'Settings' }
+  }
+  private scopeDefs(scopeEl: HTMLElement, activeOnly: boolean): PropertyDef[] {
+    const seen = new Set<string>(), defs: PropertyDef[] = []
+    for (const row of scopeEl.querySelectorAll<HTMLElement>('.wi-row[data-id]')) {
+      const entry = this.resets.get(row)
+      if (!entry || !row.isConnected) continue
+      if (activeOnly && !this.rowActive(row)) continue
+      if (seen.has(entry.def.id)) continue
+      seen.add(entry.def.id)
+      defs.push(entry.def)
+    }
+    return defs
+  }
+  private flashButton(button: HTMLButtonElement, kind: 'done' | 'warning', restoreHtml: string): void {
+    const prev = this.buttonTimers.get(button)
+    if (prev !== undefined) { clearTimeout(prev); this.activeTimers.delete(prev) }
+    button.classList.remove('is-done', 'is-warning')
+    button.classList.add(kind === 'done' ? 'is-done' : 'is-warning')
+    button.innerHTML = kind === 'done' ? jsonGlyph(CHECK_PATH) : restoreHtml
+    const timer = setTimeout(() => {
+      this.activeTimers.delete(timer)
+      this.buttonTimers.delete(button)
+      button.classList.remove('is-done', 'is-warning')
+      button.innerHTML = restoreHtml
+    }, kind === 'done' ? 1400 : 1600)
+    this.buttonTimers.set(button, timer)
+    this.activeTimers.add(timer)
+  }
+  private syncJsonLabels(group: HTMLElement, title: string): void {
+    const copyBtn = group.querySelector<HTMLButtonElement>('[data-wi-json="copy"]')
+    const applyBtn = group.querySelector<HTMLButtonElement>('[data-wi-json="apply"]')
+    if (copyBtn) copyBtn.setAttribute('aria-label', `Copy ${title} settings as JSON`)
+    if (applyBtn) applyBtn.setAttribute('aria-label', `Apply JSON from clipboard to ${title}`)
+  }
+  private jsonActions(scopeEl: HTMLElement): HTMLElement {
+    const signal = this.abort.signal
+    const group = document.createElement('div')
+    group.className = 'wi-json-actions'
+    group.setAttribute('role', 'group')
+    group.setAttribute('aria-label', 'Settings JSON')
+    const copyHtml = jsonGlyph(COPY_PATH), applyHtml = jsonGlyph(APPLY_PATH)
+    const copyBtn = document.createElement('button')
+    copyBtn.type = 'button'; copyBtn.className = 'panel-action wi-json-btn'; copyBtn.dataset.wiJson = 'copy'
+    copyBtn.innerHTML = copyHtml; copyBtn.dataset.tip = 'Copy settings as JSON'
+    const applyBtn = document.createElement('button')
+    applyBtn.type = 'button'; applyBtn.className = 'panel-action wi-json-btn'; applyBtn.dataset.wiJson = 'apply'
+    applyBtn.innerHTML = applyHtml; applyBtn.dataset.tip = 'Apply JSON from clipboard'
+    for (const btn of [copyBtn, applyBtn]) {
+      btn.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation() }, { signal })
+    }
+    copyBtn.addEventListener('click', async event => {
+      event.stopPropagation()
+      const meta = this.scopeMeta(scopeEl), defs = this.scopeDefs(scopeEl, true)
+      const json = JSON.stringify(exportDefs(meta.key, defs, id => params.get(id)?.value), null, 2)
+      if (await this.copy(json, meta.title)) this.flashButton(copyBtn, 'done', copyHtml)
+    }, { signal })
+    applyBtn.addEventListener('click', async event => {
+      event.stopPropagation()
+      const meta = this.scopeMeta(scopeEl), defs = this.scopeDefs(scopeEl, false)
+      let text: string
+      try {
+        if (!navigator.clipboard?.readText) throw new Error('Clipboard unavailable')
+        text = await navigator.clipboard.readText()
+      } catch {
+        this.openSheet(`Apply JSON to ${meta.title}`, meta.key, defs, '', meta.title)
+        return
+      }
+      if (!text.trim()) {
+        this.say('Clipboard is empty.')
+        this.flashButton(applyBtn, 'warning', applyHtml)
+        return
+      }
+      const res = this.applyScoped(text, defs, defs.some(d => d.scope === 'client'), meta.title)
+      this.flashButton(applyBtn, res.ok ? 'done' : 'warning', applyHtml)
+    }, { signal })
+    group.append(copyBtn, applyBtn)
+    this.syncJsonLabels(group, this.scopeMeta(scopeEl).title)
+    return group
   }
   /**
    * "N · M changed" on the header and "Reset M changes" at the foot of every fold holding two
@@ -1059,16 +1164,23 @@ export class Inspector {
     const runAll = (rows: () => HTMLElement[]) => () => { for (const row of rows()) this.resets.get(row)!.run(); this.refreshResets() }
     for (const [fold, rows] of folds) {
       if (rows.length < 2) continue
-      let control = this.groupResets.get(fold)
-      if (!control) {
-        control = resetAllButton({ label: n => `Reset ${n} ${n === 1 ? 'change' : 'changes'}`, confirm: n => `Confirm: reset ${n}`, tip: 'Puts the settings in this group back to their defaults', run: runAll(() => changedIn([...this.resets.keys()].filter(row => row.isConnected && fold.contains(row)))), className: 'wi-group-reset-button' })
-        const foot = document.createElement('div'); foot.className = 'wi-group-reset'; foot.append(control.element)
-        this.groupResets.set(fold, control)
+      let item = this.groupResets.get(fold)
+      if (!item) {
+        const reset = resetAllButton({ label: n => `Reset ${n} ${n === 1 ? 'change' : 'changes'}`, confirm: n => `Confirm: reset ${n}`, tip: 'Puts the settings in this group back to their defaults', run: runAll(() => changedIn([...this.resets.keys()].filter(row => row.isConnected && fold.contains(row)))), className: 'wi-group-reset-button' })
+        const json = this.jsonActions(fold)
+        const foot = document.createElement('div'); foot.className = 'wi-group-reset'; foot.append(json, reset.element)
+        item = { reset, json, foot }
+        this.groupResets.set(fold, item)
       }
-      const foot = control.element.parentElement!
-      if (foot.parentElement !== fold || fold.lastElementChild !== foot) fold.append(foot)
+      const { reset, json, foot } = item
+      if (foot) {
+        if (json.parentElement !== foot || foot.firstElementChild !== json) foot.prepend(json)
+        if (reset.element.parentElement !== foot || foot.lastElementChild !== reset.element) foot.append(reset.element)
+        if (foot.parentElement !== fold || fold.lastElementChild !== foot) fold.append(foot)
+      }
+      this.syncJsonLabels(json, this.scopeMeta(fold).title)
       const n = changedIn(rows).length
-      control.count(n)
+      reset.count(n)
       const count = fold.querySelector<HTMLElement>(':scope > summary > small')
       if (count) { count.dataset.rows ??= count.textContent ?? ''; const text = n ? `${count.dataset.rows} · ${n} changed` : count.dataset.rows; if (count.textContent !== text) count.textContent = text }
     }
@@ -1078,17 +1190,21 @@ export class Inspector {
       const first = outer(rows[0]), oneFold = !!first && rows.every(row => outer(row) === first)
       // A card with its own whole-card reset (data-resets-card) does not get a second one.
       if (rows.length < 2 || oneFold || card.querySelector('[data-resets-card]')) continue
-      let control = this.groupResets.get(card)
-      if (!control) {
-        control = resetAllButton({ label: n => `Reset all ${n}`, confirm: n => `Confirm: reset ${n} ${n === 1 ? 'setting' : 'settings'}`, tip: 'Puts this card’s settings back to their defaults. Names, colours, saved worlds and the quality level are not settings and stay as they are', run: runAll(() => changedIn([...this.resets.keys()].filter(row => row.isConnected && row.closest('.wi-card') === card))), className: 'wi-card-reset-button' })
-        this.groupResets.set(card, control)
+      let item = this.groupResets.get(card)
+      if (!item) {
+        const reset = resetAllButton({ label: n => `Reset all ${n}`, confirm: n => `Confirm: reset ${n} ${n === 1 ? 'setting' : 'settings'}`, tip: 'Puts this card’s settings back to their defaults. Names, colours, saved worlds and the quality level are not settings and stay as they are', run: runAll(() => changedIn([...this.resets.keys()].filter(row => row.isConnected && row.closest('.wi-card') === card))), className: 'wi-card-reset-button' })
+        item = { reset, json: this.jsonActions(card) }
+        this.groupResets.set(card, item)
       }
-      // The card's own foot (Copy JSON, Paste) where it has one; otherwise a foot of its own.
+      const { reset, json } = item
+      // The card's own foot (Copy JSON, Apply JSON, Save) where it has one; otherwise a foot of its own.
       const body = card.querySelector<HTMLElement>(':scope > .wi-body')!
       let foot = body.querySelector<HTMLElement>(':scope > .wi-foot')
       if (!foot) { foot = document.createElement('div'); foot.className = 'wi-actions wi-foot card-actions'; body.append(foot) }
-      if (control.element.parentElement !== foot) foot.append(control.element)
-      control.count(changedIn(rows).length)
+      if (json.parentElement !== foot || foot.firstElementChild !== json) foot.prepend(json)
+      if (reset.element.parentElement !== foot || foot.lastElementChild !== reset.element) foot.append(reset.element)
+      this.syncJsonLabels(json, this.scopeMeta(card).title)
+      reset.count(changedIn(rows).length)
     }
   }
   hideTooltip(): void {
@@ -1544,7 +1660,7 @@ export class Inspector {
       case 'paste-world': await this.sheet('Paste a world', null); break
       case 'paste-section': if (section) await this.sheet(`Paste into ${section.title}`, section.id); break
       case 'apply': this.apply(this.element.querySelector<HTMLTextAreaElement>('.wi-sheet textarea')!.value); break
-      case 'close': this.element.querySelector<HTMLElement>('.wi-sheet')!.hidden = true; break
+      case 'close': this.element.querySelector<HTMLElement>('.wi-sheet')!.hidden = true; this.pasteDefs = null; this.pasteTitle = undefined; break
       case 'reset': {
         // Two presses: the first asks, the second (within four seconds) does it.
         if (!canEditWorld()) { this.say('The host has locked this world.'); break }
@@ -1556,34 +1672,56 @@ export class Inspector {
       }
     }
   }
-  private async copy(json: string, what: string): Promise<void> {
-    try { await navigator.clipboard.writeText(json); this.say(`${what} copied as JSON.`) }
+  private async copy(json: string, what: string): Promise<boolean> {
+    try { await navigator.clipboard.writeText(json); this.say(`${what} copied as JSON.`); return true }
     catch {
       // No clipboard access: show it, selected, to copy by hand.
       const sheet = this.element.querySelector<HTMLElement>('.wi-sheet')!, area = sheet.querySelector('textarea')!
+      this.pasteTarget = null; this.pasteDefs = null; this.pasteTitle = undefined
       sheet.querySelector('strong')!.textContent = `${what} as JSON`; area.value = json; sheet.hidden = false; sheet.classList.add('is-copy'); area.focus(); area.select()
+      return false
     }
   }
-  private async sheet(title: string, sectionId: string | null): Promise<void> {
+  private openSheet(title: string, sectionId: string | null, defs: PropertyDef[] | null, prefill = '', scopeTitle?: string): void {
     const sheet = this.element.querySelector<HTMLElement>('.wi-sheet')!, area = sheet.querySelector('textarea')!
-    this.pasteTarget = sectionId; sheet.querySelector('strong')!.textContent = title; sheet.classList.remove('is-copy'); area.value = ''
-    // Fill it from the clipboard when the browser allows; otherwise the player pastes by hand.
-    try { const text = await navigator.clipboard.readText(); if (text.trim().startsWith('{')) area.value = text } catch { /* Paste by hand. */ }
+    this.pasteTarget = sectionId; this.pasteDefs = defs; this.pasteTitle = scopeTitle
+    sheet.querySelector('strong')!.textContent = title; sheet.classList.remove('is-copy'); area.value = prefill
     sheet.hidden = false; area.focus()
   }
-  /** Check pasted JSON and apply what is allowed. Returns the line shown to the player. */
-  apply(text: string): string {
-    const defs = params.all().map(p => p.def as PropertyDef)
-    const result = parseWorld(text, defs, { personal: !!this.tree.find(s => s.id === this.pasteTarget)?.tree.some(g => g.properties.some(def => def.scope === 'client')) })
-    if (!result.ok) { this.say(result.why); return result.why }
+  private async sheet(title: string, sectionId: string | null): Promise<void> {
+    let prefill = ''
+    // Fill it from the clipboard when the browser allows; otherwise the player pastes by hand.
+    try { const text = await navigator.clipboard.readText(); if (text.trim().startsWith('{')) prefill = text } catch { /* Paste by hand. */ }
+    this.openSheet(title, sectionId, null, prefill)
+  }
+  private applyScoped(text: string, defs: readonly PropertyDef[], personal: boolean, targetTitle?: string): { ok: boolean; line: string } {
+    const result = parseWorld(text, defs, { personal })
+    if (!result.ok) {
+      const line = targetTitle && result.why === 'Nothing in that JSON can be pasted here.' ? `Nothing in the clipboard matches ${targetTitle}.` : result.why
+      this.say(line); return { ok: false, line }
+    }
     const world = result.entries.filter(entry => params.get(entry.id)?.def.scope === 'world')
-    if (world.length && !canEditWorld()) { const why = 'The host has locked this world, so nothing was pasted.'; this.say(why); return why }
+    if (world.length && !canEditWorld()) {
+      const line = targetTitle ? 'The host has locked this world, so nothing was applied.' : 'The host has locked this world, so nothing was pasted.'
+      this.say(line); return { ok: false, line }
+    }
     // Apply a pasted tint after the style has set its default.
     const { 'hud.surfaceCoverage': tint, ...values } = Object.fromEntries(result.entries.map(entry => [entry.id, entry.value]))
     params.applySnapshot(values, 'local')
     if (tint !== undefined) params.set('hud.surfaceCoverage', tint, 'local')
-    this.element.querySelector<HTMLElement>('.wi-sheet')!.hidden = true
-    const line = pasteSummary(result); this.say(line); return line
+    this.refreshResets()
+    const line = pasteSummary(result); this.say(line); return { ok: true, line }
   }
-  dispose(): void { if (this.searchFrame) { cancelAnimationFrame(this.searchFrame); this.searchFrame = 0 } this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort(); clearTimeout(this.armed); clearTimeout(this.tooltipTimer); this.tooltip.remove(); this.element.remove() }
+  /** Check pasted JSON and apply what is allowed. Returns the line shown to the player. */
+  apply(text: string): string {
+    const defs = this.pasteDefs ?? params.all().map(p => p.def as PropertyDef)
+    const personal = this.pasteDefs ? defs.some(def => def.scope === 'client') : !!this.tree.find(s => s.id === this.pasteTarget)?.tree.some(g => g.properties.some(def => def.scope === 'client'))
+    const res = this.applyScoped(text, defs, personal, this.pasteDefs ? this.pasteTitle : undefined)
+    if (res.ok) {
+      this.element.querySelector<HTMLElement>('.wi-sheet')!.hidden = true
+      this.pasteDefs = null; this.pasteTitle = undefined
+    }
+    return res.line
+  }
+  dispose(): void { if (this.searchFrame) { cancelAnimationFrame(this.searchFrame); this.searchFrame = 0 } this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort(); clearTimeout(this.armed); clearTimeout(this.tooltipTimer); for (const timer of this.activeTimers) clearTimeout(timer); this.activeTimers.clear(); this.tooltip.remove(); this.element.remove() }
 }

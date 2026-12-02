@@ -123,6 +123,14 @@ html[data-gfx="0"] .mira-shell.exploration-ui:not(.is-playing) .world-inspector.
 html .mira-shell.exploration-ui:is([data-glass], *) .world-inspector.lobby-settings :is(.wi-glass, .rail-players) {
   border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
 }
+html .mira-shell.exploration-ui:not(.is-playing) .world-inspector.lobby-settings > .wi-sheet {
+  position: absolute; inset: 42px 0 calc(var(--gear-height, 44px) + 6px); z-index: 5;
+  padding: 12px; border-radius: 0 0 12px 12px; border-top: 1px solid var(--s3-line-quiet);
+  background: rgb(12 12 14 / .94); overflow: auto; align-content: start;
+}
+html .mira-shell.exploration-ui:not(.is-playing) .world-inspector.lobby-settings > .wi-status {
+  margin: 4px 10px 2px; text-align: right;
+}
 /* The world's own graphics detail (grass, plants, fog, shadows) acts only in a world: not here. */
 .mira-shell.exploration-ui .world-inspector.lobby-settings .lobby-graphics .wi-fine { display: none; }
 html .mira-shell.exploration-ui:is([data-glass], *) .world-inspector.lobby-settings .wi-card + .wi-card:not([hidden]) { border-top: 1px solid transparent; border-image: var(--rule) 1; }

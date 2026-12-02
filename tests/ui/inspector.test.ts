@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildTree, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type PropertyDef } from '../../src/ui/inspector/model'
+import { buildTree, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type PropertyDef } from '../../src/ui/inspector/model'
 
 const def = (id: string, group: string, scope: 'world' | 'client', value: number | boolean, min?: number, max?: number, step?: number): PropertyDef => ({ id, label: id, group, scope, default: value, min, max, step })
 const DEFS = [
@@ -82,5 +82,27 @@ describe('a world as JSON', () => {
   it('refuses what is not a world, without throwing', () => {
     for (const text of ['', 'hello', '[]', '42', 'null', '{"mira":"world"}', '{"values":{}}']) expect(parseWorld(text, DEFS).ok).toBe(false)
     expect(parseWorld('{"values":{"__proto__":{"x":1},"constructor":2}}', DEFS).ok).toBe(false)
+  })
+  it('exports and applies scoped setting subsets safely', () => {
+    const soundDefs = [
+      def('camera.sensitivity', 'Camera', 'client', 1, 0.1, 4, 0.1),
+      def('novel.mine', 'Another new group', 'client', false),
+    ]
+    const exported = exportDefs('performance/Camera', [soundDefs[0]], id => (id === 'camera.sensitivity' ? 2.5 : undefined))
+    expect(exported).toEqual({ mira: 'section', version: 1, section: 'performance/Camera', values: { 'camera.sensitivity': 2.5 } })
+
+    const bare = parseWorld('{"camera.sensitivity":2.5,"bots.count":4}', soundDefs, { personal: true })
+    expect(bare.ok).toBe(true)
+    if (bare.ok) {
+      expect(bare.kind).toBe('section')
+      expect(bare.entries).toEqual([{ id: 'camera.sensitivity', value: 2.5, adjusted: false }])
+      expect(bare.skipped.map(entry => entry.id)).toEqual(['bots.count'])
+    }
+
+    const explicitWorld = parseWorld('{"mira":"world","version":1,"values":{"camera.sensitivity":2.5}}', soundDefs, { personal: true })
+    expect(explicitWorld.ok).toBe(false)
+
+    const mismatch = parseWorld('{"sun.timeOfDay":12}', soundDefs, { personal: true })
+    expect(mismatch).toEqual({ ok: false, why: 'Nothing in that JSON can be pasted here.' })
   })
 })
