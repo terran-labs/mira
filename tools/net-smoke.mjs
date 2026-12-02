@@ -622,7 +622,11 @@ try {
   await a.waitForFunction(() => window.mira.bots.vehicles.length === 0, null, { timeout: 8000 }).catch(() => {})
   await a.evaluate(() => {
     const s = window.mira
-    s.params.set('bots.canDrive', false); s.params.set('bots.canFire', false)
+    const p = s.terrain.spawnPoint(0)
+    p.position.x += 20
+    p.position.y = s.terrain.heightAt(p.position.x, p.position.z) + 1.5
+    s.player.teleport(p.position, 0)
+    s.params.set('bots.canDrive', false); s.params.set('bots.tagBeams', false); s.params.set('bots.gameGear', false)
     // This step tests networking, not the frame rate: keep the one bot whatever a loaded
     // headless page measures (bots.keepCount), or the pacer may judge it away mid-step.
     if (s.params.get('bots.keepCount')) s.params.set('bots.keepCount', true)
@@ -648,6 +652,7 @@ try {
     const heard = await settle(() => both(() => [window.miraNet.audibleVehicles().length, window.miraNet.arrivals?.pending ?? 0]), (v) => v[0][0] === 2 && v[1][0] === 2)
     const audible = heard.value.map(([n]) => n), waitingToShow = heard.value.map(([, w]) => w)
     check('audio gets the other player and the bot', audible[0] === 2 && audible[1] === 2, { audible, waitingToShow, waitedMs: heard.waitedMs })
+    const hitSoundsBefore = await b.evaluate(() => window.__audioCalls.filter((c) => c === 'laserHit').length)
     const judgedBefore = await a.evaluate(({shooter,victim}) => { window.__shotEvidence?.begin('bot',shooter,victim); return window.miraNet.stats.hitsJudged }, {shooter:idB,victim:BOT})
     for (let i = 0; i < 6; i++) {
       // Since v26.11.1708 the host's pacer or the quality governor can send a bot away when frames
@@ -666,16 +671,16 @@ try {
       await wait(400)
     }
     await settle(async () => [await a.evaluate(() => window.miraNet.stats.hitsJudged), await b.evaluate(() => window.__audioCalls.filter((c) => c === 'laserHit').length)],
-      ([judgedNow, hitsHeard]) => judgedNow > judgedBefore && hitsHeard >= 2)
+      ([judgedNow, hitsHeard]) => judgedNow > judgedBefore && hitsHeard > hitSoundsBefore)
     const judgedSample = evidenceEnabled ? await a.evaluate(() => ({value:window.miraNet.stats.hitsJudged,at:performance.now(),evidence:window.__shotEvidence.snapshot('bot')})) : null
     const judged = evidenceEnabled ? judgedSample.value : await a.evaluate(() => window.miraNet.stats.hitsJudged)
     const botSoundSample = evidenceEnabled ? await b.evaluate(() => ({value:window.__audioCalls.filter((c) => c === 'laserHit').length,at:performance.now(),evidence:window.__shotEvidence.snapshot('bot')})) : null
     const hitSeen = evidenceEnabled ? botSoundSample.value : await b.evaluate(() => window.__audioCalls.filter((c) => c === 'laserHit').length)
     const diag = { a: await a.evaluate(() => ({ lasers: window.miraNet.lasers.count, host: window.miraNet.isHost })), bFired: await b.evaluate(() => window.miraNet.stats.shotsFired) }
-    check('host judges a laser hit on its bot', judged > judgedBefore && hitSeen >= 2, { judgedBefore, judged, hitSoundsOnB: hitSeen, ...diag })
+    check('host judges a laser hit on its bot', judged > judgedBefore && hitSeen > hitSoundsBefore, { judgedBefore, judged, hitSoundsBefore, hitSoundsOnB: hitSeen, ...diag })
     if (evidenceEnabled) check('matched bot shot evidence at original samples',createShotDecision().seal({originals:[(current ?? results).at(-1).ok],local:judgedSample.evidence,remote:botSoundSample.evidence}).ok,{judgedSample,botSoundSample})
   }
-  await a.evaluate(() => window.mira.params.set('bots.count', 0))
+  await a.evaluate(() => { window.mira.params.set('bots.count', 0); window.mira.params.set('bots.gameGear', true) })
   })
 
   // 10. World seed, and a late joiner who arrives with a different one. Opening a page cannot
