@@ -243,18 +243,26 @@ function pageHelpers() {
         const f = h.forward(heading), at = (d, side = 0) => ({ x: x + f.x * d - f.z * side, z: z + f.z * d + f.x * side })
         if (h.wet(at(-12).x, at(-12).z)) return -Infinity
         let liqY = null
-        for (const d of [14, 28, 48, 76]) {
+        const dists = mode === 'water' ? [14, 28, 48, 76, 110, 145] : [14, 28, 48, 76]
+        for (const d of dists) {
           const q = at(d)
           if (!kindOk(q.x, q.z)) return -Infinity
           liqY ??= t.liquidHeightAt?.(q.x, q.z)
         }
         for (const side of [-14, 14]) {
-          const q = at(34, side)
-          if (!kindOk(q.x, q.z)) return -Infinity
+          for (const d of (mode === 'water' ? [34, 80, 120] : [34])) {
+            const q = at(d, side)
+            if (!kindOk(q.x, q.z)) return -Infinity
+          }
         }
         const shore = t.heightAt(x, z) - (liqY ?? 0)
         if (shore < 0.8 || shore > 5.5) return -Infinity
         const sideSun = Math.abs(Math.sin(heading - sun))
+        if (mode === 'water') {
+          const d80 = Math.max(0, (liqY ?? 0) - t.heightAt(at(80).x, at(80).z))
+          const d120 = Math.max(0, (liqY ?? 0) - t.heightAt(at(120).x, at(120).z))
+          return sideSun * 8 + Math.min(16, d80) * 3 + Math.min(16, d120) * 3 - Math.abs(shore - 2.4) * 2
+        }
         return sideSun * 10 - Math.abs(shore - 2.4) * 2
       }, { step: 20 })
       if (best) {
@@ -273,6 +281,55 @@ function pageHelpers() {
         }
       }
       throw new Error(`no ${mode} coast found`)
+    },
+    /** Search a volcanic coast with open lava offshore and a gentle rising bank inland for shoreward rescue. */
+    findLavaRescue() {
+      const t = s.terrain, sun = h.sunHeading()
+      const lavaOk = (x, z) => {
+        if (!h.wet(x, z)) return false
+        const kind = t.liquidKindAt?.(x, z)
+        return !kind || kind === 'lava'
+      }
+      const best = h.search((x, z, heading) => {
+        if (h.wet(x, z)) return -Infinity
+        const f = h.forward(heading), at = (d, side = 0) => ({ x: x + f.x * d - f.z * side, z: z + f.z * d + f.x * side })
+        let liqY = null
+        for (const d of [10, 22, 36, 54]) {
+          const q = at(d)
+          if (!lavaOk(q.x, q.z)) return -Infinity
+          liqY ??= t.liquidHeightAt?.(q.x, q.z)
+        }
+        for (const side of [-14, 14]) {
+          const q = at(24, side)
+          if (!lavaOk(q.x, q.z)) return -Infinity
+        }
+        const shore = t.heightAt(x, z) - (liqY ?? 0)
+        if (shore < 0.8 || shore > 4.2) return -Infinity
+        for (const d of [-10, -22, -38, -56, -78]) {
+          for (const side of [-8, 0, 8]) {
+            const q = at(d, side)
+            if (h.wet(q.x, q.z)) return -Infinity
+          }
+        }
+        const rise35 = t.heightAt(at(-35).x, at(-35).z) - (liqY ?? 0)
+        const rise55 = t.heightAt(at(-55).x, at(-55).z) - (liqY ?? 0)
+        if (rise35 < 3.5 || rise35 > 16 || rise55 > 24) return -Infinity
+        const sideClear = (sign) => {
+          const cam = at(28, sign * 18)
+          return t.heightAt(cam.x, cam.z) - (liqY ?? 0)
+        }
+        if (Math.min(sideClear(1), sideClear(-1)) > 5) return -Infinity
+        const sideSun = Math.abs(Math.sin(heading - sun))
+        return sideSun * 8 + rise35 * 0.35 - Math.abs(shore - 2.2) * 1.5
+      }, { step: 20 })
+      if (best) {
+        const f = h.forward(best.heading), at = (d, side = 0) => ({ x: best.x + f.x * d - f.z * side, z: best.z + f.z * d + f.x * side })
+        const liqY = t.liquidHeightAt?.(at(24).x, at(24).z) ?? 0
+        const sideSign = (t.heightAt(at(28, 18).x, at(28, 18).z) <= t.heightAt(at(28, -18).x, at(28, -18).z)) ? 1 : -1
+        return { ...best, liquidY: liqY, sideSign }
+      }
+      const fallback = h.findCoast('lava')
+      return { ...fallback, sideSign: 1 }
     },
     /** Search an open terrain patch with bounded slope and height variation over the full bounding box. */
     findOpenPlain(step = 24, maxRough = 4) {
@@ -293,6 +350,73 @@ function pageHelpers() {
         return sideSun * 4 - rough
       }, { step })
       return best
+    },
+    /** Search an open dry plain framed so the side-front camera looks toward dramatic distant peaks. */
+    findScenicPlain(step = 24, maxRough = 7.5) {
+      const t = s.terrain, sun = h.sunHeading()
+      return h.search((x, z, heading) => {
+        if (h.wet(x, z)) return -Infinity
+        const f = h.forward(heading), y = t.heightAt(x, z)
+        let rough = 0
+        for (const d of [-18, -6, 0, 12, 26, 42]) {
+          for (const side of [-18, -9, 0, 9, 18]) {
+            const qx = x + f.x * d - f.z * side, qz = z + f.z * d + f.x * side
+            if (h.wet(qx, qz)) return -Infinity
+            rough = Math.max(rough, Math.abs(t.heightAt(qx, qz) - y))
+          }
+        }
+        if (rough >= maxRough) return -Infinity
+        for (const d of [58, 86, 118]) {
+          for (const side of [-12, 0, 12]) {
+            const qx = x + f.x * d - f.z * side, qz = z + f.z * d + f.x * side
+            if (h.wet(qx, qz) || Math.abs(t.heightAt(qx, qz) - y) > 26) return -Infinity
+          }
+        }
+        const cam = h.offset({ x, z }, heading, 16, 20)
+        if (t.heightAt(cam.x, cam.z) > y + 4.5) return -Infinity
+        const lookPt = h.offset({ x, z }, heading, 9, 0)
+        const rdx = lookPt.x - cam.x, rdz = lookPt.z - cam.z, rlen = Math.hypot(rdx, rdz) || 1
+        const vx = rdx / rlen, vz = rdz / rlen
+        for (const d of [45, 72]) {
+          if (t.heightAt(lookPt.x + vx * d, lookPt.z + vz * d) > y + 22) return -Infinity
+        }
+        let maxSky = -Infinity, minSky = Infinity
+        for (const ang of [-0.24, 0, 0.24]) {
+          const ca = Math.cos(ang), sa = Math.sin(ang)
+          const rx = vx * ca - vz * sa, rz = vx * sa + vz * ca
+          for (const d of [140, 220, 310, 420, 560]) {
+            const sh = t.heightAt(lookPt.x + rx * d, lookPt.z + rz * d)
+            maxSky = Math.max(maxSky, sh); minSky = Math.min(minSky, sh)
+          }
+        }
+        const peak = maxSky - y, relief = maxSky - minSky
+        if (peak < 25) return -Infinity
+        const sideSun = Math.abs(Math.sin(heading - sun))
+        return peak * 0.45 + relief * 0.35 + sideSun * 18 - rough * 3
+      }, { step })
+    },
+    /** Drive a bot vehicle toward a world point at full throttle for scripted showcase action. */
+    driveBotToward(index, target, fireEvery = 0.5) {
+      const brain = s.bots.brainList?.[index], v = s.bots.vehicles?.[index]
+      if (!brain || !v?.body?.isValid?.()) return
+      let fireClock = index * 0.2
+      brain.directive = {
+        kind: 'control',
+        step(dt, input) {
+          const hp = v.body.translation()
+          const f = h.forward(h.heading(v.body))
+          const dx = target.x - hp.x, dz = target.z - hp.z
+          const err = Math.atan2(f.x * dz - f.z * dx, f.x * dx + f.z * dz)
+          input.x = Math.max(-1, Math.min(1, err * 2.5))
+          input.y = 1
+          input.brakes = false
+          if (fireEvery > 0) {
+            fireClock += dt
+            if (fireClock >= fireEvery) { input.fire = true; fireClock = 0 }
+          }
+          return true
+        },
+      }
     },
     snapCamera(from, to, fov = 55) {
       s.camera.clearCinematicPose?.(0)
@@ -348,9 +472,10 @@ function pageHelpers() {
         before?.(i)
         const v = s.player.body.linvel(), speed = Math.hypot(v.x, v.z)
         const f = speed > 3 ? { x: v.x / speed, z: v.z / speed } : h.forward(h.heading())
-        const { from, to } = fn(h.pos(), f)
-        const at = (p) => new V(p.x + v.x * lead, p.y + v.y * lead, p.z + v.z * lead)
-        s.camera.setCinematicPose(at(from), at(to), fov)
+        const res = fn(h.pos(), f, i)
+        const k = res.lead ?? lead
+        const at = (p) => new V(p.x + v.x * k, p.y + v.y * k, p.z + v.z * k)
+        s.camera.setCinematicPose(at(res.from), at(res.to), res.fov ?? fov)
       }
     },
     upright() { const q = s.player.body.rotation(); return 1 - 2 * (q.x * q.x + q.z * q.z) },
@@ -377,21 +502,21 @@ const STAGES = {
       const summit = t.summit?.() ?? { x: 0, z: 0 }
       const x = summit.x + t.size * 0.18, z = summit.z + t.size * 0.08
       const heading = h.sunHeading() + Math.PI * 0.68
-      const baseY = h.ground(x, z) + 210
-      const f = h.forward(heading), v = 55
+      const baseY = h.ground(x, z) + 275
+      const f = h.forward(heading), v = 58, vy = 10
       h.place(s.player, x, z, heading, 0, baseY)
-      h.setVelocity(s.player.body, { x: f.x * v, y: 0, z: f.z * v })
+      h.setVelocity(s.player.body, { x: f.x * v, y: vy, z: f.z * v })
       const slots = [
-        { back: 9, side: 11, dy: 0 },
-        { back: 9, side: -11, dy: 0 },
-        { back: 18, side: 20, dy: 2 },
-        { back: 18, side: -20, dy: 2 },
+        { back: 9, side: 11, dy: -1.5 },
+        { back: 9, side: -11, dy: -1.5 },
+        { back: 18, side: 20, dy: -3 },
+        { back: 18, side: -20, dy: -3 },
       ]
       s.bots.vehicles.forEach((bot, i) => {
         const slot = slots[i % slots.length]
         const at = h.offset({ x, z }, heading, -slot.back, slot.side)
         h.place(bot, at.x, at.z, heading, 0, baseY + slot.dy)
-        h.setVelocity(bot.body, { x: f.x * v, y: 0, z: f.z * v })
+        h.setVelocity(bot.body, { x: f.x * v, y: vy, z: f.z * v })
       })
       if (s.params.get('bots.tagBeams')) s.params.set('bots.tagBeams', true)
       if (s.params.get('bots.fireInterval')) s.params.set('bots.fireInterval', 0.45)
@@ -399,20 +524,21 @@ const STAGES = {
       h.onFrame = (i) => {
         if (i === 2) h.key('Space', true)
         if (i === 4) h.key('Space', false)
-        h.key('KeyE', i > 4 && i < 320)
+        h.key('KeyE', i > 4 && i < 380)
+        h.key('KeyS', (i >= 7 && i <= 10) || (i >= 155 && i <= 157) || (i >= 275 && i <= 277))
         h.key('KeyL', (i > 12 && i % 8 < 5) || (i >= 54 && i <= 76))
-        h.key('KeyD', i > 110 && i < 122)
-        h.key('KeyA', i > 210 && i < 224)
+        h.key('KeyD', i >= 115 && i <= 118)
+        h.key('KeyA', i >= 122 && i <= 125)
       }
       h.snapCamera(
-        { x: x + f.x * 16 - f.z * 6, y: baseY + 5, z: z + f.z * 16 + f.x * 6 },
-        { x: x - f.x * 10, y: baseY - 2.5, z: z - f.z * 10 },
-        50,
+        { x: x + f.x * 16 - f.z * 5.5, y: baseY + 11.5, z: z + f.z * 16 + f.x * 5.5 },
+        { x: x - f.x * 14, y: baseY - 5.5, z: z - f.z * 14 },
+        58,
       )
       h.follow((p, dir) => ({
-        from: { x: p.x + dir.x * 16 - dir.z * 6, y: p.y + 5, z: p.z + dir.z * 16 + dir.x * 6 },
-        to: { x: p.x - dir.x * 10, y: p.y - 2.5, z: p.z - dir.z * 10 },
-      }), 50)
+        from: { x: p.x + dir.x * 16 - dir.z * 5.5, y: p.y + 11.5, z: p.z + dir.z * 16 + dir.x * 5.5 },
+        to: { x: p.x - dir.x * 14, y: p.y - 5.5, z: p.z - dir.z * 14 },
+      }), 58)
       return { note: `alt ${baseY.toFixed(0)} m, bots ${s.bots.vehicles.length}` }
     },
     check() {
@@ -475,7 +601,7 @@ const STAGES = {
     prepare() { window.showcase.setBotKinds(['hovercraft', 'buggy', 'jet', 'buggy']) },
     page() {
       const s = window.mira, h = window.showcase, t = s.terrain
-      const best = h.findOpenPlain(24, 4.0) ?? h.findOpenPlain(24, 7.5)
+      const best = h.findScenicPlain(24, 7.5) ?? h.findScenicPlain(24, 11) ?? h.findOpenPlain(24, 8)
       const p = best ?? t.spawnPoint(0).position
       const heading = best ? best.heading : h.sunHeading() + Math.PI * 0.72
       const f = h.forward(heading)
@@ -484,40 +610,51 @@ const STAGES = {
       const hoverY = Math.max(h.ground(p.x + f.x * 18, p.z + f.z * 18) + 0.9, py + 0.95 + 18 * Math.tan(0.12) - 0.5)
       h.companions(p, heading, [
         { ahead: 18, side: 0, y: hoverY },
-        { ahead: 4, side: -14, speed: 11 },
-        { ahead: -26, side: 8, air: 16, speed: 28 },
-        { ahead: 12, side: 14, speed: 10 },
+        { ahead: -20, side: -7, speed: 28 },
+        { ahead: -28, side: 6, air: 18, speed: 34 },
+        { ahead: -46, side: -13, speed: 30 },
       ])
       if (s.params.get('bots.canDrive')) s.params.set('bots.canDrive', false)
+      const goalHover = h.offset(p, heading, 360, 0)
+      const goalLeft = h.offset(p, heading, 360, -7)
+      const goalFar = h.offset(p, heading, 360, -13)
       h.onFrame = (i) => {
         if (i === 2) h.key('Digit4', true)
         if (i === 3) h.key('Digit4', false)
         // Hold KeyL briefly to attach hook, then release so the cord stays stretched ~16-24 m instead of reeling to 4 m.
         h.key('KeyL', i >= 4 && i < 16)
-        h.key('KeyV', i >= 20 && i < 42)
+        h.key('KeyV', i >= 20 && i < 40)
         if (i === 16) {
           if (s.params.get('bots.canDrive')) s.params.set('bots.canDrive', true)
           if (s.params.get('bots.tagBeams')) s.params.set('bots.tagBeams', true)
-          if (s.params.get('bots.fireInterval')) s.params.set('bots.fireInterval', 0.5)
+          if (s.params.get('bots.fireInterval')) s.params.set('bots.fireInterval', 0.4)
           if (s.params.get('bots.targetMode')) s.params.set('bots.targetMode', 1)
+          const b0 = s.bots.vehicles[0], b1 = s.bots.vehicles[1], b3 = s.bots.vehicles[3]
+          if (b0?.body?.isValid?.()) h.setVelocity(b0.body, { x: f.x * 25, y: 0, z: f.z * 25 })
+          if (b1?.body?.isValid?.()) h.setVelocity(b1.body, { x: f.x * 33, y: 0, z: f.z * 33 })
+          if (b3?.body?.isValid?.()) h.setVelocity(b3.body, { x: f.x * 36, y: 0, z: f.z * 36 })
+          h.driveBotToward(0, goalHover, 0.45)
+          h.driveBotToward(1, goalLeft, 0.35)
+          h.driveBotToward(3, goalFar, 0.35)
         }
         if (i === 24) h.key('KeyX', true)
         if (i === 25) h.key('KeyX', false)
       }
       h.snapCamera(
-        { x: p.x + f.x * 16 - f.z * 20, y: py + 5.5, z: p.z + f.z * 16 + f.x * 20 },
+        { x: p.x + f.x * 15 - f.z * 23, y: py + 5.8, z: p.z + f.z * 15 + f.x * 23 },
         { x: p.x + f.x * 9, y: py + 1.8, z: p.z + f.z * 9 },
         56,
       )
-      h.follow((q, dir) => ({
-        from: { x: q.x + dir.x * 16 - dir.z * 20, y: q.y + 5.5, z: q.z + dir.z * 16 + dir.x * 20 },
-        to: { x: q.x + dir.x * 9, y: q.y + 1.8, z: q.z + dir.z * 9 },
+      h.follow((q) => ({
+        from: { x: q.x + f.x * 15 - f.z * 23, y: q.y + 5.8, z: q.z + f.z * 15 + f.x * 23 },
+        to: { x: q.x + f.x * 9, y: q.y + 1.8, z: q.z + f.z * 9 },
       }), 56)
+      return { note: `scenic ${p.x.toFixed(0)},${p.z.toFixed(0)}` }
     },
     check() {
       const s = window.mira
       const cord = /Cord\s+\d+/i.test(document.body.innerText)
-      return { ok: Boolean(s.player.zorbed), note: `zorbed ${s.player.zorbed}, hudCord ${cord}` }
+      return { ok: Boolean(s.player.zorbed) && cord, note: `zorbed ${s.player.zorbed}, hudCord ${cord}` }
     },
   },
 
@@ -534,12 +671,21 @@ const STAGES = {
       return { note: `coast ${coast.x.toFixed(0)},${coast.z.toFixed(0)}` }
     },
     page() {
-      const s = window.mira, h = window.showcase
+      const s = window.mira, h = window.showcase, t = s.terrain
+      if (s.params.get('water.underwater')) s.params.set('water.underwater', true)
+      if (s.params.get('camera.clearance')) s.params.set('camera.clearance', 0.4)
       const coast = h._waterCoast ?? h.findCoast('water')
       const f = h.forward(coast.heading), liq = coast.liquidY
-      const launch = h.offset(coast, coast.heading, 8, 0)
-      h.place(s.player, launch.x, launch.z, coast.heading, 0, liq + 3.2)
-      h.setVelocity(s.player.body, { x: f.x * 34, y: -8.5, z: f.z * 34 })
+      let dropDist = 48, bestPair = -Infinity
+      for (let d = 14; d <= 125; d += 4) {
+        const p1 = h.offset(coast, coast.heading, d, 0), p2 = h.offset(coast, coast.heading, d + 12, 0)
+        const minD = Math.min(liq - t.heightAt(p1.x, p1.z), liq - t.heightAt(p2.x, p2.z))
+        if (minD >= 6.5) { dropDist = d; bestPair = minD; break }
+        if (minD > bestPair) { bestPair = minD; dropDist = d }
+      }
+      const launch = h.offset(coast, coast.heading, dropDist, 0)
+      h.place(s.player, launch.x, launch.z, coast.heading, 0, liq + 3.4)
+      h.setVelocity(s.player.body, { x: f.x * 26, y: -12, z: f.z * 26 })
       h.companions(launch, coast.heading, [
         { ahead: 10, side: -9, y: liq + 1.4, speed: 24 },
         { ahead: 5, side: 10, y: liq + 3.6, vy: -11, speed: 24 },
@@ -550,19 +696,42 @@ const STAGES = {
       if (s.params.get('bots.fireInterval')) s.params.set('bots.fireInterval', 0.45)
       if (s.params.get('bots.targetMode')) s.params.set('bots.targetMode', 1)
       h.onFrame = (i) => {
-        h.key('KeyW', i < 90)
-        h.key('KeyL', i >= 12 && i <= 24)
+        if (i === 60 && s.params.get('camera.mode')) s.params.set('camera.mode', 4)
+        if (i > 60 && s.game.camera.position.y < liq - 2.0 && s.params.get('camera.mode')?.value === 4) {
+          s.params.set('camera.mode', 0)
+        }
+        h.key('KeyW', i < 24 || (i >= 150 && i < 195))
+        h.key('ShiftLeft', i >= 28 && i <= 85)
+        h.key('KeyD', i >= 155 && i < 230)
+        h.key('KeyL', (i >= 12 && i <= 24) || (i >= 155 && i <= 175) || (i >= 235 && i <= 255) || (i >= 300 && i <= 320))
       }
       h.snapCamera(
         { x: launch.x + f.x * 22 - f.z * 11, y: liq + 6.4, z: launch.z + f.z * 22 + f.x * 11 },
         { x: launch.x + f.x * 5, y: liq + 1.5, z: launch.z + f.z * 5 },
         56,
       )
-      h.follow((q, dir) => ({
-        from: { x: q.x + dir.x * 19 - dir.z * 11, y: Math.max(liq + 5.8, q.y + 3.8), z: q.z + dir.z * 19 + dir.x * 11 },
-        to: { x: q.x + dir.x * 2, y: liq + 1.5, z: q.z + dir.z * 2 },
-      }), 56)
-      return { note: `lagoon ${coast.x.toFixed(0)},${coast.z.toFixed(0)}` }
+      h.follow((q, dir, i) => {
+        const tU = Math.max(0, Math.min(1, (i - 60) / 50))
+        const u = tU * tU * (3 - 2 * tU)
+        const aheadOff = 19 - u * 7.5
+        const sideOff = -11 + u * 4.5
+        const cx = q.x + dir.x * aheadOff + dir.z * sideOff
+        const cz = q.z + dir.z * aheadOff - dir.x * sideOff
+        const bed = t.heightAt(cx, cz)
+        const aboveY = Math.max(liq + 5.8, q.y + 3.8)
+        const underY = Math.min(liq - 3.4, Math.max(bed + 1.5, q.y - 2.4))
+        return {
+          from: { x: cx, y: aboveY * (1 - u) + underY * u, z: cz },
+          to: { x: q.x + dir.x * 2, y: (liq + 1.5) * (1 - u) + Math.min(liq - 0.6, q.y) * u, z: q.z + dir.z * 2 },
+          lead: 0.5 * (1 - u) + 0.08 * u,
+        }
+      }, 56)
+      return { note: `lagoon ${coast.x.toFixed(0)},${coast.z.toFixed(0)} drop ${dropDist}m depth ${bestPair.toFixed(1)}m` }
+    },
+    check() {
+      const s = window.mira, h = window.showcase, cam = s.game.camera.position
+      const liq = h._waterCoast?.liquidY ?? 0, py = h.pos().y, bed = s.terrain.heightAt(cam.x, cam.z)
+      return { ok: !s.player.zorbed && cam.y < liq - 1.5 && py < liq, note: `camY ${cam.y.toFixed(2)}, py ${py.toFixed(2)}, bed ${bed.toFixed(2)} vs liq ${liq.toFixed(2)}, zorbed ${s.player.zorbed}` }
     },
   },
 
@@ -573,43 +742,83 @@ const STAGES = {
     prepare() { window.showcase.setBotKinds(['hovercraft', 'buggy', 'jet', 'buggy']) },
     preplace() {
       const h = window.showcase
-      const coast = h.findCoast('lava')
+      const coast = h.findLavaRescue()
       h._lavaCoast = coast
-      h.place(window.mira.player, coast.x, coast.z, coast.heading, 2)
+      h.place(window.mira.player, coast.x, coast.z, coast.heading + Math.PI, 2)
       return { note: `lava ${coast.x.toFixed(0)},${coast.z.toFixed(0)}` }
     },
     page() {
       const s = window.mira, h = window.showcase
-      const coast = h._lavaCoast ?? h.findCoast('lava')
-      const f = h.forward(coast.heading), liq = coast.liquidY
-      const launch = h.offset(coast, coast.heading, 8, 0)
-      h.place(s.player, launch.x, launch.z, coast.heading, 0, liq + 4.2)
-      h.setVelocity(s.player.body, { x: f.x * 24, y: -11, z: f.z * 24 })
-      h.companions(launch, coast.heading, [
-        { ahead: 10, side: 10, y: liq + 1.5, speed: 22 },
-        { ahead: 5, side: -10, y: liq + 3.8, vy: -10, speed: 20 },
-        { ahead: -16, side: -8, air: 17, speed: 30 },
-        { ahead: -5, side: 14, speed: 18 },
+      const coast = h._lavaCoast ?? h.findLavaRescue()
+      const rescueHeading = coast.heading + Math.PI
+      const rf = h.forward(rescueHeading), liq = coast.liquidY, sideSign = coast.sideSign ?? 1
+      const launch = h.offset(coast, coast.heading, 20, 0)
+      h.place(s.player, launch.x, launch.z, rescueHeading, 0, liq + 4.2)
+      h.setVelocity(s.player.body, { x: rf.x * 13, y: -11, z: rf.z * 13 })
+      const shoreHover = h.offset(coast, rescueHeading, 2, 0)
+      const hoverY = Math.max(h.ground(shoreHover.x, shoreHover.z) + 0.9, liq + 0.1 + 16 * Math.tan(0.12))
+      h.companions(launch, rescueHeading, [
+        { ahead: 22, side: 0, y: hoverY },
+        { ahead: -2, side: -10 * sideSign, y: liq + 3.8, vy: -10, speed: 15 },
+        { ahead: -20, side: -8 * sideSign, air: 16, speed: 30 },
+        { ahead: 26, side: 14 * sideSign, speed: 20 },
       ])
+      const b0 = s.bots.vehicles[0], brain0 = s.bots.brainList?.[0]
+      if (brain0) brain0.directive = { kind: 'stay', until: brain0.clock + 2.5 }
       if (s.params.get('bots.tagBeams')) s.params.set('bots.tagBeams', true)
       if (s.params.get('bots.fireInterval')) s.params.set('bots.fireInterval', 0.45)
       if (s.params.get('bots.targetMode')) s.params.set('bots.targetMode', 1)
+      const inlandTarget = h.offset(coast, rescueHeading, 95, 0)
+      let startCoastDist = null, hookFrame = -1
       h.onFrame = (i) => {
-        h.key('KeyW', i < 120)
-        h.key('KeyL', i >= 26 && i <= 36)
+        if (i === 1) startCoastDist = Math.hypot(h.pos().x - coast.x, h.pos().z - coast.z)
+        if (i === 42) h.key('Digit4', true)
+        if (i === 43) h.key('Digit4', false)
+        const hooked = /Cord\s+\d+/i.test(document.body.innerText)
+        if (hooked && hookFrame < 0) hookFrame = i
+        const tagFire = i >= 22 && i <= 34
+        // Release KeyL shortly after attaching so the glowing cord stays ~16-26 m taut while the hovercraft tows shoreward.
+        const grappleFirst = i >= 48 && i < 145 && (hookFrame < 0 || i < hookFrame + 16)
+        const grappleBackup = hookFrame < 0 && !hooked && i >= 185 && i < 245
+        h.key('KeyL', tagFire || grappleFirst || grappleBackup)
+        // Let the hovercraft pull the buggy onto shore first; gentle throttle only late once up the bank.
+        h.key('KeyW', i >= 230 && i < 290)
+        let steerLeft = false, steerRight = false
+        if (i >= 36 && i <= 52 && !hooked && b0?.body?.isValid?.()) {
+          const hp = h.pos(), bp = b0.body.translation(), fNow = h.forward(h.heading())
+          const err = Math.atan2(fNow.x * (bp.z - hp.z) - fNow.z * (bp.x - hp.x), fNow.x * (bp.x - hp.x) + fNow.z * (bp.z - hp.z))
+          steerRight = err > 0.05; steerLeft = err < -0.05
+        }
+        h.key('KeyD', steerRight); h.key('KeyA', steerLeft)
+        if (i === 62 && b0?.body?.isValid?.()) {
+          h.setVelocity(b0.body, { x: rf.x * 20, y: 0, z: rf.z * 20 })
+          h.driveBotToward(0, inlandTarget, 0)
+        }
       }
+      h._startCoastDist = () => startCoastDist
+      h._hookedOnce = () => hookFrame >= 0
       h.snapCamera(
-        { x: launch.x + f.x * 24 - f.z * 12, y: liq + 5.2, z: launch.z + f.z * 24 + f.x * 12 },
-        { x: launch.x + f.x * 6, y: liq + 2.2, z: launch.z + f.z * 6 },
+        { x: launch.x - rf.x * 11 - rf.z * (18 * sideSign), y: liq + 6.5, z: launch.z - rf.z * 11 + rf.x * (18 * sideSign) },
+        { x: launch.x + rf.x * 11, y: liq + 2.0, z: launch.z + rf.z * 11 },
         56,
       )
-      h.follow((q, dir) => ({
-        from: { x: q.x + dir.x * 21 - dir.z * 12, y: Math.max(liq + 4.2, q.y + 3.2), z: q.z + dir.z * 21 + dir.x * 12 },
-        to: { x: q.x + dir.x * 2, y: liq + 2.2, z: q.z + dir.z * 2 },
+      h.follow((q) => ({
+        from: { x: q.x - rf.x * 11 - rf.z * (18 * sideSign), y: Math.max(liq + 6.5, q.y + 4.2), z: q.z - rf.z * 11 + rf.x * (18 * sideSign) },
+        to: { x: q.x + rf.x * 11, y: Math.max(liq + 1.8, q.y + 1.2), z: q.z + rf.z * 11 },
       }), 56)
-      return { note: `lava ${coast.x.toFixed(0)},${coast.z.toFixed(0)}` }
+      return { note: `lava shore rescue ${coast.x.toFixed(0)},${coast.z.toFixed(0)}` }
     },
-    check() { return { ok: window.showcase.upright() > 0.4, note: `upright ${window.showcase.upright().toFixed(2)}` } },
+    check() {
+      const h = window.showcase, p = h.pos(), coast = h._lavaCoast
+      const cord = /Cord\s+\d+/i.test(document.body.innerText) || Boolean(h._hookedOnce?.())
+      const endDist = coast ? Math.hypot(p.x - coast.x, p.z - coast.z) : 0
+      const startDist = h._startCoastDist?.() ?? endDist
+      const wet = h.wet(p.x, p.z)
+      return {
+        ok: h.upright() > 0.4 && cord && !wet,
+        note: `upright ${h.upright().toFixed(2)}, cord ${cord}, dist ${startDist.toFixed(0)}->${endDist.toFixed(0)} m, wet ${wet}`,
+      }
+    },
   },
 }
 
@@ -773,6 +982,28 @@ async function captureShot(browser, shot) {
       await page.evaluate((o) => window.__showcaseClock.settle(o), SETTLE)
       await page.locator('.galaxy-label.is-current').focus()
       await page.keyboard.press('Enter')
+      await page.evaluate(() => {
+        const s = window.mira, h = window.showcase
+        h.t0 = window.__showcaseClock.frames
+        let wDown = false, dDown = false, driveFrames = 0, startPos = null
+        h._diveCheck = () => {
+          const p = h.pos(), v = s.player.body.linvel()
+          const speed = Math.hypot(v.x, v.z)
+          const dist = startPos ? Math.hypot(p.x - startPos.x, p.z - startPos.z) : 0
+          return { ok: Boolean(s.shell.playing && dist > 12), note: `driveFrames ${driveFrames}, dist ${dist.toFixed(1)} m, speed ${speed.toFixed(1)} m/s` }
+        }
+        h.onFrame = () => {
+          if (!s.shell.playing) return
+          if (!wDown) { h.key('KeyW', true); wDown = true }
+          if (s.shell.dropping) return
+          driveFrames++
+          if (!startPos) startPos = h.pos()
+          if (driveFrames === 1) { h.key('KeyW', false); h.key('KeyW', true) }
+          const wantD = driveFrames >= 6 && driveFrames < 105 && (driveFrames % 5) < 2
+          if (wantD !== dDown) { h.key('KeyD', wantD); dDown = wantD }
+        }
+      })
+      pose = { note: 'lobby dive with forward throttle & slight turn', ok: true, check() { return window.showcase._diveCheck() } }
     } else {
       pose = await stage(page, shot, { clip: true })
     }
