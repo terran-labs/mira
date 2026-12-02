@@ -6,11 +6,13 @@
  *  - rim:     a closed ring just outside the caldera lip
  *  - plain:   a closed ring round the volcano's foot, and one approach road from every
  *    other spawn pad inward to that ring, so every player has a road toward the centre
+ *  - hill:    graded scenic roads winding through outer massifs, canyon passes, and flanks
+ *    to connect adjacent corridors without touching the spillway or steep cliffs
  *
  * Data shape (`data.roads`):
  *
  *   interface Road {
- *     kind: 'volcano' | 'rim' | 'plain'
+ *     kind: 'volcano' | 'rim' | 'plain' | 'hill'
  *     closed: boolean        // ring roads: the last point connects back to the first
  *     width: number          // paved width in metres (ROAD_WIDTH)
  *     points: RoadPoint[]    // centreline about 4 m apart; y is the road surface height
@@ -22,10 +24,10 @@
  * the material's road paint.
  */
 import {
-  FOOT_RING, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, type TerrainPass, approachMeander, rimRadius,
+  FOOT_RING, SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, type TerrainPass, approachMeander, rimRadius,
 } from './generate'
 import { hash2, rng, smoothstep, subSeed } from './noise'
-import { TURN_GENTLE, distanceToPolyline, normalize2, sq, steer, visitNearPolyline } from './raster'
+import { TURN_GENTLE, TURN_HAIRPIN, distanceToPolyline, normalize2, sq, steer, visitNearPolyline } from './raster'
 import { HeightSampler } from './sampler'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
@@ -37,7 +39,7 @@ export interface RoadPoint {
   z: number
 }
 
-export type RoadKind = 'volcano' | 'rim' | 'plain'
+export type RoadKind = 'volcano' | 'rim' | 'plain' | 'hill'
 
 /** A stretch of road under shallow water where a river crosses it. */
 export interface RoadFord {
@@ -59,28 +61,81 @@ export interface Road {
 
 /** Grade the volcano road is planned at, leaving room under the cap to smooth bumps. */
 const TRACE_GRADE = 0.14
+/** Target grade for winding highland and canyon roads so climbs stay fast and flow smoothly. */
+const TRACE_HILL_GRADE = 0.13
 const STEP = 4
+// Exact literal cosines/sines of 24 deg, 48 deg, 72 deg, 96 deg, and 120 deg for deterministic contour probes.
+const C24 = 0.9135454576426009
+const S24 = 0.40673664307580015
+const C48 = 0.6691306063588582
+const S48 = 0.7431448254773941
+const C72 = 0.30901699437494745
+const S72 = 0.9510565162951535
+const C96 = -0.10452846326765333
+const S96 = 0.9945218953682733
+const C120 = -0.5
+const S120 = 0.8660254037844386
 
 /** Radius of the rim road around the volcano centre. */
 export function rimRoadRadius(data: TerrainData): number {
   return rimRadius(data.layout.volcano)
 }
 
-/** Smooth the sampled heights along a road, then enforce the grade cap. */
+/** Gently smooth horizontal bends while keeping endpoints fixed, then resample terrain height. */
+function smoothPlan(pts: RoadPoint[], s: HeightSampler, closed: boolean, passes = 2): void {
+  const n = pts.length
+  if (n < 3) return
+  const nx = new Float64Array(n)
+  const nz = new Float64Array(n)
+  for (let pass = 0; pass < passes; pass++) {
+    for (let i = 0; i < n; i++) {
+      if (!closed && (i === 0 || i === n - 1)) {
+        nx[i] = pts[i].x
+        nz[i] = pts[i].z
+        continue
+      }
+      const p = (i - 1 + n) % n
+      const q = (i + 1) % n
+      nx[i] = 0.2 * pts[p].x + 0.6 * pts[i].x + 0.2 * pts[q].x
+      nz[i] = 0.2 * pts[p].z + 0.6 * pts[i].z + 0.2 * pts[q].z
+    }
+    for (let i = 0; i < n; i++) {
+      pts[i].x = nx[i]
+      pts[i].z = nz[i]
+    }
+  }
+  for (let i = 0; i < n; i++) pts[i].y = s.heightAt(pts[i].x, pts[i].z)
+}
+
+/** Smooth the sampled heights along a road with multi-pass tent filtering and curvature rounding under MAX_GRADE. */
 function profile(pts: RoadPoint[], closed: boolean, startY?: number, endY?: number): void {
   const n = pts.length
-  const src = pts.map((p) => p.y)
+  if (n < 2) return
   const y = new Float64Array(n)
-  const W = 5
-  for (let i = 0; i < n; i++) {
-    let sum = 0
-    for (let k = -W; k <= W; k++) {
-      let j = i + k
-      if (closed) j = (j + n) % n
-      else j = j < 0 ? 0 : j >= n ? n - 1 : j
-      sum += src[j]
+  const buf = new Float64Array(n)
+  for (let i = 0; i < n; i++) y[i] = pts[i].y
+  const W = 6
+  for (let pass = 0; pass < 3; pass++) {
+    if (!closed && startY !== undefined) y[0] = startY
+    if (!closed && endY !== undefined) y[n - 1] = endY
+    for (let i = 0; i < n; i++) {
+      if (!closed && ((i === 0 && startY !== undefined) || (i === n - 1 && endY !== undefined))) {
+        buf[i] = y[i]
+        continue
+      }
+      let sum = 0
+      let wSum = 0
+      for (let k = -W; k <= W; k++) {
+        let j = i + k
+        if (closed) j = (j + n) % n
+        else j = j < 0 ? 0 : j >= n ? n - 1 : j
+        const w = W + 1 - (k < 0 ? -k : k)
+        sum += y[j] * w
+        wSum += w
+      }
+      buf[i] = sum / wSum
     }
-    y[i] = sum / (2 * W + 1)
+    for (let i = 0; i < n; i++) y[i] = buf[i]
   }
   const ds = (i: number, j: number) => Math.sqrt(sq(pts[i].x - pts[j].x) + sq(pts[i].z - pts[j].z))
   const clampTo = (i: number, j: number) => {
@@ -88,19 +143,36 @@ function profile(pts: RoadPoint[], closed: boolean, startY?: number, endY?: numb
     if (y[i] > y[j] + lim) y[i] = y[j] + lim
     else if (y[i] < y[j] - lim) y[i] = y[j] - lim
   }
-  if (closed) {
-    for (let round = 0; round < 4; round++) {
-      for (let i = 0; i < n; i++) clampTo(i, (i - 1 + n) % n)
-      for (let i = n - 1; i >= 0; i--) clampTo(i, (i + 1) % n)
+  const enforceGrade = () => {
+    if (closed) {
+      for (let round = 0; round < 4; round++) {
+        for (let i = 0; i < n; i++) clampTo(i, (i - 1 + n) % n)
+        for (let i = n - 1; i >= 0; i--) clampTo(i, (i + 1) % n)
+      }
+    } else {
+      if (startY !== undefined) y[0] = startY
+      for (let i = 1; i < n; i++) clampTo(i, i - 1)
+      if (endY !== undefined) y[n - 1] = endY
+      for (let i = n - 2; i >= 0; i--) clampTo(i, i + 1)
+      // The backward pass may pull the start off its pin only if the pins are incompatible.
+      for (let i = 1; i < n; i++) clampTo(i, i - 1)
     }
-  } else {
-    if (startY !== undefined) y[0] = startY
-    for (let i = 1; i < n; i++) clampTo(i, i - 1)
-    if (endY !== undefined) y[n - 1] = endY
-    for (let i = n - 2; i >= 0; i--) clampTo(i, i + 1)
-    // The backward pass may pull the start off its pin only if the pins are incompatible.
-    for (let i = 1; i < n; i++) clampTo(i, i - 1)
   }
+  for (let outer = 0; outer < 3; outer++) {
+    enforceGrade()
+    for (let pass = 0; pass < 4; pass++) {
+      if (closed) {
+        for (let i = 0; i < n; i++) buf[i] = 0.25 * y[(i - 1 + n) % n] + 0.5 * y[i] + 0.25 * y[(i + 1) % n]
+        for (let i = 0; i < n; i++) y[i] = buf[i]
+      } else {
+        buf[0] = y[0]
+        buf[n - 1] = y[n - 1]
+        for (let i = 1; i < n - 1; i++) buf[i] = 0.25 * y[i - 1] + 0.5 * y[i] + 0.25 * y[i + 1]
+        for (let i = 0; i < n; i++) y[i] = buf[i]
+      }
+    }
+  }
+  enforceGrade()
   for (let i = 0; i < n; i++) pts[i].y = y[i]
 }
 
@@ -198,6 +270,7 @@ function volcanoRoad(data: TerrainData, s: HeightSampler, rim: Road): Road {
     pz += hz * STEP
     points.push({ x: px, y: s.heightAt(px, pz), z: pz })
   }
+  smoothPlan(points, s, false, 2)
   // Pin the top to the rim road's height where they meet.
   const end = points[points.length - 1]
   let best = Infinity
@@ -241,7 +314,7 @@ function footRoad(data: TerrainData, s: HeightSampler): Road {
 }
 
 /** One road from each spawn pad (except pad 0, which has the volcano road) to the foot ring. */
-function approachRoads(data: TerrainData, s: HeightSampler): Road[] {
+function approachRoads(data: TerrainData, s: HeightSampler, foot: Road): Road[] {
   const L = data.layout
   const padR = L.spawnRadius
   const roads: Road[] = []
@@ -259,10 +332,515 @@ function approachRoads(data: TerrainData, s: HeightSampler): Road[] {
       points.push({ x, y: s.heightAt(x, z), z })
     }
     if (points.length < 8) continue
-    profile(points, false, SPAWN_LEVEL)
+    smoothPlan(points, s, false, 2)
+    const end = points[points.length - 1]
+    let best = Infinity
+    let endY = end.y
+    for (const q of foot.points) {
+      const d = sq(q.x - end.x) + sq(q.z - end.z)
+      if (d < best) { best = d; endY = q.y }
+    }
+    profile(points, false, SPAWN_LEVEL, endY)
     roads.push({ kind: 'plain', closed: false, width: ROAD_WIDTH, points, fords: [] })
   }
   return roads
+}
+
+interface RoadBox {
+  road: Road
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+}
+
+function makeRoadBox(road: Road): RoadBox {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+  for (const p of road.points) {
+    if (p.x < minX) minX = p.x
+    if (p.x > maxX) maxX = p.x
+    if (p.z < minZ) minZ = p.z
+    if (p.z > maxZ) maxZ = p.z
+  }
+  return { road, minX, maxX, minZ, maxZ }
+}
+
+function pointNearBoxes(boxes: readonly RoadBox[], x: number, z: number, dist: number, ignoreA?: Road, ignoreB?: Road): boolean {
+  for (const b of boxes) {
+    if (b.road === ignoreA || b.road === ignoreB) continue
+    if (x < b.minX - dist || x > b.maxX + dist || z < b.minZ - dist || z > b.maxZ + dist) continue
+    if (distanceToPolyline(b.road.points, b.road.closed, x, z) < dist) return true
+  }
+  return false
+}
+
+function turnBy(ux: number, uz: number, c: number, s: number): [number, number] {
+  const nx = ux * c - uz * s
+  const nz = ux * s + uz * c
+  const inv = 1 / Math.sqrt(sq(nx) + sq(nz))
+  return [nx * inv, nz * inv]
+}
+
+function rayDist2D(px: number, pz: number, dx: number, dz: number): number {
+  const t = px * dx + pz * dz
+  const proj = t > 0 ? t : 0
+  return Math.sqrt(sq(px - dx * proj) + sq(pz - dz * proj))
+}
+
+/**
+ * Deterministic procedural highland and canyon connector roads (`kind: 'hill'`).
+ * Threads scenic outer mountain passes, mesa benches, canyon corridors, and Peak flanks
+ * between adjacent spawn corridors while keeping the central foot/caldera, spawn pads,
+ * tile seams, and river spillway clear. Uses integer/IEEE arithmetic only.
+ */
+function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: readonly Road[], main: Road): Road[] {
+  const sset = data.settings
+  if (sset.hillRoads <= 0) return []
+  const L = data.layout
+  const v = L.volcano
+  const half = data.size / 2
+  const dry = sset.dry > 0
+
+  // Build radial trunk slices ordered by spawn pad index 0..7 (pad 0 is main's outer plain stretch).
+  const trunks: (readonly RoadPoint[] | null)[] = new Array(L.spawns.length).fill(null)
+  const mainTrunk: RoadPoint[] = []
+  for (const p of main.points) {
+    const rx = p.x - v.x
+    const rz = p.z - v.z
+    const r = Math.sqrt(sq(rx) + sq(rz))
+    if (r <= footRadius(data, rx / (r || 1), rz / (r || 1)) + 6) break
+    mainTrunk.push(p)
+  }
+  if (mainTrunk.length >= 14) trunks[0] = mainTrunk
+  for (let i = 1; i < L.spawns.length; i++) {
+    const pad = L.spawns[i]
+    let bestD = Infinity
+    let match: Road | null = null
+    for (const r of approaches) {
+      const p0 = r.points[0]
+      const d = sq(p0.x - pad.x) + sq(p0.z - pad.z)
+      if (d < bestD) { bestD = d; match = r }
+    }
+    if (match && bestD < sq(SPAWN_FLAT_RADIUS + 20) && match.points.length >= 14) trunks[i] = match.points
+  }
+
+  const footBox = makeRoadBox(foot)
+  const allBoxes: RoadBox[] = [makeRoadBox(main), footBox, ...approaches.map(makeRoadBox)]
+
+  const clearOfSpawns = (x: number, z: number, padClear: number): boolean => {
+    const lim2 = sq(SPAWN_BLEND_RADIUS + padClear)
+    for (const sp of L.spawns) {
+      if (sq(x - sp.x) + sq(z - sp.z) < lim2) return false
+    }
+    return true
+  }
+
+  const pickAnchors = (pts: readonly RoadPoint[] | null, sectorAngleBias: { ux: number; uz: number }): { pt: RoadPoint; roadRef: Road }[] => {
+    const picks: { pt: RoadPoint; roadRef: Road }[] = []
+    if (pts) {
+      const owner = pts === mainTrunk ? main : approaches.find((r) => r.points === pts) ?? main
+      for (const frac of [0.68, 0.50, 0.36, 0.80]) {
+        const idx = Math.max(4, Math.min(pts.length - 5, Math.floor(pts.length * frac)))
+        const pt = pts[idx]
+        if (Math.abs(pt.x) > half - 54 || Math.abs(pt.z) > half - 54) continue
+        const rx = pt.x - v.x
+        const rz = pt.z - v.z
+        const r = Math.sqrt(sq(rx) + sq(rz))
+        if (r < footRadius(data, rx / (r || 1), rz / (r || 1)) + 26) continue
+        if (!clearOfSpawns(pt.x, pt.z, 10)) continue
+        if (!dry && pt.y < 4.0) continue
+        if (picks.every((o) => sq(o.pt.x - pt.x) + sq(o.pt.z - pt.z) > sq(28))) {
+          picks.push({ pt, roadRef: owner })
+        }
+      }
+    }
+    // Fallback anchor on the foot ring just inside the sector when radial trunks are short (e.g. gentle flanks).
+    if (picks.length < 2) {
+      let bestDot = -Infinity
+      let bestPt: RoadPoint | null = null
+      for (const p of foot.points) {
+        if (Math.abs(p.x) > half - 58 || Math.abs(p.z) > half - 58) continue
+        if (!clearOfSpawns(p.x, p.z, 14)) continue
+        if (!dry && p.y < 4.0) continue
+        const [ux, uz] = normalize2(p.x - v.x, p.z - v.z)
+        const d = ux * sectorAngleBias.ux + uz * sectorAngleBias.uz
+        if (d > bestDot) { bestDot = d; bestPt = p }
+      }
+      if (bestPt && picks.every((o) => sq(o.pt.x - bestPt!.x) + sq(o.pt.z - bestPt!.z) > sq(28))) {
+        picks.push({ pt: bestPt, roadRef: foot })
+      }
+    }
+    return picks
+  }
+
+  const traceRoute = (
+    anchorA: { pt: RoadPoint; roadRef: Road },
+    anchorB: { pt: RoadPoint; roadRef: Road },
+    waypoint: { x: number; z: number },
+  ): Road | null => {
+    const start = anchorA.pt
+    const goal = anchorB.pt
+    const points: RoadPoint[] = [{ x: start.x, y: start.y, z: start.z }]
+    let [hx, hz] = normalize2(waypoint.x - start.x, waypoint.z - start.z)
+    let px = start.x
+    let pz = start.z
+    let curY = start.y
+    let phase: 0 | 1 = 0
+    let divSteps = 0
+
+    for (let step = 0; step < 260; step++) {
+      const tx = phase === 0 ? waypoint.x : goal.x
+      const tz = phase === 0 ? waypoint.z : goal.z
+      const toX = tx - px
+      const toZ = tz - pz
+      const distTarget = Math.sqrt(sq(toX) + sq(toZ))
+
+      if (phase === 0 && distTarget < 34) {
+        phase = 1
+        continue
+      }
+      if (phase === 1 && distTarget < 24) {
+        points.push({ x: goal.x, y: goal.y, z: goal.z })
+        break
+      }
+
+      const [gx, gz] = normalize2(toX, toZ)
+      const [l1x, l1z] = turnBy(gx, gz, C24, S24)
+      const [r1x, r1z] = turnBy(gx, gz, C24, -S24)
+      const [l2x, l2z] = turnBy(gx, gz, C48, S48)
+      const [r2x, r2z] = turnBy(gx, gz, C48, -S48)
+      const [l3x, l3z] = turnBy(gx, gz, C72, S72)
+      const [r3x, r3z] = turnBy(gx, gz, C72, -S72)
+      const [l4x, l4z] = turnBy(gx, gz, C96, S96)
+      const [r4x, r4z] = turnBy(gx, gz, C96, -S96)
+      const [l5x, l5z] = turnBy(gx, gz, C120, S120)
+      const [r5x, r5z] = turnBy(gx, gz, C120, -S120)
+      const dirs: readonly [number, number][] = [
+        [gx, gz], [l1x, l1z], [r1x, r1z], [l2x, l2z], [r2x, r2z],
+        [l3x, l3z], [r3x, r3z], [l4x, l4z], [r4x, r4z], [l5x, l5z], [r5x, r5z],
+      ]
+      const gCur = s.heightAt(px, pz)
+      const turnRate = (distTarget < 72 && phase === 1) ? TURN_HAIRPIN : TURN_GENTLE
+
+      let bestScore = -Infinity
+      let bestHx = 0
+      let bestHz = 0
+      let bestNx = 0
+      let bestNz = 0
+
+      for (const [cdx, cdz] of dirs) {
+        const [nhx, nhz] = steer(hx, hz, cdx, cdz, turnRate)
+        const nx = px + nhx * STEP
+        const nz = pz + nhz * STEP
+        const lx = px + nhx * 20
+        const lz = pz + nhz * 20
+        const fx = px + nhx * 44
+        const fz = pz + nhz * 44
+
+        if (Math.abs(nx) > half - 46 || Math.abs(nz) > half - 46) continue
+        if (Math.abs(lx) > half - 42 || Math.abs(lz) > half - 42) continue
+
+        const nr = Math.sqrt(sq(nx - v.x) + sq(nz - v.z))
+        const fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
+        const dA = Math.sqrt(sq(nx - start.x) + sq(nz - start.z))
+        const dB = Math.sqrt(sq(nx - goal.x) + sq(nz - goal.z))
+        const nearEnd = dA <= 52 || dB <= 56
+        if (nr < fR + (nearEnd ? -2 : 20)) continue
+        if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) continue
+
+        if (!dry && L.spillway && rayDist2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ) < 48) continue
+
+        const skipA = dA <= 52 ? anchorA.roadRef : dB <= 58 ? anchorB.roadRef : undefined
+        const skipB = nearEnd ? foot : undefined
+        if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) continue
+
+        // Avoid crossing earlier segments of this same route.
+        let selfClose = false
+        for (let j = 0; j < points.length - 16; j++) {
+          if (sq(nx - points[j].x) + sq(nz - points[j].z) < sq(44)) { selfClose = true; break }
+        }
+        if (selfClose) continue
+
+        const nh = s.heightAt(nx, nz)
+        const lh = s.heightAt(lx, lz)
+        const fh = Math.abs(fx) <= half - 20 && Math.abs(fz) <= half - 20 ? s.heightAt(fx, fz) : lh
+        if (!dry && (nh < 2.6 || lh < 2.6)) continue
+
+        const dh1 = Math.abs(lh - curY)
+        const dh2 = Math.abs(fh - curY)
+        const excess1 = dh1 > 20 * TRACE_HILL_GRADE ? dh1 - 20 * TRACE_HILL_GRADE : 0
+        const excess2 = dh2 > 44 * TRACE_HILL_GRADE ? dh2 - 44 * TRACE_HILL_GRADE : 0
+        const wallPen = (dh1 > 24 ? 140 + (dh1 - 24) * 5 : 0) + (dh2 > 34 ? 80 + (dh2 - 34) * 3 : 0)
+        const stepSteep = Math.abs(gCur - nh) > 4 ? 30 : 0
+        const spawnPen = clearOfSpawns(lx, lz, 22) ? 0 : 14
+        const footPen = Math.sqrt(sq(lx - v.x) + sq(lz - v.z)) < fR + 24 ? 14 : 0
+        const goalAlign = cdx * gx + cdz * gz
+        const smoothAlign = nhx * hx + nhz * hz
+        const elevBonus = lh > SPAWN_LEVEL ? Math.min(70, lh - SPAWN_LEVEL) * 0.14 : 0
+        const score = goalAlign * 10 + smoothAlign * 3.5 + elevBonus - excess1 * 2.2 - excess2 * 1.4 - wallPen - stepSteep - spawnPen - footPen
+        if (score > bestScore) {
+          bestScore = score
+          bestHx = nhx
+          bestHz = nhz
+          bestNx = nx
+          bestNz = nz
+        }
+      }
+
+      // If straight TURN_GENTLE got wedged against a sheer cliff/road, try TURN_HAIRPIN around the bend.
+      if (bestScore === -Infinity || bestScore < -40) {
+        for (const [cdx, cdz] of dirs) {
+          const [nhx, nhz] = steer(hx, hz, cdx, cdz, TURN_HAIRPIN)
+          const nx = px + nhx * STEP
+          const nz = pz + nhz * STEP
+          const lx = px + nhx * 20
+          const lz = pz + nhz * 20
+          if (Math.abs(nx) > half - 46 || Math.abs(nz) > half - 46) continue
+          if (Math.abs(lx) > half - 42 || Math.abs(lz) > half - 42) continue
+          const nr = Math.sqrt(sq(nx - v.x) + sq(nz - v.z))
+          const fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
+          const dA = Math.sqrt(sq(nx - start.x) + sq(nz - start.z))
+          const dB = Math.sqrt(sq(nx - goal.x) + sq(nz - goal.z))
+          const nearEnd = dA <= 52 || dB <= 56
+          if (nr < fR + (nearEnd ? -2 : 20)) continue
+          if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) continue
+          if (!dry && L.spillway && rayDist2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ) < 48) continue
+          const skipA = dA <= 52 ? anchorA.roadRef : dB <= 58 ? anchorB.roadRef : undefined
+          const skipB = nearEnd ? foot : undefined
+          if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) continue
+          let selfClose = false
+          for (let j = 0; j < points.length - 16; j++) {
+            if (sq(nx - points[j].x) + sq(nz - points[j].z) < sq(44)) { selfClose = true; break }
+          }
+          if (selfClose) continue
+          const nh = s.heightAt(nx, nz)
+          const lh = s.heightAt(lx, lz)
+          if (!dry && (nh < 2.6 || lh < 2.6)) continue
+          const dh1 = Math.abs(lh - curY)
+          const wallPen = dh1 > 24 ? 140 + (dh1 - 24) * 5 : 0
+          const score = (cdx * gx + cdz * gz) * 8 + (nhx * hx + nhz * hz) * 2 - wallPen - 8
+          if (score > bestScore) {
+            bestScore = score
+            bestHx = nhx
+            bestHz = nhz
+            bestNx = nx
+            bestNz = nz
+          }
+        }
+      }
+
+      if (bestScore === -Infinity) return null
+      hx = bestHx
+      hz = bestHz
+      px = bestNx
+      pz = bestNz
+      const gHere = s.heightAt(px, pz)
+      const stepLim = 0.17 * STEP
+      const diff = gHere - curY
+      curY += diff > stepLim ? stepLim : diff < -stepLim ? -stepLim : diff
+      if (Math.abs(curY - gHere) > 32) {
+        divSteps++
+        if (divSteps > 6) return null
+      } else {
+        divSteps = 0
+      }
+      points.push({ x: px, y: gHere, z: pz })
+    }
+
+    if (phase === 0) return null
+    const end = points[points.length - 1]
+    if (sq(end.x - goal.x) + sq(end.z - goal.z) > sq(8)) return null
+    if (points.length < 28 || points.length > 320) return null
+
+    smoothPlan(points, s, false, 2)
+    profile(points, false, start.y, goal.y)
+
+    // Strict geometric & collider-safety validation before accepting.
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i]
+      if (Math.abs(p.x) > half - 44 || Math.abs(p.z) > half - 44) return null
+      if (!clearOfSpawns(p.x, p.z, 10)) return null
+      if (!dry && p.y < 2.2) return null
+      if (!dry && L.spillway && rayDist2D(p.x - v.x, p.z - v.z, L.spillway.dirX, L.spillway.dirZ) < 44) return null
+      if (i > 0) {
+        const q = points[i - 1]
+        const ds = Math.sqrt(sq(p.x - q.x) + sq(p.z - q.z))
+        if (ds < 1e-4) return null
+        if (Math.abs(p.y - q.y) > (MAX_GRADE + 1e-4) * ds) return null
+      }
+      if (i >= 8 && i <= points.length - 9) {
+        if (Math.abs(p.y - s.heightAt(p.x, p.z)) > 30) return null
+        if (!clearOfSpawns(p.x, p.z, 20)) return null
+        const dA = Math.sqrt(sq(p.x - start.x) + sq(p.z - start.z))
+        const dB = Math.sqrt(sq(p.x - goal.x) + sq(p.z - goal.z))
+        if (dA > 48 && dB > 56 && pointNearBoxes(allBoxes, p.x, p.z, 36)) return null
+        for (let j = 0; j < i - 16; j++) {
+          if (sq(p.x - points[j].x) + sq(p.z - points[j].z) < sq(42)) return null
+        }
+      }
+    }
+    return { kind: 'hill', closed: false, width: ROAD_WIDTH, points, fords: [] }
+  }
+
+  // Evaluate candidate routes per sector (k, k+1) and pick highest-scoring drivable scenic routes.
+  interface SectorCandidate {
+    sector: number
+    road: Road
+    score: number
+  }
+  const candidates: SectorCandidate[] = []
+  const seed = subSeed(data.seed, 67)
+  const radFracs = [0.06, 0.20, 0.36, 0.54, 0.72, 0.90] as const
+  const angFracs = [0.20, 0.35, 0.50, 0.65, 0.80] as const
+  const nSpawns = L.spawns.length
+
+  for (let sector = 0; sector < nSpawns; sector++) {
+    const nextSector = (sector + 1) % nSpawns
+    const trunkA = trunks[sector]
+    const trunkB = trunks[nextSector]
+
+    const padA = L.spawns[sector]
+    const padB = L.spawns[nextSector]
+    const [bx, bz] = normalize2(padA.dirX + padB.dirX, padA.dirZ + padB.dirZ)
+    if (!dry && L.spillway && bx * L.spillway.dirX + bz * L.spillway.dirZ > 0.88) continue
+
+    const localFootR = footRadius(data, bx, bz)
+    const rMin = localFootR + 36
+    const rMax = Math.min(half - 64, Math.max(L.spawnRadius * 1.08, L.islandRadius * 0.94))
+    if (rMax <= rMin + 40) continue
+
+    const waypoints: { x: number; z: number; score: number }[] = []
+    const scoreWaypoint = (wx: number, wz: number, bias: number) => {
+      if (Math.abs(wx) > half - 54 || Math.abs(wz) > half - 54) return
+      const r = Math.sqrt(sq(wx - v.x) + sq(wz - v.z))
+      if (r < footRadius(data, (wx - v.x) / (r || 1), (wz - v.z) / (r || 1)) + 30) return
+      if (!clearOfSpawns(wx, wz, 20)) return
+      if (!dry && L.spillway && rayDist2D(wx - v.x, wz - v.z, L.spillway.dirX, L.spillway.dirZ) < 52) return
+      if (pointNearBoxes(allBoxes, wx, wz, 42)) return
+      const h = s.heightAt(wx, wz)
+      if (!dry && h < 4.0) return
+      const lift = h - SPAWN_LEVEL
+      if (lift > 115) return
+      const nHeights = [
+        s.heightAt(wx + 28, wz), s.heightAt(wx - 28, wz),
+        s.heightAt(wx, wz + 28), s.heightAt(wx, wz - 28),
+      ]
+      let gentleNeighbors = 0
+      let maxWall = 0
+      for (const nh of nHeights) {
+        if (Math.abs(nh - h) <= 20) gentleNeighbors++
+        if (nh - h > maxWall) maxWall = nh - h
+      }
+      if (gentleNeighbors < 2) return
+      // Favor climbable hills and canyon benches framed by taller flanking cliffs.
+      const liftBand = lift > 0 ? (lift < 55 ? lift * 1.3 : 71.5 + (lift - 55) * 0.35) : 0
+      const hillScore = liftBand + (maxWall < 48 ? maxWall : 48) * 0.85 + bias
+      waypoints.push({ x: wx, z: wz, score: hillScore })
+    }
+
+    for (let ai = 0; ai < angFracs.length; ai++) {
+      const af = angFracs[ai]
+      const [ux, uz] = normalize2(padA.dirX * (1 - af) + padB.dirX * af, padA.dirZ * (1 - af) + padB.dirZ * af)
+      for (let ri = 0; ri < radFracs.length; ri++) {
+        const rad = rMin + (rMax - rMin) * radFracs[ri]
+        const j = ((hash2(sector * 31 + ai, ri, seed) >>> 0) / 4294967296 - 0.5) * 2
+        scoreWaypoint(v.x + ux * rad, v.z + uz * rad, 2 + j)
+      }
+    }
+
+    // Also probe scenic flanks around any extra Peak standing inside this sector.
+    for (const pk of L.peaks) {
+      const [pux, puz] = normalize2(pk.x - v.x, pk.z - v.z)
+      if (pux * bx + puz * bz < 0.82) continue
+      const flank = pk.radius * 0.82
+      for (const [ox, oz] of [[flank, 0], [-flank, 0], [0, flank], [0, -flank]] as const) {
+        scoreWaypoint(pk.x + ox, pk.z + oz, 14)
+      }
+    }
+
+    waypoints.sort((a, b) => b.score - a.score)
+    const pickedWps: typeof waypoints = []
+    for (const wp of waypoints) {
+      if (pickedWps.every((o) => sq(o.x - wp.x) + sq(o.z - wp.z) > sq(72))) {
+        pickedWps.push(wp)
+        if (pickedWps.length >= 4) break
+      }
+    }
+    // Include one gentler low-cliff canyon pass in case higher ridges sit behind sheer mesa walls.
+    if (waypoints.length > 0 && pickedWps.length < 6) {
+      const sortedLow = [...waypoints].sort((a, b) => Math.abs(s.heightAt(a.x, a.z) - 28) - Math.abs(s.heightAt(b.x, b.z) - 28))
+      for (const lowWp of sortedLow) {
+        if (pickedWps.every((o) => sq(o.x - lowWp.x) + sq(o.z - lowWp.z) > sq(68))) {
+          pickedWps.push(lowWp)
+          if (pickedWps.length >= 6) break
+        }
+      }
+    }
+    if (pickedWps.length === 0) continue
+
+    const [aUx, aUz] = normalize2(padA.dirX * 0.72 + bx * 0.28, padA.dirZ * 0.72 + bz * 0.28)
+    const [bUx, bUz] = normalize2(padB.dirX * 0.72 + bx * 0.28, padB.dirZ * 0.72 + bz * 0.28)
+    const anchorsA = pickAnchors(trunkA, { ux: aUx, uz: aUz })
+    const anchorsB = pickAnchors(trunkB, { ux: bUx, uz: bUz })
+    // Also prepare foot-ring anchors closer to mid-sector in case radial approach links are cliff-blocked.
+    const [midAUx, midAUz] = normalize2(padA.dirX * 0.72 + padB.dirX * 0.28, padA.dirZ * 0.72 + padB.dirZ * 0.28)
+    const [midBUx, midBUz] = normalize2(padA.dirX * 0.28 + padB.dirX * 0.72, padA.dirZ * 0.28 + padB.dirZ * 0.72)
+    const footA = pickAnchors(null, { ux: midAUx, uz: midAUz })
+    const footB = pickAnchors(null, { ux: midBUx, uz: midBUz })
+    const pairs: [{ pt: RoadPoint; roadRef: Road }, { pt: RoadPoint; roadRef: Road }][] = []
+    for (let ai = 0; ai < anchorsA.length && ai < 2; ai++) {
+      for (let bi = 0; bi < anchorsB.length && bi < 2; bi++) pairs.push([anchorsA[ai], anchorsB[bi]])
+    }
+    if (footA[0] && footB[0]) pairs.push([footA[0], footB[0]])
+
+    let bestSector: SectorCandidate | null = null
+    for (const wp of pickedWps) {
+      for (const [a0, b0] of pairs) {
+        if (sq(a0.pt.x - b0.pt.x) + sq(a0.pt.z - b0.pt.z) < sq(90)) continue
+        const road = traceRoute(a0, b0, wp)
+        if (!road) continue
+        let minY = Infinity
+        let maxY = -Infinity
+        let sumLift = 0
+        for (const p of road.points) {
+          if (p.y < minY) minY = p.y
+          if (p.y > maxY) maxY = p.y
+          if (p.y > SPAWN_LEVEL) sumLift += Math.min(80, p.y - SPAWN_LEVEL)
+        }
+        const reliefSpan = maxY - minY
+        const routeScore = reliefSpan * 1.4 + sumLift / road.points.length + wp.score * 0.4 + road.points.length * 0.08
+        if (!bestSector || routeScore > bestSector.score) {
+          bestSector = { sector, road, score: routeScore }
+        }
+      }
+      if (bestSector) break
+    }
+    if (bestSector) candidates.push(bestSector)
+  }
+
+  candidates.sort((a, b) => b.score - a.score)
+  const rugged = Math.min(1, sset.mesaHeight / 200) * 0.55 + Math.min(1, sset.cragDensity / 0.55) * 0.45
+  const richLand = dry || sset.landShare >= 0.72
+  const rawTarget = Math.round((richLand ? 2.5 + 2.5 * rugged : 2.0 + 2.2 * rugged) * sset.hillRoads)
+  const maxByWetness = richLand ? 5 : 4
+  const cap = sset.hillRoads > 1 ? Math.min(6, Math.round(maxByWetness * sset.hillRoads)) : maxByWetness
+  const targetCount = Math.max(sset.hillRoads >= 0.5 ? 2 : 1, Math.min(cap, rawTarget))
+
+  const accepted: Road[] = []
+  const acceptedBoxes: RoadBox[] = []
+  for (const cand of candidates) {
+    if (accepted.length >= targetCount) break
+    // Re-check against already accepted hill roads so neighboring routes never cross too closely.
+    let overlaps = false
+    const pts = cand.road.points
+    for (let i = 8; i < pts.length - 8; i++) {
+      if (pointNearBoxes(acceptedBoxes, pts[i].x, pts[i].z, 40)) { overlaps = true; break }
+    }
+    if (overlaps) continue
+    accepted.push(cand.road)
+    acceptedBoxes.push(makeRoadBox(cand.road))
+  }
+  return accepted
 }
 
 /** Level the ground under every road and record the distance field for road paint. */
@@ -365,6 +943,53 @@ function openRimSpillway(rimFull: Road, vx: number, vz: number, sx: number, sz: 
   return { kind: 'rim', closed: false, width: ROAD_WIDTH, points: arc, fords: [] }
 }
 
+/** Align the secondary road vertically to the primary road so their crossing sits flush without disturbing the climb. */
+function alignCrossing(primary: Road, secondary: Road): void {
+  const a = primary.points, b = secondary.points
+  let bestD = Infinity, ia = -1, ib = -1
+  for (let i = 0; i < a.length; i++) {
+    const pa = a[i]
+    for (let j = 0; j < b.length; j++) {
+      const d = sq(pa.x - b[j].x) + sq(pa.z - b[j].z)
+      if (d < bestD) { bestD = d; ia = i; ib = j }
+    }
+  }
+  if (bestD > sq(18) || ia < 0 || ib < 0) return
+  const targetY = a[ia].y
+  const W = 10
+  const pts = secondary.points, n = pts.length
+  for (let k = -W; k <= W; k++) {
+    let idx = ib + k
+    if (secondary.closed) idx = (idx + n) % n
+    else if (idx <= 0 || idx >= n - 1) continue
+    const t = (W + 1 - (k < 0 ? -k : k)) / (W + 1)
+    const w = t * t * t * (t * (t * 6 - 15) + 10)
+    pts[idx].y += (targetY - pts[idx].y) * w
+  }
+  const clampTo = (i: number, j: number) => {
+    const lim = MAX_GRADE * Math.sqrt(sq(pts[i].x - pts[j].x) + sq(pts[i].z - pts[j].z))
+    if (pts[i].y > pts[j].y + lim) pts[i].y = pts[j].y + lim
+    else if (pts[i].y < pts[j].y - lim) pts[i].y = pts[j].y - lim
+  }
+  if (secondary.closed) {
+    const half = Math.ceil(n / 2)
+    for (let step = 1; step <= half; step++) {
+      clampTo((ib + step) % n, (ib + step - 1) % n)
+      clampTo((ib - step + n) % n, (ib - step + 1 + n) % n)
+    }
+    for (let round = 0; round < 2; round++) {
+      for (let i = 0; i < n; i++) clampTo(i, (i - 1 + n) % n)
+      for (let i = n - 1; i >= 0; i--) clampTo(i, (i + 1) % n)
+    }
+  } else {
+    for (let i = ib - 1; i >= 1; i--) clampTo(i, i + 1)
+    for (let i = ib + 1; i <= n - 2; i++) clampTo(i, i - 1)
+    // Preserve pinned endpoints if targetY pulled too far from either end.
+    for (let i = 1; i < n - 1; i++) clampTo(i, i - 1)
+    for (let i = n - 2; i >= 1; i--) clampTo(i, i + 1)
+  }
+}
+
 export const roadsPass: TerrainPass = {
   name: 'roads',
   run(data) {
@@ -385,7 +1010,11 @@ export const roadsPass: TerrainPass = {
         }
       }
     }
-    data.roads = [main, rim, footRoad(data, s), ...approachRoads(data, s)]
+    const foot = footRoad(data, s)
+    alignCrossing(main, foot)
+    const approaches = approachRoads(data, s, foot)
+    const hills = hillRoads(data, s, foot, approaches, main)
+    data.roads = [main, rim, foot, ...approaches, ...hills]
     flattenRoads(data, data.roads)
   },
 }

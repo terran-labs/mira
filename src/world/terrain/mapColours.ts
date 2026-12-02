@@ -8,8 +8,10 @@ import { Vector3 } from 'three/webgpu'
 import type { TerrainData } from './generate'
 import { lavaSurfaceAt } from './lava'
 import { paletteFor, SEA_ICE } from './palettes'
+import { ROAD_WIDTH } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
+import { sampleGrid } from './surface'
 
 /** Cells across the baked grid: 8 m each on a 2 km world, finer than any minimap draws. */
 export const MAP_GRID = 256
@@ -43,6 +45,13 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
       if (!dry) c = mixHex(c, pal.shore, (6 - (h - sea.sea)) / 4)
       const snowSlope = Math.max(0, Math.min(1, (0.48 - slope) / 0.26))
       if (h > sea.snow && snowSlope > 0) c = mixHex(c, pal.snow, Math.min(1, (h - sea.snow) / 30) * snowSlope)
+      if (data.roadDist.length > 0) {
+        const rd = sampleGrid(data, data.roadDist, x, z)
+        const roadReach = ROAD_WIDTH * 0.65
+        if (rd < roadReach) {
+          c = mixHex(c, mixHex(pal.roadLight, pal.roadLine, 0.35), (1 - rd / roadReach) * 0.72)
+        }
+      }
       // Lake, pools and rivers above the sea: lava on a volcano's world, else water.
       if (!dry && lavaSurfaceAt(data.lava, x, z, -Infinity, rivers) > h - 0.5) c = lakeIsLava ? 0xff7a1a : mixHex(pal.seaDeep, pal.seaShallow, 0.6)
     }

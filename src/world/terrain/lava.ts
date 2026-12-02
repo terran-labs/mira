@@ -36,7 +36,7 @@ import {
 import { perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_VOLCANIC } from './settings'
 import { TURN_GENTLE, distanceToPolyline, normalize2, sq, steer, visitNearPolyline } from './raster'
-import { type RoadFord, rimRoadRadius } from './roads'
+import { type Road, type RoadFord, rimRoadRadius } from './roads'
 import { FORD_DEPTH, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
 
@@ -161,6 +161,25 @@ interface Planned {
   overflow?: boolean
 }
 
+/** Flat plain roads and gentle level stretches of hill roads may carry shallow water fords. */
+function fordableAt(road: Road, x: number, z: number, minGround?: number): boolean {
+  if (road.kind === 'plain') return true
+  if (road.kind !== 'hill') return false
+  const pts = road.points
+  if (pts.length < 2) return false
+  let bestI = 0
+  let bestD = Infinity
+  for (let i = 0; i < pts.length; i++) {
+    const d = sq(pts[i].x - x) + sq(pts[i].z - z)
+    if (d < bestD) { bestD = d; bestI = i }
+  }
+  if (minGround !== undefined && minGround < pts[bestI].y - 0.5) return false
+  const a = pts[bestI - 2 > 0 ? bestI - 2 : 0]
+  const b = pts[bestI + 2 < pts.length - 1 ? bestI + 2 : pts.length - 1]
+  const ds = Math.sqrt(sq(b.x - a.x) + sq(b.z - a.z))
+  return ds > 1e-4 && Math.abs(b.y - a.y) <= 0.06 * ds
+}
+
 function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
   const L = data.layout
   const v = L.volcano
@@ -171,13 +190,14 @@ function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
   const meanderSeed = subSeed(data.seed, 51)
 
   const fords = fordsOn(data)
-  const roadClear = (x: number, z: number) => {
+  const roadClear = (x: number, z: number, minGround?: number) => {
     // With fords a river crosses the level roads of the plain (the ring round the mountain's
     // foot and the approaches). It still stops at the road that climbs the mountain: that
     // road rises along its length, and water cannot lie level across a slope.
     for (const r of data.roads) {
-      if (fords && r.kind === 'plain') continue
-      if (distanceToPolyline(r.points, r.closed, x, z) < ROAD_CLEARANCE) return false
+      if (distanceToPolyline(r.points, r.closed, x, z) >= ROAD_CLEARANCE) continue
+      if (fords && fordableAt(r, x, z, minGround)) continue
+      return false
     }
     return L.spawns.every((p) => sq(x - p.x) + sq(z - p.z) > sq(SPAWN_BLEND_RADIUS + 30))
   }
@@ -239,6 +259,7 @@ function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
       if (ok) {
         let hx = sx
         let hz = sz
+        let minGround = s.heightAt(x, z)
         for (let step = 0; step < 220; step++) {
           const gx = (s.heightAt(x + 6, z) - s.heightAt(x - 6, z)) / 12
           const gz = (s.heightAt(x, z + 6) - s.heightAt(x, z - 6)) / 12
@@ -255,11 +276,13 @@ function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
           const nx = x + hx * RIVER_STEP
           const nz = z + hz * RIVER_STEP
           const edge = half - Math.max(Math.abs(nx), Math.abs(nz))
-          if (edge < 200 || !roadClear(nx, nz) || !riverClear(nx, nz) || !featureClear(nx, nz)) break
+          if (edge < 200 || !roadClear(nx, nz, minGround) || !riverClear(nx, nz) || !featureClear(nx, nz)) break
           if (s.heightAt(nx, nz) > s.heightAt(x, z) + (fords ? 1.5 : 0.5)) break
           if (s.heightAt(nx, nz) < 2) break
           x = nx
           z = nz
+          const hHere = s.heightAt(x, z)
+          if (hHere < minGround) minGround = hHere
           length += RIVER_STEP
           pts.push({ x, z })
           if (!fords && volcanoT(v, x, z) > 1.0 && slope < 0.03) break
@@ -292,6 +315,7 @@ function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
       let hx = dx0
       let hz = dz0
       let length = 0
+      let minGround = s.heightAt(x, z)
       for (let step = 0; step < 220; step++) {
         const gx = (s.heightAt(x + 6, z) - s.heightAt(x - 6, z)) / 12
         const gz = (s.heightAt(x, z + 6) - s.heightAt(x, z - 6)) / 12
@@ -310,12 +334,14 @@ function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
         const nx = x + hx * RIVER_STEP
         const nz = z + hz * RIVER_STEP
         const edge = half - Math.max(Math.abs(nx), Math.abs(nz))
-        if (edge < 200 || !roadClear(nx, nz) || !riverClear(nx, nz) || !featureClear(nx, nz)) break
+        if (edge < 200 || !roadClear(nx, nz, minGround) || !riverClear(nx, nz) || !featureClear(nx, nz)) break
         if (s.heightAt(nx, nz) > s.heightAt(x, z) + (fords ? 1.5 : 0.5)) break
         // Reached the sea: the river ends at the shore.
         if (s.heightAt(nx, nz) < 2) break
         x = nx
         z = nz
+        const hHere = s.heightAt(x, z)
+        if (hHere < minGround) minGround = hHere
         length += RIVER_STEP
         pts.push({ x, z })
         if (!fords && volcanoT(v, x, z) > 1.0 && slope < 0.03) break
@@ -414,7 +440,7 @@ export const lavaPass: TerrainPass = {
             let near = Infinity
             let roadY = 0
             for (const r of data.roads) {
-              if (r.kind !== 'plain') continue
+              if (r.kind !== 'plain' && r.kind !== 'hill') continue
               for (const q of r.points) {
                 const d2 = sq(q.x - p.x) + sq(q.z - p.z)
                 if (d2 < near) { near = d2; roadY = q.y }

@@ -69,6 +69,9 @@ export const terrainPlanetSize = defineParam({
 export const terrainFords = defineParam({
   ...P, id: 'terrain.fords', label: 'Rivers ford the roads (0 off, 1 on)', default: 1, min: 0, max: 1, step: 1,
 })
+export const terrainHillRoads = defineParam({
+  ...P, id: 'terrain.hillRoads', label: 'Highland and canyon roads', default: 1, min: 0, max: 2, step: 0.25,
+})
 export const terrainTreeCover = defineParam({
   ...P, id: 'terrain.treeCover', label: 'Plant cover (off: no worlds grow trees or cacti)', default: 0, min: 0, max: 1, step: 0.01,
 })
@@ -188,6 +191,8 @@ export interface TerrainSettings {
   treeCover: number
   /** 1 when rivers ford the roads and reach the sea (water worlds only). */
   fords: number
+  /** 0 off, 1 default, up to 2 denser scenic roads through hills and canyons. */
+  hillRoads: number
 }
 
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
@@ -212,6 +217,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   planetSize: terrainPlanetSize,
   treeCover: terrainTreeCover,
   fords: terrainFords,
+  hillRoads: terrainHillRoads,
 }
 
 /** Param ids whose change regenerates the terrain. */

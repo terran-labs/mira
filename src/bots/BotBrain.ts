@@ -794,6 +794,11 @@ export class BotBrain implements System {
         this.reversing = false
         if (!afloat) { this.immobileTime = 0; this.strategyTime = 0; this.lastPosition.copy(here) }
       }
+      // Already parked inside the stopped target's gather ring: jostling against a neighbour
+      // while backing to widen the arc is waiting, not being stuck.
+      if (!afloat && duck?.mode === 'gather' && distance <= GATHER_RADIUS + 4) {
+        this.immobileTime = 0
+      }
       const gain = this.hunting ? Math.max(1, p.aggression.value) : p.aggression.value
       input.x = this.reversing ? clamp(-rotation) : Math.abs(rotation) < 0.1 ? 0 : clamp(rotation * gain, waypoint || distance < 15 ? 1 : 0.6)
       if (waypoint && !this.reversing) {

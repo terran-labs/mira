@@ -471,6 +471,15 @@ export class ChaseCamera implements System {
       const time = 1.35 / (first ? camRideRotation.value : camAutoRotation.value)
       this.yaw = this.damp(this.yaw, wantedYaw, this.turn, 0, time, dt, true)
       this.pitch = clamp(this.damp(this.pitch, wantedPitch, this.turn, 1, first || flight ? time : time * 2, dt, false), -Math.PI * 0.49, Math.PI * 0.49)
+    } else if ((mode === 0 || first) && this.elapsed - this.lastManual > camAutoDelay.value) {
+      // Bleed off remaining spring velocity smoothly when slowing below 1 m/s so the view settles without snapping.
+      const decay = Math.exp(-dt * 4.5)
+      this.yaw += this.turn[0] * dt
+      this.pitch = clamp(this.pitch + this.turn[1] * dt, -Math.PI * 0.49, Math.PI * 0.49)
+      this.turn[0] *= decay
+      this.turn[1] *= decay
+      if (Math.abs(this.turn[0]) < 1e-4) this.turn[0] = 0
+      if (Math.abs(this.turn[1]) < 1e-4) this.turn[1] = 0
     } else this.turn[0] = this.turn[1] = 0
     const wantedRoll = camGyro.value && (flight || first) ? this.euler.setFromQuaternion(target.quaternion, 'YXZ').z : 0
     const rate = first ? camRideRotation.value : THREE.MathUtils.lerp(camRotationClose.value, camRotationFar.value, clamp(distance / 25, 0, 1))

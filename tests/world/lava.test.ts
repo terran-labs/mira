@@ -97,8 +97,8 @@ describe('lava and vents', () => {
       const d = sharedTerrain(seed, water)
       const s = new HeightSampler(d)
       for (const road of d.roads) {
-        // Only the level roads of the plain are forded, never the climb or the rim.
-        if (road.kind !== 'plain') expect(road.fords).toEqual([])
+        // Level plain roads and gentle stretches of hill roads may be forded, never the climb or the rim.
+        if (road.kind === 'volcano' || road.kind === 'rim') expect(road.fords).toEqual([])
         for (const f of road.fords) {
           fords++
           expect(f.depth).toBeGreaterThan(0.05)

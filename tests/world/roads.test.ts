@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest'
-import { SPAWN_FLAT_RADIUS, generateTerrain } from '../../src/world/terrain/generate'
+import { afterEach, describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
+import { applyPlanet } from '../../src/world/planets'
+import { SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, generateTerrain } from '../../src/world/terrain/generate'
 import { sharedTerrain } from './sharedTerrain'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { type Road, rimRoadRadius } from '../../src/world/terrain/roads'
+import { FORD_DEPTH } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { defaultTerrainSettings } from '../../src/world/terrain/settings'
+import { currentTerrainSettings, defaultTerrainSettings } from '../../src/world/terrain/settings'
 
 const settings = defaultTerrainSettings()
 const SEEDS = [1, 2, 3, 4, 5, 99, 777, 12345]
@@ -96,5 +99,108 @@ describe('roads', () => {
   // Two full terrain generations: the 5 s default timed out under load (16) on 17 Nov.
   it('are deterministic', () => {
     expect(generateTerrain(5, settings).roads).toEqual(generateTerrain(5, settings).roads)
+  })
+
+  afterEach(() => {
+    applyPlanet('volcanic', 1)
+    params.set('terrain.hillRoads', 1)
+  })
+
+  it('adds drivable highland and canyon roads across rugged biomes within grade, cross-slope, seam, and clearance invariants', () => {
+    for (const seed of [1, 7, 17]) {
+      applyPlanet('badlands', seed)
+      const s = currentTerrainSettings()
+      const a = sharedTerrain(seed, s)
+      const hills = a.roads.filter((r) => r.kind === 'hill')
+      expect(hills.length, `badlands seed ${seed} hill count`).toBeGreaterThanOrEqual(3)
+      if (seed === 17) {
+        const b = generateTerrain(seed, s)
+        expect(b.roads).toEqual(a.roads)
+      }
+    }
+
+    const counts: string[] = []
+    for (const biome of ['badlands', 'alpine', 'volcanic', 'obsidian', 'ice', 'desert'] as const) {
+      applyPlanet(biome, 17)
+      const s = currentTerrainSettings()
+      const d = sharedTerrain(17, s)
+      const h = new HeightSampler(d)
+      const hills = d.roads.filter((r) => r.kind === 'hill')
+      expect(hills.length, `${biome} hill count`).toBeGreaterThanOrEqual(1)
+      counts.push(`${biome}:${hills.length}`)
+      const half = d.size / 2
+      for (const road of hills) {
+        if (d.settings.kind === 0 || d.settings.dry > 0) {
+          expect(road.fords, `${biome} lava/dry hill fords`).toEqual([])
+        } else {
+          for (const f of road.fords) {
+            expect(f.depth, `${biome} hill ford depth`).toBeGreaterThan(0.05)
+            expect(f.depth, `${biome} hill ford depth`).toBeLessThan(FORD_DEPTH + 0.25)
+          }
+        }
+        for (const p of road.points) {
+          expect(Math.abs(p.x), `${biome} seam X`).toBeLessThanOrEqual(half - 42)
+          expect(Math.abs(p.z), `${biome} seam Z`).toBeLessThanOrEqual(half - 42)
+          if (d.settings.dry === 0) expect(p.y, `${biome} dry clearance`).toBeGreaterThanOrEqual(2.0)
+          for (const sp of d.layout.spawns) {
+            expect(Math.hypot(p.x - sp.x, p.z - sp.z), `${biome} endpoint spawn clearance`).toBeGreaterThanOrEqual(SPAWN_BLEND_RADIUS + 8)
+          }
+        }
+        const pts = road.points
+        for (const i of interior(road, d.roads)) {
+          const a = pts[i]
+          for (const sp of d.layout.spawns) {
+            expect(Math.hypot(a.x - sp.x, a.z - sp.z), `${biome} interior spawn clearance`).toBeGreaterThanOrEqual(SPAWN_BLEND_RADIUS + 18)
+          }
+          const b = pts[i + 2]
+          const len = Math.hypot(b.x - a.x, b.z - a.z)
+          const grade = Math.abs(h.heightAt(b.x, b.z) - h.heightAt(a.x, a.z)) / len
+          const nx = -(b.z - a.z) / len
+          const nz = (b.x - a.x) / len
+          const cross = Math.abs(h.heightAt(a.x + nx * 3.5, a.z + nz * 3.5) - h.heightAt(a.x - nx * 3.5, a.z - nz * 3.5)) / 7
+          expect(Math.abs(h.heightAt(a.x, a.z) - a.y), `${biome} collider height`).toBeLessThan(0.75)
+          expect(grade, `${biome} grade`).toBeLessThan(GRADE_CAP)
+          expect(cross, `${biome} cross`).toBeLessThan(CROSS_CAP)
+        }
+      }
+    }
+    process.stdout.write(`hill roads: ${counts.join(', ')}\n`)
+
+    applyPlanet('badlands', 17)
+    params.set('terrain.hillRoads', 0)
+    const disabled = generateTerrain(17, currentTerrainSettings())
+    expect(disabled.roads.filter((r) => r.kind === 'hill')).toEqual([])
+  })
+
+  it('keeps road vertical curvature smooth without sharp grade breaks and joins approaches flush to foot ring', () => {
+    for (const biome of ['volcanic', 'badlands'] as const) {
+      applyPlanet(biome, 17)
+      const d = sharedTerrain(17, currentTerrainSettings())
+      const foot = d.roads.find((r) => r.kind === 'plain' && r.closed)!
+      for (const app of d.roads.filter((r) => r.kind === 'plain' && !r.closed)) {
+        const end = app.points[app.points.length - 1]
+        const near = foot.points.reduce((a, p) => (
+          Math.hypot(p.x - end.x, p.z - end.z) < Math.hypot(a.x - end.x, a.z - end.z) ? p : a
+        ))
+        expect(Math.abs(end.y - near.y), `${biome} approach junction step`).toBeLessThan(1.0)
+      }
+      let worstJump = 0
+      for (const road of d.roads) {
+        const pts = road.points
+        const idxs = interior(road, d.roads)
+        for (let k = 0; k < idxs.length - 1; k++) {
+          const i = idxs[k]
+          if (idxs[k + 1] !== i + 1 || i + 4 >= pts.length) continue
+          const d0 = Math.hypot(pts[i + 2].x - pts[i].x, pts[i + 2].z - pts[i].z)
+          const d1 = Math.hypot(pts[i + 4].x - pts[i + 2].x, pts[i + 4].z - pts[i + 2].z)
+          if (d0 < 1 || d1 < 1) continue
+          const g0 = (pts[i + 2].y - pts[i].y) / d0
+          const g1 = (pts[i + 4].y - pts[i + 2].y) / d1
+          worstJump = Math.max(worstJump, Math.abs(g1 - g0))
+        }
+      }
+      process.stdout.write(`${biome} max 8 m grade jump: ${worstJump.toFixed(4)}\n`)
+      expect(worstJump, `${biome} curvature kink`).toBeLessThan(0.14)
+    }
   })
 })

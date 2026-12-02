@@ -138,7 +138,7 @@ export const archPass: TerrainPass = {
     // 1. Place up to 2 road-spanning arches on straight, gentle road stretches.
     const roadCandidates: { x: number; y: number; z: number; yaw: number; score: number }[] = []
     for (const road of data.roads) {
-      if (road.kind !== 'plain' && road.kind !== 'volcano') continue
+      if (road.kind !== 'plain' && road.kind !== 'volcano' && road.kind !== 'hill') continue
       const pts = road.points
       if (pts.length < 24) continue
       const fordSet = new Set<number>()

@@ -20,7 +20,7 @@ export interface SpawnPoint {
 
 /** One road centreline. Points are about 4 m apart; y is the road surface height. */
 export interface TerrainRoadPath {
-  /** 'volcano' climbs to the rim, 'rim' circles the caldera, 'plain' crosses open ground. */
+  /** 'volcano' climbs to the rim, 'rim' circles the caldera, 'plain' crosses open ground, 'hill' winds through highlands and canyons. */
   kind: string
   /** True when the last point connects back to the first. */
   closed: boolean
