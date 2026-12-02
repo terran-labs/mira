@@ -1,0 +1,506 @@
+/**
+ * Five seed-driven procedural secondary monolith architecture archetypes:
+ *   - launch-ramp:    multi-stage angular monolith jump ramp with raked buttresses and beacon pylons
+ *   - spine-ramp:     two-way monolithic speedway spine bridge with a clear transverse underpass tunnel
+ *   - sky-overlook:   swept ascent to a cantilevered hexagonal monolith sky deck and vista frame
+ *   - chevron-arcade: ceremonial colonnade of leaning chevron ribs framing an open drive-through lane
+ *   - split-kickers:  twin opposing offset kicker ramps straddling an inlaid monolithic courtyard
+ *
+ * Pure TypeScript using `monumentShapes.ts` sweeps and primitive Rapier colliders. Zero Three.js,
+ * DOM, or Rapier imports. Every mass anchors deeply beneath sampled terrain heights so nothing floats.
+ */
+import type { ArchitectureKind, ArchitecturePlacement } from './architectureLayout'
+import {
+  anchorY, BAR_CHAMFERS, bar, collarY, type Colours, dice, type Frame, type GroundFn, level, mixc, mitred,
+  type MonumentShape, monumentColours, type Paint, type PaintFn, polygon, type Profile, ShapeBuilder, type V3,
+} from './monumentShapes'
+
+export interface RampSample {
+  z: number
+  y: number
+}
+
+function rampHullProfile(halfW: number, thick: number): Profile {
+  const ht = thick * 0.5
+  const botW = Math.max(1.2, halfW - 0.65)
+  const stripeOuter = Math.max(0.8, halfW - 0.62)
+  const stripeInner = Math.max(0.5, halfW - 0.94)
+  return [
+    [-botW, -ht],
+    [botW, -ht],
+    [halfW + 0.16, -ht * 0.22],
+    [halfW, ht],
+    [stripeOuter, ht],
+    [stripeInner, ht],
+    [-stripeInner, ht],
+    [-stripeOuter, ht],
+    [-halfW, ht],
+    [-halfW - 0.16, -ht * 0.22],
+  ]
+}
+
+/**
+ * Emit a chamfered, inlaid drivable ramp/bridge deck along `samples` (in local +Z order)
+ * with exact flush cuboid colliders aligned to each segment's top surface and optional
+ * solid under-skirts / beveled curb rails.
+ */
+function addRampDeck(
+  b: ShapeBuilder,
+  C: Colours,
+  ground: GroundFn,
+  samples: readonly RampSample[],
+  centerX: number,
+  halfW: number,
+  deckThick: number,
+  opts: {
+    openUnder?: boolean
+    curbs?: boolean
+    curbStartIdx?: number
+    curbEndIdx?: number
+    curbHeight?: number
+    inlayGlow?: number
+  } = {},
+): void {
+  const profile = rampHullProfile(halfW, deckThick)
+  const ht = deckThick * 0.5
+  const frames: Frame[] = samples.map(s => ({
+    o: [centerX, s.y - ht, s.z],
+    u: [1, 0, 0],
+    v: [0, 1, 0],
+  }))
+  const glowStr = opts.inlayGlow ?? 0.72
+  const paint: PaintFn = (e, _t, _seg): Paint => {
+    if (e === 4 || e === 6) return { c: C.inlay, glow: glowStr, gloss: 0.45 }
+    if (e === 1 || e === 9 || e === 2 || e === 8) return { c: C.obsidian, gloss: 0.78 }
+    if (e === 3 || e === 7) return { c: mixc(C.body, C.pale, 0.18), gloss: 0.16 }
+    if (e === 5) return { c: mixc(C.body, C.paving, 0.35), gloss: 0.14, course: 1 }
+    return { c: C.body, gloss: 0.15, course: 1 }
+  }
+  b.sweep(frames, profile, paint, { capStart: true, capEnd: true })
+
+  // Exact flush top-aligned cuboid colliders per longitudinal segment.
+  const colHalfThick = 0.65
+  const slopes: number[] = []
+  for (let i = 0; i < samples.length - 1; i++) {
+    const dz = samples[i + 1].z - samples[i].z
+    const dy = samples[i + 1].y - samples[i].y
+    slopes.push(dz > 1e-6 ? dy / dz : 0)
+  }
+  for (let i = 0; i < samples.length - 1; i++) {
+    const a = samples[i], c = samples[i + 1]
+    const dz = c.z - a.z
+    const dy = c.y - a.y
+    const len = Math.hypot(dz, dy)
+    if (len < 1e-4) continue
+    const tz: V3 = [0, dy / len, dz / len]
+    const rx: V3 = [1, 0, 0]
+    const ny: V3 = [0, dz / len, -dy / len]
+    const ext0 = i > 0 ? (slopes[i] >= slopes[i - 1] - 1e-4 ? 0.14 : 0.025) : 0.04
+    const ext1 = i < samples.length - 2 ? (slopes[i] <= slopes[i + 1] + 1e-4 ? 0.14 : 0.025) : 0.02
+    const shift = (ext1 - ext0) * 0.5
+    const hz = (len + ext0 + ext1) * 0.5
+    const mx = centerX
+    const my = (a.y + c.y) * 0.5 + tz[1] * shift - ny[1] * colHalfThick
+    const mz = (a.z + c.z) * 0.5 + tz[2] * shift - ny[2] * colHalfThick
+    b.box([mx, my, mz], [halfW + 0.05, colHalfThick, hz], [rx, ny, tz])
+  }
+
+  // Solid tapered structural foundation skirt rooted deeply underneath elevated segments.
+  if (!opts.openUnder && samples.length >= 3) {
+    const crestAtStart = samples[0].y > samples[samples.length - 1].y + 0.5
+    const loIdx = crestAtStart ? 0 : 1
+    const hiIdx = crestAtStart ? samples.length - 2 : samples.length - 1
+    const footMin = Math.min(
+      anchorY(ground, centerX, samples[loIdx].z, halfW, 5),
+      anchorY(ground, centerX, samples[hiIdx].z, halfW, 5),
+    )
+    const skirtFrames: Frame[] = []
+    const skirtProfile: Profile = [[-1, -1], [1, -1], [0.92, 1], [-0.92, 1]]
+    for (let i = loIdx; i <= hiIdx; i++) {
+      const s = samples[i]
+      const gHere = Math.max(ground(centerX - halfW * 0.5, s.z), ground(centerX, s.z), ground(centerX + halfW * 0.5, s.z))
+      const topY = Math.min(s.y - deckThick * 0.65, gHere + Math.max(0.1, s.y - gHere - 0.5))
+      const botY = footMin
+      const midY = (topY + botY) * 0.5
+      const hy = Math.max(0.4, (topY - botY) * 0.5)
+      skirtFrames.push({
+        o: [centerX, midY, s.z],
+        u: [Math.max(1.2, halfW - 1.1), 0, 0],
+        v: [0, hy, 0],
+      })
+    }
+    if (skirtFrames.length >= 2) {
+      b.sweep(skirtFrames, skirtProfile, e => (
+        e === 1 || e === 3 ? { c: C.body, gloss: 0.14, course: 1 } : { c: C.obsidian, gloss: 0.55 }
+      ), { capStart: true, capEnd: true })
+    }
+    // Single coarse under-ramp core collider preventing vehicles clipping beneath high overhangs.
+    const boxA = samples[crestAtStart ? 0 : Math.min(2, samples.length - 1)]
+    const boxB = samples[crestAtStart ? Math.max(0, samples.length - 3) : samples.length - 1]
+    const wallTop = Math.max(0.5, Math.min(boxA.y, boxB.y) - deckThick - 0.25)
+    const spanZ = Math.abs(boxB.z - boxA.z)
+    if (wallTop > footMin + 0.8 && spanZ > 1.0) {
+      b.box(
+        [centerX, (wallTop + footMin) * 0.5, (boxA.z + boxB.z) * 0.5],
+        [Math.max(1.0, halfW - 1.3), (wallTop - footMin) * 0.5, Math.max(0.8, spanZ * 0.44)],
+      )
+    }
+  }
+
+  // Low outward-beveled edge curbs keeping high-speed vehicles centered without narrowing the lane.
+  if (opts.curbs !== false) {
+    const i0 = opts.curbStartIdx ?? 1
+    const i1 = opts.curbEndIdx ?? samples.length - 1
+    const ch = opts.curbHeight ?? 0.42
+    if (i1 > i0) {
+      for (const side of [-1, 1]) {
+        const cx = centerX + side * (halfW + 0.28)
+        const cFrames: Frame[] = []
+        for (let i = i0; i <= i1; i++) {
+          cFrames.push({ o: [cx, samples[i].y + ch * 0.35 - 0.12, samples[i].z], u: [0.34, 0, 0], v: [0, ch * 0.65, 0] })
+        }
+        b.sweep(cFrames, [[-1, -1], [1, -1], [0.75, 1], [-0.75, 1]], (e, t) => {
+          if (e === 2) return { c: C.inlay, glow: 0.45 + 0.35 * t, gloss: 0.4 }
+          return { c: C.obsidian, gloss: 0.72 }
+        }, { capStart: true, capEnd: true })
+        for (let i = i0; i < i1; i++) {
+          const a = samples[i], c = samples[i + 1]
+          const dz = c.z - a.z, dy = c.y - a.y, len = Math.hypot(dz, dy)
+          if (len < 1e-4) continue
+          const tz: V3 = [0, dy / len, dz / len]
+          const rx: V3 = [1, 0, 0]
+          const ny: V3 = [0, dz / len, -dy / len]
+          b.box([cx, (a.y + c.y) * 0.5 + ch * 0.35, (a.z + c.z) * 0.5], [0.32, ch * 0.55, len * 0.5 + 0.04], [rx, ny, tz])
+        }
+      }
+    }
+  }
+}
+
+/** Add a tapering monolith obelisk pillar seated deeply below local ground. */
+function addBeaconPylon(
+  b: ShapeBuilder,
+  C: Colours,
+  ground: GroundFn,
+  x: number,
+  z: number,
+  topY: number,
+  rx: number,
+  rz: number,
+  inlayFace: 'left' | 'right' | 'both',
+): void {
+  const foot = anchorY(ground, x, z, Math.max(rx, rz) + 1.5, 5.5)
+  const collarTop = collarY(ground, x, z, Math.max(rx, rz) + 1) + 0.75
+  const leanX = Math.sign(x || 1) * 0.55
+  b.sweep([
+    level(x, foot, z, rx, rz, 0),
+    level(x + leanX * 0.4, (foot + topY) * 0.5, z, rx * 0.78, rz * 0.82, 0),
+    level(x + leanX, topY, z, rx * 0.42, rz * 0.48, 0),
+  ], bar(1, 1, 0.22, 0.07), (e, t) => {
+    const glowLeft = (inlayFace === 'left' || inlayFace === 'both') && e === 9
+    const glowRight = (inlayFace === 'right' || inlayFace === 'both') && e === 3
+    if (glowLeft || glowRight) return { c: C.inlay, glow: 0.4 + 0.55 * t, gloss: 0.4 }
+    if (BAR_CHAMFERS.has(e)) return { c: C.obsidian, gloss: 0.85 }
+    return { c: mixc(C.body, C.pale, 0.1 * t), gloss: 0.2, course: 1 }
+  }, { capEnd: true })
+
+  // Grounded stepped plinth collar
+  b.sweep([
+    level(x, foot, z, rx * 1.4, rz * 1.4, 0),
+    level(x, collarTop, z, rx * 1.25, rz * 1.25, 0),
+  ], bar(1, 1, 0.2, 0.05), e => (BAR_CHAMFERS.has(e) ? { c: C.obsidian, gloss: 0.65 } : { c: C.paving, gloss: 0.1, course: 1 }), { capEnd: true })
+
+  const colBot = Math.min(-2, foot + 1.5)
+  b.box([x + leanX * 0.35, (colBot + topY - 0.6) * 0.5, z], [rx * 0.72, Math.max(1, (topY - 0.6 - colBot) * 0.5), rz * 0.75])
+}
+
+/** 1. Angular multi-stage monolithic launch ramp soaring to a cantilevered lip with beacon towers. */
+function buildLaunchRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number): void {
+  const d = dice(seed)
+  const halfW = d.f(5.8, 6.6)
+  const endZ = d.f(15.5, 17.5)
+  const startZ = -endZ
+  const entryGround = Math.min(ground(-halfW, startZ), ground(0, startZ), ground(halfW, startZ))
+  const apexGround = Math.max(ground(-halfW, endZ), ground(0, endZ), ground(halfW, endZ))
+  const riseBase = d.f(8.2, 10.6)
+  const rawTop = Math.max(riseBase, apexGround + 6.4)
+  const totalRise = rawTop - (entryGround - 0.55)
+  const zs = [
+    startZ,
+    startZ + (endZ - startZ) * 0.21,
+    startZ + (endZ - startZ) * 0.47,
+    startZ + (endZ - startZ) * 0.74,
+    endZ,
+  ]
+  const fracs = [0, 0.08, 0.25, 0.56, 1.0]
+  const samples: RampSample[] = zs.map((z, idx) => ({
+    z,
+    y: (entryGround - 0.55) + totalRise * fracs[idx],
+  }))
+
+  addRampDeck(b, C, ground, samples, 0, halfW, 1.7, {
+    curbStartIdx: 1,
+    curbEndIdx: samples.length - 1,
+    curbHeight: 0.42,
+    inlayGlow: 0.78,
+  })
+
+  // Twin flanking angled monolith buttress ribs near the elevated prow + beacon spires clear of the deck.
+  const ribH = samples[samples.length - 1].y + d.f(7.5, 11.0)
+  for (const side of [-1, 1]) {
+    addBeaconPylon(b, C, ground, side * (halfW + 2.05), endZ - 2.6, ribH, 1.35, 2.35, side < 0 ? 'right' : 'left')
+    // Raked diagonal side fin bracing the high prow into the terrain
+    const finBot = anchorY(ground, side * (halfW + 1.4), endZ - 11, 2, 5)
+    const finPts: V3[] = [
+      [side * (halfW + 1.5), finBot, endZ - 11.5],
+      [side * (halfW + 1.5), samples[samples.length - 1].y - 1.2, endZ - 2.5],
+    ]
+    b.sweep(mitred(finPts, [1, 0, 0]), bar(0.7, 1.0, 0.16, 0.05), (e, t) => (
+      e === 3 || e === 9 ? { c: C.inlay, glow: 0.35 + 0.45 * t, gloss: 0.4 } : { c: C.body, gloss: 0.2, course: 1 }
+    ), { capStart: true, capEnd: true })
+  }
+}
+
+/** 2. Dual-ended monolithic spine speedway bridge with a transverse drivable underpass tunnel. */
+function buildSpineRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number): void {
+  const d = dice(seed)
+  const halfW = d.f(5.5, 6.2)
+  const crestHalfL = d.f(3.2, 4.4)
+  const rampSpan = d.f(15.5, 18.0)
+  const outerZ = crestHalfL + rampSpan
+  const gMin = Math.min(
+    ground(-halfW, -outerZ), ground(0, -outerZ), ground(halfW, -outerZ),
+    ground(-halfW, outerZ), ground(0, outerZ), ground(halfW, outerZ),
+  )
+  const gCenter = ground(0, 0)
+  const crestY = Math.max(gMin + d.f(5.8, 7.0), gCenter + 5.6)
+
+  const gNeg = Math.min(ground(-halfW, -outerZ), ground(0, -outerZ), ground(halfW, -outerZ)) - 0.55
+  const gPos = Math.min(ground(-halfW, outerZ), ground(0, outerZ), ground(halfW, outerZ)) - 0.55
+  const riseNeg = crestY - gNeg
+  const risePos = crestY - gPos
+
+  const samples: RampSample[] = [
+    { z: -outerZ, y: gNeg },
+    { z: -(crestHalfL + rampSpan * 0.64), y: gNeg + riseNeg * 0.24 },
+    { z: -(crestHalfL + rampSpan * 0.28), y: gNeg + riseNeg * 0.68 },
+    { z: -crestHalfL, y: crestY },
+    { z: crestHalfL, y: crestY },
+    { z: crestHalfL + rampSpan * 0.28, y: gPos + risePos * 0.68 },
+    { z: crestHalfL + rampSpan * 0.64, y: gPos + risePos * 0.24 },
+    { z: outerZ, y: gPos },
+  ]
+
+  // Underpass must remain open at (z=0), so build deck with openUnder: true and place piers flanking the tunnel.
+  addRampDeck(b, C, ground, samples, 0, halfW, 1.35, {
+    openUnder: true,
+    curbStartIdx: 1,
+    curbEndIdx: samples.length - 2,
+    curbHeight: 0.4,
+    inlayGlow: 0.68,
+  })
+
+  // Solid abutment piers either side of the transverse tunnel (-3.8..+3.8 along Z stays clear for vehicles along X!).
+  const pierZ = crestHalfL + 4.4
+  for (const sz of [-pierZ, pierZ]) {
+    const foot = anchorY(ground, 0, sz, halfW, 5)
+    const targetSample = sz < 0 ? samples[2].y : samples[5].y
+    const pierTop = Math.max(gCenter + 1.5, targetSample - 0.85)
+    if (pierTop > foot + 1) {
+      b.sweep([
+        level(0, foot, sz, halfW - 0.6, 2.2, 0),
+        level(0, pierTop, sz, halfW - 0.8, 1.9, 0),
+      ], bar(1, 1, 0.22, 0.06), e => (
+        e === 3 || e === 9 ? { c: C.inlay, glow: 0.45, gloss: 0.35 } : { c: C.body, gloss: 0.16, course: 1 }
+      ), { capEnd: true })
+      const colBot = Math.min(-2, foot + 1.5)
+      b.box([0, (colBot + pierTop) * 0.5, sz], [halfW - 0.75, (pierTop - colBot) * 0.5, 2.0])
+    }
+  }
+
+  // Twin sentinel dorsal fins framing the high bridge crest laterally.
+  for (const side of [-1, 1]) {
+    addBeaconPylon(b, C, ground, side * (halfW + 1.9), 0, crestY + d.f(5.5, 8.0), 1.05, 1.85, side < 0 ? 'right' : 'left')
+  }
+}
+
+/** 3. Swept ascent to a cantilevered hexagonal monolith sky overlook deck facing the horizon. */
+function buildSkyOverlook(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number): void {
+  const d = dice(seed)
+  const halfW = d.f(5.4, 6.0)
+  const entryZ = -18.5
+  const deckStartZ = 4.5
+  const deckEndZ = 18.5
+  const entryY = Math.min(ground(-halfW, entryZ), ground(0, entryZ), ground(halfW, entryZ)) - 0.55
+  const midGround = Math.max(ground(-halfW, deckStartZ), ground(0, deckStartZ), ground(halfW, deckStartZ))
+  const deckY = Math.max(entryY + d.f(6.2, 7.8), midGround + 5.0)
+  const rise = deckY - entryY
+
+  const rampSamples: RampSample[] = [
+    { z: entryZ, y: entryY },
+    { z: entryZ + 6.5, y: entryY + rise * 0.20 },
+    { z: entryZ + 14.5, y: entryY + rise * 0.62 },
+    { z: deckStartZ, y: deckY },
+  ]
+  addRampDeck(b, C, ground, rampSamples, 0, halfW, 1.45, {
+    openUnder: false,
+    curbStartIdx: 1,
+    curbEndIdx: rampSamples.length - 1,
+    curbHeight: 0.4,
+    inlayGlow: 0.72,
+  })
+
+  // Wide cantilevered prow platform from z = deckStartZ..deckEndZ.
+  const deckHalfW = halfW + 2.4
+  const deckMidZ = (deckStartZ + deckEndZ) * 0.5
+  const deckHalfL = (deckEndZ - deckStartZ) * 0.5
+  const platThick = 1.6
+  b.sweep([
+    level(0, deckY - platThick, deckMidZ, deckHalfW * 0.78, deckHalfL * 0.78, 0),
+    level(0, deckY - platThick * 0.35, deckMidZ, deckHalfW + 0.25, deckHalfL + 0.25, 0),
+    level(0, deckY, deckMidZ, deckHalfW, deckHalfL, 0),
+  ], polygon(6, 1), (_e, t) => (
+    t > 0.75 ? { c: mixc(C.body, C.paving, 0.4), gloss: 0.25, course: 1 } : { c: C.obsidian, gloss: 0.7 }
+  ), { capStart: true, capEnd: true })
+  // Solid octagonal platform collider (rectangular top surface flush at deckY)
+  b.box([0, deckY - 0.75, deckMidZ], [deckHalfW * 0.9, 0.75, deckHalfL * 0.9])
+
+  // Deep central pedestal pier anchored beneath the overlook prow, plus open horizon frame ribs.
+  const pedZ = deckStartZ + 4.5
+  const pedFoot = anchorY(ground, 0, pedZ, 5, 6)
+  b.sweep([
+    level(0, pedFoot, pedZ, 3.6, 4.2, 0),
+    level(0, deckY - platThick + 0.1, pedZ + 1.5, 2.8, 3.4, 0),
+  ], polygon(8, 0.92), e => (e % 2 === 0 ? { c: C.body, gloss: 0.18, course: 1 } : { c: C.obsidian, gloss: 0.6 }), { capEnd: true })
+  const pedBot = Math.min(-2, pedFoot + 1.5)
+  b.box([0, (pedBot + deckY - 0.5) * 0.5, pedZ + 0.5], [2.7, Math.max(1, (deckY - 0.5 - pedBot) * 0.5), 3.1])
+
+  // Flanking open vista pylons framing the forward flight edge without blocking the launch prow.
+  const crownH = deckY + d.f(10.5, 13.0)
+  for (const side of [-1, 1]) {
+    addBeaconPylon(b, C, ground, side * (deckHalfW - 0.6), deckMidZ - 1.5, crownH, 1.1, 1.6, side < 0 ? 'right' : 'left')
+  }
+}
+
+/** 4. Ceremonial colonnade of leaning chevron ribs over an open 14 m wide drive-through runway. */
+function buildChevronArcade(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number): void {
+  const d = dice(seed)
+  const ribCount = d.i(4, 6)
+  const halfSpan = d.f(7.6, 8.8) // Clear interior width >= 13.6 m!
+  const clearH = d.f(11.4, 14.2)
+  const ribSpacing = d.f(7.8, 9.2)
+  const totalLen = (ribCount - 1) * ribSpacing
+  const baseRadius = halfSpan + 3.2
+  b.drape(baseRadius, baseRadius - 2.2, ground, C.paving, C.rim, C.inlay)
+
+  for (let i = 0; i < ribCount; i++) {
+    const z = -totalLen * 0.5 + i * ribSpacing
+    const fGround = ground(-halfSpan, z)
+    const rGround = ground(halfSpan, z)
+    const fFoot = anchorY(ground, -halfSpan, z, 2.4, 5.5)
+    const rFoot = anchorY(ground, halfSpan, z, 2.4, 5.5)
+    const shoulderY = Math.max(fGround, rGround) + clearH * 0.64
+    const peakY = Math.max(fGround, rGround) + clearH + 1.8
+    const insetX = d.f(1.2, 2.2)
+    const leanZ = ((i % 2 === 0 ? 1 : -1) * d.f(0.4, 1.4))
+
+    const pts: V3[] = [
+      [-halfSpan, fFoot, z],
+      [-halfSpan + insetX * 0.55, shoulderY, z + leanZ * 0.5],
+      [0, peakY, z + leanZ],
+      [halfSpan - insetX * 0.55, shoulderY, z + leanZ * 0.5],
+      [halfSpan, rFoot, z],
+    ]
+    const frames = mitred(pts, [0, 0, 1])
+    b.sweep(frames, bar(1.05, 1.2, 0.24, 0.08), (e, t) => {
+      if (e === 3 || e === 9) return { c: C.inlay, glow: 0.55 + 0.35 * Math.sin(Math.PI * t), gloss: 0.45 }
+      if (BAR_CHAMFERS.has(e)) return { c: C.obsidian, gloss: 0.85 }
+      return { c: mixc(C.body, C.pale, 0.08), gloss: 0.2, course: 1 }
+    }, { capStart: true, capEnd: true })
+    b.beams(frames, 0.98, 1.12, Math.min(-2, Math.min(fFoot, rFoot) + 1.5))
+
+    for (const [px, foot, gy] of [[-halfSpan, fFoot, fGround], [halfSpan, rFoot, rGround]] as const) {
+      b.sweep([
+        level(px, foot, z, 1.55, 1.75, 0),
+        level(px, gy + 0.85, z, 1.38, 1.55, 0),
+      ], bar(1, 1, 0.22, 0.05), e => (BAR_CHAMFERS.has(e) ? { c: C.obsidian, gloss: 0.65 } : { c: C.paving, gloss: 0.1, course: 1 }), { capEnd: true })
+    }
+  }
+}
+
+/** 5. Dual staggered opposing angular kickers straddling an inlaid monolithic plaza with a central spine. */
+function buildSplitKickers(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number): void {
+  const d = dice(seed)
+  b.drape(15.5, 13.0, ground, C.paving, C.rim, C.inlay)
+  const laneOffX = d.f(5.4, 6.2)
+  const halfW = d.f(4.2, 4.8)
+  const zBack = -17.5
+  const zLip = -2.0
+  const riseH = d.f(5.0, 6.2)
+
+  // Left lane launches +Z; right lane launches -Z.
+  for (const lane of [-1, 1] as const) {
+    const cx = lane * laneOffX
+    const dir = lane < 0 ? 1 : -1
+    const z0 = zBack * dir
+    const z1 = (zBack + 4.8) * dir
+    const z2 = (zBack + 10.2) * dir
+    const z3 = zLip * dir
+    const g0 = Math.min(ground(cx - halfW, z0), ground(cx, z0), ground(cx + halfW, z0)) - 0.55
+    const topY = Math.max(g0 + riseH, ground(cx, z3) + 4.2)
+    const rise = topY - g0
+    const ordered: RampSample[] = [
+      { z: z0, y: g0 },
+      { z: z1, y: g0 + rise * 0.20 },
+      { z: z2, y: g0 + rise * 0.56 },
+      { z: z3, y: topY },
+    ]
+    if (dir < 0) ordered.reverse()
+    addRampDeck(b, C, ground, ordered, cx, halfW, 1.35, {
+      curbStartIdx: dir > 0 ? 1 : 0,
+      curbEndIdx: dir > 0 ? 3 : 2,
+      curbHeight: 0.36,
+      inlayGlow: 0.72,
+    })
+  }
+
+  // Sculpted obsidian divider monolith fin centered safely between the two kicker lanes (`|x| < 1.1 m`).
+  const finFoot = anchorY(ground, 0, 0, 2, 5.5)
+  const finTop = d.f(9.0, 12.5)
+  b.sweep([
+    level(0, finFoot, 0, 0.85, 5.5, 0),
+    level(0, finTop * 0.55, 0, 0.72, 4.2, 0),
+    level(0, finTop, 0, 0.38, 2.2, 0),
+  ], bar(1, 1, 0.2, 0.08), (e, t) => (
+    e === 3 || e === 9 ? { c: C.inlay, glow: 0.5 + 0.45 * t, gloss: 0.4 }
+      : BAR_CHAMFERS.has(e) ? { c: C.obsidian, gloss: 0.88 }
+      : { c: C.body, gloss: 0.2, course: 1 }
+  ), { capEnd: true })
+  const finColBot = Math.min(-2, finFoot + 1.5)
+  b.box([0, (finColBot + finTop - 0.5) * 0.5, 0], [0.75, Math.max(1, (finTop - 0.5 - finColBot) * 0.5), 3.6])
+}
+
+const ARCH_BUILDERS: Record<ArchitectureKind, (b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number) => void> = {
+  'launch-ramp': buildLaunchRamp,
+  'spine-ramp': buildSpineRamp,
+  'sky-overlook': buildSkyOverlook,
+  'chevron-arcade': buildChevronArcade,
+  'split-kickers': buildSplitKickers,
+}
+
+/** Build merged outward-wound triangle geometry, surface attributes, and Rapier colliders for a structure. */
+export function buildArchitectureShape(p: ArchitecturePlacement, ground: GroundFn = () => 0): MonumentShape {
+  const C = monumentColours(p.look)
+  const b = new ShapeBuilder()
+  ARCH_BUILDERS[p.kind](b, C, ground, p.seed)
+  const position = new Float32Array(b.pos.length)
+  for (let i = 0; i < position.length; i++) position[i] = b.pos[i] * p.scale
+  return {
+    position,
+    normal: new Float32Array(b.nor),
+    color: new Float32Array(b.col),
+    surf: new Float32Array(b.surf),
+    colliders: b.colliders,
+    height: b.top * p.scale,
+  }
+}

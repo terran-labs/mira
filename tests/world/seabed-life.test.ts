@@ -6,28 +6,31 @@ import { applyPlanet } from '../../src/world/planets'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { SeabedLife, buildSeabedLifeLayout } from '../../src/world/terrain/SeabedLife'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { waterSeabedLife, waterSunPath } from '../../src/world/water/params'
+import { waterKelpGlow, waterSeabedLife, waterSunPath } from '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
 
 afterEach(() => {
   applyPlanet('volcanic', 1)
   params.set(waterSeabedLife.def.id, waterSeabedLife.def.default)
+  params.set(waterKelpGlow.def.id, waterKelpGlow.def.default)
   params.set(waterSunPath.def.id, waterSunPath.def.default)
 })
 
-describe('shallow seabed life and quality gating (#20)', () => {
-  it('places shallow cobbles, seagrass, and submerged fish shoals on water worlds', () => {
-    for (const biome of ['archipelago', 'alpine'] as const) {
+describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)', () => {
+  it('places deterministic cobbles, seagrass, alien kelp forests, exotic seaweeds, and fish on water worlds', () => {
+    for (const biome of ['archipelago', 'alpine', 'swamp'] as const) {
       applyPlanet(biome, 1)
       const data = sharedTerrain(1, currentTerrainSettings())
       const s = new HeightSampler(data)
       const sea = 0
       const a = buildSeabedLifeLayout(data, sea, 1, false)
       const b = buildSeabedLifeLayout(data, sea, 1, false)
-      expect(a).toEqual(b)
-      expect(a.cobbles.length).toBeGreaterThan(20)
-      expect(a.grass.length).toBeGreaterThan(30)
-      expect(a.fish.length).toBeGreaterThan(20)
+      expect(a, biome).toEqual(b)
+      expect(a.cobbles.length, biome).toBeGreaterThan(20)
+      expect(a.grass.length, biome).toBeGreaterThan(30)
+      expect(a.fish.length, biome).toBeGreaterThan(20)
+      expect(a.kelp.length, `${biome} alien kelp forests`).toBeGreaterThan(20)
+      expect(a.seaweed.length, `${biome} exotic seaweeds`).toBeGreaterThan(25)
 
       const n = new THREE.Vector3()
       for (const c of a.cobbles) {
@@ -42,6 +45,21 @@ describe('shallow seabed life and quality gating (#20)', () => {
         expect(depth).toBeLessThanOrEqual(16 + 1e-4)
         expect(1 - s.normalAt(g.x, g.z, n).y).toBeLessThan(0.45)
       }
+      for (const k of a.kelp) {
+        const depth = sea - k.y
+        expect(depth).toBeGreaterThanOrEqual(3.2 - 1e-4)
+        expect(depth).toBeLessThanOrEqual(34 + 1e-4)
+        expect(k.height).toBeGreaterThanOrEqual(2.1)
+        expect(k.y + k.height).toBeLessThanOrEqual(sea - 1.3)
+        expect(Number.isFinite(k.girth) && k.girth > 0).toBe(true)
+      }
+      for (const w of a.seaweed) {
+        const depth = sea - w.y
+        expect(depth).toBeGreaterThanOrEqual(1.2 - 1e-4)
+        expect(depth).toBeLessThanOrEqual(24 + 1e-4)
+        expect(w.height).toBeGreaterThanOrEqual(0.65)
+        expect(w.y + w.height).toBeLessThanOrEqual(sea - 0.55)
+      }
       for (const f of a.fish) {
         expect(f.cy + f.bobAmp).toBeLessThanOrEqual(sea - 0.5)
         expect(Number.isFinite(f.radius) && f.radius > 1).toBe(true)
@@ -50,20 +68,21 @@ describe('shallow seabed life and quality gating (#20)', () => {
   })
 
   it('produces zero seabed life on dry, lava-sea, or frozen-sea worlds', () => {
+    const empty = { cobbles: [], grass: [], fish: [], kelp: [], seaweed: [] }
     applyPlanet('moon', 1)
     const moon = sharedTerrain(1, currentTerrainSettings())
-    expect(buildSeabedLifeLayout(moon, 0, 1, false)).toEqual({ cobbles: [], grass: [], fish: [] })
+    expect(buildSeabedLifeLayout(moon, 0, 1, false)).toEqual(empty)
 
     applyPlanet('volcanic', 1)
     const volcanic = sharedTerrain(1, currentTerrainSettings())
-    expect(buildSeabedLifeLayout(volcanic, 0, 0, false)).toEqual({ cobbles: [], grass: [], fish: [] })
+    expect(buildSeabedLifeLayout(volcanic, 0, 0, false)).toEqual(empty)
 
     applyPlanet('ice', 1)
     const ice = sharedTerrain(1, currentTerrainSettings())
-    expect(buildSeabedLifeLayout(ice, 0, 1, true)).toEqual({ cobbles: [], grass: [], fish: [] })
+    expect(buildSeabedLifeLayout(ice, 0, 1, true)).toEqual(empty)
   })
 
-  it('hides meshes completely at Minimal/Low presets and scales monotonically across levels', () => {
+  it('hides meshes completely at Minimal/Low presets, scales monotonically, and accepts vehicle sway updates', () => {
     for (const id of ['water.sunPath', 'water.seabedLife']) {
       for (let level = 1; level <= 5; level++) {
         expect(Number(presetFor(level as QualityLevel)[id])).toBeGreaterThanOrEqual(
@@ -74,6 +93,7 @@ describe('shallow seabed life and quality gating (#20)', () => {
     expect(presetFor(0)['water.seabedLife']).toBe(0)
     expect(presetFor(1)['water.seabedLife']).toBe(0)
     expect(Number(presetFor(2)['water.seabedLife'])).toBeGreaterThan(0)
+    expect(waterKelpGlow.value).toBe(1)
 
     applyPlanet('archipelago', 1)
     const data = sharedTerrain(1, currentTerrainSettings())
@@ -82,7 +102,11 @@ describe('shallow seabed life and quality gating (#20)', () => {
     const group = scene.getObjectByName('seabed-life')!
     expect(group).toBeTruthy()
     expect(group.visible).toBe(true)
+    expect(life.kelpCount).toBeGreaterThan(20)
+    expect(life.seaweedCount).toBeGreaterThan(25)
 
+    life.setVehicle(120, -4, 80, 14)
+    params.set('water.kelpGlow', 1.4)
     params.set('water.seabedLife', 0)
     life.update()
     expect(group.visible).toBe(false)

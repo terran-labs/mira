@@ -153,7 +153,11 @@ export const waterCausticDepth = defineParam({
 export const waterSunPath = defineParam({
   id: 'water.sunPath', label: 'Sun path glitter', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
 })
-/** Shallow seabed cobbles, swaying seagrass meadows, and schooling fish (client quality-gated). */
+/** Shallow seabed cobbles, swaying seagrass meadows, alien kelp forests, exotic seaweeds, and schooling fish (client quality-gated). */
 export const waterSeabedLife = defineParam({
-  id: 'water.seabedLife', label: 'Seabed grass and fish', group: 'Water', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
+  id: 'water.seabedLife', label: 'Seabed kelp, seaweeds, and fish', group: 'Water', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
+})
+/** Bioluminescence strength of alien kelp float bladders and exotic seaweed tips (client uniform). */
+export const waterKelpGlow = defineParam({
+  id: 'water.kelpGlow', label: 'Alien kelp and seaweed glow', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
 })

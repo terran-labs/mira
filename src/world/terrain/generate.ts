@@ -27,6 +27,7 @@ import { type LavaFeatures, type Vent, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
+import { type ArchitecturePlacement, architecturePass } from './architectureLayout'
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, type TerrainSettings } from './settings'
@@ -277,6 +278,8 @@ export interface TerrainData {
   caves?: SpringCavePlacement[]
   /** Seed-driven natural stone and ice arches placed across terrain and roads. See archLayout.ts. */
   arches?: ArchPlacement[]
+  /** Seed-driven secondary monolith architecture and angular ramps. See architectureLayout.ts. */
+  architectures?: ArchitecturePlacement[]
   /** Milliseconds spent in each pass, for profiling. */
   timings: Record<string, number>
 }
@@ -852,7 +855,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, roadsPass, lavaPass, springCavesPass, ventsPass, monumentPass, archPass, forestPass]
+  return [shapePass, roadsPass, lavaPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, forestPass]
 }
 
 /** Only for profiling: never feeds into heights. */
@@ -878,6 +881,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     monument: null,
     caves: [],
     arches: [],
+    architectures: [],
     layout, timings,
   }
   for (const pass of options.passes ?? defaultPasses()) {

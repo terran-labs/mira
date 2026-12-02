@@ -19,6 +19,7 @@ import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
+import { worldArchitecture } from './architectureLayout'
 import { archPierPositions, worldArches } from './archLayout'
 import { NaturalArches } from './NaturalArches'
 import { MaterializationPad } from './MaterializationPad'
@@ -314,6 +315,8 @@ export class ProceduralTerrain implements Terrain {
     }
     const px = p.x + dx
     const pz = p.z + dz
+    const pv = f.player.body.linvel()
+    this.seabed.setVehicle(wrapCoord(px, size), p.y, wrapCoord(pz, size), Math.hypot(pv.x, pv.y, pv.z))
     for (const v of f.others()) {
       if (v === f.player || !v.body.isValid()) continue
       const t = v.body.translation()
@@ -798,7 +801,8 @@ export class ProceduralTerrain implements Terrain {
   staticObstacles(): readonly TerrainStaticObstacle[] {
     const archesOn = Boolean(worldArches.value)
     const cavesOn = Boolean(worldSpringCaves.value)
-    const key = `${this.version}:${archesOn ? 1 : 0}:${cavesOn ? 1 : 0}`
+    const archsOn = Boolean(worldArchitecture.value)
+    const key = `${this.version}:${archesOn ? 1 : 0}:${cavesOn ? 1 : 0}:${archsOn ? 1 : 0}`
     if (key === this.staticObstacleKey) return this.staticObstacleCache
     const obs: TerrainStaticObstacle[] = []
     const m = this.data.monument
@@ -815,6 +819,29 @@ export class ProceduralTerrain implements Terrain {
           obs.push({ x: p.x, z: p.z, radius: a.pierRadius + 2.2, topY })
         }
         obs.push({ x: a.x, z: a.z, radius: a.halfSpan + a.pierRadius, topY: topY + 2, airOnly: true })
+      }
+    }
+    if (archsOn && this.data.architectures) {
+      for (const a of this.data.architectures) {
+        if (a.kind === 'chevron-arcade') {
+          // Leave central drive-through lane open while marking side colonnade pier belts as obstacles.
+          const sinY = Math.sin(Math.atan2(a.dirX, a.dirZ))
+          const cosY = Math.cos(Math.atan2(a.dirX, a.dirZ))
+          for (const side of [-1, 1]) {
+            for (const dz of [-14, 0, 14]) {
+              const lx = side * 8.2
+              obs.push({
+                x: a.x + lx * cosY + dz * sinY,
+                z: a.z - lx * sinY + dz * cosY,
+                radius: 3.2,
+                topY: a.y + 18,
+              })
+            }
+          }
+          obs.push({ x: a.x, z: a.z, radius: a.radius, topY: a.y + 20, airOnly: true })
+        } else {
+          obs.push({ x: a.x, z: a.z, radius: a.radius * 0.72, topY: a.y + 22 })
+        }
       }
     }
     this.staticObstacleCache = obs

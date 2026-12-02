@@ -25,25 +25,25 @@ import { paletteFor } from './palettes'
 export const MONUMENT_VARIANT_NAMES = ['Cleft', 'Gnomon', 'Oculus', 'Tidal Arch', 'Spire', 'Shard Crown', 'Keystone Span', 'Astrolabe', 'Dolmen Sanctum'] as const
 export const MONUMENT_VARIANT_COUNT = MONUMENT_VARIANT_NAMES.length
 
-type V3 = readonly [number, number, number]
-type RGB = readonly [number, number, number]
-type Profile = readonly (readonly [number, number])[]
+export type V3 = readonly [number, number, number]
+export type RGB = readonly [number, number, number]
+export type Profile = readonly (readonly [number, number])[]
 
 /** A profile point (a, b) lands at `o + u * a + v * b`; u and v carry any scale or mitre. */
-interface Frame { o: V3; u: V3; v: V3 }
+export interface Frame { o: V3; u: V3; v: V3 }
 /**
  * Colour (linear), glow 0..1 (accent emissive inlay), gloss 0..1 (polished obsidian) and
  * course 0..1 (hairline masonry joints, drawn by the material).
  */
-interface Paint { c: RGB; glow?: number; gloss?: number; course?: number }
+export interface Paint { c: RGB; glow?: number; gloss?: number; course?: number }
 /**
  * Paint for profile edge `edge` at `t` (0 at the first frame, 1 at the last) on segment `seg`
  * of the sweep. A paint that reads only `seg` is crisp along the sweep; one that reads `t`
  * blends. A cap asks with edge -1 and seg -1.
  */
-type PaintFn = (edge: number, t: number, seg: number) => Paint
+export type PaintFn = (edge: number, t: number, seg: number) => Paint
 
-interface SweepOptions {
+export interface SweepOptions {
   smoothAlong?: boolean
   smoothAround?: boolean
   capStart?: boolean
@@ -73,19 +73,19 @@ export interface MonumentShape {
 /** Ground height at a local point (unscaled metres), relative to the placement's ground. */
 export type GroundFn = (lx: number, lz: number) => number
 
-const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k]
-const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-const unit = (a: V3): V3 => {
+export const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+export const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+export const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k]
+export const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+export const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+export const unit = (a: V3): V3 => {
   const l = Math.hypot(a[0], a[1], a[2])
   return l > 1e-9 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 1, 0]
 }
 
 const toLinear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
-const rgb = (hex: number): RGB => [toLinear(((hex >> 16) & 255) / 255), toLinear(((hex >> 8) & 255) / 255), toLinear((hex & 255) / 255)]
-const mixc = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+export const rgb = (hex: number): RGB => [toLinear(((hex >> 16) & 255) / 255), toLinear(((hex >> 8) & 255) / 255), toLinear((hex & 255) / 255)]
+export const mixc = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 
 /** Rotation taking the local axes onto a right-handed orthonormal basis (x, y, z). */
 function basisQuat(x: V3, y: V3, z: V3): [number, number, number, number] {
@@ -109,7 +109,7 @@ function basisQuat(x: V3, y: V3, z: V3): [number, number, number, number] {
   return [(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s]
 }
 
-class ShapeBuilder {
+export class ShapeBuilder {
   readonly pos: number[] = []
   readonly nor: number[] = []
   readonly col: number[] = []
@@ -295,13 +295,13 @@ class ShapeBuilder {
 }
 
 /** A horizontal frame at height y, scaled and turned about the vertical. */
-function level(x: number, y: number, z: number, sx: number, sz: number, turn = 0): Frame {
+export function level(x: number, y: number, z: number, sx: number, sz: number, turn = 0): Frame {
   const c = Math.cos(turn), s = Math.sin(turn)
   return { o: [x, y, z], u: [c * sx, 0, s * sx], v: [-s * sz, 0, c * sz] }
 }
 
 /** A regular polygon; with `inner` below 1 every other point is pulled in, cutting V flutes. */
-function polygon(points: number, inner = 1): Profile {
+export function polygon(points: number, inner = 1): Profile {
   const out: [number, number][] = []
   for (let k = 0; k < points; k++) {
     const a = (k / points) * Math.PI * 2, r = inner < 1 && k % 2 === 1 ? inner : 1
@@ -310,7 +310,7 @@ function polygon(points: number, inner = 1): Profile {
   return out
 }
 
-const SQUARE: Profile = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+export const SQUARE: Profile = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
 
 /**
  * A chamfered bar section, `ha` by `hb` half sizes, with a strip `g` wide down the middle of
@@ -318,7 +318,7 @@ const SQUARE: Profile = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
  * face, 8..10 the -a face (9 its inlay); the odd ones between are chamfers (7 and 11 flank the
  * -a face). Turning it half way round maps it onto itself, which the Oculus's twist relies on.
  */
-function bar(ha: number, hb: number, c: number, g: number): Profile {
+export function bar(ha: number, hb: number, c: number, g: number): Profile {
   return [
     [-ha + c, -hb], [ha - c, -hb],
     [ha, -hb + c], [ha, -g], [ha, g], [ha, hb - c],
@@ -326,14 +326,14 @@ function bar(ha: number, hb: number, c: number, g: number): Profile {
     [-ha, hb - c], [-ha, g], [-ha, -g], [-ha, -hb + c],
   ]
 }
-const BAR_CHAMFERS = new Set([1, 5, 7, 11])
+export const BAR_CHAMFERS = new Set([1, 5, 7, 11])
 
 /**
  * Frames for a bar carried along a bent line that lies in the plane square to `v`. At a bend
  * the section is stretched along the bisector, so the faces of the two legs meet in one mitre.
  * A profile's +a side faces `cross(direction, v)`.
  */
-function mitred(points: readonly V3[], v: V3): Frame[] {
+export function mitred(points: readonly V3[], v: V3): Frame[] {
   const side: V3[] = []
   for (let i = 0; i < points.length - 1; i++) side.push(unit(cross(unit(sub(points[i + 1], points[i])), v)))
   return points.map((o, i): Frame => {
@@ -365,16 +365,16 @@ function tickedSteps(steps: number, centres: readonly number[], half: number): {
 }
 
 /** Turn a point or direction about the X axis. */
-const aboutX = (p: V3, angle: number): V3 => {
+export const aboutX = (p: V3, angle: number): V3 => {
   const c = Math.cos(angle), s = Math.sin(angle)
   return [p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c]
 }
 
-const rad = (degrees: number): number => (degrees * Math.PI) / 180
-const clamp = (x: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, x))
+export const rad = (degrees: number): number => (degrees * Math.PI) / 180
+export const clamp = (x: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, x))
 
 /** The seed's dice: every design draws its proportions, counts and angles from these. */
-function dice(seed: number): { f: (lo: number, hi: number) => number; i: (lo: number, hi: number) => number; sign: () => number } {
+export function dice(seed: number): { f: (lo: number, hi: number) => number; i: (lo: number, hi: number) => number; sign: () => number } {
   const next = rng(seed)
   return {
     f: (lo, hi) => lo + (hi - lo) * next(),
@@ -383,7 +383,7 @@ function dice(seed: number): { f: (lo: number, hi: number) => number; i: (lo: nu
   }
 }
 
-interface Colours {
+export interface Colours {
   /** Dark basalt, tinted by the biome: the body of the dark designs. */
   body: RGB
   /** Polished near-black glass. */
@@ -397,10 +397,10 @@ interface Colours {
   inlay: RGB
 }
 
-const DEEP = -7
+export const DEEP = -7
 
 /** Local Y depth guaranteed at least `extra` metres below the lowest terrain under a foot. */
-function anchorY(ground: GroundFn, x: number, z: number, sampleRadius = 2.6, extra = 5): number {
+export function anchorY(ground: GroundFn, x: number, z: number, sampleRadius = 2.6, extra = 5): number {
   let low = Math.min(0, ground(x, z))
   if (sampleRadius > 0) {
     for (let k = 0; k < 6; k++) {
@@ -412,7 +412,7 @@ function anchorY(ground: GroundFn, x: number, z: number, sampleRadius = 2.6, ext
 }
 
 /** Local terrain crest under a foot, used to seat socket collars cleanly without hovering. */
-function collarY(ground: GroundFn, x: number, z: number, sampleRadius = 2.0): number {
+export function collarY(ground: GroundFn, x: number, z: number, sampleRadius = 2.0): number {
   let hi = ground(x, z)
   if (sampleRadius > 0) {
     for (let k = 0; k < 6; k++) {
@@ -1185,22 +1185,27 @@ export function resolveMonumentVariant(variant: number, kind: number): number {
   return v < 0 ? Math.max(0, Math.min(MONUMENT_VARIANT_COUNT - 1, Math.round(kind))) : v
 }
 
+/** Shared biome-keyed stone/obsidian/inlay palette for monoliths and procedural architecture. */
+export function monumentColours(kind: number): Colours {
+  const pal = paletteFor(kind)
+  const ink = rgb(0x14151a)
+  return {
+    body: mixc(rgb(pal.darkRockA), ink, 0.84),
+    obsidian: mixc(ink, rgb(pal.darkRockA), 0.1),
+    pale: mixc(rgb(pal.rockLight), rgb(0xece6d8), 0.3),
+    paving: mixc(mixc(rgb(pal.rockDark), rgb(pal.darkRockB), 0.5), rgb(0x4a4a4e), 0.35),
+    rim: mixc(mixc(rgb(pal.rockDark), rgb(pal.darkRockB), 0.5), ink, 0.6),
+    inlay: mixc(rgb(MONUMENT_ACCENT_HEX[kind] ?? 0x48e8d8), ink, 0.35),
+  }
+}
+
 /**
  * Build a design for a placement: the world's own (`variant` -1) or the one asked for. The
  * placement's seed shapes it. `ground` gives the real ground under a local point so the
  * paving can be draped over it; flat ground is assumed without it.
  */
 export function buildMonumentShape(m: MonumentPlacement, variant: number, ground: GroundFn = () => 0): MonumentShape {
-  const pal = paletteFor(m.kind)
-  const ink = rgb(0x14151a)
-  const C: Colours = {
-    body: mixc(rgb(pal.darkRockA), ink, 0.84),
-    obsidian: mixc(ink, rgb(pal.darkRockA), 0.1),
-    pale: mixc(rgb(pal.rockLight), rgb(0xece6d8), 0.3),
-    paving: mixc(mixc(rgb(pal.rockDark), rgb(pal.darkRockB), 0.5), rgb(0x4a4a4e), 0.35),
-    rim: mixc(mixc(rgb(pal.rockDark), rgb(pal.darkRockB), 0.5), ink, 0.6),
-    inlay: mixc(rgb(MONUMENT_ACCENT_HEX[m.kind] ?? 0x48e8d8), ink, 0.35),
-  }
+  const C = monumentColours(m.kind)
   const b = new ShapeBuilder()
   const design = resolveMonumentVariant(variant, m.kind)
   BUILDERS[design](b, C, ground, m.seed, MONUMENT_PAVING_RADIUS[design])

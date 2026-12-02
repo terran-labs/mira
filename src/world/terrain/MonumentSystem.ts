@@ -1,11 +1,8 @@
 /**
- * Draws the world's seed-driven procedural landmark (`data.monument`) and maintains its
- * primitive Rapier colliders. Zero external models or bitmaps: 1 solid opaque mesh plus
- * 1 restrained additive mote/shimmer layer, zero PointLights.
- *
- * The nine designs, one per world, are plain arrays built from the placement's seed by
- * monumentShapes.ts. They share one material and one vertex layout, so switching
- * `world.monumentVariant` swaps geometry and colliders only and compiles nothing.
+ * Draws the world's seed-driven procedural landmark (`data.monument`) and secondary monolith
+ * architecture (`data.architectures`, including angular ramps, spine bridges, overlooks,
+ * chevron arcades, and split kickers) with primitive Rapier colliders. Zero external models
+ * or bitmaps: one shared procedural stone/obsidian/inlay material across everything.
  */
 import * as THREE from 'three/webgpu'
 import { attribute, float, fract, mix, mx_noise_float, positionLocal, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
@@ -18,13 +15,24 @@ import { applyCurve, overHorizon } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { HeightSampler } from './sampler'
 import { worldMonumentEffect, worldMonumentVariant, type MonumentPlacement } from './monumentLayout'
-import { MONUMENT_ACCENT_HEX, buildMonumentShape, clampMonumentVariant } from './monumentShapes'
+import { MONUMENT_ACCENT_HEX, type MonumentCollider, buildMonumentShape, clampMonumentVariant } from './monumentShapes'
+import { type ArchitecturePlacement, worldArchitecture } from './architectureLayout'
+import { buildArchitectureShape } from './architectureShapes'
 
 interface PlacedCollider {
   collider: RAPIER.Collider
   ox: number
   oy: number
   oz: number
+}
+
+interface ArchEntry {
+  placement: ArchitecturePlacement
+  mesh: THREE.Mesh
+  height: number
+  colliders: PlacedCollider[]
+  colTileX: number
+  colTileZ: number
 }
 
 function hash(i: number): number {
@@ -48,6 +56,8 @@ function readVariantQuery(): void {
 
 export class Monument implements System {
   private readonly group = new THREE.Group()
+  private readonly mainGroup = new THREE.Group()
+  private readonly archGroup = new THREE.Group()
   private readonly solidMaterial = new THREE.MeshStandardNodeMaterial()
   private readonly clock = uniform(0)
   private readonly effect = uniform(1)
@@ -57,6 +67,8 @@ export class Monument implements System {
   private fxMesh: THREE.Mesh | null = null
   private placement: MonumentPlacement | null = null
   private colliders: PlacedCollider[] = []
+  private archEntries: ArchEntry[] = []
+  private archEnabled: boolean = Boolean(worldArchitecture.value)
   private colTileX = NaN
   private colTileZ = NaN
   private drawDistance = 1600
@@ -70,6 +82,10 @@ export class Monument implements System {
     private readonly camera?: THREE.Camera,
   ) {
     this.group.name = 'monument'
+    this.mainGroup.name = 'monument-primary'
+    this.archGroup.name = 'monument-architectures'
+    this.group.add(this.mainGroup)
+    this.group.add(this.archGroup)
     readVariantQuery()
 
     // Stone, drawn from position alone so a 40 m face is not flat paint: mottling, rain
@@ -122,16 +138,56 @@ export class Monument implements System {
     this.drawDistance = metres
   }
 
+  private buildShapeGeometry(shape: { position: Float32Array; normal: Float32Array; color: Float32Array; surf: Float32Array }): THREE.BufferGeometry {
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(shape.position, 3))
+    geometry.setAttribute('normal', new THREE.BufferAttribute(shape.normal, 3))
+    geometry.setAttribute('color', new THREE.BufferAttribute(shape.color, 3))
+    geometry.setAttribute('surf', new THREE.BufferAttribute(shape.surf, 3))
+    geometry.computeBoundingBox()
+    geometry.computeBoundingSphere()
+    return geometry
+  }
+
+  private buildCollider(
+    spec: MonumentCollider,
+    origin: { x: number; y: number; z: number; scale: number },
+    sinY: number,
+    cosY: number,
+    yawQ: THREE.Quaternion,
+    qScratch: THREE.Quaternion,
+    enabled: boolean,
+  ): PlacedCollider {
+    const [hx, hy, hz] = spec.h
+    const desc = (spec.kind === 'cyl'
+      ? RAPIER.ColliderDesc.cylinder(hy * origin.scale, hx * origin.scale)
+      : RAPIER.ColliderDesc.cuboid(hx * origin.scale, hy * origin.scale, hz * origin.scale)
+    )
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+      .setFriction(0.8)
+    qScratch.copy(yawQ)
+    if (spec.q) qScratch.multiply(new THREE.Quaternion(spec.q[0], spec.q[1], spec.q[2], spec.q[3]))
+    desc.setRotation({ x: qScratch.x, y: qScratch.y, z: qScratch.z, w: qScratch.w })
+    const lx = spec.p[0] * origin.scale, lz = spec.p[2] * origin.scale
+    const ox = lx * cosY + lz * sinY
+    const oz = -lx * sinY + lz * cosY
+    const oy = spec.p[1] * origin.scale
+    desc.setTranslation(origin.x + ox, origin.y + oy, origin.z + oz)
+    const collider = this.world.createCollider(desc)
+    collider.setEnabled(enabled)
+    return { collider, ox, oy, oz }
+  }
+
   private clear(): void {
     if (this.solidMesh) {
-      this.group.remove(this.solidMesh)
+      this.mainGroup.remove(this.solidMesh)
       this.solidMesh.geometry.dispose()
       retire(this.solidMesh)
       this.solidMesh = null
     }
     if (this.fxMesh) {
       unregisterAcrossWater(this.fxMesh)
-      this.group.remove(this.fxMesh)
+      this.mainGroup.remove(this.fxMesh)
       this.fxMesh.geometry.dispose()
       retire(this.fxMesh)
       this.fxMesh = null
@@ -140,6 +196,15 @@ export class Monument implements System {
       if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     }
     this.colliders = []
+    for (const entry of this.archEntries) {
+      this.archGroup.remove(entry.mesh)
+      entry.mesh.geometry.dispose()
+      retire(entry.mesh)
+      for (const c of entry.colliders) {
+        if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
+      }
+    }
+    this.archEntries = []
     this.colTileX = NaN
     this.colTileZ = NaN
     this.placement = null
@@ -148,118 +213,180 @@ export class Monument implements System {
   rebuild(): void {
     this.clear()
     const m = this.sampler.data.monument ?? null
+    const archs = this.sampler.data.architectures ?? []
     this.placement = m
     this.builtVariant = clampMonumentVariant(worldMonumentVariant.value)
-    if (!m) {
+    this.archEnabled = Boolean(worldArchitecture.value)
+    this.archGroup.visible = this.archEnabled
+    if (!m && !archs.length) {
       this.group.visible = false
       return
     }
     this.group.visible = true
-    // The mesh turns about Y by `yaw`; the same turn places the paving's ground samples and
-    // the colliders.
-    const yaw = Math.atan2(m.dirX, m.dirZ)
-    const sinY = Math.sin(yaw)
-    const cosY = Math.cos(yaw)
-    const shape = buildMonumentShape(m, this.builtVariant, (lx, lz) => {
-      const x = lx * m.scale, z = lz * m.scale
-      return (this.sampler.heightAt(m.x + x * cosY + z * sinY, m.z - x * sinY + z * cosY) - m.y) / m.scale
-    })
-    this.height = shape.height
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(shape.position, 3))
-    geometry.setAttribute('normal', new THREE.BufferAttribute(shape.normal, 3))
-    geometry.setAttribute('color', new THREE.BufferAttribute(shape.color, 3))
-    geometry.setAttribute('surf', new THREE.BufferAttribute(shape.surf, 3))
-    geometry.computeBoundingBox()
-    geometry.computeBoundingSphere()
-    const mesh = new THREE.Mesh(geometry, this.solidMaterial)
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    mesh.name = 'monument-structure'
-    mesh.rotation.y = yaw
-    this.group.add(mesh)
-    this.solidMesh = mesh
 
-    // Subtle resonance motes floating through the portal/courtyard (28 sprites, 1 draw).
-    const count = 28
-    const seeds = new Float32Array(count * 3)
-    const radii = new Float32Array(count)
-    for (let i = 0; i < count; i++) {
-      seeds[i * 3] = hash(m.seed + i * 3)
-      seeds[i * 3 + 1] = hash(m.seed + i * 3 + 1)
-      seeds[i * 3 + 2] = hash(m.seed + i * 3 + 2)
-      radii[i] = Math.max(2.5, m.radius * 0.58)
-    }
-    const plane = new THREE.PlaneGeometry(1, 1)
-    const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
-    plane.dispose()
-    fxGeom.instanceCount = count
-    fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
-    fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(radii, 1))
-    this.fxColor.value.setHex(MONUMENT_ACCENT_HEX[m.kind] ?? 0x48e8d8)
-    const fxMesh = new THREE.Mesh(fxGeom, this.fxMaterial)
-    fxMesh.frustumCulled = false
-    fxMesh.renderOrder = 2
-    fxMesh.name = 'monument-resonance'
-    registerAcrossWater(fxMesh, 'above')
-    this.group.add(fxMesh)
-    this.fxMesh = fxMesh
+    const accentKind = m ? m.kind : (archs[0]?.look ?? 0)
+    this.fxColor.value.setHex(MONUMENT_ACCENT_HEX[accentKind] ?? 0x48e8d8)
 
-    // Static primitive colliders: each one's own rotation, then the landmark's turn about Y.
-    const yawQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
+    const yAxis = new THREE.Vector3(0, 1, 0)
+    const yawQ = new THREE.Quaternion()
     const q = new THREE.Quaternion()
-    for (const spec of shape.colliders) {
-      const [hx, hy, hz] = spec.h
-      const desc = (spec.kind === 'cyl'
-        ? RAPIER.ColliderDesc.cylinder(hy * m.scale, hx * m.scale)
-        : RAPIER.ColliderDesc.cuboid(hx * m.scale, hy * m.scale, hz * m.scale)
-      )
-        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-        .setFriction(0.8)
-      q.copy(yawQ)
-      if (spec.q) q.multiply(new THREE.Quaternion(spec.q[0], spec.q[1], spec.q[2], spec.q[3]))
-      desc.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-      const lx = spec.p[0] * m.scale, lz = spec.p[2] * m.scale
-      const ox = lx * cosY + lz * sinY
-      const oz = -lx * sinY + lz * cosY
-      const oy = spec.p[1] * m.scale
-      desc.setTranslation(m.x + ox, m.y + oy, m.z + oz)
-      this.colliders.push({ collider: this.world.createCollider(desc), ox, oy, oz })
+
+    if (m) {
+      this.mainGroup.visible = true
+      const yaw = Math.atan2(m.dirX, m.dirZ)
+      const sinY = Math.sin(yaw)
+      const cosY = Math.cos(yaw)
+      const shape = buildMonumentShape(m, this.builtVariant, (lx, lz) => {
+        const x = lx * m.scale, z = lz * m.scale
+        return (this.sampler.heightAt(m.x + x * cosY + z * sinY, m.z - x * sinY + z * cosY) - m.y) / m.scale
+      })
+      this.height = shape.height
+      const mesh = new THREE.Mesh(this.buildShapeGeometry(shape), this.solidMaterial)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.name = 'monument-structure'
+      mesh.rotation.y = yaw
+      this.mainGroup.add(mesh)
+      this.solidMesh = mesh
+
+      // Subtle resonance motes floating through the portal/courtyard (28 sprites, 1 draw).
+      const count = 28
+      const seeds = new Float32Array(count * 3)
+      const radii = new Float32Array(count)
+      for (let i = 0; i < count; i++) {
+        seeds[i * 3] = hash(m.seed + i * 3)
+        seeds[i * 3 + 1] = hash(m.seed + i * 3 + 1)
+        seeds[i * 3 + 2] = hash(m.seed + i * 3 + 2)
+        radii[i] = Math.max(2.5, m.radius * 0.58)
+      }
+      const plane = new THREE.PlaneGeometry(1, 1)
+      const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
+      plane.dispose()
+      fxGeom.instanceCount = count
+      fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
+      fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(radii, 1))
+      const fxMesh = new THREE.Mesh(fxGeom, this.fxMaterial)
+      fxMesh.frustumCulled = false
+      fxMesh.renderOrder = 2
+      fxMesh.name = 'monument-resonance'
+      registerAcrossWater(fxMesh, 'above')
+      this.mainGroup.add(fxMesh)
+      this.fxMesh = fxMesh
+
+      yawQ.setFromAxisAngle(yAxis, yaw)
+      for (const spec of shape.colliders) {
+        this.colliders.push(this.buildCollider(spec, m, sinY, cosY, yawQ, q, true))
+      }
+      this.colTileX = m.x
+      this.colTileZ = m.z
+    } else {
+      this.mainGroup.visible = false
     }
-    this.colTileX = m.x
-    this.colTileZ = m.z
+
+    // Secondary procedural monolith architecture (angular launch ramps, spines, overlooks, arcades).
+    for (const a of archs) {
+      const yaw = Math.atan2(a.dirX, a.dirZ)
+      const sinY = Math.sin(yaw)
+      const cosY = Math.cos(yaw)
+      const shape = buildArchitectureShape(a, (lx, lz) => {
+        const x = lx * a.scale, z = lz * a.scale
+        return (this.sampler.heightAt(a.x + x * cosY + z * sinY, a.z - x * sinY + z * cosY) - a.y) / a.scale
+      })
+      const mesh = new THREE.Mesh(this.buildShapeGeometry(shape), this.solidMaterial)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.name = `monument-architecture-${a.kind}`
+      mesh.rotation.y = yaw
+      mesh.position.set(a.x, a.y, a.z)
+      this.archGroup.add(mesh)
+
+      yawQ.setFromAxisAngle(yAxis, yaw)
+      const colliders = shape.colliders.map(spec => this.buildCollider(spec, a, sinY, cosY, yawQ, q, this.archEnabled))
+      this.archEntries.push({
+        placement: a,
+        mesh,
+        height: shape.height,
+        colliders,
+        colTileX: a.x,
+        colTileZ: a.z,
+      })
+    }
+
     this.place()
+  }
+
+  private syncArchEnabled(): boolean {
+    const enabled = Boolean(worldArchitecture.value)
+    if (enabled === this.archEnabled) return enabled
+    this.archEnabled = enabled
+    this.archGroup.visible = enabled
+    for (const entry of this.archEntries) {
+      for (const c of entry.colliders) {
+        if (c.collider.isValid()) c.collider.setEnabled(enabled)
+      }
+    }
+    return enabled
   }
 
   /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
-    const m = this.placement
-    if (!m || !this.colliders.length) return
+    this.syncArchEnabled()
     const size = this.sampler.data.size
-    const wx = nearestImage(m.x, px, size)
-    const wz = nearestImage(m.z, pz, size)
-    if (wx === this.colTileX && wz === this.colTileZ) return
-    this.colTileX = wx
-    this.colTileZ = wz
-    for (const c of this.colliders) {
-      if (c.collider.isValid()) c.collider.setTranslation({ x: wx + c.ox, y: m.y + c.oy, z: wz + c.oz })
+    const m = this.placement
+    if (m && this.colliders.length) {
+      const wx = nearestImage(m.x, px, size)
+      const wz = nearestImage(m.z, pz, size)
+      if (wx !== this.colTileX || wz !== this.colTileZ) {
+        this.colTileX = wx
+        this.colTileZ = wz
+        for (const c of this.colliders) {
+          if (c.collider.isValid()) c.collider.setTranslation({ x: wx + c.ox, y: m.y + c.oy, z: wz + c.oz })
+        }
+      }
+    }
+    for (const entry of this.archEntries) {
+      const a = entry.placement
+      const wx = nearestImage(a.x, px, size)
+      const wz = nearestImage(a.z, pz, size)
+      if (wx === entry.colTileX && wz === entry.colTileZ) continue
+      entry.colTileX = wx
+      entry.colTileZ = wz
+      for (const c of entry.colliders) {
+        if (c.collider.isValid()) c.collider.setTranslation({ x: wx + c.ox, y: a.y + c.oy, z: wz + c.oz })
+      }
     }
   }
 
   private place(): void {
-    const m = this.placement
-    if (!m || !this.camera) return
-    const cam = this.camera.position
+    const cam = this.camera?.position
+    if (!cam) return
     const size = this.sampler.data.size
-    const wx = nearestImage(m.x, cam.x, size)
-    const wz = nearestImage(m.z, cam.z, size)
-    this.group.position.set(wx, m.y, wz)
-    const dist = Math.hypot(wx - cam.x, wz - cam.z)
-    this.group.visible = dist <= this.drawDistance + m.radius && !overHorizon(wx, wz, m.radius + 6, m.y + this.height)
+    const m = this.placement
+    if (m) {
+      const wx = nearestImage(m.x, cam.x, size)
+      const wz = nearestImage(m.z, cam.z, size)
+      this.mainGroup.position.set(wx, m.y, wz)
+      const dist = Math.hypot(wx - cam.x, wz - cam.z)
+      this.mainGroup.visible = dist <= this.drawDistance + m.radius && !overHorizon(wx, wz, m.radius + 6, m.y + this.height)
+    } else {
+      this.mainGroup.visible = false
+    }
+    if (this.archEnabled) {
+      for (const entry of this.archEntries) {
+        const a = entry.placement
+        const wx = nearestImage(a.x, cam.x, size)
+        const wz = nearestImage(a.z, cam.z, size)
+        entry.mesh.position.set(wx, a.y, wz)
+        const dist = Math.hypot(wx - cam.x, wz - cam.z)
+        entry.mesh.visible = dist <= this.drawDistance + a.radius + 16 &&
+          !overHorizon(wx, wz, a.radius + 8, a.y + entry.height + 6)
+      }
+    }
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.solidMesh) yield this.solidMesh
+    else if (this.archEntries.length > 0) yield this.archEntries[0].mesh
     if (this.fxMesh) yield this.fxMesh
   }
 
@@ -274,6 +401,7 @@ export class Monument implements System {
       this.rebuild()
       if (Number.isFinite(px) && Number.isFinite(pz)) this.syncColliders(px, pz)
     }
+    this.syncArchEnabled()
     this.clock.value += dt
     const eff = Math.max(0, Math.min(2, worldMonumentEffect.value))
     this.effect.value = eff
