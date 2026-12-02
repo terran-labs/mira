@@ -11,7 +11,7 @@ import type { Vehicle } from '../vehicles/Vehicle'
 import { BotBrain, isSafeGround, type BotMatch, type BotTerrain } from './BotBrain'
 import { BotRenderWarm } from './BotRenderWarm'
 import { botCount, botsKeepCount, botsSpawnNearPlayer, fleet, spawnRadius } from './params'
-import { SPAWN_CLEARANCE, STACK_RADIUS, STACK_STEP_Y } from '../world/terrain/spawn'
+import { SPAWN_CLEARANCE, STACK_RADIUS, STACK_STEP_Y, stackSpill } from '../world/terrain/spawn'
 import { Daydream } from './Daydream'
 import { curveFactor, overHorizon } from '../world/curve'
 import { Mind } from './mind/Mind'
@@ -30,7 +30,7 @@ import type { Personality } from './mind/personality'
 
 /** The arrival effect (src/vehicles/effects/Materialize.ts), as far as bots use it. */
 export interface BotArrivalEffect {
-  begin(vehicle: Vehicle, options?: { at?: Vector3; heading?: number; hold?: boolean; holdSeconds?: number; stack?: boolean; carry?: { linvel: { x: number; y: number; z: number }; angvel: { x: number; y: number; z: number } } }): Promise<void>
+  begin(vehicle: Vehicle, options?: { at?: Vector3; heading?: number; hold?: boolean; holdSeconds?: number; stack?: boolean; spill?: { x: number; y: number; z: number }; carry?: { linvel: { x: number; y: number; z: number }; angvel: { x: number; y: number; z: number } } }): Promise<void>
   /** The arrival in reverse, look only; resolves when the vehicle can be removed inside the cloud. */
   depart?(vehicle: Vehicle, options?: { holdSeconds?: number }): Promise<void>
   cancel(vehicle: Vehicle): void
@@ -443,7 +443,7 @@ export class BotManager implements System {
    * point, vertically stacking above any vehicle already on the pad; or near the player when
    * `bots.spawnNearPlayer` is enabled. Failing all of those, a fallback spawn pad.
    */
-  private spot(index: number, kind: string): { position: Vector3; heading: number; stacked?: boolean } | null {
+  private spot(index: number, kind: string): { position: Vector3; heading: number; stacked?: boolean; spill?: { x: number; y: number; z: number } } | null {
     const floats = kind === 'hovercraft' || kind === 'jet'
     const others = [...this.targets, ...this.bots, ...this.leaving.keys()]
     if (!botsSpawnNearPlayer.value) {
@@ -458,15 +458,21 @@ export class BotManager implements System {
         const baseY = Math.max(pad.position.y, baseSurface + SPAWN_CLEARANCE)
         const wrapSize = this.terrain.wrapSize
         let highestY = -Infinity
+        let occupantCount = 0
         for (const o of others) {
           const q = o.body.translation()
           const dist = wrapSize ? wrapDistance(q.x, q.z, x, z, wrapSize) : Math.hypot(q.x - x, q.z - z)
-          if (dist < STACK_RADIUS && Number.isFinite(q.y) && q.y >= baseSurface - 4 && q.y <= baseY + 60 && q.y > highestY) {
-            highestY = q.y
+          if (dist < STACK_RADIUS && Number.isFinite(q.y) && q.y >= baseSurface - 4 && q.y <= baseY + 60) {
+            occupantCount++
+            if (q.y > highestY) highestY = q.y
           }
         }
-        const y = highestY > -Infinity ? Math.max(baseY, highestY + STACK_STEP_Y) : baseY
-        return { position: new Vector3(x, y, z), heading: pad.heading, stacked: true }
+        if (highestY > -Infinity) {
+          const spill = stackSpill(pad.heading, index + occupantCount)
+          const y = Math.max(baseY, highestY + STACK_STEP_Y)
+          return { position: new Vector3(x + spill.ox, y, z + spill.oz), heading: pad.heading, stacked: true, spill: { x: spill.vx, y: spill.vy, z: spill.vz } }
+        }
+        return { position: new Vector3(x, baseY, z), heading: pad.heading, stacked: false }
       }
     } else {
       const p = this.player.body.translation(), v = this.player.body.linvel()
@@ -527,7 +533,7 @@ export class BotManager implements System {
   }
 
   /** Build the vehicle for bot `index` at a place near the player, or null when there is none. */
-  private build(index: number): { bot: Vehicle; place: { position: Vector3; heading: number; stacked?: boolean } } | null {
+  private build(index: number): { bot: Vehicle; place: { position: Vector3; heading: number; stacked?: boolean; spill?: { x: number; y: number; z: number } } } | null {
     const spanStart = longFrames.start()
     try {
       const kind = this.kindOverrides.get(index) ?? (Math.round(fleet.value) === 1 ? MIXED_FLEET[index % MIXED_FLEET.length] : 'buggy')
@@ -545,7 +551,7 @@ export class BotManager implements System {
   }
 
   /** Put a built bot into play: its brain, mind, effects and the arrival cloud. */
-  private enter(bot: Vehicle, place: { position: Vector3; heading: number; stacked?: boolean }, index: number): void {
+  private enter(bot: Vehicle, place: { position: Vector3; heading: number; stacked?: boolean; spill?: { x: number; y: number; z: number } }, index: number): void {
     const spanStart = longFrames.start()
     try {
       longFrames.event('bot.add')
@@ -573,7 +579,7 @@ export class BotManager implements System {
       this.game.add(brain); this.game.add(bot); this.brains.push(brain); this.bots.push(bot)
       this.effects.set(bot, attachVehicleEffects(this.game, this.terrain, bot, { local: false }))
       for (const controller of this.brains) controller.setPeers(this.bots)
-      void this.effect?.begin(bot, { at: place.position, heading: place.heading, stack: place.stacked })
+      void this.effect?.begin(bot, { at: place.position, heading: place.heading, stack: place.stacked, spill: place.spill })
     } finally {
       longFrames.end('bot.add', spanStart)
     }

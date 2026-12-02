@@ -16,6 +16,24 @@ export const SPAWN_CLEARANCE = 2
 export const STACK_STEP_Y = 3.2
 /** Horizontal radius around the materialization pad centre checked for existing stack occupants. */
 export const STACK_RADIUS = 6
+/** Initial sideways offset (metres) when stacking onto an occupied pad so upper roofs cannot balance dead-center. */
+export const STACK_OFFSET_XZ = 0.38
+/** Gentle lateral impulse speed (m/s) applied on release/teleport so stacked arrivals spill cleanly beside the pad occupant. */
+export const STACK_SPILL_SPEED = 4.2
+
+/** Compute alternating sideways offset and spill velocity perpendicular to `heading` for stacked arrivals. */
+export function stackSpill(heading: number, layer: number): { ox: number; oz: number; vx: number; vy: number; vz: number } {
+  const rightX = Math.cos(heading)
+  const rightZ = -Math.sin(heading)
+  const side = layer % 2 === 0 ? 1 : -1
+  return {
+    ox: rightX * side * STACK_OFFSET_XZ,
+    oz: rightZ * side * STACK_OFFSET_XZ,
+    vx: rightX * side * STACK_SPILL_SPEED,
+    vy: 0.6,
+    vz: rightZ * side * STACK_SPILL_SPEED,
+  }
+}
 
 export interface SpawnSpot {
   x: number

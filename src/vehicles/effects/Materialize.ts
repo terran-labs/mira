@@ -74,6 +74,8 @@ export interface MaterializeOptions {
   heading?:number
   /** Keep the passed vertical coordinate if higher than ground hover (for stacked arrivals). */
   stack?:boolean
+  /** Initial velocity applied on release when `carry` is omitted (e.g. stacked arrival spilling off a parked roof). */
+  spill?:{x:number;y:number;z:number}
   /**
    * False plays only the look and the cues and leaves the body alone: for a vehicle this
    * client does not own (a remote copy placed by the network).
@@ -349,6 +351,8 @@ export class Materialize implements System {
     if((carry||options.stack)&&Number.isFinite(at.y))hold.point.y=Math.max(hold.point.y,at.y)
     if(carry){
       hold.linvel.copy(carry.linvel);hold.angvel.copy(carry.angvel)
+    }else if(options.spill){
+      hold.linvel.set(options.spill.x,options.spill.y,options.spill.z);hold.angvel.set(0,0,0)
     }else{hold.linvel.set(0,0,0);hold.angvel.set(0,0,0)}
     const heading=options.heading??headingOf(body.rotation())
     hold.rotation.setFromAxisAngle(UP,heading)

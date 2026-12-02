@@ -95,7 +95,7 @@ import { announcedKind, needsRebuild } from './kinds'
 import { type BotMatchInfo, audibleVehicles, bodyAlive, hillHold, liveBots } from './bots'
 import { ShoveQueue, cleanShove, shoveFor } from './shove'
 import { nearestImage, wrapCoord, wrapDistance } from '../../shared/wrap'
-import { STACK_RADIUS, STACK_STEP_Y } from '../world/terrain/spawn'
+import { STACK_RADIUS, STACK_STEP_Y, stackSpill } from '../world/terrain/spawn'
 import { setWaterClock, waterTime } from '../world/water/seaWaves'
 import { RaceBridge, type RaceBots, type RacePresentation } from './races'
 import { RemoteArrivals } from './arrivals'
@@ -2205,12 +2205,26 @@ export class NetClient implements System {
           for (const b of this.bots?.vehicles ?? []) occupants.push(b.body.translation())
           const wrap = this.ctx.terrain.wrapSize
           let highestY = -Infinity
+          let occupantCount = 0
           for (const o of occupants) {
             const dist = wrap ? wrapDistance(o.x, o.z, pos.x, pos.z, wrap) : Math.hypot(o.x - pos.x, o.z - pos.z)
-            if (dist < STACK_RADIUS && Number.isFinite(o.y) && o.y > highestY) highestY = o.y
+            if (dist < STACK_RADIUS && Number.isFinite(o.y) && o.y > highestY) {
+              highestY = o.y
+              occupantCount++
+            } else if (dist < STACK_RADIUS && Number.isFinite(o.y)) {
+              occupantCount++
+            }
           }
-          if (highestY > -Infinity) pos.y = Math.max(pos.y, highestY + STACK_STEP_Y)
-          this.ctx.player.teleport(pos, pad.heading)
+          if (highestY > -Infinity) {
+            const spill = stackSpill(pad.heading, this.id + occupantCount)
+            pos.x += spill.ox
+            pos.z += spill.oz
+            pos.y = Math.max(pos.y, highestY + STACK_STEP_Y)
+            this.ctx.player.teleport(pos, pad.heading)
+            this.ctx.player.body.setLinvel({ x: spill.vx, y: spill.vy, z: spill.vz }, true)
+          } else {
+            this.ctx.player.teleport(pos, pad.heading)
+          }
           this.ctx.audio?.play('materialize', pos)
         }
         this.everWelcomed = true
