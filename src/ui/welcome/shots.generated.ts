@@ -36,7 +36,7 @@ export const WELCOME_SHOTS: readonly WelcomeShot[] = [
     }
   },
   {
-    "id": "canyon-convoy",
+    "id": "canyon-convoy-v2",
     "alt": "Multi-vehicle Badlands action at golden hour with plasma streaks, a Zorb ball, and an incoming jet",
     "colour": "#a7724e",
     "width": 16,
@@ -44,22 +44,22 @@ export const WELCOME_SHOTS: readonly WelcomeShot[] = [
     "files": [
       {
         "width": 640,
-        "url": "/welcome/canyon-convoy-640.webp",
+        "url": "/welcome/canyon-convoy-v2-640.webp",
         "bytes": 18366
       },
       {
         "width": 960,
-        "url": "/welcome/canyon-convoy-960.webp",
+        "url": "/welcome/canyon-convoy-v2-960.webp",
         "bytes": 32424
       },
       {
         "width": 1280,
-        "url": "/welcome/canyon-convoy-1280.webp",
+        "url": "/welcome/canyon-convoy-v2-1280.webp",
         "bytes": 48086
       },
       {
         "width": 1920,
-        "url": "/welcome/canyon-convoy-1920.webp",
+        "url": "/welcome/canyon-convoy-v2-1920.webp",
         "bytes": 84788
       }
     ]

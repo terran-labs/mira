@@ -61,7 +61,7 @@ const CEILING = 20
  * tools/check-shipped-assets.mjs ABOUT_PICTURES; the about-in-play and discoverability checks and
  * tools/runtime-assets-check.mjs prove none loads before the player opens the guide.
  */
-const ABOUT_STILLS = ['canyon-convoy', 'lobby-galaxy', 'lagoon-splash', 'jet-formation-clean']
+const ABOUT_STILLS = ['canyon-convoy-v2', 'lobby-galaxy', 'lagoon-splash', 'jet-formation-clean']
 const ABOUT_CLIPS = ['jet-formation-anim', 'grapple-zorb-anim', 'water-splash-anim', 'lava-splash-anim']
 const ABOUT_PICTURES = [...ABOUT_STILLS, ...ABOUT_CLIPS]
 const aboutPicture = (f: string) =>

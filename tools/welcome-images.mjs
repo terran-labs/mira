@@ -46,7 +46,7 @@ const ANIM_MAX_BYTES = 1200 * 1024
 /** The carousel slides, alternating animated WebP clips and stills, in the order Welcome shows them. */
 export const SHOTS = [
   { id: 'jet-formation-anim', anim: true, alt: 'Jets flying in formation toward the camera above a curved world with moving plasma streaks' },
-  { id: 'canyon-convoy', alt: 'Multi-vehicle Badlands action at golden hour with plasma streaks, a Zorb ball, and an incoming jet' },
+  { id: 'canyon-convoy-v2', alt: 'Multi-vehicle Badlands action at golden hour with plasma streaks, a Zorb ball, and an incoming jet' },
   { id: 'grapple-zorb-anim', anim: true, alt: 'A Zorb-wrapped buggy towed by a glowing energy grapple behind a hovercraft in the Badlands' },
   { id: 'lobby-galaxy', alt: 'The galaxy lobby with the Mira wordmark above orbiting worlds' },
   { id: 'water-splash-anim', anim: true, alt: 'Buggy and hovercraft plunging into Archipelago waves throwing water spray' },

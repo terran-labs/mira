@@ -67,7 +67,7 @@ const RING = '(max-width: 599px) calc(100vw - 88px), (max-width: 839px) calc(100
 /** Welcome's eight alternating clips and stills, in the ring's order, each with a title and caption. */
 const RING_SHOTS: (RingShot & { id: string })[] = [
   { id: 'jet-formation-anim', title: 'Wingtip formation', caption: 'Four jets carving toward the horizon with streaming plasma.' },
-  { id: 'canyon-convoy', title: 'Company in the canyon', caption: 'Zorb balls, hovercraft, and buggies sharing a Badlands ridge at golden hour.' },
+  { id: 'canyon-convoy-v2', title: 'Company in the canyon', caption: 'Zorb balls, hovercraft, and buggies sharing a Badlands ridge at golden hour.' },
   { id: 'grapple-zorb-anim', title: 'Grapple tow', caption: 'Latching an energy tether onto a hovercraft from inside a rolling Zorb.' },
   { id: 'lobby-galaxy', title: 'Choose a world', caption: 'Every planet spins on its live orbit under the sun-lit Mira wordmark.' },
   { id: 'water-splash-anim', title: 'Across the lagoon', caption: 'Skipping tires and hovercraft wakes over synchronized Archipelago swells.' },
