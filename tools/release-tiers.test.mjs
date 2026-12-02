@@ -232,7 +232,7 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   assert.ok(at('run_tier beta') < at('# --- Freeze'))
   assert.ok(at('summarize-beta-live') > at('tools/domain.sh check beta.mira.cc'))
   assert.ok(at('summarize-beta-live') < at('echo "BETA OK:'))
-  assert.ok(at('run_tier production') > at('need_secrets wrangler.toml syn3h'))
+  assert.ok(at('run_tier production') > at('need_secrets wrangler.toml syn3h')) // rename-keep
   assert.ok(at('run_tier production') < at('# --- Deploy'))
   assert.ok(at('# --- Deploy') < at('DEPLOYED=1'))
 

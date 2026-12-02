@@ -11,7 +11,7 @@ SCRIPT = Path(__file__).with_name('heavy.sh').resolve()
 
 
 def clean_heavy_env(root_dir, slots='2', **overrides):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(('MIRA_HEAVY_', 'SYN3H_HEAVY_'))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('MIRA_HEAVY_', 'SYN3H_HEAVY_'))}  # rename-keep
     env.update({'MIRA_HEAVY_ROOT': str(root_dir), 'MIRA_HEAVY_SLOTS': str(slots), **{k: str(v) for k, v in overrides.items()}})
     return env
 
@@ -461,7 +461,7 @@ runpy.run_path({script!r}, run_name='__main__')
         env = {
             **os.environ,
             'MIRA_HEAVY_PRIORITY': '1',
-            'SYN3H_HEAVY_PRIORITY': '1',
+            'SYN3H_HEAVY_PRIORITY': '1',  # rename-keep
             'MIRA_HEAVY_RELEASE': '1',
             'MIRA_HEAVY_LANE': 'fast',
             'MIRA_HEAVY_FAST': '1',

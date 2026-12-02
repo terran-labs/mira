@@ -27,6 +27,7 @@ export const KEEP_FILES = [
   { pattern: /^paseo\.json$/, reason: 'B: Vorteo preview service definitions, edited by the Foreman; its SYN3H_* variables still work through the legacy environment bridge' },
   { pattern: /^ops\/STATE\.md$/, reason: 'C: the Orchestrator updates its prose itself after the rename release' },
   { pattern: /^ops\/(DECISIONS|MORNING-HANDOFF)\.md$/, reason: 'C: dated decision records and handoffs' },
+  { pattern: /^ops\/browser-check-inventory\.csv$/, reason: 'C: dated browser-check inventory citing the 9c697959 rename commit' },
   { pattern: /^handoffs\//, reason: 'C: dated handoffs' },
   { pattern: /^docs\/CUTOVER\.md$/, reason: 'C: the record of the syn3h.com cutover' },
   { pattern: /^(PLANETS|WATER|VEGETATION)-LAB-BRIEF\.md$/, reason: 'C: dated lab briefs that quote the owner' },
@@ -38,12 +39,17 @@ export const KEEP_FILES = [
   { pattern: /^tools\/lib\/legacy-env\.(mjs|sh)$|^tools\/legacy_env\.py$|^tools\/lib\/legacy-page-names\.mjs$|^src\/core\/legacyWindowNames\.ts$|^tests\/core\/legacyWindowNames\.test\.ts$/, reason: 'legacy-name bridges (environment variables, window hooks); remove after 22 December 2026' },
 ]
 
-/** Release notes of published versions are history (C). Read from release-notes/history.tsv. */
+/** Release notes of published versions are history (C). Read from history.tsv and betas.tsv. */
 function publishedNotes(root) {
-  const tsv = join(root, 'release-notes', 'history.tsv')
-  if (!existsSync(tsv)) return new Set()
-  const versions = readFileSync(tsv, 'utf8').split('\n').filter(l => /^v\d/.test(l)).map(l => l.split('\t')[0])
-  return new Set(versions.flatMap(v => [`release-notes/releases/${v}.md`, `release-notes/player/${v}.md`]))
+  const versions = new Set()
+  for (const file of ['history.tsv', 'betas.tsv']) {
+    const tsv = join(root, 'release-notes', file)
+    if (!existsSync(tsv)) continue
+    for (const line of readFileSync(tsv, 'utf8').split('\n')) {
+      if (/^v\d/.test(line)) versions.add(line.split('\t')[0])
+    }
+  }
+  return new Set([...versions].flatMap(v => [`release-notes/releases/${v}.md`, `release-notes/player/${v}.md`]))
 }
 
 /**

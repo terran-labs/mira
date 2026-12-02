@@ -40,7 +40,7 @@ export function selectMatrixCells(tiers = MATRIX_TIERS, scenes = MATRIX_SCENES, 
  * which silently truncated 30-cell runs at 17 of 30. Allows explicit >= 5400 s, 0, or smaller shards.
  */
 export function checkMatrixTimeout(cellCount, env = process.env, { allowShortTimeout = false } = {}) {
-  const raw = env.MIRA_HEAVY_TIMEOUT_S ?? env.SYN3H_HEAVY_TIMEOUT_S
+  const raw = env.MIRA_HEAVY_TIMEOUT_S ?? env.SYN3H_HEAVY_TIMEOUT_S // rename-keep
   if (cellCount < 15 || allowShortTimeout) {
     return { ok: true, timeoutS: raw !== undefined && /^\d+$/.test(String(raw).trim()) ? Number(raw) : undefined }
   }

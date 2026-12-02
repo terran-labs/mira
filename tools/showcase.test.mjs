@@ -56,11 +56,16 @@ test('the manifest names what was captured and what was skipped, with the reason
 })
 
 test('the README block opens with the lead clip, falls back to a still, and omits capture boilerplate', () => {
+  assert.equal(SHOTS[0].id, 'clip-dive')
+  assert.equal(SHOTS[1].id, 'clip-jet-formation')
   const still = { ...SHOTS.find((s) => s.id === 'canyon-convoy'), files: assetNames(SHOTS.find((s) => s.id === 'canyon-convoy')) }
-  const nonLeadClip = { ...SHOTS.find((s) => s.id === 'clip-dive'), files: assetNames(SHOTS.find((s) => s.id === 'clip-dive')) }
+  const nonLeadClip = { ...SHOTS.find((s) => s.id === 'clip-jet-formation'), files: assetNames(SHOTS.find((s) => s.id === 'clip-jet-formation')) }
   const leadClip = { ...SHOTS.find((s) => s.lead), files: assetNames(SHOTS.find((s) => s.lead)) }
-  const block = renderReadmeSection({ repo: 'o/r', version: 'v26.11.1700', captured: [still, nonLeadClip, leadClip] })
+  const hiddenExtra = { ...SHOTS.find((s) => s.id === 'jet-formation-clean'), files: assetNames(SHOTS.find((s) => s.id === 'jet-formation-clean')) }
+  const block = renderReadmeSection({ repo: 'o/r', version: 'v26.11.1700', captured: [still, nonLeadClip, leadClip, hiddenExtra] })
   assert.doesNotMatch(block, /Captured from/)
+  assert.ok(!block.includes('jet-formation-clean'))
+  assert.ok(!block.includes('Without the interface:'))
   const leadHref = `<a href="https://github.com/o/r/releases/download/v26.11.1700/${leadClip.files.mp4}"><img src="https://github.com/o/r/releases/download/v26.11.1700/${leadClip.files.webp}" alt="`
   const stillHref = `<a href="https://github.com/o/r/releases/download/v26.11.1700/${still.files.full}"><img src="https://github.com/o/r/releases/download/v26.11.1700/${still.files.readme}"`
   const leadIdx = block.indexOf(leadHref)

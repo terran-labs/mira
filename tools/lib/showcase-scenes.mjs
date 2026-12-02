@@ -25,16 +25,16 @@
  */
 export const SHOTS = Object.freeze([
   {
-    id: 'clip-jet-formation', kind: 'clip', lead: true, hud: 'driving', planet: 'badlands', seed: 7, vehicle: 'jet', seconds: 6, reference: 6,
+    id: 'clip-dive', kind: 'clip', lead: true, hud: 'lobby', seed: 7, seconds: 8.5, reference: null,
+    title: 'From the galaxy lobby and the Mira wordmark down into a world',
+    staging: 'Enter on the current planet in the lobby, holding full forward throttle and a slight right turn on world entry.',
+  },
+  {
+    id: 'clip-jet-formation', kind: 'clip', hud: 'driving', planet: 'badlands', seed: 7, vehicle: 'jet', seconds: 6, reference: 6,
     title: 'Jets climbing in formation toward the camera above a curved world with plasma streaks',
     params: { 'sun.timeOfDay': 16.0, 'post.motionNear': 60 }, stage: 'jet-formation',
     staging: 'Player and three bot jets placed airborne at high altitude climbing in V-formation with the curved planet horizon in frame; pilot flight controls and wingtip formation run from frame 1.',
     requires: ['param:hud.mode'],
-  },
-  {
-    id: 'clip-dive', kind: 'clip', hud: 'lobby', seed: 7, seconds: 8.5, reference: null,
-    title: 'From the galaxy lobby and the Mira wordmark down into a world',
-    staging: 'Enter on the current planet in the lobby, holding full forward throttle and a slight right turn on world entry.',
   },
   {
     id: 'clip-grapple-zorb', kind: 'clip', hud: 'driving', planet: 'obsidian', seed: 7, vehicle: 'buggy-syn3h', seconds: 6, reference: 3,
@@ -91,7 +91,7 @@ export const SHOTS = Object.freeze([
     requires: ['param:hud.mode'],
   },
   {
-    id: 'jet-formation-clean', kind: 'still', hud: 'hidden', planet: 'badlands', seed: 7, vehicle: 'jet', reference: 6, extra: true,
+    id: 'jet-formation-clean', kind: 'still', hud: 'hidden', planet: 'badlands', seed: 7, vehicle: 'jet', reference: 6, extra: true, readme: false,
     title: 'Jets flying in formation toward the camera, interface hidden (the game\'s Hidden interface, key I)',
     params: { 'sun.timeOfDay': 16.0, 'post.motionNear': 60 }, stage: 'jet-formation',
     staging: 'As the HUD version; the interface is hidden with the game\'s own Interface: Hidden setting.',
@@ -227,7 +227,7 @@ export function renderReadmeSection({ repo, version, captured }) {
   const shown = (c) => SHOTS.find((s) => s.id === c.id)?.readme !== false
   const stills = captured.filter((c) => c.kind === 'still' && !c.extra && shown(c))
   const clips = captured.filter((c) => c.kind === 'clip' && shown(c))
-  const extras = captured.filter((c) => c.kind === 'still' && c.extra)
+  const extras = captured.filter((c) => c.kind === 'still' && c.extra && shown(c))
   const leadClip = clips.find((c) => c.lead || SHOTS.find((s) => s.id === c.id)?.lead) ?? clips[0] ?? null
   const leadStill = leadClip ? null : (stills.find((c) => c.hud === 'driving') ?? stills[0] ?? null)
   const img = (c, width) => `<a href="${url(c.files.full)}"><img src="${url(c.files.readme)}" alt="${escapeHtml(c.title)}"${width ? ` width="${width}"` : ''}></a>`

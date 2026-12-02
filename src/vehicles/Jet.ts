@@ -14,7 +14,7 @@ export const jetHoverDrag = defineParam({id:'jet.hoverDrag',label:'Hover drag',g
  * Flight drag, the original's per-step coefficient (VhiclJet.cs 195: a velocity change of
  * -v * drag * density every physics step). It sets the top speed: at sea level full thrust
  * (2 x weight) balances it at about 19.4 / (drag * 1.225 * 50) m/s, half thrust at half that.
- * Syn3h shipped 0.0001 (about 3 km/s: no practical limit), Mars Explorer 0.001 (about 320 m/s).
+ * Original Syn3h shipped 0.0001 (about 3 km/s: no practical limit), Mars Explorer 0.001 (about 320 m/s).
  * The default puts full throttle near 110 m/s and hands-off half throttle near 55.
  */
 export const jetDrag = defineParam({id:'jet.drag',label:'Flight drag',group:'Jet',scope:'world',default:.0029,min:.0001,max:.01,step:.0001})

@@ -24,11 +24,11 @@ try {
     page.on('pageerror', e => out.errors.push(`${webgl ? 'webgl' : 'webgpu'}: ${e.message}`))
     await page.routeWebSocket(/\/ws/, (s) => s.close())
     await page.goto(`http://127.0.0.1:${app.server.address().port}/?autoplay=1&vehicle=buggy&gfx=2&daydream=0${webgl ? '&webgl=1' : ''}`)
-    await page.waitForFunction(() => window.syn3h?.shell, null, { timeout: 120000 })
-    await page.evaluate(() => window.syn3h.shell.play())
-    await page.waitForFunction(() => window.syn3h.game.tick > 120 && window.syn3h.shell.playing && !window.syn3h.shell.transitioning, null, { timeout: 120000 })
+    await page.waitForFunction(() => window.mira?.shell, null, { timeout: 120000 })
+    await page.evaluate(() => window.mira.shell.play())
+    await page.waitForFunction(() => window.mira.game.tick > 120 && window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: 120000 })
     await page.evaluate(() => {
-      const s = window.syn3h; s.params.set('bots.count', 0); s.game.quality.setAuto(false)
+      const s = window.mira; s.params.set('bots.count', 0); s.game.quality.setAuto(false)
       // Each pipeline created while recording, with its material, object and the chain above it.
       const b = s.game.renderer.backend, make = b.createRenderPipeline
       window.__builds = null
@@ -43,14 +43,14 @@ try {
     })
     for (const level of [3, 4]) {
       const t0 = Date.now()
-      await page.evaluate(level => window.syn3h.game.quality.setLevel(level), level)
-      await page.waitForFunction(level => window.syn3h.game.quality.governor.level === level && !document.querySelector('.quality-change-veil'), level, { timeout: 120000 })
+      await page.evaluate(level => window.mira.game.quality.setLevel(level), level)
+      await page.waitForFunction(level => window.mira.game.quality.governor.level === level && !document.querySelector('.quality-change-veil'), level, { timeout: 120000 })
       const climbMs = Date.now() - t0
       await page.waitForTimeout(1500)
       const switches = []
       for (const kind of ['jet', 'hovercraft', 'buggy']) {
         const r = await page.evaluate(async (kind) => {
-          const s = window.syn3h, game = s.game, made = game.pipelineCounter.created
+          const s = window.mira, game = s.game, made = game.pipelineCounter.created
           window.__builds = []
           const t = performance.now(); s.swapVehicle(kind); const swapMs = performance.now() - t
           const end = performance.now() + 2000

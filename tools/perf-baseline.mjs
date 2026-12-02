@@ -45,7 +45,7 @@ export function summarizeSeries(values) {
 
 /** Validate explicit timeout when running multiple paired rounds inside heavy.sh. */
 export function checkBaselineTimeout(rounds, env = process.env, { allowShortTimeout = false } = {}) {
-  const raw = env.MIRA_HEAVY_TIMEOUT_S ?? env.SYN3H_HEAVY_TIMEOUT_S
+  const raw = env.MIRA_HEAVY_TIMEOUT_S ?? env.SYN3H_HEAVY_TIMEOUT_S // rename-keep
   if (raw === undefined || String(raw).trim() === '') return { ok: true, timeoutS: undefined }
   const trimmed = String(raw).trim()
   if (!/^\d+$/.test(trimmed)) return { ok: false, reason: `MIRA_HEAVY_TIMEOUT_S must be a non-negative integer, got ${JSON.stringify(raw)}` }

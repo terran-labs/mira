@@ -28,10 +28,10 @@ try {
   const deadlines = []
   page.on('console', m => { if (m.text().includes('Manual graphics preparation')) deadlines.push(m.text()) })
   await page.goto(`http://127.0.0.1:${app.server.address().port}/?planet=alpine&seed=4&autoplay=1&vehicle=buggy&daydream=0&room=bvb${Date.now().toString(36)}${webgl ? '&webgl=1' : ''}${noArrival ? '&noArrivalClimbWarm=1' : ''}`)
-  await page.waitForFunction(() => window.syn3h?.shell.playing && !window.syn3h.shell.transitioning && window.syn3hNet?.isHost, null, { timeout: 90000 })
+  await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.miraNet?.isHost, null, { timeout: 90000 })
   out.build = await page.evaluate(() => fetch('/build.json').then(r => r.ok ? r.json() : null).catch(() => null))
   await page.evaluate(() => {
-    const { params, game } = window.syn3h
+    const { params, game } = window.mira
     // The shell's own manual change (Shell.ts), as a player's: in play it applies the level behind
     // its veil, with the climb's preparation (Game.prepareClimbedLevel). Replacing it with a bare
     // apply climbs in play unprepared, which no player does, and builds what that preparation would.
@@ -46,7 +46,7 @@ try {
       if (window.__builds) {
         const m = renderObject?.material, o = renderObject?.object, chain = []
         for (let p = o; p && chain.length < 8; p = p.parent) chain.push(p.name || p.type)
-        const owner = window.syn3h.bots.vehicles.find(v => { for (let p = o; p; p = p.parent) if (p === v.object) return true; return false })
+        const owner = window.mira.bots.vehicles.find(v => { for (let p = o; p; p = p.parent) if (p === v.object) return true; return false })
         window.__builds.push({ material: `${m?.type ?? '?'}${m?.name ? ` "${m.name}"` : ''}`, object: `${o?.type ?? '?'}${o?.name ? ` "${o.name}"` : ''}`, chain: chain.join(' < '), vehicle: owner ? owner.kind : null })
       }
       return make.call(this, renderObject, ...rest)
@@ -55,16 +55,16 @@ try {
   for (const [level, n, range] of LEVELS) {
     // How long the climb takes and keeps its veil up, from the request to the veil gone.
     const climbStart = Date.now(), climbLoad = (await import('node:os')).loadavg()[0], deadlinesBefore = deadlines.length
-    const t0 = await page.evaluate(level => { const t = performance.now(); window.syn3h.game.quality.setLevel(level); return t }, level)
-    await page.waitForFunction(level => window.syn3h.game.quality.governor.level === level && !document.querySelector('.quality-change-veil'), level, { timeout: 120000, polling: 50 })
+    const t0 = await page.evaluate(level => { const t = performance.now(); window.mira.game.quality.setLevel(level); return t }, level)
+    await page.waitForFunction(level => window.mira.game.quality.governor.level === level && !document.querySelector('.quality-change-veil'), level, { timeout: 120000, polling: 50 })
     const climbMs = Date.now() - climbStart
     // The veil split: up to the climb's last pipeline request, then waiting for its compiles.
     const split = await page.evaluate(t0 => { const t1 = performance.now(), r = window.__requests.filter(t => t >= t0 && t <= t1); const last = r.length ? Math.max(...r) : t0; return { requests: r.length, toLastRequestMs: Math.round(last - t0), afterLastRequestMs: Math.round(t1 - last) } }, t0)
-    await page.evaluate(n => window.syn3h.params.set('bots.count', n), n)
-    await page.waitForFunction(n => { const { bots, materialize } = window.syn3h; return bots.vehicles.length === n && bots.vehicles.every(v => !materialize.isMaterializing(v)) }, n, { timeout: 180000 })
+    await page.evaluate(n => window.mira.params.set('bots.count', n), n)
+    await page.waitForFunction(n => { const { bots, materialize } = window.mira; return bots.vehicles.length === n && bots.vehicles.every(v => !materialize.isMaterializing(v)) }, n, { timeout: 180000 })
     // Brains off, everyone parked out of sight behind the camera, and a moment to settle.
     await page.evaluate(() => {
-      const { game, bots, terrain, player, camera } = window.syn3h
+      const { game, bots, terrain, player, camera } = window.mira
       for (const brain of bots.brainList) game.remove(brain, false)
       const pad = terrain.spawnPoint(0).position, V = pad.constructor
       const eye = new V(pad.x, terrain.heightAt(pad.x, pad.z) + 4, pad.z)
@@ -75,7 +75,7 @@ try {
     await page.evaluate(() => new Promise(r => { let k = 0; const f = () => (++k > 90 ? r() : requestAnimationFrame(f)); requestAnimationFrame(f) }))
     // Into view: recording from the parking on.
     const builds = await page.evaluate(async ({ range, close }) => {
-      const { terrain, bots } = window.syn3h, pad = terrain.spawnPoint(0).position, V = pad.constructor
+      const { terrain, bots } = window.mira, pad = terrain.spawnPoint(0).position, V = pad.constructor
       window.__builds = []
       const n = bots.vehicles.length, from = close ? 8 : 32, to = close ? 28 : range
       bots.vehicles.forEach((v, i) => {
@@ -89,10 +89,10 @@ try {
     }, { range, close })
     const grouped = {}
     for (const b of builds) { const k = `${b.vehicle ?? 'not a bot'} | ${b.material} | ${b.object} | ${b.chain}`; grouped[k] = (grouped[k] ?? 0) + 1 }
-    const kinds = await page.evaluate(() => window.syn3h.bots.vehicles.map(v => v.kind))
+    const kinds = await page.evaluate(() => window.mira.bots.vehicles.map(v => v.kind))
     // The bots' reserve models (BotRenderWarm.reserve, where the build has them): their geometry.
     const reserve = await page.evaluate(() => {
-      const warm = window.syn3h.game.systems.find(s => s.covered?.reserve instanceof Map)?.covered
+      const warm = window.mira.game.systems.find(s => s.covered?.reserve instanceof Map)?.covered
       if (!warm) return null
       let bytes = 0, meshes = 0
       const seen = new Set()

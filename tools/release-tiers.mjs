@@ -52,7 +52,7 @@ export function resolveTierTimeout(tier, env = process.env, { allowShortTimeout 
   if (!(tier in TIER_TIMEOUT_DEFAULTS)) {
     return { ok: false, reason: `unknown tier: ${tier}` }
   }
-  const raw = env.MIRA_HEAVY_TIMEOUT_S ?? env.SYN3H_HEAVY_TIMEOUT_S
+  const raw = env.MIRA_HEAVY_TIMEOUT_S ?? env.SYN3H_HEAVY_TIMEOUT_S // rename-keep
   if (raw === undefined || String(raw).trim() === '') {
     return { ok: true, timeoutS: TIER_TIMEOUT_DEFAULTS[tier], source: 'default' }
   }
@@ -633,7 +633,7 @@ async function runBetaTier(opts) {
   }
 
   const keepGoing = opts.keepGoing
-  const cleanTierEnv = { env: { MIRA_RELEASE_VERSION: undefined, SYN3H_RELEASE_VERSION: undefined } }
+  const cleanTierEnv = { env: { MIRA_RELEASE_VERSION: undefined, SYN3H_RELEASE_VERSION: undefined } } // rename-keep
   let ok = await runStep('typecheck', 'npm', ['run', 'typecheck'], parseTypecheck, cleanTierEnv)
   if (ok || keepGoing) ok = (await runStep('unit-suite', 'npx', ['vitest', 'run'], parseVitest, cleanTierEnv)) && ok
   if (ok || keepGoing) ok = (await runStep('tool-tests', 'npm', ['run', 'test:tools'], parseToolTests, cleanTierEnv)) && ok
