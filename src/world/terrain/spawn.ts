@@ -21,17 +21,21 @@ export const STACK_OFFSET_XZ = 0.38
 /** Gentle lateral impulse speed (m/s) applied on release/teleport so stacked arrivals spill cleanly beside the pad occupant. */
 export const STACK_SPILL_SPEED = 4.2
 
-/** Compute alternating sideways offset and spill velocity perpendicular to `heading` for stacked arrivals. */
+/** Compute alternating sideways offset and staggered spill velocity perpendicular to `heading` for stacked arrivals. */
 export function stackSpill(heading: number, layer: number): { ox: number; oz: number; vx: number; vy: number; vz: number } {
   const rightX = Math.cos(heading)
   const rightZ = -Math.sin(heading)
+  const fwdX = -Math.sin(heading)
+  const fwdZ = -Math.cos(heading)
   const side = layer % 2 === 0 ? 1 : -1
+  const ring = Math.floor(layer / 2) % 3
+  const fore = ring === 0 ? 0 : ring === 1 ? 0.55 : -0.55
   return {
     ox: rightX * side * STACK_OFFSET_XZ,
     oz: rightZ * side * STACK_OFFSET_XZ,
-    vx: rightX * side * STACK_SPILL_SPEED,
+    vx: rightX * side * STACK_SPILL_SPEED + fwdX * fore * STACK_SPILL_SPEED,
     vy: 0.6,
-    vz: rightZ * side * STACK_SPILL_SPEED,
+    vz: rightZ * side * STACK_SPILL_SPEED + fwdZ * fore * STACK_SPILL_SPEED,
   }
 }
 

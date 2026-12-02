@@ -468,7 +468,7 @@ export class BotManager implements System {
           }
         }
         if (highestY > -Infinity) {
-          const spill = stackSpill(pad.heading, index + occupantCount)
+          const spill = stackSpill(pad.heading, occupantCount)
           const y = Math.max(baseY, highestY + STACK_STEP_Y)
           return { position: new Vector3(x + spill.ox, y, z + spill.oz), heading: pad.heading, stacked: true, spill: { x: spill.vx, y: spill.vy, z: spill.vz } }
         }
@@ -579,7 +579,11 @@ export class BotManager implements System {
       this.game.add(brain); this.game.add(bot); this.brains.push(brain); this.bots.push(bot)
       this.effects.set(bot, attachVehicleEffects(this.game, this.terrain, bot, { local: false }))
       for (const controller of this.brains) controller.setPeers(this.bots)
-      void this.effect?.begin(bot, { at: place.position, heading: place.heading, stack: place.stacked, spill: place.spill })
+      if (this.effect) {
+        void this.effect.begin(bot, { at: place.position, heading: place.heading, stack: place.stacked, spill: place.spill })
+      } else if (place.spill) {
+        bot.body.setLinvel(place.spill, true)
+      }
     } finally {
       longFrames.end('bot.add', spanStart)
     }

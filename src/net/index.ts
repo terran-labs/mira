@@ -2134,7 +2134,7 @@ export class NetClient implements System {
     this.pendingPadStack = null
     const pos = pending.pad.clone()
     if (pending.highestY > -Infinity) {
-      const spill = stackSpill(pending.heading, this.id + pending.count)
+      const spill = stackSpill(pending.heading, pending.count)
       pos.x += spill.ox
       pos.z += spill.oz
       pos.y = Math.max(pos.y, pending.highestY + STACK_STEP_Y)
@@ -2298,7 +2298,7 @@ export class NetClient implements System {
               deadline: performance.now() + 250,
             }
           } else if (highestY > -Infinity) {
-            const spill = stackSpill(pad.heading, this.id + occupantCount)
+            const spill = stackSpill(pad.heading, occupantCount)
             pos.x += spill.ox
             pos.z += spill.oz
             pos.y = Math.max(pos.y, highestY + STACK_STEP_Y)
