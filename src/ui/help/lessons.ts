@@ -68,8 +68,8 @@ export const LESSONS: Readonly<Record<string, readonly LessonSpec[]>> = {
     { id: 'fly', keys: [k('forward'), k('back'), t('pitch ·'), k('left'), k('right'), t('roll ·'), k('special'), t('fold wings')], touch: 'Left thumb: pitch and roll · WINGS: fold', used: toggled },
   ],
   hovercraft: [
-    { id: 'thrust', keys: [k('forward'), t('thrust ·'), k('left'), k('right'), t('turn')], touch: 'Left thumb: thrust and turn', hold: 0.3, used: moved },
-    { id: 'brake', keys: [k('back'), t('pitch ·'), k('brake'), t('brake')], touch: 'BRAKE: slow down', used: s => s.brakes || s.y < -0.3 },
+    { id: 'thrust', keys: [k('forward'), k('back'), t('thrust and reverse ·'), k('left'), k('right'), t('turn')], touch: 'Left thumb: thrust, reverse and turn', hold: 0.3, used: moved },
+    { id: 'brake', keys: [k('brake'), t('brake')], touch: 'BRAKE: slow down', used: s => s.brakes },
   ],
 }
 /** The context a vehicle and its state teach. Null: nothing to teach (the tank, the Zorb). */

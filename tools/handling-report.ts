@@ -693,6 +693,60 @@ const hoverCliff = async () => {
   const p = h.body.translation()
   return { speed, pitch, least, rate, up: upOf(h), height: p.y - bed.terrain.heightAt(p.x, p.z), finite }
 }
+/**
+ * Precision reverse from rest on the flat (S held, brakes off) for 10 s: top reverse speed
+ * settled, and peak nose-up pitch change relative to rest.
+ */
+const hoverReverse = async () => {
+  const bed = await makeBed()
+  const h = bed.add(new Hovercraft(bed.game, bed.terrain, new THREE.Vector3(0, 3, 0), 0))
+  h.isLocal = false
+  bed.run(3)
+  const rest = pitchOf(h)
+  h.input.y = -1
+  let pitch = 0
+  const trace: number[] = []
+  bed.run(10, () => {
+    pitch = Math.max(pitch, pitchOf(h) - rest)
+    trace.push(Math.max(0, h.body.linvel().z))
+  })
+  return { speed: settle(trace, FIXED_DT).top, pitch }
+}
+/**
+ * Off a 42 m cliff with a tumble impulse onto an 18 deg banked slope: least upright during the
+ * fall (below 0 inverted), alignment (up · slopeNormal) on touchdown, and alignment after settling.
+ */
+const hoverSlopedCliff = async () => {
+  const bed = await makeBed(), edge = 0, drop = 42, angle = 18 * THREE.MathUtils.DEG2RAD, slope = Math.tan(angle)
+  bed.terrain.heightAt = (x, z) => (z > edge ? drop : x * slope)
+  bed.terrain.normalAt = (x, z, out) => {
+    const e = .25, c = bed.terrain.heightAt(x, z)
+    return out.set(c - bed.terrain.heightAt(x + e, z), e, c - bed.terrain.heightAt(x, z + e)).normalize()
+  }
+  bed.game.world.createCollider(RAPIER.ColliderDesc.cuboid(200, drop / 2, 200).setTranslation(0, drop / 2, edge + 200).setFriction(1).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  bed.game.world.createCollider(RAPIER.ColliderDesc.cuboid(300, 1, 300)
+    .setTranslation(Math.sin(angle), -Math.cos(angle), edge - 250)
+    .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), angle))
+    .setFriction(1).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  const h = bed.add(new Hovercraft(bed.game, bed.terrain, new THREE.Vector3(0, drop + 2.5, edge + 25), 0))
+  h.isLocal = false
+  bed.run(1.5)
+  h.input.y = 1
+  for (let i = 0; i < 300 && h.body.translation().z > edge; i++) bed.run(FIXED_DT)
+  h.input.y = 0
+  h.body.setLinvel({ x: 0, y: 0, z: -22 }, true)
+  h.body.setAngvel({ x: 5.5, y: 0, z: 2.5 }, true)
+  const slopeNormal = new THREE.Vector3(-Math.sin(angle), Math.cos(angle), 0)
+  const up = new THREE.Vector3(), q = new THREE.Quaternion()
+  let least = 1, touchdownAlign = NaN
+  bed.run(8, () => {
+    up.set(0, 1, 0).applyQuaternion(q.copy(h.body.rotation()))
+    least = Math.min(least, up.y)
+    if (h.wheelsGrounded > 0 && Number.isNaN(touchdownAlign)) touchdownAlign = up.dot(slopeNormal)
+  })
+  up.set(0, 1, 0).applyQuaternion(q.copy(h.body.rotation()))
+  return { least, touchdownAlign, settledAlign: up.dot(slopeNormal) }
+}
 async function hovercraftReport(): Promise<VehicleReport> {
   const top = await at(hoverTopSpeed)
   // The owner on v26.11.3009 (issue 98): slower to accelerate than the buggy, a somewhat higher top speed.
@@ -706,6 +760,9 @@ async function hovercraftReport(): Promise<VehicleReport> {
   detail.push(fig('Top speed over the buggy\'s', 'ratio', (top.top ?? NaN) / car.top))
   detail.push(fig('Pitch, full throttle from rest: most nose-down in 3 s', 'deg', pitch.throttle))
   detail.push(fig('Pitch, full brakes from 30 m/s: most nose-up in 3 s', 'deg', pitch.brake))
+  const rev = await at(hoverReverse)
+  detail.push(fig('Precision reverse on the flat: top reverse speed', 'm/s', rev.speed))
+  detail.push(fig('Precision reverse on the flat: peak nose-up pitch', 'deg', rev.pitch))
   const rough = await at(() => hoverRough())
   detail.push(fig('Rolling ground at full throttle: pitch spread (sd)', 'deg', rough.pitch))
   detail.push(fig('Rolling ground at full throttle: roll spread (sd)', 'deg', rough.roll))
@@ -731,6 +788,10 @@ async function hovercraftReport(): Promise<VehicleReport> {
   detail.push(fig('Off a 30 m cliff: peak pitch and roll rate', 'rad/s', cliff.rate))
   detail.push(fig('Off a 30 m cliff: upright 10 s after the edge', '', cliff.up))
   detail.push(fig('Off a 30 m cliff: height above the ground 10 s after the edge', 'm', cliff.height))
+  const sloped = await at(hoverSlopedCliff)
+  detail.push(fig('Off a 42 m cliff with tumble onto 18 deg slope: least upright in fall', '', sloped.least))
+  detail.push(fig('Off a 42 m cliff with tumble onto 18 deg slope: alignment on touchdown (up · normal)', '', sloped.touchdownAlign))
+  detail.push(fig('Off a 42 m cliff with tumble onto 18 deg slope: alignment after 8 s (up · normal)', '', sloped.settledAlign))
   return { summary: { ...NO_SUMMARY, topSpeed: finite(top.top), toTop: finite(top.toTop) }, detail }
 }
 
