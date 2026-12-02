@@ -27,7 +27,7 @@ export const SHOTS = Object.freeze([
   {
     id: 'clip-jet-formation', kind: 'clip', lead: true, hud: 'driving', planet: 'badlands', seed: 7, vehicle: 'jet', seconds: 6, reference: 6,
     title: 'Jets flying in formation toward the camera over a curved world with moving plasma streaks',
-    params: { 'sun.timeOfDay': 16.0 }, stage: 'jet-formation',
+    params: { 'sun.timeOfDay': 16.0, 'post.motionNear': 60 }, stage: 'jet-formation',
     staging: 'Player and three bot jets placed airborne in V-formation; pilot flight controls and wingtip formation run from frame 1.',
     requires: ['param:hud.mode'],
   },
@@ -45,7 +45,7 @@ export const SHOTS = Object.freeze([
   },
   {
     id: 'clip-water-splash', kind: 'clip', hud: 'driving', planet: 'archipelago', seed: 11, vehicle: 'buggy-syn3h', seconds: 6, reference: 2,
-    title: 'Vehicles plunging into Archipelago waves throwing water spray and rolling in a Zorb',
+    title: 'Buggy and hovercraft plunging into Archipelago waves throwing water spray',
     params: { 'sun.timeOfDay': 15.0 }, stage: 'water-splash',
     staging: 'Buggy, hovercraft, and companions launched off a sunlit shoreline into the lagoon under normal controls.',
     requires: ['param:hud.mode', 'vehicle:hovercraft'],
@@ -65,7 +65,7 @@ export const SHOTS = Object.freeze([
   {
     id: 'jet-formation', kind: 'still', hud: 'driving', planet: 'badlands', seed: 7, vehicle: 'jet', reference: 6,
     title: 'Jets flying in formation toward the camera above a curved world with plasma streaks',
-    params: { 'sun.timeOfDay': 16.0 },
+    params: { 'sun.timeOfDay': 16.0, 'post.motionNear': 60 },
     staging: 'Player and three bot jets placed airborne in V-formation; pilot flight controls and wingtip formation run from frame 1.',
     requires: ['param:hud.mode'],
   },
@@ -74,13 +74,6 @@ export const SHOTS = Object.freeze([
     title: 'Multi-vehicle Badlands action at golden hour with plasma streaks, a Zorb ball, and an incoming jet',
     params: { 'sun.timeOfDay': 16.4 },
     staging: 'Player and mixed bots placed on a canyon floor; player pops into a Zorb while bots drive, fly, and exchange plasma streaks.',
-    requires: ['param:hud.mode'],
-  },
-  {
-    id: 'grapple-tether', kind: 'still', hud: 'driving', planet: 'badlands', seed: 7, vehicle: 'buggy-syn3h', reference: 3,
-    title: 'Glowing energy grapple stretched between a Zorb-wrapped buggy and hovercraft with plasma streaks',
-    params: { 'sun.timeOfDay': 16.2 }, stage: 'grapple-zorb',
-    staging: 'Same grapple and Zorb staging as clip-grapple-zorb, captured at peak tether tension.',
     requires: ['param:hud.mode'],
   },
   {
@@ -100,7 +93,7 @@ export const SHOTS = Object.freeze([
   {
     id: 'jet-formation-clean', kind: 'still', hud: 'hidden', planet: 'badlands', seed: 7, vehicle: 'jet', reference: 6, extra: true,
     title: 'Jets flying in formation toward the camera, interface hidden (the game\'s Hidden interface, key I)',
-    params: { 'sun.timeOfDay': 16.0 }, stage: 'jet-formation',
+    params: { 'sun.timeOfDay': 16.0, 'post.motionNear': 60 }, stage: 'jet-formation',
     staging: 'As the HUD version; the interface is hidden with the game\'s own Interface: Hidden setting.',
     requires: ['param:hud.mode'],
   },

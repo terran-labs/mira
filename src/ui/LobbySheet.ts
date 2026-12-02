@@ -121,8 +121,8 @@ export class LobbySheet {
     const width = phone ? w - 16 : Math.min(this.options.width ?? 680, w - 48)
     // Under the name, which rises to stand over the panel (Galaxy.markLift), so the two read as
     // one object; on a phone as well, while that leaves the panel at least half the screen.
-    const edges = this.options.edges?.(), under = edges ? Math.max(...edges.bottom.map(p => p[1])) + (phone ? 6 : 14) : 0
-    const bottom = h - (phone ? 8 : 24), fallback = phone ? (h < 500 ? 8 : Math.round(h * 0.14)) : Math.round(h * 0.1)
+    const edges = this.options.edges?.(), under = edges ? Math.max(...edges.bottom.map(p => p[1])) + (phone ? 4 : 8) : 0
+    const bottom = h - (phone ? 4 : 12), fallback = phone ? (h < 500 ? 8 : Math.round(h * 0.14)) : Math.round(h * 0.1)
     const top = under > 0 && bottom - under >= h * (phone ? 0.5 : 0.6) ? under : fallback
     const frame = { left: (w - width) / 2, top, width, height: bottom - top }
     // The lobby's buttons stand beside an open sheet (Shell moves them into it): keep clear of

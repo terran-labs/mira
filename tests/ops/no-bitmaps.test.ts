@@ -55,17 +55,24 @@ const CEILING = 20
 
 /**
  * Not part of the shrinking list: the owner's one content exception (AGENTS.md, "Curated About
- * images may load only after deliberate About entry"). The Welcome guide's six screenshots are
- * kept as originals in art/welcome/ and encoded by tools/welcome-images.mjs to WebP in four
- * widths. Exactly these names pass, matching tools/check-shipped-assets.mjs ABOUT_PICTURES;
- * the about-in-play and discoverability checks and tools/runtime-assets-check.mjs prove none
- * loads before the player opens the guide.
+ * images may load only after deliberate About entry"). The Welcome guide's alternating animated
+ * clips and stills are kept as originals in art/welcome/ and encoded by tools/welcome-images.mjs
+ * to WebP in four poster/still widths plus looping animated WebP. Exactly these names pass, matching
+ * tools/check-shipped-assets.mjs ABOUT_PICTURES; the about-in-play and discoverability checks and
+ * tools/runtime-assets-check.mjs prove none loads before the player opens the guide.
  */
-const ABOUT_PICTURES = ['wings-glide', 'jet-tiny-world', 'lagoon-hovercraft', 'lava-night', 'swamp-river', 'canyon-convoy']
-const aboutPicture = (f: string) => ABOUT_PICTURES.some((id) => f === `art/welcome/${id}.jpg` || new RegExp(`^public/welcome/${id}-(640|960|1280|1920)\\.webp$`).test(f))
+const ABOUT_STILLS = ['canyon-convoy', 'lobby-galaxy', 'lagoon-splash', 'jet-formation-clean']
+const ABOUT_CLIPS = ['jet-formation-anim', 'grapple-zorb-anim', 'water-splash-anim', 'lava-splash-anim']
+const ABOUT_PICTURES = [...ABOUT_STILLS, ...ABOUT_CLIPS]
+const aboutPicture = (f: string) =>
+  ABOUT_STILLS.some((id) => f === `art/welcome/${id}.jpg`) ||
+  ABOUT_PICTURES.some((id) => new RegExp(`^public/welcome/${id}-(640|960|1280|1920|anim)\\.webp$`).test(f))
 
 const tracked = (): string[] =>
   execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter((f) => IMAGE.test(f))
+
+const trackedAll = (): string[] =>
+  execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean)
 
 it('no tracked image file exists outside the shrinking allow list', () => {
   const extra = tracked().filter((f) => !ALLOWED.has(f) && !aboutPicture(f))
@@ -80,9 +87,12 @@ it('the allow list only shrinks and names only files that still exist', () => {
 })
 
 it('the About picture exception names only pictures that still exist', () => {
-  const present = new Set(tracked())
-  const gone = ABOUT_PICTURES.filter((id) => !present.has(`art/welcome/${id}.jpg`))
-  expect(gone, `These Welcome originals are gone. Delete them from ABOUT_PICTURES:\n${gone.join('\n')}`).toEqual([])
+  const present = new Set(trackedAll())
+  const gone = [
+    ...ABOUT_STILLS.map((id) => `art/welcome/${id}.jpg`),
+    ...ABOUT_CLIPS.map((id) => `art/welcome/${id}.mp4`),
+  ].filter((f) => !present.has(f))
+  expect(gone, `These Welcome originals are gone. Delete them from ABOUT_STILLS / ABOUT_CLIPS:\n${gone.join('\n')}`).toEqual([])
 })
 
 it('image data is not embedded in source either', () => {

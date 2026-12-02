@@ -71,23 +71,55 @@ export function wireRing(root: HTMLElement, shots: readonly RingShot[], signal?:
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
   // `position` is unwrapped, so the ring always turns the short way and never spins back round.
   let position = 0
+  const lastOff = new Array<number>(count).fill(NaN)
 
   const show = (moved: boolean): void => {
     const current = wrap(position, count), instant = still()
     root.toggleAttribute('data-still', instant)
+    const seamWrapped: HTMLElement[] = []
+    const enterSide: HTMLElement[] = []
     cards.forEach((card, i) => {
       // Where the card stands from the front, signed: 0 the front, -1 and 1 either side, the rest
       // beyond them. Its place, angle, size and dimming follow from these alone (welcome.css).
       const off = ((i - current) % count + count + Math.floor(count / 2)) % count - Math.floor(count / 2)
       const away = Math.abs(off)
+      const prev = lastOff[i]
+      const crossSeam = moved && Number.isFinite(prev) && Math.abs(prev) >= 2 && Math.sign(prev) !== Math.sign(off)
+      lastOff[i] = off
+      if (crossSeam && away === 1) {
+        // Snap an unseen far card onto the new side's back slot first so dot jumps enter from behind.
+        card.style.transition = 'none'
+        card.style.setProperty('--side', String(Math.sign(off)))
+        card.style.setProperty('--near', '1')
+        card.style.setProperty('--far', '1')
+        card.dataset.slot = 'far'
+        card.style.zIndex = '2'
+        card.setAttribute('aria-hidden', 'true')
+        enterSide.push(card)
+        return
+      }
+      if (crossSeam && away >= 2) {
+        card.style.transition = 'none'
+        seamWrapped.push(card)
+      }
       card.style.setProperty('--side', String(Math.sign(off)))
       card.style.setProperty('--near', away >= 1 ? '1' : '0')
       card.style.setProperty('--far', away >= 2 ? '1' : '0')
       card.dataset.slot = away === 0 ? 'front' : away === 1 ? 'side' : 'far'
-      // The front one paints over the rest as they turn behind it.
-      card.style.zIndex = String(10 - away)
+      // Strict painter ordering: front (10) over incoming/outgoing side (6) over receding far (2).
+      card.style.zIndex = away === 0 ? '10' : away === 1 ? '6' : String(Math.max(1, 3 - away))
       card.setAttribute('aria-hidden', String(i !== current))
     })
+    if (seamWrapped.length || enterSide.length) {
+      void track.offsetWidth
+      for (const card of seamWrapped) card.style.transition = ''
+      for (const card of enterSide) {
+        card.style.transition = ''
+        card.style.setProperty('--far', '0')
+        card.dataset.slot = 'side'
+        card.style.zIndex = '6'
+      }
+    }
     dots.forEach((dot, i) => { if (i === current) dot.setAttribute('aria-current', 'true'); else dot.removeAttribute('aria-current') })
     const shot = shots[current]!
     caption.querySelector('strong')!.textContent = shot.title

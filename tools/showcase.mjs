@@ -550,9 +550,8 @@ const STAGES = {
       if (s.params.get('bots.fireInterval')) s.params.set('bots.fireInterval', 0.45)
       if (s.params.get('bots.targetMode')) s.params.set('bots.targetMode', 1)
       h.onFrame = (i) => {
-        h.key('KeyW', i < 120)
+        h.key('KeyW', i < 90)
         h.key('KeyL', i >= 12 && i <= 24)
-        if (window.__showcaseShot.kind === 'clip' && (i === 95 || i === 96)) h.key('KeyX', i === 95)
       }
       h.snapCamera(
         { x: launch.x + f.x * 22 - f.z * 11, y: liq + 6.4, z: launch.z + f.z * 22 + f.x * 11 },

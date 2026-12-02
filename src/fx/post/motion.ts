@@ -1,24 +1,18 @@
 /**
- * Camera motion blur, from the depth buffer and last frame's camera.
+ * Camera and object motion blur, from the scene velocity buffer when available and depth
+ * reprojection otherwise.
  *
- * Each pixel's world position is rebuilt from depth, projected with the previous frame's view
- * and projection, and the difference is its motion on screen. The blur smears colour along
- * that motion (centred, as a shutter open across the frame interval). No material writes a
- * motion vector, so it works the same on WebGPU and WebGL and costs no extra render target.
- *
- * What it cannot know: things moving in the world. It assumes the world is still and only
- * the camera moved, so the player's own vehicle, which travels with the chase camera, would
- * be smeared as if it stood still. Blur therefore fades to nothing within `nearFade` metres
- * of the camera, which keeps the vehicle and the ground right under it sharp, and grows to
- * full strength past twice that. Other vehicles get the camera's blur, not their own; true
- * per-object blur needs motion vectors from every material and is planned with temporal
- * antialiasing.
+ * When temporal antialiasing provides the scene's velocity MRT (from CurvedVelocity in NDC),
+ * solid geometry with valid history uses its per-object screen velocity directly so vehicles
+ * moving with the camera stay sharp while terrain rushes past. Open sky, procedural-vertex
+ * surfaces (grass, spray, waves), and non-temporal quality paths fall back to depth-based
+ * camera reprojection attenuated within `nearFade` metres of the camera.
  *
  * The smear is capped (`maxBlur`, in screen fractions) so a fast camera swing, a seam
  * crossing or a respawn cannot fill the frame with streaks. Seam jumps and teleports are
  * caught on the CPU and skip one frame of blur entirely.
  */
-import { Fn, If, float, getScreenPosition, getViewPosition, interleavedGradientNoise, length, min, screenCoordinate, smoothstep, vec4 } from 'three/tsl'
+import { Fn, If, abs, float, getScreenPosition, getViewPosition, interleavedGradientNoise, length, max, min, screenCoordinate, select, smoothstep, vec2, vec4 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -27,9 +21,11 @@ export interface MotionUniforms {
   camWorld: N
   prevView: N
   prevProj: N
+  /** Scene velocity MRT texture node (NDC delta), when temporal history is built. */
+  velocityTex?: N | null
   /** 0 off; scales the motion (1 is a shutter open for the whole frame). */
   amount: N
-  /** Distance in metres under which there is no blur. */
+  /** Distance in metres under which fallback camera motion fades out. */
   nearFade: N
   /** Longest smear, as a fraction of the screen. */
   maxBlur: N
@@ -38,7 +34,7 @@ export interface MotionUniforms {
 /** Taps along the motion. Jittered per pixel, so 10 read as a smooth smear. */
 export const MOTION_TAPS = 10
 
-/** Returns the colour at `uvN`, blurred along the camera's motion. `colorTex` is the scene colour. */
+/** Returns the colour at `uvN`, blurred along scene motion. `colorTex` is the scene colour. */
 export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniforms): N {
   return Fn(() => {
     const c = colorTex.sample(uvN).rgb.toVar()
@@ -50,7 +46,16 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
       const prevUv = getScreenPosition(prevView, u.prevProj)
       const dist = length(view)
       const near = smoothstep(u.nearFade, u.nearFade.mul(2), dist)
-      const motion = uvN.sub(prevUv).mul(u.amount).mul(near).toVar()
+      const depthMotion = uvN.sub(prevUv).mul(near)
+      let motionSource: N = depthMotion
+      if (u.velocityTex) {
+        const rawVel = u.velocityTex.sample(uvN).xy
+        const velMotion = rawVel.mul(vec2(0.5, -0.5))
+        // REJECT_HISTORY_VELOCITY (= 4) marks procedural vertices/sprites; sky sits near depth 1.
+        const velValid = depth.lessThan(0.99995).and(max(abs(rawVel.x), abs(rawVel.y)).lessThan(2.5))
+        motionSource = select(velValid, velMotion, depthMotion)
+      }
+      const motion = motionSource.mul(u.amount).toVar()
       const len = length(motion)
       motion.mulAssign(min(float(1), u.maxBlur.div(len.max(1e-5))))
       If(len.greaterThan(0.0008), () => {

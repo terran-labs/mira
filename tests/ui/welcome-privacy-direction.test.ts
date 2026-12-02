@@ -40,7 +40,7 @@ function switchDefinition(): Pick<PropertyDef, 'id' | 'label' | 'group' | 'scope
 describe("Welcome's direction to the location switch", () => {
   const def = switchDefinition()
   it.skipIf(!def)('names the card and group that hold the switch, and the switch by its label', () => {
-    const welcome = readFileSync('src/ui/welcome/welcome.ts', 'utf8')
+    const welcome = readFileSync('src/ui/welcome/welcome.ts', 'utf8') + '\n' + readFileSync('src/ui/data/credits.ts', 'utf8')
     const said = /To hide your location, in a world: Panels, then ([^,]+), then ([^,]+), and turn off <em>([^<]+)<\/em>/.exec(welcome)
     expect(said, 'Welcome says where to hide your location').not.toBeNull()
     const [, card, heading, label] = said!

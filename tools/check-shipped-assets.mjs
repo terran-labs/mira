@@ -36,7 +36,7 @@ export const REQUIRED_BITMAPS = ['brand/apple-touch-icon.png', 'brand/icon-192.p
  * og:image). Never tracked: tests/ops/no-bitmaps.test.ts keeps it out of the repository.
  */
 export const SHARE_CARDS = /^brand\/share-[0-9a-f]{8}\.png$/
-export const ABOUT_PICTURES = /^welcome\/[a-z0-9-]+-(640|960|1280|1920)\.webp$/
+export const ABOUT_PICTURES = /^welcome\/[a-z0-9-]+-(640|960|1280|1920|anim)\.webp$/
 
 /**
  * A built site's share card (tools/brand/share-card.mjs, emitted by the build): index.html's

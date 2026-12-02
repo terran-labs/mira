@@ -18,11 +18,12 @@
  * counts the requests. Everything else (key caps, the gear marks, the touch layout) is drawn
  * here in HTML, CSS and SVG.
  */
-import { aboutLinksHtml, licencesHtml } from '../data/credits'
+import { licencesHtml, welcomeActionsHtml } from '../data/credits'
 import { NEWSLETTER_URL } from '../newsletter'
 import { ACCORDION_ARROW } from '../accordionArrow'
 import { frozenResourceURL } from '../../core/frozenResources'
 import { GEAR_DESCRIPTIONS, GEAR_LABELS } from '../../weapons/Gear'
+import { VEHICLE_GLYPHS } from '../VehicleChoice'
 import { WELCOME_SHOTS, type WelcomeShot } from './shots.generated'
 import { ringHtml, wireRing, type RingShot } from './ring'
 import './welcome.css'
@@ -48,7 +49,8 @@ function figure(id: string, caption: string, sizes: string, className = ''): str
   // The fallback src is the 1280 px file; any browser that reads srcset picks for itself.
   const s = shot(id), largest = s.files[s.files.length - 1]!, fallback = s.files.find(f => f.width === 1280) ?? largest
   const srcset = s.files.map(f => `${f.url} ${f.width}w`).join(', ')
-  return `<figure class="welcome-shot${className ? ` ${className}` : ''}" style="--shot-colour:${s.colour}"><img alt="${escape(s.alt)}" width="${largest.width}" height="${Math.round(largest.width * s.height / s.width)}" decoding="async" loading="lazy" data-src="${fallback.url}" data-srcset="${srcset}" data-sizes="${sizes}"><figcaption>${caption}</figcaption></figure>`
+  const animAttr = s.anim ? ` data-anim="${s.anim.url}"` : ''
+  return `<figure class="welcome-shot${className ? ` ${className}` : ''}" style="--shot-colour:${s.colour}"><img alt="${escape(s.alt)}" width="${largest.width}" height="${Math.round(largest.width * s.height / s.width)}" decoding="async" loading="lazy" data-src="${fallback.url}" data-srcset="${srcset}" data-sizes="${sizes}"${animAttr}><figcaption>${caption}</figcaption></figure>`
 }
 
 /** The Welcome sheet's widest reading column, CSS px (LobbySheet width; it was 680). */
@@ -62,17 +64,24 @@ export const WELCOME_WIDTH = 780
  * ones (the largest there is), a computer at one device pixel per CSS pixel the 960 px ones.
  */
 const RING = '(max-width: 599px) calc(100vw - 88px), (max-width: 839px) calc(100vw - 250px), 760px'
-/** Welcome's six pictures, in the ring's order, each with a title and its caption. */
+/** Welcome's eight alternating clips and stills, in the ring's order, each with a title and caption. */
 const RING_SHOTS: (RingShot & { id: string })[] = [
-  { id: 'wings-glide', title: 'Wings over the Badlands', caption: 'Off a Badlands ridge on the buggy’s force-field wings.' },
-  { id: 'jet-tiny-world', title: 'A world in miniature', caption: 'High enough in the jet, the world is a ball.' },
-  { id: 'lagoon-hovercraft', title: 'Across the lagoon', caption: 'Across the lagoon and up the beach: the hovercraft doesn’t mind which.' },
-  { id: 'canyon-convoy', title: 'Company in the canyon', caption: 'Tag is better with company.' },
-  { id: 'lava-night', title: 'Night on the volcano', caption: 'Night on the volcanic world: the sea is lava.' },
-  { id: 'swamp-river', title: 'Through the Mire', caption: 'A river through the Mire.' },
+  { id: 'jet-formation-anim', title: 'Wingtip formation', caption: 'Four jets carving toward the horizon with streaming plasma.' },
+  { id: 'canyon-convoy', title: 'Company in the canyon', caption: 'Zorb balls, hovercraft, and buggies sharing a Badlands ridge at golden hour.' },
+  { id: 'grapple-zorb-anim', title: 'Grapple tow', caption: 'Latching an energy tether onto a hovercraft from inside a rolling Zorb.' },
+  { id: 'lobby-galaxy', title: 'Choose a world', caption: 'Every planet spins on its live orbit under the sun-lit Mira wordmark.' },
+  { id: 'water-splash-anim', title: 'Across the lagoon', caption: 'Skipping tires and hovercraft wakes over synchronized Archipelago swells.' },
+  { id: 'lagoon-splash', title: 'Lagoon spray', caption: 'Buggy and hovercraft carving past a sunlit Archipelago shoreline.' },
+  { id: 'lava-splash-anim', title: 'Night volcanic shore', caption: 'Rushing molten surf as embers and splashes light the dark shoreline.' },
+  { id: 'jet-formation-clean', title: 'Above the spires', caption: 'Clear sky flight over canyon walls with every cockpit bar tucked away.' },
 ]
 /** A key as the interface's one keycap (keycap.ts); a mouse click is not a key and stays a word. */
 const k = (key: string) => key === 'click' ? 'click' : keycapHtml(key)
+
+const machineGlyph = (id: 'buggy-syn3h' | 'jet' | 'hovercraft') => {
+  const glyph = VEHICLE_GLYPHS.find((v) => v.id === id)?.glyph
+  return glyph ? `<svg class="welcome-machine-glyph" viewBox="0 0 24 14" aria-hidden="true" focusable="false"><path d="${glyph}"/></svg>` : ''
+}
 
 /** The five pieces of gear, each with a mark drawn in SVG. Order as the gear rack shows them. */
 const GEAR_MARKS: Record<keyof typeof GEAR_LABELS, string> = {
@@ -109,9 +118,9 @@ function html(): string {
 ${ringHtml(RING_SHOTS.map(pic => figure(pic.id, pic.caption, RING)), RING_SHOTS)}
 <h3>Three machines</h3>
 <ul class="welcome-cards">
-  <li><strong>Buggy</strong><span>Grips rough ground and climbs anything sensible. At a crest, ${k('Space')} unfolds force-field wings and the drop becomes a glide.</span></li>
-  <li><strong>Jet</strong><span>Lifts off on its own thrust and climbs until the whole planet curls up beneath you. ${k('Space')} switches it between hover and cruise.</span></li>
-  <li><strong>Hovercraft</strong><span>Rides a cushion of air over sand, water and lava alike. The shortest way across a lagoon.</span></li>
+  <li>${machineGlyph('buggy-syn3h')}<strong>Buggy</strong><span>Grips rough ground and climbs anything sensible. At a crest, ${k('Space')} unfolds force-field wings and the drop becomes a glide.</span></li>
+  <li>${machineGlyph('jet')}<strong>Jet</strong><span>Lifts off on its own thrust and climbs until the whole planet curls up beneath you. ${k('Space')} switches it between hover and cruise.</span></li>
+  <li>${machineGlyph('hovercraft')}<strong>Hovercraft</strong><span>Rides a cushion of air over sand, water and lava alike. The shortest way across a lagoon.</span></li>
 </ul>
 <p>Switch machines from the panels whenever you like. On any of them, ${k('X')} closes a Zorb ball around you: roll it, bounce it, shove your friends with it.</p>
 <h3>Gear</h3>
@@ -169,26 +178,31 @@ ${ringHtml(RING_SHOTS.map(pic => figure(pic.id, pic.caption, RING)), RING_SHOTS)
   <li><strong>Quality.</strong> The game picks a level for your device and adjusts as you play. Set it yourself in Settings, then Graphics.</li>
   <li><strong>Left-handed touch.</strong> Swaps the driving thumb to the right. In a world: Panels, then Me, then Input.</li>
 </ul>
-<h3>Made, not shipped</h3>
-<p>Almost nothing you see or hear is a file. The terrain grows from a seed and wraps around a small planet. The sky is computed from how light scatters. The vehicles are built in code, the engines are synthesised, and the music is composed while you play.</p>
-<p class="welcome-close">Land somewhere unfamiliar, learn what your machine can do, and find your own reasons to stay.</p>
-<p class="welcome-newsletter">Want news about Mira? <a class="welcome-newsletter-link" href="${NEWSLETTER_URL}" target="_blank" rel="noopener noreferrer">Join the newsletter</a></p>
-${aboutLinksHtml}
+<h3>Synthesized, not shipped</h3>
+<p>Almost nothing you see or hear arrived as a file. Every world unfolds live from a single seed, its mountains, rivers, and ancient monuments grown in math and bent around a miniature horizon. Sunlight scatters through a simulated sky, storm fronts gather from wind and pressure, engines howl from live oscillators, and the score writes itself as you drive.</p>
+<p class="welcome-close">Drop onto an unfamiliar horizon, learn what your machine can do, and find your own reasons to stay.</p>
+${welcomeActionsHtml(NEWSLETTER_URL)}
 ${licencesHtml}
-<p class="welcome-privacy">Mira keeps anonymous counts of things like which worlds and vehicles get played and what kind of device and graphics they run on, and crash reports, so we can make it better. No accounts, no ads, nothing sold. Other players in your world can see your kind of device and your state or country, never closer. To hide your location, in a world: Panels, then Game, then Me, and turn off <em>Show my location to other players</em>.</p>
 `
 }
 
 /** Set every picture's source: the browser fetches them from here on, never before. */
 function loadShots(root: HTMLElement): void {
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   for (const img of root.querySelectorAll<HTMLImageElement>('.welcome-shot img[data-src]')) {
     const figure = img.closest('figure')!
     img.addEventListener('load', () => figure.classList.add('is-loaded'), { once: true })
     img.addEventListener('error', () => figure.classList.add('is-failed'), { once: true })
-    // A pinned build (?v= or /v/<version>/) shows its own release's pictures.
-    img.sizes = img.dataset.sizes ?? '100vw'
-    img.srcset = (img.dataset.srcset ?? '').split(', ').map(entry => { const [url, w] = entry.split(' '); return `${frozenResourceURL(url!)} ${w}` }).join(', ')
-    img.src = frozenResourceURL(img.dataset.src!)
+    const anim = !reduced ? img.dataset.anim : undefined
+    if (anim) {
+      img.src = frozenResourceURL(anim)
+    } else {
+      // A pinned build (?v= or /v/<version>/) shows its own release's pictures.
+      img.sizes = img.dataset.sizes ?? '100vw'
+      img.srcset = (img.dataset.srcset ?? '').split(', ').map(entry => { const [url, w] = entry.split(' '); return `${frozenResourceURL(url!)} ${w}` }).join(', ')
+      img.src = frozenResourceURL(img.dataset.src!)
+    }
+    delete img.dataset.anim
     delete img.dataset.src
   }
 }
