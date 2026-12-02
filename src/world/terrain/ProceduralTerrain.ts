@@ -21,6 +21,7 @@ import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { MaterializationPad } from './MaterializationPad'
 import { BenthicReef } from './BenthicReef'
+import { SunkenStructures } from './SunkenStructureSystem'
 import { SpringCaves } from './SpringCaves'
 import { weatherTime } from '../weather/wind'
 import { waterRiverLines } from '../water/falls'
@@ -114,6 +115,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly monument: Monument
   private readonly spawnPad: MaterializationPad
   private readonly benthic: BenthicReef
+  private readonly sunken: SunkenStructures
   private readonly caves: SpringCaves
   private readonly cover: GroundCover
 
@@ -163,6 +165,7 @@ export class ProceduralTerrain implements Terrain {
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera), 'Benthic reef')
+    this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera), 'Sunken structures')
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look), 'Spring caves')
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
@@ -284,6 +287,7 @@ export class ProceduralTerrain implements Terrain {
     if (Math.abs(px - this.colliderX) > 96 || Math.abs(pz - this.colliderZ) > 96) this.moveCollider(px, pz)
     this.monument.syncColliders(px, pz)
     this.benthic.syncColliders(px, pz)
+    this.sunken.syncColliders(px, pz)
     this.caves.syncColliders(px, pz)
   }
 
@@ -544,6 +548,7 @@ export class ProceduralTerrain implements Terrain {
       this.monument.rebuild()
       this.spawnPad.rebuild()
       this.benthic.rebuild()
+      this.sunken.rebuild()
       this.caves.rebuild()
     } finally {
       longFrames.end('terrain.rebuild.trees', treesStart)
@@ -743,9 +748,10 @@ export class ProceduralTerrain implements Terrain {
     }
   }
 
-  landmarks(): readonly { x: number; z: number }[] {
+  landmarks(): readonly { x: number; z: number; color?: string }[] {
     const m = this.data.monument
-    return m ? [{ x: m.x, z: m.z }] : []
+    // The monument in the map's default gold, then the sunken structures in sea cyan.
+    return [...(m ? [{ x: m.x, z: m.z }] : []), ...this.sunken.sites()]
   }
 
   /**
@@ -764,6 +770,7 @@ export class ProceduralTerrain implements Terrain {
     this.monument.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.spawnPad.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.benthic.setDrawDistance(quality.drawDistance)
+    this.sunken.setDrawDistance(Math.min(1200, quality.drawDistance))
     this.caves.setDrawDistance(Math.min(1800, quality.drawDistance))
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
     this.look.setDetail(quality.detail)
@@ -797,6 +804,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.monument)
     this.game.remove(this.spawnPad)
     this.game.remove(this.benthic)
+    this.game.remove(this.sunken)
     this.game.remove(this.caves)
     this.game.remove(this.cover)
     this.listeners.clear()

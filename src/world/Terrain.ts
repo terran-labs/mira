@@ -153,8 +153,11 @@ export interface Terrain {
   vents?(): readonly TerrainVent[]
   /** The main volcano's summit, identical on every client. Null if the world has none. */
   summit?(): TerrainSummit | null
-  /** Canonical (x, z) positions of world monuments/landmarks, if any. */
-  landmarks?(): readonly { x: number; z: number }[]
+  /**
+   * Canonical (x, z) positions of world monuments, landmarks and sunken structures, if any.
+   * `color` is a #rrggbb for the creator's map marker; the map's own gold when absent.
+   */
+  landmarks?(): readonly { x: number; z: number; color?: string }[]
   /** Reduce or restore render detail (level of detail distances). Visual only. */
   setRenderQuality?(quality: TerrainRenderQuality): void
   /**

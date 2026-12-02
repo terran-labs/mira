@@ -1244,7 +1244,7 @@ export class NetClient implements System {
     }
     if (this.players.get(this.id)?.role === 'creator') {
       for (const lm of this.ctx.terrain.landmarks?.() ?? []) {
-        list.push({ x: lm.x, z: lm.z, heading: 0, color: '#f4d35e', kind: 'landmark' })
+        list.push({ x: lm.x, z: lm.z, heading: 0, color: lm.color ?? '#f4d35e', kind: 'landmark' })
       }
     }
     return list

@@ -1,8 +1,12 @@
 /**
- * Draws deep-ocean benthic rock spires and coral formations (`buildBenthicLayout`) as
- * an 8x8 instanced patch grid with 2 opaque materials and smooth flared spire colliders.
+ * Draws the deep seabed's rock and coral formations (`buildBenthicLayout`) as an 8x8
+ * instanced patch grid with 2 opaque materials, and gives the solid ones (spires, arches,
+ * the larger boulders, tables, tube stands and domes) convex colliders wrapped round the
+ * same rings their skin is drawn on. The shapes are built at run time by reefShapes.ts from
+ * the world's seed: no models, no bitmaps.
  */
 import * as THREE from 'three/webgpu'
+import { attribute, mx_noise_float, positionLocal, vec3 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel } from '../../core/quality'
@@ -13,132 +17,37 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
-import {
-  BENTHIC_KIND, BENTHIC_KIND_COUNT, BENTHIC_STRIDE, buildBenthicLayout, type BenthicSpireCollider,
-} from './benthic'
+import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSolid, buildBenthicLayout, type BenthicLayout } from './benthic'
+import { buildReefShape, reefKindIsRock, type SolidMesh } from './reefShapes'
 
 const PATCHES = 8
+/** Share of the non-solid growth drawn at each graphics level. Solid formations always draw. */
 const QUALITY_DENSITY = [0, 0.35, 0.65, 0.85, 1.0, 1.0] as const
 
-class ReefBuilder {
-  readonly pos: number[] = []
-  readonly nor: number[] = []
-  readonly col: number[] = []
-
-  tube(
-    ax: number, ay: number, az: number,
-    bx: number, by: number, bz: number,
-    r0: number, r1: number, seg: number,
-    c0: THREE.Color, c1: THREE.Color,
-  ): this {
-    const a = new THREE.Vector3(ax, ay, az)
-    const b = new THREE.Vector3(bx, by, bz)
-    const axis = b.clone().sub(a)
-    const len = axis.length() || 1
-    axis.normalize()
-    const ref = Math.abs(axis.y) < 0.94 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)
-    const u = ref.clone().cross(axis).normalize()
-    const v = axis.clone().cross(u).normalize()
-    const slope = (r0 - r1) / len
-    const dir = (i: number) => {
-      const ang = (i / seg) * Math.PI * 2
-      return u.clone().multiplyScalar(Math.cos(ang)).addScaledVector(v, Math.sin(ang))
-    }
-    for (let i = 0; i < seg; i++) {
-      const da = dir(i), db = dir(i + 1)
-      const quad: [THREE.Vector3, number, THREE.Vector3, THREE.Color][] = [
-        [a, r0, da, c0], [a, r0, db, c0], [b, r1, db, c1],
-        [a, r0, da, c0], [b, r1, db, c1], [b, r1, da, c1],
-      ]
-      const tris = r1 <= 1e-4 ? quad.slice(0, 3) : quad
-      for (const [o, r, d, cc] of tris) {
-        this.pos.push(o.x + d.x * r, o.y + d.y * r, o.z + d.z * r)
-        const nn = d.clone().addScaledVector(axis, slope).normalize()
-        this.nor.push(nn.x, nn.y, nn.z)
-        this.col.push(cc.r, cc.g, cc.b)
-      }
-    }
-    return this
-  }
-
-  build(): THREE.BufferGeometry {
-    const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3))
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3))
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3))
-    return g
-  }
-}
-
-const C = (hex: number) => new THREE.Color(hex)
-
-/** Tapered deep seafloor pinnacle rising ~10 m from a broad sloped base. */
-function buildRockSpire(): THREE.BufferGeometry {
-  const base = C(0x2a333c), mid = C(0x414c56), tip = C(0x5b6a72)
-  return new ReefBuilder()
-    .tube(0, -2.5, 0, 0.2, 4.5, 0.1, 3.0, 1.5, 6, base, mid)
-    .tube(0.2, 4.5, 0.1, 0.4, 10.0, 0.2, 1.5, 0.12, 6, mid, tip)
-    .tube(-1.2, -2.5, 0.8, -1.6, 3.8, 1.1, 1.4, 0.25, 5, base, mid)
-    .build()
-}
-
-/** Cluster of rounded basalt outcrops embedded into the deep bed. */
-function buildBoulderCluster(): THREE.BufferGeometry {
-  const dark = C(0x262d34), light = C(0x49535d)
-  return new ReefBuilder()
-    .tube(0, -2.0, 0, 0.1, 2.6, 0, 2.4, 1.1, 6, dark, light)
-    .tube(1.4, -2.0, 0.9, 1.5, 1.5, 1.0, 1.5, 0.5, 5, dark, light)
-    .tube(-1.3, -2.0, -0.7, -1.5, 1.7, -0.8, 1.4, 0.6, 5, dark, dark)
-    .build()
-}
-
-/** Tiered flat reef plate coral shelves. */
-function buildTableCoral(): THREE.BufferGeometry {
-  const stem = C(0x9a6d56), shelf = C(0xe87b64), rim = C(0xffb584)
-  return new ReefBuilder()
-    .tube(0, -1.2, 0, 0, 1.4, 0, 0.55, 0.45, 5, stem, shelf)
-    .tube(0, 1.25, 0, 0, 1.65, 0, 1.85, 2.05, 7, shelf, rim)
-    .tube(0.6, 1.6, 0.4, 0.65, 2.35, 0.45, 1.15, 1.35, 6, shelf, rim)
-    .build()
-}
-
-/** Branching staghorn coral cluster. */
-function buildStaghornCoral(): THREE.BufferGeometry {
-  const root = C(0x885278), tip = C(0xf088aa)
-  return new ReefBuilder()
-    .tube(0, -1.0, 0, 0.05, 1.6, 0, 0.42, 0.22, 5, root, tip)
-    .tube(0.05, 0.8, 0, 1.05, 2.4, 0.35, 0.26, 0.1, 4, root, tip)
-    .tube(0.05, 0.9, 0, -0.95, 2.3, -0.4, 0.26, 0.1, 4, root, tip)
-    .tube(0, 1.1, 0, -0.2, 2.7, 0.9, 0.24, 0.08, 4, root, tip)
-    .build()
-}
-
-/** Tall clustered benthic tube sponge / sea whip tubes. */
-function buildTubeCoral(): THREE.BufferGeometry {
-  const base = C(0x2d6870), crest = C(0x52e0c8)
-  return new ReefBuilder()
-    .tube(0, -1.2, 0, 0.1, 2.8, 0.05, 0.36, 0.44, 5, base, crest)
-    .tube(0.55, -1.2, 0.25, 0.85, 2.2, 0.35, 0.28, 0.34, 5, base, crest)
-    .tube(-0.48, -1.2, 0.32, -0.75, 1.9, 0.5, 0.26, 0.32, 5, base, crest)
-    .tube(0.1, -1.2, -0.55, 0.15, 2.0, -0.8, 0.26, 0.32, 5, base, crest)
-    .build()
-}
-
-const GEOMETRY_BUILDERS: Record<number, () => THREE.BufferGeometry> = {
-  [BENTHIC_KIND.rockSpire]: buildRockSpire,
-  [BENTHIC_KIND.boulderCluster]: buildBoulderCluster,
-  [BENTHIC_KIND.tableCoral]: buildTableCoral,
-  [BENTHIC_KIND.staghornCoral]: buildStaghornCoral,
-  [BENTHIC_KIND.tubeCoral]: buildTubeCoral,
+/** Wrap a generated shape's arrays as a geometry. */
+export function solidGeometry(shape: SolidMesh): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(shape.position, 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(shape.normal, 3))
+  g.setAttribute('color', new THREE.BufferAttribute(shape.color, 3))
+  g.setAttribute('surf', new THREE.BufferAttribute(shape.surf, 2))
+  return g
 }
 
 export class BenthicReef implements System {
   private readonly group = new THREE.Group()
   private readonly rockMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.05 })
-  private readonly coralMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.04, side: THREE.DoubleSide })
+  // Every formation is a closed solid wound outward, so one side is all that is ever seen.
+  private readonly coralMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.04 })
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
-  private patches: { mesh: THREE.InstancedMesh; fullCount: number; isRock: boolean }[] = []
-  private colliders: { collider: RAPIER.Collider; spire: BenthicSpireCollider; wx: number; wz: number }[] = []
+  private readonly shapes = new Map<number, SolidMesh>()
+  private shapeSeed = -1
+  /** What is built now, kept for capture tools and diagnostics. */
+  private layout: BenthicLayout | null = null
+  private patches: { mesh: THREE.InstancedMesh; fullCount: number; solidCount: number; isRock: boolean }[] = []
+  private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number }[] = []
+  private syncX = NaN
+  private syncZ = NaN
   private built = false
   private builtSea = NaN
   private builtSeaKind = -1
@@ -153,6 +62,13 @@ export class BenthicReef implements System {
     private readonly camera?: THREE.Camera,
   ) {
     this.group.name = 'benthic-reef'
+    // Both materials: a mottle drawn from position, so a 10 m spire is not flat paint. The
+    // colour node multiplies the vertex and instance colours; it does not replace them.
+    const mottle = mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(mx_noise_float(positionLocal.mul(6.5)).mul(0.07)).add(1)
+    this.rockMaterial.colorNode = vec3(mottle)
+    this.coralMaterial.colorNode = vec3(mottle)
+    // Coral lights its own lips, throats and tips: `surf.x` is the share of its colour it emits.
+    this.coralMaterial.emissiveNode = attribute('color', 'vec3').mul(attribute('surf', 'vec2').x).mul(4)
     applyCurve(this.rockMaterial)
     applyCurve(this.coralMaterial)
     scene.add(this.group)
@@ -163,13 +79,25 @@ export class BenthicReef implements System {
     this.drawDistance = Math.max(80, Math.min(260, metres))
   }
 
+  private shapeFor(kind: number): SolidMesh {
+    let shape = this.shapes.get(kind)
+    if (!shape) this.shapes.set(kind, (shape = buildReefShape(kind, this.shapeSeed)))
+    return shape
+  }
+
   private geometryFor(kind: number): THREE.BufferGeometry {
     let g = this.geometries.get(kind)
-    if (!g) {
-      g = (GEOMETRY_BUILDERS[kind] ?? buildRockSpire)()
-      this.geometries.set(kind, g)
-    }
+    if (!g) this.geometries.set(kind, (g = solidGeometry(this.shapeFor(kind))))
     return g
+  }
+
+  /** Another world grows other corals: drop the shapes built for the last seed. */
+  private useShapeSeed(seed: number): void {
+    if (seed === this.shapeSeed) return
+    this.shapeSeed = seed
+    for (const g of this.geometries.values()) g.dispose()
+    this.geometries.clear()
+    this.shapes.clear()
   }
 
   private clear(): void {
@@ -183,6 +111,9 @@ export class BenthicReef implements System {
       if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     }
     this.colliders = []
+    this.layout = null
+    this.syncX = NaN
+    this.syncZ = NaN
     this.count = 0
   }
 
@@ -203,6 +134,8 @@ export class BenthicReef implements System {
     }
 
     const layout = buildBenthicLayout(data, sea, 1)
+    this.layout = layout
+    this.useShapeSeed(layout.shapeSeed)
     const inst = layout.instances
     const fullTotal = inst.length / BENTHIC_STRIDE
     if (!fullTotal) {
@@ -232,7 +165,12 @@ export class BenthicReef implements System {
     buckets.forEach((list, b) => {
       if (!list.length) return
       const kindIdx = b % BENTHIC_KIND_COUNT
-      const isRock = kindIdx === BENTHIC_KIND.rockSpire || kindIdx === BENTHIC_KIND.boulderCluster
+      const isRock = reefKindIsRock(kindIdx)
+      // Solid formations first: thinning the growth for a weaker device never hides something
+      // a vehicle can hit.
+      const solid = (i: number): boolean => benthicSolid(kindIdx, inst[i * BENTHIC_STRIDE + 3])
+      list.sort((a, c) => Number(solid(c)) - Number(solid(a)) || a - c)
+      const solidCount = list.filter(solid).length
       const mesh = new THREE.InstancedMesh(this.geometryFor(kindIdx), isRock ? this.rockMaterial : this.coralMaterial, list.length)
       const box = new THREE.Box3()
       list.forEach((i, slot) => {
@@ -243,7 +181,7 @@ export class BenthicReef implements System {
         const yaw = inst[i * BENTHIC_STRIDE + 4]
         const h = hash2(i, kindIdx, data.seed)
         q.setFromAxisAngle(up, yaw)
-        const girth = s * (0.85 + 0.3 * ((h & 255) / 255))
+        const girth = inst[i * BENTHIC_STRIDE + 6]
         m.compose(p.set(x, y, z), q, sc.set(girth, s, girth))
         mesh.setMatrixAt(slot, m)
         const shade = 0.78 + 0.38 * (((h >>> 8) & 255) / 255)
@@ -252,7 +190,7 @@ export class BenthicReef implements System {
         mesh.setColorAt(slot, tint)
         box.expandByPoint(p.set(x, y, z))
       })
-      box.expandByScalar(18)
+      box.expandByScalar(22)
       mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
       mesh.boundingBox = box
@@ -261,23 +199,27 @@ export class BenthicReef implements System {
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
       mesh.name = isRock ? 'benthic-rock' : 'benthic-coral'
-      this.patches.push({ mesh, fullCount: list.length, isRock })
+      this.patches.push({ mesh, fullCount: list.length, solidCount, isRock })
       this.group.add(mesh)
     })
 
-    // Smooth flared cones on hero rock spires so driving over them glances smoothly without snagging.
-    for (const spire of layout.colliders) {
-      const halfH = Math.max(1.5, spire.height * 0.45)
-      const desc = RAPIER.ColliderDesc.cone(halfH, spire.radius * 0.92)
-        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-        .setFriction(0.6)
-        .setTranslation(spire.x, spire.y + halfH - 1.0, spire.z)
-      this.colliders.push({
-        collider: this.world.createCollider(desc),
-        spire,
-        wx: spire.x,
-        wz: spire.z,
-      })
+    // Solid formations: each of the shape's convex wraps, scaled and turned as the instance is
+    // drawn. An arch gets one wrap per stretch of its curve, so the way through stays open.
+    const scaled: number[] = []
+    for (const c of layout.colliders) {
+      const half = c.yaw / 2
+      const rotation = { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
+      for (const hull of this.shapeFor(c.kind).hulls) {
+        scaled.length = 0
+        for (let k = 0; k < hull.length; k += 3) scaled.push(hull[k] * c.girth, hull[k + 1] * c.scale, hull[k + 2] * c.girth)
+        const desc = RAPIER.ColliderDesc.convexHull(new Float32Array(scaled))
+        if (!desc) continue
+        desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+          .setFriction(0.6)
+          .setRotation(rotation)
+          .setTranslation(c.x, c.y, c.z)
+        this.colliders.push({ collider: this.world.createCollider(desc), x: c.x, y: c.y, z: c.z, wx: c.x, wz: c.z })
+      }
     }
     this.applyQuality(qLevel)
     this.update()
@@ -293,19 +235,12 @@ export class BenthicReef implements System {
       return
     }
     const density = QUALITY_DENSITY[qLevel]
-    if (density <= 0) {
-      this.group.visible = false
-      // Keep full instance count while hidden so covered precompile still warms both materials.
-      for (const p of this.patches) p.mesh.count = p.fullCount
-      this.count = 0
-      return
-    }
     this.group.visible = true
     let total = 0
     for (const p of this.patches) {
-      const active = Math.max(1, Math.round(p.fullCount * density))
-      p.mesh.count = active
-      total += active
+      // At least one instance a patch, so both materials are warm before a level change needs them.
+      p.mesh.count = Math.max(1, Math.min(p.fullCount, p.solidCount + Math.round((p.fullCount - p.solidCount) * density)))
+      total += p.mesh.count
     }
     this.count = total
   }
@@ -329,18 +264,21 @@ export class BenthicReef implements System {
     return this.precompileMeshes()
   }
 
-  /** Sync hero rock spire colliders to tile images nearest the player (`keepSeam()`). */
+  /** Keep each collider on the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
+    // An image changes only for a formation half a world away, so a few metres of travel
+    // between checks leaves nothing near the player stale.
+    if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
+    this.syncX = px
+    this.syncZ = pz
     const size = this.sampler.data.size
     for (const c of this.colliders) {
-      if (!c.collider.isValid()) continue
-      const wx = nearestImage(c.spire.x, px, size)
-      const wz = nearestImage(c.spire.z, pz, size)
+      const wx = nearestImage(c.x, px, size)
+      const wz = nearestImage(c.z, pz, size)
       if (wx === c.wx && wz === c.wz) continue
       c.wx = wx
       c.wz = wz
-      const halfH = Math.max(1.5, c.spire.height * 0.45)
-      c.collider.setTranslation({ x: wx, y: c.spire.y + halfH - 1.0, z: wz })
+      if (c.collider.isValid()) c.collider.setTranslation({ x: wx, y: c.y, z: wz })
     }
   }
 
@@ -369,7 +307,7 @@ export class BenthicReef implements System {
         p.updateMatrix()
       }
       const dx = s.center.x + ox - c.x, dy = s.center.y - c.y, dz = s.center.z + oz - c.z
-      p.visible = Math.sqrt(dx * dx + dy * dy + dz * dz) - s.radius < this.drawDistance &&
+      p.visible = p.count > 0 && Math.sqrt(dx * dx + dy * dy + dz * dz) - s.radius < this.drawDistance &&
         !overHorizon(s.center.x + ox, s.center.z + oz, s.radius, s.center.y + s.radius)
     }
   }

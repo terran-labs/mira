@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  BENTHIC_KIND, BENTHIC_STRIDE, MAX_BENTHIC_COLLIDERS, MIN_BENTHIC_DEPTH, buildBenthicLayout,
+  BENTHIC_HEADROOM, BENTHIC_KIND, BENTHIC_STRIDE, MIN_BENTHIC_DEPTH, benthicSolid, buildBenthicLayout,
 } from '../../src/world/terrain/benthic'
+import { REEF_KIND_HEIGHT } from '../../src/world/terrain/reefShapes'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
@@ -17,22 +18,36 @@ describe('deep-seafloor benthic rock spires and coral formations', () => {
 
     const count = a.instances.length / BENTHIC_STRIDE
     expect(count).toBeGreaterThan(80)
-    expect(a.colliders.length).toBeGreaterThan(2)
-    expect(a.colliders.length).toBeLessThanOrEqual(MAX_BENTHIC_COLLIDERS)
 
+    // Bugs this catches: a spire, arch or tall coral with no collider (driven straight
+    // through, #145), a collider where nothing is drawn, and a formation breaching the sea.
+    let solid = 0
     let sawCoral = false
     let sawSpire = false
+    let sawArch = false
     for (let i = 0; i < count; i++) {
       const y = a.instances[i * BENTHIC_STRIDE + 1]
       const scale = a.instances[i * BENTHIC_STRIDE + 3]
       const kind = a.instances[i * BENTHIC_STRIDE + 5]
       expect(Number.isFinite(y) && Number.isFinite(scale)).toBe(true)
       expect(-y).toBeGreaterThanOrEqual(MIN_BENTHIC_DEPTH - 1e-4)
+      expect(REEF_KIND_HEIGHT[kind] * scale).toBeLessThanOrEqual(-y - BENTHIC_HEADROOM + 1e-4)
+      if (benthicSolid(kind, scale)) {
+        const c = a.colliders[solid++]
+        expect(c).toMatchObject({ index: i, kind })
+        expect([Math.fround(c.x), Math.fround(c.z)]).toEqual([a.instances[i * BENTHIC_STRIDE], a.instances[i * BENTHIC_STRIDE + 2]])
+        expect(Math.fround(c.scale)).toBe(scale)
+        expect(Math.fround(c.girth)).toBe(a.instances[i * BENTHIC_STRIDE + 6])
+      }
       if (kind >= BENTHIC_KIND.tableCoral) sawCoral = true
       if (kind === BENTHIC_KIND.rockSpire) sawSpire = true
+      if (kind === BENTHIC_KIND.coralArch) sawArch = true
     }
+    expect(a.colliders.length).toBe(solid)
     expect(sawCoral).toBe(true)
     expect(sawSpire).toBe(true)
+    expect(sawArch).toBe(true)
+    expect(benthicSolid(BENTHIC_KIND.rockSpire, 0.5) && benthicSolid(BENTHIC_KIND.coralArch, 0.9) && benthicSolid(BENTHIC_KIND.tubeCoral, 1.6)).toBe(true)
 
     const half = buildBenthicLayout(arch, 0, 0.35)
     expect(half.instances.length).toBeLessThan(a.instances.length)
