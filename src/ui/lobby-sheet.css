@@ -72,16 +72,15 @@
   .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-panel > .updates-github { min-height: 48px; }
 }
 
-/* Welcome has no visible title: it opens on its first line, "Welcome to Mira, ..." (the owner,
-   25 November 2026), which keeps clear of the X beside it. The title stays for screen readers. */
-.mira-shell.exploration-ui .lobby-sheet-about .lobby-sheet-title { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Welcome and Keep Mira have no visible title: their lede sits cleanly below the X. The title stays for screen readers. */
+.mira-shell.exploration-ui :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-title { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Close is the shared bare X (.card-close, card-chrome.css). A tap outside and Escape close as well. */
 /* In a sheet it stands in the column's upper right, level with the title (the body's top padding). */
 .mira-shell.exploration-ui .lobby-sheet .lobby-sheet-close { position: absolute; right: 8px; top: 30px; }
 @media (max-width: 600px), (max-height: 500px) { .mira-shell.exploration-ui .lobby-sheet .lobby-sheet-close { top: 22px; } }
 
 /* About's text, as in the in-play guide, without its rules between sections. */
-.mira-shell.exploration-ui .lobby-sheet-body:not(.welcome-body) p { font-size: 16px; line-height: 1.6; color: var(--s3-dim); }
+.mira-shell.exploration-ui .lobby-sheet-body:not(.welcome-body, .keep-body) p { font-size: 16px; line-height: 1.6; color: var(--s3-dim); }
 .mira-shell.exploration-ui .lobby-sheet :is(.about-intro, .about-links) { border: 0; }
 .mira-shell.exploration-ui .lobby-sheet .shell-credits { margin: 16px 0 24px; text-align: left; }
 .mira-shell.exploration-ui .lobby-sheet .shell-credits summary { min-height: 44px; align-content: center; color: var(--s3-accent-2); cursor: pointer; }
@@ -96,18 +95,18 @@
   .mira-shell.exploration-ui .lobby-sheet .about-columns { grid-template-columns: 1fr; gap: 16px; }
 }
 
-/* Welcome: one compact header row for the X right under the risen logo, and under it a tall
+/* Welcome and Keep Mira: one compact header row for the X right under the risen logo, and under it a tall
    scroller with a fixed top fade ("the gradient location remains constant and the X is always
-   above it"). As on Updates, the header does not scroll: the guide's body starts below the
-   X's row, so its top edge and top fade never move and nothing passes under the X. */
-.lobby-sheet-about .lobby-sheet-panel { --x-row: 48px; }
-.mira-shell.exploration-ui .lobby-sheet.lobby-sheet-about .lobby-sheet-close { top: 0; }
-.mira-shell.exploration-ui .lobby-sheet-about .lobby-sheet-body { --scroll-fade-start: 16px; margin-top: var(--x-row); padding-top: 6px; padding-bottom: 24px; }
+   above it"). As on Updates, the header does not scroll: the body starts below the X's row, so its
+   top edge and top fade never move and nothing passes under the X. */
+:is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-panel { --x-row: 48px; }
+.mira-shell.exploration-ui .lobby-sheet:is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-close { top: 0; }
+.mira-shell.exploration-ui :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-body { --scroll-fade-start: 16px; margin-top: var(--x-row); padding-top: 6px; padding-bottom: 24px; }
 @media (max-width: 600px), (max-height: 500px) {
-  .lobby-sheet-about .lobby-sheet-panel { --x-row: 48px; }
-  .mira-shell.exploration-ui .lobby-sheet.lobby-sheet-about .lobby-sheet-close { top: 0; }
+  :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-panel { --x-row: 48px; }
+  .mira-shell.exploration-ui .lobby-sheet:is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-close { top: 0; }
 }
-@media (max-width: 600px) and (min-height: 501px) { .lobby-sheet-about .lobby-sheet-body { padding-right: 12px; } }
+@media (max-width: 600px) and (min-height: 501px) { :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-body { padding-right: 12px; } }
 
 /* Text behind the sheet would read through it and tangle with the sheet's own: the planet
    captions, the corner icons, the hint, the lobby's buttons, the update banner and the bottom

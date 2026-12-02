@@ -28,6 +28,7 @@ import { liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { shareLocation } from './ui/players/shareLocation'
+import { pwaInstall } from './ui/pwa/install'
 import { BotManager } from './bots/BotManager'
 import { botCount, botsKeepCount } from './bots/params'
 import { ChaseCamera } from './core/ChaseCamera'
@@ -72,6 +73,7 @@ import { sessionStore } from './core/safeStorage'
 
 async function main(): Promise<void> {
   initializeFrozenResources(location.href)
+  pwaInstall.init()
   restoreHeadlightPreferences()
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement

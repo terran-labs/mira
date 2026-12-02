@@ -1,0 +1,188 @@
+/*
+ * Keep Mira (keep.ts): procedural PWA pinning guide and newsletter/community sheet.
+ * Uses only CSS, SVG cues, and the lobby's --s3-* tokens; zero image requests and zero slide animations.
+ */
+.keep-body {
+  container: keep / inline-size;
+  --k-ink: var(--s3-ink, #f4f4f4);
+  --k-dim: var(--s3-dim, #c4c4c4);
+  --k-soft: var(--s3-soft, #a2a2a2);
+  --k-line: var(--s3-line, rgb(225 225 225 / .28));
+  --k-quiet: var(--s3-line-quiet, rgb(225 225 225 / .15));
+  color: var(--k-dim);
+  font: 400 15.5px/1.6 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif;
+  letter-spacing: .005em;
+  text-align: left;
+  overflow-wrap: break-word;
+}
+.keep-body > * { margin: 0 0 18px; max-width: 100%; }
+.keep-body > :last-child { margin-bottom: 0; }
+
+.mira-shell .keep-body.keep-body p.keep-lede, .keep-body .keep-lede {
+  margin: 0 0 22px;
+  font: 300 clamp(19px, 2.5cqi + 11px, 25px)/1.35 'Barlow', sans-serif;
+  color: var(--k-ink);
+  max-width: 34ch;
+}
+
+.keep-card {
+  padding: 20px 22px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / .04);
+  border: 1px solid rgb(255 255 255 / .08);
+}
+
+.mira-shell .keep-body h3, .keep-body h3 {
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+  font: 600 26px/1.08 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--s3-accent-2, #f7f7f7);
+}
+@container keep (max-width: 520px) {
+  .keep-card { padding: 16px 16px; }
+  .mira-shell .keep-body h3, .keep-body h3 { font-size: 23px; }
+}
+
+.keep-prompt-wrap { margin-bottom: 16px; }
+
+.mira-shell .keep-body button.keep-action-btn, .keep-body button.keep-action-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 44px; padding: 0 20px; border-radius: 999px;
+  border: 1px solid var(--k-ink); background: rgb(255 255 255 / .12);
+  color: var(--k-ink); font: 600 12.5px/1 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase;
+  cursor: pointer; transition: background-color .18s ease, border-color .18s ease, opacity .18s ease;
+}
+.mira-shell .keep-body button.keep-action-btn:is(:hover, :focus-visible), .keep-body button.keep-action-btn:is(:hover, :focus-visible) {
+  background: rgb(255 255 255 / .22);
+}
+.mira-shell .keep-body button.keep-action-btn:focus-visible, .keep-body button.keep-action-btn:focus-visible {
+  outline: 2px solid var(--k-ink); outline-offset: 2px;
+}
+.keep-action-btn svg, .keep-inline-icon { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+.mira-shell .keep-body p.keep-status { margin: 8px 0 0; font-size: 13.5px; color: var(--k-ink); }
+.mira-shell .keep-body p.keep-or { margin: 14px 0 0; font-size: 13.5px; color: var(--k-soft); }
+
+.keep-tabs {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  margin: 0 0 16px;
+}
+.mira-shell .keep-body button.keep-tab, .keep-body button.keep-tab {
+  position: relative; display: inline-flex; align-items: center; gap: 7px;
+  min-height: 44px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid var(--k-quiet); background: rgb(255 255 255 / .02);
+  color: var(--k-dim); font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .1em; text-transform: uppercase;
+  cursor: pointer; transition: border-color .18s ease, background-color .18s ease, color .18s ease;
+}
+.mira-shell.exploration-ui .keep-body button.keep-tab[data-detected="true"]::before, .keep-body button.keep-tab[data-detected="true"]::before {
+  content: ''; display: block; width: 5px; height: 5px; border-radius: 50%; background: var(--s3-accent-2, #f7f7f7); opacity: .85;
+}
+.mira-shell .keep-body button.keep-tab[aria-pressed="true"], .keep-body button.keep-tab[aria-pressed="true"] {
+  border-color: var(--k-ink); background: rgb(255 255 255 / .12); color: var(--k-ink);
+}
+.mira-shell .keep-body button.keep-tab:is(:hover, :focus-visible), .keep-body button.keep-tab:is(:hover, :focus-visible) {
+  border-color: var(--k-line); color: var(--k-ink);
+}
+.mira-shell .keep-body button.keep-tab:focus-visible, .keep-body button.keep-tab:focus-visible {
+  outline: 2px solid var(--k-ink); outline-offset: 2px;
+}
+
+.keep-steps {
+  margin: 0; padding: 0; list-style: none;
+  display: grid; gap: 10px;
+}
+.keep-steps li {
+  display: grid; grid-template-columns: 24px 22px 1fr; gap: 10px; align-items: start;
+  font-size: 14.5px; line-height: 1.5; color: var(--k-dim);
+}
+.keep-step-num {
+  display: grid; place-items: center; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%;
+  border: 1px solid var(--k-line); color: var(--k-ink);
+  font: 500 11.5px/1 'Barlow', sans-serif;
+}
+.keep-step-icon { display: grid; place-items: center; width: 22px; height: 22px; margin-top: 1px; color: var(--k-ink); }
+.keep-cue { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.keep-cue-dots circle { fill: currentColor; stroke: none; }
+.keep-step-text strong { color: var(--k-ink); font-weight: 500; }
+
+.mira-shell .keep-body p.keep-platform-note, .keep-body .keep-platform-note {
+  margin: 14px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--k-soft);
+}
+
+.keep-cross-device {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px;
+  margin-top: 16px; padding-top: 14px; border-top: 1px solid rgb(255 255 255 / .08);
+}
+.mira-shell .keep-body button.keep-copy-btn, .keep-body button.keep-copy-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 0 16px; border-radius: 999px;
+  border: 1px solid var(--k-line); background: rgb(255 255 255 / .02);
+  color: var(--k-ink); font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .12em; text-transform: uppercase;
+  cursor: pointer; transition: border-color .18s ease, background-color .18s ease;
+}
+.mira-shell .keep-body button.keep-copy-btn:is(:hover, :focus-visible), .keep-body button.keep-copy-btn:is(:hover, :focus-visible) {
+  border-color: var(--k-ink); background: rgb(255 255 255 / .08);
+}
+.mira-shell .keep-body button.keep-copy-btn:focus-visible, .keep-body button.keep-copy-btn:focus-visible {
+  outline: 2px solid var(--k-ink); outline-offset: 2px;
+}
+
+.keep-qr-fold, .keep-other-devices { flex: 1 1 220px; }
+.keep-qr-fold > summary, .keep-other-devices > summary {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 44px; padding: 0 4px; list-style: none; cursor: pointer;
+  color: var(--k-ink); font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .14em; text-transform: uppercase;
+}
+.keep-qr-fold > summary::-webkit-details-marker, .keep-other-devices > summary::-webkit-details-marker { display: none; }
+.keep-qr-fold > summary:focus-visible, .keep-other-devices > summary:focus-visible { outline: 2px solid var(--k-ink); outline-offset: 2px; border-radius: 6px; }
+.keep-qr-fold > summary svg, .keep-other-devices > summary svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s ease; }
+.keep-qr-fold[open] > summary svg, .keep-other-devices[open] > summary svg { transform: rotate(90deg); }
+
+.keep-qr-wrap {
+  display: grid; justify-items: start; gap: 8px;
+  margin-top: 10px;
+}
+.keep-qr-wrap svg {
+  width: 148px; height: 148px; border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / .45);
+}
+.keep-qr-caption { font-size: 12.5px; color: var(--k-soft); word-break: break-all; }
+
+.mira-shell .keep-body p.keep-installed-badge, .keep-body .keep-installed-badge {
+  display: inline-flex; align-items: center; gap: 8px; margin: 0 0 8px;
+  padding: 6px 14px; border-radius: 999px;
+  border: 1px solid var(--k-line); background: rgb(255 255 255 / .08);
+  color: var(--k-ink); font: 500 12px/1.2 'Barlow', sans-serif; letter-spacing: .12em; text-transform: uppercase;
+}
+.keep-badge-icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.mira-shell .keep-body p.keep-installed-note { margin: 0 0 8px; font-size: 14.5px; }
+.keep-other-devices .keep-guide-inner { margin-top: 12px; }
+
+.mira-shell .keep-body .keep-newsletter-card p { margin: 0 0 16px; font-size: 15px; line-height: 1.55; }
+.keep-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.mira-shell .keep-body a.keep-pill-btn, .keep-body a.keep-pill-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; box-sizing: border-box; padding: 0 18px;
+  border: 1px solid var(--k-line); border-radius: 999px; background: rgb(255 255 255 / .02);
+  color: var(--k-ink); font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; text-decoration: none;
+  transition: border-color .2s ease, background-color .2s ease;
+}
+.mira-shell .keep-body a.keep-pill-btn:is(:hover, :focus-visible), .keep-body a.keep-pill-btn:is(:hover, :focus-visible) {
+  border-color: var(--k-ink); background: rgb(255 255 255 / .08);
+}
+.mira-shell .keep-body a.keep-pill-btn:focus-visible, .keep-body a.keep-pill-btn:focus-visible {
+  outline: 2px solid var(--k-ink); outline-offset: 2px;
+}
+.keep-body a.keep-pill-btn svg {
+  width: 16px; height: 16px; flex: none; fill: currentColor; stroke: none;
+}
+.keep-body a.keep-pill-btn svg.welcome-btn-icon {
+  fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mira-shell .keep-body :is(.keep-action-btn, .keep-tab, .keep-copy-btn, .keep-pill-btn, summary svg) { transition: none; }
+}

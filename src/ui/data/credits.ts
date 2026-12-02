@@ -2,7 +2,7 @@ import { GITHUB_ICON } from '../communityLinks'
 
 /** Reviewed public copy: ops/ABOUT-EDITORIAL.md. Keep complete licence disclosures below. */
 
-const DISPATCH_ICON = '<svg class="welcome-btn-icon welcome-btn-dispatch" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 3L10 14"/><path d="M21 3L14.5 21L10 14L3 9.5Z"/></svg>'
+export const DISPATCH_ICON = '<svg class="welcome-btn-icon welcome-btn-dispatch" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 3L10 14"/><path d="M21 3L14.5 21L10 14L3 9.5Z"/></svg>'
 const AUTHOR_ICON = '<svg class="welcome-btn-icon welcome-btn-star" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.5L14.3 9.7L21.5 12L14.3 14.3L12 21.5L9.7 14.3L2.5 12L9.7 9.7Z"/></svg>'
 const STUDIO_ICON = '<svg class="welcome-btn-icon welcome-btn-orbit" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.2"/><ellipse cx="12" cy="12" rx="10" ry="3.8" transform="rotate(-24 12 12)"/></svg>'
 

@@ -34,7 +34,12 @@ try {
     await page.keyboard.press('Escape')
     await waitForState(page, 'Welcome closed', () => !document.querySelector('dialog.lobby-sheet[open]'), undefined, 30)
     await page.locator('.lobby-gear-dock .lobby-gear').focus()
-  } else assert.ok(await reach('Settings'), 'Tab reaches the Settings button beside the sheet')
+  } else {
+    assert.ok(await reach('Keep Mira'), 'Tab reaches the Keep Mira button beside the sheet')
+    await page.keyboard.press('Enter')
+    await waitForState(page, 'Keep Mira morphed in place of Welcome', () => !!document.querySelector('dialog.lobby-sheet-keep[open]') && !document.querySelector('dialog.lobby-sheet-about[open]') && window.mira.shell.galaxy.liftShown === 1, undefined, 30)
+    assert.ok(await reach('Settings'), 'Tab reaches the Settings button beside Keep Mira')
+  }
   await page.keyboard.press('Enter')
   await waitForState(page, 'the settings card in place of Welcome, the name back down', () => !!document.querySelector('#lobby-settings') && !document.querySelector('dialog.lobby-sheet[open]') && window.mira.shell.galaxy.liftShown === 0, undefined, 30)
   assert.ok(await page.evaluate(() => document.activeElement?.closest('#lobby-settings') !== null), 'focus inside the settings card')
@@ -69,7 +74,12 @@ for (const [engine, touch] of [[chromium, false], [webkit, true]]) {
     const page = await b.newPage({ viewport: touch ? { width: 390, height: 844 } : { width: 1440, height: 900 }, hasTouch: touch })
     await page.goto(`${process.env.MIRA_URL ?? 'http://127.0.0.1:5187/'}?room=lobby-sheets-ring-${Date.now()}`)
     await waitForState(page, 'the settled lobby', () => document.documentElement.dataset.boot === 'done' && !window.mira?.shell?.galaxy?.opening && !document.documentElement.dataset.opening, undefined, 120)
-    const sheets = [['Welcome', '.lobby-gear-dock .lobby-about', 'dialog.lobby-sheet-about .lobby-sheet-close'], ['Updates', '.lobby-version', 'dialog.lobby-sheet-updates .lobby-sheet-close'], ['Settings', '.lobby-gear', '.lobby-settings-close']]
+    const sheets = [
+      ['Welcome', '.lobby-gear-dock .lobby-about', 'dialog.lobby-sheet-about .lobby-sheet-close'],
+      ['Keep Mira', '.lobby-gear-dock .lobby-keep', 'dialog.lobby-sheet-keep .lobby-sheet-close'],
+      ['Updates', '.lobby-version', 'dialog.lobby-sheet-updates .lobby-sheet-close'],
+      ['Settings', '.lobby-gear', '.lobby-settings-close'],
+    ]
     const ringed = close => page.evaluate(sel => { const x = document.querySelector(sel), s = x && getComputedStyle(x); return { focused: document.activeElement === x, ring: !!x && x.matches(':focus-visible') && s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 && s.outlineColor !== 'rgba(0, 0, 0, 0)' } }, close)
     const closed = () => waitForState(page, 'nothing open', () => !document.querySelector('dialog.lobby-sheet[open]') && !document.querySelector('#lobby-settings:not([hidden])'), undefined, 10)
     const tag = engine === chromium ? 'chrome, mouse' : 'webkit, touch'

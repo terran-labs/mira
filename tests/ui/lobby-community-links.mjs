@@ -69,7 +69,7 @@ async function waitForLobby(page, address) {
     const targets = document.querySelectorAll(
       '.lobby-version-dock button, .lobby-community a, .lobby-gear-dock > button',
     )
-    return targets.length === 6 && [...targets].every(target => {
+    return targets.length === 7 && [...targets].every(target => {
       for (let element = target; element; element = element.parentElement) {
         const style = getComputedStyle(element)
         if (element.hidden || element.inert || style.visibility !== 'visible' || Number(style.opacity) !== 1) return false

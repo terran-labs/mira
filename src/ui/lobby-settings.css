@@ -174,7 +174,7 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
   /* The stack takes only the height it needs. */
   .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-cards { flex: 0 1 auto; }
   /* The same stack as on a desktop, narrower and tighter to the corner. */
-  .lobby-gear-dock { width: 128px; gap: 6px; right: max(10px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); }
+  .lobby-gear-dock { width: 136px; gap: 6px; right: max(10px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); }
   .mira-shell.exploration-ui .lobby-version-dock .lobby-version { font-size: 11px; letter-spacing: .06em; }
 }
 @media (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
@@ -192,7 +192,7 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
    2026: "the settings and welcome button should continue to stack vertically in the lower right").
    The links dock at the lower left (version, GitHub, Discord, terranlabs.com) takes up to 220 px;
    where the screen is too narrow for both side by side, the stack stands above its 88 px. */
-@media (max-width: 373px) and (orientation: portrait) {
+@media (max-width: 381px) and (orientation: portrait) {
   .lobby-gear-dock:not(.is-beside-sheet) { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 84px); }
 }
 /* Back from an open sheet, the stack fades in where it stands; it never slides there. */
@@ -204,11 +204,11 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
    pressed (.is-current, glass.css), the others switch to theirs. A phone held upright has no room
    beside it: a row of three under it. */
 dialog.lobby-sheet .lobby-gear-dock { z-index: 2; }
-/* Welcome and Updates on a small screen (the sheets' own phone layout): the buttons step out and
-   the X is the way back (the owner, 26 and 28 November 2026). Hidden, they take no tap and no
+/* Welcome, Updates and Keep Mira on a small screen (the sheets' own phone layout): the buttons step
+   out and the X is the way back (the owner, 26 and 28 November 2026). Hidden, they take no tap and no
    focus, and the sheet takes their room (LobbySheet.frame). */
 @media (max-width: 600px), (max-height: 500px) {
-  dialog:is(.lobby-sheet-about, .lobby-sheet-updates) .lobby-gear-dock.is-beside-sheet { visibility: hidden; opacity: 0; pointer-events: none; }
+  dialog:is(.lobby-sheet-about, .lobby-sheet-updates, .lobby-sheet-keep) .lobby-gear-dock.is-beside-sheet { visibility: hidden; opacity: 0; pointer-events: none; }
 }
 @media (max-width: 600px) and (orientation: portrait) {
   /* Centred under the sheet, each as wide as a third of the row would be (the owner, 25 November

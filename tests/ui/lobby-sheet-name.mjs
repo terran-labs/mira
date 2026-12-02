@@ -51,7 +51,7 @@ try {
     await page.goto(`${base}?room=lobby-sheet-name-${Date.now()}`)
     await arrived(page); await page.waitForTimeout(1200)
     const phone = options.viewport.width <= 600 || options.viewport.height <= 500
-    for (const sheet of ['updatesSheet', 'aboutSheet']) {
+    for (const sheet of ['updatesSheet', 'aboutSheet', 'keepSheet']) {
       // Swipe up over the galaxy until the name is off the top of the screen.
       const c = await page.locator('.galaxy-canvas').boundingBox()
       await page.mouse.move(c.x + c.width * 0.5, c.y + c.height * 0.2); await page.mouse.down()

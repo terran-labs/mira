@@ -32,7 +32,7 @@ void main() {
 }`
 // Settings owns one surface. The other sheets are text directly over the galaxy.
 const surfaces = '.lobby-gear-dock > button, .lobby-sheet[open] button, #lobby-settings, .update-banner'
-const plain = '.lobby-version, .card-close, .galaxy-label, .saved-world-moon, #lobby-settings button, .update-banner button, .welcome-ring-arrow, .welcome-ring-dot, .update-day-toggle, .update-release-toggle, .lobby-sheet button:has(img, video)'
+const plain = '.lobby-version, .card-close, .galaxy-label, .saved-world-moon, #lobby-settings button, .update-banner button, .welcome-ring-arrow, .welcome-ring-dot, .update-day-toggle, .update-release-toggle, .keep-tab, .keep-action-btn, .keep-copy-btn, .lobby-sheet button:has(img, video)'
 type Shape = { el: HTMLElement; x: number; y: number; w: number; h: number; radius: number; alpha: number; clip?: DOMRect; panel: boolean; pressed: boolean }
 
 /** Render after the galaxy and logo. The scene is already display-encoded.

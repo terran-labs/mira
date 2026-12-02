@@ -95,6 +95,8 @@ export function gearPath(teeth = 8, outer = 10.5, inner = 8, hub = 3.4): string 
 
 /** Welcome: an open book, a guide to the game. */
 export const WELCOME_ICON = 'M12 6.6C10 5.3 7 4.9 3.6 5.3V18.4C7 18 10 18.4 12 19.7C14 18.4 17 18 20.4 18.4V5.3C17 4.9 14 5.3 12 6.6ZM12 6.6V19.7'
+/** Keep Mira: an outline heart for pinning the app and joining the newsletter. */
+export const HEART_ICON = 'M12 20.3C11.6 20.3 4 15.1 4 9.2C4 6.5 6.1 4.5 8.6 4.5C10.2 4.5 11.4 5.3 12 6.5C12.6 5.3 13.8 4.5 15.4 4.5C17.9 4.5 20 6.5 20 9.2C20 15.1 12.4 20.3 12 20.3Z'
 /**
  * One of the lobby's three buttons: a small icon at its left edge and its word, in the game's
  * one glass button style (.liquid-glass, glass.css). Its layout is lobby-settings.css.
@@ -140,6 +142,8 @@ export class LobbySettings {
   readonly version = document.createElement('button')
   /** Welcome, under Settings. The shell wires its click to its sheet. */
   readonly about = document.createElement('button')
+  /** Keep Mira, under Welcome. The shell wires its click to the install and newsletter sheet. */
+  readonly keep = document.createElement('button')
   /** Holds the panel and its tooltip; attached to the page only while open. */
   private readonly host = document.createElement('div')
   private readonly inspector: Inspector
@@ -162,11 +166,13 @@ export class LobbySettings {
     // lower left (the owner, 21 November 2026: a button for it only duplicated the version).
     controlButton(this.gear, 'lobby-gear', 'Settings', gearPath())
     controlButton(this.about, 'lobby-about', 'Welcome', WELCOME_ICON)
+    controlButton(this.keep, 'lobby-keep', 'Keep Mira', HEART_ICON)
     this.about.setAttribute('aria-haspopup', 'dialog')
+    this.keep.setAttribute('aria-haspopup', 'dialog')
     this.gear.setAttribute('aria-expanded', 'false'); this.gear.setAttribute('aria-controls', 'lobby-settings')
     this.version.type = 'button'; this.version.className = 'lobby-version'; this.version.dataset.lobbyVersion = ''
     this.version.textContent = label; this.version.title = `Version ${label}: what is new`; this.version.setAttribute('aria-label', `Version ${label}, open Updates`); this.version.setAttribute('aria-haspopup', 'dialog')
-    this.dock.append(this.gear, this.about)
+    this.dock.append(this.gear, this.about, this.keep)
     // The version and community links share the lower-left dock.
     this.versionDock.className = 'lobby-version-dock'; this.versionDock.append(communityNav(this.version))
 

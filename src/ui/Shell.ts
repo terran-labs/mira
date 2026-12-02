@@ -76,6 +76,7 @@ import type { ParamPanel } from './ParamPanel'
 import { MatchHud, type MatchState } from './MatchHud'
 import { aboutHtml, fillUpdates, githubReleasesHtml, showAboutTab, updatesSheetHtml, type AboutTab } from './updates/about'
 import { mountWelcome, WELCOME_WIDTH, type Welcome } from './welcome/welcome'
+import { KEEP_WIDTH, mountKeep, type KeepView } from './keep/keep'
 import { LobbySheet } from './LobbySheet'
 import { UpdateNotice } from './updates/UpdateNotice'
 import { rollPlayerName } from './data/names'
@@ -593,6 +594,7 @@ export class Shell implements System {
       const dock = this.lobbySettings.dock
       this.element.querySelector('.galaxy-ui')!.append(dock); dock.classList.remove('is-beside-sheet')
       this.lobbySettings.about.classList.remove('is-current'); this.lobbySettings.about.removeAttribute('aria-current')
+      this.lobbySettings.keep.classList.remove('is-current'); this.lobbySettings.keep.removeAttribute('aria-current')
       if (this.galaxy) { this.galaxy.markLift = 0; this.galaxy.worlds = 1 }
       if (this.galaxy && this.panels.active === 'index' && !this.playing) this.galaxy.backdrop = 1
     }
@@ -602,6 +604,7 @@ export class Shell implements System {
     const following = () => !!this.galaxy && this.galaxy.liftShown !== (this.galaxy.markLift > 0 ? 1 : 0)
     // The Welcome guide's content (src/ui/welcome): mounted on first open, its images loading on each.
     this.aboutSheet = new LobbySheet(this.element, { name: 'about', title: 'Welcome to Mira', width: WELCOME_WIDTH, bleed: true, edges, following, home: () => this.lobbySettings.about, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyWelcome = mountWelcome(body, { where: 'lobby' }) }, opened: () => this.lobbyWelcome?.opened() })
+    this.keepSheet = new LobbySheet(this.element, { name: 'keep', title: 'Keep Mira', width: KEEP_WIDTH, edges, following, home: () => this.lobbySettings.keep, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyKeep = mountKeep(body) }, opened: () => this.lobbyKeep?.refresh() })
     this.updatesSheet = new LobbySheet(this.element, {
       name: 'updates', title: 'Updates', edges, following, home: () => this.lobbySettings.version, closed, cue: () => this.audio.cue('click'),
       fill: (body, panel) => {
@@ -615,6 +618,7 @@ export class Shell implements System {
       },
     })
     this.lobbySettings.about.addEventListener('click', () => this.openLobbySheet(this.aboutSheet), { signal })
+    this.lobbySettings.keep.addEventListener('click', () => this.openLobbySheet(this.keepSheet), { signal })
     // Settings opens its own right-hand card (LobbySettings handles its button).
     // The top row (the owner, 17 November 2026): exactly three controls, side by side with no
     // plate around them, sized like a card's title row so the row reads as the first of the
@@ -894,17 +898,21 @@ export class Shell implements System {
   }
   /** The lobby's About sheet, as its icon opens it. */
   showLobbyAbout(): void { this.openLobbySheet(this.aboutSheet) }
+  /** The lobby's Keep Mira sheet for PWA pinning and newsletter signup. */
+  showLobbyKeep(): void { this.openLobbySheet(this.keepSheet) }
   private readonly aboutSheet: LobbySheet
+  private readonly keepSheet: LobbySheet
   private lobbyWelcome?: Welcome
+  private lobbyKeep?: KeepView
   private readonly playWelcome: Welcome
   private readonly updatesSheet: LobbySheet
-  private get lobbySheets(): LobbySheet[] { return [this.aboutSheet, this.updatesSheet] }
+  private get lobbySheets(): LobbySheet[] { return [this.aboutSheet, this.keepSheet, this.updatesSheet] }
   /** One lobby sheet at a time, over the galaxy; the settings card closes first. */
   private openLobbySheet(sheet: LobbySheet): void {
     if (this.playing) return
     // Its own button again: close it, as the gear always has.
     if (sheet.isOpen) { sheet.close(); return }
-    const home = sheet === this.aboutSheet ? this.lobbySettings.about : this.lobbySettings.version
+    const home = sheet === this.aboutSheet ? this.lobbySettings.about : sheet === this.keepSheet ? this.lobbySettings.keep : this.lobbySettings.version
     this.lobbySettings.close(false)
     const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body && !document.activeElement.closest('dialog.lobby-sheet') ? document.activeElement : home
     // Another sheet already up: it hands over and this one takes its place, so the panel stays
@@ -915,12 +923,14 @@ export class Shell implements System {
     // Wherever the player had swiped, the view eases to where the name reads well, so it stands
     // over the sheet and is already in place when the sheet closes (Galaxy.frameName).
     if (this.galaxy) { this.galaxy.backdrop = SHEET_BACKDROP; this.galaxy.markLift = 1; this.galaxy.worlds = 0; this.galaxy.frameName() }
-    // The three buttons stay beside the open sheet, above its backdrop, to switch between them;
+    // The right-hand buttons stay beside the open sheet, above its backdrop, to switch between them;
     // the open one is marked.
     const dock = this.lobbySettings.dock
     sheet.element.append(dock); dock.classList.add('is-beside-sheet')
     const about = this.lobbySettings.about, isAbout = sheet === this.aboutSheet
     about.classList.toggle('is-current', isAbout); if (isAbout) about.setAttribute('aria-current', 'true'); else about.removeAttribute('aria-current')
+    const keep = this.lobbySettings.keep, isKeep = sheet === this.keepSheet
+    keep.classList.toggle('is-current', isKeep); if (isKeep) keep.setAttribute('aria-current', 'true'); else keep.removeAttribute('aria-current')
     sheet.open(opener, !!current)
   }
   openAbout(tab?: AboutTab): void {
@@ -3537,7 +3547,7 @@ export class Shell implements System {
   }
   dispose(): void {
     this.sessionChatUnsubscribe?.()
-    this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
 }

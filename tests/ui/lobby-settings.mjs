@@ -42,8 +42,8 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     const gearBox = await gear.boundingBox()
     assert.ok(gearBox.width >= 44 && gearBox.height >= 44, `${mode}: gear is a 44 px target`)
     assert.equal(await page.locator('.galaxy-links [data-goto=settings]').count(), 0, `${mode}: no SETTINGS text button`)
-    // Settings above Welcome (the owner, 20 November 2026), and no Updates button: the version opens it.
-    assert.deepEqual(await page.$$eval('.lobby-gear-dock .lobby-control', (bs) => bs.map((b) => b.textContent.trim())), ['Settings', 'Welcome'], `${mode}: Settings above Welcome, no Updates button`)
+    // Settings above Welcome and Keep Mira (the owner, 20 November 2026), and no Updates button: the version opens it.
+    assert.deepEqual(await page.$$eval('.lobby-gear-dock .lobby-control', (bs) => bs.map((b) => b.textContent.trim())), ['Settings', 'Welcome', 'Keep Mira'], `${mode}: Settings above Welcome and Keep Mira, no Updates button`)
     const version = page.locator('[data-lobby-version]')
     // The version is plain text: no card, no glass, no fill behind it.
     assert.deepEqual(await version.evaluate((el) => ({ glass: el.classList.contains('liquid-glass'), fill: getComputedStyle(el).backgroundColor })), { glass: false, fill: 'rgba(0, 0, 0, 0)' }, `${mode}: version has no card`)
@@ -95,7 +95,7 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
       }
       return { normal, nested, lowest: toggle(root, 'data-gfx', '0'), shed: toggle(shell, 'data-ui-frost', 'off'), driveShed: toggle(root, 'data-drive-glass', 'shed') }
     })
-    assert.equal(panelFilters.normal, 'none', `${mode}: Flat Settings card has no backdrop filter at full quality`)
+    assert.match(panelFilters.normal, /blur\(/, `${mode}: Flat Settings card carries backdrop frost at full quality`)
     assert.ok(panelFilters.nested.every(value => value === 'none'), `${mode}: Flat Settings controls carry no additional filter`)
     assert.deepEqual([panelFilters.lowest, panelFilters.shed, panelFilters.driveShed], ['none', 'none', 'none'])
     await page.screenshot({ path: `${out}/${mode}-flat-settings.png` })
