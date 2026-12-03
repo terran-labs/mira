@@ -149,7 +149,7 @@ export class ChatCard {
         <form class="chat-form" autocomplete="off">
           <textarea class="chat-field" rows="1" enterkeyhint="send" autocomplete="off" autocorrect="on" spellcheck="true" aria-label="Chat" placeholder="Say something nice" maxlength="${MAX_CHAT_LENGTH}"></textarea>
           <textarea class="chat-measure" rows="1" aria-hidden="true" tabindex="-1" readonly></textarea>
-          <button type="submit" class="chat-send">Send</button>
+          <button type="submit" class="chat-send" disabled>Send</button>
         </form>
       </div>
       <div class="chat-pane chat-pane-voice" id="chat-panel-voice" role="tabpanel" aria-labelledby="chat-tab-voice" data-scroll-header-body hidden></div>`
@@ -174,12 +174,12 @@ export class ChatCard {
       <button type="button" class="wi-head-toggle" data-wi="toggle" aria-expanded="false">
         <h3>Chat</h3>
         <span class="wi-sum"></span>
-        <span class="wi-chev" aria-hidden="true"></span>
       </button>
       <div class="chat-tabs wi-seg" role="tablist" aria-label="Chat sections" hidden>
         <button type="button" role="tab" class="chat-tab is-on" id="chat-tab-messages" data-chat-tab="messages" aria-selected="true" aria-controls="chat-panel-messages" tabindex="0">Messages<span class="chat-tab-count" hidden></span></button>
         <button type="button" role="tab" class="chat-tab" id="chat-tab-voice" data-chat-tab="voice" aria-selected="false" aria-controls="chat-panel-voice" tabindex="-1">Voice<span class="chat-tab-dot" aria-hidden="true"></span></button>
-      </div>`
+      </div>
+      <span class="wi-chev" aria-hidden="true"></span>`
     oldHead.replaceWith(head)
     this.headToggle = head.querySelector<HTMLButtonElement>('.wi-head-toggle')!
     this.headToggle.setAttribute('aria-expanded', String(this.card.classList.contains('is-open')))
@@ -190,7 +190,9 @@ export class ChatCard {
 
     const signal = this.abort.signal
     head.addEventListener('click', (e) => {
-      if (e.target === head) this.headToggle.click()
+      const target = e.target as Element | null
+      if (!target || target.closest('.chat-tabs, .wi-head-toggle')) return
+      this.headToggle.click()
     }, { signal })
     this.tabsBar.addEventListener('click', (e) => {
       e.stopPropagation()
@@ -222,9 +224,9 @@ export class ChatCard {
       this.shiftReturn = false
       this.followKeyboard(false)
     }, { signal })
-    this.field.addEventListener('input', () => this.resizeComposer(), { signal })
+    this.field.addEventListener('input', () => { this.resizeComposer(); this.syncSend() }, { signal })
     this.field.addEventListener('compositionstart', () => { this.composing = true }, { signal })
-    this.field.addEventListener('compositionend', () => { this.composing = false; this.resizeComposer() }, { signal })
+    this.field.addEventListener('compositionend', () => { this.composing = false; this.resizeComposer(); this.syncSend() }, { signal })
     this.field.addEventListener('keydown', (e) => {
       // The field owns the draft keys, including Enter and the game shortcuts.
       e.stopPropagation()
@@ -294,6 +296,7 @@ export class ChatCard {
     this.stripTimer = setInterval(() => this.fadeStrip(), 1000)
     this.syncHand()
     this.syncTabs()
+    this.syncSend()
     this.redraw()
     this.onShown()
   }
@@ -700,12 +703,16 @@ export class ChatCard {
     item.focus()
   }
 
+  private syncSend(): void {
+    this.send.disabled = !this.options.channel.canSend().ok || !this.field.value.trim()
+  }
+
   private syncStatus(): void {
     const can = this.options.channel.canSend()
     this.status.hidden = can.ok
     this.status.textContent = can.ok ? '' : can.why
     this.field.disabled = !can.ok
-    this.send.disabled = !can.ok
+    this.syncSend()
   }
 
   private syncHand(): void {

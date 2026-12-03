@@ -31,12 +31,42 @@ html[data-gfx="0"] .mira-shell[data-glass] .wi-glass { -webkit-backdrop-filter: 
 .mira-shell .wi-top { padding: 10px; display: grid; gap: 8px; flex: none; }
 .mira-shell .world-inspector .wi-search { width: 100%; min-height: 36px; padding: 6px 12px; border-radius: 10px; border: 1px solid rgb(255 255 255 / .14); background: rgb(0 0 0 / .28); color: var(--s3-ink); font: 400 15px 'Barlow', sans-serif; }
 .mira-shell .world-inspector .wi-search:focus { outline: none; border-color: var(--s3-accent-2); box-shadow: 0 0 0 3px rgb(130 130 130 / .25); }
+@keyframes wi-search-active-pulse {
+  0%, 100% {
+    outline-color: rgb(255 208 122 / .42);
+    outline-width: 2px;
+    border-color: rgb(255 208 122 / .45);
+    box-shadow: 0 0 0 1px rgb(255 208 122 / .2), 0 0 8px rgb(255 208 122 / .16);
+  }
+  50% {
+    outline-color: rgb(255 224 164 / .98);
+    outline-width: 2.5px;
+    border-color: rgb(255 224 164 / .95);
+    box-shadow: 0 0 0 2px rgb(255 224 164 / .36), 0 0 16px rgb(255 216 140 / .36);
+  }
+}
+.mira-shell .world-inspector.is-searching .wi-search,
+.mira-shell .world-inspector .wi-search.is-active {
+  outline: 2px solid rgb(255 220 152 / .85);
+  outline-offset: -1px;
+  border-color: rgb(255 220 152 / .85);
+  animation: wi-search-active-pulse 3.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mira-shell .world-inspector.is-searching .wi-search,
+  .mira-shell .world-inspector .wi-search.is-active {
+    animation: none;
+    outline: 2px solid rgb(255 220 152 / .95);
+    border-color: rgb(255 220 152 / .95);
+    box-shadow: 0 0 0 2px rgb(255 220 152 / .3);
+  }
+}
 .mira-shell .wi-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 /* The inspector's own small buttons: quieter than the lobby's glass buttons. */
 .mira-shell .world-inspector .wi-actions button, .mira-shell .world-inspector .wi-switch button, .mira-shell .world-inspector .wi-seg button { all: unset; box-sizing: border-box; cursor: pointer; padding: 5px 12px; border-radius: 999px; font: 500 13px/1.3 'Barlow', sans-serif; color: var(--s3-ink); background: rgb(255 255 255 / .1); box-shadow: inset 0 0 0 .5px rgb(255 255 255 / .22); transition: background .15s, color .15s; }
 .mira-shell .world-inspector .wi-actions button:is(:hover, .mira-shell :focus-visible), .mira-shell .world-inspector .wi-switch button:is(:hover, .mira-shell :focus-visible), .mira-shell .world-inspector .wi-seg button:is(:hover, .mira-shell :focus-visible) { background: rgb(255 255 255 / .2); }
 .mira-shell .world-inspector button:focus-visible, .mira-shell .world-inspector summary:focus-visible, .mira-shell .world-inspector input:focus-visible { outline: 2px solid var(--s3-accent-2); outline-offset: 2px; }
-.mira-shell .world-inspector .wi-actions [data-wi="copy-world"], .mira-shell .world-inspector .is-on { background: linear-gradient(#696969, #4a4a4a); box-shadow: inset 0 0 0 .5px rgb(200 200 200 / .5); color: #fff; }
+.mira-shell .world-inspector .is-on { background: linear-gradient(#696969, #4a4a4a); box-shadow: inset 0 0 0 .5px rgb(200 200 200 / .5); color: #fff; }
 .mira-shell .world-inspector .is-warning { background: rgb(255 170 90 / .28); color: #ffd9b0; }
 .mira-shell .world-inspector button:disabled { opacity: .4; cursor: default; }
 

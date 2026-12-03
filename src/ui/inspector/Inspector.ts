@@ -51,9 +51,11 @@ const CHECK_PATH = 'M3 8.5l3 3 7-7'
 const GLYPH = (d: string) => `<svg class="wi-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`
 const jsonGlyph = (d: string) => `<svg class="wi-json-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`
 const WORLD_ACTIONS = `<div class="wi-world-actions" role="group" aria-label="World actions">`
-  + `<button type="button" class="panel-action" data-wi="copy-world" aria-label="Copy world">${GLYPH(COPY_PATH)}<span>Copy</span></button>`
-  + `<button type="button" class="panel-action" data-wi="paste-world" aria-label="Paste world">${GLYPH(APPLY_PATH)}<span>Paste</span></button>`
-  + `<button type="button" data-wi="reset" class="wi-reset" aria-label="Reset world to defaults">${GLYPH('M3 8a5 5 0 1 0 1.5-3.6M3 2.5V5h2.5')}<span>Reset</span></button></div>`
+  + `<div class="wi-json-actions">`
+  + `<button type="button" class="panel-action wi-json-btn" data-wi="copy-world" aria-label="Copy world as JSON" data-tip="Copy world as JSON">${jsonGlyph(COPY_PATH)}</button>`
+  + `<button type="button" class="panel-action wi-json-btn" data-wi="paste-world" aria-label="Paste world from JSON" data-tip="Paste world from JSON">${jsonGlyph(APPLY_PATH)}</button>`
+  + `</div>`
+  + `<button type="button" data-wi="reset" class="panel-action wi-reset" aria-label="Reset world to defaults" data-tip="Reset world to defaults">${GLYPH('M3 8a5 5 0 1 0 1.5-3.6M3 2.5V5h2.5')}<span>Reset</span></button></div>`
 
 /**
  * Settings' own copy and paste, at the top of its registry sections like World's: your
@@ -61,8 +63,10 @@ const WORLD_ACTIONS = `<div class="wi-world-actions" role="group" aria-label="Wo
  * section has its own (resetControl).
  */
 const SETTINGS_ACTIONS = `<div class="wi-world-actions wi-settings-actions" role="group" aria-label="Settings actions">`
-  + `<button type="button" class="panel-action" data-wi="copy-section" aria-label="Copy these settings as JSON">${GLYPH(COPY_PATH)}<span>Copy</span></button>`
-  + `<button type="button" class="panel-action" data-wi="paste-section" aria-label="Paste settings from JSON">${GLYPH(APPLY_PATH)}<span>Paste</span></button></div>`
+  + `<div class="wi-json-actions">`
+  + `<button type="button" class="panel-action wi-json-btn" data-wi="copy-section" aria-label="Copy these settings as JSON" data-tip="Copy settings as JSON">${jsonGlyph(COPY_PATH)}</button>`
+  + `<button type="button" class="panel-action wi-json-btn" data-wi="paste-section" aria-label="Paste settings from JSON" data-tip="Paste settings from JSON">${jsonGlyph(APPLY_PATH)}</button>`
+  + `</div></div>`
 
 export interface InspectorOptions {
   /** One line for a closed card, for example "Alpine · Harimos". Empty hides it. */
@@ -1592,7 +1596,8 @@ export class Inspector {
   private search(query: string): void {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
     const key = words.join(' ')
-    if (key === this.lastWords && this.element.classList.contains('is-searching') === words.length > 0) return
+    const active = words.length > 0
+    if (key === this.lastWords && this.element.classList.contains('is-searching') === active) return
     this.lastWords = key
     // Toggle a dedicated class instead of `[hidden]` because WebKit invalidates `:has(... [hidden])` across the shell (~30 ms per row).
     const hide = (el: HTMLElement, hidden: boolean) => { if (el.classList.contains('is-search-hidden') !== hidden) el.classList.toggle('is-search-hidden', hidden) }
@@ -1600,8 +1605,9 @@ export class Inspector {
     const matches = (text: string) => words.every(word => text.includes(word))
     // A search opens whatever holds a match. Remember how things were, and put them back after.
     const cards = [...this.element.querySelectorAll<HTMLElement>('.wi-card')], folds = [...this.element.querySelectorAll<HTMLDetailsElement>('.wi-group')]
-    if (words.length && !this.beforeSearch) this.beforeSearch = { cards: cards.map(card => card.classList.contains('is-open')), folds: folds.map(fold => fold.open) }
-    this.element.classList.toggle('is-searching', words.length > 0)
+    if (active && !this.beforeSearch) this.beforeSearch = { cards: cards.map(card => card.classList.contains('is-open')), folds: folds.map(fold => fold.open) }
+    this.element.classList.toggle('is-searching', active)
+    this.element.querySelector<HTMLInputElement>('.wi-search')?.classList.toggle('is-active', active)
     let found = 0
     this.syncing = true
     try {
@@ -1662,8 +1668,16 @@ export class Inspector {
       case 'toggle': if (card) this.tap(card); break
       case 'show-gi': this.showGI(); break
       case 'save-world': this.options.onSaveWorld?.(); break
-      case 'copy-world': await this.copy(JSON.stringify(exportWorld(params.all().map(p => p.def as PropertyDef), valueOf), null, 2), 'This world'); break
-      case 'copy-section': if (section) await this.copy(JSON.stringify(exportSection(section, valueOf), null, 2), section.title); break
+      case 'copy-world':
+        if (await this.copy(JSON.stringify(exportWorld(params.all().map(p => p.def as PropertyDef), valueOf), null, 2), 'This world')) {
+          this.flashButton(button as HTMLButtonElement, 'done', jsonGlyph(COPY_PATH))
+        }
+        break
+      case 'copy-section':
+        if (section && await this.copy(JSON.stringify(exportSection(section, valueOf), null, 2), section.title)) {
+          this.flashButton(button as HTMLButtonElement, 'done', jsonGlyph(COPY_PATH))
+        }
+        break
       case 'paste-world': await this.sheet('Paste a world', null); break
       case 'paste-section': if (section) await this.sheet(`Paste into ${section.title}`, section.id); break
       case 'apply': this.apply(this.element.querySelector<HTMLTextAreaElement>('.wi-sheet textarea')!.value); break

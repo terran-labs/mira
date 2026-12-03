@@ -77,16 +77,22 @@
    when the card is open and the room offers voice. Closed, the tabs hide and .wi-sum holds the
    active choice along the right edge. */
 :root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card > .wi-head.chat-head {
-  display: flex; align-items: stretch; padding: 0; gap: 0; cursor: default;
+  display: flex; align-items: center; padding: 0 14px 0 0; gap: 10px; cursor: default;
 }
 html:root .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .wi-head.chat-head {
-  padding-right: 0;
+  padding-right: 56px;
 }
 :root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card > .wi-head.chat-head > .wi-head-toggle {
   all: unset; box-sizing: border-box; cursor: pointer;
-  display: grid; grid-template-columns: auto 1fr 14px; align-items: center; gap: 10px;
-  width: 100%; min-width: 0; min-height: var(--wi-head, 44px); padding: 0 14px;
+  display: flex; align-items: center; gap: 10px;
+  flex: 1 1 auto; min-width: 0; min-height: var(--wi-head, 44px); padding: 0 0 0 14px;
   border: 0; border-radius: 0; background: none; box-shadow: none; text-shadow: none; text-align: left;
+}
+:root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card > .wi-head.chat-head > .wi-head-toggle > .wi-sum {
+  margin-left: auto;
+}
+:root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card > .wi-head.chat-head > .wi-chev {
+  flex: none; pointer-events: none;
 }
 :root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card > .wi-head.chat-head > .wi-head-toggle:hover {
   border: 0; background: none; box-shadow: none;
@@ -97,28 +103,19 @@ html:root .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-ca
 :root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card > .wi-head.chat-head > .wi-head-toggle:focus-visible {
   outline: 2px solid white; outline-offset: -2px; border-radius: inherit;
 }
-html:root .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .wi-head.chat-head > .wi-head-toggle {
-  padding-right: 56px;
-}
 .mira-shell .world-inspector .wi-card[data-section="chat"].has-voice.is-open > .wi-head .wi-sum { display: none; }
 html:root .mira-shell.exploration-ui .world-inspector .wi-cards .wi-head.chat-head > .chat-tabs.wi-seg[hidden] { display: none; }
 html:root .mira-shell.exploration-ui .world-inspector .wi-cards .wi-head.chat-head > .chat-tabs.wi-seg:not([hidden]) {
-  position: absolute; right: 34px; top: 50%; translate: 0 -50%; z-index: 2;
+  position: static; translate: none; flex: none; z-index: 2;
   display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; margin: 0; padding: 0;
-}
-html:root .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .wi-head.chat-head > .chat-tabs.wi-seg:not([hidden]) {
-  right: 54px;
 }
 html:root .mira-shell.exploration-ui .world-inspector .wi-cards .wi-head.chat-head > .chat-tabs.wi-seg > button.chat-tab {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  height: 28px; min-height: 28px; min-width: 0; padding: 0 10px;
-  font-size: 12.5px; line-height: 1; border: 0;
+  height: 28px; min-height: 28px; min-width: 0; padding: 0 9px;
+  font-size: 12px; line-height: 1; border: 0;
 }
 html:root .mira-shell.exploration-ui .world-inspector .wi-cards .wi-head.chat-head > .chat-tabs.wi-seg > button.chat-tab::after {
   inset: -8px 0;
-}
-html:root .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .wi-head.chat-head > .chat-tabs.wi-seg > button.chat-tab {
-  padding: 0 9px; font-size: 12px;
 }
 .mira-shell .chat-tab-count {
   display: inline-flex; align-items: center; justify-content: center;
@@ -152,6 +149,7 @@ html:root .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-ca
   max-height: clamp(180px, 46vh, 380px); overflow-y: auto; overscroll-behavior: contain;
   scrollbar-width: thin; margin: 0 -6px; padding: 8px 6px 6px;
 }
+.chat-pane-voice > * { flex: none; }
 .mira-shell .chat-pane-voice {
   --scroll-boundary-mask: none;
   -webkit-mask-image: var(--scroll-boundary-mask, none);
@@ -205,11 +203,24 @@ html:root .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-
    over bright and dark scenes and still reads as a prompt beside typed white text. */
 :root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form textarea.chat-field.chat-field::placeholder { color: rgb(255 255 255 / var(--chat-placeholder-alpha, .72)); opacity: 1; }
 :root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form textarea.chat-field.chat-field:focus-visible { outline: none; border-radius: var(--glass-control-radius, 24px); background: rgb(255 255 255 / .06); }
-:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send { min-height: 40px; padding: 0 18px; border: 1px solid transparent; border-radius: var(--glass-control-radius, 24px); background: rgb(255 255 255 / .2); color: #fff; font: 600 12px 'Barlow', sans-serif; letter-spacing: .06em; cursor: pointer; outline: 1px solid transparent; outline-offset: -1px; transition: background-color .18s, outline-color .18s; }
-:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:hover { background: rgb(255 255 255 / .28); outline: var(--control-hover-outline); }
-:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:active { background: rgb(255 255 255 / .34); }
+:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send {
+  min-height: 40px; padding: 0 18px; border: 1px solid rgb(255 255 255 / .22); border-radius: var(--glass-control-radius, 24px);
+  background: rgb(255 255 255 / .22); color: #fff; font: 600 12px 'Barlow', sans-serif; letter-spacing: .06em;
+  cursor: pointer; outline: 1px solid transparent; outline-offset: -1px;
+  transition: background-color .18s, border-color .18s, color .18s, opacity .18s, outline-color .18s;
+}
+:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:not(:disabled):hover {
+  background: rgb(255 255 255 / .3); border-color: rgb(255 255 255 / .45); outline: var(--control-hover-outline);
+}
+:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:not(:disabled):active { background: rgb(255 255 255 / .36); }
 :root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:focus-visible { outline: 2px solid white; outline-offset: 1px; }
-:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:disabled { background: rgb(255 255 255 / .1); }
+:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:disabled {
+  background: rgb(255 255 255 / .05); border-color: rgb(255 255 255 / .12); color: rgb(255 255 255 / .42);
+  opacity: .55; cursor: default; outline-color: transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send { transition: none; }
+}
 /* Drafts grow without a layout animation. Long drafts scroll in the field. */
 :root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form.is-multiline { flex-direction: column; align-items: stretch; }
 :root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form.is-multiline textarea.chat-field.chat-field {

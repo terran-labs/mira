@@ -149,7 +149,7 @@ class FakeElement {
   blur() { if (this.doc.activeElement === this) this.doc.activeElement = null }
   scrollIntoView() {}
   getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 } }
-  requestSubmit() {}
+  requestSubmit() { this.dispatchEvent({ type: 'submit', target: this, bubbles: true, cancelable: true }) }
 
   addEventListener(type: string, fn: (e: any) => void, opts?: boolean | { capture?: boolean; signal?: AbortSignal }) {
     const capture = typeof opts === 'boolean' ? opts : Boolean(opts?.capture)
@@ -414,12 +414,14 @@ describe('ChatCard Messages / Voice tabs', () => {
     }
 
     let seq = 1
+    let isConnected = true
+    const sent: string[] = []
     const channel = new ChatChannel({
       selfId: () => 1,
       nameOf: (id) => (id === 1 ? 'You' : 'Ann'),
       colorOf: () => '#ff8800',
-      connected: () => true,
-      send: () => {},
+      connected: () => isConnected,
+      send: (msg) => { sent.push(msg.text) },
     })
 
     const chat = new ChatCard(host, {
@@ -432,7 +434,7 @@ describe('ChatCard Messages / Voice tabs', () => {
       channel.receive({ type: 'chat', from, text, t: seq++ })
     }
 
-    return { doc, chat, card: cardEl, summaryFn, setCardOpen, receive, refits, showCalls, setPanels: (on: boolean) => { panelsShowing = on; notifyOpenChange() } }
+    return { doc, chat, card: cardEl, summaryFn, setCardOpen, receive, sent, setConnected: (ok: boolean) => { isConnected = ok }, refits, showCalls, setPanels: (on: boolean) => { panelsShowing = on; notifyOpenChange() } }
   }
 
   it('builds a non-nested header toggle + tablist, hides tabs without voice, and exposes search aliases', () => {
@@ -599,6 +601,51 @@ describe('ChatCard Messages / Voice tabs', () => {
     tabs.dispatchEvent({ type: 'keydown', key: 'Home', target: voiceTab })
     expect(doc.activeElement).toBe(msgTab)
     expect(chat.currentTab).toBe('messages')
+    chat.dispose()
+  })
+
+  it('keeps the Send button disabled until non-whitespace text is entered and resets after sending (#171)', () => {
+    const { chat, card, setCardOpen, sent, setConnected } = setup()
+    const field = card.querySelector('.chat-field')!
+    const send = card.querySelector('.chat-send')!
+    const form = card.querySelector('.chat-form')!
+
+    // Disabled initially when empty.
+    expect(send.disabled).toBe(true)
+
+    setCardOpen(true)
+    expect(send.disabled).toBe(true)
+
+    // Whitespace-only text keeps Send disabled.
+    field.value = '   \n\t  '
+    field.dispatchEvent({ type: 'input' })
+    expect(send.disabled).toBe(true)
+
+    // Non-whitespace text enables Send immediately.
+    field.value = 'hello crater'
+    field.dispatchEvent({ type: 'input' })
+    expect(send.disabled).toBe(false)
+
+    // Clearing back to whitespace disables Send again.
+    field.value = '   '
+    field.dispatchEvent({ type: 'input' })
+    expect(send.disabled).toBe(true)
+
+    // Submitting valid text sends it, clears the field, and resets Send to disabled.
+    field.value = 'ready to launch'
+    field.dispatchEvent({ type: 'input' })
+    expect(send.disabled).toBe(false)
+    form.requestSubmit()
+    expect(sent).toEqual(['ready to launch'])
+    expect(field.value).toBe('')
+    expect(send.disabled).toBe(true)
+
+    // Disconnected channel keeps Send disabled even with draft text.
+    setConnected(false)
+    field.value = 'offline draft'
+    field.dispatchEvent({ type: 'input' })
+    expect(send.disabled).toBe(true)
+
     chat.dispose()
   })
 })
