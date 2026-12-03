@@ -72,14 +72,23 @@ try {
       await page.goto(`${url}?room=${room}${path === 'autoplay' ? '&planet=badlands&seed=7&autoplay=1' : ''}`, { waitUntil: 'load', timeout: 180000 })
       if (path === 'descent') {
         await page.waitForFunction(() => window.mira?.shell && document.documentElement.dataset.boot !== 'loading' && window.mira.shell.galaxy?.live, null, { timeout: 180000, polling: 100 })
-        await page.waitForTimeout(3000)
+        await page.waitForFunction(world => {
+          const g = window.mira?.shell?.galaxy
+          if (!g?.live || g.opening) return false
+          const current = window.mira.planets.currentPlanet().id
+          const chips = [...document.querySelectorAll('.galaxy-label[data-world]')]
+            .filter(c => !c.disabled && c.dataset.world !== current && !c.dataset.world.includes('~') && c.dataset.world !== 'custom')
+          return chips.some(c => c.dataset.world === world) || chips.length > 0
+        }, diveWorld, { timeout: 60000, polling: 100 })
         phase = 'entry'
         await page.evaluate(world => {
           const current = window.mira.planets.currentPlanet().id
           // Badlands, as autoplay uses: textured ground, so the picture-change test means
           // something (flat desert sand fills both frames and changed as little as 18%).
-          const chips = [...document.querySelectorAll('.galaxy-label[data-world]')].filter(c => c.dataset.world !== current && !c.dataset.world.includes('~') && c.dataset.world !== 'custom')
+          const chips = [...document.querySelectorAll('.galaxy-label[data-world]')]
+            .filter(c => !c.disabled && c.dataset.world !== current && !c.dataset.world.includes('~') && c.dataset.world !== 'custom')
           const chip = chips.find(c => c.dataset.world === world) ?? chips[0]
+          if (!chip) throw new Error(`No enabled galaxy label chip found for ${world}`)
           chip.click()
         }, diveWorld)
       }

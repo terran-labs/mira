@@ -89,7 +89,13 @@ for (const mode of ['desktop', 'phone']) {
     })
     await page.waitForTimeout(100)
     await field.fill('')
-    await page.evaluate(() => { document.querySelector('.chat-log').scrollTop = 0 })
+    await settled(page)
+    await page.evaluate(() => {
+      const log = document.querySelector('.chat-log')
+      log.dispatchEvent(new WheelEvent('wheel', { deltaY: -400 }))
+      log.scrollTop = 0
+      log.dispatchEvent(new Event('scroll'))
+    })
     await page.waitForTimeout(150)
     assert.equal(await chatHead.evaluate(el => el.style.getPropertyValue('--scroll-rule-opacity')), '', `${mode}: header rule hidden at top of Messages`)
     await page.screenshot({ path: `${out}/${mode}-chat-messages-disabled.png`, animations: 'disabled' })
