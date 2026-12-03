@@ -36,6 +36,7 @@ import type { GroundNode, TerrainMaterial } from './material'
 import { phash2, pperlin } from './noise'
 import { distanceToPolyline } from './raster'
 import { archPierPositions } from './archLayout'
+import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
 import type { HeightSampler } from './sampler'
 
 // Registered in settings.ts, which has no renderer imports, so planet recipes, tests and
@@ -519,6 +520,16 @@ class Layer {
     O[s * 3 + 1] = y
     // Dry, gentle ground, off the roads.
     const wx = wrapCoord(x, data.size), wz = wrapCoord(z, data.size)
+    // Strictly exclude all groundcover inside every materialization pad and its staging apron.
+    let minPadDist = Infinity
+    const padClear2 = PAD_VEGETATION_CLEAR * PAD_VEGETATION_CLEAR
+    for (const sp of data.layout.spawns) {
+      const pdx = wrapDelta(wx, sp.x, data.size), pdz = wrapDelta(wz, sp.z, data.size)
+      const d2 = pdx * pdx + pdz * pdz
+      if (d2 < padClear2) return
+      const d = Math.sqrt(d2)
+      if (d < minPadDist) minPadDist = d
+    }
     const monument = data.monument
     if (monument) {
       const mr = monument.radius + 4
@@ -567,6 +578,11 @@ class Layer {
       const t = (road - TRACK_RUTS) / (TRACK_CLEAR - TRACK_RUTS)
       if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return
       roadScale = 0.55 + 0.45 * t
+    }
+    if (minPadDist < PAD_VEGETATION_FEATHER) {
+      const t = (minPadDist - PAD_VEGETATION_CLEAR) / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR)
+      if (unit(phash2(cx, cz, this.seed + 7, cells), 9) > t * t * (3 - 2 * t)) return
+      roadScale = Math.min(roadScale, 0.55 + 0.45 * t)
     }
     const g = this.ground
     g.x = x; g.z = z; g.y = y

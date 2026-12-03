@@ -2,9 +2,13 @@ import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { FLORA, type Ground, type Plant, setTint } from '../../src/world/terrain/flora'
 import { COVER_LEVELS, GroundCover, coverPresetRows, MAX_PLANT_HEIGHT, flowAt, hueMatrix, plantTop } from '../../src/world/terrain/groundcover'
+import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { PAD_DECK_RADIUS, PAD_SURFACE_RADIUS, PAD_VEGETATION_CLEAR } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { defaultTerrainSettings } from '../../src/world/terrain/settings'
+import { currentTerrainSettings, defaultTerrainSettings } from '../../src/world/terrain/settings'
+import { applyPlanet } from '../../src/world/planets'
+import { wrapDelta } from '../../shared/wrap'
 
 /** Looks that grow something: all but ice (4) and the moon (7). */
 const KINDS = [0, 1, 2, 3, 5, 6, 8]
@@ -375,6 +379,61 @@ describe('vegetation', () => {
       expect(full.near[0]).toBeGreaterThan(0)
       expect(full.near[0]).toBeLessThan(full.drawn[0] * 0.3)
       process.stdout.write(`plants drawn in a meadow: desktop ${desktop.all} (grass ${desktop.grass}), phone ${phone.all} (grass ${phone.grass})\n`)
+    })
+
+    it('excludes all groundcover and flora from inside every materialization pad radius (#178)', () => {
+      try {
+        for (const biome of ['alpine', 'archipelago', 'badlands', 'volcanic', 'swamp'] as const) {
+          applyPlanet(biome, 17)
+          const s = currentTerrainSettings()
+          s.treeCover = 0.9
+          const d = generateTerrain(17, s)
+          const samp = new HeightSampler(d)
+
+          // Verify zero trees/bushes/crystals inside PAD_VEGETATION_CLEAR around every spawn pad.
+          for (let i = 0; i < d.trees.length; i += TREE_STRIDE) {
+            const tx = d.trees[i]
+            const tz = d.trees[i + 2]
+            for (const sp of d.layout.spawns) {
+              const dist = Math.hypot(wrapDelta(tx, sp.x, d.size), wrapDelta(tz, sp.z, d.size))
+              expect(dist, `${biome} tree clearance`).toBeGreaterThanOrEqual(PAD_VEGETATION_CLEAR)
+            }
+          }
+
+          // Place camera directly on Pad 0 and Pad 2 and ensure zero groundcover instances inside the pad.
+          for (const pad of [d.layout.spawns[0], d.layout.spawns[2]]) {
+            const cam = new THREE.PerspectiveCamera()
+            cam.position.set(pad.x, 0, pad.z)
+            const sc = new THREE.Scene()
+            const gc = new GroundCover(sc, samp, cam)
+            gc.sliceMs = Infinity
+            gc.setLevel(2)
+            gc.update()
+            try {
+              const group = sc.getObjectByName('groundcover')!
+              let totalDrawn = 0
+              for (const mesh of group.children as THREE.Mesh[]) {
+                const geom = mesh.geometry as THREE.InstancedBufferGeometry
+                const orig = geom.getAttribute('aOrigin')
+                totalDrawn += geom.instanceCount
+                for (let k = 0; k < geom.instanceCount; k++) {
+                  const ox = orig.getX(k)
+                  const oz = orig.getZ(k)
+                  const dist = Math.hypot(wrapDelta(ox, pad.x, d.size), wrapDelta(oz, pad.z, d.size))
+                  expect(dist, `${biome} plant inside pad`).toBeGreaterThanOrEqual(PAD_VEGETATION_CLEAR)
+                  expect(dist, `${biome} plant inside pad surface`).toBeGreaterThanOrEqual(PAD_SURFACE_RADIUS)
+                  expect(dist, `${biome} plant inside pad deck`).toBeGreaterThanOrEqual(PAD_DECK_RADIUS)
+                }
+              }
+              expect(totalDrawn, `${biome} outer plants still grow outside pad`).toBeGreaterThan(100)
+            } finally {
+              gc.dispose()
+            }
+          }
+        }
+      } finally {
+        applyPlanet('volcanic', 1)
+      }
     })
   })
 })

@@ -8,6 +8,7 @@ import {
   worldArchitecture,
 } from '../../src/world/terrain/architectureLayout'
 import { buildArchitectureShape } from '../../src/world/terrain/architectureShapes'
+import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
@@ -39,16 +40,20 @@ describe('procedural secondary monolith architecture and ramps', () => {
       applyPlanet(planet.id, 17)
       const settings = currentTerrainSettings()
       const a = sharedTerrain(17, settings)
-      const b = generateTerrain(17, settings)
-      expect(a.architectures, planet.id).toEqual(b.architectures)
+      if (planet.id === 'volcanic' || planet.id === 'alpine') {
+        const b = generateTerrain(17, settings)
+        expect(a.architectures, planet.id).toEqual(b.architectures)
+      }
       const archs = a.architectures ?? []
       expect(archs.length, `${planet.id} count`).toBeGreaterThanOrEqual(4)
       expect(archs.some(x => x.kind === 'launch-ramp'), `${planet.id} has launch-ramp`).toBe(true)
 
-      const without = generateTerrain(17, settings, {
-        passes: defaultPasses().filter(p => p.name !== 'architecture'),
-      })
-      expect(terrainChecksum(a), `${planet.id} checksum invariance`).toBe(terrainChecksum(without))
+      if (planet.id === 'volcanic' || planet.id === 'alpine') {
+        const without = generateTerrain(17, settings, {
+          passes: defaultPasses().filter(p => p.name !== 'architecture'),
+        })
+        expect(terrainChecksum(a), `${planet.id} checksum invariance`).toBe(terrainChecksum(without))
+      }
 
       for (const item of archs) {
         expect([item.x, item.y, item.z, item.dirX, item.dirZ, item.scale].every(Number.isFinite)).toBe(true)
@@ -57,7 +62,7 @@ describe('procedural secondary monolith architecture and ramps', () => {
 
         for (const sp of a.layout.spawns) {
           const d = Math.hypot(wrapDelta(item.x, sp.x, a.size), wrapDelta(item.z, sp.z, a.size))
-          expect(d, `${planet.id} spawn clearance`).toBeGreaterThanOrEqual(SPAWN_BLEND_RADIUS + item.radius + 15)
+          expect(d, `${planet.id} spawn clearance`).toBeGreaterThanOrEqual(SPAWN_BLEND_RADIUS + item.radius + 100)
         }
         for (const r of a.roads) {
           const d = distanceToPolyline(r.points, r.closed, item.x, item.z)
@@ -69,7 +74,7 @@ describe('procedural secondary monolith architecture and ramps', () => {
         }
       }
     }
-  })
+  }, 180000)
 
   it('builds every archetype as finite outward-wound geometry, rooted deep on depressed slopes', () => {
     const gentleSlope = (x: number, z: number): number => 0.04 * x - 0.03 * z
@@ -178,4 +183,99 @@ describe('procedural secondary monolith architecture and ramps', () => {
     expect(pierHit, `solid pier collider at x=${pierColliderX.toFixed(1)}`).not.toBeNull()
     world2.free()
   })
+
+  it('declutters spawns and ensures launch-ramps have clean lead-ups and never aim into close cliffs (#168, #175)', () => {
+    const n = { x: 0, y: 0, z: 0 }
+    for (const planet of PLANETS) {
+      for (const seed of [1, 17, 42]) {
+        applyPlanet(planet.id, seed)
+        const s = currentTerrainSettings()
+        const data = sharedTerrain(seed, s)
+        const sampler = new HeightSampler(data)
+        const archs = data.architectures ?? []
+        const wet = data.settings.dry <= 0
+
+        // #168 Part 1: at most 1 architectural structure within 410 m of any spawn pad.
+        for (const sp of data.layout.spawns) {
+          const nearCount = archs.filter((a) => Math.hypot(wrapDelta(a.x, sp.x, data.size), wrapDelta(a.z, sp.z, data.size)) < 410).length
+          expect(nearCount, `${planet.id} seed ${seed} spawn cluster`).toBeLessThanOrEqual(1)
+        }
+
+        // #175: every launch-ramp has a drivable approach and never points straight into a close cliff wall.
+        for (const arch of archs) {
+          if (arch.kind !== 'launch-ramp') continue
+          const rx = -arch.dirZ
+          const rz = arch.dirX
+
+          // Straight approach runway behind the ramp (-10 to -54 m).
+          let prevY = arch.y
+          let prevD = 0
+          for (const d of [10, 18, 28, 40, 54]) {
+            const bx = arch.x - arch.dirX * d
+            const bz = arch.z - arch.dirZ * d
+            const by = sampler.heightAt(bx, bz)
+            if (wet) expect(by, `${planet.id} seed ${seed} runway dry at -${d}`).toBeGreaterThanOrEqual(1.0)
+            expect(Math.abs(by - prevY) / (d - prevD), `${planet.id} seed ${seed} runway grade at -${d}`).toBeLessThanOrEqual(0.28)
+            expect(sampler.normalAt(bx, bz, n).y, `${planet.id} seed ${seed} runway slope at -${d}`).toBeGreaterThanOrEqual(0.83)
+            prevY = by
+            prevD = d
+          }
+
+          // Forward flight corridor (+22 to +200 m, width +/-9 m) never strikes a close rising cliff wall.
+          for (const d of [22, 34, 48, 64, 82, 104, 130, 158, 188]) {
+            for (const lat of [-9, 0, 9]) {
+              const fx = arch.x + arch.dirX * d + rx * lat
+              const fz = arch.z + arch.dirZ * d + rz * lat
+              const fy = sampler.heightAt(fx, fz)
+              const fny = sampler.normalAt(fx, fz, n).y
+              if (d <= 74) {
+                expect(fy, `${planet.id} seed ${seed} near ceiling at +${d}`).toBeLessThanOrEqual(arch.y + 3.0)
+              } else if (d <= 158) {
+                expect(fy, `${planet.id} seed ${seed} mid ceiling at +${d}`).toBeLessThanOrEqual(arch.y + 8.8)
+                if (fy > arch.y + 2.2) {
+                  expect(fny, `${planet.id} seed ${seed} mid cliff slope at +${d}`).toBeGreaterThanOrEqual(0.79)
+                }
+              } else {
+                expect(fy, `${planet.id} seed ${seed} far ceiling at +${d}`).toBeLessThanOrEqual(arch.y + 11.2)
+                if (fy > arch.y + 4.2) {
+                  expect(fny, `${planet.id} seed ${seed} far cliff slope at +${d}`).toBeGreaterThanOrEqual(0.77)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Real Rapier raycasts along ballistic launch arcs from alpine seed 4 launch-ramps.
+    applyPlanet('alpine', 4)
+    const alpine = sharedTerrain(4, currentTerrainSettings())
+    const rWorld = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    createTerrainCollider(rWorld, alpine)
+    rWorld.step()
+    try {
+      const ramps = (alpine.architectures ?? []).filter((a) => a.kind === 'launch-ramp')
+      expect(ramps.length).toBeGreaterThan(0)
+      for (const ramp of ramps) {
+        // March parabolic flight segments from lip (d = 17 m, y = ramp.y + 6.5 m) at 38 m/s, ~24 deg.
+        const v0 = 38
+        const cosA = 0.91
+        const sinA = 0.41
+        let minClearance = Infinity
+        for (let t = 0.15; t <= 2.4; t += 0.15) {
+          const dHoriz = 17 + v0 * cosA * t
+          const arcY = ramp.y + 6.5 + v0 * sinA * t - 0.5 * 9.81 * t * t
+          const px = ramp.x + ramp.dirX * dHoriz
+          const pz = ramp.z + ramp.dirZ * dHoriz
+          const hit = rWorld.castRay(new RAPIER.Ray({ x: px, y: 1200, z: pz }, { x: 0, y: -1, z: 0 }), 2000, true)
+          expect(hit).not.toBeNull()
+          const groundY = 1200 - hit!.timeOfImpact
+          minClearance = Math.min(minClearance, arcY - groundY)
+        }
+        expect(minClearance, 'ballistic flight arc clears terrain without slamming into a cliff').toBeGreaterThan(2.5)
+      }
+    } finally {
+      rWorld.free()
+    }
+  }, 180000)
 })

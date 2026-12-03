@@ -112,17 +112,19 @@ describe('sky auroras, meteors, and world audio voices', () => {
 
   it('keeps archDraftIntensityAt bounded in [0, 1] and drives WorldAudio mix safely', () => {
     applyPlanet('alpine', 2)
-    const data = generateTerrain(2, currentTerrainSettings())
-    const arch = data.arches?.[0]
-    expect(arch).toBeDefined()
-    if (arch) {
-      const sinY = Math.sin(arch.yaw)
-      const cosY = Math.cos(arch.yaw)
-      const y = arch.y + Math.min(2, arch.archHeight * 0.25)
-      const clamped = archDraftIntensityAt(data, arch.x, y, arch.z, sinY * 60, cosY * 60, 5)
-      expect(clamped).toBeGreaterThan(0)
-      expect(clamped).toBeLessThanOrEqual(1)
+    const base = generateTerrain(2, currentTerrainSettings())
+    const arch = {
+      x: 100, y: 14, z: 100, yaw: 0.6, halfSpan: 11, archHeight: 13,
+      pierRadius: 3, crownThick: 2.5, footLeftY: 14, footRightY: 14,
+      roadSpanning: false, ice: false, seed: 2,
     }
+    const data = { ...base, arches: [arch] }
+    const sinY = Math.sin(arch.yaw)
+    const cosY = Math.cos(arch.yaw)
+    const y = arch.y + Math.min(2, arch.archHeight * 0.25)
+    const clamped = archDraftIntensityAt(data, arch.x, y, arch.z, sinY * 60, cosY * 60, 5)
+    expect(clamped).toBeGreaterThan(0)
+    expect(clamped).toBeLessThanOrEqual(1)
 
     const { ctx, dest, noise, targets, stops, disconnects } = makeAudioStubs()
     const audio = new WorldAudio(ctx as never, dest as never, noise as never)

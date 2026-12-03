@@ -143,6 +143,7 @@ export class ProceduralTerrain implements Terrain {
     this.look = createTerrainMaterial()
     this.look.setSummit(this.summitHeight())
     this.lightLake()
+    this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.meshes = createTerrainMeshes(this.data, this.look.material)
     game.scene.add(this.meshes.group)
     this.collider = createTerrainCollider(game.world, this.data)
@@ -167,6 +168,7 @@ export class ProceduralTerrain implements Terrain {
         updateCurve(game.camera.position, this.size)
         // After the curve: level of detail also hides chunks that are over the horizon.
         this.meshes.updateLod(game.camera.position)
+        this.look.updateRoadCamera(game.camera.position.x, game.camera.position.z)
         this.look.setSea(seaLevel())
         if (!this.skyMesh || this.skyMesh.parent !== game.scene) {
           this.skyMesh = null
@@ -384,6 +386,11 @@ export class ProceduralTerrain implements Terrain {
     if (this.iceTop > -Infinity && this.sampler.heightAt(x, z) < this.iceTop) return 'ice'
     const look = this.data.settings.look
     const style = terrainRoadStyle.value as number
+    let padDist = Infinity
+    for (const sp of this.data.layout.spawns) {
+      const d = Math.hypot(wrapDelta(x, sp.x, this.data.size), wrapDelta(z, sp.z, this.data.size))
+      if (d < padDist) padDist = d
+    }
     return classifySurface({
       look,
       slope: 1 - this.sampler.normalAt(x, z, this.surfaceNormal).y,
@@ -395,6 +402,7 @@ export class ProceduralTerrain implements Terrain {
       roadDist: sampleGrid(this.data, this.data.roadDist, x, z),
       // Same rule as the material's applyRoadStyle: 1 forces made roads, 2 forces tracks.
       madeRoad: style === 1 || (style === 0 && paletteFor(look).track === 0),
+      padDist,
     })
   }
 
@@ -520,6 +528,7 @@ export class ProceduralTerrain implements Terrain {
     this.sampler.data = this.data
     this.look.setSummit(this.summitHeight())
     this.lightLake()
+    this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     stage(ready ? 'adopt worker heights' : 'generate')
     const colliderStart = longFrames.start()
     try {
@@ -932,7 +941,7 @@ export class ProceduralTerrain implements Terrain {
     this.listeners.clear()
     this.game.scene.remove(this.meshes.group)
     this.meshes.dispose()
-    this.look.material.dispose()
+    this.look.dispose()
     this.game.world.removeCollider(this.collider, false)
     if (this.ice) { this.game.world.removeCollider(this.ice, false); this.ice = null }
   }

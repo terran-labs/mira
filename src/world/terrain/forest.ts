@@ -26,7 +26,7 @@ import { archPierPositions } from './archLayout'
 import { wrapDelta } from '../../../shared/wrap'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { distanceToPolyline } from './raster'
-import { ROAD_FLAT_HALF } from './roadConstants'
+import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_ALPINE, KIND_DESERT } from './settings'
 
@@ -103,7 +103,8 @@ export const forestPass: TerrainPass = {
     const edge0 = 0.62 - cover * 1.1
     // Sparse kinds: cover 0.5 plants the intended density; the slider scales it.
     const sparse = cover * 2
-    const padR2 = (SPAWN_BLEND_RADIUS * 0.6) * (SPAWN_BLEND_RADIUS * 0.6)
+    const padClear = Math.max(SPAWN_BLEND_RADIUS * 0.6, PAD_VEGETATION_CLEAR + 6)
+    const padR2 = padClear * padClear
     for (let cz = 0; cz < cells && out.length < MAX_TREES * TREE_STRIDE; cz++) {
       for (let cx = 0; cx < cells; cx++) {
         const h = hash2(cx, cz, seed)
@@ -198,8 +199,8 @@ export const forestPass: TerrainPass = {
           (x - lake.x) * (x - lake.x) + (z - lake.z) * (z - lake.z) < (lake.radius + 5) * (lake.radius + 5)) continue
         let clear = true
         for (const p of L.spawns) {
-          const dx = x - p.x
-          const dz = z - p.z
+          const dx = wrapDelta(x, p.x, data.size)
+          const dz = wrapDelta(z, p.z, data.size)
           if (dx * dx + dz * dz < padR2) { clear = false; break }
         }
         if (!clear) continue

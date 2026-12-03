@@ -6,12 +6,9 @@
  * leaving terrain checksums, road grades, and spawn pads unchanged.
  */
 import { defineParam } from '../../../shared/params'
-import { wrapCoord, wrapDelta } from '../../../shared/wrap'
-import { type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS } from './generate'
-import { distanceToPolyline } from './raster'
-import { rng, smoothstep, subSeed } from './noise'
-import { ROAD_FLAT_HALF } from './roadConstants'
-import { HeightSampler } from './sampler'
+import { wrapDelta } from '../../../shared/wrap'
+import { type TerrainData, type TerrainPass } from './generate'
+import { smoothstep } from './noise'
 
 export const worldArches = defineParam({
   id: 'world.arches',
@@ -144,186 +141,13 @@ export function archDraftIntensityAt(
   return archSlipstreamSample(data, x, y, z, null, vx, vz, strength)
 }
 
-function targetArchCount(look: number): number {
-  if (look === 4 || look === 2) return 6
-  if (look === 6 || look === 1) return 5
-  if (look === 7) return 3
-  return 4
-}
-
-function sampleRoadDist(data: TerrainData, x: number, z: number): number {
-  const half = data.size / 2
-  const wx = wrapCoord(x, data.size)
-  const wz = wrapCoord(z, data.size)
-  const ix = Math.max(0, Math.min(data.resolution - 1, Math.round((wx + half) / data.cell)))
-  const iz = Math.max(0, Math.min(data.resolution - 1, Math.round((wz + half) / data.cell)))
-  return data.roadDist[iz * data.resolution + ix]
-}
-
-function liquidClear(data: TerrainData, x: number, z: number, pad: number): boolean {
-  const v = data.layout.volcano
-  const lake = data.lava.lake
-  if (lake && Math.hypot(wrapDelta(x, lake.x, data.size), wrapDelta(z, lake.z, data.size)) < lake.radius + 30) return false
-  if (Math.hypot(wrapDelta(x, v.x, data.size), wrapDelta(z, v.z, data.size)) < v.calderaRadius * 1.45 + 30) return false
-  for (const p of data.lava.pools) {
-    if (Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < p.radius + pad) return false
-  }
-  for (const r of data.lava.rivers) {
-    const b = r.bounds
-    if (x < b.minX - pad || x > b.maxX + pad || z < b.minZ - pad || z > b.maxZ + pad) continue
-    if (distanceToPolyline(r.points, false, x, z) - r.width * 0.5 < pad) return false
-  }
-  return true
-}
-
-function clearsFeatures(
-  data: TerrainData,
-  placed: readonly ArchPlacement[],
-  x: number,
-  z: number,
-  extraSpawnPad: number,
-): boolean {
-  const size = data.size
-  const spawnMin = SPAWN_BLEND_RADIUS + extraSpawnPad
-  for (const sp of data.layout.spawns) {
-    const dx = wrapDelta(x, sp.x, size), dz = wrapDelta(z, sp.z, size)
-    if (dx * dx + dz * dz < spawnMin * spawnMin) return false
-  }
-  if (data.monument) {
-    const mr = data.monument.radius + 35
-    const dx = wrapDelta(x, data.monument.x, size), dz = wrapDelta(z, data.monument.z, size)
-    if (dx * dx + dz * dz < mr * mr) return false
-  }
-  if (data.caves) {
-    for (const c of data.caves) {
-      const cr = c.clearRadius + 25
-      const dx = wrapDelta(x, c.x, size), dz = wrapDelta(z, c.z, size)
-      if (dx * dx + dz * dz < cr * cr) return false
-    }
-  }
-  for (const prev of placed) {
-    const dx = wrapDelta(x, prev.x, size), dz = wrapDelta(z, prev.z, size)
-    if (dx * dx + dz * dz < 120 * 120) return false
-  }
-  return true
-}
-
+/**
+ * Issue #168 (Part 1): all legacy procedural arches are removed pending owner approval
+ * of replacement designs in Part 2.
+ */
 export const archPass: TerrainPass = {
   name: 'arches',
   run(data) {
-    const s = new HeightSampler(data)
-    const look = Math.max(0, Math.min(8, Math.round(data.settings.look)))
-    const wantCount = targetArchCount(look)
-    const ice = look === 4
-    const wet = data.settings.dry <= 0
-    const next = rng(subSeed(data.seed, 86))
-    const placed: ArchPlacement[] = []
-    const n = { x: 0, y: 0, z: 0 }
-
-    // 1. Place up to 2 road-spanning arches on straight, gentle road stretches.
-    const roadCandidates: { x: number; y: number; z: number; yaw: number; score: number }[] = []
-    for (const road of data.roads) {
-      if (road.kind !== 'plain' && road.kind !== 'volcano' && road.kind !== 'hill') continue
-      const pts = road.points
-      if (pts.length < 24) continue
-      const fordSet = new Set<number>()
-      if (road.fords) {
-        for (const f of road.fords) {
-          for (let k = f.start - 4; k <= f.end + 4; k++) fordSet.add(k)
-        }
-      }
-      for (let i = 10; i < pts.length - 10; i += 6) {
-        if (fordSet.has(i)) continue
-        const pPrev = pts[i - 4]
-        const pMid = pts[i]
-        const pNext = pts[i + 4]
-        const d1x = pMid.x - pPrev.x, d1z = pMid.z - pPrev.z
-        const d2x = pNext.x - pMid.x, d2z = pNext.z - pMid.z
-        const l1 = Math.hypot(d1x, d1z), l2 = Math.hypot(d2x, d2z)
-        if (l1 < 8 || l2 < 8) continue
-        const dot = (d1x * d2x + d1z * d2z) / (l1 * l2)
-        if (dot < 0.96) continue
-        const grade = Math.abs(pNext.y - pPrev.y) / (l1 + l2)
-        if (grade > 0.1) continue
-        const wx = wrapCoord(pMid.x, data.size)
-        const wz = wrapCoord(pMid.z, data.size)
-        const gy = s.heightAt(wx, wz)
-        if (wet && gy < 2.5) continue
-        if (!liquidClear(data, wx, wz, 22)) continue
-        const yaw = Math.atan2((d1x / l1 + d2x / l2) * 0.5, (d1z / l1 + d2z / l2) * 0.5)
-        roadCandidates.push({ x: wx, y: gy, z: wz, yaw, score: dot - grade * 2 + next() * 0.15 })
-      }
-    }
-    roadCandidates.sort((a, b) => b.score - a.score)
-
-    for (const c of roadCandidates) {
-      if (placed.length >= 2) break
-      const halfSpan = 10.5 + next() * 2.0
-      const archHeight = 11.5 + next() * 4.0
-      const pierRadius = 2.6 + next() * 0.9
-      const crownThick = 2.2 + next() * 0.8
-      if (!clearsFeatures(data, placed, c.x, c.z, 26)) continue
-      const [leftP, rightP] = archPierPositions({ x: c.x, z: c.z, yaw: c.yaw, halfSpan, pierRadius })
-      const footLeftY = s.heightAt(leftP.x, leftP.z)
-      const footRightY = s.heightAt(rightP.x, rightP.z)
-      if (wet && (footLeftY < 2.2 || footRightY < 2.2)) continue
-      if (Math.abs(footLeftY - c.y) > 4 || Math.abs(footRightY - c.y) > 4) continue
-      if (!liquidClear(data, leftP.x, leftP.z, pierRadius + 4)) continue
-      if (!liquidClear(data, rightP.x, rightP.z, pierRadius + 4)) continue
-      placed.push({
-        x: c.x, y: c.y, z: c.z, yaw: c.yaw,
-        halfSpan, archHeight, pierRadius, crownThick,
-        footLeftY, footRightY, roadSpanning: true, ice,
-        seed: (subSeed(data.seed, 200 + placed.length) ^ 0x9e3779b9) >>> 0,
-      })
-    }
-
-    // 2. Place remaining natural landscape arches on open, drivable terrain.
-    const half = data.size * 0.44
-    for (let attempt = 0; attempt < 420 && placed.length < wantCount; attempt++) {
-      const x = (next() * 2 - 1) * half
-      const z = (next() * 2 - 1) * half
-      const y = s.heightAt(x, z)
-      if (wet && y < 3) continue
-      const ny = s.normalAt(x, z, n).y
-      if (ny < 0.88) continue
-      const halfSpan = 9.0 + next() * 4.0
-      const archHeight = 10.0 + next() * 5.0
-      const pierRadius = 2.5 + next() * 1.1
-      const crownThick = 2.2 + next() * 0.9
-      if (sampleRoadDist(data, x, z) < ROAD_FLAT_HALF + halfSpan + 12) continue
-      if (!clearsFeatures(data, placed, x, z, 20)) continue
-      if (!liquidClear(data, x, z, halfSpan + pierRadius + 8)) continue
-
-      let chosen: ArchPlacement | null = null
-      const yawBase = next() * Math.PI
-      for (let t = 0; t < 4; t++) {
-        const yaw = yawBase + (t * Math.PI) / 4
-        const [leftP, rightP] = archPierPositions({ x, z, yaw, halfSpan, pierRadius })
-        const footLeftY = s.heightAt(leftP.x, leftP.z)
-        const footRightY = s.heightAt(rightP.x, rightP.z)
-        if (wet && (footLeftY < 2.0 || footRightY < 2.0)) continue
-        if (Math.abs(footLeftY - y) > 5 || Math.abs(footRightY - y) > 5) continue
-        if (sampleRoadDist(data, leftP.x, leftP.z) < ROAD_FLAT_HALF + pierRadius + 6) continue
-        if (sampleRoadDist(data, rightP.x, rightP.z) < ROAD_FLAT_HALF + pierRadius + 6) continue
-        if (!liquidClear(data, leftP.x, leftP.z, pierRadius + 4)) continue
-        if (!liquidClear(data, rightP.x, rightP.z, pierRadius + 4)) continue
-        // Ensure the forward/aft axis through the portal sits over dry, gently graded ground.
-        const sinY = Math.sin(yaw), cosY = Math.cos(yaw)
-        const frontY = s.heightAt(x + sinY * 14, z + cosY * 14)
-        const backY = s.heightAt(x - sinY * 14, z - cosY * 14)
-        if (wet && (frontY < 2.0 || backY < 2.0)) continue
-        if (Math.abs(frontY - y) > 3.5 || Math.abs(backY - y) > 3.5) continue
-        chosen = {
-          x, y, z, yaw, halfSpan, archHeight, pierRadius, crownThick,
-          footLeftY, footRightY, roadSpanning: false, ice,
-          seed: (subSeed(data.seed, 220 + placed.length * 7 + t) ^ 0x85ebca6b) >>> 0,
-        }
-        break
-      }
-      if (chosen) placed.push(chosen)
-    }
-
-    data.arches = placed
+    data.arches = []
   },
 }

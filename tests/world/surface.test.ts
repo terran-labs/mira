@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { SURFACE_KINDS, type SurfaceInput, classifySurface } from '../../src/world/terrain/surface'
+import { PAD_SURFACE_RADIUS } from '../../src/world/terrain/roadConstants'
 
 const flat: SurfaceInput = {
   look: 0, slope: 0.02, height: 40, sea: 0, lavaSea: false, snowHeight: 1e6, volcanic: 0, roadDist: 60, madeRoad: false,
@@ -29,6 +30,10 @@ describe('surface under a wheel', () => {
     // A worn track is only its ruts and the strip beside them, not the whole road bed.
     expect(at({ look: 8, roadDist: 4 })).toBe('mud')
     expect(at({ look: 2, madeRoad: true, roadDist: 2, height: 900, snowHeight: 300 })).toBe('road')
+    // Circular staging apron around materialization pads (#169).
+    expect(at({ look: 2, madeRoad: true, padDist: PAD_SURFACE_RADIUS - 1 })).toBe('road')
+    expect(at({ look: 3, madeRoad: false, padDist: PAD_SURFACE_RADIUS - 1 })).toBe('track')
+    expect(at({ look: 3, madeRoad: false, padDist: PAD_SURFACE_RADIUS + 1 })).toBe('grass')
   })
 
   it('reads snow above the line, rock on cliffs and basalt', () => {

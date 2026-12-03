@@ -5,6 +5,7 @@ import { SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, generateTerrain } from '../../sr
 import { sharedTerrain } from './sharedTerrain'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { type Road, rimRoadRadius } from '../../src/world/terrain/roads'
+import { RoadField } from '../../src/world/terrain/material'
 import { FORD_DEPTH } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, defaultTerrainSettings } from '../../src/world/terrain/settings'
@@ -201,6 +202,50 @@ describe('roads', () => {
       }
       process.stdout.write(`${biome} max 8 m grade jump: ${worstJump.toFixed(4)}\n`)
       expect(worstJump, `${biome} curvature kink`).toBeLessThan(0.14)
+    }
+  })
+
+  it('rasterizes continuous sub-metre distances on diagonal roads without diamond dropouts (#170)', () => {
+    const field = new RoadField()
+    try {
+      const pts = Array.from({ length: 30 }, (_, i) => ({ x: -20 + i * 3, y: 14, z: -20 + i * 3 }))
+      const diagRoad: Road = { kind: 'plain', closed: false, width: 11, points: pts, fords: [] }
+      field.setRoads([diagRoad], 2048)
+      field.update(20, 20)
+
+      // Along the 45-degree centerline (including between 4 m vertices), distance stays near 0.
+      for (let s = -4; s <= 44; s += 0.5) {
+        const d = field.distAt(s, s)
+        expect(d, `centerline at (${s},${s})`).toBeLessThan(0.35)
+      }
+      // Along parallel 1.3 m wheel track offsets on both sides, distance stays continuously near 1.3 m.
+      const invSqrt2 = Math.SQRT1_2
+      for (const side of [-1, 1]) {
+        for (let s = -4; s <= 44; s += 0.5) {
+          const x = s + side * 1.3 * invSqrt2
+          const z = s - side * 1.3 * invSqrt2
+          const d = field.distAt(x, z)
+          expect(d, `track at s=${s} side=${side}`).toBeGreaterThan(0.95)
+          expect(d, `track at s=${s} side=${side}`).toBeLessThan(1.65)
+        }
+      }
+
+      // Real Archipelago road network also maintains continuous parallel tracks along diagonal stretches.
+      applyPlanet('archipelago', 17)
+      const arch = sharedTerrain(17, currentTerrainSettings())
+      field.setRoads(arch.roads, arch.size)
+      const sampleRoad = arch.roads.find((r) => r.kind === 'plain' && !r.closed) ?? arch.roads[0]
+      const mid = sampleRoad.points[Math.floor(sampleRoad.points.length * 0.5)]
+      field.update(mid.x, mid.z)
+      for (let i = Math.max(2, Math.floor(sampleRoad.points.length * 0.45)); i < Math.min(sampleRoad.points.length - 2, Math.floor(sampleRoad.points.length * 0.55)); i++) {
+        const a = sampleRoad.points[i]
+        const b = sampleRoad.points[i + 1]
+        const mx = (a.x + b.x) * 0.5
+        const mz = (a.z + b.z) * 0.5
+        expect(field.distAt(mx, mz)).toBeLessThan(0.35)
+      }
+    } finally {
+      field.dispose()
     }
   })
 })
