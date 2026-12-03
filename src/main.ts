@@ -280,7 +280,7 @@ async function main(): Promise<void> {
     // Wind: a force on the vehicles this client owns (the player and its bots), never on remote
     // copies, whose owners apply it themselves. `?weather=0.5` sets the storminess for a look.
     game.add(new WeatherSystem(() => terrain, () => [slot.current, ...bots.vehicles]), 'Weather')
-    game.add(new ThermalPlumes(game, terrain), 'Thermal plumes')
+    game.add(new ThermalPlumes(game, terrain, environment.sunDirection), 'Thermal plumes')
     applyWeatherQuery(location.search)
     // The round planet is drawn relative to the camera: place it after the camera has moved.
     game.add({ update: () => (terrain as { afterCamera?: () => void }).afterCamera?.() }, 'Terrain after camera')

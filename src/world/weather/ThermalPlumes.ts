@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { abs, cameraPosition, float, fract, positionWorld, sin, smoothstep, uniform, uv } from 'three/tsl'
+import { abs, cameraPosition, float, fract, positionWorld, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
 import { worldSeed } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
@@ -40,14 +40,22 @@ export class ThermalPlumes implements System {
   })
   private readonly mesh = new THREE.InstancedMesh(ribbonGeometry(), this.material, 16)
   private readonly matrix = new THREE.Matrix4()
+  private previousColumns?: ReturnType<typeof thermalColumns>
+  private readonly targets = new Float64Array(16 * 2).fill(NaN)
 
-  constructor(private readonly game: Game, private readonly terrain: Terrain) {
+  constructor(private readonly game: Game, private readonly terrain: Terrain, sunDirection: THREE.Vector3) {
     const h = uv().y
     const wave = sin(fract(h.mul(1.7).sub(this.clock.mul(0.14))).mul(6.283)).mul(0.5).add(0.5)
     const edge = float(1).sub(abs(uv().x.mul(2).sub(1)))
     const distanceFade = smoothstep(180, 560, positionWorld.distance(cameraPosition)).oneMinus()
     this.material.opacityNode = wave.mul(edge).mul(smoothstep(0, 0.12, h))
       .mul(smoothstep(0.55, 1, h).oneMinus()).mul(distanceFade).mul(this.strength)
+    // Forward scattering warms ribbons seen toward the sun. Their feet keep a geothermal glow.
+    const viewRay = positionWorld.sub(cameraPosition).normalize()
+    const sunward = smoothstep(0.45, 1, viewRay.dot(uniform(sunDirection)))
+    const warmth = h.oneMinus().mul(0.55).add(sunward.mul(0.45))
+    this.material.colorNode = vec3(1, float(0.88).sub(warmth.mul(0.25)), float(0.77).sub(warmth.mul(0.39)))
+    this.material.forceSinglePass = true
     applyCurve(this.material)
     this.mesh.frustumCulled = false
     this.mesh.count = 0
@@ -63,13 +71,26 @@ export class ThermalPlumes implements System {
     const columns = thermalColumns(this.terrain, worldSeed.value)
     const p = this.game.camera.position
     const size = this.terrain.wrapSize
-    this.mesh.count = columns.length
-    columns.forEach((c, i) => {
-      this.matrix.makeScale(c.radius, c.height, c.radius)
-      this.matrix.setPosition(size ? nearestImage(c.x, p.x, size) : c.x, c.y, size ? nearestImage(c.z, p.z, size) : c.z)
-      this.mesh.setMatrixAt(i, this.matrix)
-    })
-    this.mesh.instanceMatrix.needsUpdate = true
+    let count = 0
+    let changed = this.previousColumns !== columns
+    for (const c of columns) {
+      const x = size ? nearestImage(c.x, p.x, size) : c.x
+      const z = size ? nearestImage(c.z, p.z, size) : c.z
+      const range = 560 + c.radius
+      if ((x - p.x) ** 2 + (z - p.z) ** 2 > range ** 2) continue
+      if (this.previousColumns !== columns || this.targets[count * 2] !== x || this.targets[count * 2 + 1] !== z) {
+        this.matrix.makeScale(c.radius, c.height, c.radius)
+        this.matrix.setPosition(x, c.y, z)
+        this.mesh.setMatrixAt(count, this.matrix)
+        this.targets[count * 2] = x
+        this.targets[count * 2 + 1] = z
+        changed = true
+      }
+      count++
+    }
+    this.previousColumns = columns
+    this.mesh.count = count
+    if (changed) this.mesh.instanceMatrix.needsUpdate = true
   }
 
   precompileMeshes(): Iterable<THREE.Mesh> { return [this.mesh] }
