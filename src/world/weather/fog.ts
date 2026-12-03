@@ -12,28 +12,18 @@
  * (`weather.fogDensity`, squared exponential) is kept and added to it, and the pixel is mixed
  * toward the fog colour by 1 - exp(-tau).
  *
- * Cost per pixel, both layers together: one atan and two square roots to undo the planet
- * curve, two exps for the pixel's height, one vec3 exp for the factor, and a few multiplies
- * for the sun lobe. Everything that depends only on the camera (its scaled height in each
- * layer and the exp of it) is worked out once per render on the CPU and sent as a uniform.
- *
- * The round planet bends what is drawn (src/world/curve.ts), and in the fragment stage
- * `positionWorld` arrives already bent: at the default roundness a volcano 500 m away is
- * drawn about 150 m lower, and the haze treated it as low ground. So the shader undoes the
- * bend before using the height. The curve maps flat ground distance d and height h, round a
- * planet of radius R centred below the camera, to a = (R + h) sin(d / R) along and
- * u = (R + h) cos(d / R) - R up. Its exact inverse is h = sqrt(a^2 + (R + u)^2) - R and
- * d = R atan(a, R + u).
+ * Fog banks sample flat map coordinates. Optical path length and direction follow the
+ * same spherical projection as rendered terrain.
  *
  * Each planet has its own character through three sliders the recipes set: density at sea
  * level, scale height and a tint. An airless world (world.atmosphere 0) has none at all.
  * Storminess thickens it a little and lifts it a little.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, atan, cameraPosition, clamp, min, dot, exp, float, length, max, mix, normalize, output, positionWorld, renderGroup, select, sqrt, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, cameraPosition, clamp, min, dot, exp, float, length, max, mix, normalize, output, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../seaLevel'
-import { curveFactor } from '../curve'
+import { copyCurveState, curveWorldOffset } from '../curve'
 import { hazeTinted } from './haze'
 import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_SATURATION, FOG_BANK_TAU_MAX, FOG_BANK_WARM, VALLEY_TOP_SOFTNESS } from './fogMap'
 import { atmosphereValue, storminess } from './params'
@@ -196,6 +186,10 @@ export interface FogBanksInput {
   glow: N
 }
 
+const bendValue = new THREE.Vector3()
+const bend = uniform(bendValue).setGroup(renderGroup).onRenderUpdate(() => copyCurveState(bendValue))
+export const fogRay = (positionWorld as N).sub(cameraPosition).add(curveWorldOffset(positionWorld, bend))
+
 export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: FogBanksInput): FogLayers {
   const state = hazeNow()
   const tint = new THREE.Vector3(1, 1, 1)
@@ -207,17 +201,10 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const tintU = live(tint, () => tint.set(hazeTintR.value, hazeTintG.value, hazeTintB.value))
   const tintAmountU = live(tintAmount, () => (tintAmount = hazeTintAmount.value))
 
-  // Undo the planet curve: the true height and ground distance of this pixel.
-  const invR = live(0, () => curveFactor())
-  const bent = positionWorld as N
   const cam = cameraPosition as N
-  const along = length(vec2(bent.x, bent.z).sub(vec2(cam.x, cam.z))) as N
-  const R = float(1).div(max(invR, 1e-9)) as N
-  const round = (invR as N).greaterThan(0)
-  const ground = select(round, R.mul(atan(along, R.add(bent.y))), along) as N
-  const y = select(round, sqrt(along.mul(along).add(R.add(bent.y).mul(R.add(bent.y)))).sub(R), bent.y) as N
-  const rise = y.sub(cam.y) as N
-  const L = sqrt(ground.mul(ground).add(rise.mul(rise))) as N
+  const groundDelta = (positionWorld as N).xz.sub(cam.xz)
+  const y = (positionWorld as N).y
+  const L = length(fogRay) as N
   // The camera's scaled height in each layer and its exp, once per render rather than per
   // pixel: (haze a_c, exp(-a_c), aerial a_c, exp(-a_c)). Same camera as `cameraPosition`.
   const camTerms = new THREE.Vector4(0, 1, 0, 1)
@@ -236,18 +223,16 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   let tauBank: N = float(0)
 
   // Fog banks (fogMap.ts): sampled where the sight line ends and, at full detail, half way
-  // along it, at the true ground position (the curve undone), averaged with the camera's.
+  // along it, using flat map coordinates, averaged with the camera's.
   if (banks) {
     // Inside its own shader function: If needs one, and heightFog builds its graph outside any.
     const bankDepth = Fn(() => {
       const out = float(0).toVar() as N
       If(banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)), () => {
-        const toward = vec2(bent.x, bent.z).sub(vec2(cam.x, cam.z)) as N
-        const dirXZ = toward.div(max(along, 1e-4)) as N
         // The map gives each place's coastal and valley density and its valley fog top; the
         // height profiles are integrated along the ray in closed form, so a ray that only dips
         // into a bank at its end takes only what it crosses.
-        const mapAt = (f: number): N => banks.map.sample(vec2(cam.x, cam.z).add(dirXZ.mul(ground.mul(f))).mul(banks.invSize).add(0.5)).level(float(0)) as N
+        const mapAt = (f: number): N => banks.map.sample(vec2(cam.x, cam.z).add(groundDelta.mul(f)).mul(banks.invSize).add(0.5)).level(float(0)) as N
         // Mean of the bank's profile along the ray: full density below its top, exp(-(y - top) /
         // soft) above. The ray's height runs linearly from the camera's to the pixel's, so the
         // share of it below the top is exact, and the part above takes meanExp in closed form.
@@ -272,7 +257,9 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         })
         const coast = coastSum.div(parts).mul(banks.weights.x).mul(coastProfile)
         const valley = valleySum.div(parts).mul(banks.weights.y)
-        out.assign(min(L.mul(coast.add(valley)), float(FOG_BANK_TAU_MAX)))
+        const bankTop = max(sea.add(banks.height), sea.add(max(atPixel.b, banks.atCamera.z)))
+        const summit = smoothstep(bankTop, bankTop.add(banks.height.max(VALLEY_TOP_SOFTNESS).mul(3)), y)
+        out.assign(min(L.mul(coast.add(valley)), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit)))
       })
       return out
     })
@@ -298,7 +285,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     // A low sun fills the far air: a forward lobe, in the aerial layer's share of the fog only.
     const sunDir = live(new THREE.Vector3(0, 1, 0), sun.direction)
     const sunColor = live(new THREE.Color(), sun.color)
-    const view = normalize(bent.sub(cam)) as N
+    const view = normalize(fogRay) as N
     // The eighth power as three squarings: pow costs a log and an exp per pixel.
     const c1 = max(dot(view, sunDir), 0.0) as N
     const c2 = c1.mul(c1) as N
@@ -322,7 +309,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const skyU = live(new THREE.Color(), sun.sky)
     const sunDirB = live(new THREE.Vector3(0, 1, 0), sun.direction)
     const sunColorB = live(new THREE.Color(), sun.color)
-    const onTop = max((sunDirB as N).y, 0.0).add(FOG_BANK_SUN_FLOOR) as N
+    const onTop = max((sunDirB as N).y, 0.0).add(smoothstep(0, 0.18, (sunDirB as N).y).mul(FOG_BANK_SUN_FLOOR)) as N
     const light = vec3(skyU as N).add(vec3(sunColorB as N).mul(onTop)).mul(FOG_BANK_ALBEDO) as N
     bankColor = mix(vec3(dot(light, vec3(0.2126, 0.7152, 0.0722))), light, FOG_BANK_LIT_SATURATION)
   }

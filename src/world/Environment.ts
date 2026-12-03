@@ -18,14 +18,14 @@ import { SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
-  NIGHT_LEVEL, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, horizonColors, moonAmount, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
+  NIGHT_LEVEL, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, skyRadiance, horizonColors, moonAmount, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
   sunE, sunlightColor, lowSunGrade, glowTint, smoothstep, type RGB, type Vec3,
 } from './sky/skyMath'
 import * as P from './sky/skyParams'
 import { bindDayClock, currentHour, followHour } from './sky/dayCycle'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
-import { AERIAL_HEIGHT, aerialDensityNow, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
+import { AERIAL_HEIGHT, aerialDensityNow, fogRay, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
 import { horizonHaze } from './weather/haze'
 import { curveFactor } from './curve'
 import { advanceCloudDrift } from './weather/clouds'
@@ -46,6 +46,7 @@ const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [nu
 
 /** Live sky settings. Offset is locally accumulated wind drift, not a shared room phase. */
 export interface CloudInputs {
+  readonly haze?: AlienSkyMesh['haze']
   readonly coverage: number
   readonly density: number
   readonly scale: number
@@ -242,7 +243,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const fogSunXZ = live(new THREE.Vector2(1, 0), () => fogState.sunXZ)
   const fogDensityU = live(fogState.density, () => fogState.density * Math.max(0, atmosphereValue()))
   const fogLobe = live(FOG_LOBE_DAY, () => fogState.lobe)
-  const view = normalize((positionWorld as N).sub(cameraPosition)) as N
+  const view = normalize(fogRay) as N
   // How far the view ray points toward the sun's bearing. The horizontal part of the unit
   // view ray is used as it is, not normalised: a ray looking down at the ground near the
   // camera points nowhere near the sun, so it takes the neutral side colour. Normalising it
@@ -275,7 +276,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // The sun is read at render time, after the state below exists.
   // Fog banks (src/world/weather/fogMap.ts): built from the terrain and seed, rebuilt with it.
   const banks = createFogBanks(_terrain)
-  const haze = heightFog(max(fogColor, vec3(0.0)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, lit: airLit, sky: () => hemi.color }, banks.input)
+  const haze = heightFog(mix(max(fogColor, vec3(0.0)), sky.haze.mid, smoothNode(0.03, 0.35, view.y)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, lit: airLit, sky: () => hemi.color }, banks.input)
   ;(scene as unknown as { fogNode: unknown }).fogNode = weatherFog(haze)
 
   // State ---------------------------------------------------------------------------------
@@ -311,6 +312,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   }
   applyUniforms()
   const clouds: CloudInputs = {
+    haze: sky.haze,
     get coverage() { return sky.cloudCoverage.value },
     get density() { return sky.cloudDensity.value },
     get scale() { return sky.cloudScale.value },
@@ -439,10 +441,14 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // The sky's horizon haze band (src/world/weather/haze.ts): the same haze and the same
     // colour the land fades into, so the planet's edge melts into the sky.
     const hz = sky.haze, h = hazeNow(skyHazeState), air = Math.max(0, atmosphereValue()), aer = aerialDensityNow()
+    const bearing = fogState.sunXZ
+    const horizontal = Math.sqrt(1 - 0.35 ** 2)
+    const mid = capRGB(sanitizeRGB(skyRadiance([-bearing.y * horizontal, 0.35, bearing.x * horizontal], sun, sp), 1e3), FOG_MAX)
+    hz.mid.value.set(...mid)
     hz.strength.value = (h.density > 0 || fogState.density * air > 0 || aer > 0) ? horizonHaze.value : 0
     hz.density.value = h.density
     hz.height.value = h.height
-    hz.aerialDensity.value = aer * 0.45
+    hz.aerialDensity.value = aer
     hz.aerialHeight.value = AERIAL_HEIGHT
     hz.uniformDensity.value = fogState.density * air
     hz.camAbove.value = Math.max(0, game.camera.position.y - h.sea)

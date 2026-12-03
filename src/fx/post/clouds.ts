@@ -10,6 +10,7 @@ import {
   screenCoordinate, smoothstep, sqrt, time, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
+import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
 import { nightAmount } from '../../world/sky/skyMath'
 import { nightClouds } from '../../world/weather/params'
 import type { CloudInputs } from '../../world/Environment'
@@ -158,6 +159,10 @@ export function cloudVolume(depth: N, camera: { projInv: N; camWorld: N; camPos:
       // Static spatial jitter avoids moving grain while temporal history is unavailable.
       const jitter = interleavedGradientNoise(screenCoordinate)
       const phase = float(0.6975).div(float(1.3025).sub(dot(direction, towardLight).mul(1.1)).max(0.05).pow(1.5)).min(8)
+      const air = source.clouds.haze
+      const hazeColour = air ? hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount) : ambient
+      const column = air ? skyHazeDepth(direction, air).mul(air.strength) : float(0)
+      const band = float(1).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
       Loop(CLOUD_STEPS, ({ i }: N) => {
         If(transmission.lessThan(0.01), () => { Break() })
         const distance = start.add(float(i).add(jitter).mul(step))
@@ -174,8 +179,8 @@ export function cloudVolume(depth: N, camera: { projInv: N; camWorld: N; camPos:
           const baseWeight = mix(float(0.03), float(0.06), nightBlend)
           const illumination = ambient.mul(ambWeight).add(sunlight.mul(lit).mul(phase.mul(phaseWeight).add(baseWeight)))
           const alpha = float(1).sub(exp(rho.mul(step).mul(-0.025)))
-          const haze = float(1).sub(exp(distance.mul(mix(float(-0.00005), float(-0.00018), night.min(1)))))
-          radiance.addAssign(mix(illumination, ambient, haze).mul(alpha).mul(transmission))
+          const haze = skyHazeAmount(column, distance.div(end.max(1))).mul(band)
+          radiance.addAssign(mix(illumination, hazeColour, haze).mul(alpha).mul(transmission))
           transmission.mulAssign(float(1).sub(alpha))
         })
       })
