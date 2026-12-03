@@ -12,9 +12,7 @@
  *           steam from water, embers from lava;
  *   scorch  on solid ground, a mark that glows at its rim, cools dark and fades (ScorchMarks).
  *
- * Shots pass through water and lava and end on the bed (unchanged): the impact is drawn where
- * the shot crossed the surface instead (classifyImpact). Looks only: nothing here changes what
- * a shot does. Everything is generated; nothing is loaded.
+ * A shot entering water makes spray at the crossing and marks solid ground where it lands.
  *
  * Cost: five draws in all, whatever is happening. The CPU works only when an impact is made
  * (a few dozen buffer writes); everything after that runs on the GPU. Pools are sized by the
@@ -68,7 +66,7 @@ export class ImpactFx {
   private level = -1
   private clock = 0
   private serial = 0
-  private readonly drawn = { x: 0, y: 0, z: 0 }
+
   private readonly at = new T.Vector3()
   private readonly n = new T.Vector3()
   private readonly a = new T.Vector3()
@@ -124,11 +122,11 @@ export class ImpactFx {
    * normal is `normal`. `onVehicle` for a vehicle hit; `color` the gear's own colour (linear,
    * bright), `thunder` for Plasma Thunder's larger impact.
    */
-  impact(point: T.Vector3, normal: T.Vector3, dir: T.Vector3, onVehicle: boolean, color: T.Color, thunder: boolean): ImpactSurface {
+  impact(point: T.Vector3, normal: T.Vector3, _dir: T.Vector3, onVehicle: boolean, color: T.Color, thunder: boolean, liquidEntry = false): ImpactSurface {
     const terrain = this.terrain()
-    const surface = classifyImpact(point, dir, onVehicle, terrain, this.drawn)
+    const surface = classifyImpact(point, onVehicle, terrain, liquidEntry)
     const recipe = RECIPES[surface]
-    const at = this.at.set(this.drawn.x, this.drawn.y, this.drawn.z)
+    const at = this.at.copy(point)
     // On a liquid the surface faces up, whatever the bed beneath it did.
     const n = this.n.copy(surface === 'water' || surface === 'lava' ? T.Object3D.DEFAULT_UP : normal).normalize()
     const counts = impactCounts(recipe, impactSparks.value, this.level, thunder)

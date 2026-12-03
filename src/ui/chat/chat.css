@@ -18,8 +18,7 @@
   top: 16px; right: 16px; left: auto; bottom: auto; width: 340px;
   align-items: flex-end;
 }
-/* A notification card: round on every corner, 16 px in from the edges. */
-.mira-shell:not(.has-touch) .chat-strip .chat-line { border-radius: var(--chat-bubble-radius); }
+
 /* Panels showing (a desktop with the cursor free, a phone with its panels up): Chat is a card
    there, with its unread count, so no toasts over it. */
 .mira-shell:has(.world-inspector:not([hidden], .lobby-settings)) .chat-strip { display: none; }
@@ -38,8 +37,7 @@
 /* Upright, a phone's system toast ("Joined room ...") takes the same band for a moment: the chat
    line waits, unseen but kept, and shows when the toast goes. On its side they never meet. */
 @media (orientation: portrait) { .mira-shell.has-touch:has(.shell-toast:not([hidden])) .chat-strip { visibility: hidden; } }
-/* Phones too: a notification card, round on every corner. */
-.mira-shell.has-touch .chat-strip .chat-line { border-radius: var(--chat-bubble-radius); }
+
 .mira-shell:not(.is-playing) .chat-strip { display: none; }
 /* A name label or readout passed behind the strip: it steps back until they part. */
 .chat-strip.is-yielding { opacity: .18; }

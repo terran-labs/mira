@@ -25,7 +25,7 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, cameraPosition, cameraWorldMatrix, exp, float, mix, mx_noise_float, normalize, output, positionView, positionWorld,
-  renderGroup, select, sin, smoothstep, time, uniform, vec2, vec3, vec4,
+  fract, renderGroup, screenCoordinate, select, sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../seaLevel'
@@ -46,6 +46,12 @@ export const waterUnderBrightness = defineParam({ id: 'water.underBrightness', l
 export const waterUnderVisibility = defineParam({ id: 'water.underVisibility', label: 'Underwater visibility (m)', group: 'Water', scope: 'client', default: 38, min: 8, max: 120, step: 1 })
 /** Caustics and light shafts under water. 0 turns both off. */
 export const waterCaustics = defineParam({ id: 'water.caustics', label: 'Caustics and light shafts', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+
+/** Stable subpixel grain shared by the sea fog and the open water behind it. */
+export function scatteredWater(tint: T.Node<'vec3'>, shafts: T.Node<'float'>) {
+  const noise = fract(fract(screenCoordinate.xy.dot(vec2(0.06711056, 0.00583715))).mul(52.9829189)).sub(0.5)
+  return tint.mul(shafts.add(1).add(noise.mul(0.012)))
+}
 
 // Post effects run after scene fog. Share its eased amount by camera so they can fade
 // atmospheric overlays without changing their graph or affecting reflection captures.
@@ -193,7 +199,9 @@ export class Underwater {
         const incident = select(emerges, result.rgb, lit)
         const absorbed = incident.mul(mix(hue, vec3(1), kept))
         const shafts = underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava)))
-        const water = mix(tint, absorbed, kept).add(tint.mul(shafts))
+        // The last tenth of a submerged ridge dissolves over a visibility length.
+        const residual = kept.mul(smoothstep(0, 0.1, kept))
+        const water = mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual))
         // Lava: incandescent all round, cells of brighter melt drifting through it and darker
         // crust tumbling past, brightest looking up toward the surface. Skip 3D noise on normal water pixels.
         const mediumColor = water.toVar()

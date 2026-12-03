@@ -9,6 +9,7 @@
 @media (pointer: coarse) { :root { --reset-slot: 44px; } }
 
 :root .mira-shell .has-reset.has-reset { position: relative; padding-right: var(--reset-slot); }
+:root .mira-shell .wi-group .wi-row { padding-inline-start: var(--reset-slot); }
 
 :root .mira-shell button.reset-control.reset-control {
   all: unset; box-sizing: border-box; position: relative;

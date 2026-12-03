@@ -517,11 +517,15 @@ export class Lasers implements System {
     // quenched; above, it is judged as always, up to where this step's flight goes under.
     if (p.red && p.quench >= 0) { this.underway(p, dir, dist, hit, shooterBody); return }
     let crossAt = Infinity
-    const level = p.red ? this.liquidLevel() : null
+    const level = this.liquidLevel()
     if (level) {
       const reachAll = hit ? hit.timeOfImpact : dist
       const t = submergedAt([p.pos.x, p.pos.y, p.pos.z], [p.pos.x + dir.x * reachAll, p.pos.y + dir.y * reachAll, p.pos.z + dir.z * reachAll], level)
-      if (t !== null) crossAt = t * reachAll
+      if (t !== null && p.red) crossAt = t * reachAll
+      if (!p.red && t !== null && t > 0) {
+        const entry = p.pos.clone().addScaledVector(dir, t * reachAll)
+        this.fx.impact(entry, UP_NORMAL, dir, false, TAG_IMPACT, false, true)
+      }
     }
     const parent0 = hit?.collider.parent()
     // Big Red is fat: if its centre line meets no vehicle we judge, look around the centre.
@@ -617,7 +621,7 @@ export class Lasers implements System {
       this.kill(this.shots.indexOf(p))
       return
     }
-    this.fx.impact(at, UP_NORMAL, dir, false, RED_IMPACT, true)
+    this.fx.impact(at, UP_NORMAL, dir, false, RED_IMPACT, true, reach > 0)
     this.hooks.onQuench?.(p.shooter, at, false)
     p.pos.copy(at)
     p.quench = 0
