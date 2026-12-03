@@ -918,12 +918,13 @@ export class NetClient implements System {
    * anchor or a shot belongs to the old world. The player's own cord and carry are reported
    * off on the existing wires, and so are the bots' when we host them.
    *
-   * 'own' is for the player alone being moved or replaced (back to the pad, a new vehicle):
-   * only what the player has out is let go, and everyone else's gear is left alone.
+   * Returning to the pad releases the player's gear. A vehicle swap keeps their attached
+   * grapple because its owner and world anchor survive the switch.
    */
-  resetGear(scope: 'all' | 'own' = 'all'): void {
-    if (scope === 'own') {
-      this.bungee.letGo('released')
+  resetGear(scope: 'all' | 'own' | 'swap' = 'all'): void {
+    if (scope !== 'all') {
+      // An attached cord resolves its hitch from the current player each step.
+      if (scope !== 'swap' || !this.bungee.attached) this.bungee.letGo('released')
       this.yoink.drop()
       this.bigRed.reset()
       return
@@ -941,8 +942,7 @@ export class NetClient implements System {
    * The player switched vehicle in play: `vehicle` replaces the one networking was started
    * with. Call it after the new vehicle is in the game and the old one is about to be (or has
    * been) removed, in the same frame. It:
-   *  - lets go of our own cord and anything we are carrying, telling the room, since those
-   *    were holding on from the old vehicle;
+   *  - keeps an attached cord and releases carried gear;
    *  - points everything that reads the local vehicle at the new one (states sent, rams,
    *    tools, the "it" marker), and rebuilds the pad guard and lava rescue around it;
    *  - forgets the old vehicle's contact and velocity history, so the swap is not felt as a
@@ -954,11 +954,9 @@ export class NetClient implements System {
    */
   setPlayer(vehicle: Vehicle, profile: { colors?: PlayerColors } = {}): void {
     if (vehicle !== this.ctx.player) {
-      // Tools first, while "our vehicle" still means the old one they are attached to. The
-      // one path for the player's own gear (resetGear): setProfile below runs it again when
-      // the kind changed and finds nothing left to let go.
+      // Set down any carried gear while our vehicle still refers to the old body.
       try {
-        this.resetGear('own')
+        this.resetGear('swap')
       } catch (err) {
         // Letting go is a courtesy to the room; it must never stop the swap.
         console.warn('gear not released on vehicle swap', err)
@@ -982,7 +980,7 @@ export class NetClient implements System {
   /** Announce a new vehicle kind or colours (the local vehicle itself is main.ts's to swap; see setPlayer). */
   setProfile(p: { kind?: VehicleKind; colors?: PlayerColors }): void {
     const kind = p.kind ? cleanKind(announcedKind(p.kind)) : null
-    if (kind && kind !== this.kind) this.resetGear('own')
+    if (kind && kind !== this.kind) this.resetGear('swap')
     if (kind) this.kind = kind
     if (p.colors) {
       this.colors = [cleanColor(p.colors.body) ?? this.colors[0], cleanColor(p.colors.accent) ?? this.colors[1]]

@@ -133,7 +133,10 @@ export class GameJet {
    */
   update(gear: number, throttle: number, controls?: THREE.Vector3, hover = gear >= .5, dt?: number, grounded = false, wash?: { pitch: number; rollYaw: number; lift: number }): void {
     this.gear = gear; this.throttle = throttle
-    if (controls) this.controls.copy(controls)
+    if (hover) {
+      this.controls.set(0, 0, 0)
+      for (const axis of this.steering) axis.x = axis.v = 0
+    } else if (controls) this.controls.copy(controls)
     const time = dt === undefined ? 0 : jetVectorEase.value, step = Math.max(0, Math.min(dt ?? 0, .1))
     this.steered.set(
       criticalEase(this.steering[0], this.controls.x, time, step),

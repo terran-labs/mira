@@ -51,9 +51,11 @@ describe('approved Mk2 game model', () => {
     expect(roleOf(jet.near.materials.glass)).toBe('canopy')
     expect(roleOf(jet.near.materials.glow)).toBe('glow')
     // The petals follow the stick: nose up and yaw, at full travel (jet.articulation).
-    jet.update(1, 1, new THREE.Vector3(.2, 0, -.2))
+    jet.update(1, 1, new THREE.Vector3(.2, 0, -.2), false)
     const travel = .35 * jetArticulation.value
     jet.near.vector.toArray().forEach((v, i) => expect(v).toBeCloseTo([.2 * travel, -.2 * travel][i], 6))
+    jet.update(1, 1, new THREE.Vector3(.2, 0, -.2), true)
+    expect(jet.near.vector.length()).toBe(0)
     // Through the ring above the fuselage: silhouette must not fill the hole with a cap.
     jet.far.updateMatrixWorld(true)
     const ray = new THREE.Raycaster(new THREE.Vector3(0, .65, 4), new THREE.Vector3(0, 0, -1), 0, 2)

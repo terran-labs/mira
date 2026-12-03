@@ -15,7 +15,7 @@ import { sherpa } from '../../src/vehicles/tank/shipped'
 import { REST_HEIGHT } from '../../src/vehicles/Vehicle'
 import { jetScale } from '../../src/vehicles/jetgen/size'
 import { LAMP_POSES, beamWater, lampPoseFor, poseSpot, underwaterBeam } from '../../src/vehicles/effects/lamps'
-import { writeVehicleCones } from '../../src/vehicles/effects/cones'
+import { createConeBatch, createConeHaze, writeVehicleCones } from '../../src/vehicles/effects/cones'
 import { headlightsEnabled } from '../../src/vehicles/effects/headlights'
 import { presetCell, type QualityLevel } from '../../src/core/quality'
 import '../../src/vehicles/effects/pools'
@@ -111,7 +111,7 @@ describe('underwater high beams', () => {
     sea()
     const pose = LAMP_POSES.hovercraft, cone = (y: number) => {
       const lamp = new T.Object3D(); lamp.position.set(0, y, 0); lamp.updateMatrixWorld(true)
-      const mesh = new T.InstancedMesh(new T.BufferGeometry(), new T.MeshBasicMaterial(), 2), m = new T.Matrix4(), c = new T.Color()
+      const mesh = createConeBatch(createConeHaze()), m = new T.Matrix4(), c = new T.Color()
       writeVehicleCones(mesh, 0, lamp, [lamp, lamp], new T.Color(1, 1, 1), 1, m, undefined, pose, [10])
       mesh.getMatrixAt(0, m); mesh.getColorAt(0, c)
       const radius = new T.Vector3(1, 0, -1).applyMatrix4(m).distanceTo(new T.Vector3(0, 0, -1).applyMatrix4(m))
