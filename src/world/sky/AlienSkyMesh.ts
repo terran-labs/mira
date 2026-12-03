@@ -246,6 +246,8 @@ export class AlienSkyMesh extends Mesh {
   /** Camera-only water attenuation. The shared PMREM proxy uses other cameras. */
   underwaterCamera: Camera | null = null
   readonly underwaterShaftState = uniform(new Vector2()).setGroup(renderGroup).onRenderUpdate((): Vector2 => this.underwaterShaftState.value)
+  underwaterExtinction = 0.06
+  private readonly waterLoss = uniform(0.06).setGroup(renderGroup).onRenderUpdate(() => this.underwaterExtinction)
   underwaterAmount = 0
   private readonly underwaterColor = new Vector3(.018, .16, .21)
   readonly underwaterTint = uniform(this.underwaterColor).setGroup(renderGroup).onRenderUpdate(() => this.underwaterColor)
@@ -420,7 +422,7 @@ export class AlienSkyMesh extends Mesh {
           const hA = hash3(vec3(slot, float(lane * 13.7 + 1.1), float(7.3)))
           const hB = hash3(vec3(slot.add(19.0), float(lane * 5.9 + 3.7), float(11.1)))
           const hC = hash3(vec3(slot.add(43.0), float(lane * 8.3 + 2.9), float(19.7)))
-          const chance = smoothstep(0.32, 0.42, hB.x)
+          const chance = smoothstep(0.81, 0.91, hB.x)
           const startDelay = mix(0.0, 0.24, hC.z)
           const span = mix(0.18, 0.44, hB.y)
           const active = smoothstep(startDelay.sub(0.01), startDelay.add(0.01), frac)
@@ -428,7 +430,7 @@ export class AlienSkyMesh extends Mesh {
             .mul(chance)
           const rawU = clamp(frac.sub(startDelay).div(span), 0.0, 1.0)
           const u = mix(rawU, smoothstep(0.0, 1.0, rawU), 0.35)
-          const env = smoothstep(0.0, 0.2, rawU).mul(float(1.0).sub(smoothstep(0.55, 1.0, rawU)))
+          const env = smoothstep(0.0, 0.3, rawU).mul(float(1.0).sub(smoothstep(0.55, 1.0, rawU)))
           const sy = mix(0.28, 0.86, hA.x)
           const rXZ = sqrt(max(0.2, float(1.0).sub(sy.mul(sy))))
           const phi = hA.y.mul(6.283185)
@@ -448,7 +450,7 @@ export class AlienSkyMesh extends Mesh {
           const inSpan = float(1.0).sub(smoothstep(0.0, 0.004, along)).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
           const headGlow = exp(dot(rel, rel).mul(float(-95000.0).div(sizeScale.mul(sizeScale))))
           const trail = exp(perpSq.mul(float(-180000.0).div(mix(0.65, 1.55, hC.x)))).mul(inSpan).mul(float(1.0).sub(behind))
-          const streakLum = headGlow.mul(mix(0.9, 2.0, hC.x)).add(trail.mul(mix(0.65, 1.35, hC.y))).mul(env).mul(active)
+          const streakLum = headGlow.mul(mix(0.28, 0.65, hC.x)).add(trail.mul(mix(0.12, 0.36, hC.y))).mul(env).mul(active)
           const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), hB.z)
           texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
         }
@@ -504,7 +506,8 @@ export class AlienSkyMesh extends Mesh {
 
       // The medium this pixel is seen from: per pixel at the sea's surface (water/drawnSurface.ts),
       // so the sky below the waterline on the lens takes the water's colour and above it does not.
-      const overheadClear = float(1.0).sub(smoothstep(0.45, 0.72, direction.y).mul(0.65))
+      const pathToAir = this.underwaterShaftState.x.sub(cameraPosition.y).max(0).div(direction.y.max(1e-5))
+      const transmission = exp(pathToAir.mul(this.waterLoss).negate()).mul(smoothstep(0.45, 0.72, direction.y))
       const medium = mediumHere(this.underwaterMix)
       const water = this.underwaterTint.toVar()
       If(medium.greaterThan(0).and(this.underwaterShaftState.y.greaterThan(0)), () => {
@@ -516,7 +519,7 @@ export class AlienSkyMesh extends Mesh {
         const shafts = underwaterShafts(direction, reach, level, sunDir, this.underwaterShaftState.y)
         water.addAssign(this.underwaterTint.mul(shafts))
       })
-      return vec4(mix(max(texColor, vec3(0.0)), water, medium.mul(overheadClear)), 1.0)
+      return vec4(mix(max(texColor, vec3(0.0)), water, medium.mul(float(1).sub(transmission))), 1.0)
     })()
 
     material.side = BackSide

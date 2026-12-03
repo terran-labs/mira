@@ -244,7 +244,7 @@ export const WATER_HAZE = { near: 0.15, from: 300, to: 1600 }
  * fog node the material is compiled against, so a rebuilt Environment is picked up when its
  * new fog node recompiles the material.
  */
-export function hazeCurve(material: THREE.NodeMaterial): void {
+export function hazeCurve(material: THREE.NodeMaterial, sea = false): void {
   type FogSetup = (this: unknown, builder: { fogNode: unknown }, output: THREE.Node) => THREE.Node
   const m = material as unknown as { setupFog: FogSetup }
   const base = Object.getPrototypeOf(material).setupFog as FogSetup
@@ -267,7 +267,11 @@ export function hazeCurve(material: THREE.NodeMaterial): void {
     const plain = output as THREE.Node<'vec4'>
     const hazed = mix(fogInput.rgb, layers.hazeColor as THREE.Node<'vec3'>, layers.hazeFactor as THREE.Node<'vec3'>)
     const eased = mix(hazed, plain.rgb, keep)
-    const above = vec4(mix(eased, layers.bankColor as THREE.Node<'vec3'>, layers.bankFactor as THREE.Node<'float'>), plain.a)
+    // A small world's tangent can be much closer than the haze's distance scale.
+    const tangent = sea ? float(1).sub(smoothstep(0, 0.18, abs(bentGrazing(positionWorld, cameraPosition))))
+      .mul(smoothstep(12, 80, positionView.length())) : float(0)
+    const horizon = mix(eased, layers.hazeColor as THREE.Node<'vec3'>, tangent)
+    const above = vec4(mix(horizon, layers.bankColor as THREE.Node<'vec3'>, layers.bankFactor as THREE.Node<'float'>), plain.a)
     // Seen from under the water near its surface, the underside's haze grows with the water the
     // sight line crosses (drawnSurface.ts undersideHaze), so it grades instead of reading as a stripe.
     return mix(above, whole, inWater.mul(undersideHaze()))
@@ -635,7 +639,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Faded to clear at the shore, the foam band excepted: it lies on clear water. A sight line
   // that leaves the water without meeting the bed is whole as before (it meets the bed at once
   // where the water is shallow, so this never redraws the shoreline).
-  material.opacityNode = max(max(waterOpacityNode(depth, float(0), mode === 'river' ? 2 : 1).mul(shoreClear), behindIsAbove), foam.mul(0.9)).mul(riverFade)
+  const surfaceOpacity = max(max(waterOpacityNode(depth, float(0), mode === 'river' ? 2 : 1).mul(shoreClear), behindIsAbove), foam.mul(0.9)).mul(riverFade)
   const above = mix(lifted, color(FOAM), foam.mul(0.9))
 
   // Inside Snell's window, blend overhead refracted light smoothly into underwater haze with distance;
@@ -690,7 +694,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const snellOpaque = mix(underWindowOpacity, float(0.84), smoothstep(14, 70, dist))
   const nearTir = float(1).sub(smoothstep(6, 22, dist)).mul(smoothstep(0.15, 0.45, lookUp.y))
   const tirOpaque = mix(float(1.0), float(0.86), nearTir)
-  material.opacityNode = mix(mix(tirOpaque, snellOpaque, window).mul(mediumHere(cameraInWaterNode, 1)), material.opacityNode as THREE.Node<'float'>, fromAbove)
+  material.opacityNode = mix(mix(tirOpaque, snellOpaque, window).mul(mediumHere(cameraInWaterNode, 1)), surfaceOpacity, fromAbove)
   // Glassy close up; rougher with distance, where many unresolved facets share a pixel and
   // a mirror would sparkle and alias.
   // Seen from below the surface is not a sky mirror (Snell's window above is the sky): fully
@@ -709,7 +713,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // all ambient and reflected light there and leave the top exactly as it is.
   material.aoNode = mix(float(0.1), float(1), faceDirection.mul(0.5).add(0.5))
 
-  hazeCurve(material)
+  hazeCurve(material, isSea)
   // From Medium up, what lies under the surface wobbles with it (refraction.ts).
   refractThrough(material, { x: sx, z: sz }, depth)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at

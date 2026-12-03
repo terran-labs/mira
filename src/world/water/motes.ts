@@ -8,6 +8,7 @@
  * so motes stay put in the world as you move and never run out. Shown only while the camera is
  * in a liquid; the count is a share of the quality level's particle budget.
  */
+import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, float, fract, mix, renderGroup, sin, smoothstep, time, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { qualityBudget } from '../../core/quality'
@@ -66,6 +67,7 @@ export class Motes {
     this.mesh.name = 'liquid-motes'
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 3
+    registerAcrossWater(this.mesh, 'below')
     scene.add(this.mesh)
   }
 
@@ -86,6 +88,7 @@ export class Motes {
   get count(): number { return this.mesh.geometry.instanceCount }
 
   dispose(): void {
+    unregisterAcrossWater(this.mesh)
     this.scene.remove(this.mesh)
     this.mesh.geometry.dispose()
     this.mesh.material.dispose()
