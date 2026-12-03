@@ -8,7 +8,7 @@ export class SkyEnvironmentMap {
   private target:ReturnType<THREE.PMREMGenerator['fromScene']>|null=null
   private dirty=true
   private elapsed=Infinity
-  private capturedHour=NaN
+  private readonly capturedSun = new THREE.Vector3()
   private readonly previous:THREE.Texture|null
   private readonly previousIntensity:number
   readonly stats={captures:0,lastCpuMs:0,totalCpuMs:0,size:64}
@@ -26,12 +26,12 @@ export class SkyEnvironmentMap {
   invalidate(){this.dirty=true}
   /** Whether the first capture has been made and the scene's environment is the sky map. */
   get ready(){return this.target!==null}
-  update(dt:number,hour:number){
+  update(dt:number,quality:number){
     this.elapsed+=dt
-    const delta=Math.abs(hour-this.capturedHour),hourDelta=Math.min(delta,24-delta)
-    // Debounce slider drags; the running day clock refreshes after six simulated minutes.
-    if(this.target&&this.elapsed<.5)return
-    if(this.target&&!this.dirty&&hourDelta<.1)return
+    const sun = this.sky.sunDirection.value
+    // Reuse the captured texture as the sun moves through a small arc.
+    if(this.target&&this.elapsed < 2 / Math.max(1, quality))return
+    if(this.target&&!this.dirty&&this.capturedSun.dot(sun) > Math.cos(Math.PI / 90))return
     const start=performance.now()
     // A camera volume does not appear in the sky-only capture. Keep the existing layer
     // in reflections without changing coverage, drift, or the capture schedule.
@@ -44,7 +44,7 @@ export class SkyEnvironmentMap {
     }
     this.scene.environment=this.target.texture
     this.stats.lastCpuMs=performance.now()-start;this.stats.totalCpuMs+=this.stats.lastCpuMs;this.stats.captures++
-    this.elapsed=0;this.capturedHour=hour;this.dirty=false
+    this.elapsed=0;this.capturedSun.copy(sun);this.dirty=false
   }
   dispose(){
     if(this.scene.environment===this.target?.texture)this.scene.environment=this.previous

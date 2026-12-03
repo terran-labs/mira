@@ -9,6 +9,7 @@
  * lobby graphics it draws at most thirty times a second, stops in a hidden tab, and gives
  * its WebGL context back when disabled.
  */
+import { currentHour, dayNow, planetDayLength, surfaceObserver } from '../../world/sky/dayCycle'
 import { liquidSelected } from '../glassMaterial'
 import { createGalaxyGlass, type GalaxyGlass } from './glassAdapter'
 import { PresenceFeed, type Populations } from './presence'
@@ -35,7 +36,7 @@ let openingPlayed = false
 const veiled = () => { const boot = document.documentElement.dataset.boot; return boot === 'loading' || boot === 'ready' }
 import { WordmarkCrisp } from '../brand/wordmarkCrisp'
 import { defineParam, params, type ParamValue } from '../../../shared/params'
-import { ORDINARY_BODY, planetById, type PlanetBody } from '../../world/planets'
+import { currentPlanet, ORDINARY_BODY, planetById, type PlanetBody } from '../../world/planets'
 import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
 import { qualityFrame, qualityScale, qualityShed } from '../quality/ladder'
 import { pickTwin, projectTwins, type TwinAction, type TwinPlace } from './twinProjection'
@@ -172,26 +173,33 @@ export function diveWarpColours(
  * exact axial tilt and spin transform of the galaxy sphere shader so lit sides give daylight
  * (06:00 to 18:00), dark sides give night, and advancing spin moves time forward.
  */
+export function solarDeclination(position: readonly [number, number, number]): number {
+  const light = unit([-position[0], -position[1], -position[2]])
+  return Math.asin(Math.max(-1, Math.min(1, Math.cos(TILT) * light[1] - Math.sin(TILT) * light[2])))
+}
+
+export function utcSolarHour(id: string, utcSeconds: number): number {
+  const period = planetDayLength(id.split('~')[0])
+  return ((utcSeconds % period + period) % period) * 24 / period
+}
+
 export function planetSolarHour(position: readonly [number, number, number], spin: number): number {
   const light = unit([-position[0], -position[1], -position[2]])
   const ct = Math.cos(TILT), st = Math.sin(TILT)
   const l1x = light[0]
-  const l1y = ct * light[1] - st * light[2]
   const l1z = st * light[1] + ct * light[2]
-  void l1y
   const cs = Math.cos(spin), ss = Math.sin(spin)
   const lx = cs * l1x + ss * l1z
   const lz = -ss * l1x + cs * l1z
   if (Math.hypot(lx, lz) < 1e-6) return 12
   const angle = Math.atan2(lx, lz)
-  const raw = ((12 + (angle / (Math.PI * 2)) * 24) % 24 + 24) % 24
-  const rounded = Math.round(raw * 100) / 100
-  return rounded >= 24 ? 0 : rounded
+  const raw = ((12 - (angle / (Math.PI * 2)) * 24) % 24 + 24) % 24
+  return raw
 }
 
 /** Each world's slow turn on its axis from wall clock and world index. */
 export function worldSpinAt(index: number, clockSeconds: number, spinBase = 0): number {
-  return spinBase + clockSeconds * PLANET_SPIN_RATE + index * 2.1
+  return spinBase - clockSeconds * PLANET_SPIN_RATE + index * 2.1
 }
 
 /**
@@ -250,7 +258,7 @@ const moonDistance = (planet: number, moon: number) => planet + moon + Math.max(
 type OrbitLane = ReturnType<typeof orbitShape> & { span: number }
 
 /** Keep the original outer orbit so fitDistance and Ice's silhouette use exactly the old reach. */
-function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[]): number[] {
+function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], canonical: boolean): number[] {
   let far = 0, lastSpan = 0
   const baseline = lanes.map(({ span, eccentricity }, i) => {
     const orbit = (i === 0 ? INNER : far + lastSpan + span + CLEAR) / (1 - eccentricity)
@@ -260,7 +268,7 @@ function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly numbe
   const outer = lanes.length - 1
   if (outer <= 0) return baseline
 
-  const taper = orbitGapTaper.value
+  const taper = (canonical ? orbitGapTaper.def.default : orbitGapTaper.value)
   const gapWeight = (lane: number) => 1 - taper * (lane - 1) / Math.max(1, outer - 1)
   const outerOrbit = baseline[outer]
   const outerNear = outerOrbit * (1 - lanes[outer].eccentricity)
@@ -278,8 +286,8 @@ function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly numbe
   const budget = outerNear - shells
   // At the registry limits this scale stays below the legacy gap. Each effective ellipse
   // is also no more eccentric than its reference, so the original inner radius always fits.
-  const minGapScale = orbitMinGap.value / gapWeight(outer)
-  let near = Math.min(orbitInnerRadius.value, (budget - minGapScale * gapScale) / innerScale)
+  const minGapScale = (canonical ? orbitMinGap.def.default : orbitMinGap.value) / gapWeight(outer)
+  let near = Math.min((canonical ? orbitInnerRadius.def.default : orbitInnerRadius.value), (budget - minGapScale * gapScale) / innerScale)
   const gap = (budget - near * innerScale) / gapScale
   return lanes.map(({ span }, i) => {
     if (i === outer) return outerOrbit
@@ -306,8 +314,13 @@ function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly numbe
  * the inner worlds visibly overtake the outer ones. Each starts a golden angle on from the
  * last, which never lines the system up. Places are returned in the order the bodies came.
  */
-export function orbitLayout(bodies: readonly OrbitBody[], time: number): OrbitPlace[] {
-  const count = Math.min(MAX, bodies.length), places: OrbitPlace[] = new Array(count)
+export function orbitLayout(bodies: readonly OrbitBody[], time: number, canonical = false): OrbitPlace[] {
+  return orbitalPaths(bodies, canonical).map(({ positionAt, ...place }) => ({ ...place, position: positionAt(time) }))
+}
+
+export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
+  type Path = Omit<OrbitPlace, 'position'> & { positionAt(time: number): Vec }
+  const count = Math.min(MAX, bodies.length), places: Path[] = new Array(count)
   const parentOf = (i: number) => {
     const id = bodies[i].parent
     const p = id === undefined ? -1 : bodies.findIndex((b, j) => j < count && j !== i && b.id === id && b.parent === undefined)
@@ -329,25 +342,31 @@ export function orbitLayout(bodies: readonly OrbitBody[], time: number): OrbitPl
   const eccentricities = lanes.map(({ eccentricity }, i) => (
     i === outer ? eccentricity : i === outer - 1 ? eccentricity * 0.15 : 0
   ))
-  const orbits = spaceOrbits(lanes, eccentricities)
+  const orbits = spaceOrbits(lanes, eccentricities, canonical)
   order.forEach((index, lane) => {
     const radius = worldRadius(bodies[index].size), shape = lanes[lane], e = eccentricities[lane]
     const orbit = orbits[lane], reach = orbit * (1 + e) + shape.span
     // The orbit's plane: the flat plane turned about the line of nodes by the inclination.
     const node: Vec = [Math.cos(shape.node), 0, Math.sin(shape.node)]
-    const mean = 0.9 + lane * 2.399963 + time * RATE * Math.pow(INNER / orbit, 1.5)
-    // The angle from the nearest point, and the distance there: an ellipse with the sun at a focus.
-    const along = mean - shape.perihelion, r = orbit * (1 - e * e) / (1 + e * Math.cos(along))
-    const flat: Vec = [Math.cos(mean) * r, 0, Math.sin(mean) * r]
-    const position = turnAbout(flat, node, shape.inclination)
+    const rate = RATE * Math.pow(INNER / orbit, 1.5)
+    const positionAt = (time: number) => {
+      const mean = 0.9 + lane * 2.399963 + time * rate
+      const r = orbit * (1 - e * e) / (1 + e * Math.cos(mean - shape.perihelion))
+      return turnAbout([Math.cos(mean) * r, 0, Math.sin(mean) * r], node, shape.inclination)
+    }
     const nearest = turnAbout([Math.cos(shape.perihelion), 0, Math.sin(shape.perihelion)], node, shape.inclination)
-    places[index] = { position, radius, orbit, reach, path: { normal: turnAbout([0, 1, 0], node, shape.inclination), nearest, eccentricity: e } }
+    places[index] = { positionAt, radius, orbit, reach, path: { normal: turnAbout([0, 1, 0], node, shape.inclination), nearest, eccentricity: e } }
     for (const [k, moon] of (moons.get(index) ?? []).entries()) {
       const mr = worldRadius(bodies[moon].size), d = moonDistance(radius, mr) + k * 0.6
       // A moon's month: quick enough to watch it go round, slow enough to stay calm.
-      const turn = 0.6 + k * 1.9 + time * RATE * 4.5, tilt = (8 + k * 5) * Math.PI / 180
-      const offset = turnAbout([Math.cos(turn) * d, 0, Math.sin(turn) * d], [Math.cos(shape.node + 1), 0, Math.sin(shape.node + 1)], tilt)
-      places[moon] = { position: [position[0] + offset[0], position[1] + offset[1], position[2] + offset[2]], radius: mr, orbit, reach, parent: index }
+      const tilt = (8 + k * 5) * Math.PI / 180
+      const axis: Vec = [Math.cos(shape.node + 1), 0, Math.sin(shape.node + 1)]
+      places[moon] = { radius: mr, orbit, reach, parent: index, positionAt(time) {
+        const turn = 0.6 + k * 1.9 + time * RATE * 4.5
+        const offset = turnAbout([Math.cos(turn) * d, 0, Math.sin(turn) * d], axis, tilt)
+        const p = positionAt(time)
+        return [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]]
+      } }
     }
   })
   return places
@@ -1133,7 +1152,7 @@ export class Galaxy {
   private last = 0
   private active = false
   // Seconds of orbit shown. It advances only while the system is not held still.
-  private clock = 0
+  private clock = dayNow()
   /**
    * The time the lobby's motion is drawn against (presentClock.ts): the orbits, the view's swing,
    * the flights, the return home and the name's fades. A late frame moves them by about one
@@ -1184,7 +1203,7 @@ export class Galaxy {
   private diving = false
   private dive = 0
   private diveLook: Pick<LobbyLook, 'air' | 'airDepth'> | null = null
-  private readonly spinBase = ((Date.now() / 1000) * PLANET_SPIN_RATE) % (Math.PI * 2)
+
   private shownScale = 0
   private arriving = 0
   private arrived = false
@@ -1407,6 +1426,9 @@ export class Galaxy {
   ascend(id: string, quick = false, look?: Pick<LobbyLook, 'air' | 'airDepth'>): { launch(): void; done: Promise<void> } {
     const index = this.options.worlds.findIndex(world => world.id === id)
     if (!this.gl || index < 0 || index >= MAX) { this.home(); return { launch() {}, done: Promise.resolve() } }
+    this.departure = { ...surfaceObserver }
+    this.roomPlanet = id
+    this.clock = dayNow()
     const yaw = this.yaw
     this.diveLook = look ?? this.lookOf(this.options.worlds[index])
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
@@ -1739,7 +1761,7 @@ export class Galaxy {
     if (!carried) this.target = [mix(this.target[0], goal[0], ease), mix(this.target[1], goal[1], ease), mix(this.target[2], goal[2], ease)]
     const wantDistance = this.chosen >= 0 ? places[this.chosen].radius * (this.diving ? 1.03 : 3.1) : this.distance
     if (!carried) this.reach = mix(this.reach, wantDistance, perFrame(this.diving ? 0.075 : this.chosen >= 0 ? 0.05 : 0.12, this.step))
-    const latitude = this.face()
+    const latitude = this.face(places)
     if (this.flight) {
       // The drop, by the clock: across to the world in the first three quarters, round to its
       // lit side on the way, and in toward its air the whole time, faster at the end. The
@@ -1784,29 +1806,41 @@ export class Galaxy {
     let index = this.options.worlds.findIndex(world => world.id === id)
     if (index < 0) index = this.options.worlds.findIndex(world => world.id === recipe || world.recipe === recipe)
     if (index < 0 || index >= MAX) return null
-    const place = this.places(this.clock)[index]
-    if (!place) return null
-    return planetSolarHour(place.position, this.spin(index, this.clock))
+    return this.roomPlanet === id && currentPlanet().id === recipe ? currentHour() : utcSolarHour(this.options.worlds[index].recipe ?? id, dayNow())
   }
   /** Each world's slow turn on its axis. Nothing else turns a world. */
-  private spin(i: number, time: number): number { return worldSpinAt(i, time, this.spinBase) }
+  private departure = { longitude: 0, latitude: 0 }
+  private roomPlanet: string | undefined
+  private spin(i: number, time: number, position?: readonly [number, number, number]): number {
+    const world = this.options.worlds[i]
+    const place = position ?? this.places(time)[i].position
+    const hour = this.roomPlanet === world.id && currentPlanet().id === (world.recipe ?? world.id) ? currentHour(time) : utcSolarHour(world.recipe ?? world.id, time)
+    return (planetSolarHour(place, 0) - hour) * Math.PI / 12
+  }
   /**
    * Flying to a world, only the camera moves: the world keeps its own slow turn and is never
    * turned to meet the view. The camera swings round the world as it falls, a curving,
    * deorbiting approach, toward the side its island is on (the map's longitude 0, latitude 0,
    * where the game spawns), kept within the lit side: see approach.
    */
-  private face(): number {
+  private face(places: OrbitPlace[]): number {
     this.facingSettled = true
     if (this.chosen < 0 || this.options.worlds[this.chosen].forming) return this.pitch
     // The island turns slowly with its world and the world moves along its orbit: follow both.
-    const at = this.places(this.clock)[this.chosen].position
-    const { facing, latitude } = approach(Math.atan2(-at[0], -at[2]), this.spin(this.chosen, this.clock), this.yaw, this.facingSide)
-    // A flight keeps the bearing it set out for: the island moves a few degrees in that time,
-    // and a bearing that changed under it would bend the fall.
-    if (!this.flight) this.facing = facing
+    const at = places[this.chosen].position
+    const spin = this.spin(this.chosen, this.clock, at)
+    if (this.flight) {
+      const observer = this.flight.reverse ? this.departure : surfaceObserver
+      const angle = observer.longitude - spin
+      const flat = Math.cos(observer.latitude)
+      const x = flat * Math.sin(angle), y = Math.sin(observer.latitude), z = flat * Math.cos(angle)
+      this.facing = Math.atan2(x, Math.cos(TILT) * z - Math.sin(TILT) * y)
+      return Math.asin(Math.max(-1, Math.min(1, Math.cos(TILT) * y + Math.sin(TILT) * z)))
+    }
+    const { facing, latitude } = approach(Math.atan2(-at[0], -at[2]), spin, this.yaw, this.facingSide)
+    this.facing = facing
     const share = perFrame(0.07, this.step)
-    if (!this.drag && !this.flight) { const y = turn(this.yaw, this.facing), p = latitude - this.pitch; this.yaw += y * share; this.pitch += p * share; this.facingSettled = Math.abs(y) < 0.003 && Math.abs(p) < 0.003 }
+    if (!this.drag) { const y = turn(this.yaw, this.facing), p = latitude - this.pitch; this.yaw += y * share; this.pitch += p * share; this.facingSettled = Math.abs(y) < 0.003 && Math.abs(p) < 0.003 }
     return latitude
   }
   /** One animation frame; `now` draws it even inside the frame budget (a resize, see the constructor). */
@@ -1834,7 +1868,7 @@ export class Galaxy {
     // A flight held before launch shows one still frame (below): the orbits wait with it, or the
     // first live frame after the climb out of a world found every world (a moon by 40 degrees)
     // where 2.4 s of orbit had taken it while that frame stood (issue 89).
-    if (!still && !this.clockHold && this.flight?.start !== Infinity) this.clock += elapsed
+    this.clock = dayNow()
     if (still !== this.holding) this.wake = 2
     const time = this.clock; this.holding = still
     // The view keeps a little of the last drag's swing, and drifts very slowly when left alone.
@@ -1932,7 +1966,7 @@ export class Galaxy {
         bindField()
       }
       gl.uniform3f(u.uFrame, ...this.framing)
-      gl.uniform2f(u.uSize, width, height); gl.uniform1f(u.uTime, time); gl.uniform1f(u.uScale, width / Math.max(1, this.host.clientWidth))
+      gl.uniform2f(u.uSize, width, height); gl.uniform1f(u.uTime, this.present.now / 1000); gl.uniform1f(u.uScale, width / Math.max(1, this.host.clientWidth))
       gl.uniform3f(u.uEye, ...view.eye); gl.uniform3f(u.uRight, ...view.right); gl.uniform3f(u.uUp, ...view.up); gl.uniform3f(u.uForward, ...view.forward); gl.uniform1f(u.uTan, view.tan)
       const activeDiveLook = this.diveLook ?? (this.chosen >= 0 && worlds[this.chosen] ? this.lookOf(worlds[this.chosen]) : { air: [0.62, 0.8, 1.0] as [number, number, number], airDepth: 1 })
       const diveTint = diveWarpColours(activeDiveLook)
@@ -1961,7 +1995,7 @@ export class Galaxy {
       gl.uniform4fv(u.uAir, looks.flatMap(l => [...l.air, l.airDepth])); gl.uniform3fv(u.uCloud, looks.flatMap(l => l.cloudTint))
       gl.uniform4fv(u.uLook, looks.flatMap(l => [l.cloud, l.gloss, l.night, l.landShare]))
       gl.uniform4fv(u.uPathN, places.flatMap(p => p.path ? [...p.path.normal, p.orbit] : [0, 1, 0, 0])); gl.uniform4fv(u.uPathP, places.flatMap(p => p.path ? [...p.path.nearest, p.path.eccentricity] : [1, 0, 0, 0]))
-      gl.uniform4fv(u.uKind, worlds.slice(0, MAX).flatMap((w, i) => [w.forming ? 2 : w.glow ? 1 : 0, this.layers[i] || i === this.closeIndex ? 1 : 0, this.spin(i, time), (w.seed % 97) + i * 3.1]))
+      gl.uniform4fv(u.uKind, worlds.slice(0, MAX).flatMap((w, i) => [w.forming ? 2 : w.glow ? 1 : 0, this.layers[i] || i === this.closeIndex ? 1 : 0, this.spin(i, time, places[i].position), (w.seed % 97) + i * 3.1]))
     }
     // The letters at full device resolution, in their own pass, when the screen is finer than the galaxy's canvas.
     // Glass samples this framebuffer. A separate high-resolution logo plane would

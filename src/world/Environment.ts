@@ -18,11 +18,11 @@ import { SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
-  diffuseSkyLevel, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, skyRadiance, horizonColors, moonAmount, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
+  diffuseSkyLevel, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, skyRadiance, wrapHour, solarCoordinates, smoothstep, horizonColors, moonAmount, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
   sunE, sunlightColor, lowSunGrade, glowTint, type RGB, type Vec3,
 } from './sky/skyMath'
 import * as P from './sky/skyParams'
-import { bindDayClock, currentHour, followHour } from './sky/dayCycle'
+import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver } from './sky/dayCycle'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { AERIAL_HEIGHT, aerialDensityNow, fogRay, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
@@ -291,7 +291,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const prepareReflections = () => {
     const elapsed = reflectionElapsed
     reflectionElapsed = 0
-    reflections.update(elapsed, hour)
+    reflections.update(elapsed, P.shadowQuality.value)
   }
 
   const applyUniforms = () => {
@@ -334,8 +334,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const update = (dt: number) => {
     // Clouds drift downwind (src/world/weather/clouds.ts).
     advanceCloudDrift(sky.cloudOffset.value, P.cloudSpeed.value, dt, _terrain)
-    hour = followHour(hour, currentHour(), dt)
-    sunDirectionAt(hour, P.sunTilt.value, P.sunAzimuth.value, sun)
+    const now = dayNow()
+    const camera = game.camera.position
+    solarCoordinates(camera.x, camera.z, _terrain.size, P.sunSpatialScale.value, P.sunTilt.value, surfaceObserver)
+    hour = wrapHour(currentHour(now) + surfaceObserver.longitude * 12 / Math.PI)
+    sunDirectionAt(hour, surfaceObserver.latitude * 180 / Math.PI, P.sunAzimuth.value, sun, currentDeclination(now))
     sunDirection.set(sun[0], sun[1], sun[2])
     const sp = P.currentSkyParams()
 
@@ -478,12 +481,13 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         sh.normalBias = Math.max(0.02, texel * 1.5)
       }
     }
+    const horizonFade = smoothstep(-0.04, 0.02, sun[1])
     light.shadow.radius = shadowSoftness.value
-    light.shadow.intensity = shadowStrength.value
+    light.shadow.intensity = shadowStrength.value * horizonFade
     if (csm) for (const l of csm.lights) {
       if (!l.shadow) continue
       l.shadow.radius = shadowSoftness.value
-      l.shadow.intensity = shadowStrength.value
+      l.shadow.intensity = shadowStrength.value * horizonFade
     }
   }
 
