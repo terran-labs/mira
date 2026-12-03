@@ -157,6 +157,16 @@ factory picking this project up starts from the same rules.
 An issue names its branch, what is left and what done means. When the owner gives feedback
 on shipped work, record it on the matching issue, or open one, before building anything.
 
+**Closing issues and queueing Factory work.**
+- Every PR body or merge commit onto `main` that resolves issues must list `Closes #<n>` for
+  each resolved issue (repeat `Closes` per issue, for example `Closes #190, Closes #209`; bare
+  `(#190 #209)` does not trigger GitHub's native auto-close). `.github/workflows/issue-hygiene.yml`
+  also catches multi-issue `Closes` lines and batch merge commits on `main`, and strips stale
+  workflow labels (`built-unshipped`, `ready-to-merge`, `factory:ready`, `factory:running`) when
+  an issue closes.
+- When filing a scoped issue that is ready for Lean Factory pickup, apply `--label factory:ready`
+  at creation time instead of only noting it in the issue body.
+
 **Releases** follow `ops/RELEASE.md`: every release is a beta first, and production needs
 the owner's approval of that exact version in their own words. There is no standing
 approval.
