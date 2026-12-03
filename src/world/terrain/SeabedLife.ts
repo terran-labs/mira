@@ -1,7 +1,7 @@
 /**
  * Shallow-to-mid seabed life (#20 + alien marine flora): low smooth cobbles, gently swaying
  * seagrass meadows, towering bioluminescent alien kelp forests, exotic spiral/fan seaweeds,
- * and GPU-animated swimming fish shoals in clear and murky ocean waters.
+ * and GPU-animated schools of smooth-bodied fish in clear and murky ocean waters.
  *
  * Pure procedural geometry and TSL shaders (zero shipped assets, zero Rapier colliders, zero birds).
  * Quality-gated by `water.seabedLife` (0 at Minimal and Low, scaling density up on Medium through
@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  atan, attribute, cameraViewMatrix, cos, float, floor, max, min, mx_noise_float, normalize, positionLocal, renderGroup,
+  attribute, cameraViewMatrix, cos, cross, float, floor, max, min, mx_noise_float, normalize, positionLocal, renderGroup,
   sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
@@ -19,7 +19,7 @@ import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { waterKelpGlow, waterSeabedLife } from '../water/params'
 import { stoneLook } from './BenthicReef'
-import { fungalGlow, nightBloomNode, nightVisNode, shoalGlow, stirBioWake, veinGlow, wakeFlare } from './bioGlow'
+import { bioSwell, nightBloomNode, nightVisNode, shoalGlow, stirBioWake, veinGlow, wakeStir } from './bioGlow'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
@@ -32,7 +32,6 @@ const MAX_COBBLES = 1800
 const MAX_SEAGRASS = 4200
 const MAX_KELP = 2200
 const MAX_SEAWEED = 2400
-const MAX_MUSHROOMS = 1800
 const MAX_LANTERNS = 1600
 const MAX_SHOALS = 22
 const MAX_FISH_PER_SHOAL = 18
@@ -111,7 +110,6 @@ export interface SeabedLifeLayout {
   fish: SeabedFishItem[]
   kelp: SeabedKelpItem[]
   seaweed: SeabedSeaweedItem[]
-  mushrooms: SeabedSeaweedItem[]
   lanterns: SeabedSeaweedItem[]
 }
 
@@ -236,27 +234,6 @@ function seaweedPalette(look: number, t: number, huePick: number): {
   }
 }
 
-function mushroomPalette(look: number, t: number, huePick: number): {
-  r: number; g: number; b: number; glowR: number; glowG: number; glowB: number
-} {
-  if (look === 8) {
-    if (huePick < 0.55) return { r: 0.48, g: 0.26 + 0.14 * t, b: 0.82, glowR: 0.62, glowG: 1.0, glowB: 0.36 }
-    return { r: 0.24, g: 0.64 + 0.2 * t, b: 0.58, glowR: 0.38, glowG: 1.0, glowB: 0.84 }
-  }
-  if (look === 3) {
-    if (huePick < 0.5) return { r: 0.26, g: 0.76 + 0.14 * t, b: 0.84, glowR: 0.36, glowG: 1.0, glowB: 0.96 }
-    return { r: 0.88, g: 0.38 + 0.16 * t, b: 0.74, glowR: 1.0, glowG: 0.52, glowB: 0.88 }
-  }
-  if (look === 2 || look === 4) {
-    return { r: 0.32, g: 0.68 + 0.18 * t, b: 0.92, glowR: huePick > 0.5 ? 0.54 : 0.4, glowG: 0.98, glowB: 1.0 }
-  }
-  if (look === 6 || look === 1) {
-    if (huePick < 0.55) return { r: 0.86, g: 0.42 + 0.18 * t, b: 0.24, glowR: 1.0, glowG: 0.78, glowB: 0.32 }
-    return { r: 0.28, g: 0.74 + 0.16 * t, b: 0.72, glowR: 0.38, glowG: 1.0, glowB: 0.9 }
-  }
-  return { r: 0.66, g: 0.28 + 0.16 * t, b: 0.86, glowR: 1.0, glowG: 0.48, glowB: 0.94 }
-}
-
 function lanternPalette(look: number, t: number, huePick: number): {
   r: number; g: number; b: number; glowR: number; glowG: number; glowB: number
 } {
@@ -296,10 +273,9 @@ export function buildSeabedLifeLayout(
   const fish: SeabedFishItem[] = []
   const kelp: SeabedKelpItem[] = []
   const seaweed: SeabedSeaweedItem[] = []
-  const mushrooms: SeabedSeaweedItem[] = []
   const lanterns: SeabedSeaweedItem[] = []
   if (data.settings.dry > 0 || seaKind !== 1 || frozen || !Number.isFinite(sea)) {
-    return { cobbles, grass, fish, kelp, seaweed, mushrooms, lanterns }
+    return { cobbles, grass, fish, kelp, seaweed, lanterns }
   }
 
   const s = new HeightSampler(data)
@@ -313,7 +289,6 @@ export function buildSeabedLifeLayout(
   const meadowSeed = subSeed(data.seed, 92)
   const kelpSeed = subSeed(data.seed, 94)
   const weedSeed = subSeed(data.seed, 95)
-  const mushSeed = subSeed(data.seed, 96)
   const lanternSeed = subSeed(data.seed, 97)
   const look = Math.round(data.settings.look)
   const tropical = look === 3
@@ -391,7 +366,8 @@ export function buildSeabedLifeLayout(
       // Exotic alien seaweeds (spiraling whips and scalloped lace fans, depth 1.2..24 m)
       if (seaweed.length < MAX_SEAWEED && depth >= 1.2 && depth <= 24 && slopeDiff < 0.48) {
         const weedGrove = fbm(x * 0.013, z * 0.013, weedSeed, 2)
-        const weedChance = smoothstepNum(-0.22, 0.28, weedGrove) * 0.56 * (iceLook ? 0.4 : 1) * smoothstepNum(1.2, 2.6, depth) * (1 - 0.5 * smoothstepNum(16, 24, depth))
+        // Mire and Alpine shelves, once carpeted with mushrooms (#186), grow more weed instead.
+        const weedChance = smoothstepNum(-0.22, 0.28, weedGrove) * 0.56 * (iceLook ? 0.4 : look === 8 ? 1.35 : look === 2 ? 1.15 : 1) * smoothstepNum(1.2, 2.6, depth) * (1 - 0.5 * smoothstepNum(16, 24, depth))
         if (r01(163) < weedChance) {
           const height = Math.min(depth - 0.6, 1.15 + 2.45 * r01(179))
           if (height >= 0.65) {
@@ -440,32 +416,9 @@ export function buildSeabedLifeLayout(
         }
       }
 
-      // Glowing sea-mushroom carpets (dense on Mire & Alpine shelves, reef pockets elsewhere)
-      if (mushrooms.length < MAX_MUSHROOMS && depth >= 1.0 && depth <= 28 && slopeDiff < 0.45) {
-        const mushScale = look === 8 ? 1.55 : look === 2 ? 1.15 : iceLook ? 0.25 : 0.82
-        const mushPatch = fbm(x * 0.014, z * 0.014, mushSeed, 2)
-        const mushChance = Math.min(0.92, smoothstepNum(-0.22, 0.24, mushPatch) * 0.52 * mushScale * smoothstepNum(1.0, 2.4, depth) * (1 - 0.4 * smoothstepNum(18, 28, depth)))
-        if (r01(327) < mushChance) {
-          const height = Math.min(depth - 0.65, 0.75 + 2.65 * r01(331))
-          if (height >= 0.65) {
-            const pal = mushroomPalette(look, r01(353), r01(359))
-            mushrooms.push({
-              x,
-              y,
-              z,
-              yaw: r01(337) * Math.PI * 2,
-              phase: r01(341) * Math.PI * 2,
-              height,
-              scaleXZ: 0.85 + 0.9 * r01(347),
-              ...pal,
-            })
-          }
-        }
-      }
-
       // Luminous sea-pen & pearl-lantern plumes (depth 1.4..30 m)
       if (lanterns.length < MAX_LANTERNS && depth >= 1.4 && depth <= 30 && slopeDiff < 0.48) {
-        const lanScale = look === 3 ? 1.25 : look === 8 ? 1.3 : iceLook ? 0.3 : 0.95
+        const lanScale = look === 3 ? 1.25 : look === 8 ? 1.6 : look === 2 ? 1.15 : iceLook ? 0.3 : 0.95
         const lanPatch = fbm(x * 0.012 + 19, z * 0.012 - 11, lanternSeed, 2)
         const lanChance = Math.min(0.9, smoothstepNum(-0.2, 0.28, lanPatch) * 0.44 * lanScale * smoothstepNum(1.4, 3.2, depth) * (1 - 0.4 * smoothstepNum(20, 30, depth)))
         if (r01(367) < lanChance) {
@@ -527,6 +480,10 @@ export function buildSeabedLifeLayout(
   for (let si = 0; si < shoals.length; si++) {
     const sh = shoals[si]
     const dir = si % 2 === 0 ? 1 : -1
+    // One pace for the whole school, so it stays a school: fish that each kept their own would
+    // spread round the loop within a minute. Each fish varies its pace in the shader, in bounds.
+    const pace = dir * (0.34 + 0.26 * unit(hash2(si, 11, shoalSeed)))
+    const lead = unit(hash2(si, 13, shoalSeed)) * Math.PI * 2
     const count = 14 + Math.round(4 * unit(hash2(si, 7, shoalSeed)))
     const nFish = Math.min(MAX_FISH_PER_SHOAL, count)
     const maxHeadroomUp = Math.max(0.1, (sea - 0.9 - sh.y) * 0.65)
@@ -534,7 +491,8 @@ export function buildSeabedLifeLayout(
     const safeVert = Math.min(0.45, maxHeadroomUp, maxClearDown)
     for (let fi = 0; fi < nFish; fi++) {
       const r01 = (k: number) => unit(hash2(si * 31 + fi, k, shoalSeed + 99))
-      const angle = (fi / nFish) * Math.PI * 2 + (r01(0) - 0.5) * 0.55
+      // The school trails back from its leaders over a third of the loop, most of it near the front.
+      const angle = lead - dir * 2.3 * r01(0) ** 1.5
       const ringScale = 0.62 + 0.65 * r01(1)
       const cyOff = (r01(2) - 0.5) * 2 * safeVert * 0.55
       const cy = Math.min(sea - 0.95, Math.max(sea - sh.depth + 0.6, sh.y + cyOff))
@@ -548,10 +506,10 @@ export function buildSeabedLifeLayout(
         cy,
         cz: sh.z,
         radius: sh.r * ringScale,
-        speed: dir * (0.45 + 0.42 * r01(4)),
+        speed: pace,
         phase: angle,
         bobAmp,
-        scale: 0.95 + 0.65 * r01(5),
+        scale: 0.55 + 0.4 * r01(5),
         r: rCol,
         g: gCol,
         b: bCol,
@@ -559,7 +517,7 @@ export function buildSeabedLifeLayout(
     }
   }
 
-  return { cobbles, grass, fish, kelp, seaweed, mushrooms, lanterns }
+  return { cobbles, grass, fish, kelp, seaweed, lanterns }
 }
 
 function pushTri(
@@ -586,12 +544,10 @@ function pushTri(
 }
 
 /**
- * Four floats a vertex of kelp, seaweed, plume and mushroom (`floraSurf`). The first two are
- * every plant's: 0..1 up the plant (how far it sways) and its stalk's phase, radians. The last
- * two are read by the plant's glow (bioGlow.ts):
- *   kelp, seaweed, plume   how much it can glow, and -1..1 across the blade (2 on a droplet)
- *   mushroom               its zone (`FungalInputs.zone`); a mushroom also carries `floraCap`,
- *                          two floats: the vertex's place in its cap's plane, the stem at 0, 0
+ * Four floats a vertex of kelp, seaweed and plume (`floraSurf`). The first two are every
+ * plant's: 0..1 up the plant (how far it sways) and its stalk's phase, radians. The last two
+ * are read by the plant's glow (bioGlow.ts): how much it can glow, and -1..1 across the blade
+ * (2 on a droplet).
  */
 const FLORA_SURF = 4
 type Surf3 = readonly [number, number, number]
@@ -696,13 +652,10 @@ interface IndexedBase {
   nor: Float32Array
   col: Float32Array
   surf: Float32Array
-  /**
-   * Mushrooms only: `surf` holds six floats a vertex, the four of FLORA_SURF and then the two of
-   * `floraCap`, and is bound as one interleaved buffer. A plant already uses 8 vertex buffers,
-   * all WebGPU allows: a ninth and the pipeline is refused and the plant is not drawn.
-   */
-  capInSurf?: boolean
+  /** Triangles by vertex number, for a welded shape (the fish); the plants list theirs in order. */
+  index?: Uint16Array
 }
+type RGB3 = readonly [number, number, number]
 
 /** Eight radiating curved seagrass blades (~24 triangles total) rooted at -0.08 m. */
 function buildSeagrassBase(): IndexedBase {
@@ -933,173 +886,110 @@ function buildSeaweedBase(): IndexedBase {
   }
 }
 
-/** Streamlined dart fish oriented with nose at +Z and forked tail at -Z (~19 triangles). */
-function buildFishBase(): IndexedBase {
-  const pos: number[] = [], nor: number[] = [], col: number[] = [], surf: number[] = []
-  const top: [number, number, number] = [0.28, 0.62, 0.85]
-  const side: [number, number, number] = [0.76, 0.88, 0.96]
-  const belly: [number, number, number] = [0.92, 0.95, 0.98]
-  const fin: [number, number, number] = [0.46, 0.78, 0.92]
-  const bodySurf = (z: number, w: number): [number, number] => [w, (0.42 - z) / 0.94]
-
-  const nose: [number, number, number] = [0, 0, 0.42]
-  const midRing: [[number, number, number], [number, number, number]][] = [
-    [[0, 0.13, 0.08], top],
-    [[0.085, 0, 0.08], side],
-    [[0, -0.11, 0.08], belly],
-    [[-0.085, 0, 0.08], side],
-  ]
-  const rearRing: [[number, number, number], [number, number, number]][] = [
-    [[0, 0.045, -0.28], top],
-    [[0.025, 0, -0.28], side],
-    [[0, -0.04, -0.28], belly],
-    [[-0.025, 0, -0.28], side],
-  ]
-  const tailBase: [number, number, number] = [0, 0, -0.3]
-
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4
-    const [ma, ca] = midRing[i]
-    const [mb, cb] = midRing[j]
-    const [ra, rca] = rearRing[i]
-    const [rb, rcb] = rearRing[j]
-    pushTri(pos, nor, col, surf,
-      nose[0], nose[1], nose[2], side, bodySurf(nose[2], 0),
-      mb[0], mb[1], mb[2], cb, bodySurf(mb[2], 0.1),
-      ma[0], ma[1], ma[2], ca, bodySurf(ma[2], 0.1))
-    pushTri(pos, nor, col, surf,
-      ma[0], ma[1], ma[2], ca, bodySurf(ma[2], 0.1),
-      mb[0], mb[1], mb[2], cb, bodySurf(mb[2], 0.1),
-      rb[0], rb[1], rb[2], rcb, bodySurf(rb[2], 0.55))
-    pushTri(pos, nor, col, surf,
-      ma[0], ma[1], ma[2], ca, bodySurf(ma[2], 0.1),
-      rb[0], rb[1], rb[2], rcb, bodySurf(rb[2], 0.55),
-      ra[0], ra[1], ra[2], rca, bodySurf(ra[2], 0.55))
-    pushTri(pos, nor, col, surf,
-      ra[0], ra[1], ra[2], rca, bodySurf(ra[2], 0.55),
-      rb[0], rb[1], rb[2], rcb, bodySurf(rb[2], 0.55),
-      tailBase[0], tailBase[1], tailBase[2], top, bodySurf(tailBase[2], 0.6))
-  }
-  pushTri(pos, nor, col, surf,
-    0, 0.12, 0.06, fin, bodySurf(0.06, 0.12),
-    0, 0.22, -0.1, fin, bodySurf(-0.1, 0.28),
-    0, 0.06, -0.18, fin, bodySurf(-0.18, 0.38))
-  pushTri(pos, nor, col, surf,
-    0, 0.03, -0.28, fin, bodySurf(-0.28, 0.58),
-    0, 0.14, -0.52, fin, bodySurf(-0.52, 1.0),
-    0, 0, -0.42, fin, bodySurf(-0.42, 0.85))
-  pushTri(pos, nor, col, surf,
-    0, 0, -0.42, fin, bodySurf(-0.42, 0.85),
-    0, -0.14, -0.52, fin, bodySurf(-0.52, 1.0),
-    0, -0.03, -0.28, fin, bodySurf(-0.28, 0.58))
-
-  return {
-    pos: new Float32Array(pos),
-    nor: new Float32Array(nor),
-    col: new Float32Array(col),
-    surf: new Float32Array(surf),
-  }
-}
+/**
+ * Floats a vertex of a fish (`fishSurf`): how far it bends with the swimming wave (0 at the
+ * nose, 1 at the tip of the tail); 0 at the nose to 1 at the tip of the tail; on the body -1 at
+ * the belly to 1 on the back, on a fin 0 at its root to 1 at its free edge; and 0 body, 1 fin.
+ */
+const FISH_SURF = 4
 
 /**
- * Bioluminescent sea-mushroom cluster (3 curved stalks topped by fluted gill skirts and spotted caps)
- * in unit height (0..1 before `height` scale). Each vertex carries its zone (`FLORA_SURF`) and
- * its place in the cap's plane, from which the glow draws gills, rim and freckles.
+ * One fish, nose at +z, about 0.83 m long before scale (half to all of that in the sea): a
+ * slim welded spindle with smooth normals all the way round (deepest two fifths of the way
+ * back, narrowing to a slim tail stalk, the back a little narrower than the belly) and five
+ * small thin fins that are curved sheets with rounded ends, not triangles: a shallow-forked
+ * tail, a low swept dorsal, an anal fin and a pair of pectorals. Dark on the back, silver on
+ * the flank and pale under the belly, the colours running into each other. About 260 vertices
+ * and 350 triangles; there is no flat facet on it (docs/ART-STYLE.md, section 4).
  */
-function buildMushroomFloraBase(): IndexedBase {
-  const pos: number[] = [], nor: number[] = [], col: number[] = [], surf: number[] = []
-  const cStemBase: [number, number, number] = [0.24, 0.25, 0.30]
-  const cStemTop: [number, number, number] = [0.56, 0.62, 0.68]
-  const cGill: [number, number, number] = [0.92, 0.96, 0.98]
-  const cCapEdge: [number, number, number] = [0.68, 0.74, 0.80]
-  const cCapCrown: [number, number, number] = [0.46, 0.50, 0.56]
-
-  const specs = [
-    { ox: 0.0, oz: 0.0, leanX: 0.05, leanZ: 0.02, h: 1.0, r: 0.40, phase: 0.0 },
-    { ox: 0.28, oz: 0.16, leanX: 0.16, leanZ: 0.09, h: 0.72, r: 0.28, phase: 2.1 },
-    { ox: -0.24, oz: 0.20, leanX: -0.14, leanZ: 0.10, h: 0.52, r: 0.22, phase: 4.3 },
-  ] as const
-
-  const STEM_SEGS = 4
-  const SLICES = 8
-  for (const sp of specs) {
-    const stemTopY = sp.h * 0.78
-    const rimY = sp.h * 0.76
-    const midY = sp.h * 0.91
-    const apexY = sp.h
-    const topX = sp.ox + sp.leanX
-    const topZ = sp.oz + sp.leanZ
-
-    // Curved tapered stem from root (-0.12) to cap center.
-    let prevX: number = sp.ox, prevY = -0.12, prevZ: number = sp.oz
-    let prevR = sp.r * 0.26
-    for (let k = 1; k <= STEM_SEGS; k++) {
-      const f = k / STEM_SEGS
-      const f0 = (k - 1) / STEM_SEGS
-      const curX = sp.ox + sp.leanX * Math.sin(f * Math.PI * 0.5)
-      const curZ = sp.oz + sp.leanZ * Math.sin(f * Math.PI * 0.5)
-      const curY = -0.12 + f * (stemTopY + 0.12)
-      const curR = sp.r * (0.26 - 0.11 * Math.sin(f * Math.PI * 0.75))
-      const u0 = Math.max(0, prevY), u1 = Math.max(0, Math.min(1, curY))
-      const c0 = k <= 2 ? cStemBase : cStemTop
-      const c1 = cStemTop
-      // Zone 0 at the foot, rising short of the gills' 1.
-      const s0 = [u0, sp.phase, 0.65 * f0 * f0, 0, 0, 0] as const
-      const s1 = [u1, sp.phase, 0.65 * f * f, 0, 0, 0] as const
-      for (let i = 0; i < SLICES; i++) {
-        const a0 = (i / SLICES) * Math.PI * 2
-        const a1 = ((i + 1) / SLICES) * Math.PI * 2
-        const ax0 = prevX + Math.cos(a0) * prevR, az0 = prevZ + Math.sin(a0) * prevR
-        const ax1 = prevX + Math.cos(a1) * prevR, az1 = prevZ + Math.sin(a1) * prevR
-        const bx0 = curX + Math.cos(a0) * curR, bz0 = curZ + Math.sin(a0) * curR
-        const bx1 = curX + Math.cos(a1) * curR, bz1 = curZ + Math.sin(a1) * curR
-        pushTri(pos, nor, col, surf, ax0, prevY, az0, c0, s0, bx1, curY, bz1, c1, s1, ax1, prevY, az1, c0, s0)
-        pushTri(pos, nor, col, surf, ax0, prevY, az0, c0, s0, bx0, curY, bz0, c1, s1, bx1, curY, bz1, c1, s1)
-      }
-      prevX = curX; prevY = curY; prevZ = curZ; prevR = curR
-    }
-
-    // Fluted glowing underside gills + domed spotted cap.
-    const neckR = sp.r * 0.20
-    const midR = sp.r * 0.64
-    for (let i = 0; i < SLICES; i++) {
-      const a0 = (i / SLICES) * Math.PI * 2
-      const a1 = ((i + 1) / SLICES) * Math.PI * 2
-      const fl0 = 1 + 0.08 * Math.sin(i * 3.0)
-      const fl1 = 1 + 0.08 * Math.sin((i + 1) * 3.0)
-      const n0x = topX + Math.cos(a0) * neckR, n0z = topZ + Math.sin(a0) * neckR
-      const n1x = topX + Math.cos(a1) * neckR, n1z = topZ + Math.sin(a1) * neckR
-      const r0x = topX + Math.cos(a0) * sp.r * fl0, r0z = topZ + Math.sin(a0) * sp.r * fl0
-      const r1x = topX + Math.cos(a1) * sp.r * fl1, r1z = topZ + Math.sin(a1) * sp.r * fl1
-      const m0x = topX + Math.cos(a0) * midR, m0z = topZ + Math.sin(a0) * midR
-      const m1x = topX + Math.cos(a1) * midR, m1z = topZ + Math.sin(a1) * midR
-
-      // Six floats: the four of FLORA_SURF, then the vertex's place in the cap's plane (`capInSurf`).
-      // Gills run from zone 1 at the stem to 2 at the cap's edge; the top from 3 at the rim to 5 at the crown.
-      const at = (x: number, y: number, z: number, zone: number) => [y / sp.h, sp.phase, zone, 0, x - topX, z - topZ] as const
-      const sgN0 = at(n0x, stemTopY, n0z, 1), sgN1 = at(n1x, stemTopY, n1z, 1)
-      const sgR0 = at(r0x, rimY, r0z, 2), sgR1 = at(r1x, rimY, r1z, 2)
-      const scR0 = at(r0x, rimY, r0z, 3), scR1 = at(r1x, rimY, r1z, 3)
-      const scM0 = at(m0x, midY, m0z, 4), scM1 = at(m1x, midY, m1z, 4)
-      const scTop = at(topX, apexY, topZ, 5)
-
-      // Underside gill skirt (facing outward/downward).
-      pushTri(pos, nor, col, surf, n0x, stemTopY, n0z, cGill, sgN0, r1x, rimY, r1z, cGill, sgR1, n1x, stemTopY, n1z, cGill, sgN1)
-      pushTri(pos, nor, col, surf, n0x, stemTopY, n0z, cGill, sgN0, r0x, rimY, r0z, cGill, sgR0, r1x, rimY, r1z, cGill, sgR1)
-      // Upper domed cap body & crown.
-      pushTri(pos, nor, col, surf, r0x, rimY, r0z, cCapEdge, scR0, m1x, midY, m1z, cCapEdge, scM1, r1x, rimY, r1z, cCapEdge, scR1)
-      pushTri(pos, nor, col, surf, r0x, rimY, r0z, cCapEdge, scR0, m0x, midY, m0z, cCapEdge, scM0, m1x, midY, m1z, cCapEdge, scM1)
-      pushTri(pos, nor, col, surf, m0x, midY, m0z, cCapCrown, scM0, topX, apexY, topZ, cCapCrown, scTop, m1x, midY, m1z, cCapCrown, scM1)
-    }
+function buildFishBase(): IndexedBase {
+  const pos: number[] = [], col: number[] = [], surf: number[] = [], index: number[] = []
+  const NOSE = 0.42, STALK = -0.3, TIP = -0.41, RINGS = 10, SEG = 10
+  const back: RGB3 = [0.07, 0.2, 0.32], flank: RGB3 = [0.42, 0.55, 0.64], belly: RGB3 = [0.78, 0.83, 0.86]
+  const finRoot: RGB3 = [0.16, 0.32, 0.42], finEdge: RGB3 = [0.4, 0.6, 0.7]
+  const ease = (a: number, b: number, x: number): number => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+  const blend = (a: RGB3, b: RGB3, t: number): RGB3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+  const tailward = (z: number): number => (NOSE - z) / (NOSE - TIP)
+  /** 0 at the nose and the stalk, 1 at the deepest part of the body. */
+  const girth = (t: number): number => Math.sin(Math.PI * t ** 0.76) ** 0.9
+  const halfHeight = (t: number): number => 0.082 * girth(t) + 0.02 * t * t
+  const halfWidth = (t: number): number => 0.047 * girth(t) + 0.009 * t
+  const centreY = (t: number): number => -0.008 * girth(t)
+  /** `t` (0 nose, 1 stalk) for a place along the body. */
+  const along = (z: number): number => Math.max(0, Math.min(1, (NOSE - z) / (NOSE - STALK)))
+  const put = (x: number, y: number, z: number, c: RGB3, height: number, fin: number): number => {
+    pos.push(x, y, z)
+    col.push(c[0], c[1], c[2])
+    const u = tailward(z)
+    surf.push(u * u, u, height, fin)
+    return pos.length / 3 - 1
   }
 
-  return {
-    pos: new Float32Array(pos),
-    nor: new Float32Array(nor),
-    col: new Float32Array(col),
-    surf: new Float32Array(surf),
-    capInSurf: true,
+  // The body: a point at the nose, rings back to the stalk, a point closing it.
+  const nose = put(0, 0, NOSE, flank, 0, 0)
+  for (let i = 1; i <= RINGS; i++) {
+    const t = i / RINGS, z = NOSE + (STALK - NOSE) * t
+    for (let k = 0; k < SEG; k++) {
+      // From the back round to the belly and up the other flank.
+      const a = (k / SEG) * Math.PI * 2, up = Math.cos(a)
+      const c = up > 0 ? blend(flank, back, ease(0.05, 0.85, up)) : blend(flank, belly, ease(0, 0.75, -up))
+      put(Math.sin(a) * halfWidth(t) * (1 - 0.14 * up), centreY(t) + up * halfHeight(t), z, c, up, 0)
+    }
   }
+  const end = put(0, centreY(1), STALK - 0.012, flank, 0, 0)
+  const ring = (i: number, k: number): number => nose + 1 + (i - 1) * SEG + (k % SEG)
+  for (let k = 0; k < SEG; k++) {
+    index.push(nose, ring(1, k + 1), ring(1, k))
+    for (let i = 1; i < RINGS; i++) index.push(ring(i, k), ring(i + 1, k + 1), ring(i + 1, k), ring(i, k), ring(i, k + 1), ring(i + 1, k + 1))
+    index.push(ring(RINGS, k), ring(RINGS, k + 1), end)
+  }
+
+  /** A fin: a sheet of (nu + 1) by (nv + 1) vertices, `at(u, v)` its place, v 0 at the root and 1 at the free edge. */
+  const sheet = (nu: number, nv: number, at: (u: number, v: number) => readonly [number, number, number]): void => {
+    const first = pos.length / 3
+    for (let a = 0; a <= nu; a++) for (let b = 0; b <= nv; b++) {
+      const v = b / nv, [x, y, z] = at(a / nu, v)
+      put(x, y, z, blend(finRoot, finEdge, v), v, 1)
+    }
+    for (let a = 0; a < nu; a++) for (let b = 0; b < nv; b++) {
+      const p0 = first + a * (nv + 1) + b, p1 = p0 + nv + 1
+      index.push(p0, p1, p0 + 1, p0 + 1, p1, p1 + 1)
+    }
+  }
+  // The tail: a shallow fork, each lobe a little longer than the notch between them and
+  // rounded off at its end, fanning out as it runs back.
+  sheet(8, 3, (u, v) => {
+    const lobe = u * 2 - 1, a = Math.abs(lobe)
+    return [0, centreY(1) + lobe * (0.018 + 0.092 * v ** 0.7), STALK + 0.02 - v * (0.085 + 0.1 * a ** 1.4) * (1 - 0.3 * a ** 6)]
+  })
+  // The dorsal fin: highest a third of the way along its root, swept back.
+  sheet(6, 2, (u, v) => {
+    const z = 0.1 - 0.27 * u, t = along(z)
+    return [0, centreY(t) + halfHeight(t) - 0.01 + v * 0.052 * Math.sin(Math.PI * u ** 0.7) ** 0.8, z - v * 0.05]
+  })
+  // The anal fin, under the tail stalk.
+  sheet(4, 2, (u, v) => {
+    const z = -0.07 - 0.15 * u, t = along(z)
+    return [0, centreY(t) - halfHeight(t) + 0.008 - v * 0.036 * Math.sin(Math.PI * u ** 0.75) ** 0.8, z - v * 0.035]
+  })
+  // The pectorals: a leaf each side, out, back and a little down from behind the gills.
+  for (const side of [-1, 1] as const) {
+    sheet(3, 3, (u, v) => {
+      const z = 0.2 - 0.06 * u, t = along(z), reach = 0.085 * v * (1 - 1.6 * (u - 0.5) ** 2)
+      const chord = (u - 0.5) * 0.06 * v * (1 - 0.6 * v * v)
+      return [side * (halfWidth(t) * 0.9 + reach * 0.76), centreY(t) - 0.03 - reach * 0.3 + chord, z - reach * 0.58]
+    })
+  }
+
+  // One welded skin and five curved sheets: normals averaged at every vertex. The body is wound
+  // outward; a fin is seen from both sides.
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setIndex(index)
+  g.computeVertexNormals()
+  const nor = (g.getAttribute('normal').array as Float32Array).slice()
+  g.dispose()
+  return { pos: new Float32Array(pos), nor, col: new Float32Array(col), surf: new Float32Array(surf), index: new Uint16Array(index) }
 }
 
 /**
@@ -1179,9 +1069,6 @@ function buildLanternPlumeBase(): IndexedBase {
   }
 }
 
-/** Gills round a seabed mushroom's cap: three to each of its eight facets. */
-const MUSHROOM_LAMELLAE = 24
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 /** What a plant's glow is built from (`createFloraMaterial`). */
@@ -1210,14 +1097,12 @@ export class SeabedLife implements System {
   private readonly grassBase = buildSeagrassBase()
   private readonly kelpBase = buildKelpBase()
   private readonly seaweedBase = buildSeaweedBase()
-  private readonly mushroomBase = buildMushroomFloraBase()
   private readonly lanternBase = buildLanternPlumeBase()
   private readonly fishBase = buildFishBase()
   private readonly cobbleMat: THREE.MeshStandardNodeMaterial
   private readonly grassMat: THREE.MeshStandardNodeMaterial
   private readonly kelpMat: THREE.MeshStandardNodeMaterial
   private readonly seaweedMat: THREE.MeshStandardNodeMaterial
-  private readonly mushroomMat: THREE.MeshStandardNodeMaterial
   private readonly lanternMat: THREE.MeshStandardNodeMaterial
   private readonly fishMat: THREE.MeshStandardNodeMaterial
   private readonly vehicleVec = new THREE.Vector4(1e6, 1e6, 1e6, 0)
@@ -1232,7 +1117,6 @@ export class SeabedLife implements System {
   grassCount = 0
   kelpCount = 0
   seaweedCount = 0
-  mushroomCount = 0
   lanternCount = 0
   fishCount = 0
 
@@ -1282,18 +1166,20 @@ export class SeabedLife implements System {
     grassMat.colorNode = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3'))
     // Grass carries no vein: a droplet of light at the tip of a blade, on about a third of the
     // tufts, glinting as the blade swings. Driving through a meadow lights every tip near the wake.
-    // One varying of three floats, as for the plants below.
-    const grassBio = vec3(
+    // One varying, as for the plants below.
+    // The fourth: the tuft's own slow swell (`bioSwell`), worked out once a vertex.
+    const grassBio = vec4(
       swayAngle.mul(2).add(gSurf.y.mul(2.3)),
       smoothstep(0.62, 0.72, gSpin.y.mul(3.7).fract()),
-      wakeFlare(vec3(gOrig.x, gOrig.y, gOrig.z)),
+      wakeStir(vec3(gOrig.x, gOrig.y, gOrig.z)),
+      bioSwell(gSpin.y.mul(0.159)),
     ).toVarying('vGrassBio')
     const tuftLit = grassBio.y, grassFlare = grassBio.z
     const tipDrop = smoothstep(0.8, 1.0, gSurf.x)
     const glint = sin(grassBio.x).mul(0.5).add(0.5)
     grassMat.emissiveNode = attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86))
       .mul(tipDrop)
-      .mul(tuftLit.mul(nightVisNode).mul(glint.mul(glint).mul(0.7).add(0.25)).mul(0.5).add(grassFlare.mul(0.9)))
+      .mul(tuftLit.mul(nightVisNode).mul(glint.mul(glint).mul(0.7).add(0.25)).mul(grassBio.w.mul(0.5).add(0.14)).add(grassFlare.mul(0.9)))
       .mul(nightBloomNode)
       .mul(kelpGlowU)
     applyCurve(grassMat)
@@ -1353,7 +1239,7 @@ export class SeabedLife implements System {
       mat.colorNode = attribute('color', 'vec3').mul(attribute('floraTint', 'vec3'))
       // What the glow needs of the instance goes to the pixel as one varying of three floats,
       // not a varying for each instance attribute the pixel would otherwise read.
-      const carried = vec3(phase, fSpin.y, wakeFlare(vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z))).toVarying('vFloraBio')
+      const carried = vec3(phase, fSpin.y, wakeStir(vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z))).toVarying('vFloraBio')
       mat.emissiveNode = glow({
         color: attribute('floraGlow', 'vec3'),
         surf: fSurf,
@@ -1375,51 +1261,62 @@ export class SeabedLife implements System {
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
       ribs: 1, nodes: 4,
     }).mul(0.7))
-    // Mushrooms: gills, a thin rim and a few faint freckles round the shoulder of each cap.
-    this.mushroomMat = createFloraMaterial(0.72, 0.055, 1.1, 0.48, p => {
-      const zone = p.surf.z, cap = attribute('floraCap', 'vec2')
-      const freckles = smoothstep(0.82, 0.98, sin(atan(cap.y, cap.x.add(1e-5)).mul(5).add(p.surf.y.mul(5))).mul(0.5).add(0.5))
-        .mul(float(1).sub(zone.sub(4).abs().mul(1.6).clamp(0, 1)))
-      return fungalGlow({
-        color: p.color, zone, capX: cap.x, capZ: cap.y, phase: p.plant.add(p.surf.y), spots: freckles, lamellae: MUSHROOM_LAMELLAE, flare: p.flare,
-      }).mul(0.9)
-    })
     // Plumes: the pearls answer the pulse that climbs the stalk, one after another.
     this.lanternMat = createFloraMaterial(1.42, 0.19, 2.8, 0.42, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
       ribs: 1, nodes: 6, chorus: 1,
     }).mul(0.7))
 
+    // Fish. A school swims a loop that is its own shape: every fish follows it at the school's
+    // pace, surging and easing a little in its own time, and faces exactly where it is going
+    // (the heading is the path a moment ahead less the path now, so no fish slides sideways).
+    // A wave runs down each body from head to tail, the fins trail it, and the school parts
+    // round a vehicle that comes close.
     const fishMat = new THREE.MeshStandardNodeMaterial({
       vertexColors: false, roughness: 0.28, metalness: 0.16, side: THREE.DoubleSide,
     })
     const fCenter = attribute('shoalCenter', 'vec3')
     const fOrbit = attribute('fishOrbit', 'vec4') // radius, speed, phase, bobAmp
     const fTint = attribute('fishTint', 'vec4') // r, g, b, scale
-    const fSurf = attribute('surf', 'vec2')
-    const theta = fOrbit.z.add(time.mul(fOrbit.y))
-    const orbX = cos(theta).mul(fOrbit.x)
-    const orbZ = sin(theta).mul(fOrbit.x).mul(0.75)
-    const vx = sin(theta).negate().mul(fOrbit.y).mul(fOrbit.x)
-    const vz = cos(theta).mul(fOrbit.y).mul(fOrbit.x).mul(0.75)
-    const spd = vx.mul(vx).add(vz.mul(vz)).sqrt().max(1e-4)
-    const fwdX = vx.div(spd), fwdZ = vz.div(spd)
-    const rightX = fwdZ, rightZ = fwdX.negate()
-    const wiggle = sin(time.mul(9.5).add(fOrbit.z).sub(fSurf.y.mul(5.0))).mul(fSurf.x).mul(0.14)
-    const flx = positionLocal.x.add(wiggle).mul(fTint.w)
-    const fly = positionLocal.y.mul(fTint.w)
+    const fSurf = attribute('fishSurf', 'vec4') // see FISH_SURF
+    const school = fCenter.x.mul(0.37).add(fCenter.z.mul(0.21))
+    /** Where a fish is at time `t`, from its school's centre. It never leaves 1.24 of its radius or its `bobAmp`. */
+    const swimAt = (t: N): N => {
+      const theta = fOrbit.z.add(t.mul(fOrbit.y)).add(sin(t.mul(0.23).add(fOrbit.z.mul(3.1))).mul(0.3))
+      const r = fOrbit.x.mul(float(1).add(sin(theta.mul(2).add(school)).mul(0.16)).add(sin(t.mul(0.31).add(fOrbit.z.mul(7))).mul(0.08)))
+      const y = sin(theta.add(school.mul(1.7))).mul(0.6).add(sin(t.mul(0.9).add(fOrbit.z.mul(2.3))).mul(0.4)).mul(fOrbit.w)
+      return vec3(cos(theta).mul(r), y, sin(theta).mul(r).mul(0.75))
+    }
+    const here: N = swimAt(time)
+    const fwd: N = normalize(swimAt(time.add(0.08)).sub(here))
+    const right: N = normalize(vec3(fwd.z, 0, fwd.x.negate()))
+    const up: N = cross(fwd, right)
+    // Parting round the vehicle: aside, level, by up to 2.4 m, easing in from 7 m.
+    const fromX = fCenter.x.add(here.x).sub(vehiclePosU.x), fromZ = fCenter.z.add(here.z).sub(vehiclePosU.z)
+    const awayX = fromX.sub(floor(fromX.div(worldSizeU).add(0.5)).mul(worldSizeU))
+    const awayZ = fromZ.sub(floor(fromZ.div(worldSizeU).add(0.5)).mul(worldSizeU))
+    const level = awayX.mul(awayX).add(awayZ.mul(awayZ)).sqrt()
+    const awayY = fCenter.y.add(here.y).sub(vehiclePosU.y)
+    const shy = smoothstep(float(7), float(1.5), level.mul(level).add(awayY.mul(awayY)).sqrt()).mul(2.4).div(max(level, 0.3))
+    const swimX = fCenter.x.add(here.x).add(awayX.mul(shy))
+    const swimY = fCenter.y.add(here.y)
+    const swimZ = fCenter.z.add(here.z).add(awayZ.mul(shy))
+    // The swimming wave, faster for a faster fish, and the fins fluttering behind it.
+    const beat = time.mul(fOrbit.y.abs().mul(9).add(4.5)).add(fOrbit.z.mul(5))
+    const wave = sin(beat.sub(fSurf.y.mul(5.2))).mul(fSurf.x.add(0.03)).mul(0.12)
+    const flutter = sin(beat.mul(1.3).sub(fSurf.y.mul(9))).mul(fSurf.w).mul(fSurf.z).mul(0.022)
+    const flx = positionLocal.x.add(wave).add(flutter).mul(fTint.w)
+    const fly = positionLocal.y.add(flutter.mul(0.6)).mul(fTint.w)
     const flz = positionLocal.z.mul(fTint.w)
-    const wx = rightX.mul(flx).add(fwdX.mul(flz))
-    const wz = rightZ.mul(flx).add(fwdZ.mul(flz))
-    const bob = sin(time.mul(1.9).add(fOrbit.z.mul(2.3))).mul(fOrbit.w)
-    const fishPos = vec3(fCenter.x.add(orbX).add(wx), fCenter.y.add(bob).add(fly), fCenter.z.add(orbZ).add(wz))
-    fishMat.positionNode = fishPos
+    fishMat.positionNode = vec3(swimX, swimY, swimZ).add(right.mul(flx)).add(up.mul(fly)).add(fwd.mul(flz))
     const fnAttr = attribute('normal', 'vec3')
-    const fnx = rightX.mul(fnAttr.x).add(fwdX.mul(fnAttr.z))
-    const fnz = rightZ.mul(fnAttr.x).add(fwdZ.mul(fnAttr.z))
-    fishMat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(fnx, fnAttr.y, fnz)))
+    fishMat.normalNode = normalize(cameraViewMatrix.transformDirection(right.mul(fnAttr.x).add(up.mul(fnAttr.y)).add(fwd.mul(fnAttr.z))))
     fishMat.colorNode = attribute('color', 'vec3').mul(vec3(fTint.x, fTint.y, fTint.z))
-    fishMat.emissiveNode = shoalGlow(vec3(fTint.x, fTint.y, fTint.z), fSurf.y, fOrbit.z).mul(kelpGlowU)
+    // Its place in the school and how stirred its water is, in one varying.
+    const fishBio = vec2(fOrbit.z, wakeStir(vec3(swimX, swimY, swimZ))).toVarying('vFishBio')
+    fishMat.emissiveNode = shoalGlow({
+      color: vec3(fTint.x, fTint.y, fTint.z), tailward: fSurf.y, height: fSurf.z, fin: fSurf.w, turn: fishBio.x, flare: fishBio.y,
+    }).mul(kelpGlowU)
     applyCurve(fishMat)
     this.fishMat = fishMat
 
@@ -1451,7 +1348,6 @@ export class SeabedLife implements System {
     this.grassCount = 0
     this.kelpCount = 0
     this.seaweedCount = 0
-    this.mushroomCount = 0
     this.lanternCount = 0
     this.fishCount = 0
   }
@@ -1478,13 +1374,7 @@ export class SeabedLife implements System {
       geom.setAttribute('position', new THREE.BufferAttribute(base.pos, 3))
       geom.setAttribute('normal', new THREE.BufferAttribute(base.nor, 3))
       geom.setAttribute('color', new THREE.BufferAttribute(base.col, 3))
-      if (base.capInSurf) {
-        const both = new THREE.InterleavedBuffer(base.surf, FLORA_SURF + 2)
-        geom.setAttribute('floraSurf', new THREE.InterleavedBufferAttribute(both, FLORA_SURF, 0))
-        geom.setAttribute('floraCap', new THREE.InterleavedBufferAttribute(both, 2, FLORA_SURF))
-      } else {
-        geom.setAttribute('floraSurf', new THREE.BufferAttribute(base.surf, FLORA_SURF))
-      }
+      geom.setAttribute('floraSurf', new THREE.BufferAttribute(base.surf, FLORA_SURF))
       geom.instanceCount = list.length
 
       const origins = new Float32Array(list.length * 4)
@@ -1546,10 +1436,9 @@ export class SeabedLife implements System {
     this.grassCount = layout.grass.length
     this.kelpCount = layout.kelp.length
     this.seaweedCount = layout.seaweed.length
-    this.mushroomCount = layout.mushrooms.length
     this.lanternCount = layout.lanterns.length
     this.fishCount = layout.fish.length
-    if (!this.cobbleCount && !this.grassCount && !this.kelpCount && !this.seaweedCount && !this.mushroomCount && !this.lanternCount && !this.fishCount) {
+    if (!this.cobbleCount && !this.grassCount && !this.kelpCount && !this.seaweedCount && !this.lanternCount && !this.fishCount) {
       this.group.visible = false
       return
     }
@@ -1640,10 +1529,9 @@ export class SeabedLife implements System {
       this.group.add(mesh)
     }
 
-    // 3. Alien kelp forests, exotic seaweeds, glowing sea-mushrooms, and lantern plumes (InstancedBufferGeometry per patch)
+    // 3. Alien kelp forests, exotic seaweeds, and lantern plumes (InstancedBufferGeometry per patch)
     this.buildFloraPatches(layout.kelp, this.kelpBase, this.kelpMat, 'seabed-kelp', item => item.girth, patchIdx, 14)
     this.buildFloraPatches(layout.seaweed, this.seaweedBase, this.seaweedMat, 'seabed-seaweed', item => item.scaleXZ, patchIdx, 10)
-    this.buildFloraPatches(layout.mushrooms, this.mushroomBase, this.mushroomMat, 'seabed-mushrooms', item => item.scaleXZ, patchIdx, 8)
     this.buildFloraPatches(layout.lanterns, this.lanternBase, this.lanternMat, 'seabed-lanterns', item => item.scaleXZ, patchIdx, 9)
 
     // 4. Fish shoals (InstancedBufferGeometry per patch)
@@ -1655,7 +1543,8 @@ export class SeabedLife implements System {
       geom.setAttribute('position', new THREE.BufferAttribute(this.fishBase.pos, 3))
       geom.setAttribute('normal', new THREE.BufferAttribute(this.fishBase.nor, 3))
       geom.setAttribute('color', new THREE.BufferAttribute(this.fishBase.col, 3))
-      geom.setAttribute('surf', new THREE.BufferAttribute(this.fishBase.surf, 2))
+      geom.setAttribute('fishSurf', new THREE.BufferAttribute(this.fishBase.surf, FISH_SURF))
+      geom.setIndex(new THREE.BufferAttribute(this.fishBase.index!, 1))
       geom.instanceCount = list.length
 
       const centers = new Float32Array(list.length * 3)
@@ -1703,7 +1592,7 @@ export class SeabedLife implements System {
       if (seen.has(entry.mesh.name)) continue
       seen.add(entry.mesh.name)
       yield entry.mesh
-      if (seen.size === 7) break
+      if (seen.size === 6) break
     }
   }
 
@@ -1763,7 +1652,6 @@ export class SeabedLife implements System {
     this.grassMat.dispose()
     this.kelpMat.dispose()
     this.seaweedMat.dispose()
-    this.mushroomMat.dispose()
     this.lanternMat.dispose()
     this.fishMat.dispose()
   }

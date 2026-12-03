@@ -52,16 +52,27 @@ describe('deep-seafloor benthic rock spires and coral formations', () => {
     const half = buildBenthicLayout(arch, 0, 0.35)
     expect(half.instances.length).toBeLessThan(a.instances.length)
 
-    // Biome differentiation: Swamp/Mire highlights glowing sea mushrooms & hydro chimneys; Tropical Archipelago has diverse coral flora.
+    // Biome differentiation: Swamp/Mire highlights anemones & hydro chimneys; Tropical Archipelago has diverse coral flora.
     applyPlanet('swamp', 9)
     const swamp = sharedTerrain(9, currentTerrainSettings())
     const swampOut = buildBenthicLayout(swamp, 0, 1)
     expect(swampOut.look).toBe(8)
     const swampKinds = new Set<number>()
     for (let i = 0; i < swampOut.instances.length; i += BENTHIC_STRIDE) swampKinds.add(swampOut.instances[i + 5])
-    expect(swampKinds.has(BENTHIC_KIND.seaMushroom)).toBe(true)
+    expect(swampKinds.has(BENTHIC_KIND.anemoneCrown)).toBe(true)
     expect(swampKinds.has(BENTHIC_KIND.hydroChimney)).toBe(true)
 
+    applyPlanet('volcanic', 1)
+  })
+
+  it('grows no mushrooms under water (#186)', () => {
+    for (const [planet, seed] of [['archipelago', 17], ['swamp', 9]] as const) {
+      applyPlanet(planet, seed)
+      const out = buildBenthicLayout(sharedTerrain(seed, currentTerrainSettings()), 0, 1)
+      for (let i = 0; i < out.instances.length; i += BENTHIC_STRIDE) {
+        expect(out.instances[i + 5], `${planet} formation ${i / BENTHIC_STRIDE}`).not.toBe(BENTHIC_KIND.seaMushroom)
+      }
+    }
     applyPlanet('volcanic', 1)
   })
 

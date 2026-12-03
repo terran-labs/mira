@@ -44,7 +44,7 @@ export interface BenthicLayout {
 
 /**
  * Whether a formation is solid to vehicles. Spires, arches and the larger boulders, tables,
- * tube stands, domes, giant mushrooms, crystals, and chimneys are; antlers, fans, anemones
+ * tube stands, domes, crystals, and chimneys are; antlers, fans, anemones
  * and small growth are brushed through like plants.
  * It depends only on the layout, never on the graphics level, so every player in a room
  * meets the same obstacles.
@@ -57,7 +57,6 @@ export function benthicSolid(kind: number, scale: number): boolean {
     case REEF_KIND.tableCoral: return scale >= 1.3
     case REEF_KIND.tubeCoral: return scale >= 1.15
     case REEF_KIND.brainCoral: return scale >= 1.4
-    case REEF_KIND.seaMushroom: return scale >= 1.25
     case REEF_KIND.crystalCluster: return scale >= 1.2
     case REEF_KIND.hydroChimney: return scale >= 1.0
     default: return false
@@ -66,34 +65,35 @@ export function benthicSolid(kind: number, scale: number): boolean {
 
 const unit = (bits: number): number => (bits >>> 0) / 4294967296
 
+/**
+ * What grows in each sea, as shares that sum to 1. No mushrooms: they belong to the land
+ * grottos (#37, #186) and never spawn under water. `REEF_KIND.seaMushroom` and its shape stay
+ * in reefShapes.ts for that work.
+ */
 const ARCHIPELAGO_WEIGHTS: readonly (readonly [number, number])[] = [
-  [REEF_KIND.tableCoral, 0.14], [REEF_KIND.staghornCoral, 0.14], [REEF_KIND.tubeCoral, 0.14],
-  [REEF_KIND.fanCoral, 0.13], [REEF_KIND.brainCoral, 0.12], [REEF_KIND.seaMushroom, 0.11],
-  [REEF_KIND.anemoneCrown, 0.10], [REEF_KIND.crystalCluster, 0.06], [REEF_KIND.hydroChimney, 0.06],
+  [REEF_KIND.tableCoral, 0.16], [REEF_KIND.staghornCoral, 0.16], [REEF_KIND.tubeCoral, 0.15],
+  [REEF_KIND.fanCoral, 0.15], [REEF_KIND.brainCoral, 0.13], [REEF_KIND.anemoneCrown, 0.12],
+  [REEF_KIND.hydroChimney, 0.07], [REEF_KIND.crystalCluster, 0.06],
 ]
 const MIRE_WEIGHTS: readonly (readonly [number, number])[] = [
-  [REEF_KIND.seaMushroom, 0.34], [REEF_KIND.anemoneCrown, 0.18], [REEF_KIND.hydroChimney, 0.15],
-  [REEF_KIND.tubeCoral, 0.11], [REEF_KIND.fanCoral, 0.09], [REEF_KIND.brainCoral, 0.07],
-  [REEF_KIND.crystalCluster, 0.06],
+  [REEF_KIND.anemoneCrown, 0.28], [REEF_KIND.hydroChimney, 0.20], [REEF_KIND.tubeCoral, 0.17],
+  [REEF_KIND.fanCoral, 0.14], [REEF_KIND.brainCoral, 0.11], [REEF_KIND.crystalCluster, 0.10],
 ]
 const ALPINE_WEIGHTS: readonly (readonly [number, number])[] = [
-  [REEF_KIND.crystalCluster, 0.28], [REEF_KIND.seaMushroom, 0.22], [REEF_KIND.hydroChimney, 0.18],
-  [REEF_KIND.tubeCoral, 0.11], [REEF_KIND.staghornCoral, 0.09], [REEF_KIND.fanCoral, 0.07],
-  [REEF_KIND.anemoneCrown, 0.05],
+  [REEF_KIND.crystalCluster, 0.34], [REEF_KIND.hydroChimney, 0.23], [REEF_KIND.tubeCoral, 0.15],
+  [REEF_KIND.staghornCoral, 0.12], [REEF_KIND.fanCoral, 0.09], [REEF_KIND.anemoneCrown, 0.07],
 ]
 const BADLANDS_WEIGHTS: readonly (readonly [number, number])[] = [
-  [REEF_KIND.hydroChimney, 0.28], [REEF_KIND.crystalCluster, 0.24], [REEF_KIND.tableCoral, 0.14],
-  [REEF_KIND.anemoneCrown, 0.14], [REEF_KIND.seaMushroom, 0.10], [REEF_KIND.brainCoral, 0.05],
-  [REEF_KIND.fanCoral, 0.05],
+  [REEF_KIND.hydroChimney, 0.31], [REEF_KIND.crystalCluster, 0.26], [REEF_KIND.tableCoral, 0.16],
+  [REEF_KIND.anemoneCrown, 0.16], [REEF_KIND.brainCoral, 0.06], [REEF_KIND.fanCoral, 0.05],
 ]
 const DESERT_WEIGHTS: readonly (readonly [number, number])[] = [
-  [REEF_KIND.tableCoral, 0.24], [REEF_KIND.anemoneCrown, 0.18], [REEF_KIND.crystalCluster, 0.16],
-  [REEF_KIND.fanCoral, 0.15], [REEF_KIND.brainCoral, 0.12], [REEF_KIND.hydroChimney, 0.09],
-  [REEF_KIND.seaMushroom, 0.06],
+  [REEF_KIND.tableCoral, 0.26], [REEF_KIND.anemoneCrown, 0.19], [REEF_KIND.crystalCluster, 0.17],
+  [REEF_KIND.fanCoral, 0.16], [REEF_KIND.brainCoral, 0.13], [REEF_KIND.hydroChimney, 0.09],
 ]
 const VOLCANIC_WEIGHTS: readonly (readonly [number, number])[] = [
-  [REEF_KIND.crystalCluster, 0.28], [REEF_KIND.hydroChimney, 0.24], [REEF_KIND.seaMushroom, 0.22],
-  [REEF_KIND.anemoneCrown, 0.14], [REEF_KIND.tubeCoral, 0.12],
+  [REEF_KIND.crystalCluster, 0.34], [REEF_KIND.hydroChimney, 0.30], [REEF_KIND.anemoneCrown, 0.19],
+  [REEF_KIND.tubeCoral, 0.17],
 ]
 
 function biomeWeightsForLook(look: number): readonly (readonly [number, number])[] {
@@ -180,7 +180,7 @@ export function buildBenthicLayout(
           kind = pickBiomeCoralKind(look, pick, archFits)
           scale = kind === BENTHIC_KIND.coralArch
             ? 0.9 + sizeRoll * 0.6
-            : kind === BENTHIC_KIND.seaMushroom || kind === BENTHIC_KIND.anemoneCrown
+            : kind === BENTHIC_KIND.anemoneCrown
               ? 0.92 + sizeRoll * 1.25
               : 0.9 + sizeRoll * 1.35
         }

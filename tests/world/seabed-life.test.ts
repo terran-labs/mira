@@ -33,7 +33,8 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
       expect(a.fish.length, biome).toBeGreaterThan(20)
       expect(a.kelp.length, `${biome} alien kelp forests`).toBeGreaterThan(20)
       expect(a.seaweed.length, `${biome} exotic seaweeds`).toBeGreaterThan(25)
-      expect(a.mushrooms.length, `${biome} glowing sea mushrooms`).toBeGreaterThan(15)
+      // Bug this catches: mushrooms growing under water again (#186).
+      expect('mushrooms' in a, `${biome} has no sea mushrooms`).toBe(false)
       expect(a.lanterns.length, `${biome} luminous lantern plumes`).toBeGreaterThan(15)
 
       const n = new THREE.Vector3()
@@ -64,13 +65,6 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
         expect(w.height).toBeGreaterThanOrEqual(0.65)
         expect(w.y + w.height).toBeLessThanOrEqual(sea - 0.55)
       }
-      for (const m of a.mushrooms) {
-        const depth = sea - m.y
-        expect(depth).toBeGreaterThanOrEqual(1.0 - 1e-4)
-        expect(depth).toBeLessThanOrEqual(28 + 1e-4)
-        expect(m.height).toBeGreaterThanOrEqual(0.65)
-        expect(m.y + m.height).toBeLessThanOrEqual(sea - 0.6)
-      }
       for (const l of a.lanterns) {
         const depth = sea - l.y
         expect(depth).toBeGreaterThanOrEqual(1.4 - 1e-4)
@@ -82,11 +76,18 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
         expect(f.cy + f.bobAmp).toBeLessThanOrEqual(sea - 0.5)
         expect(Number.isFinite(f.radius) && f.radius > 1).toBe(true)
       }
+      // A school keeps one pace: fish that each kept their own would scatter round the loop.
+      const paces = new Map<string, Set<number>>()
+      for (const f of a.fish) {
+        const key = `${f.cx},${f.cz}`
+        paces.set(key, (paces.get(key) ?? new Set()).add(f.speed))
+      }
+      for (const set of paces.values()) expect(set.size, `${biome} school pace`).toBe(1)
     }
   })
 
   it('produces zero seabed life on dry, lava-sea, or frozen-sea worlds', () => {
-    const empty = { cobbles: [], grass: [], fish: [], kelp: [], seaweed: [], mushrooms: [], lanterns: [] }
+    const empty = { cobbles: [], grass: [], fish: [], kelp: [], seaweed: [], lanterns: [] }
     applyPlanet('moon', 1)
     const moon = sharedTerrain(1, currentTerrainSettings())
     expect(buildSeabedLifeLayout(moon, 0, 1, false)).toEqual(empty)
@@ -124,7 +125,7 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
     expect(group.visible).toBe(true)
     expect(life.kelpCount).toBeGreaterThan(20)
     expect(life.seaweedCount).toBeGreaterThan(25)
-    expect(life.mushroomCount).toBeGreaterThan(15)
+    expect(scene.getObjectByName('seabed-mushrooms')).toBeUndefined()
     expect(life.lanternCount).toBeGreaterThan(15)
 
     life.setVehicle(120, -4, 80, 14)
