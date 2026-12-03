@@ -98,6 +98,26 @@ function world(hooks: Partial<LaserHooks> = {}, sea = SEA) {
 /** From 3 m up, falling 0.04 m per metre along -z: it reaches the sea's 1 m surface 50 m out (armed by then). */
 const shot = (o: V3 = [0, 3, 0], d: V3 = [0, -0.04, -1]): ShotInfo => ({ id: 1, o, d, boost: 0, t: 0, k: 'red' })
 
+describe('Plasma Tag meeting a submerged cliff', () => {
+  it.each([0, -0.03])('keeps a submerged shot with vertical direction %s at the cliff', dy => {
+    const w = world({}, () => 12)
+    w.physics.createCollider(RAPIER.ColliderDesc.cuboid(10, 5, 1).setTranslation(0, 5, -12))
+    w.physics.step()
+    const impact = vi.spyOn(w.lasers.fx, 'impact')
+    try {
+      w.lasers.spawn(SHOOTER, { ...shot([0, 6, 0], [0, dy, -1]), k: undefined })
+      w.run(120)
+      expect(impact).toHaveBeenCalledTimes(1)
+      expect(impact.mock.calls[0][0].y).toBeLessThan(12)
+      expect(impact.mock.calls[0][0].z).toBeCloseTo(-11)
+      expect(w.lasers.fx.stats.last).toBe('rock')
+    } finally {
+      w.lasers.dispose()
+      w.physics.free()
+    }
+  })
+})
+
 describe('Plasma Thunder meeting the sea', () => {
   it('goes under quietly from above: one splash and fizz, no burst, no push, no report; shooter and onlooker agree', () => {
     const shooter = world(), onlooker = world({ ownsShot: () => false })

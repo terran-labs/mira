@@ -16,19 +16,15 @@ describe('impact by surface', () => {
     for (const kind of [...SURFACE_KINDS, 'water', 'lava', 'vehicle'] as const) expect(RECIPES[kind]).toBeDefined()
     for (const kind of ['water', 'lava', 'vehicle'] as const) expect(RECIPES[kind].scorch).toBe(false)
   })
-  it('draws a shot into a lake where it crossed the surface, as water or lava', () => {
-    // Coming down at 45 degrees onto a bed 3 m under the surface.
-    const dir = { x: Math.SQRT1_2, y: -Math.SQRT1_2, z: 0 }
-    expect(classifyImpact({ x: 10, y: 2, z: 0 }, dir, false, flatLake('water'), out)).toBe('water')
-    expect(out.y).toBe(5); expect(out.x).toBeCloseTo(7, 6)
-    expect(classifyImpact({ x: 10, y: 2, z: 0 }, dir, false, flatLake('lava'), out)).toBe('lava')
+  it('draws spray only for a measured liquid entry', () => {
+    for (const kind of ['water', 'lava'] as const) {
+      expect(classifyImpact({ x: 7, z: 0 }, false, flatLake(kind), true)).toBe(kind)
+    }
   })
-  it('uses the ground kind on land, rock with no terrain, and a vehicle before either', () => {
-    const dir = { x: 0, y: -1, z: 0 }
-    expect(classifyImpact({ x: 0, y: 9, z: 0 }, dir, false, flatLake('water'), out)).toBe('sand')
-    expect(out.y).toBe(9)
-    expect(classifyImpact({ x: 0, y: 9, z: 0 }, dir, false, undefined, out)).toBe('rock')
-    expect(classifyImpact({ x: 0, y: 2, z: 0 }, dir, true, flatLake('water'), out)).toBe('vehicle')
+
+  it('uses rock without terrain and gives vehicle contacts priority', () => {
+    expect(classifyImpact(out, false, undefined)).toBe('rock')
+    expect(classifyImpact(out, true, flatLake('water'))).toBe('vehicle')
   })
   it('counts whole, never negative, fewer at lower quality, more for Thunder', () => {
     for (const recipe of Object.values(RECIPES)) for (const level of [0, 1, 2]) for (const thunder of [false, true]) {

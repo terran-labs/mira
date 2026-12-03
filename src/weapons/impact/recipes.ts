@@ -53,22 +53,10 @@ export interface SurfaceSource {
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
 }
 
-/**
- * Where a shot that ended at `point`, travelling along unit `dir`, is seen to strike, and on
- * what. Gear rays pass through liquids and end on the bed beneath; when a liquid's surface
- * stands above the end point, the impact is drawn where the shot crossed that surface instead,
- * as water or lava. A vehicle hit is a vehicle. Writes the drawn point into `out`.
- */
-export function classifyImpact(point: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, onVehicle: boolean, terrain: SurfaceSource | undefined, out: { x: number; y: number; z: number }): ImpactSurface {
-  out.x = point.x; out.y = point.y; out.z = point.z
+/** Only a measured liquid entry draws spray. Solid contacts stay at their collision point. */
+export function classifyImpact(point: { x: number; z: number }, onVehicle: boolean, terrain: SurfaceSource | undefined, liquidEntry = false): ImpactSurface {
   if (onVehicle) return 'vehicle'
-  const level = terrain?.liquidHeightAt?.(point.x, point.z) ?? -Infinity
-  if (Number.isFinite(level) && level > point.y) {
-    // Back along the shot to where it crossed the surface (straight down if it came flat).
-    const back = dir.y < -0.05 ? (level - point.y) / -dir.y : 0
-    out.x = point.x - dir.x * back; out.y = level; out.z = point.z - dir.z * back
-    return terrain?.liquidKindAt?.(point.x, point.z) === 'lava' ? 'lava' : 'water'
-  }
+  if (liquidEntry) return terrain?.liquidKindAt?.(point.x, point.z) === 'lava' ? 'lava' : 'water'
   return terrain?.surfaceAt?.(point.x, point.z) ?? 'rock'
 }
 

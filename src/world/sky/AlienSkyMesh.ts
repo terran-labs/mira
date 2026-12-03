@@ -15,6 +15,7 @@
  */
 import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
+import { scatteredWater } from '../water/underwater'
 import { BackSide, BoxGeometry, Mesh, NodeMaterial, Vector2, Vector3, type Camera } from 'three/webgpu'
 import {
   Fn, If, abs, acos, add, cameraPosition, clamp, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, length, max, min, mix,
@@ -425,12 +426,10 @@ export class AlienSkyMesh extends Mesh {
           const chance = smoothstep(0.81, 0.91, hB.x)
           const startDelay = mix(0.0, 0.24, hC.z)
           const span = mix(0.18, 0.44, hB.y)
-          const active = smoothstep(startDelay.sub(0.01), startDelay.add(0.01), frac)
-            .mul(float(1.0).sub(smoothstep(startDelay.add(span).sub(0.01), startDelay.add(span), frac)))
-            .mul(chance)
+
           const rawU = clamp(frac.sub(startDelay).div(span), 0.0, 1.0)
           const u = mix(rawU, smoothstep(0.0, 1.0, rawU), 0.35)
-          const env = smoothstep(0.0, 0.3, rawU).mul(float(1.0).sub(smoothstep(0.55, 1.0, rawU)))
+          const env = smoothstep(0.0, 0.45, rawU).mul(float(1.0).sub(smoothstep(0.55, 1.0, rawU)))
           const sy = mix(0.28, 0.86, hA.x)
           const rXZ = sqrt(max(0.2, float(1.0).sub(sy.mul(sy))))
           const phi = hA.y.mul(6.283185)
@@ -444,13 +443,13 @@ export class AlienSkyMesh extends Mesh {
           const rel = direction.sub(headDir)
           const along = dot(rel, tanDir)
           const perpSq = max(0.0, dot(rel, rel).sub(along.mul(along)))
-          const sizeScale = mix(0.55, 1.6, hC.x.mul(hC.x))
-          const tailLen = mix(0.036, 0.12, hC.y).mul(sizeScale)
+          const sizeScale = mix(0.52, 0.86, hC.x.mul(hC.x))
+          const tailLen = mix(0.03, 0.085, hC.y).mul(sizeScale)
           const behind = clamp(along.negate().div(tailLen), 0.0, 1.0)
           const inSpan = float(1.0).sub(smoothstep(0.0, 0.004, along)).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
           const headGlow = exp(dot(rel, rel).mul(float(-95000.0).div(sizeScale.mul(sizeScale))))
-          const trail = exp(perpSq.mul(float(-180000.0).div(mix(0.65, 1.55, hC.x)))).mul(inSpan).mul(float(1.0).sub(behind))
-          const streakLum = headGlow.mul(mix(0.28, 0.65, hC.x)).add(trail.mul(mix(0.12, 0.36, hC.y))).mul(env).mul(active)
+          const trail = exp(perpSq.mul(float(-400000.0).div(sizeScale.mul(sizeScale)))).mul(inSpan).mul(float(1.0).sub(behind))
+          const streakLum = headGlow.mul(mix(0.28, 0.65, hC.x)).add(trail.mul(mix(0.12, 0.36, hC.y))).mul(env).mul(chance).mul(smoothstep(0.05, 0.12, direction.y))
           const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), hB.z)
           texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
         }
@@ -509,16 +508,16 @@ export class AlienSkyMesh extends Mesh {
       const pathToAir = this.underwaterShaftState.x.sub(cameraPosition.y).max(0).div(direction.y.max(1e-5))
       const transmission = exp(pathToAir.mul(this.waterLoss).negate()).mul(smoothstep(0.45, 0.72, direction.y))
       const medium = mediumHere(this.underwaterMix)
-      const water = this.underwaterTint.toVar()
+      const shafts = float(0).toVar()
       If(medium.greaterThan(0).and(this.underwaterShaftState.y.greaterThan(0)), () => {
         const level = this.underwaterShaftState.x
         const reach = float(SHAFT_REACH).toVar()
         If(direction.y.greaterThan(0), () => {
           reach.assign(level.sub(cameraPosition.y).max(0).div(direction.y).min(SHAFT_REACH))
         })
-        const shafts = underwaterShafts(direction, reach, level, sunDir, this.underwaterShaftState.y)
-        water.addAssign(this.underwaterTint.mul(shafts))
+        shafts.assign(underwaterShafts(direction, reach, level, sunDir, this.underwaterShaftState.y))
       })
+      const water = scatteredWater(this.underwaterTint, shafts)
       return vec4(mix(max(texColor, vec3(0.0)), water, medium.mul(float(1).sub(transmission))), 1.0)
     })()
 
