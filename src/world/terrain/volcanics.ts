@@ -280,6 +280,9 @@ export class Volcanics implements System {
     private readonly camera?: THREE.Camera,
   ) {
     this.group.name = 'volcanics'
+    this.newStill.material.name = 'Inland standing water'
+    this.newRiver.material.name = 'River water'
+    this.fallMaterial.name = 'Waterfall sheet'
     scene.add(this.group)
     this.emitters = new Emitters(scene)
     this.ambient = new LavaAmbient(scene)
