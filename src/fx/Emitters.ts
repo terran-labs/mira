@@ -1,9 +1,10 @@
 import { AdditiveBlending, Color, DoubleSide, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, MeshBasicNodeMaterial, NormalBlending, PlaneGeometry, Scene, SpriteNodeMaterial, Vector2 } from 'three/webgpu'
-import { attribute, float, floor, fract, mix, select, sin, smoothstep, uniform, uv, varying, vec2, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, float, floor, fract, mix, select, sin, smoothstep, uniform, uv, varying, vec2, vec3 } from 'three/tsl'
 import type { System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
 import { PARTICLE_SHARES, flameBody, flameHeight, flameTurbulence, particleBudget, windX, windZ } from './params'
-import { applyFireBlend, fireNoise, fireOutput, flameTongue, sparkSprite, uprightQuad } from '../vehicles/effects/sprites'
+import { applyFireBlend, fireNoise, sparkSprite, uprightQuad } from '../vehicles/effects/sprites'
+import { fireLookNodes, flameWisp, wispOutput } from './material'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
 import { windDrift } from '../world/weather'
 import { retire } from '../core/retire'
@@ -79,19 +80,21 @@ export class Emitters implements System {
    * plain discs in one orange). All motion is worked out in the vertex shader from a particle's
    * two seeds and its vent's settings; nothing uploads after a rebuild.
    *
-   *  - flame: a column of fire. A third of a vent's particles are tongues standing on the vent,
-   *    growing, breathing and dying back; the rest are licks that tear off the top and rise,
-   *    shrinking and cooling to crimson as they go. Both are upright quads drawn with the shared
-   *    flame shape (vehicles/effects/sprites.ts), as light plus cover.
-   *  - embers: a fountain. Most are thrown up and fall back in arcs; the rest catch the heat and
-   *    climb the whole height, wandering. They cool from yellow white to dull red.
-   *  - smoke: ragged puffs that swell as they rise, lit orange from below.
+   *  - flame: a column of fire built from thin layers (issue 210; material.ts flameWisp). A third
+   *    of a vent's particles are wisps standing on the vent, growing, breathing and dying back;
+   *    the rest have left the fire and rise, thinning and cooling to crimson as they go. No layer
+   *    is a shape on its own: each adds a little light and the fire is where they overlap.
+   *  - embers: a fountain of pinpoints. Most are thrown up and fall back in arcs; the rest catch
+   *    the heat and climb the whole height, wandering. They cool from yellow white to dull red.
+   *  - smoke: thin veils that swell and fade as they rise, lit orange from below.
+   *
+   * The fire look (params.ts FIRE_LOOKS) sets the proportions, light and ember size of all three.
    */
   private material(kind: VentKind): VentMaterial {
     const cached = this.materials.get(kind)
     if (cached) return cached
     const origin = attribute('ventOrigin', 'vec3'), config = attribute('ventSettings', 'vec4'), random = attribute('particleSeed', 'vec2')
-    const hot = hotExposureNode()
+    const hot = hotExposureNode(), L = fireLookNodes()
     let material: VentMaterial
     if (kind === 'flame') {
       const standing = random.y.lessThan(0.34)
@@ -101,25 +104,27 @@ export class Emitters implements System {
       // A new place on the vent each life.
       const own = fract(sin(vec2(turn.mul(12.9898).add(random.x.mul(78.233)), turn.mul(39.346).add(random.y.mul(11.135)))).mul(43758.5453))
       const angle = own.x.mul(Math.PI * 2), reach = config.x.mul(own.y.sqrt()).mul(select(standing, float(0.75), float(0.55)))
-      const tall = this.tall.mul(config.y)
+      const tall = this.tall.mul(config.y).mul(L.height)
       // Licks leave the body of the fire fast and slow as they cool.
       const climb = select(standing, float(0), float(1).sub(float(1).sub(age).pow(2)).mul(tall).mul(0.62).add(tall.mul(0.12)))
       const drift = this.wind.mul(age).mul(lifetime).mul(select(standing, float(0), float(0.16)))
       const base = origin.add(vec3(angle.cos().mul(reach).add(drift.x), climb, angle.sin().mul(reach).add(drift.y)))
       const grow = smoothstep(0, select(standing, float(0.2), float(0.12)), age), die = float(1).sub(smoothstep(select(standing, float(0.7), float(0.45)), 1, age))
       const breathe = sin(this.clock.mul(float(2.6).add(random.x.mul(2))).add(random.y.mul(40))).mul(0.1).add(0.95)
-      const width = config.x.mul(select(standing, float(1.5).add(own.y.mul(1.1)), float(1.3).sub(age.mul(0.6))))
-      const height = select(standing, tall.mul(float(0.34).add(own.x.mul(0.3))).mul(grow.mul(0.7).add(0.3)).mul(breathe), width.mul(float(1.9).sub(age.mul(0.5))))
+      const width = config.x.mul(select(standing, float(1.5).add(own.y.mul(1.1)), float(0.85).sub(age.mul(0.2)))).mul(L.width.mul(0.6))
+      const height = select(standing, tall.mul(float(0.34).add(own.x.mul(0.3))).mul(grow.mul(0.7).add(0.3)).mul(breathe), width.mul(float(1.5).sub(age.mul(0.3))).mul(L.height.div(L.width).max(0.6)))
       const lean = this.wind.mul(height).mul(0.035).add(vec2(sin(this.clock.mul(1.3).add(random.x.mul(50))), sin(this.clock.mul(1.1).add(random.y.mul(50)))).mul(height.mul(0.05)))
       const flame = new MeshBasicNodeMaterial({ side: DoubleSide })
       applyFireBlend(flame)
       flame.fog = false
       flame.positionNode = uprightQuad(base, width, height, lean)
       const flow = this.clock.mul(float(1.9).add(random.x.mul(1.1))).add(random.y.mul(23))
-      const shape = flameTongue(vec2(uv().x.mul(2).sub(1), uv().y), varying(own), flow, this.turbulence, 2, float(0), varying(standing.select(0, 1)))
-      // A lick has left the hottest part of the fire: it starts orange and cools from there.
-      const cooled = { heat: shape.heat.mul(varying(select(standing, float(1), float(0.82).sub(age.mul(0.45))))), cover: shape.cover }
-      const lit = fireOutput(cooled, varying(grow.mul(die).mul(config.z.min(1.5))), this.body)
+      const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), varying(own), flow, this.turbulence, float(0), varying(standing.select(0, 1)))
+      // A wisp that has left the hottest part of the fire starts orange and cools from there.
+      const cooled = { ...shape, heat: shape.heat.mul(varying(select(standing, float(1), float(0.82).sub(age.mul(0.45))))) }
+      // A layer fades out as the lens comes up to it: one layer filling the view is a smeared pane.
+      const clear = smoothstep(2.5, 9, base.sub(cameraPosition).length())
+      const lit = wispOutput(cooled, varying(grow.mul(die).mul(clear).mul(config.z.min(1.5)).mul(0.7)), this.body)
       flame.colorNode = lit.rgb.mul(hot)
       flame.opacityNode = lit.alpha
       material = flame
@@ -142,10 +147,10 @@ export class Emitters implements System {
       const sprite = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending })
       sprite.fog = false
       sprite.positionNode = origin.add(vec3(angle.cos().mul(reach).add(drift.x).add(wander.x), select(thrown, arc, float_), angle.sin().mul(reach).add(drift.y).add(wander.y)))
-      const size = float(0.1).add(random.y.mul(0.13))
+      const size = float(0.1).add(random.y.mul(0.13)).mul(L.emberSize)
       sprite.scaleNode = vec2(size, size)
       const mote = sparkSprite(uv().mul(2).sub(1), random, seconds, 1, age)
-      sprite.colorNode = mote.rgb.mul(hot).mul(1.5)
+      sprite.colorNode = mote.rgb.mul(hot).mul(L.emberLight).mul(1.5)
       sprite.opacityNode = varying(smoothstep(0, 0.06, age).mul(float(1).sub(smoothstep(0.65, 1, age))).mul(config.z.min(1.5)))
       material = sprite
     } else {
@@ -159,10 +164,11 @@ export class Emitters implements System {
       const size = config.x.mul(2.2).mul(age.add(0.5))
       sprite.scaleNode = vec2(size, size)
       const q = uv().mul(2).sub(1)
-      // The puff's ragged edge turns slowly and differs from puff to puff.
+      // A veil, not a ball: thin where its slow noise is thin, and gone well inside the quad.
       const ragged = fireNoise(q.mul(1.8).add(random.mul(41)).add(vec2(0, this.clock.mul(-0.12))))
-      const puff = float(1).sub(smoothstep(0.1, 0.95, q.length().add(ragged.mul(0.5))))
-      const fade = varying(smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(config.z).mul(0.34))
+      const veil = fireNoise(q.mul(3.7).add(random.mul(17)).add(vec2(this.clock.mul(0.05), this.clock.mul(-0.2))))
+      const puff = float(1).sub(smoothstep(0, 0.92, q.length().add(ragged.mul(0.35)))).pow(1.5).mul(veil.mul(0.75).add(0.3))
+      const fade = varying(smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(config.z).mul(0.34)).mul(L.smoke)
       // Lit from below by the fire it rises from: warm underneath and when young, cooling to grey.
       const warm = varying(float(1).sub(smoothstep(0, 0.4, age))).mul(float(1).sub(smoothstep(-0.7, 0.5, q.y)).mul(0.6).add(0.4))
       sprite.colorNode = mix(uniform(new Color(0x45414a)), vec3(0.95, 0.34, 0.08).mul(hot), warm).mul(ragged.mul(0.45).add(0.75))

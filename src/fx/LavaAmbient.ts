@@ -2,14 +2,16 @@
  * Life over open lava (issue 160: the owner called the earlier flames, small plain cones in one
  * orange, unacceptably poor). Four layers, all from one set of seeds:
  *
- *  - Flame tongues: upright quads that turn to the camera about the vertical, each a curling,
- *    tearing teardrop from the shared flame shape (vehicles/effects/sprites.ts flameTongue), white
- *    yellow at the root through orange to a crimson tip. A few are great flames, twice the size.
- *  - Fire lines: wide, low rows of several small tongues of uneven height, the fire that runs
- *    along a crack.
+ *  - Fires: upright quads that turn to the camera about the vertical, each one thin layer of
+ *    glowing gas (material.ts flameWisp; issue 210 replaced the teardrop tongues, which read as
+ *    stickers). They stand close together, so a fire is many soft layers adding up. A few are
+ *    great fires, twice the size.
+ *  - Fire lines: wide, low curtains of uneven height, the fire that runs along a crack.
  *  - Embers and sparks: pinpoints that cool from yellow white to dull red as they rise and curl
  *    in the heat, and sparks that hop where the lava laps the shore and pop over open lava.
- *  - Wisps of smoke along the edge, lit orange from below.
+ *  - Veils of smoke along the edge, lit orange from below.
+ *
+ * The fire look (params.ts FIRE_LOOKS, lava.fireLook) sets the proportions and light of them all.
  *
  * Generated entirely on the GPU, with no per-frame uploads. Every particle has a home in a
  * square of world space that tiles round the camera (wrapped into the square centred on the
@@ -34,7 +36,8 @@ import { qualityBudget } from '../core/quality'
 import { NO_BED, type WaterBed } from '../world/water/bed'
 import { applyCurve } from '../world/curve'
 import type { WaveField } from '../world/water/surface'
-import { applyFireBlend, fireNoise, fireOutput, flameTongue, sparkSprite, uprightQuad } from '../vehicles/effects/sprites'
+import { applyFireBlend, fireNoise, sparkSprite, uprightQuad } from '../vehicles/effects/sprites'
+import { fireLookNodes, flameWisp, wispOutput } from './material'
 import { PARTICLE_SHARES, flameBody, flameHeight, flameTurbulence, lavaEmbers, lavaFire, particleBudget, windX, windZ } from './params'
 
 /** Edge of the square of particles round the camera, metres. */
@@ -96,7 +99,7 @@ export class LavaAmbient implements System {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
 
-    const seed = attribute('lavaSeed', 'vec4')
+    const seed = attribute('lavaSeed', 'vec4'), L = fireLookNodes()
     const kind = seed.w
     const isGreat = kind.lessThan(KIND.great)
     const isLine = kind.greaterThanEqual(KIND.tongue).and(kind.lessThan(KIND.line))
@@ -161,12 +164,12 @@ export class LavaAmbient implements System {
     // of many small ones across a wide, low quad (sprites.ts flameTongue, `spread`).
     const scale = this.fire.max(0.5).min(1.5)
     const tongueWidth = float(1).add(own.y.mul(own.y).mul(1.7)).mul(select(isGreat, float(1.8), float(1)))
-    const width = select(isLine, float(2.2).add(own.y.mul(2.2)), tongueWidth).mul(scale)
+    const width = select(isLine, float(2.2).add(own.y.mul(2.2)), tongueWidth.mul(L.width)).mul(scale)
     const tongueHeight = tongueWidth.mul(float(1.2).add(seed.z.mul(1))).add(shore.mul(0.4))
     // A flame grows from nothing, stands, and sinks back; it also breathes a little while it stands.
     const grow = smoothstep(0, 0.2, age), die = float(1).sub(smoothstep(0.68, 1, age))
     const breathe = sin(time.mul(float(2.1).add(seed.x.mul(1.7))).add(seed.y.mul(40))).mul(0.09).add(0.95)
-    const height = select(isLine, float(1.1).add(seed.z.mul(0.9)), tongueHeight).mul(scale).mul(this.tall).mul(grow.mul(0.75).add(0.25)).mul(die.mul(0.5).add(0.5)).mul(breathe)
+    const height = select(isLine, float(1.1).add(seed.z.mul(0.9)), tongueHeight).mul(scale).mul(this.tall).mul(L.height).mul(grow.mul(0.75).add(0.25)).mul(die.mul(0.5).add(0.5)).mul(breathe)
     const lean = this.wind.mul(height).mul(0.04).add(vec2(sin(time.mul(1.1).add(seed.x.mul(50))), sin(time.mul(0.9).add(seed.y.mul(50)))).mul(height.mul(0.05)))
     const visible = shown.mul(isFlame.select(1, 0))
 
@@ -175,10 +178,10 @@ export class LavaAmbient implements System {
     flame.fog = false
     flame.positionNode = uprightQuad(position, width.mul(visible), height.mul(visible), lean)
     // Worked out per vertex and handed down: the bed lookup and the patch noise are not paid per pixel.
-    const ownSeed = varying(own), strength = varying(grow.mul(die).mul(where).mul(select(isGreat, float(1.12), float(1))))
+    const ownSeed = varying(own), strength = varying(grow.mul(die).mul(where).mul(select(isGreat, float(1.12), float(1))).mul(smoothstep(2.5, 9, position.sub(cameraPosition).length())))
     const flow = time.mul(float(1.5).add(seed.x.mul(0.9))).add(ownSeed.y.mul(17))
-    const shape = flameTongue(vec2(uv().x.mul(2).sub(1), uv().y), ownSeed, flow, this.turbulence, 2, varying(isLine.select(1, 0)))
-    const lit = fireOutput(shape, strength, this.body)
+    const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), ownSeed, flow, this.turbulence, varying(isLine.select(1, 0)))
+    const lit = wispOutput(shape, strength, this.body)
     flame.colorNode = lit.rgb.mul(this.dim)
     flame.opacityNode = lit.alpha
     this.flames = new T.Mesh(flameGeometry, flame)
@@ -187,22 +190,23 @@ export class LavaAmbient implements System {
     const glow = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending })
     glow.fog = false
     glow.positionNode = position
-    const moteSize = select(isEmber, float(0.1).add(seed.y.mul(0.14)), float(0.08).add(seed.y.mul(0.08)))
+    const moteSize = select(isEmber, float(0.1).add(seed.y.mul(0.14)), float(0.08).add(seed.y.mul(0.08))).mul(L.emberSize)
     glow.scaleNode = vec2(moteSize, moteSize).mul(shown).mul(isEmber.or(isSpark).select(1, 0))
     const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
     const mote = sparkSprite(uv().mul(2).sub(1), seed.xy, age.mul(life), 1, age)
-    glow.colorNode = mote.rgb.mul(this.dim).mul(1.5)
+    glow.colorNode = mote.rgb.mul(this.dim).mul(L.emberLight).mul(1.5)
     glow.opacityNode = varying(fade.mul(where))
     this.glow = new T.Mesh(g, glow)
 
-    // Wisps: a ragged puff, orange underneath where the lava lights it, grey above.
+    // Smoke: a thin veil, orange underneath where the lava lights it, grey above.
     const smoke = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false })
     smoke.positionNode = position
     const wisp = float(0.9).add(seed.y).mul(age.add(0.4)).mul(isWisp.select(1, 0)).mul(shore.greaterThan(0.02).select(1, 0))
     smoke.scaleNode = vec2(wisp, wisp)
     const q = uv().mul(2).sub(1)
     const ragged = fireNoise(q.mul(1.9).add(seed.xy.mul(41)).add(vec2(0, time.mul(-0.25))))
-    const puff = float(1).sub(smoothstep(0.15, 0.95, q.length().add(ragged.mul(0.45))))
+    const veil = fireNoise(q.mul(3.7).add(seed.xy.mul(17)).add(vec2(time.mul(0.05), time.mul(-0.2))))
+    const puff = float(1).sub(smoothstep(0, 0.92, q.length().add(ragged.mul(0.35)))).pow(1.5).mul(veil.mul(0.75).add(0.3)).mul(L.smoke)
     smoke.colorNode = mix(vec3(0.9, 0.33, 0.08).mul(this.dim), vec3(0.27, 0.25, 0.28), varying(smoothstep(0, 0.5, age)).max(smoothstep(-0.6, 0.5, q.y).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
     smoke.opacityNode = puff.mul(varying(fade.mul(shore).mul(inBox).mul(this.embers.min(1)).mul(0.26).mul(isWisp.select(1, 0))))
     this.smoke = new T.Mesh(smokeGeometry, smoke)
