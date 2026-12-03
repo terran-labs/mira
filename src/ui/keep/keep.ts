@@ -122,19 +122,131 @@ async function copyUrl(text: string): Promise<boolean> {
   return copyFallback(text)
 }
 
+/*
+ * The preview stage: a tilted frosted-glass handset with Mira in the spotlight above a lowered
+ * cosmic horizon (#206), drawn as one inline SVG with zero image requests and zero motion.
+ */
+
+/** App glyphs drawn in a 24 unit box, stroked by the tile that holds them. */
+const GLYPHS = {
+  chat: '<path d="M5 6h14a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 19 16h-7l-4 3.2V16H5a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 5 6z"/>',
+  music: '<path d="M9.5 17V6.5l8-1.8V15"/><circle cx="7.5" cy="17" r="2"/><circle cx="15.5" cy="15" r="2"/>',
+  compass: '<circle cx="12" cy="12" r="8"/><path d="M15.2 8.8l-1.9 4.5-4.5 1.9 1.9-4.5z"/>',
+  sun: '<circle cx="12" cy="12" r="3.6"/><path d="M12 3.8v2M12 18.2v2M3.8 12h2M18.2 12h2M6.2 6.2l1.4 1.4M16.4 16.4l1.4 1.4M6.2 17.8l1.4-1.4M16.4 7.6l1.4-1.4"/>',
+  mail: '<rect x="3.8" y="6.5" width="16.4" height="11" rx="2"/><path d="M4.5 8l7.5 5.5L19.5 8"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
+  photo: '<rect x="4" y="5.5" width="16" height="13" rx="2.5"/><path d="M4.5 16l4.5-4.5 3.5 3.5 2.5-2.5 4.5 4"/><circle cx="15.5" cy="9.5" r="1.3"/>',
+  pin: '<path d="M12 20.5s6-5.6 6-10.2a6 6 0 0 0-12 0c0 4.6 6 10.2 6 10.2z"/><circle cx="12" cy="10.2" r="2.2"/>',
+} as const
+type Glyph = keyof typeof GLYPHS
+
+// Muted tile colours, so the neighbours read as apps without competing with Mira.
+const BLUE = '#3f5f9a', PLUM = '#6a4c93', TEAL = '#2f7f7a', ROSE = '#9a4f62'
+const AMBER = '#a8743a', GREEN = '#3f8a5a', SLATE = '#4a5568', INDIGO = '#4b4fa8'
+
+/** One app tile: a rounded square, a top sheen and its glyph with a soft cast shadow. */
+function appTile(x: number, y: number, size: number, glyph: Glyph, colour: string): string {
+  const rx = +(size * 0.25).toFixed(2)
+  const inset = +(size * 0.19).toFixed(2)
+  const scale = +((size * 0.62) / 24).toFixed(4)
+  return `<g transform="translate(${x} ${y})">`
+    + `<rect x="2.5" y="3.5" width="${size}" height="${size}" rx="${rx}" fill="#000" fill-opacity=".38"/>`
+    + `<rect width="${size}" height="${size}" rx="${rx}" fill="${colour}"/>`
+    + `<rect width="${size}" height="${size}" rx="${rx}" fill="url(#kp3-sheen)"/>`
+    + `<rect x=".5" y=".5" width="${size - 1}" height="${size - 1}" rx="${rx - 0.5}" fill="none" stroke="#fff" stroke-opacity=".2"/>`
+    + `<g transform="translate(${inset} ${inset}) scale(${scale})" fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${GLYPHS[glyph]}</g>`
+    + '</g>'
+}
+
+/** Mira's icon with its warm halo and label beneath. */
+function miraSpot(x: number, y: number, size: number, label: number): string {
+  const cx = x + size / 2, cy = y + size / 2
+  return `<circle cx="${cx}" cy="${cy}" r="${+(size * 1.05).toFixed(1)}" fill="url(#kp3-glow)"/>`
+    + `<rect x="${x + 1}" y="${y + 3}" width="${size - 2}" height="${size - 2}" rx="${+(size * 0.23).toFixed(1)}" fill="#000" fill-opacity=".45"/>`
+    + `<g transform="translate(${x} ${y})">${miraAppIconSvg(size, 'keep-stage')}</g>`
+    + `<text class="keep-phone-label" x="${cx}" y="${+(y + size + label * 1.45).toFixed(1)}" text-anchor="middle" font-size="${label}">Mira</text>`
+}
+
+/** Signal bars, their left edge at `x` and their foot at `y`. */
+function signalBars(x: number, y: number, k = 1): string {
+  let out = ''
+  for (let i = 0; i < 4; i++) {
+    const h = (3 + i * 2) * k
+    out += `<rect x="${+(x + i * 3.6 * k).toFixed(2)}" y="${+(y - h).toFixed(2)}" width="${+(2.5 * k).toFixed(2)}" height="${+h.toFixed(2)}" rx="${+(0.7 * k).toFixed(2)}" fill="#fff" fill-opacity="${i < 3 ? '.92' : '.4'}"/>`
+  }
+  return out
+}
+
+/** A battery, its right edge at `x` and its foot at `y`. */
+function battery(x: number, y: number, k = 1): string {
+  const w = 20 * k, h = 9.5 * k
+  return `<rect x="${+(x - w - 2 * k).toFixed(2)}" y="${+(y - h).toFixed(2)}" width="${+w.toFixed(2)}" height="${+h.toFixed(2)}" rx="${+(2.8 * k).toFixed(2)}" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="${+(1 * k).toFixed(2)}"/>`
+    + `<rect x="${+(x - w - 0.2 * k).toFixed(2)}" y="${+(y - h + 1.8 * k).toFixed(2)}" width="${+(13.5 * k).toFixed(2)}" height="${+(h - 3.6 * k).toFixed(2)}" rx="${+(1.3 * k).toFixed(2)}" fill="#fff" fill-opacity=".92"/>`
+    + `<rect x="${+(x - 1.2 * k).toFixed(2)}" y="${+(y - h + 3 * k).toFixed(2)}" width="${+(1.4 * k).toFixed(2)}" height="${+(h - 6 * k).toFixed(2)}" rx="${+(0.7 * k).toFixed(2)}" fill="#fff" fill-opacity=".6"/>`
+}
+
+/** The status line: 9:41 at the left, signal and battery at the right. */
+function statusLine(left: number, right: number, y: number, k = 1): string {
+  return `<text class="keep-phone-time" x="${left}" y="${y}" font-size="${+(11.5 * k).toFixed(1)}">9:41</text>`
+    + signalBars(right - 42 * k, y - 0.4 * k, k)
+    + battery(right, y - 0.2 * k, k)
+}
+
+/** A seeded scatter of stars, so the handset sky is the same on every visit. */
+function starField(seed: number, count: number, x: number, y: number, w: number, h: number): string {
+  let s = seed >>> 0
+  const rnd = () => {
+    s = (s + 0x6d2b79f5) >>> 0
+    let t = Math.imul(s ^ (s >>> 15), 1 | s)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  let out = ''
+  for (let i = 0; i < count; i++) {
+    out += `<circle cx="${(x + rnd() * w).toFixed(1)}" cy="${(y + rnd() * h).toFixed(1)}" r="${(0.3 + rnd() * 0.7).toFixed(2)}" fill="#fff" opacity="${(0.25 + rnd() * 0.6).toFixed(2)}"/>`
+  }
+  return out
+}
+
+/** Tilted frosted-glass handset with Mira centered and the horizon tucked below the third icon row. */
+function tiltedGlassArt(): string {
+  const defs = '<radialGradient id="kp3-glow"><stop offset="0" stop-color="#f8cfae" stop-opacity=".62"/><stop offset=".45" stop-color="#f3bfa8" stop-opacity=".2"/><stop offset="1" stop-color="#f3bfa8" stop-opacity="0"/></radialGradient>'
+    + '<linearGradient id="kp3-sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".26"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+    + '<linearGradient id="kp3-glass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".8"/><stop offset=".45" stop-color="#fff" stop-opacity=".16"/><stop offset="1" stop-color="#fff" stop-opacity=".5"/></linearGradient>'
+    + '<linearGradient id="kp3-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d1a2c"/><stop offset=".6" stop-color="#0a1322"/><stop offset="1" stop-color="#060a14"/></linearGradient>'
+    + '<radialGradient id="kp3-air" gradientUnits="userSpaceOnUse" cx="75" cy="456" r="264"><stop offset=".93" stop-color="#7fbfff" stop-opacity="0"/><stop offset=".945" stop-color="#9fd0ff" stop-opacity=".55"/><stop offset="1" stop-color="#7fbfff" stop-opacity="0"/></radialGradient>'
+    + '<radialGradient id="kp3-floor"><stop offset="0" stop-color="#f3bfa8" stop-opacity=".4"/><stop offset="1" stop-color="#f3bfa8" stop-opacity="0"/></radialGradient>'
+    + '<linearGradient id="kp3-fadeg" gradientUnits="userSpaceOnUse" x1="0" y1="218" x2="0" y2="256"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>'
+    + '<mask id="kp3-fade" maskUnits="userSpaceOnUse" x="0" y="0" width="300" height="256"><rect width="300" height="256" fill="url(#kp3-fadeg)"/></mask>'
+    + '<clipPath id="kp3-screen"><rect x="5" y="5" width="140" height="290" rx="22"/></clipPath>'
+  const phone = '<rect width="150" height="300" rx="26" fill="#fff" fill-opacity=".1" stroke="url(#kp3-glass)" stroke-width="1.6"/>'
+    + '<rect x="5" y="5" width="140" height="290" rx="22" fill="url(#kp3-wall)" fill-opacity=".9"/>'
+    + '<g clip-path="url(#kp3-screen)">'
+    + starField(37, 34, 5, 5, 140, 200)
+    + '<circle cx="75" cy="456" r="264" fill="url(#kp3-air)"/><circle cx="75" cy="456" r="250" fill="#0b1626"/>'
+    + '<ellipse cx="104" cy="207" rx="22" ry="1.6" fill="#dff0ff" fill-opacity=".8"/>'
+    + '<path d="M5 5h62L22 295H5z" fill="#fff" fill-opacity=".045"/>'
+    + '</g>'
+    + '<rect x="58" y="11" width="34" height="9" rx="4.5" fill="#000"/>'
+    + statusLine(17, 134, 21, 0.72)
+    + appTile(15, 42, 30, 'sun', AMBER) + appTile(60, 42, 30, 'clock', SLATE) + appTile(105, 42, 30, 'photo', TEAL)
+    + appTile(15, 96, 30, 'chat', GREEN) + appTile(105, 96, 30, 'compass', BLUE)
+    + miraSpot(52, 86, 46, 8.5)
+    + appTile(15, 154, 30, 'mail', INDIGO) + appTile(60, 154, 30, 'music', ROSE) + appTile(105, 154, 30, 'pin', PLUM)
+  const body = '<ellipse cx="150" cy="250" rx="140" ry="12" fill="url(#kp3-floor)"/>'
+    + `<g mask="url(#kp3-fade)"><g transform="translate(86 14) rotate(9 75 150)">${phone}</g></g>`
+  return `<svg class="keep-phone-art" viewBox="0 0 300 256" role="img" aria-label="Mira on a phone home screen" focusable="false"><defs>${defs}</defs>${body}</svg>`
+}
+
 function buildPreviewStage(): HTMLElement {
   const stage = document.createElement('div')
   stage.className = 'keep-preview-stage'
-  stage.innerHTML = `<div class="keep-dock-preview"><span class="keep-ghost-tile" aria-hidden="true"></span><span class="keep-ghost-tile keep-ghost-tile-dim" aria-hidden="true"></span><div class="keep-hero-tile">${miraAppIconSvg(56, 'keep-stage')}<span class="keep-hero-label">Mira</span></div><span class="keep-ghost-tile" aria-hidden="true"></span><span class="keep-ghost-tile keep-ghost-tile-dim" aria-hidden="true"></span></div><ul class="keep-benefits" aria-label="Home screen benefits"><li>Full screen</li><li>1-tap launch</li><li>Instant updates</li></ul>`
+  stage.innerHTML = `${tiltedGlassArt()}<ul class="keep-benefits" aria-label="Home screen benefits"><li>Full screen</li><li>1-tap launch</li><li>Instant updates</li></ul>`
   return stage
 }
 
 export function mountKeep(body: HTMLElement, controller: PwaInstallController = pwaInstall): KeepView {
   body.classList.add('keep-body')
-
-  const lede = document.createElement('p')
-  lede.className = 'keep-lede'
-  lede.textContent = 'Put a galaxy on your home screen. Launch Mira in one tap with full edge-to-edge worlds and zero browser bars, and get short notes when new planets and vehicles arrive.'
 
   const pinCard = document.createElement('section')
   pinCard.className = 'keep-card keep-pin-card'
@@ -153,7 +265,7 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
     </nav>
   `
 
-  body.replaceChildren(lede, pinCard, newsletterCard)
+  body.replaceChildren(pinCard, newsletterCard)
 
   const abort = new AbortController()
   let activeTab: PwaGuideTab | null = null

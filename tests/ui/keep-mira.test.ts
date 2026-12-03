@@ -277,7 +277,10 @@ describe('Keep Mira sheet', () => {
       async ({ root, ctrl }) => {
         const view = mountKeep(root as unknown as HTMLElement, ctrl)
         expect(root.querySelectorAll('img')).toEqual([])
+        // The sheet opens straight on the pin card: no intro paragraph above it (#206).
+        expect(root.querySelector('.keep-lede')).toBeNull()
         expect(root.querySelector('.keep-preview-stage')).not.toBeNull()
+        expect(root.querySelector('.keep-preview-stage svg.keep-phone-art')).not.toBeNull()
         expect(root.querySelector('.keep-preview-stage svg.keep-app-icon')).not.toBeNull()
         expect(root.querySelectorAll('.keep-benefits li').map(el => el.textContent)).toEqual(['Full screen', '1-tap launch', 'Instant updates'])
         expect(root.querySelector('.keep-safari-cue')?.textContent).toContain('Tap Share in Safari')
