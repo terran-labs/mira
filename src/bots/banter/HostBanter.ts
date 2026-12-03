@@ -13,7 +13,7 @@ import { BOT_ID_BASE, MODE_EXPLORE, MODE_TAG } from '../../../shared/protocol'
 import { PlayDirector, type PlayPerson } from '../play/PlayDirector'
 import { GrappleRideDirector } from '../play/GrappleRide'
 import { SkyTowDirector } from '../play/SkyTow'
-import { wrapDistance } from '../../../shared/wrap'
+import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { worldLavaAltitude } from '../../../shared/params'
 import { liveBots } from '../../net/bots'
 import type { ChatChannel } from '../../net/chat'
@@ -67,6 +67,27 @@ const THINK = 1
 
 interface Track { air: number; idle: number; flipped: number }
 
+type Position = { x: number; y: number; z: number }
+
+export function terrainSightline(terrain: { wrapSize?: number; heightAt(x: number, z: number): number }, observer: Position, target: Position): boolean {
+  const size = terrain.wrapSize
+  const dx = size ? wrapDelta(observer.x, target.x, size) : target.x - observer.x
+  const dz = size ? wrapDelta(observer.z, target.z, size) : target.z - observer.z
+  const dy = target.y - observer.y
+  if (Math.hypot(dx, dy, dz) > 220) return false
+  const steps = Math.ceil(Math.hypot(dx, dz) / 4)
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps
+    const x = observer.x + dx * t, z = observer.z + dz * t
+    if (terrain.heightAt(size ? wrapCoord(x, size) : x, size ? wrapCoord(z, size) : z) >= observer.y + dy * t + 1.5) return false
+  }
+  return true
+}
+
+export function invertedTime(previous: number, dt: number, zorbed: boolean, upY: number, speed: number): number {
+  return !zorbed && upY < 0 && speed < 2 ? previous + dt : 0
+}
+
 export class HostBanter implements System {
   director: BanterDirector | null = null
   /** Bots rescuing each other (src/bots/rescue); runs with chatter on or off. */
@@ -74,6 +95,7 @@ export class HostBanter implements System {
   /** Bots playing with people in Explore (src/bots/play): a grab for fun, and stop means stop. */
   play: PlayDirector | null = null
   /** Bots giving players a wild ride when grappled in a hovercraft or jet. */
+  private readonly grappleTargets = new Map<number, number>()
   grappleRide: GrappleRideDirector | null = null
   /** Feisty bot jets occasionally hoisting fellow bots into the sky with Grapple. */
   skyTow: SkyTowDirector | null = null
@@ -107,11 +129,24 @@ export class HostBanter implements System {
   update(dt: number): void {
     const t0 = performance.now()
     this.sampleTime += dt; this.thinkTime += dt
-    if (this.sampleTime < SAMPLE) return
+    if (this.sampleTime < SAMPLE) {
+      if (this.grappleRide && this.net.connected && this.net.isHost) {
+        for (const person of this.net.players.values()) {
+          if (person.bot) continue
+          const cord = this.net.bungee?.cordOf(person.id)
+          const target = cord && !cord.flying ? cord.to : null
+          const previous = this.grappleTargets.get(person.id)
+          if (target === null || target < BOT_ID_BASE) this.grappleTargets.delete(person.id)
+          else this.grappleTargets.set(person.id, target)
+          if (previous !== this.grappleTargets.get(person.id)) this.grappleRide.update()
+        }
+      }
+      return
+    }
     const elapsed = this.sampleTime
     this.sampleTime = 0
     const net = this.net
-    if (!this.net.connected || !this.net.isHost) { this.skyTow?.dispose(); this.skyTow = null; this.grappleRide?.dispose(); this.grappleRide = null; this.play?.dispose(); this.play = null; this.director = null; this.rescue?.dispose(); this.rescue = null; this.tracks.clear(); return }
+    if (!this.net.connected || !this.net.isHost) { this.skyTow?.dispose(); this.skyTow = null; this.grappleRide?.dispose(); this.grappleRide = null; this.play?.dispose(); this.play = null; this.director = null; this.rescue?.dispose(); this.rescue = null; this.tracks.clear(); this.grappleTargets.clear(); return }
     this.director ??= new BanterDirector(this.world(), this.hooks(), { seed: `${this.net.id}:${Date.now()}`, onLine: this.onLine })
     this.rescue ??= new HostRescue(this.terrain, {
       get isHost() { return net.isHost }, get connected() { return net.connected }, get mode() { return net.mode },
@@ -237,7 +272,7 @@ export class HostBanter implements System {
       if (!v || !v.body.isValid()) continue
       const p = v.body.translation(), vel = v.body.linvel()
       const track = this.track(info.id, v, dt)
-      players.push({ id: info.id, name: this.net.displayName(info.id), x: p.x, y: p.y, z: p.z, speed: Math.hypot(vel.x, vel.z), airFor: track.air, idleFor: track.idle, kind: info.kind.replace('buggy-classic', 'buggy').replace('buggy-syn3h', 'buggy'), flippedFor: track.flipped, stuckFor: 0 })
+      players.push({ zorbed: v.zorbed, id: info.id, name: this.net.displayName(info.id), x: p.x, y: p.y, z: p.z, speed: Math.hypot(vel.x, vel.z), airFor: track.air, idleFor: track.idle, kind: info.kind.replace('buggy-classic', 'buggy').replace('buggy-syn3h', 'buggy'), flippedFor: track.flipped, stuckFor: 0 })
     }
     this.playerViews = players
     // A chasing bot that reaches its player has tagged them.
@@ -260,7 +295,7 @@ export class HostBanter implements System {
     t.idle = Math.hypot(vel.x, vel.y, vel.z) < 0.8 ? t.idle + dt : 0
     // The body's up vector's y component: 1 - 2(x^2 + z^2).
     const upY = 1 - 2 * (q.x * q.x + q.z * q.z)
-    t.flipped = upY < 0.2 ? t.flipped + dt : 0
+    t.flipped = invertedTime(t.flipped, dt, v.zorbed, upY, Math.hypot(vel.x, vel.y, vel.z))
     return t
   }
 
@@ -273,6 +308,7 @@ export class HostBanter implements System {
       hour: () => self.hour,
       planet: () => LOOKS[Math.round(terrainLook.value)] ?? 'small',
       sea: () => (Math.round(Number(params.get('world.seaKind')?.value ?? 0)) === 0 ? 'lava' as const : 'water' as const),
+      hasLineOfSight: (a: BanterBot, b: BanterBot | BanterPlayer) => terrainSightline(self.terrain, a, b),
       cloudy: () => cloudCoverage.value > 0.55,
       feature: (x: number, z: number) => {
         self.pois ??= pointsOfInterest(self.terrain)

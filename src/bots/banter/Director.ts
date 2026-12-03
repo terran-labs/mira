@@ -54,6 +54,7 @@ export interface BanterBot {
 }
 
 export interface BanterPlayer {
+  zorbed?: boolean
   id: number
   name: string
   x: number; y: number; z: number
@@ -66,7 +67,12 @@ export interface BanterPlayer {
   stuckFor: number
 }
 
+export function playerCrashed(previousSpeed: number, player: Pick<BanterPlayer, 'speed' | 'zorbed'>): boolean {
+  return !player.zorbed && previousSpeed - player.speed > 14
+}
+
 export interface BanterWorld {
+  hasLineOfSight?(observer: BanterBot, target: BanterBot | BanterPlayer): boolean
   /** Seconds, any origin. */
   now(): number
   bots(): readonly BanterBot[]
@@ -149,7 +155,7 @@ interface PlayerState {
 }
 
 /** A line waiting its turn. */
-interface Queued { at: number; bot: number; text: string; key: string; then?: () => void }
+interface Queued { mishapPlayer?: number; at: number; bot: number; text: string; key: string; then?: () => void }
 
 export interface DirectorOptions {
   seed?: string
@@ -277,7 +283,7 @@ export class BanterDirector {
   }
 
   /** Queue a line from `key` at time `at` (or after the queue). Returns the time it will be said. */
-  private speak(bot: BotState, key: string, ctx: Context, at?: number, then?: () => void, news = false): number {
+  private speak(bot: BotState, key: string, ctx: Context, at?: number, then?: () => void, news = false, mishapPlayer?: number): number {
     // The room-wide allowance for unprompted talk (budget.ts): a dropped line still lets its
     // action happen. `news`: a rescue line a player needs, decided by rescueLine().
     if (!news && !this.allowed(key)) { if (then) this.timers.push({ at: at ?? this.world.now(), run: then }); return at ?? this.world.now() }
@@ -290,7 +296,7 @@ export class BanterDirector {
     const last = this.queue.length ? this.queue[this.queue.length - 1].at : this.world.now()
     const when = at ?? last + this.readingPause(this.queue.length ? this.queue[this.queue.length - 1].text : '')
     if (!text) { then?.(); return when }
-    this.queue.push({ at: Math.max(when, last + (this.queue.length ? 1.2 : 0)), bot: bot.id, text, key, then })
+    this.queue.push({ at: Math.max(when, last + (this.queue.length ? 1.2 : 0)), bot: bot.id, text, key, then, mishapPlayer })
     this.queue.sort((a, b) => a.at - b.at)
     return when
   }
@@ -335,7 +341,7 @@ export class BanterDirector {
       const q = this.queue.shift()!
       const bot = this.bots.get(q.bot)
       if (!bot) continue
-      if (this.chatterOn) {
+      if (this.chatterOn && !(q.mishapPlayer !== undefined && this.world.players().find(p => p.id === q.mishapPlayer)?.zorbed)) {
         this.hooks.say(q.bot, q.text)
         this.options.onLine?.(q.bot, bot.name, q.text)
         this.said++
@@ -430,15 +436,15 @@ export class BanterDirector {
     for (const p of this.world.players()) {
       const ps = this.players.get(p.id)
       if (!ps) continue
-      const air = p.airFor > 1.4, idle = p.idleFor > 75, fast = p.speed > 28, flipped = p.flippedFor > 3
-      const crash = ps.speedAt - p.speed > 14
+      const air = p.airFor > 1.4, idle = p.idleFor > 75, fast = p.speed > 28, flipped = !p.zorbed && p.flippedFor >= 3.5
+      const crash = playerCrashed(ps.speedAt, p)
       if (air && !ps.was.air) found.push({ key: 'player.jump', player: p.id, weight: 0.9 })
       else if (crash) found.push({ key: 'player.crash', player: p.id, weight: 0.6 })
       else if (flipped && !ps.was.flipped) found.push({ key: 'player.flipped', player: p.id, weight: 1 })
       else if (idle && !ps.was.idle) found.push({ key: 'player.idle', player: p.id, weight: 0.7 })
       else if (fast && !ps.was.fast) found.push({ key: 'player.fast', player: p.id, weight: 0.4 })
       ps.was = { air, idle, fast, flipped }
-      ps.speedAt = p.speed
+      ps.speedAt = p.zorbed ? 0 : p.speed
     }
     // The hour and the weather.
     const hour = this.world.hour()
@@ -468,7 +474,13 @@ export class BanterDirector {
   private react(e: { key: string; bot?: number; player?: number; playerName?: string; subjName?: string }, now: number): boolean {
     const subj = e.bot !== undefined ? this.bots.get(e.bot) : undefined
     const player = e.player !== undefined ? this.players.get(e.player) : undefined
-    const others = (not?: BotState) => [...this.bots.values()].filter((b) => b !== not)
+    const target = subj ? this.view(subj) : this.world.players().find(p => p.id === e.player)
+    const witnessed = e.key.startsWith('mishap.') || ['player.jump', 'player.crash', 'player.flipped', 'player.fast', 'player.idle'].includes(e.key)
+    const visible = (bot: BotState) => {
+      const observer = this.view(bot)
+      return !witnessed || !!(observer && target && (this.world.hasLineOfSight?.(observer, target) ?? true))
+    }
+    const others = (not?: BotState) => [...this.bots.values()].filter((b) => b !== not && visible(b))
     const someone = (not?: BotState) => { const o = others(not); return o.length ? pickOne(o, this.r) : undefined }
     const t = now + 0.6 + this.r() * 1.5
     if (e.key.startsWith('mishap.') && subj) {
@@ -516,14 +528,14 @@ export class BanterDirector {
     }
     if (e.key.startsWith('player.')) {
       const name = player?.name ?? e.playerName ?? 'our friend'
-      const speaker = this.nearestBot(e.player) ?? someone()
+      const speaker = this.nearestBot(e.player, visible)
       if (!speaker) return false
-      this.speak(speaker, e.key, { player: name, you: name, kind: player?.kind ?? 'buggy' }, t)
+      const mishapPlayer = e.key === 'player.crash' || e.key === 'player.flipped' ? e.player : undefined
+      this.speak(speaker, e.key, { player: name, you: name, kind: player?.kind ?? 'buggy' }, t, undefined, false, mishapPlayer)
       const o = someone(speaker)
       if (o && e.key === 'player.jump' && this.r() < 0.4) this.speak(o, 'idle.reply', { you: speaker.short })
       if (e.key === 'player.flipped' && player && this.hooks.helpPlayer && this.r() < 0.6) {
-        const helper = this.nearestBot(player.id)
-        if (helper && this.hooks.helpPlayer(player.id)) this.speak(helper, 'req.help.player', { player: name, you: name })
+        if (this.hooks.helpPlayer(player.id)) this.speak(speaker, 'req.help.player', { player: name, you: name })
       }
       return true
     }
@@ -1037,12 +1049,12 @@ export class BanterDirector {
     return this.view(b)?.caption ?? 'driving about'
   }
 
-  private nearestBot(playerId?: number): BotState | undefined {
+  private nearestBot(playerId?: number, eligible = (_bot: BotState) => true): BotState | undefined {
     const p = this.world.players().find((q) => q.id === playerId)
     let best: BotState | undefined, d = Infinity
     for (const v of this.world.bots()) {
       const s = this.bots.get(v.id)
-      if (!s) continue
+      if (!s || !eligible(s)) continue
       const dist = p ? Math.hypot(v.x - p.x, v.z - p.z) : this.r()
       if (dist < d) { d = dist; best = s }
     }

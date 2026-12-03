@@ -119,7 +119,7 @@ export class Mind {
     private readonly pilot: Pilot,
     private readonly options: MindOptions,
   ) {
-    this.personality = options.personality ?? personalityFor(options.seed)
+    this.personality = options.personality ?? personalityFor(options.seed, vehicle.kind)
     this.random = seededRandom(hashString(`mind:${options.seed}`))
     this.budget = options.navigator ? planningBudget(options.navigator) : null
   }
