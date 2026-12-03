@@ -7,7 +7,7 @@ export interface ThermalColumn { x: number; y: number; z: number; radius: number
 /**
  * Where a column over ground at height `ground` starts: the ground, or the resting surface of
  * the sea, a lake or lava standing over it. A thermal is rising air, so one over a sunken vent
- * or a steep sea bed begins where the air does. Rooted on the bed, its lift acted on vehicles
+ * begins where the air does. Rooted on the bed, its lift acted on vehicles
  * under water and its drawn strands (ThermalPlumes.ts) stood in the sea as pale bands tens of
  * metres tall, unfogged, sweeping across a submerged camera (issue 184).
  */
@@ -33,16 +33,7 @@ export function buildThermals(terrain: Terrain, seed: number): ThermalColumn[] {
   }
   for (const vent of terrain.vents?.() ?? []) {
     if (columns.length >= 12) break
-    add(vent.x, thermalFoot(terrain, vent.x, vent.z, vent.y), vent.z, 20 + Math.min(16, vent.size))
-  }
-  for (let i = 0; i < 80 && columns.length < 16; i++) {
-    const x = (random() - 0.5) * terrain.size
-    const z = (random() - 0.5) * terrain.size
-    const y = terrain.heightAt(x, z)
-    const reach = 48
-    const relief = Math.max(terrain.heightAt(x + reach, z), terrain.heightAt(x - reach, z),
-      terrain.heightAt(x, z + reach), terrain.heightAt(x, z - reach)) - y
-    if (relief > 16) add(x, thermalFoot(terrain, x, z, y), z, 22 + random() * 14)
+    add(vent.x, thermalFoot(terrain, vent.x, vent.z, vent.y), vent.z, 48 + Math.min(24, vent.size))
   }
   return columns
 }
@@ -59,7 +50,7 @@ export function addThermalWind(columns: readonly ThermalColumn[], size: number |
     if (h <= 0 || h >= 1) continue
     const dx = (size ? wrapDelta(c.x, p.x, size) : p.x - c.x) / c.radius
     const dz = (size ? wrapDelta(c.z, p.z, size) : p.z - c.z) / c.radius
-    const lift = scale * smooth(1 - dx * dx - dz * dz) * smooth(h * 8) * smooth((1 - h) * 3)
+    const lift = scale * smooth(1 - dx * dx - dz * dz) * smooth((p.y - c.y) / 10) * smooth((1 - h) * 3)
     out.y += lift
     out.x -= dz * lift * 0.12
     out.z += dx * lift * 0.12

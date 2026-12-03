@@ -121,6 +121,8 @@ export abstract class Vehicle implements System {
    * Zero by default. The weather system (src/world/weather) sets it on the vehicles this
    * client simulates; remote copies keep zero because their owner already applied it.
    */
+  /** Vertical airspeed through a vent, used by wing flight in the air mass frame. */
+  thermalAirspeed = 0
   readonly wind = new THREE.Vector3()
   /** Display name and stable id, set by whoever spawns it. */
   id = ''

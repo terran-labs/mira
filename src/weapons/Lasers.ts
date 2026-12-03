@@ -381,7 +381,7 @@ export class Lasers implements System {
       const r = (red ? RED_GLOW_RADIUS : GLOW_RADIUS) * Math.sin(Math.PI * Math.sqrt(t))
       g.mesh.position.copy(this.centre).y += GLOW_LIFT
       g.mesh.scale.setScalar(Math.max(1e-3, r))
-      g.mesh.visible = !this.game.camera || this.centre.distanceTo(this.game.camera.position) >= 0.6
+      g.mesh.visible = !this.game.camera || g.mesh.position.distanceTo(this.game.camera.position) >= (red ? 0.6 : Math.max(0.6, r * 1.8))
     }
   }
 
@@ -403,9 +403,11 @@ export class Lasers implements System {
     dir.normalize()
     const front = this.front.copy(at).addScaledVector(dir, FRONT * sz)
     let len = span
+    if (!p.red) mesh.scale.x = mesh.scale.y = 0.5
     if (p.tied) {
       if (this.hooks.centreOf?.(p.shooter, alpha, this.centre)) {
         const cockpitView = Boolean(this.game.camera && this.centre.distanceTo(this.game.camera.position) < 0.45)
+        if (cockpitView && !p.red) mesh.scale.x = mesh.scale.y = 0.1
         const v = this.look.subVectors(front, this.centre)
         const out = v.length()
         // Through the hold the tail stays on the centre however far out the front is.

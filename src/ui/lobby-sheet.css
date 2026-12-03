@@ -73,7 +73,7 @@
 }
 
 /* Welcome and Keep Mira have no visible title: their lede sits cleanly below the X. The title stays for screen readers. */
-.mira-shell.exploration-ui :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-title { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.mira-shell.exploration-ui .lobby-sheet-keep .lobby-sheet-title { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Close is the shared bare X (.card-close, card-chrome.css). A tap outside and Escape close as well. */
 /* In a sheet it stands in the column's upper right, level with the title (the body's top padding). */
 .mira-shell.exploration-ui .lobby-sheet .lobby-sheet-close { position: absolute; right: 8px; top: 30px; }

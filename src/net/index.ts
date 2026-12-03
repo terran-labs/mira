@@ -208,6 +208,8 @@ export interface NetContext {
   audio?: NetAudio
   /** Cosmetic arrival effect after a remote kind change; never holds replica physics. */
   onRemoteVehicleChanged?(vehicle: Vehicle): void
+  /** First appearance after the replica reaches its spawn pose. */
+  onRemoteArrival?(vehicle: Vehicle): void
   /**
    * A remote player or bot left: the departure effect (the arrival in reverse). The copy stays
    * in the game, undriven, until the returned promise settles, then is removed. Cosmetic only.
@@ -327,7 +329,10 @@ export class NetClient implements System {
   /** Remote players and remote bots, by id. */
   readonly remotes = new Map<number, RemotePlayer>()
   /** New remotes are compiled before they show, people first and bots one at a time (arrivals.ts). */
-  readonly arrivals = new RemoteArrivals(vehicle => this.ctx.onRemoteVehicleChanged?.(vehicle as Vehicle))
+  readonly arrivals = new RemoteArrivals(vehicle => {
+    this.ctx.onRemoteArrival?.(vehicle as Vehicle)
+    this.ctx.onRemoteVehicleChanged?.(vehicle as Vehicle)
+  })
   readonly players = new Map<number, PlayerInfo>()
   /** public, universe or private (welcome): who may moderate here (shared/moderation.ts). Unknown before welcome. */
   roomKind: RoomKind | null = null
@@ -1950,7 +1955,10 @@ export class NetClient implements System {
     this.arrivals?.admit(info.id, vehicle, !isBotId(info.id))
     this.uiDirty = true
     // A paced arrival is heard when it is shown, with its cloud.
-    if (!this.arrivals?.isWaiting(info.id)) this.ctx.audio?.play('materialize', { x: s.p[0], y: s.p[1], z: s.p[2] })
+    if (!this.arrivals?.isWaiting(info.id)) {
+      this.ctx.onRemoteArrival?.(vehicle)
+      this.ctx.audio?.play('materialize', { x: s.p[0], y: s.p[1], z: s.p[2] })
+    }
     return r
   }
 

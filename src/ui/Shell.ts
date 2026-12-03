@@ -1,7 +1,8 @@
 import { FpsMeter } from './FpsMeter'
 import { clipSearchResults } from './panelGlass'
 import { liquidSelected } from './glassMaterial'
-import { bindVersionLabel } from './creatorReveal'
+import { PORTAL_OPENED } from './creatorKeyRow'
+import { bindPortalHeading } from './creatorReveal'
 import { longFrames } from '../core/longFrames'
 import { cancelStartupPlayRequest, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
 import { markShaderReveal } from '../core/diagnosticShaders'
@@ -583,21 +584,17 @@ export class Shell implements System {
     this.presentationToggle = holder.querySelector('.presentation-toggle')!; this.hostControls = holder.querySelector('.host-controls')!
     this.lobbySettings = new LobbySettings(this.element, {
       quality: this.game.quality, host: this.hostControls, build,
+      playerName: () => this.playerName, rename: name => this.setPlayerName(name),
       // The card and a sheet never show together: the card takes over from an open sheet.
       opening: () => { for (const sheet of this.lobbySheets) sheet.close(false); this.mobileNudge?.sync() },
       canReplayOpening: () => !!this.galaxy && !this.playing && !this.dropping && this.panels.active === 'index' && levelNumber(graphicsLevel.value) > 0,
       replayOpening: mode => this.galaxy?.replayOpening(mode),
-      hostSummary: () => this.hostControls.querySelector('.host-note')!.textContent ?? '', inRoom: () => { const net = hostControls(); return !!net && (net.isHost || canEditWorld()) }, cue: () => this.audio.cue('click'),
+      hostSummary: () => this.hostControls.querySelector('.host-note')!.textContent ?? '', inRoom: () => { const net = hostControls(); return net?.connected === true && (net.isHost || canEditWorld()) }, cue: () => this.audio.cue('click'),
     })
     this.element.querySelector('.galaxy-ui')!.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
+    window.addEventListener(PORTAL_OPENED, () => this.setPlayerName('Aubrey'), { signal })
     // The version beside the lobby's settings gear opens What's new.
-    // Opens Updates at once; five quick taps also reveal the hidden sign-in row (creatorReveal.ts).
-    const version = this.lobbySettings.version
-    bindVersionLabel({
-      label: version, root: document, rect: () => version.getBoundingClientRect(), signal,
-      openUpdates: () => { this.audio.cue('click'); this.showUpdates() },
-      closeUpdates: () => { if (this.updatesSheet.isOpen) this.updatesSheet.close() },
-    })
+    this.lobbySettings.version.addEventListener('click', () => { this.audio.cue('click'); this.showUpdates() }, { signal })
     // About and Updates, each its own sheet from its icon above the gear. Their content is
     // built on first open, so nothing in them is requested before the player asks.
     const edges = () => this.galaxy?.wordmarkEdges() ?? null
@@ -620,6 +617,7 @@ export class Shell implements System {
     const following = () => !!this.galaxy && this.galaxy.liftShown !== (this.galaxy.markLift > 0 ? 1 : 0)
     // The Welcome guide's content (src/ui/welcome): mounted on first open, its images loading on each.
     this.aboutSheet = new LobbySheet(this.element, { name: 'about', title: 'Welcome to Mira', width: WELCOME_WIDTH, bleed: true, edges, following, home: () => this.lobbySettings.about, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyWelcome = mountWelcome(body, { where: 'lobby' }) }, opened: () => this.lobbyWelcome?.opened() })
+    bindPortalHeading(this.aboutSheet.element.querySelector('h2')!, signal)
     this.keepSheet = new LobbySheet(this.element, { name: 'keep', title: 'Keep Mira', width: KEEP_WIDTH, edges, following, home: () => this.lobbySettings.keep, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyKeep = mountKeep(body) }, opened: () => this.lobbyKeep?.refresh() })
     this.updatesSheet = new LobbySheet(this.element, {
       name: 'updates', title: 'Updates', edges, following, home: () => this.lobbySettings.version, closed, cue: () => this.audio.cue('click'),
@@ -1040,6 +1038,8 @@ export class Shell implements System {
     if (!name || name === this.playerName) return
     this.nameInput.value = name; this.nameSource = 'typed'
     savePlayerName(name, 'typed')
+    this.lobbySettings.setPlayerName(name)
+    this.inspector.setPlayerName(name)
     this.onRename?.(name)
   }
   get room(): string { return this.roomInput.value.trim().slice(0, 64) || DEFAULT_ROOM }
@@ -1335,6 +1335,7 @@ export class Shell implements System {
       this.game.holdDraws = false
       this.dropping = false
       this.closeMenu(); startHudReveal(this.element)
+      this.onWorldArrival?.()
       this.showHelp(false)
     }
   }
@@ -1410,6 +1411,7 @@ export class Shell implements System {
       const end = this.descentEnd
       if (view && end && !skip) await until(() => view.position.distanceTo(end) < 0.15, 1200)
       if (camera) (camera.clearCinematicPose as (blendSeconds?: number) => void).call(camera, skip ? 0 : 0.8)
+      this.onWorldArrival?.()
       landed = true
     } catch (error) {
       console.warn('World descent failed', error)
@@ -1525,7 +1527,8 @@ export class Shell implements System {
       this.openMenu()
     }
   }
-  /** The first and last points of the descent's camera path, for waiting on the camera. */
+  /** Start the visible arrival after the world is ready to draw. */
+  onWorldArrival?: () => void
   arrivalVehicle?: () => { x: number; z: number; heading: number; altitude: number }
   private descentTop?: Vector3
   private descentEnd?: Vector3
@@ -1955,6 +1958,7 @@ export class Shell implements System {
   private shotReady: File | null = null
   private shotTimer?: ReturnType<typeof setTimeout>
   private keydown(event: KeyboardEvent): void {
+    if (event.target instanceof Element && event.target.closest('.creator-portal')) return
     // Waiting for the tap that begins (TapToBegin.ts): that press only begins.
     if (document.documentElement.dataset.boot === 'ready') return
     if (this.twinChooser?.open) {
@@ -3599,7 +3603,8 @@ export class Shell implements System {
     const time = currentHour()
     this.element.querySelector<HTMLInputElement>('#sky-time')!.value = String(time)
     this.element.querySelector('#sky-time-value')!.textContent = `${String(Math.floor(time) % 24).padStart(2, '0')}:${String(Math.floor((time % 1) * 60)).padStart(2, '0')}`
-    const editable = canEditWorld(), net = hostControls()
+    const editable = canEditWorld(), connection = hostControls()
+    const net = connection?.connected ? connection : undefined
     const planet = currentPlanet()
     // A guest who came by an invite link is shown that world and no other until they are in
     // the room, where the host's lock decides.

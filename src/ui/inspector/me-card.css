@@ -87,15 +87,25 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehic
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-picker > .wi-vehicle-option { flex-direction: column; gap: 3px; padding: 0 4px; font-size: 12.5px; }
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-option svg { width: 22px; height: 12px; }
 }
-/* The Creator key row (creatorKeyRow.ts): last in the Me card and in the lobby's Settings,
-   quiet until opened. The field is a password field in the inspector's underlined style;
-   16px so iOS does not zoom on focus. */
-.mira-shell .world-inspector .creator-key-row { flex-direction: column; align-items: stretch; gap: 4px; margin-top: 6px; }
-.mira-shell .world-inspector .creator-key-fold > summary { cursor: pointer; list-style: none; font: 500 12px/1.6 'Barlow', sans-serif; letter-spacing: .06em; color: rgb(226 226 226 / .55); }
-.mira-shell .world-inspector .creator-key-fold > summary::-webkit-details-marker { display: none; }
-.mira-shell .world-inspector .creator-key-form { flex-wrap: nowrap; align-items: flex-end; gap: 10px; margin-top: 4px; }
-.mira-shell .world-inspector .creator-key-input { display: block; flex: 1 1 auto; width: auto; min-width: 0; margin: 0; font-size: 16px; } /* the inspector's own underlined field */
-/* The shell gives every input the full width; the button keeps its one line beside the field. */
-.mira-shell .world-inspector .creator-key-form .creator-key-button { flex: none; white-space: nowrap; }
-.mira-shell .world-inspector .creator-key-note { margin: 0; font: 400 12px/1.35 'Barlow', sans-serif; color: rgb(226 226 226 / .72); }
-.mira-shell .world-inspector .creator-key-note:empty { display: none; }
+dialog.creator-portal {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  box-sizing: border-box;
+  width: min(22rem, calc(100vw - 2rem));
+  padding: 1.25rem;
+  background: #242322;
+  color: #fafafa;
+  border: 1px solid rgb(255 255 255 / .22);
+  border-radius: 16px;
+  font: 400 15px/1.45 Barlow, sans-serif;
+}
+.creator-portal::backdrop { background: rgb(0 0 0 / .55); }
+.creator-portal h2 { margin: 0 0 1rem; font-size: 1rem; }
+.creator-portal .creator-key-form { display: flex; gap: .65rem; }
+.creator-portal input { flex: 1; min-width: 0; }
+.creator-portal input, .creator-portal button { color: inherit; background: #343332; border: 1px solid #777; border-radius: 6px; padding: .45rem .65rem; font: inherit; font-size: 16px; }
+.creator-portal .creator-key-note:empty { display: none; }
+
+.lobby-player-name { display: flex; align-items: center; gap: 1rem; padding: .75rem 1rem; }
+.lobby-player-name input { flex: 1; min-width: 0; font-size: 16px; }

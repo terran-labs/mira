@@ -90,6 +90,7 @@ export interface Terrain {
   /** Unit ground normal at a world position. */
   normalAt(x: number, z: number, out: THREE.Vector3): THREE.Vector3
   /** The planet's single designated entry/materialization point (Pad 0). */
+  arriveAtPad?(x: number, z: number): void
   materializationPoint?(): SpawnPoint
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
   spawnPoint(index: number): SpawnPoint

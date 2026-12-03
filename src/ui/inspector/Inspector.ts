@@ -26,7 +26,6 @@ import './motion.css'
 import { bindSwitch } from './switch'
 import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
-import { creatorKeyRow } from '../creatorKeyRow'
 import { restorePlayerName, savedPlayerName, savePlayerName } from '../playerName'
 
 /** A die showing five, drawn as one path: the Randomize and roll-a-name buttons. */
@@ -406,6 +405,8 @@ export class Inspector {
     try { localStorage.setItem(key, JSON.stringify([...this.restoring, ...this.openOrder])) } catch { /* Storage is optional. */ }
   }
 
+  setPlayerName(name: string): void { this.nameInput.value = name }
+
   /** Rebuild if properties have been defined since the last look; refresh summaries and locks. */
   update(): void {
     if (params.all().length !== this.known) this.build()
@@ -530,8 +531,6 @@ export class Inspector {
           const small = sub.querySelector(':scope > summary > small')!; small.textContent = String(Number(small.textContent) + group.properties.length)
         }
       }
-      // The creator's sign-in (the hidden Dimensional portal, feat/creator-badge) closes Me.
-      if (section.id === 'game' && part.title === 'Me') fold.append(creatorKeyRow(this.abort.signal))
       body.append(fold)
     }
   }
