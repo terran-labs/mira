@@ -10,6 +10,8 @@ import { isBotId } from '../../../shared/protocol'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { BotBrain, BotTerrain } from '../BotBrain'
+import { wrapDelta } from '../../../shared/wrap'
+import { pointsOfInterest } from '../nav/explore'
 import { botsGrappleRide } from '../params'
 import { createPilot } from '../pilot'
 import type { DriveGoal, Pilot } from '../pilot/types'
@@ -46,13 +48,15 @@ interface ActiveRide {
   readonly playerId: number
   readonly startedAt: number
   readonly baseYaw: number
+  landmarks: { x: number; z: number }[]
+  waypoint: number
   elapsed: number
   readonly pilot: Pilot
   readonly directive: { kind: 'control'; step(dt: number, input: InputState): boolean }
 }
 
 const HOVER_LOOK_AHEAD = 80
-const JET_LOOK_AHEAD = 200
+
 
 export class GrappleRideDirector {
   private readonly rides = new Map<number, ActiveRide>()
@@ -69,7 +73,7 @@ export class GrappleRideDirector {
     return [...this.rides.values()].map((r) => ({ botId: r.botId, playerId: r.playerId }))
   }
 
-  /** Ticked every host sample (~0.5 s). */
+  /** Reconcile cords on attachment and on the regular host sample. */
   update(): void {
     const now = this.hooks.now()
     const racing = this.hooks.racing()
@@ -90,7 +94,7 @@ export class GrappleRideDirector {
       const info = this.hooks.bot(botId)
       const kind = info?.vehicle.kind
       const valid = info && info.vehicle.body.isValid() && (kind === 'hovercraft' || kind === 'jet') && !this.hooks.rescuing(botId)
-      if (!valid || !attached || attached.id !== ride.playerId || now - ride.startedAt >= RIDE_MAX_S || info.brain.directive !== ride.directive) {
+      if (!valid || !attached || attached.id !== ride.playerId || (kind !== 'jet' && now - ride.startedAt >= RIDE_MAX_S) || info.brain.directive !== ride.directive) {
         this.endRide(botId)
       }
     }
@@ -101,7 +105,7 @@ export class GrappleRideDirector {
       if (!info || !info.vehicle.body.isValid()) continue
       const kind = info.vehicle.kind
       if (kind !== 'hovercraft' && kind !== 'jet') continue
-      if (info.brain.raceGoal || info.brain.directive || this.hooks.rescuing(botId)) continue
+      if (info.brain.raceGoal || this.hooks.rescuing(botId)) continue
       this.startRide(info, person, now)
     }
   }
@@ -120,12 +124,18 @@ export class GrappleRideDirector {
       playerId: person.id,
       startedAt: now,
       baseYaw,
+      landmarks: info.vehicle.kind === 'jet' ? pointsOfInterest(this.hooks.terrain).filter(p => p.kind !== 'spawn' && p.kind !== 'road-mid') : [],
+      waypoint: 0,
       elapsed: 0,
       pilot,
       directive: {
         kind: 'control',
         step: (dt, input) => this.stepRide(ride, info.vehicle, dt, input),
       },
+    }
+    if (info.vehicle.kind === 'jet' && ride.landmarks.length < 2) {
+      const radius = this.hooks.terrain.size * 0.32
+      ride.landmarks.push({ x: 0, z: -radius }, { x: radius, z: 0 }, { x: 0, z: radius }, { x: -radius, z: 0 })
     }
     info.brain.clearTrouble()
     info.brain.directive = ride.directive
@@ -148,14 +158,19 @@ export class GrappleRideDirector {
     goal.noReverse = false
 
     if (vehicle.kind === 'jet') {
-      // Energetic aerial climb and sweeping flight pass while towing the grappled player.
-      const heading = ride.baseYaw + ride.elapsed * 0.32
-      goal.x = p.x + Math.cos(heading) * JET_LOOK_AHEAD
-      goal.z = p.z + Math.sin(heading) * JET_LOOK_AHEAD
-      goal.speed = 44
-      goal.altitude = 38 + Math.sin(ride.elapsed * 0.9) * 14
+      const wrap = this.hooks.terrain.wrapSize
+      const delta = (a: number, b: number) => wrap ? wrapDelta(a, b, wrap) : b - a
+      let target = ride.landmarks[ride.waypoint]
+      if (Math.hypot(delta(p.x, target.x), delta(p.z, target.z)) < 70) {
+        ride.waypoint = (ride.waypoint + 1) % ride.landmarks.length
+        target = ride.landmarks[ride.waypoint]
+      }
+      goal.x = p.x + delta(p.x, target.x)
+      goal.z = p.z + delta(p.z, target.z)
+      goal.speed = 60
+      goal.altitude = 38
       goal.special = true
-      goal.keepWings = ride.elapsed > 1.5
+      goal.keepWings = true
     } else {
       // High-speed carving skim, nudging inward from cliffs or finite-world edges.
       let heading = ride.baseYaw + Math.sin(ride.elapsed * 1.1) * 0.45
