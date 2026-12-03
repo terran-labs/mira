@@ -11,6 +11,8 @@
  */
 import type { System } from '../../core/Game'
 import type { Terrain } from '../Terrain'
+import { thermals, thermalLift } from './params'
+import { addThermalWind, thermalColumns } from './thermals'
 import { exposureOf, windAcceleration } from './drag'
 import { type Vec3Like, type WindFrame, currentWindFrame, setWindTerrain, weatherTime, windAt } from './wind'
 
@@ -61,6 +63,16 @@ export class WeatherSystem implements System {
     const p = b.translation()
     windAt(f, p.x, p.y, p.z, t, this.w)
     windAcceleration(this.w, b.linvel(), exposureOf(v), b.mass(), f.atmosphere, this.a)
+    if (terrain && f.atmosphere > 0.05 && thermals.value > 0 && thermalLift.value > 0 && !v.stuck && !(v.lavaDepth > 0)) {
+      const lift = v.wingsOpen || v.kind === 'jet' ? 13 : v.zorbed ? 10 : v.kind === 'hovercraft' ? 9 : 0
+      if (lift > 0) {
+        const clearance = p.y - terrain.heightAt(p.x, p.z) - RESCUE_HEIGHT
+        if (clearance > 0 && p.y > (terrain.liquidLevelAt?.(p.x, p.z) ?? -Infinity)) {
+          const scale = lift * Math.min(1, clearance / 8) * f.atmosphere * thermals.value * thermalLift.value
+          addThermalWind(thermalColumns(terrain, f.seed), terrain.wrapSize, p, scale, this.a)
+        }
+      }
+    }
     v.wind.set(this.a.x, this.a.y, this.a.z)
   }
 
