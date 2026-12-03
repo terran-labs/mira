@@ -6,8 +6,14 @@
   "order": [
     "srv_dDYiqxDpCkRy/prj_c17e23b3c177560d"
   ],
+  "machines": {
+    "srv_dDYiqxDpCkRy/prj_c17e23b3c177560d": { "friendlyName": "M2" },
+    "srv_2iRUhDihZnVL/prj_91e519470d1f1ddc": { "friendlyName": "VortLab M5" }
+  },
+  "providers": { "reviewer": "codex" },
   "runners": {
-    "placement": "host"
+    "placement": "host",
+    "secondaryDispatch": "direct"
   },
   "builder": {
     "provider": "codex"
