@@ -21,6 +21,17 @@ export const lavaEmbers = defineParam({ id: 'lava.embers', label: 'Embers and sp
 /** Molten rim glow where vehicles intersect lava. 0 turns it off. */
 export const contactGlow = defineParam({ id: 'lava.contactGlow', label: 'Contact rim glow', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
 
+/** Fire raised where a vehicle touches lava: how much of it. 0 turns it off. */
+export const contactFire = defineParam({ id: 'lava.contactFire', label: 'Vehicle flames in lava', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
+/** Sparks and embers thrown where a vehicle breaks the crust. 0 turns them off. */
+export const contactSparks = defineParam({ id: 'lava.contactSparks', label: 'Vehicle sparks in lava', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
+/** Height of every flame: over open lava, at vents and round a vehicle. */
+export const flameHeight = defineParam({ id: 'lava.flameHeight', label: 'Flame height', group: 'Lava', scope: 'world', default: 1, min: 0.3, max: 2.5, step: 0.05 })
+/** How hard flames curl and tear. 0 is a still candle flame. */
+export const flameTurbulence = defineParam({ id: 'lava.flameTurbulence', label: 'Flame turbulence', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
+/** How much a flame hides what is behind it, which gives it a body in daylight. 0 is added light only. */
+export const flameBody = defineParam({ id: 'lava.flameBody', label: 'Flame body', group: 'Lava', scope: 'world', default: 0.85, min: 0, max: 1, step: 0.05 })
+
 /**
  * How the lava particle budget (the smaller of lava.particleBudget and the quality level's
  * particles) is shared. Vents keep the larger part; the flames, embers and shore sparks over

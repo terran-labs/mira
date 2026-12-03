@@ -187,23 +187,26 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     cracks = cracks.mul(float(1).sub(band.mul(0.8)).add(band.mul(remelt)))
   }
 
-  // Fiery molten contact collar around any intersecting or submerged vehicle hull.
+  // Where a vehicle sits in the lava its weight breaks the crust: a ring of open melt round the
+  // hull, ragged at its outer edge and shot through with brighter veins that crawl. It was one
+  // smooth disc four metres across, white to its edge, which read as a spotlight on the lava
+  // (issue 160); the fire itself is the vehicle's own particles (vehicles/effects lavaFire).
   const hullGlow = Fn(() => {
     const hRim = float(0).toVar(), hCore = float(0).toVar()
-    const pulse = sin(clock.mul(3.4).add(metres.x.mul(0.85)).add(metres.y.mul(0.72))).mul(0.18).add(1.0)
+    const pulse = sin(clock.mul(3.4).add(metres.x.mul(0.85)).add(metres.y.mul(0.72))).mul(0.14).add(1.0)
+    const broken = noise(positionWorld.xz.mul(1.6).add(clock.mul(0.22))).mul(0.6).add(noise(positionWorld.xz.mul(4.1).sub(clock.mul(0.35))).mul(0.4))
+    const veins = smoothstep(0.42, 0.7, broken)
     for (const c of contacts) {
       If(c.w.greaterThan(0), () => {
         const dXZ = positionWorld.xz.sub(c.xz).length()
         const inY = float(1).sub(smoothstep(0.5, 3.5, positionWorld.y.sub(c.y).abs()))
         const safeR = max(c.w, float(0.25))
-        const wobble = noise(positionWorld.xz.mul(0.9).add(clock.mul(0.4))).sub(0.5).mul(0.45)
-        const dWobble = max(float(0), dXZ.add(wobble))
-        const outer = float(1).sub(smoothstep(safeR.mul(0.78), safeR.mul(1.8), dWobble))
-        const collar = smoothstep(safeR.mul(0.35), safeR.mul(0.88), dWobble).mul(outer)
-        const pool = float(1).sub(smoothstep(float(0), safeR.mul(0.95), dWobble)).mul(0.55)
-        const strength = collar.mul(1.35).max(pool).mul(inY).mul(pulse).mul(contactGlow)
+        const ragged = max(float(0), dXZ.add(broken.sub(0.5).mul(safeR).mul(0.55)))
+        const collar = smoothstep(safeR.mul(0.3), safeR.mul(0.75), dXZ).mul(float(1).sub(smoothstep(safeR.mul(0.85), safeR.mul(1.45), ragged)))
+        const pool = float(1).sub(smoothstep(float(0), safeR.mul(0.8), dXZ)).mul(0.4)
+        const strength = collar.mul(veins.mul(0.7).add(0.28)).max(pool).mul(inY).mul(pulse).mul(contactGlow)
         hRim.assign(hRim.max(strength))
-        hCore.assign(hCore.max(collar.mul(inY).mul(contactGlow)))
+        hCore.assign(hCore.max(collar.mul(veins).mul(inY).mul(contactGlow).mul(0.5)))
       })
     }
     return vec2(hRim, hCore)

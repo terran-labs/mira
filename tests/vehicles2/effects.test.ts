@@ -65,7 +65,8 @@ describe('bounded vehicle effects',()=>{
    qualityLevel.value = 2
    weapon = createWeaponEffects(game)
    const batches = meshes(), materials = batches.map(mesh => mesh.material)
-   expect(new Set(materials).size).toBe(4)
+   // Dust, exhaust, two plasmas, and the three lava fire batches (flames, embers, crust sparks).
+   expect(new Set(materials).size).toBe(7)
    const medium = batches.map(mesh => mesh.geometry.instanceCount)
    let releasedGeometry = 0, releasedMaterials = 0
    for (const mesh of batches) {
@@ -88,7 +89,7 @@ describe('bounded vehicle effects',()=>{
     expect(batches[i].geometry.attributes.fxSettings.count).toBe(high[i])
     expect(batches[i].geometry.attributes.fxSettings.getX(0)).toBeLessThan(0)
    }
-   expect(releasedGeometry).toBe(4)
+   expect(releasedGeometry).toBe(7)
    expect(releasedMaterials).toBe(0)
    weapon.muzzle(position, direction)
    expect(batches[2].geometry.attributes.fxSettings.getX(0)).toBeCloseTo(.1)
@@ -100,7 +101,7 @@ describe('bounded vehicle effects',()=>{
    expect(batches.map(mesh => mesh.geometry.instanceCount)).toEqual(medium)
    for (let i = 0; i < batches.length; i++) expect(batches[i].material).toBe(materials[i])
    weapon.dispose()
-   expect(releasedMaterials).toBe(4)
+   expect(releasedMaterials).toBe(7)
    expect(meshes()).toHaveLength(0)
   } finally {
    weapon?.dispose()

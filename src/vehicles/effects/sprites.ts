@@ -11,7 +11,8 @@
  * Colours are written in linear space, measured from the original images after the sRGB decode
  * the old loader applied, so the tints that callers pass keep their meaning.
  */
-import {float,fract,fwidth,mix,mx_fractal_noise_float,mx_noise_float,positionView,positionWorld,renderGroup,smoothstep,uniform,vec2,vec3} from 'three/tsl'
+import {cameraPosition,float,floor,fract,fwidth,mix,mx_fractal_noise_float,mx_noise_float,positionGeometry,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,vec2,vec3} from 'three/tsl'
+import {CustomBlending,OneFactor,OneMinusSrcAlphaFactor} from 'three/webgpu'
 import type * as T from 'three/webgpu'
 import {vehicleNightAmount} from '../skins/nightReadability'
 
@@ -22,9 +23,10 @@ type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
 export interface SpriteLook { rgb: N; alpha: N }
 /**
  * Builds a sprite look. `seed` is a per particle vec2 in 0 to 1, `age` its age in seconds and
- * `octaves` the noise detail, 1 at the safe graphics level and 2 or 3 above it.
+ * `octaves` the noise detail, 1 at the safe graphics level and 2 or 3 above it. `life` is the
+ * share of its life the particle has spent, 0 to 1 (fire cools along it; older looks ignore it).
  */
-export type Sprite = (p: N, seed: N, age: N, octaves: number) => SpriteLook
+export type Sprite = (p: N, seed: N, age: N, octaves: number, life?: N) => SpriteLook
 /**
  * Pattern over a ribbon quad, multiplied into its alpha: `u` 0 to 1 across the mark, `v` 0 to 1
  * along the quad, `tread` the per-quad surface response (0 a scuff, 1 a deep print).
@@ -152,4 +154,157 @@ export function particleSeed(birth: N, slot: N): N {
  */
 export function unlitShadeNode(): N {
   return uniform(1).setGroup(renderGroup).onRenderUpdate(frame => 1 - .8 * vehicleNightAmount(frame.scene as T.Scene))
+}
+
+/*
+ * Fire. One temperature ramp and one flame shape serve every flame in the game: the tongues
+ * over open lava (fx/LavaAmbient.ts), the vents (fx/Emitters.ts) and the fire a vehicle raises
+ * where it touches lava (effects/index.ts), so they read as one material. Issue 160: the owner
+ * called the earlier flames, plain cones and discs in one flat orange, unacceptably poor.
+ *
+ * A flame is drawn as light plus a little cover (see `fireBlend`): the light is added, and the
+ * cover hides a share of what is behind, which is what gives a flame a body against a bright
+ * daytime sky where added light alone washes out.
+ */
+
+/** Value noise, 0 to 1: four hashes and three mixes, cheap enough for heavy overdraw. */
+const fireHash = (v: N): N => fract(sin(v.dot(vec2(127.1, 311.7))).mul(43758.5453))
+export const fireNoise = (v: N): N => {
+  const i: N = floor(v), f: N = fract(v), u: N = f.mul(f).mul(float(3).sub(f.mul(2)))
+  return mix(mix(fireHash(i), fireHash(i.add(vec2(1, 0))), u.x), mix(fireHash(i.add(vec2(0, 1))), fireHash(i.add(vec2(1, 1))), u.x), u.y)
+}
+
+/**
+ * The colour of fire at a temperature, 0 (soot red, about to go out) to 1 (white hot), in
+ * linear HDR: deep crimson, red, orange, yellow, then a yellow white root. Brightness climbs
+ * with temperature much faster than hue does, as incandescence does.
+ */
+export function fireRamp(heat: N): N {
+  const h = heat.clamp(0, 1)
+  const crimson = vec3(.5, .03, .004), red = vec3(1.35, .16, .01), orange = vec3(2.3, .72, .05), yellow = vec3(3, 1.75, .34), white = vec3(3.4, 2.75, 1.5)
+  const a = mix(crimson.mul(smoothstep(0, .1, h)), red, smoothstep(.08, .3, h))
+  const b = mix(a, orange, smoothstep(.28, .52, h))
+  const c = mix(b, yellow, smoothstep(.5, .78, h))
+  return mix(c, white, smoothstep(.8, 1, h))
+}
+
+/** What a flame shape hands back: its temperature and how much of the pixel it covers, both 0 to 1. */
+export interface FlameShape { heat: N; cover: N }
+
+/**
+ * A flame on an upright quad. `p.x` runs -1 to 1 across it and `p.y` 0 at the root to 1 at the
+ * tip. `flow` is seconds times the flame's own speed: the turbulence scrolls up through the
+ * flame with it, so the body curls and the tip tears into separate licks. `turbulence` (about 1)
+ * scales the curl, `octaves` adds the fine tearing above the safe level.
+ *
+ * `spread` picks the shape, per flame: 0 is one tongue, swelling just above its root, pinching
+ * in and running out to a point, bent into a slow S and breathing in width; 1 is a fire line, a
+ * low ragged wall of many tongues of uneven height, the fire that runs along a crack. `loose`
+ * (0 or 1) is a lick that has torn off and is rising: its lower end is rounded off instead of
+ * planted. All are eaten away by noise from the tip down.
+ *
+ * Temperature falls with height and steeply toward the edges, so through `fireRamp` only the
+ * heart of the root is yellow white, the body is orange and the tip and fringe crimson.
+ */
+export function flameTongue(p: N, seed: N, flow: N, turbulence: N, octaves: number, spread: N = float(0), loose: N = float(0)): FlameShape {
+  const y = p.y.clamp(0, 1)
+  // A fire line samples the noise three times as fast across, which is what makes it many tongues.
+  const wide = p.x.mul(mix(float(1), float(3.1), spread))
+  const big = fireNoise(vec2(wide.mul(1.25).add(seed.x.mul(37)), y.mul(1.8).sub(flow)))
+  const mid = fireNoise(vec2(wide.mul(3.1).add(seed.y.mul(19)), y.mul(3.5).sub(flow.mul(1.7))))
+  const fine = octaves > 1 ? fireNoise(vec2(wide.mul(6.7).add(seed.x.mul(11)), y.mul(6.2).sub(flow.mul(2.6)))) : mid
+  // Sideways: a slow S that travels up the flame plus the turbulence, nothing at the root (so the
+  // flame stays planted) and most at the tip.
+  const sway = sin(y.mul(4.4).sub(flow.mul(.9)).add(seed.x.mul(40))).mul(.24)
+  const curl = big.sub(.5).mul(1.7).add(mid.sub(.5).mul(.55)).add(sway).mul(y.pow(1.1)).mul(turbulence)
+  const x = p.x.add(curl)
+  // Half width up the flame: a belly a fifth of the way up, then a long concave run to the tip.
+  const half = smoothstep(-.12, .22, y).mul(.72).mul(float(1).sub(y).pow(1.25)).add(.035).mul(big.mul(.5).add(.75))
+  const tongue = float(1).sub(x.abs().div(half)).mul(1.45)
+  const wall = float(1).sub(smoothstep(.6, 1, p.x.abs())).mul(big.mul(1.7).sub(.12)).add(float(1).sub(y).mul(.4)).sub(y.mul(.75)).mul(1.3)
+  const tear = mid.mul(.8).add(fine.mul(.55)).mul(y.mul(1.4).add(.1))
+  const planted = float(1).sub(loose)
+  const root = float(1).sub(smoothstep(0, .3, y)).mul(float(1).sub(p.x.abs())).max(0).mul(.35).mul(planted)
+  // The lower end: a soft foot for a planted flame (softer and uneven along a wide fire line, whose
+  // base would otherwise draw as a ruled line), a rounded tail for a loose lick.
+  const foot = smoothstep(0, mix(mix(float(.13), big.mul(.3).add(.14), spread), float(.42), loose), y)
+  const raw = mix(tongue, wall, spread).sub(tear).add(root).mul(foot).mul(float(1).sub(smoothstep(.8, 1, y)))
+  const heat = raw.clamp(0, 1)
+  return { heat: heat.pow(1.45).mul(mix(float(1.12), float(.5), y)).clamp(0, 1), cover: smoothstep(.01, .2, heat) }
+}
+
+/**
+ * Fire as premultiplied light and cover, for a material blended with `applyFireBlend`. `body`
+ * (0 to 1, lava.flameBody) is how much of the background the flame hides: none at 0, which is
+ * plain added light. Against a bright sky added light alone turns every flame white, so by
+ * default a flame is nearly solid: its own colour, not the sky's plus it. The cool fringe stays
+ * see-through, lit but hiding nothing: solid, it drew a dark outline round every flame by day.
+ */
+export function fireOutput(shape: FlameShape, strength: N, body: N): SpriteLook {
+  const light = fireRamp(shape.heat).mul(shape.cover).mul(strength)
+  const solid = mix(float(1), float(.82), smoothstep(.3, .8, shape.heat)).mul(smoothstep(.01, .3, shape.heat))
+  return { rgb: light, alpha: shape.cover.mul(solid).mul(body).mul(strength.min(1)).clamp(0, .96) }
+}
+
+/** Blend a material as light plus cover: its colour is added whole, its alpha hides what is behind. */
+export function applyFireBlend(material: T.Material): void {
+  material.transparent = true
+  material.depthWrite = false
+  material.blending = CustomBlending
+  material.blendSrc = OneFactor; material.blendDst = OneMinusSrcAlphaFactor
+  material.blendSrcAlpha = OneFactor; material.blendDstAlpha = OneMinusSrcAlphaFactor
+}
+
+/**
+ * World position of a vertex of an upright quad that turns about the vertical to face the camera
+ * and never tilts, so a flame stays rooted on the surface from any camera height. The quad's
+ * geometry spans x -0.5 to 0.5 and y 0 to 1. `lean` (metres, xz) is how far the tip is pushed
+ * over, for wind; it grows with the square of the height, so the flame bends instead of shearing.
+ */
+export function uprightQuad(base: N, width: N, height: N, lean: N): N {
+  const toCamera = cameraPosition.xz.sub(base.xz)
+  const facing = toCamera.div(toCamera.length().max(.05))
+  const across = vec2(facing.y, facing.x.negate())
+  const up = positionGeometry.y
+  const xz = base.xz.add(across.mul(positionGeometry.x.mul(width))).add(lean.mul(up.mul(up)))
+  return vec3(xz.x, base.y.add(up.mul(height)), xz.y)
+}
+
+/**
+ * A puff of flame as a camera facing particle: the fire a vehicle raises in lava. Born yellow
+ * white and round, it stretches upward, tears from the top and cools through orange to crimson
+ * over its life, so a stream of them reads as licking fire with no two alike.
+ */
+export const fireSprite: Sprite = (p, seed, age, octaves, life = float(0)) => {
+  const up = p.y.mul(.5).add(.5), flow = age.mul(2.6)
+  const big = fireNoise(vec2(p.x.mul(1.4).add(seed.x.mul(37)), p.y.mul(1.2).sub(flow).add(seed.y.mul(11))))
+  const mid = fireNoise(vec2(p.x.mul(3.3).add(seed.y.mul(23)), p.y.mul(2.9).sub(flow.mul(1.7))))
+  const fine = octaves > 1 ? fireNoise(vec2(p.x.mul(6.9).add(seed.x.mul(13)), p.y.mul(5.8).sub(flow.mul(2.5)))) : mid
+  const x = p.x.add(big.sub(.5).mul(1.1).add(mid.sub(.5).mul(.4)).mul(up))
+  // Narrow toward the top, with the hot centre below the middle: a teardrop, not a ball.
+  const r = vec2(x.mul(mix(float(.95), float(1.8), up)), p.y.add(.2).mul(.95)).length()
+  // It burns away from the top down and from the outside in as it ages, and never just fades.
+  const tear = mid.mul(.7).add(fine.mul(.5)).mul(life.mul(1.25).add(up.mul(.6)).add(.12))
+  const heat = float(1).sub(r).mul(1.85).sub(tear).clamp(0, 1)
+  const shape = { heat: heat.pow(1.4).mul(mix(float(1.15), float(.34), life.pow(.8))).clamp(0, 1), cover: smoothstep(.02, .22, heat) }
+  return fireOutput(shape, float(1), fireBody())
+}
+
+/**
+ * A spark or ember: a pinpoint with a faint halo, drawn stretched along its flight by the batch
+ * (ParticleBatch `streak`). It cools from yellow white to dull red over its life and flickers.
+ */
+export const sparkSprite: Sprite = (p, seed, age, _octaves, life = float(0)) => {
+  const core = float(1).sub(smoothstep(.08, .5, p.x.abs())).mul(float(1).sub(smoothstep(.25, 1, p.y.abs())))
+  const halo = float(1).sub(smoothstep(0, 1, p.length())).pow(2).mul(.22)
+  const flicker = sin(age.mul(27).add(seed.x.mul(60))).mul(.22).add(.78)
+  return { rgb: fireRamp(mix(float(1), float(.2), life)).mul(core.add(halo)).mul(flicker), alpha: float(0) }
+}
+
+let fireBodyNode: N = null
+/** lava.flameBody as one shared uniform; the owner of the setting writes `fireBodyValue.value`. */
+export const fireBodyValue = { value: .85 }
+export function fireBody(): N {
+  fireBodyNode ??= uniform(.85).setGroup(renderGroup).onRenderUpdate(() => fireBodyValue.value)
+  return fireBodyNode
 }
