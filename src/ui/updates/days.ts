@@ -154,7 +154,6 @@ export interface ReleaseEntry {
   beta: boolean
   /** Starts open: only the newest release of the newest day. */
   open: boolean
-  betas: ReleaseEntry[]
   changes: { title: string; href: string | null }[]
 }
 
@@ -176,9 +175,9 @@ export interface UpdatesPlan { days: DayEntry[]; empty: string | null }
 
 export const EMPTY_LINE = 'No release notes yet.'
 
-/** A collapsed day's line: its two newest headlines, joined. */
+/** Each distinct player-facing headline appears once in the daily overview. */
 export function daySummary(releases: readonly Release[]): string {
-  return releases.map(r => r.summary).filter(Boolean).slice(0, 2).join(' · ')
+  return [...new Set(releases.map(r => r.summary).filter(Boolean))].join(' · ')
 }
 
 function entry(release: Release, dayKey: string, running: string | null, open: boolean): ReleaseEntry {
@@ -189,7 +188,6 @@ function entry(release: Release, dayKey: string, running: string | null, open: b
     href: beta ? betaHref(release.version, release.url) : releaseHref(release.version),
     playing: running !== null && release.version === running,
     isNew: running !== null && isNewer(release.version, running),
-    betas: (release.betas ?? []).map(b => entry(b, versionDay(b.version)?.key ?? dayKey, running, false)),
     changes: (release.changes ?? []).map(c => ({ title: c.title, href: changeHref(c) })),
   }
 }
@@ -200,7 +198,12 @@ function entry(release: Release, dayKey: string, running: string | null, open: b
  */
 export function planUpdates(releases: readonly Release[], running: string | null): UpdatesPlan {
   const byDay = new Map<string, { day: NonNullable<ReturnType<typeof versionDay>>; releases: Release[] }>()
+  const versions = new Map<string, Release>()
   for (const release of releases) {
+    versions.set(release.version, release)
+    for (const beta of release.betas ?? []) if (!versions.has(beta.version)) versions.set(beta.version, beta)
+  }
+  for (const release of versions.values()) {
     const day = versionDay(release.version)
     if (!day) continue
     const group = byDay.get(day.key) ?? { day, releases: [] }
@@ -212,15 +215,14 @@ export function planUpdates(releases: readonly Release[], running: string | null
   const days = groups.map((group, index): DayEntry => {
     const list = [...group.releases].sort((a, b) => compareVersions(b.version, a.version))
     const releaseEntries = list.map((r, i) => entry(r, group.day.key, running, index === 0 && i === 0))
-    const all = releaseEntries.flatMap(r => [r, ...r.betas])
-    const n = list.length, betas = list.reduce((sum, r) => sum + (r.betas?.length ?? 0), 0)
+    const n = list.length
     return {
       key: group.day.key,
       label: `${group.day.day} ${MONTHS[group.day.month - 1]}${group.day.year === newestYear ? '' : ` ${group.day.year}`}`,
       summary: daySummary(list),
-      count: `${n} ${n === 1 ? 'release' : 'releases'}${betas ? ` · ${betas} ${betas === 1 ? 'beta' : 'betas'}` : ''}`,
-      playing: all.some(r => r.playing),
-      isNew: all.some(r => r.isNew),
+      count: `${n} ${n === 1 ? 'release' : 'releases'}`,
+      playing: releaseEntries.some(r => r.playing),
+      isNew: releaseEntries.some(r => r.isNew),
       expanded: index === 0,
       releases: releaseEntries,
     }

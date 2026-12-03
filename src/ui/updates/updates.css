@@ -42,7 +42,6 @@
 .mira-shell.exploration-ui .update-day-line .accordion-arrow { color: var(--s3-dim); }
 .mira-shell.exploration-ui .update-day-summary { color: var(--s3-ink); font-size: 16px; line-height: 1.45; }
 /* Open, the day's releases carry their own headlines: the day's line would only repeat them. */
-.mira-shell.exploration-ui .update-day-toggle[aria-expanded="true"] .update-day-summary { display: none; }
 .mira-shell.exploration-ui .update-releases { display: grid; gap: 2px; padding: 2px 0 14px; }
 .mira-shell.exploration-ui .update-release { border: 0; background: none; }
 .mira-shell.exploration-ui.exploration-ui .update-release-toggle { padding: 8px 12px; border-radius: 10px; }
@@ -187,4 +186,12 @@ body.has-game-shell:has(.mira-shell:not(.is-playing)) #mira-build-notice { displ
   .mira-shell.exploration-ui .lobby-sheet-updates .update-day .update-releases { padding-right: 0; }
   .mira-shell.exploration-ui .lobby-sheet-updates .update-release .update-notes { padding-right: 0; }
   .mira-shell.exploration-ui .lobby-sheet-updates .update-release > .update-full { right: 0; }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-panel {
+    top: max(6px, env(safe-area-inset-top)) !important;
+    bottom: max(4px, env(safe-area-inset-bottom));
+    height: auto !important;
+  }
 }

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { serverUrl } from './lib/server.mjs'
 
 const base = serverUrl('lobby-about')
-const isPicture = request => /\/welcome\/[^/]+\.(avif|webp|jpe?g|png)$/i.test(new URL(request.url()).pathname)
+const isPicture = request => request.resourceType() === 'media' && /-anim\.mp4$/i.test(new URL(request.url()).pathname)
 
 async function swipeLeft(page, image) {
   await image.scrollIntoViewIfNeeded()
@@ -58,12 +58,12 @@ try {
       }
 
       const slide = ring.locator('.welcome-ring-track').getByRole('listitem')
-      const image = slide.getByRole('img')
+      const image = slide.locator('video')
       const currentSlide = async () => {
         assert.equal(await slide.count(), 1, `${name}: exactly one slide is exposed to assistive technology`)
         assert.equal(await slide.getAttribute('data-slot'), 'front', `${name}: the front slide is the accessible one`)
         assert.equal(await image.count(), 1, `${name}: the active image has an accessible role`)
-        assert.ok((await image.getAttribute('alt'))?.trim(), `${name}: the active image has alternative text`)
+        assert.ok((await image.getAttribute('aria-label'))?.trim(), `${name}: the active image has alternative text`)
         return slide.evaluate(item => Array.from(item.parentElement.children).indexOf(item))
       }
       const before = await currentSlide()
