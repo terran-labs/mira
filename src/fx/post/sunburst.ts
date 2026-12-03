@@ -172,9 +172,11 @@ export function burstReach(sunY: number, lengthRad: number): number {
  */
 export function writeBurstFrame(b: BurstUniforms, sun: Vector3, seed: number, nowSeconds: number, contrast: number, reach: number): void {
   ;(b.sun.value as Vector3).copy(sun)
-  const across = (b.across.value as Vector3).set(0, 1, 0).cross(sun)
-  if (across.lengthSq() < 1e-8) across.set(1, 0, 0)
-  across.normalize()
+  // Rotate the horizontal frame from zenith onto the sun. The singularity is
+  // below the horizon, where the burst is invisible.
+  const across = b.across.value as Vector3
+  const k = 1 / Math.max(1e-8, 1 + sun.y)
+  across.set(1 - sun.x * sun.x * k, -sun.x, -sun.x * sun.z * k).normalize()
   ;(b.up.value as Vector3).crossVectors(sun, across).normalize()
   b.phase.value = ((Math.abs(seed) * 0.6180339887) % 1) * 50
   b.time.value = nowSeconds % 86400

@@ -28,7 +28,7 @@
  */
 import { params, type ParamSource } from '../../../shared/params'
 import { currentPlanet, PLANETS } from '../planets'
-import { orbitLayout } from '../../ui/galaxy/Galaxy'
+import { orbitalPaths, solarDeclination } from '../../ui/galaxy/Galaxy'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from './skyParams'
 import { wrapHour } from './skyMath'
 
@@ -39,14 +39,21 @@ export const DAY_INNERMOST = 165, DAY_OUTERMOST = 540
 /** Safety clamp for nonsense input only: no world in the system comes near it. */
 export const ORBIT_DAY_MIN = 60, ORBIT_DAY_MAX = 3600
 
-let lanes: readonly { orbit: number; parent?: number }[] | undefined
+let lanes: ReturnType<typeof orbitalPaths> | undefined
 /**
  * The galaxy's layout of the recipe worlds (src/ui/galaxy/Galaxy.ts), with their ids so a moon
  * circles its planet there as in the lobby. A reordered system changes the days with it.
  */
-function layout(): readonly { orbit: number; parent?: number }[] {
-  return lanes ??= orbitLayout(PLANETS.map(planet => ({ ...(planet.body ?? { size: 1, heat: 0.5 }), id: planet.id })), 0)
+function layout() {
+  return lanes ??= orbitalPaths(PLANETS.map(planet => ({ ...(planet.body ?? { size: 1, heat: 0.5 }), id: planet.id })), true)
 }
+/** Last camera coordinates, used when the lobby camera lifts off the surface. */
+export const surfaceObserver = { longitude: 0, latitude: 0 }
+export function currentDeclination(now = dayNow()): number {
+  const orbit = layout()[PLANETS.indexOf(currentPlanet())]
+  return orbit ? solarDeclination(orbit.positionAt(now)) : 0
+}
+
 /** The innermost and outermost orbits round the sun, in lobby units. */
 export function systemOrbits(): { inner: number; outer: number } {
   const orbits = layout().filter(place => place && place.parent === undefined).map(place => place.orbit)
@@ -68,7 +75,14 @@ export function planetOrbit(id: string): number {
   return places[index].orbit
 }
 /** A recipe's default day length in seconds. */
-export function planetDayLength(id: string): number { return dayLengthForOrbit(planetOrbit(id)) }
+const dayLengths = new Map<string, number>()
+export function planetDayLength(id: string): number {
+  const cached = dayLengths.get(id)
+  if (cached !== undefined) return cached
+  const length = dayLengthForOrbit(planetOrbit(id))
+  dayLengths.set(id, length)
+  return length
+}
 
 /** Seconds per day in effect for a setting on a planet: 0 when the clock is stopped. */
 export function effectiveDayLength(setting: number = sunDayLength.value, planetId: string = currentPlanet().id): number {

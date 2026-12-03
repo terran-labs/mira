@@ -60,12 +60,14 @@ const DEG = Math.PI / 180
  * `azimuthDeg` turns the whole path about Y, so a level designer can put sunset behind a
  * volcano without changing the hour.
  */
-export function sunDirection(hour: number, tiltDeg: number, azimuthDeg = 0, out: Vec3 = [0, 0, 0]): Vec3 {
+export function sunDirection(hour: number, tiltDeg: number, azimuthDeg = 0, out: Vec3 = [0, 0, 0], declination = 0): Vec3 {
   const h = ((hour - 12) / 24) * Math.PI * 2
   const lat = tiltDeg * DEG
-  const up = Math.cos(lat) * Math.cos(h)
-  const east = -Math.sin(h)
-  const north = -Math.sin(lat) * Math.cos(h)
+  const meridian = Math.cos(declination) * Math.cos(h)
+  const polar = Math.sin(declination)
+  const up = Math.cos(lat) * meridian + Math.sin(lat) * polar
+  const east = -Math.cos(declination) * Math.sin(h)
+  const north = Math.cos(lat) * polar - Math.sin(lat) * meridian
   // Local frame: east = +X, north = -Z. Then rotate about Y by the azimuth.
   const x0 = east
   const z0 = -north
@@ -76,6 +78,13 @@ export function sunDirection(hour: number, tiltDeg: number, azimuthDeg = 0, out:
   out[1] = up
   out[2] = -x0 * s + z0 * c
   return out
+}
+
+/** Surface coordinates in radians. Each complete tile has the same solar frame. */
+export function solarCoordinates(x: number, z: number, size: number, scale: number, tilt: number, out: { longitude: number; latitude: number }): void {
+  const radiansPerMetre = 2 * Math.PI * Math.round(scale) / size
+  out.longitude = radiansPerMetre * x
+  out.latitude = -tilt * DEG * Math.sin(radiansPerMetre * z)
 }
 
 export function wrapHour(hour: number): number {

@@ -45,9 +45,10 @@ export const skyMeteors = defineParam({ id: 'sky.meteors', label: 'Falling stars
 export const sunTimeOfDay = defineParam({ id: 'sun.timeOfDay', label: 'Time of day (h)', group: 'Sun', scope: w, default: 16.5, min: 0, max: 24, step: 0.01 })
 // Day length and the day clock's anchor live in dayParams.ts, which the room server imports.
 export { sunDayEpoch, sunDayLength } from './dayParams'
+export { sunSpatialScale } from '../../../shared/params'
 /** Latitude style tilt: the noon sun stands at 90 minus this many degrees. */
 export const sunTilt = defineParam({ id: 'sun.tilt', label: 'Tilt (latitude, °)', group: 'Sun', scope: w, default: 30, min: 0, max: 80, step: 0.5 })
-export const sunAzimuth = defineParam({ id: 'sun.azimuth', label: 'Azimuth (°)', group: 'Sun', scope: w, default: 335, min: 0, max: 360, step: 1 })
+export const sunAzimuth = defineParam({ id: 'sun.azimuth', label: 'Azimuth (°)', group: 'Sun', scope: w, default: 0, min: 0, max: 360, step: 1 })
 export const sunIntensity = defineParam({ id: 'sun.intensity', label: 'Sunlight', group: 'Sun', scope: w, default: 12, min: 0, max: 20, step: 0.05 })
 export const sunAmbient = defineParam({ id: 'sun.ambient', label: 'Sky ambient', group: 'Sun', scope: w, default: 0.6, min: 0, max: 4, step: 0.01 })
 export const sunMoonIntensity = defineParam({ id: 'sun.moonIntensity', label: 'Moonlight', group: 'Sun', scope: w, default: 0.6, min: 0, max: 3, step: 0.01 })

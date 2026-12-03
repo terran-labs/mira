@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   EARTH_RAYLEIGH, horizonColors, moonAmount, nightAmount, sanitizeRGB, skyRadiance,
-  sunDirection, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3,
+  solarCoordinates, sunDirection, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3,
 } from '../../src/world/sky/skyMath'
 import { SKY_PRESETS } from '../../src/world/sky/presets'
 
@@ -19,6 +19,18 @@ const expectFiniteInRange = (c: RGB, max: number) => {
 }
 
 describe('sunDirection', () => {
+  it('shows the same sun on both images of every terrain seam', () => {
+    for (const turns of [0, 1, 2, 3, 4]) {
+      const direction = (x: number, z: number) => {
+        const place = { longitude: 0, latitude: 0 }
+        solarCoordinates(x, z, 2048, turns, 63, place)
+        return sunDirection(5 + place.longitude * 12 / Math.PI, place.latitude * 180 / Math.PI, 0, [0, 0, 0], 0.28)
+      }
+      const sun = direction(985, -831)
+      const wrapped = direction(985 - 2048, -831 + 2048)
+      for (let i = 0; i < 3; i++) expect(wrapped[i]).toBeCloseTo(sun[i], 12)
+    }
+  })
   it('is a unit vector at every hour, tilt and azimuth', () => {
     for (let h = 0; h <= 24; h += 1.5) {
       for (const tilt of [0, 20, 45, 80]) {

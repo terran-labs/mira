@@ -165,6 +165,9 @@ export const worldNameSeed = defineParam({
 
 export const MAX_WORLD_VEHICLES = 12
 export const MAX_WORLD_BOTS = MAX_WORLD_VEHICLES - 1
+// Whole turns per tile keep both copies of a terrain seam at the same solar hour.
+export const sunSpatialScale = defineParam({ id: 'sun.spatialScale', label: 'Solar turns per tile', group: 'Sun', scope: 'world', default: 1, min: 0, max: 4, step: 1 })
+
 export const botCount = defineParam({ id: 'bots.count', label: 'Bot count', group: 'Bots', scope: 'world', default: 4, min: 0, max: MAX_WORLD_BOTS, step: 1 })
 
 /** Numeric IDs also appear in exported personal settings. ID 1 is reserved for legacy Frost. */
