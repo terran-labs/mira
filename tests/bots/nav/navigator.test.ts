@@ -158,8 +158,23 @@ describe('navigator on the generated island', () => {
     const t = island(kind, seed)
     const nav = createNavigator(t)
     const pad = t.spawnPoint(0).position
-    const d = Math.hypot(pad.x, pad.z)
-    const sea = { x: (pad.x / d) * 980, z: (pad.z / d) * 980 }
+    // Find open sea near this pad on the generated island. Keep the whole
+    // destination cell offshore so a wheeled route cannot stop on its bank.
+    const seaLevel = t.data.settings.dry ? -Infinity : 0
+    let offshore: { x: number; z: number } | undefined
+    for (let radius = 32; !offshore && radius < t.size / 2; radius += 16) {
+      for (let i = 0; i < 32; i++) {
+        const a = i * Math.PI / 16
+        const x = pad.x + radius * Math.cos(a), z = pad.z + radius * Math.sin(a)
+        if (Math.max(Math.abs(x), Math.abs(z)) >= t.size / 2 - 32) continue
+        if ([-24, 0, 24].every(dx => [-24, 0, 24].every(dz => t.heightAt(x + dx, z + dz) < seaLevel - 1))) {
+          offshore = { x, z }
+          break
+        }
+      }
+    }
+    expect(offshore).toBeDefined()
+    const sea = offshore!
     expect(t.heightAt(sea.x, sea.z)).toBeLessThan(t.liquidHeightAt!(sea.x, sea.z))
     const hover = nav.route({ x: pad.x, z: pad.z }, sea, HOVER)!
     expect(hover.reached).toBe(true)

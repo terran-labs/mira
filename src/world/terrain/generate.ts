@@ -370,7 +370,7 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   const fields = computeFields(size, seeds)
   // Landforms come from their own random streams, so the rest of the layout above is the
   // same with or without them.
-  const isles = placeIsles(seed, Math.round(s.isles), size, islandRadius * (1 + s.coastWobble))
+  const isles = placeIsles(seed, Math.round(s.isles), size, islandRadius * (1 + s.coastWobble), north)
   const L: TerrainLayout = {
     half, volcano, cones: [], mesas: [], islandRadius, isles, peaks: [], spawnRadius: ringR, summitHeight, spawns,
     continentLevel: continentLevel(fields, islandRadius, s, isles, size, north),

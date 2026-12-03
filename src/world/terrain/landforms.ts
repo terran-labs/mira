@@ -62,7 +62,7 @@ const CHANNEL = 60
  * Up to `count` islands out in the sea, clear of the home island (`homeReach`, its radius
  * with its widest cape) and of each other by a channel. Fewer if they will not fit.
  */
-export function placeIsles(seed: number, count: number, size: number, homeReach: number): Isle[] {
+export function placeIsles(seed: number, count: number, size: number, homeReach: number, homeZ = 0): Isle[] {
   const next = rng(subSeed(seed, 21))
   const isles: Isle[] = []
   for (let tries = 0; isles.length < count && tries < count * 40; tries++) {
@@ -71,7 +71,7 @@ export function placeIsles(seed: number, count: number, size: number, homeReach:
     const z = (next() - 0.5) * size
     // Room for its own capes (the coast wobbles out by up to a third) and a channel.
     const reach = radius * 1.35
-    if (Math.hypot(x, z) < homeReach + reach + CHANNEL) continue
+    if (dist(x, z, 0, homeZ, size) < homeReach + reach + CHANNEL) continue
     if (isles.some((o) => dist(x, z, o.x, o.z, size) < o.radius * 1.35 + reach + CHANNEL)) continue
     isles.push({ x, z, radius, seed: subSeed(seed, 200 + isles.length) })
   }
