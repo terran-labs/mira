@@ -20,7 +20,7 @@
  * for the fog node and the sky band, so the two can never drift apart.
  */
 import { defineParam } from '../../../shared/params'
-import { dot, exp, float, max, min, mix, pow, vec2, vec3 } from 'three/tsl'
+import { dot, exp, float, max, min, mix, pow, select, smoothstep, sqrt, vec2, vec3 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -41,6 +41,7 @@ export interface HazeColourInputs {
   /** Power of the glow toward the sun (narrow at a low sun). */
   lobe: N
   /** Share of the sun-ward glow the air at this pixel takes (1 open air; see Environment). */
+  mid?: N
   lit?: N
 }
 
@@ -54,7 +55,8 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
   let towardW = pow(max(cosA, 0.0), u.lobe) as N
   if (u.lit) towardW = towardW.mul(u.lit)
   const awayW = max(cosA.negate(), 0.0)
-  return u.side.add(u.toward.sub(u.side).mul(towardW)).add(u.away.sub(u.side).mul(awayW))
+  const horizon = u.side.add(u.toward.sub(u.side).mul(towardW)).add(u.away.sub(u.side).mul(awayW))
+  return u.mid ? mix(horizon, u.mid, smoothstep(0.03, 0.35, view.y)) : horizon
 }
 
 /** Shift `color` toward `tint`'s hue at `amount`, keeping its brightness. */
@@ -80,52 +82,40 @@ export interface SkyHazeInputs {
 }
 
 /** Sky directions (sine of elevation) above which the band is faded to nothing. */
-export const SKY_HAZE_TOP = 0.42
-
-/** Steps of the sky ray's haze integral, and the longest ray it follows (m). */
-export const SKY_HAZE_STEPS = 8
+export const SKY_HAZE_TOP = 0.85
 export const SKY_HAZE_REACH = 20000
 
-/**
- * Optical depth of the haze along a sky ray from the camera, over the curved planet: at
- * distance s along a ray that climbs dy per metre, the ground falls away by s^2 / 2R, so the
- * ray's height above the sea is camAbove + s dy + s^2 / 2R. Integrated with the midpoint rule
- * over steps that grow with distance (the near air matters most). A ray that dips into the
- * planet would hit land, which hides the sky there anyway; its heights are clamped at the sea.
- */
+// Approximate the integral of exp(-(s*y + s*s/(2R))/H). The denominator
+// matches the Gaussian tangent column and the plane-parallel zenith column.
 export function skyHazeDepth(dir: N, u: SkyHazeInputs): N {
-  // Far enough that the ray has climbed out of the aerial layer, at most SKY_HAZE_REACH.
-  const reach = float(SKY_HAZE_REACH)
-  const tau = float(0).toVar() as N
-  let prev = 0
-  for (let i = 1; i <= SKY_HAZE_STEPS; i++) {
-    // Quadratic spacing: fractions 1/64 .. 1 of the reach.
-    const f0 = prev, f1 = (i / SKY_HAZE_STEPS) ** 2
-    prev = f1
-    const s = reach.mul((f0 + f1) / 2), ds = reach.mul(f1 - f0)
-    const h = max(u.camAbove.add(s.mul(dir.y)).add(s.mul(s).mul(u.invR).mul(0.5)), 0.0) as N
-    const sigma = u.density.mul(exp(h.div(u.height).negate())).add(u.aerialDensity.mul(exp(h.div(u.aerialHeight).negate())))
-    tau.addAssign(sigma.mul(ds))
+  const y = max(dir.y, 0)
+  const column = (height: N, density: N) => {
+    const slope = y.add(sqrt(y.mul(y).add(height.mul(u.invR).mul(8 / Math.PI)))).mul(0.5)
+    const span = height.div(max(slope, 1e-9))
+    const flatExponent = y.mul(SKY_HAZE_REACH).div(height)
+    const flatSpan = select(flatExponent.lessThan(0.001), float(SKY_HAZE_REACH).mul(float(1).sub(flatExponent.mul(0.5))),
+      height.div(max(y, 1e-9)).mul(float(1).sub(exp(flatExponent.negate()))))
+    return density.mul(exp(max(u.camAbove, 0).div(height).negate())).mul(select(u.invR.greaterThan(0), min(span, SKY_HAZE_REACH), flatSpan))
   }
-  if (u.uniformDensity) {
-    const fogSpan = min(float(2800), float(420).div(max(dir.y, 0.08).add(0.04)))
-    const uni = fogSpan.mul(u.uniformDensity)
-    tau.addAssign(uni.mul(uni).mul(0.5))
-  }
-  return tau
+  const tau = column(u.height, u.density).add(column(u.aerialHeight, u.aerialDensity))
+  if (!u.uniformDensity) return tau
+  const fogSpan = min(float(2800), float(420).div(max(dir.y, 0.08).add(0.04)))
+  const uni = fogSpan.mul(u.uniformDensity)
+  return tau.add(uni.mul(uni))
 }
 
 /** CPU twin of skyHazeDepth, for tests. */
-export function skyHazeDepthCpu(dirY: number, u: { density: number; height: number; aerialDensity: number; aerialHeight: number; camAbove: number; invR: number }): number {
-  let tau = 0, prev = 0
-  for (let i = 1; i <= SKY_HAZE_STEPS; i++) {
-    const f0 = prev, f1 = (i / SKY_HAZE_STEPS) ** 2
-    prev = f1
-    const s = SKY_HAZE_REACH * (f0 + f1) / 2, ds = SKY_HAZE_REACH * (f1 - f0)
-    const h = Math.max(u.camAbove + s * dirY + s * s * u.invR * 0.5, 0)
-    tau += (u.density * Math.exp(-h / u.height) + u.aerialDensity * Math.exp(-h / u.aerialHeight)) * ds
+export function skyHazeDepthCpu(dirY: number, u: { density: number; height: number; aerialDensity: number; aerialHeight: number; camAbove: number; invR: number; uniformDensity?: number }): number {
+  const y = Math.max(dirY, 0)
+  const column = (height: number, density: number) => {
+    const slope = (y + Math.sqrt(y * y + height * u.invR * 8 / Math.PI)) / 2
+    const flatExponent = y * SKY_HAZE_REACH / height
+    const flatSpan = flatExponent < 0.001 ? SKY_HAZE_REACH * (1 - flatExponent / 2) : -Math.expm1(-flatExponent) * height / y
+    const span = u.invR > 0 ? Math.min(height / slope, SKY_HAZE_REACH) : flatSpan
+    return density * Math.exp(-Math.max(u.camAbove, 0) / height) * span
   }
-  return tau
+  const uni = Math.min(2800, 420 / (Math.max(dirY, 0.08) + 0.04)) * (u.uniformDensity ?? 0)
+  return column(u.height, u.density) + column(u.aerialHeight, u.aerialDensity) + uni * uni
 }
 
 /** The share of a sky ray's colour the haze replaces: 1 - exp(-tau), scaled by weather.horizonHaze. */

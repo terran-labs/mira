@@ -49,6 +49,16 @@ describe('the sky horizon band', () => {
     expect(at(0.1)).toBeGreaterThan(at(0.5))
     expect(at(0, 500)).toBeLessThan(at(0, 2))
   })
+  it('tracks the integrated column from a grazing horizon to a high peak', () => {
+    for (const invR of [0, 1 / 770, 1 / 5000]) for (const y of [0, 0.03, 0.15, 0.35, 0.8]) {
+      let reference = 0
+      for (let s = 0.5; s < 20000; s++) {
+        const h = u.camAbove + s * y + s * s * invR / 2
+        reference += u.density * Math.exp(-h / u.height) + u.aerialDensity * Math.exp(-h / u.aerialHeight)
+      }
+      expect(Math.abs(skyHazeDepthCpu(y, { ...u, invR }) / reference - 1)).toBeLessThan(0.07)
+    }
+  })
   it('is none with no haze', () => {
     expect(skyHazeDepthCpu(0, { ...u, density: 0, aerialDensity: 0 })).toBe(0)
   })

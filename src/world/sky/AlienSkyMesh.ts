@@ -236,7 +236,7 @@ export class AlienSkyMesh extends Mesh {
     strength: uniform(0), density: uniform(0), height: uniform(40), aerialDensity: uniform(0), aerialHeight: uniform(1600),
     uniformDensity: uniform(0),
     camAbove: uniform(2), invR: uniform(0),
-    toward: uniform(new Vector3()), side: uniform(new Vector3()), away: uniform(new Vector3()),
+    mid: uniform(new Vector3()), toward: uniform(new Vector3()), side: uniform(new Vector3()), away: uniform(new Vector3()),
     sunXZ: uniform(new Vector2(1, 0)), lobe: uniform(4), tint: uniform(new Vector3(1, 1, 1)), tintAmount: uniform(0),
   }
   raysCamera: Camera | null = null
