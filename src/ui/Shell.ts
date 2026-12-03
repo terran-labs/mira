@@ -119,7 +119,8 @@ import { REPORT_ICON } from './report/sheetHtml'
 import { Lessons, type TipInput, type TipLine } from './help/lessons'
 import { keyFor } from './help/bindings'
 import { keycap } from './keycap'
-import { controlTips } from './help/params'
+import { wrapDelta } from '../../shared/wrap'
+import { controlTips, disableContextTips } from './help/params'
 import './help/help.css'
 import { startHudReveal } from './hudReveal'
 
@@ -1989,6 +1990,10 @@ export class Shell implements System {
       return
     }
     const editing = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(event.target.tagName))
+    if (this.element.querySelector('.play-help-dialog[open]')) { event.stopImmediatePropagation(); return }
+    if (!(event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) && this.playing && !this.menuVisible && !event.repeat && (event.key === '?' || (event.code === 'KeyV' && !this.touch.available && this.nearVehiclePad()))) {
+      event.preventDefault(); event.stopImmediatePropagation(); this.openHelpDialog(event.code === 'KeyV'); return
+    }
     if (!editing && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }
     // The invite view holds only buttons, and its Back says "J": J closes it from any of them
     // (Copy keeps focus after a click). Space and Enter still press the focused button, and J
@@ -3271,7 +3276,7 @@ export class Shell implements System {
     // Tips off (the default): nothing is drawn, measured or observed for them. A phone still keeps
     // its bands: its upright chat line is placed below the readouts (chat.css); that observer
     // measures in the layout's own pass and costs no frame time.
-    if (!controlTips.value) {
+    if (disableContextTips.value || !controlTips.value) {
       if (touch) this.watchBands()
       if (card.classList.contains('is-tips') && !card.hidden) this.hideHelp()
       return
@@ -3323,7 +3328,7 @@ export class Shell implements System {
    * Sinking is a level, not a moment: the help reads it each frame (setSunk).
    */
   showHint(hint: Hint): void {
-    if (!this.started || this.menuVisible || hint.id !== 'liftoff') return
+    if (disableContextTips.value || !this.started || this.menuVisible || hint.id !== 'liftoff') return
     this.liftOffUntil = performance.now() + 5000
     this.touch.highlight(hint.touchAction ?? null)
   }
@@ -3342,17 +3347,52 @@ export class Shell implements System {
     const on = this.playing && !!vehicle
     // The control tips, when a player turns them on, already teach the jet's buttons.
     const jetTouch = on && touch && vehicle!.kind === 'jet' && !vehicle!.zorbed && !controlTips.value
-    const entries = on ? helpEntries({
+    const entries = on && !disableContextTips.value ? helpEntries({
       kind: vehicle!.kind, touch, locked, zorbed: Boolean(vehicle!.zorbed), flight: this.game.input.state.special,
       canFlip: Boolean(vehicle!.canFlip), sunk: this.sunk, liftOff: this.liftOffUntil > 0,
       // Slow (under 8 m/s) and within 12 m of the ground in hover mode: Space to fly.
       toFly: this.telemetry.speed < 8 && this.telemetry.altitude < 12,
       jetIntro: jetTouch && this.jetIntro.pending(dt, !this.element.classList.contains('is-panels')),
     }) : []
+    if (on && !this.menuVisible) {
+      if (this.nearVehiclePad()) entries.push({ id: 'vehicles', kind: 'keys', priority: 30, caps: touch ? [] : ['V'], text: 'Switch vehicle', action: 'vehicles' })
+      if (touch) entries.push({ id: 'controls', kind: 'keys', priority: 31, caps: ['?'], text: 'Controls', action: 'controls' })
+    }
     this.help.update(entries, touch || locked ? 'drum' : 'column', now)
   }
   /** A tap or click on a help row: the same as the key or button it names. */
+  private nearVehiclePad(): boolean {
+    if (!this.ground || !this.self) return false
+    const pad = (this.ground.materializationPoint?.() ?? this.ground.spawnPoint(0)).position
+    return Math.hypot(wrapDelta(this.self.x, pad.x, this.ground.size), wrapDelta(this.self.z, pad.z, this.ground.size), this.telemetry.altitude) < 35
+  }
+
+  private openHelpDialog(vehicles: boolean): void {
+    if (this.element.querySelector('.play-help-dialog')) return
+    this.releaseCursor()
+    const dialog = document.createElement('dialog')
+    dialog.className = 'play-help-dialog'
+    const title = vehicles ? 'Vehicle Switcher' : 'Controls'
+    dialog.setAttribute('aria-label', title)
+    dialog.innerHTML = `<header data-scroll-header-rule><strong>${title}</strong><button type="button" aria-label="Close">Close</button></header><section data-scroll-header-body></section>`
+    const body = dialog.querySelector('section')!
+    dialog.querySelector('button')!.onclick = () => dialog.close()
+    if (vehicles) {
+      body.textContent = 'Press V near the pad. You can also switch vehicles in the Game card’s vehicle row.'
+      for (const vehicle of PLAY_VEHICLES) {
+        const button = document.createElement('button')
+        button.textContent = vehicle.label
+        button.onclick = () => { dialog.close(); this.switchVehicle(vehicle.id) }
+        body.append(button)
+      }
+    } else renderHelp(body, this.activeVehicleKind, this.touch.available, false, this.hasSeveralGear)
+    dialog.onclose = () => dialog.remove()
+    this.element.append(dialog)
+    dialog.showModal()
+  }
+
   private helpAction(action: HelpAction): void {
+    if (action === 'vehicles' || action === 'controls') { this.openHelpDialog(action === 'vehicles'); return }
     if (action === 'dismiss') { this.jetIntro.done(); return }
     if (action === 'flight') this.game.input.pressSpecial()
     else if (action === 'zorb') this.game.input.toggleZorb()
@@ -3372,6 +3412,7 @@ export class Shell implements System {
    * frame; looks for the control only when the cue starts, and touches the DOM only on a change.
    */
   cueZorb(on: boolean): void {
+    on = on && !disableContextTips.value
     if (on === this.zorbCue.on) { if (on && this.zorbCue.el?.classList.contains('acc-row')) this.accessories.wake(); return }
     this.zorbCue.el?.classList.remove('is-cued')
     this.zorbCue = { on, el: on ? this.zorbControl() : null }

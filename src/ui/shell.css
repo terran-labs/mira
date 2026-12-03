@@ -718,3 +718,11 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 .mira-shell.has-touch.is-playing.is-panels > .fps-meter {
   right: auto; left: max(12px, env(safe-area-inset-left));
 }
+
+.play-help-dialog { color: #ecf5ff; background: #101a28; border: 1px solid #597185; border-radius: 12px; padding: 0; width: min(24rem, 90vw); }
+.play-help-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.play-help-dialog header { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 1rem; }
+.play-help-dialog header::after { position: absolute; content: ''; inset: auto 0 0; height: 1px; background: var(--rule); opacity: var(--scroll-rule-opacity, 0); transition: opacity 120ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .play-help-dialog header::after { transition: none; } }
+.play-help-dialog section { overflow-y: auto; max-height: 65dvh; padding: 1rem; }
+.play-help-dialog section > button { display: block; width: 100%; margin-top: .6rem; }

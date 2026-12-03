@@ -6,6 +6,10 @@
  */
 import { defineParam } from '../../../shared/params'
 
+export const disableContextTips = defineParam<boolean>({
+  id: 'help.disableContextTips', label: 'Disable contextual tips', group: 'Input', scope: 'client', default: false,
+})
+
 export const controlTips = defineParam<boolean>({
   id: 'help.tips', label: 'Control tips', group: 'Input', scope: 'client', default: false,
 })

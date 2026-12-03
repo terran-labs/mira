@@ -928,7 +928,7 @@ void main() {
       // only seen through the shafts, which are thinner over the letters than between them.
       // (With the crisp pass on, its opaque letters do this; dimming here at this pass's coarser
       // coverage would leave a dark fringe outside their edges.)
-      float hide = cover * (1.0 - uMarkCrisp);
+      float hide = cover * (1.0 - uMarkCrisp) * (1.0 - smoothstep(0.0, 0.15, uDive));
       if (uMarkMode == 2) { sunLight *= 1.0 - hide; sunHaze *= 1.0 - hide; sunShafts *= 1.0 - hide; flare *= 1.0 - hide; }
       else { sunShafts *= 1.0 - 0.55 * hide; sunHaze *= 1.0 - 0.35 * hide; }
     }
@@ -936,7 +936,7 @@ void main() {
     if (uMarkMode == 2 && uShed.x < 1.0) {
       vec3 sunAt = markHit(uEye, normalize(-uEye));
       if (sunAt.z > 0.0 && sunAt.z < length(uEye)) {
-        float cut = markShadow(sunAt.xy, markAt.xy) * uMarkOpacity * (1.0 - uShed.x);
+        float cut = markShadow(sunAt.xy, markAt.xy) * wipeW * (1.0 - smoothstep(0.0, 0.15, uDive)) * uMarkOpacity * (1.0 - uShed.x);
         sunShafts *= 1.0 - 0.92 * cut; sunHaze *= 1.0 - 0.45 * cut; flare *= 1.0 - 0.6 * cut;
       }
     }

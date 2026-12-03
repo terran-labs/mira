@@ -536,7 +536,7 @@ export class Minimap {
     // past that they stack, the higher priority drawn on top.
     for (let a = 0; a < order.length; a++) {
       const s = this.slots[order[a]]
-      if (s.place.blend <= 0 || !s.shown || s.crowd || !this.collides(a, s)) continue
+      if (s.kind === 'landmark' || s.place.blend <= 0 || !s.shown || s.crowd || !this.collides(a, s)) continue
       const x0 = s.place.x, y0 = s.place.y, radius = Math.hypot(x0, y0), turn = (2 * s.look.radius + 1.5) / Math.max(1, radius)
       let free = false
       for (let step = 1; step <= 8 && !free; step++) {

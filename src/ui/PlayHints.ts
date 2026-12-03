@@ -67,7 +67,6 @@ export class PlayHints {
   private pushing = 0
   private rest = 0
   private shown = 0
-  private learned = false
   private stuck = 0
   private dry = DRY_TO_REARM
   private cued = false
@@ -100,15 +99,15 @@ export class PlayHints {
     if (s.kind !== 'jet') { this.pushing = 0; return null }
     // The jet's throttle is eased: it lingers a hair above zero long after a press, and the
     // arrival leaves a little behind (0.26 measured on landing). Only a real press counts.
-    if (Math.abs(s.throttle) > THROTTLE_USED) { this.learned = true; this.pushing = 0; return null }
+    if (Math.abs(s.throttle) > THROTTLE_USED) { this.shown = 0; this.pushing = 0; return null }
     const parked = s.hoverMode && s.altitude < 2.5 && s.speed < 3
     const trying = Math.abs(s.pitch) > 0.3 || Math.abs(s.steer) > 0.3
-    if (!parked || !trying) { this.pushing = 0; return null }
+    if (!parked || !trying) { this.shown = 0; this.pushing = 0; return null }
     this.pushing += dt
-    if (this.pushing < 2 || this.rest > 0 || this.learned || this.shown >= 3) return null
+    if (this.pushing < 2 || this.rest > 0 || this.shown >= 3) return null
     this.pushing = 0; this.rest = 12; this.shown++
     return liftOffHint(s.touch)
   }
   /** A new vehicle starts fresh. */
-  reset(): void { this.pushing = 0; this.rest = 0; this.shown = 0; this.learned = false; this.stuck = 0; this.dry = DRY_TO_REARM; this.cued = false; this.cueLeft = 0; this.zorbCue = false; this.sunk = null }
+  reset(): void { this.pushing = 0; this.rest = 0; this.shown = 0; this.stuck = 0; this.dry = DRY_TO_REARM; this.cued = false; this.cueLeft = 0; this.zorbCue = false; this.sunk = null }
 }
