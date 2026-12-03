@@ -237,7 +237,7 @@ describe('vegetation', () => {
     settings.look = 1
     const data = generateTerrain(7, settings)
     const sampler = new HeightSampler(data)
-    const pad = data.layout.spawns[2]
+    const pad = data.layout.spawns[0]
     /** A meadow a short drive from a pad, where every layer grows something. */
     const start = { x: pad.x - pad.dirZ * 45, z: pad.z + pad.dirX * 45 }
 
@@ -401,7 +401,7 @@ describe('vegetation', () => {
           }
 
           // Place camera directly on Pad 0 and Pad 2 and ensure zero groundcover instances inside the pad.
-          for (const pad of [d.layout.spawns[0], d.layout.spawns[2]]) {
+          for (const pad of d.layout.spawns) {
             const cam = new THREE.PerspectiveCamera()
             cam.position.set(pad.x, 0, pad.z)
             const sc = new THREE.Scene()

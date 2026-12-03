@@ -22,8 +22,6 @@ export interface PointOfInterest {
 
 /** Places closer than this to an earlier place are dropped; earlier kinds in the list win. */
 const POI_SPACING = 24
-/** Spawn pads with their own spot. Matches SPAWN_PADS in the generator. */
-const SPAWN_PADS = 8
 /** Spacing of the grid local peaks are found on. */
 const PEAK_GRID = 64
 const PEAKS = 6
@@ -60,10 +58,8 @@ export function pointsOfInterest(terrain: Terrain): PointOfInterest[] {
     out.push({ x, z, y: y ?? terrain.heightAt(x, z), kind, name })
   }
 
-  for (let i = 0; i < SPAWN_PADS; i++) {
-    const p = terrain.spawnPoint(i).position
-    add(p.x, p.z, 'spawn', `Pad ${i + 1}`)
-  }
+  const arrival = terrain.spawnPoint(0).position
+  add(arrival.x, arrival.z, 'spawn', 'Arrival pad')
 
   const summit = terrain.summit?.() ?? null
   const centreX = summit?.x ?? 0

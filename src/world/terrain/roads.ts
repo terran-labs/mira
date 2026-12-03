@@ -326,17 +326,17 @@ function footRoad(data: TerrainData, s: HeightSampler): Road {
   return { kind: 'plain', closed: true, width: ROAD_WIDTH, points, fords: [] }
 }
 
-/** One road from each spawn pad (except pad 0, which has the volcano road) to the foot ring. */
+/** A road from each outer overlook to the foot ring. */
 function approachRoads(data: TerrainData, s: HeightSampler, foot: Road): Road[] {
   const L = data.layout
-  const padR = L.spawnRadius
   const roads: Road[] = []
-  for (let i = 1; i < L.spawns.length; i++) {
-    const p = L.spawns[i]
+  for (let i = 1; i < L.routeAnchors.length; i++) {
+    const p = L.routeAnchors[i]
+    const padR = Math.hypot(p.x, p.z - L.volcano.z)
     const points: RoadPoint[] = []
     // `a` is the distance inward from the pad centre. The centreline follows the same
     // meander the shape pass keeps clear of mountains.
-    for (let a = SPAWN_FLAT_RADIUS - 15; a < padR; a += STEP) {
+    for (let a = 0; a < padR; a += STEP) {
       const off = approachMeander(a, L.seeds.approach + 31 * i)
       const x = p.dirX * (padR - a) - p.dirZ * off
       const localZ = p.dirZ * (padR - a) + p.dirX * off
@@ -416,7 +416,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
   const dry = sset.dry > 0
 
   // Build radial trunk slices ordered by spawn pad index 0..7 (pad 0 is main's outer plain stretch).
-  const trunks: (readonly RoadPoint[] | null)[] = new Array(L.spawns.length).fill(null)
+  const trunks: (readonly RoadPoint[] | null)[] = new Array(L.routeAnchors.length).fill(null)
   const mainTrunk: RoadPoint[] = []
   for (const p of main.points) {
     const rx = p.x - v.x
@@ -426,8 +426,8 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
     mainTrunk.push(p)
   }
   if (mainTrunk.length >= 14) trunks[0] = mainTrunk
-  for (let i = 1; i < L.spawns.length; i++) {
-    const pad = L.spawns[i]
+  for (let i = 1; i < L.routeAnchors.length; i++) {
+    const pad = L.routeAnchors[i]
     let bestD = Infinity
     let match: Road | null = null
     for (const r of approaches) {
@@ -443,7 +443,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
 
   const clearOfSpawns = (x: number, z: number, padClear: number): boolean => {
     const lim2 = sq(SPAWN_BLEND_RADIUS + padClear)
-    for (const sp of L.spawns) {
+    for (const sp of L.routeAnchors) {
       if (sq(x - sp.x) + sq(z - sp.z) < lim2) return false
     }
     return true
@@ -707,15 +707,15 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
   const seed = subSeed(data.seed, 67)
   const radFracs = [0.06, 0.20, 0.36, 0.54, 0.72, 0.90] as const
   const angFracs = [0.20, 0.35, 0.50, 0.65, 0.80] as const
-  const nSpawns = L.spawns.length
+  const nSpawns = L.routeAnchors.length
 
   for (let sector = 0; sector < nSpawns; sector++) {
     const nextSector = (sector + 1) % nSpawns
     const trunkA = trunks[sector]
     const trunkB = trunks[nextSector]
 
-    const padA = L.spawns[sector]
-    const padB = L.spawns[nextSector]
+    const padA = L.routeAnchors[sector]
+    const padB = L.routeAnchors[nextSector]
     const [bx, bz] = normalize2(padA.dirX + padB.dirX, padA.dirZ + padB.dirZ)
     if (!dry && L.spillway && bx * L.spillway.dirX + bz * L.spillway.dirZ > 0.88) continue
 

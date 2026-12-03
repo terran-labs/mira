@@ -864,6 +864,8 @@ export function buildRiverSurface(
     if (i) distance += Math.hypot(p.x - prev.x, p.z - prev.z)
     // Smooth the slope over neighbours so white water does not flicker segment to segment.
     const slope = (prev.slope + p.slope * 2 + next.slope) / 4
+    // Let the flow texture and foam settle over the final channel width at the pool.
+    const mouthBlend = Math.min(1, Math.hypot(p.x - last.x, p.z - last.z) / width)
     // A centre sample keeps bank heights from making the entire channel look like foam.
     for (const offset of across) {
       const x = p.x - (dz / len) * offset
@@ -876,9 +878,9 @@ export function buildRiverSurface(
       positions.push(x, skirt ? Math.min(p.y, g + RIVER_EDGE_CLEARANCE) : p.y, z)
       uvs.push(offset, distance)
       bed.push(g)
-      speed.push(speedAt(slope))
+      speed.push(speedAt(slope) * mouthBlend)
       slopes.push(slope)
-      churn.push(churns[i])
+      churn.push(churns[i] * mouthBlend)
       edge.push(half - Math.abs(offset))
     }
     if (i) {

@@ -46,15 +46,16 @@ describe('roads', () => {
     }
   })
 
-  it('give every spawn pad a road to the ring round the volcano', () => {
+  it('give every scenic overlook a road to the ring round the volcano', () => {
     for (const seed of SEEDS) {
       const d = sharedTerrain(seed, settings)
       const ring = d.roads.find((r) => r.kind === 'plain' && r.closed)!
       expect(ring).toBeTruthy()
       const approaches = d.roads.filter((r) => r.kind === 'plain' && !r.closed)
-      expect(approaches.length).toBe(d.layout.spawns.length - 1)
-      for (let i = 1; i < d.layout.spawns.length; i++) {
-        const pad = d.layout.spawns[i]
+      expect(d.layout.spawns).toHaveLength(1)
+      expect(approaches.length).toBe(d.layout.routeAnchors.length - 1)
+      for (let i = 1; i < d.layout.routeAnchors.length; i++) {
+        const pad = d.layout.routeAnchors[i]
         const road = approaches.find((r) => Math.hypot(r.points[0].x - pad.x, r.points[0].z - pad.z) < SPAWN_FLAT_RADIUS)!
         expect(road).toBeTruthy()
         const end = road.points[road.points.length - 1]

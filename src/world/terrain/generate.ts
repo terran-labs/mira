@@ -43,11 +43,11 @@ export const DEFAULT_RESOLUTION = 513
 export const SEA_LEVEL = 0
 /** Height of the open plains and of every spawn pad above the sea. */
 export const SPAWN_LEVEL = 14
-/** Radius of each perfectly flat spawn pad, and where it has fully blended back to terrain. */
-export const SPAWN_FLAT_RADIUS = 26
+/** Level arrival terrain fits all 24 vehicle slots around the single deck. */
+export const SPAWN_FLAT_RADIUS = 40
 export const SPAWN_BLEND_RADIUS = 80
 /** Spawn pads around the island. */
-export const SPAWN_PADS = 8
+export const SPAWN_PADS = 1
 /** Spawn ring radius as a fraction of the island radius. See `spawnRingRadius`. */
 export const SPAWN_RING = 0.74
 /** roadDist value meaning "no road nearby". */
@@ -233,7 +233,9 @@ export interface TerrainLayout {
   spawnRadius: number
   /** Height of the flat summit the rim road runs on. */
   summitHeight: number
-  /** Spawn pads on a ring near the coast. Pad 0 is where the volcano road starts. */
+  /** Arrival and scenic endpoints used to route the outer road network. */
+  routeAnchors: SpawnPad[]
+  /** Only the arrival endpoint has a graded pad. */
   spawns: SpawnPad[]
   /** Unit wind direction: dune crests run across it. */
   windX: number
@@ -346,19 +348,16 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   const summitHeight = SPAWN_LEVEL + H * centreProfile(s.kind, (rimRadius(volcano) + SUMMIT_MARGIN) / R)
   volcano.floorHeight = summitHeight - CRATER_DEPTH - (summitLakeDepth(s) - LAKE_DEPTH)
 
-  // Spawn pads: an even ring, pad 0 on the gentle axis where the volcano road starts.
-  // Rotating by 45 degrees with exact literals avoids trig.
-  const C = 0.7071067811865476
-  const spawns: SpawnPad[] = []
-  // Outside the foot ring road, with room for a pad and the road's shoulder between them.
-  let dx = gx
-  let dz = gz
-  for (let i = 0; i < SPAWN_PADS; i++) {
-    spawns.push({ x: dx * ringR, z: north + dz * ringR, dirX: dx, dirZ: dz })
-    const nx = dx * C - dz * C
-    dz = dx * C + dz * C
-    dx = nx
+  const routeAnchors: SpawnPad[] = []
+  const routeRandom = rng(subSeed(seed, 87))
+  for (let i = 0; i < 8; i++) {
+    const angle = i === 0 ? 0 : (i + (routeRandom() - 0.5) * 0.5) * Math.PI / 4
+    const dirX = gx * Math.cos(angle) - gz * Math.sin(angle)
+    const dirZ = gx * Math.sin(angle) + gz * Math.cos(angle)
+    const radius = ringR * (i === 0 ? 1 : 0.89 + 0.16 * routeRandom())
+    routeAnchors.push({ dirX, dirZ, x: dirX * radius, z: north + dirZ * radius })
   }
+  const spawns = routeAnchors.slice(0, SPAWN_PADS)
 
   const [windX, windZ] = randomDirection(next)
   const seeds = {
@@ -372,7 +371,7 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   // same with or without them.
   const isles = placeIsles(seed, Math.round(s.isles), size, islandRadius * (1 + s.coastWobble), north)
   const L: TerrainLayout = {
-    half, volcano, cones: [], mesas: [], islandRadius, isles, peaks: [], spawnRadius: ringR, summitHeight, spawns,
+    half, volcano, cones: [], mesas: [], islandRadius, isles, peaks: [], spawnRadius: ringR, summitHeight, spawns, routeAnchors,
     continentLevel: continentLevel(fields, islandRadius, s, isles, size, north),
     spillway: null,
     windX, windZ, fields, seeds,

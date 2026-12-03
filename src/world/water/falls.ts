@@ -49,7 +49,11 @@ export function drapeRiver(ground: Ground, points: readonly Point[], waterAt: (x
     }
     out.push({ x: p.x, y, z: p.z })
     // Once the river reaches still water it has arrived: stop one point inside.
-    if (out.length > 1 && y <= waterAt(p.x, p.z) + .05) break
+    const receiving = waterAt(p.x, p.z)
+    if (out.length > 1 && y <= receiving + .05) {
+      out[out.length - 1].y = receiving
+      break
+    }
   }
   return out
 }

@@ -49,6 +49,7 @@ export interface LavaLake {
 }
 
 export interface LavaPool {
+  hotSpring?: boolean
   x: number
   z: number
   radius: number
@@ -496,7 +497,8 @@ export const lavaPass: TerrainPass = {
         const rx = a.x + (b.x - a.x) * t
         const rz = a.z + (b.z - a.z) * t
         const inSpillway = Boolean(r.overflow && Math.hypot(rx - v.x, rz - v.z) < rimBreachOuter)
-        if (d > CHANNEL_HALF * 1.6 && !inSpillway) return
+        const nearOutlet = seg < 3 || seg >= pts.length - 4
+        if (d > CHANNEL_HALF * 1.6 && !inSpillway && !nearOutlet) return
         const surface = a.y + (b.y - a.y) * t
         // On a road the river is a ford: a flat floor FORD_DEPTH under the water across the
         // channel, with eased banks, deepening back to the full channel beyond the road.
@@ -512,17 +514,42 @@ export const lavaPass: TerrainPass = {
         const target = surface - floor + CHANNEL_DEPTH * out * out
         if (d <= CHANNEL_HALF * 1.6) {
           if (target < h[i]) h[i] = target
-        } else if (inSpillway && d < outerWall) {
+        } else if (d < outerWall) {
           const blended = h[i] + (target - h[i]) * (1 - smoothstep(CHANNEL_HALF * 1.6, outerWall, d))
           if (blended < h[i]) h[i] = blended
         }
       })
     }
+    if (data.settings.kind !== KIND_VOLCANIC) {
+      const roll = rng(subSeed(data.seed, 224))
+      let placed = 0
+      for (let attempt = 0; attempt < 96 && placed < 4; attempt++) {
+        const [dx, dz] = randomDirection(roll)
+        const distance = v.radius * (0.55 + roll() * 1.45)
+        const x = v.x + dx * distance, z = v.z + dz * distance
+        const radius = 11 + roll() * 8
+        if (Math.max(Math.abs(x), Math.abs(z)) + radius >= data.size / 2) continue
+        const surface = ringMin(s, x, z, radius) - 0.4
+        if (surface < 8 || s.heightAt(x, z) - surface > radius * 0.65) continue
+        if (Math.hypot(x - lake.x, z - lake.z) < lake.radius + radius) continue
+        if (data.roads.some(r => distanceToPolyline(r.points, r.closed, x, z) < radius + ROAD_CLEARANCE)) continue
+        if (rivers.some(r => distanceToPolyline(r.points, false, x, z) < radius + CHANNEL_HALF * 2)) continue
+        if (pools.some(p => Math.hypot(x - p.x, z - p.z) < Math.max(p.radius + radius + 20, p.hotSpring ? 128 : 0))) continue
+        if (data.layout.spawns.some(p => Math.hypot(x - p.x, z - p.z) < SPAWN_BLEND_RADIUS + radius)) continue
+        pools.push({ x, z, radius, surface, hotSpring: true })
+        placed++
+      }
+    }
     for (const p of pools) {
       const floor = p.surface - 2.5
       visitNearPolyline(data, [{ x: p.x, z: p.z }, { x: p.x, z: p.z }], false, p.radius + SCORCH_RADIUS, (i, d) => {
-        scorch(data, i, d - p.radius)
-        const f = d / p.radius
+        const dx = (i % data.resolution) * data.cell - data.size / 2 - p.x
+        const dz = Math.floor(i / data.resolution) * data.cell - data.size / 2 - p.z
+        const angle = Math.atan2(dz, dx)
+        // Vary the bank inside the liquid disc so the shore follows the exposed bed.
+        const bank = p.radius * (0.91 + 0.12 * Math.sin(2 * angle + p.x) + 0.09 * Math.cos(3 * angle + p.z))
+        scorch(data, i, d - bank)
+        const f = d / bank
         const target = floor + (p.surface + 1.2 - floor) * f * f
         if (target < h[i]) h[i] = target
       })
