@@ -336,7 +336,7 @@ function approachRoads(data: TerrainData, s: HeightSampler, foot: Road): Road[] 
     const points: RoadPoint[] = []
     // `a` is the distance inward from the pad centre. The centreline follows the same
     // meander the shape pass keeps clear of mountains.
-    for (let a = 0; a < padR; a += STEP) {
+    for (let a = SPAWN_FLAT_RADIUS - 15; a < padR; a += STEP) {
       const off = approachMeander(a, L.seeds.approach + 31 * i)
       const x = p.dirX * (padR - a) - p.dirZ * off
       const localZ = p.dirZ * (padR - a) + p.dirX * off

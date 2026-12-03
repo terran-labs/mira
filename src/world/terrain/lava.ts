@@ -467,6 +467,13 @@ export const lavaPass: TerrainPass = {
         points.push({ x: p.x, y: bed + RIVER_LAVA_DEPTH, z: p.z })
       }
       pool.surface = Math.min(pool.surface, points[points.length - 1].y)
+      // Bring the last stretch down to the receiving basin before carving its bed.
+      const runout = Math.max(0, points.length - 4)
+      for (let i = runout + 1; i < points.length - 1; i++) {
+        const t = smoothstep(runout, points.length - 1, i)
+        points[i].y += (pool.surface - points[i].y) * t
+      }
+      points[points.length - 1].y = pool.surface
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
       for (const p of points) {
         minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x)
@@ -509,9 +516,13 @@ export const lavaPass: TerrainPass = {
         const run = Math.hypot(b.x - a.x, b.z - a.z)
         const slope = (a.y - b.y) / Math.max(run, 0.01)
         const shoulder = data.settings.kind === KIND_VOLCANIC ? 0 : Math.min(4, data.cell) * smoothstep(0.3, 0.9, slope)
-        const flat = Math.max(shoulder, CHANNEL_HALF * onRoad)
+        const mouthShoulder = seg >= pts.length - 4 ? Math.min(CHANNEL_HALF, data.cell) : 0
+        const flat = Math.max(shoulder, mouthShoulder, CHANNEL_HALF * onRoad)
         const out = d > flat ? (d - flat) / CHANNEL_HALF : 0
-        const target = surface - floor + CHANNEL_DEPTH * out * out
+        // A sloping mouth can fall by a full cell between the centreline and its
+        // supporting vertices. Keep the interpolated bed below the liquid there.
+        const mouthDepth = mouthShoulder * Math.max(0, slope) * (1 - onRoad)
+        const target = surface - floor - mouthDepth + CHANNEL_DEPTH * out * out
         if (d <= CHANNEL_HALF * 1.6) {
           if (target < h[i]) h[i] = target
         } else if (d < outerWall) {

@@ -43,8 +43,8 @@ export const DEFAULT_RESOLUTION = 513
 export const SEA_LEVEL = 0
 /** Height of the open plains and of every spawn pad above the sea. */
 export const SPAWN_LEVEL = 14
-/** Level arrival terrain fits all 24 vehicle slots around the single deck. */
-export const SPAWN_FLAT_RADIUS = 40
+/** Radius of the level arrival area around the single deck. */
+export const SPAWN_FLAT_RADIUS = 26
 export const SPAWN_BLEND_RADIUS = 80
 /** Spawn pads around the island. */
 export const SPAWN_PADS = 1
