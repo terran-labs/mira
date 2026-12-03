@@ -34,6 +34,8 @@ for (const mode of process.env.MODES ? process.env.MODES.split(',') : ['desktop'
     await page.keyboard.down('l')
     await page.waitForFunction(() => mira.game.input.state.fire)
     assert.deepEqual(images, [], 'no image request before the guide opens')
+    const preSrcs = await page.evaluate(() => [...document.querySelectorAll('.in-play-about .welcome-shot video')].map(v => v.getAttribute('src')).filter(Boolean))
+    assert.deepEqual(preSrcs, [], 'no Welcome clip src attached before the guide opens')
     const { url, room } = await page.evaluate(() => ({ url: location.href, room: mira.shell.room }))
     opened = true
     // Where the interface stood before the guide opened: none of it may take a tap while it is open.
@@ -99,7 +101,10 @@ for (const mode of process.env.MODES ? process.env.MODES.split(',') : ['desktop'
     assert.equal(await page.evaluate(() => mira.shell.room), room, 'the room is unchanged')
     const strays = images.filter(i => !/^\/art\/welcome\/[\w-]+-anim\.mp4$/.test(i.url))
     assert.deepEqual(strays, [], 'after opening, only the Welcome pictures load')
-    assert.ok(images.length > 0, 'the Welcome pictures load once the guide is open')
+    const videoSrcs = await guide.evaluate(d => [...d.querySelectorAll('.welcome-shot video')].map(v => v.getAttribute('src') ? new URL(v.getAttribute('src'), location.href).pathname : ''))
+    assert.equal(videoSrcs.length, 4, 'all 4 Welcome showcase clips exist in the guide')
+    assert.ok(videoSrcs.every(u => /^\/art\/welcome\/[\w-]+-anim\.mp4$/.test(u)), `every Welcome clip gets a valid src once open: ${JSON.stringify(videoSrcs)}`)
+    if (!touch) assert.ok(images.length > 0, 'the Welcome pictures load once the guide is open')
     assert.deepEqual(errors, [])
     console.log(mode, 'ok')
   } finally { await browser.close() }
