@@ -18,8 +18,8 @@ import { SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
-  NIGHT_LEVEL, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, skyRadiance, horizonColors, moonAmount, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
-  sunE, sunlightColor, lowSunGrade, glowTint, smoothstep, type RGB, type Vec3,
+  diffuseSkyLevel, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, skyRadiance, horizonColors, moonAmount, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
+  sunE, sunlightColor, lowSunGrade, glowTint, type RGB, type Vec3,
 } from './sky/skyMath'
 import * as P from './sky/skyParams'
 import { bindDayClock, currentHour, followHour } from './sky/dayCycle'
@@ -135,13 +135,8 @@ const MOON_TINT: RGB = [0.55, 0.65, 1.0]
 const FOG_MAX = 8
 /** The sunward fog's cap with the sun on the horizon, and the glow's share of eye adaptation. */
 const SUNWARD_ADAPT = 0.1
-/**
- * Low sun fill. A sun a few degrees up lights the ground with almost nothing, and the sky
- * overhead is dark, so sunrise and sunset left the foreground near black. Sunlight keeps at
- * least LOW_SUN_LIGHT of luminance (its colour unchanged) until it sets, and the sky light
- * takes LOW_SUN_FILL of the horizon's glow. Both fade out with the low-sun grade.
- */
-const LOW_SUN_LIGHT = 0.22, LOW_SUN_FILL = 0.45
+/** Share of horizon radiance in the diffuse sky fill at low sun. */
+const LOW_SUN_FILL = 0.45
 /** How tightly the sunward fog glow hugs the sun's bearing: broad by day, as narrow as the sky's glow at a low sun. */
 const FOG_LOBE_DAY = 4, FOG_LOBE_LOW_SUN = 48
 /**
@@ -355,8 +350,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.glowTint.value.set(rgb[0], rgb[1], rgb[2])
     const night = nightAmount(sun[1])
     nightTint(sp, tint)
-    const nightLevel = night * Math.max(0, sp.nightBrightness) * NIGHT_LEVEL
-    sky.nightColor.value.set(tint[0] * nightLevel, tint[1] * nightLevel, tint[2] * nightLevel)
+    const diffuse = diffuseSkyLevel(sun[1], sp)
+    sky.nightColor.value.set(tint[0] * diffuse, tint[1] * diffuse, tint[2] * diffuse)
     const tw = twilightAmount(sun[1]) * TWILIGHT_LEVEL
     twilightTint(sp, tint)
     sky.twilightColor.value.set(tint[0] * tw, tint[1] * tw, tint[2] * tw)
@@ -378,9 +373,6 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     lightDirection.copy(sunDirection).multiplyScalar(moon > 0 ? -1 : 1)
     if (moon <= 0) {
       sanitizeRGB(sunlightColor(sun, sp, rgb), 1)
-      // Low sun fill: lift a near-horizon sun's light to a floor, same colour, until it sets.
-      const floor = LOW_SUN_LIGHT * lowSunGrade(sun[1]) * smoothstep(-0.04, 0.03, sun[1]), lum = luminance(rgb)
-      if (lum > 1e-6 && lum < floor) { const s = Math.min(floor / lum, 1 / Math.max(rgb[0], rgb[1], rgb[2], 1e-6)); for (let i = 0; i < 3; i++) rgb[i] *= s }
       const k = P.sunIntensity.value
       sunColor.setRGB(rgb[0] * k, rgb[1] * k, rgb[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
