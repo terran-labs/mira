@@ -9,7 +9,7 @@
  */
 import { wrapCoord } from '../../../shared/wrap'
 import type { TerrainData } from './generate'
-import { ROAD_WIDTH } from './roadConstants'
+import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 
 export const SURFACE_KINDS = [
   'dust', 'sand', 'grass', 'mud', 'snow', 'ice', 'glass', 'regolith', 'rock', 'road', 'track',
@@ -42,6 +42,8 @@ export interface SurfaceInput {
   roadDist: number
   /** True when this world's roads are made roads, false for worn tracks. */
   madeRoad: boolean
+  /** Metres to the nearest materialization/spawn pad centre, if known. */
+  padDist?: number
 }
 
 // Looks, by index into palettes.ts LOOK_NAMES.
@@ -51,6 +53,9 @@ const DESERT = 1, ALPINE = 2, ARCHIPELAGO = 3, ICE = 4, OBSIDIAN = 5, MOON = 7, 
 const BASE: readonly SurfaceKind[] = ['dust', 'sand', 'grass', 'grass', 'ice', 'glass', 'dust', 'regolith', 'mud']
 
 export function classifySurface(i: SurfaceInput): SurfaceKind {
+  if (i.padDist !== undefined && i.padDist < PAD_SURFACE_RADIUS) {
+    return i.madeRoad ? 'road' : 'track'
+  }
   // Roads are painted over everything else, snow included.
   if (i.madeRoad) {
     if (i.roadDist < ROAD_WIDTH / 2) return 'road'

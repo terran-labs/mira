@@ -25,44 +25,20 @@ afterEach(() => {
 
 const BIOMES = ['ice', 'alpine', 'badlands', 'volcanic', 'obsidian'] as const
 
-describe('natural drive-through stone and ice arches (#21)', () => {
-  it('places deterministic grounded arches clear of spawns and preserves terrainHeight / checksum', () => {
+describe('natural arches removed pending owner review (#168 Part 1)', () => {
+  it('emits zero legacy arches across worlds and preserves terrainHeight / checksum', () => {
     for (const biome of BIOMES) {
       applyPlanet(biome, 1)
       const settings = currentTerrainSettings()
       const a = sharedTerrain(1, settings)
       const b = generateTerrain(1, settings)
       expect(a.arches).toEqual(b.arches)
-      const arches = a.arches ?? []
-      expect(arches.length, biome).toBeGreaterThanOrEqual(3)
-      expect(arches.length, biome).toBeLessThanOrEqual(6)
-      if (biome === 'ice' || biome === 'alpine') {
-        expect(arches.length, biome).toBeGreaterThanOrEqual(5)
-      }
+      expect(a.arches ?? [], biome).toEqual([])
 
       const without = generateTerrain(1, settings, {
         passes: defaultPasses().filter((p) => p.name !== 'arches'),
       })
       expect(terrainChecksum(a)).toBe(terrainChecksum(without))
-
-      const s = new HeightSampler(a)
-      for (const arch of arches) {
-        expect(Number.isFinite(arch.x) && Number.isFinite(arch.y) && Number.isFinite(arch.z)).toBe(true)
-        expect(arch.halfSpan * 2).toBeGreaterThan(ROAD_WIDTH + 6)
-        expect(arch.archHeight).toBeGreaterThanOrEqual(10)
-        for (const sp of a.layout.spawns) {
-          const d = Math.hypot(wrapDelta(arch.x, sp.x, a.size), wrapDelta(arch.z, sp.z, a.size))
-          expect(d).toBeGreaterThanOrEqual(SPAWN_BLEND_RADIUS + 18)
-        }
-        if (a.monument) {
-          const md = Math.hypot(wrapDelta(arch.x, a.monument.x, a.size), wrapDelta(arch.z, a.monument.z, a.size))
-          expect(md).toBeGreaterThanOrEqual(a.monument.radius + 30)
-        }
-        const [leftP, rightP] = archPierPositions(arch)
-        expect(Math.abs(s.heightAt(leftP.x, leftP.z) - arch.footLeftY)).toBeLessThan(0.5)
-        expect(Math.abs(s.heightAt(rightP.x, rightP.z) - arch.footRightY)).toBeLessThan(0.5)
-        expect(arch.ice).toBe(biome === 'ice')
-      }
     }
   })
 
@@ -105,10 +81,13 @@ describe('natural drive-through stone and ice arches (#21)', () => {
   it('applies bounded Venturi slipstream and centering inside arch portals across speeds and wrap seams', () => {
     try {
       applyPlanet('alpine', 1)
-      const data = sharedTerrain(1, currentTerrainSettings())
-      const arch = data.arches?.[0]
-      expect(arch).toBeDefined()
-      if (!arch) return
+      const base = sharedTerrain(1, currentTerrainSettings())
+      const arch = {
+        x: 120, y: 14, z: -80, yaw: 0.45, halfSpan: 11, archHeight: 13,
+        pierRadius: 3, crownThick: 2.5, footLeftY: 14, footRightY: 14,
+        roadSpanning: false, ice: false, seed: 1,
+      }
+      const data = { ...base, arches: [arch] }
 
       const sinY = Math.sin(arch.yaw)
       const cosY = Math.cos(arch.yaw)

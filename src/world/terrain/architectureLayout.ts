@@ -1,5 +1,5 @@
 /**
- * Deterministic procedural placement of explorable secondary monolith architecture (#request):
+ * Deterministic procedural placement of explorable secondary monolith architecture (#168, #175):
  * multi-stage angular launch ramps, twin-ended spine bridges, cantilevered sky overlooks,
  * chevron drive-through arcades, and dual staggered kickers.
  *
@@ -10,7 +10,7 @@ import { defineParam } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
 import { hash2, rng, smoothstep, subSeed } from './noise'
-import { distanceToPolyline, normalize2 } from './raster'
+import { distanceToPolyline } from './raster'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
 
@@ -57,15 +57,33 @@ const PLAN_SEQUENCE: readonly ArchitectureKind[] = [
   'launch-ramp',
   'spine-ramp',
   'launch-ramp',
-  'chevron-arcade',
   'sky-overlook',
   'split-kickers',
   'launch-ramp',
-  'chevron-arcade',
-  'spine-ramp',
 ]
 
 const unit = (bits: number): number => (bits >>> 0) / 4294967296
+
+// 16 evenly spaced unit directions (22.5 degree steps) so coastal ramps aim cleanly across straits.
+const DIRS_16: readonly [number, number][] = Array.from({ length: 16 }, (_, k) => {
+  const a = (k / 16) * Math.PI * 2
+  return [Math.cos(a), Math.sin(a)]
+})
+
+const LAUNCH_RUNWAY_BACK = [10, 18, 28, 40, 54, 70] as const
+const LAUNCH_CORRIDOR_FWD = [22, 32, 44, 58, 74, 92, 112, 134, 158, 184, 210] as const
+const TWO_WAY_RUNWAY = [12, 24, 38, 56, 78] as const
+
+const nScratch = { x: 0, y: 0, z: 0 }
+
+interface PoolCandidate {
+  cx: number
+  cz: number
+  y: number
+  ny: number
+  relief: number
+  roadDist: number
+}
 
 function sampleRoadDist(data: TerrainData, x: number, z: number): number {
   const half = data.size / 2
@@ -92,6 +110,42 @@ function liquidClear(data: TerrainData, x: number, z: number, pad: number): bool
   return true
 }
 
+function poolOrCalderaBlocked(data: TerrainData, x: number, z: number, pad: number): boolean {
+  const v = data.layout.volcano
+  const lake = data.lava.lake
+  if (lake && Math.hypot(wrapDelta(x, lake.x, data.size), wrapDelta(z, lake.z, data.size)) < lake.radius + pad) return true
+  if (Math.hypot(wrapDelta(x, v.x, data.size), wrapDelta(z, v.z, data.size)) < v.calderaRadius * 1.35 + pad) return true
+  for (const p of data.lava.pools) {
+    if (Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < p.radius + pad) return true
+  }
+  return false
+}
+
+function obstacleInCorridor(
+  data: TerrainData,
+  placed: readonly ArchitecturePlacement[],
+  px: number,
+  pz: number,
+  margin: number,
+): boolean {
+  const size = data.size
+  if (data.monument) {
+    const mr = data.monument.radius + margin
+    if (Math.hypot(wrapDelta(px, data.monument.x, size), wrapDelta(pz, data.monument.z, size)) < mr) return true
+  }
+  if (data.caves) {
+    for (const c of data.caves) {
+      const cr = c.clearRadius + margin
+      if (Math.hypot(wrapDelta(px, c.x, size), wrapDelta(pz, c.z, size)) < cr) return true
+    }
+  }
+  for (const prev of placed) {
+    const pr = prev.radius + margin
+    if (Math.hypot(wrapDelta(px, prev.x, size), wrapDelta(pz, prev.z, size)) < pr) return true
+  }
+  return false
+}
+
 function footprintRelief(s: HeightSampler, x: number, z: number, y: number, r: number, wet: boolean): number {
   let worst = 0
   for (let k = 0; k < 8; k++) {
@@ -103,9 +157,188 @@ function footprintRelief(s: HeightSampler, x: number, z: number, y: number, r: n
   return worst
 }
 
+/** Check a straight drivable approach runway behind `(x, z)` along `(-dx, -dz)`. */
+function scoreApproachRunway(
+  s: HeightSampler,
+  data: TerrainData,
+  placed: readonly ArchitecturePlacement[],
+  x: number,
+  y: number,
+  z: number,
+  dx: number,
+  dz: number,
+  wet: boolean,
+  strict: boolean,
+): number {
+  const rx = -dz
+  const rz = dx
+  const maxStepGrade = strict ? 0.22 : 0.27
+  let prevD = 0
+  let prevH = y
+  let sumDev = 0
+  let count = 0
+  const heights = new Float64Array(LAUNCH_RUNWAY_BACK.length)
+
+  // Fast height & grade pass before touching normals or lateral checks.
+  for (let i = 0; i < LAUNCH_RUNWAY_BACK.length; i++) {
+    const d = LAUNCH_RUNWAY_BACK[i]
+    if (!strict && d > 54) break
+    const bx = x - dx * d
+    const bz = z - dz * d
+    const bh = s.heightAt(bx, bz)
+    if (wet && bh < (d <= 28 ? 1.6 : 1.1)) return -Infinity
+    if (d <= 20 && (Math.abs(bh - y) > 2.2 || bh > y + 1.6)) return -Infinity
+    if (bh < y - 8.5 || bh > y + 6.0) return -Infinity
+    if (Math.abs(bh - prevH) / (d - prevD) > maxStepGrade) return -Infinity
+    heights[i] = bh
+    sumDev += Math.abs(bh - y)
+    count++
+    prevD = d
+    prevH = bh
+  }
+
+  for (let i = 0; i < count; i++) {
+    const d = LAUNCH_RUNWAY_BACK[i]
+    const bx = x - dx * d
+    const bz = z - dz * d
+    const bh = heights[i]
+    if (s.normalAt(bx, bz, nScratch).y < 0.84) return -Infinity
+    if (!liquidClear(data, bx, bz, 10)) return -Infinity
+    if (d >= 18 && obstacleInCorridor(data, placed, bx, bz, 10)) return -Infinity
+    if (d === 18 || d === 40 || d === 70) {
+      for (const lat of [-6, 6]) {
+        const lh = s.heightAt(bx + rx * lat, bz + rz * lat)
+        if (wet && lh < 1.1) return -Infinity
+        if (Math.abs(lh - bh) > 2.4) return -Infinity
+      }
+    }
+  }
+
+  const avgDev = count > 0 ? sumDev / count : 0
+  return Math.max(0, 14 - avgDev * 2.2)
+}
+
+/** Check ballistic flight corridor and score meaningful launch targets/gaps (never into cliffs). */
+function evaluateLaunchForward(
+  s: HeightSampler,
+  data: TerrainData,
+  placed: readonly ArchitecturePlacement[],
+  x: number,
+  y: number,
+  z: number,
+  dx: number,
+  dz: number,
+  wet: boolean,
+  strict: boolean,
+): number {
+  const rx = -dz
+  const rz = dx
+
+  // 1. Centerline pass first: immediate reject on any close cliff wall before touching lateral samples.
+  let minGapH = Infinity
+  let waterMidCount = 0
+  let waterAllCount = 0
+  let farDryCount = 0
+  let landFarSum = 0
+  let landFarN = 0
+  const centerHeights = new Float64Array(LAUNCH_CORRIDOR_FWD.length)
+
+  for (let i = 0; i < LAUNCH_CORRIDOR_FWD.length; i++) {
+    const d = LAUNCH_CORRIDOR_FWD[i]
+    const fx = x + dx * d
+    const fz = z + dz * d
+    const fh = s.heightAt(fx, fz)
+    centerHeights[i] = fh
+    if (d <= 74) {
+      if (fh > y + 2.8) return -Infinity
+      if (fh > y + 1.2 && s.normalAt(fx, fz, nScratch).y < 0.84) return -Infinity
+    } else if (d <= 158) {
+      const dLip = d - 17
+      const arcY = y + 6.5 + dLip * 0.45 - (9.81 * dLip * dLip) / (2 * 38 * 38 * 0.82)
+      const gapNow = (y - minGapH) >= 3.0
+      if (fh > (gapNow ? Math.min(y + 8.5, arcY - 3.5) : y + 5.2)) return -Infinity
+      if (fh > y + 2.0 && s.normalAt(fx, fz, nScratch).y < 0.80) return -Infinity
+    } else {
+      const gapNow = (y - minGapH) >= 3.0
+      if (fh > (gapNow ? y + 11.0 : y + 9.0)) return -Infinity
+      if (fh > y + 4.0 && s.normalAt(fx, fz, nScratch).y < 0.78) return -Infinity
+    }
+
+    if (d <= 150 && poolOrCalderaBlocked(data, fx, fz, 8)) return -Infinity
+    if (d <= 120 && obstacleInCorridor(data, placed, fx, fz, 12)) return -Infinity
+
+    if (d <= 80 && fh < minGapH) minGapH = fh
+    if (wet && d >= 24 && d <= 120 && fh < 0.1) waterMidCount++
+    if (wet && d >= 24 && d <= 170 && fh < 0.1) waterAllCount++
+    if (d >= 65 && d <= 185 && (!wet || fh >= 1.5)) {
+      if (s.normalAt(fx, fz, nScratch).y >= 0.85) farDryCount++
+    }
+    if (d >= 112 && d <= 184) {
+      landFarSum += fh
+      landFarN++
+    }
+  }
+
+  // 2. Lateral corridor clearance (+/-11 m mid, +/-14 m far).
+  const gapDrop = Math.max(0, y - minGapH)
+  const hasGap = gapDrop >= 3.0
+  const latMid = strict ? [-11, 11] : [-9, 9]
+  const latFar = strict ? [-14, 14] : [-11, 11]
+
+  for (let i = 0; i < LAUNCH_CORRIDOR_FWD.length; i++) {
+    const d = LAUNCH_CORRIDOR_FWD[i]
+    const lats = d >= 158 ? latFar : latMid
+    for (const lat of lats) {
+      const px = x + dx * d + rx * lat
+      const pz = z + dz * d + rz * lat
+      const fh = s.heightAt(px, pz)
+      if (d <= 74) {
+        if (fh > y + 2.8) return -Infinity
+        if (fh > y + 1.2 && s.normalAt(px, pz, nScratch).y < 0.84) return -Infinity
+      } else if (d <= 158) {
+        const dLip = d - 17
+        const arcY = y + 6.5 + dLip * 0.45 - (9.81 * dLip * dLip) / (2 * 38 * 38 * 0.82)
+        if (fh > Math.min(y + 8.5, arcY - 3.5)) return -Infinity
+        if (fh > y + 5.2 && (!hasGap || s.normalAt(px, pz, nScratch).y < 0.88)) return -Infinity
+        if (fh > y + 2.0 && s.normalAt(px, pz, nScratch).y < 0.80) return -Infinity
+      } else {
+        if (fh > (hasGap ? y + 11.0 : y + 9.0)) return -Infinity
+        if (fh > y + 4.0 && s.normalAt(px, pz, nScratch).y < 0.78) return -Infinity
+      }
+    }
+  }
+
+  let targetBonus = 0
+  if (wet && waterMidCount >= 2 && farDryCount >= 2) {
+    targetBonus = 48 + Math.min(10, waterMidCount * 2)
+  } else if (gapDrop >= 3.5 && farDryCount >= 2) {
+    targetBonus = 34 + Math.min(8, (gapDrop - 3.5) * 0.8)
+  } else if (wet && waterAllCount >= 3) {
+    targetBonus = 22
+  } else if (landFarN > 0 && y - landFarSum / landFarN >= 4.0) {
+    targetBonus = 20
+  }
+
+  return targetBonus > 0 && farDryCount > 0 ? targetBonus : -Infinity
+}
+
+function clearLaunchLane(s: HeightSampler, x: number, y: number, z: number, dx: number, dz: number): boolean {
+  for (let d = 22; d <= 210; d += 2) {
+    for (const offset of [-9, -4.5, 0, 4.5, 9]) {
+      const px = x + dx * d - dz * offset
+      const pz = z + dz * d + dx * offset
+      const rise = s.heightAt(px, pz) - y
+      if (rise > (d <= 74 ? 2.8 : d <= 158 ? 8.5 : 11)) return false
+      if (rise > 2 && s.normalAt(px, pz, nScratch).y < 0.80) return false
+    }
+  }
+  return true
+}
+
 function orientationClear(
   s: HeightSampler,
   data: TerrainData,
+  placed: readonly ArchitecturePlacement[],
   x: number,
   y: number,
   z: number,
@@ -113,34 +346,78 @@ function orientationClear(
   dz: number,
   kind: ArchitectureKind,
   wet: boolean,
+  strict: boolean,
 ): number {
-  const backDist = kind === 'split-kickers' || kind === 'chevron-arcade' ? 24 : 20
-  const fwdDist = kind === 'sky-overlook' ? 28 : 30
-  const entryBack = s.heightAt(x - dx * backDist, z - dz * backDist)
-  const entryMid = s.heightAt(x - dx * (backDist * 0.55), z - dz * (backDist * 0.55))
-  const landNear = s.heightAt(x + dx * 18, z + dz * 18)
-  const landFar = s.heightAt(x + dx * fwdDist, z + dz * fwdDist)
-
-  if (wet) {
-    if (entryBack < 1.5 || entryMid < 1.8) return -Infinity
-    if (kind !== 'sky-overlook' && landFar < 0.8) return -Infinity
+  if (kind === 'launch-ramp') {
+    const approach = scoreApproachRunway(s, data, placed, x, y, z, dx, dz, wet, strict)
+    if (!Number.isFinite(approach)) return -Infinity
+    const forward = evaluateLaunchForward(s, data, placed, x, y, z, dx, dz, wet, strict)
+    if (!Number.isFinite(forward)) return -Infinity
+    return approach + forward
   }
-  // Never bury the entry under a cliff wall or steep drop.
-  if (Math.abs(entryMid - y) > 2.4 || Math.abs(entryBack - y) > 3.6) return -Infinity
-  if (entryBack > y + 2.6 || entryMid > y + 1.8) return -Infinity
-  if (!liquidClear(data, x - dx * 14, z - dz * 14, 12)) return -Infinity
 
   if (kind === 'sky-overlook') {
-    // Prefer a cantilevered view facing lower ground, canyons, or sea.
-    const drop = y - landFar
-    return drop * 0.9 - Math.abs(entryMid - y) * 1.4
+    const approach = scoreApproachRunway(s, data, placed, x, y, z, dx, dz, wet, strict)
+    if (!Number.isFinite(approach)) return -Infinity
+    const rx = -dz
+    const rz = dx
+    let dropSum = 0
+    let dropN = 0
+    for (const d of [28, 48, 74, 106, 144, 184]) {
+      for (const lat of [-10, 0, 10]) {
+        const fx = x + dx * d + rx * lat
+        const fz = z + dz * d + rz * lat
+        const fh = s.heightAt(fx, fz)
+        if (fh > y + 6.0) return -Infinity
+        if (fh > y + 2.5 && s.normalAt(fx, fz, nScratch).y < 0.80) return -Infinity
+        if (lat === 0) {
+          dropSum += y - fh
+          dropN++
+        }
+      }
+    }
+    return approach + (dropN > 0 ? (dropSum / dropN) * 0.9 : 0)
   }
-  // Ensure the far side (exit or landing corridor) isn't blocked by a rising cliff wall.
-  if (landNear > y + 4.5 || landFar > y + 7.5) return -Infinity
-  if (kind === 'chevron-arcade' || kind === 'spine-ramp' || kind === 'split-kickers') {
-    if (Math.abs(landNear - y) > 3.6 || Math.abs(landFar - y) > 5.0) return -Infinity
+
+  // Two-way structures: spine-ramp, chevron-arcade, split-kickers.
+  const rx = -dz
+  const rz = dx
+  let devSum = 0
+  let devN = 0
+  for (const sign of [-1, 1]) {
+    let prevD = 0
+    let prevH = y
+    for (const d of TWO_WAY_RUNWAY) {
+      if (!strict && d > 56) break
+      const px = x + sign * dx * d
+      const pz = z + sign * dz * d
+      const ph = s.heightAt(px, pz)
+      if (wet && ph < (d <= 24 ? 1.5 : 1.0)) return -Infinity
+      if (d <= 24 && Math.abs(ph - y) > 3.2) return -Infinity
+      if (d <= 56 && Math.abs(ph - y) > 5.0) return -Infinity
+      if (ph > y + 6.8 || ph < y - 9.0) return -Infinity
+      if (Math.abs(ph - prevH) / (d - prevD) > 0.25) return -Infinity
+      if (s.normalAt(px, pz, nScratch).y < 0.84) return -Infinity
+      if (!liquidClear(data, px, pz, 10)) return -Infinity
+      if (d >= 24 && obstacleInCorridor(data, placed, px, pz, 10)) return -Infinity
+      for (const lat of [-7, 7]) {
+        const lh = s.heightAt(px + rx * lat, pz + rz * lat)
+        if (Math.abs(lh - ph) > 2.8) return -Infinity
+      }
+      devSum += Math.abs(ph - y)
+      devN++
+      prevD = d
+      prevH = ph
+    }
+    for (const d of [96, 132]) {
+      const fx = x + sign * dx * d
+      const fz = z + sign * dz * d
+      const fh = s.heightAt(fx, fz)
+      if (fh > y + 8.5) return -Infinity
+      if (fh > y + 3.0 && s.normalAt(fx, fz, nScratch).y < 0.80) return -Infinity
+    }
   }
-  return 10 - Math.abs(entryMid - y) * 1.5 - Math.max(0, landNear - y) * 1.2
+  return 12 - (devN > 0 ? (devSum / devN) * 1.4 : 0)
 }
 
 export const architecturePass: TerrainPass = {
@@ -154,80 +431,162 @@ export const architecturePass: TerrainPass = {
     const dry = data.settings.dry > 0
     const size = data.size
     const half = size / 2
-    const targetCount = size < 1400 ? 5 : size > 3000 ? 9 : 7
+    const targetCount = size < 1400 ? 4 : size > 3000 ? 8 : 6
     const placed: ArchitecturePlacement[] = []
     const n = { x: 0, y: 0, z: 0 }
 
-    const pool: [number, number][] = []
-    // Near Spawn Pad 0 ring first so players always have a signature angular ramp nearby to discover.
-    const pad0 = L.spawns[0]
-    for (let k = 0; k < 180; k++) {
-      const a = next() * Math.PI * 2
-      const r = 135 + next() * 255
-      pool.push([wrapCoord(pad0.x + Math.cos(a) * r, size), wrapCoord(pad0.z + Math.sin(a) * r, size)])
-    }
-    const grid = 34
+    const rawPool: [number, number][] = []
+    const grid = 40
     for (let gx = 0; gx < grid; gx++) {
       for (let gz = 0; gz < grid; gz++) {
         const cx = -half + ((gx + next()) / grid) * size
         const cz = -half + ((gz + next()) / grid) * size
-        pool.push([wrapCoord(cx, size), wrapCoord(cz, size)])
+        rawPool.push([wrapCoord(cx, size), wrapCoord(cz, size)])
       }
     }
-    for (const isle of L.isles) {
-      for (let k = 0; k < 10; k++) {
-        const [dx, dz] = normalize2(next() * 2 - 1, next() * 2 - 1)
-        const rr = isle.radius * (0.1 + next() * 0.6)
-        pool.push([wrapCoord(isle.x + dx * rr, size), wrapCoord(isle.z + dz * rr, size)])
+    if (!dry) {
+      for (const isle of L.isles) {
+        for (let k = 0; k < 20; k++) {
+          const a = (k / 20) * Math.PI * 2 + next() * 0.25
+          const rr = isle.radius * (0.52 + next() * 0.42)
+          rawPool.push([wrapCoord(isle.x + Math.cos(a) * rr, size), wrapCoord(isle.z + Math.sin(a) * rr, size)])
+        }
+      }
+      for (let k = 0; k < 32; k++) {
+        const a = (k / 32) * Math.PI * 2 + next() * 0.12
+        const ux = Math.cos(a)
+        const uz = Math.sin(a)
+        let added = 0
+        for (let r = L.islandRadius * 0.58; r <= L.islandRadius * 1.15 && added < 4; r += 26) {
+          const cx = wrapCoord(ux * r, size)
+          const cz = wrapCoord(uz * r, size)
+          const h = s.heightAt(cx, cz)
+          if (h < 2.2 || h > 22) continue
+          const outH = s.heightAt(cx + ux * 45, cz + uz * 45)
+          if (outH < 0.6) {
+            rawPool.push([cx, cz])
+            added++
+          }
+        }
       }
     }
-
-    const dirs: [number, number][] = []
-    const C45 = 0.7071067811865476
-    let ux = 1, uz = 0
-    for (let k = 0; k < 8; k++) {
-      dirs.push([ux, uz])
-      const nx = ux * C45 - uz * C45
-      uz = ux * C45 + uz * C45
-      ux = nx
+    for (const pk of L.peaks) {
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2 + next() * 0.3
+        const rr = pk.radius * (0.85 + next() * 0.5)
+        rawPool.push([wrapCoord(pk.x + Math.cos(a) * rr, size), wrapCoord(pk.z + Math.sin(a) * rr, size)])
+      }
+    }
+    const v = L.volcano
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * Math.PI * 2 + next() * 0.15
+      const rr = v.radius * (1 + v.gentleStretch * 0.5) + 45 + next() * 85
+      rawPool.push([wrapCoord(v.x + Math.cos(a) * rr, size), wrapCoord(v.z + Math.sin(a) * rr, size)])
     }
 
     const mon = data.monument
     const caves = data.caves ?? []
     const arches = data.arches ?? []
+    const pad0 = L.spawns[0]
+    const spawnPadMargin = size < 1400 ? 55 : 110
+    const spawnClusterRadius = size < 1400 ? 270 : 425
+    const minBaseRadius = 19
 
-    const clearsAll = (
-      cx: number,
-      cz: number,
+    const roadBoxes = data.roads.map((road) => {
+      let minX = Infinity
+      let maxX = -Infinity
+      let minZ = Infinity
+      let maxZ = -Infinity
+      for (const p of road.points) {
+        if (p.x < minX) minX = p.x
+        if (p.x > maxX) maxX = p.x
+        if (p.z < minZ) minZ = p.z
+        if (p.z > maxZ) maxZ = p.z
+      }
+      return { road, minX, maxX, minZ, maxZ }
+    })
+
+    const exactRoadDist = (cx: number, cz: number, cap: number): number => {
+      const rd = sampleRoadDist(data, cx, cz)
+      if (rd < 22) return rd
+      let best = Infinity
+      for (let r = 0; r < roadBoxes.length; r++) {
+        const rb = roadBoxes[r]
+        if (cx < rb.minX - cap || cx > rb.maxX + cap || cz < rb.minZ - cap || cz > rb.maxZ + cap) continue
+        const d = distanceToPolyline(rb.road.points, rb.road.closed, cx, cz)
+        if (d < best) best = d
+      }
+      return best
+    }
+
+    // Pre-filter candidates once so slots only inspect valid land footprints.
+    const candidates: PoolCandidate[] = []
+    const preRoadMin = ROAD_FLAT_HALF + minBaseRadius + 6
+    for (let i = 0; i < rawPool.length; i++) {
+      const [cx, cz] = rawPool[i]
+      if (sampleRoadDist(data, cx, cz) < 22) continue
+      const y = s.heightAt(cx, cz)
+      if (!dry && y < 2.2) continue
+      const ny = s.normalAt(cx, cz, n).y
+      if (ny < 0.85) continue
+      let blocked = false
+      for (const sp of L.spawns) {
+        const minR = SPAWN_BLEND_RADIUS + minBaseRadius + spawnPadMargin
+        const dx = wrapDelta(cx, sp.x, size), dz = wrapDelta(cz, sp.z, size)
+        if (dx * dx + dz * dz < minR * minR) { blocked = true; break }
+      }
+      if (blocked) continue
+      if (!liquidClear(data, cx, cz, minBaseRadius + 14)) continue
+      if (mon) {
+        const mr = mon.radius + minBaseRadius + 34
+        const dx = wrapDelta(cx, mon.x, size), dz = wrapDelta(cz, mon.z, size)
+        if (dx * dx + dz * dz < mr * mr) continue
+      }
+      for (const c of caves) {
+        const cr = c.clearRadius + minBaseRadius + 22
+        const dx = wrapDelta(cx, c.x, size), dz = wrapDelta(cz, c.z, size)
+        if (dx * dx + dz * dz < cr * cr) { blocked = true; break }
+      }
+      if (blocked) continue
+      for (const a of arches) {
+        const ar = a.halfSpan + a.pierRadius + minBaseRadius + 24
+        const dx = wrapDelta(cx, a.x, size), dz = wrapDelta(cz, a.z, size)
+        if (dx * dx + dz * dz < ar * ar) { blocked = true; break }
+      }
+      if (blocked) continue
+      const relief = footprintRelief(s, cx, cz, y, 15.5, !dry)
+      if (relief > 4.8) continue
+      const roadDist = exactRoadDist(cx, cz, 56)
+      if (roadDist < preRoadMin) continue
+      candidates.push({ cx, cz, y, ny, relief, roadDist })
+    }
+
+    const clearsDynamic = (
+      cand: PoolCandidate,
       radius: number,
       roadMargin: number,
       spacing: number,
     ): boolean => {
-      for (const sp of L.spawns) {
-        const minR = SPAWN_BLEND_RADIUS + radius + 16
-        const dx = wrapDelta(cx, sp.x, size), dz = wrapDelta(cz, sp.z, size)
-        if (dx * dx + dz * dz < minR * minR) return false
-      }
+      const { cx, cz, roadDist } = cand
       const roadMin = ROAD_FLAT_HALF + radius + roadMargin
-      if (sampleRoadDist(data, cx, cz) < roadMin) return false
-      for (const road of data.roads) {
-        if (distanceToPolyline(road.points, road.closed, cx, cz) < roadMin) return false
+      if (roadDist < roadMin) return false
+      for (const sp of L.spawns) {
+        const minR = SPAWN_BLEND_RADIUS + radius + spawnPadMargin
+        const dx = wrapDelta(cx, sp.x, size), dz = wrapDelta(cz, sp.z, size)
+        const d2 = dx * dx + dz * dz
+        if (d2 < minR * minR) return false
+        if (d2 < spawnClusterRadius * spawnClusterRadius) {
+          for (const prev of placed) {
+            const pdx = wrapDelta(prev.x, sp.x, size), pdz = wrapDelta(prev.z, sp.z, size)
+            if (pdx * pdx + pdz * pdz < spawnClusterRadius * spawnClusterRadius) return false
+          }
+        }
       }
       if (!liquidClear(data, cx, cz, radius + 14)) return false
       if (mon) {
         const mr = mon.radius + radius + 34
         const dx = wrapDelta(cx, mon.x, size), dz = wrapDelta(cz, mon.z, size)
         if (dx * dx + dz * dz < mr * mr) return false
-      }
-      for (const c of caves) {
-        const cr = c.clearRadius + radius + 22
-        const dx = wrapDelta(cx, c.x, size), dz = wrapDelta(cz, c.z, size)
-        if (dx * dx + dz * dz < cr * cr) return false
-      }
-      for (const a of arches) {
-        const ar = a.halfSpan + a.pierRadius + radius + 24
-        const dx = wrapDelta(cx, a.x, size), dz = wrapDelta(cz, a.z, size)
-        if (dx * dx + dz * dz < ar * ar) return false
       }
       for (const prev of placed) {
         const dx = wrapDelta(cx, prev.x, size), dz = wrapDelta(cz, prev.z, size)
@@ -244,49 +603,43 @@ export const architecturePass: TerrainPass = {
       const baseR = ARCH_FOOTPRINT_RADIUS[kind]
       const scale = 0.94 + unit(hash2(slotIdx, seed, 907)) * 0.14
       const radius = Math.round(baseR * scale)
-      const minNy = strict ? 0.90 : 0.84
-      const maxRelief = (kind === 'sky-overlook' ? (strict ? 3.8 : 5.0) : (strict ? 2.6 : 3.6))
+      const minNy = strict ? 0.90 : 0.85
+      const maxRelief = kind === 'sky-overlook' ? (strict ? 3.8 : 4.8) : (strict ? 2.5 : 3.4)
       const roadMargin = strict ? 10 : 6
-      const spacing = strict ? 125 : 95
-      const nearPad0Only = slotIdx === 0 && kind === 'launch-ramp' && strict
+      const spacing = strict ? (size < 1400 ? 150 : 240) : (size < 1400 ? 115 : 175)
 
       let bestScore = -Infinity
       let best: ArchitecturePlacement | null = null
-      const startPool = nearPad0Only ? 0 : 180
-      const endPool = nearPad0Only ? 180 : pool.length
 
-      for (let i = startPool; i < endPool; i++) {
-        const [cx, cz] = pool[i]
-        const y = s.heightAt(cx, cz)
-        if (!dry && y < 2.2) continue
-        if (s.normalAt(cx, cz, n).y < minNy) continue
-        if (!clearsAll(cx, cz, radius, roadMargin, spacing)) continue
-        const relief = footprintRelief(s, cx, cz, y, baseR * 0.72, !dry)
-        if (relief > maxRelief) continue
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i]
+        if (c.ny < minNy || c.relief > maxRelief) continue
+        if (!clearsDynamic(c, radius, roadMargin, spacing)) continue
 
         let bestDir: [number, number] | null = null
         let bestOrient = -Infinity
-        const rotOffset = hash2(i, slotIdx, seed) & 7
-        for (let k = 0; k < 8; k++) {
-          const d = dirs[(k + rotOffset) & 7]
-          const sc = orientationClear(s, data, cx, y, cz, d[0], d[1], kind, !dry)
-          if (sc > bestOrient) { bestOrient = sc; bestDir = d }
+        const rotOffset = hash2(i, slotIdx, seed) & 15
+        for (let k = 0; k < DIRS_16.length; k++) {
+          const d = DIRS_16[(k + rotOffset) & 15]
+          const sc = orientationClear(s, data, placed, c.cx, c.y, c.cz, d[0], d[1], kind, !dry, strict)
+          if (sc > bestOrient && (kind !== 'launch-ramp' || clearLaunchLane(s, c.cx, c.y, c.cz, d[0], d[1]))) {
+            bestOrient = sc
+            bestDir = d
+          }
         }
         if (!bestDir || !Number.isFinite(bestOrient)) continue
 
-        const d0 = Math.hypot(wrapDelta(cx, pad0.x, size), wrapDelta(cz, pad0.z, size))
-        const proxBonus = slotIdx === 0
-          ? smoothstep(420, 180, d0) * 8
-          : (slotIdx === 1 ? smoothstep(560, 220, d0) * 3 : 0)
-        const flatBonus = (n.y - minNy) * 20
-        const jitter = unit(hash2(i, seed, 919 + slotIdx)) * 3.5
-        const score = bestOrient + proxBonus + flatBonus + jitter
+        const d0 = Math.hypot(wrapDelta(c.cx, pad0.x, size), wrapDelta(c.cz, pad0.z, size))
+        const discoverBonus = slotIdx === 0 ? smoothstep(750, 280, d0) * 4 : 0
+        const flatBonus = (c.ny - minNy) * 18
+        const jitter = unit(hash2(i, seed, 919 + slotIdx)) * 3.0
+        const score = bestOrient + discoverBonus + flatBonus + jitter
         if (score > bestScore) {
           bestScore = score
           best = {
-            x: cx,
-            y,
-            z: cz,
+            x: c.cx,
+            y: c.y,
+            z: c.cz,
             dirX: bestDir[0],
             dirZ: bestDir[1],
             kind,

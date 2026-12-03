@@ -15,9 +15,10 @@ import { applyCurve, overHorizon } from '../curve'
 import { seaLevel } from '../seaLevel'
 import { registerAcrossWater } from '../water/acrossSurface'
 import type { HeightSampler } from './sampler'
+import { PAD_DECK_RADIUS } from './roadConstants'
 import { materializationPointOf } from './spawn'
 
-const PAD_OUTER_RADIUS = 6.8
+const PAD_OUTER_RADIUS = PAD_DECK_RADIUS
 const MOTE_COUNT = 18
 
 function hash(i: number): number {

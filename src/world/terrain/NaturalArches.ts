@@ -220,7 +220,10 @@ export class NaturalArches implements System {
   rebuild(): void {
     this.clear()
     const arches = this.sampler.data.arches ?? []
-    if (!arches.length) return
+    if (!arches.length) {
+      this.group.visible = false
+      return
+    }
 
     this.enabled = Boolean(worldArches.value)
     this.group.visible = this.enabled
