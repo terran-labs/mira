@@ -68,6 +68,22 @@ export interface LoftOptions {
   creases?: readonly number[]
   /** Overrides the rings' paint: per vertex (ring, k) when smooth, per facet when flat. */
   paint?: (ring: number, seg: number) => Paint | undefined
+  /** What the living glow reads (bioGlow.ts). Each family of formation gives the fields its own meaning. */
+  bio?: BioCoords
+}
+
+export interface BioCoords {
+  /** Ring `ring`'s place along the organ. Left out: 0 at the first ring to 1 at the last. */
+  along?: (ring: number) => number
+  /** 0..1 of a cycle this organ runs behind the rest of its colony. */
+  organ?: number
+  /** Polyp corals: 1 lit by polyps, 0 by whole tissue. Minerals: 0 a crystal, 1 a chimney. */
+  style?: number
+  /**
+   * A mushroom's cap: the second and fourth floats become the vertex's place in this plane
+   * (along `u` and `v` from `o`) instead of the way round and the style. See `FungalInputs.capX`.
+   */
+  plane?: { o: V3; u: V3; v: V3 }
 }
 
 export interface SolidMesh {
@@ -76,6 +92,8 @@ export interface SolidMesh {
   color: Float32Array
   /** Two floats a vertex: glow, gloss. */
   surf: Float32Array
+  /** Four floats a vertex: along the organ, round it (0..1), the organ's delay, its style; a mushroom cap differs. See `BioCoords`. */
+  bio: Float32Array
   /** Vertex ranges [start, end) of each closed solid, in pairs. */
   parts: Uint32Array
   /** Convex point sets (x, y, z triples) that wrap the solid for the physics. */
@@ -89,15 +107,21 @@ export class SolidBuilder {
   private readonly nor: number[] = []
   private readonly col: number[] = []
   private readonly surf: number[] = []
+  private readonly bio: number[] = []
+  /** The cap plane of the loft being written, if it has one (`BioCoords.plane`). */
+  private plane: BioCoords['plane']
   private readonly parts: number[] = []
   readonly hulls: Float32Array[] = []
   private top = -Infinity
 
-  private vert(p: V3, n: V3, c: RGB, glow: number, gloss: number): void {
+  private vert(p: V3, n: V3, c: RGB, glow: number, gloss: number, along: number, around: number, organ: number, style: number): void {
     this.pos.push(p[0], p[1], p[2])
     this.nor.push(n[0], n[1], n[2])
     this.col.push(c[0], c[1], c[2])
     this.surf.push(glow, gloss)
+    const pl = this.plane
+    if (pl) this.bio.push(along, dot(sub(p, pl.o), pl.u), organ, dot(sub(p, pl.o), pl.v))
+    else this.bio.push(along, around, organ, style)
     if (p[1] > this.top) this.top = p[1]
   }
 
@@ -120,6 +144,9 @@ export class SolidBuilder {
       const g = rings[i], over = opt.paint?.(i, k)
       return { c: over?.c ?? g.c, glow: over?.glow ?? g.glow ?? 0, gloss: over?.gloss ?? g.gloss ?? 0 }
     }
+    const alongAt = (i: number): number => opt.bio?.along?.(i) ?? (n > 1 ? i / (n - 1) : 0)
+    const organ = opt.bio?.organ ?? 0, style = opt.bio?.style ?? 0
+    this.plane = opt.bio?.plane
     const faceNormal = (a: V3, b: V3, c: V3): V3 => cross(sub(b, a), sub(c, a))
     const spans = opt.loop ? n : n - 1
     // Smooth normals: each vertex takes the area-weighted sum of the faces round it. A ring
@@ -151,7 +178,9 @@ export class SolidBuilder {
         const facet = opt.flat ? paintAt(i, k) : null
         for (const w of tri) {
           const paint = facet ?? paintAt((w / seg) | 0, w % seg)
-          this.vert(P[w], f ?? unit(sumFor(w, i)), paint.c, paint.glow, paint.gloss)
+          // Round the ring without the jump back to 0: the last quad ends at 1.
+          const round = w % seg === 0 && k === seg - 1 ? 1 : (w % seg) / seg
+          this.vert(P[w], f ?? unit(sumFor(w, i)), paint.c, paint.glow, paint.gloss, alongAt((w / seg) | 0), round, organ, style)
         }
       }
     }
@@ -163,9 +192,10 @@ export class SolidBuilder {
         const paint = paintAt(i, 0)
         for (let k = 0; k < seg; k++) {
           const p = P[i * seg + k], q = P[i * seg + ((k + 1) % seg)]
-          this.vert(g.o, nn, paint.c, paint.glow, paint.gloss)
-          this.vert(end ? p : q, nn, paint.c, paint.glow, paint.gloss)
-          this.vert(end ? q : p, nn, paint.c, paint.glow, paint.gloss)
+          const at = alongAt(i), kp = k / seg, kq = (k + 1) / seg
+          this.vert(g.o, nn, paint.c, paint.glow, paint.gloss, at, (k + 0.5) / seg, organ, style)
+          this.vert(end ? p : q, nn, paint.c, paint.glow, paint.gloss, at, end ? kp : kq, organ, style)
+          this.vert(end ? q : p, nn, paint.c, paint.glow, paint.gloss, at, end ? kq : kp, organ, style)
         }
       }
       if (opt.capStart !== false) cap(0, false)
@@ -189,6 +219,7 @@ export class SolidBuilder {
       normal: new Float32Array(this.nor),
       color: new Float32Array(this.col),
       surf: new Float32Array(this.surf),
+      bio: new Float32Array(this.bio),
       parts: new Uint32Array(this.parts),
       hulls: this.hulls,
       top: this.top,
@@ -296,6 +327,17 @@ export const REEF_KIND = {
 export const REEF_KIND_COUNT = 12
 /** Kinds drawn in rock; the rest are coral, mushrooms, crystals, anemones, and chimneys with living glow. */
 export const reefKindIsRock = (kind: number): boolean => kind === REEF_KIND.rockSpire || kind === REEF_KIND.boulderCluster
+
+/**
+ * Which light a kind carries (bioGlow.ts): rock has none, a mushroom glows from its gills, a
+ * crystal or chimney from inside the stone, and every coral and anemone from its polyps.
+ */
+export type ReefFamily = 'rock' | 'polyp' | 'fungal' | 'mineral'
+export const reefKindFamily = (kind: number): ReefFamily =>
+  reefKindIsRock(kind) ? 'rock'
+    : kind === REEF_KIND.seaMushroom ? 'fungal'
+      : kind === REEF_KIND.crystalCluster || kind === REEF_KIND.hydroChimney ? 'mineral'
+        : 'polyp'
 
 /** Tallest point of each kind above the seabed, metres before scale. Layout keeps it under the sea. */
 export const REEF_KIND_HEIGHT: readonly number[] = [10.2, 3.2, 3.4, 4.8, 4.6, 11.8, 3.9, 2.0, 4.6, 3.0, 5.8, 6.4]
@@ -523,7 +565,7 @@ function boulderCluster(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
  * One coral table: a flared buttress stem that expands into a scalloped dished plate with a
  * thick rolled rim. The profile ends in the dish, so the top is a recessed face, not an open hole.
  */
-function plate(b: SolidBuilder, d: Dice, origin: V3, k: number, cols: readonly [RGB, RGB, RGB, RGB], axis: V3 = [0, 1, 0], stem = 2.4): Ring[] {
+function plate(b: SolidBuilder, d: Dice, origin: V3, k: number, cols: readonly [RGB, RGB, RGB, RGB], axis: V3 = [0, 1, 0], stem = 2.4, organ = 0): Ring[] {
   const [stemC, shelf, rim, dish] = cols
   const f = frameFor(axis, [0, 0, 1])
   const profile: LathePoint[] = [
@@ -531,12 +573,12 @@ function plate(b: SolidBuilder, d: Dice, origin: V3, k: number, cols: readonly [
     { r: 0.50 * k, y: -stem * 0.58 * k, c: stemC },
     { r: 0.42 * k, y: -stem * 0.28 * k, c: mixc(stemC, shelf, 0.25) },
     { r: 0.52 * k, y: -0.38 * k, c: mixc(stemC, shelf, 0.55) },
-    { r: 1.15 * k, y: -0.14 * k, c: shelf },
-    { r: 2.02 * k, y: -0.02 * k, c: shelf },
-    { r: 2.28 * k, y: 0.06 * k, c: rim, glow: 0.34 },
-    { r: 2.22 * k, y: 0.16 * k, c: rim, glow: 0.52 },
-    { r: 1.92 * k, y: 0.15 * k, c: mixc(rim, dish, 0.5), glow: 0.18 },
-    { r: 1.0 * k, y: 0.06 * k, c: dish },
+    { r: 1.15 * k, y: -0.14 * k, c: shelf, glow: 0.06 },
+    { r: 2.02 * k, y: -0.02 * k, c: shelf, glow: 0.3 },
+    { r: 2.28 * k, y: 0.06 * k, c: rim, glow: 0.62 },
+    { r: 2.22 * k, y: 0.16 * k, c: rim, glow: 0.7 },
+    { r: 1.92 * k, y: 0.15 * k, c: mixc(rim, dish, 0.5), glow: 0.42 },
+    { r: 1.0 * k, y: 0.06 * k, c: dish, glow: 0.12 },
     { r: 0.3 * k, y: 0.02 * k, c: dish },
   ]
   const rings = lathe(profile, origin, f.u, f.v)
@@ -544,6 +586,8 @@ function plate(b: SolidBuilder, d: Dice, origin: V3, k: number, cols: readonly [
   b.loft(rings, 24, {
     // The lower root stays broad; the plate edge ruffles into organic scalloped coral lobes.
     radial: (a, i) => (i < 3 ? 1 : 1 + 0.08 * Math.cos(lobes * a + p1) + 0.04 * Math.cos(11 * a + p2) + 0.025 * Math.cos(19 * a + p1) + (i === 5 ? 0.03 * Math.cos(24 * a) : 0)),
+    // Polyps crowd the plate's edge; a ripple climbs the stem and spreads to the rim.
+    bio: { style: 1, organ },
   })
   return rings
 }
@@ -552,8 +596,8 @@ function plate(b: SolidBuilder, d: Dice, origin: V3, k: number, cols: readonly [
 function tableCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
   const a = d.f(0, TAU)
   const low = plate(b, d, [0, 1.75, 0], 1, pal.table, [d.f(-0.07, 0.07), 1, d.f(-0.07, 0.07)], 4.95)
-  const high = plate(b, d, [Math.cos(a) * 1.05, 2.85, Math.sin(a) * 1.05], 0.68, pal.table, [Math.cos(a) * 0.12, 1, Math.sin(a) * 0.12], 8.9)
-  const small = plate(b, d, [Math.cos(a + 2.3) * 1.1, 1.05, Math.sin(a + 2.3) * 1.1], 0.54, pal.table, [Math.cos(a + 2.3) * 0.15, 1, Math.sin(a + 2.3) * 0.15], 7.9)
+  const high = plate(b, d, [Math.cos(a) * 1.05, 2.85, Math.sin(a) * 1.05], 0.68, pal.table, [Math.cos(a) * 0.12, 1, Math.sin(a) * 0.12], 8.9, 0.1)
+  const small = plate(b, d, [Math.cos(a + 2.3) * 1.1, 1.05, Math.sin(a + 2.3) * 1.1], 0.54, pal.table, [Math.cos(a + 2.3) * 0.15, 1, Math.sin(a + 2.3) * 0.15], 7.9, 0.2)
   for (const p of [low, high, small]) {
     b.hull([...ringPoints(p[1], 6, 1.1), ...ringPoints(p[3], 8), ...ringPoints(p[6], 10), ...ringPoints(p[7], 10)])
   }
@@ -562,6 +606,7 @@ function tableCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
 /** Branching staghorn coral: smooth embedded crotches and blunt bioluminescent polyp tips. */
 function staghornCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
   const [root, mid, tip] = pal.stag
+  let branch = 0
   const grow = (p0: V3, dir: V3, len: number, r0: number, level: number): void => {
     const last = level === 2
     const lift: V3 = [0, len * 0.28, 0]
@@ -576,10 +621,12 @@ function staghornCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
       return {
         r: rad,
         c: level === 0 ? mixc(root, mid, t) : mixc(mid, tip, last ? Math.min(1, t * 1.15) : t * 0.45),
-        glow: last ? 0.68 * Math.min(1, t * t * 1.2) : 0.12 * t,
+        glow: last ? 0.1 + 0.7 * Math.min(1, t * t * 1.2) : 0.04 + 0.1 * t,
       }
     })
-    b.loft(rings, level === 0 ? 10 : 8)
+    // A ripple climbs trunk, limb, then tip; each branch a shade late, so the tips do not flash as one.
+    const delay = ((branch++ * 0.618) % 1) * 0.08
+    b.loft(rings, level === 0 ? 10 : 8, { bio: { along: i => (level + i / (pts.length - 1)) / 3, organ: delay, style: 0.85 } })
     if (last) return
     const f = frameFor(out, [0, 1, 0])
     const kids = level === 0 ? 3 : 2
@@ -620,7 +667,11 @@ function trumpet(b: SolidBuilder, d: Dice, base: V3, top: V3, r0: number, cols: 
     at(4, 0, outer[4].r * 0.7, throat, 0.75),
     at(3, 0, outer[3].r * 0.62, throat, 0.95),
   ]
-  b.loft(rings, 20, { radial: (a, i) => (i <= 7 ? 1 + (0.045 + 0.013 * i) * Math.cos(flutes * a + phase) : 1) })
+  b.loft(rings, 20, {
+    radial: (a, i) => (i <= 7 ? 1 + (0.045 + 0.013 * i) * Math.cos(flutes * a + phase) : 1),
+    // The throat glows whole; a ripple climbs the wall, rolls over the lip and goes down inside.
+    bio: { style: 0.25, organ: (phase / TAU) * 0.3 },
+  })
   return rings
 }
 
@@ -668,11 +719,13 @@ function coralArch(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
     return {
       r: (2.25 - 1.0 * s) * (1 + 0.1 * Math.sin(i * 1.7 + p1)),
       c: s < 0.5 ? mixc(rock, crust, s * 2) : mixc(crust, crown, (s - 0.5) * 2),
-      glow: 0.16 * s,
+      glow: 0.08 + 0.3 * s,
     }
   }, 1, [0, 0, 1])
   b.loft(rings, 14, {
     radial: (a, i) => 1 + 0.16 * Math.cos(3 * a + p2 + i * 0.9) + 0.1 * Math.cos(5 * a - p1 - i * 1.7) + 0.08 * (hashUnit(i, Math.round(a * 4), 11) - 0.5),
+    // Both feet to the crown.
+    bio: { along: i => Math.sin((i / n) * Math.PI), style: 1 },
   })
   for (let i = 0; i < n; i += 2) b.hull([...ringPoints(rings[i], 6, 1.05), ...ringPoints(rings[i + 1], 6, 1.05), ...ringPoints(rings[i + 2], 6, 1.05)])
   // Growth on the crown and shoulders: tables on the outside of the curve, trumpets on top.
@@ -714,7 +767,8 @@ function fanCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
       c: mixc(c0, c1, t),
       glow: g0 + (g1 - g0) * t,
     }), 0.48, ref)
-    b.loft(rings, seg)
+    // By height, so a ripple rises through the whole fan and not branch by branch.
+    b.loft(rings, seg, { bio: { along: i => Math.max(0, Math.min(1, (rings[i].o[1] + 0.35) / 3.9)), style: 0.9 } })
   }
   const fans = d.i(2, 3)
   const turn = d.f(0, TAU)
@@ -780,8 +834,10 @@ function brainDome(b: SolidBuilder, d: Dice, c: V3, rx: number, ry: number, rz: 
       if (i === n - 1) return { c: crest, glow: 0.22 }
       const rg = ridgeAt((k / seg) * TAU, i)
       const t = i / (n - 1)
-      return { c: mixc(valley, crest, rg), glow: 0.28 * rg * (0.25 + 0.75 * t) }
+      return { c: mixc(valley, crest, rg), glow: 0.34 * rg * (0.25 + 0.75 * t) }
     },
+    // Polyps along the ridges, over a faint glow of the ridge itself.
+    bio: { style: 0.6 },
   })
   return rings
 }
@@ -804,7 +860,12 @@ function brainCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
 function seaMushroom(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
   const [stemC, capC, rimC, gillC] = pal.mushroom
   const seg = 20
+  let caps = 0
+  /** The cap's rings by zone: gills at the stem, mid gill, gills at the edge, rim, shoulder, upper cap, crown. */
+  const CAP_ZONE = [1, 1.5, 2, 3, 4, 4.5, 5]
   const growShroom = (ox: number, oz: number, h: number, leanX: number, leanZ: number, capR: number, stemR: number, isMain: boolean): void => {
+    // Each cap breathes a third of a cycle after the last.
+    const capDelay = (caps++ * 0.37) % 1
     const foot: V3 = [ox, -1.8, oz]
     const neck: V3 = [ox + leanX, h - 0.55 * capR, oz + leanZ]
     const mid = add(lerp3(foot, neck, 0.5), [leanZ * 0.25, 0.1, -leanX * 0.25] as V3)
@@ -812,9 +873,9 @@ function seaMushroom(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
     const stemRings = pathRings(stemPts, t => ({
       r: stemR * (1.28 - 0.55 * Math.sin(t * Math.PI * 0.75) + 0.14 * t * t),
       c: mixc(stemC, gillC, t * 0.35),
-      glow: t > 0.72 ? (t - 0.72) * 0.55 : 0.04 * t,
     }))
-    b.loft(stemRings, 12, { creases: [0, 6] })
+    // Zone 0 at the foot, rising short of the gills' 1 at the neck (`FungalInputs.zone`).
+    b.loft(stemRings, 12, { creases: [0, 6], bio: { along: i => 0.65 * (i / 6) ** 2, organ: capDelay } })
     b.hull([...ringPoints(stemRings[0], 6, 1.06), ...ringPoints(stemRings[3], 6, 1.06), ...ringPoints(stemRings[6], 6, 1.08)])
 
     // Umbrella cap centered slightly below the neck top so stem and cap intersect solidly.
@@ -822,13 +883,13 @@ function seaMushroom(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
     const f = frameFor(capAxis, [0, 0, 1])
     const origin: V3 = add(neck, mul(capAxis, -0.08 * capR))
     const profile: LathePoint[] = [
-      { r: stemR * 0.65, y: 0.02 * capR, c: gillC, glow: 0.7 },
-      { r: capR * 0.62, y: 0.05 * capR, c: mixc(gillC, capC, 0.2), glow: 0.88 },
-      { r: capR * 0.96, y: 0.08 * capR, c: mixc(gillC, rimC, 0.55), glow: 0.95 },
-      { r: capR * 1.02, y: 0.22 * capR, c: rimC, glow: 0.85 },
-      { r: capR * 0.84, y: 0.42 * capR, c: mixc(capC, rimC, 0.45), glow: 0.36 },
-      { r: capR * 0.52, y: 0.60 * capR, c: capC, glow: 0.16 },
-      { r: capR * 0.18, y: 0.70 * capR, c: mixc(capC, rimC, 0.25), glow: 0.42 },
+      { r: stemR * 0.65, y: 0.02 * capR, c: gillC },
+      { r: capR * 0.62, y: 0.05 * capR, c: mixc(gillC, capC, 0.2) },
+      { r: capR * 0.96, y: 0.08 * capR, c: mixc(gillC, rimC, 0.55) },
+      { r: capR * 1.02, y: 0.22 * capR, c: rimC },
+      { r: capR * 0.84, y: 0.42 * capR, c: mixc(capC, rimC, 0.45), glow: 0.06 },
+      { r: capR * 0.52, y: 0.60 * capR, c: capC, glow: 0.06 },
+      { r: capR * 0.18, y: 0.70 * capR, c: mixc(capC, rimC, 0.25), glow: 0.2 },
     ]
     const capRings = lathe(profile, origin, f.u, f.v)
     const p1 = d.f(0, TAU), p2 = d.f(0, TAU), lobes = d.i(6, 9)
@@ -837,11 +898,11 @@ function seaMushroom(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
       radial: (a, i) => (i === 0 ? 1 : 1 + 0.065 * Math.cos(lobes * a + p1) + 0.03 * Math.cos(13 * a + p2)),
       paint: (i, k) => {
         const spot = 0.5 + 0.5 * Math.sin(k * 2.5 + i * 2.1 + p1) * Math.cos(k * 1.7 - i * 1.4 + p2)
-        if (i === 1) return { c: k % 2 === 0 ? gillC : mixc(gillC, capC, 0.45), glow: k % 2 === 0 ? 0.98 : 0.45 }
-        if (i === 2 || i === 3) return { c: mixc(rimC, gillC, 0.3), glow: 0.88 }
-        if (i >= 4 && spot > 0.72) return { c: rimC, glow: 0.82 }
+        // The gills and rim are drawn by the glow from the zone; here glow marks only the cap's freckles.
+        if (i >= 4 && spot > 0.72) return { c: rimC, glow: 0.85 }
         return undefined
       },
+      bio: { along: i => CAP_ZONE[i], organ: capDelay, plane: { o: origin, u: f.u, v: f.v } },
     })
     b.hull([
       ...ringPoints(capRings[1], isMain ? 10 : 8, 1.04),
@@ -877,10 +938,11 @@ function anemoneCrown(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
       return {
         r: Math.max(0.055, r0 * (last ? 0.5 : tipSwelling)),
         c: t < 0.55 ? mixc(baseC, stalkC, t / 0.55) : mixc(stalkC, bulbC, (t - 0.55) / 0.45),
-        glow: t > 0.62 ? (t - 0.62) * 2.5 : 0.08 * t,
+        glow: t > 0.62 ? 0.25 + (t - 0.62) * 1.9 : 0.1 + 0.24 * t,
       }
     })
-    b.loft(rings, 8)
+    // The arms take turns round the crown: a pulse climbs each one a moment after its neighbour.
+    b.loft(rings, 8, { bio: { organ: (((a / TAU) % 1) + 1) % 1, style: 0 } })
   }
   const outerN = 9
   const turn = d.f(0, TAU)
@@ -905,25 +967,30 @@ function crystalCluster(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
   const mound = blob(b, d, [0, -0.5, 0], 1.8, 1.25, 1.8, [rockC, shaftC], { rock: true })
   b.hull([...ringPoints(mound[1], 8, 1.06), ...ringPoints(mound[4], 8, 1.06), mound[7].o])
 
+  let prisms = 0
   const buildPrism = (ox: number, oz: number, leanX: number, leanZ: number, h: number, r0: number): void => {
+    // Every spire charges on its own clock.
+    const own = (prisms++ * 0.618) % 1
     const axis = unit([leanX, h, leanZ])
     const f = frameFor(axis, [0, 0, 1])
     const profile: LathePoint[] = [
-      { r: r0, y: 0, c: rockC, glow: 0.04 },
-      { r: r0 * 0.94, y: h * 0.68, c: shaftC, glow: 0.36 },
-      { r: r0 * 0.82, y: h * 0.84, c: mixc(shaftC, tipC, 0.65), glow: 0.72 },
-      { r: r0 * 0.22, y: h, c: tipC, glow: 0.98 },
+      { r: r0, y: 0, c: rockC, glow: 0.1 },
+      { r: r0 * 0.94, y: h * 0.68, c: shaftC, glow: 0.6 },
+      { r: r0 * 0.82, y: h * 0.84, c: mixc(shaftC, tipC, 0.65), glow: 0.8 },
+      { r: r0 * 0.22, y: h, c: tipC, glow: 0.9 },
     ]
     const rings = lathe(profile, [ox, -1.3, oz], f.u, f.v)
     b.loft(rings, 6, {
       flat: true,
       creases: [1, 2],
       paint: (i, k) => {
-        const edgeLit = (k % 2 === 0 ? 1 : 0.72)
-        if (i >= 2) return { c: tipC, glow: 0.95 * edgeLit }
-        if (i === 1) return { c: mixc(shaftC, tipC, 0.45 * edgeLit), glow: 0.42 * edgeLit }
-        return { c: mixc(rockC, shaftC, 0.35), glow: 0.14 }
+        // The light is the stone's own, from inside (`mineralGlow`): here glow only says how clear the facet is.
+        const clear = (k % 2 === 0 ? 1 : 0.8)
+        if (i >= 2) return { c: tipC, glow: 0.9 * clear }
+        if (i === 1) return { c: mixc(shaftC, tipC, 0.45 * clear), glow: 0.75 * clear }
+        return { c: mixc(rockC, shaftC, 0.35), glow: 0.5 * clear }
       },
+      bio: { organ: own, style: 0 },
     })
     b.hull([
       ...ringPoints(rings[0], 6, 1.06),
@@ -952,22 +1019,24 @@ function hydroChimney(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
     const axis = unit([d.f(-0.08, 0.08), 1, d.f(-0.08, 0.08)])
     const f = frameFor(axis, [0, 0, 1])
     const profile: LathePoint[] = [
-      { r: r0 * 1.15, y: -1.8, c: crustC },
-      { r: r0 * 0.92, y: 0.4, c: crustC },
-      { r: r0 * 1.24, y: h * 0.28, c: collarC, glow: 0.24 },
-      { r: r0 * 0.78, y: h * 0.34, c: crustC, glow: 0.08 },
-      { r: r0 * 1.12, y: h * 0.62, c: collarC, glow: 0.42 },
-      { r: r0 * 0.68, y: h * 0.68, c: mixc(crustC, collarC, 0.4), glow: 0.14 },
+      // Glow up to 0.75 is how much heat the crust's cracks let through; above 0.8 is the open throat.
+      { r: r0 * 1.15, y: -1.8, c: crustC, glow: 0.2 },
+      { r: r0 * 0.92, y: 0.4, c: crustC, glow: 0.4 },
+      { r: r0 * 1.24, y: h * 0.28, c: collarC, glow: 0.5 },
+      { r: r0 * 0.78, y: h * 0.34, c: crustC, glow: 0.55 },
+      { r: r0 * 1.12, y: h * 0.62, c: collarC, glow: 0.6 },
+      { r: r0 * 0.68, y: h * 0.68, c: mixc(crustC, collarC, 0.4), glow: 0.65 },
       { r: r0 * 0.88, y: h * 0.94, c: mixc(collarC, throatC, 0.6), glow: 0.75 },
-      { r: r0 * 0.72, y: h, c: throatC, glow: 0.98 },
-      { r: r0 * 0.48, y: h * 0.92, c: throatC, glow: 0.95 },
-      { r: r0 * 0.38, y: h * 0.62, c: mixc(collarC, throatC, 0.8), glow: 0.85 },
+      { r: r0 * 0.72, y: h, c: throatC, glow: 0.9 },
+      { r: r0 * 0.48, y: h * 0.92, c: throatC, glow: 1 },
+      { r: r0 * 0.38, y: h * 0.62, c: mixc(collarC, throatC, 0.8), glow: 1 },
     ]
     const rings = lathe(profile, [ox, 0, oz], f.u, f.v)
     const p1 = d.f(0, TAU)
     b.loft(rings, 14, {
       creases: [2, 3, 4, 5, 6, 7],
       radial: (a, i) => (i <= 7 ? 1 + 0.11 * Math.cos(5 * a + p1 + i * 0.9) + 0.06 * Math.cos(8 * a - i) : 1),
+      bio: { style: 1 },
     })
     const nPts = isMain ? 8 : 6
     b.hull([...ringPoints(rings[0], nPts, 1.06), ...ringPoints(rings[2], nPts, 1.12), ...ringPoints(rings[4], nPts, 1.1)])

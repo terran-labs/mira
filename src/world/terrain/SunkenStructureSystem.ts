@@ -5,7 +5,9 @@
  * one solid material plus one additive beam material so shader work compiles once at startup.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
+import {
+  attribute, float, mix, modelPosition, mx_noise_float, normalWorld, positionGeometry, positionLocal, positionWorld, sin, smoothstep, uniform, uv, vec3,
+} from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -14,7 +16,7 @@ import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { solidGeometry } from './BenthicReef'
-import { bioEmissive, nightVisNode } from './bioGlow'
+import { conduitGlow, nightVisNode, wakeFlare } from './bioGlow'
 import { MONUMENT_ACCENT_HEX } from './monumentShapes'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
@@ -160,14 +162,15 @@ export class SunkenStructures implements System {
     mat.colorNode = mix(vec3(1, 1, 1), this.growthTint.mul(0.62), growth).mul(mottle.add(1))
     mat.roughnessNode = mix(mix(float(0.82), float(0.3), surf.y), float(0.95), growth)
     mat.metalnessNode = mix(float(0.1), float(0.45), surf.y).mul(float(1).sub(growth))
-    mat.emissiveNode = bioEmissive(
-      base,
-      surf.x,
-      positionWorld,
-      positionLocal.y.mul(0.28).add(positionLocal.z.mul(0.16)),
-      positionWorld.x.mul(0.11).add(positionWorld.z.mul(0.09)),
-      { dayMotion: 0.42, waveFreq: 3.4, waveSpeed: 1.8, strobeFreq: 7.4, strobeSpeed: 4.8, strobeGain: 1.05, baseFloor: 0.56 },
-    ).mul(6.8).mul(this.glowScale)
+    // Made light, not living light: segmented inlays that change in steps (`conduitGlow`), in the
+    // structure's own metres so the segments stay put on it. A vehicle within 16 m wakes them.
+    mat.emissiveNode = conduitGlow({
+      color: base,
+      mask: surf.x,
+      pos: positionGeometry,
+      site: modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract(),
+      near: wakeFlare(positionWorld, 16).toVarying('vSunkenNear'),
+    }).mul(6.8).mul(this.glowScale)
     applyCurve(mat)
 
     // One shared additive beam material for deep wreck beacons & alien gate resonance columns.
