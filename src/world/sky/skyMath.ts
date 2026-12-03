@@ -146,6 +146,13 @@ export function twilightAmount(sunY: number): number {
   return smoothstep(-0.2, -0.03, sunY) * (1 - smoothstep(-0.03, 0.06, sunY))
 }
 
+/** Multiple scattering spreads some twilight across the sky, including opposite the sun. */
+export function diffuseSkyLevel(sunY: number, p: SkyParams): number {
+  const moonlit = nightAmount(sunY) * Math.max(0, p.nightBrightness) * NIGHT_LEVEL
+  const air = clamp(atmosphereOpticalScale(p.atmosphere), 0, 1)
+  return moonlit + twilightAmount(sunY) * TWILIGHT_LEVEL * 0.2 * air
+}
+
 /** Shape of the twilight glow: hugs the horizon, strongest toward the sun. Shared with the shader. */
 export function twilightShape(dir: Vec3, sun: Vec3): number {
   const c = (dir[0] * sun[0] + dir[1] * sun[1] + dir[2] * sun[2]) * 0.5 + 0.5
@@ -319,13 +326,13 @@ function scatterGraded(dir: Vec3, sun: Vec3, p: SkyParams, mieCapCos: number, ou
  */
 export function skyRadiance(dir: Vec3, sun: Vec3, p: SkyParams, out: RGB = [0, 0, 0]): RGB {
   skyRadianceBase(dir, sun, p, out)
-  const night = nightAmount(sun[1]) * Math.max(0, p.nightBrightness) * NIGHT_LEVEL
+  const diffuse = diffuseSkyLevel(sun[1], p)
   const tint = nightTint(p, _tint)
   // Brighter toward the horizon, as a moonlit sky is.
   const nightShape = 0.6 + 0.4 * (1 - clamp(dir[1], 0, 1))
   const tw = twilightAmount(sun[1]) * TWILIGHT_LEVEL * twilightShape(dir, sun)
   const twTint = tw > 0 ? twilightTint(p, _twTint) : _twTint
-  for (let i = 0; i < 3; i++) out[i] += night * tint[i] * nightShape + tw * twTint[i]
+  for (let i = 0; i < 3; i++) out[i] += diffuse * tint[i] * nightShape + tw * twTint[i]
   return out
 }
 const _twTint: RGB = [0, 0, 0]
