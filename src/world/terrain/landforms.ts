@@ -62,7 +62,7 @@ const CHANNEL = 60
  * Up to `count` islands out in the sea, clear of the home island (`homeReach`, its radius
  * with its widest cape) and of each other by a channel. Fewer if they will not fit.
  */
-export function placeIsles(seed: number, count: number, size: number, homeReach: number): Isle[] {
+export function placeIsles(seed: number, count: number, size: number, homeReach: number, homeZ = 0): Isle[] {
   const next = rng(subSeed(seed, 21))
   const isles: Isle[] = []
   for (let tries = 0; isles.length < count && tries < count * 40; tries++) {
@@ -71,7 +71,7 @@ export function placeIsles(seed: number, count: number, size: number, homeReach:
     const z = (next() - 0.5) * size
     // Room for its own capes (the coast wobbles out by up to a third) and a channel.
     const reach = radius * 1.35
-    if (Math.hypot(x, z) < homeReach + reach + CHANNEL) continue
+    if (dist(x, z, 0, homeZ, size) < homeReach + reach + CHANNEL) continue
     if (isles.some((o) => dist(x, z, o.x, o.z, size) < o.radius * 1.35 + reach + CHANNEL)) continue
     isles.push({ x, z, radius, seed: subSeed(seed, 200 + isles.length) })
   }
@@ -99,6 +99,7 @@ export function isleMask(isles: readonly Isle[], x: number, z: number, size: num
 /** Places a peak must keep away from: the centre (radius) and the spawn pads with the roads in. */
 export interface KeepOut {
   /** Nothing within this radius of the tile centre: the central mountain and its ring road. */
+  centreZ?: number
   centre: number
   pads: readonly { x: number; z: number }[]
   /** `rr` at a point, for checking it is land. */
@@ -122,16 +123,18 @@ export function placePeaks(seed: number, count: number, size: number, look: numb
       ? radius * (0.25 + 0.1 * next())
       : Math.min(radius * 1.4, Math.max(40, scale * (1.1 + 0.9 * next())))
     const s = next()
-    if (Math.hypot(x, z) < keep.centre + radius) continue
+    const localZ = wrapDelta(z, keep.centreZ ?? 0, size)
+    if (Math.hypot(x, localZ) < keep.centre + radius) continue
     // The pads, and the road from each pad in toward the centre.
     let blocked = false
     for (const p of keep.pads) {
       // The same clearances the massifs keep (shapeHeight): the pad's clearing and a corridor in.
       if (dist(x, z, p.x, p.z, size) < 110 + radius * 0.8) { blocked = true; break }
-      const len = Math.hypot(p.x, p.z)
-      const along = (x * p.x + z * p.z) / len
+      const padZ = p.z - (keep.centreZ ?? 0)
+      const len = Math.hypot(p.x, padZ)
+      const along = (x * p.x + localZ * padZ) / len
       if (along > 0 && along < len) {
-        const across = Math.abs(x * p.z - z * p.x) / len
+        const across = Math.abs(x * padZ - localZ * p.x) / len
         if (across < 70 + radius * 0.8) { blocked = true; break }
       }
     }

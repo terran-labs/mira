@@ -175,9 +175,9 @@ export const monumentPass: TerrainPass = {
     const mSeed = subSeed(data.seed, 80)
     const next = rng(mSeed)
     const kind = Math.max(0, Math.min(8, Math.round(data.settings.look)))
-    const scale = 0.88 + next() * 0.26
-    const radius = Math.round((ARCHETYPE_RADIUS[kind] ?? 11) * scale)
-    const monHeight = (ARCHETYPE_MAX_HEIGHT[kind] ?? 48) * scale
+    let scale = 0.88 + next() * 0.26
+    let radius = Math.round((ARCHETYPE_RADIUS[kind] ?? 11) * scale)
+    let monHeight = (ARCHETYPE_MAX_HEIGHT[kind] ?? 48) * scale
     const size = data.size
     const half = size / 2
     const dry = data.settings.dry > 0
@@ -286,7 +286,7 @@ export const monumentPass: TerrainPass = {
       if (best) break
     }
     if (!best) {
-      // Fine ~25 m deterministic sweep so tight remote pockets still clear all 8 spawn pad horizons.
+      // Check remote clearings missed by the first pass.
       const dense: [number, number][] = []
       const denseGrid = 80
       for (let gx = 0; gx < denseGrid; gx++) {
@@ -297,6 +297,19 @@ export const monumentPass: TerrainPass = {
         }
       }
       best = pickFrom(dense, tiers[2])
+      // A low coastal shelf can hide a smaller landmark from every landing pad.
+      // Try that before allowing a full height landmark visible at spawn.
+      if (!best) {
+        const original = { scale, radius, monHeight }
+        for (const fraction of [0.85, 0.7, 0.55]) {
+          scale = original.scale * fraction
+          radius = Math.round((ARCHETYPE_RADIUS[kind] ?? 11) * scale)
+          monHeight = (ARCHETYPE_MAX_HEIGHT[kind] ?? 48) * scale
+          best = pickFrom(dense, tiers[2])
+          if (best) break
+        }
+        if (!best) ({ scale, radius, monHeight } = original)
+      }
     }
     if (!best) {
       for (let ti = 3; ti < tiers.length; ti++) {

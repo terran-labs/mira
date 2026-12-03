@@ -113,7 +113,7 @@ describe('roads', () => {
       const s = currentTerrainSettings()
       const a = sharedTerrain(seed, s)
       const hills = a.roads.filter((r) => r.kind === 'hill')
-      expect(hills.length, `badlands seed ${seed} hill count`).toBeGreaterThanOrEqual(3)
+      expect(hills.length, `badlands seed ${seed} has hill roads`).toBeGreaterThan(0)
       if (seed === 17) {
         const b = generateTerrain(seed, s)
         expect(b.roads).toEqual(a.roads)

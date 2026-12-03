@@ -23,7 +23,7 @@
  * the determinism rules this file must follow.
  */
 import { hash2, perlin, pfbm, phash2, pperlin, pridged, ridged, rng, smoothstep, subSeed } from './noise'
-import { type LavaFeatures, type Vent, lavaPass, ventsPass } from './lava'
+import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
@@ -32,7 +32,7 @@ import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, type TerrainSettings } from './settings'
 import { tileSize } from '../../../shared/protocol'
-import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks } from './landforms'
+import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
 
 /** Tile sides in metres for the old planet sizes 0 (small), 1 (medium) and 2 (large); see tileSize. */
 export const PLANET_SIZES = [1024, 2048, 4096] as const
@@ -335,24 +335,26 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   const R = Math.min(s.volcanoRadius * (k > 1.25 ? 1.25 : k), islandRadius * 0.6)
   const H = s.volcanoHeight * (R / s.volcanoRadius)
   const rc = Math.min(s.calderaSize * (k < 0.7 ? 0.7 : k > 1.2 ? 1.2 : k), R * 0.4)
+  const ringR = Math.max(islandRadius * SPAWN_RING, R * 1.3 * FOOT_RING + 78)
+  // Leave room for the northern pad and its approach inside the playable tile.
+  const north = -Math.min(size * 0.22, Math.max(0, half - ringR - SPAWN_BLEND_RADIUS - 12))
   const volcano: Volcano = {
-    x: 0, z: 0, height: H, radius: R, gentleX: gx, gentleZ: gz, gentleStretch: 0.3,
+    x: 0, z: north, height: H, radius: R, gentleX: gx, gentleZ: gz, gentleStretch: 0.3,
     calderaRadius: rc, lipHeight: 0, floorHeight: 0,
   }
   // The cone is cut flat where the rim road runs, and the crater drops from that summit.
   const summitHeight = SPAWN_LEVEL + H * centreProfile(s.kind, (rimRadius(volcano) + SUMMIT_MARGIN) / R)
-  volcano.floorHeight = summitHeight - CRATER_DEPTH
+  volcano.floorHeight = summitHeight - CRATER_DEPTH - (summitLakeDepth(s) - LAKE_DEPTH)
 
   // Spawn pads: an even ring, pad 0 on the gentle axis where the volcano road starts.
   // Rotating by 45 degrees with exact literals avoids trig.
   const C = 0.7071067811865476
   const spawns: SpawnPad[] = []
   // Outside the foot ring road, with room for a pad and the road's shoulder between them.
-  const ringR = Math.max(islandRadius * SPAWN_RING, R * (1 + volcano.gentleStretch) * FOOT_RING + 78)
   let dx = gx
   let dz = gz
   for (let i = 0; i < SPAWN_PADS; i++) {
-    spawns.push({ x: dx * ringR, z: dz * ringR, dirX: dx, dirZ: dz })
+    spawns.push({ x: dx * ringR, z: north + dz * ringR, dirX: dx, dirZ: dz })
     const nx = dx * C - dz * C
     dz = dx * C + dz * C
     dx = nx
@@ -368,17 +370,17 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   const fields = computeFields(size, seeds)
   // Landforms come from their own random streams, so the rest of the layout above is the
   // same with or without them.
-  const isles = placeIsles(seed, Math.round(s.isles), size, islandRadius * (1 + s.coastWobble))
+  const isles = placeIsles(seed, Math.round(s.isles), size, islandRadius * (1 + s.coastWobble), north)
   const L: TerrainLayout = {
     half, volcano, cones: [], mesas: [], islandRadius, isles, peaks: [], spawnRadius: ringR, summitHeight, spawns,
-    continentLevel: continentLevel(fields, islandRadius, s, isles, size),
+    continentLevel: continentLevel(fields, islandRadius, s, isles, size, north),
     spillway: null,
     windX, windZ, fields, seeds,
   }
   L.peaks = placePeaks(seed, Math.round(s.landforms), size, s.look, s.mesaHeight, {
     // Clear of the central mountain, its ring road, and the massif-free band round it.
     centre: R * (1 + volcano.gentleStretch) * FOOT_RING + 60,
-    pads: spawns,
+    centreZ: north, pads: spawns,
     maskAt: (x, z) => islandMask(L, s, x, z),
   })
   return L
@@ -392,7 +394,8 @@ let maskWobble = 0
 function islandMask(L: TerrainLayout, s: TerrainSettings, x: number, z: number): number {
   const F = L.fields
   locate(F, x, z)
-  const r = Math.sqrt(x * x + z * z)
+  const dz = wrapDelta(z, L.volcano.z, L.half * 2)
+  const r = Math.sqrt(x * x + dz * dz)
   const wobble = field(F.coast)
   maskWobble = wobble
   let rr = r / L.islandRadius - s.coastWobble * wobble
@@ -410,7 +413,7 @@ function islandMask(L: TerrainLayout, s: TerrainSettings, x: number, z: number):
  * becomes land (the main island always is), and the level is set where the asked share of
  * them clear it. So the land share slider reads true on every seed and planet size.
  */
-function continentLevel(F: LowFields, islandRadius: number, s: TerrainSettings, isles: readonly Isle[], size: number): number {
+function continentLevel(F: LowFields, islandRadius: number, s: TerrainSettings, isles: readonly Isle[], size: number, north: number): number {
   const n = F.n - 1 // the last row and column repeat the first
   const rank = new Float32Array(n * n)
   let island = 0
@@ -419,7 +422,8 @@ function continentLevel(F: LowFields, islandRadius: number, s: TerrainSettings, 
     for (let ix = 0; ix < n; ix++) {
       const x = -F.half + ix * F.step
       const i = iz * F.n + ix
-      const r = Math.sqrt(x * x + z * z)
+      const dz = wrapDelta(z, north, size)
+      const r = Math.sqrt(x * x + dz * dz)
       const wobble = F.coast[i]
       // The same expressions as shapeHeight: the island's own coast, and the strait that
       // keeps continents off the volcano.
@@ -609,10 +613,11 @@ export let shapeVolcanic = 0
 export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: number): number {
   const S = L.seeds
   const v = L.volcano
-  const r = Math.sqrt(x * x + z * z)
+  const localZ = wrapDelta(z, v.z, L.half * 2)
+  const r = Math.sqrt(x * x + localZ * localZ)
   const inv = r > 1e-6 ? 1 / r : 0
   const ux = x * inv
-  const uz = z * inv
+  const uz = localZ * inv
 
   // --- Island mask: a radial form, wobbled into capes and bays ---------------------------
   // The main island is a radial form, wobbled into capes and bays, and so is each isle.
@@ -681,16 +686,16 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
     let clear = 1
     for (let i = 0; i < L.spawns.length; i++) {
       const p = L.spawns[i]
-      const ap = x * p.dirX + z * p.dirZ
+      const ap = x * p.dirX + localZ * p.dirZ
       if (ap <= 0) continue
       const pr = L.spawnRadius
-      const lp = -x * p.dirZ + z * p.dirX - approachMeander(pr - ap, S.approach + 31 * i)
+      const lp = -x * p.dirZ + localZ * p.dirX - approachMeander(pr - ap, S.approach + 31 * i)
       const a = lp < 0 ? -lp : lp
       // A corridor inward of the pad, and a round clearing at the pad itself.
       const inward = smoothstep(pr + 70, pr + 20, ap)
       clear *= 1 - inward * smoothstep(150, 80, a)
       const dx = x - p.x
-      const dz = z - p.z
+      const dz = wrapDelta(z, p.z, L.half * 2)
       const d2 = dx * dx + dz * dz
       if (d2 < 150 * 150) clear *= smoothstep(70, 150, Math.sqrt(d2))
     }
@@ -810,7 +815,7 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
   if (offRing < SPAWN_BLEND_RADIUS && offRing > -SPAWN_BLEND_RADIUS) {
     for (const p of L.spawns) {
       const dx = x - p.x
-      const dz = z - p.z
+      const dz = wrapDelta(z, p.z, L.half * 2)
       const d2 = dx * dx + dz * dz
       if (d2 < SPAWN_BLEND_RADIUS * SPAWN_BLEND_RADIUS) {
         const f = smoothstep(SPAWN_FLAT_RADIUS, SPAWN_BLEND_RADIUS, Math.sqrt(d2))

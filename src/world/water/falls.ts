@@ -29,11 +29,16 @@ export function drapeRiver(ground: Ground, points: readonly Point[], waterAt: (x
   }
   dense.push(points[points.length - 1])
   const out: Point[] = []
-  const held = (p: Point, y: number) => Math.min(y, Math.max(ground.heightAt(p.x, p.z) + RIVER_DRAPE_DEPTH, waterAt(p.x, p.z)))
+  const held = (p: Point, y: number) => {
+    const bed = ground.heightAt(p.x, p.z)
+    return Math.max(bed + 0.15, Math.min(y, Math.max(bed + RIVER_DRAPE_DEPTH, waterAt(p.x, p.z))))
+  }
   for (const p of dense) {
     const y = held(p, p.y)
     const prev = out[out.length - 1]
-    if (prev && prev.y - y > RIVER_DRAPE_DEPTH) {
+    const upstream = out[out.length - 2]
+    const enteredFromLevelWater = !upstream || !prev || prev.y >= upstream.y - 0.25
+    if (prev && enteredFromLevelWater && prev.y - y > RIVER_DRAPE_DEPTH) {
       // Support ends somewhere in this step: carry the water level to that edge, the lip.
       let lo = 0, hi = 1
       for (let k = 0; k < 8; k++) {
@@ -49,7 +54,7 @@ export function drapeRiver(ground: Ground, points: readonly Point[], waterAt: (x
   return out
 }
 
-const DRAPE_STEP = 2.5
+const DRAPE_STEP = 1.25
 
 /** The water a river's mouth runs into: the lake, a pool or the sea, -Infinity where there is none. */
 export function receivingWater(lava: LavaFeatures, sea: number): (x: number, z: number) => number {
@@ -129,7 +134,7 @@ export function riverPieces(
   for (let i = 1; i + 1 < draped.length; i++) {
     const before = draped[i - 1], lip = draped[i], below = draped[i + 1]
     const drop = lip.y - below.y
-    if (drop <= DROP_FALL) continue
+    if (drop <= DROP_FALL || before.y - lip.y > RIVER_DRAPE_DEPTH) continue
     const run = Math.hypot(lip.x - before.x, lip.z - before.z)
     const along = Math.hypot(below.x - lip.x, below.z - lip.z) || 1
     const speed = riverSpeed(run > 0 ? Math.max(0, before.y - lip.y) / run : 0, maxSpeed)
@@ -170,15 +175,20 @@ export function buildFallSheet(
   if (run / duration > maxSpeed) return null
   const sx = -dz / run, sz = dx / run
   const positions: number[] = [], uvs: number[] = [], indices: number[] = []
-  const segments = Math.min(32, Math.max(8, Math.ceil(drop)))
+  const segments = Math.min(96, Math.max(12, Math.ceil(Math.hypot(run, drop) * 2)))
   for (let i = 0; i <= segments; i++) {
     const t = i / segments
     const x = lip.x + dx * t, z = lip.z + dz * t, y = lip.y - drop * t * t
     // A slight narrowing suggests acceleration without opening holes at either end.
     const half = width * .5 * (1 - .2 * Math.sin(Math.PI * t))
+    // A ridge inside the channel can clear both banks and still pierce the sheet.
+    const intervals = Math.max(2, 2 * Math.ceil(half))
+    for (let j = 0; j <= intervals; j++) {
+      const offset = half * (2 * j / intervals - 1)
+      if (ground.heightAt(x + sx * offset, z + sz * offset) > y - .05) return null
+    }
     for (const sign of [-1, 1]) {
       const px = x + sx * half * sign, pz = z + sz * half * sign
-      if (i > 0 && i < segments && ground.heightAt(px, pz) > y - .05) return null
       positions.push(px, y + .04, pz)
       uvs.push((sign + 1) / 2, t * duration)
     }

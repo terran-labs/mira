@@ -280,6 +280,9 @@ export class Volcanics implements System {
     private readonly camera?: THREE.Camera,
   ) {
     this.group.name = 'volcanics'
+    this.newStill.material.name = 'Inland standing water'
+    this.newRiver.material.name = 'River water'
+    this.fallMaterial.name = 'Waterfall sheet'
     scene.add(this.group)
     this.emitters = new Emitters(scene)
     this.ambient = new LavaAmbient(scene)
@@ -363,7 +366,18 @@ export class Volcanics implements System {
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
         const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri])
         if (pieces.points.length < 2) continue
-        add(buildRiverSurface(ground, pieces.points, r.width + 1.5, (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), riverStep), this.newRiver.material, false, riverStep)
+        const spacing = pieces.drops.length ? Math.min(riverStep, 1) : riverStep
+        const ribbon = buildRiverSurface(ground, pieces.points, r.width + 1.5, (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing)
+        const positions = ribbon.getAttribute("position")
+        const bed = ribbon.getAttribute("groundHeight")
+        const slope = ribbon.getAttribute("slope")
+        const edge = ribbon.getAttribute("edge")
+        for (let i = 0; i < positions.count; i++) {
+          if (slope.getX(i) > 0.3 && edge.getX(i) > 0) {
+            positions.setY(i, Math.max(positions.getY(i), bed.getX(i) + 0.45))
+          }
+        }
+        add(ribbon, this.newRiver.material, false, spacing)
         for (const sheet of pieces.sheets) add(sheet, this.fallMaterial, false)
         drawn.push({ ...pieces, width: r.width })
       }

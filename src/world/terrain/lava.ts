@@ -143,6 +143,10 @@ const FORD_HALF = ROAD_FLAT_HALF + 2
 
 /** Lake surface above the flat caldera floor. */
 export const LAKE_DEPTH = 1.5
+
+export function summitLakeDepth(settings: { dry: number; kind: number }): number {
+  return settings.dry || settings.kind === KIND_VOLCANIC ? LAKE_DEPTH : 9
+}
 const CHANNEL_HALF = 6
 const CHANNEL_DEPTH = 2.4
 /** Lava depth in the channel: the surface sits this far above the bed. */
@@ -385,7 +389,7 @@ export const lavaPass: TerrainPass = {
     const s = new HeightSampler(data)
     const v = data.layout.volcano
     const lake: LavaLake = {
-      x: v.x, z: v.z, radius: v.calderaRadius, floor: v.floorHeight, surface: v.floorHeight + LAKE_DEPTH,
+      x: v.x, z: v.z, radius: v.calderaRadius, floor: v.floorHeight, surface: v.floorHeight + summitLakeDepth(data.settings),
     }
     const next = rng(subSeed(data.seed, 52))
     const rivers: LavaRiver[] = []
@@ -493,7 +497,12 @@ export const lavaPass: TerrainPass = {
         // channel, with eased banks, deepening back to the full channel beyond the road.
         const onRoad = fording ? smoothstep(FORD_HALF + 6, FORD_HALF, data.roadDist[i]) : 0
         const floor = RIVER_LAVA_DEPTH + (FORD_DEPTH - RIVER_LAVA_DEPTH) * onRoad
-        const flat = CHANNEL_HALF * onRoad
+        // Leave one terrain cell of shoulder along a cascade. A grid triangle
+        // spans both the bank and the bed on a diagonal stretch.
+        const run = Math.hypot(b.x - a.x, b.z - a.z)
+        const slope = (a.y - b.y) / Math.max(run, 0.01)
+        const shoulder = data.settings.kind === KIND_VOLCANIC ? 0 : Math.min(4, data.cell) * smoothstep(0.3, 0.9, slope)
+        const flat = Math.max(shoulder, CHANNEL_HALF * onRoad)
         const out = d > flat ? (d - flat) / CHANNEL_HALF : 0
         const target = surface - floor + CHANNEL_DEPTH * out * out
         if (d <= CHANNEL_HALF * 1.6) {

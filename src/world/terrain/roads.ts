@@ -326,9 +326,10 @@ function approachRoads(data: TerrainData, s: HeightSampler, foot: Road): Road[] 
     for (let a = SPAWN_FLAT_RADIUS - 15; a < padR; a += STEP) {
       const off = approachMeander(a, L.seeds.approach + 31 * i)
       const x = p.dirX * (padR - a) - p.dirZ * off
-      const z = p.dirZ * (padR - a) + p.dirX * off
-      const r = Math.sqrt(x * x + z * z)
-      if (r <= footRadius(data, x / r, z / r)) break
+      const localZ = p.dirZ * (padR - a) + p.dirX * off
+      const z = L.volcano.z + localZ
+      const r = Math.sqrt(x * x + localZ * localZ)
+      if (r <= footRadius(data, x / r, localZ / r)) break
       points.push({ x, y: s.heightAt(x, z), z })
     }
     if (points.length < 8) continue
