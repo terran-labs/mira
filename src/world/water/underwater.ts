@@ -183,10 +183,14 @@ export class Underwater {
         const toSurface = causticLevel.sub(cameraPosition.y).max(0).div(view.y.max(1e-5))
         const exits = view.y.greaterThan(0).and(lava.lessThan(0.5))
         const waterDist = select(exits, distance.min(toSurface), distance)
-        const kept = exp(waterDist.mul(extinction).negate())
+        const emerges = exits.and(distance.greaterThan(toSurface))
+        // Beyond the surface, the sky and the peaks share the same overhead window.
+        const airPath = select(exits, distance.sub(toSurface).max(0), float(0))
+        const window = mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath))
+        const kept = exp(waterDist.mul(extinction).negate()).mul(window)
         // Water: the object's colour, absorbed toward the water's hue, then in-scattered light.
         const hue = tint.div(tint.r.max(tint.g).max(tint.b).max(1e-4))
-        const incident = select(exits.and(distance.greaterThan(toSurface)), result.rgb, lit)
+        const incident = select(emerges, result.rgb, lit)
         const absorbed = incident.mul(mix(hue, vec3(1), kept))
         const shafts = underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava)))
         const water = mix(tint, absorbed, kept).add(tint.mul(shafts))
