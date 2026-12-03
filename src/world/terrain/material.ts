@@ -33,7 +33,7 @@ export const terrainRelief = defineParam({ ...R, id: 'terrain.relief', label: 'G
 export const terrainCliffRelief = defineParam({ ...R, id: 'terrain.cliffRelief', label: 'Ground: cliff rock relief', default: 0.35 })
 const RICH = [terrainDetailNormal, terrainSurfaceResponse, terrainMacroColour, terrainAccent]
 
-const MAX_PADS = 8
+const MAX_PADS = 1
 const ROAD_TEX_N = 512
 const ROAD_TEX_CELL = 0.375
 const ROAD_TEX_SPAN = ROAD_TEX_N * ROAD_TEX_CELL // 192 m toroidal window (96 m radius)
@@ -393,6 +393,7 @@ export function createTerrainMaterial(): TerrainMaterial {
 
     const snow = smoothstep(snowLine, snowLine.add(45), at.y.add(big.mul(22)).add(mid.mul(6)))
       .mul(smoothstep(0.5, 0.22, slope))
+    col = col.mul(float(1).sub(glow.mul(rockMask).mul(0.28)))
     col = mix(col, snowColour, snow)
     return { col, cliff, mid, big, zone, snow, rockAmount: basaltAmount.clamp(0, 1) }
   }

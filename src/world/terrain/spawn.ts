@@ -1,16 +1,22 @@
-/**
- * Spawn positions on the pads around the island.
- *
- * Players are dealt round the pads in turn, so the first eight each get their own pad and
- * start spread around the coast, all facing the volcano at the centre. Later players share
- * pads on a small Vogel (golden angle) spiral, which spreads any number without a table.
- */
+/** Vehicle arrival and safe placement around the materialization pad. */
 import { wrapDistance } from '../../../shared/wrap'
 import { SPAWN_FLAT_RADIUS } from './generate'
 import type { HeightSampler } from './sampler'
 
-const GOLDEN_ANGLE = 2.399963229728653
 const SPACING = 7
+// Offset alternate rows by half a vehicle spacing. Use the centre first, then
+// fill outward so a small room stays together and every slot clears the bank.
+const arrivalSlots: { x: number; z: number }[] = []
+const usableRadius = SPAWN_FLAT_RADIUS - 6
+const rowHeight = SPACING * Math.sqrt(3) / 2
+for (let row = -Math.floor(usableRadius / rowHeight); row <= Math.floor(usableRadius / rowHeight); row++) {
+  for (let col = -Math.ceil(usableRadius / SPACING); col <= Math.ceil(usableRadius / SPACING); col++) {
+    const x = (col + Math.abs(row % 2) / 2) * SPACING
+    const z = row * rowHeight
+    if (Math.hypot(x, z) <= usableRadius) arrivalSlots.push({ x, z })
+  }
+}
+arrivalSlots.sort((a, b) => (a.x * a.x + a.z * a.z) - (b.x * b.x + b.z * b.z))
 /** Spawn this far above the ground so wheels settle instead of starting interpenetrated. */
 export const SPAWN_CLEARANCE = 2
 /** Vertical offset per stacked vehicle when spawning onto the designated materialization pad. */
@@ -257,13 +263,10 @@ export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
 export function spawnPointAt(sampler: HeightSampler, index: number): SpawnSpot {
   const i = Math.max(0, Math.floor(index))
   const L = sampler.data.layout
-  const pad = L.spawns[i % L.spawns.length]
-  // Position within the pad: the first player at its centre, later ones spiralling out.
-  const k = Math.floor(i / L.spawns.length)
-  const r = Math.min(SPAWN_FLAT_RADIUS - 6, SPACING * Math.sqrt(k))
-  const a = k * GOLDEN_ANGLE
-  const x = pad.x + Math.cos(a) * r
-  const z = pad.z + Math.sin(a) * r
+  const pad = L.spawns[0]
+  const slot = arrivalSlots[i % arrivalSlots.length]
+  const x = pad.x + slot.x
+  const z = pad.z + slot.z
   const v = L.volcano
   // Heading 0 faces -Z; rotating by h about +Y faces (-sin h, -cos h).
   const heading = Math.atan2(-(v.x - x), -(v.z - z))

@@ -13,14 +13,14 @@ describe('points of interest', () => {
     const kinds = new Map<string, number>()
     for (const p of pois) kinds.set(p.kind, (kinds.get(p.kind) ?? 0) + 1)
     log(`volcanic 1 points of interest: ${[...kinds].map(([k, n]) => `${n} ${k}`).join(', ')}`)
-    expect(kinds.get('spawn')).toBe(8)
+    expect(kinds.get('spawn')).toBe(1)
     for (const k of ['summit', 'road-end', 'road-mid', 'vent', 'peak', 'shore']) expect(kinds.get(k), k).toBeGreaterThan(0)
     const half = t.size / 2
     for (const p of pois) {
       expect(Math.abs(p.x) < half && Math.abs(p.z) < half && Number.isFinite(p.y)).toBe(true)
       for (const q of pois) if (q !== p) expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeGreaterThanOrEqual(24)
     }
-    expect(pois.find((p) => p.kind === 'spawn')!.name).toBe('Pad 1')
+    expect(pois.find((p) => p.kind === 'spawn')!.name).toBe('Arrival pad')
     // Shore points stand on dry ground right by the liquid.
     for (const p of pois.filter((p) => p.kind === 'shore')) {
       expect(t.heightAt(p.x, p.z)).toBeGreaterThanOrEqual(t.liquidHeightAt!(p.x, p.z) + 0.5)

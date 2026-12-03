@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { RAPIER, initPhysics } from '../../src/core/physics'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import {
-  SPAWN_LEVEL, coneProfile, generateTerrain, rimRadius, terrainChecksum, type TerrainData,
+  SPAWN_FLAT_RADIUS, SPAWN_LEVEL, coneProfile, generateTerrain, rimRadius, terrainChecksum, type TerrainData,
 } from '../../src/world/terrain/generate'
 import { perlin, rng } from '../../src/world/terrain/noise'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -204,7 +204,7 @@ describe('terrain collider', () => {
 })
 
 describe('spawn points', () => {
-  it('are on flat pads round the coast, apart from each other, facing the volcano', () => {
+  it('share one level arrival pad without overlapping and face the volcano', () => {
     for (const seed of [1, 2, 3, 99]) {
       const d = sharedTerrain(seed, settings)
       const s = new HeightSampler(d)
@@ -212,22 +212,15 @@ describe('spawn points', () => {
       const n = { x: 0, y: 0, z: 0 }
       for (const p of pts) {
         const ground = s.heightAt(p.x, p.z)
-        expect(ground).toBeCloseTo(SPAWN_LEVEL, 1)
         expect(p.y - ground).toBeGreaterThanOrEqual(0)
         expect(p.y - ground).toBeLessThan(3)
-        expect(Math.abs(Math.hypot(p.x, p.z - d.layout.volcano.z) - d.layout.spawnRadius)).toBeLessThan(30)
+        expect(Math.hypot(p.x - pts[0].x, p.z - pts[0].z)).toBeLessThan(SPAWN_FLAT_RADIUS)
         expect(s.normalAt(p.x, p.z, n).y).toBeGreaterThan(0.99)
         // Heading 0 faces -Z; a heading h faces (-sin h, -cos h). That must point at the centre.
         const len = Math.hypot(p.x, p.z - d.layout.volcano.z)
         expect(-Math.sin(p.heading) * (-p.x / len) + -Math.cos(p.heading) * ((d.layout.volcano.z - p.z) / len)).toBeGreaterThan(0.999)
       }
-      // The first eight players each get their own pad, far apart.
-      for (let i = 0; i < 8; i++) {
-        for (let j = i + 1; j < 8; j++) {
-          expect(Math.hypot(pts[i].x - pts[j].x, pts[i].z - pts[j].z)).toBeGreaterThan(200)
-        }
-      }
-      // Later players share pads without overlapping.
+      // All slots share the arrival pad without overlapping.
       for (let i = 0; i < pts.length; i++) {
         for (let j = i + 1; j < pts.length; j++) {
           expect(Math.hypot(pts[i].x - pts[j].x, pts[i].z - pts[j].z)).toBeGreaterThan(6)

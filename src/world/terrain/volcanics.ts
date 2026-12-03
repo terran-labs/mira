@@ -22,7 +22,6 @@ import { Emitters } from '../../fx/Emitters'
 import { LavaAmbient } from '../../fx/LavaAmbient'
 import { windDrift } from '../weather'
 import { weatherTime } from '../weather/wind'
-import { buildRibbonGeometry } from '../../fx/LavaFlow'
 import { createLavaMaterial, getLavaContacts } from '../../fx/material'
 import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -393,8 +392,10 @@ export class Volcanics implements System {
     for (const p of lava.pools) add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5), still, true, stillSpacing * 1.5)
     for (const r of lava.rivers) {
       if (r.points.length < 2) continue
-      // A little wider than the planned surface so the ribbon tucks into the channel banks.
-      add(buildRibbonGeometry(ground, r.points, r.width + 1.5), this.lavaRiver.material, false)
+      // The liquid centreline reaches the pool level. Drape only the edges onto the banks.
+      const ribbon = buildRiverSurface(ground, r.points, r.width + 1.5, () => 0, riverStep)
+      ribbon.computeVertexNormals()
+      add(ribbon, this.lavaRiver.material, false, riverStep)
     }
     this.placedVents = []
     this.place()
