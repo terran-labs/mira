@@ -5,6 +5,7 @@ import { nearestImage } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { applyCurve } from '../curve'
+import { cameraInWaterNode } from '../water/daylight'
 import { atmosphereValue, thermals } from './params'
 import { thermalColumns } from './thermals'
 
@@ -50,6 +51,9 @@ export class ThermalPlumes implements System {
     const distanceFade = smoothstep(180, 560, positionWorld.distance(cameraPosition)).oneMinus()
     this.material.opacityNode = wave.mul(edge).mul(smoothstep(0, 0.12, h))
       .mul(smoothstep(0.55, 1, h).oneMinus()).mul(distanceFade).mul(this.strength)
+      // Not from under water. The strands are additive and skip the water's fog and refraction,
+      // so through the surface they read as bright bands laid over the murk, not as distant air.
+      .mul(cameraInWaterNode.oneMinus())
     // Forward scattering warms ribbons seen toward the sun. Their feet keep a geothermal glow.
     const viewRay = positionWorld.sub(cameraPosition).normalize()
     const sunward = smoothstep(0.45, 1, viewRay.dot(uniform(sunDirection)))

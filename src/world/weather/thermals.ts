@@ -4,6 +4,18 @@ import type { Vec3Like } from './wind'
 
 export interface ThermalColumn { x: number; y: number; z: number; radius: number; height: number }
 
+/**
+ * Where a column over ground at height `ground` starts: the ground, or the resting surface of
+ * the sea, a lake or lava standing over it. A thermal is rising air, so one over a sunken vent
+ * or a steep sea bed begins where the air does. Rooted on the bed, its lift acted on vehicles
+ * under water and its drawn strands (ThermalPlumes.ts) stood in the sea as pale bands tens of
+ * metres tall, unfogged, sweeping across a submerged camera (issue 184).
+ */
+export function thermalFoot(terrain: Terrain, x: number, z: number, ground: number): number {
+  const level = terrain.liquidLevelAt?.(x, z)
+  return level !== undefined && Number.isFinite(level) ? Math.max(ground, level) : ground
+}
+
 export function buildThermals(terrain: Terrain, seed: number): ThermalColumn[] {
   const columns: ThermalColumn[] = []
   let state = seed | 0
@@ -21,7 +33,7 @@ export function buildThermals(terrain: Terrain, seed: number): ThermalColumn[] {
   }
   for (const vent of terrain.vents?.() ?? []) {
     if (columns.length >= 12) break
-    add(vent.x, vent.y, vent.z, 20 + Math.min(16, vent.size))
+    add(vent.x, thermalFoot(terrain, vent.x, vent.z, vent.y), vent.z, 20 + Math.min(16, vent.size))
   }
   for (let i = 0; i < 80 && columns.length < 16; i++) {
     const x = (random() - 0.5) * terrain.size
@@ -30,7 +42,7 @@ export function buildThermals(terrain: Terrain, seed: number): ThermalColumn[] {
     const reach = 48
     const relief = Math.max(terrain.heightAt(x + reach, z), terrain.heightAt(x - reach, z),
       terrain.heightAt(x, z + reach), terrain.heightAt(x, z - reach)) - y
-    if (relief > 16) add(x, y, z, 22 + random() * 14)
+    if (relief > 16) add(x, thermalFoot(terrain, x, z, y), z, 22 + random() * 14)
   }
   return columns
 }
