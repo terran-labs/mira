@@ -8,8 +8,8 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  attribute, cameraPosition, float, instanceIndex, mx_noise_float, normalView, normalWorld, positionGeometry, positionLocal, positionViewDirection,
-  positionWorld, smoothstep, vec2, vec3,
+  abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, mx_noise_float, normalView, normalWorld, normalWorldGeometry, positionGeometry,
+  positionLocal, positionView, positionViewDirection, positionWorld, sin, smoothstep, vec2, vec3,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -23,7 +23,7 @@ import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
 import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSolid, buildBenthicLayout, type BenthicLayout } from './benthic'
-import { buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
+import { BED, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
 
 const PATCHES = 8
 /** Share of the non-solid growth drawn at each graphics level. Solid formations always draw. */
@@ -33,6 +33,137 @@ const QUALITY_DENSITY = [0, 0.35, 0.65, 0.85, 1.0, 1.0] as const
 const POLYP_DENSITY = 7.5
 /** Gills round a reef mushroom's cap. */
 const REEF_LAMELLAE = 34
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+export interface StoneOptions {
+  /** How fine the stone's features are: 1 for a boulder metres across, about 3 for a cobble. */
+  scale?: number
+  /** Depth of the surface relief the light reads, 1 as drawn on the reef. */
+  relief?: number
+  /** Share of the bedding (partings, bed tones, laminae), 0..1: 1 for bedded outcrop, less for a cobble. */
+  bedding?: number
+  /** Share of the silt that settles on faces turned up, 0..1. */
+  silt?: number
+  /**
+   * Where the beds are laid out, when that is not `at`: a reef formation cuts its ledges in
+   * its own metres (`bedCoord` in reefShapes.ts), so its beds are drawn there too and every
+   * parting lies in the recess the mesh has for it.
+   */
+  bedAt?: N
+}
+
+export interface StoneLook {
+  /** What multiplies a stone's own colour: beds, grain, patina, dark partings and pale silt. */
+  gain: N
+  /** The stone's colour drawn over `base` (linear), silt and all. */
+  paint: (base: N) => N
+  /** Roughness: damp mineral patina shines a little, silt and broken grain do not. */
+  roughness: N
+  /** The view-space normal with the relief pressed into it; `weight` 0 leaves it as the mesh has it. */
+  normal: (weight?: N) => N
+}
+
+/**
+ * Weathered bedded stone as arithmetic on a position: nothing is stored and nothing is sampled.
+ * `at` is a position in metres that stays with the stone (an instanced mesh's local position,
+ * or the local position of a plain mesh). What it draws:
+ *
+ *   beds       level beds of uneven thickness, each its own tone, the hard ones paler and
+ *              proud, with a thin dark parting between each pair and faint laminae inside
+ *   grain      three sizes of mottle, the finest fading out before it can shimmer
+ *   pits       weathering hollows, darker and pressed into the relief
+ *   patina     broad damp mineral staining, warmer and a little glossier
+ *   silt       pale sediment settled on whatever faces up
+ *
+ * The relief is a height whose screen derivatives tilt the shading normal, the way the ground
+ * does it (terrain/material.ts): one form for WebGPU and WebGL 2, and no extra geometry. Every
+ * band is faded by how much of it one pixel covers, so far stone is calm, not noisy.
+ * Shared by the reef's rock, the seabed cobbles and the natural arches.
+ */
+export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
+  const scale = opt.scale ?? 1, relief = opt.relief ?? 1, bedding = opt.bedding ?? 1, siltShare = opt.silt ?? 1
+  const q: N = at.mul(scale)
+  const footprint: N = max(at.dFdx().length(), at.dFdy().length()).mul(scale)
+  /** 1 while a feature of `frequency` to the metre is wider than a pixel, 0 once it is not. */
+  const resolved = (frequency: number): N => float(1).sub(smoothstep(0.25, 0.75, footprint.mul(frequency)))
+
+  // The beds: the same sums as `bedCoord`, so they fall where the shapes have their ledges.
+  const bq: N = (opt.bedAt ?? at).mul(scale)
+  const b0: N = bq.y.mul(BED.rise).add(sin(bq.x.mul(BED.kx).add(BED.px)).mul(BED.ax)).add(sin(bq.z.mul(BED.kz).add(BED.pz)).mul(BED.az))
+    .add(sin(bq.x.sub(bq.z).mul(BED.kd).add(bq.y.mul(BED.ky))).mul(BED.ad))
+  const b: N = b0.add(sin(b0.mul(BED.ku).add(BED.pu)).mul(BED.uneven))
+  const bed: N = b.floor(), through: N = b.fract()
+  /** 0 on a parting, 0.5 in the middle of a bed. */
+  const edge: N = min(through, float(1).sub(through))
+  // Beds thinner than a couple of pixels are one calm tone, not a moire.
+  const bedPixel: N = max(abs(b.dFdx()), abs(b.dFdy()))
+  const bedSeen: N = float(1).sub(smoothstep(0.25, 0.6, bedPixel)).mul(bedding)
+  const hardOf = (id: N): N => sin(id.mul(BED.hardK).add(BED.hardP)).mul(0.5).add(0.5)
+  const castOf = (id: N): N => sin(id.mul(1.3).add(2.1))
+  const hard: N = hardOf(bed)
+  // A bed's tone runs into its neighbour's over a few pixels at their boundary, so a parting
+  // that has healed leaves a soft change of tone and never a stair of pixels.
+  const beside: N = bed.add(through.sub(0.5).sign())
+  const into: N = float(0.5).sub(smoothstep(0.0, max(float(0.035), bedPixel.mul(1.5)), edge).mul(0.5))
+  const tone: N = mix(hard, hardOf(beside), into)
+  const cast: N = mix(castOf(bed), castOf(beside), into)
+  // A parting is as open as its own number says, and breaks off where the stone has healed.
+  const open: N = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
+  const x: N = through.mul(2).sub(1), x2: N = x.mul(x)
+  const nose: N = float(1).sub(x2.mul(x2)).mul(hard.mul(0.55).add(0.45))
+
+  const broad: N = mx_noise_float(q.mul(0.21))
+  const lump: N = mx_noise_float(q.mul(1.7))
+  const grit: N = mx_noise_float(q.mul(6.5)).mul(resolved(6.5))
+  const sand: N = mx_noise_float(q.mul(21)).mul(resolved(21))
+  const pit: N = smoothstep(0.42, 0.74, mx_noise_float(q.mul(3.1).add(31))).mul(resolved(3.1))
+  const parting: N = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).mul(open).mul(smoothstep(-0.45, 0.1, lump)).mul(bedSeen)
+  const up: N = normalWorldGeometry.y
+  // Laminae run on through the partings without a step, so the relief has no edge to catch.
+  // Some beds are finely laminated and some are massive; each fades out toward its partings.
+  const laminae: N = sin(b.mul(31).add(lump.mul(5))).mul(sin(bed.mul(4.1).add(0.3)).mul(0.5).add(0.5)).mul(smoothstep(0.0, 0.18, edge))
+    .mul(bedSeen).mul(resolved(9))
+  const patina: N = smoothstep(0.1, 0.55, broad.add(lump.mul(0.25)))
+  const silt: N = smoothstep(0.5, 0.95, up.add(lump.mul(0.22)).add(grit.mul(0.08))).mul(float(1).sub(pit.mul(0.5))).mul(0.5 * siltShare)
+
+  const shade: N = float(1).add(tone.sub(0.5).mul(0.42).mul(bedSeen)).add(laminae.mul(0.04)).add(lump.mul(0.12)).add(grit.mul(0.08)).add(sand.mul(0.05))
+    // Partings and pits hold no light; nor does the foot of a bed, or an overhang.
+    .mul(float(1).sub(parting.mul(0.6))).mul(float(1).sub(pit.mul(0.17)))
+    .mul(mix(float(1), smoothstep(0.0, 0.3, edge).mul(0.24).add(0.76), bedSeen))
+    .mul(smoothstep(-1.0, 0.1, up).mul(0.24).add(0.76))
+  // Each bed has its own cast, warm to cool; patina warms and darkens what it stains.
+  const hue: N = mix(vec3(1), vec3(1.1, 0.98, 0.8), patina.mul(0.5))
+    .mul(vec3(float(1).add(cast.mul(0.07).mul(bedSeen)), 1, float(1).sub(cast.mul(0.09).mul(bedSeen))))
+  const body: N = hue.mul(shade)
+  const pale = vec3(1.5, 1.46, 1.3)
+  const paint = (base: N): N => {
+    const lum = base.dot(vec3(0.3, 0.55, 0.15))
+    // Silt is its own pale grey-buff, only loosely the colour of the stone under it.
+    return mix(base.mul(body), mix(base, vec3(lum), 0.6).mul(pale).mul(grit.mul(0.1).add(1)), silt)
+  }
+  const gain: N = mix(body, pale.mul(0.9), silt)
+  const roughness: N = float(0.9).sub(patina.mul(0.2)).add(silt.mul(0.1)).add(grit.mul(0.05)).add(parting.mul(0.08)).clamp(0.5, 1)
+
+  // Metres of relief: proud beds, lumps and grain, pressed-in pits, and silt filling the
+  // finest grain.
+  const height: N = nose.mul(0.06).mul(bedSeen).add(laminae.mul(0.004))
+    .add(lump.mul(0.03)).add(grit.mul(0.012)).add(sand.mul(0.0035).mul(float(1).sub(silt)))
+    .sub(pit.mul(0.022)).mul(relief / scale)
+  const normal = (weight: N = 1): N => {
+    const dH = vec2(height.dFdx(), height.dFdy()).mul(weight)
+    const sx = positionView.dFdx()
+    const sy = positionView.dFdy()
+    const n = normalView
+    const r1 = sy.cross(n)
+    const r2 = n.cross(sx)
+    const det = sx.dot(r1)
+    const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
+    return det.abs().mul(n).sub(grad).normalize()
+  }
+  return { gain, paint, roughness, normal }
+}
 
 /** Wrap a generated shape's arrays as a geometry. `living` adds what the living glow reads (bioGlow.ts). */
 export function solidGeometry(shape: SolidMesh, living = false): THREE.BufferGeometry {
@@ -47,7 +178,8 @@ export function solidGeometry(shape: SolidMesh, living = false): THREE.BufferGeo
 
 export class BenthicReef implements System {
   private readonly group = new THREE.Group()
-  private readonly rockMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.05 })
+  // Rock paints its own vertex colour (`stoneLook`), so the material does not multiply it in again.
+  private readonly rockMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
   // Every formation is a closed solid wound outward, so one side is all that is ever seen.
   private readonly polypMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.04 })
   private readonly fungalMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.04 })
@@ -83,11 +215,26 @@ export class BenthicReef implements System {
     // Every material: a mottle drawn from position, so a 10 m spire is not flat paint. The
     // colour node multiplies the vertex and instance colours; it does not replace them.
     const mottle = mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(mx_noise_float(positionLocal.mul(6.5)).mul(0.07)).add(1)
-    for (const m of Object.values(this.materials)) m.colorNode = vec3(mottle)
+    this.polypMaterial.colorNode = vec3(mottle)
+    this.fungalMaterial.colorNode = vec3(mottle)
+
+    // Bare rock is weathered stone all over. An instanced mesh's local position is where the
+    // instance put the vertex, so every boulder has its own grain, staining and silt; its beds
+    // are laid out in the shape's own metres, where the mesh has its ledges.
+    const tint = attribute('color', 'vec3')
+    const stone = stoneLook(positionLocal, { bedAt: positionGeometry })
+    this.rockMaterial.colorNode = stone.paint(tint)
+    this.rockMaterial.roughnessNode = stone.roughness
+    this.rockMaterial.normalNode = stone.normal()
+    // A crystal's host rock and a chimney's crust are the same stone, by the share each vertex
+    // says is bare (`Ring.gloss`); quartz and the open throat keep their polish.
+    const bare = attribute('surf', 'vec2').y
+    this.mineralMaterial.colorNode = mix(vec3(mottle), stone.gain, bare)
+    this.mineralMaterial.roughnessNode = mix(float(0.38), stone.roughness, bare)
+    this.mineralMaterial.normalNode = stone.normal(bare)
 
     // The living light (bioGlow.ts). What a vertex's `bio` means is its family's business: see
     // `BioCoords` in reefShapes.ts.
-    const tint = attribute('color', 'vec3')
     const glow = attribute('surf', 'vec2').x
     const bio = attribute('bio', 'vec4')
     // Every colony its own clock, from its place in the patch; and how stirred its water is.

@@ -18,6 +18,7 @@ import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { waterKelpGlow, waterSeabedLife } from '../water/params'
+import { stoneLook } from './BenthicReef'
 import { fungalGlow, nightBloomNode, nightVisNode, shoalGlow, stirBioWake, veinGlow, wakeFlare } from './bioGlow'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
@@ -624,42 +625,69 @@ function addBulbOctahedron(
   }
 }
 
-/** Smooth 3-stone low cobble cluster (< 0.42 m high before scale) with flat facets. */
+/**
+ * A low cluster of four water-worn cobbles (under 0.42 m high before scale), one welded skin
+ * each with smooth normals: no facet anywhere. Every stone is a three-axis pebble, its long,
+ * middle and short axes all different, fuller at one end than the other, lying at its own
+ * angle and sunk a third into the bed so it cannot float on a slope. Each has its own cast of
+ * colour, paler on top where the light and the silt reach it.
+ */
 function buildCobbleGeometry(): THREE.BufferGeometry {
-  const pos: number[] = [], nor: number[] = [], col: number[] = []
-  const cBase: [number, number, number] = [0.46, 0.45, 0.43]
-  const cTop: [number, number, number] = [0.68, 0.65, 0.6]
-  const addPebble = (ox: number, oz: number, rx: number, ry: number, rz: number, sides: number, twist: number) => {
-    for (let i = 0; i < sides; i++) {
-      const a0 = twist + (i / sides) * Math.PI * 2
-      const a1 = twist + ((i + 1) / sides) * Math.PI * 2
-      const midR0 = 0.72 + 0.18 * Math.sin(i * 2.1 + twist)
-      const midR1 = 0.72 + 0.18 * Math.sin((i + 1) * 2.1 + twist)
-      const b0x = ox + Math.cos(a0) * rx, b0z = oz + Math.sin(a0) * rz
-      const b1x = ox + Math.cos(a1) * rx, b1z = oz + Math.sin(a1) * rz
-      const m0x = ox + Math.cos(a0) * rx * midR0, m0z = oz + Math.sin(a0) * rz * midR0
-      const m1x = ox + Math.cos(a1) * rx * midR1, m1z = oz + Math.sin(a1) * rz * midR1
-      pushTri(pos, nor, col, null,
-        b0x, -0.06, b0z, cBase, [],
-        b1x, -0.06, b1z, cBase, [],
-        m1x, ry * 0.72, m1z, cTop, [])
-      pushTri(pos, nor, col, null,
-        b0x, -0.06, b0z, cBase, [],
-        m1x, ry * 0.72, m1z, cTop, [],
-        m0x, ry * 0.72, m0z, cTop, [])
-      pushTri(pos, nor, col, null,
-        m0x, ry * 0.72, m0z, cTop, [],
-        m1x, ry * 0.72, m1z, cTop, [],
-        ox + rx * 0.08, ry, oz, cTop, [])
+  const pos: number[] = [], col: number[] = [], index: number[] = []
+  const next = (() => { let state = 0x51ed270b; return () => ((state = hash2(state, 0x9e37, 77)) >>> 0) / 4294967296 })()
+  /**
+   * One pebble centred `oy` above the bed. `a`, `b`, `c` are its half-axes (long, up, across),
+   * `yaw` turns it on the bed, `lean` tips its long axis, and `tone` is its own colour.
+   */
+  const addPebble = (ox: number, oy: number, oz: number, a: number, b: number, c: number, yaw: number, lean: number, tone: readonly [number, number, number], rings: number, seg: number): void => {
+    const first = pos.length / 3
+    const egg = 0.1 + 0.2 * next(), flat = 0.3 * next(), p1 = next() * Math.PI * 2, p2 = next() * Math.PI * 2, p3 = next() * Math.PI * 2
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cl = Math.cos(lean), sl = Math.sin(lean)
+    const place = (ux: number, uy: number, uz: number): void => {
+      // Unit ball to pebble: broad low lobes (never a crease), an egg's bias along the long
+      // axis, and a flatter underside, then the three axes, the lean and the turn.
+      const lobes = 1 + 0.07 * Math.sin(2.3 * ux + 1.7 * uz + p1) + 0.06 * Math.sin(2.9 * uy - 1.9 * ux + p2) + 0.045 * Math.sin(3.4 * uz + 2.2 * uy + p3)
+      let x = ux * lobes * a * (1 + egg * ux), y = uy * lobes * b * (uy < 0 ? 1 - flat * 0.5 : 1), z = uz * lobes * c * (1 - egg * 0.5 * ux)
+      const lx = x * cl - y * sl
+      y = x * sl + y * cl
+      x = lx
+      pos.push(ox + x * cy + z * sy, oy + y, oz - x * sy + z * cy)
+      // Pale and dry on top, dark and damp where it meets the bed.
+      const lit = Math.max(0, Math.min(1, 0.5 + 0.62 * (y / b)))
+      const k = 0.3 + 0.4 * lit
+      col.push(tone[0] * k, tone[1] * k, tone[2] * k)
+    }
+    place(0, -1, 0)
+    for (let i = 1; i < rings; i++) {
+      const th = (i / rings) * Math.PI
+      for (let k = 0; k < seg; k++) {
+        const ph = (k / seg) * Math.PI * 2
+        place(Math.sin(th) * Math.cos(ph), -Math.cos(th), Math.sin(th) * Math.sin(ph))
+      }
+    }
+    place(0, 1, 0)
+    const ring = (i: number, k: number): number => first + 1 + (i - 1) * seg + (k % seg)
+    const last = first + 1 + (rings - 1) * seg
+    for (let k = 0; k < seg; k++) {
+      index.push(first, ring(1, k), ring(1, k + 1))
+      for (let i = 1; i < rings - 1; i++) {
+        index.push(ring(i, k), ring(i + 1, k), ring(i + 1, k + 1))
+        index.push(ring(i, k), ring(i + 1, k + 1), ring(i, k + 1))
+      }
+      index.push(ring(rings - 1, k), last, ring(rings - 1, k + 1))
     }
   }
-  addPebble(0, 0, 0.58, 0.38, 0.46, 5, 0.2)
-  addPebble(0.46, 0.24, 0.28, 0.22, 0.24, 4, 1.1)
-  addPebble(-0.36, 0.3, 0.24, 0.18, 0.21, 4, 2.3)
+  // Grey gritstone, a warm buff, a cool slate and a dark basalt: a beach is never one stone.
+  addPebble(0, 0.1, 0, 0.6, 0.29, 0.44, 0.2, 0.1, [0.5, 0.48, 0.45], 10, 18)
+  addPebble(0.5, 0.05, 0.3, 0.33, 0.19, 0.25, 1.3, -0.16, [0.58, 0.5, 0.4], 7, 12)
+  addPebble(-0.4, 0.04, 0.34, 0.28, 0.15, 0.21, 2.5, 0.2, [0.4, 0.44, 0.49], 7, 12)
+  addPebble(-0.12, 0.02, -0.5, 0.21, 0.11, 0.15, 0.8, -0.08, [0.31, 0.31, 0.32], 6, 10)
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+  g.setIndex(index)
+  // Every stone is one closed welded skin, so the normals are smooth all the way round.
+  g.computeVertexNormals()
   return g
 }
 
@@ -1219,9 +1247,16 @@ export class SeabedLife implements System {
     const kelpGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, waterKelpGlow.value)))
     const vehiclePosU = uniform(this.vehicleVec).setGroup(renderGroup).onRenderUpdate(() => this.vehicleVec)
 
-    const cobbleMat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.04 })
-    const mottle = mx_noise_float(positionLocal.mul(2.1)).mul(0.14).add(1)
-    cobbleMat.colorNode = vec3(mottle)
+    // The reef's stone at a pebble's size: fine grain, faint bedding, a damp patina and a
+    // dusting of silt, from where each cobble lies (`stoneLook`). The stone paints its own
+    // vertex colour, so the material does not multiply it in again.
+    const cobbleMat = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.86, metalness: 0.03 })
+    const pebble = stoneLook(positionLocal, { scale: 3.2, relief: 0.7, bedding: 0.3, silt: 0.3 })
+    // Each cobble in a cluster is a different rock: break the colour up at the scale of a stone.
+    const variety = mx_noise_float(positionLocal.mul(1.9).add(41)).mul(0.14).add(1)
+    cobbleMat.colorNode = pebble.paint(attribute('color', 'vec3').mul(variety))
+    cobbleMat.roughnessNode = pebble.roughness.sub(0.06)
+    cobbleMat.normalNode = pebble.normal()
     applyCurve(cobbleMat)
     this.cobbleMat = cobbleMat
 

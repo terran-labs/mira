@@ -2,16 +2,20 @@
  * Procedural stone and glacier-ice drive-through arches (`data.arches`) with terrain-matched
  * slope-settled snow/rock shading and primitive Rapier colliders leaving the portal wide open (#21).
  *
+ * Each arch is one welded skin with smooth normals, eroded by several sizes of relief; its
+ * bedding, grain and crevices are drawn by the reef's stone (`stoneLook`). No facets.
+ *
  * One persistent MeshStandardNodeMaterial (curved via `applyCurve`), zero textures, zero terrain
  * modifications. Colliders wrap cleanly across the torus seam in `syncColliders(px, pz)`.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, mix, mx_noise_float, normalGeometry, positionWorld, uniform, vec3 } from 'three/tsl'
+import { attribute, float, mix, normalGeometry, positionWorld, uniform, vec3 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
+import { stoneLook } from './BenthicReef'
 import { type TerrainMaterial } from './material'
 import { caveReliefNoise } from './springCaveLayout'
 import type { HeightSampler } from './sampler'
@@ -33,8 +37,9 @@ interface ArchEntry {
 }
 
 function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.BufferGeometry {
-  const SEG_U = 18
-  const SIDES = 7
+  // Fine enough that the silhouette is a curve: 56 spans along the arch, 22 round it.
+  const SEG_U = 56
+  const SIDES = 22
   const leftOffY = a.footLeftY - a.y - 6.5
   const rightOffY = a.footRightY - a.y - 6.5
   const pierCenter = a.halfSpan + a.pierRadius * 1.15
@@ -76,7 +81,6 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
   const volArr: number[] = []
   const iceArr: number[] = []
   const indices: number[] = []
-  const ringStride = SIDES + 1
   const tangent = new THREE.Vector3()
   const sideB = new THREE.Vector3(0, 0, 1)
   const radA = new THREE.Vector3()
@@ -95,10 +99,10 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
     const rxBase = legRx * (1 - crownMix * 0.4) + crownRx * (crownMix * 0.4)
     const rzBase = a.pierRadius * (1.02 + 0.45 * footMix + 0.12 * crownMix)
 
-    for (let it = 0; it <= SIDES; it++) {
-      // Seam-matched angle so wrap vertex it === SIDES gets identical displacement to it === 0.
-      const wrapIt = it % SIDES
-      const th = (wrapIt / SIDES) * Math.PI * 2 + 0.35
+    // One vertex for each place round the ring: the skin is welded where the ring closes, so
+    // its smooth normals have no seam.
+    for (let it = 0; it < SIDES; it++) {
+      const th = (it / SIDES) * Math.PI * 2 + 0.35
       const cs = Math.cos(th), sn = Math.sin(th)
       const ox = radA.x * cs * rxBase + sideB.x * sn * rzBase
       const oy = radA.y * cs * rxBase + sideB.y * sn * rzBase
@@ -110,7 +114,11 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
         a.seed + 17,
       )
       const ledge = caveReliefNoise(c.x * 0.15, c.y * 0.45, u * 5, a.seed + 41) * 0.12
-      const disp = 1 + crag * 0.3 + ledge
+      // Erosion at three sizes: broad crags, beds that run flatter than they stand tall, and
+      // hand-sized pitting. Their sum stays within what the old single crag reached.
+      const beds = caveReliefNoise((c.x + ox) * 0.2 - 5, (c.y + oy) * 1.15, (c.z + oz) * 0.2 + 3, a.seed + 59)
+      const pits = caveReliefNoise((c.x + ox) * 0.75 + 23, (c.y + oy) * 0.7, (c.z + oz) * 0.75 - 13, a.seed + 83)
+      const disp = 1 + crag * 0.24 + beds * 0.07 + pits * 0.05 + ledge
       // Keep inner portal clearance intact so bold rock ridges only jut outward/upward.
       const innerFace = cs * (iu <= SEG_U / 2 ? 1 : -1)
       const safeDisp = innerFace > 0.25 && c.y < a.archHeight * 0.88 ? Math.min(1.06, disp) : disp
@@ -136,23 +144,23 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
 
   for (let iu = 0; iu < SEG_U; iu++) {
     for (let it = 0; it < SIDES; it++) {
-      const aIdx = iu * ringStride + it
-      const bIdx = (iu + 1) * ringStride + it
-      const cIdx = iu * ringStride + it + 1
-      const dIdx = (iu + 1) * ringStride + it + 1
+      const next = (it + 1) % SIDES
+      const aIdx = iu * SIDES + it
+      const bIdx = (iu + 1) * SIDES + it
+      const cIdx = iu * SIDES + next
+      const dIdx = (iu + 1) * SIDES + next
       indices.push(aIdx, bIdx, cIdx)
       indices.push(cIdx, bIdx, dIdx)
     }
   }
 
-  const indexed = new THREE.BufferGeometry()
-  indexed.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  indexed.setAttribute('archAO', new THREE.Float32BufferAttribute(aoArr, 1))
-  indexed.setAttribute('volcanic', new THREE.Float32BufferAttribute(volArr, 1))
-  indexed.setAttribute('iceLook', new THREE.Float32BufferAttribute(iceArr, 1))
-  indexed.setIndex(indices)
-  const g = indexed.toNonIndexed()
-  indexed.dispose()
+  // Indexed, so every vertex takes the mean of the faces round it: a smooth eroded skin.
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('archAO', new THREE.Float32BufferAttribute(aoArr, 1))
+  g.setAttribute('volcanic', new THREE.Float32BufferAttribute(volArr, 1))
+  g.setAttribute('iceLook', new THREE.Float32BufferAttribute(iceArr, 1))
+  g.setIndex(indices)
   g.name = 'natural-arch-mesh'
   g.computeVertexNormals()
   g.computeBoundingBox()
@@ -179,21 +187,24 @@ export class NaturalArches implements System {
     this.group.visible = this.enabled
 
     const p = positionWorld
-    const grain = float(0.93)
-      .add(mx_noise_float(p.mul(0.45)).mul(0.09))
-      .add(mx_noise_float(p.mul(1.5)).mul(0.04))
+    // Bedding, grain, crevices and relief from the reef's stone, at the size of an arch. Ice
+    // keeps a third of the relief: glacier ice is scalloped, not bedded and pitted.
+    const stone = stoneLook(p, { scale: 0.6, relief: 1.3, silt: 0.35 })
     const ao = attribute<'float'>('archAO', 'float')
     const volcanic = attribute<'float'>('volcanic', 'float')
     const iceLook = attribute<'float'>('iceLook', 'float')
 
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.88, metalness: 0.02 })
+    const rocky = float(1).sub(iceLook.mul(0.67))
     const baseCol = look
       ? look.groundColour(p, normalGeometry.y, volcanic, true)
       : vec3(0.55, 0.56, 0.58)
     // Exposed glacier-blue inner rock strata on Ice Moon arches while upper flat faces stay snowy white.
     const iceTint = mix(vec3(0.54, 0.78, 0.94), baseCol, float(0.35).add(normalGeometry.y.max(0).mul(0.65)))
     const finalCol = mix(baseCol, iceTint, iceLook.mul(this.sunLightTint))
-    mat.colorNode = finalCol.mul(ao).mul(grain)
+    mat.colorNode = finalCol.mul(ao).mul(mix(vec3(1), stone.gain, rocky))
+    mat.roughnessNode = mix(float(0.42), stone.roughness, rocky)
+    mat.normalNode = stone.normal(rocky)
     applyCurve(mat)
     this.material = mat
 
