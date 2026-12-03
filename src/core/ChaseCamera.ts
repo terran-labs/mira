@@ -242,6 +242,7 @@ export class ChaseCamera implements System {
     // Touch pinch in the orbit camera (src/ui/tagStick.ts AimTouches): wheel pixels, positive out.
     listen(window, 'mira:zoom', ((event: CustomEvent<{ deltaY: number }>) => { if (!this.game.input.suspended) this.zoom(event.detail.deltaY, 0) }) as EventListener)
     listen(game.canvas, 'wheel', ((event: WheelEvent) => {
+      if (this.game.input.suspended) return
       event.preventDefault()
       this.zoom(event.deltaY, event.deltaMode)
     }) as EventListener, { passive: false })
@@ -261,8 +262,9 @@ export class ChaseCamera implements System {
    * (zoomLimits) and is remembered for the session.
    */
   zoom(deltaY: number, deltaMode = 0): void {
-    const param = this.scopeHeld ? camScope : Math.round(camMode.value) === 4 ? camRoamSpeed : camDistance
-    const step = this.scopeHeld ? -0.25 : param === camRoamSpeed ? 1 : camZoomSpeed.value
+    const mode = Math.round(camMode.value)
+    const param = this.scopeHeld ? camScope : mode === 1 ? camRideFov : mode === 4 ? camRoamSpeed : camDistance
+    const step = this.scopeHeld ? -0.25 : param === camRoamSpeed ? 1 : param === camRideFov ? 4 : camZoomSpeed.value
     let next = param.value + cameraWheelNotches(deltaY, deltaMode) * step
     if (param === camDistance) {
       const [near, far] = zoomLimits(this.vehicle?.kind)

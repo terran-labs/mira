@@ -1,3 +1,4 @@
+import { waterSinking } from './buoyancy'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
@@ -396,7 +397,9 @@ export class Jet extends Vehicle {
     if(!this.isLocal&&this.input.z===this.heldThrottle)this.input.z=0
     this.heldThrottle=NaN
     if(this.isLocal) this.liftKeys(dt)
-    this.neutralThrottle()
+    const p=this.body.translation()
+    const submerged=waterSinking.value && this.terrain.liquidKindAt?.(p.x,p.z)==='water' && (this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)>p.y+.5
+    if(!submerged)this.neutralThrottle()
     this.wingsOpen=!this.hoverMode&&!this.zorbed
     // Vhicl.cs 269 smooths all four axes at fixedDeltaTime * 10.
     this.smoothed.lerp(this.inputVecBuf.set(this.input.x,this.input.y,this.input.z,this.input.w),Math.min(1,dt*10))
@@ -439,7 +442,7 @@ export class Jet extends Vehicle {
       // Rapier contacts still describe the previous position on the first step after a teleport.
       if(this.holdReleased&&!this.object.userData.materializing&&(this.input.z>0||(!this.freshHoldRelease&&gearContact)))this.holdReleased=false
       this.freshHoldRelease=false
-      if(this.input.z===0&&!this.zorbed&&!this.holdReleased){
+      if(!submerged&&this.input.z===0&&!this.zorbed&&!this.holdReleased){
         // Half throttle balances weight (hoverThrustFactor 2), corrected for tilt, so hands-off
         // the jet keeps the vertical speed the thrusters gave it (owner, 30 Nov 2026: "It's more
         // fun if it continues moving up and down after I apply the thrusters"). jet.hoverHold
@@ -461,11 +464,11 @@ export class Jet extends Vehicle {
       // Lift only reduces, from what balances weight toward none; the original's Q was none.
       // It engages on the held key (the raw input), not the smoothed value, which lingers below
       // zero for a moment after Q is released. Hover lift is never negative.
-      if(this.input.z<0&&!this.zorbed){
+      if(!submerged&&this.input.z<0&&!this.zorbed){
         const sink=Math.max(-1,input.z)*jetDescentRate.value
         input.z=clamp(.5/Math.max(.3,up.y)-(velocity.y-sink)*.15,0,1)
       }
-      input.z=Math.max(0,input.z)
+      if(!submerged)input.z=Math.max(0,input.z)
       // terra.jet.prefab: hoverThrustFactor=2, hoverSteerFactor=4, hoverAngDrag=2.
       this.body.addForce(this.vBuf5.copy(up).multiplyScalar(input.z*2*weight),true)
       this.body.addTorque(hoverRightingTorque(up,mass,RIGHTING_SCRATCH),true)
@@ -501,7 +504,7 @@ export class Jet extends Vehicle {
       const authority=airAuthority+Math.max(0,1-air)*JET_THRUSTER_AUTHORITY
       torque(input.y*mass*jetSteer.value*.2*authority,0,-input.x*mass*jetSteer.value*.75*authority)
       this.vectorPitch(q,inv,throttle,mass)
-      this.stabilise(local,speed,airAuthority,input.x,mass,weight,velocity,up,q,inv,throttle)
+      this.stabilise(local,speed,airAuthority,input.x,mass,weight,velocity,up,q,inv,submerged?0:throttle)
       if(this.stallFactor<1){
         // VhiclJet.cs 180 has an asymmetric negative-AoA clamp; preserve it for the port.
         const coefficient=aoa>0?-Math.min(.3,aoa):Math.max(-.3,-aoa)
@@ -520,7 +523,6 @@ export class Jet extends Vehicle {
         this.body.applyImpulse(dv.multiplyScalar(mass),true)
       }
     }
-    // Mira VhiclJet.cs 213-232 comments out the old liquid buoyancy block.
     this.body.setLinvel(this.vBuf5.copy(this.body.linvel()).multiplyScalar(Math.max(0,1-drag*dt)),true)
     this.body.setAngvel(this.vBuf5.copy(this.body.angvel()).multiplyScalar(Math.max(0,1-angularDrag*dt)),true)
   }

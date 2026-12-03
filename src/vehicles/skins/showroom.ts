@@ -648,7 +648,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   // faceDirection is 1 on the outside and -1 seen from within.
   const outside = faceDirection.mul(.5).add(.5)
   let strength: N
-  if (tier === 1) strength = mix(rim.mul(.3), rim.mul(1.1).add(.07), outside)
+  if (tier === 1) strength = rim.mul(1.1).add(.07).mul(outside)
   else {
     const n = abs(normalLocal), w4 = n.mul(n).mul(n).mul(n), w = w4.div(w4.x.add(w4.y).add(w4.z))
     const p = positionLocal.div(CANOPY_CELL)
@@ -658,7 +658,8 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
     // A band of light travelling from nose to tail about every three seconds.
     const band = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5).pow(6)
     const seenOut = rim.mul(1.1).add(lattice.mul(band.mul(.9).add(.22))).add(.06)
-    const seenIn = rim.mul(.3).add(lattice.mul(band).mul(.12))
+    const lowerRim = smoothstep(.15, .55, positionViewDirection.y)
+    const seenIn = lattice.mul(lowerRim).mul(.009)
     strength = mix(seenIn, seenOut, outside)
   }
   material.blending = T.CustomBlending
