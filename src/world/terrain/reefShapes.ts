@@ -47,7 +47,10 @@ export interface Ring {
   c: RGB
   /** 0..1 emissive share of the vertex colour. */
   glow?: number
-  /** 0..1 polish: bare alloy against silted or overgrown. Read by the wreck material only. */
+  /**
+   * 0..1. On a wreck, polish: bare alloy against silted or overgrown. On a reef formation,
+   * how much of the skin is bare weathered stone (BenthicReef.ts draws that share as rock).
+   */
   gloss?: number
 }
 
@@ -66,6 +69,12 @@ export interface LoftOptions {
   flat?: boolean
   /** Rings where smoothing stops: a hard edge between the skin before and after. */
   creases?: readonly number[]
+  /**
+   * Moves every point of the skin after its ring has placed it, and each cap's centre with
+   * it: weathering that is a field in space, so it has no pole and no seam. Keep it smooth
+   * against the size of a cap, or a cap folds over.
+   */
+  warp?: (p: V3, ring: number) => V3
   /** Overrides the rings' paint: per vertex (ring, k) when smooth, per facet when flat. */
   paint?: (ring: number, seg: number) => Paint | undefined
   /** What the living glow reads (bioGlow.ts). Each family of formation gives the fields its own meaning. */
@@ -113,6 +122,22 @@ export class SolidBuilder {
   private readonly parts: number[] = []
   readonly hulls: Float32Array[] = []
   private top = -Infinity
+  /** The points of the last loft as it was drawn, ring by ring, `seg` to a ring. */
+  private skin: V3[] = []
+  private skinSeg = 1
+
+  /**
+   * `count` points round ring `ring` of the last loft, where the skin really is (after its
+   * lobes and weathering), pushed `scale` times out from the ring's own middle. For wraps.
+   */
+  skinPoints(ring: number, count: number, scale = 1): V3[] {
+    const seg = this.skinSeg, row = this.skin.slice(ring * seg, ring * seg + seg)
+    let mid: V3 = [0, 0, 0]
+    for (const q of row) mid = add(mid, mul(q, 1 / seg))
+    const out: V3[] = []
+    for (let k = 0; k < count; k++) out.push(add(mid, mul(sub(row[Math.min(seg - 1, Math.round((k / count) * seg))], mid), scale)))
+    return out
+  }
 
   private vert(p: V3, n: V3, c: RGB, glow: number, gloss: number, along: number, around: number, organ: number, style: number): void {
     this.pos.push(p[0], p[1], p[2])
@@ -137,9 +162,12 @@ export class SolidBuilder {
         const a = (k / seg) * Math.PI * 2 + turn
         const m = g.r * (opt.radial ? opt.radial(a, i) : 1)
         const ca = Math.cos(a) * m, sa = Math.sin(a) * m
-        P.push([g.o[0] + g.u[0] * ca + g.v[0] * sa, g.o[1] + g.u[1] * ca + g.v[1] * sa, g.o[2] + g.u[2] * ca + g.v[2] * sa])
+        const q: V3 = [g.o[0] + g.u[0] * ca + g.v[0] * sa, g.o[1] + g.u[1] * ca + g.v[1] * sa, g.o[2] + g.u[2] * ca + g.v[2] * sa]
+        P.push(opt.warp ? opt.warp(q, i) : q)
       }
     }
+    this.skin = P
+    this.skinSeg = seg
     const paintAt = (i: number, k: number): { c: RGB; glow: number; gloss: number } => {
       const g = rings[i], over = opt.paint?.(i, k)
       return { c: over?.c ?? g.c, glow: over?.glow ?? g.glow ?? 0, gloss: over?.gloss ?? g.gloss ?? 0 }
@@ -187,13 +215,25 @@ export class SolidBuilder {
     if (!opt.loop) {
       const cap = (i: number, end: boolean): void => {
         const g = rings[i]
-        const facing = unit(cross(g.u, g.v))
-        const nn = end ? facing : mul(facing, -1)
+        const centre = opt.warp ? opt.warp(g.o, i) : g.o
+        let nn: V3
+        if (opt.warp) {
+          // A weathered cap is no longer square to its ring: face it the way its own fan does.
+          let sum: V3 = [0, 0, 0]
+          for (let k = 0; k < seg; k++) {
+            const p = P[i * seg + k], q = P[i * seg + ((k + 1) % seg)]
+            sum = add(sum, end ? faceNormal(centre, p, q) : faceNormal(centre, q, p))
+          }
+          nn = unit(sum)
+        } else {
+          const facing = unit(cross(g.u, g.v))
+          nn = end ? facing : mul(facing, -1)
+        }
         const paint = paintAt(i, 0)
         for (let k = 0; k < seg; k++) {
           const p = P[i * seg + k], q = P[i * seg + ((k + 1) % seg)]
           const at = alongAt(i), kp = k / seg, kq = (k + 1) / seg
-          this.vert(g.o, nn, paint.c, paint.glow, paint.gloss, at, (k + 0.5) / seg, organ, style)
+          this.vert(centre, nn, paint.c, paint.glow, paint.gloss, at, (k + 0.5) / seg, organ, style)
           this.vert(end ? p : q, nn, paint.c, paint.glow, paint.gloss, at, end ? kp : kq, organ, style)
           this.vert(end ? q : p, nn, paint.c, paint.glow, paint.gloss, at, end ? kq : kp, organ, style)
         }
@@ -305,6 +345,121 @@ type Dice = ReturnType<typeof dice>
 
 const TAU = Math.PI * 2
 const hashUnit = (a: number, b: number, seed: number): number => (hash2(a, b, seed) >>> 0) / 4294967296
+const clamp01 = (t: number): number => Math.max(0, Math.min(1, t))
+const smooth = (lo: number, hi: number, x: number): number => { const t = clamp01((x - lo) / (hi - lo)); return t * t * (3 - 2 * t) }
+
+/** Smooth noise in space, -1..1: a lattice of seeded values joined by quintic curves. */
+function noise3(x: number, y: number, z: number, seed: number): number {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z)
+  const fx = x - ix, fy = y - iy, fz = z - iz
+  const sx = fx * fx * fx * (fx * (fx * 6 - 15) + 10), sy = fy * fy * fy * (fy * (fy * 6 - 15) + 10), sz = fz * fz * fz * (fz * (fz * 6 - 15) + 10)
+  const at = (dx: number, dy: number, dz: number): number => hashUnit(ix + dx, iy + dy, hash2(iz + dz, 31, seed))
+  const row = (dy: number, dz: number): number => at(0, dy, dz) + (at(1, dy, dz) - at(0, dy, dz)) * sx
+  const slab = (dz: number): number => row(0, dz) + (row(1, dz) - row(0, dz)) * sy
+  return (slab(0) + (slab(1) - slab(0)) * sz) * 2 - 1
+}
+
+/** `octaves` of `noise3`, each twice as fine and half as strong; about -1..1. */
+function fbm3(x: number, y: number, z: number, seed: number, octaves: number): number {
+  let sum = 0, amp = 0.5, f = 1
+  for (let o = 0; o < octaves; o++) {
+    sum += noise3(x * f, y * f, z * f, seed + o * 131) * amp
+    amp *= 0.5
+    f *= 2.03
+  }
+  return sum / (1 - 0.5 ** octaves)
+}
+
+/**
+ * The bedding of the reef's stone, in a formation's own metres. The shapes here cut their
+ * ledges with it and the rock shader (`stoneLook` in BenthicReef.ts) draws its partings,
+ * joints and bed tones with the same numbers, so a dark parting always lies in the recess
+ * the mesh has there. Only sines of small arguments: the same on a GPU as here.
+ */
+export const BED = {
+  /** Beds to a metre of height. */
+  rise: 1.55,
+  /** Beds roll gently along x and z, and dip along the diagonal. */
+  ax: 0.42, kx: 0.31, px: 1.3,
+  az: 0.36, kz: 0.27, pz: 4.1,
+  ad: 0.22, kd: 0.63, ky: 0.4,
+  /** No two beds are as thick as each other. */
+  uneven: 0.46, ku: 1.7, pu: 2.0,
+  /** A bed's hardness from its number: 0 soft, 1 hard. */
+  hardK: 2.4, hardP: 0.7,
+} as const
+
+/** Which bed a point lies in (the whole part) and how far up through it (the fraction). */
+export function bedCoord(x: number, y: number, z: number): number {
+  const b = y * BED.rise + BED.ax * Math.sin(x * BED.kx + BED.px) + BED.az * Math.sin(z * BED.kz + BED.pz) + BED.ad * Math.sin((x - z) * BED.kd + y * BED.ky)
+  return b + BED.uneven * Math.sin(b * BED.ku + BED.pu)
+}
+
+/** How proud the stone stands at bed coordinate `b`: 0 in a parting, up to 1 on a hard bed's nose. */
+export function bedRelief(b: number): number {
+  const id = Math.floor(b), f = b - id, x = f * 2 - 1
+  const hard = 0.5 + 0.5 * Math.sin(id * BED.hardK + BED.hardP)
+  return (1 - x * x * x * x) * (0.45 + 0.55 * hard)
+}
+
+/** Soft ridges, 0..1: the crest lines of `noise3`, for the edges between a stone's hollows. */
+function ridge3(x: number, y: number, z: number, seed: number): number {
+  const r = 1 - Math.abs(noise3(x, y, z, seed))
+  return r * r
+}
+
+/**
+ * Weathering for a standing stone, as a `LoftOptions.warp`: each point moves level, toward or
+ * away from the axis through (`cx`, `cz`), by broad lobes, soft ridges and finer pitting.
+ * Heights never change, so a formation keeps its stated top.
+ */
+function weather(seed: number, cx: number, cz: number, amount: number, grain = 1): (p: V3) => V3 {
+  return p => {
+    const x = p[0] * grain, y = p[1] * grain, z = p[2] * grain
+    const lobes = fbm3(x * 0.42, y * 0.3, z * 0.42, seed, 3) + 0.6 * noise3(x * 0.17, y * 0.21, z * 0.17, seed + 23)
+    const crags = ridge3(x * 0.8, y * 0.5, z * 0.8, seed + 57) - 0.55
+    const pits = fbm3(x * 1.7, y * 1.5, z * 1.7, seed + 91, 2)
+    const k = 1 + amount * (lobes + 0.45 * crags + 0.2 * pits)
+    return [cx + (p[0] - cx) * k, p[1], cz + (p[2] - cz) * k]
+  }
+}
+
+/**
+ * A smooth curve through `points`, `steps` spans to each of theirs. Radius and height are each
+ * a cubic whose slope at a point is the harmonic mean of the slopes either side, and level
+ * where they change sign, so the curve never overshoots a point: a thin collar swells and
+ * returns without folding back over itself.
+ */
+function smoothProfile(points: readonly LathePoint[], steps: number): LathePoint[] {
+  const n = points.length
+  const slopes = (get: (p: LathePoint) => number): number[] => points.map((_, i) => {
+    if (i === 0) return get(points[1]) - get(points[0])
+    if (i === n - 1) return get(points[n - 1]) - get(points[n - 2])
+    const before = get(points[i]) - get(points[i - 1]), after = get(points[i + 1]) - get(points[i])
+    return before * after <= 0 ? 0 : (2 * before * after) / (before + after)
+  })
+  const mr = slopes(p => p.r), my = slopes(p => p.y)
+  const hermite = (a: number, b: number, ma: number, mb: number, t: number): number => {
+    const t2 = t * t, t3 = t2 * t
+    return (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * ma + (-2 * t3 + 3 * t2) * b + (t3 - t2) * mb
+  }
+  const out: LathePoint[] = []
+  for (let i = 0; i < n - 1; i++) {
+    const b = points[i], c = points[i + 1]
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps
+      out.push({
+        r: Math.max(0.02, hermite(b.r, c.r, mr[i], mr[i + 1], t)),
+        y: hermite(b.y, c.y, my[i], my[i + 1], t),
+        c: mixc(b.c, c.c, t),
+        glow: (b.glow ?? 0) + ((c.glow ?? 0) - (b.glow ?? 0)) * t,
+        gloss: (b.gloss ?? 0) + ((c.gloss ?? 0) - (b.gloss ?? 0)) * t,
+      })
+    }
+  }
+  out.push({ ...points[n - 1] })
+  return out
+}
 
 // ---------------------------------------------------------------------------------------
 // The reef's formations & per-biome palettes
@@ -478,52 +633,156 @@ function reefPaletteFor(look: number): ReefPalette {
   return REEF_PALETTES[Math.max(0, Math.min(8, Math.round(look)))] ?? ARCHIPELAGO_PAL
 }
 
-/** A craggy stratified basalt pinnacle from 2.8 m under the bed to `h`, leaning by `lean` at its tip. */
-function pinnacle(b: SolidBuilder, d: Dice, x: number, z: number, h: number, r0: number, lean: V3, cols: readonly [RGB, RGB, RGB]): Ring[] {
-  const n = 11
+/** How finely a pinnacle is drawn: rings up it, points round it. */
+interface Fineness { rings: number; seg: number }
+
+/**
+ * A weathered, bedded rock pinnacle from 2.8 m under the bed to `h`, leaning by `lean` at its
+ * tip. One welded skin: soft flutes that twist as they climb, ledges where harder beds stand
+ * proud, lobes and pitting from `weather`, and a rounded crown. Returns 12 guide rings, foot
+ * to tip, for anything that wants to stand on it.
+ */
+function pinnacle(b: SolidBuilder, d: Dice, x: number, z: number, h: number, r0: number, lean: V3, cols: readonly [RGB, RGB, RGB], fine: Fineness): { rings: Ring[]; wrap: (from: number, to: number, count: number) => V3[] } {
+  const n = fine.rings, seg = fine.seg
   const flutes = d.i(3, 5), phase = d.f(0, TAU), twist = d.f(-2.1, 2.1), wob = d.f(0, TAU), tipBias = d.f(0, TAU)
+  const seed = d.i(1, 0x7fffffff), bedPhase = d.f(0, TAU)
+  const at = (t: number): V3 => [x + lean[0] * t * t, -2.8 + (h + 2.8) * t, z + lean[2] * t * t]
+  // An uneven taper: shoulders where a harder mass has held, necks where a softer one went.
+  const beds = (t: number): number => 1 + 0.1 * Math.sin(t * 8.5 + bedPhase + 1.3 * Math.sin(t * 5.1 + wob)) - 0.2 * smooth(0.25, 1, t) * t
+  // The crown closes as a dome, not a cut end.
+  const crown = (t: number): number => (t > 0.9 ? Math.sqrt(Math.max(0.01, 1 - ((t - 0.9) / 0.1) ** 2)) : 1)
+  const radius = (t: number): number => Math.max(0.05, r0 * (0.1 + 0.9 * (1 - t) ** 1.15) * beds(t) * (1 + 0.08 * Math.sin(t * 7 + wob)) * crown(t))
+  const colour = (t: number): RGB => (t < 0.42 ? mixc(cols[0], cols[1], t / 0.42) : mixc(cols[1], cols[2], (t - 0.42) / 0.58))
   const pts: V3[] = []
-  for (let i = 0; i <= n; i++) {
-    const t = i / n
-    pts.push([x + lean[0] * t * t, -2.8 + (h + 2.8) * t, z + lean[2] * t * t])
-  }
-  const strataAt = (i: number): number => (i >= 9 ? 0.78 : i >= 6 ? 0.89 : i >= 3 ? 0.96 : 1)
-  const rings = pathRings(pts, (t, i) => ({
-    r: Math.max(0.14, r0 * (0.08 + 0.92 * (1 - t) ** 1.15) * strataAt(i) * (1 + 0.08 * Math.sin(t * 7 + wob))),
-    c: t < 0.42 ? mixc(cols[0], cols[1], t / 0.42) : mixc(cols[1], cols[2], (t - 0.42) / 0.58),
-  }))
-  b.loft(rings, 12, {
-    creases: [3, 6, 9],
-    radial: (a, i) => 1 + 0.24 * Math.cos(flutes * a + phase + (i / n) * twist) + 0.12 * Math.cos((flutes * 2 + 1) * a - phase) + 0.06 * Math.cos(2 * a + tipBias),
+  for (let i = 0; i <= n; i++) pts.push(at(i / n))
+  const rings = pathRings(pts, t => ({ r: radius(t), c: colour(t), gloss: 1 }))
+  const rough = weather(seed, x, z, 0.36)
+  b.loft(rings, seg, {
+    // Flutes fade toward the crown, where a spire weathers round.
+    radial: (a, i) => {
+      const t = i / n, deep = 1 - 0.6 * smooth(0.6, 1, t)
+      // Buttresses stand as rounded ribs with narrower gullies between them.
+      const rib = Math.cos(flutes * a + phase + t * twist)
+      return 1 + deep * (0.2 * rib * (1.35 - 0.35 * rib * rib) + 0.09 * Math.cos((flutes * 2 + 1) * a - phase + t * 1.4) + 0.06 * Math.cos(2 * a + tipBias + t * 2.2))
+    },
+    warp: (p, i) => {
+      // The lean moves the axis with height; weather about where the axis is at this ring.
+      const o = rings[i].o, q = rough([p[0] - o[0] + x, p[1], p[2] - o[2] + z])
+      const w: V3 = [q[0] + o[0] - x, q[1], q[2] + o[2] - z]
+      // Ledges, cut level about the axis: hard beds stand proud of the partings between them.
+      const ledge = 1 + 0.08 * (bedRelief(bedCoord(w[0], w[1], w[2])) - 0.55)
+      // The buried foot stays plain: nothing sees it, and a plain ring cannot fold.
+      return lerp3(p, [o[0] + (w[0] - o[0]) * ledge, w[1], o[2] + (w[2] - o[2]) * ledge], smooth(-2.8, -1.4, p[1]))
+    },
     paint: (i, k) => {
-      const a = (k / 12) * TAU
-      const crest = Math.max(0, Math.cos(flutes * a + phase + (i / n) * twist))
-      const base = rings[i].c
-      const shade = i === 3 || i === 6 || i === 9 ? mixc(base, cols[0], 0.35) : mixc(base, cols[2], crest * 0.22)
-      return { c: shade }
+      const t = i / n, a = (k / seg) * TAU
+      const rib = Math.cos(flutes * a + phase + t * twist)
+      // Ribs catch the light, gullies and the foot keep the dark.
+      const lit = mixc(rings[i].c, cols[2], Math.max(0, rib) * 0.22)
+      return { c: mul(mixc(lit, cols[0], Math.max(0, -rib) * 0.3), 0.74 + 0.26 * smooth(-0.5, 2.5, rings[i].o[1])) }
     },
   })
-  return rings
+  // Twelve guide rings on the same axis, as the old coarse pinnacle had.
+  const guides = pathRings(Array.from({ length: 12 }, (_, i) => at(i / 11)), t => ({ r: radius(t), c: colour(t) }))
+  // A wrap round a stretch of the skin as drawn, `from` to `to` up the pinnacle (0..1).
+  const wrap = (from: number, to: number, count: number): V3[] => {
+    const lo = Math.round(from * n), hi = Math.round(to * n), mid = Math.round((lo + hi) / 2)
+    return [...b.skinPoints(lo, count, 1.04), ...b.skinPoints(mid, count, 1.04), ...b.skinPoints(hi, count, 1.04)]
+  }
+  return { rings: guides, wrap }
 }
 
-/** Clustered stratified rock spires: a 10 m crag, leaning spurs and a low rock shoulder. */
+/** Clustered weathered rock spires: a 10 m crag, leaning spurs and a low rock shoulder. */
 function rockSpire(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
   const cols = pal.rock
-  const main = pinnacle(b, d, 0, 0, d.f(9.2, 10.0), 3.1, [d.f(-0.7, 0.7), 0, d.f(-0.7, 0.7)], cols)
+  const main = pinnacle(b, d, 0, 0, d.f(9.2, 10.0), 3.1, [d.f(-0.7, 0.7), 0, d.f(-0.7, 0.7)], cols, { rings: 56, seg: 32 })
+  b.hull(main.wrap(0, 0.55, 9))
+  b.hull([...main.wrap(0.45, 0.82, 8), main.rings[11].o])
   const a1 = d.f(0, TAU), a2 = a1 + d.f(1.8, 2.8), a3 = a1 - d.f(1.7, 2.5)
-  const second = pinnacle(b, d, Math.cos(a1) * 2.0, Math.sin(a1) * 2.0, d.f(5.4, 6.8), 1.9, [Math.cos(a1) * 0.9, 0, Math.sin(a1) * 0.9], cols)
-  const third = pinnacle(b, d, Math.cos(a2) * 1.85, Math.sin(a2) * 1.85, d.f(3.5, 4.7), 1.55, [Math.cos(a2) * 0.7, 0, Math.sin(a2) * 0.7], cols)
-  const fourth = pinnacle(b, d, Math.cos(a3) * 2.25, Math.sin(a3) * 2.25, d.f(2.1, 3.0), 1.4, [Math.cos(a3) * 0.5, 0, Math.sin(a3) * 0.5], cols)
-  b.hull([...ringPoints(main[0], 8, 1.08), ...ringPoints(main[3], 8, 1.08), ...ringPoints(main[6], 8, 1.05)])
-  b.hull([...ringPoints(main[5], 8, 1.08), ...ringPoints(main[8], 6, 1.08), main[11].o])
-  b.hull([...ringPoints(second[1], 6, 1.08), ...ringPoints(second[5], 6, 1.08), ...ringPoints(second[8], 5, 1.05), second[11].o])
-  b.hull([...ringPoints(third[1], 6, 1.08), ...ringPoints(third[6], 6, 1.08), third[11].o])
-  b.hull([...ringPoints(fourth[1], 6, 1.08), ...ringPoints(fourth[6], 6, 1.08), fourth[11].o])
+  const second = pinnacle(b, d, Math.cos(a1) * 2.0, Math.sin(a1) * 2.0, d.f(5.4, 6.8), 1.9, [Math.cos(a1) * 0.9, 0, Math.sin(a1) * 0.9], cols, { rings: 40, seg: 26 })
+  b.hull([...second.wrap(0.08, 0.75, 7), second.rings[11].o])
+  const third = pinnacle(b, d, Math.cos(a2) * 1.85, Math.sin(a2) * 1.85, d.f(3.5, 4.7), 1.55, [Math.cos(a2) * 0.7, 0, Math.sin(a2) * 0.7], cols, { rings: 30, seg: 22 })
+  b.hull([...third.wrap(0.08, 0.72, 6), third.rings[11].o])
+  const fourth = pinnacle(b, d, Math.cos(a3) * 2.25, Math.sin(a3) * 2.25, d.f(2.1, 3.0), 1.4, [Math.cos(a3) * 0.5, 0, Math.sin(a3) * 0.5], cols, { rings: 24, seg: 20 })
+  b.hull([...fourth.wrap(0.08, 0.72, 6), fourth.rings[11].o])
 }
 
-/** A faceted angular rock outcrop or smooth dome: rings from foot to crown. */
-function blob(b: SolidBuilder, d: Dice, c: V3, rx: number, ry: number, rz: number, cols: readonly [RGB, RGB], opt: { glow?: number; rock?: boolean } = {}): Ring[] {
-  const n = opt.rock ? 8 : 7
+/**
+ * One water-worn boulder, centred on `c` with half-axes `rx`, `ry`, `rz`: a welded skin with
+ * broad uneven lobes, two or three flats where it parted along a joint (their edges long
+ * since rounded off), bedding and pitting. It is fuller below its middle than a ball, so it
+ * meets the bed as a standing stone and not as a ball resting on a point, and it starts well
+ * under the bed so it cannot float on a slope. `wrap` gives points on the skin as drawn.
+ */
+function boulder(b: SolidBuilder, d: Dice, c: V3, rx: number, ry: number, rz: number, cols: readonly [RGB, RGB], fine: Fineness): { top: V3; wrap: (count: number) => V3[] } {
+  const n = fine.rings, seg = fine.seg
+  const seed = d.i(1, 0x7fffffff)
+  const tilt = d.f(-0.22, 0.22), tiltAt = d.f(0, TAU)
+  // Joint planes: unit normals and how far out each stands, as a share of the radius.
+  const joints: { n: V3; h: number }[] = []
+  const count = d.i(2, 3), turn = d.f(0, TAU)
+  for (let j = 0; j < count; j++) {
+    const a = turn + (j / count) * TAU + d.f(-0.5, 0.5), up = d.f(-0.1, 0.75)
+    joints.push({ n: unit([Math.cos(a), up, Math.sin(a)]), h: d.f(0.8, 0.94) })
+  }
+  const foot = Math.max(Math.PI * 0.09, Math.acos(Math.min(1, (c[1] + 1.5) / ry)))
+  const profile: LathePoint[] = []
+  for (let i = 0; i < n; i++) {
+    // From a foot well under the bed (a stone is not drawn where none can see it) to within
+    // a hand of the crown: no flat top to see.
+    const th = foot + (Math.PI * 0.985 - foot) * (i / (n - 1))
+    const low = Math.cos(th) > 0
+    profile.push({ r: Math.sin(th) ** (low ? 0.62 : 0.9) * rx, y: -Math.cos(th) * ry, c: mixc(cols[0], cols[1], i / (n - 1)), gloss: 1 })
+  }
+  const rings = lathe(profile, c, [0, 0, rz / rx], [1, 0, 0])
+  const lim = 1.08
+  const warp = (p: V3): V3 => {
+    // To the unit ball, shape it there, and back: the same stone whatever its three sizes.
+    let q: V3 = [(p[0] - c[0]) / rx, (p[1] - c[1]) / ry, (p[2] - c[2]) / rz]
+    const len = Math.hypot(q[0], q[1], q[2])
+    if (len < 0.08) return p
+    const dir: V3 = [q[0] / len, q[1] / len, q[2] / len]
+    let k = 1 + 0.22 * fbm3(dir[0] * 1.15 + 3.1, dir[1] * 1.15, dir[2] * 1.15 - 1.7, seed, 4)
+    k += 0.09 * (ridge3(dir[0] * 2.1, dir[1] * 2.1 + tilt * 3 * (dir[0] * Math.cos(tiltAt) + dir[2] * Math.sin(tiltAt)), dir[2] * 2.1, seed + 211) - 0.55)
+    for (const jt of joints) {
+      const facing = dot(dir, jt.n)
+      if (facing <= 0.05) continue
+      // The stone ends at the joint plane where that is nearer than its own skin, blended
+      // over a wide band so the edge of the flat is a rounded shoulder.
+      const cut = jt.h / facing, w = 0.45
+      const t = clamp01(0.5 + (cut - k) / (2 * w))
+      k = cut + (k - cut) * t - w * t * (1 - t)
+    }
+    q = mul(dir, len * k)
+    // Lobes may not lift the crown past its stated height: ease it under a ceiling.
+    if (q[1] > 0.7) q = [q[0], 0.7 + (lim - 0.7) * (1 - Math.exp(-(q[1] - 0.7) / (lim - 0.7))), q[2]]
+    const out: V3 = [c[0] + q[0] * rx, c[1] + q[1] * ry, c[2] + q[2] * rz]
+    // Ledges, cut level about the stone's own axis: hard beds stand proud of their partings.
+    const ledge = 1 + 0.06 * (bedRelief(bedCoord(out[0], out[1], out[2])) - 0.55)
+    return [c[0] + (out[0] - c[0]) * ledge, out[1], c[2] + (out[2] - c[2]) * ledge]
+  }
+  b.loft(rings, seg, {
+    warp,
+    paint: (i, k) => {
+      const a = (k / seg) * TAU
+      const g = rings[i]
+      const at = warp([g.o[0] + g.v[0] * Math.sin(a) * g.r, g.o[1], g.o[2] + g.u[2] * Math.cos(a) * g.r])
+      // How far the skin stands out from the plain stone here: hollows hold the dark.
+      const out = Math.hypot((at[0] - c[0]) / rx, (at[1] - c[1]) / ry, (at[2] - c[2]) / rz)
+      const hollow = smooth(1.02, 0.8, out)
+      // Paler toward the crown, darker in hollows and where the stone meets the bed.
+      const tone = mixc(cols[0], cols[1], clamp01(((at[1] - c[1]) / ry + 1) * 0.4 + 0.1 - hollow * 0.3))
+      return { c: mul(tone, (0.72 + 0.28 * smooth(-0.4, 1.4, at[1])) * (1 - 0.22 * hollow)) }
+    },
+  })
+  const pick = [Math.round((n - 1) * 0.12), Math.round((n - 1) * 0.36), Math.round((n - 1) * 0.58), Math.round((n - 1) * 0.8)]
+  const top = warp(rings[n - 1].o)
+  return { top, wrap: count => [...pick.flatMap(i => b.skinPoints(i, count)), top] }
+}
+
+/** A smooth living dome: rings from foot to crown. */
+function blob(b: SolidBuilder, d: Dice, c: V3, rx: number, ry: number, rz: number, cols: readonly [RGB, RGB], opt: { glow?: number } = {}): Ring[] {
+  const n = 7
   const p1 = d.f(0, TAU), p2 = d.f(0, TAU)
   const profile: LathePoint[] = []
   for (let i = 0; i < n; i++) {
@@ -531,34 +790,20 @@ function blob(b: SolidBuilder, d: Dice, c: V3, rx: number, ry: number, rz: numbe
     profile.push({ r: Math.sin(th) * rx, y: -Math.cos(th) * ry, c: mixc(cols[0], cols[1], i / (n - 1)), glow: opt.glow })
   }
   const rings = lathe(profile, c, [0, 0, rz / rx], [1, 0, 0])
-  b.loft(rings, opt.rock ? 12 : 9, {
-    flat: opt.rock,
-    radial: (a, i) => 1 + (opt.rock
-      ? 0.19 * Math.cos(3 * a + p1 + i * 0.45) + 0.12 * Math.cos(5 * a - p2 - i * 0.7) + 0.06 * Math.cos(7 * a + p1)
-      : 0.13 * Math.cos(3 * a + p1 + i * 0.5) + 0.09 * Math.cos(5 * a - p2 - i * 0.8)),
-    paint: opt.rock
-      ? (i, k) => {
-          const t = i / (n - 1)
-          const sheen = 0.12 * Math.cos(k * 2.1 + i * 1.7 + p1)
-          return { c: mixc(cols[0], cols[1], Math.max(0, Math.min(1, t + sheen))) }
-        }
-      : undefined,
+  b.loft(rings, 14, {
+    radial: (a, i) => 1 + 0.13 * Math.cos(3 * a + p1 + i * 0.5) + 0.09 * Math.cos(5 * a - p2 - i * 0.8),
   })
   return rings
 }
 
-/** A fractured outcrop mound of four bedded stones. */
+/** A weathered outcrop of four bedded, water-worn stones. */
 function boulderCluster(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
   const cols: readonly [RGB, RGB] = [pal.rock[0], pal.rock[2]]
   const a = d.f(0, TAU)
-  const one = blob(b, d, [0, 0.35, 0], 2.7, 2.55, 2.4, cols, { rock: true })
-  const two = blob(b, d, [Math.cos(a) * 2.2, -0.1, Math.sin(a) * 2.2], 1.75, 1.7, 1.65, cols, { rock: true })
-  const three = blob(b, d, [Math.cos(a + 2.2) * 2.0, -0.1, Math.sin(a + 2.2) * 2.0], 1.55, 1.75, 1.45, cols, { rock: true })
-  const four = blob(b, d, [Math.cos(a + 4.1) * 2.35, -0.3, Math.sin(a + 4.1) * 2.35], 1.35, 1.4, 1.3, cols, { rock: true })
-  b.hull([...ringPoints(one[1], 8), ...ringPoints(one[4], 10, 1.06), ...ringPoints(one[6], 8), one[7].o])
-  b.hull([...ringPoints(two[1], 6), ...ringPoints(two[4], 8, 1.05), two[7].o])
-  b.hull([...ringPoints(three[1], 6), ...ringPoints(three[4], 8, 1.05), three[7].o])
-  b.hull([...ringPoints(four[1], 6), ...ringPoints(four[4], 6, 1.05), four[7].o])
+  b.hull(boulder(b, d, [0, 0.35, 0], 2.7, 2.55, 2.4, cols, { rings: 38, seg: 48 }).wrap(9))
+  b.hull(boulder(b, d, [Math.cos(a) * 2.2, -0.1, Math.sin(a) * 2.2], 1.75, 1.7, 1.65, cols, { rings: 28, seg: 36 }).wrap(6))
+  b.hull(boulder(b, d, [Math.cos(a + 2.2) * 2.0, -0.1, Math.sin(a + 2.2) * 2.0], 1.55, 1.75, 1.45, cols, { rings: 28, seg: 36 }).wrap(6))
+  b.hull(boulder(b, d, [Math.cos(a + 4.1) * 2.35, -0.3, Math.sin(a + 4.1) * 2.35], 1.35, 1.4, 1.3, cols, { rings: 24, seg: 32 }).wrap(6))
 }
 
 /**
@@ -708,24 +953,34 @@ function coralArch(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
   const [rock, crust, crown] = pal.arch
   const n = 20, halfSpan = 8.2, rise = 8.6
   const p1 = d.f(0, TAU), p2 = d.f(0, TAU), sway = d.f(-0.8, 0.8)
-  const pts: V3[] = []
-  for (let i = 0; i <= n; i++) {
-    const th = (i / n) * Math.PI
-    const s = Math.sin(th)
-    pts.push([-halfSpan * Math.cos(th), -3 + (rise + 3) * s ** 0.72, sway * Math.sin(th * 2) + 0.5 * Math.sin(th * 3 + p1)])
+  const curve = (t: number): V3 => {
+    const th = t * Math.PI
+    const s = Math.max(0, Math.sin(th))
+    return [-halfSpan * Math.cos(th), -3 + (rise + 3) * s ** 0.72, sway * Math.sin(th * 2) + 0.5 * Math.sin(th * 3 + p1)]
   }
-  const rings = pathRings(pts, (t, i) => {
+  const pts: V3[] = []
+  for (let i = 0; i <= n; i++) pts.push(curve(i / n))
+  const paintAt = (t: number): PathPaint => {
     const s = Math.sin(t * Math.PI)
     return {
-      r: (2.25 - 1.0 * s) * (1 + 0.1 * Math.sin(i * 1.7 + p1)),
+      r: (2.25 - 1.0 * s) * (1 + 0.1 * Math.sin(t * n * 1.7 + p1)),
       c: s < 0.5 ? mixc(rock, crust, s * 2) : mixc(crust, crown, (s - 0.5) * 2),
       glow: 0.08 + 0.3 * s,
     }
-  }, 1, [0, 0, 1])
-  b.loft(rings, 14, {
-    radial: (a, i) => 1 + 0.16 * Math.cos(3 * a + p2 + i * 0.9) + 0.1 * Math.cos(5 * a - p1 - i * 1.7) + 0.08 * (hashUnit(i, Math.round(a * 4), 11) - 0.5),
+  }
+  // Guide rings for the wraps and the growth; the skin itself is drawn three times as fine.
+  const rings = pathRings(pts, t => paintAt(t), 1, [0, 0, 1])
+  const FINE = 3, m = n * FINE
+  const finePts: V3[] = []
+  for (let i = 0; i <= m; i++) finePts.push(curve(i / m))
+  const seed = d.i(1, 0x7fffffff)
+  b.loft(pathRings(finePts, t => paintAt(t), 1, [0, 0, 1]), 22, {
+    radial: (a, i) => {
+      const u = i / FINE
+      return 1 + 0.16 * Math.cos(3 * a + p2 + u * 0.9) + 0.1 * Math.cos(5 * a - p1 - u * 1.7) + 0.05 * fbm3(Math.cos(a) * 1.6 + u * 0.8, Math.sin(a) * 1.6, u * 0.55, seed, 2)
+    },
     // Both feet to the crown.
-    bio: { along: i => Math.sin((i / n) * Math.PI), style: 1 },
+    bio: { along: i => Math.sin((i / m) * Math.PI), style: 1 },
   })
   for (let i = 0; i < n; i += 2) b.hull([...ringPoints(rings[i], 6, 1.05), ...ringPoints(rings[i + 1], 6, 1.05), ...ringPoints(rings[i + 2], 6, 1.05)])
   // Growth on the crown and shoulders: tables on the outside of the curve, trumpets on top.
@@ -959,13 +1214,13 @@ function anemoneCrown(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
 }
 
 /**
- * Bioluminescent deep-sea crystal cluster: faceted dark mineral base erupting in 6 canted
+ * Bioluminescent deep-sea crystal cluster: a weathered dark mineral mound erupting in 6 canted
  * hexagonal quartz spires with glowing tips and internal fracture illumination.
  */
 function crystalCluster(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
   const [rockC, shaftC, tipC] = pal.crystal
-  const mound = blob(b, d, [0, -0.5, 0], 1.8, 1.25, 1.8, [rockC, shaftC], { rock: true })
-  b.hull([...ringPoints(mound[1], 8, 1.06), ...ringPoints(mound[4], 8, 1.06), mound[7].o])
+  // Weathered host rock; only the quartz that breaks out of it is cut in crisp facets.
+  b.hull(boulder(b, d, [0, -0.5, 0], 1.8, 1.25, 1.8, [rockC, mixc(rockC, shaftC, 0.4)], { rings: 22, seg: 34 }).wrap(8))
 
   let prisms = 0
   const buildPrism = (ox: number, oz: number, leanX: number, leanZ: number, h: number, r0: number): void => {
@@ -1010,7 +1265,7 @@ function crystalCluster(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
 }
 
 /**
- * Tiered hydrothermal mineral chimney: sculpted volcanic/calcite stack with flared glowing
+ * Tiered hydrothermal mineral chimney: a volcanic/calcite stack built up in smooth swells, with flared glowing
  * mineral collars and an incandescent deep vent throat flanked by side pipes.
  */
 function hydroChimney(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
@@ -1018,29 +1273,43 @@ function hydroChimney(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
   const buildStack = (ox: number, oz: number, h: number, r0: number, isMain: boolean): void => {
     const axis = unit([d.f(-0.08, 0.08), 1, d.f(-0.08, 0.08)])
     const f = frameFor(axis, [0, 0, 1])
+    // `gloss` is bare crust: all of it outside, none in the throat.
     const profile: LathePoint[] = [
       // Glow up to 0.75 is how much heat the crust's cracks let through; above 0.8 is the open throat.
-      { r: r0 * 1.15, y: -1.8, c: crustC, glow: 0.2 },
-      { r: r0 * 0.92, y: 0.4, c: crustC, glow: 0.4 },
-      { r: r0 * 1.24, y: h * 0.28, c: collarC, glow: 0.5 },
-      { r: r0 * 0.78, y: h * 0.34, c: crustC, glow: 0.55 },
-      { r: r0 * 1.12, y: h * 0.62, c: collarC, glow: 0.6 },
-      { r: r0 * 0.68, y: h * 0.68, c: mixc(crustC, collarC, 0.4), glow: 0.65 },
-      { r: r0 * 0.88, y: h * 0.94, c: mixc(collarC, throatC, 0.6), glow: 0.75 },
-      { r: r0 * 0.72, y: h, c: throatC, glow: 0.9 },
-      { r: r0 * 0.48, y: h * 0.92, c: throatC, glow: 1 },
+      { r: r0 * 1.15, y: -1.8, c: crustC, glow: 0.2, gloss: 1 },
+      { r: r0 * 0.92, y: h * 0.08, c: crustC, glow: 0.4, gloss: 1 },
+      { r: r0 * 1.24, y: h * 0.27, c: collarC, glow: 0.5, gloss: 1 },
+      { r: r0 * 0.78, y: h * 0.38, c: crustC, glow: 0.55, gloss: 1 },
+      { r: r0 * 1.12, y: h * 0.6, c: collarC, glow: 0.6, gloss: 1 },
+      { r: r0 * 0.68, y: h * 0.71, c: mixc(crustC, collarC, 0.4), glow: 0.65, gloss: 1 },
+      { r: r0 * 0.88, y: h * 0.94, c: mixc(collarC, throatC, 0.6), glow: 0.75, gloss: 0.8 },
+      // The lip is rolled over three rings, so the skin turns into the throat without a fold.
+      { r: r0 * 0.81, y: h * 0.985, c: mixc(collarC, throatC, 0.8), glow: 0.82, gloss: 0.5 },
+      { r: r0 * 0.68, y: h, c: throatC, glow: 0.9, gloss: 0.2 },
+      { r: r0 * 0.56, y: h * 0.975, c: throatC, glow: 1 },
+      { r: r0 * 0.48, y: h * 0.9, c: throatC, glow: 1 },
       { r: r0 * 0.38, y: h * 0.62, c: mixc(collarC, throatC, 0.8), glow: 1 },
     ]
-    const rings = lathe(profile, [ox, 0, oz], f.u, f.v)
-    const p1 = d.f(0, TAU)
-    b.loft(rings, 14, {
-      creases: [2, 3, 4, 5, 6, 7],
-      radial: (a, i) => (i <= 7 ? 1 + 0.11 * Math.cos(5 * a + p1 + i * 0.9) + 0.06 * Math.cos(8 * a - i) : 1),
+    // Mineral builds up in swells, not in stacked rings: the profile is drawn as one curve.
+    const STEPS = 4, lip = 8 * STEPS
+    const rings = lathe(smoothProfile(profile, STEPS), [ox, 0, oz], f.u, f.v)
+    const p1 = d.f(0, TAU), seed = d.i(1, 0x7fffffff)
+    const rough = weather(seed, ox, oz, 0.1, 1.5)
+    const seg = isMain ? 28 : 20
+    // The outside is fluted and weathered; both ease away to nothing at the lip, so the rim
+    // is round where it turns into the clean bore of the throat.
+    const outside = (i: number): number => 1 - smooth(6 * STEPS, lip, i)
+    b.loft(rings, seg, {
+      radial: (a, i) => 1 + outside(i) * (0.09 * Math.cos(5 * a + p1 + (i / STEPS) * 0.9) + 0.03 * Math.cos(8 * a - i / STEPS)),
+      warp: (p, i) => {
+        const k = outside(i)
+        return k > 0 ? lerp3(p, rough(p), k) : p
+      },
       bio: { style: 1 },
     })
     const nPts = isMain ? 8 : 6
-    b.hull([...ringPoints(rings[0], nPts, 1.06), ...ringPoints(rings[2], nPts, 1.12), ...ringPoints(rings[4], nPts, 1.1)])
-    b.hull([...ringPoints(rings[4], nPts, 1.08), ...ringPoints(rings[6], nPts, 1.08), ...ringPoints(rings[7], nPts, 1.06)])
+    b.hull([...b.skinPoints(0, nPts, 1.04), ...b.skinPoints(2 * STEPS, nPts, 1.06), ...b.skinPoints(4 * STEPS, nPts, 1.06)])
+    b.hull([...b.skinPoints(4 * STEPS, nPts, 1.06), ...b.skinPoints(6 * STEPS, nPts, 1.06), ...b.skinPoints(lip, nPts, 1.04)])
   }
 
   buildStack(0, 0, d.f(5.6, 6.2), 1.48, true)
