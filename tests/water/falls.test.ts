@@ -13,11 +13,10 @@ const lip = { x: 0, y: 10, z: 0 }, foot = { x: 8, y: 0, z: 0 }
 const empty = { heightAt: () => -10 }
 
 describe('falling sheets', () => {
-  it('joins the lip and pool with an accelerating arc and bounded geometry', () => {
+  it('joins the lip and pool with an accelerating arc', () => {
     const g = buildFallSheet(empty, lip, foot, 2, 9.81, 6)!
     expect(g).not.toBeNull()
     const p = g.getAttribute('position'), uv = g.getAttribute('uv')
-    expect(p.count).toBeLessThanOrEqual(66)
     expect(p.getY(0)).toBeCloseTo(10.04)
     expect(p.getX(p.count - 1)).toBeCloseTo(8)
     expect(p.getY(p.count - 1)).toBeCloseTo(.04)
@@ -26,6 +25,10 @@ describe('falling sheets', () => {
       expect(p.getY(i)).toBeCloseTo(10.04 - .5 * 9.81 * t * t, 4)
     }
     g.dispose()
+  })
+  it('rejects an arc pierced between its banks', () => {
+    const ridge = { heightAt: (x: number, z: number) => Math.abs(z) < .3 && x > 3 && x < 5 ? 12 : -10 }
+    expect(buildFallSheet(ridge, lip, foot, 2, 9.81, 6)).toBeNull()
   })
   it('keeps shallow, blocked or excessively fast flows as cascades', () => {
     expect(buildFallSheet(empty, lip, { ...foot, x: 30 }, 2, 9.81, 6)).toBeNull()

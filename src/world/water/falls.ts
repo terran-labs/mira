@@ -170,15 +170,20 @@ export function buildFallSheet(
   if (run / duration > maxSpeed) return null
   const sx = -dz / run, sz = dx / run
   const positions: number[] = [], uvs: number[] = [], indices: number[] = []
-  const segments = Math.min(32, Math.max(8, Math.ceil(drop)))
+  const segments = Math.min(96, Math.max(12, Math.ceil(Math.hypot(run, drop) * 2)))
   for (let i = 0; i <= segments; i++) {
     const t = i / segments
     const x = lip.x + dx * t, z = lip.z + dz * t, y = lip.y - drop * t * t
     // A slight narrowing suggests acceleration without opening holes at either end.
     const half = width * .5 * (1 - .2 * Math.sin(Math.PI * t))
+    // A ridge inside the channel can clear both banks and still pierce the sheet.
+    const intervals = Math.max(2, 2 * Math.ceil(half))
+    for (let j = 0; j <= intervals; j++) {
+      const offset = half * (2 * j / intervals - 1)
+      if (ground.heightAt(x + sx * offset, z + sz * offset) > y - .05) return null
+    }
     for (const sign of [-1, 1]) {
       const px = x + sx * half * sign, pz = z + sz * half * sign
-      if (i > 0 && i < segments && ground.heightAt(px, pz) > y - .05) return null
       positions.push(px, y + .04, pz)
       uvs.push((sign + 1) / 2, t * duration)
     }
