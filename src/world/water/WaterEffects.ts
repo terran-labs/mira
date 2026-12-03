@@ -23,9 +23,13 @@ import { AcrossSurface, trackedAcrossWater } from './acrossSurface'
 import { syncWaterHalves } from './sideOfSurface'
 import { submergedThrusters } from '../../vehicles/thrusterOutlets'
 import { lensCoverNow } from './drawnSurface'
+import { AbyssalFauna, type FaunaStimulus } from './AbyssalFauna'
+import { liquidDaylight } from './daylight'
 
 /** Heights (m) of a hovercraft's hull and of a jet above the liquid where they stop disturbing it. */
 const HOVER_REACH=6,JET_REACH=5
+/** Metres from the camera within which a vehicle can stir the deep-sea fauna, and how many may at once. */
+const FAUNA_STIR_REACH=140,FAUNA_STIRRERS=8
 /** Metres from the camera within which transparent vehicle parts are sorted against the water. */
 const SORT_REACH=400
 
@@ -77,6 +81,8 @@ export class WaterEffects implements System {
   readonly bubbles:UnderwaterBubbles
   readonly motes:Motes
   readonly waterline:Waterline
+  /** Jellies and mantas in the deep (AbyssalFauna.ts). */
+  readonly fauna:AbyssalFauna
   private size=-1
   /** Each vehicle's shown wake, 0 to 1 (wakePresence, eased). */
   private readonly wake=new WeakMap<Vehicle,number>()
@@ -88,6 +94,7 @@ export class WaterEffects implements System {
   constructor(private game:Game,private terrain:Terrain,private slot:PlayerSlot,private bots:{readonly vehicles:readonly Vehicle[]}){
     this.ripples=rippleField;this.ripples.attach(game.renderer);this.spray=new Spray(game.scene,this.ripples,terrain);this.lavaSpray=new Spray(game.scene,this.ripples,terrain,'lava');this.underwater=new Underwater(game,terrain);this.bubbles=new UnderwaterBubbles(game.scene,terrain,game.camera)
     this.motes=new Motes(game.scene);this.waterline=new Waterline(game.scene)
+    this.fauna=new AbyssalFauna(game.scene,terrain,game.camera)
     // A world seam moves the player a whole tile and the world is redrawn round it: spray left
     // behind moves the same way. (The ripple field wraps at the tile, so it needs nothing.)
     this.listen(slot.current,true)
@@ -179,6 +186,7 @@ export class WaterEffects implements System {
     game.camera.updateMatrixWorld()
     this.underwater.update(dt,lensWash(this.lens))
     syncWaterHalves()
+    this.fauna.update(dt,this.faunaStimuli())
     let splitView=false
     {
       const c=game.camera.position,kind=waterUnderwater.value?terrain.liquidKindAt?.(c.x,c.z)??null:null
@@ -200,6 +208,34 @@ export class WaterEffects implements System {
     this.sortAcrossSurface()
   }
   prepareWorldDraw(){this.sortAcrossSurface()}
+  private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))
+  private readonly stirring:FaunaStimulus[]=[]
+  /**
+   * The vehicles near the camera, for the deep-sea fauna to flare at and drift round
+   * (AbyssalFauna.ts): where each is in the camera's image of the world, how it moves, and
+   * where its headlights point. Beams are lit from dusk to dawn, as the real lamps are, and
+   * a Zorb's ball has none.
+   */
+  private faunaStimuli():readonly FaunaStimulus[]{
+    const {game,terrain}=this,size=terrain.wrapSize??terrain.size,camera=game.camera.position,out=this.stirring
+    out.length=0
+    const night=THREE.MathUtils.clamp((.6-liquidDaylight.value)/.4,0,1)
+    const add=(v:Vehicle)=>{
+      if(out.length>=FAUNA_STIRRERS||!game.world.getRigidBody(v.body.handle))return
+      const p=v.body.translation(),x=nearestImage(p.x,camera.x,size),z=nearestImage(p.z,camera.z,size)
+      if(Math.hypot(x-camera.x,z-camera.z)>FAUNA_STIR_REACH)return
+      const s=this.stirrers[out.length],l=v.body.linvel(),r=v.body.rotation()
+      s.x=x;s.y=p.y;s.z=z;s.vx=l.x;s.vy=l.y;s.vz=l.z
+      // The body's forward, -z, turned by its rotation.
+      s.fx=-2*(r.x*r.z+r.w*r.y);s.fy=-2*(r.y*r.z-r.w*r.x);s.fz=-(1-2*(r.x*r.x+r.y*r.y))
+      s.beam=v.zorbed?0:night
+      s.radius=v.zorbed?Math.max(1.8,v.zorb.radius*1.15):v.kind==='jet'?2.9:2.2
+      out.push(s)
+    }
+    add(this.player)
+    for(const v of net?net.audibleVehicles():this.bots.vehicles)if(v!==this.player)add(v)
+    return out
+  }
   /** Fractional drops owed to each vehicle's tyres, and the time since each last frothed. */
   private readonly tyreOwed=new WeakMap<object,{drops:Float32Array;foam:Float32Array}>()
   private tyreSeed=0x9e3779b9
@@ -377,7 +413,7 @@ export class WaterEffects implements System {
   /** The meniscus, split view and droplets share this normally hidden lens mesh. */
   /** A climbed level: water and lava spray allocate for it before the preparation draw (spray.ts prepareClimb). */
   prepareClimb(){this.spray.prepareClimb();this.lavaSpray.prepareClimb()}
-  *precompileMeshes(){yield this.waterline.mesh}
+  *precompileMeshes(){yield this.waterline.mesh;yield* this.fauna.meshes}
   precompileQualityMeshes(){return this.precompileMeshes()}
-  dispose(){setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts([]);this.ripples.dispose()}
+  dispose(){setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts([]);this.ripples.dispose()}
 }
