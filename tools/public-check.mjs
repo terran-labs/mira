@@ -135,7 +135,10 @@ try {
       const isFlat = (ang) => {
         const hIn = terrain.heightAt(zone.x + Math.cos(ang) * (r - 5), zone.z + Math.sin(ang) * (r - 5))
         const hOut = terrain.heightAt(zone.x + Math.cos(ang) * (r + 5), zone.z + Math.sin(ang) * (r + 5))
-        return Math.abs(hOut - hIn) < 2.5
+        const dAng = 5 / Math.max(10, r)
+        const hPrev = terrain.heightAt(zone.x + Math.cos(ang - dAng) * r, zone.z + Math.sin(ang - dAng) * r)
+        const hNext = terrain.heightAt(zone.x + Math.cos(ang + dAng) * r, zone.z + Math.sin(ang + dAng) * r)
+        return Math.abs(hOut - hIn) < 2.5 && Math.abs(hNext - hPrev) < 2.5
       }
       let angle = 0.3
       const offsets = [-0.15, 0, 0.15]
