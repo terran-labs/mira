@@ -2701,7 +2701,7 @@ export class Shell implements System {
         // Never over a nearer globe or the sun, the rework's rule: a held or gliding name that would be goes straight to its place.
         const own = places.find(p => p.id === id)
         const clear = (box: ScreenBox) => !own || captionClearance(box, own, places, sun) >= 0
-        placement = this.captionMotion(id, chip, placement, now, dt, still, leapt.has(id), clear, layout)
+        placement = this.captionMotion(id, chip, placement, now, dt, still, leapt.has(id) || fromOpening, clear, layout)
         if (chip.dataset.captionContent !== placement.content) chip.dataset.captionContent = placement.content
         const inline = placement.inline ?? 'center'
         if (chip.dataset.captionInline !== inline) chip.dataset.captionInline = inline

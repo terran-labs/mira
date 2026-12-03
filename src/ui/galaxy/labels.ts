@@ -207,8 +207,11 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
       if (!box || discClearance(box, place) <= 1 || (sun && discClearance(box, sun) <= 1) ||
           otherBodies.some(body => discClearance(box, body) <= bodyGap)) return []
       const toward: CaptionOption['inline'] = place.x < (box.left + box.right) / 2 ? 'start' : 'end'
-      const alignments: Pick<CaptionOption, 'inline' | 'blockEnd'>[] = [{}, { inline: toward }]
-      if (place.y >= box.bottom) alignments.splice(1, 0, { blockEnd: true }, { inline: toward, blockEnd: true })
+      // Above a globe, align ink to the bottom of the hit box first so extra min-height padding
+      // sits above the text instead of opening a gap between the caption and its disc.
+      const alignments: Pick<CaptionOption, 'inline' | 'blockEnd'>[] = place.y >= box.bottom
+        ? [{ blockEnd: true }, { inline: toward, blockEnd: true }, {}, { inline: toward }]
+        : [{}, { inline: toward }]
       let bright: Scored | undefined
       for (const alignment of alignments) {
         const ink = captionRows(box, inkSizes, alignment.inline, alignment.blockEnd)

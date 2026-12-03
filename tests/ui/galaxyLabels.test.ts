@@ -172,6 +172,20 @@ describe('caption placement', () => {
     expect(world.y - world.radius - biome.bottom).toBeLessThan(metrics.name.height)
   })
 
+  it('bottom-aligns desktop captions placed above their globe so min-height padding does not widen the gap', () => {
+    const world = place('swamp', 640, 310, 14, 18)
+    const sun = { x: 640, y: 424, radius: 16, depth: 15 }
+    for (const scale of [0.9, 1.0]) {
+      const metrics = { scale, name: { width: 70, height: 14 }, biome: { width: 32, height: 12 } }
+      const [caption] = captionOptions(world, metrics, { width: 1280, height: 800, blockers: [] }, [world], sun)
+      expect(caption.anchor).toBe('above')
+      expect(caption.blockEnd).toBe(true)
+      const [, biome] = captionRows(caption.box, [metrics.name, metrics.biome]
+        .map(row => ({ width: row.width * scale, height: row.height * scale })), caption.inline, caption.blockEnd)
+      expect(world.y - world.radius - biome.bottom).toBeLessThanOrEqual(5 * scale + 0.01)
+    }
+  })
+
   it('drops a moon when every local option is inside the solar glare', () => {
     const world = place('moon', 55, 60, 10, 10)
     const sun = { x: 100, y: 100, radius: 30, depth: 20 }
