@@ -22,6 +22,7 @@ import {
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
+import { AURORA_CYCLE_SECONDS, COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE } from './skyMath'
 
 type N = any // TSL node; the published types are too strict for shader code written like this
@@ -194,12 +195,18 @@ export class AlienSkyMesh extends Mesh {
   readonly starSize = uniform(1.8)
   /** Night polar aurora curtain strength (sky.aurora). */
   readonly auroraStrength = uniform(0)
+  /** Weather-controlled rare aurora probability (weather.auroraFrequency). */
+  readonly auroraFrequency = uniform(auroraFrequency.value).setGroup(renderGroup).onRenderUpdate(() => auroraFrequency.value)
   /** Lower horizon aurora ribbon tint. */
   readonly auroraColorA = uniform(new Vector3(0.12, 0.98, 0.56))
   /** Upper altitude aurora crest tint. */
   readonly auroraColorB = uniform(new Vector3(0.42, 0.24, 0.96))
   /** Periodic night shooting-star intensity (sky.meteors). */
   readonly meteorStrength = uniform(0)
+  /** Weather-controlled rare comet probability (weather.cometFrequency). */
+  readonly cometFrequency = uniform(cometFrequency.value).setGroup(renderGroup).onRenderUpdate(() => cometFrequency.value)
+  /** Comet coma and ion-tail brightness (weather.cometStrength). */
+  readonly cometStrength = uniform(cometStrength.value).setGroup(renderGroup).onRenderUpdate(() => cometStrength.value)
   readonly cloudScale = uniform(0.0002)
   readonly cloudSpeed = uniform(0.00002)
   /** Cloud pattern offset, advanced each frame downwind by src/world/weather/clouds.ts. */
@@ -326,40 +333,102 @@ export class AlienSkyMesh extends Mesh {
       })
 
       // Procedural polar aurora curtains folded by drifting simplex noise (0 extra draw calls).
+      // Gated by weather.auroraFrequency so auroras stay a rare night-sky treat by default.
       const auroraStr = this.auroraStrength as N
-      If(auroraStr.greaterThan(0.0).and(direction.y.greaterThan(0.04)), () => {
-        const skyXZ = direction.xz.div(direction.y.add(0.18)).toVar() as N
-        const t1 = time.mul(0.032)
-        const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6))))
-        const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9))))
-        const fold1 = skyXZ.x.mul(1.35).add(skyXZ.y.mul(0.9)).add(warp1.mul(1.75)).add(warp2.mul(0.42))
-        const fold2 = skyXZ.x.mul(-0.95).add(skyXZ.y.mul(1.45)).add(warp2.mul(1.55)).sub(t1.mul(1.4))
-        const ridge1 = float(1.0).sub(abs(sin(fold1)).min(1.0)).max(1e-5).pow(4.5)
-        const ridge2 = float(1.0).sub(abs(sin(fold2)).min(1.0)).max(1e-5).pow(5.0)
-        const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2))
-        const rays1 = sin(az.add(warp1.mul(6.0)).add(time.mul(0.45))).mul(0.32).add(0.68)
-        const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(time.mul(0.35))).mul(0.28).add(0.72)
-        const hMask = smoothstep(0.04, 0.18, direction.y).mul(float(1.0).sub(smoothstep(0.32, 0.82, direction.y)))
-        const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
-        const curtainColor = mix(this.auroraColorA as N, this.auroraColorB as N, smoothstep(0.12, 0.56, direction.y))
-        texColor.addAssign(curtainColor.mul(bandMask).mul(auroraStr).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
+      const auroraFreq = clamp(this.auroraFrequency as N, 0.0, 1.0)
+      If(auroraStr.mul(auroraFreq).greaterThan(0.0).and(direction.y.greaterThan(0.04)), () => {
+        const aCycle = time.div(AURORA_CYCLE_SECONDS)
+        const aSlot = floor(aCycle)
+        const aU = fract(aCycle)
+        const aHash = fract(sin(aSlot.mul(91.7).add(1.23)).mul(43758.5453))
+        const aForce = smoothstep(0.96, 1.0, auroraFreq)
+        const aTrigger = max(float(1.0).sub(smoothstep(auroraFreq.sub(0.01), auroraFreq.add(0.01), aHash)), aForce)
+          .mul(smoothstep(0.0, 0.015, auroraFreq))
+        const aSlotEnv = smoothstep(0.0, 0.18, aU).mul(float(1.0).sub(smoothstep(0.82, 1.0, aU)))
+        const aGate = aTrigger.mul(max(aSlotEnv, aForce))
+        If(aGate.greaterThan(0.001), () => {
+          const skyXZ = direction.xz.div(direction.y.add(0.18)).toVar() as N
+          const t1 = time.mul(0.032)
+          const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6))))
+          const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9))))
+          const fold1 = skyXZ.x.mul(1.35).add(skyXZ.y.mul(0.9)).add(warp1.mul(1.75)).add(warp2.mul(0.42))
+          const fold2 = skyXZ.x.mul(-0.95).add(skyXZ.y.mul(1.45)).add(warp2.mul(1.55)).sub(t1.mul(1.4))
+          const ridge1 = float(1.0).sub(abs(sin(fold1)).min(1.0)).max(1e-5).pow(4.5)
+          const ridge2 = float(1.0).sub(abs(sin(fold2)).min(1.0)).max(1e-5).pow(5.0)
+          const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2))
+          const rays1 = sin(az.add(warp1.mul(6.0)).add(time.mul(0.45))).mul(0.32).add(0.68)
+          const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(time.mul(0.35))).mul(0.28).add(0.72)
+          const hMask = smoothstep(0.04, 0.18, direction.y).mul(float(1.0).sub(smoothstep(0.32, 0.82, direction.y)))
+          const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
+          const curtainColor = mix(this.auroraColorA as N, this.auroraColorB as N, smoothstep(0.12, 0.56, direction.y))
+          texColor.addAssign(curtainColor.mul(bandMask).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
+        })
       })
 
-      // Periodic deterministic shooting stars racing across the night sky dome.
+      // Procedural rare deep-sky comet (fuzzy icy coma and sunlit ion tail).
+      const cometFreq = clamp(this.cometFrequency as N, 0.0, 1.0)
+      const cometStr = this.cometStrength as N
+      If(stars.greaterThan(0.0).and(cometFreq.greaterThan(0.0)).and(cometStr.greaterThan(0.0)).and(direction.y.greaterThan(0.03)), () => {
+        const cCycle = time.div(COMET_CYCLE_SECONDS)
+        const cSlot = floor(cCycle)
+        const cU = fract(cCycle)
+        const cHash = fract(sin(cSlot.mul(137.3).add(2.41)).mul(43758.5453))
+        const cForce = smoothstep(0.96, 1.0, cometFreq)
+        const cTrigger = max(float(1.0).sub(smoothstep(cometFreq.sub(0.01), cometFreq.add(0.01), cHash)), cForce)
+          .mul(smoothstep(0.0, 0.015, cometFreq))
+        const cSlotEnv = smoothstep(0.0, 0.14, cU).mul(float(1.0).sub(smoothstep(0.84, 1.0, cU)))
+        const cGate = cTrigger.mul(max(cSlotEnv, cForce))
+        If(cGate.greaterThan(0.001), () => {
+          const cH = hash3(vec3(cSlot.add(31.0), float(5.3), float(17.9)))
+          const cProgress = mix(cU, fract(cU.add(0.35)), cForce)
+          const cAz = cH.y.mul(6.2831853)
+          const cEl = mix(0.28, 0.72, cH.z)
+          const baseDir = normalize(vec3(cos(cAz), cEl, sin(cAz)))
+          const cSide = normalize(cross(vec3(0.0, 1.0, 0.0), baseDir))
+          const cUp = normalize(cross(baseDir, cSide))
+          const driftAng = mix(-0.7, 0.7, fract(cH.y.mul(7.13).add(cH.z)))
+          const driftTan = normalize(cSide.mul(cos(driftAng)).add(cUp.mul(sin(driftAng))))
+          const headDir = normalize(baseDir.add(driftTan.mul(cProgress.sub(0.5).mul(0.22))))
+          const antiSun = normalize(sunDir.negate().mul(0.75).sub(driftTan.mul(0.25)).add(vec3(0.0013, 0.0021, 0.0017)))
+          const tailAxis = normalize(antiSun.sub(headDir.mul(dot(antiSun, headDir))).add(vec3(0.0007, 0.0011, 0.0009)))
+          const rel = direction.sub(headDir)
+          const along = dot(rel, tailAxis)
+          const perpSq = max(dot(rel, rel).sub(along.mul(along)), 0.0)
+          const tailLen = mix(0.14, 0.24, fract(cH.z.mul(5.7)))
+          const halfWidth = float(0.0022).add(max(along, 0.0).mul(0.048))
+          const coma = exp(dot(rel, rel).mul(-24000.0)).mul(0.55)
+          const nucleus = exp(dot(rel, rel).mul(-260000.0)).mul(2.1)
+          const tailCross = exp(perpSq.negate().div(halfWidth.mul(halfWidth)))
+          const tailMask = smoothstep(-0.002, 0.006, along)
+            .mul(float(1.0).sub(smoothstep(tailLen.mul(0.35), tailLen, along)))
+            .mul(exp(max(along, 0.0).negate().div(tailLen.mul(0.45))))
+          const comaTint = vec3(0.95, 0.97, 1.0)
+          const ionTint = vec3(0.62, 0.86, 1.0)
+          const cometGlow = comaTint.mul(nucleus.add(coma)).add(ionTint.mul(tailCross.mul(tailMask).mul(0.55)))
+          texColor.addAssign(cometGlow.mul(cGate).mul(cometStr).mul(stars).mul(Fex))
+        })
+      })
+
+      // Periodic deterministic shooting stars with randomized duration, speed, and size.
       const meteorStr = this.meteorStrength as N
       If(meteorStr.greaterThan(0.0).and(direction.y.greaterThan(0.05)), () => {
         for (let lane = 0; lane < 2; lane++) {
-          const period = float(5.2)
-          const cycle = time.add(float(lane * 2.45)).div(period)
+          const period = float(lane === 0 ? 7.2 : 10.3)
+          const cycle = time.add(float(lane * 3.15)).div(period)
           const slot = floor(cycle)
           const frac = fract(cycle)
           const hA = hash3(vec3(slot, float(lane * 13.7 + 1.1), float(7.3)))
           const hB = hash3(vec3(slot.add(19.0), float(lane * 5.9 + 3.7), float(11.1)))
-          const chance = smoothstep(0.25, 0.35, hB.x)
-          const span = float(0.16)
-          const active = float(1.0).sub(smoothstep(span.sub(0.01), span, frac)).mul(chance)
-          const u = clamp(frac.div(span), 0.0, 1.0)
-          const env = smoothstep(0.0, 0.1, u).mul(float(1.0).sub(smoothstep(0.62, 1.0, u)))
+          const hC = hash3(vec3(slot.add(43.0), float(lane * 8.3 + 2.9), float(19.7)))
+          const chance = smoothstep(0.32, 0.42, hB.x)
+          const startDelay = mix(0.0, 0.24, hC.z)
+          const span = mix(0.18, 0.44, hB.y)
+          const active = smoothstep(startDelay.sub(0.01), startDelay.add(0.01), frac)
+            .mul(float(1.0).sub(smoothstep(startDelay.add(span).sub(0.01), startDelay.add(span), frac)))
+            .mul(chance)
+          const rawU = clamp(frac.sub(startDelay).div(span), 0.0, 1.0)
+          const u = mix(rawU, smoothstep(0.0, 1.0, rawU), 0.35)
+          const env = smoothstep(0.0, 0.2, rawU).mul(float(1.0).sub(smoothstep(0.55, 1.0, rawU)))
           const sy = mix(0.28, 0.86, hA.x)
           const rXZ = sqrt(max(0.2, float(1.0).sub(sy.mul(sy))))
           const phi = hA.y.mul(6.283185)
@@ -368,16 +437,18 @@ export class AlienSkyMesh extends Mesh {
           const downTan = normalize(cross(startDir, rightXZ))
           const tilt = hA.z.sub(0.5).mul(2.2)
           const tanDir = normalize(rightXZ.mul(sin(tilt)).add(downTan.mul(cos(tilt).mul(0.55).add(0.45))))
-          const headDir = normalize(startDir.add(tanDir.mul(u.mul(0.36))))
+          const arcDist = mix(0.14, 0.42, hB.z)
+          const headDir = normalize(startDir.add(tanDir.mul(u.mul(arcDist))))
           const rel = direction.sub(headDir)
           const along = dot(rel, tanDir)
           const perpSq = max(0.0, dot(rel, rel).sub(along.mul(along)))
-          const tailLen = float(0.085)
+          const sizeScale = mix(0.55, 1.6, hC.x.mul(hC.x))
+          const tailLen = mix(0.036, 0.12, hC.y).mul(sizeScale)
           const behind = clamp(along.negate().div(tailLen), 0.0, 1.0)
-          const inSpan = smoothstep(0.004, 0.0, along).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
-          const headGlow = exp(dot(rel, rel).mul(-90000.0))
-          const trail = exp(perpSq.mul(-180000.0)).mul(inSpan).mul(float(1.0).sub(behind))
-          const streakLum = headGlow.mul(1.8).add(trail.mul(1.1)).mul(env).mul(active)
+          const inSpan = float(1.0).sub(smoothstep(0.0, 0.004, along)).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
+          const headGlow = exp(dot(rel, rel).mul(float(-95000.0).div(sizeScale.mul(sizeScale))))
+          const trail = exp(perpSq.mul(float(-180000.0).div(mix(0.65, 1.55, hC.x)))).mul(inSpan).mul(float(1.0).sub(behind))
+          const streakLum = headGlow.mul(mix(0.9, 2.0, hC.x)).add(trail.mul(mix(0.65, 1.35, hC.y))).mul(env).mul(active)
           const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), hB.z)
           texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
         }

@@ -95,18 +95,19 @@
   .mira-shell.exploration-ui .lobby-sheet .about-columns { grid-template-columns: 1fr; gap: 16px; }
 }
 
-/* Welcome and Keep Mira: one compact header row for the X right under the risen logo, and under it a tall
-   scroller with a fixed top fade ("the gradient location remains constant and the X is always
-   above it"). As on Updates, the header does not scroll: the body starts below the X's row, so its
-   top edge and top fade never move and nothing passes under the X. */
-:is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-panel { --x-row: 48px; }
+/* Welcome and Keep Mira: start the scroll region right below the risen logo with the X
+   sitting in the upper-right corner rather than leaving a full 48 px blank gap row above. */
+:is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-panel { --x-row: 0px; }
 .mira-shell.exploration-ui .lobby-sheet:is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-close { top: 0; }
 .mira-shell.exploration-ui :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-body { --scroll-fade-start: 16px; margin-top: var(--x-row); padding-top: 6px; padding-bottom: 24px; }
 @media (max-width: 600px), (max-height: 500px) {
-  :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-panel { --x-row: 48px; }
+  :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-panel { --x-row: 0px; }
   .mira-shell.exploration-ui .lobby-sheet:is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-close { top: 0; }
 }
-@media (max-width: 600px) and (min-height: 501px) { :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-body { padding-right: 12px; } }
+@media (max-width: 600px) and (min-height: 501px) {
+  :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-body { padding-right: 12px; }
+  :is(.lobby-sheet-about, .lobby-sheet-keep) .lobby-sheet-title + * { box-sizing: border-box; padding-right: 52px; }
+}
 
 /* Text behind the sheet would read through it and tangle with the sheet's own: the planet
    captions, the corner icons, the hint, the lobby's buttons, the update banner and the bottom

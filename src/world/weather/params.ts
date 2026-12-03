@@ -54,6 +54,100 @@ export const nightClouds = defineParam({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
+/** Duration in seconds of each deterministic atmospheric aurora window. */
+export const AURORA_CYCLE_SECONDS = 240
+/** Duration in seconds of each deterministic night comet window. */
+export const COMET_CYCLE_SECONDS = 180
+
+/**
+ * How often polar auroras appear during night skies (0 off, ~0.06 rare treat, 1 always active).
+ * Driven from Weather params so most nights keep a quiet starfield while diagnostics can force it.
+ */
+export const auroraFrequency = defineParam({
+  id: 'weather.auroraFrequency', label: 'Aurora rarity (0 off, 0.06 rare, 1 always)', group, scope: w,
+  default: 0.06, min: 0, max: 1, step: 0.01,
+})
+
+/**
+ * How often a rare comet drifts across the night sky (0 off, ~0.04 rare treat, 1 always active).
+ */
+export const cometFrequency = defineParam({
+  id: 'weather.cometFrequency', label: 'Comet rarity (0 off, 0.04 rare, 1 always)', group, scope: w,
+  default: 0.04, min: 0, max: 1, step: 0.01,
+})
+
+/** Brightness multiplier for the procedural comet coma and tail (0 off, 1 default, 2 bright). */
+export const cometStrength = defineParam({
+  id: 'weather.cometStrength', label: 'Comet brightness', group, scope: w,
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+
+const fract = (x: number): number => x - Math.floor(x)
+const smoothstep = (edge0: number, edge1: number, x: number): number => {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)))
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * Evaluates a rare atmospheric slot gate + fade envelope for a given elapsed clock and frequency.
+ * Mirrors the AlienSkyMesh TSL gate so unit tests can assert rare activation counts and forcing.
+ */
+export function rareSkyEnvelope(
+  timeSeconds: number,
+  cycleSeconds: number,
+  frequency: number,
+  saltA: number,
+  saltB: number,
+): number {
+  const freq = Math.max(0, Math.min(1, frequency))
+  if (freq <= 0) return 0
+  const cycle = timeSeconds / Math.max(1, cycleSeconds)
+  const slot = Math.floor(cycle)
+  const u = fract(cycle)
+  const hash = fract(Math.sin(slot * saltA + saltB) * 43758.5453)
+  const forceBlend = smoothstep(0.96, 1.0, freq)
+  const triggered = Math.max(1 - smoothstep(freq - 0.01, freq + 0.01, hash), forceBlend) * smoothstep(0, 0.015, freq)
+  const slotEnv = smoothstep(0, 0.18, u) * (1 - smoothstep(0.82, 1, u))
+  return triggered * Math.max(slotEnv, forceBlend)
+}
+
+/** Shooting-star randomization ranges (two staggered lanes, slower smoother average). */
+export const METEOR_LANES = [
+  { period: 7.2, phaseOffset: 0 },
+  { period: 10.3, phaseOffset: 3.15 },
+] as const
+
+export interface MeteorSample {
+  durationSeconds: number
+  arcRadians: number
+  angularSpeed: number
+  tailLength: number
+  sizeScale: number
+  activeChance: boolean
+}
+
+/** Deterministic per-slot meteor characteristics matching the shader randomization bounds. */
+export function sampleMeteorProfile(slot: number, lane: number): MeteorSample {
+  const laneCfg = METEOR_LANES[lane % METEOR_LANES.length]!
+  const h1 = fract(Math.sin(slot * 127.1 + lane * 311.7 + 7.3) * 43758.5453)
+  const h2 = fract(Math.sin((slot + 19) * 269.5 + lane * 183.3 + 11.1) * 43758.5453)
+  const h3 = fract(Math.sin((slot + 43) * 419.2 + lane * 97.1 + 19.7) * 43758.5453)
+  const h4 = fract(Math.sin((slot + 67) * 173.9 + lane * 241.3 + 29.3) * 43758.5453)
+  const span = 0.18 + 0.26 * h1
+  const durationSeconds = span * laneCfg.period
+  const arcRadians = 0.14 + 0.28 * h2
+  const sizeScale = 0.55 + 1.05 * (h3 * h3)
+  const tailLength = (0.036 + 0.084 * h4) * sizeScale
+  return {
+    durationSeconds,
+    arcRadians,
+    angularSpeed: arcRadians / durationSeconds,
+    tailLength,
+    sizeScale,
+    activeChance: h2 > 0.37,
+  }
+}
+
 /** Maximum atmosphere density multiplier supported by `world.atmosphere`. */
 export const MAX_ATMOSPHERE = 3
 

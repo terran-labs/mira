@@ -128,6 +128,40 @@ export function markLook(kind: MapKind, fade: number, out: MarkLook = { radius: 
   else { out.alpha = luminance(38 + 62 * fade); out.radius = 3.4 + 1.6 * fade }
   return out
 }
+
+export interface RimArrowMetrics {
+  length: number
+  width: number
+  auraRadius: number
+  auraAlpha: number
+  arcAlpha: number
+  arcWidth: number
+  arcSpan: number
+}
+
+/** Alpha gradient stops for the soft glow behind rim arrows (kept subtle over night skies). */
+export const RIM_AURA_STOPS = { center: '38', mid: '12', edge: '00' } as const
+
+/**
+ * Computes rim-arrow dimensions and glow from linear distance fade (1 at the rim, 0 at farthest)
+ * without saturating near the rim, so distant targets visibly shrink as they move farther away.
+ */
+export function rimArrowMetrics(kind: MapKind, fade: number, m: number, px: number, crowd = false): RimArrowMetrics {
+  const person = kind === 'person'
+  const f = Math.min(1, Math.max(0, fade))
+  const distScale = 0.36 + 0.64 * f
+  const length = (person ? 11.5 : crowd ? 5.8 : 8.5) * m * distScale
+  const width = (person ? 3.1 : crowd ? 1.7 : 2.2) * m * distScale
+  return {
+    length,
+    width,
+    auraRadius: length * (person ? 0.85 : 0.7),
+    auraAlpha: person ? 0.42 : 0.3,
+    arcAlpha: person ? 0.52 : 0.36,
+    arcWidth: (person ? 1.3 : 0.9) * px,
+    arcSpan: person ? 0.024 + 0.08 * f : 0.014 + 0.042 * f,
+  }
+}
 /** Arrow sizes inside the map (units from the centre to the tip). */
 export const ARROW = { self: 13.5, person: 11.5, bot: 7 } as const
 /** 2D circle radii inside the map when Zorb mode is active (units). */
@@ -648,8 +682,8 @@ export class Minimap {
     let canvas = this.auras.get(colour)
     if (!canvas) {
       canvas = this.sprite(64, (c, half) => {
-        const g = c.createRadialGradient(half, half, 0, half, half, half * .75)
-        g.addColorStop(0, colour + 'b3'); g.addColorStop(.4, colour + '4d'); g.addColorStop(1, colour + '00')
+        const g = c.createRadialGradient(half, half, 0, half, half, half * .65)
+        g.addColorStop(0, colour + RIM_AURA_STOPS.center); g.addColorStop(.4, colour + RIM_AURA_STOPS.mid); g.addColorStop(1, colour + RIM_AURA_STOPS.edge)
         c.fillStyle = g; c.fillRect(0, 0, half * 2, half * 2)
       })
       this.auras.set(colour, canvas)
@@ -707,16 +741,17 @@ export class Minimap {
    * say how near it is. A thin dark edge on the tick keeps it legible over bright sky and ice.
    */
   private rimGlyph(ctx: CanvasRenderingContext2D, s: Slot, alpha: number, m: number): void {
-    const person = s.kind === 'person', fade = Math.min(1, s.look.alpha * 1.6)
+    const person = s.kind === 'person'
+    const metrics = rimArrowMetrics(s.kind, s.fade, m, this.px, s.crowd)
     const angle = Math.atan2(s.place.y, s.place.x), dx = Math.cos(angle), dy = Math.sin(angle)
-    const base = Math.hypot(s.place.x, s.place.y), width = s.look.radius * .8
-    const length = (person ? 15 : s.crowd ? 7 : 11) * m * (.5 + .5 * fade), tipX = dx * (base + length), tipY = dy * (base + length)
+    const base = Math.hypot(s.place.x, s.place.y), width = metrics.width, length = metrics.length
+    const tipX = dx * (base + length), tipY = dy * (base + length)
     const midX = dx * (base + length * .5), midY = dy * (base + length * .5)
-    // Glow, then the arc, then the tick.
-    const aura = this.aura(s.color), ah = length * (person ? 1.3 : 1)
-    ctx.globalAlpha = alpha; ctx.drawImage(aura, midX - ah, midY - ah, ah * 2, ah * 2)
-    const span = (person ? .04 + .12 * fade : .02 + .06 * fade)
-    ctx.globalAlpha = alpha * (person ? .85 : .6); ctx.strokeStyle = s.shades[5]; ctx.lineWidth = (person ? 2 : 1.3) * this.px
+    // Subtle glow, then the rim arc, then the tapered tick.
+    const aura = this.aura(s.color), ah = metrics.auraRadius
+    ctx.globalAlpha = alpha * metrics.auraAlpha; ctx.drawImage(aura, midX - ah, midY - ah, ah * 2, ah * 2)
+    const span = metrics.arcSpan
+    ctx.globalAlpha = alpha * metrics.arcAlpha; ctx.strokeStyle = s.shades[5]; ctx.lineWidth = metrics.arcWidth
     // Just outside the ring's own line, so the paint is not lost under it.
     ctx.beginPath(); ctx.arc(0, 0, RIM_UNITS + 2.5 * this.px, angle - span, angle + span); ctx.stroke()
     ctx.globalAlpha = alpha; ctx.fillStyle = s.shades[person ? 5 : 4]
@@ -754,20 +789,20 @@ export class Minimap {
   /** Creator-only full stemmed arrow hanging off the outside of the rim toward an off-map monument. */
   private landmarkRimArrow(ctx: CanvasRenderingContext2D, s: Slot, alpha: number, m: number): void {
     const angle = Math.atan2(s.place.y, s.place.x), dx = Math.cos(angle), dy = Math.sin(angle)
-    const base = RIM_UNITS + 1.5 * this.px, len = Math.min(20 * m, UNITS / 2 - base - 3)
-    const midX = dx * (base + len * .55), midY = dy * (base + len * .55), ah = len * 1.1
-    ctx.globalAlpha = alpha * .75; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
+    const base = RIM_UNITS + 1.5 * this.px, len = Math.min(15.5 * m, UNITS / 2 - base - 3)
+    const midX = dx * (base + len * .55), midY = dy * (base + len * .55), ah = len * .8
+    ctx.globalAlpha = alpha * .3; ctx.drawImage(this.aura(s.color), midX - ah, midY - ah, ah * 2, ah * 2)
     const px = (along: number, side: number) => dx * (base + len * along) - dy * side
     const py = (along: number, side: number) => dy * (base + len * along) + dx * side
     ctx.globalAlpha = alpha; ctx.fillStyle = s.color
     ctx.beginPath()
-    ctx.moveTo(px(0, -2 * m), py(0, -2 * m))
-    ctx.lineTo(px(.56, -2 * m), py(.56, -2 * m))
-    ctx.lineTo(px(.48, -5.6 * m), py(.48, -5.6 * m))
+    ctx.moveTo(px(0, -1.5 * m), py(0, -1.5 * m))
+    ctx.lineTo(px(.56, -1.5 * m), py(.56, -1.5 * m))
+    ctx.lineTo(px(.48, -4.3 * m), py(.48, -4.3 * m))
     ctx.lineTo(px(1, 0), py(1, 0))
-    ctx.lineTo(px(.48, 5.6 * m), py(.48, 5.6 * m))
-    ctx.lineTo(px(.56, 2 * m), py(.56, 2 * m))
-    ctx.lineTo(px(0, 2 * m), py(0, 2 * m))
+    ctx.lineTo(px(.48, 4.3 * m), py(.48, 4.3 * m))
+    ctx.lineTo(px(.56, 1.5 * m), py(.56, 1.5 * m))
+    ctx.lineTo(px(0, 1.5 * m), py(0, 1.5 * m))
     ctx.closePath(); ctx.fill()
     ctx.globalAlpha = alpha * .85; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.2 * this.px; ctx.stroke()
     ctx.globalAlpha = alpha * .7; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.3 * this.px
