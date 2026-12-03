@@ -25,7 +25,7 @@ import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCo
 import { applyCurve } from '../../world/curve'
 import { defineParam } from '../../../shared/params'
 import { beyondSurfaceNode } from '../../world/water/sideOfSurface'
-import { lampPitch, type LampPose } from './lamps'
+import { MAX_SPREAD, lampDepth, lampPitch, underwaterBeam, type LampPose } from './lamps'
 
 type N = any // TSL node
 
@@ -62,6 +62,8 @@ export function hasCone(kind: string): boolean {
  * reads as a bright beam rather than a white-out. Tuned by frames.
  */
 export const CONE_GAIN = 19.6, CONE_DENSITY_SCALE = 120
+/** Fraction of a cone's length over which its root eases in from nothing at the lamp. Was 0.2. */
+export const CONE_ROOT = 0.32
 /** Metres over which a cone fades where it meets the scene behind it. */
 export const CONE_SOFT_DEPTH = 1.5
 /** Most cones drawn (two per vehicle). */
@@ -126,9 +128,10 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   // shell is dimmer still, so the beam's top edge is a soft fade, not a line against the dark.
   const up = smoothstep(-0.2, 1.0, positionGeometry.y.div(max(along, float(1e-3))))
   const rim = pow(facing, float(3)).mul(float(1).sub(up.mul(0.75)))
-  // Brighter near the lamp, gone at the end; and not a hard ring at the lamp itself.
-  // Bright at the lamp, thinning toward the beam's reach: most of it in the first third.
-  const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, 0.2, along))
+  // Bright near the lamp, thinning toward the beam's reach: most of it in the first third. The
+  // root eases in over the first CONE_ROOT of the length, so the narrow throat at the lamp, where
+  // the shell's walls crowd into a few pixels, is not a white blob (#12).
+  const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, CONE_ROOT, along))
   // Where it meets the world behind it: the scene's depth at this pixel against the cone's. That
   // depth is a copy taken in the middle of the scene pass: not made where that is not yet proven
   // (phones, tablets, Safari: core/midPassCopy.ts), and the beam keeps a hard edge there.
@@ -165,20 +168,26 @@ const tilt = new T.Matrix4(), shape = new T.Matrix4()
  * Write one vehicle's cones from its lamp points (even ones are the front headlights) at
  * `brightness` (the lamp's, before haze). Each follows the lamp's full outer angle, along the
  * pose's axis, `lengths[k]` metres long for the k-th front lamp (to
- * where its axis meets the ground, or the reach). Returns the next free index.
+ * where its axis meets the ground, or the reach). Under water a lamp's cone is wider, longer
+ * when it meets no ground, and brighter, as its spot light is (lamps.ts underwaterBeam).
+ * Returns the next free index.
  */
 export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, scratch: T.Matrix4, camera: T.Vector3 | undefined, pose: LampPose, lengths: readonly number[]): number {
   tilt.makeRotationX(-lampPitch(pose))
-  const slope = Math.tan(pose.spread)
   for (let i = 0, k = 0; i < points.length && index < MAX_CONES; i += 2, k++, index++) {
-    const length = Math.max(.1, lengths[k] ?? pose.reach), radius = length * slope
+    // The lamp's world height is the translation row of its matrix.
+    const boost = underwaterBeam(lampDepth(points[i].matrixWorld.elements[13]))
+    const slope = Math.tan(Math.min(MAX_SPREAD, pose.spread * boost.spread))
+    // A cone that met no ground runs to the reach, which the water extends.
+    const hit = lengths[k] ?? pose.reach
+    const length = Math.max(.1, hit >= pose.reach ? pose.reach * boost.reach : hit), radius = length * slope
     shape.makeScale(radius, radius, length)
     scratch.copy(points[i].matrixWorld).multiply(tilt).multiply(shape)
     let fade = 1
     if (camera) fade = insideFade(scratch, camera, radius, length)
     if (!object.visible || !(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
     mesh.setMatrixAt(index, scratch)
-    mesh.setColorAt(index, tmpColour.copy(colour).multiplyScalar(brightness * fade))
+    mesh.setColorAt(index, tmpColour.copy(colour).multiplyScalar(brightness * fade * boost.gain))
   }
   return index
 }

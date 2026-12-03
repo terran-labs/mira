@@ -19,7 +19,8 @@
  * end, inside the lit ground (LAMP_POSES landing).
  */
 import * as T from 'three/webgpu'
-import { defineParam } from '../../../shared/params'
+import { defineParam, params } from '../../../shared/params'
+import { seaLevel } from '../../world/seaLevel'
 
 export interface LampPose {
   /** The right-hand lamp in the vehicle's frame at design size, metres (the left mirrors x). */
@@ -42,12 +43,26 @@ export interface LampPose {
 export const buggyBeamLanding = defineParam({ id: 'light.buggyBeamLanding', label: 'Buggy beam lands (m ahead)', group: 'Vehicle looks', scope: 'world', default: 6, min: 3, max: 25, step: .5 })
 
 const SPREAD = Math.PI / 6
+/**
+ * Each lamp point is the centre of the lens on the body as built, so the beam leaves the lamp
+ * a player sees (the owner, 2 December 2026: the buggy's beam came out below its headlights).
+ * Rest heights are the lamp's height over flat ground: the vehicle's resting origin
+ * (Vehicle.ts REST_HEIGHT, kept current by a test) plus the lamp's y.
+ *   - buggy: the lens caps of the generated body (buggygen body and sockets), front face at
+ *     z -1.70 to -1.755, centre y 0.36. The old point (y 0.036) was a dropped digit from an
+ *     earlier body and sat 0.32 m low, under the bumper.
+ *   - hovercraft: the Lowwing's own beam origins on its visor band (hover/lowwing.ts beams).
+ *     The old z of -2.03 was in the air ahead of the tapering nose.
+ *   - jet: no lens in the body; the effects lamp glow drawn at this point is the lamp.
+ *   - tank: the middle pair of the Sherpa's six nose lamps (tank/kit.ts panelHull headlamps),
+ *     raised by the model's offset (Tank.ts GROUND). It had borrowed the buggy's point,
+ *     2 m inside the hull.
+ */
 export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank', LampPose>> = {
-  // Lamp points as drawn (effects/index.ts lamp glows); rest heights measured at rest in play.
-  buggy: { x: .584, y: .036, z: -1.775, restHeight: .54, landing: 6, spread: SPREAD, reach: 50 },
-  hovercraft: { x: .6, y: .215, z: -2.03, restHeight: .87, landing: 14, spread: SPREAD, reach: 50 },
-  jet: { x: 1, y: -.423, z: -3.2756, restHeight: .75, landing: 9, spread: SPREAD, reach: 60 },
-  tank: { x: .584, y: .036, z: -1.775, restHeight: .54, landing: 8, spread: SPREAD, reach: 50 },
+  buggy: { x: .6, y: .36, z: -1.74, restHeight: 1.05, landing: 6, spread: SPREAD, reach: 50 },
+  hovercraft: { x: .6, y: .216, z: -1.84, restHeight: 1.09, landing: 14, spread: SPREAD, reach: 50 },
+  jet: { x: 1, y: -.423, z: -3.2756, restHeight: .92, landing: 9, spread: SPREAD, reach: 60 },
+  tank: { x: .575, y: .735, z: -3.84, restHeight: 1.43, landing: 8, spread: SPREAD, reach: 50 },
 }
 
 /** The pose for a vehicle kind (the buggy's landing from the registry). */
@@ -97,11 +112,68 @@ export function groundHit(origin: T.Vector3, dir: T.Vector3, reach: number, heig
 export const SPOT_PENUMBRA = 1, SPOT_DECAY = 1
 /** Old intensities were for decay 2: at 4 m they gave I / 16; decay 1 gives I / 4 there, so a quarter, then half again. */
 export const SPOT_MATCH = 1 / 8
-const spotAxis = new T.Vector3()
-/** Pose a spot light at lamp `x` (vehicle frame, already scaled) on a vehicle drawn at `size`. */
+/** The beam's colour at the old full strength (the spot lights' and the cones'). */
+export const BEAM_COLOUR = new T.Color(1, .9965517, .875)
+const spotAxis = new T.Vector3(), spotWorld = new T.Vector3()
+/**
+ * Pose a spot light at lamp `x` (vehicle frame, already scaled) on a vehicle drawn at `size`.
+ * Under water the beam widens, throws farther and brightens (underwaterBeam): the spot's
+ * angle, distance and colour carry it, so its intensity stays the effects' own.
+ */
 export function poseSpot(spot: T.SpotLight, pose: LampPose, x: number, size = 1): void {
-  spot.angle = pose.spread; spot.penumbra = SPOT_PENUMBRA; spot.decay = SPOT_DECAY; spot.distance = pose.reach
   spot.position.set(x, pose.y * size, pose.z * size)
+  // The lamp's depth from where its rig was last drawn: a frame behind, which is invisible.
+  const depth = spot.parent ? lampDepth(spotWorld.copy(spot.position).applyMatrix4(spot.parent.matrixWorld).y) : -Infinity
+  const boost = underwaterBeam(depth)
+  spot.angle = Math.min(MAX_SPREAD, pose.spread * boost.spread); spot.penumbra = SPOT_PENUMBRA; spot.decay = SPOT_DECAY
+  spot.distance = pose.reach * boost.reach
+  spot.color.copy(BEAM_COLOUR).multiplyScalar(boost.gain)
   const a = lampAxis(pose, spotAxis)
   spot.target.position.set(x + a.x * 20, pose.y * size + a.y * 20, pose.z * size + a.z * 20)
 }
+
+/**
+ * Underwater high beams (the owner, 2 December 2026: exploring the night sea floor should feel
+ * dramatic). Below the surface every headlight widens, throws farther and is several times
+ * brighter: the player's spot lights (poseSpot) and every vehicle's beam in the water
+ * (cones.ts writeVehicleCones). It eases in over the first metres of depth, so a vehicle
+ * dipping through a wave does not flicker. World settings: how vehicles look to everyone.
+ */
+export const underwaterBeamWidth = defineParam({ id: 'light.underwaterBeamWidth', label: 'Underwater beam width (x the dry spread)', group: 'Vehicle looks', scope: 'world', default: 1.5, min: 1, max: 2.5, step: .05 })
+export const underwaterBeamReach = defineParam({ id: 'light.underwaterBeamReach', label: 'Underwater beam throw (x the dry reach)', group: 'Vehicle looks', scope: 'world', default: 2, min: 1, max: 4, step: .1 })
+export const underwaterBeamGain = defineParam({ id: 'light.underwaterBeamGain', label: 'Underwater beam brightness (x the dry beam)', group: 'Vehicle looks', scope: 'world', default: 3, min: 1, max: 8, step: .1 })
+export const underwaterBeamDepth = defineParam({ id: 'light.underwaterBeamDepth', label: 'Underwater beam full by (m deep)', group: 'Vehicle looks', scope: 'world', default: 3, min: .5, max: 20, step: .5 })
+/** Widest half angle a beam may open to, radians (a spot light stops at 90 degrees). */
+export const MAX_SPREAD = 80 * Math.PI / 180
+
+/** Multipliers on a dry beam's spread, reach and brightness: all 1 in air. */
+export interface BeamBoost { spread: number; reach: number; gain: number }
+const boostScratch: BeamBoost = { spread: 1, reach: 1, gain: 1 }
+/** 0 at or above the surface, easing to 1 at the full depth setting. */
+export function underwaterAmount(depth: number): number {
+  if (!(depth > 0)) return 0
+  const t = Math.min(1, depth / Math.max(.01, Number(underwaterBeamDepth.value)))
+  return t * t * (3 - 2 * t)
+}
+/** The beam's multipliers for a lamp `depth` metres under water (negative or -Infinity in air). Reuses one object unless `out` is given. */
+export function underwaterBeam(depth: number, out: BeamBoost = boostScratch): BeamBoost {
+  const k = underwaterAmount(depth)
+  out.spread = 1 + (Number(underwaterBeamWidth.value) - 1) * k
+  out.reach = 1 + (Number(underwaterBeamReach.value) - 1) * k
+  out.gain = 1 + (Number(underwaterBeamGain.value) - 1) * k
+  return out
+}
+
+/**
+ * Metres of water above a lamp at world height `y`, or -Infinity where it is not in water.
+ * The sea only: lakes and rivers keep the dry beam until a terrain query reaches this module.
+ * A lava or frozen sea is not water.
+ */
+export const beamWater = {
+  depthAt(y: number): number {
+    const kind = params.get('world.seaKind')?.value, frozen = params.get('world.seaFrozen')?.value
+    if (kind !== 1 || frozen === true) return -Infinity
+    return seaLevel() - y
+  },
+}
+export function lampDepth(y: number): number { return beamWater.depthAt(y) }

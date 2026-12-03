@@ -16,8 +16,18 @@
  */
 import { defineParam, params } from '../../../shared/params'
 
+/**
+ * Your own vehicle's real-time headlights: the two spot lights that light the ground ahead of
+ * you, and with them other vehicles' lit ground where your quality level draws it
+ * (light.groundPools, core/quality.ts). On by default at every quality level since 2 December
+ * 2026 (#176): the spot lights are always in the scene, so the switch only changes their
+ * strength. Measured 3 December 2026 (M2 Max, headless Chrome, night, four parked bots, native
+ * GPU span): the player's beam alone against off moved by -6 to +7 ms with no consistent sign
+ * at every level on WebGPU and WebGL 2, within the noise of a busy machine. Each device keeps
+ * its own choice.
+ */
 export const headlightsEnabled = defineParam<boolean>({
-  id: 'light.headlights', label: 'Headlights', group: 'Light', scope: 'client', default: false,
+  id: 'light.headlights', label: 'Headlights', group: 'Light', scope: 'client', default: true,
 })
 
 export const headlightBrightness = defineParam<number>({
