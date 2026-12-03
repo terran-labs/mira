@@ -2137,7 +2137,7 @@ export class NetClient implements System {
     if (terrain.liquidKindAt?.(x, z) === 'lava') return null
     const liquid = terrain.liquidHeightAt?.(x, z) ?? -Infinity
     const flooded = Number.isFinite(liquid) && liquid > ground + 0.15
-    if (!floats && (flooded || terrain.normalAt(x, z, this.spotNormal).y < 0.65)) return null
+    if (!floats && (flooded || (terrain.normalAt?.(x, z, this.spotNormal)?.y ?? 1) < 0.65)) return null
     const surfaceY = floats ? Math.max(ground, Number.isFinite(liquid) ? liquid : -Infinity) : ground
     return { surfaceY, baseY: surfaceY + SPAWN_CLEARANCE }
   }
