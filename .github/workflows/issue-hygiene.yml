@@ -1,0 +1,38 @@
+# Keeps GitHub issues synchronized with main:
+# 1. On push to main, closes open issues referenced via Closes/Fixes/Resolves (including
+#    multi-issue shorthand like "Closes #190 #209") or batch merge subjects ("Merge ... (#190 #209)")
+#    and removes stale workflow labels.
+# 2. On issue close, strips stale workflow labels (built-unshipped, ready-to-merge, factory:ready,
+#    factory:running) so closed issues never retain stale queue state.
+name: Issue hygiene
+
+on:
+  push:
+    branches:
+      - main
+  issues:
+    types:
+      - closed
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: issue-hygiene-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  hygiene:
+    name: Sync merged and closed issues
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Run issue hygiene
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node .github/scripts/issue-hygiene.mjs
