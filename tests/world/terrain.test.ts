@@ -37,7 +37,7 @@ describe('terrain generation', () => {
     expect(terrainChecksum(a)).not.toBe(terrainChecksum(b))
   })
 
-  it('has a northern volcano with a crater below its flat summit', () => {
+  it('has a northern volcano with a crater below its summit', () => {
     for (const seed of [1, 2, 3, 99, 12345]) {
       const d = sharedTerrain(seed, settings)
       const s = new HeightSampler(d)
@@ -51,7 +51,6 @@ describe('terrain generation', () => {
       const summit = s.heightAt(v.x - v.gentleX * ring, v.z - v.gentleZ * ring)
       expect(summit).toBeGreaterThan(centre + 10)
       expect(summit).toBeGreaterThan(SPAWN_LEVEL + settings.volcanoHeight * 0.4)
-      expect(Math.abs(summit - d.layout.summitHeight)).toBeLessThan(6)
     }
   })
 

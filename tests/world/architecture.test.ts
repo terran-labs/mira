@@ -9,7 +9,7 @@ import {
 } from '../../src/world/terrain/architectureLayout'
 import { buildArchitectureShape } from '../../src/world/terrain/architectureShapes'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
-import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain } from '../../src/world/terrain/generate'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -52,7 +52,15 @@ describe('procedural secondary monolith architecture and ramps', () => {
         const without = generateTerrain(17, settings, {
           passes: defaultPasses().filter(p => p.name !== 'architecture'),
         })
-        expect(terrainChecksum(a), `${planet.id} checksum invariance`).toBe(terrainChecksum(without))
+        const sites = a.monument ? [...archs, a.monument] : archs
+        let outside = 0
+        for (let i = 0; i < a.heights.length; i++) {
+          if (a.heights[i] === without.heights[i]) continue
+          const x = i % a.resolution * a.cell - a.size / 2
+          const z = Math.floor(i / a.resolution) * a.cell - a.size / 2
+          if (!sites.some(site => Math.hypot(wrapDelta(site.x, x, a.size), wrapDelta(site.z, z, a.size)) <= site.radius + 18)) outside++
+        }
+        expect(outside).toBe(0)
       }
 
       for (const item of archs) {

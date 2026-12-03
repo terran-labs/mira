@@ -13,6 +13,7 @@ import { params } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { paletteFor } from "./palettes"
 import type { HeightSampler } from './sampler'
 import { worldMonumentEffect, worldMonumentVariant, type MonumentPlacement } from './monumentLayout'
 import { MONUMENT_ACCENT_HEX, type MonumentCollider, buildMonumentShape, clampMonumentVariant } from './monumentShapes'
@@ -138,7 +139,31 @@ export class Monument implements System {
     this.drawDistance = metres
   }
 
-  private buildShapeGeometry(shape: { position: Float32Array; normal: Float32Array; color: Float32Array; surf: Float32Array }): THREE.BufferGeometry {
+  private buildShapeGeometry(shape: { position: Float32Array; normal: Float32Array; color: Float32Array; surf: Float32Array }, site: MonumentPlacement | ArchitecturePlacement): THREE.BufferGeometry {
+    const palette = paletteFor(this.sampler.data.settings.look)
+    const soil = new THREE.Color(palette.groundDark).lerp(new THREE.Color(palette.groundLight), 0.5)
+    const n = new THREE.Vector3()
+    const face = new THREE.Vector3()
+    const groundNormal = { x: 0, y: 1, z: 0 }
+    for (let i = 0; i < shape.position.length; i += 3) {
+      const lx = shape.position[i], lz = shape.position[i + 2]
+      const x = site.x + lx * site.dirZ + lz * site.dirX
+      const z = site.z - lx * site.dirX + lz * site.dirZ
+      const height = site.y + shape.position[i + 1] - this.sampler.heightAt(x, z)
+      // Keep the engraved courtyard readable. Soil creeps across its outer paving.
+      const edge = typeof site.kind === "number" && shape.normal[i + 1] > 0.8
+        ? THREE.MathUtils.smoothstep(Math.hypot(lx, lz), site.radius * 0.52, site.radius * 0.9) : 1
+      const contact = edge * (1 - THREE.MathUtils.smoothstep(height, 0, 1.2))
+      if (contact === 0) continue
+      shape.color[i] = THREE.MathUtils.lerp(shape.color[i], soil.r, contact)
+      shape.color[i + 1] = THREE.MathUtils.lerp(shape.color[i + 1], soil.g, contact)
+      shape.color[i + 2] = THREE.MathUtils.lerp(shape.color[i + 2], soil.b, contact)
+      shape.surf[i + 1] *= 1 - contact
+      this.sampler.normalAt(x, z, groundNormal)
+      n.set(groundNormal.x * site.dirZ - groundNormal.z * site.dirX, groundNormal.y,
+        groundNormal.x * site.dirX + groundNormal.z * site.dirZ)
+      n.multiplyScalar(contact).addScaledVector(face.fromArray(shape.normal, i), 1 - contact).normalize().toArray(shape.normal, i)
+    }
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(shape.position, 3))
     geometry.setAttribute('normal', new THREE.BufferAttribute(shape.normal, 3))
@@ -241,7 +266,7 @@ export class Monument implements System {
         return (this.sampler.heightAt(m.x + x * cosY + z * sinY, m.z - x * sinY + z * cosY) - m.y) / m.scale
       })
       this.height = shape.height
-      const mesh = new THREE.Mesh(this.buildShapeGeometry(shape), this.solidMaterial)
+      const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, m), this.solidMaterial)
       mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.name = 'monument-structure'
@@ -292,7 +317,7 @@ export class Monument implements System {
         const x = lx * a.scale, z = lz * a.scale
         return (this.sampler.heightAt(a.x + x * cosY + z * sinY, a.z - x * sinY + z * cosY) - a.y) / a.scale
       })
-      const mesh = new THREE.Mesh(this.buildShapeGeometry(shape), this.solidMaterial)
+      const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, a), this.solidMaterial)
       mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.name = `monument-architecture-${a.kind}`

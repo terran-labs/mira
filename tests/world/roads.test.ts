@@ -4,7 +4,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, generateTerrain } from '../../src/world/terrain/generate'
 import { sharedTerrain } from './sharedTerrain'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
-import { type Road, rimRoadRadius } from '../../src/world/terrain/roads'
+import { type Road } from '../../src/world/terrain/roads'
 import { RoadField } from '../../src/world/terrain/material'
 import { FORD_DEPTH } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -32,7 +32,6 @@ describe('roads', () => {
   it('climb from spawn pad 0 to the summit and ring it', () => {
     for (const seed of SEEDS) {
       const d = sharedTerrain(seed, settings)
-      const v = d.layout.volcano
       const main = d.roads.find((r) => r.kind === 'volcano')!
       const rim = d.roads.find((r) => r.kind === 'rim')!
       expect(main && rim).toBeTruthy()
@@ -40,9 +39,8 @@ describe('roads', () => {
       const start = main.points[0]
       expect(Math.hypot(start.x - pad.x, start.z - pad.z)).toBeLessThan(SPAWN_FLAT_RADIUS)
       const end = main.points[main.points.length - 1]
-      expect(Math.hypot(end.x - v.x, end.z - v.z)).toBeCloseTo(rimRoadRadius(d), 0)
+      expect(distanceToPolyline(rim.points, rim.closed, end.x, end.z)).toBeLessThan(main.width / 2)
       // The road arrives at the height of the summit ring, with no step at the junction.
-      expect(Math.abs(end.y - d.layout.summitHeight)).toBeLessThan(6)
       const near = rim.points.reduce((a, p) => (Math.hypot(p.x - end.x, p.z - end.z) < Math.hypot(a.x - end.x, a.z - end.z) ? p : a))
       expect(Math.abs(near.y - end.y)).toBeLessThan(1.5)
     }

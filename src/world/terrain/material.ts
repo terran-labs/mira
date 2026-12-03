@@ -553,11 +553,13 @@ export function createTerrainMaterial(): TerrainMaterial {
   const snowSkyShadow = vec3(0.055, 0.125, 0.25).mul(snowAmount).mul(float(1).sub(paved)).mul(snowAwayEmissive).mul(sunDaylight).mul(0.45)
   material.emissiveNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
 
+  const grainFootprint = max(p.dFdx().length(), p.dFdy().length()).mul(45)
+  const grainVisibility = float(1).sub(smoothstep(0.25, 0.75, grainFootprint))
   const grain = p.mul(45).floor().mul(0.731)
   const loose = max(snowAmount, accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount))).mul(float(1).sub(paved))
   const spark = Fn(() => {
     const s = float(0).toVar()
-    const amount = loose.mul(smoothstep(35, 6, camDist)).mul(uResponse).toVar()
+    const amount = loose.mul(grainVisibility).mul(smoothstep(35, 6, camDist)).mul(uResponse).toVar()
     const cellAt = grain.toVar()
     If(amount.greaterThan(0), () => {
       s.assign(smoothstep(0.42, 0.5, mx_noise_float(cellAt.add(0.37))).mul(amount))
