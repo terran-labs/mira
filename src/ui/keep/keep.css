@@ -44,8 +44,8 @@
 }
 
 /*
- * Procedural home-screen preview stage: one inline SVG of a phone with Mira in the spotlight
- * (keep.ts draws five designs, chosen by ?keepPreview=1..5) above or beside the three benefits.
+ * Procedural home-screen preview stage: tilted frosted-glass handset with Mira centered
+ * above a lowered cosmic horizon (#206) beside or above the three benefits.
  */
 .keep-preview-stage {
   display: flex;
@@ -64,22 +64,14 @@
   display: block;
   flex: none;
   width: 100%;
-  max-width: 320px;
+  max-width: 300px;
   height: auto;
 }
-.keep-preview-stage[data-keep-preview="2"] .keep-phone-art { max-width: 158px; }
-.keep-preview-stage[data-keep-preview="3"] .keep-phone-art { max-width: 300px; }
-.keep-preview-stage[data-keep-preview="4"] .keep-phone-art { max-width: 350px; }
-.keep-preview-stage[data-keep-preview="5"] .keep-phone-art { max-width: 470px; }
-/* Designs cut off by the stage sit flush against the edge that cuts them. */
-.keep-preview-stage[data-keep-preview="4"] { padding-top: 0; }
-.keep-preview-stage[data-keep-preview="3"] .keep-phone-art { margin-bottom: -22px; align-self: flex-end; }
 .keep-phone-art text {
   font-family: 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif;
   fill: #fff;
 }
 .keep-phone-time { font-weight: 600; letter-spacing: .01em; }
-.keep-phone-clock { font-weight: 300; letter-spacing: .01em; }
 .keep-phone-label { font-weight: 500; letter-spacing: .03em; }
 .keep-benefits {
   margin: 0;
@@ -112,15 +104,14 @@
   border-radius: 50%;
   background: var(--k-rose);
 }
-/* The upright phones stand beside their benefits where there is width for both. */
 @container keep (min-width: 461px) {
-  .keep-preview-stage:is([data-keep-preview="2"], [data-keep-preview="3"]) {
+  .keep-preview-stage {
     flex-direction: row;
+    align-items: center;
     gap: 44px;
+    padding-bottom: 0;
   }
-  .keep-preview-stage[data-keep-preview="3"] { padding-bottom: 0; align-items: center; }
-  .keep-preview-stage[data-keep-preview="3"] .keep-phone-art { margin-bottom: 0; }
-  .keep-preview-stage:is([data-keep-preview="2"], [data-keep-preview="3"]) .keep-benefits {
+  .keep-benefits {
     flex-direction: column;
     align-items: flex-start;
     gap: 10px;
@@ -128,7 +119,6 @@
 }
 @container keep (max-width: 460px) {
   .keep-preview-stage { padding-inline: 14px; }
-  .keep-preview-stage[data-keep-preview="3"] .keep-phone-art { margin-bottom: 0; align-self: center; }
 }
 
 
