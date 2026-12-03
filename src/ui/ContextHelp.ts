@@ -27,7 +27,7 @@ import { keycap } from './keycap'
 
 export type HelpKind = 'keys' | 'prompt'
 /** What tapping or clicking a row does. Rows without one are text. */
-export type HelpAction = 'zorb' | 'flip' | 'flight' | 'dismiss'
+export type HelpAction = 'zorb' | 'flip' | 'flight' | 'dismiss' | 'vehicles' | 'controls'
 export interface HelpEntry {
   /** Stable per row: the DOM row is kept while its id stays. */
   readonly id: string
@@ -76,6 +76,7 @@ export const JET_KEYS: readonly { caps: readonly string[]; hover: string; flight
  * stick has its own first-run hint ("Drag on the left to fly", TouchControls). */
 export const JET_TOUCH: readonly { caps: readonly string[]; hover: string; flight: string }[] = [
   { caps: ['THR +', 'THR −'], hover: 'Up / down', flight: 'Thrust / idle' },
+  { caps: ['Stick ↓'], hover: 'Pull up in flight', flight: 'Pull up' },
   { caps: ['MODE'], hover: 'Hover / fly', flight: 'Hover / fly' },
 ]
 
@@ -87,6 +88,11 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   const out: HelpEntry[] = []
   if (!s.kind) return out
   const jet = s.kind === 'jet' && !s.zorbed, mode = s.flight ? 'flight' : 'hover'
+  if (jet && (s.locked || (s.touch && !s.jetIntro))) {
+    out.push({ id: 'jet.throttle', kind: 'keys', priority: 10, caps: s.touch ? ['THR +', 'THR −'] : ['E', 'Q'], text: s.flight ? 'Tap twice: full / zero throttle' : 'Hold to climb / descend' },
+      { id: 'jet.pitch', kind: 'keys', priority: 11, caps: s.touch ? ['Stick ↓'] : ['↓', 'S'], text: 'Pull up in flight' },
+      { id: 'jet.mode', kind: 'keys', priority: 12, caps: [s.touch ? 'MODE' : 'Space'], text: 'Hover / fly', action: 'flight' })
+  }
   if (jet && !s.touch && !s.locked) JET_KEYS.forEach((row, i) => out.push({ id: `jet.${i}`, kind: 'keys', priority: 10 + i, caps: row.caps, text: row[mode] }))
   if (jet && s.touch && s.jetIntro) JET_TOUCH.forEach((row, i) => out.push({ id: `jet.touch.${i}`, kind: 'keys', priority: 10 + i, caps: row.caps, text: row[mode], action: 'dismiss' }))
   if (s.liftOff && s.kind === 'jet') out.push({ id: 'liftoff', kind: 'prompt', priority: 20, caps: [s.touch ? 'THR +' : UP], text: 'Hold to lift off' })
@@ -97,6 +103,10 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: [s.touch ? 'ZORB' : 'X'], text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: [s.touch ? 'WINGS' : 'Space'], text: s.touch ? 'Lift you out' : 'Wings lift you out' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: [s.touch ? 'FLIP' : 'U'], text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
+  if (out.some(row => row.id === 'fly')) {
+    const modeHint = out.findIndex(row => row.id === 'jet.mode')
+    if (modeHint >= 0) out.splice(modeHint, 1)
+  }
   return out.sort((a, b) => a.priority - b.priority)
 }
 

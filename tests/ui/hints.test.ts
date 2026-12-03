@@ -32,7 +32,7 @@ describe('jet lift-off', () => {
     expect(run(new PlayHints(), 2.5, { ...parked, throttle: 0.26 })).toEqual(['Hold E to lift off'])
     const hints = new PlayHints()
     run(hints, 1, { ...parked, throttle: 1 })
-    expect(run(hints, 30, parked), 'once the throttle has been found, never again').toEqual([])
+    expect(run(hints, 3, parked), 'a new stalled takeoff gets help again').toEqual(['Hold E to lift off'])
   })
 })
 
