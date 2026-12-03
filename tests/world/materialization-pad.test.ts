@@ -207,4 +207,21 @@ describe('designated planet materialization point', () => {
     const dx = spot!.x - (-199) - 400 * Math.round((spot!.x - (-199)) / 400)
     expect(Math.hypot(dx, spot!.z)).toBeGreaterThanOrEqual(HUMAN_CLEAR_RADIUS)
   })
+
+  it('places an arriving human player beside an occupied bot pad instead of stacking above it', () => {
+    const pad = { x: 0, y: 16, z: 0, heading: 0 }
+    const probe = () => ({ surfaceY: 14, baseY: 16 })
+    const bot = { x: 0.2, y: 16, z: 0.1, human: false }
+    const spot = resolveMaterializationSpot({
+      pad,
+      occupants: [bot],
+      probe,
+      allowStackAboveBots: false,
+      slot: 1,
+    })
+    expect(spot).not.toBeNull()
+    expect(spot!.stacked).toBe(false)
+    expect(spot!.y).toBe(16)
+    expect(Math.hypot(spot!.x - bot.x, spot!.z - bot.z)).toBeGreaterThanOrEqual(7)
+  })
 })

@@ -95,7 +95,7 @@ import { announcedKind, needsRebuild } from './kinds'
 import { type BotMatchInfo, audibleVehicles, bodyAlive, hillHold, liveBots } from './bots'
 import { ShoveQueue, cleanShove, shoveFor } from './shove'
 import { nearestImage, wrapCoord, wrapDistance } from '../../shared/wrap'
-import { STACK_RADIUS, STACK_STEP_Y, stackSpill } from '../world/terrain/spawn'
+import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, SPAWN_CLEARANCE, STACK_STEP_Y, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
 import { setWaterClock, waterTime } from '../world/water/seaWaves'
 import { RaceBridge, type RaceBots, type RacePresentation } from './races'
 import { RemoteArrivals } from './arrivals'
@@ -403,13 +403,13 @@ export class NetClient implements System {
   private sessionDrops = 0
   private sessionRejoins = 0
   private everWelcomed = false
+  private readonly spotNormal = new THREE.Vector3()
   private pendingPadStack: {
     pad: THREE.Vector3
     heading: number
     expected: Set<number>
     seen: Set<number>
-    highestY: number
-    count: number
+    occupants: MaterializationOccupant[]
     deadline: number
   } | null = null
   /**
@@ -2128,22 +2128,57 @@ export class NetClient implements System {
     this.stats.heartbeats++
   }
 
+  private probePlayerMaterialization(x: number, z: number): MaterializationSurface | null {
+    const terrain = this.ctx.terrain
+    if (!terrain.wrapSize && (Math.abs(x) > terrain.size / 2 - 3 || Math.abs(z) > terrain.size / 2 - 3)) return null
+    const ground = terrain.heightAt(x, z)
+    if (!Number.isFinite(ground)) return null
+    const floats = this.kind === 'hovercraft' || this.kind === 'jet'
+    if (terrain.liquidKindAt?.(x, z) === 'lava') return null
+    const liquid = terrain.liquidHeightAt?.(x, z) ?? -Infinity
+    const flooded = Number.isFinite(liquid) && liquid > ground + 0.15
+    if (!floats && (flooded || terrain.normalAt(x, z, this.spotNormal).y < 0.65)) return null
+    const surfaceY = floats ? Math.max(ground, Number.isFinite(liquid) ? liquid : -Infinity) : ground
+    return { surfaceY, baseY: surfaceY + SPAWN_CLEARANCE }
+  }
+
+  private placePlayerAtMaterialization(
+    pad: { position: THREE.Vector3; heading: number },
+    occupants: readonly MaterializationOccupant[],
+  ): THREE.Vector3 {
+    const wrap = this.ctx.terrain.wrapSize ?? 0
+    const resolved = resolveMaterializationSpot({
+      pad: { x: pad.position.x, y: pad.position.y, z: pad.position.z, heading: pad.heading },
+      occupants,
+      probe: (x, z) => this.probePlayerMaterialization(x, z),
+      allowStackAboveBots: false,
+      wrapSize: wrap,
+      slot: this.slot,
+    })
+    if (resolved) {
+      const pos = new THREE.Vector3(resolved.x, resolved.y, resolved.z)
+      this.ctx.player.teleport(pos, resolved.heading)
+      if (resolved.spill) this.ctx.player.body.setLinvel(resolved.spill, true)
+      return pos
+    }
+    const humans = occupants.filter(o => o.human)
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const spot = this.ctx.terrain.spawnPoint(this.slot + attempt)
+      if (humans.some(h => flatDistXZ(h.x, h.z, spot.position.x, spot.position.z, wrap) < HUMAN_CLEAR_RADIUS)) continue
+      this.ctx.player.teleport(spot.position, spot.heading)
+      return spot.position.clone()
+    }
+    const fallback = pad.position.clone()
+    this.ctx.player.teleport(fallback, pad.heading)
+    return fallback
+  }
+
   private finishPadStack(): void {
     const pending = this.pendingPadStack
     if (!pending) return
     this.pendingPadStack = null
-    const pos = pending.pad.clone()
-    if (pending.highestY > -Infinity) {
-      const spill = stackSpill(pending.heading, pending.count)
-      pos.x += spill.ox
-      pos.z += spill.oz
-      pos.y = Math.max(pos.y, pending.highestY + STACK_STEP_Y)
-      this.ctx.player.teleport(pos, pending.heading)
-      this.ctx.player.body.setLinvel({ x: spill.vx, y: spill.vy, z: spill.vz }, true)
-    } else {
-      this.ctx.player.teleport(pos, pending.heading)
-    }
-    this.ctx.audio?.play('materialize', pos)
+    const placed = this.placePlayerAtMaterialization({ position: pending.pad, heading: pending.heading }, pending.occupants)
+    this.ctx.audio?.play('materialize', placed)
     if (!this.connected) return
     if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
       this.sendHeartbeat()
@@ -2182,12 +2217,8 @@ export class NetClient implements System {
     if (this.pendingPadStack) {
       if (this.pendingPadStack.expected.has(s.id) && !this.pendingPadStack.seen.has(s.id)) {
         this.pendingPadStack.seen.add(s.id)
-        const d = this.wrapSize > 0
-          ? wrapDistance(s.p[0], s.p[2], this.pendingPadStack.pad.x, this.pendingPadStack.pad.z, this.wrapSize)
-          : Math.hypot(s.p[0] - this.pendingPadStack.pad.x, s.p[2] - this.pendingPadStack.pad.z)
-        if (d < STACK_RADIUS && Number.isFinite(s.p[1])) {
-          this.pendingPadStack.count++
-          if (s.p[1] > this.pendingPadStack.highestY) this.pendingPadStack.highestY = s.p[1]
+        if (Number.isFinite(s.p[0]) && Number.isFinite(s.p[1]) && Number.isFinite(s.p[2])) {
+          this.pendingPadStack.occupants.push({ x: s.p[0], y: s.p[1], z: s.p[2], human: !s.bot })
         }
       }
       if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size || performance.now() >= this.pendingPadStack.deadline) {
@@ -2260,26 +2291,25 @@ export class NetClient implements System {
         this.botKinds.clear()
         this.bounds.slot = msg.slot
         if (!this.everWelcomed) {
-          // Enter at the planet's designated materialization point, stacking cleanly if occupied.
+          // Enter at the planet's designated materialization point, moving aside if occupied.
           const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
-          const pos = pad.position.clone()
-          const occupants: { x: number; y: number; z: number }[] = []
+          const wrap = this.ctx.terrain.wrapSize ?? 0
+          const occupants: MaterializationOccupant[] = []
           for (const [id, r] of this.remotes) {
             if (!this.shown(id)) continue
-            occupants.push(r.vehicle.body.translation())
+            const p = r.vehicle.body.translation()
+            if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
+            occupants.push({ x: p.x, y: p.y, z: p.z, human: !isBotId(id) })
           }
-          for (const b of this.bots?.vehicles ?? []) occupants.push(b.body.translation())
-          const wrap = this.ctx.terrain.wrapSize
+          for (const b of this.bots?.vehicles ?? []) {
+            const p = b.body.translation()
+            if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
+            occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
+          }
           let highestY = -Infinity
-          let occupantCount = 0
           for (const o of occupants) {
-            const dist = wrap ? wrapDistance(o.x, o.z, pos.x, pos.z, wrap) : Math.hypot(o.x - pos.x, o.z - pos.z)
-            if (dist < STACK_RADIUS && Number.isFinite(o.y) && o.y > highestY) {
-              highestY = o.y
-              occupantCount++
-            } else if (dist < STACK_RADIUS && Number.isFinite(o.y)) {
-              occupantCount++
-            }
+            const dist = flatDistXZ(o.x, o.z, pad.position.x, pad.position.z, wrap)
+            if (dist < HUMAN_CLEAR_RADIUS && o.y > highestY) highestY = o.y
           }
           const expected = new Set<number>()
           for (const p of msg.players) {
@@ -2293,21 +2323,12 @@ export class NetClient implements System {
               heading: pad.heading,
               expected,
               seen: new Set(),
-              highestY,
-              count: occupantCount,
+              occupants,
               deadline: performance.now() + 250,
             }
-          } else if (highestY > -Infinity) {
-            const spill = stackSpill(pad.heading, occupantCount)
-            pos.x += spill.ox
-            pos.z += spill.oz
-            pos.y = Math.max(pos.y, highestY + STACK_STEP_Y)
-            this.ctx.player.teleport(pos, pad.heading)
-            this.ctx.player.body.setLinvel({ x: spill.vx, y: spill.vy, z: spill.vz }, true)
-            this.ctx.audio?.play('materialize', pos)
           } else {
-            this.ctx.player.teleport(pos, pad.heading)
-            this.ctx.audio?.play('materialize', pos)
+            const placed = this.placePlayerAtMaterialization(pad, occupants)
+            this.ctx.audio?.play('materialize', placed)
           }
         }
         this.everWelcomed = true

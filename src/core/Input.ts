@@ -97,6 +97,9 @@ export class Input {
       return s
     }
     if (this.suspended) {
+      // Drop non-drive keys and held mouse fire on suspend so resuming never fires without a fresh press.
+      for (const code of [...this.keys]) if (!HELD_DRIVE_KEYS.has(code)) this.keys.delete(code)
+      this.mouseFire = false
       Object.assign(s, emptyInput(), { special: s.special, zorb: s.zorb })
       return s
     }
