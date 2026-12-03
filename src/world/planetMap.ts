@@ -382,8 +382,22 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       // Unit vector: +x towards (lon 0, lat 0), +y north, +z east.
       const nx = cosLat * Math.cos(lon), ny = sinLat, nz = cosLat * Math.sin(lon)
       let wet = 0
-      if (away < 1) wet = tile(wrap(lon * perRadian), wz, nx, ny, nz)
-      if (away > 0) {
+      if (away < 1) {
+        const wx = wrap(lon * perRadian)
+        wet = tile(wx, wz, nx, ny, nz)
+        // The polar projection below owns the summit. Across the repeating longitude
+        // bands continue the surrounding lowlands instead of painting extra calderas.
+        const v = data.layout.volcano
+        const r = Math.hypot(wx - v.x, wz - v.z) / v.radius
+        if (r < 1) {
+          const blend = smooth(0.95, 0.6, r)
+          keep[0] = col[0]; keep[1] = col[1]; keep[2] = col[2]
+          farGround(nx, ny, nz)
+          for (let c = 0; c < 3; c++) col[c] = keep[c] + (col[c] - keep[c]) * blend
+          wet *= 1 - blend
+        }
+      }
+      if (away > 0 && ny < 0.96) {
         keep[0] = col[0]; keep[1] = col[1]; keep[2] = col[2]
         const far = beyond(nx, ny, nz)
         if (away < 1) {
@@ -391,9 +405,19 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
           wet += (far - wet) * away
         } else wet = far
       }
-      if (polar > 0) {
+      if (polar > 0 && ny < 0.96) {
         if (lavaSea && wet > 0.5) mixInto(col, C.crust, polar * 0.7)
         else if (!lavaSea && !dry) { mixInto(col, C.snow, polar * (snowy ? 0.9 : 0.35)); wet *= 1 - polar * (snowy ? 0.9 : 0.35) }
+      }
+      // Project the real caldera and its ridges onto a tangent plane at the pole.
+      if (ny > 0.92) {
+        const v = data.layout.volcano
+        const scale = v.radius * 3
+        const blend = smooth(0.92, 0.96, ny)
+        keep[0] = col[0]; keep[1] = col[1]; keep[2] = col[2]
+        const summitWet = tile(wrap(v.x + nx * scale), wrap(v.z + nz * scale), nx, ny, nz)
+        for (let c = 0; c < 3; c++) col[c] = keep[c] + (col[c] - keep[c]) * blend
+        wet += (summitWet - wet) * blend
       }
       const o = (py * width + px) * 4
       // Alpha is dryness: 255 ground, 0 open sea, lake or river. The lobby reads it for

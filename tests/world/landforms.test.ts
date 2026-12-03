@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { generateTerrain, shapeHeight } from '../../src/world/terrain/generate'
+import { summitLakeDepth } from "../../src/world/terrain/lava"
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -35,6 +36,12 @@ describe('landforms', () => {
         expect(seam, `${label} seam`).toBeLessThan(0.5)
         // The landing point: a flat pad, clear of the sea.
         const sampler = new HeightSampler(d)
+        const v = d.layout.volcano
+        expect(v.z + v.calderaRadius, label).toBeLessThan(0)
+        expect(v.z - v.radius * (1 + v.gentleStretch), label).toBeGreaterThan(-half)
+        if (d.lava.lake) {
+          expect(d.lava.lake.surface - sampler.heightAt(v.x, v.z), label).toBeCloseTo(summitLakeDepth(s), 1)
+        }
         const pad = spawnPointAt(sampler, 0)
         expect(pad.y, `${label} pad above sea`).toBeGreaterThan(Number(params.get('world.lavaAltitude')!.value) + 5)
         expect(sampler.normalAt(pad.x, pad.z, n).y, `${label} pad flat`).toBeGreaterThan(0.99)

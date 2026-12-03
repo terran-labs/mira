@@ -37,18 +37,18 @@ describe('terrain generation', () => {
     expect(terrainChecksum(a)).not.toBe(terrainChecksum(b))
   })
 
-  it('has a volcano at the centre with a crater below its flat summit', () => {
+  it('has a northern volcano with a crater below its flat summit', () => {
     for (const seed of [1, 2, 3, 99, 12345]) {
       const d = sharedTerrain(seed, settings)
       const s = new HeightSampler(d)
       const v = d.layout.volcano
       expect(v.x).toBe(0)
-      expect(v.z).toBe(0)
-      const centre = s.heightAt(0, 0)
+      expect(v.z).toBeLessThan(0)
+      const centre = s.heightAt(v.x, v.z)
       expect(centre).toBeCloseTo(v.floorHeight, 0)
       // The summit ring is well above the crater floor and towers over the plains.
       const ring = rimRadius(v)
-      const summit = s.heightAt(-v.gentleX * ring, -v.gentleZ * ring)
+      const summit = s.heightAt(v.x - v.gentleX * ring, v.z - v.gentleZ * ring)
       expect(summit).toBeGreaterThan(centre + 10)
       expect(summit).toBeGreaterThan(SPAWN_LEVEL + settings.volcanoHeight * 0.4)
       expect(Math.abs(summit - d.layout.summitHeight)).toBeLessThan(6)
@@ -216,11 +216,11 @@ describe('spawn points', () => {
         expect(ground).toBeCloseTo(SPAWN_LEVEL, 1)
         expect(p.y - ground).toBeGreaterThanOrEqual(0)
         expect(p.y - ground).toBeLessThan(3)
-        expect(Math.abs(Math.hypot(p.x, p.z) - d.layout.spawnRadius)).toBeLessThan(30)
+        expect(Math.abs(Math.hypot(p.x, p.z - d.layout.volcano.z) - d.layout.spawnRadius)).toBeLessThan(30)
         expect(s.normalAt(p.x, p.z, n).y).toBeGreaterThan(0.99)
         // Heading 0 faces -Z; a heading h faces (-sin h, -cos h). That must point at the centre.
-        const len = Math.hypot(p.x, p.z)
-        expect(-Math.sin(p.heading) * (-p.x / len) + -Math.cos(p.heading) * (-p.z / len)).toBeGreaterThan(0.999)
+        const len = Math.hypot(p.x, p.z - d.layout.volcano.z)
+        expect(-Math.sin(p.heading) * (-p.x / len) + -Math.cos(p.heading) * ((d.layout.volcano.z - p.z) / len)).toBeGreaterThan(0.999)
       }
       // The first eight players each get their own pad, far apart.
       for (let i = 0; i < 8; i++) {

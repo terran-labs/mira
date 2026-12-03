@@ -35,17 +35,17 @@ describe('planet maps', () => {
       const dry = settings.dry > 0
       // A frozen sea is ice, painted dry like land (planetMap.ts), in the sea ice colours.
       const frozen = !lava && recipe.values['world.seaFrozen'] === true
-      // The island sits at longitude 0, latitude 0, where the dive lands: a ring round its
-      // centre (past any crater lake) is dry ground on every recipe.
+      // Sample the island at the latitude of its primary mountain.
+      const terrain = generateTerrain(90210, settings, { resolution: 129 })
+      const islandRow = H * (0.5 + terrain.layout.volcano.z / terrain.size)
       let ring = 0
       for (let k = 0; k < 16; k++) {
-        const a = (k / 16) * Math.PI * 2, x = Math.round(W / 2 + Math.cos(a) * W * 0.03), y = Math.round(H / 2 + Math.sin(a) * W * 0.03)
+        const a = (k / 16) * Math.PI * 2, x = Math.round(W / 2 + Math.cos(a) * W * 0.03), y = Math.round(islandRow + Math.sin(a) * W * 0.03)
         if (map.data[(y * W + x) * 4 + 3] > 128) ring++
       }
       expect(ring).toBeGreaterThanOrEqual(12)
       // Sea where the world has sea, as much as it has: away from the poles, the share of dry
       // pixels is the generated tile's land share. A dry world has none at all.
-      const terrain = generateTerrain(90210, settings, { resolution: 129 })
       const sea = Number(recipe.values['world.lavaAltitude'] ?? 0)
       // The band sampled, latitudes within 36 degrees, is the tile's rows within a fifth of its side of the island.
       const n = terrain.resolution, rows = Array.from({ length: n }, (_, iz) => iz).filter(iz => Math.abs(iz / (n - 1) - 0.5) < 0.2)

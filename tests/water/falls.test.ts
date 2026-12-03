@@ -121,7 +121,7 @@ function highestFloat(ground: { heightAt(x: number, z: number): number }, waterA
 
 describe('volcanics waterfall and river placement (#139)', () => {
   it('places lakes, pools, rivers, and waterfall sheets in canonical world coordinates and wraps by whole tiles', () => {
-    for (const planet of ['archipelago', 'volcanic', 'alpine'] as const) {
+    for (const planet of ['archipelago', 'volcanic', 'alpine', 'desert'] as const) {
       applyPlanet(planet, 1)
       const data = generateTerrain(1, currentTerrainSettings())
       const sampler = new HeightSampler(data)
@@ -133,6 +133,15 @@ describe('volcanics waterfall and river placement (#139)', () => {
         const entries = (volcanics as unknown as { meshes: { mesh: THREE.Mesh; x: number; z: number }[] }).meshes
         expect(entries.length, `${planet} has inland/flow meshes`).toBeGreaterThan(0)
         for (const entry of entries) {
+          const geometry = entry.mesh.geometry
+          const slope = geometry.getAttribute('slope')
+          if (slope) {
+            const position = geometry.getAttribute('position'), edge = geometry.getAttribute('edge')
+            for (let i = 0; i < position.count; i++) {
+              if (slope.getX(i) <= 0.3 || edge.getX(i) <= 0) continue
+              expect(position.getY(i), planet).toBeGreaterThan(sampler.heightAt(position.getX(i), position.getZ(i)))
+            }
+          }
           expect(entry.mesh.position.x, `${planet} origin shift x`).toBe(0)
           expect(entry.mesh.position.z, `${planet} origin shift z`).toBe(0)
         }
