@@ -458,8 +458,8 @@ export const architecturePass: TerrainPass = {
         const uz = Math.sin(a)
         let added = 0
         for (let r = L.islandRadius * 0.58; r <= L.islandRadius * 1.15 && added < 4; r += 26) {
-          const cx = wrapCoord(ux * r, size)
-          const cz = wrapCoord(uz * r, size)
+          const cx = wrapCoord(L.volcano.x + ux * r, size)
+          const cz = wrapCoord(L.volcano.z + uz * r, size)
           const h = s.heightAt(cx, cz)
           if (h < 2.2 || h > 22) continue
           const outH = s.heightAt(cx + ux * 45, cz + uz * 45)
@@ -633,7 +633,13 @@ export const architecturePass: TerrainPass = {
         const discoverBonus = slotIdx === 0 ? smoothstep(750, 280, d0) * 4 : 0
         const flatBonus = (c.ny - minNy) * 18
         const jitter = unit(hash2(i, seed, 919 + slotIdx)) * 3.0
-        const score = bestOrient + discoverBonus + flatBonus + jitter
+        let spawnDisks = 0
+        for (const sp of L.spawns) {
+          const sdx = wrapDelta(c.cx, sp.x, size), sdz = wrapDelta(c.cz, sp.z, size)
+          if (sdx * sdx + sdz * sdz < spawnClusterRadius * spawnClusterRadius) spawnDisks++
+        }
+        const clusterPenalty = spawnDisks > 1 ? (spawnDisks - 1) * 4 : 0
+        const score = bestOrient + discoverBonus + flatBonus + jitter - clusterPenalty
         if (score > bestScore) {
           bestScore = score
           best = {
@@ -653,10 +659,22 @@ export const architecturePass: TerrainPass = {
       return best
     }
 
+    const fallbackKinds: readonly ArchitectureKind[] = [
+      'launch-ramp',
+      'sky-overlook',
+      'spine-ramp',
+      'split-kickers',
+    ]
     for (let slot = 0; slot < targetCount; slot++) {
       const kind = PLAN_SEQUENCE[slot % PLAN_SEQUENCE.length]
-      let pick = findBest(kind, slot, true)
-      if (!pick) pick = findBest(kind, slot, false)
+      let pick = findBest(kind, slot, true) ?? findBest(kind, slot, false)
+      if (!pick) {
+        for (const alt of fallbackKinds) {
+          if (alt === kind) continue
+          pick = findBest(alt, slot, true) ?? findBest(alt, slot, false)
+          if (pick) break
+        }
+      }
       if (pick) placed.push(pick)
     }
 
