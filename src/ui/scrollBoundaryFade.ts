@@ -1,9 +1,9 @@
 import './scroll-boundary-fade.css'
 
 const horizontal = '.update-table'
-const vertical = '.wi-body, .wi-sheet, .chat-log, .lobby-sheet-body, .about-updates, .lobby-panels > section, .in-play-about, .performance-body, .report-body'
+const vertical = '.wi-body, .wi-sheet, .chat-log, .chat-pane-voice, .lobby-sheet-body, .about-updates, .lobby-panels > section, .in-play-about, .performance-body, .report-body'
 const targets = `${horizontal}, ${vertical}`
-const ruleScrollers = '.wi-body, .chat-log, .wi-cards, .report-body, [data-scroll-header-body]'
+const ruleScrollers = '.wi-body, .chat-log, .chat-pane-voice, .wi-cards, .report-body, [data-scroll-header-body]'
 const edgeEpsilon = 0.5 // scroll offsets can be fractional while scroll extents are rounded
 
 export const SCROLL_RULE_EDGE_PX = 0.5
@@ -31,14 +31,23 @@ function stickyOverlap(header: HTMLElement, content: HTMLElement): number {
   return Math.max(0, header.getBoundingClientRect().bottom - content.getBoundingClientRect().top)
 }
 
+function isHiddenInBody(element: HTMLElement, body: HTMLElement): boolean {
+  for (let cur: HTMLElement | null = element; cur && cur !== body; cur = cur.parentElement) {
+    if (cur.hidden || cur.hasAttribute('hidden')) return true
+  }
+  return false
+}
+
 function headerRuleOffset(header: HTMLElement): number {
   if (header.matches('.wi-head') && !header.closest('.lobby-settings')) {
     const card = header.parentElement
     if (!card?.classList.contains('is-open')) return 0
     const body = card.querySelector<HTMLElement>(':scope > .wi-body')
-    if (!body || body.hidden) return 0
-    const chatLog = body.querySelector<HTMLElement>(':scope > .chat-log')
-    const direct = Math.max(body.scrollTop, chatLog?.scrollTop ?? 0)
+    if (!body || body.hidden || body.hasAttribute('hidden')) return 0
+    let direct = body.scrollTop
+    for (const scroller of body.querySelectorAll<HTMLElement>('.chat-log, .chat-pane-voice, [data-scroll-header-body]')) {
+      if (!isHiddenInBody(scroller, body)) direct = Math.max(direct, scroller.scrollTop)
+    }
     if (direct >= SCROLL_RULE_RAMP_PX) return direct
     return Math.max(direct, stickyOverlap(header, body))
   }
@@ -60,7 +69,7 @@ function headersForScroller(scroller: HTMLElement, into: Set<HTMLElement>): void
     const head = parent?.querySelector<HTMLElement>(':scope > .wi-head')
     if (head && !head.closest('.lobby-settings')) into.add(head)
   }
-  if (scroller.matches('.chat-log')) {
+  if (scroller.matches('.chat-log, .chat-pane-voice, [data-scroll-header-body]')) {
     const head = scroller.closest('.wi-card')?.querySelector<HTMLElement>(':scope > .wi-head')
     if (head && !head.closest('.lobby-settings')) into.add(head)
   }
@@ -258,7 +267,7 @@ export function mountScrollBoundaryFades(root: HTMLElement, signal: AbortSignal)
       const { target, addedNodes, removedNodes } = record
       if (!(target instanceof Element)) continue
       if (record.type === 'attributes') {
-        if (target.matches('.wi-card, .wi-body, .report-sheet, [data-scroll-header-rule], [data-scroll-header-body]')) schedule(target)
+        if (target.matches('.wi-card, .wi-body, .chat-pane, .report-sheet, [data-scroll-header-rule], [data-scroll-header-body]')) schedule(target)
         continue
       }
       const direct = target.matches(targets) || isRuleScroller(target)

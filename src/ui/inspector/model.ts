@@ -89,9 +89,9 @@ const card = (spec: Omit<SectionSpec, 'groups'>): SectionSpec => ({ ...spec, gro
  */
 /** The in-play card for this device (stable id 'performance'; was Performance, then Rendering). The owner, 25 November 2026. */
 export const SETTINGS_TITLE = 'Settings'
-export const CARD_ORDER = ['game', 'players', 'world', 'performance', 'chat', 'voice'] as const
+export const CARD_ORDER = ['game', 'players', 'world', 'performance', 'chat'] as const
 /** Card ids that no longer exist, and the card that took over each (stored open cards, deep links). */
-export const RETIRED_CARDS: Readonly<Record<string, string>> = { you: 'game', vehicles: 'world' }
+export const RETIRED_CARDS: Readonly<Record<string, string>> = { you: 'game', vehicles: 'world', voice: 'chat' }
 
 /** Logical sections (cards) built from the registry, in the order shown. */
 export const SECTIONS: readonly SectionSpec[] = [

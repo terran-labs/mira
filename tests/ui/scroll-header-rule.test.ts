@@ -267,11 +267,18 @@ describe('mountScrollBoundaryFades header rule sync', () => {
     worldCard.append(worldHead, worldBody)
 
     const chatCard = new FakeElement('section', ['wi-card', 'is-open'])
-    const chatHead = new FakeElement('button', ['wi-head'])
+    const chatHead = new FakeElement('div', ['wi-head', 'chat-head'])
     const chatBody = new FakeElement('div', ['wi-body', 'chat-body'])
+    const messagesPane = new FakeElement('div', ['chat-pane', 'chat-pane-messages'])
     const chatLog = new FakeElement('ol', ['chat-log'])
     chatLog.scrollHeight = 420
-    chatBody.append(chatLog)
+    messagesPane.append(chatLog)
+    const voicePane = new FakeElement('div', ['chat-pane', 'chat-pane-voice'])
+    voicePane.dataset.scrollHeaderBody = ''
+    voicePane.scrollHeight = 420
+    voicePane.hidden = true
+    voicePane.setAttribute('hidden', '')
+    chatBody.append(messagesPane, voicePane)
     chatCard.append(chatHead, chatBody)
 
     wiCards.append(worldCard, chatCard)
@@ -332,9 +339,55 @@ describe('mountScrollBoundaryFades header rule sync', () => {
     flush()
     expect(worldHead.style.getPropertyValue('--scroll-rule-opacity')).toBe('')
 
-    // Chat log scroll triggers Chat card header hairline even when outer wi-body is un-scrolled
+    // Hidden inactive Voice tab scrollTop does not light the header hairline; Messages log scroll does.
+    voicePane.scrollTop = 40
     chatLog.scrollTop = 20
     chatLog.dispatchEvent({ type: 'scroll' })
+    flush()
+    expect(chatHead.style.getPropertyValue('--scroll-rule-opacity')).toBe('1')
+
+    // Switching to Voice tab when Voice is at top resets the hairline despite Messages scrollTop.
+    voicePane.scrollTop = 0
+    messagesPane.hidden = true
+    messagesPane.setAttribute('hidden', '')
+    voicePane.hidden = false
+    voicePane.attributes.delete('hidden')
+    for (const cb of mutationCallbacks) {
+      cb([
+        { type: 'attributes', target: messagesPane, addedNodes: [], removedNodes: [] },
+        { type: 'attributes', target: voicePane, addedNodes: [], removedNodes: [] },
+      ])
+    }
+    flush()
+    expect(chatHead.style.getPropertyValue('--scroll-rule-opacity')).toBe('')
+
+    // Scrolling Voice pane ramps the hairline and returns to hidden at top.
+    voicePane.scrollTop = 8
+    voicePane.dispatchEvent({ type: 'scroll' })
+    flush()
+    expect(chatHead.style.getPropertyValue('--scroll-rule-opacity')).toBe('0.500')
+
+    voicePane.scrollTop = 24
+    voicePane.dispatchEvent({ type: 'scroll' })
+    flush()
+    expect(chatHead.style.getPropertyValue('--scroll-rule-opacity')).toBe('1')
+
+    voicePane.scrollTop = 0
+    voicePane.dispatchEvent({ type: 'scroll' })
+    flush()
+    expect(chatHead.style.getPropertyValue('--scroll-rule-opacity')).toBe('')
+
+    // Switching back to Messages restores the hairline from the still-scrolled chat log.
+    voicePane.hidden = true
+    voicePane.setAttribute('hidden', '')
+    messagesPane.hidden = false
+    messagesPane.attributes.delete('hidden')
+    for (const cb of mutationCallbacks) {
+      cb([
+        { type: 'attributes', target: voicePane, addedNodes: [], removedNodes: [] },
+        { type: 'attributes', target: messagesPane, addedNodes: [], removedNodes: [] },
+      ])
+    }
     flush()
     expect(chatHead.style.getPropertyValue('--scroll-rule-opacity')).toBe('1')
 

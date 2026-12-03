@@ -62,8 +62,8 @@
 /* Scoped to the in-game panels, so the lobby keeps its own buttons. Card headers and the
    editable numbers have their own rules below. :where keeps this just above exploration.css's
    all-buttons rule and below every specific rule here, such as .is-on. */
-.mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-num, .liquid-glass)) { background: none; border: 1px solid var(--s3-line-quiet); border-radius: 999px; box-shadow: none; text-shadow: var(--halo-under); font-weight: 400; letter-spacing: .04em; -webkit-backdrop-filter: none; backdrop-filter: none; }
-.mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-num, .liquid-glass)):hover { background: rgb(205 205 205 / .07); border-color: var(--s3-line); box-shadow: var(--halo-glow); }
+.mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-head-toggle, .wi-num, .liquid-glass)) { background: none; border: 1px solid var(--s3-line-quiet); border-radius: 999px; box-shadow: none; text-shadow: var(--halo-under); font-weight: 400; letter-spacing: .04em; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-head-toggle, .wi-num, .liquid-glass)):hover { background: rgb(205 205 205 / .07); border-color: var(--s3-line); box-shadow: var(--halo-glow); }
 .mira-shell.exploration-ui button:focus-visible, .mira-shell.exploration-ui input:focus-visible, .mira-shell.exploration-ui select:focus-visible { outline: 1px solid var(--s3-accent-2); outline-offset: 3px; }
 /* Fields draw as an underline; the top row's search (.wi-glass) is drawn as a card instead. */
 .mira-shell.exploration-ui .world-inspector :is(input:not([type=range]):not([type=checkbox]):not([type=color]):not(.wi-glass), select, textarea) { color: var(--s3-ink); background: none; border: 0; border-bottom: 1px solid var(--s3-line-quiet); border-radius: 0; box-shadow: none; }
@@ -81,8 +81,7 @@
 .mira-shell.exploration-ui .world-inspector .wi-actions button, .mira-shell.exploration-ui .world-inspector .wi-switch button { border: 1px solid var(--s3-line-quiet); border-radius: 999px; background: none; color: var(--s3-dim); font: 400 12px/1.3 'Barlow', sans-serif; letter-spacing: .03em; text-shadow: var(--halo-under); }
 .mira-shell.exploration-ui .world-inspector .wi-actions button:hover, .mira-shell.exploration-ui .world-inspector .wi-switch button:hover { border-color: var(--s3-line); color: var(--s3-ink); background: rgb(205 205 205 / .06); }
 /* Selected is light, not a filled blob: a bright rim, a faint inner glow, white text. */
-.mira-shell.exploration-ui .world-inspector .is-on, .mira-shell.exploration-ui .world-inspector .wi-actions [data-wi=copy-world] { color: #fff; background: rgb(205 205 205 / .08); border-color: rgb(230 230 230 / .85); box-shadow: inset 0 0 8px rgb(205 205 205 / .18), var(--halo-glow); }
-.mira-shell.exploration-ui .world-inspector .wi-actions [data-wi=copy-world]:not(.is-on) { color: var(--s3-dim); background: none; border-color: var(--s3-line-quiet); box-shadow: none; }
+.mira-shell.exploration-ui .world-inspector .is-on { color: #fff; background: rgb(205 205 205 / .08); border-color: rgb(230 230 230 / .85); box-shadow: inset 0 0 8px rgb(205 205 205 / .18), var(--halo-glow); }
 .mira-shell.exploration-ui .world-inspector .is-warning { color: var(--s3-warn); background: none; border-color: rgb(255 176 138 / .6); }
 .mira-shell.exploration-ui .wi-top #mira-build-notice { border: 1px solid var(--s3-line) !important; border-radius: 999px !important; background: none !important; box-shadow: var(--halo-glow) !important; color: var(--s3-ink); text-shadow: var(--halo-under); }
 
@@ -378,6 +377,22 @@ body:has(> .mira-shell > .in-play-about[open]) > :is(.touch-controls, .mira-name
 @media (pointer: coarse) { :root .mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search[type=search] { font-size: 16px; } }
 .mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search::placeholder { font: 500 11.5px/1 'Barlow', sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--s3-dim); opacity: 1; }
 :root .mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search[type=search]:focus { border-color: var(--s3-accent-2); outline: 1px solid var(--s3-accent-2); outline-offset: 1px; }
+:root .mira-shell.exploration-ui .world-inspector.is-searching .rail-command > input.wi-search[type=search],
+:root .mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search[type=search].is-active {
+  outline: 2px solid rgb(255 220 152 / .85);
+  outline-offset: -1px;
+  border-color: rgb(255 220 152 / .85);
+  animation: wi-search-active-pulse 3.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .mira-shell.exploration-ui .world-inspector.is-searching .rail-command > input.wi-search[type=search],
+  :root .mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search[type=search].is-active {
+    animation: none;
+    outline: 2px solid rgb(255 220 152 / .95);
+    border-color: rgb(255 220 152 / .95);
+    box-shadow: 0 0 0 2px rgb(255 220 152 / .3);
+  }
+}
 /* The icon buttons: square, the card's height, the glyph glowing calmly at rest. A dark
    under-glow keeps the white line legible over a bright sky. At rest the glow matches the lobby
    gear's; hover and focus lift it, and a press lifts it most. */
@@ -407,36 +422,21 @@ body:has(> .mira-shell > .in-play-about[open]) > :is(.touch-controls, .mira-name
 
 .mira-shell .world-inspector .wi-glyph { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 
-/* ---------- The World card's actions ----------
-   Copy and Paste, then a hairline, then Reset: three equal pills with a glyph and a short
-   label, centred, at the top of the card. Reset is quieter until asked, and warm while it
-   waits for the second press. */
+/* World and Settings card actions.
+   Circular icon-only Copy and Paste JSON buttons on the left (matching .wi-json-btn footers),
+   with World's Reset pill aligned on the right. */
 .mira-shell.exploration-ui .world-inspector .wi-world-actions {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 17px minmax(0, 1fr); align-items: center; column-gap: 6px;
-  margin: 2px 0 10px;
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 8px;
+  margin: 2px 0 10px; padding: 0 6px;
 }
-.mira-shell.exploration-ui .world-inspector .wi-world-actions::after { content: ''; grid-column: 3; grid-row: 1; justify-self: center; width: 1px; height: 22px; background: var(--s3-line-quiet); }
-.mira-shell.exploration-ui .world-inspector .wi-world-actions .wi-reset { grid-column: 4; grid-row: 1; }
-/* Settings has Copy and Paste in World's places and no Reset, so no divider before it. */
-.mira-shell.exploration-ui .world-inspector .wi-settings-actions::after { content: none; }
-:root .mira-shell.exploration-ui .world-inspector .wi-world-actions button {
-  display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 0; min-height: 36px; margin: 0; padding: 0 8px;
-  border: 1px solid var(--s3-line-quiet); border-radius: 999px; background: none; box-shadow: none;
-  font: 500 11px/1 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif; letter-spacing: .14em; text-transform: uppercase;
-  color: var(--s3-ink); text-shadow: var(--halo-under); white-space: nowrap;
-  transition: border-color .2s ease, box-shadow .2s ease, background-color .2s ease, color .2s ease;
+.mira-shell.exploration-ui .world-inspector .wi-world-actions .wi-reset {
+  display: inline-flex; align-items: center; gap: 6px; margin-left: auto;
 }
-:root .mira-shell.exploration-ui .world-inspector .wi-world-actions button span { margin-right: -.14em; }
-:root .mira-shell.exploration-ui .world-inspector .wi-world-actions button .wi-glyph { width: 14px; height: 14px; }
-:root .mira-shell.exploration-ui .world-inspector .wi-world-actions button:is(:hover, :focus-visible) {
-  color: #fff; border-color: var(--s3-accent-2); background: rgb(205 205 205 / .07); box-shadow: 0 0 8px rgb(205 205 205 / .18);
+.mira-shell.exploration-ui .world-inspector .wi-world-actions .wi-reset .wi-glyph { width: 14px; height: 14px; }
+.mira-shell.exploration-ui .world-inspector .wi-world-actions .wi-reset:not(.is-warning):not(:hover):not(:focus-visible) { color: var(--s3-dim); }
+html .mira-shell.exploration-ui .world-inspector .wi-world-actions button.panel-action.wi-reset.is-warning {
+  color: #ffd9b0; border-color: rgb(255 170 90 / .6); background: rgb(255 170 90 / .1); box-shadow: none;
 }
-:root .mira-shell.exploration-ui .world-inspector .wi-world-actions button.wi-reset:not(.is-warning):not(:hover):not(:focus-visible) { color: var(--s3-dim); }
-:root .mira-shell.exploration-ui .world-inspector .wi-world-actions button.wi-reset.is-warning { color: #ffd9b0; border-color: rgb(255 170 90 / .6); background: rgb(255 170 90 / .1); box-shadow: none; }
-/* A finger's target is 44 px; the pill stays slim and its hit area grows. */
-:root .mira-shell.exploration-ui .world-inspector .wi-world-actions button { position: relative; }
-:root .mira-shell.exploration-ui .world-inspector .wi-world-actions button::after { content: ''; position: absolute; inset: -5px -3px; }
-@media (pointer: coarse) { :root .mira-shell.exploration-ui .world-inspector .wi-world-actions button { min-height: 44px; } }
 
 /* ---------- Choices on touch layouts ----------
    On a phone a row's label sits above its segmented control, which then takes the row's full

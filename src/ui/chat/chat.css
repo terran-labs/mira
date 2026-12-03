@@ -73,21 +73,108 @@
 .mira-shell.exploration-ui .world-inspector .wi-card[data-section="chat"].has-unread:not(.is-open) > .wi-head h3 { color: #fff; }
 .mira-shell.exploration-ui .world-inspector .wi-card[data-section="chat"].has-unread:not(.is-open) > .wi-head .wi-sum { color: #fff; font-weight: 500; }
 
-/* Inside the card, top to bottom: the log, then the field (the owner, 22 November 2026: "The
-   'Say something nice' field should be the last thing in the chat dialog"). The log starts
-   right under the header's rule, with nothing over it, and keeps a steady height that scrolls
-   itself, newest at the bottom, so the field stays in place as lines arrive. One gradient rule
-   parts the log from the field; nothing is drawn under the field. */
+/* Card header: a full-width toggle button with the Messages / Voice tabs anchored at the right
+   when the card is open and the room offers voice. Closed, the tabs hide and .wi-sum holds the
+   active choice along the right edge. */
+:root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card > .wi-head.chat-head {
+  display: flex; align-items: center; padding: 0 14px 0 0; gap: 10px; cursor: default;
+}
+html:root .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-card.is-open > .wi-head.chat-head {
+  padding-right: 56px;
+}
+:root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card > .wi-head.chat-head > .wi-head-toggle {
+  all: unset; box-sizing: border-box; cursor: pointer;
+  display: flex; align-items: center; gap: 10px;
+  flex: 1 1 auto; min-width: 0; min-height: var(--wi-head, 44px); padding: 0 0 0 14px;
+  border: 0; border-radius: 0; background: none; box-shadow: none; text-shadow: none; text-align: left;
+}
+:root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card > .wi-head.chat-head > .wi-head-toggle > .wi-sum {
+  margin-left: auto;
+}
+:root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card > .wi-head.chat-head > .wi-chev {
+  flex: none; pointer-events: none;
+}
+:root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card > .wi-head.chat-head > .wi-head-toggle:hover {
+  border: 0; background: none; box-shadow: none;
+}
+:root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card > .wi-head.chat-head > .wi-head-toggle:hover h3 {
+  color: #fff;
+}
+:root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card > .wi-head.chat-head > .wi-head-toggle:focus-visible {
+  outline: 2px solid white; outline-offset: -2px; border-radius: inherit;
+}
+.mira-shell .world-inspector .wi-card[data-section="chat"].has-voice.is-open > .wi-head .wi-sum { display: none; }
+html:root .mira-shell.exploration-ui .world-inspector .wi-cards .wi-head.chat-head > .chat-tabs.wi-seg[hidden] { display: none; }
+html:root .mira-shell.exploration-ui .world-inspector .wi-cards .wi-head.chat-head > .chat-tabs.wi-seg:not([hidden]) {
+  position: static; translate: none; flex: none; z-index: 2;
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; margin: 0; padding: 0;
+}
+html:root .mira-shell.exploration-ui .world-inspector .wi-cards .wi-head.chat-head > .chat-tabs.wi-seg > button.chat-tab {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 28px; min-height: 28px; min-width: 0; padding: 0 9px;
+  font-size: 12px; line-height: 1; border: 0;
+}
+html:root .mira-shell.exploration-ui .world-inspector .wi-cards .wi-head.chat-head > .chat-tabs.wi-seg > button.chat-tab::after {
+  inset: -8px 0;
+}
+.mira-shell .chat-tab-count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px;
+  background: rgb(255 255 255 / .22); color: #fff;
+  font-size: 10.5px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums;
+}
+.mira-shell .chat-tab-count[hidden] { display: none; }
+.mira-shell .chat-tab-dot {
+  display: none; position: absolute; top: 4px; right: 5px; width: 5px; height: 5px;
+  border-radius: 50%; pointer-events: none;
+}
+.mira-shell .chat-tab.is-voice-live .chat-tab-dot { display: block; }
+.mira-shell .chat-tab[data-voice-state="on"] .chat-tab-dot { background: rgb(120 230 160); }
+.mira-shell .chat-tab[data-voice-state="muted"] .chat-tab-dot { background: #ffb3a8; }
+
+/* Inside the card, top to bottom in Messages: the log, then the field (the owner, 22 November
+   2026: "The 'Say something nice' field should be the last thing in the chat dialog"). The active
+   tab's scroller sits right under the header's rule, and keeps its own vertical scroll. */
 .chat-body:not([hidden]) { display: flex; flex-direction: column; color: var(--s3-ink, #f4f4f4); font: 400 13.5px/1.35 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif; }
-/* Nothing inside shrinks: when the stack is short the card's body scrolls as a whole. */
+/* Nothing inside shrinks: when the stack is short the card's body or active pane handles scroll. */
 .chat-body > * { flex: none; }
+.chat-pane[hidden] { display: none; }
+.chat-pane-messages:not([hidden]) { display: flex; flex-direction: column; flex: none; }
+.chat-pane-messages > * { flex: none; }
 /* The log reaches 6 px past the body's text edge on both sides (and gives it back as padding)
    so a bot mark's shadow at the start of a line is not cut by the scroller's edge. */
 .chat-log { flex: none; list-style: none; margin: 0 -6px; padding: 6px 6px 4px; overflow-y: auto; height: clamp(120px, 34vh, 280px); overscroll-behavior: contain; scrollbar-width: thin; }
+.chat-pane-voice:not([hidden]) {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+  max-height: clamp(180px, 46vh, 380px); overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; margin: 0 -6px; padding: 8px 6px 6px;
+}
+.chat-pane-voice > * { flex: none; }
+.mira-shell .chat-pane-voice {
+  --scroll-boundary-mask: none;
+  -webkit-mask-image: var(--scroll-boundary-mask, none);
+  mask-composite: add, intersect;
+  mask-image: var(--scroll-boundary-mask, none);
+}
+html:root .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-card.is-open > .chat-body,
+.mira-shell .wi-card.is-sized > .chat-body {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden;
+}
+html:root .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-card.is-open > .chat-body > .chat-pane:not([hidden]),
+.mira-shell .wi-card.is-sized > .chat-body > .chat-pane:not([hidden]) {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+}
 /* Held at a height by the stack (cardFit.ts shareHeights; the owner: chat "should expand
    vertically to occupy the remaining open space in the sidebar"), the log takes the room and
    the field stays at the card's bottom edge. */
-.wi-card.is-sized > .chat-body > .chat-log { flex: 1 1 auto; height: auto; min-height: 72px; } /* 72: Inspector GROW_MIN_PX */
+html:root .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-card.is-open > .chat-body > .chat-pane-messages > .chat-log,
+.mira-shell .wi-card.is-sized > .chat-body > .chat-pane-messages > .chat-log { flex: 1 1 auto; height: auto; min-height: 72px; } /* 72: Inspector GROW_MIN_PX */
+html:root .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-card.is-open > .chat-body > .chat-pane-messages > .chat-form,
+.mira-shell .wi-card.is-sized > .chat-body > .chat-pane-messages > .chat-form { flex: none; margin-top: auto; }
+html:root .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-card.is-open > .chat-body > .chat-pane-voice:not([hidden]),
+.mira-shell .wi-card.is-sized > .chat-body > .chat-pane-voice:not([hidden]) {
+  max-height: none; flex: 1 1 auto; min-height: 0; overflow-y: auto;
+}
 .chat-line { position: relative; padding: 2px 0; overflow-wrap: anywhere; }
 .chat-line.is-new { animation: chat-in .35s ease-out 1; }
 @keyframes chat-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
@@ -116,11 +203,24 @@
    over bright and dark scenes and still reads as a prompt beside typed white text. */
 :root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form textarea.chat-field.chat-field::placeholder { color: rgb(255 255 255 / var(--chat-placeholder-alpha, .72)); opacity: 1; }
 :root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form textarea.chat-field.chat-field:focus-visible { outline: none; border-radius: var(--glass-control-radius, 24px); background: rgb(255 255 255 / .06); }
-:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send { min-height: 40px; padding: 0 18px; border: 1px solid transparent; border-radius: var(--glass-control-radius, 24px); background: rgb(255 255 255 / .2); color: #fff; font: 600 12px 'Barlow', sans-serif; letter-spacing: .06em; cursor: pointer; outline: 1px solid transparent; outline-offset: -1px; transition: background-color .18s, outline-color .18s; }
-:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:hover { background: rgb(255 255 255 / .28); outline: var(--control-hover-outline); }
-:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:active { background: rgb(255 255 255 / .34); }
+:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send {
+  min-height: 40px; padding: 0 18px; border: 1px solid rgb(255 255 255 / .22); border-radius: var(--glass-control-radius, 24px);
+  background: rgb(255 255 255 / .22); color: #fff; font: 600 12px 'Barlow', sans-serif; letter-spacing: .06em;
+  cursor: pointer; outline: 1px solid transparent; outline-offset: -1px;
+  transition: background-color .18s, border-color .18s, color .18s, opacity .18s, outline-color .18s;
+}
+:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:not(:disabled):hover {
+  background: rgb(255 255 255 / .3); border-color: rgb(255 255 255 / .45); outline: var(--control-hover-outline);
+}
+:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:not(:disabled):active { background: rgb(255 255 255 / .36); }
 :root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:focus-visible { outline: 2px solid white; outline-offset: 1px; }
-:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:disabled { background: rgb(255 255 255 / .1); }
+:root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send:disabled {
+  background: rgb(255 255 255 / .05); border-color: rgb(255 255 255 / .12); color: rgb(255 255 255 / .42);
+  opacity: .55; cursor: default; outline-color: transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send { transition: none; }
+}
 /* Drafts grow without a layout animation. Long drafts scroll in the field. */
 :root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form.is-multiline { flex-direction: column; align-items: stretch; }
 :root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form.is-multiline textarea.chat-field.chat-field {
@@ -130,7 +230,7 @@
   position: absolute; inset: 0 auto auto 0; visibility: hidden; pointer-events: none;
   min-height: 0; height: 0; margin: 0; padding-block: 0;
 }
-.mira-shell.exploration-ui .world-inspector.is-single .wi-card.is-open > .chat-body:has(.chat-form.is-multiline) > .chat-log {
+html:root .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-card.is-open > .chat-body > .chat-pane-messages:has(.chat-form.is-multiline) > .chat-log {
   flex: 1 1 auto; height: auto; min-height: 0;
 }
 /* A finger: 44 px targets, and 16 px text, below which Safari zooms the page into the field. */

@@ -19,9 +19,9 @@ async function registerAll(): Promise<void> {
 }
 
 describe('the in-play sidebar cards', () => {
-  it('are Game, Players, World, Settings, Chat and Voice, in that order', () => {
+  it('are Game, Players, World, Settings and Chat, in that order', () => {
     // Bug: a card missing, renamed back or out of order.
-    expect(CARD_ORDER).toEqual(['game', 'players', 'world', 'performance', 'chat', 'voice'])
+    expect(CARD_ORDER).toEqual(['game', 'players', 'world', 'performance', 'chat'])
     expect(SECTIONS.map(s => [s.id, s.title])).toEqual([['game', 'Game'], ['world', 'World'], ['performance', SETTINGS_TITLE]])
     expect(SETTINGS_TITLE).toBe('Settings')
     // Registry cards follow the same order as the full list.
@@ -63,8 +63,10 @@ describe('the in-play sidebar cards', () => {
   })
 
   it('reads an old saved layout without error', () => {
-    // Bug: a returning player's stored open cards name 'you' or 'vehicles' and the sidebar opens nothing, or throws.
+    // Bug: a returning player's stored open cards name 'you', 'vehicles' or 'voice' and the sidebar opens nothing, or throws.
     expect(migrateOpenCards(['you', 'vehicles', 'chat', 'you'])).toEqual(['world', 'chat', 'game'])
+    expect(migrateOpenCards(['voice', 'you'])).toEqual(['chat', 'game'])
+    expect(migrateOpenCards(['voice', 'chat'])).toEqual(['chat'])
     expect(migrateOpenCards(['game', 'game'])).toEqual(['game'])
     for (const junk of [null, 'you', 7, {}, [1, null, ''], undefined]) expect(() => migrateOpenCards(junk)).not.toThrow()
     expect(migrateOpenCards([1, null, '', 'performance'])).toEqual(['performance'])

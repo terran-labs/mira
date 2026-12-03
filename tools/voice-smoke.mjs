@@ -58,9 +58,17 @@ async function open(name) {
   return page
 }
 
-const card = (page) => page.waitForFunction(() => !!document.querySelector('[data-section="voice"]'), null, { timeout: 20000 }).then(() => true, () => false)
+const card = (page) => page.waitForFunction(() => !!document.querySelector('[data-section="chat"].has-voice'), null, { timeout: 20000 }).then(() => true, () => false)
+const openVoiceTab = (page) => page.evaluate(() => {
+  const chat = document.querySelector('[data-section="chat"]')
+  if (!chat) throw new Error('no chat card')
+  if (!chat.classList.contains('is-open')) chat.querySelector('.wi-head')?.click()
+  const tab = chat.querySelector('[data-chat-tab="voice"]')
+  if (!tab) throw new Error('no voice tab')
+  tab.click()
+})
 const click = (page, label) => page.evaluate((label) => {
-  const b = [...document.querySelectorAll('[data-section="voice"] button')].find(x => x.textContent === label)
+  const b = [...document.querySelectorAll('[data-section="chat"] .voice-body button')].find(x => x.textContent === label)
   if (!b) throw new Error(`no voice button "${label}"`)
   b.click()
 }, label)
@@ -73,12 +81,14 @@ const probe = (page) => page.evaluate(() => ({ ...window.__voiceProbe }))
 /** What a page's voice control shows, for a failure: state and the status line, nothing private. */
 const state = (page) => page.evaluate(() => {
   const v = window.miraNet?.voice
-  return { session: v?.session?.state ?? null, status: document.querySelector('.voice-status')?.textContent ?? null, button: document.querySelector('[data-section="voice"] .voice-actions button')?.textContent ?? null, connected: v?.connected, lastStop: v?.lastStop, driving: v?.driving }
+  return { session: v?.session?.state ?? null, status: document.querySelector('[data-section="chat"] .voice-status')?.textContent ?? null, button: document.querySelector('[data-section="chat"] .voice-body .voice-actions button')?.textContent ?? null, connected: v?.connected, lastStop: v?.lastStop, driving: v?.driving }
 })
 
 try {
   const a = await open('Ann'), b = await open('Ben')
-  check(await card(a) && await card(b), 'the Voice card is there for both players with no link switch')
+  check(await card(a) && await card(b), 'the Voice tab in Chat is there for both players with no link switch')
+  await openVoiceTab(a)
+  await openVoiceTab(b)
   const before = [await probe(a), await probe(b)]
   check(before.every(p => p.gum === 0 && p.pcs === 0), `off by default: microphone requests ${before.map(p => p.gum)}, peer connections ${before.map(p => p.pcs)}`)
 
@@ -120,7 +130,7 @@ try {
 
   await click(b, 'Turn voice off')
   await wait(2000)
-  const bGone = await b.evaluate(() => ({ session: !!window.miraNet.voice.session, card: document.querySelector('[data-section="voice"] .voice-actions button')?.textContent }))
+  const bGone = await b.evaluate(() => ({ session: !!window.miraNet.voice.session, card: document.querySelector('[data-section="chat"] .voice-body .voice-actions button')?.textContent }))
   const aAfter = await a.evaluate(() => ({ mids: window.miraNet.voice.session?.mids?.size ?? -1, members: window.miraNet.voice.members.size }))
   check(!bGone.session && bGone.card === 'Turn voice on' && aAfter.mids === 0 && aAfter.members === 0, `B left: B session ${bGone.session}, A subscriptions ${aAfter.mids}, A roster ${aAfter.members}`)
   await click(a, 'Turn voice off')
