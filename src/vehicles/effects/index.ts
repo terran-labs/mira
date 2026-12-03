@@ -14,7 +14,8 @@ import type {Terrain} from '../../world/Terrain'
 import type {TileShiftEvent,Vehicle,VehicleObjectEvents} from '../Vehicle'
 import {ParticleBatch} from './ParticleBatch'
 import {RibbonBatch} from './RibbonBatch'
-import {dustSprite,glowSprite,plasmaSprite,tyreMarkAlpha} from './sprites'
+import {dustSprite,fireBodyValue,fireSprite,glowSprite,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
+import {contactFire,contactSparks,flameBody,flameHeight} from '../../fx/params'
 import {DEFAULT_TREAD,DUSTS,TREADS} from './treads'
 import {groundColour,markRatio,surfaceTone} from './groundTone'
 import {MARK_END_FADE,tyreMarkFadeIn,tyreMarkLife,tyreMarkSoftness,tyreMarkStrength} from './markParams'
@@ -40,6 +41,23 @@ const TRAIL_CAPACITY=2048
 export const trailFadeIn=defineParam<number>({id:'fx.trailFadeIn',label:'Wingtip trail fade in (s)',group:'Effects',scope:'client',default:.3,min:0,max:2,step:.05})
 
 const greenPlasma=plasmaSprite(false),redPlasma=plasmaSprite(true)
+/**
+ * Fire where a vehicle touches lava (issue 160). Three batches, each a share of the level's
+ * particle budget with a floor so the safe level still burns: flames (buoyant, slowed by the
+ * air, drawn as light plus cover), embers (slow, wandering upward) and crust sparks (thrown
+ * hard, falling, drawn as streaks along their flight).
+ */
+const FIRE_SHARE=.14,EMBER_SHARE=.05,SPARK_SHARE=.06
+const FLAME_MOTION={lift:2.1,drag:1.7,aspect:1.7,fire:true} as const
+const EMBER_MOTION={lift:.9,drag:.7,wander:.55,streak:.05,fire:true} as const
+const SPARK_MOTION={lift:-8.5,drag:.35,streak:.1,aspect:1,fire:true} as const
+/**
+ * How far below its origin each kind reaches (wheels, skirt, the wash under a hovering craft),
+ * and its half width and half length, metres. A vehicle floats on lava, so most of the time it
+ * only just touches: anything within this reach of the surface burns.
+ */
+const LAVA_HULLS:Record<string,readonly [number,number,number]>={buggy:[1.1,1.15,1.5],tank:[1.1,1.5,2.1],hovercraft:[1.3,1.5,2.1],jet:[1.5,2.2,2.9]}
+const FIRE_WHITE=new T.Color(1,1,1),SOOT=new T.Color(.05,.04,.04)
 /** Shares of the wind velocity given to a new dust particle and to exhaust and energy trails. */
 export const DUST_WIND=.6,EXHAUST_WIND=.3
 
@@ -58,6 +76,7 @@ const TANK_TRACK_X=1.05,TANK_MARK_WIDTH=.8
 /** Quads kept per wheel for fading a mark's end: enough to cover the end fade. */
 const RECENT=Math.ceil(MARK_END_FADE/.75)+1
 const temp=new T.Vector3(),normal=new T.Vector3(),side=new T.Vector3(),velocity=new T.Vector3()
+const fireAt=new T.Vector3(),fireOut=new T.Vector3(),fireForward=new T.Vector3(),fireRight=new T.Vector3(),fireTint=new T.Color()
 // Scratch for the per frame path, so a frame with nine vehicles allocates nothing here. Each is
 // written and read within one statement or one loop pass; nothing keeps a reference to them.
 const coneOrigin=new T.Vector3(),coneAxis=new T.Vector3(),coneQuat=new T.Quaternion()
@@ -77,9 +96,12 @@ class EffectWorld implements System {
   energy!:ParticleBatch
   sparks!:ParticleBatch
   redSparks!:ParticleBatch
+  fire!:ParticleBatch
+  embers!:ParticleBatch
+  crustSparks!:ParticleBatch
   readonly lamps=new T.InstancedMesh(new T.SphereGeometry(.09,8,6),new T.MeshBasicMaterial({color:0xffffff}),512)
   clock=0
-  readonly stats={vehicles:0,particles:0,marks:0,emitted:0,updateMs:0,peakUpdateMs:0,batches:7,pools:0}
+  readonly stats={vehicles:0,particles:0,marks:0,emitted:0,updateMs:0,peakUpdateMs:0,batches:10,pools:0}
   constructor(readonly game:Game){
     // Every sprite and the tyre mark are generated in the shader (sprites.ts); nothing is loaded.
     this.marks=new RibbonBatch(1024,tyreMarkAlpha,false,MARK_END_FADE);this.trails=new RibbonBatch(TRAIL_CAPACITY,undefined,true,1,{facing:true,keepLive:true});this.trails.fadeIn.value=TRAIL_TIP_FADE
@@ -170,12 +192,12 @@ class EffectWorld implements System {
     this.level = graphicsLevel.value
     const octaves = this.level === 0 ? 1 : 2
     const budget = Math.floor(qualityBudget().particles * .25)
-    const batch = (current: ParticleBatch | undefined, capacity: number, sprite: typeof dustSprite, additive: boolean) => {
+    const batch = (current: ParticleBatch | undefined, capacity: number, sprite: typeof dustSprite, additive: boolean, motion?: ConstructorParameters<typeof ParticleBatch>[4]) => {
       if (current) {
         current.resetCapacity(capacity, octaves)
         return current
       }
-      const next = new ParticleBatch(capacity, sprite, additive, octaves)
+      const next = new ParticleBatch(capacity, sprite, additive, octaves, motion)
       this.game.scene.add(next.mesh)
       return next
     }
@@ -183,10 +205,16 @@ class EffectWorld implements System {
     this.energy = batch(this.energy, Math.floor(budget * .3), glowSprite, true)
     this.sparks = batch(this.sparks, Math.max(2, Math.floor(budget * .05)), greenPlasma, true)
     this.redSparks = batch(this.redSparks, Math.max(2, Math.floor(budget * .05)), redPlasma, true)
+    const all = qualityBudget().particles
+    this.fire = batch(this.fire, Math.max(64, Math.floor(all * FIRE_SHARE)), fireSprite, true, FLAME_MOTION)
+    this.embers = batch(this.embers, Math.max(24, Math.floor(all * EMBER_SHARE)), sparkSprite, true, EMBER_MOTION)
+    this.crustSparks = batch(this.crustSparks, Math.max(32, Math.floor(all * SPARK_SHARE)), sparkSprite, true, SPARK_MOTION)
+    // Flames and embers lean with the wind; sparks are too heavy and too brief to.
+    this.fire.windShare=EXHAUST_WIND;this.fire.drift=windDrift;this.embers.windShare=DUST_WIND;this.embers.drift=windDrift
     // Dust and exhaust lean downwind with the weather; weapon sparks are too brief to. Tyre
     // marks are on the ground and take none.
     this.dust.windShare=DUST_WIND;this.dust.drift=windDrift;this.energy.windShare=EXHAUST_WIND;this.energy.drift=windDrift
-    this.stats.particles=this.dust.capacity+this.energy.capacity+this.sparks.capacity+this.redSparks.capacity
+    this.stats.particles=this.dust.capacity+this.energy.capacity+this.sparks.capacity+this.redSparks.capacity+this.fire.capacity+this.embers.capacity+this.crustSparks.capacity
   }
   noise(){return effectNoise(this.serial++)}
   puff(p:T.Vector3,strength=1,color:T.Color=dustColor){
@@ -194,7 +222,7 @@ class EffectWorld implements System {
     for(let i=0;i<n;i++){const a=this.noise()*Math.PI*2;velocity.set(Math.cos(a)*strength,1+this.noise(),Math.sin(a)*strength);this.dust.emit(p,velocity,1,.4+this.noise()*.4,2,color)}
   }
   /** Carry everything already drawn across a world seam with the local player (see VehicleEffects.onTileShift). */
-  shift(dx:number,dz:number){this.dust.shift(dx,dz);this.energy.shift(dx,dz);this.sparks.shift(dx,dz);this.redSparks.shift(dx,dz);this.marks.shift(dx,dz);this.trails.shift(dx,dz)}
+  shift(dx:number,dz:number){this.dust.shift(dx,dz);this.energy.shift(dx,dz);this.sparks.shift(dx,dz);this.redSparks.shift(dx,dz);this.fire.shift(dx,dz);this.embers.shift(dx,dz);this.crustSparks.shift(dx,dz);this.marks.shift(dx,dz);this.trails.shift(dx,dz)}
   private sky:(T.Object3D&{sunDirection?:{value:T.Vector3}})|null=null
   /** Height of the sun, for the headlights. The sky is found once and looked up again only if it leaves the scene. */
   sunY():number {
@@ -207,6 +235,7 @@ class EffectWorld implements System {
     this.coneFrame=-1
     if(this.level!==graphicsLevel.value)this.rebudget()
     const clock=this.clock;this.dust.clock.value=clock;this.energy.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
+    this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;fireBodyValue.value=flameBody.value
     this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value
     this.marks.expire();this.trails.expire()
     for(const e of this.vehicles.values())e.update(dt)
@@ -225,10 +254,10 @@ class EffectWorld implements System {
     if(enabled&&terrain)this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size/2,this.poolGround)
     this.stats.pools=enabled?this.pools.drawn:0
     this.stats.vehicles=this.vehicles.size;this.stats.marks=this.marks.used
-    this.stats.emitted=this.dust.emitted+this.energy.emitted+this.sparks.emitted+this.redSparks.emitted
+    this.stats.emitted=this.dust.emitted+this.energy.emitted+this.sparks.emitted+this.redSparks.emitted+this.fire.emitted+this.embers.emitted+this.crustSparks.emitted
     this.stats.updateMs=performance.now()-start;this.stats.peakUpdateMs=Math.max(this.stats.peakUpdateMs,this.stats.updateMs)
   }
-  dispose(){this.unwarm?.();this.pools.dispose();this.lamps.removeFromParent();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.conesBeyond.removeFromParent();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();(this.conesBeyond.material as T.Material).dispose();for(const e of this.vehicles.values())e.dispose();this.vehicles.clear();for(const b of [this.dust,this.energy,this.sparks,this.redSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
+  dispose(){this.unwarm?.();this.pools.dispose();this.lamps.removeFromParent();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.conesBeyond.removeFromParent();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();(this.conesBeyond.material as T.Material).dispose();for(const e of this.vehicles.values())e.dispose();this.vehicles.clear();for(const b of [this.dust,this.energy,this.sparks,this.redSparks,this.fire,this.embers,this.crustSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
 }
 function worldFor(game:Game){let w=worlds.get(game);if(!w){w=new EffectWorld(game);worlds.set(game,w);game.add(w, 'Vehicle effects');w.registerWarm()}return w}
 
@@ -291,6 +320,13 @@ class VehicleEffects {
   private readonly color=new T.Color()
   private readonly q=new T.Quaternion()
   private dustTimer=0
+  /** Fractions of a flame, an ember, a spark and a smoke puff owed since the last one was born. */
+  private fireDue=0
+  private emberDue=0
+  private sparkDue=0
+  private sootDue=0
+  /** Whether the vehicle was touching lava last frame: the first touch throws a burst. */
+  private inLava=false
   private exhaustTimer=0
   private trailTimer=0
   private pendingLanding=0
@@ -456,11 +492,14 @@ class VehicleEffects {
       const pose=lampPoseFor(v.kind);this.spots.forEach((spot,i)=>poseSpot(spot,pose,this.spotX[i],this.size))
       this.headlightRig.beamIntensity=intensity*headlightBrightness.value
     }
+    const far=p.distanceToSquared(w.game.camera.position)>qualityBudget().drawDistance**2
+    // Lava burns a sealed zorb as it burns anything else, so this runs before the zorb's early out.
+    if(far)this.inLava=false;else this.lavaFire(dt,raw,speed)
     // A sealed zorb has no running engine plume, headlights, or tyre contact. Keep tail lamps
     // current above; particles already in flight finish their bounded lifetime.
     if(v.zorbed){this.reset();return}
     // Suppress distant emissions. Existing particles continue their bounded shader lifetime.
-    if(p.distanceToSquared(w.game.camera.position)>qualityBudget().drawDistance**2)return
+    if(far)return
     this.dustTimer+=dt;this.exhaustTimer+=dt;this.trailTimer+=dt
     const rateScale=Number(graphicsLevel.value)===0?.25:Number(graphicsLevel.value)===1?.5:1
     const ground=this.terrain.heightAt(p.x,p.z),height=p.y-ground
@@ -589,6 +628,109 @@ class VehicleEffects {
         if(lay||!this.hasTip[i]){prev.copy(tip);this.tipBorn[i]=w.clock;this.tipAlpha[i]=alpha;this.tipQuad[i]=-1;this.hasTip[i]=true}
       }
     }else this.stopTrails()
+  }
+  /**
+   * Fire where this vehicle touches lava (issue 160: the owner found the old contact flames, a
+   * ring of identical cones standing round the hull, unacceptably poor). Everything here follows
+   * what the vehicle is doing:
+   *
+   *  - Flames are born on the lava's surface at the wheels in it (a buggy) or round the rim of
+   *    the hull, more of them and hotter the faster it moves and the deeper it sits. They keep a
+   *    share of the vehicle's velocity, so at speed they lay back into a wake of fire behind it,
+   *    and at rest they stand and lick up the sides.
+   *  - The first touch throws a burst sized by the speed of the impact: a ring of flame and a
+   *    spray of crust sparks.
+   *  - Crust sparks fly from the leading edge while it ploughs, embers drift up from the wake,
+   *    and a little dark smoke rises off the burn.
+   *
+   * Cosmetic only: it reads the pose and writes particles. Amounts are lava.contactFire and
+   * lava.contactSparks; the shapes and colours are sprites.ts (fireSprite, sparkSprite).
+   */
+  private lavaFire(dt:number,raw:{x:number;y:number;z:number},speed:number){
+    const v=this.vehicle,w=this.world,p=v.object.position
+    const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    const surface=t.liquidHeightAt?.(p.x,p.z)??-Infinity
+    const amount=contactFire.value,sparks=contactSparks.value
+    const hull=LAVA_HULLS[this.buggy?'buggy':v.kind]??LAVA_HULLS.buggy
+    const zorb=v.zorbed?Math.max(1,v.zorb?.radius??1.8):0
+    const belly=zorb||hull[0]*this.size
+    // Metres of the vehicle under the surface, and that as a share of a full sinking.
+    const sunk=surface-(p.y-belly)
+    if(!(sunk>0)||!(amount>0||sparks>0)||!Number.isFinite(surface)||t.liquidKindAt?.(p.x,p.z)!=='lava'){this.inLava=false;return}
+    const depth=clamp(sunk/(belly*1.8),0,1)
+    const halfW=zorb||hull[1]*this.size,halfL=zorb||hull[2]*this.size
+    const level=Number(graphicsLevel.value),rateScale=level===0?.3:level===1?.55:1
+    const tall=flameHeight.value
+    // 0 at rest, 1 at about 14 m/s, 2 flat out: how violent the contact is.
+    const energy=clamp(speed/14,0,2)
+    fireForward.set(0,0,-1).applyQuaternion(v.object.quaternion);fireForward.y=0
+    if(fireForward.lengthSq()<1e-4)fireForward.set(0,0,-1);fireForward.normalize()
+    fireRight.set(-fireForward.z,0,fireForward.x)
+    const flat=Math.hypot(raw.x,raw.z),dirX=flat>.5?raw.x/flat:0,dirZ=flat>.5?raw.z/flat:0
+    // A point on the hull's rim at the surface, `lead` -1 to 1 biasing it toward the direction of travel.
+    const rim=(out:T.Vector3,lead:number)=>{
+      let a=w.noise()*Math.PI*2
+      if(flat>.5&&w.noise()<Math.abs(lead)){const toward=Math.atan2(dirX*fireForward.x+dirZ*fireForward.z,dirX*fireRight.x+dirZ*fireRight.z)+(lead<0?Math.PI:0);a=toward+(w.noise()-.5)*1.9}
+      const c=Math.cos(a),s=Math.sin(a)
+      fireOut.set(fireRight.x*c+fireForward.x*s,0,fireRight.z*c+fireForward.z*s)
+      return out.set(p.x+fireRight.x*c*halfW+fireForward.x*s*halfL,0,p.z+fireRight.z*c*halfW+fireForward.z*s*halfL)
+    }
+    const surfaceAt=(at:T.Vector3)=>{const h=t.liquidHeightAt?.(at.x,at.z)??surface;at.y=(Number.isFinite(h)?h:surface)+.06;return at}
+    // A buggy burns at each wheel that is in the lava; everything else, and a buggy sunk past its wheels, round the hull.
+    const wheels=!zorb&&this.buggy&&depth<.7?v.getWheelEffects?.():undefined
+    const place=(out:T.Vector3,lead:number)=>{
+      if(wheels?.length){
+        const c=wheels[Math.floor(w.noise()*wheels.length)%wheels.length]
+        if(c.grounded&&c.point.y<surface+.6){const a=w.noise()*Math.PI*2,r=.15+w.noise()*.45;fireOut.set(Math.cos(a),0,Math.sin(a));return surfaceAt(out.set(c.point.x+fireOut.x*r,0,c.point.z+fireOut.z*r))}
+      }
+      return surfaceAt(rim(out,lead))
+    }
+    const flame=(lead:number,push:number,burst:number)=>{
+      place(fireAt,lead)
+      const n=w.noise(),carry=.22+w.noise()*.2
+      velocity.set(raw.x*carry+fireOut.x*(push+w.noise()*push),(.45+n*1.1+energy*.7+burst)*tall,raw.z*carry+fireOut.z*(push+w.noise()*push))
+      // Hotter and brighter the harder the contact; a slow wallow burns orange.
+      const heat=.7+.3*Math.min(1,energy)+burst*.06+(w.noise()-.5)*.2
+      fireTint.copy(FIRE_WHITE).multiplyScalar(heat)
+      // Mostly small licks with now and then a big tongue, so the fire has a range of scales.
+      const big=w.noise(),size=(.38+big*big*big*1.1)*(.85+depth*.35+energy*.25)*(zorb?1.2:1)
+      // The quad stands on the surface: its centre starts a little under half its height up.
+      fireAt.y+=size*.4*tall
+      w.fire.emit(fireAt,velocity,(.5+n*.5)*(1.15-energy*.15),size,.45+energy*.5,fireTint)
+    }
+    const spark=(lead:number,throwUp:number,throwOut:number)=>{
+      place(fireAt,lead)
+      velocity.set(raw.x*.45+fireOut.x*throwOut*(.4+w.noise()),throwUp*(.45+w.noise()*.75),raw.z*.45+fireOut.z*throwOut*(.4+w.noise()))
+      w.crustSparks.emit(fireAt,velocity,.6+w.noise()*.9,.05+w.noise()*.07,0,FIRE_WHITE)
+    }
+    if(!this.inLava){
+      // The moment of contact: a burst as big as the blow.
+      this.inLava=true
+      const blow=clamp((Math.max(0,-this.lastVertical)+flat*.5)/9,0.25,2.2)
+      for(let i=Math.round(14*blow*amount*rateScale);i>0;i--)flame(0,1.2+blow*2.2,blow*1.6)
+      for(let i=Math.round(22*blow*sparks*rateScale);i>0;i--)spark(.5,3+blow*4.5,1.5+blow*3.5)
+    }
+    // Steady burn. Rates are per second; the fractions carry over so a slow frame owes more.
+    this.fireDue+=dt*(30+60*energy)*(.5+.5*depth)*amount*rateScale
+    for(let n=Math.min(14,Math.floor(this.fireDue));n>0;n--){this.fireDue--;flame(-.55,.25+energy*.5,0)}
+    this.fireDue=Math.min(this.fireDue,1)
+    this.sparkDue+=dt*(1.5+26*energy*energy)*sparks*rateScale
+    for(let n=Math.min(8,Math.floor(this.sparkDue));n>0;n--){this.sparkDue--;spark(.85,2.5+energy*3.5,1+energy*2.5)}
+    this.sparkDue=Math.min(this.sparkDue,1)
+    this.emberDue+=dt*(5+9*energy)*sparks*rateScale
+    for(let n=Math.min(4,Math.floor(this.emberDue));n>0;n--){
+      this.emberDue--;place(fireAt,-.8)
+      velocity.set(raw.x*.25+fireOut.x*.5,(.9+w.noise()*1.6)*tall,raw.z*.25+fireOut.z*.5)
+      w.embers.emit(fireAt,velocity,1.6+w.noise()*1.8,.045+w.noise()*.06,0,FIRE_WHITE)
+    }
+    this.emberDue=Math.min(this.emberDue,1)
+    this.sootDue+=dt*(2.5+4*energy)*amount*rateScale
+    for(let n=Math.min(2,Math.floor(this.sootDue));n>0;n--){
+      this.sootDue--;place(fireAt,-.7);fireAt.y+=.9*tall
+      velocity.set(raw.x*.2,1.6+w.noise()*1.2,raw.z*.2)
+      w.dust.emit(fireAt,velocity,1.5+w.noise()*.8,.8+w.noise()*.6,1.5,SOOT)
+    }
+    this.sootDue=Math.min(this.sootDue,1)
   }
   private stopTrails(){this.hasTip.fill(false);this.tipQuad.fill(-1);this.trailStrength=0}
   dispose(){this.unlisten?.();this.events.removeEventListener('tileshift',this.onTileShift);this.root.removeFromParent();this.headlightRig?.removeFromParent();this.headMaterial.dispose();this.tailMaterial.dispose();if(this.ownsSpots)for(const spot of this.spots)spot.dispose()}

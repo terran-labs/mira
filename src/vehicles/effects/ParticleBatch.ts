@@ -1,7 +1,7 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {attribute,float,instanceIndex,smoothstep,uniform,uv,vec2} from 'three/tsl'
-import {particleSeed,unlitShadeNode,type Sprite} from './sprites'
+import {atan,attribute,cameraViewMatrix,float,instanceIndex,sin,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {applyFireBlend,particleSeed,unlitShadeNode,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 
 const batches = new WeakMap<T.Object3D, ParticleBatch>()
@@ -23,6 +23,26 @@ function particleBuffers(capacity: number) {
   const tint = make('fxTint', 3)
   for (let i = 0; i < capacity; i++) settings.setXYZW(i, -10000, 1, 0, 0)
   return { geometry, origin, velocity, settings, tint }
+}
+
+/**
+ * How a batch's particles move and are drawn beyond the plain straight line. Every field is
+ * fixed for the life of the batch, so each is a literal in its shader and costs nothing when
+ * absent: the dust, exhaust and plasma batches pass none and are exactly what they were.
+ */
+export interface ParticleMotion {
+  /** Vertical acceleration, m/s2: above zero for buoyant fire, below for falling sparks. */
+  lift?: number
+  /** Air drag, per second: a particle's speed falls by e over one divided by this. */
+  drag?: number
+  /** Sideways meander, metres per second of age: embers wander as they rise. */
+  wander?: number
+  /** Stretch along the flight direction on screen: length grows by speed times this, seconds. */
+  streak?: number
+  /** Height over width of the quad. */
+  aspect?: number
+  /** Drawn as light plus cover (sprites.ts fireOutput), not plain added or blended colour. */
+  fire?: boolean
 }
 
 /**
@@ -56,14 +76,22 @@ export class ParticleBatch {
   /** Wind velocity in m/s at a world position (the weather system's `windDrift`). Set by the owner. */
   drift:((x:number,y:number,z:number,out:{x:number;y:number;z:number})=>unknown)|null=null
   private readonly gust={x:0,y:0,z:0}
-  constructor(capacity:number,sprite:Sprite,additive=false,octaves=2){
+  constructor(capacity:number,sprite:Sprite,additive=false,octaves=2,motion:ParticleMotion={}){
     this.buffers = particleBuffers(capacity)
     const cfg=attribute('fxSettings','vec4'),age=this.clock.sub(cfg.x),unit=age.div(cfg.y).clamp(0,1)
     // Nothing once its life is over (or before it starts): a zero-size quad is never rasterised.
     // The size grew with age without end, so every dead slot was still drawn, transparent and
     // ever larger, for as long as the batch lived.
     const size=cfg.z.add(cfg.w.mul(age.max(0))).max(0).mul(age.greaterThanEqual(0).and(age.lessThan(cfg.y)).select(1,0))
-    const positionNode=attribute('fxOrigin','vec3').add(attribute('fxVelocity','vec3').mul(age.max(0)))
+    // Motion is solved in closed form from the birth record, so nothing uploads after emission:
+    // drag integrates to (1 - e^-kt) / k, lift is a constant acceleration, wander two slow sines.
+    const {lift=0,drag=0,wander=0,streak=0,aspect=1,fire=false}=motion
+    const t=age.max(0),birthVelocity=attribute('fxVelocity','vec3'),slowed=drag>0?t.mul(-drag).exp():float(1)
+    let positionNode:T.Node<'vec3'>=attribute('fxOrigin','vec3').add(birthVelocity.mul(drag>0?float(1).sub(slowed).div(drag):t))
+    if(lift)positionNode=positionNode.add(vec3(0,t.mul(t).mul(lift*.5),0))
+    if(wander){const s=particleSeed(cfg.x,float(instanceIndex));positionNode=positionNode.add(vec3(sin(t.mul(2.3).add(s.x.mul(40))),0,sin(t.mul(1.7).add(s.y.mul(40)))).mul(t.mul(wander)))}
+    // On screen flight direction and speed, for sparks drawn as streaks along their path.
+    const flight=streak?cameraViewMatrix.mul(vec4(birthVelocity.mul(slowed).add(vec3(0,t.mul(lift),0)),0)).xy:null
     // One material per noise octave count, so the shader compiler sees a literal count at each
     // level. The mesh swaps materials rather than one material swapping graphs: three releases a
     // pipeline when its last material moves to another graph, so switching back (a drop to Minimal
@@ -76,10 +104,24 @@ export class ParticleBatch {
       m=new T.SpriteNodeMaterial({transparent:true,depthWrite:false,blending:additive?T.AdditiveBlending:T.NormalBlending})
       if (like && "fog" in like) m.fog = (like as T.SpriteNodeMaterial).fog
       m.positionNode=positionNode
-      m.scaleNode=vec2(size,size)
-      const look=sprite(uv().mul(2).sub(1),particleSeed(cfg.x,float(instanceIndex)),age.max(0),count)
+      m.scaleNode=flight?vec2(size,size.mul(float(aspect).add(flight.length().mul(streak)))):vec2(size,size.mul(aspect))
+      // The quad's own up axis turned onto the flight direction (a tiny bias keeps atan defined at rest).
+      if(flight)m.rotationNode=atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2)
+      const look=sprite(uv().mul(2).sub(1),particleSeed(cfg.x,float(instanceIndex)),age.max(0),count,unit)
+      const alive=age.greaterThanEqual(0).select(1,0).mul(age.lessThan(cfg.y).select(1,0)),round=float(1).sub(smoothstep(.42,.5,uv().sub(.5).length()))
+      if(fire){
+        // Fire comes in fast and dies away slowly, and carries its own cover: the colour is added
+        // whole and the alpha hides the background, so both take the same weight.
+        applyFireBlend(m)
+        // Scene fog would be added across the whole quad, which this blend shows as a square of haze.
+        m.fog=false
+        const weight=smoothstep(0,.1,unit).mul(float(1).sub(smoothstep(.72,1,unit))).mul(alive).mul(round).mul(this.opacity).mul(waterHalfWeight(positionNode, half))
+        m.colorNode=attribute('fxTint','vec3').mul(look.rgb).mul(hotExposureNode()).mul(weight)
+        m.opacityNode=look.alpha.mul(weight)
+      }else{
       m.colorNode=attribute('fxTint','vec3').mul(look.rgb).mul(additive?hotExposureNode():unlitShadeNode())
-      m.opacityNode=look.alpha.mul(this.opacity).mul(unit.mul(Math.PI).sin().max(0).mul(age.greaterThanEqual(0).select(1,0)).mul(age.lessThan(cfg.y).select(1,0)).mul(additive?.8:.4).mul(float(1).sub(smoothstep(.42,.5,uv().sub(.5).length())))).mul(waterHalfWeight(positionNode, half))
+      m.opacityNode=look.alpha.mul(this.opacity).mul(unit.mul(Math.PI).sin().max(0).mul(alive).mul(additive?.8:.4).mul(round)).mul(waterHalfWeight(positionNode, half))
+      }
       cache.set(count, m)
       return m
     }

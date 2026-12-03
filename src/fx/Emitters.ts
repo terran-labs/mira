@@ -1,22 +1,28 @@
-import { AdditiveBlending, Color, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, NormalBlending, PlaneGeometry, Scene, SpriteNodeMaterial, Vector2 } from 'three/webgpu'
-import { attribute, float, fract, mix, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { AdditiveBlending, Color, DoubleSide, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, MeshBasicNodeMaterial, NormalBlending, PlaneGeometry, Scene, SpriteNodeMaterial, Vector2 } from 'three/webgpu'
+import { attribute, float, floor, fract, mix, select, sin, smoothstep, uniform, uv, varying, vec2, vec3 } from 'three/tsl'
 import type { System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
-import { PARTICLE_SHARES, particleBudget, windX, windZ } from './params'
+import { PARTICLE_SHARES, flameBody, flameHeight, flameTurbulence, particleBudget, windX, windZ } from './params'
+import { applyFireBlend, fireNoise, fireOutput, flameTongue, sparkSprite, uprightQuad } from '../vehicles/effects/sprites'
+import { hotExposureNode } from '../vehicles/skins/hotExposure'
 import { windDrift } from '../world/weather'
 import { retire } from '../core/retire'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 export type VentKind = 'flame' | 'embers' | 'smoke'
 export interface VentOptions { kind: VentKind; radius: number; height: number; intensity: number }
 interface Vent extends VentOptions { x: number; y: number; z: number; birth: number }
+type VentMaterial = SpriteNodeMaterial | MeshBasicNodeMaterial
 /** Stable integer hash for repeatable particle placement, independent of frame rate. */
 function seed(i: number) { let n = Math.imul(i + 1, 0x45d9f3b); n = Math.imul(n ^ n >>> 16, 0x45d9f3b); return ((n ^ n >>> 16) >>> 0) / 4294967296 }
 export class Emitters implements System {
   private readonly vents: Vent[] = []
-  private readonly materials = new Map<VentKind, SpriteNodeMaterial>()
-  private readonly meshes: Mesh<InstancedBufferGeometry, SpriteNodeMaterial>[] = []
+  private readonly materials = new Map<VentKind, VentMaterial>()
+  private readonly meshes: Mesh<InstancedBufferGeometry, VentMaterial>[] = []
   private readonly clock = uniform(0)
   private readonly wind = uniform(new Vector2())
+  private readonly tall = uniform(1)
+  private readonly turbulence = uniform(1)
+  private readonly body = uniform(0.85)
   private dirty = false
   private budget = -1
   /** At most 48 particles per vent, 2400 globally by default, and three draws. */
@@ -51,6 +57,8 @@ export class Emitters implements System {
       const count = seeds.length / 2
       if (!count) continue
       const plane = new PlaneGeometry(1, 1)
+      // Flames stand on their lower edge (sprites.ts uprightQuad); embers and smoke are centred sprites.
+      if (kind === 'flame') plane.translate(0, 0.5, 0)
       const geometry = new InstancedBufferGeometry().copy(plane as unknown as InstancedBufferGeometry)
       plane.dispose(); geometry.instanceCount = count
       geometry.setAttribute('ventOrigin', new InstancedBufferAttribute(new Float32Array(origins), 3))
@@ -59,31 +67,108 @@ export class Emitters implements System {
       const material = this.material(kind)
       const mesh = new Mesh(geometry, material)
       // The vertex shader moves particles outside the base quad's CPU bounds.
+      mesh.name = `lava-vent-${kind}`
       mesh.frustumCulled = false; mesh.renderOrder = kind === 'smoke' ? 2 : 1
       registerAcrossWater(mesh, 'above')
       this.scene.add(mesh); this.meshes.push(mesh); this.particleCount += count
     }
     this.dirty = false
   }
-  private material(kind: VentKind): SpriteNodeMaterial {
+  /**
+   * One material per kind, shared by every vent of that kind (issue 160: vents were stacks of
+   * plain discs in one orange). All motion is worked out in the vertex shader from a particle's
+   * two seeds and its vent's settings; nothing uploads after a rebuild.
+   *
+   *  - flame: a column of fire. A third of a vent's particles are tongues standing on the vent,
+   *    growing, breathing and dying back; the rest are licks that tear off the top and rise,
+   *    shrinking and cooling to crimson as they go. Both are upright quads drawn with the shared
+   *    flame shape (vehicles/effects/sprites.ts), as light plus cover.
+   *  - embers: a fountain. Most are thrown up and fall back in arcs; the rest catch the heat and
+   *    climb the whole height, wandering. They cool from yellow white to dull red.
+   *  - smoke: ragged puffs that swell as they rise, lit orange from below.
+   */
+  private material(kind: VentKind): VentMaterial {
     const cached = this.materials.get(kind)
     if (cached) return cached
     const origin = attribute('ventOrigin', 'vec3'), config = attribute('ventSettings', 'vec4'), random = attribute('particleSeed', 'vec2')
-    const lifetime = kind === 'smoke' ? 8 : kind === 'embers' ? 3 : 2
-    const age = fract(this.clock.sub(config.w).div(lifetime).add(random.x))
-    const angle = random.y.mul(Math.PI * 2)
-    const spread = kind === 'smoke' ? age.mul(2).add(0.5) : float(1).sub(age.mul(0.6))
-    const radius = config.x.mul(spread).mul(random.x.sqrt())
-    const drift = this.wind.mul(age).mul(lifetime)
-    const material = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: kind === 'smoke' ? NormalBlending : AdditiveBlending })
-    material.positionNode = origin.add(vec3(angle.cos().mul(radius).add(drift.x), age.mul(config.y), angle.sin().mul(radius).add(drift.y)))
-    const size = kind === 'embers' ? float(0.16).add(random.y.mul(0.14)) : config.x.mul(kind === 'smoke' ? 2 : 1.3).mul(kind === 'smoke' ? age.add(0.5) : float(1).sub(age.mul(0.7)))
-    material.scaleNode = vec2(size, size.mul(kind === 'flame' ? 2.3 : 1))
-    const disc = float(1).sub(smoothstep(0.1, 0.5, uv().sub(0.5).length()))
-    const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age)))
-    material.opacityNode = disc.mul(disc).mul(fade).mul(config.z).mul(kind === 'smoke' ? 0.26 : 0.75)
-    // Smoke is lit from below by the fire it rises from: warm at the base, cooling to grey.
-    material.colorNode = kind === 'smoke' ? mix(vec3(0.9, 0.32, 0.08), uniform(new Color(0x45414a)), smoothstep(0, 0.45, age)) : mix(vec3(4, 1.5, 0.12), vec3(1.5, 0.035, 0.001), age)
+    const hot = hotExposureNode()
+    let material: VentMaterial
+    if (kind === 'flame') {
+      const standing = random.y.lessThan(0.34)
+      const lifetime = select(standing, float(2.2).add(random.x.mul(1.4)), float(1.1).add(random.x.mul(0.9)))
+      const phase = this.clock.sub(config.w).div(lifetime).add(random.x.mul(5.7))
+      const age = fract(phase), turn = floor(phase)
+      // A new place on the vent each life.
+      const own = fract(sin(vec2(turn.mul(12.9898).add(random.x.mul(78.233)), turn.mul(39.346).add(random.y.mul(11.135)))).mul(43758.5453))
+      const angle = own.x.mul(Math.PI * 2), reach = config.x.mul(own.y.sqrt()).mul(select(standing, float(0.75), float(0.55)))
+      const tall = this.tall.mul(config.y)
+      // Licks leave the body of the fire fast and slow as they cool.
+      const climb = select(standing, float(0), float(1).sub(float(1).sub(age).pow(2)).mul(tall).mul(0.62).add(tall.mul(0.12)))
+      const drift = this.wind.mul(age).mul(lifetime).mul(select(standing, float(0), float(0.16)))
+      const base = origin.add(vec3(angle.cos().mul(reach).add(drift.x), climb, angle.sin().mul(reach).add(drift.y)))
+      const grow = smoothstep(0, select(standing, float(0.2), float(0.12)), age), die = float(1).sub(smoothstep(select(standing, float(0.7), float(0.45)), 1, age))
+      const breathe = sin(this.clock.mul(float(2.6).add(random.x.mul(2))).add(random.y.mul(40))).mul(0.1).add(0.95)
+      const width = config.x.mul(select(standing, float(1.5).add(own.y.mul(1.1)), float(1.3).sub(age.mul(0.6))))
+      const height = select(standing, tall.mul(float(0.34).add(own.x.mul(0.3))).mul(grow.mul(0.7).add(0.3)).mul(breathe), width.mul(float(1.9).sub(age.mul(0.5))))
+      const lean = this.wind.mul(height).mul(0.035).add(vec2(sin(this.clock.mul(1.3).add(random.x.mul(50))), sin(this.clock.mul(1.1).add(random.y.mul(50)))).mul(height.mul(0.05)))
+      const flame = new MeshBasicNodeMaterial({ side: DoubleSide })
+      applyFireBlend(flame)
+      flame.fog = false
+      flame.positionNode = uprightQuad(base, width, height, lean)
+      const flow = this.clock.mul(float(1.9).add(random.x.mul(1.1))).add(random.y.mul(23))
+      const shape = flameTongue(vec2(uv().x.mul(2).sub(1), uv().y), varying(own), flow, this.turbulence, 2, float(0), varying(standing.select(0, 1)))
+      // A lick has left the hottest part of the fire: it starts orange and cools from there.
+      const cooled = { heat: shape.heat.mul(varying(select(standing, float(1), float(0.82).sub(age.mul(0.45))))), cover: shape.cover }
+      const lit = fireOutput(cooled, varying(grow.mul(die).mul(config.z.min(1.5))), this.body)
+      flame.colorNode = lit.rgb.mul(hot)
+      flame.opacityNode = lit.alpha
+      material = flame
+    } else if (kind === 'embers') {
+      const thrown = random.y.lessThan(0.6)
+      const lifetime = select(thrown, float(1.2).add(random.x.mul(1.2)), float(3).add(random.x.mul(2)))
+      const phase = this.clock.sub(config.w).div(lifetime).add(random.x.mul(5.7))
+      const age = fract(phase), turn = floor(phase), seconds = age.mul(lifetime)
+      const own = fract(sin(vec2(turn.mul(12.9898).add(random.x.mul(78.233)), turn.mul(39.346).add(random.y.mul(11.135)))).mul(43758.5453))
+      const angle = own.x.mul(Math.PI * 2)
+      const tall = this.tall.mul(config.y)
+      // Thrown: up at a speed that tops out between a fifth and a half of the vent's height, then down.
+      const launch = tall.mul(float(0.2).add(own.y.mul(0.32))).mul(19.6).sqrt()
+      const arc = seconds.mul(launch).sub(seconds.mul(seconds).mul(4.9)).max(0)
+      const float_ = float(1).sub(float(1).sub(age).pow(1.7)).mul(tall).mul(float(0.6).add(own.y.mul(0.5)))
+      const out = select(thrown, seconds.mul(float(0.6).add(own.y.mul(1.6))), age.mul(config.x).mul(1.5))
+      const wander = vec2(sin(this.clock.mul(1.7).add(random.x.mul(40))), sin(this.clock.mul(1.3).add(random.y.mul(40)))).mul(age.mul(select(thrown, float(0), float(1))))
+      const drift = this.wind.mul(seconds).mul(select(thrown, float(0.25), float(0.9)))
+      const reach = config.x.mul(own.y.sqrt()).mul(0.6).add(out)
+      const sprite = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending })
+      sprite.fog = false
+      sprite.positionNode = origin.add(vec3(angle.cos().mul(reach).add(drift.x).add(wander.x), select(thrown, arc, float_), angle.sin().mul(reach).add(drift.y).add(wander.y)))
+      const size = float(0.1).add(random.y.mul(0.13))
+      sprite.scaleNode = vec2(size, size)
+      const mote = sparkSprite(uv().mul(2).sub(1), random, seconds, 1, age)
+      sprite.colorNode = mote.rgb.mul(hot).mul(1.5)
+      sprite.opacityNode = varying(smoothstep(0, 0.06, age).mul(float(1).sub(smoothstep(0.65, 1, age))).mul(config.z.min(1.5)))
+      material = sprite
+    } else {
+      const lifetime = 8
+      const age = fract(this.clock.sub(config.w).div(lifetime).add(random.x))
+      const angle = random.y.mul(Math.PI * 2)
+      const radius = config.x.mul(age.mul(2).add(0.5)).mul(random.x.sqrt())
+      const drift = this.wind.mul(age).mul(lifetime)
+      const sprite = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: NormalBlending })
+      sprite.positionNode = origin.add(vec3(angle.cos().mul(radius).add(drift.x), age.mul(config.y), angle.sin().mul(radius).add(drift.y)))
+      const size = config.x.mul(2.2).mul(age.add(0.5))
+      sprite.scaleNode = vec2(size, size)
+      const q = uv().mul(2).sub(1)
+      // The puff's ragged edge turns slowly and differs from puff to puff.
+      const ragged = fireNoise(q.mul(1.8).add(random.mul(41)).add(vec2(0, this.clock.mul(-0.12))))
+      const puff = float(1).sub(smoothstep(0.1, 0.95, q.length().add(ragged.mul(0.5))))
+      const fade = varying(smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(config.z).mul(0.34))
+      // Lit from below by the fire it rises from: warm underneath and when young, cooling to grey.
+      const warm = varying(float(1).sub(smoothstep(0, 0.4, age))).mul(float(1).sub(smoothstep(-0.7, 0.5, q.y)).mul(0.6).add(0.4))
+      sprite.colorNode = mix(uniform(new Color(0x45414a)), vec3(0.95, 0.34, 0.08).mul(hot), warm).mul(ragged.mul(0.45).add(0.75))
+      sprite.opacityNode = puff.mul(fade)
+      material = sprite
+    }
     this.materials.set(kind, material)
     return material
   }
@@ -99,6 +184,7 @@ export class Emitters implements System {
     const at = near ?? this.listener
     windDrift(at.x, at.y, at.z, this.drift)
     this.clock.value += dt; this.wind.value.set(this.drift.x + windX.value, this.drift.z + windZ.value)
+    this.tall.value = flameHeight.value; this.turbulence.value = flameTurbulence.value; this.body.value = flameBody.value
     if (this.dirty || Math.floor(Math.min(particleBudget.value, qualityBudget().particles) * PARTICLE_SHARES.vents) !== this.budget) this.rebuild()
   }
   dispose() {

@@ -1,0 +1,87 @@
+/**
+ * The fire a vehicle raises where it touches lava (issue 160, vehicles/effects lavaFire).
+ * What must stay true for a player: lava burns and nothing else does, the amount settings turn
+ * it off, nothing it emits is ever non-finite, and the fire comes across a world seam with the
+ * player instead of jumping a tile.
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import * as T from 'three/webgpu'
+import type { Game, System } from '../../src/core/Game'
+import type { Terrain } from '../../src/world/Terrain'
+import type { Vehicle } from '../../src/vehicles/Vehicle'
+import type { ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
+import { attachVehicleEffects } from '../../src/vehicles/effects'
+import { contactFire, contactSparks } from '../../src/fx/params'
+import { params } from '../../shared/params'
+
+type Liquid = 'lava' | 'water' | null
+interface FireWorld extends System { fire: ParticleBatch; embers: ParticleBatch; crustSparks: ParticleBatch; shift(dx: number, dz: number): void }
+
+/** One vehicle on flat ground at height 0 with a liquid surface at height 1, floating at `y`. */
+function rig(liquid: Liquid, y = 1, kind = 'buggy', speed = 8) {
+  const systems: System[] = [], object = new T.Group()
+  object.position.set(3, y, -7)
+  const game = { scene: new T.Scene(), camera: new T.PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, add(s: System) { systems.push(s); return s }, remove(s: System) { systems.splice(systems.indexOf(s), 1); s.dispose?.() } } as unknown as Game
+  const terrain = {
+    size: 400, heightAt: () => 0, normalAt: (_x: number, _z: number, o: T.Vector3) => o.set(0, 1, 0),
+    liquidHeightAt: () => (liquid ? 1 : -Infinity), liquidKindAt: () => liquid,
+  } as unknown as Terrain
+  const vehicle = {
+    kind, object, body: { translation: () => object.position, linvel: () => ({ x: speed, y: -2, z: 0 }) },
+    input: { x: 0, y: 1, z: 1, brakes: false, special: false }, colors: { accent: '#40c0ff' },
+    wheelsGrounded: 0, wingsOpen: false, landedThisStep: false, landingImpact: 0, zorbed: false,
+  }
+  const dispose = attachVehicleEffects(game, terrain, vehicle as unknown as Vehicle, { local: false })
+  const world = systems[0] as FireWorld
+  const run = (frames = 30) => { for (let i = 0; i < frames; i++) world.update!(1 / 60, 1) }
+  return { world, object, run, dispose }
+}
+const emitted = (w: FireWorld) => w.fire.emitted + w.embers.emitted + w.crustSparks.emitted
+
+describe('vehicle fire in lava', () => {
+  afterEach(() => { params.set(contactFire.def.id, contactFire.def.default); params.set(contactSparks.def.id, contactSparks.def.default) })
+
+  it('burns in lava, and not in water, on dry ground or high above the lava', () => {
+    const lava = rig('lava'); lava.run()
+    expect(lava.world.fire.emitted).toBeGreaterThan(0)
+    expect(lava.world.crustSparks.emitted).toBeGreaterThan(0)
+    expect(lava.world.embers.emitted).toBeGreaterThan(0)
+    lava.dispose()
+    for (const [liquid, y] of [['water', 1], [null, 0.5], ['lava', 9]] as [Liquid, number][]) {
+      const r = rig(liquid, y); r.run()
+      expect(emitted(r.world)).toBe(0)
+      r.dispose()
+    }
+  })
+
+  it('is turned off by its two amount settings', () => {
+    params.set(contactFire.def.id, 0); params.set(contactSparks.def.id, 0)
+    const r = rig('lava'); r.run()
+    expect(emitted(r.world)).toBe(0)
+    r.dispose()
+  })
+
+  it('emits only finite values, for every kind, moving, at rest and standing on its tail', () => {
+    for (const kind of ['buggy', 'tank', 'hovercraft', 'jet']) for (const speed of [0, 8, 60]) for (const tail of [false, true]) {
+      const r = rig('lava', 1, kind, speed)
+      // Nose straight up: the vehicle has no horizontal forward direction.
+      if (tail) r.object.quaternion.setFromAxisAngle(new T.Vector3(1, 0, 0), Math.PI / 2)
+      r.run()
+      expect(r.world.fire.emitted).toBeGreaterThan(0)
+      for (const batch of [r.world.fire, r.world.embers, r.world.crustSparks]) for (const name of ['fxOrigin', 'fxVelocity', 'fxSettings', 'fxTint']) {
+        expect((batch.mesh.geometry.getAttribute(name).array as Float32Array).every(Number.isFinite)).toBe(true)
+      }
+      r.dispose()
+    }
+  })
+
+  it('carries fire already burning across a world seam with the player', () => {
+    const r = rig('lava'); r.run(10)
+    const origin = r.world.fire.mesh.geometry.getAttribute('fxOrigin')
+    const before = Array.from(origin.array as Float32Array)
+    r.world.shift(-400, 400)
+    const after = origin.array as Float32Array
+    for (let i = 0; i < before.length; i += 3) { expect(after[i]).toBe(Math.fround(before[i] - 400)); expect(after[i + 2]).toBe(Math.fround(before[i + 2] + 400)) }
+    r.dispose()
+  })
+})
