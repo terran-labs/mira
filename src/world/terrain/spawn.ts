@@ -5,6 +5,7 @@
  * start spread around the coast, all facing the volcano at the centre. Later players share
  * pads on a small Vogel (golden angle) spiral, which spreads any number without a table.
  */
+import { wrapDistance } from '../../../shared/wrap'
 import { SPAWN_FLAT_RADIUS } from './generate'
 import type { HeightSampler } from './sampler'
 
@@ -16,6 +17,10 @@ export const SPAWN_CLEARANCE = 2
 export const STACK_STEP_Y = 3.2
 /** Horizontal radius around the materialization pad centre checked for existing stack occupants. */
 export const STACK_RADIUS = 6
+/** Minimum horizontal clearance (metres) kept from any human player vehicle during materialization. */
+export const HUMAN_CLEAR_RADIUS = 7
+/** Concentric ring radii (metres) around Pad 0 inside the flat pad apron used when Pad 0 cannot take another stack. */
+export const PAD_CLEAR_RADII = [8, 12, 16, 20, 24] as const
 /** Initial sideways offset (metres) when stacking onto an occupied pad so upper roofs cannot balance dead-center. */
 export const STACK_OFFSET_XZ = 0.38
 /** Gentle lateral impulse speed (m/s) applied on release/teleport so stacked arrivals spill cleanly beside the pad occupant. */
@@ -44,6 +49,197 @@ export interface SpawnSpot {
   y: number
   z: number
   heading: number
+}
+
+export interface MaterializationOccupant {
+  x: number
+  y: number
+  z: number
+  human: boolean
+}
+
+export interface MaterializationSurface {
+  surfaceY: number
+  baseY: number
+}
+
+export interface MaterializationSpotResult {
+  x: number
+  y: number
+  z: number
+  heading: number
+  stacked: boolean
+  spill?: { x: number; y: number; z: number }
+}
+
+export interface MaterializationSpotOptions {
+  pad: SpawnSpot
+  occupants: readonly MaterializationOccupant[]
+  /** Return surface and base spawn heights at `(x, z)`, or null/undefined if unsafe for this vehicle. */
+  probe: (x: number, z: number) => MaterializationSurface | null | undefined
+  /** Allow vertical stacking above non-human (bot) vehicles when no human occupies that column. Defaults to true. */
+  allowStackAboveBots?: boolean
+  /** Wrapping world side length in metres, or 0 when non-wrapping. Defaults to 0. */
+  wrapSize?: number
+  /** Horizontal clearance radius around any human player vehicle (metres). Defaults to HUMAN_CLEAR_RADIUS. */
+  humanClearRadius?: number
+  /** Horizontal clearance radius around non-human vehicles for ground placement (metres). Defaults to SPACING. */
+  vehicleClearRadius?: number
+  /** Arrival slot hint used to alternate ring sides across multiple arrivals. Defaults to 0. */
+  slot?: number
+}
+
+/** Horizontal distance on XZ, respecting wrapping worlds when `wrapSize > 0`. */
+export function flatDistXZ(ax: number, az: number, bx: number, bz: number, wrapSize = 0): number {
+  return wrapSize > 0 ? wrapDistance(ax, az, bx, bz, wrapSize) : Math.hypot(ax - bx, az - bz)
+}
+
+function hasHumanInColumn(
+  humans: readonly MaterializationOccupant[],
+  x: number,
+  z: number,
+  humanClearRadius: number,
+  wrapSize: number,
+): boolean {
+  for (const h of humans) {
+    if (flatDistXZ(h.x, h.z, x, z, wrapSize) < humanClearRadius) return true
+  }
+  return false
+}
+
+function columnBots(
+  bots: readonly MaterializationOccupant[],
+  x: number,
+  z: number,
+  surfaceY: number,
+  baseY: number,
+  radius: number,
+  wrapSize: number,
+): { count: number; highestY: number } {
+  let count = 0
+  let highestY = -Infinity
+  for (const b of bots) {
+    if (b.y < surfaceY - 4 || b.y > baseY + 60) continue
+    if (flatDistXZ(b.x, b.z, x, z, wrapSize) < radius) {
+      count++
+      if (b.y > highestY) highestY = b.y
+    }
+  }
+  return { count, highestY }
+}
+
+function ringOffsets(steps: number, slot: number): number[] {
+  const baseSide = Math.abs(Math.floor(slot)) % 2 === 0 ? 1 : -1
+  const angles: number[] = []
+  for (let i = 0; i < steps; i++) angles.push((i / steps) * Math.PI * 2)
+  // Prefer lateral sides (+-PI/2) first so arrivals sit beside the pad rather than blocking its forward road.
+  angles.sort((a, b) => {
+    const da = 1 - Math.abs(Math.sin(a)), db = 1 - Math.abs(Math.sin(b))
+    if (Math.abs(da - db) > 1e-6) return da - db
+    const ca = Math.cos(a), cb = Math.cos(b)
+    if (Math.abs(ca - cb) > 1e-6) return ca - cb
+    return baseSide * (Math.sin(b) - Math.sin(a))
+  })
+  return angles
+}
+
+function tryStackAboveBots(
+  colX: number,
+  colZ: number,
+  baseY: number,
+  heading: number,
+  botCount: number,
+  highestBotY: number,
+  humans: readonly MaterializationOccupant[],
+  humanRadius: number,
+  wrapSize: number,
+): MaterializationSpotResult | null {
+  const spill = stackSpill(heading, botCount)
+  const sx = colX + spill.ox
+  const sz = colZ + spill.oz
+  const sy = Math.max(baseY, highestBotY + STACK_STEP_Y)
+  if (hasHumanInColumn(humans, sx, sz, humanRadius, wrapSize)) return null
+  return {
+    x: sx,
+    y: sy,
+    z: sz,
+    heading,
+    stacked: true,
+    spill: { x: spill.vx, y: spill.vy, z: spill.vz },
+  }
+}
+
+/**
+ * Pick a safe materialization spot at or around `pad`.
+ *
+ * Bots may stack vertically above other bots at `pad` when no human player occupies that column,
+ * preserving single-pad bot arrivals. Whenever any human player vehicle occupies a candidate
+ * column, vertical stacking is forbidden there and a clear nearby spot around the pad is chosen
+ * instead with horizontal separation from every human player.
+ */
+export function resolveMaterializationSpot(options: MaterializationSpotOptions): MaterializationSpotResult | null {
+  const { pad, probe } = options
+  const allowStackAboveBots = options.allowStackAboveBots ?? true
+  const wrapSize = options.wrapSize && options.wrapSize > 0 ? options.wrapSize : 0
+  const humanRadius = options.humanClearRadius ?? HUMAN_CLEAR_RADIUS
+  const vehicleRadius = options.vehicleClearRadius ?? SPACING
+  const slot = options.slot ?? 0
+
+  const valid = options.occupants.filter(o => Number.isFinite(o.x) && Number.isFinite(o.y) && Number.isFinite(o.z))
+  const humans = valid.filter(o => o.human)
+  const bots = valid.filter(o => !o.human)
+
+  const centerSurface = probe(pad.x, pad.z)
+  if (centerSurface) {
+    const centerBaseY = Math.max(pad.y, centerSurface.baseY)
+    if (!hasHumanInColumn(humans, pad.x, pad.z, humanRadius, wrapSize)) {
+      const col = columnBots(bots, pad.x, pad.z, centerSurface.surfaceY, centerBaseY, STACK_RADIUS, wrapSize)
+      if (col.highestY === -Infinity) {
+        return { x: pad.x, y: centerBaseY, z: pad.z, heading: pad.heading, stacked: false }
+      }
+      if (allowStackAboveBots) {
+        const stacked = tryStackAboveBots(
+          pad.x, pad.z, centerBaseY, pad.heading,
+          col.count, col.highestY, humans, humanRadius, wrapSize,
+        )
+        if (stacked) return stacked
+      }
+    }
+  }
+
+  // Search concentric rings around the pad apron for an unobstructed spot clear of humans and bots.
+  const botStackCandidates: { x: number; z: number; baseY: number; surfaceY: number; count: number; highestY: number }[] = []
+  for (const radius of PAD_CLEAR_RADII) {
+    const steps = Math.max(8, Math.round((2 * Math.PI * radius) / 6))
+    for (const offset of ringOffsets(steps, slot)) {
+      const angle = pad.heading + offset
+      const cx = pad.x - Math.sin(angle) * radius
+      const cz = pad.z - Math.cos(angle) * radius
+      const surf = probe(cx, cz)
+      if (!surf) continue
+      if (hasHumanInColumn(humans, cx, cz, humanRadius, wrapSize)) continue
+      const col = columnBots(bots, cx, cz, surf.surfaceY, surf.baseY, vehicleRadius, wrapSize)
+      if (col.count === 0) {
+        return { x: cx, y: surf.baseY, z: cz, heading: pad.heading, stacked: false }
+      }
+      if (allowStackAboveBots) {
+        botStackCandidates.push({ x: cx, z: cz, baseY: surf.baseY, surfaceY: surf.surfaceY, count: col.count, highestY: col.highestY })
+      }
+    }
+  }
+
+  if (allowStackAboveBots && botStackCandidates.length > 0) {
+    botStackCandidates.sort((a, b) => a.count - b.count || a.highestY - b.highestY)
+    for (const candidate of botStackCandidates) {
+      const stacked = tryStackAboveBots(
+        candidate.x, candidate.z, candidate.baseY, pad.heading,
+        candidate.count, candidate.highestY, humans, humanRadius, wrapSize,
+      )
+      if (stacked) return stacked
+    }
+  }
+
+  return null
 }
 
 /**

@@ -11,7 +11,7 @@ import type { Vehicle } from '../vehicles/Vehicle'
 import { BotBrain, isSafeGround, type BotMatch, type BotTerrain } from './BotBrain'
 import { BotRenderWarm } from './BotRenderWarm'
 import { botCount, botsKeepCount, botsSpawnNearPlayer, fleet, spawnRadius } from './params'
-import { SPAWN_CLEARANCE, STACK_RADIUS, STACK_STEP_Y, stackSpill } from '../world/terrain/spawn'
+import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, SPAWN_CLEARANCE, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
 import { Daydream } from './Daydream'
 import { curveFactor, overHorizon } from '../world/curve'
 import { Mind } from './mind/Mind'
@@ -276,6 +276,7 @@ export class BotManager implements System {
     for (const brain of this.brains) brain.setTargets(this.targets)
   }
   private readonly look = new Vector3()
+  private readonly spotNormal = new Vector3()
   private match: BotMatch | null = null
   /**
    * Tell the bots what game is on: who is "it" in tag, or where the hill is. Call whenever
@@ -438,41 +439,75 @@ export class BotManager implements System {
       this.removeDeparting(bot, brain)
     }
   }
+  private isSpotSafe(x: number, z: number, floats: boolean): MaterializationSurface | null {
+    const ground = this.terrain.heightAt(x, z)
+    if (!Number.isFinite(ground)) return null
+    if (floats) {
+      if (this.terrain.liquidKindAt?.(x, z) === 'lava') return null
+    } else if (!isSafeGround(this.terrain, x, z) || this.terrain.normalAt(x, z, this.spotNormal).y < 0.65) {
+      return null
+    }
+    const liquid = this.terrain.liquidHeightAt?.(x, z) ?? -Infinity
+    const surfaceY = floats ? Math.max(ground, Number.isFinite(liquid) ? liquid : -Infinity) : ground
+    return { surfaceY, baseY: surfaceY + SPAWN_CLEARANCE }
+  }
+
+  private materializationOccupants(): MaterializationOccupant[] {
+    const botSet = new Set<Vehicle>([...this.bots, ...this.leaving.keys()])
+    const humanSet = new Set<Vehicle>()
+    const isAlive = (v: Vehicle) => typeof v.body.isValid !== 'function' || v.body.isValid()
+    for (const target of this.targets) {
+      if (!botSet.has(target) && isAlive(target)) humanSet.add(target)
+    }
+    if (this.player && !botSet.has(this.player) && isAlive(this.player)) {
+      humanSet.add(this.player)
+    }
+    const occupants: MaterializationOccupant[] = []
+    for (const h of humanSet) {
+      const q = h.body.translation()
+      occupants.push({ x: q.x, y: q.y, z: q.z, human: true })
+    }
+    for (const b of botSet) {
+      if (!isAlive(b)) continue
+      const q = b.body.translation()
+      occupants.push({ x: q.x, y: q.y, z: q.z, human: false })
+    }
+    return occupants
+  }
+
   /**
    * Choose where a new bot materializes: by default at the planet's designated materialization
-   * point, vertically stacking above any vehicle already on the pad; or near the player when
+   * point, vertically stacking above other bots when clear of human players or picking a clear
+   * nearby spot around the pad when a human occupies that column; or near the player when
    * `bots.spawnNearPlayer` is enabled. Failing all of those, a fallback spawn pad.
    */
   private spot(index: number, kind: string): { position: Vector3; heading: number; stacked?: boolean; spill?: { x: number; y: number; z: number } } | null {
     const floats = kind === 'hovercraft' || kind === 'jet'
-    const others = [...this.targets, ...this.bots, ...this.leaving.keys()]
+    const occupants = this.materializationOccupants()
+    const humans = occupants.filter(o => o.human)
+    const bots = occupants.filter(o => !o.human)
+    const wrap = this.terrain.wrapSize ?? 0
+    const clearOfAll = (x: number, z: number, minBotDist: number) =>
+      !humans.some(h => flatDistXZ(h.x, h.z, x, z, wrap) < HUMAN_CLEAR_RADIUS) &&
+      !bots.some(b => flatDistXZ(b.x, b.z, x, z, wrap) < minBotDist)
+
     if (!botsSpawnNearPlayer.value) {
       const pad = this.terrain.materializationPoint?.() ?? this.terrain.spawnPoint(0)
-      const { x, z } = pad.position
-      const ground = this.terrain.heightAt(x, z)
-      const safe = Number.isFinite(ground) && (floats
-        ? this.terrain.liquidKindAt?.(x, z) !== 'lava'
-        : (isSafeGround(this.terrain, x, z) && this.terrain.normalAt(x, z, new Vector3()).y >= 0.65))
-      if (safe) {
-        const baseSurface = floats ? Math.max(ground, this.terrain.liquidHeightAt?.(x, z) ?? -Infinity) : ground
-        const baseY = Math.max(pad.position.y, baseSurface + SPAWN_CLEARANCE)
-        const wrapSize = this.terrain.wrapSize
-        let highestY = -Infinity
-        let occupantCount = 0
-        for (const o of others) {
-          const q = o.body.translation()
-          const dist = wrapSize ? wrapDistance(q.x, q.z, x, z, wrapSize) : Math.hypot(q.x - x, q.z - z)
-          if (dist < STACK_RADIUS && Number.isFinite(q.y) && q.y >= baseSurface - 4 && q.y <= baseY + 60) {
-            occupantCount++
-            if (q.y > highestY) highestY = q.y
-          }
+      const resolved = resolveMaterializationSpot({
+        pad: { x: pad.position.x, y: pad.position.y, z: pad.position.z, heading: pad.heading },
+        occupants,
+        probe: (x, z) => this.isSpotSafe(x, z, floats),
+        allowStackAboveBots: true,
+        wrapSize: wrap,
+        slot: index,
+      })
+      if (resolved) {
+        return {
+          position: new Vector3(resolved.x, resolved.y, resolved.z),
+          heading: resolved.heading,
+          stacked: resolved.stacked,
+          spill: resolved.spill,
         }
-        if (highestY > -Infinity) {
-          const spill = stackSpill(pad.heading, occupantCount)
-          const y = Math.max(baseY, highestY + STACK_STEP_Y)
-          return { position: new Vector3(x + spill.ox, y, z + spill.oz), heading: pad.heading, stacked: true, spill: { x: spill.vx, y: spill.vy, z: spill.vz } }
-        }
-        return { position: new Vector3(x, baseY, z), heading: pad.heading, stacked: false }
       }
     } else {
       const p = this.player.body.translation(), v = this.player.body.linvel()
@@ -489,44 +524,29 @@ export class BotManager implements System {
           const angle = facing + (attempt % 2 ? -side : side) * off
           const radius = spawnRadius.value * (0.75 + 0.15 * (attempt % 4))
           const x = p.x + Math.sin(angle) * radius, z = p.z + Math.cos(angle) * radius
-          const ground = this.terrain.heightAt(x, z)
-          if (!Number.isFinite(ground)) continue
-          if (floats) {
-            if (this.terrain.liquidKindAt?.(x, z) === 'lava') continue
-          } else if (!isSafeGround(this.terrain, x, z) || this.terrain.normalAt(x, z, new Vector3()).y < 0.65) continue
-          if (others.some(o => { const q = o.body.translation(); return Math.hypot(q.x - x, q.z - z) < 7 })) continue
+          const safe = this.isSpotSafe(x, z, floats)
+          if (!safe || !clearOfAll(x, z, HUMAN_CLEAR_RADIUS)) continue
           // Facing roughly the player's way, so it falls in alongside rather than head on.
-          const surface = floats ? Math.max(ground, this.terrain.liquidHeightAt?.(x, z) ?? -Infinity) : ground
-          return { position: new Vector3(x, surface + 2, z), heading: facing }
+          return { position: new Vector3(x, safe.baseY, z), heading: facing }
         }
       }
     }
     // Fallback when the chosen spot is unavailable: a secondary coastal spawn pad.
     for (let attempt = 0; attempt < 16; attempt++) {
       const spawn = this.terrain.spawnPoint(index + attempt + 1), { x, z } = spawn.position
-      const ground = this.terrain.heightAt(x, z)
-      if (!Number.isFinite(ground)) continue
-      if (floats) {
-        if (this.terrain.liquidKindAt?.(x, z) === 'lava') continue
-      } else if (!isSafeGround(this.terrain, x, z) || this.terrain.normalAt(x, z, new Vector3()).y < 0.65) continue
-      if (others.some(o => { const q = o.body.translation(); return Math.hypot(q.x - x, q.z - z) < 7 })) continue
-      const surface = floats ? Math.max(ground, this.terrain.liquidHeightAt?.(x, z) ?? -Infinity) + 2 : spawn.position.y
-      return { position: new Vector3(x, Math.max(spawn.position.y, surface), z), heading: spawn.heading }
+      const safe = this.isSpotSafe(x, z, floats)
+      if (!safe || !clearOfAll(x, z, HUMAN_CLEAR_RADIUS)) continue
+      return { position: new Vector3(x, Math.max(spawn.position.y, safe.baseY), z), heading: spawn.heading }
     }
-    // If spawn pads are crowded, offset radially around a safe spawn point with tighter clearance.
+    // If spawn pads are crowded, offset radially around a safe spawn point with tighter bot clearance.
     for (let attempt = 0; attempt < 16; attempt++) {
       const spawn = this.terrain.spawnPoint(index + attempt + 1)
       for (let side = 0; side < 4; side++) {
         const a = spawn.heading + side * (Math.PI / 2)
         const x = spawn.position.x + Math.sin(a) * 8, z = spawn.position.z + Math.cos(a) * 8
-        const ground = this.terrain.heightAt(x, z)
-        if (!Number.isFinite(ground)) continue
-        if (floats) {
-          if (this.terrain.liquidKindAt?.(x, z) === 'lava') continue
-        } else if (!isSafeGround(this.terrain, x, z) || this.terrain.normalAt(x, z, new Vector3()).y < 0.65) continue
-        if (others.some(o => { const q = o.body.translation(); return Math.hypot(q.x - x, q.z - z) < 4 })) continue
-        const surface = floats ? Math.max(ground, this.terrain.liquidHeightAt?.(x, z) ?? -Infinity) : ground
-        return { position: new Vector3(x, surface + 2, z), heading: spawn.heading }
+        const safe = this.isSpotSafe(x, z, floats)
+        if (!safe || !clearOfAll(x, z, 4)) continue
+        return { position: new Vector3(x, safe.baseY, z), heading: spawn.heading }
       }
     }
     return null
@@ -557,11 +577,24 @@ export class BotManager implements System {
       longFrames.event('bot.add')
       const brain = new BotBrain(this.game, this.terrain, bot, this.player, index)
       brain.requestRecovery = () => {
-        // Reuse the same vehicle and stable identity when sticky terrain defeats it.
+        // Reuse the same vehicle and stable identity when sticky terrain defeats it, keeping clear of human players.
+        const humans = this.materializationOccupants().filter(o => o.human)
+        const wrap = this.terrain.wrapSize ?? 0
         for (let attempt = 0; attempt < 16; attempt++) {
           const spawn = this.terrain.spawnPoint(index + attempt + 1)
           if (!isSafeGround(this.terrain, spawn.position.x, spawn.position.z)) continue
+          if (humans.some(h => flatDistXZ(h.x, h.z, spawn.position.x, spawn.position.z, wrap) < HUMAN_CLEAR_RADIUS)) continue
           bot.teleport(spawn.position, spawn.heading); return true
+        }
+        for (let attempt = 0; attempt < 16; attempt++) {
+          const spawn = this.terrain.spawnPoint(index + attempt + 1)
+          for (let side = 0; side < 4; side++) {
+            const a = spawn.heading + side * (Math.PI / 2)
+            const x = spawn.position.x + Math.sin(a) * 8, z = spawn.position.z + Math.cos(a) * 8
+            if (!isSafeGround(this.terrain, x, z)) continue
+            if (humans.some(h => flatDistXZ(h.x, h.z, x, z, wrap) < HUMAN_CLEAR_RADIUS)) continue
+            bot.teleport(new Vector3(x, this.terrain.heightAt(x, z) + SPAWN_CLEARANCE, z), spawn.heading); return true
+          }
         }
         return false
       }

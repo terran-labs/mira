@@ -9,12 +9,12 @@ import { PlaceholderVehicle } from '../../src/vehicles/Vehicle'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
-import { materializationPointOf, SPAWN_CLEARANCE, stackSpill } from '../../src/world/terrain/spawn'
+import { HUMAN_CLEAR_RADIUS, materializationPointOf, resolveMaterializationSpot, SPAWN_CLEARANCE, stackSpill } from '../../src/world/terrain/spawn'
 import type { Terrain } from '../../src/world/Terrain'
 
-let world: RAPIER.World
+let world: RAPIER.World | undefined
 beforeAll(initPhysics)
-afterEach(() => { world?.free() })
+afterEach(() => { world?.free(); world = undefined })
 
 describe('designated planet materialization point', () => {
   it('places players on dry flat Pad 0 facing the volcano across seeds', () => {
@@ -144,5 +144,67 @@ describe('designated planet materialization point', () => {
       parked.dispose()
       stacked.dispose()
     }
+  })
+
+  it('keeps bot-above-bot stacking on an unoccupied pad when no human is in that column', () => {
+    const pad = { x: 10, y: 16, z: 20, heading: 0.3 }
+    const probe = () => ({ surfaceY: 14, baseY: 16 })
+    const spot = resolveMaterializationSpot({
+      pad,
+      occupants: [
+        { x: 10, y: 16, z: 20, human: false },
+        { x: 10.2, y: 19.2, z: 19.9, human: false },
+        { x: 40, y: 16, z: 20, human: true },
+      ],
+      probe,
+      allowStackAboveBots: true,
+      slot: 2,
+    })
+    expect(spot).not.toBeNull()
+    expect(spot!.stacked).toBe(true)
+    expect(Math.hypot(spot!.x - pad.x, spot!.z - pad.z)).toBeLessThan(1)
+    expect(spot!.y).toBeGreaterThanOrEqual(19.2 + 3.1)
+    expect(spot!.spill).toBeDefined()
+  })
+
+  it('never places a bot or arriving player vertically above a human player on the pad', () => {
+    const pad = { x: 0, y: 16, z: 0, heading: 0 }
+    const probe = () => ({ surfaceY: 14, baseY: 16 })
+    const humanCenter = { x: 0, y: 16, z: 0, human: true }
+    const humanEdge = { x: 3.5, y: 16, z: -2.0, human: true }
+
+    for (const allowStackAboveBots of [true, false]) {
+      const occupants = [humanCenter, humanEdge, { x: 0.2, y: 16, z: 0.1, human: false }]
+      const placed = resolveMaterializationSpot({
+        pad,
+        occupants,
+        probe,
+        allowStackAboveBots,
+        slot: 0,
+      })
+      expect(placed).not.toBeNull()
+      expect(placed!.stacked).toBe(false)
+      expect(placed!.y).toBe(16)
+      expect(Math.hypot(placed!.x - humanCenter.x, placed!.z - humanCenter.z)).toBeGreaterThanOrEqual(HUMAN_CLEAR_RADIUS)
+      expect(Math.hypot(placed!.x - humanEdge.x, placed!.z - humanEdge.z)).toBeGreaterThanOrEqual(HUMAN_CLEAR_RADIUS)
+    }
+  })
+
+  it('handles wrapping world boundaries when keeping arriving vehicles clear of human columns', () => {
+    const pad = { x: 198, y: 2, z: 0, heading: 0 }
+    const probe = () => ({ surfaceY: 0, baseY: 2 })
+    // Human sits at x = -199, only 3 m across the 400 m seam from x = 198.
+    const spot = resolveMaterializationSpot({
+      pad,
+      occupants: [{ x: -199, y: 2, z: 0, human: true }],
+      probe,
+      allowStackAboveBots: true,
+      wrapSize: 400,
+      slot: 1,
+    })
+    expect(spot).not.toBeNull()
+    expect(spot!.stacked).toBe(false)
+    const dx = spot!.x - (-199) - 400 * Math.round((spot!.x - (-199)) / 400)
+    expect(Math.hypot(dx, spot!.z)).toBeGreaterThanOrEqual(HUMAN_CLEAR_RADIUS)
   })
 })

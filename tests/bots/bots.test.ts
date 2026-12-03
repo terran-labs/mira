@@ -6,6 +6,7 @@ import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { PlaceholderVehicle } from '../../src/vehicles/Vehicle'
 import type { Terrain } from '../../src/world/Terrain'
+import { HUMAN_CLEAR_RADIUS } from '../../src/world/terrain/spawn'
 import { BotBrain } from '../../src/bots/BotBrain'
 import { BotManager } from '../../src/bots/BotManager'
 import { RaceBridge } from '../../src/net/races'
@@ -242,6 +243,40 @@ describe('bot population', () => {
     } finally {
       manager.dispose()
       params.set('bots.spawnNearPlayer', false)
+    }
+  })
+
+  it('never materializes bots vertically above local or remote human players on the materialization pad', () => {
+    const { game } = harness()
+    const padTerrain: Terrain = {
+      ...terrain,
+      materializationPoint: () => ({ position: new Vector3(42, 2, -18), heading: 0.4 }),
+    }
+    const localPlayer = stationaryTarget(game, new Vector3(42, 0.5, -18))
+    const remoteHuman = stationaryTarget(game, new Vector3(50, 0.5, -18))
+    const manager = game.add(new BotManager(game, padTerrain, localPlayer))
+    manager.setTargets([localPlayer, remoteHuman])
+    try {
+      expect(params.get('bots.spawnNearPlayer')!.value).toBe(false)
+      params.set('bots.count', 4); manager.update()
+      expect(manager.vehicles).toHaveLength(4)
+      const humans = [localPlayer.body.translation(), remoteHuman.body.translation()]
+      for (const bot of manager.vehicles) {
+        const bp = bot.body.translation()
+        for (const hp of humans) {
+          expect(Math.hypot(bp.x - hp.x, bp.z - hp.z)).toBeGreaterThanOrEqual(HUMAN_CLEAR_RADIUS)
+        }
+        expect(bp.y).toBeLessThan(3)
+      }
+      // Every spawned bot is horizontally separated from the other bots too.
+      for (let i = 0; i < manager.vehicles.length; i++) {
+        for (let j = i + 1; j < manager.vehicles.length; j++) {
+          const a = manager.vehicles[i].body.translation(), b = manager.vehicles[j].body.translation()
+          expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThanOrEqual(6.5)
+        }
+      }
+    } finally {
+      manager.dispose()
     }
   })
 
