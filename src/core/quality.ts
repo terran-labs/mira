@@ -135,9 +135,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'gfx.fogBanks': [0, 1, 2, 2, 2, 2],
   // Headlight cones in mist (src/vehicles/effects/cones.ts): off at Minimal.
   'light.headlightCones': [0, D, D, D, D, D],
-  // Other vehicles' headlights on the ground (src/vehicles/effects/pools.ts): off at Minimal. Measured
-  // within noise from Low to Cinematic, WebGPU and WebGL 2, desktop and phone (24 November 2026).
-  'light.groundPools': [0, D, D, D, D, D],
+  // Other vehicles' headlights on the ground (src/vehicles/effects/pools.ts): only at Ultra and
+  // Cinematic. The owner, 2 December 2026: "default it to off for all vehicles at all but the
+  // highest rendering quality levels, but default it to on for the player's vehicle down to as
+  // low quality levels as we can". The player's own real-time beam is light.headlights
+  // (vehicles/effects/headlights.ts), on by default at every level; it is not in this table.
+  'light.groundPools': [0, 0, 0, 0, D, D],
   'post.bloom': highOn,
   'post.heat': highOn,
   'post.temporal': [false, false, false, false, true, true],
