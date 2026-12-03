@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mountKeep } from '../../src/ui/keep/keep'
+import { keepPreviewVariant, mountKeep } from '../../src/ui/keep/keep'
 import { mountMobileNudge } from '../../src/ui/keep/mobileNudge'
 import { NEWSLETTER_URL } from '../../src/ui/newsletter'
 import { NUDGE_DISMISS_KEY, PwaInstallController } from '../../src/ui/pwa/install'
@@ -277,6 +277,8 @@ describe('Keep Mira sheet', () => {
       async ({ root, ctrl }) => {
         const view = mountKeep(root as unknown as HTMLElement, ctrl)
         expect(root.querySelectorAll('img')).toEqual([])
+        // The sheet opens straight on the pin card: no intro paragraph above it (#206).
+        expect(root.querySelector('.keep-lede')).toBeNull()
         expect(root.querySelector('.keep-preview-stage')).not.toBeNull()
         expect(root.querySelector('.keep-preview-stage svg.keep-app-icon')).not.toBeNull()
         expect(root.querySelectorAll('.keep-benefits li').map(el => el.textContent)).toEqual(['Full screen', '1-tap launch', 'Instant updates'])
@@ -373,6 +375,14 @@ describe('Keep Mira sheet', () => {
         view.dispose()
       },
     )
+  })
+})
+
+describe('Keep Mira preview switch', () => {
+  it('picks a design from ?keepPreview=1..5 and falls back to 1 for anything else', () => {
+    expect(keepPreviewVariant('?keepPreview=4')).toBe(4)
+    expect(keepPreviewVariant('?planet=alpine')).toBe(1)
+    for (const bad of ['0', '6', '2.5', 'x', '']) expect(keepPreviewVariant(`?keepPreview=${bad}`)).toBe(1)
   })
 })
 
