@@ -1023,8 +1023,11 @@ export class MiraBuggy extends Vehicle {
     // The handbrake loosens the rear wheels (2 and 3): their grip falls to buggy.handbrakeGrip
     // of its peak, so the tail steps out and the driven rears spin it round under throttle.
     const rearLoose = this.handbrake && i >= 2
-    // And brakes them: a locked rear tyre turns with nothing, so all of its travel is slip.
-    const slipZ = rearLoose ? hv.z : hv.z - this.motorStep
+    // As the tail steps out, let the rear tyres roll again. This leaves more of
+    // their friction budget available to catch the slide under steering.
+    const slipAngle = Math.atan2(Math.abs(slipX), Math.abs(hv.z)) * DEG
+    const recovery = rearLoose ? THREE.MathUtils.smoothstep(slipAngle, 0, SIDE_ANGLE_GRIP) : 0
+    const slipZ = rearLoose ? hv.z * (1 - recovery) : hv.z - this.motorStep
     // Each wheel drives a quarter of the motor; all four see the same motor speed this step.
     const locked = rearLoose || this.brakes || this.drive === 'regen' || this.drive === 'hold'
     const motorMass = locked ? Infinity : this.motorTorque / 4
@@ -1039,15 +1042,14 @@ export class MiraBuggy extends Vehicle {
     // so a tyre that has let go keeps most of its bite while it is only just sliding. ABS
     // keeps braking at the peak.
     const slip = Math.hypot(slipX, slipZ)
-    let mu = (locked ? grip : grip * lerp(1, SLIDE_RATIO, THREE.MathUtils.smoothstep(slip, SLIP_GRIP, SLIP_SLIDE))) * (rearLoose ? buggyHandbrakeGrip.value : 1)
+    let mu = (locked ? grip : grip * lerp(1, SLIDE_RATIO, THREE.MathUtils.smoothstep(slip, SLIP_GRIP, SLIP_SLIDE))) * (rearLoose ? lerp(buggyHandbrakeGrip.value, 1, recovery) : 1)
     // A tyre dragged sideways lets go. Steering works the tyre at a modest angle to its travel
     // (the buggy drifts at 20 to 40 degrees), and there it keeps its full grip. Past that, as
     // when the buggy lands or spins broadside, friction falls to buggy.sideGrip, so it slides
     // and bounces on instead of stopping dead. Only at speed: a parked or crawling tyre holds.
     const travel = Math.hypot(slipX, hv.z)
     if (travel > SIDE_SPEED_MIN) {
-      const angle = Math.atan2(Math.abs(slipX), Math.abs(hv.z)) * DEG
-      const broadside = THREE.MathUtils.smoothstep(angle, SIDE_ANGLE_GRIP, SIDE_ANGLE_SLIDE) * THREE.MathUtils.smoothstep(travel, SIDE_SPEED_MIN, SIDE_SPEED_FULL)
+      const broadside = THREE.MathUtils.smoothstep(slipAngle, SIDE_ANGLE_GRIP, SIDE_ANGLE_SLIDE) * THREE.MathUtils.smoothstep(travel, SIDE_SPEED_MIN, SIDE_SPEED_FULL)
       // On the ground a slide keeps buggy.sideHold of the tyre's grip, so it can be caught;
       // the full drop to buggy.sideGrip is for the moments after a landing.
       const landing = Math.min(1, this.landingSlide / (LANDING_SLIDE * 0.5))

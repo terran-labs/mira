@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { writeVehicleCones } from '../../src/vehicles/effects/cones'
+import { createConeBatch, createConeHaze, writeVehicleCones } from '../../src/vehicles/effects/cones'
 import { GroundPools } from '../../src/vehicles/effects/pools'
 import { LAMP_POSES, groundHit, lampAxis, lampPoseFor, poseSpot } from '../../src/vehicles/effects/lamps'
 
@@ -24,7 +24,7 @@ describe('one lamp pose for every view of a headlight', () => {
     const lamp = new T.Object3D(); lamp.position.set(0, pose.restHeight, 0); lamp.updateMatrixWorld(true)
     const origin = new T.Vector3(0, pose.restHeight, 0), length = groundHit(origin, axis, pose.reach, flat)!
     expect(length * Math.abs(axis.z)).toBeCloseTo(pose.landing, 1)
-    const mesh = new T.InstancedMesh(new T.BufferGeometry(), new T.MeshBasicMaterial(), 4), m = new T.Matrix4()
+    const mesh = createConeBatch(createConeHaze()), m = new T.Matrix4()
     writeVehicleCones(mesh, 0, lamp, [lamp, lamp], new T.Color(1, 1, 1), 1, m, undefined, pose, [length])
     mesh.getMatrixAt(0, m)
     const tip = new T.Vector3(0, 0, -1).applyMatrix4(m), rim = new T.Vector3(1, 0, -1).applyMatrix4(m)

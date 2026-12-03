@@ -18,7 +18,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  abs, cameraFar, cameraNear, clamp, dot, exp, float, instanceColor, max, mix, normalView, normalize, perspectiveDepthToViewZ,
+  abs, attribute, cameraFar, cameraNear, clamp, dot, exp, float, instanceColor, max, mix, normalize, perspectiveDepthToViewZ,
   positionGeometry, positionView, positionWorld, pow, smoothstep, texture, uniform, vec2, vec3,
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
@@ -98,6 +98,7 @@ function coneGeometry(): T.BufferGeometry {
   const g = new T.ConeGeometry(1, 1, 32, 1, true)
   g.translate(0, -0.5, 0) // apex at the origin, base at y = -1
   g.rotateX(Math.PI / 2) // y -> z: base at z = -1
+  g.setAttribute('lampEye', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4))
   return g
 }
 
@@ -123,7 +124,13 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   // The geometry's own position: positionLocal already carries the instance matrix.
   const along = clamp(positionGeometry.z.negate(), 0, 1) as N
   // Brightest through the middle of the beam, nothing at its rim.
-  const facing = abs(dot(normalize(normalView), normalize(positionView.negate()))) as N
+  // Work in the lamp frame. Undo the unequal radial and axial scales before
+  // taking the dot product. The radial direction is evaluated per fragment.
+  const eye = attribute('lampEye', 'vec4')
+  const radial = positionGeometry.xy.div(max(positionGeometry.xy.length(), float(1e-6)))
+  const surfaceNormal = normalize(vec3(radial, eye.w))
+  const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
+  const facing = abs(dot(surfaceNormal, normalize(toEye))) as N
   // Brightest through the middle of the beam and gone at its outline; the upper half of the
   // shell is dimmer still, so the beam's top edge is a soft fade, not a line against the dark.
   const up = smoothstep(-0.2, 1.0, positionGeometry.y.div(max(along, float(1e-3))))
@@ -185,6 +192,9 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     scratch.copy(points[i].matrixWorld).multiply(tilt).multiply(shape)
     let fade = 1
     if (camera) fade = insideFade(scratch, camera, radius, length)
+    const lampEye = mesh.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute
+    lampEye.setXYZW(index, camera ? local.x : 0, camera ? local.y : 0, camera ? local.z : 1, slope)
+    lampEye.needsUpdate = true
     if (!object.visible || !(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
     mesh.setMatrixAt(index, scratch)
     mesh.setColorAt(index, tmpColour.copy(colour).multiplyScalar(brightness * fade * boost.gain))

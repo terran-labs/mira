@@ -86,7 +86,9 @@ export class RibbonBatch {
         const arrive=this.clock.sub(d.x).div(this.fadeIn.max(1e-3)).clamp(0,1)
         const envelope=markEnvelope(nodeOps,uv().x,r.x,r.y,age,this.softness,endFade,arrive)
         const far=float(1).sub(smoothstep(70,160,positionView.length()))
-        const amount=markOpacity(nodeOps,d.z,this.strength).mul(envelope).mul(mark(uv().x,uv().y,tint.w)).mul(far).clamp(0,1).mul(waterHalfWeight(positionWorld,half))
+        const pattern=mark(uv().x,uv().y,tint.w)
+        const filtered=smoothstep(20,70,positionView.length()).mix(pattern,float(.7))
+        const amount=markOpacity(nodeOps,d.z,this.strength).mul(envelope).mul(filtered).mul(far).clamp(0,1).mul(waterHalfWeight(positionWorld,half))
         m.colorNode=vec3(1).add(tint.xyz.sub(1).mul(amount)).mul(.5)
         m.opacityNode=float(1)
       }else{

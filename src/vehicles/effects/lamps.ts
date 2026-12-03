@@ -160,7 +160,8 @@ export function underwaterBeam(depth: number, out: BeamBoost = boostScratch): Be
   const k = underwaterAmount(depth)
   out.spread = 1 + (Number(underwaterBeamWidth.value) - 1) * k
   out.reach = 1 + (Number(underwaterBeamReach.value) - 1) * k
-  out.gain = 1 + (Number(underwaterBeamGain.value) - 1) * k
+  const excess = (Number(underwaterBeamGain.value) - 1) * k
+  out.gain = 1 + Math.log1p(excess)
   return out
 }
 

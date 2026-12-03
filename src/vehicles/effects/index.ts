@@ -524,7 +524,9 @@ class VehicleEffects {
         else this.point((i%2?1:-1)*1.1,0,(i<2?-1:1)*1.3,wp)
         const y=this.terrain.heightAt(wp.x,wp.z)
         const touching=contact?.grounded??(grounded&&wp.y-y<1.4&&wp.y-y>-.3)
-        if(!touching||!this.dry(wp)||speed<.5){this.endMark(i);continue}
+        const submerged=!this.dry(wp)
+        const liquidTerrain=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+        if(!touching||speed<.5||(submerged&&liquidTerrain.liquidKindAt?.(wp.x,wp.z)!=='water')){this.endMark(i);continue}
         normal.copy(contact?.normal??this.terrain.normalAt(wp.x,wp.z,temp));if(!contact)wp.y=y
         wp.addScaledVector(normal,.04)
         // One lookup per wheel per frame decides the mark and the dust (treads.ts, groundTone.ts).
@@ -570,7 +572,14 @@ class VehicleEffects {
             }
           }
         }else this.endMark(i)
-        if(dustDue){
+        if(dustDue&&submerged){
+          if((kind==='mud'||kind==='dust')&&w.noise()<.08){
+            const c=surfaceTone(look,kind,DUSTS[kind],1)
+            groundDust.setRGB(c[0],c[1],c[2])
+            velocity.set(-raw.x*.04,.16,-raw.z*.04)
+            w.dust.emit(wp,velocity,.8,.2,.35,groundDust)
+          }
+        }else if(dustDue){
           // Colour, amount, size and how long it hangs come from the ground, set once per particle.
           const ds=DUSTS[kind],amount=wet?WET_DUST:ds.amount
           if(wet)groundDust.copy(SPRAY);else{const c=surfaceTone(look,kind,ds,1);groundDust.setRGB(c[0],c[1],c[2])}

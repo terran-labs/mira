@@ -1173,7 +1173,11 @@ export class PostChain {
       return vec4(c, 1)
     })
 
-    let out: N = spec.glassOnly ? mapped : graded()
+    const display: N = spec.glassOnly ? mapped : graded()
+    // Transpose the second sample to decorrelate the two spatial gradients.
+    const a = interleavedGradientNoise(screenCoordinate)
+    const b = interleavedGradientNoise(screenCoordinate.yx.add(vec2(17, 59)))
+    let out: N = vec4(display.rgb.add(a.sub(b).mul(1 / 255)), display.a)
     const glass = this.glass && this.preparesGlass() && !debug
       ? this.glass.build(out, color, renderer, toneMap, velocity, temporalNode, scenePass, disposables) : undefined
     // Debug views: the raw occlusion or contact shadow buffers, white is unoccluded.
