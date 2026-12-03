@@ -1,30 +1,10 @@
-/**
- * Welcome: the guide a first-time visitor reads (it was About; players see it as Welcome). This module owns everything
- * inside the panel; the panel itself (its shell, title, close control and motion) belongs to
- * whoever hosts it: the lobby sheet (LobbySheet.ts) or the in-play guide (Shell.ts).
- *
- * The contract with the host, agreed with the lobby shell's builder on 17 November 2026:
- *   - mountWelcome(body, ...) fills `body` and adds the class `welcome-body`. It requests
- *     nothing. opened() starts the pictures; call it each time the player deliberately opens
- *     the panel. fillWelcome(body) does both, for a host that fills on its first open.
- *   - The rows (headings, paragraphs, figures, lists, a few grids) are direct children of the
- *     body, so a host may style or transform `.welcome-body > *`. No row transforms itself.
- *   - Headings start at h3, under the host's own h2. Colours come from the --s3-* tokens.
- *   - The host owns padding, height, scrolling, focus and closing.
- *
- * The pictures are the owner's one exception to "no images in ordinary play" (AGENTS.md):
- * curated About pictures, fetched only after the player opens this panel. Until opened() runs
- * no <img> here has a src, so the browser has nothing to fetch; tests/ui/welcome-images.mjs
- * counts the requests. Everything else (key caps, the gear marks, the touch layout) is drawn
- * here in HTML, CSS and SVG.
- */
+/** Welcome shares its guide between the lobby and play. Clips receive their sources on deliberate entry. */
 import { licencesHtml, welcomeActionsHtml } from '../data/credits'
 import { NEWSLETTER_URL } from '../newsletter'
 import { ACCORDION_ARROW } from '../accordionArrow'
 import { frozenResourceURL } from '../../core/frozenResources'
 import { GEAR_DESCRIPTIONS, GEAR_LABELS } from '../../weapons/Gear'
 import { VEHICLE_GLYPHS } from '../VehicleChoice'
-import { WELCOME_SHOTS, type WelcomeShot } from './shots.generated'
 import { ringHtml, wireRing, type RingShot } from './ring'
 import './welcome.css'
 import { keycapHtml } from '../keycap'
@@ -34,46 +14,14 @@ export type WelcomeWhere = 'lobby' | 'play'
 export interface WelcomeOptions { signal?: AbortSignal; where?: WelcomeWhere; labelledBy?: string }
 export interface Welcome { opened(): void }
 
-const shot = (id: string): WelcomeShot => {
-  const found = WELCOME_SHOTS.find(s => s.id === id)
-  if (!found) throw new Error(`no Welcome picture ${id}`)
-  return found
-}
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-
-/**
- * A picture with no src yet. The 16:9 box and the picture's average colour hold its place,
- * so nothing moves when it arrives. `sizes` is the width it is drawn at.
- */
-function figure(id: string, caption: string, sizes: string, className = ''): string {
-  // The fallback src is the 1280 px file; any browser that reads srcset picks for itself.
-  const s = shot(id), largest = s.files[s.files.length - 1]!, fallback = s.files.find(f => f.width === 1280) ?? largest
-  const srcset = s.files.map(f => `${f.url} ${f.width}w`).join(', ')
-  const animAttr = s.anim ? ` data-anim="${s.anim.url}"` : ''
-  return `<figure class="welcome-shot${className ? ` ${className}` : ''}" style="--shot-colour:${s.colour}"><img alt="${escape(s.alt)}" width="${largest.width}" height="${Math.round(largest.width * s.height / s.width)}" decoding="async" loading="lazy" data-src="${fallback.url}" data-srcset="${srcset}" data-sizes="${sizes}"${animAttr}><figcaption>${caption}</figcaption></figure>`
-}
-
-/** The Welcome sheet's widest reading column, CSS px (LobbySheet width; it was 680). */
 export const WELCOME_WIDTH = 780
-/**
- * How wide each picture is drawn, so the browser fetches the right file (srcset in figure()): the
- * front picture is the column's full width, about 724 CSS px in the lobby on a computer (780 less
- * the sheet's padding), up to 830 in the in-play guide, the screen less about 250 px on an iPad
- * held upright (the lobby's buttons stand beside it) and less about 90 px on a phone. A 2x phone
- * fetches the 640 or 960 px files, a 2x iPad upright the 1280 px ones, a 2x computer the 1920 px
- * ones (the largest there is), a computer at one device pixel per CSS pixel the 960 px ones.
- */
-const RING = '(max-width: 599px) calc(100vw - 88px), (max-width: 839px) calc(100vw - 250px), 760px'
-/** Welcome's eight alternating clips and stills, in the ring's order, each with a title and caption. */
+const clips = import.meta.glob<string>('/art/welcome/*-anim.mp4', { eager: true, query: '?url', import: 'default' })
 const RING_SHOTS: (RingShot & { id: string })[] = [
   { id: 'jet-formation-anim', title: 'Wingtip formation', caption: 'Four jets carving toward the horizon with streaming plasma.' },
-  { id: 'canyon-convoy-v2', title: 'Company in the canyon', caption: 'Zorb balls, hovercraft, and buggies sharing a Badlands ridge at golden hour.' },
   { id: 'grapple-zorb-anim', title: 'Grapple tow', caption: 'Latching an energy tether onto a hovercraft from inside a rolling Zorb.' },
-  { id: 'lobby-galaxy', title: 'Choose a world', caption: 'Every planet spins on its live orbit under the sun-lit Mira wordmark.' },
   { id: 'water-splash-anim', title: 'Across the lagoon', caption: 'Skipping tires and hovercraft wakes over synchronized Archipelago swells.' },
-  { id: 'lagoon-splash', title: 'Lagoon spray', caption: 'Buggy and hovercraft carving past a sunlit Archipelago shoreline.' },
   { id: 'lava-splash-anim', title: 'Night volcanic shore', caption: 'Rushing molten surf as embers and splashes light the dark shoreline.' },
-  { id: 'jet-formation-clean', title: 'Above the spires', caption: 'Clear sky flight over canyon walls with every cockpit bar tucked away.' },
 ]
 /** A key as the interface's one keycap (keycap.ts); a mouse click is not a key and stays a word. */
 const k = (key: string) => key === 'click' ? 'click' : keycapHtml(key)
@@ -115,7 +63,7 @@ const touchDiagram = `<svg class="welcome-touch" viewBox="0 0 844 390" role="img
 function html(): string {
   return `
 <p class="welcome-lede">Welcome to Mira, a sci-fi wonderland of tiny worlds to explore with your friends.</p>
-${ringHtml(RING_SHOTS.map(pic => figure(pic.id, pic.caption, RING)), RING_SHOTS)}
+${ringHtml(RING_SHOTS.map(pic => `<figure class="welcome-shot"><video muted playsinline loop preload="none" aria-label="${pic.title}" data-src="${clips['/art/welcome/' + pic.id + '.mp4']}"></video></figure>`), RING_SHOTS)}
 <h3>Three machines</h3>
 <ul class="welcome-cards">
   <li>${machineGlyph('buggy-syn3h')}<strong>Buggy</strong><span>Grips rough ground and climbs anything sensible. At a crest, ${k('Space')} unfolds force-field wings and the drop becomes a glide.</span></li>
@@ -128,9 +76,9 @@ ${ringHtml(RING_SHOTS.map(pic => figure(pic.id, pic.caption, RING)), RING_SHOTS)
 <ul class="welcome-gear">${gearList}</ul>
 <h3>Ways to play</h3>
 <dl class="welcome-modes">
-  <div><dt>Explore</dt><dd>The default. No score, no hill, nobody is it. Find a route, try the absurd jump, park on a ridge and watch the weather.</dd></div>
-  <div><dt>Tag</dt><dd>Tag whoever is it to take the role. While you are it, every tag scores; a ram passes it on. Use the land to get away.</dd></div>
-  <div><dt>King of the Hill</dt><dd>Hold the marked zone alone to score. Share it and the clock stops until someone wins it back.</dd></div>
+  <div><dt><span aria-hidden="true">✧</span>Explore</dt><dd>The default. No score, no hill, nobody is it. Find a route, try the absurd jump, park on a ridge and watch the weather.</dd></div>
+  <div><dt><span aria-hidden="true">◎</span>Tag</dt><dd>Tag whoever is it to take the role. While you are it, every tag scores; a ram passes it on. Use the land to get away.</dd></div>
+  <div><dt><span aria-hidden="true">△</span>King of the Hill</dt><dd>Hold the marked zone alone to score. Share it and the clock stops until someone wins it back.</dd></div>
 </dl>
 <p class="welcome-note">Choose the mode in the Game panel. The whole room plays the same one.</p>
 <h3>Controls</h3>
@@ -182,28 +130,21 @@ ${ringHtml(RING_SHOTS.map(pic => figure(pic.id, pic.caption, RING)), RING_SHOTS)
 <p>Almost nothing you see or hear arrived as a file. Every world unfolds live from a single seed, its mountains, rivers, and ancient monuments grown in math and bent around a miniature horizon. Sunlight scatters through a simulated sky, storm fronts gather from wind and pressure, engines howl from live oscillators, and the score writes itself as you drive.</p>
 <p class="welcome-close">Drop onto an unfamiliar horizon, learn what your machine can do, and find your own reasons to stay.</p>
 ${welcomeActionsHtml(NEWSLETTER_URL)}
-${licencesHtml}
+${licencesHtml.replace('No ads, and your', 'Your')}
 `
 }
 
 /** Set every picture's source: the browser fetches them from here on, never before. */
 function loadShots(root: HTMLElement): void {
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-  for (const img of root.querySelectorAll<HTMLImageElement>('.welcome-shot img[data-src]')) {
-    const figure = img.closest('figure')!
-    img.addEventListener('load', () => figure.classList.add('is-loaded'), { once: true })
-    img.addEventListener('error', () => figure.classList.add('is-failed'), { once: true })
-    const anim = !reduced ? img.dataset.anim : undefined
-    if (anim) {
-      img.src = frozenResourceURL(anim)
-    } else {
-      // A pinned build (?v= or /v/<version>/) shows its own release's pictures.
-      img.sizes = img.dataset.sizes ?? '100vw'
-      img.srcset = (img.dataset.srcset ?? '').split(', ').map(entry => { const [url, w] = entry.split(' '); return `${frozenResourceURL(url!)} ${w}` }).join(', ')
-      img.src = frozenResourceURL(img.dataset.src!)
-    }
-    delete img.dataset.anim
-    delete img.dataset.src
+  for (const video of root.querySelectorAll<HTMLVideoElement>('video[data-src]')) {
+    const visibility = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && !matchMedia('(prefers-reduced-motion: reduce)').matches) void video.play().catch(() => {})
+      else video.pause()
+    })
+    visibility.observe(video)
+    video.preload = 'metadata'
+    video.src = video.dataset.src!
+    delete video.dataset.src
   }
 }
 
@@ -215,8 +156,51 @@ export function mountWelcome(body: HTMLElement, options: WelcomeOptions = {}): W
   // The licence files are frozen resources: a pinned build links its own release's copies.
   body.querySelector('.welcome-credits > summary')?.insertAdjacentHTML('beforeend', ACCORDION_ARROW)
   for (const anchor of body.querySelectorAll<HTMLAnchorElement>('a[href^="/brand/licenses/"]')) anchor.setAttribute('href', frozenResourceURL(anchor.getAttribute('href')!))
+  const author = body.querySelector<HTMLAnchorElement>('.welcome-actions a[href="https://aubreyfalconer.com"]')!
+  author.querySelector('span')!.textContent = 'An Aubrey Falconer project'
+  author.className = 'welcome-author'
+  author.closest('nav')!.after(author)
+  const credits = body.querySelector<HTMLDetailsElement>('.welcome-credits')!
+  const content = credits.querySelector('.welcome-credits-body')!
+  for (const [target, title, hash] of [
+    ['p:first-child', 'Credits', 'credits'], ['ul', 'Licensing', 'licensing'], ['p:last-child', 'Terms of Service', 'TOS'],
+  ]) {
+    const heading = document.createElement('h4')
+    heading.dataset.welcomeAnchor = hash
+    heading.textContent = title
+    const link = document.createElement('a')
+    link.href = '#' + hash
+    link.textContent = '⚭'
+    link.setAttribute('aria-label', 'Link to ' + title)
+    heading.append(link)
+    content.querySelector(target)!.before(heading)
+  }
+  const reveal = () => {
+    const heading = [...credits.querySelectorAll<HTMLElement>('[data-welcome-anchor]')].find(el => '#' + el.dataset.welcomeAnchor === location.hash)
+    if (!heading) return
+    credits.open = true
+    requestAnimationFrame(() => {
+      if (options.where === 'lobby') body.scrollTop += heading.getBoundingClientRect().top - body.getBoundingClientRect().top
+      else heading.scrollIntoView({ block: 'start' })
+    })
+  }
+  if (options.where === 'play') {
+    const openAnchor = () => {
+      if (!['#TOS', '#licensing', '#credits'].includes(location.hash)) return
+      const lobby = document.querySelector<HTMLButtonElement>('.lobby-about')
+      if (lobby?.getClientRects().length) {
+        if (!document.querySelector('.lobby-sheet-about[open]')) lobby.click()
+      } else {
+        document.querySelector<HTMLButtonElement>('.rail-about')?.click()
+        reveal()
+      }
+    }
+    window.addEventListener('hashchange', openAnchor, { signal: options.signal })
+    requestAnimationFrame(openAnchor)
+  }
+  window.addEventListener('hashchange', () => { if (body.getClientRects().length) reveal() }, { signal: options.signal })
   const ring = wireRing(body.querySelector<HTMLElement>('.welcome-ring')!, RING_SHOTS, options.signal)
-  return { opened: () => { loadShots(body); ring.measure() } }
+  return { opened: () => { loadShots(body); ring.measure(); reveal() } }
 }
 
 /** For a host that fills its body on the first deliberate open: mount and load at once. */

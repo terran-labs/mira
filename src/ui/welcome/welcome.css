@@ -40,14 +40,14 @@
 
 /* Pictures: 16:9, rounded, the average colour until the picture arrives. */
 .welcome-shot { margin: 8px 0 22px; }
-.welcome-shot img {
+.welcome-shot video {
   display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 12px; object-fit: cover;
-  background: var(--shot-colour, rgb(255 255 255 / .06)); opacity: .001; transition: opacity .5s ease;
+  background: var(--shot-colour, rgb(255 255 255 / .06)); opacity: 1; transition: opacity .5s ease;
 }
 .welcome-shot.is-loaded img { opacity: 1; }
 .welcome-shot.is-failed img { opacity: 1; }
 .welcome-shot figcaption { margin-top: 8px; font-size: 13px; line-height: 1.4; color: var(--w-soft); }
-@media (prefers-reduced-motion: reduce) { .welcome-shot img { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .welcome-shot video { transition: none; } }
 
 /* The ring (ring.ts), after the "in Action" carousel on the owner's site. The front picture is
    the column's full width (--w), or less on a short screen so all of it fits the panel's height.
@@ -103,8 +103,8 @@
       0,
       calc(var(--near, 0) * -24px + var(--far, 0) * (var(--w) * -.58))
     )
-    rotateY(calc(var(--side, 0) * (var(--near, 0) * 38deg + var(--far, 0) * 30deg)))
-    scale(calc(1 - var(--near, 0) * .06 - var(--far, 0) * .20))
+    rotateY(calc(var(--side, 0) * (var(--near, 0) * 30deg + var(--far, 0) * 30deg)))
+    scale(calc(1 - var(--far, 0) * .20))
     translateX(calc(var(--side, 0) * var(--w) / 2));
   opacity: calc(1 - var(--far, 0));
   transition: transform .58s var(--ease), opacity .36s ease;
@@ -118,8 +118,8 @@
   background: rgb(2 3 8); opacity: calc(var(--near, 0) * var(--dim)); transition: opacity .45s ease;
 }
 .welcome-ring-card .welcome-shot { width: 100%; height: 100%; margin: 0; }
-.welcome-ring-card .welcome-shot img { height: 100%; border-radius: 12px; box-shadow: 0 18px 44px -14px rgb(0 0 0 / .75); cursor: pointer; -webkit-user-drag: none; user-select: none; }
-.welcome-ring-card[data-slot=front] .welcome-shot img { cursor: default; }
+.welcome-ring-card .welcome-shot video { height: 100%; border-radius: 12px; box-shadow: 0 18px 44px -14px rgb(0 0 0 / .75); cursor: pointer; -webkit-user-drag: none; user-select: none; }
+.welcome-ring-card[data-slot=front] .welcome-shot video { cursor: default; }
 /* The caption under the ring speaks for the front card; each figure keeps its own for screen readers. */
 .welcome-ring-card figcaption, .welcome-ring-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .mira-shell .welcome-body.welcome-body p.welcome-ring-status { position: absolute; margin: 0; }
@@ -277,3 +277,30 @@ html .mira-shell .welcome-body .welcome-ring-dot.welcome-ring-dot:is(:hover, :ac
 .welcome-body .welcome-credits a { color: var(--w-dim); }
 .welcome-body .welcome-credits ul { margin: 0 0 10px; list-style: disc; padding-left: 18px; }
 .welcome-body .welcome-credits li { margin: 4px 0; line-height: 1.5; }
+
+.welcome-author { display: flex; align-items: center; justify-content: center; gap: .5em; color: inherit; margin: 12px auto; }
+.welcome-author svg { width: 1em; height: 1em; fill: currentColor; }
+.welcome-credits-body h4 { display: flex; justify-content: space-between; }
+.welcome-modes dt span { display: block; font-size: 22px; }
+.mira-shell.exploration-ui .lobby-sheet.lobby-sheet-about .welcome-body { margin-top: 0; padding-top: 0; }
+@media (orientation: portrait) and (max-width: 600px) {
+  .welcome-cards li, .welcome-modes > div { display: grid; grid-template-columns: minmax(82px, 1fr) 2fr; column-gap: 12px; }
+  .welcome-cards li > span { grid-column: 2; grid-row: 1 / span 2; }
+  .welcome-cards li svg { align-self: end; }
+}
+
+.mira-shell.exploration-ui .lobby-sheet-about[open] .lobby-sheet-panel {
+  top: max(env(safe-area-inset-top), clamp(54px, 9vmin, 80px)) !important;
+  height: auto !important;
+  bottom: max(12px, env(safe-area-inset-bottom));
+}
+.mira-shell.exploration-ui .lobby-sheet.lobby-sheet-about[open] .lobby-sheet-close {
+  top: -32px;
+  bottom: auto;
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  .mira-shell.exploration-ui .lobby-sheet-about[open] .lobby-sheet-panel { bottom: max(60px, env(safe-area-inset-bottom)); }
+}
+
+/* Anchor navigation scrolls the reading column. Keep the full-screen dialog anchored. */
+.mira-shell.exploration-ui dialog.lobby-sheet-about { overflow: clip; }

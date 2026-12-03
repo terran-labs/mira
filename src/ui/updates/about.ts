@@ -112,12 +112,6 @@ function releaseRow(r: ReleaseEntry): HTMLLIElement {
       }
       notes.append(list)
     }
-    if (r.betas.length) {
-      notes.append(text('h4', r.betas.length === 1 ? 'The beta before it' : `The ${r.betas.length} betas before it`))
-      const list = document.createElement('ol'); list.className = 'update-releases update-betas'
-      for (const b of r.betas) list.append(releaseRow(b))
-      notes.append(list)
-    }
     inner.append(notes)
   })
   // The release's own GitHub mark stands on its header row, after the time and in the changes'
@@ -137,12 +131,7 @@ function dayEntry(day: DayEntry): HTMLLIElement {
   line.append(text('span', day.label, 'update-day-date'))
   if (day.playing) line.append(text('span', 'You are playing this', 'update-badge is-running'))
   else if (day.isNew) line.append(text('span', 'New', 'update-badge is-new'))
-  // The count and the arrow wrap together, so the arrow is never left on a line of its own.
-  // "3 releases · 2 betas": on phones the betas part steps aside so the count keeps the date's line
-  // (the betas still show in each release).
-  const [releases, ...rest] = day.count.split(' · ')
-  const meta = text('span', releases, 'update-day-count')
-  if (rest.length) meta.append(text('span', ` · ${rest.join(' · ')}`, 'update-day-betas'))
+  const meta = text('span', day.count, 'update-day-count')
   meta.insertAdjacentHTML('beforeend', ACCORDION_ARROW)
   line.append(meta)
   button.append(line)
@@ -151,7 +140,7 @@ function dayEntry(day: DayEntry): HTMLLIElement {
   const fold = disclosure(button, day.expanded, inner => {
     const list = document.createElement('ol'); list.className = 'update-releases'
     for (const r of day.releases) list.append(releaseRow(r))
-    inner.append(list)
+    inner.append(text('h4', 'Releases'), list)
   })
   item.append(heading, fold)
   return item
@@ -195,38 +184,36 @@ export async function fillUpdates(host: HTMLElement): Promise<void> {
   host.replaceChildren(...nodes)
 }
 
-/**
- * The days, newest first, then Show more as the last entry while older days remain: each press
- * reveals DAY_STEP more, fetching the older history file (feed.ts loadOlder) the first time it is
- * needed and never before, down to the first release. Days already shown stay as they are.
- */
+/** Append older days when the player reaches the end of the visible timeline. */
 function dayList(recent: Release[], olderFile: string | null, running: string | null): HTMLOListElement {
   const list = document.createElement('ol'); list.className = 'updates-days'
   const pager = new DayPager(recent, olderFile, running)
   for (const day of pager.days()) list.append(dayEntry(day))
   const more = document.createElement('li'); more.className = 'updates-more'
-  const button = houseButton('Show more', 'updates-more-button')
   const end = () => {
-    more.replaceChildren(text('p', pager.first ? `Back to v${pager.first.version}.` : '', 'updates-end'))
     more.classList.add('is-end')
+    more.replaceChildren(text('p', `First tracks in the dust. You found Mira’s first release, v${pager.first?.version}.`, 'updates-end'))
   }
-  button.addEventListener('click', async () => {
-    if (button.disabled) return
-    if (pager.needsOlder) {
-      button.disabled = true; button.textContent = 'Loading…'
-      try { pager.addOlder(await loadOlder(pager.older!)) } catch {
-        button.disabled = false; button.textContent = 'Older releases could not be loaded. Try again'
-        return
-      }
-      button.disabled = false; button.textContent = 'Show more'
+  const observer = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) void advance()
+  }, { rootMargin: '240px' })
+  async function advance() {
+    observer.unobserve(more)
+    more.textContent = 'Loading older releases…'
+    try {
+      if (pager.needsOlder) pager.addOlder(await loadOlder(pager.older!))
+      more.before(...pager.next().map(dayEntry))
+      more.textContent = ''
+      if (pager.done) end()
+      else observer.observe(more)
+    } catch {
+      const retry = houseButton('Retry older releases', 'updates-retry')
+      retry.addEventListener('click', advance, { once: true })
+      more.replaceChildren(retry)
     }
-    const next = pager.next(), added = next.map(dayEntry)
-    for (const item of added) more.before(item)
-    // Nothing left: the button gives way to a line, and focus moves to the first day it revealed.
-    if (pager.done) { added[0]?.querySelector<HTMLButtonElement>('.update-day-toggle')?.focus({ preventScroll: true }); end() }
-  })
-  more.append(button)
+  }
   if (pager.done) end()
+  else observer.observe(more)
   list.append(more)
   railFollows(list)
   return list

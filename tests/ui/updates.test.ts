@@ -129,6 +129,16 @@ describe('Updates grouped by day', () => {
     expect(versionDay('26.12.3107')?.key).toBe('2026-12-31')
   })
 
+  it('includes every distinct daily headline and puts each beta on its own date', () => {
+    const releases = parseFeed({ releases: [rel('26.12.205', '', 'Auroras', { betas: [
+      rel('26.12.204', '', 'Canyon roads'), rel('26.12.203', '', 'Kelp forests'), rel('26.12.110', '', 'Reefs'),
+    ] })] })
+    const [today, yesterday] = planUpdates(releases, null).days
+    expect(today.summary).toBe('Auroras · Canyon roads · Kelp forests')
+    expect(today.releases.map(row => row.release.version)).toEqual(['26.12.205', '26.12.204', '26.12.203'])
+    expect(yesterday.summary).toBe('Reefs')
+  })
+
   it('marks the day that holds the running version, and only that day', () => {
     // Bug: "You are playing this" on the newest day when the player is on an older release.
     const days = planUpdates(parseFeed(feed), '26.11.2400').days
@@ -145,7 +155,7 @@ describe('Updates grouped by day', () => {
       betas: [rel('26.11.2601', '2026-11-26 09:00 PST')],
       changes: [{ title: 'Water', commit: 'abc1234' }, { title: 'Bad', commit: 'javascript:alert(1)' }],
     })] }
-    const entries = planUpdates(parseFeed(body), null).days.flatMap(d => d.releases).flatMap(r => [r, ...r.betas])
+    const entries = planUpdates(parseFeed(body), null).days.flatMap(d => d.releases)
     expect(entries).toHaveLength(6)
     // Production links its GitHub release; a beta has none, so it links its own notes file.
     for (const r of entries) {
