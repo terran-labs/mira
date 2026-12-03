@@ -202,3 +202,26 @@ Apply these rules to every existing and future panel, sheet, dialog, or inspecto
 - Correct your own earlier statement as soon as you find it was wrong.
 - Any issue, comment or pull request body an agent writes begins with the line
   `(AI Generated)`. Release notes and release descriptions do not.
+
+## Coordinator triage, delegation, and global Question Cards
+
+Set by the owner on 3 December 2026:
+
+- Never implement product changes directly inside the coordinator thread when owner messages are queued or when implementation belongs in a builder worktree. Triage every incoming owner message into GitHub issues first, keep the queue moving, and delegate implementation to isolated worktrees (`Fable` for visual/organic craft and shaders, `Astra` for systems/physics/architecture/UI).
+- Never stop everything to solo-implement one item while queued owner messages await triage.
+- Whenever the owner asks for architectural proposals, design options, or questions that require a decision or confirmation, publish them via global Open Question cards (`update_questions`) so the owner can review and respond reliably across clients even if they miss chat scrollback.
+
+## Water transparency and refraction draw order
+
+Set by the owner on 3 December 2026:
+
+- Every transparent mesh in the world MUST explicitly participate in water surface draw ordering so anything on the far side of the water surface from the camera draws before `WATER_RENDER_ORDER (-2)` and receives refraction, Fresnel tint, and depth absorption.
+- Never hardcode `renderOrder >= WATER_RENDER_ORDER` on underwater or cross-surface transparent objects (such as jellies, mantas, motes, beams, shields, or wakes) without registering with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or splitting via `attachWaterHalf` (`src/world/water/sideOfSurface.ts`).
+- Maintain a blocking invariant test (`tests/water/underwater-fx-refraction.test.ts`) verifying all transparent world, fauna, and effect meshes sort properly relative to `WATER_RENDER_ORDER`.
+
+## Art style direction
+
+Set by the owner on 3 December 2026:
+
+- Follow `docs/ART-STYLE.md` across all architectural, mineral, vegetation, creature, sky, cockpit, and underwater visual work. Sharp angles belong to sci-fi monoliths and structures; natural rocks, cobbles, arches, and marine life must never use flat-faceted low-poly geometry.
+

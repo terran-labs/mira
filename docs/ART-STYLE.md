@@ -1,0 +1,39 @@
+# Art Style Guide for Mira
+
+This document captures the visual art direction distilled from the owner's feedback across all biomes, structures, minerals, vegetation, marine life, sky effects, and underwater optics. All agents creating or updating meshes and TSL shaders must follow these rules.
+
+## 1. Core Aesthetic
+
+Mira is a procedural, grounded, photorealistic-leaning sci-fi exploration world. Never build coarse low-poly geometric blobs or flat-faceted natural terrain objects. Everything must be procedurally generated in code (geometry and Three.js TSL node shaders), customizable via parameters where helpful, and visually cohesive across WebGPU and WebGL 2.
+
+## 2. Sci-Fi Monoliths, Structures, and Ramps
+
+- **Intentional sharp angles:** Constructed alien/sci-fi monoliths (`monumentShapes.ts`), launch ramps and bridges (`architectureShapes.ts`), pads (`MaterializationPad.ts`), and starship/gate wrecks (`sunkenStructures.ts`) intentionally wear sharp bevelled geometry, dark basalt or obsidian plating, machined joints, and restrained glowing accent inlays.
+- **No floating or harsh seams:** Every structure must integrate with the terrain underneath and around it physically (site grading/aprons), collider-wise (buried lead-in wedges with zero snagging lips), and visually (ground-creep moss, silt, or dust blending into local soil and rock shaders, plus feathered groundcover clearing).
+
+## 3. Natural Rocks, Boulders, Cobbles, Arches, and Mountains
+
+- **Zero low-poly facets on natural rock:** Boulders, reef outcrops, seabed cobbles, rocky spires, vent chimneys, and natural stone arches must NEVER use flat shading (`flat: true`, flat face-per-triangle normals, or `toNonIndexed()`). Always weld smooth vertex normals across continuous rock surfaces.
+- **Organic silhouettes and weathered micro-detail:** Shape silhouettes with multi-octave domain-warped FBM / eroded rock contours and rich TSL world-space shaders: sedimentary strata bands, mineral grain, subtle normal bump relief, dark crevice ambient occlusion, spatial roughness variation, and sediment settling on upward faces.
+- **Quartz crystals vs rock mounds:** Hexagonal mineral quartz crystal prisms may keep sharp natural crystal planes, while their bedrock bases and mounds remain smooth weathered stone.
+- **Majestic peaks, not wedding cakes:** Central mountain ranges must avoid uniform concentric terraced cones. Favor asymmetric ridged multifractal spurs, subordinate peaks, saddles, eroded rock faces, and organic road routing.
+
+## 4. Organic Creatures and Marine Life
+
+- **Smooth articulated anatomy:** Fish schools (`SeabedLife.ts`), jellies, mantas (`AbyssalFauna.ts`), corals, and anemones (`reefShapes.ts`) must have smooth, sinuous biological forms, never coarse boxy polygons.
+- **Staggered bioluminescent symphony:** Glowing marine life must rest at a calm, subtle baseline and swell only occasionally to peak brightness. Every creature, coral colony, crystal cluster, and plant must carry its own seeded low-frequency rhythm so dark waters play like an asynchronous chorus rather than synchronized scrolling stripes.
+- **Anatomical cascades & physical reactivity:** Animate illumination across distinct anatomical regions in sequence as waves propagate through an organism, and drive ripples and flares from player proximity, physical bumps/contacts, wake turbulence, headlights, and lasers/plasma streaks.
+
+## 5. Vegetation, Biomes, and Placement
+
+- **Zero underwater mushrooms:** Keep procedural mushroom shapes and gill-glow shaders for future above-ground mushroom grottos alongside trees and cacti (`#37`); do not spawn mushrooms underwater.
+- **Zero high-altitude vegetation glitter:** Groundcover and terrain foliage must read crisply up close while damping distant pixel shimmer and specular sparkle from high flight altitude.
+- **Clean staging pads:** Paint staging aprons and materialization rings only where a physical pad visually exists, excluding grass and rocks cleanly inside pad boundaries.
+
+## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
+
+- **Subtle celestial phenomema:** Night meteors and comets (`AlienSkyMesh.ts`) must enter and fade gently at realistic delicate scales rather than popping in as abrupt bright blobs.
+- **Unified horizon fog above and below water:** Distant mountain ranges, ocean surfaces (`surface.ts`), and the far underwater seafloor must blend smoothly into perceptual horizon haze with zero hard banded cutoff lines.
+- **Banding-free gradients and depth cues:** Apply smooth HDR lamp/exposure rolloff and subtle pre-display dithering so underwater headlights and sky gradients never show 8-bit color contours.
+- **Cockpit clarity:** Cockpit force-field glass shows a faint hex lattice softly near the lower rim and stays clear across the sightline with zero distracting timer pulse.
+- **Water transparency & refraction draw order:** Every underwater transparent mesh must draw before `WATER_RENDER_ORDER` (or split via `attachWaterHalf` / register with `registerAcrossWater`) so Snell's-window distortion, water refraction, and absorption apply accurately above and below the surface.
