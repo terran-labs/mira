@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  SUNKEN_BREACH_MIN, SUNKEN_HEADROOM, SUNKEN_KIND, SUNKEN_KIND_COUNT, SUNKEN_KIND_HEIGHT, SUNKEN_KIND_RADIUS,
+  SUNKEN_HEADROOM, SUNKEN_KIND, SUNKEN_KIND_COUNT, SUNKEN_KIND_HEIGHT, SUNKEN_KIND_RADIUS,
   biomeSunkenKinds, buildSunkenLayout, buildSunkenShape, sunkenGateForceAt,
 } from '../../src/world/terrain/sunkenStructures'
 import { BENTHIC_STRIDE, buildBenthicLayout } from '../../src/world/terrain/benthic'
@@ -19,7 +19,7 @@ describe('sunken structures on ocean beds (issue #145)', () => {
     // with, and one that stands taller or wider than the room placement leaves for it.
     for (let kind = 0; kind < SUNKEN_KIND_COUNT; kind++) {
       for (const seed of SEEDS) {
-        const shape = buildSunkenShape({ kind, seed, look: 3, breaching: kind === SUNKEN_KIND.beacon })
+        const shape = buildSunkenShape({ kind, seed, look: 3 })
         const where = `sunken kind ${kind} seed ${seed}`
         expectSolid(shape, where)
         expect(shape.hulls.length, where).toBeGreaterThan(4)
@@ -44,8 +44,8 @@ describe('sunken structures on ocean beds (issue #145)', () => {
     expect(diff, 'alien ring gate colors adapt to biome look').toBeGreaterThan(0.05)
   })
 
-  it('lays one breaching coastal landmark plus biome-curated wrecks per ocean world, and none on dry ones', () => {
-    // Bugs this catches: missing coastal surface landmark, deep wrecks breaching surface,
+  it('lays biome-curated wrecks whole under the sea on each ocean world, and none on dry ones', () => {
+    // Bugs this catches: a structure breaking the surface (#228),
     // two sites piled on each other, unstable placement, and reef growing through a hull.
     const seenAcrossBiomes = new Set<number>()
     for (const [planet, seed] of [['archipelago', 17], ['alpine', 4], ['swamp', 9]] as const) {
@@ -60,18 +60,11 @@ describe('sunken structures on ocean beds (issue #145)', () => {
       for (const k of expectedKinds) expect(foundKinds.has(k), `${where} includes biome structure ${k}`).toBe(true)
       for (const k of foundKinds) seenAcrossBiomes.add(k)
       expect(buildSunkenLayout(data, 0), where).toEqual(sites)
-      const breaching = sites.filter(s => s.breaching)
-      expect(breaching.length, `${where}: exactly one breaching coastal landmark`).toBe(1)
 
       sites.forEach((s, i) => {
         expect([s.x, s.y, s.z, s.dirX, s.dirZ, s.scale, s.radius].every(Number.isFinite), where).toBe(true)
         expect(s.y, where).toBeCloseTo(sampler.heightAt(s.x, s.z), 5)
-        if (s.breaching) {
-          expect(-s.y, `${where} breaching site ${i} base submerged`).toBeGreaterThanOrEqual(6)
-          expect(s.y + SUNKEN_KIND_HEIGHT[s.kind] * s.scale, `${where} breaching site ${i} breaks sea`).toBeGreaterThanOrEqual(SUNKEN_BREACH_MIN)
-        } else {
-          expect(-s.y, `${where} site ${i} keeps its top under the sea`).toBeGreaterThanOrEqual(SUNKEN_KIND_HEIGHT[s.kind] * s.scale + SUNKEN_HEADROOM - 1e-6)
-        }
+        expect(-s.y, `${where} site ${i} keeps its top under the sea`).toBeGreaterThanOrEqual(SUNKEN_KIND_HEIGHT[s.kind] * s.scale + SUNKEN_HEADROOM - 1e-6)
         expect(Math.hypot(s.dirX, s.dirZ), where).toBeCloseTo(1, 6)
         for (const o of sites.slice(i + 1)) {
           expect(Math.hypot(wrapDelta(s.x, o.x, data.size), wrapDelta(s.z, o.z, data.size)), where).toBeGreaterThan(s.radius + o.radius)

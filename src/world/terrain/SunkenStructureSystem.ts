@@ -1,12 +1,15 @@
 /**
- * Draws the sunken structures on an ocean world's bed (`buildSunkenLayout`), their deep glow
- * signal beams, and keeps their Rapier colliders. Zero models or bitmaps: each wreck and beam
- * column is built at run time from its site's seed (sunkenStructures.ts), and all structures share
- * one solid material plus one additive beam material so shader work compiles once at startup.
+ * Draws the sunken structures on an ocean world's bed (`buildSunkenLayout`), their deep glow,
+ * and keeps their Rapier colliders. Zero models or bitmaps: each wreck and its glow is built at
+ * run time from its site's seed (sunkenStructures.ts). A glow has the shape of its host (#225,
+ * docs/ART-STYLE.md section 7): the upright structures carry a column of light, and a ring gate
+ * carries a soft light that plays inside its bore and nowhere else. All structures share one
+ * solid material, one additive column material and one additive aura material, so shader work
+ * compiles once at startup.
  */
 import * as THREE from 'three/webgpu'
 import {
-  attribute, float, mix, modelPosition, mx_noise_float, normalWorld, positionGeometry, positionLocal, positionWorld, sin, smoothstep, uniform, uv, vec3,
+  attribute, cos, float, mix, modelPosition, mx_noise_float, normalWorld, positionGeometry, positionLocal, positionView, positionWorld, sin, smoothstep, uniform, uv, vec3,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -36,7 +39,68 @@ interface Placed {
   tileZ: number
 }
 
-function beamGeometry(site: SunkenSite, sea: number): THREE.BufferGeometry {
+/** A ring gate's centre above its site, metres before scale (`ringGate` in sunkenStructures.ts). */
+const GATE_CENTRE_Y = 4.6
+/**
+ * How far out the aura reaches, metres before scale. The ring is 15 m in radius, its inner
+ * face 12.8 m from the centre at its narrowest, and it tips up to 0.2 rad, so a light that has
+ * gone out by here is inside the bore from every side.
+ */
+const GATE_AURA_RADIUS = 12.2
+/** Sheets of aura, set this far apart along the bore so the light has depth from the side. */
+const GATE_AURA_SHEETS = 2
+const GATE_AURA_GAP = 1.5
+
+/**
+ * The light inside a ring gate: sheets across the bore, each a disc of rings fine enough for
+ * the fade at its rim. `uv` is the place on the disc, -1..1 with the rim at 1; `auraSheet`
+ * tells the sheets apart so each drifts its own way. The lower third of the ring is under the
+ * bed, and so is that part of each sheet: the shader fades it out above the ground.
+ */
+function gateAuraGeometry(site: SunkenSite): THREE.BufferGeometry {
+  const pos: number[] = [], uvs: number[] = [], col: number[] = [], sheet: number[] = [], index: number[] = []
+  const s = site.scale, r = GATE_AURA_RADIUS * s, RINGS = 6, SEG = 40
+  const color = new THREE.Color(MONUMENT_ACCENT_HEX[site.look] ?? 0x48e8d8)
+  for (let k = 0; k < GATE_AURA_SHEETS; k++) {
+    const first = pos.length / 3, z = (k - (GATE_AURA_SHEETS - 1) / 2) * GATE_AURA_GAP * s
+    const put = (x: number, y: number): void => {
+      pos.push(x * r, GATE_CENTRE_Y * s + y * r, z)
+      uvs.push(x, y)
+      col.push(color.r, color.g, color.b)
+      sheet.push(k)
+    }
+    put(0, 0)
+    for (let i = 1; i <= RINGS; i++) for (let j = 0; j < SEG; j++) {
+      const a = (j / SEG) * Math.PI * 2
+      put(Math.cos(a) * i / RINGS, Math.sin(a) * i / RINGS)
+    }
+    const at = (i: number, j: number): number => first + 1 + (i - 1) * SEG + (j % SEG)
+    for (let j = 0; j < SEG; j++) {
+      index.push(first, at(1, j), at(1, j + 1))
+      for (let i = 1; i < RINGS; i++) index.push(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1))
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+  g.setAttribute('auraSheet', new THREE.Float32BufferAttribute(sheet, 1))
+  g.setIndex(index)
+  g.computeBoundingBox()
+  g.computeBoundingSphere()
+  return g
+}
+
+/** Water kept between the top of a column of light and the still surface, metres: no light stands in the air (#228). */
+const COLUMN_SURFACE_CLEAR = 1.5
+/** A column shorter than this is not drawn. */
+const COLUMN_MIN = 3
+
+/**
+ * The column of light over an upright structure, ending under the surface however shallow the
+ * site; null where there is no room for one. A ring gate has none: see `gateAuraGeometry`.
+ */
+function beamGeometry(site: SunkenSite, sea: number): THREE.BufferGeometry | null {
   const pos: number[] = []
   const uvs: number[] = []
   const col: number[] = []
@@ -69,53 +133,44 @@ function beamGeometry(site: SunkenSite, sea: number): THREE.BufferGeometry {
     color = new THREE.Color(0xffb84d)
     baseY = 15.6 * s
     cx = 0; cz = 0
-    height = site.breaching ? 20 : Math.max(12, Math.min(46, (sea - site.y) - baseY + 0.5))
+    height = 46
     w0 = 2.6 * s
-    w1 = site.breaching ? 6.8 * s : 7.8 * s
-    baseStrength = site.breaching ? 0.34 : 0.42
-  } else if (site.kind === SUNKEN_KIND.ringGate) {
-    color = new THREE.Color(MONUMENT_ACCENT_HEX[site.look] ?? 0x48e8d8)
-    baseY = 4.6 * s
-    cx = 0; cz = 0
-    height = Math.max(16, Math.min(40, (sea - site.y) - baseY - 0.5))
-    w0 = 4.6 * s
-    w1 = 9.0 * s
-    baseStrength = 0.34
-    // Translucent crossed bore curtain shimmering inside the gate ring.
-    const r = 11.2 * s
-    addRibbon(0, baseY - r, 0, r * 2, r, r, 0, color, 0.16)
-    addRibbon(0, baseY - r, 0, r * 2, r, r, Math.PI * 0.5, color, 0.12)
+    w1 = 7.8 * s
+    baseStrength = 0.42
   } else if (site.kind === SUNKEN_KIND.starship) {
     const t = starshipRearTunnel(site)
     cx = t.center[0] * s; baseY = (t.center[1] + 4.8) * s; cz = t.center[2] * s
-    height = Math.max(12, Math.min(26, (sea - site.y) - baseY - 0.5))
+    height = 26
     w0 = 3.0 * s; w1 = 5.6 * s
     baseStrength = 0.22
   } else if (site.kind === SUNKEN_KIND.sunkenTemple) {
     color = new THREE.Color(MONUMENT_ACCENT_HEX[site.look] ?? 0x48e8d8)
     cx = 0; baseY = 9.0 * s; cz = 0
-    height = Math.max(14, Math.min(30, (sea - site.y) - baseY - 0.5))
+    height = 30
     w0 = 3.0 * s; w1 = 6.6 * s
     baseStrength = 0.30
   } else if (site.kind === SUNKEN_KIND.hydroObservatory) {
     color = new THREE.Color(0x7ef7ff)
     cx = 0; baseY = 12.0 * s; cz = 0
-    height = Math.max(14, Math.min(34, (sea - site.y) - baseY - 0.5))
+    height = 34
     w0 = 3.2 * s; w1 = 7.4 * s
     baseStrength = 0.34
   } else if (site.kind === SUNKEN_KIND.sporeSpire) {
     color = new THREE.Color(MONUMENT_ACCENT_HEX[site.look] ?? 0x52ff9a)
     cx = 0; baseY = 10.0 * s; cz = 0
-    height = Math.max(14, Math.min(34, (sea - site.y) - baseY - 0.5))
+    height = 34
     w0 = 3.4 * s; w1 = 7.6 * s
     baseStrength = 0.36
   } else {
     cx = 0; baseY = 7.6 * s; cz = 0
-    height = Math.max(12, Math.min(26, (sea - site.y) - baseY - 0.5))
+    height = 26
     w0 = 3.4 * s; w1 = 6.2 * s
     baseStrength = 0.24
   }
 
+  // As tall as the design asks, and never past the water over it.
+  height = Math.min(height, sea - site.y - baseY - COLUMN_SURFACE_CLEAR)
+  if (!(height >= COLUMN_MIN)) return null
   for (let i = 0; i < 4; i++) addRibbon(cx, baseY, cz, height, w0, w1, (i * Math.PI) / 4, color, baseStrength)
 
   const g = new THREE.BufferGeometry()
@@ -132,6 +187,7 @@ export class SunkenStructures implements System {
   private readonly group = new THREE.Group()
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true })
   private readonly beamMaterial: THREE.MeshBasicNodeMaterial
+  private readonly auraMaterial: THREE.MeshBasicNodeMaterial
   private readonly clock = uniform(0)
   private readonly glowScale = uniform(1)
   private readonly seaUniform = uniform(0)
@@ -173,7 +229,7 @@ export class SunkenStructures implements System {
     }).mul(6.8).mul(this.glowScale)
     applyCurve(mat)
 
-    // One shared additive beam material for deep wreck beacons & alien gate resonance columns.
+    // One shared additive column material for the upright structures.
     const beamMat = new THREE.MeshBasicNodeMaterial({
       vertexColors: true,
       transparent: true,
@@ -188,6 +244,34 @@ export class SunkenStructures implements System {
     beamMat.opacityNode = uEdge.pow(1.4).mul(vFade).mul(beamPulse).mul(attribute('beamAlpha', 'float')).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.85)))
     applyCurve(beamMat)
     this.beamMaterial = beamMat
+
+    // The light inside a ring gate: soft wisps that wander and turn about the bore's centre,
+    // thickest in the middle and gone before the ring. Two fields of noise, one broad and slow
+    // that also bends the place the finer one is read at, so the wisps curl and never scroll.
+    // Each sheet drifts its own way, and the whole breathes slowly. No edge anywhere: the rim
+    // and the bed both fade out, and so does a sheet the camera is about to pass through.
+    const auraMat = new THREE.MeshBasicNodeMaterial({
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    })
+    const disc = uv(), sheetId = attribute('auraSheet', 'float'), out = disc.length()
+    const spin = this.clock.mul(0.09).mul(sheetId.mul(2).sub(1)).add(out.mul(1.1))
+    const turnedX = disc.x.mul(cos(spin)).sub(disc.y.mul(sin(spin))), turnedY = disc.x.mul(sin(spin)).add(disc.y.mul(cos(spin)))
+    const broad = mx_noise_float(vec3(turnedX.mul(1.7), turnedY.mul(1.7), this.clock.mul(0.13).add(sheetId.mul(7.3))))
+    const fine = mx_noise_float(vec3(turnedX.mul(4.1).add(broad.mul(0.9)), turnedY.mul(4.1).sub(broad.mul(0.7)), this.clock.mul(0.27).add(sheetId.mul(3.1))))
+    const wisps = smoothstep(-0.25, 0.8, broad.mul(0.65).add(fine.mul(0.5)))
+    const within = float(1).sub(smoothstep(0.35, 1.0, out))
+    const overBed = smoothstep(0.4, 3.2, positionGeometry.y)
+    const ahead = smoothstep(2.5, 10, positionView.z.negate())
+    const auraBreath = sin(this.clock.mul(0.37)).mul(0.14).add(0.86)
+    // Paler where the wisps are thickest.
+    auraMat.colorNode = mix(attribute('color', 'vec3'), vec3(1, 1, 1), wisps.mul(within).mul(0.3))
+    auraMat.opacityNode = wisps.mul(within.mul(within.mul(0.6).add(0.4))).mul(overBed).mul(ahead).mul(auraBreath).mul(0.26).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.25)))
+    applyCurve(auraMat)
+    this.auraMaterial = auraMat
 
     scene.add(this.group)
     this.rebuild()
@@ -243,18 +327,23 @@ export class SunkenStructures implements System {
       const yaw = Math.atan2(site.dirX, site.dirZ)
       mesh.rotation.y = yaw
       mesh.scale.setScalar(site.scale)
-      mesh.castShadow = site.breaching
+      mesh.castShadow = false
       mesh.receiveShadow = true
       mesh.name = 'sunken-structure'
       this.group.add(mesh)
 
-      const bGeom = beamGeometry(site, sea)
-      const beamMesh = new THREE.Mesh(bGeom, this.beamMaterial)
-      beamMesh.rotation.y = yaw
-      beamMesh.renderOrder = 2
-      beamMesh.name = 'sunken-beam'
-      registerAcrossWater(beamMesh, site.breaching ? 'above' : 'below')
-      this.group.add(beamMesh)
+      // The glow that fits the structure: an aura across a gate's bore, a column over the rest.
+      const gate = site.kind === SUNKEN_KIND.ringGate
+      const glowGeometry = gate ? gateAuraGeometry(site) : beamGeometry(site, sea)
+      const beamMesh = glowGeometry ? new THREE.Mesh(glowGeometry, gate ? this.auraMaterial : this.beamMaterial) : null
+      if (beamMesh) {
+        beamMesh.rotation.y = yaw
+        beamMesh.renderOrder = 2
+        beamMesh.name = gate ? 'sunken-gate-aura' : 'sunken-beam'
+        // Every glow here is under the sea, whole: it draws before the water's surface.
+        registerAcrossWater(beamMesh, 'below')
+        this.group.add(beamMesh)
+      }
 
       const rotation = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }
       const colliders: Placed['colliders'] = []
@@ -309,15 +398,12 @@ export class SunkenStructures implements System {
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    // One material per kind: warm one shadow-caster (if any), one non-caster, and one beam mesh.
-    let warmedCaster = false
+    // One material per kind: warm one structure, one column and one gate aura.
     let warmedPlain = false
-    let warmedBeam = false
+    const warmedGlow = new Set<THREE.Material>()
     for (const p of this.placed) {
-      if (p.mesh.castShadow && !warmedCaster) { warmedCaster = true; yield p.mesh }
-      else if (!p.mesh.castShadow && !warmedPlain) { warmedPlain = true; yield p.mesh }
-      if (p.beam && !warmedBeam) { warmedBeam = true; yield p.beam }
-      if (warmedCaster && warmedPlain && warmedBeam) break
+      if (!warmedPlain) { warmedPlain = true; yield p.mesh }
+      if (p.beam && !warmedGlow.has(p.beam.material as THREE.Material)) { warmedGlow.add(p.beam.material as THREE.Material); yield p.beam }
     }
   }
 
@@ -339,6 +425,7 @@ export class SunkenStructures implements System {
     this.clear()
     this.material.dispose()
     this.beamMaterial.dispose()
+    this.auraMaterial.dispose()
     this.scene.remove(this.group)
   }
 }

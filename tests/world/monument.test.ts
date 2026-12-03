@@ -80,6 +80,24 @@ describe('seed-driven procedural biome monuments', () => {
   const placed = (kind: number, seed: number) => ({ x: 0, y: 10, z: 0, dirX: 0, dirZ: 1, kind, radius: 15, scale: 1.1, seed })
   const slope = (x: number, z: number): number => 0.05 * x - 0.03 * z
 
+  it('gives the rings to drive through an opening for their glow, and no other design one (#225)', () => {
+    // Bug this catches: a column of light rising through the middle of a ring.
+    for (let kind = 0; kind < MONUMENT_VARIANT_COUNT; kind++) {
+      for (const seed of SEEDS) {
+        const shape = buildMonumentShape(placed(kind, seed), -1, slope), ap = shape.aperture
+        const where = `design ${kind} seed ${seed}`
+        expect(Boolean(ap), where).toBe(kind === 2 || kind === 7)
+        if (!ap) continue
+        expect([...ap.c, ...ap.u, ...ap.v, ap.r].every(Number.isFinite), where).toBe(true)
+        expect(ap.r, where).toBeGreaterThan(8)
+        // The opening's top is under the design's crown: the glow stays inside the ring.
+        expect(ap.c[1] + ap.r * ap.v[1], where).toBeLessThan(shape.height)
+        expect(Math.hypot(...ap.u), where).toBeCloseTo(1, 5)
+        expect(Math.hypot(...ap.v), where).toBeCloseTo(1, 5)
+      }
+    }
+  })
+
   it('builds every world\'s design, on every seed, as finite outward-facing geometry with real colliders', () => {
     // Bugs this catches: a design drawn inside-out (lit from the wrong side, see-through with
     // culling), and a non-finite, empty or skewed collider handed to the physics.

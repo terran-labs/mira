@@ -68,7 +68,17 @@ export interface MonumentShape {
   colliders: MonumentCollider[]
   /** Top of the design above the placement's ground, metres, scale applied. */
   height: number
+  /** The design's ring opening, scale applied; absent when it has none. */
+  aperture?: MonumentAperture
 }
+
+/**
+ * The open disc inside a ring that stands on edge, in the design's own frame: its centre, two
+ * unit vectors spanning its plane (`u` level, `v` up the ring) and the radius of clear opening.
+ * A design that has one wears its glow inside it; one that has none wears a rising column
+ * (docs/ART-STYLE.md, section 7: a glow belongs to the geometry of its host).
+ */
+export interface MonumentAperture { c: V3; u: V3; v: V3; r: number }
 
 /** Ground height at a local point (unscaled metres), relative to the placement's ground. */
 export type GroundFn = (lx: number, lz: number) => number
@@ -116,6 +126,8 @@ export class ShapeBuilder {
   readonly surf: number[] = []
   readonly colliders: MonumentCollider[] = []
   top = 0
+  /** Set by a design that is a ring to drive through. */
+  aperture: MonumentAperture | null = null
 
   private vert(p: V3, n: V3, paint: Paint): void {
     this.pos.push(p[0], p[1], p[2])
@@ -639,6 +651,7 @@ const oculus: Design = (b, C, ground, seed, R) => {
     return { c: mixc(C.body, C.pale, 0.06), gloss: 0.3 }
   }, { smoothAlong: true })
   b.beams(Array.from({ length: 29 }, (_, i) => frameAt(i / 28)), half, half, -20)
+  b.aperture = { c: aboutX([0, cy, 0], lean), u: [1, 0, 0], v: aboutX([0, 1, 0], lean), r: radius - half }
 
   // Dual granite anchor cradle piers clamping the ring sides well beneath sloped terrain.
   for (const side of [-1, 1]) {
@@ -1018,6 +1031,8 @@ const astrolabe: Design = (b, C, ground, seed, R) => {
   b.drape(R, 6, ground, C.paving, C.rim, C.inlay)
   const cy = radius - 3.3
   const xEnter = Math.sqrt(Math.max(1, radius * radius - cy * cy))
+  // The outer transit ring's opening; the tipped rings hang inside it.
+  b.aperture = { c: [0, cy, 0], u: [1, 0, 0], v: [0, 1, 0], r: radius - half * 0.62 }
   const centres = Array.from({ length: marks }, (_, j) => (j + 0.5) / marks)
   for (let k = 0; k < rings; k++) {
     const r = radius * ratio ** k, ha = half * 0.62 * 0.88 ** k, hb = half * 0.88 ** k
@@ -1218,5 +1233,6 @@ export function buildMonumentShape(m: MonumentPlacement, variant: number, ground
     surf: new Float32Array(b.surf),
     colliders: b.colliders,
     height: b.top * m.scale,
+    ...(b.aperture ? { aperture: { c: mul(b.aperture.c, m.scale), u: b.aperture.u, v: b.aperture.v, r: b.aperture.r * m.scale } } : {}),
   }
 }

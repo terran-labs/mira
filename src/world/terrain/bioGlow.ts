@@ -3,7 +3,8 @@
  * every species shared one function that scrolled the same sine bands along it, so a mushroom, a
  * rock crystal and a wreck all wore the same moving stripes.
  *
- *   fungalGlow    sea mushrooms: thin gills under the cap, a soft rim, a slow breath
+ *   fungalGlow    mushrooms: thin gills under the cap, a soft rim, a slow breath. Nothing under
+ *                 water wears it now (#186); it is kept for the land grottos (#37)
  *   polypGlow     corals and anemones: polyps that open and close, ripples that run a colony
  *   mineralGlow   crystals and chimneys: light held inside, seen through fractures and cracks
  *   veinGlow      kelp, seaweed and plumes: a fine vein with nodes, and droplets that glint
@@ -13,8 +14,15 @@
  * All of it is arithmetic on what the geometry already carries: no textures. Nothing here calls
  * pow() or takes a screen derivative, and every helper builds on both WebGPU and WebGL 2.
  *
- * The wake (`stirBioWake`, `wakeFlare`) is shared: a vehicle moving through the water stirs the
- * life near it into light, and the light lingers along the path it drove.
+ * The living ones play as a chorus, not in step (#188). Each organism rests dim and swells to
+ * its full light only now and then, on two slow periods that are its own (`bioSwell`), and the
+ * swell reaches its parts in turn: root before tip, one limb after another. At the peak the
+ * light warms and pales a little (`swellTint`).
+ *
+ * The wake (`stirBioWake`, `wakeFlare`, `wakeStir`) is shared: a vehicle in the water stirs the
+ * life near it into light, gently while it sits still and fully as it moves, and the light
+ * lingers along the path it drove. Stirred light runs through an organism as a quick ripple
+ * (`stirred`) and spreads from the hull in rings; it does not switch the whole thing on.
  */
 import { Vector4 } from 'three/webgpu'
 import {
@@ -61,15 +69,47 @@ const front = (x: N, s: N, tail: number): N => {
 /** Stirred light is bluer and paler than the organism's own. */
 const stirredColor = (color: N): N => mix(color, vec3(0.42, 0.86, 1.0), 0.55)
 
+/** Share of its full light an organism keeps at rest, between swells. */
+const REST = 0.3
+
+/**
+ * 0..1: an organism's own slow swell. Mostly 0, rising to 1 for a few seconds a few times a
+ * minute. Two sines whose periods (35 to 70 s and 80 to 160 s) and phases come from `seed`,
+ * which must be the same over the whole organism: neighbours never keep step, and no two
+ * swells of one organism are alike. `lag` (seconds) is how late this part of it hears the
+ * swell, so light arrives at the root first and the tips after.
+ */
+export function bioSwell(seed: N, lag: N | number = 0): N {
+  const a = hash1(seed), b = hash1(seed.add(0.371))
+  const t = time.sub(lag)
+  const fast = sin(t.mul(a.mul(0.09).add(0.09)).add(a.mul(TAU * 7)))
+  const slow = sin(t.mul(b.mul(0.04).add(0.04)).add(b.mul(TAU * 11)))
+  return still(smoothstep(0.2, 0.92, fast.mul(0.6).add(slow.mul(0.4))), 0.35)
+}
+/** Brightness for a swell: `REST` between swells, 1 at the peak. */
+const swellLevel = (swell: N): N => swell.mul(1 - REST).add(REST)
+/** Cool and deep at rest, warmer and paler at the peak of a swell. */
+export function swellTint(color: N, swell: N): N {
+  return mix(color.mul(vec3(0.88, 0.97, 1.08)), color.mul(vec3(1.14, 1.0, 0.84)).add(vec3(0.05, 0.04, 0.02)), swell.mul(0.7))
+}
+/**
+ * Stirred light inside one organism: a quick ripple running the way `along` (0..1) runs, each
+ * organism (`seed`, 0..1) on its own beat, in place of one flat brightening.
+ */
+const stirred = (flare: N, along: N, seed: N): N =>
+  flare.mul(still(unit(sin(along.mul(TAU * 1.4).sub(time.mul(4.6)).add(seed.mul(TAU * 3)))), 0.6).mul(0.6).add(0.4))
+
 // ---------------------------------------------------------------------------------------
 // The wake
 // ---------------------------------------------------------------------------------------
 
 /** The vehicle now, and the last places it stirred. */
 const WAKE_POINTS = 4
-/** Below this speed (m/s) the water is not stirred; at the upper one it is stirred fully. */
+/** Below this speed (m/s) only the vehicle's presence stirs the water; at the upper one it is stirred fully. */
 const WAKE_MIN_SPEED = 0.8
 const WAKE_FULL_SPEED = 9
+/** Share of a full wake a vehicle stirs by being there, parked or creeping (#188). */
+const WAKE_PRESENCE = 0.24
 /** Seconds for stirred light to fade to about a third. */
 const WAKE_LINGER = 1.1
 const wakeVecs = Array.from({ length: WAKE_POINTS }, () => new Vector4(0, -1e5, 0, 0))
@@ -82,8 +122,8 @@ const worldSizeNode = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => w
 
 /**
  * Tell the seabed where the player's vehicle is (canonical tile coordinates) and how fast it
- * moves. Call once a frame. A parked vehicle stirs nothing; a moving one lights what it passes
- * and leaves that light fading behind it.
+ * moves. Call once a frame. A parked vehicle wakes what is within reach of it, faintly; a
+ * moving one lights what it passes and leaves that light fading behind it.
  */
 export function stirBioWake(x: number, y: number, z: number, speed: number, worldSize: number, now = performance.now() / 1000): void {
   // A broken pose must not reach the shaders: one non-finite uniform blackens every glow that reads it.
@@ -92,7 +132,7 @@ export function stirBioWake(x: number, y: number, z: number, speed: number, worl
   wakeTime = now
   wakeWorld = worldSize
   const k = Math.max(0, Math.min(1, (speed - WAKE_MIN_SPEED) / (WAKE_FULL_SPEED - WAKE_MIN_SPEED)))
-  const want = Math.max(0, Math.min(2, waterBioWake.value)) * k * k * (3 - 2 * k)
+  const want = Math.max(0, Math.min(2, waterBioWake.value)) * Math.max(WAKE_PRESENCE, k * k * (3 - 2 * k))
   wakeHead = Math.max(want, wakeHead * Math.exp(-dt / 0.6))
   if (!Number.isFinite(wakeHead)) wakeHead = 0
   wakeVecs[0].set(x, y, z, wakeHead)
@@ -111,10 +151,35 @@ export function stirBioWake(x: number, y: number, z: number, speed: number, worl
 }
 
 /**
+ * A flash of stirred light at a point (canonical tile coordinates): a hull striking the reef, a
+ * laser or a plasma bolt landing in the water. `strength` 0..1. It takes one of the wake's own
+ * fading points, so it costs no uniform and builds no shader, and `stirBioWake` fades it with
+ * the rest on the next frame.
+ */
+export function exciteBioGlow(x: number, y: number, z: number, strength = 1, now = performance.now() / 1000): void {
+  if (!Number.isFinite(x + y + z + strength) || !(strength > 0.02)) return
+  wakeDrops.unshift({ x, y, z, born: now, strength: Math.min(1.25, strength * Math.max(0, Math.min(2, waterBioWake.value))) })
+  wakeDrops.length = Math.min(wakeDrops.length, WAKE_POINTS - 1)
+}
+
+/**
  * 0..1.25: how stirred the water at `pos` (world) is, within `reach` metres of the wake.
  * Cheap enough for a vertex; wrap it in a varying.
  */
 export function wakeFlare(pos: N, reach = 7): N {
+  return wakeSum(pos, reach, false)
+}
+
+/**
+ * `wakeFlare` for living things: the same reach and strength, spreading from each stirred
+ * point in rings 4.5 m apart that travel outward, so the light near a hull ripples and a
+ * parked vehicle sits in slow rings of it. A vertex's worth of work, like `wakeFlare`.
+ */
+export function wakeStir(pos: N, reach = 7): N {
+  return wakeSum(pos, reach, true)
+}
+
+function wakeSum(pos: N, reach: number, rings: boolean): N {
   const r2 = reach * reach
   let sum: N = float(0)
   for (const u of wakeNodes) {
@@ -123,7 +188,8 @@ export function wakeFlare(pos: N, reach = 7): N {
     const dz = rz.sub(floor(rz.div(worldSizeNode).add(0.5)).mul(worldSizeNode))
     const dy = pos.y.sub(u.y).mul(0.7)
     const d2 = dx.mul(dx).add(dz.mul(dz)).add(dy.mul(dy))
-    sum = sum.add(u.w.mul(fall(r2 * 0.05, r2, d2)))
+    const near = u.w.mul(fall(r2 * 0.05, r2, d2))
+    sum = sum.add(rings ? near.mul(still(unit(sin(d2.add(0.01).sqrt().mul(1.4).sub(time.mul(3.4)))), 0.7).mul(0.5).add(0.5)) : near)
   }
   return min(sum, float(1.25))
 }
@@ -214,9 +280,11 @@ export interface PolypInputs {
 }
 
 /**
- * A colony is thousands of polyps, each opening and closing in its own time. Now and then a
- * ripple runs through it from the root, every colony on its own clock, and a slow mood drifts
- * across the reef that wakes more polyps where it passes.
+ * A colony is thousands of polyps, each opening and closing in its own time. It rests dim and
+ * swells on its own slow periods: the swell climbs from the root to the tips and takes the
+ * colony's limbs one after another. Now and then a ripple of sparks runs through it from the
+ * root, every colony on its own clock, and a slow mood drifts across the reef that wakes more
+ * polyps where it passes.
  */
 export function polypGlow(o: PolypInputs): N {
   // One polyp to a cell, off centre by its own hash, so the lattice does not show.
@@ -229,6 +297,9 @@ export function polypGlow(o: PolypInputs): N {
   const drift = sin(o.world.z.mul(0.021).add(time.mul(0.07))).mul(1.6)
   const swell = unit(sin(o.world.x.mul(0.047).add(o.world.z.mul(0.036)).sub(time.mul(0.19)).add(drift)))
   const mood = still(swell.mul(swell), 0.4)
+  // The colony's own swell: at the root first, the tips a couple of seconds on, limb after limb.
+  const rise = bioSwell(o.colony, o.along.mul(2.4).add(o.organ.mul(5)))
+  const level = swellLevel(rise)
   // 11 to 18 seconds between a colony's ripples, most of that time quiet.
   const s = fract(time.mul(o.colony.mul(0.035).add(0.055)).add(o.colony.mul(7.31)).add(o.organ)).mul(3.0).sub(0.5)
   const ripple = still(front(o.along, s, 0.5), 0)
@@ -237,10 +308,10 @@ export function polypGlow(o: PolypInputs): N {
   const body = mix(tissue, polypLight, o.dots)
   // Through polyps a ripple is a run of sparks, never a lit band across the colony.
   const carried = ripple.mul(mix(float(0.42), polyp.mul(2.4).add(0.03), o.dots))
-  const own = o.color.mul(o.mask).mul(body.add(carried))
+  const own = swellTint(o.color, rise).mul(o.mask).mul(body.mul(level).add(carried))
   if (!o.flare) return own.mul(nightBloomNode)
-  const stirred = stirredColor(o.color).mul(o.flare).mul(mix(float(0.3), polyp.mul(1.6), o.dots)).mul(o.mask.mul(0.9).add(0.1))
-  return own.add(stirred).mul(nightBloomNode)
+  const woken = stirredColor(o.color).mul(stirred(o.flare, o.along.add(o.organ), o.colony)).mul(mix(float(0.3), polyp.mul(1.6), o.dots)).mul(o.mask.mul(0.9).add(0.1))
+  return own.add(woken).mul(nightBloomNode)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -268,8 +339,9 @@ export interface MineralInputs {
  * Mineral light is inside the stone. A crystal shows it along two sheets of fractures, one a
  * quarter of a metre in and one deeper: followed along the line of sight, they slide against
  * each other as the eye moves, which is what says the light is inside and not painted on. Each
- * spire charges and fades over half a minute. A chimney is dark crust whose cracks show the
- * heat rising behind them, round a throat that stays hot.
+ * spire holds a faint charge and fills now and then, on its own periods, from its foot to its
+ * tip. A chimney is dark crust whose cracks show the heat rising behind them, round a throat
+ * that stays hot; it surges on its own periods too.
  */
 export function mineralGlow(o: MineralInputs): N {
   const grain = mix(vec3(1.7, 0.42, 1.7), vec3(2.3, 0.8, 2.3), o.vent)
@@ -283,13 +355,15 @@ export function mineralGlow(o: MineralInputs): N {
   const deep = fall(0.0, 0.22, abs(second))
   const into = o.facing.clamp(0, 1)
   const core = into.mul(into).mul(o.along.mul(0.6).add(0.4))
-  const charge = still(breathe(time.mul(0.21).add(o.organ.mul(TAU))), 0.6)
-  const crystal = seam.mul(0.75).add(deep.mul(0.45)).add(core.mul(0.2)).mul(charge.mul(0.65).add(0.35)).add(0.03)
+  // The charge climbs a spire over three seconds; the deeper sheet fills a moment after the near one.
+  const rise = bioSwell(o.organ, o.along.mul(3))
+  const charge = swellLevel(rise)
+  const crystal = seam.mul(0.75).mul(charge).add(deep.mul(0.45).mul(swellLevel(bioSwell(o.organ, o.along.mul(3).add(1.1))))).add(core.mul(0.2).mul(charge)).add(0.03)
   const heat = unit(second)
   const hot = still(heat.mul(heat), 0.3)
   const throat = smoothstep(0.8, 0.95, o.mask)
-  const chimney = mix(seam.mul(hot.mul(1.5).add(0.2)), hot.mul(0.3).add(0.5), throat)
-  return o.color.mul(o.mask).mul(mix(crystal, chimney, o.vent)).mul(nightBloomNode)
+  const chimney = mix(seam.mul(hot.mul(1.5).add(0.2)), hot.mul(0.3).add(0.5), throat).mul(rise.mul(0.45).add(0.55))
+  return swellTint(o.color, rise).mul(o.mask).mul(mix(crystal, chimney, o.vent)).mul(nightBloomNode)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -320,7 +394,9 @@ export interface VeinInputs {
 
 /**
  * A plant's light is a fine vein with brighter nodes, a small pulse climbing it now and then,
- * and droplets that glint with the water's motion.
+ * and droplets that glint with the water's motion. Every plant keeps its own time: how fast its
+ * sap climbs and its nodes breathe come from the plant, and its slow swell runs up each stalk
+ * in turn, the nodes lighting from the foot.
  */
 export function veinGlow(o: VeinInputs): N {
   const drop = smoothstep(1.3, 1.5, o.across)
@@ -328,33 +404,70 @@ export function veinGlow(o: VeinInputs): N {
   const point = o.across.sub(1.6).mul(2.5).clamp(0, 1)
   const line = smoothstep(0.93, 0.995, unit(cos(o.across.mul(Math.PI * (o.ribs ?? 1)))))
   const bead = smoothstep(0.8, 0.97, unit(sin(o.u.mul(TAU * (o.nodes ?? 5)).add(o.phase))))
-  const s = fract(time.mul(0.09).add(o.plant.mul(0.31)).add(o.phase.mul(0.17))).mul(2.6).sub(0.5)
+  // The plant's own numbers: one for its tempo, one for its swell.
+  const own1 = hash1(o.plant.mul(0.159)), own2 = hash1(o.plant.mul(0.159).add(0.53))
+  // 9 to 20 seconds between pulses of sap, each stalk a little after the last.
+  const s = fract(time.mul(own1.mul(0.06).add(0.05)).add(o.plant.mul(0.31)).add(o.phase.mul(0.17))).mul(2.6).sub(0.5)
   const sap = still(front(o.u, s, 0.25), 0)
-  const calm = still(breathe(time.mul(0.4).add(o.plant).add(o.phase)), 0.5)
-  const vein = line.mul(bead.mul(calm.mul(0.45).add(0.25)).add(sap.mul(1.3)).add(0.1)).mul(o.mask.mul(2.2))
+  const calm = still(breathe(time.mul(own2.mul(0.3).add(0.22)).add(o.plant).add(o.phase)), 0.5)
+  // The swell climbs the plant over three seconds, stalk after stalk.
+  const rise = bioSwell(own2, o.u.mul(3).add(o.phase.mul(0.45)))
+  const level = swellLevel(rise)
+  const vein = line.mul(bead.mul(calm.mul(0.45).add(0.25)).mul(level).add(sap.mul(1.3)).add(level.mul(0.1))).mul(o.mask.mul(2.2))
   const glint = unit(sin(o.sway.mul(2).add(o.phase.mul(2.3))))
-  const dropLight = o.mask.mul(calm.mul(0.25).add(0.2).add(still(glint.mul(glint), 0.3).mul(0.4)).add(sap.mul(0.9 * (o.chorus ?? 0))))
-  const own = o.color.mul(mix(vein, dropLight.mul(point.mul(point).mul(0.7).add(0.3)), drop))
+  const dropLight = o.mask.mul(calm.mul(0.25).add(0.2).add(still(glint.mul(glint), 0.3).mul(0.4)).mul(level).add(sap.mul(0.9 * (o.chorus ?? 0))))
+  const own = swellTint(o.color, rise).mul(mix(vein, dropLight.mul(point.mul(point).mul(0.7).add(0.3)), drop))
   if (!o.flare) return own.mul(nightBloomNode)
-  const stirred = stirredColor(o.color).mul(o.flare).mul(mix(line.mul(0.9).add(0.05), point.mul(0.5).add(0.25), drop)).mul(o.mask.mul(1.5).add(0.12))
-  return own.add(stirred).mul(nightBloomNode)
+  const woken = stirredColor(o.color).mul(stirred(o.flare, o.u, own1)).mul(mix(line.mul(0.9).add(0.05), point.mul(0.5).add(0.25), drop)).mul(o.mask.mul(1.5).add(0.12))
+  return own.add(woken).mul(nightBloomNode)
 }
 
 // ---------------------------------------------------------------------------------------
 // Fish
 // ---------------------------------------------------------------------------------------
 
+export interface ShoalInputs {
+  color: N
+  /** 0 at the nose to 1 at the tip of the tail. */
+  tailward: N
+  /** -1 the belly to 1 the back, on the body. */
+  height: N
+  /** 0 the body, 1 a fin; between them where a fin joins it. */
+  fin: N
+  /** Radians: the fish's place in the shoal, so the call passes round it. */
+  turn: N
+  /** 0..1.25 a vehicle is near. */
+  flare?: N
+}
+
 /**
- * A fish carries a row of photophores along its flank, faint until it is that fish's turn to
- * signal: then they blink a few times. `turn` (radians) is the fish's place in the shoal, so the
- * call passes round it.
+ * A fish carries a row of photophores along its lateral line and a paler row low on the belly,
+ * faint until it is that fish's turn to signal. Then a pulse runs from its gills to its tail
+ * and each photophore lights as the pulse reaches it, and the trailing edge of the tail takes
+ * the last of it. The call passes round the shoal, each shoal on its own period; a vehicle
+ * close by sets the whole shoal flickering head to tail.
  */
-export function shoalGlow(color: N, tailward: N, turn: N): N {
-  const row = smoothstep(0.75, 0.98, unit(sin(tailward.mul(TAU * 6))))
-  const call = smoothstep(0.86, 0.97, unit(sin(time.mul(0.55).add(turn))))
-  const blink = unit(sin(time.mul(8).add(turn.mul(3))))
-  const light = row.mul(still(call.mul(blink.mul(blink).mul(0.9).add(0.5)), 0.1).add(0.12)).add(0.03)
-  return color.mul(light).mul(nightVisNode).mul(nightBloomNode)
+export function shoalGlow(o: ShoalInputs): N {
+  const body = float(1).sub(o.fin)
+  // Two rows of small round lights: one on the lateral line, one low on the belly.
+  const spot = smoothstep(0.55, 0.95, unit(sin(o.tailward.mul(TAU * 9))))
+  const flank = fall(0.05, 0.22, abs(o.height.add(0.08))).mul(smoothstep(0.1, 0.2, o.tailward)).mul(fall(0.68, 0.8, o.tailward))
+  const keel = fall(0.06, 0.2, abs(o.height.add(0.72))).mul(smoothstep(0.2, 0.3, o.tailward)).mul(fall(0.55, 0.68, o.tailward)).mul(0.55)
+  const organs = spot.mul(flank.add(keel)).mul(body)
+  // The call: about one fish in seven is signalling at a time, and its pulse takes a second
+  // and a half to run its length.
+  const own = hash1(o.turn.mul(0.159))
+  const clock = time.mul(own.mul(0.25).add(0.4)).add(o.turn)
+  const calling = smoothstep(0.82, 0.96, unit(sin(clock)))
+  const run = front(o.tailward, fract(clock.mul(0.75)).mul(1.5).sub(0.2), 0.3)
+  const signal = still(calling.mul(run.mul(1.5).add(0.25)), 0.1)
+  // The fins are glass: only the last of the pulse shows, along the tail's trailing edge.
+  const edge = o.fin.mul(smoothstep(0.86, 1.0, o.tailward)).mul(signal.mul(0.5).add(0.03))
+  const light = organs.mul(signal.add(0.1)).add(edge).add(body.mul(0.012))
+  const ownLight = o.color.mul(light).mul(nightVisNode)
+  if (!o.flare) return ownLight.mul(nightBloomNode)
+  const woken = stirredColor(o.color).mul(stirred(o.flare, o.tailward, own)).mul(organs.mul(1.4).add(o.fin.mul(0.06)))
+  return ownLight.add(woken).mul(nightBloomNode)
 }
 
 // ---------------------------------------------------------------------------------------

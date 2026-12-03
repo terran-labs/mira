@@ -5,7 +5,7 @@
  *
  *   0 Starship hull   lost-fleet fuselage sheared in two; the rear half is an open drive-through tunnel
  *   1 Ring gate       ancient alien monolith gate tuned to the biome, giving a gentle current boost
- *   2 Beacon tower    lost-fleet coastal/abyssal signal tower on a braced plinth with Fresnel lamp
+ *   2 Beacon tower    lost-fleet abyssal signal tower on a braced plinth with Fresnel lamp
  *   3 Hull ribs       lost-fleet sister hull ribs forming a wide-open drivable nave
  *   4 Sunken colonnade carved biome-stone colonnade archway with inlaid glyph lintels
  *   5 Deep observatory elevated tripod research dome with glowing panoramic viewport
@@ -80,10 +80,8 @@ export function biomeSunkenKinds(look: number): readonly number[] {
   if (look === 2 || look === 4) return [5, 2, 1, 0, 4]
   return [5, 6, 0, 1, 2]
 }
-/** Water kept over the top of every submerged structure, metres. */
+/** Water kept over the top of every structure, metres. None breaks the surface (#228). */
 export const SUNKEN_HEADROOM = 2.5
-/** Minimum crown height above sea level for the single breaching coastal landmark, metres. */
-export const SUNKEN_BREACH_MIN = 2.5
 /** Map marker colour for creators (Minimap 'landmark'): sea cyan against the monument's gold. */
 export const SUNKEN_MARKER_COLOR = '#5fe3ff'
 
@@ -97,8 +95,6 @@ export interface SunkenSite {
   kind: number
   /** World biome `terrain.look` (0..8), used to style ancient alien gates. */
   look: number
-  /** True for the single shallow-shelf coastal landmark whose crown breaks above the sea. */
-  breaching: boolean
   /** Footprint radius, metres, scale applied. */
   radius: number
   scale: number
@@ -112,9 +108,10 @@ const TAU = Math.PI * 2
 const layouts = new WeakMap<TerrainData, Map<number, SunkenSite[]>>()
 
 /**
- * Where this world's sunken structures lie for a sea level: deterministic, one coastal landmark
- * breaching the surface on a shallow shelf plus submerged fleet wrecks and alien gates spread a
- * fifth of the world apart. One of each design appears before any repeats. Dry worlds get none.
+ * Where this world's sunken structures lie for a sea level: deterministic, fleet wrecks and
+ * alien gates spread a fifth of the world apart, every one whole under the sea with
+ * `SUNKEN_HEADROOM` of water over its top. One of each design appears before any repeats. Dry
+ * worlds get none.
  */
 export function buildSunkenLayout(data: TerrainData, sea: number): readonly SunkenSite[] {
   if (data.settings.dry > 0 || !Number.isFinite(sea)) return []
@@ -140,7 +137,6 @@ export function buildSunkenLayout(data: TerrainData, sea: number): readonly Sunk
   const grid = 36
   interface Candidate { x: number; y: number; z: number; depth: number; ny: number; tie: number }
   const deep: Candidate[] = []
-  const coastal: Candidate[] = []
   for (let gz = 0; gz < grid; gz++) {
     for (let gx = 0; gx < grid; gx++) {
       const x = wrapCoord(-half + ((gx + next()) / grid) * size, size)
@@ -149,7 +145,6 @@ export function buildSunkenLayout(data: TerrainData, sea: number): readonly Sunk
       const y = s.heightAt(x, z)
       const depth = sea - y
       const ny = s.normalAt(x, z, n).y
-      if (depth >= 6.0 && depth <= 21.5 && ny >= 0.85) coastal.push({ x, y, z, depth, ny, tie })
       if (depth >= 12 && ny >= 0.9) deep.push({ x, y, z, depth, ny, tie })
     }
   }
@@ -181,47 +176,8 @@ export function buildSunkenLayout(data: TerrainData, sea: number): readonly Sunk
   const spacing = size * 0.18
   const sites: SunkenSite[] = []
 
-  // Slot 0: one coastal landmark whose submerged base sits on a shallow shelf while its crown breaks above sea.
-  let coastalKind = -1
-  for (const candKind of [SUNKEN_KIND.beacon, SUNKEN_KIND.starship, SUNKEN_KIND.ringGate]) {
-    const H = SUNKEN_KIND_HEIGHT[candKind]
-    let best: SunkenSite | null = null
-    let bestScore = -Infinity
-    for (const c of coastal) {
-      const targetScale = Math.max(0.84, Math.min(1.16, (c.depth + 7.5) / H))
-      const topAboveSea = targetScale * H - c.depth
-      if (topAboveSea < SUNKEN_BREACH_MIN + 0.8 || topAboveSea > 15.0) continue
-      const radius = SUNKEN_KIND_RADIUS[candKind] * targetScale
-      if (!clearOfMonument(c.x, c.z, radius)) continue
-      if (!clearOfSpawns(c.x, c.z, 110, 75)) continue
-      if (!footprintLevel(c.x, c.z, c.y, radius, 3.6 + radius * 0.08, 2.5)) continue
-      const heightScore = 1 - Math.min(1, Math.abs(topAboveSea - 7.5) / 8)
-      const flatScore = (c.ny - 0.85) * 4
-      const score = heightScore * 3 + flatScore + c.tie * 0.6
-      if (score <= bestScore) continue
-      const turn = unit01(hash2(99, 5, seed)) * TAU
-      bestScore = score
-      best = {
-        x: c.x, y: c.y, z: c.z,
-        dirX: Math.sin(turn), dirZ: Math.cos(turn),
-        kind: candKind, look, breaching: true, radius, scale: targetScale,
-        seed: hash2(99, 7, seed) >>> 0,
-      }
-    }
-    if (best) {
-      sites.push(best)
-      coastalKind = candKind
-      break
-    }
-  }
-
-  const deepOrder = coastalKind >= 0
-    ? [...order.filter(k => k !== coastalKind), coastalKind]
-    : order
-
-  const slotsLeft = want - sites.length
-  for (let slot = 0; slot < slotsLeft; slot++) {
-    const kind = deepOrder[slot % deepOrder.length]
+  for (let slot = 0; slot < want; slot++) {
+    const kind = order[slot % order.length]
     const wish = 0.9 + 0.25 * unit01(hash2(slot, 3, seed))
     let best: SunkenSite | null = null
     let bestScore = -Infinity
@@ -242,7 +198,7 @@ export function buildSunkenLayout(data: TerrainData, sea: number): readonly Sunk
       best = {
         x: c.x, y: c.y, z: c.z,
         dirX: Math.sin(turn), dirZ: Math.cos(turn),
-        kind, look, breaching: false, radius, scale,
+        kind, look, radius, scale,
         seed: hash2(slot, 7, seed) >>> 0,
       }
     }
@@ -263,7 +219,6 @@ type Dice = ReturnType<typeof dice>
 
 interface ShapeContext {
   look: number
-  breaching: boolean
 }
 
 /** Hull plating: lost-fleet alloy panels with weathered gloss variation. */
@@ -518,7 +473,7 @@ function ringGate(b: SolidBuilder, d: Dice, _salt: number, ctx: ShapeContext): v
 /**
  * 2 Beacon tower (Lost Fleet). Stepped braced plinth with 4 buttress ribs, weathered ceramic &
  * vermilion tower shaft, 6-post lantern gallery (1 broken), bright amber Fresnel beacon, and
- * toppled parabolic dish. Serves as coastal breaching landmark or abyssal guide.
+ * toppled parabolic dish. An abyssal guide.
  */
 function beacon(b: SolidBuilder, d: Dice, salt: number, ctx: ShapeContext): void {
   const steps: LathePoint[] = [
@@ -532,7 +487,7 @@ function beacon(b: SolidBuilder, d: Dice, salt: number, ctx: ShapeContext): void
   for (let i = 0; i < 6; i += 2) b.hull([...ringPoints(plinth[i], 8, 1, Math.PI / 8), ...ringPoints(plinth[i + 1], 8, 1, Math.PI / 8)])
 
   const leanTo = d.f(0, TAU)
-  const lean = ctx.breaching ? d.f(0.06, 0.13) : d.f(0.15, 0.25)
+  const lean = d.f(0.15, 0.25)
   const axis = unit([Math.cos(leanTo) * Math.sin(lean), Math.cos(lean), Math.sin(leanTo) * Math.sin(lean)])
   const f = frameFor(axis, [0, 0, 1])
   const foot: V3 = [0, 2.2, 0]
@@ -862,11 +817,10 @@ const SUNKEN_BUILDERS: readonly ((b: SolidBuilder, d: Dice, salt: number, ctx: S
 ]
 
 /** The structure at `site`, in local metres before its scale. The same seed gives the same wreck. */
-export function buildSunkenShape(site: Pick<SunkenSite, 'kind' | 'seed'> & Partial<Pick<SunkenSite, 'look' | 'breaching'>>): SolidMesh {
+export function buildSunkenShape(site: Pick<SunkenSite, 'kind' | 'seed'> & Partial<Pick<SunkenSite, 'look'>>): SolidMesh {
   const k = Math.max(0, Math.min(SUNKEN_KIND_COUNT - 1, site.kind | 0))
   const ctx: ShapeContext = {
     look: Math.max(0, Math.min(8, Math.round(site.look ?? 3))),
-    breaching: !!site.breaching,
   }
   const b = new SolidBuilder()
   SUNKEN_BUILDERS[k](b, dice(hash2(k, 101, site.seed >>> 0)), site.seed >>> 0, ctx)

@@ -7,10 +7,14 @@
  *   - mantas: a broad wing that undulates from root to tip as it circles a trench, its edges and
  *     fin rays veined with light.
  *
- * By day they are faint, glassy shapes in the deep. From dusk they glow. A vehicle's headlight
- * beam sweeping over one, or its wake passing close, makes it flare and then fade, and creatures
- * drift out of a hull's way so nothing swims through a vehicle. They are drawn only: they push
- * nothing, and nothing here moves a vehicle.
+ * By day they are faint, glassy shapes in the deep. From dusk they glow, but dimly: each rests
+ * on a faint light and only now and then sends a pulse through its body, crown to canals to
+ * margin to arms to the nodes of its tentacles, every creature on a period of its own, so a
+ * swarm plays out of step like a chorus (#188). A vehicle's headlight beam sweeping over one,
+ * its wake passing close, its hull brushing by or simply resting beside it sets those pulses
+ * running one after another, and then they ease. Creatures drift out of a hull's way so nothing
+ * swims through a vehicle. They are drawn only: they push nothing, and nothing here moves a
+ * vehicle.
  *
  * Nothing is shipped: both shapes are a few hundred generated vertices and their looks are node
  * shaders. Where the creatures live is a pure function of the world: the tile is cut into cells
@@ -25,6 +29,9 @@
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cos, float, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3 } from 'three/tsl'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Node = any
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
@@ -54,6 +61,16 @@ export interface FaunaStimulus {
   beam: number
   /** Metres from its centre that its hull reaches. */
   radius: number
+  /**
+   * 0..1: how much its being there wakes a creature it rests beside or brushes. 1 when left out.
+   * The camera's own stand-in is 0: nothing lights up for the lens.
+   */
+  presence?: number
+  /**
+   * 0..1: a flash at this point that wakes what is within `FLASH_REACH` of it, for a thing that
+   * is not a hull: a laser or a plasma bolt landing in the water. 0 when left out.
+   */
+  flash?: number
 }
 
 /** Largest batches. Counts in view stay well under these at the default density. */
@@ -84,6 +101,12 @@ export const LENS_CLEAR = 2
 export const JELLY_BODY = { drop: 1.3, radius: 2.2 }
 /** Extra metres round a hull within which a creature starts to drift aside. */
 const AVOID_MARGIN = 3
+/** Metres of open water between a hull and a creature at which the hull's presence starts to wake it. */
+const PRESENCE_REACH = 4
+/** How brightly a hull resting at the edge of that reach wakes a creature; a brush against it is 1. */
+const PRESENCE_GLOW = 0.3
+/** Metres a flash carries. */
+const FLASH_REACH = 14
 
 const HUES: readonly (readonly [number, number, number])[] = [
   [0.16, 0.82, 1.0], // cyan
@@ -184,9 +207,11 @@ export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: numb
 export interface FaunaResponse { flare: number; x: number; y: number; z: number }
 /**
  * What one vehicle does to a creature of `radius` at (px, py, pz): how brightly it flares
- * (0..1, the stronger of the wake and the beam) and which way it is pushed aside, in metres.
- * The wake is the stretch the vehicle has just travelled, stronger the faster it moves. The
- * beam is a cone along its forward, fading with distance.
+ * (0..1, the strongest of the wake, the beam, the hull's nearness and a flash) and which way it
+ * is pushed aside, in metres. The wake is the stretch the vehicle has just travelled, stronger
+ * the faster it moves. The beam is a cone along its forward, fading with distance. Nearness
+ * needs no speed: a hull parked within a few metres wakes a creature faintly, and one that
+ * brushes it wakes it fully.
  */
 export function stimulusResponse(px: number, py: number, pz: number, radius: number, s: FaunaStimulus, out: FaunaResponse): FaunaResponse {
   const dx = px - s.x, dy = py - s.y, dz = pz - s.z, d = Math.hypot(dx, dy, dz)
@@ -202,7 +227,11 @@ export function stimulusResponse(px: number, py: number, pz: number, radius: num
     const cone = Math.max(0, Math.min(1, (c - BEAM_OUTER) / (BEAM_INNER - BEAM_OUTER)))
     beam = s.beam * cone * cone * (3 - 2 * cone) * (1 - d / BEAM_REACH)
   }
-  out.flare = Math.min(1, Math.max(wake, beam))
+  // The gap of open water between the hull and the creature: 0 is a brush.
+  const close = Math.max(0, Math.min(1, 1 - (d - s.radius - radius) / PRESENCE_REACH))
+  const touch = (s.presence ?? 1) * close * (PRESENCE_GLOW + (1 - PRESENCE_GLOW) * close * close)
+  const flash = s.flash ? s.flash * Math.max(0, 1 - d / FLASH_REACH) : 0
+  out.flare = Math.min(1, Math.max(wake, beam, touch, flash))
   // Aside from where the hull will be in a moment, so a creature starts to move before it arrives.
   const hx = px - (s.x + s.vx * 0.35), hy = py - (s.y + s.vy * 0.35), hz = pz - (s.z + s.vz * 0.35)
   const r = Math.hypot(hx, hy, hz), keep = s.radius + radius + AVOID_MARGIN
@@ -470,7 +499,7 @@ export class AbyssalFauna {
   /** The still water's height near the camera, kept from the last place it stood over water. */
   private level = 0
   private readonly stimuli: FaunaStimulus[] = []
-  private readonly lens: FaunaStimulus = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fx: 0, fy: 0, fz: -1, beam: 0, radius: LENS_CLEAR }
+  private readonly lens: FaunaStimulus = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fx: 0, fy: 0, fz: -1, beam: 0, radius: LENS_CLEAR, presence: 0 }
   private sinceKey = 0
 
   constructor(private readonly scene: T.Scene, private readonly terrain: FaunaTerrain, private readonly camera: T.Camera) {
@@ -483,11 +512,19 @@ export class AbyssalFauna {
     const night = smoothstep(float(0.65), float(0.08), liquidDaylightNode)
     const at = attribute('faunaAt', 'vec4'), pose = attribute('faunaPose', 'vec4'), tint = attribute('faunaTint', 'vec4'), part = attribute('faunaPart', 'vec4')
     const hue = tint.xyz, flare = pose.w, phase = pose.z.mul(Math.PI * 2)
+    // Two numbers that are the creature's own (0..1), for its tempo and for how often it pulses.
+    const own1 = pose.z.mul(7.13).add(0.17).fract(), own2 = pose.z.mul(13.7).add(0.61).fract()
+    /** A front at `at` moving along `x`: brightest at the front, with a tail fading behind it. */
+    const front = (x: Node, at: Node, tail: number): Node => {
+      const fade = smoothstep(at.sub(tail), at, x)
+      return float(1).sub(smoothstep(at, at.add(0.06), x)).mul(fade).mul(fade)
+    }
     // A second colour a step round the wheel, for gradients along a tentacle or a wing.
     const hue2 = vec3(hue.z.mul(0.6).add(hue.x.mul(0.45)), hue.x.mul(0.3).add(hue.y.mul(0.5)), hue.y.mul(0.35).add(hue.z.mul(0.75)))
-    // Faint by day, alive from dusk, and brighter for a moment when a beam or a wake finds it.
-    // The eye's exposure opens up in the dark, so a little light goes a long way.
-    const emission = glow.mul(night.mul(0.9).add(0.1)).mul(flare.mul(1.5).add(1)).mul(0.55)
+    // Faint by day, alive from dusk. The eye's exposure opens up in the dark, so a little light
+    // goes a long way. What a beam or a wake adds is pulses through the body (below), and only
+    // a little brightness all over.
+    const emission = glow.mul(night.mul(0.9).add(0.1)).mul(flare.mul(0.35).add(1)).mul(0.55)
     const lit = liquidDaylightNode.mul(0.9).add(0.04)
     const view = cameraPosition.sub(positionWorld).normalize()
     // The water's own fog would put out a light at the distance it hides a rock. A thing that
@@ -505,9 +542,10 @@ export class AbyssalFauna {
     const seen = through.mul(wet.add(float(1).sub(wet).mul(level.sub(positionWorld.y).max(0).div(-4.5).exp().mul(0.7))))
     const material = () => { const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide }); m.fog = false; return m }
 
-    // Jellies. The bell snaps shut and eases open: the skewed sine spends longer relaxing.
+    // Jellies. The bell snaps shut and eases open: the skewed sine spends longer relaxing. Each
+    // keeps its own tempo.
     {
-      const m = material(), along = part.x, isRibbon = part.z, beat = time.mul(1.55).add(phase)
+      const m = material(), along = part.x, isRibbon = part.z, beat = time.mul(own1.mul(0.7).add(1.15)).add(phase)
       const squeeze = sin(beat.add(sin(beat).mul(0.7))).mul(0.5).add(0.5)
       const radial = positionLocal.xz.div(positionLocal.xz.length().max(1e-4))
       // The rim closes most; the crown lifts as the water is driven out below.
@@ -523,21 +561,45 @@ export class AbyssalFauna {
       const xz = bellXZ.mul(float(1).sub(isRibbon)).add(ribbonXZ.mul(isRibbon))
       const y = bellY.mul(float(1).sub(isRibbon)).add(ribbonY.mul(isRibbon)).add(squeeze.sub(0.5).mul(0.22))
       m.positionNode = vec3(at.x.add(xz.x.mul(at.w)), at.y.add(y.mul(at.w)), at.z.add(xz.y.mul(at.w)))
-      // The bell: a glassy film that thickens where the eye grazes it, eight canals down it
-      // and a bright margin, with a band of light running from the crown to the rim.
+
+      // The pulse. Where a point is on the way light travels through the body, 0..1: down the
+      // bell from the crown (0) to the margin (0.4), then out along the oral arms under the
+      // crown (0.42..0.7) and down the tentacles from the rim (0.45..1).
+      const isArm = float(1).sub(smoothstep(float(0.4), float(0.7), part.w)).mul(isRibbon)
+      const path = along.mul(0.4).mul(float(1).sub(isRibbon))
+        .add(along.mul(0.55).add(0.45).mul(isRibbon.sub(isArm)))
+        .add(along.mul(0.28).add(0.42).mul(isArm))
+      // Every 9 to 20 seconds, the jelly's own period, a front leaves the crown and takes
+      // about three and a half seconds to reach the tips. Between pulses it rests.
+      const period = own2.mul(0.06).add(0.05)
+      const own = front(path, time.mul(period).add(pose.z.mul(5.3)).fract().div(period.mul(3.5)), 0.4)
+      // Woken, it pulses again and again, a front every second and a half, as strongly as it is woken.
+      const woken = front(path, time.mul(0.65).add(pose.z.mul(3.1)).fract().mul(1.5).sub(0.2), 0.45).mul(flare)
+      const pulse = own.max(woken)
+      // Warmer and paler where the pulse is passing.
+      const lit1 = hue.add(hue2.mul(0.5).add(0.1).sub(hue.mul(0.35)).mul(pulse.mul(0.6)))
+
+      // The bell: a glassy film that thickens where the eye grazes it, eight canals down it and
+      // a margin, all faint at rest. The pulse lights the crown, runs down the canals and
+      // flashes round the margin as it arrives there.
       const graze = float(1).sub(attribute('normal', 'vec3').dot(view).abs()), rim = graze.mul(graze)
       const canal = smoothstep(float(0.78), float(1), sin(part.y.mul(Math.PI * 16)).abs())
       const margin = smoothstep(float(0.8), float(1), along)
       const crown = float(1).sub(smoothstep(float(0), float(0.45), along))
-      const band = sin(along.mul(7).sub(time.mul(2.2)).add(phase)).mul(0.5).add(0.5), run = band.mul(band).mul(band)
       // The whole dome holds a little light, like a lantern's paper.
-      const bellGlow = hue.mul(rim.mul(0.3).add(canal.mul(run.mul(0.7).add(0.2))).add(margin.mul(0.6)).add(0.14)).add(hue2.mul(crown.mul(0.35)))
+      const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(pulse.mul(0.95).add(0.06))).add(margin.mul(pulse.mul(0.95).add(0.16))).add(0.045))
+        .add(hue2.mul(crown.mul(pulse.mul(0.55).add(0.1))))
       const bellAlpha = rim.mul(0.4).add(canal.mul(0.2)).add(margin.mul(0.3)).add(0.12)
-      // A ribbon: the same band, sliding from the first colour to the second toward its tip.
+      // A ribbon slides from the first colour to the second toward its tip. The broad arms
+      // light a frilled segment at a time; a tentacle is a faint thread strung with nodes, and
+      // each node lights as the pulse reaches it.
       const tip = float(1).sub(smoothstep(float(0.7), float(1), along))
-      // The broad arms under the crown are dimmer than the thin tentacles from the rim.
-      const ribbonGlow = hue.mul(float(1).sub(along)).add(hue2.mul(along)).mul(run.mul(1.1).add(0.15)).mul(tip).mul(part.w.mul(0.6).add(0.4))
-      const ribbonAlpha = run.mul(0.5).add(0.3).mul(tip)
+      const segment = sin(along.mul(Math.PI * 5).add(part.y.mul(9))).mul(0.5).add(0.5)
+      const node = smoothstep(float(0.5), float(0.95), sin(along.mul(Math.PI * 14).add(part.y.mul(40))).mul(0.5).add(0.5))
+      const armLight = segment.mul(0.5).add(0.5).mul(pulse.mul(0.75).add(0.07))
+      const threadLight = node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035)
+      const ribbonGlow = lit1.mul(float(1).sub(along)).add(hue2.mul(along)).mul(armLight.mul(isArm).add(threadLight.mul(isRibbon.sub(isArm)))).mul(tip)
+      const ribbonAlpha = pulse.mul(0.4).add(node.mul(0.15)).add(0.28).mul(tip)
       const shine = bellGlow.mul(float(1).sub(isRibbon)).add(ribbonGlow.mul(isRibbon)).mul(emission)
       const film = bellAlpha.mul(float(1).sub(isRibbon)).add(ribbonAlpha.mul(isRibbon))
       m.colorNode = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).add(shine.min(1.1)).mul(close)
@@ -546,9 +608,10 @@ export class AbyssalFauna {
       this.jellies = batch(jellyShape(), JELLY_CAPACITY, m, 'abyssal-jellies')
     }
 
-    // Mantas. A wave runs out each wing from the spine, later and larger toward the tip.
+    // Mantas. A wave runs out each wing from the spine, later and larger toward the tip, each
+    // manta at its own tempo.
     {
-      const m = material(), span = part.x, chord = part.y, isTail = part.z, inside = part.w, beat = time.mul(1.7).add(phase)
+      const m = material(), span = part.x, chord = part.y, isTail = part.z, inside = part.w, beat = time.mul(own1.mul(0.5).add(1.45)).add(phase)
       const flap = sin(beat.sub(span.mul(1.9)).add(chord.mul(0.6))).mul(span.mul(span)).mul(0.42).add(span.mul(0.05))
       const whip = sin(beat.mul(0.6).sub(chord.mul(2.5))).mul(chord).mul(0.12).mul(isTail)
       // The body counters the wings: it sinks as they rise.
@@ -565,7 +628,11 @@ export class AbyssalFauna {
       // Light along the outline and down five fin rays, pulsing from the spine to the tips.
       const edge = float(1).sub(smoothstep(float(0), float(0.16), inside)).mul(float(1).sub(isTail.mul(0.65)))
       const ray = float(1).sub(smoothstep(float(0.02), float(0.09), chord.mul(5).fract().sub(0.5).abs())).mul(smoothstep(float(0.1), float(0.35), span)).mul(float(1).sub(isTail))
-      const pulse = sin(span.add(chord.mul(isTail)).mul(6).sub(time.mul(2.4)).add(phase)).mul(0.5).add(0.5), run = pulse.mul(pulse)
+      // The pulses keep the manta's own tempo, and swell and sink on a slow period that is its
+      // own too (30 to 50 seconds): half strength between swells, full at the top of one or woken.
+      const tide = sin(time.mul(own2.mul(0.08).add(0.13)).add(pose.z.mul(19))).mul(0.5).add(0.5)
+      const swell = tide.mul(tide).max(flare).mul(0.55).add(0.45)
+      const pulse = sin(span.add(chord.mul(isTail)).mul(6).sub(time.mul(own1.mul(0.9).add(1.7))).add(phase)).mul(0.5).add(0.5), run = pulse.mul(pulse).mul(swell)
       // And a faint wash over the whole wing, so its shape reads in the dark between pulses.
       // A flare lights the edges and rays, not the wash: a lit wing is drawn, not filled.
       const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035)).mul(float(1).sub(isTail))

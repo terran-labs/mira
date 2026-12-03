@@ -69,7 +69,7 @@ describe('seabed colliders (issue #145)', () => {
     for (const c of layout.colliders) if (byKind[c.kind].length < 4) byKind[c.kind].push(c)
     for (const kind of [
       BENTHIC_KIND.rockSpire, BENTHIC_KIND.boulderCluster, BENTHIC_KIND.tableCoral, BENTHIC_KIND.tubeCoral,
-      BENTHIC_KIND.coralArch, BENTHIC_KIND.brainCoral, BENTHIC_KIND.seaMushroom, BENTHIC_KIND.crystalCluster,
+      BENTHIC_KIND.coralArch, BENTHIC_KIND.brainCoral, BENTHIC_KIND.crystalCluster,
       BENTHIC_KIND.hydroChimney,
     ]) {
       expect(byKind[kind].length, `kind ${kind} has solid instances`).toBeGreaterThan(0)

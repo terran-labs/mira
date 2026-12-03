@@ -63,6 +63,15 @@ export class Monument implements System {
   private readonly clock = uniform(0)
   private readonly effect = uniform(1)
   private readonly fxColor = uniform(new THREE.Color(0x48e8d8))
+  // Where the motes play (#225): 0 a column rising over the courtyard, 1 inside a ring's
+  // opening, given by its centre, the two unit vectors of its plane, its normal and its radius,
+  // all in the landmark's group. Uniforms, so a change of design builds no shader.
+  private readonly ringMode = uniform(0)
+  private readonly ringCentre = uniform(new THREE.Vector3())
+  private readonly ringU = uniform(new THREE.Vector3(1, 0, 0))
+  private readonly ringV = uniform(new THREE.Vector3(0, 1, 0))
+  private readonly ringN = uniform(new THREE.Vector3(0, 0, 1))
+  private readonly ringRadius = uniform(10)
   private readonly fxMaterial: THREE.SpriteNodeMaterial
   private solidMesh: THREE.Mesh | null = null
   private fxMesh: THREE.Mesh | null = null
@@ -121,12 +130,24 @@ export class Monument implements System {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
-    fxMat.positionNode = vec3(angle.cos().mul(rad), rise, angle.sin().mul(rad))
-    const sz = float(0.55).add(mSeed.z.mul(0.65))
+    const column = vec3(angle.cos().mul(rad), rise, angle.sin().mul(rad))
+    // In a ring the motes stay in its opening: each circles the centre at its own distance and
+    // pace, some one way and some the other, wavering as it goes and drifting a little through
+    // the plane, so the light inside the ring dances and nothing rises through it.
+    const way = mSeed.x.sub(0.5).sign()
+    const turn = mSeed.y.mul(Math.PI * 2).add(this.clock.mul(mSeed.x.mul(0.22).add(0.16)).mul(way)).add(sin(this.clock.mul(0.41).add(mSeed.z.mul(17))).mul(0.5))
+    const reach = this.ringRadius.mul(mSeed.z.sqrt().mul(0.66).add(0.16)).mul(sin(this.clock.mul(0.6).add(mSeed.x.mul(23))).mul(0.08).add(1))
+    const inRing = this.ringCentre.add(this.ringU.mul(turn.cos().mul(reach))).add(this.ringV.mul(turn.sin().mul(reach)))
+      .add(this.ringN.mul(sin(this.clock.mul(0.5).add(mSeed.y.mul(31))).mul(0.55)))
+    fxMat.positionNode = mix(column, inRing, this.ringMode)
+    // Broad and faint in a ring, so the motes run together into one soft light.
+    const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode))
     fxMat.scaleNode = vec2(sz, sz)
     const disc = float(1).sub(smoothstep(0.05, 0.5, uv().sub(0.5).length()))
     const fade = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age)))
-    fxMat.opacityNode = disc.mul(disc).mul(fade).mul(0.42).mul(this.effect)
+    // The foot of a ring is buried: its light fades out before the ground.
+    const clear = mix(float(1), smoothstep(0.3, 2.4, inRing.y).mul(0.5), this.ringMode).toVarying('vMoteClear')
+    fxMat.opacityNode = disc.mul(disc).mul(fade).mul(0.42).mul(clear).mul(this.effect)
     fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
     applyCurve(fxMat)
     this.fxMaterial = fxMat
@@ -266,6 +287,19 @@ export class Monument implements System {
         return (this.sampler.heightAt(m.x + x * cosY + z * sinY, m.z - x * sinY + z * cosY) - m.y) / m.scale
       })
       this.height = shape.height
+      // The fx mesh is not turned with the structure, so the opening is turned here.
+      const ap = shape.aperture
+      this.ringMode.value = ap ? 1 : 0
+      if (ap) {
+        const turned = (v: readonly [number, number, number], out: THREE.Vector3): THREE.Vector3 =>
+          out.set(v[0] * cosY + v[2] * sinY, v[1], -v[0] * sinY + v[2] * cosY)
+        turned(ap.c, this.ringCentre.value)
+        turned(ap.u, this.ringU.value)
+        turned(ap.v, this.ringV.value)
+        this.ringN.value.crossVectors(this.ringU.value, this.ringV.value)
+        // Inside the opening with room to spare for the widest mote.
+        this.ringRadius.value = Math.max(1, ap.r - 1.6)
+      }
       const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, m), this.solidMaterial)
       mesh.castShadow = true
       mesh.receiveShadow = true
@@ -274,7 +308,7 @@ export class Monument implements System {
       this.mainGroup.add(mesh)
       this.solidMesh = mesh
 
-      // Subtle resonance motes floating through the portal/courtyard (28 sprites, 1 draw).
+      // Subtle resonance motes (28 sprites, 1 draw): rising over a courtyard, or dancing inside a ring.
       const count = 28
       const seeds = new Float32Array(count * 3)
       const radii = new Float32Array(count)
