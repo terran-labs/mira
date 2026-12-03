@@ -43,7 +43,7 @@ import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } f
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
-import { bodyOf, Galaxy, GALAXY_MAX, orbitLayout, PLANET_SPIN_RATE, pickLobbyTarget, planetSolarHour, worldSpinAt, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
+import { Galaxy, GALAXY_MAX, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
 import { CAPTION_INSET, captionClearance, captionKey, captionLayout, captionOptions, preferPrevious, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
@@ -68,7 +68,7 @@ import { camDistance, camFov, camHeight, camOffset } from '../core/ChaseCamera'
 import { arrivalPath } from '../core/arrival'
 import { applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, planetById, randomSeed } from '../world/planets'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
-import { currentHour, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
+import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
 import { InviteView, inviteUrl } from './InviteView'
 import { Scoreboard, parseScoreRow, type PlayerRoster, type SessionPlayer } from './Scoreboard'
 import { markedText } from './playerMarks'
@@ -2975,21 +2975,9 @@ export class Shell implements System {
   private applyGalaxyTime(timeOfDay: number): void {
     if (Number.isFinite(timeOfDay)) params.set('sun.timeOfDay', timeOfDay, 'preset')
   }
-  /** Local solar hour on `galaxyId` from the lobby planet's physical orientation toward the sun. */
+  /** Local solar hour on `galaxyId` from the synced lobby globe or UTC solar clock. */
   private lobbySolarHour(galaxyId: string): number {
-    const fromGalaxy = this.galaxy?.solarHour(galaxyId)
-    if (typeof fromGalaxy === 'number' && Number.isFinite(fromGalaxy)) return fromGalaxy
-    const recipe = galaxyId.split('~')[0]
-    let index = this.galaxyWorlds.findIndex(w => w.id === galaxyId)
-    if (index < 0) index = this.galaxyWorlds.findIndex(w => w.id === recipe || w.recipe === recipe)
-    if (index >= 0) {
-      const place = orbitLayout(this.galaxyWorlds.map(bodyOf), 0)[index]
-      if (place) {
-        const spinBase = ((Date.now() / 1000) * PLANET_SPIN_RATE) % (Math.PI * 2)
-        return planetSolarHour(place.position, worldSpinAt(index, 0, spinBase))
-      }
-    }
-    return 7.5 + Math.random() * 9
+    return this.galaxy?.solarHour(galaxyId) ?? utcSolarHour(galaxyId, dayNow())
   }
   private labelCaption(chip: HTMLButtonElement, text: { name: string; biome: string }): void {
     const key = this.galaxyWorldKeys.get(chip.dataset.world!)
