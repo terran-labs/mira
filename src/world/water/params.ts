@@ -157,15 +157,25 @@ export const waterSunPath = defineParam({
 export const waterSeabedLife = defineParam({
   id: 'water.seabedLife', label: 'Seabed kelp, seaweeds, and fish', group: 'Water', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
 })
-/** Bioluminescence strength of alien kelp float bladders and exotic seaweed tips (client uniform). */
+/** Brightness of the veins and droplets of kelp, seaweed, plumes, sea mushrooms, grass tips and fish (client uniform). */
 export const waterKelpGlow = defineParam({
   id: 'water.kelpGlow', label: 'Alien kelp and seaweed glow', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
 })
-/** Traveling wave pulses and artistic cuttlefish strobe ripples across undersea bioluminescence (client uniform). */
+/**
+ * How much undersea light moves: mushrooms breathing, polyps opening, ripples running a coral
+ * colony, pulses climbing a kelp vein. 0 holds every glow steady (client uniform).
+ */
 export const waterBioPulse = defineParam({
-  id: 'water.bioPulse', label: 'Bioluminescent wave pulses', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
+  id: 'water.bioPulse', label: 'Bioluminescence motion', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
 })
 /** Nighttime bioluminescent bloom boost visible after dusk and underwater at night (client uniform). */
 export const waterNightGlow = defineParam({
   id: 'water.nightGlow', label: 'Night underwater bloom', group: 'Water', scope: 'client', default: 1.25, min: 0, max: 2.5, step: 0.05,
+})
+/**
+ * Light stirred up by a vehicle moving under water: the life it passes flares and the flare
+ * lingers along its path. 0 turns it off; a parked vehicle stirs nothing (client).
+ */
+export const waterBioWake = defineParam({
+  id: 'water.bioWake', label: 'Glow stirred by vehicles', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
 })

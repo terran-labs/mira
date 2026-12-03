@@ -1,12 +1,16 @@
 /**
  * Draws the deep seabed's rock and coral formations (`buildBenthicLayout`) as an 8x8
- * instanced patch grid with 2 opaque materials, and gives the solid ones (spires, arches,
+ * instanced patch grid with 4 opaque materials (rock, and one for each kind of living light:
+ * polyp corals, mushrooms, minerals; see bioGlow.ts), and gives the solid ones (spires, arches,
  * the larger boulders, tables, tube stands and domes) convex colliders wrapped round the
  * same rings their skin is drawn on. The shapes are built at run time by reefShapes.ts from
  * the world's seed: no models, no bitmaps.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, mx_noise_float, positionLocal, positionWorld, vec3 } from 'three/tsl'
+import {
+  attribute, cameraPosition, float, instanceIndex, mx_noise_float, normalView, normalWorld, positionGeometry, positionLocal, positionViewDirection,
+  positionWorld, smoothstep, vec2, vec3,
+} from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel } from '../../core/quality'
@@ -14,24 +18,30 @@ import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
-import { bioEmissive } from './bioGlow'
+import { fungalGlow, mineralGlow, polypGlow, wakeFlare } from './bioGlow'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
 import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSolid, buildBenthicLayout, type BenthicLayout } from './benthic'
-import { buildReefShape, reefKindIsRock, type SolidMesh } from './reefShapes'
+import { buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
 
 const PATCHES = 8
 /** Share of the non-solid growth drawn at each graphics level. Solid formations always draw. */
 const QUALITY_DENSITY = [0, 0.35, 0.65, 0.85, 1.0, 1.0] as const
 
-/** Wrap a generated shape's arrays as a geometry. */
-export function solidGeometry(shape: SolidMesh): THREE.BufferGeometry {
+/** Polyps to a metre of coral. */
+const POLYP_DENSITY = 7.5
+/** Gills round a reef mushroom's cap. */
+const REEF_LAMELLAE = 34
+
+/** Wrap a generated shape's arrays as a geometry. `living` adds what the living glow reads (bioGlow.ts). */
+export function solidGeometry(shape: SolidMesh, living = false): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(shape.position, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(shape.normal, 3))
   g.setAttribute('color', new THREE.BufferAttribute(shape.color, 3))
   g.setAttribute('surf', new THREE.BufferAttribute(shape.surf, 2))
+  if (living) g.setAttribute('bio', new THREE.BufferAttribute(shape.bio, 4))
   return g
 }
 
@@ -39,14 +49,19 @@ export class BenthicReef implements System {
   private readonly group = new THREE.Group()
   private readonly rockMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.05 })
   // Every formation is a closed solid wound outward, so one side is all that is ever seen.
-  private readonly coralMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.04 })
+  private readonly polypMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.04 })
+  private readonly fungalMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.04 })
+  private readonly mineralMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.1 })
+  private readonly materials: Record<ReefFamily, THREE.MeshStandardNodeMaterial> = {
+    rock: this.rockMaterial, polyp: this.polypMaterial, fungal: this.fungalMaterial, mineral: this.mineralMaterial,
+  }
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private readonly shapes = new Map<number, SolidMesh>()
   private shapeSeed = -1
   private shapeLook = -1
   /** What is built now, kept for capture tools and diagnostics. */
   private layout: BenthicLayout | null = null
-  private patches: { mesh: THREE.InstancedMesh; fullCount: number; solidCount: number; isRock: boolean }[] = []
+  private patches: { mesh: THREE.InstancedMesh; fullCount: number; solidCount: number; family: ReefFamily }[] = []
   private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number }[] = []
   private syncX = NaN
   private syncZ = NaN
@@ -65,20 +80,33 @@ export class BenthicReef implements System {
     private readonly camera?: THREE.Camera,
   ) {
     this.group.name = 'benthic-reef'
-    // Both materials: a mottle drawn from position, so a 10 m spire is not flat paint. The
+    // Every material: a mottle drawn from position, so a 10 m spire is not flat paint. The
     // colour node multiplies the vertex and instance colours; it does not replace them.
     const mottle = mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(mx_noise_float(positionLocal.mul(6.5)).mul(0.07)).add(1)
-    this.rockMaterial.colorNode = vec3(mottle)
-    this.coralMaterial.colorNode = vec3(mottle)
-    // Coral, mushrooms, anemones, and chimneys breathe with reef-wide waves and cuttlefish strobes at night.
-    const emitBase = attribute('color', 'vec3').mul(attribute('surf', 'vec2').x).mul(3.1)
-    const travel = positionLocal.y.mul(0.55).add(positionLocal.xz.length().mul(0.45))
-    const phaseSeed = positionWorld.x.mul(0.37).add(positionWorld.z.mul(0.29))
-    this.coralMaterial.emissiveNode = bioEmissive(emitBase, float(1.0), positionWorld, travel, phaseSeed, {
-      waveFreq: 3.4, waveSpeed: 2.1, strobeFreq: 7.2, strobeSpeed: 5.0, strobeGain: 1.05,
+    for (const m of Object.values(this.materials)) m.colorNode = vec3(mottle)
+
+    // The living light (bioGlow.ts). What a vertex's `bio` means is its family's business: see
+    // `BioCoords` in reefShapes.ts.
+    const tint = attribute('color', 'vec3')
+    const glow = attribute('surf', 'vec2').x
+    const bio = attribute('bio', 'vec4')
+    // Every colony its own clock, from its place in the patch; and how stirred its water is.
+    // Both in one varying.
+    const carried = vec2(float(instanceIndex).mul(0.6180339887).fract(), wakeFlare(positionWorld)).toVarying('vReefBio')
+    const colony = carried.x, flare = carried.y
+    this.polypMaterial.emissiveNode = polypGlow({
+      color: tint.mul(1.0), mask: glow, cells: positionGeometry.mul(POLYP_DENSITY),
+      along: bio.x, organ: bio.z, colony, dots: bio.w, world: positionWorld, flare,
     })
-    applyCurve(this.rockMaterial)
-    applyCurve(this.coralMaterial)
+    this.fungalMaterial.emissiveNode = fungalGlow({
+      color: tint.mul(1.0), zone: bio.x, capX: bio.y, capZ: bio.w, phase: colony.add(bio.z).mul(Math.PI * 2),
+      spots: glow, under: float(1).sub(smoothstep(-0.3, 0.25, normalWorld.y)), lamellae: REEF_LAMELLAE, flare,
+    })
+    this.mineralMaterial.emissiveNode = mineralGlow({
+      color: tint.mul(1.1), mask: glow, world: positionWorld, sight: positionWorld.sub(cameraPosition).normalize(),
+      along: bio.x, organ: bio.z.add(colony), vent: bio.w, facing: normalView.dot(positionViewDirection),
+    })
+    for (const m of Object.values(this.materials)) applyCurve(m)
     scene.add(this.group)
     this.rebuild()
   }
@@ -98,7 +126,7 @@ export class BenthicReef implements System {
 
   private geometryFor(kind: number): THREE.BufferGeometry {
     let g = this.geometries.get(kind)
-    if (!g) this.geometries.set(kind, (g = solidGeometry(this.shapeFor(kind))))
+    if (!g) this.geometries.set(kind, (g = solidGeometry(this.shapeFor(kind), reefKindFamily(kind) !== 'rock')))
     return g
   }
 
@@ -177,13 +205,14 @@ export class BenthicReef implements System {
     buckets.forEach((list, b) => {
       if (!list.length) return
       const kindIdx = b % BENTHIC_KIND_COUNT
-      const isRock = reefKindIsRock(kindIdx)
+      const family = reefKindFamily(kindIdx)
+      const isRock = family === 'rock'
       // Solid formations first: thinning the growth for a weaker device never hides something
       // a vehicle can hit.
       const solid = (i: number): boolean => benthicSolid(kindIdx, inst[i * BENTHIC_STRIDE + 3])
       list.sort((a, c) => Number(solid(c)) - Number(solid(a)) || a - c)
       const solidCount = list.filter(solid).length
-      const mesh = new THREE.InstancedMesh(this.geometryFor(kindIdx), isRock ? this.rockMaterial : this.coralMaterial, list.length)
+      const mesh = new THREE.InstancedMesh(this.geometryFor(kindIdx), this.materials[family], list.length)
       const box = new THREE.Box3()
       list.forEach((i, slot) => {
         const x = inst[i * BENTHIC_STRIDE]
@@ -211,7 +240,7 @@ export class BenthicReef implements System {
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
       mesh.name = isRock ? 'benthic-rock' : 'benthic-coral'
-      this.patches.push({ mesh, fullCount: list.length, solidCount, isRock })
+      this.patches.push({ mesh, fullCount: list.length, solidCount, family })
       this.group.add(mesh)
     })
 
@@ -252,25 +281,20 @@ export class BenthicReef implements System {
     this.group.visible = true
     let total = 0
     for (const p of this.patches) {
-      // At least one instance a patch, so both materials are warm before a level change needs them.
+      // At least one instance a patch, so every material is warm before a level change needs it.
       p.mesh.count = Math.max(1, Math.min(p.fullCount, p.solidCount + Math.round((p.fullCount - p.solidCount) * density)))
       total += p.mesh.count
     }
     this.count = total
   }
 
+  /** One mesh of each material this world drew. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    let warmedRock = false
-    let warmedCoral = false
+    const warmed = new Set<ReefFamily>()
     for (const p of this.patches) {
-      if (p.isRock && !warmedRock) {
-        warmedRock = true
-        yield p.mesh
-      } else if (!p.isRock && !warmedCoral) {
-        warmedCoral = true
-        yield p.mesh
-      }
-      if (warmedRock && warmedCoral) break
+      if (warmed.has(p.family)) continue
+      warmed.add(p.family)
+      yield p.mesh
     }
   }
 
@@ -331,7 +355,6 @@ export class BenthicReef implements System {
     this.scene.remove(this.group)
     for (const g of this.geometries.values()) g.dispose()
     this.geometries.clear()
-    this.rockMaterial.dispose()
-    this.coralMaterial.dispose()
+    for (const m of Object.values(this.materials)) m.dispose()
   }
 }

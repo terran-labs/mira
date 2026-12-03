@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  attribute, cameraViewMatrix, cos, float, floor, max, min, mx_noise_float, normalize, positionLocal, renderGroup,
+  atan, attribute, cameraViewMatrix, cos, float, floor, max, min, mx_noise_float, normalize, positionLocal, renderGroup,
   sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
@@ -18,7 +18,7 @@ import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { waterKelpGlow, waterSeabedLife } from '../water/params'
-import { bioEmissive, nightVisNode, type BioEmissiveOptions } from './bioGlow'
+import { fungalGlow, nightBloomNode, nightVisNode, shoalGlow, stirBioWake, veinGlow, wakeFlare } from './bioGlow'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
@@ -577,8 +577,28 @@ function pushTri(
   pos.push(ax, ay, az, bx, by, bz, cx, cy, cz)
   nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz)
   col.push(ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], cc[0], cc[1], cc[2])
-  if (surf) surf.push(...sa, ...sb, ...sc)
+  if (surf) for (const s of [sa, sb, sc]) {
+    surf.push(...s)
+    // A plant's three floats get a fourth, read by its glow (`FLORA_SURF`): 0 unless given.
+    if (s.length === 3) surf.push(0)
+  }
 }
+
+/**
+ * Four floats a vertex of kelp, seaweed, plume and mushroom (`floraSurf`). The first two are
+ * every plant's: 0..1 up the plant (how far it sways) and its stalk's phase, radians. The last
+ * two are read by the plant's glow (bioGlow.ts):
+ *   kelp, seaweed, plume   how much it can glow, and -1..1 across the blade (2 on a droplet)
+ *   mushroom               its zone (`FungalInputs.zone`); a mushroom also carries `floraCap`,
+ *                          two floats: the vertex's place in its cap's plane, the stem at 0, 0
+ */
+const FLORA_SURF = 4
+type Surf3 = readonly [number, number, number]
+/** `s` at `across` its blade. */
+const acr = (s: Surf3, across: number): [number, number, number, number] => [s[0], s[1], s[2], across]
+/** A droplet (a float pod, a pearl, a spore nodule): this at its two points, the lower value round its girth. */
+const DROPLET = 2
+const DROPLET_GIRTH = 1.6
 
 function addBulbOctahedron(
   pos: number[], nor: number[], col: number[], surf: number[],
@@ -586,7 +606,9 @@ function addBulbOctahedron(
   heightNorm: number, phase: number, glowWeight = 1.0,
 ): void {
   const bulbColor: [number, number, number] = [0.9, 0.94, 0.94]
-  const bulbSurf: [number, number, number] = [heightNorm, phase, glowWeight]
+  // Brightest at its two points, dimmer round its girth (`VeinInputs.across`).
+  const bulbSurf = [heightNorm, phase, glowWeight, DROPLET] as const
+  const girthSurf = [heightNorm, phase, glowWeight, DROPLET_GIRTH] as const
   const top: [number, number, number] = [cx, cy + ry, cz]
   const bot: [number, number, number] = [cx, cy - ry, cz]
   const ring: [number, number, number][] = [
@@ -597,8 +619,8 @@ function addBulbOctahedron(
   ]
   for (let i = 0; i < 4; i++) {
     const a = ring[i], b = ring[(i + 1) % 4]
-    pushTri(pos, nor, col, surf, a[0], a[1], a[2], bulbColor, bulbSurf, b[0], b[1], b[2], bulbColor, bulbSurf, top[0], top[1], top[2], bulbColor, bulbSurf)
-    pushTri(pos, nor, col, surf, b[0], b[1], b[2], bulbColor, bulbSurf, a[0], a[1], a[2], bulbColor, bulbSurf, bot[0], bot[1], bot[2], bulbColor, bulbSurf)
+    pushTri(pos, nor, col, surf, a[0], a[1], a[2], bulbColor, girthSurf, b[0], b[1], b[2], bulbColor, girthSurf, top[0], top[1], top[2], bulbColor, bulbSurf)
+    pushTri(pos, nor, col, surf, b[0], b[1], b[2], bulbColor, girthSurf, a[0], a[1], a[2], bulbColor, girthSurf, bot[0], bot[1], bot[2], bulbColor, bulbSurf)
   }
 }
 
@@ -646,6 +668,12 @@ interface IndexedBase {
   nor: Float32Array
   col: Float32Array
   surf: Float32Array
+  /**
+   * Mushrooms only: `surf` holds six floats a vertex, the four of FLORA_SURF and then the two of
+   * `floraCap`, and is bound as one interleaved buffer. A plant already uses 8 vertex buffers,
+   * all WebGPU allows: a ninth and the pipeline is refused and the plant is not drawn.
+   */
+  capInSurf?: boolean
 }
 
 /** Eight radiating curved seagrass blades (~24 triangles total) rooted at -0.08 m. */
@@ -735,14 +763,15 @@ function buildKelpBase(): IndexedBase {
       const vx = Math.cos(twist) * hw
       const vz = Math.sin(twist) * hw
       const cSeg: [number, number, number] = f < 0.35 ? cRoot : f < 0.78 ? cMid : cTip
-      const glow = f > 0.72 ? 0.22 : 0.04
+      const glow = 0.1 + 0.22 * f
       rings.push({ lx: cx - vx, lz: cz - vz, rx: cx + vx, rz: cz + vz, cx, y, cz, col: cSeg, s: [normY, phase, glow] })
     }
 
     for (let k = 0; k < SEGS; k++) {
       const a = rings[k], b = rings[k + 1]
-      pushTri(pos, nor, col, surf, a.lx, a.y, a.lz, a.col, a.s, a.rx, a.y, a.rz, a.col, a.s, b.rx, b.y, b.rz, b.col, b.s)
-      pushTri(pos, nor, col, surf, a.lx, a.y, a.lz, a.col, a.s, b.rx, b.y, b.rz, b.col, b.s, b.lx, b.y, b.lz, b.col, b.s)
+      // The vein runs up the middle of the ribbon: its edges are -1 and 1 across.
+      pushTri(pos, nor, col, surf, a.lx, a.y, a.lz, a.col, acr(a.s, -1), a.rx, a.y, a.rz, a.col, acr(a.s, 1), b.rx, b.y, b.rz, b.col, acr(b.s, 1))
+      pushTri(pos, nor, col, surf, a.lx, a.y, a.lz, a.col, acr(a.s, -1), b.rx, b.y, b.rz, b.col, acr(b.s, 1), b.lx, b.y, b.lz, b.col, acr(b.s, -1))
 
       // Broad undulating side leaf fronds flaring horizontally into the current.
       if (k >= 1 && k <= 5) {
@@ -763,16 +792,16 @@ function buildKelpBase(): IndexedBase {
         const sMid: [number, number, number] = [Math.min(1, node.s[0] + 0.03), phase + 0.4, 0.14]
         const sTip: [number, number, number] = [Math.min(1, node.s[0] + 0.06), phase + 0.4, 0.34]
         pushTri(pos, nor, col, surf,
-          node.cx - sx * 0.07, node.y - 0.008, node.cz - sz * 0.07, cMid, sBase,
-          node.cx + sx * 0.07, node.y + 0.008, node.cz + sz * 0.07, cMid, sBase,
-          mx + sx * fw, my + 0.005, mz + sz * fw, cTip, sMid)
+          node.cx - sx * 0.07, node.y - 0.008, node.cz - sz * 0.07, cMid, acr(sBase, -1),
+          node.cx + sx * 0.07, node.y + 0.008, node.cz + sz * 0.07, cMid, acr(sBase, 1),
+          mx + sx * fw, my + 0.005, mz + sz * fw, cTip, acr(sMid, 1))
         pushTri(pos, nor, col, surf,
-          node.cx - sx * 0.07, node.y - 0.008, node.cz - sz * 0.07, cMid, sBase,
-          mx + sx * fw, my + 0.005, mz + sz * fw, cTip, sMid,
-          mx - sx * fw, my - 0.005, mz - sz * fw, cTip, sMid)
+          node.cx - sx * 0.07, node.y - 0.008, node.cz - sz * 0.07, cMid, acr(sBase, -1),
+          mx + sx * fw, my + 0.005, mz + sz * fw, cTip, acr(sMid, 1),
+          mx - sx * fw, my - 0.005, mz - sz * fw, cTip, acr(sMid, -1))
         pushTri(pos, nor, col, surf,
-          mx - sx * fw, my - 0.005, mz - sz * fw, cTip, sMid,
-          mx + sx * fw, my + 0.005, mz + sz * fw, cTip, sMid,
+          mx - sx * fw, my - 0.005, mz - sz * fw, cTip, acr(sMid, -1),
+          mx + sx * fw, my + 0.005, mz + sz * fw, cTip, acr(sMid, 1),
           txTip, tyTip, tzTip, cTip, sTip)
 
         // Plump pneumatocyst float pod proportioned for vertical height scaling (`ry = 0.018..0.022`).
@@ -824,18 +853,18 @@ function buildSeaweedBase(): IndexedBase {
       const tx = -Math.sin(ang), tz = Math.cos(ang)
       const w0 = 0.065 * (1 - 0.55 * ((k - 1) / SEGS))
       const w1 = 0.065 * (1 - 0.55 * f)
-      const s0: [number, number, number] = [Math.max(0, py), ph, k === 1 ? 0 : 0.04]
-      const s1: [number, number, number] = [Math.max(0, Math.min(1, ny)), ph, k === SEGS ? 0.35 : 0.08]
+      const s0: [number, number, number] = [Math.max(0, py), ph, k === 1 ? 0 : 0.06 + 0.3 * ((k - 1) / SEGS)]
+      const s1: [number, number, number] = [Math.max(0, Math.min(1, ny)), ph, 0.06 + 0.3 * f]
       const c0 = k <= 2 ? cDark : cMid
       const c1 = k === SEGS ? cLight : cMid
       pushTri(pos, nor, col, surf,
-        px - tx * w0, py, pz - tz * w0, c0, s0,
-        px + tx * w0, py, pz + tz * w0, c0, s0,
-        nx + tx * w1, ny, nz + tz * w1, c1, s1)
+        px - tx * w0, py, pz - tz * w0, c0, acr(s0, -1),
+        px + tx * w0, py, pz + tz * w0, c0, acr(s0, 1),
+        nx + tx * w1, ny, nz + tz * w1, c1, acr(s1, 1))
       pushTri(pos, nor, col, surf,
-        px - tx * w0, py, pz - tz * w0, c0, s0,
-        nx + tx * w1, ny, nz + tz * w1, c1, s1,
-        nx - tx * w1, ny, nz - tz * w1, c1, s1)
+        px - tx * w0, py, pz - tz * w0, c0, acr(s0, -1),
+        nx + tx * w1, ny, nz + tz * w1, c1, acr(s1, 1),
+        nx - tx * w1, ny, nz - tz * w1, c1, acr(s1, -1))
       px = nx; py = ny; pz = nz
     }
     addBulbOctahedron(pos, nor, col, surf, px, py + 0.015, pz, 0.08, 0.045, 0.08, hCap, ph + 0.9, 0.72)
@@ -858,12 +887,14 @@ function buildSeaweedBase(): IndexedBase {
     const p2C: [number, number, number] = [dx * reach * 1.05, hFan, dz * reach * 1.05]
     const p2R: [number, number, number] = [dx * reach * 0.9 + tx * wTop, hFan * 0.9, dz * reach * 0.9 + tz * wTop]
     const s0: [number, number, number] = [0, ph, 0]
-    const s1: [number, number, number] = [hFan * 0.52, ph, 0.03]
-    const s2: [number, number, number] = [hFan, ph, 0.22]
-    pushTri(pos, nor, col, surf, p0[0], p0[1], p0[2], cDark, s0, p1R[0], p1R[1], p1R[2], cMid, s1, p1L[0], p1L[1], p1L[2], cMid, s1)
-    pushTri(pos, nor, col, surf, p1L[0], p1L[1], p1L[2], cMid, s1, p1R[0], p1R[1], p1R[2], cMid, s1, p2C[0], p2C[1], p2C[2], cLight, s2)
-    pushTri(pos, nor, col, surf, p1L[0], p1L[1], p1L[2], cMid, s1, p2C[0], p2C[1], p2C[2], cLight, s2, p2L[0], p2L[1], p2L[2], cLight, s2)
-    pushTri(pos, nor, col, surf, p1R[0], p1R[1], p1R[2], cMid, s1, p2R[0], p2R[1], p2R[2], cLight, s2, p2C[0], p2C[1], p2C[2], cLight, s2)
+    const s1: [number, number, number] = [hFan * 0.52, ph, 0.14]
+    const s2: [number, number, number] = [hFan, ph, 0.34]
+    // The blade's edges are -1 and 1 across, its middle 0: the vein runs from the foot to the tip.
+    const L1 = acr(s1, -1), R1 = acr(s1, 1), L2 = acr(s2, -1), C2 = acr(s2, 0), R2 = acr(s2, 1)
+    pushTri(pos, nor, col, surf, p0[0], p0[1], p0[2], cDark, s0, p1R[0], p1R[1], p1R[2], cMid, R1, p1L[0], p1L[1], p1L[2], cMid, L1)
+    pushTri(pos, nor, col, surf, p1L[0], p1L[1], p1L[2], cMid, L1, p1R[0], p1R[1], p1R[2], cMid, R1, p2C[0], p2C[1], p2C[2], cLight, C2)
+    pushTri(pos, nor, col, surf, p1L[0], p1L[1], p1L[2], cMid, L1, p2C[0], p2C[1], p2C[2], cLight, C2, p2L[0], p2L[1], p2L[2], cLight, L2)
+    pushTri(pos, nor, col, surf, p1R[0], p1R[1], p1R[2], cMid, R1, p2R[0], p2R[1], p2R[2], cLight, R2, p2C[0], p2C[1], p2C[2], cLight, C2)
   }
 
   return {
@@ -944,8 +975,8 @@ function buildFishBase(): IndexedBase {
 
 /**
  * Bioluminescent sea-mushroom cluster (3 curved stalks topped by fluted gill skirts and spotted caps)
- * in unit height (0..1 before `height` scale). Radial `frondPhase` around the gills lets artistic
- * strobe trains ring around each mushroom cap at night.
+ * in unit height (0..1 before `height` scale). Each vertex carries its zone (`FLORA_SURF`) and
+ * its place in the cap's plane, from which the glow draws gills, rim and freckles.
  */
 function buildMushroomFloraBase(): IndexedBase {
   const pos: number[] = [], nor: number[] = [], col: number[] = [], surf: number[] = []
@@ -984,8 +1015,9 @@ function buildMushroomFloraBase(): IndexedBase {
       const u0 = Math.max(0, prevY), u1 = Math.max(0, Math.min(1, curY))
       const c0 = k <= 2 ? cStemBase : cStemTop
       const c1 = cStemTop
-      const s0: [number, number, number] = [u0, sp.phase + f0 * 1.4, f0 * 0.18]
-      const s1: [number, number, number] = [u1, sp.phase + f * 1.4, 0.08 + f * 0.24]
+      // Zone 0 at the foot, rising short of the gills' 1.
+      const s0 = [u0, sp.phase, 0.65 * f0 * f0, 0, 0, 0] as const
+      const s1 = [u1, sp.phase, 0.65 * f * f, 0, 0, 0] as const
       for (let i = 0; i < SLICES; i++) {
         const a0 = (i / SLICES) * Math.PI * 2
         const a1 = ((i + 1) / SLICES) * Math.PI * 2
@@ -1014,22 +1046,21 @@ function buildMushroomFloraBase(): IndexedBase {
       const m0x = topX + Math.cos(a0) * midR, m0z = topZ + Math.sin(a0) * midR
       const m1x = topX + Math.cos(a1) * midR, m1z = topZ + Math.sin(a1) * midR
 
-      const ph0 = sp.phase + (i / SLICES) * Math.PI * 2
-      const ph1 = sp.phase + ((i + 1) / SLICES) * Math.PI * 2
-      const sgN0: [number, number, number] = [stemTopY / sp.h, ph0, 0.94]
-      const sgN1: [number, number, number] = [stemTopY / sp.h, ph1, 0.94]
-      const sgR0: [number, number, number] = [rimY / sp.h, ph0 + 0.7, 0.88]
-      const sgR1: [number, number, number] = [rimY / sp.h, ph1 + 0.7, 0.88]
-      const scM0: [number, number, number] = [midY / sp.h, ph0 + 1.1, i % 2 === 0 ? 0.58 : 0.22]
-      const scM1: [number, number, number] = [midY / sp.h, ph1 + 1.1, (i + 1) % 2 === 0 ? 0.58 : 0.22]
-      const scTop: [number, number, number] = [1.0, sp.phase + 2.4, 0.44]
+      // Six floats: the four of FLORA_SURF, then the vertex's place in the cap's plane (`capInSurf`).
+      // Gills run from zone 1 at the stem to 2 at the cap's edge; the top from 3 at the rim to 5 at the crown.
+      const at = (x: number, y: number, z: number, zone: number) => [y / sp.h, sp.phase, zone, 0, x - topX, z - topZ] as const
+      const sgN0 = at(n0x, stemTopY, n0z, 1), sgN1 = at(n1x, stemTopY, n1z, 1)
+      const sgR0 = at(r0x, rimY, r0z, 2), sgR1 = at(r1x, rimY, r1z, 2)
+      const scR0 = at(r0x, rimY, r0z, 3), scR1 = at(r1x, rimY, r1z, 3)
+      const scM0 = at(m0x, midY, m0z, 4), scM1 = at(m1x, midY, m1z, 4)
+      const scTop = at(topX, apexY, topZ, 5)
 
       // Underside gill skirt (facing outward/downward).
       pushTri(pos, nor, col, surf, n0x, stemTopY, n0z, cGill, sgN0, r1x, rimY, r1z, cGill, sgR1, n1x, stemTopY, n1z, cGill, sgN1)
       pushTri(pos, nor, col, surf, n0x, stemTopY, n0z, cGill, sgN0, r0x, rimY, r0z, cGill, sgR0, r1x, rimY, r1z, cGill, sgR1)
       // Upper domed cap body & crown.
-      pushTri(pos, nor, col, surf, r0x, rimY, r0z, cCapEdge, sgR0, m1x, midY, m1z, cCapEdge, scM1, r1x, rimY, r1z, cCapEdge, sgR1)
-      pushTri(pos, nor, col, surf, r0x, rimY, r0z, cCapEdge, sgR0, m0x, midY, m0z, cCapEdge, scM0, m1x, midY, m1z, cCapEdge, scM1)
+      pushTri(pos, nor, col, surf, r0x, rimY, r0z, cCapEdge, scR0, m1x, midY, m1z, cCapEdge, scM1, r1x, rimY, r1z, cCapEdge, scR1)
+      pushTri(pos, nor, col, surf, r0x, rimY, r0z, cCapEdge, scR0, m0x, midY, m0z, cCapEdge, scM0, m1x, midY, m1z, cCapEdge, scM1)
       pushTri(pos, nor, col, surf, m0x, midY, m0z, cCapCrown, scM0, topX, apexY, topZ, cCapCrown, scTop, m1x, midY, m1z, cCapCrown, scM1)
     }
   }
@@ -1039,13 +1070,14 @@ function buildMushroomFloraBase(): IndexedBase {
     nor: new Float32Array(nor),
     col: new Float32Array(col),
     surf: new Float32Array(surf),
+    capInSurf: true,
   }
 }
 
 /**
  * Luminous sea-pen & pearl-lantern plume clump (3 gracefully arcing feathery stalks carrying
- * pearl lantern bulbs) in unit height (0..1 before `height` scale). Monotonic `frondPhase`
- * creates upward traveling light-communication waves along the barbs and pearls.
+ * pearl lantern bulbs) in unit height (0..1 before `height` scale). A pulse climbs each stalk's
+ * vein and the pearls answer it as it passes (`veinGlow`, chorus).
  */
 function buildLanternPlumeBase(): IndexedBase {
   const pos: number[] = [], nor: number[] = [], col: number[] = [], surf: number[] = []
@@ -1081,13 +1113,13 @@ function buildLanternPlumeBase(): IndexedBase {
       const c0 = k <= 2 ? cBase : cMid
       const c1 = k >= 5 ? cTip : cMid
       pushTri(pos, nor, col, surf,
-        px - sx * w0, py, pz - sz * w0, c0, s0,
-        px + sx * w0, py, pz + sz * w0, c0, s0,
-        nx + sx * w1, ny, nz + sz * w1, c1, s1)
+        px - sx * w0, py, pz - sz * w0, c0, acr(s0, -1),
+        px + sx * w0, py, pz + sz * w0, c0, acr(s0, 1),
+        nx + sx * w1, ny, nz + sz * w1, c1, acr(s1, 1))
       pushTri(pos, nor, col, surf,
-        px - sx * w0, py, pz - sz * w0, c0, s0,
-        nx + sx * w1, ny, nz + sz * w1, c1, s1,
-        nx - sx * w1, ny, nz - sz * w1, c1, s1)
+        px - sx * w0, py, pz - sz * w0, c0, acr(s0, -1),
+        nx + sx * w1, ny, nz + sz * w1, c1, acr(s1, 1),
+        nx - sx * w1, ny, nz - sz * w1, c1, acr(s1, -1))
 
       // Paired glowing pinnate feather barbs & hanging pearl lantern bulbs.
       if (k >= 2 && k <= 5) {
@@ -1098,8 +1130,8 @@ function buildLanternPlumeBase(): IndexedBase {
           const bz = nz + sz * reach * sideSign + dz * 0.08
           const by = ny + 0.045
           pushTri(pos, nor, col, surf,
-            nx, ny - 0.03, nz, cMid, s1,
-            nx, ny + 0.03, nz, cTip, s1,
+            nx, ny - 0.03, nz, cMid, acr(s1, -1),
+            nx, ny + 0.03, nz, cTip, acr(s1, 1),
             bx, by, bz, cTip, sTip)
           if ((k + (sideSign > 0 ? 1 : 0)) % 2 === 0) {
             addBulbOctahedron(pos, nor, col, surf, bx, by - 0.015, bz, 0.068, 0.036, 0.068, sTip[0], sTip[1] + 0.4, 0.96)
@@ -1117,6 +1149,25 @@ function buildLanternPlumeBase(): IndexedBase {
     col: new Float32Array(col),
     surf: new Float32Array(surf),
   }
+}
+
+/** Gills round a seabed mushroom's cap: three to each of its eight facets. */
+const MUSHROOM_LAMELLAE = 24
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+/** What a plant's glow is built from (`createFloraMaterial`). */
+interface FloraGlowParts {
+  /** The plant's own glow colour. */
+  color: N
+  /** `floraSurf`: see FLORA_SURF. */
+  surf: N
+  /** Radians: this plant's own phase. */
+  plant: N
+  /** The angle its sway is at. */
+  sway: N
+  /** 0..1.25: how stirred the water round it is by a vehicle's wake. */
+  flare: N
 }
 
 interface PatchEntry {
@@ -1194,14 +1245,22 @@ export class SeabedLife implements System {
     const gNrz = gnAttr.x.mul(sy).add(gnAttr.z.mul(cy))
     grassMat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(gNrx, gnAttr.y, gNrz)))
     grassMat.colorNode = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3'))
-    grassMat.emissiveNode = bioEmissive(
-      attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86)),
-      gSurf.x.mul(gSurf.x).mul(0.22).mul(nightVisNode),
-      grassPos,
-      gSurf.x.mul(2.5),
-      gSpin.y.add(gSurf.y),
-      { dayMotion: 0.15, waveFreq: 3.2, waveSpeed: 1.6, strobeFreq: 5.5, strobeSpeed: 4.0, strobeGain: 0.9, baseFloor: 0.32 },
-    ).mul(kelpGlowU)
+    // Grass carries no vein: a droplet of light at the tip of a blade, on about a third of the
+    // tufts, glinting as the blade swings. Driving through a meadow lights every tip near the wake.
+    // One varying of three floats, as for the plants below.
+    const grassBio = vec3(
+      swayAngle.mul(2).add(gSurf.y.mul(2.3)),
+      smoothstep(0.62, 0.72, gSpin.y.mul(3.7).fract()),
+      wakeFlare(vec3(gOrig.x, gOrig.y, gOrig.z)),
+    ).toVarying('vGrassBio')
+    const tuftLit = grassBio.y, grassFlare = grassBio.z
+    const tipDrop = smoothstep(0.8, 1.0, gSurf.x)
+    const glint = sin(grassBio.x).mul(0.5).add(0.5)
+    grassMat.emissiveNode = attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86))
+      .mul(tipDrop)
+      .mul(tuftLit.mul(nightVisNode).mul(glint.mul(glint).mul(0.7).add(0.25)).mul(0.5).add(grassFlare.mul(0.9)))
+      .mul(nightBloomNode)
+      .mul(kelpGlowU)
     applyCurve(grassMat)
     this.grassMat = grassMat
 
@@ -1210,14 +1269,14 @@ export class SeabedLife implements System {
       swayAmp: number,
       waveTravel: number,
       roughness: number,
-      bioOpts: BioEmissiveOptions,
+      glow: (p: FloraGlowParts) => N,
     ) => {
       const mat = new THREE.MeshStandardNodeMaterial({
         vertexColors: false, roughness, metalness: 0.04, side: THREE.DoubleSide,
       })
       const fOrig = attribute('floraOrigin', 'vec4') // x, y, z, height
       const fSpin = attribute('floraSpin', 'vec4')   // yaw, phase, xzScale, unused
-      const fSurf = attribute('floraSurf', 'vec3')   // uHeight (0..1), frondPhase, glowMask
+      const fSurf = attribute('floraSurf', 'vec4')   // see FLORA_SURF
       const cyF = cos(fSpin.x), syF = sin(fSpin.x)
       const sx = positionLocal.x.mul(fSpin.z)
       const syL = positionLocal.y.mul(fOrig.w)
@@ -1257,31 +1316,44 @@ export class SeabedLife implements System {
       const fnrz = fnAttr.x.mul(syF).add(fnAttr.z.mul(cyF))
       mat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(fnrx, fnAttr.y, fnrz)))
       mat.colorNode = attribute('color', 'vec3').mul(attribute('floraTint', 'vec3'))
-      const wakeFlare = min(float(1.4), push.mul(1.8))
-      mat.emissiveNode = bioEmissive(
-        attribute('floraGlow', 'vec3'),
-        fSurf.z,
-        floraPos,
-        fSurf.x.add(fSurf.y.mul(0.22)),
-        fSpin.y,
-        { ...bioOpts, extraBoost: wakeFlare },
-      ).mul(kelpGlowU).mul(1.05)
+      // What the glow needs of the instance goes to the pixel as one varying of three floats,
+      // not a varying for each instance attribute the pixel would otherwise read.
+      const carried = vec3(phase, fSpin.y, wakeFlare(vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z))).toVarying('vFloraBio')
+      mat.emissiveNode = glow({
+        color: attribute('floraGlow', 'vec3'),
+        surf: fSurf,
+        sway: carried.x,
+        plant: carried.y,
+        flare: carried.z,
+      }).mul(kelpGlowU)
       applyCurve(mat)
       return mat
     }
 
-    this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, {
-      dayMotion: 0.42, waveFreq: 3.8, waveSpeed: 1.9, strobeFreq: 7.5, strobeSpeed: 5.2, strobeGain: 1.25, baseFloor: 0.54,
+    // Kelp: a midrib with nodes, and float pods that glint as the fronds swing.
+    this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, p => veinGlow({
+      color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
+      ribs: 1, nodes: 5,
+    }).mul(0.7))
+    // Seaweed: a midrib up each whip and lace blade, spore nodules on the whips.
+    this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, p => veinGlow({
+      color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
+      ribs: 1, nodes: 4,
+    }).mul(0.7))
+    // Mushrooms: gills, a thin rim and a few faint freckles round the shoulder of each cap.
+    this.mushroomMat = createFloraMaterial(0.72, 0.055, 1.1, 0.48, p => {
+      const zone = p.surf.z, cap = attribute('floraCap', 'vec2')
+      const freckles = smoothstep(0.82, 0.98, sin(atan(cap.y, cap.x.add(1e-5)).mul(5).add(p.surf.y.mul(5))).mul(0.5).add(0.5))
+        .mul(float(1).sub(zone.sub(4).abs().mul(1.6).clamp(0, 1)))
+      return fungalGlow({
+        color: p.color, zone, capX: cap.x, capZ: cap.y, phase: p.plant.add(p.surf.y), spots: freckles, lamellae: MUSHROOM_LAMELLAE, flare: p.flare,
+      }).mul(0.9)
     })
-    this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, {
-      dayMotion: 0.48, waveFreq: 4.8, waveSpeed: 2.5, strobeFreq: 9.8, strobeSpeed: 6.4, strobeGain: 1.5, baseFloor: 0.50,
-    })
-    this.mushroomMat = createFloraMaterial(0.72, 0.055, 1.1, 0.48, {
-      dayMotion: 0.50, waveFreq: 4.2, waveSpeed: 2.2, strobeFreq: 8.6, strobeSpeed: 5.8, strobeGain: 1.65, baseFloor: 0.52,
-    })
-    this.lanternMat = createFloraMaterial(1.42, 0.19, 2.8, 0.42, {
-      dayMotion: 0.55, waveFreq: 5.6, waveSpeed: 3.1, strobeFreq: 11.4, strobeSpeed: 7.4, strobeGain: 1.85, baseFloor: 0.46,
-    })
+    // Plumes: the pearls answer the pulse that climbs the stalk, one after another.
+    this.lanternMat = createFloraMaterial(1.42, 0.19, 2.8, 0.42, p => veinGlow({
+      color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
+      ribs: 1, nodes: 6, chorus: 1,
+    }).mul(0.7))
 
     const fishMat = new THREE.MeshStandardNodeMaterial({
       vertexColors: false, roughness: 0.28, metalness: 0.16, side: THREE.DoubleSide,
@@ -1312,14 +1384,7 @@ export class SeabedLife implements System {
     const fnz = rightZ.mul(fnAttr.x).add(fwdZ.mul(fnAttr.z))
     fishMat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(fnx, fnAttr.y, fnz)))
     fishMat.colorNode = attribute('color', 'vec3').mul(vec3(fTint.x, fTint.y, fTint.z))
-    fishMat.emissiveNode = bioEmissive(
-      vec3(fTint.x, fTint.y, fTint.z),
-      fSurf.x.mul(0.32).add(0.06).mul(nightVisNode),
-      fishPos,
-      fSurf.y.mul(3.2),
-      fOrbit.z,
-      { dayMotion: 0.25, waveFreq: 5.8, waveSpeed: 4.5, strobeFreq: 11.0, strobeSpeed: 8.5, strobeGain: 1.65, baseFloor: 0.30 },
-    ).mul(kelpGlowU)
+    fishMat.emissiveNode = shoalGlow(vec3(fTint.x, fTint.y, fTint.z), fSurf.y, fOrbit.z).mul(kelpGlowU)
     applyCurve(fishMat)
     this.fishMat = fishMat
 
@@ -1331,6 +1396,8 @@ export class SeabedLife implements System {
   setVehicle(x: number, y: number, z: number, speed = 0): void {
     const push = 0.85 + Math.min(0.65, speed * 0.03)
     this.vehicleVec.set(x, y, z, push)
+    // The same vehicle stirs the light of everything on the bed: plants here, the reef and the wrecks.
+    stirBioWake(x, y, z, speed, this.worldSizeVal)
   }
 
   setDrawDistance(metres: number): void {
@@ -1376,7 +1443,13 @@ export class SeabedLife implements System {
       geom.setAttribute('position', new THREE.BufferAttribute(base.pos, 3))
       geom.setAttribute('normal', new THREE.BufferAttribute(base.nor, 3))
       geom.setAttribute('color', new THREE.BufferAttribute(base.col, 3))
-      geom.setAttribute('floraSurf', new THREE.BufferAttribute(base.surf, 3))
+      if (base.capInSurf) {
+        const both = new THREE.InterleavedBuffer(base.surf, FLORA_SURF + 2)
+        geom.setAttribute('floraSurf', new THREE.InterleavedBufferAttribute(both, FLORA_SURF, 0))
+        geom.setAttribute('floraCap', new THREE.InterleavedBufferAttribute(both, 2, FLORA_SURF))
+      } else {
+        geom.setAttribute('floraSurf', new THREE.BufferAttribute(base.surf, FLORA_SURF))
+      }
       geom.instanceCount = list.length
 
       const origins = new Float32Array(list.length * 4)

@@ -14,6 +14,10 @@ export function expectSolid(mesh: SolidMesh, where: string): void {
   expect(p.every(Number.isFinite) && n.every(Number.isFinite), where).toBe(true)
   expect(mesh.color.every(Number.isFinite) && mesh.surf.every(Number.isFinite), where).toBe(true)
   expect(mesh.surf.length, where).toBe((p.length / 3) * 2)
+  // The glow reads four more floats a vertex. One short and every later vertex wears its
+  // neighbour's: gills drawn up a stem, a crystal lit as a chimney.
+  expect(mesh.bio.length, where).toBe((p.length / 3) * 4)
+  expect(mesh.bio.every(Number.isFinite), where).toBe(true)
   let against = 0, slivers = 0
   for (let i = 0; i < p.length; i += 9) {
     const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2]
