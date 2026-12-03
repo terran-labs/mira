@@ -86,7 +86,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   /** The surface look (params.ts SURFACE_LOOKS), one uniform per number: a change builds nothing. */
   const lookKeys = ['flow', 'swirl', 'stretch', 'warmth', 'contrast', 'veins', 'veinWidth', 'cells', 'skin', 'skinDark', 'skinAtSinks', 'lap', 'margin', 'far'] as const
   const lookUniform = (value: number) => uniform(value)
-  const look = Object.fromEntries(lookKeys.map((k) => [k, lookUniform(p.SURFACE_LOOKS[0][k])])) as Record<typeof lookKeys[number], ReturnType<typeof lookUniform>>
+  const look = Object.fromEntries(lookKeys.map((k) => [k, lookUniform(p.surfaceLook()[k])])) as Record<typeof lookKeys[number], ReturnType<typeof lookUniform>>
   /** 1 at Medium quality and up: the domain warp and the bubbles. */
   const detail = uniform(1)
   const direction = uniform(new Vector2()), molten = uniform(new Color()), altitude = uniform(0)
@@ -329,7 +329,7 @@ export function fireLookNodes(): FireLookNodes {
   if (fireLookShared) return fireLookShared
   const keys = ['width', 'height', 'flow', 'grain', 'filament', 'reach', 'light', 'cover', 'warmth', 'haze', 'emberSize', 'emberLight', 'smoke'] as const
   const group = (u: unknown, read: () => number) => (u as { setGroup(g: unknown): { onRenderUpdate(f: () => number): F } }).setGroup(renderGroup).onRenderUpdate(read)
-  return fireLookShared = Object.fromEntries(keys.map((k) => [k, group(uniform(p.FIRE_LOOKS[0][k]), () => p.fireLook()[k])])) as unknown as FireLookNodes
+  return fireLookShared = Object.fromEntries(keys.map((k) => [k, group(uniform(p.fireLook()[k]), () => p.fireLook()[k])])) as unknown as FireLookNodes
 }
 
 /** What a wisp hands back: how much gas is at this pixel and how hot it is, both 0 to 1, and its root glow. */

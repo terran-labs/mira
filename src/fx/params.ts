@@ -76,7 +76,7 @@ export const FIRE_LOOKS: readonly FireLook[] = [
   { name: 'Ember breath', width: 2.5, height: 0.7, flow: 0.4, grain: 1.2, filament: 1.7, reach: 0.1, light: 0.6, cover: 0.04, warmth: 0.72, haze: 2, emberSize: 1.3, emberLight: 3.5, smoke: 0.35 },
 ]
 /** Which fire look every flame, ember and wisp of smoke wears. */
-export const fireStyle = defineParam<number>({ id: 'lava.fireLook', label: 'Flame look (0 veils, 1 blaze, 2 embers)', group: 'Lava', scope: 'world', default: 0, min: 0, max: FIRE_LOOKS.length - 1, step: 1 })
+export const fireStyle = defineParam<number>({ id: 'lava.fireLook', label: 'Flame look (0 veils, 1 blaze, 2 embers)', group: 'Lava', scope: 'world', default: 2, min: 0, max: FIRE_LOOKS.length - 1, step: 1 })
 export const fireLook = (): FireLook => FIRE_LOOKS[look(fireStyle.value, FIRE_LOOKS.length - 1)]
 
 /** Every number that separates one lava surface look from another. */
@@ -105,5 +105,5 @@ export const SURFACE_LOOKS: readonly SurfaceLook[] = [
   { name: 'Convection cells', flow: 0.22, swirl: 1.2, stretch: 1, warmth: 0.36, contrast: 0.45, veins: 0.36, veinWidth: 0.04, cells: 0.6, skin: 0.5, skinDark: 0.7, skinAtSinks: 1, lap: 0.6, margin: 0.65, far: 0.3 },
 ]
 /** Which look the lava sea, lakes, pools and rivers wear. */
-export const surfaceStyle = defineParam<number>({ id: 'lava.surfaceLook', label: 'Lava look (0 liquid, 1 veined, 2 cells)', group: 'Lava', scope: 'world', default: 0, min: 0, max: SURFACE_LOOKS.length - 1, step: 1 })
+export const surfaceStyle = defineParam<number>({ id: 'lava.surfaceLook', label: 'Lava look (0 liquid, 1 veined, 2 cells)', group: 'Lava', scope: 'world', default: 2, min: 0, max: SURFACE_LOOKS.length - 1, step: 1 })
 export const surfaceLook = (): SurfaceLook => SURFACE_LOOKS[look(surfaceStyle.value, SURFACE_LOOKS.length - 1)]
