@@ -4,11 +4,12 @@
  * chevron drive-through arcades, and dual staggered kickers.
  *
  * Pure TypeScript with zero Three.js, DOM, or Rapier imports so terrain generation matches
- * identically across Web Workers, headless tests, and clients. Never modifies `data.heights`.
+ * identically across Web Workers, headless tests, and clients.
  */
 import { defineParam } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
+import type { MonumentPlacement } from "./monumentLayout"
 import { hash2, rng, smoothstep, subSeed } from './noise'
 import { distanceToPolyline } from './raster'
 import { ROAD_FLAT_HALF } from './roadConstants'
@@ -420,6 +421,34 @@ function orientationClear(
   return 12 - (devN > 0 ? (devSum / devN) * 1.4 : 0)
 }
 
+function shapeApron(data: TerrainData, site: ArchitecturePlacement | MonumentPlacement): void {
+  const { cell, size, resolution, heights } = data
+  const reach = site.radius + 10
+  const half = size / 2
+  const low = (v: number) => Math.floor((v + half - reach) / cell)
+  const high = (v: number) => Math.ceil((v + half + reach) / cell)
+  for (let iz = low(site.z); iz <= high(site.z); iz++) {
+    for (let ix = low(site.x); ix <= high(site.x); ix++) {
+      const dx = ix * cell - half - site.x, dz = iz * cell - half - site.z
+      const along = Math.abs(dx * site.dirX + dz * site.dirZ)
+      const across = Math.abs(dx * site.dirZ - dz * site.dirX)
+      const blend = typeof site.kind === "number"
+        ? 1 - smoothstep(site.radius * 0.6, reach, Math.hypot(dx, dz))
+        : (1 - smoothstep(site.radius, reach, along)) * (1 - smoothstep(5, 13, across))
+      const period = resolution - 1
+      const row = (iz + period) % period, col = (ix + period) % period
+      const i = row * resolution + col
+      // Round cross slopes without filling coastal water or cutting through a nearby road.
+      if (heights[i] > 2 && data.roadDist[i] > ROAD_FLAT_HALF) {
+        heights[i] += blend * Math.max(-2, Math.min(2, site.y - heights[i]))
+        if (row === 0) heights[period * resolution + col] = heights[i]
+        if (col === 0) heights[row * resolution + period] = heights[i]
+        if (row === 0 && col === 0) heights[heights.length - 1] = heights[i]
+      }
+    }
+  }
+}
+
 export const architecturePass: TerrainPass = {
   name: 'architecture',
   run(data) {
@@ -436,7 +465,8 @@ export const architecturePass: TerrainPass = {
     const n = { x: 0, y: 0, z: 0 }
 
     const rawPool: [number, number][] = []
-    const grid = 40
+    // Alpine ridges leave fewer level runways between the spawn clearings.
+    const grid = look === 2 ? 64 : 40
     for (let gx = 0; gx < grid; gx++) {
       for (let gz = 0; gz < grid; gz++) {
         const cx = -half + ((gx + next()) / grid) * size
@@ -606,7 +636,7 @@ export const architecturePass: TerrainPass = {
       const minNy = strict ? 0.90 : 0.85
       const maxRelief = kind === 'sky-overlook' ? (strict ? 3.8 : 4.8) : (strict ? 2.5 : 3.4)
       const roadMargin = strict ? 10 : 6
-      const spacing = strict ? (size < 1400 ? 150 : 240) : (size < 1400 ? 115 : 175)
+      const spacing = strict ? (size < 1400 ? 150 : 240) : (size < 1400 ? 115 : 150)
 
       let bestScore = -Infinity
       let best: ArchitecturePlacement | null = null
@@ -678,6 +708,8 @@ export const architecturePass: TerrainPass = {
       if (pick) placed.push(pick)
     }
 
+    if (mon) shapeApron(data, mon)
+    for (const site of placed) shapeApron(data, site)
     data.architectures = placed
   },
 }

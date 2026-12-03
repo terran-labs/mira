@@ -251,9 +251,14 @@ function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
     if (ok) {
       pts.push({ x, z })
       const breachEnd = ringR + 28
+      // The submerged inlet meets the lake level before the channel turns down the flank.
+      const bendStart = v.calderaRadius + data.cell * 2
       for (let r = v.calderaRadius * 0.78 + RIVER_STEP; r <= breachEnd; r += RIVER_STEP) {
-        const nx = v.x + sx * r
-        const nz = v.z + sz * r
+        // Bow the breach between its lake inlet and the existing road gap.
+        const u = Math.max(0, (r - bendStart) / (breachEnd - bendStart))
+        const bend = u * u * (1 - u) * (1 - u) * 16 * (sx < 0 ? -1 : 1) * Math.min(8, (breachEnd - bendStart) * 0.08)
+        const nx = v.x + sx * r - sz * bend
+        const nz = v.z + sz * r + sx * bend
         if (!roadClear(nx, nz)) { ok = false; break }
         x = nx
         z = nz
@@ -433,7 +438,7 @@ export const lavaPass: TerrainPass = {
         const p = pts[pi]
         let target: number
         if (plan.overflow && Math.hypot(p.x - v.x, p.z - v.z) < ringR + 24) {
-          // Spillway notch across the caldera rim: gentle drop straight out of the lake surface.
+          // The spillway bed descends gently from the lake through the rim.
           target = lake.surface - RIVER_LAVA_DEPTH - pi * 0.05
         } else {
           // Toward a road the channel shallows, so the water arrives level with the road and

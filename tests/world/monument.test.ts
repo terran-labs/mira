@@ -39,9 +39,10 @@ describe('seed-driven procedural biome monuments', () => {
   it('does not alter heightfield determinism and clears trees from the monument footprint', () => {
     applyPlanet('alpine', 5)
     const settings = currentTerrainSettings()
-    const full = generateTerrain(5, settings)
+    const passes = defaultPasses().filter(p => p.name !== "architecture")
+    const full = generateTerrain(5, settings, { passes })
     const withoutMonument = generateTerrain(5, settings, {
-      passes: defaultPasses().filter(p => p.name !== 'monument'),
+      passes: passes.filter(p => p.name !== 'monument'),
     })
     expect(withoutMonument.monument).toBeNull()
     expect(terrainChecksum(full)).toBe(terrainChecksum(withoutMonument))

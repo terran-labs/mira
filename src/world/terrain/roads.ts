@@ -1,7 +1,7 @@
 /**
  * Roads pass: plans graded roads from the seed and flattens the heightfield under them.
  *
- *  - volcano: from spawn pad 0 to the foot of the volcano, then one rising spiral round the
+ *  - volcano: from spawn pad 0 to the foot of the volcano, then a contour climb around the
  *    cone to the rim road, steered so the ground under it climbs at TRACE_GRADE.
  *  - rim:     a closed ring just outside the caldera lip
  *  - plain:   a closed ring round the volcano's foot, and one approach road from every
@@ -26,7 +26,7 @@
 import {
   FOOT_RING, SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, type TerrainPass, approachMeander, rimRadius,
 } from './generate'
-import { hash2, rng, smoothstep, subSeed } from './noise'
+import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, distanceToPolyline, normalize2, sq, steer, visitNearPolyline } from './raster'
 import { HeightSampler } from './sampler'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
@@ -178,7 +178,7 @@ function profile(pts: RoadPoint[], closed: boolean, startY?: number, endY?: numb
 
 function rimRoad(data: TerrainData, s: HeightSampler): Road {
   const v = data.layout.volcano
-  const R = rimRoadRadius(data)
+  const baseRadius = rimRoadRadius(data)
   // 192 points by rotating a vector with exact literal cos and sin, so no Math.cos.
   const C = 0.9994645874763657
   const S = 0.03271908282177614
@@ -186,6 +186,7 @@ function rimRoad(data: TerrainData, s: HeightSampler): Road {
   let uz = 0
   const points: RoadPoint[] = []
   for (let i = 0; i < 192; i++) {
+    const R = baseRadius + 8 * perlin(ux * 2, uz * 2, data.seed)
     const x = v.x + ux * R
     const z = v.z + uz * R
     points.push({ x, y: s.heightAt(x, z), z })
@@ -198,19 +199,13 @@ function rimRoad(data: TerrainData, s: HeightSampler): Road {
 }
 
 /**
- * The volcano road: one spiral from spawn pad 0 round the cone to the summit ring.
- *
- * The road has a planned height for every metre travelled (a steady climb at TRACE_GRADE),
- * and the tracer steers toward or away from the centre so the ground under it stays at
- * that height. So the road lies on the mountain like a contour that slowly rises: it winds
- * into gullies and round ridges instead of bridging them, the cone steepening toward the
- * top simply makes the spiral tighter, and there are no hairpins, which on a slope this
- * steep would need a cutting tens of metres deep.
+ * Follow a rising contour from pad zero to the rim. Reverse the traverse on the
+ * middle flank where the graded road and its shoulders fit between adjacent legs.
  */
-function volcanoRoad(data: TerrainData, s: HeightSampler, rim: Road): Road {
+function volcanoRoad(data: TerrainData, s: HeightSampler, rim: Road, switchbacks = true): Road {
   const v = data.layout.volcano
   const reach = v.radius * (1 + v.gentleStretch)
-  const ringR = rimRoadRadius(data)
+  const baseRadius = rimRoadRadius(data)
   const summit = data.layout.summitHeight
   const ex = v.x + v.gentleX * reach * 0.9
   const ez = v.z + v.gentleZ * reach * 0.9
@@ -243,6 +238,7 @@ function volcanoRoad(data: TerrainData, s: HeightSampler, rim: Road): Road {
       const r = Math.sqrt(cx * cx + cz * cz)
       const ux = cx / r
       const uz = cz / r
+      const ringR = baseRadius + 8 * perlin(-ux * 2, -uz * 2, data.seed)
       if (r <= ringR + STEP) {
         // Finish exactly on the rim road.
         points.push({ x: v.x - ux * ringR, y: 0, z: v.z - uz * ringR })
@@ -256,11 +252,15 @@ function volcanoRoad(data: TerrainData, s: HeightSampler, rim: Road): Road {
         dx = ux
         dz = uz
       } else {
-        planned = Math.min(summit, planned + TRACE_GRADE * STEP)
+        planned = Math.min(summit, planned + TRACE_GRADE * STEP * (1 + 0.42 * perlin(step * STEP / 90, rot, data.seed)))
         // Below the plan: turn uphill, toward the centre. Above it: ease outward.
         let inward = (planned - ground) / 14
         inward = inward < -0.35 ? -0.35 : inward > 0.9 ? 0.9 : inward
-        const along = Math.sqrt(1 - inward * inward)
+        // Reverse traverse on the middle flank. Carry the road uphill through each bend.
+        const climb = (planned - SPAWN_LEVEL) / Math.max(1, summit - SPAWN_LEVEL)
+        const traverse = switchbacks ? 1 - 2 * (smoothstep(0.28, 0.35, climb) - smoothstep(0.56, 0.63, climb)) : 1
+        inward += (1 - Math.abs(traverse)) * (0.85 - inward)
+        const along = Math.sqrt(1 - inward * inward) * traverse
         dx = -uz * rot * along + ux * inward
         dz = ux * rot * along + uz * inward
       }
@@ -280,6 +280,19 @@ function volcanoRoad(data: TerrainData, s: HeightSampler, rim: Road): Road {
     if (d < best) { best = d; endY = p.y }
   }
   profile(points, false, SPAWN_LEVEL, endY)
+  // A folded route needs room for both shoulders. Use the contour route on narrow flanks.
+  if (switchbacks) {
+    if (Math.abs(points[0].y - SPAWN_LEVEL) > 0.05) return volcanoRoad(data, s, rim, false)
+    const clearance = 2 * (ROAD_FLAT_HALF + ROAD_SHOULDER) + data.cell
+    for (let i = 0; i < points.length; i++) {
+      if (i > 12 && data.layout.spawns.some(pad => sq(points[i].x - pad.x) + sq(points[i].z - pad.z) < sq(SPAWN_FLAT_RADIUS + clearance))) return volcanoRoad(data, s, rim, false)
+      for (let j = i + Math.ceil(clearance * 2 / STEP); j < points.length; j++) {
+        if (sq(points[i].x - points[j].x) + sq(points[i].z - points[j].z) < sq(clearance)) {
+          return volcanoRoad(data, s, rim, false)
+        }
+      }
+    }
+  }
   return { kind: 'volcano', closed: false, width: ROAD_WIDTH, points, fords: [] }
 }
 
@@ -288,7 +301,7 @@ function footRadius(data: TerrainData, ux: number, uz: number): number {
   const v = data.layout.volcano
   let g = ux * v.gentleX + uz * v.gentleZ
   g = g > 0 ? g * g : 0
-  return v.radius * (1 + v.gentleStretch * g) * FOOT_RING + 14
+  return v.radius * (1 + v.gentleStretch * g) * (FOOT_RING + 0.12 * perlin(ux * 2.3, uz * 2.3, data.seed)) + 14
 }
 
 /** A closed road round the foot of the volcano, joining every approach. */
@@ -577,7 +590,8 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         const footPen = Math.sqrt(sq(lx - v.x) + sq(lz - v.z)) < fR + 24 ? 14 : 0
         const goalAlign = cdx * gx + cdz * gz
         const smoothAlign = nhx * hx + nhz * hz
-        const elevBonus = lh > SPAWN_LEVEL ? Math.min(70, lh - SPAWN_LEVEL) * 0.14 : 0
+        const valley = perlin(px / 170, pz / 170, data.seed)
+        const elevBonus = Math.min(70, Math.max(0, lh - SPAWN_LEVEL)) * valley * 0.2
         const score = goalAlign * 10 + smoothAlign * 3.5 + elevBonus - excess1 * 2.2 - excess2 * 1.4 - wallPen - stepSteep - spawnPen - footPen
         if (score > bestScore) {
           bestScore = score

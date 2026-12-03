@@ -536,6 +536,13 @@ class Layer {
       const mdx = wrapDelta(wx, monument.x, data.size), mdz = wrapDelta(wz, monument.z, data.size)
       if (mdx * mdx + mdz * mdz < mr * mr) return
     }
+    for (const site of data.architectures ?? []) {
+      const dx = wrapDelta(wx, site.x, data.size), dz = wrapDelta(wz, site.z, data.size)
+      const along = dx * site.dirX + dz * site.dirZ
+      const across = dx * site.dirZ - dz * site.dirX
+      const edge = Math.max(Math.abs(along) - site.radius - 5, Math.abs(across) - site.radius * 0.65)
+      if (edge < unit(h, 19) * 3) return
+    }
     const caves = data.caves
     if (caves && caves.length) {
       for (const c of caves) {
@@ -694,13 +701,13 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   // at its own distance between half the treadmill's reach and its edge, so the edge of
   // the cover is a gradual thinning, not a ring.
   const pick = fract(param.x.mul(1.37))
-  const dist = vec2(origin.x, origin.z).sub(vec2(cameraPosition.x, cameraPosition.z)).length()
+  const dist = origin.sub(cameraPosition).length()
   const drawnReach = reachScale.mul(reach)
   const goneAt = pick.mul(0.45).add(0.5).mul(drawnReach)
   // A mote (sway of 3, see flora.ts) is night life: it has no size by day, and close to the
   // camera it is drawn smaller, so it stays a point of light instead of a visible shape.
   const mote = step(2.5, sway)
-  const size = param.y.mul(smoothstep(goneAt, goneAt.sub(drawnReach.mul(0.06)), dist)).mul(mix(float(1), nightAmount.mul(smoothstep(2, 16, dist).mul(0.7).add(0.3)), mote))
+  const size = param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))).mul(mix(float(1), nightAmount.mul(smoothstep(2, 16, dist).mul(0.7).add(0.3)), mote))
   const turned = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(size)
   // Clump lean: the whole plant shears sideways with height.
   const lean = vec3(param.z, 0, param.w).mul(local.y.mul(size))
@@ -750,7 +757,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
     sin(time.mul(0.37).add(phase.mul(1.7))).mul(0.3).add(0.3),
     cos(time.mul(0.47).add(phase.mul(1.3))).mul(0.45),
   ).mul(mote)
-  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.9, metalness: 0, side: THREE.DoubleSide })
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const wind = windDir as any
   // A plant lying in a track sways less, and takes the wind back as it rises.
@@ -762,7 +769,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   // Lit with the ground's normal at the plant's foot, tipped a little toward straight up
   // for the upper parts so tall stems catch some sky.
   const groundN = vec3(groundAttr.x, groundAttr.y, groundAttr.z)
-  const n = normalize(mix(groundN, vec3(0, 1, 0), tipness.mul(0.25)))
+  const n = normalize(mix(groundN, vec3(0, 1, 0), tipness.mul(0.16)))
   material.normalNode = normalize(cameraViewMatrix.transformDirection(n))
 
   // The ground's own colour at the plant's foot, once per vertex (constant across a plant).
@@ -831,8 +838,9 @@ export class GroundCover implements System {
     scene.add(this.group)
     const t = this.coverTex
     t.wrapS = t.wrapT = THREE.RepeatWrapping
-    t.magFilter = t.minFilter = THREE.LinearFilter
-    t.generateMipmaps = false
+    t.magFilter = THREE.LinearFilter
+    t.minFilter = THREE.LinearMipmapLinearFilter
+    t.generateMipmaps = true
     t.needsUpdate = true
     look?.setCoverShade((at: GroundNode, col: GroundNode) => {
       // Five taps spread over about three cells: the shade follows the density of the

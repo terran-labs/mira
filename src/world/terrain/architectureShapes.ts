@@ -129,6 +129,16 @@ function addRampDeck(
         v: [0, hy, 0],
       })
     }
+    // A matte footing follows the cross slope and disappears into the soil at both edges.
+    const width = halfW + 0.8
+    const collar = samples.slice(loIdx, hiIdx + 1).map(({ z }): Frame => {
+      const left = ground(centerX - width, z), right = ground(centerX + width, z)
+      return { o: [centerX, (left + right) / 2 - 0.2, z], u: [width, (right - left) / 2, 0], v: [0, 0.45, 0] }
+    })
+    if (collar.length >= 2) {
+      b.sweep(collar, [[-1, -1], [1, -1], [0.74, 1], [-0.74, 1]],
+        () => ({ c: mixc(C.rim, C.body, 0.45), gloss: 0.04 }), { smoothAlong: true, capStart: true, capEnd: true })
+    }
     if (skirtFrames.length >= 2) {
       b.sweep(skirtFrames, skirtProfile, e => (
         e === 1 || e === 3 ? { c: C.body, gloss: 0.14, course: 1 } : { c: C.obsidian, gloss: 0.55 }

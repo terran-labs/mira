@@ -467,9 +467,8 @@ export function centreProfile(kind: number, t: number): number {
     return 0.1 * u + 0.2 * u * u + 0.7 * u * u * u * u
   }
   if (kind !== KIND_DESERT) return coneProfile(t)
-  // Two cliff bands with a bench between them, so it reads as stacked sandstone and the
-  // spiral road gets a ledge to run along.
-  return 0.16 * (1 - t) + 0.4 * smoothstep(0.93, 0.74, t) + 0.44 * smoothstep(0.62, 0.45, t)
+  // A single sandstone escarpment with a broad talus apron.
+  return 0.16 * (1 - t) + 0.84 * smoothstep(0.87, 0.45, t)
 }
 
 /**
@@ -666,6 +665,10 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
     const rho = rimRadius(v)
     const belowSummit = smoothstep(rho * 1.2, rho * 2.1, r)
     const flank = belowSummit * smoothstep(1.0, 0.55, t)
+    const branch = perlin(ux * 7 + gn * 2, uz * 7 + t * 3, S.ridge)
+    const spur = Math.max(0, 1 - Math.abs(gn + branch * 0.42) * 3)
+    const crest = s.look === 4 ? spur * (0.55 + 0.45 * spur) : spur * spur
+    cone += v.height * 0.19 * crest * flank * (1 - gentle * 0.65)
     cone -= s.roughness * (v.height < 480 ? v.height : 480) * 0.13 * flank * valley * (1 - 0.7 * gentle)
     // Broken, ridged rock toward the summit so the silhouette is not smooth.
     if (t < 0.75) {
@@ -778,18 +781,25 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
   const rho = rimRadius(v)
   if (r < rho * 1.9) {
     const top = L.summitHeight
-    if (h > top) h = top
+    const fracture = perlin(ux * 2.7, uz * 2.7, S.rim)
+    const shoulder = top + 16 * fracture * smoothstep(rho + 5, rho + SUMMIT_MARGIN, r)
+    if (h > shoulder) h = shoulder
     // The summit tips gently toward the crater, so a car shoved inward keeps rolling.
     h -= 1.5 * smoothstep(rho - 6, rc, r)
     // Outer battlements: fins of rock on the lip of the summit, outside the ring road. From
     // below they give the volcano a jagged crown instead of a flat table top, and on the
     // summit they are a broken guard rail with gaps to be knocked through.
-    const lip = rho + SUMMIT_MARGIN - 8
-    if (r > lip - 9 && r < lip + 9) {
+    const transverse = ux * v.gentleZ - uz * v.gentleX
+    const ridgeRun = 1 + 0.7 * fracture + 0.38 * transverse
+    const lip = rho + SUMMIT_MARGIN * ridgeRun
+    const talus = 12 + SUMMIT_MARGIN * Math.max(0, transverse + fracture)
+    if (r > lip - 9 && r < lip + talus) {
       const fin = smoothstep(0.0, 0.45, perlin(ux * 5.2, uz * 5.2, S.rim + 5) + 0.3 * perlin(ux * 13, uz * 13, S.rim + 6))
-      h += s.roughness * (s.kind === KIND_ALPINE ? 130 : 84) * fin * smoothstep(lip - 9, lip - 2, r) * smoothstep(lip + 9, lip + 1, r)
+      h += s.roughness * (s.kind === KIND_ALPINE ? 130 : 84) * fin * smoothstep(lip - 9, lip - 2, r) * smoothstep(lip + talus, lip + 1, r)
     }
-    const sN = r / rc
+    // A fault cuts one shore back into the basin.
+    const fault = 0.23 * smoothstep(0.18, 0.88, transverse)
+    const sN = r / (rc * (1 + 0.14 * fracture - fault))
     if (sN < 1.24) {
       const fang = smoothstep(0.02, 0.5, perlin(ux * 3.4, uz * 3.4, S.rim) + 0.25 * perlin(ux * 9, uz * 9, S.rim + 1))
       // Only a volcano has a tall tooth; a mesa or a horn keeps a lower, broken edge.
