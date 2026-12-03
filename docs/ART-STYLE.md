@@ -21,6 +21,7 @@ Mira is a procedural, grounded, photorealistic-leaning sci-fi exploration world.
 ## 4. Organic Creatures and Marine Life
 
 - **Smooth articulated anatomy:** Fish schools (`SeabedLife.ts`), jellies, mantas (`AbyssalFauna.ts`), corals, and anemones (`reefShapes.ts`) must have smooth, sinuous biological forms, never coarse boxy polygons.
+- **Gold-standard visual exemplar (`AbyssalFauna.ts`):** Our glowing manta rays are the textbook benchmark for Mira art direction: fluid undulating form, restrained low-frequency bioluminescent rhythm, organic surface glow falloff, and seamless underwater shading.
 - **Staggered bioluminescent symphony:** Glowing marine life must rest at a calm, subtle baseline and swell only occasionally to peak brightness. Every creature, coral colony, crystal cluster, and plant must carry its own seeded low-frequency rhythm so dark waters play like an asynchronous chorus rather than synchronized scrolling stripes.
 - **Anatomical cascades & physical reactivity:** Animate illumination across distinct anatomical regions in sequence as waves propagate through an organism, and drive ripples and flares from player proximity, physical bumps/contacts, wake turbulence, headlights, and lasers/plasma streaks.
 
@@ -37,3 +38,10 @@ Mira is a procedural, grounded, photorealistic-leaning sci-fi exploration world.
 - **Banding-free gradients and depth cues:** Apply smooth HDR lamp/exposure rolloff and subtle pre-display dithering so underwater headlights and sky gradients never show 8-bit color contours.
 - **Cockpit clarity:** Cockpit force-field glass shows a faint hex lattice softly near the lower rim and stays clear across the sightline with zero distracting timer pulse.
 - **Water transparency & refraction draw order:** Every underwater transparent mesh must draw before `WATER_RENDER_ORDER` (or split via `attachWaterHalf` / register with `registerAcrossWater`) so Snell's-window distortion, water refraction, and absorption apply accurately above and below the surface.
+
+## 7. Photorealistic FX, Fire, Smoke, Energy, and Geometry-Matched Glows
+
+- **Volumetric subtlety over hard silhouettes:** Fire, lava fumes, thermal plumes, smoke, mist, and energy FX must rely on soft volumetric noise wisps, delicate heat distortion or shimmer, and crisp pinpoint embers or floating sparks (`ThermalPlumes.ts`, `fx/`).
+- **Strict cutout and cartoon ban:** Never use opaque cartoon cutouts, hard-edged teardrop sprites, cover-blended billboard silhouettes, flat solid cones or discs, or oversized uniform ring loops. Flame tongues and plasma bursts must dissolve organically into atmosphere with zero sticker-like borders.
+- **Geometry-matched structure glows:** Particle glows and aura fields must belong to the geometry of their host structure. For example, giant underwater rings carry a soft dancing interior aura filling the ring opening rather than a vertical bar slicing across them; reserve vertical light columns strictly for vertical structures such as obelisks and spires.
+- **Mandatory FX preview gate:** Any lava surface look, flame/ember rework, vehicle transition morph, or major atmospheric FX shader change requires **3 distinct visual previews** published via `publish_preview` (`variantSet`) for owner selection before merging to `main`.

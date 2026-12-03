@@ -223,5 +223,6 @@ Set by the owner on 3 December 2026:
 
 Set by the owner on 3 December 2026:
 
-- Follow `docs/ART-STYLE.md` across all architectural, mineral, vegetation, creature, sky, cockpit, and underwater visual work. Sharp angles belong to sci-fi monoliths and structures; natural rocks, cobbles, arches, and marine life must never use flat-faceted low-poly geometry.
+- Follow `docs/ART-STYLE.md` and `.claude/skills/mira-art-style/SKILL.md` across all architectural, mineral, vegetation, creature, sky, cockpit, particle FX, and underwater visual work. Sharp angles belong to sci-fi monoliths and structures; natural rocks, cobbles, arches, and marine life must never use flat-faceted low-poly geometry.
+- Fire, lava surface, heat shimmer, smoke, cockpit geometry, and major visual FX reworks must follow the volumetric soft-wisp rules and cutout bans in `docs/ART-STYLE.md` Section 7 and ship 3 visual previews (`publish_preview` with `variantSet`) for owner sign-off before merging.
 
