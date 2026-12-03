@@ -13,7 +13,7 @@ import type { System } from '../../core/Game'
 import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, overHorizon } from '../curve'
 import { seaLevel } from '../seaLevel'
-import { registerAcrossWater } from '../water/acrossSurface'
+import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { HeightSampler } from './sampler'
 import { PAD_DECK_RADIUS } from './roadConstants'
 import { materializationPointOf } from './spawn'
@@ -81,6 +81,7 @@ export class MaterializationPad implements System {
   private readonly padMesh: THREE.Mesh
   private readonly fxMesh: THREE.Mesh
   private readonly clock = uniform(0)
+  private readonly arrivalAge = uniform(1)
   private readonly fxActive = uniform(1)
   private readonly fxColor = uniform(new THREE.Color(0x5ae8ff))
   private pad = { x: 0, y: 14, z: 0, heading: 0 }
@@ -148,9 +149,9 @@ export class MaterializationPad implements System {
     fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
 
     const mSeed = attribute('moteSeed', 'vec3')
-    const age = fract(this.clock.div(4.2).add(mSeed.x))
-    const moteAngle = mSeed.y.mul(Math.PI * 2).add(age.mul(1.2))
-    const rad = float(4.85).add(mSeed.z.mul(0.55))
+    const age = this.arrivalAge
+    const moteAngle = mSeed.y.mul(Math.PI * 2).add(age.mul(Math.PI * 2))
+    const rad = float(4.85).add(mSeed.z.mul(0.55)).mul(float(1).sub(age.mul(0.72)))
     const rise = float(0.25).add(age.mul(5.2))
     const fxMat = new THREE.SpriteNodeMaterial({
       transparent: true,
@@ -174,6 +175,7 @@ export class MaterializationPad implements System {
     registerAcrossWater(fxMesh, 'above')
     this.group.add(fxMesh)
     this.fxMesh = fxMesh
+    fxMesh.visible = false
 
     scene.add(this.group)
     this.rebuild()
@@ -185,6 +187,13 @@ export class MaterializationPad implements System {
     this.pad = { x: spot.x, y: groundY, z: spot.z, heading: spot.heading }
     this.group.rotation.y = spot.heading
     this.place()
+  }
+
+  arriveAt(x: number, z: number): void {
+    const size = this.sampler.data.size
+    const dx = nearestImage(this.pad.x, x, size) - x
+    const dz = nearestImage(this.pad.z, z, size) - z
+    if (Math.hypot(dx, dz) <= PAD_OUTER_RADIUS) this.arrivalAge.value = 0
   }
 
   setDrawDistance(metres: number): void {
@@ -219,10 +228,13 @@ export class MaterializationPad implements System {
 
   update(dt: number): void {
     this.clock.value += dt
+    this.arrivalAge.value = Math.min(1, this.arrivalAge.value + dt)
+    this.fxMesh.visible = this.arrivalAge.value < 1
     this.place()
   }
 
   dispose(): void {
+    unregisterAcrossWater(this.fxMesh)
     this.padMesh.geometry.dispose()
     this.fxMesh.geometry.dispose()
     this.padMaterial.dispose()

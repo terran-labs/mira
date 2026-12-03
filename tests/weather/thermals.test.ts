@@ -27,7 +27,7 @@ it('starts a thermal at the liquid surface, never on a sunken bed', () => {
   const terrain = { size: 2000, wrapSize: 2000, heightAt, liquidLevelAt: () => level,
     vents: () => [{ x: 10, y: heightAt(10, 10), z: 10, size: 4 }] } as unknown as Terrain
   const columns = buildThermals(terrain, 4)
-  expect(columns.length).toBeGreaterThan(1)
+  expect(columns).toHaveLength(1)
   for (const c of columns) {
     expect(c.y).toBe(level)
     const below = { x: 0, y: 0, z: 0 }, above = { x: 0, y: 0, z: 0 }

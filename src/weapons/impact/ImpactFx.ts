@@ -209,8 +209,9 @@ export class ImpactFx {
    */
   muzzle(at: T.Vector3, dir: T.Vector3, color: T.Color, thunder: boolean): void {
     const distance = this.game.camera.position.distanceTo(at)
-    const size = Math.max(thunder ? 1.4 : 0.9, viewHeight(this.game.camera, distance) * 0.04)
-    const lifted = this.b.copy(at).addScaledVector(dir, size * 0.3)
+    const closeTag = !thunder && distance < 3
+    const size = closeTag ? 0.14 : Math.max(thunder ? 1.4 : 0.9, viewHeight(this.game.camera, distance) * 0.04)
+    const lifted = this.b.copy(at).addScaledVector(dir, closeTag ? 1.5 : size * 0.3)
     this.flash.emit(lifted, this.v.set(0, 0, 0), thunder ? 0.09 : 0.06, size, size * 1.6, this.color.copy(color).multiplyScalar(1.5).addScalar(2))
     const s = this.spec
     s.normal.x = 0; s.normal.y = 1; s.normal.z = 0; s.bounce = -1

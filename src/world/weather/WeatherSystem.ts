@@ -19,6 +19,7 @@ import { type Vec3Like, type WindFrame, currentWindFrame, setWindTerrain, weathe
 /** What the system needs of a vehicle. `Vehicle` satisfies it. */
 export interface WindVehicle {
   kind: string
+  thermalAirspeed?: number
   wingsOpen: boolean
   zorbed: boolean
   zorb: { radius: number }
@@ -59,17 +60,20 @@ export class WeatherSystem implements System {
   /** Set one vehicle's wind for this step. Public for tests. */
   apply(v: WindVehicle, f: WindFrame, t: number, terrain: Terrain | null): void {
     const b = v.body
+    v.thermalAirspeed = 0
     if (b.isKinematic() || !this.exposed(v, terrain)) { v.wind.set(0, 0, 0); return }
     const p = b.translation()
     windAt(f, p.x, p.y, p.z, t, this.w)
     windAcceleration(this.w, b.linvel(), exposureOf(v), b.mass(), f.atmosphere, this.a)
     if (terrain && f.atmosphere > 0.05 && thermals.value > 0 && thermalLift.value > 0 && !v.stuck && !(v.lavaDepth > 0)) {
-      const lift = v.wingsOpen || v.kind === 'jet' ? 13 : v.zorbed ? 10 : v.kind === 'hovercraft' ? 9 : 0
+      const lift = v.wingsOpen ? 20 : v.kind === 'jet' ? 13 : v.zorbed ? 10 : v.kind === 'hovercraft' ? 9 : 0
       if (lift > 0) {
         const clearance = p.y - terrain.heightAt(p.x, p.z) - RESCUE_HEIGHT
         if (clearance > 0 && p.y > (terrain.liquidLevelAt?.(p.x, p.z) ?? -Infinity)) {
           const scale = lift * Math.min(1, clearance / 8) * f.atmosphere * thermals.value * thermalLift.value
+          const ambientY = this.a.y
           addThermalWind(thermalColumns(terrain, f.seed), terrain.wrapSize, p, scale, this.a)
+          if (v.wingsOpen && (v.kind === 'buggy' || v.kind === 'buggy-syn3h')) v.thermalAirspeed = (this.a.y - ambientY) * 0.45
         }
       }
     }

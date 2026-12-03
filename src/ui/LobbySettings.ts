@@ -23,9 +23,8 @@
  * the only `.world-inspector` element there.
  */
 import { glassStyleChoice, LIQUID_TUNING_GROUPS } from './glassMaterial'
-import { CREATOR_KEY_EVENT, creatorKey } from '../core/creatorKey'
-import { creatorKeyRowVisible } from './creatorReveal'
-import { PORTAL_TITLE, creatorKeyRow } from './creatorKeyRow'
+import { MAX_NAME_LENGTH } from '../../shared/protocol'
+import { bindPortalHeading } from './creatorReveal'
 import { ACCORDION_ARROW } from './accordionArrow'
 import { params, type LobbySettingsGroup } from '../../shared/params'
 import type { QualitySource } from '../core/quality'
@@ -108,6 +107,8 @@ function controlButton(button: HTMLButtonElement, className: string, word: strin
 }
 
 export interface LobbySettingsOptions {
+  playerName?(): string
+  rename?(name: string): void
   quality?: QualitySource
   /** The host fieldset the shell already wires, moved into the Room section. */
   host?: HTMLElement
@@ -154,6 +155,7 @@ export class LobbySettings {
   private gameGlass?: { group: HTMLElement; slot: Comment }
   private shown = false
   private closing?: Animation
+  private readonly nameInput = document.createElement('input')
   private roomCard?: HTMLElement
   private readonly replay = document.createElement('button')
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -200,6 +202,26 @@ export class LobbySettings {
     panel.append(this.foot)
     this.foot.addEventListener('click', () => this.close(), { signal })
     addEventListener('resize', () => { if (this.shown) this.anchor() }, { signal })
+
+    const nameRow = document.createElement('label')
+    nameRow.className = 'lobby-player-name'
+    nameRow.textContent = 'Player Name'
+    const name = this.nameInput
+    name.type = 'text'
+    name.setAttribute('autocomplete', 'nickname')
+    name.maxLength = MAX_NAME_LENGTH
+    name.value = options.playerName?.() ?? ''
+    nameRow.append(name)
+    head.after(nameRow)
+    panel.querySelector<HTMLElement>('.wi-cards')!.dataset.scrollHeaderBody = ''
+    const commitName = () => {
+      options.rename?.(name.value)
+      name.value = options.playerName?.() ?? name.value
+    }
+    name.addEventListener('blur', commitName, { signal })
+    name.addEventListener('keydown', event => {
+      if (event.key === 'Enter') { event.preventDefault(); name.blur() }
+    }, { signal })
 
     // Graphics first: the in-game Performance card on the same quality controller.
     this.performance = new PerformancePanel(this.host, () => {}, options.quality, this.inspector)
@@ -286,21 +308,7 @@ export class LobbySettings {
     signal.addEventListener('abort', params.onChange(id => { if (id === introMode.def.id) syncReplay() }), { once: true })
     this.reducedMotion.addEventListener('change', syncReplay, { signal })
 
-    // Creator key, last and collapsed: the creator's way to sign in by pasting the key
-    // (creatorKeyRow.ts). Not there at all for anyone else: only with a key stored on this
-    // device, or after the hidden gesture on the version label (creatorReveal.ts).
-    const creator = document.createElement('div')
-    let creatorShown = false
-    const syncCreator = () => {
-      if (creatorKeyRowVisible() === creatorShown) return
-      creatorShown = !creatorShown
-      if (!creatorShown) { this.inspector.removeCard('creator'); return }
-      this.inspector.addCard('creator', PORTAL_TITLE, creator, () => creatorKey() ? 'Open on this device' : '', {
-        fill: () => { creator.replaceChildren(creatorKeyRow(signal, { folded: false })) },
-      })
-    }
-    syncCreator()
-    window.addEventListener(CREATOR_KEY_EVENT, syncCreator, { signal })
+    bindPortalHeading(head.querySelector('h2')!, signal)
 
     this.gear.addEventListener('click', () => { if (this.shown) this.close(); else this.open() }, { signal })
     // Tap outside closes; that tap does nothing else (it does not also pick a planet).
@@ -314,6 +322,15 @@ export class LobbySettings {
     for (const type of ['pointerdown', 'click'] as const) window.addEventListener(type, outside, { capture: true, signal })
     window.addEventListener('keydown', event => {
       if (!this.shown) return
+      const portal = this.host.querySelector<HTMLDialogElement>('.creator-portal[open]')
+      if (portal) {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          portal.close()
+        }
+        return
+      }
       if (event.key === 'Escape') {
         const sheet = this.inspector.element.querySelector<HTMLElement>('.wi-sheet')
         if (sheet && !sheet.hidden) {
@@ -438,9 +455,13 @@ export class LobbySettings {
     this.closing.onfinish = detach
   }
 
+  setPlayerName(name: string): void { this.nameInput.value = name }
+
   /** Refresh summaries while open; call from the shell's update. */
   update(): void {
     if (!this.shown) return
+    const name = this.options.playerName?.()
+    if (name !== undefined && document.activeElement !== this.nameInput && this.nameInput.value !== name) this.nameInput.value = name
     // Card styles set display, so the attribute alone would not hide it.
     if (this.roomCard) { const hide = !(this.options.inRoom?.() ?? true); if (this.roomCard.hidden !== hide) { this.roomCard.hidden = hide; this.roomCard.style.display = hide ? 'none' : '' } }
     this.syncReplay()

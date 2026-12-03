@@ -1185,6 +1185,7 @@ export class MiraBuggy extends Vehicle {
     const stallSpeed = air > 1 ? 16 / air : 16
     const aeroTorque = air <= 1 ? air : 1 + (air - 1) * 0.45
     const vel = ub.velocity
+    vel.y -= this.thermalAirspeed
     const locVel = ub.inverseTransformDirectionUnity(vel, this.v1)
     const e = unityEulerAngles(q, this.euler)
     const roll = signedAngle(e.z)
@@ -1237,6 +1238,11 @@ export class MiraBuggy extends Vehicle {
         }
         // Thinner air: the wings turn the motion only part of the way toward the nose.
         if (air < 1) ub.setVelocity(this.v2.copy(ub.velocity).lerp(vel, 1 - air))
+        if (this.thermalAirspeed > 0) {
+          const groundVelocity = ub.velocity
+          groundVelocity.y += this.thermalAirspeed
+          ub.setVelocity(groundVelocity)
+        }
         ub.addRelativeTorqueAcceleration(mis * 10 * agility * aeroTorque, 0, smoothed.x * -13 * agility * aeroTorque, dt)
       }
 
@@ -1247,12 +1253,6 @@ export class MiraBuggy extends Vehicle {
         ub.addRelativeTorque(0, (e.z - 180) * 0.4 * aeroTorque, 0)
       }
 
-      // Lava thermals, VB 459-466: lift within 10 m above lava or sea.
-      const liquid = this.liquidAt(ub.pos.x, ub.pos.z)
-      const d = ub.pos.y - liquid
-      if (ub.pos.y < seaLevel() + 10 && d >= 0 && d <= 10) {
-        ub.addForce(this.v2.set(0, (10 - d) * 40 * Math.min(air, 2.0), 0))
-      }
       ub.angularDrag = 5 * (air > 1 ? 1 + (air - 1) * 0.35 : 1)
     } else {
       // Stalling, VB 474-479. `y + 0.5 * 100` is the source's precedence: y + 50.
