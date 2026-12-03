@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Quaternion, Vector3, Matrix4 } from 'three'
-import { ARROW, FORMS, MAP_LUMA, Minimap, RIM, UNITS, ZORB_DOT, cameraHeading, followTurn, turnOffset, heightPixels, mapPoint, markColor, markShades, markLook, placeMark, rimFade, type MarkPlace } from '../../src/ui/Minimap'
+import { ARROW, FORMS, MAP_LUMA, Minimap, RIM, RIM_AURA_STOPS, UNITS, ZORB_DOT, cameraHeading, followTurn, turnOffset, heightPixels, mapPoint, markColor, markShades, markLook, placeMark, rimArrowMetrics, rimFade, type MarkPlace } from '../../src/ui/Minimap'
 import type { Terrain } from '../../src/world/Terrain'
 import { wrapDelta } from '../../shared/wrap'
 
@@ -315,5 +315,32 @@ describe('Zorb minimap 2D circle markers', () => {
       ;(globalThis as unknown as { document: unknown }).document = prevDocument
       ;(globalThis as unknown as { window: unknown }).window = prevWindow
     }
+  })
+
+  it('scales rim arrows strictly with distance and tones down aura glow', () => {
+    const nearFade = rimFade(rim * 1.05, rim, far)
+    const midFade = rimFade(rim + (far - rim) * 0.5, rim, far)
+    const farFade = rimFade(far * 0.96, rim, far)
+    const near = rimArrowMetrics('person', nearFade, 1, 0.5)
+    const mid = rimArrowMetrics('person', midFade, 1, 0.5)
+    const distant = rimArrowMetrics('person', farFade, 1, 0.5)
+
+    // Length and width must decrease cleanly across the entire range, even near the rim.
+    expect(near.length).toBeGreaterThan(mid.length + 1)
+    expect(mid.length).toBeGreaterThan(distant.length + 1)
+    expect(near.width).toBeGreaterThan(mid.width)
+    expect(mid.width).toBeGreaterThan(distant.width)
+
+    // Bot and crowd rim arrows share monotonic distance scaling and slightly compact silhouettes.
+    const botNear = rimArrowMetrics('bot', nearFade, 1, 0.5, false)
+    const botFar = rimArrowMetrics('bot', farFade, 1, 0.5, false)
+    expect(botNear.length).toBeGreaterThan(botFar.length + 1)
+    expect(near.length).toBeLessThan(12)
+    expect(botNear.length).toBeLessThan(9)
+
+    // Aura stops and draw alpha remain subdued instead of saturating the rim.
+    expect(parseInt(RIM_AURA_STOPS.center, 16) / 255).toBeLessThan(0.3)
+    expect(near.auraAlpha).toBeLessThan(0.5)
+    expect(botNear.auraAlpha).toBeLessThan(0.4)
   })
 })

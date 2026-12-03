@@ -44,6 +44,20 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     assert.equal(await page.locator('.galaxy-links [data-goto=settings]').count(), 0, `${mode}: no SETTINGS text button`)
     // Settings above Welcome and Keep Mira (the owner, 20 November 2026), and no Updates button: the version opens it.
     assert.deepEqual(await page.$$eval('.lobby-gear-dock .lobby-control', (bs) => bs.map((b) => b.textContent.trim())), ['Settings', 'Welcome', 'Keep Mira'], `${mode}: Settings above Welcome and Keep Mira, no Updates button`)
+    const keepLook = await page.evaluate(() => {
+      const keepBtn = document.querySelector('.lobby-gear-dock .lobby-keep')
+      const welcomeIcon = document.querySelector('.lobby-gear-dock .lobby-about .lobby-control-icon')
+      const keepIcon = keepBtn?.querySelector('.lobby-control-icon')
+      return {
+        hasInviteClass: keepBtn?.classList.contains('is-pin-invite') ?? false,
+        afterContent: keepBtn ? getComputedStyle(keepBtn, '::after').content : null,
+        welcomeColor: welcomeIcon ? getComputedStyle(welcomeIcon).color : null,
+        keepColor: keepIcon ? getComputedStyle(keepIcon).color : null,
+      }
+    })
+    assert.equal(keepLook.hasInviteClass, false, `${mode}: Keep Mira carries no pin-invite dot class`)
+    assert.equal(keepLook.afterContent, 'none', `${mode}: Keep Mira renders no indicator dot`)
+    assert.equal(keepLook.keepColor, keepLook.welcomeColor, `${mode}: Keep Mira icon matches sibling lobby icon color`)
     const version = page.locator('[data-lobby-version]')
     // The version is plain text: no card, no glass, no fill behind it.
     assert.deepEqual(await version.evaluate((el) => ({ glass: el.classList.contains('liquid-glass'), fill: getComputedStyle(el).backgroundColor })), { glass: false, fill: 'rgba(0, 0, 0, 0)' }, `${mode}: version has no card`)

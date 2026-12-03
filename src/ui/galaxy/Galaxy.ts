@@ -117,6 +117,13 @@ export const GALAXY_MAX = 12
 const REST_SEED = 20261116
 /** Where the sun sits in the default view, up from the bottom: a little below the middle (53% down). */
 const FRAME_Y = 0.47
+/**
+ * Vertically centers the lobby sun (0.5) on screens much taller than wide (portrait phones),
+ * matching `@media (max-aspect-ratio: 3/4)` in index.html so loading dots and sun stay aligned.
+ */
+export function lobbyFrameY(width: number, height: number): number {
+  return width > 0 && height > 0 && height * 3 >= width * 4 ? 0.5 : FRAME_Y
+}
 const MAX = GALAXY_MAX
 /** Each world's axis leans this far. */
 const TILT = 0.38
@@ -614,11 +621,13 @@ void main() {
       vec3 pp = uEye + ray * pt; float pr = length(pp), pw = fwidth(pr), e = uPathP[i].w;
       // The opening draws each orbit line round from the far side, ahead of its world (uOrbit).
       float roundFar = abs(mod(atan(pp.z, pp.x) - atan(-uEye.z, -uEye.x) + 3.14159265, 6.2831853) - 3.14159265) / 3.14159265;
-      float cssScale = max(uScale, 1.0);
-      float lineW = pw * 1.5 * cssScale + 1e-5;
+      // Convert radial derivative to CSS-pixel space so trace lines hold steady across DPR and
+      // low render scales without over-thickening delicate Retina hairlines.
+      float pwCss = pw * max(uScale, 0.25);
+      float lineW = max(pw * 1.25, pwCss * 0.8) + 1e-5;
       float orbitDist = abs(pr - uPathN[i].w * (1.0 - e * e) / (1.0 + e * dot(pp / max(pr, 1e-5), uPathP[i].xyz)));
       float hit = step(0.01, pt) * (1.0 - smoothstep(0.0, lineW, orbitDist))
-        * clamp(1.0 - pw * cssScale * 2.5, 0.0, 1.0)
+        * clamp(1.0 - pwCss * 2.5, 0.0, 1.0)
         * (1.0 - smoothstep(uOrbit[i] * 1.06 - 0.06, uOrbit[i] * 1.06, roundFar));
       trace += hit;
       if (hit > 0.01) traceT = min(traceT, pt);
@@ -692,8 +701,12 @@ void main() {
     // An arriving world's shadow comes in with it.
     shade *= 1.0 - cut * 0.85 * (1.0 - uShed.x) * smoothstep(0.3, 1.0, uArrive[i]) * uWorlds;
   }
-  // uRays: the shafts' strength (lobby.sunRays). The name catching them keeps its own light, below.
+  // uRays: the shafts' strength (lobby.sunRays). The name catching them keeps its own aspect-balanced shafts.
   vec3 sunShafts = mix(vec3(1.0, 0.86, 0.66), WARM, 0.3) * shafts * reach * uRays * shade;
+  float markShaftDist = markShaftDistance(toSun, uSize);
+  float markReach = exp(-markShaftDist * 1.45) * smoothstep(0.015, 0.14, sunDistance) * sunFlare;
+  markReach *= 1.0 - smoothstep(uReveal.y - 0.35, uReveal.y, sunDistance);
+  vec3 markShafts = mix(vec3(1.0, 0.86, 0.66), WARM, 0.3) * shafts * markReach * uRays * shade;
   // Lens: a horizontal streak and three ghosts toward the centre. Post effects, shed first.
   vec3 flare = vec3(0.55, 0.75, 1.0) * exp(-abs(toSun.y) * 120.0) * exp(-abs(toSun.x) * 2.6) * 0.5;
   vec2 view = q * 0.5, sunView = sunP.xy * 0.5;
@@ -852,10 +865,12 @@ void main() {
           vec2 slope = g * edge * uMetalA.w + vec2(noise(rp + vec3(0.35, 0.0, 0.0)) - r0, noise(rp + vec3(0.0, 0.35, 0.0)) - r0) * uMetalB.x * 3.0;
           vec3 T = abs(uMarkShape.x) < 0.5 ? normalize(uMarkRight) : normalize(vec3(-markRad.z, 0.0, markRad.x)) * uMarkShape2.y;
           vec3 N = normalize(n + (T * slope.x + vec3(0.0, 1.0, 0.0) * slope.y));
-          vec3 H = normalize(l - ray);
-          float ndl = max(dot(N, l), 0.0), ndh = max(dot(N, H), 0.0);
-          float shaft = dot(sunShafts, vec3(0.333)) / max(uRays, 0.05);
-          float light = uMetalA.y * (min(uMarkSun * uMarkSun / (far * far), 2.0) * mix(1.0, shadow, uMetalD.y) + uMetalC.x * shaft * 2.5);
+          vec3 lMark = markLightDir(at);
+          vec3 H = normalize(lMark - ray);
+          float ndl = max(dot(N, lMark), 0.0), ndh = max(dot(N, H), 0.0);
+          float shaft = dot(markShafts, vec3(0.333)) / max(uRays, 0.05);
+          float sunFocus = min(max(uMarkSun * uMarkSun / (far * far), 0.85), 2.0);
+          float light = uMetalA.y * (sunFocus * mix(1.0, shadow, uMetalD.y) + uMetalC.x * shaft * 2.5);
           vec3 tint = mix(vec3(1.0, 0.74, 0.28), vec3(0.93, 0.95, 1.0), uMetalA.x), deep = mix(tint * tint * 0.42, tint * 0.5, uMetalA.x);
           tint = mix(vec3(dot(tint, vec3(0.3, 0.6, 0.1))), tint, uMetalD.z); deep = mix(vec3(dot(deep, vec3(0.3, 0.6, 0.1))), deep, uMetalD.z);
           vec3 metal = mix(deep, tint, ndl) * (uMetalC.y + light * ndl) + mix(tint, vec3(1.0), 0.65) * uMetalB.w * pow(ndh, uMetalD.x) * light;
@@ -864,7 +879,7 @@ void main() {
           metal += mix(tint, vec3(1.0), 0.75) * uMetalC.z * exp(-s * s * 46.0);
           mark = metal; lineStrength = 0.0;
         }
-        else if (uMarkMode >= 3) { mark += rimColour * 0.02 + sunShafts * 1.5 * (0.95 / max(uRays, 0.05)) + sunHaze * 0.9 + rimColour * 0.12 * lit * shadow; lineStrength = 0.75; }
+        else if (uMarkMode >= 3) { mark += rimColour * 0.02 + markShafts * 1.5 * (0.95 / max(uRays, 0.05)) + sunHaze * 0.9 + rimColour * 0.12 * lit * shadow; lineStrength = 0.75; }
         else mark += rimColour * (0.025 + 0.22 * lit * shadow);
       } else {
         // In front of the sun: backlit, dark, with a rim of light on the edges facing it.
@@ -1834,9 +1849,10 @@ export class Galaxy {
     // late in a slow load (loading-lines.mjs, 23 November 2026). Once the veil lifts, the frame
     // eases to its layout's place, in view.
     const behindVeil = veiled()
+    const baseFrameY = lobbyFrameY(this.host.clientWidth, this.host.clientHeight)
     const inset = Math.min(0.3, Math.max(0, this.options.topInset?.() ?? 0) / Math.max(1, this.host.clientHeight))
     // The short landscape layout (Shell, SHORT_LANDSCAPE) supplies its own frame.
-    const frameGoal: Vec = behindVeil ? [0.5, FRAME_Y, 1] : this.editing ? (this.host.clientWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (this.options.frame?.() as Vec | undefined) ?? [0.5, FRAME_Y - inset / 2, 1 - inset]
+    const frameGoal: Vec = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.host.clientWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (this.options.frame?.() as Vec | undefined) ?? [0.5, baseFrameY - inset / 2, 1 - inset]
     const framingMoves = !behindVeil && this.framing.some((v, i) => Math.abs(v - frameGoal[i]) > 0.001)
     this.framing = this.framing.map((v, i) => framingMoves ? mix(v, frameGoal[i], perFrame(0.18, elapsed)) : frameGoal[i]) as Vec
     const places = this.places(time), view = this.camera(places), worlds = this.options.worlds

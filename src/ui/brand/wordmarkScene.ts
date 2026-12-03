@@ -110,7 +110,7 @@ export function planeWipeAtHeight(eyeY: number, distance: number, halfBand: numb
   const t = Math.max(0, Math.min(1, (h + span) / (2 * span)))
   return 0.5 * t + 0.5 * (t * t * (3 - 2 * t))
 }
-export const wordmarkRise = defineParam({ id: 'lobby.logo.rise', lobbyGroup: 'Mira name', label: 'Height of the name above the plane', group: 'Lobby logo', scope: 'client', default: 0.6, min: 0.2, max: 0.9, step: 0.01 })
+export const wordmarkRise = defineParam({ id: 'lobby.logo.rise', lobbyGroup: 'Mira name', label: 'Height of the name above the plane', group: 'Lobby logo', scope: 'client', default: 0.68, min: 0.2, max: 0.9, step: 0.01 })
 /** Where the wordmark stands for a placement, seen from `view` (the rig, not the live camera). */
 export function placeWordmark(mode: number, view: View, box: ScreenBox, system = 10, below = false): Placement {
   if (mode >= 4) return placeInSystem(mode, view, system, below)
@@ -299,9 +299,28 @@ export class WordmarkRig {
 export const softTrail = (trail: number, lag: number) => lag * Math.tanh(trail / lag)
 
 /**
+ * Screen-distance attenuation for sun shafts lighting the wordmark, compensating tall portrait
+ * viewports (and raised overlay headers such as Keep Mira, Welcome, and Updates) so the vertical
+ * shaft gradient remains as vivid and animated as desktop landscape.
+ */
+export const MARK_VERTICAL_LIGHT_RELIEF = 0.35
+
+export function markShaftEffectiveDistance(toSunX: number, toSunY: number, width: number, height: number): number {
+  const aspectCompress = height > width && height > 0 ? Math.min(1, width / height) : 1
+  return Math.hypot(toSunX, toSunY * aspectCompress)
+}
+
+export function markLightVector(at: Vec3): Vec3 {
+  const x = -at[0], y = -at[1] * MARK_VERTICAL_LIGHT_RELIEF, z = -at[2]
+  const len = Math.hypot(x, y, z) || 1
+  return [x / len, y / len, z / len]
+}
+
+/**
  * GLSL for the galaxy's fragment shader, before main: the field, the wordmark's uniforms, and
- * markHit (where a ray meets the plane, in wordmark units, and how far along the ray) and
- * markShadow (the share of the light from the sun's point on the plane to this one that the
+ * markHit (where a ray meets the plane, in wordmark units, and how far along the ray),
+ * markLightDir / markShaftDistance (consistent illumination when elevated on portrait screens),
+ * and markShadow (the share of the light from the sun's point on the plane to this one that the
  * letters stop).
  */
 export const WORDMARK_SCENE_GLSL = `
@@ -353,4 +372,11 @@ float markShadow(vec2 from, vec2 to) {
     if (p.y > ${BAR_LINE.toFixed(4)}) blocked = max(blocked, 1.0 - smoothstep(-soft, soft, wordmarkDistance(p)));
   }
   return blocked;
+}
+vec3 markLightDir(vec3 at) {
+  return normalize(vec3(-at.x, -at.y * ${MARK_VERTICAL_LIGHT_RELIEF.toFixed(2)}, -at.z));
+}
+float markShaftDistance(vec2 toSun, vec2 size) {
+  float portraitScale = size.y > size.x && size.y > 0.0 ? min(1.0, size.x / size.y) : 1.0;
+  return length(vec2(toSun.x, toSun.y * portraitScale));
 }`

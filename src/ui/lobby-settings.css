@@ -20,32 +20,6 @@
 .lobby-gear-dock .lobby-control-icon { width: 16px; height: 16px; flex: none; overflow: visible; opacity: .85; }
 .lobby-gear-dock .lobby-control-icon path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .lobby-gear-dock .lobby-control-word { white-space: nowrap; }
-html[data-glass-material] .mira-shell.exploration-ui .lobby-gear-dock .lobby-keep.is-pin-invite .lobby-control-icon,
-.mira-shell.exploration-ui .lobby-gear-dock .lobby-keep.is-pin-invite .lobby-control-icon {
-  color: #f3bfa8;
-  opacity: 1;
-}
-html[data-glass-material] .mira-shell.exploration-ui .lobby-gear-dock .lobby-keep.is-pin-invite::after,
-.mira-shell.exploration-ui .lobby-gear-dock .lobby-keep.is-pin-invite::after {
-  content: '';
-  position: absolute;
-  right: 10px;
-  top: 0;
-  bottom: 0;
-  margin: auto 0;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #f3bfa8;
-  box-shadow: 0 0 6px rgb(243 191 168 / .72);
-  pointer-events: none;
-}
-@media (max-width: 700px), (pointer: coarse) {
-  html[data-glass-material] .mira-shell.exploration-ui .lobby-gear-dock .lobby-keep.is-pin-invite::after,
-  .mira-shell.exploration-ui .lobby-gear-dock .lobby-keep.is-pin-invite::after {
-    right: 8px;
-  }
-}
 /* The gear keeps its slow turn. */
 .lobby-gear path { transform-origin: 12px 12px; animation: lobby-gear-turn 40s linear infinite; }
 @keyframes lobby-gear-turn { to { transform: rotate(360deg); } }

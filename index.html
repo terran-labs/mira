@@ -202,27 +202,29 @@
          lines of height are reserved so a long one never moves the rest of the veil, and the
          cross-fade is on opacity only. Screen readers hear the plain phase from LoadingScreen's
          own live region instead, so this line is aria-hidden. */
-      .boot-status { grid-row: 4; margin-top: 20px; letter-spacing: 0.02em; min-height: 2.8em; max-width: 26em; text-wrap: balance; opacity: 0; transition: opacity 0.4s ease; }
+      .boot-status { grid-row: 4; margin-top: 20px; font-size: 16px; line-height: 1.25; letter-spacing: 0.02em; min-height: 2.5em; max-width: 26em; text-wrap: balance; opacity: 0; transition: opacity 0.4s ease; }
       /* Hidden for eight seconds, then it fades in by itself: no script needed. */
       /* After ten seconds, a plain line under the fun one: seconds so far and what is really
          happening (the veil's script below, and src/ui/LoadingScreen.ts). No joke on it. */
       /* The progress line: after three seconds still loading, the seconds and the megabytes
          received (the script below), in tabular figures so it does not jitter. Its space is held
          from the start, so nothing above it moves when it fades in. */
-      .boot-still { grid-row: 5; margin-top: 8px; min-height: 1.4em; font-size: 14px; font-weight: 400; color: color-mix(in srgb, var(--theme-text-primary) 62%, transparent); opacity: 0; font-variant-numeric: tabular-nums; transition: opacity 0.4s ease; }
+      .boot-still { grid-row: 5; margin-top: 2px; min-height: 1.4em; font-size: 14px; font-weight: 400; color: color-mix(in srgb, var(--theme-text-primary) 62%, transparent); opacity: 0; font-variant-numeric: tabular-nums; transition: opacity 0.4s ease; }
       /* Both lines, the fun one and the progress line, appear together, from one trigger: three
          seconds into a load still going (html[data-boot-late], set by the script below). A load
          that ends sooner shows only the point of light. Their space is held throughout. */
       html[data-boot-late] .boot-status, html[data-boot-late] .boot-still { opacity: 1; }
       @media (prefers-reduced-motion: reduce) { .boot-status, .boot-still { transition: none; } }
       /* The progress bar (with the build's startup total, html[data-boot-bytes]): a hairline in the
-         pale metal of the lobby's name, in the progress line's place and held space, so nothing
-         moves when it appears. Its fill is --boot-bar, set every frame by the head's bootstrap (in
-         steps under reduced motion). ?bootpct=1 adds the percentage beside it. */
-      html[data-boot-bytes] .boot-still { display: flex; align-items: center; justify-content: center; gap: 10px; }
+         pale metal of the lobby's name paired with a small megabytes readout directly below it.
+         Its fill is --boot-bar, set every frame by the head's bootstrap (in steps under reduced
+         motion). ?bootpct=1 adds the percentage beside the bar. */
+      html[data-boot-bytes] .boot-still { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+      .boot-bar-row { display: flex; align-items: center; justify-content: center; gap: 8px; }
       .boot-bar { display: block; width: min(220px, 56vw); height: 2px; border-radius: 1px; overflow: hidden; background: rgb(243 233 214 / 0.16); }
       .boot-bar::after { content: ""; display: block; height: 100%; transform-origin: 0 50%; transform: scaleX(var(--boot-bar, 0)); background: linear-gradient(90deg, #cdbb94, #f3e9d6 70%, #fffaf0); box-shadow: 0 0 6px rgb(255 240 214 / 0.5); }
       .boot-pct { display: none; min-width: 4ch; text-align: right; font-size: 13px; }
+      .boot-bytes { display: block; font-size: 12px; line-height: 1.25; color: color-mix(in srgb, var(--theme-text-primary) 58%, transparent); font-variant-numeric: tabular-nums; }
       html[data-boot-percent] .boot-pct { display: inline; }
       /* The physics engine's download is being retried (src/core/physicsWasm.ts): the status
          line says so, and the veil stays up while it does, so its failsafe is off. After the last
@@ -257,6 +259,7 @@
          is its own framing (FRAME_Y: 53% down). --boot-ring-r is the pulse rings' largest radius:
          the lines under the point start that far below it, plus a margin, so no ring crosses them. */
       :root { --boot-ring-r: 60px; --boot-under: calc(var(--sun-y, 53%) + var(--boot-ring-r) + 18px); }
+      @media (max-aspect-ratio: 3/4) { :root { --sun-y: 50%; } }
       .boot-point, .boot-pulse { display: none; }
       html[data-intro] .boot-mark { display: none; }
       html[data-intro] .boot-point {
@@ -306,7 +309,7 @@
       html[data-intro][data-boot="done"] .boot-point { animation: none; scale: 1; rotate: 0deg; filter: none; }
       html[data-intro][data-boot="done"] .boot-pulse::after { animation: none; opacity: 0; }
       html[data-intro] .boot-status { position: fixed; left: 0; right: 0; top: var(--boot-under); margin: 0 auto; padding: 0 var(--edge, 24px); }
-      html[data-intro] .boot-still { position: fixed; left: 0; right: 0; top: calc(var(--boot-under) + 3.3em); }
+      html[data-intro] .boot-still { position: fixed; left: 0; right: 0; top: calc(var(--boot-under) + 2.95em); }
       html[data-intro][data-boot="done"] .boot-veil { transition: opacity 0.3s ease, visibility 0s linear 0.3s; }
       /* ---- Tap to begin (src/ui/TapToBegin.ts). Where sound is blocked, the veil stays up
          after loading (data-boot="ready"): the point keeps breathing, the loading lines go,
@@ -568,18 +571,21 @@
           // With the build's startup total (window.__miraBootSet) the line is the progress bar
           // (the head's bootstrap moves it); the seconds and megabytes stay as its title, for
           // anyone diagnosing a slow load. Without one (the dev server) it is the numbers, as before.
-          var boot = window.__boot, bar = !!(boot && boot.total), pct = null;
+          var boot = window.__boot, bar = !!(boot && boot.total), pct = null, bytesEl = null;
           if (bar) {
             w.textContent = "";
-            var track = document.createElement("span"); track.className = "boot-bar"; w.appendChild(track);
-            pct = document.createElement("span"); pct.className = "boot-pct"; w.appendChild(pct);
+            var row = document.createElement("span"); row.className = "boot-bar-row"; w.appendChild(row);
+            var track = document.createElement("span"); track.className = "boot-bar"; row.appendChild(track);
+            pct = document.createElement("span"); pct.className = "boot-pct"; row.appendChild(pct);
+            bytesEl = document.createElement("span"); bytesEl.className = "boot-bytes"; w.appendChild(bytesEl);
           }
           var draw = function() {
             if (root.dataset.boot === "done") { clearInterval(tick); return; }
             // Seconds since the visit began (performance.now counts from the navigation).
             var now = performance.now();
-            var numbers = Math.floor(now / 1000) + " s \u00b7 " + ((bar ? boot.received() : received()) / 1048576).toFixed(1) + " MB";
-            if (bar) { w.title = numbers; w.dataset.numbers = numbers; pct.textContent = Math.floor(boot.value() * 100) + "%"; }
+            var recvBytes = bar ? boot.received() : received();
+            var numbers = Math.floor(now / 1000) + " s \u00b7 " + (recvBytes / 1048576).toFixed(1) + " MB";
+            if (bar) { w.title = numbers; w.dataset.numbers = numbers; pct.textContent = Math.floor(boot.value() * 100) + "%"; bytesEl.textContent = (Math.min(recvBytes, boot.total) / 1048576).toFixed(1) + " of " + (boot.total / 1048576).toFixed(1) + " megabytes"; }
             else w.textContent = numbers;
             // The one trigger for both lines (the CSS above), and its rule: three seconds into the
             // visit, and only while the veil is up and loading (data-boot "loading"); never once it

@@ -132,3 +132,23 @@ describe('wordmark developer overrides', () => {
     applyWordmarkQuery('?wordmark=5'); expect(wordmarkPlacement.value).toBe(7)
   })
 })
+
+describe('wordmark portrait illumination and raised placement', () => {
+  it('places the wordmark higher above the galactic plane and keeps elevated portrait letters lit', async () => {
+    const { wordmarkRise, markLightVector, markShaftEffectiveDistance } = await import('../../src/ui/brand/wordmarkScene')
+    expect(wordmarkRise.def.default).toBeGreaterThan(0.6)
+    expect(wordmarkRise.def.default).toBeLessThanOrEqual(wordmarkRise.def.max!)
+
+    // Compresses tall portrait shaft falloff cleanly while leaving desktop aspect unchanged.
+    expect(markShaftEffectiveDistance(0, 1.0, 1440, 900)).toBeCloseTo(1.0, 6)
+    expect(markShaftEffectiveDistance(0, 1.0, 390, 844)).toBeCloseTo(390 / 844, 6)
+
+    // Elevated logo faces the sun horizontally enough to preserve key light and metallic sheen.
+    const rawVecLen = Math.hypot(26, 20)
+    const rawNdl = 26 / rawVecLen
+    const litDir = markLightVector([0, 20, -26])
+    const litNdl = Math.max(0, litDir[2])
+    expect(litNdl).toBeGreaterThan(rawNdl + 0.15)
+    expect(litNdl).toBeGreaterThan(0.9)
+  })
+})

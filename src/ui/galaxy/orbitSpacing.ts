@@ -23,5 +23,5 @@ export const orbitMinGap = defineParam({
 /** Brightness of the planetary orbital path lines in the lobby. */
 export const orbitLineOpacity = defineParam({
   ...P, id: 'lobby.orbitLineOpacity', label: 'Lobby orbits: path line brightness',
-  default: 0.18, min: 0, max: 0.5, step: 0.01,
+  default: 0.1, min: 0, max: 0.5, step: 0.01,
 })

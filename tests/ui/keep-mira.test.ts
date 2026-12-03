@@ -286,10 +286,12 @@ describe('Keep Mira sheet', () => {
         await root.querySelector('.keep-tab[data-tab="android"]')!.click()
         expect(root.querySelector('.keep-safari-cue')).toBeNull()
 
-        // Newsletter card carries Terran Labs copy, newsletter link, Discord, and Share Mira
+        // Newsletter card carries Community heading, Join our newsletter copy, compact Join newsletter CTA, Discord, and Share Mira
         const newsLink = root.querySelector('.keep-pill-newsletter')!
         expect(newsLink.getAttribute('href')).toBe(NEWSLETTER_URL)
-        expect(root.querySelector('#keep-news-heading')?.textContent).toBe('Dispatches from Terran Labs')
+        expect(root.querySelector('#keep-news-heading')?.textContent).toBe('Community')
+        expect(root.querySelector('.keep-newsletter-card p')?.textContent).toContain('Join our newsletter')
+        expect(newsLink.textContent).toBe('Join newsletter')
         expect(root.querySelector('.keep-pill-share')?.textContent).toBe('Share Mira')
 
         // QR accordion opens with inline SVG and scan prompt

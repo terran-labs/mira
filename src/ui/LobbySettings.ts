@@ -41,7 +41,6 @@ import { channel, type Channel } from '../core/channel'
 import { communityNav } from './communityLinks'
 import { PLACEMENTS, placementOf } from './brand/wordmarkScene'
 import { introMode } from './galaxy/opening'
-import { pwaInstall } from './pwa/install'
 
 const SCENE_GROUPS = ['Sun', 'Planets', 'Orbits', 'Camera', 'Mira name', 'Opening', 'Lobby music'] as const satisfies readonly LobbySettingsGroup[]
 
@@ -168,12 +167,6 @@ export class LobbySettings {
     controlButton(this.gear, 'lobby-gear', 'Settings', gearPath())
     controlButton(this.about, 'lobby-about', 'Welcome', WELCOME_ICON)
     controlButton(this.keep, 'lobby-keep', 'Keep Mira', HEART_ICON)
-    const syncKeep = () => {
-      const snap = pwaInstall.snapshot()
-      this.keep.classList.toggle('is-pin-invite', !snap.standalone && !snap.justInstalled)
-    }
-    syncKeep()
-    signal.addEventListener('abort', pwaInstall.subscribe(syncKeep), { once: true })
     this.about.setAttribute('aria-haspopup', 'dialog')
     this.keep.setAttribute('aria-haspopup', 'dialog')
     this.gear.setAttribute('aria-expanded', 'false'); this.gear.setAttribute('aria-controls', 'lobby-settings')

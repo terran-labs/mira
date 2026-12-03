@@ -144,10 +144,10 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
   newsletterCard.className = 'keep-card keep-newsletter-card'
   newsletterCard.setAttribute('aria-labelledby', 'keep-news-heading')
   newsletterCard.innerHTML = `
-    <h3 id="keep-news-heading">Dispatches from Terran Labs</h3>
-    <p>New worlds, vehicles, and major updates as they ship. Short notes, never spam, unsubscribe anytime.</p>
+    <h3 id="keep-news-heading">Community</h3>
+    <p>Join our newsletter for new worlds, vehicles, and major updates as they ship. Short notes, never spam, unsubscribe anytime.</p>
     <nav class="keep-actions" aria-label="Newsletter and community">
-      <a class="keep-pill-btn keep-pill-newsletter is-accent" href="${NEWSLETTER_URL}" target="_blank" rel="noopener noreferrer">${DISPATCH_ICON}<span>Join the newsletter</span></a>
+      <a class="keep-pill-btn keep-pill-newsletter is-accent" href="${NEWSLETTER_URL}" target="_blank" rel="noopener noreferrer">${DISPATCH_ICON}<span>Join newsletter</span></a>
       <a class="keep-pill-btn keep-pill-discord" href="${DISCORD_INVITE}" target="_blank" rel="noopener noreferrer">${DISCORD_ICON}<span>Join Discord</span></a>
       <button type="button" class="keep-pill-btn keep-copy-btn keep-pill-share">${SHARE_ICON}<span>Share Mira</span></button>
     </nav>
