@@ -82,6 +82,15 @@ export const cometStrength = defineParam({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
+export const thermals = defineParam({
+  id: 'weather.thermals', label: 'Thermal strength', group, scope: w,
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+export const thermalLift = defineParam({
+  id: 'weather.thermalLift', label: 'Thermal lift', group, scope: w,
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+
 const fract = (x: number): number => x - Math.floor(x)
 const smoothstep = (edge0: number, edge1: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)))
