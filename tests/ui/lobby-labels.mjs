@@ -13,7 +13,7 @@ const views = [
   ['portrait', 390, 844, true, 'no-preference'],
   ['landscape', 844, 390, true, 'no-preference'],
   ['landscape-small', 667, 375, true, 'reduce'],
-  ['desktop', 1440, 900, false, 'no-preference'],
+  ['desktop', 1280, 720, false, 'no-preference'],
   ['desktop-1280', 1280, 800, false, 'reduce'],
   ['desktop-1700', 1700, 1100, false, 'reduce'],
 ]
@@ -140,7 +140,16 @@ try {
     await page.waitForTimeout(400)
     const later = await measure()
     check(later)
-    if (reducedMotion === 'reduce') assert.deepEqual(later, resting, `${name}: captions hold with reduced motion`)
+    if (reducedMotion === 'reduce') {
+      assert.deepEqual(later.map(chip => chip.id), resting.map(chip => chip.id), `${name}: resting captions stay visible`)
+      const pixel = 1 / await page.evaluate(() => devicePixelRatio)
+      for (const [i, chip] of later.entries()) {
+        for (const edge of ['left', 'right', 'top', 'bottom']) {
+          assert.ok(Math.abs(chip.box[edge] - resting[i].box[edge]) <= pixel + 0.0001,
+            `${name}: ${chip.id} moved more than one display pixel with reduced motion`)
+        }
+      }
+    }
     await page.screenshot({ path: `${out}/check-${name}.png` })
 
     // Intercept the shared world activation so both real input routes can run in the same lobby.

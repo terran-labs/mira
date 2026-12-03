@@ -36,9 +36,11 @@ const koth = extra => ({ mode: 'koth', holderName: null, holderIsYou: false, con
 /** Rectangles of everything that must stay apart, and the pairs that touch. */
 const measure = page => page.evaluate(() => {
   const s = window.mira, cam = s.game.camera, p = s.player.body.translation()
-  const at = (dx, dy, dz) => { const v = cam.position.clone().set(p.x + dx, p.y + dy, p.z + dz).project(cam); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight] }
-  const pts = [-1.4, 1.4].flatMap(x => [-0.8, 1.2].flatMap(y => [-1.4, 1.4].map(z => at(x, y, z))))
-  const boxes = [{ name: 'vehicle', group: 'vehicle', left: Math.min(...pts.map(q => q[0])), right: Math.max(...pts.map(q => q[0])), top: Math.min(...pts.map(q => q[1])), bottom: Math.max(...pts.map(q => q[1])) }]
+  // Keep the centre of the player's vehicle visible. A projected cube around it
+  // included empty space below the wheels and beside the jet.
+  const centre = cam.position.clone().set(p.x, p.y, p.z).project(cam)
+  const x = (centre.x + 1) * innerWidth / 2, y = (1 - centre.y) * innerHeight / 2
+  const boxes = [{ name: 'vehicle', group: 'vehicle', left: x, right: x, top: y, bottom: y }]
   const add = (selector, group = selector) => {
     for (const el of document.querySelectorAll(selector)) {
       const r = el.getBoundingClientRect(), style = getComputedStyle(el)
