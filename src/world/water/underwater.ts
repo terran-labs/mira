@@ -24,7 +24,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, exp, float, mix, mx_noise_float, normalize, output, positionView, positionWorld,
+  Fn, If, cameraPosition, cameraWorldMatrix, exp, float, mix, mx_noise_float, normalize, output, positionView, positionWorld,
   renderGroup, select, sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
@@ -64,7 +64,7 @@ const medium: CameraMedium = { kind: null, depth: 0, amount: 0 }
 export function cameraMedium(): Readonly<CameraMedium> { return medium }
 
 /** Narrow seam on AlienSkyMesh: see src/world/sky/AlienSkyMesh.ts. */
-interface SkySeam { underwaterCamera: T.Camera | null; underwaterAmount: number; underwaterTint: { value: T.Vector3 }; underwaterShaftState?: { value: T.Vector2 }; sunDirection?: { value: T.Vector3 } }
+interface SkySeam { underwaterCamera: T.Camera | null; underwaterAmount: number; underwaterExtinction?: number; underwaterTint: { value: T.Vector3 }; underwaterShaftState?: { value: T.Vector2 }; sunDirection?: { value: T.Vector3 } }
 interface LightState { light: T.Light; before: number; applied: number }
 
 const srgbToLinear = (hex: number): [number, number, number] => {
@@ -177,16 +177,21 @@ export class Underwater {
       output.assign(vec4(seen, output.a))
       const result = vec4(air).toVar()
       If(here.greaterThan(0.001), () => {
-        const view = normalize(p.sub(cameraPosition))
-        // For geometry above the water surface (such as distant mesas seen while straddling a wave),
-        // attenuate only along the fraction of the sight line actually beneath the surface.
-        const rise = p.y.sub(cameraPosition.y)
-        const underFrac = causticLevel.sub(cameraPosition.y).max(0).div(rise.max(1e-4)).min(1)
-        const waterDist = select(p.y.greaterThan(causticLevel).and(lava.lessThan(0.5)), distance.mul(underFrac), distance)
-        const kept = exp(waterDist.mul(extinction).negate())
+        // Use the drawn ray. Unbent terrain coordinates give the shafts a different
+        // direction on each side of a distant ridge on a curved world.
+        const view = cameraWorldMatrix.transformDirection(positionView)
+        const toSurface = causticLevel.sub(cameraPosition.y).max(0).div(view.y.max(1e-5))
+        const exits = view.y.greaterThan(0).and(lava.lessThan(0.5))
+        const waterDist = select(exits, distance.min(toSurface), distance)
+        const emerges = exits.and(distance.greaterThan(toSurface))
+        // Beyond the surface, the sky and the peaks share the same overhead window.
+        const airPath = select(exits, distance.sub(toSurface).max(0), float(0))
+        const window = mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath))
+        const kept = exp(waterDist.mul(extinction).negate()).mul(window)
         // Water: the object's colour, absorbed toward the water's hue, then in-scattered light.
         const hue = tint.div(tint.r.max(tint.g).max(tint.b).max(1e-4))
-        const absorbed = lit.mul(mix(hue, vec3(1), kept))
+        const incident = select(emerges, result.rgb, lit)
+        const absorbed = incident.mul(mix(hue, vec3(1), kept))
         const shafts = underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava)))
         const water = mix(tint, absorbed, kept).add(tint.mul(shafts))
         // Lava: incandescent all round, cells of brighter melt drifting through it and darker
@@ -316,7 +321,7 @@ export class Underwater {
     const [r, g, b] = this.settings.shallow, peak = Math.max(r, g, b, 1e-4)
     this.seaHue.value.set(r / peak, g / peak, b / peak)
     this.columnLoss.value = 2.3 / Math.max(1, waterClarity.value)
-    if (sky) { sky.underwaterAmount = this.blend.value; const c = this.tint.value; sky.underwaterTint.value.set(c.r, c.g, c.b) }
+    if (sky) { sky.underwaterAmount = this.blend.value; sky.underwaterExtinction = this.extinction.value; const c = this.tint.value; sky.underwaterTint.value.set(c.r, c.g, c.b) }
     // Per pixel at a surface: the fog node dims the pixels below the line, the lights stay whole.
     const perPixel = lensNearSeaNow()
     this.pixelTransmission.value = perPixel && this.lava.value === 0 ? look.transmission : 1

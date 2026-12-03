@@ -153,7 +153,7 @@ export function sampleMeteorProfile(slot: number, lane: number): MeteorSample {
     angularSpeed: arcRadians / durationSeconds,
     tailLength,
     sizeScale,
-    activeChance: h2 > 0.37,
+    activeChance: h2 > 0.81,
   }
 }
 

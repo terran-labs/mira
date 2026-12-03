@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
-import { AcrossSurface, BELOW_WATER_SHIFT, orderFor } from '../../src/world/water/acrossSurface'
+import { AcrossSurface, BELOW_WATER_SHIFT, trackedAcrossWater, orderFor } from '../../src/world/water/acrossSurface'
 import { attachWaterHalf, beyondSurface, hasWaterSplit, resetWaterSplitSurface, setWaterSplitSurface, syncWaterHalves } from '../../src/world/water/sideOfSurface'
 import { grappleGroundHeight, type GrappleSurfaceTerrain } from '../../src/weapons/bungee/drape'
 import { TetherLook } from '../../src/weapons/bungee/tether'
@@ -21,11 +21,31 @@ import { PesterCloud } from '../../src/weapons/pester/cloud'
 import { ImpactPulses } from '../../src/weapons/pulse'
 import { SparkBatch } from '../../src/weapons/impact/SparkBatch'
 import { ScorchMarks } from '../../src/weapons/impact/ScorchMarks'
+import { AbyssalFauna } from '../../src/world/water/AbyssalFauna'
+import { Motes } from '../../src/world/water/motes'
 import { GroundGlow } from '../../src/weapons/fireworks/GroundGlow'
 
 describe('underwater grapple drape and transparent effect water splits', () => {
   afterEach(() => {
     resetWaterSplitSurface()
+  })
+
+  it('sorts submerged fauna and motes as underwater batches until disposal', () => {
+    const scene = new THREE.Scene()
+    const fauna = new AbyssalFauna(scene, { heightAt: () => -20 }, new THREE.PerspectiveCamera())
+    const motes = new Motes(scene)
+    const batches = [...fauna.meshes, motes.mesh]
+    try {
+      for (const mesh of batches) {
+        expect(trackedAcrossWater().get(mesh)).toBe('below')
+        expect(orderFor(mesh.renderOrder, true)).toBeLessThan(WATER_RENDER_ORDER)
+        expect(mesh.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+      }
+    } finally {
+      fauna.dispose()
+      motes.dispose()
+    }
+    for (const mesh of batches) expect(trackedAcrossWater().has(mesh)).toBe(false)
   })
 
   it('keeps grapple ground drape on seabed under transparent water, but on top of lava and ice', () => {

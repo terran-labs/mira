@@ -22,6 +22,7 @@
  * their pipelines compile with everything else at load. Per frame the CPU moves only the few
  * dozen creatures within sight of the camera and uploads three small instance buffers per family.
  */
+import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cos, float, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -499,7 +500,6 @@ export class AbyssalFauna {
     const close = smoothstep(float(1), float(4), range)
     const through = range.div(night.mul(26).add(14)).negate().exp().mul(close)
     // From the air only their light comes up through the surface, dimmer the deeper they swim.
-    // They draw after the surface for this: the surface is a sheet that would paint over them.
     const level = uniform(0).setGroup(renderGroup).onRenderUpdate(() => this.level)
     const wet = cameraInWaterNode
     const seen = through.mul(wet.add(float(1).sub(wet).mul(level.sub(positionWorld.y).max(0).div(-4.5).exp().mul(0.7))))
@@ -575,10 +575,10 @@ export class AbyssalFauna {
       applyCurve(m)
       this.mantas = batch(mantaShape(), MANTA_CAPACITY, m, 'abyssal-mantas')
     }
-    // Mantas first: a jelly's film then blends over a manta behind it. Both after the water's
-    // surface (acrossSurface.ts), which sorts first among transparent things.
+    // Preserve the relative order of the two submerged batches on either side of the lens.
     this.mantas.renderOrder = 2
     this.jellies.renderOrder = 3
+    for (const mesh of this.meshes) registerAcrossWater(mesh, 'below')
     scene.add(this.mantas, this.jellies)
   }
 
@@ -624,6 +624,6 @@ export class AbyssalFauna {
   dispose(): void {
     this.unsubscribe?.()
     this.field.clear()
-    for (const mesh of this.meshes) { this.scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose() }
+    for (const mesh of this.meshes) { unregisterAcrossWater(mesh); this.scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose() }
   }
 }
