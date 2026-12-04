@@ -74,9 +74,15 @@ export class RemotePlayer {
   constructor(public info: PlayerInfo, public vehicle: Vehicle, readonly owned = true) {
     vehicle.isLocal = false
     vehicle.botDriven = isBotId(info.id)
+    vehicle.zorb.followsRemotePose = true
     vehicle.id = String(info.id)
     vehicle.name = info.name
     this.physical = vehicle.body.bodyType() === RAPIER.RigidBodyType.Dynamic
+  }
+
+  /** A pooled vehicle can next be used by an authoritative bot. */
+  releasePose(): void {
+    this.vehicle.zorb.followsRemotePose = false
   }
 
   push(s: WireState, now: number, sendRate: number, measure = true): void {

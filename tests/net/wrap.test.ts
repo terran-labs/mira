@@ -32,7 +32,7 @@ describe('RemotePlayer on a wrapping world', () => {
     const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
     const body = world.createRigidBody(dynamic ? RAPIER.RigidBodyDesc.dynamic() : RAPIER.RigidBodyDesc.kinematicPositionBased())
     const vehicle = {
-      body, input: emptyInputLike(), isLocal: true, id: '', name: '', shifts: 0,
+      body, input: emptyInputLike(), isLocal: true, id: '', name: '', shifts: 0, zorb: { followsRemotePose: false },
       // The real Vehicle.shiftBy also moves the drawn position; the body is what matters here.
       shiftBy(dx: number, dz: number) { const t = body.translation(); body.setTranslation({ x: t.x + dx, y: t.y, z: t.z + dz }, true); this.shifts++ },
     }

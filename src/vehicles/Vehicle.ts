@@ -256,7 +256,7 @@ export abstract class Vehicle implements System {
     this.body.resetTorques(true)
     // Before the controller, so its guards see this step's ball. Messaging.js 67: no zorbing
     // while zorbSpeed is 0.
-    this.zorb.sync(this.input.zorb && zorbSpeed.value > 0, dt)
+    this.zorb.sync(this.input.zorb && zorbSpeed.value > 0, dt, this.terrain)
     const entryVelocity=this.body.linvel()
     this.liquidState.entrySpeed=Math.hypot(entryVelocity.x,entryVelocity.z)
     // The buggy's liquid hull softens what the controller did this step, measured from here.
