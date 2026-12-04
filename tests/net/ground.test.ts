@@ -4,9 +4,14 @@
  * drove over. RemotePlayer lifts it to the ground plus the vehicle's own learned ride height.
  */
 import RAPIER from '@dimforge/rapier3d-compat'
+import * as THREE from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
 import type { WireState } from '../../shared/protocol'
+import { FIXED_DT } from '../../src/core/physics'
 import { RemotePlayer } from '../../src/net/RemotePlayer'
+import { createVehicle } from '../../src/vehicles'
+import { harness } from '../vehicles2/harness'
 import { emptyInputLike } from './helpers'
 
 beforeAll(async () => {
@@ -22,7 +27,8 @@ const slope = (x: number) => Math.max(0, x)
 function remote(ground: ((x: number, z: number) => number) | null, dynamic = false) {
   const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
   const body = world.createRigidBody(dynamic ? RAPIER.RigidBodyDesc.dynamic() : RAPIER.RigidBodyDesc.kinematicPositionBased())
-  const vehicle = { body, input: emptyInputLike(), isLocal: true, id: '', name: '', shiftBy() {} }
+  const vehicle = { body, input: emptyInputLike(), isLocal: true, id: '', name: '',
+    zorb: { followsRemotePose: false }, shiftBy() {} }
   const r = new RemotePlayer(info, vehicle as never)
   r.groundAt = ground
   return { r, body, world }
@@ -34,6 +40,35 @@ const step = (o: ReturnType<typeof remote>, t: number, local = far) => {
   o.world.step()
   return o.body.translation()
 }
+
+it('preserves the sender’s descent velocity while a nearby replica closes its Zorb', () => {
+  const style = params.get('zorb.morph')!.value
+  const { game, terrain, world, step } = harness()
+  const vehicle = createVehicle(game, terrain, 'buggy', new THREE.Vector3(0, 2, 0))
+  vehicle.isLocal = false
+  try {
+    params.set('zorb.morph', 1)
+    step(vehicle, 100)
+    vehicle.input.zorb = true
+    step(vehicle, Math.ceil(Number(params.get('zorb.morphTime')!.value) / FIXED_DT) + 20)
+    const full = vehicle.zorb.radius
+    const copy = new RemotePlayer(info, vehicle)
+    const position = vehicle.body.translation()
+    const sample = at(1, position.x, position.y, [0, -6, 0])
+    sample.input.zorb = false
+    copy.push(sample, sample.t, 20)
+    copy.steer(1, 1, position, 40, 0.1)
+    expect(copy.physical).toBe(true)
+    expect(vehicle.input.zorb).toBe(false)
+    vehicle.zorb.sync(vehicle.input.zorb, FIXED_DT, terrain)
+    expect(vehicle.zorb.radius).toBeLessThan(full)
+    expect(vehicle.body.linvel().y).toBe(-6)
+  } finally {
+    vehicle.dispose()
+    world.free()
+    params.set('zorb.morph', style)
+  }
+})
 
 describe('RemotePlayer and the ground', () => {
   it('learns the ride height from the sender, lowest seen, within bounds', () => {

@@ -286,6 +286,8 @@ const skimF: SkipForce = { x: 0, y: 0, z: 0, q: 0 }
  */
 export class ZorbBall {
   collider: RAPIER.Collider | null = null
+  /** Network playback already supplies the owner's carried pose and velocity. */
+  followsRemotePose = false
   /** Current collider radius in metres, 0 when off. */
   radius = 0
   /** Radius the ball is growing toward. */
@@ -450,7 +452,7 @@ export class ZorbBall {
    */
   private carry(next: number, dt: number, support?: ZorbSupport): void {
     const riding = this.carried
-    if (!support || this.body.isKinematic() || !(dt > 0)) {
+    if (!support || this.followsRemotePose || this.body.isKinematic() || !(dt > 0)) {
       this.releaseDescent()
       this.carried = false
       return
@@ -481,7 +483,7 @@ export class ZorbBall {
   private releaseDescent(): void {
     const lent = this.carriedDescent
     this.carriedDescent = 0
-    if (!lent || this.body.isKinematic()) return
+    if (!lent || this.followsRemotePose || this.body.isKinematic()) return
     const v = this.body.linvel()
     if (v.y >= 0) return
     const vy = Math.min(0, v.y + lent)
@@ -496,7 +498,7 @@ export class ZorbBall {
     const dir = this.settling
     this.settling = 0
     if (dir < 0) { this.releaseDescent(); return }
-    if (dir === 0 || this.body.isKinematic()) return
+    if (dir === 0 || this.followsRemotePose || this.body.isKinematic()) return
     const v = this.body.linvel()
     const vy = Math.min(v.y, this.carryBase)
     if (vy === v.y) return

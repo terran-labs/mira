@@ -8,11 +8,11 @@ vi.mock('../../src/vehicles', async importOriginal => ({
 }))
 
 function vehicle(kind = 'tank') {
-  return { kind, body: { translation: () => ({ x: 1, y: 2, z: 3 }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }), bodyType: () => 0, setRotation: vi.fn() }, setColors: vi.fn() }
+  return { kind, body: { translation: () => ({ x: 1, y: 2, z: 3 }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }), bodyType: () => 0, setRotation: vi.fn() }, zorb: { followsRemotePose: false }, setColors: vi.fn() }
 }
 function fixture() {
   const info = { id: 2, name: 'Guest', kind: 'jet', colors: ['#123456', '#abcdef'] }
-  const previous = { vehicle: vehicle(), owned: true, disposeEffects: vi.fn(), clearance: 1, buffer: { states: [] } }
+  const previous = { vehicle: vehicle(), owned: true, releasePose: vi.fn(), disposeEffects: vi.fn(), clearance: 1, buffer: { states: [] } }
   const replacement = vehicle('jet')
   vi.mocked(createVehicle).mockReturnValue(replacement as any)
   const callback = vi.fn()
@@ -88,7 +88,7 @@ describe('a remote bot waiting its turn to be shown', () => {
     const arrivals = new RemoteArrivals(() => {}, () => 1, () => new Promise<void>(resolve => { release = resolve }))
     arrivals.admit(id, old, false)
     const net = Object.create(NetClient.prototype)
-    Object.assign(net, { ctx: { game: { add: vi.fn(), remove: vi.fn(), world: {} }, terrain: {}, onRemoteVehicleChanged: callback, audio: { play: vi.fn() } }, remotes: new Map([[id, { vehicle: old, owned: true, disposeEffects: vi.fn(), clearance: 1, buffer: { states: [] }, info: { id } }]]), attachEffects: vi.fn(() => vi.fn()), arrivals, audible: [] })
+    Object.assign(net, { ctx: { game: { add: vi.fn(), remove: vi.fn(), world: {} }, terrain: {}, onRemoteVehicleChanged: callback, audio: { play: vi.fn() } }, remotes: new Map([[id, { vehicle: old, owned: true, releasePose: vi.fn(), disposeEffects: vi.fn(), clearance: 1, buffer: { states: [] }, info: { id } }]]), attachEffects: vi.fn(() => vi.fn()), arrivals, audible: [] })
     return { net, id, old, replacement, callback, arrivals, release: async () => { release(); await Promise.resolve(); await Promise.resolve() } }
   }
 
