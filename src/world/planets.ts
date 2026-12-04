@@ -33,7 +33,7 @@ import '../fx/params'
  *  - parent: a moon's planet, by recipe id. A moon circles its planet, not the sun, and
  *    shares its planet's distance from the sun; its own heat is then not used for its place.
  */
-export interface PlanetBody { size: number; heat: number; parent?: string }
+export interface PlanetBody { size: number; heat: number; density?: number; parent?: string }
 export const ORDINARY_BODY: PlanetBody = { size: 1, heat: 0.5 }
 export interface PlanetRecipe {
   id: string
@@ -74,12 +74,12 @@ export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'volcanic', label: BIOME_NAMES[0], centre: 'A volcano with a lava lake in its crater',
     blurb: 'Rust plains and black spires round a live volcano, in a sea of glowing lava.',
-    swatch: [0xc24a22, 0xff7a1a], body: { size: 0.9, heat: 1.0 }, values: MARS,
+    swatch: [0xc24a22, 0xff7a1a], body: { size: 0.9, heat: 1.0, density: 3.1 }, values: MARS,
   },
   {
     id: 'desert', label: BIOME_NAMES[1], centre: 'A great mesa with an oasis on top',
     blurb: 'Gold dunes and sandstone buttes round a towering mesa, with one last warm, shallow sea.',
-    swatch: [0xe6b866, 0x2fb7b0], body: { size: 1.0, heat: 0.75 },
+    swatch: [0xe6b866, 0x2fb7b0], body: { size: 1.0, heat: 0.75, density: 2.6 },
     values: {
       ...planetWeather('desert'),
       ...SKY_PRESETS['Earthlike'], 'sky.turbidity': 5, 'sky.aurora': 0.35, 'sky.meteors': 1.35, 'weather.cloudCoverage': 0.12, 'weather.fogDensity': 0.00022,
@@ -96,7 +96,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'alpine', label: BIOME_NAMES[2], centre: 'A snow peak with a tarn at its summit',
     blurb: 'Pine forest and granite ranges under a snow peak, in a cold blue sea.',
-    swatch: [0x5f8a3a, 0x1c5f9a], body: { size: 1.0, heat: 0.4 },
+    swatch: [0x5f8a3a, 0x1c5f9a], body: { size: 1.0, heat: 0.4, density: 2.8 },
     values: {
       ...planetWeather('alpine'),
       ...SKY_PRESETS['Earthlike'], 'sky.aurora': 1.05, 'sky.meteors': 1.0, 'weather.cloudCoverage': 0.45, 'weather.fogDensity': 0.0003,
@@ -110,7 +110,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'archipelago', label: BIOME_NAMES[3], centre: 'A low green mesa over a turquoise lagoon',
     blurb: 'A small world of sandy islands in turquoise shallows. Bring a hovercraft or a jet.',
-    swatch: [0xa6c95e, 0x58ecd8], body: { size: 0.9, heat: 0.5 },
+    swatch: [0xa6c95e, 0x58ecd8], body: { size: 0.9, heat: 0.5, density: 2.5 },
     values: {
       ...planetWeather('archipelago'),
       ...SKY_PRESETS['Earthlike'], 'sky.aurora': 0.5, 'sky.meteors': 1.0, 'weather.cloudCoverage': 0.3, 'weather.fogDensity': 0.00016,
@@ -127,7 +127,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'ice', label: BIOME_NAMES[4], centre: 'A frozen horn with a tarn at its summit',
     blurb: 'White ice plains and pale cliffs round a frozen sea you can drive on, under a low hazy winter sun.',
-    swatch: [0xd6e8f4, 0x1f5f8a], body: { size: 0.5, heat: 0.05 },
+    swatch: [0xd6e8f4, 0x1f5f8a], body: { size: 0.5, heat: 0.05, density: 1.2 },
     values: {
       ...planetWeather('ice'),
       ...SKY_PRESETS['Glacial haze'], 'sky.aurora': 1.45, 'sky.meteors': 1.1, 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 16.0,
@@ -146,7 +146,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'obsidian', label: BIOME_NAMES[5], centre: 'A glass volcano ringed by giant shards',
     blurb: 'Black glass and needle spires veined with magenta, standing in a sea of lava.',
-    swatch: [0x262130, 0xff5a1a], body: { size: 0.8, heat: 0.9 },
+    swatch: [0x262130, 0xff5a1a], body: { size: 0.8, heat: 0.9, density: 2.4 },
     values: {
       ...planetWeather('obsidian'),
       ...SKY_PRESETS['Violet dusk'], 'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.35,
@@ -161,7 +161,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'badlands', label: BIOME_NAMES[6], centre: 'The tallest butte, with a road spiralling up it',
     blurb: 'Almost all land: a maze of banded red buttes and canyons, with rivers at the bottom.',
-    swatch: [0xd27a4a, 0x3fb0a0], body: { size: 1.05, heat: 0.65 },
+    swatch: [0xd27a4a, 0x3fb0a0], body: { size: 1.05, heat: 0.65, density: 2.7 },
     values: {
       ...planetWeather('badlands'),
       ...SKY_PRESETS['Mars day'], 'sky.turbidity': 4, 'sky.aurora': 0.65, 'sky.meteors': 1.2, 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 15.5,
@@ -176,7 +176,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'moon', label: BIOME_NAMES[7], centre: 'A giant impact crater with a central peak',
     blurb: 'Grey dust and craters under a black sky, in one sixth of the gravity. Jump.',
-    swatch: [0xa6a6a8, 0x3a3a3e], body: { size: 0.42, heat: 0.32, parent: 'alpine' },
+    swatch: [0xa6a6a8, 0x3a3a3e], body: { size: 0.42, heat: 0.32, density: 3.3, parent: 'alpine' },
     values: {
       ...planetWeather('moon'),
       'sky.rayleighR': 5.8, 'sky.rayleighG': 13.5, 'sky.rayleighB': 30, 'sky.rayleigh': 0,
@@ -200,7 +200,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     id: 'swamp', label: BIOME_NAMES[8], centre: 'A low reed plateau in the mist',
     blurb: 'Olive mud flats, reed beds and low mesas in warm green haze, round murky water.',
     // Warm and wet: the inner edge of the temperate band, between the dry worlds and the sea.
-    swatch: [0x8c8a3a, 0x4a5228], body: { size: 1.25, heat: 0.58 },
+    swatch: [0x8c8a3a, 0x4a5228], body: { size: 1.25, heat: 0.58, density: 2.2 },
     values: {
       ...planetWeather('swamp'),
       ...SKY_PRESETS['Mire green'], 'sky.aurora': 0.9, 'sky.meteors': 0.8, 'weather.cloudCoverage': 0.7, 'weather.fogDensity': 0.00067, 'world.atmosphere': 1.65,
