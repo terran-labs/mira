@@ -42,6 +42,7 @@ beforeEach(() => forgetOwnVersion())
 describe('the Worker by hostname', () => {
   it('on beta: robots.txt disallows everything, and pages say noindex and share this host', async () => {
     for (const origin of ['https://beta.mira.cc', 'https://syn3h-staging.example.workers.dev']) {
+      expect((await get(origin + '/sitemap.xml')).status).toBe(404)
       const robots = await get(origin + '/robots.txt')
       expect(robots.status).toBe(200); expect(await robots.text()).toBe('User-agent: *\nDisallow: /\n')
       const page = await get(origin + '/')
@@ -61,8 +62,10 @@ describe('the Worker by hostname', () => {
     expect(page.headers.get('x-robots-tag')).toBeNull()
     expect(await page.text()).toBe(PAGE)
     expect(page.headers.get('etag')).toBe('"page"')
-    // No robots.txt of the Worker's own: production's is whatever the assets serve.
-    expect((await get('https://mira.cc/robots.txt')).status).toBe(404)
+    expect(await (await get('https://mira.cc/robots.txt')).text()).toBe('User-agent: *\nAllow: /\nSitemap: https://mira.cc/sitemap.xml\n')
+    const sitemap = await get('https://mira.cc/sitemap.xml')
+    expect(sitemap.headers.get('content-type')).toContain('application/xml')
+    expect(await sitemap.text()).toContain('<loc>https://mira.cc/</loc>')
     expect(await (await get('https://mira.cc/?v=1.2.3')).text()).toContain('https://mira.cc/?v=26.11.2500')
   })
 })
