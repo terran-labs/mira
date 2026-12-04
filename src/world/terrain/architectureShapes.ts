@@ -9,10 +9,11 @@
  * Pure TypeScript using `monumentShapes.ts` sweeps and primitive Rapier colliders. Zero Three.js,
  * DOM, or Rapier imports. Every mass anchors deeply beneath sampled terrain heights so nothing floats.
  */
+import { architectureColours } from './architectureFinish'
 import type { ArchitectureKind, ArchitecturePlacement } from './architectureLayout'
 import {
   anchorY, BAR_CHAMFERS, bar, collarY, type Colours, dice, type Frame, type GroundFn, level, mixc, mitred,
-  type MonumentShape, monumentColours, type Paint, type PaintFn, polygon, type Profile, ShapeBuilder, type V3,
+  type MonumentShape, type Paint, type PaintFn, polygon, type Profile, ShapeBuilder, type V3,
 } from './monumentShapes'
 
 export interface RampSample {
@@ -500,7 +501,7 @@ const ARCH_BUILDERS: Record<ArchitectureKind, (b: ShapeBuilder, C: Colours, grou
 
 /** Build merged outward-wound triangle geometry, surface attributes, and Rapier colliders for a structure. */
 export function buildArchitectureShape(p: ArchitecturePlacement, ground: GroundFn = () => 0): MonumentShape {
-  const C = monumentColours(p.look)
+  const C = architectureColours(p.look)
   const b = new ShapeBuilder()
   ARCH_BUILDERS[p.kind](b, C, ground, p.seed)
   const position = new Float32Array(b.pos.length)

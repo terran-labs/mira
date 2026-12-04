@@ -21,9 +21,10 @@ for (const pinned of [false, true]) {
     const page = await browser.newPage(pinned ? devices['iPhone 14'] : {})
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
-    await page.route('**/v/versions.json', r => r.fulfill({ json: { versions: [running, latest] } }))
+    let published = pinned
+    await page.route('**/v/versions.json', r => r.fulfill({ json: { versions: published ? [running, latest] : [running] } }))
     await page.route('**/releases.json', r => r.fulfill({ json: {
-      releases: [release(latest, 'Notes for the advertised release.')], older: '/releases-older.json'
+      releases: published ? [release(latest, 'Notes for the advertised release.')] : [release(running, 'Notes before the update.')], older: '/releases-older.json'
     } }))
     await page.route('**/releases-older.json', r => r.fulfill({ json: {
       releases: [release(oldest, 'Notes for the archived release.')]
@@ -43,6 +44,11 @@ for (const pinned of [false, true]) {
       assert.equal(new URL(await latestLink.getAttribute('href'), url).href, new URL('/', base).href)
       assert.ok(await banner.isHidden(), 'pinned players choose when to update')
     } else {
+      await page.locator('[data-lobby-version]').click()
+      await sheet.locator('.update-release[data-version="' + running + '"]').waitFor({ state: 'attached' })
+      await sheet.locator('.lobby-sheet-close').click()
+      published = true
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
       await banner.waitFor({ state: 'visible' })
       assert.ok((await banner.innerText()).includes(latest), 'the banner identifies the newer release')
       const viewport = page.viewportSize()

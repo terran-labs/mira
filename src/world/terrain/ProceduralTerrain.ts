@@ -201,11 +201,11 @@ export class ProceduralTerrain implements Terrain {
       () => Number(params.get('sky.exposure')?.value ?? game.renderer.toneMappingExposure),
       game.camera,
     ), 'Lava and sea')
-    this.trees = game.add(new Trees(game.scene, this.sampler, game.camera), 'Trees')
+    this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera), 'Benthic reef')
-    this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera), 'Seabed life')
+    this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world), 'Seabed life')
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera), 'Sunken structures')
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
@@ -317,6 +317,8 @@ export class ProceduralTerrain implements Terrain {
       if (ox || oz) v.shiftBy(ox, oz)
     }
     if (Math.abs(px - this.colliderX) > 96 || Math.abs(pz - this.colliderZ) > 96) this.moveCollider(px, pz)
+    this.seabed.syncColliders(px, pz)
+    this.trees.syncColliders(px, pz)
     this.monument.syncColliders(px, pz)
     this.benthic.syncColliders(px, pz)
     this.sunken.syncColliders(px, pz)
@@ -786,7 +788,7 @@ export class ProceduralTerrain implements Terrain {
     return body && !body.frozen ? body.liquid : null
   }
 
-  arriveAtPad(x: number, z: number): void { this.spawnPad.arriveAt(x, z) }
+  setPadArrivalGlow(strength: number): void { this.spawnPad.setArrivalGlow(strength) }
 
   materializationPoint(): SpawnPoint {
     const s = materializationPointOf(this.sampler)

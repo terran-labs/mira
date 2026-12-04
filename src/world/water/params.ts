@@ -119,13 +119,19 @@ export const waterRiverMaxSpeed = defineParam({
 export const waterAltitudeBreakup = defineParam({
   ...P, id: 'water.altitudeBreakup', label: 'High-altitude wave breakup', default: 1, min: 0, max: 2, step: 0.05,
 })
-/** Opacity inside Snell's window looking up from underwater (0.22 translucent, 0.9 nearly opaque). */
+/** Surface contribution at normal incidence. The water column attenuates the scene separately. */
 export const waterUnderWindowOpacity = defineParam({
-  ...P, id: 'water.underWindowOpacity', label: 'Underwater sky window opacity', default: 0.22, min: 0.05, max: 0.9, step: 0.02,
+  ...P, id: 'water.underWindowOpacity', label: 'Upward window opacity', default: 0.06, min: 0, max: 0.9, step: 0.01,
 })
-/** Critical angle (degrees from vertical) for underwater total internal reflection (default 66). */
+/** Measured from the wave normal. 48.6 degrees is water to air; 66 is the wider default. */
 export const waterUnderTirAngle = defineParam({
-  ...P, id: 'water.underTirAngle', label: 'Underwater TIR angle (deg)', default: 66, min: 45, max: 82, step: 1,
+  ...P, id: 'water.underTirAngle', label: 'Underwater window angle (deg)', default: 66, min: 45, max: 82, step: 0.1,
+})
+export const waterUnderWindowSoftness = defineParam({
+  ...P, id: 'water.underWindowSoftness', label: 'Window edge softness (deg)', default: 4, min: 0.1, max: 12, step: 0.1,
+})
+export const waterUnderDistortion = defineParam({
+  ...P, id: 'water.underDistortion', label: 'Upward refraction strength', default: 0.55, min: 0, max: 2, step: 0.05,
 })
 
 /**

@@ -1,6 +1,7 @@
+import { Quaternion, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
-import { diveWarpColours, planetSolarHour, utcSolarHour, worldSpinAt } from '../../src/ui/galaxy/Galaxy'
-import { sunDirection } from '../../src/world/sky/skyMath'
+import { diveWarpColours, siteMapRotation, planetSolarHour, utcSolarHour, worldSpinAt } from '../../src/ui/galaxy/Galaxy'
+import { solarCoordinates, sunDirection } from '../../src/world/sky/skyMath'
 import { planetDayLength } from '../../src/world/sky/dayCycle'
 import { solarDeclination } from '../../src/ui/galaxy/Galaxy'
 import { lobbyLook } from '../../src/world/lobbyLook'
@@ -27,6 +28,16 @@ describe('galaxy dive warp colours', () => {
 })
 
 describe('planet solar hour from orbital position and spin', () => {
+  it('puts the painted arrival pad under the same sun as the landed vehicle', () => {
+    const normal = (lon: number, lat: number) => new Vector3(Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon))
+    for (const [x, z, scale, tilt] of [[0.21, -0.34, 1, 30], [-0.4, 0.37, 2, 65], [0.18, 0.12, 0, 0]]) {
+      const painted = normal(x * Math.PI, -z * Math.PI)
+      const solar = { longitude: 0, latitude: 0 }
+      solarCoordinates(x, z, 1, scale, tilt, solar)
+      const rotation = new Quaternion().fromArray(siteMapRotation(painted.toArray(), scale, tilt))
+      expect(normal(solar.longitude, solar.latitude).applyQuaternion(rotation).distanceTo(painted)).toBeLessThan(1e-10)
+    }
+  })
   it('uses the same solar phase for a planet and its lobby copy at a UTC instant', () => {
     const period = planetDayLength('alpine')
     expect(utcSolarHour('alpine', -period / 4)).toBe(18)

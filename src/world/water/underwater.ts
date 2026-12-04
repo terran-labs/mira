@@ -83,6 +83,9 @@ const LAVA_GLOW = new T.Vector3(2.2, 0.62, 0.08)
 /** Metres of lava at which a tenth of an object's colour survives. */
 const LAVA_VISIBILITY = 7
 
+/** Wave troughs can sit below sea level. Only solid receivers catch focused sunlight. */
+export const waterSurfaceMaterials = new WeakSet<T.Material>()
+
 /** The air fog each underwater fog node wraps (see the constructor). */
 const airUnder = new WeakMap<object, unknown>()
 /**
@@ -133,13 +136,8 @@ export class Underwater {
       const range = causticDepthRange(waterCausticDepth.value)
       return depths.set(range.above, range.submerged)
     })
-    this.fogNode = Fn(() => {
+    this.fogNode = Fn((builder) => {
       const p = positionWorld
-      // Upward-facing slope factor stays outside uniform control flow so derivatives compile on WebGPU and WebGL 2.
-      const dpx = p.dFdx()
-      const dpy = p.dFdy()
-      const flatN = dpx.cross(dpy)
-      const upFace = smoothstep(0.12, 0.55, flatN.y.abs().div(flatN.length().max(1e-5)))
       // The medium this pixel is seen from: the lens-wide blend, or per pixel at the near plane
       // while the lens is at the sea's surface (drawnSurface.ts), so the underwater look ends
       // exactly where the drawn water does.
@@ -148,26 +146,33 @@ export class Underwater {
       // Caustics: where light focused by the waves above lands, projected along the refracted sun ray
       // onto upward-facing beds with subtle warm-gold and aqua dispersion.
       const below = causticLevel.sub(p.y)
-      const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(40, 160, distance)))
       const caustic = vec3(0).toVar()
-      If(near.mul(causticGain).greaterThan(0.002), () => {
-        const proj = p.xz.sub(sunDirection.xz.mul(below.max(0).div(sunDirection.y.max(0.32)).mul(0.65)))
-        const q = proj.mul(0.55)
-        const t = time.mul(0.9)
-        const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
-        const r = q.add(warp)
-        const s = sin(r.x.mul(1.9).add(t)).add(sin(r.x.mul(-0.95).add(r.y.mul(1.65)).add(t.mul(1.13)))).add(sin(r.x.mul(-0.95).sub(r.y.mul(1.65)).sub(t.mul(0.87))))
-        const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs()))
-        // A slow second pattern dims and brightens the network so it never reads as a grid.
-        const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
-        const mainC = lines.mul(lines).mul(patch)
-        const shift = r.add(sunDirection.xz.mul(0.09))
-        const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(shift.x.mul(-0.95).add(shift.y.mul(1.65)).add(t.mul(1.13)))).add(sin(shift.x.mul(-0.95).sub(shift.y.mul(1.65)).sub(t.mul(0.87))))
-        const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs()))
-        const dispC = lines2.mul(lines2).mul(patch)
-        const caustRgb = vec3(mix(mainC, dispC, 0.35), mainC, mix(mainC, dispC, 0.25))
-        caustic.assign(caustRgb.mul(near).mul(causticGain).mul(upFace).mul(1.9))
-      })
+      if (!waterSurfaceMaterials.has(builder.material)) {
+        // Upward-facing slope factor stays outside uniform control flow so derivatives compile on WebGPU and WebGL 2.
+        const dpx = p.dFdx()
+        const dpy = p.dFdy()
+        const flatN = dpx.cross(dpy)
+        const upFace = smoothstep(0.12, 0.55, flatN.y.abs().div(flatN.length().max(1e-5)))
+        const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(float(1).sub(smoothstep(40, 160, distance)))
+        If(near.mul(causticGain).greaterThan(0.002), () => {
+          const proj = p.xz.sub(sunDirection.xz.mul(below.max(0).div(sunDirection.y.max(0.32)).mul(0.65)))
+          const q = proj.mul(0.55)
+          const t = time.mul(0.9)
+          const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
+          const r = q.add(warp)
+          const s = sin(r.x.mul(1.9).add(t)).add(sin(r.x.mul(-0.95).add(r.y.mul(1.65)).add(t.mul(1.13)))).add(sin(r.x.mul(-0.95).sub(r.y.mul(1.65)).sub(t.mul(0.87))))
+          const lines = float(1).sub(smoothstep(0.0, 0.4, s.abs()))
+          // A slow second pattern dims and brightens the network so it never reads as a grid.
+          const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
+          const mainC = lines.mul(lines).mul(patch)
+          const shift = r.add(sunDirection.xz.mul(0.09))
+          const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(shift.x.mul(-0.95).add(shift.y.mul(1.65)).add(t.mul(1.13)))).add(sin(shift.x.mul(-0.95).sub(shift.y.mul(1.65)).sub(t.mul(0.87))))
+          const lines2 = float(1).sub(smoothstep(0.0, 0.4, s2.abs()))
+          const dispC = lines2.mul(lines2).mul(patch)
+          const caustRgb = vec3(mix(mainC, dispC, 0.35), mainC, mix(mainC, dispC, 0.25))
+          caustic.assign(caustRgb.mul(near).mul(causticGain).mul(upFace).mul(1.9))
+        })
+      }
       // At a surface the lights are not dimmed for the whole frame: the pixels below the line
       // take the water's transmission here (1 elsewhere, where the lights carry it).
       const lit = output.rgb.mul(caustic.add(vec3(1, 1, 1))).mul(mix(float(1), pixelTransmission, here))

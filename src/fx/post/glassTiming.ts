@@ -1,3 +1,4 @@
+import { frameTimestampOwners } from '../../core/frameProfiler'
 import type { Object3D, WebGPURenderer } from 'three/webgpu'
 
 // Three's timestamp API reports a query for each render context. Adjacent
@@ -22,7 +23,7 @@ export class GlassTiming {
   private pending = false
 
   draw(renderer: WebGPURenderer, pipeline: { render(): void }, blurPasses: readonly object[]) {
-    if (blurPasses.length === 0 || (!this.visible && !this.monitoring) || this.pending || performance.now() < this.next) {
+    if (blurPasses.length === 0 || (!this.visible && !this.monitoring) || this.pending || frameTimestampOwners.has(renderer) || performance.now() < this.next) {
       pipeline.render()
       return
     }

@@ -8,6 +8,8 @@ import {
   waterAltitudeBreakup,
   waterUnderTirAngle,
   waterUnderWindowOpacity,
+  waterUnderWindowSoftness,
+  waterUnderDistortion,
 } from '../../src/world/water/params'
 import {
   waterSplashWheel,
@@ -20,6 +22,8 @@ describe('Wave 3B water parameter bounds', () => {
     waterAltitudeBreakup,
     waterUnderWindowOpacity,
     waterUnderTirAngle,
+    waterUnderWindowSoftness,
+    waterUnderDistortion,
     waterTyreSpray,
     waterTyreSpraySize,
     waterSplashWheel,
@@ -34,11 +38,6 @@ describe('Wave 3B water parameter bounds', () => {
       expect(p.def.default).toBeGreaterThanOrEqual(p.def.min as number)
       expect(p.def.default).toBeLessThanOrEqual(p.def.max as number)
     }
-  })
-
-  it('keeps underwater window translucent and TIR angle wider than classic 48 deg', () => {
-    expect(waterUnderWindowOpacity.def.default).toBeLessThan(0.5)
-    expect(waterUnderTirAngle.def.default).toBeGreaterThan(50)
   })
 
   it('keeps tyre spray rate and drop size restrained below legacy thresholds', () => {

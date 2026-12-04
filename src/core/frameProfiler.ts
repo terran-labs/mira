@@ -1,0 +1,100 @@
+import type { WebGPURenderer } from 'three/webgpu'
+import type { System } from './Game'
+
+export const phases = ['Physics step', 'Bot logic', 'World systems', 'Vehicles and gear', 'Interface and network', 'Other game logic', 'Render CPU submit', 'GPU render passes'] as const
+export const enum Phase { Physics, Bots, World, Vehicles, Interface, Other, Render, GPU }
+export const frameTimestampOwners = new WeakSet<object>()
+export const profileLength = 240
+// Three resolves one pair per render pass. Its numeric return is only the last
+// renderer frame, which can be just the composite in a multi-pass game draw.
+interface QueryBackend {
+  trackTimestamp: boolean
+  device?: GPUDevice
+  timestampQueryPool: { render?: { pendingResolve?: unknown; timestamps: Map<string, number> } }
+  resolveTimestampsAsync(type: 'render'): Promise<number>
+}
+
+type Hook = 'fixedUpdate' | 'postPhysics' | 'update'
+
+/** Registration labels survive minification. Unclassified callbacks have their own bucket. */
+const groups = new Map<string, Phase>([
+  ...['Terrain and collider', 'Lava and sea', 'Trees', 'Landmark', 'Materialization pad', 'Benthic reef', 'Seabed life', 'Sunken structures', 'Spring caves', 'Natural arches', 'Ground cover', 'Environment and sky', 'Weather', 'Thermal plumes', 'Terrain after camera', 'Water effects'].map(label => [label, Phase.World] as const),
+  ...['Bot manager', 'Bot brain'].map(label => [label, Phase.Bots] as const),
+  ...['Player vehicle', 'Vehicle gear', 'Vehicle effects', 'Vehicle materialization', 'Zorb shields', 'Gear warm-up'].map(label => [label, Phase.Vehicles] as const),
+  ...['Shell and lobby', 'Driving HUD', 'Telemetry and hints', 'Network', 'Session resume', 'Host banter'].map(label => [label, Phase.Interface] as const),
+])
+
+export class FrameProfiler {
+  meter = false
+  panel = false
+  private readonly groups = new WeakMap<System, Phase>()
+  readonly history = phases.map(() => new Float32Array(profileLength).fill(NaN))
+  sequence = 0
+  readonly gpuPasses = new Float32Array(1024)
+  passCount = 0
+  gpuAvailable = false
+  private pending = false
+  private nextGpu = 0
+  private latestGpu = NaN
+  private gpuFailed = false
+
+  register(system: System, anchor?: string | System): void {
+    const group = typeof anchor === 'string' ? groups.get(anchor) : anchor && this.groups.get(anchor)
+    this.groups.set(system, group ?? ('body' in system && 'kind' in system ? Phase.Vehicles : Phase.Other))
+  }
+
+  begin(): void {
+    const slot = this.sequence++ % profileLength
+    for (const samples of this.history) samples[slot] = 0
+    this.history[Phase.GPU][slot] = this.latestGpu
+  }
+
+  latest(index: number): number {
+    return this.history[index][(this.sequence + profileLength - 1) % profileLength]
+  }
+
+  add(phase: Phase, ms: number): void {
+    this.history[phase][(this.sequence - 1) % profileLength] += ms
+  }
+
+  run(systems: readonly System[], hook: Hook, dt: number, alpha = 0): void {
+    for (const system of systems) {
+      const callback = system[hook]
+      if (!callback) continue
+      const start = performance.now()
+      callback.call(system, dt, alpha)
+      this.add(this.groups.get(system) ?? Phase.Other, performance.now() - start)
+    }
+  }
+
+  // One frame of pass timestamps per readback. Other draws, including glass's own
+  // occasional measurement, keep their normal tracking settings.
+  startGpu(renderer: WebGPURenderer, now: number): boolean {
+    if (this.pending || this.gpuFailed || now < this.nextGpu) return false
+    const backend = renderer.backend as unknown as QueryBackend
+    this.gpuAvailable = !!backend.device?.features.has('timestamp-query')
+    if (!this.gpuAvailable || backend.trackTimestamp || backend.timestampQueryPool.render?.pendingResolve) return false
+    this.nextGpu = now + 100
+    frameTimestampOwners.add(renderer)
+    backend.trackTimestamp = true
+    return true
+  }
+
+  finishGpu(renderer: WebGPURenderer): void {
+    const backend = renderer.backend as unknown as QueryBackend
+    this.pending = true
+    try {
+      void backend.resolveTimestampsAsync('render').then(() => {
+        const passes = backend.timestampQueryPool.render?.timestamps
+        let total = 0
+        this.passCount = 0
+        if (passes) for (const ms of passes.values()) {
+          if (!Number.isFinite(ms) || ms < 0) continue
+          this.gpuPasses[this.passCount++] = ms
+          total += ms
+        }
+        this.latestGpu = this.passCount ? total : NaN
+      }).catch(() => { this.latestGpu = NaN; this.passCount = 0; this.gpuAvailable = false; this.gpuFailed = true }).finally(() => { this.pending = false })
+    } finally { backend.trackTimestamp = false; frameTimestampOwners.delete(renderer) }
+  }
+}
