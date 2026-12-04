@@ -1,4 +1,3 @@
-import { worldGravity } from '../../../shared/params'
 import type { ArchitecturePlacement } from './architectureLayout'
 import { launchRampProfile } from './launchRampProfile'
 import { rng, smoothstep } from './noise'
@@ -8,13 +7,15 @@ const STEP = 4
 const ENTRY_BLEND = 16
 const EXIT_BLEND = 20
 const BRAKING_RUN = 48
+const RUNOUT_MARGIN = 20
+const MAX_RUNOUT_GRADE = 0.45
 
 interface Flight {
   height(along: number): number
   descent(along: number): number
 }
 
-function buggyFlights(site: ArchitecturePlacement, runwayEnd: number,
+function buggyFlights(site: ArchitecturePlacement, runwayEnd: number, gravity: number,
   height: (along: number, cross: number) => number): Flight[] {
   const deck = launchRampProfile((x, z) =>
     (height(z * site.scale, x * site.scale) - site.y) / site.scale, rng(site.seed))
@@ -26,7 +27,6 @@ function buggyFlights(site: ArchitecturePlacement, runwayEnd: number,
   // and 28.5 m/s with an 80 m approach. The deck tangent brackets launch pitch.
   const speed = Math.sqrt(12 * (runwayEnd - 12))
   const pitch = Math.atan((lip.y - before.y) / (lip.z - before.z) + 0.04)
-  const gravity = worldGravity.def.default
   return [0.96, 1, 1.04].map(factor => {
     const vx = speed * factor
     const vy = vx * Math.tan(pitch)
@@ -51,8 +51,9 @@ export function fitFastRampLanding(
   height: (along: number, cross: number) => number,
   clear: (along: number) => boolean,
   dry: boolean,
+  gravity: number,
 ) {
-  const flights = buggyFlights(site, runwayEnd, height)
+  const flights = buggyFlights(site, runwayEnd, gravity, height)
   const nominal = flights[1]
   let best: { start: number; end: number; profile: (along: number) => number; score: number } | undefined
   const side = [-ROAD_FLAT_HALF, 0, ROAD_FLAT_HALF]
@@ -63,6 +64,22 @@ export function fitFastRampLanding(
     const start = catchAt - 28
     const end = catchAt + BRAKING_RUN
     if (start < firstStart || !clear(catchAt) || !clear(end)) continue
+    // A driver who brakes late can leave the paint at speed. Keep a natural
+    // escape beyond the feather, including both sides of the flat roadbed.
+    let clearExit = true
+    for (let a = end; a <= end + RUNOUT_MARGIN; a += STEP) {
+      const center = height(a, 0)
+      if (!clear(a) || side.some(c => {
+        const y = height(a, c)
+        return (!dry && y < 1.5) ||
+          Math.abs(y - center) > ROAD_FLAT_HALF * MAX_RUNOUT_GRADE ||
+          Math.abs(y - height(a - STEP, c)) > STEP * MAX_RUNOUT_GRADE
+      })) {
+        clearExit = false
+        break
+      }
+    }
+    if (!clearExit) continue
     for (const grade of [0.16, 0.24, 0.32, 0.42]) {
       const landingY = nominal.height(catchAt)
       const roundAt = catchAt + 16
@@ -86,7 +103,7 @@ export function fitFastRampLanding(
         }
         const natural = height(a, 0)
         const surface = natural + (y - natural) * blend
-        if (!canGrade || (a > start && Math.abs(surface - previous) > STEP * 0.45)) { canGrade = false; break }
+        if (!canGrade || (a > start && Math.abs(surface - previous) > STEP * MAX_RUNOUT_GRADE)) { canGrade = false; break }
         previous = surface
       }
       if (!canGrade) continue

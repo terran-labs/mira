@@ -576,7 +576,7 @@ function fastLanding(data: TerrainData, sampler: HeightSampler, site: Architectu
       !piers.some(p => Math.hypot(wrapDelta(px, p.x, data.size), wrapDelta(pz, p.z, data.size)) < p.radius + reach) &&
       !data.layout.spawns.some(p => Math.hypot(wrapDelta(px, p.x, data.size), wrapDelta(pz, p.z, data.size)) < SPAWN_BLEND_RADIUS + reach)
   }
-  const fit = fitFastRampLanding(site, entry.end, slow ? slow.end + 8 : 32, height, clear, dry)
+  const fit = fitFastRampLanding(site, entry.end, slow ? slow.end + 8 : 32, height, clear, dry, data.settings.gravity)
   if (fit) return {
     ...fit, ox: x, oz: z, dx: dirX, dz: dirZ,
     flatEnd: fit.start, y0: 0, y1: 0, landing: true,
@@ -899,12 +899,13 @@ export const architecturePass: TerrainPass = {
         const slowLength = baselineSlow ? baselineSlow.end - baselineSlow.start : 0
         let best = -Infinity
         let selected: { site: ArchitecturePlacement; roads: RampRoad[] } | undefined
-        const tryFit = (trial: ArchitecturePlacement, penalty: number) => {
+        const tryFit = (trial: ArchitecturePlacement, penalty: number, requireSlow = false) => {
           const { x, y, z, dirX, dirZ } = trial
           if (!Number.isFinite(scoreApproachRunway(s, data, others, x, y, z, dirX, dirZ, !dry, false))) return
           const entry = planRampRoad(data, s, trial, others, -1, 0, false)
           if (!entry || entry.end - entry.start < 32) return
           const slow = planRampRoad(data, s, trial, others, 1, 0, true)
+          if (requireSlow && !slow) return
           if (baselineSlow && (!slow || slow.start > baselineSlow.start || slow.end - slow.start < slowLength)) return
           const trialRoads = slow ? [entry, slow] : [entry]
           const strip = fitAfterApproach(data, s, trial, others, trialRoads)
@@ -918,16 +919,16 @@ export const architecturePass: TerrainPass = {
           const angle = heading + turn * Math.PI / 16
           tryFit({ ...site, dirX: Math.cos(angle), dirZ: Math.sin(angle) }, Math.min(turn, 32 - turn) * 0.25)
         }
-        // Some escarpments have no catchable trajectory at the original lip.
-        // Search nearby procedural sites only when an existing slow road can be preserved there.
-        if (!selected && baselineSlow) {
+        // An escarpment or island can leave no safe exit at the original lip.
+        // A moved ramp must offer both roads, including any established slow span.
+        if (!selected && (baselineSlow || !dry)) {
           const nearby = candidates.map(c => ({
             c, distance: Math.hypot(wrapDelta(c.cx, site.x, size), wrapDelta(c.cz, site.z, size)),
           })).filter(c => c.distance <= 550).sort((a, b) => a.distance - b.distance)
           for (const { c, distance } of nearby) {
             if (c.relief > 3.4 || !clearsDynamic(c, site.radius, 6, size < 1400 ? 115 : 150, site)) continue
             for (const [dirX, dirZ] of DIRS_16) {
-              tryFit({ ...site, x: c.cx, y: c.y, z: c.cz, dirX, dirZ }, distance / 50)
+              tryFit({ ...site, x: c.cx, y: c.y, z: c.cz, dirX, dirZ }, distance / 50, true)
             }
           }
         }
