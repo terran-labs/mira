@@ -120,15 +120,15 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
     If((u.style as N).lessThan(1.5), () => {
       // 1. A low arc. It sags toward its ends and wavers a little along its length.
       const sag = noise(vec2(round.mul(2.2).add(offset.x), t.mul(0.05))).mul(0.03)
-      const centre = float(0.15).add(sag).sub(round.mul(round).mul(0.07))
+      const centre = float(0.24).add(sag).sub(round.mul(round).mul(0.1))
       const d = y.sub(centre)
-      const below = exp(d.div(0.02).pow(2.0).negate())
-      const above = exp(d.max(0.0).div(0.085).negate())
+      const below = exp(d.div(0.03).pow(2.0).negate())
+      const above = exp(d.max(0.0).div(0.12).negate())
       const band = mix(below, above, smoothstep(-0.002, 0.002, d))
       const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
       const reach = smoothstep(0.05, 0.6, toward)
       const breathe = sin(t.mul(0.21)).mul(0.12).add(0.88)
-      light.assign(mix(low, high, smoothstep(0.02, 0.22, d).mul(0.45)).mul(band.mul(rays).mul(reach).mul(breathe).mul(0.5)))
+      light.assign(mix(low, high, smoothstep(0.02, 0.22, d).mul(0.45)).mul(band.mul(rays).mul(reach).mul(breathe).mul(1.25)))
     }).ElseIf((u.style as N).lessThan(2.5), () => {
       // 2. Tall curtains. Two sheets, each a soft ridge of a slowly warped field.
       const q = p.mul(0.9)
@@ -141,11 +141,11 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
       // Lit from a hem that wanders a little, brightest just above it, fading far overhead.
       const hem = float(0.12).add(w1.mul(0.04))
       const rise = smoothstep(hem, hem.add(0.07), y)
-      const fall = exp(y.sub(hem).max(0.0).mul(-3.2))
+      const fall = exp(y.sub(hem).max(0.0).mul(-2.2))
       // Fine rays along the sheet. They ride the sky plane, so they lean toward the zenith.
       const fine = noise(vec2(fold.mul(5.5), t.mul(0.16))).mul(0.5).add(0.5)
       const rays = mix(float(0.55), float(1.0), fine)
-      light.assign(mix(low, high, smoothstep(0.1, 0.6, y.sub(hem))).mul(sheet.add(sheet2).mul(rays).mul(rise).mul(fall).mul(poleSide).mul(0.55)))
+      light.assign(mix(low, high, smoothstep(0.1, 0.6, y.sub(hem))).mul(sheet.add(sheet2).mul(rays).mul(rise).mul(fall).mul(poleSide).mul(1.2)))
     }).Else(() => {
       // 3. A diffuse glow: gas turning over on itself, with no edge anywhere.
       const q = p.mul(0.45)
@@ -154,7 +154,7 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
       const g2 = noise(q.mul(2.7).sub(warp).add(vec2(t.mul(-0.02), 3.1)))
       const gas = smoothstep(-0.25, 0.75, g1.mul(0.7).add(g2.mul(0.3)))
       const veil = smoothstep(0.03, 0.22, y).mul(float(1.0).sub(smoothstep(0.35, 0.95, y)))
-      light.assign(mix(low, high, gas.mul(0.35).add(smoothstep(0.3, 0.8, y).mul(0.3))).mul(gas.mul(gas).mul(veil).mul(poleSide).mul(0.3)))
+      light.assign(mix(low, high, gas.mul(0.35).add(smoothstep(0.3, 0.8, y).mul(0.3))).mul(gas.mul(gas).mul(veil).mul(poleSide).mul(1.1)))
     })
     // Washed out close to the moon.
     const nearMoon = smoothstep(0.9, 1.0, dot(direction, moonDir))
