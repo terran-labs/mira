@@ -460,10 +460,6 @@ export class Game {
     this.lastFrameMs = frameMs
     const frameDt = Math.min(0.25, frameMs / 1000)
     this.last = now
-    if (frameMs > 0) {
-      this.averageFrameMs += (frameMs - this.averageFrameMs) * 0.1
-      this.fps = 1000 / this.averageFrameMs
-    }
 
     this.input.poll()
 
@@ -512,7 +508,8 @@ export class Game {
     if (held) this.presentHeldFrames++
     // ?frameCap=30 (flashSwitches.ts) or the frame-rate cap setting (gfx.frameCap, 60 on phones by default): in play, pace to it; otherwise unrestricted.
     const capMs = flashSwitches.frameCap30 ? 30 : frameCapMs()
-    const capped = capMs > 0 && view === 'playing' && now - this.lastDraw < capMs
+    const pacing = capMs > 0 && view === 'playing', sinceDraw = now - this.lastDraw
+    const capped = pacing && sinceDraw < capMs
     const draw = !held && !capped && !this.holdDraws && !this.applyingQuality && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.worldDrawDue(view)
     if (draw) {
       // Before drawing: a size that changed without a usable resize event is applied here, and a
@@ -545,14 +542,25 @@ export class Game {
       this.blankFrames?.afterDraw()
       if (view === 'playing') this.rememberVehicleLevel(this.quality.governor.level)
       longFrames.end('Render submission', renderStart)
-      this.lastDraw = now
+      this.lastDraw = now; this.draws++
       // A render invocation without draw calls (or an earlier covered draw) is not this frame.
       if (watchingDraw && this.renderer.info.render.drawCalls > previousDraws) recordStartupGameDraw(view === 'playing')
     }
     if (this.startupFrames < 3) this.recordStartupFrame(updateStart, renderStart)
+    // Under the frame-rate cap the loop still ticks at the display's rate and draws on every
+    // other tick (every fourth at 30 on 120 Hz): the frame that is averaged, shown and judged is
+    // the interval between draws, and a tick that drew nothing judges nothing. Otherwise the
+    // governor would read a 60 cap on a 120 Hz phone as twice the headroom and climb into heat.
+    const judged = !pacing || draw, judgedMs = pacing ? sinceDraw : frameMs
     const metrics = this.performance
-    metrics.fps = this.fps
-    metrics.frameMs = frameMs
+    if (judged && judgedMs > 0) {
+      this.averageFrameMs += (judgedMs - this.averageFrameMs) * 0.1
+      this.fps = 1000 / this.averageFrameMs
+      // A paced tick that drew nothing leaves the last judged frame in place for whoever reads it.
+      metrics.fps = this.fps; metrics.frameMs = judgedMs
+    }
+    metrics.draws = this.draws
+    metrics.paced = pacing
     metrics.drawCalls = this.renderer.info.render.drawCalls
     metrics.triangles = this.renderer.info.render.triangles
     // Read-only look at the renderer's own pipeline cache, as recordStartupFrame does once.
@@ -561,7 +569,7 @@ export class Game {
     metrics.pipelinesFresh = pipelines?.fresh ?? null
     if (metrics.firstFrameMs === null && metrics.drawCalls > 0) metrics.firstFrameMs = performance.now()
     // Frames in the lobby say how the lobby runs, not how the game will: only play is judged.
-    if (!this.applyingQuality) {
+    if (!this.applyingQuality && judged) {
       // A pending climb to High or below is not applied on one covered frame: Game takes it as a job
       // in slices (takeCoveredClimb). A climb to Ultra or Cinematic is applied on the covered frame
       // by frame() and prepared in one draw just after, as in v26.11.2204 (see SLICED_CLIMB_TOP for
@@ -1288,6 +1296,8 @@ export class Game {
     }
   }
   private lastDraw = 0
+  /** World draws so far; the frame-rate meter counts these while a cap paces play (FrameMetrics.draws). */
+  private draws = 0
   private shell: Element | null = null
   /**
    * Whether the world is drawn this frame, the view allowing: always in play; behind the opaque
