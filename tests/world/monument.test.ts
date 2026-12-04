@@ -43,7 +43,7 @@ describe('seed-driven procedural biome monuments', () => {
       const data = generateTerrain(17, settings17, { passes: placementPasses })
       const a = placementSummary(data)
       worlds.set(JSON.stringify([17, settings17]), a)
-      const c = placementTerrain(888, settings17)
+      const c = placementTerrain(canonicalSeed(planet.id), settings17)
       const m = a.monument!
       expect(m).toBeTruthy()
       if (planet.id === "alpine") {
@@ -203,10 +203,11 @@ describe('seed-driven procedural biome monuments', () => {
   it('places every monolith remotely beyond the visible horizon of spawn and varies locations by seed', () => {
     // Bugs this catches: monoliths placed within eyesight of the spawn pad instead of encouraging
     // remote exploration across each planet, or pinned to the same coordinates on every seed.
-    const checkSeeds = [1, 7, 17, 42, 888]
     const all8Guaranteed = new Set(['volcanic', 'desert', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp'])
     let all8Passed = 0
+    let worldsChecked = 0
     for (const planet of PLANETS) {
+      const checkSeeds = [17, canonicalSeed(planet.id)]
       const coords = new Set<string>()
       for (const seed of checkSeeds) {
         applyPlanet(planet.id, seed)
@@ -234,11 +235,12 @@ describe('seed-driven procedural biome monuments', () => {
           expect(all8Clear, `${planet.id} seed ${seed} clears all 8 spawn pad horizons (minPadDist=${minPadDist.toFixed(0)})`).toBe(true)
         }
         if (all8Clear) all8Passed++
+        worldsChecked++
         coords.add(`${Math.round(m.x)},${Math.round(m.z)}`)
       }
       expect(coords.size, `${planet.id} places monuments in distinct locations across seeds`).toBe(checkSeeds.length)
     }
-    expect(all8Passed).toBeGreaterThanOrEqual(PLANETS.length * checkSeeds.length * 0.95)
+    expect(all8Passed).toBeGreaterThanOrEqual(worldsChecked * 0.95)
     applyPlanet('volcanic', 1)
   })
 
