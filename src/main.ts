@@ -3,8 +3,10 @@
  * Keep this file small: features belong behind the seams, not here.
  */
 // First: takes a #creator= key out of the address before any other module can read it.
-import { setLiveText } from './ui/liveText'
 import './core/creatorKey'
+// Resolve the registry defaults before game modules read them during evaluation.
+import './core/clientDefaults'
+import { setLiveText } from './ui/liveText'
 import './core/legacyWindowNames'
 import { recipeIdForLook } from '../shared/recipes'
 import { installCrashReporting, installPerfReporting, reportCrash, reportEvent, setReportContext } from './net/analytics'
