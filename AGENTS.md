@@ -237,7 +237,8 @@ A living document is a standard other work is held to. They are listed in `docs/
 
 - **Update in the same change.** A change that alters something a living document states (a budget, a level, a measured cost, a rule, an owner direction) updates that document in the same commit or pull request. A change is not done while the document still says the old thing.
 - **Generate what lives in code.** A number the code holds is copied into the document by `node tools/living-docs.mjs sync`, between `generated` markers. Never type such a number by hand. `tools/living-docs.test.mjs` runs with `npm run test:tools` and fails when a generated block is stale, so run `sync` and commit the result.
-- **Source what was measured.** A measured number states its device, date and source. Replace it only with a new measurement, and say so. A value nobody has measured is tagged Proposed until it is measured or the owner decides it.
+- **Only settled things go in.** A living document states what has been measured, what the code enforces and what the owner has decided, each with its source or date. It never states a proposal as a rule and never carries open questions (the owner, 4 December 2026: do not speak confidently and then describe it as an open question). Proposals and questions go on an issue or to the owner, and enter the document once settled.
+- **Source what was measured.** A measured number states its device, date and source. Replace it only with a new measurement, and say so.
 - **Check for drift before you rely on one.** `node tools/living-docs.mjs report` lists the commits that touched a document's watched files since the document was last edited. Run it before starting work a living document governs and before a production promotion. Then either update the document or state that nothing it says has changed.
 - **Owner directions land in the document.** When the owner corrects a look or a cost, record it in the matching living document as well as on the issue, with the date.
 - **Adding one.** A new standard becomes a living document by adding it to `docs/living-docs.json` with its watched files and a "Last reviewed: YYYY-MM-DD" line. Add a generator to `tools/living-docs.mjs` for any table the code already holds.
@@ -245,11 +246,10 @@ A living document is a standard other work is held to. They are listed in `docs/
 
 ## Performance standards
 
-Draft set down on 4 December 2026 for the owner's review:
+Set down on 4 December 2026:
 
 - Follow `docs/PERFORMANCE-STANDARDS.md` for any new or changed mesh, material, effect or pass. It sits beside `docs/ART-STYLE.md`: the art guide says what a thing looks like, the standards say what it may cost.
-- Detail is chosen per object by distance from discrete levels of detail, with the graphics level scaling the switch distances; do not thin one mesh by graphics level (the owner, 4 December 2026).
-- Nothing is built in view, transparency is the exception and follows the water draw order, and a new full-screen pass needs a measured cost on a phone.
+- An object has a number of discrete levels of detail, and the game switches between them per object by proximity and graphics level. Do not make one mesh and thin it by graphics level (the owner, 4 December 2026).
 
 ## Art style direction
 
