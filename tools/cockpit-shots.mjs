@@ -1,17 +1,18 @@
 /**
- * Cockpit captures (#213): what the driver sees. A capture for review, not a check.
+ * Cockpit captures (#213): what the driver sees from the seat of the real vehicle. A capture
+ * for review, not a check.
  *
- *   tools/heavy.sh node tools/cockpit-shots.mjs http://127.0.0.1:5621/ /tmp/out [charge,survey] [--phone|--desktop] [--vehicles=buggy,jet] [--params=id=value,...]
+ *   tools/heavy.sh node tools/cockpit-shots.mjs http://127.0.0.1:5621/ /tmp/out [charge,survey,checks,entry] [--phone|--desktop] [--webgl] [--vehicles=buggy,jet] [--params=id=value,...]
  *
  * `charge`: the buggy's cockpit while Plasma Thunder charges (held at a third, two thirds and
  * full), by day and at night. `survey`: every vehicle's cockpit (or those named) looking
- * ahead, left and right, by day and at dusk. Both 1440x900 and 390x844 by default. `--params`
- * sets parameters before the frames, for a cockpit treatment behind one. Writes
- * shots-<size>.json beside the PNGs. `checks`: from the buggy's seat with the bowl on, the
- * lamps at night, the Zorb, the Grapple fired, the wings, and the waterline with every frame
- * of a dive sampled for the bowl. `entry`: what the GPU is asked to build across the switch
- * into the cockpit view after a real page load, beside an idle stretch of the same length as
- * the control, with every cockpit pipeline since load listed and its shaders written out.
+ * ahead, left, right, behind and down over a front corner, by day and at night, then the same vehicle from the chase
+ * camera; and from the buggy's seat the scope and a full charge. Both 1440x900 and 390x844
+ * by default. `--params` sets parameters before the frames. Writes shots-<size>.json beside
+ * the PNGs. `checks`: from the buggy's seat, the lamps at night, the Zorb, the Grapple fired,
+ * the wings, and the waterline afloat, under and risen. `entry`: what the GPU is asked to
+ * build across the switch into the cockpit view after a real page load, beside an idle
+ * stretch of the same length as the control.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -145,8 +146,7 @@ try {
         await page.close()
       } else if (name === 'entry') {
         // The narrow count: a real page load in each vehicle, entry preparation left to finish,
-        // then only the switch into the cockpit view and the bowl's first frames are counted.
-        // On a beta host the bowl is on by default; on any other it is off, which is the control.
+        // then only the switch into the cockpit view and its first frames are counted.
         const rows = []
         for (const vehicle of vehicles) {
           const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
@@ -154,20 +154,6 @@ try {
           page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
           page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
           await page.routeWebSocket(/\/ws/, socket => socket.close())
-          // From the first byte: every cockpit pipeline asked for, under the veil or in view, with its shaders.
-          await page.addInitScript(() => {
-            if (typeof GPUDevice === 'undefined') return
-            const code = new WeakMap(), P = GPUDevice.prototype, module = P.createShaderModule
-            window.cockpitBuilds = []
-            P.createShaderModule = function (d) { const m = module.call(this, d); code.set(m, d.code); return m }
-            for (const fn of ['createRenderPipeline', 'createRenderPipelineAsync']) {
-              const original = P[fn]
-              P[fn] = function (d) {
-                if (String(d.label).includes('cockpit')) window.cockpitBuilds.push({ at: Math.round(performance.now()), tick: window.mira?.game?.tick ?? -1, label: d.label, samples: d.multisample?.count, targets: d.fragment?.targets?.map(t => t.format).join('+'), depth: d.depthStencil?.format, vertex: code.get(d.vertex.module), fragment: code.get(d.fragment?.module) })
-                return original.call(this, d)
-              }
-            }
-          })
           await page.goto(`${base}?autoplay=1&vehicle=${vehicle}&planet=archipelago&seed=1&gfx=4${webgl ? '&webgl=1' : ''}`)
           await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
           await page.evaluate(helpers)
@@ -182,24 +168,20 @@ try {
               const original = device[fn].bind(device)
               device[fn] = (...args) => { window.gpuBuilt[key]++; if (key === 'pipelines') window.gpuNamed.push(`${args[0]?.label} samples=${args[0]?.multisample?.count} targets=${args[0]?.fragment?.targets?.map(t => t.format).join('+')} depth=${args[0]?.depthStencil?.format} cull=${args[0]?.primitive?.cullMode} front=${args[0]?.primitive?.frontFace}`); return original(...args) }
             } else if (gl) { const original = gl.linkProgram.bind(gl); gl.linkProgram = (...args) => { window.gpuBuilt.programs++; return original(...args) } }
-            return { backend: device ? 'webgpu' : gl ? 'webgl2' : 'none', treatment: s.params.get('vehicle.cockpitTreatment')?.value }
+            return { backend: device ? 'webgpu' : gl ? 'webgl2' : 'none' }
           })
           // The control: the same length of play with nothing changed. What is built here is the
           // game's own business (a level climbing, pipelines still arriving), not the cockpit's.
           await ticks(page, 180)
           row.idle = await page.evaluate(() => { const b = { ...window.gpuBuilt }; for (const k of Object.keys(b)) window.gpuBuilt[k] = 0; window.mira.params.set('camera.mode', 1); return `${b.modules}/${b.pipelines}/${b.programs}` })
           await ticks(page, 180)
+          // The real body must be what is in view: nothing of the vehicle hidden from its own seat.
           const after = await page.evaluate(() => {
-            const bowl = window.mira.game.scene.getObjectByName('cockpit-bowl')
-            return { ...window.gpuBuilt, bowlShown: !!bowl?.visible, bowlExists: !!bowl, named: window.gpuNamed.slice(0, 12) }
+            const s = window.mira
+            return { ...window.gpuBuilt, bodyShown: s.player.object.visible, bodyPartsHidden: s.player.object.children.filter(c => !c.visible && c.name !== 'Vehicle effects').map(c => c.name || c.type), named: window.gpuNamed.slice(0, 12) }
           })
           const path = `${out}/entry-${vehicle}-${size}${webgl ? '-webgl' : ''}.png`
           await page.screenshot({ path })
-          const builds = await page.evaluate(() => window.cockpitBuilds ?? [])
-          for (const [i, b] of builds.entries()) {
-            await writeFile(`${out}/build-${vehicle}-${i}.vert.wgsl`, b.vertex ?? ''); await writeFile(`${out}/build-${vehicle}-${i}.frag.wgsl`, b.fragment ?? '')
-            console.log(`  cockpit pipeline ${i}: ${b.label} at ${b.at} ms tick ${b.tick} samples=${b.samples} targets=${b.targets} depth=${b.depth} vertex=${b.vertex?.length} fragment=${b.fragment?.length}`)
-          }
           rows.push({ vehicle, ...row, ...after })
           console.log(`entry ${size} ${vehicle} ${JSON.stringify({ ...row, ...after })} errors=${errors.length}`)
           for (const e of errors.slice(0, 5)) console.log(`  ${e.slice(0, 300)}`)
@@ -207,14 +189,13 @@ try {
         }
         report[name] = { rows }
       } else if (name === 'checks') {
-        // With the bowl on, from the buggy's seat: the lamps' beams at night, the Zorb, the
-        // wings, and the waterline (afloat, and under).
+        // From the buggy's seat: the lamps' beams at night, the Zorb, the Grapple, the wings,
+        // and the waterline (afloat, under, and risen again).
         const { page, errors } = await open('buggy')
         const snap = async (label) => { const path = `${out}/check-${size}-${label}.png`; await page.screenshot({ path }); shots.push(path) }
         const state = () => page.evaluate(() => {
-          const s = window.mira, effects = s.player.object.getObjectByName('Vehicle effects'), bowl = s.game.scene.getObjectByName('cockpit-bowl')
-          const hiddenBody = s.player.object.children.filter(c => !c.visible && c !== bowl).length
-          return { bowlShown: !!bowl?.visible, effectsShown: !!effects?.visible, bodyPartsHidden: hiddenBody, zorb: !!s.player.zorb?.active, wings: !!s.player.wingsOpen }
+          const s = window.mira, effects = s.player.object.getObjectByName('Vehicle effects')
+          return { bodyShown: s.player.object.visible, effectsShown: !!effects?.visible, zorb: !!s.player.zorb?.active, wings: !!s.player.wingsOpen }
         })
         await page.evaluate(() => window.lookAside(0))
         await hour(page, 23); await ticks(page, 60); await snap('night-lamps')
@@ -223,7 +204,7 @@ try {
         await page.keyboard.press('KeyX'); await ticks(page, 150); await snap('zorb')
         console.log(`checks ${size} zorb ${JSON.stringify(await state())}`)
         await page.keyboard.press('KeyX'); await ticks(page, 150)
-        // The Grapple, fired from the seat: its hook and cord must draw over the bowl, in flight and held.
+        // The Grapple, fired from the seat: its hook and cord in flight and held.
         // Aimed a little down, so the hook lands on the ground ahead and the cord stays.
         await page.evaluate(() => window.lookAside(0, -0.3))
         await page.keyboard.press('Digit4'); await ticks(page, 40)
@@ -249,28 +230,10 @@ try {
         if (sea) {
           await ticks(page, 150); await snap('water-afloat')
           console.log(`checks ${size} water-afloat ${JSON.stringify(await state())}`)
-          // Held under, then let go to bob back up: every drawn frame of it is sampled, since the
-          // bowl once dropped out for the frames in which the buggy rose through the surface.
-          await page.evaluate(() => {
-            const s = window.mira, a = window.seaAt, V = s.game.camera.position.constructor, at = new V()
-            s.player.teleport(new V(a.x, a.y - 3, a.z), 0)
-            const bowl = s.game.scene.getObjectByName('cockpit-bowl')
-            window.trace = []
-            const sample = () => {
-              s.player.ridePosition.getWorldPosition(at)
-              const c = s.game.camera.position
-              window.trace.push({ seat: +(at.y - a.y).toFixed(2), lens: +(c.y - a.y).toFixed(2), gap: +at.distanceTo(c).toFixed(2), bowl: !!bowl?.visible })
-              window.tracer = requestAnimationFrame(sample)
-            }
-            sample()
-          })
+          await page.evaluate(() => { const s = window.mira, a = window.seaAt; s.player.teleport(new s.game.camera.position.constructor(a.x, a.y - 3, a.z), 0) })
           await ticks(page, 25); await snap('water-under')
           console.log(`checks ${size} water-under ${JSON.stringify(await state())}`)
           await ticks(page, 300); await snap('water-risen')
-          const trace = await page.evaluate(() => { cancelAnimationFrame(window.tracer); return window.trace })
-          const lost = trace.filter(f => !f.bowl)
-          console.log(`checks ${size} water-trace frames=${trace.length} bowlShown=${trace.length - lost.length} bowlMissing=${lost.length} widestGap=${Math.max(...trace.map(f => f.gap))} seat=${Math.min(...trace.map(f => f.seat))}..${Math.max(...trace.map(f => f.seat))}`)
-          for (const f of lost.slice(0, 6)) console.log(`  missing ${JSON.stringify(f)}`)
         } else console.log(`checks ${size}: no sea found`)
         report[name] = { shots, errors: errors.slice(0, 8) }
         for (const e of errors.slice(0, 8)) console.log(`  ${e.slice(0, 300)}`)
@@ -278,18 +241,29 @@ try {
       } else if (name === 'survey') {
         for (const vehicle of vehicles) {
           const { page, errors } = await open(vehicle)
-          for (const [light, h] of [['day', 13], ['dusk', 17.9], ['night', 23]]) {
+          for (const [light, h] of [['day', 13], ['night', 23]]) {
             await hour(page, h)
-            for (const [view, yaw] of [['ahead', 0], ['left', 1.05], ['right', -1.05]]) {
-              await page.evaluate((yaw) => window.lookAside(yaw), yaw)
+            // Behind is a little short of a half turn, so the tail and one rear quarter are both in frame.
+            // Quarter looks down over the front corner, where a wheel or a wing tip is.
+            for (const [view, yaw, pitch] of [['ahead', 0, 0], ['left', 1.05, 0], ['right', -1.05, 0], ['behind', 2.9, 0], ['quarter', 0.6, -0.3]]) {
+              await page.evaluate(([yaw, pitch]) => window.lookAside(yaw, pitch), [yaw, pitch])
               await ticks(page, 40)
               const path = `${out}/${vehicle}-${size}-${light}-${view}.png`
               await page.screenshot({ path })
               shots.push(path)
             }
+            // The same vehicle from outside: the body the driver was just looking out of.
+            // From behind and a little to one side, as the chase camera follows, at its nearest zoom.
+            await page.evaluate(() => { const p = window.mira.params; window.chaseWas = p.get('camera.distance').value; p.set('camera.distance', 0); p.set('camera.mode', 0); window.lookAside(0.5, 0.25) })
+            await ticks(page, 150)
+            const path = `${out}/${vehicle}-${size}-${light}-chase.png`
+            await page.screenshot({ path })
+            shots.push(path)
+            await page.evaluate(() => { clearInterval(window.looker); window.mira.params.set('camera.distance', window.chaseWas); window.mira.params.set('camera.mode', 1) })
+            await ticks(page, 120)
           }
-          if (vehicle === 'buggy' && !phone) {
-            // Through the scope, and with Plasma Thunder charged: both must read over the bowl.
+          if (vehicle === 'buggy') {
+            // Through the scope, and with Plasma Thunder charged.
             await hour(page, 13)
             await page.evaluate(() => window.lookAside(0))
             await page.keyboard.down('KeyZ'); await ticks(page, 60)

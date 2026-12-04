@@ -13,9 +13,10 @@ import { buildCanopy } from '../../../src/vehicles/buggygen/parts/canopy'
 const which = process.argv[2] ?? 'cage'
 const s = Surface.from(which === 'reference' ? [await toBufferGeometry(loadReference().body)] : buggyBody.build(0).filter(p => p.part === 'body').map(p => p.geometry))
 const deck = (x: number, z: number) => s.ray([x, 3, z], [0, -1, 0], 4)?.point[1]
-const lip = buildInterior(0).find(p => p.role === 'chrome')!.geometry.attributes.position
+// The tub is one piece; its rim is the part that stands above the wall (the y test below).
+const lip = buildInterior(0)[0].geometry.attributes.position
 const d1: number[] = []
-for (let i = 0; i < lip.count; i++) { const y = lip.getY(i); if (y < .64) continue; const h = deck(lip.getX(i) * 1.02, lip.getZ(i) * 1.02); if (h !== undefined) d1.push(h - y) }
+for (let i = 0; i < lip.count; i++) { const y = lip.getY(i); if (y < .66) continue; const h = deck(lip.getX(i) * 1.02, lip.getZ(i) * 1.02); if (h !== undefined) d1.push(h - y) }
 const can = buildCanopy(0)[0].geometry.attributes.position
 const d2: number[] = []
 let footMin = Infinity

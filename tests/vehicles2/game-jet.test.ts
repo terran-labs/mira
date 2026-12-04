@@ -218,8 +218,8 @@ describe('Mk2 moving parts and thrusters', () => {
 
   it('sweeps each side of the cockpit rim as one smooth tube that ends in a fine point', () => {
     const b = new Builder(.6, true, true); new GameJet().design.build(b)
-    // The rim pieces are the dark ones that run the length of the canopy opening.
-    const rims = b.pieces.filter(p => p.mat === 'dark').map(p => { p.geometry.computeBoundingBox(); return p.geometry }).filter(g => g.boundingBox!.max.z - g.boundingBox!.min.z > 1.5)
+    // The rim pieces are in the tub's own matte surface and run the length of the canopy opening; the tub itself is a cockpit piece.
+    const rims = b.pieces.filter(p => p.mat === 'trim' && !b.cockpitPieces.some(c => c.geometry === p.geometry)).map(p => { p.geometry.computeBoundingBox(); return p.geometry }).filter(g => g.boundingBox!.max.z - g.boundingBox!.min.z > 1.5)
     expect(rims).toHaveLength(2)
     // One on each side, and slim: nowhere thicker than 6 cm, under a centimetre at the ends.
     expect(rims[0].boundingBox!.min.x * rims[1].boundingBox!.min.x).toBeLessThan(0)

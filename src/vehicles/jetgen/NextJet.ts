@@ -94,8 +94,9 @@ export class NextJet {
       // Matte dark surfaces: intake mouths, nozzle walls, gear skids. Trim keeps its own numbers.
       dark: setRole(new THREE.MeshStandardMaterial({ color: 0x0b0c0f, metalness: .4, roughness: .55 }), 'trim'),
       glow: this.glow,
-      // Cockpit interior: matte, dark, its own numbers as the trim role allows.
-      trim: setRole(new THREE.MeshStandardMaterial({ color: 0x1b1e24, metalness: .15, roughness: .8 }), 'trim'),
+      // Cockpit interior, tub and rim: fully matte and dark so it takes no highlight (the owner,
+      // 4 December 2026, #213), its own numbers as the trim role allows.
+      trim: setRole(new THREE.MeshStandardMaterial({ color: 0x1b1e24, metalness: 0, roughness: 1 }), 'trim'),
     }
     const b = new Builder(detail, design.hard ?? false, design.smooth ?? false, o.flaps ?? false); design.build(b)
     const pieces = b.pieces

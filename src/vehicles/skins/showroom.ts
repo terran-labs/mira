@@ -625,9 +625,9 @@ const CANOPY_COVER = .55
  *
  * From outside it is brightest at the rim, where the view grazes it, with a fine hexagonal
  * lattice and a band of light that sweeps along the vehicle. From inside (the back faces,
- * which is what a camera at the driver's eye sees) it is almost clear: a faint rim and a
- * trace of the lattice as the band passes, so the driver looks out through it and still
- * knows it is there. One draw, both faces in a single pass, no depth write. Like the zorb
+ * which is what a camera at the driver's eye sees) it is clear: the driver looks out through
+ * it at their own vehicle and the world, with no lattice across the view or the tub (the
+ * owner, 4 December 2026, #213). One draw, both faces in a single pass, no depth write. Like the zorb
  * shield it adds light and holds back a little of what is behind it, so the tint survives
  * in daylight. Tier 1 leaves out the lattice and the band.
  *
@@ -658,9 +658,9 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
     // A band of light travelling from nose to tail about every three seconds.
     const band = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5).pow(6)
     const seenOut = rim.mul(1.1).add(lattice.mul(band.mul(.9).add(.22))).add(.06)
-    const lowerRim = smoothstep(.15, .55, positionViewDirection.y)
-    const seenIn = lattice.mul(lowerRim).mul(.009)
-    strength = mix(seenIn, seenOut, outside)
+    // From inside it is clear: no lattice and no band, so nothing is drawn across the tub or
+    // the view (the owner, 4 December 2026, #213: no hexagon shapes inside a cockpit).
+    strength = seenOut.mul(outside)
   }
   material.blending = T.CustomBlending
   material.blendSrc = T.OneFactor; material.blendDst = T.OneMinusSrcAlphaFactor
