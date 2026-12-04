@@ -10,8 +10,10 @@
  * Nothing here is faceted or creased. A cap is one welded skin: a concave underside, a rolled
  * lip and a dome, lathed from a smooth profile, its rim wandering in and out and up and down
  * so no cap is a disc. A stalk bends, flares into a skirt where it enters the ground and opens
- * under the cap. Each shape comes in two details: the full one for a grown mushroom (96 round
- * the cap), and a light one for the young, which are a tenth the size on screen.
+ * under the cap. Each shape comes in GROTTO_LODS levels of detail, from 96 round the cap down
+ * to 14, all from the same seeded numbers: the same height, lean, bend and the same broad
+ * lobes on the rim, so one level swapped for the next moves the outline by a pixel or two.
+ * Only the finest ripple of the rim is left out where there are too few segments to carry it.
  *
  * A shape is 3 m tall as built, its foot sunk 0.7 m so it stands on a slope, and is scaled
  * where it is planted.
@@ -28,6 +30,14 @@ export const GROTTO_VARIANTS = 3
 /** Height of a shape as built, metres, and how far its foot is sunk. */
 export const GROTTO_HEIGHT = 3
 export const GROTTO_SUNK = 0.7
+/** Levels of detail, 0 the lightest. Each: round the cap, round the stalk, rings up the stalk, and rings of the underside, the lip and the dome. */
+export const GROTTO_LODS = 4
+const LOD: readonly { cap: number; stem: number; stemN: number; under: number; lip: number; top: number }[] = [
+  { cap: 14, stem: 7, stemN: 4, under: 2, lip: 2, top: 3 },
+  { cap: 28, stem: 12, stemN: 6, under: 4, lip: 3, top: 5 },
+  { cap: 48, stem: 18, stemN: 8, under: 5, lip: 4, top: 7 },
+  { cap: 96, stem: 28, stemN: 10, under: 7, lip: 6, top: 10 },
+]
 
 /** Each style as built, metres: the cap's radius, the stalk's radius at its waist, and the cap's height, lip radius and underside rise as shares of the cap's radius. */
 export const GROTTO_BUILD: readonly { cap: number; stem: number; high: number; lip: number; under: number; fill: number }[] = [
@@ -41,10 +51,10 @@ const ease = (t: number): number => t * t * (3 - 2 * t)
 
 /**
  * The mushroom of `style` and `variant` for a world's grotto `seed` and biome `look`.
- * `detail` 1 is the full shape, 0 the light one. The same inputs always give the same shape.
+ * `detail` is the level of detail, 0 the lightest to GROTTO_LODS - 1. The same inputs always give the same shape.
  */
-export function buildGrottoShroom(style: number, variant: number, seed: number, look: number, detail = 1): SolidMesh {
-  const s = Math.max(0, Math.min(GROTTO_STYLES - 1, style | 0)), full = detail > 0
+export function buildGrottoShroom(style: number, variant: number, seed: number, look: number, detail = GROTTO_LODS - 1): SolidMesh {
+  const s = Math.max(0, Math.min(GROTTO_STYLES - 1, style | 0)), L = LOD[Math.max(0, Math.min(GROTTO_LODS - 1, detail | 0))]
   const d = dice(hash2(s * 17 + (variant | 0), 131, seed >>> 0))
   const [stemC, capC, rimC, gillC] = reefPaletteFor(look).mushroom
   const B = GROTTO_BUILD[s]
@@ -58,7 +68,7 @@ export function buildGrottoShroom(style: number, variant: number, seed: number, 
 
   // The stalk: an S from foot to neck, never a lathe-straight column.
   const side: V3 = [-Math.sin(turn), 0, Math.cos(turn)], along: V3 = [Math.cos(turn), 0, Math.sin(turn)]
-  const stemN = full ? 10 : 6
+  const stemN = L.stemN
   const path: V3[] = []
   for (let i = 0; i <= stemN; i++) {
     const t = i / stemN
@@ -73,8 +83,9 @@ export function buildGrottoShroom(style: number, variant: number, seed: number, 
   }))
   const flutes = d.i(5, 7), fp = d.f(0, TAU)
   // Zone 0 at the foot, rising short of the gills' 1 at the neck.
-  b.loft(stemRings, full ? 28 : 12, {
-    radial: (a) => 1 + 0.035 * Math.cos(flutes * a + fp),
+  b.loft(stemRings, L.stem, {
+    // The flutes need two segments a flute to be drawn at all.
+    radial: (a) => 1 + (L.stem >= flutes * 2 ? 0.035 : 0) * Math.cos(flutes * a + fp),
     bio: { along: i => 0.65 * (i / stemN) ** 2, organ: 0 },
   })
 
@@ -83,7 +94,7 @@ export function buildGrottoShroom(style: number, variant: number, seed: number, 
   // 2 gills at the edge, 3 the rim, 4 the shoulder, 5 the crown.
   const lip = B.lip * capR, edge = capR - lip
   const rings: { r: number; y: number; zone: number }[] = []
-  const nUnder = full ? 7 : 4, nLip = full ? 6 : 3, nTop = full ? 10 : 5
+  const nUnder = L.under, nLip = L.lip, nTop = L.top
   for (let i = 0; i <= nUnder; i++) {
     const t = i / nUnder, r = stemR * 0.7 + (edge - stemR * 0.7) * t
     // Concave: highest at the stalk, coming down to the lip.
@@ -113,9 +124,9 @@ export function buildGrottoShroom(style: number, variant: number, seed: number, 
   // (The dome's speckle and streaks are drawn by the material: painted a vertex at a time they come out as blocks.)
   const l1 = d.i(2, 3), l2 = d.i(4, 5), p1 = d.f(0, TAU), p2 = d.f(0, TAU), p3 = d.f(0, TAU), p4 = d.f(0, TAU)
   const wander = (i: number): number => { const k = rings[i].r / capR; return k * k * (1 - 0.6 * Math.max(0, (rings[i].zone - 3.6) / 1.4)) }
-  const seg = full ? 96 : 28
+  const seg = L.cap
   b.loft(capRings, seg, {
-    radial: (a, i) => 1 + wander(i) * (0.05 * Math.cos(l1 * a + p1) + 0.03 * Math.cos(l2 * a + p2) + 0.012 * Math.cos(7 * a + p3)),
+    radial: (a, i) => 1 + wander(i) * (0.05 * Math.cos(l1 * a + p1) + 0.03 * Math.cos(l2 * a + p2) + (seg >= 28 ? 0.012 : 0) * Math.cos(7 * a + p3)),
     warp: (q, i) => {
       const rel = sub(q, origin), a = Math.atan2(dot(rel, f.v), dot(rel, f.u))
       return add(q, mul(capAxis, wander(i) * capR * (0.045 * Math.cos(l1 * a + p4) + 0.02 * Math.cos(l2 * a + p1))))

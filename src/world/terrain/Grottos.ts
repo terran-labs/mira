@@ -14,8 +14,9 @@
  *   2 Fairy ring    slender bell caps standing in a ring with a clear middle.
  *   3 Table stand   broad low table caps, tiered, a place to drive under.
  *
- * Drawing: one instanced mesh for each shape a grotto uses (the grown ones in full detail,
- * the young in a light one), hidden beyond the draw distance, all with the one material.
+ * Drawing: each mushroom in one of four levels of detail, picked by its distance from the
+ * camera for its size (see LOD_REACH); an instanced mesh for each shape and level a grotto
+ * uses, hidden beyond the draw distance, all with the one opaque material and no extra pass.
  * They cast no shadow (see `rebuild`); a stalk meets the ground with a buried skirt, darker
  * toward its foot. Nothing here is transparent, so there is nothing to register with the
  * water's draw order. The big stems have a capsule each to drive into; the young are driven through.
@@ -36,7 +37,7 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
-import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_VARIANTS, buildGrottoShroom } from './grottoShapes'
+import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_VARIANTS, buildGrottoShroom } from './grottoShapes'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 
@@ -100,6 +101,8 @@ export function buildGrottoLayout(
     for (let i = 0; i < 8 && open; i++) {
       const a = i / 8 * Math.PI * 2, qx = x + Math.cos(a) * 9, qz = z + Math.sin(a) * 9
       open = dry(qx, qz, heightAt(qx, qz)) && Math.abs(heightAt(qx, qz) - y) < 1.6
+        // and a little further out, where the grown ones of a grove stand.
+        && dry(x + Math.cos(a) * 12, z + Math.sin(a) * 12, heightAt(x + Math.cos(a) * 12, z + Math.sin(a) * 12))
     }
     if (!open) continue
     const m = data.monument
@@ -122,10 +125,15 @@ export function buildGrottoLayout(
     }
     const r = (n: number, shift = 0): number => unit(hash2(n, k + 7, g), shift)
     if (treatment === 1) {
-      // The elder, two or three grown ones close by, and the young scattered out to nine metres.
+      // The elder; two or three grown ones standing well out from it, spread round it, so
+      // there is room to drive in under the elder's cap and out the other side between them;
+      // and the young scattered out to nine metres.
       put(x, z, 2.4 + 0.8 * r(0), 0)
-      const grown = 2 + Math.round(r(1)), young = 4 + Math.round(2 * r(2))
-      for (let i = 0; i < grown; i++) { const a = r(10 + i) * Math.PI * 2, d = 3.6 + 2.4 * r(10 + i, 11); put(x + Math.cos(a) * d, z + Math.sin(a) * d, 1.2 + 0.6 * r(20 + i), 1 + i) }
+      const grown = 2 + Math.round(r(1)), young = 4 + Math.round(2 * r(2)), spin = r(3) * Math.PI * 2
+      for (let i = 0; i < grown; i++) {
+        const a = spin + (i + 0.3 * (r(10 + i) - 0.5)) / grown * Math.PI * 2, d = 8 + 3 * r(10 + i, 11)
+        put(x + Math.cos(a) * d, z + Math.sin(a) * d, 1.2 + 0.6 * r(20 + i), 1 + i)
+      }
       for (let i = 0; i < young; i++) { const a = r(30 + i) * Math.PI * 2, d = 3 + 6 * r(30 + i, 11); put(x + Math.cos(a) * d, z + Math.sin(a) * d, 0.35 + 0.45 * r(40 + i), 10 + i) }
     } else if (treatment === 2) {
       // A ring five to eight metres across, evenly spaced with a little wander, nothing in the middle.
@@ -147,7 +155,30 @@ export function buildGrottoLayout(
 }
 
 /** One instanced mesh of a grotto: its grown mushrooms in one shape, or its young in one. */
-interface Stand { mesh: THREE.InstancedMesh; x: number; z: number; young: boolean; full: number }
+/**
+ * Levels of detail (the owner, 4 December 2026): each mushroom is drawn in one of GROTTO_LODS
+ * shapes, picked by how far it is from the camera for its size. LOD_REACH[i] is the distance,
+ * in metres for a mushroom of scale 1 (3 m tall), within which level i + 1 is drawn in place
+ * of level i: an 8 m elder (scale 2.8) is in full detail within 39 m and at its lightest
+ * beyond 310 m; a 1.5 m youngster is at its lightest beyond 55 m.
+ */
+const LOD_REACH = [110, 40, 14] as const
+/** A mushroom steps to a finer level inside its distance less this share, and back to a coarser one outside it plus this share, so one at a boundary never flickers. */
+const LOD_HYSTERESIS = 0.1
+/** By graphics level: the finest level a device may draw, and how far its switch distances reach. */
+const LOD_CAP = [1, 1, 2, 2, 3, 3] as const
+const LOD_SCALE = [0.5, 0.6, 0.75, 0.9, 1, 1.2] as const
+
+/** One grotto as drawn: a mesh for each shape and level of detail, and which level each mushroom is in now (-1 not drawn). */
+interface Stand {
+  site: GrottoSite
+  meshes: THREE.InstancedMesh[][]
+  level: Int8Array
+  x: number
+  z: number
+  shown: boolean
+  graphics: number
+}
 
 export class Grottos implements System {
   private readonly group = new THREE.Group()
@@ -159,7 +190,6 @@ export class Grottos implements System {
   private builtKey = ''
   private sea = ''
   private builtLook = -1
-  private shownLevel = -1
   private syncX = NaN
   private syncZ = NaN
   private drawDistance = 600
@@ -189,7 +219,9 @@ export class Grottos implements System {
     const fibre = mx_noise_float(vec3(positionGeometry.x.mul(9), positionGeometry.y.mul(0.6), positionGeometry.z.mul(9))).mul(0.16).mul(onStalk)
     const streak = sin(turns.mul(Math.PI * 2 * 37).add(grain.mul(5))).mul(0.07).mul(onDome).mul(fall(4.4, 5, zone))
     const speckle = smoothstep(0.42, 0.7, mx_noise_float(positionGeometry.mul(11))).mul(0.2).mul(onDome)
-    this.material.colorNode = vec3(mottle.add(fibre).add(streak).add(speckle).add(onRim.mul(0.1)))
+    // After dark the lip is shaded down: it is the palest paint on the mushroom, and under the
+    // night's raised exposure it read as a lit band.
+    this.material.colorNode = vec3(mottle.add(fibre).add(streak).add(speckle).add(onRim.mul(0.1))).mul(float(1).sub(onRim.mul(nightVisNode).mul(0.72)))
 
     // The light after dark: embers under ash, not a sign. The whole underside glows faintly,
     // pooled round the stalk and fading to the rim; the gills are a low ripple in it, fine,
@@ -239,7 +271,7 @@ export class Grottos implements System {
   private clear(): void {
     for (const c of this.colliders) if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     this.colliders = []
-    for (const s of this.stands) { this.group.remove(s.mesh); s.mesh.dispose(); retire(s.mesh) }
+    for (const s of this.stands) for (const mesh of s.meshes.flat()) { this.group.remove(mesh); mesh.dispose(); retire(mesh) }
     this.stands = []
     this.sites = []
     this.count = 0
@@ -261,37 +293,38 @@ export class Grottos implements System {
       this.liquidTop, this.wet, treatment, worldGrottoSeed.value, worldGrottoDensity.value,
     )
     const style = treatment - 1
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), sc = new THREE.Vector3(), tint = new THREE.Color()
     for (const site of this.sites) {
-      for (let variant = 0; variant < GROTTO_VARIANTS; variant++) for (const young of [false, true]) {
-        // The grown in full detail, the young in the light shape: a young one is a tenth the size on screen.
-        const list = site.plants.filter(pl => pl.variant === variant && (pl.scale < SOLID_SCALE) === young)
-        if (!list.length) continue
-        const id = (style * GROTTO_VARIANTS + variant) * 2 + Number(young)
-        let geometry = this.geometries.get(id)
-        if (!geometry) { geometry = solidGeometry(buildGrottoShroom(style, variant, data.seed, look, young ? 0 : 1), true); this.geometries.set(id, geometry) }
-        const mesh = new THREE.InstancedMesh(geometry, this.material, list.length)
-        list.forEach((pl, slot) => {
-          // In the stand's own frame, so the whole stand moves as one across the world's seam.
-          m.compose(p.set(pl.x - site.x, pl.y, pl.z - site.z), q.setFromAxisAngle(up, pl.yaw), sc.setScalar(pl.scale))
-          mesh.setMatrixAt(slot, m)
-          const shade = 0.82 + 0.3 * pl.tone
-          mesh.setColorAt(slot, tint.setRGB(shade, shade * (0.96 + 0.06 * pl.tone), shade))
-        })
-        mesh.instanceMatrix.needsUpdate = true
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-        mesh.frustumCulled = false
-        // No cast shadow, as the reef has none: each shadow pass is a pipeline of its own, built
-        // the first time a grotto is seen and again when the moon takes over from the sun.
-        mesh.castShadow = false
-        mesh.receiveShadow = true
-        mesh.matrixAutoUpdate = false
-        mesh.name = 'grotto-mushrooms'
-        mesh.position.set(site.x, 0, site.z)
-        mesh.updateMatrix()
-        this.group.add(mesh)
-        this.stands.push({ mesh, x: site.x, z: site.z, young, full: list.length })
+      // A mesh for every shape at every level of detail, each with room for all its shape's
+      // mushrooms. All are made here, with the one material and the same vertex layout, so a
+      // level drawn for the first time builds nothing.
+      const meshes: THREE.InstancedMesh[][] = []
+      for (let variant = 0; variant < GROTTO_VARIANTS; variant++) {
+        const room = site.plants.filter(pl => pl.variant === variant).length
+        meshes.push([])
+        for (let lod = 0; lod < GROTTO_LODS && room > 0; lod++) {
+          const id = (style * GROTTO_VARIANTS + variant) * GROTTO_LODS + lod
+          let geometry = this.geometries.get(id)
+          if (!geometry) { geometry = solidGeometry(buildGrottoShroom(style, variant, data.seed, look, lod), true); this.geometries.set(id, geometry) }
+          const mesh = new THREE.InstancedMesh(geometry, this.material, room)
+          // The colour buffer exists from the start: a mesh that gained one later would be a different pipeline.
+          for (let k = 0; k < room; k++) { mesh.setMatrixAt(k, this.hiddenMatrix); mesh.setColorAt(k, this.tint.setRGB(1, 1, 1)) }
+          mesh.count = 0
+          mesh.visible = false
+          mesh.frustumCulled = false
+          // No cast shadow, as the reef has none: each shadow pass is a pipeline of its own, built
+          // the first time a grotto is seen and again when the moon takes over from the sun.
+          mesh.castShadow = false
+          mesh.receiveShadow = true
+          mesh.matrixAutoUpdate = false
+          mesh.name = 'grotto-mushrooms'
+          mesh.userData.lod = lod
+          mesh.position.set(site.x, 0, site.z)
+          mesh.updateMatrix()
+          this.group.add(mesh)
+          meshes[variant].push(mesh)
+        }
       }
+      this.stands.push({ site, meshes, level: new Int8Array(site.plants.length).fill(-1), x: site.x, z: site.z, shown: false, graphics: -1 })
       // A capsule up each big stem, a little slimmer than it is drawn so a wheel brushes past.
       for (const pl of site.plants) {
         if (pl.scale < SOLID_SCALE) continue
@@ -303,14 +336,13 @@ export class Grottos implements System {
       }
     }
     this.group.visible = this.stands.length > 0
-    this.shownLevel = -1
     markStaticCurveTree(this.group)
     this.update()
   }
 
   /** One mesh of the one material, so entering a world with grottos builds it under the veil. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    if (this.stands.length) yield this.stands[0].mesh
+    for (const mesh of this.stands[0]?.meshes.flat() ?? []) { yield mesh; break }
   }
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
@@ -330,23 +362,83 @@ export class Grottos implements System {
   update(): void {
     if (this.key() !== this.builtKey) { this.rebuild(); return }
     if (!this.stands.length) return
-    const level = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
-    if (level !== this.shownLevel) {
-      this.shownLevel = level
-      // The grown are always drawn; the young are thinned for a weaker device.
-      for (const s of this.stands) if (s.young) s.mesh.count = Math.max(1, Math.round(s.full * QUALITY_SHARE[level]))
-    }
+    const graphics = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const c = this.camera?.position, size = this.sampler.data.size
     let count = 0, inView = 0
     for (const s of this.stands) {
-      if (!c) { s.mesh.visible = true; count += s.mesh.count; continue }
-      const x = nearestImage(s.x, c.x, size), z = nearestImage(s.z, c.z, size)
-      if (x !== s.mesh.position.x || z !== s.mesh.position.z) { s.mesh.position.set(x, 0, z); s.mesh.updateMatrix() }
-      s.mesh.visible = Math.hypot(x - c.x, z - c.z) < this.drawDistance && !overHorizon(x, z, 14, this.sampler.heightAt(s.x, s.z) + 12)
-      if (s.mesh.visible) { count += s.mesh.count; inView++ }
+      const x = c ? nearestImage(s.x, c.x, size) : s.x, z = c ? nearestImage(s.z, c.z, size) : s.z
+      const shown = !c || (Math.hypot(x - c.x, z - c.z) < this.drawDistance && !overHorizon(x, z, 14, this.sampler.heightAt(s.x, s.z) + 12))
+      let changed = shown !== s.shown || graphics !== s.graphics
+      s.shown = shown; s.graphics = graphics
+      // The young are thinned for a weaker device; the grown, which can be hit, are always drawn.
+      let young = 0
+      const youngShown = Math.round(s.site.plants.filter(pl => pl.scale < SOLID_SCALE).length * QUALITY_SHARE[graphics])
+      for (let i = 0; i < s.site.plants.length; i++) {
+        const pl = s.site.plants[i]
+        let want = -1
+        if (shown && (pl.scale >= SOLID_SCALE || young++ < youngShown)) {
+          // Distance for its size: a mushroom twice as tall holds each level twice as far.
+          const d = c ? Math.hypot(pl.x - s.x + x - c.x, pl.y + GROTTO_HEIGHT * pl.scale * 0.6 - c.y, pl.z - s.z + z - c.z) / (pl.scale * LOD_SCALE[graphics]) : 0
+          const now = s.level[i] < 0 ? -1 : s.level[i]
+          want = d < LOD_REACH[2] ? 3 : d < LOD_REACH[1] ? 2 : d < LOD_REACH[0] ? 1 : 0
+          // Hysteresis: stay where it is unless it is clear of the boundary it would cross.
+          if (now >= 0 && want !== now) {
+            const edge = LOD_REACH[Math.min(want, now)]
+            if (want > now ? d > edge * (1 - LOD_HYSTERESIS) : d < edge * (1 + LOD_HYSTERESIS)) want = now
+          }
+          want = Math.min(want, LOD_CAP[graphics])
+        }
+        if (want !== s.level[i]) { s.level[i] = want; changed = true }
+      }
+      if (changed) this.deal(s)
+      for (const mesh of s.meshes.flat()) {
+        if (mesh.count > 0 && (mesh.position.x !== x || mesh.position.z !== z)) { mesh.position.set(x, 0, z); mesh.updateMatrix() }
+        count += mesh.count
+      }
+      if (shown) inView++
     }
     this.count = count
     this.inView = inView
+  }
+
+  private readonly hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0)
+  private readonly tint = new THREE.Color()
+  private readonly m = new THREE.Matrix4()
+  private readonly q = new THREE.Quaternion()
+  private readonly up = new THREE.Vector3(0, 1, 0)
+  private readonly p = new THREE.Vector3()
+  private readonly sc = new THREE.Vector3()
+
+  /** Put each of a grotto's mushrooms in the mesh of its shape and level. A dozen matrices, only when a level changes. */
+  private deal(s: Stand): void {
+    for (const mesh of s.meshes.flat()) mesh.count = 0
+    s.site.plants.forEach((pl, i) => {
+      const lod = s.level[i]
+      if (lod < 0) return
+      const mesh = s.meshes[pl.variant][lod], slot = mesh.count++
+      // In the stand's own frame, so the whole stand moves as one across the world's seam.
+      this.m.compose(this.p.set(pl.x - s.x, pl.y, pl.z - s.z), this.q.setFromAxisAngle(this.up, pl.yaw), this.sc.setScalar(pl.scale))
+      mesh.setMatrixAt(slot, this.m)
+      const shade = 0.82 + 0.3 * pl.tone
+      mesh.setColorAt(slot, this.tint.setRGB(shade, shade * (0.96 + 0.06 * pl.tone), shade))
+    })
+    for (const mesh of s.meshes.flat()) {
+      mesh.visible = mesh.count > 0
+      if (!mesh.visible) continue
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    }
+  }
+
+  /** For the capture tools and tests: every mushroom drawn now as (x, z, level of detail), and the triangles and draws they cost. */
+  drawn(): { plants: { x: number; z: number; lod: number }[]; triangles: number; draws: number; byLod: number[] } {
+    const plants: { x: number; z: number; lod: number }[] = [], byLod = Array.from({ length: GROTTO_LODS }, () => 0)
+    let triangles = 0, draws = 0
+    for (const s of this.stands) {
+      s.site.plants.forEach((pl, i) => { if (s.level[i] >= 0) { plants.push({ x: pl.x, z: pl.z, lod: s.level[i] }); byLod[s.level[i]]++ } })
+      for (const mesh of s.meshes.flat()) if (mesh.visible && mesh.count > 0) { draws++; triangles += mesh.count * mesh.geometry.getAttribute('position').count / 3 }
+    }
+    return { plants, triangles, draws, byLod }
   }
 
   dispose(): void {
