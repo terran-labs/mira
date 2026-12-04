@@ -26,7 +26,7 @@ import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
 import { roomName } from './util'
-import { channelOf } from '../shared/channel'
+import { channelOf, type Channel } from '../shared/channel'
 import { logError, logEvent } from './log'
 
 interface DurableObjectId {}
@@ -114,6 +114,8 @@ interface Env {
 
 interface Attachment {
   room: string
+  /** This socket's hostname channel, so its hello can choose a vacant room's defaults. */
+  channel?: Channel
   info?: PlayerInfo
   /** The player's rejoin secret (game.rejoin), so it survives hibernation with the socket. */
   token?: string | null
@@ -131,6 +133,11 @@ interface Attachment {
   state?: string
   // The hello's page marker is not kept here: after a hibernation wake, a same-page reconnect
   // within 1.5 s of the place's last message falls back to the quiet rule (Room.quietFor).
+}
+
+function attachmentChannel(att: Attachment | null): Channel | undefined {
+  const channel = att?.channel ?? att?.session?.geo.channel
+  return channel === 'beta' || channel === 'production' ? channel : undefined
 }
 
 export default {
@@ -714,7 +721,8 @@ export class RoomDO {
   }
 
   async fetch(req: Request): Promise<Response> {
-    const path = new URL(req.url).pathname
+    const url = new URL(req.url)
+    const path = url.pathname
     if (path === '/preview') {
       // Reading identity must not connect a player or bring an empty room into play.
       const saved = this.room?.snapshot() ?? this.snapshot
@@ -726,15 +734,16 @@ export class RoomDO {
     }
     if (path === '/report' || path === '/totals' || path === '/presence' || path === '/assign' || path === '/overflow') return this.registryFetch(req, path)
     const name = roomNameFor(req)
-    const room = this.ensureRoom(name)
+    const channel = channelOf(url.hostname)
+    const room = this.ensureRoom(name, channel)
     const pair = new WebSocketPair()
     const server = pair[1]
     this.state.acceptWebSocket(server)
-    server.serializeAttachment({ room: name, at: Date.now() } satisfies Attachment)
+    server.serializeAttachment({ room: name, channel, at: Date.now() } satisfies Attachment)
     const geo = geoFromHeader(req.headers.get(GEO_HEADER))
     if (geo.channel) this.channel = geo.channel
     room.setGeo(this.peer(server), geo)
-    room.connect(this.peer(server))
+    room.connect(this.peer(server), channel)
     logEvent('socket_open', { room: room.tag, sockets: this.state.getWebSockets().length })
     return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit)
   }
@@ -927,12 +936,13 @@ export class RoomDO {
   private roomFor(ws: HibernatingWebSocket): Room | null {
     if (this.room) return this.room
     const att = ws.deserializeAttachment() as Attachment | null
-    return att ? this.ensureRoom(att.room) : null
+    return att ? this.ensureRoom(att.room, attachmentChannel(att)) : null
   }
 
-  private ensureRoom(name: string): Room {
+  private ensureRoom(name: string, channel?: Channel): Room {
     if (this.room) return this.room
     const room = new Room(name, {
+      channel,
       onPersist: (s) => void this.state.storage.put('room', s),
       banishes: this.banishes,
       onBanishes: (list) => void this.state.storage.put('banishes', list),
@@ -945,8 +955,9 @@ export class RoomDO {
     if (this.snapshot) room.restore(this.snapshot)
     for (const ws of this.state.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment | null
-      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state)
-      else room.connect(this.peer(ws))
+      const socketChannel = attachmentChannel(att)
+      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel)
+      else room.connect(this.peer(ws), socketChannel)
     }
     this.room = room
     return room
@@ -977,7 +988,7 @@ export class RoomDO {
           // the close completes: forget who it was.
           try {
             const att = ws.deserializeAttachment() as Attachment | null
-            if (att?.info) ws.serializeAttachment({ room: att.room, at: att.at } satisfies Attachment)
+            if (att?.info) ws.serializeAttachment({ room: att.room, channel: attachmentChannel(att), at: att.at } satisfies Attachment)
           } catch {
             // No attachment API on this socket: nothing to forget.
           }

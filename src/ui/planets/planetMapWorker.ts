@@ -3,6 +3,7 @@
  * 65 to 84 ms on a desktop and several times that on a phone: here it can never hold up a
  * tap or a frame. One request at a time, answered with the pixels as a transferred buffer.
  */
+import '../../core/clientDefaults'
 import type { ParamValue } from '../../../shared/params'
 import { paintPlanetMap } from '../../world/planetMap'
 

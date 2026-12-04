@@ -188,6 +188,9 @@ Never stop processes by name or pattern (`ops/PROTOCOL.md`, section 11).
 
 **How the owner wants things built.**
 
+- On 4 December 2026 the owner said, “You should also default all features you're working on to on in the beta so I can simply preview the normal beta and test all new features and sign off on what I like and work with you to further revise or turn off what I don't.” Give a feature in preview a registry `betaDefault` and keep its shipped production `default`. The client and room choose defaults at runtime from their channel. When the owner signs off, move the preview value to `default` and remove `betaDefault`. If the owner rejects the feature, remove its `betaDefault`.
+
+- Declare a world-scoped `betaDefault` in a module that `server/room.ts` imports, directly or transitively. The room needs the declaration to validate the setting and to tell a guest which defaults it can omit.
 - Interface work ships to beta when its checks pass and is adjusted from the owner's
   feedback there. There is no preview gate before a beta.
 - Motion: no slide animations, and nothing already on screen jumps when something else
