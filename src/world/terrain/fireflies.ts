@@ -18,7 +18,7 @@
  *    field is rarely in time with this one. A vehicle among them breaks the step.
  *  - Scattering: flies move away from a vehicle, further the faster it goes, and close in
  *    behind it (FireflyScare below).
- *  - Weather: a share of them stays down in a strong wind or a storm; the rest lean downwind.
+ *  - Weather: a share of them stays down in a strong wind or a storm.
  *
  * Embers (flora.ts marks a layer's flies as embers; the volcanic worlds' spores) share the
  * material but keep their own character: they rise on the heat and drift downwind as they
@@ -49,7 +49,7 @@ export const fireflies = {
   glow: uniform(1),
   /** Share of the flies that are out in this weather, 0..1. */
   out: uniform(1),
-  /** Metres a fly is carried downwind at the top of a gust (x, z). */
+  /** The wind an ember is carried on as it rises: metres downwind (x, z) per quarter of its life. */
   wind: uniform(new THREE.Vector2()),
   /** x, z, radius in metres, weight 0..1. */
   scare: Array.from({ length: SCARERS }, () => uniform(new THREE.Vector4(0, 0, 1, 0))),
@@ -100,8 +100,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   const wx = sin(t.mul(f1).add(turn)).mul(0.62).add(sin(t.mul(f2).add(turn.mul(2.3))).mul(0.38))
   const wz = cos(t.mul(f1.mul(0.83)).add(turn.mul(1.7))).mul(0.62).add(sin(t.mul(f2.mul(1.21)).add(turn.mul(0.6))).mul(0.38))
   const bob = sin(t.mul(0.5).add(turn.mul(3.1))).mul(0.22)
-  const gust = sin(t.mul(0.7).add(turn)).mul(0.5).add(0.5)
-  const flyAt = vec2(wx, wz).mul(f.wander).add(f.wind.mul(gust).mul(h1.mul(0.6).add(0.4)))
+  const flyAt = vec2(wx, wz).mul(f.wander)
   const flyUp = f.height.mul(h1.mul(0.9).add(0.35)).mul(mix(float(0.12), float(1), emerge)).add(bob.mul(emerge))
 
   // An ember's life: up on the heat over a quarter of a minute, carried downwind as it goes.
