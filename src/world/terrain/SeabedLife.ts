@@ -9,10 +9,11 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  attribute, cameraViewMatrix, cos, cross, dot, float, floor, fract, max, min, mx_noise_float, normalize, positionLocal, renderGroup,
+  attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, max, min, mx_noise_float, normalize, positionLocal, renderGroup,
   screenCoordinate, select, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
+import { levelNumber, qualityLevel } from '../../core/quality'
 import { nearestImage } from '../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { System } from '../../core/Game'
@@ -53,6 +54,40 @@ export const waterKelpDetail = defineParam({
 export const waterKelpFade = defineParam({
   id: 'water.kelpFade', label: 'Kelp changes form over, metres (0 at once; more is gradual but stippled)', group: 'Water', scope: 'client', default: 0, min: 0, max: 20, step: 1,
 })
+
+/**
+ * Metres, inside water.kelpDetail, over which a kelp plant grows from its plain form into its
+ * full one as the camera comes closer (#229). 0, the default, is the change at once described
+ * above. Above 0, a plant taking its full form at the detail distance is drawn in exactly the
+ * plain form's shape, shading and colour, and over these metres its blades arch and cup out of
+ * the flat diamonds, its pods round out of the octahedra and its stipes thicken. It is the
+ * full form's own vertices that move, in the vertex stage: no second draw, no transparency,
+ * no stipple, and not one triangle more than the change at once draws.
+ */
+export const waterKelpMorph = defineParam({
+  id: 'water.kelpMorph', label: 'Kelp grows into its full form over, metres (0 changes at once)', group: 'Water', scope: 'client', default: 0, min: 0, max: 40, step: 1,
+})
+
+/**
+ * With water.kelpMorph on, kelp has levels of detail by graphics level: the share of
+ * water.kelpDetail within which a plant takes its full form (0: every plant plain, the cap
+ * for a level that cannot afford the full form). Minimal and Low grow no sea life at all.
+ */
+export const KELP_LOD_REACH: readonly number[] = [0, 0, 0.6, 1, 1.3, 1.6]
+/**
+ * Metres past the detail distance a plant in its full form keeps it, so a plant at the
+ * boundary does not change back and forth as the camera drifts. Across them the full form is
+ * drawn wholly in the plain form's shape, so neither change can be seen.
+ */
+export const KELP_LOD_HOLD = 3
+
+/** The detail distance and morph band in force: today's single distance while water.kelpMorph is 0. */
+export function kelpLod(level: number = qualityLevel.value): { reach: number; band: number; hold: number } {
+  const on = waterKelpMorph.value > 0
+  const share = on ? KELP_LOD_REACH[levelNumber(level)] : 1
+  const reach = Math.max(0, waterKelpDetail.value) * share
+  return { reach, band: on ? Math.min(reach, waterKelpMorph.value) : 0, hold: on && reach > 0 ? KELP_LOD_HOLD : 0 }
+}
 
 const PATCHES = 8
 const MAX_COBBLES = 1800
@@ -627,6 +662,8 @@ function addSmoothPod(
   pos: number[], nor: number[], col: number[], surf: number[],
   cx: number, cy: number, cz: number, rx: number, ry: number, rz: number,
   heightNorm: number, phase: number, glowWeight = 1.0,
+  /** Given, each vertex's place on the plain pod (the octahedron of the same radii) is added: see kelpMorph. */
+  onPlain?: number[],
 ): void {
   const AROUND = 10, STACKS = 8
   const vertex = (stack: number, k: number): void => {
@@ -635,6 +672,9 @@ function addSmoothPod(
     // Fuller above its middle than below, as a bladder full of gas hangs.
     const egg = 1 + 0.14 * uy
     pos.push(cx + ux * rx * egg, cy + uy * ry, cz + uz * rz * egg)
+    // Straight in or out from the pod's centre onto the octahedron.
+    const l1 = Math.abs(ux) + Math.abs(uy) + Math.abs(uz)
+    onPlain?.push(cx + ux * rx / l1, cy + uy * ry / l1, cz + uz * rz / l1)
     const nx = ux / rx, ny = uy / (ry * DRAWN_TALL), nz = uz / rz, n = Math.hypot(nx, ny, nz)
     nor.push(nx / n, ny / n, nz / n)
     // 0 underneath to 1 on top, eased, with a soft highlight just off the crown.
@@ -727,6 +767,132 @@ interface IndexedBase {
 }
 type RGB3 = readonly [number, number, number]
 
+/** Per vertex, what to add to a kelp form to make it the plain form: position, normal and colour, 3 each. */
+export interface KelpMorph { pos: Float32Array; nor: Float32Array; col: Float32Array }
+/** A kelp form and its way to the plain form (all zeros for the plain form itself). */
+export interface KelpForm extends IndexedBase { morph: KelpMorph }
+interface KelpBuild extends IndexedBase {
+  /** Vertex ranges of each part of the plant, by name: the same names in both forms. */
+  parts: Map<string, [number, number]>
+  /** Full form only: where each vertex sits on the plain form, 3 a vertex. */
+  onPlain?: Float32Array
+}
+
+/** The point of triangle (a, b, c) nearest `p`, as weights of a, b and c (Ericson, Real-Time Collision Detection 5.1.5). */
+export function nearestOnTriangle(p: readonly number[], a: readonly number[], b: readonly number[], c: readonly number[]): [number, number, number] {
+  const sub = (u: readonly number[], v: readonly number[]) => [u[0] - v[0], u[1] - v[1], u[2] - v[2]]
+  const dotp = (u: readonly number[], v: readonly number[]) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+  const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a)
+  const d1 = dotp(ab, ap), d2 = dotp(ac, ap)
+  if (d1 <= 0 && d2 <= 0) return [1, 0, 0]
+  const bp = sub(p, b), d3 = dotp(ab, bp), d4 = dotp(ac, bp)
+  if (d3 >= 0 && d4 <= d3) return [0, 1, 0]
+  const vc = d1 * d4 - d3 * d2
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); return [1 - v, v, 0] }
+  const cp = sub(p, c), d5 = dotp(ab, cp), d6 = dotp(ac, cp)
+  if (d6 >= 0 && d5 <= d6) return [0, 0, 1]
+  const vb = d5 * d2 - d1 * d6
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); return [1 - w, 0, w] }
+  const va = d3 * d6 - d5 * d4
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return [0, 1 - w, w] }
+  const k = 1 / (va + vb + vc)
+  return [1 - vb * k - vc * k, vb * k, vc * k]
+}
+
+/**
+ * The full kelp form's way to the plain one (#229): for each of its vertices, what to add to
+ * its position, normal and colour so that the full form, drawn with all of it added, is the
+ * plain form: the same surface, lit and coloured the same from either side.
+ *
+ * Each vertex has a place on the plain form (`onPlain`: a stalk's edges on the ribbon's edges
+ * and its two faces on the ribbon's middle, a blade laid on its diamond, a pod pressed onto
+ * its octahedron). That place is moved onto the nearest triangle of the same part of the plain
+ * form, and takes that triangle's colour and normal there. Where two of the full form's faces
+ * land on one plain face back to back (the two sides of a stalk), one is given the normal
+ * reversed: the material lights both sides and reverses the normal of a face seen from behind,
+ * so both then show the light the plain face shows, and which of the two wins a pixel cannot
+ * be seen.
+ */
+function kelpMorph(full: KelpBuild, plain: KelpBuild): KelpMorph {
+  const n = full.pos.length / 3, to = full.onPlain!
+  if (to.length !== full.pos.length) throw new Error('every vertex of the full kelp form needs its place on the plain form')
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3)
+  /** The plain form's own winding normal at each full vertex's landing place, for the reversal above. */
+  const wind = new Float32Array(n * 3)
+  const at = (arr: Float32Array, i: number): [number, number, number] => [arr[i * 3], arr[i * 3 + 1], arr[i * 3 + 2]]
+  for (const [name, [from, end]] of full.parts) {
+    const range = plain.parts.get(name)
+    if (!range) throw new Error(`the plain kelp form has no ${name}`)
+    for (let i = from; i < end; i++) {
+      const p = at(to, i)
+      let best = Infinity, bw: [number, number, number] = [1, 0, 0], bt = range[0]
+      for (let t = range[0]; t < range[1]; t += 3) {
+        const a = at(plain.pos, t), b = at(plain.pos, t + 1), c = at(plain.pos, t + 2)
+        const w = nearestOnTriangle(p, a, b, c)
+        const d = Math.hypot(a[0] * w[0] + b[0] * w[1] + c[0] * w[2] - p[0], a[1] * w[0] + b[1] * w[1] + c[1] * w[2] - p[1], a[2] * w[0] + b[2] * w[1] + c[2] * w[2] - p[2])
+        if (d < best) { best = d; bw = w; bt = t }
+      }
+      const mix3 = (arr: Float32Array): [number, number, number] => {
+        const a = at(arr, bt), b = at(arr, bt + 1), c = at(arr, bt + 2)
+        return [a[0] * bw[0] + b[0] * bw[1] + c[0] * bw[2], a[1] * bw[0] + b[1] * bw[1] + c[1] * bw[2], a[2] * bw[0] + b[2] * bw[1] + c[2] * bw[2]]
+      }
+      const q = mix3(plain.pos), c = mix3(plain.col), m = mix3(plain.nor), ml = Math.hypot(m[0], m[1], m[2]) || 1
+      const a = at(plain.pos, bt), b = at(plain.pos, bt + 1), d = at(plain.pos, bt + 2)
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2]
+      wind[i * 3] = uy * vz - uz * vy; wind[i * 3 + 1] = uz * vx - ux * vz; wind[i * 3 + 2] = ux * vy - uy * vx
+      for (let j = 0; j < 3; j++) {
+        pos[i * 3 + j] = q[j]
+        nor[i * 3 + j] = m[j] / ml
+        col[i * 3 + j] = c[j] - full.col[i * 3 + j]
+      }
+    }
+  }
+  // Face by face: which way the landed face winds against the plain face it lies on.
+  for (let t = 0; t + 2 < n; t += 3) {
+    const a = at(pos, t), b = at(pos, t + 1), c = at(pos, t + 2)
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]
+    const g = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
+    for (let k = t; k < t + 3; k++) {
+      const same = g[0] * wind[k * 3] + g[1] * wind[k * 3 + 1] + g[2] * wind[k * 3 + 2]
+      const sign = same < 0 ? -1 : 1
+      for (let j = 0; j < 3; j++) nor[k * 3 + j] = nor[k * 3 + j] * sign - full.nor[k * 3 + j]
+    }
+  }
+  for (let i = 0; i < n * 3; i++) pos[i] -= full.pos[i]
+  return { pos, nor, col }
+}
+
+/** Floats a kelp vertex: position 3, normal 3, colour 3, surf 4, then its way to the plain form 3, 3, 3. */
+const KELP_STRIDE = 22
+const kelpPacked = new WeakMap<KelpForm, Float32Array>()
+/** A kelp form's vertices as one array, packed once a form. */
+function kelpVertices(form: KelpForm): Float32Array {
+  let data = kelpPacked.get(form)
+  if (data) return data
+  const n = form.pos.length / 3
+  data = new Float32Array(n * KELP_STRIDE)
+  for (let i = 0; i < n; i++) {
+    const o = i * KELP_STRIDE
+    for (let j = 0; j < 3; j++) {
+      data[o + j] = form.pos[i * 3 + j]; data[o + 3 + j] = form.nor[i * 3 + j]; data[o + 6 + j] = form.col[i * 3 + j]
+      data[o + 13 + j] = form.morph.pos[i * 3 + j]; data[o + 16 + j] = form.morph.nor[i * 3 + j]; data[o + 19 + j] = form.morph.col[i * 3 + j]
+    }
+    for (let j = 0; j < FLORA_SURF; j++) data[o + 9 + j] = form.surf[i * FLORA_SURF + j]
+  }
+  kelpPacked.set(form, data)
+  return data
+}
+
+/** Kelp in its two forms, each with its way to the plain one. */
+export function buildKelpForms(): { plain: KelpForm; full: KelpForm } {
+  const plain = buildKelpBase(false), full = buildKelpBase(true)
+  const none = (): Float32Array => new Float32Array(plain.pos.length)
+  return {
+    plain: { pos: plain.pos, nor: plain.nor, col: plain.col, surf: plain.surf, morph: { pos: none(), nor: none(), col: none() } },
+    full: { pos: full.pos, nor: full.nor, col: full.col, surf: full.surf, morph: kelpMorph(full, plain) },
+  }
+}
+
 /** Eight radiating curved seagrass blades (~24 triangles total) rooted at -0.08 m. */
 function buildSeagrassBase(): IndexedBase {
   const pos: number[] = [], nor: number[] = [], col: number[] = [], surf: number[] = []
@@ -779,8 +945,12 @@ function buildSeagrassBase(): IndexedBase {
  * cannot be told apart, and a sea of kelp costs what it did. Both have the same attributes,
  * so they share one material and one pipeline. `surf` holds (normalizedHeight, stalkPhase, glowMask).
  */
-function buildKelpBase(detail: boolean): IndexedBase {
+function buildKelpBase(detail: boolean): KelpBuild {
   const pos: number[] = [], nor: number[] = [], col: number[] = [], surf: number[] = []
+  /** Full form: each vertex's place on the plain form (kelpMorph). Parts by name, in both forms. */
+  const onPlain: number[] = []
+  const parts = new Map<string, [number, number]>()
+  const mark = (name: string, from: number): void => { parts.set(name, [from, pos.length / 3]) }
   const cRoot: [number, number, number] = [0.24, 0.28, 0.24]
   const cMid: [number, number, number] = [0.72, 0.90, 0.80]
   const cTip: [number, number, number] = [0.96, 1.0, 0.94]
@@ -795,6 +965,8 @@ function buildKelpBase(detail: boolean): IndexedBase {
     const radius = 0.06 + 0.28 * (1 - t * t) + (0.2 + 0.38 * lobe) * root
     const dx = Math.cos(angle), dz = Math.sin(angle)
     pos.push(radius * dx, -0.05 + 0.26 * t, radius * dz)
+    // The foot is the same in both forms.
+    if (detail) onPlain.push(radius * dx, -0.05 + 0.26 * t, radius * dz)
     const dr = -0.56 * t - 3 * (0.2 + 0.38 * lobe) * (1 - t) ** 2
     const da = -1.14 * Math.sin(6 * angle) * root / radius
     const nx = dx + da * dz, ny = -dr / 2.6, nz = dz - da * dx
@@ -810,6 +982,7 @@ function buildKelpBase(detail: boolean): IndexedBase {
       footVertex(lo, side); footVertex(hi, side + 1); footVertex(lo, side + 1)
     }
   }
+  mark('foot', 0)
 
   const stipeHeights = [1.0, 0.84, 0.68, 0.54]
   const stipeAngles = [0.1, 1.7, 3.25, 4.85]
@@ -876,11 +1049,14 @@ function buildKelpBase(detail: boolean): IndexedBase {
         // Corners in order round the stalk: left edge, front face, right edge, back face.
         const c = ((corner % 4) + 4) % 4, edge = c === 0 ? -1 : c === 2 ? 1 : 0, face = c === 1 ? 1 : c === 3 ? -1 : 0
         pos.push(ring.cx + wx * reach * edge + fx2 * thick * face, ring.y + fy2 * thick * face / DRAWN_TALL, ring.cz + wz * reach * edge + fz2 * thick * face)
+        // On the plain ribbon: its edges at the ribbon's edges, its two faces on the ribbon's middle.
+        onPlain.push(edge < 0 ? ring.lx : edge > 0 ? ring.rx : ring.cx, ring.y, edge < 0 ? ring.lz : edge > 0 ? ring.rz : ring.cz)
         nor.push(edge ? wx * edge : fx2 * face, edge ? 0 : fy2 * face, edge ? wz * edge : fz2 * face)
         const shade = edge ? 0.7 : 1
         col.push(ring.col[0] * shade, ring.col[1] * shade, ring.col[2] * shade)
         surf.push(...acr(ring.s, edge))
       }
+      const stalkFrom = pos.length / 3
       if (detail) {
         for (let c = 0; c < 4; c++) {
           stalkVertex(k, c); stalkVertex(k, c + 1); stalkVertex(k + 1, c + 1)
@@ -890,6 +1066,7 @@ function buildKelpBase(detail: boolean): IndexedBase {
         ribbonVertex(k, -1); ribbonVertex(k, 1); ribbonVertex(k + 1, 1)
         ribbonVertex(k, -1); ribbonVertex(k + 1, 1); ribbonVertex(k + 1, -1)
       }
+      mark(`stalk ${si}.${k}`, stalkFrom)
 
       // Five fronds remain at the original growth nodes as the stipe curves between them.
       // A blade and a pod carry their stipe's own phase (`surf.y`): the plant's sway is timed
@@ -903,6 +1080,18 @@ function buildKelpBase(detail: boolean): IndexedBase {
         const fx = Math.cos(frondAngle), fz = Math.sin(frondAngle)
         const sx = -fz, sz = fx
         const len = 0.78 + 0.26 * (1 - nodeIndex / 6)
+        const bladeFrom = pos.length / 3
+        /**
+         * The plain blade at `t` along it and `across` it: the flat diamond below, from its
+         * narrow base out to its widest at half its length and in to its tip.
+         */
+        const flatPoint = (t: number, across: number): [number, number, number] => {
+          const u = Math.min(1, t * 2), v = Math.max(0, t * 2 - 1)
+          const w = (0.07 + 0.15 * u) * (1 - v) * across
+          const along = len * 0.5 * (u + v)
+          const y = (across * 0.008 * (1 - u) + (0.015 + across * 0.005) * u) * (1 - v) + 0.032 * v
+          return [node.cx + fx * along + sx * w, node.y + y, node.cz + fz * along + sz * w]
+        }
         if (detail) {
           // A blade, not a flat diamond: it leaves the stipe narrow, broadens, tapers to a
           // point, arches up and droops toward its tip, sweeps a little to one side and is
@@ -934,6 +1123,7 @@ function buildKelpBase(detail: boolean): IndexedBase {
             const up = ny < 0 ? -1 : 1
             nx *= up / n; ny *= up / n; nz *= up / n
             pos.push(here[0], here[1], here[2])
+            onPlain.push(...flatPoint(t, across))
             nor.push(nx, ny, nz)
             const grow = t * t * (3 - 2 * t), rib = across === 0 ? 0.66 + 0.2 * t : 1.04
             col.push(
@@ -973,29 +1163,34 @@ function buildKelpBase(detail: boolean): IndexedBase {
             mx + sx * fw, my + 0.005, mz + sz * fw, cTip, acr(sMid, 1),
             txTip, tyTip, tzTip, cTip, sTip)
         }
+        mark(`blade ${si}.${nodeIndex}`, bladeFrom)
 
         // Plump pneumatocyst float pod. Its height is stretched with the plant and its girth
         // is not, so it is a round bladder on a short kelp and a longer one on a towering kelp;
         // at 0.02 high it was a flat plate on any plant under ten metres.
         if (nodeIndex === 2 || nodeIndex === 4) {
+          const podFrom = pos.length / 3
           if (detail) addSmoothPod(pos, nor, col, surf,
             node.cx + fx * 0.22, node.y + 0.02, node.cz + fz * 0.22,
-            0.15, 0.034, 0.15, node.s[0], phase, 0.92)
+            0.15, 0.034, 0.15, node.s[0], phase, 0.92, onPlain)
           // The plain pod is the same size in the same place, so the plant keeps its outline
           // when it changes form at the detail distance.
           else addBulbOctahedron(pos, nor, col, surf,
             node.cx + fx * 0.22, node.y + 0.02, node.cz + fz * 0.22,
             0.15, 0.034, 0.15, node.s[0], phase, 0.92)
+          mark(`pod ${si}.${nodeIndex}`, podFrom)
         }
       }
     }
     const crown = rings[SEGS]
+    const crownFrom = pos.length / 3
     if (!detail) addBulbOctahedron(pos, nor, col, surf,
       crown.cx, crown.y - 0.005, crown.cz, 0.19, 0.04, 0.19, crown.s[0], phase, 1.0)
     else addSmoothPod(pos, nor, col, surf,
       // Centred just under the stipe's tip, so its top is no higher than the octahedron's was
       // (1.036 of the plant's height): the tallest kelp still stays under the surface.
-      crown.cx, crown.y - 0.005, crown.cz, 0.19, 0.04, 0.19, crown.s[0], phase, 1.0)
+      crown.cx, crown.y - 0.005, crown.cz, 0.19, 0.04, 0.19, crown.s[0], phase, 1.0, onPlain)
+    mark(`crown ${si}`, crownFrom)
   }
 
   return {
@@ -1003,6 +1198,8 @@ function buildKelpBase(detail: boolean): IndexedBase {
     nor: new Float32Array(nor),
     col: new Float32Array(col),
     surf: new Float32Array(surf),
+    parts,
+    onPlain: detail ? new Float32Array(onPlain) : undefined,
   }
 }
 
@@ -1308,6 +1505,8 @@ interface PatchDetail {
   far: PlantArrays
   /** Whether any plant is in the near mesh now, so a patch far from the camera is left alone. */
   dealt: boolean
+  /** 1 for each plant now in its full form: it keeps it a little past the detail distance (KELP_LOD_HOLD). */
+  full: Uint8Array
 }
 
 export class SeabedLife implements System {
@@ -1351,8 +1550,9 @@ export class SeabedLife implements System {
   private readonly group = new THREE.Group()
   private readonly cobbleGeo = buildCobbleGeometry()
   private readonly grassBase = buildSeagrassBase()
-  private readonly kelpBase = buildKelpBase(false)
-  private readonly kelpDetailBase = buildKelpBase(true)
+  private readonly kelpForms = buildKelpForms()
+  private readonly kelpBase = this.kelpForms.plain
+  private readonly kelpDetailBase = this.kelpForms.full
   private readonly seaweedBase = buildSeaweedBase()
   private readonly lanternBase = buildLanternPlumeBase()
   private readonly fishBase = buildFishBase()
@@ -1387,6 +1587,13 @@ export class SeabedLife implements System {
 
     const worldSizeU = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => this.worldSizeVal)
     const kelpGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, waterKelpGlow.value)))
+    // Where the full kelp form starts and finishes its way to the plain one (metres from the
+    // camera), and 1 while water.kelpMorph is on. Off, the full form is drawn as it always was.
+    const kelpMorphAt = new THREE.Vector3(0, 1, 0)
+    const kelpMorphU = uniform(kelpMorphAt).setGroup(renderGroup).onRenderUpdate(() => {
+      const lod = kelpLod()
+      return lod.band > 0 ? kelpMorphAt.set(lod.reach - lod.band, lod.reach, 1) : kelpMorphAt.set(0, 1, 0)
+    })
     const vehiclePosU = uniform(this.vehicleVec).setGroup(renderGroup).onRenderUpdate(() => this.vehicleVec)
     /**
      * How a vehicle leans a plant rooted at `foot` (world) and `height` metres tall: a level
@@ -1474,6 +1681,8 @@ export class SeabedLife implements System {
       glow: (p: FloraGlowParts) => N,
       /** Kelp only: let a plant be drawn through a share of a screen pattern while it changes form. */
       fades = false,
+      /** Kelp only: the full form grows out of the plain one by distance (water.kelpMorph, kelpMorph above). */
+      morphs = false,
     ) => {
       const mat = new THREE.MeshStandardNodeMaterial({
         vertexColors: false, roughness, metalness: 0.04, side: THREE.DoubleSide,
@@ -1482,9 +1691,16 @@ export class SeabedLife implements System {
       const fSpin = attribute('floraSpin', 'vec4')   // yaw, phase, xzScale, share drawn while changing form (kelp)
       const fSurf = attribute('floraSurf', 'vec4')   // see FLORA_SURF
       const cyF = cos(fSpin.x), syF = sin(fSpin.x)
-      const sx = positionLocal.x.mul(fSpin.z)
-      const syL = positionLocal.y.mul(fOrig.w)
-      const sz = positionLocal.z.mul(fSpin.z)
+      // How much of the way to the plain form this plant is: 1 at the detail distance and
+      // beyond, 0 once the camera is the morph band nearer. Decided once a plant, from its
+      // middle, exactly as `sortDetail` measures it, so a plant changes form when it is wholly
+      // plain in shape. The plain form's own way is all zeros: it never moves.
+      const middle = modelWorldMatrix.mul(vec4(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z, 1)).xyz
+      const toPlain: N = morphs ? smoothstep(kelpMorphU.x, kelpMorphU.y, middle.sub(cameraPosition).length()).mul(kelpMorphU.z) : float(0)
+      const local: N = morphs ? positionLocal.add(attribute('floraMorphPos', 'vec3').mul(toPlain)) : positionLocal
+      const sx = local.x.mul(fSpin.z)
+      const syL = local.y.mul(fOrig.w)
+      const sz = local.z.mul(fSpin.z)
       const rxF = sx.mul(cyF).sub(sz.mul(syF))
       const rzF = sx.mul(syF).add(sz.mul(cyF))
 
@@ -1505,11 +1721,12 @@ export class SeabedLife implements System {
 
       const floraPos = vec3(fOrig.x.add(rxF).add(totX), fOrig.y.add(syL).sub(dropY), fOrig.z.add(rzF).add(totZ))
       mat.positionNode = floraPos
-      const fnAttr = attribute('normal', 'vec3')
+      const fnAttr: N = morphs ? attribute('normal', 'vec3').add(attribute('floraMorphNor', 'vec3').mul(toPlain)) : attribute('normal', 'vec3')
       const fnrx = fnAttr.x.mul(cyF).sub(fnAttr.z.mul(syF))
       const fnrz = fnAttr.x.mul(syF).add(fnAttr.z.mul(cyF))
       mat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(fnrx, fnAttr.y, fnrz)))
-      mat.colorNode = attribute('color', 'vec3').mul(attribute('floraTint', 'vec3'))
+      const painted: N = morphs ? attribute('color', 'vec3').add(attribute('floraMorphCol', 'vec3').mul(toPlain)).toVarying('vKelpPaint') : attribute('color', 'vec3')
+      mat.colorNode = painted.mul(attribute('floraTint', 'vec3'))
       // What the glow needs of the instance goes to the pixel as one varying of three floats,
       // not a varying for each instance attribute the pixel would otherwise read.
       const carried = vec3(phase, fSpin.y, wakeStir(vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z))).toVarying('vFloraBio')
@@ -1543,7 +1760,7 @@ export class SeabedLife implements System {
     this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
       ribs: 1, nodes: 5,
-    }).mul(0.7), true)
+    }).mul(0.7), true, true)
     // Seaweed: a midrib up each whip and lace blade, spore nodules on the whips.
     this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
@@ -1694,10 +1911,27 @@ export class SeabedLife implements System {
       /** One mesh of these plants in the shape `shape`, reading its per-plant values from `plants`. */
       const meshOf = (shape: IndexedBase, plants: PlantArrays, meshName: string, count: number): THREE.Mesh => {
         const geom = new THREE.InstancedBufferGeometry()
-        geom.setAttribute('position', new THREE.BufferAttribute(shape.pos, 3))
-        geom.setAttribute('normal', new THREE.BufferAttribute(shape.nor, 3))
-        geom.setAttribute('color', new THREE.BufferAttribute(shape.col, 3))
-        geom.setAttribute('floraSurf', new THREE.BufferAttribute(shape.surf, FLORA_SURF))
+        const morph = (shape as Partial<KelpForm>).morph
+        if (morph) {
+          // Kelp carries its way to the plain form: three more values a vertex. With the four
+          // per-plant buffers that would be eleven vertex buffers and WebGPU allows eight, so
+          // a kelp vertex's seven values share one buffer.
+          const data = kelpVertices(shape as KelpForm)
+          const buffer = new THREE.InterleavedBuffer(data, KELP_STRIDE)
+          const part = (size: number, offset: number) => new THREE.InterleavedBufferAttribute(buffer, size, offset)
+          geom.setAttribute('position', part(3, 0))
+          geom.setAttribute('normal', part(3, 3))
+          geom.setAttribute('color', part(3, 6))
+          geom.setAttribute('floraSurf', part(FLORA_SURF, 9))
+          geom.setAttribute('floraMorphPos', part(3, 13))
+          geom.setAttribute('floraMorphNor', part(3, 16))
+          geom.setAttribute('floraMorphCol', part(3, 19))
+        } else {
+          geom.setAttribute('position', new THREE.BufferAttribute(shape.pos, 3))
+          geom.setAttribute('normal', new THREE.BufferAttribute(shape.nor, 3))
+          geom.setAttribute('color', new THREE.BufferAttribute(shape.col, 3))
+          geom.setAttribute('floraSurf', new THREE.BufferAttribute(shape.surf, FLORA_SURF))
+        }
         geom.instanceCount = count
         geom.setAttribute('floraOrigin', new THREE.InstancedBufferAttribute(plants.origins, 4))
         geom.setAttribute('floraSpin', new THREE.InstancedBufferAttribute(plants.spins, 4))
@@ -1726,7 +1960,7 @@ export class SeabedLife implements System {
       detailMesh.visible = false
       this.patches.push({
         mesh: meshOf(base, far, name, list.length), fullCount: list.length, isCobble: false,
-        detail: { mesh: detailMesh, source, near, far, dealt: false },
+        detail: { mesh: detailMesh, source, near, far, dealt: false, full: new Uint8Array(list.length) },
       })
     }
   }
@@ -1979,7 +2213,10 @@ export class SeabedLife implements System {
    * material, so a plant changing form builds nothing.
    */
   private sortDetail(entry: PatchEntry, d: PatchDetail, shown: number, cx: number, cy: number, cz: number, gap: number): void {
-    const reach = Math.max(0, waterKelpDetail.value), band = reach > 0 ? Math.max(0, waterKelpFade.value) : 0
+    // With water.kelpMorph on, the detail distance follows the graphics level, a plant in its
+    // full form keeps it `hold` metres past that distance, and there is no stippled fade.
+    const lod = kelpLod(), reach = lod.reach, hold = lod.hold
+    const band = hold > 0 ? hold : reach > 0 ? Math.max(0, waterKelpFade.value) : 0
     const farGeom = entry.mesh.geometry as THREE.InstancedBufferGeometry, nearGeom = d.mesh.geometry as THREE.InstancedBufferGeometry
     const touch = (g: THREE.InstancedBufferGeometry): void => {
       for (const name of ['floraOrigin', 'floraSpin', 'floraTint', 'floraGlow']) g.getAttribute(name).needsUpdate = true
@@ -1992,6 +2229,7 @@ export class SeabedLife implements System {
       touch(farGeom)
       nearGeom.instanceCount = 0
       d.dealt = false
+      d.full.fill(0)
       return
     }
     const src = d.source
@@ -2005,7 +2243,13 @@ export class SeabedLife implements System {
     for (let i = 0; i < shown; i++) {
       const x = src.origins[i * 4] - cx, y = src.origins[i * 4 + 1] + src.origins[i * 4 + 3] * 0.5 - cy, z = src.origins[i * 4 + 2] - cz
       const dist = Math.sqrt(x * x + y * y + z * z)
-      if (dist < reach) put(d.near, n++, i, 0)
+      if (hold > 0) {
+        // Levels of detail: into the full form inside the detail distance, out of it only
+        // `hold` metres beyond. Out there the full form is drawn in the plain form's shape.
+        const full = dist < reach || (d.full[i] === 1 && dist < reach + hold)
+        d.full[i] = full ? 1 : 0
+        if (full) put(d.near, n++, i, 0); else put(d.far, f++, i, 0)
+      } else if (dist < reach) put(d.near, n++, i, 0)
       else if (dist < reach + band) {
         // Changing form: how much of the full form shows, 1 at the inner edge to 0 at the outer.
         const full = Math.min(0.999, Math.max(0.001, 1 - (dist - reach) / band))
