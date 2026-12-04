@@ -142,6 +142,20 @@ export function viewState(shell: { contains(name: string): boolean } | null | un
 }
 
 /**
+ * The least time between two ticks of the game loop while the view is 'covered': 30 ms, so a
+ * tick lands every fourth animation frame on a 120 Hz phone and every other on a 60 Hz one (about
+ * 30 a second on both, like the galaxy's own idle draw rate). Behind the opaque galaxy the world
+ * is simulated for the room but drawn for nobody, and on a Galaxy Z Fold8 its systems and
+ * physics took 40 to 50 per cent of the main thread at 120 ticks a second (4 December 2026),
+ * heating the phone that then had to enter a world. Physics catches up in fixed steps on the
+ * next tick (Game's accumulator), so nothing is simulated less; it is simulated in fewer, longer
+ * turns. The frame-rate cap paces draws in play; a cap slower than this paces the covered loop too.
+ */
+export const COVERED_TICK_MS = 30
+/** Whether a covered animation frame `sinceLast` ms after the last tick runs the loop (see COVERED_TICK_MS). */
+export function coveredTickDue(sinceLast: number, capMs: number): boolean { return sinceLast >= Math.max(capMs, COVERED_TICK_MS) }
+
+/**
  * A post-processing chain, owned by the Post Effects lane (src/fx/post). When one is
  * registered with `game.setPostChain`, it is handed each frame instead of the renderer being
  * asked to draw it: the chain renders the scene itself, through whatever passes it likes,

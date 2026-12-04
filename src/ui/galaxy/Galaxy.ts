@@ -1758,6 +1758,9 @@ export class Galaxy {
   /** Sizes the canvas to the host; true when its size changed (which clears it). */
   private resize(): boolean {
     if (!this.gl) return false
+    // The host size, read here (a resize) and kept: the loop read clientWidth up to eight times a
+    // frame, and each read after a label write forced a layout (Shell, layoutGalaxyCaptions).
+    this.hostWidth = this.host.clientWidth; this.hostHeight = this.host.clientHeight
     // The ladder's render scale: whole steps, applied with the redraw so no blank frame shows.
     const scale = Math.min(devicePixelRatio || 1, 1.5) * qualityScale()
     this.shownScale = qualityScale(); this.wake = 2
@@ -1774,6 +1777,9 @@ export class Galaxy {
     return changed
   }
   private target2Size = ''
+  /** The host's CSS size as of the last resize (resize), for the frame loop. */
+  private hostWidth = 1
+  private hostHeight = 1
   /** How each world looks from space besides its map, by recipe, seed and snapshot. */
   private readonly looks = new Map<string, LobbyLook>()
   private lookOf(world: GalaxyWorld): LobbyLook {
@@ -1933,10 +1939,10 @@ export class Galaxy {
     // late in a slow load (loading-lines.mjs, 23 November 2026). Once the veil lifts, the frame
     // eases to its layout's place, in view.
     const behindVeil = veiled()
-    const baseFrameY = lobbyFrameY(this.host.clientWidth, this.host.clientHeight)
-    const inset = Math.min(0.3, Math.max(0, this.options.topInset?.() ?? 0) / Math.max(1, this.host.clientHeight))
+    const baseFrameY = lobbyFrameY(this.hostWidth, this.hostHeight)
+    const inset = Math.min(0.3, Math.max(0, this.options.topInset?.() ?? 0) / Math.max(1, this.hostHeight))
     // The short landscape layout (Shell, SHORT_LANDSCAPE) supplies its own frame.
-    const frameGoal: Vec = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.host.clientWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (this.options.frame?.() as Vec | undefined) ?? [0.5, baseFrameY - inset / 2, 1 - inset]
+    const frameGoal: Vec = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (this.options.frame?.() as Vec | undefined) ?? [0.5, baseFrameY - inset / 2, 1 - inset]
     const framingMoves = !behindVeil && this.framing.some((v, i) => Math.abs(v - frameGoal[i]) > 0.001)
     this.framing = this.framing.map((v, i) => framingMoves ? mix(v, frameGoal[i], perFrame(0.18, elapsed)) : frameGoal[i]) as Vec
     const places = this.places(time), view = this.camera(places), worlds = this.options.worlds
@@ -2016,7 +2022,7 @@ export class Galaxy {
         bindField()
       }
       gl.uniform3f(u.uFrame, ...this.framing)
-      gl.uniform2f(u.uSize, width, height); gl.uniform1f(u.uTime, this.present.now / 1000); gl.uniform1f(u.uScale, width / Math.max(1, this.host.clientWidth))
+      gl.uniform2f(u.uSize, width, height); gl.uniform1f(u.uTime, this.present.now / 1000); gl.uniform1f(u.uScale, width / Math.max(1, this.hostWidth))
       gl.uniform3f(u.uEye, ...view.eye); gl.uniform3f(u.uRight, ...view.right); gl.uniform3f(u.uUp, ...view.up); gl.uniform3f(u.uForward, ...view.forward); gl.uniform1f(u.uTan, view.tan)
       const activeDiveLook = this.diveLook ?? (this.chosen >= 0 && worlds[this.chosen] ? this.lookOf(worlds[this.chosen]) : { air: [0.62, 0.8, 1.0] as [number, number, number], airDepth: 1 })
       const diveTint = diveWarpColours(activeDiveLook)
@@ -2039,7 +2045,7 @@ export class Galaxy {
       if (this.pulses.some(v => v > 0)) gl.uniform3fv(u.uPulseColour, Array.from({ length: MAX }, (_, i) => worlds[i] ? glowColour(worlds[i].land, worlds[i].sea, worlds[i]) : [0, 0, 0]).flat())
       // The veil's point at full progress is about 6.6 CSS pixels in radius; the sun's core is
       // half its peak at 0.0374 of its size in units of the short side.
-      gl.uniform1f(u.uSunPoint, Math.min(1, Math.max(0.02, 6.6 * (width / Math.max(1, this.host.clientWidth)) / (Math.min(width, height) * this.framing[2] * 0.0374))))
+      gl.uniform1f(u.uSunPoint, Math.min(1, Math.max(0.02, 6.6 * (width / Math.max(1, this.hostWidth)) / (Math.min(width, height) * this.framing[2] * 0.0374))))
       const looks = worlds.slice(0, MAX).map(w => this.lookOf(w))
       gl.uniform3fv(u.uLand, looks.flatMap(l => rgb(l.land))); gl.uniform3fv(u.uSea, looks.flatMap(l => rgb(l.sea)))
       gl.uniform4fv(u.uAir, looks.flatMap(l => [...l.air, l.airDepth])); gl.uniform3fv(u.uCloud, looks.flatMap(l => l.cloudTint))
@@ -2067,7 +2073,7 @@ export class Galaxy {
     // The letters at full device resolution, in their own pass, when the screen is finer than the galaxy's canvas.
     // Glass samples this framebuffer. A separate high-resolution logo plane would
     // cover the finished material wherever a card or button overlaps the mark.
-    const crisp = !glassBackdrop && this.markCrisp?.ok && mark.placement && wordmarkCrispPass.value && devicePixelRatio > this.canvas.width / Math.max(1, this.host.clientWidth) + 0.05 ? this.markCrisp : null
+    const crisp = !glassBackdrop && this.markCrisp?.ok && mark.placement && wordmarkCrispPass.value && devicePixelRatio > this.canvas.width / Math.max(1, this.hostWidth) + 0.05 ? this.markCrisp : null
     setFrame(gl, u, this.canvas.width, this.canvas.height, () => { this.logo!.distanceField!.bind(name => u[name]); gl.useProgram(this.program) }, crisp ? 1 : 0)
     gl.viewport(0, 0, this.canvas.width, this.canvas.height)
     const smear = this.flight && this.blurProgram && this.blur > 0.003 && qualityShed(2) < 1
@@ -2079,7 +2085,7 @@ export class Galaxy {
       gl.uniform1f(this.blurUniforms.uBlur, this.blur); gl.uniform2f(this.blurUniforms.uSize, this.canvas.width, this.canvas.height)
       gl.drawArrays(gl.TRIANGLES, 0, 3); gl.useProgram(this.program)
     }
-    const width = this.host.clientWidth, height = this.host.clientHeight, short = Math.min(width, height) * this.framing[2]
+    const width = this.hostWidth, height = this.hostHeight, short = Math.min(width, height) * this.framing[2]
     this.screen = places.map((place, i) => {
       const d = sub(place.position, view.eye), z = dot(d, view.forward)
       return { id: worlds[i].id, x: width * this.framing[0] + (dot(d, view.right) / (Math.max(z, 0.001) * view.tan)) * short / 2, y: height * (1 - this.framing[1]) - (dot(d, view.up) / (Math.max(z, 0.001) * view.tan)) * short / 2, radius: (place.radius / (Math.max(z, 0.001) * view.tan)) * short / 2, visible: z > 0 && arrival[i] >= 0.3, labelled: reveal.labels[this.lanes(places)[i]] ?? true, depth: z }
@@ -2100,7 +2106,7 @@ export class Galaxy {
     if (this.frames === 0) recordStartupLobbyFrame()
     if (this.markCrisp) {
       const box = crisp ? this.wordmarkScreenBox() : null
-      this.markCrisp.draw(box, this.host.clientWidth, this.host.clientHeight, Math.min(3, devicePixelRatio || 1), mark.cssPixelsPerUnit, (g, l, w, h, bind) => setFrame(g, l, w, h, bind, 0))
+      this.markCrisp.draw(box, this.hostWidth, this.hostHeight, Math.min(3, devicePixelRatio || 1), mark.cssPixelsPerUnit, (g, l, w, h, bind) => setFrame(g, l, w, h, bind, 0))
     }
     const logo = this.logo, layout = this.options.logo?.()
     if (mark.placement) { this.options.onLogo?.(true); if (layout) this.markOverlay?.update(layout.box, 0) }
@@ -2112,7 +2118,7 @@ export class Galaxy {
       // Behind the loading veil the logo waits at nothing: its fade starts as the veil lifts.
       else if (veiled()) logo.replayIntro()
       logo.setLook({ drawMark: glassBackdrop, particles: Math.round(budget.particles * (1 - qualityShed(1) * 0.65)), sway: held ? 0 : 0.07, opacity: (1 - this.dive) * reveal.mark })
-      const sx = this.canvas.width / this.host.clientWidth, sy = this.canvas.height / this.host.clientHeight, box = layout.box
+      const sx = this.canvas.width / this.hostWidth, sy = this.canvas.height / this.hostHeight, box = layout.box
       logo.draw(held ? STILL_SECONDS : time, { x: box.x * sx, y: box.y * sy, width: box.width * sx, height: box.height * sy })
       this.markOverlay?.update(box, glassBackdrop ? 0 : logo.markOpacity)
       this.logoSeen = true; this.options.onLogo?.(true)
@@ -2256,7 +2262,7 @@ export class Galaxy {
     // its place as it fades in at the end of the swing.
     const rigMoving = this.markRig.step(goal, elapsed, held || this.returnTo !== null)
     // The HTML logo box, in the shader's q units.
-    const sx = this.canvas.width / Math.max(1, this.host.clientWidth), sy = this.canvas.height / Math.max(1, this.host.clientHeight)
+    const sx = this.canvas.width / Math.max(1, this.hostWidth), sy = this.canvas.height / Math.max(1, this.hostHeight)
     const minSide = Math.min(this.canvas.width, this.canvas.height) * this.framing[2], box = layout.box
     const fx = (box.x + box.width / 2) * sx, fy = this.canvas.height - (box.y + box.height / 2) * sy
     const screen = { x: (fx - this.framing[0] * this.canvas.width) / minSide * 2, y: (fy - this.framing[1] * this.canvas.height) / minSide * 2, unit: box.height * sy / minSide * 2 }
@@ -2320,7 +2326,7 @@ export class Galaxy {
   }
   /** A line across the name (`along` from -0.5 bottom to 0.5 top) on screen, CSS px of the host. */
   private projectLine(p: Placement, v: ReturnType<typeof poseView>, along: number, steps: number): [number, number][] {
-    const width = this.host.clientWidth, height = this.host.clientHeight, short = Math.min(width, height) * this.framing[2]
+    const width = this.hostWidth, height = this.hostHeight, short = Math.min(width, height) * this.framing[2]
     return Array.from({ length: steps + 1 }, (_, i): [number, number] => {
       const w = surfacePoint(p, (i / steps - 0.5) * ASPECT, along), d = sub(w, v.eye), z = Math.max(0.001, dot(d, v.forward))
       return [width * this.framing[0] + dot(d, v.right) / (z * v.tan) * short / 2, height * (1 - this.framing[1]) - dot(d, v.up) / (z * v.tan) * short / 2]
@@ -2352,7 +2358,7 @@ export class Galaxy {
       const lift = this.markLift > 0 ? 1 : 0
       p = this.aimLift(liftPlacement(placeWordmark(f.mode, v, f.screen, f.system), lift), v, lift)
     }
-    const width = this.host.clientWidth, height = this.host.clientHeight, short = Math.min(width, height) * this.framing[2]
+    const width = this.hostWidth, height = this.hostHeight, short = Math.min(width, height) * this.framing[2]
     const line = (along: number) => Array.from({ length: steps + 1 }, (_, i): [number, number] => {
       const w = surfacePoint(p, (i / steps - 0.5) * ASPECT, along), d = sub(w, v.eye), z = Math.max(0.001, dot(d, v.forward))
       return [width * this.framing[0] + dot(d, v.right) / (z * v.tan) * short / 2, height * (1 - this.framing[1]) - dot(d, v.up) / (z * v.tan) * short / 2]
