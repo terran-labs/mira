@@ -17,6 +17,8 @@ import { deviceClassSync as deviceClass } from '../core/device'
 import { localStore, sessionStore } from '../core/safeStorage'
 import { cleanFrames, errorName, reduceMessage } from '../../shared/crashText'
 
+import type { InviteEvent } from '../../shared/inviteEvents'
+
 declare const __MIRA_BUILD__: string | undefined
 
 export const CRASHES_PER_PAGE = 5
@@ -102,17 +104,37 @@ export function setReportContext(read: () => ReportContext): void { context = re
 let crashes = 0, events = 0
 const stacksSent = new Set<string>()
 /** The rate key travels in the address (?k=), so the server can limit before reading a body. */
-type Send = (body: string, key: string) => void
-let send: Send = (body, key) => {
+type Send = (body: string, key: string, privatePost?: boolean) => void
+let send: Send = (body, key, privatePost) => {
   try {
     const url = `/e?k=${key}`
     const blob = new Blob([body], { type: 'application/json' })
-    if (typeof navigator !== 'undefined' && navigator.sendBeacon?.(url, blob)) return
-    void fetch(url, { method: 'POST', body, keepalive: true, headers: { 'content-type': 'application/json' } }).catch(() => {})
+    if (!privatePost && typeof navigator !== 'undefined' && navigator.sendBeacon?.(url, blob)) return
+    void fetch(url, { method: 'POST', body, keepalive: true, ...(privatePost ? { referrerPolicy: 'no-referrer' as const, credentials: 'omit' as const } : {}), headers: { 'content-type': 'application/json' } }).catch(() => {})
   } catch { /* never affects play */ }
 }
 /** Tests: replace the transport and reset the per-page counts. */
 export function setReportTransport(fn: Send): void { send = fn; crashes = 0; events = 0; stacksSent.clear() }
+
+let invited = false
+let inviteCount = 0
+export function reportInvite(kind: InviteEvent): void {
+  if (inviteCount >= 100) return
+  inviteCount++
+  send(JSON.stringify({ type: 'invite', kind }), PAGE_KEY, true)
+}
+
+/** Both named rooms and public planets have shareable room links. */
+export function recordRoomEntry(search: string): void {
+  const query = new URLSearchParams(search)
+  invited = Boolean(query.get('room')?.trim() || query.get('planet')?.trim())
+  if (invited) reportInvite('arrival')
+}
+export function recordInvitedPlay(): void {
+  if (!invited) return
+  invited = false
+  reportInvite('play')
+}
 
 function readContext(): ReportContext {
   try { return context() } catch { return {} }

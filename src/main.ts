@@ -6,7 +6,7 @@
 import './core/creatorKey'
 import './core/legacyWindowNames'
 import { recipeIdForLook } from '../shared/recipes'
-import { installCrashReporting, installPerfReporting, reportCrash, reportEvent, setReportContext } from './net/analytics'
+import { recordRoomEntry, installCrashReporting, installPerfReporting, reportCrash, reportEvent, setReportContext } from './net/analytics'
 import { perfFacts } from './net/deviceFacts'
 import { levelNumber, qualityLevel } from './core/quality'
 import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
@@ -88,6 +88,7 @@ async function main(): Promise<void> {
   const lobbyAddress = new LobbyAddress(location, history)
   // Launch analytics (src/net/analytics.ts): crashes and physics download health, bounded per
   // page, posted to our own server only.
+  recordRoomEntry(location.search)
   installCrashReporting()
   physicsLoadEvents.retry = (attempt) => reportEvent('physics_retry', attempt)
   physicsLoadEvents.failed = (error) => { reportEvent('physics_fail'); reportCrash('physics_wasm', new Error(error)) }

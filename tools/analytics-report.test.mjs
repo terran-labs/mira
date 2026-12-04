@@ -1,7 +1,7 @@
 // tools/analytics-report.mjs. Each test names the bug it catches.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { eventSql, main, sinceSql, summarize } from './analytics-report.mjs'
+import { format, eventSql, main, sinceSql, summarize } from './analytics-report.mjs'
 
 // Bug: counting rows instead of weighting by _sample_interval, which undercounts once
 // Analytics Engine samples.
@@ -84,4 +84,13 @@ test('devices and rendering: weighted shares, model families, median frame time 
   assert.deepEqual(d.features, [['f32f', 10, 1], ['ts', 10, 1]])
   assert.deepEqual(d.frameByFamily[0], ['apple: Apple M2', 8, 10])
   assert.ok(d.memory.rows.some(([k]) => k.startsWith('not reported')))
+})
+
+test('invite rates compare sampled counts over the same window', () => {
+  const report = format(summarize({ session_start: [{ si: 8 }],
+    invite: [{ kind: 'shown', si: 4 }, { kind: 'arrival', si: 2 }, { kind: 'play', si: 1 }] }), 'today')
+  assert.match(report, /Invites per session: 0.50/)
+  assert.match(report, /Arrivals per invite shown: 0.50/)
+  assert.match(report, /Invited arrivals reaching play: 50.00%/)
+  assert.match(format(summarize({}), 'today'), /Invites per session: n\/a/)
 })

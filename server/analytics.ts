@@ -32,6 +32,7 @@
  *   double5 players, double6 active players, double7 rooms.
  * Every count must be read as sum(_sample_interval) (Analytics Engine samples under load).
  */
+import { inviteEvents } from '../shared/inviteEvents'
 import { VEHICLE_KINDS } from '../shared/protocol'
 import { cleanFrames, errorName, reduceMessage } from '../shared/crashText'
 import { cleanFeatureCodes, GPU_VENDORS, MODEL_PATTERN } from '../shared/gpu'
@@ -41,7 +42,7 @@ export interface AnalyticsSink {
   writeDataPoint(point: { blobs?: string[]; doubles?: number[]; indexes?: string[] }): void
 }
 
-export type EventName = 'session_start' | 'session_end' | 'vehicle' | 'presence' | 'room_full' | 'client' | 'crash' | 'dropped' | 'device' | 'perf'
+export type EventName = 'invite' | 'session_start' | 'session_end' | 'vehicle' | 'presence' | 'room_full' | 'client' | 'crash' | 'dropped' | 'device' | 'perf'
 
 /** Fields common to rows about one player. Empty strings where unknown. */
 export interface Common {
@@ -312,6 +313,10 @@ export function cleanClientPost(body: unknown, rawKey: unknown, geo: Geo, channe
   const b = (body ?? {}) as Record<string, unknown>
   const key = postKey(rawKey)
   if (!key) return null
+  if (b.type === 'invite') {
+    const kind = inviteEvents.find(value => value === b.kind)
+    return kind ? { key, row: { event: 'invite', common: { ...EMPTY_COMMON, channel }, extra: { vehicle: kind } } } : null
+  }
   const facts = cleanFacts(b)
   const common: Common = {
     channel, build: facts.build, recipe: word(b.recipe, /^[a-z0-9-]{1,32}$/), roomKind: '', device: facts.device,

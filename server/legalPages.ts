@@ -12,6 +12,7 @@ const pages = [
 <p>Voice is optional. If you enable your microphone, Cloudflare Realtime carries your audio to listeners in your voice channel. You can mute your microphone or leave voice.</p>
 <h2>Usage and diagnostics</h2>
 <p>Mira sends usage and diagnostic events to its own server, which writes them to Cloudflare Analytics Engine. They include session duration, world and vehicle types, device and graphics capabilities, country and continent, and crash and performance information. A random identifier stored in your browser lets Mira recognize repeat visits. An entry link can also identify a campaign.</p>
+<p>Mira counts invite screens and QR codes shown, links copied, visits through room links, and how many of those visits reach play. These counts omit the link and your browser identifier.</p>
 <p>These analytics exclude display names, chat messages and room names. Hiding your location from other players controls what they see. It does not turn off geographic usage counts.</p>` },
   { path: 'terms', title: 'Terms of use', body: `
 <h2>Playing together</h2>

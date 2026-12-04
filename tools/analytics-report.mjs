@@ -133,6 +133,8 @@ export function weightedMedian(pairs) {
 export function summarize(rows, firstSeen = new Map()) {
   const starts = rows.session_start ?? [], ends = rows.session_end ?? []
   const sessions = starts.reduce((a, r) => a + w(r), 0)
+  const invites = { shown: 0, qr: 0, copied: 0, arrival: 0, play: 0 }
+  for (const r of rows.invite ?? []) if (Object.hasOwn(invites, r.kind)) invites[r.kind] += w(r)
   const ids = new Set(starts.map((r) => r.aid).filter(Boolean))
   const anonymousSessions = starts.filter((r) => !r.aid).reduce((a, r) => a + w(r), 0)
   // Concurrency: the registry's per-planet rows for each minute, summed per minute.
@@ -167,7 +169,7 @@ export function summarize(rows, firstSeen = new Map()) {
     day: d, uniques: set.size, returning: [...set].filter((id) => firstSeen.has(id) && day(firstSeen.get(id)) < d).length,
   }))
   return {
-    sessions, uniques: ids.size, anonymousSessions,
+    sessions, invites, uniques: ids.size, anonymousSessions,
     concurrentNow: latest ? minutes.get(latest) : 0, activeNow: latest ? activeMinutes.get(latest) : 0, peak: Math.max(0, ...minutes.values()),
     playSeconds: ends.reduce((a, r) => a + Number(r.seconds) * w(r), 0),
     activeSeconds: ends.reduce((a, r) => a + Number(r.activeSeconds) * w(r), 0),
@@ -182,11 +184,16 @@ const hms = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math
 const n = (v) => Math.round(v).toLocaleString('en-US')
 const table = (title, pairs, fmt = n) => [`${title}:`, ...(pairs.length ? pairs.map(([k, v]) => `  ${k.padEnd(28)} ${fmt(v)}`) : ['  (none)'])]
 
+const rate = (a, b, percent = false) => b ? (a / b * (percent ? 100 : 1)).toFixed(2) + (percent ? '%' : '') : 'n/a'
+
 export function format(r, window) {
   return [
     `Mira analytics, ${window}`,
     `Players now: ${n(r.concurrentNow)} connected, ${n(r.activeNow)} active. Peak: ${n(r.peak)} connected.`,
     `Sessions: ${n(r.sessions)}. Unique players: ${n(r.uniques)} (plus ${n(r.anonymousSessions)} sessions with no id).`,
+    `Invites shown: ${n(r.invites.shown)}. Links copied: ${n(r.invites.copied)}. QR codes shown: ${n(r.invites.qr)}.`,
+    `Room-link arrivals: ${n(r.invites.arrival)}. Reached play: ${n(r.invites.play)}.`,
+    `Invites per session: ${rate(r.invites.shown, r.sessions)}. Arrivals per invite shown: ${rate(r.invites.arrival, r.invites.shown)}. Invited arrivals reaching play: ${rate(r.invites.play, r.invites.arrival, true)}.`,
     `Play time: ${hms(r.playSeconds)} in total, ${hms(r.activeSeconds)} active; median session ${hms(r.medianSeconds)}.`,
     ...table('Worlds by time played', r.worlds.map(([k, s, c]) => [`${k} (${n(c)} sessions)`, s]), hms),
     ...table('Vehicles by time', r.vehicles, hms),
@@ -251,7 +258,7 @@ export async function main(argv = process.argv.slice(2), fetcher = fetch, out = 
     account ||= found?.account?.id ?? ''; zone ||= found?.id ?? ''
     if (!account) { out(`Cannot find the account: set MIRA_CF_ACCOUNT_ID, or add Zone | Zone | Read for mira.cc to the token (HTTP ${z.status}).`); return 1 }
   }
-  const events = ['session_start', 'session_end', 'vehicle', 'presence', 'crash', 'client', 'room_full']
+  const events = ['session_start', 'session_end', 'vehicle', 'presence', 'crash', 'client', 'room_full', 'invite']
   const rows = {}
   for (const e of events) rows[e] = await sql(fetcher, token, account, eventSql(e, since, channel))
   const firstSeen = new Map((await sql(fetcher, token, account, firstSeenSql(channel))).map((r) => [r.aid, r.first]))

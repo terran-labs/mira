@@ -4,8 +4,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   anonymousId, cleanRef, CRASHES_PER_PAGE, deviceClass, entryRef, EVENTS_PER_PAGE, reportCrash, reportEvent,
-  setReportTransport, stackHash, topFrames,
+  recordRoomEntry, recordInvitedPlay, reportInvite, setReportTransport, stackHash, topFrames,
 } from '../../src/net/analytics'
+import { cleanClientPost, dataPoint, NO_GEO } from '../../server/analytics'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -94,4 +95,28 @@ describe('crash and health reports', () => {
     expect(() => reportEvent('physics_retry', 1)).not.toThrow()
     expect(topFrames('no frames here', 'http://localhost:3000')).toBe('')
   })
+})
+
+it('counts room-link visits once through play without putting a player or room in the event', () => {
+  const received: string[] = []
+  setReportTransport((body, key, privatePost) => {
+    expect(privatePost).toBe(true)
+    const payload = JSON.parse(body)
+    expect(Object.keys(payload).sort()).toEqual(['kind', 'type'])
+    const post = cleanClientPost({ ...payload, aid: 'a'.repeat(32), room: 'Private', name: 'Pilot' },
+      key, { ...NO_GEO, country: 'US' }, 'beta')!
+    const { event, common, extra } = post.row
+    expect(dataPoint(event, common, extra).blobs.filter(Boolean)).toEqual(['invite', 'beta', payload.kind])
+    received.push(payload.kind)
+  })
+  recordRoomEntry('')
+  recordInvitedPlay()
+  recordRoomEntry('?room=Private')
+  recordInvitedPlay()
+  recordInvitedPlay()
+  recordRoomEntry('?planet=alpine')
+  reportInvite('shown')
+  reportInvite('qr')
+  reportInvite('copied')
+  expect(received).toEqual(['arrival', 'play', 'arrival', 'shown', 'qr', 'copied'])
 })

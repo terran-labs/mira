@@ -1,3 +1,4 @@
+import { recordInvitedPlay, reportInvite } from '../net/analytics'
 import { FpsMeter } from './FpsMeter'
 import { clipSearchResults } from './panelGlass'
 import { liquidSelected } from './glassMaterial'
@@ -898,6 +899,8 @@ export class Shell implements System {
     this.joinOpener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined
     if (this.inviteFromGame) { this.releaseCursor(); this.game.input.suspended = true; this.game.input.mouseFire = false; this.touch.enabled = false }
     this.inviteOpen = true; this.overlay.inert = true; this.invite.show(); this.updateInvite()
+    reportInvite('shown')
+    if (this.invite.element.querySelector('.invite-qr svg')) reportInvite('qr')
     this.mobileNudge.sync()
   }
   private aboutOpen = false
@@ -1563,6 +1566,7 @@ export class Shell implements System {
     // flipped to playing just before the ascent hid the game and reopened the lobby. Each
     // transition ends by putting the menu where it belongs.
     if (!this.started || this.dropping) return
+    recordInvitedPlay()
     this.lobbyAddress?.showPlay(this.room)
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
     if (this.twins) { this.closeTwinChooser(); this.flatTwinPresence?.setActive(false) }
@@ -2075,7 +2079,7 @@ export class Shell implements System {
   }
   private async copyInvite(): Promise<void> {
     const url = new URL(this.lobbyAddress?.inviteURL(this.room, encodeWorld()) ?? inviteUrl(location.origin, this.room, encodeWorld()))
-    try { await navigator.clipboard.writeText(url.href); this.toast('Invite link copied.'); this.invite.element.querySelector('.join-copy')!.textContent = 'Copied' }
+    try { await navigator.clipboard.writeText(url.href); reportInvite('copied'); this.toast('Invite link copied.'); this.invite.element.querySelector('.join-copy')!.textContent = 'Copied' }
     catch { this.element.querySelector('.shell-message')!.textContent = `Invite link: ${url.href}` }
   }
   /**
