@@ -17,7 +17,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 const [base = 'http://127.0.0.1:5631/', out = '/tmp/pico/grottos', treatmentArg = '1', list = 'frames', ...flags] = process.argv.slice(2)
 const treatment = Number(treatmentArg)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
-const worlds = (flags.find(f => f.startsWith('--worlds='))?.slice(9) ?? 'swamp,archipelago,alpine').split(',')
+const worlds = (flags.find(f => f.startsWith('--worlds='))?.slice(9) ?? 'swamp,archipelago').split(',')
 const wants = list.split(',')
 await mkdir(out, { recursive: true })
 // The whole job is bounded: a hung page must not hold a heavy slot.
@@ -61,9 +61,9 @@ const helpers = () => {
     }
     const a = best.a, cx = site.x + Math.cos(a) * back, cz = site.z + Math.sin(a) * back
     s.camera.setCinematicPose(new V(cx, Math.max(t.heightAt(cx, cz) + 1.2, y + up), cz), new V(site.x, y + lookUp, site.z), 55)
-    // The buggy to one side of the line of sight, 11 m from the middle, side on to the camera.
-    const bx = site.x + Math.cos(a + 0.75) * 11, bz = site.z + Math.sin(a + 0.75) * 11
-    s.player.teleport(new V(bx, t.heightAt(bx, bz) + 1, bz), a)
+    // The buggy between the camera and the stand, a little to one side, so it is in a phone's narrow frame too.
+    const bx = site.x + Math.cos(a + 0.2) * Math.min(11, back * 0.5), bz = site.z + Math.sin(a + 0.2) * Math.min(11, back * 0.5)
+    s.player.teleport(new V(bx, t.heightAt(bx, bz) + 1, bz), a + 1.2)
     s.game.input.external.brakes = true
     const tallest = Math.max(...site.plants.map(p => p.scale)) * 3
     return { sites: sites.length, plants: site.plants.length, tallest: +tallest.toFixed(1), at: [site.x, y, site.z].map(n => +n.toFixed(1)) }
@@ -86,18 +86,20 @@ try {
       page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
       page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
       await page.routeWebSocket(/\/ws/, socket => socket.close())
-      await page.goto(`${base}?autoplay=1&vehicle=buggy&planet=${world}&seed=1&gfx=4`)
+      // A real entry: the grottos are part of the world the link names, so they are planted and
+      // warmed with everything else before the veil lifts, as a player's would be.
+      await page.goto(grottos ? `${base}?autoplay=1&vehicle=buggy&world=${world}.1~world.grottos=${grottos}&gfx=4` : `${base}?autoplay=1&vehicle=buggy&planet=${world}&seed=1&gfx=4`)
       await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
       await page.evaluate(helpers)
-      await page.evaluate((grottos) => {
+      await page.evaluate(() => {
         const s = window.mira
+        window.countBuilds()
         s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0)
         // One time of day everywhere: by default the hour turns with the place on the tile.
         s.params.set('sun.dayLength', 0); s.params.set('sun.spatialScale', 0); s.params.set('sun.timeOfDay', 13)
         s.params.set('gfx.quality', 4); s.params.set('weather.storminess', 0)
-        if (grottos) s.params.set('world.grottos', grottos)
         window.hideUi()
-      }, grottos)
+      })
       // Long enough for the start-up veil to lift and everything to settle.
       await ticks(page, 480)
       return { page, errors }
@@ -152,30 +154,25 @@ try {
     }
 
     if (wants.includes('builds') && !phone) {
-      // Entering a world from another: once with grottos off, once with them on, each on a fresh page.
-      const from = worlds[1] ?? 'archipelago', to = worlds[0]
+      // A real page load into the first world, once with grottos off and once with them on.
+      // Counting starts as soon as the game answers, so `settling` is whatever was still being
+      // built after that at the spawn; then a grotto is brought into view, then dusk and night.
       const rows = []
       for (const grottos of [0, treatment]) {
-        const { page } = await open(from, grottos)
-        await page.evaluate(() => window.countBuilds())
-        const before = await page.evaluate(() => ({ ...window.gpuBuilt }))
-        await page.evaluate((to) => window.mira.planets.applyPlanet(to, 1), to)
-        await ticks(page, 900)
-        const entered = await page.evaluate(() => ({ ...window.gpuBuilt }))
-        // A grotto in view by day, then dusk and night arrive.
+        const { page } = await open(worlds[0], grottos)
+        const settled = await page.evaluate(() => ({ ...window.gpuBuilt }))
         const info = await page.evaluate(() => window.frameGrotto?.(24, 5.5, 3))
         await ticks(page, 600)
-        const settled = await page.evaluate(() => ({ ...window.gpuBuilt }))
+        const seen = await page.evaluate(() => ({ ...window.gpuBuilt }))
+        await page.evaluate(() => window.frameGrotto?.(7, 1.3, 4.5))
+        await ticks(page, 300)
+        const close = await page.evaluate(() => ({ ...window.gpuBuilt }))
         await hour(page, 17.9); await hour(page, 23)
         const dark = await page.evaluate(() => ({ ...window.gpuBuilt }))
-        const row = {
-          grottos, counted: entered.counted, grottoInView: !!info,
-          onEntering: { modules: entered.modules - before.modules, pipelines: entered.pipelines - before.pipelines },
-          onFirstView: { modules: settled.modules - entered.modules, pipelines: settled.pipelines - entered.pipelines },
-          asDuskAndNightArrive: { modules: dark.modules - settled.modules, pipelines: dark.pipelines - settled.pipelines },
-        }
+        const d = (a, b) => ({ modules: a.modules - b.modules, pipelines: a.pipelines - b.pipelines })
+        const row = { grottos, counted: settled.counted, grottoInView: !!info, settling: { modules: settled.modules, pipelines: settled.pipelines }, onFirstSight: d(seen, settled), underTheCaps: d(close, seen), asDuskAndNightArrive: d(dark, close) }
         rows.push(row)
-        console.log(`builds ${from}->${to} ${JSON.stringify(row)}`)
+        console.log(`builds ${worlds[0]} ${JSON.stringify(row)}`)
         await page.close()
       }
       report.builds = rows

@@ -82,6 +82,8 @@ describe('mushroom grottos on land (#37)', () => {
   // Bug this catches: a broken shape drawn as nothing, or as a spike across the world.
   it('builds every mushroom shape finite, standing on its foot, with the gill data the glow reads', () => {
     for (let style = 0; style < GROTTO_STYLES; style++) for (let variant = 0; variant < GROTTO_VARIANTS; variant++) {
+      // The light shape is the same mushroom with fewer triangles.
+      expect(buildGrottoShroom(style, variant, 1, 8, 0).position.length).toBeLessThan(buildGrottoShroom(style, variant, 1, 8, 1).position.length / 3)
       const shape = buildGrottoShroom(style, variant, 1, 8)
       expect(shape.position.length).toBeGreaterThan(300)
       expect(shape.bio.length / 4).toBe(shape.position.length / 3)
@@ -92,9 +94,9 @@ describe('mushroom grottos on land (#37)', () => {
         wide = Math.max(wide, Math.hypot(shape.position[i], shape.position[i + 2]))
       }
       expect(low).toBeLessThan(-0.5)
-      expect(high).toBeGreaterThan(2.6)
-      expect(high).toBeLessThan(3.4)
-      expect(wide).toBeLessThan(3.2)
+      expect(high).toBeGreaterThan(2.5)
+      expect(high).toBeLessThan(3.5)
+      expect(wide).toBeLessThan(3.4)
     }
   })
 })
