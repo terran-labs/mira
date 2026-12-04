@@ -31,6 +31,19 @@ export const terrainMacroColour = defineParam({ ...R, id: 'terrain.macroColour',
 export const terrainAccent = defineParam({ ...R, id: 'terrain.accent', label: 'Ground: accent colour' })
 export const terrainRelief = defineParam({ ...R, id: 'terrain.relief', label: 'Ground: relief strength', default: 0.2 })
 export const terrainCliffRelief = defineParam({ ...R, id: 'terrain.cliffRelief', label: 'Ground: cliff rock relief', default: 0.35 })
+/**
+ * How wide and how broken the borders between ground zones are (#254): soil to cliff rock, shore to
+ * inland ground, basalt to soil, meadow to tundra to snow. 0 is the tight single band each had
+ * before; 1 is the widest. The midpoint of every band stays where it was, so the CPU's reading of
+ * the surface (surface.ts) still names the same ground.
+ */
+export const terrainBlendWidth = defineParam({ ...R, default: 0.6, id: 'terrain.blendWidth', label: 'Ground: zone transition width' })
+/** Loose stones and bare soil in the band where soil gives way to cliff rock. 0 for none. */
+export const terrainScree = defineParam({ ...R, default: 0.5, id: 'terrain.scree', label: 'Ground: scree at cliff feet' })
+/** Metres the pad's staging apron takes to fade into the ground, with a ragged edge. 0 is the old crisp ring. */
+export const terrainPadFeather = defineParam({ ...R, default: 5, max: 10, step: 0.1, id: 'terrain.padFeather', label: 'Ground: pad apron feather (m)' })
+/** Trodden dust and grit thinning outward beyond the pad's apron. 0 for none. */
+export const terrainPadShoulder = defineParam({ ...R, default: 0.5, id: 'terrain.padShoulder', label: 'Ground: pad dust shoulder' })
 const RICH = [terrainDetailNormal, terrainSurfaceResponse, terrainMacroColour, terrainAccent]
 
 const MAX_PADS = 1
@@ -351,6 +364,18 @@ export function createTerrainMaterial(): TerrainMaterial {
   const uAccent = uniform(terrainAccent.value)
   const uRelief = uniform(terrainRelief.value)
   const uCliffRelief = uniform(terrainCliffRelief.value)
+  // Blend widths are uniforms: moving a slider never compiles a shader.
+  const uBlend = uniform(terrainBlendWidth.value)
+  const uScree = uniform(terrainScree.value)
+  const uPadFeather = uniform(terrainPadFeather.value)
+  // x: shoulder strength (none while the feather is 0), y: how much of the crisp rim collar is left.
+  const uPadEdge = uniform(new THREE.Vector2(0, 1))
+  const applyPadEdge = () => {
+    const f = terrainPadFeather.value
+    uPadFeather.value = f
+    uPadEdge.value.set(terrainPadShoulder.value * Math.min(1, f), 1 - Math.min(1, f / 3))
+  }
+  applyPadEdge()
   const accent = U(0)
   const accentMode = uniform(new THREE.Vector3(0, 0, 0))
 
@@ -361,18 +386,42 @@ export function createTerrainMaterial(): TerrainMaterial {
     const big = mx_noise_float(at.mul(0.012))
     const mid = mx_noise_float(at.mul(0.09))
     const slope = float(1).sub(normalY)
+    // ~1.5 m grain; the terrain's own pixels already have it.
+    const grit = at === p ? fine : mx_noise_float(at.mul(0.7))
     let col = mix(pal.groundDark, pal.groundLight, smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25))))
 
     const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
     const rock = mix(pal.rockDark, pal.rockLight, strata.mul(0.22).add(mid.mul(0.45)).add(0.35))
-    const cliff = rockOnly ? float(1) : smoothstep(0.16, 0.38, slope.add(mid.mul(0.05)))
+    // Soil to cliff rock: the slope band widens about its old midpoint (0.27) and its edge wanders
+    // with four octaves, so rock comes in as tongues and patches, not a contour line. The extra
+    // wander needs some slope, so level ground never grows rock.
+    const wander = huge.mul(0.05).add(big.mul(0.07)).add(grit.mul(0.035)).mul(uBlend).mul(smoothstep(0.02, 0.12, slope))
+    const cliff = rockOnly ? float(1) : smoothstep(
+      float(0.16).sub(uBlend.mul(0.08)), float(0.38).add(uBlend.mul(0.08)),
+      slope.add(mid.mul(uBlend.mul(0.07).add(0.05))).add(wander),
+    )
+    const soil = col
     col = mix(col, rock, cliff)
+    if (!rockOnly) {
+      // Scree and talus where the two meet: pale broken stone lying on darker bare soil.
+      // A soft mottle: a hard threshold here reads as camouflage spots from above.
+      const stones = smoothstep(-0.6, 0.7, grit.add(mid.mul(0.6)))
+      const talus = mix(soil.mul(0.88), rock.mul(1.1), stones)
+      col = mix(col, talus, cliff.mul(float(1).sub(cliff)).mul(4).mul(uScree).mul(0.7))
+    }
 
     const basalt = mix(pal.darkRockA, pal.darkRockB, smoothstep(-0.8, 0.8, big.mul(0.7).add(mid.mul(0.3))))
-    const basaltAmount = rockMask.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4)))
+    // The basalt mask is one value per 4 m vertex: break its border up where it is neither 0 nor 1.
+    const basaltEdge = rockMask.add(big.mul(0.4).add(mid.mul(0.3)).mul(uBlend).mul(rockMask.mul(float(1).sub(rockMask)).mul(4)))
+    const basaltAmount = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4)))
     col = mix(col, basalt, basaltAmount.clamp(0, 1))
 
-    const shoreAmt = rockOnly ? smoothstep(5, 0, at.y.sub(sea)).mul(0.4) : smoothstep(8, 2, at.y.sub(sea)).mul(0.9)
+    // Shore to inland ground: a taller band whose top edge drifts by metres, so the beach ends in
+    // tongues and patches of strand, not along one height.
+    const strand = at.y.sub(sea).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend))
+    const shoreAmt = rockOnly
+      ? smoothstep(5, 0, at.y.sub(sea)).mul(0.4)
+      : smoothstep(float(8).add(uBlend.mul(5)), float(2).sub(uBlend), strand).mul(0.9)
     col = mix(col, pal.shore, shoreAmt)
 
     if (rich) {
@@ -387,11 +436,14 @@ export function createTerrainMaterial(): TerrainMaterial {
       col = mix(col, accent, mix(streak, margin, accentMode.y).mul(where).mul(accentMode.x).mul(uAccent).mul(0.6))
     }
 
-    const zone = smoothstep(snowLine.mul(0.45), snowLine.mul(0.9), at.y.add(big.mul(18)))
+    const zone = smoothstep(snowLine.mul(0.45), snowLine.mul(0.9), at.y.add(big.mul(18)).add(huge.mul(30).add(mid.mul(5)).mul(uBlend)))
     const tundra = mix(color(0x8a8452), color(0x6f6a5c), smoothstep(-0.4, 0.6, mid))
     col = mix(col, tundra, zone.mul(float(1).sub(cliff)).mul(alpine))
 
-    const snow = smoothstep(snowLine, snowLine.add(45), at.y.add(big.mul(22)).add(mid.mul(6)))
+    const snow = smoothstep(
+      snowLine.sub(uBlend.mul(14)), snowLine.add(45).add(uBlend.mul(14)),
+      at.y.add(big.mul(22)).add(mid.mul(6)).add(huge.mul(16).add(grit.mul(3)).mul(uBlend)),
+    )
       .mul(smoothstep(0.5, 0.22, slope))
     col = col.mul(float(1).sub(glow.mul(rockMask).mul(0.28)))
     col = mix(col, snowColour, snow)
@@ -442,9 +494,19 @@ export function createTerrainMaterial(): TerrainMaterial {
   })()
 
   // Circular staging apron around every materialization pad (explicitly NOT a road loop).
-  const padMade = smoothstep(PAD_SURFACE_RADIUS + 0.35, PAD_SURFACE_RADIUS - 0.35, padDist)
-  const padWorn = smoothstep(PAD_SURFACE_RADIUS + 0.65, PAD_SURFACE_RADIUS - 1.4, padDist.add(mid.mul(0.35)).add(fine.mul(0.25)))
+  // Its edge feathers over `terrain.padFeather` metres and wanders by a share of that (#254), so the
+  // apron thins into the ground instead of ending on a ring. Road edges are not touched.
+  const padRagged = padDist.add(big.mul(0.5).add(mid.mul(0.35)).add(fine.mul(0.12)).mul(uPadFeather))
+  const padMade = smoothstep(
+    uPadFeather.mul(0.55).add(PAD_SURFACE_RADIUS + 0.35), uPadFeather.mul(-0.45).add(PAD_SURFACE_RADIUS - 0.35), padRagged)
+  const padWorn = smoothstep(
+    uPadFeather.mul(0.7).add(PAD_SURFACE_RADIUS + 0.65), uPadFeather.mul(-0.5).add(PAD_SURFACE_RADIUS - 1.4),
+    padRagged.add(mid.mul(0.35)).add(fine.mul(0.25)))
   const padMask = mix(padMade, padWorn, track).mul(roadFade)
+  // Trodden dust and grit beyond the apron, patchy, gone a feather and a half past its edge.
+  const padShoulder = smoothstep(uPadFeather.mul(1.5).add(PAD_SURFACE_RADIUS + 1), PAD_SURFACE_RADIUS - 2, padRagged)
+    .mul(smoothstep(-0.45, 0.35, mid.add(fine.mul(0.5))).mul(0.45).add(0.55))
+    .mul(uPadEdge.x).mul(roadFade).mul(0.6)
   // Fade wheel ruts smoothly as roads enter the circular pad apron so no circular rut ring forms.
   const rutPadFade = smoothstep(11.0, 17.5, padDist)
 
@@ -476,7 +538,7 @@ export function createTerrainMaterial(): TerrainMaterial {
   const shoulderBevel = smoothstep(4.15, 4.85, roadDist).mul(smoothstep(5.65, 5.05, roadDist)).mul(nearRoadFade)
   // Subtle circular pad apron rim and architectural expansion ring (not a road loop).
   const padCollar = smoothstep(PAD_SURFACE_RADIUS - 1.3, PAD_SURFACE_RADIUS - 0.5, padDist)
-    .mul(smoothstep(PAD_SURFACE_RADIUS + 0.4, PAD_SURFACE_RADIUS - 0.2, padDist)).mul(nearRoadFade)
+    .mul(smoothstep(PAD_SURFACE_RADIUS + 0.4, PAD_SURFACE_RADIUS - 0.2, padDist)).mul(nearRoadFade).mul(uPadEdge.y)
   const padSeam = float(1).sub(smoothstep(0.025, 0.095, padDist.sub(10.8).abs())).mul(nearRoadFade)
 
   const buildColour = () => {
@@ -504,6 +566,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     const rawPacked = mix(pal.roadDark, pal.roadLight, smoothstep(-0.6, 0.6, mid.add(fine.mul(0.35))))
     const slateComposite = mix(color(0x282d34), color(0x414752), smoothstep(-0.55, 0.55, mid.mul(0.6).add(fine.mul(0.55))))
     const madeSurface = mix(rawPacked, slateComposite, roadProfile.x)
+    col = mix(col, mix(col.mul(0.8), rawPacked, 0.45), padShoulder)
 
     // Subtle sci-fi infrastructure detail on made roads (zero white edge stripes).
     const ribTint = mix(float(0.84), float(0.95), ribWave)
@@ -667,6 +730,9 @@ export function createTerrainMaterial(): TerrainMaterial {
   params.onChange((id) => {
     if (id === terrainRelief.def.id) { uRelief.value = terrainRelief.value; return }
     if (id === terrainCliffRelief.def.id) { uCliffRelief.value = terrainCliffRelief.value; return }
+    if (id === terrainBlendWidth.def.id) { uBlend.value = terrainBlendWidth.value; return }
+    if (id === terrainScree.def.id) { uScree.value = terrainScree.value; return }
+    if (id === terrainPadFeather.def.id || id === terrainPadShoulder.def.id) { applyPadEdge(); return }
     if (RICH.some((r) => r.def.id === id)) applyRich()
   })
   function applyRich(): void {

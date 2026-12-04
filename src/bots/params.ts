@@ -99,3 +99,14 @@ export const botsSkyTow = defineParam({ id: 'bots.skyTow', label: 'Feisty bots h
  * its travel onto 10 seconds to 5 minutes with "off" at the far right (see daydreamControl.ts).
  */
 export const daydreamSeconds = defineParam({ id: 'daydream.seconds', label: 'Daydream after idle (s, 0 is off)', group: 'Daydream', scope: 'client', default: 15, min: 0, max: 300, step: 1 })
+
+export const structureRange = number('structureRange', 'Bot structure play range (m, 0 turns it off)', 125, 0, 350, 5)
+export const structureRest = number('structureRest', 'Seconds between structure visits', 35, 5, 180, 1)
+export const structureClearance = number('structureClearance', 'Space around people during bot stunts (m)', 18, 12, 50, 1)
+export const monumentPace = number('monumentPace', 'Bot monument circling speed (m/s)', 8, 3, 16)
+export const monumentPause = number('monumentPause', 'Bot landmark viewing time (s)', 3, 1, 12)
+export const rampRunUp = number('rampRunUp', 'Bot ramp run-up (m)', 65, 38, 90, 1)
+export const rampPace = number('rampPace', 'Bot ramp launch speed (m/s)', 32, 15, 50, 1)
+export const rampReleaseOffset = number('rampReleaseOffset', 'Bot release past ramp lip (m)', 1.4, 0, 3, 0.1)
+export const rampLiftLoss = number('rampLiftLoss', 'Bot ramp upward speed loss (m/s)', 2, 0, 6, 0.1)
+export const rampClimbLoss = number('rampClimbLoss', 'Bot ramp climb speed allowance (m/s)', 1.2, 0, 4, 0.1)

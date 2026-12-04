@@ -155,7 +155,7 @@ export class BigRed implements System {
     if (o && body) muzzleLocal(body.handle, this.offset, 1.9, 1.2).applyQuaternion(o.quaternion).add(o.position)
     else if (o) this.offset.set(0, 1.9, -1.2).applyQuaternion(o.quaternion).add(o.position)
     else this.offset.set(0, 0, 0)
-    this.motes.update(this.offset, o ? this.charge : -1, this.game.time)
+    this.motes.update(this.offset, o ? this.charge : -1, this.game.time, o?.quaternion)
     const camClose = Boolean(this.game.camera && this.offset.distanceTo(this.game.camera.position) < 0.45)
     if (this.charge < 0 || !o || camClose) { this.glow.visible = false; return }
     const dim = hotExposureDim(this.game.renderer.toneMappingExposure)

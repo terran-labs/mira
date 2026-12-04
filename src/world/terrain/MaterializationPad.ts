@@ -9,6 +9,7 @@ import {
   abs, atan, attribute, float, fract, length, max, mix, mx_noise_float, positionLocal,
   sin, smoothstep, step, uniform, uv, vec2, vec3,
 } from 'three/tsl'
+import { padMoteRadius, padMoteSpeed } from '../../vehicles/effects/materializeParams'
 import type { System } from '../../core/Game'
 import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, overHorizon } from '../curve'
@@ -81,7 +82,8 @@ export class MaterializationPad implements System {
   private readonly padMesh: THREE.Mesh
   private readonly fxMesh: THREE.Mesh
   private readonly clock = uniform(0)
-  private readonly arrivalAge = uniform(1)
+  private readonly moteClock = uniform(0)
+  private readonly moteRadius = uniform(padMoteRadius.value)
   private readonly fxActive = uniform(1)
   private readonly fxColor = uniform(new THREE.Color(0x5ae8ff))
   private pad = { x: 0, y: 14, z: 0, heading: 0 }
@@ -149,9 +151,9 @@ export class MaterializationPad implements System {
     fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
 
     const mSeed = attribute('moteSeed', 'vec3')
-    const age = this.arrivalAge
-    const moteAngle = mSeed.y.mul(Math.PI * 2).add(age.mul(Math.PI * 2))
-    const rad = float(4.85).add(mSeed.z.mul(0.55)).mul(float(1).sub(age.mul(0.72)))
+    const age = fract(this.moteClock.div(4.2).add(mSeed.x))
+    const moteAngle = mSeed.y.mul(Math.PI * 2).add(age.mul(1.2))
+    const rad = this.moteRadius.add(mSeed.z.mul(0.55))
     const rise = float(0.25).add(age.mul(5.2))
     const fxMat = new THREE.SpriteNodeMaterial({
       transparent: true,
@@ -189,11 +191,9 @@ export class MaterializationPad implements System {
     this.place()
   }
 
-  arriveAt(x: number, z: number): void {
-    const size = this.sampler.data.size
-    const dx = nearestImage(this.pad.x, x, size) - x
-    const dz = nearestImage(this.pad.z, z, size) - z
-    if (Math.hypot(dx, dz) <= PAD_OUTER_RADIUS) this.arrivalAge.value = 0
+  setArrivalGlow(strength: number): void {
+    this.fxActive.value = strength > 0 && this.pad.y >= seaLevel() - 0.15 ? strength : 0
+    this.fxMesh.visible = this.fxActive.value > 0
   }
 
   setDrawDistance(metres: number): void {
@@ -213,8 +213,7 @@ export class MaterializationPad implements System {
     this.group.position.set(wx, this.pad.y, wz)
     const dist = Math.hypot(wx - cam.x, wz - cam.z)
     this.group.visible = dist <= this.drawDistance + PAD_OUTER_RADIUS && !overHorizon(wx, wz, PAD_OUTER_RADIUS + 4, this.pad.y + 6)
-    const submerged = this.pad.y < seaLevel() - 0.15
-    this.fxActive.value = submerged ? 0 : 1
+
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
@@ -228,8 +227,8 @@ export class MaterializationPad implements System {
 
   update(dt: number): void {
     this.clock.value += dt
-    this.arrivalAge.value = Math.min(1, this.arrivalAge.value + dt)
-    this.fxMesh.visible = this.arrivalAge.value < 1
+    this.moteClock.value += dt * padMoteSpeed.value
+    this.moteRadius.value = padMoteRadius.value
     this.place()
   }
 

@@ -1,3 +1,6 @@
+import { linkedWorld, invitePreview, type PreviewWorld } from './linkPreview'
+import { worldName } from '../src/world/worldName'
+import { recipeIdForLook } from '../shared/recipes'
 import { legalPage } from './legalPages'
 /**
  * Cloudflare Worker: serves the built client from `dist/` and routes `/ws?room=<name>` to one
@@ -224,7 +227,22 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   // address the assets answer with a 200. A frozen version's copy comes from R2 under its .html
   // key, as archived.
   if (url.pathname === PRESENT_TEST) return serveVersioned(req, url, { ...env, ASSETS: htmlAsset(env.ASSETS) })
-  return serveVersioned(req, url, env)
+  const result = await serveVersioned(req, url, env)
+  if ((url.pathname !== '/' && url.pathname !== '/index.html') || req.method !== 'GET' ||
+      result.status !== 200 || !result.headers.get('content-type')?.startsWith('text/html')) return result
+  const page = new Response(result.body, result)
+  page.headers.append('vary', 'User-Agent')
+  if (!/bot|crawler|spider|facebookexternalhit|whatsapp|telegram|skypeuripreview|embedly|iframely|discord|slack-imgproxy/i.test(req.headers.get('user-agent') ?? '')) return page
+  let world = linkedWorld(url)
+  const room = url.searchParams.get('room')
+  if (room) {
+    try {
+      const stub = env.ROOMS.get(env.ROOMS.idFromName(roomName(room)))
+      const live = await stub.fetch(new Request('https://room/preview', { signal: AbortSignal.timeout(2000) }))
+      if (live.ok) world = (await live.json() as PreviewWorld | null) ?? world
+    } catch { /* The invite still describes the world encoded in the link. */ }
+  }
+  return invitePreview(page, url, world)
 }
 
 /** The runtime flag as this isolate last heard it from the registry, and when (ms). */
@@ -697,6 +715,15 @@ export class RoomDO {
 
   async fetch(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname
+    if (path === '/preview') {
+      // Reading identity must not connect a player or bring an empty room into play.
+      const saved = this.room?.snapshot() ?? this.snapshot
+      const recipe = recipeIdForLook(saved?.params['terrain.look'] ?? 0)
+      const world = saved && !saved.vacant && recipe ? {
+        recipe, name: worldName(Number(saved.params['world.nameSeed'] ?? 0), Number(saved.params['world.seed'] ?? 1)),
+      } : null
+      return Response.json(world)
+    }
     if (path === '/report' || path === '/totals' || path === '/presence' || path === '/assign' || path === '/overflow') return this.registryFetch(req, path)
     const name = roomNameFor(req)
     const room = this.ensureRoom(name)

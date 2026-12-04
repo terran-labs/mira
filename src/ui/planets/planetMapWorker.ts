@@ -11,5 +11,5 @@ const scope = self as unknown as { onmessage: ((event: MessageEvent<Request>) =>
 scope.onmessage = event => {
   const { key, id, seed, width, height, overrides } = event.data
   const map = paintPlanetMap(id, seed, width, height, overrides)
-  scope.postMessage({ key, width: map.width, height: map.height, data: map.data }, [map.data.buffer])
+  scope.postMessage({ key, width: map.width, height: map.height, site: map.site, data: map.data }, [map.data.buffer])
 }

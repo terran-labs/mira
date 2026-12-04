@@ -44,8 +44,11 @@ import type { HeightSampler } from './sampler'
 import { paletteFor } from './palettes'
 import { terrainFloraHue, terrainFloraSeed, terrainFlowers, terrainGroundCover, terrainNightLife, terrainRoadStyle } from './settings'
 import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
+import { storminess } from '../weather/params'
 import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, type Footprint } from './swish'
 import { retire } from '../../core/retire'
+import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
+import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 export const groundCover = terrainGroundCover
 
 export const groundCoverShade = defineParam({
@@ -253,9 +256,6 @@ const reachScale = uniform(1)
 const windDir = uniform(new THREE.Vector2(0.86, 0.51))
 const windAmp = uniform(1)
 const gustPhase = uniform(0)
-
-/** 0 by day, 1 at night: night life is drawn in proportion. */
-const nightAmount = uniform(0)
 
 /** Turns plant colours round the colour wheel (terrain.floraHue). */
 const hueTurn = uniform(new THREE.Matrix3())
@@ -704,10 +704,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   const dist = origin.sub(cameraPosition).length()
   const drawnReach = reachScale.mul(reach)
   const goneAt = pick.mul(0.45).add(0.5).mul(drawnReach)
-  // A mote (sway of 3, see flora.ts) is night life: it has no size by day, and close to the
-  // camera it is drawn smaller, so it stays a point of light instead of a visible shape.
-  const mote = step(2.5, sway)
-  const size = param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))).mul(mix(float(1), nightAmount.mul(smoothstep(2, 16, dist).mul(0.7).add(0.3)), mote))
+  const size = param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist)))
   const turned = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(size)
   // Clump lean: the whole plant shears sideways with height.
   const lean = vec3(param.z, 0, param.w).mul(local.y.mul(size))
@@ -732,7 +729,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
     push = push.add(d.div(len.max(0.05)).mul(w))
   }
   // Wheels and treads: the track map holds how bent the ground is here and which way it was
-  // pushed. Eased with a smoothstep, so a plant lies still in the track, rises gently and
+  // pushed, which is away from the vehicle that pressed it (swish.ts). Eased with a smoothstep, so a plant lies still in the track, rises gently and
   // settles into the wind without overshoot. No shiver: only the wash flutters. Faded out
   // toward the map's edge, where it would otherwise repeat. A plant in the track is laid
   // over: turned about its foot toward the push, by up to LAY radians at full strength, so
@@ -750,13 +747,6 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   // The wash: pressed and shoved by the benders above, exactly as before.
   const shove = vec3(push.x.mul(0.85), press.mul(-0.72), push.y.mul(0.85)).mul(up).add(laid)
   const shiver = sin(time.mul(23).add(origin.x.mul(5.1)).add(origin.z.mul(3.7))).mul(0.03).mul(press).mul(tipness).mul(size)
-  // Night life wanders round its cell and bobs, each mote on its own phase.
-  const phase = param.x.mul(7.3)
-  const drift = vec3(
-    sin(time.mul(0.55).add(phase)).mul(0.45),
-    sin(time.mul(0.37).add(phase.mul(1.7))).mul(0.3).add(0.3),
-    cos(time.mul(0.47).add(phase.mul(1.3))).mul(0.45),
-  ).mul(mote)
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const wind = windDir as any
@@ -764,7 +754,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   const calm = float(1).sub(lying.mul(0.75))
   const blown = vec3(wind.x.mul(bend).mul(calm).add(shiver), 0, wind.y.mul(bend).mul(calm).add(shiver))
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  material.positionNode = (origin as any).add(turned).add(lean).add(blown).add(shove).add(drift)
+  material.positionNode = (origin as any).add(turned).add(lean).add(blown).add(shove)
 
   // Lit with the ground's normal at the plant's foot, tipped a little toward straight up
   // for the upper parts so tall stems catch some sky.
@@ -788,10 +778,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
   // Pulses in slow waves that travel across the ground, so a grove breathes together.
   const pulse = sin(time.mul(1.6).sub(origin.x.mul(0.11)).sub(origin.z.mul(0.08))).mul(0.3).add(0.8)
-  // Night life twinkles on its own phase and burns brighter than a bloom's heart.
-  const twinkle = sin(time.mul(2.9).add(phase.mul(2.1))).mul(0.5).add(0.5)
-  const lit = mix(pulse, twinkle.mul(twinkle).mul(3.5).add(0.8), mote)
-  material.emissiveNode = mine.mul(glow).mul(lit).mul(glowScale).mul(float(1).sub(far))
+  material.emissiveNode = mine.mul(glow).mul(pulse).mul(glowScale).mul(float(1).sub(far))
   return material
 }
 
@@ -805,6 +792,9 @@ export class GroundCover implements System {
   private readonly group = new THREE.Group()
   private layers: Layer[] = []
   private material: THREE.MeshStandardNodeMaterial[] = []
+  /** The night life's one material (fireflies.ts), built with the first world that has any and kept. */
+  private flyLook: THREE.SpriteNodeMaterial | null = null
+  private readonly scare = new FireflyScare()
   private amount = -1
   /** The sliders the planting was last done for: a change in any replants. */
   private planted = ''
@@ -944,15 +934,19 @@ export class GroundCover implements System {
     this.layers = specs.map((spec, i) => {
       // Layers on the same grid share a material: it depends only on the treadmill's reach.
       const reach = spec.n * spec.spacing * 0.5
-      let m = this.material.find((x) => x.userData.reach === reach)
+      let m: THREE.Material | undefined = spec.motes ? (this.flyLook ??= fireflyMaterial(reach, reachScale)) : this.material.find((x) => x.userData.reach === reach)
       if (!m) {
-        m = coverMaterial(reach, this.look)
-        m.userData.reach = reach
-        this.material.push(m)
+        const made = coverMaterial(reach, this.look)
+        made.userData.reach = reach
+        this.material.push(made)
+        m = made
       }
       const shading = !!spec.shade
       if (shading && (spec.n !== SHADE_N || spec.spacing !== SHADE_SPACING)) throw new Error('the shading layer must use the coverage grid')
       const layer = new Layer(spec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks)
+      // Lights are transparent: drawn after the ground and the plants, and sorted against the
+      // water like every other transparent thing in the world. They fly over dry ground only.
+      if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }
       this.group.add(...layer.meshes)
       return layer
     })
@@ -961,7 +955,7 @@ export class GroundCover implements System {
     this.planted = this.sliders()
   }
 
-  /** Daytime hides the planted motes. Warm their real material before night reveals them. */
+  /** The night life's meshes, so every warm-up draw includes their material. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!this.group.visible) return
     for (const layer of this.layers) {
@@ -990,7 +984,6 @@ export class GroundCover implements System {
     // it is about 1.9 by day and 7.6 at night on a volcanic world.
     const night = Math.max(0, Math.min(1, (over - 2.5) / 3.5))
     glowScale.value = (0.3 + 3.7 * night) / Math.max(1, over)
-    nightAmount.value = night
     hueMatrix(terrainFloraHue.value, hueTurn.value)
     // The room's wind: its heading, and its strength from a calm to a gale.
     const heading = prevailingWindHeading(), strength = prevailingWindStrength()
@@ -1000,6 +993,17 @@ export class GroundCover implements System {
     gustPhase.value = (gustPhase.value + dt * (0.9 + 1.4 * strength)) % (Math.PI * 2)
     this.clock += dt
     if (this.budget.bend) this.press(dt)
+    // Night life: out from dusk, fewer in a strong wind or a storm, leaning downwind, and
+    // parting round whatever drives through. Nothing is gathered while none is out.
+    fireflies.night.value = night
+    fireflies.glow.value = glowScale.value
+    if (night > 0.02 && this.flyLook) {
+      applyFireflyParams()
+      const rough = Math.max(strength, Math.max(0, (storminess.value - 0.5) * 2))
+      fireflies.out.value = 1 - 0.8 * Math.min(1, Math.max(0, (rough - 0.3) / 0.6))
+      fireflies.wind.value.set(Math.cos(heading), Math.sin(heading)).multiplyScalar(0.3 + 1.2 * strength)
+      this.scare.update(dt, this.camera.position, this.vehicles?.() ?? null, (x, z) => this.sampler.heightAt(x, z))
+    }
     const p = this.camera.position
     let changed = false
     // One deadline for all layers, so the frame's replanting is bounded however many
@@ -1009,8 +1013,9 @@ export class GroundCover implements System {
     const nightLife = this.budget.nightlife * terrainNightLife.value
     for (const l of this.layers) {
       const kind = l.kind
-      // Night life is planted all day, so dusk has nothing to wait for, but not drawn.
-      if (kind === 'motes') l.visible = night > 0.02
+      // Night life is planted all day and stays in the draw list all day: by day each light
+      // is a quad of no size (fireflies.ts), so its pipeline is built with the world's first
+      // frame and dusk has nothing to plant, show or compile.
       const amount = kind === 'grass' ? this.amount * this.budget.density : kind === 'motes' ? nightLife : flowers
       changed = l.follow(p.x, p.z, amount, this.treeLine, deadline) || changed
     }
@@ -1116,7 +1121,10 @@ export class GroundCover implements System {
   }
 
   private disposeLayers(): void {
-    for (const l of this.layers) { this.group.remove(...l.meshes); l.dispose(); retire(...l.meshes) }
+    for (const l of this.layers) {
+      if (l.kind === 'motes') for (const mesh of l.meshes) unregisterAcrossWater(mesh)
+      this.group.remove(...l.meshes); l.dispose(); retire(...l.meshes)
+    }
     this.layers = []
   }
 
@@ -1124,6 +1132,8 @@ export class GroundCover implements System {
     this.disposeLayers()
     for (const m of this.material) m.dispose()
     this.material = []
+    this.flyLook?.dispose()
+    this.flyLook = null
     this.look?.setCoverShade(null)
     this.coverTex.dispose()
     this.scene.remove(this.group)

@@ -113,6 +113,7 @@ const HUES: readonly (readonly [number, number, number])[] = [
   [0.60, 0.34, 1.0], // violet
   [0.12, 0.95, 0.58], // sea emerald
 ]
+export { HUES as faunaHues }
 
 /**
  * The share of each hue for a planet look, from its own shallow sea colour: blue seas lean

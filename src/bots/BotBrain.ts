@@ -4,6 +4,7 @@ import { emptyInput, type InputState } from '../core/Input'
 import { GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import type { Vehicle } from '../vehicles/Vehicle'
 import { zorbSpeed } from '../vehicles/zorb'
+import type { TerrainData } from '../world/terrain/generate'
 import type { Terrain } from '../world/Terrain'
 import * as p from './params'
 import { isRoadFord } from './nav/fords'
@@ -17,7 +18,10 @@ import { hashString, seededRandom } from './random'
 import { gameGear, intercept as interceptSkill, ramming, skill } from './skills'
 import { interceptPoint, pincerOffset } from './tactics'
 import { nearestImage, wrapCoord, wrapDistance } from '../../shared/wrap'
-export type BotTerrain = Terrain & RoadTerrain & { liquidHeightAt?(x: number, z: number): number | null | undefined }
+export type BotTerrain = Terrain & RoadTerrain & {
+  data?: Partial<Pick<TerrainData, 'monument' | 'architectures'>>
+  liquidHeightAt?(x: number, z: number): number | null | undefined
+}
 const clamp = (x: number, max = 1) => Math.max(-max, Math.min(max, x))
 /** Centre to centre distance a playful bot keeps from the vehicle it chases: about two metres of air between bumpers. */
 const KEEP_GAP = 7
