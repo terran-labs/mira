@@ -1,0 +1,232 @@
+/**
+ * Dusk life: the points of light that rise out of the grass as evening comes on.
+ *
+ * This is the look and the behaviour of the ground cover's night-life layer (flora.ts plants
+ * it, groundcover.ts owns its instances, budget and day gate). One additive soft-point
+ * material draws every fly on every world; nothing here is a texture and nothing is built
+ * after the world's first frame. Each fly is one instanced quad whose whole life is a pure
+ * function of its seed (its cell's random turn) and the clock, so there is no per-fly state
+ * to simulate, send or save, and every player sees the same meadow.
+ *
+ *  - Rising: each fly comes out at its own moment of dusk and climbs from the grass tips to
+ *    its flying height. By day none is drawn.
+ *  - Wandering: two slow sines an axis at unrelated rates, about a quarter of a metre a
+ *    second, round the cell it was planted in.
+ *  - Blinking: a quick rise and a slow fade once a beat. Each fly keeps its own place in the
+ *    beat, but every forty seconds or so a patch of meadow falls into step over a few seconds
+ *    and then drifts apart again, as real fireflies do. Patches differ, so the far side of a
+ *    field is rarely in time with this one. A vehicle among them breaks the step.
+ *  - Scattering: flies move away from a vehicle, further the faster it goes, and close in
+ *    behind it (FireflyScare below).
+ *  - Weather: a share of them stays down in a strong wind or a storm; the rest lean downwind.
+ *
+ * Embers (flora.ts marks a layer's flies as embers; the volcanic worlds' spores) share the
+ * material but keep their own character: they rise on the heat and drift downwind as they
+ * cool, flicker instead of blinking, and never fall into step.
+ */
+import * as THREE from 'three/webgpu'
+import { attribute, cameraPosition, cos, float, fract, mix, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { defineParam } from '../../../shared/params'
+import { applyCurve } from '../curve'
+
+const P = { group: 'Terrain', scope: 'client' } as const
+// How many there are is the room's `terrain.nightLife` and this device's `cover.nightLife`.
+export const fireflyHeight = defineParam({ ...P, id: 'fireflies.height', label: 'Fireflies: flying height (m)', default: 0.9, min: 0.2, max: 3, step: 0.05 })
+export const fireflyWander = defineParam({ ...P, id: 'fireflies.wander', label: 'Fireflies: how far they wander (m)', default: 2.2, min: 0, max: 6, step: 0.1 })
+export const fireflyBlinkRate = defineParam({ ...P, id: 'fireflies.blinkRate', label: 'Fireflies: blinks per second', default: 0.4, min: 0.1, max: 2, step: 0.05 })
+export const fireflySync = defineParam({ ...P, id: 'fireflies.sync', label: 'Fireflies: how strongly they fall into step', default: 0.75, min: 0, max: 1, step: 0.05 })
+export const fireflyFlee = defineParam({ ...P, id: 'fireflies.flee', label: 'Fireflies: how far they scatter from a vehicle (m)', default: 7, min: 0, max: 15, step: 0.5 })
+export const fireflyBrightness = defineParam({ ...P, id: 'fireflies.brightness', label: 'Fireflies: brightness', default: 1, min: 0, max: 3, step: 0.05 })
+
+/** Vehicles the flies part round: the three nearest, and where each was a moment ago. */
+const SCARERS = 6
+
+/** What the material reads each frame. Set by GroundCover.update and FireflyScare. */
+export const fireflies = {
+  /** 0 by day, 1 at night. */
+  night: uniform(0),
+  /** The ground cover's glow scale: keeps lights from burning out as the night exposure rises. */
+  glow: uniform(1),
+  /** Share of the flies that are out in this weather, 0..1. */
+  out: uniform(1),
+  /** Metres a fly is carried downwind at the top of a gust (x, z). */
+  wind: uniform(new THREE.Vector2()),
+  /** x, z, radius in metres, weight 0..1. */
+  scare: Array.from({ length: SCARERS }, () => uniform(new THREE.Vector4(0, 0, 1, 0))),
+  height: uniform(fireflyHeight.value),
+  wander: uniform(fireflyWander.value),
+  rate: uniform(fireflyBlinkRate.value),
+  sync: uniform(fireflySync.value),
+  brightness: uniform(fireflyBrightness.value),
+}
+
+/** Copy the sliders to the uniforms: six assignments, no shader is rebuilt. */
+export function applyFireflyParams(): void {
+  fireflies.height.value = fireflyHeight.value
+  fireflies.wander.value = fireflyWander.value
+  fireflies.rate.value = fireflyBlinkRate.value
+  fireflies.sync.value = fireflySync.value
+  fireflies.brightness.value = fireflyBrightness.value
+}
+
+/** How far a fly at the centre of a scare is moved, as a share of the scare's radius. */
+export const SCARE_PUSH = 0.3
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Node = any
+
+/**
+ * The material for a night-life layer whose treadmill reaches `reach` metres; `reachScale` is
+ * the ground cover's share of that reach drawn at this graphics level. Instances carry the
+ * ground cover's attributes: aOrigin (the fly's cell on the ground), aParam (x its random
+ * turn, y its size, z 1 for an ember) and aPlantTint (its colour).
+ */
+export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNodeMaterial {
+  const origin = attribute<'vec3'>('aOrigin', 'vec3')
+  const param = attribute<'vec4'>('aParam', 'vec4')
+  const tint = attribute<'vec3'>('aPlantTint', 'vec3')
+  const turn = param.x
+  const ember = param.z
+  // Four unrelated numbers in 0..1 from the one random turn.
+  const h1 = fract(turn.mul(1.37)), h2 = fract(turn.mul(7.13)), h3 = fract(turn.mul(3.71)), h4 = fract(turn.mul(11.9))
+  const t = time
+  const f = fireflies
+
+  // Each comes out at its own point in the dusk.
+  const emerge = smoothstep(h4.mul(0.5), h4.mul(0.5).add(0.5), f.night)
+
+  // Wandering: about 0.2 m/s on the slow sine and 0.3 on the quick one at the default radius.
+  const f1 = h2.mul(0.09).add(0.11), f2 = h3.mul(0.14).add(0.27)
+  const wx = sin(t.mul(f1).add(turn)).mul(0.62).add(sin(t.mul(f2).add(turn.mul(2.3))).mul(0.38))
+  const wz = cos(t.mul(f1.mul(0.83)).add(turn.mul(1.7))).mul(0.62).add(sin(t.mul(f2.mul(1.21)).add(turn.mul(0.6))).mul(0.38))
+  const bob = sin(t.mul(0.5).add(turn.mul(3.1))).mul(0.22)
+  const gust = sin(t.mul(0.7).add(turn)).mul(0.5).add(0.5)
+  const flyAt = vec2(wx, wz).mul(f.wander).add(f.wind.mul(gust).mul(h1.mul(0.6).add(0.4)))
+  const flyUp = f.height.mul(h1.mul(0.9).add(0.35)).mul(mix(float(0.12), float(1), emerge)).add(bob.mul(emerge))
+
+  // An ember's life: up on the heat over a quarter of a minute, carried downwind as it goes.
+  const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
+  const emberAt = vec2(wx, wz).mul(f.wander.mul(0.3)).add(f.wind.mul(age).mul(4))
+  const emberUp = age.mul(h3.mul(2).add(2.5)).add(0.15)
+
+  let at: Node = vec2(origin.x, origin.z).add(mix(flyAt, emberAt, ember))
+  let up: Node = mix(flyUp, emberUp, ember)
+
+  // Away from vehicles. The push falls from SCARE_PUSH of the radius at the centre to nothing
+  // at the edge, gently enough that flies never cross over one another even where a vehicle's
+  // two scares coincide: a clear ring opens round it and the displaced flies crowd its rim.
+  let fear: Node = float(0), push: Node = vec2(0, 0)
+  for (const s of f.scare) {
+    const d = at.sub(vec2(s.x, s.y))
+    const len = d.length()
+    const w = smoothstep(s.z, s.z.mul(0.25), len).mul(s.w)
+    push = push.add(d.div(len.max(0.2)).mul(w).mul(s.z).mul(SCARE_PUSH))
+    fear = fear.max(w)
+  }
+  at = at.add(push)
+  up = up.add(fear.mul(0.7))
+
+  const centre = vec3(at.x, origin.y.add(up), at.y)
+  const dist = centre.sub(cameraPosition).length()
+
+  // Blinking. `region` varies over a hundred metres or so: it sets a patch's place in the
+  // beat and when its step swells. A fly's own offset wavers slowly, so an unsynchronised
+  // meadow never repeats; in step, the offsets close to a sixteenth of what they were.
+  const region = sin(origin.x.mul(0.045).add(origin.z.mul(0.021))).add(cos(origin.z.mul(0.038).sub(origin.x.mul(0.017))))
+  const swell = sin(t.mul(0.16).add(region.mul(1.3))).mul(0.5).add(0.5)
+  const inStep = smoothstep(0.25, 0.8, swell).mul(f.sync).mul(float(1).sub(fear))
+  const own = h3.sub(0.5).add(sin(t.mul(h2.mul(0.07).add(0.07)).add(turn.mul(5))).mul(0.25))
+  const beat = fract(t.mul(f.rate).add(region.mul(0.08)).add(own.mul(float(1).sub(inStep.mul(0.94)))))
+  const flash = smoothstep(0, 0.08, beat).mul(float(1).sub(smoothstep(0.08, 0.45, beat)))
+  // Between flashes a fly is a faint ember, enough for the eye to follow where it went.
+  const flyLight = flash.add(0.07)
+  // An ember glows as it leaves the ground and cools on the way up, flickering.
+  const emberLight = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(sin(t.mul(7).add(turn.mul(9))).mul(0.2).add(0.8)).mul(0.6)
+  const light = mix(flyLight, emberLight, ember)
+
+  // Thinned out toward the edge of the cover's reach, fly by fly, as the plants are.
+  const drawnReach = reachScale.mul(reach)
+  const goneAt = h1.mul(0.45).add(0.5).mul(drawnReach)
+  const inReach = float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))
+  // Those that stay down in this weather.
+  const flying = float(1).sub(smoothstep(f.out, f.out.add(0.06), fract(turn.mul(5.39))))
+  const shown = emerge.mul(inReach).mul(flying)
+
+  // A point of light never smaller than about two pixels: far off it is drawn larger and
+  // dimmer by the same measure, so a distant meadow glows without glittering.
+  const core = param.y.mul(0.3).add(0.7).mul(h2.mul(0.03).add(0.045))
+  const drawn: Node = (core as Node).max(dist.mul(0.0022))
+  const spread = core.div(drawn)
+  const material = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+  material.positionNode = centre
+  // The quad is five cores wide: the core, and a faint halo round it.
+  const side: Node = drawn.mul(5).mul(shown.mul(50).min(1))
+  material.scaleNode = vec2(side, side)
+  const lit: Node = varying(vec4(tint as Node, (light as Node).mul(shown).mul(spread.mul(spread).max(spread.mul(0.3)))) as Node, 'vFirefly')
+  const r = uv().sub(0.5).length().mul(2)
+  const body = smoothstep(0.24, 0.05, r)
+  const halo = float(1).sub(r).max(0).pow(3).mul(0.22)
+  material.colorNode = mix(lit.xyz, vec3(1, 1, 1), body.mul(0.35)).mul(f.glow).mul(f.brightness).mul(8)
+  material.opacityNode = body.add(halo).mul(lit.w)
+  material.name = 'fireflies'
+  applyCurve(material)
+  return material
+}
+
+interface Seen { x: number; z: number; gx: number; gz: number; r: number; seen: number }
+
+/**
+ * Points the material's scares at the vehicles near the camera.
+ *
+ * A vehicle scatters flies out to `fireflies.flee` metres at speed and barely at all when it
+ * is parked, so a buggy left in a meadow is soon surrounded again. Each vehicle also leaves a
+ * second, weaker scare that follows it about a second and a half behind: the flies close in
+ * after it has gone, not the instant it passes.
+ */
+export class FireflyScare {
+  private readonly seen = new WeakMap<THREE.Object3D, Seen>()
+  private readonly nearest: { o: THREE.Object3D | null; d2: number; clearance: number }[] =
+    Array.from({ length: SCARERS / 2 }, () => ({ o: null, d2: Infinity, clearance: 0 }))
+  private frame = 0
+
+  /** `heightAt` is the ground under a point; vehicles more than 6 m up do not reach the flies. */
+  update(dt: number, cam: THREE.Vector3, vehicles: Iterable<THREE.Object3D> | null, heightAt: (x: number, z: number) => number): void {
+    const slots = this.nearest
+    for (const s of slots) { s.o = null; s.d2 = Infinity }
+    this.frame++
+    for (const o of vehicles ?? []) {
+      const x = o.position.x, z = o.position.z
+      const d2 = (x - cam.x) ** 2 + (z - cam.z) ** 2
+      if (d2 > 80 * 80) continue
+      const clearance = Math.max(0, o.position.y - heightAt(x, z))
+      if (clearance > 6) continue
+      let i = slots.length - 1
+      if (d2 >= slots[i].d2) continue
+      const spare = slots[i]
+      while (i > 0 && slots[i - 1].d2 > d2) { slots[i] = slots[i - 1]; i-- }
+      slots[i] = spare
+      spare.o = o; spare.d2 = d2; spare.clearance = clearance
+    }
+    const flee = fireflyFlee.value, scare = fireflies.scare
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i], live = scare[i * 2].value, ghost = scare[i * 2 + 1].value
+      if (!s.o || flee <= 0) { live.w = 0; ghost.w = 0; continue }
+      const x = s.o.position.x, z = s.o.position.z
+      let m = this.seen.get(s.o)
+      // New, back after a gap, or moved further than any drive: start where it is now.
+      const jumped = !m || m.seen !== this.frame - 1 || Math.hypot(x - m.x, z - m.z) > 4 + 90 * dt
+      if (!m) { m = { x, z, gx: x, gz: z, r: 0, seen: 0 }; this.seen.set(s.o, m) }
+      if (jumped) { m.gx = x; m.gz = z; m.r = 0 }
+      const speed = jumped || dt <= 0 ? 0 : Math.hypot(x - m.x, z - m.z) / dt
+      const k = Math.min(1, Math.max(0, (speed - 0.5) / 7.5))
+      const want = (2.2 + (flee - 2.2) * k * k * (3 - 2 * k)) * (1 - s.clearance / 6)
+      // The radius eases over about half a second, and the ghost trails by a second and a half.
+      m.r += (Math.max(0, want) - m.r) * Math.min(1, dt / 0.5)
+      const lag = Math.min(1, dt / 1.5)
+      m.gx += (x - m.gx) * lag; m.gz += (z - m.gz) * lag
+      m.x = x; m.z = z; m.seen = this.frame
+      live.set(x, z, Math.max(0.5, m.r), 1)
+      ghost.set(m.gx, m.gz, Math.max(0.5, m.r * 0.85), 0.5)
+    }
+  }
+}

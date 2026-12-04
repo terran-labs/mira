@@ -209,33 +209,32 @@ function seedGrasses(stalks: number, height: number, stalkCol: number, plumeCol:
 }
 
 /**
- * Night life: one point of light, two crossed diamonds 10 cm across, 30 cm up. The `sway` of 3 on
- * every vertex marks it for the shader as a mote: it drifts, twinkles and shows only at
- * night. It takes the plant's tint as its colour.
+ * Night life: one point of light. The shape is only a unit quad for the firefly material
+ * (fireflies.ts) to turn to the camera and size; where it flies, how it blinks and its soft
+ * round edge are all the material's. It takes the plant's tint as its colour.
  */
-export function motes(size = 0.05): THREE.BufferGeometry {
-  const b = new Builder(0.01)
-  const w = C(0xffffff)
-  const y = 0.3, s = size
-  for (const [ax, az] of [[1, 0], [0, 1]]) {
-    // A diamond, not a square: up close a square reads as a scrap of paper.
-    const p = [[0, y - s, 0], [ax * s, y, az * s], [0, y + s, 0], [-ax * s, y, -az * s]]
-    b.tri(p[0], p[1], p[2], [w, w, w], [3, 3, 3], 1, [1, 1, 1])
-    b.tri(p[0], p[2], p[3], [w, w, w], [3, 3, 3], 1, [1, 1, 1])
-  }
-  return b.build()
+export function motes(): THREE.BufferGeometry {
+  const plane = new THREE.PlaneGeometry(1, 1)
+  const quad = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
+  plane.dispose()
+  // An unlit point needs no normal: one vertex buffer fewer.
+  quad.deleteAttribute('normal')
+  return quad
 }
 
 /**
  * A layer of night life. `chance(c)` is how likely a cell holds a mote, given its ground;
- * `colours` are picked per mote, the last one rare.
+ * `colours` are picked per mote, the last one rare. `ember` makes them sparks off hot ground,
+ * not fireflies: they rise and cool instead of wandering and blinking (fireflies.ts reads
+ * the mark from the plant's lean, which a point of light has no other use for).
  */
-function nightLife(chance: (c: Ground) => number, colours: number[]): LayerSpec {
+function nightLife(chance: (c: Ground) => number, colours: number[], ember = false): LayerSpec {
   return {
     n: 80, spacing: 1.6, motes: true, geometry: motes(),
     grow(c, h, out) {
       if (unit(h, 22) > chance(c)) return
       out.scale = 0.6 + 1.1 * unit(h, 2)
+      out.lx = ember ? 1 : 0
       const rare = unit(h, 4) < 0.06
       setTint(out, rare ? colours[colours.length - 1] : colours[(h >>> 14) % (colours.length - 1)], 0.2, h)
     },
@@ -765,7 +764,8 @@ function alpineLayers(treeLine: number): LayerSpec[] {
       },
     },
     // Fireflies along the rivers and pools, below the tree line.
-    nightLife((c) => (c.y > treeLine ? 0 : 0.02 + 0.28 * smooth(0.3, 1, c.flow)), [0xffe08a, 0xfff0b0, 0xc8ff8a]),
+    // Across the open meadow, thicker toward water. Only a share is lit at any moment.
+    nightLife((c) => (c.y > treeLine ? 0 : 0.15 + 0.2 * smooth(0.3, 1, c.flow)), [0xffe08a, 0xfff0b0, 0xc8ff8a]),
   ]
 }
 
@@ -873,7 +873,8 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
       },
     },
     // Spores rising off the growth, thickest along the lava, in the plants' own colours.
-    nightLife((c) => (c.rock > 0.9 && c.flow < 0.3 ? 0 : 0.03 + 0.35 * c.flow + 0.1 * smooth(0.6, 0.8, c.patch)), [...palette, CYAN]),
+    // Embers off the hot ground, not fireflies: half as many as the spores they replace.
+    nightLife((c) => (c.rock > 0.9 && c.flow < 0.3 ? 0 : 0.5 * (0.03 + 0.35 * c.flow + 0.1 * smooth(0.6, 0.8, c.patch))), [...palette, CYAN], true),
   ]
 }
 
@@ -914,7 +915,8 @@ function archipelagoLayers(): LayerSpec[] {
       },
     },
     // A few fireflies inland, away from the salt.
-    nightLife((c) => 0.07 * smooth(0.45, 0.75, c.region) * (1 - c.flow), [0xffe08a, 0xfff0b0, 0xc8ff8a]),
+    // Sea-green, with a rare gold one: the Alpine meadows keep gold for themselves.
+    nightLife((c) => (0.03 + 0.14 * smooth(0.45, 0.75, c.region)) * (1 - c.flow), [0x8affd8, 0xb0fff0, 0xffe08a]),
   ]
 }
 
