@@ -31,6 +31,49 @@ const dive = (deep: number, rise: number): Phase[] => [
 ]
 
 describe('exit splash', () => {
+  for (const treatment of [1, 2, 3]) {
+    it(`treatment ${treatment} sheds across the crossing and stops when no more hull emerges`, () => {
+      const sim = new SpraySim(sprayCapacity(0), flat)
+      sim.treatment = treatment
+      const shape = { ball: 5, height: 10, under: 8 }
+      const xyz = new Float32Array(sim.cap.droplets * 4), velocity = xyz.slice(), appearance = xyz.slice()
+      const seeds = new Set<number>()
+      const advance = () => {
+        sim.step(DT)
+        sim.vehicle('ball', 0, 0, 0, 0, 10, 0, 1, DT, 1, shape)
+        const count = sim.packDroplets(xyz, velocity, appearance)
+        for (let i = 0; i < count; i++) seeds.add(appearance[4 * i])
+      }
+      advance()
+      let emittingFrames = 0
+      for (let frame = 1; frame <= 30; frame++) {
+        shape.under = -frame * 10 * DT
+        const before = seeds.size
+        advance()
+        if (seeds.size > before) emittingFrames++
+      }
+      expect(sim.exits).toBe(1)
+      expect(emittingFrames).toBeGreaterThan(1)
+      const before = seeds.size
+      for (let frame = 0; frame < 60; frame++) advance()
+      expect(seeds.size).toBe(before)
+    })
+  }
+  it('keeps the surface wake for ordinary travel and replaces it during a breach', () => {
+    const sim = new SpraySim(sprayCapacity(2), flat)
+    sim.treatment = 2
+    const send = (under: number, rise: number) => {
+      sim.step(DT)
+      sim.vehicle('ball', 0, 0, 0, 4, rise, 0, 1, DT, 1, { ball: 3, height: 6, under })
+      return sim.breachReplacesWake
+    }
+    expect(send(-5, 0)).toBe(false)
+    expect(send(1, 3)).toBe(true)
+    expect(send(-1, 3)).toBe(true)
+    expect(send(-4, 3)).toBe(true)
+    expect(send(-5, 0)).toBe(false)
+  })
+
   for (const [name, shape] of [['hull', { ball: 0 }], ['ball', { ball: 1 }]] as const) {
     it(`a ${name} entering and leaving splashes once each way`, () => {
       const sim = new SpraySim(sprayCapacity(2), flat)
