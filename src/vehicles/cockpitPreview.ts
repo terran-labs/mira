@@ -10,6 +10,9 @@
  *  1. Canopy bow: one continuous arch overhead and a slim dash below.
  *  2. Wraparound cowl: a low smooth coaming round the front, no pillars anywhere.
  *  3. Floating strip: a small instrument strip under uninterrupted glass.
+ *  4. Bonnet and rail: today's bonnet kept, which is the buggy's face from the seat, with a
+ *     slim dash rail round its near edge. Nothing of the buggy is hidden and nothing is
+ *     added above the bonnet. The first three threw the bonnet away and read as black slabs.
  *
  * Everything is swept or lofted from curves with one normal a vertex, so no facet or seam
  * shows at arm's length, and nothing stands above about 17 degrees below the eye line ahead,
@@ -19,8 +22,8 @@ import * as THREE from 'three/webgpu'
 import { defineParam, params } from '../../shared/params'
 
 export const cockpitTreatment = defineParam({
-  id: 'vehicle.cockpitTreatment', label: 'Buggy cockpit (preview): 0 shipped, 1 canopy bow, 2 wraparound cowl, 3 floating strip',
-  group: 'Vehicle looks', scope: 'client', default: 0, min: 0, max: 3, step: 1,
+  id: 'vehicle.cockpitTreatment', label: 'Buggy cockpit (preview): 0 shipped, 1 canopy bow, 2 wraparound cowl, 3 floating strip, 4 bonnet and rail',
+  group: 'Vehicle looks', scope: 'client', default: 0, min: 0, max: 4, step: 1,
 })
 
 // The accent is unlit, so it is kept dim: at night the exposure is raised several times over.
@@ -89,6 +92,20 @@ export function cockpitParts(treatment: number): { shell: THREE.BufferGeometry[]
       const fade = ease((1.5 - Math.abs(a)) / 0.6), th = Math.PI * 2 * v
       return [1.02 + 0.002 * fade * Math.cos(th), -0.56 + 0.002 * fade * Math.sin(th)]
     }))
+  } else if (treatment === 4) {
+    // A rail round the near edge of the bonnet, where the hull's dark tub lip shows today:
+    // a slim rounded blade, close under the sightline's foot, thinning to a round nose behind
+    // each shoulder. Low enough that it lies wholly below the bonnet's far edge.
+    shell.push(sweep(-1.45, 1.45, 96, 14, (v, a) => {
+      const end = Math.min(1, Math.max(0, (1.45 - Math.abs(a)) / 0.18)), cap = Math.sqrt(1 - (1 - end) ** 2), th = Math.PI * 2 * v
+      // Nearer the eye than the bonnet's own lip, or the bonnet hides it: at 0.66 m out it lay under the hull.
+      return [0.4 + 0.03 * cap * Math.cos(th), -0.262 + 0.013 * cap * Math.sin(th)]
+    }))
+    // The teal line the buggy already wears, along the rail's top edge ahead.
+    accent.push(sweep(-0.7, 0.7, 64, 6, (v, a) => {
+      const end = Math.min(1, Math.max(0, (0.7 - Math.abs(a)) / 0.1)), th = Math.PI * 2 * v
+      return [0.402 + 0.002 * end * Math.cos(th), -0.248 + 0.002 * end * Math.sin(th)]
+    }))
   }
   return { shell, accent }
 }
@@ -113,8 +130,10 @@ export class CockpitPreview {
       this.seat.getWorldPosition(this.eye).distanceTo(camera.position) < 0.6
     if (!riding) { this.restore(); return }
     if (this.built !== treatment) this.build(treatment)
+    // The bonnet treatment keeps the whole buggy in view and only adds to it.
+    if (treatment === 4) { for (const [object, wasVisible] of this.hidden) object.visible = wasVisible; this.hidden.clear() }
     // Every frame: the vehicle shows its own body again each update, and its model can load late.
-    for (const child of this.vehicle.children) {
+    else for (const child of this.vehicle.children) {
       if (child === this.group || child === this.seat || !child.visible) continue
       if (!this.hidden.has(child)) this.hidden.set(child, true)
       child.visible = false
