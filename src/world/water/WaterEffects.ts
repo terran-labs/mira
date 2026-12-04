@@ -173,7 +173,7 @@ export class WaterEffects implements System {
         const hover=v.kind==='hovercraft'&&!v.zorbed,jet=v.kind==='jet'&&!v.zorbed
         this.shape.air=hover?'cushion':jet?'downwash':null
         this.shape.near=(hover?1-clearance/HOVER_REACH:jet?1-clearance/JET_REACH:0)*presence
-        this.shape.beam=hover?1.6:1.2
+        this.shape.beam=hover?1.6:1.2 + (v.object.userData?.repulsorLoad ?? 0) * .5
         this.shape.mass=v.body.mass()
         const fraction=submergedFraction(bottom,top,surface)*presence
         let id=this.ids.get(v);if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}

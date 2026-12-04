@@ -2,7 +2,9 @@ import { holdGain } from './holdGain'
 import { kRate } from './kRate'
 import { dirtVolume, engineIdle, engineRange, engineVolume, slipVolume, windVolume } from './params'
 
-export interface MotionAudio { speed: number; throttle: number; airborne: boolean; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
+export function repulsorHumGain(load = 0): number { return load * .27 * engineVolume.value }
+
+export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; speed: number; throttle: number; airborne: boolean; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
 export const unit = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
 const throttleLoad = (m: Pick<MotionAudio, 'kind' | 'throttle'>) =>
   m.kind === 'jet' ? unit(m.throttle) : unit(Math.abs(m.throttle))
@@ -202,12 +204,15 @@ export class Engine {
     const motor=motorLevel(motion)*level
     const smooth=(param:AudioParam,value:number,time=.12)=>param.setTargetAtTime(value,now,time)
     this.oscillators.forEach((o,i)=>smooth(o.frequency,p.pitch*(i?2.003:1),.18))
-    smooth(this.filter.frequency,p.cutoff);smooth(this.tone.gain,m.engine*p.tone*motor);smooth(this.roar.gain,m.engine*p.roar*motor)
+    const engagement = (motion.repulsorBurst ?? 0) * engineVolume.value
+    smooth(this.filter.frequency,p.cutoff);smooth(this.tone.gain,m.engine*p.tone*motor)
+    smooth(this.roar.gain,(m.engine*p.roar + engagement)*motor,engagement > 0 ? .025 : .12)
     const ground=m.dirt*(motion.kind==='tank'?1.35:1)*level
     smooth(this.dirt.gain,ground);smooth(this.pulse.frequency,p.pulse);smooth(this.pulseDepth.gain,ground*p.depth*motor)
     smooth(this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)/55)*400)
     smooth(this.wind.gain,m.wind*level,.3)
-    smooth(this.field.gain,motion.wings&&motion.kind!=='jet'?.025*level:0,.2)
+    const hum = repulsorHumGain(motion.repulsorLoad)
+    smooth(this.field.gain,(motion.kind === 'jet' ? hum : motion.wings ? .025 : 0)*level,motion.kind === 'jet' ? .06 : .2)
     // Tyre scrub, on its own slider. Soft onset and release (0.12 s and 0.25 s) so it never clicks or whistles on and off.
     this.slide=followSlide(this.slide,motion.airborne?0:motion.slide??0,this.slideAt<0?0:now-this.slideAt);this.slideAt=now
     const scrub=slipVoice({...motion,slide:this.slide}),scrubLevel=scrubGain(scrub.level)*level
