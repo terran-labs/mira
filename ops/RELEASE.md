@@ -41,7 +41,10 @@ never change).
    beta's record). Production is
    not touched and no production tag is made. The Orchestrator tells the Foreman the version and
    the frozen id; the Foreman tells the owner.
-2. **Promote.** Only when the Foreman relays the owner's approval of that version in their own
+2. **Promote.** Before asking for the owner's words, the coordinator runs
+   `node tools/living-docs.mjs report` and reads each listed living document against the code
+   (`AGENTS.md`, Living documents), updating it or stating that nothing it says has changed.
+   Then, only when the Foreman relays the owner's approval of that version in their own
    words: `tools/ship.sh <n> "note" --promote <frozen-id> --approved <version> --approval "<the
    owner's words>"` (gap and load gate, no dry run, no build). release.sh refuses unless the
    version named is the version inside that frozen copy, the copy shipped as a beta, and
