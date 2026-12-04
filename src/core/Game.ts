@@ -847,6 +847,7 @@ export class Game {
   manualQualityFallbacks = 0
 
   private manualVehicleLevels = new WeakMap<object, number>()
+  private incompleteEntryLevel?: QualityLevel
 
   private rememberVehicleLevel(level: QualityLevel): void {
     const actor = this.scene.userData.playerVehicleCache?.active
@@ -857,6 +858,9 @@ export class Game {
   }
 
   manualQualityReady(level: QualityLevel): boolean {
+    // Drawing the active vehicle after a timed-out entry says nothing about the
+    // parked fleet. Prepare this preset under the veil when the player selects it.
+    if (level === this.incompleteEntryLevel) return false
     const current = this.quality.getQualityState()
     if (Object.keys(current.overrides).length) return false
     if (level === current.level && current.rung === 0) return true
@@ -900,6 +904,7 @@ export class Game {
         await frame() // Let normal system updates adopt the new geometry and effects.
         stop.signal.throwIfAborted()
         await this.warmVisibleQuality(stop.signal, progress, prepareGlass)
+        if (this.quality.governor.level === this.incompleteEntryLevel) this.incompleteEntryLevel = undefined
       }
       // MANUAL_PREPARE_SOFT_MS is a point to tell the player it is taking a while, not a cut-off:
       // stopping the warm there lowered the veil with looks unbuilt, to compile in view. The veil
@@ -1019,6 +1024,7 @@ export class Game {
    */
   async precompile(progress?: (label: string) => void): Promise<void> {
     this.entryQualityLevel = this.quality?.governor.level
+    this.incompleteEntryLevel = this.entryQualityLevel
     const start = performance.now()
     const stop = new AbortController()
     const limit = 15_000
@@ -1030,7 +1036,7 @@ export class Game {
       } else if (!result.ok) {
         recordEntryWarmIssue(result.reason === 'timeout' || performance.now() >= deadline ? 'Entry warm-up timed out' : 'Entry warm-up failed')
         if (result.reason === 'rejected') console.warn('Covered entry warm-up failed', result.error)
-      }
+      } else this.incompleteEntryLevel = undefined
     } finally {
       // A skin load or frame callback may settle after the overlay has gone.
       stop.abort()
