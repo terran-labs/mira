@@ -15,10 +15,10 @@
  *   3 Table stand   broad low table caps, tiered, a place to drive under.
  *
  * Drawing: one instanced mesh for each shape a grotto uses (the grown ones in full detail,
- * the young in a light one), hidden beyond the draw distance, all with the one material; and
- * one instanced mesh of soft dark blots on the ground under the caps, which stands in for the
- * shadow they do not cast. The blots are transparent, so each is registered with the water's
- * draw order. The big stems have a capsule each to drive into; the young are driven through.
+ * the young in a light one), hidden beyond the draw distance, all with the one material.
+ * They cast no shadow (see `rebuild`); a stalk meets the ground with a buried skirt, darker
+ * toward its foot. Nothing here is transparent, so there is nothing to register with the
+ * water's draw order. The big stems have a capsule each to drive into; the young are driven through.
  */
 import * as THREE from 'three/webgpu'
 import {
@@ -34,7 +34,6 @@ import { retire } from '../../core/retire'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
-import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
 import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_VARIANTS, buildGrottoShroom } from './grottoShapes'
@@ -59,6 +58,9 @@ const GILLS = 72
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 const fall = (lo: number, hi: number, x: N): N => float(1).sub(smoothstep(lo, hi, x))
+
+/** Metres a grotto's middle keeps from each thing that has its own ground. */
+export const GROTTO_CLEAR = { architectures: 110, arches: 70, caves: 70, spawns: 70, routeAnchors: 50, monument: 90, road: 16 } as const
 
 export interface GrottoPlant { x: number; y: number; z: number; scale: number; yaw: number; variant: number; tone: number }
 export interface GrottoSite { x: number; z: number; plants: GrottoPlant[] }
@@ -106,7 +108,8 @@ export function buildGrottoLayout(
     // spring caves, and the pads players arrive on.
     const near = (list: readonly { x: number; z: number }[] | undefined, by: number): boolean =>
       !!list?.some(o => Math.hypot(wrap(x - o.x), wrap(z - o.z)) < by)
-    if (near(data.architectures, 110) || near(data.arches, 70) || near(data.caves, 70) || near(data.layout.spawns, 70) || near(data.layout.routeAnchors, 50)) continue
+    if (near(data.architectures, GROTTO_CLEAR.architectures) || near(data.arches, GROTTO_CLEAR.arches) || near(data.caves, GROTTO_CLEAR.caves)
+      || near(data.layout.spawns, GROTTO_CLEAR.spawns) || near(data.layout.routeAnchors, GROTTO_CLEAR.routeAnchors)) continue
     if (sites.some(s => Math.hypot(wrap(x - s.x), wrap(z - s.z)) < 140)) continue
     const plants: GrottoPlant[] = []
     const put = (px: number, pz: number, scale: number, n: number): void => {
@@ -149,8 +152,6 @@ interface Stand { mesh: THREE.InstancedMesh; x: number; z: number; young: boolea
 export class Grottos implements System {
   private readonly group = new THREE.Group()
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.02 })
-  private readonly blotMaterial = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
-  private blots: THREE.Mesh[] = []
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private stands: Stand[] = []
   private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number }[] = []
@@ -197,7 +198,9 @@ export class Grottos implements System {
     // it is lit by day.
     const out = zone.sub(1).clamp(0, 1)
     const under = float(1).sub(smoothstep(-0.3, 0.25, normalWorld.y))
-    const wavy = turns.add(sin(out.mul(2.2).add(turns.mul(Math.PI * 2 * 2))).mul(0.0022)).add(grain.mul(0.002))
+    // The waviness is a field over the cap's own plane, a pixel at a time: tied to the
+    // distance out, which the vertices carry, it bent at every ring and drew chevrons at the rim.
+    const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006))
     const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS))))
     const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
     const gills = smoothstep(0.3, 0.95, mix(fine, max(fine, forked.mul(0.85)), smoothstep(0.45, 0.75, out)))
@@ -205,17 +208,17 @@ export class Grottos implements System {
     const clock = float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2)
     const breath = sin(time.mul(0.42).add(clock)).mul(0.14).add(0.86)
     const underside = smoothstep(0.75, 1.05, zone).mul(fall(2.0, 2.35, zone)).mul(under)
-    const gillLight = underside.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))))).mul(breath)
+    const gillLight = underside.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out)))).mul(breath)
     const rimLight = onRim.mul(0.012)
     const domeLight = onDome.mul(float(0.012).add(attribute('surf', 'vec2').x.mul(0.07)))
     const stalkLight = fall(0.9, 1.0, zone).mul(zone).mul(zone).mul(0.12)
-    this.material.emissiveNode = attribute('color', 'vec3').mul(gillLight.add(rimLight).add(domeLight).add(stalkLight))
+    // The light is the gill's own colour, paled and warmed toward ember: a saturated palette
+    // (Mire's lime) lit at full strength reads as a lamp.
+    const hue = attribute('color', 'vec3')
+    const ember = mix(hue, vec3(hue.x.add(hue.y).add(hue.z).div(3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
+    this.material.emissiveNode = ember.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight))
       .mul(nightVisNode).mul(uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, grottoGlow.value))))
 
-    // The blot under a cap: darkest in the middle, gone at the edge. Unlit, drawn over the ground.
-    this.blotMaterial.colorNode = vec3(0.012, 0.02, 0.014)
-    this.blotMaterial.opacityNode = attribute('shade', 'float').mul(0.55)
-    applyCurve(this.blotMaterial)
     applyCurve(this.material)
     scene.add(this.group)
     this.rebuild()
@@ -237,8 +240,6 @@ export class Grottos implements System {
     this.colliders = []
     for (const s of this.stands) { this.group.remove(s.mesh); s.mesh.dispose(); retire(s.mesh) }
     this.stands = []
-    for (const b of this.blots) { unregisterAcrossWater(b); this.group.remove(b); b.geometry.dispose(); retire(b) }
-    this.blots = []
     this.sites = []
     this.count = 0
     this.inView = 0
@@ -280,8 +281,7 @@ export class Grottos implements System {
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
         mesh.frustumCulled = false
         // No cast shadow, as the reef has none: each shadow pass is a pipeline of its own, built
-        // the first time a grotto is seen and again when the moon takes over from the sun. The
-        // blots below stand in for it.
+        // the first time a grotto is seen and again when the moon takes over from the sun.
         mesh.castShadow = false
         mesh.receiveShadow = true
         mesh.matrixAutoUpdate = false
@@ -291,48 +291,6 @@ export class Grottos implements System {
         this.group.add(mesh)
         this.stands.push({ mesh, x: site.x, z: site.z, young, full: list.length })
       }
-      // A blot on the ground under every cap, lying on the slope, as wide as the cap.
-      // The ground's shade under the caps: one sheet a grotto, laid on the ground point by
-      // point so it follows every rise (a flat disc this wide sinks into the turf), darkest
-      // under each cap and gone a cap's width out. The mesh stands at the grotto's own height:
-      // the water's draw order sorts a transparent mesh by where it is, and one left at
-      // height 0 is taken for something under the sea.
-      const ground = this.sampler.heightAt(site.x, site.z)
-      let span = 0
-      for (const pl of site.plants) span = Math.max(span, Math.hypot(pl.x - site.x, pl.z - site.z) + GROTTO_BUILD[style].cap * pl.scale * 1.4)
-      const cells = Math.max(8, Math.min(40, Math.round(span * 2 / 0.9)))
-      const at: number[] = [], shade: number[] = [], index: number[] = []
-      for (let iz = 0; iz <= cells; iz++) for (let ix = 0; ix <= cells; ix++) {
-        const x = site.x + (ix / cells * 2 - 1) * span, z = site.z + (iz / cells * 2 - 1) * span
-        at.push(x - site.x, this.sampler.heightAt(x, z) + 0.07 - ground, z - site.z)
-        let dark = 0
-        for (const pl of site.plants) {
-          const r = GROTTO_BUILD[style].cap * pl.scale * 1.25, k = Math.max(0, 1 - Math.hypot(x - pl.x, z - pl.z) / r)
-          // Deeper under a bigger cap, which stands further from the light.
-          dark = Math.max(dark, k * k * (3 - 2 * k) * Math.min(1, 0.45 + 0.2 * pl.scale))
-        }
-        shade.push(dark)
-      }
-      for (let iz = 0; iz < cells; iz++) for (let ix = 0; ix < cells; ix++) {
-        const a = iz * (cells + 1) + ix, c = a + cells + 1
-        index.push(a, c, a + 1, a + 1, c, c + 1)
-      }
-      const sheet = new THREE.BufferGeometry()
-      sheet.setAttribute('position', new THREE.Float32BufferAttribute(at, 3))
-      sheet.setAttribute('shade', new THREE.Float32BufferAttribute(shade, 1))
-      sheet.setIndex(index)
-      sheet.computeVertexNormals()
-      const blot = new THREE.Mesh(sheet, this.blotMaterial)
-      blot.frustumCulled = false
-      blot.castShadow = false
-      blot.receiveShadow = false
-      blot.matrixAutoUpdate = false
-      blot.name = 'grotto-blots'
-      blot.position.set(site.x, ground, site.z)
-      blot.updateMatrix()
-      registerAcrossWater(blot, 'auto')
-      this.group.add(blot)
-      this.blots.push(blot)
       // A capsule up each big stem, a little slimmer than it is drawn so a wheel brushes past.
       for (const pl of site.plants) {
         if (pl.scale < SOLID_SCALE) continue
@@ -349,10 +307,9 @@ export class Grottos implements System {
     this.update()
   }
 
-  /** One mesh of each material, so entering a world with grottos builds both under the veil. */
+  /** One mesh of the one material, so entering a world with grottos builds it under the veil. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.stands.length) yield this.stands[0].mesh
-    if (this.blots.length) yield this.blots[0]
   }
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
@@ -387,15 +344,6 @@ export class Grottos implements System {
       s.mesh.visible = Math.hypot(x - c.x, z - c.z) < this.drawDistance && !overHorizon(x, z, 14, this.sampler.heightAt(s.x, s.z) + 12)
       if (s.mesh.visible) { count += s.mesh.count; inView++ }
     }
-    // A stand's blots go where its mushrooms go.
-    for (let i = 0, k = 0; i < this.blots.length; i++) {
-      const b = this.blots[i], site = this.sites[i]
-      while (k < this.stands.length && (this.stands[k].x !== site.x || this.stands[k].z !== site.z)) k++
-      const lead = this.stands[k]
-      if (!lead) continue
-      b.visible = lead.mesh.visible
-      if (b.position.x !== lead.mesh.position.x || b.position.z !== lead.mesh.position.z) { b.position.set(lead.mesh.position.x, b.position.y, lead.mesh.position.z); b.updateMatrix() }
-    }
     this.count = count
     this.inView = inView
   }
@@ -405,7 +353,6 @@ export class Grottos implements System {
     for (const g of this.geometries.values()) g.dispose()
     this.geometries.clear()
     this.material.dispose()
-    this.blotMaterial.dispose()
     this.scene.remove(this.group)
   }
 }

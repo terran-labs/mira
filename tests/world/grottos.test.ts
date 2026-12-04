@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
-import { Grottos, buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
+import { GROTTO_CLEAR, Grottos, buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
 import { GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom } from '../../src/world/terrain/grottoShapes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -44,6 +44,20 @@ describe('mushroom grottos on land (#37)', () => {
             expect(w.wet(p.x, p.z)).toBe(false)
             expect(Number.isFinite(p.x + p.y + p.z + p.scale + p.yaw)).toBe(true)
             expect(p.y).toBeCloseTo(w.heightAt(p.x, p.z), 5)
+          }
+        }
+      }
+      // Bug this catches: a grotto grown through a ramp, an arch, a cave mouth or the pad a player arrives on.
+      const wrap = (d: number): number => d - w.data.size * Math.round(d / w.data.size)
+      const things: [string, readonly { x: number; z: number }[] | undefined, number][] = [
+        ['ramp or monolith', w.data.architectures, GROTTO_CLEAR.architectures], ['arch', w.data.arches, GROTTO_CLEAR.arches],
+        ['spring cave', w.data.caves, GROTTO_CLEAR.caves], ['spawn pad', w.data.layout.spawns, GROTTO_CLEAR.spawns],
+        ['route anchor', w.data.layout.routeAnchors, GROTTO_CLEAR.routeAnchors],
+      ]
+      for (let treatment = 1; treatment <= 3; treatment++) for (const density of [0.5, 1]) {
+        for (const site of buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, treatment, 0, density)) {
+          for (const [name, list, clear] of things) for (const o of list ?? []) {
+            expect(Math.hypot(wrap(site.x - o.x), wrap(site.z - o.z)), `${biome} ${treatment}: clear of a ${name}`).toBeGreaterThanOrEqual(clear)
           }
         }
       }

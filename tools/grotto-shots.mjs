@@ -2,14 +2,15 @@
  * Mushroom grotto captures (#37): a grotto on each of three worlds, with the buggy beside it
  * for scale, by day, at dusk and at night. A capture for review, not a check.
  *
- *   tools/heavy.sh node tools/grotto-shots.mjs http://127.0.0.1:5631/ /tmp/out <treatment 1..3> [frames,stats,builds] [--phone|--desktop] [--worlds=swamp,archipelago,alpine]
+ *   tools/heavy.sh node tools/grotto-shots.mjs http://127.0.0.1:5631/ /tmp/out <treatment 1..3> [frames,stats,builds,drive] [--phone|--desktop] [--worlds=swamp,archipelago,alpine]
  *
  * `frames`: per world, a wide view by day, dusk and night and a close view under the caps at
  * night; 1440x900 and 390x844 by default. `stats` (first world, desktop): mushrooms and
  * stands drawn at each graphics level, and the draw calls and triangles the grottos add.
  * `builds` (desktop): shader modules and pipelines built on entering the first world with
  * grottos off and with them on, and when dusk arrives with a grotto in view. Writes
- * report-<size>.json beside the PNGs.
+ * report-<size>.json beside the PNGs. `drive` (desktop, elder grove): the buggy driven into the
+ * tallest stem and under its cap, with what it did.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -150,6 +151,55 @@ try {
         console.log(`stats ${worlds[0]} ${JSON.stringify(row)}`)
       }
       report.stats = rows
+      await page.close()
+    }
+
+    if (wants.includes('drive') && !phone) {
+      // A real drive: the buggy held at 12 m/s straight at the tallest stem, then along a line
+      // under its cap that clears the stem. Each step checks every number is finite.
+      const { page, errors } = await open(worlds[0], treatment)
+      const runs = []
+      for (const [label, aside] of [['into-stem', 0], ['under-cap', 0.55]]) {
+        const result = await page.evaluate(({ aside }) => new Promise(done => {
+          const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor
+          const plants = t.grottos.layout().flatMap(site => site.plants)
+          const tall = plants.reduce((a, b) => (b.scale > a.scale ? b : a))
+          // The cap is 1.6 m in radius a metre of scale for the elder grove; the stem 0.3.
+          const capR = 1.6 * tall.scale, stemR = 0.3 * tall.scale
+          const a = 0.7, off = aside * capR
+          // A line past the stem, `off` metres to one side of its middle.
+          const dx = Math.cos(a), dz = Math.sin(a), px = -dz, pz = dx
+          const from = { x: tall.x - dx * 26 + px * off, z: tall.z - dz * 26 + pz * off }
+          s.player.teleport(new V(from.x, t.heightAt(from.x, from.z) + 1, from.z), Math.atan2(-dx, -dz))
+          const side = { x: tall.x + px * 16 - dx * 6, z: tall.z + pz * 16 - dz * 6 }
+          s.camera.setCinematicPose(new V(side.x, t.heightAt(side.x, side.z) + 4, side.z), new V(tall.x, tall.y + 3, tall.z), 60)
+          const input = s.game.input.external
+          delete input.brakes; input.x = 0
+          let nearest = Infinity, furthest = -Infinity, finite = true, fastest = 0, steps = 0
+          const startTick = s.game.tick
+          const timer = setInterval(() => {
+            const p = s.player.body.translation(), v = s.player.body.linvel(), r = s.player.body.rotation()
+            finite = finite && [p.x, p.y, p.z, v.x, v.y, v.z, r.x, r.y, r.z, r.w].every(Number.isFinite)
+            const speed = Math.hypot(v.x, v.z)
+            fastest = Math.max(fastest, speed)
+            input.y = Math.max(0, Math.min(1, (12 - speed) * 0.6))
+            nearest = Math.min(nearest, Math.hypot(p.x - tall.x, p.z - tall.z))
+            furthest = Math.max(furthest, (p.x - from.x) * dx + (p.z - from.z) * dz)
+            steps++
+            if (s.game.tick - startTick > 420) {
+              clearInterval(timer)
+              input.y = 0; input.brakes = true
+              done({ scale: +tall.scale.toFixed(2), stemRadius: +stemR.toFixed(2), capRadius: +capR.toFixed(2), lineAside: +off.toFixed(2), nearestToStemMiddle: +nearest.toFixed(2), wentAlong: +furthest.toFixed(1), stemAt: 26, fastest: +fastest.toFixed(1), finite, endSpeed: +speed.toFixed(1), endHeightOverGround: +(p.y - t.heightAt(p.x, p.z)).toFixed(2), samples: steps })
+            }
+          }, 8)
+        }), { aside })
+        const path = `${out}/drive-${size}-${label}.png`
+        await page.screenshot({ path })
+        runs.push({ label, ...result, frame: path })
+        console.log(`drive ${worlds[0]} ${label} ${JSON.stringify(result)}`)
+      }
+      report.drive = { runs, errors: errors.slice(0, 8) }
+      for (const e of errors.slice(0, 8)) console.log(`  ${e.slice(0, 300)}`)
       await page.close()
     }
 
