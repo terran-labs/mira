@@ -365,4 +365,24 @@ the registry (`shared/params.ts`). Commit only when asked.
 
 ## Release state at the close of this thread
 
-(Filled in when the beta goes out or the attempt stops.)
+- `perf/fold-frame-rate` (head `4b7bb586`) merged to main on the integration host as
+  `c180b5bc` (PR #268, merged 4 December 2026 07:37 local when the ship pushed main), tag
+  `m-perf-fold-1-r1`. Ship 3049 (`tools/ship.sh 3049 "Performance tuning: ..." --beta`) ran
+  07:23 to 07:37: gap OK, dry run OK, load gate passed at 3.33, frozen as
+  `20261204-073215-c180b5bc`, deployed to `https://beta.mira.cc/` as **v26.12.409**
+  (`release-notes/betas.tsv`). The deploy reset any occupied beta rooms. Production
+  (`https://mira.cc/`) remains on v26.12.304; promoting needs the owner's words for that version.
+- Another lane landed `61b34df3` (play-test preview service) on main minutes later; the
+  record commit for the beta sits on top of it.
+- Validation behind the merge: `npx tsc --noEmit` 0; `npx vitest run` 468 files, 3812 passed,
+  1 skipped, 109 s; `node tools/release-notes.mjs check v26.12.409` passes.
+- The Android APK was rebuilt from `4b7bb586` (`tools/android-webview/build.sh`, 60 MB,
+  debug-signed) and installed on the Fold8. Verified over the WebView debugging port: the page
+  is the new build, Settings shows the Frame rate cap control (30, 60, 90, Max), the
+  Performance panel select defaults to 60 with nothing persisted, `MiraNative` reports thermal
+  0, headroom 0.80, 120 Hz, and the APK carries the generated adaptive icon. Not verified on
+  the device because the phone locked itself mid-check: the live Thermal (host) row in play
+  (unit-tested) and the launcher's rendering of the icon. Screen captures of the WebGPU
+  surface come back black; use the debugging port (`adb forward tcp:9333
+  localabstract:webview_devtools_remote_<pid>`) or a camera.
+- Nothing else is in flight. The worktree `~/dev/mira-fold-fps` is clean at `4b7bb586`.
