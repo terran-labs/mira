@@ -77,7 +77,7 @@ export function fillDayLengthRow(row: HTMLElement, id: string): () => void {
 
   const setting = () => Number(params.get(id)?.value ?? ORBIT_DEFAULT)
   const orbitDay = () => planetDayLength(currentPlanet().id)
-  const write = (value: number) => params.set(id, value, 'local')
+  const write = (value: number) => params.set(id, value === ORBIT_DEFAULT ? orbitDay() : value, 'local')
   const sync = () => {
     const value = setting(), day = effectiveDayLength(value), orbit = orbitDay(), planet = currentPlanet().label
     if (document.activeElement !== input) input.value = String(dayToPosition(day))

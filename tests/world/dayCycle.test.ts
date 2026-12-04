@@ -28,6 +28,10 @@ beforeEach(() => {
 afterEach(() => { unbind(); setDayClock(() => Date.now() / 1000) })
 
 describe('lunar rotation', () => {
+  it('never puts an automatic solar cycle below the registered play floor', () => {
+    for (const planet of PLANETS) expect(planetDayLength(planet.id)).toBeGreaterThanOrEqual(Number(params.get('sun.dayFloor')!.value))
+  })
+
   it('advances one solar day each time the moon circles its parent', () => {
     const paths = orbitalPaths(PLANETS.map(p => ({ ...p.body!, id: p.id })), true)
     const moon = paths[PLANETS.findIndex(p => p.id === 'moon')]

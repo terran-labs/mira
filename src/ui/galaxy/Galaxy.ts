@@ -136,12 +136,6 @@ const PITCH_LOW = -0.2, PITCH_HIGH = 1.25
  * between the surfaces of worlds on neighbouring orbits; the innermost world's turn per second.
  */
 const PLANET = 0.5, INNER = 1.4, CLEAR = 0.08, RATE = 0.07
-/** Solar time advances in the opposite sense to the parent's orbital longitude. */
-const LUNAR_RATE = RATE * 4.5
-export function lunarSolarPeriod(parentOrbit: number): number {
-  const parentRate = lunarLock.value ? RATE * Math.pow(INNER / parentOrbit, 1.5) : 0
-  return 2 * Math.PI / (LUNAR_RATE + parentRate)
-}
 export const PLANET_SPIN_RATE = 0.07
 
 /**
@@ -370,18 +364,19 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
       const axis: Vec = [Math.cos(shape.node + 1), 0, Math.sin(shape.node + 1)]
       places[moon] = { radius: mr, orbit, reach, parent: index, positionAt(time) {
         const p = positionAt(time)
+        const period = planetDayLength(bodies[moon].id?.split('~')[0] ?? 'moon')
+        const phaseOfOrbit = (time % period) * 2 * Math.PI / period
         if (lunarLock.value) {
           // Solve the Sun-parent-moon triangle in the tilted equatorial plane.
           // Measuring sunlight at the moon includes parallax even on this compact orbit.
           const ct = Math.cos(TILT), st = Math.sin(TILT)
           const z = st * p[1] + ct * p[2]
-          const period = bodies[moon].id ? planetDayLength(bodies[moon].id!) : lunarSolarPeriod(orbit)
-          const phase = Math.PI - (time % period) * 2 * Math.PI / period
+          const phase = Math.PI - phaseOfOrbit
           const angle = Math.atan2(p[0], z) - phase - Math.asin(d * Math.sin(phase) / Math.hypot(p[0], z))
           const dz = d * Math.cos(angle)
           return [p[0] + d * Math.sin(angle), p[1] + st * dz, p[2] + ct * dz]
         }
-        const turn = 0.6 + k * 1.9 + time * LUNAR_RATE
+        const turn = 0.6 + k * 1.9 + phaseOfOrbit
         const offset = turnAbout([Math.cos(turn) * d, 0, Math.sin(turn) * d], axis, tilt)
         return [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]]
       } }

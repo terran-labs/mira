@@ -19,3 +19,8 @@ export const sunDayEpoch = defineParam({ id: 'sun.dayEpoch', label: 'Day clock a
 
 /** Keep a moon's primary meridian facing its parent throughout the orbit. */
 export const lunarLock = defineParam({ id: 'sun.lunarLock', label: 'Tidal locking', group: 'Sun', scope: w, default: false })
+
+/** Compression of physical hours into a playable automatic solar day, in real seconds. */
+export const dayFloor = defineParam({ id: 'sun.dayFloor', label: 'Minimum automatic day (s)', group: 'Sun', scope: w, default: 240, min: 240, max: 900, step: 1 })
+export const dayCompression = defineParam({ id: 'sun.dayCompression', label: 'Seconds per doubling', group: 'Sun', scope: w, default: 90, min: 10, max: 300, step: 1 })
+export const spreadDays = defineParam({ id: 'sun.spreadDays', label: 'Wider planetary day range', group: 'Sun', scope: w, default: true })

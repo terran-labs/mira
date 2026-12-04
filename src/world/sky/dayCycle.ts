@@ -1,9 +1,9 @@
 /** Shared solar time. Older rooms retain the orbital-distance default encoded as -1. */
 import { params, type ParamSource } from '../../../shared/params'
 import { currentPlanet, PLANETS } from '../planets'
-import { lunarSolarPeriod, orbitalPaths, solarDeclination } from '../../ui/galaxy/Galaxy'
+import { orbitalPaths, solarDeclination } from '../../ui/galaxy/Galaxy'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from './skyParams'
-import { lunarLock } from './dayParams'
+import { dayCompression, dayFloor, spreadDays } from './dayParams'
 import { wrapHour } from './skyMath'
 
 /** `sun.dayLength` value meaning "follow the planet's orbit". */
@@ -48,13 +48,39 @@ export function planetOrbit(id: string): number {
   if (index < 0 || !places[index]) { const { inner, outer } = systemOrbits(); return (inner + outer) / 2 }
   return places[index].orbit
 }
-/** A recipe's default day length in seconds. */
-export function planetDayLength(id: string): number {
+/** Model periods for fictional planets, in Earth hours. Equatorial speed scales with
+ * sqrt(bulk density); circumference scales with radius. The reference rocky body takes
+ * one terrestrial day. The satellite uses the Moon's 27.322-day orbital/rotation period. */
+export function rotationHours(id: string): number {
+  const cached = modelHours.get(id)
+  if (cached !== undefined) return cached
   const body = PLANETS.find(p => p.id === id)?.body
-  if (body?.parent) return lunarSolarPeriod(planetOrbit(body.parent))
-  // Fictional formation model: comparable equatorial speeds scaled by sqrt(bulk density).
-  // T = circumference / speed. One reference rocky world turns in five game minutes.
-  return Math.round(300 * (body?.size ?? 1) / Math.sqrt((body?.density ?? 2.7) / 2.7))
+  if (!body) return 24
+  const hours = body.parent ? 27.322 * 24 : 24 * body.size / Math.sqrt((body.density ?? 2.7) / 2.7)
+  modelHours.set(id, hours)
+  return hours
+}
+
+const modelHours = new Map<string, number>()
+let planetRange: { shortest: number; longest: number } | undefined
+function primaryRotationRange() {
+  if (!planetRange) {
+    const hours = PLANETS.filter(p => !p.body?.parent).map(p => rotationHours(p.id))
+    planetRange = { shortest: Math.min(...hours), longest: Math.max(...hours) }
+  }
+  return planetRange
+}
+
+/** Strict compression includes the lunar month. For a more distinct pace on each
+ * primary, spread their log periods across five minutes at the default settings. */
+export function planetDayLength(id: string): number {
+  const hours = rotationHours(id)
+  let weight = Math.log2(1 + hours / 24)
+  if (spreadDays.value && !PLANETS.find(p => p.id === id)?.body?.parent) {
+    const { shortest, longest } = primaryRotationRange()
+    if (longest > shortest) weight = (300 / 90) * Math.max(0, Math.log(hours / shortest)) / Math.log(longest / shortest)
+  }
+  return Math.round(dayFloor.value + dayCompression.value * weight)
 }
 
 /** Seconds per day in effect for a setting on a planet: 0 when the clock is stopped. */
@@ -124,7 +150,7 @@ export function bindDayClock(): () => void {
     } else if (id === sunDayEpoch.def.id) {
       // A local reset puts the anchor back to 0: start the day again from now.
       if (source !== 'remote' && value === 0) anchor(sunTimeOfDay.value, source)
-    } else if (id === sunDayLength.def.id || id === 'terrain.look' || id === lunarLock.def.id) {
+    } else if (id === sunDayLength.def.id || id === 'terrain.look' || id === dayFloor.def.id || id === dayCompression.def.id || id === spreadDays.def.id) {
       const before = length
       const previousRecipe = recipeDay
       recipeDay = planetDayLength(currentPlanet().id)
