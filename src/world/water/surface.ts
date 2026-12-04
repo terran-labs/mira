@@ -33,7 +33,7 @@ import {
 export { CHOP, VISUAL_DETAIL_MAX, visualDetailHeight } from './seaDetail'
 import {
   waterAltitudeBreakup, waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter,
-  waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth, waterSunPath, waterUnderTirAngle, waterUnderWindowOpacity,
+  waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth, waterSunPath, waterUnderTirAngle, waterUnderWindowOpacity, waterUnderWindowSoftness,
 } from './params'
 import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveInverseRadius } from '../curve'
@@ -340,6 +340,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const rippleStrength = uniform(waterRipple.value).setGroup(renderGroup).onRenderUpdate(() => waterRipple.value)
   const altBreakup = uniform(waterAltitudeBreakup.value).setGroup(renderGroup).onRenderUpdate(() => waterAltitudeBreakup.value)
   const underTirCos = uniform(Math.cos((waterUnderTirAngle.value * Math.PI) / 180)).setGroup(renderGroup).onRenderUpdate(() => Math.cos((waterUnderTirAngle.value * Math.PI) / 180))
+  const innerCos = () => Math.cos((waterUnderTirAngle.value - waterUnderWindowSoftness.value) * Math.PI / 180)
+  const underWindowCos = uniform(innerCos()).setGroup(renderGroup).onRenderUpdate(innerCos)
   const underWindowOpacity = uniform(waterUnderWindowOpacity.value).setGroup(renderGroup).onRenderUpdate(() => waterUnderWindowOpacity.value)
   const sunDir = uniform(new THREE.Vector3(0.4, 0.5, 0.7)).setGroup(renderGroup)
   const sunLightCol = uniform(new THREE.Color(1, 1, 1)).setGroup(renderGroup)
@@ -649,7 +651,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const lookUp = normalize(p.sub(cameraPosition))
   const waveNormal = normalize(vec3(sx.negate(), 1, sz.negate()))
   const cosUp = lookUp.dot(waveNormal)
-  const window = smoothstep(underTirCos.sub(0.1), underTirCos.add(0.14), cosUp)
+  const window = smoothstep(underTirCos, underWindowCos, cosUp)
   const edgeGlow = smoothstep(underTirCos.sub(0.2), underTirCos.add(0.02), cosUp).mul(float(1).sub(window))
   const skyBelow = mix(color(0x9fdcf2), color(0xffffff), smoothstep(0.68, 1, cosUp)).mul(1.15)
   const mirror = mix(shallowColour.mul(0.55), deepColour.mul(0.9), smoothstep(-0.2, 0.6, lookUp.y.negate()))
@@ -687,15 +689,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     return sunLightCol.mul(sunPathScalar.mul(sunMax).min(3.5).div(sunMax))
   })()
   material.emissiveNode = below.mul(float(1).sub(fromAbove)).add(sunPathGlow.mul(fromAbove))
-  // Inside Snell's window keep mostly clear near straight up so overhead objects/effects refract clearly
-  // through the surface, fading into underwater fog with distance. Outside it, near-field shallow
-  // grazing rays blend cleanly while far grazing holds full TIR reflection.
+  // The captured hull and sky already took the water column's extinction. Only the
+  // interface contributes here; beyond the critical angle none of the captured sky transmits.
   // The underside only exists for a camera in the water; from above it would be the far sea
   // turning away past the horizon, drawn as a flat slab in front of the sky.
-  const snellOpaque = mix(underWindowOpacity, float(0.84), smoothstep(14, 70, dist))
-  const nearTir = float(1).sub(smoothstep(6, 22, dist)).mul(smoothstep(0.15, 0.45, lookUp.y))
-  const tirOpaque = mix(float(1.0), float(0.86), nearTir)
-  material.opacityNode = mix(mix(tirOpaque, snellOpaque, window).mul(mediumHere(cameraInWaterNode, 1)), surfaceOpacity, fromAbove)
+  material.opacityNode = mix(mix(float(1), underWindowOpacity, window).mul(mediumHere(cameraInWaterNode, 1)), surfaceOpacity, fromAbove)
   // Glassy close up; rougher with distance, where many unresolved facets share a pixel and
   // a mirror would sparkle and alias.
   // Seen from below the surface is not a sky mirror (Snell's window above is the sky): fully
