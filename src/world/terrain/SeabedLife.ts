@@ -800,6 +800,34 @@ export function nearestOnTriangle(p: readonly number[], a: readonly number[], b:
 }
 
 /**
+ * `nearestOnTriangle` for the triangle whose first corner is vertex `t` of `P` (3 floats a
+ * vertex), its weights written to `out`: the same sums, with nothing allocated.
+ */
+function nearestWeights(px: number, py: number, pz: number, P: Float32Array, t: number, out: Float64Array): void {
+  const o = t * 3
+  const ax = P[o], ay = P[o + 1], az = P[o + 2]
+  const abx = P[o + 3] - ax, aby = P[o + 4] - ay, abz = P[o + 5] - az
+  const acx = P[o + 6] - ax, acy = P[o + 7] - ay, acz = P[o + 8] - az
+  const apx = px - ax, apy = py - ay, apz = pz - az
+  const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz
+  if (d1 <= 0 && d2 <= 0) { out[0] = 1; out[1] = 0; out[2] = 0; return }
+  const bpx = apx - abx, bpy = apy - aby, bpz = apz - abz
+  const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz
+  if (d3 >= 0 && d4 <= d3) { out[0] = 0; out[1] = 1; out[2] = 0; return }
+  const vc = d1 * d4 - d3 * d2
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); out[0] = 1 - v; out[1] = v; out[2] = 0; return }
+  const cpx = apx - acx, cpy = apy - acy, cpz = apz - acz
+  const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz
+  if (d6 >= 0 && d5 <= d6) { out[0] = 0; out[1] = 0; out[2] = 1; return }
+  const vb = d5 * d2 - d1 * d6
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); out[0] = 1 - w; out[1] = 0; out[2] = w; return }
+  const va = d3 * d6 - d5 * d4
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); out[0] = 0; out[1] = 1 - w; out[2] = w; return }
+  const k = 1 / (va + vb + vc)
+  out[0] = 1 - vb * k - vc * k; out[1] = vb * k; out[2] = vc * k
+}
+
+/**
  * The full kelp form's way to the plain one (#229): for each of its vertices, what to add to
  * its position, normal and colour so that the full form, drawn with all of it added, is the
  * plain form: the same surface, lit and coloured the same from either side.
@@ -819,41 +847,55 @@ function kelpMorph(full: KelpBuild, plain: KelpBuild): KelpMorph {
   const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3)
   /** The plain form's own winding normal at each full vertex's landing place, for the reversal above. */
   const wind = new Float32Array(n * 3)
-  const at = (arr: Float32Array, i: number): [number, number, number] => [arr[i * 3], arr[i * 3 + 1], arr[i * 3 + 2]]
+  const weights = new Float64Array(3)
   for (const [name, [from, end]] of full.parts) {
     const range = plain.parts.get(name)
     if (!range) throw new Error(`the plain kelp form has no ${name}`)
+    if (name === 'foot') {
+      // The same in both forms, vertex for vertex: nothing to find and nothing to add. (A
+      // third of the search would otherwise be spent here, on the part with the most triangles.)
+      for (let i = from * 3; i < end * 3; i++) { pos[i] = full.pos[i]; nor[i] = full.nor[i] }
+      continue
+    }
+    // No arrays are made in here: this runs once at world start, on the main thread, for
+    // nine thousand vertices.
+    const P = plain.pos, C = plain.col, N = plain.nor
     for (let i = from; i < end; i++) {
-      const p = at(to, i)
-      let best = Infinity, bw: [number, number, number] = [1, 0, 0], bt = range[0]
+      const px = to[i * 3], py = to[i * 3 + 1], pz = to[i * 3 + 2]
+      let best = Infinity, w0 = 1, w1 = 0, w2 = 0, bt = range[0]
       for (let t = range[0]; t < range[1]; t += 3) {
-        const a = at(plain.pos, t), b = at(plain.pos, t + 1), c = at(plain.pos, t + 2)
-        const w = nearestOnTriangle(p, a, b, c)
-        const d = Math.hypot(a[0] * w[0] + b[0] * w[1] + c[0] * w[2] - p[0], a[1] * w[0] + b[1] * w[1] + c[1] * w[2] - p[1], a[2] * w[0] + b[2] * w[1] + c[2] * w[2] - p[2])
-        if (d < best) { best = d; bw = w; bt = t }
+        nearestWeights(px, py, pz, P, t, weights)
+        const o = t * 3
+        const dx = P[o] * weights[0] + P[o + 3] * weights[1] + P[o + 6] * weights[2] - px
+        const dy = P[o + 1] * weights[0] + P[o + 4] * weights[1] + P[o + 7] * weights[2] - py
+        const dz = P[o + 2] * weights[0] + P[o + 5] * weights[1] + P[o + 8] * weights[2] - pz
+        const d = dx * dx + dy * dy + dz * dz
+        if (d < best) { best = d; w0 = weights[0]; w1 = weights[1]; w2 = weights[2]; bt = t }
       }
-      const mix3 = (arr: Float32Array): [number, number, number] => {
-        const a = at(arr, bt), b = at(arr, bt + 1), c = at(arr, bt + 2)
-        return [a[0] * bw[0] + b[0] * bw[1] + c[0] * bw[2], a[1] * bw[0] + b[1] * bw[1] + c[1] * bw[2], a[2] * bw[0] + b[2] * bw[1] + c[2] * bw[2]]
-      }
-      const q = mix3(plain.pos), c = mix3(plain.col), m = mix3(plain.nor), ml = Math.hypot(m[0], m[1], m[2]) || 1
-      const a = at(plain.pos, bt), b = at(plain.pos, bt + 1), d = at(plain.pos, bt + 2)
-      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2]
-      wind[i * 3] = uy * vz - uz * vy; wind[i * 3 + 1] = uz * vx - ux * vz; wind[i * 3 + 2] = ux * vy - uy * vx
+      const o = bt * 3
+      let ml = 0
       for (let j = 0; j < 3; j++) {
-        pos[i * 3 + j] = q[j]
-        nor[i * 3 + j] = m[j] / ml
-        col[i * 3 + j] = c[j] - full.col[i * 3 + j]
+        pos[i * 3 + j] = P[o + j] * w0 + P[o + 3 + j] * w1 + P[o + 6 + j] * w2
+        col[i * 3 + j] = C[o + j] * w0 + C[o + 3 + j] * w1 + C[o + 6 + j] * w2 - full.col[i * 3 + j]
+        const m = N[o + j] * w0 + N[o + 3 + j] * w1 + N[o + 6 + j] * w2
+        nor[i * 3 + j] = m
+        ml += m * m
       }
+      ml = Math.sqrt(ml) || 1
+      for (let j = 0; j < 3; j++) nor[i * 3 + j] /= ml
+      const ux = P[o + 3] - P[o], uy = P[o + 4] - P[o + 1], uz = P[o + 5] - P[o + 2]
+      const vx = P[o + 6] - P[o], vy = P[o + 7] - P[o + 1], vz = P[o + 8] - P[o + 2]
+      wind[i * 3] = uy * vz - uz * vy; wind[i * 3 + 1] = uz * vx - ux * vz; wind[i * 3 + 2] = ux * vy - uy * vx
     }
   }
   // Face by face: which way the landed face winds against the plain face it lies on.
   for (let t = 0; t + 2 < n; t += 3) {
-    const a = at(pos, t), b = at(pos, t + 1), c = at(pos, t + 2)
-    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]
-    const g = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
+    const o = t * 3
+    const ux = pos[o + 3] - pos[o], uy = pos[o + 4] - pos[o + 1], uz = pos[o + 5] - pos[o + 2]
+    const vx = pos[o + 6] - pos[o], vy = pos[o + 7] - pos[o + 1], vz = pos[o + 8] - pos[o + 2]
+    const gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx
     for (let k = t; k < t + 3; k++) {
-      const same = g[0] * wind[k * 3] + g[1] * wind[k * 3 + 1] + g[2] * wind[k * 3 + 2]
+      const same = gx * wind[k * 3] + gy * wind[k * 3 + 1] + gz * wind[k * 3 + 2]
       const sign = same < 0 ? -1 : 1
       for (let j = 0; j < 3; j++) nor[k * 3 + j] = nor[k * 3 + j] * sign - full.nor[k * 3 + j]
     }
