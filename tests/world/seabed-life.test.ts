@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { presetFor, type QualityLevel } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { SeabedLife, buildSeabedLifeLayout, waterKelpDetail, waterKelpFade } from '../../src/world/terrain/SeabedLife'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -146,6 +147,7 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
   // dealt between its plain mesh and its full-detail mesh and fades from one to the other (#229).
   it('draws every kelp plant once, or once in each form with shares that add to one, as the camera moves', () => {
     applyPlanet('archipelago', 1)
+    snapSeaLevel()
     const data = sharedTerrain(1, currentTerrainSettings())
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera()
