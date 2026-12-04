@@ -5,7 +5,7 @@ import { presetFor, type QualityLevel } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { SeabedLife, buildSeabedLifeLayout, waterKelpDetail, waterKelpFade } from '../../src/world/terrain/SeabedLife'
+import { KELP_LOD_HOLD, KELP_LOD_REACH, SeabedLife, buildKelpForms, buildSeabedLifeLayout, kelpLod, nearestOnTriangle, waterKelpDetail, waterKelpFade, waterKelpMorph } from '../../src/world/terrain/SeabedLife'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { waterBioPulse, waterKelpGlow, waterNightGlow, waterSeabedLife, waterSunPath } from '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
@@ -19,6 +19,7 @@ afterEach(() => {
   params.set(waterSunPath.def.id, waterSunPath.def.default)
   params.set(waterKelpDetail.def.id, waterKelpDetail.def.default)
   params.set(waterKelpFade.def.id, waterKelpFade.def.default)
+  params.set(waterKelpMorph.def.id, waterKelpMorph.def.default)
 })
 
 describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)', () => {
@@ -225,6 +226,87 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
     const thinned = drawn()
     expect(thinned.all.length).toBeGreaterThan(planted.length * 0.4)
     expect(thinned.all.length).toBeLessThan(planted.length * 0.6)
+    life.dispose()
+  })
+  // #229: a kelp plant changing form must not be seen to. These hold what makes that true.
+  it('lands every vertex of the full kelp form on the plain form, so the change of form moves nothing', () => {
+    const { plain, full } = buildKelpForms()
+    expect(plain.morph.pos.every(v => v === 0) && plain.morph.nor.every(v => v === 0) && plain.morph.col.every(v => v === 0)).toBe(true)
+    for (const arr of [full.morph.pos, full.morph.nor, full.morph.col]) {
+      expect(arr.length).toBe(full.pos.length)
+      expect(arr.every(Number.isFinite)).toBe(true)
+    }
+    // Not one triangle more than the forms had before.
+    expect(plain.pos.length / 9).toBe(460)
+    expect(full.pos.length / 9).toBe(3016)
+    const tris: number[][][] = []
+    for (let t = 0; t < plain.pos.length; t += 9) tris.push([0, 3, 6].map(o => [plain.pos[t + o], plain.pos[t + o + 1], plain.pos[t + o + 2]]))
+    let worst = 0
+    for (let i = 0; i < full.pos.length; i += 3) {
+      const p = [full.pos[i] + full.morph.pos[i], full.pos[i + 1] + full.morph.pos[i + 1], full.pos[i + 2] + full.morph.pos[i + 2]]
+      let best = Infinity
+      for (const [a, b, c] of tris) {
+        const w = nearestOnTriangle(p, a, b, c)
+        best = Math.min(best, Math.hypot(a[0] * w[0] + b[0] * w[1] + c[0] * w[2] - p[0], a[1] * w[0] + b[1] * w[1] + c[1] * w[2] - p[1], a[2] * w[0] + b[2] * w[1] + c[2] * w[2] - p[2]))
+        if (best < 1e-6) break
+      }
+      worst = Math.max(worst, best)
+      // And lit as the plain form is: a unit normal, a colour the plain form could have.
+      const n = Math.hypot(full.nor[i] + full.morph.nor[i], full.nor[i + 1] + full.morph.nor[i + 1], full.nor[i + 2] + full.morph.nor[i + 2])
+      expect(n).toBeGreaterThan(0.99)
+      expect(n).toBeLessThan(1.01)
+    }
+    // The plant is one unit tall: a hundredth of a millimetre on a ten metre kelp.
+    expect(worst).toBeLessThan(1e-5)
+  })
+
+  it('keeps today\'s single detail distance while the morph is off, at every graphics level', () => {
+    expect(waterKelpMorph.def.default).toBe(0)
+    for (let level = 0; level <= 5; level++) expect(kelpLod(level)).toEqual({ reach: waterKelpDetail.def.default, band: 0, hold: 0 })
+    params.set(waterKelpMorph.def.id, 14)
+    let last = 0
+    for (let level = 0; level <= 5; level++) {
+      const lod = kelpLod(level)
+      expect(lod.reach).toBe(waterKelpDetail.def.default * KELP_LOD_REACH[level])
+      // The morph never starts beyond the distance the full form is drawn to.
+      expect(lod.band).toBeLessThanOrEqual(lod.reach)
+      expect(lod.reach).toBeGreaterThanOrEqual(last)
+      last = lod.reach
+    }
+  })
+
+  it('holds a kelp plant in its form at the boundary: no change back and forth as the camera drifts', () => {
+    applyPlanet('archipelago', 1)
+    snapSeaLevel()
+    const data = sharedTerrain(1, currentTerrainSettings())
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const life = new SeabedLife(scene, new HeightSampler(data), camera)
+    life.setDrawDistance(240)
+    params.set('gfx.quality', 3)
+    params.set(waterKelpMorph.def.id, 14)
+    const plant = buildSeabedLifeLayout(data, 0, 1, false).kelp[0]
+    const key = `${Math.fround(plant.x)},${Math.fround(plant.y)},${Math.fround(plant.z)}`
+    const isFull = (): boolean => {
+      let found = false
+      scene.getObjectByName('seabed-life')!.traverse(o => {
+        if (o.name !== 'seabed-kelp-detail') return
+        const g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry, a = g.getAttribute('floraOrigin')
+        for (let i = 0; i < g.instanceCount; i++) if (`${a.getX(i)},${a.getY(i)},${a.getZ(i)}` === key) found = true
+      })
+      return found
+    }
+    const reach = kelpLod(3).reach, mid = plant.y + plant.height * 0.5
+    const stand = (metres: number): boolean => { camera.position.set(plant.x + metres, mid, plant.z); life.update(); return isFull() }
+    // Coming in: plain until inside the detail distance.
+    expect(stand(reach + KELP_LOD_HOLD + 4)).toBe(false)
+    expect(stand(reach + KELP_LOD_HOLD * 0.5)).toBe(false)
+    expect(stand(reach - 1)).toBe(true)
+    // Drifting out and back across the boundary: it keeps the full form.
+    for (const metres of [reach + 0.5, reach - 0.5, reach + KELP_LOD_HOLD * 0.5, reach + 0.2]) expect(stand(metres)).toBe(true)
+    // Leaving for good: plain again past the hold, and it stays plain coming back to the boundary.
+    expect(stand(reach + KELP_LOD_HOLD + 1)).toBe(false)
+    expect(stand(reach + KELP_LOD_HOLD * 0.5)).toBe(false)
+    params.set('gfx.quality', params.get('gfx.quality')!.def.default)
     life.dispose()
   })
 })

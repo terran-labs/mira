@@ -201,6 +201,9 @@ echo "Version: $CALVER"
 # the player digest name $CALVER (on 22 November a renamed file still said the day before), and
 # every required section is there. release-notes.mjs check names the fix when they do not.
 node tools/release-notes.mjs check "$CALVER" || fail "the release notes are not for $CALVER (see above); nothing was built"
+# The living documents (docs/living-docs.json) carry tables generated from the code; a release
+# does not go out while one says the old thing. Plain node, under a second, names the fix.
+node tools/living-docs.mjs check || fail "a living document is out of step with the code (see above): run node tools/living-docs.mjs sync and commit; nothing was built"
 NOTES="release-notes/releases/$CALVER.md"
 for _section in Features Fixes Handling Play Performance "Known issues"; do
   grep -q "^### $_section\$" "$NOTES" || fail "$NOTES has no '### $_section' section"

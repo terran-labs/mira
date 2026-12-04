@@ -4,13 +4,19 @@
  *
  *   node tools/living-docs.mjs sync     rewrite every generated block from the code it mirrors
  *   node tools/living-docs.mjs check    exit 1 if a generated block is out of date or a document
- *                                       is missing its review line (run by tools/living-docs.test.mjs)
+ *                                       is missing its review line (run by tools/living-docs.test.mjs
+ *                                       and by tools/release.sh before anything is built)
  *   node tools/living-docs.mjs report   list, per document, the watched files that changed since
  *                                       the document was last edited (advice, never a failure)
  *
  * Numbers that live in code are copied into the documents by `sync`, between markers, so nobody
  * keeps them in step by hand. Numbers that were measured carry their date and source in the
  * text; `report` says when the code under them has moved on.
+ *
+ * The generators read src/core/quality.ts as text, not as a module (the tool runs under plain
+ * node, with no TypeScript loader). tests/core/living-docs-quality.test.ts imports the module
+ * and checks that what the text parse produced is what the code holds, so a change to how the
+ * constants are written fails a test instead of printing a wrong table.
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -24,6 +30,12 @@ export function registry(root = ROOT) {
   return JSON.parse(readFileSync(join(root, 'docs/living-docs.json'), 'utf8')).documents
 }
 
+/** A `const NAME = [a, b, c]` literal in the source, as trimmed cell strings; null when absent. */
+function arrayLiteral(source, name) {
+  const cells = new RegExp(`(?:const|let)\\s+${name}\\b[^=]*=\\s*\\[([^\\]]*)\\]`).exec(source)?.[1]
+  return cells == null ? null : cells.split(',').map(cell => cell.trim()).filter(Boolean)
+}
+
 /** The graphics level table, from LEVELS in src/core/quality.ts. */
 export function levelsTable(source) {
   const body = /export const LEVELS[^=]*=\s*\[([\s\S]*?)\n\]/.exec(source)?.[1]
@@ -31,34 +43,77 @@ export function levelsTable(source) {
   const rows = [...body.matchAll(/\{([^}]*)\}/g)].map(([, fields]) =>
     Object.fromEntries([...fields.matchAll(/(\w+):\s*('[^']*'|[\w.]+)/g)].map(([, key, value]) => [key, value.replace(/'/g, '')])))
   if (rows.length !== 6) throw new Error(`Expected six graphics levels, found ${rows.length}`)
-  const head = '| Level | Start pixel ratio | Target fps | Particles | Shadows | Draw distance (m) | Detail scale | Post chain |\n|---|---|---|---|---|---|---|---|'
+  const columns = ['name', 'pixelRatio', 'targetFps', 'particles', 'shadows', 'bots', 'drawDistance', 'detail', 'postTier']
+  for (const row of rows) for (const key of columns) if (!(key in row)) throw new Error(`Level ${row.name ?? '?'} has no ${key}; the LEVELS literal changed shape`)
+  // MAX_WORLD_BOTS (shared/params.ts) is every bot the world allows; the table says so in words.
+  const bots = value => value === 'MAX_WORLD_BOTS' ? 'all' : value
+  const head = '| Level | Start pixel ratio | Target fps | Particles | Shadows | Bots | Draw distance (m) | Detail scale | Post chain |\n|---|---|---|---|---|---|---|---|---|'
   return [head, ...rows.map((r, i) =>
-    `| ${i} ${r.name} | ${r.pixelRatio} | ${r.targetFps} | ${r.particles} | ${r.shadows} | ${r.drawDistance} | ${r.detail} | ${r.postTier} |`)].join('\n')
+    `| ${i} ${r.name} | ${r.pixelRatio} | ${r.targetFps} | ${r.particles} | ${r.shadows} | ${bots(r.bots)} | ${r.drawDistance} | ${r.detail} | ${r.postTier} |`)].join('\n')
 }
 
-/** Chosen rows of PRESET_TABLE in src/core/quality.ts, one value per graphics level. */
+/**
+ * Chosen rows of PRESET_TABLE in src/core/quality.ts, one value per graphics level. A row may be
+ * an array literal or the name of one declared above the table (`highOn`, `off4`); `D` is the
+ * parameter's own default.
+ */
 export function presetsTable(source, ids) {
   const head = '| Setting | Minimal | Low | Medium | High | Ultra | Cinematic |\n|---|---|---|---|---|---|---|'
   const rows = ids.map(id => {
-    const cells = new RegExp(`'${id.replace(/\./g, '\\.')}':\\s*\\[([^\\]]*)\\]`).exec(source)?.[1]
-    if (!cells) throw new Error(`${id} not found in PRESET_TABLE`)
-    const values = cells.split(',').map(cell => cell.trim()).map(cell => cell === 'D' ? 'default' : cell)
+    const value = new RegExp(`'${id.replace(/\./g, '\\.')}':\\s*(\\[[^\\]]*\\]|\\w+)`).exec(source)?.[1]
+    if (!value) throw new Error(`${id} not found in PRESET_TABLE`)
+    const cells = value.startsWith('[') ? value.slice(1, -1).split(',').map(cell => cell.trim()) : arrayLiteral(source, value)
+    if (!cells) throw new Error(`${id} refers to ${value}, which is not an array literal in the file`)
+    const values = cells.map(cell => cell === 'D' ? 'default' : cell)
     if (values.length !== 6) throw new Error(`${id} does not have six values`)
     return `| \`${id}\` | ${values.join(' | ')} |`
   })
   return [head, ...rows].join('\n')
 }
 
-const GENERATORS = {
-  levels: () => levelsTable(read('src/core/quality.ts')),
-  presets: () => presetsTable(read('src/core/quality.ts'), ['vehicle.detailNear', 'lava.particleBudget', 'water.seabedLife', 'water.rippleSize']),
+/** `return deviceClass === 'desktop' ? a : b` from a one-line device-class function. */
+function byDeviceClass(source, name) {
+  const m = new RegExp(`export function ${name}\\([^)]*\\)[^{]*\\{\\s*return deviceClass === 'desktop' \\? ([\\d.]+) : ([\\d.]+)`).exec(source)
+  if (!m) throw new Error(`${name} is not the one-line device-class function the table expects`)
+  return { desktop: m[1], phone: m[2] }
 }
 
-/** Replace each `<!-- generated:name -->` block in the text with its generator's output. */
+/** The frame-rate cap, render-scale and thermal constants the governor applies, from src/core/quality.ts. */
+export function axisTable(source) {
+  const cap = byDeviceClass(source, 'defaultFrameCap'), ratio = byDeviceClass(source, 'defaultMaxPixelRatio')
+  const choices = arrayLiteral(source, 'FRAME_CAP_CHOICES'), ladder = arrayLiteral(source, 'RESOLUTION_LADDER')
+  if (!choices || !ladder) throw new Error('FRAME_CAP_CHOICES or RESOLUTION_LADDER not found in src/core/quality.ts')
+  const governor = /export const GOVERNOR = \{([\s\S]*?)\n\}/.exec(source)?.[1]
+  const thermal = key => { const v = new RegExp(`${key}:\\s*(\\d+)`).exec(governor ?? '')?.[1]; if (!v) throw new Error(`GOVERNOR.${key} not found`); return v }
+  const hz = value => value === '0' ? 'display maximum' : value
+  return [
+    '| Control | Phones and tablets | Desktops | In code |',
+    '|---|---|---|---|',
+    `| Frame-rate cap by default (Hz) | ${hz(cap.phone)} | ${hz(cap.desktop)} | \`defaultFrameCap\`, \`gfx.frameCap\` |`,
+    `| Frame-rate cap choices (Hz) | ${choices.map(hz).join(', ')} | same | \`FRAME_CAP_CHOICES\` |`,
+    `| Highest automatic render scale (pixel ratio) | ${ratio.phone} | ${ratio.desktop} | \`defaultMaxPixelRatio\`, \`gfx.maxPixelRatio\` |`,
+    `| Resolution axis (pixel ratios, richest first) | ${ladder.join(', ')} | same | \`RESOLUTION_LADDER\` |`,
+    `| Host thermal status that stops level climbs | ${thermal('thermalHoldAt')} | not reported | \`GOVERNOR.thermalHoldAt\` |`,
+    `| Host thermal status that drops a level | ${thermal('thermalDropAt')} | not reported | \`GOVERNOR.thermalDropAt\` |`,
+  ].join('\n')
+}
+
+export const PRESET_ROWS = ['gfx.shadowQuality', 'gfx.vehicleShading', 'vehicle.detailNear', 'lava.particleBudget', 'water.seabedLife', 'water.rippleSize', 'post.clouds', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
+
+const GENERATORS = {
+  levels: () => levelsTable(read('src/core/quality.ts')),
+  presets: () => presetsTable(read('src/core/quality.ts'), PRESET_ROWS),
+  axis: () => axisTable(read('src/core/quality.ts')),
+}
+
+/** A whole `<!-- generated:name -->` ... `<!-- /generated:name -->` block, empty ones included. */
+const BLOCK = /(<!-- generated:(\w+)[^>]*-->)[\s\S]*?(<!-- \/generated:\2 -->)/g
+
+/** Replace each generated block in the text with its generator's output. */
 export function fill(text, generators = GENERATORS) {
-  return text.replace(/(<!-- generated:(\w+)[^>]*-->\n)[\s\S]*?(\n<!-- \/generated:\2 -->)/g, (whole, open, name, close) => {
+  return text.replace(BLOCK, (whole, open, name, close) => {
     if (!generators[name]) throw new Error(`No generator named ${name}`)
-    return open + generators[name]() + close
+    return `${open}\n${generators[name]()}\n${close}`
   })
 }
 
@@ -69,8 +124,9 @@ export function problems(root = ROOT) {
     let text
     try { text = readFileSync(join(root, entry.path), 'utf8') } catch { found.push(`${entry.path}: listed in docs/living-docs.json but missing`); continue }
     if (fill(text) !== text) found.push(`${entry.path}: a generated block is out of date. Run: node tools/living-docs.mjs sync`)
+    const present = new Set([...text.matchAll(BLOCK)].map(([, , name]) => name))
     for (const name of entry.generated ?? []) {
-      if (!text.includes(`<!-- generated:${name}`)) found.push(`${entry.path}: the generated block "${name}" is declared but not in the document`)
+      if (!present.has(name)) found.push(`${entry.path}: the generated block "${name}" is declared but has no complete <!-- generated:${name} --> ... <!-- /generated:${name} --> block`)
     }
     if (!/^Last reviewed: \d{4}-\d{2}-\d{2}/m.test(text)) found.push(`${entry.path}: no "Last reviewed: YYYY-MM-DD" line`)
   }
