@@ -155,23 +155,6 @@ describe('Mira camera', () => {
     for (let i = 0; i < 300; i++) chase.update(0.02)
     expect(camera.getWorldDirection(new Vector3()).y).toBeGreaterThan(0.3)
   })
-  // Bug this catches: the cockpit bowl (vehicles/cockpitBowl.ts) shown in a chase or cinematic
-  // view, or missing from the seat: it goes by what this says.
-  it('says whose seat the lens is in, only while it is in one', () => {
-    const { camera, target, chase } = harness()
-    chase.update(0.02); expect(camera.userData.seat).toBeNull()
-    params.set('camera.mode', 1); chase.update(0.02)
-    expect(camera.userData.seat.vehicle).toBe(target)
-    expect(camera.userData.seat.at.distanceTo(camera.position)).toBe(0)
-    chase.shift(100, 0); expect(camera.userData.seat.at.distanceTo(camera.position)).toBe(0)
-    chase.setCinematicPose(new Vector3(10, 20, 10), new Vector3(0, 0, 0)); chase.update(0.02)
-    expect(camera.userData.seat).toBeNull()
-    // Easing back into the seat is not yet sitting in it.
-    chase.clearCinematicPose(1); chase.update(0.02); expect(camera.userData.seat).toBeNull()
-    for (let i = 0; i < 60; i++) chase.update(0.02)
-    expect(camera.userData.seat.vehicle).toBe(target)
-    params.set('camera.mode', 0); chase.update(0.02); expect(camera.userData.seat).toBeNull()
-  })
   it('ride view hides nothing on a vehicle that declares a cockpit, tagged parts included', () => {
     const { target, chase } = harness(), canopy = new Object3D(), ride = new Object3D()
     canopy.userData.hideInRide = true; target.add(canopy, ride); target.userData.cockpit = true

@@ -30,7 +30,12 @@ it.each([
   const room = new Room('same-name', { channel: guestChannel })
   const host = join(room, hostChannel)
   const guest = join(room, guestChannel)
+  const duration = params.get('zorb.morphTime')!.def
+  expect(duration.betaDefault).toBeGreaterThan(Number(duration.default))
+  expect(guest.welcome.params[duration.id]).toBe(enabled ? duration.betaDefault : duration.default)
   expect(room.channel).toBe(hostChannel)
+  expect(host.welcome.params['terrain.macroShapes']).toBe(enabled)
+  expect(guest.welcome.params['terrain.macroShapes']).toBe(enabled)
   expect(host.welcome.params[preview.def.id]).toBe(enabled)
   expect(guest.welcome.params[preview.def.id]).toBe(enabled)
   expect(join(room, guestChannel, { sparse: false }).welcome.params[preview.def.id]).toBe(enabled)

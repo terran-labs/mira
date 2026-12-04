@@ -3,6 +3,7 @@
  * (`deferred`) because regenerating the mesh and collider is a visible hitch.
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
+import { macroShapes } from '../../../shared/previewParams'
 import { BIOME_NAMES } from '../../../shared/recipes'
 
 const P = { scope: 'world', group: 'Terrain', deferred: true } as const
@@ -158,6 +159,7 @@ export const LOOK_ALPINE = 2
 
 /** Everything generation depends on besides the seed. Plain data so tests need no registry. */
 export interface TerrainSettings {
+  macroShapes: number
   volcanoHeight: number
   volcanoRadius: number
   calderaSize: number
@@ -196,6 +198,7 @@ export interface TerrainSettings {
 }
 
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
+  macroShapes,
   volcanoHeight: terrainVolcanoHeight,
   volcanoRadius: terrainVolcanoRadius,
   calderaSize: terrainCalderaSize,

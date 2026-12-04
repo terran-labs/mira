@@ -346,7 +346,9 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   }
   // The cone is cut flat where the rim road runs, and the crater drops from that summit.
   const summitHeight = SPAWN_LEVEL + H * centreProfile(s.kind, (rimRadius(volcano) + SUMMIT_MARGIN) / R)
-  volcano.floorHeight = summitHeight - CRATER_DEPTH - (summitLakeDepth(s) - LAKE_DEPTH)
+  volcano.floorHeight = s.macroShapes
+    ? summitHeight - (s.kind === KIND_VOLCANIC ? 11 : 2) - summitLakeDepth(s)
+    : summitHeight - CRATER_DEPTH - (summitLakeDepth(s) - LAKE_DEPTH)
 
   const routeAnchors: SpawnPad[] = []
   const routeRandom = rng(subSeed(seed, 87))
@@ -674,6 +676,13 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
       const rough = ridged(wx * 0.011, wz * 0.011, S.ridge, 2) - 0.35
       cone += s.roughness * (v.height < 420 ? v.height : 420) * 0.2 * rough * smoothstep(0.75, 0.2, t) * belowSummit * (1 - 0.6 * gentle)
     }
+    if (s.macroShapes) {
+      // Ease the last section of the apron into the surrounding plain. On the
+      // ascent side, blend gullies back toward the biome's main profile.
+      const profile = v.height * centreProfile(s.kind, t)
+      cone += (profile - cone) * gentle * 0.6
+      cone *= smoothstep(1, 0.82, t)
+    }
     h += cone
     volcanic = smoothstep(1.0, 0.45, t)
   }
@@ -778,7 +787,15 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
   // player can go over the edge into the lake. One tall tooth marks the gentle side.
   const rc = v.calderaRadius
   const rho = rimRadius(v)
-  if (r < rho * 1.9) {
+  if (s.macroShapes && r < rho * 2.2) {
+    const basin = smoothstep(0.22 * rc, rc, r)
+    const rim = v.floorHeight + (L.summitHeight - v.floorHeight) * basin
+    const blend = smoothstep(rho, rho * 2.2, r)
+    const shoulder = smoothstep(rho, rho * 1.55, r) * smoothstep(rho * 2.2, rho * 1.55, r)
+    const spur = 0.5 + 0.5 * perlin(ux * 1.6, uz * 1.6, S.rim)
+    h = rim + (h - rim) * blend + shoulder * spur * s.roughness * rc * (1 - gentle) * 0.35
+    if (s.craters > 0 && s.dry > 0) h += 0.12 * rc * smoothstep(0.48 * rc, 0, r)
+  } else if (r < rho * 1.9) {
     const top = L.summitHeight
     const fracture = perlin(ux * 2.7, uz * 2.7, S.rim)
     const shoulder = top + 16 * fracture * smoothstep(rho + 5, rho + SUMMIT_MARGIN, r)

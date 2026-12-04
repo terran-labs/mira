@@ -44,7 +44,7 @@
  * the three.js camera frame; an axial vector (torque) picks up the extra reflection sign and
  * becomes (-x, -y, z), the same rule as `unityTorque` in core/physics.
  */
-import { zorbMorph } from '../../shared/previewParams'
+import { zorbAnchor, zorbGroundExposure, zorbMorph, zorbMorphTime, zorbSailTime } from '../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { applyCurve, worldCurve } from '../world/curve'
 import {
@@ -118,11 +118,9 @@ export const zorbMaxSpin = defineParam({ id: 'zorb.maxSpin', label: 'Max spin ra
  * `morphMaterial`): 1 meridian fold, 2 lattice bloom, 3 petal unfurl. World scope, because the
  * timing is physics that every client's copy of a ball must agree on.
  */
-export { zorbMorph }
+export { zorbMorph, zorbMorphTime }
 /** Names of the `zorb.morph` styles, by value. */
 export const ZORB_MORPH_NAMES = ['classic', 'meridian-fold', 'lattice-bloom', 'petal-unfurl'] as const
-/** Seconds a full open or close takes in styles 1 to 3. A part-way reversal takes its share, never under 30 percent. */
-export const zorbMorphTime = defineParam({ id: 'zorb.morphTime', label: 'Open and close time (s), styles 1 to 3', group: 'Zorb', scope: 'world', default: 0.25, min: 0.1, max: 1.5, step: 0.01 })
 /** Brightness of the morph shell's light. */
 export const zorbMorphGlow = defineParam({ id: 'zorb.morphGlow', label: 'Morph brightness', group: 'Zorb', scope: 'world', default: 1, min: 0, max: 3, step: 0.05 })
 /** How fine the morph's pattern is: more ribs, smaller cells, more petals. */
@@ -162,10 +160,7 @@ const BOUNCE_FULL = 4
 /**
  * Holding brake in the ball damps its bounce to a dull thud: restitution eases to this within
  * about BRAKE_EASE seconds, and back on release. The owner, 16 November 2026: "holding brake,
- * making the Zorb less bouncy is a wonderful idea." Brake did nothing in a zorb before (the
- * controller sees it masked, and the ball's own drive ignores it), so it applies no rolling
- * brake: only the bounce changes. It is the replicated `brakes` input, so every client's copy
- * of a player's ball bounces the same.
+ * making the Zorb less bouncy is a wonderful idea." Ground anchoring uses the same replicated brake input.
  */
 const BRAKE_RESTITUTION = 0.1
 const BRAKE_EASE = 0.15
@@ -298,6 +293,11 @@ export class ZorbBall {
   impact = 0
   /** Number of impacts above the flare threshold, for tests and debugging. */
   impacts = 0
+  /** Fraction of full sail reached since losing ground contact. */
+  private sail = 0
+  private anchorPoint: THREE.Vector3 | null = null
+  releaseGroundAnchor(): void { this.anchorPoint = null }
+  get windExposure(): number { return zorbGroundExposure.value + (1 - zorbGroundExposure.value) * this.sail }
   /** 0..1: how firmly the ball sits on the ground, for the contact glow. */
   contact = 0
   /** World direction from the ball centre to the ground contact. */
@@ -753,7 +753,22 @@ export class ZorbBall {
   /** Apply pure-marble angular damping and spin ceiling while zorbed so all vehicles roll consistently. */
   dampMotion(dt: number): void {
     if (!this.on || !this.collider || this.body.isKinematic()) return
-    const drag = Math.max(0, 1 - zorbSpinDrag.value * dt)
+    const response = zorbAnchor.value
+    const planted = response > 0 && this.raw.brakes && this.contact > 0 && !this.onLiquid && !this.hopPending
+    if (planted) {
+      const p = this.body.translation()
+      const v = this.body.linvel()
+      this.anchorPoint ??= new THREE.Vector3(p.x, p.y, p.z)
+      // A critically damped horizontal spring lets contact physics support the ball.
+      const k = response * response
+      const mass = this.body.mass()
+      this.body.addForce({
+        x: mass * (k * (this.anchorPoint.x - p.x) - 2 * response * v.x),
+        y: 0,
+        z: mass * (k * (this.anchorPoint.z - p.z) - 2 * response * v.z),
+      }, true)
+    } else this.anchorPoint = null
+    const drag = Math.max(0, 1 - (zorbSpinDrag.value + (planted ? response : 0)) * dt)
     const cap = Math.max(0.1, zorbMaxSpin.value)
     const w = this.body.angvel()
     const x = w.x * drag, y = w.y * drag, z = w.z * drag
@@ -850,7 +865,7 @@ export class ZorbBall {
    * velocity change outside gravity stands in for it, divided by (1 + e) for the rebound.
    */
   observe(velocity: THREE.Vector3, centre: THREE.Vector3, gravity: { x: number; y: number; z: number }, dt: number, terrain: ZorbTerrain): void {
-    if (!this.collider) { this.hasVelocity = false; this.contact = 0; return }
+    if (!this.collider) { this.hasVelocity = false; this.contact = 0; this.sail = 0; this.anchorPoint = null; return }
     // Closing: the shrinking ball lowering the car, and the car settling onto its wheels or a
     // slope, are not blows. Flaring for them lit the fading shield up again (the owner's
     // "flash where it turns green and gets larger and then smaller" when closing).
@@ -865,6 +880,8 @@ export class ZorbBall {
     this.hasVelocity = true
     const gap = centre.y - Math.max(MIN_RADIUS, this.radius) - terrain.heightAt(centre.x, centre.z)
     this.contact = THREE.MathUtils.clamp(1 - gap / 0.6, 0, 1)
+    const step = dt / zorbSailTime.value
+    this.sail = this.contact > 0 ? Math.max(0, this.sail - step) : Math.min(1, this.sail + step)
     if (this.contact > 0) terrain.normalAt(centre.x, centre.z, this.contactDir).negate()
   }
 
@@ -910,6 +927,8 @@ export class ZorbBall {
     this.pulse = 0
     this.lastSpecial = false
     this.shrinkSpeed = 0
+    this.sail = 0
+    this.anchorPoint = null
     this.contact = 0
     this.impact = 0
     this.morphDir = 0
@@ -1282,7 +1301,8 @@ export class ZorbShield implements ShieldData {
         this.foldFrom = this.fold; this.morphS = ball.morphS - step
       }
       this.morphS = THREE.MathUtils.clamp(this.morphS + dt / ball.morphSeconds, Math.max(0, ball.morphS - step), ball.morphS)
-      this.fold = THREE.MathUtils.lerp(this.foldFrom, ball.morphDir > 0 ? 1 : 0, this.morphS)
+      const sweep = style === 2 ? THREE.MathUtils.smoothstep(this.morphS, 0, 1) : this.morphS
+      this.fold = THREE.MathUtils.lerp(this.foldFrom, ball.morphDir > 0 ? 1 : 0, sweep)
       this.light += (1 - this.light) * Math.min(1, dt * 40)
       radius = ball.morphRadius(this.morphS)
     } else {

@@ -10,6 +10,12 @@ import * as THREE from 'three/webgpu'
  */
 /** 'panel' is paint on the faceted wings and fins of the angular designs, kept as its own mesh. */
 export type Mat = 'paint' | 'chrome' | 'glass' | 'dark' | 'glow' | 'accent' | 'panel' | 'trim'
+
+/**
+ * A cockpit tub's sampling along its length and across it (Builder.cockpit). Close models only:
+ * the mid and far models have no tub.
+ */
+const TUB_ALONG = 26, TUB_ACROSS = 14
 export interface Piece { mat: Mat; geometry: THREE.BufferGeometry }
 /** A landing gear leg. `fold` says where the strut swings to when stowed. */
 export interface Leg { hinge: [number, number, number]; fold: 'aft' | 'fore' | 'in' }
@@ -248,6 +254,11 @@ export class Builder {
    * runs a rim round the edge, lines the hole with an inward-facing tub sized from the pilot's
    * eye and clamped inside the hull, and adds the canopy as one closed piece that encloses the
    * eye. Call it after fuselage(). Below detail 0.4 the tub is left out and the hull stays whole.
+   *
+   * The tub and its rim are the craft's own interior and are what the pilot looks at, so they
+   * are kept quiet (the owner, 4 December 2026, #213): one matte surface, `trim`, for both; the
+   * tub's depth eases along its length with no step where the seat well begins; and the tub is
+   * sampled finely whatever the body's detail, so no facet or crease shows from the seat.
    */
   cockpit(z0: number, z1: number, widthFraction: number, eye: [number, number, number], o: { bulge?: number; rim?: number; floor?: number } = {}): void {
     const bulge = o.bulge ?? .2, rim = o.rim ?? .024, interior = this.detail >= .4
@@ -259,7 +270,8 @@ export class Builder {
     const smooth = (v: number) => { const t = Math.min(1, Math.max(0, v)); return t * t * (3 - 2 * t) }
     const depth = (z: number) => {
       const e = at(z), [, , b, y] = this.at(z), floor = Math.max(eye[1] - (o.floor ?? .5), y - b + .07)
-      const seat = smooth((z - (eye[2] - .62)) / .14) * (1 - smooth((z - (eye[2] + .3)) / .1))
+      // Eased over half a metre ahead and a third behind: a short ramp read as a crease across the tub.
+      const seat = smooth((z - (eye[2] - .9)) / .5) * (1 - smooth((z - (eye[2] + .12)) / .34))
       return Math.max(.05, (.07 + (Math.max(.07, e.yEdge - floor) - .07) * seat) * Math.min(1, e.env * 1.6))
     }
     // Canopy: one closed skin, domed above the outline and reaching down inside the tub.
@@ -268,11 +280,13 @@ export class Builder {
     if (!interior) { this.body('chrome', stations.map(z => { const e = at(z); return [z, e.cw * 1.12, e.crown + .01, .02, e.yEdge, 2.3] }), { seg: 1, around: 24 }); return }
     this.cut = { z0, z1, fraction: widthFraction }
     // Rim: a slim tube along each side of the opening, swept along the edge of the skin. It is
-    // matte and dark, so from the seat it reads as a clean line and not a band of reflections.
-    for (const side of [1, -1] as const) this.add('dark', this.rimSide(z => at(z), z0, z1, rim, side))
+    // the tub's own matte surface, so from the seat it reads as the tub's clean edge and not
+    // as a second, shinier part.
+    for (const side of [1, -1] as const) this.add('trim', this.rimSide(z => at(z), z0, z1, rim, side))
     // Tub: an open trough, faces inward, just outside the opening's edge and under the skin.
-    const across = Math.max(6, 2 * Math.round(7 * this.detail))
-    const tub = loft(stations.map(z => {
+    // Its own sampling, finer than the canopy's, so it is smooth at any body detail.
+    const across = TUB_ACROSS, tubCount = Math.max(count, TUB_ALONG)
+    const tub = loft(Array.from({ length: tubCount + 1 }, (_, i) => z0 + (z1 - z0) * i / tubCount).map(z => {
       const e = at(z), [w, t, b, y, ex] = this.at(z), d = depth(z)
       return Array.from({ length: across + 1 }, (_, k) => {
         const phi = Math.PI * k / across, c = Math.cos(phi), sn = Math.sin(phi)
@@ -283,7 +297,7 @@ export class Builder {
       })
     }), true, true, false, { open: true })
     // An open strip has no inside to measure: make the floor face up, toward the pilot.
-    const index = tub.getIndex()!, mid = Math.floor(count / 2) * (across + 1) + Math.floor(across / 2)
+    const index = tub.getIndex()!, mid = Math.floor(tubCount / 2) * (across + 1) + Math.floor(across / 2)
     tub.computeVertexNormals()
     if (tub.getAttribute('normal').getY(mid) < 0) { for (let i = 0; i < index.count; i += 3) { const t = index.getX(i + 1); index.setX(i + 1, index.getX(i + 2)); index.setX(i + 2, t) } tub.computeVertexNormals() }
     this.add('trim', tub); this.cockpitPieces.push({ mat: 'trim', geometry: tub })

@@ -121,11 +121,11 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
  * frame. The first fifth of the arm is not tested: the ground the car stands on is not in
  * the way. Capped, so a cliff face behind the car still falls back to shortening.
  */
-export function armLift(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, cap = 10): number {
+export function armLift(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, cap = 10, from = 0.2): number {
   const length = pivot.distanceTo(desired)
   const steps = Math.min(48, Math.max(4, Math.ceil(length / 0.75)))
   let lift = 0
-  for (let i = Math.ceil(steps * 0.2); i <= steps; i++) {
+  for (let i = Math.ceil(steps * from); i <= steps; i++) {
     const t = i / steps, x = THREE.MathUtils.lerp(pivot.x, desired.x, t), z = THREE.MathUtils.lerp(pivot.z, desired.z, t)
     const need = surfaceHeight(terrain, x, z) + clearance - THREE.MathUtils.lerp(pivot.y, desired.y, t)
     if (need > 0) lift = Math.max(lift, need / t)
@@ -140,20 +140,8 @@ function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number
   return top
 }
 
-/**
- * Which vehicle the lens is seated in, and where this camera put it. The chase camera writes
- * it to `camera.userData.seat` each update: set only while the ride view (or the scope) has
- * the lens at a vehicle's seat, null in every other view, during a cinematic pose and during a
- * blend out of one. The cockpit bowl (vehicles/cockpitBowl.ts) reads it. Something later in
- * the frame may still move the lens (the water's lens rule holds it clear of a surface and
- * eases a crossing, world/water/underwaterCamera.ts): `at` is where it was before that, so
- * `camera.position - at` is how far the lens has been carried off the seat.
- */
-export interface CameraSeat { vehicle: THREE.Object3D; at: THREE.Vector3 }
-
 export class ChaseCamera implements System {
   target: THREE.Object3D | null = null
-  private readonly seat: CameraSeat = { vehicle: null as unknown as THREE.Object3D, at: new THREE.Vector3() }
   private vehicle: CameraVehicle | null = null
   private previousTarget: THREE.Object3D | null = null
   private readonly previousPosition = new THREE.Vector3()
@@ -351,7 +339,7 @@ export class ChaseCamera implements System {
 
   /** Follow the target across the seam of a wrapping world: move everything by a whole tile. */
   shift(dx: number, dz: number): void {
-    for (const v of [this.previousPosition, this.pivot, this.desired, this.seat.at, this.game.camera.position]) { v.x += dx; v.z += dz }
+    for (const v of [this.previousPosition, this.pivot, this.desired, this.game.camera.position]) { v.x += dx; v.z += dz }
     if (this.cinematic) for (const v of [this.cinematic.position, this.cinematic.target, this.cinematic.look]) { v.x += dx; v.z += dz }
     if (this.blend) for (const v of [this.blend.from, this.blend.own?.position]) if (v) { v.x += dx; v.z += dz }
     this.director.shift(dx, dz)
@@ -361,7 +349,6 @@ export class ChaseCamera implements System {
     const camera = this.game.camera, before = this.blend
     // Give the chase camera back its own last pose before it updates.
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
-    camera.userData.seat = null
     this.follow(dt)
     // Read the blend again: following can end one (a new shot) or begin one (the director
     // handing back), and a blend begun this frame must shape this frame too, or the view
@@ -369,8 +356,6 @@ export class ChaseCamera implements System {
     const blend = this.blend
     if (!blend) return
     if (this.cinematic) { this.blend = null; return }
-    // Easing into the seat is not yet sitting in it.
-    camera.userData.seat = null
     blend.own = { position: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov }
     blend.time += clamp(dt, 0, 0.25)
     const t = clamp(blend.time / blend.length, 0, 1), w = t * t * (3 - 2 * t)
@@ -527,17 +512,23 @@ export class ChaseCamera implements System {
     } else if (mode === 3 && !first && !reset) this.desired.copy(camera.position)
     else this.desired.set(0, 0, distance).applyQuaternion(this.rotation).add(this.pivot)
     const clearance = camClearance.value
+    // At tight chase zoom most of the arm is inside the buggy's footprint.
+    // Skip that ground and keep the full clearance margin at the lens.
+    const close = mode === 0 && !first && (vehicle?.kind === 'buggy' || vehicle?.kind === 'buggy-syn3h')
+      ? 1 - THREE.MathUtils.smoothstep(this.distance, 3.5, 6.25) : 0
+    const from = 0.2 + 0.4 * close
+    const horizon = 0.35 - 0.23 * close
     if (mode !== 4 && !first) {
       // Rise over what is in the way. Up quickly, because the ground will not wait; back
       // down slowly, so cresting a hill does not make the view bob.
       // Look where the arm will be in a third of a second as well as where it is: the lift
       // then starts before the bank or crest arrives, instead of the arm being caught by it.
-      this.aheadPivot.copy(this.pivot).addScaledVector(this.steady, 0.35); this.aheadDesired.copy(this.desired).addScaledVector(this.steady, 0.35)
-      const wanted = Math.max(armLift(this.terrain, this.pivot, this.desired, clearance), armLift(this.terrain, this.aheadPivot, this.aheadDesired, clearance))
+      this.aheadPivot.copy(this.pivot).addScaledVector(this.steady, horizon); this.aheadDesired.copy(this.desired).addScaledVector(this.steady, horizon)
+      const wanted = Math.max(armLift(this.terrain, this.pivot, this.desired, clearance, 10, from), armLift(this.terrain, this.aheadPivot, this.aheadDesired, clearance, 10, from))
       this.lift = reset ? wanted : THREE.MathUtils.lerp(this.lift, wanted, ease(dt, wanted > this.lift ? 12 : 1.5))
       this.desired.y += this.lift
     }
-    camera.position.copy(constrainCamera(this.terrain, mode === 4 ? camera.position : this.pivot, this.desired, clearance, mode === 4 || first ? 0 : 0.2))
+    camera.position.copy(constrainCamera(this.terrain, mode === 4 ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === 4 || first ? 0 : from))
     if (mode !== 4 && !first) {
       // If the arm still has to shorten (a cliff face behind the car), pull in quickly and
       // let out slowly, so the distance never snaps and never flutters.
@@ -549,8 +540,13 @@ export class ChaseCamera implements System {
     // lens will be a quarter of a second from now, so the corners of the view stay out of a
     // hillside. This is what stops the void showing through.
     if (!first) {
-      const floor = Math.max(ringHeight(this.terrain, camera.position.x, camera.position.z, 1.2), surfaceHeight(this.terrain, camera.position.x + this.steady.x * 0.25, camera.position.z + this.steady.z * 0.25)) + clearance
-      if (camera.position.y < floor) { this.lift += floor - camera.position.y; camera.position.y = floor }
+      const lookahead = 0.25 * (1 - close)
+      const { x, z } = camera.position
+      const floor = Math.max(
+        ringHeight(this.terrain, x, z, 1.2 - close * 0.5),
+        surfaceHeight(this.terrain, x + this.steady.x * lookahead, z + this.steady.z * lookahead),
+      ) + clearance
+      if (camera.position.y < floor) { this.lift += (1 - close) * (floor - camera.position.y); camera.position.y = floor }
     }
     if (mode === 3 && !first) { camera.up.set(0, 1, 0); camera.lookAt(this.pivot) }
     else camera.quaternion.copy(this.rotation)
@@ -558,8 +554,19 @@ export class ChaseCamera implements System {
     const fov = first ? camRideFov.value / (this.scopeHeld ? camScope.value : 1) : camFov.value
     camera.fov = reset ? fov : THREE.MathUtils.lerp(camera.fov, fov, ease(dt, camFovSmoothing.value))
     camera.near = first ? 0.1 : Math.min(0.5, camClearance.value / 2)
+    if (close > 0) {
+      // Sample the actual near plane after pitch, zoom and aspect have been applied.
+      // Moving vertically translates every corner equally, so one correction suffices.
+      const halfHeight = camera.near * Math.tan(camera.fov * Math.PI / 360)
+      let correction = 0
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        const corner = this.direction.set(sx * halfHeight * camera.aspect, sy * halfHeight, -camera.near)
+          .applyQuaternion(camera.quaternion).add(camera.position)
+        correction = Math.max(correction, surfaceHeight(this.terrain, corner.x, corner.z) + camera.near * 0.1 - corner.y)
+      }
+      camera.position.y += correction
+    }
     camera.updateProjectionMatrix()
-    if (first) { this.seat.vehicle = target; this.seat.at.copy(camera.position); camera.userData.seat = this.seat }
     // A vehicle's model loads after the vehicle exists, so its tags can appear while the whole
     // target is already hidden: look again now and then until some are found.
     if (first && (this.hiddenTarget !== target || (this.hidWhole && ++this.hideCheck >= 30))) this.hideForRide(target)

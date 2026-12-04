@@ -97,7 +97,8 @@ export class HoverBody {
     canopy.forceSinglePass = true
     const chrome = setRole(new T.MeshStandardMaterial({ color: 0xd5dce2, metalness: 1, roughness: .18 }), 'chrome')
     const frame = setRole(new T.MeshStandardMaterial({ color: 0x171c24, metalness: .3, roughness: .6 }), 'frame')
-    const trim = setRole(new T.MeshStandardMaterial({ color: 0x161c22, roughness: .8 }), 'trim')
+    // Cockpit tub and rim: fully matte, so it takes no highlight (the owner, 4 December 2026, #213).
+    const trim = setRole(new T.MeshStandardMaterial({ color: 0x161c22, roughness: 1, metalness: 0 }), 'trim')
     this.sources.push(canopy, chrome, frame, trim)
     const table: Record<Key, T.MeshStandardMaterial> = { paint: this.paint, accent: this.accent, chrome, frame, trim, canopy, glow: this.glow, head: this.head, tail: this.tail }
     const cacheKey = `${spec.id}:${level}`, hit = game ? levelCache.get(cacheKey) : undefined
@@ -157,10 +158,8 @@ export class HoverBody {
       mesh.name = name; mesh.castShadow = mesh.receiveShadow = material !== table.glow && material !== table.canopy
       this.object.add(mesh)
     }
-    if (level === 0) {
-      // Seat and low dashboard stay below the forward sightline. The kit owns the tub.
-      for (const [size, at] of [[[.48, .06, .43], [0, .17, -.51]], [[.48, .42, .07], [0, .37, -.20]], [[.64, .07, .15], [0, .36, -1.07]]]) b.add('trim', new T.BoxGeometry(...size as [number, number, number]).translate(...at as [number, number, number]))
-    }
+    // No seat or dash blocks: the kit's tub is the whole interior, one smooth matte surface
+    // (the owner, 4 December 2026, #213).
     // The nozzle and lift-port glows are retired: the craft's exhaust is drawn by the shared
     // thruster program (GameHover's plume), so this material is never compiled.
     for (const part of b.pieces) { if (part.mat === 'glow') { part.geometry.dispose(); continue } add(part.geometry, materials[part.mat], `round3-${part.mat}`) }

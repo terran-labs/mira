@@ -1,6 +1,8 @@
 import { appendFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { initPhysics } from '../../src/core/physics'
+import { params } from "../../shared/params"
+import { camDistance } from "../../src/core/ChaseCamera"
 import { ride } from '../bots/camera-ride'
 import '../../src/bots/params'
 
@@ -18,5 +20,19 @@ describe('chase camera on a real drive', () => {
     // m/s² with any handling change (Balanced read 7.8 on world 2 seed a, Assisted 9.2), and the
     // handling report lists it per world and seed. 17 was a real regression; 9 is noise.
     expect(r.bounce).toBeLessThan(12); expect(r.maxKick).toBeLessThan(25); expect(r.lag).toBeLessThan(15)
+  }, 60000)
+  it("keeps the close buggy view above hills without vertical snaps", () => {
+    const previous = camDistance.value
+    try {
+      params.set(camDistance.def.id, 1.5)
+      const r = ride("a", 120, 2)
+      expect(r.minClear).toBeGreaterThan(0)
+      expect(r.clippedShare).toBe(0)
+      // A quarter metre in one 50 Hz frame is a visible jump at this zoom.
+      expect(r.maxVerticalStep).toBeLessThan(0.25)
+      expect(r.reversalsPerSecond).toBeLessThan(1)
+    } finally {
+      params.set(camDistance.def.id, previous)
+    }
   }, 60000)
 })

@@ -1,3 +1,6 @@
+import { forestOccupancy } from './forest'
+import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
+import { SceneryCatalog } from './sceneryCatalog'
 /**
  * Mushroom grottos on land (#37; the owner, 3 December 2026: keep the procedural mushroom
  * designs for above-ground grottos, strictly on land).
@@ -82,6 +85,8 @@ export function buildGrottoLayout(
 ): GrottoSite[] {
   const sites: GrottoSite[] = []
   if (!(treatment >= 1)) return sites
+  const structures = structuralOccupancy(data)
+  const trees = forestOccupancy(data)
   const want = Math.round(2 + 10 * Math.max(0, Math.min(1, density)))
   const base = (data.seed * 131 + 977 + Math.round(seed) * 7919) | 0
   const half = data.size / 2
@@ -119,6 +124,8 @@ export function buildGrottoLayout(
     const put = (px: number, pz: number, scale: number, n: number): void => {
       const py = heightAt(px, pz)
       if (!dry(px, pz, py)) return
+      const radius = SceneryCatalog.mushroom.radius * scale
+      if (trees.overlaps(px, pz, radius, SceneryCatalog.mushroom.clearance) || structures.overlaps(px, pz, radius)) return
       // Clear of its neighbours by the sum of their stems and a little, so no two grow through each other.
       if (plants.some(p => Math.hypot(p.x - px, p.z - pz) < 0.5 * (p.scale + scale) + 0.4)) return
       const hh = hash2(n, k + 3, g)
@@ -188,6 +195,7 @@ export class Grottos implements System {
   private stands: Stand[] = []
   private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number }[] = []
   private sites: GrottoSite[] = []
+  footprints?: SceneryOccupancy
   private builtKey = ''
   private sea = ''
   private builtLook = -1
@@ -275,6 +283,7 @@ export class Grottos implements System {
     for (const s of this.stands) for (const mesh of s.meshes.flat()) { this.group.remove(mesh); mesh.dispose(); retire(mesh) }
     this.stands = []
     this.sites = []
+    this.footprints = undefined
     this.count = 0
     this.inView = 0
   }
@@ -294,7 +303,11 @@ export class Grottos implements System {
       this.liquidTop, this.wet, treatment, worldGrottoSeed.value, worldGrottoDensity.value,
     )
     const style = treatment - 1
+    this.footprints = new SceneryOccupancy(data.size)
     for (const site of this.sites) {
+      for (const p of site.plants) this.footprints.register({
+        x: p.x, z: p.z, radius: p.scale * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom',
+      })
       // A mesh for every shape at every level of detail, each with room for all its shape's
       // mushrooms. All are made here, with the one material and the same vertex layout, so a
       // level drawn for the first time builds nothing.

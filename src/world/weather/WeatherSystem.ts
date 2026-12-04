@@ -22,7 +22,7 @@ export interface WindVehicle {
   thermalAirspeed?: number
   wingsOpen: boolean
   zorbed: boolean
-  zorb: { radius: number }
+  zorb: { radius: number; windExposure?: number }
   lavaDepth: number
   stuck: boolean
   wind: { set(x: number, y: number, z: number): unknown }
