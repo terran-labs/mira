@@ -5,6 +5,191 @@ in a new thread. The full report with every measurement is `docs/research/fold-f
 (read it first; this file is the shortlist of what you need to pick the work up). Working
 memory for the agent lives in `~/.claude/projects/-Users-aubreyfalconer-dev-vitrum/memory/`.
 
+## Handover to the long-term performance thread (4 December 2026, afternoon)
+
+Everything open from the frame-rate night, the three betas of 4 December and the lobby work,
+ordered by evidence. The sections after this one keep the history and the owner's words; where
+they disagree with this one, this one is newer. To start: read this section,
+`docs/PERFORMANCE-STANDARDS.md` and `.claude/skills/mira-performance/SKILL.md`; pull main; agree
+by message with any other lane on the Fold8 before using it; take a baseline with
+`tools/lobby-timeline.mjs` at a known thermal status before changing anything.
+
+### State at the hand-off
+
+- `origin/main` at `d7155554` carries the betas of 4 December, all on `https://beta.mira.cc/`:
+  v26.12.409 (frame rate on the Fold8, PR #268), v26.12.410 (the frame cap judges draws, PR
+  #269) and v26.12.411 (the lobby, PR #274, ship 3051, frozen `20261204-094312-af50ece1`).
+  Production is still v26.12.304; promoting needs the owner's words for that exact version.
+- Open: PR #271 (Mira Beta and Mira as live-site Android apps; mergeable; nothing holds it).
+  It adds the chapter "Graphics device lost at world entry on a hot Fold8" to this file, just
+  before "Release state at the close of this thread"; until it merges, read that chapter at
+  `75ee36a2` on `android/beta-and-production-apps`. PR #54 (typecheck and core tests on every
+  pull request) has been open since 28 November: no CI workflow runs the tests, and the
+  living-docs check runs only inside `tools/release.sh`.
+- The standard is `docs/PERFORMANCE-STANDARDS.md` (a living document; v26.12.411 added the
+  covered loop to section 3 and the asynchronous startup pipelines to section 7), with the skill
+  above and the checklist in `AGENTS.md`. The factory's builder and reviewer read `AGENTS.md`,
+  not `.claude/skills`.
+- Worktrees on the Mac: `~/dev/mira-lobby` (the lobby lane; its branches are merged or about to
+  be) and `~/dev/mira-fold-fps` (PR #271's lane).
+- The integration checkout on `m2-vorteo-host` is shared and busy. Other lanes merge there and
+  hold unpushed merges between their ship and their record; one of them committed v26.12.411's
+  record before this thread could. Before merging there: `git fetch`, then require
+  `git merge-base --is-ancestor origin/main HEAD`, a clean tree and no `ship.sh` or `release.sh`
+  running. Launch `tools/ship.sh` from an `ssh host 'bash -s' <<'EOF'` heredoc: a trailing `&`
+  inside an `ssh '... && ... &'` chain backgrounds the whole chain. Take the next free ship
+  number after the newest `/tmp/mira-ship-<n>.*` on the host.
+
+### Tools
+
+In the repository: `tools/lobby-timeline.mjs URL 70 [--serial S]` loads the lobby afresh in the
+phone's Chrome and samples the page's frame rate and p90, the busy time of the GPU process, main
+thread and compositor, the pipelines, level, view, thermal status and GPU clock cap. The other
+rigs are in the skill's table (`tools/device-bench.mjs`, `tools/quality-frame-cost.mjs`,
+`tools/gl-error-probe.mjs`, `tools/startup-profile.mjs`, `tests/core/frame-cap-browser.mjs`,
+`tools/perf-baseline.mjs`). In any page, `window.miraStartup.phases` lists the startup phases,
+among them "frame 1 pipelines requested asynchronously", "frame 1 pipelines built" and "frame 1
+render end to GPU work done".
+
+Scratch scripts outside the repository, in `~/dev/mira/node_modules/.cache/`. A clean install
+deletes them, so promote what you keep, as the timeline was. Each drives the phone's Chrome over
+`adb forward tcp:9333 localabstract:chrome_devtools_remote` with Playwright.
+
+- `lobby-profile.mjs URL [seconds]`: animation-frame rate, long tasks, DOM and canvas sizes,
+  Performance metrics, and a 5 s trace of busy time by thread.
+- `lobby-cpu.mjs URL outdir`: style and layout invalidations with their stacks over 3 s, then a
+  6 s CPU profile by self time.
+- `lobby-startup.mjs URL` and `lobby-ticks.mjs URL`: the startup phases, canvases and quality
+  state of an open page; game-loop ticks a second against animation frames.
+- `map-pos.mjs <dist/assets> file:line:col ...`: minified positions to source lines through a
+  build's source maps.
+- `repro2.mjs <cdp endpoint> <level|auto> <cap> <seconds>`: the device-loss repro from PR #271's
+  lane. It taps Valthaena IX and prints frame rate, pacing, view, level, ratio and thermal status
+  every second until the first device-lost line.
+
+### The lobby: what v26.12.411 did, and what is left
+
+v26.12.411 requests the startup pipelines asynchronously behind the loading veil instead of
+building them in line, paces the world loop behind the covered lobby to about 30 ticks a second,
+and removes per-frame label layout. On a status-3 baseline run the in-line build had left the
+GPU process presenting nothing for 16 s after the lobby appeared. Fresh loads, baseline then this
+train, at thermal status 0 to 1 except that one baseline run, and not matched: the GPU clock cap
+moved between 1300 and 461 MHz, and the shipped build's run was the hottest.
+
+| | Baseline | v26.12.411 |
+|---|---|---|
+| First sample with the lobby live (loading done, 30 or more frames in that second) | 24 s and 34 s after navigation | 11 s, 16 s and 17 s (shipped build: 17 s) |
+| Startup pipelines | in line: 2.0 s of main thread for 165 draws, then 22.5 s of GPU work at status 3 | requested in 1.0 to 1.4 s, built 4.2 to 5.1 s after the request began; the first real draw then took 0.2 s of main thread and 2.1 s of GPU work (shipped build) |
+| Main thread busy behind the covered lobby, steady | 341 to 407 ms a second | 192 to 393; shipped build 273 to 284 |
+| Game-loop ticks behind the covered lobby | 60 a second | 26.4 and 27.9 a second |
+
+Open, most evidence first:
+
+1. **The first frames after the asynchronous build.** The shipped build's first real world draw
+   still kept the GPU busy 2.1 s on a hot phone, and in that run the page drew one frame in the
+   sampled second during the build (p90 interval 1.7 s), where an earlier run drew 47. Find
+   what the first draw carries that discovery did not build (compute pipelines, the environment
+   capture, textures uploaded on first use) and whether the parallel builds starve the page on a
+   capped CPU. Take a trace before changing anything.
+2. **The lobby's render scale and crisp wordmark pass from the graphics level and the thermal
+   status**, the owner's ask that the lobby use the quality levels and the automatic recommender.
+   With the GPU capped at 461 MHz the lobby drew 43 to 58 fps, the GPU process's main thread 480
+   to 770 ms a second busy and no pipelines building. The galaxy canvas is
+   `Math.min(devicePixelRatio, 1.5) * qualityScale()` (1400 by 852 on the inner screen;
+   `Galaxy.resize`) and the crisp wordmark canvas `Math.min(3, devicePixelRatio)` (2449 by 1491;
+   `src/ui/brand/wordmarkCrisp.ts`), both every drawn frame. `src/ui/galaxy/Galaxy.ts` imports
+   nothing from `src/core`: keep that, and let `Shell` pass a closure returning a ratio cap and
+   crisp on or off from `graphicsLevel` and `onThermal` (`src/core/thermal.ts`), with the caps
+   as registry parameters and a resize when either changes.
+3. **The crisp wordmark canvas covers the screen but draws only inside the letters' box**, in a
+   second WebGL context beside the galaxy's. Size it to the box and place it with CSS, or draw
+   the letters in the galaxy's own context or once into a texture, so the compositor stops
+   blending a 2449 by 1491 layer every frame. The wordmark field is also baked twice at startup
+   (1541 by 615 and 2569 by 1024, half float, 34 and 62 ms on the Fold8); the second serves the
+   crisp pass and can wait, or go when that pass is off. Unmeasured.
+4. **The lobby ladder cannot shed on a GPU-bound phone** (`src/ui/quality/ladder.ts`). Its first
+   two steps, ambience then post, do not make a GPU-bound frame 8 per cent faster, so its undo
+   rule restores them and rests 30 s, doubling to 300 s; the render scale comes only at step 3.
+   Its start level reads memory and core counts only. Start it from the graphics level, let the
+   thermal status step it, and move the scale earlier.
+5. **Lift the loading veil at the galaxy's first frame.** The veil waits for the first world
+   draw, so the asynchronous build still reads as veil time. The request itself is one 1.0 to
+   1.4 s main-thread task (the discovery traversal); slice it as `warmEntry` slices its sweeps.
+6. **An unidentified CSS animation invalidates style about 300 times a second behind the
+   covered lobby** (`[Animation]` in `lobby-cpu.mjs`'s list, without a script stack). Find it
+   with the DevTools Animation domain or by disabling stylesheets in turn, and pause it while
+   covered.
+7. **Per-frame DOM queries in `Shell.update`** (`src/ui/Shell.ts`): `querySelectorAll` 8.3 ms a
+   second and `matchMedia` 1.9 ms a second behind the lobby, measured before the pacing. Cache
+   the nodes and the `MediaQueryList` objects.
+8. **Pace the 'lobby' view and the covered entry warm-up.** Only 'covered' (about 30 ticks since
+   v26.12.411) and 'playing' (the frame cap) are paced. The plain lobby, the descent and the
+   warm-up run at the display's rate, up to 120 in the app shell, which heats the phone through
+   the phase that then loses the device (item 12).
+9. **The idle galaxy never idles.** It draws at 30 fps while anything moves, and the orbits
+   follow the room clock, so something always moves. Try 15 to 20 fps without input, flight or
+   opening, and the still hold above level 0. The world's canvas under the opaque galaxy is
+   still a composited layer; try `visibility: hidden` on it while covered, minding the WebGPU
+   context. Both unmeasured.
+10. **What still runs behind the covered lobby.** Before the pacing, water took about 45 ms a
+    second (`seaWaves` 18.6, `liquidWaves` about 27), matrix updates about 12, lava 2.6, plus
+    physics; the pacing roughly halves these. Skip the visual-only updates while covered, after
+    checking which ones feed buoyancy (`liquidBodyAt`).
+11. **Covered level climbs on phones.** The governor may take a pending level climb behind the
+    lobby (`pendingClimbReady`, `Game.takeCoveredClimb`), building pipelines nobody sees on the
+    strength of frames that say nothing about play. Not seen on 4 December (level 3 rung 1
+    throughout; the thermal hold at status 2 blocks climbs). If a timeline shows pipelines
+    climbing while covered on a phone, hold covered climbs at the start level there.
+
+### World entry and heat
+
+12. **The graphics device is lost at world entry at thermal status 3** (PR #271's chapter). All
+    four losses seen happened at status 3. Minimal survived; High survived at status 2; Chrome at
+    status 2 played 40 s; Chrome at status 3 is untested. Signature: three HWUI "Davey!" stalls
+    of about 2 s, then `GL_GUILTY_CONTEXT_RESET_KHR`, then Dawn's "A valid external Instance
+    reference no longer exists" and hundreds of AdrenoVK pipeline failures; the kernel's hang
+    watchdog is on the order of the stalls. Candidates in the site: pace the lobby and the
+    warm-up (item 8); at status 3 enter at a lower level or render scale (check whether
+    `gfx.thermalGuard` in `src/core/quality.ts` acts before entry); spread the first full world
+    frames, which `warmEntry` does not slice (it slices pipelines). The shell could vote 60 Hz at
+    status 3, which slows the heating without removing the fault.
+
+### Play, carried from the frame-rate night
+
+13. Everything in "Further optimization opportunities, called out" below still stands; none of
+    it was started on 4 December. The largest: phone-class High at pixel ratio 1 without the
+    volumetric clouds (5.9 ms), the post chain, temporal upscaling, narrower intermediate
+    targets, and the 19-bot scale test (the owner's ask) that decides whether physics moves to a
+    worker.
+14. **Under a frame cap the simulation still updates on every animation frame** (v26.12.410).
+    In the 120 Hz shell at a 60 cap every system's `update` runs twice per draw. Run the
+    render-only updates on drawn frames; physics is fixed-step already. Unmeasured; check input
+    latency first.
+
+### Decisions only the owner can make (open since PR #273)
+
+1. A headroom rule for phones: High in Chrome on the Fold8 is 19 ms of GPU against a budget of
+   about 14.
+2. Phone High at pixel ratio 1 without the volumetric clouds (`docs/research/fold-frame-rate.md`,
+   section 5), which the measurements put at 60 in the app.
+3. Whether frame cost ever gates anything. Today it is reported and releases proceed regardless.
+4. A desktop reference machine and a second Android device, so the standard carries more than
+   one phone's numbers.
+
+### Pitfalls learned on 4 December
+
+- The phone is shared between lanes. One lane launched the Mira Beta app during a measurement;
+  Chrome went to the background and the debugging connection dropped. Agree who holds the device
+  first, and check `adb shell dumpsys activity activities | grep topResumedActivity` before a run.
+- Chrome on Android holds pages to 60 Hz and the app shell runs at 120: name the surface with
+  every number.
+- The three startup world draws (`Game.startupFrames`, `worldDrawDue`) are load-bearing: the sky
+  capture and the end of loading wait for them. Only frames that drew count; an early build of
+  v26.12.411 counted its waiting frames among them.
+- Thermal status moves within a run, and the GPU cap moves within a status (1300 to 578 MHz at
+  status 0 in one run). Read the clock cap with every sample, not only the status.
+- In zsh, quote `--include='*.ts'` for grep, or the glob fails before grep runs.
+
 ## Where the work is
 
 - Repository `~/dev/mira` (trunk checkout, origin `terran-labs/mira`). The night's work is in
@@ -287,10 +472,9 @@ Everything below is unbuilt unless a line says otherwise. Each has a measurement
 - The room cap is 12 vehicles (`ops/STATE.md`); lifting it is a server and design question
   before a performance one.
 
-**Lobby (owner's ask; nothing measured yet).**
-- Profile `src/ui/Starfield.ts` (nebula and stars), the wordmark, glass CSS, twins and
-  overflow rooms on the Fold at sustained clocks. Then wire the lobby to the quality levels
-  and let the governor and the thermal guard run there.
+**Lobby.** Measured and partly fixed on 4 December (v26.12.411); the open items are in the
+handover at the top of this file. Not profiled on their own yet: `src/ui/Starfield.ts`, glass
+CSS, the twins and the overflow rooms.
 
 **Shell and platform.**
 - Store-ready build: release signing, web debugging off, trim the 52 MB of bundled assets, Play
@@ -307,6 +491,9 @@ Everything below is unbuilt unless a line says otherwise. Each has a measurement
   has them, the HUD overlay has only the rung.
 
 ## Open work, in the owner's order where he gave one
+
+The handover at the top of this file orders the open work as of 4 December afternoon; items
+1 and 2 below are done or under way there. Kept for the owner's words.
 
 1. **The lobby is slow on the Fold and needs to be fully optimized** (owner, 4 December
    morning). Nothing was measured on the lobby overnight; the rig only entered planets. Start
@@ -417,10 +604,8 @@ Fixed on `perf/lobby-fold` (v26.12.411 notes): the first covered startup draw go
 world draws held until they settle, then the three startup draws); the loop ticks at most about
 30 times a second while covered (`COVERED_TICK_MS`, `Game.coveredTickSkipped`, after the startup
 draws and the load); the label `hidden` write is guarded and the galaxy caches its host size at
-resize. Device A/B, new then baseline then new, thermal 0 to 1: first runnable second 7 to 11 s
-after navigation against 20 s; main thread 190 to 320 against 340 to 400 ms a second; 26 loop
-ticks a second measured. Startup phases on the new build: pipelines requested in 1.0 s, built
-4.2 s after the request, the galaxy drawing meanwhile.
+resize. The device measurements, restated after the ship from the shipped build's own run,
+are in the handover at the top of this file.
 
 What is left, with its evidence: in the third run the GPU clock was capped at 461 MHz by heat and
 the lobby drew at 43 to 58 frames a second with the GPU process's main thread 480 to 770 ms a
