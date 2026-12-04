@@ -27,7 +27,7 @@ import { shaderWorkCount } from './diagnosticShaders'
 import { guardDevice, runGuarded, type GuardedRenderer } from './deviceLoss'
 import { snapshotPixelRatio } from './snapshotScale'
 import { ViewFit } from './viewFit'
-import { drawFrame, gpuDeadlineMs, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
+import { coveredTickDue, drawFrame, gpuDeadlineMs, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
@@ -447,8 +447,22 @@ export class Game {
    * drawn and no frame's work can throw a dead device's errors into the page.
    */
   private frame(): void {
+    if (this.coveredTickSkipped()) return
     try { runGuarded(this.renderer as unknown as GuardedRenderer, () => this.step()) }
     finally { longFrames.finish(performance.now()) }
+  }
+
+  /**
+   * Behind the opaque galaxy the loop ticks about 30 times a second (renderOptions.ts,
+   * COVERED_TICK_MS), not once per animation frame: the time is left on the clock, so the next
+   * tick's accumulator takes the fixed physics steps that were due. Startup is excepted until its
+   * three world draws are done and the level has loaded, and so is a pending asynchronous
+   * pipeline request (requestStartupPipelines), which wants its answer read at full rate.
+   */
+  private coveredTickSkipped(): boolean {
+    if (this.startupFrames < 3 || this.quality.isLoading || this.startupWarm) return false
+    if (this.view() !== 'covered') return false
+    return !coveredTickDue(performance.now() - this.last, flashSwitches.frameCap30 ? 30 : frameCapMs())
   }
 
   private step(): void {
@@ -510,7 +524,15 @@ export class Game {
     const capMs = flashSwitches.frameCap30 ? 30 : frameCapMs()
     const pacing = capMs > 0 && view === 'playing', sinceDraw = now - this.lastDraw
     const capped = pacing && sinceDraw < capMs
-    const draw = !held && !capped && !this.holdDraws && !this.applyingQuality && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.worldDrawDue(view)
+    let draw = !held && !capped && !this.holdDraws && !this.applyingQuality && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.worldDrawDue(view)
+    // The first startup draw behind the opaque galaxy is a request for its pipelines, not a draw:
+    // the draws follow once they are built (requestStartupPipelines, worldDrawDue).
+    let requested = false
+    if (draw && this.startupFrames === 0 && view === 'covered' && this.startupWarm === undefined) {
+      this.startupWarm = this.requestStartupPipelines(frameMs)
+      requested = this.startupWarm !== null
+      if (requested) draw = false
+    }
     if (draw) {
       // Before drawing: a size that changed without a usable resize event is applied here, and a
       // render scale the governor chose last frame (QualityController.deferPixelRatio).
@@ -546,7 +568,9 @@ export class Game {
       // A render invocation without draw calls (or an earlier covered draw) is not this frame.
       if (watchingDraw && this.renderer.info.render.drawCalls > previousDraws) recordStartupGameDraw(view === 'playing')
     }
-    if (this.startupFrames < 3) this.recordStartupFrame(updateStart, renderStart)
+    // The three startup frames are drawn frames: the pipeline request and the frames that wait
+    // for it (worldDrawDue) are not among them, so the sky capture and the rest still get theirs.
+    if (draw && this.startupFrames < 3) this.recordStartupFrame(updateStart, renderStart)
     // Under the frame-rate cap the loop still ticks at the display's rate and draws on every
     // other tick (every fourth at 30 on 120 Hz): the frame that is averaged, shown and judged is
     // the interval between draws, and a tick that drew nothing judges nothing. Otherwise the
@@ -561,7 +585,9 @@ export class Game {
     }
     metrics.draws = this.draws
     metrics.paced = pacing
-    metrics.drawCalls = this.renderer.info.render.drawCalls
+    // A pipeline request's frame drew nothing of the world (texture generators may have run): the
+    // load finishes, and the first frame is timed, at the first real draw.
+    metrics.drawCalls = requested ? 0 : this.renderer.info.render.drawCalls
     metrics.triangles = this.renderer.info.render.triangles
     // Read-only look at the renderer's own pipeline cache, as recordStartupFrame does once.
     const pipelines = this.pipelineCounter.scan((this.renderer as unknown as { _pipelines?: { caches?: Map<unknown, object> } })._pipelines?.caches)
@@ -1304,7 +1330,41 @@ export class Game {
    * galaxy only for the first startup frames and while a quality level loads. Systems that must
    * prepare before the world's first draw (Environment's first sky capture) ask this in update.
    */
-  worldDrawDue(view = this.view()): boolean { return view !== 'covered' || this.startupFrames < 3 || this.quality.isLoading }
+  worldDrawDue(view = this.view()): boolean {
+    if (view === 'covered' && this.startupWarm) return false
+    return view !== 'covered' || this.startupFrames < 3 || this.quality.isLoading
+  }
+  /**
+   * The startup pipelines being built, from the first covered frame until they are; null once
+   * built, not applicable (WebGL 2, nothing pending) or taken by a real draw; undefined before.
+   */
+  private startupWarm: Promise<void> | null | undefined
+  /**
+   * The first startup frame behind the opaque galaxy drew the world for real, and that draw
+   * created every pipeline of the level synchronously: on a Galaxy Z Fold8 at High, 165 draws'
+   * pipelines took the GPU process 22 s (frame 1 render end to GPU work done, 4 December 2026),
+   * during which it presented nothing, so the lobby that had just appeared stood frozen for about
+   * 16 s. This frame instead runs that draw through CoveredPipelines in discovery, the entry
+   * warm-up's path (warmEntry): three requests each pipeline with createRenderPipelineAsync, which
+   * the browser builds beside its GPU thread, in parallel, while the galaxy keeps drawing, and
+   * submits no world draw while one is pending. World draws are held until the requests settle
+   * (worldDrawDue); the three startup draws then find their pipelines built. Returns null when the
+   * path is unavailable (WebGL 2) or nothing was pending: the real draws follow this frame as before.
+   */
+  private requestStartupPipelines(frameMs: number): Promise<void> | null {
+    const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+    if (!batch) return null
+    const start = performance.now()
+    this.quality.takePixelRatio(); this.viewFit?.fit()
+    for (const system of this.systems) system.prepareWorldDraw?.()
+    batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
+    if (!batch.needsConfirmation) return null
+    recordStartupPhase('frame 1 pipelines requested asynchronously (built beside the GPU thread)', start)
+    return batch.ready().then(ok => {
+      recordStartupPhase('frame 1 pipelines built', start, ok ? undefined : 'a pipeline failed; the real draw retries it')
+      this.startupWarm = null
+    })
+  }
   /** See viewState. The shell element is looked up until it exists, then kept. */
   private view() {
     if (typeof document === 'undefined') return 'playing' as const

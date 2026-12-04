@@ -2712,7 +2712,11 @@ export class Shell implements System {
         const keyTabIndex = useKey ? 0 : -1
         if (key.tabIndex !== keyTabIndex) key.tabIndex = keyTabIndex
         if (suppressed && useKey && document.activeElement === chip) key.focus({ preventScroll: true })
-        chip.hidden = !visible.has(id)
+        // Written only on a change: Blink invalidates style for an attribute set to its own value,
+        // and the galaxy's next layout read then recalculated every label every frame (50 ms a
+        // second of forced layout on a Galaxy Z Fold8, 4 December 2026).
+        const hide = !visible.has(id)
+        if (chip.hidden !== hide) chip.hidden = hide
         chip.classList.toggle('is-suppressed', suppressed)
         if (chip.disabled !== suppressed) chip.disabled = suppressed
         const tabIndex = suppressed || useKey ? -1 : 0
