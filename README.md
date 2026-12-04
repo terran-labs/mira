@@ -31,7 +31,7 @@ Open [mira.cc](https://mira.cc/) in a modern desktop or mobile browser with noth
 1. **Pick a world:** drag the galaxy lobby and tap any planet to drop onto it.
 2. **Drive or fly:** capture the pointer on desktop (WASD + mouse), or use the left thumb stick and right action buttons on touch.
 3. **Open panels:** press **Esc** (or tap Panels) for Me, Game, Players & Session, Vehicles, World, and Performance.
-4. **Swap vehicles in place:** pick Buggy, Jet, Hovercraft, or Tank from the side panel.
+4. **Swap vehicles in place:** pick Buggy, Jet, or Hovercraft from the side panel.
 5. **Play together:** share the room URL or press **J** for an invite link and QR code.
 
 Press **H** at any time for your current vehicle's controls.
@@ -154,7 +154,7 @@ Where to start and what to drive, used by invite links and automated checks:
 | `?world=CODE` | a world code, such as `mire.7` | Open that exact world. The lobby treats it as an invitation. |
 | `?planet=ID` and `?seed=N` | a planet recipe and a number | Build a world from that recipe and seed. |
 | `?room=NAME` | up to 64 characters | Join that multiplayer room instead of the public one. |
-| `?vehicle=KIND` | `buggy`, `jet`, `hovercraft`, `tank` and the other kinds | Start in that vehicle. |
+| `?vehicle=KIND` | `buggy`, `jet`, `hovercraft` and the other kinds | Start in that vehicle. |
 | `?name=NAME` | up to 24 characters | Your name in the room. |
 | `?autoplay=1` | present | Skip the lobby and land at once. |
 | `?tap=0`, `?tap=1` | `0` or `1` | Skip, or require, the wait for a tap that lets sound start. |

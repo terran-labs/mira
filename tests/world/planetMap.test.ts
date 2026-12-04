@@ -78,7 +78,10 @@ describe('planet maps', () => {
     const ms = performance.now() - t
     console.log(`paintPlanetMap 1024x512: ${ms.toFixed(0)} ms`)
     expect(map.data.length).toBe(1024 * 512 * 4)
-    expect(ms).toBeLessThan(1500)
+    // A wall-clock limit measures the machine as much as the painter: at 1500 ms this failed
+    // three unrelated branches on a loaded Host on 3 December 2026 (1766 to 1866 ms). The bug
+    // worth catching is a painter gone an order of magnitude slow, which would stall the lobby.
+    expect(ms).toBeLessThan(15000)
   })
 
   it('builds a lobby card', () => {

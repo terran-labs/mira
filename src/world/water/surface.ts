@@ -39,7 +39,7 @@ import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveInverseRadius } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
-import { airFogOf } from './underwater'
+import { airFogOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, undersideHaze, waterlineProbe } from './drawnSurface'
 import { refractThrough } from './refraction'
 export { buildBedTexture, type WaterBed } from './bed'
@@ -303,6 +303,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const shallowColour = uniform(new THREE.Color(SHALLOW))
   const deepColour = uniform(new THREE.Color(DEEP))
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.08, metalness: 0, side: THREE.DoubleSide })
+  waterSurfaceMaterials.add(material)
   configureWaterBlending(material)
   const p = positionWorld
   const bedMap = texture(NO_BED)

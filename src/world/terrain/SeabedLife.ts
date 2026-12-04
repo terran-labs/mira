@@ -3,7 +3,7 @@
  * seagrass meadows, towering bioluminescent alien kelp forests, exotic spiral/fan seaweeds,
  * and GPU-animated schools of smooth-bodied fish in clear and murky ocean waters.
  *
- * Pure procedural geometry and TSL shaders (zero shipped assets, zero Rapier colliders, zero birds).
+ * Pure procedural geometry and TSL shaders (zero shipped assets, zero birds).
  * Quality-gated by `water.seabedLife` (0 at Minimal and Low, scaling density up on Medium through
  * Cinematic). Bucketed into 8x8 spatial patches so instances wrap seamlessly across the torus seam.
  */
@@ -12,6 +12,8 @@ import {
   attribute, cameraViewMatrix, cos, cross, float, floor, max, min, mx_noise_float, normalize, positionLocal, renderGroup,
   sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
+import { nearestImage } from '../../../shared/wrap'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { System } from '../../core/Game'
 import { retire } from '../../core/retire'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
@@ -709,20 +711,35 @@ function buildKelpBase(): IndexedBase {
   const cMid: [number, number, number] = [0.72, 0.90, 0.80]
   const cTip: [number, number, number] = [0.96, 1.0, 0.94]
 
-  // Splayed holdfast roots gripping sloped seabeds cleanly.
-  for (let r = 0; r < 6; r++) {
-    const a = (r / 6) * Math.PI * 2 + 0.25
-    const dx = Math.cos(a), dz = Math.sin(a)
-    const tx = -dz, tz = dx
-    pushTri(pos, nor, col, surf,
-      dx * 0.52 - tx * 0.11, -0.18, dz * 0.52 - tz * 0.11, cRoot, [0, r, 0],
-      dx * 0.52 + tx * 0.11, -0.18, dz * 0.52 + tz * 0.11, cRoot, [0, r, 0],
-      0, 0.05, 0, cMid, [0.05, r, 0])
+  // A rounded common foot flares into six low roots. Only the solid foot resists
+  // a vehicle. All its vertices have zero sway weight, including the buried skirt.
+  const sides = 16
+  const footVertex = (t: number, side: number) => {
+    const angle = side * Math.PI * 2 / sides
+    const root = (1 - t) ** 3
+    const lobe = 0.5 + 0.5 * Math.cos(angle * 6)
+    const radius = 0.06 + 0.28 * (1 - t * t) + (0.2 + 0.38 * lobe) * root
+    const dx = Math.cos(angle), dz = Math.sin(angle)
+    pos.push(radius * dx, -0.05 + 0.26 * t, radius * dz)
+    const dr = -0.56 * t - 3 * (0.2 + 0.38 * lobe) * (1 - t) ** 2
+    const da = -1.14 * Math.sin(6 * angle) * root / radius
+    const nx = dx + da * dz, ny = -dr / 2.6, nz = dz - da * dx
+    const length = Math.hypot(nx, ny, nz)
+    nor.push(nx / length, ny / length, nz / length)
+    col.push(0.19 + 0.25 * t, 0.18 + 0.38 * t, 0.14 + 0.32 * t)
+    surf.push(0, 0, 0, 0)
+  }
+  for (let row = 0; row < 5; row++) {
+    const lo = row / 5, hi = (row + 1) / 5
+    for (let side = 0; side < sides; side++) {
+      footVertex(lo, side); footVertex(hi, side); footVertex(hi, side + 1)
+      footVertex(lo, side); footVertex(hi, side + 1); footVertex(lo, side + 1)
+    }
   }
 
   const stipeHeights = [1.0, 0.84, 0.68, 0.54]
   const stipeAngles = [0.1, 1.7, 3.25, 4.85]
-  const SEGS = 6
+  const SEGS = 18
   for (let si = 0; si < stipeHeights.length; si++) {
     const maxH = stipeHeights[si]
     const baseAngle = stipeAngles[si]
@@ -744,25 +761,40 @@ function buildKelpBase(): IndexedBase {
       const hw = (0.14 + 0.11 * Math.sin(f * Math.PI * 0.85)) * (1 - 0.3 * f) * ruffle
       const vx = Math.cos(twist) * hw
       const vz = Math.sin(twist) * hw
-      const cSeg: [number, number, number] = f < 0.35 ? cRoot : f < 0.78 ? cMid : cTip
+      const blend = smoothstepNum(0, 0.68, f), tipBlend = smoothstepNum(0.55, 1, f)
+      const cSeg = cRoot.map((base, i) => (base + (cMid[i] - base) * blend) * (1 - tipBlend) + cTip[i] * tipBlend) as [number, number, number]
       const glow = 0.1 + 0.22 * f
       rings.push({ lx: cx - vx, lz: cz - vz, rx: cx + vx, rz: cz + vz, cx, y, cz, col: cSeg, s: [normY, phase, glow] })
     }
 
     for (let k = 0; k < SEGS; k++) {
-      const a = rings[k], b = rings[k + 1]
+      const b = rings[k + 1]
       // The vein runs up the middle of the ribbon: its edges are -1 and 1 across.
-      pushTri(pos, nor, col, surf, a.lx, a.y, a.lz, a.col, acr(a.s, -1), a.rx, a.y, a.rz, a.col, acr(a.s, 1), b.rx, b.y, b.rz, b.col, acr(b.s, 1))
-      pushTri(pos, nor, col, surf, a.lx, a.y, a.lz, a.col, acr(a.s, -1), b.rx, b.y, b.rz, b.col, acr(b.s, 1), b.lx, b.y, b.lz, b.col, acr(b.s, -1))
+      const ribbonVertex = (idx: number, edge: number) => {
+        const ring = rings[idx]
+        const prev = rings[Math.max(0, idx - 1)], next = rings[Math.min(SEGS, idx + 1)]
+        const widthX = ring.rx - ring.lx, widthZ = ring.rz - ring.lz
+        const rise = next.y - prev.y
+        const nx = -widthZ * rise, nz = widthX * rise
+        const ny = widthZ * (next.cx - prev.cx) - widthX * (next.cz - prev.cz)
+        const length = Math.hypot(nx, ny, nz)
+        pos.push(edge < 0 ? ring.lx : ring.rx, ring.y, edge < 0 ? ring.lz : ring.rz)
+        nor.push(nx / length, ny / length, nz / length)
+        col.push(...ring.col)
+        surf.push(...acr(ring.s, edge))
+      }
+      ribbonVertex(k, -1); ribbonVertex(k, 1); ribbonVertex(k + 1, 1)
+      ribbonVertex(k, -1); ribbonVertex(k + 1, 1); ribbonVertex(k + 1, -1)
 
-      // Broad undulating side leaf fronds flaring horizontally into the current.
-      if (k >= 1 && k <= 5) {
+      // Five fronds remain at the original growth nodes as the stipe curves between them.
+      const nodeIndex = (k + 1) / 3 - 1
+      if (Number.isInteger(nodeIndex) && nodeIndex >= 1) {
         const node = b
-        const dirSign = (k + si) % 2 === 0 ? 1 : -1
-        const frondAngle = baseAngle + k * 0.92 + dirSign * 0.85
+        const dirSign = (nodeIndex + si) % 2 === 0 ? 1 : -1
+        const frondAngle = baseAngle + nodeIndex * 0.92 + dirSign * 0.85
         const fx = Math.cos(frondAngle), fz = Math.sin(frondAngle)
         const sx = -fz, sz = fx
-        const len = 0.78 + 0.26 * (1 - k / SEGS)
+        const len = 0.78 + 0.26 * (1 - nodeIndex / 6)
         const my = node.y + 0.015
         const mx = node.cx + fx * len * 0.5
         const mz = node.cz + fz * len * 0.5
@@ -787,10 +819,10 @@ function buildKelpBase(): IndexedBase {
           txTip, tyTip, tzTip, cTip, sTip)
 
         // Plump pneumatocyst float pod proportioned for vertical height scaling (`ry = 0.018..0.022`).
-        if (k === 2 || k === 4) {
+        if (nodeIndex === 2 || nodeIndex === 4) {
           addBulbOctahedron(pos, nor, col, surf,
             node.cx + fx * 0.22, node.y + 0.014, node.cz + fz * 0.22,
-            0.16, 0.02, 0.16, node.s[0], phase + k * 0.6, 0.92)
+            0.16, 0.02, 0.16, node.s[0], phase + nodeIndex * 0.6, 0.92)
         }
       }
     }
@@ -1093,6 +1125,43 @@ interface PatchEntry {
 }
 
 export class SeabedLife implements System {
+  private kelp: SeabedKelpItem[] = []
+  private readonly holdfasts = new Map<SeabedKelpItem, RAPIER.Collider>()
+  private readonly visibleFrom = new Map<SeabedKelpItem, number>()
+  private lastDensity = -1
+  private anchorX = Infinity
+  private anchorZ = Infinity
+
+  syncColliders(px: number, pz: number): void {
+    const density = Math.max(0, Math.min(1, waterSeabedLife.value))
+    if (!this.world || (density === this.lastDensity && Math.hypot(px - this.anchorX, pz - this.anchorZ) < 12)) return
+    this.lastDensity = density
+    this.anchorX = px
+    this.anchorZ = pz
+    const size = this.sampler.data.size
+    for (const plant of this.kelp) {
+      const x = nearestImage(plant.x, px, size), z = nearestImage(plant.z, pz, size)
+      const existing = this.holdfasts.get(plant)
+      if (density < this.visibleFrom.get(plant)! || (x - px) ** 2 + (z - pz) ** 2 > 65 ** 2) {
+        if (existing) {
+          this.world.removeCollider(existing, true)
+          this.holdfasts.delete(plant)
+        }
+        continue
+      }
+      const radius = 0.25 * plant.girth
+      const half = Math.max(0, 0.08 * plant.height - radius / 2)
+      const y = plant.y + half
+      if (existing) {
+        const old = existing.translation()
+        if (Math.abs(old.x - x) > 0.01 || Math.abs(old.z - z) > 0.01) existing.setTranslation({ x, y, z })
+      } else {
+        const desc = RAPIER.ColliderDesc.capsule(half, radius).setTranslation(x, y, z).setFriction(0.2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+        this.holdfasts.set(plant, this.world.createCollider(desc))
+      }
+    }
+  }
+
   private readonly group = new THREE.Group()
   private readonly cobbleGeo = buildCobbleGeometry()
   private readonly grassBase = buildSeagrassBase()
@@ -1127,6 +1196,7 @@ export class SeabedLife implements System {
     private readonly scene: THREE.Scene,
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
+    private readonly world?: RAPIER.World,
   ) {
     this.group.name = 'seabed-life'
 
@@ -1340,6 +1410,11 @@ export class SeabedLife implements System {
   }
 
   private clear(): void {
+    for (const collider of this.holdfasts.values()) this.world?.removeCollider(collider, true)
+    this.holdfasts.clear()
+    this.visibleFrom.clear()
+    this.anchorX = this.anchorZ = Infinity
+    this.kelp = []
     for (const p of this.patches) {
       this.group.remove(p.mesh)
       if (!p.isCobble) p.mesh.geometry.dispose()
@@ -1437,6 +1512,7 @@ export class SeabedLife implements System {
     const layout = buildSeabedLifeLayout(data, sea, seaKind, frozen)
     this.cobbleCount = layout.cobbles.length
     this.grassCount = layout.grass.length
+    this.kelp = layout.kelp
     this.kelpCount = layout.kelp.length
     this.seaweedCount = layout.seaweed.length
     this.lanternCount = layout.lanterns.length
@@ -1533,6 +1609,13 @@ export class SeabedLife implements System {
     }
 
     // 3. Alien kelp forests, exotic seaweeds, and lantern plumes (InstancedBufferGeometry per patch)
+    // Draw density selects a prefix of each instance patch. Use the same order
+    // for collision so reducing underwater detail never leaves invisible stems.
+    const kelpBuckets: SeabedKelpItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
+    for (const plant of layout.kelp) kelpBuckets[patchIdx(plant.x, plant.z)].push(plant)
+    for (const bucket of kelpBuckets) {
+      bucket.forEach((plant, index) => this.visibleFrom.set(plant, (index + 0.5) / bucket.length))
+    }
     this.buildFloraPatches(layout.kelp, this.kelpBase, this.kelpMat, 'seabed-kelp', item => item.girth, patchIdx, 14)
     this.buildFloraPatches(layout.seaweed, this.seaweedBase, this.seaweedMat, 'seabed-seaweed', item => item.scaleXZ, patchIdx, 10)
     this.buildFloraPatches(layout.lanterns, this.lanternBase, this.lanternMat, 'seabed-lanterns', item => item.scaleXZ, patchIdx, 9)

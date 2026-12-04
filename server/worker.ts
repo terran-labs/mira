@@ -1,3 +1,7 @@
+import { linkedWorld, invitePreview, type PreviewWorld } from './linkPreview'
+import { worldName } from '../src/world/worldName'
+import { recipeIdForLook } from '../shared/recipes'
+import { legalPage } from './legalPages'
 /**
  * Cloudflare Worker: serves the built client from `dist/` and routes `/ws?room=<name>` to one
  * Durable Object per room. The object uses the WebSocket hibernation API, so an idle room
@@ -134,8 +138,16 @@ export default {
     const url = new URL(req.url)
     // Production hosts get exactly what route() answers. Beta hosts (shared/channel.ts) are never
     // indexed and share themselves, not production (forBeta).
-    if (channelOf(url.hostname) !== 'beta') return withSecurityHeaders(await route(req, env, url))
-    if (url.pathname === '/robots.txt') return withSecurityHeaders(new Response('User-agent: *\nDisallow: /\n', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } }))
+    const beta = channelOf(url.hostname) === 'beta'
+    if (url.pathname === '/robots.txt') {
+      const rules = beta ? 'Disallow: /' : 'Allow: /\nSitemap: https://mira.cc/sitemap.xml'
+      return withSecurityHeaders(new Response(`User-agent: *\n${rules}\n`, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } }))
+    }
+    if (url.pathname === '/sitemap.xml') {
+      if (beta) return withSecurityHeaders(new Response(null, { status: 404 }))
+      return withSecurityHeaders(new Response('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://mira.cc/</loc></url></urlset>', { headers: { 'content-type': 'application/xml; charset=utf-8' } }))
+    }
+    if (!beta) return withSecurityHeaders(await route(req, env, url))
     return withSecurityHeaders(await forBeta(await route(req, env, url), url.origin))
   },
 }
@@ -171,6 +183,10 @@ export async function forBeta(res: Response, origin: string): Promise<Response> 
 }
 
 async function route(req: Request, env: Env, url: URL): Promise<Response> {
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const policy = legalPage(url.pathname)
+    if (policy) return req.method === 'HEAD' ? new Response(null, { headers: policy.headers }) : policy
+  }
   if (url.pathname === '/ws') {
     if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('expected a websocket', { status: 426 })
@@ -211,7 +227,22 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   // address the assets answer with a 200. A frozen version's copy comes from R2 under its .html
   // key, as archived.
   if (url.pathname === PRESENT_TEST) return serveVersioned(req, url, { ...env, ASSETS: htmlAsset(env.ASSETS) })
-  return serveVersioned(req, url, env)
+  const result = await serveVersioned(req, url, env)
+  if ((url.pathname !== '/' && url.pathname !== '/index.html') || req.method !== 'GET' ||
+      result.status !== 200 || !result.headers.get('content-type')?.startsWith('text/html')) return result
+  const page = new Response(result.body, result)
+  page.headers.append('vary', 'User-Agent')
+  if (!/bot|crawler|spider|facebookexternalhit|whatsapp|telegram|skypeuripreview|embedly|iframely|discord|slack-imgproxy/i.test(req.headers.get('user-agent') ?? '')) return page
+  let world = linkedWorld(url)
+  const room = url.searchParams.get('room')
+  if (room) {
+    try {
+      const stub = env.ROOMS.get(env.ROOMS.idFromName(roomName(room)))
+      const live = await stub.fetch(new Request('https://room/preview', { signal: AbortSignal.timeout(2000) }))
+      if (live.ok) world = (await live.json() as PreviewWorld | null) ?? world
+    } catch { /* The invite still describes the world encoded in the link. */ }
+  }
+  return invitePreview(page, url, world)
 }
 
 /** The runtime flag as this isolate last heard it from the registry, and when (ms). */
@@ -684,6 +715,15 @@ export class RoomDO {
 
   async fetch(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname
+    if (path === '/preview') {
+      // Reading identity must not connect a player or bring an empty room into play.
+      const saved = this.room?.snapshot() ?? this.snapshot
+      const recipe = recipeIdForLook(saved?.params['terrain.look'] ?? 0)
+      const world = saved && !saved.vacant && recipe ? {
+        recipe, name: worldName(Number(saved.params['world.nameSeed'] ?? 0), Number(saved.params['world.seed'] ?? 1)),
+      } : null
+      return Response.json(world)
+    }
     if (path === '/report' || path === '/totals' || path === '/presence' || path === '/assign' || path === '/overflow') return this.registryFetch(req, path)
     const name = roomNameFor(req)
     const room = this.ensureRoom(name)
