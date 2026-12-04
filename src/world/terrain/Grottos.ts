@@ -229,7 +229,9 @@ export class Grottos implements System {
         mesh.instanceMatrix.needsUpdate = true
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
         mesh.frustumCulled = false
-        mesh.castShadow = true
+        // No cast shadow, as the reef has none: each shadow pass is a pipeline of its own, built
+        // the first time a grotto is seen and again when the moon takes over from the sun.
+        mesh.castShadow = false
         mesh.receiveShadow = true
         mesh.matrixAutoUpdate = false
         mesh.name = 'grotto-mushrooms'
