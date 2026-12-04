@@ -315,7 +315,13 @@ export const FRAME_CAP_KEY = 'mira.graphics.frameCap'
 /** The cap in force from the settings, in Hz; 0 for none. The ?frameCap=30 switch is applied by the caller. */
 export function frameCapHz(): number { const hz = Number(frameCap.value); return hz > 0 ? hz : fpsCap60.value ? 60 : 0 }
 /** The shortest frame interval the loop allows under the cap, in ms; 0 for no cap. Half a millisecond under, so a frame is never a whole vsync late. */
-export function frameCapMs(hz = frameCapHz()): number { return hz > 0 ? 1000 / hz - 0.5 : 0 }
+/**
+ * The loop draws on the first animation frame at or past this interval since the last draw. A tenth
+ * under the cap, so an animation frame that lands a hair early (16.1 ms for a 60 cap on a 120 Hz
+ * display) still draws instead of waiting a whole extra frame; the display's vsync does the fine
+ * pacing. The governor's target is the cap itself (QualityGovernor.capMs), not this threshold.
+ */
+export function frameCapMs(hz = frameCapHz()): number { return hz > 0 ? 1000 / hz * 0.9 : 0 }
 /**
  * The highest render scale the governor may climb to on its own, as a pixel ratio; the display's
  * own ratio still caps it. 1.5 on phones and tablets (on a Galaxy Z Fold8 the step from 1.25 to
@@ -853,6 +859,8 @@ export class QualityGovernor {
 
 export interface QualityTerrain { setRenderQuality?(options: { level: 0 | 1 | 2; quality: QualityLevel; drawDistance: number; detail: number; groundCover: boolean }): void; onRegenerate?(listener: () => void): () => void }
 export interface FrameMetrics { fps: number; frameMs: number; physicsMs: number; drawCalls: number; triangles: number; firstFrameMs: number | null
+  /** World draws so far, and whether a frame-rate cap is pacing play: then frameMs is the interval between draws, not between animation frames (Game.step). */
+  draws?: number; paced?: boolean
   /** Renderer pipeline cache this frame: live size and objects not seen before. Absent or null where unreadable. */
   pipelinesLive?: number | null; pipelinesFresh?: number | null }
 /** Values the governor has actually applied, for consumers that need more than the level budget. */
