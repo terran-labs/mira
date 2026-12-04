@@ -134,8 +134,16 @@ export default {
     const url = new URL(req.url)
     // Production hosts get exactly what route() answers. Beta hosts (shared/channel.ts) are never
     // indexed and share themselves, not production (forBeta).
-    if (channelOf(url.hostname) !== 'beta') return withSecurityHeaders(await route(req, env, url))
-    if (url.pathname === '/robots.txt') return withSecurityHeaders(new Response('User-agent: *\nDisallow: /\n', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } }))
+    const beta = channelOf(url.hostname) === 'beta'
+    if (url.pathname === '/robots.txt') {
+      const rules = beta ? 'Disallow: /' : 'Allow: /\nSitemap: https://mira.cc/sitemap.xml'
+      return withSecurityHeaders(new Response(`User-agent: *\n${rules}\n`, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } }))
+    }
+    if (url.pathname === '/sitemap.xml') {
+      if (beta) return withSecurityHeaders(new Response(null, { status: 404 }))
+      return withSecurityHeaders(new Response('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://mira.cc/</loc></url></urlset>', { headers: { 'content-type': 'application/xml; charset=utf-8' } }))
+    }
+    if (!beta) return withSecurityHeaders(await route(req, env, url))
     return withSecurityHeaders(await forBeta(await route(req, env, url), url.origin))
   },
 }
