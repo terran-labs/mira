@@ -43,6 +43,10 @@
     "logolab": {
       "type": "service",
       "command": "SYN3H_NO_ROOM_SERVER=1 npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
+    },
+    "playtest": {
+      "type": "service",
+      "command": "cd /Users/vtn/dev/Syn3h-pico-playtest && MIRA_ROOM_PORT=8797 MIRA_VITE_CACHE=/tmp/Syn3h-pico-playtest/vite-cache npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
     }
   }
 }
