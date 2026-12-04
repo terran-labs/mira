@@ -8,7 +8,7 @@
  * bundle with a "mira:new-build" event; that shows the same banner without a version, and
  * the stylesheet hides the detector's own pill in the lobby so only this banner shows there.
  */
-import { loadFeed, watchForUpdates } from './feed'
+import { loadFeedInfo, watchForUpdates } from './feed'
 
 const DISMISSED = 'mira.update.dismissed'
 
@@ -45,11 +45,16 @@ export class UpdateNotice {
     this.banner.querySelector('.update-banner-version')!.textContent = version ? `v${version}` : ''
     this.chip.textContent = version ? `Update v${version} · What’s new` : 'New build · What’s new'
     this.banner.querySelector('.update-banner-summary')!.textContent = ''
-    this.banner.hidden = false; this.chip.hidden = false; this.place()
+    const notes = this.banner.querySelector<HTMLButtonElement>('.update-whatsnew')!
+    notes.hidden = true; this.chip.hidden = true
+    this.banner.hidden = false; this.place()
     if (!version) return
     // The summary is a bonus: the notes for the newest release may not be in the feed yet.
-    const summary = await loadFeed().then(list => list.find(r => r.version === version)?.summary ?? '', () => '')
-    if (this.version === version) this.banner.querySelector('.update-banner-summary')!.textContent = summary
+    const release = await loadFeedInfo(true).then(feed => feed.releases.find(r => r.version === version), () => undefined)
+    if (release && this.version === version && !this.banner.hidden) {
+      this.banner.querySelector('.update-banner-summary')!.textContent = release.summary
+      notes.hidden = false; this.chip.hidden = false; this.place()
+    }
   }
 
   private dismiss(): void {
