@@ -15,6 +15,7 @@ import * as THREE from 'three/webgpu'
 import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
 import type { Game } from '../core/Game'
+import { CockpitPreview } from './cockpitPreview'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
@@ -329,6 +330,7 @@ export class MiraBuggy extends Vehicle {
 
   /** The driver's eye, for the ride camera (see RIDE_HEIGHT). */
   override readonly ridePosition = new THREE.Object3D()
+  private readonly cockpitPreview = new CockpitPreview(this.object, this.ridePosition)
 
   /** Vehicle.getWheelEffects: persistent FL, FR, RL, RR entries from the last fixed step. */
   readonly wheelEffects: readonly WheelEffect[] = createWheelEffects(4)
@@ -1428,6 +1430,8 @@ export class MiraBuggy extends Vehicle {
   override update(dt: number, alpha: number): void {
     super.update(dt, alpha)
     this.showBody()
+    // A cockpit treatment under review (#213) stands in for the body while its driver rides it. Off by default.
+    if (this.isLocal) this.cockpitPreview.update(this.game.camera)
     if (!this.skinReady) {
       this.ghostClock += dt
       const pulse = 0.5 + 0.5 * Math.sin(this.ghostClock * 6)
@@ -1475,6 +1479,7 @@ export class MiraBuggy extends Vehicle {
 
   override dispose(): void {
     this.disposed = true
+    this.cockpitPreview.dispose()
     clearTimeout(this.skinRetry)
     this.skin?.dispose()
     super.dispose()

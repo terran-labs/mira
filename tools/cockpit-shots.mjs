@@ -89,7 +89,8 @@ try {
         s.game.input.external.brakes = true
         s.params.set('camera.mode', 1)
       }, preset)
-      await ticks(page, 240)
+      // Long enough for the start-up veil to lift and the camera to settle in the seat.
+      await ticks(page, 480)
       return { page, errors }
     }
     const hour = async (page, h) => { await page.evaluate((h) => window.mira.params.set('sun.timeOfDay', h), h); await ticks(page, 180) }
