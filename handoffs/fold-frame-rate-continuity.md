@@ -367,6 +367,44 @@ to beta first and production, crowd tests, README images, the studio site and hi
 need explicit approval each time; field switches stay; no slide animations; parameters go in
 the registry (`shared/params.ts`). Commit only when asked.
 
+## Graphics device lost at world entry on a hot Fold8 (4 December 2026, after the apps shipped)
+
+The owner reported that Mira Beta (the live-site app) "crashes every time they tap a world". What
+it is: about nine seconds after the tap, as the entry warm-up finishes and the first real world
+frames run, Dawn reports `WebGPU Device Lost: A valid external Instance reference no longer
+exists` and the site shows "The graphics device was lost. Reload to keep playing." Logcat in the
+app process shows the cause one step down: `SharedContextState context lost via EXT_robustness.
+Reset status = GL_GUILTY_CONTEXT_RESET_KHR` (the GPU driver reset our context for a fault or a
+hang of our own making), preceded by three HWUI `Davey!` stalls of about 2 s each and followed
+by hundreds of `AdrenoVK-0: Pipeline create failed`. What was ruled out, each on the device:
+
+- Not the live-load shell. `build.sh --bundled` (the previous asset-loader build of the same
+  code) loses the device the same way at the same moment.
+- Not the quality level by itself. Minimal (level 0) survived; High (level 3) survived too when
+  the phone was at thermal status 2. Both losses, and every loss seen, happened at thermal
+  status 3 with the GPU capped (max_gpuclk 461 MHz at status 2 last night; status 3 is lower).
+- Chrome on the same phone at High, status 2: entered and played 40 s without loss. Chrome never
+  reached status 3 in the time available, so Chrome-at-status-3 is unproven; a second entry in
+  Chrome sat at "covered" between 11 and 28 fps for 40 s without entering, which is its own
+  oddity (not investigated).
+- The frame cap paces only `view === 'playing'`. During the entry warm-up the view is `lobby`
+  or `covered` and the loop ran at 72 to 120 fps on the 120 Hz panel (`paced: false`), so the
+  phone heats through the very phase that then faults. In Chrome that phase runs at 60 Hz
+  because Chrome holds pages to 60.
+
+What this points at: the first world frames after the cover lifts are too long for a GPU held
+at its thermal floor (the kernel's hang watchdog is on the order of 2 s, the same length as the
+stalls), and nothing in the shell can lengthen that watchdog. Candidate fixes are in the site:
+pace the lobby and the covered warm-up as play is paced (cheap, and the user-visible frame
+counter in the lobby would stop reading 110); treat thermal status 3 as a reason to enter at a
+lower level or a lower render scale (`thermalGuard` exists; check whether it acts before entry);
+spread the first frames' work (the `warmEntry` slices cover pipelines, not the first full
+draws). The shell could also vote 60 Hz instead of 120 while the status is 3, which would slow
+the heating but not remove the fault. A repro script lives at
+`/Users/aubreyfalconer/dev/mira/node_modules/.cache/repro2.mjs` (CDP endpoint, level or auto,
+cap, seconds); it prints fps, paced, view, level and the thermal status every second and stops
+at the first device-lost console line.
+
 ## Release state at the close of this thread
 
 - `perf/fold-frame-rate` (head `4b7bb586`) merged to main on the integration host as
