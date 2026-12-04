@@ -100,7 +100,7 @@ export class StructurePlay {
       let elapsed = 0, arc = 0, watching = 0
       let previous: number | undefined
       let airborneOverRamp = false
-      const yielding = new Map<Vehicle, { stop: Point; reach: number; reversing: boolean }>()
+      const yielding = new Map<Vehicle, { stop: Point; reach: number; margin: number; reversing: boolean }>()
       const control: Control = { kind: 'control', step: (dt, input) => {
         elapsed += dt
         if (brain.remote || vehicle.isLocal || vehicle.zorb.active || brain.raceGoal || elapsed > 55 || !tuning.structureRange.value) return false
@@ -147,11 +147,9 @@ export class StructurePlay {
         const timeToStop = reactionTime + travel / deceleration
         const stoppingDistance = travel * reactionTime + travel * travel / (2 * deceleration)
         const stoppingTime = travel ? stoppingDistance / travel : 0
-        // Look one control step ahead so the bot can brake before using up its clearance.
-        const stopTime = travel ? stoppingTime + dt : 0
-        const stop = stoppingDistance + travel * dt >= len
-          ? { x: stopTime * vel.x, z: stopTime * vel.z }
-          : { x: dx, z: dz }
+        const stop = { x: stoppingTime * vel.x, z: stoppingTime * vel.z }
+        // Allow one control step before the bot reaches its braking boundary.
+        const margin = travel * dt
         let blocked = false
         for (const human of this.people) {
           if (!human.body.isValid()) { yielding.delete(human); continue }
@@ -168,6 +166,8 @@ export class StructurePlay {
           const frontZ = 2 * (rotation.x * rotation.x + rotation.y * rotation.y) - 1
           const frontLength = Math.hypot(frontX, frontZ) || 1
           const moving = otherSpeed > deceleration * dt
+          // Project a new crossing from measured motion. Only a held crossing can use
+          // the driver's heading when braking or paused, with no reliable motion direction.
           const followsVelocity = otherSpeed > deceleration * (held ? reactionTime : dt)
           const reversing = followsVelocity ? other.x * frontX + other.z * frontZ < 0 : (held?.reversing ?? false)
           const forward = reversing ? -1 : 1
@@ -176,14 +176,13 @@ export class StructurePlay {
           const reach = Math.max(clearance + otherSpeed * timeToStop, held?.reach ?? 0)
           const from = { x: hx, z: hz }
           const to = { x: hx + approachX * reach, z: hz + approachZ * reach }
-          const intersects = (end: Point) => pathsWithin(end, from, to, clearance)
           // Keep the original braking envelope through a pause. Let the driver's current
           // direction and position clear it even if the driver turns away without crossing.
           const heldStop = held && { x: near(held.stop.x, pos.x) - pos.x, z: near(held.stop.z, pos.z) - pos.z }
-          if (held && heldStop && intersects(heldStop)) {
+          if (held && heldStop && pathsWithin(heldStop, from, to, clearance + held.margin)) {
             blocked = true
-          } else if ((moving || held) && intersects(stop)) {
-            yielding.set(human, { stop: { x: pos.x + stop.x, z: pos.z + stop.z }, reach, reversing })
+          } else if ((moving || held) && pathsWithin(stop, from, to, clearance + margin)) {
+            yielding.set(human, { stop: { x: pos.x + stop.x, z: pos.z + stop.z }, reach, margin, reversing })
             blocked = true
           } else {
             yielding.delete(human)

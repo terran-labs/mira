@@ -110,3 +110,31 @@ it('stops short of a crossing and stays stopped when the driver pauses and resum
   guestPosition.x = -2 * clearance
   expect(next().brakes).toBe(false)
 })
+
+it('keeps approaching the staging point when the crossing is beyond its braking path', () => {
+  const play = new StructurePlay()
+  const ramp = { kind: 'launch-ramp', x: 0, z: 0, dirX: 0, dirZ: -1, radius: 20, scale: 1 }
+  const terrain = { size: 2048, data: { architectures: [ramp] }, heightAt: () => 1 } as unknown as BotTerrain
+  const bot = { vehicle: buggy(0), directive: null } as BotBrain
+  const stage = tuning.rampRunUp.value
+  const clearance = tuning.structureClearance.value
+  bot.vehicle.body.translation = () => ({ x: 0, y: 1, z: stage + clearance + 20 })
+  bot.vehicle.body.linvel = () => ({ x: 0, y: 0, z: -3 })
+  const guest = buggy(0, true)
+  guest.body.translation = () => ({ x: clearance + 3, y: 1, z: stage + 5 })
+  const guestVelocity = { x: -2, y: 0, z: 0 }
+  guest.body.linvel = () => guestVelocity
+  guest.body.rotation = () => ({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 })
+  play.update(0, terrain, [bot], [guest], true, () => {})
+  const control = bot.directive
+  if (control?.kind !== 'control') throw new Error('Bot did not begin the ramp run')
+
+  const moving = emptyInput()
+  expect(control.step(.02, moving)).toBe(true)
+  expect(moving.brakes).toBe(false)
+
+  guestVelocity.x = 0
+  const paused = emptyInput()
+  expect(control.step(.02, paused)).toBe(true)
+  expect(paused.brakes).toBe(false)
+})
