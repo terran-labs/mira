@@ -30,7 +30,7 @@ import { horizonHaze } from './weather/haze'
 import { curveFactor } from './curve'
 import { advanceCloudDrift } from './weather/clouds'
 import { atmosphereValue, auroraFrequency, nightClouds } from './weather/params'
-import { auroraSeed, auroraStyleFor, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
+import { auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDayEpoch } from './sky/dayParams'
 import { effectiveDayLength } from './sky/dayCycle'
 import { qualityLevel } from '../core/quality'
@@ -341,6 +341,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // The quiet aurora treatments: how far tonight's has come out (0..1), and its light now.
   let auroraOut = 0, auroraLit = 0
   const poleScratch: [number, number, number] = [0, 0, -1]
+  let poleSide = 0, poleHeading = Number.NaN
   const update = (dt: number) => {
     // Clouds drift downwind (src/world/weather/clouds.ts).
     advanceCloudDrift(sky.cloudOffset.value, P.cloudSpeed.value, dt, _terrain)
@@ -393,10 +394,15 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       // Its own clock, kept under an hour so the shader's noise keeps its precision.
       sky.aurora.clock.value = (sky.aurora.clock.value + dt * skyAuroraSpeed.value) % 3600
       sky.aurora.seed.value = auroraSeed(worldSeed.value)
-      // The pole side of the sky: where the sun is at midnight, below the horizon.
-      sunDirectionAt(0, surfaceObserver.latitude * 180 / Math.PI, P.sunAzimuth.value, poleScratch, currentDeclination(now))
-      const poleLength = Math.hypot(poleScratch[0], poleScratch[2])
-      if (poleLength > 0.05) sky.aurora.pole.value.set(poleScratch[0] / poleLength, poleScratch[2] / poleLength)
+      // The pole side of the sky, by hemisphere alone: near the equator the season would
+      // otherwise flip it from one day to the next. It turns over about twenty seconds when
+      // the camera crosses the equator, and holds within a few degrees of it.
+      const latitude = surfaceObserver.latitude
+      if (Math.abs(latitude) > 0.05 || poleSide === 0) poleSide = latitude < 0 ? -1 : 1
+      sunDirectionAt(0, poleSide * 45, P.sunAzimuth.value, poleScratch, 0)
+      const want = auroraPoleHeading(poleScratch[0], poleScratch[2], poleHeading)
+      poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt / 20)) : want
+      sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
     } else {
       auroraOut = 0; auroraLit = 0
       sky.aurora.gate.value = 0

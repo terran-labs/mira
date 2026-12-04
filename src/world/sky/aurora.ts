@@ -94,6 +94,17 @@ export function auroraWeatherFade(moon: number, cloudCoverage: number): number {
   return (1 - 0.35 * m) * (1 - 0.75 * c * c * (3 - 2 * c))
 }
 
+/** The heading (radians, atan2(z, x)) of a ground direction, or `fallback` where it has none. */
+export function auroraPoleHeading(x: number, z: number, fallback: number): number {
+  return Math.hypot(x, z) > 1e-3 ? Math.atan2(z, x) : Number.isFinite(fallback) ? fallback : -Math.PI / 2
+}
+
+/** `from` turned the short way toward `to` by `share` (0..1) of the angle between them. */
+export function turnToward(from: number, to: number, share: number): number {
+  const d = Math.atan2(Math.sin(to - from), Math.cos(to - from))
+  return from + d * Math.min(1, Math.max(0, share))
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 

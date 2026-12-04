@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
-import { AURORA_LOOKS, AURORA_MIN_LEVEL, auroraSeed, auroraStyleFor, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraStyle } from '../../src/world/sky/aurora'
+import { AURORA_LOOKS, AURORA_MIN_LEVEL, auroraPoleHeading, turnToward, auroraSeed, auroraStyleFor, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraStyle } from '../../src/world/sky/aurora'
 
 describe('aurora treatments', () => {
   it('leaves the sky as it was by default, on every world and at every level', () => {
@@ -55,6 +55,19 @@ describe('aurora treatments', () => {
     expect(nightNumber(3.6)).toBe(nightNumber(4.4))
     expect(nightNumber(4.6)).toBe(nightNumber(3.6) + 1)
     expect(nightNumber(Number.NaN)).toBe(0)
+  })
+
+  it('turns to the other pole the short way and never jumps across the sky', () => {
+    // From due north to due south is half a turn: each step moves by its share and no more.
+    let heading = -Math.PI / 2
+    for (let i = 0; i < 400; i++) {
+      const next = turnToward(heading, Math.PI / 2, 1 / 60 / 20)
+      expect(Math.abs(next - heading)).toBeLessThan(0.01)
+      heading = next
+    }
+    expect(turnToward(3, -3, 1)).toBeCloseTo(-3 + 2 * Math.PI, 6)
+    expect(auroraPoleHeading(0, 0, 1.2)).toBe(1.2)
+    expect(auroraPoleHeading(0, -1, 0)).toBeCloseTo(-Math.PI / 2, 6)
   })
 
   it('never brightens under moon or cloud, and stays within 0 and 1', () => {
