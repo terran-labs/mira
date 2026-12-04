@@ -1,27 +1,24 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ResumeSnapshot } from '../../src/core/resume'
 
-const previewId = 'world.testPreview'
-const clientId = 'client.testPreview'
+import { previewFixture } from './previewFixture'
+
+const previewId = previewFixture.id
+const clientId = 'audio.voice'
 const noSession = { getItem: () => null }
 
 async function boot(hostname: string, entry: 'client' | 'map' = 'client') {
   vi.resetModules()
   vi.stubGlobal('location', new URL(`https://${hostname}/`))
   const { defineParam, params } = await import('../../shared/params')
-  const early = defineParam<boolean>({
-    id: previewId, label: 'Test preview', group: 'Test', scope: 'world', default: false, betaDefault: true,
-  })
+  const early = defineParam<number>(previewFixture)
   if (entry === 'map') {
     vi.stubGlobal('self', {})
     await import('../../src/ui/planets/planetMapWorker')
   } else {
     await import('../../src/core/clientDefaults')
   }
-  const late = defineParam<number>({
-    id: clientId, label: 'Test client preview', group: 'Test', scope: 'client', default: 0, betaDefault: 1,
-  })
-  return { params, early, late, ...(await import('../../src/world/planets')) }
+  return { params, early, ...(await import('../../src/world/planets')) }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -30,47 +27,45 @@ it.each([
   ['beta.mira.cc', true],
   ['mira-preview.example.workers.dev', true],
   ['mira.cc', false],
-] as const)('applies runtime defaults to eager and lazy client declarations on %s', async (host, beta) => {
-  const { early, late } = await boot(host)
-  expect([early.value, early.def.default]).toEqual([beta, beta])
-  expect([late.value, late.def.default]).toEqual([Number(beta), Number(beta)])
+] as const)('applies runtime defaults to the client registry on %s', async (host, beta) => {
+  const { early } = await boot(host)
+  expect([early.value, early.def.default]).toEqual([Number(beta), Number(beta)])
 })
 
 it('uses the same beta defaults in the separately initialized map worker', async () => {
-  const { early, late } = await boot('beta.mira.cc', 'map')
-  expect(early.value).toBe(true)
-  expect(late.value).toBe(1)
+  const { early } = await boot('beta.mira.cc', 'map')
+  expect(early.value).toBe(1)
 })
 
 it('shares exact preview values in both directions across channels', async () => {
   const beta = await boot('beta.mira.cc')
   beta.applyPlanet('alpine', 42)
   const untouchedBeta = beta.encodeWorld()
-  expect(untouchedBeta).toBe(`alpine.42~${previewId}=true`)
-  beta.params.set(previewId, false)
+  expect(untouchedBeta).toBe(`alpine.42~${previewId}=1`)
+  beta.params.set(previewId, 0)
   const manualOff = beta.encodeWorld()
-  expect(manualOff).toBe(`alpine.42~${previewId}=false`)
+  expect(manualOff).toBe(`alpine.42~${previewId}=0`)
 
   const production = await boot('mira.cc')
   production.applyPlanet('alpine', 42)
   const untouchedProduction = production.encodeWorld()
   expect(untouchedProduction).toBe(manualOff)
   expect(production.decodeWorld(untouchedBeta)).toBe(true)
-  expect(production.early.value).toBe(true)
+  expect(production.early.value).toBe(1)
   expect(production.decodeWorld(manualOff)).toBe(true)
-  expect(production.early.value).toBe(false)
+  expect(production.early.value).toBe(0)
 
   const recipient = await boot('beta.mira.cc')
   expect(recipient.decodeWorld(untouchedProduction)).toBe(true)
-  expect(recipient.early.value).toBe(false)
+  expect(recipient.early.value).toBe(0)
   // Picking another planet preserves manual settings. Old links without the setting
   // still open the recipe with this client's default.
   recipient.applyPlanet('desert', 43)
-  expect(recipient.early.value).toBe(false)
+  expect(recipient.early.value).toBe(0)
   expect(recipient.decodeWorld('alpine.42')).toBe(true)
-  expect(recipient.early.value).toBe(true)
+  expect(recipient.early.value).toBe(1)
   expect(recipient.decodeWorld(`alpine.42~${clientId}=0`)).toBe(true)
-  expect(recipient.late.value).toBe(1)
+  expect(recipient.params.get(clientId)?.value).toBe(recipient.params.get(clientId)?.def.default)
 })
 
 it('retains old saved values, fills omissions, and honors explicit link off on resume', async () => {
@@ -85,26 +80,26 @@ it('retains old saved values, fills omissions, and honors explicit link off on r
   }
   const storage = { getItem: () => JSON.stringify(snapshot) }
   expect(applyStartWorld(new URLSearchParams('world=alpine.42'), storage).source).toBe('resume')
-  expect(early.value).toBe(true)
-  snapshot.world[previewId] = false
+  expect(early.value).toBe(1)
+  snapshot.world[previewId] = 0
   applyStartWorld(new URLSearchParams(), storage)
-  expect(early.value).toBe(false)
-  snapshot.world[previewId] = true
-  const { saved } = applyStartWorld(new URLSearchParams(`world=alpine.42~${previewId}=false`), storage)
-  expect(early.value).toBe(false)
+  expect(early.value).toBe(0)
+  snapshot.world[previewId] = 1
+  const { saved } = applyStartWorld(new URLSearchParams(`world=alpine.42~${previewId}=0`), storage)
+  expect(early.value).toBe(0)
   expect(saved?.p).toEqual(snapshot.p)
   expect(params.get('world.gravity')?.value).toBe(4)
   applyStartWorld(new URLSearchParams('world=alpine.43'), noSession)
-  expect(early.value).toBe(true)
+  expect(early.value).toBe(1)
 
   const libraryEntry = {
     id: '80281141-e3a9-4bea-a91f-215d5dc0b8aa', savedAt: 0, recipeId: 'alpine' as const, seed: 42,
     world: { mira: 'world' as const, version: 1 as const, values: { 'world.seed': 42, 'terrain.look': 2 } },
   }
   const defs = params.all().map(p => p.def)
-  expect(savedWorldPlan(libraryEntry, defs)[previewId]).toBe(true)
-  const explicitOff = { ...libraryEntry, world: { ...libraryEntry.world, values: { ...libraryEntry.world.values, [previewId]: false } } }
-  expect(savedWorldPlan(explicitOff, defs)[previewId]).toBe(false)
+  expect(savedWorldPlan(libraryEntry, defs)[previewId]).toBe(1)
+  const explicitOff = { ...libraryEntry, world: { ...libraryEntry.world, values: { ...libraryEntry.world.values, [previewId]: 0 } } }
+  expect(savedWorldPlan(explicitOff, defs)[previewId]).toBe(0)
 })
 
 it('saves a preview turned off by the entry link before the public address is cleaned', async () => {
@@ -114,7 +109,7 @@ it('saves a preview turned off by the entry link before the public address is cl
   vi.stubGlobal('window', new EventTarget())
   vi.stubGlobal('document', new EventTarget())
 
-  const entry = `world=alpine.42~${previewId}=false`
+  const entry = `world=alpine.42~${previewId}=0`
   applyStartWorld(new URLSearchParams(entry), noSession)
   let raw: string | null = null
   const session = new ResumeSession({
@@ -128,7 +123,7 @@ it('saves a preview turned off by the entry link before the public address is cl
   } as ConstructorParameters<typeof ResumeSession>[0])
   try { session.update(2) } finally { session.dispose() }
 
-  params.set(previewId, true)
+  params.set(previewId, 1)
   expect(applyStartWorld(new URLSearchParams(), { getItem: () => raw }).source).toBe('resume')
-  expect(early.value).toBe(false)
+  expect(early.value).toBe(0)
 })

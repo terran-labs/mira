@@ -155,7 +155,7 @@ export function systemReportLines(snapshot: PerformanceSnapshot | null): string[
     `Adapter: ${safeAdapter(environment)}; max texture dimension: ${amount(environment?.maxTextureSize, 1, 131072)}`,
   ]
   const previews = betaPreviewSummary()
-  if (previews !== undefined) lines.push(`Beta previews: ${previews}`)
+  if (previews !== undefined) lines.push(`In preview on beta: ${previews}`)
   if (environment?.deviceLost) lines.push('Graphics device or context loss recorded')
   if (snapshot) {
     const quality = snapshot.quality

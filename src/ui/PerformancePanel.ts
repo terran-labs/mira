@@ -560,7 +560,7 @@ export class PerformancePanel {
       ['Texture limit', environment.maxTextureSize === null ? 'Unavailable' : `${environment.maxTextureSize} px`],
     ]
     const previews = betaPreviewSummary()
-    if (previews !== undefined) rows.push(['Beta previews', previews])
+    if (previews !== undefined) rows.push(['In preview on beta', previews])
     for (const [index, label] of phases.entries()) {
       const ms = this.profiler?.latest(index)
       const available = ms !== undefined && Number.isFinite(ms)
