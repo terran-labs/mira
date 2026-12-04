@@ -10,6 +10,8 @@
  * - the Updates notice leaving beta for production (root-relative feed).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { worldName } from '../../src/world/worldName'
 import { channelOf } from '../../shared/channel'
 import worker, { forgetOwnVersion } from '../../server/worker'
 import { inviteAddress } from '../../src/ui/LobbyAddress'
@@ -104,4 +106,25 @@ it('serves each policy without scripts and keeps beta policy pages out of search
       }
     }
   }
+})
+
+it('unfurls gameplay and the invited world without changing the document sent to players', async () => {
+  const original = readFileSync('index.html', 'utf8')
+  const assets = { fetch: async () => new Response(original, { headers: { 'content-type': 'text/html' } }) }
+  const rooms = { idFromName: (name: string) => name, get: () => ({
+    fetch: async () => Response.json({ recipe: 'archipelago', name: 'Test world' }),
+  }) }
+  for (const origin of ['https://mira.cc', 'https://beta.mira.cc']) {
+    const preview = async (query: string) => (await worker.fetch(new Request(origin + '/' + query, {
+      headers: { 'user-agent': 'Discordbot' },
+    }), { ASSETS: assets, ROOMS: rooms } as never)).text()
+    expect(await preview('')).toContain(origin + '/welcome/jet-formation-clean-1280.webp')
+    const live = await preview('?room=friends')
+    expect(live).toContain('Test world | Mira')
+    expect(live).toContain(origin + '/welcome/lagoon-splash-1280.webp')
+    const encoded = await preview('?world=volcanic.17~world.nameSeed=4')
+    expect(encoded).toContain(worldName(4, 17) + ' | Mira')
+    expect(encoded).toContain(origin + '/welcome/lava-splash-anim-1280.webp')
+  }
+  expect(await (await worker.fetch(new Request('https://mira.cc/?room=friends'), { ASSETS: assets } as never)).text()).toBe(original)
 })
