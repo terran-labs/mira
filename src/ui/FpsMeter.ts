@@ -10,6 +10,7 @@
  * with faint lines at 60 and 30 frames per second; the number is the mean over the last half
  * second, written four times a second so it can be read.
  */
+import { phases, type FrameProfiler } from '../core/frameProfiler'
 import type { FrameMetrics } from '../core/quality'
 import { defineParam } from '../../shared/params'
 import { params } from '../../shared/params'
@@ -28,6 +29,9 @@ export const traces = [
   { label: 'Draws', row: 'Draws', color: '#69dfff', unit: '', read: (_: number, m?: FrameMetrics) => m?.drawCalls },
   { label: 'Triangles', row: 'Triangles', color: '#e8a8ff', unit: '', read: (_: number, m?: FrameMetrics) => m?.triangles },
   { label: 'Stalls', row: 'Stalls / frames', color: '#ff8897', unit: '', read: (dt: number) => Number(dt > 50) },
+  ...phases.map((label, phase) => ({ label, row: label, unit: 'ms',
+    color: ['#ffda70','#84e589','#82b4ff','#ff9fb4','#b59aff','#eed4a5','#77e4cb','#fdb967'][phase],
+    read: (_: number, _metrics?: FrameMetrics, profile?: FrameProfiler) => profile?.latest(phase) })),
 ]
 const SAMPLES = 240
 const WIDTH = 150, HEIGHT = 40, SCALE_MS = 50
@@ -49,7 +53,7 @@ export class FpsMeter {
     if (document.hidden) this.last = 0
   }
 
-  constructor(parent: HTMLElement = document.body, private readonly metrics?: FrameMetrics) {
+  constructor(parent: HTMLElement = document.body, private readonly metrics?: FrameMetrics, private readonly profiler?: FrameProfiler) {
     this.element.className = 'fps-meter'
     this.element.setAttribute('aria-hidden', 'true')
     const ratio = Math.min(2, window.devicePixelRatio || 1)
@@ -76,6 +80,7 @@ export class FpsMeter {
 
   private apply(): void {
     const on = !!fpsMeter.value
+    if (this.profiler) this.profiler.meter = on
     this.element.hidden = !on
     this.element.style.display = on ? '' : 'none'
     if (on && !this.frame) {
@@ -97,7 +102,7 @@ export class FpsMeter {
       if (dt > 0 && dt <= 1000) {
         this.times[this.head] = dt
         for (let i = 0; i < traces.length; i++) {
-          this.series[i][this.head] = traces[i].read(dt, this.metrics) ?? NaN
+          this.series[i][this.head] = traces[i].read(dt, this.metrics, this.profiler) ?? NaN
         }
         this.head = (this.head + 1) % SAMPLES
         this.count = Math.min(SAMPLES, this.count + 1)
@@ -146,5 +151,5 @@ export class FpsMeter {
     }
   }
 
-  dispose(): void { this.off(); document.removeEventListener('visibilitychange', this.onVisibility); if (this.frame) cancelAnimationFrame(this.frame); this.element.remove() }
+  dispose(): void { if (this.profiler) this.profiler.meter = false; this.off(); document.removeEventListener('visibilitychange', this.onVisibility); if (this.frame) cancelAnimationFrame(this.frame); this.element.remove() }
 }

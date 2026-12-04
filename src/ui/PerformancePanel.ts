@@ -1,3 +1,4 @@
+import { Phase, phases, type FrameProfiler } from '../core/frameProfiler'
 import { longFrames } from '../core/longFrames'
 import { params } from '../../shared/params'
 import { fpsCap60, presetFor, QUALITY, type QualitySource, type QualityState } from '../core/quality'
@@ -88,9 +89,11 @@ export class PerformancePanel {
       control.set(!!(meterSeries.value & (1 << index)))
     }
   }
+  private panelObserver?: IntersectionObserver
+  private panelInView = false
   private blankCount: HTMLElement | null = null
 
-  constructor(parent: HTMLElement, private readonly openRail: () => void, quality?: QualitySource, private readonly inspector?: Inspector, noticeStack?: HTMLElement) {
+  constructor(parent: HTMLElement, private readonly openRail: () => void, quality?: QualitySource, private readonly inspector?: Inspector, noticeStack?: HTMLElement, private readonly profiler?: FrameProfiler) {
     const signal = this.abort.signal
     this.element.className = 'performance-card'
     this.element.innerHTML = `<div class="wi-level" role="group" aria-label="Quality level">
@@ -116,6 +119,13 @@ export class PerformancePanel {
       <button type="button" class="panel-action" data-performance="reload" hidden>Reload to recover</button></div></details>`
     this.select = this.element.querySelector('select')!
     this.diagnostics = this.element.querySelector('details')!
+    if (profiler && typeof IntersectionObserver !== 'undefined') {
+      this.panelObserver = new IntersectionObserver(([entry]) => {
+        this.panelInView = entry.isIntersecting
+        profiler.panel = this.panelInView && this.diagnostics.open
+      })
+      this.panelObserver.observe(this.element)
+    }
     this.recommendation.className = 'performance-recommendation liquid-glass'; this.recommendation.hidden = true
     this.recommendation.setAttribute('role', 'status')
     this.recommendation.innerHTML = `<p></p>
@@ -170,7 +180,7 @@ export class PerformancePanel {
     this.element.querySelector('[data-quality=reset-all]')!.addEventListener('click', () => this.quality?.clearOverrides(), { signal })
     // Diagnostics sample only while their fold is open. The fold is the player's: whatever they
     // set, the source is told, even before its first snapshot has arrived.
-    this.diagnostics.addEventListener('toggle', () => { if (this.diagnostics.open) this.renderBlankFrames(); if (this.diagnostics.open !== (this.snapshot?.visible ?? false)) this.source?.setDiagnosticsVisible(this.diagnostics.open) }, { signal })
+    this.diagnostics.addEventListener('toggle', () => { if (this.profiler) this.profiler.panel = this.panelInView && this.diagnostics.open; if (this.diagnostics.open) this.renderBlankFrames(); if (this.diagnostics.open !== (this.snapshot?.visible ?? false)) this.source?.setDiagnosticsVisible(this.diagnostics.open) }, { signal })
     this.recommendation.querySelector('[data-performance=ignore]')!.addEventListener('click', () => this.source?.ignoreRecommendation(), { signal })
     this.recommendation.querySelector('[data-performance=lower]')!.addEventListener('click', () => this.source?.lowerRecommendedTier(), { signal })
     this.recommendation.querySelector('[data-performance=bots]')!.addEventListener('click', () => this.source?.fewerRecommendedBots?.(), { signal })
@@ -529,6 +539,16 @@ export class PerformancePanel {
       ['Memory (browser estimate)', environment.memoryGB === null ? 'Unavailable' : `${number(environment.memoryGB, 0)} GB`],
       ['Texture limit', environment.maxTextureSize === null ? 'Unavailable' : `${environment.maxTextureSize} px`],
     ]
+    for (const [index, label] of phases.entries()) {
+      const ms = this.profiler?.latest(index)
+      const available = ms !== undefined && Number.isFinite(ms)
+      rows.push([label, available ? `${number(ms, 2)} ms` :
+        index === Phase.GPU && !this.profiler?.gpuAvailable ? 'Use Render CPU submit' : 'Measuring'])
+      if (index === Phase.GPU && this.profiler) {
+        const passes = this.profiler.gpuPasses.subarray(0, this.profiler.passCount)
+        rows.push(['GPU pass times (ms)', Array.from(passes, ms => number(ms, 2)).join(' · ') || 'Unavailable'])
+      }
+    }
     const list = this.element.querySelector('dl')!
     for (const [label, reading] of rows) {
       let row = this.metricRows.get(label)
@@ -559,6 +579,8 @@ export class PerformancePanel {
   }
 
   dispose(): void {
+    this.panelObserver?.disconnect()
+    if (this.profiler) this.profiler.panel = false
     this.unsubscribe?.(); this.unsubscribe = undefined; this.source = undefined
     this.qualityUnsubscribe?.(); this.qualityUnsubscribe = undefined; this.quality = undefined
     this.recommendationSize?.disconnect(); this.abort.abort(); this.inspector?.removeCard(PerformancePanel.CARD); this.element.remove(); this.recommendation.remove()
