@@ -17,8 +17,8 @@ describe('frame-rate cap', () => {
   it('defaults to 60 on phones and tablets and to the display on desktops', () => {
     expect(defaultFrameCap('phone')).toBe(60); expect(defaultFrameCap('tablet')).toBe(60); expect(defaultFrameCap('desktop')).toBe(0)
     expect(FRAME_CAP_CHOICES).toContain(60); expect(FRAME_CAP_CHOICES).toContain(0)
-    // The loop's interval sits half a millisecond under the cap so a frame is never a whole vsync late.
-    expect(frameCapMs(60)).toBeCloseTo(1000 / 60 - 0.5); expect(frameCapMs(0)).toBe(0)
+    // The loop's threshold sits a tenth under the cap so an animation frame a hair early still draws.
+    expect(frameCapMs(60)).toBeCloseTo(15); expect(frameCapMs(30)).toBeCloseTo(30); expect(frameCapMs(0)).toBe(0)
   })
   it('targets the cap: frames paced to a 30 fps cap are never slow, and count as headroom', () => {
     const g = new QualityGovernor({ level: 4, ceiling: 4, devicePixelRatio: 2, frameCap: 30, maxRatio: 1.5 })

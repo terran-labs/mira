@@ -2,7 +2,7 @@ plugins { id("com.android.application") }
 android {
     namespace = "cc.mira.app"
     compileSdk = 37
-    defaultConfig { applicationId = "cc.mira.app"; minSdk = 33; targetSdk = 37; versionCode = 2; versionName = "0.2" }
+    defaultConfig { applicationId = "cc.mira.app"; minSdk = 33; targetSdk = 37; versionCode = 3; versionName = "0.3" }
     buildFeatures { buildConfig = true }
     // The site the bundled build stands in for (its origin, and so its room server): -PmiraHost=mira.cc
     defaultConfig.buildConfigField("String", "HOST", "\"${project.findProperty("miraHost") ?: "beta.mira.cc"}\"")
