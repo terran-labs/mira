@@ -1,6 +1,6 @@
 import { nearestImage } from '../../../shared/wrap'
 import type { Vehicle } from '../../vehicles/Vehicle'
-import { type ArchitecturePlacement, worldArchitecture } from '../../world/terrain/architectureLayout'
+import { type ArchitecturePlacement, RAMP_ROAD_END_BLEND, worldArchitecture } from '../../world/terrain/architectureLayout'
 import { isSafeGround, type BotBrain, type BotTerrain, type BrainDirective } from '../BotBrain'
 import { createGroundPilot } from '../pilot/ground'
 import * as tuning from '../params'
@@ -83,10 +83,14 @@ export class StructurePlay {
     })
     this.preferRamp = !ramp
     let run = tuning.rampRunUp.value
+    let approachEnd = Infinity
     if (ramp) {
       const entry = lanePoint(-12, 0)
       const road = terrain.roadPaths?.().find(r => r.kind === 'ramp' && r.points.length && distance(r.points[0], entry) < 5)
-      if (road) run = Math.min(run, distance(site, road.points[road.points.length - 1]))
+      if (road) {
+        approachEnd = distance(site, road.points[road.points.length - 1])
+        run = Math.min(run, approachEnd)
+      }
       for (let d = 18; d <= run; d += 4) {
         const p = lanePoint(-d, 0)
         if (!isSafeGround(terrain, p.x, p.z)) { run = d - 4; break }
@@ -94,6 +98,8 @@ export class StructurePlay {
       if (run < 32) return
     }
     const markedPace = ramp ? markedRampPace(terrain, site) : undefined
+    // Stage inside the grading. At the outer endpoint the road is paint over natural terrain.
+    const stagingRun = markedPace === undefined ? run : Math.min(run, approachEnd - RAMP_ROAD_END_BLEND)
     const pack = visit.bots.slice(0, ramp ? 2 : 1)
     const ready = new Set<BotBrain>()
     let go = false
@@ -114,7 +120,7 @@ export class StructurePlay {
         let target: Point, speed = tuning.monumentPace.value
         if (ramp) {
           const along = x * site.dirX + z * site.dirZ
-          const stage = lanePoint(-run, side)
+          const stage = lanePoint(-stagingRun, side)
           if (distance(pos, stage) < 4) ready.add(brain)
           if (ready.size === pack.length) go = true
           target = go ? lanePoint(along + 14, side) : stage

@@ -1,8 +1,8 @@
-import { Quaternion, Vector3 } from 'three/webgpu'
 import { worldGravity } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
-import type { ArchitecturePlacement } from '../../world/terrain/architectureLayout'
-import { buildArchitectureShape } from '../../world/terrain/architectureShapes'
+import { RAMP_LANDING_LIMIT, type ArchitecturePlacement } from '../../world/terrain/architectureLayout'
+import { launchRampProfile } from '../../world/terrain/launchRampProfile'
+import { rng } from '../../world/terrain/noise'
 import type { BotTerrain } from '../BotBrain'
 import * as tuning from '../params'
 
@@ -16,26 +16,19 @@ export function markedRampPace(terrain: BotTerrain, site: ArchitecturePlacement)
   const road = terrain.roadPaths?.().find(path => {
     if (path.kind !== 'ramp' || path.points.length < 2) return false
     const first = local(path.points[0]), last = local(path.points[path.points.length - 1])
-    return first.along > 0 && first.along < 105 && last.along > first.along &&
+    return first.along > 0 && last.along > first.along && last.along <= RAMP_LANDING_LIMIT + 0.1 &&
       Math.abs(first.side) < 0.1 && Math.abs(last.side) < 0.1
   })
   if (!road) return
 
-  const shape = buildArchitectureShape(site, (side, along) => (terrain.heightAt(
+  const { samples } = launchRampProfile((side, along) => (terrain.heightAt(
     site.x + (side * site.dirZ + along * site.dirX) * site.scale,
     site.z + (along * site.dirZ - side * site.dirX) * site.scale,
-  ) - site.y) / site.scale)
-  // The broad, shallow cuboids on the centreline are the drivable deck segments.
-  const lip = shape.colliders.filter(c => c.kind === 'box' && c.q && c.p[0] === 0 && c.h[0] > 5 && c.h[1] < 1)
-    .reduce<(typeof shape.colliders)[number] | undefined>((last, c) => !last || c.p[2] > last.p[2] ? c : last, undefined)
-  if (!lip?.q) return
-  const rotation = new Quaternion(...lip.q)
-  const forward = new Vector3(0, 0, 1).applyQuaternion(rotation)
-  const tip = new Vector3(0, lip.h[1], lip.h[2]).applyQuaternion(rotation)
-  if (forward.z <= 0) return
-  const releaseAlong = (lip.p[2] + tip.z) * site.scale + tuning.rampReleaseOffset.value
-  const releaseY = site.y + (lip.p[1] + tip.y) * site.scale
-  const slope = forward.y / forward.z
+  ) - site.y) / site.scale, rng(site.seed))
+  const lip = samples[samples.length - 1], previous = samples[samples.length - 2]
+  const releaseAlong = lip.z * site.scale + tuning.rampReleaseOffset.value
+  const releaseY = site.y + lip.y * site.scale
+  const slope = (lip.y - previous.y) / (lip.z - previous.z)
   const first = local(road.points[0]), last = local(road.points[road.points.length - 1])
   const target = (first.along + last.along) * 0.5
   const targetY = terrain.heightAt(site.x + site.dirX * target, site.z + site.dirZ * target)

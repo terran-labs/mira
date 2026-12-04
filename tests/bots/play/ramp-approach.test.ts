@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest'
-import type { BotTerrain } from '../../../src/bots/BotBrain'
+import type { BotBrain, BotTerrain } from '../../../src/bots/BotBrain'
 import { markedRampPace } from '../../../src/bots/play/rampApproach'
+import { StructurePlay } from '../../../src/bots/play/StructurePlay'
+import { emptyInput } from '../../../src/core/Input'
 import type { ArchitecturePlacement } from '../../../src/world/terrain/architectureLayout'
 
 const ramp: ArchitecturePlacement = {
@@ -32,4 +34,28 @@ it('aims a shorter marked strip with a slower launch, including across the world
   const far = markedRampPace(terrain([[50, 100, 0]]), ramp)
   expect(near).toBeGreaterThan(0)
   expect(far).toBeGreaterThan(near!)
+})
+
+it('lets a bot facing up a short approach launch without turning back onto the grading seam', () => {
+  const road = terrain([[-12, -52, 0], [32, 40, 0]])
+  road.data = { architectures: [ramp] }
+  const bot = {
+    directive: null,
+    vehicle: {
+      kind: 'buggy', wheelsGrounded: 4, zorb: { active: false },
+      body: {
+        isValid: () => true,
+        translation: () => ({ x: ramp.x - 44, y: ramp.y, z: ramp.z }),
+        linvel: () => ({ x: 0, y: 0, z: 0 }),
+        rotation: () => ({ x: 0, y: -Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }),
+      },
+    },
+  } as unknown as BotBrain
+  const play = new StructurePlay()
+  play.update(0, road, [bot], [], true, () => {})
+  if (bot.directive?.kind !== 'control') throw new Error('Bot did not begin the marked ramp run')
+  const input = emptyInput()
+  expect(bot.directive.step(0.02, input)).toBe(true)
+  expect(input.x).toBe(0)
+  expect(input.y).toBeGreaterThan(0)
 })
