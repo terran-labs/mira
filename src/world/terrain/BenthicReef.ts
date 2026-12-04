@@ -22,7 +22,7 @@ import { mineralGlow, polypGlow, wakeFlare } from './bioGlow'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
-import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSolid, buildBenthicLayout, type BenthicLayout } from './benthic'
+import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSolid, worldReefLayout, type BenthicLayout } from './benthic'
 import { BED, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
 
 const PATCHES = 8
@@ -318,7 +318,7 @@ export class BenthicReef implements System {
       return
     }
 
-    const layout = buildBenthicLayout(data, sea, 1)
+    const layout = worldReefLayout(data, sea)
     this.layout = layout
     this.useShapeSeed(layout.shapeSeed, layout.look)
     const inst = layout.instances

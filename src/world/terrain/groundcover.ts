@@ -21,6 +21,9 @@
  *  - glow is confined to hearts and tips, faint by day and stronger at night
  */
 import * as THREE from 'three/webgpu'
+import { forestOccupancy } from './forest'
+import type { SceneryOccupancy } from './sceneryOccupancy'
+import { SceneryCatalog } from './sceneryCatalog'
 import {
   attribute, cameraPosition, cameraViewMatrix, cos, float, fract, mix, normalize, sin, smoothstep, step, texture, time, uniform,
   varying, vec2, vec3,
@@ -384,6 +387,7 @@ class Layer {
     private readonly cover: Uint8Array | null,
     /** Roads on this planet are worn tracks, so growth comes up to them. */
     private readonly tracks = false,
+    private readonly mushrooms?: SceneryOccupancy,
   ) {
     const count = spec.n * spec.n
     this.maxScale = MAX_PLANT_HEIGHT / Math.max(1e-3, plantTop(spec.geometry))
@@ -520,6 +524,8 @@ class Layer {
     O[s * 3 + 1] = y
     // Dry, gentle ground, off the roads.
     const wx = wrapCoord(x, data.size), wz = wrapCoord(z, data.size)
+    if (!this.spec.motes && (forestOccupancy(data).overlaps(wx, wz, SceneryCatalog.grass.radius)
+      || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return
     // Strictly exclude all groundcover inside every materialization pad and its staging apron.
     let minPadDist = Infinity
     const padClear2 = PAD_VEGETATION_CLEAR * PAD_VEGETATION_CLEAR
@@ -812,6 +818,7 @@ export class GroundCover implements System {
   private treeLine = 0
   /** Coverage of the shading layer, one byte per slot; see SHADE_N. */
   private readonly cover = new Uint8Array(SHADE_N * SHADE_N)
+  private plantedMushrooms?: SceneryOccupancy
   private readonly coverTex = new THREE.DataTexture(this.cover, SHADE_N, SHADE_N, THREE.RedFormat, THREE.UnsignedByteType)
 
   /**
@@ -823,6 +830,7 @@ export class GroundCover implements System {
     private readonly scene: THREE.Scene, private readonly sampler: HeightSampler, private readonly camera: THREE.Camera,
     private readonly exposureOver: () => number = () => 1,
     private readonly look: TerrainMaterial | null = null,
+    private readonly mushroomFootprints?: () => SceneryOccupancy | undefined,
   ) {
     this.group.name = 'groundcover'
     scene.add(this.group)
@@ -929,6 +937,7 @@ export class GroundCover implements System {
     const nightLife = this.budget.nightlife * terrainNightLife.value
     const specs = this.budget.density > 0 ? flora.layers(this.treeLine).filter((spec) => !spec.motes || nightLife > 0) : []
     const tracks = roadsAreTracks(data.settings.look)
+    this.plantedMushrooms = this.mushroomFootprints?.()
     // The plant seed reshuffles placement and colour picks; 0 is the planet's own.
     const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
     this.layers = specs.map((spec, i) => {
@@ -943,7 +952,7 @@ export class GroundCover implements System {
       }
       const shading = !!spec.shade
       if (shading && (spec.n !== SHADE_N || spec.spacing !== SHADE_SPACING)) throw new Error('the shading layer must use the coverage grid')
-      const layer = new Layer(spec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks)
+      const layer = new Layer(spec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }
@@ -974,7 +983,7 @@ export class GroundCover implements System {
     this.applyBudget()
     if (!(this.budget.density > 0)) return
     // These are looks only, so the terrain does not regenerate: replant here.
-    if (this.sliders() !== this.planted) this.rebuild()
+    if (this.sliders() !== this.planted || this.plantedMushrooms !== this.mushroomFootprints?.()) this.rebuild()
     // At zero nothing is drawn at all.
     this.group.visible = this.amount > 0
     shadeStrength.value = this.amount > 0 ? groundCoverShade.value : 0

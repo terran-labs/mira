@@ -16,6 +16,7 @@ import { nearestImage } from '../../../shared/wrap'
 import { overHorizon } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
+import { SceneryCatalog } from './sceneryCatalog'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 
@@ -90,11 +91,11 @@ const UP = (y0: number, y1: number) => [V(0, y0, 0), V(0, y1, 0)] as const
 
 /** Stem dimensions in unscaled mesh space. Lean is the tip offset along local X. */
 const stems: Record<number, { height: number; radius: number; tip: number; lean: number }> = {
-  [SPECIES.conifer]: { height: 2.6, radius: 0.42, tip: 0.3, lean: 0 },
-  [SPECIES.broadleaf]: { height: 3.4, radius: 0.45, tip: 0.3, lean: 0 },
-  [SPECIES.cactus]: { height: 4.8, radius: 0.42, tip: 0.36, lean: 0 },
-  [SPECIES.palm]: { height: 8.6, radius: 0.36, tip: 0.2, lean: 2.1 },
-  [SPECIES.snag]: { height: 6.2, radius: 0.5, tip: 0.12, lean: 0 },
+  [SPECIES.conifer]: SceneryCatalog.conifer.stem,
+  [SPECIES.broadleaf]: SceneryCatalog.broadleaf.stem,
+  [SPECIES.cactus]: SceneryCatalog.cactus.stem,
+  [SPECIES.palm]: SceneryCatalog.palm.stem,
+  [SPECIES.snag]: SceneryCatalog.snag.stem,
 }
 
 /** Continuous fluted root flare. Analytic slope keeps lighting continuous across rings. */
