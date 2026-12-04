@@ -3,8 +3,10 @@
  * ws://localhost:8787 (the default in development).
  *
  *   PORT=8787 npm run server
+ *   MIRA_CHANNEL=beta npm run server  // use beta world defaults in local rooms
  */
 import { maxClientFrameBytes } from '../shared/protocol'
+import type { Channel } from '../shared/channel'
 import { createServer } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { CLOCK_MS, type Peer, Room } from './room'
@@ -15,6 +17,7 @@ import { RoomRegistry } from './registry'
 import { PresenceReporter } from './presenceReporter'
 
 const port = Number(process.env.PORT ?? 8787)
+const channel: Channel = process.env.MIRA_CHANNEL === 'beta' ? 'beta' : 'production'
 const rooms = new Map<string, Room>()
 // Room voice, when the four VOICE_* values are in this process's environment (server/voiceProvider.ts).
 const devVoiceConfig = voiceConfig(process.env)
@@ -109,7 +112,10 @@ http.on('upgrade', (req, socket, head) => {
 function attach(ws: WebSocket, name: string): void {
   let room = rooms.get(name)
   if (!room) {
-    room = new Room(name, { creatorKeySha256: process.env.CREATOR_KEY_SHA256, reservedNames: process.env.CREATOR_RESERVED_NAMES, voice: devVoice })
+    room = new Room(name, {
+      channel, creatorKeySha256: process.env.CREATOR_KEY_SHA256,
+      reservedNames: process.env.CREATOR_RESERVED_NAMES, voice: devVoice,
+    })
     rooms.set(name, room)
   }
   const r = room

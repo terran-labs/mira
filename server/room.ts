@@ -15,7 +15,8 @@ import { recipeIdForLook } from '../shared/recipes'
 import { botManagement, canModerate, type Moderator, type RoomKind } from '../shared/moderation'
 import { cleanDeviceLabel, cleanDeviceModel } from '../shared/device'
 import { BANISH_MS, BanishList, isBanishChoice, type Banish } from './banish'
-import { type ParamDef, params as registry, sanitize } from '../shared/params'
+import type { Channel } from '../shared/channel'
+import { defaultForChannel, type ParamDef, params as registry, sanitize } from '../shared/params'
 import {
   BOT_TRAITS, CLOSE_EJECTED, type BanishChoice, type BotTraits,
   type ClientMessage,
@@ -94,6 +95,7 @@ export interface Peer {
 }
 
 export interface RoomOptions {
+  channel?: Channel
   /** Milliseconds. Injected so tests can control time. */
   now?: () => number
   maxPlayers?: number
@@ -122,6 +124,8 @@ export interface RoomOptions {
 
 /** What a Durable Object stores to survive hibernation. */
 export interface RoomSnapshot {
+  /** Defaults for the current world, even if a socket joins through a different hostname. */
+  channel?: Channel
   /** Bots' personality overrides by bot id (onBotTraits). */
   botTraits?: Record<number, BotTraits>
   /** Bots' vehicle overrides by bot id (onBotKindChange). */
@@ -386,6 +390,8 @@ export class Room {
   private readonly analytics?: RoomOptions['analytics']
   /** Where each connected peer is (the Worker's request.cf codes), until its hello. */
   private readonly geo = new WeakMap<Peer, Geo>()
+  private readonly peerChannels = new WeakMap<Peer, Channel>()
+  private worldChannel: Channel
   /** Connected peers that have not said hello yet, mapped to connection timestamp (ms). */
   private readonly pending = new Map<Peer, number>()
   private readonly players = new Map<Peer, Player>()
@@ -427,6 +433,7 @@ export class Room {
   constructor(name: string, opts: RoomOptions = {}) {
     this.name = name
     this.tag = roomTag(name)
+    this.worldChannel = opts.channel ?? 'production'
     this.now = opts.now ?? Date.now
     this.banished = new BanishList(opts.banishes, this.now)
     this.onBanishes = opts.onBanishes
@@ -483,7 +490,7 @@ export class Room {
    * counts as active. A paused player keeps their seat: the cap counts `players.size`.
    */
   presence() {
-    const value = (id: string) => this.values.get(id) ?? registry.get(id)?.def.default
+    const value = (id: string) => this.values.get(id) ?? this.paramDefault(id)
     let active = 0
     for (const p of this.players.values()) if (!p.heldUntil && !this.isPaused(p)) active++
     return { players: this.playerCount - this.heldCount, active, held: this.heldCount,
@@ -492,6 +499,10 @@ export class Room {
 
   get playerCount(): number {
     return this.players.size
+  }
+
+  get channel(): Channel {
+    return this.worldChannel
   }
 
   /** Players plus connections that have not said hello yet. Held places (game.rejoin) count:
@@ -504,12 +515,13 @@ export class Room {
   // Transport hooks
   // -------------------------------------------------------------------------------------
 
-  connect(peer: Peer): void {
+  connect(peer: Peer, channel = this.worldChannel): void {
     const cap = Math.max(32, this.maxPlayers * 2)
     if (this.pending.size >= cap) {
       peer.close(4001, 'busy')
       return
     }
+    this.peerChannels.set(peer, channel)
     this.pending.set(peer, this.now())
   }
 
@@ -872,6 +884,7 @@ export class Room {
 
   snapshot(): RoomSnapshot {
     return {
+      channel: this.worldChannel,
       params: Object.fromEntries(this.values), it: this.it, scores: { ...this.scores }, nextId: this.nextId,
       host: this.host, locked: this.locked, ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), zone: this.koth.zone, activeAt: this.activeAt, vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
       ...(this.rejoinOn() ? { roster: this.roster() } : {}),
@@ -960,6 +973,8 @@ export class Room {
   }
 
   restore(s: RoomSnapshot): void {
+    if (s.channel === 'beta' || s.channel === 'production') this.worldChannel = s.channel
+    this.setDefaults()
     // Bots' trait and vehicle overrides live in the room, so they outlast a host change and hibernation.
     for (const [id, traits] of Object.entries(s.botTraits ?? {})) if (traits && typeof traits === 'object') this.botTraits.set(Number(id), traits)
     for (const [id, rawKind] of Object.entries(s.botKinds ?? {})) {
@@ -1030,7 +1045,9 @@ export class Room {
   }
 
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
-  adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown, wasInVoice = false, state?: string | null): void {
+  adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown,
+    wasInVoice = false, state?: string | null, channel = this.worldChannel): void {
+    this.peerChannels.set(peer, channel)
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
     // connected player is not absent: it takes its held place, it is not added beside it.
@@ -1155,14 +1172,19 @@ export class Room {
     // The first player into an empty room brings the world, as the host did in the original.
     // So does the first into a room reset for idleness; parked players there are told.
     const bringsWorld = this.players.size === 0 || this.vacant
-    if (bringsWorld && msg.params && typeof msg.params === 'object') {
-      if (msg.sparseWorld === true) this.resetParamValues()
-      for (const id in msg.params) {
+    const peerChannel = this.peerChannels.get(peer) ?? this.worldChannel
+    const freshChannel = bringsWorld && peerChannel !== this.worldChannel
+    const incoming = msg.params && typeof msg.params === 'object' ? msg.params : null
+    if (bringsWorld && (incoming || freshChannel)) {
+      this.worldChannel = peerChannel
+      if (freshChannel || msg.sparseWorld === true) this.resetParamValues()
+      for (const id in incoming ?? {}) {
         if (id === voiceOn.def.id && this.players.size > 0) continue
         // Frozen protocol-2 clients send Tag as a default, not an explicit choice.
         // They can still choose Tag later through the existing param message.
-        if (id === gameMode.def.id && msg.modes !== 2 && msg.params[id] === MODE_TAG) continue
-        this.storeParam(id, msg.params[id])
+        const value = incoming?.[id]
+        if (id === gameMode.def.id && msg.modes !== 2 && value === MODE_TAG) continue
+        this.storeParam(id, value)
       }
       const mode = this.paramNumber(gameMode.def)
       if (mode !== this.mode) {
@@ -1225,6 +1247,11 @@ export class Room {
 
   /** Tell a player who it is and what the room holds, and where everyone else is. */
   private welcome(peer: Peer, player: Player, largeWelcome: boolean, sparseWorld: boolean): void {
+    const entries = sparseWorld ? [...this.values].filter(([id, value]) => {
+      const def = registry.get(id)?.def
+      // An older beta page can speak the sparse protocol but predate the preview default.
+      return !def || def.betaDefault !== undefined || defaultForChannel(def, this.worldChannel) !== value
+    }) : this.values
     const welcome: Extract<ServerMessage, { type: 'welcome' }> = {
       type: 'welcome',
       v: PROTOCOL_VERSION,
@@ -1232,7 +1259,7 @@ export class Room {
       slot: player.info.slot,
       room: this.name,
       players: this.playerList(),
-      params: Object.fromEntries(sparseWorld ? [...this.values].filter(([id, value]) => registry.get(id)?.def.default !== value) : this.values),
+      params: Object.fromEntries(entries),
       game: this.gameState(),
       serverTime: this.now() / 1000,
       race: this.raceView(),
@@ -1522,7 +1549,7 @@ export class Room {
     const hostOnly = id === voiceOn.def.id || HOST_ONLY_PARAMS.has(id)
     if ((this.locked || hostOnly) && player.info.id !== this.host) {
       // Snap the sender's slider back to the room's value.
-      const current = this.values.get(id) ?? (hostOnly ? registry.get(id)?.def.default : undefined)
+      const current = this.values.get(id) ?? (hostOnly ? this.paramDefault(id) : undefined)
       const peer = this.peerOf(player)
       if (current !== undefined && peer) this.sendTo(peer, { type: 'param', id, value: current, from: 0 })
       return
@@ -2227,7 +2254,7 @@ export class Room {
     const known = registry.get(id)
     if (known) {
       if (known.def.scope !== 'world') return null
-      return sanitize(known.def, raw)
+      return sanitize({ ...known.def, default: defaultForChannel(known.def, this.worldChannel) }, raw)
     }
     // Defined only in client code the server cannot import: accept plain values.
     if (typeof raw === 'boolean') return raw
@@ -2235,14 +2262,19 @@ export class Room {
     return null
   }
 
+  private paramDefault(id: string): ParamWireValue | undefined {
+    const def = registry.get(id)?.def
+    return def && defaultForChannel(def, this.worldChannel)
+  }
+
   private paramNumber(def: ParamDef): number {
     const v = this.values.get(def.id)
-    return typeof v === 'number' ? v : (def.default as number)
+    return typeof v === 'number' ? v : (defaultForChannel(def, this.worldChannel) as number)
   }
 
   private paramBool(def: ParamDef): boolean {
     const v = this.values.get(def.id)
-    return typeof v === 'boolean' ? v : Boolean(def.default)
+    return typeof v === 'boolean' ? v : Boolean(defaultForChannel(def, this.worldChannel))
   }
 
   private newPlayer(info: PlayerInfo): Player {
@@ -2407,10 +2439,10 @@ export class Room {
 
   private resetParamValues(): void {
     // World resets are available to guests in unlocked rooms. Voice stays the host's choice.
-    const roomVoice = this.players.size > 0 ? this.paramBool(voiceOn.def) : voiceOn.def.default
+    const roomVoice = this.players.size > 0 ? this.paramBool(voiceOn.def) : defaultForChannel(voiceOn.def, this.worldChannel)
     this.values.clear()
     this.unknownCount = 0
-    for (const p of registry.all()) if (p.def.scope === 'world') this.values.set(p.def.id, p.def.default)
+    for (const p of registry.all()) if (p.def.scope === 'world') this.values.set(p.def.id, defaultForChannel(p.def, this.worldChannel))
     this.values.set(voiceOn.def.id, roomVoice)
   }
 

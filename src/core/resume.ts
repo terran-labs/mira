@@ -130,6 +130,13 @@ export class ResumeSession implements System {
     if (!this.settled) {
       if (o.network && !o.network.connected) return
       this.settled = true
+      // Links and room welcome can set preview values before the change listener
+      // sees them. Keep those choices when the public address drops the world query.
+      if (!o.network || o.network.isHost) for (const { def, value } of params.all()) {
+        if (def.scope === 'world' && def.betaDefault !== undefined && (value !== def.default || def.id in this.world)) {
+          this.world[def.id] = value
+        }
+      }
       const s = o.saved
       if (s && Date.now() - s.savedAt < RESUME_MAX_AGE && s.room === this.currentRoom() && s.seed === worldSeed.value && normalizeKind(s.kind) === normalizeKind(o.player.kind)) {
         if (safeResumePosition(s, o.terrain)) {
