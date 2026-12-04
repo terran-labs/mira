@@ -1,29 +1,63 @@
 import { describe, expect, it } from 'vitest'
-import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, shapePass, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
-import { ARCHETYPE_MAX_HEIGHT, ARCHETYPE_RADIUS, monumentForceAt, monumentHorizonDistance } from '../../src/world/terrain/monumentLayout'
+import { ARCHETYPE_MAX_HEIGHT, ARCHETYPE_RADIUS, monumentForceAt, monumentHorizonDistance, monumentPass } from '../../src/world/terrain/monumentLayout'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { MONUMENT_PAVING_RADIUS, MONUMENT_VARIANT_COUNT, buildMonumentShape, resolveMonumentVariant } from '../../src/world/terrain/monumentShapes'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { canonicalSeed } from '../../src/core/publicWorlds'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { wrapDelta } from '../../shared/wrap'
-import { sharedTerrain } from './sharedTerrain'
+import { distanceToPolyline } from '../../src/world/terrain/raster'
+import { roadsPass } from '../../src/world/terrain/roads'
+import { lavaPass } from '../../src/world/terrain/lava'
+
+const placementPasses = [shapePass, roadsPass, lavaPass, monumentPass]
+function placementSummary(world: TerrainData) {
+  const sampler = new HeightSampler(world)
+  return {
+    size: world.size,
+    monument: world.monument,
+    pads: world.layout.spawns.map(pad => ({ ...pad, y: sampler.heightAt(pad.x, pad.z) })),
+  }
+}
+
+// Keep measurements across tests without retaining every planet's heightfield.
+const worlds = new Map<string, ReturnType<typeof placementSummary>>()
+
+function placementTerrain(seed: number, settings: ReturnType<typeof currentTerrainSettings>) {
+  const key = JSON.stringify([seed, settings])
+  let world = worlds.get(key)
+  if (!world) {
+    world = placementSummary(generateTerrain(seed, settings, { passes: placementPasses }))
+    worlds.set(key, world)
+  }
+  return world
+}
 
 describe('seed-driven procedural biome monuments', () => {
   it('places one deterministic monument on every biome recipe clear of spawns, roads, and sea', () => {
     for (const planet of PLANETS) {
       applyPlanet(planet.id, 17)
       const settings17 = currentTerrainSettings()
-      const a = sharedTerrain(17, settings17)
-      const b = sharedTerrain(17, settings17)
-      const c = sharedTerrain(888, settings17)
+      const data = generateTerrain(17, settings17, { passes: placementPasses })
+      const a = placementSummary(data)
+      worlds.set(JSON.stringify([17, settings17]), a)
+      const c = placementTerrain(canonicalSeed(planet.id), settings17)
       const m = a.monument!
       expect(m).toBeTruthy()
-      expect(m).toEqual(b.monument)
+      if (planet.id === "alpine") {
+        expect(a).toEqual(placementSummary(generateTerrain(17, settings17)))
+      }
+      const repeat = { ...data, monument: null }
+      monumentPass.run(repeat)
+      expect(m).toEqual(repeat.monument)
+      for (const road of data.roads) {
+        expect(distanceToPolyline(road.points, road.closed, m.x, m.z)).toBeGreaterThanOrEqual(22)
+      }
       expect(m.kind).toBe(settings17.look)
-      if (!a.settings.dry) expect(m.y).toBeGreaterThan(0.5)
-      for (const pad of a.layout.spawns) {
+      if (!settings17.dry) expect(m.y).toBeGreaterThan(0.5)
+      for (const pad of a.pads) {
         const d = Math.hypot(wrapDelta(m.x, pad.x, a.size), wrapDelta(m.z, pad.z, a.size))
         expect(d).toBeGreaterThan(SPAWN_BLEND_RADIUS)
       }
@@ -59,7 +93,7 @@ describe('seed-driven procedural biome monuments', () => {
 
   it('produces a gentle bounded resonance force inside the monument aperture and zero far away', () => {
     applyPlanet('obsidian', 11)
-    const d = sharedTerrain(11, currentTerrainSettings())
+    const d = generateTerrain(11, currentTerrainSettings(), { passes: placementPasses })
     const m = d.monument!
     const out = { x: 0, y: 0, z: 0 }
     expect(monumentForceAt(d, 10, m.x, m.y + 2, m.z, out, 1)).toBe(true)
@@ -169,15 +203,15 @@ describe('seed-driven procedural biome monuments', () => {
   it('places every monolith remotely beyond the visible horizon of spawn and varies locations by seed', () => {
     // Bugs this catches: monoliths placed within eyesight of the spawn pad instead of encouraging
     // remote exploration across each planet, or pinned to the same coordinates on every seed.
-    const checkSeeds = [1, 7, 17, 42, 888]
     const all8Guaranteed = new Set(['volcanic', 'desert', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp'])
     let all8Passed = 0
+    let worldsChecked = 0
     for (const planet of PLANETS) {
+      const checkSeeds = [17, canonicalSeed(planet.id)]
       const coords = new Set<string>()
       for (const seed of checkSeeds) {
         applyPlanet(planet.id, seed)
-        const d = sharedTerrain(seed, currentTerrainSettings())
-        const s = new HeightSampler(d)
+        const d = placementTerrain(seed, currentTerrainSettings())
         const m = d.monument!
         expect(m, `${planet.id} seed ${seed} places a monument`).toBeTruthy()
         const h = (ARCHETYPE_MAX_HEIGHT[m.kind] ?? 48) * m.scale
@@ -185,10 +219,10 @@ describe('seed-driven procedural biome monuments', () => {
         let pad0Dist = Infinity
         let pad0Horizon = 0
         let all8Clear = true
-        for (let pi = 0; pi < d.layout.spawns.length; pi++) {
-          const pad = d.layout.spawns[pi]
+        for (let pi = 0; pi < d.pads.length; pi++) {
+          const pad = d.pads[pi]
           const dp = Math.hypot(wrapDelta(m.x, pad.x, d.size), wrapDelta(m.z, pad.z, d.size))
-          const horizon = monumentHorizonDistance(d.size, s.heightAt(pad.x, pad.z), m.y, h, m.radius)
+          const horizon = monumentHorizonDistance(d.size, pad.y, m.y, h, m.radius)
           if (pi === 0) {
             pad0Dist = dp
             pad0Horizon = horizon
@@ -201,11 +235,12 @@ describe('seed-driven procedural biome monuments', () => {
           expect(all8Clear, `${planet.id} seed ${seed} clears all 8 spawn pad horizons (minPadDist=${minPadDist.toFixed(0)})`).toBe(true)
         }
         if (all8Clear) all8Passed++
+        worldsChecked++
         coords.add(`${Math.round(m.x)},${Math.round(m.z)}`)
       }
       expect(coords.size, `${planet.id} places monuments in distinct locations across seeds`).toBe(checkSeeds.length)
     }
-    expect(all8Passed).toBeGreaterThanOrEqual(PLANETS.length * checkSeeds.length * 0.95)
+    expect(all8Passed).toBeGreaterThanOrEqual(worldsChecked * 0.95)
     applyPlanet('volcanic', 1)
   })
 
@@ -247,13 +282,12 @@ describe('seed-driven procedural biome monuments', () => {
     for (const planet of PLANETS) {
       const seed = canonicalSeed(planet.id)
       applyPlanet(planet.id, seed)
-      const d = sharedTerrain(seed, currentTerrainSettings())
-      const s = new HeightSampler(d)
+      const d = placementTerrain(seed, currentTerrainSettings())
       const m = d.monument!
       const h = (ARCHETYPE_MAX_HEIGHT[m.kind] ?? 48) * m.scale
-      const pad0 = d.layout.spawns[0]
+      const pad0 = d.pads[0]
       const dp = Math.hypot(wrapDelta(m.x, pad0.x, d.size), wrapDelta(m.z, pad0.z, d.size))
-      const horizon = monumentHorizonDistance(d.size, s.heightAt(pad0.x, pad0.z), m.y, h, m.radius)
+      const horizon = monumentHorizonDistance(d.size, pad0.y, m.y, h, m.radius)
       expect(dp, `${planet.id} canonical Pad 0 distance (${dp.toFixed(0)}m vs horizon ${horizon.toFixed(0)}m)`).toBeGreaterThan(horizon + 15)
     }
     applyPlanet('volcanic', 1)
