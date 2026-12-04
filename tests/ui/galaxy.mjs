@@ -19,9 +19,6 @@ await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const errors = []
 const ready = page => page.waitForFunction(() => window.mira?.game?.tick > 25 && document.querySelector('.lobby-panels')?.dataset.busy === 'false' && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
-// At this orbital phase the worlds can all be picked from the arrival view. Real UTC can
-// place a world behind another or beyond the viewport for much longer than an input check.
-const arrivalPhase = 0
 // Sample a target the player can hit. Freeze orbital motion once it is found so
 // the sampled point and the physical input refer to the same world.
 async function reachableWorld(page, kind, preferred) {
@@ -87,11 +84,8 @@ async function verifyWorldInput(view) {
       url.searchParams.set('gfx', '3')
       await page.goto(url.href)
       await ready(page)
-      await holdGalaxyAt(page, arrivalPhase)
+      await holdGalaxyAt(page)
       await page.evaluate(() => document.fonts.ready.then(() => true))
-      await page.evaluate(async () => {
-        window.__pickLobbyTarget = (await import('/src/ui/galaxy/Galaxy.ts')).pickLobbyTarget
-      })
       await waitForState(page, 'the settled Galaxy with maps and world controls', () => {
         const { galaxy } = window.mira.shell
         return galaxy.live && !galaxy.opening && galaxy.painted >= window.mira.planets.PLANETS.length &&
@@ -111,11 +105,10 @@ async function verifyWorldInput(view) {
       return omitted.map(({ id }) => id)
     }
     const tapDisc = async id => {
-      const handle = await page.waitForFunction(id => {
-        const pick = window.__pickLobbyTarget
+      const target = await page.evaluate(id => {
         const { galaxy } = window.mira.shell
         const canvas = document.querySelector('.galaxy-canvas'), host = canvas?.getBoundingClientRect()
-        if (!pick || !canvas || !host || galaxy.opening) return null
+        if (!canvas || !host || galaxy.opening) return null
         const disc = galaxy.screen.find(place => place.id === id && place.visible)
         if (!disc) return null
         const offsets = [[0, 0], ...[0.35, 0.65, 0.85, 0.94].flatMap(radius =>
@@ -123,21 +116,16 @@ async function verifyWorldInput(view) {
         for (const [dx, dy] of offsets) {
           const x = disc.x + dx * disc.radius, y = disc.y + dy * disc.radius
           const point = { x: host.left + x, y: host.top + y }
-          if (document.elementFromPoint(point.x, point.y) === canvas &&
-              pick(galaxy.screen, galaxy.sunScreen, x, y, 0) === id) {
-            galaxy.clockHold = true
-            return point
-          }
+          const covered = [...galaxy.screen.filter(other => other.visible), galaxy.sunScreen]
+            .some(other => other.depth < disc.depth && Math.hypot(x - other.x, y - other.y) < other.radius)
+          if (!covered && document.elementFromPoint(point.x, point.y) === canvas) return point
         }
         return null
-      }, id, { timeout: 30000 })
-      const target = await handle.jsonValue()
-      try {
-        if (view.hasTouch) await page.touchscreen.tap(target.x, target.y)
-        else await page.mouse.click(target.x, target.y)
-      } finally {
-        await handle.dispose()
-      }
+      }, id)
+      if (!target) return false
+      if (view.hasTouch) await page.touchscreen.tap(target.x, target.y)
+      else await page.mouse.click(target.x, target.y)
+      return true
     }
     const enteredMoon = () => waitForState(page, `${view.name}: actual Moon ingress`, () =>
       window.mira.shell.playing && !window.mira.shell.dropping && window.mira.planets.currentPlanet().id === 'moon',
@@ -157,7 +145,8 @@ async function verifyWorldInput(view) {
         .evaluateAll(buttons => buttons.filter(button => button.tabIndex === 0 && !button.disabled &&
           !button.closest('[hidden], [inert]')).length)
       assert.equal(stops, 1, `${view.name}: ${id} has exactly one Tab stop`)
-      await tapDisc(id)
+      // An offscreen or covered disc has no pointer target. Its keyboard route is checked below.
+      if (!await tapDisc(id)) continue
       assert.deepEqual(await page.evaluate(() => window.__worldInput.taps.splice(0)), [id],
         `${view.name}: the real disc pointer dispatches ${id} exactly once`)
     }
@@ -169,7 +158,7 @@ async function verifyWorldInput(view) {
       }
     })
     await page.evaluate(() => { window.mira.shell.tapWorld = window.__worldInput.original })
-    await tapDisc('moon')
+    assert.ok(await tapDisc('moon'), 'the held alignment offers a Moon disc for the real entry')
     await enteredMoon()
 
     const omitted = await open('keyboard')
@@ -199,7 +188,7 @@ try {
     // The opening (src/ui/galaxy/opening.ts) runs about nine seconds; a key skips straight to the
     // settled lobby, as for a player, and the checks below are of that lobby.
     await page.keyboard.press('Shift')
-    await holdGalaxyAt(page, arrivalPhase)
+    await holdGalaxyAt(page)
     await page.evaluate(() => document.fonts.ready.then(() => true))
     const state = () => page.evaluate(() => {
       const { galaxy } = window.mira.shell

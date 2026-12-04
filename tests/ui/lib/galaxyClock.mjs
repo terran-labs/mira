@@ -1,5 +1,5 @@
-/** Hold the lobby at a known alignment without changing the game's room or animation clocks. */
-export async function holdGalaxyAt(page, seconds) {
+/** At epoch zero the arrival view has reachable planet discs and Alpine's saved moon. */
+export async function holdGalaxyAt(page, seconds = 0) {
   const frame = await page.evaluate(seconds => {
     const galaxy = window.mira.shell.galaxy
     galaxy.clockHold = true
