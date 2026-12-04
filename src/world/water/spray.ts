@@ -1,3 +1,4 @@
+import { waterSplashTreatment } from '../../../shared/previewParams'
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, mix, mx_fractal_noise_float, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { defineParam, params, worldGravity } from '../../../shared/params'
@@ -41,7 +42,7 @@ export const waterRippleEffects=defineParam({id:'water.rippleEffects',label:'Rip
 export const waterWakeRippleWidth=defineParam({id:'water.wakeRippleWidth',label:'Ripples: wake width (m)',group:'Water',scope:'client',default:1.6,min:.5,max:6,step:.1})
 /** A vehicle leaving the water going up (spraySim.ts exitSplash): its size, the Zorb breach's factor on it, and how much each metre it was under adds. */
 export const waterSplashExit=defineParam({id:'water.splash.exit',label:'Exit splash size',group:'Water',scope:'client',default:1,min:0,max:3,step:.05})
-export const waterSplashTreatment = defineParam({ id: 'water.splash.treatment', label: 'Breach: original / crown / runoff / bloom', group: 'Water', scope: 'client', default: 0, min: 0, max: 3, step: 1 })
+export { waterSplashTreatment }
 export const waterSplashZorbBreach=defineParam({id:'water.splash.zorbBreach',label:'Zorb breach size',group:'Water',scope:'client',default:1,min:0,max:3,step:.05})
 /** How deep (m) a Zorb's top must have gone for its breach to be full size: shallower is smaller. */
 export const waterSplashZorbBreachDepth=defineParam({id:'water.splash.zorbBreachDepth',label:'Zorb breach full-size depth (m)',group:'Water',scope:'client',default:8,min:1,max:30,step:.5})

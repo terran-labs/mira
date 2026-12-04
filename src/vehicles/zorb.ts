@@ -44,6 +44,7 @@
  * the three.js camera frame; an axial vector (torque) picks up the extra reflection sign and
  * becomes (-x, -y, z), the same rule as `unityTorque` in core/physics.
  */
+import { zorbMorph } from '../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { applyCurve, worldCurve } from '../world/curve'
 import {
@@ -117,7 +118,7 @@ export const zorbMaxSpin = defineParam({ id: 'zorb.maxSpin', label: 'Max spin ra
  * `morphMaterial`): 1 meridian fold, 2 lattice bloom, 3 petal unfurl. World scope, because the
  * timing is physics that every client's copy of a ball must agree on.
  */
-export const zorbMorph = defineParam({ id: 'zorb.morph', label: 'Open and close style (0 classic, 1 meridian fold, 2 lattice bloom, 3 petal unfurl)', group: 'Zorb', scope: 'world', default: 0, min: 0, max: 3, step: 1 })
+export { zorbMorph }
 /** Names of the `zorb.morph` styles, by value. */
 export const ZORB_MORPH_NAMES = ['classic', 'meridian-fold', 'lattice-bloom', 'petal-unfurl'] as const
 /** Seconds a full open or close takes in styles 1 to 3. A part-way reversal takes its share, never under 30 percent. */

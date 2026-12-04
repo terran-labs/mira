@@ -1,3 +1,4 @@
+import { waterWakeLook } from '../../../shared/previewParams'
 import * as T from 'three/webgpu'
 import { Fn, If, float, renderGroup, texture, uniform, uv, vec2, vec3, vec4, smoothstep } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -15,7 +16,7 @@ const EMPTY_RIPPLE_TEX = (() => {
 })()
 
 export const waterRipples = defineParam<boolean>({id:'water.ripples',label:'Simulated ripples',group:'Water',scope:'client',default:true})
-export const waterWakeLook = defineParam<number>({id:'water.wakeLook',label:'Driving wake (0 original, 1 restrained)',group:'Water',scope:'client',default:0,min:0,max:1,step:1})
+export { waterWakeLook }
 export const waterRippleSize = defineParam({id:'water.rippleSize',label:'Ripple window (m)',group:'Water',scope:'client',default:128,min:32,max:256,step:16})
 /** Every ripple source at once (vehicles, Zorbs and effects each have their own in spray.ts). */
 export const waterRippleGain = defineParam({id:'water.rippleGain',label:'Ripples: overall strength',group:'Water',scope:'client',default:1,min:0,max:4,step:.05})

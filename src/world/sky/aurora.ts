@@ -24,7 +24,7 @@ import { Fn, If, abs, dot, exp, float, mix, normalize, pow, sin, smoothstep, uni
 import { defineParam } from '../../../shared/params'
 
 const S = { group: 'Sky', scope: 'world' } as const
-export const skyAuroraStyle = defineParam({ ...S, id: 'sky.auroraStyle', label: 'Aurora look: 0 curtains, 1 low arc, 2 tall curtains, 3 glow', default: 0, min: 0, max: 3, step: 1 })
+export { skyAuroraStyle } from '../../../shared/previewParams'
 /** How high in the sky it stands: 1 as designed, 2 twice as high. */
 export const skyAuroraHeight = defineParam({ ...S, id: 'sky.auroraHeight', label: 'Aurora height', default: 1, min: 0.5, max: 2, step: 0.05 })
 /** How fast it drifts and folds: 1 turns over in minutes. */

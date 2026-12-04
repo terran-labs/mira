@@ -1,0 +1,37 @@
+/** Runtime preview settings shared by the game and the room, without renderer dependencies. */
+import { defineParam } from './params'
+
+export const skyAuroraStyle = defineParam<number>({
+  id: 'sky.auroraStyle', label: 'Aurora look: 0 curtains, 1 low arc, 2 tall curtains, 3 glow',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+})
+
+export const auroraFrequency = defineParam<number>({
+  id: 'weather.auroraFrequency', label: 'Aurora rarity (0 off, 0.06 rare, 1 always)',
+  group: 'Weather', scope: 'world', default: 0.06, betaDefault: 0.5, min: 0, max: 1, step: 0.01,
+})
+
+export const zorbMorph = defineParam<number>({
+  id: 'zorb.morph', label: 'Open and close style (0 classic, 1 meridian fold, 2 lattice bloom, 3 petal unfurl)',
+  group: 'Zorb', scope: 'world', default: 0, betaDefault: 2, min: 0, max: 3, step: 1,
+})
+
+export const worldGrottos = defineParam<number>({
+  id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 elder grove, 2 fairy ring, 3 table stand',
+  group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+})
+
+export const waterKelpMorph = defineParam<number>({
+  id: 'water.kelpMorph', label: 'Kelp grows into its full form over, metres (0 changes at once)',
+  group: 'Water', scope: 'client', default: 0, betaDefault: 14, min: 0, max: 40, step: 1,
+})
+
+export const waterSplashTreatment = defineParam<number>({
+  id: 'water.splash.treatment', label: 'Breach: original / crown / runoff / bloom',
+  group: 'Water', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+})
+
+export const waterWakeLook = defineParam<number>({
+  id: 'water.wakeLook', label: 'Driving wake (0 original, 1 restrained)',
+  group: 'Water', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})

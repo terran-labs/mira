@@ -21,6 +21,7 @@
  * toward its foot. Nothing here is transparent, so there is nothing to register with the
  * water's draw order. The big stems have a capsule each to drive into; the young are driven through.
  */
+import { worldGrottos } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
   abs, atan, attribute, float, instanceIndex, max, mix, mx_noise_float, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
@@ -42,7 +43,7 @@ import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 
 const W = { group: 'World', scope: 'world' as const }
-export const worldGrottos = defineParam({ ...W, id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 elder grove, 2 fairy ring, 3 table stand', default: 0, min: 0, max: 3, step: 1 })
+export { worldGrottos }
 export const worldGrottoSeed = defineParam({ ...W, id: 'world.grottoSeed', label: 'Grotto seed (0 is the world\'s own)', default: 0, min: 0, max: 999, step: 1 })
 /** 0 two grottos a world, 1 about twelve. */
 export const worldGrottoDensity = defineParam({ ...W, id: 'world.grottoDensity', label: 'Grottos a world (0 two, 1 about twelve)', default: 0.5, min: 0, max: 1, step: 0.05 })

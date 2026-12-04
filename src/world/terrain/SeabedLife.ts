@@ -7,6 +7,7 @@
  * Quality-gated by `water.seabedLife` (0 at Minimal and Low, scaling density up on Medium through
  * Cinematic). Bucketed into 8x8 spatial patches so instances wrap seamlessly across the torus seam.
  */
+import { waterKelpMorph } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
   attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, max, min, mx_noise_float, normalize, positionLocal, renderGroup,
@@ -64,9 +65,7 @@ export const waterKelpFade = defineParam({
  * full form's own vertices that move, in the vertex stage: no second draw, no transparency,
  * no stipple, and not one triangle more than the change at once draws.
  */
-export const waterKelpMorph = defineParam({
-  id: 'water.kelpMorph', label: 'Kelp grows into its full form over, metres (0 changes at once)', group: 'Water', scope: 'client', default: 0, min: 0, max: 40, step: 1,
-})
+export { waterKelpMorph }
 
 /**
  * With water.kelpMorph on, kelp has levels of detail by graphics level: the share of
