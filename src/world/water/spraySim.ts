@@ -246,6 +246,7 @@ export class SpraySim {
   exitScale = 1
   /** Whether the last vehicle call was under water or shedding a newly exposed band. */
   breachReplacesWake = false
+  restrainedWake = false
   treatment = 0
   windAt?: (x: number, y: number, z: number, out: { x: number; y: number; z: number }) => void
   private breeze = { x: 0, y: 0, z: 0 }
@@ -500,7 +501,16 @@ export class SpraySim {
         const sign = i % 2 ? 1 : -1, along = (this.random() - .5) * 2.4
         this.drop(x + fx * along + sx * sign * 1.1, y + .25, z + fz * along + sz * sign * 1.1, vx * .4 + sx * sign * 1.2, .5 + this.random() * .5, vz * .4 + sz * sign * 1.2, .45 + this.random() * .35, y, 1, scale)
       }
-      if (ball) this.trail(s, x, y, z, speed, sub, fresh, scale)
+      if (this.restrainedWake && speed > .8) {
+        const reach = ball ? ballPatch(ball, sub) : shape.beam ?? REF_BEAM
+        const strength = Math.min(.32, speed * .032) * Math.min(1, sub * 2) * this.wakeStrength
+        for (const sign of [-1, 1]) {
+          const arm = s.slot * ARMS + (sign < 0 ? 0 : 1)
+          this.armKind[arm] = 4
+          this.point(arm, x + sx * sign * reach, y, z + sz * sign * reach, .10 * this.wakeWidth, strength, 1.45, .45, Math.max(.45, speed * 1.5 / (this.cap.points - 2)), fresh, sx * sign, sz * sign, speed * .12)
+        }
+        this.armHeadActive[s.slot * ARMS + CENTRE] = 0
+      } else if (ball) this.trail(s, x, y, z, speed, sub, fresh, scale)
       else this.lay(s, x, y, z, speed, sub, fresh, scale)
     } else if (near > .02 && dt > 0) this.air(s, x, y, z, vx, vz, speed, shape.air === 'cushion', near, Math.max(.5, shape.beam ?? 1.5) * scale, dt, fresh, scale)
     else this.off(s)

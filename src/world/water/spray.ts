@@ -5,7 +5,7 @@ import { paletteFor } from '../terrain/palettes'
 import { windDrift } from '../weather/wind'
 import { graphicsLevel } from '../../core/quality'
 import { applyCurve } from '../curve'
-import type { Ripples } from './ripples'
+import { waterWakeLook, type Ripples } from './ripples'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import { SpraySim, sprayCapacity, type SprayWater, type WakeShape } from './spraySim'
 export const waterSpray=defineParam<boolean>({id:'water.spray',label:'Spray and wakes',group:'Water',scope:'client',default:true})
@@ -267,7 +267,8 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
       // Young foam is a blanket; with age it opens into patches over clear water, which thin until the last pieces go.
       const open = age.mul(.85).add(.08)
       const patches = smoothstep(open.sub(.13), open.add(.13), patchy.mul(.62).add(lace.mul(.5)))
-      const stripAlpha = profile.mul(patches.max(blanket.mul(.85))).mul(fade)
+      const torn = smoothstep(.47, .68, patchy.mul(.65).add(lace.mul(.4)).sub(age.mul(.18)))
+      const stripAlpha = profile.mul(select(kindLength.greaterThan(3.5), torn, patches.max(blanket.mul(.85)))).mul(fade)
       out.assign(vec2(stripAlpha.clamp(0, 1), float(1)))
     })
     return out
@@ -307,8 +308,8 @@ export function vehicleRipples(ripples: Ripples, position: T.Vector3, velocity: 
     const fx = velocity.x / speed, fz = velocity.z / speed, push = Math.min(.42, .05 + speed * .022) * Math.min(1, .4 + sub * 1.5) * k * frame
     // Bow and stern: a ball's patch is short, a hull about its length.
     const half = ball ? Math.max(.4, ball * .35) : 1.3, width = ball ? Math.max(.8, ball * .9) : waterWakeRippleWidth.value
-    ripples.disturb(x + fx * half, z + fz * half, width, push)
-    ripples.disturb(x - fx * half, z - fz * half, width * 1.15, -push * .85)
+    ripples.disturb(x + fx * half, z + fz * half, width, push, true)
+    ripples.disturb(x - fx * half, z - fz * half, width * 1.15, -push * .85, true)
   }
   // Air pressing on the water (a cushion, a downwash) dents a wider patch of it, even at rest.
   const near = shape?.air && sub <= 0 ? Math.max(0, Math.min(1, shape.near ?? 0)) : 0
@@ -427,6 +428,7 @@ export class Spray {
     this.sim!.exitScale = waterSplashExit.value; this.sim!.zorbBreach = waterSplashZorbBreach.value; this.sim!.zorbBreachDepth = waterSplashZorbBreachDepth.value; this.sim!.depthGain = waterSplashDepthGain.value
     const exitsBefore = this.sim!.exits
     this.sim!.treatment = this.liquid === 'water' ? waterSplashTreatment.value : 0
+    this.sim!.restrainedWake = this.liquid === 'water' && waterWakeLook.value === 1
     const entering = this.sim!.vehicle(id, position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, submergedFraction, dt, waterSprayScale.value * (this.liquid === 'lava' ? .7 : 1), shape, touchdown)
     if (this.liquid === 'lava') return entering
     // The opt-in breach already places lace at the contact line. A full-width exit

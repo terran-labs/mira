@@ -15,6 +15,7 @@ const EMPTY_RIPPLE_TEX = (() => {
 })()
 
 export const waterRipples = defineParam<boolean>({id:'water.ripples',label:'Simulated ripples',group:'Water',scope:'client',default:true})
+export const waterWakeLook = defineParam({id:'water.wakeLook',label:'Driving wake (0 original, 1 restrained)',group:'Water',scope:'client',default:0,min:0,max:1,step:1})
 export const waterRippleSize = defineParam({id:'water.rippleSize',label:'Ripple window (m)',group:'Water',scope:'client',default:128,min:32,max:256,step:16})
 /** Every ripple source at once (vehicles, Zorbs and effects each have their own in spray.ts). */
 export const waterRippleGain = defineParam({id:'water.rippleGain',label:'Ripples: overall strength',group:'Water',scope:'client',default:1,min:0,max:4,step:.05})
@@ -33,7 +34,7 @@ export const RIPPLE_HEIGHT_MAX = 3
 /** Slope the light takes per unit of the field's height gradient: the rings read in the shading at chase distance, over the chop. */
 const RIPPLE_SLOPE = 2.5
 
-/** RG stores current and previous height. Fixed 120 Hz, c from water.rippleSpeed, CFL <= .5. */
+/** RG stores total height and its previous value. BA stores the same pair without bow/stern forcing. Fixed 120 Hz, c from water.rippleSpeed, CFL <= .5. */
 export class Ripples {
   private targets: T.RenderTarget[] = []
   private queue = new DisturbanceQueue()
@@ -45,6 +46,7 @@ export class Ripples {
   private shift = uniform(new T.Vector2())
   private extent = uniform(128)
   private active = uniform(0)
+  private wakeSheen = uniform(1).setGroup(renderGroup).onRenderUpdate(()=>waterWakeLook.value === 1 ? .018 : 1)
   private stepWave = uniform(0)
   private speed = uniform(waterRippleSpeed.value)
   private keep = uniform(.992)
@@ -65,13 +67,13 @@ export class Ripples {
   }
   /** Set the wrapping world width; zero is an unbounded flat lab. */
   configure(tileSize:number) { this.resetField();this.tileSize.value=Math.max(0,tileSize) }
-  disturb(x:number,z:number,radius:number,strength:number) {
+  disturb(x:number,z:number,radius:number,strength:number,hullWake=false) {
     if(!waterRipples.value)return
     strength*=waterRippleGain.value
     if(!(strength!==0))return
     const tile=this.tileSize.value
     if(tile>0&&this.positioned){x+=Math.round((this.origin.value.x+this.extent.value/2-x)/tile)*tile;z+=Math.round((this.origin.value.y+this.extent.value/2-z)/tile)*tile}
-    this.queue.push(x,z,radius,strength)
+    this.queue.push(x,z,radius,strength,hullWake)
   }
   /**
    * A hit on the water: a crater `radius` metres across pushed down by `strength` at once, then
@@ -85,7 +87,7 @@ export class Ripples {
   }
   // TSL node arguments intentionally accept any node shape supplied by the sea material.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  rippleHeight(worldXZ:any,_vertex=false):any {
+  rippleHeight(worldXZ:any,lighting=false):any {
     const delta=worldXZ.sub(this.origin).sub(this.extent.mul(.5))
     const tile=this.tileSize.max(1)
     const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.div(tile).add(.5).floor().mul(tile)),delta)
@@ -94,11 +96,13 @@ export class Ripples {
     const sample=this.source.sample(p)
     // Always sample mip 0 explicitly: the field has no mipmaps, and rippleNormal samples inside
     // a non-uniform If(inWindow) branch where implicit-derivative sampling is invalid in WGSL.
-    return sample.level(float(0)).r.mul(edge).mul(this.active)
+    const field=sample.level(float(0))
+    const height=lighting ? this.wakeSheen.equal(1).select(field.r,field.b.add(field.r.sub(field.b).mul(this.wakeSheen))) : field.r
+    return height.mul(edge).mul(this.active)
   }
   /** Metres to lift a surface vertex at `worldXZ` (water.rippleLift): the field made solid. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  rippleLift(worldXZ:any):any { return this.rippleHeight(worldXZ,true).mul(this.lift) }
+  rippleLift(worldXZ:any):any { return this.rippleHeight(worldXZ).mul(this.lift) }
   private lift = uniform(waterRippleLift.value).setGroup(renderGroup).onRenderUpdate(()=>waterRippleLift.value)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleNormal(worldXZ:any):any {
@@ -111,8 +115,8 @@ export class Ripples {
       const inWindow=coord.x.greaterThan(0).and(coord.x.lessThan(1)).and(coord.y.greaterThan(0)).and(coord.y.lessThan(1))
       If(this.active.greaterThan(.5).and(inWindow),()=>{
         const d=this.extent.div(this.cells)
-        const dx=this.rippleHeight(xz.add(vec2(d,0))).sub(this.rippleHeight(xz.sub(vec2(d,0)))).div(d.mul(2)).mul(RIPPLE_SLOPE)
-        const dz=this.rippleHeight(xz.add(vec2(0,d))).sub(this.rippleHeight(xz.sub(vec2(0,d)))).div(d.mul(2)).mul(RIPPLE_SLOPE)
+        const dx=this.rippleHeight(xz.add(vec2(d,0)),true).sub(this.rippleHeight(xz.sub(vec2(d,0)),true)).div(d.mul(2)).mul(RIPPLE_SLOPE)
+        const dz=this.rippleHeight(xz.add(vec2(0,d)),true).sub(this.rippleHeight(xz.sub(vec2(0,d)),true)).div(d.mul(2)).mul(RIPPLE_SLOPE)
         n.assign(vec3(dx.negate(),1,dz.negate()).normalize())
       })
       return n
@@ -128,22 +132,29 @@ export class Ripples {
     const material=new T.MeshBasicNodeMaterial()
     material.fragmentNode=Fn(()=>{
       const p=uv().add(this.shift), d=1/this.cells
-      const sample=(offset:any)=>this.source.sample(p.add(offset)).r
-      const h=this.source.sample(p).r, previous=this.source.sample(p).g
+      const sample=(offset:any)=>this.source.sample(p.add(offset)).rb
+      const state=this.source.sample(p), h=state.rb, previous=state.ga
       const lap=sample(vec2(d,0)).add(sample(vec2(-d,0))).add(sample(vec2(0,d))).add(sample(vec2(0,-d))).sub(h.mul(4))
       const coefficient=this.speed.div(120).div(this.extent.div(this.cells)).pow(2).min(.5)
-      const impulse=float(0).toVar()
+      const impulse=vec2(0).toVar()
       const world=uv().mul(this.extent).add(this.origin)
       If(this.eventCount.greaterThan(0),()=>{
-        let sum: any=float(0)
-        for(const e of this.events) sum=sum.add(float(1).sub(world.sub(e.xy).length().div(e.z)).max(0).pow(2).mul(e.w))
+        let sum: any=vec2(0)
+        // Negative packed radius marks ordinary bow/stern forcing. Both fields share
+        // sampling, propagation and the existing RGBA targets in this single pass.
+        for(const e of this.events) {
+          const kick=float(1).sub(world.sub(e.xy).length().div(e.z.abs())).max(0).pow(2).mul(e.w)
+          sum=sum.add(vec2(kick,e.z.lessThan(0).select(0,kick)))
+        }
         impulse.assign(sum)
       })
       const inside=p.x.greaterThanEqual(0).and(p.x.lessThanEqual(1)).and(p.y.greaterThanEqual(0)).and(p.y.lessThanEqual(1))
       // Bounded whatever is poured in, so the field can never run away.
       const next=h.mul(2).sub(previous).mul(this.keep).add(lap.mul(coefficient)).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX)
       const edge=smoothstep(0,.03,uv().x).mul(smoothstep(0,.03,uv().y)).mul(smoothstep(0,.03,float(1).sub(uv().x))).mul(smoothstep(0,.03,float(1).sub(uv().y)))
-      return vec4(inside.select(this.stepWave.greaterThan(0).select(next,h),0).add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge),inside.select(this.stepWave.greaterThan(0).select(h,previous),0).add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge),0,1)
+      const current=inside.select(this.stepWave.greaterThan(0).select(next,h),vec2(0)).add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge)
+      const prior=inside.select(this.stepWave.greaterThan(0).select(h,previous),vec2(0)).add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge)
+      return vec4(current.x,prior.x,current.y,prior.y)
     })()
     this.quad=new T.QuadMesh(material)
     this.quad.name='water-ripple-simulation'
@@ -210,7 +221,7 @@ export class Ripples {
     const count=Math.min(6,Math.floor(this.accumulator*120));this.accumulator-=count/120
     const events=this.queue.drain()
     this.eventCount.value=Math.min(this.events.length,events.length)
-    this.events.forEach((u,i)=>{const e=events[i];u.value.set(e?.x??0,e?.z??0,e?.radius??1,e?.strength??0)})
+    this.events.forEach((u,i)=>{const e=events[i];u.value.set(e?.x??0,e?.z??0,e?.hullWake ? -e.radius : e?.radius??1,e?.strength??0)})
     const saved=this.renderer.getRenderTarget()
     try {
       for(let i=0;i<Math.max(1,count);i++){
