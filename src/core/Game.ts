@@ -1075,22 +1075,23 @@ export class Game {
       check()
     }
     let discover = !!batch
-    const draw = (vehicleKind?: string, visibleOnly = false, vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
+    const draw = (vehicleKind?: string, view: 'all' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
       for (const system of this.systems) system.prepareCoveredDraw?.()
       for (const system of this.systems) system.prepareWorldDraw?.()
       const culled: THREE.Object3D[] = []
-      if (!visibleOnly) (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
+      if (view === 'all') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
       const hidden: THREE.Object3D[] = []
       const layerMasks: number[] = []
       try {
-        for (const system of this.systems) {
+        const systemsWithHiddenMeshes = view === 'settled' ? [] : this.systems
+        for (const system of systemsWithHiddenMeshes) {
           // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
           // the arrival silhouette registered when the buggy skin attaches) change with a pose.
           const meshes = vehicleRoot ? system.precompileVehicleMeshes?.()
-            : visibleOnly ? system.precompileQualityMeshes?.() : system.precompileMeshes?.()
+            : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.()
           if (!meshes) continue
           for (const mesh of meshes) {
             for (let object: THREE.Object3D | null = mesh; object && object !== this.scene; object = object.parent) {
@@ -1117,7 +1118,7 @@ export class Game {
         longFrames.end('Covered precompile', drawStart)
       }
     }
-    const warm = { draw: (kind?: string, root?: THREE.Object3D) => draw(kind, false, root), yieldFrame }
+    const warm = { draw: (kind?: string, root?: THREE.Object3D) => draw(kind, 'all', root), yieldFrame }
     const preparedLevels = new Set<QualityLevel>()
     const sweep = async () => {
       if (discover) {
@@ -1135,7 +1136,7 @@ export class Game {
         for (const group of groups) {
           if (!group.length) continue
           await yieldFrame('Preparing world')
-          draw(undefined, false, undefined, groups.filter(other => other !== group).flat())
+          draw(undefined, 'all', undefined, groups.filter(other => other !== group).flat())
         }
       } else {
         for (let i = 0; i < 2; i++) {
@@ -1165,7 +1166,7 @@ export class Game {
         const full = this.quality.renderPreset(entryLevel, true)
         const shed = this.quality.renderPreset(entryLevel, true, true)
         if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
-          await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, true) }, shed)
+          await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, 'quality') }, shed)
         }
         return
       }
@@ -1177,7 +1178,7 @@ export class Game {
         const preset = this.quality.renderPreset(level, true)
         const shade = Number(preset.value(vehicleShading.def.id))
         const existingPreview = entryLevel > 3 || (entryLevel < 3 && lower === entryLevel - 1)
-        const drawView = () => draw(undefined, !existingPreview)
+        const drawView = () => draw(undefined, existingPreview ? 'all' : 'quality')
         const drawVariants = () => (shade === 0 || shade === 1 || shade === 2)
           ? drawCoveredShowroomVariant(this.scene, shade, drawView) : drawView()
         // Medium entry already warms the parked Low models on WebGPU for later swaps.
@@ -1227,7 +1228,9 @@ export class Game {
       // Refresh them from the settled scene before lifting cover.
       batch = null
       await yieldFrame('Preparing first frame')
-      draw()
+      // Discovery and confirmation have already visited hidden effects and off-camera meshes.
+      // Restore the WebGL targets with the scene the camera will actually show.
+      draw(undefined, this.backend === 'webgl' ? 'settled' : 'all')
     }
     // Submission can return before Metal finishes work for the first draw. Drain our
     // world queue while the cover is still opaque, independently of the galaxy renderer.
