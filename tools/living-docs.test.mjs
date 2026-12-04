@@ -1,30 +1,54 @@
 // node --test tools/living-docs.test.mjs
 // The bug this catches: a standard that agents follow quotes a budget the game no longer uses.
+// tests/core/living-docs-quality.test.ts (vitest) checks the text parse against the real module.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fill, levelsTable, presetsTable, problems } from './living-docs.mjs'
+import { axisTable, fill, levelsTable, presetsTable, problems } from './living-docs.mjs'
 
 test('the living documents are in step with the code they quote', () => {
   assert.deepEqual(problems(), [])
 })
 
 test('the level table is read from the LEVELS literal', () => {
-  const level = (name, ratio) => `  { name: '${name}', pixelRatio: ${ratio}, targetFps: 60, shadows: 1, shading: 1, particles: 960, bots: MAX, drawDistance: 1400, detail: 0.75, postTier: 'lite' },`
-  const source = `export const LEVELS: readonly LevelBudget[] = [\n${['A', 'B', 'C', 'D', 'E', 'F'].map((n, i) => level(n, 1 + i / 4)).join('\n')}\n]`
+  const level = (name, ratio, bots) => `  { name: '${name}', pixelRatio: ${ratio}, targetFps: 60, shadows: 1, shading: 1, particles: 960, bots: ${bots}, drawDistance: 1400, detail: 0.75, postTier: 'lite' },`
+  const source = `export const LEVELS: readonly LevelBudget[] = [\n${['A', 'B', 'C', 'D', 'E', 'F'].map((n, i) => level(n, 1 + i / 4, i === 5 ? 'MAX_WORLD_BOTS' : 4)).join('\n')}\n]`
   const table = levelsTable(source)
-  assert.match(table, /\| 0 A \| 1 \| 60 \| 960 \| 1 \| 1400 \| 0\.75 \| lite \|/)
-  assert.match(table, /\| 5 F \| 2\.25 \|/)
+  assert.match(table, /\| 0 A \| 1 \| 60 \| 960 \| 1 \| 4 \| 1400 \| 0\.75 \| lite \|/)
+  assert.match(table, /\| 5 F \| 2\.25 \| 60 \| 960 \| 1 \| all \|/)
   assert.throws(() => levelsTable('export const LEVELS = [\n  { name: \'Only\' },\n]'), /six graphics levels/)
+  assert.throws(() => levelsTable(`export const LEVELS = [\n${Array(6).fill("  { name: 'X', pixelRatio: 1 },").join('\n')}\n]`), /has no targetFps/)
 })
 
-test('preset rows name the parameter default plainly', () => {
-  const table = presetsTable(`'a.b': [0, 0, 1, D, D, D],`, ['a.b'])
-  assert.match(table, /\| `a\.b` \| 0 \| 0 \| 1 \| default \| default \| default \|/)
+test('preset rows name the parameter default plainly and follow a named row', () => {
+  const source = `const highOn: PresetRow = [0, 0, 0, D, D, D]\nconst T = {\n  'a.b': [0, 0, 1, D, D, D],\n  'post.x': highOn,\n  'post.y': nowhere,\n}`
+  assert.match(presetsTable(source, ['a.b']), /\| `a\.b` \| 0 \| 0 \| 1 \| default \| default \| default \|/)
+  assert.match(presetsTable(source, ['post.x']), /\| `post\.x` \| 0 \| 0 \| 0 \| default \| default \| default \|/)
+  assert.throws(() => presetsTable(source, ['post.y']), /not an array literal/)
   assert.throws(() => presetsTable('', ['a.b']), /not found/)
 })
 
-test('only the text between markers is replaced', () => {
+test('the axis table reads the cap, scale and thermal constants', () => {
+  const source = [
+    "export function defaultFrameCap(deviceClass: DeviceClass = deviceClassSync()): number { return deviceClass === 'desktop' ? 0 : 60 }",
+    'export const FRAME_CAP_CHOICES = [30, 60, 90, 0] as const',
+    "export function defaultMaxPixelRatio(deviceClass: DeviceClass = deviceClassSync()): number { return deviceClass === 'desktop' ? 2 : 1.5 }",
+    'export const RESOLUTION_LADDER = [2, 1.5, 1.25, 1, 0.85, 0.7, 0.6] as const',
+    'export const GOVERNOR = {\n  warmupMs: 5000,\n  thermalHoldAt: 2,\n  thermalDropAt: 3,\n}',
+  ].join('\n')
+  const table = axisTable(source)
+  assert.match(table, /\| Frame-rate cap by default \(Hz\) \| 60 \| display maximum \|/)
+  assert.match(table, /\| Frame-rate cap choices \(Hz\) \| 30, 60, 90, display maximum \| same \|/)
+  assert.match(table, /\| Highest automatic render scale \(pixel ratio\) \| 1\.5 \| 2 \|/)
+  assert.match(table, /\| Resolution axis \(pixel ratios, richest first\) \| 2, 1\.5, 1\.25, 1, 0\.85, 0\.7, 0\.6 \|/)
+  assert.match(table, /stops level climbs \| 2 \|/)
+  assert.match(table, /drops a level \| 3 \|/)
+  assert.throws(() => axisTable(source.replace("? 0 : 60", '? zero : sixty')), /defaultFrameCap/)
+})
+
+test('only the text between markers is replaced, and an empty block is filled', () => {
   const text = 'before\n<!-- generated:x (do not edit) -->\nold\n<!-- /generated:x -->\nafter\n'
   assert.equal(fill(text, { x: () => 'new' }), 'before\n<!-- generated:x (do not edit) -->\nnew\n<!-- /generated:x -->\nafter\n')
+  // A block just opened has no body yet; it must still be written, not skipped in silence.
+  assert.equal(fill('<!-- generated:x -->\n<!-- /generated:x -->', { x: () => 'new' }), '<!-- generated:x -->\nnew\n<!-- /generated:x -->')
   assert.throws(() => fill(text, {}), /No generator/)
 })

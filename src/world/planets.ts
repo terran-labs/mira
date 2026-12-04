@@ -10,7 +10,7 @@
  * No renderer imports: the lobby, the server and tests can all use this file.
  */
 import { BIOME_NAMES, recipeIdForLook } from '../../shared/recipes'
-import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
+import { defaultForChannel, params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
 import { randomNameSeed, seedName, worldName } from './worldName'
 import { wrapHour } from './sky/skyMath'
 import { SKY_PRESETS } from './sky/presets'
@@ -289,9 +289,8 @@ export function biomeLine(recipe: PlanetRecipe): string {
 // ---------------------------------------------------------------------------------------
 
 /**
- * The current world as a short string for a link: the recipe id, the seed, and only the
- * shared sliders that differ from the recipe. "volcanic.4821" or
- * "alpine.90210.terrain.islandRadius=520,world.lavaAltitude=12".
+ * The current world as a short string for a link: the recipe id, the seed, and settings
+ * that differ from the recipe or whose defaults depend on which channel opens the link.
  */
 export function encodeWorld(): string {
   const recipe = currentPlanet()
@@ -301,19 +300,24 @@ export function encodeWorld(): string {
     // The seed is a field of its own; the day clock's anchor is a moment, not part of the world.
     if (id === worldSeed.def.id || id === 'sun.dayEpoch') continue
     const def = params.get(id)!.def
-    const base = id in recipe.values ? recipe.values[id] : def.default
-    if (world[id] !== base) changed.push(`${id}=${world[id]}`)
+    const recipeValue = recipe.values[id]
+    const variesByChannel = recipeValue === undefined && def.betaDefault !== undefined &&
+      def.betaDefault !== defaultForChannel(def, 'production')
+    if (world[id] !== (recipeValue ?? def.default) || variesByChannel) changed.push(`${id}=${world[id]}`)
   }
   return [recipe.id, worldSeed.value, ...(changed.length ? [changed.join(',')] : [])].join('.')
     // The overrides contain dots (parameter ids): keep the first two fields unambiguous.
     .replace(/^([^.]+)\.(\d+)\./, '$1.$2~')
 }
 
-/** Apply a string made by `encodeWorld`. Returns false if it is not one. */
-export function decodeWorld(text: string, source: ParamSource = 'preset'): boolean {
+/** Apply a world link and return its explicit preview values for use after session restore. */
+export function applyWorldLink(text: string, source: ParamSource = 'preset'): Record<string, ParamValue> | null {
   const m = /^([a-z]+)\.(\d+)(?:~(.*))?$/.exec(text.trim())
-  if (!m || !planetById(m[1])) return false
-  applyPlanet(m[1], Number(m[2]), { source })
+  if (!m) return null
+  const recipe = planetById(m[1])
+  if (!recipe) return null
+  applyPlanet(recipe.id, Number(m[2]), { source })
+  const previewValues: Record<string, ParamValue> = {}
   if (m[3]) {
     for (const pair of m[3].split(',')) {
       const i = pair.indexOf('=')
@@ -321,11 +325,24 @@ export function decodeWorld(text: string, source: ParamSource = 'preset'): boole
       const id = pair.slice(0, i)
       const raw = pair.slice(i + 1)
       // Only shared world sliders may come from a link.
-      if (params.get(id)?.def.scope !== 'world') continue
+      const param = params.get(id)
+      if (param?.def.scope !== 'world') continue
       params.set(id, raw === 'true' ? true : raw === 'false' ? false : Number(raw), source)
+      if (param.def.betaDefault !== undefined) previewValues[id] = param.value
     }
   }
-  return true
+  // Ordinary planet selection preserves unrelated manual settings. A world link opens
+  // its own settings, so omitted preview values start from the destination defaults.
+  for (const { def, value } of params.all()) {
+    if (def.scope !== 'world' || def.betaDefault === undefined || value === def.default) continue
+    if (recipe.values[def.id] === undefined && previewValues[def.id] === undefined) params.set(def.id, def.default, source)
+  }
+  return previewValues
+}
+
+/** Apply a string made by `encodeWorld`. Returns false if it is not one. */
+export function decodeWorld(text: string, source: ParamSource = 'preset'): boolean {
+  return applyWorldLink(text, source) !== null
 }
 
 /** A link that opens this exact world. */

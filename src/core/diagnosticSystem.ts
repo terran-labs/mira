@@ -2,6 +2,7 @@ import type { PerformanceSnapshot } from './performance'
 import { LEVELS, frameCapHz, type GovernorReason } from './quality'
 import { channel } from './channel'
 import { thermalText } from './thermal'
+import { params } from '../../shared/params'
 
 declare const __MIRA_BUILD__: string | undefined
 declare const __MIRA_FREEZE_ID__: string | null | undefined
@@ -112,6 +113,13 @@ function amount(value: number | undefined | null, minimum: number, maximum: numb
     ? String(Number(value.toFixed(precision))) : unavailable
 }
 
+/** A read-only summary of the active values for parameters previewed on beta. */
+export function betaPreviewSummary(): string | undefined {
+  if (channel() !== 'beta') return undefined
+  const previews = params.all().filter(({ def }) => def.betaDefault !== undefined)
+  return previews.map(({ def, value }) => `${def.label} = ${typeof value === 'boolean' ? (value ? 'On' : 'Off') : value}`).join(' · ') || 'None'
+}
+
 /** Read-only diagnostics suitable for copying. Reads only local browser and shipped build data. */
 export function systemReportLines(snapshot: PerformanceSnapshot | null): string[] {
   const environment = snapshot?.environment
@@ -146,6 +154,8 @@ export function systemReportLines(snapshot: PerformanceSnapshot | null): string[
     `Renderer: ${backend}; reason: ${rendererReason(environment)}`,
     `Adapter: ${safeAdapter(environment)}; max texture dimension: ${amount(environment?.maxTextureSize, 1, 131072)}`,
   ]
+  const previews = betaPreviewSummary()
+  if (previews !== undefined) lines.push(`In preview on beta: ${previews}`)
   if (environment?.deviceLost) lines.push('Graphics device or context loss recorded')
   if (snapshot) {
     const quality = snapshot.quality
