@@ -12,12 +12,16 @@ import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { waitForState } from './stateWait.mjs'
+import { holdGalaxyAt } from './lib/galaxyClock.mjs'
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5187/'
 const out = 'tests/ui/artifacts/galaxy'
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const errors = []
 const ready = page => page.waitForFunction(() => window.mira?.game?.tick > 25 && document.querySelector('.lobby-panels')?.dataset.busy === 'false' && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
+// At this orbital phase the worlds can all be picked from the arrival view. Real UTC can
+// place a world behind another or beyond the viewport for much longer than an input check.
+const arrivalPhase = 0
 // Sample a target the player can hit. Freeze orbital motion once it is found so
 // the sampled point and the physical input refer to the same world.
 async function reachableWorld(page, kind, preferred) {
@@ -83,6 +87,7 @@ async function verifyWorldInput(view) {
       url.searchParams.set('gfx', '3')
       await page.goto(url.href)
       await ready(page)
+      await holdGalaxyAt(page, arrivalPhase)
       await page.evaluate(() => document.fonts.ready.then(() => true))
       await page.evaluate(async () => {
         window.__pickLobbyTarget = (await import('/src/ui/galaxy/Galaxy.ts')).pickLobbyTarget
@@ -131,9 +136,7 @@ async function verifyWorldInput(view) {
         if (view.hasTouch) await page.touchscreen.tap(target.x, target.y)
         else await page.mouse.click(target.x, target.y)
       } finally {
-        await page.evaluate(() => {
-          if (window.mira?.shell?.galaxy) window.mira.shell.galaxy.clockHold = false
-        }).catch(() => {})
+        await handle.dispose()
       }
     }
     const enteredMoon = () => waitForState(page, `${view.name}: actual Moon ingress`, () =>
@@ -196,6 +199,7 @@ try {
     // The opening (src/ui/galaxy/opening.ts) runs about nine seconds; a key skips straight to the
     // settled lobby, as for a player, and the checks below are of that lobby.
     await page.keyboard.press('Shift')
+    await holdGalaxyAt(page, arrivalPhase)
     await page.evaluate(() => document.fonts.ready.then(() => true))
     const state = () => page.evaluate(() => {
       const { galaxy } = window.mira.shell
