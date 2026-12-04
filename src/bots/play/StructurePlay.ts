@@ -1,12 +1,14 @@
 import { nearestImage } from '../../../shared/wrap'
 import type { Vehicle } from '../../vehicles/Vehicle'
-import { worldArchitecture } from '../../world/terrain/architectureLayout'
+import { type ArchitecturePlacement, worldArchitecture } from '../../world/terrain/architectureLayout'
 import { isSafeGround, type BotBrain, type BotTerrain, type BrainDirective } from '../BotBrain'
 import { createGroundPilot } from '../pilot/ground'
 import * as tuning from '../params'
+import { markedRampPace } from './rampApproach'
 
 type Point = { x: number; z: number }
 type Site = Point & { radius: number; dirX: number; dirZ: number; scale: number }
+type PlaySite = { site: Site; ramp: false } | { site: ArchitecturePlacement; ramp: true }
 type Tell = (bot: BotBrain, words: string) => void
 type Control = Extract<BrainDirective, { kind: 'control' }>
 
@@ -58,17 +60,18 @@ export class StructurePlay {
       b.vehicle.kind.startsWith('buggy') && b.vehicle.body.isValid() && !b.vehicle.zorb.active && b.vehicle.wheelsGrounded > 0)
     if (!free.length) return
     const data = terrain.data
-    const sites: { site: Site; ramp: boolean; bots: BotBrain[]; distance: number }[] = []
+    const sites: (PlaySite & { bots: BotBrain[]; distance: number })[] = []
     const size = terrain.wrapSize
     const near = (v: number, ref: number) => size ? nearestImage(v, ref, size) : v
     const distance = (a: Point, b: Point) => Math.hypot(near(a.x, b.x) - b.x, near(a.z, b.z) - b.z)
-    const consider = (site: Site, ramp: boolean) => {
+    const consider = (candidate: PlaySite) => {
+      const { site } = candidate
       const bots = free.filter(b => distance(b.vehicle.body.translation(), site) < tuning.structureRange.value)
         .sort((a, b) => distance(a.vehicle.body.translation(), site) - distance(b.vehicle.body.translation(), site))
-      if (bots.length) sites.push({ site, ramp, bots, distance: distance(bots[0].vehicle.body.translation(), site) })
+      if (bots.length) sites.push({ ...candidate, bots, distance: distance(bots[0].vehicle.body.translation(), site) })
     }
-    if (data?.monument) consider(data.monument, false)
-    if (worldArchitecture.value) for (const ramp of data?.architectures ?? []) if (ramp.kind === 'launch-ramp') consider(ramp, true)
+    if (data?.monument) consider({ site: data.monument, ramp: false })
+    if (worldArchitecture.value) for (const ramp of data?.architectures ?? []) if (ramp.kind === 'launch-ramp') consider({ site: ramp, ramp: true })
     sites.sort((a, b) => Number(b.ramp === this.preferRamp) - Number(a.ramp === this.preferRamp) || a.distance - b.distance)
     const visit = sites[0]
     if (!visit) return
@@ -90,6 +93,7 @@ export class StructurePlay {
       }
       if (run < 32) return
     }
+    const markedPace = ramp ? markedRampPace(terrain, site) : undefined
     const pack = visit.bots.slice(0, ramp ? 2 : 1)
     const ready = new Set<BotBrain>()
     let go = false
@@ -115,7 +119,7 @@ export class StructurePlay {
           if (ready.size === pack.length) go = true
           target = go ? lanePoint(along + 14, side) : stage
           if (go) {
-            speed = tuning.rampPace.value
+            speed = markedPace ?? tuning.rampPace.value
             if (along > 8 && vehicle.wheelsGrounded === 0) airborneOverRamp = true
             if (airborneOverRamp && vehicle.wheelsGrounded > 0 && along > 16 * site.scale) {
               say(brain, i ? 'I think my wheels missed me.' : 'Four wheels. Briefly optional.')
