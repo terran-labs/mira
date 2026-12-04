@@ -4,6 +4,8 @@ This document captures the visual art direction distilled from the owner's feedb
 
 What a mesh, material or effect may cost is set out in the companion `docs/PERFORMANCE-STANDARDS.md`: levels of detail, transparency, passes and what a change must report.
 
+Last reviewed: 2026-12-04. This is a living document (`AGENTS.md`, Living documents): record a new owner direction about a look here in the same change that acts on it.
+
 ## 1. Core Aesthetic
 
 Mira is a procedural, grounded, photorealistic-leaning sci-fi exploration world. Never build coarse low-poly geometric blobs or flat-faceted natural terrain objects. Everything must be procedurally generated in code (geometry and Three.js TSL node shaders), customizable via parameters where helpful, and visually cohesive across WebGPU and WebGL 2.

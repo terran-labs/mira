@@ -4,6 +4,9 @@ Draft for the owner's review, 4 December 2026. Companion to `docs/ART-STYLE.md`:
 says what a thing should look like, this one says what it may cost. Every agent adding or
 changing a mesh, material, effect or pass follows both.
 
+Last reviewed: 2026-12-04 (draft, awaiting the owner's approval). How this document is kept
+true is in section 11.
+
 Each rule below is marked with where it comes from:
 
 - **Measured**: a number taken on a device, with its source.
@@ -39,6 +42,7 @@ take about 14; 8.3 ms for 120, GPU about 6.5.
 In code: `LEVELS` and `PRESET_TABLE` in `src/core/quality.ts`. A new feature reads these; it
 does not invent its own tiers.
 
+<!-- generated:levels (from LEVELS in src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->
 | Level | Start pixel ratio | Target fps | Particles | Shadows | Draw distance (m) | Detail scale | Post chain |
 |---|---|---|---|---|---|---|---|
 | 0 Minimal | 1 | 30 | 240 | 0 | 700 | 0.5 | off |
@@ -47,12 +51,24 @@ does not invent its own tiers.
 | 3 High | 1.25 | 60 | 1600 | 1 | 2200 | 0.9 | lite |
 | 4 Ultra | 1.5 | 60 | 2400 | 2 | 3000 | 1 | full |
 | 5 Cinematic | 2 | 60 | 4800 | 3 | 3000 | 1 | full |
+<!-- /generated:levels -->
+
+Settings each level owns that bear on mesh and effect cost (`PRESET_TABLE`; "default" is the
+parameter's own default):
+
+<!-- generated:presets (from PRESET_TABLE in src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->
+| Setting | Minimal | Low | Medium | High | Ultra | Cinematic |
+|---|---|---|---|---|---|---|
+| `vehicle.detailNear` | 30 | 30 | 45 | 70 | 90 | 110 |
+| `lava.particleBudget` | 240 | 960 | 960 | 1600 | 2400 | 4800 |
+| `water.seabedLife` | 0 | 0 | 0.45 | 0.75 | default | default |
+| `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
+<!-- /generated:presets -->
 
 - Render resolution is the governor's own axis: it moves the pixel ratio up and down in play,
   whatever the level. Nothing a feature draws may depend on a fixed resolution.
 - The frame-rate cap (`gfx.frameCap`) is the governor's target. Phones and tablets default to 60.
-- Other vehicles draw in full detail only within `vehicle.detailNear` (30 m at the low levels
-  to 110 m at Cinematic).
+- Other vehicles draw in full detail only within `vehicle.detailNear` metres (table above).
 - Anything tunable goes on the parameter registry (`shared/params.ts`).
 
 ## 3. Mesh density and levels of detail
@@ -169,3 +185,28 @@ Sized to the change, alongside the art guide's frames:
 - Should the two-pixel switch rule be an invariant test for each object with levels of detail,
   or reviewed from a drive-in frame sequence?
 - Which device is the reference for "a phone": the Fold8 alone, or an iPhone as well?
+
+## 11. Keeping this document true
+
+This is a living document under the policy in `AGENTS.md` (Living documents). It is listed in
+`docs/living-docs.json` with the files it describes.
+
+- **Numbers that live in code are generated.** The tables in section 2 are written by
+  `node tools/living-docs.mjs sync` from `src/core/quality.ts`. Do not edit between the
+  markers. `tools/living-docs.test.mjs` runs with the tool tests and fails when a table no
+  longer matches the code, so a change to a budget cannot land without the document following.
+- **Numbers that were measured carry their source.** Each says the device, the date and the
+  document or log it came from. When you measure again, replace the number and its source in
+  the same change. Never edit a measured number without a new measurement.
+- **Proposed values are promoted or removed.** When a proposal is measured, re-tag it Measured
+  with its source. When the owner decides one, re-tag it Rule with the date.
+- **When to update.** In the same change that: alters a budget or level; adds, removes or
+  moves a pass, render target or effect between levels; measures a cost on a device; adds an
+  object with levels of detail (add it to the reference points in section 3); or receives an
+  owner direction about cost.
+- **How to tell it has drifted.** `node tools/living-docs.mjs report` lists the commits that
+  touched the files this document describes since it was last edited. Run it before starting
+  visual or performance work and before a production promotion; read the list and update the
+  document or note that nothing here changed.
+- **Review line.** Change the "Last reviewed" date at the top when you have read the whole
+  document against the code, not when you fix one line.
