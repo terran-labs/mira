@@ -128,7 +128,7 @@ describe('sky auroras, meteors, and world audio voices', () => {
 
     const { ctx, dest, noise, targets, stops, disconnects } = makeAudioStubs()
     const audio = new WorldAudio(ctx as never, dest as never, noise as never)
-    audio.update(0.8, true, { waterfall: 0.9, monument: 0.7, archDraft: 0.85 })
+    audio.update(0.8, true, { waterfall: 0.9, archDraft: 0.85 })
     expect(targets.length).toBeGreaterThan(0)
     for (const t of targets) {
       expect(Number.isFinite(t.value)).toBe(true)
@@ -137,7 +137,7 @@ describe('sky auroras, meteors, and world audio voices', () => {
     expect(maxGain).toBeGreaterThan(0)
 
     targets.length = 0
-    audio.update(0.8, false, { waterfall: 1, monument: 1, archDraft: 1 })
+    audio.update(0.8, false, { waterfall: 1, archDraft: 1 })
     const mutedGain = Math.max(...targets.filter((t) => t.prop === 'gain').map((t) => t.value))
     expect(mutedGain).toBe(0)
 
