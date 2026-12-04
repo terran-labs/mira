@@ -41,6 +41,8 @@ const D = 13, DX = 0, DY = 1, DZ = 2, DVX = 3, DVY = 4, DVZ = 5, DAGE = 6, DLIFE
 // Wake point layout: position, outward drift velocity, age, life, starting half width, strength, linked to previous.
 const W = 12, WX = 0, WY = 1, WZ = 2, WVX = 3, WVZ = 4, WAGE = 5, WLIFE = 6, WWIDTH = 7, WSTRENGTH = 8, WLINK = 9, WSPREAD = 10, WRUN = 11
 // Ring layout.
+// Distinct from the entry ring (0), wake ring (1), ripplet (2) and original collar (3).
+const BREACH_LACE = -1
 const R = 8, RX = 0, RY = 1, RZ = 2, RAGE = 3, RLIFE = 4, RSIZE = 5, RSTRENGTH = 6, RSOFT = 7
 /** Arms per vehicle: left, right and the churned wash down the middle. */
 export const ARMS = 3
@@ -242,6 +244,8 @@ export class SpraySim {
    * its top went under at which it is full size (water.splash.zorbBreachDepth, metres).
    */
   exitScale = 1
+  /** Whether the last vehicle call was under water or shedding a newly exposed band. */
+  breachReplacesWake = false
   treatment = 0
   windAt?: (x: number, y: number, z: number, out: { x: number; y: number; z: number }) => void
   private breeze = { x: 0, y: 0, z: 0 }
@@ -422,6 +426,7 @@ export class SpraySim {
    * true when this call detected an entry splash.
    */
   vehicle(id: string, x: number, y: number, z: number, vx: number, vy: number, vz: number, submerged: number, dt: number, scale = 1, shape: WakeShape = HULL_SHAPE, touchdown = false): boolean {
+    this.breachReplacesWake = false
     if (![x, y, z, vx, vy, vz].every(Number.isFinite)) return false
     dt = Math.max(0, Math.min(.1, Number.isFinite(dt) ? dt : 0))
     scale = Math.max(.25, Math.min(3, scale))
@@ -464,6 +469,7 @@ export class SpraySim {
     s.ball = ball
     const fresh = teleported || skipped || s.under
     const peeling = gradualBreach && vy > EXIT_RISE && (s.under || s.exposure >= 0)
+    this.breachReplacesWake = gradualBreach && (wholeUnder || peeling)
     if (wet && dt > 0 && !peeling) {
       // Bow spray: rate grows with speed; a slow wade sheds only the odd drop.
       // Demand is measured before throttling; measuring after it would chase its own tail.
@@ -593,6 +599,11 @@ export class SpraySim {
     s.exposure = exposed === 1 ? -1 : exposed
     const runoff = this.treatment === 2, bloom = this.treatment === 3
     const reach = shape.ball || shape.beam || REF_BEAM
+    // Leave one broken arc at the expanding contact line. A paused or bobbing hull
+    // cannot reprint it because exposure only advances through newly exposed bands.
+    if (previous < .3 && exposed >= .3 && s.shedSize > 0 && scale > 0) {
+      this.ring(x, y, z, reach * 1.35, Math.min(.38, s.shedSize * scale * .24), 1.35, BREACH_LACE)
+    }
     const count = (runoff ? 32 : bloom ? 23 : 52) * Math.sqrt(reach) * s.shedSize * scale
     const amount = Math.min(count * (smoothstep01(exposed) - smoothstep01(previous)), dt * this.cap.droplets * .30)
     this.requested += amount
@@ -1052,7 +1063,7 @@ export class SpraySim {
   private packRings(r: Float32Array, count: number, n: number, max: number, a: Float32Array, b: Float32Array, side: Float32Array, look: Float32Array) {
     for (let i = 0; i < count && n < max; i++, n++) {
       const o = i * R, t = r[o + RAGE] / r[o + RLIFE]
-      a[n * 4] = r[o + RX]; a[n * 4 + 1] = r[o + RY]; a[n * 4 + 2] = r[o + RZ]; a[n * 4 + 3] = r[o + RSIZE] * (.35 + .65 * (1 - (1 - t) ** 2))
+      a[n * 4] = r[o + RX]; a[n * 4 + 1] = r[o + RY]; a[n * 4 + 2] = r[o + RZ]; a[n * 4 + 3] = r[o + RSIZE] * (r[o + RSOFT] === BREACH_LACE ? .85 + .3 * t : .35 + .65 * (1 - (1 - t) ** 2))
       b.fill(0, n * 4, n * 4 + 4); side.fill(0, n * 4, n * 4 + 4); b[n * 4 + 3] = r[o + RSOFT]
       const alpha = r[o + RSTRENGTH] * Math.min(1, r[o + RAGE] / .08) * (1 - t) ** 1.5
       look[n * 4] = alpha; look[n * 4 + 1] = alpha; look[n * 4 + 2] = r[o + RAGE]; look[n * 4 + 3] = t

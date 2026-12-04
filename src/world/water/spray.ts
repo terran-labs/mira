@@ -236,7 +236,9 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
       const centreHole = smoothstep(.08, .55, rr.add(age.mul(.35)))
       const boilWeb = smoothstep(age.mul(.42).add(.26), age.mul(.42).add(.56), flecks.mul(.55).add(lace.mul(.55)))
       const collarFoam = boilEdge.mul(boilWeb.max(float(1).sub(smoothstep(0, .28, age)).mul(.35))).mul(mix(float(1), centreHole, smoothstep(.15, .75, age))).mul(.72)
-      const ringAlpha = select(collar, collarFoam, select(ripplet, patch, ringFoam.add(inside))).mul(float(1).sub(smoothstep(.92, 1, q.length()))).mul(fade)
+      // Narrow discontinuous arcs at the emerging hull, with clear water inside.
+      const breachLace = float(1).sub(smoothstep(.014, .055, rr.sub(centreR).abs())).mul(arcs).mul(smoothstep(.38, .65, flecks))
+      const ringAlpha = select(B.w.lessThan(0), breachLace, select(collar, collarFoam, select(ripplet, patch, ringFoam.add(inside)))).mul(float(1).sub(smoothstep(.92, 1, q.length()))).mul(fade)
       out.assign(vec2(ringAlpha.clamp(0, 1), ringFoam.mul(.12).add(1)))
     }).Else(() => {
       // Along the strip in metres, across it in its own proportions: patches spread as it widens.
@@ -410,7 +412,9 @@ export class Spray {
     this.sim!.treatment = this.liquid === 'water' ? waterSplashTreatment.value : 0
     const entering = this.sim!.vehicle(id, position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, submergedFraction, dt, waterSprayScale.value * (this.liquid === 'lava' ? .7 : 1), shape, touchdown)
     if (this.liquid === 'lava') return entering
-    vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, entering ? this.sim!.lastSplash : -1, this.sim!.exits > exitsBefore)
+    // The opt-in breach already places lace at the contact line. A full-width exit
+    // mound and bow/stern dipole here turn its reflected sky into a solid white patch.
+    if (!this.sim!.breachReplacesWake) vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, entering ? this.sim!.lastSplash : -1, this.sim!.exits > exitsBefore)
     return entering
   }
   /**

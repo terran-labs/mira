@@ -59,6 +59,21 @@ describe('exit splash', () => {
       expect(seeds.size).toBe(before)
     })
   }
+  it('keeps the surface wake for ordinary travel and replaces it during a breach', () => {
+    const sim = new SpraySim(sprayCapacity(2), flat)
+    sim.treatment = 2
+    const send = (under: number, rise: number) => {
+      sim.step(DT)
+      sim.vehicle('ball', 0, 0, 0, 4, rise, 0, 1, DT, 1, { ball: 3, height: 6, under })
+      return sim.breachReplacesWake
+    }
+    expect(send(-5, 0)).toBe(false)
+    expect(send(1, 3)).toBe(true)
+    expect(send(-1, 3)).toBe(true)
+    expect(send(-4, 3)).toBe(true)
+    expect(send(-5, 0)).toBe(false)
+  })
+
   for (const [name, shape] of [['hull', { ball: 0 }], ['ball', { ball: 1 }]] as const) {
     it(`a ${name} entering and leaving splashes once each way`, () => {
       const sim = new SpraySim(sprayCapacity(2), flat)
