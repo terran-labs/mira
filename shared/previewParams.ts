@@ -46,3 +46,16 @@ export const waterWakeLook = defineParam<number>({
   id: 'water.wakeLook', label: 'Driving wake (0 original, 1 restrained)',
   group: 'Water', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+export const zorbGroundExposure = defineParam<number>({
+  id: 'zorb.groundExposure', label: 'Grounded wind exposure', group: 'Zorb', scope: 'world',
+  default: 1, betaDefault: 0.36, min: 0, max: 1, step: 0.01,
+})
+export const zorbSailTime = defineParam<number>({
+  id: 'zorb.sailTime', label: 'Wind sail transition (s)', group: 'Zorb', scope: 'world',
+  default: 0.4, min: 0.05, max: 2, step: 0.05,
+})
+export const zorbAnchor = defineParam<number>({
+  id: 'zorb.anchor', label: 'Ground brake response (1/s)', group: 'Zorb', scope: 'world',
+  default: 0, betaDefault: 12, min: 0, max: 25, step: 1,
+})

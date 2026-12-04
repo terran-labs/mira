@@ -54,12 +54,12 @@ export interface Exposed {
   kind: string
   wingsOpen: boolean
   zorbed: boolean
-  zorb: { radius: number }
+  zorb: { radius: number; windExposure?: number }
 }
 
 /** CdA of a vehicle as it is right now, m^2. */
 export function exposureOf(v: Exposed): number {
-  if (v.zorbed && v.zorb.radius > 0) return SPHERE_CD * Math.PI * v.zorb.radius * v.zorb.radius
+  if (v.zorbed && v.zorb.radius > 0) return SPHERE_CD * Math.PI * v.zorb.radius * v.zorb.radius * (v.zorb.windExposure ?? 1)
   const e = EXPOSURE[v.kind] ?? FALLBACK
   return v.wingsOpen ? e.open : e.closed
 }

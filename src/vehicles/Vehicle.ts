@@ -436,6 +436,7 @@ export abstract class Vehicle implements System {
    * Announces the move afterwards as a `tileshift` event on `object` (see TileShiftEvent).
    */
   shiftBy(dx: number, dz: number): void {
+    if (this.zorbed) this.zorb.releaseGroundAnchor()
     const t = this.body.translation()
     this.body.setTranslation({ x: t.x + dx, y: t.y, z: t.z + dz }, true)
     this.prevPos.x += dx; this.prevPos.z += dz
@@ -638,6 +639,7 @@ export abstract class Vehicle implements System {
 
   /** Teleport, clearing motion and interpolation history. */
   teleport(position: THREE.Vector3, heading = 0): void {
+    if (this.zorbed) this.zorb.releaseGroundAnchor()
     this.liquidState.wingLiftSurface=-Infinity
     this.liquidState.wingLiftSpeed=0
     this.liquidState.wingLiftAvailable=false
