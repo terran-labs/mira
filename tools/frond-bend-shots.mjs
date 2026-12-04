@@ -2,7 +2,7 @@
  * Bend captures (#229): the buggy driven through a meadow and through a kelp forest, to see
  * that plants lean the way it travels and stand back up. A capture for review, not a check.
  *
- *   tools/heavy.sh node tools/frond-bend-shots.mjs http://127.0.0.1:5613/ /tmp/out [grass,sea,grass-top,grass-chase,sea-close,sea-grass,sea-top,sea-chase,tuft,swap,cost] [--phone|--desktop] [--brief] [--uncapped] [--headed]
+ *   tools/heavy.sh node tools/frond-bend-shots.mjs http://127.0.0.1:5613/ /tmp/out [grass,sea,grass-top,grass-chase,sea-close,sea-grass,sea-top,sea-chase,tuft,swap,approach,cost] [--phone|--desktop] [--brief] [--uncapped] [--headed]
  *
  * Each scenario drives two passes in different directions past one fixed camera, holding a
  * steady speed with the throttle, and takes a frame at set distances along each (the game is
@@ -203,6 +203,69 @@ try {
           }
         }
         report[name] = { view, rows, errors: errors.slice(0, 8) }
+        await page.close()
+        continue
+      }
+      if (name === 'approach') {
+        // A camera moved toward one kelp plant from 50 m to 28 m, a frame every 2 m: the
+        // plant changing form across the detail distance, as a player nearing it would see.
+        // Then, at 39 m (inside the change), the same view with shadows on kelp turned off
+        // (a look at the speckle on the stalks) and two frames a moment apart at night.
+        const shots = []
+        const plant = await page.evaluate(() => window.findGrove())
+        const pose = (back) => page.evaluate(({ g, back }) => {
+          const s = window.mira, t = s.terrain, V = window.V3
+          if (window.approachWay === undefined) {
+            let best = null
+            for (let i = 0; i < 16; i++) {
+              const a = i / 16 * Math.PI * 2
+              let top = -Infinity
+              for (let k = 1; k <= 10; k++) top = Math.max(top, t.heightAt(g.x + Math.cos(a) * 5 * k, g.z + Math.sin(a) * 5 * k))
+              if (!best || top < best.top) best = { a, top }
+            }
+            window.approachWay = best
+          }
+          const w = window.approachWay, y = Math.max(Math.min(t.liquidHeightAt(g.x, g.z) - 0.8, g.y + g.h * 0.5 + 1), w.top + 0.8)
+          s.camera.setCinematicPose(new V(g.x + Math.cos(w.a) * back, y, g.z + Math.sin(w.a) * back), new V(g.x, g.y + g.h * 0.5, g.z), 24)
+        }, { g: plant, back })
+        const counts = () => page.evaluate(() => {
+          let whole = 0, changing = 0
+          window.mira.game.scene.traverse(o => {
+            if (o.name !== 'seabed-kelp-detail' || !o.visible) return
+            const spin = o.geometry.getAttribute('floraSpin')
+            for (let i = 0; i < o.geometry.instanceCount; i++) if (spin.getW(i) === 0) whole++; else changing++
+          })
+          return { whole, changing, triangles: window.mira.game.performance.triangles }
+        })
+        const shoot = async (label) => {
+          const path = `${out}/approach-${size}-${label}.png`
+          await page.screenshot({ path })
+          shots.push(path)
+          console.log(`approach ${size} ${label} ${JSON.stringify(await counts())}`)
+        }
+        if (plant) {
+          await pose(50)
+          await ticks(page, 420)
+          for (let back = 50; back >= 28; back -= 2) {
+            await pose(back)
+            await ticks(page, 90)
+            await shoot(`${String(50 - back).padStart(2, '0')}-at-${back}m`)
+          }
+          await pose(12)
+          await ticks(page, 240)
+          await shoot('stalks-12m-shadowed')
+          await page.evaluate(() => window.mira.game.scene.traverse(o => { if (o.name.startsWith('seabed-kelp')) { o.receiveShadow = false; o.material.needsUpdate = true } }))
+          await ticks(page, 240)
+          await shoot('stalks-12m-unshadowed')
+          await page.evaluate(() => window.mira.params.set('sun.timeOfDay', 23))
+          await pose(39)
+          await ticks(page, 420)
+          await shoot('night-39m-a')
+          await ticks(page, 6)
+          await shoot('night-39m-b')
+        }
+        report[name] = { plant, shots, errors: errors.slice(0, 8) }
+        for (const e of errors.slice(0, 8)) console.log(`  ${e.slice(0, 300)}`)
         await page.close()
         continue
       }
