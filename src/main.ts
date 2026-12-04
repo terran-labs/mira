@@ -253,6 +253,8 @@ async function main(): Promise<void> {
     // Everything that follows the player reads it from this slot, so the vehicle can be changed
     // in place without rebuilding those systems. `player` is only the vehicle spawned first.
     slot = new PlayerSlot(player)
+    // The murk focus keeps the watched vehicle's glass and effects sharp (PostChain.focusSubject).
+    post.focusSubject = () => slot.current.object
     setReportContext(() => ({ backend: game.backend, vehicle: slot.current.kind, recipe: recipeIdForLook(params.get('terrain.look')?.value) ?? undefined }))
     game.vehicleKind = () => slot.current.kind
     // Tracks, dust, thrusters and lights, with the real headlight a local vehicle gets. The
