@@ -1,4 +1,5 @@
 import { COCKPIT_BELOW_EYE, clearCockpit, muzzleLocal, setCockpit } from '../weapons/cockpit'
+import { CockpitBowl } from './cockpitBowl'
 import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava'
 /**
  * Vehicle base class.
@@ -203,6 +204,10 @@ export abstract class Vehicle implements System {
         .setCcdEnabled(true),
     )
     registerLiquidTerrain(this.body,terrain,this.liquidState)
+    // The cockpit bowl (cockpitBowl.ts) takes its turn after the whole of a vehicle's update,
+    // whichever class that is: several show their own body again in theirs, and the bowl hides it.
+    const update=this.update.bind(this)
+    this.update=(dt:number,alpha:number)=>{update(dt,alpha);this.seatBowl()}
     // Gear leaves from the middle of the cockpit (weapons/cockpit.ts): just below the driver's
     // eye, read when fired so a seat set later in a subclass counts. No seat: the prefab's 0.95 m.
     setCockpit(this.body.handle,out=>this.ridePosition?out.copy(this.ridePosition.position).setY(this.ridePosition.position.y-COCKPIT_BELOW_EYE):out.set(0,.95-COCKPIT_BELOW_EYE,0))
@@ -554,7 +559,17 @@ export abstract class Vehicle implements System {
    *
    *   await vehicle.prepareLooks(object => compileAhead(object) ?? Promise.resolve())
    */
+  private bowl:CockpitBowl|null=null
+  /** The smooth cockpit the driver sees from the seat (#213), once the vehicle has a seat. Every vehicle, the same module. */
+  private seatBowl():void{
+    if(!this.ridePosition)return
+    this.bowl??=new CockpitBowl(this.object,this.ridePosition,()=>this.liveColors.body,()=>this.game.renderer?.toneMappingExposure??1)
+    this.bowl.update(this.game.camera,this.isLocal)
+  }
+
   async prepareLooks(compile: (object: THREE.Object3D) => Promise<void>, level: number = graphicsLevel.value): Promise<void> {
+    // Made before the looks are compiled, so its materials are built here, unseen.
+    this.seatBowl()
     const hidden: THREE.Object3D[] = []
     // Each look at the current level's distances: near, the middle level (beyond paint distance so
     // plain paint compiles there too), then far.
@@ -689,6 +704,8 @@ export abstract class Vehicle implements System {
   }
 
   dispose(): void {
+    this.bowl?.dispose()
+    this.bowl=null
     clearCockpit(this.body.handle)
     this.zorbShield?.dispose()
     this.zorbShield = null

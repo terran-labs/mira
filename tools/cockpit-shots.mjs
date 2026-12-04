@@ -15,7 +15,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 const [base = 'http://127.0.0.1:5621/', out = '/tmp/pico/cockpit', list = 'charge,survey', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
 const flag = (name) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3)
-const vehicles = (flag('vehicles') ?? 'buggy,jet,hovercraft,tank').split(',')
+const vehicles = (flag('vehicles') ?? 'buggy,jet,hovercraft').split(',')
+const webgl = flags.includes('--webgl')
 const preset = Object.fromEntries((flag('params') ?? '').split(',').filter(Boolean).map(p => { const [k, v] = p.split('='); return [k, Number.isNaN(Number(v)) ? v : Number(v)] }))
 await mkdir(out, { recursive: true })
 // The whole job is bounded: a hung page must not hold a heavy slot.
@@ -76,20 +77,39 @@ try {
       page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
       page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
       await page.routeWebSocket(/\/ws/, socket => socket.close())
-      await page.goto(`${base}?autoplay=1&vehicle=${vehicle}&planet=archipelago&seed=1&gfx=4`)
+      // Enter in another vehicle, then change to the one wanted with the settings already in
+      // place: the game's own vehicle change makes and warms the new one, cockpit and all,
+      // as it would for a player whose settings were chosen before they got in.
+      const first = vehicle === 'buggy' ? 'jet' : 'buggy'
+      await page.goto(`${base}?autoplay=1&vehicle=${first}&planet=archipelago&seed=1&gfx=4${webgl ? '&webgl=1' : ''}`)
       await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
       await page.evaluate(helpers)
       await page.evaluate((preset) => {
         const s = window.mira
         s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0)
-        s.params.set('sun.dayLength', 0); s.params.set('gfx.quality', 4); s.params.set('weather.storminess', 0)
+        s.params.set('sun.dayLength', 0); s.params.set('sun.spatialScale', 0); s.params.set('gfx.quality', 4); s.params.set('weather.storminess', 0)
         for (const [k, v] of Object.entries(preset)) s.params.set(k, v)
         window.hideUi()
+      }, preset)
+      await ticks(page, 240)
+      await page.evaluate((vehicle) => { window.mira.swapVehicle(vehicle) }, vehicle)
+      await ticks(page, 600)
+      // From here, whatever the GPU is asked to build is built in view.
+      const builtBefore = await page.evaluate(() => {
+        const s = window.mira, device = s.game.renderer.backend?.device, gl = s.game.renderer.backend?.gl
+        window.gpuBuilt = { modules: 0, pipelines: 0, programs: 0, counted: device ? 'webgpu' : gl ? 'webgl' : 'none' }
+        if (device) for (const [fn, key] of [['createShaderModule', 'modules'], ['createRenderPipeline', 'pipelines'], ['createRenderPipelineAsync', 'pipelines']]) {
+          const original = device[fn].bind(device)
+          device[fn] = (...args) => { window.gpuBuilt[key]++; return original(...args) }
+        } else if (gl) { const original = gl.linkProgram.bind(gl); gl.linkProgram = (...args) => { window.gpuBuilt.programs++; return original(...args) } }
         window.park()
         s.game.input.external.brakes = true
         s.params.set('camera.mode', 1)
-      }, preset)
-      await ticks(page, 240)
+        return window.gpuBuilt.counted
+      })
+      void builtBefore
+      // Long enough for the start-up veil to lift and the camera to settle in the seat.
+      await ticks(page, 480)
       return { page, errors }
     }
     const hour = async (page, h) => { await page.evaluate((h) => window.mira.params.set('sun.timeOfDay', h), h); await ticks(page, 180) }
@@ -122,7 +142,7 @@ try {
       } else if (name === 'survey') {
         for (const vehicle of vehicles) {
           const { page, errors } = await open(vehicle)
-          for (const [light, h] of [['day', 13], ['dusk', 18.6]]) {
+          for (const [light, h] of [['day', 13], ['dusk', 17.9], ['night', 23]]) {
             await hour(page, h)
             for (const [view, yaw] of [['ahead', 0], ['left', 1.05], ['right', -1.05]]) {
               await page.evaluate((yaw) => window.lookAside(yaw), yaw)
@@ -132,7 +152,22 @@ try {
               shots.push(path)
             }
           }
-          console.log(`survey ${size} ${vehicle} errors=${errors.length}`)
+          if (vehicle === 'buggy' && !phone) {
+            // Through the scope, and with Plasma Thunder charged: both must read over the bowl.
+            await hour(page, 13)
+            await page.evaluate(() => window.lookAside(0))
+            await page.keyboard.down('KeyZ'); await ticks(page, 60)
+            let path = `${out}/${vehicle}-${size}-day-scope.png`
+            await page.screenshot({ path }); shots.push(path)
+            await page.keyboard.up('KeyZ'); await ticks(page, 40)
+            await hour(page, 23)
+            await page.evaluate(() => window.holdCharge(1)); await ticks(page, 60)
+            path = `${out}/${vehicle}-${size}-night-charge.png`
+            await page.screenshot({ path }); shots.push(path)
+            await page.evaluate(() => window.holdCharge(-1))
+          }
+          const built = await page.evaluate(() => ({ ...window.gpuBuilt }))
+          console.log(`survey ${size} ${vehicle} builtInView=${JSON.stringify(built)} errors=${errors.length}`)
           for (const e of errors.slice(0, 8)) console.log(`  ${e.slice(0, 300)}`)
           await page.close()
         }
