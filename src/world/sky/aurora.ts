@@ -140,16 +140,18 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
       // length in two slow swells of different lengths, so no part of it is a level line. The
       // hem is feathered, wider in some places than others, and the band is brighter in some
       // stretches than others: it reads as one arc, never as a strip.
-      const swell = noise(vec2(round.mul(1.1).add(offset.x), t.mul(0.03))).mul(0.06)
-      const sag = noise(vec2(round.mul(3.1).add(offset.y), t.mul(0.05))).mul(0.035)
-      const centre = float(0.27).add(swell).add(sag).sub(round.mul(round).mul(0.16))
+      // The swells are short enough that several cross one view of the sky, and the bow is
+      // deep enough to survive perspective, which lifts a level band at the edges of a frame.
+      const swell = noise(vec2(round.mul(3.4).add(offset.x), t.mul(0.03))).mul(0.05)
+      const sag = noise(vec2(round.mul(7.3).add(offset.y), t.mul(0.05))).mul(0.02)
+      const centre = float(0.3).add(swell).add(sag).sub(round.mul(round).mul(0.34))
       const d = y.sub(centre)
-      const feather = noise(vec2(round.mul(2.3).sub(offset.x), t.mul(0.04))).mul(0.03).add(0.075)
+      const feather = noise(vec2(round.mul(4.6).sub(offset.x), t.mul(0.04))).mul(0.035).add(0.08)
       const below = exp(d.div(feather).pow(2.0).negate())
       const above = exp(d.max(0.0).div(0.13).negate())
       const band = mix(below, above, smoothstep(-0.01, 0.01, d))
       const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
-      const stretch = noise(vec2(round.mul(1.7).add(offset.y.mul(0.5)), t.mul(0.025))).mul(0.3).add(0.75)
+      const stretch = noise(vec2(round.mul(2.9).add(offset.y.mul(0.5)), t.mul(0.025))).mul(0.3).add(0.75)
       const reach = smoothstep(0.05, 0.6, toward)
       const breathe = sin(t.mul(0.21)).mul(0.12).add(0.88)
       light.assign(mix(low, high, smoothstep(0.02, 0.22, d).mul(0.45)).mul(band.mul(rays).mul(stretch).mul(reach).mul(breathe).mul(0.8)))
