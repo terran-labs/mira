@@ -205,6 +205,9 @@ export function zorbRadius(size: number, camOffset: number): number {
 
 /** What a fast morph's ball rests on: the ground and what is built on it, not other vehicles. */
 const CARRY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
+const BALL_GROUPS = groups(GROUP_VEHICLE, GROUP_ALL)
+const ZERO_ROTATION = { x: 0, y: 0, z: 0, w: 1 }
+type ZorbSupport = { gap: number; up: number; nx: number; nz: number }
 const tmpV = new THREE.Vector3()
 const skimFlow = { x: 0, z: 0 }
 const skimOut: ZorbSkim = { x: 0, y: 0, z: 0, share: 0, depth: 0 }
@@ -345,6 +348,7 @@ export class ZorbBall {
   /** Radius the fast morph in hand started from, and the seconds it takes. */
   morphFrom = 0
   morphSeconds = 0
+  private morphGoal = 0
   /** The fast morph moved the body with the ball's base on the last step (see `carry`). */
   carried = false
   /** Upward speed the body had of its own before an opening ball began to lift it. */
@@ -352,10 +356,12 @@ export class ZorbBall {
   /** A carried morph ended on the last step: 1 an open, -1 a close, 0 none (see `settle`). */
   private settling: -1 | 0 | 1 = 0
   private readonly carryRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
+  private readonly openingProbe = new RAPIER.Ball(MIN_RADIUS)
+  private readonly openingCentre = new THREE.Vector3()
 
   /** Radius of the fast morph in hand at time fraction `s`, toward `goal`. */
-  morphRadius(s: number, goal = this.morphDir < 0 ? ZORB_RELEASE_RADIUS : this.target): number {
-    return this.morphFrom + (goal - this.morphFrom) * morphEase(Math.min(1, Math.max(0, s)))
+  morphRadius(s: number): number {
+    return this.morphFrom + (this.morphGoal - this.morphFrom) * morphEase(Math.min(1, Math.max(0, s)))
   }
 
   /** Begin a fast morph from the present radius toward `goal`, over its share of `zorb.morphTime`. */
@@ -363,8 +369,69 @@ export class ZorbBall {
     this.morphDir = dir
     this.morphS = 0
     this.morphFrom = this.radius
+    this.morphGoal = goal
     const full = Math.max(1e-3, this.target - (dir < 0 ? ZORB_RELEASE_RADIUS : 0))
     this.morphSeconds = Math.max(FIXED_DT, zorbMorphTime.value) * THREE.MathUtils.clamp(Math.abs(goal - this.radius) / full, MORPH_MIN_SHARE, 1)
+  }
+
+  private support(next: number, terrain?: ZorbLiquidTerrain): ZorbSupport | undefined {
+    const c = this.centre(tmpC)
+    const reach = Math.max(this.radius, next) + CARRY_REST
+    let gap = Infinity, up = 1, nx = 0, nz = 0
+    this.carryRay.origin = c
+    const hit = this.world.castRayAndGetNormal(this.carryRay, reach / CARRY_MIN_UP, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
+    if (hit) {
+      up = Math.max(CARRY_MIN_UP, hit.normal.y); gap = hit.timeOfImpact * up
+      nx = hit.normal.x; nz = hit.normal.z
+    }
+    // A sinking hull still below this level rises by buoyancy, not by morph carry.
+    const liquid = terrain?.liquidHeightAt?.(c.x, c.z) ?? -Infinity
+    if (Number.isFinite(liquid)) {
+      const float = c.y - (liquid - ZORB_FLOAT_DEPTH)
+      if (float >= 0 && float < gap) { gap = float; up = 1; nx = 0; nz = 0 }
+    }
+    return gap <= reach ? { gap, up, nx, nz } : undefined
+  }
+
+  private openingVelocity(next: number, dt: number, vy: number, support?: ZorbSupport): number {
+    if (!support || support.gap > next + CARRY_REST || this.body.isKinematic()) return vy
+    const want = Math.min(next - support.gap, next - this.radius) / support.up / dt
+    return want > vy ? want : this.carried ? Math.max(want, Math.min(vy, this.carryBase)) : vy
+  }
+
+  /** Grow only as far as the next physical sphere fits, including while moving under a roof. */
+  private openingRoom(wanted: number, dt: number, support?: ZorbSupport): number {
+    if (wanted <= this.radius) return this.radius
+    const center = this.centre(this.openingCentre), y = center.y
+    const v = this.body.linvel()
+    const dx = v.x * dt, dz = v.z * dt
+    center.x += dx; center.z += dz
+    const integration = this.world.integrationParameters
+    const slop = integration.normalizedAllowedLinearError * this.world.lengthUnit
+    const padding = integration.normalizedPredictionDistance * this.world.lengthUnit
+    const fits = (r: number) => {
+      center.y = y + this.openingVelocity(r, dt, v.y, support) * dt
+      this.openingProbe.radius = Math.max(MIN_RADIUS, r + padding)
+      // Test from the support plane when the sphere rests on it. Previous solver
+      // contact slop must not prevent growth, and the padded probe leaves room to roll.
+      if (support && support.gap <= r + CARRY_REST && !this.body.isKinematic()) {
+        const nextGap = support.gap + dx * support.nx + dz * support.nz
+        center.y = Math.max(center.y, y + (this.openingProbe.radius + slop - nextGap) / support.up)
+      }
+      return !this.world.intersectionWithShape(center, ZERO_ROTATION, this.openingProbe,
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, BALL_GROUPS, undefined, this.body)
+    }
+    if (fits(wanted)) return wanted
+    let low = this.radius, high = wanted
+    const smallest = low + slop
+    if (smallest >= high || !fits(smallest)) return low
+    low = smallest
+    for (let i = 0; i < 6; i++) {
+      const mid = (low + high) * 0.5
+      if (fits(mid)) low = mid
+      else high = mid
+    }
+    return low
   }
 
   /**
@@ -381,35 +448,24 @@ export class ZorbBall {
    * is that control opening and closing, as the slower shrink's descent cap was. Bodies
    * simulated here only; copies follow their owner's pose.
    */
-  private carry(next: number, dt: number, terrain?: ZorbLiquidTerrain): void {
+  private carry(next: number, dt: number, support?: ZorbSupport): void {
     const riding = this.carried
-    this.carried = false
-    if (this.body.isKinematic() || !(dt > 0)) return
-    const c = this.centre(tmpC)
-    const reach = Math.max(this.radius, next) + CARRY_REST
-    // Distance from the centre to the support along its normal, and the normal's vertical part.
-    let gap = Infinity, up = 1
-    this.carryRay.origin = c
-    const hit = this.world.castRayAndGetNormal(this.carryRay, reach / CARRY_MIN_UP, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
-    if (hit) { up = Math.max(CARRY_MIN_UP, hit.normal.y); gap = hit.timeOfImpact * up }
-    // A ball floats with its base ZORB_FLOAT_DEPTH under a liquid's surface. A centre already
-    // under that level is a sunk car: buoyancy raises it (`float`), not this.
-    const liquid = terrain?.liquidHeightAt?.(c.x, c.z) ?? -Infinity
-    if (Number.isFinite(liquid)) { const float = c.y - (liquid - ZORB_FLOAT_DEPTH); if (float >= 0 && float < gap) { gap = float; up = 1 } }
-    if (!Number.isFinite(gap) || gap > reach) return
+    if (!support || this.body.isKinematic() || !(dt > 0)) { this.carried = false; return }
+    const { gap, up } = support
     const v = this.body.linvel()
     const rate = (next - this.radius) / dt
     // The vertical speed that leaves the base on the support after this step.
     const need = (next - gap) / up / dt
     let vy = v.y
     if (rate > 0) {
-      const want = Math.min(need, rate / up)
-      if (want > v.y) { if (!riding) this.carryBase = Math.max(0, v.y); vy = want; this.carried = true }
-      else if (riding) { vy = Math.max(want, Math.min(v.y, this.carryBase)); this.carried = true }
+      vy = this.openingVelocity(next, dt, v.y, support)
+      this.carried = gap <= next + CARRY_REST && (riding || vy > v.y)
+      if (this.carried && !riding) this.carryBase = Math.max(0, v.y)
     } else if (riding || (gap - this.radius < CARRY_REST && v.y < 1)) {
-      vy = Math.max(need, rate / up)
+      // Overlap can remain after a collision. Shrinking must never add upward speed.
+      vy = Math.min(Math.max(0, v.y), Math.max(need, rate / up))
       this.carried = true
-    }
+    } else this.carried = false
     if (vy === v.y) return
     this.body.setLinvel({ x: v.x, y: vy, z: v.z }, true)
     // Not a collision: keep it out of the impact flare (`observe`), as a hop's lift is.
@@ -450,7 +506,7 @@ export class ZorbBall {
         if (this.morphDir !== -1) this.beginMorph(-1, ZORB_RELEASE_RADIUS)
         this.morphS = Math.min(1, this.morphS + dt / this.morphSeconds)
         const next = Math.min(this.radius, this.morphRadius(this.morphS))
-        this.carry(next, dt, terrain)
+        this.carry(next, dt, this.support(next, terrain))
         this.radius = next
         if (this.morphS >= 1 || this.radius <= ZORB_RELEASE_RADIUS) { const carried = this.carried; this.remove(); if (carried) this.settling = -1 }
         else this.collider.setRadius(this.radius)
@@ -482,7 +538,7 @@ export class ZorbBall {
           .setFriction(ZORB_FRICTION)
           .setRestitution(0)
           .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max)
-          .setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL)),
+          .setCollisionGroups(BALL_GROUPS),
         this.body,
       )
       this.restitution = zorbBounce.value
@@ -493,13 +549,25 @@ export class ZorbBall {
     if (fast) {
       // Fast open: the radius eases to full size in the morph's time, lifting a car on the
       // ground with it (see `carry`). A later change of size morphs the same way.
-      if (this.morphDir !== 1 && this.radius !== this.target) this.beginMorph(1, this.target)
+      if (this.morphDir !== 1 || this.morphGoal !== this.target) {
+        if (this.radius !== this.target) this.beginMorph(1, this.target)
+        else if (this.morphDir !== 0) {
+          this.morphDir = 0
+          if (this.carried) { this.settling = this.morphGoal < this.morphFrom ? -1 : 1; this.settle() }
+        }
+      }
       if (this.morphDir === 1) {
-        this.morphS = Math.min(1, this.morphS + dt / this.morphSeconds)
-        const next = this.morphS >= 1 ? this.target : this.morphRadius(this.morphS)
-        this.carry(next, dt, terrain)
+        const progress = Math.min(1, this.morphS + dt / this.morphSeconds)
+        const wanted = progress >= 1 ? this.target : this.morphRadius(progress)
+        const support = this.support(wanted, terrain)
+        const growing = this.morphGoal > this.morphFrom
+        const next = growing ? this.openingRoom(wanted, dt, support) : wanted
+        if (next !== this.radius) this.carry(next, dt, support)
+        else if (this.carried) { this.settling = 1; this.settle(); this.carried = false }
         this.radius = next
-        if (this.morphS >= 1) { this.morphDir = 0; if (this.carried) this.settling = 1 }
+        // Pause both the physical and drawn morph at the size that actually fits.
+        this.morphS = next === wanted ? progress : 1 - Math.sqrt(1 - (next - this.morphFrom) / (this.target - this.morphFrom))
+        if (this.morphS >= 1) { this.morphDir = 0; if (this.carried) this.settling = growing ? 1 : -1 }
         this.collider.setRadius(Math.max(MIN_RADIUS, this.radius))
       } else this.carried = false
     } else if (this.radius !== this.target) {
@@ -1100,6 +1168,7 @@ export class ZorbShield implements ShieldData {
   private light = 0
   /** The fast morph being drawn, its time fraction at this frame, and the fold it started from. */
   private morphDir: -1 | 0 | 1 = 0
+  private morphStartRadius = 0
   private morphS = 0
   private foldFrom = 0
   readonly tint = new THREE.Color()
@@ -1162,7 +1231,10 @@ export class ZorbShield implements ShieldData {
     let radius = ball.radius
     if (moving) {
       const step = FIXED_DT / ball.morphSeconds
-      if (ball.morphDir !== this.morphDir) { this.morphDir = ball.morphDir; this.foldFrom = this.fold; this.morphS = ball.morphS - step }
+      if (ball.morphDir !== this.morphDir || ball.morphFrom !== this.morphStartRadius) {
+        this.morphDir = ball.morphDir; this.morphStartRadius = ball.morphFrom
+        this.foldFrom = this.fold; this.morphS = ball.morphS - step
+      }
       this.morphS = THREE.MathUtils.clamp(this.morphS + dt / ball.morphSeconds, Math.max(0, ball.morphS - step), ball.morphS)
       this.fold = THREE.MathUtils.lerp(this.foldFrom, ball.morphDir > 0 ? 1 : 0, this.morphS)
       this.light += (1 - this.light) * Math.min(1, dt * 40)

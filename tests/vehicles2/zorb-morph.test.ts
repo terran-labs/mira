@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { ZORB_FLOAT_DEPTH, ZORB_RELEASE_RADIUS } from '../../src/vehicles/zorb'
@@ -17,7 +17,7 @@ import { params } from '../../shared/params'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
-const PARAMS = ['zorb.morph', 'zorb.morphTime']
+const PARAMS = ['zorb.morph', 'zorb.morphTime', 'zorb.size']
 afterEach(() => { for (const id of PARAMS) params.set(id, params.get(id)!.def.default) })
 
 const KINDS: VehicleKind[] = ['buggy', 'jet', 'hovercraft', 'tank']
@@ -106,6 +106,83 @@ describe('fast zorb morph', () => {
     const plain = fall(false), morphed = fall(true)
     expect(morphed.vy).toBeCloseTo(plain.vy, 1)
     expect(morphed.y).toBeCloseTo(plain.y, 1)
+  })
+
+  it.each([0, .18])('pauses under a roof tilted by %s rad, then closes or rolls out to full size', tilt => {
+    params.set('zorb.morph', 1)
+    const { h, v, done } = spawn('buggy')
+    const ceiling = 7
+    try {
+      const roof = h.world.createCollider(RAPIER.ColliderDesc.cuboid(8, .5, 3).setTranslation(0, ceiling + .5, 0)
+        .setRotation({ x: Math.sin(tilt / 2), y: 0, z: 0, w: Math.cos(tilt / 2) })
+        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+      h.step(v, 100)
+      v.input.zorb = true
+      h.step(v, morphSteps() * 3)
+      const partial = v.zorb.radius
+      expect(partial).toBeGreaterThan(ZORB_RELEASE_RADIUS)
+      expect(partial).toBeLessThan(v.zorb.target)
+      const center = v.zorb.centre(new THREE.Vector3())
+      const contact = roof.contactShape(new RAPIER.Ball(partial), center, { x: 0, y: 0, z: 0, w: 1 }, .1)
+      expect(contact?.distance ?? 0).toBeGreaterThan(-.05)
+      expect(center.y - partial).toBeGreaterThan(-.05)
+
+      params.set('zorb.size', .2)
+      h.step(v, morphSteps() * 2)
+      expect(v.zorb.radius).toBe(v.zorb.target)
+      expect(v.zorb.radius).toBeLessThan(partial)
+      params.set('zorb.size', .5)
+      h.step(v, morphSteps() * 2)
+      expect(v.zorb.radius).toBeLessThan(v.zorb.target)
+      expect(Number.isFinite(v.zorb.morphS)).toBe(true)
+      const beforeCancel = v.zorb.radius
+
+      v.input.zorb = false
+      h.step(v)
+      expect(v.zorb.radius).toBeLessThan(beforeCancel)
+      v.input.zorb = true
+      h.step(v)
+      expect(v.zorb.radius).toBeGreaterThan(ZORB_RELEASE_RADIUS)
+      expect(v.zorb.radius).toBeLessThan(v.zorb.target)
+
+      v.input.zorb = false
+      for (let i = 0; i < morphSteps(); i++) {
+        h.step(v)
+        expect(v.body.linvel().y).toBeLessThan(SETTLE)
+      }
+      expect(v.zorb.active).toBe(false)
+      h.step(v, 100)
+      v.input.zorb = true
+      h.step(v, morphSteps() * 3)
+      expect(v.zorb.radius).toBeLessThan(v.zorb.target)
+      v.zorbView = new THREE.Quaternion()
+      v.input.y = 1
+      for (let i = 0; i < 200 && v.zorb.radius < v.zorb.target; i++) h.step(v)
+      expect(Math.abs(v.body.translation().z)).toBeGreaterThan(3)
+      expect(v.zorb.radius).toBe(v.zorb.target)
+      expect(finite(v)).toBe(true)
+    } finally { done() }
+  })
+
+  it('does not grow a sphere through a neighbouring hull and resumes after it leaves', () => {
+    params.set('zorb.morph', 1)
+    const { h, v, done } = spawn('buggy')
+    try {
+      const hull = h.world.createCollider(RAPIER.ColliderDesc.cuboid(1.4, 1, 1.9).setTranslation(3.7, 1, 0)
+        .setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL)))
+      h.step(v, 100)
+      v.input.zorb = true
+      for (let i = 0; i < morphSteps() * 3; i++) {
+        h.step(v)
+        const center = v.zorb.centre(new THREE.Vector3())
+        const contact = hull.contactShape(new RAPIER.Ball(v.zorb.radius), center, { x: 0, y: 0, z: 0, w: 1 }, .1)
+        expect(contact?.distance ?? 0).toBeGreaterThan(-.05)
+      }
+      expect(v.zorb.radius).toBeLessThan(v.zorb.target)
+      h.world.removeCollider(hull, true)
+      h.step(v, morphSteps() * 3)
+      expect(v.zorb.radius).toBe(v.zorb.target)
+    } finally { done() }
   })
 
   for (const liquid of ['water', 'lava'] as const) {
