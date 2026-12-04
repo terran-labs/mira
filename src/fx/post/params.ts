@@ -92,6 +92,18 @@ export const postToneMap = defineParam({ id: 'post.toneMap', label: 'Tone mappin
 
 export const postHeat = defineParam({ id: 'post.heat', label: 'Heat shimmer over lava', group: g, scope: c, default: 0.6, min: 0, max: 2, step: 0.05, deferred: true })
 
+/**
+ * Underwater murk focus: water scatters light a little off its path, so what is seen through
+ * more of it is softer as well as dimmer. The chain blurs each pixel by the metres of water
+ * along its sight line (ending at the surface for a sight line that leaves the water), sharp
+ * within post.underwaterFocusNear and fully soft past post.underwaterFocusFar. Drawn only
+ * while the camera is in water: above it the pass is not redrawn and its composite is skipped.
+ * 0 removes it from the pipeline. Ships off (issue 204): a prototype awaiting the owner's look.
+ */
+export const postUnderwaterFocus = defineParam({ id: 'post.underwaterFocus', label: 'Underwater murk focus (distance blur)', group: g, scope: c, default: 0, min: 0, max: 1.5, step: 0.05, deferred: true })
+export const postUnderwaterFocusNear = defineParam({ id: 'post.underwaterFocusNear', label: 'Underwater focus: sharp within (m of water)', group: g, scope: c, default: 9, min: 1, max: 40, step: 0.5 })
+export const postUnderwaterFocusFar = defineParam({ id: 'post.underwaterFocusFar', label: 'Underwater focus: fully soft past (m of water)', group: g, scope: c, default: 42, min: 10, max: 150, step: 1 })
+
 export const postLook = defineParam({ id: 'post.look', label: 'Planet colour look', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postContrast = defineParam({ id: 'post.contrast', label: 'Contrast', group: g, scope: c, default: 0, min: -0.5, max: 0.5, step: 0.01 })
 export const postSaturation = defineParam({ id: 'post.saturation', label: 'Saturation', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.01 })

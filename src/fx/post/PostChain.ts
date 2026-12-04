@@ -33,6 +33,9 @@ import { longFrames } from '../../core/longFrames'
  *                   flickers it; in clear view nothing changes.
  *   lens flare      an anamorphic streak and three ghosts, from the sun's screen position,
  *                   scaled by the same disc reading: the volcano or a jet eclipses it.
+ *   murk focus      under water only: a half-resolution blur whose reach grows with the metres
+ *                   of water along each sight line (post.underwaterFocus). Not redrawn, and
+ *                   its composite skipped, while the camera is in air.
  *   tone map        the renderer's own ACES and exposure, as renderer.render would.
  *   look            per planet colour grade in display values, then vignette and grain.
  *
@@ -43,7 +46,7 @@ import { longFrames } from '../../core/longFrames'
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, abs, screenSize, sin, clamp, dot, exp, float, interleavedGradientNoise, length, max, min, mix, pass,
+  Fn, If, Loop, abs, screenSize, select, sin, clamp, dot, exp, float, interleavedGradientNoise, length, max, min, mix, pass,
   builtinAOContext, builtinGIContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step,  uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
@@ -57,7 +60,7 @@ import { cloudVolume, compositeClouds } from './clouds'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
-import { underwaterAmountForCamera } from '../../world/water/underwater'
+import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
 import { lensCoverNow, screenMedium } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
 import { motionBlurred } from './motion'
@@ -88,6 +91,30 @@ export const CLOUD_THIN = 0.12, CLOUD_SOLID = 0.55
  * starts to dim it.
  */
 export const SUN_TAPS = 16, SUN_PROBE = 0.012
+/**
+ * Underwater murk focus: the widest blur, as a share of the screen's height (about 6 pixels on
+ * a 900 pixel tall frame), and where its taps sit: FOCUS_TAPS[i] is [ring radius, taps on it],
+ * as shares of that reach. Drawn at half resolution, so the outer ring is three texels out.
+ */
+export const FOCUS_RADIUS = 0.007
+export const FOCUS_TAPS: ReadonlyArray<readonly [number, number]> = [[0.36, 4], [0.7, 5], [1, 7]]
+/**
+ * How unlike in brightness a tap may be and still count: its difference from the pixel as a
+ * share of their sum, full weight to FOCUS_ALIKE[0], none past FOCUS_ALIKE[1]. Water takes
+ * contrast from what is far, so the far picture is all low contrast and softens; a bubble, a
+ * mote, a canopy's lattice or a lamp is high contrast, drawn without depth and near, and stays.
+ */
+export const FOCUS_ALIKE: readonly [number, number] = [0.12, 0.4]
+/**
+ * The watched vehicle, to the murk focus: a sphere this many metres round it. A sight line
+ * through it has crossed no more water than lies in front of the sphere, whatever its depth
+ * says, so the canopy's glass, the lamps' cones and the bubbles at the hull, which are drawn
+ * without depth over far water, are as sharp as the hull. Feathered from the sphere's edge to
+ * FOCUS_SUBJECT_CORE of its radius, so the water round the vehicle shows no ring.
+ */
+export const FOCUS_SUBJECT_RADIUS = 3.6, FOCUS_SUBJECT_CORE = 0.6
+/** Share of full softness at which a pixel shows the blurred picture alone. */
+export const FOCUS_FULL = 0.5
 /** Distance (m) over which the haze in front of terrain reaches the full post.shaftHaze. */
 export const SHAFT_HAZE_DEPTH = 700
 
@@ -139,6 +166,7 @@ interface GraphSpec {
   shaftsOn: boolean
   flareOn: boolean
   aoOn: boolean
+  focusOn: boolean
   light: THREE.DirectionalLight | null
   toneMap: THREE.ToneMapping
   debug: number
@@ -172,6 +200,8 @@ interface Built {
   /** How much of the sun's disc is seen, one texel (glare and flare). */
   sunSeenTex: N | null
   raysTex: N | null
+  /** The murk focus's half-resolution blur: redrawn only while the camera is in water. */
+  focusTex: N | null
   /** Ambient occlusion and contact shadow nodes, for their live settings. */
   aoNode: N | null
   sssNode: N | null
@@ -262,6 +292,14 @@ export class PostChain {
     prevView: uniform(new THREE.Matrix4()),
     prevProj: uniform(new THREE.Matrix4()),
     motionAmount: uniform(0),
+    /** Murk focus strength this frame: post.underwaterFocus, faded, times how far the lens is in water. */
+    focus: uniform(0),
+    focusNear: uniform(9),
+    focusFar: uniform(42),
+    /** Metres of water above the lens, where a rising sight line leaves the water. */
+    focusDepth: uniform(0),
+    /** The watched vehicle in the camera's space, and its guard radius (0 with none). */
+    focusSubject: uniform(new THREE.Vector4(0, 0, -1, 0)),
     motionNear: uniform(14),
     motionMax: uniform(0.04),
   }
@@ -279,6 +317,13 @@ export class PostChain {
   /** The sky, whose near-sun forward glow the sunburst modulates. */
   private sky: AlienSkyMesh | null = null
   private screenFade = 0
+  /**
+   * The object the camera watches, which the murk focus keeps sharp with what is drawn round it
+   * (FOCUS_SUBJECT_RADIUS). Unset, or returning null, nothing is guarded.
+   */
+  focusSubject: (() => THREE.Object3D | null) | null = null
+  /** The liquid the lens was last in was lava: the murk focus is water's alone. */
+  private lensInLava = false
   private readonly reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
   /** The burst's frame round the sun, shared in shape with the sky's cheap rays. */
   private readonly burst = createBurstUniforms()
@@ -399,7 +444,7 @@ export class PostChain {
     // only where the level draws them here; at Minimal and Low the sky draws its cheap form,
     // which nothing sheds.
     const levelEffects = drawsEffects(qualityTier)
-    this.reportActive(tier !== 'off' && (P.postTemporal.value || [P.postBloom, levelEffects ? P.postShafts : null, P.postFlare, P.postAO, P.postContact, P.postMotionBlur, P.postGI, P.postClouds].some(p => p && p.value > 0)))
+    this.reportActive(tier !== 'off' && (P.postTemporal.value || [P.postBloom, levelEffects ? P.postShafts : null, P.postFlare, P.postAO, P.postContact, P.postMotionBlur, P.postGI, P.postClouds, P.postUnderwaterFocus].some(p => p && p.value > 0)))
     const fade = tier === 'base' || tier === 'off' ? 0 : 1 - shed
     // Sun rays, lens flare and their passes are light through air. With the camera in water or
     // lava they would draw the sky's glow through the medium as hard white spokes (the owner,
@@ -479,6 +524,23 @@ export class PostChain {
     const sunUp = smooth01(0.25, 0.45, this.sun.sunDirection.y)
     if (b.sssNode) b.sssNode.shadowIntensity.value = P.postContact.value * fade * sunUp
     u.heat.value = P.postHeat.value * fade
+    // Murk focus: water's own, as far as the lens is in it. With the lens at a surface the
+    // composite decides per pixel (screenMedium), so the whole-lens share is all or nothing.
+    // The lens's liquid is remembered through the eased crossing, when its kind is already null.
+    const lens = cameraMediumFor(camera)
+    if (lens?.kind) this.lensInLava = lens.kind === 'lava'
+    const inWater = this.lensInLava ? 0 : cover === null ? underwaterAmountForCamera(camera) : cover === 'above' ? 0 : 1
+    const focusAmount = spec.focusOn ? P.postUnderwaterFocus.value * fade * inWater : 0
+    u.focus.value = focusAmount
+    u.focusNear.value = P.postUnderwaterFocusNear.value
+    u.focusFar.value = Math.max(P.postUnderwaterFocusFar.value, P.postUnderwaterFocusNear.value + 1)
+    u.focusDepth.value = Math.max(0, lens?.depth ?? 0)
+    const subject = focusAmount > 0.001 ? this.focusSubject?.() ?? null : null
+    const guard = u.focusSubject.value as THREE.Vector4
+    if (subject) {
+      this.tmp.setFromMatrixPosition(subject.matrixWorld).applyMatrix4(camera.matrixWorldInverse)
+      guard.set(this.tmp.x, this.tmp.y, this.tmp.z, FOCUS_SUBJECT_RADIUS)
+    } else guard.w = 0
     u.time.value = (performance.now() / 1000) % 1000
     // The shaft passes cost nothing while the sun is out of view: their stale contents are
     // multiplied by a sun visibility of 0, so they are simply not redrawn.
@@ -488,6 +550,8 @@ export class PostChain {
     if (built.maskTex) built.maskTex.autoUpdate = sunLit && (shaftAmount > 0 || debugView === 3)
     if (built.sunSeenTex) built.sunSeenTex.autoUpdate = sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3)
     if (built.raysTex) built.raysTex.autoUpdate = sunLit && shaftAmount > 0
+    // In air the blur is neither redrawn nor read (the composite branches on the same strength).
+    if (built.focusTex) built.focusTex.autoUpdate = focusAmount > 0.001
     this.setVolumetricCloudsActive(built.clouds)
     this.drewGraph = true
     try {
@@ -528,6 +592,7 @@ export class PostChain {
     const shaftsOn = effects && (value(P.postShafts) > 0 || value(P.postFlare) > 0 || value(P.postSunGlare) > 0)
     const flareOn = effects && value(P.postFlare) > 0
     const aoOn = effects && value(P.postAO) > 0
+    const focusOn = effects && value(P.postUnderwaterFocus) > 0
     const giOn = effects && value(P.postGI) > 0
     const clouds = this.sun.clouds
     const cloudsOn = effects && value(P.postClouds) > 0 && !!clouds && clouds.coverage > 0 && clouds.density > 0 && clouds.atmosphere > 0
@@ -540,8 +605,8 @@ export class PostChain {
     const motionOn = effects && value(P.postMotionBlur) > 0
     const composeOn = effects && (motionOn || value(P.postHeat) > 0)
     const historyKey = temporalOn ? ['world.curve', 'world.seed', 'terrain.kind', 'terrain.planetSize', 'camera.mode'].map(id => preset?.value(id) ?? params.get(id)?.value).join('|') : ''
-    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}|${temporalOn}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
-    return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, light, toneMap, debug, giOn, cloudsOn, temporalOn, motionOn, composeOn }
+    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}|${focusOn}|${temporalOn}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
+    return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, light, toneMap, debug, giOn, cloudsOn, temporalOn, motionOn, composeOn }
   }
 
   /** The lobby may have drawn this preset before the covered glass warm-up. */
@@ -616,6 +681,10 @@ export class PostChain {
     const maskUpdate = graph.maskTex?.autoUpdate
     const raysUpdate = graph.raysTex?.autoUpdate
     const seenUpdate = graph.sunSeenTex?.autoUpdate
+    // Drawn here so its pipeline exists before the first dive, whatever the lens is in now.
+    const focusUpdate = graph.focusTex?.autoUpdate
+    const focusStrength = this.u.focus.value
+    if (graph.focusTex) { graph.focusTex.autoUpdate = true; this.u.focus.value = 1 }
     if (graph.maskTex) graph.maskTex.autoUpdate = true
     if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = true
     if (graph.raysTex) graph.raysTex.autoUpdate = true
@@ -642,6 +711,7 @@ export class PostChain {
       if (graph.maskTex) graph.maskTex.autoUpdate = maskUpdate
       if (graph.raysTex) graph.raysTex.autoUpdate = raysUpdate
       if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = seenUpdate
+      if (graph.focusTex) { graph.focusTex.autoUpdate = focusUpdate; this.u.focus.value = focusStrength }
       if (active) {
         // A same-graph draw can contain parked actors. Discard its history before gameplay.
         if (graph.temporalNode) { graph.temporalNode.setSize(1, 1); this.historyResets++ }
@@ -840,12 +910,13 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, shaftsOn, flareOn, aoOn, light, toneMap, debug, giOn, cloudsOn, temporalOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, light, toneMap, debug, giOn, cloudsOn, temporalOn, motionOn, composeOn } = spec
     const u = this.u as Record<keyof PostChain['u'], N>
     const disposables: Built['disposables'] = []
     let maskRef: N = null
     let raysRef: N = null
     let sunSeenRef: N = null
+    let focusRef: N = null
     // The volumetric cloud layer when it runs (its alpha is cover), for the shaft mask.
     let cloudCover: N = null
     const scenePass = pass(scene, camera, temporalOn ? { samples: 0 } : {})
@@ -972,6 +1043,76 @@ export class PostChain {
       return c
     })
     let hdr: N = composeOn ? base() : color.rgb
+
+    if (focusOn) {
+      // Murk focus. Water scatters light slightly off its path, so the picture softens with the
+      // metres of water it crossed, not with distance from a focal plane: near kelp, fish and the
+      // vehicle stay sharp, the far bed and the open water soften. A sight line that rises
+      // leaves the water at the surface, so the sky in the window overhead is as sharp as the
+      // water under it is shallow.
+      const waterPath = (p: N) => {
+        const view = getViewPosition(p, depth.sample(p).r, u.projInv)
+        const distance = view.length()
+        const rise = u.camWorld.mul(vec4(view.div(distance.max(1e-4)), 0)).y
+        return select(rise.greaterThan(1e-4), min(distance, u.focusDepth.div(rise.max(1e-4))), distance)
+      }
+      const softness = (p: N) => smoothstep(u.focusNear, u.focusFar, waterPath(p))
+      // The same for the pixel being drawn, with the watched vehicle's sphere in front of it.
+      const softnessHere = (p: N) => {
+        const ray = getViewPosition(p, float(0.5), u.projInv).normalize()
+        const centre = u.focusSubject.xyz, radius = u.focusSubject.w
+        const along = dot(centre, ray)
+        const off = dot(centre, centre).sub(along.mul(along)).max(0).sqrt()
+        const inside = float(1).sub(smoothstep(radius.mul(FOCUS_SUBJECT_CORE), radius.max(1e-3), off)).mul(step(0, along))
+        const path = waterPath(p)
+        return smoothstep(u.focusNear, u.focusFar, mix(path, min(path, along.sub(radius).max(0)), inside))
+      }
+      // One half-resolution pass. The reach follows this pixel's own softness. A tap counts
+      // for less where it has crossed less water than this pixel, so a sharp fish or strut in
+      // front does not smear into the soft water behind it, and where its brightness is unlike
+      // this pixel's (FOCUS_ALIKE), so what is drawn without depth in front of far water
+      // (bubbles, motes, a canopy, a jelly) keeps its edges instead of spreading as a ring of
+      // copies. Brightness is compared as exposed, above a floor, so night's noise is alike.
+      const lumWeights = vec3(0.2126, 0.7152, 0.0722)
+      const blur = Fn(() => {
+        const p = uv()
+        const here = softnessHere(p)
+        const reach = vec2(float(1).div(u.aspect), 1).mul(FOCUS_RADIUS).mul(min(u.focus, 1.5)).mul(here)
+        const centre = color.sample(p).rgb
+        const sum = vec3(centre).toVar()
+        const weight = float(1).toVar()
+        const floor = float(0.02).div(u.exposure)
+        const light = dot(centre, lumWeights)
+        for (const [ring, count] of FOCUS_TAPS) for (let i = 0; i < count; i++) {
+          const a = (i + ring * 1.7) * 2 * Math.PI / count
+          const q = p.add(reach.mul(vec2(Math.cos(a) * ring, Math.sin(a) * ring)))
+          const tap = color.sample(q).rgb
+          const tapLight = dot(tap, lumWeights)
+          const unlike = abs(tapLight.sub(light)).div(tapLight.add(light).add(floor))
+          const w = clamp(softness(q).div(here.max(1e-3)), 0, 1).mul(float(1).sub(smoothstep(FOCUS_ALIKE[0], FOCUS_ALIKE[1], unlike)))
+          sum.addAssign(tap.mul(w))
+          weight.addAssign(w)
+        }
+        return vec4(sum.div(weight), 1)
+      })
+      const focusTex: N = rtt(blur(), null, null, { resolutionScale: 0.5, type: THREE.HalfFloatType })
+      disposables.push(focusTex)
+      focusRef = focusTex
+      const sharp = hdr
+      hdr = Fn(() => {
+        const c = vec3(sharp).toVar()
+        // In air this branch is the whole cost: one uniform compare.
+        If(u.focus.greaterThan(0.001), () => {
+          const at = uv()
+          // Full-resolution softness for the mix keeps a near silhouette crisp; at a surface only
+          // the pixels below the waterline soften.
+          const wet = screenMedium(at, u.projInv, u.camWorld, float(1))
+          const share = smoothstep(0, FOCUS_FULL, softnessHere(at)).mul(min(u.focus, 1)).mul(wet)
+          c.assign(mix(c, focusTex.sample(at).rgb, share))
+        })
+        return c
+      })()
+    }
 
     if (glowOn) {
       // Geometry only: open sky (depth at the far plane) never feeds the glow. Facing a low
@@ -1187,7 +1328,7 @@ export class PostChain {
     const pipeline = new THREE.RenderPipeline(renderer, velocity ? out.context({ velocity }) : out)
     pipeline.outputColorTransform = false
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, aoNode, sssNode, giNode, temporalNode, clouds: cloudsOn, scenePass: scenePass as never }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, focusTex: focusRef, aoNode, sssNode, giNode, temporalNode, clouds: cloudsOn, scenePass: scenePass as never }
   }
 }
 
