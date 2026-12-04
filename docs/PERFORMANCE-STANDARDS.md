@@ -3,68 +3,158 @@
 Companion to `docs/ART-STYLE.md`: that guide says what a thing should look like, this one says
 what it may cost. Every agent adding or changing a mesh, material, effect or pass follows both.
 
-Last reviewed: 2026-12-04. How this document is kept true is in section 7.
+Last reviewed: 2026-12-04. How this document is kept true is in section 10.
 
 This document states only what has been measured, what the code enforces, and what the owner
-has decided. Each entry says which. Anything not yet settled is left out until it is.
+has decided. Each entry says which. Anything not yet settled is left out until it is. The
+checklist an agent works through is in `AGENTS.md` (Performance standards) and, for Claude
+sessions, `.claude/skills/mira-performance/SKILL.md`; this document holds the numbers and the
+rules they point at.
 
-## 1. What the frame is spent on
+## Reference devices, and what has not been measured
 
-Measured on a Galaxy Z Fold8 on the night of 3 to 4 December 2026, at the clocks the phone
-sustains after a minute of play (`docs/research/fold-frame-rate.md`).
+- **Phone: Galaxy Z Fold8** (Snapdragon, Adreno 8xx, 120 Hz, 7.6 inch inner display), in
+  Chrome 158 and in the Mira app, at the clocks it sustains after a minute of play. Every phone
+  number in this document is from it (`docs/research/fold-frame-rate.md`, 3 to 4 December 2026).
+- **Desktop: not measured beyond noise.** The one desktop table (`tests/core/quality.md`, a
+  shared and loaded Mac, 14 November 2026) found only the full resolution range above the
+  spread between passes. A desktop claim needs a quiet machine and `tools/quality-frame-cost.mjs`
+  or `tools/perf-baseline.mjs`.
+- **iPhone and WebKit: not measured.** Nothing here says what a frame costs there.
+- **A second Android device: not measured.** The thermal hold and drop statuses in section 3 are
+  this phone's.
 
+## 1. What a frame has
+
+Measured on a Galaxy Z Fold8, 3 to 4 December 2026, at the clocks the phone sustains after a
+minute of play (`docs/research/fold-frame-rate.md`, sections 2, 5 and 7). The owner's target
+for that phone: a solid 60 at High, with 120 where it comes free.
+
+- **The budget.** At 60 frames a second a frame has 16.7 ms, of which the GPU may take about 14;
+  the compositor and present take the rest. At 120, 8.3 ms with about 6.5 for the GPU.
+- **What the levels cost today**, GPU time per frame on that phone at its sustained clocks:
+
+  | Level | In Chrome | In the Mira app |
+  |---|---|---|
+  | High | 19 ms (37 fps) | 11.3 ms (62 fps) |
+  | Medium | 7.9 ms (58 fps, Chrome's cap) | 4.9 ms (102 fps) |
+
+  High in Chrome is over its budget on this phone. A cost added to High there is one the
+  governor sheds: first the render scale, then the level (section 3).
+- **Chrome holds the page to 60 Hz on phones.** Chrome 158 for Android ships
+  `ThrottleMainFrameTo60Hz` on by default; every exemption tried still measured 60. The Mira app
+  (`tools/android-webview/`) has no such throttle, and the same frame costs about 60 per cent of
+  the GPU time there, because the WebView's page is composited by the app's own path rather
+  than shared with Chrome's GPU process.
 - **Heat sets the ceiling.** The phone draws 60 frames a second at High in its first cool
-  minute and 37 once its clocks settle.
-- **Pixels cost the most.** At High, the step from pixel ratio 1.25 to 1.5 costs 12 ms of GPU
-  time, more than every effect together.
-- **Full-screen passes come next.** The post chain is 6.8 ms of High's 19 ms of GPU time; the
-  volumetric clouds alone are 5.9 ms. Ambient occlusion adds 9.1 ms and contact shadows 5.5 ms.
+  minute and 37 once its clocks settle, which they do within a minute and hold for the session.
+  A fan shortens recovery and does not lift the caps. Numbers in this document are at the
+  sustained clocks unless they say cool; a number taken in the first minute is not comparable.
+
+## 2. What the frame is spent on
+
+Same device, same night, same source. Costs are GPU time unless they say otherwise.
+
+- **Pixels cost the most.** At High, the step from pixel ratio 1.25 to 1.5 costs 12 ms, more
+  than every effect together: 80 per cent more GPU for 44 per cent more pixels. At Medium,
+  1.25 against 1.0 costs 2.5 ms.
+- **Full-screen passes come next.** The post chain is 6.8 ms of High's 19 ms; the volumetric
+  clouds alone are 5.9 ms. Switching ambient occlusion on cost 9.1 ms and contact shadows
+  5.5 ms, measured across the material recompile the switch causes; their steady cost was not
+  separated from it.
+- **Cinematic is a desktop level.** Its post chain alone is 34 ms of its frame on this GPU.
 - **Most single effects are small.** Bloom is 0.6 to 1.2 ms. Ground cover is 0.5 to 1.2 ms in
-  10 draw calls. Flare, motion blur, caustics, ripples, tyre marks, fog banks and headlight
-  cones are each within 0.3 ms.
-- **Physics is 1.3 ms a frame**, 2.1 to 2.7 with four live bots.
+  10 draw calls. Heat shimmer 0.7 ms. Shadows level 2 about 0.9 ms. Flare, motion blur,
+  caustics, ripples, tyre marks, fog banks, headlight cones, sky reflection, water detail,
+  seabed life and vehicle shading are each within 0.3 ms.
+- **A pipeline compile costs frames, not GPU time.** Temporal anti-aliasing is 0.3 ms steady;
+  switching it on dropped the block from 57 to 21 fps while its pipeline compiled. A measurement
+  that wants a steady cost settles after the toggle (section 8).
+- **Physics is 1.3 ms a frame** on the main thread, 2.2 to 2.7 with four live bots. The GPU is
+  19 ms of the same High frame: making physics free would move High from 37 to about 39 fps.
 - **The interface costs 1.4 ms a frame at High** and nothing measurable at Medium.
-- **Audio is heat, not frame time.** All audio off moves the frame rate by nothing and takes a
-  thread from 740 to 18 ms busy per second.
+- **Audio is heat, not frame time.** All audio off moves the frame rate by nothing on the
+  GPU-bound scenes and takes a thread from 740 to 18 ms busy per second: about three quarters
+  of a core, which brings the thermal caps sooner and holds them longer.
 
-## 2. Budgets the game enforces
+## 3. Budgets the game enforces
 
-In code: `LEVELS` and `PRESET_TABLE` in `src/core/quality.ts`. A feature reads these budgets.
+In code: `LEVELS`, `PRESET_TABLE` and the governor in `src/core/quality.ts`
+(`tests/core/quality.md` explains the design). The tables below are generated from that file.
 
 <!-- generated:levels (from LEVELS in src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->
-| Level | Start pixel ratio | Target fps | Particles | Shadows | Draw distance (m) | Detail scale | Post chain |
-|---|---|---|---|---|---|---|---|
-| 0 Minimal | 1 | 30 | 240 | 0 | 700 | 0.5 | off |
-| 1 Low | 1 | 30 | 960 | 0 | 1400 | 0.75 | base |
-| 2 Medium | 1 | 60 | 960 | 1 | 1400 | 0.75 | lite |
-| 3 High | 1.25 | 60 | 1600 | 1 | 2200 | 0.9 | lite |
-| 4 Ultra | 1.5 | 60 | 2400 | 2 | 3000 | 1 | full |
-| 5 Cinematic | 2 | 60 | 4800 | 3 | 3000 | 1 | full |
+| Level | Start pixel ratio | Target fps | Particles | Shadows | Bots | Draw distance (m) | Detail scale | Post chain |
+|---|---|---|---|---|---|---|---|---|
+| 0 Minimal | 1 | 30 | 240 | 0 | 2 | 700 | 0.5 | off |
+| 1 Low | 1 | 30 | 960 | 0 | 4 | 1400 | 0.75 | base |
+| 2 Medium | 1 | 60 | 960 | 1 | 4 | 1400 | 0.75 | lite |
+| 3 High | 1.25 | 60 | 1600 | 1 | 6 | 2200 | 0.9 | lite |
+| 4 Ultra | 1.5 | 60 | 2400 | 2 | 8 | 3000 | 1 | full |
+| 5 Cinematic | 2 | 60 | 4800 | 3 | all | 3000 | 1 | full |
 <!-- /generated:levels -->
 
-Settings each level owns ("default" is the parameter's own default):
+Settings each level owns, chosen for what they cost ("default" is the parameter's own default):
 
 <!-- generated:presets (from PRESET_TABLE in src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->
 | Setting | Minimal | Low | Medium | High | Ultra | Cinematic |
 |---|---|---|---|---|---|---|
+| `gfx.shadowQuality` | 0 | 0 | 1 | 1 | 2 | 3 |
+| `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |
 | `vehicle.detailNear` | 30 | 30 | 45 | 70 | 90 | 110 |
 | `lava.particleBudget` | 240 | 960 | 960 | 1600 | 2400 | 4800 |
 | `water.seabedLife` | 0 | 0 | 0.45 | 0.75 | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
+| `post.clouds` | 0 | 0 | 0 | default | default | default |
+| `post.ao` | 0 | 0 | 0 | 0 | default | default |
+| `post.contact` | 0 | 0 | 0 | 0 | default | default |
+| `post.bloom` | 0 | 0 | 0 | default | default | default |
+| `post.temporal` | false | false | false | false | true | true |
+| `post.gi` | 0 | 0 | 0 | 0 | 0 | default |
 <!-- /generated:presets -->
 
-- Render resolution is the governor's own axis: it moves the pixel ratio up and down in play,
-  whatever the level (`src/core/quality.ts`, since 4 December 2026).
-- The frame-rate cap (`gfx.frameCap`) is the governor's target. Phones and tablets default to 60.
-- Other vehicles draw in full detail only within `vehicle.detailNear` metres (table above).
+The frame-rate cap, the render-scale axis and the thermal guard:
 
-## 3. Mesh density and levels of detail
+<!-- generated:axis (from src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->
+| Control | Phones and tablets | Desktops | In code |
+|---|---|---|---|
+| Frame-rate cap by default (Hz) | 60 | display maximum | `defaultFrameCap`, `gfx.frameCap` |
+| Frame-rate cap choices (Hz) | 30, 60, 90, display maximum | same | `FRAME_CAP_CHOICES` |
+| Highest automatic render scale (pixel ratio) | 1.5 | 2 | `defaultMaxPixelRatio`, `gfx.maxPixelRatio` |
+| Resolution axis (pixel ratios, richest first) | 2, 1.5, 1.25, 1, 0.85, 0.7, 0.6 | same | `RESOLUTION_LADDER` |
+| Host thermal status that stops level climbs | 2 | not reported | `GOVERNOR.thermalHoldAt` |
+| Host thermal status that drops a level | 3 | not reported | `GOVERNOR.thermalDropAt` |
+<!-- /generated:axis -->
+
+How the governor applies them:
+
+- **The target is the slower of the level's target rate and the frame-rate cap**
+  (`QualityGovernor.targetMs`; the cap also never asks for more than the display gives). Under
+  a cap the frame rate shown, averaged and judged is the rate of world draws, not of animation
+  frames (`v26.12.410`), so capped frames count as headroom, never as a slow device.
+- **Render resolution is the governor's own axis.** It climbs and sheds the pixel ratio along
+  the resolution axis in play, whatever the level; a level only says where on the axis it
+  starts (the table's start pixel ratio). The top in force is the display's ratio, the highest
+  automatic render scale or the player's chosen render resolution, whichever is lowest.
+- **Heat is heard before it is felt**, in the Mira app only. The app reports Android's thermal
+  status (`src/core/thermal.ts`, `gfx.thermalGuard`, on by default); the governor stops level
+  climbs at the hold status and drops a level at each step to the drop status and past it. A
+  browser reports no thermal status, and there the governor works from frame times alone.
+- **A feature joins the levels through a parameter.** A level owns a setting through a row in
+  `PRESET_TABLE`, one value per level, `D` where the level keeps the parameter's own default.
+  The feature reads its parameter from the registry (`shared/params.ts`) and never asks the
+  level number. Placement is by the kind of work a feature adds, and moving one is a one-line
+  edit. A level never writes a world parameter.
+- **Other vehicles draw in full detail only within `vehicle.detailNear` metres** (table above;
+  `src/vehicles/skins/mergeStatic.ts`).
+
+## 4. Mesh density and levels of detail
 
 Owner's decision, 4 December 2026: an object has a number of discrete levels of detail, and
 the game switches between them per object by proximity and graphics level. Do not make one
-mesh and thin it by graphics level.
+mesh and thin it by graphics level. The implementation that exists today is the other
+vehicles' detail distance (section 3).
 
-## 4. Transparency
+## 5. Transparency
 
 Owner's decision, 3 December 2026 (`AGENTS.md`, water transparency and refraction draw order):
 every transparent mesh in the world takes part in the water surface draw order. Register it
@@ -72,23 +162,107 @@ with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or split it with
 `attachWaterHalf` (`src/world/water/sideOfSurface.ts`).
 `tests/water/underwater-fx-refraction.test.ts` blocks a release on this.
 
-## 5. Shaders, materials and assets
+## 6. Shaders, materials and assets
 
-- **Nothing is built in view.** Enforced by the production checks: a shader or pipeline built
-  during play fails `tools/gl-error-probe.mjs`. Materials are built during the covered entry
-  preparation (`precompileMeshes` in `src/core/Game.ts`) or behind the settings veil during a
-  quality change.
+- **Nothing is built in view.** Enforced by `tools/gl-error-probe.mjs`, one of the release
+  checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
+  after entry, through play, a quality change down and back up, four bots arriving and a
+  vehicle switch, and fails on any. Materials are built during the covered entry preparation
+  (a system's `precompileMeshes`, driven from `src/core/Game.ts`) or behind the settings veil
+  during a quality change (`precompileQualityMeshes`).
 - **No binary assets in ordinary play.** Owner's decision, 14 November 2026 (`AGENTS.md`,
   generate it, do not ship it): geometry, shaders and audio are generated.
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's
   decision (`AGENTS.md`, how the owner wants things built).
 
-## 6. Measuring
+## 7. Bytes shipped and the first frame
+
+Owner's decision, 14 November 2026 (`AGENTS.md`, generate it, do not ship it): a thing that can
+be generated at run time is generated, because a shader or a few numbers arrive in the first
+bundle and a bitmap is a separate request and megabytes on a phone. What the build enforces:
+
+- **The startup set is counted** (`tools/boot-bytes.mjs`): the document, the entry script and
+  every chunk it imports statically with their CSS, and the veil's fonts. The total is written
+  into the page for the loading bar, and the build fails if the emitted files do not add up to
+  it. The physics WebAssembly, dynamically imported chunks, worklets and workers are outside it
+  and load behind the lobby.
+- **Third-party code is split under half a megabyte a file** (`vite.config.ts`: the `three`
+  and `vendor` groups, `maxSize` 480,000 bytes), so the loading bar counts files as they
+  finish; the game's own code stays one file because its circular imports ran in the wrong
+  order when split.
+- **No binary assets in ordinary play** (section 6). The About images load only after a
+  deliberate About entry.
+
+No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
+the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling).
+
+## 8. Measuring
 
 Owner's decision, 14 November 2026 (`AGENTS.md`): measure before claiming a win, in bytes
-shipped, time to first frame and frame cost. The phone rig is `tools/device-bench.mjs`.
+shipped, time to first frame and frame cost. A change that adds or moves cost reports those
+three, on the device class it is for, in its pull request.
 
-## 7. Keeping this document true
+The method that produced section 1 and 2, and the one a new measurement is compared against
+(`docs/research/fold-frame-rate.md`, section 2):
+
+- **The rig.** `tools/device-bench.mjs` holds fixed everything that can be held fixed: a named
+  scene (planet, seed, stopped sun clock), a cast with bots absent or parked with their brains
+  removed, the governor off and each level set directly, the player teleported to a fixed pad
+  and driven by a scripted input plan keyed on the physics step. Targets: desktop Chrome,
+  Android Chrome over the DevTools socket, and the Mira app.
+- **Matched thermal state.** Numbers are taken at the sustained clocks after a minute of play.
+  Comparisons across loads run as arms in ABBA order; within a load a feature is toggled base,
+  off, base, off, base. Read each row's pair, not the column: the GPU clock cap drifts between
+  rows. `--cool N` waits for a thermal status before each load.
+- **What the numbers are.** GPU time comes from WebGPU timestamp queries and excludes the
+  compositor. Trace busy times roughly double the cost of what they measure: read shares, not
+  absolutes. A measurement after a toggle settles until frames hold, so a pipeline compile is
+  not read as a steady cost. Settle also before reading a cost on a loaded shared machine, and
+  say the load (`tools/heavy.sh status`).
+- **Under a frame cap**, the frame-rate readouts are draws, so a cost measurement either sets
+  the cap to Max or reads GPU time, which the cap does not change. `tests/core/frame-cap-browser.mjs`
+  checks the cap itself in headless Chrome.
+- **In play**, the Performance panel and the Diagnostics HUD show the same frame, GPU, physics,
+  draw-call and thermal readings the governor acts on.
+- **A release** is measured paired against the one before (`ops/RELEASE-PERFORMANCE.md`:
+  `tools/perf-baseline.mjs`, AB, BA, AB rounds, medians with the spread) and the table goes in
+  the notes under Performance. A single run hours apart on the shared machine reflects its load,
+  not the change.
+
+## 9. What is checked for you, and what done means
+
+Enforced today, so a change need not re-prove it:
+
+- `tests/core/quality-levels.test.ts`: six levels, each with a complete preset of the
+  registered parameters; presets own only client parameters and never write a world
+  parameter; a finished feature a level turns on is never off again at a higher level.
+- `tests/water/underwater-fx-refraction.test.ts`: every transparent world, fauna and effect
+  mesh sorts correctly against the water surface (section 5).
+- `tools/gl-error-probe.mjs`, in the production tier: no GL errors and no builds in view
+  through loading, play, a quality change down and up, four bots arriving and a vehicle switch
+  (section 6).
+- `tools/quality-frame-cost.mjs`, in the production tier: the frame-cost table for all six
+  levels on both backends finishes with zero GL errors. Its timings are reported, not gated
+  (`ops/RELEASE-PERFORMANCE.md`: frame cost is reported for reference, and releases proceed
+  regardless).
+- `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.
+
+Done, for a change that adds, moves or removes cost (each from a rule above or in `AGENTS.md`):
+
+1. The feature's cost sits with the level that can afford it, through a `PRESET_TABLE` row and
+   a registry parameter (section 3), and the generated tables are synced in the same change.
+2. Its materials and pipelines are built during entry preparation or behind the veil
+   (section 6); its transparent meshes are registered (section 5).
+3. It was measured by the method in section 8, on the device class it is for, and the pull
+   request reports device, thermal state, scene, level, tool, and bytes shipped, time to first
+   frame and frame cost where they apply, saying what was not measured.
+4. A departure it knowingly leaves (a build in view it cannot yet move, a cost above the level's
+   budget) is an issue labelled `performance`, not a line here.
+
+Known departures today are the open issues labelled `performance`; they are tracked there,
+not in this document.
+
+## 10. Keeping this document true
 
 This is a living document under the policy in `AGENTS.md` (Living documents). It is listed in
 `docs/living-docs.json` with the files it describes.
@@ -96,11 +270,13 @@ This is a living document under the policy in `AGENTS.md` (Living documents). It
 - **Only settled things go in.** An entry is a measurement with its source, a budget the code
   enforces, or a decision the owner has made, with its date. Proposals and questions belong on
   an issue or in front of the owner, never here.
-- **Numbers that live in code are generated.** The tables in section 2 are written by
+- **Numbers that live in code are generated.** The tables in section 3 are written by
   `node tools/living-docs.mjs sync` from `src/core/quality.ts`. Do not edit between the
-  markers. `tools/living-docs.test.mjs` runs with the tool tests and fails when a table no
-  longer matches the code.
-- **Measured numbers change only with a new measurement**, replaced together with their source.
+  markers. `tools/living-docs.test.mjs` runs with the tool tests, `tools/release.sh` runs the
+  same check before it builds anything, and `tests/core/living-docs-quality.test.ts` checks the
+  tables against the module itself.
+- **Measured numbers change only with a new measurement**, replaced together with their source,
+  taken by the method in section 8 or one that states how it differs.
 - **When to update.** In the same change that alters a budget or level, measures a cost on a
   device, or acts on an owner's decision about cost.
 - **How to tell it has drifted.** `node tools/living-docs.mjs report` lists the commits that
