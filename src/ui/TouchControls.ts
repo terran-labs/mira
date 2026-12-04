@@ -156,7 +156,7 @@ export class TouchControls {
         if (action === 'special') input.pressSpecial()
         // Zorb mode, the X key: ride inside a ball. A toggle, like the wings.
         else if (action === 'zorb') input.toggleZorb()
-        else if (throttle) { this.thrust.add(action); this.syncThrust() }
+        else if (throttle) { input.pressThrottle(action === 'throttleUp' ? 1 : -1, event.timeStamp); this.thrust.add(action); this.syncThrust() }
         // Bungee: LET GO drops the cord; LET OUT pays it out for as long as it is held (the V key).
         else if (action === 'letGo') this.gear?.letGo()
         else if (action === 'letOut') this.key('keydown')

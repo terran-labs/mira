@@ -43,13 +43,37 @@ export class Input {
   readonly external: Partial<Omit<InputState, 'special' | 'zorb'>> = {}
   private readonly keys = new Set<string>()
   /** Set true by UI code (chat, text fields) to stop driving while typing. */
-  suspended = false
+  private paused = false
+  get suspended(): boolean { return this.paused }
+  set suspended(value: boolean) {
+    if (value && !this.paused) this.clearThrottle()
+    this.paused = value
+  }
   /**
    * Set by the chat field while it has focus (src/ui/chat). Separate from `suspended`, which
    * the shell recomputes from its own state at pause, menu and invite changes: typing must
    * hold however those change, and nothing but the chat field clears it.
    */
-  typing = false
+  private editing = false
+  get typing(): boolean { return this.editing }
+  set typing(value: boolean) {
+    if (value && !this.editing) this.clearThrottle()
+    this.editing = value
+  }
+
+  throttleRevision = 0
+  private clearThrottle(): void {
+    this.throttlePresses.length = 0
+    this.throttleRevision++
+  }
+
+  private readonly throttlePresses: { direction: number; at: number }[] = []
+  pressThrottle(direction: number, timeMs = performance.now()): void {
+    if (this.suspended || this.typing || this.state.zorb) return
+    if (this.throttlePresses.length >= 2) this.throttlePresses.shift()
+    this.throttlePresses.push({ direction, at: timeMs / 1000 })
+  }
+  takeThrottlePresses() { return this.throttlePresses.length ? this.throttlePresses.splice(0) : undefined }
 
   constructor(target: Window = window) {
     target.addEventListener('keydown', (e) => {
@@ -63,6 +87,9 @@ export class Input {
         return
       }
       this.keys.add(e.code)
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.clearThrottle()
+      if (e.code === 'KeyE' || e.code === 'KeyR') this.pressThrottle(1, e.timeStamp)
+      if (e.code === 'KeyQ' || e.code === 'KeyF') this.pressThrottle(-1, e.timeStamp)
       if (e.code === 'Space') {
         this.pressSpecial()
         e.preventDefault()
@@ -71,7 +98,7 @@ export class Input {
       if (e.code === 'KeyU') this.requestFlip()
     })
     target.addEventListener('keyup', (e) => this.keys.delete(e.code))
-    target.addEventListener('blur', () => this.keys.clear())
+    target.addEventListener('blur', () => { this.keys.clear(); this.clearThrottle() })
   }
 
   /**
@@ -145,6 +172,7 @@ export class Input {
    * input (the menus) keeps the toggles; this does not.
    */
   releaseAll(preserveHeld = false): void {
+    this.clearThrottle()
     if (preserveHeld) {
       for (const code of [...this.keys]) if (!HELD_DRIVE_KEYS.has(code)) this.keys.delete(code)
     } else {
@@ -187,6 +215,7 @@ export class Input {
    * close is the one that keeps them open.
    */
   pressSpecial(): void {
+    this.clearThrottle()
     if (this.state.zorb) {
       this.state.zorb = false
       this.state.special = true
@@ -197,6 +226,7 @@ export class Input {
   }
 
   toggleZorb(): void {
+    this.clearThrottle()
     this.state.zorb = !this.state.zorb
     if (this.state.zorb) this.state.special = false
   }

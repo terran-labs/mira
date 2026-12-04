@@ -117,7 +117,7 @@ export const JET_PRESETS = definePresets('Jet', [
  */
 export const JET_LIFT_KEYS: 1 | -1 = 1
 /** Seconds between two taps of E or Q that latch the flight throttle at full or idle. */
-export const jetDoubleTap = defineParam<number>({ id: 'jet.doubleTap', label: 'Throttle latch double-tap window (s)', group: 'Jet', scope: 'client', default: .3, min: .15, max: .6, step: .01 })
+export { jetDoubleTap } from '../core/ThrottleLatch'
 /** Hover mode yaw torque factor per kilogram (doubled from 4 so hover turning stays nimble). */
 export const jetHoverYaw = defineParam<number>({ id: 'jet.hoverYaw', label: 'Hover yaw rate', group: 'Jet', scope: 'world', default: 8, min: 1, max: 20, step: .5 })
 /** Height above ground at which jet landing gear deploys at low speed or in hover (metres). */
@@ -252,6 +252,7 @@ export class Jet extends Vehicle {
    * reverse; 0 with the brakes on); in hover the lift axis (Q below zero is the descent).
    */
   get thrustReadout(): number {
+    if (this.throttleLatchState !== null) return this.throttleLatchState
     return this.hoverMode?clamp(this.input.z,-1,1):this.input.brakes?0:clamp(this.input.z,0,1)
   }
   /** Input defaults false, so false means the original startup hover mode. */
@@ -293,83 +294,11 @@ export class Jet extends Vehicle {
     this.applyColors()
   }
 
-  /**
-   * For the player's own jet, Q and E are lift and thrust, not yaw. The shared input puts those
-   * keys on the yaw axis (w), which a gamepad's right stick and the bot pilot also use, so the
-   * keys are read directly and their yaw is taken back out. The input is rewritten in place:
-   * what is sent to other players is then what this jet flew.
-   */
-  /**
-   * Flight throttle latched by a double tap (owner, 30 November 2026): E twice holds full
-   * throttle, Q twice holds idle, and a single tap of either lets go, so releasing the key
-   * returns to the neutral half throttle as before. null when nothing is latched.
-   */
-  private throttleLatch:1|0|null=null
-  /** Latched flight throttle state (1 = full, 0 = idle, null = neutral/momentary). */
-  get throttleLatchState(): 1 | 0 | null { return this.throttleLatch }
-  private readonly tapAt={KeyE:-Infinity,KeyQ:-Infinity}
-  /** Seconds of this jet's own steps, for telling a double tap from two slow ones. */
-  private tapClock=0
-  private readonly tapHeld={KeyE:false,KeyQ:false}
-  private resetThrottleLatch(): void {
-    this.throttleLatch = null
-    this.tapAt.KeyE = -Infinity
-    this.tapAt.KeyQ = -Infinity
-    this.tapHeld.KeyE = false
-    this.tapHeld.KeyQ = false
-  }
-  private liftKeys(dt=0):void {
-    const gameInput=this.game.input
-    if(gameInput.suspended||gameInput.typing||this.object.userData.autopilot||this.object.userData.materializing||this.body.isKinematic()){
-      this.resetThrottleLatch()
-      return
-    }
-    const held=(this.game.input as {held?:(code:string)=>boolean}).held
-    if(!held) return
-    const up=held.call(this.game.input,'KeyE'),down=held.call(this.game.input,'KeyQ')
-    if(this.zorbed){
-      // Clear flight latch & tap history inside the Zorb sphere; thrusters stay inactive.
-      this.resetThrottleLatch()
-      return
-    }
-    if(this.hoverMode){
-      this.resetThrottleLatch()
-    }else{
-      const now=(this.tapClock+=dt)
-      // Unrolled 2-key check to avoid per-step array allocations; never arm a tap while the opposite key is held.
-      if(up&&!this.tapHeld.KeyE){
-        if(down)this.resetThrottleLatch()
-        else{
-          this.throttleLatch=now-this.tapAt.KeyE<=jetDoubleTap.value?(JET_LIFT_KEYS>0?1:0):null
-          this.tapAt.KeyE=this.throttleLatch===null?now:-Infinity
-        }
-      }
-      this.tapHeld.KeyE=up
-      if(down&&!this.tapHeld.KeyQ){
-        if(up)this.resetThrottleLatch()
-        else{
-          this.throttleLatch=now-this.tapAt.KeyQ<=jetDoubleTap.value?(JET_LIFT_KEYS>0?0:1):null
-          this.tapAt.KeyQ=this.throttleLatch===null?now:-Infinity
-        }
-      }
-      this.tapHeld.KeyQ=down
-      // Shift airbrake or an external throttle source (gamepad, touch, R/F) releases the latch.
-      if(this.input.brakes||this.input.z!==0)this.throttleLatch=null
-    }
-    if(!up&&!down){
-      if(this.throttleLatch!==null)this.input.z=this.throttleLatch
-      return
-    }
-    // With either key down the shared yaw axis holds only their value, never the gamepad's.
-    this.input.w=0
-    this.input.z=clamp(this.input.z+JET_LIFT_KEYS*((up?1:0)-(down?1:0)),-1,1)
-  }
-
   /** Resolve the human's neutral command before smoothing and replication. Pilots own theirs. */
   private neutralThrottle():void {
     if(!this.hoverMode&&this.input.z>0&&!this.object.userData.materializing)this.holdReleased=false
     // A latched idle (Q twice) is a real zero, not hands off.
-    if(!this.isLocal||this.hoverMode||this.zorbed||this.input.z!==0||this.input.brakes||this.throttleLatch!==null||
+    if(!this.isLocal||this.hoverMode||this.zorbed||this.input.z!==0||this.input.brakes||this.throttleLatchState!==null||
       this.game.input.suspended||this.object.userData.autopilot||this.object.userData.materializing||
       this.body.isKinematic()||this.holdReleased)return
     // Opposing held throttle keys mean an intentional zero, not hands off.
@@ -396,7 +325,6 @@ export class Jet extends Vehicle {
     // A hold written last step and not replaced since (a non-local/test jet nobody re-polled) is no command.
     if(!this.isLocal&&this.input.z===this.heldThrottle)this.input.z=0
     this.heldThrottle=NaN
-    if(this.isLocal) this.liftKeys(dt)
     const p=this.body.translation()
     const submerged=waterSinking.value && this.terrain.liquidKindAt?.(p.x,p.z)==='water' && (this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)>p.y+.5
     if(!submerged)this.neutralThrottle()
@@ -661,15 +589,10 @@ export class Jet extends Vehicle {
   protected override applyColors():void {
     this.model?.setColors(this.colors.body, this.colors.accent)
   }
-  override setParked(parked: boolean): void {
-    super.setParked(parked)
-    if (parked) this.resetThrottleLatch()
-  }
-  override teleport(position:THREE.Vector3,heading=0):void {super.teleport(position,heading);this.smoothed.set(0,0,0,0);this.resetThrottleLatch()}
+  override teleport(position:THREE.Vector3,heading=0):void {super.teleport(position,heading);this.smoothed.set(0,0,0,0)}
   /** A fresh jet: gear as built and any altitude-hold release from an earlier arrival forgotten. */
   override resetForWorld():void {
     super.resetForWorld()
-    this.resetThrottleLatch()
     this.gearAmount = 0
     this.gearCollider.setEnabled(false)
     this.colliderGear = 0
