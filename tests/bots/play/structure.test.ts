@@ -58,3 +58,55 @@ it('brakes before an approaching driver reaches the ramp lane', () => {
   expect(input.brakes).toBe(true)
   expect(input.y).toBe(0)
 })
+
+it('stops short of a crossing and stays stopped when the driver pauses and resumes', () => {
+  const play = new StructurePlay()
+  const ramp = { kind: 'launch-ramp', x: 0, z: 0, dirX: 0, dirZ: -1, radius: 20, scale: 1 }
+  const terrain = { size: 2048, data: { architectures: [ramp] }, heightAt: () => 1 } as unknown as BotTerrain
+  const bot = { vehicle: buggy(0), directive: null } as BotBrain
+  const position = { x: 0, y: 1, z: tuning.rampRunUp.value }
+  const botVelocity = { x: 0, y: 0, z: 0 }
+  bot.vehicle.body.translation = () => position
+  bot.vehicle.body.linvel = () => botVelocity
+  play.update(0, terrain, [bot], [], true, () => {})
+  const control = bot.directive
+  if (control?.kind !== 'control') throw new Error('Bot did not begin the ramp run')
+  const dt = .02
+  control.step(dt, emptyInput())
+
+  position.z -= 20
+  const speed = 13
+  botVelocity.z = -speed
+  // Use the controller's nominal reaction time and brake rate to place a reachable yield.
+  const stoppingDistance = .5 * speed + speed * speed / (2 * 6)
+  const clearance = tuning.structureClearance.value
+  const guestPosition = { x: clearance + 6, y: 1, z: position.z - stoppingDistance - clearance - speed * dt / 2 }
+  const guestVelocity = { x: -2, y: 0, z: 0 }
+  const guest = buggy(0, true)
+  guest.body.translation = () => guestPosition
+  guest.body.linvel = () => guestVelocity
+  guest.body.rotation = () => ({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 })
+  play.update(1, terrain, [bot], [guest], true, () => {})
+  const next = () => {
+    const input = emptyInput()
+    expect(control.step(dt, input)).toBe(true)
+    return input
+  }
+  const expectYield = () => {
+    const { brakes, y } = next()
+    expect(brakes).toBe(true)
+    expect(y).toBe(0)
+  }
+  expectYield()
+
+  position.z -= stoppingDistance
+  botVelocity.z = 0
+  expect(position.z - guestPosition.z).toBeGreaterThan(clearance)
+  guestVelocity.x = 0
+  for (let i = 0; i < 2 / dt; i++) expectYield()
+  guestVelocity.x = -2
+  guestPosition.x = 0
+  expectYield()
+  guestPosition.x = -2 * clearance
+  expect(next().brakes).toBe(false)
+})
