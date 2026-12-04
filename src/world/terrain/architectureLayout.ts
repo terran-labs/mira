@@ -614,26 +614,34 @@ function fastLanding(data: TerrainData, sampler: HeightSampler, site: Architectu
   return { ...road, extend() {
     // Only search the exit for a selected landing. Stop before roads, water,
     // structures or a hillside the graded bed would have to cut through.
-    let clearEnd = fit.end
-    const level = fit.profile(fit.end)
-    for (let a = fit.end + 4; a <= fit.end + 100; a += 4) {
+    const catchEnd = fit.start + 36
+    const arrivalSpeed = Math.sqrt(12 * (entry.end - 12) + 2 * data.settings.gravity * Math.max(0, site.y - height(catchEnd, 0)))
+    const blendLength = Math.max(32, 2 * arrivalSpeed)
+    let end = fit.end
+    for (let a = fit.end + 4; a <= fit.end + 3 * blendLength; a += 4) {
       if (!clear(a) || [-ROAD_FLAT_HALF, 0, ROAD_FLAT_HALF].some(c => {
         const h = height(a, c)
-        return (!dry && h < 1.5) || Math.abs(h - level) > 6
+        return (!dry && h < 1.5) || Math.abs(h - height(a - 4, c)) > 1.6 ||
+          Math.abs(h - height(a, 0)) > 5
       })) break
-      clearEnd = a
+      end = a
     }
-    // Preserve the natural escape *after* the extended paint, too.
-    const end = Math.max(fit.end, clearEnd - 20)
-    if (end === fit.end) return road
-    const begin = fit.start + 36
-    const finalHeight = height(end, 0)
-    const finalSlope = Math.max(-0.25, Math.min(0.25, (height(end + 2, 0) - height(end - 2, 0)) / 4))
+    // Sample before grading. Look ahead and behind to follow the natural fall
+    // line without copying every crest into a high-speed surface.
+    const samples: number[] = []
+    for (let a = catchEnd; a <= end + 4; a += 4) {
+      const radius = Math.min(blendLength / 3, Math.max(0, end - a))
+      let average = 0
+      for (let i = -2; i <= 2; i++) average += (3 - Math.abs(i)) * height(a + radius * i / 2, 0)
+      const mix = smoothstep(catchEnd, Math.min(end, catchEnd + blendLength), a)
+      const fitted = fit.profile(a)
+      samples.push(fitted + mix * (average / 9 - fitted))
+    }
     return { ...road, end, profile(a: number) {
-      if (a <= begin) return fit.profile(a)
-      const t = (a - begin) / (end - begin)
-      // Match the level catch and the natural ground tangent at the far end.
-      return fit.profile(a) + (finalHeight - level) * t * t * (3 - 2 * t) + finalSlope * (end - begin) * t * t * (t - 1)
+      if (a <= catchEnd) return fit.profile(a)
+      const position = (Math.min(a, end) - catchEnd) / 4
+      const idx = Math.floor(position)
+      return samples[idx] + (samples[idx + 1] - samples[idx]) * (position - idx)
     } }
   } }
 }
@@ -949,7 +957,7 @@ export const architecturePass: TerrainPass = {
     const gradeSite = (site: ArchitecturePlacement, roads: RampRoad[]) => {
       shapeApron(data, site)
       for (const road of roads) {
-        const slopeCatch = road.landing && !('profile' in road) && shortCatchCrossesRoad(data, road)
+        const slopeCatch = road.landing && !('profile' in road) && (shortCatchCrossesRoad(data, road) || road.end - road.start >= 48)
         gradeRampRoad(data, s, slopeCatch ? { ...road, slopeCatch } : road)
       }
       graded.add(site)
