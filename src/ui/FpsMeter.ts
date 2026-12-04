@@ -41,6 +41,14 @@ export class FpsMeter {
   private readonly canvas = document.createElement('canvas')
   private readonly ctx: CanvasRenderingContext2D | null
   private readonly label = document.createElement('span')
+  private readonly legend = document.createElement('div')
+  private readonly chips = traces.map(trace => {
+    const chip = document.createElement('span')
+    chip.style.setProperty('--trace', trace.color)
+    chip.hidden = true
+    chip.textContent = trace.label
+    return chip
+  })
   private readonly times = new Float32Array(SAMPLES)
   private readonly series = traces.map(() => new Float32Array(SAMPLES))
   private count = 0
@@ -54,14 +62,16 @@ export class FpsMeter {
   }
 
   constructor(parent: HTMLElement = document.body, private readonly metrics?: FrameMetrics, private readonly profiler?: FrameProfiler) {
-    this.element.className = 'fps-meter'
+    this.element.className = 'fps-meter wi-glass'
     this.element.setAttribute('aria-hidden', 'true')
     const ratio = Math.min(2, window.devicePixelRatio || 1)
     this.canvas.width = WIDTH * ratio; this.canvas.height = HEIGHT * ratio
     this.canvas.style.width = `${WIDTH}px`; this.canvas.style.height = `${HEIGHT}px`
     this.ctx = this.canvas.getContext('2d')
-    this.label.style.display = 'block'; this.label.style.marginBottom = '3px'
-    this.element.append(this.label, this.canvas)
+    this.label.className = 'fps-reading'
+    this.legend.className = 'fps-legend'
+    this.legend.append(...this.chips)
+    this.element.append(this.label, this.canvas, this.legend)
     parent.append(this.element)
     document.addEventListener('visibilitychange', this.onVisibility)
     const key = 'mira.diag.meterSeries'
@@ -134,9 +144,14 @@ export class FpsMeter {
     g.strokeStyle = 'rgb(255 255 255 / .25)'; g.lineWidth = 1
     for (const ms of [1000 / 60, 1000 / 30]) { g.beginPath(); g.moveTo(0, y(ms) + .5); g.lineTo(WIDTH, y(ms) + .5); g.stroke() }
     for (const [index, trace] of traces.entries()) {
-      if (!(meterSeries.value & (1 << index))) continue
+      const chip = this.chips[index]
+      const selected = !!(meterSeries.value & (1 << index))
+      if (chip.hidden === selected) chip.hidden = !selected
+      if (!selected) continue
       const values = this.series[index]
       const scale = trace.unit === 'ms' ? SCALE_MS : Math.max(1, ...values.subarray(0, this.count))
+      const caption = trace.unit === 'ms' ? trace.label : `${trace.label} ≤${scale.toLocaleString()}`
+      if (chip.textContent !== caption) chip.textContent = caption
       g.strokeStyle = trace.color; g.lineWidth = 1.2; g.beginPath()
       let connected = false
       for (let i = 0; i < this.count; i++) {
