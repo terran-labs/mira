@@ -108,6 +108,31 @@ describe('fast zorb morph', () => {
     expect(morphed.y).toBeCloseTo(plain.y, 1)
   })
 
+  it.each([0, -2.5])('repays closing carry when support drops away, preserving %s m/s of descent', initialVy => {
+    params.set('zorb.morph', 1)
+    const h = harness(9.81, false)
+    const platform = h.world.createCollider(RAPIER.ColliderDesc.cuboid(8, .5, 8).setTranslation(0, 9.5, 0)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+    const v = createVehicle(h.game, h.terrain, 'buggy', new THREE.Vector3(0, 12, 0))
+    try {
+      v.isLocal = false
+      h.step(v, 100)
+      v.input.zorb = true
+      h.step(v, morphSteps() + 100)
+      expect(v.zorb.radius).toBe(v.zorb.target)
+      v.body.setLinvel({ x: 0, y: initialVy, z: 0 }, true)
+      v.input.zorb = false
+      h.step(v)
+      expect(v.body.linvel().y).toBeLessThan(initialVy - SETTLE)
+      h.world.removeCollider(platform, true)
+      h.step(v)
+      const departed = v.body.linvel().y
+      expect(departed).toBeCloseTo(initialVy - 2 * 9.81 * FIXED_DT, 1)
+      h.step(v)
+      expect(v.body.linvel().y).toBeLessThan(departed)
+    } finally { v.dispose(); h.world.free() }
+  })
+
   it.each([0, .18])('pauses under a roof tilted by %s rad, then closes or rolls out to full size', tilt => {
     params.set('zorb.morph', 1)
     const { h, v, done } = spawn('buggy')

@@ -173,8 +173,6 @@ export const morphEase = (s: number): number => 1 - (1 - s) * (1 - s)
 const MORPH_MIN_SHARE = 0.3
 /** A closing ball counts as resting on what is under it within this many metres. */
 const CARRY_REST = 0.3
-/** Fastest (m/s) a fast close leaves the car descending once its ball is gone: a settle onto the suspension. */
-const SET_DOWN_SPEED = 1
 /** Steepest support (its normal's vertical part) the fast morph's carry divides by. */
 const CARRY_MIN_UP = 0.5
 /** How far the shield swells at the peak of a hop's pulse, as a fraction of the radius. */
@@ -353,6 +351,8 @@ export class ZorbBall {
   carried = false
   /** Upward speed the body had of its own before an opening ball began to lift it. */
   private carryBase = 0
+  /** Downward speed lent by the shrinking ball, separate from the body's own fall. */
+  private carriedDescent = 0
   /** A carried morph ended on the last step: 1 an open, -1 a close, 0 none (see `settle`). */
   private settling: -1 | 0 | 1 = 0
   private readonly carryRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
@@ -450,7 +450,11 @@ export class ZorbBall {
    */
   private carry(next: number, dt: number, support?: ZorbSupport): void {
     const riding = this.carried
-    if (!support || this.body.isKinematic() || !(dt > 0)) { this.carried = false; return }
+    if (!support || this.body.isKinematic() || !(dt > 0)) {
+      this.releaseDescent()
+      this.carried = false
+      return
+    }
     const { gap, up } = support
     const v = this.body.linvel()
     const rate = (next - this.radius) / dt
@@ -464,6 +468,7 @@ export class ZorbBall {
     } else if (riding || (gap - this.radius < CARRY_REST && v.y < 1)) {
       // Overlap can remain after a collision. Shrinking must never add upward speed.
       vy = Math.min(Math.max(0, v.y), Math.max(need, rate / up))
+      this.carriedDescent = Math.max(0, Math.min(Math.max(0, v.y), v.y + this.carriedDescent) - vy)
       this.carried = true
     } else this.carried = false
     if (vy === v.y) return
@@ -472,18 +477,28 @@ export class ZorbBall {
     this.lastVelocity.y += vy - v.y
   }
 
+  /** Return only the speed lent by shrinking. Never add lift or cancel a rising body. */
+  private releaseDescent(): void {
+    const lent = this.carriedDescent
+    this.carriedDescent = 0
+    if (!lent || this.body.isKinematic()) return
+    const v = this.body.linvel()
+    if (v.y >= 0) return
+    const vy = Math.min(0, v.y + lent)
+    this.body.setLinvel({ x: v.x, y: vy, z: v.z }, true)
+    this.lastVelocity.y += vy - v.y
+  }
+
   /**
-   * The step after a carried morph ends: take back the speed its last step lent the body. A
-   * short morph's last step is still quick (at 0.1 s, about 10 m/s), and left alone it would
-   * toss the car off the top of an opened ball or land it hard from a closed one. An open ends
-   * at the upward speed the car had of its own; a close at no more than SET_DOWN_SPEED.
+   * The step after a carried morph ends, remove any velocity supplied by the morph.
    */
   private settle(): void {
     const dir = this.settling
     this.settling = 0
+    if (dir < 0) { this.releaseDescent(); return }
     if (dir === 0 || this.body.isKinematic()) return
     const v = this.body.linvel()
-    const vy = dir > 0 ? Math.min(v.y, this.carryBase) : Math.max(v.y, -SET_DOWN_SPEED)
+    const vy = Math.min(v.y, this.carryBase)
     if (vy === v.y) return
     this.body.setLinvel({ x: v.x, y: vy, z: v.z }, true)
     this.lastVelocity.y += vy - v.y
@@ -497,7 +512,7 @@ export class ZorbBall {
     this.on = on
     const fast = zorbMorph.value > 0
     this.settle()
-    if (!fast) { this.morphDir = 0; this.carried = false }
+    if (!fast) { this.releaseDescent(); this.morphDir = 0; this.carried = false }
     if (!on) {
       if (!this.collider) return
       if (fast) {
@@ -508,7 +523,12 @@ export class ZorbBall {
         const next = Math.min(this.radius, this.morphRadius(this.morphS))
         this.carry(next, dt, this.support(next, terrain))
         this.radius = next
-        if (this.morphS >= 1 || this.radius <= ZORB_RELEASE_RADIUS) { const carried = this.carried; this.remove(); if (carried) this.settling = -1 }
+        if (this.morphS >= 1 || this.radius <= ZORB_RELEASE_RADIUS) {
+          const lent = this.carriedDescent
+          this.remove()
+          this.carriedDescent = lent
+          if (lent > 0) this.settling = -1
+        }
         else this.collider.setRadius(this.radius)
         return
       }
@@ -561,6 +581,7 @@ export class ZorbBall {
         const wanted = progress >= 1 ? this.target : this.morphRadius(progress)
         const support = this.support(wanted, terrain)
         const growing = this.morphGoal > this.morphFrom
+        if (growing) this.releaseDescent()
         const next = growing ? this.openingRoom(wanted, dt, support) : wanted
         if (next !== this.radius) this.carry(next, dt, support)
         else if (this.carried) { this.settling = 1; this.settle(); this.carried = false }
@@ -888,6 +909,7 @@ export class ZorbBall {
     this.contact = 0
     this.impact = 0
     this.morphDir = 0
+    this.carriedDescent = 0
     this.morphS = 0
     this.carried = false
     this.settling = 0
