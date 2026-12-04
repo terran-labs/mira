@@ -37,6 +37,28 @@ the full camera transform, so a camera pitched down also yaws the ball a little.
   hover hold (it thrust along the tumbling jet's up axis), and the hovercraft rides passively (its
   glide grip and drag cut the ball to a third of its speed; its 15 m hover would float it).
 
+## Fast morph (`zorb.morph`, #226)
+
+`zorb.morph` 0 is the transition above. 1 to 3 open and close the ball in `zorb.morphTime`
+(default 0.25 s) and draw it with the morph shell, one material with three looks picked by a
+uniform: 1 meridian fold, 2 lattice bloom, 3 petal unfurl. `zorb.morphGlow` and
+`zorb.morphDetail` tune the shell's brightness and pattern density.
+
+- The radius eases out (quick away, slow into its end). A part-way reversal starts from the
+  radius it has and takes its share of the time, never under 30 percent.
+- A ball that fast outruns contacts and gravity, so while it opens or closes on something
+  (ground, a structure, the level it floats at on a liquid) the car's vertical speed is set to
+  keep the ball's base there: lifted with the growing ball, lowered with the shrinking one,
+  and left at the upward speed it had of its own, or descending at no more than 1 m/s. In the
+  air nothing is touched.
+- The buggy's wings fold away within the morph's time. Leaving with Space, they are drawn
+  unfolding from the closing shell and carry weight as soon as the ball is gone.
+- `tests/vehicles2/zorb-morph.test.ts` holds the invariants: no vehicle is thrown, buried or
+  dropped, the lift does not flare the shield, a fall in the air is unchanged, and the ball
+  ends floating on water and lava.
+- `tools/zorb-morph-shots.mjs` photographs each style frame by frame on a virtual clock and
+  measures the frame cost.
+
 ## Evidence
 
 `node tests/vehicles2/zorb-capture.mjs` against

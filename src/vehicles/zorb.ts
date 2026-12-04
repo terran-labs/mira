@@ -35,6 +35,10 @@
  *    pivot the buggy's mass, .2 m ahead of it, swung the car about 70 degrees nose down at rest.
  *    A little keel keeps the car hanging upright and swinging like a weighted hamster ball.
  *
+ *  - `zorb.morph` 1 to 3 (#226) replace the one-second grow and the 1.4 s shrink with a fast
+ *    eased morph over `zorb.morphTime`, the car carried on the ball's base (`carry`), drawn by
+ *    the morph shell (`morphMaterial`). 0, the default, is everything above unchanged.
+ *
  * Frames: Unity is left handed with +Z forward, ours is right handed with -Z forward and a
  * three.js camera looks down its -Z. A Unity camera-local direction (x, y, z) is (x, y, -z) in
  * the three.js camera frame; an axial vector (torque) picks up the extra reflection sign and
@@ -42,10 +46,10 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, abs, dot, float, mix, mx_fractal_noise_float, mx_noise_vec3, normalView, positionLocal,
-  positionViewDirection, positionWorld, pow, sin, smoothstep, time, uniform, vec3, clamp } from 'three/tsl'
+  Fn, abs, atan, cos, dot, exp, float, fwidth, length, max, min, mix, mx_fractal_noise_float, mx_noise_float, mx_noise_vec3, normalView,
+  positionLocal, positionViewDirection, positionWorld, pow, round, sin, smoothstep, sqrt, time, uniform, vec3, clamp } from 'three/tsl'
 import { defineParam } from '../../shared/params'
-import { FIXED_DT, GROUP_ALL, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Game, System } from '../core/Game'
 import { graphicsLevel, levelNumber } from '../core/quality'
 import { type InputState, KEEP_SPECIAL_ON_EXIT, emptyInput } from '../core/Input'
@@ -54,6 +58,7 @@ import { applyWaterForces, planingFactor, skipFactors, waterSinking } from './bu
 import { type SkipContact, type SkipForce, planingSpeed, skipForce, skipShare, surfaceNormal } from './skip'
 import { type LiquidState, lavaCoolingTime, lavaViscosity, liquidKind } from './lava'
 import { hotExposureNode } from './skins/hotExposure'
+import { hexCell } from './skins/showroom'
 import { attachWaterHalf, waterHalfWeight } from '../world/water/sideOfSurface'
 
 // Game/Settings.js 80-83 and 733-780. ramoSpheres defaults to 0 there (shields off) and the
@@ -103,6 +108,23 @@ export const zorbPulseBrightness = defineParam({ id: 'zorb.pulseBrightness', lab
 export const zorbSpinDrag = defineParam({ id: 'zorb.spinDrag', label: 'Spin damping (1/s)', group: 'Zorb', scope: 'world', default: 1.5, min: 0, max: 10, step: 0.1 })
 /** Maximum Zorb angular speed (rad/s), matching the UnityBody angular velocity cap. */
 export const zorbMaxSpin = defineParam({ id: 'zorb.maxSpin', label: 'Max spin rate (rad/s)', group: 'Zorb', scope: 'world', default: 7, min: 1, max: 30, step: 0.5 })
+/**
+ * How the ball opens and closes (#226; the owner, 3 December 2026: wings to Zorb and back
+ * "should be significantly faster", with an upgraded morph). 0 is the transition as it was:
+ * the ball grows on the original one-second lerp and closes over about 1.4 s. 1 to 3 run the
+ * fast morph (`zorb.morphTime`) with one of three looks drawn by the morph shell (see
+ * `morphMaterial`): 1 meridian fold, 2 lattice bloom, 3 petal unfurl. World scope, because the
+ * timing is physics that every client's copy of a ball must agree on.
+ */
+export const zorbMorph = defineParam({ id: 'zorb.morph', label: 'Open and close style (0 classic, 1 meridian fold, 2 lattice bloom, 3 petal unfurl)', group: 'Zorb', scope: 'world', default: 0, min: 0, max: 3, step: 1 })
+/** Names of the `zorb.morph` styles, by value. */
+export const ZORB_MORPH_NAMES = ['classic', 'meridian-fold', 'lattice-bloom', 'petal-unfurl'] as const
+/** Seconds a full open or close takes in styles 1 to 3. A part-way reversal takes its share, never under 30 percent. */
+export const zorbMorphTime = defineParam({ id: 'zorb.morphTime', label: 'Open and close time (s), styles 1 to 3', group: 'Zorb', scope: 'world', default: 0.25, min: 0.1, max: 1.5, step: 0.01 })
+/** Brightness of the morph shell's light. */
+export const zorbMorphGlow = defineParam({ id: 'zorb.morphGlow', label: 'Morph brightness', group: 'Zorb', scope: 'world', default: 1, min: 0, max: 3, step: 0.05 })
+/** How fine the morph's pattern is: more ribs, smaller cells, more petals. */
+export const zorbMorphDetail = defineParam({ id: 'zorb.morphDetail', label: 'Morph pattern density', group: 'Zorb', scope: 'world', default: 1, min: 0.5, max: 2, step: 0.05 })
 
 /** XorbBall.physicmaterial dynamic and static friction. */
 export const ZORB_FRICTION = 0.1
@@ -145,6 +167,16 @@ const BOUNCE_FULL = 4
  */
 const BRAKE_RESTITUTION = 0.1
 const BRAKE_EASE = 0.15
+/** A fast morph (zorb.morph 1 to 3) eases out: quick away, slowing into its end, so a car carried on the ball arrives gently. */
+export const morphEase = (s: number): number => 1 - (1 - s) * (1 - s)
+/** A part-way fast morph takes its share of `zorb.morphTime`, never under this fraction of it. */
+const MORPH_MIN_SHARE = 0.3
+/** A closing ball counts as resting on what is under it within this many metres. */
+const CARRY_REST = 0.3
+/** Fastest (m/s) a fast close leaves the car descending once its ball is gone: a settle onto the suspension. */
+const SET_DOWN_SPEED = 1
+/** Steepest support (its normal's vertical part) the fast morph's carry divides by. */
+const CARRY_MIN_UP = 0.5
 /** How far the shield swells at the peak of a hop's pulse, as a fraction of the radius. */
 const PULSE_SWELL = 0.12
 /** Rate per second the swell eases back. */
@@ -171,6 +203,8 @@ export function zorbRadius(size: number, camOffset: number): number {
   return 0.5 * (size * 15 + camOffset)
 }
 
+/** What a fast morph's ball rests on: the ground and what is built on it, not other vehicles. */
+const CARRY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
 const tmpV = new THREE.Vector3()
 const skimFlow = { x: 0, z: 0 }
 const skimOut: ZorbSkim = { x: 0, y: 0, z: 0, share: 0, depth: 0 }
@@ -304,15 +338,124 @@ export class ZorbBall {
   /** Zorb mode is switched on (the ball may still be growing). */
   on = false
   private shrinkSpeed = 0
+  /** Fast morph in hand (zorb.morph 1 to 3): 1 opening, -1 closing, 0 none. */
+  morphDir: -1 | 0 | 1 = 0
+  /** 0 to 1 through the fast morph in hand, in time (the radius follows `morphEase` of it). */
+  morphS = 0
+  /** Radius the fast morph in hand started from, and the seconds it takes. */
+  morphFrom = 0
+  morphSeconds = 0
+  /** The fast morph moved the body with the ball's base on the last step (see `carry`). */
+  carried = false
+  /** Upward speed the body had of its own before an opening ball began to lift it. */
+  private carryBase = 0
+  /** A carried morph ended on the last step: 1 an open, -1 a close, 0 none (see `settle`). */
+  private settling: -1 | 0 | 1 = 0
+  private readonly carryRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
+
+  /** Radius of the fast morph in hand at time fraction `s`, toward `goal`. */
+  morphRadius(s: number, goal = this.morphDir < 0 ? ZORB_RELEASE_RADIUS : this.target): number {
+    return this.morphFrom + (goal - this.morphFrom) * morphEase(Math.min(1, Math.max(0, s)))
+  }
+
+  /** Begin a fast morph from the present radius toward `goal`, over its share of `zorb.morphTime`. */
+  private beginMorph(dir: -1 | 1, goal: number): void {
+    this.morphDir = dir
+    this.morphS = 0
+    this.morphFrom = this.radius
+    const full = Math.max(1e-3, this.target - (dir < 0 ? ZORB_RELEASE_RADIUS : 0))
+    this.morphSeconds = Math.max(FIXED_DT, zorbMorphTime.value) * THREE.MathUtils.clamp(Math.abs(goal - this.radius) / full, MORPH_MIN_SHARE, 1)
+  }
+
+  /**
+   * The fast morph's lift and set-down. A ball that reaches full size in a quarter of a second
+   * grows faster than a contact can push the car up, and shrinks faster than gravity can lower
+   * it: left to the solver, opening on the ground buries the ball and pops the car out, and
+   * closing drops it from the middle of the ball. So while the radius changes to `next` this
+   * step, the body's vertical speed is set to keep the ball's base on what is under it: the
+   * ground or a structure (a ray straight down, read with the surface's slope) or the level a
+   * ball floats at on water or lava. Opening never lifts faster than the ball grows, and gives
+   * back the speed it lent as the growth slows, so the car is not thrown; closing only lowers a
+   * ball that is resting on something. In the air nothing is touched. The Zorb is the player's
+   * own control (AGENTS.md: nothing but physics moves a player for where they drove), and this
+   * is that control opening and closing, as the slower shrink's descent cap was. Bodies
+   * simulated here only; copies follow their owner's pose.
+   */
+  private carry(next: number, dt: number, terrain?: ZorbLiquidTerrain): void {
+    const riding = this.carried
+    this.carried = false
+    if (this.body.isKinematic() || !(dt > 0)) return
+    const c = this.centre(tmpC)
+    const reach = Math.max(this.radius, next) + CARRY_REST
+    // Distance from the centre to the support along its normal, and the normal's vertical part.
+    let gap = Infinity, up = 1
+    this.carryRay.origin = c
+    const hit = this.world.castRayAndGetNormal(this.carryRay, reach / CARRY_MIN_UP, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
+    if (hit) { up = Math.max(CARRY_MIN_UP, hit.normal.y); gap = hit.timeOfImpact * up }
+    // A ball floats with its base ZORB_FLOAT_DEPTH under a liquid's surface. A centre already
+    // under that level is a sunk car: buoyancy raises it (`float`), not this.
+    const liquid = terrain?.liquidHeightAt?.(c.x, c.z) ?? -Infinity
+    if (Number.isFinite(liquid)) { const float = c.y - (liquid - ZORB_FLOAT_DEPTH); if (float >= 0 && float < gap) { gap = float; up = 1 } }
+    if (!Number.isFinite(gap) || gap > reach) return
+    const v = this.body.linvel()
+    const rate = (next - this.radius) / dt
+    // The vertical speed that leaves the base on the support after this step.
+    const need = (next - gap) / up / dt
+    let vy = v.y
+    if (rate > 0) {
+      const want = Math.min(need, rate / up)
+      if (want > v.y) { if (!riding) this.carryBase = Math.max(0, v.y); vy = want; this.carried = true }
+      else if (riding) { vy = Math.max(want, Math.min(v.y, this.carryBase)); this.carried = true }
+    } else if (riding || (gap - this.radius < CARRY_REST && v.y < 1)) {
+      vy = Math.max(need, rate / up)
+      this.carried = true
+    }
+    if (vy === v.y) return
+    this.body.setLinvel({ x: v.x, y: vy, z: v.z }, true)
+    // Not a collision: keep it out of the impact flare (`observe`), as a hop's lift is.
+    this.lastVelocity.y += vy - v.y
+  }
+
+  /**
+   * The step after a carried morph ends: take back the speed its last step lent the body. A
+   * short morph's last step is still quick (at 0.1 s, about 10 m/s), and left alone it would
+   * toss the car off the top of an opened ball or land it hard from a closed one. An open ends
+   * at the upward speed the car had of its own; a close at no more than SET_DOWN_SPEED.
+   */
+  private settle(): void {
+    const dir = this.settling
+    this.settling = 0
+    if (dir === 0 || this.body.isKinematic()) return
+    const v = this.body.linvel()
+    const vy = dir > 0 ? Math.min(v.y, this.carryBase) : Math.max(v.y, -SET_DOWN_SPEED)
+    if (vy === v.y) return
+    this.body.setLinvel({ x: v.x, y: vy, z: v.z }, true)
+    this.lastVelocity.y += vy - v.y
+  }
 
   /**
    * Run once per fixed step before the vehicle's controller. Builds, grows, shrinks or removes
-   * the collider to match `on`.
+   * the collider to match `on`. `terrain` gives the fast morph the liquid a ball floats on.
    */
-  sync(on: boolean, dt: number): void {
+  sync(on: boolean, dt: number, terrain?: ZorbLiquidTerrain): void {
     this.on = on
+    const fast = zorbMorph.value > 0
+    this.settle()
+    if (!fast) { this.morphDir = 0; this.carried = false }
     if (!on) {
       if (!this.collider) return
+      if (fast) {
+        // Fast close: the radius eases down to the release radius in the morph's time, the car
+        // riding the ball's base to the ground (see `carry`), then the collider goes.
+        if (this.morphDir !== -1) this.beginMorph(-1, ZORB_RELEASE_RADIUS)
+        this.morphS = Math.min(1, this.morphS + dt / this.morphSeconds)
+        const next = Math.min(this.radius, this.morphRadius(this.morphS))
+        this.carry(next, dt, terrain)
+        this.radius = next
+        if (this.morphS >= 1 || this.radius <= ZORB_RELEASE_RADIUS) { const carried = this.carried; this.remove(); if (carried) this.settling = -1 }
+        else this.collider.setRadius(this.radius)
+        return
+      }
       this.shrinkSpeed = Math.min(ZORB_SHRINK_SPEED, this.shrinkSpeed + SHRINK_RAMP * dt)
       this.radius -= this.shrinkSpeed * dt
       // A collider shrinking under the car is not a moving contact to Rapier: gravity builds a
@@ -347,7 +490,19 @@ export class ZorbBall {
     }
     // Vehicle.js 175-176: Lerp(scale, target, fixedDeltaTime), then stop within .01 of scale
     // (.005 of radius).
-    if (this.radius !== this.target) {
+    if (fast) {
+      // Fast open: the radius eases to full size in the morph's time, lifting a car on the
+      // ground with it (see `carry`). A later change of size morphs the same way.
+      if (this.morphDir !== 1 && this.radius !== this.target) this.beginMorph(1, this.target)
+      if (this.morphDir === 1) {
+        this.morphS = Math.min(1, this.morphS + dt / this.morphSeconds)
+        const next = this.morphS >= 1 ? this.target : this.morphRadius(this.morphS)
+        this.carry(next, dt, terrain)
+        this.radius = next
+        if (this.morphS >= 1) { this.morphDir = 0; if (this.carried) this.settling = 1 }
+        this.collider.setRadius(Math.max(MIN_RADIUS, this.radius))
+      } else this.carried = false
+    } else if (this.radius !== this.target) {
       this.radius += (this.target - this.radius) * Math.min(1, dt)
       if (Math.abs(this.radius - this.target) < 0.005) this.radius = this.target
       this.collider.setRadius(Math.max(MIN_RADIUS, this.radius))
@@ -664,6 +819,10 @@ export class ZorbBall {
     this.shrinkSpeed = 0
     this.contact = 0
     this.impact = 0
+    this.morphDir = 0
+    this.morphS = 0
+    this.carried = false
+    this.settling = 0
   }
 }
 
@@ -681,7 +840,16 @@ const SCROLL_RATE = 0.1 * Math.PI
 /** Noise frequency on the unit direction, about the feature size of the 4x tiled Plasma.png. */
 const PATTERN_SCALE = 3.2
 
-interface ShieldData { tint: THREE.Color; alpha: number; contact: number; contactDir: THREE.Vector3 }
+interface ShieldData {
+  tint: THREE.Color; alpha: number; contact: number; contactDir: THREE.Vector3
+  /** The morph shell (see `morphMaterial`): how much of the shell has unfolded, 0 to 1. */
+  fold?: number
+  /** Its brightness now: the morph's own envelope times `zorb.morphGlow`. */
+  morphLight?: number
+  /** Its look, a `zorb.morph` value 1 to 3, and `zorb.morphDetail`. */
+  morphStyle?: number
+  morphDetail?: number
+}
 const shieldData = (object: THREE.Object3D | null | undefined): ShieldData | undefined =>
   object?.userData.zorbShield as ShieldData | undefined
 
@@ -739,7 +907,117 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNo
   return material
 }
 
+/** Half width of a morph front's soft edge, as a fraction of its sweep. */
+const MORPH_EDGE = 0.07
+/** Meridian ribs in a quarter turn, lattice cells across the ball, and petals, at `zorb.morphDetail` 1. */
+const MORPH_RIBS = 4
+const MORPH_CELLS = 6.5
+const MORPH_PETALS = 6
+/** How far (of the ball's height) the gaps between petals trail the petals' tips. */
+const PETAL_LAG = 0.3
+/** Seconds the morph's light takes to fade to about a third once the shell is whole. */
+const MORPH_AFTERGLOW = 0.16
+/** The plasma shield stays dark until the morph has unfolded this much, then comes up at MORPH_SHIELD_RISE per second. */
+const MORPH_SHIELD_HOLD = 0.6
+const MORPH_SHIELD_RISE = 8
+/** Closing, the plasma shield fades this many times in the morph's time. */
+const MORPH_SHIELD_FADE = 5
+
+/**
+ * The morph shell (#226): the light a fast open or close is drawn with, in the vehicle's own
+ * frame, so it starts from and returns to the wings. One material holds the three looks and a
+ * uniform picks between them, so switching `zorb.morph` in play builds no shader, and the one
+ * pipeline is drawn during the covered warm-up (`warmZorbShields`). All three are a soft front
+ * crossing the ball, `fold` 0 (nothing) to 1 (the whole shell), with light behind it that
+ * fades as it ages, and they differ in where the front starts and what it leaves:
+ *
+ *  1. Meridian fold. The front leaves the wing plane and sweeps up and down around the nose to
+ *     tail axis until it meets over the roof and under the floor, as a fan opens: the wings
+ *     become the first two meridians, and ribs of longitude are left behind them.
+ *  2. Lattice bloom. The front leaves the belt at wing height and runs to both poles; behind
+ *     it the canopy's hexagonal lattice lights cell by cell.
+ *  3. Petal unfurl. Petals rise from under the floor with a quarter twist and close over the
+ *     roof, the gaps between them trailing their tips.
+ *
+ * Soft throughout (docs/ART-STYLE.md section 7): every front is a wide falloff wobbled by a
+ * slow noise, lines are faded before they pinch at a pole or thin to a pixel, and nothing has
+ * a hard silhouette.
+ */
+function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
+  const tint = uniform(new THREE.Color()).onObjectUpdate(({ object }) => shieldData(object)?.tint)
+  const fold = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.fold ?? 0)
+  const light = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.morphLight ?? 0)
+  const style = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphStyle ?? 1)
+  const detail = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphDetail ?? 1)
+  // The mesh turns with the vehicle: x across the wings, y up through the roof, z nose to tail.
+  const dir = positionLocal.normalize()
+  const w = MORPH_EDGE
+  // A slow drifting noise: it wobbles each front and unevens the light behind it.
+  const wisp = mx_noise_float(dir.mul(2.3).add(vec3(0, time.mul(0.6), time.mul(-0.4))))
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type N = any
+  /** For a sweep coordinate `u` (0 where the front starts, `span` where it ends): covered, the front's glow, and light that fades behind it. */
+  const sweep = (u: N, span: number) => {
+    const at: N = u.add(wisp.mul(0.035))
+    const front: N = fold.mul(span + 4 * w).sub(2 * w)
+    const covered: N = float(1).sub(smoothstep(front.sub(w), front.add(w), at))
+    const d: N = at.sub(front).div(w)
+    const behind: N = max(front.sub(at), 0)
+    return { covered, edge: exp(d.mul(d).negate()), trail: exp(behind.mul(-3.5)), fresh: exp(behind.mul(-9)) }
+  }
+  // 1. Meridian fold: angle around the nose to tail axis, 0 on the wing plane, 1 at the roof.
+  const turn: N = atan(abs(dir.y), abs(dir.x).add(1e-4))
+  const a = sweep(turn.div(Math.PI / 2), 1)
+  // Ribs of longitude, faded where they run together at the nose and tail.
+  const axial: N = sqrt(max(float(1).sub(dir.z.mul(dir.z)), 0))
+  const hub: N = smoothstep(0.04, 0.4, axial)
+  const ribs: N = pow(cos(turn.mul(round(detail.mul(MORPH_RIBS)).mul(2))).mul(0.5).add(0.5), 7)
+  const run: N = sin(dir.z.mul(8).sub(time.mul(13))).mul(0.25).add(0.75)
+  const meridian: N = a.edge.mul(1.5).mul(hub).add(a.covered.mul(ribs.mul(run).mul(hub).mul(a.trail.mul(0.95).add(0.22)).add(0.05)))
+  // 2. Lattice bloom: height from the belt, either way.
+  const b = sweep(abs(dir.y), 1)
+  const n4: N = pow(abs(dir), vec3(4)), tri: N = n4.div(n4.x.add(n4.y).add(n4.z))
+  const cell: N = dir.mul(detail.mul(MORPH_CELLS))
+  const wall: N = hexCell(cell.zy).x.mul(tri.x).add(hexCell(cell.xz).x.mul(tri.y)).add(hexCell(cell.xy).x.mul(tri.z))
+  const footprint: N = length(fwidth(dir)).mul(detail).mul(MORPH_CELLS)
+  const lattice: N = float(1).sub(smoothstep(0, 0.085, wall)).mul(float(1).sub(smoothstep(0.3, 0.7, footprint)))
+  // A cell flashes whole as the front reaches it, then only its walls stay lit.
+  const panel: N = smoothstep(0.02, 0.3, wall).mul(b.fresh).mul(0.5)
+  const bloom: N = b.edge.mul(lattice.mul(1.2).add(0.45)).add(b.covered.mul(lattice.mul(b.trail.mul(1.3).add(0.28)).add(panel).add(0.04)))
+  // 3. Petal unfurl: height from the floor, the petals' centres leading the gaps between them.
+  const rise: N = dir.y.mul(0.5).add(0.5)
+  const around: N = atan(dir.x, dir.z).add(rise.mul(Math.PI / 2))
+  // The petals run together into a plain ring where they meet at the floor and the roof.
+  const crown: N = smoothstep(0.08, 0.5, sqrt(max(float(1).sub(dir.y.mul(dir.y)), 0)))
+  const petal: N = mix(float(0.5), cos(around.mul(round(detail.mul(MORPH_PETALS)))).mul(0.5).add(0.5), crown)
+  const c = sweep(rise.add(float(1).sub(petal).mul(PETAL_LAG)), 1 + PETAL_LAG)
+  // Each petal's midrib.
+  const midrib: N = pow(petal, 9).mul(crown)
+  const unfurl: N = c.edge.mul(1.45).add(c.covered.mul(midrib.mul(c.trail.mul(0.8).add(0.2)).add(petal.mul(c.fresh).mul(0.3)).add(0.05)))
+  // One look at a time, picked by the uniform.
+  const pick = (n: number): N => float(1).sub(min(abs(style.sub(n)), 1))
+  const hot: N = a.edge.mul(pick(1)).add(b.edge.mul(pick(2))).add(c.edge.mul(pick(3)))
+  // Seen edge on the shell thickens, as the shield does, but its face keeps more of its light.
+  const strength: N = meridian.mul(pick(1)).add(bloom.mul(pick(2))).add(unfurl.mul(pick(3)))
+    .mul(facingRamp().mul(0.6).add(0.4)).mul(wisp.mul(0.22).add(0.86)).mul(light)
+  const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
+  material.fog = false
+  material.forceSinglePass = true
+  const weight = waterHalfWeight(positionWorld, half)
+  // The shield's own blend: additive light that also holds back a little of what is behind it.
+  material.blending = THREE.CustomBlending
+  material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
+  material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
+  // The front itself runs toward white, like the rim of a wing.
+  material.colorNode = mix(tint, vec3(1), clamp(hot.mul(0.4), 0, 0.4)).mul(strength).mul(SHIELD_GAIN).mul(hotExposureNode()).mul(weight)
+  material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7).mul(weight)
+  material.name = 'zorb-morph' + (half === 'far' ? '-beyond-water' : '')
+  return material
+}
+
 let shared: {
+  morph: THREE.MeshBasicNodeMaterial
+  morphBeyond: THREE.MeshBasicNodeMaterial
   full: THREE.MeshBasicNodeMaterial
   fullBeyond: THREE.MeshBasicNodeMaterial
   cheap: THREE.MeshBasicNodeMaterial
@@ -750,6 +1028,8 @@ let shared: {
 
 function acquireShared() {
   shared ??= {
+    morph: morphMaterial('near'),
+    morphBeyond: morphMaterial('far'),
     full: shieldMaterial(false, 'near'),
     fullBeyond: shieldMaterial(false, 'far'),
     cheap: shieldMaterial(true, 'near'),
@@ -763,7 +1043,7 @@ function acquireShared() {
 
 function releaseShared(): void {
   if (!shared || --shared.users > 0) return
-  shared.full.dispose(); shared.fullBeyond.dispose(); shared.cheap.dispose(); shared.cheapBeyond.dispose(); shared.geometry.dispose()
+  shared.morph.dispose(); shared.morphBeyond.dispose(); shared.full.dispose(); shared.fullBeyond.dispose(); shared.cheap.dispose(); shared.cheapBeyond.dispose(); shared.geometry.dispose()
   shared = null
 }
 
@@ -776,16 +1056,18 @@ export function warmZorbShields(game: Game): System {
     async warmCovered(warm) {
       await warm.yieldFrame('Preparing Zorb shields')
       materials ??= acquireShared()
+      // The morph shell is drawn at every graphics level, and `zorb.morph` can be switched in
+      // play, so its one pipeline (all three looks) is always warmed.
       const variants = levelNumber(graphicsLevel.value) === 0
-        ? [materials.cheap, materials.cheapBeyond]
-        : [materials.cheap, materials.cheapBeyond, materials.full, materials.fullBeyond]
+        ? [materials.cheap, materials.cheapBeyond, materials.morph, materials.morphBeyond]
+        : [materials.cheap, materials.cheapBeyond, materials.full, materials.fullBeyond, materials.morph, materials.morphBeyond]
       const forward = game.camera.getWorldDirection(new THREE.Vector3())
       try {
         for (const [i, material] of variants.entries()) {
           const mesh = meshes[i] ??= new THREE.Mesh(materials.geometry, material)
           mesh.material = material
           mesh.renderOrder = 2
-          mesh.userData.zorbShield ??= { tint: new THREE.Color(1, 1, 1), alpha: ZORB_REST_ALPHA, contact: 0, contactDir: new THREE.Vector3(0, -1, 0) }
+          mesh.userData.zorbShield ??= { tint: new THREE.Color(1, 1, 1), alpha: ZORB_REST_ALPHA, contact: 0, contactDir: new THREE.Vector3(0, -1, 0), fold: 0.5, morphLight: 1, morphStyle: 1, morphDetail: 1 }
           game.camera.getWorldPosition(mesh.position).addScaledVector(forward, 8 + i * 3)
           game.scene.add(mesh)
         }
@@ -807,6 +1089,19 @@ export const ZORB_CHEAP_DISTANCE = 120
 export class ZorbShield implements ShieldData {
   readonly mesh: THREE.Mesh
   readonly beyond: THREE.Mesh
+  /** The morph shell (see `morphMaterial`): a child of `mesh`, turned with the vehicle, shown only while a fast morph's light lasts. */
+  readonly morph: THREE.Mesh
+  readonly morphBeyond: THREE.Mesh
+  fold = 0
+  morphLight = 0
+  morphStyle = 1
+  morphDetail = 1
+  /** The morph's own brightness envelope, before `zorb.morphGlow`. */
+  private light = 0
+  /** The fast morph being drawn, its time fraction at this frame, and the fold it started from. */
+  private morphDir: -1 | 0 | 1 = 0
+  private morphS = 0
+  private foldFrom = 0
   readonly tint = new THREE.Color()
   /** RamoSphere.js colorSet: a fresh shield starts transparent and eases in. */
   alpha = 0
@@ -816,6 +1111,7 @@ export class ZorbShield implements ShieldData {
   swell = 0
   private readonly materials = acquireShared()
   private readonly detachHalf: () => void
+  private readonly detachMorphHalf: () => void
   private disposed = false
 
   constructor(private readonly scene: THREE.Object3D) {
@@ -828,6 +1124,17 @@ export class ZorbShield implements ShieldData {
     this.beyond = new THREE.Mesh(this.materials.geometry, this.materials.fullBeyond)
     this.beyond.userData.zorbShield = this
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
+    this.morph = new THREE.Mesh(this.materials.geometry, this.materials.morph)
+    this.morph.name = 'zorb-morph'
+    this.morph.castShadow = false
+    this.morph.receiveShadow = false
+    this.morph.renderOrder = 2
+    this.morph.visible = false
+    this.morph.userData.zorbShield = this
+    this.morphBeyond = new THREE.Mesh(this.materials.geometry, this.materials.morphBeyond)
+    this.morphBeyond.userData.zorbShield = this
+    this.detachMorphHalf = attachWaterHalf(this.morph, this.morphBeyond, 2)
+    this.mesh.add(this.morph)
     scene.add(this.mesh)
   }
 
@@ -848,8 +1155,32 @@ export class ZorbShield implements ShieldData {
     // Both ease back on the shield's own rates, so it needs no new uniform or material.
     if (on && pulse > 0) { this.alpha = Math.max(this.alpha, ZORB_REST_ALPHA + zorbPulseBrightness.value * pulse); this.swell = PULSE_SWELL * pulse }
     this.swell *= Math.exp(-PULSE_EASE * dt)
-    this.alpha = THREE.MathUtils.lerp(this.alpha, on ? ZORB_REST_ALPHA : 0, Math.min(1, dt * 3))
-    const size = Math.max(MIN_RADIUS, ball.radius) * (1 + this.swell)
+    // The fast morph (zorb.morph 1 to 3). The ball's radius moves once a physics step; the
+    // drawn one follows the same curve on the frame's own clock, held within a step of it, so
+    // the shell's base stays on the ground under a car whose pose is interpolated.
+    const style = zorbMorph.value, fast = style > 0, moving = fast && ball.active && ball.morphDir !== 0
+    let radius = ball.radius
+    if (moving) {
+      const step = FIXED_DT / ball.morphSeconds
+      if (ball.morphDir !== this.morphDir) { this.morphDir = ball.morphDir; this.foldFrom = this.fold; this.morphS = ball.morphS - step }
+      this.morphS = THREE.MathUtils.clamp(this.morphS + dt / ball.morphSeconds, Math.max(0, ball.morphS - step), ball.morphS)
+      this.fold = THREE.MathUtils.lerp(this.foldFrom, ball.morphDir > 0 ? 1 : 0, this.morphS)
+      this.light += (1 - this.light) * Math.min(1, dt * 40)
+      radius = ball.morphRadius(this.morphS)
+    } else {
+      // Whole or gone: the light the morph left fades, and the plasma shield carries on alone.
+      this.morphDir = 0
+      this.fold = on && ball.active ? 1 : 0
+      this.light = fast && ball.active ? this.light * Math.exp(-dt / MORPH_AFTERGLOW) : 0
+    }
+    // Opening fast, the plasma waits for the morph to cover most of the ball, then comes up
+    // under its afterglow; closing fast, it clears in a fraction of the morph's time.
+    let rate = 3
+    if (fast && !on) rate = MORPH_SHIELD_FADE / Math.max(FIXED_DT, zorbMorphTime.value)
+    else if (moving && this.fold < MORPH_SHIELD_HOLD) rate = 0
+    else if (fast && this.light > 0.05) rate = MORPH_SHIELD_RISE
+    this.alpha = THREE.MathUtils.lerp(this.alpha, on ? ZORB_REST_ALPHA : 0, Math.min(1, dt * rate))
+    const size = Math.max(MIN_RADIUS, radius) * (1 + this.swell)
     if (on) this.mesh.scale.setScalar(size)
     // Closing, the shield never grows. Once the collider is gone it keeps shrinking at the
     // closing speed while it fades, instead of hanging round the car at its last size.
@@ -861,13 +1192,20 @@ export class ZorbShield implements ShieldData {
     this.tint.set(accent)
     this.mesh.material = cheap ? this.materials.cheap : this.materials.full
     this.beyond.material = cheap ? this.materials.cheapBeyond : this.materials.fullBeyond
-    return ball.active || this.alpha > 0.004
+    // The shield mesh keeps world rotation identity, so its child takes the vehicle's whole.
+    this.morph.visible = fast && this.light > 0.01
+    this.morph.quaternion.copy(vehicle.quaternion)
+    this.morphStyle = style
+    this.morphDetail = zorbMorphDetail.value
+    this.morphLight = this.light * zorbMorphGlow.value
+    return ball.active || this.alpha > 0.004 || this.morph.visible
   }
 
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
     this.detachHalf()
+    this.detachMorphHalf()
     this.scene.remove(this.mesh)
     releaseShared()
   }
