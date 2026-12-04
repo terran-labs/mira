@@ -30,7 +30,7 @@ import { horizonHaze } from './weather/haze'
 import { curveFactor } from './curve'
 import { advanceCloudDrift } from './weather/clouds'
 import { atmosphereValue, auroraFrequency, nightClouds } from './weather/params'
-import { auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
+import { AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDayEpoch } from './sky/dayParams'
 import { effectiveDayLength } from './sky/dayCycle'
 import { qualityLevel } from '../core/quality'
@@ -388,7 +388,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       const out = aurora.drawn && auroraTonight(worldSeed.value, nightNumber(days), auroraFrequency.value) ? 1 : 0
       // A night's aurora comes and goes over about ten seconds, never between two frames.
       auroraOut += (out - auroraOut) * Math.min(1, dt / 10)
-      auroraLit = night * P.skyAurora.value * airVis * auroraOut * auroraWeatherFade(moonAmount(sun[1]), sky.cloudCoverage.value)
+      auroraLit = night * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(moonAmount(sun[1]), sky.cloudCoverage.value)
       sky.aurora.gate.value = auroraLit
       sky.aurora.height.value = skyAuroraHeight.value
       // Its own clock, kept under an hour so the shader's noise keeps its precision.

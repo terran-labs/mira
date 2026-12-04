@@ -30,6 +30,13 @@ export const skyAuroraHeight = defineParam({ ...S, id: 'sky.auroraHeight', label
 /** How fast it drifts and folds: 1 turns over in minutes. */
 export const skyAuroraSpeed = defineParam({ ...S, id: 'sky.auroraSpeed', label: 'Aurora speed', default: 1, min: 0, max: 4, step: 0.05 })
 
+/**
+ * How much of `sky.aurora` each treatment takes, by style. The planets' strengths were set
+ * for the old curtains (style 0, which this does not touch): the Ice moon's 1.45 on the
+ * diffuse glow filled the sky, so the glow takes about half, and the arc a little less than all.
+ */
+export const AURORA_STYLE_STRENGTH: readonly number[] = [1, 0.85, 1, 0.5]
+
 /** `terrain.look` of the worlds the new treatments begin on: Alpine and the Ice moon. */
 export const AURORA_LOOKS: readonly number[] = [2, 4]
 /** Graphics levels below this draw none of the new treatments. */
@@ -129,17 +136,23 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
     const light = vec3(0.0).toVar() as N
 
     If((u.style as N).lessThan(1.5), () => {
-      // 1. A low arc. It sags toward its ends and wavers a little along its length.
-      const sag = noise(vec2(round.mul(2.2).add(offset.x), t.mul(0.05))).mul(0.03)
-      const centre = float(0.24).add(sag).sub(round.mul(round).mul(0.1))
+      // 1. A low arc. It bows down toward its ends, and its hem rises and falls along its
+      // length in two slow swells of different lengths, so no part of it is a level line. The
+      // hem is feathered, wider in some places than others, and the band is brighter in some
+      // stretches than others: it reads as one arc, never as a strip.
+      const swell = noise(vec2(round.mul(1.1).add(offset.x), t.mul(0.03))).mul(0.06)
+      const sag = noise(vec2(round.mul(3.1).add(offset.y), t.mul(0.05))).mul(0.035)
+      const centre = float(0.27).add(swell).add(sag).sub(round.mul(round).mul(0.16))
       const d = y.sub(centre)
-      const below = exp(d.div(0.045).pow(2.0).negate())
-      const above = exp(d.max(0.0).div(0.12).negate())
-      const band = mix(below, above, smoothstep(-0.002, 0.002, d))
+      const feather = noise(vec2(round.mul(2.3).sub(offset.x), t.mul(0.04))).mul(0.03).add(0.075)
+      const below = exp(d.div(feather).pow(2.0).negate())
+      const above = exp(d.max(0.0).div(0.13).negate())
+      const band = mix(below, above, smoothstep(-0.01, 0.01, d))
       const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
+      const stretch = noise(vec2(round.mul(1.7).add(offset.y.mul(0.5)), t.mul(0.025))).mul(0.3).add(0.75)
       const reach = smoothstep(0.05, 0.6, toward)
       const breathe = sin(t.mul(0.21)).mul(0.12).add(0.88)
-      light.assign(mix(low, high, smoothstep(0.02, 0.22, d).mul(0.45)).mul(band.mul(rays).mul(reach).mul(breathe).mul(0.8)))
+      light.assign(mix(low, high, smoothstep(0.02, 0.22, d).mul(0.45)).mul(band.mul(rays).mul(stretch).mul(reach).mul(breathe).mul(0.8)))
     }).ElseIf((u.style as N).lessThan(2.5), () => {
       // 2. Tall curtains. Two sheets, each a soft ridge of a slowly warped field.
       const q = p.mul(0.9)

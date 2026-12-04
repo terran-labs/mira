@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
-import { AURORA_LOOKS, AURORA_MIN_LEVEL, auroraPoleHeading, turnToward, auroraSeed, auroraStyleFor, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraStyle } from '../../src/world/sky/aurora'
+import { AURORA_STYLE_STRENGTH, AURORA_LOOKS, AURORA_MIN_LEVEL, auroraPoleHeading, turnToward, auroraSeed, auroraStyleFor, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraStyle } from '../../src/world/sky/aurora'
 
 describe('aurora treatments', () => {
   it('leaves the sky as it was by default, on every world and at every level', () => {
@@ -18,6 +18,13 @@ describe('aurora treatments', () => {
       expect(sky.aurora.style.value).toBe(0)
       expect(sky.aurora.gate.value).toBe(0)
     } finally { sky.geometry.dispose(); (sky.material as { dispose(): void }).dispose() }
+  })
+
+  it('leaves the old curtains and the tall curtains at the planets\' strength, and never amplifies one', () => {
+    expect(AURORA_STYLE_STRENGTH[0]).toBe(1)
+    expect(AURORA_STYLE_STRENGTH[2]).toBe(1)
+    expect(AURORA_STYLE_STRENGTH.length).toBe(4)
+    for (const k of AURORA_STYLE_STRENGTH) { expect(k).toBeGreaterThan(0); expect(k).toBeLessThanOrEqual(1) }
   })
 
   it('offers the treatments on the cold worlds only, and not at the lowest levels', () => {
