@@ -3,10 +3,26 @@
 Companion to `docs/ART-STYLE.md`: that guide says what a thing should look like, this one says
 what it may cost. Every agent adding or changing a mesh, material, effect or pass follows both.
 
-Last reviewed: 2026-12-04. How this document is kept true is in section 8.
+Last reviewed: 2026-12-04. How this document is kept true is in section 10.
 
 This document states only what has been measured, what the code enforces, and what the owner
-has decided. Each entry says which. Anything not yet settled is left out until it is.
+has decided. Each entry says which. Anything not yet settled is left out until it is. The
+checklist an agent works through is in `AGENTS.md` (Performance standards) and, for Claude
+sessions, `.claude/skills/mira-performance/SKILL.md`; this document holds the numbers and the
+rules they point at.
+
+## Reference devices, and what has not been measured
+
+- **Phone: Galaxy Z Fold8** (Snapdragon, Adreno 8xx, 120 Hz, 7.6 inch inner display), in
+  Chrome 158 and in the Mira app, at the clocks it sustains after a minute of play. Every phone
+  number in this document is from it (`docs/research/fold-frame-rate.md`, 3 to 4 December 2026).
+- **Desktop: not measured beyond noise.** The one desktop table (`tests/core/quality.md`, a
+  shared and loaded Mac, 14 November 2026) found only the full resolution range above the
+  spread between passes. A desktop claim needs a quiet machine and `tools/quality-frame-cost.mjs`
+  or `tools/perf-baseline.mjs`.
+- **iPhone and WebKit: not measured.** Nothing here says what a frame costs there.
+- **A second Android device: not measured.** The thermal hold and drop statuses in section 3 are
+  this phone's.
 
 ## 1. What a frame has
 
@@ -53,7 +69,7 @@ Same device, same night, same source. Costs are GPU time unless they say otherwi
   seabed life and vehicle shading are each within 0.3 ms.
 - **A pipeline compile costs frames, not GPU time.** Temporal anti-aliasing is 0.3 ms steady;
   switching it on dropped the block from 57 to 21 fps while its pipeline compiled. A measurement
-  that wants a steady cost settles after the toggle (section 7).
+  that wants a steady cost settles after the toggle (section 8).
 - **Physics is 1.3 ms a frame** on the main thread, 2.2 to 2.7 with four live bots. The GPU is
   19 ms of the same High frame: making physics free would move High from 37 to about 39 fps.
 - **The interface costs 1.4 ms a frame at High** and nothing measurable at Medium.
@@ -159,7 +175,28 @@ with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or split it with
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's
   decision (`AGENTS.md`, how the owner wants things built).
 
-## 7. Measuring
+## 7. Bytes shipped and the first frame
+
+Owner's decision, 14 November 2026 (`AGENTS.md`, generate it, do not ship it): a thing that can
+be generated at run time is generated, because a shader or a few numbers arrive in the first
+bundle and a bitmap is a separate request and megabytes on a phone. What the build enforces:
+
+- **The startup set is counted** (`tools/boot-bytes.mjs`): the document, the entry script and
+  every chunk it imports statically with their CSS, and the veil's fonts. The total is written
+  into the page for the loading bar, and the build fails if the emitted files do not add up to
+  it. The physics WebAssembly, dynamically imported chunks, worklets and workers are outside it
+  and load behind the lobby.
+- **Third-party code is split under half a megabyte a file** (`vite.config.ts`: the `three`
+  and `vendor` groups, `maxSize` 480,000 bytes), so the loading bar counts files as they
+  finish; the game's own code stays one file because its circular imports ran in the wrong
+  order when split.
+- **No binary assets in ordinary play** (section 6). The About images load only after a
+  deliberate About entry.
+
+No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
+the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling).
+
+## 8. Measuring
 
 Owner's decision, 14 November 2026 (`AGENTS.md`): measure before claiming a win, in bytes
 shipped, time to first frame and frame cost. A change that adds or moves cost reports those
@@ -180,14 +217,52 @@ The method that produced section 1 and 2, and the one a new measurement is compa
 - **What the numbers are.** GPU time comes from WebGPU timestamp queries and excludes the
   compositor. Trace busy times roughly double the cost of what they measure: read shares, not
   absolutes. A measurement after a toggle settles until frames hold, so a pipeline compile is
-  not read as a steady cost.
+  not read as a steady cost. Settle also before reading a cost on a loaded shared machine, and
+  say the load (`tools/heavy.sh status`).
 - **Under a frame cap**, the frame-rate readouts are draws, so a cost measurement either sets
   the cap to Max or reads GPU time, which the cap does not change. `tests/core/frame-cap-browser.mjs`
   checks the cap itself in headless Chrome.
 - **In play**, the Performance panel and the Diagnostics HUD show the same frame, GPU, physics,
   draw-call and thermal readings the governor acts on.
+- **A release** is measured paired against the one before (`ops/RELEASE-PERFORMANCE.md`:
+  `tools/perf-baseline.mjs`, AB, BA, AB rounds, medians with the spread) and the table goes in
+  the notes under Performance. A single run hours apart on the shared machine reflects its load,
+  not the change.
 
-## 8. Keeping this document true
+## 9. What is checked for you, and what done means
+
+Enforced today, so a change need not re-prove it:
+
+- `tests/core/quality-levels.test.ts`: six levels, each with a complete preset of the
+  registered parameters; presets own only client parameters and never write a world
+  parameter; a finished feature a level turns on is never off again at a higher level.
+- `tests/water/underwater-fx-refraction.test.ts`: every transparent world, fauna and effect
+  mesh sorts correctly against the water surface (section 5).
+- `tools/gl-error-probe.mjs`, in the production tier: no GL errors and no builds in view
+  through loading, play, a quality change down and up, four bots arriving and a vehicle switch
+  (section 6).
+- `tools/quality-frame-cost.mjs`, in the production tier: the frame-cost table for all six
+  levels on both backends finishes with zero GL errors. Its timings are reported, not gated
+  (`ops/RELEASE-PERFORMANCE.md`: frame cost is reported for reference, and releases proceed
+  regardless).
+- `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.
+
+Done, for a change that adds, moves or removes cost (each from a rule above or in `AGENTS.md`):
+
+1. The feature's cost sits with the level that can afford it, through a `PRESET_TABLE` row and
+   a registry parameter (section 3), and the generated tables are synced in the same change.
+2. Its materials and pipelines are built during entry preparation or behind the veil
+   (section 6); its transparent meshes are registered (section 5).
+3. It was measured by the method in section 8, on the device class it is for, and the pull
+   request reports device, thermal state, scene, level, tool, and bytes shipped, time to first
+   frame and frame cost where they apply, saying what was not measured.
+4. A departure it knowingly leaves (a build in view it cannot yet move, a cost above the level's
+   budget) is an issue labelled `performance`, not a line here.
+
+Known departures today are the open issues labelled `performance`; they are tracked there,
+not in this document.
+
+## 10. Keeping this document true
 
 This is a living document under the policy in `AGENTS.md` (Living documents). It is listed in
 `docs/living-docs.json` with the files it describes.
@@ -201,7 +276,7 @@ This is a living document under the policy in `AGENTS.md` (Living documents). It
   same check before it builds anything, and `tests/core/living-docs-quality.test.ts` checks the
   tables against the module itself.
 - **Measured numbers change only with a new measurement**, replaced together with their source,
-  taken by the method in section 7 or one that states how it differs.
+  taken by the method in section 8 or one that states how it differs.
 - **When to update.** In the same change that alters a budget or level, measures a cost on a
   device, or acts on an owner's decision about cost.
 - **How to tell it has drifted.** `node tools/living-docs.mjs report` lists the commits that

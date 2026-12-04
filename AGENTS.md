@@ -246,10 +246,38 @@ A living document is a standard other work is held to. They are listed in `docs/
 
 ## Performance standards
 
-Set down on 4 December 2026:
+Set down on 4 December 2026. `docs/PERFORMANCE-STANDARDS.md` is the standard: what was
+measured, what the code enforces, what the owner decided. It sits beside `docs/ART-STYLE.md`:
+the art guide says what a thing looks like, the standard says what it may cost. Claude sessions
+also load `.claude/skills/mira-performance/SKILL.md`; this section is the same checklist for
+every other agent.
 
-- Follow `docs/PERFORMANCE-STANDARDS.md` for any new or changed mesh, material, effect or pass. It sits beside `docs/ART-STYLE.md`: the art guide says what a thing looks like, the standards say what it may cost.
-- An object has a number of discrete levels of detail, and the game switches between them per object by proximity and graphics level. Do not make one mesh and thin it by graphics level (the owner, 4 December 2026).
+- **Read the standard before** adding or changing a mesh, material, shader, effect, post pass,
+  particle system, quality level, the governor, startup or the bundle, and run
+  `node tools/living-docs.mjs report` to see whether the code under it has moved.
+- **Know the budget.** On the reference phone (Galaxy Z Fold8 at its sustained clocks) High in
+  Chrome is already over its GPU budget; a cost added at High or below is one the governor
+  sheds, and the player sees a lower render scale, then a lower level. Place a feature by the
+  level that can afford it: a `PRESET_TABLE` row in `src/core/quality.ts` with its parameter on
+  the registry. Never branch on the level number.
+- **Build nothing in view.** Materials and pipelines are built during the covered entry
+  preparation or behind the settings veil on a quality change; `tools/gl-error-probe.mjs` fails
+  a production release on a build it sees in play.
+- **Levels of detail are discrete**, switched per object by proximity and graphics level. Do
+  not make one mesh and thin it by graphics level (the owner, 4 December 2026).
+- **Measure before you claim**, on the device class the change is for, at matched thermal
+  state, with the rig's fixed scene and inputs (`tools/device-bench.mjs` on a phone,
+  `tools/quality-frame-cost.mjs` on desktop, `tools/startup-profile.mjs` for the first frame
+  and bytes). A number from a phone's first cool minute or a loaded shared machine is not
+  evidence.
+- **The pull request reports** the device and browser or app, thermal state, scene, level,
+  tool and arguments, and the three numbers where they apply: bytes shipped, time to first
+  frame, frame cost before and after. Say plainly what was not measured. Frame cost is
+  reported, never a release gate (`ops/RELEASE-PERFORMANCE.md`).
+- **Keep the standard true.** A change to `LEVELS`, `PRESET_TABLE`, the frame cap, the
+  resolution axis or the thermal constants runs `node tools/living-docs.mjs sync` in the same
+  change. Known departures from the standard are issues labelled `performance`; check them
+  before measuring so an open freeze or build-in-view is not read as your change's cost.
 
 ## Art style direction
 

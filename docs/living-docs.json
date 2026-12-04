@@ -20,7 +20,15 @@
         "src/world/water/sideOfSurface.ts",
         "src/vehicles/skins/mergeStatic.ts",
         "tests/core/frame-cap-browser.mjs",
-        "tests/core/quality.md"
+        "tests/core/quality.md",
+        "tests/core/quality-levels.test.ts",
+        "vite.config.ts",
+        "tools/boot-bytes.mjs",
+        "tools/startup-profile.mjs",
+        "tools/quality-frame-cost.mjs",
+        "tools/perf-baseline.mjs",
+        "ops/RELEASE-PERFORMANCE.md",
+        ".claude/skills/mira-performance/SKILL.md"
       ]
     },
     {
