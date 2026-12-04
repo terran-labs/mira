@@ -507,7 +507,13 @@ function planRampRoad(data: TerrainData, sampler: HeightSampler, site: Architect
   return { ox, oz, dx, dz, start, end, flatEnd, y0, y1, landing }
 }
 
-type RampRoad = NonNullable<ReturnType<typeof planRampRoad>>
+type RampRoad = NonNullable<ReturnType<typeof planRampRoad>> & { slopeCatch?: boolean }
+
+function shortCatchCrossesRoad(data: TerrainData, road: RampRoad | undefined): boolean {
+  if (!road) return false
+  const middle = (road.start + road.end) / 2
+  return sampleRoadDist(data, road.ox + road.dx * middle, road.oz + road.dz * middle) < ROAD_FLAT_HALF + ROAD_SHOULDER
+}
 
 function distanceToRampRoad(size: number, road: RampRoad, px: number, pz: number): number {
   const x = wrapDelta(px, road.ox, size), z = wrapDelta(pz, road.oz, size)
@@ -523,7 +529,7 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler,
   // width. The existing short landing and approach keep their normal road width.
   const width = plan.profile ? ROAD_FLAT_HALF * 2 : ROAD_WIDTH
   const half = (end - start) * 0.5
-  const shortCatch = data.settings.rampStrips && landing && !plan.profile && half >= 16
+  const shortCatch = plan.slopeCatch && half >= 16
   const catchDrop = shortCatch ? Math.min(half * 0.44, data.settings.dry ? Infinity : Math.max(0, Math.min(y0, y1) - 1.5) * 3) : 0
   const profile = plan.profile ?? ((dist: number) => {
     const bed = y0 + (y1 - y0) * smoothstep(flatEnd, end, dist)
@@ -612,24 +618,26 @@ function fastLanding(data: TerrainData, sampler: HeightSampler, site: Architectu
   return { ...road, extend() {
     // Only search the exit for a selected landing. Stop before roads, water,
     // structures or a hillside the graded bed would have to cut through.
-    let end = fit.end
-    const level = fit.profile(end)
-    for (let a = end + 4; a <= fit.end + 80; a += 4) {
+    let clearEnd = fit.end
+    const level = fit.profile(fit.end)
+    for (let a = fit.end + 4; a <= fit.end + 100; a += 4) {
       if (!clear(a) || [-ROAD_FLAT_HALF, 0, ROAD_FLAT_HALF].some(c => {
         const h = height(a, c)
         return (!dry && h < 1.5) || Math.abs(h - level) > 6
       })) break
-      end = a
+      clearEnd = a
     }
+    // Preserve the natural escape *after* the extended paint, too.
+    const end = Math.max(fit.end, clearEnd - 20)
     if (end === fit.end) return road
     const begin = fit.end - FAST_RAMP_EXIT_BLEND
     const finalHeight = height(end, 0)
-    const finalSlope = (height(end + 2, 0) - height(end - 2, 0)) / 4
+    const finalSlope = Math.max(-0.25, Math.min(0.25, (height(end + 2, 0) - height(end - 2, 0)) / 4))
     return { ...road, end, profile(a: number) {
       if (a <= begin) return fit.profile(a)
       const t = (a - begin) / (end - begin)
       // Match the level catch and the natural ground tangent at the far end.
-      return level + (finalHeight - level) * t*t*(3 - 2*t) + finalSlope * (end - begin) * t*t*(t - 1)
+      return level + (finalHeight - level) * t * t * (3 - 2 * t) + finalSlope * (end - begin) * t * t * (t - 1)
     } }
   } }
 }
@@ -960,16 +968,18 @@ export const architecturePass: TerrainPass = {
         const reservedRoads = [...reserved.values()]
         const nearbyRoads = [...others.flatMap(other => plans.get(other) ?? []), ...reservedRoads]
         const current = fitAfterApproach(data, s, site, others, roads, nearbyRoads)
-        if (current) {
-          const strip = current.extend()
+        const existingStrip = current?.extend()
+        const competingRoad = shortCatchCrossesRoad(data, roads[1])
+        if (current && existingStrip && !competingRoad && existingStrip.end - current.end >= 48) {
+          const strip = existingStrip
           gradeSite(site, [...roads, strip])
           reserved.set(site, strip)
           continue
         }
         const baselineSlow = roads[1]
         const slowLength = baselineSlow ? baselineSlow.end - baselineSlow.start : 0
-        let best = -Infinity
-        let selected: { site: ArchitecturePlacement; roads: RampRoad[]; strip: NonNullable<ReturnType<typeof fastLanding>> } | undefined
+        let best = existingStrip && current && !competingRoad ? current.score + (existingStrip.end - current.end) / 4 : -Infinity
+        let selected: { site: ArchitecturePlacement; roads: RampRoad[]; strip: RampRoad } | undefined
         const tryFit = (trial: ArchitecturePlacement, penalty: number, requireSlow = false) => {
           const { x, y, z, dirX, dirZ } = trial
           if (!Number.isFinite(scoreApproachRunway(s, data, others, x, y, z, dirX, dirZ, !dry, false))) return
@@ -978,7 +988,8 @@ export const architecturePass: TerrainPass = {
           const slow = planRampRoad(data, s, trial, others, 1, 0, true)
           if (requireSlow && !slow) return
           if (baselineSlow && (!slow || slow.start > baselineSlow.start || slow.end - slow.start < slowLength)) return
-          const trialRoads = slow ? [entry, slow] : [entry]
+          if (shortCatchCrossesRoad(data, slow)) return
+          const trialRoads = slow ? [entry, { ...slow, slopeCatch: competingRoad }] : [entry]
           for (const road of trialRoads) {
             for (let a = road.start; a <= road.end; a += 4) {
               if (reservedRoads.some(r => distanceToRampRoad(size, r, road.ox + road.dx * a, road.oz + road.dz * a) <
@@ -986,9 +997,13 @@ export const architecturePass: TerrainPass = {
             }
           }
           const strip = fitAfterApproach(data, s, trial, others, trialRoads, nearbyRoads)
-          if (strip && strip.score - penalty > best) {
-            best = strip.score - penalty
-            selected = { site: trial, roads: trialRoads, strip }
+          if (strip && strip.score + 20 - penalty > best) {
+            const extended = strip.extend()
+            const score = strip.score + (extended.end - strip.end) / 4 - penalty
+            if (score > best) {
+              best = score
+              selected = { site: trial, roads: trialRoads, strip: extended }
+            }
           }
         }
         const heading = Math.atan2(site.dirZ, site.dirX)
@@ -1014,9 +1029,12 @@ export const architecturePass: TerrainPass = {
         if (selected) {
           Object.assign(site, selected.site)
           plans.set(site, selected.roads)
-          const strip = selected.strip.extend()
+          const strip = selected.strip
           reserved.set(site, strip)
           gradeSite(site, [...selected.roads, strip])
+        } else if (existingStrip) {
+          reserved.set(site, existingStrip)
+          gradeSite(site, [...roads, existingStrip])
         } else {
           gradeSite(site, roads)
         }
