@@ -514,6 +514,9 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler,
   plan: RampRoad & { profile?: (along: number) => number }, beforeWrite?: (index: number) => void): void {
   const { ox, oz, dx, dz, start, end, flatEnd, y0, y1, landing } = plan
   const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
+  // A full-speed buggy can drift across the landing bed. Paint its full graded
+  // width. The existing short landing and approach keep their normal road width.
+  const width = plan.profile ? ROAD_FLAT_HALF * 2 : ROAD_WIDTH
   const profile = plan.profile ?? ((dist: number) => y0 + (y1 - y0) * smoothstep(flatEnd, end, dist))
   const exitBlend = plan.profile ? FAST_RAMP_EXIT_BLEND : RAMP_ROAD_END_BLEND
   const entryBlend = plan.profile ? FAST_RAMP_ENTRY_BLEND : 10
@@ -537,7 +540,10 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler,
       const ends = (1 - smoothstep(end - exitBlend, end, along)) * (landing ? smoothstep(start, start + entryBlend, along) : 1)
       beforeWrite?.(i)
       heights[i] += (profile(along) - heights[i]) * edge * join * ends
-      roadDist[i] = Math.min(roadDist[i], distance)
+      // The common terrain material paints up to ROAD_WIDTH / 2. Return to true
+      // distance over the shoulder so the clearance outside the bed is unchanged.
+      const paintDistance = plan.profile ? distance * (1 - edge * (1 - ROAD_WIDTH / width)) : distance
+      roadDist[i] = Math.min(roadDist[i], paintDistance)
       // The last row and column duplicate the first in Rapier's wrapped heightfield.
       if (row === 0 || col === 0) {
         const copy = (to: number) => {
@@ -555,7 +561,7 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler,
   for (let dist = start; dist <= end; dist += 4) {
     points.push({ x: ox + dx * dist, y: sampler.heightAt(ox + dx * dist, oz + dz * dist), z: oz + dz * dist })
   }
-  data.roads.push({ kind: 'ramp', width: ROAD_WIDTH, closed: false, points, fords: [] })
+  data.roads.push({ kind: 'ramp', width, closed: false, points, fords: [] })
 }
 
 function fastLanding(data: TerrainData, sampler: HeightSampler, site: ArchitecturePlacement,
