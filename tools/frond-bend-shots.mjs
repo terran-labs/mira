@@ -137,6 +137,55 @@ try {
         s.params.set('gfx.quality', 4); s.params.set('weather.storminess', 0)
         window.hideUi()
       })
+      if (name === 'cost') {
+        // What the kelp costs: a still camera on the bed where kelp is densest, at High and at
+        // Medium, with water.kelpDetail at 0 (every kelp plain) and at its default, by turns,
+        // five samples each. On a build without that setting both columns are the same thing.
+        const view = await page.evaluate(() => {
+          const s = window.mira, V = window.V3, all = window.kelp()
+          let best = null
+          for (let i = 0; i < all.length; i += 2) {
+            const k = all[i]
+            let n = 0, sx = 0, sz = 0
+            for (const o of all) if (Math.hypot(o.x - k.x, o.z - k.z) < 70) { n++; sx += o.x; sz += o.z }
+            if (!best || n > best.n) best = { ...k, n, tx: sx / n, tz: sz / n }
+          }
+          if (!best) return null
+          const d = Math.hypot(best.tx - best.x, best.tz - best.z) || 1
+          // Looking through the grove toward its middle, from just above the bed.
+          s.camera.setCinematicPose(new V(best.x, best.y + 2.5, best.z), new V(best.x + (best.tx - best.x) / d * 30, best.y + 4, best.z + (best.tz - best.z) / d * 30), 60)
+          return { kelp: all.length, within70: best.n, at: [best.x, best.y, best.z].map(n => +n.toFixed(1)), hasSetting: !!s.params.get('water.kelpDetail') }
+        })
+        console.log(`cost ${size} view ${JSON.stringify(view)}`)
+        const rows = []
+        if (view) for (const [quality, label] of [[3, 'High'], [2, 'Medium']]) {
+          await page.evaluate((q) => window.mira.params.set('gfx.quality', q), quality)
+          await ticks(page, 360)
+          const samples = { plain: [], full: [] }
+          for (let round = 0; round < 5; round++) for (const [key, metres] of [['plain', 0], ['full', null]]) {
+            await page.evaluate((metres) => {
+              const p = window.mira.params.get('water.kelpDetail')
+              if (p) window.mira.params.set('water.kelpDetail', metres ?? p.def.default)
+            }, metres)
+            await ticks(page, 45)
+            samples[key].push(await page.evaluate(async () => {
+              const f = await window.frameStats(2000), m = window.mira.game.performance
+              let near = 0
+              window.mira.game.scene.traverse(o => { if (o.name === 'seabed-kelp-detail' && o.visible) near += o.geometry.instanceCount })
+              return { ms: f.median, p90: f.p90, triangles: m.triangles, draws: m.drawCalls, kelpInDetail: near }
+            }))
+          }
+          for (const key of ['plain', 'full']) {
+            const ms = samples[key].map(x => x.ms).sort((a, b) => a - b)
+            const row = { size, quality: label, kelp: key, triangles: samples[key].map(x => x.triangles), draws: samples[key].map(x => x.draws), kelpInDetail: samples[key][0].kelpInDetail, frameMsMedian: ms[2], frameMsRange: [ms[0], ms[4]] }
+            rows.push(row)
+            console.log(`cost ${JSON.stringify(row)}`)
+          }
+        }
+        report[name] = { view, rows, errors: errors.slice(0, 8) }
+        await page.close()
+        continue
+      }
       // A scenario is a place (grass or sea) and a view of it: side (the default), top, chase
       // or, for grass, tuft (one plant, close, from the side). `grass-top`, `sea-chase`, ...
       const [place, view = 'side'] = name.split('-')
