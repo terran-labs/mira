@@ -1,17 +1,18 @@
 /**
  * Draws the flora the generator planted (`data.trees`) as instanced low polygon plants.
  *
- * Each species (see SPECIES in forest.ts) has one procedural mesh under 60 triangles with
+ * Each species (see SPECIES in forest.ts) has one procedural mesh with
  * vertex colours, instanced thousands of times. Plants are split into a grid of patches,
  * one InstancedMesh per species present in each patch, so the renderer frustum culls most
  * of them and patches beyond the draw distance are hidden. Colour varies a little per
- * plant. Crystal shards glow so they read at night. Plants have no collision: cars pass
- * through, so nothing can trap or flip a vehicle.
+ * plant. Crystal shards glow so they read at night. Nearby large stems have rounded collision primitives.
  *
  * The world wraps: each patch is drawn at whichever image of it is nearest the camera,
  * like the terrain chunks, so forest continues across the seam.
  */
 import * as THREE from 'three/webgpu'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { nearestImage } from '../../../shared/wrap'
 import { overHorizon } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
@@ -87,22 +88,59 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
 const C = (hex: number) => new THREE.Color(hex)
 const UP = (y0: number, y1: number) => [V(0, y0, 0), V(0, y1, 0)] as const
 
-/** A conifer about 11 m tall: a trunk and three stacked cones. 42 triangles. */
+/** Stem dimensions in unscaled mesh space. Lean is the tip offset along local X. */
+const stems: Record<number, { height: number; radius: number; tip: number; lean: number }> = {
+  [SPECIES.conifer]: { height: 2.6, radius: 0.42, tip: 0.3, lean: 0 },
+  [SPECIES.broadleaf]: { height: 3.4, radius: 0.45, tip: 0.3, lean: 0 },
+  [SPECIES.cactus]: { height: 4.8, radius: 0.42, tip: 0.36, lean: 0 },
+  [SPECIES.palm]: { height: 8.6, radius: 0.36, tip: 0.2, lean: 2.1 },
+  [SPECIES.snag]: { height: 6.2, radius: 0.5, tip: 0.12, lean: 0 },
+}
+
+/** Continuous fluted root flare. Analytic slope keeps lighting continuous across rings. */
+function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
+  const b = new Builder()
+  const { height, radius, tip, lean } = stems[species]
+  const rings = [-0.5, 0, 0.28, 0.65, 1.2, height]
+  const soil = C(0x493b2b)
+  function vertex(y: number, side: number) {
+    const a = side * Math.PI / 6
+    const root = radius * 0.65 * (1 + 0.45 * Math.cos(3 * a)) * Math.exp(-y * 2)
+    const r = radius + (tip - radius) * y / height + root
+    const dr = (tip - radius) / height - 2 * root
+    const da = -radius * 0.65 * 1.35 * Math.sin(3 * a) * Math.exp(-y * 2)
+    const nx = Math.cos(a) + Math.sin(a) * da / r
+    const nz = Math.sin(a) - Math.cos(a) * da / r
+    const normal = V(nx, -dr - lean / height * nx, nz).normalize()
+    b.pos.push(lean * y / height + r * Math.cos(a), y, r * Math.sin(a))
+    b.nor.push(normal.x, normal.y, normal.z)
+    const col = bark.clone().lerp(crown, Math.max(0, y / height)).lerp(soil, Math.min(1, Math.exp(-2 * y)))
+    b.col.push(col.r, col.g, col.b)
+  }
+  for (let row = 1; row < rings.length; row++) {
+    const lo = rings[row - 1], hi = rings[row]
+    for (let i = 0; i < 12; i++) {
+      vertex(lo, i); vertex(hi, i); vertex(hi, i + 1)
+      vertex(lo, i); vertex(hi, i + 1); vertex(lo, i + 1)
+    }
+  }
+  return b
+}
+
+/** A conifer about 11 m tall: a trunk and three stacked cones. */
 function conifer(): THREE.BufferGeometry {
   const bark = C(0x4a3524), low = C(0x1f4a2a), high = C(0x3f7a3c)
-  return new Builder()
-    .tube(...UP(0, 2.6), 0.42, 0.3, 6, bark, bark)
+  return rooted(SPECIES.conifer, bark)
     .tube(...UP(1.8, 6.0), 2.9, 0.5, 6, low, high)
     .tube(...UP(4.6, 8.6), 2.2, 0.35, 6, low, high)
     .tube(...UP(7.4, 11.2), 1.5, 0, 6, low, high)
     .build()
 }
 
-/** A rounder broadleaf tree about 8 m tall: a trunk and a lumpy crown. 46 triangles. */
+/** A rounder broadleaf tree about 8 m tall: a trunk and a lumpy crown. */
 function broadleaf(): THREE.BufferGeometry {
   const bark = C(0x5a4030), low = C(0x3d6b28), mid = C(0x5e8f34), high = C(0x7aa844)
-  return new Builder()
-    .tube(...UP(0, 3.4), 0.45, 0.3, 5, bark, bark)
+  return rooted(SPECIES.broadleaf, bark)
     .tube(...UP(2.6, 4.6), 1.4, 3.3, 6, low, mid)
     .tube(...UP(4.6, 6.6), 3.3, 2.6, 6, mid, mid, 0.5)
     .tube(...UP(6.6, 8.2), 2.6, 0, 6, mid, high, 0.5)
@@ -118,12 +156,11 @@ function bush(): THREE.BufferGeometry {
     .build()
 }
 
-/** A saguaro-like cactus about 5.5 m tall with two arms. 52 triangles. */
+/** A saguaro-like cactus about 5.5 m tall with two arms. */
 function cactus(): THREE.BufferGeometry {
   const base = C(0x3f6a33), top = C(0x6a9a48)
-  return new Builder()
-    .tube(...UP(0, 4.8), 0.42, 0.36, 6, base, top)
-    .tube(V(0, 4.8, 0), V(0, 5.4, 0), 0.36, 0, 6, top, top)
+  return rooted(SPECIES.cactus, base, top)
+    .tube(V(0, 4.8, 0), V(0, 5.4, 0), 0.36, 0, 12, top, top)
     // Right arm: an elbow out, then up.
     .tube(V(0, 1.9, 0), V(1.05, 2.15, 0), 0.26, 0.24, 4, base, base)
     .tube(V(1.05, 2.0, 0), V(1.05, 3.7, 0), 0.24, 0.2, 4, base, top)
@@ -133,13 +170,10 @@ function cactus(): THREE.BufferGeometry {
     .build()
 }
 
-/** A palm about 9 m tall: a leaning trunk and seven drooping fronds. 48 triangles. */
+/** A palm about 9 m tall: a leaning trunk and seven drooping fronds. */
 function palm(): THREE.BufferGeometry {
   const bark = C(0x7a5a3a), barkTop = C(0x9a7a52), leaf = C(0x3f7a2a), leafTip = C(0x8fae3e)
-  const b = new Builder()
-    .tube(V(0, 0, 0), V(0.5, 3.2, 0), 0.36, 0.3, 5, bark, bark)
-    .tube(V(0.5, 3.2, 0), V(1.3, 6.2, 0), 0.3, 0.25, 5, bark, barkTop)
-    .tube(V(1.3, 6.2, 0), V(2.1, 8.6, 0), 0.25, 0.2, 5, barkTop, barkTop)
+  const b = rooted(SPECIES.palm, bark, barkTop)
   const crown = V(2.1, 8.6, 0)
   const FRONDS = 7
   for (let i = 0; i < FRONDS; i++) {
@@ -155,11 +189,10 @@ function palm(): THREE.BufferGeometry {
   return b.build()
 }
 
-/** A charred dead trunk about 6 m tall with two broken branches. 26 triangles. */
+/** A charred dead trunk about 6 m tall with two broken branches. */
 function snag(): THREE.BufferGeometry {
   const char = C(0x1c1714), ash = C(0x4a423c)
-  return new Builder()
-    .tube(...UP(-0.2, 6.2), 0.5, 0.12, 5, char, ash)
+  return rooted(SPECIES.snag, char, ash)
     .tube(V(0, 3.0, 0), V(1.5, 4.4, 0.3), 0.18, 0.05, 4, char, ash)
     .tube(V(0, 4.2, 0), V(-1.1, 5.3, -0.6), 0.14, 0.04, 4, char, ash)
     .build()
@@ -204,12 +237,15 @@ export class Trees implements System {
   private readonly glow = new THREE.MeshStandardNodeMaterial({
     vertexColors: true, roughness: 0.35, metalness: 0, emissive: new THREE.Color(0x19d6c6), emissiveIntensity: 1.6,
   })
+  private readonly capsules = new Map<number, RAPIER.Collider>()
+  private lastX = Infinity
+  private lastZ = Infinity
   private patches: THREE.InstancedMesh[] = []
   private drawDistance = 1600
   /** Plants currently planted. */
   count = 0
 
-  constructor(private readonly scene: THREE.Scene, private readonly sampler: HeightSampler, private readonly camera: THREE.Camera) {
+  constructor(private readonly scene: THREE.Scene, private readonly sampler: HeightSampler, private readonly camera: THREE.Camera, private readonly world: RAPIER.World) {
     this.group.name = 'trees'
     scene.add(this.group)
     this.rebuild()
@@ -285,6 +321,43 @@ export class Trees implements System {
     })
   }
 
+  syncColliders(px: number, pz: number): void {
+    if (Math.hypot(px - this.lastX, pz - this.lastZ) < 12) return
+    this.lastX = px
+    this.lastZ = pz
+    const { trees, size, seed } = this.sampler.data
+    for (let i = 0; i < this.count; i++) {
+      const k = i * TREE_STRIDE
+      const species = trees[k + 4]
+      const stem = stems[species]
+      if (!stem) continue
+      const x = nearestImage(trees[k], px, size), z = nearestImage(trees[k + 2], pz, size)
+      const existing = this.capsules.get(i)
+      if ((x - px) ** 2 + (z - pz) ** 2 > 65 ** 2) {
+        if (existing) {
+          this.world.removeCollider(existing, true)
+          this.capsules.delete(i)
+        }
+        continue
+      }
+      const scale = trees[k + 3], hash = hash2(i, 7, seed)
+      const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) / 255))
+      const angle = (hash & 255) / 255 * Math.PI * 2
+      const axis = V(stem.lean * girth * Math.cos(angle), stem.height * scale, -stem.lean * girth * Math.sin(angle))
+      const center = axis.clone().multiplyScalar(0.5).add(V(x, trees[k + 1] - FOOT_SINK[species] * scale, z))
+      if (existing) {
+        const old = existing.translation()
+        if (Math.abs(old.x - center.x) > 0.01 || Math.abs(old.z - center.z) > 0.01) existing.setTranslation(center)
+      } else {
+        const radius = (stem.radius + stem.tip) * 0.5 * girth
+        const shape = RAPIER.ColliderDesc.capsule(axis.length() / 2 - radius, radius)
+          .setRotation(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), axis.normalize()))
+          .setTranslation(center.x, center.y, center.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+        this.capsules.set(i, this.world.createCollider(shape))
+      }
+    }
+  }
+
   update(): void {
     const c = this.camera.position
     const size = this.sampler.data.size
@@ -307,6 +380,9 @@ export class Trees implements System {
       this.group.remove(p)
       p.dispose()
     }
+    for (const collider of this.capsules.values()) this.world.removeCollider(collider, true)
+    this.capsules.clear()
+    this.lastX = this.lastZ = Infinity
     this.patches = []
     this.count = 0
   }
