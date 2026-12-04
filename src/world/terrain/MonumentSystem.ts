@@ -20,6 +20,8 @@ import { MONUMENT_ACCENT_HEX, type MonumentCollider, buildMonumentShape, clampMo
 import { type ArchitecturePlacement, worldArchitecture } from './architectureLayout'
 import { architectureFinish, structureDetail, structureInlay, structurePolish } from './architectureFinish'
 import { buildArchitectureShape } from './architectureShapes'
+import { landmarkResonance, stepResonance } from './landmarkResonance'
+import { landmarkAnswer } from '../../audio/params'
 
 interface PlacedCollider {
   collider: RAPIER.Collider
@@ -67,6 +69,9 @@ export class Monument implements System {
   private readonly clock = uniform(0)
   private readonly effect = uniform(1)
   private readonly fxColor = uniform(new THREE.Color(0x48e8d8))
+  /** The biome's accent before the landmark's answer brightens it (landmarkResonance.ts). */
+  private readonly accent = new THREE.Color(0x48e8d8)
+  private readonly lastCamera = { x: 0, y: 0, z: 0, set: false }
   // Where the motes play (#225): 0 a column rising over the courtyard, 1 inside a ring's
   // opening, given by its centre, the two unit vectors of its plane, its normal and its radius,
   // all in the landmark's group. Uniforms, so a change of design builds no shader.
@@ -270,6 +275,8 @@ export class Monument implements System {
     this.colTileX = NaN
     this.colTileZ = NaN
     this.placement = null
+    landmarkResonance.active = false
+    landmarkResonance.swell = 0
   }
 
   rebuild(): void {
@@ -290,7 +297,8 @@ export class Monument implements System {
     this.finish.value.set(finish.polish, finish.courseHeight, finish.rake, finish.patina)
     this.archLamp.value.setHex(finish.lamp)
     const accentKind = m ? m.kind : (archs[0]?.look ?? 0)
-    this.fxColor.value.setHex(MONUMENT_ACCENT_HEX[accentKind] ?? 0x48e8d8)
+    this.accent.setHex(MONUMENT_ACCENT_HEX[accentKind] ?? 0x48e8d8)
+    this.fxColor.value.copy(this.accent)
 
     const yAxis = new THREE.Vector3(0, 1, 0)
     const yawQ = new THREE.Quaternion()
@@ -357,6 +365,11 @@ export class Monument implements System {
       }
       this.colTileX = m.x
       this.colTileZ = m.z
+      // The landmark's voice and answer (landmarkResonance.ts): its core sits at vehicle height
+      // in the courtyard, where a car passing through it is.
+      const r = landmarkResonance
+      r.active = true; r.kind = m.kind; r.seed = m.seed; r.radius = m.radius
+      r.x = m.x; r.y = m.y + 4 * m.scale; r.z = m.z
     } else {
       this.mainGroup.visible = false
     }
@@ -487,6 +500,24 @@ export class Monument implements System {
     this.effect.value = eff
     if (this.fxMesh) this.fxMesh.visible = eff > 0.01
     this.place()
+    this.answer(dt, eff)
+  }
+
+  /**
+   * Step the landmark's answer from the camera (a chase camera rides with the vehicle, so its
+   * speed is the vehicle's) and let the inlay light brighten with the same swell the voice
+   * sings (src/audio/landmarkVoice.ts). Its slow breath is the shader's own, which the voice
+   * follows. Nothing is allocated and no shader is built.
+   */
+  private answer(dt: number, eff: number): void {
+    const r = landmarkResonance, cam = this.camera?.position
+    r.effect = eff
+    if (!cam || !this.placement) return
+    r.x = this.mainGroup.position.x; r.z = this.mainGroup.position.z
+    stepResonance(r, dt, cam.x, cam.y, cam.z, this.lastCamera)
+    r.clock = this.clock.value
+    const lift = r.swell * Math.max(0, Math.min(2, landmarkAnswer.value)) * Math.min(1, eff) * 0.9
+    this.fxColor.value.copy(this.accent).multiplyScalar(1 + lift)
   }
 
   dispose(): void {

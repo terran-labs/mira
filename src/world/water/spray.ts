@@ -2,9 +2,10 @@ import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, mix, mx_fractal_noise_float, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { defineParam, params, worldGravity } from '../../../shared/params'
 import { paletteFor } from '../terrain/palettes'
+import { windDrift } from '../weather/wind'
 import { graphicsLevel } from '../../core/quality'
 import { applyCurve } from '../curve'
-import type { Ripples } from './ripples'
+import { waterWakeLook, type Ripples } from './ripples'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import { SpraySim, sprayCapacity, type SprayWater, type WakeShape } from './spraySim'
 export const waterSpray=defineParam<boolean>({id:'water.spray',label:'Spray and wakes',group:'Water',scope:'client',default:true})
@@ -40,6 +41,7 @@ export const waterRippleEffects=defineParam({id:'water.rippleEffects',label:'Rip
 export const waterWakeRippleWidth=defineParam({id:'water.wakeRippleWidth',label:'Ripples: wake width (m)',group:'Water',scope:'client',default:1.6,min:.5,max:6,step:.1})
 /** A vehicle leaving the water going up (spraySim.ts exitSplash): its size, the Zorb breach's factor on it, and how much each metre it was under adds. */
 export const waterSplashExit=defineParam({id:'water.splash.exit',label:'Exit splash size',group:'Water',scope:'client',default:1,min:0,max:3,step:.05})
+export const waterSplashTreatment = defineParam({ id: 'water.splash.treatment', label: 'Breach: original / crown / runoff / bloom', group: 'Water', scope: 'client', default: 0, min: 0, max: 3, step: 1 })
 export const waterSplashZorbBreach=defineParam({id:'water.splash.zorbBreach',label:'Zorb breach size',group:'Water',scope:'client',default:1,min:0,max:3,step:.05})
 /** How deep (m) a Zorb's top must have gone for its breach to be full size: shallower is smaller. */
 export const waterSplashZorbBreachDepth=defineParam({id:'water.splash.zorbBreachDepth',label:'Zorb breach full-size depth (m)',group:'Water',scope:'client',default:8,min:1,max:30,step:.5})
@@ -234,7 +236,26 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
       const centreHole = smoothstep(.08, .55, rr.add(age.mul(.35)))
       const boilWeb = smoothstep(age.mul(.42).add(.26), age.mul(.42).add(.56), flecks.mul(.55).add(lace.mul(.55)))
       const collarFoam = boilEdge.mul(boilWeb.max(float(1).sub(smoothstep(0, .28, age)).mul(.35))).mul(mix(float(1), centreHole, smoothstep(.15, .75, age))).mul(.72)
-      const ringAlpha = select(collar, collarFoam, select(ripplet, patch, ringFoam.add(inside))).mul(float(1).sub(smoothstep(.92, 1, q.length()))).mul(fade)
+      const opacity = select(collar, collarFoam, select(ripplet, patch, ringFoam.add(inside))).toVar()
+      If(B.w.lessThan(0), () => {
+        // Sample in the expanding ring coordinates so each fragment keeps its shape.
+        // Broad eddies bend the contact line; smaller ones tear and disperse the foam.
+        const eddy = around.sub(.5)
+        const tear = mx_fractal_noise_float(vec3(q.mul(3.1), A.x.sub(A.z).mul(.17)), octaves, 2, .5)
+        const radius = eddy.mul(.58).add(tear.mul(.11)).add(.75)
+        const offset = q.length().sub(radius)
+        const density = flecks.mul(.62).add(around.mul(.38))
+        const erosion = age.mul(.31).add(.36)
+        const tuft = smoothstep(erosion, erosion.add(.20), density)
+        const width = tuft.mul(.043).add(.012).mul(float(1).sub(age.mul(.55)))
+        const crest = float(1).sub(smoothstep(width.mul(.12), width, offset.abs()))
+        // Small torn strands separate in either direction as the rest disappears.
+        const drift = tear.mul(.26).mul(age.add(.5)).add(eddy.mul(.15))
+        const strand = float(1).sub(smoothstep(.003, .026, offset.sub(drift).abs()))
+          .mul(smoothstep(.12, .40, tear.abs())).mul(.48)
+        opacity.assign(crest.max(strand).mul(tuft).mul(flecks.mul(.65).add(.24)))
+      })
+      const ringAlpha = opacity.mul(float(1).sub(smoothstep(.92, 1, q.length()))).mul(fade)
       out.assign(vec2(ringAlpha.clamp(0, 1), ringFoam.mul(.12).add(1)))
     }).Else(() => {
       // Along the strip in metres, across it in its own proportions: patches spread as it widens.
@@ -246,7 +267,8 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
       // Young foam is a blanket; with age it opens into patches over clear water, which thin until the last pieces go.
       const open = age.mul(.85).add(.08)
       const patches = smoothstep(open.sub(.13), open.add(.13), patchy.mul(.62).add(lace.mul(.5)))
-      const stripAlpha = profile.mul(patches.max(blanket.mul(.85))).mul(fade)
+      const torn = smoothstep(.47, .68, patchy.mul(.65).add(lace.mul(.4)).sub(age.mul(.18)))
+      const stripAlpha = profile.mul(select(kindLength.greaterThan(3.5), torn, patches.max(blanket.mul(.85)))).mul(fade)
       out.assign(vec2(stripAlpha.clamp(0, 1), float(1)))
     })
     return out
@@ -286,8 +308,8 @@ export function vehicleRipples(ripples: Ripples, position: T.Vector3, velocity: 
     const fx = velocity.x / speed, fz = velocity.z / speed, push = Math.min(.42, .05 + speed * .022) * Math.min(1, .4 + sub * 1.5) * k * frame
     // Bow and stern: a ball's patch is short, a hull about its length.
     const half = ball ? Math.max(.4, ball * .35) : 1.3, width = ball ? Math.max(.8, ball * .9) : waterWakeRippleWidth.value
-    ripples.disturb(x + fx * half, z + fz * half, width, push)
-    ripples.disturb(x - fx * half, z - fz * half, width * 1.15, -push * .85)
+    ripples.disturb(x + fx * half, z + fz * half, width, push, true)
+    ripples.disturb(x - fx * half, z - fz * half, width * 1.15, -push * .85, true)
   }
   // Air pressing on the water (a cushion, a downwash) dents a wider patch of it, even at rest.
   const near = shape?.air && sub <= 0 ? Math.max(0, Math.min(1, shape.near ?? 0)) : 0
@@ -325,6 +347,7 @@ export class Spray {
     // Lava drops sink into the crust: no ripplets where they land.
     const cap = { ...sprayCapacity(tier), ...(this.liquid === 'lava' ? { ripplets: 0 } : {}) }
     this.sim = new SpraySim(cap, this.water); this.tier = tier; this.packed = -1
+    if (this.liquid === 'water') this.sim.windAt = windDrift
     const d = batch(cap.droplets, ['sprayA', 'sprayB', 'sprayC'])
     const lava = this.liquid === 'lava'
     const segments = cap.vehicles * 3 * cap.points + cap.rings + cap.ripplets
@@ -347,17 +370,18 @@ export class Spray {
       for (const mesh of [dropMesh, foamMesh]) {
         mesh.frustumCulled = false; applyCurve(mesh.material); registerAcrossWater(mesh, 'above'); this.scene.add(mesh)
         // Pack at most once per change, after this frame's emissions, just before the draw.
-        mesh.onBeforeRender = () => this.pack()
+        mesh.onBeforeRender = (_renderer, _scene, camera) => this.pack(camera)
       }
     }
     this.drops = { mesh: dropMesh, a: d.attributes[0].array as Float32Array, b: d.attributes[1].array as Float32Array, c: d.attributes[2].array as Float32Array, attributes: d.attributes }
     this.foam = { mesh: foamMesh, arrays: f.attributes.map(x => x.array as Float32Array), attributes: f.attributes }
   }
-  private pack() {
+  private readonly viewDirection = new T.Vector3()
+  private pack(camera: T.Camera) {
     const sim = this.sim, drops = this.drops, foam = this.foam
     if (!sim || !drops || !foam || this.packed === sim.version) return
     this.packed = sim.version
-    const n = sim.packDroplets(drops.a, drops.b, drops.c)
+    const n = sim.packDroplets(drops.a, drops.b, drops.c, sim.treatment ? camera.getWorldDirection(this.viewDirection) : undefined)
     drops.mesh.geometry.instanceCount = n
     for (const a of drops.attributes) { a.clearUpdateRanges(); if (n) { a.addUpdateRange(0, n * 4); a.needsUpdate = true } }
     const [A, B, S, L] = foam.arrays
@@ -403,9 +427,13 @@ export class Spray {
     this.sim!.wakeStrength = waterWakeStrength.value; this.sim!.wakeWidth = waterWakeWidth.value; this.sim!.bowSwell = waterBowSwell.value; this.sim!.gravity = worldGravity.value; this.sim!.foamWidth = waterWakeFoamWidth.value; this.sim!.foamLife = waterWakeFoamLife.value; this.sim!.trailStrength = waterWakeFoam.value
     this.sim!.exitScale = waterSplashExit.value; this.sim!.zorbBreach = waterSplashZorbBreach.value; this.sim!.zorbBreachDepth = waterSplashZorbBreachDepth.value; this.sim!.depthGain = waterSplashDepthGain.value
     const exitsBefore = this.sim!.exits
+    this.sim!.treatment = this.liquid === 'water' ? waterSplashTreatment.value : 0
+    this.sim!.restrainedWake = this.liquid === 'water' && waterWakeLook.value === 1
     const entering = this.sim!.vehicle(id, position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, submergedFraction, dt, waterSprayScale.value * (this.liquid === 'lava' ? .7 : 1), shape, touchdown)
     if (this.liquid === 'lava') return entering
-    vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, entering ? this.sim!.lastSplash : -1, this.sim!.exits > exitsBefore)
+    // The opt-in breach already places lace at the contact line. A full-width exit
+    // mound and bow/stern dipole here turn its reflected sky into a solid white patch.
+    if (!this.sim!.breachReplacesWake) vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, entering ? this.sim!.lastSplash : -1, this.sim!.exits > exitsBefore)
     return entering
   }
   /**

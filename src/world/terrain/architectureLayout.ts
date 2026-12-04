@@ -25,6 +25,11 @@ export const worldArchitecture = defineParam({
   default: true as boolean,
 })
 
+/** Furthest distance ahead of a launch ramp that may belong to its landing strip. */
+export const RAMP_LANDING_LIMIT = 100
+/** Longitudinal blend back into the natural ground at the far end of a ramp road. */
+export const RAMP_ROAD_END_BLEND = 10
+
 export type ArchitectureKind =
   | 'launch-ramp'
   | 'spine-ramp'
@@ -459,7 +464,7 @@ function planRampRoad(data: TerrainData, sampler: HeightSampler, site: Architect
   const ox = site.x + site.dirZ * lane, oz = site.z - site.dirX * lane
   const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
   const inner = landing ? 32 : 12
-  const limit = landing ? 100 : 80
+  const limit = landing ? RAMP_LANDING_LIMIT : 80
   const piers = (data.arches ?? []).flatMap(arch => archPierPositions(arch).map(p => ({ ...p, radius: arch.pierRadius })))
   const clear = (dist: number) => {
     const x = ox + dx * dist, z = oz + dz * dist
@@ -511,7 +516,7 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNulla
       if (!data.settings.dry && heights[i] < 1) continue
       const edge = 1 - smoothstep(ROAD_FLAT_HALF, reach, distance)
       const join = smoothstep(ROAD_FLAT_HALF, reach, roadDist[i])
-      const ends = (1 - smoothstep(end - 10, end, along)) * (landing ? smoothstep(start, start + 10, along) : 1)
+      const ends = (1 - smoothstep(end - RAMP_ROAD_END_BLEND, end, along)) * (landing ? smoothstep(start, start + 10, along) : 1)
       heights[i] += (profile(along) - heights[i]) * edge * join * ends
       roadDist[i] = Math.min(roadDist[i], distance)
       // The last row and column duplicate the first in Rapier's wrapped heightfield.

@@ -11,6 +11,8 @@
  */
 import { architectureColours } from './architectureFinish'
 import type { ArchitectureKind, ArchitecturePlacement } from './architectureLayout'
+import { launchRampProfile } from './launchRampProfile'
+import { rng } from './noise'
 import {
   anchorY, BAR_CHAMFERS, bar, collarY, type Colours, dice, type Frame, type GroundFn, level, mixc, mitred,
   type MonumentShape, type Paint, type PaintFn, polygon, type Profile, ShapeBuilder, type V3,
@@ -227,27 +229,8 @@ function addBeaconPylon(
 
 /** 1. Angular multi-stage monolithic launch ramp soaring to a cantilevered lip with beacon towers. */
 function buildLaunchRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number): void {
-  const d = dice(seed)
-  const halfW = d.f(5.8, 6.6)
-  const endZ = d.f(15.5, 17.5)
-  const startZ = -endZ
-  const entryGround = Math.min(ground(-halfW, startZ), ground(0, startZ), ground(halfW, startZ))
-  const apexGround = Math.max(ground(-halfW, endZ), ground(0, endZ), ground(halfW, endZ))
-  const riseBase = d.f(8.2, 10.6)
-  const rawTop = Math.max(riseBase, apexGround + 6.4)
-  const totalRise = rawTop - (entryGround - 0.55)
-  const zs = [
-    startZ,
-    startZ + (endZ - startZ) * 0.21,
-    startZ + (endZ - startZ) * 0.47,
-    startZ + (endZ - startZ) * 0.74,
-    endZ,
-  ]
-  const fracs = [0, 0.08, 0.25, 0.56, 1.0]
-  const samples: RampSample[] = zs.map((z, idx) => ({
-    z,
-    y: (entryGround - 0.55) + totalRise * fracs[idx],
-  }))
+  const next = rng(seed)
+  const { halfW, endZ, samples } = launchRampProfile(ground, next)
 
   addRampDeck(b, C, ground, samples, 0, halfW, 1.7, {
     curbStartIdx: 1,
@@ -257,7 +240,7 @@ function buildLaunchRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: nu
   })
 
   // Twin flanking angled monolith buttress ribs near the elevated prow + beacon spires clear of the deck.
-  const ribH = samples[samples.length - 1].y + d.f(7.5, 11.0)
+  const ribH = samples[samples.length - 1].y + (7.5 + (11.0 - 7.5) * next())
   for (const side of [-1, 1]) {
     addBeaconPylon(b, C, ground, side * (halfW + 2.05), endZ - 2.6, ribH, 1.35, 2.35, side < 0 ? 'right' : 'left')
     // Raked diagonal side fin bracing the high prow into the terrain
