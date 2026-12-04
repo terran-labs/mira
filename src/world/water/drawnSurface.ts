@@ -73,15 +73,51 @@ export function undersideHaze(): N {
   return mix(byPath, float(1), lensBlend)
 }
 /**
- * The waterline in pixels at an 800 px tall view, scaled with the view's height. The meniscus is a
- * thin crisp line on the computed curve; the medium is feathered across FEATHER_PX either side of
- * it. The computed curve and the edge the mesh draws agree to a few millimetres at the lens, which
- * is several pixels there (a pixel is a fraction of a millimetre of the near plane): feathered, that
- * reads as the soft wet film a real lens has at the waterline, never as a hard sliver of the wrong
- * medium. tools/waterline-agreement.mjs takes its bound from FEATHER_PX.
+ * The waterline in pixels at an 800 px tall view, scaled with the view's height. The medium is
+ * feathered across FEATHER_PX either side of the computed curve. The computed curve and the edge the
+ * mesh draws agree to a few millimetres at the lens, which is several pixels there (a pixel is a
+ * fraction of a millimetre of the near plane): feathered, that reads as the soft wet film a real
+ * lens has at the waterline, never as a hard sliver of the wrong medium.
+ * tools/waterline-agreement.mjs takes its bound from FEATHER_PX.
  */
-export const MENISCUS_PX = 1.2
 export const FEATHER_PX = 12
+/**
+ * The meniscus (issue 278): the film of liquid that clings to the lens where the surface crosses
+ * it. The owner, on v26.12.414 at night: the cut line was "a giant glowing white line"; make it
+ * much more subtle, perhaps a several-pixel blur. It was a 1.2 px line of unlit HDR white, which
+ * the glow pass spread into a bar. The bright dashes along it were the sea's own underside: in the
+ * feather round the line, wherever the lens was a hair under the drawn sea, the underside showed in
+ * Snell's window, sky colour, in slabs with hard ends (tools/waterline-meniscus-frames.mjs).
+ *
+ * Now a band with no bright colour of its own. The sheet on the lens (waterline.ts) draws it in
+ * the liquid's own colour, which follows daylight, over the whole feather and easing out above it,
+ * so the water seems to climb the glass a little; and the post chain softens and bends the picture
+ * under it as a film of water on glass does (PostChain.ts).
+ * Widths are pixels at REFERENCE_HEIGHT.
+ */
+export const waterMeniscusWidth = defineParam<number>({
+  id: 'water.meniscusWidth', label: 'Waterline film soft edge (px)', group: 'Water', scope: 'client',
+  default: 10, min: 2, max: 16, step: 0.5,
+})
+export const waterMeniscusBlur = defineParam<number>({
+  id: 'water.meniscusBlur', label: 'Waterline film blur (px)', group: 'Water', scope: 'client',
+  default: 5, min: 0, max: 12, step: 0.5,
+})
+export const waterMeniscusOpacity = defineParam<number>({
+  id: 'water.meniscusOpacity', label: 'Waterline film shade', group: 'Water', scope: 'client',
+  default: 1, min: 0, max: 1, step: 0.05,
+})
+/**
+ * The fragment early-out's band is padded by this much: the widest the film may be set, times how
+ * far it reaches under the line (FILM_UNDER).
+ */
+const BAND_PAD_PX = 48
+/** How far the film's edge eases out up the glass, pixels at REFERENCE_HEIGHT. */
+export const meniscusWidthNode = uniform(10).setGroup(renderGroup).onRenderUpdate(() => Math.max(0.5, waterMeniscusWidth.value))
+/** How strongly the sheet shades the film, 0..1. */
+export const meniscusOpacityNode = uniform(1).setGroup(renderGroup).onRenderUpdate(() => waterMeniscusOpacity.value)
+/** A signed distance from the line that is clear of any film, for pixels outside the band. */
+const FAR_PX = 1e4
 /** Pixels of the view's height the widths above are given for. */
 export const REFERENCE_HEIGHT = 800
 
@@ -245,7 +281,7 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
     minH = seaLvl - 2
     maxH = seaLvl + 2
   }
-  const pad = 2 * nearDist * tanHalf * (FEATHER_PX / REFERENCE_HEIGHT) + 0.02
+  const pad = 2 * nearDist * tanHalf * (BAND_PAD_PX / REFERENCE_HEIGHT) + 0.02
   bandMinVal = minH - pad
   bandMaxVal = maxH + pad
 }
@@ -288,7 +324,7 @@ export function setLensPlane(on: boolean, liquid: 'water' | 'lava' | null = null
     planeState.x = x; planeState.z = z; planeState.height = height; planeState.slopeX = slopeX; planeState.slopeZ = slopeZ
     // The plane's span across the near plane, padded by the feather, for the fragment early-out.
     const span = (Math.abs(slopeX) + Math.abs(slopeZ)) * reach + 0.02
-    const pad = reach * 2 * (FEATHER_PX / REFERENCE_HEIGHT)
+    const pad = reach * 2 * (BAND_PAD_PX / REFERENCE_HEIGHT)
     bandMinVal = height - span - pad
     bandMaxVal = height + span + pad
   } else if (was) {
@@ -521,22 +557,63 @@ const seaUnderAtLens = Fn(() => {
 })()
 
 /**
- * Crisp meniscus weight on the waterline curve (width `px` at REFERENCE_HEIGHT), skipping
- * `drawnSeaHeight` outside `[bandMin, bandMax]`.
+ * Signed distance of this pixel from the waterline on the lens, in pixels at REFERENCE_HEIGHT:
+ * positive on the air side. FAR_PX away from a surface and outside `[bandMin, bandMax]`, where
+ * `drawnSeaHeight` is skipped. For the sheet on the lens (a scene fragment).
  */
-export function seaMeniscus(px: number = MENISCUS_PX): N {
+export function lensSurfacePx(): N {
   return Fn(() => {
-    const line = float(0).toVar()
+    const px = float(FAR_PX).toVar()
     If(lensNearSea.greaterThan(0.5), () => {
       const p = nearPlanePoint()
       If(p.y.greaterThanEqual(bandMin).and(p.y.lessThanEqual(bandMax)), () => {
-        const h = heightAbove(p)
-        const width = nearPixelHeight(px).max(1e-6)
-        line.assign(float(1).sub(smoothstep(float(0), width, abs(h))))
+        px.assign(heightAbove(p).div(nearPixelHeight(1).max(1e-9)))
       })
     })
-    return line
+    return px
   })()
+}
+
+/**
+ * The same signed distance in a post pass at screen position `at` (the post quad's uv), from the
+ * scene camera's inverse projection and world matrix, as screenMedium reads them.
+ */
+export function screenSurfacePx(at: N, projInv: N, camWorld: N): N {
+  return Fn(() => {
+    const px = float(FAR_PX).toVar()
+    If(postNear.greaterThan(0.5), () => {
+      const v = getViewPosition(at, float(0.5), projInv)
+      const atNear = v.mul(postNearDistance.div(v.z.negate().max(1e-6)))
+      const p = camWorld.mul(vec4(atNear, 1)).xyz
+      If(p.y.greaterThanEqual(bandMin).and(p.y.lessThanEqual(bandMax)), () => {
+        const pixel = postNearDistance.mul(2).mul(projInv.element(1).element(1).abs()).div(REFERENCE_HEIGHT).max(1e-9)
+        px.assign(heightAbove(p).div(pixel))
+      })
+    })
+    return px
+  })()
+}
+
+/**
+ * The film's profile across the line, for signed distance `px` (positive in air) and width
+ * `width`, both in pixels, with no step anywhere. `shade` is the film itself. It is whole across
+ * the feather (FEATHER_PX above the line), then eases to nothing over one width up the glass: the
+ * feather is where the computed line and the drawn sea may disagree, and there the sea's underside
+ * was drawn a hair from the lens in Snell's window, sky colour in slabs along the line. The film
+ * is what a lens has there instead. On the water side it thins from the line to nothing over
+ * FILM_UNDER widths: the liquid's colour over the liquid, a soft shade under the line and not a
+ * flat stripe (held whole there, it read as a painted band by day). `sheen` is the faint lit lip
+ * where the film's edge curls up the glass, 0 below it and beyond it.
+ */
+export const FILM_UNDER = 2.5
+export function meniscusProfile(px: N, width: N): { shade: N; sheen: N } {
+  const w = width.max(1e-3)
+  const over = px.sub(FEATHER_PX).div(w)
+  const up = float(1).sub(smoothstep(0, 1, over))
+  const down = float(1).sub(smoothstep(0, FILM_UNDER, px.negate().div(w)))
+  const shade = select(px.greaterThan(0), up, down)
+  const sheen = smoothstep(0.05, 0.3, over).mul(float(1).sub(smoothstep(0.3, 0.95, over)))
+  return { shade, sheen }
 }
 
 /**

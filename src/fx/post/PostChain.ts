@@ -61,7 +61,7 @@ import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/s
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
-import { lensCoverNow, screenMedium } from '../../world/water/drawnSurface'
+import { REFERENCE_HEIGHT, lensCoverNow, meniscusProfile, screenMedium, screenSurfacePx, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
 import { motionBlurred } from './motion'
 import { params, type Param, type ParamValue } from '../../../shared/params'
@@ -74,6 +74,13 @@ import * as P from './params'
 
 type N = any // TSL node
 
+/**
+ * The waterline film's blur: (offset as a share of water.meniscusBlur, weight) for the centre tap
+ * and each mirrored pair, a 5 tap Gaussian whose weights sum to 1.
+ */
+const MENISCUS_TAPS: readonly (readonly [number, number])[] = [[0, 0.3], [0.5, 0.23], [1, 0.12]]
+/** How far the film bends a sight line toward the line at mid band, as a share of the blur reach. */
+const MENISCUS_BEND = 0.8
 /** Brightest exposed value a pixel may feed into glow or shafts, as a multiple of the glow threshold. */
 export const HOT_CLAMP = 2
 /** Brightest exposed value the lens flare takes from the sun. */
@@ -298,6 +305,14 @@ export class PostChain {
     focusFar: uniform(42),
     /** Metres of water above the lens, where a rising sight line leaves the water. */
     focusDepth: uniform(0),
+    /**
+     * The film at the waterline (water.meniscusBlur, water.meniscusWidth), pixels at
+     * REFERENCE_HEIGHT: (blur reach, soft edge). The reach is 0 unless the lens is split by a
+     * surface this frame, and then the composite's branch is one uniform compare.
+     */
+    meniscus: uniform(new THREE.Vector2(0, 10)),
+    /** Screen direction (uv, y down) in which height above the surface grows: across the line. */
+    meniscusAcross: uniform(new THREE.Vector2(0, -1)),
     /** The watched vehicle in the camera's space, and its guard radius (0 with none). */
     focusSubject: uniform(new THREE.Vector4(0, 0, -1, 0)),
     motionNear: uniform(14),
@@ -535,6 +550,15 @@ export class PostChain {
     u.focusNear.value = P.postUnderwaterFocusNear.value
     u.focusFar.value = Math.max(P.postUnderwaterFocusFar.value, P.postUnderwaterFocusNear.value + 1)
     u.focusDepth.value = Math.max(0, lens?.depth ?? 0)
+    // The film at the waterline: only while the near plane is cut by a surface.
+    ;(u.meniscus.value as THREE.Vector2).set(effects && cover === 'split' ? waterMeniscusBlur.value : 0, Math.max(0.5, waterMeniscusWidth.value))
+    if (u.meniscus.value.x > 0) {
+      // World up along the camera's right and up axes; uv's y runs down the screen.
+      const e = camera.matrixWorld.elements, across = u.meniscusAcross.value as THREE.Vector2
+      across.set(e[1], -e[5])
+      if (across.lengthSq() > 1e-6) across.normalize()
+      else across.set(0, -1)
+    }
     const subject = focusAmount > 0.001 ? this.focusSubject?.() ?? null : null
     const guard = u.focusSubject.value as THREE.Vector4
     if (subject) {
@@ -1109,6 +1133,36 @@ export class PostChain {
           const wet = screenMedium(at, u.projInv, u.camWorld, float(1))
           const share = smoothstep(0, FOCUS_FULL, softnessHere(at)).mul(min(u.focus, 1)).mul(wet)
           c.assign(mix(c, focusTex.sample(at).rgb, share))
+        })
+        return c
+      })()
+    }
+
+    if (drawsEffects(tier)) {
+      // The film at the waterline (issue 278). Where a surface crosses the lens a film of liquid
+      // clings to the glass: a wedge a few pixels wide that smears what is seen through it and
+      // bends it toward the line. So the air and the water meet in a soft band, not a cut. Five
+      // taps across the line inside the band; elsewhere, and always away from a surface, nothing.
+      const sharp = hdr
+      hdr = Fn(() => {
+        const c = vec3(sharp).toVar()
+        If(u.meniscus.x.greaterThan(0.01), () => {
+          const at = uv()
+          const px = screenSurfacePx(at, u.projInv, u.camWorld)
+          const film = meniscusProfile(px, u.meniscus.y).shade
+          If(film.greaterThan(0.004), () => {
+            // One pixel of REFERENCE_HEIGHT across the line, in uv.
+            const pixel = u.meniscusAcross.mul(vec2(float(1).div(u.aspect), 1)).div(REFERENCE_HEIGHT)
+            // The wedge magnifies: each side reads from nearer the line, most at mid band.
+            const bend = px.div(u.meniscus.y).mul(film).mul(u.meniscus.x).mul(-MENISCUS_BEND)
+            const centre = at.add(pixel.mul(bend))
+            const sum = color.sample(centre).rgb.mul(MENISCUS_TAPS[0][1]).toVar()
+            for (const [offset, weight] of MENISCUS_TAPS.slice(1)) {
+              const reach = pixel.mul(u.meniscus.x.mul(offset))
+              sum.addAssign(color.sample(centre.add(reach)).rgb.add(color.sample(centre.sub(reach)).rgb).mul(weight))
+            }
+            c.assign(mix(c, sum, film))
+          })
         })
         return c
       })()
