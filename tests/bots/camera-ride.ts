@@ -31,6 +31,7 @@ export function ride(seed: string, seconds: number, kind = 0) {
   const surface = (x: number, z: number) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity)
   const forward = new Vector3(), last = new Vector3(), corner = new Vector3(), q = new Quaternion(), toCar = new Vector3()
   let maxKick = 0, lagSum = 0, lagFrames = 0, frames = 0, minClear = Infinity, clipped = 0, hidden = 0, sumJerk = 0, maxTurn = 0, lastTurn = 0, lastY = NaN, lastVy = 0, sumLift = 0, maxPop = 0, lastDistance = NaN
+  let maxVerticalStep = 0, reversals = 0
   const turns: number[] = []
   for (let i = 0; i < seconds / DT; i++) {
     mind.step(DT, buggy.input); buggy.fixedUpdate(DT); world.step(); buggy.postPhysics(DT); buggy.update(DT, 1)
@@ -67,6 +68,8 @@ export function ride(seed: string, seconds: number, kind = 0) {
     if (pace > 5) { const flat = Math.hypot(forward.x, forward.z) || 1; lagSum += Math.acos(Math.max(-1, Math.min(1, (forward.x * bv.x + forward.z * bv.z) / (flat * pace)))) * 180 / Math.PI; lagFrames++ }
     // How steadily it rises and falls.
     const vy = (c.y - lastY) / DT
+    maxVerticalStep = Math.max(maxVerticalStep, Math.abs(c.y - lastY))
+    if (vy * lastVy < 0) reversals++
     sumLift += ((vy - lastVy) / DT) ** 2; lastVy = vy; lastY = c.y
     const distance = c.distanceTo(buggy.object.position)
     if (Number.isFinite(lastDistance)) maxPop = Math.max(maxPop, Math.abs(distance - lastDistance))
@@ -78,6 +81,7 @@ export function ride(seed: string, seconds: number, kind = 0) {
   return {
     /** Mean angle between the view and the direction of travel above 5 m/s, degrees. */
     lag: lagSum / Math.max(1, lagFrames),
+    maxVerticalStep, reversalsPerSecond: reversals / (frames * DT),
     minClear, clippedShare: clipped / frames, hiddenShare: hidden / frames,
     turnP50: turns[Math.floor(turns.length * 0.5)], turnP99: turns[Math.floor(turns.length * 0.99)], maxTurn,
     /** Largest change in turn rate between two frames, degrees per second: a twitch. */
