@@ -336,7 +336,7 @@ export class PlayerPanel {
       forAll.disabled = !mod.ok
       pair.append(forMe, forAll)
       line.append(pair,
-        Object.assign(document.createElement('p'), { className: 'pp-why', textContent: 'For me hides their chat on your screen only.' }),
+        Object.assign(document.createElement('p'), { className: 'pp-why', textContent: 'For me hides their messages and silences their voice for you.' }),
         Object.assign(document.createElement('p'), { className: 'pp-why', textContent: mod.ok ? 'For everyone silences their chat for the whole world.' : moderationWords(mod.reason, 'mute') }))
       el.append(line)
     }

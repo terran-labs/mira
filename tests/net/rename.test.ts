@@ -4,6 +4,7 @@
  * else about the player.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
+import { MASKED_WORDS } from '../../shared/chat'
 import { type Peer, Room } from '../../server/room'
 import { PROTOCOL_VERSION, RENAME_INTERVAL_MS, type PlayerInfo, type ServerMessage } from '../../shared/protocol'
 
@@ -97,4 +98,16 @@ describe('rename in play', () => {
     expect(Object.keys(msg).sort()).toEqual(['player', 'type'])
     expect(Object.keys(msg.player).sort()).toEqual(Object.keys(b.peer.last('welcome')!.players.find(p => p.id === b.id)!).sort())
   })
+})
+
+it('keeps chat-filtered names out of welcomes, joins and rename broadcasts', () => {
+  const viewer = join('Observer')
+  const blocked = MASKED_WORDS[0]
+  const sender = join(blocked)
+  expect(viewer.peer.last('join')?.player.name).toBe(`Player ${sender.id}`)
+  expect(sender.peer.last('welcome')!.players.find(p => p.id === sender.id)?.name).toBe(`Player ${sender.id}`)
+  send(sender.peer, { type: 'profile', name: 'Pilot' })
+  clock += RENAME_INTERVAL_MS
+  send(sender.peer, { type: 'profile', name: blocked.toUpperCase() })
+  expect(roster(viewer.peer)?.name).toBe(`Player ${sender.id}`)
 })

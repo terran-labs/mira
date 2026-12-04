@@ -94,7 +94,7 @@ export function cleanChatText(raw: unknown): string | null {
 // collapsed). `whole` stems only match a whole word, so short stems do not mask innocent
 // words that contain them; `part` stems match anywhere inside a word.
 
-const WHOLE: readonly string[] = [
+export const MASKED_WORDS: readonly string[] = [
   'fag', 'fags', 'kike', 'kikes', 'spic', 'spics', 'chink', 'chinks', 'gok', 'goks', 'wetback', 'tranny', 'trannies',
   'nigger', 'niggers', 'nigga', 'niggas', 'niggaz', 'retard', 'retards', 'retarded', 'kys', 'coon', 'coons', 'paki', 'pakis', 'raghead', 'towelhead', 'rape', 'raped', 'rapist', 'rapists',
 ]
@@ -124,7 +124,7 @@ export function normalizeForFilter(word: string): string {
 
 // Stems compared after the same collapsing of repeats ("faggot" becomes "fagot").
 const collapse = (s: string) => normalizeForFilter(s)
-const WHOLE_SET = new Set(WHOLE.map(collapse))
+const WHOLE_SET = new Set(MASKED_WORDS.map(collapse))
 const PART_LIST = [...new Set(PART.map(collapse))]
 
 function badWord(norm: string): boolean {

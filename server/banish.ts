@@ -1,3 +1,4 @@
+import { filterChat } from '../shared/chat'
 /**
  * Who a world refuses after an eject (the owner, 25 November 2026: an eject asks "are you sure"
  * with a banish choice: none, 5 minutes, 30 minutes, 24 hours or permanently). Kept in the room
@@ -74,7 +75,7 @@ export class BanishList {
   list(): { ref: string; name: string; seconds: number | null }[] {
     this.prune()
     const now = this.now()
-    return this.entries.map(b => ({ ref: b.ref, name: b.name, seconds: b.until === null ? null : Math.ceil((b.until - now) / 1000) }))
+    return this.entries.map(b => ({ ref: b.ref, name: filterChat(b.name.replace(/\s+/gu, ' ')), seconds: b.until === null ? null : Math.ceil((b.until - now) / 1000) }))
   }
   save(): Banish[] { return this.entries.map(b => ({ ...b })) }
 }
