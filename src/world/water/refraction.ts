@@ -8,6 +8,7 @@ import { levelNumber, qualityLevel } from '../../core/quality'
 import { copyDevice, GatedViewportDepthTexture, GatedViewportTexture, midPassCopyAllowed, type CopyDevice } from '../../core/midPassCopy'
 import { cameraInWaterNode } from './daylight'
 import { mediumHere } from './drawnSurface'
+import { waterUnderDistortion } from './params'
 
 /**
  * Refraction: what lies under the water, seen from above, wobbles with the surface.
@@ -89,16 +90,20 @@ type N = any
 export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N }, depth: N): void {
   const on = uniform(0).setGroup(renderGroup).onRenderUpdate(({ renderer }) => refractionOn(renderer as never) ? 1 : 0)
   const strength = uniform(waterRefraction.value).setGroup(renderGroup).onRenderUpdate(() => waterRefraction.value)
+  const underStrength = uniform(waterUnderDistortion.value).setGroup(renderGroup).onRenderUpdate(() => waterUnderDistortion.value)
   const colour = new GatedViewportTexture(); colour.gate = refractGate
   const sceneDepth = new GatedViewportDepthTexture(); sceneDepth.gate = refractGate
 
   // The tilt of the surface, as seen on screen, smaller with distance; nothing at the shore.
-  const tilt = cameraViewMatrix.transformDirection(vec3(slope.x.negate(), 0, slope.z.negate())).xy
+  const slopeXZ = vec3(slope.x.negate(), 0, slope.z.negate())
   const distance = max(positionWorld.sub(cameraPosition).length(), 2)
   const fromAbove = faceDirection.greaterThan(0)
   const inWater = mediumHere(cameraInWaterNode, 1) as unknown as THREE.Node<'float'>
   const deep = select(fromAbove, clamp(depth.div(REFRACT_DEPTH), 0, 1), clamp(depth.div(1.2), 0.3, 1)) as THREE.Node<'float'>
-  const scale = select(fromAbove, float(REFRACT_SCALE), float(-REFRACT_SCALE * 0.55).mul(inWater)) as THREE.Node<'float'>
+  // Preserve the actual wave slope below: normalizing a tiny ripple displaces the hull
+  // as far as a steep wave, and flips the sampled silhouette at each change of slope.
+  const tilt = select(fromAbove, cameraViewMatrix.transformDirection(slopeXZ).xy, cameraViewMatrix.mul(vec4(slopeXZ, 0)).xy)
+  const scale = select(fromAbove, float(REFRACT_SCALE), underStrength.mul(-REFRACT_SCALE).mul(inWater)) as THREE.Node<'float'>
   const offset = tilt.mul(strength.mul(scale).mul(deep).div(distance))
   const bent = clamp(screenUV.add(offset), vec2(0.001), vec2(0.999))
   // The height of whatever the bent sample shows: beyond the surface pixel on the far side, or not.
