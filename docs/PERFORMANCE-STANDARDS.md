@@ -131,6 +131,12 @@ How the governor applies them:
   (`QualityGovernor.targetMs`; the cap also never asks for more than the display gives). Under
   a cap the frame rate shown, averaged and judged is the rate of world draws, not of animation
   frames (`v26.12.410`), so capped frames count as headroom, never as a slow device.
+- **Behind the opaque galaxy the loop ticks about 30 times a second** (`COVERED_TICK_MS` in
+  `src/core/renderOptions.ts`, `Game.coveredTickSkipped`), or at the cap when the cap is slower,
+  once startup's three world draws are done. The world is simulated for the room in fewer,
+  longer turns (physics catches up in fixed steps) and drawn for nobody. Measured reason: on
+  the Fold8 the covered loop at 120 ticks a second held the main thread 40 to 50 per cent busy
+  behind a lobby that drew at 30 (4 December 2026, `tools/lobby-timeline.mjs`).
 - **Render resolution is the governor's own axis.** It climbs and sheds the pixel ratio along
   the resolution axis in play, whatever the level; a level only says where on the axis it
   starts (the table's start pixel ratio). The top in force is the display's ratio, the highest
@@ -195,6 +201,16 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
 the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling).
+
+**The first world draw requests its pipelines, it does not build them in line.** The first
+startup frame behind the opaque galaxy goes through `CoveredPipelines` in discovery
+(`Game.requestStartupPipelines`), the entry warm-up's path: every pipeline is requested with
+`createRenderPipelineAsync`, built by the browser beside its GPU thread and in parallel while the
+galaxy keeps drawing, and the three startup draws follow once they are built. Measured reason:
+on the Fold8 at High the synchronous build of 165 draws' pipelines held the GPU process 22 s
+(startup phase "frame 1 render end to GPU work done"), during which it presented nothing and the
+lobby stood frozen for about 16 s after it appeared (4 December 2026, `window.miraStartup`).
+The WebGL 2 path has no asynchronous request and draws as before.
 
 ## 8. Measuring
 

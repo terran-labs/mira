@@ -392,3 +392,44 @@ the registry (`shared/params.ts`). Commit only when asked.
   shown and judged is the interval between draws, the meter counts `FrameMetrics.draws`, and
   the pacing threshold is nine tenths of the cap so an early animation frame still draws.
   `tests/core/frame-cap-browser.mjs` checks it in headless Chrome.
+
+## The lobby on the Fold8 (4 December 2026, after the apps and the device-loss finding)
+
+The owner, leaving for an hour or two: the lobby on this phone is "crazy slow"; optimise it, beta
+releases authorised. Measured on a fresh load in Chrome against a local `vite preview` of main
+(`d28cc730`), with `tools/lobby-timeline.mjs` (new in this change; it was a scratch script first)
+and `window.miraStartup`:
+
+- **The lobby froze for about 16 s right after it appeared.** The first startup world draw behind
+  the opaque galaxy built every High pipeline synchronously: "frame 1 render call" 2.0 s on the
+  main thread with 165 draws, then "frame 1 render end to GPU work done" 22.5 s at thermal status
+  3, during which the GPU process presented nothing (no animation frame from 3.8 s to 19.9 s).
+- **Behind the lobby the world ran at Chrome's 60 ticks a second**, main thread 340 to 500 ms a
+  second busy (water waves, lava, physics, updateWorldMatrix) for a world nobody saw.
+- **The labels forced a layout every frame**: `chip.hidden` written to its own value on every
+  label every frame (Blink invalidates style anyway), then `host.clientWidth` read in the galaxy
+  loop (50 ms a second of forced layout in the CPU profile).
+- A CSS animation invalidates style about 300 times a second behind the lobby ("[Animation]" in
+  the invalidation trace; not identified, not fixed).
+
+Fixed on `perf/lobby-fold` (v26.12.411 notes): the first covered startup draw goes through
+`CoveredPipelines` in discovery (`Game.requestStartupPipelines`, asynchronous pipeline requests,
+world draws held until they settle, then the three startup draws); the loop ticks at most about
+30 times a second while covered (`COVERED_TICK_MS`, `Game.coveredTickSkipped`, after the startup
+draws and the load); the label `hidden` write is guarded and the galaxy caches its host size at
+resize. Device A/B, new then baseline then new, thermal 0 to 1: first runnable second 7 to 11 s
+after navigation against 20 s; main thread 190 to 320 against 340 to 400 ms a second; 26 loop
+ticks a second measured. Startup phases on the new build: pipelines requested in 1.0 s, built
+4.2 s after the request, the galaxy drawing meanwhile.
+
+What is left, with its evidence: in the third run the GPU clock was capped at 461 MHz by heat and
+the lobby drew at 43 to 58 frames a second with the GPU process's main thread 480 to 770 ms a
+second busy and no pipelines being built. The lobby is then bound by its own drawing: the galaxy
+canvas at ratio 1.5 (1400 by 852) and the crisp wordmark pass at ratio 2.625 (2449 by 1491),
+each frame. The lobby ladder (`src/ui/quality/ladder.ts`) did not step down because its first
+steps (ambience, post) do not speed a GPU-bound frame by the 8 per cent its undo rule wants. The
+next change is the owner's stated wish: the lobby's render scale and crisp pass follow the
+graphics level and the host's thermal status (`onThermal`, `deviceClassSync`), with parameters
+on the registry. Also worth doing: lift the loading veil at the galaxy's first frame and let the
+pipelines build behind a live lobby (today the veil waits for the first world draw, so the
+asynchronous build still shows as veil time, about 4 s on this phone).

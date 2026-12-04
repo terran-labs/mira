@@ -44,6 +44,7 @@ uncontrolled run, or from a loaded shared machine are not evidence.
 | Builds and GL errors in play | `tools/heavy.sh node tools/gl-error-probe.mjs <checkout>` | the production tier's check; run it when a material, pipeline or pass changes |
 | Time to first frame, bytes shipped | `tools/heavy.sh node tools/startup-profile.mjs URL --runs 3` | cold runs with an empty cache; `--cpu`, `--latency`, `--down` for a phone-like network; the boot set's byte total is what `tools/boot-bytes.mjs` writes into the page |
 | A frame-rate cap | `node tests/core/frame-cap-browser.mjs URL` | headless Chrome; under a cap the FPS readouts are draws |
+| The lobby on a phone, from a fresh load | `node tools/lobby-timeline.mjs URL 70 [--serial S]` | Chrome on the phone over adb; per sample the page's frame rate, GPU-process and main-thread busy time, pipelines, level, view and thermal status; a first-sample p90 in the thousands is a startup stall |
 | A release against the one before | `ops/RELEASE-PERFORMANCE.md` | `tools/perf-baseline.mjs`, paired AB, BA, AB; reported in the notes, never a gate |
 
 Read a toggle's steady cost only after frames hold: a pipeline compile costs frames, not GPU
