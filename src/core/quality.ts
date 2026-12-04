@@ -161,8 +161,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.gi': [0, 0, 0, 0, 0, D],
   // Underwater murk focus (src/fx/post/PostChain.ts): a half-resolution pass while the camera is
   // in water. Ultra and Cinematic only: High is over its GPU budget on the reference phone
-  // (docs/PERFORMANCE-STANDARDS.md, section 1). The parameter's own default is 0, so it is off
-  // at every level until the owner has seen the prototype (issue 204).
+  // (docs/PERFORMANCE-STANDARDS.md, section 1). Shipped default is 0; betaDefault is 1 (issue 204).
   'post.underwaterFocus': off4,
   // Ground cover. The numbers are Vegetation's COVER_LEVELS rows (src/world/terrain/groundcover.ts);
   // the shared amount, terrain.groundCover, is a world parameter and is not touched.
