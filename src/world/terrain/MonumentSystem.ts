@@ -18,6 +18,7 @@ import type { HeightSampler } from './sampler'
 import { worldMonumentEffect, worldMonumentVariant, type MonumentPlacement } from './monumentLayout'
 import { MONUMENT_ACCENT_HEX, type MonumentCollider, buildMonumentShape, clampMonumentVariant } from './monumentShapes'
 import { type ArchitecturePlacement, worldArchitecture } from './architectureLayout'
+import { architectureFinish, structureDetail, structureInlay, structurePolish } from './architectureFinish'
 import { buildArchitectureShape } from './architectureShapes'
 
 interface PlacedCollider {
@@ -60,6 +61,9 @@ export class Monument implements System {
   private readonly mainGroup = new THREE.Group()
   private readonly archGroup = new THREE.Group()
   private readonly solidMaterial = new THREE.MeshStandardNodeMaterial()
+  private readonly finish = uniform(new THREE.Vector4())
+  private readonly archLamp = uniform(new THREE.Color())
+  private readonly archTuning = uniform(new THREE.Vector3(1, 1, 1))
   private readonly clock = uniform(0)
   private readonly effect = uniform(1)
   private readonly fxColor = uniform(new THREE.Color(0x48e8d8))
@@ -103,20 +107,29 @@ export class Monument implements System {
     // gloss, course): polished obsidian where gloss is high (it takes no streaks), joints
     // where course is, and a hairline inlay lit in the biome's accent where glow is.
     const surf = attribute('surf', 'vec3')
-    const matt = float(1).sub(surf.y)
+    // Negative course values identify secondary structures in the same vertex layout.
+    const arch = surf.z.lessThan(0).toFloat()
+    const course = mix(surf.z, surf.z.negate().sub(1), arch)
+    const polish = mix(surf.y, surf.y.add(this.finish.x.mul(float(1).sub(surf.y))).mul(this.archTuning.y).clamp(0, 1), arch)
+    const matt = float(1).sub(polish)
     const mottle = mx_noise_float(positionLocal.mul(0.4)).mul(0.11).add(mx_noise_float(positionLocal.mul(3.7)).mul(0.045))
     const streak = mx_noise_float(positionLocal.mul(vec3(1.1, 0.07, 1.1))).mul(0.14).mul(matt)
-    const row = fract(positionLocal.y.div(2.3).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
-    const joint = float(1).sub(smoothstep(0.012, 0.028, row.sub(0.5).abs())).mul(surf.z).mul(0.4)
-    const band = float(1).sub(smoothstep(0.02, 0.06, fract(positionLocal.y.div(5.8)).sub(0.5).abs())).mul(surf.z).mul(0.22)
+    const cut = positionLocal.y.add(positionLocal.z.mul(0.38).add(positionLocal.x.abs().mul(this.finish.z)).mul(arch))
+    const spacing = mix(float(2.3), this.finish.y, arch)
+    const row = fract(cut.div(spacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
+    const joint = float(1).sub(smoothstep(0.012, 0.028, row.sub(0.5).abs())).mul(course).mul(0.4)
+    const band = float(1).sub(smoothstep(0.02, 0.06, fract(positionLocal.y.div(5.8)).sub(0.5).abs())).mul(course).mul(0.22)
     const groundAO = smoothstep(-0.8, 3.2, positionLocal.y).mul(0.28).add(0.72)
     const solid = this.solidMaterial
-    solid.colorNode = attribute('color', 'vec3').mul(mottle.add(streak).add(1)).mul(float(1).sub(joint)).mul(float(1).sub(band)).mul(groundAO)
-    solid.roughnessNode = mix(float(0.86), float(0.11), surf.y).add(mottle.mul(0.5))
-    solid.metalnessNode = mix(float(0), float(0.62), surf.y)
+    const detail = mix(float(1), this.archTuning.x, arch)
+    const deposit = sin(cut.mul(2.7).add(mottle.mul(24))).mul(this.finish.w).mul(arch).mul(matt).mul(0.27)
+    solid.colorNode = attribute('color', 'vec3').mul(mottle.add(streak).add(deposit.mul(detail)).add(1))
+      .mul(float(1).sub(joint.mul(detail))).mul(float(1).sub(band.mul(detail))).mul(groundAO)
+    solid.roughnessNode = mix(float(0.86), float(0.11), polish).add(mottle.mul(0.5))
+    solid.metalnessNode = mix(float(0), float(0.62), polish)
     const breath = sin(this.clock.mul(0.7)).mul(0.1).add(0.9)
     const wave = sin(positionLocal.y.mul(0.26).sub(this.clock.mul(1.05))).mul(0.22).add(0.88)
-    solid.emissiveNode = this.fxColor.mul(surf.x).mul(breath).mul(wave).mul(this.effect.min(1).mul(0.4).add(0.6)).mul(2.1)
+    solid.emissiveNode = mix(this.fxColor, this.archLamp.mul(this.archTuning.z), arch).mul(surf.x).mul(breath).mul(wave).mul(this.effect.min(1).mul(0.4).add(0.6)).mul(2.1)
     applyCurve(solid)
 
     const mSeed = attribute('moteSeed', 'vec3')
@@ -189,6 +202,9 @@ export class Monument implements System {
     geometry.setAttribute('position', new THREE.BufferAttribute(shape.position, 3))
     geometry.setAttribute('normal', new THREE.BufferAttribute(shape.normal, 3))
     geometry.setAttribute('color', new THREE.BufferAttribute(shape.color, 3))
+    if (typeof site.kind === 'string') {
+      for (let i = 2; i < shape.surf.length; i += 3) shape.surf[i] = -1 - shape.surf[i]
+    }
     geometry.setAttribute('surf', new THREE.BufferAttribute(shape.surf, 3))
     geometry.computeBoundingBox()
     geometry.computeBoundingSphere()
@@ -270,6 +286,9 @@ export class Monument implements System {
     }
     this.group.visible = true
 
+    const finish = architectureFinish(this.sampler.data.settings.look)
+    this.finish.value.set(finish.polish, finish.courseHeight, finish.rake, finish.patina)
+    this.archLamp.value.setHex(finish.lamp)
     const accentKind = m ? m.kind : (archs[0]?.look ?? 0)
     this.fxColor.value.setHex(MONUMENT_ACCENT_HEX[accentKind] ?? 0x48e8d8)
 
@@ -462,6 +481,7 @@ export class Monument implements System {
       if (Number.isFinite(px) && Number.isFinite(pz)) this.syncColliders(px, pz)
     }
     this.syncArchEnabled()
+    this.archTuning.value.set(structureDetail.value, structurePolish.value, structureInlay.value)
     this.clock.value += dt
     const eff = Math.max(0, Math.min(2, worldMonumentEffect.value))
     this.effect.value = eff
