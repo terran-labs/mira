@@ -11,8 +11,9 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
+import type { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
-import { ZORB_FLOAT_DEPTH, ZORB_RELEASE_RADIUS } from '../../src/vehicles/zorb'
+import { ZorbShield, ZORB_FLOAT_DEPTH, ZORB_RELEASE_RADIUS } from '../../src/vehicles/zorb'
 import { params } from '../../shared/params'
 import { harness } from './harness'
 
@@ -37,6 +38,57 @@ function spawn(kind: VehicleKind, y = 2) {
 }
 
 describe('fast zorb morph', () => {
+  it('moves the wings and lattice together on the first step in both directions', () => {
+    params.set('zorb.morph', 2)
+    params.set('zorb.morphTime', params.get('zorb.morphTime')!.def.betaDefault!)
+    const { h, v, done } = spawn('buggy')
+    const shield = new ZorbShield(h.game.scene)
+    const draw = () => {
+      shield.update(FIXED_DT, v.zorb, v.object, 0xffffff, false)
+      return shield.fold
+    }
+    const buggy = v as MiraBuggy
+    try {
+      v.input.special = true
+      h.step(v, 120)
+      const wings = buggy.wingState
+      expect(wings).toBeGreaterThan(0)
+      v.input.special = false
+      v.input.zorb = true
+      h.step(v)
+      expect(buggy.wingState).toBeLessThan(wings)
+      expect(v.zorb.morphS).toBeGreaterThan(0)
+      let fold = draw()
+      expect(fold).toBeGreaterThan(0)
+      const maxStep = 1.5 * FIXED_DT / v.zorb.morphSeconds + 1e-6
+      let radius = v.zorb.radius
+      for (let i = 0; i < morphSteps(); i++) {
+        h.step(v)
+        expect(v.zorb.radius).toBeGreaterThanOrEqual(radius)
+        radius = v.zorb.radius
+        const next = draw()
+        expect(next - fold).toBeGreaterThanOrEqual(0)
+        expect(next - fold).toBeLessThanOrEqual(maxStep)
+        fold = next
+      }
+      expect(buggy.wingState).toBe(0)
+      v.input.zorb = false
+      v.input.special = true
+      h.step(v)
+      expect(buggy.wingState).toBeGreaterThan(0)
+      expect(v.zorb.radius).toBeLessThan(radius)
+      const closeStep = 1.5 * FIXED_DT / v.zorb.morphSeconds + 1e-6
+      for (let i = 0; i < morphSteps(); i++) {
+        const next = draw()
+        expect(fold - next).toBeGreaterThanOrEqual(0)
+        expect(fold - next).toBeLessThanOrEqual(closeStep)
+        fold = next
+        h.step(v)
+      }
+      expect(fold).toBe(0)
+    } finally { shield.dispose(); done() }
+  })
+
   for (const time of [0.1, 0.25, 1]) {
     it(`opens and closes on the ground in ${time} s without throwing, burying or dropping any vehicle`, () => {
       params.set('zorb.morph', 1); params.set('zorb.morphTime', time)
