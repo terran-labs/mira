@@ -10,7 +10,7 @@ import { uniform, uniformArray } from 'three/tsl'
 const panel = '.hud-navigation .inspector-toggle.liquid-glass'
 const round = '.touch-actions .liquid-glass.glass-round'
 const inspector = '.mira-shell > .world-inspector:not(.lobby-settings)'
-const card = inspector + ' > .wi-cards > .wi-card, ' + inspector + ' > .wi-ghosts > .wi-ghost.wi-glass, .drive-notices > .performance-recommendation'
+const card = inspector + ' > .wi-cards > .wi-card, ' + inspector + ' > .wi-ghosts > .wi-ghost.wi-glass, .drive-notices > .performance-recommendation, .mira-shell > .fps-meter'
 const buttons = [panel, round, '.pause-actions > button', '.rail-command > button', '.rail-command > input.wi-search',
   '.gear-actions > button', '.rail-foot > button'].join(',')
 /** Buttons that swell when pressed (GlassPress): every thumb button, the gear's thumb buttons and

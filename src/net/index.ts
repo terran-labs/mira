@@ -751,13 +751,13 @@ export class NetClient implements System {
 
   start(): void {
     const g = this.ctx.game
-    g.add(this)
-    g.add(this.lasers)
-    g.add(this.gear)
-    g.add(this.bungee)
-    g.add(this.yoink)
-    g.add(this.bigRed)
-    g.add(this.pesters)
+    g.add(this, 'Network')
+    g.add(this.lasers, 'Vehicle gear')
+    g.add(this.gear, 'Vehicle gear')
+    g.add(this.bungee, 'Vehicle gear')
+    g.add(this.yoink, 'Vehicle gear')
+    g.add(this.bigRed, 'Vehicle gear')
+    g.add(this.pesters, 'Vehicle gear')
     g.add(this.marker)
     this.seat.start()
     g.add(this.hill)

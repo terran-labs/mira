@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
+import { FrameProfiler } from '../../src/core/frameProfiler'
 import { Game, type System } from '../../src/core/Game'
 
 /** Exercise registration without constructing a renderer or physics world. */
 function harness() {
   const systems: System[] = []
-  const game = Object.assign(Object.create(Game.prototype), { systems, buildMark: 0 }) as Game
+  const game = Object.assign(Object.create(Game.prototype), { systems, buildMark: 0, profiler: new FrameProfiler() }) as Game
   return { game, systems }
 }
 
