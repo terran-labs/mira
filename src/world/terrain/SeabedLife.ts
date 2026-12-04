@@ -605,16 +605,18 @@ function addBulbOctahedron(
 const DRAWN_TALL = 5
 
 /**
- * A smooth float pod: a slightly egg-shaped ball of 48 triangles with one normal a vertex,
- * so it is lit as a round bladder and never shows a facet. Same glow weights as the
- * octahedron above: brightest at its two points, dimmer round its girth.
+ * A smooth float pod: a slightly egg-shaped ball of 140 triangles, sixteen sides to its
+ * outline from the side and ten from above, so it is round at arm's length, with one normal a vertex so no facet shows. It is
+ * painted as a bladder is lit under water: pale where the light falls on its crown, deeper
+ * and greener round its underside, so it turns across its surface even in flat light. Same
+ * glow weights as the octahedron above: brightest at its two points, dimmer round its girth.
  */
 function addSmoothPod(
   pos: number[], nor: number[], col: number[], surf: number[],
   cx: number, cy: number, cz: number, rx: number, ry: number, rz: number,
   heightNorm: number, phase: number, glowWeight = 1.0,
 ): void {
-  const AROUND = 8, STACKS = 4
+  const AROUND = 10, STACKS = 8
   const vertex = (stack: number, k: number): void => {
     const th = (stack / STACKS) * Math.PI, ph = (k / AROUND) * Math.PI * 2
     const ux = Math.sin(th) * Math.cos(ph), uy = -Math.cos(th), uz = Math.sin(th) * Math.sin(ph)
@@ -623,7 +625,9 @@ function addSmoothPod(
     pos.push(cx + ux * rx * egg, cy + uy * ry, cz + uz * rz * egg)
     const nx = ux / rx, ny = uy / (ry * DRAWN_TALL), nz = uz / rz, n = Math.hypot(nx, ny, nz)
     nor.push(nx / n, ny / n, nz / n)
-    col.push(0.9, 0.94, 0.94)
+    // 0 underneath to 1 on top, eased, with a soft highlight just off the crown.
+    const lit = 0.5 + 0.5 * uy, ease = lit * lit * (3 - 2 * lit), shine = 0.1 * Math.max(0, 1 - Math.abs(uy - 0.62) * 3.2)
+    col.push(0.34 + 0.52 * ease + shine, 0.5 + 0.44 * ease + shine, 0.44 + 0.46 * ease + shine)
     surf.push(heightNorm, phase, glowWeight, DROPLET_GIRTH + (DROPLET - DROPLET_GIRTH) * Math.abs(uy))
   }
   for (let stack = 0; stack < STACKS; stack++) {
@@ -754,9 +758,10 @@ function buildSeagrassBase(): IndexedBase {
 /**
  * Giant alien kelp cluster in unit height (0..1 before `height` scale) rooted at -0.18.
  * Features 4 undulating ruffled ribbon stipes, broad arched and cupped blades, and plump round
- * bioluminescent pneumatocyst float pods, all smooth-shaded (no flat diamond or octahedron).
+ * bioluminescent pneumatocyst float pods, all smooth-shaded (no flat diamond or octahedron), and
+ * near the camera stipes with body (a lens in section).
  *
- * `detail` picks the form. The full one (1320 triangles) is drawn for kelp near the camera.
+ * `detail` picks the form. The full one (3016 triangles) is drawn for kelp near the camera.
  * The plain one (460) has the same foot and stipes with each blade a flat three-triangle
  * diamond and each pod an octahedron, as every kelp was before #229: at a distance the two
  * cannot be told apart, and a sea of kelp costs what it did. Both have the same attributes,
@@ -840,10 +845,44 @@ function buildKelpBase(detail: boolean): IndexedBase {
         col.push(...ring.col)
         surf.push(...acr(ring.s, edge))
       }
-      ribbonVertex(k, -1); ribbonVertex(k, 1); ribbonVertex(k + 1, 1)
-      ribbonVertex(k, -1); ribbonVertex(k + 1, 1); ribbonVertex(k + 1, -1)
+      // Near the camera the stipe has body: a lens in section (edge, face, edge, back) with
+      // normals that turn all the way round it, darker toward its edges, so it reads as a
+      // thick stalk from any side and never vanishes edge-on. Far off, the flat ribbon.
+      const stalkVertex = (idx: number, corner: number) => {
+        const ring = rings[idx]
+        const prev = rings[Math.max(0, idx - 1)], next = rings[Math.min(SEGS, idx + 1)]
+        const widthX = ring.rx - ring.lx, widthZ = ring.rz - ring.lz, half = Math.hypot(widthX, widthZ) / 2 || 1e-6
+        const rise = next.y - prev.y
+        let fx2 = -widthZ * rise, fz2 = widthX * rise
+        let fy2 = widthZ * (next.cx - prev.cx) - widthX * (next.cz - prev.cz)
+        const fl = Math.hypot(fx2, fy2, fz2) || 1
+        fx2 /= fl; fy2 /= fl; fz2 /= fl
+        const wx = widthX / (2 * half), wz = widthZ / (2 * half)
+        // Drawn in to a blunt point over its last tenth, where the crown pod sits.
+        const taper = 1 - 0.82 * smoothstepNum(0.88, 1, idx / SEGS)
+        const reach = half * taper, thick = half * 0.34 * taper
+        // Corners in order round the stalk: left edge, front face, right edge, back face.
+        const c = ((corner % 4) + 4) % 4, edge = c === 0 ? -1 : c === 2 ? 1 : 0, face = c === 1 ? 1 : c === 3 ? -1 : 0
+        pos.push(ring.cx + wx * reach * edge + fx2 * thick * face, ring.y + fy2 * thick * face / DRAWN_TALL, ring.cz + wz * reach * edge + fz2 * thick * face)
+        nor.push(edge ? wx * edge : fx2 * face, edge ? 0 : fy2 * face, edge ? wz * edge : fz2 * face)
+        const shade = edge ? 0.7 : 1
+        col.push(ring.col[0] * shade, ring.col[1] * shade, ring.col[2] * shade)
+        surf.push(...acr(ring.s, edge))
+      }
+      if (detail) {
+        for (let c = 0; c < 4; c++) {
+          stalkVertex(k, c); stalkVertex(k, c + 1); stalkVertex(k + 1, c + 1)
+          stalkVertex(k, c); stalkVertex(k + 1, c + 1); stalkVertex(k + 1, c)
+        }
+      } else {
+        ribbonVertex(k, -1); ribbonVertex(k, 1); ribbonVertex(k + 1, 1)
+        ribbonVertex(k, -1); ribbonVertex(k + 1, 1); ribbonVertex(k + 1, -1)
+      }
 
       // Five fronds remain at the original growth nodes as the stipe curves between them.
+      // A blade and a pod carry their stipe's own phase (`surf.y`): the plant's sway is timed
+      // by it, and with a phase of their own they swung apart from the stalk they grow on,
+      // by up to a metre at the top of a tall kelp, and hung in the water unattached.
       const nodeIndex = (k + 1) / 3 - 1
       if (Number.isInteger(nodeIndex) && nodeIndex >= 1) {
         const node = b
@@ -855,9 +894,11 @@ function buildKelpBase(detail: boolean): IndexedBase {
         if (detail) {
           // A blade, not a flat diamond: it leaves the stipe narrow, broadens, tapers to a
           // point, arches up and droops toward its tip, sweeps a little to one side and is
-          // cupped along its midrib. Three vertices across (edge, midrib, edge) and six
-          // lengths, each vertex with the surface's own normal, so no facet shows.
-          const LEAF = 6
+          // cupped along its midrib. Three vertices across (edge, midrib, edge) and eight
+          // lengths, each vertex with the surface's own normal, so no facet shows. It is
+          // painted as a leaf: deep green where it leaves the stipe, paling to its tip, with
+          // a darker midrib and a lighter, thinner-looking rim.
+          const LEAF = 8
           const leafPoint = (t: number, across: number): [number, number, number] => {
             const reach = len * t
             const width = 0.07 * (1 - t) + 0.22 * Math.sin(Math.PI * t) ** 0.8
@@ -882,10 +923,12 @@ function buildKelpBase(detail: boolean): IndexedBase {
             nx *= up / n; ny *= up / n; nz *= up / n
             pos.push(here[0], here[1], here[2])
             nor.push(nx, ny, nz)
-            col.push(cMid[0] + (cTip[0] - cMid[0]) * Math.min(1, t * 2), cMid[1] + (cTip[1] - cMid[1]) * Math.min(1, t * 2), cMid[2] + (cTip[2] - cMid[2]) * Math.min(1, t * 2))
+            const grow = t * t * (3 - 2 * t), rib = across === 0 ? 0.66 + 0.2 * t : 1.04
+            col.push(
+              Math.min(1, (0.3 + (cTip[0] - 0.3) * grow) * rib), Math.min(1, (0.5 + (cTip[1] - 0.5) * grow) * rib), Math.min(1, (0.38 + (cTip[2] - 0.38) * grow) * rib))
             // Glow as before: faint at the stipe, 0.14 at the middle, 0.34 at the tip.
             const glow = t < 0.5 ? 0.05 + 0.18 * t : 0.14 + 0.4 * (t - 0.5)
-            surf.push(Math.min(1, node.s[0] + 0.06 * t), phase + 0.4, glow, across)
+            surf.push(Math.min(1, node.s[0] + 0.06 * t), phase, glow, across)
           }
           for (let step = 0; step < LEAF; step++) {
             for (const [from, to] of [[-1, 0], [0, 1]]) {
@@ -902,9 +945,9 @@ function buildKelpBase(detail: boolean): IndexedBase {
           const tyTip = node.y + 0.032
           const tzTip = node.cz + fz * len
           const fw = 0.22
-          const sBase: [number, number, number] = [node.s[0], phase + 0.4, 0.05]
-          const sMid: [number, number, number] = [Math.min(1, node.s[0] + 0.03), phase + 0.4, 0.14]
-          const sTip: [number, number, number] = [Math.min(1, node.s[0] + 0.06), phase + 0.4, 0.34]
+          const sBase: [number, number, number] = [node.s[0], phase, 0.05]
+          const sMid: [number, number, number] = [Math.min(1, node.s[0] + 0.03), phase, 0.14]
+          const sTip: [number, number, number] = [Math.min(1, node.s[0] + 0.06), phase, 0.34]
           pushTri(pos, nor, col, surf,
             node.cx - sx * 0.07, node.y - 0.008, node.cz - sz * 0.07, cMid, acr(sBase, -1),
             node.cx + sx * 0.07, node.y + 0.008, node.cz + sz * 0.07, cMid, acr(sBase, 1),
@@ -925,20 +968,20 @@ function buildKelpBase(detail: boolean): IndexedBase {
         if (nodeIndex === 2 || nodeIndex === 4) {
           if (detail) addSmoothPod(pos, nor, col, surf,
             node.cx + fx * 0.22, node.y + 0.02, node.cz + fz * 0.22,
-            0.15, 0.034, 0.15, node.s[0], phase + nodeIndex * 0.6, 0.92)
+            0.15, 0.034, 0.15, node.s[0], phase, 0.92)
           else addBulbOctahedron(pos, nor, col, surf,
             node.cx + fx * 0.22, node.y + 0.014, node.cz + fz * 0.22,
-            0.16, 0.02, 0.16, node.s[0], phase + nodeIndex * 0.6, 0.92)
+            0.16, 0.02, 0.16, node.s[0], phase, 0.92)
         }
       }
     }
     const crown = rings[SEGS]
     if (!detail) addBulbOctahedron(pos, nor, col, surf,
-      crown.cx, crown.y + 0.012, crown.cz, 0.21, 0.024, 0.21, crown.s[0], phase + 1.4, 1.0)
+      crown.cx, crown.y + 0.012, crown.cz, 0.21, 0.024, 0.21, crown.s[0], phase, 1.0)
     else addSmoothPod(pos, nor, col, surf,
       // Centred just under the stipe's tip, so its top is no higher than the octahedron's was
       // (1.036 of the plant's height): the tallest kelp still stays under the surface.
-      crown.cx, crown.y - 0.005, crown.cz, 0.19, 0.04, 0.19, crown.s[0], phase + 1.4, 1.0)
+      crown.cx, crown.y - 0.005, crown.cz, 0.19, 0.04, 0.19, crown.s[0], phase, 1.0)
   }
 
   return {

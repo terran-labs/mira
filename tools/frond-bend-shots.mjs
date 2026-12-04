@@ -2,7 +2,7 @@
  * Bend captures (#229): the buggy driven through a meadow and through a kelp forest, to see
  * that plants lean the way it travels and stand back up. A capture for review, not a check.
  *
- *   tools/heavy.sh node tools/frond-bend-shots.mjs http://127.0.0.1:5613/ /tmp/out [grass,sea,grass-top,grass-chase,sea-close,sea-top,sea-chase,tuft] [--phone|--desktop] [--brief] [--uncapped] [--headed]
+ *   tools/heavy.sh node tools/frond-bend-shots.mjs http://127.0.0.1:5613/ /tmp/out [grass,sea,grass-top,grass-chase,sea-close,sea-grass,sea-top,sea-chase,tuft,swap,cost] [--phone|--desktop] [--brief] [--uncapped] [--headed]
  *
  * Each scenario drives two passes in different directions past one fixed camera, holding a
  * steady speed with the throttle, and takes a frame at set distances along each (the game is
@@ -97,6 +97,26 @@ const helpers = () => {
     }
     return outList
   }
+  /** The seagrass tuft with the most neighbours within 7 m, in water 3 to 9 m deep: the middle of a meadow. */
+  window.findSeagrass = () => {
+    // Near the kelp grove: a world's far side can be in night (the sun turns with the tile).
+    const home = window.findGrove() ?? s.player.body.translation()
+    const all = []
+    for (const e of t.seabed?.patches ?? []) {
+      if (e.mesh.name !== 'seabed-grass') continue
+      const a = e.mesh.geometry.getAttribute('grassOrigin')
+      for (let i = 0; i < a.count; i++) all.push({ x: a.getX(i), y: a.getY(i), z: a.getZ(i), h: 1.1 * a.getW(i) })
+    }
+    let best = null
+    for (let i = 0; i < all.length; i += 2) {
+      const k = all[i], depth = t.liquidHeightAt(k.x, k.z) - k.y
+      if (depth < 3 || depth > 9 || Math.hypot(k.x - home.x, k.z - home.z) > 220) continue
+      let near = 0
+      for (const o of all) if (Math.hypot(o.x - k.x, o.z - k.z) < 7) near++
+      if (!best || near > best.near) best = { ...k, near }
+    }
+    return best
+  }
   /** The kelp plant with the most neighbours on level seabed: the middle of a grove. */
   window.findGrove = () => {
     const all = window.kelp()
@@ -186,6 +206,43 @@ try {
         await page.close()
         continue
       }
+      if (name === 'swap') {
+        // The kelp's change of form at water.kelpDetail metres: one plant from 34 m, just
+        // inside that distance, drawn plain and then in full, from the same place. What
+        // differs between the two frames is what a player could see change as they approach.
+        const shots = []
+        const plant = await page.evaluate(() => {
+          const s = window.mira, t = s.terrain, V = window.V3, g = window.findGrove()
+          if (!g) return null
+          const back = 34, y = Math.min(t.liquidHeightAt(g.x, g.z) - 0.8, g.y + g.h * 0.5 + 1)
+          // Out along whichever way has the lowest bed between, so the bed does not hide the plant.
+          let best = null
+          for (let i = 0; i < 16; i++) {
+            const a = i / 16 * Math.PI * 2
+            let top = -Infinity
+            for (let k = 1; k <= 8; k++) top = Math.max(top, t.heightAt(g.x + Math.cos(a) * back * k / 8, g.z + Math.sin(a) * back * k / 8))
+            if (!best || top < best.top) best = { x: g.x + Math.cos(a) * back, z: g.z + Math.sin(a) * back, top }
+          }
+          s.camera.setCinematicPose(new V(best.x, Math.max(y, best.top + 0.8), best.z), new V(g.x, g.y + g.h * 0.5, g.z), 30)
+          return g
+        })
+        // The camera's own move to a far pose takes a few seconds, and draws nothing meanwhile.
+        if (plant) await ticks(page, 420)
+        if (plant) for (const [label, metres] of [['plain', 0], ['full', null]]) {
+          await page.evaluate((metres) => { const p = window.mira.params.get('water.kelpDetail'); if (p) window.mira.params.set('water.kelpDetail', metres ?? p.def.default) }, metres)
+          await ticks(page, 240)
+          await page.evaluate(() => window.mira.game.pause())
+          const path = `${out}/swap-${size}-${label}.png`
+          await page.screenshot({ path })
+          await page.evaluate(() => window.mira.game.resume())
+          const detailed = await page.evaluate(() => { let n = 0; window.mira.game.scene.traverse(o => { if (o.name === 'seabed-kelp-detail' && o.visible) n += o.geometry.instanceCount }); return n })
+          shots.push(path)
+          console.log(`swap ${size} ${label} ${JSON.stringify({ kelpInDetail: detailed })}`)
+        }
+        report[name] = { plant, shots, errors: errors.slice(0, 8) }
+        await page.close()
+        continue
+      }
       // A scenario is a place (grass or sea) and a view of it: side (the default), top, chase
       // or, for grass, tuft (one plant, close, from the side). `grass-top`, `sea-chase`, ...
       const [place, view = 'side'] = name.split('-')
@@ -238,7 +295,7 @@ try {
       } else {
         scene = await page.evaluate((view) => {
           const s = window.mira, t = s.terrain, V = window.V3
-          const g = window.findGrove()
+          const g = view === 'grass' ? window.findSeagrass() : window.findGrove()
           if (!g) return null
           // Along the level of the seabed, so the buggy stays at the fronds' depth.
           const e = 3, gx = t.heightAt(g.x + e, g.z) - t.heightAt(g.x - e, g.z), gz = t.heightAt(g.x, g.z + e) - t.heightAt(g.x, g.z - e)
@@ -247,7 +304,8 @@ try {
           // The line passes 2.8 m to one side of the plant, clear of its holdfast collider (a
           // buggy that strikes it is turned aside and drives out of the scene) and well inside
           // the 8 m within which a vehicle moves a frond.
-          const ox = -dz * 2.8, oz = dx * 2.8
+          // Seagrass has no collider: the line goes straight through the meadow.
+          const ox = view === 'grass' ? 0 : -dz * 2.8, oz = view === 'grass' ? 0 : dx * 2.8
           // A short run: a buggy in water does not hold a line for long (it lifts under throttle
           // and the bed slopes), so it starts 7 m short of the plant and stops 7 m past it.
           const shotsAt = [0.3, 0.45, 0.6, 0.8]
@@ -264,9 +322,9 @@ try {
           }
           // `sea-close` stands 5 m off, to see the shape of the blades and pods; `sea` 11 m, to see the buggy pass.
           // (the close camera is on the far side of the plant from the buggy's line, so the buggy does not hide it)
-          const off = view === 'close' ? -5 : 11
+          const off = view === 'close' ? -5 : view === 'grass' ? 6 : 11
           const cam = new V(g.x - dz * off, 0, g.z + dx * off)
-          cam.y = Math.min(t.liquidHeightAt(cam.x, cam.z) - 0.8, Math.max(t.heightAt(cam.x, cam.z) + 1.3, g.y + (view === 'close' ? g.h * 0.55 : 2.2)))
+          cam.y = Math.min(t.liquidHeightAt(cam.x, cam.z) - 0.4, Math.max(t.heightAt(cam.x, cam.z) + 1.3, g.y + (view === 'close' ? g.h * 0.55 : view === 'grass' ? 3 : 2.2)))
           s.camera.setCinematicPose(cam, new V(g.x, g.y + (view === 'close' ? g.h * 0.55 : Math.min(3.5, g.h * 0.5)), g.z), 62)
           return { ...base, shotsAt, passes: [one[0], { from: [g.x + ox + dx * 7, g.z + oz + dz * 7], dir: [-dx, -dz], length: 14 }] }
         }, view)
