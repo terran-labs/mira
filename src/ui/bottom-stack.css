@@ -70,7 +70,7 @@ html .mira-shell.exploration-ui.has-touch > .bottom-stack > #mira-build-notice {
 
 /* The touch spawn help is centred too: it steps aside while the stack shows anything, as it
    already does on a desktop (glass.css). */
-html .mira-shell.has-touch:has(> .bottom-stack > :not([hidden])) .spawn-help { visibility: hidden; }
+html:root .mira-shell.has-touch.has-bottom-notice .spawn-help { visibility: hidden; }
 
 @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
   html .mira-shell.has-touch.is-playing:not(.is-paused) > .bottom-stack.bottom-stack {
@@ -84,5 +84,5 @@ html .mira-shell.has-touch:has(> .bottom-stack > :not([hidden])) .spawn-help { v
   html .mira-shell.is-playing:not(.is-paused) > .bottom-stack:has(> .room-notice:not([hidden])) > :is(#mira-build-notice, .performance-recommendation, .race-hud),
   html .mira-shell.is-playing:not(.is-paused) > .bottom-stack:has(> #mira-build-notice:not([hidden])) > :is(.performance-recommendation, .race-hud),
   html .mira-shell.is-playing:not(.is-paused) > .bottom-stack:has(> .performance-recommendation:not([hidden])) > .race-hud { display: none; }
-  body:has(.mira-shell.is-playing:not(.is-paused) > .bottom-stack > :not([hidden])) .daydream-pill { visibility: hidden; }
+  html:root .mira-shell.is-playing:not(.is-paused).has-bottom-notice ~ .daydream-pill { visibility: hidden; }
 }

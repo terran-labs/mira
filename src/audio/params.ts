@@ -21,6 +21,13 @@ export const windVolume = mix('wind', 'Wind volume', 0.4)
  * is heard on silent, and other apps' music pauses while it plays. Off, it mixes with the
  * player's own music and obeys the switch. Added 17 November 2026; the owner decides the default.
  */
+/**
+ * The context's sample rate in Hz; 0 takes the device's (48 kHz on most phones). Every node's
+ * cost scales with it: offline, the non-score graph costs 41 ms/s at 48 kHz, 29 at 32 kHz and 22
+ * at 24 kHz. 32 kHz loses content above 16 kHz, which phone speakers do not reproduce; 24 kHz
+ * dulls hats and splashes. Read when the context is made (unlock.ts), so it takes a reload.
+ */
+export const sampleRate = defineParam({ id: 'audio.sampleRate', label: 'Sample rate (Hz, 0 device, reload)', group: 'Audio', scope: 'client', default: 0, min: 0, max: 48000, step: 8000 })
 export const playOnSilent = defineParam({ id: 'audio.playOnSilent', label: 'Play when the phone is on silent', group: 'Audio', scope: 'client', default: true })
 export const crossfade = defineParam({ id: 'audio.crossfade', label: 'Music fade in (s)', group: 'Audio', scope: 'client', default: 2, min: 0.1, max: 8, step: 0.1 })
 export const engineIdle = defineParam({ id: 'audio.engineIdle', label: 'Engine idle (Hz)', group: 'Audio', scope: 'client', default: 36, min: 20, max: 70, step: 1 })

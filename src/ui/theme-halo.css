@@ -242,7 +242,7 @@ body #mira-build-notice:hover, body .build-banner:hover { border-color: rgb(230 
 .mira-shell.exploration-ui .world-inspector .rail-foot .rail-update { margin: 0; }
 /* Players & session is a card (Shell.ts); its body sits in the card's own padding. */
 .mira-shell.exploration-ui .world-inspector .wi-card[data-section="players"] .rail-player-body { padding: 6px 0 0; }
-.mira-shell.exploration-ui.has-touch:has(.world-inspector:not([hidden], .lobby-settings)) .hud-navigation { visibility: visible; z-index: 65; }
+html .mira-shell.exploration-ui.has-touch.has-inspector .hud-navigation { visibility: visible; z-index: 65; }
 /* Leave the existing edge toggle outside the touch panel's hit area. */
 /* Touch screens open the panels from the trigger over TAG and WINGS (touch-stick.css), not from
    an edge tab, so the stack keeps the one shared edge on the right as at the top and bottom

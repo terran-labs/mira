@@ -22,6 +22,7 @@ const qualityReasons: Readonly<Record<GovernorReason | 'start', string>> = {
   'level-drop': 'Moved to a lower level', 'level-climb': 'Moved to a higher level', 'climb-abandoned': 'Higher level not ready in time',
   manual: 'Player selection', 'auto-off': 'Automatic quality disabled',
   'auto-on': 'Automatic quality enabled', display: 'Display budget changed',
+  thermal: 'Moved to a lower level: the device is hot',
 }
 
 const unavailable = 'Unavailable'

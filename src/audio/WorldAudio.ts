@@ -1,5 +1,6 @@
 import type { Terrain } from '../world/Terrain'
 import { unit } from './Engine'
+import { kRate } from './kRate'
 export type AudioTerrain = Terrain & {
   vents?(): readonly { x: number; y: number; z: number }[]
   waterfallProximity?(p: { x: number; y: number; z: number }): number
@@ -52,6 +53,9 @@ export class WorldAudio {
     this.archFilter=context.createBiquadFilter();this.archFilter.type='bandpass';this.archFilter.frequency.value=340;this.archFilter.Q.value=2.2
     this.archGain=context.createGain();this.archGain.gain.value=0;this.archSource.connect(this.archFilter).connect(this.archGain).connect(output)
     this.source.start();this.pulse.start();this.fallsSource.start();this.monoOscA.start();this.monoOscB.start();this.archSource.start()
+    // Filter and oscillator params glided by update(), once per quantum (kRate.ts). gain.gain stays a-rate: the pulse modulates it.
+    kRate(this.filter.frequency,this.filter.Q,this.pulse.frequency,this.fallsFilter.frequency,this.fallsFilter.Q,this.monoOscA.frequency,this.monoOscB.frequency,
+      this.monoFilter.frequency,this.monoFilter.Q,this.archFilter.frequency,this.archFilter.Q)
   }
   update(proximity:number,enabled:boolean,extras?:WorldAudioMix):void{
     const now=this.context.currentTime

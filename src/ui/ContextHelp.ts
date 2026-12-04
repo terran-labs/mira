@@ -139,7 +139,7 @@ export class ContextHelp {
     if (this.rows.some(r => r.leaving && now >= r.leaving)) {
       for (const r of this.rows) if (r.leaving && now >= r.leaving) r.el.remove()
       this.rows = this.rows.filter(r => !r.leaving || now < r.leaving)
-      if (!this.rows.length) this.element.hidden = true
+      if (!this.rows.length) this.hide(true)
     }
     if (anchor !== this.anchor) {
       // A change of anchor with rows on screen: fade the stack out where it is, then in at the new
@@ -154,7 +154,7 @@ export class ContextHelp {
       for (const r of this.rows) { r.leaving = 0; r.el.classList.remove('is-leaving') }
       this.key = ''
       this.element.classList.remove('is-moving')
-      this.element.hidden = !this.rows.length
+      this.hide(!this.rows.length)
     } else if (this.moveAt > 0) {
       this.moveAt = 0
       this.element.classList.remove('is-moving')
@@ -180,8 +180,14 @@ export class ContextHelp {
       }
       before = row
     }
-    this.element.hidden = !this.rows.length
+    this.hide(!this.rows.length)
   }
+
+  /**
+   * Written only on a change: Chrome counts a same-value write of hidden as a change, and the
+   * shell's :has() rules then restyle the whole page.
+   */
+  private hide(hidden: boolean): void { if (this.element.hidden !== hidden) this.element.hidden = hidden }
 
   private make(entry: HelpEntry): HTMLElement {
     const el = document.createElement(entry.action ? 'button' : 'div')

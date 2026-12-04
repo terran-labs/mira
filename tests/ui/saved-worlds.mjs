@@ -74,7 +74,7 @@ try {
     // Verify the real visible World footer, not merely a hidden callback fixture.
     // The panels, as a player opens them on a desktop: Escape frees the cursor and shows them.
     if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
-    await waitForState(page, 'the panels shown', () => getComputedStyle(document.querySelector('.world-inspector')).opacity === '1', undefined, 15)
+    await waitForState(page, 'the panels shown', () => (rail => !!rail && getComputedStyle(rail).opacity === '1')(document.querySelector('.world-inspector')), undefined, 15)
     await page.locator('.wi-card[data-section="world"] .wi-head').click()
     const save = page.locator('[data-wi=save-world]')
     await save.scrollIntoViewIfNeeded(); await save.click()

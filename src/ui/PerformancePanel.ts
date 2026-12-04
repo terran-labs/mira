@@ -10,8 +10,11 @@ import { recordBlankFrames } from '../core/blankFrames'
 import { fpsMeter } from './FpsMeter'
 import { FIELD_SWITCHES, isOn, linkOf, linkWithSwitches, onFieldSwitches, pendingReload, reloadWithSwitches, setFieldSwitch } from '../core/fieldSwitches'
 import { deviceGates } from '../core/deviceGates'
+import { setLiveText } from './liveText'
 
 const number = (value: number | undefined, digits = 1) => value !== undefined && Number.isFinite(value) ? value.toFixed(digits) : 'Unavailable'
+/** Set hidden only when it differs (see showRecommendation). */
+const hide = (element: HTMLElement, hidden: boolean) => { if (element.hidden !== hidden) element.hidden = hidden }
 
 /** The level row and Auto drive these; they never appear as rows of their own. */
 const LEVEL_IDS = ['gfx.quality', 'gfx.auto', 'gfx.level']
@@ -351,21 +354,26 @@ export class PerformancePanel {
     const easing = state?.easing ?? (snapshot && snapshot.quality.rung > 0 ? snapshot.quality.kind : null)
     // The plain facts first; the technical ones on a quieter second line. Nothing is dropped.
     const [main, detail] = statusLines({ name, auto, pinned, easing, pixelRatio: snapshot?.quality.pixelRatio, post: snapshot?.quality.post, targetFps: snapshot?.quality.targetFps })
-    this.element.querySelector('.performance-quality')!.textContent = main
-    this.element.querySelector('.performance-quality-detail')!.textContent = detail
+    // Once a second in play (each published snapshot): the text node is edited, not replaced.
+    setLiveText(this.element.querySelector<HTMLElement>('.performance-quality')!, main)
+    setLiveText(this.element.querySelector<HTMLElement>('.performance-quality-detail')!, detail)
 
   }
 
   private showRecommendation(): void {
-    this.recommendation.hidden = !this.snapshot?.recommendation || !this.playing
+    // Every hidden here is written only on a change. This runs on each published snapshot, once a
+    // second in play, and Chrome counts a same-value write of hidden as a change: the notice sits
+    // in .bottom-stack, which the shell's :has(> :not([hidden])) rules watch, so each rewrite
+    // restyled the whole page.
+    hide(this.recommendation, !this.snapshot?.recommendation || !this.playing)
     // The notice remains visible while driving. Escape exposes its choices without firing.
     const offer = this.snapshot?.recommendation
     for (const button of this.recommendation.querySelectorAll<HTMLButtonElement>('button')) {
       const kind = button.dataset.performance
       // Show the bot and quality actions only when the offer has those choices.
-      button.hidden = this.captured || (kind === 'bots' && !(offer?.fewerBots && offer.bots)) || (kind === 'lower' && !!offer && offer.targetLevel === offer.level)
+      hide(button, this.captured || (kind === 'bots' && !(offer?.fewerBots && offer.bots)) || (kind === 'lower' && !!offer && offer.targetLevel === offer.level))
     }
-    this.recommendation.querySelector<HTMLElement>('.performance-unlock')!.hidden = !this.captured
+    hide(this.recommendation.querySelector<HTMLElement>('.performance-unlock')!, !this.captured)
   }
 
   /**
@@ -485,14 +493,15 @@ export class PerformancePanel {
       // Bots are offered first when they measurably cost frames; a lower level keeps them as they are.
       const bots = offer.fewerBots ? offer.bots ?? 0 : 0, lower = offer.targetLevel !== offer.level
       const company = bots === 1 ? '1 bot' : `${bots} bots`
-      this.recommendation.querySelector('p')!.textContent = bots && lower
+      setLiveText(this.recommendation.querySelector('p')!, bots && lower
         ? `Running slow at ${this.levelName(offer.level)} with ${company} (${number(offer.observedFps, 0)} fps). Try fewer bots, or ${this.levelName(offer.targetLevel)} with the current bots?`
         : bots ? `Running slow with ${company} (${number(offer.observedFps, 0)} fps). Try fewer bots?`
-        : `Running slow at ${this.levelName(offer.level)} (${number(offer.observedFps, 0)} fps). Switch to ${this.levelName(offer.targetLevel)}?`
+        : `Running slow at ${this.levelName(offer.level)} (${number(offer.observedFps, 0)} fps). Switch to ${this.levelName(offer.targetLevel)}?`)
       const switchLevel = this.recommendation.querySelector<HTMLButtonElement>('[data-performance=lower]')!
-      switchLevel.dataset.direction = offer.targetLevel > offer.level ? 'up' : 'down'
-      switchLevel.querySelector('span')!.textContent = bots && lower ? `${this.levelName(offer.targetLevel)}, same bots` : `Switch to ${this.levelName(offer.targetLevel)}`
-      this.recommendation.querySelector('[data-performance=ignore] span')!.textContent = `Keep ${this.levelName(offer.level)}`
+      const direction = offer.targetLevel > offer.level ? 'up' : 'down'
+      if (switchLevel.dataset.direction !== direction) switchLevel.dataset.direction = direction
+      setLiveText(switchLevel.querySelector('span')!, bots && lower ? `${this.levelName(offer.targetLevel)}, same bots` : `Switch to ${this.levelName(offer.targetLevel)}`)
+      setLiveText(this.recommendation.querySelector<HTMLElement>('[data-performance=ignore] span')!, `Keep ${this.levelName(offer.level)}`)
     }
     this.renderStatus()
     if (!snapshot.visible) return

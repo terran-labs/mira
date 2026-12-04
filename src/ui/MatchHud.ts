@@ -1,4 +1,5 @@
 import { markedName, markedText, type MarkedPlayer } from './playerMarks'
+import { setLiveText } from './liveText'
 export interface MatchScore { name: string; score: number; you?: boolean }
 export interface MatchState {
   mode: 'tag' | 'koth'
@@ -37,6 +38,9 @@ export class MatchHud {
   private timer?: ReturnType<typeof setTimeout>
   private signature = ''
   private roundEnds = 0
+  /** `round-end` on the announcement, mirrored as `is-round-end` on the shell for shell.css (no :has()). */
+  private startRound(): void { this.announcement.classList.add('round-end'); this.parent.classList.add('is-round-end') }
+  private endRound(): void { this.announcement.classList.remove('round-end'); this.parent.classList.remove('is-round-end') }
   private lastTick = -1
   private roundTimer?: ReturnType<typeof setInterval>
   constructor(private readonly parent: HTMLElement, private readonly countdownTick: () => void = () => {}) {
@@ -49,7 +53,7 @@ export class MatchHud {
   setState(state: MatchState | null): void {
     if (!state || state.mode !== 'koth') {
       this.previous = null; this.signature = ''; this.element.hidden = true; this.announcement.hidden = true
-      clearTimeout(this.timer); clearInterval(this.roundTimer); this.announcement.classList.remove('round-end'); this.parent.classList.remove('has-match', 'match-announcing'); return
+      clearTimeout(this.timer); clearInterval(this.roundTimer); this.endRound(); this.parent.classList.remove('has-match', 'match-announcing', 'is-round-end'); return
     }
     // Copy snapshots because callers may reuse their score arrays between frames.
     const next: MatchState = { ...state, target: Math.max(1, Number.isFinite(state.target) ? state.target : 60), scores: state.scores.map(row => ({ ...row })) }
@@ -58,8 +62,8 @@ export class MatchHud {
     if (next.winner) {
       if (next.winner !== this.previous?.winner) {this.roundEnds = performance.now() + 6000;this.lastTick=-1}
       if (typeof next.nextRoundIn === 'number' && Number.isFinite(next.nextRoundIn)) this.roundEnds = performance.now() + Math.max(0, next.nextRoundIn) * 1000
-    } else { if (this.previous?.winner) { this.announcement.hidden = true; this.parent.classList.remove('match-announcing') } clearInterval(this.roundTimer); this.announcement.classList.remove('round-end'); this.announcement.style.removeProperty('--winner-color') }
-    this.signature = signature; this.parent.classList.add('has-match'); this.element.hidden = false
+    } else { if (this.previous?.winner) { this.announcement.hidden = true; this.parent.classList.remove('match-announcing') } clearInterval(this.roundTimer); this.endRound(); this.announcement.style.removeProperty('--winner-color') }
+    this.signature = signature; this.parent.classList.add('has-match'); if (this.element.hidden) this.element.hidden = false
     this.element.classList.toggle('is-contested', next.contested); this.element.classList.toggle('is-yours', next.holderIsYou && !next.contested)
     const title = document.createElement('strong'); title.textContent = 'King of the Hill'
     const holder = document.createElement('p'); holder.className = 'hill-holder'
@@ -80,11 +84,13 @@ export class MatchHud {
     this.element.replaceChildren(title, holder, timer, race)
     const message = matchAnnouncement(this.previous, next)
     if (next.winner) {
-      clearTimeout(this.timer); this.announcement.classList.add('round-end'); this.announcement.hidden = false; this.parent.classList.add('match-announcing')
+      clearTimeout(this.timer); this.startRound(); this.announcement.hidden = false; this.parent.classList.add('match-announcing')
       this.announcement.style.setProperty('--winner-color', CSS.supports('color', next.winnerColor ?? '') ? next.winnerColor! : '#d2d2d2')
       const title = document.createElement('strong'); title.append(...markedText(`${next.winner} wins!`, this.roster()))
       const count = document.createElement('small'); this.announcement.replaceChildren(title, count)
-      const tick = () => { const seconds = Math.max(0, Math.ceil((this.roundEnds - performance.now()) / 1000)); if(seconds>0&&seconds<=5&&seconds!==this.lastTick){this.lastTick=seconds;this.countdownTick()} count.textContent = seconds ? `Next round in ${seconds}` : 'Waiting for the next round' }
+      // Ten times a second, for a number that changes once a second: setLiveText skips the same
+      // words and edits the kept text node, so the shell's :has() rules are not re-checked.
+      const tick = () => { const seconds = Math.max(0, Math.ceil((this.roundEnds - performance.now()) / 1000)); if(seconds>0&&seconds<=5&&seconds!==this.lastTick){this.lastTick=seconds;this.countdownTick()} setLiveText(count, seconds ? `Next round in ${seconds}` : 'Waiting for the next round') }
       clearInterval(this.roundTimer); tick(); this.roundTimer = setInterval(tick, 100)
     } else if (message) {
       this.announcement.textContent = message; this.announcement.hidden = false; this.parent.classList.add('match-announcing')
@@ -92,5 +98,5 @@ export class MatchHud {
     }
     this.previous = next
   }
-  dispose(): void { clearTimeout(this.timer); clearInterval(this.roundTimer); this.element.remove(); this.announcement.remove(); this.parent.classList.remove('has-match', 'match-announcing') }
+  dispose(): void { clearTimeout(this.timer); clearInterval(this.roundTimer); this.element.remove(); this.announcement.remove(); this.parent.classList.remove('has-match', 'match-announcing', 'is-round-end') }
 }

@@ -325,6 +325,8 @@ export class Minimap {
   private readonly canvas = document.createElement('canvas')
   private readonly marks = document.createElement('canvas')
   private readonly base = document.createElement('canvas')
+  /** The rim ring and its east, south and west ticks, which turn with a heading-up map (hud-column.css). */
+  private readonly ring = document.createElement('i')
   private readonly pixels = 160
   private readonly unsubscribe?: () => void
   private readonly resize?: ResizeObserver
@@ -356,6 +358,9 @@ export class Minimap {
   turn = 0
   /** The turn the marks and the N were last drawn at. */
   private drawnTurn = 0
+  /** The transforms last written to the terrain and ring, and to the marks, so each is written only on a change. */
+  private turned = ''
+  private carried = ''
   private viewHeading = 0
   private hasView = false
   private northUp = false
@@ -370,7 +375,8 @@ export class Minimap {
     this.marks.className = 'shell-minimap-marks'; this.marks.width = this.marks.height = 2 * UNITS
     this.canvas.setAttribute('role', 'img'); this.describe()
     this.marks.setAttribute('aria-hidden', 'true')
-    const north = this.northLabel = document.createElement('span'); north.textContent = 'N'; this.element.append(this.canvas, this.marks, north); parent.append(this.element)
+    this.ring.className = 'shell-minimap-ring'; this.ring.setAttribute('aria-hidden', 'true')
+    const north = this.northLabel = document.createElement('span'); north.textContent = 'N'; this.element.append(this.canvas, this.marks, north, this.ring); parent.append(this.element)
     // Layout is read only here: on resize, and when the screen's pixel ratio changes (a window
     // moved to another monitor, or zoom), never per draw.
     const fit = (): void => {
@@ -391,7 +397,7 @@ export class Minimap {
       this.labelRadius = Math.hypot(label.left + label.width / 2 - box.left - width / 2, this.labelY)
       this.northR = label.width > 0 ? Math.max(label.width, label.height) / 2 * k : 0
       // The N's offset depends on the size just measured: let the next draw place it again.
-      this.element.style.removeProperty('--map-turn')
+      this.turned = ''
       this.draw()
     }
     if (typeof ResizeObserver !== 'undefined') { this.resize = new ResizeObserver(fit); this.resize.observe(this.element) }
@@ -492,16 +498,21 @@ export class Minimap {
    * to turn it), carry the marks from the angle they were drawn at to this one the same way,
    * and move the N round the rim to where north is. Its keep-clear spot for rim glyphs is
    * where it was when the marks were drawn.
+   *
+   * Each transform is set on the element that turns, not as a custom property on the map: a
+   * property there restyles the map and everything in it, and a heading-up map turns on almost
+   * every frame while the camera moves.
    */
   private placeNorth(): void {
-    const turn = this.turn, angle = `${turn.toFixed(4)}rad`, north = this.offset
+    const turn = this.turn, angle = `rotate(${turn.toFixed(4)}rad)`, north = this.offset
     // Each written only when it changes. The marks' carry changes on a redraw even when the
     // map's angle does not.
-    const carry = `${wrapAngle(turn - this.drawnTurn).toFixed(4)}rad`
-    if (this.element.style.getPropertyValue('--marks-turn') !== carry) this.element.style.setProperty('--marks-turn', carry)
-    if (this.element.style.getPropertyValue('--map-turn') !== angle) {
+    const carry = `rotate(${wrapAngle(turn - this.drawnTurn).toFixed(4)}rad)`
+    if (carry !== this.carried) { this.carried = carry; this.marks.style.transform = carry }
+    if (angle !== this.turned) {
       // CSS rotate() and turnOffset turn the same way: clockwise on screen for a positive angle.
-      this.element.style.setProperty('--map-turn', angle)
+      this.turned = angle
+      this.canvas.style.transform = angle; this.ring.style.transform = angle
       // North is the world's -z: one metre north, turned like everything else.
       turnOffset(0, -1, turn, north)
       const r = this.labelRadius

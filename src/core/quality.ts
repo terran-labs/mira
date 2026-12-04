@@ -2,6 +2,7 @@ import { longFrames } from './longFrames'
 /** Local rendering quality. World parameters and physics resolution are never changed here. */
 import { flashPostTier, flashSwitches, gateSunShadows, pinnedValue } from './flashSwitches'
 import { midPassCopyProven } from './midPassCopy'
+import { onThermal, thermalStatus } from './thermal'
 import { type AdapterProbe, gpuDeadlineMs, graphicsOverride, probeAdapter } from './renderOptions'
 import { defineParam, MAX_WORLD_BOTS, params, sanitize, type ParamValue } from '../../shared/params'
 import { PerformanceHistory, RECOMMENDATION_IGNORE_KEY } from './performanceHistory'
@@ -287,6 +288,12 @@ export function reportLoading(phase: LoadProgress['phase'], progress: number) {
 export const autoQuality = defineParam({ id: 'gfx.auto', label: 'Automatic quality', group: 'Graphics', scope: 'client', default: true })
 /** Optional 60 FPS power-saver cap. Off by default so native refresh rates (such as 120 Hz ProMotion) run unrestricted. */
 export const fpsCap60 = defineParam({ id: 'gfx.cap60', label: '60 FPS power saver', group: 'Graphics', scope: 'client', default: false })
+/**
+ * Let the governor act on the host's thermal status (core/thermal.ts) where a native shell
+ * reports one: no level climbs while the device is warm, a level down when it turns severe.
+ * Does nothing in a plain browser, which has no thermal API. Added 3 December 2026.
+ */
+export const thermalGuard = defineParam({ id: 'gfx.thermalGuard', label: 'Step down when the device is hot', group: 'Graphics', scope: 'client', default: true })
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 
 export type RungKind = 'post' | 'resolution'
@@ -354,6 +361,13 @@ export const BOT_TIMING = { shedMs: 2000, climbMs: 10000 }
 export const GOVERNOR = {
   /** Valid visible frame time before any decision, like the previous monitor. */
   warmupMs: 5000,
+  /**
+   * Host thermal status (core/thermal.ts, Android's 0 to 6 scale) at which level climbs stop:
+   * moderate, where a Galaxy Z Fold8 already runs its GPU at a third of its peak clock.
+   */
+  thermalHoldAt: 2,
+  /** Status at which the governor drops a level before frame times show it: severe. Each further step drops another. */
+  thermalDropAt: 3,
   /** Statistics window. One second gives resolution a two-window reaction. */
   windowMs: 1000,
   /** Frames ignored after any change, so a resize or compile hitch is not counted as evidence. */
@@ -411,7 +425,7 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
 }
 
 export interface FrameWindow { frames: number; durationMs: number; p10: number; p90: number; p95: number }
-export type GovernorReason = 'shed' | 'climb' | 'level-drop' | 'level-climb' | 'climb-abandoned' | 'manual' | 'auto-off' | 'auto-on' | 'display'
+export type GovernorReason = 'shed' | 'climb' | 'level-drop' | 'level-climb' | 'climb-abandoned' | 'manual' | 'auto-off' | 'auto-on' | 'display' | 'thermal'
 export interface GovernorChange { level: QualityLevel; rung: number; reason: GovernorReason; settings: RungSettings }
 export interface GovernorOptions {
   level: QualityLevel
@@ -501,6 +515,28 @@ export class QualityGovernor {
   bots: BotRelief | null = null
   /** Bots sent away or let back by the governor, for diagnostics. */
   botChanges = 0
+  /** The host's thermal status (core/thermal.ts), 0 where none is reported. */
+  thermal = 0
+  /** Level drops taken on thermal evidence this session, for diagnostics and tests. */
+  thermalDrops = 0
+  /**
+   * The host reported a thermal status. At thermalHoldAt and above no level climb is taken,
+   * whatever the frame times say: the clocks are already capped and a climb only heats the
+   * device further. Each step up to or past thermalDropAt drops one level at once, so the
+   * budget falls before the clocks do; recovery is left to the frame-time rules once the
+   * status falls below the hold, with their usual waits as the hysteresis. A hand-pinned level
+   * is never moved. Returns the change to apply, or null.
+   */
+  noteThermal(status: number): GovernorChange | null {
+    const before = this.thermal
+    this.thermal = Math.max(0, Math.round(status))
+    if (!this.auto || this.levelPinned || this.level === 0) return null
+    if (this.thermal < GOVERNOR.thermalDropAt || this.thermal <= before) return null
+    const from = this.settings
+    this.probe = null; this.changes++; this.thermalDrops++; this.calibrating = false
+    this.level = (this.level - 1) as QualityLevel; this.ladder = this.ladderFor(this.level); this.rung = this.mapRung(from)
+    return this.change('thermal')
+  }
   get targetMs() { return Math.max(1000 / LEVELS[this.level].targetFps, this.displayMs ?? 0) }
   /** Frame intervals that only inform the display rate, such as idle frames during loading. */
   noteInterval(frameMs: number) {
@@ -604,7 +640,7 @@ export class QualityGovernor {
   }
   private climbTarget() {
     if (this.rung > 0) return { level: this.level, rung: this.rung - 1, timing: RUNG_TIMING[this.ladder[this.rung].kind as RungKind] }
-    if (this.levelPinned || this.level >= this.ceiling) return null
+    if (this.levelPinned || this.level >= this.ceiling || this.thermal >= GOVERNOR.thermalHoldAt) return null
     const level = (this.level + 1) as QualityLevel
     if ((this.abandons.get(level) ?? 0) >= GOVERNOR.climbAbandonLimit) return null
     return { level, rung: this.ladderFor(level).length - 1, timing: RUNG_TIMING.level }
@@ -801,6 +837,7 @@ export class QualityController implements QualitySource {
   private levelChangeCount = 0
   readonly qualityLevels = Object.freeze(LEVELS.map((level, index) => Object.freeze({ index: index as QualityLevel, name: level.name })))
   private lastReason: GovernorReason | 'start' = 'start'
+  private unsubscribeThermal?: () => void
   governor: QualityGovernor
   private readonly history = new PerformanceHistory()
   private readonly performanceListeners = new Set<(snapshot: PerformanceSnapshot) => void>()
@@ -1100,6 +1137,12 @@ export class QualityController implements QualitySource {
       }
     })
     this.apply('start')
+    // A native shell's thermal status (core/thermal.ts). A browser reports none and this never fires.
+    this.unsubscribeThermal = onThermal(status => {
+      if (this.disposed || !thermalGuard.value) return
+      const change = this.governor.noteThermal(status)
+      if (change) { this.lastReason = change.reason; this.apply('governor') }
+    })
   }
   /**
    * While the game loads, many animation frames are idle, so their fastest intervals show
@@ -1294,11 +1337,11 @@ export class QualityController implements QualitySource {
       const g = this.governor, s = g.settings, kind = s.kind === 'base' ? 'full' : s.kind
       this.hud.textContent = `${qualityBudget().name} / ${metrics.fps.toFixed(0)} fps (target ${Math.round(1000 / g.targetMs)})\n`
         + `Rung ${g.rung}/${g.ladder.length - 1} ${kind}${g.auto ? '' : ' (auto off)'}\nPixel ratio ${s.pixelRatio.toFixed(2)} / shading ${s.vehicleShading}\n`
-        + `Frame ${metrics.frameMs.toFixed(1)} ms${g.last ? ` / p90 ${g.last.p90.toFixed(1)}` : ''}\nPhysics ${metrics.physicsMs.toFixed(2)} ms\nDraws ${metrics.drawCalls} / triangles ${metrics.triangles.toLocaleString()}`
+        + `Frame ${metrics.frameMs.toFixed(1)} ms${g.last ? ` / p90 ${g.last.p90.toFixed(1)}` : ''}\nPhysics ${metrics.physicsMs.toFixed(2)} ms\nDraws ${metrics.drawCalls} / triangles ${metrics.triangles.toLocaleString()}${g.thermal > 0 || thermalStatus() !== null ? `\nThermal status ${g.thermal} (host)` : ''}`
     }
   }
   dispose() {
-    this.disposed=true;this.unsubscribe?.();this.performanceListeners.clear();this.qualityListeners.clear();this.environment=null
+    this.disposed=true;this.unsubscribe?.();this.unsubscribeThermal?.();this.performanceListeners.clear();this.qualityListeners.clear();this.environment=null
     if(typeof window!=='undefined')window.removeEventListener('keydown',this.onKey)
     if(typeof document!=='undefined')document.removeEventListener('visibilitychange',this.onVisibility)
     if(this.displayFrame!==null&&typeof cancelAnimationFrame!=='undefined')cancelAnimationFrame(this.displayFrame)

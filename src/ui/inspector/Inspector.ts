@@ -1,5 +1,6 @@
 import { glassStyleChoice, glassStyles, LIQUID_TUNING_GROUPS, liquidEligible, liquidQualityHint } from '../glassMaterial'
 import { CARD_CLOSE } from '../cardClose'
+import { setLiveText } from '../liveText'
 import { modeChoices } from '../modeAvailability'
 /**
  * The world inspector: every property of the world and of your own settings, in play, as a
@@ -239,6 +240,19 @@ export class Inspector {
   /** Stops a running header glide (openOnly). */
   private glideStop?: () => void
   private shown = true
+  /**
+   * Holds the inspector's place in the page while it is closed. A closed inspector leaves the
+   * document (park): its seven thousand elements, hidden, still cost every restyle in play,
+   * because the shell's :has() rules walk hidden elements too. Its rows, resets and listeners
+   * stay as they are, so opening it again puts back exactly what was there.
+   */
+  private readonly placeholder = document.createComment('world inspector, closed')
+  /**
+   * The shell, when this is the world inspector (the lobby's settings card sits in its own host).
+   * It carries .has-inspector while the panel is not hidden, so CSS reads one class instead of
+   * a root-anchored :has() that every DOM write in the shell would have to re-check.
+   */
+  private readonly flagged: HTMLElement | null
   private visibilityMotion?: Animation
   private visibilityInitialized = false
   private editable = true
@@ -283,6 +297,8 @@ export class Inspector {
       <div class="wi-sheet wi-glass" hidden><strong></strong><textarea spellcheck="false" aria-label="World as JSON"></textarea><div class="wi-actions"><button type="button" class="panel-action" data-wi="apply">Paste it in</button><button type="button" class="panel-action" data-wi="close">Close</button></div></div>
       <p class="wi-status" role="status" aria-live="polite"></p>`
     parent.append(this.element)
+    this.flagged = parent.classList.contains('mira-shell') ? parent : null
+    this.flag()
     this.tooltip = this.element.querySelector<HTMLElement>('.wi-detail')!
     this.tooltip.classList.add('wi-tooltip'); this.tooltip.id = 'setting-tooltip'; this.tooltip.setAttribute('role', 'tooltip')
     parent.append(this.tooltip)
@@ -354,18 +370,19 @@ export class Inspector {
     this.shown = value
     this.visibilityMotion?.cancel()
     this.visibilityMotion = undefined
+    if (value) this.park(false)
     // Closing stops hit testing immediately, even while the panel fades away.
     this.element.inert = !value
     this.element.style.pointerEvents = value ? '' : 'none'
     if (!value) this.hideTooltip()
-    this.element.hidden = false
+    this.element.hidden = false; this.flag()
     const phone = !!this.options.phonePanels?.()
     // Show panels always opens the list (the owner's call, 19 November 2026). The stack is
     // hidden here, so closing the card shows nothing; the Y key and the Chat row open their
     // card straight after this.
     if (value && phone) this.collapseAll()
     this.syncSingle()
-    if (!animate) { this.element.hidden = !value; return }
+    if (!animate) { this.element.hidden = !value; this.flag(); this.park(!value); return }
     // Phones: the stack grows out of the Show panels control (transform-origin is set beside
     // it in phone-panels.css) and goes back into it, quicker. Transform and opacity only, so
     // the compositor runs it and the game canvas is never laid out again.
@@ -383,10 +400,21 @@ export class Inspector {
     this.visibilityMotion = motion
     motion.onfinish = () => {
       if (this.visibilityMotion !== motion) return
-      this.element.hidden = !this.shown
+      this.element.hidden = !this.shown; this.flag()
       if (!value) motion.cancel()
       this.visibilityMotion = undefined
+      this.park(!this.shown)
     }
+  }
+  /** Mirror "shown" onto the shell as .has-inspector (call after every change to element.hidden). */
+  private flag(): void { this.flagged?.classList.toggle('has-inspector', !this.element.hidden) }
+  /**
+   * Take the closed inspector out of the page, or put it back where it was. Code that holds
+   * this.element still reaches every row while it is out; queries from the document do not.
+   */
+  private park(out: boolean): void {
+    if (out) { if (this.element.isConnected) this.element.replaceWith(this.placeholder) }
+    else if (this.placeholder.isConnected) this.placeholder.replaceWith(this.element)
   }
   /** The open cards saved by an earlier visit, newest last; only the newest where one is open at a time. */
   private recall(): string[] {
@@ -415,9 +443,9 @@ export class Inspector {
     // Live collections, held once: the browser keeps them current as cards are built, so the
     // per-frame refresh below queries nothing.
     for (const card of this.live.cards) {
-      const id = card.dataset.section!, extra = this.extras.get(id), sum = card.getElementsByClassName('wi-sum')[0]
+      const id = card.dataset.section!, extra = this.extras.get(id), sum = card.getElementsByClassName('wi-sum')[0] as HTMLElement
       const text = extra ? extra.summary() : this.options.summary(id) || `${this.tree.find(s => s.id === id)?.count ?? 0} properties`
-      if (sum.textContent !== text) sum.textContent = text
+      setLiveText(sum, text)
     }
     // The stored hour is the day clock's anchor; the row shows the hour now (dayCycle.ts).
     const clock = this.rows.get(sunTimeOfDay.def.id)
@@ -426,7 +454,8 @@ export class Inspector {
     const name = this.options.playerName?.() ?? ''
     if (this.nameInput && document.activeElement !== this.nameInput && this.nameInput.value !== name) this.nameInput.value = name
     const colors = this.options.colors?.()
-    if (colors) for (const dots of this.live.colourDots) for (const dot of dots.children as HTMLCollectionOf<HTMLElement>) dot.style.backgroundColor = colors[dot.dataset.colour as 'body' | 'accent']
+    // Written on a change only: this runs every frame while the panels are open.
+    if (colors) for (const dots of this.live.colourDots) for (const dot of dots.children as HTMLCollectionOf<HTMLElement>) { const colour = colors[dot.dataset.colour as 'body' | 'accent']; if (dot.dataset.shown !== colour) { dot.dataset.shown = colour; dot.style.backgroundColor = colour } }
     if (colors) for (const input of this.tintInputs) { const value = colors[input.dataset.tint as 'body' | 'accent']; if (input.value !== value && document.activeElement !== input) input.value = value }
   }
   private build(): void {
@@ -939,7 +968,9 @@ export class Inspector {
       input.step = String(view.step ?? 'any')
       // The number beside the slider is a button: press it and it becomes a field to type into.
       const number = document.createElement('button'); number.type = 'button'; number.className = 'wi-num'
-      const display = (text: string) => { number.textContent = text; number.setAttribute('aria-label', `${def.label}: ${text}, edit`) }
+      // The day clock's row is synced every frame while the panels are open: keep its text node
+      // and write the label only when it changes (liveText.ts says why).
+      const display = (text: string) => { setLiveText(number, text); const label = `${def.label}: ${text}, edit`; if (number.getAttribute('aria-label') !== label) number.setAttribute('aria-label', label) }
       const percent = this.options.percent?.(def) ?? false
       const shown = (value: ParamValue) => percent ? `${Math.round(Number(value) * 100)}%` : show(toShown(value), view)
       number.addEventListener('click', () => this.edit(def, number))
@@ -1743,5 +1774,5 @@ export class Inspector {
     }
     return res.line
   }
-  dispose(): void { if (this.searchFrame) { cancelAnimationFrame(this.searchFrame); this.searchFrame = 0 } this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort(); clearTimeout(this.armed); clearTimeout(this.tooltipTimer); for (const timer of this.activeTimers) clearTimeout(timer); this.activeTimers.clear(); this.tooltip.remove(); this.element.remove() }
+  dispose(): void { if (this.searchFrame) { cancelAnimationFrame(this.searchFrame); this.searchFrame = 0 } this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort(); clearTimeout(this.armed); clearTimeout(this.tooltipTimer); for (const timer of this.activeTimers) clearTimeout(timer); this.activeTimers.clear(); this.tooltip.remove(); this.element.remove(); this.placeholder.remove(); this.flagged?.classList.remove('has-inspector') }
 }

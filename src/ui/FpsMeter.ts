@@ -10,6 +10,7 @@
  * with faint lines at 60 and 30 frames per second; the number is the mean over the last half
  * second, written four times a second so it can be read.
  */
+import { setLiveText } from './liveText'
 import { defineParam } from '../../shared/params'
 import { params } from '../../shared/params'
 
@@ -95,7 +96,7 @@ export class FpsMeter {
       const ms = this.times[(this.head - this.count + i + SAMPLES * 2) % SAMPLES]
       if (ms > worst) worst = ms
     }
-    this.label.textContent = mean > 0 ? `${Math.round(1000 / mean)} FPS · ${mean.toFixed(1)} ms · worst ${worst.toFixed(0)} ms` : 'FPS'
+    setLiveText(this.label, mean > 0 ? `${Math.round(1000 / mean)} FPS · ${mean.toFixed(1)} ms · worst ${worst.toFixed(0)} ms` : 'FPS')
     const g = this.ctx
     if (!g) return
     const sx = this.canvas.width / WIDTH, sy = this.canvas.height / HEIGHT

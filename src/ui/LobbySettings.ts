@@ -123,6 +123,11 @@ export interface LobbySettingsOptions {
   opening?(): void
   canReplayOpening?(): boolean
   replayOpening?(mode: number): void
+  /**
+   * The in-game world inspector, whose Glass group the card borrows while it is open. A closed
+   * inspector is out of the page (Inspector.park), so a search of the page would not find it.
+   */
+  gameInspector?(): HTMLElement
 }
 
 
@@ -413,7 +418,7 @@ export class LobbySettings {
     if (this.shown) return
     this.shown = true; this.closing?.cancel(); this.closing = undefined
     this.options.cue?.(); this.options.opening?.()
-    const group = this.parent.querySelector<HTMLElement>('.world-inspector:not(.lobby-settings) .wi-group[data-group="Glass"]')
+    const group = (this.options.gameInspector?.() ?? this.parent).querySelector<HTMLElement>('.world-inspector:not(.lobby-settings) .wi-group[data-group="Glass"]')
     if (group) {
       const slot = document.createComment('Game glass settings')
       group.replaceWith(slot)

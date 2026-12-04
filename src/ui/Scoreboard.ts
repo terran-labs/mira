@@ -285,7 +285,9 @@ export class Scoreboard {
       }
       const text = level >= 0 ? labels[level] : ''
       if (meta.textContent !== text) meta.textContent = text
-      meta.dataset.level = String(level)
+      // Only a change is written: fit runs after every change to the board's rows, and Chrome
+      // treats rewriting an attribute with its own value as a change that needs styling again.
+      if (meta.dataset.level !== String(level)) meta.dataset.level = String(level)
     }
   }
 }

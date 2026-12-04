@@ -27,7 +27,7 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'p
     else if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
     const rail = page.locator('.world-inspector')
     await rail.waitFor({ state: 'visible' })
-    const settle = () => page.waitForFunction(() => !document.querySelector('.world-inspector').getAnimations({ subtree: true }).some(a => a.playState === 'running')).then(() => page.waitForTimeout(250))
+    const settle = () => page.waitForFunction(() => !document.querySelector('.world-inspector')?.getAnimations({ subtree: true }).some(a => a.playState === 'running')).then(() => page.waitForTimeout(250))
 
     // Every on/off row is a switch with aria-checked matching the registry.
     const mismatched = await page.evaluate(() => [...document.querySelectorAll('.world-inspector .wi-row.is-switch')].filter(row => {

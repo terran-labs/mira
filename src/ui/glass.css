@@ -275,7 +275,7 @@ html .mira-shell.exploration-ui .drive-notices > .performance-recommendation[dat
   .mira-shell.exploration-ui.has-touch > .drive-notices {
     bottom: var(--notice-bottom);
   }
-  .mira-shell.exploration-ui.has-touch:has(> .drive-notices > :not([hidden])) > .world-inspector {
+  :root .mira-shell.exploration-ui.has-touch.has-bottom-notice > .world-inspector {
     max-height: calc(100dvh - var(--edge-top) - var(--notice-bottom) - var(--notice-stack-height) - var(--edge));
   }
 }
@@ -307,7 +307,7 @@ html[data-glass-material] .mira-shell.exploration-ui button.panel-action:focus-v
   outline: 2px solid white; outline-offset: 1px;
 }
 
-.mira-shell.exploration-ui:not(.has-touch):has(> .drive-notices > :not([hidden])) .spawn-help {
+:root .mira-shell.exploration-ui:not(.has-touch).has-bottom-notice .spawn-help {
   visibility: hidden;
 }
 

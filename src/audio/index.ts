@@ -1,4 +1,5 @@
 import { holdGain } from './holdGain'
+import { kRate } from './kRate'
 import { touchdownFall } from '../world/water/spraySim'
 import * as THREE from 'three/webgpu'
 import type { System } from '../core/Game'
@@ -162,7 +163,7 @@ export class GameAudio implements System {
   }
   private readonly idle: number
   private readonly onGesture = () => {
-    if (this.disposed || this.paused) return
+    if (this.disposed || this.paused || (this.context && this.silenced)) return
     const context = this.context ?? this.pending ?? audioContext()
     if (context && context.state !== 'running') void context.resume().catch(() => {})
     if (!this.context) void this.unlock().catch(error => this.errors.push(String(error)))
@@ -171,7 +172,7 @@ export class GameAudio implements System {
     this.score?.synth.setLevel(document.hidden ? 0 : 1, 0.6)
     // Back from the background with the clock stopped by the browser (an iOS interruption, a
     // phone call): start it again if the game is not paused. A browser may still want a tap.
-    if (!document.hidden && !this.paused && this.context && this.context.state !== 'running') void this.context.resume().catch(() => {})
+    if (!document.hidden && !this.paused && !this.silenced && this.context && this.context.state !== 'running') void this.context.resume().catch(() => {})
   }
   /** True until sound has started: the browser is waiting for a first tap or key press. */
   get waitingForGesture(): boolean { return !this.context && !this.disposed }
@@ -250,7 +251,7 @@ export class GameAudio implements System {
     const now = context.currentTime, master = this.master!.gain
     master.cancelScheduledValues(now); master.setValueAtTime(0, now)
     // Nothing to download, so the lobby has music from the first gesture.
-    this.score!.setActive(true, Math.max(crossfade.value, ARRIVAL_SCORE_FADE))
+    this.score?.setActive(true, Math.max(crossfade.value, ARRIVAL_SCORE_FADE))
     const bang = this.bangPop
     this.bangPop = undefined
     if (bang !== undefined && !this.paused) {
@@ -260,7 +261,7 @@ export class GameAudio implements System {
       const latency = Math.min(0.1, Math.max(0, (context as { outputLatency?: number }).outputLatency || context.baseLatency || 0))
       const start = now + Math.max(0.01, BANG_FRAME - latency)
       master.setValueAtTime(muted.value ? 0 : masterVolume.value, start)
-      this.score!.synth.bang(start, start + bang)
+      this.score?.synth.bang(start, start + bang)
       this.bangAt = { context: start + latency, page: performance.now() + (start + latency - now) * 1000 }
     } else if (!this.paused) master.linearRampToValueAtTime(muted.value ? 0 : masterVolume.value, now + ARRIVAL_FADE)
     markSoundStarted()
@@ -294,6 +295,7 @@ export class GameAudio implements System {
     for(let i=0;i<curve.length;i++){const x=i/(curve.length-1)*2-1,a=Math.abs(x);curve[i]=Math.sign(x)*(a<=.8?a:.8+.15*(1-Math.exp(-(a-.8)/.15)))}
     ceiling.curve=curve;ceiling.oversample='2x'
     this.submerge = context.createBiquadFilter(); this.submerge.type = 'lowpass'; this.submerge.frequency.value = 20000
+    kRate(this.submerge.frequency, this.submerge.Q) // glided on entering and leaving water; see kRate.ts
     this.meter = context.createAnalyser(); this.meter.fftSize = 2048; this.meterData = new Float32Array(this.meter.fftSize)
     // Silent until the arrival fade raises it (start). The graph may be built on a clock that is
     // already running (a key or tap during loading), and nothing may sound at full level meanwhile.
@@ -336,6 +338,17 @@ export class GameAudio implements System {
   setLobbyVisible(_visible: boolean): void {}
   private paused = false
   private pauseTimer?: ReturnType<typeof setTimeout>
+  /**
+   * Muted (or the master at zero): after the fade the clock stops, as for a pause, so the
+   * worklets, engine voices and panners use no processor time. Unmuting starts it again.
+   */
+  private get silenced(): boolean { return muted.value || masterVolume.value <= 0 }
+  /** The music is off: after its fade the score and all its instruments are taken down. */
+  private get musicSilenced(): boolean { return musicMuted.value || musicVolume.value <= 0 }
+  /** True while the clock is stopped because sound is muted (not paused). */
+  private hushed = false
+  private hushTimer?: ReturnType<typeof setTimeout>
+  private scoreTimer?: ReturnType<typeof setTimeout>
   get isPaused(): boolean { return this.paused }
   /**
    * The game is paused (a second Escape, or the tab went to the background): fade the whole
@@ -360,6 +373,7 @@ export class GameAudio implements System {
     this.paused = false; clearTimeout(this.pauseTimer)
     const context = this.context
     if (!context || !this.master) return
+    if (this.silenced) { this.hushed = true; return }
     const rise = () => {
       if (this.paused || this.disposed || !this.master) return
       const now = context.currentTime
@@ -374,6 +388,34 @@ export class GameAudio implements System {
     context.addEventListener('statechange', ran)
     void context.resume().catch(() => {})
   }
+  /** Stop the clock a moment after a mute (once the fade is done); start it on unmute. */
+  private syncHush(): void {
+    const context = this.context
+    if (!context || this.paused) return
+    clearTimeout(this.hushTimer)
+    if (this.silenced) {
+      this.hushTimer = setTimeout(() => { if (this.silenced && !this.paused && !this.disposed) { this.hushed = true; void context.suspend() } }, 200)
+    } else if (this.hushed || context.state !== 'running') {
+      this.hushed = false
+      void context.resume().catch(() => {})
+    }
+  }
+  /**
+   * Music off: once its gain has faded, dispose the score so its worklets and oscillators stop.
+   * Music back on: a new score starts from its opening, fading in like an arrival.
+   */
+  private syncScore(): void {
+    const context = this.context
+    if (!context || !this.music) return
+    clearTimeout(this.scoreTimer)
+    if (this.musicSilenced) {
+      if (this.score) this.scoreTimer = setTimeout(() => { if (this.musicSilenced && this.score) { this.score.dispose(); this.score = undefined } }, 400)
+    } else if (!this.score) {
+      this.score = new Score(context, this.music, scoreSeed.value || worldSeed.value)
+      this.score.setMatch(this.match)
+      this.score.setActive(true, crossfade.value)
+    }
+  }
   /** Whether the last mix was set for play or for the lobby. */
   private mixedFor = false
   private syncMix(): void {
@@ -387,6 +429,7 @@ export class GameAudio implements System {
     holdGain(this.music!.gain, now)
     this.music!.gain.setTargetAtTime(musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
     this.mixedFor = this.enabled
+    this.syncHush(); this.syncScore()
     this.effects!.gain.setTargetAtTime(effectsVolume.value, now, 0.03)
     this.cueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)
     this.uiCueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)
@@ -721,7 +764,7 @@ export class GameAudio implements System {
   }
   update(): void {
     // Nothing is scheduled onto a paused clock: it would all fire at once on resume.
-    if (!this.context || this.disposed || this.paused) return
+    if (!this.context || this.disposed || this.paused || this.hushed) return
     if (this.enabled !== this.mixedFor) this.syncMix()
     if(this.local&&alive(this.local)){this.motion=this.readVehicle(this.local);this.vehicleEvents(this.local)}
     this.engine!.update(this.motion, this.enabled)
@@ -747,8 +790,8 @@ export class GameAudio implements System {
     const wind=this.weatherWind!.update(this.position,this.rotation,this.context.currentTime,this.enabled&&submerged<=0)
     // `convoy` and `relief` are optional inputs the score reads only when its toggles are on.
     const heard={playing:this.enabled,speed:m.speed,throttle:m.throttle,airborne:m.airborne,clearance:m.clearance??0,altitude:m.altitude??0,submerged,lava:this.lavaNear,convoy:this.convoy,relief:this.relief,wind:submerged>0?0:wind}
-    this.score!.update(heard)
-    applySubmerge(this.submerge!,this.score!.mood.depth,this.context.currentTime)
+    this.score?.update(heard)
+    applySubmerge(this.submerge!,this.score?.mood.depth??0,this.context.currentTime)
     const l = this.context.listener, p = this.position, f = this.forward, u = this.up
     if (l.positionX) {
       for (const [param, value] of [[l.positionX,p.x],[l.positionY,p.y],[l.positionZ,p.z],[l.forwardX,f.x],[l.forwardY,f.y],[l.forwardZ,f.z],[l.upX,u.x],[l.upY,u.y],[l.upZ,u.z]] as const) param.value = value
@@ -756,7 +799,7 @@ export class GameAudio implements System {
   }
   dispose(): void {
     this.disposed = true; this.stopGestures(); this.unsubscribe(); document.removeEventListener('visibilitychange', this.onVisibility)
-    cancelIdle(this.idle); clearTimeout(this.pauseTimer)
+    cancelIdle(this.idle); clearTimeout(this.pauseTimer); clearTimeout(this.hushTimer); clearTimeout(this.scoreTimer)
     this.dropGraph()
     this.local=undefined;this.terrain=undefined;this.vehicleSource=()=>[]
     void this.context?.close(); void this.pending?.close(); this.pending = undefined

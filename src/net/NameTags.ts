@@ -3,6 +3,7 @@
  * A DOM overlay: one absolutely positioned div per vehicle, moved with a CSS transform each
  * frame. Cheaper than sprites (no texture per name) and crisp at any resolution.
  */
+import { setLiveText } from '../ui/liveText'
 import * as THREE from 'three/webgpu'
 import type { Vehicle } from '../vehicles/Vehicle'
 
@@ -62,7 +63,7 @@ export class NameTags {
         continue
       }
       const text = t.note ? `${t.name}  ${t.note}` : t.name
-      if (el.textContent !== text) el.textContent = text
+      setLiveText(el, text)
       el.style.display = 'block'
       el.style.color = t.it ? '#9dff8a' : '#f2efe9'
       el.style.opacity = String(Math.max(0, Math.min(1, (FAR - dist) / (FAR - NEAR))))

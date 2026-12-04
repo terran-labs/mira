@@ -25,6 +25,7 @@ import { atmosphereValue } from '../world/weather/params'
 import { FULL_STRENGTH, windDrift } from '../world/weather/wind'
 import { seamlessBuffer, unit } from './Engine'
 import { windVolume } from './params'
+import { kRate } from './kRate'
 
 /** Airspeed (m/s) where the wind starts to be heard, and where it is at full voice. */
 export const WIND_QUIET = 2
@@ -95,6 +96,8 @@ export class WeatherWind {
     this.source.connect(this.whistle).connect(this.whistleGain).connect(this.pan)
     this.pan.connect(this.level).connect(output)
     this.source.start()
+    // Both filters are glided by update(); computed once per quantum (kRate.ts).
+    kRate(this.body.frequency, this.body.Q, this.whistle.frequency, this.whistle.Q)
   }
 
   get nodeCount(): number { return this.disposed ? 0 : this.nodes.length }

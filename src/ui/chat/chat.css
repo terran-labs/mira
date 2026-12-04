@@ -21,7 +21,7 @@
 
 /* Panels showing (a desktop with the cursor free, a phone with its panels up): Chat is a card
    there, with its unread count, so no toasts over it. */
-.mira-shell:has(.world-inspector:not([hidden], .lobby-settings)) .chat-strip { display: none; }
+.mira-shell.has-inspector .chat-strip { display: none; }
 /* Phones: one line at a time, the newest. Upright, full width just below the speed and altitude
    readouts (--readouts-bottom, Shell.measureBands; the tips hold the band above them); on its side, top right, its
    left edge kept right of the centre column the system toasts use (the owner's plan, 25 November
@@ -36,7 +36,7 @@
 }
 /* Upright, a phone's system toast ("Joined room ...") takes the same band for a moment: the chat
    line waits, unseen but kept, and shows when the toast goes. On its side they never meet. */
-@media (orientation: portrait) { .mira-shell.has-touch:has(.shell-toast:not([hidden])) .chat-strip { visibility: hidden; } }
+@media (orientation: portrait) { .mira-shell.has-touch > .shell-toast:not([hidden]) ~ .chat-strip { visibility: hidden; } }
 
 .mira-shell:not(.is-playing) .chat-strip { display: none; }
 /* A name label or readout passed behind the strip: it steps back until they part. */
@@ -62,8 +62,6 @@
 .chat-strip .chat-line.is-leaving { opacity: 0; }
 .chat-strip .chat-time { display: none; }
 .chat-strip .chat-name { pointer-events: none; }
-/* While the sidebar is open the strip is not needed: the card is there. */
-.mira-shell:has(.world-inspector:not([hidden], .lobby-settings) .wi-card[data-section="chat"].is-open) .chat-strip { display: none; }
 
 /* "Show chat" off: no card. */
 .mira-shell .world-inspector .wi-card[data-section="chat"].is-off { display: none; }

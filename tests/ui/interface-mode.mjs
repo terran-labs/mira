@@ -21,7 +21,7 @@ try {
   assert.equal(await page.evaluate(() => document.body.classList.contains('is-bare-interface')), true, 'Hidden hides the interface')
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => window.mira.params.get('hud.mode').value === 0, null, { timeout: 5000 })
-  await page.waitForFunction(() => !document.querySelector('.pause-veil').hidden || getComputedStyle(document.querySelector('.world-inspector')).opacity === '1', null, { timeout: 5000 })
+  await page.waitForFunction(() => !document.querySelector('.pause-veil').hidden || (rail => !!rail && getComputedStyle(rail).opacity === '1')(document.querySelector('.world-inspector')), null, { timeout: 5000 })
   assert.equal(await page.evaluate(() => document.body.classList.contains('is-bare-interface')), false)
   assert.deepEqual(errors, [])
   console.log('interface-mode: ok')
