@@ -72,6 +72,9 @@ export const terrainFords = defineParam({
 export const terrainHillRoads = defineParam({
   ...P, id: 'terrain.hillRoads', label: 'Highland and canyon roads', default: 1, min: 0, max: 2, step: 0.25,
 })
+export const worldRampStrips = defineParam({
+  ...P, id: 'world.rampStrips', label: 'Full-speed ramp landing strips', default: 0, min: 0, max: 1, step: 1,
+})
 export const terrainTreeCover = defineParam({
   ...P, id: 'terrain.treeCover', label: 'Plant cover (off: no worlds grow trees or cacti)', default: 0, min: 0, max: 1, step: 0.01,
 })
@@ -193,6 +196,8 @@ export interface TerrainSettings {
   fords: number
   /** 0 off, 1 default, up to 2 denser scenic roads through hills and canyons. */
   hillRoads: number
+  /** 1 enables the prototype full-speed ramp landings. */
+  rampStrips: number
 }
 
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
@@ -218,6 +223,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   treeCover: terrainTreeCover,
   fords: terrainFords,
   hillRoads: terrainHillRoads,
+  rampStrips: worldRampStrips,
 }
 
 /** Param ids whose change regenerates the terrain. */

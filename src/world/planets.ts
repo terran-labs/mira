@@ -16,7 +16,7 @@ import { wrapHour } from './sky/skyMath'
 import { SKY_PRESETS } from './sky/presets'
 // Imported for their side effect: they register the sliders the recipes set.
 import './sky/skyParams'
-import './terrain/settings'
+import { worldRampStrips } from './terrain/settings'
 import { planetWeather } from './weather/planetWeather'
 // Registers the water's sliders, among them world.seaFrozen once the liquids work defines it.
 import './water/params'
@@ -221,7 +221,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
  * registered defaults, so a slider one planet moves (the Moon's gravity, a small tile, a
  * dry world) does not leak into the next planet, which never mentions it.
  */
-const RECIPE_KEYS: readonly string[] = [...new Set(PLANETS.flatMap((p) => Object.keys(p.values)))]
+const RECIPE_KEYS: readonly string[] = [...new Set(PLANETS.flatMap((p) => Object.keys(p.values))), worldRampStrips.def.id]
 
 export function planetById(id: string | null | undefined): PlanetRecipe | undefined {
   return PLANETS.find((p) => p.id === id)
