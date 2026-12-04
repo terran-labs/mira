@@ -1,4 +1,10 @@
-# Vehicle lab
+# The Lab
+
+Open `/lab.html` on the dev server to compare a vehicle, structure, plant, creature or effect across all nine biomes. Select a biome for a single close view. Drag a specimen to rotate the whole lineup, or scroll over a single specimen to zoom. Parameters opens the game controls for the selected item. The address bar preserves the item, biome and lineup choice.
+
+**Vehicle showroom** opens the dedicated vehicle studio, including design studies, cockpit views and handling controls.
+
+## Vehicle lab
 
 The vehicle lab is the shared page for previewing and judging vehicle models. Its sidebar lists
 every vehicle: the design studies and every vehicle the game can build. Pick one and its Options

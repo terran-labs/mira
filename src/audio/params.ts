@@ -50,3 +50,15 @@ export const leadVolume = mix('lead', 'Theremin level', 0.5)
 export const leadDaylight = mix('leadDay', 'Theremin by day', 0.25)
 /** The lead in the lobby. 0 keeps it silent there. */
 export const leadLobby = mix('leadLobby', 'Theremin in the lobby', 0, 'Lobby music')
+
+// The landmark's chord (src/audio/landmarkVoice.ts), added 3 December 2026. It sounds on the
+// World ambience bus, so that slider, the master volume and the mute all apply to it too.
+/** Its loudness against the designed level (1). 0 silences it; `world.monumentEffect` 0 does too. */
+export const landmarkVolume = defineParam({ id: 'audio.landmark', label: 'Landmark chord volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+/** Metres from the landmark where its chord is first heard, faintly; it opens up from there in. */
+export const landmarkRange = defineParam({ id: 'audio.landmarkRange', label: 'Landmark heard from (m)', group: 'Audio', scope: 'client', default: 360, min: 80, max: 900, step: 10 })
+/**
+ * How strongly the landmark answers a player moving near or through it: the chord's swell, its
+ * overtone shimmer and the brightening of its inlay light (MonumentSystem.ts). 0 keeps it still.
+ */
+export const landmarkAnswer = defineParam({ id: 'audio.landmarkAnswer', label: 'Landmark answer strength', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
