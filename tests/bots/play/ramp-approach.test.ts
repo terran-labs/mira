@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest'
 import type { BotBrain, BotTerrain } from '../../../src/bots/BotBrain'
-import { markedRampPace } from '../../../src/bots/play/rampApproach'
+import { canStageMarkedRamp, markedRampPace } from '../../../src/bots/play/rampApproach'
 import { StructurePlay } from '../../../src/bots/play/StructurePlay'
 import { emptyInput } from '../../../src/core/Input'
 import type { ArchitecturePlacement } from '../../../src/world/terrain/architectureLayout'
+import type { Vehicle } from '../../../src/vehicles/Vehicle'
 
 const ramp: ArchitecturePlacement = {
   kind: 'launch-ramp', x: 1000, y: 20, z: 0, radius: 20, dirX: 1, dirZ: 0,
@@ -58,4 +59,18 @@ it('lets a bot facing up a short approach launch without turning back onto the g
   expect(bot.directive.step(0.02, input)).toBe(true)
   expect(input.x).toBe(0)
   expect(input.y).toBeGreaterThan(0)
+})
+
+it('leaves an unsupported climb to normal driving while admitting a gentle approach', () => {
+  const road = terrain([[-12, -52, 0], [32, 40, 0]])
+  const vehicle = {
+    wheelsGrounded: 1,
+    body: { translation: () => ({ x: ramp.x - 57, y: ramp.y, z: ramp.z }) },
+  } as unknown as Vehicle
+  const stage = { x: ramp.x - 42, z: ramp.z }
+  road.normalAt = (_x, _z, out) => out.set(-1.3, 1, 0).normalize()
+  expect(canStageMarkedRamp(road, vehicle, stage)).toBe(false)
+  expect(canStageMarkedRamp(road, vehicle, { x: ramp.x - 70, z: ramp.z })).toBe(true)
+  road.normalAt = (_x, _z, out) => out.set(-0.2, 1, 0).normalize()
+  expect(canStageMarkedRamp(road, vehicle, stage)).toBe(true)
 })

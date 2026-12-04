@@ -1,10 +1,24 @@
+import { Vector3 } from 'three/webgpu'
 import { worldGravity } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
+import type { Vehicle } from '../../vehicles/Vehicle'
 import { RAMP_LANDING_LIMIT, type ArchitecturePlacement } from '../../world/terrain/architectureLayout'
 import { launchRampProfile } from '../../world/terrain/launchRampProfile'
 import { rng } from '../../world/terrain/noise'
 import type { BotTerrain } from '../BotBrain'
 import * as tuning from '../params'
+import { GROUND_PROFILE } from '../pilot/ground'
+
+/** Leave an unstable buggy to its usual driver if the stage lies up an impassable grade. */
+export function canStageMarkedRamp(terrain: BotTerrain, vehicle: Vehicle, stage: { x: number; z: number }): boolean {
+  if (vehicle.wheelsGrounded > 2) return true
+  const p = vehicle.body.translation(), size = terrain.wrapSize
+  const dx = size ? wrapDelta(p.x, stage.x, size) : stage.x - p.x
+  const dz = size ? wrapDelta(p.z, stage.z, size) : stage.z - p.z
+  const normal = terrain.normalAt(p.x, p.z, new Vector3())
+  const rise = -(normal.x * dx + normal.z * dz)
+  return rise <= GROUND_PROFILE.maxGrade * normal.y * Math.hypot(dx, dz)
+}
 
 /** The strip is the ramp road straight ahead on the ramp's centreline. */
 export function markedRampPace(terrain: BotTerrain, site: ArchitecturePlacement): number | undefined {

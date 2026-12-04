@@ -4,7 +4,7 @@ import { type ArchitecturePlacement, RAMP_ROAD_END_BLEND, worldArchitecture } fr
 import { isSafeGround, type BotBrain, type BotTerrain, type BrainDirective } from '../BotBrain'
 import { createGroundPilot } from '../pilot/ground'
 import * as tuning from '../params'
-import { markedRampPace } from './rampApproach'
+import { canStageMarkedRamp, markedRampPace } from './rampApproach'
 
 type Point = { x: number; z: number }
 type Site = Point & { radius: number; dirX: number; dirZ: number; scale: number }
@@ -100,7 +100,10 @@ export class StructurePlay {
     const markedPace = ramp ? markedRampPace(terrain, site) : undefined
     // Stage inside the grading. At the outer endpoint the road is paint over natural terrain.
     const stagingRun = markedPace === undefined ? run : Math.min(run, approachEnd - RAMP_ROAD_END_BLEND)
-    const pack = visit.bots.slice(0, ramp ? 2 : 1)
+    const stageCentre = lanePoint(-stagingRun, 0)
+    const eligible = markedPace === undefined ? visit.bots :
+      visit.bots.filter(brain => canStageMarkedRamp(terrain, brain.vehicle, stageCentre))
+    const pack = eligible.slice(0, ramp ? 2 : 1)
     const ready = new Set<BotBrain>()
     let go = false
     pack.forEach((brain, i) => {
