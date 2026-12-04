@@ -48,6 +48,7 @@ import { bakeMapColours, MAP_GRID } from './mapColours'
 import { type SurfaceKind, classifySurface, sampleGrid } from './surface'
 import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover } from './groundcover'
+import { Grottos } from './Grottos'
 import { Trees } from './trees'
 import { Volcanics } from './volcanics'
 
@@ -130,6 +131,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly sunken: SunkenStructures
   private readonly caves: SpringCaves
   private readonly arches: NaturalArches
+  /** Mushroom grottos on land (#37). Off unless world.grottos is set: it builds nothing at 0. */
+  private readonly grottos: Grottos
   private readonly cover: GroundCover
   private staticObstacleCache: TerrainStaticObstacle[] = []
   private staticObstacleKey = ''
@@ -209,6 +212,7 @@ export class ProceduralTerrain implements Terrain {
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera), 'Sunken structures')
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
+    this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Grottos')
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, Number(params.get('sky.exposure')?.value ?? game.renderer.toneMappingExposure)),
@@ -324,6 +328,7 @@ export class ProceduralTerrain implements Terrain {
     this.sunken.syncColliders(px, pz)
     this.caves.syncColliders(px, pz)
     this.arches.syncColliders(px, pz)
+    this.grottos.syncColliders(px, pz)
   }
 
   /** The frozen sea's slab, when the sea is frozen; see seaIce.ts. */
@@ -594,6 +599,7 @@ export class ProceduralTerrain implements Terrain {
       this.sunken.rebuild()
       this.caves.rebuild()
       this.arches.rebuild()
+      this.grottos.rebuild()
     } finally {
       longFrames.end('terrain.rebuild.trees', treesStart)
     }
@@ -904,6 +910,7 @@ export class ProceduralTerrain implements Terrain {
     this.seabed.setDrawDistance(quality.drawDistance)
     this.sunken.setDrawDistance(Math.min(1200, quality.drawDistance))
     this.caves.setDrawDistance(Math.min(1800, quality.drawDistance))
+    this.grottos.setDrawDistance(quality.drawDistance)
     this.arches.setDrawDistance(Math.min(1800, quality.drawDistance))
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
     this.look.setDetail(quality.detail)
@@ -941,6 +948,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.sunken)
     this.game.remove(this.caves)
     this.game.remove(this.arches)
+    this.game.remove(this.grottos)
     this.game.remove(this.cover)
     this.listeners.clear()
     this.game.scene.remove(this.meshes.group)

@@ -6,6 +6,15 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
 
+// A portable link carries shared previews even when the sender left them at their defaults.
+function defaultLink(recipe: string, seed: number): string {
+  const values = PLANETS.find(p => p.id === recipe)!.values
+  const previews = params.all().filter(({ def }) =>
+    def.scope === 'world' && def.betaDefault !== undefined && def.betaDefault !== def.default && !(def.id in values))
+    .map(({ def }) => `${def.id}=${def.default}`).sort()
+  return `${recipe}.${seed}${previews.length ? '~' + previews.join(',') : ''}`
+}
+
 describe('planet recipes', () => {
   it('every recipe only sets parameters that exist, within their ranges', () => {
     for (const p of PLANETS) {
@@ -68,7 +77,7 @@ describe('planet recipes', () => {
     }
     expect(desert.values['terrain.landShare']).toBeGreaterThanOrEqual(0.8)
   })
-  it('a world left at its defaults is the volcanic recipe and encodes as just its id and seed', () => {
+  it('a default volcanic invite carries only the seed and settings that vary by channel', () => {
     // Registered defaults must agree with the volcanic recipe, or every invite link for a
     // fresh world would carry needless overrides.
     for (const id in PLANETS[0].values) {
@@ -78,7 +87,7 @@ describe('planet recipes', () => {
     }
     for (const p of params.all()) if (p.def.scope === 'world') params.set(p.def.id, p.def.default)
     params.applySnapshot(PLANETS[0].values, 'preset')
-    expect(encodeWorld()).toBe(`volcanic.${worldSeed.value}`)
+    expect(encodeWorld()).toBe(defaultLink('volcanic', worldSeed.value))
   })
 
   it('picking a planet resets what the last planet moved', () => {
@@ -124,9 +133,9 @@ describe('planet recipes', () => {
     expect(params.get('world.lavaAltitude')!.value).toBe(12)
     expect(params.get('terrain.islandRadius')!.value).toBe(520)
     expect(worldSeaKind.value).toBe(1)
-    // An untouched planet is just its id and seed.
+    // An untouched planet only needs its channel-dependent settings.
     applyPlanet('desert', 77)
-    expect(encodeWorld()).toBe('desert.77')
+    expect(encodeWorld()).toBe(defaultLink('desert', 77))
     expect(decodeWorld('not a world')).toBe(false)
     applyPlanet('volcanic', 1)
     for (const id of ['world.lavaAltitude', 'terrain.islandRadius']) params.set(id, params.get(id)!.def.default)

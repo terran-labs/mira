@@ -28,6 +28,7 @@ import type { BuggySkin } from './skins/BuggySkin'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
 import { DEG, UnityBody, lerp, signedAngle, unityEulerAngles } from './unityBody'
 import { Vehicle, type WheelEffect, createWheelEffects } from './Vehicle'
+import { zorbMorph, zorbMorphTime } from './zorb'
 
 // ---- prefab (terra.buggy.prefab) and VhiclBuggy.cs constants ----------------------------
 
@@ -84,6 +85,8 @@ export const AXEL_POS = { x: 0.55, y: 0.15, z: 1.2 }
 const RIDE_HEIGHT = 0.94
 /** Prefab WingOpenSpeed. */
 const WING_OPEN_SPEED = 12
+/** In a fast Zorb morph the drawn wings ease by e to this power over `zorb.morphTime`. */
+const WING_FOLD_TURNS = 3.5
 /** Vhicl prefab InputSmoothingFactor. */
 const INPUT_SMOOTHING = 10
 /** VhiclMe.AutoBrakeMaxVelocitySquared (component default; VhiclMe is added at runtime). */
@@ -631,7 +634,12 @@ export class MiraBuggy extends Vehicle {
       this.drive = 'hold'
       this.motorSpeed = Math.abs(this.motorSpeed) < 1e-4 ? 0 : this.motorSpeed * Math.max(0, 1 - MOTOR_DRAG * dt)
       this.wingTime = 0
-      this.wingState = this.wingState < 0.05 ? 0 : this.wingState * Math.max(0, 1 - 8 * dt)
+      // The fast morph (zorb.morph 1 to 3, #226) folds the wings away within its own time, and
+      // on the way out with Space held over (Input.pressSpecial) draws them unfolding from the
+      // closing shell. Drawn only: they carry nothing until the ball is gone.
+      const fast = zorbMorph.value > 0, fold = fast ? WING_FOLD_TURNS / Math.max(dt, zorbMorphTime.value) : 8
+      if (fast && !this.zorb.on && this.zorb.raw.special) this.wingState = this.wingState > 0.95 ? 1 : lerp(this.wingState, 1, Math.min(1, dt * fold))
+      else this.wingState = this.wingState < 0.05 ? 0 : this.wingState * Math.max(0, 1 - fold * dt)
       this.areWingsOpen = this.wingsOpen = false
       return
     }
@@ -939,7 +947,8 @@ export class MiraBuggy extends Vehicle {
     this.blowWait = Math.max(0, this.blowWait - dt)
     const dv = this.v1.set(lv.x - this.blowLast.x, lv.y - this.blowLast.y, lv.z - this.blowLast.z)
     const felt = dv.length()
-    if (this.blowValid && !kinematic && felt > BLOW_MIN && this.blowWait === 0 && this.skin?.fieldHit) {
+    // A fast Zorb morph lifting or lowering the car on its ball is not a blow (zorb.ts `carry`).
+    if (this.blowValid && !kinematic && !this.zorb.carried && felt > BLOW_MIN && this.blowWait === 0 && this.skin?.fieldHit) {
       // The body was pushed along dv, so the blow landed on the side facing against it.
       this.skin.fieldHit(this.v2.copy(pos).addScaledVector(dv, -1.2 / felt), THREE.MathUtils.clamp(felt / BLOW_FULL, 0.2, 1.2))
       this.blowWait = BLOW_GAP

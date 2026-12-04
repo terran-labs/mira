@@ -63,10 +63,7 @@ export const COMET_CYCLE_SECONDS = 180
  * How often polar auroras appear during night skies (0 off, ~0.06 rare treat, 1 always active).
  * Driven from Weather params so most nights keep a quiet starfield while diagnostics can force it.
  */
-export const auroraFrequency = defineParam({
-  id: 'weather.auroraFrequency', label: 'Aurora rarity (0 off, 0.06 rare, 1 always)', group, scope: w,
-  default: 0.06, min: 0, max: 1, step: 0.01,
-})
+export { auroraFrequency } from '../../../shared/previewParams'
 
 /**
  * How often a rare comet drifts across the night sky (0 off, ~0.04 rare treat, 1 always active).

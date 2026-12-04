@@ -185,6 +185,10 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     expect(shield.mesh.renderOrder).toBe(2)
     expect(shield.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
     expect(shield.mesh.material).not.toBe(shield.beyond.material)
+    // The fast morph's shell (#226) splits across the surface the same way.
+    expect(shield.morph.renderOrder).toBe(2)
+    expect(shield.morphBeyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
+    expect(shield.morph.material).not.toBe(shield.morphBeyond.material)
     void ZorbBall
     shield.dispose()
 

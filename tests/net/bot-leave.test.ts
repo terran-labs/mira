@@ -46,7 +46,7 @@ describe('a remote that leaves', () => {
     let finish!: () => void
     const game = { remove: vi.fn() }
     Object.assign(net, {
-      remotes: new Map([[5, { vehicle, owned: true, disposeEffects: vi.fn() }]]), departing: new Map(), uiDirty: false,
+      remotes: new Map([[5, { vehicle, owned: true, releasePose: vi.fn(), disposeEffects: vi.fn() }]]), departing: new Map(), uiDirty: false,
       bungee: { forget: vi.fn() }, yoink: { forget: vi.fn() }, pesters: { forget: vi.fn() },
       ctx: { game, onRemoteVehicleLeaving: () => new Promise<void>(r => { finish = r }) },
     })

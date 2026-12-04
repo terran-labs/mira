@@ -24,6 +24,7 @@ import {
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { AURORA_CYCLE_SECONDS, COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
+import { auroraLight, createAuroraUniforms } from './aurora'
 import { BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE } from './skyMath'
 
 type N = any // TSL node; the published types are too strict for shader code written like this
@@ -202,6 +203,8 @@ export class AlienSkyMesh extends Mesh {
   readonly auroraColorA = uniform(new Vector3(0.12, 0.98, 0.56))
   /** Upper altitude aurora crest tint. */
   readonly auroraColorB = uniform(new Vector3(0.42, 0.24, 0.96))
+  /** The three quiet treatments (sky.auroraStyle 1 to 3, aurora.ts). style 0 draws the curtains below. */
+  readonly aurora = createAuroraUniforms()
   /** Periodic night shooting-star intensity (sky.meteors). */
   readonly meteorStrength = uniform(0)
   /** Weather-controlled rare comet probability (weather.cometFrequency). */
@@ -339,7 +342,11 @@ export class AlienSkyMesh extends Mesh {
       // Gated by weather.auroraFrequency so auroras stay a rare night-sky treat by default.
       const auroraStr = this.auroraStrength as N
       const auroraFreq = clamp(this.auroraFrequency as N, 0.0, 1.0)
-      If(auroraStr.mul(auroraFreq).greaterThan(0.0).and(direction.y.greaterThan(0.04)), () => {
+      const auroraStyle = this.aurora.style as N
+      If(auroraStyle.greaterThan(0.5).and((this.aurora.gate as N).greaterThan(0.001)).and(direction.y.greaterThan(0.01)), () => {
+        texColor.addAssign(auroraLight(direction, this.aurora, this.auroraColorA as N, this.auroraColorB as N, noise, sunDir.negate()).mul(Fex.mul(0.7).add(0.3)))
+      })
+      If(auroraStyle.lessThan(0.5).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(direction.y.greaterThan(0.04)), () => {
         const aCycle = time.div(AURORA_CYCLE_SECONDS)
         const aSlot = floor(aCycle)
         const aU = fract(aCycle)

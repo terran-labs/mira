@@ -1,0 +1,189 @@
+/**
+ * The aurora's three quiet treatments for cold-world nights, and when one is out.
+ *
+ * `sky.auroraStyle` 0 is the curtains the sky has always drawn (AlienSkyMesh), untouched and
+ * the default. 1 to 3 are drawn here, in the same sky shader behind a uniform branch: no
+ * extra draw, no texture, and nothing is built when one appears, because the sky is on
+ * screen from the first frame. They begin on the Ice moon and Alpine only; every other world
+ * keeps style 0 whatever the slider says.
+ *
+ *  1  A low arc: one soft band over the pole-side horizon, crisp along its lower hem and
+ *     dissolving upward, with faint rays that barely move.
+ *  2  Tall curtains: two sheets folding slowly through one another, lit from a low hem to
+ *     high overhead, their fine rays leaning toward the zenith as real ones do.
+ *  3  A diffuse glow: no edges at all, slow gas turning over on itself low in the sky.
+ *
+ * Unlike style 0 (a hash of four-minute windows on the wall clock), these are an event of
+ * the night: each world night either has one or does not, decided by the world's seed and
+ * the night's number, at the chance `weather.auroraFrequency` gives. It is strongest toward
+ * the pole, fades under the moon, under cloud and with the dawn, and is not drawn at the two
+ * lowest graphics levels.
+ */
+import { Vector2 } from 'three/webgpu'
+import { Fn, If, abs, dot, exp, float, mix, normalize, pow, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
+import { defineParam } from '../../../shared/params'
+
+const S = { group: 'Sky', scope: 'world' } as const
+export { skyAuroraStyle } from '../../../shared/previewParams'
+/** How high in the sky it stands: 1 as designed, 2 twice as high. */
+export const skyAuroraHeight = defineParam({ ...S, id: 'sky.auroraHeight', label: 'Aurora height', default: 1, min: 0.5, max: 2, step: 0.05 })
+/** How fast it drifts and folds: 1 turns over in minutes. */
+export const skyAuroraSpeed = defineParam({ ...S, id: 'sky.auroraSpeed', label: 'Aurora speed', default: 1, min: 0, max: 4, step: 0.05 })
+
+/**
+ * How much of `sky.aurora` each treatment takes, by style. The planets' strengths were set
+ * for the old curtains (style 0, which this does not touch): the Ice moon's 1.45 on the
+ * diffuse glow filled the sky, so the glow takes about half, and the arc a little less than all.
+ */
+export const AURORA_STYLE_STRENGTH: readonly number[] = [1, 0.85, 1, 0.5]
+
+/** `terrain.look` of the worlds the new treatments begin on: Alpine and the Ice moon. */
+export const AURORA_LOOKS: readonly number[] = [2, 4]
+/** Graphics levels below this draw none of the new treatments. */
+export const AURORA_MIN_LEVEL = 2
+
+/**
+ * What the sky shader reads, written each frame by Environment.
+ *  - style: 0 the old curtains, 1 to 3 a treatment here.
+ *  - gate: its light now, 0 for none: strength, the night, the weather and whether tonight has one.
+ *  - clock: seconds of its own clock, advanced at `sky.auroraSpeed`.
+ *  - height: `sky.auroraHeight`.
+ *  - pole: unit heading (x, z) on the ground toward the pole.
+ *  - seed: 0..1 from the world's seed: where in the pattern this world's sky sits.
+ */
+export function createAuroraUniforms() {
+  return { style: uniform(0), gate: uniform(0), clock: uniform(0), height: uniform(1), pole: uniform(new Vector2(0, -1)), seed: uniform(0) }
+}
+export type AuroraUniforms = ReturnType<typeof createAuroraUniforms>
+
+/**
+ * The treatment in force: the slider's on the worlds that have them, 0 elsewhere. `drawn` is
+ * false where the device's level is too low for a new treatment (the old curtains are not
+ * drawn in its place: the room asked for something this device does not draw).
+ */
+export function auroraStyleFor(look: number, style: number, level: number): { style: number; drawn: boolean } {
+  const wanted = Math.max(0, Math.min(3, Math.round(style)))
+  if (wanted === 0 || !AURORA_LOOKS.includes(Math.round(look))) return { style: 0, drawn: true }
+  return { style: wanted, drawn: level >= AURORA_MIN_LEVEL }
+}
+
+/** The number of the night at `days` (days on the world's clock, noon to noon is one night). */
+export function nightNumber(days: number): number {
+  return Number.isFinite(days) ? Math.floor(days - 0.5) : 0
+}
+
+/** A number in 0..1 from two integers, the same on every device. */
+function unit(a: number, b: number): number {
+  let h = (Math.imul(a | 0, 0x9e3779b1) ^ Math.imul(b | 0, 0x85ebca6b)) >>> 0
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39) >>> 0
+  return ((h ^ (h >>> 15)) >>> 0) / 4294967296
+}
+
+/** Whether this night on this world has an aurora, at `chance` (0 never, 1 every night). */
+export function auroraTonight(seed: number, night: number, chance: number): boolean {
+  if (!(chance > 0)) return false
+  return chance >= 1 || unit(Math.round(seed), night) < chance
+}
+
+/** Where in the pattern a world's sky sits, 0..1. */
+export function auroraSeed(seed: number): number {
+  return unit(Math.round(seed), 7919)
+}
+
+/**
+ * How much of its light is left under this moon and this much cloud, 0..1. The moon here is
+ * always opposite the sun, so a full moonlit midnight takes about a third of it; an overcast
+ * sky takes most of what is left before the clouds themselves cover it.
+ */
+export function auroraWeatherFade(moon: number, cloudCoverage: number): number {
+  const m = Math.min(1, Math.max(0, moon)), c = Math.min(1, Math.max(0, (cloudCoverage - 0.35) / 0.55))
+  return (1 - 0.35 * m) * (1 - 0.75 * c * c * (3 - 2 * c))
+}
+
+/** The heading (radians, atan2(z, x)) of a ground direction, or `fallback` where it has none. */
+export function auroraPoleHeading(x: number, z: number, fallback: number): number {
+  return Math.hypot(x, z) > 1e-3 ? Math.atan2(z, x) : Number.isFinite(fallback) ? fallback : -Math.PI / 2
+}
+
+/** `from` turned the short way toward `to` by `share` (0..1) of the angle between them. */
+export function turnToward(from: number, to: number, share: number): number {
+  const d = Math.atan2(Math.sin(to - from), Math.cos(to - from))
+  return from + d * Math.min(1, Math.max(0, share))
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+/**
+ * The light of treatments 1 to 3 toward a unit view direction, already scaled by the gate.
+ * `noise` is the sky's own gradient noise (about -1..1); `moonDir` is the unit direction of
+ * the moon; `low` and `high` are the world's two aurora colours.
+ */
+export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, noise: (p: N) => N, moonDir: N): N {
+  return Fn(() => {
+    const t = u.clock as N
+    // Elevation in the display's own terms, and the sky's plane at its height.
+    const y = direction.y.div(u.height as N).toVar() as N
+    const flat = normalize(direction.xz.add(vec2(1e-5, 0))) as N
+    const pole = u.pole as N
+    // 1 looking at the pole, -1 away; and how far round from it, -1..1.
+    const toward = dot(flat, pole).toVar() as N
+    const round = flat.x.mul(pole.y).sub(flat.y.mul(pole.x)).toVar() as N
+    const poleSide = smoothstep(-0.55, 0.75, toward).mul(0.88).add(0.12)
+    const offset = vec2((u.seed as N).mul(37.0), (u.seed as N).mul(-23.0))
+    const p = direction.xz.div(y.add(0.2)).add(offset).toVar() as N
+    const light = vec3(0.0).toVar() as N
+
+    If((u.style as N).lessThan(1.5), () => {
+      // 1. A low arc. It bows down toward its ends, and its hem rises and falls along its
+      // length in two slow swells of different lengths, so no part of it is a level line. The
+      // hem is feathered, wider in some places than others, and the band is brighter in some
+      // stretches than others: it reads as one arc, never as a strip.
+      // The swells are short enough that several cross one view of the sky, and the bow is
+      // deep enough to survive perspective, which lifts a level band at the edges of a frame.
+      const swell = noise(vec2(round.mul(3.4).add(offset.x), t.mul(0.03))).mul(0.05)
+      const sag = noise(vec2(round.mul(7.3).add(offset.y), t.mul(0.05))).mul(0.02)
+      const centre = float(0.3).add(swell).add(sag).sub(round.mul(round).mul(0.34))
+      const d = y.sub(centre)
+      const feather = noise(vec2(round.mul(4.6).sub(offset.x), t.mul(0.04))).mul(0.035).add(0.08)
+      const below = exp(d.div(feather).pow(2.0).negate())
+      const above = exp(d.max(0.0).div(0.13).negate())
+      const band = mix(below, above, smoothstep(-0.01, 0.01, d))
+      const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
+      const stretch = noise(vec2(round.mul(2.9).add(offset.y.mul(0.5)), t.mul(0.025))).mul(0.3).add(0.75)
+      const reach = smoothstep(0.05, 0.6, toward)
+      const breathe = sin(t.mul(0.21)).mul(0.12).add(0.88)
+      light.assign(mix(low, high, smoothstep(0.02, 0.22, d).mul(0.45)).mul(band.mul(rays).mul(stretch).mul(reach).mul(breathe).mul(0.8)))
+    }).ElseIf((u.style as N).lessThan(2.5), () => {
+      // 2. Tall curtains. Two sheets, each a soft ridge of a slowly warped field.
+      const q = p.mul(0.9)
+      const w1 = noise(q.mul(0.7).add(vec2(t.mul(0.021), t.mul(-0.013)))).toVar() as N
+      const w2 = noise(q.mul(1.9).add(vec2(t.mul(-0.017), t.mul(0.024)))).toVar() as N
+      const fold = q.x.mul(1.1).add(q.y.mul(0.75)).add(w1.mul(2.1)).add(w2.mul(0.5)).toVar() as N
+      const fold2 = q.x.mul(-0.7).add(q.y.mul(1.2)).add(w2.mul(1.7)).sub(t.mul(0.03))
+      const sheet = pow(float(1.0).sub(abs(sin(fold))).max(1e-5), 3.0)
+      const sheet2 = pow(float(1.0).sub(abs(sin(fold2))).max(1e-5), 3.5).mul(0.55)
+      // Lit from a hem that wanders a little, brightest just above it, fading far overhead.
+      const hem = float(0.12).add(w1.mul(0.04))
+      const rise = smoothstep(hem, hem.add(0.07), y)
+      const fall = exp(y.sub(hem).max(0.0).mul(-2.2))
+      // Fine rays along the sheet. They ride the sky plane, so they lean toward the zenith.
+      const fine = noise(vec2(fold.mul(5.5), t.mul(0.16))).mul(0.5).add(0.5)
+      const rays = mix(float(0.55), float(1.0), fine)
+      light.assign(mix(low, high, smoothstep(0.1, 0.6, y.sub(hem))).mul(sheet.add(sheet2).mul(rays).mul(rise).mul(fall).mul(poleSide).mul(0.7)))
+    }).Else(() => {
+      // 3. A diffuse glow: gas turning over on itself, with no edge anywhere.
+      const q = p.mul(0.45)
+      const warp = vec2(noise(q.add(vec2(t.mul(0.012), 0.0))), noise(q.add(vec2(5.2, t.mul(-0.01)))))
+      const g1 = noise(q.mul(1.3).add(warp.mul(1.6)).add(vec2(0.0, t.mul(0.015))))
+      const g2 = noise(q.mul(2.7).sub(warp).add(vec2(t.mul(-0.02), 3.1)))
+      const gas = smoothstep(-0.25, 0.75, g1.mul(0.7).add(g2.mul(0.3)))
+      const veil = smoothstep(0.03, 0.22, y).mul(float(1.0).sub(smoothstep(0.35, 0.95, y)))
+      light.assign(mix(low, high, gas.mul(0.35).add(smoothstep(0.3, 0.8, y).mul(0.3))).mul(gas.mul(gas).mul(veil).mul(poleSide).mul(0.8)))
+    })
+    // Washed out close to the moon.
+    const nearMoon = smoothstep(0.9, 1.0, dot(direction, moonDir))
+    return light.mul(u.gate as N).mul(float(1.0).sub(nearMoon.mul(0.6)))
+  })()
+}

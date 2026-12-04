@@ -1,0 +1,137 @@
+/**
+ * Land mushrooms for the grottos (#37): one stalk and its cap, in three styles, built with
+ * the reef's own solid builder so they carry the same vertex data as the sea mushrooms these
+ * designs came from (a zone along the organ and the cap's own plane, which the gill light reads).
+ *
+ *   0 umbrella  a broad dome on a curving stalk.
+ *   1 bell      a tall narrow cap, like an ink cap, on a slender stalk.
+ *   2 table     a wide low cap, nearly flat, on a short thick stalk.
+ *
+ * Nothing here is faceted or creased. A cap is one welded skin: a concave underside, a rolled
+ * lip and a dome, lathed from a smooth profile, its rim wandering in and out and up and down
+ * so no cap is a disc. A stalk bends, flares into a skirt where it enters the ground and opens
+ * under the cap. Each shape comes in GROTTO_LODS levels of detail, from 96 round the cap down
+ * to 14, all from the same seeded numbers: the same height, lean, bend and the same broad
+ * lobes on the rim, so one level swapped for the next moves the outline by a pixel or two.
+ * Only the finest ripple of the rim is left out where there are too few segments to carry it.
+ *
+ * A shape is 3 m tall as built, its foot sunk 0.7 m so it stands on a slope, and is scaled
+ * where it is planted.
+ */
+import {
+  SolidBuilder, add, dice, dot, frameFor, lathe, lerp3, mixc, mul, pathRings, reefPaletteFor, sub, unit,
+  type LathePoint, type RGB, type SolidMesh, type V3,
+} from './reefShapes'
+import { hash2 } from './noise'
+
+export const GROTTO_STYLES = 3
+/** Shapes of each style: a grotto mixes them so no two neighbours are the same mushroom. */
+export const GROTTO_VARIANTS = 3
+/** Height of a shape as built, metres, and how far its foot is sunk. */
+export const GROTTO_HEIGHT = 3
+export const GROTTO_SUNK = 0.7
+/** Levels of detail, 0 the lightest. Each: round the cap, round the stalk, rings up the stalk, and rings of the underside, the lip and the dome. */
+export const GROTTO_LODS = 4
+const LOD: readonly { cap: number; stem: number; stemN: number; under: number; lip: number; top: number }[] = [
+  { cap: 14, stem: 7, stemN: 4, under: 2, lip: 2, top: 3 },
+  { cap: 28, stem: 12, stemN: 6, under: 4, lip: 3, top: 5 },
+  { cap: 48, stem: 18, stemN: 8, under: 5, lip: 4, top: 7 },
+  { cap: 96, stem: 28, stemN: 10, under: 7, lip: 6, top: 10 },
+]
+
+/** Each style as built, metres: the cap's radius, the stalk's radius at its waist, and the cap's height, lip radius and underside rise as shares of the cap's radius. */
+export const GROTTO_BUILD: readonly { cap: number; stem: number; high: number; lip: number; under: number; fill: number }[] = [
+  { cap: 1.6, stem: 0.3, high: 0.68, lip: 0.075, under: 0.2, fill: 1 },
+  { cap: 0.8, stem: 0.2, high: 1.55, lip: 0.07, under: 0.55, fill: 0.72 },
+  { cap: 2.25, stem: 0.42, high: 0.3, lip: 0.05, under: 0.07, fill: 0.62 },
+]
+
+const TAU = Math.PI * 2
+const ease = (t: number): number => t * t * (3 - 2 * t)
+
+/**
+ * The mushroom of `style` and `variant` for a world's grotto `seed` and biome `look`.
+ * `detail` is the level of detail, 0 the lightest to GROTTO_LODS - 1. The same inputs always give the same shape.
+ */
+export function buildGrottoShroom(style: number, variant: number, seed: number, look: number, detail = GROTTO_LODS - 1): SolidMesh {
+  const s = Math.max(0, Math.min(GROTTO_STYLES - 1, style | 0)), L = LOD[Math.max(0, Math.min(GROTTO_LODS - 1, detail | 0))]
+  const d = dice(hash2(s * 17 + (variant | 0), 131, seed >>> 0))
+  const [stemC, capC, rimC, gillC] = reefPaletteFor(look).mushroom
+  const B = GROTTO_BUILD[s]
+  const b = new SolidBuilder()
+  const capR = B.cap * d.f(0.92, 1.08), stemR = B.stem * d.f(0.92, 1.08)
+  const lean = d.f(0.12, s === 1 ? 0.5 : 0.32), turn = d.f(0, TAU), sway = d.f(0.1, 0.22) * (d.f(0, 1) < 0.5 ? -1 : 1)
+  const leanX = Math.cos(turn) * lean, leanZ = Math.sin(turn) * lean
+  const capHigh = B.high * capR
+  const foot: V3 = [0, -GROTTO_SUNK, 0]
+  const neck: V3 = [leanX, GROTTO_HEIGHT - capHigh * 0.9, leanZ]
+
+  // The stalk: an S from foot to neck, never a lathe-straight column.
+  const side: V3 = [-Math.sin(turn), 0, Math.cos(turn)], along: V3 = [Math.cos(turn), 0, Math.sin(turn)]
+  const stemN = L.stemN
+  const path: V3[] = []
+  for (let i = 0; i <= stemN; i++) {
+    const t = i / stemN
+    path.push(add(add(lerp3(foot, neck, t), mul(side, Math.sin(Math.PI * t) * sway)), mul(along, Math.sin(TAU * t) * -0.06)))
+  }
+  const dark: RGB = [stemC[0] * 0.5, stemC[1] * 0.5, stemC[2] * 0.5]
+  const stemRings = pathRings(path, t => ({
+    // A skirt where it enters the ground, a waist, and an opening under the cap.
+    r: stemR * (1 + 1.5 * Math.exp(-t * 8) - 0.2 * Math.sin(Math.PI * t) + 0.24 * t * t * t),
+    // Darker toward the ground, where the cap's shade and the damp are.
+    c: mixc(mixc(dark, stemC, ease(Math.min(1, t * 2.2))), gillC, t * t * 0.3),
+  }))
+  const flutes = d.i(5, 7), fp = d.f(0, TAU)
+  // Zone 0 at the foot, rising short of the gills' 1 at the neck.
+  b.loft(stemRings, L.stem, {
+    // The flutes need two segments a flute to be drawn at all.
+    radial: (a) => 1 + (L.stem >= flutes * 2 ? 0.035 : 0) * Math.cos(flutes * a + fp),
+    bio: { along: i => 0.65 * (i / stemN) ** 2, organ: 0 },
+  })
+
+  // The cap, as (radius, height, zone) from the neck out along the underside, round the rolled
+  // lip and up over the dome to the crown. Zones are `FungalInputs.zone`: 1 gills at the stem,
+  // 2 gills at the edge, 3 the rim, 4 the shoulder, 5 the crown.
+  const lip = B.lip * capR, edge = capR - lip
+  const rings: { r: number; y: number; zone: number }[] = []
+  const nUnder = L.under, nLip = L.lip, nTop = L.top
+  for (let i = 0; i <= nUnder; i++) {
+    const t = i / nUnder, r = stemR * 0.7 + (edge - stemR * 0.7) * t
+    // Concave: highest at the stalk, coming down to the lip.
+    rings.push({ r, y: lip + B.under * capR * (1 - t) ** 1.5, zone: 1 + t })
+  }
+  for (let i = 1; i <= nLip; i++) {
+    const phi = -Math.PI / 2 + Math.PI * (i / (nLip + 1))
+    rings.push({ r: edge + lip * Math.cos(phi), y: lip + lip * Math.sin(phi), zone: 2 + 1.3 * (i / (nLip + 1)) })
+  }
+  for (let i = 0; i <= nTop; i++) {
+    const t = i / nTop, th = t * Math.PI * 0.485
+    rings.push({ r: edge * Math.cos(th) ** B.fill, y: 2 * lip + (capHigh - 2 * lip) * Math.sin(th) ** (s === 2 ? 1.3 : 1), zone: 3.3 + 1.7 * t })
+  }
+  const tone = (zone: number): RGB =>
+    zone < 2 ? mixc(gillC, mixc(gillC, rimC, 0.5), zone - 1)
+      : zone < 3 ? mixc(mixc(gillC, rimC, 0.5), rimC, zone - 2)
+        : zone < 3.8 ? mixc(rimC, capC, (zone - 3) / 0.8)
+          : mixc(capC, mixc(capC, rimC, 0.3), (zone - 3.8) / 1.2)
+  const capAxis = unit([leanX * 0.35, 1, leanZ * 0.35])
+  const f = frameFor(capAxis, [0, 0, 1])
+  // Sunk a little onto the neck so stalk and cap meet solidly.
+  const origin: V3 = add(neck, mul(capAxis, -0.06 * capR - B.under * capR * 0.5))
+  const profile: LathePoint[] = rings.map(g => ({ r: g.r, y: g.y, c: tone(g.zone), glow: g.zone > 3.6 ? 0.06 : undefined }))
+  const capRings = lathe(profile, origin, f.u, f.v)
+  // The rim wanders: two or three broad lobes and a finer one, in and out and up and down,
+  // fading to nothing toward the stalk and the crown so both stay round.
+  // (The dome's speckle and streaks are drawn by the material: painted a vertex at a time they come out as blocks.)
+  const l1 = d.i(2, 3), l2 = d.i(4, 5), p1 = d.f(0, TAU), p2 = d.f(0, TAU), p3 = d.f(0, TAU), p4 = d.f(0, TAU)
+  const wander = (i: number): number => { const k = rings[i].r / capR; return k * k * (1 - 0.6 * Math.max(0, (rings[i].zone - 3.6) / 1.4)) }
+  const seg = L.cap
+  b.loft(capRings, seg, {
+    radial: (a, i) => 1 + wander(i) * (0.05 * Math.cos(l1 * a + p1) + 0.03 * Math.cos(l2 * a + p2) + (seg >= 28 ? 0.012 : 0) * Math.cos(7 * a + p3)),
+    warp: (q, i) => {
+      const rel = sub(q, origin), a = Math.atan2(dot(rel, f.v), dot(rel, f.u))
+      return add(q, mul(capAxis, wander(i) * capR * (0.045 * Math.cos(l1 * a + p4) + 0.02 * Math.cos(l2 * a + p1))))
+    },
+    bio: { along: i => rings[i].zone, organ: 0, plane: { o: origin, u: f.u, v: f.v } },
+  })
+  return b.build()
+}

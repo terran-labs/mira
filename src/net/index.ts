@@ -1059,6 +1059,7 @@ export class NetClient implements System {
     for (const [id, r] of this.remotes) {
       // Defensive: a replica whose body left the world (it should not happen: we own them).
       if (!bodyAlive(this.ctx.game.world, r.vehicle)) {
+        r.releasePose()
         this.remotes.delete(id)
         this.uiDirty = true
         continue
@@ -1969,6 +1970,7 @@ export class NetClient implements System {
     const r = this.remotes.get(id)
     if (!r) return
     this.remotes.delete(id)
+    r.releasePose()
     // A remote never shown (still compiling in RemoteArrivals) has nothing to depart from.
     if (this.arrivals?.isWaiting(id)) depart = false
     this.arrivals?.drop(id)
@@ -2046,6 +2048,7 @@ export class NetClient implements System {
     if (r.owned && needsRebuild(extras.kind, info.kind)) {
       const t = r.vehicle.body.translation()
       const q = r.vehicle.body.rotation()
+      r.releasePose()
       r.disposeEffects()
       if (isBotId(info.id)) this.ctx.cancelRemoteDeparture?.(r.vehicle)
       if (this.retainReplica(info.id, r.vehicle)) this.ctx.game.remove(r.vehicle, false)

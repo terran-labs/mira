@@ -497,7 +497,7 @@ export const reefKindFamily = (kind: number): ReefFamily =>
 /** Tallest point of each kind above the seabed, metres before scale. Layout keeps it under the sea. */
 export const REEF_KIND_HEIGHT: readonly number[] = [10.2, 3.2, 3.4, 4.8, 4.6, 11.8, 3.9, 2.0, 4.6, 3.0, 5.8, 6.4]
 
-interface ReefPalette {
+export interface ReefPalette {
   rock: readonly [RGB, RGB, RGB]
   table: readonly [RGB, RGB, RGB, RGB] // stem, shelf, rim, dish
   stag: readonly [RGB, RGB, RGB]       // root, mid, tip
@@ -629,7 +629,7 @@ const REEF_PALETTES: readonly ReefPalette[] = [
   MIRE_PAL,         // 8 swamp (Mire)
 ]
 
-function reefPaletteFor(look: number): ReefPalette {
+export function reefPaletteFor(look: number): ReefPalette {
   return REEF_PALETTES[Math.max(0, Math.min(8, Math.round(look)))] ?? ARCHIPELAGO_PAL
 }
 
