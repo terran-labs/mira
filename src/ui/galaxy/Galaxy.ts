@@ -10,6 +10,8 @@
  * its WebGL context back when disabled.
  */
 import { currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, surfaceObserver } from '../../world/sky/dayCycle'
+import { solarCoordinates } from '../../world/sky/skyMath'
+import { sunSpatialScale, sunTilt, sunTimeOfDay } from '../../world/sky/skyParams'
 import { lunarLock } from '../../world/sky/dayParams'
 import { liquidSelected } from '../glassMaterial'
 import { createGalaxyGlass, type GalaxyGlass } from './glassAdapter'
@@ -62,6 +64,19 @@ export interface GalaxyWorld {
   overrides?: Record<string, ParamValue>
   mapVariant?: string
 }
+/** The painter wraps two tiles around the equator; the landed sky uses its own
+ * longitude and latitude mapping. Rotate the painted map so both frames agree at
+ * the arrival pad, including local east and north. The shader consumes xyzw. */
+export function siteMapRotation(site: readonly number[], scale: number, tilt: number): number[] {
+  const lon = Math.atan2(site[0], site[2]), lat = Math.asin(site[1])
+  const solar = { longitude: 0, latitude: 0 }
+  solarCoordinates(lon / Math.PI, -lat / Math.PI, 1, scale, tilt, solar)
+  const pitch = (solar.latitude - lat) / 2
+  const sum = (lon + solar.longitude) / 2, diff = (lon - solar.longitude) / 2
+  return [Math.sin(pitch) * Math.cos(sum), Math.cos(pitch) * Math.sin(diff),
+    -Math.sin(pitch) * Math.sin(sum), Math.cos(pitch) * Math.cos(diff)]
+}
+
 export interface GalaxyOptions {
   worlds: readonly GalaxyWorld[]
   twins?: boolean
@@ -126,6 +141,7 @@ const FRAME_Y = 0.47
 export function lobbyFrameY(width: number, height: number): number {
   return width > 0 && height > 0 && height * 3 >= width * 4 ? 0.5 : FRAME_Y
 }
+const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
 const MAX = GALAXY_MAX
 /** Each world's axis leans this far. */
 const TILT = 0.38
@@ -583,6 +599,8 @@ uniform int uCount; uniform int uOnly;
 uniform float uPopulation[${MAX}];
 uniform vec4 uWorld[${MAX}];        // xyz position, w radius
 uniform vec3 uLand[${MAX}], uSea[${MAX}];
+uniform vec4 uMapRotation[${MAX}];
+uniform vec4 uSite[${MAX}];         // xyz arrival pad in body coordinates, w brightness
 uniform vec4 uKind[${MAX}];         // x glow, y has map, z spin, w seed
 uniform float uNight;               // the night side's fill (lobby.nightSide; 0 as before)
 uniform vec4 uAir[${MAX}];          // the limb's colour, and how deep the air is (0 none)
@@ -760,6 +778,8 @@ void main() {
     // Turn the world on its tilted axis.
     float tilt = ${TILT}, ct = cos(tilt), st = sin(tilt); vec3 g = vec3(normal.x, ct * normal.y - st * normal.z, st * normal.y + ct * normal.z);
     float spin = uKind[found].z; g = vec3(cos(spin) * g.x + sin(spin) * g.z, g.y, -sin(spin) * g.x + cos(spin) * g.z);
+    vec4 rot = uMapRotation[found];
+    g += 2.0 * cross(rot.xyz, cross(rot.xyz, g) + rot.w * g);
     vec3 surface; float wet = 0.0; float molten = 0.0; vec4 look = uLook[found], airOf = uAir[found];
     if (uKind[found].x > 1.5) {
       // A world still forming: plates of dark crust drifting on magma, never the same twice.
@@ -810,7 +830,16 @@ void main() {
     if (look.z > 0.5 && look.z < 1.5) world += surface * wet * (0.35 + 0.55 * dark) * (1.0 - cloud * 0.6);
     if (look.z > 1.5 && uShed.y < 1.0) world += vec3(0.25, 0.9, 0.55) * pow(noise(g * 140.0), 6.0) * (1.0 - wet) * dark * 0.35 * (1.0 - cloud) * (1.0 - uShed.y);
     world += surface * molten * 0.9;                                              // and magma lights itself
-    // The air at the limb, its depth and colour the world's own: none at all on an airless one.
+    // A short, emissive line centered on the seeded materialization pad.
+    vec4 site = uSite[found];
+    if (site.w > 0.0) {
+      vec3 delta = g - site.xyz;
+      vec3 east = normalize(vec3(site.z, 0.0, -site.x));
+      vec3 stroke = delta - east * clamp(dot(delta, east), -0.022, 0.022);
+      float width = max(0.004, min(0.018, length(fwidth(g)) * 0.55));
+      float dist = dot(stroke, stroke) / (width * width);
+      world += vec3(0.65, 0.94, 1.0) * site.w * (exp(-dist) + 0.18 * exp(-0.14 * dist));
+    }
     world += airOf.rgb * pow(1.0 - clamp(dot(normal, -ray), 0.0, 1.0), 3.0) * (0.1 + 0.75 * day) * min(airOf.w, 1.3);
     // The air of a nearer world, where its limb crosses this one: not cut off at this disc.
     if (haloNear < nearest) world += haloFront;
@@ -1037,7 +1066,7 @@ void main() {
   color = vec4(c / 12.0, 1.0);
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -1145,7 +1174,7 @@ export class Galaxy {
   private twinsVisible = false
   private uniforms: Record<string, WebGLUniformLocation | null> = {}
   /** Painted maps keyed by world, recipe, seed, snapshot and size; kept across context loss. */
-  private readonly maps = new Map<string, { data: Uint8ClampedArray; width: number; height: number }>()
+  private readonly maps = new Map<string, { data: Uint8ClampedArray; width: number; height: number; site: Vec; paintedAt: number; alignment?: { scale: number; tilt: number; rotation: number[] } }>()
   /** Which small map each texture array layer holds, and which map the close texture holds. */
   private layers: (string | undefined)[] = []
   private closeKey?: string
@@ -1684,8 +1713,8 @@ export class Galaxy {
         const worker = this.worker = new Worker(new URL('../planets/planetMapWorker.ts', import.meta.url), { type: 'module' })
         worker.onmessage = event => {
           if (this.worker !== worker) return
-          const { key, data, width, height } = event.data
-          if (this.options.worlds.some(world => !world.forming && this.mapKey(world, [width, height]) === key)) this.maps.set(key, { data, width, height })
+          const { key, data, width, height, site } = event.data
+          if (this.options.worlds.some(world => !world.forming && this.mapKey(world, [width, height]) === key)) this.maps.set(key, { data, width, height, site, paintedAt: performance.now() })
           this.painting = false; this.wake = 2; this.next()
         }
         worker.onerror = () => { if (this.worker !== worker) return; worker.terminate(); this.worker = null; this.painting = false; this.queue.length = 0 }
@@ -1825,9 +1854,9 @@ export class Galaxy {
     const recipe = world.recipe ?? world.id.split('~')[0]
     if (this.roomPlanet === world.id && currentPlanet().id === recipe) return currentHour(time)
     const saved = world.overrides
-    if (saved && typeof saved['sun.timeOfDay'] === 'number' && typeof saved['sun.dayEpoch'] === 'number') {
+    if (saved && ('sun.dayLength' in saved || 'sun.dayEpoch' in saved || 'sun.timeOfDay' in saved)) {
       const seconds = effectiveDayLength(Number(saved['sun.dayLength'] ?? -1), recipe)
-      return hourAt(saved['sun.timeOfDay'], saved['sun.dayEpoch'], seconds, time)
+      return hourAt(Number(saved['sun.timeOfDay'] ?? sunTimeOfDay.def.default), Number(saved['sun.dayEpoch'] ?? 0), seconds, time)
     }
     return utcSolarHour(recipe, time)
   }
@@ -2018,6 +2047,23 @@ export class Galaxy {
       gl.uniform4fv(u.uAir, looks.flatMap(l => [...l.air, l.airDepth])); gl.uniform3fv(u.uCloud, looks.flatMap(l => l.cloudTint))
       gl.uniform4fv(u.uLook, looks.flatMap(l => [l.cloud, l.gloss, l.night, l.landShare]))
       gl.uniform4fv(u.uPathN, places.flatMap(p => p.path ? [...p.path.normal, p.orbit] : [0, 1, 0, 0])); gl.uniform4fv(u.uPathP, places.flatMap(p => p.path ? [...p.path.nearest, p.path.eccentricity] : [1, 0, 0, 0]))
+      const paintedNow = performance.now()
+      const rotations: number[] = []
+      gl.uniform4fv(u.uSite, worlds.slice(0, MAX).flatMap((world, i) => {
+        const map = this.maps.get(this.layers[i] ?? '') ?? (i === this.closeIndex && this.closeKey ? this.maps.get(this.closeKey) : undefined)
+        if (!map || world.forming) { rotations.push(0, 0, 0, 1); return [0, 0, 0, 0] }
+        const active = this.roomPlanet === world.id
+        const scale = active ? sunSpatialScale.value : Number(world.overrides?.['sun.spatialScale'] ?? sunSpatialScale.def.default)
+        const tilt = active ? sunTilt.value : Number(world.overrides?.['sun.tilt'] ?? sunTilt.def.default)
+        if (!map.alignment || map.alignment.scale !== scale || map.alignment.tilt !== tilt) {
+          map.alignment = { scale, tilt, rotation: siteMapRotation(map.site, scale, tilt) }
+        }
+        rotations.push(...map.alignment.rotation)
+        const fade = Math.min(1, (paintedNow - map.paintedAt) / 300)
+        if (fade < 1) this.wake = 2
+        return [...map.site, siteGlow.value * fade]
+      }))
+      gl.uniform4fv(u.uMapRotation, rotations)
       gl.uniform4fv(u.uKind, worlds.slice(0, MAX).flatMap((w, i) => [w.forming ? 2 : w.glow ? 1 : 0, this.layers[i] || i === this.closeIndex ? 1 : 0, this.spin(i, time, places[i].position), (w.seed % 97) + i * 3.1]))
     }
     // The letters at full device resolution, in their own pass, when the screen is finer than the galaxy's canvas.
