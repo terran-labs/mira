@@ -85,6 +85,8 @@ import { ServerClock } from './Clock'
 import { Connection, serverUrl } from './Connection'
 import { VehicleNameplates as NameTags, type NameplateInfo as TagInfo } from '../ui/nameplates/VehicleNameplates'
 import { terrainOcclusion } from '../ui/nameplates/terrain'
+import { planetDayLength } from '../world/sky/dayCycle'
+import { currentPlanet } from '../world/planets'
 import { applyRoomWorld, netExtrapolate, netInterpDelay, netMaxDelay, netProxyBlend, netProxyRadius, netSendRate } from './params'
 import { createWorldEntry, seatAfterRebuild } from '../core/worldEntry'
 import { RemotePlayer } from './RemotePlayer'
@@ -681,10 +683,13 @@ export class NetClient implements System {
       const safe = <T>(fn: () => T, fallback: T): T => {
         try { return fn() } catch { return fallback }
       }
+      // Only a new room consumes the hello's world. An existing room sends its own clock back.
+      const world = params.snapshot('world', true)
+      if (world['sun.dayLength'] === undefined) world['sun.dayLength'] = planetDayLength(currentPlanet().id)
       const dev = safe(() => deviceFacts(this.ctx.game), undefined)
       const deviceLabel = safe(() => deviceLabelSync(), undefined)
       this.send({
-        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, name: safe(() => playerName(), 'Explorer'), params: params.snapshot('world', true),
+        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, name: safe(() => playerName(), 'Explorer'), params: world,
         kind: this.kind, colors: this.colors, resume: safe(() => rejoinSecret(canonicalRoom(this.ctx.room)), undefined), page: PAGE_LOAD,
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,
         // quality and the entry campaign tag. An older room ignores them.
@@ -2623,6 +2628,8 @@ export class NetClient implements System {
     if (id === playWithMe.def.id) { if (this.connected) this.send({ type: 'profile', play: value !== false }); return }
     const p = params.get(id)
     if (!p || p.def.scope !== 'world') return
+    // A local reset can resolve to concrete seconds inside the clock listener.
+    if (id === 'sun.dayLength') value = p.value
     // Before hello carries our world; once hello is in flight or a welcome has arrived, a change
     // made while disconnected or awaiting welcome waits in unsentWorld so we apply it if host.
     if (!this.connected) { if (this.everWelcomed || this.helloSent) this.unsentWorld.set(id, value); return }

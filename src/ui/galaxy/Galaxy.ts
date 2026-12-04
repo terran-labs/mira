@@ -9,7 +9,8 @@
  * lobby graphics it draws at most thirty times a second, stops in a hidden tab, and gives
  * its WebGL context back when disabled.
  */
-import { currentHour, dayNow, planetDayLength, surfaceObserver } from '../../world/sky/dayCycle'
+import { currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, surfaceObserver } from '../../world/sky/dayCycle'
+import { lunarLock } from '../../world/sky/dayParams'
 import { liquidSelected } from '../glassMaterial'
 import { createGalaxyGlass, type GalaxyGlass } from './glassAdapter'
 import { PresenceFeed, type Populations } from './presence'
@@ -135,6 +136,12 @@ const PITCH_LOW = -0.2, PITCH_HIGH = 1.25
  * between the surfaces of worlds on neighbouring orbits; the innermost world's turn per second.
  */
 const PLANET = 0.5, INNER = 1.4, CLEAR = 0.08, RATE = 0.07
+/** Solar time advances in the opposite sense to the parent's orbital longitude. */
+const LUNAR_RATE = RATE * 4.5
+export function lunarSolarPeriod(parentOrbit: number): number {
+  const parentRate = lunarLock.value ? RATE * Math.pow(INNER / parentOrbit, 1.5) : 0
+  return 2 * Math.PI / (LUNAR_RATE + parentRate)
+}
 export const PLANET_SPIN_RATE = 0.07
 
 /**
@@ -362,9 +369,20 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
       const tilt = (8 + k * 5) * Math.PI / 180
       const axis: Vec = [Math.cos(shape.node + 1), 0, Math.sin(shape.node + 1)]
       places[moon] = { radius: mr, orbit, reach, parent: index, positionAt(time) {
-        const turn = 0.6 + k * 1.9 + time * RATE * 4.5
-        const offset = turnAbout([Math.cos(turn) * d, 0, Math.sin(turn) * d], axis, tilt)
         const p = positionAt(time)
+        if (lunarLock.value) {
+          // Solve the Sun-parent-moon triangle in the tilted equatorial plane.
+          // Measuring sunlight at the moon includes parallax even on this compact orbit.
+          const ct = Math.cos(TILT), st = Math.sin(TILT)
+          const z = st * p[1] + ct * p[2]
+          const period = bodies[moon].id ? planetDayLength(bodies[moon].id!) : lunarSolarPeriod(orbit)
+          const phase = Math.PI - (time % period) * 2 * Math.PI / period
+          const angle = Math.atan2(p[0], z) - phase - Math.asin(d * Math.sin(phase) / Math.hypot(p[0], z))
+          const dz = d * Math.cos(angle)
+          return [p[0] + d * Math.sin(angle), p[1] + st * dz, p[2] + ct * dz]
+        }
+        const turn = 0.6 + k * 1.9 + time * LUNAR_RATE
+        const offset = turnAbout([Math.cos(turn) * d, 0, Math.sin(turn) * d], axis, tilt)
         return [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]]
       } }
     }
@@ -1806,7 +1824,17 @@ export class Galaxy {
     let index = this.options.worlds.findIndex(world => world.id === id)
     if (index < 0) index = this.options.worlds.findIndex(world => world.id === recipe || world.recipe === recipe)
     if (index < 0 || index >= MAX) return null
-    return this.roomPlanet === id && currentPlanet().id === recipe ? currentHour() : utcSolarHour(this.options.worlds[index].recipe ?? id, dayNow())
+    return this.worldHour(this.options.worlds[index], dayNow())
+  }
+  private worldHour(world: GalaxyWorld, time: number): number {
+    const recipe = world.recipe ?? world.id.split('~')[0]
+    if (this.roomPlanet === world.id && currentPlanet().id === recipe) return currentHour(time)
+    const saved = world.overrides
+    if (saved && typeof saved['sun.timeOfDay'] === 'number' && typeof saved['sun.dayEpoch'] === 'number') {
+      const seconds = effectiveDayLength(Number(saved['sun.dayLength'] ?? -1), recipe)
+      return hourAt(saved['sun.timeOfDay'], saved['sun.dayEpoch'], seconds, time)
+    }
+    return utcSolarHour(recipe, time)
   }
   /** Each world's slow turn on its axis. Nothing else turns a world. */
   private departure = { longitude: 0, latitude: 0 }
@@ -1814,7 +1842,7 @@ export class Galaxy {
   private spin(i: number, time: number, position?: readonly [number, number, number]): number {
     const world = this.options.worlds[i]
     const place = position ?? this.places(time)[i].position
-    const hour = this.roomPlanet === world.id && currentPlanet().id === (world.recipe ?? world.id) ? currentHour(time) : utcSolarHour(world.recipe ?? world.id, time)
+    const hour = this.worldHour(world, time)
     return (planetSolarHour(place, 0) - hour) * Math.PI / 12
   }
   /**

@@ -16,3 +16,6 @@ export const sunDayLength = defineParam({ id: 'sun.dayLength', label: 'Day lengt
  * Set with the hour, never by hand; the inspector hides it.
  */
 export const sunDayEpoch = defineParam({ id: 'sun.dayEpoch', label: 'Day clock anchor (s)', group: 'Sun', scope: w, default: 0, min: 0, max: 1e11, hidden: true })
+
+/** Keep a moon's primary meridian facing its parent throughout the orbit. */
+export const lunarLock = defineParam({ id: 'sun.lunarLock', label: 'Tidal locking', group: 'Sun', scope: w, default: false })

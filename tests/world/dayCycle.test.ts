@@ -9,10 +9,11 @@ import { params } from '../../shared/params'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { applyRoomWorld } from '../../src/net/params'
 import {
-  ORBIT_DAY_MAX, ORBIT_DAY_MIN, ORBIT_DEFAULT, bindDayClock, currentHour, effectiveDayLength, followHour,
-  hourAt, planetDayLength, planetOrbit, setDayClock, dayLengthForOrbit, systemOrbits,
+  ORBIT_DEFAULT, bindDayClock, currentHour, effectiveDayLength, followHour,
+  hourAt, planetDayLength, planetOrbit, setDayClock, dayLengthForOrbit,
 } from '../../src/world/sky/dayCycle'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { orbitalPaths, planetSolarHour, utcSolarHour } from '../../src/ui/galaxy/Galaxy'
 import { dayToPosition, positionToSetting } from '../../src/ui/inspector/dayLength'
 
 let now = 1_800_000_000
@@ -26,27 +27,31 @@ beforeEach(() => {
 })
 afterEach(() => { unbind(); setDayClock(() => Date.now() / 1000) })
 
-describe('day length from orbit', () => {
-  // Bug caught: two worlds at different distances turning at the same pace (the outer ones
-  // stuck on a clamp), or a default day too short or too long to play.
-  it('rises with distance from the sun; a moon shares its planet\'s day', () => {
-    const byOrbit = PLANETS.map(p => ({ id: p.id, parent: p.body?.parent, orbit: planetOrbit(p.id), day: planetDayLength(p.id) })).sort((a, b) => a.orbit - b.orbit || a.day - b.day)
-    for (let i = 1; i < byOrbit.length; i++) {
-      const [a, b] = [byOrbit[i - 1], byOrbit[i]]
-      const pair = a.parent === b.id || b.parent === a.id
-      if (pair) expect(b.day, `${b.id} with ${a.id}`).toBe(a.day)
-      else expect(b.day, `${b.id} after ${a.id}`).toBeGreaterThan(a.day)
+describe('lunar rotation', () => {
+  it('advances one solar day each time the moon circles its parent', () => {
+    const paths = orbitalPaths(PLANETS.map(p => ({ ...p.body!, id: p.id })), true)
+    const moon = paths[PLANETS.findIndex(p => p.id === 'moon')]
+    const parent = paths[moon.parent!]
+    const offset = (time: number) => moon.positionAt(time).map((x,i) => x - parent.positionAt(time)[i])
+    const day = planetDayLength('moon')
+    for (const time of [0, 2.5, 50]) {
+      offset(time + day).forEach((v,i) => expect(v).toBeCloseTo(offset(time)[i], 8))
+      expect(utcSolarHour('moon', time + day / 2)).toBeCloseTo((utcSolarHour('moon', time) + 12) % 24, 8)
     }
   })
-  it('keeps every world playable, the innermost quick, the middle near five minutes', () => {
-    const days = PLANETS.map(p => planetDayLength(p.id))
-    for (const day of days) { expect(day).toBeGreaterThanOrEqual(120); expect(day).toBeLessThanOrEqual(600) }
-    expect(Math.min(...days)).toBeLessThanOrEqual(190)
-    const { inner, outer } = systemOrbits()
-    const middle = dayLengthForOrbit((inner + outer) / 2)
-    expect(middle).toBeGreaterThan(240); expect(middle).toBeLessThan(360)
-    // Nonsense orbits stay inside the safety clamp.
-    for (const orbit of [-1e9, NaN, 1e9]) { const d = dayLengthForOrbit(orbit); expect(d).toBeGreaterThanOrEqual(ORBIT_DAY_MIN); expect(d).toBeLessThanOrEqual(ORBIT_DAY_MAX) }
+  afterEach(() => { params.set('sun.lunarLock', false, 'remote') })
+
+  it('keeps the same lunar meridian facing the parent throughout its solar day when tidal locking is selected', () => {
+    params.set('sun.lunarLock', true, 'remote')
+    const paths = orbitalPaths(PLANETS.map(p => ({ ...p.body!, id: p.id })), true)
+    const moon = paths[PLANETS.findIndex(p => p.id === 'moon')]
+    const parent = paths[moon.parent!]
+    for (const time of [0, 1, 7.5, 16, 300, 1_800_000_123]) {
+      const m = moon.positionAt(time), p = parent.positionAt(time)
+      const spin = (planetSolarHour(m, 0) - utcSolarHour('moon', time)) * Math.PI / 12
+      // Use the same tilted-sphere transform, with the parent as the light source.
+      expect(planetSolarHour([m[0] - p[0], m[1] - p[1], m[2] - p[2]], spin)).toBeCloseTo(12, 8)
+    }
   })
 })
 
@@ -99,7 +104,7 @@ describe('the room setting', () => {
     const { [sunDayLength.def.id]: _, ...without } = world
     applyRoomWorld(without)
     expect(sunDayLength.value).toBe(ORBIT_DEFAULT)
-    expect(effectiveDayLength()).toBe(planetDayLength('archipelago'))
+    expect(effectiveDayLength()).toBe(dayLengthForOrbit(planetOrbit('archipelago')))
   })
 })
 
