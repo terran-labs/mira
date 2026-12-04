@@ -11,7 +11,7 @@
  * So the fresh seed only matters when this tab is first in.
  */
 import { params, worldSeed } from '../../shared/params'
-import { applyPlanet, decodeWorld, randomSeed } from '../world/planets'
+import { applyPlanet, applyWorldLink, randomSeed } from '../world/planets'
 import { prepareResume, type ResumeSnapshot } from './resume'
 import { sessionStore } from './safeStorage'
 import { canonicalNameSeed, canonicalSeed, publicRecipeOf } from './publicWorlds'
@@ -25,7 +25,8 @@ export function applyStartWorld(
   // ?world=... opens a shared world exactly; ?planet=alpine picks a kind (with ?seed= or a
   // fresh seed). Both go through the parameter registry, so the room shares them.
   const shared = query.get('world')
-  if (shared && decodeWorld(shared)) { /* applied */ }
+  const linkedPreviewValues = shared ? applyWorldLink(shared) : null
+  if (linkedPreviewValues) { /* applied */ }
   else if (query.has('planet')) applyPlanet(query.get('planet')!, query.has('seed') ? Number(query.get('seed')) : random(), { source: 'preset' })
   else if (query.has('seed')) params.set(worldSeed.def.id, query.get('seed'), 'preset')
   else {
@@ -42,5 +43,7 @@ export function applyStartWorld(
   // (core/publicWorlds.ts). Its canonical world; the room's own world still comes with welcome.
   const recipe = publicRecipeOf(saved?.room)
   if (recipe) applyPlanet(recipe, canonicalSeed(recipe), { nameSeed: canonicalNameSeed(recipe), source: 'preset' })
+  // A link's explicit preview settings win even when its seed matches a saved session.
+  if (saved && linkedPreviewValues) params.applySnapshot(linkedPreviewValues, 'preset')
   return { saved, source }
 }
