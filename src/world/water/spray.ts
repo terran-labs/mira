@@ -236,9 +236,26 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
       const centreHole = smoothstep(.08, .55, rr.add(age.mul(.35)))
       const boilWeb = smoothstep(age.mul(.42).add(.26), age.mul(.42).add(.56), flecks.mul(.55).add(lace.mul(.55)))
       const collarFoam = boilEdge.mul(boilWeb.max(float(1).sub(smoothstep(0, .28, age)).mul(.35))).mul(mix(float(1), centreHole, smoothstep(.15, .75, age))).mul(.72)
-      // Narrow discontinuous arcs at the emerging hull, with clear water inside.
-      const breachLace = float(1).sub(smoothstep(.014, .055, rr.sub(centreR).abs())).mul(arcs).mul(smoothstep(.38, .65, flecks))
-      const ringAlpha = select(B.w.lessThan(0), breachLace, select(collar, collarFoam, select(ripplet, patch, ringFoam.add(inside)))).mul(float(1).sub(smoothstep(.92, 1, q.length()))).mul(fade)
+      const opacity = select(collar, collarFoam, select(ripplet, patch, ringFoam.add(inside))).toVar()
+      If(B.w.lessThan(0), () => {
+        // Sample in the expanding ring coordinates so each fragment keeps its shape.
+        // Broad eddies bend the contact line; smaller ones tear and disperse the foam.
+        const eddy = around.sub(.5)
+        const tear = mx_fractal_noise_float(vec3(q.mul(3.1), A.x.sub(A.z).mul(.17)), octaves, 2, .5)
+        const radius = eddy.mul(.58).add(tear.mul(.11)).add(.75)
+        const offset = q.length().sub(radius)
+        const density = flecks.mul(.62).add(around.mul(.38))
+        const erosion = age.mul(.31).add(.36)
+        const tuft = smoothstep(erosion, erosion.add(.20), density)
+        const width = tuft.mul(.043).add(.012).mul(float(1).sub(age.mul(.55)))
+        const crest = float(1).sub(smoothstep(width.mul(.12), width, offset.abs()))
+        // Small torn strands separate in either direction as the rest disappears.
+        const drift = tear.mul(.26).mul(age.add(.5)).add(eddy.mul(.15))
+        const strand = float(1).sub(smoothstep(.003, .026, offset.sub(drift).abs()))
+          .mul(smoothstep(.12, .40, tear.abs())).mul(.48)
+        opacity.assign(crest.max(strand).mul(tuft).mul(flecks.mul(.65).add(.24)))
+      })
+      const ringAlpha = opacity.mul(float(1).sub(smoothstep(.92, 1, q.length()))).mul(fade)
       out.assign(vec2(ringAlpha.clamp(0, 1), ringFoam.mul(.12).add(1)))
     }).Else(() => {
       // Along the strip in metres, across it in its own proportions: patches spread as it widens.
