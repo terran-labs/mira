@@ -9,8 +9,8 @@ import {
 } from '../../src/world/terrain/architectureLayout'
 import { buildArchitectureShape } from '../../src/world/terrain/architectureShapes'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
-import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain } from '../../src/world/terrain/generate'
-import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
+import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -43,6 +43,7 @@ describe('procedural secondary monolith architecture and ramps', () => {
       if (planet.id === 'volcanic' || planet.id === 'alpine') {
         const b = generateTerrain(17, settings)
         expect(a.architectures, planet.id).toEqual(b.architectures)
+        expect(terrainChecksum(a), planet.id).toBe(terrainChecksum(b))
       }
       const archs = a.architectures ?? []
       expect(archs.length, `${planet.id} count`).toBeGreaterThanOrEqual(4)
@@ -53,11 +54,19 @@ describe('procedural secondary monolith architecture and ramps', () => {
           passes: defaultPasses().filter(p => p.name !== 'architecture'),
         })
         const sites = a.monument ? [...archs, a.monument] : archs
+        const rampRoads = a.roads.filter(r => r.kind === 'ramp')
         let outside = 0
         for (let i = 0; i < a.heights.length; i++) {
           if (a.heights[i] === without.heights[i]) continue
           const x = i % a.resolution * a.cell - a.size / 2
           const z = Math.floor(i / a.resolution) * a.cell - a.size / 2
+          const onRunway = rampRoads.some(road => {
+            const first = road.points[0]
+            const px = first.x + wrapDelta(first.x, x, a.size)
+            const pz = first.z + wrapDelta(first.z, z, a.size)
+            return distanceToPolyline(road.points, false, px, pz) <= ROAD_FLAT_HALF + ROAD_SHOULDER
+          })
+          if (onRunway) continue
           if (!sites.some(site => Math.hypot(wrapDelta(site.x, x, a.size), wrapDelta(site.z, z, a.size)) <= site.radius + 18)) outside++
         }
         expect(outside).toBe(0)
@@ -73,6 +82,7 @@ describe('procedural secondary monolith architecture and ramps', () => {
           expect(d, `${planet.id} spawn clearance`).toBeGreaterThanOrEqual(SPAWN_BLEND_RADIUS + item.radius + 100)
         }
         for (const r of a.roads) {
+          if (r.kind === 'ramp') continue
           const d = distanceToPolyline(r.points, r.closed, item.x, item.z)
           expect(d, `${planet.id} road clearance`).toBeGreaterThanOrEqual(ROAD_FLAT_HALF + item.radius + 5.5)
         }
@@ -214,6 +224,13 @@ describe('procedural secondary monolith architecture and ramps', () => {
           if (arch.kind !== 'launch-ramp') continue
           const rx = -arch.dirZ
           const rz = arch.dirX
+
+          // A driver following the painted road reaches the entrance on the ramp axis.
+          const entryX = arch.x - arch.dirX * 17
+          const entryZ = arch.z - arch.dirZ * 17
+          expect(data.roads.some(road => road.kind === 'ramp' &&
+            distanceToPolyline(road.points, false, entryX, entryZ) < 0.01),
+          `${planet.id} seed ${seed} road meets launch ramp`).toBe(true)
 
           // Straight approach runway behind the ramp (-10 to -54 m).
           let prevY = arch.y
