@@ -29,8 +29,15 @@ import { AERIAL_HEIGHT, aerialDensityNow, fogRay, hazeNow, hazeTintAmount, hazeT
 import { horizonHaze } from './weather/haze'
 import { curveFactor } from './curve'
 import { advanceCloudDrift } from './weather/clouds'
-import { atmosphereValue, nightClouds } from './weather/params'
+import { atmosphereValue, auroraFrequency, nightClouds } from './weather/params'
+import { AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
+import { sunDayEpoch } from './sky/dayParams'
+import { effectiveDayLength } from './sky/dayCycle'
+import { qualityLevel } from '../core/quality'
+import { worldSeed } from '../../shared/params'
 
+/** Share of an aurora's light that reaches the ground as sky light: about a third of the moon's. */
+const AURORA_SKYLIGHT = 0.012
 /** Polar aurora [horizonRGB, crestRGB] pairs indexed by `terrain.look` (0..8). */
 const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [number, number, number]][] = [
   [[0.18, 0.96, 0.56], [0.95, 0.24, 0.42]], // 0 volcanic
@@ -331,6 +338,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     } else applyUniforms()
   })
 
+  // The quiet aurora treatments: how far tonight's has come out (0..1), and its light now.
+  let auroraOut = 0, auroraLit = 0
+  const poleScratch: [number, number, number] = [0, 0, -1]
+  let poleSide = 0, poleHeading = Number.NaN
   const update = (dt: number) => {
     // Clouds drift downwind (src/world/weather/clouds.ts).
     advanceCloudDrift(sky.cloudOffset.value, P.cloudSpeed.value, dt, _terrain)
@@ -368,6 +379,34 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const [aurA, aurB] = AURORA_PALETTES[lookIdx] ?? AURORA_PALETTES[2]
     sky.auroraColorA.value.set(aurA[0], aurA[1], aurA[2])
     sky.auroraColorB.value.set(aurB[0], aurB[1], aurB[2])
+    // The quiet treatments (sky/aurora.ts): which one, and how much of it is out now.
+    const aurora = auroraStyleFor(lookIdx, skyAuroraStyle.value, qualityLevel.value)
+    sky.aurora.style.value = aurora.style
+    if (aurora.style > 0) {
+      const dayLength = effectiveDayLength()
+      const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value / 24 : 0
+      const out = aurora.drawn && auroraTonight(worldSeed.value, nightNumber(days), auroraFrequency.value) ? 1 : 0
+      // A night's aurora comes and goes over about ten seconds, never between two frames.
+      auroraOut += (out - auroraOut) * Math.min(1, dt / 10)
+      auroraLit = night * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(moonAmount(sun[1]), sky.cloudCoverage.value)
+      sky.aurora.gate.value = auroraLit
+      sky.aurora.height.value = skyAuroraHeight.value
+      // Its own clock, kept under an hour so the shader's noise keeps its precision.
+      sky.aurora.clock.value = (sky.aurora.clock.value + dt * skyAuroraSpeed.value) % 3600
+      sky.aurora.seed.value = auroraSeed(worldSeed.value)
+      // The pole side of the sky, by hemisphere alone: near the equator the season would
+      // otherwise flip it from one day to the next. It turns over about twenty seconds when
+      // the camera crosses the equator, and holds within a few degrees of it.
+      const latitude = surfaceObserver.latitude
+      if (Math.abs(latitude) > 0.05 || poleSide === 0) poleSide = latitude < 0 ? -1 : 1
+      sunDirectionAt(0, poleSide * 45, P.sunAzimuth.value, poleScratch, 0)
+      const want = auroraPoleHeading(poleScratch[0], poleScratch[2], poleHeading)
+      poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt / 20)) : want
+      sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
+    } else {
+      auroraOut = 0; auroraLit = 0
+      sky.aurora.gate.value = 0
+    }
     sky.meteorStrength.value = night * P.skyMeteors.value * (P.skyStars.value > 0 ? 1 : 0)
     sky.position.copy(game.camera.position)
 
@@ -396,8 +435,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const m = sanitizeRGB(hc.mean, 50)
     // Low sun fill: the sky light takes some of the horizon's glow (see LOW_SUN_FILL).
     const fill = lowSunGrade(sun[1]) * LOW_SUN_FILL * amb
+    // Under an aurora the sky's light takes a trace of its colour, so snow and water do too.
+    const glow = auroraLit * AURORA_SKYLIGHT, ga = sky.auroraColorA.value
     hemi.color.setRGB(
-      z[0] * amb + m[0] * fill + MOON_TINT[0] * moonAmb, z[1] * amb + m[1] * fill + MOON_TINT[1] * moonAmb, z[2] * amb + m[2] * fill + MOON_TINT[2] * moonAmb,
+      z[0] * amb + m[0] * fill + MOON_TINT[0] * moonAmb + ga.x * glow, z[1] * amb + m[1] * fill + MOON_TINT[1] * moonAmb + ga.y * glow, z[2] * amb + m[2] * fill + MOON_TINT[2] * moonAmb + ga.z * glow,
       THREE.LinearSRGBColorSpace,
     )
     skyGround.setRGB(m[0] * amb * 0.5, m[1] * amb * 0.5, m[2] * amb * 0.5, THREE.LinearSRGBColorSpace)
