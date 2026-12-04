@@ -16,6 +16,11 @@ export const zorbMorph = defineParam<number>({
   group: 'Zorb', scope: 'world', default: 0, betaDefault: 2, min: 0, max: 3, step: 1,
 })
 
+export const macroShapes = defineParam<number>({
+  id: 'terrain.macroShapes', label: 'Rounded terrain and shallow summit outlets',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const worldGrottos = defineParam<number>({
   id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 elder grove, 2 fairy ring, 3 table stand',
   group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
