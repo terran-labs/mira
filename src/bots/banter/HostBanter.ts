@@ -7,6 +7,7 @@
  * samples each bot and player (a translation, a velocity and a height lookup each); once a
  * second the director thinks. Nothing here runs per physics step.
  */
+import { StructurePlay } from '../play/StructurePlay'
 import type { Game, System } from '../../core/Game'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { BOT_ID_BASE, MODE_EXPLORE, MODE_TAG } from '../../../shared/protocol'
@@ -99,6 +100,7 @@ export class HostBanter implements System {
   grappleRide: GrappleRideDirector | null = null
   /** Feisty bot jets occasionally hoisting fellow bots into the sky with Grapple. */
   skyTow: SkyTowDirector | null = null
+  readonly structures = new StructurePlay()
   private sampleTime = 0
   private thinkTime = 0
   private readonly tracks = new Map<number, Track>()
@@ -118,7 +120,7 @@ export class HostBanter implements System {
     private readonly environment?: { readonly hour: number },
     private readonly onLine?: (bot: number, name: string, text: string) => void,
   ) {
-    terrain.onRegenerate?.(() => { this.pois = null })
+    terrain.onRegenerate?.(() => { this.pois = null; this.structures.clear() })
     // People's lines reach the director; it decides whether the bots answer or act.
     this.unsubscribe = net.chat.onHear((line) => {
       // A stop about play is answered once, by the play's own kind line; anything else, as before.
@@ -146,7 +148,7 @@ export class HostBanter implements System {
     const elapsed = this.sampleTime
     this.sampleTime = 0
     const net = this.net
-    if (!this.net.connected || !this.net.isHost) { this.skyTow?.dispose(); this.skyTow = null; this.grappleRide?.dispose(); this.grappleRide = null; this.play?.dispose(); this.play = null; this.director = null; this.rescue?.dispose(); this.rescue = null; this.tracks.clear(); this.grappleTargets.clear(); return }
+    if (!this.net.connected || !this.net.isHost) { this.structures.clear(); this.skyTow?.dispose(); this.skyTow = null; this.grappleRide?.dispose(); this.grappleRide = null; this.play?.dispose(); this.play = null; this.director = null; this.rescue?.dispose(); this.rescue = null; this.tracks.clear(); this.grappleTargets.clear(); return }
     this.director ??= new BanterDirector(this.world(), this.hooks(), { seed: `${this.net.id}:${Date.now()}`, onLine: this.onLine })
     this.rescue ??= new HostRescue(this.terrain, {
       get isHost() { return net.isHost }, get connected() { return net.connected }, get mode() { return net.mode },
@@ -171,6 +173,9 @@ export class HostBanter implements System {
       net.onBotUnhooked = (by, bot) => this.play?.unhooked(by, bot)
     }
     this.play.update()
+    this.structures.update(this.game.time, this.terrain, this.bots.brainList,
+      [...net.players.values()].filter(person => !person.bot).flatMap(person => net.vehicleOf(person.id) ?? []), net.mode === MODE_EXPLORE,
+      (brain, words) => this.director?.announce(BOT_ID_BASE + this.bots.brainList.indexOf(brain), words))
     this.grappleRide ??= new GrappleRideDirector({
       now: () => this.game.time,
       racing: () => this.bots.brainList.some((b) => b.raceGoal),
@@ -206,7 +211,7 @@ export class HostBanter implements System {
     this.cost.calls++; this.cost.ms += performance.now() - t0
   }
 
-  dispose(): void { this.unsubscribe(); this.skyTow?.dispose(); this.grappleRide?.dispose(); this.play?.dispose(); this.rescue?.dispose() }
+  dispose(): void { this.structures.clear(); this.unsubscribe(); this.skyTow?.dispose(); this.grappleRide?.dispose(); this.play?.dispose(); this.rescue?.dispose() }
 
   /**
    * The people the bots may play with, and whether each is busy or struggling right now: fast,
