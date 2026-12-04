@@ -2,7 +2,7 @@
  * Mushroom grotto captures (#37): a grotto on each of three worlds, with the buggy beside it
  * for scale, by day, at dusk and at night. A capture for review, not a check.
  *
- *   tools/heavy.sh node tools/grotto-shots.mjs http://127.0.0.1:5631/ /tmp/out <treatment 1..3> [frames,stats,builds,drive] [--phone|--desktop] [--worlds=swamp,archipelago,alpine]
+ *   tools/heavy.sh node tools/grotto-shots.mjs http://127.0.0.1:5631/ /tmp/out <treatment 1..3> [frames,stats,builds,drive,lod,approach] [--phone|--desktop] [--worlds=swamp,archipelago,alpine]
  *
  * `frames`: per world, a wide view by day, dusk and night and a close view under the caps at
  * night; 1440x900 and 390x844 by default. `stats` (first world, desktop): mushrooms and
@@ -151,6 +151,112 @@ try {
         console.log(`stats ${worlds[0]} ${JSON.stringify(row)}`)
       }
       report.stats = rows
+      await page.close()
+    }
+
+    if (wants.includes('lod') && !phone) {
+      // What the grottos cost by distance: the camera at 10, 40, 120 and 300 m from the biggest
+      // grotto's elder, at each graphics level. Counted from the grotto's own meshes (what each
+      // holds times its triangles), so nothing else in the frame is mixed in.
+      const { page } = await open(worlds[0], treatment)
+      const rows = []
+      for (let level = 0; level <= 5; level++) {
+        await page.evaluate((level) => window.mira.params.set('gfx.quality', level), level)
+        await ticks(page, 240)
+        const row = { level }
+        // From far to near, so each figure is the level a mushroom settles at on the way in.
+        for (const metres of [300, 120, 40, 10]) {
+          await page.evaluate((metres) => {
+            const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor
+            const site = [...t.grottos.layout()].sort((a, b) => b.plants.length - a.plants.length)[0]
+            const tall = site.plants.reduce((a, b) => (b.scale > a.scale ? b : a))
+            s.camera.setCinematicPose(new V(tall.x + metres, tall.y + 3, tall.z), new V(tall.x, tall.y + 3, tall.z), 55)
+          }, metres)
+          // Until the camera has arrived and the levels have settled.
+          await page.waitForFunction((metres) => {
+            const s = window.mira, site = [...s.terrain.grottos.layout()].sort((a, b) => b.plants.length - a.plants.length)[0]
+            const tall = site.plants.reduce((a, b) => (b.scale > a.scale ? b : a)), c = s.game.camera.position
+            return Math.abs(Math.hypot(c.x - tall.x, c.z - tall.z) - metres) < 1
+          }, metres, { timeout: 30000 }).catch(() => {})
+          await ticks(page, 30)
+          const d = await page.evaluate(() => { const d = window.mira.terrain.grottos.drawn(); return { mushrooms: d.plants.length, byLod: d.byLod, triangles: Math.round(d.triangles), draws: d.draws } })
+          row[`at${metres}m`] = d
+        }
+        rows.push(row)
+        console.log(`lod ${worlds[0]} ${JSON.stringify(row)}`)
+      }
+      report.lod = rows
+      await page.close()
+    }
+
+    if (wants.includes('approach')) {
+      // Driving in: the buggy held at 20 m/s from 300 m out to the elder, the game's own chase
+      // camera behind it, a frame at set distances. With each: the level of detail every
+      // mushroom of the grotto is in, and what has been built since the drive began (none is right).
+      const { page, errors } = await open(worlds[0], treatment)
+      const start = await page.evaluate(() => {
+        const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor
+        const site = [...t.grottos.layout()].sort((a, b) => b.plants.length - a.plants.length)[0]
+        const tall = site.plants.reduce((a, b) => (b.scale > a.scale ? b : a))
+        // The way in with no liquid and the least climbing.
+        let best = null
+        for (let i = 0; i < 24; i++) {
+          const a = i / 24 * Math.PI * 2
+          let rough = 0, last = t.heightAt(tall.x, tall.z)
+          for (let k = 1; k <= 60; k++) {
+            const x = tall.x + Math.cos(a) * 5 * k, z = tall.z + Math.sin(a) * 5 * k, h = t.heightAt(x, z)
+            if (t.liquidKindAt?.(x, z)) rough += 1000
+            rough += Math.abs(h - last); last = h
+          }
+          if (!best || rough < best.rough) best = { a, rough }
+        }
+        const dx = -Math.cos(best.a), dz = -Math.sin(best.a)
+        const from = { x: tall.x - dx * 300, z: tall.z - dz * 300 }
+        s.camera.clearCinematicPose(0)
+        s.params.set('camera.mode', 0)
+        s.player.teleport(new V(from.x, t.heightAt(from.x, from.z) + 1, from.z), Math.atan2(-dx, -dz))
+        window.approach = { tall, dx, dz, from }
+        return { rough: +best.rough.toFixed(0), elderHeight: +(tall.scale * 3).toFixed(1) }
+      })
+      await ticks(page, 240)
+      const before = await page.evaluate(() => {
+        const s = window.mira, input = s.game.input.external
+        delete input.brakes; input.x = 0
+        clearInterval(window.driver)
+        window.driver = setInterval(() => {
+          const A = window.approach, p = s.player.body.translation(), v = s.player.body.linvel(), q = s.player.object.quaternion
+          // Throttle to 20 m/s, and steer back to the line to the elder.
+          input.y = Math.max(0, Math.min(1, (20 - Math.hypot(v.x, v.z)) * 0.5))
+          const fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
+          const tx = A.tall.x - p.x, tz = A.tall.z - p.z, n = Math.hypot(tx, tz) || 1
+          input.x = Math.max(-1, Math.min(1, (fx * tz - fz * tx) / n * 2.5))
+        }, 8)
+        return { ...window.gpuBuilt }
+      })
+      const shots = [], rows = []
+      for (const metres of [300, 240, 190, 150, 120, 95, 75, 60, 48, 38, 30, 22, 15, 9, 5]) {
+        const reached = await page.waitForFunction((metres) => {
+          const s = window.mira, A = window.approach, p = s.player.body.translation()
+          if (Math.hypot(p.x - A.tall.x, p.z - A.tall.z) > metres) return false
+          s.game.pause()
+          return true
+        }, metres, { timeout: 40000 }).then(() => true, () => false)
+        if (!reached) { console.log(`approach ${size}: did not reach ${metres} m`); break }
+        const path = `${out}/approach-${size}-${String(metres).padStart(3, '0')}m.png`
+        await page.screenshot({ path })
+        shots.push(path)
+        const row = await page.evaluate(() => {
+          const s = window.mira, A = window.approach, d = s.terrain.grottos.drawn(), c = s.game.camera.position
+          const elder = d.plants.find(p => p.x === A.tall.x && p.z === A.tall.z)
+          return { cameraToElder: +Math.hypot(c.x - A.tall.x, c.z - A.tall.z).toFixed(0), elderLod: elder?.lod ?? -1, byLod: d.byLod, triangles: Math.round(d.triangles), draws: d.draws, built: { ...window.gpuBuilt } }
+        })
+        rows.push({ buggyToElder: metres, ...row, built: { modules: row.built.modules - before.modules, pipelines: row.built.pipelines - before.pipelines } })
+        console.log(`approach ${size} ${metres}m ${JSON.stringify(rows[rows.length - 1])}`)
+        await page.evaluate(() => window.mira.game.resume())
+      }
+      await page.evaluate(() => { clearInterval(window.driver); const i = window.mira.game.input.external; i.y = 0; i.x = 0; i.brakes = true })
+      report.approach = { start, rows, shots, errors: errors.slice(0, 8) }
+      for (const e of errors.slice(0, 8)) console.log(`  ${e.slice(0, 300)}`)
       await page.close()
     }
 

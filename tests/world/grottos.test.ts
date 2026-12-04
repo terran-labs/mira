@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
 import { GROTTO_CLEAR, Grottos, buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
-import { GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom } from '../../src/world/terrain/grottoShapes'
+import { GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom } from '../../src/world/terrain/grottoShapes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { RAPIER, initPhysics } from '../../src/core/physics'
@@ -96,8 +96,22 @@ describe('mushroom grottos on land (#37)', () => {
   // Bug this catches: a broken shape drawn as nothing, or as a spike across the world.
   it('builds every mushroom shape finite, standing on its foot, with the gill data the glow reads', () => {
     for (let style = 0; style < GROTTO_STYLES; style++) for (let variant = 0; variant < GROTTO_VARIANTS; variant++) {
-      // The light shape is the same mushroom with fewer triangles.
-      expect(buildGrottoShroom(style, variant, 1, 8, 0).position.length).toBeLessThan(buildGrottoShroom(style, variant, 1, 8, 1).position.length / 3)
+      // Bug this catches: a mushroom that changes size or leans another way when its level of detail changes.
+      const extent = (shape: { position: Float32Array }) => {
+        let top = -Infinity, wide = 0, cx = 0, cz = 0, n = 0
+        for (let k = 0; k < shape.position.length; k += 3) {
+          top = Math.max(top, shape.position[k + 1]); wide = Math.max(wide, Math.hypot(shape.position[k], shape.position[k + 2]))
+          if (shape.position[k + 1] > 2) { cx += shape.position[k]; cz += shape.position[k + 2]; n++ }
+        }
+        return { top, wide, cx: cx / n, cz: cz / n, vertices: shape.position.length / 3 }
+      }
+      const levels = Array.from({ length: GROTTO_LODS }, (_, lod) => extent(buildGrottoShroom(style, variant, 1, 8, lod)))
+      for (let lod = 1; lod < GROTTO_LODS; lod++) {
+        expect(levels[lod].vertices, 'each level is heavier than the one below').toBeGreaterThan(levels[lod - 1].vertices * 1.5)
+        expect(Math.abs(levels[lod].top - levels[0].top)).toBeLessThan(0.06)
+        expect(Math.abs(levels[lod].wide - levels[0].wide)).toBeLessThan(0.12)
+        expect(Math.hypot(levels[lod].cx - levels[0].cx, levels[lod].cz - levels[0].cz)).toBeLessThan(0.08)
+      }
       const shape = buildGrottoShroom(style, variant, 1, 8)
       expect(shape.position.length).toBeGreaterThan(300)
       expect(shape.bio.length / 4).toBe(shape.position.length / 3)
@@ -112,5 +126,48 @@ describe('mushroom grottos on land (#37)', () => {
       expect(high).toBeLessThan(3.5)
       expect(wide).toBeLessThan(3.4)
     }
+  })
+
+  // Bug this catches: a mushroom missing or drawn twice as it changes level of detail, or
+  // flickering between two levels at a boundary.
+  it('draws every mushroom once in one level of detail, finer when nearer, without flicker at a boundary', async () => {
+    await initPhysics()
+    const w = land('swamp')
+    const scene = new THREE.Scene(), world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const camera = new THREE.PerspectiveCamera()
+    params.set(worldGrottos.def.id, 1)
+    params.set('gfx.quality', 4)
+    const grottos = new Grottos(scene, world, w.s, camera, w.liquidTop, w.wet)
+    grottos.setDrawDistance(900)
+    const site = grottos.layout()[0], elder = site.plants.reduce((a, b) => (b.scale > a.scale ? b : a))
+    const at = (metres: number) => { camera.position.set(elder.x + metres, elder.y + 3, elder.z); grottos.update(); return grottos.drawn() }
+    const elderLod = (d: ReturnType<typeof at>): number => d.plants.find(p => p.x === elder.x && p.z === elder.z)!.lod
+    let last = -1
+    for (const metres of [5, 30, 80, 200, 500]) {
+      const d = at(metres), here = d.plants.filter(p => site.plants.some(q => q.x === p.x && q.z === p.z))
+      // Every mushroom of the grotto once, and what the meshes hold is what was dealt.
+      expect(here.length).toBe(site.plants.length)
+      expect(new Set(here.map(p => `${p.x},${p.z}`)).size).toBe(site.plants.length)
+      let held = 0
+      scene.getObjectByName('grottos')!.traverse(o => { const m = o as THREE.InstancedMesh; if (m.isInstancedMesh && m.visible) held += m.count })
+      expect(held).toBe(d.plants.length)
+      // Further away, the same or a lighter level. (The world's total is not compared: other grottos come and go over the horizon.)
+      const lod = elderLod(d)
+      if (last >= 0) expect(lod).toBeLessThanOrEqual(last)
+      last = lod
+    }
+    expect(elderLod(at(5))).toBe(GROTTO_LODS - 1)
+    expect(elderLod(at(880))).toBe(0)
+    // Creep out through the first boundary, then wobble a metre either way there: no change.
+    let metres = 5
+    while (elderLod(at(metres)) === GROTTO_LODS - 1 && metres < 400) metres += 0.5
+    const settled = elderLod(at(metres))
+    for (let k = 0; k < 40; k++) expect(elderLod(at(metres + (k % 2 ? 1 : -1)))).toBe(settled)
+    // A weaker device draws nothing finer than its cap.
+    params.set('gfx.quality', 0)
+    expect(Math.max(...at(5).plants.map(p => p.lod))).toBeLessThanOrEqual(1)
+    params.set('gfx.quality', 3)
+    grottos.dispose()
+    world.free()
   })
 })
