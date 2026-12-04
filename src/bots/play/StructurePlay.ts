@@ -121,7 +121,9 @@ export class StructurePlay {
         const travel = Math.hypot(vel.x, vel.z)
         const clearance = tuning.structureClearance.value
         const reactionTime = 0.5
-        const stoppingDistance = travel * reactionTime + travel * travel / 12
+        const deceleration = 6
+        const timeToStop = reactionTime + travel / deceleration
+        const stoppingDistance = travel * reactionTime + travel * travel / (2 * deceleration)
         const stoppingTime = travel ? stoppingDistance / travel : 0
         for (const human of this.people) {
           if (!human.body.isValid()) continue
@@ -129,7 +131,15 @@ export class StructurePlay {
           const hx = near(h.x, pos.x) - pos.x, hz = near(h.z, pos.z) - pos.z
           const t = len ? Math.max(0, Math.min(len, (hx * dx + hz * dz) / len)) / len : 0
           const course = travel ? Math.max(0, Math.min(stoppingTime, (hx * vel.x + hz * vel.z) / (travel * travel))) : 0
-          if (Math.hypot(hx - t * dx, hz - t * dz) < clearance || Math.hypot(hx - course * vel.x, hz - course * vel.z) < clearance) {
+          // A driver crossing the runway can still be outside the lane when braking must begin.
+          const other = human.body.linvel()
+          const relativeX = vel.x - other.x, relativeZ = vel.z - other.z
+          const relativeSpeedSq = relativeX * relativeX + relativeZ * relativeZ
+          const closest = relativeSpeedSq > 0
+            ? Math.max(0, Math.min(timeToStop, (hx * relativeX + hz * relativeZ) / relativeSpeedSq))
+            : 0
+          if (Math.hypot(hx - closest * relativeX, hz - closest * relativeZ) < clearance ||
+              Math.hypot(hx - t * dx, hz - t * dz) < clearance || Math.hypot(hx - course * vel.x, hz - course * vel.z) < clearance) {
             input.brakes = true
             return true
           }

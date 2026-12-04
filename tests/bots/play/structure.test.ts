@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { emptyInput } from '../../../src/core/Input'
 import type { BotBrain, BotTerrain } from '../../../src/bots/BotBrain'
 import { StructurePlay } from '../../../src/bots/play/StructurePlay'
+import * as tuning from '../../../src/bots/params'
 import type { Vehicle } from '../../../src/vehicles/Vehicle'
 
 function buggy(x: number, isLocal = false): Vehicle {
@@ -32,4 +33,28 @@ it('yields to a newly arrived driver, never takes their controls and releases a 
     expect(Number.isFinite(input.x) && Number.isFinite(input.y)).toBe(true)
   }
   expect(active).toBe(false)
+})
+
+it('brakes before an approaching driver reaches the ramp lane', () => {
+  const play = new StructurePlay()
+  const ramp = { kind: 'launch-ramp', x: 0, z: 0, dirX: 0, dirZ: -1, radius: 20, scale: 1 }
+  const terrain = { size: 2048, data: { architectures: [ramp] }, heightAt: () => 1 } as unknown as BotTerrain
+  const bot = { vehicle: buggy(0), directive: null } as BotBrain
+  const position = { x: 0, y: 1, z: tuning.rampRunUp.value }
+  bot.vehicle.body.translation = () => position
+  play.update(0, terrain, [bot], [], true, () => {})
+  const control = bot.directive
+  if (control?.kind !== 'control') throw new Error('Bot did not begin the ramp run')
+  control.step(0.02, emptyInput())
+
+  position.z -= 20
+  bot.vehicle.body.linvel = () => ({ x: 0, y: 0, z: -13 })
+  const driver = buggy(0, true)
+  driver.body.translation = () => ({ x: tuning.structureClearance.value + 6, y: 1, z: position.z - 20 })
+  driver.body.linvel = () => ({ x: -12, y: 0, z: 0 })
+  play.update(1, terrain, [bot], [driver], true, () => {})
+  const input = emptyInput()
+  control.step(0.02, input)
+  expect(input.brakes).toBe(true)
+  expect(input.y).toBe(0)
 })
