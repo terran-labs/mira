@@ -23,8 +23,7 @@ import { defineParam } from '../../../shared/params'
 /** Cells across the map, and metres per cell: 48 m square, the camera at its centre. */
 export const SWISH_N = 96
 export const SWISH_CELL = 0.5
-/** Metres from a footprint's centre at which a plant is pushed fully away from it; nearer, less surely. */
-const AWAY_FULL = 0.4
+
 /** Seconds a track stays fully bent before it starts to rise. */
 const HOLD = 0.5
 
@@ -40,6 +39,7 @@ export interface Footprint {
   /** Its heading on the ground, a unit vector. */
   fx: number; fz: number
   /** Half its length along the heading (centre to nose) and half its width. */
+  travelX?: number; travelZ?: number
   halfLength: number; halfWidth: number
   /** How firmly it touches, 0..1. */
   w: number
@@ -57,6 +57,8 @@ export class SwishField {
   readonly texture = new THREE.DataTexture(this.data, SWISH_N, SWISH_N, THREE.RGBAFormat, THREE.UnsignedByteType)
   /** Bend per cell: 1 + HOLD / rise when just pressed, falling to 0. Kept in floats so slow decay is exact. */
   private readonly bend = new Float32Array(SWISH_N * SWISH_N)
+  private readonly dirX = new Float32Array(SWISH_N * SWISH_N)
+  private readonly dirZ = new Float32Array(SWISH_N * SWISH_N)
   /** The bend a byte of 255 stands for: the shader multiplies back by this. */
   top = 1
   /** World cell at the window's low corner, in cells. */
@@ -107,6 +109,8 @@ export class SwishField {
         if (b[i] <= 0) continue
         const v = Math.max(0, b[i] - fall)
         b[i] = v
+        d[i * 4] = Math.round(128 + 127 * this.dirX[i] * Math.min(1, v))
+        d[i * 4 + 1] = Math.round(128 + 127 * this.dirZ[i] * Math.min(1, v))
         d[i * 4 + 2] = Math.round(Math.min(v, top) / top * 255)
         if (v > 0) any = true
       }
@@ -143,15 +147,7 @@ export class SwishField {
 
   /**
    * Press one footprint in, swept from where it was last frame to where it is now, so a
-   * fast vehicle leaves a continuous track. Every plant it touches is pushed away from the
-   * vehicle: straight out from the footprint's centre to the plant, as a hovering vehicle's
-   * wash and the sea plants already are. A plant ahead is pushed forward, one beside it out
-   * to the side, and one it has just passed over is left pointing back, away from the
-   * departing vehicle. A cell keeps the direction of its last firm contact while it rises.
-   *
-   * The direction no longer depends on which way the vehicle moved this frame, so the drawn
-   * position stepping back a few centimetres on the first frame after a pause cannot lay a
-   * whole footprint the wrong way, as it did when the track was laid along the travel.
+   * fast vehicle leaves a continuous track. The lateral offset parts the sides of the track.
    */
   private stamp(p: Footprint, top: number, dt: number): boolean {
     const mx = p.x - p.px, mz = p.z - p.pz, moved = Math.hypot(mx, mz)
@@ -160,6 +156,9 @@ export class SwishField {
     const sweep = moved < 2 + 80 * Math.max(dt, 1 / 60)
     const steps = sweep ? Math.min(128, Math.max(1, Math.ceil(moved / SWISH_CELL))) : 1
     const r = p.halfWidth, reach = Math.max(0, p.halfLength - r)
+    const moving = sweep && moved > 0.06
+    const tx = p.travelX ?? (moving ? mx / moved : p.fx)
+    const tz = p.travelZ ?? (moving ? mz / moved : p.fz)
     let hit = false
     for (let s = 1; s <= steps; s++) {
       const f = s / steps, cx = sweep ? p.px + mx * f : p.x, cz = sweep ? p.pz + mz * f : p.z
@@ -177,16 +176,28 @@ export class SwishField {
         const a = smooth(r, r * 0.5, d) * p.w
         if (a <= 0) continue
         const k = mod(j, SWISH_N) * SWISH_N + mod(i, SWISH_N), want = a * top
-        // A later point of the same sweep that presses as hard takes the cell over, so what
-        // is left is where the vehicle was when it last pressed it, however fast it went.
-        if (want < this.bend[k]) continue
+        const previous = this.bend[k]
+        if (want < previous) continue
+        const side = ((z - cz) * tx - (x - cx) * tz) / Math.max(r, 0.1)
+        const length = Math.hypot(1, side)
+        const targetX = (tx - side * tz) / length, targetZ = (tz + side * tx) / length
+        if (previous < 0.55 * want) {
+          this.dirX[k] = targetX
+          this.dirZ[k] = targetZ
+        } else if (s === steps && moved > 0.06 && this.dirX[k] * tx + this.dirZ[k] * tz < 0.4) {
+          // Crossing a fresh track: rotate toward the new pass without reversing in one frame.
+          const from = Math.atan2(this.dirZ[k], this.dirX[k])
+          const delta = Math.atan2(targetZ, targetX) - from
+          const turn = Math.atan2(Math.sin(delta), Math.cos(delta))
+          const limit = Math.min(0.35, dt * 6)
+          const angle = from + Math.max(-limit, Math.min(limit, turn))
+          this.dirX[k] = Math.cos(angle)
+          this.dirZ[k] = Math.sin(angle)
+        }
         this.bend[k] = want
-        // Away from the vehicle: from the footprint's centre to the cell. Shortened right at
-        // the centre, where there is no telling which way; the shader lets those fall downwind.
-        const ox = x - cx, oz = z - cz, off = Math.hypot(ox, oz), far = off > 1e-4 ? Math.min(1, off / AWAY_FULL) / off : 0
-        const px = ox * far, pz = oz * far
-        const e = this.data, o = k * 4
-        e[o] = Math.round(128 + px * 127); e[o + 1] = Math.round(128 + pz * 127)
+        const e = this.data, o = k * 4, weight = Math.min(1, want) * 127
+        e[o] = Math.round(128 + this.dirX[k] * weight)
+        e[o + 1] = Math.round(128 + this.dirZ[k] * weight)
         e[o + 2] = Math.round(Math.min(want, top) / top * 255)
         hit = true
       }

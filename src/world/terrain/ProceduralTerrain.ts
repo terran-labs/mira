@@ -314,7 +314,7 @@ export class ProceduralTerrain implements Terrain {
     const px = p.x + dx
     const pz = p.z + dz
     const pv = f.player.body.linvel()
-    this.seabed.setVehicle(wrapCoord(px, size), p.y, wrapCoord(pz, size), Math.hypot(pv.x, pv.y, pv.z))
+    this.seabed.setVehicle(wrapCoord(px, size), p.y, wrapCoord(pz, size), Math.hypot(pv.x, pv.y, pv.z), pv.x, pv.z)
     for (const v of f.others()) {
       if (v === f.player || !v.body.isValid()) continue
       const t = v.body.translation()

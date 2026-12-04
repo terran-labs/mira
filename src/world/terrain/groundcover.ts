@@ -745,8 +745,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y))
   const lying = smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap)
   const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
-  // Where the push is too small to say (a vehicle standing still), the plant falls downwind.
-  const fall = normalize(swept.add(vec2(windDir.x, windDir.y).mul(0.05)))
+  const fall = swept.div(swept.length().max(0.0001))
   const angle = lying.mul(swishBend).mul(LAY).min(1.54)
   const up = local.y.mul(size)
   const laid = vec3(fall.x.mul(sin(angle)), cos(angle).sub(1), fall.y.mul(sin(angle))).mul(up)
@@ -1049,7 +1048,7 @@ export class GroundCover implements System {
         const clearance = Math.max(0, o.position.y - this.sampler.heightAt(x, z))
         // Whatever rolls on the ground (wheels, treads, a Zorb) leaves a track; see swish.ts.
         const touch = (o.userData.vehicleTouch as (() => VehicleTouch) | undefined)?.()
-        const ground = touch ? this.footprint(o, touch, clearance, prints, d2) : 'wash'
+        const ground = touch ? this.footprint(o, touch, clearance, prints, d2, dt) : 'wash'
         if (ground === 'printed') prints++
         if (ground !== 'wash') continue
         // A hovercraft's or a jet's wash flutters the grass: wheels press hardest; a
@@ -1089,14 +1088,14 @@ export class GroundCover implements System {
 
   /** Footprints of ground vehicles this frame, reused; and where each was last frame. */
   private readonly prints: Footprint[] = []
-  private readonly last = new WeakMap<THREE.Object3D, { x: number; z: number }>()
+  private readonly last = new WeakMap<THREE.Object3D, { x: number; z: number; vx: number; vz: number }>()
 
   /**
    * If this vehicle rolls on the ground (wheels, treads, a Zorb), write its footprint into
    * `prints[at]` ('printed'), or 'off' while it is in the air or beyond the track map's
    * reach (24 m). Hovercraft and jets are 'wash': they flutter the grass instead.
    */
-  private footprint(o: THREE.Object3D, touch: VehicleTouch, clearance: number, at: number, d2: number): 'printed' | 'off' | 'wash' {
+  private footprint(o: THREE.Object3D, touch: VehicleTouch, clearance: number, at: number, d2: number, dt: number): 'printed' | 'off' | 'wash' {
     const size = FOOTPRINTS[touch.kind]
     let w = 0, halfLength = 0, halfWidth = 0
     if (touch.zorbRadius > 0) {
@@ -1110,7 +1109,7 @@ export class GroundCover implements System {
     } else return 'wash'
     const x = o.position.x, z = o.position.z
     let was = this.last.get(o)
-    if (!was) { was = { x, z }; this.last.set(o, was) }
+    if (!was) { was = { x, z, vx: 0, vz: 0 }; this.last.set(o, was) }
     const px = was.x, pz = was.z
     was.x = x; was.z = z
     if (w <= 0 || d2 > (SWISH_N * SWISH_CELL * 0.5 + 4) ** 2) return 'off'
@@ -1120,6 +1119,16 @@ export class GroundCover implements System {
     const n = Math.hypot(fx, fz)
     if (n > 1e-3) { fx /= n; fz /= n } else { fx = 0; fz = -1 }
     const p = this.prints[at] ?? (this.prints[at] = { x: 0, z: 0, px: 0, pz: 0, fx: 0, fz: 0, halfLength: 0, halfWidth: 0, w: 0 })
+    if (dt > 0 && Math.hypot(x - px, z - pz) < 2 + 80 * dt) {
+      const blend = -Math.expm1(-dt / 0.14)
+      was.vx += ((x - px) / dt - was.vx) * blend
+      was.vz += ((z - pz) / dt - was.vz) * blend
+    } else {
+      was.vx = was.vz = 0
+    }
+    const speed = Math.hypot(was.vx, was.vz)
+    p.travelX = speed > 0.6 ? was.vx / speed : fx
+    p.travelZ = speed > 0.6 ? was.vz / speed : fz
     p.x = x; p.z = z; p.px = px; p.pz = pz; p.fx = fx; p.fz = fz; p.halfLength = halfLength; p.halfWidth = halfWidth; p.w = w
     return 'printed'
   }
