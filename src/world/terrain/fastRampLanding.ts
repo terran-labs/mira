@@ -9,6 +9,8 @@ const EXIT_BLEND = 20
 const BRAKING_RUN = 48
 const RUNOUT_MARGIN = 20
 const MAX_RUNOUT_GRADE = 0.45
+const MAX_RUNOUT_SHOULDER_GRADE = 0.65
+const MAX_CATCH_GRADE = 0.65
 
 interface Flight {
   height(along: number): number
@@ -49,7 +51,7 @@ export function fitFastRampLanding(
   runwayEnd: number,
   firstStart: number,
   height: (along: number, cross: number) => number,
-  clear: (along: number) => boolean,
+  clear: (along: number, pastPaint?: boolean) => boolean,
   dry: boolean,
   gravity: number,
 ) {
@@ -69,22 +71,27 @@ export function fitFastRampLanding(
     let clearExit = true
     for (let a = end; a <= end + RUNOUT_MARGIN; a += STEP) {
       const center = height(a, 0)
-      if (!clear(a) || side.some(c => {
+      if (!clear(a, a > end) || side.some(c => {
         const y = height(a, c)
         return (!dry && y < 1.5) ||
           Math.abs(y - center) > ROAD_FLAT_HALF * MAX_RUNOUT_GRADE ||
-          Math.abs(y - height(a - STEP, c)) > STEP * MAX_RUNOUT_GRADE
+          Math.abs(y - height(a - STEP, c)) > STEP * (c === 0 ? MAX_RUNOUT_GRADE : MAX_RUNOUT_SHOULDER_GRADE)
       })) {
         clearExit = false
         break
       }
     }
     if (!clearExit) continue
-    for (const grade of [0.16, 0.24, 0.32, 0.42]) {
+    for (const grade of [0.24, 0.36, 0.48, 0.60]) {
       const landingY = nominal.height(catchAt)
-      const roundAt = catchAt + 16
+      const steepStart = catchAt - 8
+      const roundAt = catchAt + 8
       const transition = 20
       const profile = (along: number) => {
+        if (along < steepStart) {
+          const t = Math.min(12, steepStart - along)
+          return landingY + grade * (8 + t - t * t / 24)
+        }
         const t = Math.min(transition, Math.max(0, along - roundAt))
         return landingY - grade * (Math.min(along, roundAt) - catchAt + t - t * t / (2 * transition))
       }
@@ -103,11 +110,13 @@ export function fitFastRampLanding(
         }
         const natural = height(a, 0)
         const surface = natural + (y - natural) * blend
-        if (!canGrade || (a > start && Math.abs(surface - previous) > STEP * MAX_RUNOUT_GRADE)) { canGrade = false; break }
+        const gradeLimit = a >= steepStart && a <= roundAt + transition ? MAX_CATCH_GRADE : MAX_RUNOUT_GRADE
+        if (!canGrade || (a > start && Math.abs(surface - previous) > STEP * gradeLimit)) { canGrade = false; break }
         previous = surface
       }
       if (!canGrade) continue
 
+      let worstImpact = 0
       for (const flight of flights) {
         let hit = false
         for (let a = 28; a <= catchAt + 16; a += STEP) {
@@ -118,13 +127,16 @@ export function fitFastRampLanding(
           }))
           if (obstacle < flight.height(a)) continue
           // Contact must be in the fully graded zone, with braking distance left.
-          hit = a >= start + ENTRY_BLEND && a <= catchAt + 12 && flight.descent(a) - grade * 24 <= 24
+          const groundGrade = (profile(a - 2) - profile(a + 2)) / 4
+          const impact = (flight.descent(a) - groundGrade * 25) / Math.hypot(1, groundGrade)
+          hit = a >= start + ENTRY_BLEND && a <= catchAt + 12 && impact <= 24
+          worstImpact = Math.max(worstImpact, impact)
           break
         }
         if (!hit) { canGrade = false; break }
       }
       if (!canGrade) continue
-      const score = 30 - cost / 12 - (nominal.descent(catchAt) - grade * 24) / 2
+      const score = 30 - cost / 16 - worstImpact
       if (!best || score > best.score) best = { start, end, profile, score }
     }
   }

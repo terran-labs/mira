@@ -504,6 +504,12 @@ function planRampRoad(data: TerrainData, sampler: HeightSampler, site: Architect
 
 type RampRoad = NonNullable<ReturnType<typeof planRampRoad>>
 
+function distanceToRampRoad(size: number, road: RampRoad, px: number, pz: number): number {
+  const x = wrapDelta(px, road.ox, size), z = wrapDelta(pz, road.oz, size)
+  const along = Math.max(road.start, Math.min(road.end, x * road.dx + z * road.dz))
+  return Math.hypot(x - along * road.dx, z - along * road.dz)
+}
+
 function gradeRampRoad(data: TerrainData, sampler: HeightSampler,
   plan: RampRoad & { profile?: (along: number) => number }, beforeWrite?: (index: number) => void): void {
   const { ox, oz, dx, dz, start, end, flatEnd, y0, y1, landing } = plan
@@ -553,7 +559,7 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler,
 }
 
 function fastLanding(data: TerrainData, sampler: HeightSampler, site: ArchitecturePlacement,
-  others: ArchitecturePlacement[], roads: RampRoad[]) {
+  others: ArchitecturePlacement[], roads: RampRoad[], nearbyRoads: RampRoad[] = []) {
   const [entry, slow] = roads
   if (!entry) return
   const { x, z, dirX, dirZ } = site
@@ -562,15 +568,17 @@ function fastLanding(data: TerrainData, sampler: HeightSampler, site: Architectu
     sampler.heightAt(x + dirX * along + dirZ * cross, z + dirZ * along - dirX * cross)
   const piers = (data.arches ?? []).flatMap(arch => archPierPositions(arch).map(p => ({ ...p, radius: arch.pierRadius })))
   const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
-  const clear = (along: number) => {
+  const clearPlannedRoad = (px: number, pz: number) =>
+    nearbyRoads.every(road => distanceToRampRoad(data.size, road, px, pz) >= reach + data.cell)
+  const clear = (along: number, pastPaint = false) => {
     const px = x + dirX * along, pz = z + dirZ * along
     const roadDistance = sampleRoadDist(data, px, pz)
     const pastSlow = slow ? along - slow.end : Infinity
     // The existing road raster has a rounded cap. Let both roads feather into
     // that cap without sharing their painted centrelines or grading the slow road.
-    const clearRoad = roadDistance >= reach ||
+    const clearRoad = pastPaint || roadDistance >= reach ||
       (pastSlow >= 8 && pastSlow < reach + data.cell && roadDistance >= pastSlow - data.cell)
-    return clearRoad &&
+    return clearRoad && (pastPaint || clearPlannedRoad(px, pz)) &&
       liquidClear(data, px, pz, reach) &&
       !obstacleInCorridor(data, others, px, pz, reach) &&
       !piers.some(p => Math.hypot(wrapDelta(px, p.x, data.size), wrapDelta(pz, p.z, data.size)) < p.radius + reach) &&
@@ -585,8 +593,8 @@ function fastLanding(data: TerrainData, sampler: HeightSampler, site: Architectu
 
 /** Check the fast fit against the same apron and roads that set the actual launch angle. */
 function fitAfterApproach(data: TerrainData, sampler: HeightSampler, site: ArchitecturePlacement,
-  others: ArchitecturePlacement[], roads: RampRoad[]) {
-  if (!fastLanding(data, sampler, site, others, roads)) return
+  others: ArchitecturePlacement[], roads: RampRoad[], nearbyRoads: RampRoad[]) {
+  if (!fastLanding(data, sampler, site, others, roads, nearbyRoads)) return
   const roadCount = data.roads.length
   const previous = new Map<number, [height: number, roadDistance: number]>()
   const remember = (i: number) => {
@@ -595,7 +603,7 @@ function fitAfterApproach(data: TerrainData, sampler: HeightSampler, site: Archi
   try {
     shapeApron(data, site, remember)
     for (const road of roads) gradeRampRoad(data, sampler, road, remember)
-    return fastLanding(data, sampler, site, others, roads)
+    return fastLanding(data, sampler, site, others, roads, nearbyRoads)
   } finally {
     data.roads.length = roadCount
     for (const [i, [height, roadDistance]] of previous) {
@@ -889,16 +897,35 @@ export const architecturePass: TerrainPass = {
       if (pick) placed.push(pick)
     }
 
+    if (mon) shapeApron(data, mon)
+    const graded = new Set<ArchitecturePlacement>()
+    const gradeSite = (site: ArchitecturePlacement, roads: RampRoad[]) => {
+      shapeApron(data, site)
+      for (const road of roads) gradeRampRoad(data, s, road)
+      graded.add(site)
+    }
     if (data.settings.rampStrips > 0) {
-      for (const site of placed) {
+      // Give established landing sites first choice of terrain. A newly marked
+      // coastal alternative cannot displace one of the existing two-road ramps.
+      const landingSites = placed.filter(site => site.kind === 'launch-ramp')
+        .sort((a, b) => (plans.get(b)?.length ?? 0) - (plans.get(a)?.length ?? 0))
+      const reserved = new Map<ArchitecturePlacement, RampRoad>()
+      for (const site of landingSites) {
         const roads = plans.get(site)
-        if (site.kind !== 'launch-ramp' || !roads) continue
+        if (!roads) continue
         const others = placed.filter(other => other !== site)
-        if (fitAfterApproach(data, s, site, others, roads)) continue
+        const reservedRoads = [...reserved.values()]
+        const nearbyRoads = [...others.flatMap(other => plans.get(other) ?? []), ...reservedRoads]
+        const current = fitAfterApproach(data, s, site, others, roads, nearbyRoads)
+        if (current) {
+          gradeSite(site, [...roads, current])
+          reserved.set(site, current)
+          continue
+        }
         const baselineSlow = roads[1]
         const slowLength = baselineSlow ? baselineSlow.end - baselineSlow.start : 0
         let best = -Infinity
-        let selected: { site: ArchitecturePlacement; roads: RampRoad[] } | undefined
+        let selected: { site: ArchitecturePlacement; roads: RampRoad[]; strip: RampRoad } | undefined
         const tryFit = (trial: ArchitecturePlacement, penalty: number, requireSlow = false) => {
           const { x, y, z, dirX, dirZ } = trial
           if (!Number.isFinite(scoreApproachRunway(s, data, others, x, y, z, dirX, dirZ, !dry, false))) return
@@ -908,26 +935,34 @@ export const architecturePass: TerrainPass = {
           if (requireSlow && !slow) return
           if (baselineSlow && (!slow || slow.start > baselineSlow.start || slow.end - slow.start < slowLength)) return
           const trialRoads = slow ? [entry, slow] : [entry]
-          const strip = fitAfterApproach(data, s, trial, others, trialRoads)
+          for (const road of trialRoads) {
+            for (let a = road.start; a <= road.end; a += 4) {
+              if (reservedRoads.some(r => distanceToRampRoad(size, r, road.ox + road.dx * a, road.oz + road.dz * a) <
+                ROAD_FLAT_HALF + ROAD_SHOULDER + data.cell)) return
+            }
+          }
+          const strip = fitAfterApproach(data, s, trial, others, trialRoads, nearbyRoads)
           if (strip && strip.score - penalty > best) {
             best = strip.score - penalty
-            selected = { site: trial, roads: trialRoads }
+            selected = { site: trial, roads: trialRoads, strip }
           }
         }
         const heading = Math.atan2(site.dirZ, site.dirX)
-        for (let turn = 1; turn <= 31; turn++) {
-          const angle = heading + turn * Math.PI / 16
-          tryFit({ ...site, dirX: Math.cos(angle), dirZ: Math.sin(angle) }, Math.min(turn, 32 - turn) * 0.25)
+        for (let turn = 1; turn < 64; turn++) {
+          const angle = heading + turn * Math.PI / 32
+          tryFit({ ...site, dirX: Math.cos(angle), dirZ: Math.sin(angle) }, Math.min(turn, 64 - turn) * 0.125)
         }
         // An escarpment or island can leave no safe exit at the original lip.
         // A moved ramp must offer both roads, including any established slow span.
         if (!selected && (baselineSlow || !dry)) {
           const nearby = candidates.map(c => ({
             c, distance: Math.hypot(wrapDelta(c.cx, site.x, size), wrapDelta(c.cz, site.z, size)),
-          })).filter(c => c.distance <= 550).sort((a, b) => a.distance - b.distance)
+          })).filter(c => c.distance <= 650).sort((a, b) => a.distance - b.distance)
           for (const { c, distance } of nearby) {
             if (c.relief > 3.4 || !clearsDynamic(c, site.radius, 6, size < 1400 ? 115 : 150, site)) continue
-            for (const [dirX, dirZ] of DIRS_16) {
+            for (let turn = 0; turn < 64; turn++) {
+              const angle = turn * Math.PI / 32
+              const dirX = Math.cos(angle), dirZ = Math.sin(angle)
               tryFit({ ...site, x: c.cx, y: c.y, z: c.cz, dirX, dirZ }, distance / 50, true)
             }
           }
@@ -935,21 +970,17 @@ export const architecturePass: TerrainPass = {
         if (selected) {
           Object.assign(site, selected.site)
           plans.set(site, selected.roads)
+          reserved.set(site, selected.strip)
+          gradeSite(site, [...selected.roads, selected.strip])
+        } else {
+          gradeSite(site, roads)
         }
       }
     }
-
-    if (mon) shapeApron(data, mon)
-    for (const site of placed) shapeApron(data, site)
+    for (const site of placed) if (!graded.has(site)) shapeApron(data, site)
     for (const site of placed) {
+      if (graded.has(site)) continue
       for (const plan of plans.get(site) ?? []) gradeRampRoad(data, s, plan)
-    }
-    if (data.settings.rampStrips > 0) {
-      for (const site of placed) {
-        if (site.kind !== 'launch-ramp') continue
-        const strip = fastLanding(data, s, site, placed.filter(other => other !== site), plans.get(site) ?? [])
-        if (strip) gradeRampRoad(data, s, strip)
-      }
     }
     data.architectures = placed
   },
