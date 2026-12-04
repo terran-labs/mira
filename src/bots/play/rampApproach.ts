@@ -47,6 +47,8 @@ export function markedRampPace(terrain: BotTerrain, site: ArchitecturePlacement)
     else low = speed
   }
   const speed = (low + high) * 0.5
-  const climbLoss = tuning.rampClimbLoss.value * (speed / 20) ** 2
+  // The ground pilot trails its target even on a slow ascent. The faster runs
+  // also carry a speed-dependent loss over the last, steepest deck segment.
+  const climbLoss = tuning.rampClimbLoss.value * (1 + (speed / 20) ** 2)
   return Math.min(tuning.rampPace.value, speed + climbLoss)
 }
