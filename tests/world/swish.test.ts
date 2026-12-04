@@ -33,12 +33,30 @@ describe('wheel tracks through the grass', () => {
     for (let x = 0; x < 15; x += 0.5) field.update(DT, x, 0, [buggy(x + 0.5, 0, x, 0)], 1, RISE)
     for (let x = 1; x < 14; x += SWISH_CELL) expect(field.bendAt(x, 0)).toBeGreaterThan(0.9)
   })
-  it('pushes plants along the way it drives under it and out to the sides at its edges', () => {
+  // Bug this catches: grass in a track pointing at the vehicle that has just driven over it.
+  it('pushes plants away from the vehicle: back behind it, out at its sides, forward ahead of it', () => {
     const field = new SwishField()
     drive(field, 0, 6)
+    // Behind it, in the track it has left.
     const middle = field.pushAt(3.1, 0.1), left = field.pushAt(3.1, -0.8), right = field.pushAt(3.1, 0.8)
-    expect(middle.x).toBeGreaterThan(0.5); expect(Math.abs(middle.z)).toBeLessThan(0.3)
+    expect(middle.x).toBeLessThan(-0.5); expect(Math.abs(middle.z)).toBeLessThan(0.3)
     expect(left.z).toBeLessThan(-0.3); expect(right.z).toBeGreaterThan(0.3)
+    expect(left.x).toBeLessThan(0); expect(right.x).toBeLessThan(0)
+    // Under its nose, where it has not yet passed.
+    const ahead = field.pushAt(7.1, 0.1)
+    expect(field.bendAt(7.1, 0.1)).toBeGreaterThan(0)
+    expect(ahead.x).toBeGreaterThan(0.5)
+  })
+  // Bug this catches: a whole footprint laid the wrong way on the first frame after a pause,
+  // when the drawn position steps back a few centimetres.
+  it('keeps the lay of a track when the vehicle steps back for one frame', () => {
+    const field = new SwishField()
+    drive(field, 0, 6)
+    const before = field.pushAt(5.1, 0.1)
+    field.update(DT, 6, 0, [buggy(5.95, 0, 6, 0)], 1, RISE)
+    const after = field.pushAt(5.1, 0.1)
+    expect(before.x).toBeLessThan(-0.5)
+    expect(after.x).toBeLessThan(-0.5)
   })
   it('does not bend grass beside the track', () => {
     const field = new SwishField()

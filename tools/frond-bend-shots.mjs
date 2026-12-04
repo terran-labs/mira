@@ -2,7 +2,7 @@
  * Bend captures (#229): the buggy driven through a meadow and through a kelp forest, to see
  * that plants lean the way it travels and stand back up. A capture for review, not a check.
  *
- *   tools/heavy.sh node tools/frond-bend-shots.mjs http://127.0.0.1:5613/ /tmp/out [grass,sea,grass-top,grass-chase,sea-top,sea-chase,tuft] [--phone|--desktop] [--brief] [--uncapped] [--headed]
+ *   tools/heavy.sh node tools/frond-bend-shots.mjs http://127.0.0.1:5613/ /tmp/out [grass,sea,grass-top,grass-chase,sea-close,sea-top,sea-chase,tuft] [--phone|--desktop] [--brief] [--uncapped] [--headed]
  *
  * Each scenario drives two passes in different directions past one fixed camera, holding a
  * steady speed with the throttle, and takes a frame at set distances along each (the game is
@@ -213,9 +213,12 @@ try {
             s.camera.clearCinematicPose(0)
             return { ...base, shotsAt, passes: one }
           }
-          const cam = new V(g.x - dz * 11, 0, g.z + dx * 11)
-          cam.y = Math.min(t.liquidHeightAt(cam.x, cam.z) - 0.8, Math.max(t.heightAt(cam.x, cam.z) + 1.3, g.y + 2.2))
-          s.camera.setCinematicPose(cam, new V(g.x, g.y + Math.min(3.5, g.h * 0.5), g.z), 62)
+          // `sea-close` stands 5 m off, to see the shape of the blades and pods; `sea` 11 m, to see the buggy pass.
+          // (the close camera is on the far side of the plant from the buggy's line, so the buggy does not hide it)
+          const off = view === 'close' ? -5 : 11
+          const cam = new V(g.x - dz * off, 0, g.z + dx * off)
+          cam.y = Math.min(t.liquidHeightAt(cam.x, cam.z) - 0.8, Math.max(t.heightAt(cam.x, cam.z) + 1.3, g.y + (view === 'close' ? g.h * 0.55 : 2.2)))
+          s.camera.setCinematicPose(cam, new V(g.x, g.y + (view === 'close' ? g.h * 0.55 : Math.min(3.5, g.h * 0.5)), g.z), 62)
           return { ...base, shotsAt, passes: [one[0], { from: [g.x + ox + dx * 7, g.z + oz + dz * 7], dir: [-dx, -dz], length: 14 }] }
         }, view)
       }

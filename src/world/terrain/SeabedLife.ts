@@ -12,6 +12,7 @@ import {
   attribute, cameraViewMatrix, cos, cross, float, floor, max, min, mx_noise_float, normalize, positionLocal, renderGroup,
   sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
+import { defineParam } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { System } from '../../core/Game'
@@ -22,13 +23,17 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { waterKelpGlow, waterSeabedLife } from '../water/params'
 import { stoneLook } from './BenthicReef'
 import { bioSwell, nightBloomNode, nightVisNode, shoalGlow, stirBioWake, veinGlow, wakeStir } from './bioGlow'
-import { FrondSweep, sweepLean } from './frondSweep'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
 import { seaFrozen } from './seaIce'
 import { worldSeaKind } from './settings'
 import { buildSunkenLayout } from './sunkenStructures'
+
+/** How far a vehicle close by leans kelp, seaweed, plumes and seagrass away from itself: 0 not at all, 1 as tuned. */
+export const waterFrondBend = defineParam({
+  id: 'water.frondBend', label: 'How far a vehicle bends sea plants away', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
+})
 
 const PATCHES = 8
 const MAX_COBBLES = 1800
@@ -585,6 +590,45 @@ function addBulbOctahedron(
 }
 
 /**
+ * How much taller than wide a plant's unit shape is drawn, about: a plant is built 1 high and
+ * stretched to its height (4 to 20 m for kelp) but only to its girth across. Normals of the
+ * smooth parts are worked out in that stretched space, so a leaf that lies nearly level when
+ * drawn is lit as level, not as the steep slope it is in the unit shape.
+ */
+const DRAWN_TALL = 5
+
+/**
+ * A smooth float pod: a slightly egg-shaped ball of 24 triangles with one normal a vertex,
+ * so it is lit as a round bladder and never shows a facet. Same glow weights as the
+ * octahedron above: brightest at its two points, dimmer round its girth.
+ */
+function addSmoothPod(
+  pos: number[], nor: number[], col: number[], surf: number[],
+  cx: number, cy: number, cz: number, rx: number, ry: number, rz: number,
+  heightNorm: number, phase: number, glowWeight = 1.0,
+): void {
+  const AROUND = 6, STACKS = 3
+  const vertex = (stack: number, k: number): void => {
+    const th = (stack / STACKS) * Math.PI, ph = (k / AROUND) * Math.PI * 2
+    const ux = Math.sin(th) * Math.cos(ph), uy = -Math.cos(th), uz = Math.sin(th) * Math.sin(ph)
+    // Fuller above its middle than below, as a bladder full of gas hangs.
+    const egg = 1 + 0.14 * uy
+    pos.push(cx + ux * rx * egg, cy + uy * ry, cz + uz * rz * egg)
+    const nx = ux / rx, ny = uy / (ry * DRAWN_TALL), nz = uz / rz, n = Math.hypot(nx, ny, nz)
+    nor.push(nx / n, ny / n, nz / n)
+    col.push(0.9, 0.94, 0.94)
+    surf.push(heightNorm, phase, glowWeight, DROPLET_GIRTH + (DROPLET - DROPLET_GIRTH) * Math.abs(uy))
+  }
+  for (let stack = 0; stack < STACKS; stack++) {
+    for (let k = 0; k < AROUND; k++) {
+      // A pole's quad is one triangle.
+      if (stack > 0) { vertex(stack, k); vertex(stack + 1, k + 1); vertex(stack, k + 1) }
+      if (stack < STACKS - 1) { vertex(stack, k); vertex(stack + 1, k); vertex(stack + 1, k + 1) }
+    }
+  }
+}
+
+/**
  * A low cluster of four water-worn cobbles (under 0.42 m high before scale), one welded skin
  * each with smooth normals: no facet anywhere. Every stone is a three-axis pebble, its long,
  * middle and short axes all different, fuller at one end than the other, lying at its own
@@ -702,8 +746,8 @@ function buildSeagrassBase(): IndexedBase {
 
 /**
  * Giant alien kelp cluster in unit height (0..1 before `height` scale) rooted at -0.18.
- * Features 4 undulating ruffled ribbon stipes, broad sweeping horizontal fronds, and plump
- * bioluminescent pneumatocyst float pods. `surf` holds (normalizedHeight, stalkPhase, glowMask).
+ * Features 4 undulating ruffled ribbon stipes, broad arched and cupped blades, and plump round
+ * bioluminescent pneumatocyst float pods, all smooth-shaded (no flat diamond or octahedron). `surf` holds (normalizedHeight, stalkPhase, glowMask).
  */
 function buildKelpBase(): IndexedBase {
   const pos: number[] = [], nor: number[] = [], col: number[] = [], surf: number[] = []
@@ -795,39 +839,58 @@ function buildKelpBase(): IndexedBase {
         const fx = Math.cos(frondAngle), fz = Math.sin(frondAngle)
         const sx = -fz, sz = fx
         const len = 0.78 + 0.26 * (1 - nodeIndex / 6)
-        const my = node.y + 0.015
-        const mx = node.cx + fx * len * 0.5
-        const mz = node.cz + fz * len * 0.5
-        const txTip = node.cx + fx * len
-        const tyTip = node.y + 0.032
-        const tzTip = node.cz + fz * len
-        const fw = 0.22
-        const sBase: [number, number, number] = [node.s[0], phase + 0.4, 0.05]
-        const sMid: [number, number, number] = [Math.min(1, node.s[0] + 0.03), phase + 0.4, 0.14]
-        const sTip: [number, number, number] = [Math.min(1, node.s[0] + 0.06), phase + 0.4, 0.34]
-        pushTri(pos, nor, col, surf,
-          node.cx - sx * 0.07, node.y - 0.008, node.cz - sz * 0.07, cMid, acr(sBase, -1),
-          node.cx + sx * 0.07, node.y + 0.008, node.cz + sz * 0.07, cMid, acr(sBase, 1),
-          mx + sx * fw, my + 0.005, mz + sz * fw, cTip, acr(sMid, 1))
-        pushTri(pos, nor, col, surf,
-          node.cx - sx * 0.07, node.y - 0.008, node.cz - sz * 0.07, cMid, acr(sBase, -1),
-          mx + sx * fw, my + 0.005, mz + sz * fw, cTip, acr(sMid, 1),
-          mx - sx * fw, my - 0.005, mz - sz * fw, cTip, acr(sMid, -1))
-        pushTri(pos, nor, col, surf,
-          mx - sx * fw, my - 0.005, mz - sz * fw, cTip, acr(sMid, -1),
-          mx + sx * fw, my + 0.005, mz + sz * fw, cTip, acr(sMid, 1),
-          txTip, tyTip, tzTip, cTip, sTip)
+        // A blade, not a flat diamond: it leaves the stipe narrow, broadens, tapers to a
+        // point, arches up and droops toward its tip, sweeps a little to one side and is
+        // cupped along its midrib. Three vertices across (edge, midrib, edge) and four
+        // lengths, each vertex with the surface's own normal, so no facet shows.
+        const LEAF = 4
+        const leafPoint = (t: number, across: number): [number, number, number] => {
+          const reach = len * t
+          const width = 0.07 * (1 - t) + 0.22 * Math.sin(Math.PI * t) ** 0.8
+          const sweep = dirSign * 0.1 * Math.sin(Math.PI * t * 0.85) * len
+          const lift = 0.015 + 0.03 * Math.sin(Math.PI * t * 0.9) - 0.022 * t * t + 0.006 * Math.abs(across) * Math.sin(Math.PI * t)
+          return [node.cx + fx * reach + sx * (sweep + across * width), node.y + lift, node.cz + fz * reach + sz * (sweep + across * width)]
+        }
+        const leafVertex = (step: number, across: number): void => {
+          const t = step / LEAF
+          const here = leafPoint(t, across)
+          const a = leafPoint(Math.max(0, t - 0.02), across), b = leafPoint(Math.min(1, t + 0.02), across)
+          const l = leafPoint(t, Math.max(-1, across - 0.5)), r = leafPoint(t, Math.min(1, across + 0.5))
+          // Along the blade and across it, in the stretched space it is drawn in (DRAWN_TALL).
+          const ax = b[0] - a[0], ay = (b[1] - a[1]) * DRAWN_TALL, az = b[2] - a[2]
+          let wx = r[0] - l[0], wy = (r[1] - l[1]) * DRAWN_TALL, wz = r[2] - l[2]
+          // At the very tip the blade has no width: across it is simply sideways.
+          if (Math.hypot(wx, wy, wz) < 1e-6) { wx = sx; wy = 0; wz = sz }
+          let nx = wy * az - wz * ay, ny = wz * ax - wx * az, nz = wx * ay - wy * ax
+          const n = Math.hypot(nx, ny, nz) || 1
+          // Upper face out: the material lights both sides.
+          const up = ny < 0 ? -1 : 1
+          nx *= up / n; ny *= up / n; nz *= up / n
+          pos.push(here[0], here[1], here[2])
+          nor.push(nx, ny, nz)
+          col.push(cMid[0] + (cTip[0] - cMid[0]) * Math.min(1, t * 2), cMid[1] + (cTip[1] - cMid[1]) * Math.min(1, t * 2), cMid[2] + (cTip[2] - cMid[2]) * Math.min(1, t * 2))
+          // Glow as before: faint at the stipe, 0.14 at the middle, 0.34 at the tip.
+          const glow = t < 0.5 ? 0.05 + 0.18 * t : 0.14 + 0.4 * (t - 0.5)
+          surf.push(Math.min(1, node.s[0] + 0.06 * t), phase + 0.4, glow, across)
+        }
+        for (let step = 0; step < LEAF; step++) {
+          for (const [from, to] of [[-1, 0], [0, 1]]) {
+            leafVertex(step, from); leafVertex(step, to); leafVertex(step + 1, to)
+            // The last length closes on the tip, where both edges meet the midrib.
+            if (step < LEAF - 1) { leafVertex(step, from); leafVertex(step + 1, to); leafVertex(step + 1, from) }
+          }
+        }
 
         // Plump pneumatocyst float pod proportioned for vertical height scaling (`ry = 0.018..0.022`).
         if (nodeIndex === 2 || nodeIndex === 4) {
-          addBulbOctahedron(pos, nor, col, surf,
+          addSmoothPod(pos, nor, col, surf,
             node.cx + fx * 0.22, node.y + 0.014, node.cz + fz * 0.22,
             0.16, 0.02, 0.16, node.s[0], phase + nodeIndex * 0.6, 0.92)
         }
       }
     }
     const crown = rings[SEGS]
-    addBulbOctahedron(pos, nor, col, surf,
+    addSmoothPod(pos, nor, col, surf,
       crown.cx, crown.y + 0.012, crown.cz, 0.21, 0.024, 0.21, crown.s[0], phase + 1.4, 1.0)
   }
 
@@ -1176,8 +1239,6 @@ export class SeabedLife implements System {
   private readonly lanternMat: THREE.MeshStandardNodeMaterial
   private readonly fishMat: THREE.MeshStandardNodeMaterial
   private readonly vehicleVec = new THREE.Vector4(1e6, 1e6, 1e6, 0)
-  /** The vehicle and the trail it drags through the plants: which way they lean, and how long for (#229). */
-  private readonly sweep = new FrondSweep()
   private worldSizeVal = 2048
   private patches: PatchEntry[] = []
   private built = false
@@ -1203,9 +1264,24 @@ export class SeabedLife implements System {
     const worldSizeU = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => this.worldSizeVal)
     const kelpGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, waterKelpGlow.value)))
     const vehiclePosU = uniform(this.vehicleVec).setGroup(renderGroup).onRenderUpdate(() => this.vehicleVec)
-    // The sweep's points, shared by every plant material: the same uniforms, so nothing is built per plant kind.
-    const sweepPoints = this.sweep.points.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate(() => v))
-    const sweepLeans = this.sweep.leans.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate(() => v))
+    /**
+     * How a vehicle leans a plant rooted at `foot` (world) and `height` metres tall: a level
+     * vector pointing from the vehicle to the plant, so every plant leans away from it (#229),
+     * about 1 long beside a slow vehicle and up to 1.5 beside a fast one (times
+     * water.frondBend), fading to nothing 8 m off and above or below the plant. It follows the
+     * vehicle, so a plant stands back up as the vehicle leaves. One for kelp, seaweed, plumes
+     * and seagrass; the caller scales it by how far up the plant the vertex is.
+     */
+    const leanAway = (foot: N, height: N): N => {
+      const rawDx = foot.x.sub(vehiclePosU.x), rawDz = foot.z.sub(vehiclePosU.z)
+      const dx = rawDx.sub(floor(rawDx.div(worldSizeU).add(0.5)).mul(worldSizeU))
+      const dz = rawDz.sub(floor(rawDz.div(worldSizeU).add(0.5)).mul(worldSizeU))
+      const hDist = dx.mul(dx).add(dz.mul(dz)).sqrt()
+      const dy = vehiclePosU.y.sub(foot.y.add(height.mul(0.5))).abs()
+      const inVert = smoothstep(height.mul(0.65).add(4.0), height.mul(0.32), dy)
+      const inHoriz = smoothstep(float(8.0), float(1.3), hDist)
+      return vec2(dx, dz).div(max(hDist, 0.25)).mul(inHoriz).mul(inVert).mul(vehiclePosU.w)
+    }
 
     // The reef's stone at a pebble's size: fine grain, faint bedding, a damp patina and a
     // dusting of silt, from where each cobble lies (`stoneLook`). The stone paints its own
@@ -1233,10 +1309,10 @@ export class SeabedLife implements System {
     const swayAngle = time.mul(1.45).add(gSpin.y).add(ly.mul(1.8)).add(gSurf.y)
     const sway = sin(swayAngle).mul(gSurf.x).mul(gSurf.x).mul(0.28).mul(gOrig.w)
     const swayZ = cos(swayAngle.mul(0.73).add(1.1)).mul(gSurf.x).mul(gSurf.x).mul(0.14).mul(gOrig.w)
-    // A passing vehicle lays the meadow over the way it is going, more toward the tips, and the
+    // A vehicle close by lays the meadow over, away from itself, more toward the tips, and the
     // blades come down a little as they go so they keep their length. One lean a tuft.
     const gHeight = gOrig.w.mul(1.1)
-    const gLean = sweepLean(sweepPoints, sweepLeans, vec3(gOrig.x, gOrig.y, gOrig.z), gHeight, worldSizeU).mul(gSurf.x).mul(gHeight).mul(0.62)
+    const gLean = leanAway(vec3(gOrig.x, gOrig.y, gOrig.z), gHeight).mul(gSurf.x).mul(gHeight).mul(0.62)
     const gDrop = gLean.length().mul(0.42)
     const grassPos = vec3(gOrig.x.add(rx).add(sway).add(gLean.x), gOrig.y.add(ly).sub(gDrop), gOrig.z.add(rz).add(swayZ).add(gLean.y))
     grassMat.positionNode = grassPos
@@ -1293,10 +1369,9 @@ export class SeabedLife implements System {
       const swayX = sin(phase).mul(amp)
       const swayZ = cos(phase.mul(0.76).add(1.3)).mul(amp).mul(0.68)
 
-      // A vehicle's sweep (frondSweep.ts): parted outward round a still hull, leant along its
-      // travel as it moves, and held a moment by the trail behind it. Linear up the plant, and
-      // further for a taller one, so a towering frond visibly bows too.
-      const lean = sweepLean(sweepPoints, sweepLeans, fOrig, fOrig.w, worldSizeU).mul(u).mul(fOrig.w.mul(0.16).add(1.4))
+      // A vehicle close by parts the plant away from itself. Linear up the plant, and further
+      // for a taller one, so a towering frond visibly bows too (2.1 m at the tip of a 4.4 m plant).
+      const lean = leanAway(fOrig, fOrig.w).mul(u).mul(fOrig.w.mul(0.16).add(1.4))
 
       const totX = swayX.add(lean.x)
       const totZ = swayZ.add(lean.y)
@@ -1399,8 +1474,7 @@ export class SeabedLife implements System {
   /** Update the canonical tile coordinates of the active player vehicle for interactive parting swish. */
   setVehicle(x: number, y: number, z: number, speed = 0): void {
     const push = 0.85 + Math.min(0.65, speed * 0.03)
-    this.vehicleVec.set(x, y, z, push)
-    this.sweep.move(x, y, z, speed, this.worldSizeVal, performance.now() / 1000)
+    this.vehicleVec.set(x, y, z, push * Math.max(0, Math.min(2, waterFrondBend.value)))
     // The same vehicle stirs the light of everything on the bed: plants here, the reef and the wrecks.
     stirBioWake(x, y, z, speed, this.worldSizeVal)
   }

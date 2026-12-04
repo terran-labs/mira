@@ -267,14 +267,6 @@ const hueTurn = uniform(new THREE.Matrix3())
 const BENDERS = 6
 const benders = Array.from({ length: BENDERS }, () => uniform(new THREE.Vector4(0, 0, 1, 0)))
 /**
- * Which way each bender shoves the grass (#229): (x, y) is the lean along the vehicle's travel
- * over the ground (world x and z), already scaled by its share of the shove, and z the share
- * left for pushing plants straight outward. (0, 0, 1) is the old outward shove alone.
- */
-const benderLeans = Array.from({ length: BENDERS }, () => uniform(new THREE.Vector3(0, 0, 1)))
-/** 0 shoves grass straight out from a hovering vehicle at any speed, as before #229; 1 leans it wholly along the travel once moving. */
-export const coverWashAlong = defineParam({ id: 'cover.washAlong', label: 'Grass leans along a hovering vehicle\'s travel', group: 'Graphics', scope: 'client', default: 0.75, min: 0, max: 1, step: 0.05 })
-/**
  * Tracks left by what touches the ground (wheels, treads, a Zorb): see swish.ts. One map for
  * the module, like the benders, since only one cover is drawn at a time.
  */
@@ -288,12 +280,6 @@ const LAY = 1.4
 const FOOTPRINTS: Record<string, { halfLength: number; halfWidth: number }> = {
   buggy: { halfLength: 1.5, halfWidth: 1.05 }, 'buggy-classic': { halfLength: 1.5, halfWidth: 1.05 }, 'buggy-syn3h': { halfLength: 1.5, halfWidth: 1.05 },
   tank: { halfLength: 2.9, halfWidth: 1.75 },
-}
-/** A vehicle near the camera: where it is and was a frame ago, its travel over the ground (a unit vector, or zero) and its speed, m/s. */
-interface Motion { x: number; z: number; px: number; pz: number; tx: number; tz: number; speed: number }
-const smooth = (e0: number, e1: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
-  return t * t * (3 - 2 * t)
 }
 /** What a vehicle tells the grass about itself (Vehicle.ts sets userData.vehicleTouch). */
 interface VehicleTouch { kind: string; zorbRadius: number; grounded: number }
@@ -738,17 +724,15 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let press: any = float(0), push: any = vec2(0, 0)
   const foot = vec2(origin.x, origin.z)
-  for (let i = 0; i < BENDERS; i++) {
-    const b = benders[i], lean = benderLeans[i]
+  for (const b of benders) {
     const d = foot.sub(vec2(b.x, b.y))
     const len = d.length()
     const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w)
     press = press.max(w)
-    // Outward from a vehicle standing over it; along its travel once it moves.
-    push = push.add(d.div(len.max(0.05)).mul(lean.z).add(vec2(lean.x, lean.y)).mul(w))
+    push = push.add(d.div(len.max(0.05)).mul(w))
   }
   // Wheels and treads: the track map holds how bent the ground is here and which way it was
-  // pushed. Eased with a smoothstep, so a plant lies still in the track, rises gently and
+  // pushed, which is away from the vehicle that pressed it (swish.ts). Eased with a smoothstep, so a plant lies still in the track, rises gently and
   // settles into the wind without overshoot. No shiver: only the wash flutters. Faded out
   // toward the map's edge, where it would otherwise repeat. A plant in the track is laid
   // over: turned about its foot toward the push, by up to LAY radians at full strength, so
@@ -829,11 +813,10 @@ export class GroundCover implements System {
   private vehicles: (() => Iterable<THREE.Object3D>) | null = null
   /** Seconds this cover has run, for the trail behind the nearest vehicle. */
   private clock = 0
-  /** The vehicles pressing the grass, nearest first. (ax, az, out) is how each shoves it: see `benderLeans`. */
-  private readonly pressing: { x: number; z: number; r: number; w: number; d2: number; o: THREE.Object3D | null; ax: number; az: number; out: number }[] =
-    Array.from({ length: 4 }, () => ({ x: 0, z: 0, r: 1, w: 0, d2: Infinity, o: null, ax: 0, az: 0, out: 1 }))
+  private readonly pressing: { x: number; z: number; r: number; w: number; d2: number; o: THREE.Object3D | null }[] =
+    Array.from({ length: 4 }, () => ({ x: 0, z: 0, r: 1, w: 0, d2: Infinity, o: null }))
   private trailOf: THREE.Object3D | null = null
-  private readonly trail: { x: number; z: number; t: number; r: number; w: number; ax: number; az: number; out: number }[] = []
+  private readonly trail: { x: number; z: number; t: number; r: number; w: number }[] = []
   /** How long replanting may take each frame, in milliseconds. Tests set it to finish at once or to crawl. */
   sliceMs = SLICE_MS
   private treeLine = 0
@@ -925,12 +908,9 @@ export class GroundCover implements System {
    */
   setVehicles(vehicles: (() => Iterable<THREE.Object3D>) | null): void { this.vehicles = vehicles }
 
-  /**
-   * What is pressing the grass now: (x, z, radius, how hard) for each bender in use, and the
-   * way it leans the grass along its travel (`along`, up to cover.washAlong long). For tests and the lab.
-   */
-  pressed(): { x: number; z: number; r: number; w: number; along: { x: number; z: number } }[] {
-    return benders.map((b, i) => ({ x: b.value.x, z: b.value.y, r: b.value.z, w: b.value.w, along: { x: benderLeans[i].value.x, z: benderLeans[i].value.y } })).filter((b) => b.w > 0)
+  /** What is pressing the grass now: (x, z, radius, how hard) for each bender in use. For tests and the lab. */
+  pressed(): { x: number; z: number; r: number; w: number }[] {
+    return benders.map((b) => ({ x: b.value.x, z: b.value.y, r: b.value.z, w: b.value.w })).filter((b) => b.w > 0)
   }
 
   /** How many plants each layer draws now, and whether every layer has caught up with the camera. */
@@ -1053,10 +1033,9 @@ export class GroundCover implements System {
         const d2 = (x - cam.x) ** 2 + (z - cam.z) ** 2
         if (d2 > 90 * 90) continue
         const clearance = Math.max(0, o.position.y - this.sampler.heightAt(x, z))
-        const motion = this.motionOf(o, dt)
         // Whatever rolls on the ground (wheels, treads, a Zorb) leaves a track; see swish.ts.
         const touch = (o.userData.vehicleTouch as (() => VehicleTouch) | undefined)?.()
-        const ground = touch ? this.footprint(o, touch, clearance, prints, d2, motion) : 'wash'
+        const ground = touch ? this.footprint(o, touch, clearance, prints, d2) : 'wash'
         if (ground === 'printed') prints++
         if (ground !== 'wash') continue
         // A hovercraft's or a jet's wash flutters the grass: wheels press hardest; a
@@ -1071,15 +1050,9 @@ export class GroundCover implements System {
         while (i > 0 && slots[i - 1].d2 > d2) { slots[i] = slots[i - 1]; i-- }
         slots[i] = spare
         spare.x = x; spare.z = z; spare.r = 1.7 + 0.7 * clearance; spare.w = w; spare.d2 = d2; spare.o = o
-        // The way it is going, and how much of its shove goes that way: none standing still.
-        const share = coverWashAlong.value * smooth(0.5, 6, motion.speed)
-        spare.ax = motion.tx * share; spare.az = motion.tz * share; spare.out = 1 - share
       }
     }
-    for (let i = 0; i < slots.length; i++) {
-      benders[i].value.set(slots[i].x, slots[i].z, slots[i].r, slots[i].w)
-      benderLeans[i].value.set(slots[i].ax, slots[i].az, slots[i].out)
-    }
+    for (let i = 0; i < slots.length; i++) benders[i].value.set(slots[i].x, slots[i].z, slots[i].r, slots[i].w)
     swish.update(dt, cam.x, cam.z, this.prints, prints, coverSwishRise.value)
     swishCentre.value.copy(swish.centre); swishTop.value = swish.top; swishBend.value = coverSwishBend.value
     // The trail: where the nearest vehicle was about a quarter and a half second ago.
@@ -1088,50 +1061,28 @@ export class GroundCover implements System {
     while (trail.length && this.clock - trail[0].t > 1) trail.shift()
     const last = trail[trail.length - 1]
     if (lead.o && (!last || Math.hypot(lead.x - last.x, lead.z - last.z) > 0.3)) {
-      trail.push({ x: lead.x, z: lead.z, t: this.clock, r: lead.r, w: lead.w, ax: lead.ax, az: lead.az, out: lead.out })
+      trail.push({ x: lead.x, z: lead.z, t: this.clock, r: lead.r, w: lead.w })
     }
     let k = slots.length
     for (const [age, share] of [[0.22, 0.6], [0.5, 0.3]]) {
       let at = null
       for (let i = trail.length - 1; i >= 0; i--) if (this.clock - trail[i].t >= age) { at = trail[i]; break }
-      // The trail leans the grass the way the vehicle was going when it passed.
-      if (at) { benders[k].value.set(at.x, at.z, at.r * 0.9, at.w * share); benderLeans[k].value.set(at.ax, at.az, at.out) }
+      if (at) benders[k].value.set(at.x, at.z, at.r * 0.9, at.w * share)
       else benders[k].value.w = 0
       k++
     }
   }
 
-  /** Footprints of ground vehicles this frame, reused; and how each vehicle near the camera is moving. */
+  /** Footprints of ground vehicles this frame, reused; and where each was last frame. */
   private readonly prints: Footprint[] = []
-  private readonly last = new WeakMap<THREE.Object3D, Motion>()
-
-  /**
-   * Where this vehicle was last frame, the way it is travelling over the ground and how fast.
-   * The direction is eased and kept while it stands still, so the grass under a parked
-   * vehicle stays laid the way it arrived; a jump (a teleport, a new world) forgets it.
-   */
-  private motionOf(o: THREE.Object3D, dt: number): Motion {
-    const x = o.position.x, z = o.position.z
-    let m = this.last.get(o)
-    if (!m) { m = { x, z, px: x, pz: z, tx: 0, tz: 0, speed: 0 }; this.last.set(o, m) }
-    m.px = m.x; m.pz = m.z; m.x = x; m.z = z
-    const mx = x - m.px, mz = z - m.pz, moved = Math.hypot(mx, mz)
-    if (moved > 2 + 80 * Math.max(dt, 1 / 60)) { m.tx = 0; m.tz = 0; m.speed = 0; return m }
-    if (moved > 1e-3) {
-      const k = m.tx || m.tz ? 0.35 : 1
-      const tx = m.tx + (mx / moved - m.tx) * k, tz = m.tz + (mz / moved - m.tz) * k, n = Math.hypot(tx, tz)
-      if (n > 1e-4) { m.tx = tx / n; m.tz = tz / n }
-    }
-    if (dt > 0) m.speed += (moved / dt - m.speed) * 0.25
-    return m
-  }
+  private readonly last = new WeakMap<THREE.Object3D, { x: number; z: number }>()
 
   /**
    * If this vehicle rolls on the ground (wheels, treads, a Zorb), write its footprint into
    * `prints[at]` ('printed'), or 'off' while it is in the air or beyond the track map's
    * reach (24 m). Hovercraft and jets are 'wash': they flutter the grass instead.
    */
-  private footprint(o: THREE.Object3D, touch: VehicleTouch, clearance: number, at: number, d2: number, motion: Motion): 'printed' | 'off' | 'wash' {
+  private footprint(o: THREE.Object3D, touch: VehicleTouch, clearance: number, at: number, d2: number): 'printed' | 'off' | 'wash' {
     const size = FOOTPRINTS[touch.kind]
     let w = 0, halfLength = 0, halfWidth = 0
     if (touch.zorbRadius > 0) {
@@ -1143,15 +1094,19 @@ export class GroundCover implements System {
       // Wheels on the ground; copies whose contact is not simulated go by their height.
       w = touch.grounded > 0 ? 1 : clearance < 1.0 ? 1 : clearance < 1.6 ? (1.6 - clearance) / 0.6 : 0
     } else return 'wash'
-    const x = o.position.x, z = o.position.z, px = motion.px, pz = motion.pz
+    const x = o.position.x, z = o.position.z
+    let was = this.last.get(o)
+    if (!was) { was = { x, z }; this.last.set(o, was) }
+    const px = was.x, pz = was.z
+    was.x = x; was.z = z
     if (w <= 0 || d2 > (SWISH_N * SWISH_CELL * 0.5 + 4) ** 2) return 'off'
     // Its heading on the ground: the object's forward (-z), flattened.
     const q = o.quaternion
     let fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
     const n = Math.hypot(fx, fz)
     if (n > 1e-3) { fx /= n; fz /= n } else { fx = 0; fz = -1 }
-    const p = this.prints[at] ?? (this.prints[at] = { x: 0, z: 0, px: 0, pz: 0, fx: 0, fz: 0, tx: 0, tz: 0, halfLength: 0, halfWidth: 0, w: 0 })
-    p.x = x; p.z = z; p.px = px; p.pz = pz; p.fx = fx; p.fz = fz; p.tx = motion.tx; p.tz = motion.tz; p.halfLength = halfLength; p.halfWidth = halfWidth; p.w = w
+    const p = this.prints[at] ?? (this.prints[at] = { x: 0, z: 0, px: 0, pz: 0, fx: 0, fz: 0, halfLength: 0, halfWidth: 0, w: 0 })
+    p.x = x; p.z = z; p.px = px; p.pz = pz; p.fx = fx; p.fz = fz; p.halfLength = halfLength; p.halfWidth = halfWidth; p.w = w
     return 'printed'
   }
 
