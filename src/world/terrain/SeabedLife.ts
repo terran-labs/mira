@@ -1,3 +1,6 @@
+import { BENTHIC_STRIDE, worldReefLayout } from './benthic'
+import { reefCatalog, SceneryCatalog } from './sceneryCatalog'
+import { structuralOccupancy } from './sceneryOccupancy'
 /**
  * Shallow-to-mid seabed life (#20 + alien marine flora): low smooth cobbles, gently swaying
  * seagrass meadows, towering bioluminescent alien kelp forests, exotic spiral/fan seaweeds,
@@ -341,6 +344,12 @@ export function buildSeabedLifeLayout(
 
   const s = new HeightSampler(data)
   const wrecks = buildSunkenLayout(data, sea)
+  const occupancy = structuralOccupancy(data, wrecks)
+  const reef = worldReefLayout(data, sea).instances
+  for (let i = 0; i < reef.length; i += BENTHIC_STRIDE) {
+    const entry = reefCatalog[reef[i + 5]]
+    occupancy.register({ x: reef[i], z: reef[i + 2], radius: entry.radius * reef[i + 6], clearance: entry.clearance, category: 'reef' })
+  }
   const mon = data.monument
   const n = { x: 0, y: 0, z: 0 }
   const half = data.size / 2
@@ -460,8 +469,10 @@ export function buildSeabedLifeLayout(
             const groveWeight = smoothstepNum(-0.18, 0.32, grove)
             const rawH = 4.2 + 12.6 * (0.35 + 0.65 * groveWeight) * r01(269)
             const height = Math.min(kDepth - 1.35, rawH)
-            if (height >= 2.1) {
+            const girth = 0.78 + 0.78 * r01(313)
+            if (height >= 2.1 && clearOfStructures(kx, kz, girth) && !occupancy.overlaps(kx, kz, girth * SceneryCatalog.kelp.radius, SceneryCatalog.kelp.clearance)) {
               const pal = kelpPalette(look, r01(277), r01(283))
+              occupancy.register({ x: kx, z: kz, radius: girth * SceneryCatalog.kelp.radius, clearance: SceneryCatalog.kelp.clearance, category: 'kelp' })
               kelp.push({
                 x: kx,
                 y: ky,
@@ -469,7 +480,7 @@ export function buildSeabedLifeLayout(
                 yaw: r01(293) * Math.PI * 2,
                 phase: r01(307) * Math.PI * 2,
                 height,
-                girth: 0.78 + 0.78 * r01(313),
+                girth,
                 ...pal,
               })
             }
@@ -578,7 +589,21 @@ export function buildSeabedLifeLayout(
     }
   }
 
-  return { cobbles, grass, fish, kelp, seaweed, lanterns }
+  // Decide lower priority plants after every kelp root has reserved its ground.
+  const reserve = (x: number, z: number, scale: number, category: 'cobble' | 'seaweed' | 'lantern' | 'seagrass') => {
+    const entry = SceneryCatalog[category]
+    const radius = scale * entry.radius
+    if (occupancy.overlaps(x, z, radius, entry.clearance)) return false
+    occupancy.register({ x, z, radius, clearance: entry.clearance, category })
+    return true
+  }
+  return {
+    kelp, fish,
+    cobbles: cobbles.filter(p => reserve(p.x, p.z, p.scaleXZ, 'cobble')),
+    seaweed: seaweed.filter(p => reserve(p.x, p.z, p.scaleXZ, 'seaweed')),
+    lanterns: lanterns.filter(p => reserve(p.x, p.z, p.scaleXZ, 'lantern')),
+    grass: grass.filter(p => reserve(p.x, p.z, p.scale, 'seagrass')),
+  }
 }
 
 function pushTri(

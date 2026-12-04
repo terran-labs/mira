@@ -23,6 +23,8 @@
  */
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
 import { archPierPositions } from './archLayout'
+import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
+import { SceneryCatalog } from './sceneryCatalog'
 import { wrapDelta } from '../../../shared/wrap'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { distanceToPolyline } from './raster'
@@ -46,6 +48,18 @@ export const SPECIES = {
   crystal: 6,
 } as const
 export const SPECIES_COUNT = 7
+
+const forestIndexes = new WeakMap<Float32Array, SceneryOccupancy>()
+export function forestOccupancy(data: TerrainData): SceneryOccupancy {
+  const cached = forestIndexes.get(data.trees)
+  if (cached) return cached
+  const index = new SceneryOccupancy(data.size)
+  for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
+    index.register({ x: data.trees[i], z: data.trees[i + 2], radius: data.trees[i + 3] * SceneryCatalog.tree.radius, clearance: 0, category: 'tree' })
+  }
+  forestIndexes.set(data.trees, index)
+  return index
+}
 /** Lowest plants must stand at least this far above the sea surface. */
 export const MIN_PLANT_HEIGHT = 3.5
 /** Plants keep this far from a road centreline. */
@@ -84,6 +98,7 @@ export const forestPass: TerrainPass = {
     const cover = data.settings.treeCover
     if (!(cover > 0)) { data.trees = new Float32Array(0); return }
     const kind = data.settings.kind
+    const occupancy = structuralOccupancy(data)
     const L = data.layout
     const s = new HeightSampler(data)
     const seed = subSeed(data.seed, 70)
@@ -212,7 +227,9 @@ export const forestPass: TerrainPass = {
         }
         if (!clear) continue
         if (species !== SPECIES.crystal && riverEdgeDistance(data, x, z, 6) < 4) continue
-        out.push(x, y, z, 0.6 + unit(h2), species)
+        const scale = 0.6 + unit(h2)
+        if (occupancy.overlaps(x, z, scale * SceneryCatalog.tree.radius, SceneryCatalog.tree.clearance)) continue
+        out.push(x, y, z, scale, species)
         if (out.length >= MAX_TREES * TREE_STRIDE) break
       }
     }

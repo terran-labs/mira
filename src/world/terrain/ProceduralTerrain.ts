@@ -218,6 +218,7 @@ export class ProceduralTerrain implements Terrain {
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, Number(params.get('sky.exposure')?.value ?? game.renderer.toneMappingExposure)),
       this.look,
+      () => this.grottos.footprints,
     ), 'Ground cover')
     // Every vehicle in the scene (the player, bots and other players) marks its object
     // with its heat state; the grass bends under those.

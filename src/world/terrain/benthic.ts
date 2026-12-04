@@ -8,6 +8,8 @@ import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT } from './reefShapes'
 import { HeightSampler } from './sampler'
 import { buildSunkenLayout } from './sunkenStructures'
+import { structuralOccupancy } from './sceneryOccupancy'
+import { reefCatalog } from './sceneryCatalog'
 
 /** The formations, drawn by reefShapes.ts. Kinds below `tableCoral` are rock. */
 export const BENTHIC_KIND = REEF_KIND
@@ -42,6 +44,17 @@ export interface BenthicLayout {
   look: number
 }
 
+const worldReefs = new WeakMap<TerrainData, { sea: number; layout: BenthicLayout }>()
+
+/** Both visual passes use the same placements for this terrain generation and water level. */
+export function worldReefLayout(data: TerrainData, sea: number): BenthicLayout {
+  const prior = worldReefs.get(data)
+  if (prior?.sea === sea) return prior.layout
+  const layout = buildBenthicLayout(data, sea)
+  worldReefs.set(data, { sea, layout })
+  return layout
+}
+
 /**
  * Whether a formation is solid to vehicles. Spires, arches and the larger boulders, tables,
  * tube stands, domes, crystals, and chimneys are; antlers, fans, anemones
@@ -50,17 +63,8 @@ export interface BenthicLayout {
  * meets the same obstacles.
  */
 export function benthicSolid(kind: number, scale: number): boolean {
-  switch (kind) {
-    case REEF_KIND.rockSpire:
-    case REEF_KIND.coralArch: return true
-    case REEF_KIND.boulderCluster: return scale >= 1.5
-    case REEF_KIND.tableCoral: return scale >= 1.3
-    case REEF_KIND.tubeCoral: return scale >= 1.15
-    case REEF_KIND.brainCoral: return scale >= 1.4
-    case REEF_KIND.crystalCluster: return scale >= 1.2
-    case REEF_KIND.hydroChimney: return scale >= 1.0
-    default: return false
-  }
+  const entry = reefCatalog[kind]
+  return !!entry && Object.values(entry.parts).some(part => part.tier === 'solid' && scale >= part.minimumScale)
 }
 
 const unit = (bits: number): number => (bits >>> 0) / 4294967296
@@ -142,6 +146,7 @@ export function buildBenthicLayout(
   const iceBiome = look === 4
   const n = { x: 0, y: 0, z: 0 }
   const wrecks = buildSunkenLayout(data, sea)
+  const occupancy = structuralOccupancy(data, wrecks)
 
   const out: number[] = []
   const colliders: BenthicCollider[] = []
@@ -218,6 +223,10 @@ export function buildBenthicLayout(
         const index = out.length / BENTHIC_STRIDE
         // An arch keeps its proportions so its gap stays drivable; the rest vary in girth.
         const girth = kind === BENTHIC_KIND.coralArch ? scale : scale * (0.85 + 0.3 * unit(hash2(index, kind, seed + 7)))
+        const entry = reefCatalog[kind]
+        const radius = entry.radius * girth
+        if (occupancy.overlaps(x, z, radius, entry.clearance)) continue
+        occupancy.register({ x, z, radius, clearance: entry.clearance, category: 'reef' })
         out.push(x, y, z, scale, yaw, kind, girth)
         if (benthicSolid(kind, scale)) colliders.push({ index, x, y, z, scale, girth, yaw, kind })
       }
