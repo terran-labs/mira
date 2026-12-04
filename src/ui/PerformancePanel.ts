@@ -1,7 +1,7 @@
 import { Phase, phases, type FrameProfiler } from '../core/frameProfiler'
 import { longFrames } from '../core/longFrames'
 import { params } from '../../shared/params'
-import { fpsCap60, presetFor, QUALITY, type QualitySource, type QualityState } from '../core/quality'
+import { FRAME_CAP_CHOICES, frameCap, frameCapHz, presetFor, QUALITY, type QualitySource, type QualityState } from '../core/quality'
 import type { PerformanceSnapshot, PerformanceSource } from '../core/performance'
 import type { Inspector } from './inspector/Inspector'
 import { SETTINGS_TITLE, type PropertyDef } from './inspector/model'
@@ -11,8 +11,12 @@ import { recordBlankFrames } from '../core/blankFrames'
 import { fpsMeter, meterSeries, traces } from './FpsMeter'
 import { FIELD_SWITCHES, isOn, linkOf, linkWithSwitches, onFieldSwitches, pendingReload, reloadWithSwitches, setFieldSwitch } from '../core/fieldSwitches'
 import { deviceGates } from '../core/deviceGates'
+import { setLiveText } from './liveText'
+import { thermalText } from '../core/thermal'
 
 const number = (value: number | undefined, digits = 1) => value !== undefined && Number.isFinite(value) ? value.toFixed(digits) : 'Unavailable'
+/** Set hidden only when it differs (see showRecommendation). */
+const hide = (element: HTMLElement, hidden: boolean) => { if (element.hidden !== hidden) element.hidden = hidden }
 
 /** The level row and Auto drive these; they never appear as rows of their own. */
 const LEVEL_IDS = ['gfx.quality', 'gfx.auto', 'gfx.level']
@@ -73,6 +77,7 @@ export class PerformancePanel {
   /** Which fine-tune folds were open, kept across rebuilds. */
   private readonly foldOpen = new Map<string, boolean>()
   private readonly select: HTMLSelectElement
+  private readonly capSelect: HTMLSelectElement
   private readonly diagnostics: HTMLDetailsElement
   private get resolutionRange(): HTMLInputElement { return this.element.querySelector<HTMLInputElement>('.wi-resolution input')! }
   /** Auto quality: the standard switch, apart from the level stepper. */
@@ -100,7 +105,8 @@ export class PerformancePanel {
         <button type="button" class="wi-step" data-quality="down" aria-label="Lower quality level" data-tip="Lower quality">${CHEVRONS(false)}</button>
         <div class="wi-level-pick"><select class="wi-level-select" aria-label="Quality level" disabled></select><small class="wi-level-of"></small></div>
         <button type="button" class="wi-step" data-quality="up" aria-label="Raise quality level" data-tip="Raise quality">${CHEVRONS(true)}</button></div>
-      <div class="wi-level-tools"><button type="button" data-quality="reset-all" data-resets-card disabled>Reset all to this level</button></div>
+      <div class="wi-level-tools"><button type="button" data-quality="reset-all" data-resets-card disabled>Reset all to this level</button>
+        <label class="wi-framecap"><span>Frame rate cap</span><select class="wi-framecap-select" aria-label="Frame rate cap">${FRAME_CAP_CHOICES.map(hz => `<option value="${hz}">${hz > 0 ? hz : 'Max'}</option>`).join('')}</select></label></div>
       <div class="wi-resolution" role="group" aria-label="Render resolution">
         <span class="wi-label">Render resolution</span>
         <input type="range" min="50" max="100" step="5" aria-label="Render resolution, percent of native" disabled>
@@ -144,6 +150,10 @@ export class PerformancePanel {
       this.recommendationSize.observe(noticeStack)
     }
     this.select.addEventListener('change', () => this.quality?.setLevel(Number(this.select.value)), { signal })
+    // The frame-rate cap (gfx.frameCap): 30, 60, 90 or the display's maximum. The controller paces the loop and retargets the governor.
+    this.capSelect = this.element.querySelector<HTMLSelectElement>('.wi-framecap-select')!
+    this.capSelect.value = String(frameCapHz())
+    this.capSelect.addEventListener('change', () => params.set(frameCap.def.id, Number(this.capSelect.value), 'local'), { signal })
     this.auto = createSwitch('Auto quality', { className: 'wi-auto', signal, onChange: on => this.quality?.setAuto(on) })
     this.auto.input.disabled = true
     // Record blank frames: a 16 by 8 copy of each drawn frame, for black flashes (core/blankFrames.ts).
@@ -315,6 +325,7 @@ export class PerformancePanel {
     this.state = state
     const levels = this.quality?.qualityLevels ?? [], first = levels[0]?.index ?? 0, last = levels.at(-1)?.index ?? 0
     if (document.activeElement !== this.select) this.select.value = String(state.level)
+    if (document.activeElement !== this.capSelect) this.capSelect.value = String(state.frameCap)
     this.element.querySelector('.wi-level-of')!.textContent = `Level ${levels.findIndex(level => level.index === state.level) + 1} of ${levels.length}`
     this.element.querySelector<HTMLButtonElement>('[data-quality=down]')!.disabled = state.level <= first
     this.element.querySelector<HTMLButtonElement>('[data-quality=up]')!.disabled = state.level >= last
@@ -369,21 +380,26 @@ export class PerformancePanel {
     const easing = state?.easing ?? (snapshot && snapshot.quality.rung > 0 ? snapshot.quality.kind : null)
     // The plain facts first; the technical ones on a quieter second line. Nothing is dropped.
     const [main, detail] = statusLines({ name, auto, pinned, easing, pixelRatio: snapshot?.quality.pixelRatio, post: snapshot?.quality.post, targetFps: snapshot?.quality.targetFps })
-    this.element.querySelector('.performance-quality')!.textContent = main
-    this.element.querySelector('.performance-quality-detail')!.textContent = detail
+    // Once a second in play (each published snapshot): the text node is edited, not replaced.
+    setLiveText(this.element.querySelector<HTMLElement>('.performance-quality')!, main)
+    setLiveText(this.element.querySelector<HTMLElement>('.performance-quality-detail')!, detail)
 
   }
 
   private showRecommendation(): void {
-    this.recommendation.hidden = !this.snapshot?.recommendation || !this.playing
+    // Every hidden here is written only on a change. This runs on each published snapshot, once a
+    // second in play, and Chrome counts a same-value write of hidden as a change: the notice sits
+    // in .bottom-stack, which the shell's :has(> :not([hidden])) rules watch, so each rewrite
+    // restyled the whole page.
+    hide(this.recommendation, !this.snapshot?.recommendation || !this.playing)
     // The notice remains visible while driving. Escape exposes its choices without firing.
     const offer = this.snapshot?.recommendation
     for (const button of this.recommendation.querySelectorAll<HTMLButtonElement>('button')) {
       const kind = button.dataset.performance
       // Show the bot and quality actions only when the offer has those choices.
-      button.hidden = this.captured || (kind === 'bots' && !(offer?.fewerBots && offer.bots)) || (kind === 'lower' && !!offer && offer.targetLevel === offer.level)
+      hide(button, this.captured || (kind === 'bots' && !(offer?.fewerBots && offer.bots)) || (kind === 'lower' && !!offer && offer.targetLevel === offer.level))
     }
-    this.recommendation.querySelector<HTMLElement>('.performance-unlock')!.hidden = !this.captured
+    hide(this.recommendation.querySelector<HTMLElement>('.performance-unlock')!, !this.captured)
   }
 
   /**
@@ -503,14 +519,15 @@ export class PerformancePanel {
       // Bots are offered first when they measurably cost frames; a lower level keeps them as they are.
       const bots = offer.fewerBots ? offer.bots ?? 0 : 0, lower = offer.targetLevel !== offer.level
       const company = bots === 1 ? '1 bot' : `${bots} bots`
-      this.recommendation.querySelector('p')!.textContent = bots && lower
+      setLiveText(this.recommendation.querySelector('p')!, bots && lower
         ? `Running slow at ${this.levelName(offer.level)} with ${company} (${number(offer.observedFps, 0)} fps). Try fewer bots, or ${this.levelName(offer.targetLevel)} with the current bots?`
         : bots ? `Running slow with ${company} (${number(offer.observedFps, 0)} fps). Try fewer bots?`
-        : `Running slow at ${this.levelName(offer.level)} (${number(offer.observedFps, 0)} fps). Switch to ${this.levelName(offer.targetLevel)}?`
+        : `Running slow at ${this.levelName(offer.level)} (${number(offer.observedFps, 0)} fps). Switch to ${this.levelName(offer.targetLevel)}?`)
       const switchLevel = this.recommendation.querySelector<HTMLButtonElement>('[data-performance=lower]')!
-      switchLevel.dataset.direction = offer.targetLevel > offer.level ? 'up' : 'down'
-      switchLevel.querySelector('span')!.textContent = bots && lower ? `${this.levelName(offer.targetLevel)}, same bots` : `Switch to ${this.levelName(offer.targetLevel)}`
-      this.recommendation.querySelector('[data-performance=ignore] span')!.textContent = `Keep ${this.levelName(offer.level)}`
+      const direction = offer.targetLevel > offer.level ? 'up' : 'down'
+      if (switchLevel.dataset.direction !== direction) switchLevel.dataset.direction = direction
+      setLiveText(switchLevel.querySelector('span')!, bots && lower ? `${this.levelName(offer.targetLevel)}, same bots` : `Switch to ${this.levelName(offer.targetLevel)}`)
+      setLiveText(this.recommendation.querySelector<HTMLElement>('[data-performance=ignore] span')!, `Keep ${this.levelName(offer.level)}`)
     }
     this.renderStatus()
     if (!snapshot.visible) return
@@ -524,7 +541,9 @@ export class PerformancePanel {
     this.element.querySelector('.performance-history')!.textContent = history.length ? `${history.length}/120 eligible play samples · 0 to ${Math.ceil(ceiling)} ms` : 'Waiting for eligible play samples'
     const rows: [string, string][] = [
       ['FPS / median frame', latest && latest.frameMs > 0 ? `${number(1000 / latest.frameMs, 0)} / ${number(latest.p50Ms)} ms` : 'Unavailable'],
-      ['Display refresh', snapshot.displayHz ? `${snapshot.displayHz} Hz${fpsCap60.value ? ' (60 FPS cap)' : ''}` : 'Measuring'],
+      ['Display refresh', snapshot.displayHz ? `${snapshot.displayHz} Hz${frameCapHz() > 0 ? ` (${frameCapHz()} FPS cap)` : ''}` : 'Measuring'],
+      // The host's thermal status (core/thermal.ts): the Android shell reports it, a browser cannot. Headroom 1.0 is where throttling starts.
+      ['Thermal (host)', thermalText()],
       ['Frame / p90 / p95', latest ? `${number(latest.frameMs)} / ${number(latest.p90Ms)} / ${number(latest.p95Ms)} ms` : 'Unavailable'],
       ['Physics', latest ? `${number(latest.physicsMs, 2)} ms` : 'Unavailable'],
       // What this device carries against what the host asked for; a guest's bots are the host's.

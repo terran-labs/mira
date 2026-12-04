@@ -1,0 +1,56 @@
+/**
+ * The device's thermal state, when the host can tell us.
+ *
+ * The web has no thermal API. A native shell can read the platform's: the Android app in
+ * tools/android-webview exposes `MiraNative.thermalStatus()` (Android's PowerManager scale,
+ * 0 none, 1 light, 2 moderate, 3 severe, 4 critical, 5 emergency, 6 shutdown) and fires a
+ * `mira:thermal` event on the window whenever it changes. In a plain browser nothing is known
+ * and `thermalStatus()` is null; the quality governor then works from frame times alone.
+ *
+ * Why it matters: on a Galaxy Z Fold8 the clocks fall to a third of their peak at status 2,
+ * within a minute of play. Frame times tell the governor about it only after the fact, and
+ * every climb it then attempts heats the phone further. With the status in hand it can hold
+ * the level while the phone is warm and step down before the clocks collapse (core/quality.ts,
+ * QualityGovernor.noteThermal).
+ */
+interface NativeBridge { thermalStatus?: () => number; thermalHeadroom?: (seconds: number) => number }
+const bridge = (): NativeBridge | undefined => (typeof window === 'undefined' ? undefined : (window as Window & { MiraNative?: NativeBridge }).MiraNative)
+
+/** The host's thermal status on Android's 0 to 6 scale, or null when no host reports one. */
+export function thermalStatus(): number | null {
+  const native = bridge()
+  if (!native?.thermalStatus) return null
+  try { const status = Number(native.thermalStatus()); return Number.isFinite(status) ? status : null } catch { return null }
+}
+/**
+ * Forecast headroom from the host: 1.0 is the point at which it starts throttling, less is
+ * cooler, more is hotter. NaN where unknown (Android's own answer when it cannot forecast).
+ */
+export function thermalHeadroom(forecastSeconds = 10): number {
+  const native = bridge()
+  if (!native?.thermalHeadroom) return NaN
+  try { return Number(native.thermalHeadroom(forecastSeconds)) } catch { return NaN }
+}
+/** Android's names for the scale, by status. */
+export const THERMAL_NAMES = ['none', 'light', 'moderate', 'severe', 'critical', 'emergency', 'shutdown'] as const
+/**
+ * One line for the Performance panel and the diagnostics report: the status by name and
+ * number, the forecast headroom where the host gives one. "Not reported" in a plain browser.
+ */
+export function thermalText(status = thermalStatus(), headroom = status === null ? NaN : thermalHeadroom()): string {
+  if (status === null) return 'Not reported by this browser'
+  const name = THERMAL_NAMES[Math.min(THERMAL_NAMES.length - 1, Math.max(0, Math.round(status)))]
+  return `${name} (${status})${Number.isFinite(headroom) ? `, headroom ${headroom.toFixed(2)}` : ''}`
+}
+/** Listen for status changes. Fires once with the current status if one is known. Returns the unsubscribe. */
+export function onThermal(listener: (status: number) => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const handler = (event: Event) => {
+    const status = Number((event as CustomEvent<{ status?: number }>).detail?.status)
+    if (Number.isFinite(status)) listener(status)
+  }
+  window.addEventListener('mira:thermal', handler)
+  const now = thermalStatus()
+  if (now !== null) listener(now)
+  return () => window.removeEventListener('mira:thermal', handler)
+}

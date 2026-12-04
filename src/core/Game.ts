@@ -31,7 +31,7 @@ import { drawFrame, gpuDeadlineMs, startRenderer, viewState, withDeadline, type 
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, fpsCap60, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
+import { QualityController, entrySliceMs, frameCapMs, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
@@ -510,8 +510,8 @@ export class Game {
     // the surface drawn into two frames behind the one shown.
     const held = flashSwitches.presentHold && this.gpuBusy && view === 'playing'
     if (held) this.presentHeldFrames++
-    // ?frameCap=30 (flashSwitches.ts) or gfx.cap60 power saver: in play, pace to the active cap; otherwise unrestricted.
-    const capMs = flashSwitches.frameCap30 ? 30 : fpsCap60.value ? 1000 / 60 - 0.5 : 0
+    // ?frameCap=30 (flashSwitches.ts) or the frame-rate cap setting (gfx.frameCap, 60 on phones by default): in play, pace to it; otherwise unrestricted.
+    const capMs = flashSwitches.frameCap30 ? 30 : frameCapMs()
     const capped = capMs > 0 && view === 'playing' && now - this.lastDraw < capMs
     const draw = !held && !capped && !this.holdDraws && !this.applyingQuality && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.worldDrawDue(view)
     if (draw) {
@@ -865,7 +865,7 @@ export class Game {
     if (level === this.incompleteEntryLevel) return false
     const current = this.quality.getQualityState()
     if (Object.keys(current.overrides).length) return false
-    if (level === current.level && current.rung === 0) return true
+    if (level === current.level && current.easing === null) return true
     // These neighbouring presets retain the shadow rig and the corresponding
     // vehicle materials. Larger transitions can release one of those resources.
     if (Math.min(level, current.level) < 1 || Math.max(level, current.level) > 3 ||

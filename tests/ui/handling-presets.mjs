@@ -37,7 +37,7 @@ for (const mode of ['desktop', 'phone']) {
     await rail.waitFor({ state: 'visible' })
     // Let the panels finish arriving first: a tap during a phone's opening motion lands on a
     // header that is still moving (the same wait as tests/ui/sidebar.mjs).
-    const settled = () => page.waitForFunction(() => !document.querySelector('.world-inspector').getAnimations({ subtree: true }).some(a => a.playState === 'running'), null, { timeout: 15000 })
+    const settled = () => page.waitForFunction(() => !document.querySelector('.world-inspector')?.getAnimations({ subtree: true }).some(a => a.playState === 'running'), null, { timeout: 15000 })
     await settled()
     const card = page.locator('.wi-card[data-section=world]')
     if (!(await card.evaluate((c) => c.classList.contains('is-open')))) await card.locator('.wi-head').click()

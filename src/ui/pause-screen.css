@@ -7,8 +7,9 @@
    Buttons are the shared glass (.liquid-glass, shell.css); this file sets place and state. */
 
 /* ---- Everything else steps out. Opacity and visibility only: nothing is laid out again. ---- */
+/* The ~ rule covers the body children created after the shell (touch controls, name tags, daydream pill). */
 .mira-shell.is-paused > :not(.shell-minimap, .pause-veil, .bottom-stack, .exit-confirm, .in-play-about, .report-sheet, .wi-tooltip),
-body:has(> .mira-shell.is-paused) > :is(.touch-controls, .mira-nametags, .daydream-pill),
+.mira-shell.is-paused ~ :is(.touch-controls, .mira-nametags, .daydream-pill),
 .mira-shell.is-paused .touch-controls {
   opacity: 0 !important; visibility: hidden; pointer-events: none;
   transition: opacity .35s ease-out, visibility 0s linear .35s !important;
@@ -18,14 +19,14 @@ body:has(> .mira-shell.is-paused) > :is(.touch-controls, .mira-nametags, .daydre
 /* It is a button holding focus while paused, so general button styling (a border, a focus
    ring, a glow) would draw a frame round the whole screen. None of that here. */
 html .mira-shell.exploration-ui .pause-veil, html .mira-shell.exploration-ui .pause-veil:is(:hover, :focus, :focus-visible) { background: transparent; border: 0; outline: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
-html .mira-shell.exploration-ui.is-paused:not(.is-whisper):not(:has(.exit-confirm:not([hidden]))) .pause-veil {
+html:root .mira-shell.exploration-ui.is-paused:not(.is-whisper):not(.is-exit-asking) .pause-veil {
   border-radius: 0; background: var(--dialog-dim);
   -webkit-backdrop-filter: var(--dialog-blur); backdrop-filter: var(--dialog-blur);
 }
 .mira-shell .pause-veil > * { transition: opacity .6s ease; }
 .mira-shell.is-whisper .pause-veil > * { opacity: 0; }
 /* "Leave this world?" is the only text while it asks: PAUSED steps out from behind it. */
-.mira-shell:has(.exit-confirm:not([hidden])) .pause-veil > * { opacity: 0; }
+:root .mira-shell.is-exit-asking .pause-veil > * { opacity: 0; }
 
 /* ---- Exit world, Welcome, Screenshot: one row at the bottom centre, above the veil. It lives in
    the bottom-centre stack (bottom-stack.css), which places it; the rules here are its look. ---- */

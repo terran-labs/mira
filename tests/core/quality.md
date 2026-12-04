@@ -97,6 +97,19 @@ A climb that has to be undone within 30 seconds doubles that rung's climb wait, 
 
 The only reading above the noise is the full range: going from ratio 1.5 to 0.7 takes about 2 ms off a 5 ms frame. The intermediate steps differ by less than the spread between passes, and the first pass is still warming. Shadows 1 against 0 shows no difference beyond noise. Vehicle shading tiers had no consumer on this branch and were not measured. Particle budgets were not measured. These are an Apple GPU's numbers on a light scene. The ladder order rests on how cost scales (pixel count, compile hitches) rather than on these readings, and phone timing still needs a real device.
 
+## Resolution as its own axis, and a frame-rate cap (4 December 2026)
+
+Measured on a Galaxy Z Fold8 at its sustained clocks (`docs/research/fold-frame-rate.md`): resolution is the lever that moves the frame. The step from pixel ratio 1.25 to 1.5 costs 12 ms of GPU time at High, 1.25 over 1 costs 2.5 ms; bloom is 1.2 ms at Medium and 0.6 at High. Until today each level owned its ratio (`LEVELS[n].pixelRatio`) and the governor could only shed two fixed fractions of it (`RESOLUTION_STEPS`, 0.85 and 0.7). Now the render scale is the governor's own axis:
+
+- `RESOLUTION_LADDER` is one list of ratios for every level: 2, 1.5, 1.25, 1, 0.85, 0.7, 0.6. The ladder for a level runs from the top in force (the display's ratio, the player's render resolution, or the automatic ceiling `gfx.maxPixelRatio`, whichever is lowest) down to 0.6. The level's own ratio is where it starts (`startRatio`, `QualityGovernor.startRung()`), with its post budget full.
+- Rungs above the start are **boosts**: resolution the governor earned with sustained headroom, kind `resolution`, post untouched. `QualityGovernor.boosted` says so. Below the start come the post rung and then the lower ratios, as before. `QualityState.boosted` and `easing` tell the panel which side of the start the governor is on.
+- A level drop keeps the ratio the governor had found (`mapRung` into the new ladder, first rung nowhere richer); a level climb lands at the same ratio too. Only the player's choice, Auto off, or a hand-set level returns to the level's start. Levels climb only once the axis is at its top, so a level change is never tried while resolution still has headroom to give.
+- `gfx.maxPixelRatio` (`mira.graphics.maxPixelRatio`) is the automatic ceiling: 1.5 on phones and tablets, 2 on desktops (`defaultMaxPixelRatio`). The player's render resolution replaces the top entirely, as before.
+- `gfx.frameCap` (`mira.graphics.frameCap`, 30, 60, 90 or 0 for the display's maximum) paces the loop (`frameCapMs`, half a millisecond under the cap) and is the governor's target: a frame paced to the cap is on target, not slow, and headroom is judged against the cap, so a 120 Hz display under a 60 cap is not a fast display missing its rate. Default 60 on phones and tablets, the display's maximum on desktops (`defaultFrameCap`). `gfx.cap60` and `?frameCap=30` remain and feed the same path. The Performance panel's level tools and Settings, Graphics carry the choice.
+- Climb backoff is kept per rung inside a level and per level for the climb into it (`climbKey`), since a level climb no longer lands on one fixed rung.
+
+Tests: `tests/core/resolution-axis.test.ts` and `tests/core/frame-cap.test.ts`. The older cascade tests build their governors with the ceiling held to the level's own ratio (`gov()` in `tests/core/quality-cascade.test.ts`), so rung 0 there is still the level's start.
+
 ## Load experiment
 
 Measured with system headless Chrome on this Mac, production `vite preview` on port 5186, 960 by 540 viewport, three fresh browser contexts per run. These timings do not represent a phone or a throttled mobile network. The benchmark observes the first public renderer frame on requestAnimationFrame, rather than treating DOM load as a rendered game.

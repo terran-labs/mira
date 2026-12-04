@@ -5,6 +5,7 @@ import type { Vehicle } from '../../vehicles/Vehicle'
 import { compactAt, distanceOpacity, DISTANCE, easeOpacity, GAP, hold, HOLD_MS, namePx, NUDGE, overlaps, placeLabels, plateLeft, plateRect, snapPx, spring, type Candidate, type Hold, type Spring } from './layout'
 import type { Point } from './occlusion'
 import { copyCurveState, overHorizon } from '../../world/curve'
+import { viewportSize } from '../viewportSize'
 import { bendPoint, CurvedProjection, curvedTerrainOccluded } from './curvature'
 import { nameplateMode, restoreNameplatePreference } from './preferences'
 import { HudExclusions } from './HudExclusions'
@@ -200,10 +201,16 @@ export class VehicleNameplates {
     if (count === p.moreCount && (count || !p.more.textContent)) return
     p.moreCount = count; p.more.textContent = count ? `+${count}` : ''
   }
+  /**
+   * Hide or show every plate. Called every frame, so written only on a change: Chrome counts a
+   * same-value write of hidden as an attribute change, and the shell's :has([hidden]) rules then
+   * restyle the whole page.
+   */
+  private hideAll(hidden: boolean): void { if (this.root.hidden !== hidden) this.root.hidden = hidden }
   update(list: readonly NameplateInfo[]): void {
     this.entries = list
     // Suppress immediately while paused, even if the game does not draw another frame.
-    this.root.hidden = !this.options.visible() || nameplateMode.value === 2
+    this.hideAll(!this.options.visible() || nameplateMode.value === 2)
     this.renderHook.queue()
   }
   private draw(list: readonly NameplateInfo[], now = performance.now()): void {
@@ -213,9 +220,9 @@ export class VehicleNameplates {
     const dt = this.last ? Math.min(.1, Math.max(0, (now - this.last) / 1000)) : 1 / 60
     this.last = now
     const mode = nameplateMode.value, visible = this.options.visible() && mode !== 2
-    this.root.hidden = !visible
+    this.hideAll(!visible)
     if (!visible) { for (const p of this.plates.values()) this.reset(p); this.stats.drawMs = performance.now() - drawStarted; return }
-    const w = innerWidth, h = innerHeight, presentation = this.options.presentation(), size = this.options.wrapSize()
+    const view = viewportSize(), w = view.width, h = view.height, presentation = this.options.presentation(), size = this.options.wrapSize()
     const dpr = globalThis.devicePixelRatio || 1
     const screenSize = Math.max(SMALLEST_SCREEN, Math.min(1, w / REFERENCE_SCREEN[0], h / REFERENCE_SCREEN[1]))
     // The camera this frame, after every system has moved it: labels cannot lag their vehicles.
@@ -252,7 +259,7 @@ export class VehicleNameplates {
       if (!usable) {
         p.shown.value = false; p.shown.since = -Infinity; p.candidate.held = p.offered = false; p.target = 0
         // While it fades, a label still follows its vehicle when there is a place to follow.
-        if (p.displayed && Number.isFinite(x + y) && depth > 0) this.place(p, x, y, dpr, dt, p.candidate.width, p.scale)
+        if (p.displayed && Number.isFinite(x + y) && depth > 0) this.place(p, x, y, w, dpr, dt, p.candidate.width, p.scale)
         this.step(p, dt, instant); continue
       }
       // Size: snapped whole-pixel name size; one line past the compact distance.
@@ -297,7 +304,7 @@ export class VehicleNameplates {
       if (t.color !== p.color) { p.color = t.color; const tint = liftTint(t.color); p.el.style.setProperty('--plate-tint', tint); p.el.style.setProperty('--vehicle-tint', tint) }
       if (width !== p.width) { p.width = width; p.el.style.width = `${width}px` }
       p.scale = scale
-      this.place(p, x, y, dpr, dt, c.width, scale)
+      this.place(p, x, y, w, dpr, dt, c.width, scale)
       // Strength: one target from every cause, eased as one value. People and bots are the same
       // strength; they differ by size and form.
       p.target = p.shown.value ? distanceOpacity(distance, t.bot) * (p.behind.value ? BEHIND_OPACITY : 1) : 0
@@ -337,11 +344,13 @@ export class VehicleNameplates {
    * Put a plate over its anchor this frame, exactly; only the nudge eases. Whole device pixels.
    * The plate is placed by the middle of its lower edge and pulled back by -50% and -100% of its
    * own size, so while its width and height ease (one line to two) it grows upward and evenly
-   * to both sides, and its lower edge never leaves the roof.
+   * to both sides, and its lower edge never leaves the roof. `screenWidth` is the cached viewport
+   * width the draw already holds: reading innerWidth here, inside the render, could force a
+   * restyle and layout of the whole page for every plate (viewportSize.ts).
    */
-  private place(p: Plate, x: number, y: number, dpr: number, dt: number, width: number, scale: number): void {
+  private place(p: Plate, x: number, y: number, screenWidth: number, dpr: number, dt: number, width: number, scale: number): void {
     const lift = spring(p.nudge, p.candidate.nudged ? NUDGE : 0, dt)
-    const cx = Math.round((plateLeft(x, width, innerWidth) + width / 2) * dpr) / dpr, by = Math.round((y - GAP - lift) * dpr) / dpr
+    const cx = Math.round((plateLeft(x, width, screenWidth) + width / 2) * dpr) / dpr, by = Math.round((y - GAP - lift) * dpr) / dpr
     const transform = `translate(${cx}px,${by}px) scale(${scale}) translate(-50%,-100%)`
     if (transform !== p.transform) { p.transform = transform; p.el.style.transform = transform }
   }

@@ -55,7 +55,7 @@ export class AccessoryControls {
     this.rows = accessoriesOf(kind).map((accessory) => {
       const button = document.createElement('button')
       button.type = 'button'; button.className = 'acc-row'; button.dataset.id = accessory.id
-      button.setAttribute('aria-pressed', 'false')
+      button.setAttribute('aria-pressed', 'false'); button.setAttribute('aria-disabled', 'false')
       button.innerHTML = `${keycapHtml(accessory.code === 'Space' ? 'SP' : accessory.cap)}<span class="acc-name" aria-hidden="true">${accessory.name}</span><i class="acc-pip" aria-hidden="true"></i>`
       const row: Row = { accessory, button, on: false, shown: '', unavailable: '', moving: -2, visible: true }
       button.addEventListener('click', () => {
@@ -99,13 +99,21 @@ export class AccessoryControls {
       const moving = s.moving < 0 ? -1 : Math.round(s.moving * 10) / 10
       if (s.on === row.on && s.value === row.shown && s.unavailable === row.unavailable && moving === row.moving) continue
       if (s.on !== row.on || s.unavailable !== row.unavailable) this.wake(now)
+      // Each part is written only when its own value moved: while the wings open, only the
+      // progress changes, about ten times in a second, and Chrome counts rewriting an attribute
+      // with its own value as a change.
+      if (s.on !== row.on) {
+        row.button.setAttribute('aria-pressed', String(s.on))
+        row.button.classList.toggle('is-on', s.on)
+      }
+      if (moving !== row.moving) {
+        row.button.classList.toggle('is-moving', moving >= 0)
+        row.button.style.setProperty('--acc-moving', String(Math.max(0, moving)))
+      }
+      if (s.unavailable !== row.unavailable) row.button.setAttribute('aria-disabled', String(Boolean(s.unavailable)))
       row.on = s.on; row.shown = s.value; row.unavailable = s.unavailable; row.moving = moving
-      row.button.setAttribute('aria-pressed', String(s.on))
-      row.button.classList.toggle('is-on', s.on)
-      row.button.classList.toggle('is-moving', moving >= 0)
-      row.button.style.setProperty('--acc-moving', String(Math.max(0, moving)))
-      row.button.setAttribute('aria-disabled', String(Boolean(s.unavailable)))
-      row.button.setAttribute('aria-label', `${row.accessory.name}: ${s.unavailable ? this.reason(row) : s.value}. Key ${row.accessory.cap}.`)
+      const label = `${row.accessory.name}: ${s.unavailable ? this.reason(row) : s.value}. Key ${row.accessory.cap}.`
+      if (row.button.getAttribute('aria-label') !== label) row.button.setAttribute('aria-label', label)
       if (this.tipRow === row && !this.tip.hidden) this.fillTip(row)
     }
     if (recount) this.count()

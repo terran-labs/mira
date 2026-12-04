@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoQuality, buildLadder, GOVERNOR, LEVELS, QualityGovernor, RUNG_TIMING, type GovernorChange, type QualityLevel, type RungSettings } from '../../src/core/quality'
+import { autoQuality, buildLadder, GOVERNOR, LEVELS, QualityGovernor, RUNG_TIMING, type GovernorChange, type GovernorOptions, type QualityLevel, type RungSettings } from '../../src/core/quality'
 
 const VSYNC = 1000 / 60
 /** Frame interval for a scene: the display floor, or the render cost when it is slower. */
@@ -20,26 +20,36 @@ function run(g: QualityGovernor, ms: number, trace: Trace, visible: (t: number) 
 /** Deterministic noise for the hover trace. */
 function rng(seed: number) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32 } }
 const kinds = (log: Logged[]) => log.map(c => c.reason === 'shed' ? c.settings.kind : c.reason)
+/**
+ * A governor with no resolution above the level's own ratio (4 December 2026: the axis may boost above it with
+ * headroom; `tests/core/resolution-axis.test.ts` covers that). Here rung 0 is the level's start, as these tests were written.
+ */
+const gov = (options: GovernorOptions, maxRatio = LEVELS[options.level].pixelRatio): QualityGovernor => new QualityGovernor({ maxRatio, ...options })
 
 const ALL = [0, 1, 2, 3, 4, 5] as QualityLevel[]
 describe('quality ladder', () => {
-  it('sheds only what creates no pipeline: the post budget, then resolution twice', () => {
-    expect(buildLadder(4, 2).map(r => r.kind)).toEqual(['base', 'resolution', 'resolution'])
-    expect(buildLadder(4, 2).map(r => r.pixelRatio)).toEqual([1.5, 1.27, 1.05])
-    expect(buildLadder(4, 2, true).map(r => r.kind)).toEqual(['base', 'post', 'resolution', 'resolution'])
-    expect(buildLadder(4, 2, true).map(r => r.post)).toEqual([1, 0, 0, 0])
-    // The display bounds the ratio: on a display of ratio 1 every level starts at 1.
-    expect(buildLadder(5, 1).map(r => r.pixelRatio)).toEqual([1, 0.85, 0.7])
+  it('sheds only what creates no pipeline: the post budget, then resolution down the axis; above the start, resolution alone', () => {
+    // Ultra on a 2x display with the automatic ceiling at 2: one boost rung above its 1.5, then the start, then the axis below.
+    expect(buildLadder(4, 2, false, null, 2).map(r => r.kind)).toEqual(['resolution', 'base', 'resolution', 'resolution', 'resolution', 'resolution', 'resolution'])
+    expect(buildLadder(4, 2, false, null, 2).map(r => r.pixelRatio)).toEqual([2, 1.5, 1.25, 1, 0.85, 0.7, 0.6])
+    expect(buildLadder(4, 2, true, null, 2).map(r => r.kind)).toEqual(['resolution', 'base', 'post', 'resolution', 'resolution', 'resolution', 'resolution', 'resolution'])
+    expect(buildLadder(4, 2, true, null, 2).map(r => r.post)).toEqual([1, 1, 0, 0, 0, 0, 0, 0])
+    // The display bounds the ratio: on a display of ratio 1 every level starts at 1, with nothing above.
+    expect(buildLadder(5, 1).map(r => r.pixelRatio)).toEqual([1, 0.85, 0.7, 0.6])
+    // The automatic ceiling bounds it the same way: a phone held to 1.5 starts Cinematic at 1.5.
+    expect(buildLadder(5, 3, false, null, 1.5).map(r => r.pixelRatio)).toEqual([1.5, 1.25, 1, 0.85, 0.7, 0.6])
   })
   it('starts every level at its full budget', () => {
     for (const level of ALL) {
-      const top = buildLadder(level, 3)[0]
-      expect(top).toMatchObject({ kind: 'base', pixelRatio: LEVELS[level].pixelRatio, particles: LEVELS[level].particles, shadows: LEVELS[level].shadows, vehicleShading: LEVELS[level].shading })
+      const ladder = buildLadder(level, 3, false, null, 2), start = ladder.find(r => r.kind === 'base')!
+      expect(start).toMatchObject({ kind: 'base', pixelRatio: LEVELS[level].pixelRatio, particles: LEVELS[level].particles, shadows: LEVELS[level].shadows, vehicleShading: LEVELS[level].shading })
+      // Nothing above the start but resolution: the rest of the budget is the level's.
+      for (const rung of ladder.slice(0, ladder.indexOf(start))) expect(rung).toMatchObject({ kind: 'resolution', particles: start.particles, shadows: start.shadows, post: start.post })
     }
   })
   it('never makes a rung richer than the one above it, and no level poorer than the one below', () => {
     for (const level of ALL) {
-      const ladder = buildLadder(level, 3, true)
+      const ladder = buildLadder(level, 3, true, null, 2)
       for (let i = 1; i < ladder.length; i++) { expect(ladder[i].pixelRatio).toBeLessThanOrEqual(ladder[i - 1].pixelRatio); expect(ladder[i].post).toBeLessThanOrEqual(ladder[i - 1].post) }
     }
     for (const level of ALL.slice(1)) for (const key of ['pixelRatio', 'shadows', 'shading', 'particles', 'bots', 'drawDistance', 'detail', 'targetFps', 'effectsRate'] as const)
@@ -49,21 +59,23 @@ describe('quality ladder', () => {
 
 describe('quality governor', () => {
   it('sheds rungs in ladder order, then gives up levels until the frame rate holds', () => {
-    const g = new QualityGovernor({ level: 4, devicePixelRatio: 2 })
+    const g = gov({ level: 4, devicePixelRatio: 2 })
+    const steps = g.ladder.length - 1
     // 40 ms frames miss every 60 fps level but meet the 30 fps target of Low.
     const { log } = run(g, 120000, () => 40)
-    expect(kinds(log)).toEqual(['resolution', 'resolution', 'level-drop', 'level-drop', 'resolution', 'level-drop'])
+    // The whole axis first (the drop keeps the resolution found, so the lower levels have nothing left to shed), then levels.
+    expect(kinds(log)).toEqual([...Array(steps).fill('resolution'), 'level-drop', 'level-drop', 'level-drop'])
     // Warmup, then two slow one-second windows: the first rung moves within about seven seconds.
     expect(log[0].t).toBeGreaterThan(GOVERNOR.warmupMs); expect(log[0].t).toBeLessThan(8000)
     // Giving up a level needs longer evidence than a resolution rung.
-    expect(log[2].t - log[1].t).toBeGreaterThanOrEqual(RUNG_TIMING.level.shedMs + GOVERNOR.settleMs - 100)
-    expect(log[1].t - log[0].t).toBeLessThan(log[2].t - log[1].t)
+    expect(log[steps].t - log[steps - 1].t).toBeGreaterThanOrEqual(RUNG_TIMING.level.shedMs + GOVERNOR.settleMs - 100)
+    expect(log[1].t - log[0].t).toBeLessThan(log[steps].t - log[steps - 1].t)
     expect(g.level).toBe(1)
     // A drop never restores resolution that was already shed.
     for (let i = 1; i < log.length; i++) expect(log[i].settings.pixelRatio).toBeLessThanOrEqual(log[i - 1].settings.pixelRatio)
   })
   it('sheds nothing for single hitches, a hidden tab or absurd frame times', () => {
-    const g = new QualityGovernor({ level: 4, ceiling: 4, devicePixelRatio: 2 })
+    const g = gov({ level: 4, ceiling: 4, devicePixelRatio: 2 })
     // One 400 ms hitch every three seconds, at 60 fps otherwise.
     let next = 3000
     const hitches = run(g, 60000, (_s, _l, t) => { if (t > next) { next += 3000; return 400 } return VSYNC })
@@ -77,7 +89,7 @@ describe('quality governor', () => {
     expect(g.rung).toBe(0); expect(g.level).toBe(4)
   })
   it('climbs back rung by rung and level by level after sustained headroom', () => {
-    const g = new QualityGovernor({ level: 4, ceiling: 4, devicePixelRatio: 2 })
+    const g = gov({ level: 4, ceiling: 4, devicePixelRatio: 2 })
     const heavy = run(g, 120000, () => 40)
     expect(g.level).toBe(1)
     const light = run(g, 900000, () => VSYNC, () => true, heavy.t)
@@ -90,7 +102,7 @@ describe('quality governor', () => {
   })
   it('does not oscillate when the scene hovers at the threshold', () => {
     // The full budget is just too slow; one resolution rung is just fast enough.
-    const g = new QualityGovernor({ level: 4, devicePixelRatio: 2 })
+    const g = gov({ level: 4, devicePixelRatio: 2 })
     const { log } = run(g, 300000, s => s.pixelRatio > 1.3 ? 22 : 17)
     expect(log[0].reason).toBe('shed')
     // Climb waits double after each failed climb: 10, 20, 40, 80 and 160 seconds.
@@ -99,14 +111,14 @@ describe('quality governor', () => {
     for (let i = 1; i < gaps.length; i++) expect(gaps[i]).toBeGreaterThan(gaps[i - 1])
   })
   it('stays calm under noisy frames near the slow threshold', () => {
-    const g = new QualityGovernor({ level: 4, devicePixelRatio: 2 })
+    const g = gov({ level: 4, devicePixelRatio: 2 })
     const random = rng(7)
     // About one frame in ten misses vsync, so the 90th percentile sits on the threshold.
     const { log } = run(g, 300000, () => random() < 0.1 ? 2 * VSYNC : VSYNC)
     expect(log.length).toBeLessThanOrEqual(12)
   })
   it('backs off exponentially after a climb that had to be undone, and relaxes after one that held', () => {
-    const g = new QualityGovernor({ level: 4, ceiling: 4, devicePixelRatio: 2 })
+    const g = gov({ level: 4, ceiling: 4, devicePixelRatio: 2 })
     let pressure = true
     const trace: Trace = s => pressure && s.pixelRatio > 1.3 ? 22 : 17
     let r = run(g, 10000, trace)
@@ -124,12 +136,12 @@ describe('quality governor', () => {
     expect(g.rung).toBe(1); expect(g.climbWaitMs()).toBe(RUNG_TIMING.resolution.climbMs)
   })
   it('never climbs above the capability or crash ceiling', () => {
-    const g = new QualityGovernor({ level: 2, ceiling: 2, devicePixelRatio: 2 })
+    const g = gov({ level: 2, ceiling: 2, devicePixelRatio: 2 })
     expect(run(g, 600000, () => VSYNC / 2).log).toEqual([])
     expect(g.level).toBe(2); expect(g.pendingLevel).toBeNull()
   })
   it('keeps a hand-set level: eases inside it but never drops or raises it', () => {
-    const g = new QualityGovernor({ level: 4, devicePixelRatio: 2 })
+    const g = gov({ level: 4, devicePixelRatio: 2 }, LEVELS[3].pixelRatio)
     expect(g.setManualLevel(3)).toMatchObject({ level: 3, rung: 0, reason: 'manual' })
     expect(run(g, 600000, () => VSYNC / 2).log).toEqual([])
     const slow = run(g, 120000, () => 200)
@@ -138,22 +150,22 @@ describe('quality governor', () => {
   })
   it('changes nothing with automation off and returns to the full budget when switched off', () => {
     expect(autoQuality.value).toBe(true)
-    const off = new QualityGovernor({ level: 4, devicePixelRatio: 2, auto: false })
+    const off = gov({ level: 4, devicePixelRatio: 2, auto: false })
     expect(run(off, 300000, () => 200).log).toEqual([])
-    expect(off.settings).toEqual(buildLadder(4, 2)[0]); expect(off.level).toBe(4)
-    const on = new QualityGovernor({ level: 4, devicePixelRatio: 2 })
+    expect(off.settings).toEqual(buildLadder(4, 2, false, null, LEVELS[4].pixelRatio)[0]); expect(off.level).toBe(4)
+    const on = gov({ level: 4, devicePixelRatio: 2 })
     run(on, 10000, () => 40)
     expect(on.rung).toBeGreaterThan(0)
     expect(on.setAuto(false)).toMatchObject({ level: 4, rung: 0, reason: 'auto-off' })
     expect(on.settings.pixelRatio).toBe(LEVELS[4].pixelRatio)
   })
   it('follows the display: a 30 fps capped display is not held to 60, a 120 Hz one is not held to 120', () => {
-    const capped = new QualityGovernor({ level: 4, ceiling: 4, devicePixelRatio: 2 })
+    const capped = gov({ level: 4, ceiling: 4, devicePixelRatio: 2 })
     // Idle loading frames arrive every 33 ms: the browser caps at 30 fps.
     for (let i = 0; i < 90; i++) capped.noteInterval(1000 / 30)
     expect(Math.round(1000 / capped.targetMs)).toBe(30)
     expect(run(capped, 120000, () => 1000 / 30).log).toEqual([])
-    const fast = new QualityGovernor({ level: 4, ceiling: 4, devicePixelRatio: 2 })
+    const fast = gov({ level: 4, ceiling: 4, devicePixelRatio: 2 })
     for (let i = 0; i < 240; i++) fast.noteInterval(1000 / 120)
     expect(fast.targetMs).toBeCloseTo(VSYNC)
     // 75 fps on a 120 Hz display beats the 60 fps target: no shedding.
@@ -163,7 +175,7 @@ describe('quality governor', () => {
     expect(held.log.map(c => c.reason)).toEqual(['shed'])
   })
   it('resets evidence when the display pixel ratio changes, keeping the post budget', () => {
-    const g = new QualityGovernor({ level: 4, devicePixelRatio: 2 })
+    const g = gov({ level: 4, devicePixelRatio: 2 })
     g.setPostActive(true)
     run(g, 20000, () => 40)
     expect(g.settings.post).toBe(0)
@@ -175,7 +187,7 @@ describe('quality governor', () => {
 
 describe('finding a device its level', () => {
   it('takes a strong device from High to Cinematic by itself, quickly while nothing has been shed', () => {
-    const g = new QualityGovernor({ level: 3, devicePixelRatio: 2 })
+    const g = gov({ level: 3, devicePixelRatio: 2 })
     const { log, t } = run(g, 180000, () => VSYNC)
     expect(g.level).toBe(5); expect(g.rung).toBe(0)
     expect(log.every(c => c.reason === 'climb' || c.reason === 'level-climb')).toBe(true)
@@ -187,29 +199,29 @@ describe('finding a device its level', () => {
     expect(log[0].t).toBeLessThan(GOVERNOR.warmupMs + RUNG_TIMING.level.climbMs * GOVERNOR.calibrationFactor + GOVERNOR.climbGraceMs + 3000)
   })
   it('holds a level climb as pending and takes it at a covered moment', () => {
-    const g = new QualityGovernor({ level: 3, devicePixelRatio: 2 })
+    const g = gov({ level: 3, devicePixelRatio: 2 })
     g.canClimbVisible = () => false
     expect(g.applyPendingClimb()).toBeNull()
     const waited = run(g, GOVERNOR.warmupMs + RUNG_TIMING.level.climbMs * GOVERNOR.calibrationFactor + GOVERNOR.climbGraceMs + 2000, () => VSYNC)
     expect(waited.log).toEqual([]); expect(g.pendingLevel).toBe(4); expect(g.level).toBe(3)
     expect(g.applyPendingClimb()).toMatchObject({ level: 4, reason: 'level-climb' })
     expect(g.pendingLevel).toBeNull()
-    // It enters the new level at its most eased rung and earns the rest.
-    expect(g.rung).toBe(g.ladder.length - 1)
+    // It enters the new level at the resolution it had (4 December 2026: the axis is the governor's, not the level's).
+    expect(g.rung).toBe(g.startRung()); expect(g.settings.pixelRatio).toBe(LEVELS[3].pixelRatio)
   })
   it('drops a pending climb when headroom breaks, and never holds one for a hand-set level', () => {
-    const g = new QualityGovernor({ level: 3, devicePixelRatio: 2 })
+    const g = gov({ level: 3, devicePixelRatio: 2 })
     const r = run(g, GOVERNOR.warmupMs + RUNG_TIMING.level.climbMs * GOVERNOR.calibrationFactor + 2000, () => VSYNC)
     expect(g.pendingLevel).toBe(4)
     run(g, 2500, () => 20, () => true, r.t)
     expect(g.pendingLevel).toBeNull(); expect(g.level).toBe(3)
-    const pinned = new QualityGovernor({ level: 3, devicePixelRatio: 2, levelPinned: true })
+    const pinned = gov({ level: 3, devicePixelRatio: 2, levelPinned: true })
     run(pinned, 120000, () => VSYNC)
     expect(pinned.pendingLevel).toBeNull(); expect(pinned.level).toBe(3)
   })
   it('holds a weak device at the level it can carry, trying the next one ever more rarely', () => {
     // Medium holds 60 fps; anything above runs at 33.
-    const g = new QualityGovernor({ level: 3, devicePixelRatio: 2 })
+    const g = gov({ level: 3, devicePixelRatio: 2 })
     const { log } = run(g, 1800000, (_s, level) => level >= 3 ? 30 : VSYNC)
     const climbs = log.filter(c => c.reason === 'level-climb')
     expect(log.find(c => c.reason === 'level-drop')!.level).toBe(2)

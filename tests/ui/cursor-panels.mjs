@@ -9,9 +9,9 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5198/'
 await mkdir('tests/ui/artifacts/cursor-panels', { recursive: true })
-const visible = page => page.evaluate(() => !document.querySelector('.world-inspector').hidden)
+const visible = page => page.evaluate(() => !(document.querySelector('.world-inspector')?.hidden ?? true))
 // Closing fades the panels out before they are hidden: wait for the end of the fade.
-const closed = page => page.waitForFunction(() => document.querySelector('.world-inspector').hidden, null, { timeout: 5000 }).then(() => false)
+const closed = page => page.waitForFunction(() => (document.querySelector('.world-inspector')?.hidden ?? true), null, { timeout: 5000 }).then(() => false)
 const locked = page => page.evaluate(() => document.pointerLockElement === mira.game.canvas)
 {
   const browser = await chromium.launch({ channel: 'chrome', headless: true })
@@ -34,7 +34,7 @@ const locked = page => page.evaluate(() => document.pointerLockElement === mira.
     // Escape frees the cursor and the panels appear.
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.pointerLockElement)
-    await page.waitForFunction(() => !document.querySelector('.world-inspector').hidden)
+    await page.waitForFunction(() => !(document.querySelector('.world-inspector')?.hidden ?? true))
     await page.screenshot({ path: 'tests/ui/artifacts/cursor-panels/2-free.png' })
     // Fields and sliders work with the cursor free, and nothing tries to recapture.
     const search = page.locator('.wi-search'); await search.click(); await search.fill('time')
@@ -45,9 +45,9 @@ const locked = page => page.evaluate(() => document.pointerLockElement === mira.
     // The lock lost from outside (not by our request) also opens the panels: follow the event.
     await page.mouse.click(500, 420)
     await page.waitForFunction(() => document.pointerLockElement === mira.game.canvas)
-    await page.waitForFunction(() => document.querySelector('.world-inspector').hidden)
+    await page.waitForFunction(() => (document.querySelector('.world-inspector')?.hidden ?? true))
     await page.evaluate(() => document.exitPointerLock())
-    await page.waitForFunction(() => !document.querySelector('.world-inspector').hidden)
+    await page.waitForFunction(() => !(document.querySelector('.world-inspector')?.hidden ?? true))
     // A drive key outside any field is the keyboard way back to driving.
     await page.evaluate(() => document.activeElement?.blur())
     await page.keyboard.press('KeyW')
@@ -97,7 +97,7 @@ const locked = page => page.evaluate(() => document.pointerLockElement === mira.
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
     assert.equal(await visible(page), false, 'touch starts driving')
     await page.locator('.inspector-toggle').tap()
-    await page.waitForFunction(() => !document.querySelector('.world-inspector').hidden)
+    await page.waitForFunction(() => !(document.querySelector('.world-inspector')?.hidden ?? true))
     await page.locator('.rail-pause').tap()
     await page.locator('.pause-veil').waitFor({ state: 'visible' })
     assert.match(await page.locator('.pause-veil').innerText(), /Tap to resume/i)

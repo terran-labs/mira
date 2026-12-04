@@ -7,8 +7,8 @@ import { canEditWorld } from './worldPermissions'
 import { params, type ParamValue } from '../../shared/params'
 
 export class ParamPanel {
-  readonly pane: Pane
   readonly element = document.createElement('div')
+  private built: Pane | null = null
   private readonly bindings = new Map<string, { disabled: boolean }>()
   private readonly unsubscribe: () => void
   private readonly folders = new Map<string, FolderApi>()
@@ -19,25 +19,49 @@ export class ParamPanel {
 
   constructor() {
     this.element.className = 'mira-advanced'; this.element.hidden = true; document.body.append(this.element)
-    this.pane = new Pane({ title: 'Advanced settings', expanded: false, container: this.element })
-    this.sync()
-    // Reflect remote and preset changes in the UI.
+    // Reflect remote and preset changes in the UI, once it exists.
     this.unsubscribe = params.onChange((id, value) => {
       this.proxy[id] = value
+      if (!this.built) return
       // Refreshing makes a slider re-emit its value, snapped to its own grid. That is the
       // panel repeating what it was just told, not a person moving a slider: without this
       // guard it came back as a local change with a slightly different value (120 as 121,
       // 0.2 as 0.19999999999999998), so a world taken from a room drifted on this client only.
       this.refreshing = true
-      try { this.pane.refresh() } finally { this.refreshing = false }
+      try { this.built.refresh() } finally { this.refreshing = false }
     })
+  }
+
+  /**
+   * The Tweakpane, built when it is shown and disposed when it is hidden. Every registry
+   * parameter is a control, about 12,000 elements in all; built at start they sat hidden in the
+   * page for the whole game, and the shell's :has() rules walk hidden elements too, so every
+   * restyle in play paid for them (half the per-frame style cost on a Galaxy Fold).
+   */
+  get pane(): Pane {
+    if (!this.built) {
+      this.built = new Pane({ title: 'Advanced settings', expanded: false, container: this.element })
+      this.sync()
+    }
+    return this.built
   }
 
   show(parent?: HTMLElement): void {
     if (parent) parent.append(this.element)
+    void this.pane // builds the controls on first show
     this.sync(); this.setWorldEditable(canEditWorld()); this.element.hidden = false; this.pane.expanded = true
   }
-  hide(): void { this.element.hidden = true }
+  /**
+   * Hidden means gone: the pane is disposed and its 12,000 elements leave the page and memory.
+   * Building it again on the next show takes a moment, and that panel is opened rarely; folders
+   * come back closed, and setGroups opens the ones the caller asks for.
+   */
+  hide(): void {
+    this.element.hidden = true
+    if (!this.built) return
+    this.built.dispose(); this.built = null
+    this.folders.clear(); this.bindings.clear(); this.known.clear()
+  }
   /**
    * Show only these slider groups, opened, or every group when called with nothing. The
    * custom planet uses it to offer just the sliders that shape a world.
@@ -51,10 +75,11 @@ export class ParamPanel {
   setWorldEditable(editable: boolean): void {
     for (const [id, binding] of this.bindings) binding.disabled = !editable && (params.get(id)?.def.scope === 'world' || id === 'sky.preset')
   }
-  dispose(): void { this.unsubscribe(); this.pane.dispose(); this.element.remove() }
+  dispose(): void { this.unsubscribe(); this.built?.dispose(); this.element.remove() }
 
   /** Add controls for any parameters defined since the last call. */
   sync(): void {
+    if (!this.built) return // pane builds and syncs everything at once
     for (const p of params.all()) {
       const { id, group, label, min, max, step, deferred } = p.def
       if (this.known.has(id) || p.def.hidden) continue

@@ -1,4 +1,5 @@
 import { FpsMeter } from './FpsMeter'
+import { setLiveText } from './liveText'
 import { clipSearchResults } from './panelGlass'
 import { liquidSelected } from './glassMaterial'
 import { PORTAL_OPENED } from './creatorKeyRow'
@@ -108,6 +109,7 @@ import './phone-panels.css'
 import './pause-screen.css'
 import './card-chrome.css'
 import './bottom-stack.css'
+import { watchBottomNotice, syncExitAsking } from './noticeFlags'
 import './room-notice.css'
 import { PlayerPanel, type PlayerPanelActions } from './players/PlayerPanel'
 import { BanishedList, type Banish } from './players/BanishedList'
@@ -123,6 +125,8 @@ import { wrapDelta } from '../../shared/wrap'
 import { controlTips, disableContextTips } from './help/params'
 import './help/help.css'
 import { startHudReveal } from './hudReveal'
+/** Set a property only when it differs: see the lobby block in Shell.update. */
+function assign<T extends object, K extends keyof T>(target: T, key: K, value: T[K]): void { if (target[key] !== value) target[key] = value }
 
 /**
  * Whether the lobby offers the "Shape your own" Custom planet. Off at the owner's direction,
@@ -572,6 +576,8 @@ export class Shell implements System {
     const noticeStack = this.bottomStack
     noticeStack.className = 'bottom-stack drive-notices'
     this.element.append(noticeStack)
+    // `has-bottom-notice` on the shell replaces the root-anchored :has(> .bottom-stack > :not([hidden])) rules.
+    watchBottomNotice(this.element, noticeStack, this.abort.signal)
     noticeStack.append(this.element.querySelector('.pause-actions')!)
     // tools/manual-reload.mjs appends its button to <body> on mira:new-build: adopt it here.
     const adoptBuildNotice = () => { const notice = document.getElementById('mira-build-notice'); if (notice && notice.parentElement !== noticeStack) noticeStack.prepend(notice) }
@@ -590,6 +596,7 @@ export class Shell implements System {
       opening: () => { for (const sheet of this.lobbySheets) sheet.close(false); this.mobileNudge?.sync() },
       canReplayOpening: () => !!this.galaxy && !this.playing && !this.dropping && this.panels.active === 'index' && levelNumber(graphicsLevel.value) > 0,
       replayOpening: mode => this.galaxy?.replayOpening(mode),
+      gameInspector: () => this.inspector.element,
       hostSummary: () => this.hostControls.querySelector('.host-note')!.textContent ?? '', inRoom: () => { const net = hostControls(); return net?.connected === true && (net.isHost || canEditWorld()) }, cue: () => this.audio.cue('click'),
     })
     this.element.querySelector('.galaxy-ui')!.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
@@ -1272,7 +1279,7 @@ export class Shell implements System {
     const fromPlay = !this.menuVisible
     this.closeAbout()
     this.lobbyAddress?.showLobby()
-    if (this.exitAsking) { this.exitAsking = false; this.element.querySelector<HTMLElement>('.exit-confirm')!.hidden = true }
+    if (this.exitAsking) this.setExitAsking(false)
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
     this.releaseCursor()
     this.game.input.suspended = true; this.game.input.mouseFire = false; this.game.input.poll(); this.touch.enabled = false
@@ -1732,20 +1739,24 @@ export class Shell implements System {
     void this.captureCursor(true)
   }
   private exitAsking = false
+  /** The one writer of the leave dialog's visibility; `is-exit-asking` mirrors it for pause-screen.css. */
+  private setExitAsking(asking: boolean): void {
+    this.exitAsking = asking
+    this.element.querySelector<HTMLElement>('.exit-confirm')!.hidden = !asking
+    syncExitAsking(this.element)
+  }
   /** Show "Leave this world?". Stay has the focus, so Enter, Escape and a click outside all stay. */
   private askExit(): void {
     // From the pause screen too: the question then stands above the veil (pause-screen.css).
     if (!this.started || this.menuVisible || this.exitAsking || this.aboutOpen) return
-    this.exitAsking = true
+    this.setExitAsking(true)
     const dialog = this.element.querySelector<HTMLElement>('.exit-confirm')!
-    dialog.hidden = false
     this.game.input.suspended = true; this.game.input.mouseFire = false
     dialog.querySelector<HTMLButtonElement>('.exit-stay')!.focus({ preventScroll: true })
   }
   private answerExit(leave: boolean): void {
     if (!this.exitAsking) return
-    this.exitAsking = false
-    this.element.querySelector<HTMLElement>('.exit-confirm')!.hidden = true
+    this.setExitAsking(false)
     this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen
     // Leaving from the pause screen ends the pause first, without taking the cursor: the
     // ascent needs the world running, and the lobby must not open under the veil.
@@ -3578,8 +3589,8 @@ export class Shell implements System {
    */
   private compassHeading(): number { return mapNorthUp.value || !this.minimap ? this.self?.heading ?? 0 : this.minimap.turn }
   setSpeed(metresPerSecond: number): void {
-    this.speed.textContent = String(Math.round(speedValue(metresPerSecond)))
-    const unit = this.speed.nextElementSibling!, text = speedUnit().toUpperCase(); if (unit.textContent !== text) unit.textContent = text
+    setLiveText(this.speed, String(Math.round(speedValue(metresPerSecond))))
+    setLiveText(this.speed.nextElementSibling as HTMLElement, speedUnit().toUpperCase())
   }
   // Installed only by the opt-in renderer. Eligibility belongs to the shell
   // because it owns both the entry transition and the manual quality veil.
@@ -3630,8 +3641,11 @@ export class Shell implements System {
     const seed = this.element.querySelector<HTMLInputElement>('#world-seed')!
     if (document.activeElement !== seed && seed.dataset.dirty !== 'true') seed.value = String(worldSeed.value)
     const time = currentHour()
-    this.element.querySelector<HTMLInputElement>('#sky-time')!.value = String(time)
-    this.element.querySelector('#sky-time-value')!.textContent = `${String(Math.floor(time) % 24).padStart(2, '0')}:${String(Math.floor((time % 1) * 60)).padStart(2, '0')}`
+    // This block runs every frame while the lobby shows, so each write below happens only on a
+    // change: a same-value write of a reflected attribute (disabled, hidden, min, max) still counts
+    // as an attribute change and restyles the page through the shell's :has() rules (liveText.ts).
+    assign(this.element.querySelector<HTMLInputElement>('#sky-time')!, 'value', String(time))
+    setLiveText(this.element.querySelector<HTMLElement>('#sky-time-value')!, `${String(Math.floor(time) % 24).padStart(2, '0')}:${String(Math.floor((time % 1) * 60)).padStart(2, '0')}`)
     const editable = canEditWorld(), connection = hostControls()
     const net = connection?.connected ? connection : undefined
     const planet = currentPlanet()
@@ -3644,24 +3658,24 @@ export class Shell implements System {
       this.updateInvite()
     }
     this.refreshGalaxyLabels(editable && !invitedOnly)
-    for (const input of this.element.querySelectorAll<HTMLInputElement | HTMLButtonElement>('.world-controls input, .world-controls button')) input.disabled = !editable || invitedOnly
-    for (const note of this.element.querySelectorAll<HTMLElement>('.world-lock-note')) note.hidden = editable
+    for (const input of this.element.querySelectorAll<HTMLInputElement | HTMLButtonElement>('.world-controls input, .world-controls button')) assign(input, 'disabled', !editable || invitedOnly)
+    for (const note of this.element.querySelectorAll<HTMLElement>('.world-lock-note')) assign(note, 'hidden', editable)
     this.paramPanel?.setWorldEditable(editable)
-    this.hostControls.querySelector<HTMLButtonElement>('.world-reset')!.disabled = !editable
+    assign(this.hostControls.querySelector<HTMLButtonElement>('.world-reset')!, 'disabled', !editable)
     this.switches.get('host-lock')!(net?.locked ?? false)
-    this.hostControls.querySelector<HTMLElement>('.host-lock')!.hidden = !net?.isHost
-    this.hostControls.querySelector('.host-note')!.textContent = !net ? 'Join a room to manage shared settings.' : !editable ? 'Sliders locked by host.' : net.isHost ? 'You are the host.' : 'Shared sliders are open.'
+    assign(this.hostControls.querySelector<HTMLElement>('.host-lock')!, 'hidden', !net?.isHost)
+    setLiveText(this.hostControls.querySelector<HTMLElement>('.host-note')!, !net ? 'Join a room to manage shared settings.' : !editable ? 'Sliders locked by host.' : net.isHost ? 'You are the host.' : 'Shared sliders are open.')
     const mode = params.get('game.mode')
     // Explore is the default and has no game: no scores, nobody "it". The player list stays.
     this.element.classList.toggle('is-explore', !mode || Number(mode.value) === 2)
     const bots = params.get('bots.count'), botsRow = this.element.querySelector<HTMLElement>('.bots-control')!
-    botsRow.hidden = !bots
-    if (bots) { const input = this.element.querySelector<HTMLInputElement>('#bots-count')!; input.disabled = !canManageBots() || invitedOnly; input.min = String(bots.def.min ?? 0); input.max = String(bots.def.max ?? MAX_WORLD_BOTS); input.value = String(bots.value); botsRow.querySelector('output')!.textContent = String(bots.value) }
+    assign(botsRow, 'hidden', !bots)
+    if (bots) { const input = this.element.querySelector<HTMLInputElement>('#bots-count')!; assign(input, 'disabled', !canManageBots() || invitedOnly); assign(input, 'min', String(bots.def.min ?? 0)); assign(input, 'max', String(bots.def.max ?? MAX_WORLD_BOTS)); assign(input, 'value', String(bots.value)); setLiveText(botsRow.querySelector('output')!, String(bots.value)) }
     const keep = params.get('bots.keepCount'), keepRow = this.element.querySelector<HTMLElement>('.bots-keep')!
-    keepRow.hidden = !bots || !keep
+    assign(keepRow, 'hidden', !bots || !keep)
     if (keep) { keepRow.querySelector<HTMLInputElement>('#bots-keep')!.checked = keep.value === true; }
     const near = params.get(botsSpawnNearPlayer.def.id), nearRow = this.element.querySelector<HTMLElement>('.bots-near')!
-    nearRow.hidden = !bots || !near
+    assign(nearRow, 'hidden', !bots || !near)
     if (near) { nearRow.querySelector<HTMLInputElement>('#bots-near')!.checked = near.value === true; }
   }
   dispose(): void {

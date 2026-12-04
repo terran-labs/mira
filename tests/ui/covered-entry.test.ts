@@ -93,7 +93,7 @@ it('prepares the entry preset again before revealing a manual return to an unfin
   const level = 2
   const game = Object.assign(Object.create(Game.prototype), {
     renderer: {},
-    quality: { governor: { level }, getQualityState: () => ({ level, overrides: {}, rung: 0 }) },
+    quality: { governor: { level }, getQualityState: () => ({ level, overrides: {}, rung: 0, easing: null }) },
     warmEntry: () => new Promise<void>(() => {}),
   })
   const entry = game.precompile()

@@ -16,6 +16,12 @@ it('always uses secure same-origin sockets on HTTPS', () => {
   vi.stubGlobal('location', { protocol: 'https:', host: 'example.test:32796' })
   expect(serverUrl('room')).toBe('wss://example.test:32796/ws?room=room')
 })
+it('lets a packaged build name a secure room server from an HTTPS origin that is not one', () => {
+  // The Android app serves its pages from appassets.androidplatform.net; VITE_SERVER_URL is the only server it has.
+  vi.stubEnv('PROD', true); vi.stubEnv('VITE_SERVER_URL', 'wss://beta.mira.cc')
+  vi.stubGlobal('location', { protocol: 'https:', host: 'appassets.androidplatform.net' })
+  expect(serverUrl('room')).toBe('wss://beta.mira.cc/ws?room=room')
+})
 it('adds public overflow parameters after the room, leaving the plain address unchanged', () => {
   vi.stubEnv('PROD', false); vi.stubEnv('VITE_SERVER_URL', undefined)
   vi.stubGlobal('location', { protocol: 'https:', host: 'mira.cc' })

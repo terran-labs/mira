@@ -41,6 +41,16 @@ export function stickVector(origin: Readonly<StickPoint>, fingerX: number, finge
 /** True once a touch has moved far enough from where it went down to be a drag. */
 export const isDrag = (fromX: number, fromY: number, x: number, y: number): boolean => Math.hypot(x - fromX, y - fromY) >= DRAG_THRESHOLD
 
+/**
+ * A toggle button's aria-pressed, written only when it changes. update() runs every frame, and
+ * Chrome counts a same-value setAttribute as an attribute change: the shell's :has() rules are
+ * re-checked and the glass layer's mutation observer wakes, though nothing moved.
+ */
+function pressed(button: HTMLElement | undefined, on: boolean): void {
+  const value = on ? 'true' : 'false'
+  if (button && button.getAttribute('aria-pressed') !== value) button.setAttribute('aria-pressed', value)
+}
+
 const DRIVEN_KEY = 'mira.touch.driven'
 function readDriven(): boolean { try { return localStorage.getItem(DRIVEN_KEY) === '1' } catch { return false } }
 function writeDriven(): void { try { localStorage.setItem(DRIVEN_KEY, '1') } catch { /* No storage: the hint returns next session. */ } }
@@ -418,8 +428,8 @@ export class TouchControls {
     const cord = Boolean(this.gear?.attached())
     for (const button of this.cordButtons) if (button.hidden === cord) button.hidden = !cord
     // Inside the Zorb the wings are stowed, so the button shows them off; pressing it closes the ball and opens them.
-    this.specialButton?.setAttribute('aria-pressed', String(this.kind !== 'hovercraft' && this.input.state.special && !this.input.state.zorb))
-    this.zorbButton?.setAttribute('aria-pressed', String(this.input.state.zorb))
+    pressed(this.specialButton, this.kind !== 'hovercraft' && this.input.state.special && !this.input.state.zorb)
+    pressed(this.zorbButton, this.input.state.zorb)
   }
   private flipReady = false
   /**

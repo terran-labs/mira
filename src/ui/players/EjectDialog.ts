@@ -8,6 +8,8 @@
  * asks to remove it and has no slider: a bot cannot come back on its own.
  */
 
+import { syncExitAsking } from '../noticeFlags'
+
 /** The five stops of Banish for, left to right. `seconds` < 0 is permanent. */
 export const BANISH_STOPS = [
   { id: 'none', short: 'None', words: 'None', seconds: 0, says: 'They can come back straight away.' },
@@ -124,12 +126,14 @@ export class EjectDialog {
     this.banish.hidden = target.bot
     this.set(0)
     this.element.hidden = false
+    syncExitAsking(this.element.closest('.mira-shell'))
     this.cancel.focus()
   }
 
   close(restore = true): void {
     if (this.element.hidden) return
     this.element.hidden = true
+    syncExitAsking(this.element.closest('.mira-shell'))
     this.confirmFn = null
     if (restore && this.returnFocus?.isConnected) this.returnFocus.focus()
     this.returnFocus = null

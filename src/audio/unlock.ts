@@ -14,6 +14,8 @@
  *    Safari counts it as started by the visitor.
  * The context is shared with GameAudio, which builds the mix on it.
  */
+import { params } from '../../shared/params'
+import { sampleRate } from './params'
 const GESTURES = ['pointerdown', 'pointerup', 'mousedown', 'touchend', 'keydown', 'click'] as const
 
 /**
@@ -54,10 +56,34 @@ let gestured = false
 let claimed = false
 const listeners = new Set<() => void>()
 
+/**
+ * audio.sampleRate only takes effect when the context is made, so a choice has to survive the
+ * reload the setting asks for. Kept in localStorage like the other per-device preferences
+ * (glass tint, vehicle); the default (0, the device's rate) clears the entry.
+ */
+const SAMPLE_RATE_KEY = 'mira.audioSampleRate'
+if (typeof localStorage !== 'undefined') {
+  try {
+    const saved = Number(localStorage.getItem(SAMPLE_RATE_KEY))
+    if (saved >= 8000) params.set(sampleRate.def.id, saved)
+  } catch { /* Storage is optional. */ }
+  params.onChange(id => {
+    if (id !== sampleRate.def.id) return
+    try {
+      if (sampleRate.value >= 8000) localStorage.setItem(SAMPLE_RATE_KEY, String(sampleRate.value))
+      else localStorage.removeItem(SAMPLE_RATE_KEY)
+    } catch { /* Storage is optional. */ }
+  })
+}
+
 /** The page's AudioContext, made on first use. Undefined where Web Audio is unavailable. */
 export function audioContext(): AudioContext | undefined {
   if (!shared && typeof AudioContext !== 'undefined') {
-    try { shared = new AudioContext(); sharedAt = performance.now(); shared.addEventListener('statechange', () => { if (started) announce() }) } catch { /* no audio here */ }
+    // audio.sampleRate (params.ts): a lower rate makes the whole graph cheaper. A rate the
+    // browser refuses falls back to the device's.
+    const rate = sampleRate.value
+    try { shared = rate >= 8000 ? new AudioContext({ sampleRate: rate }) : new AudioContext() } catch { try { shared = new AudioContext() } catch { /* no audio here */ } }
+    if (shared) { sharedAt = performance.now(); shared.addEventListener('statechange', () => { if (started) announce() }) }
   }
   return shared
 }
