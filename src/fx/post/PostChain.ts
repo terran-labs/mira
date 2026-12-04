@@ -57,7 +57,8 @@ import { cloudVolume, compositeClouds } from './clouds'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
-import { underwaterAmountForCamera } from '../../world/water/underwater'
+import { cameraMediumFor, underwaterAmountForCamera, waterUnderVisibility } from '../../world/water/underwater'
+import { createUnderwaterDof, underwaterDofAmount, underwaterDofEligible } from './underwaterDof'
 import { lensCoverNow, screenMedium } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
 import { motionBlurred } from './motion'
@@ -132,6 +133,7 @@ export interface PostGraphPreset {
 }
 
 interface GraphSpec {
+  dofOn: boolean
   glassOnly: boolean
   key: string
   tier: PostTier
@@ -163,6 +165,7 @@ interface GraphScope {
 }
 
 interface Built {
+  dof: ReturnType<typeof createUnderwaterDof> | null
   glass?: ReturnType<GlassPost['build']>
   key: string
   tier: PostTier
@@ -224,6 +227,10 @@ export class PostChain {
   tier: PostTier = 'off'
 
   private readonly u = {
+    dofAmount: uniform(0),
+    dofClarity: uniform(20),
+    dofVisibility: uniform(38),
+    dofRadius: uniform(1.5),
     exposure: uniform(1),
     aspect: uniform(16 / 9),
     sunUv: uniform(new THREE.Vector2(0.5, 0.3)),
@@ -399,7 +406,7 @@ export class PostChain {
     // only where the level draws them here; at Minimal and Low the sky draws its cheap form,
     // which nothing sheds.
     const levelEffects = drawsEffects(qualityTier)
-    this.reportActive(tier !== 'off' && (P.postTemporal.value || [P.postBloom, levelEffects ? P.postShafts : null, P.postFlare, P.postAO, P.postContact, P.postMotionBlur, P.postGI, P.postClouds].some(p => p && p.value > 0)))
+    this.reportActive(tier !== 'off' && (P.postTemporal.value || (underwaterDofEligible(level ?? 0, levelEffects) && P.postUnderwaterDof.value > 0) || [P.postBloom, levelEffects ? P.postShafts : null, P.postFlare, P.postAO, P.postContact, P.postMotionBlur, P.postGI, P.postClouds].some(p => p && p.value > 0)))
     const fade = tier === 'base' || tier === 'off' ? 0 : 1 - shed
     // Sun rays, lens flare and their passes are light through air. With the camera in water or
     // lava they would draw the sky's glow through the medium as hard white spokes (the owner,
@@ -442,6 +449,12 @@ export class PostChain {
     const reusing = this.activateGraph(renderer, scene, camera, spec)
 
     const u = this.u
+    const medium = cameraMediumFor(camera)
+    u.dofAmount.value = P.postUnderwaterRadius.value > 0 ? underwaterDofAmount(medium?.kind, medium?.amount ?? 0, P.postUnderwaterDof.value, fade) : 0
+    u.dofClarity.value = P.postUnderwaterClarity.value
+    u.dofVisibility.value = waterUnderVisibility.value
+    u.dofRadius.value = P.postUnderwaterRadius.value
+    this.built!.dof?.update(u.dofAmount.value > 0.001 && u.dofRadius.value > 0)
     u.exposure.value = Math.max(1e-4, renderer.toneMappingExposure)
     u.sunVis.value = sunVis
     u.bloom.value = P.postBloom.value * fade
@@ -523,6 +536,7 @@ export class PostChain {
 
   private describeGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, tier: PostTier, preset?: PostGraphPreset): GraphSpec {
     const effects = drawsEffects(tier)
+    const dofOn = underwaterDofEligible(preset?.level ?? this.host.quality.getQualityState?.().level ?? 0, effects)
     const value = <T extends ParamValue>(param: Param<T>) => postValue(param, preset)
     const glowOn = effects && value(P.postBloom) > 0
     const shaftsOn = effects && (value(P.postShafts) > 0 || value(P.postFlare) > 0 || value(P.postSunGlare) > 0)
@@ -540,8 +554,8 @@ export class PostChain {
     const motionOn = effects && value(P.postMotionBlur) > 0
     const composeOn = effects && (motionOn || value(P.postHeat) > 0)
     const historyKey = temporalOn ? ['world.curve', 'world.seed', 'terrain.kind', 'terrain.planetSize', 'camera.mode'].map(id => preset?.value(id) ?? params.get(id)?.value).join('|') : ''
-    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}|${temporalOn}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
-    return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, light, toneMap, debug, giOn, cloudsOn, temporalOn, motionOn, composeOn }
+    const key = `${glassOnly ? 'glass-only|' : ''}${dofOn}|${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}|${temporalOn}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
+    return { dofOn, glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, light, toneMap, debug, giOn, cloudsOn, temporalOn, motionOn, composeOn }
   }
 
   /** The lobby may have drawn this preset before the covered glass warm-up. */
@@ -619,6 +633,9 @@ export class PostChain {
     if (graph.maskTex) graph.maskTex.autoUpdate = true
     if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = true
     if (graph.raysTex) graph.raysTex.autoUpdate = true
+    const dofAmount = this.u.dofAmount.value
+    this.u.dofAmount.value = graph.dof ? 1 : 0
+    graph.dof?.update(true)
     let drew = false
     try {
       this.setVolumetricCloudsActive(graph.clouds)
@@ -639,6 +656,8 @@ export class PostChain {
         perspective.projectionMatrixInverse.copy(cameraView.inverse)
       }
       this.setVolumetricCloudsActive(clouds)
+      this.u.dofAmount.value = dofAmount
+      graph.dof?.update(false)
       if (graph.maskTex) graph.maskTex.autoUpdate = maskUpdate
       if (graph.raysTex) graph.raysTex.autoUpdate = raysUpdate
       if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = seenUpdate
@@ -951,6 +970,11 @@ export class PostChain {
       color = composite
     }
 
+    const dof = spec.dofOn ? createUnderwaterDof(color, depth, u, {
+      amount: u.dofAmount, clarity: u.dofClarity, visibility: u.dofVisibility, radius: u.dofRadius,
+    }) : null
+    if (dof) disposables.push(...dof.passes)
+
     // The scene colour as the eye sees it this frame: heat shimmer bends where it reads from,
     // camera motion blur smears it. A vehicle touching or going into a liquid never blurs or
     // tints the frame: only the camera itself crossing a surface changes the picture, and that
@@ -972,6 +996,7 @@ export class PostChain {
       return c
     })
     let hdr: N = composeOn ? base() : color.rgb
+    if (dof) hdr = dof.sample(uv(), hdr)
 
     if (glowOn) {
       // Geometry only: open sky (depth at the far plane) never feeds the glow. Facing a low
@@ -1187,7 +1212,7 @@ export class PostChain {
     const pipeline = new THREE.RenderPipeline(renderer, velocity ? out.context({ velocity }) : out)
     pipeline.outputColorTransform = false
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, aoNode, sssNode, giNode, temporalNode, clouds: cloudsOn, scenePass: scenePass as never }
+    return { dof, key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, aoNode, sssNode, giNode, temporalNode, clouds: cloudsOn, scenePass: scenePass as never }
   }
 }
 

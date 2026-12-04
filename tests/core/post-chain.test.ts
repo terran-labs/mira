@@ -4,6 +4,7 @@ import type { Param, ParamValue } from '../../shared/params'
 import type { QualityLevel } from '../../src/core/quality'
 import { PostChain as LivePostChain, type PostGraphPreset } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'
+import * as underwater from '../../src/world/water/underwater'
 import { drawFrame, type PostChain } from '../../src/core/renderOptions'
 
 describe('post chain hook', () => {
@@ -25,11 +26,51 @@ describe('post chain hook', () => {
 })
 
 describe('covered post graphs', () => {
+  it('keeps warmed underwater pipelines while crossing water and adjusting blur through zero', async () => {
+    const pipelineDraw = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const medium: underwater.CameraMedium = { kind: null, depth: 0, amount: 0 }
+    const mediumRead = vi.spyOn(underwater, 'cameraMediumFor').mockReturnValue(medium)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const renderer = {
+      toneMapping: THREE.ACESFilmicToneMapping,
+      outputColorSpace: THREE.SRGBColorSpace,
+      toneMappingExposure: 1,
+      getDrawingBufferSize: (size: THREE.Vector2) => size.set(640, 360),
+    } as unknown as THREE.WebGPURenderer
+    const previous = [P.postUnderwaterDof.value, P.postUnderwaterRadius.value, P.postUnderwaterClarity.value]
+    const chain = new LivePostChain({ quality: { postTier: 'lite', getQualityState: () => ({ level: 3 }) } }, {
+      sunDirection: new THREE.Vector3(0, 1, -1).normalize(),
+    })
+    const draw = () => chain.render(renderer, scene, camera)
+    try {
+      await chain.warmCovered({ draw, yieldFrame: async () => {} }, { tier: 'lite', level: 3, value: () => undefined })
+      const builds = chain.builds
+      for (const kind of ['water', null, 'lava', 'water', null] as const) {
+        medium.kind = kind
+        medium.amount = kind ? 1 : 0
+        for (const strength of [0, 0.5, 1, 0]) {
+          P.postUnderwaterDof.value = strength
+          P.postUnderwaterRadius.value = strength ? 2 : 0
+          P.postUnderwaterClarity.value = 12 + strength
+          draw()
+          expect(chain.needsLiveBuild()).toBe(false)
+          expect(chain.builds).toBe(builds)
+        }
+      }
+    } finally {
+      ;[P.postUnderwaterDof.value, P.postUnderwaterRadius.value, P.postUnderwaterClarity.value] = previous
+      chain.dispose()
+      mediumRead.mockRestore()
+      pipelineDraw.mockRestore()
+    }
+  })
+
   it('retains both distinct neighbors, reuses the selected graph, and evicts a distant neighbor', async () => {
     const patched = [
       [P.postOn, true], [P.postBloom, 0], [P.postShafts, 0], [P.postFlare, 0],
       [P.postAO, 0], [P.postGI, 0], [P.postContact, 0], [P.postClouds, 0],
       [P.postDebug, 0], [P.postMotionBlur, 0], [P.postHeat, 0], [P.postTemporal, false],
+      [P.postUnderwaterDof, 0],
     ] as const
     const original = patched.map(([param]) => param.value)
     const rendered: THREE.RenderPipeline[] = []
