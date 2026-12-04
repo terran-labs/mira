@@ -40,6 +40,24 @@ it('never moves a hand-pinned level, a level 0, or a governor with automation of
   expect(off.level).toBe(3)
 })
 
+it('caps entry level and render scale before world entry when already at thermal status 3+', () => {
+  const hot = new QualityGovernor({ level: 3, auto: true, levelPinned: false, devicePixelRatio: 2, maxRatio: 1.5 })
+  expect(hot.settings.pixelRatio).toBe(1.25)
+  const drop3 = hot.prepareEntryThermal(GOVERNOR.thermalDropAt)
+  expect(drop3?.reason).toBe('thermal')
+  expect(hot.level).toBe(2)
+  expect(hot.settings.pixelRatio).toBeLessThanOrEqual(1)
+  // At status 4+, drop further to Low and scale <= 0.85
+  const drop4 = hot.prepareEntryThermal(GOVERNOR.thermalDropAt + 1)
+  expect(drop4?.reason).toBe('thermal')
+  expect(hot.level).toBe(1)
+  expect(hot.settings.pixelRatio).toBeLessThanOrEqual(0.85)
+  // Pinned levels stay untouched
+  const pinned = new QualityGovernor({ level: 3, auto: true, levelPinned: true, devicePixelRatio: 2, maxRatio: 1.5 })
+  expect(pinned.prepareEntryThermal(GOVERNOR.thermalDropAt + 1)).toBeNull()
+  expect(pinned.level).toBe(3)
+})
+
 describe('the thermal line in the panel and the report (4 December 2026)', () => {
   it('names the status, carries the headroom, and says so plainly where no host reports one', async () => {
     const { thermalText, THERMAL_NAMES } = await import('../../src/core/thermal')

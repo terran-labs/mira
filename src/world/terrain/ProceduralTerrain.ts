@@ -203,6 +203,7 @@ export class ProceduralTerrain implements Terrain {
       () => game.renderer.toneMappingExposure,
       () => Number(params.get('sky.exposure')?.value ?? game.renderer.toneMappingExposure),
       game.camera,
+      () => (game as { coveredIdle?: boolean }).coveredIdle === true,
     ), 'Lava and sea')
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')

@@ -20,9 +20,9 @@ import { postCloudBase, postCloudDepth, postClouds } from './params'
 type N = any
 export const CLOUD_STEPS = 24
 
-/** Reconstruct the half-resolution layer without spreading sky clouds onto foregrounds. */
-export function compositeClouds(surface: N, volume: N, depth: N, projInv: N, visibility: N = float(1)): N {
-  return rtt(Fn(() => {
+/** Depth-aware bilateral upsample of the sub-resolution cloud volume (premultiplied rgba). */
+export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility: N = float(1)): N {
+  return Fn(() => {
     const p = uv(), size = vec2(volume.size())
     const pixel = p.mul(size).sub(0.5), cell = floor(pixel), fraction = fract(pixel)
     const distance = getViewPosition(p, depth.sample(p).r, projInv).length().max(1)
@@ -37,12 +37,26 @@ export function compositeClouds(surface: N, volume: N, depth: N, projInv: N, vis
     }
     // The volume is premultiplied: fade its colour and opacity together so submersion
     // cannot leave a bright cloud painted over the water fog.
-    const cloud = sum.div(weights.max(1e-5)).mul(visibility)
-    return vec4(surface.sample(p).rgb.mul(float(1).sub(cloud.a)).add(cloud.rgb), 1)
+    return sum.div(weights.max(1e-5)).mul(visibility)
+  })()
+}
+
+/** Reconstruct the sub-resolution layer into a render target (for passes that sample multi-tap neighbours). */
+export function compositeClouds(surface: N, volume: N, depth: N, projInv: N, visibility: N = float(1)): N {
+  return rtt(Fn(() => {
+    const cloud = sampleCompositeCloud(volume, depth, projInv, visibility)
+    return vec4(surface.sample(uv()).rgb.mul(float(1).sub(cloud.a)).add(cloud.rgb), 1)
   })())
 }
 
-export function cloudVolume(depth: N, camera: { projInv: N; camWorld: N; camPos: N }, source: SunSource & { clouds: CloudInputs }): N {
+export function cloudVolume(
+  depth: N,
+  camera: { projInv: N; camWorld: N; camPos: N },
+  source: SunSource & { clouds: CloudInputs },
+  options: { scale?: number; steps?: number } = {},
+): N {
+  const marchSteps = Math.max(8, Math.min(32, Math.round(options.steps ?? CLOUD_STEPS)))
+  const resScale = Math.max(0.25, Math.min(0.5, options.scale ?? 0.5))
   const live = (read: () => number) => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
   const cover = live(() => source.clouds.coverage)
   const density = live(() => source.clouds.density * source.clouds.atmosphere * postClouds.value)
@@ -87,7 +101,11 @@ export function cloudVolume(depth: N, camera: { projInv: N; camWorld: N; camPos:
     return mix(low, high, t.z)
   })
 
-  const sampleDensity = Fn(([point]: N[]) => {
+  const drift = offset.mul(1000)
+  const evolve = time.mul(speed).mul(300)
+  const threshold = float(0.85).sub(cover.mul(0.65))
+
+  const sampleDensity = Fn(([point, coarse]: N[]) => {
     const horizontal = point.xz.toVar()
     const altitude = point.y.toVar()
     If(invR.greaterThan(0), () => {
@@ -101,16 +119,25 @@ export function cloudVolume(depth: N, camera: { projInv: N; camWorld: N; camPos:
     const layer = smoothstep(0, 0.15, h).mul(float(1).sub(smoothstep(0.65, 1, h)))
     const result = float(0).toVar()
     If(layer.greaterThan(0), () => {
-      const drift = offset.mul(1000)
       const p = vec3(horizontal.x.mul(frequency).add(drift.x), h.mul(1.2), horizontal.y.mul(frequency).add(drift.y))
-      const evolve = time.mul(speed).mul(300)
-      const field = noise(p, cells).mul(0.5)
-        .add(noise(p.mul(2).add(vec3(11.1, evolve, 4.7)), cells.mul(2)).mul(0.3))
-        .add(noise(p.mul(4).add(vec3(evolve, 7.3, 19.1)), cells.mul(4)).mul(0.2))
-      // Sparse coverage must survive integration along a long, grazing ray: a low
-      // threshold can fill most of the sky even when each individual sample is sparse.
-      const threshold = float(0.85).sub(cover.mul(0.65))
-      result.assign(smoothstep(threshold, threshold.add(0.08), field).mul(layer).mul(density))
+      const oct1 = noise(p, cells).mul(0.5)
+      If(coarse.greaterThan(0.5), () => {
+        // Light-march shadow taps only need low-frequency base density (3x fewer hashes).
+        const approx = oct1.add(0.25)
+        result.assign(smoothstep(threshold, threshold.add(0.08), approx).mul(layer).mul(density))
+      }).Else(() => {
+        // Exact early-out: octaves 2 + 3 sum to at most 0.5, so empty air skips both octaves.
+        If(oct1.add(0.5).greaterThan(threshold), () => {
+          const oct12 = oct1.add(noise(p.mul(2).add(vec3(11.1, evolve, 4.7)), cells.mul(2)).mul(0.3))
+          // Exact early-out: octave 3 contributes at most 0.2.
+          If(oct12.add(0.2).greaterThan(threshold), () => {
+            const field = oct12.add(noise(p.mul(4).add(vec3(evolve, 7.3, 19.1)), cells.mul(4)).mul(0.2))
+            // Sparse coverage must survive integration along a long, grazing ray: a low
+            // threshold can fill most of the sky even when each individual sample is sparse.
+            result.assign(smoothstep(threshold, threshold.add(0.08), field).mul(layer).mul(density))
+          })
+        })
+      })
     })
     return result
   })
@@ -155,7 +182,7 @@ export function cloudVolume(depth: N, camera: { projInv: N; camWorld: N; camPos:
     })
     const transmission = float(1).toVar(), radiance = vec3(0).toVar()
     If(end.greaterThan(start), () => {
-      const step = end.sub(start).div(CLOUD_STEPS)
+      const step = end.sub(start).div(marchSteps)
       // Static spatial jitter avoids moving grain while temporal history is unavailable.
       const jitter = interleavedGradientNoise(screenCoordinate)
       const phase = float(0.6975).div(float(1.3025).sub(dot(direction, towardLight).mul(1.1)).max(0.05).pow(1.5)).min(8)
@@ -163,21 +190,23 @@ export function cloudVolume(depth: N, camera: { projInv: N; camWorld: N; camPos:
       const hazeColour = air ? hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount) : ambient
       const column = air ? skyHazeDepth(direction, air).mul(air.strength) : float(0)
       const band = float(1).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
-      Loop(CLOUD_STEPS, ({ i }: N) => {
+      const lightStep = thickness.mul(0.25)
+      const nightBlend = night.min(1.5)
+      const ambWeight = mix(float(0.08), float(0.75), nightBlend)
+      const phaseWeight = mix(float(0.04), float(0.11), nightBlend)
+      const baseWeight = mix(float(0.03), float(0.06), nightBlend)
+      const directScale = phase.mul(phaseWeight).add(baseWeight)
+      const ambTerm = ambient.mul(ambWeight)
+      Loop(marchSteps, ({ i }: N) => {
         If(transmission.lessThan(0.01), () => { Break() })
         const distance = start.add(float(i).add(jitter).mul(step))
         const point = origin.add(direction.mul(distance))
-        const rho = sampleDensity(point)
+        const rho = sampleDensity(point, float(0))
         If(rho.greaterThan(0.001), () => {
-          const lightStep = thickness.mul(0.25)
           const opticalDepth = float(0).toVar()
-          for (let j = 0; j < 3; j++) opticalDepth.addAssign(sampleDensity(point.add(towardLight.mul(lightStep.mul(j + 0.5)))).mul(lightStep))
+          for (let j = 0; j < 3; j++) opticalDepth.addAssign(sampleDensity(point.add(towardLight.mul(lightStep.mul(j + 0.5))), float(1)).mul(lightStep))
           const lit = exp(opticalDepth.mul(-0.025))
-          const nightBlend = night.min(1.5)
-          const ambWeight = mix(float(0.08), float(0.75), nightBlend)
-          const phaseWeight = mix(float(0.04), float(0.11), nightBlend)
-          const baseWeight = mix(float(0.03), float(0.06), nightBlend)
-          const illumination = ambient.mul(ambWeight).add(sunlight.mul(lit).mul(phase.mul(phaseWeight).add(baseWeight)))
+          const illumination = ambTerm.add(sunlight.mul(lit).mul(directScale))
           const alpha = float(1).sub(exp(rho.mul(step).mul(-0.025)))
           const haze = skyHazeAmount(column, distance.div(end.max(1))).mul(band)
           radiance.addAssign(mix(illumination, hazeColour, haze).mul(alpha).mul(transmission))
@@ -187,7 +216,7 @@ export function cloudVolume(depth: N, camera: { projInv: N; camWorld: N; camPos:
     })
     return vec4(radiance, float(1).sub(transmission))
   })
-  const target = rtt(volume()).setResolutionScale(0.5)
+  const target = rtt(volume()).setResolutionScale(resScale)
   target.renderTarget!.texture.name = 'Cloud radiance and opacity'
   return target
 }

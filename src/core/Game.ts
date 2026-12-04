@@ -32,6 +32,7 @@ import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
 import { QualityController, entrySliceMs, frameCapMs, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
+import { deviceClassSync } from './device'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
@@ -55,8 +56,10 @@ export interface System {
   fixedUpdate?(dt: number): void
   /** Read results. Runs after every physics step. */
   postPhysics?(dt: number): void
-  /** Once per rendered frame. `alpha` blends between the previous and current physics state. */
+  /** Once per animation frame. `alpha` blends between the previous and current physics state. */
   update?(dt: number, alpha: number): void
+  /** Once per drawn world frame (skipped while covered or between frame-cap draws). */
+  renderUpdate?(dt: number, alpha: number): void
   /** Existing hidden meshes that should participate in the covered precompile draw. */
   precompileMeshes?(): Iterable<THREE.Mesh>
   /** World-space fixtures that depend on the vehicle currently being prepared. */
@@ -520,11 +523,19 @@ export class Game {
     // the surface drawn into two frames behind the one shown.
     const held = flashSwitches.presentHold && this.gpuBusy && view === 'playing'
     if (held) this.presentHeldFrames++
-    // ?frameCap=30 (flashSwitches.ts) or the frame-rate cap setting (gfx.frameCap, 60 on phones by default): in play, pace to it; otherwise unrestricted.
+    // ?frameCap=30 (flashSwitches.ts) or the frame-rate cap setting (gfx.frameCap, 60 on phones by default):
+    // pace play and visible lobby/descent draws so a 120 Hz mobile shell does not overheat before play.
     const capMs = flashSwitches.frameCap30 ? 30 : frameCapMs()
-    const pacing = capMs > 0 && view === 'playing', sinceDraw = now - this.lastDraw
+    const pacing = capMs > 0 && (view === 'playing' || view === 'lobby'), sinceDraw = now - this.lastDraw
     const capped = pacing && sinceDraw < capMs
     let draw = !held && !capped && !this.holdDraws && !this.applyingQuality && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.worldDrawDue(view)
+    // Hide the underlying world canvas once the opaque galaxy fully covers it and startup draws
+    // have settled, so the browser compositor stops blending an unseen WebGPU layer every frame.
+    const hideCanvas = view === 'covered' && !draw && this.startupFrames >= 3 && !this.quality.isLoading && !this.startupWarm && !this.holdDraws && !this.applyingQuality
+    if (hideCanvas !== this.canvasHidden) {
+      this.canvasHidden = hideCanvas
+      this.canvas.style.visibility = hideCanvas ? 'hidden' : ''
+    }
     // The first startup draw behind the opaque galaxy is a request for its pipelines, not a draw:
     // the draws follow once they are built (requestStartupPipelines, worldDrawDue).
     let requested = false
@@ -533,7 +544,12 @@ export class Game {
       requested = this.startupWarm !== null
       if (requested) draw = false
     }
+    this.renderDt += frameDt
     if (draw) {
+      const drawDt = Math.min(0.1, this.renderDt)
+      this.renderDt = 0
+      if (profile) profile.run(this.systems, 'renderUpdate', drawDt, alpha)
+      else for (const s of this.systems) s.renderUpdate?.(drawDt, alpha)
       // Before drawing: a size that changed without a usable resize event is applied here, and a
       // render scale the governor chose last frame (QualityController.deferPixelRatio).
       this.quality.takePixelRatio()
@@ -607,8 +623,9 @@ export class Game {
       this.quality.deferPixelRatio = true
       this.quality.frame(metrics, view === 'playing')
       const lost = (this.renderer as unknown as GuardedRenderer)._isDeviceLost
-      if (view !== 'playing' && sliced && !this.climbJob && this.quality.pendingClimbReady() && !this.holdDraws && !lost) this.climbJob = this.takeCoveredClimb()
-      else if (view !== 'playing' && !this.climbJob && this.quality.governor.level > before && this.quality.governor.level > SLICED_CLIMB_TOP && !this.holdDraws && !lost) {
+      const phoneCoveredHold = view === 'covered' && deviceClassSync() === 'phone'
+      if (view !== 'playing' && !phoneCoveredHold && sliced && !this.climbJob && this.quality.pendingClimbReady() && !this.holdDraws && !lost) this.climbJob = this.takeCoveredClimb()
+      else if (view !== 'playing' && !phoneCoveredHold && !this.climbJob && this.quality.governor.level > before && this.quality.governor.level > SLICED_CLIMB_TOP && !this.holdDraws && !lost) {
         // Ultra or Cinematic, just applied on this covered frame: its pipelines are built now, in
         // this frame, with the render scale it brings (the frame's last draw).
         this.quality.takePixelRatio(); this.viewFit?.fit()
@@ -1059,6 +1076,7 @@ export class Game {
    * own render context, and materials it built read camera uniforms that never updated.
    */
   async precompile(progress?: (label: string) => void): Promise<void> {
+    this.quality?.prepareForEntry?.()
     this.entryQualityLevel = this.quality?.governor.level
     this.incompleteEntryLevel = this.entryQualityLevel
     const start = performance.now()
@@ -1322,9 +1340,15 @@ export class Game {
     }
   }
   private lastDraw = 0
+  private renderDt = 0
   /** World draws so far; the frame-rate meter counts these while a cap paces play (FrameMetrics.draws). */
   private draws = 0
+  private canvasHidden = false
   private shell: Element | null = null
+  /** True while the opaque lobby covers the world and no world draw is due (visual-only systems may skip updates). */
+  get coveredIdle(): boolean {
+    return this.view() === 'covered' && !this.worldDrawDue('covered')
+  }
   /**
    * Whether the world is drawn this frame, the view allowing: always in play; behind the opaque
    * galaxy only for the first startup frames and while a quality level loads. Systems that must
@@ -1357,13 +1381,51 @@ export class Game {
     const start = performance.now()
     this.quality.takePixelRatio(); this.viewFit?.fit()
     for (const system of this.systems) system.prepareWorldDraw?.()
-    batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
-    if (!batch.needsConfirmation) return null
-    recordStartupPhase('frame 1 pipelines requested asynchronously (built beside the GPU thread)', start)
-    return batch.ready().then(ok => {
+    // Partition scene meshes by material into 3 slices with macrotask yields so TSL node-graph
+    // construction does not freeze the lobby opening while keeping repeated post-chain traversal overhead low.
+    const STARTUP_SLICES = 3
+    const groups = Array.from({ length: STARTUP_SLICES }, () => [] as THREE.Object3D[])
+    const materials = new Map<THREE.Material | THREE.Material[], number>()
+    this.scene.traverse(object => {
+      const material = (object as THREE.Mesh).material
+      if (!material) return
+      const index = materials.get(material) ?? materials.size % groups.length
+      materials.set(material, index)
+      groups[index].push(object)
+    })
+    const activeGroups = groups.filter(g => g.length > 0)
+    const runSlice = (groupIndex: number) => {
+      const omit = activeGroups.filter((_, i) => i !== groupIndex).flat()
+      const masks = omit.map(o => o.layers.mask)
+      for (const o of omit) o.layers.disableAll()
+      try {
+        batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
+      } finally {
+        for (let i = 0; i < omit.length; i++) omit[i].layers.mask = masks[i]
+      }
+    }
+    if (activeGroups.length <= 1) {
+      batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
+      if (!batch.needsConfirmation) return null
+      recordStartupPhase('frame 1 pipelines requested asynchronously (built beside the GPU thread)', start)
+      return batch.ready().then(ok => {
+        recordStartupPhase('frame 1 pipelines built', start, ok ? undefined : 'a pipeline failed; the real draw retries it')
+        this.startupWarm = null
+      })
+    }
+    runSlice(0)
+    const yieldTurn = () => new Promise<void>(resolve => setTimeout(resolve, 0))
+    return (async () => {
+      for (let i = 1; i < activeGroups.length; i++) {
+        await yieldTurn()
+        if ((this.renderer as unknown as GuardedRenderer)._isDeviceLost) break
+        runSlice(i)
+      }
+      recordStartupPhase('frame 1 pipelines requested asynchronously (built beside the GPU thread)', start, `${activeGroups.length} slices`)
+      const ok = await batch.ready()
       recordStartupPhase('frame 1 pipelines built', start, ok ? undefined : 'a pipeline failed; the real draw retries it')
       this.startupWarm = null
-    })
+    })()
   }
   /** See viewState. The shell element is looked up until it exists, then kept. */
   private view() {

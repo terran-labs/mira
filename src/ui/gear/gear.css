@@ -200,6 +200,7 @@ html[data-touch-hand="left"] .gear-actions.is-above { flex-direction: row; }
 }
 /* Held: the glass class's pressed look (.liquid-glass.held, src/ui/glass.css); nothing here. */
 
+.mira-shell.is-galaxy .gear-selector .gs-ring.is-full { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .gear-selector, .gear-selector .gs-window, :root .gear-selector .gs-drum button.gs-item, .gear-selector .gs-label, .gear-selector .gs-ring, .gear-selector .gs-ring circle { transition: none; }
   .gear-selector .gs-ring.is-full { animation: none; }

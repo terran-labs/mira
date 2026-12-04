@@ -442,6 +442,9 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
   opacity: calc(var(--caption-base) * var(--caption-strength) + (min(1, calc(var(--caption-strength) * 100)) - var(--caption-base) * var(--caption-strength)) * var(--caption-pulse));
   transition: opacity .35s ease-out, color .35s ease-out, visibility 0s linear 0s;
 }
+/* While idlePulse smoothly drives --caption-pulse every frame, do not fight it with a CSS opacity transition. */
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-resting-pulse { transition: color .35s ease-out, visibility 0s linear 0s; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-resting-pulse .galaxy-caption-text > small { transition: visibility 0s linear 0s; }
 /* .62 and .78 were tried first; the owner (17 November 2026) asked for "less transparent grey and
    more solid white", over the sun's shafts as well as dark space. */
 .mira-shell { --caption-base: .92; }

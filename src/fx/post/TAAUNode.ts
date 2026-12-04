@@ -1,0 +1,359 @@
+/**
+ * TAAUNode: Zero-copy ping-pong Temporal Anti-Aliasing and Upscaling (TAAU) for WebGPU / TSL.
+ *
+ * Designed for bandwidth-bound mobile GPUs (Galaxy Z Fold8 / Adreno) and desktops:
+ *  - Pairs with `scenePass` at `samples: 0` (eliminating 4x MSAA tile bandwidth) and optional
+ *    sub-resolution rendering (`renderScale` in 0.5 .. 1.0).
+ *  - Applies Halton(2, 3) sub-pixel camera jitter in low-resolution render-pixel units so
+ *    consecutive frames sweep across each output pixel footprint.
+ *  - Reconstructs at full drawing-buffer resolution into ping-pong history targets, eliminating
+ *    both full-screen `copyTextureToTexture` blits that Three's stock `TRAANode` performs per frame.
+ *  - Uses 5-tap closest-depth velocity dilation, YCoCg 3x3 variance clipping, and a 5-tap
+ *    Catmull-Rom history filter to preserve crisp edges without ghosting.
+ */
+import {
+  HalfFloatType,
+  LinearFilter,
+  Matrix4,
+  Node,
+  NodeMaterial,
+  NodeUpdateType,
+  QuadMesh,
+  RenderTarget,
+  RendererUtils,
+  Vector2,
+  type Camera,
+  type Texture,
+  type WebGPURenderer,
+} from 'three/webgpu'
+import {
+  Fn,
+  OnAfterRenderPipeline,
+  OnBeforeRenderPipeline,
+  clamp,
+  dot,
+  float,
+  getScreenPosition,
+  getViewPosition,
+  ivec2,
+  max,
+  min,
+  mix,
+  passTexture,
+  texture,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+  vec4,
+  velocity,
+} from 'three/tsl'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+const _quadMesh = new QuadMesh(new NodeMaterial())
+const _size = new Vector2()
+
+function halton(index: number, base: number): number {
+  let f = 1, r = 0, i = index
+  while (i > 0) { f /= base; r += f * (i % base); i = Math.floor(i / base) }
+  return r
+}
+const _haltonOffsets: [number, number][] = Array.from({ length: 16 }, (_, i) => [halton(i + 1, 2), halton(i + 1, 3)])
+let _rendererState: unknown
+
+const rgbToYCoCg = Fn(([c]: [N]) => {
+  const co = c.r.sub(c.b)
+  const t = c.b.add(co.mul(0.5))
+  const cg = c.g.sub(t)
+  const y = t.add(cg.mul(0.5))
+  return vec3(y, co, cg)
+})
+
+const yCoCgToRgb = Fn(([ycc]: [N]) => {
+  const t = ycc.x.sub(ycc.z.mul(0.5))
+  const g = ycc.z.add(t)
+  const b = t.sub(ycc.y.mul(0.5))
+  const r = b.add(ycc.y)
+  return max(vec3(r, g, b), vec3(0))
+})
+
+export class TAAUNode extends Node {
+  static get type(): string { return 'TAAUNode' }
+
+  readonly isTAAUNode = true
+  readonly updateBeforeType = NodeUpdateType.FRAME
+
+  private readonly beautyNode: N
+  private readonly depthNode: N
+  private readonly velocityNode: N
+  private readonly camera: Camera & {
+    setViewOffset?(fw: number, fh: number, x: number, y: number, w: number, h: number): void
+    clearViewOffset?(): void
+    updateProjectionMatrix?(): void
+    projectionMatrix: Matrix4
+  }
+  private readonly renderScale: number
+
+  private readonly _targets: [RenderTarget, RenderTarget]
+  private _readIndex = 0
+  private _validHistory = false
+  private _jitterIndex = 0
+  private readonly _originalProjectionMatrix = new Matrix4()
+  private readonly _curProjInv = uniform(new Matrix4())
+  private readonly _curCamWorld = uniform(new Matrix4())
+  private readonly _prevCamView = uniform(new Matrix4())
+  private readonly _prevCamProj = uniform(new Matrix4())
+  private readonly _savedProj = new Matrix4()
+  private readonly _savedView = new Matrix4()
+  private _velocityCtx: { setProjectionMatrix(m: Matrix4 | null): void } | null = null
+
+  private readonly _historyTexNode: N
+  private readonly _invOutputSize = uniform(new Vector2(1, 1))
+  private readonly _outputSize = uniform(new Vector2(1, 1))
+  private readonly _hasHistory = uniform(0)
+  private readonly _resolveMaterial: NodeMaterial
+  private readonly _textureNode: N
+
+  constructor(beautyNode: N, depthNode: N, velocityNode: N | null, camera: Camera, renderScale = 1) {
+    super('vec4')
+    this.beautyNode = beautyNode
+    this.depthNode = depthNode
+    this.velocityNode = velocityNode
+    this.camera = camera as TAAUNode['camera']
+    this.renderScale = Math.max(0.5, Math.min(1, renderScale))
+
+    const opts = { depthBuffer: false, type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter }
+    const a = new RenderTarget(1, 1, opts)
+    const b = new RenderTarget(1, 1, opts)
+    a.texture.name = 'TAAU.historyA'
+    b.texture.name = 'TAAU.historyB'
+    this._targets = [a, b]
+
+    this._historyTexNode = texture(a.texture)
+    this._resolveMaterial = new NodeMaterial()
+    this._resolveMaterial.name = 'TAAU.resolve'
+    this._textureNode = passTexture(this as never, b.texture)
+  }
+
+  getTextureNode(): N { return this._textureNode }
+
+  /** Expose backing targets so PostChain's reuseStats and disposal account for them. */
+  get _historyRenderTarget(): RenderTarget { return this._targets[0] }
+  get _resolveRenderTarget(): RenderTarget { return this._targets[1] }
+
+  setSize(width: number, height: number): void {
+    const w = Math.max(1, Math.round(width)), h = Math.max(1, Math.round(height))
+    if (this._targets[0].width !== w || this._targets[0].height !== h) {
+      this._targets[0].setSize(w, h)
+      this._targets[1].setSize(w, h)
+      this._validHistory = false
+      this._hasHistory.value = 0
+    }
+    this._outputSize.value.set(w, h)
+    this._invOutputSize.value.set(1 / w, 1 / h)
+  }
+
+  setViewOffset(renderWidth: number, renderHeight: number): void {
+    this.camera.updateProjectionMatrix?.()
+    this._originalProjectionMatrix.copy(this.camera.projectionMatrix)
+    this._velocityCtx?.setProjectionMatrix(this._originalProjectionMatrix)
+    // Capture unjittered camera matrices for depth-only reprojection (mode 3, zero velocity MRT).
+    ;(this._curProjInv.value as Matrix4).copy(this._originalProjectionMatrix).invert()
+    ;(this._curCamWorld.value as Matrix4).copy(this.camera.matrixWorld)
+    if (this._validHistory) {
+      ;(this._prevCamView.value as Matrix4).copy(this._savedView)
+      ;(this._prevCamProj.value as Matrix4).copy(this._savedProj)
+    } else {
+      ;(this._prevCamView.value as Matrix4).copy(this.camera.matrixWorldInverse)
+      ;(this._prevCamProj.value as Matrix4).copy(this._originalProjectionMatrix)
+    }
+    this._savedView.copy(this.camera.matrixWorldInverse)
+    this._savedProj.copy(this._originalProjectionMatrix)
+    const [jx, jy] = _haltonOffsets[this._jitterIndex]
+    // Jitter in low-res render-pixel units so sub-res samples reconstruct full-res detail.
+    const w = Math.max(1, renderWidth), h = Math.max(1, renderHeight)
+    this.camera.setViewOffset?.(w, h, jx - 0.5, jy - 0.5, w, h)
+  }
+
+  clearViewOffset(): void {
+    this.camera.clearViewOffset?.()
+    this._velocityCtx?.setProjectionMatrix(null)
+    this._jitterIndex = (this._jitterIndex + 1) % _haltonOffsets.length
+  }
+
+  updateBefore(frame: N): boolean | undefined {
+    const renderer = frame.renderer as WebGPURenderer | null
+    if (!renderer) return undefined
+    const out = renderer.getDrawingBufferSize(_size)
+    const outW = Math.max(1, out.width), outH = Math.max(1, out.height)
+
+    _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
+
+    if (this._targets[0].width !== outW || this._targets[0].height !== outH) {
+      this.setSize(outW, outH)
+    }
+
+    const readTarget = this._targets[this._readIndex]
+    const writeTarget = this._targets[1 - this._readIndex]
+    // Mirror mipmap settings if a downstream consumer (such as GlassPost) enabled them on the initial output texture.
+    if (this._targets[1].texture.generateMipmaps && !this._targets[0].texture.generateMipmaps) {
+      this._targets[0].texture.generateMipmaps = true
+      this._targets[0].texture.minFilter = this._targets[1].texture.minFilter
+    }
+    this._historyTexNode.value = readTarget.texture
+    this._hasHistory.value = this._validHistory ? 1 : 0
+
+    renderer.setRenderTarget(writeTarget)
+    _quadMesh.material = this._resolveMaterial
+    _quadMesh.name = 'TAAU'
+    _quadMesh.render(renderer)
+    renderer.setRenderTarget(null)
+
+    // Point downstream passes at the freshly written ping-pong buffer (zero texture copy).
+    this._textureNode.value = writeTarget.texture as Texture
+    this._readIndex = 1 - this._readIndex
+    this._validHistory = true
+
+    RendererUtils.restoreRendererState(renderer, _rendererState as never)
+  }
+
+  setup(builder: N): N {
+    this.depthNode.build(builder)
+    if (this.velocityNode) this.velocityNode.build(builder)
+    this.beautyNode.build(builder)
+
+    if (builder.renderPipeline && !builder.context.renderPipelineState.viewOffsetOwner) {
+      builder.context.renderPipelineState.viewOffsetOwner = this
+      OnBeforeRenderPipeline(() => {
+        const size = builder.renderer.getDrawingBufferSize(_size)
+        const rw = Math.max(1, Math.round(size.width * this.renderScale))
+        const rh = Math.max(1, Math.round(size.height * this.renderScale))
+        this.setViewOffset(rw, rh)
+      })
+      OnAfterRenderPipeline(() => {
+        this.clearViewOffset()
+      })
+    }
+
+    this._velocityCtx = this.velocityNode ? (builder.context.velocity !== undefined ? builder.context.velocity : velocity) : null
+
+    // 5-tap Catmull-Rom filter (Jimenez / Filmic SMAA) to avoid history blurring during upscaling.
+    const sampleHistoryCatmullRom = Fn(([sampleUv]: [N]) => {
+      const texPos = sampleUv.mul(this._outputSize)
+      const tc1 = texPos.sub(0.5).floor().add(0.5)
+      const f = texPos.sub(tc1)
+      const f2 = f.mul(f)
+      const f3 = f2.mul(f)
+      const w0 = f2.sub(f3.mul(0.5)).sub(f.mul(0.5))
+      const w1 = f3.mul(1.5).sub(f2.mul(2.5)).add(1.0)
+      const w3 = f3.mul(0.5).sub(f2.mul(0.5))
+      const w2 = vec2(1).sub(w0).sub(w1).sub(w3)
+      const w12 = w1.add(w2)
+      const tc0 = tc1.sub(1).mul(this._invOutputSize)
+      const tc3 = tc1.add(2).mul(this._invOutputSize)
+      const tc12 = tc1.add(w2.div(max(w12, vec2(1e-5)))).mul(this._invOutputSize)
+      const s0 = this._historyTexNode.sample(clamp(vec2(tc12.x, tc0.y), vec2(0), vec2(1))).rgb
+      const s1 = this._historyTexNode.sample(clamp(vec2(tc0.x, tc12.y), vec2(0), vec2(1))).rgb
+      const s2 = this._historyTexNode.sample(clamp(vec2(tc12.x, tc12.y), vec2(0), vec2(1))).rgb
+      const s3 = this._historyTexNode.sample(clamp(vec2(tc3.x, tc12.y), vec2(0), vec2(1))).rgb
+      const s4 = this._historyTexNode.sample(clamp(vec2(tc12.x, tc3.y), vec2(0), vec2(1))).rgb
+      const cw0 = w12.x.mul(w0.y)
+      const cw1 = w0.x.mul(w12.y)
+      const cw2 = w12.x.mul(w12.y)
+      const cw3 = w3.x.mul(w12.y)
+      const cw4 = w12.x.mul(w3.y)
+      const sumW = cw0.add(cw1).add(cw2).add(cw3).add(cw4)
+      return max(s0.mul(cw0).add(s1.mul(cw1)).add(s2.mul(cw2)).add(s3.mul(cw3)).add(s4.mul(cw4)).div(max(sumW, float(1e-5))), vec3(0))
+    })
+
+    const resolve = Fn(() => {
+      const uvNode = uv()
+      const lowSize: N = vec2(this.beautyNode.size())
+      const lowMax: N = lowSize.sub(vec2(1, 1))
+      const basePos: N = clamp(uvNode.mul(lowSize).floor() as N, vec2(0, 0), lowMax)
+      const baseTexel: N = ivec2(basePos)
+
+      let historyUv: N
+      if (this.velocityNode) {
+        // 5-tap closest-depth velocity dilation on the low-res depth buffer (frontmost object owns the edge).
+        const bestTexel: N = baseTexel.toVar()
+        const bestDepth: N = this.depthNode.load(baseTexel).r.toVar()
+        for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+          const t: N = ivec2(clamp(basePos.add(vec2(dx, dy)), vec2(0, 0), lowMax))
+          const d: N = this.depthNode.load(t).r
+          const closer = d.lessThan(bestDepth)
+          bestDepth.assign(closer.select(d, bestDepth))
+          bestTexel.assign(closer.select(t, bestTexel))
+        }
+        const vel = this.velocityNode.load(bestTexel).xy.mul(vec2(0.5, -0.5))
+        historyUv = uvNode.sub(vel)
+      } else {
+        // Zero-MRT camera reprojection from center low-res depth (1 fetch instead of 5).
+        const centerDepth: N = this.depthNode.load(baseTexel).r
+        const viewPos = getViewPosition(uvNode, centerDepth, this._curProjInv)
+        const worldPos = this._curCamWorld.mul(vec4(viewPos, 1))
+        const prevViewPos = this._prevCamView.mul(worldPos).xyz
+        historyUv = getScreenPosition(prevViewPos, this._prevCamProj)
+      }
+      const vel = uvNode.sub(historyUv)
+      const validUv = historyUv.x.greaterThanEqual(0).and(historyUv.x.lessThanEqual(1))
+        .and(historyUv.y.greaterThanEqual(0)).and(historyUv.y.lessThanEqual(1))
+
+      // Current sample + 5-tap cross (+) YCoCg variance neighborhood in low-res texels (half the bandwidth of 3x3).
+      const currentRgb = max(this.beautyNode.sample(uvNode).rgb, vec3(0))
+      const curYcc = rgbToYCoCg(currentRgb)
+      const m1 = curYcc.toVar()
+      const m2 = curYcc.mul(curYcc).toVar()
+      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]] as const) {
+        const t: N = ivec2(clamp(basePos.add(vec2(dx, dy)), vec2(0, 0), lowMax))
+        const nYcc = rgbToYCoCg(max(this.beautyNode.load(t).rgb, vec3(0)))
+        m1.addAssign(nYcc)
+        m2.addAssign(nYcc.mul(nYcc))
+      }
+      const mean = m1.div(5.0)
+      const sigma = max(m2.div(5.0).sub(mean.mul(mean)), vec3(0)).sqrt()
+
+      const speedPx = vel.mul(this._outputSize).length()
+      const motion = clamp(speedPx.div(64.0), 0.0, 1.0)
+      const gamma = mix(1.25, 0.75, motion)
+      const minYcc = mean.sub(sigma.mul(gamma))
+      const maxYcc = mean.add(sigma.mul(gamma))
+
+      const clampedHistUv = clamp(historyUv, vec2(0), vec2(1))
+      const histRgb = this.renderScale < 0.999
+        ? sampleHistoryCatmullRom(clampedHistUv)
+        : max(this._historyTexNode.sample(clampedHistUv).rgb, vec3(0))
+      const histYcc = clamp(rgbToYCoCg(histRgb), minYcc, maxYcc)
+      const clampedHistRgb = yCoCgToRgb(histYcc)
+
+      // Luminance-weighted anti-flicker blend: responsive under motion, steady when still.
+      const baseAlpha = mix(float(0.08), float(0.28), motion)
+      const useHistory = this._hasHistory.greaterThan(0.5).and(validUv)
+      const alpha = useHistory.select(baseAlpha, float(1.0))
+
+      const lCur = dot(currentRgb, vec3(0.2126, 0.7152, 0.0722))
+      const lHist = dot(clampedHistRgb, vec3(0.2126, 0.7152, 0.0722))
+      const wCur = alpha.div(lCur.add(1.0))
+      const wHist = float(1.0).sub(alpha).div(lHist.add(1.0))
+      const blended = currentRgb.mul(wCur).add(clampedHistRgb.mul(wHist)).div(max(wCur.add(wHist), float(1e-5)))
+
+      return vec4(blended, 1.0)
+    })
+
+    this._resolveMaterial.fragmentNode = resolve()
+    this._resolveMaterial.needsUpdate = true
+    return this._textureNode
+  }
+
+  dispose(): void {
+    this._targets[0].dispose()
+    this._targets[1].dispose()
+    this._resolveMaterial.dispose()
+  }
+}
+
+export function taau(beautyNode: N, depthNode: N, velocityNode: N | null, camera: Camera, renderScale = 1): TAAUNode {
+  return new TAAUNode(beautyNode, depthNode, velocityNode, camera, renderScale)
+}

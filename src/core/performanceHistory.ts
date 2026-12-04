@@ -1,5 +1,6 @@
 import type { EffectiveQuality, FrameMetrics, GraphicsLevel } from './quality'
 import type { PerformanceBots, PerformanceLongFrames, PerformancePipelines, PerformancePoint, PerformanceRecommendation } from './performance'
+import { thermalHeadroom, thermalStatus } from './thermal'
 
 export const PERFORMANCE_POLICY = Object.freeze({ historyPoints: 120, windowMs: 1000, warmupMs: 5000, slowMs: 10000, slowRatio: .8, interruptedMs: 1000, maxWindowFrames: 2048 })
 export const RECOMMENDATION_IGNORE_KEY = 'mira.performance.ignore'
@@ -88,7 +89,9 @@ export class PerformanceHistory {
     if (this.elapsed < PERFORMANCE_POLICY.windowMs) return false
     const n = this.frames.length, sorted = this.frames.sort((a,b) => a-b)
     const percentile = (q: number) => sorted[Math.min(n-1, Math.floor(n*q))]
-    const point = Object.freeze({ timeMs: this.clock, frameMs: this.elapsed/n, p50Ms: percentile(.5), p90Ms: percentile(.9), p95Ms: percentile(.95), physicsMs: this.physics/n, drawCalls: this.draws/n, triangles: this.triangles/n, stalls: this.stalls, frames: n, pipelinesCreated: this.pipelineWindow })
+    const tStatus = thermalStatus()
+    const tHeadroom = tStatus !== null ? thermalHeadroom() : NaN
+    const point = Object.freeze({ timeMs: this.clock, frameMs: this.elapsed/n, p50Ms: percentile(.5), p90Ms: percentile(.9), p95Ms: percentile(.95), physicsMs: this.physics/n, drawCalls: this.draws/n, triangles: this.triangles/n, stalls: this.stalls, frames: n, pipelinesCreated: this.pipelineWindow, thermal: tStatus, thermalHeadroom: Number.isFinite(tHeadroom) ? tHeadroom : null })
     this.points.push(point)
     if (this.points.length > PERFORMANCE_POLICY.historyPoints) this.points.shift()
     this.warmup += this.elapsed
