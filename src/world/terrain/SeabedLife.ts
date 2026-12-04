@@ -1593,6 +1593,22 @@ export class SeabedLife implements System {
   private readonly cobbleGeo = buildCobbleGeometry()
   private readonly grassBase = buildSeagrassBase()
   private readonly kelpForms = buildKelpForms()
+  /**
+   * One vertex buffer a kelp form, shared by every patch that draws it: under 1 MB for the
+   * whole sea, where a copy a patch was 0.5 MB each (0.9 MB with the morph) for up to 64
+   * patches. Kept for this object's life and used again by the next world's patches.
+   *
+   * three frees a buffer on the GPU when a geometry using it is disposed, whoever else uses
+   * it, and makes it again when it is next drawn. So kelp patches are only ever disposed all
+   * together (`clear`), before a new world's are made: no patch is drawn from a buffer another
+   * patch's disposal took away, and nothing is uploaded twice.
+   */
+  private readonly kelpBuffers = new Map<KelpForm, THREE.InterleavedBuffer>()
+  private kelpBuffer(form: KelpForm): THREE.InterleavedBuffer {
+    let buffer = this.kelpBuffers.get(form)
+    if (!buffer) { buffer = new THREE.InterleavedBuffer(kelpVertices(form), KELP_STRIDE); this.kelpBuffers.set(form, buffer) }
+    return buffer
+  }
   private readonly kelpBase = this.kelpForms.plain
   private readonly kelpDetailBase = this.kelpForms.full
   private readonly seaweedBase = buildSeaweedBase()
@@ -1957,9 +1973,9 @@ export class SeabedLife implements System {
         if (morph) {
           // Kelp carries its way to the plain form: three more values a vertex. With the four
           // per-plant buffers that would be eleven vertex buffers and WebGPU allows eight, so
-          // a kelp vertex's seven values share one buffer.
-          const data = kelpVertices(shape as KelpForm)
-          const buffer = new THREE.InterleavedBuffer(data, KELP_STRIDE)
+          // a kelp vertex's seven values share one buffer; and every patch of a form shares
+          // that one buffer (`kelpBuffer`).
+          const buffer = this.kelpBuffer(shape as KelpForm)
           const part = (size: number, offset: number) => new THREE.InterleavedBufferAttribute(buffer, size, offset)
           geom.setAttribute('position', part(3, 0))
           geom.setAttribute('normal', part(3, 3))

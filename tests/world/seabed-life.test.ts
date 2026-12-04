@@ -309,4 +309,83 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
     params.set('gfx.quality', params.get('gfx.quality')!.def.default)
     life.dispose()
   })
+  // #229: every kelp patch of a form draws from one vertex buffer. Faults this holds off: a
+  // copy a patch again (tens of megabytes on a phone), a buffer left on the GPU after its
+  // world, and a patch drawn from a buffer another patch's disposal freed.
+  it('shares one vertex buffer a kelp form across patches, through a rebuild and a dispose', () => {
+    applyPlanet('archipelago', 1)
+    snapSeaLevel()
+    const data = sharedTerrain(1, currentTerrainSettings())
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const life = new SeabedLife(scene, new HeightSampler(data), camera)
+    life.setDrawDistance(240)
+    life.update()
+    type KelpMesh = THREE.Mesh<THREE.InstancedBufferGeometry>
+    const kelp = (): KelpMesh[] => {
+      const found: KelpMesh[] = []
+      scene.getObjectByName('seabed-life')!.traverse(o => { if (o.name === 'seabed-kelp' || o.name === 'seabed-kelp-detail') found.push(o as KelpMesh) })
+      return found
+    }
+    const bufferOf = (m: KelpMesh) => (m.geometry.getAttribute('position') as THREE.InterleavedBufferAttribute).data
+    const PER_VERTEX = ['position', 'normal', 'color', 'floraSurf', 'floraMorphPos', 'floraMorphNor', 'floraMorphCol']
+    // The renderer's side of it, as three r187 does it (renderers/common/Geometries.js and
+    // Attributes.js): a buffer is made when a geometry using it is first drawn, and freed
+    // when any geometry using it is disposed.
+    const onGpu = new Set<object>()
+    let uploads = 0, drawnFromFreed = 0
+    const watched = new WeakSet<object>()
+    const draw = (): void => {
+      for (const m of kelp()) {
+        const buffer = bufferOf(m)
+        if (!watched.has(m.geometry)) {
+          watched.add(m.geometry)
+          m.geometry.addEventListener('dispose', () => { onGpu.delete(buffer) })
+        }
+        if (!onGpu.has(buffer)) { onGpu.add(buffer); uploads++ }
+      }
+    }
+    const first = kelp()
+    expect(first.length).toBeGreaterThan(8)
+    // Two buffers for the whole sea: one a form, and all seven per-vertex values in it.
+    const plain = new Set(first.filter(m => m.name === 'seabed-kelp').map(bufferOf))
+    const full = new Set(first.filter(m => m.name === 'seabed-kelp-detail').map(bufferOf))
+    expect(plain.size).toBe(1)
+    expect(full.size).toBe(1)
+    expect([...plain][0]).not.toBe([...full][0])
+    for (const m of first) for (const name of PER_VERTEX) expect((m.geometry.getAttribute(name) as THREE.InterleavedBufferAttribute).data).toBe(bufferOf(m))
+    // Per-plant values stay each patch's own.
+    expect(new Set(first.map(m => m.geometry.getAttribute('floraOrigin'))).size).toBe(first.length)
+    draw()
+    expect(onGpu.size).toBe(2)
+    expect(uploads).toBe(2)
+
+    // A world rebuild: every old patch is disposed before any new one exists, and the new
+    // patches use the same two buffers.
+    let disposed = 0, madeBeforeAllDisposed = false
+    for (const m of first) m.geometry.addEventListener('dispose', () => {
+      disposed++
+      if (kelp().some(k => !first.includes(k))) madeBeforeAllDisposed = true
+    })
+    life.rebuild()
+    expect(disposed).toBe(first.length)
+    expect(madeBeforeAllDisposed).toBe(false)
+    // Freed with the old world, though the buffers themselves are kept for the new one.
+    expect(onGpu.size).toBe(0)
+    const second = kelp()
+    expect(second.length).toBe(first.length)
+    for (const m of second) expect(first.includes(m)).toBe(false)
+    expect(new Set(second.map(bufferOf))).toEqual(new Set([...plain, ...full]))
+    // No patch of the new world is drawn from a buffer that is not there.
+    for (const m of second) if (onGpu.size && !onGpu.has(bufferOf(m))) drawnFromFreed++
+    draw()
+    expect(drawnFromFreed).toBe(0)
+    expect(onGpu.size).toBe(2)
+    expect(uploads).toBe(4)
+
+    // Leaving the world: nothing of the kelp is left on the GPU or in the scene.
+    life.dispose()
+    expect(onGpu.size).toBe(0)
+    expect(scene.getObjectByName('seabed-kelp')).toBeUndefined()
+    expect(scene.getObjectByName('seabed-kelp-detail')).toBeUndefined()
+  })
 })
