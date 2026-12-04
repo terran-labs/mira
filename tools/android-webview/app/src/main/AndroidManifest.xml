@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- appCategory game: Android's Game Mode (and Samsung's Game Booster) treat the app as a game,
+         which lets the player choose its performance or battery profile; game_mode_config says
+         which profiles it supports. usesCleartextTraffic is for benchmark URLs on a reversed
+         local port (http://localhost:5197/); the bundled build itself talks wss to the room server. -->
+    <!-- The icon is the adaptive vector icon make-icon.ts generates from the web's brand mark. -->
+    <application android:label="Mira" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:appCategory="game"
+        android:usesCleartextTraffic="true" android:hardwareAccelerated="true">
+        <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
+        <activity android:name=".MainActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
