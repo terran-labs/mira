@@ -18,6 +18,7 @@ import { inviteAddress } from '../../src/ui/LobbyAddress'
 import { versionText } from '../../src/ui/LobbySettings'
 import { FEED_URL, VERSIONS_URL } from '../../src/ui/updates/feed'
 import { systemReportLines } from '../../src/core/diagnosticSystem'
+import { defineParam, params } from '../../shared/params'
 
 describe('which channel a host is', () => {
   it('is beta on beta.* and any workers.dev address, production everywhere else', () => {
@@ -86,6 +87,24 @@ describe('what a beta page shows and shares', () => {
     expect(systemReportLines(null).find(l => l.startsWith('Version:'))).toMatch(/\(beta\)$/)
     vi.stubGlobal('location', { hostname: 'mira.cc', href: 'https://mira.cc/' })
     expect(systemReportLines(null).find(l => l.startsWith('Version:'))).not.toMatch(/beta/)
+  })
+  it('reports current beta preview values and omits the section on production', () => {
+    vi.stubGlobal('location', { hostname: 'beta.mira.cc' })
+    const all = vi.spyOn(params, 'all').mockReturnValueOnce([])
+    try { expect(systemReportLines(null)).toContain('Beta previews: None') } finally { all.mockRestore() }
+
+    const count = defineParam<number>({ id: 'test.betaPreviewCount', label: 'Preview count', group: 'Test', scope: 'client', default: 2, betaDefault: 0 })
+    const toggle = defineParam<boolean>({ id: 'test.betaPreviewToggle', label: 'Preview toggle', group: 'Test', scope: 'client', default: true, betaDefault: false })
+    defineParam<boolean>({ id: 'test.regularToggle', label: 'Regular toggle', group: 'Test', scope: 'client', default: true })
+    params.set(count.def.id, 9)
+    params.set(toggle.def.id, true)
+    const previews = systemReportLines(null).find(line => line.startsWith('Beta previews:'))
+    expect(previews).toContain('Preview count = 9')
+    expect(previews).toContain('Preview toggle = On')
+    expect(previews).not.toContain('Regular toggle')
+
+    vi.stubGlobal('location', { hostname: 'mira.cc' })
+    expect(systemReportLines(null).some(line => line.startsWith('Beta previews:'))).toBe(false)
   })
   it('reads the Updates feed and version list from its own host, never production\'s', () => {
     expect(FEED_URL.startsWith('/')).toBe(true); expect(VERSIONS_URL.startsWith('/')).toBe(true)

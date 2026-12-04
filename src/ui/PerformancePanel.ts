@@ -13,6 +13,7 @@ import { FIELD_SWITCHES, isOn, linkOf, linkWithSwitches, onFieldSwitches, pendin
 import { deviceGates } from '../core/deviceGates'
 import { setLiveText } from './liveText'
 import { thermalText } from '../core/thermal'
+import { betaPreviewSummary } from '../core/diagnosticSystem'
 
 const number = (value: number | undefined, digits = 1) => value !== undefined && Number.isFinite(value) ? value.toFixed(digits) : 'Unavailable'
 /** Set hidden only when it differs (see showRecommendation). */
@@ -558,6 +559,8 @@ export class PerformancePanel {
       ['Memory (browser estimate)', environment.memoryGB === null ? 'Unavailable' : `${number(environment.memoryGB, 0)} GB`],
       ['Texture limit', environment.maxTextureSize === null ? 'Unavailable' : `${environment.maxTextureSize} px`],
     ]
+    const previews = betaPreviewSummary()
+    if (previews !== undefined) rows.push(['Beta previews', previews])
     for (const [index, label] of phases.entries()) {
       const ms = this.profiler?.latest(index)
       const available = ms !== undefined && Number.isFinite(ms)
