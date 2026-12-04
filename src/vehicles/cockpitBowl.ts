@@ -13,31 +13,40 @@
  * rim, which lies well under the horizon, so nothing crosses the sky or the scope. From
  * outside, and for every other player, the vehicle is unchanged.
  *
- * `vehicle.cockpitTreatment` picks it: 0 is the cockpit as shipped, the default, until the
- * owner chooses; 1 to 3 are three variants of this one direction.
+ * `vehicle.cockpitTreatment` picks it: 0 is the cockpit as shipped; 1 is the bowl, on in
+ * beta for the owner to judge (`betaDefault`); 2 is a lower, narrower bowl that takes about
+ * an eighth of the view where 1 takes a fifth.
  *
- *   1 Shallow   a shallow bowl with a hairline rail.
- *   2 Deep      a deeper bowl with a slightly fuller rail.
- *   3 Night     the shallow bowl; its teal line glows faintly after dark only.
- *
- * The bowl is opaque (nothing for the water's draw order). It is made when the vehicle is,
- * if a treatment is chosen then, so the vehicle's own warm-up builds its two materials under
- * the veil; chosen later in play it is made on the spot, which is for previewing only.
+ * The bowl is opaque (nothing for the water's draw order) and lit like anything else: no
+ * part of it glows. It is made as soon as its vehicle is, when a treatment is chosen then,
+ * and handed to the covered entry precompile (`cockpitBowlMeshes`, through Materialize's
+ * precompile list), so its materials are built under the veil and nothing is built when the
+ * driver first looks out from the seat. Chosen later in play it is made on the spot.
  */
 import * as THREE from 'three/webgpu'
 import { defineParam, params } from '../../shared/params'
 
 const G = { group: 'Vehicle looks', scope: 'client' as const }
-export const cockpitTreatment = defineParam({ ...G, id: 'vehicle.cockpitTreatment', label: 'Cockpit (preview): 0 shipped, 1 shallow bowl, 2 deep bowl, 3 shallow with a night line', default: 0, min: 0, max: 3, step: 1 })
+export const cockpitTreatment = defineParam({ ...G, id: 'vehicle.cockpitTreatment', label: 'Cockpit (preview): 0 shipped, 1 smooth bowl, 2 low narrow bowl', default: 0, betaDefault: 1, min: 0, max: 2, step: 1 })
 export const cockpitBowlDepth = defineParam({ ...G, id: 'cockpit.bowlDepth', label: 'Cockpit bowl depth (1 as designed)', default: 1, min: 0.4, max: 2, step: 0.05 })
 export const cockpitRail = defineParam({ ...G, id: 'cockpit.railThickness', label: 'Cockpit rail thickness (1 as designed)', default: 1, min: 0.3, max: 3, step: 0.05 })
-export const cockpitTint = defineParam({ ...G, id: 'cockpit.tint', label: 'Cockpit takes the vehicle\'s colour (0 grey, 1 all of it)', default: 0.4, min: 0, max: 1, step: 0.05 })
+export const cockpitTint = defineParam({ ...G, id: 'cockpit.tint', label: 'Cockpit takes the vehicle\'s colour (0 grey, 1 all of it)', default: 0.12, min: 0, max: 1, step: 0.01 })
 
-/** Each variant: how far the bowl's floor lies under its rim, the rail's radius, metres, and whether its line glows at night. */
-const VARIANTS = [null, { depth: 0.2, rail: 0.007, night: false }, { depth: 0.36, rail: 0.012, night: false }, { depth: 0.2, rail: 0.007, night: true }] as const
-/** The rim: this far out from the eye and this far below it, all the way round (21 degrees under the horizon). */
-const RIM_OUT = 0.82, RIM_DOWN = 0.315
-const TEAL = new THREE.Color(0x49e6ff), GREY = new THREE.Color(0x565b62)
+/**
+ * Each variant: the rim's distance out from the eye and below it, all the way round, how far
+ * the floor lies under the rim, and the rail's radius, metres. 1 has its rim 21 degrees under
+ * the horizon; 2 has it 31 degrees under, nearer in.
+ */
+const VARIANTS = [null, { out: 0.82, down: 0.315, depth: 0.2, rail: 0.007 }, { out: 0.58, down: 0.35, depth: 0.16, rail: 0.006 }] as const
+/** A warm neutral grey, which the vehicle's own colour only tints, and the teal the rail's line leans to. */
+const TEAL = new THREE.Color(0x49e6ff), GREY = new THREE.Color(0x6a6761)
+
+/** Every bowl that exists now, for the covered entry precompile. */
+const live = new Set<THREE.Group>()
+/** The meshes of every cockpit bowl, hidden or not: the covered precompile shows them for its draw so their materials are built unseen. */
+export function* cockpitBowlMeshes(): Iterable<THREE.Mesh> {
+  for (const group of live) for (const child of group.children) yield child as THREE.Mesh
+}
 
 /** A surface swept all the way round the driver: `section(v)` is (out from the eye, up) at `v` across it. One welded grid, smooth normals. */
 function ring(around: number, across: number, section: (v: number) => [number, number]): THREE.BufferGeometry {
@@ -59,9 +68,9 @@ function ring(around: number, across: number, section: (v: number) => [number, n
 
 /** The bowl, its rail and the rail's line for a variant, in the eye's frame (forward -Z, up +Y, metres). */
 export function cockpitBowlParts(variant: number, depthScale = 1, railScale = 1): { bowl: THREE.BufferGeometry; rail: THREE.BufferGeometry; line: THREE.BufferGeometry } | null {
-  const v = VARIANTS[Math.max(0, Math.min(3, Math.round(variant)))]
+  const v = VARIANTS[Math.max(0, Math.min(2, Math.round(variant)))]
   if (!v) return null
-  const depth = v.depth * depthScale, rail = v.rail * railScale, lip = 0.03
+  const depth = v.depth * depthScale, rail = v.rail * railScale, lip = 0.03, RIM_OUT = v.out, RIM_DOWN = v.down
   // From the floor under the driver out and up to the rim in one curve, then over a rounded
   // lip and down the outside a little, so the rim is never a thin edge.
   const bowl = ring(96, 28, (t) => {
@@ -81,20 +90,20 @@ export function cockpitBowlParts(variant: number, depthScale = 1, railScale = 1)
 export class CockpitBowl {
   private group: THREE.Group | null = null
   private key = ''
-  private night = false
   private readonly matte = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 })
-  private readonly lineMaterial = new THREE.MeshBasicMaterial()
+  /** The rail's line: the same matte surface in a lighter tone. Lit, so it is never brighter than the scene. */
+  private readonly lineMaterial = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 })
   /** What was hidden of the vehicle's own body, with how each was before. */
   private readonly hidden = new Map<THREE.Object3D, boolean>()
   private readonly eye = new THREE.Vector3()
 
   /**
-   * `vehicle` is the vehicle's object, `seat` the driver's eye on it, `tint` its body colour
-   * as it is now, and `exposure` the renderer's tone-mapping exposure (raised at night).
+   * `vehicle` is the vehicle's object, `seat` the driver's eye on it, and `tint` its body
+   * colour as it is now.
    */
   constructor(
     private readonly vehicle: THREE.Object3D, private readonly seat: THREE.Object3D,
-    private readonly tint: () => THREE.Color, private readonly exposure: () => number,
+    private readonly tint: () => THREE.Color,
   ) {
     // Made with the vehicle when a treatment is already chosen, so its warm-up builds it unseen.
     if (Math.round(cockpitTreatment.value) > 0) this.build()
@@ -110,15 +119,16 @@ export class CockpitBowl {
     const parts = cockpitBowlParts(variant, cockpitBowlDepth.value, cockpitRail.value)
     this.key = this.wanted()
     if (!parts) return
-    this.night = VARIANTS[variant]!.night
     const group = new THREE.Group()
     group.name = 'cockpit-bowl'
     for (const g of [parts.bowl, parts.rail]) { const mesh = new THREE.Mesh(g, this.matte); mesh.castShadow = false; mesh.receiveShadow = false; group.add(mesh) }
-    group.add(new THREE.Mesh(parts.line, this.lineMaterial))
+    const line = new THREE.Mesh(parts.line, this.lineMaterial); line.castShadow = false; line.receiveShadow = false; group.add(line)
     group.position.copy(this.seat.position)
     group.visible = false
     this.vehicle.add(group)
     this.group = group
+    live.add(group)
+    this.paint()
   }
 
   /** Call at the end of the vehicle's update, every drawn frame, with the game's camera and whether this player drives it. */
@@ -129,20 +139,22 @@ export class CockpitBowl {
     if (!riding) { this.restore(); return }
     if (this.key !== this.wanted()) this.build()
     if (!this.group) return
-    // One quiet colour: the vehicle's own, greyed and darkened. Matte, so it takes no highlight.
-    this.matte.color.copy(GREY).lerp(this.tint(), cockpitTint.value).multiplyScalar(0.5)
-    // The line is unlit, so the exposure the night raises would brighten it. It is held down
-    // against that: quieter after dark in the plain variants, steady in the night variant, where
-    // it is the one thing in the cockpit that shows at night.
-    const lift = Math.max(1, this.exposure())
-    this.lineMaterial.color.copy(TEAL).multiplyScalar(this.night ? 0.5 / lift : 0.5 / lift ** 1.5)
+    this.paint()
     // Every frame: a vehicle shows its own body again in its update, and its model can load late.
+    // Its lamps and their beams (the effects root) and any light stay: the driver still sees by them.
     for (const child of this.vehicle.children) {
-      if (child === this.group || child === this.seat || !child.visible) continue
+      if (child === this.group || child === this.seat || !child.visible || child.name === 'Vehicle effects' || (child as THREE.Light).isLight) continue
       if (!this.hidden.has(child)) this.hidden.set(child, true)
       child.visible = false
     }
     this.group.visible = true
+  }
+
+  /** One quiet neutral: warm grey with a hint of the vehicle's colour, mid-dark. Matte, so it takes no highlight and dims with the light. */
+  private paint(): void {
+    this.matte.color.copy(GREY).lerp(this.tint(), cockpitTint.value).multiplyScalar(0.42)
+    // The line: the same surface, lighter, leaning a little to the buggy's teal. Present by day, and no brighter than what lights it.
+    this.lineMaterial.color.copy(GREY).lerp(TEAL, 0.3).multiplyScalar(0.95)
   }
 
   private restore(): void {
@@ -154,6 +166,7 @@ export class CockpitBowl {
   private discard(): void {
     if (!this.group) return
     this.group.removeFromParent()
+    live.delete(this.group)
     this.group.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() })
     this.group = null
   }

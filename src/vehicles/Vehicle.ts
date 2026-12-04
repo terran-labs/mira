@@ -208,6 +208,9 @@ export abstract class Vehicle implements System {
     // whichever class that is: several show their own body again in theirs, and the bowl hides it.
     const update=this.update.bind(this)
     this.update=(dt:number,alpha:number)=>{update(dt,alpha);this.seatBowl()}
+    // Made as soon as the vehicle is (its seat is set by its own class, after this), so the
+    // covered entry precompile finds it and builds its materials before the veil lifts.
+    queueMicrotask(()=>{if(this.body.isValid())this.seatBowl()})
     // Gear leaves from the middle of the cockpit (weapons/cockpit.ts): just below the driver's
     // eye, read when fired so a seat set later in a subclass counts. No seat: the prefab's 0.95 m.
     setCockpit(this.body.handle,out=>this.ridePosition?out.copy(this.ridePosition.position).setY(this.ridePosition.position.y-COCKPIT_BELOW_EYE):out.set(0,.95-COCKPIT_BELOW_EYE,0))
@@ -563,13 +566,13 @@ export abstract class Vehicle implements System {
   /** The smooth cockpit the driver sees from the seat (#213), once the vehicle has a seat. Every vehicle, the same module. */
   private seatBowl():void{
     if(!this.ridePosition)return
-    this.bowl??=new CockpitBowl(this.object,this.ridePosition,()=>this.liveColors.body,()=>this.game.renderer?.toneMappingExposure??1)
+    // Only the vehicle this player drives has one: nobody else ever sees it.
+    if(!this.isLocal&&!this.bowl)return
+    this.bowl??=new CockpitBowl(this.object,this.ridePosition,()=>this.liveColors.body)
     this.bowl.update(this.game.camera,this.isLocal)
   }
 
   async prepareLooks(compile: (object: THREE.Object3D) => Promise<void>, level: number = graphicsLevel.value): Promise<void> {
-    // Made before the looks are compiled, so its materials are built here, unseen.
-    this.seatBowl()
     const hidden: THREE.Object3D[] = []
     // Each look at the current level's distances: near, the middle level (beyond paint distance so
     // plain paint compiles there too), then far.

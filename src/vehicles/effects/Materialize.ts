@@ -46,6 +46,7 @@
  * begin and 'materializeRelease' on release, with the vehicle's position and the hold time.
  * The position is a scratch vector reused for every cue: copy it if you keep it.
  */
+import { cockpitBowlMeshes } from '../cockpitBowl'
 import * as T from 'three/webgpu'
 import {wrapDistance} from '../../../shared/wrap'
 import {PAD_DECK_RADIUS} from '../../world/terrain/roadConstants'
@@ -297,6 +298,9 @@ export class Materialize implements System {
   *precompileMeshes(): Iterable<T.Mesh> {
     this.build()
     yield this.cloud.mesh
+    // The driver's cockpit bowl (vehicles/cockpitBowl.ts) is hidden until they look out from
+    // the seat: drawn here, covered, so that first look builds nothing.
+    yield* cockpitBowlMeshes()
     // Arrivals and departures use the same look pool and shader graph. A departure
     // reverses the live uniforms; overlapping holds can spend any slot in the pool.
     for(const look of this.looks){

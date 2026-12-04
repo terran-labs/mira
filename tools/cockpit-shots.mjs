@@ -139,6 +139,86 @@ try {
         console.log(`charge ${size} frames=${shots.length} errors=${errors.length}`)
         for (const e of errors.slice(0, 8)) console.log(`  ${e.slice(0, 300)}`)
         await page.close()
+      } else if (name === 'entry') {
+        // The narrow count: a real page load in each vehicle, entry preparation left to finish,
+        // then only the switch into the cockpit view and the bowl's first frames are counted.
+        // On a beta host the bowl is on by default; on any other it is off, which is the control.
+        const rows = []
+        for (const vehicle of vehicles) {
+          const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
+          const errors = []
+          page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
+          page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
+          await page.routeWebSocket(/\/ws/, socket => socket.close())
+          await page.goto(`${base}?autoplay=1&vehicle=${vehicle}&planet=archipelago&seed=1&gfx=4${webgl ? '&webgl=1' : ''}`)
+          await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
+          await page.evaluate(helpers)
+          await page.evaluate(() => { const s = window.mira; s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0); s.params.set('sun.dayLength', 0); s.params.set('sun.spatialScale', 0); s.params.set('sun.timeOfDay', 13); window.hideUi(); window.park(); s.game.input.external.brakes = true })
+          await ticks(page, 900)
+          const row = await page.evaluate(() => {
+            const s = window.mira, device = s.game.renderer.backend?.device, gl = s.game.renderer.backend?.gl
+            window.gpuBuilt = { modules: 0, pipelines: 0, programs: 0 }
+            if (device) for (const [fn, key] of [['createShaderModule', 'modules'], ['createRenderPipeline', 'pipelines'], ['createRenderPipelineAsync', 'pipelines']]) {
+              const original = device[fn].bind(device)
+              device[fn] = (...args) => { window.gpuBuilt[key]++; return original(...args) }
+            } else if (gl) { const original = gl.linkProgram.bind(gl); gl.linkProgram = (...args) => { window.gpuBuilt.programs++; return original(...args) } }
+            s.params.set('camera.mode', 1)
+            return { backend: device ? 'webgpu' : gl ? 'webgl2' : 'none', treatment: s.params.get('vehicle.cockpitTreatment')?.value }
+          })
+          await ticks(page, 180)
+          const after = await page.evaluate(() => {
+            const bowl = window.mira.game.scene.getObjectByName('cockpit-bowl')
+            return { ...window.gpuBuilt, bowlShown: !!bowl?.visible, bowlExists: !!bowl }
+          })
+          const path = `${out}/entry-${vehicle}-${size}${webgl ? '-webgl' : ''}.png`
+          await page.screenshot({ path })
+          rows.push({ vehicle, ...row, ...after })
+          console.log(`entry ${size} ${vehicle} ${JSON.stringify({ ...row, ...after })} errors=${errors.length}`)
+          for (const e of errors.slice(0, 5)) console.log(`  ${e.slice(0, 300)}`)
+          await page.close()
+        }
+        report[name] = { rows }
+      } else if (name === 'checks') {
+        // With the bowl on, from the buggy's seat: the lamps' beams at night, the Zorb, the
+        // wings, and the waterline (afloat, and under).
+        const { page, errors } = await open('buggy')
+        const snap = async (label) => { const path = `${out}/check-${size}-${label}.png`; await page.screenshot({ path }); shots.push(path) }
+        const state = () => page.evaluate(() => {
+          const s = window.mira, effects = s.player.object.getObjectByName('Vehicle effects'), bowl = s.game.scene.getObjectByName('cockpit-bowl')
+          const hiddenBody = s.player.object.children.filter(c => !c.visible && c !== bowl).length
+          return { bowlShown: !!bowl?.visible, effectsShown: !!effects?.visible, bodyPartsHidden: hiddenBody, zorb: !!s.player.zorb?.active, wings: !!s.player.wingsOpen }
+        })
+        await page.evaluate(() => window.lookAside(0))
+        await hour(page, 23); await ticks(page, 60); await snap('night-lamps')
+        console.log(`checks ${size} night-lamps ${JSON.stringify(await state())}`)
+        await hour(page, 13)
+        await page.keyboard.press('KeyX'); await ticks(page, 150); await snap('zorb')
+        console.log(`checks ${size} zorb ${JSON.stringify(await state())}`)
+        await page.keyboard.press('KeyX'); await ticks(page, 150)
+        // Wings: thrown into the air with them open.
+        await page.evaluate(() => { const s = window.mira, p = s.player.body.translation(); s.player.teleport(new s.game.camera.position.constructor(p.x, p.y + 60, p.z), 0); s.player.body.setLinvel({ x: 0, y: 0, z: -30 }, true); delete s.game.input.external.brakes })
+        await page.keyboard.down('Space'); await ticks(page, 90); await snap('wings')
+        console.log(`checks ${size} wings ${JSON.stringify(await state())}`)
+        await page.keyboard.up('Space')
+        // Water: set down on the sea, then held under it.
+        const sea = await page.evaluate(() => {
+          const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor, p = s.player.body.translation()
+          for (let r = 30; r < 1500; r += 10) for (let i = 0; i < 24; i++) {
+            const a = i / 24 * Math.PI * 2, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r
+            if (t.liquidKindAt?.(x, z) === 'water' && t.liquidHeightAt(x, z) - t.heightAt(x, z) > 8) { s.player.teleport(new V(x, t.liquidHeightAt(x, z) + 0.6, z), 0); s.game.input.external.brakes = true; window.seaAt = { x, z, y: t.liquidHeightAt(x, z) }; return window.seaAt }
+          }
+          return null
+        })
+        if (sea) {
+          await ticks(page, 150); await snap('water-afloat')
+          console.log(`checks ${size} water-afloat ${JSON.stringify(await state())}`)
+          await page.evaluate(() => { const s = window.mira, a = window.seaAt; s.player.teleport(new s.game.camera.position.constructor(a.x, a.y - 3, a.z), 0) })
+          await ticks(page, 25); await snap('water-under')
+          console.log(`checks ${size} water-under ${JSON.stringify(await state())}`)
+        } else console.log(`checks ${size}: no sea found`)
+        report[name] = { shots, errors: errors.slice(0, 8) }
+        for (const e of errors.slice(0, 8)) console.log(`  ${e.slice(0, 300)}`)
+        await page.close()
       } else if (name === 'survey') {
         for (const vehicle of vehicles) {
           const { page, errors } = await open(vehicle)
