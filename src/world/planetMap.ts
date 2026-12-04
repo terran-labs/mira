@@ -22,6 +22,8 @@ import { defaultTerrainSettings, KIND_VOLCANIC, type TerrainSettings } from './t
 export const MAP_RESOLUTION = 129
 
 export interface PlanetMap {
+  /** Primary arrival pad in the globe shader's body coordinates. */
+  site: [number, number, number]
   width: number
   height: number
   /** RGBA, row 0 is the north pole, column 0 is longitude -180. */
@@ -425,5 +427,8 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       out[o] = col[0]; out[o + 1] = col[1]; out[o + 2] = col[2]; out[o + 3] = Math.round(255 * (1 - clamp01(wet)))
     }
   }
-  return { width, height, data: out }
+  const pad = data.layout.spawns[0]
+  const lon = pad.x / perRadian, lat = -pad.z / perRadian
+  const site: PlanetMap['site'] = [Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)]
+  return { width, height, data: out, site }
 }

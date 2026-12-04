@@ -47,6 +47,8 @@
  * The position is a scratch vector reused for every cue: copy it if you keep it.
  */
 import * as T from 'three/webgpu'
+import {wrapDistance} from '../../../shared/wrap'
+import {PAD_DECK_RADIUS} from '../../world/terrain/roadConstants'
 import {float,mix,mx_fractal_noise_float,smoothstep,vec3} from 'three/tsl'
 import type {CoveredWarm,Game,System} from '../../core/Game'
 import {RAPIER} from '../../core/physics'
@@ -64,6 +66,8 @@ export type MaterializeCue='materializeStart'|'materializeRelease'|'materializeC
 export type MaterializeCueHandler=(cue:MaterializeCue,position:T.Vector3,holdSeconds:number,vehicle:Vehicle)=>void
 
 export interface MaterializeOptions {
+  /** The network already played this arrival's cue. */
+  silent?:boolean
   /** Seconds held in the air. Defaults to the 'Materialize hold' slider. */
   holdSeconds?:number
   /** Metres above the resting height. Defaults to the 'Materialize hover height' slider. */
@@ -108,6 +112,7 @@ interface Hold {
   /** Its volume, ground light, beam and silhouette, while one is free (see LOOKS). */
   look:ArrivalLook|null
   /** A departure (`depart`): the arrival in reverse, look only, ending with the vehicle gone. */
+  silent:boolean
   departing:boolean
   /** performance.now() at `begin`: every hold ends by wall-clock time too (see WALL_SLACK). */
   wallStart:number
@@ -287,6 +292,8 @@ export class Materialize implements System {
     for(const look of this.looks)look.addInstancedSilhouetteWarmup(geometry,stators)
   }
 
+  precompileVehicleMeshes(): Iterable<T.Mesh> { return this.precompileMeshes() }
+
   *precompileMeshes(): Iterable<T.Mesh> {
     this.build()
     yield this.cloud.mesh
@@ -339,9 +346,10 @@ export class Materialize implements System {
       hold.holds=false
     }
     if(!hold){
-      hold={vehicle,type:body.bodyType(),holds,point:new T.Vector3(),rotation:new T.Quaternion(),elapsed:0,seconds,done:[],owed:0,shown:0,linvel:new T.Vector3(),angvel:new T.Vector3(),look:null,departing:false,wallStart:0,motion:new T.Vector3(),last:new T.Vector3(NaN,NaN,NaN)}
+      hold={vehicle,type:body.bodyType(),holds,point:new T.Vector3(),rotation:new T.Quaternion(),elapsed:0,seconds,done:[],owed:0,shown:0,linvel:new T.Vector3(),angvel:new T.Vector3(),look:null,silent:false,departing:false,wallStart:0,motion:new T.Vector3(),last:new T.Vector3(NaN,NaN,NaN)}
       this.holds.push(hold)
     }
+    hold.silent=options.silent??false
     hold.elapsed=0;hold.seconds=seconds;hold.wallStart=now()
     hold.last.set(NaN,NaN,NaN)
     if(moving&&carry)hold.motion.copy(carry.linvel);else if(!carry)hold.motion.set(0,0,0)
@@ -425,10 +433,19 @@ export class Materialize implements System {
     // About two thirds of the slots alive at once, shared between holds.
     const rate=cloud.capacity*.65/CLOUD_LIFE/Math.max(1,this.holds.length)
     const arcs=Number(materializeArcs.value)
+    const pad=this.holds.length ? this.terrain.materializationPoint?.().position : undefined
+    let padGlow=0
     for(const hold of this.holds){
       hold.shown+=dt
       hold.owed+=rate*dt*Math.min(1,hold.shown/FADE_IN)
       const centre=hold.holds?hold.point:hold.vehicle.object.position
+      if(pad&&!hold.departing&&hold.seconds>0){
+        const size=this.terrain.wrapSize
+        const distance=size ? wrapDistance(centre.x,centre.z,pad.x,pad.z,size) : Math.hypot(centre.x-pad.x,centre.z-pad.z)
+        const edge=Math.min(FADE_IN,hold.seconds/2)
+        const fade=T.MathUtils.smoothstep(Math.min(hold.elapsed,hold.seconds-hold.elapsed),0,edge)
+        if(distance<=PAD_DECK_RADIUS)padGlow=Math.max(padGlow,fade)
+      }
       this.track(hold,centre,dt)
       inherited.copy(hold.motion)
       this.colorsOf(hold.vehicle)
@@ -439,6 +456,7 @@ export class Materialize implements System {
       if(arcs>0&&this.noise()<arcs*dt*30)this.arc(centre)
       if(hold.look){hold.look.centre.copy(centre);this.progress.set(hold.look,hold.seconds>0?Math.min(1,hold.elapsed/hold.seconds):1)}
     }
+    this.terrain.setPadArrivalGlow?.(padGlow)
     cloud.mesh.visible=this.clock<this.aliveUntil
     this.updateLooks(wallDt)
   }
@@ -478,6 +496,7 @@ export class Materialize implements System {
 
   dispose():void {
     for(let i=this.holds.length-1;i>=0;i--)this.release(this.holds[i],false)
+    this.terrain.setPadArrivalGlow?.(0)
     this.cloud.dispose()
     for(const look of this.looks){unregisterAcrossWater(look.object);look.dispose()}
     this.looks=[]
@@ -597,7 +616,7 @@ export class Materialize implements System {
   }
 
   private cue(kind:MaterializeCue,hold:Hold):void {
-    if(!this.onCue)return
+    if(hold.silent||!this.onCue)return
     const t=!hold.vehicle.detached&&this.alive(hold)?hold.vehicle.body.translation():hold.point
     this.onCue(kind,cuePoint.set(t.x,t.y,t.z),hold.seconds,hold.vehicle)
   }

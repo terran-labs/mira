@@ -526,10 +526,8 @@ async function main(): Promise<void> {
         presentation: () => shell.presentation,
       },
       // The sender owns the hold; snapshots carry its motion. This is cosmetic only.
-      onRemoteArrival: vehicle => {
-        const p = vehicle.body.translation()
-        terrain.arriveAtPad?.(p.x, p.z)
-      },
+      // Immediate replicas already have their arrival sound from the network.
+      onRemoteArrival: vehicle => { void materialize.begin(vehicle, { hold: false, silent: true }) },
       onRemoteVehicleChanged: vehicle => { void materialize.begin(vehicle, { hold: false }) },
       // A player or bot who leaves goes in the arrival cloud played in reverse.
       onRemoteVehicleLeaving: vehicle => materialize.depart(vehicle),
@@ -658,8 +656,6 @@ async function main(): Promise<void> {
     game.add(new ResumeSession({ game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room }, saved, network: connection, entrySearch: lobbyAddress.playURL().search }), 'Session resume')
   }
   shell.onWorldArrival = () => {
-    const p = slot.current.body.translation()
-    terrain.arriveAtPad?.(p.x, p.z)
     void materialize.begin(slot.current, { hold: false })
   }
   shell.onPlay = join

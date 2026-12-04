@@ -1,3 +1,4 @@
+import { Phase, phases, type FrameProfiler } from '../core/frameProfiler'
 import { longFrames } from '../core/longFrames'
 import { params } from '../../shared/params'
 import { fpsCap60, presetFor, QUALITY, type QualitySource, type QualityState } from '../core/quality'
@@ -7,7 +8,7 @@ import { SETTINGS_TITLE, type PropertyDef } from './inspector/model'
 import { createSwitch, type Switch } from './inspector/switch'
 import { resetButton, type ResetButton } from './resetControl'
 import { recordBlankFrames } from '../core/blankFrames'
-import { fpsMeter } from './FpsMeter'
+import { fpsMeter, meterSeries, traces } from './FpsMeter'
 import { FIELD_SWITCHES, isOn, linkOf, linkWithSwitches, onFieldSwitches, pendingReload, reloadWithSwitches, setFieldSwitch } from '../core/fieldSwitches'
 import { deviceGates } from '../core/deviceGates'
 import { setLiveText } from './liveText'
@@ -83,9 +84,19 @@ export class PerformancePanel {
   private readonly resolutionReset: ResetButton
   private readonly blankSwitch: Switch
   private readonly fpsSwitch: Switch
+  private readonly metricRows = new Map<string, { value: HTMLElement; control?: Switch; index: number }>()
+  private syncGraphSwitches(): void {
+    for (const { control, index } of this.metricRows.values()) {
+      if (!control) continue
+      control.element.hidden = !fpsMeter.value
+      control.set(!!(meterSeries.value & (1 << index)))
+    }
+  }
+  private panelObserver?: IntersectionObserver
+  private panelInView = false
   private blankCount: HTMLElement | null = null
 
-  constructor(parent: HTMLElement, private readonly openRail: () => void, quality?: QualitySource, private readonly inspector?: Inspector, noticeStack?: HTMLElement) {
+  constructor(parent: HTMLElement, private readonly openRail: () => void, quality?: QualitySource, private readonly inspector?: Inspector, noticeStack?: HTMLElement, private readonly profiler?: FrameProfiler) {
     const signal = this.abort.signal
     this.element.className = 'performance-card'
     this.element.innerHTML = `<div class="wi-level" role="group" aria-label="Quality level">
@@ -111,6 +122,13 @@ export class PerformancePanel {
       <button type="button" class="panel-action" data-performance="reload" hidden>Reload to recover</button></div></details>`
     this.select = this.element.querySelector('select')!
     this.diagnostics = this.element.querySelector('details')!
+    if (profiler && typeof IntersectionObserver !== 'undefined') {
+      this.panelObserver = new IntersectionObserver(([entry]) => {
+        this.panelInView = entry.isIntersecting
+        profiler.panel = this.panelInView && this.diagnostics.open
+      })
+      this.panelObserver.observe(this.element)
+    }
     this.recommendation.className = 'performance-recommendation liquid-glass'; this.recommendation.hidden = true
     this.recommendation.setAttribute('role', 'status')
     this.recommendation.innerHTML = `<p></p>
@@ -140,7 +158,7 @@ export class PerformancePanel {
     this.fpsSwitch = createSwitch('Frame rate meter', { className: 'wi-fps-meter', signal, onChange: on => params.set(fpsMeter.def.id, on) })
     this.fpsSwitch.set(!!fpsMeter.value)
     blankRow.before(this.fpsSwitch.element)
-    const offFps = params.onChange(id => { if (id === fpsMeter.def.id) this.fpsSwitch.set(!!fpsMeter.value) })
+    const offFps = params.onChange(id => { if (id === fpsMeter.def.id) this.fpsSwitch.set(!!fpsMeter.value); if (id === fpsMeter.def.id || id === meterSeries.def.id) this.syncGraphSwitches() })
     signal.addEventListener('abort', offFps, { once: true })
     this.blankCount = blankRow.querySelector<HTMLElement>('[data-performance=blank-count]')
     const offBlank = params.onChange(id => { if (id === recordBlankFrames.def.id) { this.blankSwitch.set(recordBlankFrames.value); this.renderBlankFrames() } })
@@ -165,7 +183,7 @@ export class PerformancePanel {
     this.element.querySelector('[data-quality=reset-all]')!.addEventListener('click', () => this.quality?.clearOverrides(), { signal })
     // Diagnostics sample only while their fold is open. The fold is the player's: whatever they
     // set, the source is told, even before its first snapshot has arrived.
-    this.diagnostics.addEventListener('toggle', () => { if (this.diagnostics.open) this.renderBlankFrames(); if (this.diagnostics.open !== (this.snapshot?.visible ?? false)) this.source?.setDiagnosticsVisible(this.diagnostics.open) }, { signal })
+    this.diagnostics.addEventListener('toggle', () => { if (this.profiler) this.profiler.panel = this.panelInView && this.diagnostics.open; if (this.diagnostics.open) this.renderBlankFrames(); if (this.diagnostics.open !== (this.snapshot?.visible ?? false)) this.source?.setDiagnosticsVisible(this.diagnostics.open) }, { signal })
     this.recommendation.querySelector('[data-performance=ignore]')!.addEventListener('click', () => this.source?.ignoreRecommendation(), { signal })
     this.recommendation.querySelector('[data-performance=lower]')!.addEventListener('click', () => this.source?.lowerRecommendedTier(), { signal })
     this.recommendation.querySelector('[data-performance=bots]')!.addEventListener('click', () => this.source?.fewerRecommendedBots?.(), { signal })
@@ -524,19 +542,54 @@ export class PerformancePanel {
           ? `${snapshot.bots.carried} / ${snapshot.bots.asked} (budget ${snapshot.bots.requested})`
           : `${snapshot.bots.carried} / ${snapshot.bots.requested}`
         : 'Simulated by the host'],
-      ['Draws / triangles', latest ? `${number(latest.drawCalls, 0)} / ${number(latest.triangles, 0)}` : 'Unavailable'],
+      ['Draws', number(latest?.drawCalls, 0)], ['Triangles', number(latest?.triangles, 0)],
       ['Stalls / frames', latest ? `${latest.stalls} / ${latest.frames}` : 'Unavailable'],
       ['Backend', environment.backend || 'Unavailable'], ['Graphics hardware', environment.adapter || 'Unavailable'],
       ['Memory (browser estimate)', environment.memoryGB === null ? 'Unavailable' : `${number(environment.memoryGB, 0)} GB`],
       ['Texture limit', environment.maxTextureSize === null ? 'Unavailable' : `${environment.maxTextureSize} px`],
     ]
-    const list = this.element.querySelector('dl')!; list.replaceChildren()
-    for (const [label, value] of rows) { const term = document.createElement('dt'), detail = document.createElement('dd'); term.textContent = label; detail.textContent = value; list.append(term, detail) }
+    for (const [index, label] of phases.entries()) {
+      const ms = this.profiler?.latest(index)
+      const available = ms !== undefined && Number.isFinite(ms)
+      rows.push([label, available ? `${number(ms, 2)} ms` :
+        index === Phase.GPU && !this.profiler?.gpuAvailable ? 'Use Render CPU submit' : 'Measuring'])
+      if (index === Phase.GPU && this.profiler) {
+        const passes = this.profiler.gpuPasses.subarray(0, this.profiler.passCount)
+        rows.push(['GPU pass times (ms)', Array.from(passes, ms => number(ms, 2)).join(' · ') || 'Unavailable'])
+      }
+    }
+    const list = this.element.querySelector('dl')!
+    for (const [label, reading] of rows) {
+      let row = this.metricRows.get(label)
+      if (!row) {
+        const term = document.createElement('dt'), detail = document.createElement('dd')
+        term.textContent = label
+        const value = document.createElement('span')
+        detail.append(value)
+        const index = traces.findIndex(t => t.row === label)
+        let control: Switch | undefined
+        if (index >= 0) {
+          const bit = 1 << index
+          control = createSwitch('', { word: false, signal: this.abort.signal,
+            onChange: on => params.set(meterSeries.def.id, on ? meterSeries.value | bit : meterSeries.value & ~bit) })
+          control.input.setAttribute('aria-label', `Plot ${traces[index].label}`)
+          control.element.hidden = !fpsMeter.value
+          control.set(!!(meterSeries.value & bit))
+          detail.append(control.element)
+        }
+        list.append(term, detail)
+        row = { value, control, index }
+        this.metricRows.set(label, row)
+      }
+      row.value.textContent = reading
+    }
     this.element.querySelector('.performance-recovery')!.textContent = [environment.fallbackReason ? `Fallback: ${environment.fallbackReason}` : '', environment.deviceLost ? `Renderer stopped: ${environment.deviceLost}` : ''].filter(Boolean).join(' ')
     this.element.querySelector<HTMLButtonElement>('[data-performance=reload]')!.hidden = !environment.deviceLost
   }
 
   dispose(): void {
+    this.panelObserver?.disconnect()
+    if (this.profiler) this.profiler.panel = false
     this.unsubscribe?.(); this.unsubscribe = undefined; this.source = undefined
     this.qualityUnsubscribe?.(); this.qualityUnsubscribe = undefined; this.quality = undefined
     this.recommendationSize?.disconnect(); this.abort.abort(); this.inspector?.removeCard(PerformancePanel.CARD); this.element.remove(); this.recommendation.remove()

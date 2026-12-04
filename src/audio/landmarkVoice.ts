@@ -1,0 +1,234 @@
+/**
+ * The landmark sings: a quiet sustained chord at the world's great landmark
+ * (src/world/terrain/MonumentSystem.ts), entirely synthesised. First heard faintly a few hundred
+ * metres out, it opens up, louder and brighter, as you come in, and it answers a player moving
+ * near or through it with a swell and a fluttering overtone shimmer, while its inlay light
+ * brightens with the same swell (src/world/terrain/landmarkResonance.ts).
+ *
+ * The chord: four tones in a biome's own interval set (LANDMARK_MODES), rooted a few semitones
+ * either side of the biome's own pitch and voiced by the landmark's seed, so each world's
+ * landmark has its own chord. Each tone is two sines a fraction of a hertz apart, so it beats
+ * slowly and never sits still, and the whole chord breathes in step with the inlay's existing
+ * slow breath (BREATH_RATE). No recordings, no audio files.
+ *
+ * Graph, built once when the audio context is unlocked by a gesture, driven only by AudioParam
+ * targets afterwards (nothing is rebuilt per frame; a new world retunes the oscillators):
+ *
+ *   4 tones x 2 sines -> tone weights -> lowpass -> body ---------------+- stereo pan -> output
+ *   3 overtone sines  -> weights ----------------------> shimmer -------+
+ *   flutter sine (4.3 Hz) -> depth -> shimmer.gain
+ *
+ * `output` is the World ambience bus, so that slider, the master volume, the mute and the
+ * underwater lowpass all apply. Silent when `world.monumentEffect` is 0, outside the game (the
+ * lobby), and when the landmark is out of range.
+ */
+import { BREATH_RATE, type LandmarkResonance } from '../world/terrain/landmarkResonance'
+import { unit } from './Engine'
+import { landmarkAnswer, landmarkRange, landmarkVolume } from './params'
+
+/**
+ * Each biome's chord, as ratios to its root, low to high (indices are `terrain.look`):
+ * 0 Volcanic dark minor tenth, 1 Desert open fourths, 2 Alpine add-nine, 3 Archipelago lydian,
+ * 4 Ice stacked fifths, 5 Obsidian minor seventh, 6 Badlands harmonic seventh, 7 Moon bare
+ * fifths and octaves, 8 Mire dorian sixth.
+ */
+export const LANDMARK_MODES: readonly (readonly [number, number, number, number])[] = [
+  [1, 3 / 2, 2, 12 / 5],
+  [1, 4 / 3, 2, 8 / 3],
+  [1, 3 / 2, 9 / 4, 3],
+  [1, 3 / 2, 15 / 8, 45 / 16],
+  [1, 3 / 2, 9 / 4, 27 / 8],
+  [1, 3 / 2, 12 / 5, 18 / 5],
+  [1, 2, 3, 7 / 2],
+  [1, 3 / 2, 2, 3],
+  [1, 3 / 2, 12 / 5, 10 / 3],
+]
+/** Each biome's own root (Hz): F2, A2, C3, D3, E3, F#2, G2, Bb2, E2. */
+const ROOTS = [87.31, 110, 130.81, 146.83, 164.81, 92.5, 98, 116.54, 82.41]
+/** Tone weights, low to high, and the shimmer's weights. */
+const WEIGHTS = [1, 0.7, 0.5, 0.38]
+const SHIMMER_WEIGHTS = [0.6, 0.45, 0.35]
+/** Peak of the summed tones is 1 with these per-sine gains. */
+const TONE_NORM = 1 / (2 * WEIGHTS.reduce((a, b) => a + b, 0))
+/** Level of the chord on the World ambience bus at the core, at rest, at volume 1. */
+const BASE = 0.15
+/** dB the chord is down at the edge of its range before the last fade. */
+const EDGE_DB = 22
+
+function hash(n: number): number {
+  let h = Math.imul((n | 0) + 0x9e3779b9, 0x45d9f3b)
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b)
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+
+export interface LandmarkChord {
+  /** The four tones (Hz), low to high as voiced. */
+  tones: number[]
+  /** Hz between each tone's two sines: the slow beat that keeps it alive. */
+  beats: number[]
+  /** The overtone shimmer (Hz). */
+  shimmer: number[]
+}
+
+/** The chord of a landmark of biome `kind` with seed `seed`. Always finite and audible. */
+export function landmarkChord(kind: number, seed: number): LandmarkChord {
+  const k = Number.isFinite(kind) ? Math.min(LANDMARK_MODES.length - 1, Math.max(0, Math.round(kind))) : 0
+  const s = Number.isFinite(seed) ? seed : 0
+  const shift = Math.floor(hash(s) * 5) - 2
+  const root = ROOTS[k] * 2 ** (shift / 12)
+  const tones = LANDMARK_MODES[k].map(r => root * r)
+  // Half the landmarks lift their second tone an octave: the same chord, voiced wider.
+  if (hash(s + 1) < 0.5) tones[1] *= 2
+  const beats = tones.map((_, i) => 0.12 + 0.3 * hash(s + 2 + i))
+  const shimmer = [tones[1] * 4, tones[2] * 4, tones[3] * 3]
+  return { tones, beats, shimmer }
+}
+
+/**
+ * Loudness 0..1 at `distance` metres for a chord heard from `range` metres: falling a steady
+ * EDGE_DB across the range (so it opens up evenly as you come in), with a last soft fade to
+ * silence over its outer third.
+ */
+export function landmarkLevel(distance: number, range: number): number {
+  const r = Math.max(1, Number.isFinite(range) ? range : 360)
+  const t = (Number.isFinite(distance) ? Math.max(0, distance) : Infinity) / r
+  if (!(t < 1)) return 0
+  const fade = Math.min(1, (1 - t) / 0.3)
+  return 10 ** (-EDGE_DB * t / 20) * fade * fade * (3 - 2 * fade)
+}
+
+export interface LandmarkMix {
+  /** The chord's gain. */
+  gain: number
+  /** Its lowpass cutoff, Hz: dull far away, open close in and when it answers. */
+  cutoff: number
+  /** The overtone shimmer's gain. */
+  shimmer: number
+  /** Stereo pan, -0.6..0.6, centred as you reach the core. */
+  pan: number
+}
+
+/**
+ * What the chord should do for the shared state, the listener at (lx, ly, lz) with right
+ * vector `right`, and the settings. Pure and always finite.
+ */
+export function landmarkMix(
+  s: LandmarkResonance,
+  lx: number, ly: number, lz: number,
+  right: { x: number; y: number; z: number },
+  enabled: boolean,
+  volume: number = landmarkVolume.value, range: number = landmarkRange.value, answer: number = landmarkAnswer.value,
+): LandmarkMix {
+  const effect = Number.isFinite(s.effect) ? Math.max(0, Math.min(2, s.effect)) : 0
+  if (!enabled || !s.active || !(effect > 0)) return { gain: 0, cutoff: 420, shimmer: 0, pan: 0 }
+  const dx = s.x - lx, dy = s.y - ly, dz = s.z - lz
+  const distance = Math.hypot(dx, dy, dz)
+  const open = landmarkLevel(distance, range)
+  const level = Math.max(0, Math.min(2, Number.isFinite(volume) ? volume : 0)) * Math.min(1, effect)
+  const sw = Math.min(1.5, unit(s.swell) * Math.max(0, Math.min(2, Number.isFinite(answer) ? answer : 0)) * effect)
+  const breath = 0.86 + 0.14 * Math.sin((Number.isFinite(s.clock) ? s.clock : 0) * BREATH_RATE)
+  const side = distance > 1e-3 ? (dx * right.x + dy * right.y + dz * right.z) / distance : 0
+  const pan = Math.max(-0.6, Math.min(0.6, 0.6 * (Number.isFinite(side) ? side : 0) * unit((distance - 4) / 26)))
+  return {
+    gain: BASE * level * open * breath * (1 + 0.9 * sw),
+    cutoff: 420 + 1400 * open ** 1.5 + 1600 * sw,
+    shimmer: BASE * 0.5 * level * open * sw ** 1.5,
+    pan,
+  }
+}
+
+export class LandmarkVoice {
+  private readonly nodes: AudioNode[] = []
+  private readonly sources: OscillatorNode[] = []
+  private readonly tones: OscillatorNode[] = []
+  private readonly sparkles: OscillatorNode[] = []
+  private readonly filter: BiquadFilterNode
+  private readonly body: GainNode
+  private readonly shimmer: GainNode
+  private readonly flutter: GainNode
+  private readonly pan: StereoPannerNode
+  private readonly right = { x: 1, y: 0, z: 0 }
+  private chordKey = ''
+  private disposed = false
+  /** The last mix, for diagnostics and the offline render. */
+  last: LandmarkMix = { gain: 0, cutoff: 420, shimmer: 0, pan: 0 }
+
+  constructor(private readonly context: BaseAudioContext, output: AudioNode) {
+    const own = <T extends AudioNode>(node: T): T => { this.nodes.push(node); return node }
+    const osc = (hz: number): OscillatorNode => {
+      const o = own(context.createOscillator()); o.type = 'sine'; o.frequency.value = hz
+      this.sources.push(o); return o
+    }
+    this.filter = own(context.createBiquadFilter()); this.filter.type = 'lowpass'; this.filter.Q.value = 0.5; this.filter.frequency.value = 420
+    this.body = own(context.createGain()); this.body.gain.value = 0
+    this.shimmer = own(context.createGain()); this.shimmer.gain.value = 0
+    this.flutter = own(context.createGain()); this.flutter.gain.value = 0
+    this.pan = own(context.createStereoPanner())
+    const chord = landmarkChord(0, 0)
+    for (let i = 0; i < 4; i++) {
+      const weight = own(context.createGain()); weight.gain.value = WEIGHTS[i] * TONE_NORM
+      for (let j = 0; j < 2; j++) { const o = osc(chord.tones[i]); o.connect(weight); this.tones.push(o) }
+      weight.connect(this.filter)
+    }
+    for (let i = 0; i < 3; i++) {
+      const weight = own(context.createGain()); weight.gain.value = SHIMMER_WEIGHTS[i] / 1.4
+      const o = osc(chord.shimmer[i]); o.connect(weight).connect(this.shimmer); this.sparkles.push(o)
+    }
+    const wobble = osc(4.3)
+    wobble.connect(this.flutter).connect(this.shimmer.gain)
+    this.filter.connect(this.body).connect(this.pan)
+    this.shimmer.connect(this.pan)
+    this.pan.connect(output)
+    this.tune(chord, true)
+    for (const o of this.sources) o.start()
+  }
+
+  get nodeCount(): number { return this.disposed ? 0 : this.nodes.length }
+
+  /** Retune to a chord: on a new world, never per frame. */
+  private tune(chord: LandmarkChord, now: boolean): void {
+    const t = this.context.currentTime
+    const set = (p: AudioParam, hz: number) => { if (now) p.value = hz; else p.setTargetAtTime(hz, t, 0.08) }
+    for (let i = 0; i < 4; i++) {
+      set(this.tones[i * 2].frequency, chord.tones[i] + chord.beats[i] / 2)
+      set(this.tones[i * 2 + 1].frequency, chord.tones[i] - chord.beats[i] / 2)
+    }
+    for (let i = 0; i < 3; i++) set(this.sparkles[i].frequency, chord.shimmer[i] * (1 + (i - 1) * 0.0015))
+  }
+
+  /**
+   * Once per rendered frame with the shared landmark state, the listener's world position and
+   * its rotation, and whether the game is in play (false in the lobby).
+   */
+  update(s: LandmarkResonance, position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number }, enabled: boolean): LandmarkMix {
+    if (this.disposed) return this.last
+    const key = `${s.kind}:${s.seed}`
+    if (s.active && key !== this.chordKey) {
+      // A first chord is set while silent; a later one glides, under a gain that is falling anyway.
+      this.tune(landmarkChord(s.kind, s.seed), this.chordKey === '')
+      this.chordKey = key
+    }
+    const q = rotation
+    this.right.x = 1 - 2 * (q.y * q.y + q.z * q.z)
+    this.right.y = 2 * (q.x * q.y + q.w * q.z)
+    this.right.z = 2 * (q.x * q.z - q.w * q.y)
+    const mix = landmarkMix(s, position.x, position.y, position.z, this.right, enabled)
+    const now = this.context.currentTime
+    this.body.gain.setTargetAtTime(mix.gain, now, 0.25)
+    this.filter.frequency.setTargetAtTime(mix.cutoff, now, 0.3)
+    this.shimmer.gain.setTargetAtTime(mix.shimmer, now, 0.2)
+    this.flutter.gain.setTargetAtTime(mix.shimmer * 0.35, now, 0.2)
+    this.pan.pan.setTargetAtTime(mix.pan, now, 0.3)
+    this.last = mix
+    return mix
+  }
+
+  /** Stop and release every node. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    for (const o of this.sources) { try { o.stop() } catch { /* never started */ } }
+    for (const node of this.nodes) node.disconnect()
+    this.nodes.length = 0
+  }
+}

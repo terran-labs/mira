@@ -29,6 +29,8 @@ import type { Vehicle } from '../vehicles/Vehicle'
 import { Score, scoreReportLine, scoreSeed, type MatchMood } from './score/Score'
 import { applySubmerge } from './score/ScoreSynth'
 import { WeatherWind } from './weatherWind'
+import { LandmarkVoice } from './landmarkVoice'
+import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, playOnSilent } from './params'
@@ -91,6 +93,8 @@ export class GameAudio implements System {
   private remoteBus?: GainNode
   private world?: WorldAudio
   private weatherWind?: WeatherWind
+  /** The landmark's chord (landmarkVoice.ts). */
+  private landmark?: LandmarkVoice
   private score?: Score
   /** Lowpass on the whole mix, closed while the camera is under a liquid surface. */
   private submerge?: BiquadFilterNode
@@ -121,7 +125,6 @@ export class GameAudio implements System {
   private nextSpatial = 0
   private lavaNear = 0
   private waterfallNear = 0
-  private monumentNear = 0
   private match: MatchMood | null = null
   private readonly voices = new Set<AudioBufferSourceNode>()
   /** Taps the final output so a check can prove the mix is audible. Never read during play. */
@@ -316,6 +319,7 @@ export class GameAudio implements System {
     this.engine = new Engine(context, this.worldOut)
     this.world = new WorldAudio(context, this.worldBus, this.engine.noise)
     this.weatherWind = new WeatherWind(context, this.worldOut)
+    this.landmark = new LandmarkVoice(context, this.worldBus)
     this.unlockCost.voices = lap()
   }
   /** Release every node of the mix. The context itself is closed by the caller. */
@@ -325,7 +329,7 @@ export class GameAudio implements System {
     for(const stop of [...this.cueStops])stop()
     this.scrapes.clear();this.contacts.reset()
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
-    this.remote.clear();this.events.clear();this.world?.dispose();this.weatherWind?.dispose();this.weatherWind=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
+    this.remote.clear();this.events.clear();this.world?.dispose();this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
     for(const bus of [this.master,this.worldOut,this.music,this.effects,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
@@ -671,7 +675,7 @@ export class GameAudio implements System {
   }
   /** The music line of Copy diagnostics. */
   get musicReportLine(): string { return scoreReportLine(this.score) }
-  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size}}
+  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size}}
   private readVehicle(v:Vehicle):MotionAudio {
     const velocity=v.body.linvel(),p=v.object.position,ground=this.terrain?.heightAt(p.x,p.z)??p.y
     const wheels=(v.getWheelEffects?.()??[]).filter(w=>w.grounded),slip=Math.max(0,...wheels.map(w=>w.slip))
@@ -777,14 +781,14 @@ export class GameAudio implements System {
       for(const v of nearest)if(!this.remote.has(v)){const panner=this.context.createPanner();panner.panningModel='HRTF';panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise)})}
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
       this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0
-      this.monumentNear=this.terrain?.monumentProximity?.(this.position)??0
     }
     // A bot or remote vehicle can be removed between the throttled nearest-list refreshes.
     // Reading a removed Rapier body corrupts the physics world, so drop its voice first.
     for(const [v,voice] of this.remote)if(!alive(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
     for(const [v,voice] of this.remote){const p=v.object.position;voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z;voice.engine.update(this.readVehicle(v),this.enabled);this.vehicleEvents(v)}
     const archDraft=this.enabled&&this.local&&alive(this.local)?(this.terrain?.archDraftIntensity?.(this.local.body.translation(),this.local.body.linvel())??0):0
-    this.world!.update(this.lavaNear,this.enabled,{waterfall:this.waterfallNear,monument:this.monumentNear,archDraft})
+    this.world!.update(this.lavaNear,this.enabled,{waterfall:this.waterfallNear,archDraft})
+    this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled)
     const m=this.motion,submerged=this.submersion()
     if(this.senseFrame++%10===0)this.sense()
     const wind=this.weatherWind!.update(this.position,this.rotation,this.context.currentTime,this.enabled&&submerged<=0)

@@ -88,6 +88,23 @@ it('opens play at the overall deadline and prevents a late system from drawing',
   expect(startupReportLines().join('\n')).toMatch(/Entry warm-up timed out/)
 })
 
+it('prepares the entry preset again before revealing a manual return to an unfinished fleet', async () => {
+  vi.useFakeTimers()
+  const level = 2
+  const game = Object.assign(Object.create(Game.prototype), {
+    renderer: {},
+    quality: { governor: { level }, getQualityState: () => ({ level, overrides: {}, rung: 0 }) },
+    warmEntry: () => new Promise<void>(() => {}),
+  })
+  const entry = game.precompile()
+  await vi.runAllTimersAsync()
+  await entry
+  expect(game.manualQualityReady(level)).toBe(false)
+  game.warmEntry = async () => {}
+  await game.precompile()
+  expect(game.manualQualityReady(level)).toBe(true)
+})
+
 it('ends covered entry and reports one loss when its pending pipelines reject', async () => {
   const reload = vi.fn(), errors = vi.spyOn(console, 'error').mockImplementation(() => {})
   const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})

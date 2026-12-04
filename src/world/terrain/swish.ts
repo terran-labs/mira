@@ -2,7 +2,7 @@
  * Tracks through the grass: where wheels, treads and a rolling Zorb have pushed plants over.
  *
  * Unlike a hovercraft's downwash (the fluttering benders in groundcover.ts), something that
- * touches the ground pushes plants aside and down as it passes, leaves them lying in its
+ * touches the ground pushes plants away from itself and down as it passes, leaves them lying in its
  * track, and they stand back up slowly over a few seconds without wobbling. That needs a
  * memory of where it has been, so this is a small map of the ground round the camera: one
  * cell every SWISH_CELL metres, SWISH_N across, holding how bent each cell is and which way.
@@ -23,6 +23,8 @@ import { defineParam } from '../../../shared/params'
 /** Cells across the map, and metres per cell: 48 m square, the camera at its centre. */
 export const SWISH_N = 96
 export const SWISH_CELL = 0.5
+/** Metres from a footprint's centre at which a plant is pushed fully away from it; nearer, less surely. */
+const AWAY_FULL = 0.4
 /** Seconds a track stays fully bent before it starts to rise. */
 const HOLD = 0.5
 
@@ -141,15 +143,21 @@ export class SwishField {
 
   /**
    * Press one footprint in, swept from where it was last frame to where it is now, so a
-   * fast vehicle leaves a continuous track. Plants are pushed along the way it travels and
-   * out to the sides, more to the side the nearer the footprint's edge they stand.
+   * fast vehicle leaves a continuous track. Every plant it touches is pushed away from the
+   * vehicle: straight out from the footprint's centre to the plant, as a hovering vehicle's
+   * wash and the sea plants already are. A plant ahead is pushed forward, one beside it out
+   * to the side, and one it has just passed over is left pointing back, away from the
+   * departing vehicle. A cell keeps the direction of its last firm contact while it rises.
+   *
+   * The direction no longer depends on which way the vehicle moved this frame, so the drawn
+   * position stepping back a few centimetres on the first frame after a pause cannot lay a
+   * whole footprint the wrong way, as it did when the track was laid along the travel.
    */
   private stamp(p: Footprint, top: number, dt: number): boolean {
     const mx = p.x - p.px, mz = p.z - p.pz, moved = Math.hypot(mx, mz)
     // Teleports and respawns are not drives: press only where it is now. Anything a vehicle
     // could cover in the frame (80 m/s, plus slack) is a drive, however slow the frame.
     const sweep = moved < 2 + 80 * Math.max(dt, 1 / 60)
-    const tx = sweep && moved > 1e-3 ? mx / moved : 0, tz = sweep && moved > 1e-3 ? mz / moved : 0
     const steps = sweep ? Math.min(128, Math.max(1, Math.ceil(moved / SWISH_CELL))) : 1
     const r = p.halfWidth, reach = Math.max(0, p.halfLength - r)
     let hit = false
@@ -169,15 +177,14 @@ export class SwishField {
         const a = smooth(r, r * 0.5, d) * p.w
         if (a <= 0) continue
         const k = mod(j, SWISH_N) * SWISH_N + mod(i, SWISH_N), want = a * top
-        if (want <= this.bend[k]) continue
+        // A later point of the same sweep that presses as hard takes the cell over, so what
+        // is left is where the vehicle was when it last pressed it, however fast it went.
+        if (want < this.bend[k]) continue
         this.bend[k] = want
-        // Along the travel under the body, out to the side toward its edge: only the offset
-        // across the heading counts, so plants at the nose and tail are not pushed back.
-        const across = lx * -p.fz + lz * p.fx, ax2 = -p.fz * across, az2 = p.fx * across, out = Math.min(1, Math.abs(across) / r)
-        const side = Math.abs(across) > 1e-3 ? out / Math.abs(across) : 0
-        let px = tx * 0.75 * (1 - 0.5 * out) + ax2 * side, pz = tz * 0.75 * (1 - 0.5 * out) + az2 * side
-        const n = Math.hypot(px, pz)
-        if (n > 1) { px /= n; pz /= n }
+        // Away from the vehicle: from the footprint's centre to the cell. Shortened right at
+        // the centre, where there is no telling which way; the shader lets those fall downwind.
+        const ox = x - cx, oz = z - cz, off = Math.hypot(ox, oz), far = off > 1e-4 ? Math.min(1, off / AWAY_FULL) / off : 0
+        const px = ox * far, pz = oz * far
         const e = this.data, o = k * 4
         e[o] = Math.round(128 + px * 127); e[o + 1] = Math.round(128 + pz * 127)
         e[o + 2] = Math.round(Math.min(want, top) / top * 255)

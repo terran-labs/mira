@@ -10,6 +10,8 @@
  * - the Updates notice leaving beta for production (root-relative feed).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { worldName } from '../../src/world/worldName'
 import { channelOf } from '../../shared/channel'
 import worker, { forgetOwnVersion } from '../../server/worker'
 import { inviteAddress } from '../../src/ui/LobbyAddress'
@@ -42,6 +44,7 @@ beforeEach(() => forgetOwnVersion())
 describe('the Worker by hostname', () => {
   it('on beta: robots.txt disallows everything, and pages say noindex and share this host', async () => {
     for (const origin of ['https://beta.mira.cc', 'https://syn3h-staging.example.workers.dev']) {
+      expect((await get(origin + '/sitemap.xml')).status).toBe(404)
       const robots = await get(origin + '/robots.txt')
       expect(robots.status).toBe(200); expect(await robots.text()).toBe('User-agent: *\nDisallow: /\n')
       const page = await get(origin + '/')
@@ -61,8 +64,10 @@ describe('the Worker by hostname', () => {
     expect(page.headers.get('x-robots-tag')).toBeNull()
     expect(await page.text()).toBe(PAGE)
     expect(page.headers.get('etag')).toBe('"page"')
-    // No robots.txt of the Worker's own: production's is whatever the assets serve.
-    expect((await get('https://mira.cc/robots.txt')).status).toBe(404)
+    expect(await (await get('https://mira.cc/robots.txt')).text()).toBe('User-agent: *\nAllow: /\nSitemap: https://mira.cc/sitemap.xml\n')
+    const sitemap = await get('https://mira.cc/sitemap.xml')
+    expect(sitemap.headers.get('content-type')).toContain('application/xml')
+    expect(await sitemap.text()).toContain('<loc>https://mira.cc/</loc>')
     expect(await (await get('https://mira.cc/?v=1.2.3')).text()).toContain('https://mira.cc/?v=26.11.2500')
   })
 })
@@ -87,3 +92,39 @@ describe('what a beta page shows and shares', () => {
   })
 })
 afterEach(() => vi.unstubAllGlobals())
+
+it('serves each policy without scripts and keeps beta policy pages out of search', async () => {
+  for (const host of ['mira.cc', 'beta.mira.cc', 'test.example.workers.dev']) {
+    for (const path of ['privacy', 'terms', 'conduct']) {
+      for (const suffix of ['', '/']) {
+        const res = await get(`https://${host}/${path}${suffix}`)
+        expect(res.status).toBe(200)
+        expect(res.headers.get('x-robots-tag')).toBe(host === 'mira.cc' ? null : 'noindex')
+        const html = await res.text()
+        expect(html).toContain('href="mailto:hi@terranlabs.com"')
+        expect(html).not.toContain('<script')
+      }
+    }
+  }
+})
+
+it('unfurls gameplay and the invited world without changing the document sent to players', async () => {
+  const original = readFileSync('index.html', 'utf8')
+  const assets = { fetch: async () => new Response(original, { headers: { 'content-type': 'text/html' } }) }
+  const rooms = { idFromName: (name: string) => name, get: () => ({
+    fetch: async () => Response.json({ recipe: 'archipelago', name: 'Test world' }),
+  }) }
+  for (const origin of ['https://mira.cc', 'https://beta.mira.cc']) {
+    const preview = async (query: string) => (await worker.fetch(new Request(origin + '/' + query, {
+      headers: { 'user-agent': 'Discordbot' },
+    }), { ASSETS: assets, ROOMS: rooms } as never)).text()
+    expect(await preview('')).toContain(origin + '/welcome/jet-formation-clean-1280.webp')
+    const live = await preview('?room=friends')
+    expect(live).toContain('Test world | Mira')
+    expect(live).toContain(origin + '/welcome/lagoon-splash-1280.webp')
+    const encoded = await preview('?world=volcanic.17~world.nameSeed=4')
+    expect(encoded).toContain(worldName(4, 17) + ' | Mira')
+    expect(encoded).toContain(origin + '/welcome/lava-splash-anim-1280.webp')
+  }
+  expect(await (await worker.fetch(new Request('https://mira.cc/?room=friends'), { ASSETS: assets } as never)).text()).toBe(original)
+})

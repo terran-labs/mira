@@ -14,8 +14,9 @@ import type {Terrain} from '../../world/Terrain'
 import type {TileShiftEvent,Vehicle,VehicleObjectEvents} from '../Vehicle'
 import {ParticleBatch} from './ParticleBatch'
 import {RibbonBatch} from './RibbonBatch'
-import {dustSprite,fireBodyValue,fireSprite,glowSprite,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
-import {contactFire,contactSparks,flameBody,flameHeight} from '../../fx/params'
+import {dustSprite,fireBodyValue,glowSprite,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
+import {contactFire,contactGasDrift,contactGasLife,contactGasLight,contactGasSize,contactSparks,flameBody,flameHeight,fleckLife,fleckSize,fleckThrow,fleckWind} from '../../fx/params'
+import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
 import {DEFAULT_TREAD,DUSTS,TREADS} from './treads'
 import {groundColour,markRatio,surfaceTone} from './groundTone'
 import {MARK_END_FADE,tyreMarkFadeIn,tyreMarkLife,tyreMarkSoftness,tyreMarkStrength} from './markParams'
@@ -42,15 +43,26 @@ export const trailFadeIn=defineParam<number>({id:'fx.trailFadeIn',label:'Wingtip
 
 const greenPlasma=plasmaSprite(false),redPlasma=plasmaSprite(true)
 /**
- * Fire where a vehicle touches lava (issue 160). Three batches, each a share of the level's
- * particle budget with a floor so the safe level still burns: flames (buoyant, slowed by the
- * air, drawn as light plus cover), embers (slow, wandering upward) and crust sparks (thrown
- * hard, falling, drawn as streaks along their flight).
+ * What a vehicle raises where it touches lava (issues 160 and 263). Three batches, each a share
+ * of the level's particle budget with a floor so the safe level still shows them:
+ *
+ *  - Gas: a few wide, faint wisps lying on the lava round the hull, the surface gases' own look
+ *    (fx/contactWisp.ts). They do not rise. Until issue 263 this was a ring of nearly solid
+ *    flames flying up the bodywork, with the largest share of the budget.
+ *  - Flecks: small bright drops of lava thrown up where the vehicle breaks the surface, falling
+ *    back, drawn as short streaks along their flight and born into the wind. The main event,
+ *    with the largest share: the owner asked for fewer flames and more of these.
+ *  - Embers: slow, wandering upward on the heat.
+ *
+ * The three shares sum to the 0.25 of the budget they always had. Capacities by level (Minimal,
+ * Low, Medium, High, Ultra, Cinematic): gas 32, 38, 38, 64, 96, 192; flecks 36, 144, 144, 240,
+ * 360, 720; embers 24, 57, 57, 96, 144, 288. Motion numbers are literals in each batch's shader,
+ * built once with the batch.
  */
-const FIRE_SHARE=.14,EMBER_SHARE=.05,SPARK_SHARE=.06
-const FLAME_MOTION={lift:2.1,drag:1.7,aspect:1.7,fire:true} as const
+const FIRE_SHARE=.04,EMBER_SHARE=.06,SPARK_SHARE=.15
+const FLAME_MOTION={drag:1.2,fire:true} as const
 const EMBER_MOTION={lift:.9,drag:.7,wander:.55,streak:.05,fire:true} as const
-const SPARK_MOTION={lift:-8.5,drag:.35,streak:.1,aspect:1,fire:true} as const
+const SPARK_MOTION={lift:-6,drag:.5,streak:.06,aspect:1,fire:true} as const
 /**
  * How far below its origin each kind reaches (wheels, skirt, the wash under a hovering craft),
  * and its half width and half length, metres. A vehicle floats on lava, so most of the time it
@@ -206,11 +218,11 @@ class EffectWorld implements System {
     this.sparks = batch(this.sparks, Math.max(2, Math.floor(budget * .05)), greenPlasma, true)
     this.redSparks = batch(this.redSparks, Math.max(2, Math.floor(budget * .05)), redPlasma, true)
     const all = qualityBudget().particles
-    this.fire = batch(this.fire, Math.max(64, Math.floor(all * FIRE_SHARE)), fireSprite, true, FLAME_MOTION)
+    this.fire = batch(this.fire, Math.max(32, Math.floor(all * FIRE_SHARE)), contactWispSprite, true, FLAME_MOTION)
     this.embers = batch(this.embers, Math.max(24, Math.floor(all * EMBER_SHARE)), sparkSprite, true, EMBER_MOTION)
     this.crustSparks = batch(this.crustSparks, Math.max(32, Math.floor(all * SPARK_SHARE)), sparkSprite, true, SPARK_MOTION)
-    // Flames and embers lean with the wind; sparks are too heavy and too brief to.
-    this.fire.windShare=EXHAUST_WIND;this.fire.drift=windDrift;this.embers.windShare=DUST_WIND;this.embers.drift=windDrift
+    // Gas and embers lean with the wind, and flecks are carried off by it (lava.fleckWind, set each frame).
+    this.fire.windShare=EXHAUST_WIND;this.fire.drift=windDrift;this.embers.windShare=DUST_WIND;this.embers.drift=windDrift;this.crustSparks.drift=windDrift
     // Dust and exhaust lean downwind with the weather; weapon sparks are too brief to. Tyre
     // marks are on the ground and take none.
     this.dust.windShare=DUST_WIND;this.dust.drift=windDrift;this.energy.windShare=EXHAUST_WIND;this.energy.drift=windDrift
@@ -235,7 +247,7 @@ class EffectWorld implements System {
     this.coneFrame=-1
     if(this.level!==graphicsLevel.value)this.rebudget()
     const clock=this.clock;this.dust.clock.value=clock;this.energy.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
-    this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;fireBodyValue.value=flameBody.value
+    this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;this.crustSparks.windShare=fleckWind.value;fireBodyValue.value=flameBody.value
     this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value
     this.marks.expire();this.trails.expire()
     for(const e of this.vehicles.values())e.update(dt)
@@ -639,21 +651,22 @@ class VehicleEffects {
     }else this.stopTrails()
   }
   /**
-   * Fire where this vehicle touches lava (issue 160: the owner found the old contact flames, a
-   * ring of identical cones standing round the hull, unacceptably poor). Everything here follows
-   * what the vehicle is doing:
+   * What this vehicle raises where it touches lava (issue 160, reworked for issue 263 after the
+   * owner called the flames round a submerged vehicle comically terrible and asked for fewer
+   * flames and more of the splashing, glowing flecks). Everything follows what the vehicle does:
    *
-   *  - Flames are born on the lava's surface at the wheels in it (a buggy) or round the rim of
-   *    the hull, more of them and hotter the faster it moves and the deeper it sits. They keep a
-   *    share of the vehicle's velocity, so at speed they lay back into a wake of fire behind it,
-   *    and at rest they stand and lick up the sides.
-   *  - The first touch throws a burst sized by the speed of the impact: a ring of flame and a
-   *    spray of crust sparks.
-   *  - Crust sparks fly from the leading edge while it ploughs, embers drift up from the wake,
-   *    and a little dark smoke rises off the burn.
+   *  - Gas: a few faint wisps born on the lava's surface at the wheels in it (a buggy) or round
+   *    the rim of the hull. They lie where they were born, creeping outward, and fade; none flies
+   *    up the bodywork. A moving vehicle leaves a few more behind it.
+   *  - Flecks of lava fly from where the vehicle breaks the surface: two a second at rest, a
+   *    hundred and fifty at a hard drive, thrown harder the faster it goes and carried by the wind.
+   *    They cool from yellow white to dull red as they fly (sprites.ts sparkSprite).
+   *  - The first touch throws a burst of flecks sized by the speed of the impact.
+   *  - Embers drift up from the wake, and a little dark smoke rises off a moving vehicle.
    *
-   * Cosmetic only: it reads the pose and writes particles. Amounts are lava.contactFire and
-   * lava.contactSparks; the shapes and colours are sprites.ts (fireSprite, sparkSprite).
+   * Cosmetic only: it reads the pose and writes particles. Amounts are lava.contactFire (gas)
+   * and lava.contactSparks (flecks and embers); the rest of the lava.contactGas and lava.fleck
+   * settings shape them.
    */
   private lavaFire(dt:number,raw:{x:number;y:number;z:number},speed:number){
     const v=this.vehicle,w=this.world,p=v.object.position
@@ -670,8 +683,6 @@ class VehicleEffects {
     const halfW=zorb||hull[1]*this.size,halfL=zorb||hull[2]*this.size
     const level=Number(graphicsLevel.value),rateScale=level===0?.3:level===1?.55:1
     const tall=flameHeight.value
-    // 0 at rest, 1 at about 14 m/s, 2 flat out: how violent the contact is.
-    const energy=clamp(speed/14,0,2)
     fireForward.set(0,0,-1).applyQuaternion(v.object.quaternion);fireForward.y=0
     if(fireForward.lengthSq()<1e-4)fireForward.set(0,0,-1);fireForward.normalize()
     fireRight.set(-fireForward.z,0,fireForward.x)
@@ -694,46 +705,51 @@ class VehicleEffects {
       }
       return surfaceAt(rim(out,lead))
     }
-    const flame=(lead:number,push:number,burst:number)=>{
+    // How hard the vehicle is going through the lava for flecks: lava is thick, so 7 m/s is a hard drive.
+    const churn=clamp(speed/7,0,2)
+    const gasWidth=contactGasSize.value,gasLife=contactGasLife.value,gasLight=contactGasLight.value,creep=contactGasDrift.value
+    const gas=(lead:number,push:number)=>{
       place(fireAt,lead)
-      const n=w.noise(),carry=.22+w.noise()*.2
-      velocity.set(raw.x*carry+fireOut.x*(push+w.noise()*push),(.45+n*1.1+energy*.7+burst)*tall,raw.z*carry+fireOut.z*(push+w.noise()*push))
-      // Hotter and brighter the harder the contact; a slow wallow burns orange.
-      const heat=.7+.3*Math.min(1,energy)+burst*.06+(w.noise()-.5)*.2
-      fireTint.copy(FIRE_WHITE).multiplyScalar(heat)
-      // Mostly small licks with now and then a big tongue, so the fire has a range of scales.
-      const big=w.noise(),size=(.38+big*big*big*1.1)*(.85+depth*.35+energy*.25)*(zorb?1.2:1)
-      // The quad stands on the surface: its centre starts a little under half its height up.
-      fireAt.y+=size*.4*tall
-      w.fire.emit(fireAt,velocity,(.5+n*.5)*(1.15-energy*.15),size,.45+energy*.5,fireTint)
+      // It stays on the surface where it was born: a little of the vehicle's motion, a slow creep outward, no rise.
+      const carry=.06+w.noise()*.08,out=(creep+push)*(.4+w.noise()*.9)
+      velocity.set(raw.x*carry+fireOut.x*out,0,raw.z*carry+fireOut.z*out)
+      // Mostly modest with now and then a wide one, as the wisps over open lava vary.
+      const big=w.noise(),quad=wispQuad(gasWidth*(.7+big*big*.9)*(zorb?1.2:1))
+      // The wisp's root sits just under the surface, so the swell never shows a gap beneath it.
+      fireAt.y+=wispCentre(quad)-.06
+      fireTint.copy(FIRE_WHITE).multiplyScalar(gasLight*(.75+w.noise()*.5))
+      w.fire.emit(fireAt,velocity,gasLife*(.75+w.noise()*.6),quad,0,fireTint)
     }
+    const hurl=fleckThrow.value,fleck=fleckSize.value,glow=fleckLife.value
     const spark=(lead:number,throwUp:number,throwOut:number)=>{
       place(fireAt,lead)
-      velocity.set(raw.x*.45+fireOut.x*throwOut*(.4+w.noise()),throwUp*(.45+w.noise()*.75),raw.z*.45+fireOut.z*throwOut*(.4+w.noise()))
-      w.crustSparks.emit(fireAt,velocity,.6+w.noise()*.9,.05+w.noise()*.07,0,FIRE_WHITE)
+      velocity.set(raw.x*.45+fireOut.x*throwOut*hurl*(.4+w.noise()),throwUp*hurl*(.45+w.noise()*.75),raw.z*.45+fireOut.z*throwOut*hurl*(.4+w.noise()))
+      w.crustSparks.emit(fireAt,velocity,(.7+w.noise()*1.1)*glow,(.05+w.noise()*.08)*fleck,0,FIRE_WHITE)
     }
     if(!this.inLava){
-      // The moment of contact: a burst as big as the blow.
+      // The moment of contact: a burst of flecks as big as the blow, and a breath of gas.
       this.inLava=true
       const blow=clamp((Math.max(0,-this.lastVertical)+flat*.5)/9,0.25,2.2)
-      for(let i=Math.round(14*blow*amount*rateScale);i>0;i--)flame(0,1.2+blow*2.2,blow*1.6)
-      for(let i=Math.round(22*blow*sparks*rateScale);i>0;i--)spark(.5,3+blow*4.5,1.5+blow*3.5)
+      for(let i=Math.ceil(3*blow*amount*rateScale);i>0;i--)gas(0,.3+blow*.5)
+      for(let i=Math.round(28*blow*sparks*rateScale);i>0;i--)spark(.5,3+blow*4.5,1.5+blow*3.5)
     }
-    // Steady burn. Rates are per second; the fractions carry over so a slow frame owes more.
-    this.fireDue+=dt*(30+60*energy)*(.5+.5*depth)*amount*rateScale
-    for(let n=Math.min(14,Math.floor(this.fireDue));n>0;n--){this.fireDue--;flame(-.55,.25+energy*.5,0)}
+    // Steady state. Rates are per second; the fractions carry over so a slow frame owes more.
+    this.fireDue+=dt*(3+3*Math.min(1,churn))*(.5+.5*depth)*amount*rateScale
+    for(let n=Math.min(3,Math.floor(this.fireDue));n>0;n--){this.fireDue--;gas(-.55,0)}
     this.fireDue=Math.min(this.fireDue,1)
-    this.sparkDue+=dt*(1.5+26*energy*energy)*sparks*rateScale
-    for(let n=Math.min(8,Math.floor(this.sparkDue));n>0;n--){this.sparkDue--;spark(.85,2.5+energy*3.5,1+energy*2.5)}
+    // Flecks: a still vehicle sheds a few, a fast one many.
+    this.sparkDue+=dt*(2+110*churn+40*churn*churn)*sparks*rateScale
+    for(let n=Math.min(12,Math.floor(this.sparkDue));n>0;n--){this.sparkDue--;spark(.85,2.2+churn*3,1+churn*2.5)}
     this.sparkDue=Math.min(this.sparkDue,1)
-    this.emberDue+=dt*(5+9*energy)*sparks*rateScale
+    this.emberDue+=dt*(3+10*churn)*sparks*rateScale
     for(let n=Math.min(4,Math.floor(this.emberDue));n>0;n--){
       this.emberDue--;place(fireAt,-.8)
       velocity.set(raw.x*.25+fireOut.x*.5,(.9+w.noise()*1.6)*tall,raw.z*.25+fireOut.z*.5)
       w.embers.emit(fireAt,velocity,1.6+w.noise()*1.8,.045+w.noise()*.06,0,FIRE_WHITE)
     }
     this.emberDue=Math.min(this.emberDue,1)
-    this.sootDue+=dt*(2.5+4*energy)*amount*rateScale
+    // Dark smoke only off a vehicle that is moving: at rest it stood round the hull as a dirty ring.
+    this.sootDue+=dt*3*Math.min(1,churn)*amount*rateScale
     for(let n=Math.min(2,Math.floor(this.sootDue));n>0;n--){
       this.sootDue--;place(fireAt,-.7);fireAt.y+=.9*tall
       velocity.set(raw.x*.2,1.6+w.noise()*1.2,raw.z*.2)

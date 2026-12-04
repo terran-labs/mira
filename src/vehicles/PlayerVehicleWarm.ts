@@ -7,7 +7,7 @@ import type { Vehicle } from './Vehicle'
 /** Draw the actual cached local model at full size in the covered camera's view. */
 export function drawPlayerVehicleWarm(game: Game, player: Vehicle, vehicle: Vehicle, warm: Pick<CoveredWarm, 'draw'>): void {
   const parked = vehicle !== player
-  const draw = () => warm.draw(vehicle.kind)
+  const draw = () => warm.draw(vehicle.kind, vehicle.object)
   const bodyDraw = () => {
     if (vehicle instanceof Jet) vehicle.drawCoveredGear(parked, draw)
     else if (vehicle instanceof MiraBuggy) vehicle.drawCoveredMotorSparks(() => vehicle.drawCoveredWings(parked, draw))

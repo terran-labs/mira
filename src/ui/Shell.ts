@@ -376,7 +376,7 @@ export class Shell implements System {
     // Rewrite only the two guide disclosures, never invite or networking links.
     pinLicenses(this.element.querySelector('.in-play-about')!)
     document.body.append(this.element); document.body.classList.add('has-game-shell')
-    this.fpsMeter = new FpsMeter(this.element)
+    this.fpsMeter = new FpsMeter(this.element, game.performance, game.profiler)
     this.invite = new InviteView(this.element, () => this.closeJoin(), () => { void this.copyInvite() })
     this.matchHud = new MatchHud(this.element, () => audio.cue('tick'))
     this.overlay = this.element.querySelector('.shell-overlay')!
@@ -583,7 +583,7 @@ export class Shell implements System {
     const adoptBuildNotice = () => { const notice = document.getElementById('mira-build-notice'); if (notice && notice.parentElement !== noticeStack) noticeStack.prepend(notice) }
     adoptBuildNotice()
     window.addEventListener('mira:new-build', () => setTimeout(adoptBuildNotice), { signal })
-    this.performancePanel = new PerformancePanel(this.element, () => this.showPanels(), this.game.quality, this.inspector, noticeStack)
+    this.performancePanel = new PerformancePanel(this.element, () => this.showPanels(), this.game.quality, this.inspector, noticeStack, this.game.profiler)
     // The lobby's settings: Settings above Welcome and Updates in the lower right of the galaxy,
     // the running version in the lower left, and a right-hand card of what acts in the lobby
     // (LobbySettings). The presentation toggle and host controls are built here and wired below.

@@ -1,4 +1,6 @@
 import * as THREE from 'three/webgpu'
+import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { describe, expect, it } from 'vitest'
 import { FLORA, type Ground, type Plant, setTint } from '../../src/world/terrain/flora'
 import { COVER_LEVELS, GroundCover, coverPresetRows, MAX_PLANT_HEIGHT, flowAt, hueMatrix, plantTop } from '../../src/world/terrain/groundcover'
@@ -40,7 +42,8 @@ describe('vegetation', () => {
       expect(shading[0].spacing).toBe(0.8)
       for (const l of layers) {
         const names = Object.keys(l.geometry.attributes).sort()
-        // Three per vertex; the instances add four. WebGPU allows eight.
+        // Three per vertex (two for a point of light); the instances add four. WebGPU allows eight.
+        if (l.motes) { expect(names).toEqual(['position', 'uv']); continue }
         expect(names).toEqual(['aShape', 'color', 'position'])
         expect(l.geometry.getAttribute('aShape').itemSize).toBe(4)
         expect(l.geometry.getAttribute('position').count % 3).toBe(0)
@@ -204,12 +207,17 @@ describe('vegetation', () => {
     expect(lava.n).toBeGreaterThan(away.n * 4)
     expect(lava.cold / lava.n).toBeGreaterThan(0.02)
     expect(lava.cold / lava.n).toBeLessThan(0.12)
-    // Every vertex of a mote is marked as one and glows.
-    const shape = spores.geometry.getAttribute('aShape')
-    for (let i = 0; i < shape.count; i++) { expect(shape.getX(i)).toBe(3); expect(shape.getZ(i)).toBe(1) }
+    // On hot ground they are embers, and fireflies everywhere else (fireflies.ts reads the mark).
+    const kindOf = (look: number) => {
+      const p = plant()
+      for (let h = 0; h < 20000 && !(p.scale > 0); h++) motes(look)[0].grow(ground({ flow: 1, patch: 0.5, region: 0.7 }), (h * 2654435761) >>> 0, p)
+      return p.scale > 0 ? p.lx : -1
+    }
+    expect(kindOf(KIND_VOLCANIC)).toBe(1)
+    expect(kindOf(2)).toBe(0)
   })
 
-  it('offers hidden night motes for precompile only while the cover group is visible', () => {
+  it('keeps night life in every warm-up draw while the cover group is visible, sorted against the water', () => {
     const settings = defaultTerrainSettings()
     settings.look = KIND_VOLCANIC
     const scene = new THREE.Scene()
@@ -218,18 +226,24 @@ describe('vegetation', () => {
     try {
       cover.update()
       const group = scene.getObjectByName('groundcover')!
-      const hiddenByDay = group.children.filter(mesh => !mesh.visible)
       const warm = [...cover.precompileMeshes()]
       expect(warm.length).toBeGreaterThan(0)
-      expect(warm.every(mesh => !mesh.visible)).toBe(true)
+      // Lights are transparent: each is sorted against the water surface (AGENTS.md).
+      for (const mesh of warm) {
+        expect(trackedAcrossWater().get(mesh)).toBe('above')
+        expect(mesh.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+      }
+      // Drawn by day too, at no size, so their pipeline exists before the first dusk.
+      expect(warm.every(mesh => mesh.visible && mesh.name === 'fireflies')).toBe(true)
       exposure = 5
       cover.update()
-      expect(warm.map(mesh => mesh.id)).toEqual(hiddenByDay.filter(mesh => mesh.visible).map(mesh => mesh.id))
+      expect([...cover.precompileMeshes()].map(mesh => mesh.id)).toEqual(warm.map(mesh => mesh.id))
       group.visible = false
       expect([...cover.precompileMeshes()]).toEqual([])
     } finally {
       cover.dispose()
     }
+    expect([...trackedAcrossWater().keys()].filter(o => o.name === 'fireflies')).toEqual([])
   })
 
   describe('drawing round the camera', () => {

@@ -3,8 +3,8 @@
 // GL errors and shaders built in play, which no other check sees. On WebGL 2 every GL call is
 // followed by getError, through loading, play, a quality change down and back up, four bots
 // arriving and a vehicle switch and back; on WebGPU and WebGL 2 every node graph built and
-// pipeline requested after the player is in play is counted. Fails (exit 1) on any GL error or
-// any build in play. Written for v26.11.2601, whose WebGL 2 build polled deleted programs every
+// pipeline requested after entry is counted. Manual preparation under its opaque veil is timed
+// separately. Fails on GL errors and exposed builds. Written for v26.11.2601, whose WebGL 2 build polled deleted programs every
 // frame (GL_INVALID_VALUE from getProgramParameter COMPLETION_STATUS_KHR).
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
@@ -45,8 +45,24 @@ const entry = await page.evaluate(() => ({ frame: window.mira.game.frames, t: Ma
 await page.evaluate(() => {
   const b = window.mira.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
   const id = (o, m) => `${o?.name || o?.type}/${m?.name || m?.type}`
-  b.createNodeBuilder = function (...args) { const node = builder.apply(this, args), build = node.build; node.build = function (...a) { window.__built.push({ phase: window.__phase, what: 'graph ' + id(this.object, this.material) }); return build.apply(this, a) }; return node }
-  b.createRenderPipeline = function (ro, ...args) { window.__built.push({ phase: window.__phase, what: 'pipeline ' + id(ro.object, ro.material) }); return pipeline.call(this, ro, ...args) }
+  const { game, shell } = window.mira
+  const veilMounted = () => shell.qualityVeil?.isConnected && shell.qualityVeil.matches('.quality-change-veil')
+  let shownAt = null
+  window.__qualityWaits = []
+  const measureVeil = () => {
+    if (veilMounted()) shownAt ??= performance.now()
+    else if (shownAt !== null) {
+      window.__qualityWaits.push(Math.round(performance.now() - shownAt))
+      shownAt = null
+    }
+  }
+  new MutationObserver(measureVeil).observe(shell.element, { childList: true })
+  measureVeil()
+  const record = what => window.__built.push({
+    phase: window.__phase, what, covered: game.applyingQuality === true && !!veilMounted(),
+  })
+  b.createNodeBuilder = function (...args) { const node = builder.apply(this, args), build = node.build; node.build = function (...a) { record('graph ' + id(this.object, this.material)); return build.apply(this, a) }; return node }
+  b.createRenderPipeline = function (ro, ...args) { record('pipeline ' + id(ro.object, ro.material)); return pipeline.call(this, ro, ...args) }
 })
 await page.evaluate(() => { window.__phase = 'play'; const { params, game } = window.mira; game.quality.setAuto(false); params.set('sun.timeOfDay', 23); params.set('bots.count', 0); params.set('daydream.seconds', 0) })
 await page.waitForTimeout(5000)
@@ -71,8 +87,12 @@ const drawn = await page.evaluate(async (names) => {
 const quality = await page.evaluate(() => window.mira.game.quality.governor.level)
 // Repeats.
 const phase = async (name, run) => { await page.evaluate((n) => { window.__phase = n }, name); await page.evaluate(run); await page.waitForTimeout(6000) }
+// A player cannot start the next interaction until graphics preparation releases input.
+const waitForQuality = () => page.waitForFunction(() => !window.mira.shell.qualityVeil, null, { timeout: 120000 })
 await phase('quality change', () => window.mira.game.quality.setLevel(Math.max(0, window.mira.game.quality.governor.level - 1)))
+await waitForQuality()
 await phase('quality back', () => window.mira.game.quality.setLevel(window.mira.game.quality.governor.level + 1))
+await waitForQuality()
 await phase('bots arrive', () => { window.mira.params.set('bots.fleet', 1); window.mira.params.set('bots.count', 4) })
 await phase('switch to hovercraft', () => window.mira.swapVehicle('hovercraft'))
 await phase('switch back to buggy', () => window.mira.swapVehicle('buggy'))
@@ -82,12 +102,18 @@ for (const e of log) { const k = `${e.phase}: ${e.name} ${e.error}`; byPhase[k] 
 console.log(`${label}: entry (play, no transition) at frame ${entry.frame}, ${(entry.t / 1000).toFixed(1)} s after navigation; quality level ${quality}`)
 console.log(`${label}: GL errors by phase ${JSON.stringify(byPhase, null, 1)}`)
 console.log(`${label}: buggy materials over 30 frames, settled ${JSON.stringify(drawn)}`)
-const built = await page.evaluate(() => window.__built)
+const { built, covered, waits, veilStillUp } = await page.evaluate(() => ({
+  built: window.__built.filter(event => !event.covered),
+  covered: window.__built.filter(event => event.covered).length,
+  waits: window.__qualityWaits,
+  veilStillUp: !!window.mira.shell.qualityVeil?.isConnected,
+}))
+console.log(`${label}: quality preparation ${covered} covered builds; veil durations (ms) ${JSON.stringify(waits)}; still mounted ${veilStillUp}`)
 const builtByPhase = {}
 for (const b of built) (builtByPhase[b.phase] ??= []).push(b.what)
 console.log(`${label}: built in play ${built.length} ${JSON.stringify(builtByPhase)}`)
 console.log(`${label}: page errors ${errors.length} ${JSON.stringify(errors.slice(0, 3))}`)
-if (log.length || built.length || errors.length || Object.values(drawn).some((d) => d.draws !== d.linked)) failed = true
+if (veilStillUp || log.length || built.length || errors.length || Object.values(drawn).some((d) => d.draws !== d.linked)) failed = true
 await page.close()
 }
 await browser.close()

@@ -38,12 +38,13 @@ const rootFetch = (url: string) => fetch(url, { cache: 'no-cache', referrerPolic
 export interface Feed { releases: Release[]; older: string | null }
 
 let feed: Promise<Feed> | undefined
-/** The feed, fetched once per session. A failure is not cached, so Retry fetches again. */
-export function loadFeedInfo(): Promise<Feed> {
-  feed ??= rootFetch(FEED_URL)
+/** Share the current request until a newer build is detected. Retry after a failure. */
+export function loadFeedInfo(refresh = false): Promise<Feed> {
+  if (refresh) feed = undefined
+  const request = feed ??= rootFetch(FEED_URL)
     .then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json() })
     .then(body => ({ releases: parseFeed(body, location.hostname), older: olderUrl(body) }))
-  feed.catch(() => { feed = undefined })
+  request.catch(() => { if (feed === request) feed = undefined })
   return feed
 }
 

@@ -8,7 +8,7 @@ import type { PlayerSlot } from '../../vehicles/PlayerSlot'
 import { net } from '../../net'
 import { nearestImage } from '../../../shared/wrap'
 import { Ripples, rippleField, waterRipples } from './ripples'
-import { Spray, waterSpray, waterTyreSpray } from './spray'
+import { Spray, waterSplashTreatment, waterSpray, waterTyreSpray } from './spray'
 import { hullBottom } from '../../vehicles/liquidHull'
 import { setSplash } from './splash'
 import { Underwater, cameraMedium, liquidSurfaceSlope, waterUnderwater } from './underwater'
@@ -157,7 +157,15 @@ export class WaterEffects implements System {
         const ball=v.zorbed?v.zorb.collider:null
         // Measured over the ball's bottom metre: a floating ball dips only its base, a few per cent
         // of its height, and a skip must still read as an entry.
-        if(ball&&v.zorb.radius>0){bottom=ball.translation().y-v.zorb.radius;top=bottom+1}
+        if(ball&&v.zorb.radius>0){
+          const centre=ball.translation().y
+          bottom=centre-v.zorb.radius;top=bottom+1
+          // The collider grows in place. A cached shape box can still have its birth radius.
+          if(kind==='water'&&waterSplashTreatment.value>0){
+            this.shape.height=2*v.zorb.radius
+            this.shape.under=surface-centre-v.zorb.radius
+          }
+        }
         // The ball touches the water at one patch: it leaves one soft trail, not a hull's wake.
         this.shape.ball=ball&&v.zorb.radius>0?v.zorb.radius:0
         // A hovercraft's cushion works the water within about 6 m; a jet's downwash within 5 m,

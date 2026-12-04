@@ -3,8 +3,9 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { presetFor, type QualityLevel } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { SeabedLife, buildSeabedLifeLayout } from '../../src/world/terrain/SeabedLife'
+import { SeabedLife, buildSeabedLifeLayout, waterKelpDetail, waterKelpFade } from '../../src/world/terrain/SeabedLife'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { waterBioPulse, waterKelpGlow, waterNightGlow, waterSeabedLife, waterSunPath } from '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
@@ -16,6 +17,8 @@ afterEach(() => {
   params.set(waterBioPulse.def.id, waterBioPulse.def.default)
   params.set(waterNightGlow.def.id, waterNightGlow.def.default)
   params.set(waterSunPath.def.id, waterSunPath.def.default)
+  params.set(waterKelpDetail.def.id, waterKelpDetail.def.default)
+  params.set(waterKelpFade.def.id, waterKelpFade.def.default)
 })
 
 describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)', () => {
@@ -137,6 +140,91 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
     params.set('water.seabedLife', 1)
     life.update()
     expect(group.visible).toBe(true)
+    life.dispose()
+  })
+
+  // Bug this catches: kelp missing, drawn twice, or half drawn near the camera, where it is
+  // dealt between its plain mesh and its full-detail mesh and fades from one to the other (#229).
+  it('draws every kelp plant once, or once in each form with shares that add to one, as the camera moves', () => {
+    applyPlanet('archipelago', 1)
+    snapSeaLevel()
+    const data = sharedTerrain(1, currentTerrainSettings())
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera()
+    const life = new SeabedLife(scene, new HeightSampler(data), camera)
+    life.setDrawDistance(240)
+    const planted = buildSeabedLifeLayout(data, 0, 1, false).kelp
+    expect(planted.length).toBeGreaterThan(100)
+    // As the meshes hold them: 32-bit floats.
+    const key = (x: number, y: number, z: number): string => `${Math.fround(x)},${Math.fround(y)},${Math.fround(z)}`
+    const want = planted.map(k => key(k.x, k.y, k.z)).sort()
+    /** Every plant drawn, each once, after checking how it is drawn; and how many are whole in the full form or changing. */
+    const drawn = (): { all: string[]; full: number; changing: number } => {
+      const plain = new Map<string, number>(), detailed = new Map<string, number>()
+      scene.getObjectByName('seabed-life')!.traverse(o => {
+        if (o.name !== 'seabed-kelp' && o.name !== 'seabed-kelp-detail') return
+        const g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry
+        const a = g.getAttribute('floraOrigin'), spin = g.getAttribute('floraSpin'), into = o.name === 'seabed-kelp' ? plain : detailed
+        // A mesh is shown exactly when it holds plants.
+        if (o.name === 'seabed-kelp-detail') expect(o.visible).toBe(g.instanceCount > 0)
+        for (let i = 0; i < g.instanceCount; i++) {
+          const k = key(a.getX(i), a.getY(i), a.getZ(i))
+          // Never twice in one form.
+          expect(into.has(k)).toBe(false)
+          into.set(k, spin.getW(i))
+        }
+      })
+      let full = 0, changing = 0
+      for (const [k, share] of detailed) {
+        if (share === 0) {
+          // Whole in the full form: not in the plain one at all.
+          expect(plain.has(k)).toBe(false)
+          full++
+        } else {
+          // Changing form: the plain one hides exactly what the full one shows.
+          expect(share).toBeLessThan(0)
+          expect(share).toBeGreaterThan(-1)
+          expect(plain.get(k)).toBeCloseTo(-share, 6)
+          changing++
+        }
+      }
+      // A plant only in the plain form is whole.
+      for (const [k, share] of plain) if (!detailed.has(k)) expect(share).toBe(0)
+      return { all: [...new Set([...plain.keys(), ...detailed.keys()])].sort(), full, changing }
+    }
+    // The fade is off by default; this drives it on, then off below.
+    params.set(waterKelpFade.def.id, 6)
+    life.update()
+    expect(drawn().all).toEqual(want)
+    // Drive the camera from one kelp to another far away, through and past both.
+    const from = planted[0], to = planted.reduce((far, k) => Math.hypot(k.x - from.x, k.z - from.z) > Math.hypot(far.x - from.x, far.z - from.z) ? k : far, from)
+    let sawFull = 0, sawChanging = 0
+    for (let step = -4; step <= 44; step++) {
+      const f = step / 40
+      camera.position.set(from.x + (to.x - from.x) * f, from.y + 2 + (to.y - from.y) * f, from.z + (to.z - from.z) * f)
+      life.update()
+      const now = drawn()
+      expect(now.all).toEqual(want)
+      sawFull = Math.max(sawFull, now.full); sawChanging = Math.max(sawChanging, now.changing)
+    }
+    expect(sawFull).toBeGreaterThan(0)
+    expect(sawChanging).toBeGreaterThan(0)
+    // No fade: a plant is in one form or the other, never both.
+    camera.position.set(from.x, from.y + 2, from.z)
+    params.set(waterKelpFade.def.id, 0)
+    life.update()
+    expect(drawn().changing).toBe(0)
+    expect(drawn().full).toBeGreaterThan(0)
+    // Turned off, and with the sea life thinned, still each shown plant once and none detailed.
+    params.set(waterKelpDetail.def.id, 0)
+    life.update()
+    expect(drawn()).toEqual({ all: want, full: 0, changing: 0 })
+    params.set(waterKelpDetail.def.id, waterKelpDetail.def.default)
+    params.set('water.seabedLife', 0.5)
+    life.update()
+    const thinned = drawn()
+    expect(thinned.all.length).toBeGreaterThan(planted.length * 0.4)
+    expect(thinned.all.length).toBeLessThan(planted.length * 0.6)
     life.dispose()
   })
 })

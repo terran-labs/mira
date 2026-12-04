@@ -8,13 +8,13 @@ export function windowShift(old: {x:number;z:number}, next: {x:number;z:number},
 }
 /** Largest strength one disturbance may carry, either way. */
 export const RIPPLE_STRENGTH_MAX = 4
-export interface Disturbance { x:number; z:number; radius:number; strength:number }
+export interface Disturbance { x:number; z:number; radius:number; strength:number; hullWake:boolean }
 export class DisturbanceQueue {
   readonly events: Disturbance[] = []
-  push(x:number,z:number,radius:number,strength:number) {
+  push(x:number,z:number,radius:number,strength:number,hullWake=false) {
     if (![x,z,radius,strength].every(Number.isFinite) || radius <= 0) return
     if (this.events.length >= 32) this.events.shift()
-    this.events.push({x,z,radius,strength:Math.max(-RIPPLE_STRENGTH_MAX,Math.min(RIPPLE_STRENGTH_MAX,strength))})
+    this.events.push({x,z,radius,hullWake,strength:Math.max(-RIPPLE_STRENGTH_MAX,Math.min(RIPPLE_STRENGTH_MAX,strength))})
   }
   drain() { return this.events.splice(0) }
 }

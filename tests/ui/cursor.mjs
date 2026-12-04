@@ -15,7 +15,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
   page.on('pageerror', e => errors.push(e.message))
   await page.goto(`${base}?room=cursor-${Date.now()}&autoplay=1`, { waitUntil: 'load' })
-  await page.waitForFunction(() => window.mira?.game?.tick > 40, null, { timeout: 120000 })
+  await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 120000 })
   const locked = () => page.evaluate(() => document.pointerLockElement === window.mira.game.canvas)
   const eye = () => page.evaluate(() => { const s = window.mira, c = s.game.camera.position, p = s.player.body.translation(); return Math.atan2(c.x - p.x, c.z - p.z) })
   assert.equal(await locked(), false)

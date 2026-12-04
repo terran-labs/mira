@@ -63,7 +63,7 @@ const releaseVersion = () => {
 }
 const ready = async (url, ms) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise(r => setTimeout(r, 500))) {
-    try { if ((await fetch(url)).ok) return true } catch { /* not yet */ }
+    try { if ((await fetch(url, { signal: AbortSignal.timeout(2000) })).ok) return true } catch { /* not yet */ }
   }
   return false
 }
@@ -130,6 +130,7 @@ for (const name of files) {
   if (!ownServers) {
     server = startServer({ port: devPort, vars }, join(logs, `${name}.server.log`))
     if (!(await ready(url, 60000))) result = { code: 'no server', out: [Buffer.from('the dev server did not answer within a minute')] }
+    else if (!(await ready(`http://127.0.0.1:${roomPort}/presence`, 60000))) result = { code: 'no server', out: [Buffer.from('the room server did not answer presence within a minute')] }
   }
   result ??= await run(process.execPath, [`tests/ui/${name}.mjs`, ...(urlArgument ? [url] : [])], { MIRA_URL: url, SYN3H_URL: url, ...vars }, join(logs, `${name}.log`), timeout) // rename-keep: the older names too
   server?.stop()

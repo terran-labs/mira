@@ -1,35 +1,9 @@
-/**
- * Day and night: how long a world's day lasts, and what hour it is, the same for everyone in
- * a room.
- *
- * Day length follows the planet's distance from the sun. A world's orbit (the lane the galaxy,
- * src/ui/galaxy/Galaxy.ts, gives it round the lobby's sun) sets its default day by one rule,
- * fitted to the system as it stands rather than to fixed distances:
- *
- *     t   = (orbit − innermost orbit) / (outermost orbit − innermost orbit)
- *     day = DAY_INNERMOST × (DAY_OUTERMOST / DAY_INNERMOST) ^ t
- *
- * The innermost world turns in under three minutes, the outermost in nine, and the middle of
- * the system in about five (the geometric middle of the two). Every world farther out turns
- * more slowly, and a planet added later lands between the ends or moves them, never past a
- * clamp. A moon rides its planet's orbit (as the lobby draws it) and so shares its planet's
- * day. ORBIT_DAY_MIN and ORBIT_DAY_MAX only catch nonsense input. The host may override it in
- * the World card; the setting `sun.dayLength` stores seconds, 0 for a stopped clock,
- * ORBIT_DEFAULT to follow the orbit.
- *
- * The hour is never stepped frame by frame. It is worked out from the room's shared clock:
- *
- *     hour = sun.timeOfDay + (now − sun.dayEpoch) × 24 / day length
- *
- * so every client with the same three settings and the same clock sees the same sky, a
- * rejoin lands on it again, and nothing drifts. When the hour or the day length is changed
- * here, the anchor is moved to now and to the hour on screen, so the sky does not jump: only
- * its pace changes.
- */
+/** Shared solar time. Older rooms retain the orbital-distance default encoded as -1. */
 import { params, type ParamSource } from '../../../shared/params'
 import { currentPlanet, PLANETS } from '../planets'
 import { orbitalPaths, solarDeclination } from '../../ui/galaxy/Galaxy'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from './skyParams'
+import { dayCompression, dayFloor, spreadDays } from './dayParams'
 import { wrapHour } from './skyMath'
 
 /** `sun.dayLength` value meaning "follow the planet's orbit". */
@@ -74,19 +48,44 @@ export function planetOrbit(id: string): number {
   if (index < 0 || !places[index]) { const { inner, outer } = systemOrbits(); return (inner + outer) / 2 }
   return places[index].orbit
 }
-/** A recipe's default day length in seconds. */
-const dayLengths = new Map<string, number>()
-export function planetDayLength(id: string): number {
-  const cached = dayLengths.get(id)
+/** Model periods for fictional planets, in Earth hours. Equatorial speed scales with
+ * sqrt(bulk density); circumference scales with radius. The reference rocky body takes
+ * one terrestrial day. The satellite uses the Moon's 27.322-day orbital/rotation period. */
+export function rotationHours(id: string): number {
+  const cached = modelHours.get(id)
   if (cached !== undefined) return cached
-  const length = dayLengthForOrbit(planetOrbit(id))
-  dayLengths.set(id, length)
-  return length
+  const body = PLANETS.find(p => p.id === id)?.body
+  if (!body) return 24
+  const hours = body.parent ? 27.322 * 24 : 24 * body.size / Math.sqrt((body.density ?? 2.7) / 2.7)
+  modelHours.set(id, hours)
+  return hours
+}
+
+const modelHours = new Map<string, number>()
+let planetRange: { shortest: number; longest: number } | undefined
+function primaryRotationRange() {
+  if (!planetRange) {
+    const hours = PLANETS.filter(p => !p.body?.parent).map(p => rotationHours(p.id))
+    planetRange = { shortest: Math.min(...hours), longest: Math.max(...hours) }
+  }
+  return planetRange
+}
+
+/** Strict compression includes the lunar month. For a more distinct pace on each
+ * primary, spread their log periods across five minutes at the default settings. */
+export function planetDayLength(id: string): number {
+  const hours = rotationHours(id)
+  let weight = Math.log2(1 + hours / 24)
+  if (spreadDays.value && !PLANETS.find(p => p.id === id)?.body?.parent) {
+    const { shortest, longest } = primaryRotationRange()
+    if (longest > shortest) weight = (300 / 90) * Math.max(0, Math.log(hours / shortest)) / Math.log(longest / shortest)
+  }
+  return Math.round(dayFloor.value + dayCompression.value * weight)
 }
 
 /** Seconds per day in effect for a setting on a planet: 0 when the clock is stopped. */
 export function effectiveDayLength(setting: number = sunDayLength.value, planetId: string = currentPlanet().id): number {
-  if (setting < 0) return planetDayLength(planetId)
+  if (setting < 0) return dayLengthForOrbit(planetOrbit(planetId))
   return setting > 0 ? setting : 0
 }
 
@@ -135,6 +134,8 @@ export function followHour(shown: number | undefined, target: number, dt: number
  */
 export function bindDayClock(): () => void {
   let anchoring = false
+  let recipeDay = planetDayLength(currentPlanet().id)
+  if (sunDayLength.value < 0 && sunDayEpoch.value === 0) params.set(sunDayLength.def.id, recipeDay, 'preset')
   let length = effectiveDayLength()
   const anchor = (hour: number, source: ParamSource) => {
     anchoring = true
@@ -149,8 +150,15 @@ export function bindDayClock(): () => void {
     } else if (id === sunDayEpoch.def.id) {
       // A local reset puts the anchor back to 0: start the day again from now.
       if (source !== 'remote' && value === 0) anchor(sunTimeOfDay.value, source)
-    } else if (id === sunDayLength.def.id || id === 'terrain.look') {
+    } else if (id === sunDayLength.def.id || id === 'terrain.look' || id === dayFloor.def.id || id === dayCompression.def.id || id === spreadDays.def.id) {
       const before = length
+      const previousRecipe = recipeDay
+      recipeDay = planetDayLength(currentPlanet().id)
+      if (source !== 'remote' && ((id === sunDayLength.def.id && value === ORBIT_DEFAULT)
+        || (id !== sunDayLength.def.id && sunDayLength.value === previousRecipe))) {
+        anchoring = true
+        try { params.set(sunDayLength.def.id, recipeDay, source) } finally { anchoring = false }
+      }
       length = effectiveDayLength()
       if (source === 'remote') return
       if (id === 'terrain.look') anchor(sunTimeOfDay.value, source)

@@ -30,7 +30,8 @@ import { ViewFit } from './viewFit'
 import { drawFrame, gpuDeadlineMs, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
-import { QualityController, fpsCap60, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
+import { FrameProfiler, Phase } from './frameProfiler'
+import { QualityController, entrySliceMs, fpsCap60, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
@@ -38,7 +39,7 @@ import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
 
 /** A normal frame through the production post chain, drawn with the entry overlay opaque. */
 export interface CoveredWarm {
-  draw(vehicleKind?: string): void
+  draw(vehicleKind?: string, vehicleRoot?: THREE.Object3D): void
   yieldFrame(label: string): Promise<void>
 }
 
@@ -58,6 +59,8 @@ export interface System {
   update?(dt: number, alpha: number): void
   /** Existing hidden meshes that should participate in the covered precompile draw. */
   precompileMeshes?(): Iterable<THREE.Mesh>
+  /** World-space fixtures that depend on the vehicle currently being prepared. */
+  precompileVehicleMeshes?(): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
   precompileQualityMeshes?(): Iterable<THREE.Mesh>
   /** The governor has just climbed a level outside play: adopt the new level's looks now, before its preparation draw. */
@@ -131,6 +134,7 @@ export class Game {
   private readonly pipelineCounter = new PipelineCounter()
   readonly performance: FrameMetrics = { fps: 0, frameMs: 0, physicsMs: 0, drawCalls: 0, triangles: 0, firstFrameMs: null }
 
+  readonly profiler = new FrameProfiler()
   private readonly systems: System[] = []
   private accumulator = 0
   private last = 0
@@ -299,6 +303,7 @@ export class Game {
 
   /** Insert before an existing system, or append if the anchor is absent. */
   add<T extends System>(system: T, before?: System | string): T {
+    this.profiler.register(system, before)
     const at = before && typeof before !== 'string' ? this.systems.indexOf(before) : -1
     if (at < 0) this.systems.push(system)
     else this.systems.splice(at, 0, system)
@@ -462,15 +467,21 @@ export class Game {
 
     this.input.poll()
 
+    const profile = this.profiler.meter || this.profiler.panel ? this.profiler : null
+    profile?.begin()
     const physicsStart = performance.now()
     this.accumulator += frameDt
     let steps = 0
     while (this.accumulator >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
-      for (const s of this.systems) s.fixedUpdate?.(FIXED_DT)
+      if (profile) profile.run(this.systems, 'fixedUpdate', FIXED_DT)
+      else for (const s of this.systems) s.fixedUpdate?.(FIXED_DT)
       const physicsStep = longFrames.start()
+      const stepStart = profile ? performance.now() : 0
       this.world.step()
+      if (profile) profile.add(Phase.Physics, performance.now() - stepStart)
       longFrames.end('Physics step', physicsStep)
-      for (const s of this.systems) s.postPhysics?.(FIXED_DT)
+      if (profile) profile.run(this.systems, 'postPhysics', FIXED_DT)
+      else for (const s of this.systems) s.postPhysics?.(FIXED_DT)
       this.accumulator -= FIXED_DT
       this.time += FIXED_DT
       this.tick++
@@ -482,7 +493,8 @@ export class Game {
     this.performance.physicsMs = performance.now() - physicsStart
     const alpha = this.accumulator / FIXED_DT
     const updateStart = performance.now()
-    for (const s of this.systems) s.update?.(frameDt, alpha)
+    if (profile) profile.run(this.systems, 'update', frameDt, alpha)
+    else for (const s of this.systems) s.update?.(frameDt, alpha)
     const renderStart = performance.now()
     // Startup needs real world draws. Once ready, the opaque galaxy can run the
     // simulation without linking newly arrived vehicles in an invisible world draw.
@@ -513,7 +525,15 @@ export class Game {
       for (const system of this.systems) system.prepareWorldDraw?.()
       const probing = view === 'playing' ? this.frameProbe : null
       probing?.beforeDraw()
-      drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+      if (profile) {
+        const gpu = profile.startGpu(this.renderer, now)
+        const submit = performance.now()
+        try { drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs) }
+        finally {
+          profile.add(Phase.Render, performance.now() - submit)
+          if (gpu) profile.finishGpu(this.renderer)
+        }
+      } else drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
       probing?.afterDraw()
       if (flashSwitches.presentHold) {
         const queue = (this.renderer.backend as { device?: GPUDevice }).device?.queue
@@ -829,6 +849,7 @@ export class Game {
   manualQualityFallbacks = 0
 
   private manualVehicleLevels = new WeakMap<object, number>()
+  private incompleteEntryLevel?: QualityLevel
 
   private rememberVehicleLevel(level: QualityLevel): void {
     const actor = this.scene.userData.playerVehicleCache?.active
@@ -839,6 +860,9 @@ export class Game {
   }
 
   manualQualityReady(level: QualityLevel): boolean {
+    // Drawing the active vehicle after a timed-out entry says nothing about the
+    // parked fleet. Prepare this preset under the veil when the player selects it.
+    if (level === this.incompleteEntryLevel) return false
     const current = this.quality.getQualityState()
     if (Object.keys(current.overrides).length) return false
     if (level === current.level && current.rung === 0) return true
@@ -882,6 +906,7 @@ export class Game {
         await frame() // Let normal system updates adopt the new geometry and effects.
         stop.signal.throwIfAborted()
         await this.warmVisibleQuality(stop.signal, progress, prepareGlass)
+        if (this.quality.governor.level === this.incompleteEntryLevel) this.incompleteEntryLevel = undefined
       }
       // MANUAL_PREPARE_SOFT_MS is a point to tell the player it is taking a while, not a cut-off:
       // stopping the warm there lowered the veil with looks unbuilt, to compile in view. The veil
@@ -1001,6 +1026,7 @@ export class Game {
    */
   async precompile(progress?: (label: string) => void): Promise<void> {
     this.entryQualityLevel = this.quality?.governor.level
+    this.incompleteEntryLevel = this.entryQualityLevel
     const start = performance.now()
     const stop = new AbortController()
     const limit = 15_000
@@ -1012,7 +1038,7 @@ export class Game {
       } else if (!result.ok) {
         recordEntryWarmIssue(result.reason === 'timeout' || performance.now() >= deadline ? 'Entry warm-up timed out' : 'Entry warm-up failed')
         if (result.reason === 'rejected') console.warn('Covered entry warm-up failed', result.error)
-      }
+      } else this.incompleteEntryLevel = undefined
     } finally {
       // A skin load or frame callback may settle after the overlay has gone.
       stop.abort()
@@ -1033,31 +1059,49 @@ export class Game {
       if (performance.now() >= deadline) throw new Error('Entry warm-up timed out')
     }
     const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    let sliceStart = performance.now()
+    let lastShaderWork = shaderWorkCount()
     const yieldFrame = async (label: string) => {
       check()
       progress?.(label)
-      if (!batch) await nextFrame()
+      if (!batch) {
+        await nextFrame()
+      } else if (performance.now() - sliceStart >= entrySliceMs.value && shaderWorkCount() !== lastShaderWork) {
+        // Give pending input and paint a turn without requiring a refresh for every batch.
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        sliceStart = performance.now()
+        lastShaderWork = shaderWorkCount()
+      }
       check()
     }
     let discover = !!batch
-    const draw = (vehicleKind?: string, visibleOnly = false) => {
+    const draw = (vehicleKind?: string, view: 'all' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
       for (const system of this.systems) system.prepareCoveredDraw?.()
       for (const system of this.systems) system.prepareWorldDraw?.()
       const culled: THREE.Object3D[] = []
-      if (!visibleOnly) this.scene.traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
+      if (view === 'all') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
       const hidden: THREE.Object3D[] = []
+      const layerMasks: number[] = []
       try {
-        for (const system of this.systems) {
-          const meshes = visibleOnly ? system.precompileQualityMeshes?.() : system.precompileMeshes?.()
+        const systemsWithHiddenMeshes = view === 'settled' ? [] : this.systems
+        for (const system of systemsWithHiddenMeshes) {
+          // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
+          // the arrival silhouette registered when the buggy skin attaches) change with a pose.
+          const meshes = vehicleRoot ? system.precompileVehicleMeshes?.()
+            : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.()
           if (!meshes) continue
           for (const mesh of meshes) {
             for (let object: THREE.Object3D | null = mesh; object && object !== this.scene; object = object.parent) {
               if (!object.visible) { hidden.push(object); object.visible = true }
             }
           }
+        }
+        if (omit) for (const unit of omit) {
+          layerMasks.push(unit.layers.mask)
+          unit.layers.disableAll()
         }
         this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
         const submit = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
@@ -1067,18 +1111,38 @@ export class Game {
         })
       } finally {
         this.postChain?.setCovered?.(false)
+        if (omit) for (let i = 0; i < layerMasks.length; i++) omit[i].layers.mask = layerMasks[i]
         for (let j = hidden.length - 1; j >= 0; j--) hidden[j].visible = false
         for (const o of culled) o.frustumCulled = true
         if (vehicleKind) recordCoveredVehicleDraw(vehicleKind, performance.now() - drawStart)
         longFrames.end('Covered precompile', drawStart)
       }
     }
-    const warm = { draw, yieldFrame }
+    const warm = { draw: (kind?: string, root?: THREE.Object3D) => draw(kind, 'all', root), yieldFrame }
     const preparedLevels = new Set<QualityLevel>()
     const sweep = async () => {
-      for (let i = 0; i < 2; i++) {
-        await yieldFrame('Preparing world')
-        draw()
+      if (discover) {
+        // Share actual materials across the draws. A single scenery group can contain most
+        // of the cold shaders. Layer masks leave child lights and transforms intact.
+        const groups = Array.from({ length: CLIMB_SHARES }, () => [] as THREE.Object3D[])
+        const materials = new Map<THREE.Material | THREE.Material[], number>()
+        this.scene.traverse(object => {
+          const material = (object as THREE.Mesh).material
+          if (!material) return
+          const index = materials.get(material) ?? materials.size % groups.length
+          materials.set(material, index)
+          groups[index].push(object)
+        })
+        for (const group of groups) {
+          if (!group.length) continue
+          await yieldFrame('Preparing world')
+          draw(undefined, 'all', undefined, groups.filter(other => other !== group).flat())
+        }
+      } else {
+        for (let i = 0; i < 2; i++) {
+          await yieldFrame('Preparing world')
+          draw()
+        }
       }
       for (const [index, system] of [...this.systems].entries()) {
         check()
@@ -1102,7 +1166,7 @@ export class Game {
         const full = this.quality.renderPreset(entryLevel, true)
         const shed = this.quality.renderPreset(entryLevel, true, true)
         if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
-          await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, true) }, shed)
+          await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, 'quality') }, shed)
         }
         return
       }
@@ -1114,7 +1178,7 @@ export class Game {
         const preset = this.quality.renderPreset(level, true)
         const shade = Number(preset.value(vehicleShading.def.id))
         const existingPreview = entryLevel > 3 || (entryLevel < 3 && lower === entryLevel - 1)
-        const drawView = () => draw(undefined, !existingPreview)
+        const drawView = () => draw(undefined, existingPreview ? 'all' : 'quality')
         const drawVariants = () => (shade === 0 || shade === 1 || shade === 2)
           ? drawCoveredShowroomVariant(this.scene, shade, drawView) : drawView()
         // Medium entry already warms the parked Low models on WebGPU for later swaps.
@@ -1164,7 +1228,9 @@ export class Game {
       // Refresh them from the settled scene before lifting cover.
       batch = null
       await yieldFrame('Preparing first frame')
-      draw()
+      // Discovery and confirmation have already visited hidden effects and off-camera meshes.
+      // Restore the WebGL targets with the scene the camera will actually show.
+      draw(undefined, this.backend === 'webgl' ? 'settled' : 'all')
     }
     // Submission can return before Metal finishes work for the first draw. Drain our
     // world queue while the cover is still opaque, independently of the galaxy renderer.
