@@ -1,0 +1,116 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
+import { applyPlanet } from '../../src/world/planets'
+import { GROTTO_CLEAR, Grottos, buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
+import { GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom } from '../../src/world/terrain/grottoShapes'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { RAPIER, initPhysics } from '../../src/core/physics'
+import { sharedTerrain } from './sharedTerrain'
+
+afterEach(() => {
+  applyPlanet('volcanic', 1)
+  for (const p of [worldGrottos, worldGrottoSeed, worldGrottoDensity]) params.set(p.def.id, p.def.default)
+})
+
+/** A world with its sea at 0: liquid wherever the ground is below it. */
+function land(biome: 'swamp' | 'archipelago' | 'alpine') {
+  applyPlanet(biome, 1)
+  const data = sharedTerrain(1, currentTerrainSettings())
+  const s = new HeightSampler(data), n = new THREE.Vector3()
+  const heightAt = (x: number, z: number): number => s.heightAt(x, z)
+  const slopeAt = (x: number, z: number): number => 1 - s.normalAt(x, z, n).y
+  const liquidTop = (): number => 0
+  const wet = (x: number, z: number): boolean => s.heightAt(x, z) < 0
+  return { data, s, heightAt, slopeAt, liquidTop, wet }
+}
+
+describe('mushroom grottos on land (#37)', () => {
+  // Bug this catches: mushrooms under water again (#186), or standing in a road.
+  it('plants only on dry ground above the liquid line, off the roads, the same way every time', () => {
+    for (const biome of ['swamp', 'archipelago', 'alpine'] as const) {
+      const w = land(biome)
+      for (let treatment = 1; treatment <= 3; treatment++) {
+        const a = buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, treatment, 0, 0.5)
+        expect(buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, treatment, 0, 0.5), `${biome} ${treatment}`).toEqual(a)
+        expect(a.length, `${biome} ${treatment} has grottos`).toBeGreaterThan(0)
+        // A find, not ground cover.
+        expect(a.length).toBeLessThanOrEqual(12)
+        for (const site of a) {
+          expect(site.plants.length).toBeGreaterThanOrEqual(4)
+          for (const p of site.plants) {
+            expect(p.y, `${biome} ${treatment} above the line`).toBeGreaterThan(1.2)
+            expect(w.wet(p.x, p.z)).toBe(false)
+            expect(Number.isFinite(p.x + p.y + p.z + p.scale + p.yaw)).toBe(true)
+            expect(p.y).toBeCloseTo(w.heightAt(p.x, p.z), 5)
+          }
+        }
+      }
+      // Bug this catches: a grotto grown through a ramp, an arch, a cave mouth or the pad a player arrives on.
+      const wrap = (d: number): number => d - w.data.size * Math.round(d / w.data.size)
+      const things: [string, readonly { x: number; z: number }[] | undefined, number][] = [
+        ['ramp or monolith', w.data.architectures, GROTTO_CLEAR.architectures], ['arch', w.data.arches, GROTTO_CLEAR.arches],
+        ['spring cave', w.data.caves, GROTTO_CLEAR.caves], ['spawn pad', w.data.layout.spawns, GROTTO_CLEAR.spawns],
+        ['route anchor', w.data.layout.routeAnchors, GROTTO_CLEAR.routeAnchors],
+      ]
+      for (let treatment = 1; treatment <= 3; treatment++) for (const density of [0.5, 1]) {
+        for (const site of buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, treatment, 0, density)) {
+          for (const [name, list, clear] of things) for (const o of list ?? []) {
+            expect(Math.hypot(wrap(site.x - o.x), wrap(site.z - o.z)), `${biome} ${treatment}: clear of a ${name}`).toBeGreaterThanOrEqual(clear)
+          }
+        }
+      }
+      // A different seed plants somewhere else; more density, more grottos.
+      const one = buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, 1, 0, 0.5)
+      const other = buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, 1, 7, 0.5)
+      expect(other[0].x === one[0].x && other[0].z === one[0].z).toBe(false)
+      expect(buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, 1, 0, 0).length).toBeLessThanOrEqual(one.length)
+    }
+  })
+
+  // Bug this catches: the default game changed by a feature that is meant to be off.
+  it('builds nothing at all when off, and removes everything when turned off again', async () => {
+    await initPhysics()
+    const w = land('swamp')
+    const scene = new THREE.Scene(), world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    expect(buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, 0, 0, 1)).toEqual([])
+    const grottos = new Grottos(scene, world, w.s, undefined, w.liquidTop, w.wet)
+    const group = scene.getObjectByName('grottos')!
+    expect(group.children.length).toBe(0)
+    expect(world.colliders.len()).toBe(0)
+    params.set(worldGrottos.def.id, 1)
+    grottos.update()
+    expect(group.children.length).toBeGreaterThan(0)
+    // The big stems can be driven into; every one stands where its mushroom is.
+    expect(world.colliders.len()).toBeGreaterThan(0)
+    expect(grottos.layout().length).toBeGreaterThan(0)
+    params.set(worldGrottos.def.id, 0)
+    grottos.update()
+    expect(group.children.length).toBe(0)
+    expect(world.colliders.len()).toBe(0)
+    grottos.dispose()
+    world.free()
+  })
+
+  // Bug this catches: a broken shape drawn as nothing, or as a spike across the world.
+  it('builds every mushroom shape finite, standing on its foot, with the gill data the glow reads', () => {
+    for (let style = 0; style < GROTTO_STYLES; style++) for (let variant = 0; variant < GROTTO_VARIANTS; variant++) {
+      // The light shape is the same mushroom with fewer triangles.
+      expect(buildGrottoShroom(style, variant, 1, 8, 0).position.length).toBeLessThan(buildGrottoShroom(style, variant, 1, 8, 1).position.length / 3)
+      const shape = buildGrottoShroom(style, variant, 1, 8)
+      expect(shape.position.length).toBeGreaterThan(300)
+      expect(shape.bio.length / 4).toBe(shape.position.length / 3)
+      let low = Infinity, high = -Infinity, wide = 0
+      for (let i = 0; i < shape.position.length; i += 3) {
+        expect(Number.isFinite(shape.position[i] + shape.position[i + 1] + shape.position[i + 2])).toBe(true)
+        low = Math.min(low, shape.position[i + 1]); high = Math.max(high, shape.position[i + 1])
+        wide = Math.max(wide, Math.hypot(shape.position[i], shape.position[i + 2]))
+      }
+      expect(low).toBeLessThan(-0.5)
+      expect(high).toBeGreaterThan(2.5)
+      expect(high).toBeLessThan(3.5)
+      expect(wide).toBeLessThan(3.4)
+    }
+  })
+})
