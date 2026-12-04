@@ -229,6 +229,14 @@ Set by the owner on 3 December 2026:
 - Never hardcode `renderOrder >= WATER_RENDER_ORDER` on underwater or cross-surface transparent objects (such as jellies, mantas, motes, beams, shields, or wakes) without registering with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or splitting via `attachWaterHalf` (`src/world/water/sideOfSurface.ts`).
 - Maintain a blocking invariant test (`tests/water/underwater-fx-refraction.test.ts`) verifying all transparent world, fauna, and effect meshes sort properly relative to `WATER_RENDER_ORDER`.
 
+## Performance standards
+
+Draft set down on 4 December 2026 for the owner's review:
+
+- Follow `docs/PERFORMANCE-STANDARDS.md` for any new or changed mesh, material, effect or pass. It sits beside `docs/ART-STYLE.md`: the art guide says what a thing looks like, the standards say what it may cost.
+- Detail is chosen per object by distance from discrete levels of detail, with the graphics level scaling the switch distances; do not thin one mesh by graphics level (the owner, 4 December 2026).
+- Nothing is built in view, transparency is the exception and follows the water draw order, and a new full-screen pass needs a measured cost on a phone.
+
 ## Art style direction
 
 Set by the owner on 3 December 2026:
