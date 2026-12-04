@@ -1,5 +1,5 @@
 import { params } from '../../../shared/params'
-import { LOOK_NAMES } from '../../world/terrain/palettes'
+import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { exhibits } from './catalog'
 import { Stage } from './stage'
 import type { Category } from './types'
@@ -13,9 +13,8 @@ const nav = document.querySelector('nav')!
 const query = new URLSearchParams(location.search)
 const stage = new Stage(document.querySelector('#grid')!)
 const categories: Category[] = ['Structures', 'Vegetation', 'Vehicles', 'Creatures', 'FX']
-const names = ['Volcanic', 'Desert', 'Alpine', 'Archipelago', 'Ice', 'Obsidian', 'Badlands', 'Moon', 'Mire']
-for (const [index, name] of names.entries()) biome.add(new Option(name, String(index)))
-biome.value = String(Math.max(0, LOOK_NAMES.findIndex(name => name === query.get('biome'))))
+for (const [index, name] of BIOME_NAMES.entries()) biome.add(new Option(name, String(index)))
+biome.value = String(Math.max(0, RECIPE_IDS.findIndex(name => name === query.get('biome'))))
 lineup.checked = query.get('lineup') !== '0'
 let request = 0
 
@@ -56,12 +55,12 @@ async function show() {
   const version = ++request
   const url = new URL(location.href)
   url.searchParams.set('item', exhibit.id)
-  url.searchParams.set('biome', LOOK_NAMES[look])
+  url.searchParams.set('biome', RECIPE_IDS[look])
   url.searchParams.set('lineup', lineup.checked ? '1' : '0')
   history.replaceState(null, '', url)
   showParameters(exhibit.parameters ?? [])
   state.textContent = 'Loading ' + exhibit.label.toLowerCase() + '…'
-  const looks = lineup.checked ? names.map((label, index) => ({ look: index, label })) : [{ look, label: names[look] }]
+  const looks = lineup.checked ? BIOME_NAMES.map((label, index) => ({ look: index, label })) : [{ look, label: BIOME_NAMES[look] }]
   try {
     await stage.show(exhibit, looks)
     if (version === request) state.textContent = ''

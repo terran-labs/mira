@@ -67,6 +67,7 @@ export class Stage {
     this.grid.classList.toggle('single', looks.length === 1)
     this.zoom = 1
     await this.ready
+    const framing = new THREE.Box3()
     for (const { look, label } of looks) {
       if (version !== this.version) return
       const camera = new THREE.PerspectiveCamera(34, 1, .02, 3000)
@@ -114,6 +115,14 @@ export class Stage {
         tile.floor = floor
       }
       this.tiles.push(tile)
+      framing.expandByPoint(centre)
+    }
+    // Use one camera target and one metre scale for every biome, including different landmarks.
+    const target = framing.getCenter(new THREE.Vector3())
+    const fit = Math.max(...this.tiles.map(tile => tile.radius + tile.centre.distanceTo(target)))
+    for (const tile of this.tiles) {
+      tile.centre.copy(target)
+      tile.radius = fit
     }
   }
 
