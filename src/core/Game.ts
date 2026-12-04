@@ -1051,10 +1051,16 @@ export class Game {
       if (performance.now() >= deadline) throw new Error('Entry warm-up timed out')
     }
     const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    const frameBudget = this.quality?.governor?.targetMs ?? 0
+    let sliceStart = performance.now()
     const yieldFrame = async (label: string) => {
       check()
       progress?.(label)
-      if (!batch) await nextFrame()
+      // Driver compilation is asynchronous, but discovering each draw's shader graph runs on the UI thread.
+      if (!batch || performance.now() - sliceStart >= frameBudget) {
+        await nextFrame()
+        sliceStart = performance.now()
+      }
       check()
     }
     let discover = !!batch
