@@ -155,50 +155,77 @@ try {
     }
 
     if (wants.includes('drive') && !phone) {
-      // A real drive: the buggy held at 12 m/s straight at the tallest stem, then along a line
-      // under its cap that clears the stem. Each step checks every number is finite.
+      // A real drive: the buggy held at 12 m/s at the tallest stem, then along lines through
+      // the grotto that clear every solid stem: under the cap for a grove or a stand, across the
+      // middle for a ring. Each step checks every number is finite.
       const { page, errors } = await open(worlds[0], treatment)
+      const plan = await page.evaluate((treatment) => {
+        const s = window.mira, t = s.terrain
+        const BUILD = [[1.6, 0.3], [0.8, 0.2], [2.25, 0.42]][treatment - 1], SOLID = 1.4
+        const site = [...t.grottos.layout()].sort((a, b) => b.plants.length - a.plants.length)[0]
+        const tall = site.plants.reduce((a, b) => (b.scale > a.scale ? b : a))
+        const solid = site.plants.filter(p => p.scale >= SOLID)
+        // A ring is driven across its middle; a grove or a stand past its tallest, under the cap.
+        const aim = treatment === 2 ? { x: site.x, z: site.z } : { x: tall.x, z: tall.z }
+        const capR = BUILD[0] * tall.scale
+        const lines = []
+        for (let i = 0; i < 24; i++) for (const aside of treatment === 2 ? [0] : [0.45, -0.45, 0.6, -0.6]) {
+          const a = i / 24 * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a), off = aside * capR
+          const ox = aim.x - dz * off, oz = aim.z + dx * off
+          // How near the line passes each solid stem's edge, less the buggy's half width.
+          let room = Infinity
+          for (const p of solid) {
+            const rx = p.x - ox, rz = p.z - oz, along = rx * dx + rz * dz
+            if (Math.abs(along) > 26) continue
+            room = Math.min(room, Math.abs(rx * -dz + rz * dx) - BUILD[1] * p.scale * 0.9 - 1.05)
+          }
+          lines.push({ a, off: +off.toFixed(2), room: +room.toFixed(2), ox, oz })
+        }
+        lines.sort((p, q) => q.room - p.room)
+        // The two clearest lines that are not the same lane driven the other way.
+        const picked = []
+        for (const l of lines) if (picked.length < 2 && l.room > 0.3 && !picked.some(p => Math.abs(Math.cos(p.a - l.a)) > 0.9 && Math.abs(Math.abs(p.off) - Math.abs(l.off)) < 0.5)) picked.push(l)
+        return { tall: { x: tall.x, z: tall.z, y: tall.y, scale: tall.scale }, aim, capR: +capR.toFixed(2), stemR: +(BUILD[1] * tall.scale).toFixed(2), solidStems: solid.length, plants: site.plants.length, picked, bestRoom: lines[0]?.room ?? null }
+      }, treatment)
+      console.log(`drive ${worlds[0]} plan ${JSON.stringify({ capR: plan.capR, stemR: plan.stemR, solidStems: plan.solidStems, plants: plan.plants, clearLines: plan.picked.length, bestRoom: plan.bestRoom })}`)
       const runs = []
-      for (const [label, aside] of [['into-stem', 0], ['under-cap', 0.55]]) {
-        const result = await page.evaluate(({ aside }) => new Promise(done => {
+      const tasks = [{ label: 'into-stem', a: 0.7, ox: plan.tall.x, oz: plan.tall.z, through: false }, ...plan.picked.map((l, i) => ({ label: `through-${i + 1}`, a: l.a, ox: l.ox, oz: l.oz, through: true, off: l.off, room: l.room }))]
+      for (const task of tasks) {
+        const result = await page.evaluate(({ task, plan }) => new Promise(done => {
           const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor
-          const plants = t.grottos.layout().flatMap(site => site.plants)
-          const tall = plants.reduce((a, b) => (b.scale > a.scale ? b : a))
-          // The cap is 1.6 m in radius a metre of scale for the elder grove; the stem 0.3.
-          const capR = 1.6 * tall.scale, stemR = 0.3 * tall.scale
-          const a = 0.7, off = aside * capR
-          // A line past the stem, `off` metres to one side of its middle.
-          const dx = Math.cos(a), dz = Math.sin(a), px = -dz, pz = dx
-          const from = { x: tall.x - dx * 26 + px * off, z: tall.z - dz * 26 + pz * off }
+          const dx = Math.cos(task.a), dz = Math.sin(task.a)
+          const from = { x: task.ox - dx * 26, z: task.oz - dz * 26 }
           s.player.teleport(new V(from.x, t.heightAt(from.x, from.z) + 1, from.z), Math.atan2(-dx, -dz))
-          const side = { x: tall.x + px * 16 - dx * 6, z: tall.z + pz * 16 - dz * 6 }
-          s.camera.setCinematicPose(new V(side.x, t.heightAt(side.x, side.z) + 4, side.z), new V(tall.x, tall.y + 3, tall.z), 60)
+          const side = { x: plan.aim.x - dz * 20, z: plan.aim.z + dx * 20 }
+          s.camera.setCinematicPose(new V(side.x, t.heightAt(side.x, side.z) + 5, side.z), new V(plan.aim.x, plan.tall.y + 3, plan.aim.z), 62)
           const input = s.game.input.external
           delete input.brakes; input.x = 0
-          let nearest = Infinity, furthest = -Infinity, finite = true, fastest = 0, steps = 0
+          let nearest = Infinity, furthest = -Infinity, finite = true, fastest = 0, speed = 0
           const startTick = s.game.tick
           const timer = setInterval(() => {
             const p = s.player.body.translation(), v = s.player.body.linvel(), r = s.player.body.rotation()
             finite = finite && [p.x, p.y, p.z, v.x, v.y, v.z, r.x, r.y, r.z, r.w].every(Number.isFinite)
-            const speed = Math.hypot(v.x, v.z)
+            speed = Math.hypot(v.x, v.z)
             fastest = Math.max(fastest, speed)
             input.y = Math.max(0, Math.min(1, (12 - speed) * 0.6))
-            nearest = Math.min(nearest, Math.hypot(p.x - tall.x, p.z - tall.z))
-            furthest = Math.max(furthest, (p.x - from.x) * dx + (p.z - from.z) * dz)
-            steps++
-            if (s.game.tick - startTick > 420) {
+            nearest = Math.min(nearest, Math.hypot(p.x - plan.tall.x, p.z - plan.tall.z))
+            const along = (p.x - from.x) * dx + (p.z - from.z) * dz
+            furthest = Math.max(furthest, along)
+            // Stop the clock at 40 m (14 m past the middle), or after 7 seconds.
+            if (along > 40 || s.game.tick - startTick > 420) {
               clearInterval(timer)
+              const out = { nearestToTallestStem: +nearest.toFixed(2), wentAlong: +furthest.toFixed(1), middleAt: 26, cameOutTheFarSide: furthest > 38, speedAtEnd: +speed.toFixed(1), fastest: +fastest.toFixed(1), finite, heightOverGround: +(p.y - t.heightAt(p.x, p.z)).toFixed(2) }
               input.y = 0; input.brakes = true
-              done({ scale: +tall.scale.toFixed(2), stemRadius: +stemR.toFixed(2), capRadius: +capR.toFixed(2), lineAside: +off.toFixed(2), nearestToStemMiddle: +nearest.toFixed(2), wentAlong: +furthest.toFixed(1), stemAt: 26, fastest: +fastest.toFixed(1), finite, endSpeed: +speed.toFixed(1), endHeightOverGround: +(p.y - t.heightAt(p.x, p.z)).toFixed(2), samples: steps })
+              done(out)
             }
           }, 8)
-        }), { aside })
-        const path = `${out}/drive-${size}-${label}.png`
+        }), { task, plan })
+        const path = `${out}/drive-${size}-${task.label}.png`
         await page.screenshot({ path })
-        runs.push({ label, ...result, frame: path })
-        console.log(`drive ${worlds[0]} ${label} ${JSON.stringify(result)}`)
+        runs.push({ ...task, ...result, frame: path })
+        console.log(`drive ${worlds[0]} ${task.label} ${JSON.stringify({ lineAside: task.off, roomOnPaper: task.room, ...result })}`)
       }
-      report.drive = { runs, errors: errors.slice(0, 8) }
+      report.drive = { plan, runs, errors: errors.slice(0, 8) }
       for (const e of errors.slice(0, 8)) console.log(`  ${e.slice(0, 300)}`)
       await page.close()
     }

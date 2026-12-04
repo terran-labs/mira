@@ -100,6 +100,8 @@ export function buildGrottoLayout(
     for (let i = 0; i < 8 && open; i++) {
       const a = i / 8 * Math.PI * 2, qx = x + Math.cos(a) * 9, qz = z + Math.sin(a) * 9
       open = dry(qx, qz, heightAt(qx, qz)) && Math.abs(heightAt(qx, qz) - y) < 1.6
+        // and a little further out, where the grown ones of a grove stand.
+        && dry(x + Math.cos(a) * 12, z + Math.sin(a) * 12, heightAt(x + Math.cos(a) * 12, z + Math.sin(a) * 12))
     }
     if (!open) continue
     const m = data.monument
@@ -122,10 +124,15 @@ export function buildGrottoLayout(
     }
     const r = (n: number, shift = 0): number => unit(hash2(n, k + 7, g), shift)
     if (treatment === 1) {
-      // The elder, two or three grown ones close by, and the young scattered out to nine metres.
+      // The elder; two or three grown ones standing well out from it, spread round it, so
+      // there is room to drive in under the elder's cap and out the other side between them;
+      // and the young scattered out to nine metres.
       put(x, z, 2.4 + 0.8 * r(0), 0)
-      const grown = 2 + Math.round(r(1)), young = 4 + Math.round(2 * r(2))
-      for (let i = 0; i < grown; i++) { const a = r(10 + i) * Math.PI * 2, d = 3.6 + 2.4 * r(10 + i, 11); put(x + Math.cos(a) * d, z + Math.sin(a) * d, 1.2 + 0.6 * r(20 + i), 1 + i) }
+      const grown = 2 + Math.round(r(1)), young = 4 + Math.round(2 * r(2)), spin = r(3) * Math.PI * 2
+      for (let i = 0; i < grown; i++) {
+        const a = spin + (i + 0.3 * (r(10 + i) - 0.5)) / grown * Math.PI * 2, d = 8 + 3 * r(10 + i, 11)
+        put(x + Math.cos(a) * d, z + Math.sin(a) * d, 1.2 + 0.6 * r(20 + i), 1 + i)
+      }
       for (let i = 0; i < young; i++) { const a = r(30 + i) * Math.PI * 2, d = 3 + 6 * r(30 + i, 11); put(x + Math.cos(a) * d, z + Math.sin(a) * d, 0.35 + 0.45 * r(40 + i), 10 + i) }
     } else if (treatment === 2) {
       // A ring five to eight metres across, evenly spaced with a little wander, nothing in the middle.
@@ -189,7 +196,9 @@ export class Grottos implements System {
     const fibre = mx_noise_float(vec3(positionGeometry.x.mul(9), positionGeometry.y.mul(0.6), positionGeometry.z.mul(9))).mul(0.16).mul(onStalk)
     const streak = sin(turns.mul(Math.PI * 2 * 37).add(grain.mul(5))).mul(0.07).mul(onDome).mul(fall(4.4, 5, zone))
     const speckle = smoothstep(0.42, 0.7, mx_noise_float(positionGeometry.mul(11))).mul(0.2).mul(onDome)
-    this.material.colorNode = vec3(mottle.add(fibre).add(streak).add(speckle).add(onRim.mul(0.1)))
+    // After dark the lip is shaded down: it is the palest paint on the mushroom, and under the
+    // night's raised exposure it read as a lit band.
+    this.material.colorNode = vec3(mottle.add(fibre).add(streak).add(speckle).add(onRim.mul(0.1))).mul(float(1).sub(onRim.mul(nightVisNode).mul(0.72)))
 
     // The light after dark: embers under ash, not a sign. The whole underside glows faintly,
     // pooled round the stalk and fading to the rim; the gills are a low ripple in it, fine,
