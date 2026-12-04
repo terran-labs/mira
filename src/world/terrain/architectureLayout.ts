@@ -12,7 +12,9 @@ import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './genera
 import type { MonumentPlacement } from "./monumentLayout"
 import { hash2, rng, smoothstep, subSeed } from './noise'
 import { distanceToPolyline } from './raster'
-import { ROAD_FLAT_HALF } from './roadConstants'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
+import { ROAD_CLEARANCE as RIVER_ROAD_CLEARANCE } from './lava'
+import { archPierPositions } from './archLayout'
 import { HeightSampler } from './sampler'
 
 export const worldArchitecture = defineParam({
@@ -449,6 +451,88 @@ function shapeApron(data: TerrainData, site: ArchitecturePlacement | MonumentPla
   }
 }
 
+/** Grade a straight run on the existing heightfield. Its road centreline also
+ * feeds paint, surface grip, map rendering and the vegetation exclusion mask. */
+function planRampRoad(data: TerrainData, sampler: HeightSampler, site: ArchitecturePlacement,
+  others: ArchitecturePlacement[], direction: number, lane: number, landing: boolean) {
+  const dx = site.dirX * direction, dz = site.dirZ * direction
+  const ox = site.x + site.dirZ * lane, oz = site.z - site.dirX * lane
+  const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
+  const inner = landing ? 32 : 12
+  const limit = landing ? 100 : 80
+  const piers = (data.arches ?? []).flatMap(arch => archPierPositions(arch).map(p => ({ ...p, radius: arch.pierRadius })))
+  const clear = (dist: number) => {
+    const x = ox + dx * dist, z = oz + dz * dist
+    return (data.settings.dry || sampler.heightAt(x, z) > 1.5) &&
+      liquidClear(data, x, z, ROAD_FLAT_HALF) &&
+      !data.lava.rivers.some(r => distanceToPolyline(r.points, false, x, z) < RIVER_ROAD_CLEARANCE + 2) &&
+      !obstacleInCorridor(data, others, x, z, reach) &&
+      !piers.some(p => Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < p.radius + ROAD_FLAT_HALF) &&
+      !data.layout.spawns.some(p => Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < SPAWN_BLEND_RADIUS + reach)
+  }
+  // A launch over water keeps its gap. Begin its landing strip on the far bank.
+  let start = inner
+  if (landing) while (start < limit && !clear(start)) start += 4
+  if (!clear(start)) return
+  const height = (dist: number) => sampler.heightAt(ox + dx * dist, oz + dz * dist)
+  const y0 = landing ? height(start) : site.y
+  const flatEnd = start + (landing ? 0 : 8)
+  let end = start
+  while (end + 4 <= limit && clear(end + 4)) {
+    // Do not carry a runway past a cliff and then grade it down to the cliff bed.
+    if (Math.abs(height(end + 4) - height(end)) > 1.4) break
+    end += 4
+  }
+  // The maximum slope of smoothstep is 1.5 times the endpoint grade.
+  while (end > flatEnd && Math.abs(height(end) - y0) > (end - flatEnd) * 0.13) end -= 4
+  if (end <= flatEnd) return
+  const y1 = height(end)
+  return { ox, oz, dx, dz, start, end, flatEnd, y0, y1, landing }
+}
+
+function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNullable<ReturnType<typeof planRampRoad>>): void {
+  const { ox, oz, dx, dz, start, end, flatEnd, y0, y1, landing } = plan
+  const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
+  const profile = (dist: number) => y0 + (y1 - y0) * smoothstep(flatEnd, end, dist)
+  const ax = ox + dx * start, az = oz + dz * start
+  const bx = ox + dx * end, bz = oz + dz * end
+  const { size, cell, resolution, heights, roadDist } = data
+  const half = size / 2, period = resolution - 1
+  const first = (a: number, b: number) => Math.floor((Math.min(a, b) - reach + half) / cell)
+  const last = (a: number, b: number) => Math.ceil((Math.max(a, b) + reach + half) / cell)
+  for (let iz = first(az, bz); iz <= last(az, bz); iz++) {
+    for (let ix = first(ax, bx); ix <= last(ax, bx); ix++) {
+      const x = ix * cell - half - ox, z = iz * cell - half - oz
+      const along = Math.max(start, Math.min(end, x * dx + z * dz))
+      const distance = Math.hypot(x - along * dx, z - along * dz)
+      if (distance >= reach) continue
+      const row = (iz + period) % period, col = (ix + period) % period
+      const i = row * resolution + col
+      if (!data.settings.dry && heights[i] < 1) continue
+      const edge = 1 - smoothstep(ROAD_FLAT_HALF, reach, distance)
+      const join = smoothstep(ROAD_FLAT_HALF, reach, roadDist[i])
+      const ends = (1 - smoothstep(end - 10, end, along)) * (landing ? smoothstep(start, start + 10, along) : 1)
+      heights[i] += (profile(along) - heights[i]) * edge * join * ends
+      roadDist[i] = Math.min(roadDist[i], distance)
+      // The last row and column duplicate the first in Rapier's wrapped heightfield.
+      if (row === 0 || col === 0) {
+        const copy = (to: number) => {
+          heights[to] = heights[i]
+          roadDist[to] = roadDist[i]
+        }
+        if (row === 0) copy(period * resolution + col)
+        if (col === 0) copy(row * resolution + period)
+        if (row === 0 && col === 0) copy(heights.length - 1)
+      }
+    }
+  }
+  const points = []
+  for (let dist = start; dist <= end; dist += 4) {
+    points.push({ x: ox + dx * dist, y: sampler.heightAt(ox + dx * dist, oz + dz * dist), z: oz + dz * dist })
+  }
+  data.roads.push({ kind: 'ramp', width: ROAD_WIDTH, closed: false, points, fords: [] })
+}
+
 export const architecturePass: TerrainPass = {
   name: 'architecture',
   run(data) {
@@ -462,6 +546,8 @@ export const architecturePass: TerrainPass = {
     const half = size / 2
     const targetCount = size < 1400 ? 4 : size > 3000 ? 8 : 6
     const placed: ArchitecturePlacement[] = []
+    const plans = new Map<ArchitecturePlacement, NonNullable<ReturnType<typeof planRampRoad>>[]>()
+
     const n = { x: 0, y: 0, z: 0 }
 
     const rawPool: [number, number][] = []
@@ -671,8 +757,7 @@ export const architecturePass: TerrainPass = {
         const clusterPenalty = spawnDisks > 1 ? (spawnDisks - 1) * 4 : 0
         const score = bestOrient + discoverBonus + flatBonus + jitter - clusterPenalty
         if (score > bestScore) {
-          bestScore = score
-          best = {
+          const site: ArchitecturePlacement = {
             x: c.cx,
             y: c.y,
             z: c.cz,
@@ -684,6 +769,27 @@ export const architecturePass: TerrainPass = {
             scale,
             seed: (subSeed(data.seed, 250 + slotIdx * 17) ^ hash2(i, slotIdx, 0x9e3779b9)) >>> 0,
           }
+          // Pick a site only if its actual road fits. The natural candidate score
+          // alone cannot guarantee room for grading beside a river or cliff.
+          const offset = kind === 'split-kickers' ? 5.8 * scale : 0
+          const roads = []
+          if (kind !== 'chevron-arcade') {
+            const entry = planRampRoad(data, s, site, placed, -1, -offset, false)
+            if (!entry || entry.end - entry.start < 32) continue
+            roads.push(entry)
+            if (kind === 'spine-ramp' || kind === 'split-kickers') {
+              const reverse = planRampRoad(data, s, site, placed, 1, offset, false)
+              if (!reverse || reverse.end - reverse.start < 32) continue
+              roads.push(reverse)
+            } else if (kind === 'launch-ramp') {
+              const landing = planRampRoad(data, s, site, placed, 1, 0, true)
+              if (landing) roads.push(landing)
+            }
+          }
+          if (best) plans.delete(best)
+          plans.set(site, roads)
+          bestScore = score
+          best = site
         }
       }
       return best
@@ -710,6 +816,9 @@ export const architecturePass: TerrainPass = {
 
     if (mon) shapeApron(data, mon)
     for (const site of placed) shapeApron(data, site)
+    for (const site of placed) {
+      for (const plan of plans.get(site) ?? []) gradeRampRoad(data, s, plan)
+    }
     data.architectures = placed
   },
 }
