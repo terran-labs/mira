@@ -598,7 +598,7 @@ function addBulbOctahedron(
 const DRAWN_TALL = 5
 
 /**
- * A smooth float pod: a slightly egg-shaped ball of 24 triangles with one normal a vertex,
+ * A smooth float pod: a slightly egg-shaped ball of 48 triangles with one normal a vertex,
  * so it is lit as a round bladder and never shows a facet. Same glow weights as the
  * octahedron above: brightest at its two points, dimmer round its girth.
  */
@@ -607,7 +607,7 @@ function addSmoothPod(
   cx: number, cy: number, cz: number, rx: number, ry: number, rz: number,
   heightNorm: number, phase: number, glowWeight = 1.0,
 ): void {
-  const AROUND = 6, STACKS = 3
+  const AROUND = 8, STACKS = 4
   const vertex = (stack: number, k: number): void => {
     const th = (stack / STACKS) * Math.PI, ph = (k / AROUND) * Math.PI * 2
     const ux = Math.sin(th) * Math.cos(ph), uy = -Math.cos(th), uz = Math.sin(th) * Math.sin(ph)
@@ -841,9 +841,9 @@ function buildKelpBase(): IndexedBase {
         const len = 0.78 + 0.26 * (1 - nodeIndex / 6)
         // A blade, not a flat diamond: it leaves the stipe narrow, broadens, tapers to a
         // point, arches up and droops toward its tip, sweeps a little to one side and is
-        // cupped along its midrib. Three vertices across (edge, midrib, edge) and four
+        // cupped along its midrib. Three vertices across (edge, midrib, edge) and six
         // lengths, each vertex with the surface's own normal, so no facet shows.
-        const LEAF = 4
+        const LEAF = 6
         const leafPoint = (t: number, across: number): [number, number, number] => {
           const reach = len * t
           const width = 0.07 * (1 - t) + 0.22 * Math.sin(Math.PI * t) ** 0.8
@@ -881,17 +881,21 @@ function buildKelpBase(): IndexedBase {
           }
         }
 
-        // Plump pneumatocyst float pod proportioned for vertical height scaling (`ry = 0.018..0.022`).
+        // Plump pneumatocyst float pod. Its height is stretched with the plant and its girth
+        // is not, so it is a round bladder on a short kelp and a longer one on a towering kelp;
+        // at 0.02 high it was a flat plate on any plant under ten metres.
         if (nodeIndex === 2 || nodeIndex === 4) {
           addSmoothPod(pos, nor, col, surf,
-            node.cx + fx * 0.22, node.y + 0.014, node.cz + fz * 0.22,
-            0.16, 0.02, 0.16, node.s[0], phase + nodeIndex * 0.6, 0.92)
+            node.cx + fx * 0.22, node.y + 0.02, node.cz + fz * 0.22,
+            0.15, 0.034, 0.15, node.s[0], phase + nodeIndex * 0.6, 0.92)
         }
       }
     }
     const crown = rings[SEGS]
     addSmoothPod(pos, nor, col, surf,
-      crown.cx, crown.y + 0.012, crown.cz, 0.21, 0.024, 0.21, crown.s[0], phase + 1.4, 1.0)
+      // Centred just under the stipe's tip, so its top is no higher than the octahedron's was
+      // (1.036 of the plant's height): the tallest kelp still stays under the surface.
+      crown.cx, crown.y - 0.005, crown.cz, 0.19, 0.04, 0.19, crown.s[0], phase + 1.4, 1.0)
   }
 
   return {
