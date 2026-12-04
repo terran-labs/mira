@@ -50,3 +50,13 @@ export const materializeArcs=defineParam({
   id:'materialize.arcs',label:'Materialize sparks',group:'Vehicle looks',scope:'world',
   default:0,min:0,max:1,step:.05,
 })
+
+/** The pad motes share the arrival's hold duration. These tune only their path. */
+export const padMoteRadius = defineParam({
+  id: 'materialize.padMoteRadius', label: 'Pad mote radius (m)', group: 'Vehicle looks', scope: 'world',
+  default: 4.85, min: 0, max: 10, step: 0.05,
+})
+export const padMoteSpeed = defineParam({
+  id: 'materialize.padMoteSpeed', label: 'Pad mote speed multiplier', group: 'Vehicle looks', scope: 'world',
+  default: 1, min: 0, max: 4, step: 0.05,
+})

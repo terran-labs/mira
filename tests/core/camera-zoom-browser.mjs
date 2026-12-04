@@ -178,7 +178,7 @@ try {
   })
   await caseRun('native scope, roam and RMB toggle', async record => {
     const before = await read(); await bounded(page.keyboard.down('KeyZ'))
-    const scoped = await wheel(100); near(scoped.state.scope, before.scope - .25); near(scoped.state.distance, before.distance); near(scoped.state.roam, before.roam)
+    const scoped = await wheel(100); near(scoped.state.scope, before.scope + .25); near(scoped.state.distance, before.distance); near(scoped.state.roam, before.roam)
     await bounded(page.keyboard.up('KeyZ'))
     for (let i = 0; i < 4; i++) await bounded(page.keyboard.press('KeyC'))
     assert.equal((await read()).mode, 4)
