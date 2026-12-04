@@ -1,6 +1,7 @@
 import type { WebGPURenderer } from 'three/webgpu'
 
 const composites = new WeakSet<object>()
+const deferredMaterials = new WeakSet<object>()
 
 /** Three's final output mesh has its own scene. The terminal composite and its dedicated
  * blur passes may join discovery together. Other texture generators still submit in order. */
@@ -9,12 +10,38 @@ export function registerCoveredComposite(pipeline: object) {
   if (mesh) composites.add(mesh)
 }
 
-interface RenderObject { object: object; pipeline: object; geometry: object; scene: object }
+/**
+ * Register a post-processing pass node (RenderPipeline, RTTNode, BloomNode, GTAONode, TRAANode,
+ * SSSNode, SSGINode, DenoiseNode) so its full-screen quad pipelines are requested asynchronously
+ * during CoveredPipelines discovery instead of compiling synchronously on the GPU thread.
+ */
+export function registerCoveredPassNode(node: object | null | undefined) {
+  if (!node || typeof node !== 'object') return
+  registerCoveredComposite(node)
+  const record = node as Record<string, unknown>
+  for (const key of ['_material', '_highPassFilterMaterial', '_compositeMaterial', '_resolveMaterial', '_denoiseMaterial']) {
+    const mat = record[key]
+    if (mat && typeof mat === 'object') deferredMaterials.add(mat)
+  }
+  const blurMats = record._separableBlurMaterials
+  if (Array.isArray(blurMats)) {
+    for (const mat of blurMats) if (mat && typeof mat === 'object') deferredMaterials.add(mat)
+  }
+}
+
+interface RenderObject { object: { isQuadMesh?: boolean } & object; material?: { name?: string } & object; pipeline: object; geometry: object; scene: object }
 interface CoveredBackend {
   device?: GPUDevice
   parallel?: unknown
   createRenderPipeline(object: RenderObject, promises: Promise<unknown>[] | null): void
   draw(object: RenderObject, ...args: unknown[]): void
+}
+const POST_QUAD_MATERIAL = /^(Bloom|RTT|Render Pipeline|GTAO|TRAA|TAAU|SSS|SSGI|Denoise)/
+
+function isPostQuad(object: RenderObject): boolean {
+  if (!object.object?.isQuadMesh) return false
+  const name = object.material?.name
+  return typeof name === 'string' && POST_QUAD_MATERIAL.test(name)
 }
 interface FrameClock { frameId: number }
 type ConfirmedDraws = WeakMap<RenderObject, { pipeline: object; geometry: object }>
@@ -46,19 +73,21 @@ export class CoveredPipelines {
     // PassNode and the CSM camera cache use Three's frame serial. Advance it for
     // each distinct pose without advancing real time or stepping game physics.
     this.clock.frameId++
+    const isDeferred = (object: RenderObject) =>
+      object.scene === scene || composites.has(object.object) || (object.material !== undefined && deferredMaterials.has(object.material)) || isPostQuad(object)
     if (discover) {
       const batch = this
       backend.createRenderPipeline = function (object, promises) {
         // A one-shot texture generator can run inside the traversal. It needs its
-        // pixels immediately. Only defer geometry from the world and its caster passes.
-        if (object.scene !== scene && !composites.has(object.object)) return create.call(this, object, promises)
+        // pixels immediately. Only defer geometry from the world, its caster passes, and registered post passes.
+        if (!isDeferred(object)) return create.call(this, object, promises)
         // Three skips backend.draw while an asynchronous pipeline is pending. A cold
         // entry can therefore request the entire scene without issuing a single draw.
         batch.needsConfirmation = true
         return create.call(this, object, promises ?? requests)
       }
       backend.draw = function (object, ...args) {
-        if (object.scene !== scene && !composites.has(object.object)) return submit.call(this, object, ...args)
+        if (!isDeferred(object)) return submit.call(this, object, ...args)
         const previous = batch.confirmed.get(object)
         if (!previous || previous.pipeline !== object.pipeline || previous.geometry !== object.geometry) batch.needsConfirmation = true
       }
@@ -67,7 +96,7 @@ export class CoveredPipelines {
       backend.draw = function (object, ...args) {
         // The first real submission of each object and pipeline still reaches the
         // driver. The unchanged world need not be rasterised once per parked pose.
-        if (object.scene !== scene && !composites.has(object.object)) return submit.call(this, object, ...args)
+        if (!isDeferred(object)) return submit.call(this, object, ...args)
         const previous = seen.get(object)
         if (previous?.pipeline === object.pipeline && previous.geometry === object.geometry) return
         submit.call(this, object, ...args)

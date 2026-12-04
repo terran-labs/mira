@@ -19,6 +19,10 @@ export interface PerformancePoint {
    * readable. A count of CPU-side creations, not GPU compile or execution time.
    */
   readonly pipelinesCreated?: number | null
+  /** Host thermal status (0 none .. 6 shutdown) when reported by a native shell, else null. */
+  readonly thermal?: number | null
+  /** Host thermal forecast headroom (1.0 = throttling point) when reported, else null. */
+  readonly thermalHeadroom?: number | null
 }
 /** Live and cumulative pipeline objects. Misses one created and released inside a single frame. */
 export interface PerformancePipelines { readonly live: number; readonly created: number }

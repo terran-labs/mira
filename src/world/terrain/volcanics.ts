@@ -277,6 +277,8 @@ export class Volcanics implements System {
     private readonly exposure: () => number = () => 1, private readonly dayExposure: () => number = () => 1,
     /** Wrapping follows this camera; without one everything stays in the canonical tile. */
     private readonly camera?: THREE.Camera,
+    /** When true (opaque lobby cover with no world draw due), skip visual-only surface updates; buoyancy stays unaffected. */
+    private readonly skipVisual?: () => boolean,
   ) {
     this.group.name = 'volcanics'
     this.newStill.material.name = 'Inland standing water'
@@ -479,7 +481,7 @@ export class Volcanics implements System {
     } else updateDrawnSea({ level, components: [], shoal: 0, cell: 1, near: false })
   }
 
-  update(dt: number): void {
+  update(): void {
     // The sea glides to a new level (world/seaLevel.ts); the surfaces below follow it every
     // frame. The bed texture and the river mouths bake the level in, so they rebuild once,
     // when it has settled.
@@ -488,6 +490,11 @@ export class Volcanics implements System {
     // clipmap's layout follows the quality level.
     if (worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
       (level !== this.builtSea && seaSettled()) || Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuild()
+  }
+
+  renderUpdate(dt: number): void {
+    if (this.skipVisual?.()) return
+    const level = seaLevel()
     if (!this.cameraLed) this.place()
     // The sea kind is a live slider: swap the look the moment it changes.
     const want = this.seaMaterial()

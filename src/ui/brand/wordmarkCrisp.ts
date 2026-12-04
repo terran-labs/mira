@@ -1,16 +1,67 @@
 /**
- * The in-space wordmark's letters at the screen's full resolution. The lobby galaxy renders
- * at most 1.5 times CSS pixels; this is a second, transparent canvas over it that runs the
- * galaxy's own fragment shader compiled with MARK_ONLY, which keeps the camera, the worlds
- * that hide the letters, and the shafts that light them, and writes only the letters, with
- * their coverage as alpha. It draws only inside the letters' box on screen (a scissor), and
- * only on frames the galaxy draws, so an idle lobby stays idle. The galaxy keeps the halo.
+ * The in-space wordmark's letters at higher resolution than the galaxy canvas. This transparent
+ * canvas runs the galaxy's own fragment shader compiled with MARK_ONLY, which keeps the camera,
+ * the worlds that hide the letters, and the shafts that light them, and writes only the letters
+ * with their coverage as alpha.
+ *
+ * The canvas is sized and positioned strictly to the letters' padded bounding box (snapped to a
+ * coarse CSS grid to avoid reallocations during gentle motion), passing its pixel origin via
+ * `uMarkOrigin` so the compositor blends only the letter box rather than a full-screen 3x layer.
  */
 import { WordmarkField } from './wordmarkField'
 import { FIELD_UNIT } from './logoRenderer'
 import { linkProgram } from '../galaxy/programWarm'
 
 export interface CssBox { x: number; y: number; width: number; height: number }
+
+const PAD_CSS = 6
+const SNAP_CSS = 8
+
+export interface CrispSubRect {
+  /** Full host size in device pixels (passed as uSize). */
+  fullWidth: number
+  fullHeight: number
+  /** Sub-canvas backing size in device pixels. */
+  width: number
+  height: number
+  /** Bottom-up WebGL pixel origin of the sub-canvas inside the full host (passed as uMarkOrigin). */
+  originX: number
+  originY: number
+  /** CSS placement relative to the host. */
+  cssLeft: number
+  cssTop: number
+  cssWidth: number
+  cssHeight: number
+}
+
+/** Compute the snapped sub-canvas rectangle covering `box` inside `hostWidth x hostHeight`. */
+export function crispSubRect(box: CssBox, hostWidth: number, hostHeight: number, ratio: number): CrispSubRect | null {
+  const fullWidth = Math.max(1, Math.round(hostWidth * ratio))
+  const fullHeight = Math.max(1, Math.round(hostHeight * ratio))
+  const leftCss = Math.max(0, Math.floor((box.x - PAD_CSS) / SNAP_CSS) * SNAP_CSS)
+  const topCss = Math.max(0, Math.floor((box.y - PAD_CSS) / SNAP_CSS) * SNAP_CSS)
+  const rightCss = Math.min(hostWidth, Math.ceil((box.x + box.width + PAD_CSS) / SNAP_CSS) * SNAP_CSS)
+  const bottomCss = Math.min(hostHeight, Math.ceil((box.y + box.height + PAD_CSS) / SNAP_CSS) * SNAP_CSS)
+  const x0 = Math.max(0, Math.min(fullWidth, Math.round(leftCss * ratio)))
+  const x1 = Math.max(0, Math.min(fullWidth, Math.round(rightCss * ratio)))
+  const yTop = Math.max(0, Math.min(fullHeight, Math.round(topCss * ratio)))
+  const yBot = Math.max(0, Math.min(fullHeight, Math.round(bottomCss * ratio)))
+  const width = x1 - x0
+  const height = yBot - yTop
+  if (width <= 0 || height <= 0) return null
+  return {
+    fullWidth,
+    fullHeight,
+    width,
+    height,
+    originX: x0,
+    originY: fullHeight - yBot,
+    cssLeft: x0 / ratio,
+    cssTop: yTop / ratio,
+    cssWidth: width / ratio,
+    cssHeight: height / ratio,
+  }
+}
 
 export class WordmarkCrisp {
   readonly canvas: HTMLCanvasElement
@@ -20,12 +71,13 @@ export class WordmarkCrisp {
   private field: WordmarkField | null = null
   private readonly locations: Record<string, WebGLUniformLocation | null> = {}
   private shown = false
+  private lastLayout = ''
 
   /** The pass's canvas and context, made ahead so its programs can compile in the background (programWarm.ts). */
   static context(): { canvas: HTMLCanvasElement; gl: WebGL2RenderingContext | null } {
     const canvas = document.createElement('canvas')
     canvas.className = 'wordmark-crisp'; canvas.setAttribute('aria-hidden', 'true')
-    canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;visibility:hidden'
+    canvas.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;visibility:hidden'
     return { canvas, gl: canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false }) }
   }
 
@@ -50,29 +102,40 @@ export class WordmarkCrisp {
     this.ok = true
   }
 
+  hide(): void {
+    if (this.shown) { this.canvas.style.visibility = 'hidden'; this.shown = false }
+  }
+
   /**
-   * Draws the letters inside `box` (CSS pixels of the host), or clears and hides when it is
-   * null. `set` sets the galaxy's frame uniforms on this context for a target of the given
-   * size; `pixelsPerUnit` is how large the letters are on screen, for the field's bake.
+   * Draws the letters inside `box` (CSS pixels of the host), or hides when it is null.
+   * `set` sets the galaxy's frame uniforms on this context for a full host target of size
+   * `fullWidth x fullHeight`; this pass shifts `uMarkOrigin` to draw into the smaller box canvas.
    */
   draw(box: CssBox | null, hostWidth: number, hostHeight: number, ratio: number, pixelsPerUnit: number, set: (gl: WebGL2RenderingContext, u: Record<string, WebGLUniformLocation | null>, width: number, height: number, bind: () => void) => void): void {
     const gl = this.gl
     if (!this.ok || !gl || gl.isContextLost()) return
-    if (!box) { if (this.shown) { this.canvas.style.visibility = 'hidden'; this.shown = false } return }
-    const width = Math.max(1, Math.round(hostWidth * ratio)), height = Math.max(1, Math.round(hostHeight * ratio))
-    if (this.canvas.width !== width || this.canvas.height !== height) { this.canvas.width = width; this.canvas.height = height }
-    this.field!.ensure(pixelsPerUnit * ratio, null)
-    gl.viewport(0, 0, width, height)
-    gl.disable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT)
-    // Only the letters' box, and a few pixels round it, runs the shader.
-    const x0 = Math.max(0, Math.floor((box.x - 4) * ratio)), x1 = Math.min(width, Math.ceil((box.x + box.width + 4) * ratio))
-    const y0 = Math.max(0, Math.floor(height - (box.y + box.height + 4) * ratio)), y1 = Math.min(height, Math.ceil(height - (box.y - 4) * ratio))
-    if (x1 > x0 && y1 > y0) {
-      gl.enable(gl.SCISSOR_TEST); gl.scissor(x0, y0, x1 - x0, y1 - y0)
-      gl.useProgram(this.program)
-      set(gl, this.locations, width, height, () => { this.field!.bind(name => this.locations[name] ?? null); gl.useProgram(this.program) })
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
+    if (!box) { this.hide(); return }
+    const rect = crispSubRect(box, hostWidth, hostHeight, ratio)
+    if (!rect) { this.hide(); return }
+    if (this.canvas.width !== rect.width || this.canvas.height !== rect.height) {
+      this.canvas.width = rect.width
+      this.canvas.height = rect.height
     }
+    const layoutKey = `${rect.cssLeft.toFixed(2)},${rect.cssTop.toFixed(2)},${rect.cssWidth.toFixed(2)},${rect.cssHeight.toFixed(2)}`
+    if (layoutKey !== this.lastLayout) {
+      this.lastLayout = layoutKey
+      this.canvas.style.transform = `translate(${rect.cssLeft}px, ${rect.cssTop}px)`
+      this.canvas.style.width = `${rect.cssWidth}px`
+      this.canvas.style.height = `${rect.cssHeight}px`
+    }
+    this.field!.ensure(pixelsPerUnit * ratio, null)
+    gl.disable(gl.SCISSOR_TEST)
+    gl.viewport(0, 0, rect.width, rect.height)
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.useProgram(this.program)
+    set(gl, this.locations, rect.fullWidth, rect.fullHeight, () => { this.field!.bind(name => this.locations[name] ?? null); gl.useProgram(this.program) })
+    gl.uniform2f(this.locations.uMarkOrigin, rect.originX, rect.originY)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
     if (!this.shown) { this.canvas.style.visibility = 'visible'; this.shown = true }
   }
 

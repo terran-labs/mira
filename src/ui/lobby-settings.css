@@ -20,11 +20,13 @@
 .lobby-gear-dock .lobby-control-icon { width: 16px; height: 16px; flex: none; overflow: visible; opacity: .85; }
 .lobby-gear-dock .lobby-control-icon path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .lobby-gear-dock .lobby-control-word { white-space: nowrap; }
-/* The gear keeps its slow turn. */
-.lobby-gear path { transform-origin: 12px 12px; animation: lobby-gear-turn 40s linear infinite; }
+/* The gear keeps its slow turn on the compositor thread: clipped box + transform-only keyframes prevent per-frame main-thread style invalidation. */
+.lobby-gear .lobby-control-icon { display: block; overflow: hidden; contain: layout style; transform-origin: 50% 50%; will-change: transform; animation: lobby-gear-turn 40s linear infinite; }
 @keyframes lobby-gear-turn { to { transform: rotate(360deg); } }
+html[data-gfx="0"] .lobby-gear .lobby-control-icon,
+.mira-shell.is-playing .lobby-gear .lobby-control-icon { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .lobby-gear path { animation: none; }
+  .lobby-gear .lobby-control-icon { animation: none; }
 }
 /* The version: the lower left corner, small and quiet, plain text with no card behind it (the
    owner, 20 November 2026), held legible over the galaxy by the HUD's dark falloff under it, as the

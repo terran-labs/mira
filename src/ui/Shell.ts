@@ -45,6 +45,9 @@ import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinAc
 import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
 import { Galaxy, GALAXY_MAX, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
+import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
+import { deviceClassSync } from '../core/device'
+import { onThermal, thermalStatus } from '../core/thermal'
 import { CAPTION_INSET, captionClearance, captionKey, captionLayout, captionOptions, preferPrevious, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
@@ -64,7 +67,7 @@ import { RESUME_KEY } from '../core/resume'
 import { qualityLevel } from './quality/ladder'
 import { Vector3 } from 'three/webgpu'
 import { PLANETS } from '../world/planets'
-import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, LEVELS, type QualityLevel } from '../core/quality'
+import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, thermalGuard, LEVELS, type QualityLevel } from '../core/quality'
 import { camDistance, camFov, camHeight, camOffset } from '../core/ChaseCamera'
 import { arrivalPath } from '../core/arrival'
 import { applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, planetById, randomSeed } from '../world/planets'
@@ -338,6 +341,36 @@ export class Shell implements System {
   private readonly presentationToggle: HTMLLabelElement
   private readonly switches = new Map<string, (on: boolean) => void>()
   private readonly hostControls: HTMLFieldSetElement
+  /** Latest thermal status reported by a native host (null in browsers). */
+  private hostThermal: number | null = thermalStatus()
+  private readonly isMobileDevice = deviceClassSync() !== 'desktop'
+  /** Cached MediaQueryList instances to avoid per-frame matchMedia() allocations. */
+  private readonly mqCompact = matchMedia(COMPACT_SIDEBAR)
+  private readonly mqPhone = matchMedia(PHONE_SIDEBAR)
+  private readonly mqShortLandscape = matchMedia(SHORT_LANDSCAPE)
+  private readonly mqReduced = matchMedia('(prefers-reduced-motion: reduce)')
+  private readonly mqCoarse = matchMedia('(pointer: coarse)')
+  /** Cached DOM handles read in Shell.update() behind the lobby. */
+  private readonly lobbyDom: {
+    seed: HTMLInputElement
+    skyTime: HTMLInputElement
+    skyTimeValue: HTMLElement
+    planetCurrent: HTMLElement
+    worldControlInputs: NodeListOf<HTMLInputElement | HTMLButtonElement>
+    worldLockNotes: NodeListOf<HTMLElement>
+    worldReset: HTMLButtonElement
+    hostLock: HTMLElement
+    hostNote: HTMLElement
+    botsRow: HTMLElement
+    botsInput: HTMLInputElement
+    botsOutput: HTMLElement
+    keepRow: HTMLElement
+    keepInput: HTMLInputElement
+    nearRow: HTMLElement
+    nearInput: HTMLInputElement
+  }
+  private lastGalaxyLabelKey = ''
+  private readonly chipPulseCache = new Map<string, string>()
 
   constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null) {
     game.onCoveredClimb = (level, job) => this.showCoveredClimb(level, job)
@@ -443,10 +476,10 @@ export class Shell implements System {
       onSaveWorld: () => this.saveWorld(),
       // Phones keep one card open at a time; the query matches the sidebar's phone layout
       // (inspector/motion.css). Which cards are open survives a reload.
-      oneOpen: () => this.touch.available || matchMedia(COMPACT_SIDEBAR).matches,
+      oneOpen: () => this.touch.available || this.mqCompact.matches,
       // Single-panel view applies to touch screens and compact desktop windows; phone motion/close X stay touch-only.
       closePanels: () => this.returnToDriving(),
-      singlePanel: () => this.touch.available || matchMedia(COMPACT_SIDEBAR).matches,
+      singlePanel: () => this.touch.available || this.mqCompact.matches,
       phonePanels: () => this.touch.available,
       rememberOpen: 'mira.sidebar.open',
       // Under the Control tips switch: bring every tip back, for a player who wants them again.
@@ -458,7 +491,7 @@ export class Shell implements System {
         row.append(again); return row
       },
       // A new player: Game open on a desktop; touch screens and compact desktops start from the list.
-      startOpen: this.touch.available || matchMedia('(pointer: coarse)').matches || matchMedia(COMPACT_SIDEBAR).matches ? [] : ['game'],
+      startOpen: this.touch.available || this.mqCoarse.matches || this.mqCompact.matches ? [] : ['game'],
     })
     // The owner's rule, 15 November 2026: "Panels being open or closed should be a simple
     // function of cursor locking." With the cursor captured you are driving and only the
@@ -497,7 +530,7 @@ export class Shell implements System {
       resetBotTraits: (id, traits) => this.playerHooks.resetBotTraits?.(id, traits),
       setBotKind: (id, kind) => this.playerHooks.setBotKind?.(id, kind),
       sharesLocation: () => shareLocation.value,
-      phone: () => matchMedia(PHONE_SIDEBAR).matches,
+      phone: () => this.mqPhone.matches,
       changed: () => this.hudBoard.syncExpanded(),
     })
     this.playerPanel.setRoster(() => this.sessionPlayers)
@@ -544,8 +577,15 @@ export class Shell implements System {
     }
     const unsubscribeBots = params.onChange(id => {
       if (id === botCount.def.id || id === botsKeepCount.def.id || id === botsSpawnNearPlayer.def.id || id === qualityParam.def.id || id === graphicsLevel.def.id) this.syncSessionBots()
+      if (id === qualityParam.def.id || id === graphicsLevel.def.id || id === thermalGuard.def.id) this.galaxy?.syncQuality()
     })
     signal.addEventListener('abort', unsubscribeBots)
+    const unsubscribeThermal = onThermal(status => {
+      if (this.hostThermal === status) return
+      this.hostThermal = status
+      this.galaxy?.syncQuality()
+    })
+    signal.addEventListener('abort', unsubscribeThermal)
     this.syncSessionBots()
     this.sessionCard = this.inspector.addCard('players', 'Players', players, () => {
       const people = this.playerCount, bots = this.sessionBotCount
@@ -677,7 +717,7 @@ export class Shell implements System {
     this.inspector.element.append(closeAll)
     closeAll.addEventListener('click', () => this.returnToDriving(), { signal })
     cards.addEventListener('click', event => {
-      if (event.target !== cards || !this.touch.available || !matchMedia(PHONE_SIDEBAR).matches || this.inspector.element.classList.contains('is-single')) return
+      if (event.target !== cards || !this.touch.available || !this.mqPhone.matches || this.inspector.element.classList.contains('is-single')) return
       const shown = [...cards.children].filter(card => card instanceof HTMLElement && !card.hidden)
       const last = shown.at(-1)?.getBoundingClientRect().bottom ?? cards.getBoundingClientRect().top
       if ((event as MouseEvent).clientY >= last + 12) this.returnToDriving()
@@ -687,7 +727,7 @@ export class Shell implements System {
     // nothing else: the touch never reaches the game, so no shot and no steer. Only a tap: a
     // drag, or a touch that started inside the panels, closes nothing.
     let outside: { id: number; x: number; y: number; at: number } | null = null
-    const panelsUp = () => this.touch.available && matchMedia(PHONE_SIDEBAR).matches && this.playing && this.inspector.open
+    const panelsUp = () => this.touch.available && this.mqPhone.matches && this.playing && this.inspector.open
     const beside = (target: EventTarget | null) => target instanceof Element && !target.closest('.world-inspector, .wi-tooltip, #player-panel, dialog, .exit-confirm, .chat-menu, .lobby-sheet, .bottom-stack, .pause-veil, .in-play-about, .report-sheet, .join-card')
     const swallow = (event: Event) => { event.stopImmediatePropagation(); if (event.cancelable) event.preventDefault() }
     window.addEventListener('pointerdown', event => {
@@ -791,6 +831,24 @@ export class Shell implements System {
     installTooltips(signal)
     trackFocusModality(signal)
     for (const slider of this.element.querySelectorAll<HTMLInputElement>('[data-param]')) slider.addEventListener('input', () => params.set(slider.dataset.param!, Number(slider.value)), { signal })
+    this.lobbyDom = {
+      seed: this.element.querySelector<HTMLInputElement>('#world-seed')!,
+      skyTime: this.element.querySelector<HTMLInputElement>('#sky-time')!,
+      skyTimeValue: this.element.querySelector<HTMLElement>('#sky-time-value')!,
+      planetCurrent: this.element.querySelector<HTMLElement>('.planet-current')!,
+      worldControlInputs: this.element.querySelectorAll<HTMLInputElement | HTMLButtonElement>('.world-controls input, .world-controls button'),
+      worldLockNotes: this.element.querySelectorAll<HTMLElement>('.world-lock-note'),
+      worldReset: this.hostControls.querySelector<HTMLButtonElement>('.world-reset')!,
+      hostLock: this.hostControls.querySelector<HTMLElement>('.host-lock')!,
+      hostNote: this.hostControls.querySelector<HTMLElement>('.host-note')!,
+      botsRow: this.element.querySelector<HTMLElement>('.bots-control')!,
+      botsInput: this.element.querySelector<HTMLInputElement>('#bots-count')!,
+      botsOutput: this.element.querySelector<HTMLElement>('.bots-control output')!,
+      keepRow: this.element.querySelector<HTMLElement>('.bots-keep')!,
+      keepInput: this.element.querySelector<HTMLInputElement>('#bots-keep')!,
+      nearRow: this.element.querySelector<HTMLElement>('.bots-near')!,
+      nearInput: this.element.querySelector<HTMLInputElement>('#bots-near')!,
+    }
     this.startGalaxy()
     this.mountSavedWorlds()
     window.addEventListener('storage', event => { if (event.key === SAVED_WORLDS_KEY || event.key === null) this.refreshSavedWorlds() }, { signal })
@@ -1052,6 +1110,8 @@ export class Shell implements System {
   }
   get room(): string { return this.roomInput.value.trim().slice(0, 64) || DEFAULT_ROOM }
   get playing(): boolean { return this.started && !this.menuVisible }
+  /** True once the player has entered a world at least once this session (remains true while returning to menus). */
+  get hasEnteredWorld(): boolean { return this.started }
   /** Keep world labels beside the inspector, but never over a modal or paused game. */
   get vehicleLabelsVisible(): boolean { return this.playing && !this.userPaused && !this.inviteOpen && !this.exitAsking }
   get menuOpen(): boolean { return this.menuVisible }
@@ -2589,7 +2649,7 @@ export class Shell implements System {
         }
         space = { width: layer.width, height: layer.height, blockers }
         this.brandBottom = brand.getBoundingClientRect().bottom
-        if (matchMedia(SHORT_LANDSCAPE).matches) {
+        if (this.mqShortLandscape.matches) {
           // In landscape the controls stand beside the scene. Keep its full height below the mark.
           this.linksTop = innerHeight - 8
           const top = this.brandBottom + 4
@@ -2600,11 +2660,22 @@ export class Shell implements System {
           this.linksTop = navTop > innerHeight / 2 ? navTop - 24 : innerHeight - 152
         }
         this.element.style.setProperty('--lobby-footer-space', `${innerHeight - this.linksTop}px`)
+        cachedLogoBox = null
         this.galaxy?.refreshCaptions()
       })
     }
+    const logoMark = this.element.querySelector<SVGElement>('.shell-logo')!
+    let cachedLogoBox: { x: number; y: number; width: number; height: number } | null = null
+    const readLogoBox = () => {
+      if (!cachedLogoBox) {
+        const box = logoMark.getBoundingClientRect(), host = this.overlay.getBoundingClientRect()
+        if (box.width > 0 && box.height > 0) cachedLogoBox = { x: box.x - host.x, y: box.y - host.y, width: box.width, height: box.height }
+        else return { x: box.x - host.x, y: box.y - host.y, width: box.width, height: box.height }
+      }
+      return cachedLogoBox
+    }
     const captionSpace = new ResizeObserver(measure)
-    for (const element of [labels, brand, ...controls]) captionSpace.observe(element)
+    for (const element of [labels, brand, logoMark, this.overlay, ...controls]) captionSpace.observe(element)
     const captionControls = new MutationObserver(() => {
       const next = this.element.querySelector<HTMLElement>('#lobby-settings')
       if (settings !== next) {
@@ -2642,7 +2713,7 @@ export class Shell implements System {
       const sun = this.galaxy?.sunScreen
       const candidates = []
       const visible = new Set<string>()
-      const now = performance.now(), still = matchMedia('(prefers-reduced-motion: reduce)').matches
+      const now = performance.now(), still = this.mqReduced.matches
       const reserved = this.drawnReservations(now)
       // A planet that leapt (the clock set, a resize, the galaxy reframed) is a teleport, not an
       // orbit: its name goes straight to its new place, with no glide, hold or wait to return.
@@ -2767,10 +2838,8 @@ export class Shell implements System {
         onTwinAction: (id, action) => this.actOnTwin(id, action),
         onTwinLayout: twinPlaces => layoutGalaxyCaptions(basePlaces, chosenWorld, twinPlaces),
       } satisfies Pick<GalaxyOptions, 'twins' | 'onTwinAction' | 'onTwinLayout'> : {}),
-      logo: () => {
-        const mark = this.element.querySelector<SVGElement>('.shell-logo')!, box = mark.getBoundingClientRect(), host = this.overlay.getBoundingClientRect()
-        return { box: { x: box.x - host.x, y: box.y - host.y, width: box.width, height: box.height }, level: levelNumber(graphicsLevel.value) }
-      },
+      logo: () => ({ box: readLogoBox(), level: levelNumber(qualityParam.value) }),
+      quality: () => lobbyQualityPolicy(levelNumber(qualityParam.value), this.hostThermal, this.isMobileDevice, thermalGuard.value),
       // With a lobby sheet open, raise the name to the top of the screen (clear of any notch or
       // safe area) on every viewport so the sheet contents scroll freely below it.
       liftTop: () => safeTop() + 12,
@@ -2805,8 +2874,15 @@ export class Shell implements System {
       // The lobby at rest: a planet breathing its glow lifts its caption the same way a hover does,
       // by the same amount at its peak share (shell.css --caption-pulse), as in v26.11.2504.
       onRest: pulses => worlds.forEach((world, i) => {
-        const chip = chips.get(world.id), value = (Math.round((pulses[i] ?? 0) * 50) / 50).toFixed(2)
-        if (chip && chip.style.getPropertyValue('--caption-pulse') !== value) chip.style.setProperty('--caption-pulse', value)
+        const chip = chips.get(world.id)
+        if (!chip) return
+        const p = pulses[i] ?? 0
+        const value = p > 0 ? (Math.round(p * 50) / 50).toFixed(2) : '0.00'
+        if (this.chipPulseCache.get(world.id) !== value) {
+          this.chipPulseCache.set(world.id, value)
+          chip.style.setProperty('--caption-pulse', value)
+          chip.classList.toggle('is-resting-pulse', p > 0)
+        }
       }),
       onArrive: chosen => {
         const id = chosen.split('~')[0]
@@ -3015,6 +3091,9 @@ export class Shell implements System {
   /** Labels follow the world in play: its name and seed, and which worlds can be chosen now. */
   private refreshGalaxyLabels(open: boolean): void {
     const current = currentPlanet().id
+    const key = `${open ? 1 : 0}|${current}|${this.started ? 1 : 0}|${this.room}|${worldSeed.value}|${worldNameSeed.value}`
+    if (key === this.lastGalaxyLabelKey) return
+    this.lastGalaxyLabelKey = key
     for (const [id, chip] of this.galaxyChips) {
       if (chip.dataset.twinFor) continue
       // The world in play is whatever the room says it is: its sphere and label follow.
@@ -3642,14 +3721,14 @@ export class Shell implements System {
     if (!this.menuVisible) return
     this.lobbySettings.update()
     this.mobileNudge.sync()
-    const seed = this.element.querySelector<HTMLInputElement>('#world-seed')!
-    if (document.activeElement !== seed && seed.dataset.dirty !== 'true') seed.value = String(worldSeed.value)
+    const dom = this.lobbyDom
+    if (document.activeElement !== dom.seed && dom.seed.dataset.dirty !== 'true') assign(dom.seed, 'value', String(worldSeed.value))
     const time = currentHour()
     // This block runs every frame while the lobby shows, so each write below happens only on a
     // change: a same-value write of a reflected attribute (disabled, hidden, min, max) still counts
     // as an attribute change and restyles the page through the shell's :has() rules (liveText.ts).
-    assign(this.element.querySelector<HTMLInputElement>('#sky-time')!, 'value', String(time))
-    setLiveText(this.element.querySelector<HTMLElement>('#sky-time-value')!, `${String(Math.floor(time) % 24).padStart(2, '0')}:${String(Math.floor((time % 1) * 60)).padStart(2, '0')}`)
+    assign(dom.skyTime, 'value', String(time))
+    setLiveText(dom.skyTimeValue, `${String(Math.floor(time) % 24).padStart(2, '0')}:${String(Math.floor((time % 1) * 60)).padStart(2, '0')}`)
     const editable = canEditWorld(), connection = hostControls()
     const net = connection?.connected ? connection : undefined
     const planet = currentPlanet()
@@ -3658,29 +3737,30 @@ export class Shell implements System {
     const invitedOnly = this.invited && !this.started
     if (this.worldDirty) {
       this.worldDirty = false
-      this.element.querySelector('.planet-current')!.textContent = `${currentWorldName()}, ${/^[aeiou]/i.test(planet.label) ? 'an' : 'a'} ${planet.label.toLowerCase()} world. ${planet.centre}.${invitedOnly ? ' You were invited to this world.' : ''}`
+      dom.planetCurrent.textContent = `${currentWorldName()}, ${/^[aeiou]/i.test(planet.label) ? 'an' : 'a'} ${planet.label.toLowerCase()} world. ${planet.centre}.${invitedOnly ? ' You were invited to this world.' : ''}`
       this.updateInvite()
     }
     this.refreshGalaxyLabels(editable && !invitedOnly)
-    for (const input of this.element.querySelectorAll<HTMLInputElement | HTMLButtonElement>('.world-controls input, .world-controls button')) assign(input, 'disabled', !editable || invitedOnly)
-    for (const note of this.element.querySelectorAll<HTMLElement>('.world-lock-note')) assign(note, 'hidden', editable)
+    const controlsDisabled = !editable || invitedOnly
+    for (const input of dom.worldControlInputs) assign(input, 'disabled', controlsDisabled)
+    for (const note of dom.worldLockNotes) assign(note, 'hidden', editable)
     this.paramPanel?.setWorldEditable(editable)
-    assign(this.hostControls.querySelector<HTMLButtonElement>('.world-reset')!, 'disabled', !editable)
+    assign(dom.worldReset, 'disabled', !editable)
     this.switches.get('host-lock')!(net?.locked ?? false)
-    assign(this.hostControls.querySelector<HTMLElement>('.host-lock')!, 'hidden', !net?.isHost)
-    setLiveText(this.hostControls.querySelector<HTMLElement>('.host-note')!, !net ? 'Join a room to manage shared settings.' : !editable ? 'Sliders locked by host.' : net.isHost ? 'You are the host.' : 'Shared sliders are open.')
+    assign(dom.hostLock, 'hidden', !net?.isHost)
+    setLiveText(dom.hostNote, !net ? 'Join a room to manage shared settings.' : !editable ? 'Sliders locked by host.' : net.isHost ? 'You are the host.' : 'Shared sliders are open.')
     const mode = params.get('game.mode')
     // Explore is the default and has no game: no scores, nobody "it". The player list stays.
     this.element.classList.toggle('is-explore', !mode || Number(mode.value) === 2)
-    const bots = params.get('bots.count'), botsRow = this.element.querySelector<HTMLElement>('.bots-control')!
-    assign(botsRow, 'hidden', !bots)
-    if (bots) { const input = this.element.querySelector<HTMLInputElement>('#bots-count')!; assign(input, 'disabled', !canManageBots() || invitedOnly); assign(input, 'min', String(bots.def.min ?? 0)); assign(input, 'max', String(bots.def.max ?? MAX_WORLD_BOTS)); assign(input, 'value', String(bots.value)); setLiveText(botsRow.querySelector('output')!, String(bots.value)) }
-    const keep = params.get('bots.keepCount'), keepRow = this.element.querySelector<HTMLElement>('.bots-keep')!
-    assign(keepRow, 'hidden', !bots || !keep)
-    if (keep) { keepRow.querySelector<HTMLInputElement>('#bots-keep')!.checked = keep.value === true; }
-    const near = params.get(botsSpawnNearPlayer.def.id), nearRow = this.element.querySelector<HTMLElement>('.bots-near')!
-    assign(nearRow, 'hidden', !bots || !near)
-    if (near) { nearRow.querySelector<HTMLInputElement>('#bots-near')!.checked = near.value === true; }
+    const bots = params.get('bots.count')
+    assign(dom.botsRow, 'hidden', !bots)
+    if (bots) { assign(dom.botsInput, 'disabled', !canManageBots() || invitedOnly); assign(dom.botsInput, 'min', String(bots.def.min ?? 0)); assign(dom.botsInput, 'max', String(bots.def.max ?? MAX_WORLD_BOTS)); assign(dom.botsInput, 'value', String(bots.value)); setLiveText(dom.botsOutput, String(bots.value)) }
+    const keep = params.get('bots.keepCount')
+    assign(dom.keepRow, 'hidden', !bots || !keep)
+    if (keep && dom.keepInput.checked !== (keep.value === true)) dom.keepInput.checked = keep.value === true
+    const near = params.get(botsSpawnNearPlayer.def.id)
+    assign(dom.nearRow, 'hidden', !bots || !near)
+    if (near && dom.nearInput.checked !== (near.value === true)) dom.nearInput.checked = near.value === true
   }
   dispose(): void {
     this.sessionChatUnsubscribe?.()

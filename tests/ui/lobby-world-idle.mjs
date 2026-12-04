@@ -12,7 +12,7 @@ try {
   await page.waitForFunction(() => {
     const { game, shell } = window.mira ?? {}
     return document.documentElement.dataset.boot === 'done' && shell?.galaxy?.live &&
-      !shell.galaxy.opening && game.view() === 'covered' && !game.quality.isLoading
+      !shell.galaxy.opening && game.view() === 'covered' && !game.quality.isLoading && !game.worldDrawDue()
   }, null, { timeout: 120000 })
   const sample = () => page.evaluate(() => {
     const game = window.mira.game

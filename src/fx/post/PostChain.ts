@@ -1,6 +1,7 @@
 import { glassStyle } from '../../ui/inspector/params'
 import { liquidSelected } from '../../ui/glassMaterial'
 import type { GlassPost } from './GlassPost'
+import { registerCoveredPassNode } from '../../core/coveredPipelines'
 import { longFrames } from '../../core/longFrames'
 /**
  * The in-game post chain: what turns the rendered world into the picture.
@@ -52,8 +53,9 @@ import { sss } from 'three/addons/tsl/display/SSSNode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
 import { traa } from 'three/addons/tsl/display/TRAANode.js'
+import { taau } from './TAAUNode'
 import { CurvedVelocity } from './CurvedVelocity'
-import { cloudVolume, compositeClouds } from './clouds'
+import { cloudVolume, compositeClouds, sampleCompositeCloud } from './clouds'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
@@ -144,7 +146,12 @@ interface GraphSpec {
   debug: number
   giOn: boolean
   cloudsOn: boolean
+  cloudScale: number
+  cloudSteps: number
   temporalOn: boolean
+  aaMode: number
+  taauScale: number
+  sharpenOn: boolean
   motionOn: boolean
   composeOn: boolean
 }
@@ -251,6 +258,7 @@ export class PostChain {
     saturation: uniform(1),
     vignette: uniform(0.3),
     grain: uniform(0.35),
+    sharpen: uniform(0),
     seed: uniform(0),
     heat: uniform(0.6),
     time: uniform(0),
@@ -399,7 +407,7 @@ export class PostChain {
     // only where the level draws them here; at Minimal and Low the sky draws its cheap form,
     // which nothing sheds.
     const levelEffects = drawsEffects(qualityTier)
-    this.reportActive(tier !== 'off' && (P.postTemporal.value || [P.postBloom, levelEffects ? P.postShafts : null, P.postFlare, P.postAO, P.postContact, P.postMotionBlur, P.postGI, P.postClouds].some(p => p && p.value > 0)))
+    this.reportActive(tier !== 'off' && (P.postTemporal.value || P.postAAMode.value > 0 || [P.postBloom, levelEffects ? P.postShafts : null, P.postFlare, P.postAO, P.postContact, P.postMotionBlur, P.postGI, P.postClouds].some(p => p && p.value > 0)))
     const fade = tier === 'base' || tier === 'off' ? 0 : 1 - shed
     // Sun rays, lens flare and their passes are light through air. With the camera in water or
     // lava they would draw the sky's glow through the medium as hard white spokes (the owner,
@@ -447,6 +455,7 @@ export class PostChain {
     u.bloom.value = P.postBloom.value * fade
     u.bloomThreshold.value = P.postBloomThreshold.value
     u.bloomRadius.value = P.postBloomRadius.value
+    u.sharpen.value = P.postSharpen.value
     // The burst needs the sun on screen (its openness march aims at it); past 1 it deepens.
     const shaftAmount = shaftsOn ? P.postShafts.value * shaftShare * dry : 0
     u.shafts.value = shaftAmount
@@ -531,17 +540,23 @@ export class PostChain {
     const giOn = effects && value(P.postGI) > 0
     const clouds = this.sun.clouds
     const cloudsOn = effects && value(P.postClouds) > 0 && !!clouds && clouds.coverage > 0 && clouds.density > 0 && clouds.atmosphere > 0
+    const cloudScale = cloudsOn ? Math.max(0.25, Math.min(0.5, Math.round(Number(value(P.postCloudScale)) * 20) / 20)) : 0.5
+    const cloudSteps = cloudsOn ? Math.max(8, Math.min(32, Math.round(Number(value(P.postCloudSteps)) / 4) * 4)) : 24
     const light = effects && value(P.postContact) > 0 ? findSun(scene) : null
     const glassOnly = !value(P.postOn) && !!this.glass && glassStyle.value === 0 && (preset?.level ?? this.host.quality.getQualityState?.().level ?? 0) >= 2
     const toneMap = glassOnly ? renderer.toneMapping : TONE_MAPS[Math.round(value(P.postToneMap))] ?? renderer.toneMapping
     const debug = Math.round(value(P.postDebug))
-    const temporalOn = effects && value(P.postTemporal) && debug === 0
+    const aaMode = effects && debug === 0 ? Math.max(0, Math.min(3, Math.round(Number(value(P.postAAMode))))) : 0
+    const isTaau = aaMode === 1 || aaMode === 3
+    const taauScale = isTaau ? Math.max(0.5, Math.min(1, Math.round(Number(value(P.postTaauScale)) * 20) / 20)) : 1
+    const sharpenOn = effects && debug === 0 && Number(value(P.postSharpen)) > 0
+    const temporalOn = effects && debug === 0 && (isTaau || (aaMode === 0 && value(P.postTemporal)))
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && value(P.postMotionBlur) > 0
     const composeOn = effects && (motionOn || value(P.postHeat) > 0)
     const historyKey = temporalOn ? ['world.curve', 'world.seed', 'terrain.kind', 'terrain.planetSize', 'camera.mode'].map(id => preset?.value(id) ?? params.get(id)?.value).join('|') : ''
-    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}|${temporalOn}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
-    return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, light, toneMap, debug, giOn, cloudsOn, temporalOn, motionOn, composeOn }
+    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
+    return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
   }
 
   /** The lobby may have drawn this preset before the covered glass warm-up. */
@@ -840,7 +855,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, shaftsOn, flareOn, aoOn, light, toneMap, debug, giOn, cloudsOn, temporalOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, shaftsOn, flareOn, aoOn, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
     const u = this.u as Record<keyof PostChain['u'], N>
     const disposables: Built['disposables'] = []
     let maskRef: N = null
@@ -848,15 +863,21 @@ export class PostChain {
     let sunSeenRef: N = null
     // The volumetric cloud layer when it runs (its alpha is cover), for the shaft mask.
     let cloudCover: N = null
-    const scenePass = pass(scene, camera, temporalOn ? { samples: 0 } : {})
-    const velocity = temporalOn ? new CurvedVelocity() : null
+    const isTaau = aaMode === 1 || aaMode === 3
+    const needsVelocityMrt = temporalOn && aaMode !== 3
+    const msaaOff = temporalOn || aaMode === 2
+    const scenePass = pass(scene, camera, msaaOff ? { samples: 0 } : {})
+    if (isTaau && taauScale < 0.999) scenePass.setResolutionScale(taauScale)
+    const velocity = needsVelocityMrt ? new CurvedVelocity() : null
     if (velocity) scenePass.setMRT(mrt({ output, velocity: nodeObject(velocity) }))
     disposables.push(scenePass as never)
     let color: N = scenePass.getTextureNode('output')
     const depth: N = scenePass.getTextureNode('depth')
     let temporalNode: N = null
     if (temporalOn) {
-      temporalNode = traa(color, depth, scenePass.getTextureNode('velocity'), camera)
+      temporalNode = isTaau
+        ? taau(color, depth, velocity ? scenePass.getTextureNode('velocity') : null, camera, taauScale)
+        : traa(color, depth, scenePass.getTextureNode('velocity'), camera)
       color = temporalNode.getTextureNode()
       disposables.push(temporalNode)
     }
@@ -871,7 +892,7 @@ export class PostChain {
     let contactTex: N = null
     let prePass: ReturnType<typeof pass> | null = null
     if (aoOn || light || giOn) {
-      prePass = pass(scene, camera, temporalOn ? { samples: 0 } : {})
+      prePass = pass(scene, camera, msaaOff ? { samples: 0 } : {})
       prePass.name = giOn ? 'Indirect light source' : 'Occlusion normals and depth'
       prePass.transparent = false
       prePass.setMRT(giOn ? mrt({ output, normal: normalView }) : mrt({ output: normalView }))
@@ -938,17 +959,25 @@ export class PostChain {
       })
     }
 
+    let inlineCloud: { volume: N; visibility: N } | null = null
     if (cloudsOn) {
-      const volume: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs })
+      const volume: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps })
       cloudCover = volume
       // Capture the scene camera, not the fullscreen pass camera used by the composite.
       // Surface crossings update only uniforms and preserve the pipeline graph. At a surface the
       // clouds stop per pixel at the waterline (drawnSurface.ts screenMedium).
       const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
       const visibility = float(1).sub(screenMedium(uv(), u.projInv, u.camWorld, wholeLens))
-      const composite: N = compositeClouds(color, volume, depth, u.projInv, visibility)
-      disposables.push(volume, composite)
-      color = composite
+      if (motionOn) {
+        // Motion blur samples multi-tap neighbours from `color`, so keep an intermediate composite target.
+        const composite: N = compositeClouds(color, volume, depth, u.projInv, visibility)
+        disposables.push(volume, composite)
+        color = composite
+      } else {
+        // Fold cloud compositing directly into the final pass to eliminate a full-res rgba16float target.
+        disposables.push(volume)
+        inlineCloud = { volume, visibility }
+      }
     }
 
     // The scene colour as the eye sees it this frame: heat shimmer bends where it reads from,
@@ -968,10 +997,56 @@ export class PostChain {
         const wob = vec2(sin(p.y.mul(170).add(t.mul(7.3))).add(sin(p.y.mul(97).sub(t.mul(4.1))).mul(0.6)), sin(p.x.mul(130).add(t.mul(5.7))))
         p.addAssign(wob.mul(hot).mul(u.heat).mul(0.0011))
       })
-      const c = (motionOn ? motionBlurred(color, depth, p, { projInv: u.projInv, camWorld: u.camWorld, prevView: u.prevView, prevProj: u.prevProj, velocityTex: temporalOn ? scenePass.getTextureNode('velocity') : null, amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax }) : color.sample(p).rgb).toVar()
+      const c = (motionOn ? motionBlurred(color, depth, p, { projInv: u.projInv, camWorld: u.camWorld, prevView: u.prevView, prevProj: u.prevProj, velocityTex: velocity ? scenePass.getTextureNode('velocity') : null, amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax }) : color.sample(p).rgb).toVar()
       return c
     })
     let hdr: N = composeOn ? base() : color.rgb
+    if (aaMode === 2) {
+      // Single-pass FXAA-lite edge smoothing (MSAA off, zero extra render target).
+      const edgeAA = Fn(([cM]: [N]) => {
+        const p = uv()
+        const texel = vec2(1, 1).div(screenSize)
+        const cN = color.sample(p.add(vec2(0, texel.y.negate()))).rgb
+        const cS = color.sample(p.add(vec2(0, texel.y))).rgb
+        const cW = color.sample(p.add(vec2(texel.x.negate(), 0))).rgb
+        const cE = color.sample(p.add(vec2(texel.x, 0))).rgb
+        const luma = (v: N) => dot(v, vec3(0.299, 0.587, 0.114))
+        const lM = luma(cM), lN = luma(cN), lS = luma(cS), lW = luma(cW), lE = luma(cE)
+        const lMin = min(lM, min(min(lN, lS), min(lW, lE)))
+        const lMax = max(lM, max(max(lN, lS), max(lW, lE)))
+        const range = lMax.sub(lMin)
+        const edge = smoothstep(max(float(0.0312), lMax.mul(0.125)), max(float(0.0625), lMax.mul(0.25)), range)
+        const horiz = abs(lN.add(lS).sub(lM.mul(2)))
+        const vert = abs(lW.add(lE).sub(lM.mul(2)))
+        const avgH = cW.add(cE).mul(0.5)
+        const avgV = cN.add(cS).mul(0.5)
+        const blended = mix(avgV, avgH, step(vert, horiz))
+        return mix(cM, blended, edge.mul(0.5))
+      })
+      hdr = edgeAA(hdr)
+    }
+    if (sharpenOn) {
+      // Inline 5-tap Contrast-Adaptive Sharpening (RCAS, zero extra render pass).
+      const rcas = Fn(([c]: [N]) => {
+        const p = uv()
+        const texel = vec2(1, 1).div(screenSize)
+        const n = color.sample(p.add(vec2(0, texel.y.negate()))).rgb
+        const s = color.sample(p.add(vec2(0, texel.y))).rgb
+        const w = color.sample(p.add(vec2(texel.x.negate(), 0))).rgb
+        const e = color.sample(p.add(vec2(texel.x, 0))).rgb
+        const mn = min(c, min(min(n, s), min(w, e)))
+        const mx = max(c, max(max(n, s), max(w, e)))
+        // Adaptive weight suppresses ringing on high-contrast specular edges.
+        const amp = clamp(min(mn, vec3(2).sub(mx)).div(max(mx, vec3(1e-4))), vec3(0), vec3(1)).sqrt()
+        const k = amp.mul(u.sharpen.mul(-0.22))
+        return max(c.add(n.add(s).add(w).add(e).mul(k)).div(vec3(1).add(k.mul(4))), vec3(0))
+      })
+      hdr = rcas(hdr)
+    }
+    if (inlineCloud) {
+      const cloud = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, inlineCloud.visibility)
+      hdr = hdr.mul(float(1).sub(cloud.a)).add(cloud.rgb)
+    }
 
     if (glowOn) {
       // Geometry only: open sky (depth at the far plane) never feeds the glow. Facing a low
@@ -1186,6 +1261,8 @@ export class PostChain {
     if (debug === 3 && raysRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
     const pipeline = new THREE.RenderPipeline(renderer, velocity ? out.context({ velocity }) : out)
     pipeline.outputColorTransform = false
+    registerCoveredPassNode(pipeline)
+    for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
     return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, aoNode, sssNode, giNode, temporalNode, clouds: cloudsOn, scenePass: scenePass as never }
   }

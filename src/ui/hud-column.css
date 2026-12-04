@@ -411,6 +411,13 @@ html[data-touch-hand="left"] .mira-shell.has-touch .hud-help .hh-pip { left: aut
   animation: minimap-shimmer 18s linear infinite;
 }
 @keyframes minimap-shimmer { to { transform: rotate(1turn); } }
+.mira-shell.is-galaxy .hud-accessories .is-moving .acc-pip,
+.mira-shell.is-galaxy .hud-accessories button.acc-row.is-cued,
+.mira-shell.is-galaxy .hud-accessories button.acc-row.is-cued .acc-pip,
+.mira-shell.is-galaxy .hud-accessories button.acc-row.is-cued .acc-name,
+.mira-shell.is-galaxy .hud-accessories button.acc-row.is-cued kbd,
+.mira-shell.is-galaxy .hud-accessories button.acc-row.is-cued kbd::after,
+.mira-shell.is-galaxy .shell-minimap::before { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .mira-shell.exploration-ui .shell-minimap::before { animation: none; display: none; } }
 .mira-shell.exploration-ui .shell-minimap span {
   top: calc(11.5% - 6px); left: 50%; transform: translateX(-50%); padding-left: .14em; line-height: 12px;

@@ -312,9 +312,9 @@ async function main(): Promise<void> {
   slot.onChange(setPlayer)
   // A vehicle arriving by a switch hangs in a small glowing cloud for a second, then drops.
   const materialize = game.add(new Materialize(game, terrain, { onCue: (cue, position, _hold, vehicle) => audio.materialize(cue, position, vehicle) }), 'Vehicle materialization')
-  // Bots arrive one at a time once the player can drive (never while entering a world or in
-  // the menus), each in the arrival cloud near the player, and leave in it.
-  bots.setArrivalGate(() => shell.playing ? 'playing' : shell.transitioning ? 'closed' : 'idle')
+  // Bots arrive one at a time once the player has entered a world (never before first entry,
+  // while transitioning, or behind the initial lobby where nobody sees or shares that world).
+  bots.setArrivalGate(() => shell.playing ? 'playing' : (shell.transitioning || !shell.hasEnteredWorld) ? 'closed' : 'idle')
   bots.setArrivalEffect(materialize)
   game.add(warmZorbShields(game), 'Zorb shields')
   const offZorbPulse = onZorbPulse((_ball, centre) => audio.zorbPulse(centre))
@@ -687,7 +687,7 @@ async function main(): Promise<void> {
   const panel = new ParamPanel()
   shell.setParamPanel(panel)
   game.add({
-    update() {
+    renderUpdate() {
       const v = slot.current.body.linvel()
       const mph = Math.round(Math.hypot(v.x, v.y, v.z) * 2.23)
       setLiveText(hud, [`${mph} MPH   ${game.backend}   ${Math.round(game.fps)} fps`, ...netStatus].join('\n'))

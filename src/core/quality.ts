@@ -644,6 +644,33 @@ export class QualityGovernor {
     this.level = (this.level - 1) as QualityLevel; this.ladder = this.ladderFor(this.level); this.rung = this.mapRung(from)
     return this.change('thermal')
   }
+  /**
+   * Before entering a world on a hot device (thermal status >= thermalDropAt), ensure the entry
+   * level and render scale stay inside a safe thermal envelope so the first real world frames do
+   * not trip the GPU hang watchdog (GL_GUILTY_CONTEXT_RESET_KHR seen at status 3 on Fold8).
+   */
+  prepareEntryThermal(status = this.thermal): GovernorChange | null {
+    this.thermal = Math.max(0, Math.round(status))
+    if (!this.auto || this.levelPinned || this.thermal < GOVERNOR.thermalDropAt) return null
+    const maxLevel = (this.thermal >= GOVERNOR.thermalDropAt + 1 ? 1 : 2) as QualityLevel
+    const maxRatio = this.thermal >= GOVERNOR.thermalDropAt + 1 ? 0.85 : 1
+    let changed = false
+    if (this.level > maxLevel) {
+      const from = this.settings
+      this.level = maxLevel
+      this.ladder = this.ladderFor(this.level)
+      this.rung = this.mapRung(from)
+      changed = true
+    }
+    const targetRung = this.ladder.findIndex(step => step.pixelRatio <= maxRatio)
+    if (targetRung >= 0 && targetRung > this.rung) {
+      this.rung = targetRung
+      changed = true
+    }
+    if (!changed) return null
+    this.probe = null; this.changes++; this.thermalDrops++; this.calibrating = false
+    return this.change('thermal')
+  }
   get targetMs() { return Math.max(1000 / LEVELS[this.level].targetFps, this.paceMs) }
   /** Frame intervals that only inform the display rate, such as idle frames during loading. */
   noteInterval(frameMs: number) {
@@ -1283,6 +1310,17 @@ export class QualityController implements QualitySource {
       const change = this.governor.noteThermal(status)
       if (change) { this.lastReason = change.reason; this.apply('governor') }
     })
+  }
+  /** Apply thermal guard before world entry so a hot phone enters at a safe level and scale. */
+  prepareForEntry(): boolean {
+    if (this.disposed || !thermalGuard.value) return false
+    const status = thermalStatus()
+    if (status === null) return false
+    const change = this.governor.prepareEntryThermal(status)
+    if (!change) return false
+    this.lastReason = change.reason
+    this.apply('governor')
+    return true
   }
   /**
    * While the game loads, many animation frames are idle, so their fastest intervals show

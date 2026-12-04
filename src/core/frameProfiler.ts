@@ -14,7 +14,7 @@ interface QueryBackend {
   resolveTimestampsAsync(type: 'render'): Promise<number>
 }
 
-type Hook = 'fixedUpdate' | 'postPhysics' | 'update'
+type Hook = 'fixedUpdate' | 'postPhysics' | 'update' | 'renderUpdate'
 
 /** Registration labels survive minification. Unclassified callbacks have their own bucket. */
 const groups = new Map<string, Phase>([

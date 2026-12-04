@@ -32,7 +32,9 @@
 export type QualityChoice = "auto" | "full" | "reduced" | "minimal";
 
 const TOP = 5;
-const SCALES = [1, 1, 1, 0.86, 0.73, 0.6];
+// Render scale steps start at rung 1 so a GPU-bound phone gains measurable frame time
+// immediately instead of tripping the 8% undo rule and resting for 30 to 300 s.
+const SCALES = [1, 0.88, 0.78, 0.68, 0.6, 0.55];
 const FORCED: Record<Exclude<QualityChoice, "auto">, number> = { full: 0, reduced: 2, minimal: 3 };
 
 /** A frame slower than this missed a beat at 60 Hz. */
@@ -58,6 +60,8 @@ const WARM_UP_MS = 2500;
 
 export interface QualityState {
   choice: QualityChoice;
+  /** Minimum automatic level set by graphics level and thermal status (0 full .. 5 most reduced). */
+  floor: number;
   /** Level chosen by measurement (used when the choice is "auto"). */
   auto: number;
   /** Eased level, for fades. */
@@ -83,10 +87,12 @@ export interface QualityState {
 }
 
 export function createQualityState(start: number): QualityState {
+  const clamped = Math.max(0, Math.min(TOP, Math.round(start)));
   return {
     choice: "auto",
-    auto: start,
-    smooth: start,
+    floor: 0,
+    auto: clamped,
+    smooth: clamped,
     smoothAt: -1,
     lastFrame: -1,
     firstFrame: -1,
@@ -104,7 +110,22 @@ export function createQualityState(start: number): QualityState {
 }
 
 export function levelOf(state: QualityState): number {
-  return state.choice === "auto" ? state.auto : FORCED[state.choice];
+  return state.choice === "auto" ? Math.max(state.floor, state.auto) : FORCED[state.choice];
+}
+
+/** Sets the minimum automatic ladder level (from graphics level or host thermal status). */
+export function applyQualityFloor(state: QualityState, floor: number): boolean {
+  const next = Math.max(0, Math.min(TOP, Math.round(floor)));
+  if (next === state.floor) return false;
+  const raised = next > state.floor;
+  state.floor = next;
+  if (state.auto < next) state.auto = next;
+  if (raised) {
+    state.restUntil = -Infinity;
+    state.tryingDown = null;
+    state.calmSince = -1;
+  }
+  return true;
 }
 
 /**
@@ -138,7 +159,8 @@ export function countFrame(state: QualityState, now: number): boolean {
   state.frames = 0;
   state.slow = 0;
   state.total = 0;
-  const level = state.auto;
+  const level = Math.max(state.floor, state.auto);
+  state.auto = level;
 
   // Judge a step down made one window ago: still slow, and frames no
   // faster on average (by 8 percent or more).
@@ -146,7 +168,7 @@ export function countFrame(state: QualityState, now: number): boolean {
   state.tryingDown = null;
   if (down && share > STEP_DOWN && mean > down.mean * 0.92) {
     // No better: the limit is elsewhere. Put the detail back and rest.
-    state.auto = down.from;
+    state.auto = Math.max(state.floor, down.from);
     state.restUntil = now + state.rest;
     state.rest = Math.min(state.rest * 2, LONGEST_REST_MS);
     state.calmSince = -1;
@@ -172,7 +194,7 @@ export function countFrame(state: QualityState, now: number): boolean {
     return false;
   }
   if (state.calmSince < 0) state.calmSince = start;
-  if (level > 0 && now - state.calmSince >= state.hold[level - 1]) {
+  if (level > state.floor && now - state.calmSince >= state.hold[level - 1]) {
     state.auto = level - 1;
     state.tryingUp = true;
     state.calmSince = -1;
@@ -218,6 +240,11 @@ export function qualityFrame(now: number) {
 /** Sets the Lab's choice: "auto", "full", "reduced" or "minimal". */
 export function setQualityChoice(choice: string) {
   state.choice = choice === "full" || choice === "reduced" || choice === "minimal" ? choice : "auto";
+}
+
+/** Sets the minimum automatic ladder level (from graphics level or host thermal status). */
+export function setQualityFloor(floor: number): boolean {
+  return applyQualityFloor(state, floor);
 }
 
 /** An explicit reduced interface applies in play. Automatic lobby history stays in the lobby. */

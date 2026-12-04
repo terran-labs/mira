@@ -106,7 +106,7 @@ export class WaterEffects implements System {
   private onTileShift=({dx,dz}:{dx:number;dz:number})=>{this.spray.shift(dx,dz);this.lavaSpray.shift(dx,dz)}
   /** `?water=1` preview switch: applied once play has begun, after any room state lands. */
   private queryApplied=false
-  update(dt:number){
+  renderUpdate(dt:number){
     this.time+=Math.max(0,dt)
     if(!this.queryApplied&&this.game.time>2){this.queryApplied=true;applyWaterQuery()}
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size
@@ -215,7 +215,8 @@ export class WaterEffects implements System {
     this.bubbles.update(dt,waterUnderwater.value,splitView)
     this.sortAcrossSurface()
   }
-  prepareWorldDraw(){this.sortAcrossSurface()}
+  prepareCoveredDraw(){this.underwater.update(0,0);syncWaterHalves()}
+  prepareWorldDraw(){syncWaterHalves();this.sortAcrossSurface()}
   private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))
   private readonly stirring:FaunaStimulus[]=[]
   /**

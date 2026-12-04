@@ -119,7 +119,7 @@ export class PerformancePanel {
       <div class="wi-registry"></div>
       <details class="wi-group performance-diagnostics"><summary><span>Diagnostics</span><small></small></summary>
       <div class="performance-body">
-      <svg class="performance-chart" viewBox="0 0 288 64" role="img" aria-label="Frame time history"><path d="M0 63H288"/><polyline fill="none"/></svg>
+      <svg class="performance-chart" viewBox="0 0 288 64" role="img" aria-label="Frame time history"><path d="M0 63H288"/><polyline class="performance-frame-line" fill="none"/><polyline class="performance-thermal-line" fill="none" stroke="rgba(255, 168, 92, 0.85)" stroke-width="1.25"/></svg>
       <p class="performance-history"></p><p class="performance-long-frames" style="user-select:text"></p><div class="performance-blank-frames"><small data-performance="blank-count"></small></div><details class="wi-group wi-subgroup performance-field-switches"><summary><span>Field switches</span><small></small></summary><div class="field-switch-rows"></div><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-switch-link">Copy link with these switches</button><button type="button" class="panel-action" data-performance="reload-switches" hidden>Reload with these switches</button></div></details><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-report">Copy diagnostics</button><button type="button" class="panel-action" data-performance="run-check">Run performance check</button><button type="button" class="panel-action" data-performance="report-bug">Report a bug</button></div>
       <span data-performance="copy-status" role="status"></span>
       <textarea data-performance="copy-text" aria-label="Diagnostics report" rows="8" readonly hidden></textarea><dl></dl><p class="performance-recovery" role="status"></p>
@@ -537,9 +537,19 @@ export class PerformancePanel {
     const history = snapshot.history.slice(-120), latest = history.at(-1)
     const ceiling = Math.max(34, ...history.map(point => Number.isFinite(point.p95Ms) ? point.p95Ms : 0))
     const points = history.map((point, i) => `${history.length === 1 ? 0 : i / (history.length - 1) * 288},${63 - Math.min(1, Math.max(0, point.frameMs / ceiling)) * 61}`).join(' ')
-    this.element.querySelector('polyline')!.setAttribute('points', points)
-    this.element.querySelector('.performance-chart')!.setAttribute('aria-label', `Frame time history, ${history.length} eligible play samples, scale 0 to ${Math.ceil(ceiling)} milliseconds`)
-    this.element.querySelector('.performance-history')!.textContent = history.length ? `${history.length}/120 eligible play samples · 0 to ${Math.ceil(ceiling)} ms` : 'Waiting for eligible play samples'
+    this.element.querySelector('.performance-frame-line')!.setAttribute('points', points)
+    const thermalPts = history.map((point, i) => {
+      const val = typeof point.thermalHeadroom === 'number' && Number.isFinite(point.thermalHeadroom)
+        ? point.thermalHeadroom / 1.2
+        : typeof point.thermal === 'number' && Number.isFinite(point.thermal) ? point.thermal / 4 : null
+      if (val === null) return null
+      const x = history.length === 1 ? 0 : i / (history.length - 1) * 288
+      return `${x},${63 - Math.min(1, Math.max(0, val)) * 61}`
+    }).filter((p): p is string => p !== null).join(' ')
+    this.element.querySelector('.performance-thermal-line')!.setAttribute('points', thermalPts)
+    const hasThermal = thermalPts.length > 0
+    this.element.querySelector('.performance-chart')!.setAttribute('aria-label', `Frame time${hasThermal ? ' and thermal' : ''} history, ${history.length} eligible play samples, scale 0 to ${Math.ceil(ceiling)} milliseconds`)
+    this.element.querySelector('.performance-history')!.textContent = history.length ? `${history.length}/120 eligible play samples · 0 to ${Math.ceil(ceiling)} ms${hasThermal ? ' · amber: thermal' : ''}` : 'Waiting for eligible play samples'
     const rows: [string, string][] = [
       ['FPS / median frame', latest && latest.frameMs > 0 ? `${number(1000 / latest.frameMs, 0)} / ${number(latest.p50Ms)} ms` : 'Unavailable'],
       ['Display refresh', snapshot.displayHz ? `${snapshot.displayHz} Hz${frameCapHz() > 0 ? ` (${frameCapHz()} FPS cap)` : ''}` : 'Measuring'],

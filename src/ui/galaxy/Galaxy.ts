@@ -41,7 +41,8 @@ import { WordmarkCrisp } from '../brand/wordmarkCrisp'
 import { defineParam, params, type ParamValue } from '../../../shared/params'
 import { currentPlanet, ORDINARY_BODY, planetById, type PlanetBody } from '../../world/planets'
 import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
-import { qualityFrame, qualityScale, qualityShed } from '../quality/ladder'
+import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../quality/ladder'
+import { LOBBY_QUALITY_PARAM_IDS, type LobbyQualityPolicy } from './lobbyQuality'
 import { pickTwin, projectTwins, type TwinAction, type TwinPlace } from './twinProjection'
 import { TwinRenderer } from './twinRenderer'
 
@@ -95,6 +96,8 @@ export interface GalaxyOptions {
    * level, so weak devices keep the galaxy at almost no cost. Reduced motion does the same.
    */
   still?(): boolean
+  /** Graphics level and host thermal policy for render scale, crisp wordmark, ladder floor, and idle rate. */
+  quality?(): LobbyQualityPolicy
   /** Where to centre the system and how large, as [x from left, y from bottom, scale], in
    *  fractions of the host. Asked each frame; undefined keeps the default framing. */
   frame?(): readonly [number, number, number] | undefined
@@ -588,6 +591,7 @@ uniform vec4 uTrail[${MAX}];        // the Big Bang: where each flung world was 
 uniform vec4 uMetalA, uMetalB, uMetalC, uMetalD; // the metal face's settings (src/ui/brand/wordmarkMetal.ts)
 uniform float uMarkSolid;           // 1 draws the letters as a solid lit face; 0 as a veil that takes the colour of the shafts (lobby.wordmarkSolid)
 uniform float uMarkCrisp;           // 1 when the wordmark's letters are drawn by its own full-resolution pass
+uniform vec2 uMarkOrigin;           // bottom-up pixel origin of the sub-canvas in full-host pixels (0,0 for main pass)
 uniform vec4 uReveal;               // the opening (opening.ts): sun, shafts' front, stars, the point's swell
 uniform float uOrbit[${MAX}];       // the opening: how much of each world's orbit line is drawn
 uniform float uOrbitLine;         // orbital path line brightness (lobby.orbitLineOpacity)
@@ -639,12 +643,14 @@ uniform float uPulse[${MAX}];      // the lobby at rest: each world's breath of 
 uniform vec3 uPulseColour[${MAX}];
 void main() {
   float minSide = min(uSize.x, uSize.y);
-  vec2 q = (gl_FragCoord.xy - uFrame.xy * uSize) / (minSide * uFrame.z) * 2.0;           // -1..1 on the short side
+  vec2 frag = gl_FragCoord.xy + uMarkOrigin;
+  vec2 q = (frag - uFrame.xy * uSize) / (minSide * uFrame.z) * 2.0;           // -1..1 on the short side
   vec3 ray = normalize(uForward + (q.x * uRight + q.y * uUp) * uTan);
   // Where this ray meets the wordmark's plane. Its footprint is taken here, in uniform flow.
   vec3 markAt = uMarkMode > 0 ? markSurface(uEye, ray) : vec3(0.0, 0.0, -1.0);
   float markW = wordmarkFootprint(markAt.xy);
   vec3 c = SPACE;
+#ifndef MARK_ONLY
   // Stars, fixed to the sky so they turn as the view does.
   // The Big Bang: the stars stream out from the centre, each ending exactly where it rests.
   vec3 starRay = uSpread >= 1.0 ? ray : normalize(uForward + (q.x * uRight + q.y * uUp) * uTan / max(uSpread, 0.05));
@@ -653,7 +659,6 @@ void main() {
   float twinkle = mix(0.8, 0.55 + 0.45 * sin(uTime * 1.3 + hash(cell + 2.0) * 40.0), uAmbience);
   vec3 sky = vec3(0.97, 0.98, 0.99) * (star * 0.5 + bright * 1.2) * twinkle;
   // A faint band of cloud along the orbital plane's far side, for depth.
-#ifndef MARK_ONLY
   if (uAmbience > 0.0) sky += vec3(0.02, 0.06, 0.24) * smoothstep(0.38, 0.8, fbm(ray * 2.2 + 7.0)) * 0.5 * uAmbience;
 #endif
 
@@ -684,6 +689,7 @@ void main() {
     }
     float b = dot(oc, ray), cc = dot(oc, oc) - r * r, disc = b * b - cc;
     if (disc > 0.0) { float t = -b - sqrt(disc); if (t > 0.0 && t < nearest) { nearest = t; found = i; normal = normalize(oc + ray * t); } }
+#ifndef MARK_ONLY
     else if (b < 0.0) {
       // Just outside the limb: a thin shell of air, brighter toward the sun.
       float miss = sqrt(max(0.0, cc + r * r - b * b)) - r;          // how far the ray passes outside the limb
@@ -694,6 +700,7 @@ void main() {
       // The nearest halo on this ray is kept apart: it also shows over a world farther off.
       if (h > 0.0 && -b < haloNear) { haloNear = -b; haloFront = air * h; }
     }
+#endif
   }
   // The sun at the centre, as a light in the sky: core, bloom and haze by angle from it.
   vec3 sunP = toScreen(vec3(0.0));
@@ -705,8 +712,10 @@ void main() {
   // Before ignition it gathers: swelling to twice its size and brightening (uReveal.w).
   // Before the pop it squeezes (uReveal.w below 0): smaller and brighter, the anticipation.
   float sunGrown = clamp(uReveal.x, 0.0, 1.0), sunSize = mix(uSunPoint * (1.0 + 1.1 * uReveal.w), 1.0, sunGrown), sunFlare = max(1.0, uReveal.x) * (1.0 + 0.7 * abs(uReveal.w) * (1.0 - sunGrown));
+#ifndef MARK_ONLY
   vec3 sunLight = vec3(1.0, 0.98, 0.94) * exp(-sunDistance * 42.0 / sunSize) * 2.4 * sunFlare;
   sunLight += mix(WARM, vec3(1.0, 0.8, 0.55), 0.5) * exp(-sunDistance * 11.0 / sunSize) * 0.8 * sunGrown * sunFlare;
+#endif
   // The wide haze and the shafts are kept apart from the sun itself: a world beyond the sun
   // still has the sun in front of it, but must not have the whole glow painted over it.
   vec3 sunHaze = mix(WARM, ACCENT_B, 0.35) * exp(-sunDistance * 2.8) * 0.22 * sunGrown;
@@ -716,9 +725,11 @@ void main() {
     pow(noise(vec3(sunDirection * 2.4, uTime * 0.09)), 2.0) * 0.9 +
     pow(noise(vec3(sunDirection * 6.5 + 3.0, uTime * 0.15)), 3.0) * 0.8 +
     pow(noise(vec3(sunDirection * 17.0 + 9.0, uTime * 0.24)), 4.0) * 0.6;
+#ifndef MARK_ONLY
   float reach = exp(-sunDistance * 1.7) * smoothstep(0.015, 0.14, sunDistance) * sunFlare;
   // The shafts burst outward from the sun as the opening's front passes.
   reach *= 1.0 - smoothstep(uReveal.y - 0.35, uReveal.y, sunDistance);
+#endif
   // Each world stands in the light: behind it, as seen from the sun, the shafts are cut.
   // Every edge of the cut is a ramp, never a switch: it starts across the world's limb along
   // the ray, its sides soften with distance, and it fades out as the world slides over the
@@ -752,11 +763,14 @@ void main() {
     shade *= 1.0 - cut * 0.85 * (1.0 - uShed.x) * smoothstep(0.3, 1.0, uArrive[i]) * uWorlds;
   }
   // uRays: the shafts' strength (lobby.sunRays). The name catching them keeps its own aspect-balanced shafts.
+#ifndef MARK_ONLY
   vec3 sunShafts = mix(vec3(1.0, 0.86, 0.66), WARM, 0.3) * shafts * reach * uRays * shade;
+#endif
   float markShaftDist = markShaftDistance(toSun, uSize);
   float markReach = exp(-markShaftDist * 1.45) * smoothstep(0.015, 0.14, sunDistance) * sunFlare;
   markReach *= 1.0 - smoothstep(uReveal.y - 0.35, uReveal.y, sunDistance);
   vec3 markShafts = mix(vec3(1.0, 0.86, 0.66), WARM, 0.3) * shafts * markReach * uRays * shade;
+#ifndef MARK_ONLY
   // Lens: a horizontal streak and three ghosts toward the centre. Post effects, shed first.
   vec3 flare = vec3(0.55, 0.75, 1.0) * exp(-abs(toSun.y) * 120.0) * exp(-abs(toSun.x) * 2.6) * 0.5;
   vec2 view = q * 0.5, sunView = sunP.xy * 0.5;
@@ -765,6 +779,7 @@ void main() {
   float ghostC = (1.0 - smoothstep(0.07, 0.09, length(view + sunView * 0.8))) * smoothstep(0.045, 0.07, length(view + sunView * 0.8));
   flare += vec3(0.4, 0.7, 1.0) * ghostA * 0.07 + vec3(1.0, 0.6, 0.3) * ghostB * 0.12 + vec3(0.6, 1.0, 0.8) * ghostC * 0.035;
   flare *= (1.0 - uShed.x) * step(0.0, sunP.z) * sunGrown;
+#endif
 
   vec3 orbitLines = vec3(0.0);
 #ifdef MARK_ONLY
@@ -869,111 +884,123 @@ void main() {
     float resolved = (1.0 - smoothstep(0.03, 0.12, markW)) * (1.0 - smoothstep(uRevealMark - 0.3, uRevealMark, sunDistance));
     // A nearer world hides the letters, less as the worlds fade (uWorlds).
     float clear = markAt.z < nearest ? 1.0 : 1.0 - uWorlds;
-    // Holographic noise dissolve right as the letters cross the galactic plane (uMarkWipe: 1 solid -> 0 invisible).
     float wipeW = clamp(uMarkWipe, 0.0, 1.0);
-    float wipeV = clamp((markAt.y - uFieldBounds.y) / max(uFieldBounds.w, 1e-4), 0.0, 1.0);
-    float wipeActive = sin(wipeW * 3.14159265);
-    float holoN1 = noise(vec3(markAt.xy * vec2(11.0, 15.0), uTime * 0.55));
-    float holoN2 = noise(vec3(markAt.xy * vec2(30.0, 44.0), uTime * 1.35 + 4.3));
-    float holoGrain = holoN1 * 0.62 + holoN2 * 0.38;
-    float holoScan = 0.5 + 0.5 * sin(markAt.y * 140.0 - uTime * 11.0);
-    float holoNoise = mix(holoGrain, holoGrain * (0.66 + 0.34 * holoScan), 0.55);
-    float wipeFront = mix(-0.30, 1.30, 1.0 - wipeW);
-    float wipeDist = (wipeV + (holoNoise - 0.5) * 0.44 * wipeActive) - wipeFront;
-    float wipeFade = smoothstep(0.0, 0.06, wipeW);
-    float holoZone = (1.0 - smoothstep(0.0, 0.28, abs(wipeDist))) * wipeActive;
-    float wipeMask = wipeW >= 0.999 ? 1.0 : smoothstep(-0.15, 0.13, wipeDist) * mix(1.0, 0.58 + 0.42 * holoScan, holoZone) * wipeFade;
-    float wipeSeam = wipeW >= 0.999 ? 0.0 : exp(-pow(wipeDist / 0.06, 2.0)) * wipeActive * wipeFade;
-    float holoSparks = wipeW >= 0.999 ? 0.0 : smoothstep(0.64, 0.90, holoN2) * exp(-pow((wipeDist + 0.06) / 0.11, 2.0)) * wipeActive * wipeFade;
-    float d = wordmarkDistance(markAt.xy), cover = clear > 0.0 ? wordmarkCoverage(d, markW) * uMarkOpacity * wipeMask * resolved * clear : 0.0;
-    vec3 at = uEye + ray * markAt.z;
-    // A quiet cousin of the flat logo's plasma: a warm halo on the plane round the letters,
-    // flowing slowly, so the letterforms hold against the sky when the shafts move off them.
-    if (clear > 0.0 && d > 0.0 && d < 0.3 && resolved > 0.0 && wipeW > 0.001) {
-      float flow = 0.6 + 0.4 * noise(vec3(markAt.xy * vec2(2.2, 3.1), uTime * 0.12));
-      float halo = exp(-d / 0.06) * (1.0 - smoothstep(0.16, 0.29, d)) * flow * uMarkOpacity * clamp(wipeMask + wipeSeam * 1.45 + holoSparks * 0.9, 0.0, 1.8) * resolved * clear;
-      vec3 haloTintMark = mix(mix(vec3(1.0, 0.86, 0.66), WARM, 0.3), vec3(0.48, 0.88, 1.0), 0.15 + 0.65 * clamp(wipeSeam + holoZone * 0.4, 0.0, 1.0));
-      c += haloTintMark * halo * (uMarkMode == 2 ? 0.5 : 0.38) * (uMarkSolid > 0.5 ? uMetalD.w : 1.0);
-      if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; c += vec3(1.0, 0.86, 0.66) * halo * 1.6 * (k > 0.0 ? exp(-k / 0.25) : exp(-pow(k / 0.07, 2.0))); }
-    }
-    if (cover > 0.0) {
-      vec3 mark = vec3(0.008, 0.016, 0.039), rimColour = mix(vec3(1.0, 0.86, 0.66), WARM, 0.3);
-      float line = 1.0 - wordmarkCoverage(d + max(0.012, 1.5 * markW), markW), lineStrength = 0.85;
-      if (uMarkMode != 2) {
-        // Behind the sun: its face is lit by it, warmest nearest, and worlds between throw shadows.
-        vec3 markRad = vec3(at.x - uMarkShape2.z, 0.0, at.z - uMarkShape2.w);
-        vec3 n = abs(uMarkShape.x) < 0.5 ? normalize(cross(uMarkRight, uMarkUp)) : normalize(markRad);
-        n *= -sign(dot(n, ray));
-        float far = length(at); vec3 l = -at / far;
-        float lit = max(0.0, dot(n, l)) * uMarkSun * uMarkSun / (far * far), shadow = 1.0;
-        for (int i = 0; i < ${MAX}; i++) {
-          if (i >= uCount) break;
-          vec3 oc = uWorld[i].xyz - at; float along = dot(oc, l);
-          if (along <= 0.0 || along >= far) continue;
-          shadow *= mix(1.0, smoothstep(uWorld[i].w * 0.85, uWorld[i].w * 1.25, length(oc - l * along)), uWorlds);
-        }
-        // A dark face with a warm sheen, so the pale edge line carries the name. Lit by the
-        // rays (3), the letters are a veil that catches the shafts and haze passing in front.
-        if (uMarkMode >= 3 && uMarkSolid > 0.5) {
-          // Metal: polished gold or white, lit by the sun. The face gets a normal from two things:
-          // a bevel that rolls off toward every edge (from the distance field's slope), and slow
-          // ripples across it. That normal is lit from the sun's place, so highlights sit where the
-          // face turns toward the sun and move as the ripples move, and the shafts brighten what they cross.
+    vec2 markUv = (markAt.xy - uFieldBounds.xy) / uFieldBounds.zw;
+    bool inMarkBounds = all(greaterThanEqual(markUv, vec2(0.0))) && all(lessThanEqual(markUv, vec2(1.0)));
+    if (inMarkBounds && clear > 0.0 && resolved > 0.0 && wipeW > 0.001) {
+      float wipeActive = 0.0, holoScan = 0.0, holoZone = 0.0, wipeMask = 1.0, wipeSeam = 0.0, holoSparks = 0.0;
+      if (wipeW < 0.999) {
+        // Holographic noise dissolve right as the letters cross the galactic plane (uMarkWipe: 1 solid -> 0 invisible).
+        float wipeV = clamp(markUv.y, 0.0, 1.0);
+        wipeActive = sin(wipeW * 3.14159265);
+        float holoN1 = noise(vec3(markAt.xy * vec2(11.0, 15.0), uTime * 0.55));
+        float holoN2 = noise(vec3(markAt.xy * vec2(30.0, 44.0), uTime * 1.35 + 4.3));
+        float holoGrain = holoN1 * 0.62 + holoN2 * 0.38;
+        holoScan = 0.5 + 0.5 * sin(markAt.y * 140.0 - uTime * 11.0);
+        float holoNoise = mix(holoGrain, holoGrain * (0.66 + 0.34 * holoScan), 0.55);
+        float wipeFront = mix(-0.30, 1.30, 1.0 - wipeW);
+        float wipeDist = (wipeV + (holoNoise - 0.5) * 0.44 * wipeActive) - wipeFront;
+        float wipeFade = smoothstep(0.0, 0.06, wipeW);
+        holoZone = (1.0 - smoothstep(0.0, 0.28, abs(wipeDist))) * wipeActive;
+        wipeMask = smoothstep(-0.15, 0.13, wipeDist) * mix(1.0, 0.58 + 0.42 * holoScan, holoZone) * wipeFade;
+        wipeSeam = exp(-pow(wipeDist / 0.06, 2.0)) * wipeActive * wipeFade;
+        holoSparks = smoothstep(0.64, 0.90, holoN2) * exp(-pow((wipeDist + 0.06) / 0.11, 2.0)) * wipeActive * wipeFade;
+      }
+      float d = wordmarkDistance(markAt.xy), cover = wordmarkCoverage(d, markW) * uMarkOpacity * wipeMask * resolved * clear;
+      vec3 at = uEye + ray * markAt.z;
+#ifndef MARK_ONLY
+      // A quiet cousin of the flat logo's plasma: a warm halo on the plane round the letters,
+      // flowing slowly, so the letterforms hold against the sky when the shafts move off them.
+      if (d > 0.0 && d < 0.3) {
+        float flow = 0.6 + 0.4 * noise(vec3(markAt.xy * vec2(2.2, 3.1), uTime * 0.12));
+        float halo = exp(-d / 0.06) * (1.0 - smoothstep(0.16, 0.29, d)) * flow * uMarkOpacity * clamp(wipeMask + wipeSeam * 1.45 + holoSparks * 0.9, 0.0, 1.8) * resolved * clear;
+        vec3 haloTintMark = mix(mix(vec3(1.0, 0.86, 0.66), WARM, 0.3), vec3(0.48, 0.88, 1.0), 0.15 + 0.65 * clamp(wipeSeam + holoZone * 0.4, 0.0, 1.0));
+        c += haloTintMark * halo * (uMarkMode == 2 ? 0.5 : 0.38) * (uMarkSolid > 0.5 ? uMetalD.w : 1.0);
+        if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; c += vec3(1.0, 0.86, 0.66) * halo * 1.6 * (k > 0.0 ? exp(-k / 0.25) : exp(-pow(k / 0.07, 2.0))); }
+      }
+#endif
+      if (cover > 0.0) {
+        vec3 mark = vec3(0.008, 0.016, 0.039), rimColour = mix(vec3(1.0, 0.86, 0.66), WARM, 0.3);
+        float line = 1.0 - wordmarkCoverage(d + max(0.012, 1.5 * markW), markW), lineStrength = 0.85;
+        if (uMarkMode != 2) {
+          // Behind the sun: its face is lit by it, warmest nearest, and worlds between throw shadows.
+          vec3 markRad = vec3(at.x - uMarkShape2.z, 0.0, at.z - uMarkShape2.w);
+          vec3 n = abs(uMarkShape.x) < 0.5 ? normalize(cross(uMarkRight, uMarkUp)) : normalize(markRad);
+          n *= -sign(dot(n, ray));
+          float far = length(at); vec3 l = -at / far;
+          float lit = max(0.0, dot(n, l)) * uMarkSun * uMarkSun / (far * far), shadow = 1.0;
+          for (int i = 0; i < ${MAX}; i++) {
+            if (i >= uCount) break;
+            vec3 oc = uWorld[i].xyz - at; float along = dot(oc, l);
+            if (along <= 0.0 || along >= far) continue;
+            shadow *= mix(1.0, smoothstep(uWorld[i].w * 0.85, uWorld[i].w * 1.25, length(oc - l * along)), uWorlds);
+          }
+          // A dark face with a warm sheen, so the pale edge line carries the name. Lit by the
+          // rays (3), the letters are a veil that catches the shafts and haze passing in front.
+          if (uMarkMode >= 3 && uMarkSolid > 0.5) {
+            // Metal: polished gold or white, lit by the sun. The face gets a normal from two things:
+            // a bevel that rolls off toward every edge (from the distance field's slope), and slow
+            // ripples across it. That normal is lit from the sun's place, so highlights sit where the
+            // face turns toward the sun and move as the ripples move, and the shafts brighten what they cross.
+            float e = 0.004;
+            vec2 g = vec2(wordmarkDistance(markAt.xy + vec2(e, 0.0)) - d, wordmarkDistance(markAt.xy + vec2(0.0, e)) - d) / e;
+            float edge = 1.0 - smoothstep(0.0, max(uMetalA.z, 1e-4), -d);
+            vec3 rp = vec3(markAt.xy * uMetalB.y, uTime * uMetalB.z); float r0 = noise(rp);
+            vec2 slope = g * edge * uMetalA.w + vec2(noise(rp + vec3(0.35, 0.0, 0.0)) - r0, noise(rp + vec3(0.0, 0.35, 0.0)) - r0) * uMetalB.x * 3.0;
+            vec3 T = abs(uMarkShape.x) < 0.5 ? normalize(uMarkRight) : normalize(vec3(-markRad.z, 0.0, markRad.x)) * uMarkShape2.y;
+            vec3 N = normalize(n + (T * slope.x + vec3(0.0, 1.0, 0.0) * slope.y));
+            vec3 lMark = markLightDir(at);
+            vec3 H = normalize(lMark - ray);
+            float ndl = max(dot(N, lMark), 0.0), ndh = max(dot(N, H), 0.0);
+            float shaft = dot(markShafts, vec3(0.333)) / max(uRays, 0.05);
+            float sunFocus = min(max(uMarkSun * uMarkSun / (far * far), 0.85), 2.0);
+            float light = uMetalA.y * (sunFocus * mix(1.0, shadow, uMetalD.y) + uMetalC.x * shaft * 2.5);
+            vec3 tint = mix(vec3(1.0, 0.74, 0.28), vec3(0.93, 0.95, 1.0), uMetalA.x), deep = mix(tint * tint * 0.42, tint * 0.5, uMetalA.x);
+            tint = mix(vec3(dot(tint, vec3(0.3, 0.6, 0.1))), tint, uMetalD.z); deep = mix(vec3(dot(deep, vec3(0.3, 0.6, 0.1))), deep, uMetalD.z);
+            vec3 metal = mix(deep, tint, ndl) * (uMetalC.y + light * ndl) + mix(tint, vec3(1.0), 0.65) * uMetalB.w * pow(ndh, uMetalD.x) * light;
+            // A glint that crosses the name now and then.
+            float s = markAt.x * 0.35 + markAt.y * 0.5 - (fract(uTime * uMetalC.w) * 7.0 - 3.5);
+            metal += mix(tint, vec3(1.0), 0.75) * uMetalC.z * exp(-s * s * 46.0);
+            mark = metal; lineStrength = 0.0;
+          }
+          else if (uMarkMode >= 3) { mark += rimColour * 0.02 + markShafts * 1.5 * (0.95 / max(uRays, 0.05)) + sunHaze * 0.9 + rimColour * 0.12 * lit * shadow; lineStrength = 0.75; }
+          else mark += rimColour * (0.025 + 0.22 * lit * shadow);
+        } else {
+          // In front of the sun: backlit, dark, with a rim of light on the edges facing it.
+          vec2 sunAt = markHit(uEye, normalize(-uEye)).xy, toSun = sunAt - markAt.xy;
           float e = 0.004;
-          vec2 g = vec2(wordmarkDistance(markAt.xy + vec2(e, 0.0)) - d, wordmarkDistance(markAt.xy + vec2(0.0, e)) - d) / e;
-          float edge = 1.0 - smoothstep(0.0, max(uMetalA.z, 1e-4), -d);
-          vec3 rp = vec3(markAt.xy * uMetalB.y, uTime * uMetalB.z); float r0 = noise(rp);
-          vec2 slope = g * edge * uMetalA.w + vec2(noise(rp + vec3(0.35, 0.0, 0.0)) - r0, noise(rp + vec3(0.0, 0.35, 0.0)) - r0) * uMetalB.x * 3.0;
-          vec3 T = abs(uMarkShape.x) < 0.5 ? normalize(uMarkRight) : normalize(vec3(-markRad.z, 0.0, markRad.x)) * uMarkShape2.y;
-          vec3 N = normalize(n + (T * slope.x + vec3(0.0, 1.0, 0.0) * slope.y));
-          vec3 lMark = markLightDir(at);
-          vec3 H = normalize(lMark - ray);
-          float ndl = max(dot(N, lMark), 0.0), ndh = max(dot(N, H), 0.0);
-          float shaft = dot(markShafts, vec3(0.333)) / max(uRays, 0.05);
-          float sunFocus = min(max(uMarkSun * uMarkSun / (far * far), 0.85), 2.0);
-          float light = uMetalA.y * (sunFocus * mix(1.0, shadow, uMetalD.y) + uMetalC.x * shaft * 2.5);
-          vec3 tint = mix(vec3(1.0, 0.74, 0.28), vec3(0.93, 0.95, 1.0), uMetalA.x), deep = mix(tint * tint * 0.42, tint * 0.5, uMetalA.x);
-          tint = mix(vec3(dot(tint, vec3(0.3, 0.6, 0.1))), tint, uMetalD.z); deep = mix(vec3(dot(deep, vec3(0.3, 0.6, 0.1))), deep, uMetalD.z);
-          vec3 metal = mix(deep, tint, ndl) * (uMetalC.y + light * ndl) + mix(tint, vec3(1.0), 0.65) * uMetalB.w * pow(ndh, uMetalD.x) * light;
-          // A glint that crosses the name now and then.
-          float s = markAt.x * 0.35 + markAt.y * 0.5 - (fract(uTime * uMetalC.w) * 7.0 - 3.5);
-          metal += mix(tint, vec3(1.0), 0.75) * uMetalC.z * exp(-s * s * 46.0);
-          mark = metal; lineStrength = 0.0;
+          vec2 g = vec2(wordmarkDistance(markAt.xy + vec2(e, 0.0)) - d, wordmarkDistance(markAt.xy + vec2(0.0, e)) - d);
+          float facing = max(0.0, dot(g / max(length(g), 1e-6), toSun / max(length(toSun), 1e-6)));
+          float rim = (1.0 - smoothstep(0.0, 0.03, -d)) * pow(facing, 2.0) * exp(-length(toSun) * 0.3);
+          mark += rimColour * rim * 1.6 + rimColour * 0.03; lineStrength = 0.3;
         }
-        else if (uMarkMode >= 3) { mark += rimColour * 0.02 + markShafts * 1.5 * (0.95 / max(uRays, 0.05)) + sunHaze * 0.9 + rimColour * 0.12 * lit * shadow; lineStrength = 0.75; }
-        else mark += rimColour * (0.025 + 0.22 * lit * shadow);
-      } else {
-        // In front of the sun: backlit, dark, with a rim of light on the edges facing it.
-        vec2 sunAt = markHit(uEye, normalize(-uEye)).xy, toSun = sunAt - markAt.xy;
-        float e = 0.004;
-        vec2 g = vec2(wordmarkDistance(markAt.xy + vec2(e, 0.0)) - d, wordmarkDistance(markAt.xy + vec2(0.0, e)) - d);
-        float facing = max(0.0, dot(g / max(length(g), 1e-6), toSun / max(length(toSun), 1e-6)));
-        float rim = (1.0 - smoothstep(0.0, 0.03, -d)) * pow(facing, 2.0) * exp(-length(toSun) * 0.3);
-        mark += rimColour * rim * 1.6 + rimColour * 0.03; lineStrength = 0.3;
+        mark = mix(mark, vec3(1.0, 0.93, 0.84), line * lineStrength);
+        // Holographic cyan-white shimmer and noise grain sparks along the plane-crossing dissolve frontier.
+        if (wipeActive > 0.001) {
+          vec3 holoCyan = mix(vec3(0.56, 0.90, 1.0), vec3(1.0, 0.94, 0.80), 0.28);
+          mark = mix(mark, holoCyan * (0.85 + 0.45 * holoScan), clamp(holoZone * 0.55 + wipeSeam * 0.5, 0.0, 0.85));
+          mark += vec3(0.76, 0.96, 1.0) * (wipeSeam * 2.1 + holoSparks * 2.8);
+        }
+        // The opening: the shafts' front lights the letters as it sweeps across them.
+        // Each letter kindles as the front reaches it, then settles back to its resting glow.
+        if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; mark += rimColour * 2.4 * (k > 0.0 ? exp(-k / 0.2) : exp(-pow(k / 0.05, 2.0))); }
+        // Orbit lines nearer than the letters still cross them.
+        if (traceT < markAt.z - 0.05) mark += orbitLines;
+        markColour = mark; markCover = cover;
+#ifndef MARK_ONLY
+        // With the crisp pass on, the letters are drawn there, at the screen's full resolution.
+        if (uMarkCrisp < 0.5) c = mix(c, mark, cover);
+        // In front of the sun the letters hide it, its glow and its shafts. Behind it they are
+        // only seen through the shafts, which are thinner over the letters than between them.
+        // (With the crisp pass on, its opaque letters do this; dimming here at this pass's coarser
+        // coverage would leave a dark fringe outside their edges.)
+        float hide = cover * (1.0 - uMarkCrisp) * (1.0 - smoothstep(0.0, 0.15, uDive));
+        if (uMarkMode == 2) { sunLight *= 1.0 - hide; sunHaze *= 1.0 - hide; sunShafts *= 1.0 - hide; flare *= 1.0 - hide; }
+        else { sunShafts *= 1.0 - 0.55 * hide; sunHaze *= 1.0 - 0.35 * hide; }
+#endif
       }
-      mark = mix(mark, vec3(1.0, 0.93, 0.84), line * lineStrength);
-      // Holographic cyan-white shimmer and noise grain sparks along the plane-crossing dissolve frontier.
-      if (wipeActive > 0.001) {
-        vec3 holoCyan = mix(vec3(0.56, 0.90, 1.0), vec3(1.0, 0.94, 0.80), 0.28);
-        mark = mix(mark, holoCyan * (0.85 + 0.45 * holoScan), clamp(holoZone * 0.55 + wipeSeam * 0.5, 0.0, 0.85));
-        mark += vec3(0.76, 0.96, 1.0) * (wipeSeam * 2.1 + holoSparks * 2.8);
-      }
-      // The opening: the shafts' front lights the letters as it sweeps across them.
-      // Each letter kindles as the front reaches it, then settles back to its resting glow.
-      if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; mark += rimColour * 2.4 * (k > 0.0 ? exp(-k / 0.2) : exp(-pow(k / 0.05, 2.0))); }
-      // Orbit lines nearer than the letters still cross them.
-      if (traceT < markAt.z - 0.05) mark += orbitLines;
-      markColour = mark; markCover = cover;
-      // With the crisp pass on, the letters are drawn there, at the screen's full resolution.
-      if (uMarkCrisp < 0.5) c = mix(c, mark, cover);
-      // In front of the sun the letters hide it, its glow and its shafts. Behind it they are
-      // only seen through the shafts, which are thinner over the letters than between them.
-      // (With the crisp pass on, its opaque letters do this; dimming here at this pass's coarser
-      // coverage would leave a dark fringe outside their edges.)
-      float hide = cover * (1.0 - uMarkCrisp) * (1.0 - smoothstep(0.0, 0.15, uDive));
-      if (uMarkMode == 2) { sunLight *= 1.0 - hide; sunHaze *= 1.0 - hide; sunShafts *= 1.0 - hide; flare *= 1.0 - hide; }
-      else { sunShafts *= 1.0 - 0.55 * hide; sunHaze *= 1.0 - 0.35 * hide; }
     }
+#ifndef MARK_ONLY
     // In front of the sun the letters also stop the shafts beyond them.
     if (uMarkMode == 2 && uShed.x < 1.0) {
       vec3 sunAt = markHit(uEye, normalize(-uEye));
@@ -982,7 +1009,12 @@ void main() {
         sunShafts *= 1.0 - 0.92 * cut; sunHaze *= 1.0 - 0.45 * cut; flare *= 1.0 - 0.6 * cut;
       }
     }
+#endif
   }
+#ifdef MARK_ONLY
+  if (markCover <= 0.0) { color = vec4(0.0); return; }
+  c = markColour;
+#else
   // Behind a lobby sheet the sun and its rays fade with the worlds, to a fifth (the owner,
   // 21 November 2026: "fade the background sun and god rays out substantially more").
   float sunShown = mix(0.2, 1.0, uWorlds);
@@ -1032,15 +1064,13 @@ void main() {
     float size = 4.0 / (minSide * uFrame.z);
     c += vec3(0.3, 0.85, 1.0) * exp(-distanceToLight * distanceToLight / (size * size)) * (1.0 - uDive) * uWorlds;
   }
-#ifdef MARK_ONLY
-  c = markColour;
 #endif
   // Grade: roll the highlights off, a vignette to hold the eye in the middle, fine film grain.
   c = c / (1.0 + 0.3 * max(max(c.r, c.g), c.b));
-  vec2 corner = gl_FragCoord.xy / uSize - 0.5;
+  vec2 corner = frag / uSize - 0.5;
   c *= 1.0 - dot(corner, corner) * 0.85;
-  c += (hash(vec3(gl_FragCoord.xy, floor(uTime * 24.0))) - 0.5) * 0.028 * (1.0 - uShed.x);
-  c += (hash(vec3(gl_FragCoord.xy, 7.0)) - 0.5) / 255.0;
+  c += (hash(vec3(frag, floor(uTime * 24.0))) - 0.5) * 0.028 * (1.0 - uShed.x);
+  c += (hash(vec3(frag, 7.0)) - 0.5) / 255.0;
   // The sky dims behind an open panel (uDim); the name over it keeps its own light.
 #ifdef MARK_ONLY
   color = vec4(c * mix(uDim, 1.0, markCover), 1.0) * markCover;
@@ -1066,7 +1096,7 @@ void main() {
   color = vec4(c / 12.0, 1.0);
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -1106,7 +1136,7 @@ const perFrame = (share: number, dt: number) => 1 - Math.pow(1 - share, dt * 30)
  * being handled or is settling (a finger down, a drag, a coast or spring still moving, a flight,
  * an arrival or the return home), every frame there is, so a 60 or 120 Hz screen shows the motion at its own rate.
  */
-export function frameDue(sinceLast: number, busy: boolean): boolean { return busy || sinceLast >= 33 }
+export function frameDue(sinceLast: number, busy: boolean, idleMs = 33): boolean { return busy || sinceLast >= idleMs }
 /**
  * The finger's speed at release, per second: the distance covered over about the last 60 ms,
  * measured from the newest sample at least that old. Robust to any pointer rate, from a 60 Hz
@@ -1265,6 +1295,7 @@ export class Galaxy {
     // A held backdrop or reduced-motion frame still needs to reflect a visual setting edit.
     const unsubscribe = params.onChange(id => {
       if (id === wordmarkPlacement.def.id || id === wordmarkCrispPass.def.id) this.prepareWordmarkPass()
+      if (LOBBY_QUALITY_PARAM_IDS.includes(id)) this.syncQuality()
       const group = params.get(id)?.def.lobbyGroup
       if (group && group !== 'Opening' && group !== 'Lobby music') this.wake = 2
     })
@@ -1359,7 +1390,22 @@ export class Galaxy {
   /** Back out to the whole system, for example after returning from a world's panel. */
   /** The view every arrival settles on, for the screen as it is now (arrivalPose). */
   freshPose(): { yaw: number; pitch: number; distance: number } {
-    return arrivalPose(this.options.worlds.map(bodyOf), this.host.clientWidth, this.host.clientHeight)
+    const width = this.hostWidth > 1 ? this.hostWidth : this.host.clientWidth
+    const height = this.hostHeight > 1 ? this.hostHeight : this.host.clientHeight
+    return arrivalPose(this.options.worlds.map(bodyOf), width, height)
+  }
+  /** Apply the current graphics level and host thermal policy to ladder floor, render scale, and crisp pass. */
+  syncQuality(): void {
+    const policy = this.options.quality?.()
+    if (policy) setQualityFloor(policy.ladderFloor)
+    if (policy && !policy.crispAllowed) this.markCrisp?.hide()
+    else this.prepareWordmarkPass()
+    if (this.active && !document.hidden && this.resize()) {
+      cancelAnimationFrame(this.frame)
+      this.loop(performance.now(), true)
+    } else {
+      this.wake = Math.max(this.wake, 2)
+    }
   }
   /**
    * Back to the lobby after leaving a world: home(), then an eased return to the fresh-load
@@ -1515,8 +1561,7 @@ export class Galaxy {
     if (this.active || this.prepared || hasParallelCompile() === false) return Promise.resolve()
     const galaxy = Galaxy.context()
     if (!galaxy.gl || !canWarm(galaxy.gl)) { galaxy.gl?.getExtension('WEBGL_lose_context')?.loseContext(); return Promise.resolve() }
-    const crispWanted = !!this.options.logo && (devicePixelRatio || 1) > 1.05 && wordmarkCrispPass.value && placementOf(wordmarkPlacement.value) !== 0
-    const crisp = crispWanted ? WordmarkCrisp.context() : null
+    const crisp = this.crispWanted() ? WordmarkCrisp.context() : null
     const prepared = this.prepared = { galaxy, crisp }
     warmPrograms(galaxy.gl)
     if (crisp?.gl && canWarm(crisp.gl)) warmPrograms(crisp.gl)
@@ -1761,10 +1806,12 @@ export class Galaxy {
     // The host size, read here (a resize) and kept: the loop read clientWidth up to eight times a
     // frame, and each read after a label write forced a layout (Shell, layoutGalaxyCaptions).
     this.hostWidth = this.host.clientWidth; this.hostHeight = this.host.clientHeight
-    // The ladder's render scale: whole steps, applied with the redraw so no blank frame shows.
-    const scale = Math.min(devicePixelRatio || 1, 1.5) * qualityScale()
-    this.shownScale = qualityScale(); this.wake = 2
-    const width = Math.max(1, Math.round(this.host.clientWidth * scale)), height = Math.max(1, Math.round(this.host.clientHeight * scale))
+    // Graphics level, thermal cap, and ladder scale: whole steps, applied with the redraw so no blank frame shows.
+    const policy = this.options.quality?.()
+    const cap = policy?.ratioCap ?? 1.5
+    const scale = Math.min(devicePixelRatio || 1, cap) * qualityScale()
+    this.shownScale = qualityScale(); this.shownRatioCap = cap; this.wake = 2
+    const width = Math.max(1, Math.round(this.hostWidth * scale)), height = Math.max(1, Math.round(this.hostHeight * scale))
     // Setting even the same size clears the canvas: only when it changes.
     const changed = width !== this.canvas.width || height !== this.canvas.height
     if (changed) { this.canvas.width = width; this.canvas.height = height }
@@ -1780,6 +1827,7 @@ export class Galaxy {
   /** The host's CSS size as of the last resize (resize), for the frame loop. */
   private hostWidth = 1
   private hostHeight = 1
+  private shownRatioCap = 1.5
   /** How each world looks from space besides its map, by recipe, seed and snapshot. */
   private readonly looks = new Map<string, LobbyLook>()
   private lookOf(world: GalaxyWorld): LobbyLook {
@@ -1907,22 +1955,24 @@ export class Galaxy {
     if (!this.active || document.hidden) return
     this.frame = requestAnimationFrame(this.loop)
     qualityFrame(now)
+    const policy = this.options.quality?.()
+    if (policy) setQualityFloor(policy.ladderFloor)
     // The return home (returnHome, frameName) swings the whole view in 1.6 s: at thirty frames a
     // second on a 120 Hz screen the worlds crossed it in steps of up to 170 px (issue 89).
     const busy = this.opening !== null || !!this.flight || this.returnTo !== null || this.drag !== null || this.pointers.size > 0 || !this.swingResting || (this.chosen >= 0 && !this.arrived)
-    if (!force && !frameDue(now - this.last, busy)) return
+    if (!force && !frameDue(now - this.last, busy, policy?.idleMs ?? 33)) return
     // Eases and springs step by the presentation clock too: a late frame is one ordinary step.
     const elapsed = this.present.advance(performance.now()) / 1000
     this.last = now; this.step = elapsed
     this.controller(elapsed)
     const gl = this.gl, u = this.uniforms
     if (!gl || gl.isContextLost()) return
-    if (this.shownScale !== qualityScale()) this.resize()
+    if (this.shownScale !== qualityScale() || this.shownRatioCap !== (policy?.ratioCap ?? 1.5)) this.resize()
     // Behind an open panel the galaxy is a backdrop: dimmed, and held still once it has dimmed.
     this.dim = Math.abs(this.dim - this.backdrop) < 0.01 ? this.backdrop : mix(this.dim, this.backdrop, perFrame(0.18, elapsed))
     // The worlds fade with the sky, a touch faster, so they are gone before the panel's contents arrive.
     this.worldsShown = Math.abs(this.worldsShown - this.worlds) < 0.01 ? this.worlds : mix(this.worldsShown, this.worlds, perFrame(0.24, elapsed))
-    const still = Boolean(this.options.still?.()) || this.reduced.matches || this.backdrop < 1
+    const still = Boolean(this.options.still?.()) || Boolean(policy?.still) || this.reduced.matches || this.backdrop < 1
     // The live system follows room UTC. Captures may hold a particular orbital alignment.
     if (!this.clockHold) this.clock = dayNow()
     if (still !== this.holding) this.wake = 2
@@ -2013,7 +2063,7 @@ export class Galaxy {
     // The frame's uniforms, for this pass and the wordmark's own full-resolution one.
     const setFrame = (gl: WebGL2RenderingContext, u: Record<string, WebGLUniformLocation | null>, width: number, height: number, bindField: () => void, crisp: number) => {
       gl.uniform1i(u.uCloseIndex, this.closeIndex); gl.uniform1f(u.uRays, sunRays.value); gl.uniform2f(u.uBurst, ...reveal.burst); gl.uniform4fv(u.uTrail, trails.length ? trails : [0, 0, 0, 0]); gl.uniform1f(u.uSpread, reveal === SETTLED ? 1 : reveal.spread)
-      gl.uniform1i(u.uMarkMode, mark.placement ? mark.mode : 0); gl.uniform1f(u.uMarkCrisp, crisp); gl.uniform1f(u.uMarkSolid, wordmarkSolid.value ? 1 : 0); { const m = metalUniforms(); gl.uniform4fv(u.uMetalA, m[0]); gl.uniform4fv(u.uMetalB, m[1]); gl.uniform4fv(u.uMetalC, m[2]); gl.uniform4fv(u.uMetalD, m[3]) }
+      gl.uniform1i(u.uMarkMode, mark.placement ? mark.mode : 0); gl.uniform1f(u.uMarkCrisp, crisp); gl.uniform2f(u.uMarkOrigin, 0, 0); gl.uniform1f(u.uMarkSolid, wordmarkSolid.value ? 1 : 0); { const m = metalUniforms(); gl.uniform4fv(u.uMetalA, m[0]); gl.uniform4fv(u.uMetalB, m[1]); gl.uniform4fv(u.uMetalC, m[2]); gl.uniform4fv(u.uMetalD, m[3]) }
       if (mark.placement) {
         const p = mark.placement
         gl.uniform3f(u.uMarkCentre, ...p.centre); gl.uniform3f(u.uMarkRight, ...p.right); gl.uniform3f(u.uMarkUp, ...p.up)
@@ -2073,7 +2123,8 @@ export class Galaxy {
     // The letters at full device resolution, in their own pass, when the screen is finer than the galaxy's canvas.
     // Glass samples this framebuffer. A separate high-resolution logo plane would
     // cover the finished material wherever a card or button overlaps the mark.
-    const crisp = !glassBackdrop && this.markCrisp?.ok && mark.placement && wordmarkCrispPass.value && devicePixelRatio > this.canvas.width / Math.max(1, this.hostWidth) + 0.05 ? this.markCrisp : null
+    const crispRatio = Math.min(policy?.crispMaxDpr ?? 3, devicePixelRatio || 1)
+    const crisp = !glassBackdrop && (policy?.crispAllowed ?? true) && this.markCrisp?.ok && mark.placement && wordmarkCrispPass.value && crispRatio > this.canvas.width / Math.max(1, this.hostWidth) + 0.05 ? this.markCrisp : null
     setFrame(gl, u, this.canvas.width, this.canvas.height, () => { this.logo!.distanceField!.bind(name => u[name]); gl.useProgram(this.program) }, crisp ? 1 : 0)
     gl.viewport(0, 0, this.canvas.width, this.canvas.height)
     const smear = this.flight && this.blurProgram && this.blur > 0.003 && qualityShed(2) < 1
@@ -2106,9 +2157,9 @@ export class Galaxy {
     if (this.frames === 0) recordStartupLobbyFrame()
     if (this.markCrisp) {
       const box = crisp ? this.wordmarkScreenBox() : null
-      this.markCrisp.draw(box, this.hostWidth, this.hostHeight, Math.min(3, devicePixelRatio || 1), mark.cssPixelsPerUnit, (g, l, w, h, bind) => setFrame(g, l, w, h, bind, 0))
+      this.markCrisp.draw(box, this.hostWidth, this.hostHeight, crispRatio, mark.cssPixelsPerUnit, (g, l, w, h, bind) => setFrame(g, l, w, h, bind, 0))
     }
-    const logo = this.logo, layout = this.options.logo?.()
+    const logo = this.logo, layout = mark.layout
     if (mark.placement) { this.options.onLogo?.(true); if (layout) this.markOverlay?.update(layout.box, 0) }
     else if (logo && layout) {
       const budget = logoBudget(layout.level), held = this.reduced.matches || budget.still || this.backdrop < 1
@@ -2229,10 +2280,15 @@ export class Galaxy {
   /** The flat wordmark, drawn by the browser over the canvas (see WordmarkOverlay). */
   private markOverlay: WordmarkOverlay | null = null
   private markCrisp: WordmarkCrisp | null = null
+  private crispWanted(): boolean {
+    const policy = this.options.quality?.()
+    const maxDpr = policy?.crispMaxDpr ?? 3
+    return !!this.options.logo && Math.min(maxDpr, devicePixelRatio || 1) > 1.05 && wordmarkCrispPass.value && placementOf(wordmarkPlacement.value) !== 0 && (policy?.crispAllowed ?? true)
+  }
   /** Compile during setup or an explicit tuning change, before the next lobby draw. */
   private prepareWordmarkPass(): void {
     if (this.markCrisp || !this.canvas || !this.logo?.distanceField?.ok) return
-    if ((devicePixelRatio || 1) <= 1.05 || !wordmarkCrispPass.value || placementOf(wordmarkPlacement.value) === 0) return
+    if (!this.crispWanted()) return
     const crisp = this.prepared?.crisp
     this.markCrisp = crisp ? new WordmarkCrisp(VERTEX, FRAGMENT, UNIFORMS, crisp) : new WordmarkCrisp(VERTEX, FRAGMENT, UNIFORMS)
     this.canvas.after(this.markCrisp.canvas)
@@ -2245,9 +2301,9 @@ export class Galaxy {
    * rig that trails the camera, how large it is on screen, and whether it is still moving
    * (the rig catching up, or the fade in), which keeps frames coming.
    */
-  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>): { mode: number; placement: ReturnType<typeof placeWordmark> | null; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean } {
+  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>): { mode: number; placement: ReturnType<typeof placeWordmark> | null; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean; layout: { box: PixelRect; level: number } | undefined } {
     const mode = placementOf(wordmarkPlacement.value), layout = this.options.logo?.()
-    const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, wipe: 1, moving: false }
+    const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, wipe: 1, moving: false, layout }
     if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.wake = 2 }
     // The name in space needs only the field's shader to have built. Without it (the device's
     // WebGL2 cannot compile or link it) the flat vector mark stands in, and the reason is kept
@@ -2285,7 +2341,7 @@ export class Galaxy {
     // The opening and a return carry their own fade (opening.ts); otherwise (a placement
     // changed, the context restored) the same curve runs from the first frame here.
     const opacity = this.opening || (this.returnTo && !this.returnTo.framing) || this.returning !== null ? 1 : wordmarkFade((now - this.markStart) / 1000)
-    return { mode, placement, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1, opacity, wipe, moving: rigMoving || opacity < 1 || this.liftShown !== liftGoal }
+    return { mode, placement, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1, opacity, wipe, moving: rigMoving || opacity < 1 || this.liftShown !== liftGoal, layout }
   }
   /** For checks: the in-space wordmark's opacity as last drawn (0 when hidden). */
   markShown = 0
