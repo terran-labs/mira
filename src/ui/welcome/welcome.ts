@@ -163,7 +163,7 @@ export function mountWelcome(body: HTMLElement, options: WelcomeOptions = {}): W
   const credits = body.querySelector<HTMLDetailsElement>('.welcome-credits')!
   const content = credits.querySelector('.welcome-credits-body')!
   for (const [target, title, hash] of [
-    ['p:first-child', 'Credits', 'credits'], ['ul', 'Licensing', 'licensing'], ['p:last-child', 'Terms of Service', 'TOS'],
+    ['p:first-child', 'Credits', 'credits'], ['ul', 'Licensing', 'licensing'], ['p:last-of-type', 'Terms of Service', 'TOS'],
   ]) {
     const heading = document.createElement('h4')
     heading.dataset.welcomeAnchor = hash
