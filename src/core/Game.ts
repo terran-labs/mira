@@ -462,10 +462,17 @@ export class Game {
    * three world draws are done and the level has loaded, and so is a pending asynchronous
    * pipeline request (requestStartupPipelines), which wants its answer read at full rate.
    */
+  /** Optional hook telling Game that the player has not yet entered a world (pre-entry lobby). */
+  isPreEntry?: () => boolean
+
   private coveredTickSkipped(): boolean {
     if (this.startupFrames < 3 || this.quality.isLoading || this.startupWarm) return false
     if (this.view() !== 'covered') return false
-    return !coveredTickDue(performance.now() - this.last, flashSwitches.frameCap30 ? 30 : frameCapMs())
+    const elapsed = performance.now() - this.last
+    // Before first world entry nobody sees or shares this world: pace physics to 5 Hz (200 ms)
+    // so Rapier WASM stops burning ~60 ms/s behind the initial lobby.
+    if (this.isPreEntry?.()) return elapsed < 200
+    return !coveredTickDue(elapsed, flashSwitches.frameCap30 ? 30 : frameCapMs())
   }
 
   private step(): void {

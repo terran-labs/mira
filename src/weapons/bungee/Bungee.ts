@@ -18,6 +18,7 @@
  * `applyRemote` takes another player's. The room relays and checks cords, so a cord to
  * another player pulls both vehicles: each client pulls the end it simulates.
  */
+import { readGamepads } from '../../../shared/gamepad'
 import * as THREE from 'three/webgpu'
 import type { CordWire } from '../../../shared/protocol'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
@@ -619,7 +620,7 @@ export class Bungee implements System {
       fire = this.trigger.held
       if (!fire) this.waiting = false
     }
-    const pad = this.hooks.control ? null : navigator.getGamepads?.().find((p) => p && p.connected)
+    const pad = this.hooks.control ? null : readGamepads().find((p) => p && p.connected)
     const padOut = Boolean(pad?.buttons[4]?.pressed)
     const padRelease = Boolean(pad?.buttons[5]?.pressed)
     if (padRelease && !this.padWas.release) this.letGo('released')

@@ -1,3 +1,4 @@
+import { readGamepads } from '../../shared/gamepad'
 import { FpsMeter } from './FpsMeter'
 import { setLiveText } from './liveText'
 import { clipSearchResults } from './panelGlass'
@@ -2440,7 +2441,7 @@ export class Shell implements System {
   }
 
   private readTwinPad(): boolean[] {
-    return navigator.getGamepads?.().find(pad => pad?.connected && pad.mapping === 'standard')
+    return readGamepads().find(pad => pad?.connected && pad.mapping === 'standard')
       ?.buttons.map(button => button.pressed) ?? []
   }
 

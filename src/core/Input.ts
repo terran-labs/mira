@@ -6,6 +6,8 @@
  * X toggles zorb mode, the original "/x" command (Messaging.js 67, Settings.js 423).
  */
 
+import { readGamepads } from '../../shared/gamepad'
+
 export interface InputState {
   /** -1 left to +1 right. */
   x: number
@@ -110,7 +112,7 @@ export class Input {
     s.brakes = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
     s.fire = this.keys.has('KeyL') || this.keys.has('Enter') || this.mouseFire
 
-    const pad = navigator.getGamepads?.().find((p) => p && p.connected)
+    const pad = readGamepads().find((p) => p && p.connected)
     if (pad) {
       const dz = (v: number) => (Math.abs(v) < 0.12 ? 0 : v)
       const px = dz(pad.axes[0] ?? 0)

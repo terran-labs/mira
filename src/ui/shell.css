@@ -420,7 +420,7 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 .galaxy-ui { position: absolute; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 16px max(18px, env(safe-area-inset-bottom)); }
 .galaxy-ui > * { pointer-events: auto; }
 /* Keep the caption layer under the controls, with each caption anchored to its planet. */
-.galaxy-labels { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.galaxy-labels { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; contain: layout style; }
 /* `:not(#galaxy-caption)` lifts these over the shell's and themes' generic button rules (a
    caption is a button), which would otherwise give it a rim and a fill; no element has that id. */
 .mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) {
@@ -429,6 +429,7 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
   font-size: 1px;
   position: absolute; left: 0; top: 0; translate: -200px -200px;
   transform-origin: 50% 0; transform: translateX(-50%) scale(var(--caption-scale, 1));
+  will-change: translate, transform, opacity; contain: layout style;
   display: grid; justify-items: center; align-content: start; min-width: 44px; min-height: 32px; margin: 0; padding: 0;
   border: 0; border-radius: 0; outline: 0; background: none; background-image: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
   pointer-events: none; touch-action: none; white-space: nowrap; text-align: center;
@@ -478,7 +479,7 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 .lobby-unsupported { max-width: 420px; margin: 0 auto; font-size: 17px; line-height: 1.4; text-align: center; color: var(--s3-ink); }
 /* The galaxy would not start: its labels become a row of buttons above the help line. */
 .galaxy-flat .galaxy-labels { position: static; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; margin-block: auto; align-self: center; pointer-events: auto; overflow: visible; }
-.mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) { position: static; translate: none; transform: none; opacity: .92; }
+.mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) { position: static; translate: none; transform: none; will-change: auto; contain: none; opacity: .92; }
 .mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { opacity: .72; transition: opacity .35s ease-out; }
 .mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) { color: var(--caption-accent); opacity: 1; }
 .mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) .galaxy-caption-text > small { opacity: .85; }

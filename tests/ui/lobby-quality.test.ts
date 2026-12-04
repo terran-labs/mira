@@ -19,16 +19,16 @@ describe('lobby quality policy', () => {
     }
   })
 
-  it('scales render cap, crisp eligibility, ladder floor, and still mode by graphics level', () => {
+  it('scales render cap monotonically across graphics levels without sub-CSS blur or still-freeze', () => {
     const min = lobbyQualityPolicy(0, null, true, true)
-    expect(min.ratioCap).toBeLessThan(1)
-    expect(min.crispAllowed).toBe(false)
-    expect(min.still).toBe(true)
-    expect(min.ladderFloor).toBeGreaterThanOrEqual(3)
+    expect(min.ratioCap).toBeGreaterThanOrEqual(1.0)
+    expect(min.crispAllowed).toBe(true)
+    expect(min.still).toBe(false)
+    expect(min.ladderFloor).toBe(0)
 
     const med = lobbyQualityPolicy(2, null, true, true)
-    expect(med.ratioCap).toBe(1)
-    expect(med.crispAllowed).toBe(false)
+    expect(med.ratioCap).toBeGreaterThan(min.ratioCap)
+    expect(med.crispAllowed).toBe(true)
     expect(med.still).toBe(false)
 
     const highPhone = lobbyQualityPolicy(3, null, true, true)
@@ -36,21 +36,26 @@ describe('lobby quality policy', () => {
     expect(highPhone.ratioCap).toBe(lobbyPhoneScaleMax.value)
     expect(highDesktop.ratioCap).toBe(lobbyRenderScaleMax.value)
     expect(highPhone.crispAllowed).toBe(true)
-    expect(highPhone.crispMaxDpr).toBeLessThanOrEqual(2.0)
+    expect(highPhone.crispMaxDpr).toBeLessThanOrEqual(2.5)
   })
 
-  it('caps scale, disables crisp, and raises ladder floor on Android thermal status 2 and 3', () => {
+  it('caps scale gracefully on Android thermal status 2, 3, and 4+', () => {
     const t2 = lobbyQualityPolicy(3, 2, true, true)
     expect(t2.ratioCap).toBeLessThanOrEqual(lobbyThermal2Scale.value)
-    expect(t2.crispAllowed).toBe(false)
-    expect(t2.ladderFloor).toBeGreaterThanOrEqual(2)
+    expect(t2.ratioCap).toBeGreaterThanOrEqual(1.0)
+    expect(t2.crispAllowed).toBe(true)
+    expect(t2.ladderFloor).toBe(0)
     expect(t2.still).toBe(false)
 
     const t3 = lobbyQualityPolicy(3, 3, true, true)
     expect(t3.ratioCap).toBeLessThanOrEqual(lobbyThermal3Scale.value)
-    expect(t3.crispAllowed).toBe(false)
-    expect(t3.ladderFloor).toBeGreaterThanOrEqual(3)
-    expect(t3.still).toBe(true)
+    expect(t3.crispAllowed).toBe(true)
+    expect(t3.idleMs).toBeGreaterThan(t2.idleMs)
+    expect(t3.still).toBe(false)
+
+    const t4 = lobbyQualityPolicy(3, 4, true, true)
+    expect(t4.crispAllowed).toBe(false)
+    expect(t4.still).toBe(true)
 
     const guardOff = lobbyQualityPolicy(3, 3, true, false)
     expect(guardOff.ratioCap).toBe(lobbyPhoneScaleMax.value)
