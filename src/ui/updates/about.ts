@@ -146,19 +146,25 @@ function dayEntry(day: DayEntry): HTMLLIElement {
   return item
 }
 
-/** The release list. Safe to call again: it renders once and keeps what it rendered. */
+/** Reuse each sheet while it shows the current release feed. */
+const renderedFeed = new WeakMap<HTMLElement, ReturnType<typeof loadFeedInfo>>()
+
 export async function fillUpdates(host: HTMLElement): Promise<void> {
-  if (host.dataset.state === 'ready' || host.dataset.state === 'loading') return
+  const request = loadFeedInfo()
+  if (renderedFeed.get(host) === request) return
+  renderedFeed.set(host, request)
   host.dataset.state = 'loading'
   host.replaceChildren(text('p', 'Loading recent updates…', 'updates-status'))
   let releases: Release[], older: string | null
-  try { ({ releases, older } = await loadFeedInfo()) } catch {
+  try { ({ releases, older } = await request) } catch {
+    if (renderedFeed.get(host) !== request) return
     host.dataset.state = 'failed'
     const retry = houseButton('Try again', 'updates-retry')
     retry.addEventListener('click', () => { void fillUpdates(host) }, { once: true })
     host.replaceChildren(text('p', 'Updates could not be loaded just now. Check your connection and try again.', 'updates-status'), retry)
     return
   }
+  if (renderedFeed.get(host) !== request) return
   host.dataset.state = 'ready'
   const running = runningVersion(), pinned = pinnedVersion()
   const nodes: Node[] = []
