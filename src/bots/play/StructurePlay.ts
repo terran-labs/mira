@@ -10,6 +10,27 @@ type Site = Point & { radius: number; dirX: number; dirZ: number; scale: number 
 type Tell = (bot: BotBrain, words: string) => void
 type Control = Extract<BrainDirective, { kind: 'control' }>
 
+/** Closest horizontal distance between the braking path and the driver's projected path. */
+function pathsWithin(stop: Point, from: Point, to: Point, clearance: number): boolean {
+  const cross = (a: Point, b: Point) => a.x * b.z - a.z * b.x
+  const drive = { x: to.x - from.x, z: to.z - from.z }
+  const divisor = cross(stop, drive)
+  if (divisor) {
+    const botAt = cross(from, drive) / divisor
+    const driverAt = cross(from, stop) / divisor
+    if (botAt >= 0 && botAt <= 1 && driverAt >= 0 && driverAt <= 1) return true
+  }
+  const distanceToPath = (p: Point, a: Point, step: Point) => {
+    const x = p.x - a.x, z = p.z - a.z
+    const square = step.x * step.x + step.z * step.z
+    const t = square ? Math.max(0, Math.min(1, (x * step.x + z * step.z) / square)) : 0
+    return Math.hypot(x - t * step.x, z - t * step.z)
+  }
+  const origin = { x: 0, z: 0 }
+  return distanceToPath(from, origin, stop) <= clearance || distanceToPath(to, origin, stop) <= clearance ||
+    distanceToPath(origin, from, drive) <= clearance || distanceToPath(stop, from, drive) <= clearance
+}
+
 /** A nearby structure borrows only free ground bots. A rescue or a player's request can take
  * the controls back. Each session ends even if a lane is blocked or a partner never arrives. */
 export class StructurePlay {
@@ -79,6 +100,8 @@ export class StructurePlay {
       let elapsed = 0, arc = 0, watching = 0
       let previous: number | undefined
       let airborneOverRamp = false
+      const yielding = new Map<Vehicle, { stop: Point; reach: number; margin: number; reversing: boolean }>()
+      const reverseStarts = new Map<Vehicle, { position: Point; facing: Point }>()
       const control: Control = { kind: 'control', step: (dt, input) => {
         elapsed += dt
         if (brain.remote || vehicle.isLocal || vehicle.zorb.active || brain.raceGoal || elapsed > 55 || !tuning.structureRange.value) return false
@@ -121,19 +144,81 @@ export class StructurePlay {
         const travel = Math.hypot(vel.x, vel.z)
         const clearance = tuning.structureClearance.value
         const reactionTime = 0.5
-        const stoppingDistance = travel * reactionTime + travel * travel / 12
+        const deceleration = 6
+        const reactionDistance = deceleration * reactionTime * reactionTime / 2
+        const timeToStop = reactionTime + travel / deceleration
+        const stoppingDistance = travel * reactionTime + travel * travel / (2 * deceleration)
         const stoppingTime = travel ? stoppingDistance / travel : 0
+        const stop = { x: stoppingTime * vel.x, z: stoppingTime * vel.z }
+        // Allow one control step before the bot reaches its braking boundary.
+        const margin = travel * dt
+        let blocked = false
         for (const human of this.people) {
-          if (!human.body.isValid()) continue
+          if (!human.body.isValid()) { yielding.delete(human); reverseStarts.delete(human); continue }
           const h = human.body.translation()
           const hx = near(h.x, pos.x) - pos.x, hz = near(h.z, pos.z) - pos.z
           const t = len ? Math.max(0, Math.min(len, (hx * dx + hz * dz) / len)) / len : 0
           const course = travel ? Math.max(0, Math.min(stoppingTime, (hx * vel.x + hz * vel.z) / (travel * travel))) : 0
-          if (Math.hypot(hx - t * dx, hz - t * dz) < clearance || Math.hypot(hx - course * vel.x, hz - course * vel.z) < clearance) {
-            input.brakes = true
-            return true
+          // A driver crossing the runway can still be outside the lane when braking must begin.
+          const other = human.body.linvel()
+          const held = yielding.get(human)
+          const otherSpeed = Math.hypot(other.x, other.z)
+          const rotation = human.body.rotation()
+          const frontX = -2 * (rotation.x * rotation.z + rotation.w * rotation.y)
+          const frontZ = 2 * (rotation.x * rotation.x + rotation.y * rotation.y) - 1
+          const frontLength = Math.hypot(frontX, frontZ) || 1
+          const movingBackwards = other.x * frontX + other.z * frontZ < 0
+          const witness = reverseStarts.get(human)
+          let reverseDistance = 0
+          if (witness) {
+            const { position, facing } = witness
+            reverseDistance = (position.x - near(h.x, position.x)) * facing.x +
+              (position.z - near(h.z, position.z)) * facing.z
+            if (reverseDistance < 0 || facing.x * frontX + facing.z * frontZ <= 0) {
+              reverseStarts.delete(human)
+              reverseDistance = 0
+            }
+          }
+          // Replica velocity can briefly point backwards when a driver parks. Observe
+          // displacement before a reverse projection can claim the distant corridor.
+          if (movingBackwards && otherSpeed > deceleration * dt && !reverseStarts.has(human)) {
+            reverseStarts.set(human, { position: { x: h.x, z: h.z },
+              facing: { x: frontX / frontLength, z: frontZ / frontLength } })
+          }
+          const trustedMotion = !movingBackwards || held?.reversing || reverseDistance >= reactionDistance
+          const moving = trustedMotion && otherSpeed > deceleration * dt
+          // Project a new crossing from measured motion. Only a held crossing can use
+          // the driver's heading when braking or paused, with no reliable motion direction.
+          const followsVelocity = moving && (!held || otherSpeed > deceleration * reactionTime)
+          const reversing = followsVelocity ? movingBackwards : (held?.reversing ?? false)
+          const forward = reversing ? -1 : 1
+          const approachX = followsVelocity ? other.x / otherSpeed : forward * frontX / frontLength
+          const approachZ = followsVelocity ? other.z / otherSpeed : forward * frontZ / frontLength
+          const reach = Math.max(clearance + otherSpeed * timeToStop, held?.reach ?? 0)
+          const from = { x: hx, z: hz }
+          const to = { x: hx + approachX * reach, z: hz + approachZ * reach }
+          // Keep the original braking envelope through a pause. Let the driver's current
+          // direction and position clear it even if the driver turns away without crossing.
+          const heldStop = held && { x: near(held.stop.x, pos.x) - pos.x, z: near(held.stop.z, pos.z) - pos.z }
+          if (held && heldStop && pathsWithin(heldStop, from, to, clearance + held.margin)) {
+            blocked = true
+          } else if ((moving || held) && pathsWithin(stop, from, to, clearance + margin)) {
+            yielding.set(human, { stop: { x: pos.x + stop.x, z: pos.z + stop.z }, reach, margin, reversing })
+            blocked = true
+          } else {
+            yielding.delete(human)
+          }
+          const relativeX = vel.x - other.x, relativeZ = vel.z - other.z
+          const relativeSpeedSq = relativeX * relativeX + relativeZ * relativeZ
+          const closest = relativeSpeedSq > 0
+            ? Math.max(0, Math.min(timeToStop, (hx * relativeX + hz * relativeZ) / relativeSpeedSq))
+            : 0
+          if (Math.hypot(hx - closest * relativeX, hz - closest * relativeZ) < clearance ||
+              Math.hypot(hx - t * dx, hz - t * dz) < clearance || Math.hypot(hx - course * vel.x, hz - course * vel.z) < clearance) {
+            blocked = true
           }
         }
+        if (blocked) { input.brakes = true; return true }
         if ((ramp && !go && ready.has(brain)) || speed === 0) { input.brakes = true; return true }
         const status = pilot.drive({ x: tx, z: tz, speed, noReverse: true, stopWithin: ramp && !go ? 3 : undefined }, input, dt)
         return !status.flipped && status.stuckFor < tuning.recoveryTime.value
