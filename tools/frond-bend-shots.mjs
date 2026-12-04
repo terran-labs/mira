@@ -2,7 +2,7 @@
  * Bend captures (#229): the buggy driven through a meadow and through a kelp forest, to see
  * that plants lean the way it travels and stand back up. A capture for review, not a check.
  *
- *   tools/heavy.sh node tools/frond-bend-shots.mjs http://127.0.0.1:5613/ /tmp/out [grass,sea] [--phone|--desktop] [--uncapped] [--headed]
+ *   tools/heavy.sh node tools/frond-bend-shots.mjs http://127.0.0.1:5613/ /tmp/out [grass,sea,grass-top,grass-chase,sea-top,sea-chase,tuft] [--phone|--desktop] [--brief] [--uncapped] [--headed]
  *
  * Each scenario drives two passes in different directions past one fixed camera, holding a
  * steady speed with the throttle, and takes a frame at set distances along each (the game is
@@ -21,7 +21,7 @@ const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop'
 const planet = flags.find(f => f.startsWith('--planet='))?.split('=')[1] ?? 'archipelago'
 await mkdir(out, { recursive: true })
 // The whole job is bounded: a hung page must not hold a heavy slot.
-setTimeout(() => { console.log('frond-bend-shots: deadline reached, giving up'); process.exit(2) }, 24 * 60 * 1000).unref()
+setTimeout(() => { console.log('frond-bend-shots: deadline reached, giving up'); process.exit(2) }, 42 * 60 * 1000).unref()
 
 const ticks = async (page, n) => {
   const from = await page.evaluate(() => window.mira.game.tick)
@@ -137,8 +137,11 @@ try {
         s.params.set('gfx.quality', 4); s.params.set('weather.storminess', 0)
         window.hideUi()
       })
+      // A scenario is a place (grass or sea) and a view of it: side (the default), top, chase
+      // or, for grass, tuft (one plant, close, from the side). `grass-top`, `sea-chase`, ...
+      const [place, view = 'side'] = name.split('-')
       let scene = null
-      if (name === 'grass') {
+      if (place === 'grass' || place === 'tuft') {
         // The densest of the flat places: the cover is only planted round the camera, so look at each.
         const meadows = await page.evaluate(() => window.findMeadows())
         let best = null
@@ -148,27 +151,73 @@ try {
           const plants = await page.evaluate((m) => window.plantsNear(m.x, m.z), m)
           if (!best || plants > best.plants) best = { ...m, plants }
         }
-        if (best) scene = await page.evaluate((m) => {
+        if (best) scene = await page.evaluate(({ m, place, view }) => {
           const s = window.mira, t = s.terrain, V = window.V3
+          // In every fixed view +x is to the right of the frame.
+          if (place === 'tuft') {
+            // One tuft on the line the buggy drives, seen close from the side; the buggy
+            // passes left to right, then right to left.
+            s.camera.setCinematicPose(new V(m.x, m.h + 5, m.z + 6), new V(m.x, m.h, m.z), 55)
+            let tuft = null
+            s.game.scene.traverse(o => {
+              const a = o.geometry?.getAttribute?.('aOrigin')
+              if (!a || !o.visible || tuft) return
+              const count = Math.min(a.count, o.geometry.instanceCount ?? 0)
+              for (let i = 0; i < count && !tuft; i++) if (Math.abs(a.getZ(i) - m.z) < 0.2 && Math.abs(a.getX(i) - m.x) < 5) tuft = { x: a.getX(i), z: a.getZ(i) }
+            })
+            if (!tuft) return null
+            const h = t.heightAt(tuft.x, tuft.z)
+            s.camera.setCinematicPose(new V(tuft.x, h + 1.5, tuft.z + 2.6), new V(tuft.x, h + 0.2, tuft.z), 42)
+            return { centre: { ...m, tuft }, speed: 5, lift: 1, shotsAt: [0.45, 0.6, 0.72, 0.85], passes: [{ from: [tuft.x - 10, m.z], dir: [1, 0], length: 16 }, { from: [tuft.x + 10, m.z], dir: [-1, 0], length: 16 }] }
+          }
+          if (view === 'top') {
+            // Straight down on the line it drives, left to right.
+            s.camera.setCinematicPose(new V(m.x, m.h + 6.5, m.z + 0.4), new V(m.x, m.h, m.z), 50)
+            return { centre: m, speed: 5, lift: 1, shotsAt: [0.35, 0.5, 0.65, 0.85], passes: [{ from: [m.x - 11, m.z], dir: [1, 0], length: 20 }] }
+          }
+          if (view === 'chase') {
+            // The game's own camera, behind the buggy.
+            s.camera.clearCinematicPose(0)
+            return { centre: m, speed: 5, lift: 1, passes: [{ from: [m.x - 14, m.z], dir: [1, 0], length: 26 }] }
+          }
           // Pass one runs across the view; pass two drives away from the camera through its track.
           const cam = new V(m.x - 3, 0, m.z + 9.5)
           cam.y = Math.max(t.heightAt(cam.x, cam.z), m.h) + 2.7
           s.camera.setCinematicPose(cam, new V(m.x, m.h + 0.2, m.z - 1), 55)
           return { centre: m, speed: 5, lift: 1, passes: [{ from: [m.x - 11, m.z], dir: [1, 0], length: 21 }, { from: [m.x + 2.5, m.z + 6.5], dir: [0, -1], length: 17 }] }
-        }, best)
+        }, { m: best, place, view })
       } else {
-        scene = await page.evaluate(() => {
+        scene = await page.evaluate((view) => {
           const s = window.mira, t = s.terrain, V = window.V3
           const g = window.findGrove()
           if (!g) return null
           // Along the level of the seabed, so the buggy stays at the fronds' depth.
           const e = 3, gx = t.heightAt(g.x + e, g.z) - t.heightAt(g.x - e, g.z), gz = t.heightAt(g.x, g.z + e) - t.heightAt(g.x, g.z - e)
           const n = Math.hypot(gx, gz), dx = n > 1e-4 ? -gz / n : 1, dz = n > 1e-4 ? gx / n : 0
+          const base = { centre: g, surface: t.liquidHeightAt(g.x, g.z), speed: 6, lift: 0.9 }
+          // The line passes 2.8 m to one side of the plant, clear of its holdfast collider (a
+          // buggy that strikes it is turned aside and drives out of the scene) and well inside
+          // the 8 m within which a vehicle moves a frond.
+          const ox = -dz * 2.8, oz = dx * 2.8
+          // A short run: a buggy in water does not hold a line for long (it lifts under throttle
+          // and the bed slopes), so it starts 7 m short of the plant and stops 7 m past it.
+          const shotsAt = [0.3, 0.45, 0.6, 0.8]
+          const one = [{ from: [g.x + ox - dx * 7, g.z + oz - dz * 7], dir: [dx, dz], length: 14 }]
+          if (view === 'top') {
+            // From above the surface, looking straight down through it: under water there is
+            // not the height to see the plant and the buggy together.
+            s.camera.setCinematicPose(new V(g.x - dz * 0.4, t.liquidHeightAt(g.x, g.z) + 7, g.z + dx * 0.4), new V(g.x, g.y, g.z), 50)
+            return { ...base, shotsAt, passes: one }
+          }
+          if (view === 'chase') {
+            s.camera.clearCinematicPose(0)
+            return { ...base, shotsAt, passes: one }
+          }
           const cam = new V(g.x - dz * 11, 0, g.z + dx * 11)
           cam.y = Math.min(t.liquidHeightAt(cam.x, cam.z) - 0.8, Math.max(t.heightAt(cam.x, cam.z) + 1.3, g.y + 2.2))
           s.camera.setCinematicPose(cam, new V(g.x, g.y + Math.min(3.5, g.h * 0.5), g.z), 62)
-          return { centre: g, surface: t.liquidHeightAt(g.x, g.z), speed: 6, lift: 0.9, passes: [{ from: [g.x - dx * 13, g.z - dz * 13], dir: [dx, dz], length: 24 }, { from: [g.x + dx * 13, g.z + dz * 13], dir: [-dx, -dz], length: 24 }] }
-        })
+          return { ...base, shotsAt, passes: [one[0], { from: [g.x + ox + dx * 7, g.z + oz + dz * 7], dir: [-dx, -dz], length: 14 }] }
+        }, view)
       }
       if (!scene) { report[name] = { error: 'no place found' }; console.log(`${name} ${size}: no place found`); await page.close(); continue }
       console.log(`${name} ${size} place ${JSON.stringify(scene.centre)}`)
@@ -208,16 +257,18 @@ try {
           // Pause in the very frame it gets there.
           const reached = await page.waitForFunction(({ p, far }) => {
             const s = window.mira, at = s.player.body.translation()
-            if ((at.x - p.from[0]) * p.dir[0] + (at.z - p.from[1]) * p.dir[1] < far) return false
+            // Knocked off its line and gone: stop waiting for it.
+            const lost = Math.hypot(at.x - p.from[0], at.z - p.from[1]) > p.length + 12
+            if (!lost && (at.x - p.from[0]) * p.dir[0] + (at.z - p.from[1]) * p.dir[1] < far) return false
             s.game.pause()
             return true
-          }, { p, far: p.length * (0.1 + 0.2 * k) }, { timeout: 45000 }).then(() => true, () => false)
+          }, { p, far: p.length * (scene.shotsAt?.[k - 1] ?? 0.1 + 0.2 * k) }, { timeout: 45000 }).then(() => true, () => false)
           if (!reached) { console.log(`${name} ${size} pass ${pass + 1}: did not reach shot ${k}`); await page.evaluate(() => window.mira.game.pause()) }
           await shoot(`${pass + 1}-pass-${k}`, true)
         }
         await page.waitForFunction(({ p }) => {
           const at = window.mira.player.body.translation()
-          return (at.x - p.from[0]) * p.dir[0] + (at.z - p.from[1]) * p.dir[1] >= p.length
+          return Math.hypot(at.x - p.from[0], at.z - p.from[1]) > p.length + 12 || (at.x - p.from[0]) * p.dir[0] + (at.z - p.from[1]) * p.dir[1] >= p.length
         }, { p }, { timeout: 30000 }).catch(() => {})
         // Stop, and read back what was left behind.
         probes.push(await page.evaluate(({ p, name }) => {
@@ -225,14 +276,14 @@ try {
           window.stopDrive()
           const at = s.player.body.translation(), v = s.player.body.linvel()
           const row = { vehicle: [at.x, at.y, at.z].map(n => +n.toFixed(2)), speed: +Math.hypot(v.x, v.y, v.z).toFixed(2) }
-          if (name === 'grass' && s.terrain.cover?.tracked) {
+          if (name.startsWith('grass') && s.terrain.cover?.tracked) {
             // In its track a third and two thirds of the way along: 1 is laid exactly along the drive.
             row.track = [0.33, 0.66].map(f => {
               const tr = s.terrain.cover.tracked(p.from[0] + p.dir[0] * p.length * f, p.from[1] + p.dir[1] * p.length * f), n = Math.hypot(tr.push.x, tr.push.z) || 1
               return { bend: +tr.bend.toFixed(2), alongTravel: +((tr.push.x * p.dir[0] + tr.push.z * p.dir[1]) / n).toFixed(2) }
             })
           }
-          if (name === 'sea' && s.terrain.seabed?.sweep) row.sweep = { dir: [+s.terrain.seabed.sweep.dir.x.toFixed(2), +s.terrain.seabed.sweep.dir.y.toFixed(2)], drove: p.dir.map(n => +n.toFixed(2)) }
+          if (name.startsWith('sea') && s.terrain.seabed?.sweep) row.sweep = { dir: [+s.terrain.seabed.sweep.dir.x.toFixed(2), +s.terrain.seabed.sweep.dir.y.toFixed(2)], drove: p.dir.map(n => +n.toFixed(2)) }
           return row
         }, { p, name }))
         console.log(`${name} ${size} pass ${pass + 1} ${JSON.stringify(probes[pass])}`)
@@ -240,7 +291,7 @@ try {
         await shoot(`${pass + 1}-after-0.5s`)
       }
       // Recovery: nothing drives; the plants stand back up.
-      for (const [label, wait] of [['2s', 90], ['4s', 120], ['7s', 180]]) {
+      for (const [label, wait] of flags.includes('--brief') ? [['4s', 210]] : [['2s', 90], ['4s', 120], ['7s', 180]]) {
         await ticks(page, wait)
         await shoot(`3-recover-${label}`)
       }
