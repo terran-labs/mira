@@ -16,6 +16,12 @@ export const zorbMorph = defineParam<number>({
   group: 'Zorb', scope: 'world', default: 0, betaDefault: 2, min: 0, max: 3, step: 1,
 })
 
+/** Full open or close duration. A reversal uses the remaining share, with a 30 percent minimum. */
+export const zorbMorphTime = defineParam<number>({
+  id: 'zorb.morphTime', label: 'Open and close time (s), styles 1 to 3',
+  group: 'Zorb', scope: 'world', default: 0.25, betaDefault: 0.60, min: 0.1, max: 1.5, step: 0.01,
+})
+
 export const worldGrottos = defineParam<number>({
   id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 elder grove, 2 fairy ring, 3 table stand',
   group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,

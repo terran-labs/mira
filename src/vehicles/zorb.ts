@@ -44,7 +44,7 @@
  * the three.js camera frame; an axial vector (torque) picks up the extra reflection sign and
  * becomes (-x, -y, z), the same rule as `unityTorque` in core/physics.
  */
-import { zorbMorph } from '../../shared/previewParams'
+import { zorbMorph, zorbMorphTime } from '../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { applyCurve, worldCurve } from '../world/curve'
 import {
@@ -118,11 +118,9 @@ export const zorbMaxSpin = defineParam({ id: 'zorb.maxSpin', label: 'Max spin ra
  * `morphMaterial`): 1 meridian fold, 2 lattice bloom, 3 petal unfurl. World scope, because the
  * timing is physics that every client's copy of a ball must agree on.
  */
-export { zorbMorph }
+export { zorbMorph, zorbMorphTime }
 /** Names of the `zorb.morph` styles, by value. */
 export const ZORB_MORPH_NAMES = ['classic', 'meridian-fold', 'lattice-bloom', 'petal-unfurl'] as const
-/** Seconds a full open or close takes in styles 1 to 3. A part-way reversal takes its share, never under 30 percent. */
-export const zorbMorphTime = defineParam({ id: 'zorb.morphTime', label: 'Open and close time (s), styles 1 to 3', group: 'Zorb', scope: 'world', default: 0.25, min: 0.1, max: 1.5, step: 0.01 })
 /** Brightness of the morph shell's light. */
 export const zorbMorphGlow = defineParam({ id: 'zorb.morphGlow', label: 'Morph brightness', group: 'Zorb', scope: 'world', default: 1, min: 0, max: 3, step: 0.05 })
 /** How fine the morph's pattern is: more ribs, smaller cells, more petals. */
@@ -1282,7 +1280,8 @@ export class ZorbShield implements ShieldData {
         this.foldFrom = this.fold; this.morphS = ball.morphS - step
       }
       this.morphS = THREE.MathUtils.clamp(this.morphS + dt / ball.morphSeconds, Math.max(0, ball.morphS - step), ball.morphS)
-      this.fold = THREE.MathUtils.lerp(this.foldFrom, ball.morphDir > 0 ? 1 : 0, this.morphS)
+      const sweep = style === 2 ? THREE.MathUtils.smoothstep(this.morphS, 0, 1) : this.morphS
+      this.fold = THREE.MathUtils.lerp(this.foldFrom, ball.morphDir > 0 ? 1 : 0, sweep)
       this.light += (1 - this.light) * Math.min(1, dt * 40)
       radius = ball.morphRadius(this.morphS)
     } else {

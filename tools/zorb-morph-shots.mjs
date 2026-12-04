@@ -173,7 +173,7 @@ async function sheet(browser, files, labels, size, path) {
 async function frames(browser) {
   const report = []
   for (const size of sizes) {
-    const { page, errors, spots } = await open(browser, size)
+    const { page, errors, spots, start } = await open(browser, size)
     for (const style of styles) for (const scene of scenes) {
       const name = NAMES[style], dir = `${out}/${name}`
       await mkdir(dir, { recursive: true })
@@ -187,8 +187,9 @@ async function frames(browser) {
       await page.evaluate(() => window.mira.game.input.pressSpecial())
       await ticks(page, 60)
       await page.evaluate(({ scene, spot }) => { if (scene === 'water') window.hover(spot); window.holdClock() }, { scene, spot })
-      // The classic open runs for seconds; the fast ones are over in a quarter of one.
-      const pace = style === 0 ? { open: 15, close: 7 } : { open: 2, close: 2 }
+      // Sample through the full tuned duration, including the first moving frame.
+      const stride = Math.max(2, Math.ceil((start.time ?? 0.25) * 60 / 14))
+      const pace = style === 0 ? { open: 15, close: 7 } : { open: stride, close: stride }
       for (const phase of ['open', 'close']) {
         const files = [], labels = [], rows = []
         for (let i = 0; i < 16; i++) {
