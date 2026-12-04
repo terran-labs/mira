@@ -51,6 +51,26 @@ describe('the cockpit bowl (#213)', () => {
     expect([...cockpitBowlMeshes()].length).toBe(0)
   })
 
+  // Bug this catches: the bowl dropping out, and the vehicle's body filling the view, at speed
+  // (the camera reaches the seat a frame after the vehicle moves).
+  it('stays for a driver at flying speed with the camera a frame behind', () => {
+    params.set(cockpitTreatment.def.id, 1)
+    params.set('camera.mode', 1)
+    const a = seated()
+    const bowl = new CockpitBowl(a.vehicle, a.seat, () => new THREE.Color(0x1768b4))
+    const group = a.vehicle.getObjectByName('cockpit-bowl')!
+    bowl.update(a.camera, true)
+    // 90 m/s at 30 frames a second: 3 m a frame, the camera where the seat was a frame ago.
+    for (let i = 0; i < 5; i++) {
+      a.camera.position.copy(a.seat.getWorldPosition(new THREE.Vector3()))
+      a.vehicle.position.z -= 3
+      a.vehicle.updateMatrixWorld(true)
+      bowl.update(a.camera, true)
+      expect(group.visible).toBe(true); expect(a.body.visible).toBe(false)
+    }
+    bowl.dispose()
+  })
+
   // Bug this catches: a bowl rim across the horizon or the scope, or a broken shape.
   it('keeps every part of each variant below the horizon, finite', () => {
     for (const variant of [1, 2]) {

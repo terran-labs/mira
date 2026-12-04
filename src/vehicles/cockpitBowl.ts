@@ -96,6 +96,8 @@ export class CockpitBowl {
   /** What was hidden of the vehicle's own body, with how each was before. */
   private readonly hidden = new Map<THREE.Object3D, boolean>()
   private readonly eye = new THREE.Vector3()
+  /** Where the seat was at the last update, to allow for the camera being a frame behind a fast vehicle. */
+  private readonly last = new THREE.Vector3(NaN)
 
   /**
    * `vehicle` is the vehicle's object, `seat` the driver's eye on it, and `tint` its body
@@ -134,8 +136,13 @@ export class CockpitBowl {
   /** Call at the end of the vehicle's update, every drawn frame, with the game's camera and whether this player drives it. */
   update(camera: THREE.Camera | undefined, local: boolean): void {
     const variant = Math.round(cockpitTreatment.value)
+    this.seat.getWorldPosition(this.eye)
+    // The camera takes the seat's place before or after this runs, so at speed it is up to a
+    // frame's travel away: allow two frames of it, or the bowl would drop out in flight.
+    const moved = Number.isFinite(this.last.x) ? this.eye.distanceTo(this.last) : 0
+    this.last.copy(this.eye)
     const riding = local && variant > 0 && Math.round(Number(params.get('camera.mode')?.value ?? 0)) === 1 && !!camera &&
-      this.seat.getWorldPosition(this.eye).distanceTo(camera.position) < 0.6
+      this.eye.distanceTo(camera.position) < 0.6 + moved * 2
     if (!riding) { this.restore(); return }
     if (this.key !== this.wanted()) this.build()
     if (!this.group) return
