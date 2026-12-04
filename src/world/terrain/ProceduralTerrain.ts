@@ -788,7 +788,7 @@ export class ProceduralTerrain implements Terrain {
     return body && !body.frozen ? body.liquid : null
   }
 
-  arriveAtPad(x: number, z: number): void { this.spawnPad.arriveAt(x, z) }
+  setPadArrivalGlow(strength: number): void { this.spawnPad.setArrivalGlow(strength) }
 
   materializationPoint(): SpawnPoint {
     const s = materializationPointOf(this.sampler)
