@@ -31,7 +31,7 @@ import { drawFrame, gpuDeadlineMs, startRenderer, viewState, withDeadline, type 
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, fpsCap60, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
+import { QualityController, entrySliceMs, fpsCap60, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
@@ -39,7 +39,7 @@ import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
 
 /** A normal frame through the production post chain, drawn with the entry overlay opaque. */
 export interface CoveredWarm {
-  draw(vehicleKind?: string): void
+  draw(vehicleKind?: string, vehicleRoot?: THREE.Object3D): void
   yieldFrame(label: string): Promise<void>
 }
 
@@ -59,6 +59,8 @@ export interface System {
   update?(dt: number, alpha: number): void
   /** Existing hidden meshes that should participate in the covered precompile draw. */
   precompileMeshes?(): Iterable<THREE.Mesh>
+  /** World-space fixtures that depend on the vehicle currently being prepared. */
+  precompileVehicleMeshes?(): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
   precompileQualityMeshes?(): Iterable<THREE.Mesh>
   /** The governor has just climbed a level outside play: adopt the new level's looks now, before its preparation draw. */
@@ -1051,37 +1053,48 @@ export class Game {
       if (performance.now() >= deadline) throw new Error('Entry warm-up timed out')
     }
     const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-    const frameBudget = this.quality?.governor?.targetMs ?? 0
     let sliceStart = performance.now()
+    let lastShaderWork = shaderWorkCount()
     const yieldFrame = async (label: string) => {
       check()
       progress?.(label)
-      // Driver compilation is asynchronous, but discovering each draw's shader graph runs on the UI thread.
-      if (!batch || performance.now() - sliceStart >= frameBudget) {
+      if (!batch) {
         await nextFrame()
+      } else if (performance.now() - sliceStart >= entrySliceMs.value && shaderWorkCount() !== lastShaderWork) {
+        // Give pending input and paint a turn without requiring a refresh for every batch.
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
         sliceStart = performance.now()
+        lastShaderWork = shaderWorkCount()
       }
       check()
     }
     let discover = !!batch
-    const draw = (vehicleKind?: string, visibleOnly = false) => {
+    const draw = (vehicleKind?: string, visibleOnly = false, vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
       for (const system of this.systems) system.prepareCoveredDraw?.()
       for (const system of this.systems) system.prepareWorldDraw?.()
       const culled: THREE.Object3D[] = []
-      if (!visibleOnly) this.scene.traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
+      if (!visibleOnly) (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
       const hidden: THREE.Object3D[] = []
+      const layerMasks: number[] = []
       try {
         for (const system of this.systems) {
-          const meshes = visibleOnly ? system.precompileQualityMeshes?.() : system.precompileMeshes?.()
+          // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
+          // the arrival silhouette registered when the buggy skin attaches) change with a pose.
+          const meshes = vehicleRoot ? system.precompileVehicleMeshes?.()
+            : visibleOnly ? system.precompileQualityMeshes?.() : system.precompileMeshes?.()
           if (!meshes) continue
           for (const mesh of meshes) {
             for (let object: THREE.Object3D | null = mesh; object && object !== this.scene; object = object.parent) {
               if (!object.visible) { hidden.push(object); object.visible = true }
             }
           }
+        }
+        if (omit) for (const unit of omit) {
+          layerMasks.push(unit.layers.mask)
+          unit.layers.disableAll()
         }
         this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
         const submit = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
@@ -1091,18 +1104,38 @@ export class Game {
         })
       } finally {
         this.postChain?.setCovered?.(false)
+        if (omit) for (let i = 0; i < layerMasks.length; i++) omit[i].layers.mask = layerMasks[i]
         for (let j = hidden.length - 1; j >= 0; j--) hidden[j].visible = false
         for (const o of culled) o.frustumCulled = true
         if (vehicleKind) recordCoveredVehicleDraw(vehicleKind, performance.now() - drawStart)
         longFrames.end('Covered precompile', drawStart)
       }
     }
-    const warm = { draw, yieldFrame }
+    const warm = { draw: (kind?: string, root?: THREE.Object3D) => draw(kind, false, root), yieldFrame }
     const preparedLevels = new Set<QualityLevel>()
     const sweep = async () => {
-      for (let i = 0; i < 2; i++) {
-        await yieldFrame('Preparing world')
-        draw()
+      if (discover) {
+        // Share actual materials across the draws. A single scenery group can contain most
+        // of the cold shaders. Layer masks leave child lights and transforms intact.
+        const groups = Array.from({ length: CLIMB_SHARES }, () => [] as THREE.Object3D[])
+        const materials = new Map<THREE.Material | THREE.Material[], number>()
+        this.scene.traverse(object => {
+          const material = (object as THREE.Mesh).material
+          if (!material) return
+          const index = materials.get(material) ?? materials.size % groups.length
+          materials.set(material, index)
+          groups[index].push(object)
+        })
+        for (const group of groups) {
+          if (!group.length) continue
+          await yieldFrame('Preparing world')
+          draw(undefined, false, undefined, groups.filter(other => other !== group).flat())
+        }
+      } else {
+        for (let i = 0; i < 2; i++) {
+          await yieldFrame('Preparing world')
+          draw()
+        }
       }
       for (const [index, system] of [...this.systems].entries()) {
         check()

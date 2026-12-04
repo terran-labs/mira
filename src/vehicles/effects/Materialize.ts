@@ -292,6 +292,8 @@ export class Materialize implements System {
     for(const look of this.looks)look.addInstancedSilhouetteWarmup(geometry,stators)
   }
 
+  precompileVehicleMeshes(): Iterable<T.Mesh> { return this.precompileMeshes() }
+
   *precompileMeshes(): Iterable<T.Mesh> {
     this.build()
     yield this.cloud.mesh
