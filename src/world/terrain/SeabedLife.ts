@@ -42,12 +42,16 @@ export const waterKelpDetail = defineParam({
   id: 'water.kelpDetail', label: 'Kelp drawn in full detail within, metres', group: 'Water', scope: 'client', default: 36, min: 0, max: 120, step: 2,
 })
 /**
- * Metres over which a kelp plant changes form, beyond water.kelpDetail: across them it is
- * drawn in both forms, each through a share of a fine screen pattern, so it fills out
- * gradually as the camera nears and never at a line. 0 changes form at once.
+ * Metres over which a kelp plant changes form, beyond water.kelpDetail. 0, the default,
+ * changes form at once: at that distance the plant fills out in one frame, which in murky
+ * water is a small thing to see. Above 0, across those metres the plant is drawn in both
+ * forms, each through a share of a fine screen pattern, so it fills out gradually; the price
+ * is that a plant mid-change looks stippled, like a screen door, most of all on a phone, and
+ * is drawn twice while it lasts. Whether the pattern shimmers under the night's temporal
+ * upscaling has not been watched. Here so it can be tried live.
  */
 export const waterKelpFade = defineParam({
-  id: 'water.kelpFade', label: 'Kelp changes form over, metres', group: 'Water', scope: 'client', default: 6, min: 0, max: 20, step: 1,
+  id: 'water.kelpFade', label: 'Kelp changes form over, metres (0 at once; more is gradual but stippled)', group: 'Water', scope: 'client', default: 0, min: 0, max: 20, step: 1,
 })
 
 const PATCHES = 8

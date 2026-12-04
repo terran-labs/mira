@@ -190,6 +190,8 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
       for (const [k, share] of plain) if (!detailed.has(k)) expect(share).toBe(0)
       return { all: [...new Set([...plain.keys(), ...detailed.keys()])].sort(), full, changing }
     }
+    // The fade is off by default; this drives it on, then off below.
+    params.set(waterKelpFade.def.id, 6)
     life.update()
     expect(drawn().all).toEqual(want)
     // Drive the camera from one kelp to another far away, through and past both.
@@ -211,7 +213,6 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
     life.update()
     expect(drawn().changing).toBe(0)
     expect(drawn().full).toBeGreaterThan(0)
-    params.set(waterKelpFade.def.id, waterKelpFade.def.default)
     // Turned off, and with the sea life thinned, still each shown plant once and none detailed.
     params.set(waterKelpDetail.def.id, 0)
     life.update()
