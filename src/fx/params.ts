@@ -21,11 +21,36 @@ export const lavaEmbers = defineParam({ id: 'lava.embers', label: 'Embers and sp
 /** Molten rim glow where vehicles intersect lava. 0 turns it off. */
 export const contactGlow = defineParam({ id: 'lava.contactGlow', label: 'Contact rim glow', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
 
-/** Fire raised where a vehicle touches lava: how much of it. 0 turns it off. */
-export const contactFire = defineParam({ id: 'lava.contactFire', label: 'Vehicle flames in lava', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
-/** Sparks and embers thrown where a vehicle breaks the crust. 0 turns them off. */
-export const contactSparks = defineParam({ id: 'lava.contactSparks', label: 'Vehicle sparks in lava', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
-/** Height of every flame: over open lava, at vents and round a vehicle. */
+/**
+ * The gas a vehicle stirs up where it sits in lava: how much of it. 0 turns it off. It is the
+ * surface gases' own wisp (contactWisp.ts), a few thin layers hugging the lava round the hull.
+ * Issue 263: it was a ring of nearly solid flames, which the owner called comically terrible.
+ */
+export const contactFire = defineParam({ id: 'lava.contactFire', label: 'Vehicle gas in lava', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
+/** Width of one wisp of that gas, metres, and its height as a share of its width. */
+export const contactGasSize = defineParam({ id: 'lava.contactGasSize', label: 'Vehicle gas width (m)', group: 'Lava', scope: 'world', default: 3, min: 0.5, max: 6, step: 0.1 })
+export const contactGasHeight = defineParam({ id: 'lava.contactGasHeight', label: 'Vehicle gas height (of width)', group: 'Lava', scope: 'world', default: 0.45, min: 0.15, max: 0.9, step: 0.05 })
+/**
+ * Light of that gas against one wisp over open lava. Over 1 by default: there are only a few
+ * wisps round a vehicle and they are smaller, where a fire on the lake is dozens overlapping.
+ */
+export const contactGasLight = defineParam({ id: 'lava.contactGasLight', label: 'Vehicle gas light', group: 'Lava', scope: 'world', default: 1.3, min: 0, max: 2, step: 0.05 })
+/** How long a wisp of it lasts, seconds, and how fast it creeps outward from the hull, m/s. */
+export const contactGasLife = defineParam({ id: 'lava.contactGasLife', label: 'Vehicle gas life (s)', group: 'Lava', scope: 'world', default: 3.2, min: 1, max: 8, step: 0.1 })
+export const contactGasDrift = defineParam({ id: 'lava.contactGasDrift', label: 'Vehicle gas creep (m/s)', group: 'Lava', scope: 'world', default: 0.25, min: 0, max: 2, step: 0.05 })
+/**
+ * Flecks of lava a vehicle throws up where it breaks the surface: how many. 0 turns them off.
+ * A still vehicle sheds a few; the count climbs with its speed through the lava (issue 263,
+ * the owner: "more splashing glowing particles ... little flecks of lava scattered to the wind").
+ */
+export const contactSparks = defineParam({ id: 'lava.contactSparks', label: 'Lava flecks off a vehicle', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
+/** Share of the weather's wind a fleck is born into: 0 falls straight back, 1 goes with the gust. */
+export const fleckWind = defineParam({ id: 'lava.fleckWind', label: 'Fleck wind carry', group: 'Lava', scope: 'world', default: 0.85, min: 0, max: 1.5, step: 0.05 })
+/** How hard flecks are thrown, how large they are and how long they glow, against the defaults. */
+export const fleckThrow = defineParam({ id: 'lava.fleckThrow', label: 'Fleck throw', group: 'Lava', scope: 'world', default: 1, min: 0.3, max: 2.5, step: 0.05 })
+export const fleckSize = defineParam({ id: 'lava.fleckSize', label: 'Fleck size', group: 'Lava', scope: 'world', default: 1, min: 0.4, max: 3, step: 0.05 })
+export const fleckLife = defineParam({ id: 'lava.fleckLife', label: 'Fleck life', group: 'Lava', scope: 'world', default: 1, min: 0.4, max: 3, step: 0.05 })
+/** Height of every flame: over open lava, at vents and the gas round a vehicle. */
 export const flameHeight = defineParam({ id: 'lava.flameHeight', label: 'Flame height', group: 'Lava', scope: 'world', default: 1, min: 0.3, max: 2.5, step: 0.05 })
 /** How hard flames curl and tear. 0 is a still candle flame. */
 export const flameTurbulence = defineParam({ id: 'lava.flameTurbulence', label: 'Flame turbulence', group: 'Lava', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })

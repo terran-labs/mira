@@ -1917,10 +1917,8 @@ export class Galaxy {
     // The worlds fade with the sky, a touch faster, so they are gone before the panel's contents arrive.
     this.worldsShown = Math.abs(this.worldsShown - this.worlds) < 0.01 ? this.worlds : mix(this.worldsShown, this.worlds, perFrame(0.24, elapsed))
     const still = Boolean(this.options.still?.()) || this.reduced.matches || this.backdrop < 1
-    // A flight held before launch shows one still frame (below): the orbits wait with it, or the
-    // first live frame after the climb out of a world found every world (a moon by 40 degrees)
-    // where 2.4 s of orbit had taken it while that frame stood (issue 89).
-    this.clock = dayNow()
+    // The live system follows room UTC. Captures may hold a particular orbital alignment.
+    if (!this.clockHold) this.clock = dayNow()
     if (still !== this.holding) this.wake = 2
     const time = this.clock; this.holding = still
     // The view keeps a little of the last drag's swing, and drifts very slowly when left alone.

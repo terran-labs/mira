@@ -332,7 +332,6 @@ export class NetClient implements System {
   readonly remotes = new Map<number, RemotePlayer>()
   /** New remotes are compiled before they show, people first and bots one at a time (arrivals.ts). */
   readonly arrivals = new RemoteArrivals(vehicle => {
-    this.ctx.onRemoteArrival?.(vehicle as Vehicle)
     this.ctx.onRemoteVehicleChanged?.(vehicle as Vehicle)
   })
   readonly players = new Map<number, PlayerInfo>()

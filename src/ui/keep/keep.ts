@@ -1,3 +1,4 @@
+import { policyLinks } from '../data/credits'
 /**
  * Keep Mira: the lobby sheet combining PWA installation / pinning guidance with the newsletter
  * signup and community links. All artwork and QR codes are procedurally rendered in HTML/SVG
@@ -263,6 +264,7 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
       <a class="keep-pill-btn keep-pill-discord" href="${DISCORD_INVITE}" target="_blank" rel="noopener noreferrer">${DISCORD_ICON}<span>Join Discord</span></a>
       <button type="button" class="keep-pill-btn keep-copy-btn keep-pill-share">${SHARE_ICON}<span>Share Mira</span></button>
     </nav>
+    ${policyLinks}
   `
 
   body.replaceChildren(pinCard, newsletterCard)

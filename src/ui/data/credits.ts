@@ -19,6 +19,8 @@ export function welcomeActionsHtml(newsletterUrl: string): string {
  * One card that opens in place, its contents inside its own border; a <details>, so keyboard and
  * screen readers have a disclosure. Welcome adds the accordion arrow.
  */
+export const policyLinks = '<nav class="policy-links" aria-label="Policies"><a href="/privacy/" target="_blank" rel="noopener">Privacy</a><a href="/terms/" target="_blank" rel="noopener">Terms</a><a href="/conduct/" target="_blank" rel="noopener">Conduct</a></nav>'
+
 export const licencesHtml = `<details class="welcome-credits"><summary><span>Credits, Licensing, and Terms of Service</span></summary><div class="welcome-credits-body">
 <p>Original Syn3h and Mars Explorer game, logos and vehicle assets: Aubrey Falconer. Original assets are used with the owner's permission.</p>
 <p>With warm thanks to our friend Michael.</p>
@@ -32,7 +34,7 @@ export const licencesHtml = `<details class="welcome-credits"><summary><span>Cre
 <li>Marked contributors: dashboard Markdown, <a href="/brand/licenses/marked.txt" target="_blank" rel="noopener">MIT notices</a>.</li>
 <li>ws contributors: development room server, <a href="/brand/licenses/ws.txt" target="_blank" rel="noopener">MIT</a>.</li></ul>
 <p>All the music and sound is synthesized in your browser as you play; there are no recordings.</p>
-<p>Mira records usage metrics such as which worlds and vehicles are played, device and graphics capabilities, and crash reports to help improve the game. No ads, and your data is never sold. Other players in your world can see your device type and your state or country, never closer. To hide your location, in a world: Panels, then Game, then Me, and turn off <em>Show my location to other players</em>.</p></div></details>`
+<p>Mira records usage metrics such as which worlds and vehicles are played, device and graphics capabilities, and crash reports to help improve the game. No ads, and your data is never sold. Other players in your world can see your device type and your state or country, never closer. To hide your location, in a world: Panels, then Game, then Me, and turn off <em>Show my location to other players</em>.</p>${policyLinks}</div></details>`
 /** Everything About carried that the Welcome guide still shows: the links, then credits and licences. */
 export const creditsHtml = `${aboutLinksHtml}
 ${licencesHtml}`

@@ -727,6 +727,9 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 .play-help-dialog section { overflow-y: auto; max-height: 65dvh; padding: 1rem; }
 .play-help-dialog section > button { display: block; width: 100%; margin-top: .6rem; }
 
+.policy-links { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1rem; }
+.policy-links a { color: inherit; text-underline-offset: .2em; }
+
 html[data-glass-material] .mira-shell.exploration-ui > .fps-meter.wi-glass {
   box-sizing: border-box; width: 182px; color: var(--glass-ink);
   background: var(--panel-material-fill, var(--floating-panel-fill));
