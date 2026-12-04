@@ -89,7 +89,7 @@ import {
   REJOIN_GRACE, gameRejoin,
 } from '../src/modes/params'
 import {
-  BOT_CHAT_BURST, BOT_CHAT_REFILL_S, CHAT_BURST, CHAT_REFILL_S, ChatBucket, HOST_ONLY_PARAMS, botChatter, chatOn, cleanChatText, filterChat,
+  BOT_CHAT_BURST, BOT_CHAT_REFILL_S, CHAT_BURST, CHAT_REFILL_S, ChatBucket, HOST_ONLY_PARAMS, botChatter, chatOn, chatFiltered, cleanChatText, filterChat,
 } from '../shared/chat'
 import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
@@ -1077,7 +1077,10 @@ export class Room {
       }
     }
     if (s.race) {
-      this.race = s.race.state
+      this.race = s.race.state && { ...s.race.state,
+        participants: s.race.state.participants.map(p => ({ ...p, name: this.allowedName(p.name, p.id, this.byId(p.id)?.info.role) })),
+        winnerName: s.race.state.winnerName ? filterChat(s.race.state.winnerName) : null,
+      }
       this.raceDeadline = s.race.deadline
       this.raceCooldownUntil = s.race.cooldownUntil
       this.lastRaceId = s.race.lastId
@@ -2376,6 +2379,8 @@ export class Room {
   }
 
   private newPlayer(info: PlayerInfo): Player {
+    // Stored rosters and socket attachments can predate name filtering.
+    if (!this.nameAllowed(info.name, info.role)) info = { ...info, name: this.uniqueName(`Player ${info.id}`) }
     // Joining counts as a tag so a newcomer cannot be tagged in their first seconds.
     const now = this.now()
     return {
@@ -2418,7 +2423,7 @@ export class Room {
   }
 
   private nameAllowed(name: string, role: PlayerInfo['role']): boolean {
-    return role === 'creator' || !isReservedName(name, this.reserved)
+    return !chatFiltered(name.replace(/\s+/gu, ' ')) && (role === 'creator' || !isReservedName(name, this.reserved))
   }
 
   /**
