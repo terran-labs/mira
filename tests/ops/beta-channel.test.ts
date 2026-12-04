@@ -90,3 +90,18 @@ describe('what a beta page shows and shares', () => {
   })
 })
 afterEach(() => vi.unstubAllGlobals())
+
+it('serves each policy without scripts and keeps beta policy pages out of search', async () => {
+  for (const host of ['mira.cc', 'beta.mira.cc', 'test.example.workers.dev']) {
+    for (const path of ['privacy', 'terms', 'conduct']) {
+      for (const suffix of ['', '/']) {
+        const res = await get(`https://${host}/${path}${suffix}`)
+        expect(res.status).toBe(200)
+        expect(res.headers.get('x-robots-tag')).toBe(host === 'mira.cc' ? null : 'noindex')
+        const html = await res.text()
+        expect(html).toContain('href="mailto:hi@terranlabs.com"')
+        expect(html).not.toContain('<script')
+      }
+    }
+  }
+})
