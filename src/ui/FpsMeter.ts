@@ -4,7 +4,10 @@
  * rate history over time in the lower right, regardless of whether or not the primary HUD is
  * open or closed and the cursor is locked"). Switched in Settings > Diagnostics
  * (diag.fpsMeter). It times frames itself with requestAnimationFrame, so it reads what the
- * screen shows whatever the game is doing, and it runs only while it is on.
+ * screen shows whatever the game is doing, and it runs only while it is on. One exception: while
+ * a frame-rate cap paces play (gfx.frameCap, 4 December 2026) the game draws on every other
+ * animation frame or so and the screen changes only then, so the meter times the game's draws
+ * (FrameMetrics.draws) rather than show a 120 Hz display under a 60 cap as 120.
  *
  * Drawn on a small canvas over everything, ignoring the pointer. The strip spans 0 to 50 ms
  * with faint lines at 60 and 30 frames per second; the number is the mean over the last half
@@ -37,6 +40,22 @@ export const traces = [
 const SAMPLES = 240
 const WIDTH = 150, HEIGHT = 40, SCALE_MS = 50
 
+/**
+ * The interval the meter records for one animation frame: `dt` itself, or while a frame-rate cap
+ * paces play (metrics.paced) the time since the previous world draw once a new draw has happened,
+ * and 0 (nothing recorded) for the animation frames in between.
+ */
+export function sampleInterval(state: { pendingMs: number; lastDraws: number }, dt: number, metrics?: Pick<FrameMetrics, 'paced' | 'draws'>): number {
+  const draws = metrics?.draws ?? 0
+  if (!metrics?.paced) { state.pendingMs = 0; state.lastDraws = draws; return dt }
+  state.pendingMs += dt
+  if (draws === state.lastDraws) return 0
+  state.lastDraws = draws
+  const interval = state.pendingMs
+  state.pendingMs = 0
+  return interval
+}
+
 export class FpsMeter {
   private readonly element = document.createElement('div')
   private readonly canvas = document.createElement('canvas')
@@ -55,6 +74,9 @@ export class FpsMeter {
   private count = 0
   private head = 0
   private last = 0
+  /** Animation-frame time since the last world draw, while a cap paces play. */
+  pendingMs = 0
+  lastDraws = 0
   private shownAt = 0
   private frame = 0
   private readonly off: () => void
@@ -95,7 +117,7 @@ export class FpsMeter {
     this.element.hidden = !on
     this.element.style.display = on ? '' : 'none'
     if (on && !this.frame) {
-      this.last = 0; this.count = 0; this.head = 0; this.shownAt = 0
+      this.last = 0; this.count = 0; this.head = 0; this.shownAt = 0; this.pendingMs = 0
       this.label.textContent = 'FPS'
       if (this.ctx) {
         this.ctx.setTransform(1, 0, 0, 1, 0, 0)
@@ -109,7 +131,7 @@ export class FpsMeter {
   private readonly tick = (now: number): void => {
     this.frame = requestAnimationFrame(this.tick)
     if (this.last) {
-      const dt = now - this.last
+      const dt = sampleInterval(this, now - this.last, this.metrics)
       if (dt > 0 && dt <= 1000) {
         this.times[this.head] = dt
         for (let i = 0; i < traces.length; i++) {

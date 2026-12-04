@@ -385,4 +385,10 @@ the registry (`shared/params.ts`). Commit only when asked.
   (unit-tested) and the launcher's rendering of the icon. Screen captures of the WebGPU
   surface come back black; use the debugging port (`adb forward tcp:9333
   localabstract:webview_devtools_remote_<pid>`) or a camera.
-- Nothing else is in flight. The worktree `~/dev/mira-fold-fps` is clean at `4b7bb586`.
+- Within the hour the owner saw the frame counter at 90 to 112 under the 60 cap on the Fold8.
+  Cause: the loop paced its draws but measured every animation frame, so the counter, the
+  meter and the governor all saw the display's rate (the governor took twice the headroom it
+  had). Fixed on `perf/frame-cap-draws` (v26.12.410 notes): under a cap the frame measured,
+  shown and judged is the interval between draws, the meter counts `FrameMetrics.draws`, and
+  the pacing threshold is nine tenths of the cap so an early animation frame still draws.
+  `tests/core/frame-cap-browser.mjs` checks it in headless Chrome.
