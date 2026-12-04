@@ -320,6 +320,11 @@ describe('vegetation', () => {
       expect(pressed[1].x).toBeLessThan(car.position.x)
       expect(pressed[2].x).toBeLessThan(pressed[1].x)
       expect(pressed[2].w).toBeLessThan(pressed[1].w)
+      // Bug this catches (#229): grass shoved sideways, not the way the vehicle is going.
+      for (const b of pressed) {
+        expect(b.along.x).toBeGreaterThan(0.5)
+        expect(Math.abs(b.along.z)).toBeLessThan(0.05)
+      }
       // A level that cannot afford it presses nothing.
       a.cover.setBudget(COVER_LEVELS[1])
       a.cover.update(1 / 60)
@@ -351,6 +356,27 @@ describe('vegetation', () => {
       for (const b of pressed) expect(Math.abs(b.z - start.z - 4) < 0.5 || Math.abs(b.z - start.z - 8) < 0.5).toBe(true)
       expect(pressed.some(b => Math.abs(b.z - start.z - 4) < 0.5)).toBe(true)
       expect(pressed.some(b => Math.abs(b.z - start.z - 8) < 0.5)).toBe(true)
+    })
+
+    // Bug this catches (#229): a track laid backward or wiped where the vehicle hitched or stopped.
+    it('lays a track the way the vehicle is travelling through a backward hitch and a stop', () => {
+      const a = coverAt(start.x, start.z)
+      const buggy = new THREE.Object3D()
+      buggy.userData.vehicleTouch = () => ({ kind: 'buggy', zorbRadius: 0, grounded: 4 })
+      a.cover.setVehicles(() => [buggy])
+      const step = (dx: number) => {
+        buggy.position.x += dx
+        buggy.position.y = sampler.heightAt(buggy.position.x, start.z) + 0.7
+        a.cover.update(1 / 60)
+      }
+      buggy.position.set(start.x - 5, 0, start.z)
+      for (let i = 0; i < 30; i++) step(0.1)
+      // One frame back (the first frame after a pause), then standing still.
+      step(-0.03)
+      for (let i = 0; i < 5; i++) step(0)
+      const under = a.cover.tracked(buggy.position.x, start.z)
+      expect(under.bend).toBeGreaterThan(0.9)
+      expect(under.push.x).toBeGreaterThan(0.5)
     })
 
     it('builds night life only where the level and the room allow it', () => {

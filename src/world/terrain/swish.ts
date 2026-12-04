@@ -37,6 +37,11 @@ export interface Footprint {
   px: number; pz: number
   /** Its heading on the ground, a unit vector. */
   fx: number; fz: number
+  /**
+   * The way it has been travelling, a unit vector eased over a few frames, or zero or absent
+   * if it has not moved. When given, the track is laid along it, not along this frame's step.
+   */
+  tx?: number; tz?: number
   /** Half its length along the heading (centre to nose) and half its width. */
   halfLength: number; halfWidth: number
   /** How firmly it touches, 0..1. */
@@ -149,7 +154,11 @@ export class SwishField {
     // Teleports and respawns are not drives: press only where it is now. Anything a vehicle
     // could cover in the frame (80 m/s, plus slack) is a drive, however slow the frame.
     const sweep = moved < 2 + 80 * Math.max(dt, 1 / 60)
-    const tx = sweep && moved > 1e-3 ? mx / moved : 0, tz = sweep && moved > 1e-3 ? mz / moved : 0
+    // The way it is travelling: the caller's eased direction when it gives one, since one
+    // frame's own step can be nothing (standing still) or even backward (the first frame
+    // after a pause or a hitch), and either would wipe or reverse the lay of its track.
+    const known = sweep && ((p.tx ?? 0) !== 0 || (p.tz ?? 0) !== 0), going = sweep && moved > 1e-3
+    const tx = known ? p.tx! : going ? mx / moved : 0, tz = known ? p.tz! : going ? mz / moved : 0
     const steps = sweep ? Math.min(128, Math.max(1, Math.ceil(moved / SWISH_CELL))) : 1
     const r = p.halfWidth, reach = Math.max(0, p.halfLength - r)
     let hit = false

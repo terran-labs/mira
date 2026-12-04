@@ -20,6 +20,7 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { waterKelpGlow, waterSeabedLife } from '../water/params'
 import { stoneLook } from './BenthicReef'
 import { bioSwell, nightBloomNode, nightVisNode, shoalGlow, stirBioWake, veinGlow, wakeStir } from './bioGlow'
+import { FrondSweep, sweepLean } from './frondSweep'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
@@ -1106,6 +1107,8 @@ export class SeabedLife implements System {
   private readonly lanternMat: THREE.MeshStandardNodeMaterial
   private readonly fishMat: THREE.MeshStandardNodeMaterial
   private readonly vehicleVec = new THREE.Vector4(1e6, 1e6, 1e6, 0)
+  /** The vehicle and the trail it drags through the plants: which way they lean, and how long for (#229). */
+  private readonly sweep = new FrondSweep()
   private worldSizeVal = 2048
   private patches: PatchEntry[] = []
   private built = false
@@ -1130,6 +1133,9 @@ export class SeabedLife implements System {
     const worldSizeU = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => this.worldSizeVal)
     const kelpGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, waterKelpGlow.value)))
     const vehiclePosU = uniform(this.vehicleVec).setGroup(renderGroup).onRenderUpdate(() => this.vehicleVec)
+    // The sweep's points, shared by every plant material: the same uniforms, so nothing is built per plant kind.
+    const sweepPoints = this.sweep.points.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate(() => v))
+    const sweepLeans = this.sweep.leans.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate(() => v))
 
     // The reef's stone at a pebble's size: fine grain, faint bedding, a damp patina and a
     // dusting of silt, from where each cobble lies (`stoneLook`). The stone paints its own
@@ -1157,7 +1163,12 @@ export class SeabedLife implements System {
     const swayAngle = time.mul(1.45).add(gSpin.y).add(ly.mul(1.8)).add(gSurf.y)
     const sway = sin(swayAngle).mul(gSurf.x).mul(gSurf.x).mul(0.28).mul(gOrig.w)
     const swayZ = cos(swayAngle.mul(0.73).add(1.1)).mul(gSurf.x).mul(gSurf.x).mul(0.14).mul(gOrig.w)
-    const grassPos = vec3(gOrig.x.add(rx).add(sway), gOrig.y.add(ly), gOrig.z.add(rz).add(swayZ))
+    // A passing vehicle lays the meadow over the way it is going, more toward the tips, and the
+    // blades come down a little as they go so they keep their length. One lean a tuft.
+    const gHeight = gOrig.w.mul(1.1)
+    const gLean = sweepLean(sweepPoints, sweepLeans, vec3(gOrig.x, gOrig.y, gOrig.z), gHeight, worldSizeU).mul(gSurf.x).mul(gHeight).mul(0.62)
+    const gDrop = gLean.length().mul(0.42)
+    const grassPos = vec3(gOrig.x.add(rx).add(sway).add(gLean.x), gOrig.y.add(ly).sub(gDrop), gOrig.z.add(rz).add(swayZ).add(gLean.y))
     grassMat.positionNode = grassPos
     const gnAttr = attribute('normal', 'vec3')
     const gNrx = gnAttr.x.mul(cy).sub(gnAttr.z.mul(sy))
@@ -1212,22 +1223,13 @@ export class SeabedLife implements System {
       const swayX = sin(phase).mul(amp)
       const swayZ = cos(phase.mul(0.76).add(1.3)).mul(amp).mul(0.68)
 
-      // Smooth torus-wrapped radial vehicle parting wake + living bioluminescent wake flare.
-      const rawDx = fOrig.x.sub(vehiclePosU.x)
-      const rawDz = fOrig.z.sub(vehiclePosU.z)
-      const dx = rawDx.sub(floor(rawDx.div(worldSizeU).add(0.5)).mul(worldSizeU))
-      const dz = rawDz.sub(floor(rawDz.div(worldSizeU).add(0.5)).mul(worldSizeU))
-      const hDist = dx.mul(dx).add(dz.mul(dz)).sqrt()
-      const dy = vehiclePosU.y.sub(fOrig.y.add(fOrig.w.mul(0.5))).abs()
-      const inVert = smoothstep(fOrig.w.mul(0.65).add(4.0), fOrig.w.mul(0.32), dy)
-      const inHoriz = smoothstep(float(8.0), float(1.3), hDist)
-      const push = inHoriz.mul(inVert).mul(vehiclePosU.w).mul(u)
-      const safeD = max(hDist, 0.25)
-      const pushX = dx.div(safeD).mul(push).mul(2.1)
-      const pushZ = dz.div(safeD).mul(push).mul(2.1)
+      // A vehicle's sweep (frondSweep.ts): parted outward round a still hull, leant along its
+      // travel as it moves, and held a moment by the trail behind it. Linear up the plant, and
+      // further for a taller one, so a towering frond visibly bows too.
+      const lean = sweepLean(sweepPoints, sweepLeans, fOrig, fOrig.w, worldSizeU).mul(u).mul(fOrig.w.mul(0.16).add(1.4))
 
-      const totX = swayX.add(pushX)
-      const totZ = swayZ.add(pushZ)
+      const totX = swayX.add(lean.x)
+      const totZ = swayZ.add(lean.y)
       const dropY = min(fOrig.w.mul(0.16), totX.mul(totX).add(totZ.mul(totZ)).div(fOrig.w.mul(2.4).add(0.8)))
 
       const floraPos = vec3(fOrig.x.add(rxF).add(totX), fOrig.y.add(syL).sub(dropY), fOrig.z.add(rzF).add(totZ))
@@ -1328,6 +1330,7 @@ export class SeabedLife implements System {
   setVehicle(x: number, y: number, z: number, speed = 0): void {
     const push = 0.85 + Math.min(0.65, speed * 0.03)
     this.vehicleVec.set(x, y, z, push)
+    this.sweep.move(x, y, z, speed, this.worldSizeVal, performance.now() / 1000)
     // The same vehicle stirs the light of everything on the bed: plants here, the reef and the wrecks.
     stirBioWake(x, y, z, speed, this.worldSizeVal)
   }
