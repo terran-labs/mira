@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
+import { params } from '../../shared/params'
 import { BOT_ID_BASE, DEFAULT_COLORS, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
 import { roomName } from '../../server/util'
 import { emptyInputLike } from './helpers'
@@ -82,7 +83,10 @@ describe('Room', () => {
     const caps = { largeWelcome: true, sparseWorld: true }
     join('Host', { 'game.mode': 0, 'world.futureSwitch': false }, caps)
     const guest = join('Guest', { 'game.mode': 2 }, caps)
-    expect(guest.peer.last('welcome')?.params).toEqual({ 'game.mode': 0, 'world.futureSwitch': false })
+    const previewValues = Object.fromEntries(params.all()
+      .filter(({ def }) => def.scope === 'world' && def.betaDefault !== undefined)
+      .map(({ def }) => [def.id, room.snapshot().params[def.id]]))
+    expect(guest.peer.last('welcome')?.params).toEqual({ ...previewValues, 'game.mode': 0, 'world.futureSwitch': false })
     expect(join('Earlier page').peer.last('welcome')?.params).toEqual(room.snapshot().params)
   })
 
