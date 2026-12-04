@@ -209,8 +209,9 @@ export class Grottos implements System {
     const breath = sin(time.mul(0.42).add(clock)).mul(0.14).add(0.86)
     const underside = smoothstep(0.75, 1.05, zone).mul(fall(2.0, 2.35, zone)).mul(under)
     const gillLight = underside.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out)))).mul(breath)
-    const rimLight = onRim.mul(0.012)
-    const domeLight = onDome.mul(float(0.012).add(attribute('surf', 'vec2').x.mul(0.07)))
+    // A trace only: the rim is the palest paint on the mushroom, and at night's exposure any more is a neon band.
+    const rimLight = onRim.mul(0.003)
+    const domeLight = onDome.mul(float(0.005).add(attribute('surf', 'vec2').x.mul(0.07)))
     const stalkLight = fall(0.9, 1.0, zone).mul(zone).mul(zone).mul(0.12)
     // The light is the gill's own colour, paled and warmed toward ember: a saturated palette
     // (Mire's lime) lit at full strength reads as a lamp.
