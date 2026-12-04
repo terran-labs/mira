@@ -35,7 +35,9 @@ try {
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     await page.goto(`${base}?autoplay=1${backend === 'webgl' ? '&webgl=1' : ''}&room=switch-cost-${Date.now()}`)
-    await page.waitForFunction(() => window.mira?.game.tick > 60, null, { timeout: 180000 })
+    // Entry can advance the simulation while the lobby still owns input. A player can
+    // choose the destination preset only after the covered entry warm-up has finished.
+    await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 180000 })
     await page.waitForFunction(() => !window.mira.game.scene.userData.playerVehicleCache?.pending, null, { timeout: 120000 }).catch(() => {})
     // Standing still, Auto off, and the level chosen in play as a player does.
