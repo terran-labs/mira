@@ -287,6 +287,7 @@ export function reportLoading(phase: LoadProgress['phase'], progress: number) {
 export const autoQuality = defineParam({ id: 'gfx.auto', label: 'Automatic quality', group: 'Graphics', scope: 'client', default: true })
 /** Optional 60 FPS power-saver cap. Off by default so native refresh rates (such as 120 Hz ProMotion) run unrestricted. */
 export const fpsCap60 = defineParam({ id: 'gfx.cap60', label: '60 FPS power saver', group: 'Graphics', scope: 'client', default: false })
+export const entrySliceMs = defineParam({ id: 'gfx.entrySliceMs', label: 'World entry work per slice (ms)', group: 'Graphics', scope: 'client', default: 80, min: 8, max: 250, step: 1 })
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 
 export type RungKind = 'post' | 'resolution'

@@ -256,10 +256,10 @@ export class BotRenderWarm {
       }
       if (look.distance === near.distance) {
         drawCoveredShowroom(vehicle.object, this.game.scene, camera, () => {
-          if (look === near && vehicle instanceof MiraBuggy) vehicle.drawCoveredStandIn(() => vehicle.drawCoveredMotorSparks(() => warm.draw(vehicle.kind)))
-          else warm.draw(vehicle.kind)
+          if (look === near && vehicle instanceof MiraBuggy) vehicle.drawCoveredStandIn(() => vehicle.drawCoveredMotorSparks(() => warm.draw(vehicle.kind, vehicle.object)))
+          else warm.draw(vehicle.kind, vehicle.object)
         })
-      } else warm.draw(vehicle.kind)
+      } else warm.draw(vehicle.kind, vehicle.object)
     } finally {
       for (const mesh of hiddenWings) mesh.visible = false
       for (const object of unculled) object.frustumCulled = true
