@@ -20,8 +20,11 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewAssetLoader
 
 /**
- * Mira as an Android app: the web build, carried inside the package, in a full-screen WebView
- * whose window asks the display for its fastest mode.
+ * Mira as an Android app: the site in a full-screen WebView whose window asks the display for
+ * its fastest mode. Two flavours (build.gradle.kts): "Mira Beta" opens https://beta.mira.cc/ and
+ * "Mira" opens https://mira.cc/, so the app always runs what the site serves. A bundled build
+ * (BuildConfig.BUNDLED, build.sh --bundled) carries the web build inside the package instead,
+ * served as the site's own origin, for benchmarks of one exact build and for offline use.
  *
  * Why a shell at all. Chrome on Android holds pages to 60 Hz (ThrottleMainFrameTo60Hz); a
  * WebView does not, and an explicit 120 Hz vote moves the panel from the High category (90 or
@@ -35,11 +38,11 @@ import androidx.webkit.WebViewAssetLoader
  *    clocks collapse, and a `mira:thermal` event whenever the status changes.
  *  - A game declaration (manifest appCategory, game_mode_config), so Game Mode and Samsung's
  *    Game Booster let the player choose a performance or battery profile.
- *  - The bundled build on an https origin (WebViewAssetLoader), so storage, workers and worklets
- *    behave as on the web; the room server is named at build time (VITE_SERVER_URL, build.sh).
+ *  - When bundled, the build on an https origin (WebViewAssetLoader), so storage, workers and
+ *    worklets behave as on the web; the room server is named at build time (VITE_SERVER_URL).
  *
- * Intent extras, for benchmarks and experiments: url (a page to load instead of the bundled
- * build; a reversed local port works), rate (requested Hz, default the display's maximum),
+ * Intent extras, for benchmarks and experiments: url (a page to load instead of the site or the
+ * bundled build; a reversed local port works), rate (requested Hz, default the display's maximum),
  * sustained (sustained performance mode where the device supports it). Back goes back in the
  * page's history, then leaves.
  */
@@ -86,14 +89,15 @@ class MainActivity : Activity() {
         web.settings.mediaPlaybackRequiresUserGesture = false
         web.webChromeClient = WebChromeClient()
         web.addJavascriptInterface(MiraNative(), "MiraNative")
-        // The bundled build, served as https://<HOST>/ (index.html and its /assets/) so the page has
+        // A bundled build is served as https://<HOST>/ (index.html and its /assets/) so the page has
         // the site's own origin: the room socket is same-origin (wss://HOST/ws reaches the real
         // server, since sockets are not intercepted), and the server's origin check passes without
-        // an allow-list entry for a package origin. HOST is a Gradle property (build.sh).
-        val loader = WebViewAssetLoader.Builder().setDomain(BuildConfig.HOST).addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this)).build()
+        // an allow-list entry for a package origin. A live build intercepts nothing: every request
+        // goes to the site, and the WebView keeps the site's storage as a browser would.
+        val loader = if (BuildConfig.BUNDLED) WebViewAssetLoader.Builder().setDomain(BuildConfig.HOST).addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this)).build() else null
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                val response = loader.shouldInterceptRequest(request.url) ?: return null
+                val response = loader?.shouldInterceptRequest(request.url) ?: return null
                 // The asset handler guesses types from the extension and does not know wasm.
                 if (request.url.path?.endsWith(".wasm") == true) response.mimeType = "application/wasm"
                 return response
@@ -126,7 +130,7 @@ class MainActivity : Activity() {
         // The display's actual rate every five seconds, to compare with what the page measures.
         val log = object : Runnable { override fun run() { Log.i(TAG, "display ${display?.refreshRate} Hz mode ${display?.mode?.modeId} thermal ${power?.currentThermalStatus}"); web.postDelayed(this, 5000) } }
         web.postDelayed(log, 2000)
-        web.loadUrl(intent.getStringExtra("url") ?: BUNDLED)
+        web.loadUrl(intent.getStringExtra("url") ?: if (BuildConfig.BUNDLED) BUNDLED else SITE)
     }
 
     override fun onDestroy() {
@@ -136,6 +140,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val TAG = "Mira"
+        const val SITE = "https://${BuildConfig.HOST}/"
         const val BUNDLED = "https://${BuildConfig.HOST}/index.html"
     }
 }

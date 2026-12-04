@@ -29,7 +29,7 @@ memory for the agent lives in `~/.claude/projects/-Users-aubreyfalconer-dev-vitr
   matters was taken at those sustained clocks, never in the first cold minute.
 - Controlled rig: `tools/device-bench.mjs` (Playwright over CDP through forwarded ports 9333
   to 9335; fixed world, scripted inputs, no live bots, matched thermal state; `--target
-  android-webview`, `--webview-package cc.mira.app`, `--webview-extras`). The feedback that
+  android-webview`, `--webview-package cc.mira.beta`, `--webview-extras`). The feedback that
   shaped it: perf A/Bs need a fixed world and matched thermal state; rigs stay in the repo.
 - URL params that enter a planet without a tap: `autoplay=1&vehicle=buggy&daydream=0&planet=&seed=&room=`.
 - Field switches (`src/core/fieldSwitches.ts`) ship and stay; a new device gate gets a switch.
@@ -68,11 +68,15 @@ memory for the agent lives in `~/.claude/projects/-Users-aubreyfalconer-dev-vitr
 
 ## What was built (on the branch)
 
-- `tools/android-webview/`: Kotlin shell `cc.mira.app` (`MainActivity.kt`, `build.gradle.kts`,
-  manifest with `appCategory="game"` and `game_mode_config.xml`, `build.sh`, README). It
-  carries the vite build inside the APK and serves it through `WebViewAssetLoader` with
-  `setDomain(BuildConfig.HOST)` (default `beta.mira.cc`, `-PmiraHost=mira.cc` for production)
-  so the page has the site's origin: storage and workers behave, the room socket is
+- `tools/android-webview/`: Kotlin shell (`MainActivity.kt`, `build.gradle.kts`, manifest
+  with `appCategory="game"` and `game_mode_config.xml`, `build.sh`, README) built as two apps
+  since 4 December 2026 (branch `android/beta-and-production-apps`): **Mira Beta**
+  (`cc.mira.beta`) opens `https://beta.mira.cc/` live and **Mira** (`cc.mira.app`) opens
+  `https://mira.cc/` live, so each runs what its site serves and needs no APK update when the
+  game changes. `build.sh` builds both; `build.sh --bundled` (`-PmiraBundled=true`) builds a
+  Mira Beta that carries this checkout's vite build inside the APK for benchmarks of one exact
+  build, served through `WebViewAssetLoader` with `setDomain(BuildConfig.HOST)` so the page
+  has the site's origin: storage and workers behave, the room socket is
   same-origin (sockets are not intercepted, so `wss://host/ws` reaches the real server) and
   the server's origin check passes. The first attempt used the loader's package origin and the
   beta's server answered the handshake 403. `VITE_SERVER_URL` is honored on HTTPS only when
