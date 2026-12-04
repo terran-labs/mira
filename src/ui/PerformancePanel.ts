@@ -7,7 +7,7 @@ import { SETTINGS_TITLE, type PropertyDef } from './inspector/model'
 import { createSwitch, type Switch } from './inspector/switch'
 import { resetButton, type ResetButton } from './resetControl'
 import { recordBlankFrames } from '../core/blankFrames'
-import { fpsMeter } from './FpsMeter'
+import { fpsMeter, meterSeries, traces } from './FpsMeter'
 import { FIELD_SWITCHES, isOn, linkOf, linkWithSwitches, onFieldSwitches, pendingReload, reloadWithSwitches, setFieldSwitch } from '../core/fieldSwitches'
 import { deviceGates } from '../core/deviceGates'
 
@@ -80,6 +80,14 @@ export class PerformancePanel {
   private readonly resolutionReset: ResetButton
   private readonly blankSwitch: Switch
   private readonly fpsSwitch: Switch
+  private readonly metricRows = new Map<string, { value: HTMLElement; control?: Switch; index: number }>()
+  private syncGraphSwitches(): void {
+    for (const { control, index } of this.metricRows.values()) {
+      if (!control) continue
+      control.element.hidden = !fpsMeter.value
+      control.set(!!(meterSeries.value & (1 << index)))
+    }
+  }
   private blankCount: HTMLElement | null = null
 
   constructor(parent: HTMLElement, private readonly openRail: () => void, quality?: QualitySource, private readonly inspector?: Inspector, noticeStack?: HTMLElement) {
@@ -137,7 +145,7 @@ export class PerformancePanel {
     this.fpsSwitch = createSwitch('Frame rate meter', { className: 'wi-fps-meter', signal, onChange: on => params.set(fpsMeter.def.id, on) })
     this.fpsSwitch.set(!!fpsMeter.value)
     blankRow.before(this.fpsSwitch.element)
-    const offFps = params.onChange(id => { if (id === fpsMeter.def.id) this.fpsSwitch.set(!!fpsMeter.value) })
+    const offFps = params.onChange(id => { if (id === fpsMeter.def.id) this.fpsSwitch.set(!!fpsMeter.value); if (id === fpsMeter.def.id || id === meterSeries.def.id) this.syncGraphSwitches() })
     signal.addEventListener('abort', offFps, { once: true })
     this.blankCount = blankRow.querySelector<HTMLElement>('[data-performance=blank-count]')
     const offBlank = params.onChange(id => { if (id === recordBlankFrames.def.id) { this.blankSwitch.set(recordBlankFrames.value); this.renderBlankFrames() } })
@@ -515,14 +523,37 @@ export class PerformancePanel {
           ? `${snapshot.bots.carried} / ${snapshot.bots.asked} (budget ${snapshot.bots.requested})`
           : `${snapshot.bots.carried} / ${snapshot.bots.requested}`
         : 'Simulated by the host'],
-      ['Draws / triangles', latest ? `${number(latest.drawCalls, 0)} / ${number(latest.triangles, 0)}` : 'Unavailable'],
+      ['Draws', number(latest?.drawCalls, 0)], ['Triangles', number(latest?.triangles, 0)],
       ['Stalls / frames', latest ? `${latest.stalls} / ${latest.frames}` : 'Unavailable'],
       ['Backend', environment.backend || 'Unavailable'], ['Graphics hardware', environment.adapter || 'Unavailable'],
       ['Memory (browser estimate)', environment.memoryGB === null ? 'Unavailable' : `${number(environment.memoryGB, 0)} GB`],
       ['Texture limit', environment.maxTextureSize === null ? 'Unavailable' : `${environment.maxTextureSize} px`],
     ]
-    const list = this.element.querySelector('dl')!; list.replaceChildren()
-    for (const [label, value] of rows) { const term = document.createElement('dt'), detail = document.createElement('dd'); term.textContent = label; detail.textContent = value; list.append(term, detail) }
+    const list = this.element.querySelector('dl')!
+    for (const [label, reading] of rows) {
+      let row = this.metricRows.get(label)
+      if (!row) {
+        const term = document.createElement('dt'), detail = document.createElement('dd')
+        term.textContent = label
+        const value = document.createElement('span')
+        detail.append(value)
+        const index = traces.findIndex(t => t.row === label)
+        let control: Switch | undefined
+        if (index >= 0) {
+          const bit = 1 << index
+          control = createSwitch('', { word: false, signal: this.abort.signal,
+            onChange: on => params.set(meterSeries.def.id, on ? meterSeries.value | bit : meterSeries.value & ~bit) })
+          control.input.setAttribute('aria-label', `Plot ${traces[index].label}`)
+          control.element.hidden = !fpsMeter.value
+          control.set(!!(meterSeries.value & bit))
+          detail.append(control.element)
+        }
+        list.append(term, detail)
+        row = { value, control, index }
+        this.metricRows.set(label, row)
+      }
+      row.value.textContent = reading
+    }
     this.element.querySelector('.performance-recovery')!.textContent = [environment.fallbackReason ? `Fallback: ${environment.fallbackReason}` : '', environment.deviceLost ? `Renderer stopped: ${environment.deviceLost}` : ''].filter(Boolean).join(' ')
     this.element.querySelector<HTMLButtonElement>('[data-performance=reload]')!.hidden = !environment.deviceLost
   }

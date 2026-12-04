@@ -10,6 +10,7 @@
  * with faint lines at 60 and 30 frames per second; the number is the mean over the last half
  * second, written four times a second so it can be read.
  */
+import type { FrameMetrics } from '../core/quality'
 import { defineParam } from '../../shared/params'
 import { params } from '../../shared/params'
 
@@ -19,6 +20,15 @@ export const fpsMeter = defineParam<boolean>({
   hidden: true,
 })
 
+// Bit positions are persisted in client preferences. Append new series at the end.
+export const meterSeries = defineParam({ id: 'diag.meterSeries', label: 'Graph properties', group: 'Diagnostics', scope: 'client', hidden: true, default: 1, min: 0, max: 0x7fffffff, step: 1 })
+export const traces = [
+  { label: 'Frame time', row: 'FPS / median frame', color: '#ffffff', unit: 'ms', read: (dt: number) => dt },
+  { label: 'Physics', row: 'Physics', color: '#ffbb79', unit: 'ms', read: (_: number, m?: FrameMetrics) => m?.physicsMs },
+  { label: 'Draws', row: 'Draws', color: '#69dfff', unit: '', read: (_: number, m?: FrameMetrics) => m?.drawCalls },
+  { label: 'Triangles', row: 'Triangles', color: '#e8a8ff', unit: '', read: (_: number, m?: FrameMetrics) => m?.triangles },
+  { label: 'Stalls', row: 'Stalls / frames', color: '#ff8897', unit: '', read: (dt: number) => Number(dt > 50) },
+]
 const SAMPLES = 240
 const WIDTH = 150, HEIGHT = 40, SCALE_MS = 50
 
@@ -28,6 +38,7 @@ export class FpsMeter {
   private readonly ctx: CanvasRenderingContext2D | null
   private readonly label = document.createElement('span')
   private readonly times = new Float32Array(SAMPLES)
+  private readonly series = traces.map(() => new Float32Array(SAMPLES))
   private count = 0
   private head = 0
   private last = 0
@@ -38,7 +49,7 @@ export class FpsMeter {
     if (document.hidden) this.last = 0
   }
 
-  constructor(parent: HTMLElement = document.body) {
+  constructor(parent: HTMLElement = document.body, private readonly metrics?: FrameMetrics) {
     this.element.className = 'fps-meter'
     this.element.setAttribute('aria-hidden', 'true')
     const ratio = Math.min(2, window.devicePixelRatio || 1)
@@ -49,8 +60,18 @@ export class FpsMeter {
     this.element.append(this.label, this.canvas)
     parent.append(this.element)
     document.addEventListener('visibilitychange', this.onVisibility)
+    const key = 'mira.diag.meterSeries'
+    try {
+      const saved = localStorage.getItem(key)
+      if (saved !== null && /^\d+$/.test(saved)) params.set(meterSeries.def.id, Number(saved))
+    } catch { /* Storage is optional. */ }
     this.apply()
-    this.off = params.onChange(id => { if (id === fpsMeter.def.id) this.apply() })
+    this.off = params.onChange(id => {
+      if (id === fpsMeter.def.id) this.apply()
+      if (id === meterSeries.def.id) {
+        try { localStorage.setItem(key, String(meterSeries.value)) } catch { /* Storage is optional. */ }
+      }
+    })
   }
 
   private apply(): void {
@@ -75,6 +96,9 @@ export class FpsMeter {
       const dt = now - this.last
       if (dt > 0 && dt <= 1000) {
         this.times[this.head] = dt
+        for (let i = 0; i < traces.length; i++) {
+          this.series[i][this.head] = traces[i].read(dt, this.metrics) ?? NaN
+        }
         this.head = (this.head + 1) % SAMPLES
         this.count = Math.min(SAMPLES, this.count + 1)
       }
@@ -104,13 +128,22 @@ export class FpsMeter {
     const y = (ms: number) => HEIGHT - Math.min(1, ms / SCALE_MS) * HEIGHT
     g.strokeStyle = 'rgb(255 255 255 / .25)'; g.lineWidth = 1
     for (const ms of [1000 / 60, 1000 / 30]) { g.beginPath(); g.moveTo(0, y(ms) + .5); g.lineTo(WIDTH, y(ms) + .5); g.stroke() }
-    g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.beginPath()
-    for (let i = 0; i < this.count; i++) {
-      const ms = this.times[(this.head - this.count + i + SAMPLES * 2) % SAMPLES]
-      const x = WIDTH - (this.count - 1 - i) * (WIDTH / (SAMPLES - 1))
-      if (i) g.lineTo(x, y(ms)); else g.moveTo(x, y(ms))
+    for (const [index, trace] of traces.entries()) {
+      if (!(meterSeries.value & (1 << index))) continue
+      const values = this.series[index]
+      const scale = trace.unit === 'ms' ? SCALE_MS : Math.max(1, ...values.subarray(0, this.count))
+      g.strokeStyle = trace.color; g.lineWidth = 1.2; g.beginPath()
+      let connected = false
+      for (let i = 0; i < this.count; i++) {
+        const value = values[(this.head - this.count + i + SAMPLES) % SAMPLES]
+        if (!Number.isFinite(value)) { connected = false; continue }
+        const x = WIDTH - (this.count - 1 - i) * WIDTH / (SAMPLES - 1)
+        const height = HEIGHT - 1 - Math.min(1, value / scale) * (HEIGHT - 2)
+        if (connected) g.lineTo(x, height); else g.moveTo(x, height)
+        connected = true
+      }
+      g.stroke()
     }
-    g.stroke()
   }
 
   dispose(): void { this.off(); document.removeEventListener('visibilitychange', this.onVisibility); if (this.frame) cancelAnimationFrame(this.frame); this.element.remove() }

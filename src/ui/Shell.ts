@@ -372,7 +372,7 @@ export class Shell implements System {
     // Rewrite only the two guide disclosures, never invite or networking links.
     pinLicenses(this.element.querySelector('.in-play-about')!)
     document.body.append(this.element); document.body.classList.add('has-game-shell')
-    this.fpsMeter = new FpsMeter(this.element)
+    this.fpsMeter = new FpsMeter(this.element, game.performance)
     this.invite = new InviteView(this.element, () => this.closeJoin(), () => { void this.copyInvite() })
     this.matchHud = new MatchHud(this.element, () => audio.cue('tick'))
     this.overlay = this.element.querySelector('.shell-overlay')!

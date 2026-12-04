@@ -429,3 +429,6 @@ html[data-gfx="0"] .mira-shell.exploration-ui, .mira-shell.exploration-ui[data-u
 .performance-field-switches .field-switch-choice-label { min-width: 0; }
 .performance-field-switches .field-switch-choice .field-switch-link { overflow-wrap: anywhere; }
 .performance-field-switches .field-switch-choice .wi-seg { justify-content: flex-end; }
+
+.performance-body dd .s3-switch-field { display: inline-flex; margin-inline-start: 6px; vertical-align: middle; }
+.performance-body dd .s3-switch-field[hidden] { display: none; }
