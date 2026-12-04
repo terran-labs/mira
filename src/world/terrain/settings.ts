@@ -2,7 +2,7 @@
  * Terrain parameters. Shared by the room (scope 'world') and applied on slider release
  * (`deferred`) because regenerating the mesh and collider is a visible hitch.
  */
-import { defineParam, type Param, worldSeed } from '../../../shared/params'
+import { defineParam, type Param, worldGravity, worldSeed } from '../../../shared/params'
 import { BIOME_NAMES } from '../../../shared/recipes'
 
 const P = { scope: 'world', group: 'Terrain', deferred: true } as const
@@ -198,6 +198,8 @@ export interface TerrainSettings {
   hillRoads: number
   /** 1 enables the prototype full-speed ramp landings. */
   rampStrips: number
+  /** Used only to place a full-speed landing on its world's flight path. */
+  gravity: number
 }
 
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
@@ -224,6 +226,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   fords: terrainFords,
   hillRoads: terrainHillRoads,
   rampStrips: worldRampStrips,
+  gravity: worldGravity,
 }
 
 /** Param ids whose change regenerates the terrain. */

@@ -16,7 +16,7 @@
 import { PLANETS, planetById, planetName, type PlanetRecipe } from './planets'
 import { generateTerrain, type TerrainData } from './terrain/generate'
 import { paletteFor, SEA_ICE } from './terrain/palettes'
-import { defaultTerrainSettings, KIND_VOLCANIC, type TerrainSettings } from './terrain/settings'
+import { defaultTerrainSettings, KIND_VOLCANIC, TERRAIN_PARAMS, type TerrainSettings } from './terrain/settings'
 
 /** Grid resolution of the island generated for the map. */
 export const MAP_RESOLUTION = 129
@@ -40,13 +40,12 @@ export interface PlanetCard {
   sea: 'lava' | 'water'
 }
 
-/** Terrain settings for a recipe: the defaults overridden by its 'terrain.*' values. */
+/** Apply the same registered generation settings to a recipe's map and its playable terrain. */
 export function settingsForRecipe(recipe: PlanetRecipe): TerrainSettings {
   const s = defaultTerrainSettings()
-  for (const [id, value] of Object.entries(recipe.values)) {
-    if (!id.startsWith('terrain.')) continue
-    const key = id.slice('terrain.'.length) as keyof TerrainSettings
-    if (key in s && typeof value === 'number') s[key] = value
+  for (const key of Object.keys(TERRAIN_PARAMS) as (keyof TerrainSettings)[]) {
+    const value = recipe.values[TERRAIN_PARAMS[key].def.id]
+    if (typeof value === 'number') s[key] = value
   }
   return s
 }

@@ -3,7 +3,7 @@
  * mesh, and in-place regeneration when the seed or a terrain parameter changes.
  */
 import * as THREE from 'three/webgpu'
-import { params, worldSeed } from '../../../shared/params'
+import { params, worldGravity, worldSeed } from '../../../shared/params'
 import { seaLevel, seaLevelSpeed, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { longFrames } from '../../core/longFrames'
@@ -42,7 +42,7 @@ import { type TerrainMaterial, createTerrainMaterial } from './material'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
 import { HeightSampler, sealSeam } from './sampler'
-import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, currentTerrainSettings, terrainRoadStyle, worldSeaKind } from './settings'
+import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, currentTerrainSettings, terrainRoadStyle, worldRampStrips, worldSeaKind } from './settings'
 import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID } from './mapColours'
 import { type SurfaceKind, classifySurface, sampleGrid } from './surface'
@@ -225,6 +225,7 @@ export class ProceduralTerrain implements Terrain {
       // The sea kind only recolours: no regeneration.
       if (id === worldSeaKind.def.id) this.lightLake()
       if (!TERRAIN_PARAM_IDS.has(id)) return
+      if (id === worldGravity.def.id && !worldRampStrips.value) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
       // A preset or a late-join snapshot sets several values at once: regenerate once.
       if (this.pending) return
