@@ -46,11 +46,13 @@ uniform: 1 meridian fold, 2 lattice bloom, 3 petal unfurl. `zorb.morphGlow` and
 
 - The radius eases out (quick away, slow into its end). A part-way reversal starts from the
   radius it has and takes its share of the time, never under 30 percent.
-- A ball that fast outruns contacts and gravity, so while it opens or closes on something
-  (ground, a structure, the level it floats at on a liquid) the car's vertical speed is set to
-  keep the ball's base there: lifted with the growing ball, lowered with the shrinking one,
-  and left at the upward speed it had of its own, or descending at no more than 1 m/s. In the
-  air nothing is touched.
+- Each opening step checks how large the sphere can grow at its next position. Under a roof
+  or beside another hull, the physical shell and its drawn surface pause at the size that
+  fits. The driver can close it there or roll clear to finish opening.
+- On ground, structures or a liquid surface, the changing radius raises or lowers the car
+  through its vertical velocity. When a closing ball loses support, the car gives back the
+  downward speed supplied by the morph and keeps its own fall. Opening and closing entirely
+  in the air leave the fall alone.
 - The buggy's wings fold away within the morph's time. Leaving with Space, they are drawn
   unfolding from the closing shell and carry weight as soon as the ball is gone.
 - `tests/vehicles2/zorb-morph.test.ts` holds the invariants: no vehicle is thrown, buried or
