@@ -210,7 +210,9 @@ export abstract class Vehicle implements System {
     this.update=(dt:number,alpha:number)=>{update(dt,alpha);this.seatBowl()}
     // Made as soon as the vehicle is (its seat is set by its own class, after this), so the
     // covered entry precompile finds it and builds its materials before the veil lifts.
-    queueMicrotask(()=>{if(this.body.isValid())this.seatBowl()})
+    // Only if it is still in the scene: one disposed in the same tick gets none, and its body (the
+    // world may be freed with it) is not asked, since a freed body throws.
+    queueMicrotask(()=>{if(this.object.parent)this.seatBowl()})
     // Gear leaves from the middle of the cockpit (weapons/cockpit.ts): just below the driver's
     // eye, read when fired so a seat set later in a subclass counts. No seat: the prefab's 0.95 m.
     setCockpit(this.body.handle,out=>this.ridePosition?out.copy(this.ridePosition.position).setY(this.ridePosition.position.y-COCKPIT_BELOW_EYE):out.set(0,.95-COCKPIT_BELOW_EYE,0))

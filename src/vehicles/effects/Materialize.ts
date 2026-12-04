@@ -295,6 +295,13 @@ export class Materialize implements System {
 
   precompileVehicleMeshes(): Iterable<T.Mesh> { return this.precompileMeshes() }
 
+  // The cockpit bowl again, for every other way the scene is drawn: the pass the governor
+  // falls back to when it sheds post effects, a level it climbs to, a level chosen in
+  // settings. Hidden until the driver looks out, so each of those must be shown it too, or
+  // the first look from the seat after one builds its pipeline in view (measured 4 December
+  // 2026: one pipeline, on WebGPU, with the effects shed).
+  *precompileQualityMeshes(): Iterable<T.Mesh> { yield* cockpitBowlMeshes() }
+
   *precompileMeshes(): Iterable<T.Mesh> {
     this.build()
     yield this.cloud.mesh

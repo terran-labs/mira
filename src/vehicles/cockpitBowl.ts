@@ -90,14 +90,13 @@ export function cockpitBowlParts(variant: number, depthScale = 1, railScale = 1)
 export class CockpitBowl {
   private group: THREE.Group | null = null
   private key = ''
-  private readonly matte = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 })
+  private readonly matte = new THREE.MeshStandardMaterial({ name: 'cockpit-bowl', roughness: 1, metalness: 0 })
   /** The rail's line: the same matte surface in a lighter tone. Lit, so it is never brighter than the scene. */
-  private readonly lineMaterial = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 })
+  private readonly lineMaterial = new THREE.MeshStandardMaterial({ name: 'cockpit-bowl-line', roughness: 1, metalness: 0 })
   /** What was hidden of the vehicle's own body, with how each was before. */
   private readonly hidden = new Map<THREE.Object3D, boolean>()
-  private readonly eye = new THREE.Vector3()
-  /** Where the seat was at the last update, to allow for the camera being a frame behind a fast vehicle. */
-  private readonly last = new THREE.Vector3(NaN)
+  private readonly carried = new THREE.Vector3()
+  private readonly turn = new THREE.Quaternion()
 
   /**
    * `vehicle` is the vehicle's object, `seat` the driver's eye on it, and `tint` its body
@@ -136,17 +135,21 @@ export class CockpitBowl {
   /** Call at the end of the vehicle's update, every drawn frame, with the game's camera and whether this player drives it. */
   update(camera: THREE.Camera | undefined, local: boolean): void {
     const variant = Math.round(cockpitTreatment.value)
-    this.seat.getWorldPosition(this.eye)
-    // The camera takes the seat's place before or after this runs, so at speed it is up to a
-    // frame's travel away: allow two frames of it, or the bowl would drop out in flight.
-    const moved = Number.isFinite(this.last.x) ? this.eye.distanceTo(this.last) : 0
-    this.last.copy(this.eye)
-    const riding = local && variant > 0 && Math.round(Number(params.get('camera.mode')?.value ?? 0)) === 1 && !!camera &&
-      this.eye.distanceTo(camera.position) < 0.6 + moved * 2
+    // The chase camera says whose seat the lens is in (ChaseCamera's CameraSeat). Its word,
+    // not the lens's distance from the seat: the water's lens rule holds the lens clear of a
+    // surface and eases it through over a second, metres from a seat that has gone under, and
+    // a distance test dropped the bowl for exactly those frames.
+    const seated = camera?.userData?.seat as { vehicle: THREE.Object3D; at: THREE.Vector3 } | null | undefined
+    const riding = local && variant > 0 && Math.round(Number(params.get('camera.mode')?.value ?? 0)) === 1 && !!camera && seated?.vehicle === this.vehicle
     if (!riding) { this.restore(); return }
     if (this.key !== this.wanted()) this.build()
     if (!this.group) return
     this.paint()
+    // The bowl is the cockpit round the eye, so it goes where the lens has been carried from
+    // the seat (nowhere, except through a water surface). Both ends are the last frame's, so a
+    // fast vehicle's travel cancels out of the difference.
+    this.carried.subVectors(camera.position, seated.at).applyQuaternion(this.vehicle.getWorldQuaternion(this.turn).invert())
+    this.group.position.copy(this.seat.position).add(this.carried)
     // Every frame: a vehicle shows its own body again in its update, and its model can load late.
     // Its lamps and their beams (the effects root) and any light stay: the driver still sees by them.
     for (const child of this.vehicle.children) {
