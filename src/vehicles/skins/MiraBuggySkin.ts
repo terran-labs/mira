@@ -47,8 +47,6 @@ const TAIL_LAMP = .6
 const HEAD_LAMP = new THREE.Color().setRGB(2.447059, 2.858824, 3)
 /** Size of one cell of the wings' lattice (m): twice the canopy's, for a surface seen from further off. */
 const WING_CELL = .24
-/** Cockpit glow spots: emission as a multiple of the vehicle's accent colour. */
-const COCKPIT_GLOW = 1.6
 const BRAKE_LAMP = 1.5
 
 /** Small deterministic generator, so sparks do not differ between identical runs. */
@@ -106,11 +104,11 @@ function splitLamps(geometry: THREE.BufferGeometry): { head: THREE.BufferGeometr
 }
 
 /**
- * Base colours (linear) of the body's surfaces, as the original model set them. Paint, accent
- * and glow are repainted by setColors; trim is the one role drawn in its own colour.
+ * Base colours (linear) of the body's surfaces, as the original model set them. Paint and
+ * accent are repainted by setColors; trim (the cockpit tub) is the one role drawn in its own colour.
  */
 const SURFACE_COLOUR: Record<string, [number, number, number]> = {
-  paint: [.03, .07, .55], accent: [1, .35, .02], glow: [1, .35, .02], chrome: [.9, .92, .95], frame: [.012, .014, .018], trim: [.035, .038, .045],
+  paint: [.03, .07, .55], accent: [1, .35, .02], chrome: [.9, .92, .95], frame: [.012, .014, .018], trim: [.035, .038, .045],
 }
 
 /** Shock foot on the arm, in the arm's frame (from the original Shock node's extras). */
@@ -223,8 +221,6 @@ export class MiraBuggySkin implements BuggySkin {
   private accentColor = new THREE.Color(0x49e6ff)
   private readonly bodyMaterials: THREE.MeshStandardMaterial[] = []
   private readonly accentMaterials: THREE.MeshStandardMaterial[] = []
-  /** Cockpit glow spots: lit in the accent colour (see COCKPIT_GLOW). */
-  private readonly glowMaterials: THREE.MeshStandardMaterial[] = []
   private readonly energyColor = uniform(this.accentColor)
   private readonly wheels = Array.from({length: 4}, () => new THREE.Group())
   /** Wheel scale from setTyreScale: width along the axle (x), radius in y and z. */
@@ -273,8 +269,6 @@ export class MiraBuggySkin implements BuggySkin {
       const colour = SURFACE_COLOUR[key]
       if (colour) m.color.setRGB(...colour)
       if (key === 'paint') { this.bodyMaterials.push(m); setRole(m, 'paint') }
-      // Cockpit glow spots: lit in the accent colour (see COCKPIT_GLOW and setColors).
-      else if (key === 'glow') { this.glowMaterials.push(m); setRole(m, 'accent') }
       else if (key === 'accent') { this.accentMaterials.push(m); setRole(m, 'accent') }
       else if (key === 'chrome') setRole(m, 'chrome')
       // Scoop interiors, socket wells: dark structural metal.
@@ -286,7 +280,9 @@ export class MiraBuggySkin implements BuggySkin {
       // change it after the merge.
       else if (key === 'headlight') { setRole(m, 'lamp'); m.color.set(0xe8f0ff); m.metalness = 0; this.headLamps = m.emissive; this.updateHeadLamps() }
       else if (key === 'taillight') { setRole(m, 'lamp'); m.color.set(0x400000); m.emissive.setRGB(TAIL_LAMP, 0, 0); m.metalness = 0; this.tailLamps = m.emissive }
-      else setRole(m, 'trim')
+      // The cockpit tub (buggygen/parts/interior.ts): matte, so it takes no highlight and stays
+      // quiet from the seat (the owner, 4 December 2026, #213). Trim keeps its own numbers.
+      else { setRole(m, 'trim'); m.roughness = 1; m.metalness = 0 }
       surfaces.set(key, m)
       return m
     }
@@ -696,7 +692,6 @@ export class MiraBuggySkin implements BuggySkin {
     this.bodyColor.set(body); this.accentColor.set(accent)
     this.bodyMaterials.forEach(m => m.color.copy(this.bodyColor))
     this.accentMaterials.forEach(m => m.color.copy(this.accentColor))
-    this.glowMaterials.forEach(m => { m.color.copy(this.accentColor); m.emissive.copy(this.accentColor).multiplyScalar(COCKPIT_GLOW) })
   }
   dispose(): void {
     if (this.disposed) return
