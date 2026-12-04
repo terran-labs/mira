@@ -1,0 +1,42 @@
+{
+  "about": "Standards that must stay true as the game changes. Policy: AGENTS.md, Living documents. Tool: tools/living-docs.mjs.",
+  "documents": [
+    {
+      "path": "docs/PERFORMANCE-STANDARDS.md",
+      "purpose": "What a mesh, material, effect or pass may cost.",
+      "generated": [
+        "levels",
+        "presets",
+        "axis"
+      ],
+      "watches": [
+        "src/core/quality.ts",
+        "src/core/thermal.ts",
+        "src/core/Game.ts",
+        "docs/research/fold-frame-rate.md",
+        "tools/device-bench.mjs",
+        "tools/gl-error-probe.mjs",
+        "src/world/water/acrossSurface.ts",
+        "src/world/water/sideOfSurface.ts",
+        "src/vehicles/skins/mergeStatic.ts",
+        "tests/core/frame-cap-browser.mjs",
+        "tests/core/quality.md",
+        "tests/core/quality-levels.test.ts",
+        "vite.config.ts",
+        "tools/boot-bytes.mjs",
+        "tools/startup-profile.mjs",
+        "tools/quality-frame-cost.mjs",
+        "tools/perf-baseline.mjs",
+        "ops/RELEASE-PERFORMANCE.md",
+        ".claude/skills/mira-performance/SKILL.md"
+      ]
+    },
+    {
+      "path": "docs/ART-STYLE.md",
+      "purpose": "What things in the world should look like.",
+      "watches": [
+        ".claude/skills/mira-art-style/SKILL.md"
+      ]
+    }
+  ]
+}

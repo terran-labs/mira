@@ -229,6 +229,56 @@ Set by the owner on 3 December 2026:
 - Never hardcode `renderOrder >= WATER_RENDER_ORDER` on underwater or cross-surface transparent objects (such as jellies, mantas, motes, beams, shields, or wakes) without registering with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or splitting via `attachWaterHalf` (`src/world/water/sideOfSurface.ts`).
 - Maintain a blocking invariant test (`tests/water/underwater-fx-refraction.test.ts`) verifying all transparent world, fauna, and effect meshes sort properly relative to `WATER_RENDER_ORDER`.
 
+## Living documents: standards are kept true in the same change
+
+Set down on 4 December 2026 at the owner's direction: standards whose numbers keep changing need a lifecycle, so agents know to keep them updated.
+
+A living document is a standard other work is held to. They are listed in `docs/living-docs.json`, each with the files it describes. Today: `docs/PERFORMANCE-STANDARDS.md` and `docs/ART-STYLE.md`.
+
+- **Update in the same change.** A change that alters something a living document states (a budget, a level, a measured cost, a rule, an owner direction) updates that document in the same commit or pull request. A change is not done while the document still says the old thing.
+- **Generate what lives in code.** A number the code holds is copied into the document by `node tools/living-docs.mjs sync`, between `generated` markers. Never type such a number by hand. `tools/living-docs.test.mjs` runs with `npm run test:tools` and fails when a generated block is stale, and `tools/release.sh` runs the same check before it builds anything, so run `sync` and commit the result with the change.
+- **Only settled things go in.** A living document states what has been measured, what the code enforces and what the owner has decided, each with its source or date. It never states a proposal as a rule and never carries open questions (the owner, 4 December 2026: do not speak confidently and then describe it as an open question). Proposals and questions go on an issue or to the owner, and enter the document once settled.
+- **Source what was measured.** A measured number states its device, date and source. Replace it only with a new measurement, and say so.
+- **Check for drift before you rely on one.** `node tools/living-docs.mjs report` lists the commits that touched a document's watched files since the document was last edited. Run it before starting work a living document governs and before a production promotion. Then either update the document or state that nothing it says has changed.
+- **Owner directions land in the document.** When the owner corrects a look or a cost, record it in the matching living document as well as on the issue, with the date.
+- **Adding one.** A new standard becomes a living document by adding it to `docs/living-docs.json` with its watched files and a "Last reviewed: YYYY-MM-DD" line. Add a generator to `tools/living-docs.mjs` for any table the code already holds.
+- **Reviewing one.** Change "Last reviewed" only after reading the whole document against the code. The coordinator does this for every listed document when a production release is prepared (`ops/RELEASE.md`, the promote step).
+
+## Performance standards
+
+Set down on 4 December 2026. `docs/PERFORMANCE-STANDARDS.md` is the standard: what was
+measured, what the code enforces, what the owner decided. It sits beside `docs/ART-STYLE.md`:
+the art guide says what a thing looks like, the standard says what it may cost. Claude sessions
+also load `.claude/skills/mira-performance/SKILL.md`; this section is the same checklist for
+every other agent.
+
+- **Read the standard before** adding or changing a mesh, material, shader, effect, post pass,
+  particle system, quality level, the governor, startup or the bundle, and run
+  `node tools/living-docs.mjs report` to see whether the code under it has moved.
+- **Know the budget.** On the reference phone (Galaxy Z Fold8 at its sustained clocks) High in
+  Chrome is already over its GPU budget; a cost added at High or below is one the governor
+  sheds, and the player sees a lower render scale, then a lower level. Place a feature by the
+  level that can afford it: a `PRESET_TABLE` row in `src/core/quality.ts` with its parameter on
+  the registry. Never branch on the level number.
+- **Build nothing in view.** Materials and pipelines are built during the covered entry
+  preparation or behind the settings veil on a quality change; `tools/gl-error-probe.mjs` fails
+  a production release on a build it sees in play.
+- **Levels of detail are discrete**, switched per object by proximity and graphics level. Do
+  not make one mesh and thin it by graphics level (the owner, 4 December 2026).
+- **Measure before you claim**, on the device class the change is for, at matched thermal
+  state, with the rig's fixed scene and inputs (`tools/device-bench.mjs` on a phone,
+  `tools/quality-frame-cost.mjs` on desktop, `tools/startup-profile.mjs` for the first frame
+  and bytes). A number from a phone's first cool minute or a loaded shared machine is not
+  evidence.
+- **The pull request reports** the device and browser or app, thermal state, scene, level,
+  tool and arguments, and the three numbers where they apply: bytes shipped, time to first
+  frame, frame cost before and after. Say plainly what was not measured. Frame cost is
+  reported, never a release gate (`ops/RELEASE-PERFORMANCE.md`).
+- **Keep the standard true.** A change to `LEVELS`, `PRESET_TABLE`, the frame cap, the
+  resolution axis or the thermal constants runs `node tools/living-docs.mjs sync` in the same
+  change. Known departures from the standard are issues labelled `performance`; check them
+  before measuring so an open freeze or build-in-view is not read as your change's cost.
+
 ## Art style direction
 
 Set by the owner on 3 December 2026:

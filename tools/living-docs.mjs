@@ -1,0 +1,175 @@
+#!/usr/bin/env node
+/**
+ * Living documents: standards that must stay true as the game changes (docs/living-docs.json).
+ *
+ *   node tools/living-docs.mjs sync     rewrite every generated block from the code it mirrors
+ *   node tools/living-docs.mjs check    exit 1 if a generated block is out of date or a document
+ *                                       is missing its review line (run by tools/living-docs.test.mjs
+ *                                       and by tools/release.sh before anything is built)
+ *   node tools/living-docs.mjs report   list, per document, the watched files that changed since
+ *                                       the document was last edited (advice, never a failure)
+ *
+ * Numbers that live in code are copied into the documents by `sync`, between markers, so nobody
+ * keeps them in step by hand. Numbers that were measured carry their date and source in the
+ * text; `report` says when the code under them has moved on.
+ *
+ * The generators read src/core/quality.ts as text, not as a module (the tool runs under plain
+ * node, with no TypeScript loader). tests/core/living-docs-quality.test.ts imports the module
+ * and checks that what the text parse produced is what the code holds, so a change to how the
+ * constants are written fails a test instead of printing a wrong table.
+ */
+import { execFileSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const read = path => readFileSync(join(ROOT, path), 'utf8')
+
+export function registry(root = ROOT) {
+  return JSON.parse(readFileSync(join(root, 'docs/living-docs.json'), 'utf8')).documents
+}
+
+/** A `const NAME = [a, b, c]` literal in the source, as trimmed cell strings; null when absent. */
+function arrayLiteral(source, name) {
+  const cells = new RegExp(`(?:const|let)\\s+${name}\\b[^=]*=\\s*\\[([^\\]]*)\\]`).exec(source)?.[1]
+  return cells == null ? null : cells.split(',').map(cell => cell.trim()).filter(Boolean)
+}
+
+/** The graphics level table, from LEVELS in src/core/quality.ts. */
+export function levelsTable(source) {
+  const body = /export const LEVELS[^=]*=\s*\[([\s\S]*?)\n\]/.exec(source)?.[1]
+  if (!body) throw new Error('LEVELS not found in src/core/quality.ts')
+  const rows = [...body.matchAll(/\{([^}]*)\}/g)].map(([, fields]) =>
+    Object.fromEntries([...fields.matchAll(/(\w+):\s*('[^']*'|[\w.]+)/g)].map(([, key, value]) => [key, value.replace(/'/g, '')])))
+  if (rows.length !== 6) throw new Error(`Expected six graphics levels, found ${rows.length}`)
+  const columns = ['name', 'pixelRatio', 'targetFps', 'particles', 'shadows', 'bots', 'drawDistance', 'detail', 'postTier']
+  for (const row of rows) for (const key of columns) if (!(key in row)) throw new Error(`Level ${row.name ?? '?'} has no ${key}; the LEVELS literal changed shape`)
+  // MAX_WORLD_BOTS (shared/params.ts) is every bot the world allows; the table says so in words.
+  const bots = value => value === 'MAX_WORLD_BOTS' ? 'all' : value
+  const head = '| Level | Start pixel ratio | Target fps | Particles | Shadows | Bots | Draw distance (m) | Detail scale | Post chain |\n|---|---|---|---|---|---|---|---|---|'
+  return [head, ...rows.map((r, i) =>
+    `| ${i} ${r.name} | ${r.pixelRatio} | ${r.targetFps} | ${r.particles} | ${r.shadows} | ${bots(r.bots)} | ${r.drawDistance} | ${r.detail} | ${r.postTier} |`)].join('\n')
+}
+
+/**
+ * Chosen rows of PRESET_TABLE in src/core/quality.ts, one value per graphics level. A row may be
+ * an array literal or the name of one declared above the table (`highOn`, `off4`); `D` is the
+ * parameter's own default.
+ */
+export function presetsTable(source, ids) {
+  const head = '| Setting | Minimal | Low | Medium | High | Ultra | Cinematic |\n|---|---|---|---|---|---|---|'
+  const rows = ids.map(id => {
+    const value = new RegExp(`'${id.replace(/\./g, '\\.')}':\\s*(\\[[^\\]]*\\]|\\w+)`).exec(source)?.[1]
+    if (!value) throw new Error(`${id} not found in PRESET_TABLE`)
+    const cells = value.startsWith('[') ? value.slice(1, -1).split(',').map(cell => cell.trim()) : arrayLiteral(source, value)
+    if (!cells) throw new Error(`${id} refers to ${value}, which is not an array literal in the file`)
+    const values = cells.map(cell => cell === 'D' ? 'default' : cell)
+    if (values.length !== 6) throw new Error(`${id} does not have six values`)
+    return `| \`${id}\` | ${values.join(' | ')} |`
+  })
+  return [head, ...rows].join('\n')
+}
+
+/** `return deviceClass === 'desktop' ? a : b` from a one-line device-class function. */
+function byDeviceClass(source, name) {
+  const m = new RegExp(`export function ${name}\\([^)]*\\)[^{]*\\{\\s*return deviceClass === 'desktop' \\? ([\\d.]+) : ([\\d.]+)`).exec(source)
+  if (!m) throw new Error(`${name} is not the one-line device-class function the table expects`)
+  return { desktop: m[1], phone: m[2] }
+}
+
+/** The frame-rate cap, render-scale and thermal constants the governor applies, from src/core/quality.ts. */
+export function axisTable(source) {
+  const cap = byDeviceClass(source, 'defaultFrameCap'), ratio = byDeviceClass(source, 'defaultMaxPixelRatio')
+  const choices = arrayLiteral(source, 'FRAME_CAP_CHOICES'), ladder = arrayLiteral(source, 'RESOLUTION_LADDER')
+  if (!choices || !ladder) throw new Error('FRAME_CAP_CHOICES or RESOLUTION_LADDER not found in src/core/quality.ts')
+  const governor = /export const GOVERNOR = \{([\s\S]*?)\n\}/.exec(source)?.[1]
+  const thermal = key => { const v = new RegExp(`${key}:\\s*(\\d+)`).exec(governor ?? '')?.[1]; if (!v) throw new Error(`GOVERNOR.${key} not found`); return v }
+  const hz = value => value === '0' ? 'display maximum' : value
+  return [
+    '| Control | Phones and tablets | Desktops | In code |',
+    '|---|---|---|---|',
+    `| Frame-rate cap by default (Hz) | ${hz(cap.phone)} | ${hz(cap.desktop)} | \`defaultFrameCap\`, \`gfx.frameCap\` |`,
+    `| Frame-rate cap choices (Hz) | ${choices.map(hz).join(', ')} | same | \`FRAME_CAP_CHOICES\` |`,
+    `| Highest automatic render scale (pixel ratio) | ${ratio.phone} | ${ratio.desktop} | \`defaultMaxPixelRatio\`, \`gfx.maxPixelRatio\` |`,
+    `| Resolution axis (pixel ratios, richest first) | ${ladder.join(', ')} | same | \`RESOLUTION_LADDER\` |`,
+    `| Host thermal status that stops level climbs | ${thermal('thermalHoldAt')} | not reported | \`GOVERNOR.thermalHoldAt\` |`,
+    `| Host thermal status that drops a level | ${thermal('thermalDropAt')} | not reported | \`GOVERNOR.thermalDropAt\` |`,
+  ].join('\n')
+}
+
+export const PRESET_ROWS = ['gfx.shadowQuality', 'gfx.vehicleShading', 'vehicle.detailNear', 'lava.particleBudget', 'water.seabedLife', 'water.rippleSize', 'post.clouds', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
+
+const GENERATORS = {
+  levels: () => levelsTable(read('src/core/quality.ts')),
+  presets: () => presetsTable(read('src/core/quality.ts'), PRESET_ROWS),
+  axis: () => axisTable(read('src/core/quality.ts')),
+}
+
+/** A whole `<!-- generated:name -->` ... `<!-- /generated:name -->` block, empty ones included. */
+const BLOCK = /(<!-- generated:(\w+)[^>]*-->)[\s\S]*?(<!-- \/generated:\2 -->)/g
+
+/** Replace each generated block in the text with its generator's output. */
+export function fill(text, generators = GENERATORS) {
+  return text.replace(BLOCK, (whole, open, name, close) => {
+    if (!generators[name]) throw new Error(`No generator named ${name}`)
+    return `${open}\n${generators[name]()}\n${close}`
+  })
+}
+
+/** Problems that fail the check: a stale generated block, a declared block missing, no review line. */
+export function problems(root = ROOT) {
+  const found = []
+  for (const entry of registry(root)) {
+    let text
+    try { text = readFileSync(join(root, entry.path), 'utf8') } catch { found.push(`${entry.path}: listed in docs/living-docs.json but missing`); continue }
+    if (fill(text) !== text) found.push(`${entry.path}: a generated block is out of date. Run: node tools/living-docs.mjs sync`)
+    const present = new Set([...text.matchAll(BLOCK)].map(([, , name]) => name))
+    for (const name of entry.generated ?? []) {
+      if (!present.has(name)) found.push(`${entry.path}: the generated block "${name}" is declared but has no complete <!-- generated:${name} --> ... <!-- /generated:${name} --> block`)
+    }
+    if (!/^Last reviewed: \d{4}-\d{2}-\d{2}/m.test(text)) found.push(`${entry.path}: no "Last reviewed: YYYY-MM-DD" line`)
+  }
+  return found
+}
+
+function git(...args) {
+  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim()
+}
+
+/** Per document: commits that touched its watched paths since the document itself last changed. */
+export function drift() {
+  return registry().map(entry => {
+    const last = git('log', '-1', '--format=%H %cs', '--', entry.path)
+    if (!last) return { path: entry.path, since: 'never committed', commits: [] }
+    const [hash, day] = last.split(' ')
+    const commits = entry.watches?.length
+      ? git('log', '--format=%h %cs %s', `${hash}..HEAD`, '--', ...entry.watches).split('\n').filter(Boolean)
+      : []
+    return { path: entry.path, since: day, commits }
+  })
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const command = process.argv[2]
+  if (command === 'sync') {
+    for (const entry of registry()) {
+      const text = read(entry.path), next = fill(text)
+      if (next !== text) { writeFileSync(join(ROOT, entry.path), next); console.log(`updated ${entry.path}`) }
+    }
+  } else if (command === 'check') {
+    const found = problems()
+    for (const line of found) console.error(line)
+    console.log(found.length ? `LIVING DOCS: ${found.length} problem(s)` : 'LIVING DOCS OK')
+    process.exit(found.length ? 1 : 0)
+  } else if (command === 'report') {
+    for (const { path, since, commits } of drift()) {
+      console.log(`${path} (last edited ${since}): ${commits.length} change(s) to what it describes since then`)
+      for (const line of commits.slice(0, 12)) console.log(`  ${line}`)
+      if (commits.length > 12) console.log(`  and ${commits.length - 12} more`)
+    }
+  } else {
+    console.error('Usage: node tools/living-docs.mjs sync | check | report')
+    process.exit(2)
+  }
+}

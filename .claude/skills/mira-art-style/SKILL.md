@@ -5,7 +5,7 @@ description: Enforce Mira's visual craft, photorealistic particle/FX standards, 
 
 # Mira Art Style & Visual Craft
 
-Read [docs/ART-STYLE.md](../../../docs/ART-STYLE.md) in full before creating or modifying meshes, particles, TSL shaders, terrain silhouettes, structures, creatures, lighting, or previews.
+Read [docs/ART-STYLE.md](../../../docs/ART-STYLE.md) in full before creating or modifying meshes, particles, TSL shaders, terrain silhouettes, structures, creatures, lighting, or previews. What the same work may cost is the `mira-performance` skill and [docs/PERFORMANCE-STANDARDS.md](../../../docs/PERFORMANCE-STANDARDS.md); a look that cannot pay for itself at the level it ships on is not finished.
 
 ## Gold-Standard Benchmark
 - **Glowing manta rays** (`src/world/water/AbyssalFauna.ts`) set our visual bar: fluid continuous anatomy, calm ambient presence punctuated by organic low-frequency bioluminescent cascades, and seamless integration into water absorption and refraction.
