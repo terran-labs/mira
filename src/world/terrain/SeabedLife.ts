@@ -860,7 +860,7 @@ function buildKelpBase(detail: boolean): IndexedBase {
         const wx = widthX / (2 * half), wz = widthZ / (2 * half)
         // Drawn in to a blunt point over its last tenth, where the crown pod sits.
         const taper = 1 - 0.82 * smoothstepNum(0.88, 1, idx / SEGS)
-        const reach = half * taper, thick = half * 0.34 * taper
+        const reach = half * taper, thick = half * 0.26 * taper
         // Corners in order round the stalk: left edge, front face, right edge, back face.
         const c = ((corner % 4) + 4) % 4, edge = c === 0 ? -1 : c === 2 ? 1 : 0, face = c === 1 ? 1 : c === 3 ? -1 : 0
         pos.push(ring.cx + wx * reach * edge + fx2 * thick * face, ring.y + fy2 * thick * face / DRAWN_TALL, ring.cz + wz * reach * edge + fz2 * thick * face)
@@ -969,15 +969,17 @@ function buildKelpBase(detail: boolean): IndexedBase {
           if (detail) addSmoothPod(pos, nor, col, surf,
             node.cx + fx * 0.22, node.y + 0.02, node.cz + fz * 0.22,
             0.15, 0.034, 0.15, node.s[0], phase, 0.92)
+          // The plain pod is the same size in the same place, so the plant keeps its outline
+          // when it changes form at the detail distance.
           else addBulbOctahedron(pos, nor, col, surf,
-            node.cx + fx * 0.22, node.y + 0.014, node.cz + fz * 0.22,
-            0.16, 0.02, 0.16, node.s[0], phase, 0.92)
+            node.cx + fx * 0.22, node.y + 0.02, node.cz + fz * 0.22,
+            0.15, 0.034, 0.15, node.s[0], phase, 0.92)
         }
       }
     }
     const crown = rings[SEGS]
     if (!detail) addBulbOctahedron(pos, nor, col, surf,
-      crown.cx, crown.y + 0.012, crown.cz, 0.21, 0.024, 0.21, crown.s[0], phase, 1.0)
+      crown.cx, crown.y - 0.005, crown.cz, 0.19, 0.04, 0.19, crown.s[0], phase, 1.0)
     else addSmoothPod(pos, nor, col, surf,
       // Centred just under the stipe's tip, so its top is no higher than the octahedron's was
       // (1.036 of the plant's height): the tallest kelp still stays under the surface.
