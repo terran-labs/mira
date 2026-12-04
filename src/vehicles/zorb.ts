@@ -45,6 +45,7 @@
  * becomes (-x, -y, z), the same rule as `unityTorque` in core/physics.
  */
 import * as THREE from 'three/webgpu'
+import { applyCurve, worldCurve } from '../world/curve'
 import {
   Fn, abs, atan, cos, dot, exp, float, fwidth, length, max, min, mix, mx_fractal_noise_float, mx_noise_float, mx_noise_vec3, normalView,
   positionLocal, positionViewDirection, positionWorld, pow, round, sin, smoothstep, sqrt, time, uniform, vec3, clamp } from 'three/tsl'
@@ -1142,29 +1143,49 @@ function releaseShared(): void {
 /** Real shield layouts for the first local Zorb and a distant remote Zorb. Keep one
  * material lease for the session so the last fading shield cannot evict the warm state. */
 export function warmZorbShields(game: Game): System {
-  let materials: ReturnType<typeof acquireShared> | undefined
+  let materials: ReturnType<typeof acquireShared> | undefined = acquireShared()
   const meshes: THREE.Mesh[] = []
+  let earlyDraw = true
+  const prepare = (): THREE.Mesh[] => {
+    if (!materials) return []
+    const { geometry } = materials
+    // The morph shell is drawn at every graphics level, and `zorb.morph` can be switched in
+    // play, so its one pipeline (all three looks) is always warmed.
+    const variants = levelNumber(graphicsLevel.value) === 0
+      ? [materials.cheap, materials.cheapBeyond, materials.morph, materials.morphBeyond]
+      : [materials.cheap, materials.cheapBeyond, materials.full, materials.fullBeyond, materials.morph, materials.morphBeyond]
+    const forward = game.camera.getWorldDirection(new THREE.Vector3())
+    return variants.map((material, i) => {
+      // The first layouts are attached after the covered draw's scene curve sync.
+      if (worldCurve.value > 0) applyCurve(material)
+      const mesh = meshes[i] ??= new THREE.Mesh(geometry, material)
+      mesh.material = material
+      mesh.renderOrder = 2
+      mesh.frustumCulled = false
+      mesh.visible = false
+      mesh.userData.zorbShield ??= { tint: new THREE.Color(1, 1, 1), alpha: ZORB_REST_ALPHA, contact: 0, contactDir: new THREE.Vector3(0, -1, 0), fold: 0.5, morphLight: 1, morphStyle: 1, morphDetail: 1 }
+      game.camera.getWorldPosition(mesh.position).addScaledVector(forward, 8 + i * 3)
+      if (!mesh.parent) game.scene.add(mesh)
+      return mesh
+    })
+  }
   return {
+    precompileMeshes() {
+      // The first covered world draw can run even when entry runs out of time before
+      // the per-system warm pass. Game reveals these meshes only for that draw.
+      if (!earlyDraw) return []
+      earlyDraw = false
+      return prepare()
+    },
     async warmCovered(warm) {
       await warm.yieldFrame('Preparing Zorb shields')
-      materials ??= acquireShared()
-      // The morph shell is drawn at every graphics level, and `zorb.morph` can be switched in
-      // play, so its one pipeline (all three looks) is always warmed.
-      const variants = levelNumber(graphicsLevel.value) === 0
-        ? [materials.cheap, materials.cheapBeyond, materials.morph, materials.morphBeyond]
-        : [materials.cheap, materials.cheapBeyond, materials.full, materials.fullBeyond, materials.morph, materials.morphBeyond]
-      const forward = game.camera.getWorldDirection(new THREE.Vector3())
+      const layouts = prepare()
       try {
-        for (const [i, material] of variants.entries()) {
-          const mesh = meshes[i] ??= new THREE.Mesh(materials.geometry, material)
-          mesh.material = material
-          mesh.renderOrder = 2
-          mesh.userData.zorbShield ??= { tint: new THREE.Color(1, 1, 1), alpha: ZORB_REST_ALPHA, contact: 0, contactDir: new THREE.Vector3(0, -1, 0), fold: 0.5, morphLight: 1, morphStyle: 1, morphDetail: 1 }
-          game.camera.getWorldPosition(mesh.position).addScaledVector(forward, 8 + i * 3)
-          game.scene.add(mesh)
-        }
+        for (const mesh of layouts) mesh.visible = true
         warm.draw()
-      } finally { for (const mesh of meshes) mesh.removeFromParent() }
+      } finally {
+        for (const mesh of meshes) { mesh.visible = false; mesh.removeFromParent() }
+      }
     },
     dispose() {
       for (const mesh of meshes) mesh.removeFromParent()
