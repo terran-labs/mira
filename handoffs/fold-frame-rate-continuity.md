@@ -83,15 +83,40 @@ memory for the agent lives in `~/.claude/projects/-Users-aubreyfalconer-dev-vitr
   (`thermalStatus`, `thermalHeadroom(seconds)`, `displayRefreshRate`, `gameMode`, `version`)
   plus a `mira:thermal` window event. Web debugging is on (concept build). Intent extras
   `url`, `rate`, `sustained` for benchmarks. Wasm MIME fixed in `shouldInterceptRequest`.
-- Launcher icon: the app must use the current brand set, `BRAND_SET = 'mira3'` in
-  `src/ui/brand/LogoMark.ts` (`public/brand/mira3-icon-512.png`, maskable variant for the
-  adaptive foreground). The first APK wrongly used the old Syn3h `icon-512.png`; the owner
-  asked for the correct latest logo on 4 December.
+- Launcher icon: generated, not shipped. `tools/android-webview/make-icon.ts` writes an
+  adaptive vector icon (foreground, gradient background, monochrome) from the brand's own paths
+  (`ICON_RINGS`, `ICON_WORLDS`, `ICON_STAR` and `ICON_COLOURS` in `src/ui/brand/wordmarkPath.ts`,
+  brand set `mira3` in `src/ui/brand/LogoMark.ts`). The first APK wrongly used the old Syn3h
+  `icon-512.png`; the owner asked for the correct latest logo on 4 December. Change the mark,
+  rerun the script, rebuild.
 - Thermal-aware governor: `src/core/thermal.ts` (reads the bridge, inert in browsers),
   `src/core/quality.ts` (`noteThermal`, `thermalHoldAt: 2`, `thermalDropAt: 3`, param
   `gfx.thermalGuard` default on; no climbs at status 2, one level down per step at 3 and
   above, pinned levels and level 0 untouched), label in `src/core/diagnosticSystem.ts`, tests
   in `tests/core/thermal-governor.test.ts`. Thresholds are this phone's.
+- Frame-rate cap (4 December, owner's ask): `gfx.frameCap` in `src/core/quality.ts` (30, 60,
+  90, 0 for the display's maximum; `FRAME_CAP_CHOICES`), default 60 on phones and tablets and
+  0 on desktops (`defaultFrameCap`, device class from `src/core/device.ts`), persisted at
+  `mira.graphics.frameCap`. The loop paces to it (`frameCapMs`, `src/core/Game.ts`) and the
+  governor targets it (`paceMs`, `targetMs`): a capped frame is on target, not slow, and
+  headroom is judged against the cap. A select in the Performance panel's level tools and a
+  segmented control in Settings, Graphics (`choicesOf` in `src/ui/inspector/Inspector.ts`).
+  `gfx.cap60` is hidden and feeds the same path; `?frameCap=30` still works. Tests
+  `tests/core/frame-cap.test.ts`.
+- Resolution as the governor's own axis (4 December, owner's ask): `RESOLUTION_LADDER` (2,
+  1.5, 1.25, 1, 0.85, 0.7, 0.6) is one ladder for every level, from the top in force (display,
+  player's render resolution, or the automatic ceiling `gfx.maxPixelRatio`, 1.5 on phones and
+  2 on desktops) down to 0.6. The level's ratio is only where it starts (`startRatio`,
+  `startRung()`); rungs above are boosts earned with headroom (`boosted`), below are the post
+  rung then lower ratios (`easing`). Level drops and climbs keep the ratio found; levels climb
+  only once the axis is at its top. Tests `tests/core/resolution-axis.test.ts`; the older
+  cascade tests hold the ceiling at the level's ratio through `gov()` in
+  `tests/core/quality-cascade.test.ts`. `tests/core/quality.md` has the dated section.
+- Thermal in the performance monitor (4 December, owner's ask): a "Thermal (host)" row in the
+  Performance panel and a "Thermal (host):" line in the Diagnostics report, from
+  `thermalText()` in `src/core/thermal.ts` (status by Android's name and number, forecast
+  headroom where given; "Not reported by this browser" elsewhere). Not charted over time yet;
+  see the opportunities list.
 - Report `docs/research/fold-frame-rate.md` (about 8000 words, sections 1 to 10).
 
 ## Product direction from the owner (4 December, in his words where quoted)
@@ -109,6 +134,178 @@ memory for the agent lives in `~/.claude/projects/-Users-aubreyfalconer-dev-vitr
 - 4 December morning: "Ship all your latest optimizations on our beta channel. Update the new
   android app to use our correct latest logo."
 
+## The owner's questions of 4 December morning, and the positions taken
+
+- **"Mobile by default should probably cap at 60 fps for thermal reasons. Do you agree?"** Yes,
+  as the default. At equal per-frame cost 120 frames a second draws about twice the GPU energy,
+  and this phone reaches its clamp within a minute even at 60 in Chrome; a 60 cap is the right
+  default for heat and battery, with 120 an opt-in or something the governor grants while the
+  thermal status is 0 or 1 and takes back at 2. The shell still earns its place at a 60 cap: the
+  same frame costs 60 per cent of Chrome's GPU time, so at 60 it runs cooler and holds High (62
+  in the shell against 37 in Chrome). Build it as a registry param (phone default 60, desktop
+  uncapped; the `?frameCap=` switch already exists) and a governor lever.
+- **"Our shell is still valuable, especially if it helps with realtime multiplayer audio."** The
+  shell helps voice through control the page cannot have: microphone permission handled by the
+  host (`WebChromeClient.onPermissionRequest`), the audio session in communication mode with
+  the platform's echo cancellation and Bluetooth routing, audio focus, and a foreground service
+  that keeps a call alive when the app is backgrounded. It does not lower WebRTC's own latency:
+  the WebView runs the same Chromium audio stack as Chrome. Unmeasured; a spike item.
+- **"Bloom looks expensive. Should we allow the pixel density to go even lower?"** Bloom is not
+  the expensive one on this phone: 1.2 ms at Medium and 0.6 ms at High (report section 4).
+  Resolution is: the 1.25 to 1.5 pixel-ratio step costs 12 ms and 1.25 itself 2.5 ms over 1.
+  Every level from Minimal to Medium already renders at pixel ratio 1 (one render pixel per CSS
+  pixel, well under the panel's native density), and the governor's resolution rungs go lower
+  within a level (`RESOLUTION_STEPS` in `src/core/quality.ts`). Lower still is possible and
+  cheap to try, but below about 0.75 the image goes soft on a 7.6 inch panel; the better buy is
+  phone High at ratio 1 without clouds, and temporal upscaling (TAAU) to recover sharpness.
+  Built the same day: the axis now reaches 0.6 at every level.
+- **"We should probably allow the auto framerate system to set the pixel ratio by itself, and
+  not link this to quality level, correct?"** Correct, and built (resolution axis above). The
+  level still names a starting ratio so a cold start draws something sensible, but from there
+  the governor owns the scale in both directions. What the level keeps: shading, particles,
+  shadows, the post effects and their tiers, draw distance, bots. One caution for whoever
+  tunes it: with the axis free, "High" on a phone can mean ratio 0.6 after a hot minute; the
+  panel says so (`boosted`/`easing`), and the player's render resolution setting still pins it.
+- **"Would it make sense to have a framerate cap dropdown in the game, defaulting to 60 but
+  adjustable between 30/60/90/max?"** Yes, built (`gfx.frameCap`). Two notes. The default is
+  60 on phones and tablets only; a desktop defaults to Max because its display and cooling can
+  carry it and a 60 cap there would read as a regression on 144 Hz monitors. And 90 is honest
+  only on displays that run at 90 or above; on a 60 Hz panel the loop will wait for vsync and
+  the choice behaves as 60, which the display row in the Performance panel shows.
+
+### Second batch, 4 December midday, answered here for the record
+
+- **"The WebView's page is composited by the app's own HWUI path; in Chrome the page shares the
+  GPU with Chrome's GPU process." Any other WebView wrapper to consider?** On Android every
+  wrapper (Capacitor, Cordova, Tauri mobile, TWA, Flutter's webview plugin, React Native
+  WebView) ends in the same Android System WebView, so none renders differently from the
+  Kotlin shell; they only add a toolchain. The one engine that is not System WebView is
+  GeckoView (Mozilla's, used by Firefox for Android). It is embeddable, uncapped like a WebView,
+  but its WebGPU on Android is not shipped by default as of this writing (verify before
+  spending a day). Nothing else is worth the time; the shell as built is the floor and the
+  ceiling for a web build on Android.
+- **What is "Sustained performance mode"?** `Window.setSustainedPerformanceMode(true)`, an
+  Android 7 API: the device promises a lower but steady clock it can hold indefinitely instead
+  of a boost it will throttle away. Only devices that declare
+  `PowerManager.isSustainedPerformanceModeSupported()` honor it; the Fold8 does not, and the
+  measurement confirmed it does nothing there. On devices that do, it trades peak for
+  steadiness, which is what a game wants. Keep the intent extra; it costs nothing.
+- **Babylon, Bevy, raw wgpu.** Babylon.js is a JavaScript engine running on the same WebGPU in
+  the same WebView; it changes nothing about Chrome's 60 Hz, the WebView's compositor, or the
+  thermal clamp, and would be a renderer rewrite for no frame gain. Bevy is a Rust engine on
+  wgpu (Vulkan on Android, Metal on iOS): a native app, true 120 Hz and ProMotion, the GPU
+  shared with no browser process, and an ECS that would want the game's systems restructured
+  around it. Raw wgpu is the same renderer-level control without Bevy's ECS: Rust (or C++
+  through Dawn), Vulkan/Metal underneath, Rapier's Rust crate reusable without wasm. Both are a
+  full renderer, post chain and platform-audio rewrite; neither reuses the TypeScript
+  renderer. See the rewrite estimates below.
+- **Maximum performance on an iPhone by each path.** Safari or a WKWebView shell: 60 Hz
+  requestAnimationFrame, no public way to 120 (`PreferPageRenderingUpdatesNear60FPSEnabled` is
+  private; App Review would reject it), WebGPU on by default from iOS 26, and WebKit's Metal
+  backend is efficient, so a steady 60 at High is a fair ceiling. Native Metal (wgpu, Bevy, or
+  hand-written): 120 Hz ProMotion with `CADisplayLink.preferredFrameRateRange`, full GPU
+  access, MetalFX temporal upscaling for free sharpness; the ceiling is thermal, as on the
+  Fold. A JavaScriptCore plus Metal hybrid (game logic in JS, rendering native) is the middle:
+  120 Hz drawing with the TypeScript simulation kept, at the cost of a bridge that serializes
+  the scene each frame.
+- **MacBook through the Mac App Store.** WKWebView and Tauri on macOS inherit WebKit's 60 Hz
+  preference. An Electron or CEF app embeds Chromium, is allowed in the Mac App Store (sandboxed
+  Electron apps ship there today), runs at the display's rate (120 Hz on ProMotion MacBooks) and
+  gets Chromium's WebGPU: the same code, a store listing, and the full rate. Steam and a direct
+  notarized download are the other desktop vectors; Windows gets WebView2 (Chromium) in an MSIX
+  for the Microsoft Store. The web build already runs there; a desktop shell is packaging.
+- **Partial or full rewrites and packaging vectors that could make sense.** In order of return
+  for effort: (1) packaging only, no rewrite: the Android shell to the Play Store, an Electron
+  or CEF shell to the Mac App Store, Steam and Windows; a WKWebView shell to the App Store as
+  distribution at 60. (2) Subsystem rewrites inside the web build: the post chain as one
+  pass with fewer bloom mips and TAAU; clouds cheaper or off on phones; audio voices into an
+  AudioWorklet or wasm DSP; physics on a worker. All measurable with the rig, none touching the
+  platform. (3) Renderer swap behind the TypeScript simulation: a native Metal/Vulkan renderer
+  fed by the game's scene state, the hybrid above; 120 Hz on iPhone, but a second renderer to
+  keep in step. (4) Full native (Bevy or wgpu): the most performance and the most code.
+- **How much to rewrite for native ProMotion on iPhone instead of a WebView?** The renderer
+  (`src/fx`, the post chain, the shaders in WGSL would move to MSL or stay WGSL through wgpu),
+  the frame loop and display pacing, the audio engine against AVAudioEngine or AudioUnit, the
+  interface (HTML and CSS have no native equivalent; SwiftUI or an in-engine UI), storage, the
+  room socket (small), and the platform glue. What survives: Rapier (the Rust crate), the game
+  rules and simulation if moved to Rust or kept in JavaScriptCore through the hybrid, the
+  server, the assets and the shaders' logic. Rough size: the hybrid is the renderer and UI
+  (half the client); full native is the whole client. Neither is a week.
+- **"These has rules" and whether we need them at all.** Read as the game declaration and
+  Samsung's game rules (`appCategory="game"`, `game_mode_config.xml`, the Game Mode
+  intervention). Measured: declaring the app a game gave it a less steady clock policy under
+  Samsung's Game Optimizing Service and no frame gain; Game Mode performance did nothing. The
+  declaration buys Play Store category placement and the Game Dashboard overlay, not
+  performance. Position: keep the manifest category for the store and drop the
+  `game_mode_config.xml` interventions, or A/B it with the rig before the store build. Not
+  changed in this merge; the owner's call. If "has rules" meant something else, ask.
+- **Temperature as a trackable metric in the performance monitor for this merge.** Done as a
+  row (Thermal (host): status and headroom) in the panel and the report. Charting it beside
+  frame time over the panel's two-minute window is the next step: `PerformanceHistory` samples
+  would carry `thermal` and `headroom`, and the panel's polyline gets a second series. Half a
+  day; listed under opportunities.
+
+## Further optimization opportunities, called out
+
+Everything below is unbuilt unless a line says otherwise. Each has a measurement to take first.
+
+**GPU (the frame on phones is GPU-bound; report sections 4 and 5).**
+- Phone-class High: pixel ratio 1 and no volumetric clouds on phones; near 60 in Chrome and
+  near 120 in the shell by the night's numbers. The resolution axis now does the ratio part by
+  itself; the clouds want a level rule or a device-class rule.
+- Temporal upscaling (TAAU) so the axis can sit at 0.7 to 0.85 without going soft; the post
+  chain already has a temporal pass at Ultra to build on.
+- One scene pass: fold the separate post passes into fewer render targets; fewer bloom mips on
+  phones (bloom is 0.6 to 1.2 ms, so this is tidiness, not the frame).
+- `rg11b10ufloat` or `rgb10a2` intermediate targets instead of `rgba16float` where WebGPU
+  allows: half the bandwidth on a bandwidth-bound mobile GPU.
+- Ambient occlusion (9.1 ms) and contact shadows (5.5 ms) at Ultra: half-resolution AO with a
+  bilateral upsample, or a cheaper contact shadow.
+- Shadow map resolution by device class; shadows at 1 are already Medium's floor.
+- Measure first: GPU pass times from the frame profiler (`FrameProfiler.gpuPasses`) on the
+  Fold at sustained clocks, per level, with the rig.
+
+**CPU and threads.**
+- The 19-bot scale test (owner's ask) decides whether Rapier moves to a worker: 1.3 ms alone,
+  2.1 to 2.7 with four bots; linear growth would put 19 near 6 ms, which a worker hides.
+- Audio voice synthesis per vehicle grows with the fleet; the same test measures the audio
+  thread.
+- Interface: 1.4 ms at High after the night's work; the remaining cost is nameplates and the
+  minimap when many vehicles move. Batching nameplates into one canvas is the next step.
+
+**Audio (report section 6, proposals 3 to 8).**
+- 32 kHz is shipped. Still open: fewer simultaneous engine voices by distance, a shared
+  reverb bus instead of per-voice convolvers, wasm DSP for the engine synth, control-rate
+  everything (kRate is shipped for filters and oscillators), pausing voices for vehicles out of
+  earshot, and an AudioWorklet for the mixer so the main thread never touches audio.
+- Multiplayer voice through the shell: microphone permission from the host, communication
+  audio session with platform echo cancellation, Bluetooth routing, a foreground service for
+  calls in the background. Unmeasured.
+
+**Network.**
+- Interpolation of 19 remote vehicles and the snapshot rate at that count (the scale test).
+- The room cap is 12 vehicles (`ops/STATE.md`); lifting it is a server and design question
+  before a performance one.
+
+**Lobby (owner's ask; nothing measured yet).**
+- Profile `src/ui/Starfield.ts` (nebula and stars), the wordmark, glass CSS, twins and
+  overflow rooms on the Fold at sustained clocks. Then wire the lobby to the quality levels
+  and let the governor and the thermal guard run there.
+
+**Shell and platform.**
+- Store-ready build: release signing, web debugging off, trim the 52 MB of bundled assets, Play
+  listing, the thin shell that fetches a pinned build with the bundled one as the fallback.
+- Decide the game declaration (above): keep the category, drop or A/B the Game Mode
+  interventions.
+- The cap grants: let the governor lift the cap to the display's rate while thermal status is
+  0 or 1 and return to 60 at 2, on phones that chose Max. Today the cap is the player's alone.
+- Desktop shells (Electron or CEF) for the Mac App Store and Steam: packaging only.
+
+**Performance monitor.**
+- Chart thermal status and headroom over time next to frame time (see the last answer above).
+- Show the frame cap and the axis position (boost or ease) as one line in the HUD; the panel
+  has them, the HUD overlay has only the rung.
+
 ## Open work, in the owner's order where he gave one
 
 1. **The lobby is slow on the Fold and needs to be fully optimized** (owner, 4 December
@@ -119,8 +316,8 @@ memory for the agent lives in `~/.claude/projects/-Users-aubreyfalconer-dev-vitr
    addition to every other optimization. Today the governor and `gfx` levels act on the planet
    render; the lobby draws at one quality regardless. Wire the lobby's effects to the same
    levels and let the governor (including the thermal guard) run there.
-2. Land `perf/fold-frame-rate` on main and ship it as a beta (in progress when this thread
-   closed; see the end of the file).
+2. Land `perf/fold-frame-rate` on main and ship it as a beta (see the release state at the end
+   of the file).
 3. Phone-class High preset: pixel ratio 1 and no volumetric clouds on phones, then the
    governor from there (report section 5). Device class before the governor.
 4. The store-ready app: release signing, web debugging off, trim the 52 MB of bundled assets

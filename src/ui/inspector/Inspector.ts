@@ -148,6 +148,8 @@ interface RowChoices {
 /** "Mode (0 tag, 1 hill)" or "Glass: 0 Clear, 1 Frosted" gives a name and named choices. */
 export function choicesOf(def: PropertyDef): { name: string; options: { value: number; label: string; glyph?: string }[] } | null {
   if (def.id === 'game.mode') return { name: 'Mode', options: modeChoices }
+  // The frame-rate cap: 30, 60, 90 or the display's maximum (0), as the owner asked on 4 December 2026.
+  if (def.id === 'gfx.frameCap') return { name: 'Frame rate cap', options: [{ value: 30, label: '30' }, { value: 60, label: '60' }, { value: 90, label: '90' }, { value: 0, label: 'Max' }] }
   if (typeof def.default !== 'number' || def.min === undefined || def.max === undefined || def.step !== 1) return null
   const found = [...def.label.matchAll(/(\d+)\s+([A-Za-z][A-Za-z ]*?)(?=\s*(?:,|\)|$|\d+\s))/g)].map(m => ({ value: Number(m[1]), label: m[2].trim() }))
   const lo = Math.min(def.min, def.max), hi = Math.max(def.min, def.max)

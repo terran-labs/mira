@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import '../../src/fx/params'
 import '../../src/fx/post/params'
-import { GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, PRESET_IDS, QualityController, RUNG_TIMING, STATE_KEY, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, type QualityLevel, type QualityState } from '../../src/core/quality'
+import { GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, QualityController, RUNG_TIMING, STATE_KEY, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, type QualityLevel, type QualityState } from '../../src/core/quality'
 import { postBloom, postClouds, postFlare, postMotionBlur } from '../../src/fx/post/params'
 
 const VSYNC = 1000 / 60
@@ -27,7 +27,7 @@ async function boot(device: Device = {}) {
 }
 /** Feed play frames for `ms` of simulated time. */
 function play(c: QualityController, ms: number, frameMs = VSYNC, judge = true) { for (let t = 0; t < ms; t += frameMs) c.frame(metrics(frameMs), judge) }
-afterEach(() => { vi.unstubAllGlobals(); params.set('gfx.auto', true); params.set('gfx.cap60', false); params.set('gfx.quality', 4); for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) params.set(id, def.default) } })
+afterEach(() => { vi.unstubAllGlobals(); params.set('gfx.auto', true); params.set('gfx.cap60', false); params.set('gfx.frameCap', 0); params.set('gfx.maxPixelRatio', 2); params.set('gfx.quality', 4); for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) params.set(id, def.default) } })
 
 describe('level presets', () => {
   it('names six levels and gives each a complete preset of the registered parameters', () => {
@@ -228,7 +228,8 @@ describe('levels, fine-tuning and the governor', () => {
     c.dispose()
   })
   it('takes a level climb at a covered moment and records what it built', async () => {
-    const { c } = await boot({ adapter: 'available' })
+    // The automatic ceiling held to High's own ratio: no resolution to earn first, the level climb is the first move.
+    const { c } = await boot({ adapter: 'available', local: store({ [MAX_RATIO_KEY]: String(LEVELS[3].pixelRatio) }) })
     play(c, GOVERNOR.warmupMs + RUNG_TIMING.level.climbMs * GOVERNOR.calibrationFactor + 2500)
     expect(c.getQualityState().level).toBe(3); expect(c.governor.pendingLevel).toBe(4)
     c.frame(metrics(VSYNC), false)
@@ -271,23 +272,24 @@ describe('levels, fine-tuning and the governor', () => {
 
     const warmLabels: string[] = []
     let finishWarm: (() => void) | null = null
-    c.needsPostWarm = (shed?: number) => shed === 0 || c.governor.rung > 0
+    c.needsPostWarm = (shed?: number) => shed === 0 || c.governor.easing
     c.preparePostChange = (label, apply) => { warmLabels.push(label); finishWarm = apply }
 
+    const start = c.governor.startRung()
     params.set('post.ao', 1)
     expect(warmLabels).toEqual(['Updating post effects'])
-    expect(c.getQualityState().rung).toBe(1)
+    expect(c.getQualityState().rung).toBe(start + 1)
     finishWarm!()
-    expect(c.getQualityState().rung).toBe(0)
+    expect(c.getQualityState().rung).toBe(start)
 
     play(c, 13000, 40)
     expect(['post', 'resolution']).toContain(c.getQualityState().easing)
-    expect(c.getQualityState().rung).toBeGreaterThan(0)
+    expect(c.getQualityState().rung).toBeGreaterThan(start)
     c.setAuto(false)
     expect(warmLabels).toHaveLength(2)
-    expect(c.getQualityState().rung).toBeGreaterThan(0)
+    expect(c.getQualityState().rung).toBeGreaterThan(start)
     finishWarm!()
-    expect(c.getQualityState()).toMatchObject({ auto: false, rung: 0 })
+    expect(c.getQualityState()).toMatchObject({ auto: false, rung: start })
     c.dispose()
   })
 

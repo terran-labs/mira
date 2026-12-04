@@ -47,6 +47,6 @@ describe('quality relief without overriding a pinned choice', () => {
   it('leaves Auto-off levels and resolution untouched', () => {
     const g = new QualityGovernor({ level: 4, auto: false, devicePixelRatio: 2 })
     for (let t = 0; t < 120000; t += 50) expect(g.sample(50)).toBeNull()
-    expect(g.level).toBe(4); expect(g.rung).toBe(0)
+    expect(g.level).toBe(4); expect(g.rung).toBe(g.startRung())
   })
 })

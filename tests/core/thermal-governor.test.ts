@@ -2,7 +2,7 @@
 // climbs; a severe status drops a level at once, one per step, and a hand-pinned level is never
 // moved. Recovery is left to the frame-time rules once the status falls below the hold, so the
 // usual climb waits are the hysteresis. Thresholds come from GOVERNOR.
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { GOVERNOR, QualityGovernor, type QualityLevel } from '../../src/core/quality'
 
 const at = (level: QualityLevel, pinned = false) => new QualityGovernor({ level, auto: true, levelPinned: pinned, devicePixelRatio: 1, resolution: 1 })
@@ -38,4 +38,15 @@ it('never moves a hand-pinned level, a level 0, or a governor with automation of
   const off = at(3); off.setAuto(false)
   expect(off.noteThermal(GOVERNOR.thermalDropAt + 2)).toBeNull()
   expect(off.level).toBe(3)
+})
+
+describe('the thermal line in the panel and the report (4 December 2026)', () => {
+  it('names the status, carries the headroom, and says so plainly where no host reports one', async () => {
+    const { thermalText, THERMAL_NAMES } = await import('../../src/core/thermal')
+    expect(THERMAL_NAMES).toHaveLength(7)
+    expect(thermalText(null)).toBe('Not reported by this browser')
+    expect(thermalText(2, NaN)).toBe('moderate (2)')
+    expect(thermalText(3, 1.12)).toBe('severe (3), headroom 1.12')
+    expect(thermalText(9, 0.5)).toBe('shutdown (9), headroom 0.50')
+  })
 })

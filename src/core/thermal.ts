@@ -31,6 +31,17 @@ export function thermalHeadroom(forecastSeconds = 10): number {
   if (!native?.thermalHeadroom) return NaN
   try { return Number(native.thermalHeadroom(forecastSeconds)) } catch { return NaN }
 }
+/** Android's names for the scale, by status. */
+export const THERMAL_NAMES = ['none', 'light', 'moderate', 'severe', 'critical', 'emergency', 'shutdown'] as const
+/**
+ * One line for the Performance panel and the diagnostics report: the status by name and
+ * number, the forecast headroom where the host gives one. "Not reported" in a plain browser.
+ */
+export function thermalText(status = thermalStatus(), headroom = status === null ? NaN : thermalHeadroom()): string {
+  if (status === null) return 'Not reported by this browser'
+  const name = THERMAL_NAMES[Math.min(THERMAL_NAMES.length - 1, Math.max(0, Math.round(status)))]
+  return `${name} (${status})${Number.isFinite(headroom) ? `, headroom ${headroom.toFixed(2)}` : ''}`
+}
 /** Listen for status changes. Fires once with the current status if one is known. Returns the unsubscribe. */
 export function onThermal(listener: (status: number) => void): () => void {
   if (typeof window === 'undefined') return () => {}

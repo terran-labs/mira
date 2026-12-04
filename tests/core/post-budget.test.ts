@@ -13,8 +13,11 @@ describe('post effects as the first rung inside a level', () => {
     for (const level of [1, 2, 3, 4, 5] as const) {
       const ladder = buildLadder(level, 2, true), plain = buildLadder(level, 2)
       expect(ladder.length).toBe(plain.length + 1)
-      expect(ladder[0].post).toBe(1)
-      expect(ladder[1]).toEqual({ ...ladder[0], kind: 'post', post: 0 })
+      // Every rung down to the level's start keeps the post budget; the rung below it fades only that.
+      const start = ladder.findIndex(rung => rung.kind === 'base')
+      expect(start).toBeGreaterThanOrEqual(0)
+      expect(ladder.slice(0, start + 1).every(rung => rung.post === 1)).toBe(true)
+      expect(ladder[start + 1]).toEqual({ ...ladder[start], kind: 'post', post: 0 })
     }
   })
   it('fades post effects before resolution under sustained slow frames, and keeps values when the chain stops', () => {
@@ -28,7 +31,7 @@ describe('post effects as the first rung inside a level', () => {
     expect(g.settings.pixelRatio).toBe(full.pixelRatio); expect(g.settings.shadows).toBe(full.shadows)
     // The chain turns itself off: the ladder loses the rung and nothing else moves.
     g.setPostActive(false)
-    expect(g.settings.pixelRatio).toBe(full.pixelRatio); expect(g.settings.post).toBe(0); expect(g.rung).toBe(0)
+    expect(g.settings.pixelRatio).toBe(full.pixelRatio); expect(g.settings.post).toBe(0); expect(g.rung).toBe(g.startRung())
     expect(g.setPostActive(false)).toBeNull()
   })
 })

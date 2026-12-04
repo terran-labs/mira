@@ -5,7 +5,7 @@
  */
 import { afterEach, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
-import { LEVELS, QualityController, QualityGovernor, RENDER_RESOLUTION, RESOLUTION_KEY, RESOLUTION_STEPS, buildLadder, renderResolution, type QualityLevel } from '../../src/core/quality'
+import { LEVELS, QualityController, QualityGovernor, RENDER_RESOLUTION, RESOLUTION_KEY, RESOLUTION_LADDER, buildLadder, maxPixelRatio, renderResolution, type QualityLevel } from '../../src/core/quality'
 
 const LEVEL_LIST = [0, 1, 2, 3, 4, 5] as QualityLevel[]
 const DPRS = [0.75, 1, 1.25, 1.5, 2, 3]
@@ -22,15 +22,17 @@ it('never draws above the player\'s choice or the display\'s own pixel ratio, on
   }
 })
 
-it('keeps today\'s ladder exactly at Auto', () => {
+it('keeps the automatic ladder at Auto: the axis below the display or the automatic ceiling, the level starting at its own ratio', () => {
   for (const level of LEVEL_LIST) for (const dpr of DPRS) for (const post of [false, true]) {
     const auto = buildLadder(level, dpr, post, null)
     expect(auto).toEqual(buildLadder(level, dpr, post))
-    // Today's rule, written out: the level's budget capped by the display, then the resolution steps.
-    const top = Math.min(dpr, LEVELS[level].pixelRatio)
+    // The rule, written out (4 December 2026): the axis runs from the display (or the automatic ceiling) down
+    // the shared ladder of ratios; the level's own ratio is where it starts, and the rung above the start is a boost.
+    const top = Math.min(dpr, Number(maxPixelRatio.value)), start = Math.min(top, LEVELS[level].pixelRatio)
     expect(auto[0].pixelRatio).toBe(top)
-    const resolution = auto.filter(rung => rung.kind === 'resolution').map(rung => rung.pixelRatio)
-    expect(resolution).toEqual(RESOLUTION_STEPS.map(step => Math.round(top * step * 100) / 100))
+    expect(auto.find(rung => rung.kind === 'base')!.pixelRatio).toBe(start)
+    const ratios = [...new Set(auto.map(rung => rung.pixelRatio))]
+    expect(ratios).toEqual([...new Set([top, start, ...RESOLUTION_LADDER.filter(step => step < top)])].sort((a, b) => b - a))
   }
 })
 
