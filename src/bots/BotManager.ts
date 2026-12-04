@@ -613,7 +613,6 @@ export class BotManager implements System {
       this.effects.set(bot, attachVehicleEffects(this.game, this.terrain, bot, { local: false }))
       for (const controller of this.brains) controller.setPeers(this.bots)
       if (this.effect) {
-        this.terrain.arriveAtPad?.(place.position.x, place.position.z)
         void this.effect.begin(bot, { at: place.position, heading: place.heading, stack: place.stacked, spill: place.spill })
       } else if (place.spill) {
         bot.body.setLinvel(place.spill, true)
