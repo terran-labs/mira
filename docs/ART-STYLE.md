@@ -10,6 +10,8 @@ Last reviewed: 2026-12-04. This is a living document (`AGENTS.md`, Living docume
 
 Mira is a procedural, grounded, photorealistic-leaning sci-fi exploration world. Never build coarse low-poly geometric blobs or flat-faceted natural terrain objects. Everything must be procedurally generated in code (geometry and Three.js TSL node shaders), customizable via parameters where helpful, and visually cohesive across WebGPU and WebGL 2.
 
+Summit lakes need gently sloping shores a buggy can climb and shallow outlets through the rim. Shape mountain crests as broad ridges that read smoothly at the resolution of the heightfield. Keep each planet's silhouette distinct. Owner direction, 4 December 2026, issue #280.
+
 ## 2. Sci-Fi Monoliths, Structures, and Ramps
 
 - **Intentional sharp angles:** Constructed alien/sci-fi monoliths (`monumentShapes.ts`), launch ramps and bridges (`architectureShapes.ts`), pads (`MaterializationPad.ts`), and starship/gate wrecks (`sunkenStructures.ts`) intentionally wear sharp bevelled geometry, dark basalt or obsidian plating, machined joints, and restrained glowing accent inlays.

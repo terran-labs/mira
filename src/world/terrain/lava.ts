@@ -440,7 +440,10 @@ export const lavaPass: TerrainPass = {
         let target: number
         if (plan.overflow && Math.hypot(p.x - v.x, p.z - v.z) < ringR + 24) {
           // The spillway bed descends gently from the lake through the rim.
-          target = lake.surface - RIVER_LAVA_DEPTH - pi * 0.05
+          const fall = data.settings.macroShapes && data.settings.kind !== KIND_VOLCANIC
+            ? Math.min(0.45, pi * 0.05)
+            : pi * 0.05
+          target = lake.surface - RIVER_LAVA_DEPTH - fall
         } else {
           // Toward a road the channel shallows, so the water arrives level with the road and
           // crosses it as a ford instead of in a trench.
