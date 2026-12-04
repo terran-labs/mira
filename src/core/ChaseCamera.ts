@@ -240,11 +240,12 @@ export class ChaseCamera implements System {
     // Touch aiming (src/ui/TouchControls.ts): finger travel in CSS px, treated as mouse travel.
     listen(window, 'mira:look', ((event: CustomEvent<{ dx: number; dy: number }>) => this.look(event.detail.dx, event.detail.dy)) as EventListener)
     // Touch pinch in the orbit camera (src/ui/tagStick.ts AimTouches): wheel pixels, positive out.
-    listen(window, 'mira:zoom', ((event: CustomEvent<{ deltaY: number }>) => { if (!this.game.input.suspended) this.zoom(event.detail.deltaY, 0) }) as EventListener)
+    listen(window, 'mira:zoom', ((event: CustomEvent<{ deltaY: number }>) => { if (!this.game.input.suspended) this.zoom(event.detail.deltaY, 0, 'pinch') }) as EventListener)
     listen(game.canvas, 'wheel', ((event: WheelEvent) => {
       if (this.game.input.suspended) return
       event.preventDefault()
-      this.zoom(event.deltaY, event.deltaMode)
+      // Browsers deliver a trackpad pinch as a Ctrl-wheel event.
+      this.zoom(event.deltaY, event.deltaMode, event.ctrlKey ? 'pinch' : 'wheel')
     }) as EventListener, { passive: false })
   }
 
@@ -261,10 +262,11 @@ export class ChaseCamera implements System {
    * units and parameter ranges. The chase and orbit distance stops at the vehicle's limits
    * (zoomLimits) and is remembered for the session.
    */
-  zoom(deltaY: number, deltaMode = 0): void {
+  zoom(deltaY: number, deltaMode = 0, source: 'wheel' | 'pinch' = 'wheel'): void {
     const mode = Math.round(camMode.value)
     const param = this.scopeHeld ? camScope : mode === 1 ? camRideFov : mode === 4 ? camRoamSpeed : camDistance
-    const step = this.scopeHeld ? -0.25 : param === camRoamSpeed ? 1 : param === camRideFov ? 4 : camZoomSpeed.value
+    const scopeStep = source === 'pinch' ? -0.25 : 0.25
+    const step = this.scopeHeld ? scopeStep : param === camRoamSpeed ? 1 : param === camRideFov ? 4 : camZoomSpeed.value
     let next = param.value + cameraWheelNotches(deltaY, deltaMode) * step
     if (param === camDistance) {
       const [near, far] = zoomLimits(this.vehicle?.kind)

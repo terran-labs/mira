@@ -158,8 +158,8 @@ export function unlitShadeNode(): N {
 
 /*
  * Fire. One temperature ramp and one flame shape serve every flame in the game: the tongues
- * over open lava (fx/LavaAmbient.ts), the vents (fx/Emitters.ts) and the fire a vehicle raises
- * where it touches lava (effects/index.ts), so they read as one material. Issue 160: the owner
+ * over open lava (fx/LavaAmbient.ts), the vents (fx/Emitters.ts) and the gas and flecks a vehicle
+ * raises where it touches lava (effects/index.ts, fx/contactWisp.ts), so they read as one material. Issue 160: the owner
  * called the earlier flames, plain cones and discs in one flat orange, unacceptably poor.
  *
  * A flame is drawn as light plus a little cover (see `fireBlend`): the light is added, and the
@@ -268,26 +268,6 @@ export function uprightQuad(base: N, width: N, height: N, lean: N): N {
   const up = positionGeometry.y
   const xz = base.xz.add(across.mul(positionGeometry.x.mul(width))).add(lean.mul(up.mul(up)))
   return vec3(xz.x, base.y.add(up.mul(height)), xz.y)
-}
-
-/**
- * A puff of flame as a camera facing particle: the fire a vehicle raises in lava. Born yellow
- * white and round, it stretches upward, tears from the top and cools through orange to crimson
- * over its life, so a stream of them reads as licking fire with no two alike.
- */
-export const fireSprite: Sprite = (p, seed, age, octaves, life = float(0)) => {
-  const up = p.y.mul(.5).add(.5), flow = age.mul(2.6)
-  const big = fireNoise(vec2(p.x.mul(1.4).add(seed.x.mul(37)), p.y.mul(1.2).sub(flow).add(seed.y.mul(11))))
-  const mid = fireNoise(vec2(p.x.mul(3.3).add(seed.y.mul(23)), p.y.mul(2.9).sub(flow.mul(1.7))))
-  const fine = octaves > 1 ? fireNoise(vec2(p.x.mul(6.9).add(seed.x.mul(13)), p.y.mul(5.8).sub(flow.mul(2.5)))) : mid
-  const x = p.x.add(big.sub(.5).mul(1.1).add(mid.sub(.5).mul(.4)).mul(up))
-  // Narrow toward the top, with the hot centre below the middle: a teardrop, not a ball.
-  const r = vec2(x.mul(mix(float(.95), float(1.8), up)), p.y.add(.2).mul(.95)).length()
-  // It burns away from the top down and from the outside in as it ages, and never just fades.
-  const tear = mid.mul(.7).add(fine.mul(.5)).mul(life.mul(1.25).add(up.mul(.6)).add(.12))
-  const heat = float(1).sub(r).mul(1.85).sub(tear).clamp(0, 1)
-  const shape = { heat: heat.pow(1.4).mul(mix(float(1.15), float(.34), life.pow(.8))).clamp(0, 1), cover: smoothstep(.02, .22, heat) }
-  return fireOutput(shape, float(1), fireBody())
 }
 
 /**

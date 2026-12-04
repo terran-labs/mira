@@ -75,9 +75,11 @@ describe('proportional camera zoom', () => {
     state.scopeHeld = true
     params.set('camera.scope', 3)
     chase.zoom(100)
-    expect(params.get('camera.scope')!.value).toBeCloseTo(2.75)
+    expect(params.get('camera.scope')!.value).toBeCloseTo(3.25)
     chase.zoom(-50)
-    expect(params.get('camera.scope')!.value).toBeCloseTo(2.875)
+    expect(params.get('camera.scope')!.value).toBeCloseTo(3.125)
+    chase.zoom(-50, 0, 'pinch')
+    expect(params.get('camera.scope')!.value).toBeCloseTo(3.25)
     state.scopeHeld = false
     params.set('camera.mode', 4); params.set('camera.roamSpeed', 2)
     chase.zoom(25)

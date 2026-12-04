@@ -77,15 +77,15 @@ export function fillDayLengthRow(row: HTMLElement, id: string): () => void {
 
   const setting = () => Number(params.get(id)?.value ?? ORBIT_DEFAULT)
   const orbitDay = () => planetDayLength(currentPlanet().id)
-  const write = (value: number) => params.set(id, value, 'local')
+  const write = (value: number) => params.set(id, value === ORBIT_DEFAULT ? orbitDay() : value, 'local')
   const sync = () => {
     const value = setting(), day = effectiveDayLength(value), orbit = orbitDay(), planet = currentPlanet().label
     if (document.activeElement !== input) input.value = String(dayToPosition(day))
     input.setAttribute('aria-valuetext', showDay(day))
     if (!number.hidden) { number.textContent = showDay(day); number.setAttribute('aria-label', `Day length: ${showDay(day)}, edit`) }
-    const following = value < 0
+    const following = value === orbit
     row.classList.toggle('is-orbit', following)
-    text.textContent = following ? `Orbit default for ${planet}` : `Set by host · ${planet}'s orbit gives ${showDay(orbit)}`
+    text.textContent = value < 0 ? `Original room clock · ${planet}` : following ? `Planet default for ${planet}` : `Set by host · planet default ${showDay(orbit)}`
   }
   input.addEventListener('input', () => write(positionToSetting(Number(input.value), orbitDay())))
   input.addEventListener('change', () => { input.blur(); sync() })

@@ -30,6 +30,7 @@ import { ViewFit } from './viewFit'
 import { drawFrame, gpuDeadlineMs, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
+import { FrameProfiler, Phase } from './frameProfiler'
 import { QualityController, fpsCap60, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
@@ -131,6 +132,7 @@ export class Game {
   private readonly pipelineCounter = new PipelineCounter()
   readonly performance: FrameMetrics = { fps: 0, frameMs: 0, physicsMs: 0, drawCalls: 0, triangles: 0, firstFrameMs: null }
 
+  readonly profiler = new FrameProfiler()
   private readonly systems: System[] = []
   private accumulator = 0
   private last = 0
@@ -299,6 +301,7 @@ export class Game {
 
   /** Insert before an existing system, or append if the anchor is absent. */
   add<T extends System>(system: T, before?: System | string): T {
+    this.profiler.register(system, before)
     const at = before && typeof before !== 'string' ? this.systems.indexOf(before) : -1
     if (at < 0) this.systems.push(system)
     else this.systems.splice(at, 0, system)
@@ -462,15 +465,21 @@ export class Game {
 
     this.input.poll()
 
+    const profile = this.profiler.meter || this.profiler.panel ? this.profiler : null
+    profile?.begin()
     const physicsStart = performance.now()
     this.accumulator += frameDt
     let steps = 0
     while (this.accumulator >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
-      for (const s of this.systems) s.fixedUpdate?.(FIXED_DT)
+      if (profile) profile.run(this.systems, 'fixedUpdate', FIXED_DT)
+      else for (const s of this.systems) s.fixedUpdate?.(FIXED_DT)
       const physicsStep = longFrames.start()
+      const stepStart = profile ? performance.now() : 0
       this.world.step()
+      if (profile) profile.add(Phase.Physics, performance.now() - stepStart)
       longFrames.end('Physics step', physicsStep)
-      for (const s of this.systems) s.postPhysics?.(FIXED_DT)
+      if (profile) profile.run(this.systems, 'postPhysics', FIXED_DT)
+      else for (const s of this.systems) s.postPhysics?.(FIXED_DT)
       this.accumulator -= FIXED_DT
       this.time += FIXED_DT
       this.tick++
@@ -482,7 +491,8 @@ export class Game {
     this.performance.physicsMs = performance.now() - physicsStart
     const alpha = this.accumulator / FIXED_DT
     const updateStart = performance.now()
-    for (const s of this.systems) s.update?.(frameDt, alpha)
+    if (profile) profile.run(this.systems, 'update', frameDt, alpha)
+    else for (const s of this.systems) s.update?.(frameDt, alpha)
     const renderStart = performance.now()
     // Startup needs real world draws. Once ready, the opaque galaxy can run the
     // simulation without linking newly arrived vehicles in an invisible world draw.
@@ -513,7 +523,15 @@ export class Game {
       for (const system of this.systems) system.prepareWorldDraw?.()
       const probing = view === 'playing' ? this.frameProbe : null
       probing?.beforeDraw()
-      drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+      if (profile) {
+        const gpu = profile.startGpu(this.renderer, now)
+        const submit = performance.now()
+        try { drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs) }
+        finally {
+          profile.add(Phase.Render, performance.now() - submit)
+          if (gpu) profile.finishGpu(this.renderer)
+        }
+      } else drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
       probing?.afterDraw()
       if (flashSwitches.presentHold) {
         const queue = (this.renderer.backend as { device?: GPUDevice }).device?.queue

@@ -732,7 +732,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
     push = push.add(d.div(len.max(0.05)).mul(w))
   }
   // Wheels and treads: the track map holds how bent the ground is here and which way it was
-  // pushed. Eased with a smoothstep, so a plant lies still in the track, rises gently and
+  // pushed, which is away from the vehicle that pressed it (swish.ts). Eased with a smoothstep, so a plant lies still in the track, rises gently and
   // settles into the wind without overshoot. No shiver: only the wash flutters. Faded out
   // toward the map's edge, where it would otherwise repeat. A plant in the track is laid
   // over: turned about its foot toward the push, by up to LAY radians at full strength, so

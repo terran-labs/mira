@@ -12,7 +12,7 @@
  * Data shape (`data.roads`):
  *
  *   interface Road {
- *     kind: 'volcano' | 'rim' | 'plain' | 'hill'
+ *     kind: 'volcano' | 'rim' | 'plain' | 'hill' | 'ramp'
  *     closed: boolean        // ring roads: the last point connects back to the first
  *     width: number          // paved width in metres (ROAD_WIDTH)
  *     points: RoadPoint[]    // centreline about 4 m apart; y is the road surface height
@@ -39,7 +39,7 @@ export interface RoadPoint {
   z: number
 }
 
-export type RoadKind = 'volcano' | 'rim' | 'plain' | 'hill'
+export type RoadKind = 'volcano' | 'rim' | 'plain' | 'hill' | 'ramp'
 
 /** A stretch of road under shallow water where a river crosses it. */
 export interface RoadFord {

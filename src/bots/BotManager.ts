@@ -352,7 +352,7 @@ export class BotManager implements System {
     nextBrain.remote = this.remote
     nextBrain.setTargets(this.targets)
     this.bots[index] = nextBot; this.brains[index] = nextBrain
-    this.game.add(nextBrain); this.game.add(nextBot)
+    this.game.add(nextBrain, 'Bot brain'); this.game.add(nextBot)
     this.effects.set(nextBot, attachVehicleEffects(this.game, this.terrain, nextBot, { local: false }))
     for (const controller of this.brains) controller.setPeers(this.bots)
     void this.effect?.begin(nextBot, {
@@ -609,11 +609,10 @@ export class BotManager implements System {
       brain.remote = this.remote
       brain.setTargets(this.targets)
       // Register brain first so its input reaches the vehicle in the same physics step.
-      this.game.add(brain); this.game.add(bot); this.brains.push(brain); this.bots.push(bot)
+      this.game.add(brain, 'Bot brain'); this.game.add(bot); this.brains.push(brain); this.bots.push(bot)
       this.effects.set(bot, attachVehicleEffects(this.game, this.terrain, bot, { local: false }))
       for (const controller of this.brains) controller.setPeers(this.bots)
       if (this.effect) {
-        this.terrain.arriveAtPad?.(place.position.x, place.position.z)
         void this.effect.begin(bot, { at: place.position, heading: place.heading, stack: place.stacked, spill: place.spill })
       } else if (place.spill) {
         bot.body.setLinvel(place.spill, true)

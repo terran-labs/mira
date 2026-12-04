@@ -8,6 +8,7 @@ import { mkdir } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { chromium, webkit } from 'playwright-core'
 import { serverUrl } from './lib/server.mjs'
+import { holdGalaxyAt } from './lib/galaxyClock.mjs'
 import { settledLobby, waitForState } from './stateWait.mjs'
 const origin = serverUrl('saved-worlds').replace(/\/$/, '')
 const room = 'saved-worlds-authority'
@@ -43,6 +44,7 @@ try {
     // Restore the entry URL before reloading. The idle lobby intentionally cleans its address.
     await page.evaluate(url => history.replaceState(history.state, '', url), entry.href)
     await page.reload(); await readyPage(page)
+    await holdGalaxyAt(page)
     await page.waitForFunction(() => [...document.querySelectorAll('.saved-world-moon')].some(button => !button.hidden))
     // The settled lobby (the opening skipped), as a player sees it, for the screenshot.
     await settledLobby(page)
@@ -132,6 +134,7 @@ try {
       const guest = await safari.newPage({ viewport: { width: 390, height: 844 } })
       guest.on('pageerror', error => errors.push(error.message))
       await guest.goto(entry.href); await readyPage(guest)
+      await holdGalaxyAt(guest)
       await guest.evaluate(() => {
         const { shell, params } = window.mira
         shell.stopAttract(); params.set('terrain.look', 2); params.set('world.seed', 999)
@@ -177,6 +180,7 @@ try {
       params.applySnapshot = () => { window.__restoreAttempted = true; throw new Error('Saved restore test failure') }
     })
     // Back in the lobby: a tap during its return flight is ignored, so wait for it to settle.
+    await holdGalaxyAt(page)
     await settledLobby(page)
     const moon = await page.locator('.saved-world-moon').boundingBox()
     const [beforeRestore] = await visibleToast(page)
