@@ -9,8 +9,8 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  attribute, cameraViewMatrix, cos, cross, float, floor, max, min, mx_noise_float, normalize, positionLocal, renderGroup,
-  sin, smoothstep, time, uniform, vec2, vec3, vec4,
+  attribute, cameraViewMatrix, cos, cross, dot, float, floor, fract, max, min, mx_noise_float, normalize, positionLocal, renderGroup,
+  screenCoordinate, select, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
@@ -40,6 +40,14 @@ export const waterFrondBend = defineParam({
  */
 export const waterKelpDetail = defineParam({
   id: 'water.kelpDetail', label: 'Kelp drawn in full detail within, metres', group: 'Water', scope: 'client', default: 36, min: 0, max: 120, step: 2,
+})
+/**
+ * Metres over which a kelp plant changes form, beyond water.kelpDetail: across them it is
+ * drawn in both forms, each through a share of a fine screen pattern, so it fills out
+ * gradually as the camera nears and never at a line. 0 changes form at once.
+ */
+export const waterKelpFade = defineParam({
+  id: 'water.kelpFade', label: 'Kelp changes form over, metres', group: 'Water', scope: 'client', default: 6, min: 0, max: 20, step: 1,
 })
 
 const PATCHES = 8
@@ -1460,12 +1468,14 @@ export class SeabedLife implements System {
       waveTravel: number,
       roughness: number,
       glow: (p: FloraGlowParts) => N,
+      /** Kelp only: let a plant be drawn through a share of a screen pattern while it changes form. */
+      fades = false,
     ) => {
       const mat = new THREE.MeshStandardNodeMaterial({
         vertexColors: false, roughness, metalness: 0.04, side: THREE.DoubleSide,
       })
       const fOrig = attribute('floraOrigin', 'vec4') // x, y, z, height
-      const fSpin = attribute('floraSpin', 'vec4')   // yaw, phase, xzScale, unused
+      const fSpin = attribute('floraSpin', 'vec4')   // yaw, phase, xzScale, share drawn while changing form (kelp)
       const fSurf = attribute('floraSurf', 'vec4')   // see FLORA_SURF
       const cyF = cos(fSpin.x), syF = sin(fSpin.x)
       const sx = positionLocal.x.mul(fSpin.z)
@@ -1506,6 +1516,21 @@ export class SeabedLife implements System {
         plant: carried.y,
         flare: carried.z,
       }).mul(kelpGlowU)
+      if (fades) {
+        // A plant changing form (`sortDetail`) is in both of its meshes at once. `floraSpin.w`
+        // says how much of each is drawn: 0 all of it; a positive share hides that much of
+        // the plain form; a negative one shows only that much of the full form. Both read
+        // one fixed pattern on the screen (interleaved gradient noise) and take opposite
+        // sides of it, so every pixel is drawn by exactly one form. The pattern does not
+        // move with time, so it does not crawl under the night's temporal upscaling. The
+        // material stays opaque: pixels are dropped by the alpha test, never blended.
+        const share = fSpin.w.toVarying('vFloraFade')
+        const grain = fract(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))).mul(52.9829189))
+        const plainKeeps = step(share, grain)
+        const fullKeeps = select(share.lessThan(0), float(1).sub(step(share.negate(), grain)), float(1))
+        mat.opacityNode = plainKeeps.mul(fullKeeps)
+        mat.alphaTest = 0.5
+      }
       applyCurve(mat)
       return mat
     }
@@ -1514,7 +1539,7 @@ export class SeabedLife implements System {
     this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
       ribs: 1, nodes: 5,
-    }).mul(0.7))
+    }).mul(0.7), true)
     // Seaweed: a midrib up each whip and lace blade, spore nodules on the whips.
     this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
@@ -1941,7 +1966,8 @@ export class SeabedLife implements System {
 
   /**
    * Deal a kelp patch's plants between its two meshes: those within water.kelpDetail metres
-   * of the camera to the full-detail mesh, the rest to the plain one. (cx, cy, cz) is the
+   * of the camera to the full-detail mesh, the rest to the plain one, and those in the
+   * water.kelpFade metres between to both, each drawn through its share of a screen pattern. (cx, cy, cz) is the
    * camera in the patch's own coordinates and `gap` its distance from the patch's bounds.
    *
    * A patch out of range is left exactly as planted and costs a comparison. One in range is
@@ -1949,28 +1975,39 @@ export class SeabedLife implements System {
    * material, so a plant changing form builds nothing.
    */
   private sortDetail(entry: PatchEntry, d: PatchDetail, shown: number, cx: number, cy: number, cz: number, gap: number): void {
-    const reach = Math.max(0, waterKelpDetail.value)
+    const reach = Math.max(0, waterKelpDetail.value), band = reach > 0 ? Math.max(0, waterKelpFade.value) : 0
     const farGeom = entry.mesh.geometry as THREE.InstancedBufferGeometry, nearGeom = d.mesh.geometry as THREE.InstancedBufferGeometry
     const touch = (g: THREE.InstancedBufferGeometry): void => {
       for (const name of ['floraOrigin', 'floraSpin', 'floraTint', 'floraGlow']) g.getAttribute(name).needsUpdate = true
     }
-    if (!entry.mesh.visible || gap > reach || reach <= 0) {
+    if (!entry.mesh.visible || gap > reach + band || reach <= 0) {
       d.mesh.visible = false
       if (!d.dealt) return
-      // Back to as planted: every plant plain, in its own order.
+      // Back to as planted: every plant plain and whole, in its own order.
       d.far.origins.set(d.source.origins); d.far.spins.set(d.source.spins); d.far.tints.set(d.source.tints); d.far.glows.set(d.source.glows)
       touch(farGeom)
       nearGeom.instanceCount = 0
       d.dealt = false
       return
     }
-    const src = d.source, r2 = reach * reach
+    const src = d.source
     let n = 0, f = 0
+    /** Copy plant `i` into slot `k` of `to`, drawn as `share` says (see the kelp material). */
+    const put = (to: PlantArrays, k: number, i: number, share: number): void => {
+      for (let j = 0; j < 4; j++) { to.origins[k * 4 + j] = src.origins[i * 4 + j]; to.spins[k * 4 + j] = src.spins[i * 4 + j] }
+      to.spins[k * 4 + 3] = share
+      for (let j = 0; j < 3; j++) { to.tints[k * 3 + j] = src.tints[i * 3 + j]; to.glows[k * 3 + j] = src.glows[i * 3 + j] }
+    }
     for (let i = 0; i < shown; i++) {
       const x = src.origins[i * 4] - cx, y = src.origins[i * 4 + 1] + src.origins[i * 4 + 3] * 0.5 - cy, z = src.origins[i * 4 + 2] - cz
-      const to = x * x + y * y + z * z < r2 ? d.near : d.far, k = to === d.near ? n++ : f++
-      for (let j = 0; j < 4; j++) { to.origins[k * 4 + j] = src.origins[i * 4 + j]; to.spins[k * 4 + j] = src.spins[i * 4 + j] }
-      for (let j = 0; j < 3; j++) { to.tints[k * 3 + j] = src.tints[i * 3 + j]; to.glows[k * 3 + j] = src.glows[i * 3 + j] }
+      const dist = Math.sqrt(x * x + y * y + z * z)
+      if (dist < reach) put(d.near, n++, i, 0)
+      else if (dist < reach + band) {
+        // Changing form: how much of the full form shows, 1 at the inner edge to 0 at the outer.
+        const full = Math.min(0.999, Math.max(0.001, 1 - (dist - reach) / band))
+        put(d.near, n++, i, -full)
+        put(d.far, f++, i, full)
+      } else put(d.far, f++, i, 0)
     }
     nearGeom.instanceCount = n
     farGeom.instanceCount = f
