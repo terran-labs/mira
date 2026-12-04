@@ -1,3 +1,4 @@
+import { legalPage } from './legalPages'
 /**
  * Cloudflare Worker: serves the built client from `dist/` and routes `/ws?room=<name>` to one
  * Durable Object per room. The object uses the WebSocket hibernation API, so an idle room
@@ -179,6 +180,10 @@ export async function forBeta(res: Response, origin: string): Promise<Response> 
 }
 
 async function route(req: Request, env: Env, url: URL): Promise<Response> {
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const policy = legalPage(url.pathname)
+    if (policy) return req.method === 'HEAD' ? new Response(null, { headers: policy.headers }) : policy
+  }
   if (url.pathname === '/ws') {
     if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('expected a websocket', { status: 426 })
