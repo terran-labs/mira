@@ -477,7 +477,12 @@ function planRampRoad(data: TerrainData, sampler: HeightSampler, site: Architect
     const x = ox + dx * dist, z = oz + dz * dist
     return (data.settings.dry || sampler.heightAt(x, z) > 1.5) &&
       liquidClear(data, x, z, ROAD_FLAT_HALF) &&
-      !data.lava.rivers.some(r => distanceToPolyline(r.points, false, x, z) < RIVER_ROAD_CLEARANCE + 2) &&
+      !data.lava.rivers.some(r => {
+        const pad = RIVER_ROAD_CLEARANCE + 2
+        const b = r.bounds
+        return x >= b.minX - pad && x <= b.maxX + pad && z >= b.minZ - pad && z <= b.maxZ + pad &&
+          distanceToPolyline(r.points, false, x, z) < pad
+      }) &&
       !obstacleInCorridor(data, others, x, z, reach) &&
       !piers.some(p => Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < p.radius + ROAD_FLAT_HALF) &&
       !data.layout.spawns.some(p => Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < SPAWN_BLEND_RADIUS + reach)
@@ -517,18 +522,28 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler,
   // A full-speed buggy can drift across the landing bed. Paint its full graded
   // width. The existing short landing and approach keep their normal road width.
   const width = plan.profile ? ROAD_FLAT_HALF * 2 : ROAD_WIDTH
-  const profile = plan.profile ?? ((dist: number) => y0 + (y1 - y0) * smoothstep(flatEnd, end, dist))
+  const half = (end - start) * 0.5
+  const shortCatch = data.settings.rampStrips && landing && !plan.profile && half >= 16
+  const catchDrop = shortCatch ? Math.min(half * 0.44, data.settings.dry ? Infinity : Math.max(0, Math.min(y0, y1) - 1.5) * 3) : 0
+  const profile = plan.profile ?? ((dist: number) => {
+    const bed = y0 + (y1 - y0) * smoothstep(flatEnd, end, dist)
+    if (!catchDrop) return bed
+    // Tilt the short catch at its midpoint, keeping the target height, endpoints
+    // and endpoint tangents. The bot continues to aim for the same point.
+    const u = (dist - start) / half - 1
+    return bed - catchDrop * u * (1 - u * u) ** 2
+  })
   const exitBlend = plan.profile ? FAST_RAMP_EXIT_BLEND : RAMP_ROAD_END_BLEND
   const entryBlend = plan.profile ? FAST_RAMP_ENTRY_BLEND : 10
   const ax = ox + dx * start, az = oz + dz * start
   const bx = ox + dx * end, bz = oz + dz * end
   const { size, cell, resolution, heights, roadDist } = data
-  const half = size / 2, period = resolution - 1
-  const first = (a: number, b: number) => Math.floor((Math.min(a, b) - reach + half) / cell)
-  const last = (a: number, b: number) => Math.ceil((Math.max(a, b) + reach + half) / cell)
+  const halfTile = size / 2, period = resolution - 1
+  const first = (a: number, b: number) => Math.floor((Math.min(a, b) - reach + halfTile) / cell)
+  const last = (a: number, b: number) => Math.ceil((Math.max(a, b) + reach + halfTile) / cell)
   for (let iz = first(az, bz); iz <= last(az, bz); iz++) {
     for (let ix = first(ax, bx); ix <= last(ax, bx); ix++) {
-      const x = ix * cell - half - ox, z = iz * cell - half - oz
+      const x = ix * cell - halfTile - ox, z = iz * cell - halfTile - oz
       const along = Math.max(start, Math.min(end, x * dx + z * dz))
       const distance = Math.hypot(x - along * dx, z - along * dz)
       if (distance >= reach) continue
@@ -591,10 +606,32 @@ function fastLanding(data: TerrainData, sampler: HeightSampler, site: Architectu
       !data.layout.spawns.some(p => Math.hypot(wrapDelta(px, p.x, data.size), wrapDelta(pz, p.z, data.size)) < SPAWN_BLEND_RADIUS + reach)
   }
   const fit = fitFastRampLanding(site, entry.end, slow ? slow.end + 8 : 32, height, clear, dry, data.settings.gravity)
-  if (fit) return {
-    ...fit, ox: x, oz: z, dx: dirX, dz: dirZ,
-    flatEnd: fit.start, y0: 0, y1: 0, landing: true,
-  }
+  if (!fit) return
+  const road = { ...fit, ox: x, oz: z, dx: dirX, dz: dirZ,
+    flatEnd: fit.start, y0: 0, y1: 0, landing: true }
+  return { ...road, extend() {
+    // Only search the exit for a selected landing. Stop before roads, water,
+    // structures or a hillside the graded bed would have to cut through.
+    let end = fit.end
+    const level = fit.profile(end)
+    for (let a = end + 4; a <= fit.end + 80; a += 4) {
+      if (!clear(a) || [-ROAD_FLAT_HALF, 0, ROAD_FLAT_HALF].some(c => {
+        const h = height(a, c)
+        return (!dry && h < 1.5) || Math.abs(h - level) > 6
+      })) break
+      end = a
+    }
+    if (end === fit.end) return road
+    const begin = fit.end - FAST_RAMP_EXIT_BLEND
+    const finalHeight = height(end, 0)
+    const finalSlope = (height(end + 2, 0) - height(end - 2, 0)) / 4
+    return { ...road, end, profile(a: number) {
+      if (a <= begin) return fit.profile(a)
+      const t = (a - begin) / (end - begin)
+      // Match the level catch and the natural ground tangent at the far end.
+      return level + (finalHeight - level) * t*t*(3 - 2*t) + finalSlope * (end - begin) * t*t*(t - 1)
+    } }
+  } }
 }
 
 /** Check the fast fit against the same apron and roads that set the actual launch angle. */
@@ -924,14 +961,15 @@ export const architecturePass: TerrainPass = {
         const nearbyRoads = [...others.flatMap(other => plans.get(other) ?? []), ...reservedRoads]
         const current = fitAfterApproach(data, s, site, others, roads, nearbyRoads)
         if (current) {
-          gradeSite(site, [...roads, current])
-          reserved.set(site, current)
+          const strip = current.extend()
+          gradeSite(site, [...roads, strip])
+          reserved.set(site, strip)
           continue
         }
         const baselineSlow = roads[1]
         const slowLength = baselineSlow ? baselineSlow.end - baselineSlow.start : 0
         let best = -Infinity
-        let selected: { site: ArchitecturePlacement; roads: RampRoad[]; strip: RampRoad } | undefined
+        let selected: { site: ArchitecturePlacement; roads: RampRoad[]; strip: NonNullable<ReturnType<typeof fastLanding>> } | undefined
         const tryFit = (trial: ArchitecturePlacement, penalty: number, requireSlow = false) => {
           const { x, y, z, dirX, dirZ } = trial
           if (!Number.isFinite(scoreApproachRunway(s, data, others, x, y, z, dirX, dirZ, !dry, false))) return
@@ -976,8 +1014,9 @@ export const architecturePass: TerrainPass = {
         if (selected) {
           Object.assign(site, selected.site)
           plans.set(site, selected.roads)
-          reserved.set(site, selected.strip)
-          gradeSite(site, [...selected.roads, selected.strip])
+          const strip = selected.strip.extend()
+          reserved.set(site, strip)
+          gradeSite(site, [...selected.roads, strip])
         } else {
           gradeSite(site, roads)
         }
