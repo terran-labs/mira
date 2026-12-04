@@ -12,8 +12,9 @@ html .mira-shell.exploration-ui .report-sheet[open] { display: flex; flex-direct
 /* As dark as the in-play Welcome guide's backdrop, and everything else steps out, as it does
    there and on the pause screen: nothing reads through or beside the sheet. Fades only. */
 .mira-shell.exploration-ui .report-sheet::backdrop { background: rgb(0 3 8 / .8); }
+/* The ~ rule covers the body children created after the shell. */
 .mira-shell.is-reporting > :not(.report-sheet, .wi-tooltip),
-body:has(> .mira-shell.is-reporting) > :is(.touch-controls, .mira-nametags, .daydream-pill) {
+.mira-shell.is-reporting ~ :is(.touch-controls, .mira-nametags, .daydream-pill) {
   opacity: 0 !important; visibility: hidden; pointer-events: none;
   transition: opacity .3s ease-out, visibility 0s linear .3s !important;
 }

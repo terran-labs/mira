@@ -18,6 +18,7 @@ import type { BotTerrain } from './BotBrain'
 import { Mind, type MindOptions } from './mind/Mind'
 import type { Personality } from './mind/personality'
 import { daydreamSeconds } from './params'
+import { setLiveText } from '../ui/liveText'
 import { createPilot } from './pilot'
 import type { Navigator, Pilot } from './pilot/types'
 
@@ -122,7 +123,9 @@ export class Daydream implements System {
     }
     this.idleFor += dt
     if (!this.active && this.idleFor >= daydreamSeconds.value) this.engage()
-    if (this.active && this.pill && this.mind) this.pill.textContent = `Daydreaming: ${this.mind.caption}. Touch any control to take over.`
+    // Every frame while daydreaming, so the text node is edited in place and only when the caption
+    // changes: replacing it each frame re-checked the page's :has() rules (the pill is in body).
+    if (this.active && this.pill && this.mind) setLiveText(this.pill, `Daydreaming: ${this.mind.caption}. Touch any control to take over.`)
   }
 
   fixedUpdate(dt: number): void {

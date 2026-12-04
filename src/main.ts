@@ -3,6 +3,7 @@
  * Keep this file small: features belong behind the seams, not here.
  */
 // First: takes a #creator= key out of the address before any other module can read it.
+import { setLiveText } from './ui/liveText'
 import './core/creatorKey'
 import './core/legacyWindowNames'
 import { recipeIdForLook } from '../shared/recipes'
@@ -687,7 +688,7 @@ async function main(): Promise<void> {
     update() {
       const v = slot.current.body.linvel()
       const mph = Math.round(Math.hypot(v.x, v.y, v.z) * 2.23)
-      hud.textContent = [`${mph} MPH   ${game.backend}   ${Math.round(game.fps)} fps`, ...netStatus].join('\n')
+      setLiveText(hud, [`${mph} MPH   ${game.backend}   ${Math.round(game.fps)} fps`, ...netStatus].join('\n'))
     },
   }, 'Driving HUD')
 

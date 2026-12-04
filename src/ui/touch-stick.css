@@ -281,7 +281,7 @@ html:has(> body .mira-shell.exploration-ui.has-touch.is-playing:not(.is-panels) 
 }
 /* A match announcement (a hill taken, a round won) is the text that matters while it shows:
    the Panels trigger steps out of its way and comes back when it goes. */
-.mira-shell.has-touch:has(.match-announcement:not([hidden])) .hud-navigation {
+.mira-shell.exploration-ui.has-touch.match-announcing .hud-navigation {
   opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .2s ease-out, visibility 0s linear .2s;
 }
 
@@ -318,4 +318,4 @@ html[data-glass-material="flat"] .touch-controls .touch-actions button.is-cued {
 html .mira-shell.exploration-ui.has-touch > .drive-notices { z-index: 21; }
 html .mira-shell.exploration-ui.has-touch > .drive-notices > * { pointer-events: none; }
 html .mira-shell.exploration-ui.has-touch > .drive-notices > * :is(button, a, input, select, [role="button"]) { pointer-events: auto; touch-action: none; }
-body:has(.mira-shell.has-touch > .drive-notices > :not([hidden])) .touch-controls .touch-stick-hint { opacity: 0; visibility: hidden; }
+html:root .mira-shell.has-touch.has-bottom-notice ~ .touch-controls .touch-stick-hint { opacity: 0; visibility: hidden; }

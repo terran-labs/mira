@@ -31,7 +31,7 @@ import { drawFrame, gpuDeadlineMs, startRenderer, viewState, withDeadline, type 
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, fpsCap60, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
+import { QualityController, entrySliceMs, frameCapMs, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
@@ -460,10 +460,6 @@ export class Game {
     this.lastFrameMs = frameMs
     const frameDt = Math.min(0.25, frameMs / 1000)
     this.last = now
-    if (frameMs > 0) {
-      this.averageFrameMs += (frameMs - this.averageFrameMs) * 0.1
-      this.fps = 1000 / this.averageFrameMs
-    }
 
     this.input.poll()
 
@@ -510,9 +506,10 @@ export class Game {
     // the surface drawn into two frames behind the one shown.
     const held = flashSwitches.presentHold && this.gpuBusy && view === 'playing'
     if (held) this.presentHeldFrames++
-    // ?frameCap=30 (flashSwitches.ts) or gfx.cap60 power saver: in play, pace to the active cap; otherwise unrestricted.
-    const capMs = flashSwitches.frameCap30 ? 30 : fpsCap60.value ? 1000 / 60 - 0.5 : 0
-    const capped = capMs > 0 && view === 'playing' && now - this.lastDraw < capMs
+    // ?frameCap=30 (flashSwitches.ts) or the frame-rate cap setting (gfx.frameCap, 60 on phones by default): in play, pace to it; otherwise unrestricted.
+    const capMs = flashSwitches.frameCap30 ? 30 : frameCapMs()
+    const pacing = capMs > 0 && view === 'playing', sinceDraw = now - this.lastDraw
+    const capped = pacing && sinceDraw < capMs
     const draw = !held && !capped && !this.holdDraws && !this.applyingQuality && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.worldDrawDue(view)
     if (draw) {
       // Before drawing: a size that changed without a usable resize event is applied here, and a
@@ -545,14 +542,25 @@ export class Game {
       this.blankFrames?.afterDraw()
       if (view === 'playing') this.rememberVehicleLevel(this.quality.governor.level)
       longFrames.end('Render submission', renderStart)
-      this.lastDraw = now
+      this.lastDraw = now; this.draws++
       // A render invocation without draw calls (or an earlier covered draw) is not this frame.
       if (watchingDraw && this.renderer.info.render.drawCalls > previousDraws) recordStartupGameDraw(view === 'playing')
     }
     if (this.startupFrames < 3) this.recordStartupFrame(updateStart, renderStart)
+    // Under the frame-rate cap the loop still ticks at the display's rate and draws on every
+    // other tick (every fourth at 30 on 120 Hz): the frame that is averaged, shown and judged is
+    // the interval between draws, and a tick that drew nothing judges nothing. Otherwise the
+    // governor would read a 60 cap on a 120 Hz phone as twice the headroom and climb into heat.
+    const judged = !pacing || draw, judgedMs = pacing ? sinceDraw : frameMs
     const metrics = this.performance
-    metrics.fps = this.fps
-    metrics.frameMs = frameMs
+    if (judged && judgedMs > 0) {
+      this.averageFrameMs += (judgedMs - this.averageFrameMs) * 0.1
+      this.fps = 1000 / this.averageFrameMs
+      // A paced tick that drew nothing leaves the last judged frame in place for whoever reads it.
+      metrics.fps = this.fps; metrics.frameMs = judgedMs
+    }
+    metrics.draws = this.draws
+    metrics.paced = pacing
     metrics.drawCalls = this.renderer.info.render.drawCalls
     metrics.triangles = this.renderer.info.render.triangles
     // Read-only look at the renderer's own pipeline cache, as recordStartupFrame does once.
@@ -561,7 +569,7 @@ export class Game {
     metrics.pipelinesFresh = pipelines?.fresh ?? null
     if (metrics.firstFrameMs === null && metrics.drawCalls > 0) metrics.firstFrameMs = performance.now()
     // Frames in the lobby say how the lobby runs, not how the game will: only play is judged.
-    if (!this.applyingQuality) {
+    if (!this.applyingQuality && judged) {
       // A pending climb to High or below is not applied on one covered frame: Game takes it as a job
       // in slices (takeCoveredClimb). A climb to Ultra or Cinematic is applied on the covered frame
       // by frame() and prepared in one draw just after, as in v26.11.2204 (see SLICED_CLIMB_TOP for
@@ -865,7 +873,7 @@ export class Game {
     if (level === this.incompleteEntryLevel) return false
     const current = this.quality.getQualityState()
     if (Object.keys(current.overrides).length) return false
-    if (level === current.level && current.rung === 0) return true
+    if (level === current.level && current.easing === null) return true
     // These neighbouring presets retain the shadow rig and the corresponding
     // vehicle materials. Larger transitions can release one of those resources.
     if (Math.min(level, current.level) < 1 || Math.max(level, current.level) > 3 ||
@@ -1075,22 +1083,23 @@ export class Game {
       check()
     }
     let discover = !!batch
-    const draw = (vehicleKind?: string, visibleOnly = false, vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
+    const draw = (vehicleKind?: string, view: 'all' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
       for (const system of this.systems) system.prepareCoveredDraw?.()
       for (const system of this.systems) system.prepareWorldDraw?.()
       const culled: THREE.Object3D[] = []
-      if (!visibleOnly) (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
+      if (view === 'all') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
       const hidden: THREE.Object3D[] = []
       const layerMasks: number[] = []
       try {
-        for (const system of this.systems) {
+        const systemsWithHiddenMeshes = view === 'settled' ? [] : this.systems
+        for (const system of systemsWithHiddenMeshes) {
           // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
           // the arrival silhouette registered when the buggy skin attaches) change with a pose.
           const meshes = vehicleRoot ? system.precompileVehicleMeshes?.()
-            : visibleOnly ? system.precompileQualityMeshes?.() : system.precompileMeshes?.()
+            : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.()
           if (!meshes) continue
           for (const mesh of meshes) {
             for (let object: THREE.Object3D | null = mesh; object && object !== this.scene; object = object.parent) {
@@ -1117,7 +1126,7 @@ export class Game {
         longFrames.end('Covered precompile', drawStart)
       }
     }
-    const warm = { draw: (kind?: string, root?: THREE.Object3D) => draw(kind, false, root), yieldFrame }
+    const warm = { draw: (kind?: string, root?: THREE.Object3D) => draw(kind, 'all', root), yieldFrame }
     const preparedLevels = new Set<QualityLevel>()
     const sweep = async () => {
       if (discover) {
@@ -1135,7 +1144,7 @@ export class Game {
         for (const group of groups) {
           if (!group.length) continue
           await yieldFrame('Preparing world')
-          draw(undefined, false, undefined, groups.filter(other => other !== group).flat())
+          draw(undefined, 'all', undefined, groups.filter(other => other !== group).flat())
         }
       } else {
         for (let i = 0; i < 2; i++) {
@@ -1165,7 +1174,7 @@ export class Game {
         const full = this.quality.renderPreset(entryLevel, true)
         const shed = this.quality.renderPreset(entryLevel, true, true)
         if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
-          await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, true) }, shed)
+          await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, 'quality') }, shed)
         }
         return
       }
@@ -1177,7 +1186,7 @@ export class Game {
         const preset = this.quality.renderPreset(level, true)
         const shade = Number(preset.value(vehicleShading.def.id))
         const existingPreview = entryLevel > 3 || (entryLevel < 3 && lower === entryLevel - 1)
-        const drawView = () => draw(undefined, !existingPreview)
+        const drawView = () => draw(undefined, existingPreview ? 'all' : 'quality')
         const drawVariants = () => (shade === 0 || shade === 1 || shade === 2)
           ? drawCoveredShowroomVariant(this.scene, shade, drawView) : drawView()
         // Medium entry already warms the parked Low models on WebGPU for later swaps.
@@ -1227,7 +1236,9 @@ export class Game {
       // Refresh them from the settled scene before lifting cover.
       batch = null
       await yieldFrame('Preparing first frame')
-      draw()
+      // Discovery and confirmation have already visited hidden effects and off-camera meshes.
+      // Restore the WebGL targets with the scene the camera will actually show.
+      draw(undefined, this.backend === 'webgl' ? 'settled' : 'all')
     }
     // Submission can return before Metal finishes work for the first draw. Drain our
     // world queue while the cover is still opaque, independently of the galaxy renderer.
@@ -1285,6 +1296,8 @@ export class Game {
     }
   }
   private lastDraw = 0
+  /** World draws so far; the frame-rate meter counts these while a cap paces play (FrameMetrics.draws). */
+  private draws = 0
   private shell: Element | null = null
   /**
    * Whether the world is drawn this frame, the view allowing: always in play; behind the opaque

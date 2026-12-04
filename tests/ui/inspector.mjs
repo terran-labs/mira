@@ -25,8 +25,8 @@ try {
   await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
   // On arrival the browser may or may not have granted the cursor. Either way the panels
   // show exactly when it is free.
-  assert.equal(await page.evaluate(() => document.querySelector('.world-inspector').hidden), await page.evaluate(() => !!document.pointerLockElement))
-  if (await page.evaluate(() => !!document.pointerLockElement)) { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('.world-inspector').hidden) }
+  assert.equal(await page.evaluate(() => (document.querySelector('.world-inspector')?.hidden ?? true)), await page.evaluate(() => !!document.pointerLockElement))
+  if (await page.evaluate(() => !!document.pointerLockElement)) { await page.keyboard.press('Escape'); await page.waitForFunction(() => !(document.querySelector('.world-inspector')?.hidden ?? true)) }
   // With the cursor free the instruments are gone (the owner, 25 November 2026: they show only
   // when the cursor is locked); the display fades, so this waits for it.
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.focus-hud')).opacity === '0', null, { timeout: 5000 })
@@ -34,7 +34,8 @@ try {
   await page.mouse.click(500, 420)
   await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-focus'), null, { timeout: 5000 })
   await page.waitForTimeout(900)
-  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.world-inspector')).opacity), '0')
+  // A closed inspector leaves the page (Inspector.park); one still in it must be transparent.
+  assert.equal(await page.evaluate(() => { const rail = document.querySelector('.world-inspector'); return rail ? getComputedStyle(rail).opacity : '0' }), '0')
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.focus-hud')).opacity), '1')
   await page.keyboard.down('w')
   // Arc or Off (30 November 2026), with each reticle. Bug caught: the Dot reticle drew nothing.
@@ -89,7 +90,7 @@ try {
   // Letting the cursor go brings the full interface back.
   await page.evaluate(() => document.exitPointerLock())
   await page.waitForFunction(() => !document.querySelector('.mira-shell').classList.contains('is-focus'))
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.world-inspector')).opacity === '1')
+  await page.waitForFunction(() => (rail => !!rail && getComputedStyle(rail).opacity === '1')(document.querySelector('.world-inspector')))
   // and losing the lock takes the instruments away.
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.focus-hud')).opacity === '0', null, { timeout: 5000 })
   console.log(JSON.stringify({ ok: true, errors }))

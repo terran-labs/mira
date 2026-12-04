@@ -2,6 +2,8 @@ import { longFrames } from './longFrames'
 /** Local rendering quality. World parameters and physics resolution are never changed here. */
 import { flashPostTier, flashSwitches, gateSunShadows, pinnedValue } from './flashSwitches'
 import { midPassCopyProven } from './midPassCopy'
+import { onThermal, thermalStatus } from './thermal'
+import { deviceClassSync, type DeviceClass } from './device'
 import { type AdapterProbe, gpuDeadlineMs, graphicsOverride, probeAdapter } from './renderOptions'
 import { defineParam, MAX_WORLD_BOTS, params, sanitize, type ParamValue } from '../../shared/params'
 import { PerformanceHistory, RECOMMENDATION_IGNORE_KEY } from './performanceHistory'
@@ -57,6 +59,13 @@ export interface LevelBudget {
  * Placement is by the kind of work each step adds (passes, render targets, shader variants).
  * It is data: when device timings arrive, moving a feature between levels is a one-line edit.
  * Levels 0, 2 and 4 carry the budgets of the three earlier tiers unchanged.
+ */
+/**
+ * `pixelRatio` is where the render scale starts when a level is entered fresh (startup, a level
+ * set by hand, automation switched). From there the governor moves resolution on its own, up to
+ * the display's own ratio or gfx.maxPixelRatio and down to the bottom of RESOLUTION_LADDER,
+ * whatever the level: resolution is its own axis since 4 December 2026, not a property of the
+ * level (the owner: the automatic system sets the pixel ratio by itself).
  */
 export const LEVELS: readonly LevelBudget[] = [
   { name: 'Minimal', pixelRatio: 1, targetFps: 30, shadows: 0, shading: 0, particles: 240, bots: 2, drawDistance: 700, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
@@ -286,7 +295,47 @@ export function reportLoading(phase: LoadProgress['phase'], progress: number) {
 /** Automatic quality. Off keeps each level's fixed budget; only the load crash fallback remains. */
 export const autoQuality = defineParam({ id: 'gfx.auto', label: 'Automatic quality', group: 'Graphics', scope: 'client', default: true })
 /** Optional 60 FPS power-saver cap. Off by default so native refresh rates (such as 120 Hz ProMotion) run unrestricted. */
-export const fpsCap60 = defineParam({ id: 'gfx.cap60', label: '60 FPS power saver', group: 'Graphics', scope: 'client', default: false })
+export const fpsCap60 = defineParam({ id: 'gfx.cap60', label: '60 FPS power saver', group: 'Graphics', scope: 'client', default: false, hidden: true })
+/**
+ * The frame-rate cap by device class (the owner, 4 December 2026): phones and tablets draw at
+ * most 60 frames a second by default, for heat and battery (a Galaxy Z Fold8 reaches its thermal
+ * clamp within a minute of play; 120 frames cost about twice the GPU energy of 60), with 90 and
+ * the display's maximum as choices. Desktops run at the display's rate.
+ */
+export function defaultFrameCap(deviceClass: DeviceClass = deviceClassSync()): number { return deviceClass === 'desktop' ? 0 : 60 }
+/** The choices the Settings and Performance controls offer, in Hz; 0 is the display's maximum. */
+export const FRAME_CAP_CHOICES = [30, 60, 90, 0] as const
+/**
+ * In play, draw at most this many frames a second; 0 is the display's own rate. The governor
+ * targets the cap too, so capped frames count as headroom, not as a slow device. Kept on the
+ * device (FRAME_CAP_KEY). The older gfx.cap60 switch still means 60 where it was left on.
+ */
+export const frameCap = defineParam({ id: 'gfx.frameCap', label: 'Frame rate cap (Hz, 0 display maximum)', group: 'Graphics', scope: 'client', default: defaultFrameCap(), min: 0, max: 240, step: 1 })
+export const FRAME_CAP_KEY = 'mira.graphics.frameCap'
+/** The cap in force from the settings, in Hz; 0 for none. The ?frameCap=30 switch is applied by the caller. */
+export function frameCapHz(): number { const hz = Number(frameCap.value); return hz > 0 ? hz : fpsCap60.value ? 60 : 0 }
+/** The shortest frame interval the loop allows under the cap, in ms; 0 for no cap. Half a millisecond under, so a frame is never a whole vsync late. */
+/**
+ * The loop draws on the first animation frame at or past this interval since the last draw. A tenth
+ * under the cap, so an animation frame that lands a hair early (16.1 ms for a 60 cap on a 120 Hz
+ * display) still draws instead of waiting a whole extra frame; the display's vsync does the fine
+ * pacing. The governor's target is the cap itself (QualityGovernor.capMs), not this threshold.
+ */
+export function frameCapMs(hz = frameCapHz()): number { return hz > 0 ? 1000 / hz * 0.9 : 0 }
+/**
+ * The highest render scale the governor may climb to on its own, as a pixel ratio; the display's
+ * own ratio still caps it. 1.5 on phones and tablets (on a Galaxy Z Fold8 the step from 1.25 to
+ * 1.5 cost 12 ms at High; anything above is unpayable), 2 on desktops.
+ */
+export function defaultMaxPixelRatio(deviceClass: DeviceClass = deviceClassSync()): number { return deviceClass === 'desktop' ? 2 : 1.5 }
+export const maxPixelRatio = defineParam({ id: 'gfx.maxPixelRatio', label: 'Highest automatic render scale (pixel ratio)', group: 'Graphics', scope: 'client', default: defaultMaxPixelRatio(), min: 0.6, max: 3, step: 0.05 })
+export const MAX_RATIO_KEY = 'mira.graphics.maxPixelRatio'
+/**
+ * Let the governor act on the host's thermal status (core/thermal.ts) where a native shell
+ * reports one: no level climbs while the device is warm, a level down when it turns severe.
+ * Does nothing in a plain browser, which has no thermal API. Added 3 December 2026.
+ */
+export const thermalGuard = defineParam({ id: 'gfx.thermalGuard', label: 'Step down when the device is hot', group: 'Graphics', scope: 'client', default: true })
 export const entrySliceMs = defineParam({ id: 'gfx.entrySliceMs', label: 'World entry work per slice (ms)', group: 'Graphics', scope: 'client', default: 80, min: 8, max: 250, step: 1 })
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 
@@ -297,7 +346,14 @@ export type RungKind = 'post' | 'resolution'
  * Shading, particles and shadows are the level's values, repeated here for diagnostics.
  */
 export interface RungSettings { kind: RungKind | 'base'; pixelRatio: number; vehicleShading: number; particles: number; shadows: number; post: number }
-/** Resolution rungs, as a fraction of the level's pixel ratio: 28 and then 51 percent fewer pixels. */
+/**
+ * The resolution axis, as pixel ratios from the richest down, the same for every level: the
+ * governor climbs and sheds along it on its own. The top in force is the display's ratio,
+ * gfx.maxPixelRatio or the player's render resolution, whichever is lowest; a level only says
+ * where on the axis it starts (LEVELS[].pixelRatio).
+ */
+export const RESOLUTION_LADDER = [2, 1.5, 1.25, 1, 0.85, 0.7, 0.6] as const
+/** @deprecated The old relative steps; kept for callers that read them. Resolution is RESOLUTION_LADDER now. */
 export const RESOLUTION_STEPS = [0.85, 0.7] as const
 /**
  * The player's render resolution, as a fraction of the display's native resolution: 1 is one
@@ -355,6 +411,13 @@ export const BOT_TIMING = { shedMs: 2000, climbMs: 10000 }
 export const GOVERNOR = {
   /** Valid visible frame time before any decision, like the previous monitor. */
   warmupMs: 5000,
+  /**
+   * Host thermal status (core/thermal.ts, Android's 0 to 6 scale) at which level climbs stop:
+   * moderate, where a Galaxy Z Fold8 already runs its GPU at a third of its peak clock.
+   */
+  thermalHoldAt: 2,
+  /** Status at which the governor drops a level before frame times show it: severe. Each further step drops another. */
+  thermalDropAt: 3,
   /** Statistics window. One second gives resolution a two-window reaction. */
   windowMs: 1000,
   /** Frames ignored after any change, so a resize or compile hitch is not counted as evidence. */
@@ -394,25 +457,45 @@ function sameSettings(a: RungSettings, b: RungSettings) { return a.pixelRatio ==
 function notAbove(a: RungSettings, b: RungSettings) { return a.pixelRatio <= b.pixelRatio && a.post <= b.post }
 
 /**
- * Effective rungs for one level on this display. Rung 0 is the level's full budget. The
+ * Effective rungs for one level on this display, richest first. The level's own ratio is the
+ * `base` rung in the middle: above it the boost rungs, resolution the governor may climb to with
+ * headroom (up to the display or gfx.maxPixelRatio), the post budget full; below it the post rung
+ * (effects faded at the same ratio), then resolution falling along the axis. So a slow device
+ * loses boost first, then effects, then resolution; headroom brings them back in reverse. The
  * post rung exists only while a chain is drawing effects, and steps that change nothing are
  * dropped, so every rung costs a real change.
  */
-export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActive = false, resolution: number | null = null): RungSettings[] {
+const round2 = (n: number) => Math.round(n * 100) / 100
+/**
+ * The top of the resolution axis on this display: the display's own ratio capped by the highest
+ * automatic scale, or the render resolution the player chose (a fraction of native) in its place.
+ */
+export function topRatio(devicePixelRatio = 1, resolution: number | null = null, maxRatio = maxPixelRatio.value): number {
   const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1
-  // The display caps the level's budget; a resolution the player chose replaces that budget.
   const chosen = renderResolution(resolution)
-  const budget = LEVELS[level], ratio = chosen === null ? Math.min(dpr, budget.pixelRatio) : Math.round(dpr * chosen * 100) / 100
-  let current: RungSettings = { kind: 'base', pixelRatio: ratio, vehicleShading: budget.shading, particles: budget.particles, shadows: budget.shadows, post: postActive ? 1 : 0 }
-  const ladder = [current]
-  const push = (next: RungSettings) => { if (!sameSettings(next, current)) { ladder.push(next); current = next } }
-  push({ ...current, kind: 'post', post: 0 })
-  for (const step of RESOLUTION_STEPS) push({ ...current, kind: 'resolution', pixelRatio: Math.round(ratio * step * 100) / 100 })
+  return chosen === null ? round2(Math.min(dpr, Math.max(RESOLUTION_LADDER.at(-1)!, Number(maxRatio) || 2))) : round2(dpr * chosen)
+}
+/** Where a level starts on the axis: its own ratio, never above the top in force. */
+export function startRatio(level: QualityLevel, devicePixelRatio = 1, resolution: number | null = null, maxRatio = maxPixelRatio.value): number {
+  return Math.min(topRatio(devicePixelRatio, resolution, maxRatio), LEVELS[level].pixelRatio)
+}
+export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActive = false, resolution: number | null = null, maxRatio = maxPixelRatio.value): RungSettings[] {
+  const budget = LEVELS[level], top = topRatio(devicePixelRatio, resolution, maxRatio), start = Math.min(top, budget.pixelRatio)
+  const at = (pixelRatio: number, post: number, kind: RungKind | 'base'): RungSettings => ({ kind, pixelRatio, vehicleShading: budget.shading, particles: budget.particles, shadows: budget.shadows, post })
+  const ladder: RungSettings[] = []
+  const push = (next: RungSettings) => { const last = ladder.at(-1); if (!last || !sameSettings(next, last)) ladder.push(next) }
+  // Above the level's start: the boost, resolution the governor earned with headroom, the post budget untouched.
+  if (top > start + 1e-9) push(at(top, postActive ? 1 : 0, 'resolution'))
+  for (const step of RESOLUTION_LADDER) if (step < top - 1e-9 && step > start + 1e-9) push(at(step, postActive ? 1 : 0, 'resolution'))
+  // The level's start, then the post budget fades, then resolution falls below the start.
+  push(at(start, postActive ? 1 : 0, 'base'))
+  push(at(start, 0, 'post'))
+  for (const step of RESOLUTION_LADDER) if (step < start - 1e-9) push(at(step, 0, 'resolution'))
   return ladder
 }
 
 export interface FrameWindow { frames: number; durationMs: number; p10: number; p90: number; p95: number }
-export type GovernorReason = 'shed' | 'climb' | 'level-drop' | 'level-climb' | 'climb-abandoned' | 'manual' | 'auto-off' | 'auto-on' | 'display'
+export type GovernorReason = 'shed' | 'climb' | 'level-drop' | 'level-climb' | 'climb-abandoned' | 'manual' | 'auto-off' | 'auto-on' | 'display' | 'thermal'
 export interface GovernorChange { level: QualityLevel; rung: number; reason: GovernorReason; settings: RungSettings }
 export interface GovernorOptions {
   level: QualityLevel
@@ -424,6 +507,10 @@ export interface GovernorOptions {
   levelPinned?: boolean
   /** The player's render resolution (see RENDER_RESOLUTION); null or absent is Auto. */
   resolution?: number | null
+  /** Frame-rate cap in force, Hz; 0 or absent for none. The target never asks for more than the cap. */
+  frameCap?: number
+  /** Highest automatic render scale (gfx.maxPixelRatio); absent reads the parameter. */
+  maxRatio?: number
 }
 
 /**
@@ -464,6 +551,10 @@ export class QualityGovernor {
   devicePixelRatio: number
   /** The player's render resolution, or null for Auto. */
   resolution: number | null
+  /** Frame-rate cap in force, Hz (0 none): the loop paces to it and the target never exceeds it. */
+  frameCap = 0
+  /** Highest automatic render scale, a pixel ratio (gfx.maxPixelRatio). */
+  maxRatio: number
   /** Changes made by the governor itself, for diagnostics and oscillation tests. */
   changes = 0
   displayMs: number | null = null
@@ -493,7 +584,36 @@ export class QualityGovernor {
     this.levelPinned = options.levelPinned ?? false
     this.devicePixelRatio = options.devicePixelRatio ?? 1
     this.resolution = renderResolution(options.resolution)
+    this.frameCap = options.frameCap && options.frameCap > 0 ? options.frameCap : 0
+    this.maxRatio = options.maxRatio ?? Number(maxPixelRatio.value)
     this.ladder = this.ladderFor(this.level)
+    this.rung = this.startRung()
+  }
+  /** The rung where this level starts: its own ratio on the axis, the post budget full. */
+  startRung(level: QualityLevel = this.level): number { return this.mapRung({ kind: 'base', pixelRatio: startRatio(level, this.devicePixelRatio, this.resolution, this.maxRatio), vehicleShading: 0, particles: 0, shadows: 0, post: 1 }, this.ladderFor(level)) }
+  /** True while the governor has climbed resolution above where the level starts. */
+  get boosted() { return this.rung < this.startRung() }
+  /** True while something is eased below where the level starts: the post budget or resolution. */
+  get easing() { return this.rung > this.startRung() }
+  /** The frame interval the cap allows, 0 for none. */
+  get capMs() { return this.frameCap > 0 ? 1000 / this.frameCap : 0 }
+  /** The fastest frames can come: the display's interval or the cap's, whichever is longer. */
+  get paceMs() { return Math.max(this.displayMs ?? 0, this.capMs) }
+  /** The cap changed (a setting or the ?frameCap switch). The target follows it; evidence restarts. */
+  setFrameCap(hz: number): GovernorChange | null {
+    const next = hz > 0 ? hz : 0
+    if (next === this.frameCap) return null
+    this.frameCap = next
+    return this.change('manual', GOVERNOR.manualSettleMs)
+  }
+  /** The highest automatic render scale changed. Keeps the ratio drawn now where the new axis still has it. */
+  setMaxRatio(ratio: number): GovernorChange | null {
+    const next = Number(ratio)
+    if (!(next > 0) || next === this.maxRatio) return null
+    const from = this.settings
+    this.maxRatio = next; this.ladder = this.ladderFor(this.level)
+    this.rung = this.mapRung(from)
+    return this.change('manual', GOVERNOR.manualSettleMs)
   }
   get settings(): RungSettings { return this.ladder[this.rung] }
   get key() { return `${this.level}:${this.rung}` }
@@ -502,7 +622,29 @@ export class QualityGovernor {
   bots: BotRelief | null = null
   /** Bots sent away or let back by the governor, for diagnostics. */
   botChanges = 0
-  get targetMs() { return Math.max(1000 / LEVELS[this.level].targetFps, this.displayMs ?? 0) }
+  /** The host's thermal status (core/thermal.ts), 0 where none is reported. */
+  thermal = 0
+  /** Level drops taken on thermal evidence this session, for diagnostics and tests. */
+  thermalDrops = 0
+  /**
+   * The host reported a thermal status. At thermalHoldAt and above no level climb is taken,
+   * whatever the frame times say: the clocks are already capped and a climb only heats the
+   * device further. Each step up to or past thermalDropAt drops one level at once, so the
+   * budget falls before the clocks do; recovery is left to the frame-time rules once the
+   * status falls below the hold, with their usual waits as the hysteresis. A hand-pinned level
+   * is never moved. Returns the change to apply, or null.
+   */
+  noteThermal(status: number): GovernorChange | null {
+    const before = this.thermal
+    this.thermal = Math.max(0, Math.round(status))
+    if (!this.auto || this.levelPinned || this.level === 0) return null
+    if (this.thermal < GOVERNOR.thermalDropAt || this.thermal <= before) return null
+    const from = this.settings
+    this.probe = null; this.changes++; this.thermalDrops++; this.calibrating = false
+    this.level = (this.level - 1) as QualityLevel; this.ladder = this.ladderFor(this.level); this.rung = this.mapRung(from)
+    return this.change('thermal')
+  }
+  get targetMs() { return Math.max(1000 / LEVELS[this.level].targetFps, this.paceMs) }
   /** Frame intervals that only inform the display rate, such as idle frames during loading. */
   noteInterval(frameMs: number) {
     if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 1000) return
@@ -526,10 +668,14 @@ export class QualityGovernor {
   climbWaitMs(): number | null {
     const up = this.climbTarget()
     if (!up) return null
-    const wait = up.timing.climbMs * (this.backoff.get(`${up.level}:${up.rung}`) ?? 1) * (this.calibrating ? GOVERNOR.calibrationFactor : 1)
+    const wait = up.timing.climbMs * (this.backoff.get(this.climbKey(up)) ?? 1) * (this.calibrating ? GOVERNOR.calibrationFactor : 1)
     return Math.min(GOVERNOR.maxClimbWaitMs, wait)
   }
-  private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution) }
+  /** Backoff is kept per rung inside a level, and per level for the climb into it (whatever rung that lands on). */
+  private climbKey(up: { level: QualityLevel; rung: number }) { return up.level !== this.level ? `${up.level}:level` : `${up.level}:${up.rung}` }
+  /** The timing of a rung's kind; the base rung counts as resolution (leaving it upward enters the boost, downward the post rung speaks for itself). */
+  private timingOf(kind: RungKind | 'base') { return RUNG_TIMING[kind === 'base' ? 'resolution' : kind] }
+  private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.maxRatio) }
   /**
    * A post chain started or stopped drawing effects. While one is active every ladder gains
    * a first rung that fades them out; otherwise the ladder is resolution only.
@@ -548,13 +694,13 @@ export class QualityGovernor {
   }
   private clearEvidence() { this.window = []; this.windowMs = this.slowMs = this.cleanMs = 0 }
   /** First rung of the ladder that is nowhere richer than the given settings, so a remap never upgrades anything. */
-  private mapRung(from: RungSettings) {
-    const index = this.ladder.findIndex(rung => notAbove(rung, from))
-    return index < 0 ? this.ladder.length - 1 : index
+  private mapRung(from: RungSettings, ladder = this.ladder) {
+    const index = ladder.findIndex(rung => notAbove(rung, from))
+    return index < 0 ? ladder.length - 1 : index
   }
-  /** Automatic or startup reset to the top of a level. */
+  /** Automatic or startup reset of a level to where it starts: its own ratio, the post budget full. */
   reset(level: QualityLevel, reason: GovernorReason = 'manual') {
-    this.level = level; this.ladder = this.ladderFor(level); this.rung = 0; this.probe = null
+    this.level = level; this.ladder = this.ladderFor(level); this.rung = this.startRung(level); this.probe = null
     return this.change(reason, GOVERNOR.manualSettleMs)
   }
   /** The player set the level by hand. It becomes the pinned level and the ladder restarts at its top. */
@@ -573,8 +719,8 @@ export class QualityGovernor {
     if (!(dpr > 0) || dpr === this.devicePixelRatio) return null
     const from = this.settings
     this.devicePixelRatio = dpr; this.ladder = this.ladderFor(this.level)
-    // Start the new display at its richest resolution; slow frames shed it again within seconds.
-    this.rung = this.mapRung({ ...from, pixelRatio: Infinity })
+    // The new display starts where the level starts; slow frames shed again within seconds, headroom climbs.
+    this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, dpr, this.resolution, this.maxRatio) })
     return this.change('display')
   }
   /**
@@ -586,32 +732,37 @@ export class QualityGovernor {
     if (next === this.resolution) return null
     const from = this.settings
     this.resolution = next; this.ladder = this.ladderFor(this.level)
-    this.rung = this.mapRung({ ...from, pixelRatio: Infinity })
+    this.rung = this.mapRung({ ...from, pixelRatio: next === null ? startRatio(this.level, this.devicePixelRatio, null, this.maxRatio) : Infinity })
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
   /** Turning automation off returns to the level's full budget. Turning it on releases a hand-set level. */
   setAuto(on: boolean) {
     this.auto = on
-    if (on) { this.levelPinned = false; this.rung = 0; return this.change('auto-on', GOVERNOR.manualSettleMs) }
-    this.rung = 0; this.probe = null
+    if (on) { this.levelPinned = false; this.rung = this.startRung(); return this.change('auto-on', GOVERNOR.manualSettleMs) }
+    this.rung = this.startRung(); this.probe = null
     this.bots?.release?.()
     return this.change('auto-off')
   }
-  /** Clear a post-only shed rung when the player manually enables or turns up a post effect. */
+  /**
+   * Clear a post-only shed rung when the player manually enables or turns up a post effect. A
+   * deeper shed (resolution already lowered) keeps its resolution: the effects return with the
+   * climbs, not by a jump to the top of the axis.
+   */
   restorePostRung(): GovernorChange | null {
-    if (this.rung === 0 || this.settings.post > 0) return null
-    this.rung = 0; this.probe = null
+    if (this.rung === 0 || this.settings.post > 0 || this.ladder[this.rung].kind !== 'post') return null
+    this.rung = this.startRung(); this.probe = null
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
   private climbTarget() {
-    if (this.rung > 0) return { level: this.level, rung: this.rung - 1, timing: RUNG_TIMING[this.ladder[this.rung].kind as RungKind] }
-    if (this.levelPinned || this.level >= this.ceiling) return null
+    if (this.rung > 0) return { level: this.level, rung: this.rung - 1, timing: this.timingOf(this.ladder[this.rung].kind) }
+    if (this.levelPinned || this.level >= this.ceiling || this.thermal >= GOVERNOR.thermalHoldAt) return null
     const level = (this.level + 1) as QualityLevel
     if ((this.abandons.get(level) ?? 0) >= GOVERNOR.climbAbandonLimit) return null
-    return { level, rung: this.ladderFor(level).length - 1, timing: RUNG_TIMING.level }
+    // The next level is entered at the resolution and post budget drawn now: the axis is the same for every level.
+    return { level, rung: this.mapRung(this.settings, this.ladderFor(level)), timing: RUNG_TIMING.level }
   }
   private shedTiming() {
-    if (this.rung + 1 < this.ladder.length) return RUNG_TIMING[this.ladder[this.rung + 1].kind as RungKind]
+    if (this.rung + 1 < this.ladder.length) return this.timingOf(this.ladder[this.rung + 1].kind)
     return this.levelPinned || this.level === 0 ? null : RUNG_TIMING.level
   }
   sample(frameMs: number, visible = true): GovernorChange | null {
@@ -630,7 +781,7 @@ export class QualityGovernor {
     this.warmup += w.durationMs
     if (this.warmup < GOVERNOR.warmupMs || !this.auto) return null
     const target = this.targetMs
-    const fastDisplay = this.displayMs !== null && this.displayMs < target * 0.9
+    const fastDisplay = this.paceMs > 0 && this.paceMs < target * 0.9
     const slow = w.p90 > target * GOVERNOR.slowFactor
     const clean = w.p95 <= target * (fastDisplay ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)
     this.slowMs = slow ? this.slowMs + w.durationMs : 0
@@ -668,7 +819,7 @@ export class QualityGovernor {
    */
   noteAbandon(level: QualityLevel): void {
     this.abandons.set(level, (this.abandons.get(level) ?? 0) + 1)
-    const key = `${level}:${this.ladderFor(level).length - 1}`, most = GOVERNOR.maxClimbWaitMs / RUNG_TIMING.level.climbMs
+    const key = `${level}:level`, most = GOVERNOR.maxClimbWaitMs / RUNG_TIMING.level.climbMs
     this.backoff.set(key, Math.min(most, (this.backoff.get(key) ?? 1) * GOVERNOR.climbAbandonBackoff))
   }
   /** Abandons counted for a level this session (tests, diagnostics). */
@@ -680,10 +831,11 @@ export class QualityGovernor {
     if (this.pendingLevel === null || !this.auto || this.rung > 0 || !this.climbTarget()) { this.pendingLevel = null; return null }
     return this.climb()
   }
-  /** Replay an adjacent boundary at the rung from which the automatic governor takes it. */
+  /** Replay an adjacent boundary (a diagnostic sweep): the next level, at its own start on the axis. */
   replayLevelBoundary(up: boolean): GovernorChange {
-    this.rung = up ? 0 : this.ladder.length - 1
-    return up ? this.climb() : this.shed()
+    const level = Math.max(0, Math.min(5, this.level + (up ? 1 : -1))) as QualityLevel
+    this.level = level; this.ladder = this.ladderFor(level); this.rung = this.startRung(level); this.changes++
+    return this.change(up ? 'level-climb' : 'level-drop')
   }
   private shed(): GovernorChange {
     if (this.probe && this.clock < this.probe.until) {
@@ -697,16 +849,18 @@ export class QualityGovernor {
   }
   private climb(): GovernorChange {
     const up = this.climbTarget()!
-    const reason = up.level !== this.level ? 'level-climb' : 'climb'
+    const reason = up.level !== this.level ? 'level-climb' : 'climb', key = this.climbKey(up)
     if (up.level !== this.level) { this.level = up.level; this.ladder = this.ladderFor(up.level) }
     this.rung = up.rung; this.changes++
-    this.probe = { key: this.key, until: this.clock + GOVERNOR.probationMs }
+    this.probe = { key, until: this.clock + GOVERNOR.probationMs }
     return this.change(reason)
   }
 }
 
 export interface QualityTerrain { setRenderQuality?(options: { level: 0 | 1 | 2; quality: QualityLevel; drawDistance: number; detail: number; groundCover: boolean }): void; onRegenerate?(listener: () => void): () => void }
 export interface FrameMetrics { fps: number; frameMs: number; physicsMs: number; drawCalls: number; triangles: number; firstFrameMs: number | null
+  /** World draws so far, and whether a frame-rate cap is pacing play: then frameMs is the interval between draws, not between animation frames (Game.step). */
+  draws?: number; paced?: boolean
   /** Renderer pipeline cache this frame: live size and objects not seen before. Absent or null where unreadable. */
   pipelinesLive?: number | null; pipelinesFresh?: number | null }
 /** Values the governor has actually applied, for consumers that need more than the level budget. */
@@ -724,8 +878,12 @@ export interface QualityState {
   readonly pinned: boolean
   readonly rung: number
   readonly rungs: number
-  /** What the governor is easing inside the level right now, or null at the level's full budget. */
+  /** What the governor is easing below the level's start right now, or null when nothing is. */
   readonly easing: RungKind | null
+  /** The governor has climbed resolution above where the level starts. */
+  readonly boosted: boolean
+  /** Frame-rate cap in force from the settings, Hz; 0 for the display's maximum. */
+  readonly frameCap: number
   readonly ceiling: QualityLevel
   readonly postTier: PostTier
   /** The player's render resolution as a fraction of native, or null for Auto. */
@@ -802,6 +960,7 @@ export class QualityController implements QualitySource {
   private levelChangeCount = 0
   readonly qualityLevels = Object.freeze(LEVELS.map((level, index) => Object.freeze({ index: index as QualityLevel, name: level.name })))
   private lastReason: GovernorReason | 'start' = 'start'
+  private unsubscribeThermal?: () => void
   governor: QualityGovernor
   private readonly history = new PerformanceHistory()
   private readonly performanceListeners = new Set<(snapshot: PerformanceSnapshot) => void>()
@@ -867,7 +1026,7 @@ export class QualityController implements QualitySource {
     if (!this.state) {
       const g = this.governor
       this.state = Object.freeze({ level: g.level, name: LEVELS[g.level].name, auto: g.auto, pinned: g.levelPinned, rung: g.rung, rungs: g.ladder.length,
-        easing: g.rung > 0 ? g.settings.kind as RungKind : null, ceiling: Math.min(this.capability.ceiling, this.crashCap) as QualityLevel, postTier: this.postTier,
+        easing: g.easing ? g.settings.kind as RungKind : null, boosted: g.boosted, frameCap: frameCapHz(), ceiling: Math.min(this.capability.ceiling, this.crashCap) as QualityLevel, postTier: this.postTier,
         resolution: g.resolution, pixelRatio: g.settings.pixelRatio, devicePixelRatio: g.devicePixelRatio,
         presetIds: PRESET_IDS, preset: Object.freeze(presetFor(g.level)), overrides: Object.freeze({ ...this.overrides }) })
     }
@@ -896,7 +1055,7 @@ export class QualityController implements QualitySource {
     this.store = null
     this.overrides = { ...overrides }
     this.governor = new QualityGovernor({ level: original.level, auto: false, levelPinned: false,
-      resolution: original.resolution, ceiling: 5, devicePixelRatio: original.devicePixelRatio })
+      resolution: original.resolution, ceiling: 5, devicePixelRatio: original.devicePixelRatio, frameCap: original.frameCap, maxRatio: original.maxRatio })
     this.governor.ladder = original.ladder.slice()
     this.governor.rung = original.rung
     this.governor.displayMs = original.displayMs
@@ -925,7 +1084,7 @@ export class QualityController implements QualitySource {
   }
   /** The shell can cover cold choices. Standalone viewers and startup apply immediately. */
   manualChange: (level: QualityLevel, apply: () => void) => void = (_level, apply) => apply()
-  /** Checks whether applying current post settings (or rung=0 when shedOverride=0) requires building cold shaders. */
+  /** Checks whether applying current post settings (or the level's start rung when shedOverride=0) requires building cold shaders. */
   needsPostWarm: (shedOverride?: number) => boolean = () => false
   /** Covers cold post/auto changes behind the transition veil; defaults to immediate execution. */
   preparePostChange: (label: string, apply: () => void) => void = (_label, apply) => apply()
@@ -957,7 +1116,8 @@ export class QualityController implements QualitySource {
       this.lastReason = this.governor.setAuto(on).reason
       this.apply()
     }
-    const warm = (!on && this.governor.rung > 0 && this.governor.settings.post === 0) || this.needsPostWarm(this.governor.rung > 0 ? 0 : undefined)
+    // Eased means below the level's start; a boosted rung has the same shaders as the start and needs no warm.
+    const warm = (!on && this.governor.easing && this.governor.settings.post === 0) || this.needsPostWarm(this.governor.easing ? 0 : undefined)
     if (warm) this.preparePostChange(on ? 'Enabling automatic quality' : 'Updating graphics settings', commit)
     else commit()
   }
@@ -1055,7 +1215,7 @@ export class QualityController implements QualitySource {
     values[qualityLevel.def.id] = level
     values[graphicsLevel.def.id] = legacyTier(level)
     return { level, tier: this.tierFor(level, automatic), shed,
-      pixelRatio: buildLadder(level, this.governor.devicePixelRatio, false, this.governor.resolution)[0].pixelRatio,
+      pixelRatio: startRatio(level, this.governor.devicePixelRatio, this.governor.resolution, this.governor.maxRatio),
       value: id => values[id] }
   }
 
@@ -1079,10 +1239,15 @@ export class QualityController implements QualitySource {
     const level = override ?? initial
     storageWrite(this.session, LOAD_KEY, String(level))
     if (saved) { this.overrides = { ...saved.overrides }; this.write(autoQuality.def.id, saved.auto) }
+    // The frame-rate cap and the highest automatic render scale are kept on the device, like the render resolution.
+    const savedCap = Number(storageRead(this.store, FRAME_CAP_KEY)); if (Number.isFinite(savedCap) && savedCap >= 0 && storageRead(this.store, FRAME_CAP_KEY) !== null) this.write(frameCap.def.id, savedCap)
+    const savedMax = Number(storageRead(this.store, MAX_RATIO_KEY)); if (savedMax > 0) this.write(maxPixelRatio.def.id, savedMax)
     this.governor = new QualityGovernor({
       level, ceiling: Math.min(this.capability.ceiling, this.crashCap) as QualityLevel, devicePixelRatio: window.devicePixelRatio || 1,
       auto: autoQuality.value, levelPinned: override !== undefined || saved?.pinned === true,
       resolution: renderResolution(storageRead(this.store, RESOLUTION_KEY)),
+      // ?frameCap=30 (core/flashSwitches.ts) is a cap like any other to the governor: capped frames are not a slow device.
+      frameCap: flashSwitches.frameCap30 ? 30 : frameCapHz(), maxRatio: Number(maxPixelRatio.value),
     })
     reportLoading('device', 0.05)
     this.probeDisplay()
@@ -1091,7 +1256,18 @@ export class QualityController implements QualitySource {
     this.unsubscribe = params.onChange((id, value, source) => {
       if(params.get(id)?.def.scope==='world'){this.history.resetEvidence();this.publishPerformance()}
       if (this.writing) return
-      if (id === fpsCap60.def.id) { this.publishPerformance(); return }
+      if (id === frameCap.def.id || id === fpsCap60.def.id) {
+        if (id === frameCap.def.id) storageWrite(this.store, FRAME_CAP_KEY, Number(value) === defaultFrameCap() ? null : String(Number(value)))
+        const change = this.governor.setFrameCap(flashSwitches.frameCap30 ? 30 : frameCapHz())
+        if (change) { this.lastReason = change.reason; this.apply() } else this.publishQuality()
+        this.publishPerformance(); return
+      }
+      if (id === maxPixelRatio.def.id) {
+        storageWrite(this.store, MAX_RATIO_KEY, Number(value) === defaultMaxPixelRatio() ? null : String(Number(value)))
+        const change = this.governor.setMaxRatio(Number(value))
+        if (change) { this.lastReason = change.reason; this.apply() }
+        return
+      }
       if (id === qualityLevel.def.id) this.setLevel(Number(value))
       else if (id === autoQuality.def.id) this.applyAutoChange(Boolean(value))
       else if (source === 'local' && PRESET_TABLE[id]) {
@@ -1101,6 +1277,12 @@ export class QualityController implements QualitySource {
       }
     })
     this.apply('start')
+    // A native shell's thermal status (core/thermal.ts). A browser reports none and this never fires.
+    this.unsubscribeThermal = onThermal(status => {
+      if (this.disposed || !thermalGuard.value) return
+      const change = this.governor.noteThermal(status)
+      if (change) { this.lastReason = change.reason; this.apply('governor') }
+    })
   }
   /**
    * While the game loads, many animation frames are idle, so their fastest intervals show
@@ -1295,11 +1477,11 @@ export class QualityController implements QualitySource {
       const g = this.governor, s = g.settings, kind = s.kind === 'base' ? 'full' : s.kind
       this.hud.textContent = `${qualityBudget().name} / ${metrics.fps.toFixed(0)} fps (target ${Math.round(1000 / g.targetMs)})\n`
         + `Rung ${g.rung}/${g.ladder.length - 1} ${kind}${g.auto ? '' : ' (auto off)'}\nPixel ratio ${s.pixelRatio.toFixed(2)} / shading ${s.vehicleShading}\n`
-        + `Frame ${metrics.frameMs.toFixed(1)} ms${g.last ? ` / p90 ${g.last.p90.toFixed(1)}` : ''}\nPhysics ${metrics.physicsMs.toFixed(2)} ms\nDraws ${metrics.drawCalls} / triangles ${metrics.triangles.toLocaleString()}`
+        + `Frame ${metrics.frameMs.toFixed(1)} ms${g.last ? ` / p90 ${g.last.p90.toFixed(1)}` : ''}\nPhysics ${metrics.physicsMs.toFixed(2)} ms\nDraws ${metrics.drawCalls} / triangles ${metrics.triangles.toLocaleString()}${g.thermal > 0 || thermalStatus() !== null ? `\nThermal status ${g.thermal} (host)` : ''}`
     }
   }
   dispose() {
-    this.disposed=true;this.unsubscribe?.();this.performanceListeners.clear();this.qualityListeners.clear();this.environment=null
+    this.disposed=true;this.unsubscribe?.();this.unsubscribeThermal?.();this.performanceListeners.clear();this.qualityListeners.clear();this.environment=null
     if(typeof window!=='undefined')window.removeEventListener('keydown',this.onKey)
     if(typeof document!=='undefined')document.removeEventListener('visibilitychange',this.onVisibility)
     if(this.displayFrame!==null&&typeof cancelAnimationFrame!=='undefined')cancelAnimationFrame(this.displayFrame)

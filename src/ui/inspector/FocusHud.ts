@@ -11,6 +11,7 @@
  *
  * It is all SVG and text. Nothing here draws unless the display is visible.
  */
+import { setLiveText } from '../liveText'
 import { focusStyle, reticleStyle } from './params'
 import { FALLBACK_TOP_SPEED, HEIGHT_FULL_SCALE } from './instrumentScales'
 import './focus-readouts.css'
@@ -90,7 +91,7 @@ export class FocusHud {
     this.altitudeArc = this.element.querySelector<SVGPathElement>('[data-arc=altitude]')!
     parent.append(this.element)
   }
-  private set(key: string, value: string): void { for (const node of this.text.get(key) ?? []) if (node.textContent !== value) node.textContent = value }
+  private set(key: string, value: string): void { for (const node of this.text.get(key) ?? []) setLiveText(node, value) }
   /** Call every frame; it does nothing unless the display is on screen. */
   update(visible: boolean, t: Telemetry): void {
     const style = String(Math.round(focusStyle.value)), reticle = String(Math.round(reticleStyle.value))

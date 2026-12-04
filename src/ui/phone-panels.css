@@ -50,7 +50,7 @@ html:has(> body .mira-shell.exploration-ui.has-touch.is-playing:not(.is-panels) 
 /* The thumb grid and the minimap step back while the panels show (inspector.css follows the
    stack's hidden attribute, which lands only when its close motion ends). They start back the
    moment Close panels is tapped, alongside the stack leaving. Taps reach them once it is hidden. */
-html:has(.mira-shell.exploration-ui.has-touch.is-playing:not(.is-panels) .world-inspector:not([hidden])) :is(.touch-controls, .shell-minimap) { opacity: 1; transition: opacity .2s ease-out; }
+.mira-shell.exploration-ui.has-touch.is-playing:not(.is-panels).has-inspector ~ .touch-controls, .mira-shell.exploration-ui.has-touch.is-playing:not(.is-panels).has-inspector .shell-minimap { opacity: 1; transition: opacity .2s ease-out; }
 
 /* The stack sits above the thumb grid while it shows, and the trigger that opened it is under
    it, so Close panels is the way back on every touch screen: at the foot of the stack, its

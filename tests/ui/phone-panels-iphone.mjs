@@ -30,7 +30,7 @@ try {
     // Daydream (the idle autopilot) closes the panels; this check sits still between steps.
     await page.evaluate(() => { window.mira.params.set('daydream.seconds', 0, 'local'); window.mira.params.set('bots.count', 3) })
     const rail = page.locator('.world-inspector')
-    const settled = () => page.waitForFunction(() => !document.querySelector('.world-inspector').getAnimations({ subtree: true }).some(a => a.playState === 'running'), null, { timeout: 15000 }).then(() => page.waitForTimeout(250))
+    const settled = () => page.waitForFunction(() => !document.querySelector('.world-inspector')?.getAnimations({ subtree: true }).some(a => a.playState === 'running'), null, { timeout: 15000 }).then(() => page.waitForTimeout(250))
     const openPanels = async () => { if (!(await rail.isVisible())) await page.locator('.inspector-toggle').tap(); await rail.waitFor({ state: 'visible' }); await settled() }
     await openPanels()
 

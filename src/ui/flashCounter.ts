@@ -27,6 +27,7 @@
  * Read four times a second from the counters; nothing is read from the page per frame.
  */
 import type { BlankFrameRecorder } from '../core/blankFrames'
+import { setLiveText } from './liveText'
 import type { FrameCanary } from '../core/frameCanary'
 import type { FrameProbe } from '../core/frameProbe'
 
@@ -112,7 +113,9 @@ export function startFlashCounter(recorder: () => BlankFrameRecorder | null, inP
     if (c) lines.push(c.counterLines())
     if (p) lines.push(p.counterLines())
     const line = lines.join('\n')
-    if (line !== shown) text.textContent = shown = line
+    // The kept text node is edited, not replaced, so the counter does not itself restyle the page
+    // it is there to watch (Chrome re-checks the shell's :has() rules on a replaced node).
+    if (line !== shown) setLiveText(text, shown = line)
     place()
     giveWay()
   }

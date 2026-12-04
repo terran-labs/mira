@@ -165,10 +165,10 @@
 .shell-minimap { position: fixed; right: 20px; bottom: 20px; z-index: 12; width: 162px; height: 162px; border: 1px solid rgb(84 84 88 / .72); background: #101826; pointer-events: none; }
 .shell-minimap canvas { display: block; width: 100%; height: 100%; opacity: .88; }
 .shell-minimap canvas.shell-minimap-marks { position: absolute; inset: 0; opacity: 1; }
-/* Heading up: the terrain picture turns by a transform (Minimap.placeNorth sets --map-turn);
-   the marks are drawn turned and carried by --marks-turn between redraws. */
-.shell-minimap canvas:not(.shell-minimap-marks) { transform: rotate(var(--map-turn, 0rad)); will-change: transform; }
-.shell-minimap canvas.shell-minimap-marks { transform: rotate(var(--marks-turn, 0rad)); will-change: transform; }
+/* Heading up: the terrain picture turns by a transform, and the marks are drawn turned and
+   carried by one between redraws. Minimap.placeNorth sets each on its own canvas (and the rim's
+   ticks on .shell-minimap-ring), never as a property inherited from the map. */
+.shell-minimap canvas { will-change: transform; }
 .shell-minimap span { position: absolute; top: 0; left: 5px; color: white; font-size: 12px; text-shadow: 0 1px 2px black; }
 .mira-shell:not(.is-playing) .shell-minimap { display: none; }
 @media (max-width: 700px) { .shell-minimap { right: 12px; top: 190px; bottom: auto; width: 110px; height: 110px; } .mira-shell.is-playing .shell-toast { left: 12px; top: 112px; transform: none; width: calc(100% - 146px); font-size: 13px; padding: 6px 10px; text-align: left; } }
@@ -282,7 +282,7 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
   .match-announcement.round-end { top: 400px; padding: 12px; }
   .round-end strong { font-size: 26px; }
   .round-end small { font-size: 18px; margin-top: 6px; }
-  .mira-shell:has(.round-end:not([hidden])) .spawn-help { display: none; }
+  :root .mira-shell.is-round-end .spawn-help { display: none; }
 }
 @media(max-width:350px) {
   .shell-hud { width: 164px; }

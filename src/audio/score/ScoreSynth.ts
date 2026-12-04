@@ -21,6 +21,7 @@
  * that drift against each other, a theremin, a male choir, tape echo and a very long hall.
  */
 import { midiHz, seeded, unit, type Levels, type Step } from './Composer'
+import { kRate } from '../kRate'
 
 const tanhCurve = (() => {
   const curve = new Float32Array(1025)
@@ -247,13 +248,13 @@ export class ScoreSynth {
       const group: OscillatorNode[] = [], drift = gain(6)
       osc('sine', 0.09 + voice * 0.037).connect(drift)
       for (let i = lite ? 1 : 0; i < 3; i++) {
-        const o = osc('sawtooth'); o.detune.value = (i - 1) * 16 + (voice - 1.5) * 2; drift.connect(o.detune)
+        const o = osc('sawtooth'); o.detune.value = (i - 1) * 16 + (voice - 1.5) * 2; drift.connect(o.detune); kRate(o.detune)
         o.connect(gain(0.1, spread[(i + voice) % 3])); group.push(o)
       }
       this.padOscs.push(group)
     }
     // A very slow sweep keeps a held chord from sounding frozen.
-    const sweep = osc('sine', 0.05); sweep.connect(gain(260, this.padFilter.frequency))
+    const sweep = osc('sine', 0.05); sweep.connect(gain(260, this.padFilter.frequency)); kRate(this.padFilter.frequency)
 
     this.droneGain = gain(0, this.pump)
     // Two subs a few cents apart beat against each other, a slow throb under everything.
@@ -322,7 +323,7 @@ export class ScoreSynth {
 
     // Wind in the void: a band of noise that wanders, almost all of it in the hall.
     this.airBus = gain(0, gain(0.3, sum), reverb)
-    const airFilter = filter('bandpass', 1300, 1.2); osc('sine', 0.045).connect(gain(700, airFilter.frequency)); noise.connect(airFilter).connect(this.airBus)
+    const airFilter = filter('bandpass', 1300, 1.2); osc('sine', 0.045).connect(gain(700, airFilter.frequency)); kRate(airFilter.frequency); noise.connect(airFilter).connect(this.airBus)
 
     // Riser and impact: the swell into a section and the drop that lands it.
     this.riserFilter = filter('bandpass', 500, 1.6); this.riserVca = gain(0, sum, gain(0.5, reverb)); noise.connect(this.riserFilter).connect(this.riserVca)
@@ -335,7 +336,7 @@ export class ScoreSynth {
     this.leadBus = gain(0, gain(0.45, sum), gain(0.4, delayIn), gain(1.3, reverb))
     this.leadVca = gain(0, this.leadBus)
     const waver = gain(8); osc('sine', 4.8).connect(waver)
-    for (const [type, level] of [['sine', 0.5], ['triangle', 0.2]] as const) { const o = osc(type, 440); waver.connect(o.detune); o.connect(gain(level, this.leadVca)); this.leadOscs.push(o) }
+    for (const [type, level] of [['sine', 0.5], ['triangle', 0.2]] as const) { const o = osc(type, 440); waver.connect(o.detune); kRate(o.detune); o.connect(gain(level, this.leadVca)); this.leadOscs.push(o) }
     // Telemetry beep: a plain sine a long way off.
     this.beep = osc('sine', 1000); this.beepVca = gain(0, gain(0.25, pan(0.4, sum)), gain(0.5, delayIn), reverb); this.beep.connect(this.beepVca)
 
@@ -345,7 +346,7 @@ export class ScoreSynth {
     this.brassBus = gain(0, this.brassPan, gain(0.25, delayIn), gain(0.7, reverb))
     this.brassFilter = filter('lowpass', 300, 1.3); this.brassVca = gain(0, this.brassBus); this.brassFilter.connect(this.brassVca)
     this.brassWaver = gain(0); osc('sine', 5.2).connect(this.brassWaver)
-    for (const detune of [-9, 9]) { const o = osc('sawtooth', 220); o.detune.value = detune; this.brassWaver.connect(o.detune); o.connect(gain(0.4, this.brassFilter)); this.brassOscs.push(o) }
+    for (const detune of [-9, 9]) { const o = osc('sawtooth', 220); o.detune.value = detune; this.brassWaver.connect(o.detune); kRate(o.detune); o.connect(gain(0.4, this.brassFilter)); this.brassOscs.push(o) }
 
     // Bell: modal synthesis. A bell is a handful of pure tones at fixed, inharmonic ratios (hum,
     // prime, the minor-third tierce, quint, nominal and up), each dying at its own rate.

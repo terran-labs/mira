@@ -993,8 +993,8 @@ export class GroundCover implements System {
     gustPhase.value = (gustPhase.value + dt * (0.9 + 1.4 * strength)) % (Math.PI * 2)
     this.clock += dt
     if (this.budget.bend) this.press(dt)
-    // Night life: out from dusk, fewer in a strong wind or a storm, leaning downwind, and
-    // parting round whatever drives through. Nothing is gathered while none is out.
+    // Night life: out from dusk, fewer in a strong wind or a storm, and parting round
+    // whatever drives through. Embers ride the wind. Nothing is gathered while none is out.
     fireflies.night.value = night
     fireflies.glow.value = glowScale.value
     if (night > 0.02 && this.flyLook) {

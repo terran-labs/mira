@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 
 const SECTIONS = ['game', 'players', 'world', 'performance', 'chat']
 const openSections = page => page.evaluate(() => [...document.querySelectorAll('.world-inspector .wi-card.is-open')].map(c => c.dataset.section))
-const settled = page => page.waitForFunction(() => !document.querySelector('.world-inspector').getAnimations().some(a => a.playState === 'running'))
+const settled = page => page.waitForFunction(() => !document.querySelector('.world-inspector')?.getAnimations().some(a => a.playState === 'running'))
 
 for (const mode of ['desktop', 'phone']) {
   const touch = mode === 'phone'
@@ -127,7 +127,9 @@ for (const mode of ['desktop', 'phone']) {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     if (touch) { await rail.waitFor({ state: 'hidden' }); await press(page.locator('.inspector-toggle')); await rail.waitFor({ state: 'visible' }) }
     else await page.evaluate(() => { const i = mira.shell.inspector; i.open = false; i.open = true })
-    assert.equal(await rail.evaluate(el => el.getAnimations().length), 0, `${mode}: reduced motion skips the panels' animation`)
+    // Read from the inspector itself: once the cursor is captured again the panels close, and a
+    // closed inspector is out of the page (Inspector.park), where a locator would wait for it.
+    assert.equal(await page.evaluate(() => mira.shell.inspector.element.getAnimations().length), 0, `${mode}: reduced motion skips the panels' animation`)
     assert.deepEqual(errors, [], `${mode}: no page errors`)
     console.log(`${mode}: sidebar ok`)
   } finally { await browser.close() }

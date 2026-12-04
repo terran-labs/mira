@@ -1,4 +1,5 @@
 import { holdGain } from './holdGain'
+import { kRate } from './kRate'
 import { dirtVolume, engineIdle, engineRange, engineVolume, slipVolume, windVolume } from './params'
 
 export interface MotionAudio { speed: number; throttle: number; airborne: boolean; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
@@ -179,6 +180,10 @@ export class Engine {
     this.scrubBody=own(context.createGain());this.scrubBody.gain.value=0;n.connect(bodyFilter).connect(this.scrubBody).connect(scrubIn)
     this.grit=own(context.createOscillator());this.grit.type='sawtooth';this.grit.frequency.value=17
     this.gritDepth=own(context.createGain());this.gritDepth.gain.value=0;this.grit.connect(this.gritDepth).connect(scrubIn.gain);this.grit.start();this.sources.push(this.grit)
+    // The params update() glides each frame, computed once per quantum (kRate.ts). The gains
+    // stay a-rate: the pulse and grit oscillators modulate them at audio rate.
+    kRate(...this.oscillators.map(o=>o.frequency),this.filter.frequency,this.filter.Q,this.dirtFilter.frequency,this.dirtFilter.Q,this.pulse.frequency,
+      this.scrubBand.frequency,this.scrubBand.Q,shelf.frequency,shelf.Q,bodyFilter.frequency,bodyFilter.Q,this.grit.frequency,field.frequency)
   }
   get nodeCount():number {return this.disposed?0:this.nodes.length}
   setWind(buffer: AudioBuffer): void {

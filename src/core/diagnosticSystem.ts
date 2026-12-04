@@ -1,6 +1,7 @@
 import type { PerformanceSnapshot } from './performance'
-import { LEVELS, fpsCap60, type GovernorReason } from './quality'
+import { LEVELS, frameCapHz, type GovernorReason } from './quality'
 import { channel } from './channel'
+import { thermalText } from './thermal'
 
 declare const __MIRA_BUILD__: string | undefined
 declare const __MIRA_FREEZE_ID__: string | null | undefined
@@ -22,6 +23,7 @@ const qualityReasons: Readonly<Record<GovernorReason | 'start', string>> = {
   'level-drop': 'Moved to a lower level', 'level-climb': 'Moved to a higher level', 'climb-abandoned': 'Higher level not ready in time',
   manual: 'Player selection', 'auto-off': 'Automatic quality disabled',
   'auto-on': 'Automatic quality enabled', display: 'Display budget changed',
+  thermal: 'Moved to a lower level: the device is hot',
 }
 
 const unavailable = 'Unavailable'
@@ -152,7 +154,8 @@ export function systemReportLines(snapshot: PerformanceSnapshot | null): string[
     const reason = mapped(qualityReasons, snapshot.qualityReason) ?? unavailable
     lines.push(`Graphics quality: ${level} (level ${quality.level}); auto ${quality.auto ? 'on' : 'off'}; level ${snapshot.levelPinned ? 'pinned' : 'unpinned'}`)
     lines.push(`Quality easing: ${easing}; rung ${quality.rung + 1} of ${quality.rungs}; target ${quality.targetFps} FPS`)
-    lines.push(`Display refresh: ${snapshot.displayHz ? `${snapshot.displayHz} Hz` : 'Measuring'}; 60 FPS power saver ${fpsCap60.value ? 'on' : 'off'}`)
+    lines.push(`Display refresh: ${snapshot.displayHz ? `${snapshot.displayHz} Hz` : 'Measuring'}; frame rate cap ${frameCapHz() > 0 ? `${frameCapHz()} FPS` : 'none'}`)
+    lines.push(`Thermal (host): ${thermalText()}`)
     lines.push(`Quality reason: ${reason}; automatic changes ${amount(snapshot.qualityChanges, 0, Number.MAX_SAFE_INTEGER)}; level changes ${amount(snapshot.qualityLevelChanges, 0, Number.MAX_SAFE_INTEGER)}`)
   } else {
     lines.push('Graphics quality: Unavailable')

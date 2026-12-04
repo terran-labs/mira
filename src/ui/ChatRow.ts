@@ -23,7 +23,10 @@ export class ChatRow {
   private readonly unsubscribe: () => void
   private readonly unsubscribeParams: () => void
 
+  private readonly parentEl: HTMLElement
+
   constructor(parent: HTMLElement, signal?: AbortSignal) {
+    this.parentEl = parent
     this.element.className = 'hud-chat'
     this.button.type = 'button'; this.button.className = 'acc-row'; this.button.dataset.id = 'chat'
     this.button.innerHTML = `${keycapHtml(CHAT_KEY)}<span class="acc-name" aria-hidden="true">Chat</span><i class="acc-pip" aria-hidden="true"></i>`
@@ -49,6 +52,8 @@ export class ChatRow {
   private syncShown(): void {
     const shown = chatOn.value && chatShow.value
     this.element.hidden = !shown
+    // Mirrored on the shell so hud-column.css needs no :has() to shorten the rows' line.
+    this.parentEl.classList.toggle('is-chat-hidden', !shown)
     if (!shown) this.hideTip()
   }
 
@@ -86,5 +91,5 @@ export class ChatRow {
 
   private hideTip(): void { clearTimeout(this.tipTimer); this.tip.hidden = true }
 
-  dispose(): void { this.hideTip(); this.unsubscribe(); this.unsubscribeParams(); this.element.remove(); this.tip.remove() }
+  dispose(): void { this.parentEl.classList.remove('is-chat-hidden'); this.hideTip(); this.unsubscribe(); this.unsubscribeParams(); this.element.remove(); this.tip.remove() }
 }

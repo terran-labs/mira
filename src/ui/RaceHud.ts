@@ -1,8 +1,16 @@
+import { setLiveText } from './liveText'
 import type { RaceState } from '../../shared/protocol'
 import { raceDirection, raceView, type RacePosition, type RaceRole } from './raceModel'
 import { distanceText } from './units'
 export type { RaceRole } from './raceModel'
-const text = (element: HTMLElement, value: string) => { if (element.textContent !== value) element.textContent = value }
+const text = setLiveText
+/**
+ * render() and update() run every frame during a race. Chrome counts a same-value write of an
+ * attribute as a change, and .race-hud:has(.race-arrow:not([hidden])) and the shell's other
+ * :has([hidden]) rules then restyle the whole page, so attributes are written only on a change.
+ */
+const hide = (element: HTMLElement, hidden: boolean) => { if (element.hidden !== hidden) element.hidden = hidden }
+const attribute = (element: HTMLElement, name: string, value: string) => { if (element.getAttribute(name) !== value) element.setAttribute(name, value) }
 
 /** Presentation of canonical snapshots only. No countdown timers, input capture or audio. */
 export class RaceHud {
@@ -50,20 +58,22 @@ export class RaceHud {
     // Keep countdown updates quiet and avoid replacing unchanged text every frame.
     text(this.status, view.status)
     text(this.destination, this.snapshot.destination.label)
-    this.leave.hidden = this.collapsed || !view.leave; this.cancel.hidden = this.collapsed || !view.cancel
+    hide(this.leave, this.collapsed || !view.leave); hide(this.cancel, this.collapsed || !view.cancel)
     text(this.hide, this.collapsed ? 'Show race' : 'Hide')
-    this.hide.setAttribute('aria-expanded', String(!this.collapsed))
+    attribute(this.hide, 'aria-expanded', String(!this.collapsed))
     this.element.classList.toggle('is-collapsed', this.collapsed)
   }
   update(visible: boolean, captured: boolean, self?: RacePosition, size = 0): void {
-    this.element.hidden = !visible || !this.role.connected || !this.snapshot
+    // Written only on a change: Chrome counts a same-value write as an attribute change, and the
+    // shell's :has([hidden]) rules then restyle the whole page (about 10 ms a frame on a phone).
+    hide(this.element, !visible || !this.role.connected || !this.snapshot)
     this.parent.classList.toggle('has-landmark-race', !this.element.hidden)
     if (this.element.hidden) return
     this.render()
     this.element.classList.toggle('is-captured', captured)
     const view = this.view()!
     const direction = self && size > 0 && view.active ? raceDirection(this.snapshot!, self, size) : null
-    this.arrow.hidden = !direction
+    hide(this.arrow, !direction)
     if (direction) this.arrow.style.transform = `rotate(${direction.degrees}deg)`
     text(this.detail, `${view.role}${direction ? ` · ${distanceText(direction.metres)}` : ''}`)
   }

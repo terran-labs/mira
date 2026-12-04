@@ -192,19 +192,25 @@ export class Connection {
 }
 
 /**
- * Where the room server is: same host in production, VITE_SERVER_URL in development.
+ * Where the room server is: VITE_SERVER_URL when the build names one, else the page's own host.
  * `extra` adds query parameters after the room (public overflow: assign, prefer, full).
  */
 export function serverUrl(room: string, extra: Record<string, string> = {}): string {
   let q = `/ws?room=${encodeURIComponent(room)}`
   for (const [k, v] of Object.entries(extra)) q += `&${encodeURIComponent(k)}=${encodeURIComponent(v)}`
-  // An HTTPS page (production, or a dev server behind the preview broker) can only open
-  // secure sockets, so it uses its own origin; the dev server proxies /ws to the room server.
-  if (import.meta.env.PROD || location.protocol === 'https:') {
+  // A build whose pages are not served by the room server (the Android app in
+  // tools/android-webview carries them inside the package) names the server at build time.
+  // An HTTPS page can only open secure sockets, so there a plain ws:// setting (a development
+  // room server behind the preview broker) is ignored in favour of the page's own origin.
+  const configured = import.meta.env.VITE_SERVER_URL as string | undefined
+  const secure = location.protocol === 'https:'
+  if (configured && (!secure || configured.startsWith('wss:'))) return configured.replace(/\/+$/, '').replace(/\/ws$/, '') + q
+  // Production, or a dev server behind the preview broker: the page's own origin; the dev
+  // server proxies /ws to the room server.
+  if (import.meta.env.PROD || secure) {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
     return `${proto}//${location.host}${q}`
   }
-  // HTTP development also uses Vite's same-origin proxy, including isolated room ports.
-  const base = (import.meta.env.VITE_SERVER_URL as string | undefined) ?? `ws://${location.host}`
-  return base.replace(/\/+$/, '').replace(/\/ws$/, '') + q
+  // HTTP development uses Vite's same-origin proxy, including isolated room ports.
+  return `ws://${location.host}${q}`
 }

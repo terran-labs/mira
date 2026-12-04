@@ -218,7 +218,7 @@
 /* Room chat off (chat.on) or hidden by the player (chat.show): no Chat row (ChatRow.ts), and the
    rows' line ends at the last accessory's node instead. Nothing above moves. */
 .hud-chat[hidden] { display: none; }
-.mira-shell:has(.hud-chat[hidden]) .hud-accessories::before { bottom: calc(var(--col-row, 30px) / 2); }
+:root .mira-shell.is-chat-hidden .hud-accessories::before { bottom: calc(var(--col-row, 30px) / 2); }
 .mira-shell.is-focus :is(.hud-accessories, .hud-chat) { pointer-events: none; }
 /* The rows' own line: a hairline from the first row's node to Chat's. Every node is 7 px wide
    at spine - 3 px, so its centre is the line's centre (spine + .5 px) at any pixel ratio. */
@@ -349,7 +349,7 @@
   transition: opacity .16s ease;
 }
 /* No Chat row: the stack follows the last accessory. */
-.mira-shell:has(> .hud-chat[hidden]) .hud-help { top: calc(var(--col-chat-top, 200px) + var(--col-gap, 8px)); }
+.mira-shell > .hud-chat[hidden] ~ .hud-help { top: calc(var(--col-chat-top, 200px) + var(--col-gap, 8px)); }
 /* Cursor captured: the drum is all the column shows. */
 :root .mira-shell:not(.has-touch) .hud-help[data-anchor=drum] { top: var(--col-acc-top, 96px); }
 .hud-help[hidden] { display: none; }
@@ -391,15 +391,16 @@ html[data-touch-hand="left"] .mira-shell.has-touch .hud-help .hh-pip { left: aut
 /* ---------- Minimap: the foot of the column ---------- */
 /* Its ring defines the column's one stroke (--col-stroke): a 1 px line with a tight halo over a
    barely-there dark edge, hairline ticks at east, south and west, and the N as a small glyph. */
-.mira-shell.exploration-ui .shell-minimap::after {
+.mira-shell.exploration-ui .shell-minimap .shell-minimap-ring {
   border: var(--col-stroke);
   box-shadow: var(--col-stroke-glow);
   background:
     linear-gradient(var(--col-tick), var(--col-tick)) right center / 5px 1px no-repeat,
     linear-gradient(var(--col-tick), var(--col-tick)) center bottom / 1px 5px no-repeat,
     linear-gradient(var(--col-tick), var(--col-tick)) left center / 5px 1px no-repeat;
-  /* The ticks mark east, south and west, so they turn with a heading-up map, as the N does. */
-  transform: rotate(var(--map-turn, 0rad));
+  /* The ticks mark east, south and west, so they turn with a heading-up map, as the N does:
+     Minimap.placeNorth sets the ring's transform. It is an element rather than ::after so that
+     turn is written on the ring alone, not as a property every child of the map inherits. */
 }
 /* One slow shimmer travels round the ring; none under reduced motion. Composited, no paint. */
 .mira-shell.exploration-ui .shell-minimap::before {
