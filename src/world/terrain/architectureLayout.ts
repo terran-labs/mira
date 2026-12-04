@@ -528,8 +528,11 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler,
   // A full-speed buggy can drift across the landing bed. Paint its full graded
   // width. The existing short landing and approach keep their normal road width.
   const width = plan.profile ? ROAD_FLAT_HALF * 2 : ROAD_WIDTH
-  const middle = (start + end) / 2
-  const tilt = plan.slopeCatch ? Math.min(2.25, (end - start) / 12, data.settings.dry ? Infinity : Math.max(0, Math.min(y0, y1) - 1.5)) : 0
+  // Start the descent before the first wheels touch. On a naturally steep
+  // apron a second steepening directly under the front axle pitches the buggy forward.
+  const nativeGrade = (y1 - y0) / (end - start)
+  const middle = (start + end) / 2 - (nativeGrade < -0.1 ? 4 : 0)
+  const tilt = plan.slopeCatch ? Math.min(2.25, nativeGrade < -0.1 ? 1.5 : Infinity, (end - start) / 12, data.settings.dry ? Infinity : Math.max(0, Math.min(y0, y1) - 1.5)) : 0
   const profile = plan.profile ?? ((dist: number) => y0 + (y1 - y0) * smoothstep(flatEnd, end, dist))
   const exitBlend = plan.profile ? FAST_RAMP_EXIT_BLEND : RAMP_ROAD_END_BLEND
   const entryBlend = plan.profile ? FAST_RAMP_ENTRY_BLEND : 10
