@@ -82,7 +82,7 @@ export class Stage {
       const key = new THREE.DirectionalLight(0xffedcf, 2.7)
       key.position.set(-4, 7, 3)
       scene.add(key)
-      const box = visibleBounds(model.object)
+      const box = exhibit.category === 'Vegetation' ? new THREE.Box3().setFromObject(model.object) : visibleBounds(model.object)
       const centre = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3())
       if (exhibit.category === 'Structures') centre.y = Math.max(0, box.max.y) * .44
       if (model.radius && exhibit.category !== 'Vehicles') centre.set(0, 0, 0)
