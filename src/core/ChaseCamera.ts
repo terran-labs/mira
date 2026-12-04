@@ -140,8 +140,20 @@ function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number
   return top
 }
 
+/**
+ * Which vehicle the lens is seated in, and where this camera put it. The chase camera writes
+ * it to `camera.userData.seat` each update: set only while the ride view (or the scope) has
+ * the lens at a vehicle's seat, null in every other view, during a cinematic pose and during a
+ * blend out of one. The cockpit bowl (vehicles/cockpitBowl.ts) reads it. Something later in
+ * the frame may still move the lens (the water's lens rule holds it clear of a surface and
+ * eases a crossing, world/water/underwaterCamera.ts): `at` is where it was before that, so
+ * `camera.position - at` is how far the lens has been carried off the seat.
+ */
+export interface CameraSeat { vehicle: THREE.Object3D; at: THREE.Vector3 }
+
 export class ChaseCamera implements System {
   target: THREE.Object3D | null = null
+  private readonly seat: CameraSeat = { vehicle: null as unknown as THREE.Object3D, at: new THREE.Vector3() }
   private vehicle: CameraVehicle | null = null
   private previousTarget: THREE.Object3D | null = null
   private readonly previousPosition = new THREE.Vector3()
@@ -339,7 +351,7 @@ export class ChaseCamera implements System {
 
   /** Follow the target across the seam of a wrapping world: move everything by a whole tile. */
   shift(dx: number, dz: number): void {
-    for (const v of [this.previousPosition, this.pivot, this.desired, this.game.camera.position]) { v.x += dx; v.z += dz }
+    for (const v of [this.previousPosition, this.pivot, this.desired, this.seat.at, this.game.camera.position]) { v.x += dx; v.z += dz }
     if (this.cinematic) for (const v of [this.cinematic.position, this.cinematic.target, this.cinematic.look]) { v.x += dx; v.z += dz }
     if (this.blend) for (const v of [this.blend.from, this.blend.own?.position]) if (v) { v.x += dx; v.z += dz }
     this.director.shift(dx, dz)
@@ -349,6 +361,7 @@ export class ChaseCamera implements System {
     const camera = this.game.camera, before = this.blend
     // Give the chase camera back its own last pose before it updates.
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
+    camera.userData.seat = null
     this.follow(dt)
     // Read the blend again: following can end one (a new shot) or begin one (the director
     // handing back), and a blend begun this frame must shape this frame too, or the view
@@ -356,6 +369,8 @@ export class ChaseCamera implements System {
     const blend = this.blend
     if (!blend) return
     if (this.cinematic) { this.blend = null; return }
+    // Easing into the seat is not yet sitting in it.
+    camera.userData.seat = null
     blend.own = { position: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov }
     blend.time += clamp(dt, 0, 0.25)
     const t = clamp(blend.time / blend.length, 0, 1), w = t * t * (3 - 2 * t)
@@ -544,6 +559,7 @@ export class ChaseCamera implements System {
     camera.fov = reset ? fov : THREE.MathUtils.lerp(camera.fov, fov, ease(dt, camFovSmoothing.value))
     camera.near = first ? 0.1 : Math.min(0.5, camClearance.value / 2)
     camera.updateProjectionMatrix()
+    if (first) { this.seat.vehicle = target; this.seat.at.copy(camera.position); camera.userData.seat = this.seat }
     // A vehicle's model loads after the vehicle exists, so its tags can appear while the whole
     // target is already hidden: look again now and then until some are found.
     if (first && (this.hiddenTarget !== target || (this.hidWhole && ++this.hideCheck >= 30))) this.hideForRide(target)
