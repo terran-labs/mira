@@ -101,6 +101,7 @@ export class StructurePlay {
       let previous: number | undefined
       let airborneOverRamp = false
       const yielding = new Map<Vehicle, { stop: Point; reach: number; margin: number; reversing: boolean }>()
+      const reverseStarts = new Map<Vehicle, { position: Point; facing: Point }>()
       const control: Control = { kind: 'control', step: (dt, input) => {
         elapsed += dt
         if (brain.remote || vehicle.isLocal || vehicle.zorb.active || brain.raceGoal || elapsed > 55 || !tuning.structureRange.value) return false
@@ -144,6 +145,7 @@ export class StructurePlay {
         const clearance = tuning.structureClearance.value
         const reactionTime = 0.5
         const deceleration = 6
+        const reactionDistance = deceleration * reactionTime * reactionTime / 2
         const timeToStop = reactionTime + travel / deceleration
         const stoppingDistance = travel * reactionTime + travel * travel / (2 * deceleration)
         const stoppingTime = travel ? stoppingDistance / travel : 0
@@ -152,7 +154,7 @@ export class StructurePlay {
         const margin = travel * dt
         let blocked = false
         for (const human of this.people) {
-          if (!human.body.isValid()) { yielding.delete(human); continue }
+          if (!human.body.isValid()) { yielding.delete(human); reverseStarts.delete(human); continue }
           const h = human.body.translation()
           const hx = near(h.x, pos.x) - pos.x, hz = near(h.z, pos.z) - pos.z
           const t = len ? Math.max(0, Math.min(len, (hx * dx + hz * dz) / len)) / len : 0
@@ -165,11 +167,30 @@ export class StructurePlay {
           const frontX = -2 * (rotation.x * rotation.z + rotation.w * rotation.y)
           const frontZ = 2 * (rotation.x * rotation.x + rotation.y * rotation.y) - 1
           const frontLength = Math.hypot(frontX, frontZ) || 1
-          const moving = otherSpeed > deceleration * dt
+          const movingBackwards = other.x * frontX + other.z * frontZ < 0
+          const witness = reverseStarts.get(human)
+          let reverseDistance = 0
+          if (witness) {
+            const { position, facing } = witness
+            reverseDistance = (position.x - near(h.x, position.x)) * facing.x +
+              (position.z - near(h.z, position.z)) * facing.z
+            if (reverseDistance < 0 || facing.x * frontX + facing.z * frontZ <= 0) {
+              reverseStarts.delete(human)
+              reverseDistance = 0
+            }
+          }
+          // Replica velocity can briefly point backwards when a driver parks. Observe
+          // displacement before a reverse projection can claim the distant corridor.
+          if (movingBackwards && otherSpeed > deceleration * dt && !reverseStarts.has(human)) {
+            reverseStarts.set(human, { position: { x: h.x, z: h.z },
+              facing: { x: frontX / frontLength, z: frontZ / frontLength } })
+          }
+          const trustedMotion = !movingBackwards || held?.reversing || reverseDistance >= reactionDistance
+          const moving = trustedMotion && otherSpeed > deceleration * dt
           // Project a new crossing from measured motion. Only a held crossing can use
           // the driver's heading when braking or paused, with no reliable motion direction.
-          const followsVelocity = otherSpeed > deceleration * (held ? reactionTime : dt)
-          const reversing = followsVelocity ? other.x * frontX + other.z * frontZ < 0 : (held?.reversing ?? false)
+          const followsVelocity = moving && (!held || otherSpeed > deceleration * reactionTime)
+          const reversing = followsVelocity ? movingBackwards : (held?.reversing ?? false)
           const forward = reversing ? -1 : 1
           const approachX = followsVelocity ? other.x / otherSpeed : forward * frontX / frontLength
           const approachZ = followsVelocity ? other.z / otherSpeed : forward * frontZ / frontLength

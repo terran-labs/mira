@@ -138,3 +138,44 @@ it('keeps approaching the staging point when the crossing is beyond its braking 
   expect(control.step(.02, paused)).toBe(true)
   expect(paused.brakes).toBe(false)
 })
+
+it('ignores a parked replica’s brief backward drift and yields to sustained slow reversing', () => {
+  const play = new StructurePlay()
+  const ramp = { kind: 'launch-ramp', x: 0, z: 0, dirX: 0, dirZ: -1, radius: 20, scale: 1 }
+  const terrain = { size: 2048, data: { architectures: [ramp] }, heightAt: () => 1 } as unknown as BotTerrain
+  const bot = { vehicle: buggy(0), directive: null } as BotBrain
+  const stage = tuning.rampRunUp.value
+  const clearance = tuning.structureClearance.value
+  bot.vehicle.body.translation = () => ({ x: 0, y: 1, z: stage + 8 })
+  bot.vehicle.body.linvel = () => ({ x: 0, y: 0, z: -6 })
+  const guest = buggy(0)
+  const guestPosition = { x: -clearance - 4, y: 1, z: stage - 12 }
+  const guestVelocity = { x: .3, y: 0, z: 0 }
+  guest.body.translation = () => guestPosition
+  guest.body.linvel = () => guestVelocity
+  guest.body.rotation = () => ({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 })
+  play.update(0, terrain, [bot], [guest], true, () => {})
+  const control = bot.directive
+  if (control?.kind !== 'control') throw new Error('Bot did not begin the ramp run')
+  const dt = .02
+  const braking = () => {
+    const input = emptyInput()
+    expect(control.step(dt, input)).toBe(true)
+    return input.brakes
+  }
+
+  expect(braking()).toBe(false)
+  guestPosition.x += guestVelocity.x * dt
+  guestVelocity.x = 0
+  for (let i = 0; i < 2 / dt; i++) expect(braking()).toBe(false)
+
+  guestVelocity.x = .3
+  let yielded = false
+  for (let i = 0; i < 3 / dt && !yielded; i++) {
+    guestPosition.x += guestVelocity.x * dt
+    yielded = braking()
+  }
+  expect(yielded).toBe(true)
+  guestVelocity.x = 0
+  expect(braking()).toBe(true)
+})
