@@ -104,10 +104,10 @@ function coneGeometry(): T.BufferGeometry {
   const g = new T.ConeGeometry(1, 1, 32, 1, true)
   g.translate(0, -0.5, 0) // apex at the origin, base at y = -1
   g.rotateX(Math.PI / 2) // y -> z: base at z = -1
-  g.setAttribute('lampEye', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4))
+  g.setAttribute('lampEye', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4).setUsage(T.StreamDrawUsage))
   // Per cone: how far under water its lamp is (0 in the air, 1 submerged: lamps.ts lampWetness),
   // and 1 where the water its beam meets is the sea the shader's surface is (0: no clipping).
-  g.setAttribute('lampWater', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 2), 2))
+  g.setAttribute('lampWater', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 2), 2).setUsage(T.StreamDrawUsage))
   return g
 }
 
@@ -129,69 +129,58 @@ export const CONE_ORDER_BEYOND_WATER = CONE_ORDER - 32
 /** The cone batch: one instanced mesh for every vehicle's front lamps. */
 export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?: T.InstancedMesh): T.InstancedMesh {
   const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending, fog: false })
-  // How far along the cone (0 at the lamp, 1 at its end).
-  // The geometry's own position: positionLocal already carries the instance matrix.
-  const along = clamp(positionGeometry.z.negate(), 0, 1) as N
-  // Brightest through the middle of the beam, nothing at its rim.
-  // Work in the lamp frame. Undo the unequal radial and axial scales before
-  // taking the dot product. The radial direction is evaluated per fragment.
-  const eye = attribute('lampEye', 'vec4')
-  const radial = positionGeometry.xy.div(max(positionGeometry.xy.length(), float(1e-6)))
-  const surfaceNormal = normalize(vec3(radial, eye.w))
-  const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
-  const facing = abs(dot(surfaceNormal, normalize(toEye))) as N
-  // Brightest through the middle of the beam and gone at its outline; the upper half of the
-  // shell is dimmer still, so the beam's top edge is a soft fade, not a line against the dark.
-  const up = smoothstep(-0.2, 1.0, positionGeometry.y.div(max(along, float(1e-3))))
-  const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75)))
-  // Bright near the lamp, thinning toward the beam's reach: most of it in the first third. The
-  // root eases in over the first CONE_ROOT of the length, so the narrow throat at the lamp, where
-  // the shell's walls crowd into a few pixels, is not a white blob (#12).
-  const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, CONE_ROOT, along))
-  // Where it meets the world behind it: the scene's depth at this pixel against the cone's. That
-  // depth is a copy taken in the middle of the scene pass: not made where that is not yet proven
-  // (phones, tablets, Safari: core/midPassCopy.ts), and skipped via uniform branch there.
   const depthTex = new GatedViewportDepthTexture()
-  const soft = Fn(() => {
-    const s = float(1).toVar()
-    If(midPassCopyNode.greaterThan(0.5), () => {
-      const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
-      s.assign(smoothstep(0.0, CONE_SOFT_DEPTH, positionView.z.sub(sceneZ)))
-    })
-    return s
-  })() as N
-  // The haze here: height haze, plus the fog banks from the map at this place.
-  const y = positionWorld.y as N
-  const height = (haze.hazeD as N).mul(exp(y.sub(haze.sea).div(haze.hazeH).negate()))
   const m = (texture(emptyMap()) as N).sample(vec2(positionWorld.x, positionWorld.z).mul(haze.bankInvSize).add(0.5)).level(float(0))
   haze.bankMaps.push(m)
-  const bank = Fn(() => {
-    const out = float(0).toVar()
-    // Uniform guard skips fog-bank texture fetch when no fog banks are active.
-    If((haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001), () => {
-      out.assign(m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y)))
+  // Per-instance colour * CONE_GAIN is constant across the cone: evaluate once per vertex.
+  const vConeCol = vec3(instanceColor).mul(CONE_GAIN).toVarying(half === 'far' ? 'vConeFarCol' : 'vConeNearCol')
+  const eye = attribute('lampEye', 'vec4')
+  const water = attribute('lampWater', 'vec2') as N
+  material.colorNode = Fn(() => {
+    const out = vec3(0).toVar()
+    // The sea surface here: whether one is live, and how far above it this fragment is.
+    const side = surfaceOffsetNode(positionWorld, haze.sea) as N
+    const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, side.y)) as N
+    // The half beyond the surface from the camera, as beyondSurfaceNode gives it.
+    const beyond = mix(below, float(1).sub(below), cameraInWaterNode).mul(side.x) as N
+    // And nothing above the water is drawn for a camera under it: a passing hovercraft's beam in
+    // the air must not glow through a dark sea. The near half there is the water's own side.
+    const halfWeight = (half === 'far' ? beyond.mul(float(1).sub(cameraInWaterNode)) : float(1).sub(beyond)).toVar() as N
+    // Skip depth copy fetch, fog-bank fetch, 2x exp, pow(2.6), and 2x normalize on the inactive water half.
+    If(halfWeight.greaterThan(0.001), () => {
+      // A beam belongs to its lamp's side of the water (#277): air beam stops at water, underwater stays under.
+      const ownSide = mix(smoothstep(0.0, CONE_WATERLINE_SOFT, side.y), below, water.x) as N
+      const kept = mix(float(1), ownSide, side.x.mul(water.y)).toVar() as N
+      If(kept.greaterThan(0.001), () => {
+        // How far along the cone (0 at the lamp, 1 at its end).
+        const along = clamp(positionGeometry.z.negate(), 0, 1) as N
+        // Brightest through the middle of the beam, nothing at its rim.
+        const radial = positionGeometry.xy.div(max(positionGeometry.xy.length(), float(1e-6)))
+        const surfaceNormal = normalize(vec3(radial, eye.w))
+        const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
+        const facing = abs(dot(surfaceNormal, normalize(toEye))) as N
+        const up = smoothstep(-0.2, 1.0, positionGeometry.y.div(max(along, float(1e-3))))
+        const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75)))
+        const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, CONE_ROOT, along))
+        const soft = float(1).toVar()
+        If(midPassCopyNode.greaterThan(0.5), () => {
+          const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
+          soft.assign(smoothstep(0.0, CONE_SOFT_DEPTH, positionView.z.sub(sceneZ)))
+        })
+        // The haze here: height haze, plus the fog banks from the map at this place.
+        const y = positionWorld.y as N
+        const height = (haze.hazeD as N).mul(exp(y.sub(haze.sea).div(haze.hazeH).negate()))
+        const bank = float(0).toVar()
+        If((haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001), () => {
+          bank.assign(m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y)))
+        })
+        const density = height.add(bank)
+        const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
+        out.assign(max(vConeCol.mul(glow).mul(rim).mul(fall).mul(soft).mul(kept).mul(halfWeight), vec3(0)))
+      })
     })
     return out
   })()
-  const density = height.add(bank)
-  const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
-  // The sea surface here: whether one is live, and how far above it this fragment is.
-  const side = surfaceOffsetNode(positionWorld, haze.sea) as N
-  const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, side.y)) as N
-  // The half beyond the surface from the camera, as beyondSurfaceNode gives it.
-  const beyond = mix(below, float(1).sub(below), cameraInWaterNode).mul(side.x) as N
-  // A beam belongs to its lamp's side of the water (the owner, 4 December 2026, #277): from a
-  // lamp in the air it ends softly at the surface and lights nothing under it; from a lamp under
-  // water it stays in the water. The cone's shell is a round end on a slanted axis, so without
-  // this the lower half of an air beam's end hangs below the surface it stopped at.
-  const water = attribute('lampWater', 'vec2') as N
-  const ownSide = mix(smoothstep(0.0, CONE_WATERLINE_SOFT, side.y), below, water.x) as N
-  const kept = mix(float(1), ownSide, side.x.mul(water.y)) as N
-  // And nothing above the water is drawn for a camera under it: a passing hovercraft's beam in
-  // the air must not glow through a dark sea. The near half there is the water's own side.
-  const halfWeight = half === 'far' ? beyond.mul(float(1).sub(cameraInWaterNode)) : float(1).sub(beyond)
-  const light = vec3(instanceColor).mul(glow).mul(CONE_GAIN).mul(rim).mul(fall).mul(soft).mul(kept).mul(halfWeight)
-  material.colorNode = max(light, vec3(0))
   applyCurve(material)
   const mesh = new T.InstancedMesh(share?.geometry ?? coneGeometry(), material, MAX_CONES)
   mesh.name = half === 'far' ? 'headlight-cones-beyond-water' : 'headlight-cones'
@@ -203,7 +192,11 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
     // One set of instances for both halves: written once, drawn twice.
     mesh.instanceMatrix = share.instanceMatrix
     mesh.instanceColor = share.instanceColor
-  } else mesh.setColorAt(0, new T.Color(0, 0, 0))
+  } else {
+    mesh.setColorAt(0, new T.Color(0, 0, 0))
+    mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
+    mesh.instanceColor?.setUsage(T.StreamDrawUsage)
+  }
   return mesh
 }
 

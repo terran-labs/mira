@@ -187,9 +187,9 @@ function assemble(pieces: readonly ReturnType<typeof revolve>[]): T.BufferGeomet
   // 0 on the chrome (bezel, pod), 1 on the lens. The two meet at separate vertices: a crisp edge.
   g.setAttribute('lampPart', new T.Float32BufferAttribute(part, 1))
   g.setIndex(index)
-  g.setAttribute('lampQuat', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4))
-  g.setAttribute('lampAim', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 3), 3))
-  g.setAttribute('lampLight', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4))
+  g.setAttribute('lampQuat', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4).setUsage(T.StreamDrawUsage))
+  g.setAttribute('lampAim', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 3), 3).setUsage(T.StreamDrawUsage))
+  g.setAttribute('lampLight', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4).setUsage(T.StreamDrawUsage))
   return g
 }
 
@@ -215,58 +215,69 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
   const q = attribute('lampQuat', 'vec4') as N
   const aim = normalize(attribute('lampAim', 'vec3')) as N
   const light = attribute('lampLight', 'vec4') as N
-  // Everything below is in the unit's own frame: the vertex as authored, and the view and the
-  // optical axis turned into it.
+  const vHotLight = light.xyz.mul(hotExposureNode()).toVarying('vHeadlampLight')
   const P = positionGeometry as N
-  const view = normalize(turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w))) as N
-  const glass = normalize(normalGeometry) as N
-  // Into the lamp through the glass, to the plane of the bowl's rim.
-  const inward = refract(view.negate(), glass, float(1 / 1.45)) as N
-  const back = aim.negate() as N
-  const hit = P.add(inward.mul(float(DEPTH).sub(dot(P, back)).div(max(dot(inward, back), float(.3))))) as N
-  const u = normalize(cross(vec3(0, 1, 0), aim)) as N, v = cross(aim, u) as N
-  const qx = dot(hit, u) as N, qy = dot(hit, v) as N
-  const r = length(vec2(qx, qy)) as N
-  const radial = u.mul(qx).add(v.mul(qy)).div(max(r, float(1e-4))) as N
-  const tangent = cross(aim, radial) as N
-  // The bowl: a paraboloid's lean toward its axis, flutes round it and fine steps down it.
-  const flute = sin(atan(qy, qx).mul(FLUTES)) as N
-  const bowlNormal = normalize(aim.sub(radial.mul(r.mul(.85)))
-    .add(tangent.mul(flute.mul(.55).mul(sparkle)))
-    .add(radial.mul(sin(r.mul(52)).mul(.1).mul(sparkle)))) as N
-  // The projector: a small dome with concentric rings.
-  const coreNormal = normalize(aim.add(radial.mul(r.div(CORE).mul(.9))).add(radial.mul(sin(r.mul(90)).mul(.1)))) as N
+  // Guard all interior lens optics (refract, atan, 3x sin, exp, 4x normalize) behind lens > 0.5
+  // so chrome bezels and jet pods (~65% of surface area) pay zero optical shader cost.
+  const lensRay = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar() as N
+    If(lens.greaterThan(0.5), () => {
+      const view = normalize(turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w))) as N
+      const glass = normalize(normalGeometry) as N
+      const inward = refract(view.negate(), glass, float(1 / 1.45)) as N
+      const back = aim.negate() as N
+      const hit = P.add(inward.mul(float(DEPTH).sub(dot(P, back)).div(max(dot(inward, back), float(.3))))) as N
+      const u = normalize(cross(vec3(0, 1, 0), aim)) as N, v = cross(aim, u) as N
+      const qx = dot(hit, u) as N, qy = dot(hit, v) as N
+      const r = length(vec2(qx, qy)) as N
+      out.assign(vec4(qx, qy, r, max(dot(view, aim), float(0))))
+    })
+    return out
+  })() as N
+  const r = lensRay.z as N
   const inCore = float(1).sub(smoothstep(CORE - .03, CORE + .03, r)) as N
   const inBowl = smoothstep(SHROUD - .02, SHROUD + .02, r).mul(float(1).sub(smoothstep(BOWL - .03, BOWL + .03, r))) as N
-  // The shroud between them and the wall beyond the bowl face the viewer: a dark mirror.
-  const rest = max(float(1).sub(inBowl).sub(inCore), float(0)) as N
-  const inner = normalize(bowlNormal.mul(inBowl).add(coreNormal.mul(inCore)).add(aim.mul(rest))) as N
-  const innerView = normalize(cameraViewMatrix.mul(vec4(turn(inner, q), 0)).xyz) as N
-  m.normalNode = normalize(mix(normalView, innerView, lens))
+  const lensShade = Fn(() => {
+    const out = vec4(normalView, float(0)).toVar() as N
+    If(lens.greaterThan(0.5), () => {
+      const qx = lensRay.x as N, qy = lensRay.y as N
+      const u = normalize(cross(vec3(0, 1, 0), aim)) as N, v = cross(aim, u) as N
+      const radial = u.mul(qx).add(v.mul(qy)).div(max(r, float(1e-4))) as N
+      const tangent = cross(aim, radial) as N
+      const flute = sin(atan(qy, qx).mul(FLUTES)) as N
+      const bowlNormal = normalize(aim.sub(radial.mul(r.mul(.85)))
+        .add(tangent.mul(flute.mul(.55).mul(sparkle)))
+        .add(radial.mul(sin(r.mul(52)).mul(.1).mul(sparkle)))) as N
+      const coreNormal = normalize(aim.add(radial.mul(r.div(CORE).mul(.9))).add(radial.mul(sin(r.mul(90)).mul(.1)))) as N
+      const rest = max(float(1).sub(inBowl).sub(inCore), float(0)) as N
+      const inner = normalize(bowlNormal.mul(inBowl).add(coreNormal.mul(inCore)).add(aim.mul(rest))) as N
+      const innerView = normalize(cameraViewMatrix.mul(vec4(turn(inner, q), 0)).xyz) as N
+      const view = normalize(turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w))) as N
+      const onAxis = lensRay.w.mul(lensRay.w) as N
+      const s1 = abs(dot(bowlNormal, view)) as N
+      const s2 = s1.mul(s1) as N
+      const s4 = s2.mul(s2) as N
+      const spark = s4.mul(s4) as N
+      const rCore = r.div(.24) as N
+      const core = exp(rCore.mul(rCore).negate()).mul(9) as N
+      const lit = core.add(inBowl.mul(float(.25).add(spark.mul(1.6)))).mul(mix(float(.3), float(1), onAxis)) as N
+      out.assign(vec4(innerView, lit))
+    }).Else(() => {
+      out.w.assign(float(1).sub(smoothstep(1, 1.14, length(P.xy))).mul(.12))
+    })
+    return out
+  })() as N
+  m.normalNode = lensShade.xyz
   // The glass dome over it all.
   m.clearcoatNode = lens
   m.clearcoatRoughnessNode = float(.03)
   m.clearcoatNormalNode = normalView
-  // The bowl darkens toward its throat; the projector is smoked glass; the wall past the bowl is
-  // dim chrome and the shroud nearly black.
   const interior = vec3(.93, .95, .97).mul(mix(float(.5), float(1), smoothstep(SHROUD, BOWL, r))).mul(inBowl)
     .add(vec3(.16, .2, .26).mul(inCore)).add(vec3(.2, .21, .22).mul(smoothstep(BOWL - .03, BOWL + .03, r))).add(vec3(.015)) as N
   m.colorNode = mix(vec3(.84, .86, .89), interior, lens)
   m.metalnessNode = float(1)
   m.roughnessNode = mix(float(.16), mix(float(.35), float(.07), inBowl.add(inCore).min(1)), lens)
-  // Lit: the projector's hot centre, and the bowl catching it, flute by flute, toward the eye.
-  const vDotA = max(dot(view, aim), float(0)) as N
-  const onAxis = vDotA.mul(vDotA) as N
-  const s1 = abs(dot(bowlNormal, view)) as N
-  const s2 = s1.mul(s1) as N
-  const s4 = s2.mul(s2) as N
-  const spark = s4.mul(s4) as N
-  const rCore = r.div(.24) as N
-  const core = exp(rCore.mul(rCore).negate()).mul(9) as N
-  const lit = core.add(inBowl.mul(float(.25).add(spark.mul(1.6)))).mul(mix(float(.3), float(1), onAxis)) as N
-  // A little of it on the bezel's inner wall.
-  const spill = float(1).sub(smoothstep(1, 1.14, length(P.xy))).mul(.12) as N
-  m.emissiveNode = light.xyz.mul(mix(spill, lit, lens)).mul(hotExposureNode())
+  m.emissiveNode = vHotLight.mul(lensShade.w)
   applyCurve(m)
   return m
 }
@@ -276,13 +287,17 @@ export function headlampGlareMaterial(half: 'near' | 'far'): T.MeshBasicNodeMate
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, fog: false })
   m.name = half === 'far' ? 'headlamp-glare-beyond-water' : 'headlamp-glare'
   const depthTex = new GatedViewportDepthTexture()
+  // glareAt and glareLight are per-instance constants: evaluate waterHalfWeight (10 wave sines) and
+  // hotExposure once per vertex and collapse inactive-half glare quads to zero area.
+  const vSide = waterHalfWeight(attribute('glareAt', 'vec3'), half).toVarying(half === 'far' ? 'vGlareFarSide' : 'vGlareNearSide') as N
+  const vGlareCol = (attribute('glareLight', 'vec4') as N).xyz.mul(hotExposureNode()).mul(vSide).toVarying(half === 'far' ? 'vGlareFarCol' : 'vGlareNearCol') as N
+  m.positionNode = positionGeometry.mul(vSide.greaterThan(0.001).select(float(1), float(0)))
   m.colorNode = Fn(() => {
     const out = vec3(0).toVar()
     const p = positionGeometry.xy as N
     const r2 = dot(p, p) as N
-    const side = waterHalfWeight(attribute('glareAt', 'vec3'), half) as N
     // Skip all 6 exp(), sqrt(), and depth buffer fetch outside the glare disc or on the inactive water half.
-    If(r2.lessThan(1).and(side.greaterThan(0.001)), () => {
+    If(r2.lessThan(1).and(vSide.greaterThan(0.001)), () => {
       const core = exp(r2.mul(-60)) as N
       const halo = exp(r2.mul(-7)).mul(.16) as N
       const streak = exp(p.y.mul(p.y).mul(-1400)).mul(exp(abs(p.x).mul(-4.5))).mul(.3)
@@ -294,7 +309,7 @@ export function headlampGlareMaterial(half: 'near' | 'far'): T.MeshBasicNodeMate
         const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
         soft.assign(smoothstep(0, GLARE_SOFT_DEPTH, positionView.z.sub(sceneZ)))
       })
-      out.assign(max((attribute('glareLight', 'vec4') as N).xyz.mul(core.add(halo).add(streak)).mul(edge).mul(soft).mul(side).mul(hotExposureNode()), vec3(0)))
+      out.assign(max(vGlareCol.mul(core.add(halo).add(streak)).mul(edge).mul(soft), vec3(0)))
     })
     return out
   })()
@@ -353,8 +368,8 @@ export class HeadlampBatch {
     this.pods = new T.InstancedMesh(headlampPodGeometry(), material, MAX_HEADLAMPS)
     this.pods.name = 'headlamp-pods'
     const quad = new T.PlaneGeometry(2, 2)
-    quad.setAttribute('glareLight', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4))
-    quad.setAttribute('glareAt', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 3), 3))
+    quad.setAttribute('glareLight', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4).setUsage(T.StreamDrawUsage))
+    quad.setAttribute('glareAt', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 3), 3).setUsage(T.StreamDrawUsage))
     this.glare = new T.InstancedMesh(quad, headlampGlareMaterial('near'), MAX_HEADLAMPS)
     this.glare.name = 'headlamp-glare'
     this.glare.renderOrder = GLARE_ORDER
@@ -365,6 +380,7 @@ export class HeadlampBatch {
       mesh.frustumCulled = false; mesh.count = 0; mesh.castShadow = false
       // A new instanced mesh holds identity matrices: collapse every slot until a lamp is written to it.
       ;(mesh.instanceMatrix.array as Float32Array).fill(0)
+      mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
     }
     this.housing.receiveShadow = this.pods.receiveShadow = true
     this.detach = attachWaterHalf(this.glare, this.glareBeyond, GLARE_ORDER)

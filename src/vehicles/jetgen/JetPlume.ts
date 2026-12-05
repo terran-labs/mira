@@ -228,12 +228,17 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   }
   // Saturated and not too light: added light this bright clips blue first under tone mapping and
   // turns pink, so the colours stay deep and the brightness comes from how much is added.
-  const core: N = hsl(0, 1, .5), shock: N = hsl(-10, 1, .6), deep: N = hsl(4, 1, .26), glow: N = hsl(8, 1, .45)
-  const deepDay: N = hsl(4, 1, .11)
+  // All 5 HSL->RGB conversions and hotExposure/dayBoost depend only on object uniforms: hoist to vertex varyings.
+  const tag = half === 'far' ? 'Far' : 'Near'
   const hotExp: N = hotExposureNode()
   const dayFactor: N = smoothstep(.35, .95, hotExp)
   const dayBoost: N = dayFactor.mul(look4.y)
-  const deepTint: N = mix(vec3(deep), vec3(deepDay), dayBoost.min(1))
+  const core: N = hsl(0, 1, .5).toVarying(`vPlumeCore${tag}`)
+  const shock: N = hsl(-10, 1, .6).toVarying(`vPlumeShock${tag}`)
+  const deepTint: N = mix(vec3(hsl(4, 1, .26)), vec3(hsl(4, 1, .11)), dayBoost.min(1)).toVarying(`vPlumeDeep${tag}`)
+  const glow: N = hsl(8, 1, .45).toVarying(`vPlumeGlow${tag}`)
+  const vPlumeExp: N = vec4(hotExp, dayBoost, float(1).add(dayBoost.mul(1.35)), float(1).add(dayBoost.mul(.45))).toVarying(`vPlumeExp${tag}`)
+  const hotExpV: N = vPlumeExp.x, dayBoostV: N = vPlumeExp.y, coverScale: N = vPlumeExp.z, addedScale: N = vPlumeExp.w
   const length: N = mix(state.x, state.z, port).mul(lengthParam).mul(nacelleLength).mul(mix(float(1), under.x, sub)).mul(float(1).add(clamp(push, -.75, 1.2).mul(.45).mul(port)))
   const strength: N = mix(state.y, state.w, port).mul(nacellePower)
   const along: N = where.x
@@ -295,21 +300,19 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   // Core: deep saturated tint blended normally (stronger in daylight so bright snow behind it contrasts),
   // then purple/cyan core, diamonds and white-hot root added.
   const root: N = float(1).sub(smoothstep(0, heat.mul(.3).add(.03), along))
-  const bandCover: N = band.max(ringHalo.mul(.65).mul(dayBoost.min(1)))
-  const coverScale: N = float(1).add(dayBoost.mul(1.35))
+  const bandCover: N = band.max(ringHalo.mul(.65).mul(dayBoostV.min(1)))
   const coreAlpha: N = clamp(fade.mul(power).mul(facing.mul(.3).add(.6)).mul(coverScale), 0, .94).mul(inner).mul(solid.add(bandCover.mul(float(1).sub(solid))))
   const hot: N = mix(mix(vec3(core), vec3(shock), band), vec3(1), root)
   const coreLight: N = fade.mul(power).mul(facing.mul(.6).add(.25).mul(solid).add(band.mul(1.6)).add(root.mul(.8).mul(solid)))
   // Sheath: soft violet added light, with saturated daylight backing against bright snow.
   const sheathLight: N = oneMinusAlong.pow(1.8).mul(facing.mul(facing)).mul(power).mul(look2.z).mul(sheath)
-  const sheathAlpha: N = clamp(sheathLight.mul(.55).mul(dayBoost), 0, .55)
+  const sheathAlpha: N = clamp(sheathLight.mul(.55).mul(dayBoostV), 0, .55)
   // under.w: thruster.opacity, how solid the body reads against its glow.
   const alpha: N = clamp(coreAlpha.add(sheathAlpha), 0, .95).mul(under.w)
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
-  const addedScale: N = float(1).add(dayBoost.mul(.45))
-  const added: N = hot.mul(coreLight).mul(inner).add(vec3(glow).mul(sheathLight)).mul(ADDED).mul(hotExp).mul(addedScale)
+  const added: N = hot.mul(coreLight).mul(inner).add(vec3(glow).mul(sheathLight)).mul(ADDED).mul(hotExpV).mul(addedScale)
   // The propulsor under water. Guard the entire underwater path (atan, 4 pows, 4 sines, bubble
   // cell sqrt) behind sub > 0.001 so air plumes skip it completely.
   const waterShade: N = Fn(() => {
@@ -338,7 +341,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
         .mul(mix(float(1), float(.6), sheath))
       const waterLight: N = vec3(.8, .93, 1).mul(rim.mul(.22).add(streak.mul(.12)).mul(wake).mul(energy).add(bubble.mul(.9)))
         .add(vec3(core).mul(ring.mul(1.4).add(wake.mul(energy).mul(.06))))
-      const waterColour: N = vec3(.62, .8, .88).mul(waterAlpha.mul(.35)).add(waterLight.mul(hotExp))
+      const waterColour: N = vec3(.62, .8, .88).mul(waterAlpha.mul(.35)).add(waterLight.mul(hotExpV))
       out.assign(vec4(waterColour, waterAlpha))
     })
     return out
