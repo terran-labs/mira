@@ -1,58 +1,37 @@
-# Mira as an Android app
+# Mira on Android
 
-The web build, carried inside an APK, in a full-screen WebView that runs at the display's full
-refresh rate. Chrome 158 on Android holds every page to 60 Hz (`ThrottleMainFrameTo60Hz`, on by
-default, flag expired); Android System WebView has no such throttle, and this app votes an
-explicit 120 Hz after every draw. On a Galaxy Z Fold8 the same frame also costs about 60 per
-cent of the GPU time it costs in Chrome. WebGPU, Rapier and the audio worklets run unchanged.
-Measurements and the reasoning are in docs/research/fold-frame-rate.md.
+Mira (`cc.mira.app`) opens https://mira.cc/. Mira Beta (`cc.mira.beta`) opens https://beta.mira.cc/. Both require a network connection and install side by side. The beta launcher mark has two additional stripes, including in themed icons. Regenerate icons with `npx tsx tools/android-webview/make-icon.ts`.
 
-What the shell adds that a page cannot have:
+The hardware-accelerated fullscreen WebView uses the installed Android System WebView for WebGL, WebGPU and audio. It requests the display's fastest mode and exposes thermal readings to the game's governor. Back follows page history and then exits. External web links open through Android.
 
-- `MiraNative`, a small bridge the page reads through src/core/thermal.ts: the device's thermal
-  status (Android's 0 to 6 scale), a headroom forecast, the display's refresh rate and the Game
-  Mode in force. A `mira:thermal` event fires on the window when the status changes; the quality
-  governor stops climbing at moderate and drops a level at severe (`gfx.thermalGuard`).
-- A game declaration (`appCategory="game"`, `game_mode_config.xml`), so Android Game Mode and
-  Samsung's Game Booster let the player pick a performance or battery profile.
-- The bundled build served as the site itself (`WebViewAssetLoader` with the site's domain,
-  `-PmiraHost`, default beta.mira.cc): storage, workers and worklets behave as on the web, the
-  room socket is same-origin (`wss://host/ws` is not intercepted and reaches the real server),
-  and the server's origin check passes. The first attempt used the loader's default package
-  origin, and the beta's server answered the socket handshake with 403; a build that must talk
-  to a server on another origin can set `VITE_SERVER_URL`, and that server must then allow the
-  app's origin.
+## Local build
 
-The launcher icon is not a bitmap: `make-icon.ts` writes an adaptive icon (gradient background,
-vector foreground and monochrome layer) from the same paths and colours as the web's `mira3`
-icons (`src/ui/brand/wordmarkPath.ts`, `ICON_COLOURS` in `src/ui/brand/LogoMark.ts`). After a
-redraw of the mark, `npx tsx tools/android-webview/make-icon.ts` and rebuild.
+Install Node, JDK 21 and Android SDK platform 37. Set `ANDROID_HOME` to the SDK directory. From the repository root run:
 
-## Build and install
+    tools/android-webview/build.sh all v26.12.426
 
-Needs the Android SDK (`local.properties` names it; `sdk.dir=...`) and the repository's node
-modules. `build.sh` builds the web app into `app/src/main/assets` (ignored by git) and the APK
-around it:
+Choose `prod`, `beta` or `all`. Without a version the script uses the nearest reachable version tag. The APKs appear under `tools/android-webview/build/apks/`. The example yields versionName 26.12.426 and versionCode 26120426.
 
-    tools/android-webview/build.sh                      # stands in for beta.mira.cc
-    tools/android-webview/build.sh mira.cc              # production
-    adb install -r tools/android-webview/app/build/outputs/apk/debug/app-debug.apk
+Local release variants use the local debug certificate unless you export `MIRA_ANDROID_KEYSTORE_PATH` (absolute path), `MIRA_ANDROID_KEYSTORE_PASSWORD`, `MIRA_ANDROID_KEY_ALIAS` and `MIRA_ANDROID_KEY_PASSWORD`. Android requires the same certificate for an in-place upgrade. Replacing a debug installation with the distributed APK requires uninstalling it and loses its app data.
 
-Launch the bundled build, or a page of your own for a benchmark (a reversed local port works:
-`adb reverse tcp:5197 tcp:5197` then `http://localhost:5197/`):
+## Release signing
 
-    adb shell am start -n cc.mira.app/.MainActivity
-    adb shell am start -n cc.mira.app/.MainActivity --es url http://localhost:5197/ --ef rate 120
-    adb shell am start -n cc.mira.app/.MainActivity --ez sustained true    # sustained performance mode
+Generate the key once on a trusted machine outside the repository. Keytool prompts for passwords.
 
-Web debugging is on in this build, so `chrome://inspect` and `tools/device-bench.mjs --target
-android-webview` reach the page through `webview_devtools_remote_<pid>`. The app logs the
-display's actual rate and the thermal status every five seconds under the tag `Mira`.
+    keytool -genkeypair -keystore mira-release.jks -storetype JKS -alias mira -keyalg RSA -keysize 4096 -validity 10000
+    keytool -list -v -keystore mira-release.jks -alias mira
 
-## Before a store listing
+Back up the key and passwords securely. Record the certificate SHA-256 fingerprint. To preserve sideload upgrade compatibility when enrolling in Play App Signing, arrange to use the same app signing certificate. A Play upload key serves a different purpose.
 
-A concept build, not a release: debug-signed, web debugging always on, no release signing key,
-no Play listing assets, and the 52 MB of web assets have not been trimmed (fonts, brand images
-and the welcome pages could be fetched instead of shipped). Updating the game means shipping a
-new APK, or pointing the shell at a URL; the right split (a thin shell that fetches a pinned
-build, with the bundled one as the offline fallback) is a product decision.
+Under GitHub repository Settings, Secrets and variables, Actions, set:
+
+- `ANDROID_KEYSTORE_BASE64` to the single-line base64 encoding of the keystore (for example pipe `base64 < mira-release.jks | tr -d '\n'` directly into `gh secret set ANDROID_KEYSTORE_BASE64`).
+- `ANDROID_KEYSTORE_PASSWORD` to the store password.
+- `ANDROID_KEY_ALIAS` to the key alias (here `mira`).
+- `ANDROID_KEY_PASSWORD` to the private key password.
+
+Publishing a GitHub Release with a Mira version tag builds both flavors, verifies their signatures and uploads both APKs to that release. Manual runs take a version and channel and store the signed APKs as workflow artifacts. CI requires the distribution key.
+
+## Validation
+
+On the development Mac, both flavor builds reached the Gradle wrapper and stopped because it could not find Java. The calendar mapping, flavor declarations and workflow structure have local tests. CI checks the packaged application IDs, versions and signatures and prints the byte sizes. Fullscreen, cutout layout, graphics, audio and back navigation still need a device run.

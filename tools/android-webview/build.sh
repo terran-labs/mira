@@ -1,17 +1,25 @@
 #!/bin/sh
-# Build the web app for the Android shell and the APK around it.
-#   tools/android-webview/build.sh [host, default beta.mira.cc]
-# The web build goes to app/src/main/assets (ignored by git) and is served inside the app as
-# https://<host>/, so the page keeps the site's own origin and its room socket is same-origin.
-# (A build that must talk to another server can set VITE_SERVER_URL here instead; the server
-# then has to accept the app's origin.)
-set -e
-here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
-host=${1:-beta.mira.cc}
-out="$here/app/src/main/assets"
-rm -rf "$out"; mkdir -p "$out"
-(cd "$root" && npx vite build --outDir "$out" --emptyOutDir)
-# Source maps are for the web deploy, not the package.
-find "$out" -name '*.map' -delete
-cd "$here" && ./gradlew --quiet -PmiraHost="$host" assembleDebug
-echo "APK: $here/app/build/outputs/apk/debug/app-debug.apk (serves the bundled build as https://$host/)"
+set -eu
+cd "$(dirname "$0")"
+channel=${1:-all}
+version=${2:-$(git describe --tags --match 'v[0-9]*' --abbrev=0)}
+metadata=$(node version.mjs "$version")
+version=${metadata% *}
+code=${metadata##* }
+case "$channel" in
+    prod|beta) flavors=$channel ;;
+    all) flavors='prod beta' ;;
+    *) echo 'Expected prod, beta or all' >&2; exit 2 ;;
+esac
+if [ -z "${MIRA_ANDROID_KEYSTORE_PATH:-}" ]; then
+    echo 'Local build using the Android debug key' >&2
+fi
+mkdir -p build/apks
+for flavor in $flavors; do
+    case "$flavor" in
+        prod) task=assembleProdRelease; name=mira ;;
+        beta) task=assembleBetaRelease; name=mira-beta ;;
+    esac
+    ./gradlew "-PmiraVersion=$version" "-PmiraVersionCode=$code" "$task"
+    cp "app/build/outputs/apk/$flavor/release/app-$flavor-release.apk" "build/apks/$name-$version.apk"
+done
