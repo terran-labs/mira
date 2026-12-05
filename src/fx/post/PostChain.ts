@@ -222,6 +222,7 @@ interface Built {
   sssNode: N | null
   giNode: N | null
   temporalNode: N | null
+  hasVelocityMrt: boolean
   clouds: boolean
   /** The scene pass, for its render target's sample count (blank frame report). */
   scenePass: { renderTarget?: { samples?: number } } | null
@@ -307,6 +308,7 @@ export class PostChain {
     camPos: uniform(new THREE.Vector3()),
     prevView: uniform(new THREE.Matrix4()),
     prevProj: uniform(new THREE.Matrix4()),
+    prevClipFromView: uniform(new THREE.Matrix4()),
     motionAmount: uniform(0),
     /** Murk focus strength this frame: post.underwaterFocus, faded, times how far the lens is in water. */
     focus: uniform(0),
@@ -892,14 +894,22 @@ export class PostChain {
     const now = performance.now()
     const dt = (now - this.lastAt) / 1000
     this.lastAt = now
-    const jumped = !this.hasPrev || dt > 0.25 || this.prevPos.distanceTo(camera.position) > 40 || Math.abs(this.prevOrientation.dot(camera.quaternion)) < 0.9
+    const posDeltaSq = this.prevPos.distanceToSquared(camera.position)
+    const rotDot = Math.abs(this.prevOrientation.dot(camera.quaternion))
+    const jumped = !this.hasPrev || dt > 0.25 || posDeltaSq > 1600 || rotDot < 0.9
+    // On Zero-MRT tiers (no per-object velocity buffer), a stationary camera has zero motion blur.
+    const stillNoMrt = !jumped && !this.built?.hasVelocityMrt && posDeltaSq < 1e-8 && rotDot > 0.9999999
     if (jumped && this.built?.temporalNode) { this.built.temporalNode.setSize(1, 1); this.historyResets++ }
     this.prevOrientation.copy(camera.quaternion)
     if (jumped) { this.prevView.copy(camera.matrixWorldInverse); this.prevProj.copy(camera.projectionMatrix) }
     ;(u.prevView.value as THREE.Matrix4).copy(this.prevView)
     ;(u.prevProj.value as THREE.Matrix4).copy(this.prevProj)
+    ;(u.prevClipFromView.value as THREE.Matrix4)
+      .copy(this.prevProj)
+      .multiply(this.prevView)
+      .multiply(camera.matrixWorld)
     // Shutter as a share of one 60 Hz frame, so the look does not change with frame rate.
-    u.motionAmount.value = jumped ? 0 : blur * Math.min(2, (1 / 60) / Math.max(1e-3, dt))
+    u.motionAmount.value = (jumped || stillNoMrt) ? 0 : blur * Math.min(2, (1 / 60) / Math.max(1e-3, dt))
     u.motionNear.value = P.postMotionNear.value
     this.prevView.copy(camera.matrixWorldInverse)
     this.prevProj.copy(camera.projectionMatrix)
@@ -1125,7 +1135,7 @@ export class PostChain {
         const wob = vec2(sin(p.y.mul(170).add(t.mul(7.3))).add(sin(p.y.mul(97).sub(t.mul(4.1))).mul(0.6)), sin(p.x.mul(130).add(t.mul(5.7))))
         p.addAssign(wob.mul(hot).mul(u.heat).mul(0.0011))
       })
-      const c = (motionOn ? motionBlurred(color, depth, p, { projInv: u.projInv, camWorld: u.camWorld, prevView: u.prevView, prevProj: u.prevProj, velocityTex: velocity ? scenePass.getTextureNode('velocity') : null, amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax }) : color.sample(p).rgb).toVar()
+      const c = (motionOn ? motionBlurred(color, depth, p, { projInv: u.projInv, camWorld: u.camWorld, prevView: u.prevView, prevProj: u.prevProj, prevClipFromView: u.prevClipFromView, velocityTex: velocity ? scenePass.getTextureNode('velocity') : null, amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax }) : color.sample(p).rgb).toVar()
       return c
     })
     let hdr: N = composeOn ? base() : color.rgb
@@ -1508,7 +1518,7 @@ export class PostChain {
     registerCoveredPassNode(pipeline)
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, focusTex: focusRef, aoNode, sssNode, giNode, temporalNode, clouds: cloudsOn, scenePass: scenePass as never }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, focusTex: focusRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, clouds: cloudsOn, scenePass: scenePass as never }
   }
 }
 
