@@ -30,6 +30,7 @@ export class Motes {
   private readonly tint = uniform(new T.Color(0.6, 0.85, 0.9))
   /** The liquid's surface at the lens while the view is split by it (else far above): motes stay under it. */
   private readonly surface = uniform(1e9)
+  private warmed = false
 
   constructor(private readonly scene: T.Scene) {
     const plane = new T.PlaneGeometry(1, 1)
@@ -67,6 +68,7 @@ export class Motes {
     this.mesh.name = 'liquid-motes'
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 3
+    this.mesh.onBeforeRender = () => { this.warmed = true }
     registerAcrossWater(this.mesh, 'below')
     scene.add(this.mesh)
   }
@@ -79,6 +81,8 @@ export class Motes {
     this.surface.value = Number.isFinite(surface) ? surface : 1e9
     const count = kind && amount > 0.01 ? motesFor(qualityBudget().particles) : 0
     this.mesh.geometry.instanceCount = count
+    if (count > 0) this.mesh.visible = true
+    else if (this.warmed) this.mesh.visible = false
     this.amount.value = amount
     this.lava.value = kind === 'lava' ? 1 : 0
     // Lift the water's colour toward white: silt catches the light.

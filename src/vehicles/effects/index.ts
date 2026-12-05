@@ -179,23 +179,24 @@ class EffectWorld implements System {
   /** The ground, for laying the pools; set when a vehicle attaches. */
   terrain:Terrain|null=null
   private readonly poolSources:PoolSource[]=[]
-  /** The surface a pool lies on: the ground, or the water over it. */
-  private readonly poolHeight=(x:number,z:number)=>{
-    const t=this.terrain!
-    const ground=t.renderHeightAt?.(x,z)??t.heightAt(x,z)
-    const liquid=t.liquidHeightAt?.(x,z)??-Infinity
-    const ice=liquid===-Infinity && t.surfaceAt?.(x,z)==='ice' ? t.heightAt(x,z) : -Infinity
-    return Math.max(ground,ice,liquid)
-  }
-  /** The bed below transparent water (opaque lava still stops the pool on top). */
-  private readonly poolGround=(x:number,z:number)=>{
+  private poolSampleX = Number.NaN
+  private poolSampleZ = Number.NaN
+  private poolSampleTop = 0
+  private poolSampleBed = 0
+  private samplePoolHeights(x:number,z:number){
+    if(x===this.poolSampleX&&z===this.poolSampleZ)return
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
     const ground=t.renderHeightAt?.(x,z)??t.heightAt(x,z)
     const liquid=t.liquidHeightAt?.(x,z)??-Infinity
-    if(liquid>ground && t.liquidKindAt?.(x,z)==='lava')return liquid
     const ice=liquid===-Infinity && t.surfaceAt?.(x,z)==='ice' ? t.heightAt(x,z) : -Infinity
-    return Math.max(ground,ice)
+    this.poolSampleTop=Math.max(ground,ice,liquid)
+    this.poolSampleBed=liquid>ground && t.liquidKindAt?.(x,z)==='lava' ? liquid : Math.max(ground,ice)
+    this.poolSampleX=x;this.poolSampleZ=z
   }
+  /** The surface a pool lies on: the ground, or the water over it. */
+  private readonly poolHeight=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleTop}
+  /** The bed below transparent water (opaque lava still stops the pool on top). */
+  private readonly poolGround=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleBed}
   /** The colour a pool's light takes: the ground's own (groundTone.ts), or a dim grey on water. */
   private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false)=>{
     const t=this.terrain!
@@ -277,7 +278,7 @@ class EffectWorld implements System {
     const night=enabled ? nightRamp*Number(groundPools.value)*headlightBrightness.value : 0
     if(night>0)for(const e of this.vehicles.values()){const pool=e.poolSource(night);if(pool)sources.push(pool)}
     const terrain=this.terrain
-    if(enabled&&terrain)this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size/2,this.poolGround)
+    if(enabled&&terrain){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size/2,this.poolGround)}
     const poolsOn=enabled && this.pools.drawn>0
     this.pools.mesh.visible=poolsOn
     this.pools.beyond.visible=poolsOn && hasWaterSplit()

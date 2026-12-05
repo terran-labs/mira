@@ -38,7 +38,7 @@
  * and the quality level sets it (core/quality.ts PRESET_TABLE).
  */
 import * as T from 'three/webgpu'
-import { attribute, clamp, dot, float, max, normalize, pow, positionGeometry, smoothstep, vec3 } from 'three/tsl'
+import { attribute, clamp, dot, float, max, normalize, positionGeometry, smoothstep, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
@@ -277,17 +277,20 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
   const lampA = attribute('poolLamp', 'vec4') as N, axisA = attribute('poolAxis', 'vec4') as N
   // The patch's own vertices are world positions (the mesh is not moved), before the planet's curve.
   const toLamp = lampA.xyz.sub(positionGeometry) as N, distance = toLamp.length() as N
-  const l = normalize(toLamp) as N
+  const l = toLamp.div(max(distance, float(1e-5))) as N
   const spot = smoothstep(lampA.w, float(1), dot(l.negate(), axisA.xyz)) as N
   // A rising slope can face the lamp even above its elevation.
   const slope = attribute('poolSlope', 'vec2') as N
   const upward = normalize(vec3(slope.x.negate(), 1, slope.y.negate()))
   const facing = max(dot(l, upward), float(0)) as N
-  const cutoff = pow(clamp(float(1).sub(pow(distance.div(axisA.w), 4)), 0, 1), 2) as N
+  const dRatio = distance.div(axisA.w) as N
+  const dRatio2 = dRatio.mul(dRatio) as N
+  const cutBase = clamp(float(1).sub(dRatio2.mul(dRatio2)), 0, 1) as N
+  const cutoff = cutBase.mul(cutBase) as N
   // decay 1, as the player's own spots: a linear fall with distance.
   const shape = clamp(spot.mul(facing).mul(cutoff).div(max(distance, float(.5))).div(POOL_REFERENCE), 0, 1.5) as N
   const lamp = vec3(BEAM.r, BEAM.g, BEAM.b) as N
-  material.colorNode = lamp.mul(tint).mul(shape).add(lamp.mul(pow(shape, POOL_CORE_POWER).mul(POOL_CORE))).mul(strength.mul(POOL_PEAK)) as N
+  material.colorNode = lamp.mul(tint).mul(shape).add(lamp.mul(shape.mul(shape).mul(POOL_CORE))).mul(strength.mul(POOL_PEAK)) as N
   material.transparent = true
   material.depthWrite = false
   material.fog = false

@@ -283,12 +283,22 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // ground keep the glow; the sky draws no fog, so the sky round the sun is unchanged.
   const fogSunDir = live(new THREE.Vector3(0, 1, 0), () => sunDirection)
   // Only while the sun is up: after sunset every surface faces from it, and the twilight in
-  // the far haze is the sky's light, which stays.
-  const sunUp = smoothNode(-0.05, 0.02, (fogSunDir as N).y)
+  // the far haze is the sky's light, which stays. Computed once per render on CPU.
+  const sunUp = live(1, () => {
+    const t = Math.max(0, Math.min(1, (sunDirection.y + 0.05) / 0.07))
+    return t * t * (3 - 2 * t)
+  })
   const distCam = fogLength as N
-  const airLitLocal = mix(float(1), smoothNode(FOG_AIR_SHADE_FROM, FOG_AIR_SHADE_TO, dot(normalWorld, fogSunDir as N)), sunUp)
-  // Blend distant fog lighting toward neutral so far horizon silhouettes match the sky haze.
-  const airLit = mix(airLitLocal, float(1), smoothNode(400, 1800, distCam)) as N
+  // Uniform guard skips normalWorld dot and smoothsteps at night and past 1800 m.
+  const airLit = Fn(() => {
+    const out = float(1).toVar() as N
+    If((sunUp as N).greaterThan(0.001).and(distCam.lessThan(1800)), () => {
+      const airLitLocal = mix(float(1), smoothNode(FOG_AIR_SHADE_FROM, FOG_AIR_SHADE_TO, dot(normalWorld, fogSunDir as N)), sunUp)
+      // Blend distant fog lighting toward neutral so far horizon silhouettes match the sky haze.
+      out.assign(mix(airLitLocal, float(1), smoothNode(400, 1800, distCam)))
+    })
+    return out
+  })() as N
   const side = fogSide as N
   const fogColor = Fn(() => {
     const out = side.toVar() as N
