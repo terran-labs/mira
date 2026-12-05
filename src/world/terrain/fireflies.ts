@@ -132,11 +132,14 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
       for (const s of f.scare) {
         If(s.w.greaterThan(0.001), () => {
           const d = at.sub(vec2(s.x, s.y))
-          const len = d.length()
           const radius = s.z.mul(radiusScale)
-          const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm)
-          push.addAssign(d.div(len.max(0.2)).mul(w).mul(s.z).mul(SCARE_PUSH))
-          fear.assign(fear.max(w))
+          const d2 = d.dot(d)
+          If(d2.lessThan(radius.mul(radius)), () => {
+            const len = d2.sqrt()
+            const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm)
+            push.addAssign(d.div(len.max(0.2)).mul(w).mul(s.z).mul(SCARE_PUSH))
+            fear.assign(fear.max(w))
+          })
         })
       }
       at = at.add(push)
@@ -182,13 +185,25 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   material.positionNode = centre
   // The quad is five cores wide: the core, and a faint halo round it.
   material.scaleNode = vec2(flyLook.x, flyLook.x)
+  const flyGain: Node = f.glow.mul(f.brightness).mul(8)
   const lit: Node = varying(vec4(tint as Node, flyLook.y) as Node, 'vFirefly')
-  const r = uv().sub(0.5).length().mul(2)
-  const body = smoothstep(0.24, 0.05, r)
-  const h = float(1).sub(r).max(0)
-  const halo = h.mul(h).mul(h).mul(0.22)
-  material.colorNode = mix(lit.xyz, vec3(1, 1, 1), body.mul(0.35)).mul(f.glow).mul(f.brightness).mul(8)
-  material.opacityNode = body.add(halo).mul(lit.w)
+  const vGain: Node = flyGain.toVarying('vFireflyGain')
+  // Guard radial sqrt/smoothstep behind r2 < 1.0 (skips 21.5% outer quad corners).
+  const pUv = uv().mul(2).sub(1)
+  const shape = Fn(() => {
+    const out = vec2(0, 0).toVar() // (body, body + halo)
+    const r2 = pUv.dot(pUv)
+    If(r2.lessThan(1.0), () => {
+      const r = r2.sqrt()
+      const body = smoothstep(0.24, 0.05, r)
+      const h = float(1).sub(r)
+      const halo = h.mul(h).mul(h).mul(0.22)
+      out.assign(vec2(body, body.add(halo)))
+    })
+    return out
+  })()
+  material.colorNode = mix(lit.xyz, vec3(1, 1, 1), shape.x.mul(0.35)).mul(vGain)
+  material.opacityNode = shape.y.mul(lit.w)
   material.name = 'fireflies'
   applyCurve(material)
   return material
