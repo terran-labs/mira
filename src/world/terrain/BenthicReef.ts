@@ -23,7 +23,11 @@ import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
 import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSolid, worldReefLayout, type BenthicLayout } from './benthic'
-import { BED, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
+import { BED, REEF_KIND, REEF_KIND_HEIGHT, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
+import { scenerySpringPhysics } from '../../../shared/previewParams'
+import { SceneryCatalog } from './sceneryCatalog'
+import { SceneryOccupancy, type Footprint } from './sceneryOccupancy'
+import { applyContact, vehicleContact, newLean, recover, type Lean } from './sceneryContact'
 
 const PATCHES = 8
 /** The families the reef draws. */
@@ -176,7 +180,18 @@ export function solidGeometry(shape: SolidMesh, living = false): THREE.BufferGeo
   return g
 }
 
+interface BrushCluster extends Footprint {
+  mesh: THREE.InstancedMesh; slot: number; kind: number; x: number; y: number; z: number
+  yaw: number; scale: number; girth: number
+}
+
 export class BenthicReef implements System {
+  private brushEnabled = false
+  private clusters?: SceneryOccupancy<BrushCluster>
+  private readonly bending = new Map<BrushCluster, Lean>()
+  private readonly pose = new THREE.Object3D()
+  private readonly tilt = new THREE.Quaternion()
+  private readonly angles = new THREE.Euler()
   private readonly group = new THREE.Group()
   // Rock paints its own vertex colour (`stoneLook`), so the material does not multiply it in again.
   private readonly rockMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
@@ -304,6 +319,9 @@ export class BenthicReef implements System {
 
   rebuild(): void {
     this.clear()
+    this.brushEnabled = scenerySpringPhysics.value > 0
+    this.clusters = this.brushEnabled ? new SceneryOccupancy(this.sampler.data.size) : undefined
+    this.bending.clear()
     const data = this.sampler.data
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const sea = seaLevel()
@@ -371,6 +389,10 @@ export class BenthicReef implements System {
         const girth = inst[i * BENTHIC_STRIDE + 6]
         m.compose(p.set(x, y, z), q, sc.set(girth, s, girth))
         mesh.setMatrixAt(slot, m)
+        if (this.brushEnabled && (kindIdx === REEF_KIND.staghornCoral || kindIdx === REEF_KIND.tubeCoral)) {
+          this.clusters?.register({ mesh, slot, kind: kindIdx, x, y, z, yaw, scale: s, girth,
+            radius: 5 * girth, clearance: 8, category: 'reef' })
+        }
         const shade = 0.78 + 0.38 * (((h >>> 8) & 255) / 255)
         if (isRock) tint.setRGB(shade, shade, shade)
         else tint.setRGB(shade * (0.9 + 0.2 * (((h >>> 16) & 255) / 255)), shade, shade * (0.92 + 0.18 * (((h >>> 24) & 255) / 255)))
@@ -396,7 +418,8 @@ export class BenthicReef implements System {
     for (const c of layout.colliders) {
       const half = c.yaw / 2
       const rotation = { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
-      for (const hull of this.shapeFor(c.kind).hulls) {
+      const hulls = this.shapeFor(c.kind).hulls
+      for (const hull of this.brushEnabled && c.kind === REEF_KIND.tubeCoral ? hulls.slice(0, 1) : hulls) {
         scaled.length = 0
         for (let k = 0; k < hull.length; k += 3) scaled.push(hull[k] * c.girth, hull[k + 1] * c.scale, hull[k + 2] * c.girth)
         const desc = RAPIER.ColliderDesc.convexHull(new Float32Array(scaled))
@@ -466,12 +489,54 @@ export class BenthicReef implements System {
     }
   }
 
+  interact(body: RAPIER.RigidBody, dt: number): void {
+    const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
+    for (const c of this.clusters?.candidates(p.x, p.z) ?? []) {
+      const h = p.y - c.y
+      if (c.slot >= c.mesh.count || h < -1 || h > REEF_KIND_HEIGHT[c.kind] * c.scale + 1) continue
+      const dx = p.x - nearestImage(c.x, p.x, size), dz = p.z - nearestImage(c.z, p.z, size)
+      if (Math.hypot(dx, dz) > 8 + 5 * c.girth) continue
+      const tube = c.kind === REEF_KIND.tubeCoral
+      const part = tube ? SceneryCatalog.tubeCoral.parts.stems : SceneryCatalog.staghornCoral.parts.branches
+      let force = tube ? undefined : vehicleContact(body, part, c.scale, dx, dz, 3 * c.girth, v.x, v.z, dt)
+      if (tube) {
+        for (const stem of this.shapeFor(c.kind).brushStems ?? []) {
+          if (h > stem.top[1] * c.scale + 1) continue
+          const t = Math.max(0, Math.min(1, (h / c.scale - stem.base[1]) / (stem.top[1] - stem.base[1])))
+          const x = (stem.base[0] + (stem.top[0] - stem.base[0]) * t) * c.girth
+          const z = (stem.base[2] + (stem.top[2] - stem.base[2]) * t) * c.girth
+          force = vehicleContact(body, part, c.scale, dx - x * Math.cos(c.yaw) - z * Math.sin(c.yaw),
+            dz + x * Math.sin(c.yaw) - z * Math.cos(c.yaw), stem.radius * c.girth, v.x, v.z, dt)
+          if (force) break
+        }
+      }
+      if (!force) continue
+      applyContact(body, force)
+      const lean = this.bending.get(c) ?? newLean()
+      lean.vx += force.bendX
+      lean.vz += force.bendZ
+      this.bending.set(c, lean)
+    }
+    for (const [c, lean] of this.bending) {
+      const moving = recover(lean, dt, 16, 4, 0.18)
+      const o = this.pose
+      o.position.set(c.x, c.y - Math.hypot(lean.x, lean.z) * c.scale * 0.12, c.z)
+      o.rotation.set(0, c.yaw, 0)
+      o.quaternion.premultiply(this.tilt.setFromEuler(this.angles.set(lean.z, 0, -lean.x)))
+      o.scale.set(c.girth, c.scale, c.girth)
+      o.updateMatrix()
+      c.mesh.setMatrixAt(c.slot, o.matrix)
+      c.mesh.instanceMatrix.needsUpdate = true
+      if (!moving) this.bending.delete(c)
+    }
+  }
+
   update(): void {
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const sea = seaLevel()
     const kind = worldSeaKind.value as number
     if (
-      !this.built ||
+      !this.built || this.brushEnabled !== (scenerySpringPhysics.value > 0) ||
       kind !== this.builtSeaKind ||
       (sea !== this.builtSea && seaSettled())
     ) {

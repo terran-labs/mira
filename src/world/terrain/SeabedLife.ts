@@ -1,5 +1,6 @@
 import { BENTHIC_STRIDE, worldReefLayout } from './benthic'
 import { reefCatalog, SceneryCatalog } from './sceneryCatalog'
+import { applyContact, vehicleContact } from './sceneryContact'
 import { structuralOccupancy } from './sceneryOccupancy'
 /**
  * Shallow-to-mid seabed life (#20 + alien marine flora): low smooth cobbles, gently swaying
@@ -1582,6 +1583,16 @@ export class SeabedLife implements System {
   private lastDensity = -1
   private anchorX = Infinity
   private anchorZ = Infinity
+
+  interact(body: RAPIER.RigidBody, dt: number): void {
+    const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
+    for (const plant of this.holdfasts.keys()) {
+      if (p.y < plant.y || p.y > plant.y + plant.height + 1) continue
+      const dx = p.x - nearestImage(plant.x, p.x, size), dz = p.z - nearestImage(plant.z, p.z, size)
+      const force = vehicleContact(body, SceneryCatalog.kelp.parts.stipes, plant.girth, dx, dz, 0.5 * plant.girth, v.x, v.z, dt)
+      if (force) applyContact(body, force)
+    }
+  }
 
   syncColliders(px: number, pz: number): void {
     const density = Math.max(0, Math.min(1, waterSeabedLife.value))

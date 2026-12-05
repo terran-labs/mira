@@ -12,9 +12,9 @@ export interface Footprint {
 }
 
 /** Buckets contain every disc touching their area, including its clearance. */
-export class SceneryOccupancy {
+export class SceneryOccupancy<T extends Footprint = Footprint> {
   private readonly cells: number
-  private readonly buckets = new Map<number, Footprint[]>()
+  private readonly buckets = new Map<number, T[]>()
   constructor(readonly worldSize: number, private readonly terrain?: TerrainData) {
     this.cells = Math.max(1, Math.floor(worldSize / 32))
   }
@@ -30,7 +30,14 @@ export class SceneryOccupancy {
       for (let i = left; i <= right; i++) yield index(j) * this.cells + index(i)
   }
 
-  register(f: Footprint): void {
+  /** Every registered disc touching the query's cell. Callers narrow against the actual shape. */
+  candidates(x: number, z: number): readonly T[] {
+    const cell = this.worldSize / this.cells
+    const index = (v: number) => ((Math.floor(v / cell) % this.cells) + this.cells) % this.cells
+    return this.buckets.get(index(z) * this.cells + index(x)) ?? []
+  }
+
+  register(f: T): void {
     for (const key of this.keys(f.x, f.z, f.radius + f.clearance)) {
       const bucket = this.buckets.get(key)
       if (bucket) bucket.push(f)
