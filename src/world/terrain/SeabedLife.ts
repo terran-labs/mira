@@ -9,7 +9,7 @@ import { structuralOccupancy } from './sceneryOccupancy'
  *
  * Pure procedural geometry and TSL shaders (zero shipped assets, zero birds).
  * Quality-gated by `water.seabedLife` (0 at Minimal and Low, scaling density up on Medium through
- * Cinematic). Bucketed into 8x8 spatial patches so instances wrap seamlessly across the torus seam.
+ * Ultra). Bucketed into 8x8 spatial patches so instances wrap seamlessly across the torus seam.
  */
 import { waterKelpMorph } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'

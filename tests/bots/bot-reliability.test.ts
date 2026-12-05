@@ -113,7 +113,7 @@ describe('BotManager capReason and spawn fallback', () => {
 
       // Performance shed -> performance cap, cleared immediately by a local bots.count edit.
       params.set('bots.keepCount', false)
-      params.set('gfx.quality', 4) // Ultra budget = 8
+      params.set('gfx.quality', 4) // Cinematic budget = 8
       manager.pacer.shed(4, false, 10_000)
       expect(manager.capReason()).toEqual({ reason: 'performance', limit: 3 })
       params.set('bots.count', 5, 'local')

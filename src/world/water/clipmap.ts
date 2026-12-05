@@ -29,7 +29,7 @@ import { retire } from '../../core/retire'
 export interface ClipmapLayout { cells: number; base: number; levels: number }
 
 /**
- * Clipmap per quality level (0 Minimal .. 5 Cinematic): cell at the camera and ring count.
+ * Clipmap per quality level (0 Minimal .. 5 Ultra): cell at the camera and ring count.
  * The outermost ring reaches `cells / 2 * base * 2^(levels - 1)` from the camera; every layout
  * reaches at least 8 km, past the fog and over the horizon of every planet.
  */

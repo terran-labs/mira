@@ -16,7 +16,7 @@ import { qualityBudget } from '../../core/quality'
 /** Edge of the box of motes round the camera, metres. */
 const BOX = 14
 const WHITE = new T.Color(1, 1, 1)
-/** Largest batch: the Cinematic share. */
+/** Largest batch: the Ultra share. */
 export const MOTE_CAPACITY = 480
 /** Motes for a level's particle budget: a tenth of it, at most the batch. */
 export const motesFor = (particles: number) => Math.max(0, Math.min(MOTE_CAPACITY, Math.floor(particles * 0.1)))

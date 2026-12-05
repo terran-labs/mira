@@ -93,7 +93,7 @@ type N = any // TSL node
 /**
  * Depth-only sun shadow maps on WebGPU (and whenever ?shadowColor=0 is set).
  * three's ShadowNode allocates an rgba8 colour attachment beside each cascade's depth texture
- * (8 MB at Medium, 48 MB at High, 64 MB at Ultra/Cinematic) only for transmitted shadows, which
+ * (8 MB at Medium, 48 MB at High, 64 MB at Cinematic/Ultra) only for transmitted shadows, which
  * Mira never draws. A depth-only RenderTarget (count: 0) eliminates unused shadow VRAM and
  * per-cascade colour fill bandwidth on WebGPU while keeping WebGL 2's stock target unless
  * ?shadowColor=0 requests it explicitly.

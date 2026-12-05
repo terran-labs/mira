@@ -5,7 +5,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 export const MATRIX_SCENES = ['lobby', 'spawn', 'water', 'mixedbots', 'twohumans']
-/** Quality levels 0 Minimal to 5 Cinematic. PERFORMANCE_TIERS narrows a run, for example 0,2,4. */
+/** Quality levels 0 Minimal to 5 Ultra. PERFORMANCE_TIERS narrows a run, for example 0,2,4. */
 export const MATRIX_TIERS = [0, 1, 2, 3, 4, 5]
 export const DRIVE_SECONDS = 60
 export const MIN_FULL_MATRIX_TIMEOUT_S = 5400

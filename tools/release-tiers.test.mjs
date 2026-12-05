@@ -128,7 +128,7 @@ test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', 
 
 test('parseQualityFrameCost requires 6 WebGPU + 6 WebGL 2 rows with finite metrics and rejects partial tables', () => {
   const makeRow = (b, q, gpu = '2.50') => `| ${b} | ${q} | 1.10 | 0.80 | 1.90 | 2.40 | ${gpu} |`
-  const levels = ['Minimal', 'Low', 'Medium', 'High', 'Ultra', 'Cinematic']
+  const levels = ['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra']
   const full = [
     'Frame cost (ms), v26.11.2908. Chrome 130, Apple M3, darwin arm64.',
     '| Backend | Quality | Script p50 | GPU tail p50 | Total p50 | Total p95 | GPU span p50 |',
@@ -141,7 +141,7 @@ test('parseQualityFrameCost requires 6 WebGPU + 6 WebGL 2 rows with finite metri
   assert.equal(ok.ok, true)
   assert.equal(ok.counted, '12/12 rows (WebGPU 6/6, WebGL 2 6/6)')
 
-  const short11 = full.split('\n').filter((l) => !l.includes('| WebGL 2 | Cinematic |')).join('\n')
+  const short11 = full.split('\n').filter((l) => !l.includes('| WebGL 2 | Ultra |')).join('\n')
   assert.equal(parseQualityFrameCost(short11, 0).ok, false)
   assert.equal(parseQualityFrameCost(full, 0, { expectedRows: 30 }).ok, false)
   assert.equal(parseQualityFrameCost(full.replace('| 1.10 |', '| n/a |'), 0).ok, false)

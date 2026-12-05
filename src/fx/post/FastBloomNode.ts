@@ -3,7 +3,7 @@
  *
  * Replaces Three's 12-pass separable UnrealBloomPass (BloomNode) with a 4-level
  * Dual-Kawase pyramid:
- *   - 1 bright-pass downsample (0.25x on Medium/High, 0.35x on native Ultra/Cinematic)
+ *   - 1 bright-pass downsample (0.25x on Medium/High, 0.35x on native Cinematic/Ultra)
  *   - 3 5-tap Kawase downsamples (0.125x, 0.0625x, 0.03125x)
  *   - 3 4-tap Kawase tent upsamples accumulating back to the base bloom tier
  *   - Sampled directly by PostChain (no extra composite pass)

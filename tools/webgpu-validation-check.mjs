@@ -49,7 +49,7 @@ async function changed(page, a, b) {
 /**
  * Calibrated on this machine: a frozen terrain (dd577fc9 at High) changed 1-2% of the lower
  * half; a correctly drawn move changed 18-89%. The 18% was flat desert sand filling both
- * frames (Ultra, by the descent, 16 November 2026, frames kept with --frames). 10% separates
+ * frames (Cinematic, by the descent, 16 November 2026, frames kept with --frames). 10% separates
  * the two with room on both sides.
  */
 const MIN_CHANGE = Number(opt('min-change') ?? 0.1)

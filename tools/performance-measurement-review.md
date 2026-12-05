@@ -14,7 +14,7 @@ The runner records all renderer console errors and aborts remaining cells on ren
 
 ## Six levels (15 November 2026)
 
-The matrix now covers the six quality levels, 0 Minimal to 5 Cinematic, thirty cells by default; PERFORMANCE_TIERS narrows a run. Each cell turns automation off and chooses its level through the quality controller, as the player would, so a cell measures that level's full preset. Sections below that speak of tiers 0, 1 and 2 describe runs made before this change. Each cell's raw file also keeps the controller's record of level changes with the pipelines each one built. The trace cap is 1 GiB per cell, after a two-page cell passed the earlier 512 MiB cap.
+The matrix now covers the six quality levels, 0 Minimal to 5 Ultra, thirty cells by default; PERFORMANCE_TIERS narrows a run. Each cell turns automation off and chooses its level through the quality controller, as the player would, so a cell measures that level's full preset. Sections below that speak of tiers 0, 1 and 2 describe runs made before this change. Each cell's raw file also keeps the controller's record of level changes with the pipelines each one built. The trace cap is 1 GiB per cell, after a two-page cell passed the earlier 512 MiB cap.
 
 ## Pacing controls and withdrawn interval conclusions
 
@@ -59,7 +59,7 @@ The inspected runtime source has no scene.backgroundNode or scene.environmentNod
 
 ## Automatic quality drops
 
-For a quality change claim, record the world entry level, backend, active vehicle and each transition in order. Run the entire descent in one session from Medium, High, Ultra and Cinematic on each backend. Start the measurements after all four stock bots have materialised. Record the roster at each transition because the governor can shed bots. Repeat the Low to Minimal boundary with the world’s keep-bot-count setting on. Check both a governor drop and a manual choice on desktop and phone-sized viewports. The unshed replay requires all four original actors to remain and submit draws at Minimal. The optional empty-room control measures the same route with no bots. The check feeds slow samples to the governor at wall-clock pace and records actual node builds and pipeline requests. It fails on a missed level, a browser error or any build during a drop.
+For a quality change claim, record the world entry level, backend, active vehicle and each transition in order. Run the entire descent in one session from Medium, High, Cinematic and Ultra on each backend. Start the measurements after all four stock bots have materialised. Record the roster at each transition because the governor can shed bots. Repeat the Low to Minimal boundary with the world’s keep-bot-count setting on. Check both a governor drop and a manual choice on desktop and phone-sized viewports. The unshed replay requires all four original actors to remain and submit draws at Minimal. The optional empty-room control measures the same route with no bots. The check feeds slow samples to the governor at wall-clock pace and records actual node builds and pipeline requests. It fails on a missed level, a browser error or any build during a drop.
 
 Use a locally served production build with its room server. Run each cell through the shared heavy queue.
 

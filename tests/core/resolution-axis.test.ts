@@ -47,7 +47,7 @@ describe('the resolution axis', () => {
   })
   it('keeps the resolution it found across a level drop and a level climb', () => {
     const g = new QualityGovernor({ level: 4, devicePixelRatio: 2, maxRatio: 2 })
-    // Too slow for Ultra at any resolution it tries, until it gives the level up: the drop keeps the ratio it reached.
+    // Too slow for Cinematic at any resolution it tries, until it gives the level up: the drop keeps the ratio it reached.
     const log = run(g, 60000, () => 40)
     const drop = log.find(c => c.reason === 'level-drop')!
     const before = log[log.indexOf(drop) - 1]

@@ -47,7 +47,7 @@ export function wideSql(event, since, channel) {
   return `SELECT timestamp, _sample_interval AS si, blob6 AS device, ${cols} FROM ${DATASET} WHERE blob1 = '${event}' AND timestamp >= ${sinceSql(since)}${ch} LIMIT 200000 FORMAT JSON`
 }
 
-const LEVEL_NAMES = ['Minimal', 'Low', 'Medium', 'High', 'Ultra', 'Cinematic']
+const LEVEL_NAMES = ['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra']
 /** A GPU model family coarse enough to group: its first two or three words ("GeForce RTX", "Apple M2"). */
 export function modelFamily(model) {
   const m = String(model || '').trim()

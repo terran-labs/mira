@@ -13,7 +13,7 @@
  *   up       from the bed by the kelp, looking up at the surface and the window overhead
  *
  * --frames  each under water pose with the effect off and on, at 1440x900 and at 390x844 (a
- *           touch phone, DPR 2) on Ultra, the level the quality table gives the effect.
+ *           touch phone, DPR 2) on Cinematic, the level the quality table gives the effect.
  * --cost    the pass alone, in three comparisons at each level, each in alternating blocks on
  *           one page. Under water (across) with the pass drawn 41 times a frame against once:
  *           the difference over the 40 extra draws is one draw of the half-resolution pass,

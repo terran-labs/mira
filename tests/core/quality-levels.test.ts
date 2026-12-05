@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Game } from '../../src/core/Game'
 import { params } from '../../shared/params'
 import '../../src/fx/params'
 import '../../src/fx/post/params'
@@ -31,7 +32,7 @@ afterEach(() => { vi.unstubAllGlobals(); params.set('gfx.auto', true); params.se
 
 describe('level presets', () => {
   it('names six levels and gives each a complete preset of the registered parameters', () => {
-    expect(LEVELS.map(l => l.name)).toEqual(['Minimal', 'Low', 'Medium', 'High', 'Ultra', 'Cinematic'])
+    expect(LEVELS.map(l => l.name)).toEqual(['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra'])
     const registered = PRESET_IDS.filter(id => params.get(id))
     expect(registered.length).toBeGreaterThan(10)
     for (const level of [0, 1, 2, 3, 4, 5] as QualityLevel[]) expect(Object.keys(presetFor(level)).sort()).toEqual([...registered].sort())
@@ -49,7 +50,7 @@ describe('level presets', () => {
     for (const id of ['post.clouds', 'post.flare', 'post.motionBlur']) { expect(at(3, id), id).toBeGreaterThan(0); expect(at(2, id), id).toBe(0) }
     for (const id of ['post.ao', 'post.contact']) { expect(at(3, id), id).toBe(0); expect(at(4, id), id).toBeGreaterThan(0) }
     expect(at(4, 'post.temporal')).toBe(true); expect(at(3, 'post.temporal')).toBe(false)
-    // Indirect light is the heaviest by structure: Cinematic only.
+    // Indirect light is the heaviest by structure: Ultra only.
     expect(at(4, 'post.gi')).toBe(0); expect(at(5, 'post.gi')).toBeGreaterThan(0)
     for (const id of PRESET_IDS.filter(id => params.get(id))) for (let level = 1; level <= 5; level++)
       expect(Number(at(level as QualityLevel, id)), `${id} at ${level}`).toBeGreaterThanOrEqual(Number(at((level - 1) as QualityLevel, id)))
@@ -57,6 +58,44 @@ describe('level presets', () => {
 })
 
 describe('choosing the starting level', () => {
+  it.each([false, true])('restores a fine-tuned preset after Ultrashot (failure=%s)', async fail => {
+    const { c, local, session } = await boot()
+    try {
+      c.setLevel(2)
+      params.set('post.heat', 0.17)
+      const before = c.getQualityState()
+      const saved = new Map(local.entries), tab = new Map(session.entries)
+      let ratio = 0.75
+      vi.stubGlobal('devicePixelRatio', 3)
+      vi.stubGlobal('innerWidth', 1920)
+      vi.stubGlobal('innerHeight', 1080)
+      vi.stubGlobal('requestAnimationFrame', (callback: () => void) => callback())
+      const copyFrame = () => {
+        expect(ratio).toBe(2)
+        expect(qualityLevel.value).toBe(5)
+        expect(params.get('post.heat')!.value).toBe(presetFor(5)['post.heat'])
+        expect(c.governor.auto).toBe(false)
+        expect(local.entries).toEqual(saved)
+        expect(session.entries).toEqual(tab)
+        if (fail) throw new Error('capture failed')
+        return 'frame'
+      }
+      const game = Object.assign(Object.create(Game.prototype), {
+        paused: true, started: true, systems: [], quality: c, prepareClimbedLevel() {}, drawWorldCapture() {}, async finishWorldFrame() {}, copyFrame,
+        renderer: { backend: {}, getPixelRatio: () => ratio, setPixelRatio: (next: number) => { ratio = next } },
+        redrawPaused: vi.fn(),
+      })
+      const capture = () => game.ultrashot()
+      if (fail) await expect(capture()).rejects.toThrow('capture failed')
+      else expect(await capture()).toBe('frame')
+      expect(ratio).toBe(0.75)
+      expect(game.redrawPaused).toHaveBeenCalledOnce()
+      expect(c.getQualityState()).toEqual(before)
+      expect(params.get('post.heat')!.value).toBe(0.17)
+      expect(local.entries).toEqual(saved)
+    } finally { c.dispose() }
+  })
+
   it('restores the saved level, fine tuning and governor after a diagnostic sweep', async () => {
     const { c, local } = await boot({ adapter: 'available' })
     play(c, 100)
@@ -114,7 +153,7 @@ describe('choosing the starting level', () => {
     expect(params.get('post.motionBlur')!.value).toBe(0); expect(params.get('post.gi')!.value).toBeGreaterThan(0)
     again.c.dispose()
   })
-  it('lets a strong device reach Cinematic by itself and saves it for the second visit', async () => {
+  it('lets a strong device reach Ultra by itself and saves it for the second visit', async () => {
     const first = await boot({ adapter: 'available' })
     // Four minutes of play at the display rate, opening a menu every half minute.
     for (let i = 0; i < 8; i++) { play(first.c, 30000); first.c.frame(metrics(VSYNC), false) }

@@ -59,7 +59,7 @@ const greenPlasma=plasmaSprite(false),redPlasma=plasmaSprite(true)
  *  - Embers: slow, wandering upward on the heat.
  *
  * The three shares sum to the 0.25 of the budget they always had. Capacities by level (Minimal,
- * Low, Medium, High, Ultra, Cinematic): gas 32, 38, 38, 64, 96, 192; flecks 36, 144, 144, 240,
+ * Low, Medium, High, Cinematic, Ultra): gas 32, 38, 38, 64, 96, 192; flecks 36, 144, 144, 240,
  * 360, 720; embers 24, 57, 57, 96, 144, 288. Motion numbers are literals in each batch's shader,
  * built once with the batch.
  */

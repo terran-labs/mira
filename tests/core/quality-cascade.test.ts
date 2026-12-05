@@ -29,14 +29,14 @@ const gov = (options: GovernorOptions, maxRatio = LEVELS[options.level].pixelRat
 const ALL = [0, 1, 2, 3, 4, 5] as QualityLevel[]
 describe('quality ladder', () => {
   it('sheds only what creates no pipeline: the post budget, then resolution down the axis; above the start, resolution alone', () => {
-    // Ultra on a 2x display with the automatic ceiling at 2: one boost rung above its 1.5, then the start, then the axis below.
+    // Cinematic on a 2x display with the automatic ceiling at 2: one boost rung above its 1.5, then the start, then the axis below.
     expect(buildLadder(4, 2, false, null, 2).map(r => r.kind)).toEqual(['resolution', 'base', 'resolution', 'resolution', 'resolution', 'resolution', 'resolution'])
     expect(buildLadder(4, 2, false, null, 2).map(r => r.pixelRatio)).toEqual([2, 1.5, 1.25, 1, 0.85, 0.7, 0.6])
     expect(buildLadder(4, 2, true, null, 2).map(r => r.kind)).toEqual(['resolution', 'base', 'post', 'resolution', 'resolution', 'resolution', 'resolution', 'resolution'])
     expect(buildLadder(4, 2, true, null, 2).map(r => r.post)).toEqual([1, 1, 0, 0, 0, 0, 0, 0])
     // The display bounds the ratio: on a display of ratio 1 every level starts at 1, with nothing above.
     expect(buildLadder(5, 1).map(r => r.pixelRatio)).toEqual([1, 0.85, 0.7, 0.6])
-    // The automatic ceiling bounds it the same way: a phone held to 1.5 starts Cinematic at 1.5.
+    // The automatic ceiling bounds it the same way: a phone held to 1.5 starts Ultra at 1.5.
     expect(buildLadder(5, 3, false, null, 1.5).map(r => r.pixelRatio)).toEqual([1.5, 1.25, 1, 0.85, 0.7, 0.6])
   })
   it('starts every level at its full budget', () => {
@@ -186,13 +186,13 @@ describe('quality governor', () => {
 })
 
 describe('finding a device its level', () => {
-  it('takes a strong device from High to Cinematic by itself, quickly while nothing has been shed', () => {
+  it('takes a strong device from High to Ultra by itself, quickly while nothing has been shed', () => {
     const g = gov({ level: 3, devicePixelRatio: 2 })
     const { log, t } = run(g, 180000, () => VSYNC)
     expect(g.level).toBe(5); expect(g.rung).toBe(0)
     expect(log.every(c => c.reason === 'climb' || c.reason === 'level-climb')).toBe(true)
     expect(g.calibrating).toBe(true)
-    // Nothing above Cinematic: it stays put.
+    // Nothing above Ultra: it stays put.
     expect(run(g, 120000, () => VSYNC, () => true, t).log).toEqual([])
     // The first level climb waited a quarter of the usual minute, then the grace period for a covered moment.
     expect(log[0].reason).toBe('level-climb')

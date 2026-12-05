@@ -48,7 +48,7 @@ describe('device quality', () => {
   it('reduces local particle and bot budgets with graphics level', () => {
     params.set('gfx.quality', 0); expect(qualityBudget().particles).toBe(240); expect(qualityBudget().bots).toBe(2)
     params.set('gfx.quality', 2); expect(qualityBudget().pixelRatio).toBe(1); expect(qualityBudget().bots).toBe(4)
-    params.set('gfx.quality', 5); expect(qualityBudget().name).toBe('Cinematic'); expect(qualityBudget().bots).toBe(MAX_WORLD_BOTS)
+    params.set('gfx.quality', 5); expect(qualityBudget().name).toBe('Ultra'); expect(qualityBudget().bots).toBe(MAX_WORLD_BOTS)
   })
   it('keeps the older three-step value in step with the level, both ways', () => {
     for (const [level, older] of [[0, 0], [1, 1], [2, 1], [3, 2], [4, 2], [5, 2]]) { params.set('gfx.quality', level); expect(graphicsLevel.value).toBe(older) }

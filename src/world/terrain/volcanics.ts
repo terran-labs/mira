@@ -417,7 +417,7 @@ export class Volcanics implements System {
     const crossing = riverCrossing(lava)
     const lip = seated ? (x: number, z: number) => !crossing(x, z) : undefined
     // Mesh spacing for lakes, pools and rivers: fine enough near the player's level of detail to
-    // carry their waves (see surface.ts WaveSource). Quality 0 Minimal .. 5 Cinematic.
+    // carry their waves (see surface.ts WaveSource). Quality 0 Minimal .. 5 Ultra.
     const level = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const stillSpacing = [4, 3, 2, 1.5, 1, 0.75][level]
     const riverStep = [4, 3, 2.5, 2, 1.5, 1][level]

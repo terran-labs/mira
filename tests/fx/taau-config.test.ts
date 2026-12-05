@@ -19,7 +19,7 @@ describe('TAAU and cloud tuning parameters', () => {
     expect(postCloudSteps.def.default).toBe(24)
   })
 
-  it('enables Zero-MRT TAAU 0.75x + RCAS 0.45 + lighter clouds on Medium and High on beta while preserving Ultra and Cinematic', () => {
+  it('enables Zero-MRT TAAU 0.75x + RCAS 0.45 + lighter clouds on Medium and High on beta while preserving Cinematic and Ultra', () => {
     applyChannelDefaults('beta')
     expect(postTaauPreset.value).toBe(true)
     expect(postSharpen.value).toBe(0.45)

@@ -10,11 +10,11 @@
 export type ClimbOutcome = 'done' | 'veil' | 'aborted' | 'failed'
 
 /**
- * The highest level a covered climb is prepared for in slices (High). Climbs to Ultra and
- * Cinematic keep the v26.11.2204 path: applied on one covered frame and prepared in one draw.
+ * The highest level a covered climb is prepared for in slices (High). Climbs to Cinematic and
+ * Ultra keep the v26.11.2204 path: applied on one covered frame and prepared in one draw.
  *
  * Why: four rounds of fixes to the sliced job left a bot jet's materials building in play after
- * a climb to Ultra or Cinematic (Volcanic, WebGPU, scripted jet pass), and each round moved the
+ * a climb to Cinematic or Ultra (Volcanic, WebGPU, scripted jet pass), and each round moved the
  * cold set (showroom 2, then the plain set, tail lights and plume) rather than removing it. Every
  * cold pipeline differed from one the job had built only in the render context's sample count
  * (4 in play, 1 in the job's contexts), the job's covered marking, its off-screen hold target and
