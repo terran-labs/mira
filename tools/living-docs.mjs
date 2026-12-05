@@ -98,7 +98,7 @@ export function axisTable(source) {
   ].join('\n')
 }
 
-export const PRESET_ROWS = ['gfx.shadowQuality', 'gfx.vehicleShading', 'vehicle.detailNear', 'lava.particleBudget', 'water.seabedLife', 'water.rippleSize', 'post.clouds', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
+export const PRESET_ROWS = ['gfx.shadowQuality', 'gfx.vehicleShading', 'vehicle.detailNear', 'lava.particleBudget', 'water.seabedLife', 'water.rippleSize', 'post.clouds', 'sky.atmoRaySteps', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
 
 const GENERATORS = {
   levels: () => levelsTable(read('src/core/quality.ts')),

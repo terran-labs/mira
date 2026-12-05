@@ -55,7 +55,8 @@ Press **H** at any time for your current vehicle's controls.
 **Vehicle specifics & gear**
 
 - **Buggy:** `Space` unfolds hexagonal force-field wings; `W`/`S` pitches, `A`/`D` rolls.
-- **Jet:** `E`/`R` climbs or thrusts, `Q`/`F` descends or idles, `Space` switches hover and flight. Releasing thrust in flight returns to 50% neutral throttle; double-tap `E` to hold 100% or double-tap `Q` to hold 0% (single-tap clears).
+- **Jet:** Hold `E` or `R` to climb or thrust. Hold `Q` or `F` to descend or idle. Space switches hover and flight and clears any throttle hold. Hands-off flight uses 50% throttle.
+- **Throttle hold:** In any vehicle, tap `E` or `R` twice for full throttle, or `Q` or `F` twice for idle (descent in Jet hover). A single throttle tap or brake releases the hold. On touch, double-tap the Jet’s THR + or THR − button. In other vehicles, push the drive stick fully forward or back twice, returning to center between strokes. Gamepads also accept two presses of D-pad up or down.
 - **Hovercraft:** `W` thrusts forward, `A`/`D` steers, `S` pitches (or reverses off Glide assistance); four independent repulsion pads ride land and swells alike.
 - **Gear:** **Plasma Tag** sends a streak of plasma; **Plasma Thunder** charges while held; **Chaser** tracks a target; **Grapple** (`V`/wheel pays out, `G` or double-tap releases) hooks ground or vehicles; **Yoink** lifts and flings vehicles (or gusts with no target). Gamepads are supported (D-pad selects gear, `LB`/`RB` manages Grapple).
 

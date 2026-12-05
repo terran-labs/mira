@@ -11,6 +11,36 @@ function drive(field: SwishField, x0: number, x1: number): void {
 }
 
 describe('wheel tracks through the grass', () => {
+  it.each([[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [0, 1, -1]])(
+    'parts both sides along travel (%i, %i) with heading sign %i',
+    (dx, dz, gear) => {
+      const field = new SwishField()
+      for (let step = 1; step <= 48; step++) {
+        const t = step / 8
+        const p = buggy(dx * t, dz * t, dx * (t - 0.125), dz * (t - 0.125))
+        p.fx = dx * gear
+        p.fz = dz * gear
+        field.update(DT, p.x, p.z, [p], 1, RISE)
+        for (const offset of [-0.75, 0, 0.75]) {
+          const x = 3 * dx - offset * dz, z = 3 * dz + offset * dx
+          if (field.bendAt(x, z) < 0.05) continue
+          const push = field.pushAt(x, z)
+          expect(push.x * dx + push.z * dz).toBeGreaterThan(0)
+          if (offset) expect(offset * (push.z * dx - push.x * dz)).toBeGreaterThan(0)
+        }
+      }
+    },
+  )
+  it('preserves the track direction across a recovered neighbour', () => {
+    const field = new SwishField()
+    drive(field, 0, 6)
+    field.update(RISE * 0.7, 6, 0, [], 0, RISE)
+    const inside = field.pushAt(3, 0.25), outside = field.pushAt(3, 0.75)
+    expect(Math.hypot(inside.x, inside.z)).toBeGreaterThan(0)
+    expect(outside).toEqual({ x: 0, z: 0 })
+    const x = (inside.x + outside.x) / 2, z = (inside.z + outside.z) / 2
+    expect(Math.atan2(z, x)).toBeCloseTo(Math.atan2(inside.z, inside.x))
+  })
   it('leaves the grass lying in the track, then lets it rise without bouncing back', () => {
     const field = new SwishField()
     drive(field, 0, 6)
@@ -34,18 +64,18 @@ describe('wheel tracks through the grass', () => {
     for (let x = 1; x < 14; x += SWISH_CELL) expect(field.bendAt(x, 0)).toBeGreaterThan(0.9)
   })
   // Bug this catches: grass in a track pointing at the vehicle that has just driven over it.
-  it('pushes plants away from the vehicle: back behind it, out at its sides, forward ahead of it', () => {
+  it('parts the track forward and outward', () => {
     const field = new SwishField()
     drive(field, 0, 6)
     // Behind it, in the track it has left.
     const middle = field.pushAt(3.1, 0.1), left = field.pushAt(3.1, -0.8), right = field.pushAt(3.1, 0.8)
-    expect(middle.x).toBeLessThan(-0.5); expect(Math.abs(middle.z)).toBeLessThan(0.3)
-    expect(left.z).toBeLessThan(-0.3); expect(right.z).toBeGreaterThan(0.3)
-    expect(left.x).toBeLessThan(0); expect(right.x).toBeLessThan(0)
+    expect(middle.x).toBeGreaterThan(0.5); expect(Math.abs(middle.z)).toBeLessThan(0.3)
+    expect(left.z).toBeLessThan(0); expect(right.z).toBeGreaterThan(0)
+    expect(left.x).toBeGreaterThan(0); expect(right.x).toBeGreaterThan(0)
     // Under its nose, where it has not yet passed.
     const ahead = field.pushAt(7.1, 0.1)
     expect(field.bendAt(7.1, 0.1)).toBeGreaterThan(0)
-    expect(ahead.x).toBeGreaterThan(0.5)
+    expect(ahead.x).toBeGreaterThan(0)
   })
   // Bug this catches: a whole footprint laid the wrong way on the first frame after a pause,
   // when the drawn position steps back a few centimetres.
@@ -55,8 +85,8 @@ describe('wheel tracks through the grass', () => {
     const before = field.pushAt(5.1, 0.1)
     field.update(DT, 6, 0, [buggy(5.95, 0, 6, 0)], 1, RISE)
     const after = field.pushAt(5.1, 0.1)
-    expect(before.x).toBeLessThan(-0.5)
-    expect(after.x).toBeLessThan(-0.5)
+    expect(before.x).toBeGreaterThan(0.5)
+    expect(after.x).toBeGreaterThan(0.5)
   })
   it('does not bend grass beside the track', () => {
     const field = new SwishField()

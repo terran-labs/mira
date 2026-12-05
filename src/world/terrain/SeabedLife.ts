@@ -1,5 +1,6 @@
 import { BENTHIC_STRIDE, worldReefLayout } from './benthic'
 import { reefCatalog, SceneryCatalog } from './sceneryCatalog'
+import { applyContact, vehicleContact } from './sceneryContact'
 import { structuralOccupancy } from './sceneryOccupancy'
 /**
  * Shallow-to-mid seabed life (#20 + alien marine flora): low smooth cobbles, gently swaying
@@ -1575,6 +1576,17 @@ interface PatchDetail {
   full: Uint8Array
 }
 
+/** Transform the radial XZ offset into a forward sweep with its lateral component intact. */
+export function setFrondParting(matrix: THREE.Matrix3, vx: number, vz: number): void {
+  const speed = Math.hypot(vx, vz)
+  const strength = Math.min(1, speed)
+  const x = speed > 0 ? vx / speed : 0, z = speed > 0 ? vz / speed : 0
+  // Remove the along-travel part of the radial push and replace it with forward motion.
+  const cross = -strength * x * z
+  matrix.set(1 - strength * x * x, cross, strength * x,
+    cross, 1 - strength * z * z, strength * z, 0, 0, 1)
+}
+
 export class SeabedLife implements System {
   private kelp: SeabedKelpItem[] = []
   private readonly holdfasts = new Map<SeabedKelpItem, RAPIER.Collider>()
@@ -1582,6 +1594,16 @@ export class SeabedLife implements System {
   private lastDensity = -1
   private anchorX = Infinity
   private anchorZ = Infinity
+
+  interact(body: RAPIER.RigidBody, dt: number): void {
+    const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
+    for (const plant of this.holdfasts.keys()) {
+      if (p.y < plant.y || p.y > plant.y + plant.height + 1) continue
+      const dx = p.x - nearestImage(plant.x, p.x, size), dz = p.z - nearestImage(plant.z, p.z, size)
+      const force = vehicleContact(body, SceneryCatalog.kelp.parts.stipes, plant.girth, dx, dz, 0.5 * plant.girth, v.x, v.z, dt)
+      if (force) applyContact(body, force)
+    }
+  }
 
   syncColliders(px: number, pz: number): void {
     const density = Math.max(0, Math.min(1, waterSeabedLife.value))
@@ -1644,6 +1666,7 @@ export class SeabedLife implements System {
   private readonly seaweedMat: THREE.MeshStandardNodeMaterial
   private readonly lanternMat: THREE.MeshStandardNodeMaterial
   private readonly fishMat: THREE.MeshStandardNodeMaterial
+  private readonly vehicleTravel = new THREE.Matrix3()
   private readonly vehicleVec = new THREE.Vector4(1e6, 1e6, 1e6, 0)
   private worldSizeVal = 2048
   private patches: PatchEntry[] = []
@@ -1676,10 +1699,11 @@ export class SeabedLife implements System {
       const lod = kelpLod()
       return lod.band > 0 ? kelpMorphAt.set(lod.reach - lod.band, lod.reach, 1) : kelpMorphAt.set(0, 1, 0)
     })
+    const travel = uniform(this.vehicleTravel).setGroup(renderGroup).onRenderUpdate(() => this.vehicleTravel)
     const vehiclePosU = uniform(this.vehicleVec).setGroup(renderGroup).onRenderUpdate(() => this.vehicleVec)
     /**
      * How a vehicle leans a plant rooted at `foot` (world) and `height` metres tall: a level
-     * vector pointing from the vehicle to the plant, so every plant leans away from it (#229),
+     * vector pointing forward and outward during travel, or radially outward at rest,
      * about 1 long beside a slow vehicle and up to 1.5 beside a fast one (times
      * water.frondBend), fading to nothing 8 m off and above or below the plant. It follows the
      * vehicle, so a plant stands back up as the vehicle leaves. One for kelp, seaweed, plumes
@@ -1693,7 +1717,9 @@ export class SeabedLife implements System {
       const dy = vehiclePosU.y.sub(foot.y.add(height.mul(0.5))).abs()
       const inVert = smoothstep(height.mul(0.65).add(4.0), height.mul(0.32), dy)
       const inHoriz = smoothstep(float(8.0), float(1.3), hDist)
-      return vec2(dx, dz).div(max(hDist, 0.25)).mul(inHoriz).mul(inVert).mul(vehiclePosU.w)
+      const radial = vec2(dx, dz).div(max(hDist, 0.25))
+      const sweep = travel.mul(vec3(radial, 1)).xy
+      return sweep.div(max(sweep.length(), 1)).mul(inHoriz).mul(inVert).mul(vehiclePosU.w)
     }
 
     // The reef's stone at a pebble's size: fine grain, faint bedding, a damp patina and a
@@ -1912,7 +1938,8 @@ export class SeabedLife implements System {
   }
 
   /** Update the canonical tile coordinates of the active player vehicle for interactive parting swish. */
-  setVehicle(x: number, y: number, z: number, speed = 0): void {
+  setVehicle(x: number, y: number, z: number, speed = 0, vx = 0, vz = 0): void {
+    setFrondParting(this.vehicleTravel, vx, vz)
     const push = 0.85 + Math.min(0.65, speed * 0.03)
     this.vehicleVec.set(x, y, z, push * Math.max(0, Math.min(2, waterFrondBend.value)))
     // The same vehicle stirs the light of everything on the bed: plants here, the reef and the wrecks.

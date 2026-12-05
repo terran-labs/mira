@@ -1,0 +1,400 @@
+/**
+ * The planet's air as a shell round the drawn sphere (sky.planetaryAtmo, issue #284).
+ *
+ * Preetham's sky (skyMath.ts) is a model of the sky seen from the ground of a flat, endless
+ * world: below the horizontal it has no answer, so a jet 500 m up saw a flat wall of horizon
+ * colour from eye level down to the planet's edge, 53 degrees below. This is the same air laid
+ * round the sphere curve.ts draws: Rayleigh and Mie single scattering through an exponential
+ * atmosphere between the radius R and R + H. From the ground it is a sky; from high up it is a
+ * glowing rim round a small planet, with space above it.
+ *
+ * Pure maths, no renderer imports: the optical depth table and a CPU march that
+ * AlienSkyMesh's shader copies step for step (atmoNodes.ts). The CPU copy colours the fog and
+ * the sky light, and is what the tests hold.
+ *
+ * What is true and what is chosen:
+ *  - Geometry is the drawn planet's: its radius is curve.ts's, so the horizon dips where the
+ *    terrain's does.
+ *  - The shell's height is a setting (sky.atmoHeight, metres), not Earth's ratio: at Earth's
+ *    ratio the air of a 770 m planet would end a metre up. The zenith optical depth at the
+ *    ground is Preetham's (times sky.atmoDensity), so each planet keeps its own colours.
+ *  - The planet's shadow in the air is real: a sun ray's air column is the one it crosses
+ *    round the sphere, so low air goes red and dark first. But the sun's strength is one
+ *    number for the whole sky, Preetham's own cutoff, reached when the sun meets the planet's
+ *    edge as the camera sees it. Physically the air high over a small planet stays in
+ *    sunlight long after sunset; that would leave no night, and the game's day, its lighting
+ *    and its stars are keyed to the sun's height at the camera.
+ *  - The result takes Preetham's 1.5 power and is scaled so each planet's day sky is as
+ *    bright as it was. Both are grading, as Preetham's own were.
+ */
+import {
+  BETA_EPSILON, CUTOFF_ANGLE, MIE_ZENITH_LENGTH, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, TWILIGHT_LEVEL, type RGB, type SkyParams, type Vec3,
+  betaM, betaR, clamp, smoothstep, diffuseSkyLevel, glowTint, gradeGlow, lowSunGrade, luminance, nightTint, skyRadianceBase, sunE, twilightAmount, twilightTint,
+} from './skyMath'
+
+/** The optical depth table's side, in texels. */
+export const ATMO_LUT_SIZE = 64
+/** Rayleigh and Mie scale heights as shares of the shell's height: the top is six Rayleigh heights up. */
+export const RAYLEIGH_SCALE_SHARE = 1 / 6
+export const MIE_SCALE_SHARE = 1 / 24
+/** The radius used for a flat world (world.curve 0), and the largest any world's air is bent round. */
+export const FLAT_WORLD_RADIUS = 50_000
+/** Columns in the table stop here, in scale heights: exp(-64 * anything visible) is already black. */
+export const ATMO_COLUMN_MAX = 64
+/** The most steps a sky ray takes (sky.atmoRaySteps tops out here). */
+export const ATMO_MAX_STEPS = 12
+/** The camera is never treated as lower than this above the sphere, in metres. */
+export const ATMO_MIN_ALTITUDE = 0.5
+/** Below this height above the sphere the horizon is taken as level, as it has always been drawn. */
+export const ATMO_EYE_HEIGHT = 3
+/** Preetham's contrast: its in-scattered light is raised to this power, and so is this model's. */
+export const ATMO_POWER = 1.5
+const THREE_OVER_SIXTEENPI = 0.05968310365946075
+const ONE_OVER_FOURPI = 0.07957747154594767
+
+/**
+ * What the renderer reads each frame, written by Environment: the gate, and the numbers the
+ * fog and the sky's haze band need where they cannot take a whole AtmoState. With `on` 0
+ * nothing else here is read.
+ */
+export const atmoLive = {
+  on: 0, radius: 770, height: 720,
+  /** The camera's height above the sphere, metres, never below ATMO_MIN_ALTITUDE. */
+  altitude: ATMO_MIN_ALTITUDE,
+  /** Ray steps, and the sky's brightness scale now: the planet's (AtmoState.sunScale) times the sun's strength to ATMO_POWER. */
+  steps: 8, sunScale: 0,
+  /** The planet's own air, 0 to 1 (AtmoState.air). */
+  planetAir: 1,
+  /** limbSine for the camera. */
+  limb: 0,
+  /** Share of the ground's air at the camera: airAt, times the planet's own air up to 1. */
+  air: 1,
+  /** The sky cloud layer's height above the sphere, metres. */
+  cloudHeight: 380,
+  /** Star brightness where the sky is dark in daylight: 0 on the ground of a world with air. */
+  starGain: 0,
+  /** Preetham's sun intensity for the disc (atmoDiscE). */
+  discE: 0,
+  tauR: [0, 0, 0] as RGB, tauM: [0, 0, 0] as RGB,
+  /** What a sky ray that ends on the planet sees there, behind the terrain. */
+  ground: [0, 0, 0] as RGB,
+}
+
+export interface AtmoShape {
+  /** The drawn planet's radius, metres. */
+  radius: number
+  /** The shell's height above it, metres. */
+  height: number
+}
+
+/** The radius the air is bent round for curve.ts's 1 / R (0 when flat): the drawn planet's, up to FLAT_WORLD_RADIUS. */
+export function atmoRadius(inverseRadius: number): number {
+  return inverseRadius > 1 / FLAT_WORLD_RADIUS ? 1 / inverseRadius : FLAT_WORLD_RADIUS
+}
+
+/** How far below level the planet's edge is seen from `altitude` metres above the sphere, radians. */
+export function horizonDip(radius: number, altitude: number): number {
+  return Math.acos(radius / (radius + Math.max(0, altitude)))
+}
+
+/**
+ * The sine of the dip the sky's ornaments (stars, moons, twilight, aurora) are lowered by.
+ * 0 at eye height, so the ground's sky sits where it always has.
+ */
+export function limbSine(radius: number, altitude: number): number {
+  return Math.sin(horizonDip(radius, altitude - ATMO_EYE_HEIGHT))
+}
+
+/** Share of the ground's air left at `altitude`: 1 on the ground, 0 in space. */
+export function airAt(altitude: number, shape: AtmoShape): number {
+  return Math.exp(-Math.max(0, altitude) / (shape.height * RAYLEIGH_SCALE_SHARE))
+}
+
+export interface AtmoLut {
+  /** R / H the table was built for; it depends on nothing else. */
+  ratio: number
+  /**
+   * ATMO_LUT_SIZE squared texels of (Rayleigh column, Mie column, 0, 1), by
+   * (altitude / H, cosine of the sun's zenith angle from -1 to 1). Columns are to the top of
+   * the air toward the sun, in scale heights.
+   */
+  data: Float32Array
+}
+
+/**
+ * Build the table. A sun ray that enters the planet keeps gathering air as if the density
+ * went on rising below the ground, so the column climbs steeply and smoothly to
+ * ATMO_COLUMN_MAX there: the planet's shadow, with no step for the table's filter to smear.
+ */
+export function buildAtmoLut(shape: AtmoShape, out?: AtmoLut): AtmoLut {
+  const n = ATMO_LUT_SIZE
+  const lut = out ?? { ratio: 0, data: new Float32Array(n * n * 4) }
+  // Dimensionless: lengths in units of the shell's height.
+  const R = shape.radius / shape.height, top = R + 1
+  const hr = RAYLEIGH_SCALE_SHARE, hm = MIE_SCALE_SHARE
+  const STEPS = 48
+  for (let j = 0; j < n; j++) {
+    const mu = (j / (n - 1)) * 2 - 1
+    for (let i = 0; i < n; i++) {
+      const r0 = R + i / (n - 1)
+      const b = r0 * mu
+      const reach = Math.max(0, -b + Math.sqrt(Math.max(0, b * b - r0 * r0 + top * top)))
+      const ds = reach / STEPS
+      let colR = 0, colM = 0
+      for (let k = 0; k < STEPS && colR < ATMO_COLUMN_MAX * hr; k++) {
+        const s = (k + 0.5) * ds
+        const h = Math.sqrt(r0 * r0 + s * s + 2 * b * s) - R
+        colR += Math.exp(-h / hr) * ds
+        colM += Math.exp(-h / hm) * ds
+      }
+      const o = (j * n + i) * 4
+      lut.data[o] = Math.min(colR / hr, ATMO_COLUMN_MAX)
+      lut.data[o + 1] = Math.min(colM / hm, ATMO_COLUMN_MAX)
+      lut.data[o + 2] = 0
+      lut.data[o + 3] = 1
+    }
+  }
+  lut.ratio = shape.radius / shape.height
+  return lut
+}
+
+/** Read the table as the GPU does: bilinear, clamped at its edges. */
+export function sampleAtmoLut(lut: AtmoLut, altitudeFrac: number, sunCos: number, out: [number, number] = [0, 0]): [number, number] {
+  const n = ATMO_LUT_SIZE
+  const x = clamp(altitudeFrac, 0, 1) * (n - 1), y = clamp(sunCos * 0.5 + 0.5, 0, 1) * (n - 1)
+  const x0 = Math.min(n - 2, Math.floor(x)), y0 = Math.min(n - 2, Math.floor(y))
+  const fx = x - x0, fy = y - y0
+  const d = lut.data
+  for (let c = 0; c < 2; c++) {
+    const a = d[(y0 * n + x0) * 4 + c], b = d[(y0 * n + x0 + 1) * 4 + c]
+    const e = d[((y0 + 1) * n + x0) * 4 + c], f = d[((y0 + 1) * n + x0 + 1) * 4 + c]
+    out[c] = (a + (b - a) * fx) * (1 - fy) + (e + (f - e) * fx) * fy
+  }
+  return out
+}
+
+/** Everything a sky ray needs. Environment keeps one and writes the shader's uniforms from it. */
+export interface AtmoState {
+  shape: AtmoShape
+  lut: AtmoLut
+  /** Rayleigh and Mie optical depth straight up from the ground, per channel. */
+  tauR: RGB
+  tauM: RGB
+  /** Mie asymmetry (sky.mieDirectionalG). */
+  g: number
+  /** Steps a sky ray takes (sky.atmoRaySteps). */
+  steps: number
+  /** Scale that makes this planet's day sky as bright as Preetham's (atmoSunScale). */
+  sunScale: number
+  /** The planet's own air, 0 none to 1 (world.atmosphere up to 1): scales what is not scattered sunlight. */
+  air: number
+}
+
+export function createAtmoState(): AtmoState {
+  return { shape: { radius: 770, height: 720 }, lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) }, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1 }
+}
+
+/**
+ * Bring `state` up to date with the sky's settings and the planet's size. The table is rebuilt
+ * only when R / H has changed. `density` is sky.atmoDensity.
+ */
+export function updateAtmoState(state: AtmoState, p: SkyParams, radius: number, height: number, density: number, steps: number): AtmoState {
+  state.shape.radius = radius
+  state.shape.height = Math.max(1, height)
+  const ratio = state.shape.radius / state.shape.height
+  if (Math.abs(ratio - state.lut.ratio) > 1e-6 * ratio) buildAtmoLut(state.shape, state.lut)
+  const d = Math.max(0, density)
+  betaR(p, state.tauR)
+  betaM(p, state.tauM)
+  for (let i = 0; i < 3; i++) { state.tauR[i] *= RAYLEIGH_ZENITH_LENGTH * d; state.tauM[i] *= MIE_ZENITH_LENGTH * d }
+  state.g = clamp(p.mieDirectionalG, 0, 0.9999)
+  state.steps = clamp(Math.round(steps), 2, ATMO_MAX_STEPS)
+  state.air = clamp(p.atmosphere ?? 1, 0, 1)
+  state.sunScale = atmoSunScale(state, p)
+  return state
+}
+
+export interface AtmoRay {
+  /** In-scattered sunlight before the power and the scale, per channel. */
+  light: RGB
+  /** What the air lets through along the ray, per channel. */
+  through: RGB
+  /** Rayleigh air crossed, in zenith columns: 1 looking straight up from the ground. */
+  column: number
+  /** The ray ends on the planet. */
+  ground: boolean
+}
+export const createAtmoRay = (): AtmoRay => ({ light: [0, 0, 0], through: [1, 1, 1], column: 0, ground: false })
+
+/**
+ * One sky ray from `altitude` metres above the sphere toward the unit direction `dir`:
+ * Rayleigh and Mie single scattering, the same steps the shader takes.
+ */
+export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, out: AtmoRay = createAtmoRay()): AtmoRay {
+  const R = a.shape.radius, H = a.shape.height, top = R + H
+  const hr = H * RAYLEIGH_SCALE_SHARE, hm = H * MIE_SCALE_SHARE
+  const h0 = Math.max(altitude, ATMO_MIN_ALTITUDE), rc = R + h0
+  const mu = dir[1], s = Math.hypot(dir[0], dir[2])
+  out.light[0] = out.light[1] = out.light[2] = 0
+  out.through[0] = out.through[1] = out.through[2] = 1
+  out.column = 0
+  // Products, not differences of squares: exact where a ray grazes a large sphere.
+  const discGround = (R - rc * s) * (R + rc * s)
+  out.ground = mu < 0 && discGround > 0
+  const discTop = (top - rc * s) * (top + rc * s)
+  if (!(discTop > 0)) return out
+  const b = rc * mu, rootTop = Math.sqrt(discTop)
+  const t0 = Math.max(0, -b - rootTop)
+  let t1 = -b + rootTop
+  if (out.ground) t1 = Math.min(t1, -b - Math.sqrt(discGround))
+  if (!(t1 > t0)) return out
+  const cosTheta = dir[0] * sun[0] + dir[1] * sun[1] + dir[2] * sun[2]
+  const c = cosTheta * 0.5 + 0.5
+  const rPhase = THREE_OVER_SIXTEENPI * (1 + c * c)
+  const g2 = a.g * a.g
+  const mPhase = ONE_OVER_FOURPI * (1 - g2) / Math.pow(Math.max(1e-6, 1 - 2 * a.g * cosTheta + g2), 1.5)
+  const n = a.steps, ds = (t1 - t0) / n
+  let colR = 0, colM = 0
+  for (let i = 0; i < n; i++) {
+    const t = t0 + (i + 0.5) * ds
+    const pr = Math.sqrt(rc * rc + t * (t + 2 * b))
+    const h = Math.max(0, h0 + t * (t + 2 * b) / (pr + rc))
+    const dR = Math.exp(-h / hr) * ds / hr, dM = Math.exp(-h / hm) * ds / hm
+    const sunCos = (rc * sun[1] + t * cosTheta) / pr
+    const toSun = sampleAtmoLut(a.lut, h / H, sunCos, _lut)
+    const midR = colR + 0.5 * dR + toSun[0], midM = colM + 0.5 * dM + toSun[1]
+    for (let k = 0; k < 3; k++) {
+      out.light[k] += (a.tauR[k] * dR * rPhase + a.tauM[k] * dM * mPhase) * Math.exp(-(a.tauR[k] * midR + a.tauM[k] * midM))
+    }
+    colR += dR; colM += dM
+  }
+  for (let k = 0; k < 3; k++) out.through[k] = Math.exp(-(a.tauR[k] * colR + a.tauM[k] * colM))
+  out.column = colR
+  return out
+}
+const _lut: [number, number] = [0, 0]
+
+/**
+ * The sine of the sun's height above the planet's edge as seen from `altitude`. Within the
+ * dense air (up to one Rayleigh scale height) it is the sun's own height, so day ends in the
+ * sky when it ends on the ground, on a hilltop as on the shore: the edge of a 770 m planet is
+ * already 14 degrees below level from 23 m up, and a sky lit that long over a dark hill read
+ * as a fault. The edge's dip comes in over the next two scale heights.
+ */
+function sunAboveLimb(sunY: number, shape: AtmoShape, altitude: number): number {
+  const scale = shape.height * RAYLEIGH_SCALE_SHARE
+  const dip = horizonDip(shape.radius, altitude) * smoothstep(scale, 3 * scale, altitude)
+  return Math.sin(Math.min(Math.PI / 2, Math.asin(clamp(sunY, -1, 1)) + dip))
+}
+
+/**
+ * How fast the sky's sunlight fades as the sun nears Preetham's cutoff, radians. Preetham's own
+ * 1.5 dims the sun to a seventh six degrees up and relies on its horizon, 37 air masses deep,
+ * to stay bright; a small planet's horizon is 3 deep, and its air already dims a low sun by
+ * the column it crosses.
+ */
+export const ATMO_SUN_STEEPNESS = 0.35
+/**
+ * How far a low sun's scattered light leans to the planet's glow tint (skyMath.glowTint,
+ * squared), along a sight line 2.5 zenith columns deep or more. Three air masses redden a sun
+ * far less than Earth's thirty-seven; this is the rest of a sunset's colour, as grading.
+ */
+export const ATMO_DUSK_WARMTH = 1
+export const ATMO_DUSK_COLUMN = 2.5
+/**
+ * Deep air glows pale. Light scattered more than once fills a long sight line and whitens it,
+ * and single scattering leaves that out: the low sky of a small planet came out a third as
+ * bright as the flat-world sky's and more saturated. A sight line's scattered light is
+ * multiplied up to ATMO_DEEP_GAIN and drawn ATMO_DEEP_PALE of the way to grey as the air it
+ * crosses goes from 1 zenith column to ATMO_DEEP_COLUMN. The zenith from the ground is untouched,
+ * and a low sun's sky keeps its colour: the paling fades out with the low sun grade.
+ */
+export const ATMO_DEEP_GAIN = 2.4
+export const ATMO_DEEP_PALE = 0.3
+export const ATMO_DEEP_COLUMN = 3
+
+/**
+ * The sun's strength for the whole sky, 1 at noon and 0 at Preetham's cutoff just below the
+ * horizon, with the sun counted as up from high above until it meets the planet's edge as
+ * seen from `altitude`. On the ground the sky goes dark when it always has.
+ */
+export function atmoSunlight(sunY: number, shape: AtmoShape, altitude: number): number {
+  const fade = (y: number) => Math.max(0, 1 - Math.exp(-(CUTOFF_ANGLE - Math.acos(clamp(y, -1, 1))) / ATMO_SUN_STEEPNESS))
+  return fade(sunAboveLimb(sunY, shape, altitude)) / fade(1)
+}
+
+/** Preetham's sun intensity for the sun's disc, lit from high above until it meets the planet's edge. */
+export function atmoDiscE(sunY: number, shape: AtmoShape, altitude: number): number {
+  return sunE(sunAboveLimb(sunY, shape, altitude))
+}
+
+/** Where the brightness is matched: the zenith, under a sun 60 degrees up (too high for the low sun grade). */
+const MATCH_SUN: Vec3 = [0.5, Math.sqrt(0.75), 0]
+const MATCH_DIR: Vec3 = [0, 1, 0]
+
+/**
+ * The scale that gives this planet's zenith the luminance Preetham gave it, from the ground
+ * under a 60 degree sun. 0 for a world with no air.
+ */
+export function atmoSunScale(a: AtmoState, p: SkyParams): number {
+  const ray = atmoMarch(MATCH_DIR, MATCH_SUN, 0, a, _ray)
+  const sunlight = atmoSunlight(MATCH_SUN[1], a.shape, 0)
+  for (let i = 0; i < 3; i++) _rgb[i] = Math.pow(ray.light[i] * sunlight, ATMO_POWER)
+  const mine = luminance(_rgb)
+  if (!(mine > BETA_EPSILON)) return 0
+  skyRadianceBase(MATCH_DIR, MATCH_SUN, p, _ref)
+  // Preetham's constant terms (its floor and its 0.1 Fex) are not scattered sunlight.
+  for (let i = 0; i < 3; i++) _ref[i] = Math.max(0, _ref[i] - SKY_FLOOR[i] - 0.1 * SKY_SCALE * ray.through[i])
+  return luminance(_ref) / mine
+}
+const _ray = createAtmoRay()
+const _rgb: RGB = [0, 0, 0]
+const _ref: RGB = [0, 0, 0]
+
+/**
+ * The planetary sky's scattered light toward `dir` with the low sun grade: what skyRadianceBase
+ * is to Preetham. Returns the ray too when `ray` is given.
+ */
+export function planetarySkyBase(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, p: SkyParams, out: RGB = [0, 0, 0], ray: AtmoRay = _ray): RGB {
+  atmoMarch(dir, sun, altitude, a, ray)
+  const air = Math.min(1, ray.column) * a.air
+  const sunlight = atmoSunlight(sun[1], a.shape, altitude)
+  const grade = lowSunGrade(sun[1]), tint = glowTint(p, _glow)
+  const warm = grade * ATMO_DUSK_WARMTH * Math.min(1, ray.column / ATMO_DUSK_COLUMN)
+  for (let i = 0; i < 3; i++) out[i] = a.sunScale * Math.pow(ray.light[i] * sunlight, ATMO_POWER) * (1 + (tint[i] * tint[i] - 1) * warm)
+  const deep = smoothstep(1, ATMO_DEEP_COLUMN, ray.column), grey = luminance(out)
+  for (let i = 0; i < 3; i++) {
+    out[i] = (out[i] + (grey - out[i]) * ATMO_DEEP_PALE * deep * (1 - grade)) * (1 + (ATMO_DEEP_GAIN - 1) * deep)
+      + (0.1 * SKY_SCALE * ray.through[i] + SKY_FLOOR[i]) * air
+  }
+  return gradeGlow(out, grade, tint)
+}
+const _glow: RGB = [0, 0, 0]
+
+/** A sky direction's height above the planet's edge, 0 at the edge and 1 overhead (the shader's skyY). */
+export function aboveLimb(dirY: number, limb: number): number {
+  return (dirY + limb) / (1 + limb)
+}
+
+/**
+ * The planetary sky's radiance toward `dir`, without the sun disc, stars, clouds or the
+ * planet's own surface: what skyRadiance is to Preetham. Night and twilight keep their
+ * colours and their shape, lowered to the planet's edge and thinned with the air crossed.
+ */
+export function planetarySkyRadiance(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, p: SkyParams, out: RGB = [0, 0, 0]): RGB {
+  const ray = _ray2
+  planetarySkyBase(dir, sun, altitude, a, p, out, ray)
+  const air = Math.min(1, ray.column) * a.air
+  const y = aboveLimb(dir[1], limbSine(a.shape.radius, altitude))
+  const diffuse = diffuseSkyLevel(sun[1], p)
+  const tint = nightTint(p, _tint)
+  const nightShape = 0.6 + 0.4 * (1 - clamp(y, 0, 1))
+  const c = (dir[0] * sun[0] + dir[1] * sun[1] + dir[2] * sun[2]) * 0.5 + 0.5
+  const tw = twilightAmount(sun[1]) * TWILIGHT_LEVEL * c * c * c * Math.exp(-Math.max(y, 0) * 6)
+  const twTint = tw > 0 ? twilightTint(p, _twTint) : _twTint
+  for (let i = 0; i < 3; i++) out[i] += (diffuse * tint[i] * nightShape + tw * twTint[i]) * air
+  return out
+}
+const _ray2 = createAtmoRay()
+const _tint: RGB = [0, 0, 0]
+const _twTint: RGB = [0, 0, 0]

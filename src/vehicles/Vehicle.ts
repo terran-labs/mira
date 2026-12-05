@@ -1,3 +1,4 @@
+import { ThrottleLatch } from '../core/ThrottleLatch'
 import { COCKPIT_BELOW_EYE, clearCockpit, muzzleLocal, setCockpit } from '../weapons/cockpit'
 import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava'
 /**
@@ -237,10 +238,15 @@ export abstract class Vehicle implements System {
   /** The port of the original FixedUpdate. Called once per fixed step for every vehicle. */
   protected abstract applyForces(dt: number): void
 
+  private readonly throttleGesture = new ThrottleLatch()
+  get throttleLatchState(): 0 | 1 | null { return this.throttleGesture.value }
+
   fixedUpdate(dt: number): void {
     // Ignore all new input while held, including rescue and mechanism toggles. The current
     // wing and zorb state stays intact; only the materialization system moves the body.
     if (this.object.userData.materializing === true) {
+      if (this.isLocal) this.game.input.takeThrottlePresses?.()
+      this.throttleGesture.reset()
       this.input.x = this.input.y = this.input.z = this.input.w = 0
       this.input.fire = false
       this.body.resetForces(false)
@@ -250,6 +256,12 @@ export abstract class Vehicle implements System {
     }
     if (this.isLocal) {
       Object.assign(this.input, this.game.input.state)
+      const controls = this.game.input
+      if (controls.suspended || controls.typing || this.input.zorb || this.object.userData.autopilot || this.body.isKinematic()) {
+        controls.takeThrottlePresses?.()
+        this.throttleGesture.reset()
+      }
+      else this.throttleGesture.apply(controls, this.input, this.kind === 'jet', dt)
       this.zorbView = this.game.camera?.quaternion ?? null
       this.localSafety()
       if (this.game.input.takeFlip?.()) this.flipUpright()
@@ -519,6 +531,7 @@ export abstract class Vehicle implements System {
 
   /** Park a cached player body without releasing its shaders or stepping its controller. */
   setParked(parked: boolean): void {
+    this.throttleGesture.reset()
     this.body.setEnabled(!parked)
     if (parked) this.object.removeFromParent()
     else this.game.scene.add(this.object)
@@ -647,6 +660,7 @@ export abstract class Vehicle implements System {
    * clears motion and each controller's own mechanism state (wings, motor, suspension).
    */
   resetForWorld(): void {
+    this.throttleGesture.reset()
     Object.assign(this.input, emptyInput())
     this.zorb.remove()
     this.zorbShield?.dispose()
@@ -658,6 +672,7 @@ export abstract class Vehicle implements System {
 
   /** Teleport, clearing motion and interpolation history. */
   teleport(position: THREE.Vector3, heading = 0): void {
+    this.throttleGesture.reset()
     if (this.zorbed) this.zorb.releaseGroundAnchor()
     this.liquidState.wingLiftSurface=-Infinity
     this.liquidState.wingLiftSpeed=0

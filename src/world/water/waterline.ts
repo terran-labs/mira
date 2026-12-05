@@ -3,8 +3,14 @@
  *
  * A sheet just in front of the lens. While the lens is near the surface the sheet draws the
  * surface where it crosses the glass: everything below the line takes the liquid's colour and
- * the line itself is a bright meniscus. Over the sea (drawnSurface.ts) the line sits where this
- * pixel's near-plane point meets the drawn sea mesh; lava and inland water keep the fitted plane.
+ * the line itself is the meniscus, the film of liquid that clings to the glass there. Over the sea
+ * (drawnSurface.ts) the line sits where this pixel's near-plane point meets the drawn sea mesh;
+ * lava and inland water keep the fitted plane.
+ *
+ * The meniscus has no light of its own (issue 278: it was unlit HDR white, a glowing bar at
+ * night). It is a band several pixels wide, shaded with the liquid's colour as the lens sees it,
+ * which follows daylight, with a faint lit lip on its air side. Lava's film glows as lava does.
+ * The post chain softens the picture under the band where it runs (PostChain.ts).
  *
  * After surfacing, a brief draining wet film and aspect-corrected procedural drops run down the
  * glass with gravity and stick-slip hesitation before evaporating cleanly (or glowing orange and
@@ -15,12 +21,29 @@ import {
   abs, dot, float, floor, Fn, fract, If, max, mix, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
-import { MENISCUS_PX, heightAtLens, lensNearSea, lensNearSeaNow, seaMeniscus, waterlineProbe } from './drawnSurface'
+import { liquidDaylightNode } from './daylight'
+import { REFERENCE_HEIGHT, heightAtLens, lensNearSea, lensNearSeaNow, lensSurfacePx, meniscusOpacityNode, meniscusProfile, meniscusWidthNode, waterlineProbe } from './drawnSurface'
 
 /** How far in front of the lens the sheet sits, in near-plane distances. */
 const SHEET = 1.5
-/** Half width of the bright meniscus, as a share of the sheet's half height. */
-const MENISCUS = 0.018
+/** The sheet's size as a multiple of the view's, so its edge never shows. */
+const SHEET_OVERSIZE = 1.05
+/** Pixels at REFERENCE_HEIGHT that one unit of the sheet's -1..1 coordinate spans. */
+const SHEET_UNIT_PX = (REFERENCE_HEIGHT / 2) * SHEET_OVERSIZE
+/**
+ * The film's colours, as multiples of the liquid's colour seen from inside (dark at night, since
+ * that colour follows daylight). The body is the water itself, so under the line it is unseen and
+ * above it the water seems to climb the glass. The lip is a whisper lighter, with a little of the
+ * sky's light scaled by daylight, and is capped under white so that no exposure lifts it into the
+ * glow pass ahead of the scene round it.
+ */
+const FILM_BODY = 1
+const FILM_LIP = 1.12
+const FILM_LIP_SKY = 0.03
+const FILM_LIP_CAP = 0.8
+/** Lava's film, as multiples of its glow: the cooler skin at the glass, and its hotter lip. */
+const LAVA_FILM_BODY = 0.6
+const LAVA_FILM_LIP = 0.9
 /** Default seconds the lens droplets take to clear after surfacing. */
 export const DRIP_SECONDS = 2.2
 
@@ -174,17 +197,21 @@ export class Waterline {
           const grad = vec2(this.plane.y, this.plane.z).length().max(1e-6)
           const signed = h.div(grad)
           const below = float(1).sub(smoothstep(-0.012, 0.012, signed))
-          const meniscus = float(1).sub(smoothstep(0, MENISCUS, abs(signed)))
           const under = mix(this.tint.mul(1.4), this.tint.mul(0.85), smoothstep(0, 0.6, signed.negate()))
           const near = float(1).sub(smoothstep(0.9, 1.2, abs(this.plane.x).div(grad))).mul(this.crossing)
-          const lineColour = mix(vec3(1.8, 2, 2), vec3(4, 1.6, 0.3), this.lava)
-          const planeLine = meniscus.mul(0.85).mul(near)
           const planeBody = below.mul(near).mul(0.55)
 
-          // At the sea's surface (drawnSurface.ts), skip drawnSeaHeight outside the sea band.
-          const seaLine = seaMeniscus(MENISCUS_PX).mul(0.85).mul(lensNearSea)
+          // The film: one profile across the line, from the sea's own curve while the medium is
+          // decided per pixel (drawnSurface.ts skips drawnSeaHeight outside the sea band), else
+          // from the fitted plane.
           const notSea = float(1).sub(lensNearSea)
-          const lineAlpha = max(planeLine.mul(notSea), seaLine)
+          const film = meniscusProfile(select(lensNearSea.greaterThan(0.5), lensSurfacePx(), signed.mul(SHEET_UNIT_PX)), meniscusWidthNode)
+          const filmNear = mix(near, float(1), lensNearSea)
+          const waterLip = this.tint.mul(FILM_LIP).add(vec3(0.8, 0.9, 1).mul(liquidDaylightNode).mul(FILM_LIP_SKY)).min(vec3(FILM_LIP_CAP))
+          const filmBody = mix(this.tint.mul(FILM_BODY), this.tint.mul(LAVA_FILM_BODY), this.lava)
+          const filmLip = mix(waterLip, this.tint.mul(LAVA_FILM_LIP), this.lava)
+          const lineColour = mix(filmBody, filmLip, film.sheen)
+          const lineAlpha = film.shade.mul(meniscusOpacityNode).mul(filmNear)
           const bodyAlpha = planeBody.mul(notSea)
 
           const dropColOut = vec3(0).toVar()
@@ -274,7 +301,7 @@ export class Waterline {
     this.surfaced = Math.min(99, this.surfaced + Math.max(0, Math.min(0.1, dt)))
 
     const d = camera.near * SHEET
-    const halfH = d * Math.tan((camera.fov * Math.PI) / 360) * 1.05, halfW = halfH * camera.aspect
+    const halfH = d * Math.tan((camera.fov * Math.PI) / 360) * SHEET_OVERSIZE, halfW = halfH * camera.aspect
     camera.getWorldDirection(this.forward)
     this.mesh.position.copy(camera.position).addScaledVector(this.forward, d)
     this.mesh.quaternion.copy(camera.quaternion)

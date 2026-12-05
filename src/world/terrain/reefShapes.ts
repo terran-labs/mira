@@ -107,6 +107,7 @@ export interface SolidMesh {
   parts: Uint32Array
   /** Convex point sets (x, y, z triples) that wrap the solid for the physics. */
   hulls: Float32Array[]
+  brushStems?: { base: V3; top: V3; radius: number }[]
   /** Highest point, metres. */
   top: number
 }
@@ -121,6 +122,7 @@ export class SolidBuilder {
   private plane: BioCoords['plane']
   private readonly parts: number[] = []
   readonly hulls: Float32Array[] = []
+  readonly brushStems: { base: V3; top: V3; radius: number }[] = []
   private top = -Infinity
   /** The points of the last loft as it was drawn, ring by ring, `seg` to a ring. */
   private skin: V3[] = []
@@ -262,6 +264,7 @@ export class SolidBuilder {
       bio: new Float32Array(this.bio),
       parts: new Uint32Array(this.parts),
       hulls: this.hulls,
+      brushStems: this.brushStems,
       top: this.top,
     }
   }
@@ -934,7 +937,9 @@ function tubeCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
     const lean = k === 0 ? 0.14 : d.f(0.35, 0.85)
     const base: V3 = [Math.cos(a) * off, -1.8, Math.sin(a) * off]
     const top: V3 = [Math.cos(a) * (off + lean), h, Math.sin(a) * (off + lean)]
-    const rings = trumpet(b, d, base, top, k === 0 ? 0.46 : d.f(0.3, 0.42), cols)
+    const radius = k === 0 ? 0.46 : d.f(0.3, 0.42)
+    b.brushStems.push({ base, top, radius })
+    const rings = trumpet(b, d, base, top, radius, cols)
     if (k === 0) {
       b.hull([...ringPoints(rings[0], 6), ...ringPoints(rings[3], 6), ...ringPoints(rings[6], 6)])
     } else {

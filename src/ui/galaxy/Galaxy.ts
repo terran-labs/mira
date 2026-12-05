@@ -14,6 +14,7 @@ import { currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, surfa
 import { solarCoordinates } from '../../world/sky/skyMath'
 import { sunSpatialScale, sunTilt, sunTimeOfDay } from '../../world/sky/skyParams'
 import { lunarLock } from '../../world/sky/dayParams'
+import { enterCelestialSystem, spinForSolarHour } from '../../world/sky/ephemeris'
 import { liquidSelected } from '../glassMaterial'
 import { createGalaxyGlass, type GalaxyGlass } from './glassAdapter'
 import { PresenceFeed, type Populations } from './presence'
@@ -1502,7 +1503,11 @@ export class Galaxy {
     this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; if (!keepDive) { this.dive = 0; this.diveLook = null }; this.flight = undefined; this.flightDone = false; this.blur = 0
     if (this.away) this.startReturn() }
   /** The descent: fall toward a world until its air fills the view. Resolves when it has. `quick` for a player who has seen it. */
+  setSurfaceWorld(id: string): void {
+    enterCelestialSystem(this.options.worlds.map(world => ({ ...bodyOf(world), color: this.lookOf(world).land })), id)
+  }
   descend(id: string, quick = false): Promise<void> {
+    this.setSurfaceWorld(id)
     if (!this.gl) return Promise.resolve()
     const targetWorld = this.options.worlds.find(w => w.id === id)
     this.diveLook = targetWorld ? this.lookOf(targetWorld) : null
@@ -1930,7 +1935,7 @@ export class Galaxy {
     const world = this.options.worlds[i]
     const place = position ?? this.places(time)[i].position
     const hour = this.worldHour(world, time)
-    return (planetSolarHour(place, 0) - hour) * Math.PI / 12
+    return spinForSolarHour(place, hour)
   }
   /**
    * Flying to a world, only the camera moves: the world keeps its own slow turn and is never

@@ -9,6 +9,7 @@ import { KELP_LOD_HOLD, KELP_LOD_REACH, SeabedLife, buildKelpForms, buildSeabedL
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { waterBioPulse, waterKelpGlow, waterNightGlow, waterSeabedLife, waterSunPath } from '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
+import { setFrondParting } from '../../src/world/terrain/SeabedLife'
 
 afterEach(() => {
   applyPlanet('volcanic', 1)
@@ -23,6 +24,16 @@ afterEach(() => {
 })
 
 describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)', () => {
+  it('keeps a frond swept forward as its root passes beneath the hull', () => {
+    const matrix = new THREE.Matrix3()
+    setFrondParting(matrix, -3, 4)
+    for (const distance of [-1, -0.01, 0, 0.01, 1]) {
+      const push = new THREE.Vector3(-0.6 * distance, 0.8 * distance, 1).applyMatrix3(matrix)
+      expect(-0.6 * push.x + 0.8 * push.y).toBeCloseTo(1)
+    }
+    setFrondParting(matrix, 0, 0)
+    expect(new THREE.Vector3(0.3, -0.4, 1).applyMatrix3(matrix).toArray()).toEqual([0.3, -0.4, 1])
+  })
   it('places deterministic cobbles, seagrass, alien kelp forests, exotic seaweeds, and fish on water worlds', () => {
     for (const biome of ['archipelago', 'alpine', 'swamp'] as const) {
       applyPlanet(biome, 1)
