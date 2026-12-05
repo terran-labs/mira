@@ -453,10 +453,10 @@ export abstract class Vehicle implements System {
     const r = Vehicle.LIQUID_UPRIGHT_REACH
     for (const [dx, dz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) {
       const x = t.x + dx, z = t.z + dz
-      const surface = this.terrain.liquidHeightAt?.(x, z) ?? -Infinity
-      if (!Number.isFinite(surface) || surface <= this.terrain.heightAt(x, z)) continue
       // A terrain that cannot name its liquid has one wherever its surface is above the ground.
       if (this.terrain.liquidKindAt && !this.terrain.liquidKindAt(x, z)) continue
+      const surface = this.terrain.liquidHeightAt?.(x, z) ?? -Infinity
+      if (!Number.isFinite(surface) || surface <= this.terrain.heightAt(x, z)) continue
       if (t.y <= surface + Vehicle.LIQUID_UPRIGHT_MARGIN) return true
     }
     return false
@@ -713,7 +713,9 @@ export abstract class Vehicle implements System {
     const p = this.currPos
     let surface = this.terrain.heightAt(p.x, p.z)
     // The hovercraft's cushion and a zorb ball ride on liquid; everything else sinks to the bed.
-    if (this.kind === 'hovercraft' || this.zorb.active) surface = Math.max(surface, this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity)
+    if ((this.kind === 'hovercraft' || this.zorb.active) && (!this.terrain.liquidKindAt || this.terrain.liquidKindAt(p.x, p.z))) {
+      surface = Math.max(surface, this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity)
+    }
     return Math.max(0, this.contactHeight() - surface)
   }
 
