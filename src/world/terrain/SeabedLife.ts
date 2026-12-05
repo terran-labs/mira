@@ -24,7 +24,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { System } from '../../core/Game'
 import { retire } from '../../core/retire'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
-import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { waterClarity, waterKelpGlow, waterSeabedLife } from '../water/params'
@@ -1740,6 +1740,8 @@ export class SeabedLife implements System {
   private readonly vehicleVec = new THREE.Vector4(1e6, 1e6, 1e6, 0)
   private worldSizeVal = 2048
   private patches: PatchEntry[] = []
+  private patchTopAngles: number[] = []
+  private patchTopAngleR = 0
   private readonly unregisterPrePassSkip: () => void
   private built = false
   private builtSea = NaN
@@ -2163,6 +2165,8 @@ export class SeabedLife implements System {
       }
     }
     this.patches = []
+    this.patchTopAngles = []
+    this.patchTopAngleR = 0
     this.cobbleCount = 0
     this.grassCount = 0
     this.kelpCount = 0
@@ -2523,6 +2527,20 @@ export class SeabedLife implements System {
       this.kelpMat.alphaTest = wantKelpFade ? 0.5 : 0
       this.kelpMat.needsUpdate = true
     }
+    const hs = horizonState()
+    const curved = hs.invR > 0
+    const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
+    const angles = this.patchTopAngles
+    if (curved && this.patchTopAngleR !== hR) {
+      this.patchTopAngleR = hR
+      angles.length = this.patches.length
+      for (let pi = 0; pi < this.patches.length; pi++) {
+        const entry = this.patches[pi]
+        const s = entry.isCobble ? (entry.mesh as THREE.InstancedMesh).boundingSphere! : entry.mesh.geometry.boundingSphere!
+        const top = s.center.y + s.radius
+        angles[pi] = Math.acos(hR / (hR + (top > 0 ? top : 0) + 2))
+      }
+    }
     for (let pi = 0; pi < this.patches.length; pi++) {
       const entry = this.patches[pi]
       const shown = Math.max(0, Math.round(entry.fullCount * density))
@@ -2554,8 +2572,12 @@ export class SeabedLife implements System {
       const dx = cx - c.x, dy = s.center.y - c.y, dz = cz - c.z
       const distSq = dx * dx + dy * dy + dz * dz
       const maxR = maxDist + s.radius
-      const visible = distSq < maxR * maxR &&
-        !overHorizon(cx, cz, s.radius, s.center.y + s.radius)
+      let visible = distSq < maxR * maxR
+      if (visible && curved) {
+        const hdx = cx - hx, hdz = cz - hz
+        const hDist = (eyeMargin + angles[pi]) * hR + s.radius
+        visible = hdx * hdx + hdz * hdz <= hDist * hDist
+      }
       entry.mesh.visible = visible
       if (entry.detail) {
         const detailMax = kelpLimit + s.radius

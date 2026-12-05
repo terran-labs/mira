@@ -195,11 +195,13 @@ export class SwishField {
    * fast vehicle leaves a continuous track. The lateral offset parts the sides of the track.
    */
   private stamp(p: Footprint, top: number, dt: number): boolean {
-    const mx = p.x - p.px, mz = p.z - p.pz, moved = Math.hypot(mx, mz)
+    const mx = p.x - p.px, mz = p.z - p.pz, moved = Math.sqrt(mx * mx + mz * mz)
     // Teleports and respawns are not drives: press only where it is now. Anything a vehicle
     // could cover in the frame (80 m/s, plus slack) is a drive, however slow the frame.
     const sweep = moved < 2 + 80 * Math.max(dt, 1 / 60)
-    const steps = sweep ? Math.min(128, Math.max(1, Math.ceil(moved / SWISH_CELL))) : 1
+    const invCell = 1 / SWISH_CELL
+    const steps = sweep ? Math.min(128, Math.max(1, Math.ceil(moved * invCell))) : 1
+    const invSteps = 1 / steps
     const r = p.halfWidth, reach = Math.max(0, p.halfLength - r)
     const moving = sweep && moved > 0.06
     const tx = p.travelX ?? (moving ? mx / moved : p.fx)
@@ -209,13 +211,13 @@ export class SwishField {
     const oxMin = this.ox, oxMax = oxMin + SWISH_N - 1, ozMin = this.oz, ozMax = ozMin + SWISH_N - 1
     let hit = false
     for (let s = 1; s <= steps; s++) {
-      const f = s / steps, cx = sweep ? p.px + mx * f : p.x, cz = sweep ? p.pz + mz * f : p.z
+      const f = s * invSteps, cx = sweep ? p.px + mx * f : p.x, cz = sweep ? p.pz + mz * f : p.z
       // The capsule's spine runs from tail to nose.
       const ax = cx - p.fx * reach, az = cz - p.fz * reach, bx = cx + p.fx * reach, bz = cz + p.fz * reach
       const loX = (ax < bx ? ax : bx) - r, loZ = (az < bz ? az : bz) - r
       const hiX = (ax > bx ? ax : bx) + r, hiZ = (az > bz ? az : bz) + r
-      const i0 = Math.max(Math.floor(loX / SWISH_CELL), oxMin), i1 = Math.min(Math.floor(hiX / SWISH_CELL), oxMax)
-      const j0 = Math.max(Math.floor(loZ / SWISH_CELL), ozMin), j1 = Math.min(Math.floor(hiZ / SWISH_CELL), ozMax)
+      const i0 = Math.max(Math.floor(loX * invCell), oxMin), i1 = Math.min(Math.floor(hiX * invCell), oxMax)
+      const j0 = Math.max(Math.floor(loZ * invCell), ozMin), j1 = Math.min(Math.floor(hiZ * invCell), ozMax)
       for (let j = j0; j <= j1; j++) {
         const z = (j + 0.5) * SWISH_CELL, rowOff = mod(j, SWISH_N) * SWISH_N
         for (let i = i0; i <= i1; i++) {
@@ -231,21 +233,25 @@ export class SwishField {
           const k = rowOff + mod(i, SWISH_N), want = a * top
           const previous = this.bend[k]
           if (want < previous) continue
-          const side = ((z - cz) * tx - (x - cx) * tz) * invR
-          const length = Math.hypot(1, side)
-          const targetX = (tx - side * tz) / length, targetZ = (tz + side * tx) / length
-          if (previous < 0.55 * want) {
-            this.dirX[k] = targetX
-            this.dirZ[k] = targetZ
-          } else if (s === steps && moved > 0.06 && this.dirX[k] * tx + this.dirZ[k] * tz < 0.4) {
-            // Crossing a fresh track: rotate toward the new pass without reversing in one frame.
-            const from = Math.atan2(this.dirZ[k], this.dirX[k])
-            const delta = Math.atan2(targetZ, targetX) - from
-            const turn = Math.atan2(Math.sin(delta), Math.cos(delta))
-            const limit = Math.min(0.35, dt * 6)
-            const angle = from + Math.max(-limit, Math.min(limit, turn))
-            this.dirX[k] = Math.cos(angle)
-            this.dirZ[k] = Math.sin(angle)
+          const fresh = previous < 0.55 * want
+          const turning = !fresh && s === steps && moved > 0.06 && this.dirX[k] * tx + this.dirZ[k] * tz < 0.4
+          if (fresh || turning) {
+            const side = ((z - cz) * tx - (x - cx) * tz) * invR
+            const invLen = 1 / Math.sqrt(1 + side * side)
+            const targetX = (tx - side * tz) * invLen, targetZ = (tz + side * tx) * invLen
+            if (fresh) {
+              this.dirX[k] = targetX
+              this.dirZ[k] = targetZ
+            } else {
+              // Crossing a fresh track: rotate toward the new pass without reversing in one frame.
+              const from = Math.atan2(this.dirZ[k], this.dirX[k])
+              const delta = Math.atan2(targetZ, targetX) - from
+              const turn = Math.atan2(Math.sin(delta), Math.cos(delta))
+              const limit = Math.min(0.35, dt * 6)
+              const angle = from + Math.max(-limit, Math.min(limit, turn))
+              this.dirX[k] = Math.cos(angle)
+              this.dirZ[k] = Math.sin(angle)
+            }
           }
           if (previous <= 0) this.addActive(k)
           this.bend[k] = want

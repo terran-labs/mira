@@ -21,7 +21,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
-import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -321,6 +321,8 @@ export class BenthicReef implements System {
   /** What is built now, kept for capture tools and diagnostics. */
   private layout: BenthicLayout | null = null
   private patches: { mesh: THREE.InstancedMesh; fullCount: number; solidCount: number; family: DrawnIn; maxY: number }[] = []
+  private patchTopAngles: number[] = []
+  private patchTopAngleR = 0
   private readonly frustum = new THREE.Frustum()
   private readonly projScreen = new THREE.Matrix4()
   private readonly cullSphere = new THREE.Sphere()
@@ -454,6 +456,8 @@ export class BenthicReef implements System {
       retire(p.mesh)
     }
     this.patches = []
+    this.patchTopAngles = []
+    this.patchTopAngleR = 0
     for (const c of this.colliders) {
       if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     }
@@ -749,7 +753,21 @@ export class BenthicReef implements System {
       this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
       this.frustum.setFromProjectionMatrix(this.projScreen)
     }
-    for (const { mesh: p, maxY } of this.patches) {
+    const hs = horizonState()
+    const curved = hs.invR > 0
+    const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
+    const angles = this.patchTopAngles
+    if (curved && this.patchTopAngleR !== hR) {
+      this.patchTopAngleR = hR
+      angles.length = this.patches.length
+      for (let pi = 0; pi < this.patches.length; pi++) {
+        const s = this.patches[pi].mesh.boundingSphere!
+        const top = s.center.y + s.radius
+        angles[pi] = Math.acos(hR / (hR + (top > 0 ? top : 0) + 2))
+      }
+    }
+    for (let pi = 0; pi < this.patches.length; pi++) {
+      const { mesh: p, maxY } = this.patches[pi]
       if (aboveSea && maxY < deepCutoffY) {
         p.visible = false
         continue
@@ -764,8 +782,12 @@ export class BenthicReef implements System {
       const cx = s.center.x + ox, cz = s.center.z + oz
       const dx = cx - c.x, dy = s.center.y - c.y, dz = cz - c.z
       const maxR = maxDist + s.radius
-      const inRange = p.count > 0 && dx * dx + dy * dy + dz * dz < maxR * maxR &&
-        !overHorizon(cx, cz, s.radius, s.center.y + s.radius)
+      let inRange = p.count > 0 && dx * dx + dy * dy + dz * dz < maxR * maxR
+      if (inRange && curved) {
+        const hdx = cx - hx, hdz = cz - hz
+        const hDist = (eyeMargin + angles[pi]) * hR + s.radius
+        inRange = hdx * hdx + hdz * hdz <= hDist * hDist
+      }
       if (!inRange) { p.visible = false; continue }
       if (hasFrustum) {
         this.cullSphere.center.set(cx, s.center.y, cz)

@@ -628,13 +628,17 @@ class Layer {
     if (hasWork && (lowX !== this.nearLowX || lowZ !== this.nearLowZ)) {
       this.refreshNearClearances(lowX, lowZ)
     }
+    const remLowX = ((lowX % n) + n) % n
+    const remLowZ = ((lowZ % n) + n) % n
     while (this.fullLeft > 0) {
       const s = this.cursor
       this.cursor = s + 1 === count ? 0 : s + 1
       this.fullLeft--
-      const i = s % n, j = (s - i) / n
-      const cx = lowX + ((((i - lowX) % n) + n) % n)
-      const cz = lowZ + ((((j - lowZ) % n) + n) % n)
+      const j = (s / n) | 0, i = s - j * n
+      let ox = i - remLowX; if (ox < 0) ox += n
+      let oz = j - remLowZ; if (oz < 0) oz += n
+      const cx = lowX + ox
+      const cz = lowZ + oz
       if (this.filled && this.cellX[s] === cx && this.cellZ[s] === cz) continue
       this.cellX[s] = cx
       this.cellZ[s] = cz
@@ -652,9 +656,11 @@ class Layer {
         this.qHead = next === count ? 0 : next
         this.qCount--
         this.queued[s] = 0
-        const i = s % n, j = (s - i) / n
-        const cx = lowX + ((((i - lowX) % n) + n) % n)
-        const cz = lowZ + ((((j - lowZ) % n) + n) % n)
+        const j = (s / n) | 0, i = s - j * n
+        let ox = i - remLowX; if (ox < 0) ox += n
+        let oz = j - remLowZ; if (oz < 0) oz += n
+        const cx = lowX + ox
+        const cz = lowZ + oz
         if (this.cellX[s] === cx && this.cellZ[s] === cz) continue
         this.cellX[s] = cx
         this.cellZ[s] = cz
@@ -1954,19 +1960,28 @@ export class GroundCover implements System {
     // Its heading on the ground: the object's forward (-z), flattened.
     const q = o.quaternion
     let fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
-    const n = Math.hypot(fx, fz)
-    if (n > 1e-3) { fx /= n; fz /= n } else { fx = 0; fz = -1 }
+    const nSq = fx * fx + fz * fz
+    if (nSq > 1e-6) { const invN = 1 / Math.sqrt(nSq); fx *= invN; fz *= invN } else { fx = 0; fz = -1 }
     const p = this.prints[at] ?? (this.prints[at] = { x: 0, z: 0, px: 0, pz: 0, fx: 0, fz: 0, halfLength: 0, halfWidth: 0, w: 0 })
-    if (dt > 0 && Math.hypot(x - px, z - pz) < 2 + 80 * dt) {
-      const blend = -Math.expm1(-dt / 0.14)
-      was.vx += ((x - px) / dt - was.vx) * blend
-      was.vz += ((z - pz) / dt - was.vz) * blend
+    const dmx = x - px, dmz = z - pz
+    const maxMove = 2 + 80 * dt
+    if (dt > 0 && dmx * dmx + dmz * dmz < maxMove * maxMove) {
+      const blend = -Math.expm1(-dt * (1 / 0.14))
+      const invDt = 1 / dt
+      was.vx += (dmx * invDt - was.vx) * blend
+      was.vz += (dmz * invDt - was.vz) * blend
     } else {
       was.vx = was.vz = 0
     }
-    const speed = Math.hypot(was.vx, was.vz)
-    p.travelX = speed > 0.6 ? was.vx / speed : fx
-    p.travelZ = speed > 0.6 ? was.vz / speed : fz
+    const speedSq = was.vx * was.vx + was.vz * was.vz
+    if (speedSq > 0.36) {
+      const invSpeed = 1 / Math.sqrt(speedSq)
+      p.travelX = was.vx * invSpeed
+      p.travelZ = was.vz * invSpeed
+    } else {
+      p.travelX = fx
+      p.travelZ = fz
+    }
     p.x = x; p.z = z; p.px = px; p.pz = pz; p.fx = fx; p.fz = fz; p.halfLength = halfLength; p.halfWidth = halfWidth; p.w = w
     return 'printed'
   }
