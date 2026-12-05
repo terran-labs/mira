@@ -262,10 +262,12 @@ export class ProceduralTerrain implements Terrain {
     })
   }
 
+  private static readonly isSkyMesh = (o: unknown) => o instanceof AlienSkyMesh
+
   private syncSceneCurve(): void {
     const round = curveParam.value > 0
     if (round || this.wasRound) {
-      this.lastCurveNodesVisited = syncCurveObject(this.game.scene, round, (o) => o instanceof AlienSkyMesh)
+      this.lastCurveNodesVisited = syncCurveObject(this.game.scene, round, ProceduralTerrain.isSkyMesh)
       this.wasRound = round
     }
   }

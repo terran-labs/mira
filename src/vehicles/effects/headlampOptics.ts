@@ -29,8 +29,8 @@
  */
 import * as T from 'three/webgpu'
 import {
-  abs, atan, attribute, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cross, dot, exp, float, length, max, mix,
-  normalGeometry, normalView, normalize, perspectiveDepthToViewZ, positionGeometry, positionView, positionWorld, pow,
+  Fn, If, abs, atan, attribute, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cross, dot, exp, float, length, max, mix,
+  normalGeometry, normalView, normalize, perspectiveDepthToViewZ, positionGeometry, positionView, positionWorld,
   refract, sin, smoothstep, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { headlampGlare, headlampGlow, headlampOptics, headlampScintillation } from '../../../shared/previewParams'
@@ -255,9 +255,14 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
   m.metalnessNode = float(1)
   m.roughnessNode = mix(float(.16), mix(float(.35), float(.07), inBowl.add(inCore).min(1)), lens)
   // Lit: the projector's hot centre, and the bowl catching it, flute by flute, toward the eye.
-  const onAxis = pow(max(dot(view, aim), float(0)), float(2)) as N
-  const spark = pow(abs(dot(bowlNormal, view)), float(8)) as N
-  const core = exp(r.div(.24).pow(2).negate()).mul(9) as N
+  const vDotA = max(dot(view, aim), float(0)) as N
+  const onAxis = vDotA.mul(vDotA) as N
+  const s1 = abs(dot(bowlNormal, view)) as N
+  const s2 = s1.mul(s1) as N
+  const s4 = s2.mul(s2) as N
+  const spark = s4.mul(s4) as N
+  const rCore = r.div(.24) as N
+  const core = exp(rCore.mul(rCore).negate()).mul(9) as N
   const lit = core.add(inBowl.mul(float(.25).add(spark.mul(1.6)))).mul(mix(float(.3), float(1), onAxis)) as N
   // A little of it on the bezel's inner wall.
   const spill = float(1).sub(smoothstep(1, 1.14, length(P.xy))).mul(.12) as N
@@ -270,18 +275,29 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
 export function headlampGlareMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, fog: false })
   m.name = half === 'far' ? 'headlamp-glare-beyond-water' : 'headlamp-glare'
-  const p = positionGeometry.xy as N, r2 = dot(p, p) as N
-  const core = exp(r2.mul(-60)) as N
-  const halo = exp(r2.mul(-7)).mul(.16) as N
-  const streak = exp(p.y.mul(p.y).mul(-1400)).mul(exp(abs(p.x).mul(-4.5))).mul(.3)
-    .add(exp(p.x.mul(p.x).mul(-1400)).mul(exp(abs(p.y).mul(-7))).mul(.1)) as N
-  const edge = float(1).sub(smoothstep(.5, 1, r2.sqrt())) as N
-  // Where it meets the world behind it (cones.ts): soft where the depth copy is allowed.
-  const sceneZ = perspectiveDepthToViewZ(new GatedViewportDepthTexture().x, cameraNear, cameraFar) as N
-  const soft = mix(float(1), smoothstep(0, GLARE_SOFT_DEPTH, positionView.z.sub(sceneZ)), midPassCopyNode) as N
-  // A lamp's glare belongs to the half its lens is in.
-  const side = waterHalfWeight(attribute('glareAt', 'vec3'), half) as N
-  m.colorNode = max((attribute('glareLight', 'vec4') as N).xyz.mul(core.add(halo).add(streak)).mul(edge).mul(soft).mul(side).mul(hotExposureNode()), vec3(0))
+  const depthTex = new GatedViewportDepthTexture()
+  m.colorNode = Fn(() => {
+    const out = vec3(0).toVar()
+    const p = positionGeometry.xy as N
+    const r2 = dot(p, p) as N
+    const side = waterHalfWeight(attribute('glareAt', 'vec3'), half) as N
+    // Skip all 6 exp(), sqrt(), and depth buffer fetch outside the glare disc or on the inactive water half.
+    If(r2.lessThan(1).and(side.greaterThan(0.001)), () => {
+      const core = exp(r2.mul(-60)) as N
+      const halo = exp(r2.mul(-7)).mul(.16) as N
+      const streak = exp(p.y.mul(p.y).mul(-1400)).mul(exp(abs(p.x).mul(-4.5))).mul(.3)
+        .add(exp(p.x.mul(p.x).mul(-1400)).mul(exp(abs(p.y).mul(-7))).mul(.1)) as N
+      const edge = float(1).sub(smoothstep(.5, 1, r2.sqrt())) as N
+      // Where it meets the world behind it (cones.ts): soft where the depth copy is allowed.
+      const soft = float(1).toVar()
+      If(midPassCopyNode.greaterThan(0.5), () => {
+        const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
+        soft.assign(smoothstep(0, GLARE_SOFT_DEPTH, positionView.z.sub(sceneZ)))
+      })
+      out.assign(max((attribute('glareLight', 'vec4') as N).xyz.mul(core.add(halo).add(streak)).mul(edge).mul(soft).mul(side).mul(hotExposureNode()), vec3(0)))
+    })
+    return out
+  })()
   applyCurve(m)
   return m
 }
@@ -295,6 +311,17 @@ export function glareFacing(facing: number): number {
 const hidden = new T.Matrix4().makeScale(0, 0, 0)
 const world = new T.Matrix4(), worldQuat = new T.Quaternion(), lampQuat = new T.Quaternion(), inverse = new T.Quaternion()
 const at = new T.Vector3(), toEye = new T.Vector3(), aimLocal = new T.Vector3(), aimWorld = new T.Vector3(), scale = new T.Vector3(), glareAt = new T.Vector3()
+
+const OPTICS_ATTRS = ['lampQuat', 'lampAim', 'lampLight'] as const
+const GLARE_ATTRS = ['glareLight', 'glareAt'] as const
+
+function uploadBatch(mesh: T.InstancedMesh, names: readonly string[], n: number): void {
+  mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(0, n * 16); mesh.instanceMatrix.needsUpdate = true
+  for (let i = 0; i < names.length; i++) {
+    const a = mesh.geometry.getAttribute(names[i]) as T.InstancedBufferAttribute
+    a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true
+  }
+}
 
 /** Every vehicle's lamps: the instanced draws and what is written to them each frame. */
 export class HeadlampBatch {
@@ -368,12 +395,12 @@ export class HeadlampBatch {
    */
   write(vehicle: T.Matrix4, mounts: readonly HeadlampMount[], axis: T.Vector3, lit: number, size = 1): void {
     vehicle.decompose(at, worldQuat, scale)
+    aimWorld.copy(axis).applyQuaternion(worldQuat)
     const glow = lit * Number(headlampGlow.value), glareGain = lit * Number(headlampGlare.value)
     for (const mount of mounts) {
       at.copy(mount.at).applyMatrix4(vehicle)
       toEye.copy(this.eye).sub(at)
       const distance = toEye.length()
-      aimWorld.copy(axis).applyQuaternion(worldQuat)
       if (distance < HEADLAMP_DETAIL_FAR && this.lamp < this.housing.count) {
         const i = this.lamp++
         world.multiplyMatrices(vehicle, mount.local)
@@ -414,21 +441,20 @@ export class HeadlampBatch {
   end(): void {
     const { housing, pods, glare } = this
     const peak = this.peak
+    const prevLamps = this.drawn.lamps, prevPods = this.drawn.pods, prevGlares = this.drawn.glares
     peak.lamps = Math.max(peak.lamps, this.lamp); peak.pods = Math.max(peak.pods, this.pod); peak.glares = Math.max(peak.glares, this.flare)
-    for (let i = this.lamp; i < peak.lamps; i++) housing.setMatrixAt(i, hidden)
-    for (let i = this.pod; i < peak.pods; i++) pods.setMatrixAt(i, hidden)
-    for (let i = this.flare; i < peak.glares; i++) glare.setMatrixAt(i, hidden)
-    const send = (mesh: T.InstancedMesh, names: readonly string[], n: number) => {
-      mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(0, n * 16); mesh.instanceMatrix.needsUpdate = true
-      for (const name of names) {
-        const a = mesh.geometry.getAttribute(name) as T.InstancedBufferAttribute
-        a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true
-      }
+    if (this.lamp > 0 || prevLamps > 0) {
+      for (let i = this.lamp; i < peak.lamps; i++) housing.setMatrixAt(i, hidden)
+      uploadBatch(housing, OPTICS_ATTRS, peak.lamps)
     }
-    const optics = ['lampQuat', 'lampAim', 'lampLight']
-    send(housing, optics, peak.lamps)
-    send(pods, optics, peak.pods)
-    send(glare, ['glareLight', 'glareAt'], peak.glares)
+    if (this.pod > 0 || prevPods > 0) {
+      for (let i = this.pod; i < peak.pods; i++) pods.setMatrixAt(i, hidden)
+      uploadBatch(pods, OPTICS_ATTRS, peak.pods)
+    }
+    if (this.flare > 0 || prevGlares > 0) {
+      for (let i = this.flare; i < peak.glares; i++) glare.setMatrixAt(i, hidden)
+      uploadBatch(glare, GLARE_ATTRS, peak.glares)
+    }
     this.drawn.lamps = this.lamp; this.drawn.pods = this.pod; this.drawn.glares = this.flare
   }
 
