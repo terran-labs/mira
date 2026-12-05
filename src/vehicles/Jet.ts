@@ -245,6 +245,13 @@ export class Jet extends Vehicle {
   private readonly vectorBuf = new THREE.Vector4()
   private readonly torqueScratch = new THREE.Vector3()
   private readonly torqueOut = new THREE.Vector3()
+  private readonly gearQuery: JetGearQuery = {
+    hoverMode: true, zorbed: false, gearContact: false, deployed: false, size: 1,
+    position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 }, terrain: null as unknown as Terrain,
+  }
+  private applyLocalTorque(x: number, y: number, z: number, q: THREE.Quaternion): void {
+    this.body.addTorque(this.torqueScratch.copy(unityTorque(x, y, z)).applyQuaternion(q), true)
+  }
   /**
    * Stick deflection the moving parts show (ring surfaces, petals, boom collars): pitch, roll,
    * yaw. Smoothed per frame from the input, which remote and bot jets carry too.
@@ -332,8 +339,8 @@ export class Jet extends Vehicle {
     // A hold written last step and not replaced since (a non-local/test jet nobody re-polled) is no command.
     if(!this.isLocal&&this.input.z===this.heldThrottle)this.input.z=0
     this.heldThrottle=NaN
-    const p=this.body.translation()
-    const submerged=waterSinking.value && this.terrain.liquidKindAt?.(p.x,p.z)==='water' && (this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)>p.y+.5
+    const posNow=this.body.translation()
+    const submerged=waterSinking.value && this.terrain.liquidKindAt?.(posNow.x,posNow.z)==='water' && (this.terrain.liquidHeightAt?.(posNow.x,posNow.z)??-Infinity)>posNow.y+.5
     if(!submerged)this.neutralThrottle()
     this.catchRemaining = nextJetCatch(this.catchRemaining, this.wasFlying, this.hoverMode && !this.zorbed && !this.object.userData.materializing, dt)
     this.wingsOpen=!this.hoverMode&&!this.zorbed
@@ -344,14 +351,19 @@ export class Jet extends Vehicle {
     const vector=this.vectorBuf.copy(this.smoothed).multiplyScalar(jetVectorResponse.value)
     // Keep source force equations; scale digital control authority for demo keyboard use.
     if(!this.hoverMode){input.x*=jetControlResponse.value;input.y*=jetControlResponse.value;input.w*=jetControlResponse.value}
-    const posNow=this.body.translation(),velNow=this.body.linvel(),prevGearContact=this.gearAmount>0&&this.gearHasContact()
-    const wantGear=shouldDeployJetGear({hoverMode:this.hoverMode,zorbed:this.zorbed,gearContact:prevGearContact,deployed:this.gearAmount>=0.5,size:this.size,position:posNow,velocity:velNow,terrain:this.terrain})
+    const velNow=this.body.linvel(),prevGearContact=this.gearAmount>0&&this.gearHasContact()
+    const gq=this.gearQuery
+    gq.hoverMode=this.hoverMode;gq.zorbed=this.zorbed;gq.gearContact=prevGearContact;gq.deployed=this.gearAmount>=0.5
+    gq.size=this.size;gq.position=posNow;gq.velocity=velNow;gq.terrain=this.terrain
+    const wantGear=shouldDeployJetGear(gq)
     this.gearAmount=clamp(this.gearAmount+(wantGear?dt:-dt),0,1)
     // The materializer holds the body kinematically; observe its flag before returning.
     if(this.object.userData.materializing)this.releaseHoverHold()
     // Reshape the gear collider only while the gear moves. Replacing the shape every step made
     // Rapier rebuild a resting jet's ground contacts sixty times a second.
+    let gearChanged=false
     if(this.gearAmount!==this.colliderGear){
+      gearChanged=true
       this.colliderGear=this.gearAmount
       this.gearCollider.setEnabled(this.gearAmount>0)
       if(this.gearAmount>0){
@@ -360,18 +372,17 @@ export class Jet extends Vehicle {
         this.gearCollider.setTranslationWrtParent({x:0,y:(-.083-.7*this.gearAmount)*s,z:-.3*s})
       }
     }
-    const gearContact=this.gearAmount>0&&this.gearHasContact()
+    const gearContact=this.gearAmount>0?(gearChanged?this.gearHasContact():prevGearContact):false
     this.wheelsGrounded=!this.zorbed&&this.gearAmount>.5&&gearContact?1:0
     if(this.body.isKinematic()||this.zorbed){
       if(this.zorbed){this.stallFactor=0;this.smoothed.set(0,0,0,0)}
       return
     }
     const q=this.qBuf.copy(this.body.rotation()), inv=this.invQ.copy(q).invert()
-    const velocity=this.vBuf1.copy(this.body.linvel()), speed=velocity.length()
+    const velocity=this.vBuf1.copy(velNow), speed=velocity.length()
     const local=this.vBuf2.copy(velocity).applyQuaternion(inv), up=this.vBuf3.set(0,1,0).applyQuaternion(q)
-    const position=this.vBuf4.copy(this.body.translation()), mass=this.body.mass()
+    const position=this.vBuf4.copy(posNow), mass=this.body.mass()
     const weight=Math.max(0,-this.game.world.gravity.y)*mass
-    const torque=(x:number,y:number,z:number)=>this.body.addTorque(this.torqueScratch.copy(unityTorque(x,y,z)).applyQuaternion(q),true)
     let drag=0,angularDrag=3
     if(this.hoverMode){
       // Not inside a zorb ball: the hold would thrust along the tumbling jet's up axis and carry
@@ -414,7 +425,7 @@ export class Jet extends Vehicle {
         this.body.addForce(this.vBuf5.set(0, cushion * catchLift * up.y, 0), true)
       }
       this.body.addTorque(hoverRightingTorque(up,mass,RIGHTING_SCRATCH),true)
-      torque(input.y*mass*4,clamp(input.x+input.w,-1,1)*mass*jetHoverYaw.value,-input.x*mass*4)
+      this.applyLocalTorque(input.y*mass*4,clamp(input.x+input.w,-1,1)*mass*jetHoverYaw.value,-input.x*mass*4,q)
       const hoverAir=Math.max(0,atmosphereValue())
       drag=jetHoverDrag.value*speed*(this.input.brakes?7:1)*(hoverAir>1?1+(hoverAir-1)*0.45:1)
       angularDrag=this.input.brakes?10:2
@@ -444,7 +455,7 @@ export class Jet extends Vehicle {
       // with the jet flying tail-first that turned every input around. They act one way only.
       const airAuthority=lerp(0,1,(speed/effStall)*.7)*this.atmosDensity
       const authority=airAuthority+Math.max(0,1-air)*JET_THRUSTER_AUTHORITY
-      torque(input.y*mass*jetSteer.value*.2*authority,0,-input.x*mass*jetSteer.value*.75*authority)
+      this.applyLocalTorque(input.y*mass*jetSteer.value*.2*authority,0,-input.x*mass*jetSteer.value*.75*authority,q)
       this.vectorPitch(q,inv,throttle,mass)
       this.stabilise(local,speed,airAuthority,input.x,mass,weight,velocity,up,q,inv,submerged?0:throttle)
       if(this.stallFactor<1){
