@@ -234,3 +234,63 @@ describe('pinch on the free right side', () => {
     expect(looks).toEqual([[20, 0]])
   })
 })
+
+import { CameraGestures } from '../../src/ui/cameraGestures'
+
+describe('free canvas camera gestures', () => {
+  function setup() {
+    const modes: number[] = [], zoom: number[] = []
+    const g = new CameraGestures(() => modes.push(modes.at(-1) === 1 ? 0 : 1), d => zoom.push(d))
+    const tap = (x: number, time: number, free = true) => {
+      g.down(1, x, 100, time, free)
+      g.up(1, time + 20)
+    }
+    return { g, modes, zoom, tap }
+  }
+
+  it('toggles twice from quick double taps on either side', () => {
+    const { tap, modes } = setup()
+    for (const x of [30, 350]) { tap(x, x * 10); tap(x + 5, x * 10 + 80) }
+    expect(modes).toEqual([1, 0])
+  })
+
+  it('rejects controls, drags, late taps and distant taps', () => {
+    const { g, tap, modes } = setup()
+    tap(30, 0); tap(30, 60, false); tap(30, 120)
+    g.down(1, 30, 100, 180, true); g.move(1, 38, 100); g.up(1, 200)
+    tap(30, 260); tap(30, 800); tap(80, 850)
+    expect(modes).toEqual([])
+  })
+
+  it('toggles on both lifts and consumes the remaining finger', () => {
+    const { g, modes, tap } = setup()
+    for (const time of [0, 500]) {
+      g.down(1, 180, 100, time, true); g.down(2, 210, 100, time + 10, true)
+      g.up(1, time + 30); expect(g.claimed(2)).toBe(true); g.up(2, time + 40)
+    }
+    tap(210, 600)
+    expect(modes).toEqual([1, 0])
+  })
+
+  it('zooms for parallel travel in both directions and for spread, without toggling', () => {
+    for (const [dy, dx, sign] of [[-40, 0, -1], [40, 0, 1], [0, 40, -1]]) {
+      const { g, modes, zoom } = setup()
+      g.down(1, 170, 100, 0, true); g.down(2, 220, 100, 10, true)
+      g.move(1, 170, 100 + dy); g.move(2, 220 + dx, 100 + dy)
+      g.up(1, 90); g.move(2, 320, 240); g.up(2, 100)
+      expect(Math.sign(zoom.reduce((a, b) => a + b, 0))).toBe(sign)
+      expect(modes).toEqual([])
+    }
+  })
+
+  it('keeps distant thumbs, control touches and active stick drags independent', () => {
+    for (const [distance, free, drag] of [[161, true, false], [30, false, false], [30, true, true]] as const) {
+      const { g, modes, zoom } = setup()
+      g.down(1, 20, 100, 0, true)
+      if (drag) g.move(1, 40, 100)
+      expect(g.down(2, 20 + distance, 100, 20, free)).toBe(false)
+      g.up(2, 40); g.up(1, 50)
+      expect([modes, zoom]).toEqual([[], []])
+    }
+  })
+})
