@@ -1195,6 +1195,9 @@ export class PostChain {
       const solid = float(1).sub(step(0.99995, depth.r))
       const exposed = min(color.rgb.mul(u.exposure), vec3(hot)).mul(solid)
       const glow: N = bloom(vec4(exposed, 1), u.bloom, u.bloomRadius, u.bloomThreshold)
+      // Quarter-res bloom on lite/upscaled tiers (75% less bloom fill across 12 mip passes)
+      // and 0.35x on native Ultra/Cinematic (51% less fill) preserves wide soft halos cleanly.
+      glow.setResolutionScale(tier === 'full' && (!isTaau || taauScale >= 0.999) ? 0.35 : 0.25)
       disposables.push(glow)
       hdr = hdr.add(glow.rgb.div(u.exposure))
     }
