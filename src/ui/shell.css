@@ -489,6 +489,7 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 .galaxy-open button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):not(.is-suppressed) { pointer-events: auto; cursor: pointer; }
 /* Reduced motion: a name changing side fades out where it was before it moves (Shell captionMotion). */
 .mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-reflowing { opacity: 0; transition: opacity .35s ease-out; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-reanchoring { opacity: 0; transition: none; }
 /* A name that loses its place fades out, then leaves the tab order and hit testing once it is
    gone; one that gets its place back fades in. Never a cut. */
 .mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-suppressed { visibility: hidden; opacity: 0; transition: opacity .35s ease-out, color .35s ease-out, visibility 0s linear .35s; }

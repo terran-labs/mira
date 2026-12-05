@@ -49,7 +49,7 @@ import { Galaxy, GALAXY_MAX, pickLobbyTarget, utcSolarHour, type GalaxyOptions, 
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, thermalStatus } from '../core/thermal'
-import { CAPTION_INSET, captionClearance, captionKey, captionLayout, captionOptions, preferPrevious, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
+import { CAPTION_INSET, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionOptions, preferPrevious, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
@@ -2826,6 +2826,7 @@ export class Shell implements System {
         // Written only on a change: Blink invalidates style for an attribute set to its own value,
         // and the galaxy's next layout read then recalculated every label every frame (50 ms a
         // second of forced layout on a Galaxy Z Fold8, 4 December 2026).
+        const returning = !!chip.hidden || chip.classList.contains('is-suppressed')
         const hide = !visible.has(id)
         if (chip.hidden !== hide) chip.hidden = hide
         chip.classList.toggle('is-suppressed', suppressed)
@@ -2836,7 +2837,9 @@ export class Shell implements System {
         // Never over a nearer globe or the sun, the rework's rule: a held or gliding name that would be goes straight to its place.
         const own = places.find(p => p.id === id)
         const clear = (box: ScreenBox) => !own || captionClearance(box, own, places, sun) >= 0
-        placement = this.captionMotion(id, chip, placement, now, dt, still, leapt.has(id) || fromOpening, clear, layout)
+        const anchor = computeAt(placement, 0, 0)
+        const snap = captionNeedsSnap(returning, this.chipDrawn.get(chip), anchor, short)
+        placement = this.captionMotion(id, chip, placement, now, dt, still, snap || leapt.has(id) || fromOpening, clear, layout)
         if (chip.dataset.captionContent !== placement.content) chip.dataset.captionContent = placement.content
         const inline = placement.inline ?? 'center'
         if (chip.dataset.captionInline !== inline) chip.dataset.captionInline = inline
@@ -2999,6 +3002,10 @@ export class Shell implements System {
     let glide = this.captionGlide.get(id)
     if (!glide) { glide = { x: 0, y: 0, key, left: placement.box.left, top: placement.box.top, until: 0 }; this.captionGlide.set(id, glide) }
     if (leapt) {
+      // Commit zero opacity before moving. Removing this class restores the normal fade.
+      chip.classList.add('is-reanchoring')
+      void getComputedStyle(chip).opacity
+      chip.classList.remove('is-reanchoring')
       glide.x = glide.y = 0; glide.key = key; glide.held = undefined; chip.classList.remove('is-reflowing'); this.captionReserve.delete(id)
       this.captionKeys.set(id, key); this.lastPlacement.set(id, placement)
       return placement
