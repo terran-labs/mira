@@ -4,6 +4,7 @@ import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,has
 import {SPOT_MATCH,groundHit,lampAxis,lampPoseFor,lampWetness,poseSpot,type LampPose} from './lamps'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
+import {hasWaterSplit} from '../../world/water/sideOfSurface'
 import {hazeNow} from '../../world/weather/fog'
 import {activeFogBanks} from '../../world/weather/fogBanks'
 /** The beam's colour (the spot lights', effects/index.ts). */
@@ -260,11 +261,13 @@ class EffectWorld implements System {
     // Cones stay visible independently of the expensive terrain-lighting Headlights switch.
     const conesOn=nightRamp>0 && headlightCones.value>0 && headlightBrightness.value>0
     this.cones.visible=this.conesBeyond.visible=conesOn
-    this.pools.mesh.visible=this.pools.beyond.visible=enabled
     const night=enabled ? nightRamp*Number(groundPools.value)*headlightBrightness.value : 0
     if(night>0)for(const e of this.vehicles.values()){const pool=e.poolSource(night);if(pool)sources.push(pool)}
     const terrain=this.terrain
     if(enabled&&terrain)this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size/2,this.poolGround)
+    const poolsOn=enabled && this.pools.drawn>0
+    this.pools.mesh.visible=poolsOn
+    this.pools.beyond.visible=poolsOn && hasWaterSplit()
     this.stats.pools=enabled?this.pools.drawn:0
     this.stats.vehicles=this.vehicles.size;this.stats.marks=this.marks.used
     this.stats.emitted=this.dust.emitted+this.energy.emitted+this.sparks.emitted+this.redSparks.emitted+this.fire.emitted+this.embers.emitted+this.crustSparks.emitted

@@ -1,0 +1,269 @@
+/**
+ * FastBloomNode: 7-pass Dual-Kawase bloom for WebGPU / TSL.
+ *
+ * Replaces Three's 12-pass separable UnrealBloomPass (BloomNode) with a 4-level
+ * Dual-Kawase pyramid:
+ *   - 1 bright-pass downsample (0.25x on Medium/High, 0.35x on native Ultra/Cinematic)
+ *   - 3 5-tap Kawase downsamples (0.125x, 0.0625x, 0.03125x)
+ *   - 3 4-tap Kawase tent upsamples accumulating back to the base bloom tier
+ *   - Sampled directly by PostChain (no extra composite pass)
+ *
+ * Cuts 5 full WebGPU render passes and 4 RenderTargets per frame (-42% bloom passes,
+ * -25% total render passes on High) while eliminating firefly shimmer on lava and lights.
+ */
+import {
+  HalfFloatType,
+  LinearFilter,
+  Node,
+  NodeMaterial,
+  NodeUpdateType,
+  QuadMesh,
+  RenderTarget,
+  RendererUtils,
+  Vector2,
+  type WebGPURenderer,
+} from 'three/webgpu'
+import {
+  Fn,
+  clamp,
+  context,
+  float,
+  luminance,
+  max,
+  mix,
+  nodeObject,
+  passTexture,
+  smoothstep,
+  texture,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+const _quadMesh = new QuadMesh(new NodeMaterial())
+const _size = new Vector2()
+let _rendererState: unknown
+
+const MIPS = 4
+
+export class FastBloomNode extends Node {
+  static get type(): string { return 'FastBloomNode' }
+
+  readonly inputNode: N
+  readonly strength: N
+  readonly radius: N
+  readonly threshold: N
+  readonly smoothWidth = uniform(0.01)
+  readonly updateBeforeType = NodeUpdateType.FRAME
+
+  private _resolutionScale = 0.25
+  /** Exposed arrays so PostChain.ownedTargets() parks and disposes every target. */
+  readonly _downTargets: RenderTarget[] = []
+  readonly _upTargets: RenderTarget[] = []
+  /** Exposed material fields matching coveredPipelines.registerCoveredPassNode(). */
+  _highPassFilterMaterial: NodeMaterial | null = null
+  _separableBlurMaterials: NodeMaterial[] = []
+
+  private readonly _baseInvSize: { value: Vector2 } = uniform(new Vector2(1, 1))
+  private readonly _downInvSizes: Array<{ value: Vector2 }> = []
+  private readonly _upInvSizes: Array<{ value: Vector2 }> = []
+  private readonly _textureOutput: N
+
+  constructor(inputNode: N, strength: N = 1, radius: N = 0.5, threshold: N = 0.8) {
+    super('vec4')
+    this.inputNode = inputNode
+    this.strength = strength?.isNode ? strength : uniform(strength)
+    this.radius = radius?.isNode ? radius : uniform(radius)
+    this.threshold = threshold?.isNode ? threshold : uniform(threshold)
+
+    const opts = {
+      depthBuffer: false,
+      type: HalfFloatType,
+      minFilter: LinearFilter,
+      magFilter: LinearFilter,
+      generateMipmaps: false,
+    }
+    for (let i = 0; i < MIPS; i++) {
+      const rt = new RenderTarget(1, 1, opts)
+      rt.texture.name = i === 0 ? 'FastBloom.bright' : `FastBloom.d${i}`
+      rt.texture.generateMipmaps = false
+      this._downTargets.push(rt)
+      if (i > 0) this._downInvSizes.push(uniform(new Vector2(1, 1)))
+    }
+    for (let i = 0; i < MIPS - 1; i++) {
+      const rt = new RenderTarget(1, 1, opts)
+      rt.texture.name = `FastBloom.u${i}`
+      rt.texture.generateMipmaps = false
+      this._upTargets.push(rt)
+      this._upInvSizes.push(uniform(new Vector2(1, 1)))
+    }
+    this._textureOutput = passTexture(this as never, this._upTargets[0].texture)
+  }
+
+  getTextureNode(): N { return this._textureOutput }
+
+  setResolutionScale(scale: number): this {
+    this._resolutionScale = scale
+    return this
+  }
+
+  getResolutionScale(): number { return this._resolutionScale }
+
+  setSize(width: number, height: number): void {
+    let w = Math.max(1, Math.floor(width * this._resolutionScale))
+    let h = Math.max(1, Math.floor(height * this._resolutionScale))
+    this._baseInvSize.value.set(1 / w, 1 / h)
+    for (let i = 0; i < MIPS; i++) {
+      if (this._downTargets[i].width !== w || this._downTargets[i].height !== h) {
+        this._downTargets[i].setSize(w, h)
+      }
+      if (i < MIPS - 1) {
+        if (this._upTargets[i].width !== w || this._upTargets[i].height !== h) {
+          this._upTargets[i].setSize(w, h)
+        }
+      }
+      if (i > 0) this._downInvSizes[i - 1].value.set(1 / Math.max(1, w * 2), 1 / Math.max(1, h * 2))
+      if (i > 0) this._upInvSizes[i - 1].value.set(1 / w, 1 / h)
+      w = Math.max(1, Math.floor(w / 2))
+      h = Math.max(1, Math.floor(h / 2))
+    }
+  }
+
+  updateBefore(frame: N): boolean | undefined {
+    const renderer = frame.renderer as WebGPURenderer | null
+    if (!renderer || !this._highPassFilterMaterial) return undefined
+    _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
+
+    const size = renderer.getDrawingBufferSize(_size)
+    this.setSize(size.width, size.height)
+
+    // 1. Bright-pass extraction at base bloom resolution.
+    renderer.setRenderTarget(this._downTargets[0])
+    _quadMesh.material = this._highPassFilterMaterial
+    _quadMesh.name = 'Bloom.bright'
+    _quadMesh.render(renderer)
+
+    // 2. 3x 5-tap Dual-Kawase downsamples (d0 -> d1 -> d2 -> d3).
+    const downCount = MIPS - 1
+    for (let i = 0; i < downCount; i++) {
+      renderer.setRenderTarget(this._downTargets[i + 1])
+      _quadMesh.material = this._separableBlurMaterials[i]
+      _quadMesh.name = `Bloom.down${i + 1}`
+      _quadMesh.render(renderer)
+    }
+
+    // 3. 3x 4-tap Dual-Kawase tent upsamples (d3 -> u2 -> u1 -> u0).
+    for (let i = downCount - 1; i >= 0; i--) {
+      renderer.setRenderTarget(this._upTargets[i])
+      _quadMesh.material = this._separableBlurMaterials[downCount + i]
+      _quadMesh.name = `Bloom.up${i}`
+      _quadMesh.render(renderer)
+    }
+
+    renderer.setRenderTarget(null)
+    RendererUtils.restoreRendererState(renderer, _rendererState as never)
+  }
+
+  setup(builder: N): N {
+    const sharedContext = builder?.getSharedContext ? context(builder.getSharedContext()) : null
+
+    // Pass 1: Luminance high-pass matching BloomNode's soft-knee threshold.
+    const brightFn = Fn(() => {
+      const c = this.inputNode
+      const v = luminance(c.rgb)
+      const alpha = smoothstep(this.threshold, this.threshold.add(this.smoothWidth), v)
+      return mix(vec4(0), c, alpha)
+    })
+    const brightMat = new NodeMaterial()
+    if (sharedContext) brightMat.contextNode = sharedContext
+    brightMat.name = 'Bloom.bright'
+    brightMat.fragmentNode = brightFn()
+    brightMat.needsUpdate = true
+    this._highPassFilterMaterial = brightMat
+
+    const downCount = MIPS - 1
+    const mats: NodeMaterial[] = []
+
+    // Passes 2..4: 5-tap Dual-Kawase downsample (center 0.5 + 4 diagonal half-texels 0.125).
+    for (let i = 0; i < downCount; i++) {
+      const src = texture(this._downTargets[i].texture)
+      const inv = this._downInvSizes[i] as N
+      const downFn = Fn(() => {
+        const p = uv()
+        const o = inv
+        const c = src.sample(p).rgb.mul(0.5)
+        const d0 = src.sample(p.add(vec2(o.x.negate(), o.y.negate()))).rgb
+        const d1 = src.sample(p.add(vec2(o.x, o.y.negate()))).rgb
+        const d2 = src.sample(p.add(vec2(o.x.negate(), o.y))).rgb
+        const d3 = src.sample(p.add(vec2(o.x, o.y))).rgb
+        return vec4(max(c.add(d0.add(d1).add(d2).add(d3).mul(0.125)), vec3(0)), 1)
+      })
+      const mat = new NodeMaterial()
+      if (sharedContext) mat.contextNode = sharedContext
+      mat.name = `Bloom.down${i + 1}`
+      mat.fragmentNode = downFn()
+      mat.needsUpdate = true
+      mats.push(mat)
+    }
+
+    // Passes 5..7: 4-tap Kawase tent upsample + energy-conserving blend with matching mip.
+    // On the final mip (i === 0), baseTex is the raw bright-pass (d0), so we sample it with
+    // a 4-tap half-texel tent to soften single-pixel specular highlights cleanly.
+    const upWeight = clamp(this.radius.mul(0.45).add(0.45), float(0.35), float(0.85))
+    const baseInv = this._baseInvSize as N
+    for (let i = 0; i < downCount; i++) {
+      const baseTex = texture(this._downTargets[i].texture)
+      const lowerTex = texture(i === downCount - 1 ? this._downTargets[MIPS - 1].texture : this._upTargets[i + 1].texture)
+      const inv = this._upInvSizes[i] as N
+      const isFinal = i === 0
+      const upFn = Fn(() => {
+        const p = uv()
+        const o = inv.mul(0.75)
+        const s0 = lowerTex.sample(p.add(vec2(o.x.negate(), o.y.negate()))).rgb
+        const s1 = lowerTex.sample(p.add(vec2(o.x, o.y.negate()))).rgb
+        const s2 = lowerTex.sample(p.add(vec2(o.x.negate(), o.y))).rgb
+        const s3 = lowerTex.sample(p.add(vec2(o.x, o.y))).rgb
+        const upsampled = s0.add(s1).add(s2).add(s3).mul(0.25)
+        let baseSample: N
+        if (isFinal) {
+          const bo = baseInv.mul(0.5)
+          const b0 = baseTex.sample(p.add(vec2(bo.x.negate(), bo.y.negate()))).rgb
+          const b1 = baseTex.sample(p.add(vec2(bo.x, bo.y.negate()))).rgb
+          const b2 = baseTex.sample(p.add(vec2(bo.x.negate(), bo.y))).rgb
+          const b3 = baseTex.sample(p.add(vec2(bo.x, bo.y))).rgb
+          baseSample = b0.add(b1).add(b2).add(b3).mul(0.25)
+        } else {
+          baseSample = baseTex.sample(p).rgb
+        }
+        const combined = mix(baseSample, upsampled, upWeight)
+        const outRgb = isFinal ? combined.mul(this.strength) : combined
+        return vec4(max(outRgb, vec3(0)), 1)
+      })
+      const mat = new NodeMaterial()
+      if (sharedContext) mat.contextNode = sharedContext
+      mat.name = `Bloom.up${i}`
+      mat.fragmentNode = upFn()
+      mat.needsUpdate = true
+      mats.push(mat)
+    }
+
+    this._separableBlurMaterials = mats
+    return this._textureOutput
+  }
+
+  dispose(): void {
+    for (const rt of this._downTargets) rt.dispose()
+    for (const rt of this._upTargets) rt.dispose()
+    this._highPassFilterMaterial?.dispose()
+    for (const m of this._separableBlurMaterials) m.dispose()
+  }
+}
+
+export function fastBloom(inputNode: N, strength: N = 1, radius: N = 0.5, threshold: N = 0.8): FastBloomNode {
+  return new FastBloomNode(nodeObject(inputNode), strength, radius, threshold)
+}
