@@ -375,20 +375,22 @@ export class Trees implements System {
   update(): void {
     const c = this.camera.position
     const size = this.sampler.data.size
+    const invSize = 1 / size
     const patches = this.patches
     for (let i = 0; i < patches.length; i++) {
       const p = patches[i]
       const s = p.boundingSphere!
-      const ox = size * Math.round((c.x - s.center.x) / size)
-      const oz = size * Math.round((c.z - s.center.z) / size)
+      const ox = size * Math.round((c.x - s.center.x) * invSize)
+      const oz = size * Math.round((c.z - s.center.z) * invSize)
       if (ox !== p.position.x || oz !== p.position.z) {
         p.position.set(ox, 0, oz)
         p.updateMatrix()
       }
-      const dx = s.center.x + ox - c.x, dy = s.center.y - c.y, dz = s.center.z + oz - c.z
+      const cx = s.center.x + ox, cz = s.center.z + oz
+      const dx = cx - c.x, dy = s.center.y - c.y, dz = cz - c.z
       const maxD = this.drawDistance + s.radius
       p.visible = dx * dx + dy * dy + dz * dz < maxD * maxD &&
-        !overHorizon(s.center.x + ox, s.center.z + oz, s.radius, s.center.y + s.radius)
+        !overHorizon(cx, cz, s.radius, s.center.y + s.radius)
     }
   }
 

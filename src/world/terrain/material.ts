@@ -10,7 +10,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, atan, attribute, cameraPosition, color, cos, float, floor, max, min, mix, mx_noise_float,
-  normalGeometry, normalView, positionView, positionWorld, sin, smoothstep, step, texture, time,
+  normalGeometry, normalView, positionView, positionWorld, select, sin, smoothstep, step, texture, time,
   uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../curve'
@@ -366,6 +366,7 @@ export function createTerrainMaterial(): TerrainMaterial {
   const sunDaylight = uniform(1)
   const gloss = uniform(0)
   const seam = U(0)
+  const hasSeam = uniform(0)
   // Per-biome sci-fi road & pad tuning:
   // x: slate cool tint blend (Alpine engineered basalt-slate composite)
   // y: composite rib/joint detail weight
@@ -411,33 +412,57 @@ export function createTerrainMaterial(): TerrainMaterial {
     const slope = float(1).sub(normalY)
     // ~1.5 m grain; the terrain's own pixels already have it.
     const grit = at === p ? fine : mx_noise_float(at.mul(0.7))
-    let col = mix(pal.groundDark, pal.groundLight, smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25))))
-
-    const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
-    const rock = mix(pal.rockDark, pal.rockLight, strata.mul(0.22).add(mid.mul(0.45)).add(0.35))
     // Soil to cliff rock: the slope band widens about its old midpoint (0.27) and its edge wanders
     // with four octaves, so rock comes in as tongues and patches, not a contour line. The extra
     // wander needs some slope, so level ground never grows rock.
-    const wander = huge.mul(0.05).add(big.mul(0.07)).add(grit.mul(0.035)).mul(uBlend).mul(smoothstep(0.02, 0.12, slope))
+    const wander = rockOnly ? float(0) : huge.mul(0.05).add(big.mul(0.07)).add(grit.mul(0.035)).mul(uBlend).mul(smoothstep(0.02, 0.12, slope))
     const cliff = rockOnly ? float(1) : smoothstep(
       float(0.16).sub(uBlend.mul(0.08)), float(0.38).add(uBlend.mul(0.08)),
       slope.add(mid.mul(uBlend.mul(0.07).add(0.05))).add(wander),
     )
-    const soil = col
-    col = mix(col, rock, cliff)
-    if (!rockOnly) {
-      // Scree and talus where the two meet: pale broken stone lying on darker bare soil.
-      // A soft mottle: a hard threshold here reads as camouflage spots from above.
-      const stones = smoothstep(-0.6, 0.7, grit.add(mid.mul(0.6)))
-      const talus = mix(soil.mul(0.88), rock.mul(1.1), stones)
-      col = mix(col, talus, cliff.mul(float(1).sub(cliff)).mul(4).mul(uScree).mul(0.7))
+    let col: GroundNode
+    if (rockOnly) {
+      const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
+      col = mix(pal.rockDark, pal.rockLight, strata.mul(0.22).add(mid.mul(0.45)).add(0.35))
+    } else {
+      const soil = mix(pal.groundDark, pal.groundLight, smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25))))
+      // Skip cliff strata sin(), rock mix, and scree talus on ~75% of terrain pixels (flat/gentle ground).
+      col = Fn(() => {
+        const out = vec3(soil).toVar()
+        const c = cliff.toVar()
+        If(c.greaterThan(0.001), () => {
+          const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
+          const rock = mix(pal.rockDark, pal.rockLight, strata.mul(0.22).add(mid.mul(0.45)).add(0.35))
+          out.assign(mix(out, rock, c))
+          // Scree and talus only live in the cliff-foot transition band (0 < cliff < 1).
+          const screeAmt = c.mul(float(1).sub(c)).mul(4).mul(uScree).mul(0.7)
+          If(screeAmt.greaterThan(0.001), () => {
+            const stones = smoothstep(-0.6, 0.7, grit.add(mid.mul(0.6)))
+            const talus = mix(soil.mul(0.88), rock.mul(1.1), stones)
+            out.assign(mix(out, talus, screeAmt))
+          })
+        })
+        return out
+      })()
     }
 
-    const basalt = mix(pal.darkRockA, pal.darkRockB, smoothstep(-0.8, 0.8, big.mul(0.7).add(mid.mul(0.3))))
-    // The basalt mask is one value per 4 m vertex: break its border up where it is neither 0 nor 1.
-    const basaltEdge = rockMask.add(big.mul(0.4).add(mid.mul(0.3)).mul(uBlend).mul(rockMask.mul(float(1).sub(rockMask)).mul(4)))
-    const basaltAmount = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4)))
-    col = mix(col, basalt, basaltAmount.clamp(0, 1))
+    // Skip basalt rock blending on all non-volcanic worlds and off-volcano pixels (rockMask == 0).
+    const basaltRes = Fn(() => {
+      const c = vec3(col).toVar()
+      const amt = float(0).toVar()
+      const rm = rockMask.toVar()
+      If(rm.greaterThan(0.0001), () => {
+        const basalt = mix(pal.darkRockA, pal.darkRockB, smoothstep(-0.8, 0.8, big.mul(0.7).add(mid.mul(0.3))))
+        // The basalt mask is one value per 4 m vertex: break its border up where it is neither 0 nor 1.
+        const basaltEdge = rm.add(big.mul(0.4).add(mid.mul(0.3)).mul(uBlend).mul(rm.mul(float(1).sub(rm)).mul(4)))
+        const clamped = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4))).clamp(0, 1)
+        c.assign(mix(c, basalt, clamped))
+        amt.assign(clamped)
+      })
+      return vec4(c, amt)
+    })()
+    col = basaltRes.xyz
+    const rockAmount = basaltRes.w
 
     // Shore to inland ground: a taller band whose top edge drifts by metres, so the beach ends in
     // tongues and patches of strand, not along one height.
@@ -452,33 +477,59 @@ export function createTerrainMaterial(): TerrainMaterial {
       const m2 = slow.z
       const warm = m2.mul(0.07).mul(uMacro)
       col = col.mul(m1.mul(0.1).mul(uMacro).add(1)).mul(vec3(float(1).add(warm), 1, float(1).sub(warm)))
-      const where = smoothstep(0.0, 0.45, slow.w)
-      const streak = Fn(() => {
-        const s = float(0).toVar()
-        const c = cliff.toVar()
-        const w = where.toVar()
-        If(c.greaterThan(0.01).and(w.greaterThan(0.01)).and(accentMode.x.greaterThan(0.01)).and(accentMode.y.lessThan(0.99)), () => {
-          s.assign(smoothstep(0.2, 0.65, mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9))).mul(c))
+      // Uniform-guard accent streak and shore-margin math when the active biome has no accent colour.
+      col = Fn(() => {
+        const out = vec3(col).toVar()
+        If(accentMode.x.greaterThan(0.01).and(uAccent.greaterThan(0.001)), () => {
+          const where = smoothstep(0.0, 0.45, slow.w)
+          If(where.greaterThan(0.001), () => {
+            const streak = float(0).toVar()
+            const c = cliff.toVar()
+            If(c.greaterThan(0.01).and(accentMode.y.lessThan(0.99)), () => {
+              streak.assign(smoothstep(0.2, 0.65, mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9))).mul(c))
+            })
+            const margin = float(0).toVar()
+            If(accentMode.y.greaterThan(0.01), () => {
+              const up = at.y.sub(sea)
+              margin.assign(smoothstep(1.5, 4, up).mul(smoothstep(16, 7, up)).mul(float(1).sub(c)).mul(smoothstep(-0.3, 0.3, mid)))
+            })
+            out.assign(mix(out, accent, mix(streak, margin, accentMode.y).mul(where).mul(accentMode.x).mul(uAccent).mul(0.6)))
+          })
         })
-        return s
+        return out
       })()
-      const up = at.y.sub(sea)
-      const margin = smoothstep(1.5, 4, up).mul(smoothstep(16, 7, up)).mul(float(1).sub(cliff)).mul(smoothstep(-0.3, 0.3, mid))
-      col = mix(col, accent, mix(streak, margin, accentMode.y).mul(where).mul(accentMode.x).mul(uAccent).mul(0.6))
     }
 
-    const zone = smoothstep(snowLine.mul(0.45), snowLine.mul(0.9), at.y.add(big.mul(18)).add(huge.mul(30).add(mid.mul(5)).mul(uBlend)))
-    const tundra = mix(color(0x8a8452), color(0x6f6a5c), smoothstep(-0.4, 0.6, mid))
-    col = mix(col, tundra, zone.mul(float(1).sub(cliff)).mul(alpine))
+    // Uniform-guard Alpine tundra zone so the other 8 biomes skip zone & tundra blends completely.
+    const alpineRes = Fn(() => {
+      const out = vec3(col).toVar()
+      const z = float(0).toVar()
+      If(alpine.greaterThan(0.5), () => {
+        z.assign(smoothstep(snowLine.mul(0.45), snowLine.mul(0.9), at.y.add(big.mul(18)).add(huge.mul(30).add(mid.mul(5)).mul(uBlend))))
+        const tundra = mix(color(0x8a8452), color(0x6f6a5c), smoothstep(-0.4, 0.6, mid))
+        out.assign(mix(out, tundra, z.mul(float(1).sub(cliff))))
+      })
+      return vec4(out, z)
+    })()
+    col = alpineRes.xyz
+    const zone = alpineRes.w
 
-    const snow = smoothstep(
-      snowLine.sub(uBlend.mul(14)), snowLine.add(45).add(uBlend.mul(14)),
-      at.y.add(big.mul(22)).add(mid.mul(6)).add(huge.mul(16).add(grit.mul(3)).mul(uBlend)),
-    )
-      .mul(smoothstep(0.5, 0.22, slope))
+    // Uniform-guard snow calculation on snowless worlds (snowLine = 1e6).
+    const snow = Fn(() => {
+      const s = float(0).toVar()
+      If(snowLine.lessThan(10000), () => {
+        s.assign(
+          smoothstep(
+            snowLine.sub(uBlend.mul(14)), snowLine.add(45).add(uBlend.mul(14)),
+            at.y.add(big.mul(22)).add(mid.mul(6)).add(huge.mul(16).add(grit.mul(3)).mul(uBlend)),
+          ).mul(smoothstep(0.5, 0.22, slope)),
+        )
+      })
+      return s
+    })()
     col = col.mul(float(1).sub(glow.mul(rockMask).mul(0.28)))
     col = mix(col, snowColour, snow)
-    return { col, cliff, mid, big, zone, snow, rockAmount: basaltAmount.clamp(0, 1) }
+    return { col, cliff, mid, big, zone, snow, rockAmount }
   }
 
   let base = ground(p, normalGeometry.y, volcanic)
@@ -534,43 +585,72 @@ export function createTerrainMaterial(): TerrainMaterial {
     return out
   })()
 
-  // Circular staging apron around every materialization pad (explicitly NOT a road loop).
-  // Its edge feathers over `terrain.padFeather` metres and wanders by a share of that (#254), so the
-  // apron thins into the ground instead of ending on a ring. Road edges are not touched.
-  const padRagged = padDist.add(big.mul(0.5).add(mid.mul(0.35)).add(fine.mul(0.12)).mul(uPadFeather))
-  const padMade = smoothstep(
-    uPadFeather.mul(0.55).add(PAD_SURFACE_RADIUS + 0.35), uPadFeather.mul(-0.45).add(PAD_SURFACE_RADIUS - 0.35), padRagged)
-  const padWorn = smoothstep(
-    uPadFeather.mul(0.7).add(PAD_SURFACE_RADIUS + 0.65), uPadFeather.mul(-0.5).add(PAD_SURFACE_RADIUS - 1.4),
-    padRagged.add(mid.mul(0.35)).add(fine.mul(0.25)))
-  const padMask = mix(padMade, padWorn, track).mul(roadFade)
-  // Trodden dust and grit beyond the apron, patchy, gone a feather and a half past its edge.
-  const padShoulder = smoothstep(uPadFeather.mul(1.5).add(PAD_SURFACE_RADIUS + 1), PAD_SURFACE_RADIUS - 2, padRagged)
-    .mul(smoothstep(-0.45, 0.35, mid.add(fine.mul(0.5))).mul(0.45).add(0.55))
-    .mul(uPadEdge.x).mul(roadFade).mul(0.6)
-  // Fade wheel ruts smoothly as roads enter the circular pad apron so no circular rut ring forms.
-  const rutPadFade = smoothstep(11.0, 17.5, padDist)
-
-  const made = smoothstep(edge + 0.35, edge - 0.35, roadDist)
-  const ragged = roadDist.add(mid.mul(1.2)).add(fine.mul(0.42))
-  const worn = smoothstep(4.4, 1.6, ragged)
-  const rut = Fn(() => {
-    const r = float(0).toVar()
-    const d = roadDist.toVar()
-    const fade = rutPadFade.toVar()
-    If(d.lessThan(3.2).and(fade.greaterThan(0.01)).and(track.greaterThan(0.001)), () => {
-      const wobble = mx_noise_float(p.mul(0.21)).mul(0.11)
-      r.assign(smoothstep(0.62, 0.12, d.sub(1.3).add(wobble).abs()).mul(fade))
-    })
-    return r
-  })()
-  const crown = smoothstep(0.75, 0.2, roadDist)
-  const trackAmount = worn.mul(wear).mul(float(1).sub(crown.mul(0.55))).mul(0.82).max(rut.mul(0.95)).mul(smoothstep(5.2, 3.6, ragged))
-  const roadPaved = mix(made, trackAmount, track).mul(roadFade)
-  const paved = max(roadPaved, padMask)
-
   // Sci-fi composite road detail signals (strictly zero Mario Kart white stripes).
   const nearRoadFade = smoothstep(64, 16, camDist)
+
+  // Circular staging apron around every materialization pad (explicitly NOT a road loop).
+  // Pad aprons and shoulders vanish past ~36 m (padDist == 1000 on ~99% of terrain pixels);
+  // skip all 9 smoothsteps and noise blends outside 50 m.
+  const padSignals = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    const dPad = padDist.toVar()
+    If(dPad.lessThan(50), () => {
+      const padRagged = dPad.add(big.mul(0.5).add(mid.mul(0.35)).add(fine.mul(0.12)).mul(uPadFeather))
+      const padMade = smoothstep(
+        uPadFeather.mul(0.55).add(PAD_SURFACE_RADIUS + 0.35), uPadFeather.mul(-0.45).add(PAD_SURFACE_RADIUS - 0.35), padRagged)
+      const padWorn = smoothstep(
+        uPadFeather.mul(0.7).add(PAD_SURFACE_RADIUS + 0.65), uPadFeather.mul(-0.5).add(PAD_SURFACE_RADIUS - 1.4),
+        padRagged.add(mid.mul(0.35)).add(fine.mul(0.25)))
+      const pMask = mix(padMade, padWorn, track).mul(roadFade)
+      // Trodden dust and grit beyond the apron, patchy, gone a feather and a half past its edge.
+      const pShoulder = smoothstep(uPadFeather.mul(1.5).add(PAD_SURFACE_RADIUS + 1), PAD_SURFACE_RADIUS - 2, padRagged)
+        .mul(smoothstep(-0.45, 0.35, mid.add(fine.mul(0.5))).mul(0.45).add(0.55))
+        .mul(uPadEdge.x).mul(roadFade).mul(0.6)
+      // Subtle circular pad apron rim and architectural expansion ring (not a road loop).
+      const pCollar = smoothstep(PAD_SURFACE_RADIUS - 1.3, PAD_SURFACE_RADIUS - 0.5, dPad)
+        .mul(smoothstep(PAD_SURFACE_RADIUS + 0.4, PAD_SURFACE_RADIUS - 0.2, dPad)).mul(nearRoadFade).mul(uPadEdge.y)
+      const pSeam = float(1).sub(smoothstep(0.025, 0.095, dPad.sub(10.8).abs())).mul(nearRoadFade)
+      out.assign(vec4(pMask, pShoulder, pCollar, pSeam))
+    })
+    return out
+  })()
+  const padMask = padSignals.x
+  const padShoulder = padSignals.y
+  const padCollar = padSignals.z
+  const padSeam = padSignals.w
+  // Fade wheel ruts smoothly as roads enter the circular pad apron so no circular rut ring forms.
+  const rutPadFade = select(padDist.lessThan(50), smoothstep(11.0, 17.5, padDist), float(1))
+
+  // Skip all road mask smoothsteps, rut noise, and guide channels on ~88% of off-road terrain pixels (roadDist >= 8 m).
+  const roadSignals = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    const d = roadDist.toVar()
+    const rf = roadFade.toVar()
+    If(d.lessThan(8.0).and(rf.greaterThan(0.001)), () => {
+      const m = smoothstep(edge + 0.35, edge - 0.35, d)
+      const ragged = d.add(mid.mul(1.2)).add(fine.mul(0.42))
+      const worn = smoothstep(4.4, 1.6, ragged)
+      const r = float(0).toVar()
+      const fade = rutPadFade.toVar()
+      If(d.lessThan(3.2).and(fade.greaterThan(0.01)).and(track.greaterThan(0.001)), () => {
+        const wobble = mx_noise_float(p.mul(0.21)).mul(0.11)
+        r.assign(smoothstep(0.62, 0.12, d.sub(1.3).add(wobble).abs()).mul(fade))
+      })
+      const crown = smoothstep(0.75, 0.2, d)
+      const trackAmount = worn.mul(wear).mul(float(1).sub(crown.mul(0.55))).mul(0.82).max(r.mul(0.95)).mul(smoothstep(5.2, 3.6, ragged))
+      const rPaved = mix(m, trackAmount, track).mul(rf)
+      // Twin recessed composite guide tracks at +/-1.65 m with 0.5 m transverse anti-slip rib texture.
+      const gChannel = smoothstep(0.65, 0.16, d.sub(1.65).abs()).mul(nearRoadFade).mul(fade)
+      out.assign(vec4(rPaved, m, r, gChannel))
+    })
+    return out
+  })()
+  const roadPaved = roadSignals.x
+  const made = roadSignals.y
+  const rut = roadSignals.z
+  const guideChannel = roadSignals.w
+  const paved = max(roadPaved, padMask)
+
   // Guard alongVec.length(), atan2, sin (8 m joints), and cos (0.5 m ribs) to road pixels within 64 m (~97% of terrain skips all 4).
   const roadWave = Fn(() => {
     const out = vec2(0, 0.5).toVar()
@@ -587,16 +667,19 @@ export function createTerrainMaterial(): TerrainMaterial {
     return out
   })()
   const slabJoint = roadWave.x
-  // Twin recessed composite guide tracks at +/-1.65 m with 0.5 m transverse anti-slip rib texture.
-  const guideChannel = smoothstep(0.65, 0.16, roadDist.sub(1.65).abs()).mul(nearRoadFade).mul(rutPadFade)
   const ribWave = roadWave.y
   const shoulderBevel = smoothstep(4.15, 4.85, roadDist).mul(smoothstep(5.65, 5.05, roadDist)).mul(nearRoadFade)
-  // Subtle circular pad apron rim and architectural expansion ring (not a road loop).
-  const padCollar = smoothstep(PAD_SURFACE_RADIUS - 1.3, PAD_SURFACE_RADIUS - 0.5, padDist)
-    .mul(smoothstep(PAD_SURFACE_RADIUS + 0.4, PAD_SURFACE_RADIUS - 0.2, padDist)).mul(nearRoadFade).mul(uPadEdge.y)
-  const padSeam = float(1).sub(smoothstep(0.025, 0.095, padDist.sub(10.8).abs())).mul(nearRoadFade)
 
-  const snowAway = smoothstep(0.35, -0.18, normalGeometry.dot(sunDir))
+  // Skip sun dot + snow shadow smoothstep on all snowless worlds and lowlands (snowAmount == 0).
+  const snowShadowAmt = Fn(() => {
+    const out = float(0).toVar()
+    const s = snowAmount.toVar()
+    If(s.greaterThan(0.001).and(sunDaylight.greaterThan(0.001)), () => {
+      const snowAway = smoothstep(0.35, -0.18, normalGeometry.dot(sunDir))
+      out.assign(s.mul(float(1).sub(paved)).mul(snowAway).mul(sunDaylight))
+    })
+    return out
+  })()
   const buildColour = () => {
     let col = base.col
     const before = col
@@ -617,7 +700,7 @@ export function createTerrainMaterial(): TerrainMaterial {
       return c
     })()
     if (coverShade) col = coverShade(p, col)
-    col = mix(col, col.mul(vec3(0.76, 0.89, 1.16)), snowAmount.mul(float(1).sub(paved)).mul(snowAway).mul(sunDaylight).mul(0.85))
+    col = mix(col, col.mul(vec3(0.76, 0.89, 1.16)), snowShadowAmt.mul(0.85))
 
     // Guard road & pad composite shading behind paved/padShoulder > 0.001 so ~92% of off-road
     // terrain pixels skip all 15 mix/smoothstep road evaluations every frame.
@@ -700,10 +783,19 @@ export function createTerrainMaterial(): TerrainMaterial {
     return out
   })()
 
-  const vein = smoothstep(0.014, 0.0, big.add(mid.mul(0.12)).abs())
-    .mul(smoothstep(-0.25, 0.35, terrainMidSlow.y))
-    .mul(float(1).sub(paved))
-  const snowSkyShadow = vec3(0.055, 0.125, 0.25).mul(snowAmount).mul(float(1).sub(paved)).mul(snowAway).mul(sunDaylight).mul(0.45)
+  // Uniform-guard vein calculation on worlds with no glowing seam colour.
+  const vein = Fn(() => {
+    const out = float(0).toVar()
+    If(hasSeam.greaterThan(0.5), () => {
+      out.assign(
+        smoothstep(0.014, 0.0, big.add(mid.mul(0.12)).abs())
+          .mul(smoothstep(-0.25, 0.35, terrainMidSlow.y))
+          .mul(float(1).sub(paved)),
+      )
+    })
+    return out
+  })()
+  const snowSkyShadow = vec3(0.055, 0.125, 0.25).mul(snowShadowAmt).mul(0.45)
   material.emissiveNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
 
   // Share one world-space pixel footprint between surface sparkle and normal-map resolution gating (1 sqrt instead of 2).
@@ -726,13 +818,21 @@ export function createTerrainMaterial(): TerrainMaterial {
   const buildRoughness = () => {
     const plain = max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16).mul(float(1).sub(track))))
     if (!rich) return plain.sub(gloss)
-    let zoned = mix(float(0.9), float(0.52), rockAmount).sub(smoothstep(12, 1, aboveSea).mul(glow).mul(0.12))
+    let zoned: GroundNode = mix(float(0.9), float(0.52), rockAmount).sub(smoothstep(12, 1, aboveSea).mul(glow).mul(0.12))
     zoned = mix(zoned, float(0.8), cliff.mul(float(1).sub(rockAmount)))
     zoned = mix(zoned, float(0.42), snowAmount.mul(float(1).sub(paved)))
-    const roadBaseRough = float(0.74).add(roadProfile.z)
-    const rutPolish = max(guideChannel.mul(float(1).sub(track)), rut.mul(track)).mul(0.14)
-    const roadRough = max(float(0.34), roadBaseRough.sub(rutPolish).add(shoulderBevel.mul(0.14)))
-    zoned = mix(zoned, roadRough, paved)
+    // Guard road roughness shaping behind paved > 0.001 so ~92% of off-road terrain skips it.
+    zoned = Fn(() => {
+      const z = zoned.toVar()
+      const pAmt = paved.toVar()
+      If(pAmt.greaterThan(0.001), () => {
+        const roadBaseRough = float(0.74).add(roadProfile.z)
+        const rutPolish = max(guideChannel.mul(float(1).sub(track)), rut.mul(track)).mul(0.14)
+        const roadRough = max(float(0.34), roadBaseRough.sub(rutPolish).add(shoulderBevel.mul(0.14)))
+        z.assign(mix(z, roadRough, pAmt))
+      })
+      return z
+    })()
     return mix(mix(plain, zoned, uResponse), float(0.1), spark).sub(gloss).max(0.08)
   }
 
@@ -890,6 +990,7 @@ export function createTerrainMaterial(): TerrainMaterial {
       for (const k in pal) pal[k as keyof typeof pal].value.setHex(c[k as keyof typeof pal])
       snowColour.value.setHex(c.snow)
       seam.value.setHex(c.seam)
+      hasSeam.value = c.seam ? 1 : 0
       accent.value.setHex(c.accent)
       paletteTrack = c.track
       applyRoadStyle()
