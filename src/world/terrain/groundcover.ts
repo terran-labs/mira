@@ -406,9 +406,15 @@ class Layer {
   private drawnZ = 0
   /** The largest scale this layer's shape may take and stay under MAX_PLANT_HEIGHT. */
   private readonly maxScale: number
-  /** Precomputed arch pier circles so plantCell never allocates archPierPositions() per cell. */
+  /** Precomputed arch pier circles and noise periods so plantCell avoids per-cell setup. */
   private readonly archPiers: { x: number; z: number; pr2: number }[] = []
   private readonly forestOcc: SceneryOccupancy
+  private readonly cells: number
+  private readonly pc: number
+  private readonly rc: number
+  private readonly clumpPeriod: number
+  private readonly clumpSeed: number
+  private readonly usesClump: boolean
 
   constructor(
     private readonly spec: LayerSpec, private readonly sampler: HeightSampler, private readonly seed: number,
@@ -435,6 +441,12 @@ class Layer {
     this.activePos = new Int32Array(count)
     this.activePos.fill(-1)
     const data = sampler.data
+    this.cells = Math.round(data.size / spec.spacing)
+    this.pc = Math.max(1, Math.round(data.size * 0.012))
+    this.rc = Math.max(1, Math.round(data.size * 0.004))
+    this.clumpPeriod = Math.round(data.size / CLUMP)
+    this.clumpSeed = (data.seed * 7 + 5) | 0
+    this.usesClump = Boolean(spec.shade)
     this.forestOcc = forestOccupancy(data)
     if (data.arches && data.arches.length) {
       for (const a of data.arches) {
@@ -651,7 +663,7 @@ class Layer {
   ): void {
     const data = this.sampler.data
     const { spacing } = this.spec
-    const cells = Math.round(data.size / spacing)
+    const cells = this.cells
     const h = phash2(cx, cz, this.seed, cells)
     const x = (cx + 0.1 + 0.8 * unit(h, 0)) * spacing
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
@@ -666,12 +678,27 @@ class Layer {
     O[s * 3] = x
     O[s * 3 + 2] = z
     if (!(amount > 0) || unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return
-    const y = this.sampler.heightAt(x, z)
+    // Combined height + normal lookup rejects underwater, shore, and steep cliff cells immediately.
+    const y = this.sampler.heightAndNormalAt(x, z, UP)
     O[s * 3 + 1] = y
-    // Reject underwater/shore cells immediately before spatial exclusion checks.
-    if (y < sea + SHORE_MARGIN) return
+    if (y < sea + SHORE_MARGIN || UP.y < 0.84) return
     // Dry, gentle ground, off the roads.
     const wx = wrapCoord(x, data.size), wz = wrapCoord(z, data.size)
+    const road = roadDistAt(data, wx, wz)
+    let roadScale = 1
+    if (!this.tracks) {
+      if (road < ROAD_CLEAR) return
+    } else if (road < TRACK_CROWN) {
+      // Only short grass on the crown between the ruts.
+      if (!this.cover) return
+      roadScale = 0.45
+    } else if (road < TRACK_CLEAR) {
+      if (road < TRACK_RUTS) return
+      // Thinning back in from the worn edge of the track, shorter nearer it.
+      const t = (road - TRACK_RUTS) / (TRACK_CLEAR - TRACK_RUTS)
+      if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return
+      roadScale = 0.55 + 0.45 * t
+    }
     if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return
     // Strictly exclude all groundcover inside every materialization pad and its staging apron.
@@ -713,26 +740,9 @@ class Layer {
     }
     // Where the water is drawn: the draped water rivers, not their planned lines (falls.ts).
     if (lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - 0.3) return
-    const nrm = this.sampler.normalAt(x, z, UP)
-    if (nrm.y < 0.84) return
-    const half = data.size / 2
+    const half = data.size * 0.5
     const gi = Math.min(data.resolution - 1, Math.round((wz + half) / data.cell)) * data.resolution +
       Math.min(data.resolution - 1, Math.round((wx + half) / data.cell))
-    const road = roadDistAt(data, wx, wz)
-    let roadScale = 1
-    if (!this.tracks) {
-      if (road < ROAD_CLEAR) return
-    } else if (road < TRACK_CROWN) {
-      // Only short grass on the crown between the ruts.
-      if (!this.cover) return
-      roadScale = 0.45
-    } else if (road < TRACK_CLEAR) {
-      if (road < TRACK_RUTS) return
-      // Thinning back in from the worn edge of the track, shorter nearer it.
-      const t = (road - TRACK_RUTS) / (TRACK_CLEAR - TRACK_RUTS)
-      if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return
-      roadScale = 0.55 + 0.45 * t
-    }
     if (minPadDist2 < PAD_VEGETATION_FEATHER * PAD_VEGETATION_FEATHER) {
       const minPadDist = Math.sqrt(minPadDist2)
       const t = (minPadDist - PAD_VEGETATION_CLEAR) / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR)
@@ -743,12 +753,11 @@ class Layer {
     g.x = x; g.z = z; g.y = y
     g.treeLine = treeLine
     g.rock = data.volcanic[gi]
-    const pc = Math.max(1, Math.round(data.size * 0.012))
-    g.patch = 0.5 + 0.5 * pperlin((x / data.size) * pc, (z / data.size) * pc, this.seed + 9, pc, pc)
-    const rc = Math.max(1, Math.round(data.size * 0.004))
-    g.region = 0.5 + 0.5 * pperlin((x / data.size) * rc, (z / data.size) * rc, 4242, rc, rc)
+    g.patch = 0.5 + 0.5 * pperlin((x / data.size) * this.pc, (z / data.size) * this.pc, this.seed + 9, this.pc, this.pc)
+    g.region = 0.5 + 0.5 * pperlin((x / data.size) * this.rc, (z / data.size) * this.rc, 4242, this.rc, this.rc)
     g.flow = flowAt(this.sampler, wx, wz, y - sea)
-    clumpAt(g, x, z, Math.round(data.size / CLUMP), (data.seed * 7 + 5) | 0)
+    // Only main grass layers (shade: true) read clumpD/clump/outX/outZ; skip 9x phash2 + sqrt on flowers/motes.
+    if (this.usesClump) clumpAt(g, x, z, this.clumpPeriod, this.clumpSeed)
     const p = this.plant
     p.scale = 0; p.lx = 0; p.lz = 0
     this.spec.grow(g, h, p)
@@ -763,7 +772,7 @@ class Layer {
     const T = this.slotTint
     T[s * 3] = p.r; T[s * 3 + 1] = p.g; T[s * 3 + 2] = p.b
     const G = this.slotGround
-    G[s * 4] = nrm.x; G[s * 4 + 1] = nrm.y; G[s * 4 + 2] = nrm.z; G[s * 4 + 3] = g.rock
+    G[s * 4] = UP.x; G[s * 4 + 1] = UP.y; G[s * 4 + 2] = UP.z; G[s * 4 + 3] = g.rock
     if (this.cover) this.cover[s] = Math.min(255, Math.round(180 * Math.min(1.4, p.scale)))
   }
 
@@ -1323,7 +1332,7 @@ export class GroundCover implements System {
     if (lead.o !== this.trailOf) { this.trailOf = lead.o; trail.length = 0 }
     while (trail.length && this.clock - trail[0].t > 1) trail.shift()
     const last = trail[trail.length - 1]
-    if (lead.o && (!last || Math.hypot(lead.x - last.x, lead.z - last.z) > 0.3)) {
+    if (lead.o && (!last || (lead.x - last.x) ** 2 + (lead.z - last.z) ** 2 > 0.09)) {
       trail.push({ x: lead.x, z: lead.z, t: this.clock, r: lead.r, w: lead.w })
     }
     let k = slots.length
