@@ -205,7 +205,7 @@ export interface FogBanksInput {
 // recovers its exact length without running curveWorldOffset (sqrt, sin, cos, 2x div) per fragment.
 export const fogRay = (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz as N
 export const fogLength = length(positionView) as N
-export const fogDir = (fogRay as N).div(max(fogLength, 1e-4)) as N
+export const fogDir = (fogRay as N).mul(float(1).div(max(fogLength, 1e-4))) as N
 
 export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: FogBanksInput): FogLayers {
   const state = hazeNow()

@@ -30,7 +30,7 @@
  * Every drawn object must be bent or it will float off the ground. The sky must not be.
  */
 import { Vector3, type Material } from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, cos, float, modelWorldMatrix, positionLocal, renderGroup, select, sin, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, cos, float, inverseSqrt, max, modelWorldMatrix, positionLocal, renderGroup, sin, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 
 /**
@@ -204,9 +204,10 @@ const bentGrazingFn = Fn(([worldPoint, camera]: [any, any]) => {
     // the line from it to the camera, and the surface's normal there.
     const along = r.mul(st), up = r.mul(ct).sub(R)
     const vx = along.negate(), vy = camera.y.sub(up)
-    out.assign(vx.mul(st).add(vy.mul(ct)).div(vec2(vx, vy).length().max(1e-6)))
+    out.assign(vx.mul(st).add(vy.mul(ct)).mul(inverseSqrt(max(vx.mul(vx).add(vy.mul(vy)), 1e-12))))
   }).Else(() => {
-    out.assign(camera.y.sub(worldPoint.y).div(camera.sub(worldPoint).length().max(1e-6)))
+    const toCam = camera.sub(worldPoint)
+    out.assign(toCam.y.mul(inverseSqrt(max(toCam.dot(toCam), 1e-12))))
   })
   return out
 })
@@ -222,18 +223,24 @@ export const curveInverseRadius = curveState.z
 /** Shared GPU mapping for visible geometry and its previous-frame projection. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function curveWorldOffset(worldPoint: any, bend: typeof curveState) {
-  const invR = bend.z
-  const flat = invR.lessThanEqual(0)
-  const R = bend === curveState ? curveRadiusU : float(1).div(invR.max(1e-9))
-  const delta = vec2(worldPoint.x, worldPoint.z).sub(bend.xy)
-  const d = delta.length()
-  // Angle round the planet, stopped at the far pole.
-  const t = d.mul(invR).min(Math.PI)
-  const r = R.add(worldPoint.y)
-  const along = select(flat, d, r.mul(sin(t)))
-  const up = select(flat, worldPoint.y, r.mul(cos(t)).sub(R))
-  const scale = along.sub(d).div(d.max(1e-4))
-  return vec3(delta.x.mul(scale), up.sub(worldPoint.y), delta.y.mul(scale))
+  return Fn(() => {
+    const out = vec3(0, 0, 0).toVar()
+    const invR = bend.z
+    // Uniform guard skips sqrt, sin, cos, and div on every vertex when the world is flat (invR == 0).
+    If(invR.greaterThan(0), () => {
+      const R = bend === curveState ? curveRadiusU : float(1).div(invR.max(1e-9))
+      const delta = vec2(worldPoint.x, worldPoint.z).sub(bend.xy)
+      const d = delta.length()
+      // Angle round the planet, stopped at the far pole.
+      const t = d.mul(invR).min(Math.PI)
+      const r = R.add(worldPoint.y)
+      const along = r.mul(sin(t))
+      const up = r.mul(cos(t)).sub(R)
+      const scale = along.sub(d).div(d.max(1e-4))
+      out.assign(vec3(delta.x.mul(scale), up.sub(worldPoint.y), delta.y.mul(scale)))
+    })
+    return out
+  })()
 }
 
 type Hooked = Material & {

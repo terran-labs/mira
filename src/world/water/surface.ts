@@ -21,7 +21,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  abs, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, faceDirection, float, Loop, max, min, mix, modelWorldMatrix,
+  abs, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, dot, faceDirection, float, inverseSqrt, Loop, max, min, mix, modelWorldMatrix,
   Fn, If, mx_noise_float, normalize, positionGeometry, positionView, positionLocal, positionWorld, sin, smoothstep, texture, time, uniform, uv, vec2, vec3, vec4, renderGroup,
 } from 'three/tsl'
 // The fragment's colour as the scene fog reads it (hazeCurve).
@@ -145,14 +145,15 @@ const FOAM = 0xf4fbff
 /** Refractive index of water squared: Snell's law for the ray that continues below. */
 const IOR2 = 1.333 * 1.333
 
+const INV_IOR2 = 1 / IOR2
+
 /** Metres of water a sight line crosses to reach the bed: deeper, and longer when oblique. */
 function waterPath(depth: THREE.Node<'float'>, grazing: THREE.Node<'float'> = bentGrazing(positionWorld, cameraPosition)) {
   // The true angle of the sight line to the surface as it is drawn (round planet included).
   const up = abs(grazing).min(1)
   // The refracted ray is never flatter than 41 degrees below the surface, so the path is at
   // most one and a half times the depth however low the camera sits.
-  const cosBelow = float(1).sub(float(1).sub(up.mul(up)).div(IOR2)).sqrt()
-  return max(depth, 0).div(cosBelow)
+  return max(depth, 0).mul(inverseSqrt(float(1).sub(float(1).sub(up.mul(up)).mul(INV_IOR2))))
 }
 
 /**
@@ -171,13 +172,15 @@ export function waterOpacityNode(
   behindIsAbove: THREE.Node<'float'> = float(0),
   precomputed?: { grazing?: THREE.Node<'float'>; path?: THREE.Node<'float'>; viewY?: THREE.Node<'float'> },
 ) {
-  const clarity = uniform(waterClarity.value * clarityScale).setGroup(renderGroup).onRenderUpdate(() => waterClarity.value * clarityScale)
+  const negInvClarity = uniform(-2.3 / Math.max(1e-4, waterClarity.value * clarityScale))
+    .setGroup(renderGroup)
+    .onRenderUpdate(() => -2.3 / Math.max(1e-4, waterClarity.value * clarityScale))
   const viewY = precomputed?.viewY ?? normalize(cameraPosition.sub(positionWorld)).y
   // Fresnel from the true grazing angle: on a small planet the near surface is tilted toward the
   // camera, so it mirrors less than the flat angle says.
   const grazing = precomputed?.grazing ?? bentGrazing(positionWorld, cameraPosition)
   const path = precomputed?.path ?? waterPath(depth, grazing)
-  const kept = path.mul(-2.3).div(clarity).exp()
+  const kept = path.mul(negInvClarity).exp()
   const f1 = float(1).sub(abs(grazing).min(1))
   const f2 = f1.mul(f1)
   const mirror = f2.mul(f2).mul(f1).mul(0.98).add(0.02)
@@ -219,11 +222,11 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
       const chord = sinA.mul(2).mul(R)
       const reachLimit = chord.mul(0.95).min(clarity.mul(3))
       const flat = vec2(positionWorld.x, positionWorld.z).sub(vec2(cameraPosition.x, cameraPosition.z))
-      const d = flat.length(), dir = flat.div(d.max(1e-4))
+      const d = flat.length(), dir = flat.mul(float(1).div(d.max(1e-4)))
       // The entry as drawn, the camera at (0, camera height) over its own ground point, the centre at (0, -R).
       const t0 = d.mul(invR).min(Math.PI), r0 = R.add(sy)
       const ex = r0.mul(sin(t0)), ey = r0.mul(cos(t0)).sub(R)
-      const ray = vec2(ex, ey.sub(cameraPosition.y)), v = ray.div(ray.length().max(1e-6))
+      const ray = vec2(ex, ey.sub(cameraPosition.y)), v = ray.mul(inverseSqrt(max(dot(ray, ray), 1e-12)))
       const best = float(0).toVar()
       const u = max(dep, 0.05).div(sinA).toVar()
       const done = float(0).toVar()
@@ -885,7 +888,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     // Where water breaks. A change of slope along the river: lips, steps, the foot of a fall.
     // A steep chute, the steeper the whiter: a fall (more than one in one) is nearly all white.
     // Shallow fast water, a little: the Froude number v / sqrt(g d) well past 1, where it tears.
-    const froude = flowSpeed.div(max(depth, 0.05).mul(9.81).sqrt())
+    const froude = flowSpeed.mul(inverseSqrt(max(depth, 0.05).mul(9.81)))
     const breaking = max(max(churn, smoothstep(0.3, 1.1, steep).mul(0.85)), smoothstep(2, 4, froude).mul(smoothstep(0.15, 0.6, depth)).mul(0.3))
     const white = Fn(() => {
       const w = float(0).toVar()
@@ -942,7 +945,6 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   })()
   const below = underside.rgb
   const window = underside.w
-  const fromAbove = faceDirection.mul(0.5).add(0.5)
   // Guard above-water albedo behind faceDirection > 0 so underwater underside pixels skip lagoon/foam color math.
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
@@ -985,7 +987,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     })
     return out
   })()
-  material.emissiveNode = below.mul(float(1).sub(fromAbove)).add(sunPathGlow.mul(fromAbove))
+  material.emissiveNode = select(faceDirection.greaterThan(0), sunPathGlow, below)
   // The captured hull and sky already took the water column's extinction. Only the
   // interface contributes here; beyond the critical angle none of the captured sky transmits.
   // The underside only exists for a camera in the water; from above it would be the far sea
@@ -1021,7 +1023,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Roughness alone still lets the capture light the underside as a blurred blue sky. Under
   // water the surface outside Snell's window reflects the dark water below, so occlude nearly
   // all ambient and reflected light there and leave the top exactly as it is.
-  material.aoNode = mix(float(0.1), float(1), fromAbove)
+  material.aoNode = select(faceDirection.greaterThan(0), float(1), float(0.1))
 
   hazeCurve(material, isSea, grazingHere)
   // From Medium up, what lies under the surface wobbles with it (refraction.ts).
