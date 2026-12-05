@@ -40,33 +40,36 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
     const c = colorTex.sample(uvN).rgb.toVar()
     If(u.amount.greaterThan(0.001), () => {
       const depth = depthTex.sample(uvN).r
-      const view = getViewPosition(uvN, depth, u.projInv)
-      const world = u.camWorld.mul(vec4(view, 1))
-      const prevView = u.prevView.mul(world).xyz
-      const prevUv = getScreenPosition(prevView, u.prevProj)
-      const dist = length(view)
-      const near = smoothstep(u.nearFade, u.nearFade.mul(2), dist)
-      const depthMotion = uvN.sub(prevUv).mul(near)
-      let motionSource: N = depthMotion
-      if (u.velocityTex) {
-        const rawVel = u.velocityTex.sample(uvN).xy
-        const velMotion = rawVel.mul(vec2(0.5, -0.5))
-        // REJECT_HISTORY_VELOCITY (= 4) marks procedural vertices/sprites; sky sits near depth 1.
-        const velValid = depth.lessThan(0.99995).and(max(abs(rawVel.x), abs(rawVel.y)).lessThan(2.5))
-        motionSource = select(velValid, velMotion, depthMotion)
-      }
-      const motion = motionSource.mul(u.amount).toVar()
-      const len = length(motion)
-      motion.mulAssign(min(float(1), u.maxBlur.div(len.max(1e-5))))
-      If(len.greaterThan(0.0008), () => {
-        const j = interleavedGradientNoise(screenCoordinate)
-        const acc = c.toVar()
-        for (let i = 0; i < MOTION_TAPS; i++) {
-          // Taps from -0.5 to +0.5 of the motion, offset per pixel by the noise.
-          const t = j.add(i).div(MOTION_TAPS).sub(0.5)
-          acc.addAssign(colorTex.sample(uvN.sub(motion.mul(t))).rgb)
+      // Open sky is a smooth analytic gradient; skip 10 full-res texture fetches per sky pixel.
+      If(depth.lessThan(0.99995), () => {
+        const view = getViewPosition(uvN, depth, u.projInv)
+        const world = u.camWorld.mul(vec4(view, 1))
+        const prevView = u.prevView.mul(world).xyz
+        const prevUv = getScreenPosition(prevView, u.prevProj)
+        const dist = length(view)
+        const near = smoothstep(u.nearFade, u.nearFade.mul(2), dist)
+        const depthMotion = uvN.sub(prevUv).mul(near)
+        let motionSource: N = depthMotion
+        if (u.velocityTex) {
+          const rawVel = u.velocityTex.sample(uvN).xy
+          const velMotion = rawVel.mul(vec2(0.5, -0.5))
+          // REJECT_HISTORY_VELOCITY (= 4) marks procedural vertices/sprites.
+          const velValid = max(abs(rawVel.x), abs(rawVel.y)).lessThan(2.5)
+          motionSource = select(velValid, velMotion, depthMotion)
         }
-        c.assign(acc.div(MOTION_TAPS + 1))
+        const motion = motionSource.mul(u.amount).toVar()
+        const len = length(motion)
+        motion.mulAssign(min(float(1), u.maxBlur.div(len.max(1e-5))))
+        If(len.greaterThan(0.0008), () => {
+          const j = interleavedGradientNoise(screenCoordinate)
+          const acc = c.toVar()
+          for (let i = 0; i < MOTION_TAPS; i++) {
+            // Taps from -0.5 to +0.5 of the motion, offset per pixel by the noise.
+            const t = j.add(i).div(MOTION_TAPS).sub(0.5)
+            acc.addAssign(colorTex.sample(uvN.sub(motion.mul(t))).rgb)
+          }
+          c.assign(acc.div(MOTION_TAPS + 1))
+        })
       })
     })
     return c

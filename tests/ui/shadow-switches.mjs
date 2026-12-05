@@ -54,7 +54,7 @@ try {
     if (state.backend !== 'webgpu') { console.log(`skipped: this browser started ${state.backend}`); process.exit(0) }
     assert.equal(state.cascades, 2, 'Medium has two cascades'); assert.equal(state.fade, true); assert.equal(state.type, 1, 'soft (PCF) shadows')
     assert.ok(state.depthMaps.length >= 2 && state.depthMaps.every(w => w === 1024), `1024 maps (${state.depthMaps})`)
-    assert.ok(state.colourMaps >= 2, 'a colour target per cascade'); assert.equal(state.canary, false)
+    assert.equal(state.colourMaps, 0, 'WebGPU uses depth-only shadow maps by default'); assert.equal(state.canary, false)
     assert.deepEqual(errors, [])
     console.log('no switch:', JSON.stringify(state))
     await page.close()

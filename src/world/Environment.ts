@@ -85,23 +85,29 @@ export interface Environment extends System {
 type N = any // TSL node
 
 /**
- * ?shadowColor=0 (core/flashSwitches.ts): depth-only shadow maps for this visit. three's shadow
- * node always gives each cascade an rgba8 colour target beside its depth (8 MB and a colour
- * attachment per cascade pass at Medium); only transmitted shadows read it, and we draw none. A
- * depth-only render target (count 0) is what WebGPURenderer offers for this. Set before any
- * shadow node is built, so every cascade takes it; the shadow pipelines are then built for it
- * once, at world entry, like any other.
+ * Depth-only sun shadow maps on WebGPU (and whenever ?shadowColor=0 is set).
+ * three's ShadowNode allocates an rgba8 colour attachment beside each cascade's depth texture
+ * (8 MB at Medium, 48 MB at High, 64 MB at Ultra/Cinematic) only for transmitted shadows, which
+ * Mira never draws. A depth-only RenderTarget (count: 0) eliminates unused shadow VRAM and
+ * per-cascade colour fill bandwidth on WebGPU while keeping WebGL 2's stock target unless
+ * ?shadowColor=0 requests it explicitly.
  */
-if (flashSwitches.shadowColor0) {
+{
   type ShadowSetup = { setupRenderTarget(shadow: THREE.LightShadow, builder: THREE.NodeBuilder): { shadowMap: THREE.RenderTarget; depthTexture: THREE.DepthTexture } }
-  const proto = (THREE as unknown as { ShadowNode: { prototype: ShadowSetup } }).ShadowNode.prototype
-  proto.setupRenderTarget = function (shadow, builder) {
-    const depthTexture = new THREE.DepthTexture(shadow.mapSize.width, shadow.mapSize.height)
-    depthTexture.name = 'ShadowDepthTexture'
-    depthTexture.compareFunction = (builder.renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer ? THREE.GreaterEqualCompare : THREE.LessEqualCompare
-    const shadowMap = new THREE.RenderTarget(shadow.mapSize.width, shadow.mapSize.height, { count: 0 })
-    shadowMap.depthTexture = depthTexture
-    return { shadowMap, depthTexture }
+  const proto = (THREE as unknown as { ShadowNode?: { prototype: ShadowSetup } }).ShadowNode?.prototype
+  if (proto && !(proto as { __miraDepthOnlyWrapped?: boolean }).__miraDepthOnlyWrapped) {
+    const origSetup = proto.setupRenderTarget
+    ;(proto as { __miraDepthOnlyWrapped?: boolean }).__miraDepthOnlyWrapped = true
+    proto.setupRenderTarget = function (shadow, builder) {
+      const isWebGPU = Boolean((builder.renderer as unknown as { backend?: { isWebGPUBackend?: boolean } })?.backend?.isWebGPUBackend)
+      if (!flashSwitches.shadowColor0 && !isWebGPU) return origSetup.call(this, shadow, builder)
+      const depthTexture = new THREE.DepthTexture(shadow.mapSize.width, shadow.mapSize.height)
+      depthTexture.name = 'ShadowDepthTexture'
+      depthTexture.compareFunction = (builder.renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer ? THREE.GreaterEqualCompare : THREE.LessEqualCompare
+      const shadowMap = new THREE.RenderTarget(shadow.mapSize.width, shadow.mapSize.height, { count: 0 })
+      shadowMap.depthTexture = depthTexture
+      return { shadowMap, depthTexture }
+    }
   }
 }
 
