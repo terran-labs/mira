@@ -498,6 +498,9 @@ try {
   const hitsBase = await H.evaluate(() => window.miraNet.stats.hitsTaken)
   const callsBase = await Promise.all([H, V].map((p) => p.evaluate(() => window.__audioCalls.length)))
   // 4. Ram. The hunter (A on the first run) starts as "it". Park the other just ahead, then drive into it.
+  // Wait for both vehicles to finish planet-arrival materialization before teleporting them,
+  // so Materialize.pin() does not pull a still-materializing victim back onto the spawn pad.
+  await Promise.all([H, V].map((p) => p.waitForFunction(() => !window.mira.materialize?.isMaterializing?.(window.mira.player), null, { timeout: 20000 }).catch(() => {})))
   const itBefore = itStart
   await H.evaluate(() => {
     const s = window.mira.terrain.spawnPoint(0)
