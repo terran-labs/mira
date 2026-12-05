@@ -55,6 +55,8 @@ Summit lakes need gently sloping shores a buggy can climb and shallow outlets th
 
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
 
+The underwater depth preview moves from sunlit turquoise through sapphire to dark indigo. Preserve silhouettes and visible bioluminescence at depth, and let the existing daylight cycle dim the scattered light. Owner direction, 5 December 2026, issue #354.
+
 The low-sun shadow preview fades terrain shadows near the horizon and raises the
 shadow caster above grazing slopes. The visible disc, atmospheric scattering and
 direct lighting follow the astronomical sun (owner decision, 5 December 2026, #353).

@@ -28,6 +28,7 @@ import {
   fract, renderGroup, screenCoordinate, select, sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
+import { waterDepthZones } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
 import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
@@ -377,7 +378,7 @@ export class Underwater {
     liquidDaylight.value = this.settings.daylight
     const nearSea = lensNearSeaNow()
     const needsWaterLook = !(kind === 'lava' && (wet || split)) && (wet || wash > 0 || nearSea || this.blend.value > 0)
-    const look = needsWaterLook ? underwaterLook(Math.max(0, Number.isFinite(depth) ? depth : 0), this.settings, this.lookOut) : this.lookOut
+    const look = needsWaterLook ? underwaterLook(mDepth, this.settings, this.lookOut, waterDepthZones.value) : this.lookOut
     // At a lava surface the pixels below the line see lava even while the lens centre is above it.
     if (kind === 'lava' && (wet || split)) {
       this.lava.value = 1
