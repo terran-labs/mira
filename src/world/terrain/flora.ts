@@ -3,7 +3,9 @@
  * The machinery that draws them round the camera is in `groundcover.ts`.
  *
  *  - alpine:   clumped meadow grass, seed-head grasses, daisies, low cushion flowers,
- *              lupins and half-buried stones, in whites, butter yellows, violets and blues
+ *              lupins and half-buried stones, in whites, butter yellows, violets and blues.
+ *              With terrain.wildflowers (issue 313): daisy tufts, buttercups, nodding
+ *              bellflowers, umbels and speedwell spires, gathered into pockets and bouquets
  *  - desert:   clumps of dry golden grass, foxtail seed heads, dusty succulent rosettes,
  *              a few sunset-coloured blooms and pebbles
  *  - volcanic: dark blades with ember tips, alien anemones and tube clumps in one ember,
@@ -11,6 +13,7 @@
  *  - obsidian: the volcanic plants in magenta, violet and ember red on black glass
  *  - badlands: the desert's plants on red clay
  *  - archipelago: short lush turf, sea oats along the shore, tropical blooms in drifts
+ *              (with terrain.wildflowers: frangipani, hibiscus, ixora and shore bells)
  *  - swamp:    olive sedge, reed beds along the water, glowcaps lit from beneath
  *  - ice and moon: bare
  *
@@ -21,7 +24,7 @@
  * To add a planet, add a `Flora` to FLORA under its look (terrain.look). Layers are plain
  * data: a shape, a grid and a `grow` rule that reads the ground at a cell.
  */
-import { fireflyGlades } from '../../../shared/previewParams'
+import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 
 // ---------------------------------------------------------------------------------------
@@ -50,6 +53,11 @@ export interface Ground {
   outZ: number
   /** Height of the tree line on this world: alpine meadows thin out toward it. */
   treeLine: number
+  /**
+   * 0..1 noise some eighteen metres across, for pockets of flowers with open grass between them.
+   * Worked out only for layers that ask for it (LayerSpec.pockets); 0 for the rest.
+   */
+  pocket: number
 }
 
 export interface Plant {
@@ -61,6 +69,14 @@ export interface Plant {
   /** Lean of the whole plant, metres sideways per metre up. */
   lx: number
   lz: number
+  /** Which of the layer's shapes grows here (LayerSpec.shapes). 0 where the layer has one. */
+  shape: number
+}
+
+/** One plant shape, with the cheaper one drawn in its place in the distance where it has one. */
+export interface PlantShape {
+  geometry: THREE.BufferGeometry
+  far?: THREE.BufferGeometry
 }
 
 export interface LayerSpec {
@@ -83,6 +99,16 @@ export interface LayerSpec {
   grow(c: Ground, h: number, out: Plant): void
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
+  /**
+   * Several kinds of plant on one grid: `grow` picks one per cell by setting `Plant.shape`.
+   * One pass over the ground plants them all, where a layer each would walk it once per kind.
+   * `geometry` and `far` are the first of them.
+   */
+  shapes?: PlantShape[]
+  /** With `shapes`: the most of the layer's cells any one shape may fill, 0..1. Sizes its instance buffers. */
+  share?: number
+  /** `grow` reads `Ground.pocket`. */
+  pockets?: boolean
 }
 
 export interface Flora {
@@ -292,24 +318,250 @@ function stem(b: Builder, pts: number[][], w0: number, w1: number, c0: THREE.Col
  * A flower head: a ring of petals cupped upward around a centre. Petals take the plant's
  * colour, paler at the tips; the centre keeps its own.
  */
-function flowerHead(b: Builder, hx: number, hy: number, hz: number, petals: number, radius: number, centre: THREE.Color, sway = 1): void {
+function flowerHead(b: Builder, hx: number, hy: number, hz: number, petals: number, radius: number, centre: THREE.Color, sway = 1, o: HeadShape = {}): void {
+  const { cup = 1, fill = 0.78, broad = 0.45, tx = 0, tz = 0 } = o
   const deep = C(0xb8b8b8), pale = C(0xffffff)
+  // A point of the head, `dy` above its middle; the whole head tips by (tx, tz) per metre out.
+  const at = (dx: number, dy: number, dz: number) => [hx + dx, hy + dy + dx * tx + dz * tz, hz + dz]
   for (let i = 0; i < petals; i++) {
-    const a0 = (i / petals) * Math.PI * 2, a1 = ((i + 0.78) / petals) * Math.PI * 2, am = (a0 + a1) / 2
+    const a0 = (i / petals) * Math.PI * 2, a1 = ((i + fill) / petals) * Math.PI * 2, am = (a0 + a1) / 2
     const r = radius * (0.85 + 0.3 * r01(i, 41))
-    const lift = 0.04 + 0.03 * r01(i, 59)
-    const p0 = [hx, hy, hz]
-    const p1 = [hx + Math.cos(a0) * r * 0.45, hy + lift * 0.4, hz + Math.sin(a0) * r * 0.45]
-    const pm = [hx + Math.cos(am) * r, hy + lift, hz + Math.sin(am) * r]
-    const p2 = [hx + Math.cos(a1) * r * 0.45, hy + lift * 0.4, hz + Math.sin(a1) * r * 0.45]
+    const lift = (0.04 + 0.03 * r01(i, 59)) * cup
+    const p0 = at(0, 0, 0)
+    const p1 = at(Math.cos(a0) * r * broad, lift * 0.4, Math.sin(a0) * r * broad)
+    const pm = at(Math.cos(am) * r, lift, Math.sin(am) * r)
+    const p2 = at(Math.cos(a1) * r * broad, lift * 0.4, Math.sin(a1) * r * broad)
     b.tri(p0, p1, pm, [deep, pale, pale], [sway, sway, sway], 1)
     b.tri(p0, pm, p2, [deep, pale, pale], [sway, sway, sway], 1)
   }
   for (let i = 0; i < 5; i++) {
     const a0 = (i / 5) * Math.PI * 2, a1 = ((i + 1) / 5) * Math.PI * 2, rr = radius * 0.28
-    b.tri([hx, hy + 0.03, hz], [hx + Math.cos(a0) * rr, hy + 0.018, hz + Math.sin(a0) * rr], [hx + Math.cos(a1) * rr, hy + 0.018, hz + Math.sin(a1) * rr],
+    b.tri(at(0, 0.03, 0), at(Math.cos(a0) * rr, 0.018, Math.sin(a0) * rr), at(Math.cos(a1) * rr, 0.018, Math.sin(a1) * rr),
       [centre, centre, centre], [sway, sway, sway])
   }
+}
+
+/** How a flower head is shaped: `cup` raises the petals, `fill` and `broad` widen them, (tx, tz) tips the head. */
+interface HeadShape { cup?: number; fill?: number; broad?: number; tx?: number; tz?: number }
+
+/**
+ * One bloom of a many-flowered plant for the distance: three broad raised petals and a dot of
+ * its centre, four triangles. Raised, so it keeps some height seen from low across a meadow.
+ */
+function farBloom(b: Builder, hx: number, hy: number, hz: number, radius: number, lift: number, centre: THREE.Color, sway: number): void {
+  const deep = C(0xb8b8b8), pale = C(0xffffff)
+  for (let i = 0; i < 3; i++) {
+    const a0 = (i / 3) * Math.PI * 2 + 0.4, a1 = a0 + 1.9
+    b.tri([hx, hy, hz], [hx + Math.cos(a0) * radius, hy + lift, hz + Math.sin(a0) * radius], [hx + Math.cos(a1) * radius, hy + lift, hz + Math.sin(a1) * radius],
+      [deep, pale, pale], [sway, sway, sway], 1)
+  }
+  const rr = radius * 0.34
+  b.tri([hx - rr, hy + 0.03, hz - rr * 0.6], [hx + rr, hy + 0.03, hz - rr * 0.6], [hx, hy + 0.03, hz + rr], [centre, centre, centre], [sway, sway, sway])
+}
+
+/** Where each bloom of a tuft stands: its bearing, how far it reaches out and how tall it is (shares of the plant's height), and its head's size. */
+const TUFT = [[0.3, 0.34, 1, 1], [2.2, 0.52, 0.74, 0.86], [3.7, 0.2, 0.89, 0.93], [5.1, 0.5, 0.56, 0.78], [1.2, 0.62, 0.45, 0.7]]
+
+/**
+ * A tuft of flowers from one root: up to five blooms of different heights on stems that bow
+ * outward unevenly, each head tipped a little away from the middle, with a closed bud and a few
+ * leaves at the foot. With flat narrow petals it is a clump of daisies; cupped and broad
+ * (`head`), buttercups, frangipani or hibiscus. `turn` swings the whole arrangement, so two
+ * kinds built from this do not share a silhouette.
+ */
+export function flowerTuft(height: number, blooms: number, petals: number, radius: number, stemCol: number, centre: number, far = false,
+  o: { head?: HeadShape; turn?: number } = {}): THREE.BufferGeometry {
+  const b = new Builder(0.12)
+  const cs = C(stemCol), cc = C(centre)
+  const { head = {}, turn = 0 } = o
+  const cup = head.cup ?? 1
+  for (let i = 0; i < Math.min(blooms, TUFT.length); i++) {
+    const [bearing, reach, tall, size] = TUFT[i]
+    const a = bearing + turn
+    const ox = Math.cos(a), oz = Math.sin(a)
+    // The tallest bloom reaches the plant's height whatever the cup of its petals.
+    const h = height * tall
+    const top = [ox * reach * height, h, oz * reach * height]
+    const foot = [ox * 0.015, 0, oz * 0.015]
+    if (far) {
+      ribbon(b, foot, top, 0.012, 0.008, cs, cs, 0, tall)
+      farBloom(b, top[0], top[1], top[2], radius * size, 0.066 * cup, cc, tall)
+      continue
+    }
+    // Upright from the root, bowing out toward the head.
+    stem(b, [foot, [ox * reach * height * 0.3, h * 0.55, oz * reach * height * 0.3], top], 0.009, 0.006, cs, cs, { s1: tall })
+    flowerHead(b, top[0], top[1], top[2], petals, radius * size, cc, tall, { ...head, tx: -ox * 0.35, tz: -oz * 0.35 })
+  }
+  if (far) return b.build()
+  // A bud still closed, low on its own short stem.
+  const ba = 4.4 + turn, bh = height * 0.5
+  const bud = [Math.cos(ba) * height * 0.3, bh, Math.sin(ba) * height * 0.3]
+  stem(b, [[0, 0, 0], bud], 0.007, 0.005, cs, cs, { s1: 0.5 })
+  const pale = C(0xe0e0e0)
+  for (const [wx, wz] of [[1, 0], [0, 1]]) {
+    const w = radius * 0.24
+    b.tri([bud[0] - wx * w, bud[1], bud[2] - wz * w], [bud[0] + wx * w, bud[1], bud[2] + wz * w], [bud[0], bud[1] + radius * 0.75, bud[2]], [cs, cs, pale], [0.5, 0.5, 0.55], 0.7)
+  }
+  for (let k = 0; k < 3; k++) {
+    const la = k * 2.2 + 0.9 + turn
+    ribbon(b, [0, 0, 0], [Math.cos(la) * 0.1, 0.06 + 0.02 * k, Math.sin(la) * 0.1], 0.022, 0.004, cs, cs, 0, 0.3)
+  }
+  return b.build()
+}
+
+/**
+ * A bellflower: two slender stems that arch over and nod at the tip, hung with bells that
+ * open downward, the largest lowest. The bells take the plant's colour, deepest at the crown
+ * and palest at the flared lip.
+ */
+export function bellflower(height: number, stemCol: number, far = false): THREE.BufferGeometry {
+  const b = new Builder(0.12)
+  const cs = C(stemCol), deep = C(0xa8a8a8), pale = C(0xffffff)
+  // Bearing, share of the plant's height, and how many bells it carries.
+  for (const [a, tall, bells] of [[0.4, 1, 3], [3.1, 0.76, 2]]) {
+    const ox = Math.cos(a), oz = Math.sin(a), h = height * tall
+    const p0 = [ox * 0.01, 0, oz * 0.01]
+    const p1 = [ox * h * 0.1, h * 0.6, oz * h * 0.1]
+    const p2 = [ox * h * 0.3, h, oz * h * 0.3]
+    const p3 = [ox * h * 0.5, h * 0.92, oz * h * 0.5]
+    if (far) ribbon(b, p0, p2, 0.012, 0.007, cs, cs, 0, tall)
+    else {
+      stem(b, [p0, p1, p2], 0.009, 0.005, cs, cs, { s1: tall })
+      ribbon(b, p2, p3, 0.005, 0.003, cs, cs, tall, tall)
+    }
+    for (let k = 0; k < bells; k++) {
+      // From the nodding tip back down the arch, alternating sides.
+      const from = k === 0 ? p3 : k === 1 ? p2 : [p1[0] + (p2[0] - p1[0]) * 0.6, p1[1] + (p2[1] - p1[1]) * 0.6, p1[2] + (p2[2] - p1[2]) * 0.6]
+      const side = k % 2 ? 1 : -1, sx = -oz * side, sz = ox * side
+      const crown = [from[0] + sx * 0.018, from[1] - 0.008, from[2] + sz * 0.018]
+      const size = 0.072 * (1 + 0.14 * k) * (height / 0.36)
+      const len = size * 1.25, R = size * 0.56
+      const sw = tall * (from[1] / h)
+      // The mouth hangs below the crown, swung a little out from the stem.
+      const m = [crown[0] + (ox * 0.3 + sx * 0.5) * len * 0.45, crown[1] - len, crown[2] + (oz * 0.3 + sz * 0.5) * len * 0.45]
+      if (far) {
+        // Two triangles crossed: a hanging wedge of colour from any side.
+        b.tri(crown, [m[0] - ox * R * 1.3, m[1], m[2] - oz * R * 1.3], [m[0] + ox * R * 1.3, m[1], m[2] + oz * R * 1.3], [deep, pale, pale], [sw, sw, sw], 1)
+        b.tri(crown, [m[0] - sx * R * 1.3, m[1], m[2] - sz * R * 1.3], [m[0] + sx * R * 1.3, m[1], m[2] + sz * R * 1.3], [deep, pale, pale], [sw, sw, sw], 1)
+        continue
+      }
+      const N = 5
+      for (let i = 0; i < N; i++) {
+        const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2, am = (a0 + a1) / 2
+        const q0 = [m[0] + Math.cos(a0) * R, m[1], m[2] + Math.sin(a0) * R], q1 = [m[0] + Math.cos(a1) * R, m[1], m[2] + Math.sin(a1) * R]
+        // The bell's wall, then a lobe of the lip flaring out and up from it.
+        b.tri(crown, q0, q1, [deep, pale, pale], [sw, sw, sw], 1)
+        b.tri(q0, [m[0] + Math.cos(am) * R * 1.6, m[1] + R * 0.35, m[2] + Math.sin(am) * R * 1.6], q1, [pale, pale, pale], [sw, sw, sw], 1)
+      }
+    }
+  }
+  if (far) return b.build()
+  // Narrow leaves at the foot.
+  for (let k = 0; k < 3; k++) {
+    const la = k * 2.1 + 1.6
+    ribbon(b, [0, 0, 0], [Math.cos(la) * 0.09, 0.09 + 0.02 * k, Math.sin(la) * 0.09], 0.012, 0.003, cs, cs, 0, 0.3)
+  }
+  return b.build()
+}
+
+/**
+ * An umbel: one stem that divides into a fan of fine rays, each ending in a pair of tiny
+ * star florets, the whole head a shallow dome, like yarrow or cow parsley. Airy: the rays
+ * show between the florets. The florets take the plant's colour.
+ */
+export function umbel(height: number, rays: number, stemCol: number, far = false, spread = 0.3): THREE.BufferGeometry {
+  const b = new Builder(0.12)
+  const cs = C(stemCol), pale = C(0xffffff), deep = C(0xc4c4c4)
+  // Where the rays part from the stem.
+  const fork = [0.03, height * 0.66, 0.015]
+  const R = spread * height
+  if (far) {
+    ribbon(b, [0, 0, 0], fork, 0.012, 0.008, cs, cs, 0, 0.66)
+    // The fan of rays as two crossed wedges, green, widening to the head.
+    for (const [wx, wz] of [[1, 0], [0, 1]]) {
+      b.tri(fork, [fork[0] - wx * R * 0.8, height * 0.95, fork[2] - wz * R * 0.8], [fork[0] + wx * R * 0.8, height * 0.95, fork[2] + wz * R * 0.8], [cs, cs, cs], [0.66, 1, 1])
+    }
+  } else {
+    stem(b, [[0, 0, 0], [0.015, height * 0.38, 0.01], fork], 0.01, 0.006, cs, cs, { s1: 0.66 })
+    // Two feathered leaves low on the stem.
+    for (let k = 0; k < 2; k++) {
+      const la = k * 2.6 + 0.7
+      ribbon(b, [0.008, height * 0.14, 0.005], [Math.cos(la) * 0.13, height * 0.3, Math.sin(la) * 0.13], 0.026, 0.005, cs, cs, 0.1, 0.3)
+    }
+  }
+  for (let i = 0; i < rays; i++) {
+    // Spread evenly over the dome, the first ray at its crown.
+    const a = i * 2.4 + 0.5, t = Math.sqrt((i + 0.35) / rays)
+    const x = fork[0] + Math.cos(a) * R * t, z = fork[2] + Math.sin(a) * R * t
+    const y = height * (1 - 0.14 * t * t) - 0.006 * r01(i, 31)
+    if (far) {
+      const s = 0.07 * (height / 0.42)
+      b.tri([x - s, y - 0.012, z - s * 0.5], [x + s, y - 0.012, z - s * 0.5], [x, y, z + s], [pale, pale, deep], [1, 1, 1], 1)
+      continue
+    }
+    ribbon(b, fork, [x, y - 0.012, z], 0.004, 0.003, cs, cs, 0.66, 1)
+    // Two florets to a ray, each two petals crossed into a small star.
+    for (let f = 0; f < 2; f++) {
+      const fx = x + (f ? Math.cos(a + 1.3) * 0.032 : 0), fz = z + (f ? Math.sin(a + 1.3) * 0.032 : 0)
+      const fy = y - (f ? 0.008 : 0.006)
+      const s = (f ? 0.036 : 0.048) * (height / 0.42)
+      for (let q = 0; q < 2; q++) {
+        const w = q * Math.PI / 2 + i
+        const ux = Math.cos(w) * s, uz = Math.sin(w) * s, vx = -uz * 0.4, vz = ux * 0.4
+        b.tri([fx - ux, fy, fz - uz], [fx + vx, fy + 0.006, fz + vz], [fx + ux, fy, fz + uz], [pale, deep, pale], [1, 1, 1], 1)
+        b.tri([fx - ux, fy, fz - uz], [fx + ux, fy, fz + uz], [fx - vx, fy + 0.006, fz - vz], [pale, pale, deep], [1, 1, 1], 1)
+      }
+    }
+  }
+  return b.build()
+}
+
+/**
+ * A slender flowering spire, like speedwell: a wand that leans and nods at its tip, set with
+ * small blossoms spiralling up it, over a few lance leaves. Half the height of a lupin and a
+ * quarter of its weight. The blossoms take the plant's colour, palest at the tip.
+ */
+export function spire(height: number, blossoms: number, stemCol: number, far = false): THREE.BufferGeometry {
+  const b = new Builder(0.1)
+  const green = C(stemCol), white = C(0xffffff), mid = C(0xc0c0c0)
+  const H = height
+  const bend = [0.035, H * 0.55, 0.01], tip = [0.11, H, 0.03]
+  // The wand's middle at height y.
+  const along = (y: number) => {
+    const t = y < bend[1] ? y / bend[1] : 1 + (y - bend[1]) / (H - bend[1])
+    return t < 1 ? [bend[0] * t, bend[2] * t] : [bend[0] + (tip[0] - bend[0]) * (t - 1), bend[2] + (tip[2] - bend[2]) * (t - 1)]
+  }
+  if (far) {
+    ribbon(b, [0, 0, 0], bend, 0.012, 0.008, green, green, 0, 0.55)
+    // The flowering length as two crossed tapering blades of colour.
+    const y0 = H * 0.42, [x0, z0] = along(y0), w = 0.046 * (H / 0.5)
+    b.tri([x0 - w, y0, z0], [x0 + w, y0, z0], tip, [mid, mid, white], [0.5, 0.5, 1], 1)
+    b.tri([x0, y0, z0 - w], [x0, y0, z0 + w], tip, [mid, mid, white], [0.5, 0.5, 1], 1)
+    return b.build()
+  }
+  stem(b, [[0, 0, 0], bend, tip], 0.01, 0.004, green, green)
+  for (let k = 0; k < 4; k++) {
+    const a = (k / 4) * Math.PI * 2 + 0.6
+    ribbon(b, [0, 0.03, 0], [Math.cos(a) * 0.12, 0.1 + 0.02 * (k % 2), Math.sin(a) * 0.12], 0.014, 0.003, green, green, 0, 0.25)
+  }
+  for (let k = 0; k < blossoms; k++) {
+    const t = k / (blossoms - 1)
+    const y = H * (0.4 + 0.58 * t)
+    const a = k * 2.4
+    const size = 0.075 * (H / 0.5) * (1 - 0.55 * t)
+    const [cx, cz] = along(y)
+    const ox = Math.cos(a), oz = Math.sin(a)
+    const col = t > 0.7 ? white : mid
+    const sw = 0.45 + 0.55 * t
+    b.tri([cx, y + size * 0.55, cz], [cx + ox * size - oz * size * 0.55, y - size * 0.15, cz + oz * size + ox * size * 0.55],
+      [cx + ox * size + oz * size * 0.55, y - size * 0.15, cz + oz * size - ox * size * 0.55], [mid, col, col], [sw, sw, sw], 1)
+  }
+  return b.build()
+}
+
+/** A shape with its cheaper one for the distance, from a builder that makes either. */
+function withFar(make: (far: boolean) => THREE.BufferGeometry): PlantShape {
+  return { geometry: make(false), far: make(true) }
 }
 
 /** The flower head for the distance: four broad petals and a centre, six triangles for the full head's 23 or so. */
@@ -682,6 +934,151 @@ function clumped(c: Ground, h: number, out: Plant, gap: number): number {
   return (0.7 + 0.6 * c.clump) * (1 - 0.35 * smooth(0, gap, c.clumpD))
 }
 
+/** One kind of wildflower in a meadow: its shape, the colours it comes in, and how well it likes a spot. */
+export interface FlowerKind {
+  name: string
+  shape: PlantShape
+  palette: number[]
+  /** How strongly this kind competes for a cell, given the ground there. */
+  weight(c: Ground): number
+}
+
+/**
+ * Wildflowers, several kinds on one grid (issue 313). The owner on 5 December 2026: "the
+ * flowers are much too regular. If you are going to have flowers, you should have multiple
+ * varieties of flowers and vary them more."
+ *
+ * Where they grow is three scales of gathering multiplied together, so nothing is evenly
+ * peppered:
+ *  - meadows: some stretches of a world are flowery and some are nearly plain grass (`patch`);
+ *  - pockets: within a flowery stretch, flowers stand in pockets several metres across with
+ *    open grass between them (`pocket`);
+ *  - bouquets: within a pocket they gather round about seven grass clumps in ten, thickest at the
+ *    clump's heart, a few metres across (`clumpD`).
+ * A rare stray stands alone in the open grass.
+ *
+ * Which kind grows: every kind competes by its `weight` for the ground, and one kind leads
+ * each contour band of the patch noise, so neighbouring drifts are led by different flowers.
+ * A bouquet is one kind and close to one colour; about one plant in six is a stray of any
+ * kind and colour. Each plant has its own height, lean and brightness.
+ *
+ * `thin` scales the whole layer at this cell, 0..1 (the tree line, the salt shore).
+ */
+export function growWildflowers(c: Ground, h: number, out: Plant, kinds: readonly FlowerKind[], thin: number): void {
+  if (!(thin > 0)) return
+  const meadow = 0.45 + 0.55 * smooth(0.3, 0.55, c.patch)
+  const pocket = smooth(0.49, 0.57, c.pocket)
+  // A second hash of the clump, apart from the one the grass takes its height from.
+  const k2 = (c.clump * 13.37) % 1
+  const bouquet = k2 < 0.7 ? smooth(2.6, 0.6, c.clumpD) : 0.2
+  if (unit(h, 22) > thin * (0.006 + 0.95 * meadow * pocket * bouquet)) return
+  const band = Math.floor(c.patch * 14)
+  const lead = (band * 7 + 3) % kinds.length
+  let total = 0
+  for (let i = 0; i < kinds.length; i++) total += kinds[i].weight(c) * (i === lead ? 3.5 : 1)
+  const stray = unit(h, 4) < 0.17
+  let u = (stray ? unit(h, 14) : (c.clump * 5.71 + 0.31) % 1) * total
+  let pick = kinds.length - 1
+  for (let i = 0; i < kinds.length; i++) {
+    u -= kinds[i].weight(c) * (i === lead ? 3.5 : 1)
+    if (u <= 0) { pick = i; break }
+  }
+  out.shape = pick
+  // Height: each plant its own, taller in the bouquets of tall clumps.
+  out.scale = (0.7 + 0.85 * unit(h, 2)) * (0.85 + 0.3 * c.clump)
+  // Lean: every plant its own way, and outward from the clump it grows round, toward the light.
+  const a = unit(h, 8) * Math.PI * 2, m = 0.04 + 0.2 * unit(h, 17)
+  const outward = 0.14 * smooth(0.3, 1.6, c.clumpD)
+  out.lx = Math.cos(a) * m + c.outX * outward
+  out.lz = Math.sin(a) * m + c.outZ * outward
+  const palette = kinds[pick].palette
+  const shade = stray ? (h >>> 6) % palette.length : (band * 3 + Math.floor(((c.clump * 29.3) % 1) * 2.2)) % palette.length
+  setTint(out, palette[shade], 0.22, h)
+}
+
+/** A layer of wildflowers on the flowers' grid. `thin` is the layer's share at a cell, 0..1. */
+function wildflowerLayer(kinds: FlowerKind[], thin: (c: Ground) => number): LayerSpec {
+  const shapes = kinds.map((k) => k.shape)
+  return {
+    // No kind fills more than three cells in ten of the grid: a pocket is a share of the
+    // ground and every kind a share of the pocket (tests/world/wildflowers.test.ts).
+    n: 80, spacing: 1.6, geometry: shapes[0].geometry, far: shapes[0].far, shapes, share: 0.3, pockets: true,
+    grow(c, h, out) { growWildflowers(c, h, out, kinds, thin(c)) },
+  }
+}
+
+/** The wildflowers of a world by its look, for tests and reports; none where the look has no meadow. */
+export function wildflowerKinds(look: number, treeLine = 100): FlowerKind[] {
+  return look === 2 ? alpineWildflowers(treeLine) : look === 3 ? isleWildflowers() : []
+}
+
+/** Alpine meadow flowers: whites and butter yellows, violets, blues and a little pink. */
+function alpineWildflowers(treeLine: number): FlowerKind[] {
+  const stemCol = 0x3a6a26
+  return [
+    {
+      // Daisies, commonest on the short dry turf.
+      name: 'daisy tuft', shape: withFar((far) => flowerTuft(0.46, 4, 9, 0.13, stemCol, 0xf0b828, far)),
+      palette: [0xffffff, 0xfff4dc, 0xffffff, 0xf2a6c8, 0xc9a2e8],
+      weight: (c) => 0.9 + 0.6 * (1 - c.region),
+    },
+    {
+      // Buttercups: small glossy cups, where the grass is lush and by the water.
+      name: 'buttercup', shape: withFar((far) => flowerTuft(0.36, 3, 5, 0.09, stemCol, 0xe89a10, far, { head: { cup: 2.1, fill: 1.04, broad: 0.62 }, turn: 1.7 })),
+      palette: [0xffd21e, 0xffb81e, 0xfff06a, 0xff8a3a],
+      weight: (c) => 0.35 + 1.4 * Math.max(c.flow, smooth(0.5, 0.75, c.region)),
+    },
+    {
+      // Bellflowers, more of them toward the heights.
+      name: 'bellflower', shape: withFar((far) => bellflower(0.44, 0x35662a, far)),
+      palette: [0x5a6cf0, 0x7a52e0, 0x9a8cf8, 0x3a8ae0, 0xe8e4ff],
+      weight: (c) => 0.3 + 1.6 * smooth(treeLine * 0.3, treeLine * 0.8, c.y) + 0.5 * smooth(0.55, 0.3, c.patch),
+    },
+    {
+      // Umbels standing in the taller grass.
+      name: 'umbel', shape: withFar((far) => umbel(0.5, 7, 0x4a7430, far)),
+      palette: [0xffffff, 0xfff4dc, 0xf6c6dc, 0xf4e27a],
+      weight: (c) => 0.4 + 1.2 * smooth(0.4, 0.7, c.region) * smooth(0.35, 0.6, c.patch),
+    },
+    {
+      // Speedwell spires in the richest patches.
+      name: 'speedwell', shape: withFar((far) => spire(0.54, 12, 0x35662a, far)),
+      palette: [0x4a5cf0, 0x9a3ad0, 0xd8409a, 0x3a9ae8, 0xf06a9a],
+      weight: (c) => 0.3 + 1.3 * smooth(0.55, 0.8, c.patch),
+    },
+  ]
+}
+
+/** Island flowers: frangipani, hibiscus, ixora and shore bells, in coral, white, gold and pink. */
+function isleWildflowers(): FlowerKind[] {
+  const stemCol = 0x2e6a1c
+  return [
+    {
+      name: 'frangipani', shape: withFar((far) => flowerTuft(0.36, 3, 5, 0.12, stemCol, 0xffd23a, far, { head: { cup: 1.3, fill: 1, broad: 0.62 }, turn: 1.1 })),
+      palette: [0xffffff, 0xfff0a0, 0xffffff, 0xff9ab0],
+      weight: () => 1,
+    },
+    {
+      // Hibiscus: two big deep cups, inland where the turf is lush.
+      name: 'hibiscus', shape: withFar((far) => flowerTuft(0.4, 2, 5, 0.15, stemCol, 0xffe27a, far, { head: { cup: 2.3, fill: 1.08, broad: 0.7 }, turn: 2.6 })),
+      palette: [0xff5a4a, 0xff3a7a, 0xffb02a, 0xff7a5a],
+      weight: (c) => 0.5 + 1.2 * smooth(0.4, 0.7, c.region),
+    },
+    {
+      // Ixora: tight domes of small stars.
+      name: 'ixora', shape: withFar((far) => umbel(0.38, 7, stemCol, far, 0.34)),
+      palette: [0xff4a3a, 0xffd23a, 0xffffff, 0xff7a2a],
+      weight: (c) => 0.5 + smooth(0.5, 0.75, c.patch),
+    },
+    {
+      // Shore bells, toward the sea.
+      name: 'shore bell', shape: withFar((far) => bellflower(0.36, stemCol, far)),
+      palette: [0xb060e0, 0xff8ad0, 0xffffff, 0x8a7af0],
+      weight: (c) => 0.4 + 1.2 * c.flow,
+    },
+  ]
+}
+
 // One hue family per world, drawn from its ground.
 // Alpine: whites, butter yellow and violet from the meadow's own painted drifts, and blue.
 const ALPINE_DAISIES = [0xffffff, 0xfff4dc, 0xffd23a, 0xb06ad0, 0xffffff]
@@ -695,6 +1092,8 @@ const EMBERS = [0xf05a14, 0xc41c12, 0xb8185c, 0xe03a16, 0x9c1048]
 const CYAN = 0x26e8ff
 
 function alpineLayers(treeLine: number): LayerSpec[] {
+  // The wildflower preview (issue 313): several kinds in pockets in place of the one daisy.
+  const wild = wildflowers.value > 0
   return [
     {
       // Meadow grass in clumps: tall and lush in some regions, short turf in others, with
@@ -726,7 +1125,7 @@ function alpineLayers(treeLine: number): LayerSpec[] {
         setTint(out, unit(h, 4) < 0.5 ? 0xe8dcb0 : 0xc8a078, 0.15, h)
       },
     },
-    {
+    wild ? wildflowerLayer(alpineWildflowers(treeLine), (c) => (c.y > treeLine ? 0 : 1 - 0.8 * smooth(treeLine * 0.7, treeLine, c.y))) : {
       // Daisies in drifts, each drift mostly one colour.
       n: 80, spacing: 1.6, ...daisies(0.42, 9, 0.11, 0x3a6a26, 0xf0b828),
       grow(c, h, out) {
@@ -741,13 +1140,15 @@ function alpineLayers(treeLine: number): LayerSpec[] {
     },
     {
       // Cushion flowers, low and tight, where the grass thins: up toward the tree line.
-      n: 56, spacing: 1.6, geometry: cushion(),
+      n: 56, spacing: 1.6, geometry: cushion(), pockets: wild,
       grow(c, h, out) {
         if (c.y > treeLine * 1.15) return
         const high = smooth(treeLine * 0.45, treeLine * 0.95, c.y)
-        if (unit(h, 22) > 0.03 + 0.35 * high * smooth(0.35, 0.6, c.patch)) return
+        // With the wildflowers, low mounds also ring the meadow's flower pockets, at their rims.
+        const rim = wild ? 0.3 * smooth(0.44, 0.5, c.pocket) * smooth(0.6, 0.52, c.pocket) * smooth(0.3, 0.55, c.patch) : 0
+        if (unit(h, 22) > 0.03 + 0.35 * high * smooth(0.35, 0.6, c.patch) + rim) return
         out.scale = 0.8 + 0.9 * unit(h, 2)
-        setTint(out, ALPINE_CUSHIONS[Math.floor(c.region * 7 + unit(h, 6) * 1.5) % ALPINE_CUSHIONS.length], 0.1, h)
+        setTint(out, ALPINE_CUSHIONS[Math.floor(c.region * 7 + unit(h, 6) * 1.5) % ALPINE_CUSHIONS.length], wild ? 0.2 : 0.1, h)
       },
     },
     {
@@ -756,9 +1157,22 @@ function alpineLayers(treeLine: number): LayerSpec[] {
       grow(c, h, out) {
         if (c.y > treeLine * 0.8) return
         const stand = Math.max(smooth(0.5, 0.75, c.region) * smooth(0.25, 0.5, c.patch), 0.8 * c.flow)
-        if (unit(h, 22) > 0.8 * stand) return
-        out.scale = 0.9 + 0.8 * unit(h, 2)
-        setTint(out, LUPINS[(Math.floor(c.region * 11) + ((h >>> 6) % 2)) % LUPINS.length], 0.12, h)
+        if (!wild) {
+          if (unit(h, 22) > 0.8 * stand) return
+          out.scale = 0.9 + 0.8 * unit(h, 2)
+          setTint(out, LUPINS[(Math.floor(c.region * 11) + ((h >>> 6) % 2)) % LUPINS.length], 0.12, h)
+          return
+        }
+        // With the wildflowers: stands gather round some grass clumps and leave others bare,
+        // every spike leans its own way, and a stand shares a colour with the odd stranger.
+        const gathered = (c.clump * 7.77) % 1 < 0.6 ? 1 : 0.12
+        if (unit(h, 22) > 0.95 * stand * gathered) return
+        out.scale = 0.7 + 1.1 * unit(h, 2)
+        const a = unit(h, 8) * Math.PI * 2, m = 0.03 + 0.14 * unit(h, 17)
+        out.lx = Math.cos(a) * m
+        out.lz = Math.sin(a) * m
+        const own = unit(h, 4) < 0.15 ? (h >>> 6) % LUPINS.length : (Math.floor(c.region * 11) + Math.floor(c.clump * 2.5)) % LUPINS.length
+        setTint(out, LUPINS[own], 0.2, h)
       },
     },
     {
@@ -912,7 +1326,7 @@ function archipelagoLayers(): LayerSpec[] {
         setTint(out, 0xf4e8c0, 0.15, h)
       },
     },
-    {
+    wildflowers.value > 0 ? wildflowerLayer(isleWildflowers(), (c) => 1 - 0.75 * smooth(0.6, 1, c.flow)) : {
       // Tropical blooms in drifts.
       n: 80, spacing: 1.6, ...daisies(0.32, 6, 0.12, 0x2e6a1c, 0xffd23a),
       grow(c, h, out) {
