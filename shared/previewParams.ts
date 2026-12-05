@@ -318,3 +318,13 @@ export const hoverStunts = defineParam<number>({
   id: 'hover.stunts', label: 'Cliff air control', group: 'Hovercraft',
   scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Lava round a vehicle (issue 335, the owner's choice of 5 December 2026). On: no glowing
+ * collar round the hull; a vehicle moving through lava parts the crust along the surface's own
+ * seams in its wake, and at rest nothing marks it. Off: the shipped collar (lava.contactGlow).
+ */
+export const lavaCrustCracks = defineParam<number>({
+  id: 'lava.crustCracks', label: 'Crust parts in a vehicle wake (no contact ring)', group: 'Lava',
+  scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
