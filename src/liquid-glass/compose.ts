@@ -71,9 +71,11 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
               .mul(clamp(radius.div(short).sub(.9).mul(10), 0, 1)))
           })
           const distance = roundDistance.add(join)
-          const d = max(distance, 0)
+          const coverage = clamp(float(.5).sub(distance.mul(pixelsPerPoint)), 0, 1)
           const under = result.rgb.toVar()
-          If(clear.not(), () => {
+          // Skip exterior hairline/halo shading on fully covered interior pixels (~90% of button area).
+          If(clear.not().and(coverage.lessThan(0.999)), () => {
+            const d = max(distance, 0)
             const luma = dot(under, vec3(.2126, .7152, .0722))
             const lightOpacity = float(.90).sub(luma.mul(.59))
             const lOver = max(luma.sub(.5), 0)
@@ -86,9 +88,8 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
             const halo = float(.014).mul(max(gradient.y.add(.2).div(1.2), 0))
               .mul(clamp(float(1).sub(d.div(14)), 0, 1))
             const opacity = mix(lightOpacity, darkOpacity, dark).mul(hair).mul(direction).mul(tuning?.edges.y ?? 1).min(1)
-            under.assign(under.mul(float(1).sub(halo)).mul(float(1).sub(opacity)))
+            under.mulAssign(float(1).sub(halo).mul(float(1).sub(opacity)))
           })
-          const coverage = clamp(float(.5).sub(distance.mul(pixelsPerPoint)), 0, 1)
           If(coverage.greaterThan(0), () => {
             const body = vec3(0).toVar()
             If(clear, () => {
