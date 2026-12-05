@@ -266,7 +266,8 @@ export function hazeCurve(material: THREE.NodeMaterial, sea = false): void {
   m.setupFog = function waterFog(builder, output) {
     const fogged = base.call(this, builder, output)
     if (!builder.fogNode) return fogged
-    const share = mix(float(WATER_HAZE.near), float(1), smoothstep(WATER_HAZE.from, WATER_HAZE.to, positionView.length()))
+    const viewDist = positionView.length()
+    const share = mix(float(WATER_HAZE.near), float(1), smoothstep(WATER_HAZE.from, WATER_HAZE.to, viewDist))
     // The medium this pixel is seen from (drawnSurface.ts): per pixel at the sea's surface.
     const inWater = mediumHere(cameraInWaterNode, 1)
     const keep = float(1).sub(share).mul(float(1).sub(inWater))
@@ -284,7 +285,7 @@ export function hazeCurve(material: THREE.NodeMaterial, sea = false): void {
     const eased = mix(hazed, plain.rgb, keep)
     // A small world's tangent can be much closer than the haze's distance scale.
     const tangent = sea ? float(1).sub(smoothstep(0, 0.18, abs(bentGrazing(positionWorld, cameraPosition))))
-      .mul(smoothstep(12, 80, positionView.length())) : float(0)
+      .mul(smoothstep(12, 80, viewDist)) : float(0)
     const horizon = mix(eased, layers.hazeColor as THREE.Node<'vec3'>, tangent)
     const above = vec4(mix(horizon, layers.bankColor as THREE.Node<'vec3'>, layers.bankFactor as THREE.Node<'float'>), plain.a)
     // Seen from under the water near its surface, the underside's haze grows with the water the
@@ -753,7 +754,16 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // the water's edge (toShore, from depth and the bed's slope, so a steep bank and a shelving
   // pool both keep it that far out), broken by noise and lapping in and out. Between it and the
   // land lies clear water over the bed.
-  const lap = sin((mode === 'river' ? time.mul(0.8) : seaFoamPhase.x).add(breakup.mul(9)))
+  // Guard lapping sin() behind shoreline depth / foam band so >95% of open ocean pixels skip it.
+  const lap = mode === 'river'
+    ? sin(time.mul(0.8).add(breakup.mul(9)))
+    : Fn(() => {
+      const l = float(0).toVar()
+      If(depth.lessThan(shoreFade.add(0.05)).or(nearShoreBand), () => {
+        l.assign(sin(seaFoamPhase.x.add(breakup.mul(9))))
+      })
+      return l
+    })()
   const stillShore = (lapping: THREE.Node<'float'>) => smoothstep(0, shoreFade.max(1e-3), depth.add(lapping.mul(0.03).mul(smoothstep(0, 0.12, depth))))
   // A river settled into still water has that water's shore: cleared over the last of its depth
   // and wearing its foam band, by the lake's own clock and noise, so the two sheets agree to the
@@ -896,7 +906,12 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const below = underside.rgb
   const window = underside.w
   const fromAbove = faceDirection.mul(0.5).add(0.5)
-  material.colorNode = mix(vec3(0), above, fromAbove)
+  // Guard above-water albedo behind faceDirection > 0 so underwater underside pixels skip lagoon/foam color math.
+  material.colorNode = Fn(() => {
+    const out = vec3(0).toVar()
+    If(faceDirection.greaterThan(0), () => { out.assign(above) })
+    return out
+  })()
   // Anisotropic grazing low-sun specular glitter column plus distant micro-facets kept alive toward the horizon.
   // Compute the narrow cross-axis alignment first so >90% of ocean pixels outside the glitter column
   // (and 100% at night) skip both 3D Simplex noises and high-exponent specular math.
@@ -939,7 +954,17 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // interface contributes here; beyond the critical angle none of the captured sky transmits.
   // The underside only exists for a camera in the water; from above it would be the far sea
   // turning away past the horizon, drawn as a flat slab in front of the sky.
-  material.opacityNode = mix(mix(float(1), underWindowOpacity, window).mul(mediumHere(cameraInWaterNode, 1)), surfaceOpacity, fromAbove)
+  // Guard opacity paths by faceDirection so above-water pixels skip mediumHere() and underwater
+  // underside pixels skip surfaceOpacity (Beer-Lambert exp, Fresnel pow5, and sightLineMeetsBed).
+  material.opacityNode = Fn(() => {
+    const out = float(0).toVar()
+    If(faceDirection.greaterThan(0), () => {
+      out.assign(surfaceOpacity)
+    }).Else(() => {
+      out.assign(mix(float(1), underWindowOpacity, window).mul(mediumHere(cameraInWaterNode, 1)))
+    })
+    return out
+  })()
   // Glassy close up; rougher with distance, where many unresolved facets share a pixel and
   // a mirror would sparkle and alias.
   // Seen from below the surface is not a sky mirror (Snell's window above is the sky): fully
@@ -949,9 +974,14 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // each wave is resolved (the Foreman, on the low-sun frames: "a scanline pattern"). The normal's
   // screen-space variance widens the highlight by exactly what one pixel spans, capped.
   const nx = dFdx(upNormal), ny = dFdy(upNormal)
-  const kernel = nx.dot(nx).add(ny.dot(ny)).mul(SPECULAR_AA_VARIANCE * 2).min(SPECULAR_AA_MAX)
-  const glassy = filteredRoughness(float(0.05).add(foam.mul(0.6)).add(abs(rx).mul(0.03)), lost.add(kernel))
-  material.roughnessNode = mix(float(1), glassy, fromAbove)
+  material.roughnessNode = Fn(() => {
+    const out = float(1).toVar()
+    If(faceDirection.greaterThan(0), () => {
+      const kernel = nx.dot(nx).add(ny.dot(ny)).mul(SPECULAR_AA_VARIANCE * 2).min(SPECULAR_AA_MAX)
+      out.assign(filteredRoughness(float(0.05).add(foam.mul(0.6)).add(abs(rx).mul(0.03)), lost.add(kernel)))
+    })
+    return out
+  })()
   // Roughness alone still lets the capture light the underside as a blurred blue sky. Under
   // water the surface outside Snell's window reflects the dark water below, so occlude nearly
   // all ambient and reflected light there and leave the top exactly as it is.

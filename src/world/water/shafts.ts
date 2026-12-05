@@ -9,23 +9,35 @@ const strength = uniform(1).setGroup(renderGroup).onRenderUpdate(() => waterShaf
 export function underwaterShafts(view: Node<'vec3'>, distance: Node<'float'>, level: Node<'float'>,
   sun: Node<'vec3'>, direct: Node<'float'>) {
   const result = float(0).toVar()
-  If(direct.mul(strength).greaterThan(0), () => {
+  const gain = direct.mul(strength)
+  If(gain.greaterThan(0.001).and(distance.greaterThan(0.05)), () => {
     const reach = distance.min(SHAFT_REACH).toVar()
     // Refract the incident ray toward the normal as it enters water.
     const horizontal = sun.xz.mul(0.75)
     const slope = horizontal.div(float(1).sub(horizontal.dot(horizontal)).sqrt()).toVar()
-    for (const fraction of [0.1, 0.3, 0.5, 0.7, 0.9]) {
-      const at = cameraPosition.add(view.mul(reach.mul(fraction)))
+    const t1 = time.mul(0.13)
+    const t2 = time.mul(0.17)
+    const stepVec = view.mul(reach.mul(0.2))
+    const at = cameraPosition.add(view.mul(reach.mul(0.1))).toVar()
+    // Exact identity: exp(-0.045 * max(d, 0)) === min(1, exp(-0.045 * d)); stepping rawAtt
+    // geometrically replaces 5 exp() calls per underwater pixel with 2 exp() + 4 multiplies.
+    const rawAtt = exp(level.sub(at.y).mul(-0.045)).toVar()
+    const attStep = exp(stepVec.y.mul(0.045))
+    for (let i = 0; i < 5; i++) {
       const depth = level.sub(at.y).max(0)
-      const uv = at.xz.add(slope.mul(depth)).toVar()
-      const phase = uv.dot(vec2(0.31, 0.21)).add(time.mul(0.13))
-      const ripple = sin(uv.dot(vec2(-0.16, 0.39)).sub(time.mul(0.17)))
+      const uv = at.xz.add(slope.mul(depth))
+      const phase = uv.dot(vec2(0.31, 0.21)).add(t1)
+      const ripple = sin(uv.dot(vec2(-0.16, 0.39)).sub(t2))
       const broad = sin(phase.add(ripple)).mul(0.5).add(0.5)
       const fine = sin(phase.mul(2.7).sub(ripple)).mul(0.22).add(0.78)
-      result.addAssign(broad.mul(broad).mul(fine).mul(exp(depth.mul(-0.045))).mul(0.2))
+      result.addAssign(broad.mul(broad).mul(fine).mul(rawAtt.min(1)).mul(0.2))
+      if (i < 4) {
+        at.addAssign(stepVec)
+        rawAtt.mulAssign(attStep)
+      }
     }
     const path = float(1).sub(exp(reach.mul(-0.09)))
-    result.mulAssign(path.mul(direct).mul(strength).mul(view.dot(sun).mul(0.25).add(0.65)))
+    result.mulAssign(path.mul(gain).mul(view.dot(sun).mul(0.25).add(0.65)))
   })
   return result
 }
