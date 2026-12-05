@@ -38,7 +38,7 @@
  * and the quality level sets it (core/quality.ts PRESET_TABLE).
  */
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, clamp, dot, float, max, normalize, positionGeometry, smoothstep, vec3 } from 'three/tsl'
+import { Fn, If, attribute, clamp, dot, float, max, normalize, positionGeometry, smoothstep, varying, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
@@ -165,8 +165,8 @@ export class GroundPools {
       if (n >= this.capacity) break
       if (!(s.strength > 0) || !s.object.visible) continue
       const o = s.object
-      const distance = camera.distanceTo(o.position)
-      if (distance > POOL_RANGE) continue
+      const distSq = camera.distanceToSquared(o.position)
+      if (distSq > POOL_RANGE * POOL_RANGE) continue
       // The lamp's place and axis in the world, from its one pose.
       const pose = s.pose
       lamp.set(0, pose.y * s.size, pose.z * s.size).applyQuaternion(o.quaternion).add(o.position)
@@ -179,6 +179,7 @@ export class GroundPools {
       local.set(1, 0, 0).applyQuaternion(o.quaternion)
       lower.copy(axis).applyQuaternion(q.setFromAxisAngle(local, -pose.spread)).normalize()
       if (groundHit(lamp, lower, pose.reach, surfaceAt) === null) continue
+      const distance = Math.sqrt(distSq)
       const strength = s.strength * Math.min(1, (POOL_RANGE - distance) / FADE_FAR)
       if (!(strength > 0.002)) continue
       // The patch runs along the ground under the axis (or the vehicle's nose, if the axis is
@@ -202,18 +203,21 @@ export class GroundPools {
       tintAt(tx, tz, this.tint, groundAt !== undefined && groundAt(tx, tz) < heightAt(tx, tz) - 0.01)
       const cosSpread = Math.cos(pose.spread)
       const first = vertexCount
+      const tr = this.tint.r, tg = this.tint.g, tb = this.tint.b
+      const lx = lamp.x, ly = lamp.y, lz = lamp.z, ax = axis.x, ay = axis.y, az = axis.z
       for (let j = 0; j < rows; j++) {
+        const z = back + j * pitch
         for (let i = 0; i < cols; i++) {
-          const x = left + i * pitch, z = back + j * pitch
+          const x = left + i * pitch
           const v = vertexCount++
           const y = surfaceAt(x, z)
           this.positions[v * 3] = x; this.positions[v * 3 + 1] = y + LIFT; this.positions[v * 3 + 2] = z
           this.strengths[v] = strength
           // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
           this.beneath[v] = groundAt !== undefined && y < heightAt(x, z) - 0.01 ? 1 : 0
-          this.tints[v * 3] = this.tint.r; this.tints[v * 3 + 1] = this.tint.g; this.tints[v * 3 + 2] = this.tint.b
-          this.lamps[v * 4] = lamp.x; this.lamps[v * 4 + 1] = lamp.y; this.lamps[v * 4 + 2] = lamp.z; this.lamps[v * 4 + 3] = cosSpread
-          this.axes[v * 4] = axis.x; this.axes[v * 4 + 1] = axis.y; this.axes[v * 4 + 2] = axis.z; this.axes[v * 4 + 3] = reach
+          this.tints[v * 3] = tr; this.tints[v * 3 + 1] = tg; this.tints[v * 3 + 2] = tb
+          this.lamps[v * 4] = lx; this.lamps[v * 4 + 1] = ly; this.lamps[v * 4 + 2] = lz; this.lamps[v * 4 + 3] = cosSpread
+          this.axes[v * 4] = ax; this.axes[v * 4 + 1] = ay; this.axes[v * 4 + 2] = az; this.axes[v * 4 + 3] = reach
         }
       }
       // Match the terrain's anti-diagonal. Interpolate the slope between vertices so the
@@ -275,29 +279,35 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
   // Beyond the water from the camera: on the bed seen from above, or out of the water seen from below.
   const under = attribute('poolBeneath', 'float') as N
   const beyond = under.add(float(1).sub(under.mul(2)).mul(cameraInWaterNode)) as N
-  const strength = (attribute('poolStrength', 'float') as N).mul(half === 'far' ? beyond : float(1).sub(beyond)) as N
+  // Hoist per-pool strength (scaled by POOL_PEAK and water-half weight) and lamp-tinted ground color to vertex varyings.
+  const vPoolSt = varying((attribute('poolStrength', 'float') as N).mul(half === 'far' ? beyond : float(1).sub(beyond)).mul(POOL_PEAK), 'vPoolSt') as N
   const lampA = attribute('poolLamp', 'vec4') as N, axisA = attribute('poolAxis', 'vec4') as N
   const slope = attribute('poolSlope', 'vec2') as N
   const lamp = vec3(BEAM.r, BEAM.g, BEAM.b) as N
-  // Skip spot-cone math and normalizations when pool strength is zero (including wrong water-half pass).
+  const vPoolBase = varying(lamp.mul(tint), 'vPoolBase') as N
+  // Skip spot-cone math and normalizations when pool strength is zero or outside the cone/reach.
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
-    const st = strength.toVar()
+    const st = vPoolSt.toVar()
     If(st.greaterThan(0.001), () => {
       // The patch's own vertices are world positions (the mesh is not moved), before the planet's curve.
       const toLamp = lampA.xyz.sub(positionGeometry) as N, distance = toLamp.length() as N
-      const l = toLamp.div(max(distance, float(1e-5))) as N
-      const spot = smoothstep(lampA.w, float(1), dot(l.negate(), axisA.xyz)) as N
-      // A rising slope can face the lamp even above its elevation.
-      const upward = normalize(vec3(slope.x.negate(), 1, slope.y.negate()))
-      const facing = max(dot(l, upward), float(0)) as N
-      const dRatio = distance.div(axisA.w) as N
-      const dRatio2 = dRatio.mul(dRatio) as N
-      const cutBase = clamp(float(1).sub(dRatio2.mul(dRatio2)), 0, 1) as N
-      const cutoff = cutBase.mul(cutBase) as N
-      // decay 1, as the player's own spots: a linear fall with distance.
-      const shape = clamp(spot.mul(facing).mul(cutoff).div(max(distance, float(.5))).div(POOL_REFERENCE), 0, 1.5) as N
-      out.assign(lamp.mul(tint).mul(shape).add(lamp.mul(shape.mul(shape).mul(POOL_CORE))).mul(st.mul(POOL_PEAK)))
+      If(distance.lessThan(axisA.w), () => {
+        const l = toLamp.div(max(distance, float(1e-5))) as N
+        const spot = smoothstep(lampA.w, float(1), dot(l.negate(), axisA.xyz)) as N
+        If(spot.greaterThan(0.001), () => {
+          // A rising slope can face the lamp even above its elevation.
+          const upward = normalize(vec3(slope.x.negate(), 1, slope.y.negate()))
+          const facing = max(dot(l, upward), float(0)) as N
+          const dRatio = distance.div(axisA.w) as N
+          const dRatio2 = dRatio.mul(dRatio) as N
+          const cutBase = clamp(float(1).sub(dRatio2.mul(dRatio2)), 0, 1) as N
+          const cutoff = cutBase.mul(cutBase) as N
+          // decay 1, as the player's own spots: a linear fall with distance.
+          const shape = clamp(spot.mul(facing).mul(cutoff).div(max(distance, float(.5))).div(POOL_REFERENCE), 0, 1.5) as N
+          out.assign(vPoolBase.mul(shape).add(lamp.mul(shape.mul(shape).mul(POOL_CORE))).mul(st))
+        })
+      })
     })
     return out
   })() as N

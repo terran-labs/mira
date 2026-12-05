@@ -125,7 +125,9 @@ class EffectWorld implements System {
     // Every sprite and the tyre mark are generated in the shader (sprites.ts); nothing is loaded.
     this.marks=new RibbonBatch(1024,tyreMarkAlpha,false,MARK_END_FADE);this.trails=new RibbonBatch(TRAIL_CAPACITY,undefined,true,1,{facing:true,keepLive:true});this.trails.fadeIn.value=TRAIL_TIP_FADE
     this.lamps.frustumCulled=false;this.lamps.count=0
+    this.lamps.instanceMatrix.setUsage(T.StreamDrawUsage)
     this.lamps.setColorAt(0,new T.Color(0,0,0))
+    this.lamps.instanceColor?.setUsage(T.StreamDrawUsage)
     this.lamps.onBeforeRender=()=>{this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));let index=0;for(const e of this.vehicles.values())index=e.writeLamps(this.lamps,index);hideUnusedLamps(this.lamps,index);if(index===0&&!this.lampsActive)return;this.lampsActive=index>0;const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
     game.scene.add(this.lamps,this.marks.mesh,this.trails.mesh);this.rebudget();game.scene.userData.vehicleEffects=this.stats
     // Headlight cones in mist (cones.ts): every vehicle's front lamps, lit by the haze round them.
@@ -301,10 +303,10 @@ class EffectWorld implements System {
     const lvl = Number(graphicsLevel.value)
     const rateScale = lvl === 0 ? .25 : lvl === 1 ? .5 : 1
     const lavaRateScale = lvl === 0 ? .3 : lvl === 1 ? .55 : 1
-    for(const e of this.vehicles.values())e.update(dt, drawDistSq, rateScale, lavaRateScale)
+    const nightRamp=headlightLevel(this.game.scene)
+    for(const e of this.vehicles.values())e.update(dt, drawDistSq, rateScale, lavaRateScale, nightRamp)
     // Other vehicles' headlights on the ground, from dusk to dawn as the real spot lights.
     const sources=this.poolSources;sources.length=0
-    const nightRamp=headlightLevel(this.game.scene)
     const enabled=headlightsEnabled.value
     // Cones stay visible independently of the expensive terrain-lighting Headlights switch.
     const conesOn=nightRamp>0 && headlightCones.value>0 && headlightBrightness.value>0
@@ -614,14 +616,13 @@ class VehicleEffects {
   private lastSpotLanding=Number.NaN
   private lastSpotReach=Number.NaN
   private lastSpotSpread=Number.NaN
-  update(dt:number,drawDistSq:number,rateScale:number,lavaRateScale:number){
+  update(dt:number,drawDistSq:number,rateScale:number,lavaRateScale:number,night:number){
     const v=this.vehicle,w=this.world,p=v.object.position
     if(p.distanceToSquared(this.lastPosition)>900)this.reset()
     this.syncLampPose()
     this.lastPosition.copy(p);this.q.copy(v.object.quaternion)
     const raw=v.body.linvel(),speed=Math.hypot(raw.x,raw.y,raw.z)
     rawVelocity.set(raw.x,raw.y,raw.z)
-    this.localVelocity.copy(rawVelocity).applyQuaternion(inverse.copy(this.q).invert())
     this.throttle=T.MathUtils.lerp(this.throttle,Math.max(0,v.kind==='hovercraft'?v.input.y:v.input.z),Math.min(1,dt*10))
     if(v.colors.accent!==this.lastAccent){this.lastAccent=v.colors.accent;this.color.set(v.colors.accent)}
     const braking=Boolean(v.input.brakes)
@@ -629,7 +630,6 @@ class VehicleEffects {
     // Keep the light list stable so switching headlights does not rebuild terrain shaders.
     if(this.headlightRig && (!headlightsEnabled.value||v.zorbed))this.headlightRig.beamIntensity=0
     if(this.headlightRig && headlightsEnabled.value && !v.zorbed){
-      const night=headlightLevel(w.game.scene)
       // The buggy's beam follows the headlight setting (headlights.ts); other kinds are unchanged.
       // Decay 0 within the reach (lamps.ts): SPOT_MATCH keeps the old brightness near the car.
       // The jet's one spot carries what the buggy's two share: a third of its old figure lights its ground as the buggy's does.
@@ -654,10 +654,15 @@ class VehicleEffects {
     // Suppress distant emissions. Existing particles continue their bounded shader lifetime.
     if(far)return
     this.dustTimer+=dt;this.exhaustTimer+=dt;this.trailTimer+=dt
-    const ground=this.terrain.heightAt(p.x,p.z),height=p.y-ground,isDry=liquid<ground-.01
     const grounded=v.wheelsGrounded>0
     const impact=this.pendingLanding||(!this.buggy&&grounded&&!this.wasGrounded?-this.lastVertical:0)
-    if(impact>2&&isDry){at.set(p.x,ground+.15,p.z);const amount=this.dustAt(at,groundDust);w.puff(at,Math.min(2,impact/8)*Math.min(1,.4+amount*.6),groundDust)}
+    // Only sample terrain height at the vehicle center when landing puff or hover wash actually reads it.
+    const needsHoverWash=!this.buggy && v.kind!=='tank' && (v.kind==='hovercraft'||(v.kind==='jet'&&!v.input.special)) && this.dustTimer>=1/(50*rateScale)
+    let ground=0,height=0,isDry=false
+    if(impact>2||needsHoverWash){
+      ground=this.terrain.heightAt(p.x,p.z);height=p.y-ground;isDry=liquid<ground-.01
+      if(impact>2&&isDry){at.set(p.x,ground+.15,p.z);const amount=this.dustAt(at,groundDust);w.puff(at,Math.min(2,impact/8)*Math.min(1,.4+amount*.6),groundDust)}
+    }
     this.pendingLanding=0
     const inside=p.y<liquid+.15
     if(inside&&!this.inLiquid){const kind=(this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}).liquidKindAt?.(p.x,p.z)
@@ -666,99 +671,104 @@ class VehicleEffects {
     this.wasGrounded=grounded;this.lastVertical=raw.y
     const tank=v.kind==='tank'
     if(this.buggy||tank){
-      const contacts=this.buggy?v.getWheelEffects?.():undefined
-      const wheels=tank?2:4,strength=tyreMarkStrength.value,lifeScale=tyreMarkLife.value
-      const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=1/(25*rateScale)&&speed>2
-      for(let i=0;i<wheels;i++){
-        if(speed<.5){this.endMark(i);continue}
-        const contact=contacts?.[i]
-        if(contact){if(!contact.grounded){this.endMark(i);continue};wp.copy(contact.point)}
-        else if(!grounded){this.endMark(i);continue}
-        else if(tank)this.point(i?TANK_TRACK_X:-TANK_TRACK_X,0,0,wp)
-        else this.point((i%2?1:-1)*1.1,0,(i<2?-1:1)*1.3,wp)
-        const wheelLiq=this.terrain.liquidHeightAt?.(wp.x,wp.z)??-Infinity
-        // When a wheel ray contact already gives position & normal and there is no liquid at this
-        // wheel, skip heightAt() completely (saves 48 height samples/frame on dry land across 12 buggies).
-        let y=0,submerged=false
-        if(!contact||Number.isFinite(wheelLiq)){
-          y=this.terrain.heightAt(wp.x,wp.z)
-          if(!contact&&!(wp.y-y<1.4&&wp.y-y>-.3)){this.endMark(i);continue}
-          submerged=wheelLiq>=y-.01
-          const liquidTerrain=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
-          if(submerged&&liquidTerrain.liquidKindAt?.(wp.x,wp.z)!=='water'){this.endMark(i);continue}
-        }
-        normal.copy(contact?.normal??this.terrain.normalAt(wp.x,wp.z,temp));if(!contact)wp.y=y
-        wp.addScaledVector(normal,.04)
-        // One lookup per wheel per frame decides the mark and the dust (treads.ts, groundTone.ts).
-        const kind=(this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
-        const slip=Math.abs(contact?.slip??this.localVelocity.x)
-        // Faint rolling, stronger sliding sideways under throttle, or braking; eased, so the
-        // mark darkens and fades along its length rather than in steps.
-        const hb=!tank&&Boolean((v as EffectsVehicle).handbraking)
-        const wheelBraking=hb?i>=2:v.input.brakes
-        const sliding=slip>Math.abs(this.localVelocity.z)*.3?clamp(Math.max(Math.abs(v.input.y),wheelBraking?1:0),0,1):0
-        const target=Math.max(sliding,wheelBraking&&speed>3?.8:0)
-        this.slide[i]+=(target-this.slide[i])*Math.min(1,dt*5)
-        // Wet ground by the water takes a darker, firmer print; a bed under water a soft, light,
-        // short lived trough (treads.ts wheelMark, issue 331).
-        const style=this.terrain.surfaceAt?TREADS[kind]:DEFAULT_TREAD
-        const laid=wheelMark(style,kind,wheelLiq-y,this.slide[i],wheelLaid),wet=laid.wet
-        if(strength>0){
-          const alpha=laid.alpha
-          // The mark's tone relative to the ground (groundTone.markRatio): the renderer
-          // multiplies the lit ground under it by this.
-          const c=markRatio(look,kind,style)
-          markColor.setRGB(markChannel(c[0],laid),markChannel(c[1],laid),markChannel(c[2],laid))
-          const prev=this.previousMarks[i]
-          if(!this.hasMark[i]){
-            prev.copy(wp);this.hasMark[i]=true;this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1
-            this.lastAlpha[i]=alpha;this.lastTint[i].copy(markColor);this.lastBorn[i]=w.clock
-          }else{
-            const step=prev.distanceTo(wp)
-            // Every frame the head quad stretches from the last committed point to the tyre,
-            // so the track grows continuously from the contact; its newest end is laid now and
-            // eases in over the fade-in time (RibbonBatch, markEnvelope). Once it is a segment
-            // long it is committed as it stands and the next head starts from its end: nothing
-            // is redrawn, so nothing steps. Longer segments at speed: a straight run at 20 m/s
-            // keeps about 500 m of track per wheel in the shared ring instead of 190.
-            if(step>=.05){
-              side.copy(wp).sub(prev).cross(normal).normalize()
-              const start=this.runLength[i],end=start+step
-              const id=w.marks.mark(prev,wp,side,.5*laid.width*(tank?TANK_MARK_WIDTH/.5:contact?.width??1),laid.life*lifeScale,this.lastAlpha[i],alpha,this.lastTint[i],markColor,laid.tread,start,end,this.lastBorn[i],this.head[i])
-              this.head[i]=id;this.headEnd[i]=end
-              if(id>=0&&step>=clamp(speed*.1,.75,2.5)){
-                this.remember(i,id,start,end);this.head[i]=-1
-                this.runLength[i]=end;this.lastAlpha[i]=alpha;this.lastTint[i].copy(markColor);this.lastBorn[i]=w.clock;prev.copy(wp)
+      const wheels=tank?2:4
+      if(speed<.5){
+        for(let i=0;i<wheels;i++)this.endMark(i)
+      }else{
+        this.localVelocity.copy(rawVelocity).applyQuaternion(inverse.copy(this.q).invert())
+        const contacts=this.buggy?v.getWheelEffects?.():undefined
+        const strength=tyreMarkStrength.value,lifeScale=tyreMarkLife.value
+        const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=1/(25*rateScale)&&speed>2
+        for(let i=0;i<wheels;i++){
+          const contact=contacts?.[i]
+          if(contact){if(!contact.grounded){this.endMark(i);continue};wp.copy(contact.point)}
+          else if(!grounded){this.endMark(i);continue}
+          else if(tank)this.point(i?TANK_TRACK_X:-TANK_TRACK_X,0,0,wp)
+          else this.point((i%2?1:-1)*1.1,0,(i<2?-1:1)*1.3,wp)
+          const wheelLiq=this.terrain.liquidHeightAt?.(wp.x,wp.z)??-Infinity
+          // When a wheel ray contact already gives position & normal and there is no liquid at this
+          // wheel, skip heightAt() completely (saves 48 height samples/frame on dry land across 12 buggies).
+          let y=0,submerged=false
+          if(!contact||Number.isFinite(wheelLiq)){
+            y=this.terrain.heightAt(wp.x,wp.z)
+            if(!contact&&!(wp.y-y<1.4&&wp.y-y>-.3)){this.endMark(i);continue}
+            submerged=wheelLiq>=y-.01
+            const liquidTerrain=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+            if(submerged&&liquidTerrain.liquidKindAt?.(wp.x,wp.z)!=='water'){this.endMark(i);continue}
+          }
+          normal.copy(contact?.normal??this.terrain.normalAt(wp.x,wp.z,temp));if(!contact)wp.y=y
+          wp.addScaledVector(normal,.04)
+          // One lookup per wheel per frame decides the mark and the dust (treads.ts, groundTone.ts).
+          const kind=(this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
+          const slip=Math.abs(contact?.slip??this.localVelocity.x)
+          // Faint rolling, stronger sliding sideways under throttle, or braking; eased, so the
+          // mark darkens and fades along its length rather than in steps.
+          const hb=!tank&&Boolean((v as EffectsVehicle).handbraking)
+          const wheelBraking=hb?i>=2:v.input.brakes
+          const sliding=slip>Math.abs(this.localVelocity.z)*.3?clamp(Math.max(Math.abs(v.input.y),wheelBraking?1:0),0,1):0
+          const target=Math.max(sliding,wheelBraking&&speed>3?.8:0)
+          this.slide[i]+=(target-this.slide[i])*Math.min(1,dt*5)
+          // Wet ground by the water takes a darker, firmer print; a bed under water a soft, light,
+          // short lived trough (treads.ts wheelMark, issue 331).
+          const style=this.terrain.surfaceAt?TREADS[kind]:DEFAULT_TREAD
+          const laid=wheelMark(style,kind,wheelLiq-y,this.slide[i],wheelLaid),wet=laid.wet
+          if(strength>0){
+            const alpha=laid.alpha
+            // The mark's tone relative to the ground (groundTone.markRatio): the renderer
+            // multiplies the lit ground under it by this.
+            const c=markRatio(look,kind,style)
+            markColor.setRGB(markChannel(c[0],laid),markChannel(c[1],laid),markChannel(c[2],laid))
+            const prev=this.previousMarks[i]
+            if(!this.hasMark[i]){
+              prev.copy(wp);this.hasMark[i]=true;this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1
+              this.lastAlpha[i]=alpha;this.lastTint[i].copy(markColor);this.lastBorn[i]=w.clock
+            }else{
+              const step=prev.distanceTo(wp)
+              // Every frame the head quad stretches from the last committed point to the tyre,
+              // so the track grows continuously from the contact; its newest end is laid now and
+              // eases in over the fade-in time (RibbonBatch, markEnvelope). Once it is a segment
+              // long it is committed as it stands and the next head starts from its end: nothing
+              // is redrawn, so nothing steps. Longer segments at speed: a straight run at 20 m/s
+              // keeps about 500 m of track per wheel in the shared ring instead of 190.
+              if(step>=.05){
+                side.copy(wp).sub(prev).cross(normal).normalize()
+                const start=this.runLength[i],end=start+step
+                const id=w.marks.mark(prev,wp,side,.5*laid.width*(tank?TANK_MARK_WIDTH/.5:contact?.width??1),laid.life*lifeScale,this.lastAlpha[i],alpha,this.lastTint[i],markColor,laid.tread,start,end,this.lastBorn[i],this.head[i])
+                this.head[i]=id;this.headEnd[i]=end
+                if(id>=0&&step>=clamp(speed*.1,.75,2.5)){
+                  this.remember(i,id,start,end);this.head[i]=-1
+                  this.runLength[i]=end;this.lastAlpha[i]=alpha;this.lastTint[i].copy(markColor);this.lastBorn[i]=w.clock;prev.copy(wp)
+                }
               }
             }
-          }
-        }else this.endMark(i)
-        if(dustDue&&submerged){
-          // Silt stirred from a soft bed: a slow bed coloured cloud left hanging where the wheel
-          // was, spreading sideways a little (treads.ts SILT). Drawn by the dust batch, so it
-          // takes that batch's budget and its two halves across the water's surface.
-          if(w.noise()<siltChance(kind,wheelLiq-y,this.slide[i],speed)*seabedSilt.value){
-            const c=surfaceTone(look,kind,DUSTS[kind],1)
-            groundDust.setRGB(c[0]*SILT.shade,c[1]*SILT.shade,c[2]*SILT.shade)
-            velocity.set(raw.x*.03+(w.noise()-.5)*.5,SILT.rise+w.noise()*SILT.rise,raw.z*.03+(w.noise()-.5)*.5)
-            // The weather's wind does not blow under water.
-            const wind=w.dust.windShare;w.dust.windShare=0
-            w.dust.emit(wp,velocity,SILT.life*(.7+w.noise()*.6),SILT.size,SILT.grow,groundDust)
-            w.dust.windShare=wind
-          }
-        }else if(dustDue){
-          // Colour, amount, size and how long it hangs come from the ground, set once per particle.
-          const ds=DUSTS[kind],amount=wet?WET_DUST:ds.amount
-          if(wet)groundDust.copy(SPRAY);else{const c=surfaceTone(look,kind,ds,1);groundDust.setRGB(c[0],c[1],c[2])}
-          const n=Math.floor(amount)+(w.noise()<amount%1?1:0),scale=ds.size/.3
-          for(let k=0;k<n;k++){
-            velocity.set(raw.x*-.08+(w.noise()-.5)*slip*.3,ds.rise+w.noise()*ds.rise*1.6,raw.z*-.08)
-            w.dust.emit(wp,velocity,ds.life,(.25+Math.min(1,slip*.08+speed*.008))*scale,2*scale,groundDust)
+          }else this.endMark(i)
+          if(dustDue&&submerged){
+            // Silt stirred from a soft bed: a slow bed coloured cloud left hanging where the wheel
+            // was, spreading sideways a little (treads.ts SILT). Drawn by the dust batch, so it
+            // takes that batch's budget and its two halves across the water's surface.
+            if(w.noise()<siltChance(kind,wheelLiq-y,this.slide[i],speed)*seabedSilt.value){
+              const c=surfaceTone(look,kind,DUSTS[kind],1)
+              groundDust.setRGB(c[0]*SILT.shade,c[1]*SILT.shade,c[2]*SILT.shade)
+              velocity.set(raw.x*.03+(w.noise()-.5)*.5,SILT.rise+w.noise()*SILT.rise,raw.z*.03+(w.noise()-.5)*.5)
+              // The weather's wind does not blow under water.
+              const wind=w.dust.windShare;w.dust.windShare=0
+              w.dust.emit(wp,velocity,SILT.life*(.7+w.noise()*.6),SILT.size,SILT.grow,groundDust)
+              w.dust.windShare=wind
+            }
+          }else if(dustDue){
+            // Colour, amount, size and how long it hangs come from the ground, set once per particle.
+            const ds=DUSTS[kind],amount=wet?WET_DUST:ds.amount
+            if(wet)groundDust.copy(SPRAY);else{const c=surfaceTone(look,kind,ds,1);groundDust.setRGB(c[0],c[1],c[2])}
+            const n=Math.floor(amount)+(w.noise()<amount%1?1:0),scale=ds.size/.3
+            for(let k=0;k<n;k++){
+              velocity.set(raw.x*-.08+(w.noise()-.5)*slip*.3,ds.rise+w.noise()*ds.rise*1.6,raw.z*-.08)
+              w.dust.emit(wp,velocity,ds.life,(.25+Math.min(1,slip*.08+speed*.008))*scale,2*scale,groundDust)
+            }
           }
         }
       }
       if(this.dustTimer>=1/(25*rateScale))this.dustTimer=0
-    }else if((v.kind==='hovercraft'||v.kind==='jet'&&!v.input.special)&&height<(v.kind==='hovercraft'?hoverPadRange.value:20)&&height>0&&isDry&&this.dustTimer>=1/(50*rateScale)){
+    }else if(needsHoverWash&&height<(v.kind==='hovercraft'?hoverPadRange.value:20)&&height>0&&isDry){
       const maxDust=v.kind==='hovercraft'?hoverPadRange.value:20
       this.dustTimer=0;const strength=clamp(1-height/maxDust,0,1)*(v.kind==='jet'?this.throttle:1)
       if(strength>.02){const a=w.noise()*Math.PI*2,r=(v.kind==='hovercraft'?1.8:2)*w.noise();at.set(p.x+Math.cos(a)*r,ground+.15,p.z+Math.sin(a)*r)

@@ -20,7 +20,7 @@ import * as T from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, length,
   max, mix, mod, normalGeometry, normalLocal, normalView, normalize, positionGeometry, positionLocal, positionView, positionViewDirection,
-  select, sign, sin, smoothstep, time, uniform, uv, vec2, vec3,
+  select, sign, sin, smoothstep, time, uniform, uv, varying, vec2, vec3,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
@@ -452,12 +452,20 @@ function trackHeight(scroll: N, width: number): { height: N; raised: N; fade: N 
   const sweep = width * Math.tan(chevron * Math.PI / 180)
   const phase = along.add(abs(across.sub(.5)).mul(sweep)).div(pitch)
   const half = fill * .5
-  // Sloped walls, a flat top, and a plain margin along both edges of the belt.
-  const raised = smoothstep(half + .07, half - .03, abs(fract(phase).sub(.5)))
-    .mul(smoothstep(0, .06, across)).mul(smoothstep(1, .94, across))
   // The relief lives in the lug walls, a tenth of the pitch, so it fades sooner than the
   // scales do: full down to about seven pixels per lug, gone at about three.
   const fade = smoothstep(.35, .15, fwidth(phase))
+  // Skip lug shaping past the fade distance where both height (mul fade) and groove (mix fade) drop out.
+  const raised = Fn(() => {
+    const out = float(0).toVar()
+    If(fade.greaterThan(0.001), () => {
+      out.assign(
+        smoothstep(half + .07, half - .03, abs(fract(phase).sub(.5)))
+          .mul(smoothstep(0, .06, across)).mul(smoothstep(1, .94, across)),
+      )
+    })
+    return out
+  })()
   return { height: raised.mul(depth).mul(fade), raised, fade }
 }
 /** A scroll value wrapped to one lug pitch, which is exact for the pattern and keeps float precision. */
@@ -597,9 +605,16 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     })(normal, flakeWeight)
     // Colour flip: toward grazing angles the paint shifts to its neighbouring hue, the
     // deeper indigo that the 2011 body shows where it turns away from the camera.
-    const gBase = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0)
-    const grazing = gBase.mul(gBase).mul(gBase.sqrt())
-    color = mix(color, color.zxy.mul(.35).add(color.mul(.45)), grazing.mul(.6).mul(flip))
+    // Skip dot/sqrt/blend on chrome, frame, tyre, lamp, and trim sub-meshes where flip is 0.
+    color = Fn(([baseColor, f]: [N, N]) => {
+      const out = baseColor.toVar()
+      If(f.greaterThan(0.001), () => {
+        const gBase = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0)
+        const grazing = gBase.mul(gBase).mul(gBase.sqrt())
+        out.assign(mix(out, out.zxy.mul(.35).add(out.mul(.45)), grazing.mul(.6).mul(f)))
+      })
+      return out
+    })(color, flip)
   }
   // A little colour sinks into the grooves so the scales read in flat light as well.
   if (scales.size) {
@@ -651,9 +666,11 @@ function buildGlow(source: Standard, accent: T.Color | null): T.Material {
   material.fog = false
   material.forceSinglePass = true
   const level = uniform(1).onObjectUpdate(({ object }) => Number(object?.userData.glow ?? 1))
+  // Accent hue, glow gain, level, and night exposure are uniform per draw: hoist out of fragment.
+  const vGlowTint: N = varying(glowTint(accentOf(source, accent), .3).mul(level).mul(GLOW_GAIN).mul(hotExposureNode()), 'vGlowTint')
   // Hottest where the view looks straight into it, thinner toward the lip.
   const core = clamp(abs(dot(normalView, positionViewDirection)), 0, 1).pow(.6).mul(.75).add(.25)
-  material.colorNode = glowTint(accentOf(source, accent), .3).mul(core).mul(level).mul(GLOW_GAIN).mul(hotExposureNode())
+  material.colorNode = vGlowTint.mul(core)
   return material
 }
 const GLOW_GAIN = 3
@@ -687,15 +704,23 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   material.forceSinglePass = true
   // The tint is the owner vehicle's accent Color object where there is one, so it follows
   // setColors; a model shown alone falls back to the colour it was authored with.
-  const tint = glowTint(accentOf(source, accent), .34)
-  const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
-  const rBase = float(1).sub(facing)
-  const rim = rBase.mul(rBase).mul(rBase.sqrt())
+  const vCanopyTint: N = varying(glowTint(accentOf(source, accent), .34).mul(CANOPY_GAIN), 'vCanopyTint')
   // faceDirection is 1 on the outside and -1 seen from within.
   const outside = faceDirection.mul(.5).add(.5)
   let strength: N
-  if (tier === 1) strength = rim.mul(1.1).add(.07).mul(outside)
-  else {
+  if (tier === 1) {
+    strength = Fn(() => {
+      const out = float(0).toVar()
+      If(outside.greaterThan(0.5), () => {
+        const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
+        const rBase = float(1).sub(facing)
+        const rim = rBase.mul(rBase).mul(rBase.sqrt())
+        out.assign(rim.mul(1.1).add(.07))
+      })
+      return out
+    })()
+  } else {
+    // Keep fwidth outside non-uniform control flow for WGSL derivative rules.
     const footprint = length(fwidth(positionLocal)).div(CANOPY_CELL)
     const latticeFade = smoothstep(.7, .3, footprint)
     // From inside it is clear: no lattice and no band, so nothing is drawn across the tub or
@@ -703,6 +728,9 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
     strength = Fn(() => {
       const out = float(0).toVar()
       If(outside.greaterThan(0.5), () => {
+        const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
+        const rBase = float(1).sub(facing)
+        const rim = rBase.mul(rBase).mul(rBase.sqrt())
         const latticeBand = float(0).toVar()
         If(latticeFade.greaterThan(0.001), () => {
           const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.div(w4.x.add(w4.y).add(w4.z))
@@ -712,11 +740,13 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
           If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
           If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
           const lattice = float(1).sub(smoothstep(0, .07, edge)).mul(latticeFade)
-          // A band of light travelling from nose to tail about every three seconds.
-          const b1 = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5)
-          const b2 = b1.mul(b1)
-          const band = b2.mul(b2).mul(b2)
-          latticeBand.assign(lattice.mul(band.mul(.9).add(.22)))
+          // Only evaluate the travelling sine band on hex lattice edges (~14% of canopy pixels).
+          If(lattice.greaterThan(0.001), () => {
+            const b1 = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5)
+            const b2 = b1.mul(b1)
+            const band = b2.mul(b2).mul(b2)
+            latticeBand.assign(lattice.mul(band.mul(.9).add(.22)))
+          })
         })
         out.assign(rim.mul(1.1).add(latticeBand).add(.06))
       })
@@ -728,7 +758,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   material.blendSrcAlpha = T.OneFactor; material.blendDstAlpha = T.OneMinusSrcAlphaFactor
   // Not dimmed with the night exposure as the wings and thrusters are: the canopy is faint to
   // begin with, and that dimming (measured at 0.15 at 23:00) removed it altogether.
-  material.colorNode = tint.mul(strength).mul(CANOPY_GAIN)
+  material.colorNode = vCanopyTint.mul(strength)
   material.opacityNode = clamp(strength.mul(CANOPY_COVER), 0, .6).mul(outside.mul(.8).add(.2))
   return material
 }
