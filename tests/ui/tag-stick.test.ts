@@ -217,7 +217,7 @@ describe('pinch on the free right side', () => {
     expect(looks).toEqual([])
   })
 
-  it('in a camera with no distance (cockpit, stationary, roam) a second finger does nothing and the first keeps looking', () => {
+  it('in a camera with no zoom (stationary, roam) a second finger does nothing and the first keeps looking', () => {
     const { t, looks, zooms } = pinchRig()
     t.down(1, 500, 300, false); t.move(1, 520, 300)
     expect(t.down(2, 600, 300, false)).toBeNull()

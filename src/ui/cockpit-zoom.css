@@ -1,0 +1,29 @@
+.cockpit-zoom {
+  order: -1;
+  width: 244px;
+  height: 54px;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  color: white; text-shadow: var(--halo-under, 0 1px 3px black);
+  font: 11px/1.2 var(--font-mono, monospace);
+  text-align: center;
+  mask-image: linear-gradient(90deg, transparent, black 18%, black 82%, transparent);
+}
+.cockpit-zoom[hidden] { display: none; }
+html .mira-shell.is-focus > .bottom-stack > .cockpit-zoom { pointer-events: none; }
+.cockpit-zoom::before, .cockpit-zoom::after { content: ''; position: absolute; top: 24px; }
+.cockpit-zoom::before { left: 0; right: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--s3-line-quiet) 16%, var(--s3-line) 50%, var(--s3-line-quiet) 84%, transparent); }
+.cockpit-zoom::after { left: 50%; width: 5px; height: 5px; translate: -50% -2px; border-radius: 50%; background: white; box-shadow: 0 0 6px white; pointer-events: none; }
+.zoom-tape { position: absolute; left: 50%; top: 24px; }
+.zoom-tape i, :root .mira-shell.exploration-ui .cockpit-zoom .zoom-tape button { position: absolute; translate: -50% 0; }
+.zoom-tape i { top: -2px; height: 5px; width: 1px; background: var(--s3-line-quiet); }
+:root .mira-shell.exploration-ui .cockpit-zoom .zoom-tape button { top: -6px; padding: 15px 5px 4px; color: inherit; opacity: .65; border: 0; background: none; box-shadow: none; backdrop-filter: none; border-radius: 0; min-width: 40px; min-height: 36px; font: inherit; cursor: pointer; }
+:root .mira-shell.exploration-ui .cockpit-zoom .zoom-tape button::before { content: ''; position: absolute; top: 4px; left: 50%; translate: -50% 0; width: 4px; height: 4px; border-radius: 50%; border: 1px solid currentColor; }
+:root .mira-shell.exploration-ui .cockpit-zoom .zoom-tape button.active { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit-zoom .zoom-tape { transform: translateX(-52px) !important; }
+  .cockpit-zoom::after { display: none; }
+  .cockpit-zoom .zoom-tape button.active::before { background: white; box-shadow: 0 0 5px white; }
+}
