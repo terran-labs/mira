@@ -3,7 +3,8 @@ import type { Input } from '../core/Input'
 import type { GearControls, GearRack } from '../weapons/Gear'
 import { params } from '../../shared/params'
 import './touch-stick.css'
-import { persistHandedness, touchAimCurve, touchAimRadius, touchAimSpeed, touchLeftHanded, touchPinchSpeed, touchRole } from './TouchPreferences'
+import { persistHandedness, touchCameraGestures, touchAimCurve, touchAimRadius, touchAimSpeed, touchLeftHanded, touchPinchSpeed, touchRole } from './TouchPreferences'
+import { CameraGestures } from './cameraGestures'
 import { AimTouches, TagStick, type TagMode, type Zone } from './tagStick'
 import { setTouchAiming } from '../core/touchAim'
 import { watchScreenEdges } from './screenEdges'
@@ -138,9 +139,13 @@ export class TouchControls {
     signal.addEventListener('abort', persistHandedness())
     // The side edges keep clear of the camera cutout only on the side that has one (screenEdges.ts).
     signal.addEventListener('abort', watchScreenEdges())
-    const unwatch = params.onChange((id) => { if (id === touchLeftHanded.def.id) { this.reset(); this.syncHandedness() } })
+    const unwatch = params.onChange((id) => {
+      if (id === touchCameraGestures.def.id) this.reset()
+      if (id === touchLeftHanded.def.id) { this.reset(); this.syncHandedness() }
+    })
     signal.addEventListener('abort', unwatch)
     this.syncHandedness()
+    this.cameraGestures(signal)
     this.stick(signal)
     this.aim(signal)
     this.tagButton(signal)
@@ -219,6 +224,7 @@ export class TouchControls {
       if (pointer !== null && base.hasPointerCapture?.(pointer)) try { base.releasePointerCapture(pointer) } catch { /* Already gone. */ }
       pending = null; pointer = null; input.external.x = 0; input.external.y = 0; base.classList.remove('is-active')
     }
+    this.cancelDriveCandidate = () => { pending = null }
     this.resetters.push(release)
     const drive = (x: number, y: number) => {
       stickVector(origin, x, y, radius, vector)
@@ -236,7 +242,7 @@ export class TouchControls {
     }
     const candidate = (event: PointerEvent): boolean => this.role(event) === 'drive'
     addEventListener('pointerdown', (event) => {
-      if (!this.active || input.suspended || !candidate(event)) return
+      if (!this.active || input.suspended || this.gestures.claimed(event.pointerId) || !candidate(event)) return
       if (pending !== null || pointer !== null) return
       pending = event.pointerId; down.x = event.clientX; down.y = event.clientY
     }, { capture: true, signal })
@@ -251,7 +257,7 @@ export class TouchControls {
   }
 
   /** What a touch that just went down should do: see `touchRole`. */
-  private role(event: PointerEvent): 'drive' | 'aim' | null {
+  private role(event: PointerEvent, camera = false): 'drive' | 'aim' | null {
     if (event.pointerType !== 'touch') return null
     const target = event.target
     const inside = (el: Element | null) => {
@@ -265,6 +271,7 @@ export class TouchControls {
     // the pointer so the button is never pressed. A tap that does not drag presses it as before.
     // On the aiming side such a button stays a plain button.
     const onNotice = target instanceof Element && !!target.closest('.drive-notices button')
+    if (camera && (onNotice || Array.from(document.querySelectorAll('.drive-notices > :not([hidden]), #mira-build-notice:not([hidden]), .gs-drum')).some(inside))) return null
     const role = touchRole({
       x: event.clientX, width: innerWidth, leftHanded: touchLeftHanded.value,
       onGameView: onNotice || target === document.body || target === document.documentElement || (target instanceof HTMLCanvasElement && !target.closest('.mira-shell, .touch-controls')),
@@ -276,19 +283,45 @@ export class TouchControls {
     return onNotice && role !== 'drive' ? null : role
   }
 
-  /**
-   * The free game view opposite the stick (see `touchRole`). Like the stick, a touch is only a
-   * candidate until it moves 8 px, so a tap still reaches whatever is under it. One finger
-   * dragging turns the camera by the finger's travel, at the mouse look sensitivity
-   * (camera.sensitivity). In the chase and orbit cameras a second finger there makes a pinch
-   * that zooms as the wheel does, while the stick and buttons go on working; see AimTouches in
-   * src/ui/tagStick.ts.
-   */
+  /** Close pairs claim both contacts before either hand starts driving or looking. */
+  private readonly gestures = new CameraGestures(
+    () => window.dispatchEvent(new Event('mira:toggleRide')),
+    delta => { if (zoomableCamera()) this.onZoom(delta * touchPinchSpeed.value) },
+  )
+  private cancelAim = (): void => {}
+  private cancelDriveCandidate = (): void => {}
+
+  private cameraGestures(signal: AbortSignal): void {
+    const gestures = this.gestures
+    this.resetters.push(() => gestures.reset())
+    addEventListener('pointerdown', event => {
+      if (!touchCameraGestures.value || !this.active || this.input.suspended || event.pointerType !== 'touch') return
+      const free = this.role(event, true) !== null
+      if (gestures.down(event.pointerId, event.clientX, event.clientY, event.timeStamp, free)) {
+        this.cancelDriveCandidate()
+        this.cancelAim()
+        event.preventDefault()
+      }
+    }, { capture: true, signal, passive: false })
+    addEventListener('pointermove', event => {
+      if (this.input.suspended) gestures.reset()
+      else gestures.move(event.pointerId, event.clientX, event.clientY)
+    }, { capture: true, signal })
+    for (const name of ['pointerup', 'pointercancel'] as const) addEventListener(name, event => {
+      if (this.input.suspended) gestures.reset()
+      else {
+        if (name === 'pointerup') gestures.move(event.pointerId, event.clientX, event.clientY)
+        gestures.up(event.pointerId, event.timeStamp, name === 'pointercancel')
+      }
+    }, { capture: true, signal })
+  }
+
   private aim(signal: AbortSignal): void {
     const touches = new AimTouches({ look: (dx, dy) => this.onLook(dx, dy), zoom: (deltaY) => this.onZoom(deltaY) }, () => touchPinchSpeed.value)
-    this.resetters.push(() => touches.reset())
+    this.cancelAim = () => touches.reset()
+    this.resetters.push(this.cancelAim)
     addEventListener('pointerdown', (event) => {
-      if (!this.active || this.input.suspended || this.role(event) !== 'aim') return
+      if (!this.active || this.input.suspended || this.gestures.claimed(event.pointerId) || this.role(event) !== 'aim') return
       if (touches.down(event.pointerId, event.clientX, event.clientY, zoomableCamera()) === 'pinch') event.preventDefault()
     }, { capture: true, signal })
     addEventListener('pointermove', (event) => {

@@ -25,6 +25,7 @@ export function cameraWheelNotches(deltaY: number, deltaMode: number): number {
 }
 export const camHeight = number('height', 'Vertical bump ratio', 0.15, 0, 0.6, 0.01)
 export const camMode = number('mode', '0 chase 1 cockpit 2 orbit 3 stationary 4 roam', 0, 0, 4, 1)
+const toggleRide = () => params.set(camMode.def.id, Math.round(camMode.value) === 1 ? 0 : 1)
 export const camOffset = number('offset', 'Vehicle clearance', 3, 0, 10)
 export const camFov = number('fov', 'Chase FOV', 80, 40, 110, 1)
 export const camRideFov = number('rideFov', 'Ride FOV', 70, 10, 110, 0.01)
@@ -244,7 +245,7 @@ export class ChaseCamera implements System {
     listen(window, 'keyup', ((event: KeyboardEvent) => { this.keys.delete(event.code); if (event.code === 'KeyZ') this.scopeHeld = false }) as EventListener)
     listen(window, 'blur', () => { this.keys.clear(); this.scopeHeld = false; this.dragging = false })
     listen(game.canvas, 'pointerdown', ((event: PointerEvent) => {
-      if (event.button === 2) { params.set(camMode.def.id, Math.round(camMode.value) === 1 ? 0 : 1); event.preventDefault() }
+      if (event.button === 2) { toggleRide(); event.preventDefault() }
       if (event.button === 1 || event.button === 0 && event.altKey) { this.dragging = true; event.stopImmediatePropagation(); event.preventDefault() }
     }) as EventListener, { capture: true })
     listen(window, 'pointerup', () => { this.dragging = false })
@@ -257,6 +258,7 @@ export class ChaseCamera implements System {
     // Touch aiming (src/ui/TouchControls.ts): finger travel in CSS px, treated as mouse travel.
     listen(window, 'mira:look', ((event: CustomEvent<{ dx: number; dy: number }>) => this.look(event.detail.dx, event.detail.dy)) as EventListener)
     // Touch pinch in the orbit camera (src/ui/tagStick.ts AimTouches): wheel pixels, positive out.
+    listen(window, 'mira:toggleRide', () => { if (!this.game.input.suspended) toggleRide() })
     listen(window, 'mira:zoom', ((event: CustomEvent<{ deltaY: number }>) => { if (!this.game.input.suspended) this.zoom(event.detail.deltaY, 0, 'pinch') }) as EventListener)
     listen(game.canvas, 'wheel', ((event: WheelEvent) => {
       if (this.game.input.suspended) return
