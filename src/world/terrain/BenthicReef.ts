@@ -148,8 +148,16 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const up: N = normalWorldGeometry.y
   // Laminae run on through the partings without a step, so the relief has no edge to catch.
   // Some beds are finely laminated and some are massive; each fades out toward its partings.
-  const laminae: N = sin(b.mul(31).add(lump.mul(5))).mul(sin(bed.mul(4.1).add(0.3)).mul(0.5).add(0.5)).mul(smoothstep(0.0, 0.18, edge))
-    .mul(bedSeen).mul(resolved(9))
+  // Skip both sin() evaluations once laminae fall below a pixel (~10 m away).
+  const lamWeight: N = bedSeen.mul(resolved(9))
+  const laminae: N = Fn(() => {
+    const out = float(0).toVar()
+    const w = lamWeight.toVar()
+    If(w.greaterThan(0.001), () => {
+      out.assign(sin(b.mul(31).add(lump.mul(5))).mul(sin(bed.mul(4.1).add(0.3)).mul(0.5).add(0.5)).mul(smoothstep(0.0, 0.18, edge)).mul(w))
+    })
+    return out
+  })()
   const patina: N = smoothstep(0.1, 0.55, broad.add(lump.mul(0.25)))
   const silt: N = smoothstep(0.5, 0.95, up.add(lump.mul(0.22)).add(grit.mul(0.08))).mul(float(1).sub(pit.mul(0.5))).mul(0.5 * siltShare)
 
