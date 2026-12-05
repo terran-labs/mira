@@ -634,6 +634,14 @@ export class Volcanics implements System {
       (level !== this.builtSea && seaSettled()) || Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuild()
   }
 
+  prepareWorldDraw(): void {
+    // Covered draws skip the simulation update. Bind the same sky capture the water will use in play.
+    const env = this.scene.environment
+    this.newSea.setEnvironment(env)
+    this.newStill.setEnvironment(env)
+    this.newRiver.setEnvironment(env)
+  }
+
   renderUpdate(dt: number): void {
     if (this.skipVisual?.()) return
     const level = seaLevel()
@@ -679,17 +687,13 @@ export class Volcanics implements System {
         this.sunDirScratch.set(0.4, 0.5, 0.7).normalize()
         this.sunColScratch.setRGB(1, 1, 1)
       }
-      const env = this.scene.environment
       if (seaWaterActive) {
-        this.newSea.setEnvironment(env)
         this.newSea.setSun(this.sunDirScratch, this.sunColScratch)
         this.newSea.update(level)
       }
       if (flowsWaterActive) {
-        this.newStill.setEnvironment(env)
         this.newStill.setSun(this.sunDirScratch, this.sunColScratch)
         this.newStill.update(0)
-        this.newRiver.setEnvironment(env)
         this.newRiver.setSun(this.sunDirScratch, this.sunColScratch)
         this.newRiver.update(0)
       }

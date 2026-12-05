@@ -10,7 +10,9 @@ import { longFrames } from '../../core/longFrames'
 import { recordInitialTerrainGeneration } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
-import { scenerySpringPhysics } from '../../../shared/previewParams'
+import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
+import { createClipmap } from './clipmap'
+import { ClipmapField } from './clipmapField'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { SpawnPoint, Terrain, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
@@ -109,6 +111,34 @@ export class ProceduralTerrain implements Terrain {
   /** The last render quality request, re-applied when the meshes are rebuilt. */
   private lod: [number, number] | null = null
   private readonly look: TerrainMaterial
+  private clip: { field: ClipmapField; look: TerrainMaterial } | null = null
+
+  private detail = 1
+  private disposed = false
+
+  private makeMeshes(): TerrainMeshes {
+    if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material)
+    const field = new ClipmapField()
+    const look = createTerrainMaterial(field.nodes(), this.look.roadField)
+    this.clip = { field, look }
+    look.setSummit(this.summitHeight())
+    look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
+    look.setDetail(this.detail)
+    this.lightLake()
+    return createClipmap(this.data, look.material, field)
+  }
+
+  private replaceMeshes() {
+    this.game.scene.remove(this.meshes.group)
+    this.meshes.dispose()
+    this.clip?.look.dispose()
+    this.clip = null
+    this.meshes = this.makeMeshes()
+    if (this.lod) this.meshes.setLodDistances(...this.lod)
+    this.meshes.updateLod(this.game.camera.position)
+    this.game.scene.add(this.meshes.group)
+  }
   private collider: RAPIER.Collider
   private readonly listeners = new Set<() => void>()
   private readonly unsubscribe: () => void
@@ -164,13 +194,15 @@ export class ProceduralTerrain implements Terrain {
     this.look.setSummit(this.summitHeight())
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
-    this.meshes = createTerrainMeshes(this.data, this.look.material)
+    this.meshes = this.makeMeshes()
     game.scene.add(this.meshes.group)
     this.collider = createTerrainCollider(game.world, this.data)
     this.syncIce()
     // Level of detail follows the camera once per frame, after the camera has moved.
     this.lodSystem = game.add({
-      drawCoveredMinimal: draw => this.look.drawCoveredMinimal(draw),
+      drawCoveredMinimal: draw => this.look.drawCoveredMinimal(() => this.clip ? this.clip.look.drawCoveredMinimal(draw) : draw()),
+      precompileMeshes: () => this.clip ? [this.meshes.group.children[0] as THREE.Mesh] : [],
+      precompileQualityMeshes: () => this.clip ? [this.meshes.group.children[0] as THREE.Mesh] : [],
       // Bots and their LOD materials may arrive after the camera update in the same frame.
       prepareWorldDraw: () => this.syncSceneCurve(),
       // Before each physics step, and before the vehicles' own steps: carry things across
@@ -190,6 +222,8 @@ export class ProceduralTerrain implements Terrain {
         this.meshes.updateLod(game.camera.position)
         this.look.updateRoadCamera(game.camera.position.x, game.camera.position.z)
         this.look.setSea(seaLevel())
+        // Both materials use the same rolling road texture.
+        this.clip?.look.setSea(seaLevel())
         if (!this.skyMesh || this.skyMesh.parent !== game.scene) {
           this.skyMesh = null
           for (const o of game.scene.children) {
@@ -202,16 +236,14 @@ export class ProceduralTerrain implements Terrain {
             if (o instanceof THREE.DirectionalLight) { this.sunLight = o; break }
           }
         }
-        if (this.skyMesh) {
-          this.sunDirScratch.copy(this.skyMesh.sunDirection.value)
+        const sun = this.skyMesh?.sunDirection.value ?? this.sunLight?.position
+        if (sun) {
+          this.sunDirScratch.copy(sun)
           if (this.sunDirScratch.lengthSq() > 1e-6) this.sunDirScratch.normalize()
           else this.sunDirScratch.set(0, 1, 0)
-          this.look.setSun(this.sunDirScratch, Math.max(0, Math.min(1, this.sunDirScratch.y * 5)))
-        } else if (this.sunLight) {
-          this.sunDirScratch.copy(this.sunLight.position)
-          if (this.sunDirScratch.lengthSq() > 1e-6) this.sunDirScratch.normalize()
-          else this.sunDirScratch.set(0, 1, 0)
-          this.look.setSun(this.sunDirScratch, Math.max(0, Math.min(1, this.sunDirScratch.y * 5)))
+          const daylight = Math.max(0, Math.min(1, this.sunDirScratch.y * 5))
+          this.look.setSun(this.sunDirScratch, daylight)
+          this.clip?.look.setSun(this.sunDirScratch, daylight)
         }
       }
     }
@@ -244,6 +276,7 @@ export class ProceduralTerrain implements Terrain {
       this.look,
       () => this.grottos.footprints,
     ), 'Ground cover')
+    this.clip?.look.setCoverShade(this.look.coverShade)
     // Every vehicle in the scene (the player, bots and other players) marks its object
     // with its heat state; the grass bends under those.
     const scene = game.scene
@@ -259,6 +292,12 @@ export class ProceduralTerrain implements Terrain {
     })
 
     this.unsubscribe = params.onChange((id) => {
+      if (id === terrainClipmap.def.id) {
+        const apply = () => { if (!this.disposed && !!this.clip !== !!terrainClipmap.value) this.replaceMeshes() }
+        if (game.quality) game.quality.preparePostChange('Applying terrain detail', apply)
+        else apply()
+        return
+      }
       // The sea kind only recolours: no regeneration.
       if (id === worldSeaKind.def.id) this.lightLake()
       if (!TERRAIN_PARAM_IDS.has(id)) return
@@ -413,6 +452,11 @@ export class ProceduralTerrain implements Terrain {
     const lake = this.data.lava.lake
     const kind = this.data.settings.kind
     const hot = kind === KIND_VOLCANIC
+    if (this.clip) {
+      this.clip.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight())
+      if (lake && hot) this.clip.look.setLake(lake.x, lake.z, lake.radius, lake.surface)
+      else this.clip.look.setLake(0, 0, 0, -1000)
+    }
     if (lake && hot) this.look.setLake(lake.x, lake.z, lake.radius, lake.surface)
     else this.look.setLake(0, 0, 0, -1000)
     // Snow starts at a share of the summit's height set by the recipe: alpine worlds carry
@@ -634,16 +678,14 @@ export class ProceduralTerrain implements Terrain {
     if (superseded()) return
     mark = performance.now()
     if (this.data.size === old.size && this.data.resolution === old.resolution) {
+      this.clip?.look.setSummit(this.summitHeight())
+      this.clip?.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
       for (const _ of this.meshes.updateSteps(this.data)) { yield; if (superseded()) return }
     } else {
       const spanStart = longFrames.start()
       try {
         // A new planet size: the chunk grid is sized from the tile, so build it afresh.
-        this.game.scene.remove(this.meshes.group)
-        this.meshes.dispose()
-        this.meshes = createTerrainMeshes(this.data, this.look.material)
-        if (this.lod) this.meshes.setLodDistances(this.lod[0], this.lod[1])
-        this.game.scene.add(this.meshes.group)
+        this.replaceMeshes()
       } finally {
         longFrames.end('terrain.mesh.replace', spanStart)
       }
@@ -1072,7 +1114,9 @@ export class ProceduralTerrain implements Terrain {
     this.arches.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.caverns.setDrawDistance(Math.min(1800, quality.drawDistance))
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
+    this.detail = quality.detail
     this.look.setDetail(quality.detail)
+    this.clip?.look.setDetail(quality.detail)
     // Grass and flowers: everything on desktop, a thinner and nearer cover on phones and
     // tablets, nothing at the safe level.
     // With the three older levels, pick the cover's budget here. A caller that passes the
@@ -1094,6 +1138,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   dispose(): void {
+    this.disposed = true
     this.unsubscribe()
     this.building = 0
     this.worker?.terminate(); this.worker = null
@@ -1113,6 +1158,7 @@ export class ProceduralTerrain implements Terrain {
     this.listeners.clear()
     this.game.scene.remove(this.meshes.group)
     this.meshes.dispose()
+    this.clip?.look.dispose()
     this.caveRock.dispose()
     this.look.dispose()
     this.game.world.removeCollider(this.collider, false)

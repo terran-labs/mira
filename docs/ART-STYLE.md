@@ -57,6 +57,10 @@ Summit lakes need gently sloping shores a buggy can climb and shallow outlets th
 
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
 
+The low-sun shadow preview fades terrain shadows near the horizon and raises the
+shadow caster above grazing slopes. The visible disc, atmospheric scattering and
+direct lighting follow the astronomical sun (owner decision, 5 December 2026, #353).
+
 In the lobby-synced sky, show the satellites that orbit the player's world. From a moon, show its parent planet. Their apparent sizes follow their distance from the surface, the lit side faces the sun, and the atmosphere softens the limb near the horizon. A moonless world has only starlight after dark (owner, 4 December 2026, #284).
 
 On all nine planets, cool directional starlight reveals ridges, roads and crater walls at midnight. Sky fill keeps shaded slopes readable even when no moon is above the horizon. A visible moon or parent planet strengthens the relief, and an active aurora softly colours the ground below it (owner playtest, 5 December 2026, #334).

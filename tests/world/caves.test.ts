@@ -24,6 +24,8 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { SpringCaves } from '../../src/world/terrain/SpringCaves'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
+import { createClipmap } from '../../src/world/terrain/clipmap'
+import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { cavernPass, nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { CAVERN_REACH, centreline, floorAt, planDistance, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
@@ -126,6 +128,25 @@ describe('the portal cut', () => {
     for (let s = -c.apron; s < c.portal; s += 2) {
       toWorld(c, s, 0, w)
       expect(ground.heightAt(w.x, w.z)).toBeLessThanOrEqual(Math.min(before.heightAt(w.x, w.z), floorAt(c, s)) + 0.01)
+    }
+  })
+
+  it('keeps the clipmap on the carved floor through the mouth and into the chamber', () => {
+    const { data, ground } = world('volcanic', 3, 1)
+    const c = data.caverns![0]
+    const field = new ClipmapField()
+    const material = new THREE.MeshBasicMaterial()
+    const meshes = createClipmap(data, material, field)
+    try {
+      const w = { x: 0, z: 0 }
+      for (let s = -c.apron; s < c.length; s += 1.7) {
+        toWorld(c, s, centreline(c, s), w)
+        meshes.updateLod(new THREE.Vector3(w.x-9, c.y+3, w.z-9))
+        expect(meshes.heightAt(w.x, w.z)).toBeCloseTo(ground.heightAt(w.x, w.z), 5)
+      }
+    } finally {
+      meshes.dispose()
+      material.dispose()
     }
   })
 
