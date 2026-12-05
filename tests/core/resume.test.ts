@@ -1,10 +1,18 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { parseResume, safeResumePosition, prepareResume, ResumeSession, RESUME_MAX_AGE, type ResumeSnapshot } from '../../src/core/resume'
+import { parseResume, safeResumePosition, prepareResume, resumesHere, ResumeSession, RESUME_MAX_AGE, type ResumeSnapshot } from '../../src/core/resume'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 import { defineParam, params, worldSeed } from '../../shared/params'
 const saved = (): ResumeSnapshot => ({ version: 1, savedAt: Date.now(), room: 'lobby', seed: 1, wasHost: true, world: {}, kind: 'buggy', colors: {body:'#123456',accent:'#abcdef'}, p:[10,12,20], q:[0,0,0,1], v:[1,2,3], w:[0,0,0], wingsOpen:true,special:true,cameraMode:2,timeOfDay:10 })
 afterEach(() => { vi.unstubAllGlobals(); params.set('world.seed', 1) })
 describe('resume validation', () => {
+  it('skips the pad arrival for the saved vehicle in the same room and world', () => {
+    const s = saved()
+    params.set('world.seed', s.seed)
+    expect(resumesHere(s, 'Lobby', 'buggy-syn3h')).toBe(true)
+    expect(resumesHere(s, 'another-room', 'buggy')).toBe(false)
+    params.set('world.seed', s.seed + 1)
+    expect(resumesHere(s, 'Lobby', 'buggy')).toBe(false)
+  })
   it('accepts fresh matching saves, rejects stale, future and different worlds', () => {
     const s = saved(), raw = JSON.stringify(s)
     expect(parseResume(raw, 'Lobby', 1)).toEqual(s)

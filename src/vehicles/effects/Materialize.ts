@@ -66,6 +66,8 @@ export type MaterializeCue='materializeStart'|'materializeRelease'|'materializeC
 export type MaterializeCueHandler=(cue:MaterializeCue,position:T.Vector3,holdSeconds:number,vehicle:Vehicle)=>void
 
 export interface MaterializeOptions {
+  /** Conceal and pin until the camera finishes descending and revealArrival starts the look. */
+  stagedArrival?:boolean
   /** The network already played this arrival's cue. */
   silent?:boolean
   /** Seconds held in the air. Defaults to the 'Materialize hold' slider. */
@@ -97,6 +99,8 @@ interface Hold {
   vehicle:Vehicle
   /** Body type before the hold, put back on release. */
   type:RAPIER.RigidBodyType
+  staged:boolean
+  concealed:boolean
   holds:boolean
   point:T.Vector3
   rotation:T.Quaternion
@@ -346,7 +350,7 @@ export class Materialize implements System {
       hold.holds=false
     }
     if(!hold){
-      hold={vehicle,type:body.bodyType(),holds,point:new T.Vector3(),rotation:new T.Quaternion(),elapsed:0,seconds,done:[],owed:0,shown:0,linvel:new T.Vector3(),angvel:new T.Vector3(),look:null,silent:false,departing:false,wallStart:0,motion:new T.Vector3(),last:new T.Vector3(NaN,NaN,NaN)}
+      hold={vehicle,staged:false,concealed:false,type:body.bodyType(),holds,point:new T.Vector3(),rotation:new T.Quaternion(),elapsed:0,seconds,done:[],owed:0,shown:0,linvel:new T.Vector3(),angvel:new T.Vector3(),look:null,silent:false,departing:false,wallStart:0,motion:new T.Vector3(),last:new T.Vector3(NaN,NaN,NaN)}
       this.holds.push(hold)
     }
     hold.silent=options.silent??false
@@ -370,13 +374,33 @@ export class Materialize implements System {
       this.pin(hold)
       vehicle.object.userData.materializing=true
     }
+    hold.staged=options.stagedArrival??false
+    if(hold.staged){
+      vehicle.object.position.copy(hold.point)
+      vehicle.object.quaternion.copy(hold.rotation)
+      vehicle.object.visible=false
+      hold.concealed=true
+    }
     this.calm=reducedMotion()
     hold.departing=false
-    hold.look??=this.looks.find(l=>!l.active)??null
-    if(hold.look){hold.look.centre.copy(hold.holds?hold.point:vehicle.object.position);hold.look.start(vehicle,this.calm)}
     const promise=new Promise<void>(resolve=>hold.done.push(resolve))
-    this.cue('materializeStart',hold)
+    if(!hold.staged)this.startLook(hold)
     return promise
+  }
+
+  revealArrival(vehicle:Vehicle):void {
+    const hold=this.find(vehicle)
+    if(!hold?.staged)return
+    hold.staged=false
+    hold.wallStart=now()
+    this.startLook(hold)
+  }
+
+  private startLook(hold:Hold):void {
+    const vehicle=hold.vehicle
+    hold.look??=this.looks.find(l=>!l.active)??null
+    if(hold.look){hold.look.centre.copy(hold.holds?hold.point:vehicle.object.position);hold.look.start(vehicle,this.calm,false,hold.concealed)}
+    this.cue('materializeStart',hold)
   }
 
   /**
@@ -405,6 +429,7 @@ export class Materialize implements System {
     for(let i=this.holds.length-1;i>=0;i--){
       const hold=this.holds[i]
       if(!this.alive(hold)){this.finish(hold);continue}
+      if(hold.staged){this.pin(hold);continue}
       hold.elapsed+=dt
       // Half a step of tolerance, so a 1 s hold is exactly 50 held steps despite rounding.
       // A departure ends without the release burst: the caller removes the vehicle in its light.
@@ -425,7 +450,7 @@ export class Materialize implements System {
     const t=now(),wallDt=Math.min(.5,Math.max(0,(t-this.lastWall)/1000));this.lastWall=t
     for(let i=this.holds.length-1;i>=0;i--){
       const hold=this.holds[i]
-      if((t-hold.wallStart)/1000>=hold.seconds+WALL_SLACK)this.release(hold,!hold.departing)
+      if(!hold.staged&&(t-hold.wallStart)/1000>=hold.seconds+WALL_SLACK)this.release(hold,!hold.departing)
     }
     this.clock+=Math.min(.1,Math.max(0,dt))
     const cloud=this.cloud
@@ -436,6 +461,7 @@ export class Materialize implements System {
     const pad=this.holds.length ? this.terrain.materializationPoint?.().position : undefined
     let padGlow=0
     for(const hold of this.holds){
+      if(hold.staged)continue
       hold.shown+=dt
       hold.owed+=rate*dt*Math.min(1,hold.shown/FADE_IN)
       const centre=hold.holds?hold.point:hold.vehicle.object.position
@@ -610,6 +636,7 @@ export class Materialize implements System {
     hold.look?.cancel();hold.look=null
     const i=this.holds.indexOf(hold)
     if(i>=0)this.holds.splice(i,1)
+    if(hold.concealed)hold.vehicle.object.visible=true
     if(hold.holds)delete hold.vehicle.object.userData.materializing
     const done=hold.done;hold.done=[]
     for(const resolve of done)resolve()

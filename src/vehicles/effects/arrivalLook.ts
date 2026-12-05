@@ -165,6 +165,7 @@ export class ArrivalLook {
   private farWarmGeometry?: T.BufferGeometry
   private mergedWarmGeometry?: T.BufferGeometry
   private readonly ghosts: T.Mesh[] = []
+  private gatheringBeforeScan = false
   /** Where the cloud is (the hold point, or a moving remote copy's position). */
   readonly centre = new T.Vector3()
   /** The vehicle's lowest and highest points above its origin, for the silhouette sweep. */
@@ -289,7 +290,7 @@ export class ArrivalLook {
     yield* this.silhouetteWarmMeshes
   }
 
-  start(vehicle: {object: T.Object3D; colors: {body: T.ColorRepresentation; accent: T.ColorRepresentation}}, reducedMotion: boolean, departing = false): void {
+  start(vehicle: {object: T.Object3D; colors: {body: T.ColorRepresentation; accent: T.ColorRepresentation}}, reducedMotion: boolean, departing = false, concealed = false): void {
     this.detachGhosts()
     this.sampledReach = 0
     this.active = true
@@ -301,7 +302,8 @@ export class ArrivalLook {
     ;(this.u.accent.value as T.Color).set(vehicle.colors.accent)
     ;(this.u.body.value as T.Color).set(vehicle.colors.body)
     this.object.visible = true
-    this.attachGhosts(vehicle.object)
+    this.gatheringBeforeScan = concealed
+    this.attachGhosts(vehicle.object, concealed)
   }
 
   /** Per frame while active. `progress` is the hold's share elapsed; `surface` the ground or liquid height under the centre. */
@@ -326,6 +328,10 @@ export class ArrivalLook {
     }
     this.u.strength.value = strength
     const p = this.u.progress.value as number, r = this.u.release.value as number
+    if (this.gatheringBeforeScan && (p >= .2 || this.releaseAge >= 0)) {
+      for (const ghost of this.ghosts) ghost.visible = true
+      this.gatheringBeforeScan = false
+    }
     // Gathers in from wide to vehicle sized; on release flings out to three times that.
     // Seen from far off (another player's arrival), the cloud and beam keep a minimum apparent
     // size, so an arrival 100 m away still reads as one.
@@ -399,12 +405,17 @@ export class ArrivalLook {
   }
 
   /** The vehicle's meshes drawn again in light, as children so they move and switch detail with it. */
-  private attachGhosts(root: T.Object3D): void {
+  private attachGhosts(root: T.Object3D, concealed: boolean): void {
     root.updateWorldMatrix(true, true)
     const box = new T.Box3()
     root.traverse(o => {
       const mesh = o as T.Mesh
       if (!mesh.isMesh || this.ghosts.length >= MAX_GHOSTS || mesh.userData.arrivalGhost) return
+      if (concealed) {
+        for (let part: T.Object3D | null = mesh; part && part !== root; part = part.parent) {
+          if (!part.visible) return
+        }
+      }
       const material = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as T.Material | undefined
       if (!material || material.transparent) return
       let ghost: T.Mesh
@@ -419,7 +430,13 @@ export class ArrivalLook {
       ghost.frustumCulled = false
       ghost.castShadow = ghost.receiveShadow = false
       registerAcrossWater(ghost, 'auto')
-      mesh.add(ghost)
+      if (concealed) {
+        // The held vehicle is stationary. Its scan must render outside the hidden hierarchy.
+        ghost.matrixAutoUpdate = false
+        ghost.visible = false
+        ghost.matrix.copy(mesh.matrixWorld)
+        this.object.add(ghost)
+      } else mesh.add(ghost)
       this.ghosts.push(ghost)
       if (!instanced.isInstancedMesh && mesh.geometry.boundingBox === null) mesh.geometry.computeBoundingBox()
       if (!instanced.isInstancedMesh && mesh.geometry.boundingBox) box.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld))

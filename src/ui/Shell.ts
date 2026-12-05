@@ -1410,6 +1410,7 @@ export class Shell implements System {
       if (ground) ground.staged = staged
       this.game.holdDraws = false
       this.dropping = false
+      this.onPrepareWorldArrival?.()
       this.closeMenu(); startHudReveal(this.element)
       this.onWorldArrival?.()
       this.showHelp(false)
@@ -1469,6 +1470,7 @@ export class Shell implements System {
         while (!dived && performance.now() < diveBy) { lift(); await frame() }
       })()])
       try { performance.measure('mira:descent preparation', { start: prepareStart, end: performance.now() }) } catch { /* Older engines. */ }
+      this.onPrepareWorldArrival?.()
       if (ground) ground.staged = false
       this.game.holdDraws = false
       lift(); stopFollowingWorld?.(); stopFollowingWorld = undefined
@@ -1498,7 +1500,7 @@ export class Shell implements System {
       stopFollowingWorld?.(); skipping.abort()
       if (this.ground) this.ground.staged = false
       this.game.holdDraws = false
-      if (!landed) camera?.clearCinematicPose()
+      if (!landed) { this.onCancelWorldArrival?.(); camera?.clearCinematicPose() }
       this.overlay.style.removeProperty('transition'); this.overlay.style.removeProperty('opacity'); root.classList.remove('is-descending')
       if (game) { game.style.removeProperty('transition'); game.style.removeProperty('filter'); game.style.removeProperty('visibility') }
       this.game.holdDraws = false
@@ -1604,6 +1606,8 @@ export class Shell implements System {
     }
   }
   /** Start the visible arrival after the world is ready to draw. */
+  onPrepareWorldArrival?: () => void
+  onCancelWorldArrival?: () => void
   onWorldArrival?: () => void
   arrivalVehicle?: () => { x: number; z: number; heading: number; altitude: number }
   private descentTop?: Vector3

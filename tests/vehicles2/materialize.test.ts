@@ -32,6 +32,33 @@ function snapshot(v:Vehicle){
     colliders:Array.from({length:b.numColliders()},(_,i)=>{const c=b.collider(i);return {groups:c.collisionGroups(),sensor:c.isSensor(),friction:c.friction()}})}
 }
 
+describe('planet entry',()=>{
+  it.each(['release','cancel','dispose'])('restores control and visibility on %s',async end=>{
+    const {h,v,m,cues,step}=bed('buggy')
+    v.isLocal=true
+    const done=m.begin(v,{stagedArrival:true,holdSeconds:HOLD})
+    const pad={...v.body.translation()}
+    h.game.input.state.y=1
+    step(2*HOLD_STEPS)
+    expect(m.isHeld(v)).toBe(true)
+    expect(v.object.visible).toBe(false)
+    expect({...v.body.translation()}).toEqual(pad)
+    expect(cues).toEqual([])
+    if(end==='release'){
+      m.revealArrival(v)
+      expect(cues.map(c=>c.cue)).toEqual(['materializeStart'])
+      step(HOLD_STEPS)
+    }else if(end==='cancel')m.cancel(v)
+    else m.dispose()
+    await done
+    expect(v.object.visible).toBe(true)
+    expect(m.isMaterializing(v)).toBe(false)
+    expect(v.body.isDynamic()).toBe(true)
+    if(end!=='dispose')m.dispose()
+    v.dispose();h.world.free()
+  })
+})
+
 describe.each(KINDS)('%s materializes',kind=>{
   it('ignores local axes, fire, rescue and toggle changes during the hold',()=>{
     const {h,v,m,step}=bed(kind)

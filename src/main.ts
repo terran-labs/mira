@@ -16,9 +16,9 @@ import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
 import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
-import { ResumeSession, RESUME_KEY } from './core/resume'
+import { ResumeSession, RESUME_KEY, resumesHere } from './core/resume'
 import { applyStartWorld } from './core/startWorld'
-import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
+import { createWorldEntry, freshVehicle, seatAfterRebuild, worldIdentity } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, randomSeed } from './world/planets'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
@@ -270,6 +270,11 @@ async function main(): Promise<void> {
       const entered = enteredWorld()
       if (entered) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
       seatAfterRebuild(slot.current, terrain, entered, 0)
+      // A room can move the player to another planet without opening the galaxy.
+      if (entered && shell.playing && !shell.transitioning) {
+        shell.onPrepareWorldArrival?.()
+        shell.onWorldArrival?.()
+      }
     })
 
     // Bots chase and ram the player. The 'bots.count' slider sets the requested fleet size.
@@ -660,9 +665,18 @@ async function main(): Promise<void> {
     audio.setVehicles(() => connection.audibleVehicles())
     game.add(new ResumeSession({ game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room }, saved, network: connection, entrySearch: lobbyAddress.playURL().search }), 'Session resume')
   }
-  shell.onWorldArrival = () => {
-    void materialize.begin(slot.current, { hold: false })
+  let lastArrivalWorld: string | undefined
+  shell.onPrepareWorldArrival = () => {
+    const identity = worldIdentity()
+    const resuming = lastArrivalWorld === undefined && resumesHere(saved, joinedRoom ?? '', slot.current.kind)
+    const changed = identity !== lastArrivalWorld
+    lastArrivalWorld = identity
+    if (!changed || resuming) return
+    const pad = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
+    void materialize.begin(slot.current, { stagedArrival: true, at: pad.position, heading: pad.heading })
   }
+  shell.onWorldArrival = () => materialize.revealArrival(slot.current)
+  shell.onCancelWorldArrival = () => materialize.cancel(slot.current)
   shell.onPlay = join
   shell.onSwitchPublicWorld = (recipe: string, timeOfDay?: number): boolean => {
     if (!joined || !sessionNetwork || !isDefaultRoom(joinedRoom)) return false
