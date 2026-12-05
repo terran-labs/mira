@@ -51,7 +51,7 @@
  * Android: the phone must be on adb (--serial when more than one transport is attached). The
  * app URL's port is reversed onto the phone, so http://localhost:<port>/ is a secure context
  * there. android-chrome drives Chrome through its DevTools socket. android-webview drives a
- * WebView app with web debugging on (tools/android-webview/, package cc.mira.app, which asks
+ * WebView app with web debugging on (tools/android-webview/, package cc.mira.beta, which asks
  * the display for its highest refresh rate); Chrome on Android holds the page to 60 Hz, a WebView
  * does not.
  */
@@ -251,7 +251,7 @@ const rounds = Number(opt('rounds', 2)), blocks = Number(opt('blocks', 2))
 const out = opt('out', '/tmp/mira-device-bench.jsonl')
 const defaultTarget = opt('target', 'desktop'), serial = opt('serial', null)
 const trace = flag('trace'), headless = flag('headless')
-const webviewPackage = opt('webview-package', 'cc.mira.app')
+const webviewPackage = opt('webview-package', 'cc.mira.beta')
 const webviewExtras = (opt('webview-extras', '') || '').split(/\s+/).filter(Boolean)
 const arms = (opts('arm').length ? opts('arm') : [`run=${opt('url', 'http://localhost:5186/')}`]).map(spec => {
   const eq = spec.indexOf('='), head = spec.slice(0, eq), [name, target = defaultTarget] = head.split('@')
