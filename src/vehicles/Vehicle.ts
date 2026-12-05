@@ -255,9 +255,12 @@ export abstract class Vehicle implements System {
       return
     }
     if (this.isLocal) {
-      Object.assign(this.input, this.game.input.state)
       const controls = this.game.input
-      if (controls.suspended || controls.typing || this.input.zorb || this.object.userData.autopilot || this.body.isKinematic()) {
+      const st = controls.state
+      const inp = this.input
+      inp.x = st.x; inp.y = st.y; inp.z = st.z; inp.w = st.w
+      inp.brakes = st.brakes; inp.special = st.special; inp.fire = st.fire; inp.zorb = st.zorb
+      if (controls.suspended || controls.typing || inp.zorb || this.object.userData.autopilot || this.body.isKinematic()) {
         controls.takeThrottlePresses?.()
         this.throttleGesture.reset()
       }

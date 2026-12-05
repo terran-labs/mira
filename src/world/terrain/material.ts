@@ -53,6 +53,7 @@ const ROAD_TEX_SPAN = ROAD_TEX_N * ROAD_TEX_CELL // 192 m toroidal window (96 m 
 // Re-centre in 16-texel (6.0 m) blocks: leaves >=90 m valid radius around the camera (shader samples <88 m)
 // while cutting 1 MB DataTexture uploads and strip rasterization by >10x while driving.
 const ROAD_TEX_HYSTERESIS = 16
+const ROAD_TEX_MASK = ROAD_TEX_N - 1
 const ROAD_FIELD_MAX_DIST = 14.0
 const ROAD_ALONG_PERIOD = 16.0
 
@@ -176,8 +177,8 @@ export class RoadField {
 
   /** Sample the rasterized distance stored at world `(x, z)` inside the current window. For tests. */
   distAt(x: number, z: number): number {
-    const ix = mod(Math.floor(x / ROAD_TEX_CELL), ROAD_TEX_N)
-    const iz = mod(Math.floor(z / ROAD_TEX_CELL), ROAD_TEX_N)
+    const ix = Math.floor(x / ROAD_TEX_CELL) & ROAD_TEX_MASK
+    const iz = Math.floor(z / ROAD_TEX_CELL) & ROAD_TEX_MASK
     return (this.data[(iz * ROAD_TEX_N + ix) * 4] / 255) * ROAD_FIELD_MAX_DIST
   }
 
@@ -213,9 +214,9 @@ export class RoadField {
     const d = this.data
     const best = this.bestD2
     for (let iz = iz0; iz <= iz1; iz++) {
-      const row = mod(iz, ROAD_TEX_N) * ROAD_TEX_N
+      const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
       for (let ix = ix0; ix <= ix1; ix++) {
-        const slot = row + mod(ix, ROAD_TEX_N)
+        const slot = row + (ix & ROAD_TEX_MASK)
         best[slot] = maxD2
         const o = slot * 4
         d[o] = 255
@@ -235,6 +236,8 @@ export class RoadField {
     const whx = (wx1 - wx0) * 0.5
     const whz = (wz1 - wz0) * 0.5
     const size = this.worldSize
+    const invCell = 1 / ROAD_TEX_CELL
+    const invMaxDist255 = 255 / ROAD_FIELD_MAX_DIST
 
     for (const slice of this.slices) {
       const shiftX = size * Math.round((wcx - slice.cx) / size)
@@ -251,15 +254,15 @@ export class RoadField {
         const sMaxX = (ax > bx ? ax : bx) + ROAD_FIELD_MAX_DIST
         const sMinZ = (az < bz ? az : bz) - ROAD_FIELD_MAX_DIST
         const sMaxZ = (az > bz ? az : bz) + ROAD_FIELD_MAX_DIST
-        const tx0 = Math.max(ix0, Math.floor(sMinX / ROAD_TEX_CELL))
-        const tx1 = Math.min(ix1, Math.floor(sMaxX / ROAD_TEX_CELL))
-        const tz0 = Math.max(iz0, Math.floor(sMinZ / ROAD_TEX_CELL))
-        const tz1 = Math.min(iz1, Math.floor(sMaxZ / ROAD_TEX_CELL))
+        const tx0 = Math.max(ix0, Math.floor(sMinX * invCell))
+        const tx1 = Math.min(ix1, Math.floor(sMaxX * invCell))
+        const tz0 = Math.max(iz0, Math.floor(sMinZ * invCell))
+        const tz1 = Math.min(iz1, Math.floor(sMaxZ * invCell))
         if (tx0 > tx1 || tz0 > tz1) continue
 
         for (let iz = tz0; iz <= tz1; iz++) {
           const pz = (iz + 0.5) * ROAD_TEX_CELL
-          const row = mod(iz, ROAD_TEX_N) * ROAD_TEX_N
+          const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
           for (let ix = tx0; ix <= tx1; ix++) {
             const px = (ix + 0.5) * ROAD_TEX_CELL
             let t = ((px - ax) * seg.dx + (pz - az) * seg.dz) * seg.invLen2
@@ -268,13 +271,13 @@ export class RoadField {
             const rx = ax + seg.dx * t - px
             const rz = az + seg.dz * t - pz
             const d2 = rx * rx + rz * rz
-            const slot = row + mod(ix, ROAD_TEX_N)
+            const slot = row + (ix & ROAD_TEX_MASK)
             if (d2 >= best[slot]) continue
             best[slot] = d2
             const dist = Math.sqrt(d2)
             const theta = (seg.along0 + t * seg.len) * seg.phaseScale
             const o = slot * 4
-            d[o] = Math.round((dist / ROAD_FIELD_MAX_DIST) * 255)
+            d[o] = Math.round(dist * invMaxDist255)
             d[o + 1] = Math.round(128 + 127 * Math.cos(theta))
             d[o + 2] = Math.round(128 + 127 * Math.sin(theta))
             d[o + 3] = seg.tier
