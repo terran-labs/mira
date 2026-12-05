@@ -62,6 +62,7 @@ The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter o
 - The sky's cloud layer is a shell round the planet, not a plane: it curves down to the horizon and is not stretched there.
 
 - **Subtle celestial phenomema:** Night meteors and comets (`AlienSkyMesh.ts`) must enter and fade gently at realistic delicate scales rather than popping in as abrupt bright blobs.
+- **Underwater focus (owner direction, 5 December 2026, issue #332).** Keep the vehicle and its near headlight cone sharp. Distant kelp, reefs and arches soften before they disappear into fog. At the waterline, air stays sharp and sky colour must never smear into the submerged view.
 - **Unified horizon fog above and below water:** Distant mountain ranges, ocean surfaces (`surface.ts`), and the far underwater seafloor must blend smoothly into perceptual horizon haze with zero hard banded cutoff lines.
 - **Banding-free gradients and depth cues:** Apply smooth HDR lamp/exposure rolloff and subtle pre-display dithering so underwater headlights and sky gradients never show 8-bit color contours.
 - **Cockpit clarity (owner, 4 December 2026, `#213`):** From the driver's seat the force-field canopy is clear: no hex lattice, band or pulse is drawn on its inside, across the sightline or over the tub. Its lattice and rim light show from outside only (`buildCanopy` in `src/vehicles/skins/showroom.ts`).
