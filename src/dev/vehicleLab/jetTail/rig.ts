@@ -33,7 +33,7 @@ import { MK2_FITTINGS, SHIPPED_JET, type JetDesign } from '../../../vehicles/jet
 
 export const TAIL_SCHEMES = [
   { id: 'stock', short: 'Stock', name: 'Stock', caption: 'The shipped tail ring. Nothing folds.' },
-  { id: 'slide', short: '1 Slide', name: 'Counter-slide retract', caption: 'The top and bottom nodes split and run clockwise and counterclockwise down their arms into the corner knuckles. Each side column then rides its two fins outward, narrowing into the wing pod.' },
+  { id: 'slide', short: '1 Slide', name: 'Counter-slide retract', caption: 'The four corner torpedoes stay on the fin tips. Seen from behind, the top torpedo slides down and left and the bottom one up and right, each seating in a corner torpedo as all four arms draw in. The side columns part in the middle and draw up and down into the corners.' },
   { id: 'scissor', short: '2 Scissor', name: 'Scissor accordion tuck', caption: 'Each arm jackknifes at a mid hinge and swings about its corner pin to lie along its fin. The packs ride the fins into the pods while the side column buckles flat between them.' },
   { id: 'split', short: '3 Split', name: 'Split-bar telescope and dock', caption: 'Roof and floor drop to a low box around the nozzle. All four sides then part in the middle and telescope into the corner nodes, which run down the fins and dock in the pods.' },
   { id: 'iris', short: '4 Iris', name: 'Radial iris collapse', caption: 'The ring lets go of the fins and spirals shut around the main nozzle like a camera aperture. The blades draw into their nodes and the nodes seat in the hull.' },
@@ -120,7 +120,7 @@ const stage = (f: number, a: number, b: number) => { const t = clamp01((f - a) /
 const POD_RADIUS = .2
 /** Gap between the centre lines of bars stacked flat on one another, a little over one bar's thickness. */
 const STACK = .05
-/** Once a node's carriage is this far along its fin the node is inside the boom, and is not drawn. */
+/** Schemes 2 and 3: once a node's carriage is this far along its fin the node is inside the boom, and is not drawn. */
 const DOCKED = .86
 
 export class TailRig {
@@ -232,8 +232,11 @@ export class TailRig {
     this.rest()
   }
 
-  /** How many of the ring's parts are drawn: 20 as built, 0 when a scheme is fully stowed. */
+  /** How many of the ring's parts are drawn: 20 as built. Stowed, scheme 1 leaves its four corner nodes and the others nothing. */
   shown(): number { let n = 0; for (const b of this.bars) if (b.group.visible) n++; for (const o of this.nodes) if (o.group.visible) n++; return n }
+
+  /** The names of the parts that are drawn (tail-nu-R is the upper right corner node, tail-ua1-L a left arm half, and so on). */
+  shownNames(): string[] { return [...this.bars, ...this.nodes].filter(p => p.group.visible).map(p => p.group.name) }
 
   /** Every part's current pose, for checks: 16 numbers a part, bars then nodes. */
   matrices(): number[] { return [...this.bars, ...this.nodes].flatMap(p => p.group.matrix.elements) }
@@ -352,28 +355,36 @@ export class TailRig {
   // ---------------------------------------------------------------------------------------
 
   private slide(f: number): void {
-    const g = this.g, upper = stage(f, .04, .46), lower = stage(f, .1, .52), s = stage(f, .5, .96)
-    const ux = lerp(g.ur[0], g.r[0], s), uy = lerp(g.ur[1], g.r[1], s), lx = lerp(g.lr[0], g.r[0], s), ly = lerp(g.lr[1], g.r[1], s)
-    // The top node's halves run clockwise and counterclockwise down their arms, the bottom
-    // node's the other way, each arm drawn through its corner knuckle behind them.
-    this.draw(this.ua1, this.ua2, this.nt, ux, uy, g.aU, g.lU, upper)
-    this.draw(this.la1, this.la2, this.nb, lx, ly, g.aL, g.lL, lower)
-    // The side column stays upright between its two carriages as they run out along the fins,
-    // so it narrows as the fins converge and is gone as they reach the boom.
-    const inside = g.r[0] - ux < .165
-    this.bar2(this.fl1, lx, ly, Math.PI / 2, 0, inside ? 0 : 1 - s)
-    this.bar2(this.fl2, ux, uy - g.lF / 2, Math.PI / 2, inside ? 1 : s, 1)
-    this.carriage(this.nu, ux, uy, s); this.carriage(this.nl, lx, ly, s)
+    const g = this.g, upper = stage(f, .03, .64), lower = stage(f, .09, .7), column = stage(f, .3, 1)
+    // The four corner nodes never move: they stay on the fin tips, as built.
+    this.node2(this.nu, g.ur[0], g.ur[1]); this.node2(this.nl, g.lr[0], g.lr[1])
+    // Seen from behind, both whole nodes go counterclockwise: the top one down and to the left
+    // along the upper left arm, the bottom one up and to the right along the lower right arm.
+    // Each of those arms is drawn into its corner node behind its torpedo. The two arms facing
+    // them draw into their own corner nodes at the same time, with bare ends.
+    this.draw(1, this.ua1, this.ua2, this.nt, g.ur, g.aU, g.lU, upper); this.draw(0, this.ua1, this.ua2, null, g.ur, g.aU, g.lU, upper)
+    this.draw(0, this.la1, this.la2, this.nb, g.lr, g.aL, g.lL, lower); this.draw(1, this.la1, this.la2, null, g.lr, g.aL, g.lL, lower)
+    // Each side column parts in the middle: the lower half draws down into the lower corner
+    // node and the upper half up into the upper one.
+    this.bar2(this.fl1, g.lr[0], g.lr[1], Math.PI / 2, 0, 1 - column)
+    this.bar2(this.fl2, g.ur[0], g.ur[1] - g.lF / 2, Math.PI / 2, column, 1)
   }
 
-  /** An arm drawn along its own line through the knuckle at (x, y), `a` of the way in, its tip node riding it. */
-  private draw(p1: Pair<Bar>, p2: Pair<Bar>, tip: Pair<Node>, x: number, y: number, ang: number, len: number, a: number): void {
+  /**
+   * One side's arm (0 right, 1 left; the corner and direction are given for the right) drawn
+   * along its own line into its corner node, `a` of the way in. With `tip`, the whole top or
+   * bottom node rides the arm's end, slims as it arrives and seats inside the corner node.
+   */
+  private draw(side: number, p1: Pair<Bar>, p2: Pair<Bar>, tip: Pair<Node> | null, corner: number[], angle: number, len: number, a: number): void {
+    const x = side ? -corner[0] : corner[0], y = corner[1], ang = side ? Math.PI - angle : angle
     const c = Math.cos(ang), s = Math.sin(ang), dz = -this.g.sweep * a
-    this.bar2(p1, x - c * len * a, y - s * len * a, ang, clamp01(a / .5), 1, 0, dz)
-    this.bar2(p2, x + c * len * (.5 - a), y + s * len * (.5 - a), ang, clamp01((a - .5) / .5), 1, 0, dz)
-    // The half node slims as it arrives, to seat inside the corner node.
-    if (a > .995) this.hide(tip)
-    else this.node2(tip, x + c * len * (1 - a), y + s * len * (1 - a), 0, dz, 1, 1 - .2 * stage(a, .8, 1))
+    this.bar(p1[side], x - c * len * a, y - s * len * a, ang, clamp01(a / .5), 1, 0, dz)
+    this.bar(p2[side], x + c * len * (.5 - a), y + s * len * (.5 - a), ang, clamp01((a - .5) / .5), 1, 0, dz)
+    if (!tip) return
+    if (a > .995) { this.hide(tip); return }
+    const girth = 1 - .25 * stage(a, .75, 1)
+    this.node(tip[0], x + c * len * (1 - a), y + s * len * (1 - a), 0, dz, 1, girth)
+    this.node(tip[1], x + c * len * (1 - a), y + s * len * (1 - a), 0, dz, 1, girth)
   }
 
   // ---------------------------------------------------------------------------------------

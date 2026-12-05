@@ -289,7 +289,8 @@ begins). To compare variations, return several designs; give them a `group` to r
 ## Jet tail fold study
 
 `?vehicle=jet-tail-fold` (issue #287) explores how the Mk2's hexagonal tail ring could fold out
-of sight for hover and landing, leaving the two pairs of fins that carry it. It is a lab study:
+of sight for hover and landing, leaving the two pairs of fins that carry it (and, in scheme 1,
+the four corner torpedoes on their tips, as the owner directed on 4 December 2026). It is a lab study:
 the game's jet is not changed. `src/dev/vehicleLab/jetTail/rig.ts` runs the shipped design's own
 build function, keeps the ring's panels and joints back, and rebuilds them as separate parts
 from the same numbers, so Stock and every scheme at 0 % are the shipped tail.
