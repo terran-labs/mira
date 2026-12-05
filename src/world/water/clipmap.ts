@@ -60,9 +60,6 @@ export function shortestGeometricWave(l: ClipmapLayout, d: number): number {
   return 4 * cell
 }
 
-/** Snap a coordinate to a multiple of `step`. */
-const snap = (v: number, step: number) => Math.round(v / step) * step
-
 /**
  * Index buffer for a level: every cell of the (cells x cells) grid except the square
  * [ox - cells/4, ox + cells/4] x [oz - cells/4, oz + cells/4] (in this level's cells), which
@@ -93,8 +90,8 @@ function gridPositions(cells: number): THREE.Float32BufferAttribute {
   return new THREE.Float32BufferAttribute(out, 3)
 }
 
-/** Per-object data the vertex stage reads: this level's cell size and half its cell count. */
-interface LevelData { cell: number; half: number }
+/** Per-object data the vertex stage reads: this level's cell size and reciprocal half cell count. */
+interface LevelData { cell: number; half: number; invHalf: number }
 const levelData = (object: THREE.Object3D | undefined | null): LevelData | undefined => (object?.userData as { clipmap?: LevelData } | undefined)?.clipmap
 
 /**
@@ -105,11 +102,11 @@ const levelData = (object: THREE.Object3D | undefined | null): LevelData | undef
  */
 export function clipmapNodes() {
   const cell = uniform(1).onObjectUpdate(({ object }) => levelData(object)?.cell ?? 1)
-  const half = uniform(32).onObjectUpdate(({ object }) => levelData(object)?.half ?? 32)
+  const invHalf = uniform(1 / 32).onObjectUpdate(({ object }) => levelData(object)?.invHalf ?? (1 / 32))
   const at = new THREE.Vector2()
   const centre = uniform(at).onObjectUpdate(({ object }) => at.set(object?.position.x ?? 0, object?.position.z ?? 0))
   const g = positionGeometry.xz
-  const edge = g.x.abs().max(g.y.abs()).div(half)
+  const edge = g.x.abs().max(g.y.abs()).mul(invHalf)
   const morph = smoothstep(0.75, 0.97, edge)
   // Odd indices slide toward the even neighbour below (fract(g/2) is 0.5 for odd, 0 for even).
   const grid = g.sub(fract(g.mul(0.5)).mul(2).mul(morph))
@@ -155,7 +152,7 @@ export class Clipmap {
       }
       this.geometries.push(variants)
       const mesh = new THREE.Mesh(variants[0], material)
-      mesh.userData.clipmap = { cell: layout.base * 2 ** l, half: layout.cells / 2 } satisfies LevelData
+      mesh.userData.clipmap = { cell: layout.base * 2 ** l, half: layout.cells / 2, invHalf: 2 / layout.cells } satisfies LevelData
       // Outer levels are as big as the world: never culled.
       mesh.frustumCulled = (layout.cells / 2) * layout.base * 2 ** l < reach / 8
       mesh.name = `liquid-clipmap-${l}`
@@ -190,8 +187,11 @@ export class Clipmap {
     let fz = 0
     for (let l = 0; l < levels; l++) {
       const cell = base * (1 << l)
-      const cx = snap(x, 2 * cell)
-      const cz = snap(z, 2 * cell)
+      const invCell = 1 / cell
+      const twoCell = 2 * cell
+      const invTwoCell = 0.5 * invCell
+      const cx = Math.round(x * invTwoCell) * twoCell
+      const cz = Math.round(z * invTwoCell) * twoCell
       const mesh = this.meshes[l]
       const moved = cx !== this.lastSnapX[l] || cz !== this.lastSnapZ[l] || y !== this.lastSnapY[l]
       if (moved) {
@@ -202,8 +202,8 @@ export class Clipmap {
       }
       if (l > 0) {
         // Where the finer level sits inside this one, in this level's cells.
-        const ox = Math.round((fx - cx) / cell)
-        const oz = Math.round((fz - cz) / cell)
+        const ox = Math.round((fx - cx) * invCell)
+        const oz = Math.round((fz - cz) * invCell)
         const geometry = this.geometries[l][(ox + 1) * 3 + (oz + 1)]
         if (mesh.geometry !== geometry) mesh.geometry = geometry
       }

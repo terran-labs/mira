@@ -113,30 +113,38 @@ function dropLayer(
 
       const rad = float(0.11).add(hD.mul(0.085)).mul(sizeScale).mul(float(0.42).add(fade.mul(0.58))).max(0.025)
       const taper = mix(float(1), float(1.6), smoothstep(-0.08, 0.24, ly))
-      const dist = vec2(lx.mul(taper), ly.mul(0.72)).length()
-      const rn = dist.div(rad)
-      const bVal = float(1).sub(smoothstep(0.84, 1.0, rn))
-      const rVal = smoothstep(0.76, 0.93, rn).mul(float(1).sub(smoothstep(0.93, 1.03, rn)))
+      const dx = lx.mul(taper), dy = ly.mul(0.72)
+      const distSq = dx.mul(dx).add(dy.mul(dy))
+      // Both drop body and rim are identically 0 for rn >= 1.03 (1.03^2 = 1.0609 < 1.07).
+      If(distSq.lessThan(rad.mul(rad).mul(1.07)), () => {
+        const invRad = float(1).div(rad)
+        const rn = distSq.sqrt().mul(invRad)
+        const bVal = float(1).sub(smoothstep(0.84, 1.0, rn))
+        const rVal = smoothstep(0.76, 0.93, rn).mul(float(1).sub(smoothstep(0.93, 1.03, rn)))
 
-      body.assign(bVal.mul(fade))
-      rim.assign(rVal.mul(fade))
-      If(bVal.greaterThan(0.001), () => {
-        const nx = lx.div(rad), ny = ly.div(rad)
-        topShade.assign(float(1).sub(smoothstep(0.0, 0.72, vec2(nx.mul(0.9), ny.sub(0.34)).length())).mul(smoothstep(-0.1, 0.45, ny)).mul(bVal).mul(fade))
-        caustic.assign(float(1).sub(smoothstep(0.0, 0.58, vec2(nx.mul(0.82), ny.add(0.36)).length())).mul(bVal).mul(fade))
-        const specRaw = max(float(0), float(1).sub(vec2(nx.add(0.25), ny.sub(0.32)).length().mul(2.4)))
-        const spec2 = specRaw.mul(specRaw)
-        spec.assign(spec2.mul(spec2).mul(bVal).mul(fade))
+        const bf = bVal.mul(fade)
+        body.assign(bf)
+        rim.assign(rVal.mul(fade))
+        If(bVal.greaterThan(0.001), () => {
+          const nx = lx.mul(invRad), ny = ly.mul(invRad)
+          topShade.assign(float(1).sub(smoothstep(0.0, 0.72, vec2(nx.mul(0.9), ny.sub(0.34)).length())).mul(smoothstep(-0.1, 0.45, ny)).mul(bf))
+          caustic.assign(float(1).sub(smoothstep(0.0, 0.58, vec2(nx.mul(0.82), ny.add(0.36)).length())).mul(bf))
+          const specRaw = max(float(0), float(1).sub(vec2(nx.add(0.25), ny.sub(0.32)).length().mul(2.4)))
+          const spec2 = specRaw.mul(specRaw)
+          spec.assign(spec2.mul(spec2).mul(bf))
+        })
       })
 
-      const behind = smoothstep(0.02, 0.14, ly).mul(float(1).sub(smoothstep(0.26, 0.46, ly))).toVar()
-      const tRad = rad.mul(0.22)
-      const absLx = abs(lx).toVar()
-      // Guard trail sin() to the narrow vertical trail strip (~5% of cell area).
-      If(behind.greaterThan(0.001).and(absLx.lessThan(tRad.mul(1.15))), () => {
-        const beadBreak = smoothstep(0.15, 0.85, sin(ly.mul(26).add(hC.mul(6.283))).mul(0.5).add(0.5)).mul(0.55).add(0.45)
-        trail.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), absLx)).mul(behind).mul(beadBreak).mul(0.14 * trailScale).mul(fade))
-      })
+      if (trailScale > 0) {
+        const behind = smoothstep(0.02, 0.14, ly).mul(float(1).sub(smoothstep(0.26, 0.46, ly))).toVar()
+        const tRad = rad.mul(0.22)
+        const absLx = abs(lx).toVar()
+        // Guard trail sin() to the narrow vertical trail strip (~5% of cell area).
+        If(behind.greaterThan(0.001).and(absLx.lessThan(tRad.mul(1.15))), () => {
+          const beadBreak = smoothstep(0.15, 0.85, sin(ly.mul(26).add(hC.mul(6.283))).mul(0.5).add(0.5)).mul(0.55).add(0.45)
+          trail.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), absLx)).mul(behind).mul(beadBreak).mul(0.14 * trailScale).mul(fade))
+        })
+      }
     })
   })
   return { body, rim, topShade, caustic, spec, trail }
@@ -177,6 +185,7 @@ export class Waterline {
   private readonly aspect = uniform(1.6)
   private readonly dropGain = uniform(0)
   private readonly dripDur = uniform(DRIP_SECONDS)
+  private readonly invDripDur = uniform(1 / DRIP_SECONDS)
   private wasUnder = false
   private surfaced = 99
   private readonly forward = new T.Vector3()
@@ -184,7 +193,7 @@ export class Waterline {
   private readonly upAxis: [number, number, number] = [0, 0, 0]
 
   constructor(private readonly scene: T.Scene) {
-    for (const u of [this.plane, this.sinceUp, this.tint, this.lava, this.crossing, this.aspect, this.dropGain, this.dripDur]) {
+    for (const u of [this.plane, this.sinceUp, this.tint, this.lava, this.crossing, this.aspect, this.dropGain, this.dripDur, this.invDripDur]) {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
     const material = new T.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false })
@@ -227,16 +236,19 @@ export class Waterline {
           If(this.sinceUp.lessThan(this.dripDur).and(this.dropGain.greaterThan(0.001)), () => {
             const q = vec2(uv().x.sub(0.5).mul(this.aspect), uv().y.sub(0.5))
             const t = this.sinceUp
-            const frac = t.div(this.dripDur.max(0.2)).clamp(0, 1)
+            const frac = t.mul(this.invDripDur).clamp(0, 1)
 
-            // Draining top-down wet film sheen during the first half-second on surfacing.
-            const wave = sin(q.x.mul(8.5).add(t.mul(3.2))).mul(0.035).add(sin(q.x.mul(19).sub(1.4)).mul(0.014))
-            const filmEdge = float(0.54).sub(smoothstep(0.0, 0.48, t).mul(1.18)).add(wave)
-            const belowFilm = filmEdge.sub(q.y)
-            const filmBand = float(1).sub(smoothstep(0.0, 0.04, abs(belowFilm))).mul(0.22)
-            const filmSheet = smoothstep(-0.02, 0.02, belowFilm).mul(0.055)
-            const filmFade = float(1).sub(smoothstep(0.22, 0.48, t))
-            const film = max(filmBand, filmSheet).mul(filmFade)
+            // Draining top-down wet film sheen during the first half-second on surfacing; skip wave sines past 0.48 s.
+            const film = float(0).toVar()
+            If(t.lessThan(0.48), () => {
+              const wave = sin(q.x.mul(8.5).add(t.mul(3.2))).mul(0.035).add(sin(q.x.mul(19).sub(1.4)).mul(0.014))
+              const filmEdge = float(0.54).sub(smoothstep(0.0, 0.48, t).mul(1.18)).add(wave)
+              const belowFilm = filmEdge.sub(q.y)
+              const filmBand = float(1).sub(smoothstep(0.0, 0.04, abs(belowFilm))).mul(0.22)
+              const filmSheet = smoothstep(-0.02, 0.02, belowFilm).mul(0.055)
+              const filmFade = float(1).sub(smoothstep(0.22, 0.48, t))
+              film.assign(max(filmBand, filmSheet).mul(filmFade))
+            })
 
             // Multi-scale organic droplets: sparser, crystal-clear centers, bright refractive highlights.
             const large = dropLayer(q, 4.6, 3.7, 0.95, 1.0, 0.72, 1.0, t, frac, this.lava)
@@ -245,35 +257,38 @@ export class Waterline {
 
             const totalBody = max(max(large.body, medium.body.mul(0.88)), fine.body.mul(0.75))
             const totalRim = max(max(large.rim, medium.rim.mul(0.85)), fine.rim.mul(0.65))
-            const totalTopShade = max(max(large.topShade, medium.topShade.mul(0.8)), fine.topShade.mul(0.55))
-            const totalCaustic = max(max(large.caustic, medium.caustic.mul(0.88)), fine.caustic.mul(0.7))
-            const totalSpec = max(max(large.spec, medium.spec.mul(0.9)), fine.spec.mul(0.75))
-            const totalTrail = max(max(large.trail, medium.trail.mul(0.85)), fine.trail.mul(0.6))
+            const totalTrail = max(large.trail, medium.trail.mul(0.85))
 
-            // Clear water beads: nearly transparent center, thin cool Fresnel edge, bright lower caustic & specular.
-            const veilA = max(max(totalBody.mul(0.055), totalTrail.mul(0.14)), film)
-            const edgeA = max(totalRim.mul(0.28), totalTopShade.mul(0.15))
-            const glowA = max(totalCaustic.mul(0.38), totalSpec.mul(0.85))
-            const waterAlpha = max(max(veilA, edgeA), glowA).clamp(0, 0.92)
+            // Uniform-branch water vs lava droplet shading (this.lava is strictly 0 or 1).
+            If(this.lava.lessThan(0.5), () => {
+              const totalTopShade = max(max(large.topShade, medium.topShade.mul(0.8)), fine.topShade.mul(0.55))
+              const totalCaustic = max(max(large.caustic, medium.caustic.mul(0.88)), fine.caustic.mul(0.7))
+              const totalSpec = max(max(large.spec, medium.spec.mul(0.9)), fine.spec.mul(0.75))
 
-            const veilCol = vec3(1.05, 1.15, 1.22)
-            const edgeCol = mix(this.tint.mul(0.85), vec3(0.55, 0.72, 0.82), 0.55)
-            const specShare = totalSpec.mul(0.85).div(glowA.max(1e-3)).clamp(0, 1)
-            const glowCol = mix(vec3(1.45, 1.62, 1.75), vec3(2.4, 2.55, 2.7), specShare)
+              // Clear water beads: nearly transparent center, thin cool Fresnel edge, bright lower caustic & specular.
+              const veilA = max(max(totalBody.mul(0.055), totalTrail.mul(0.14)), film)
+              const edgeA = max(totalRim.mul(0.28), totalTopShade.mul(0.15))
+              const glowA = max(totalCaustic.mul(0.38), totalSpec.mul(0.85))
+              const waterAlpha = max(max(veilA, edgeA), glowA).clamp(0, 0.92)
 
-            const veilToEdge = edgeA.div(max(veilA, edgeA).max(1e-3)).clamp(0, 1)
-            const baseWater = mix(veilCol, edgeCol, veilToEdge)
-            const glowShare = glowA.div(waterAlpha.max(1e-3)).clamp(0, 1)
-            const waterCol = mix(baseWater, glowCol, glowShare)
+              const veilCol = vec3(1.05, 1.15, 1.22)
+              const edgeCol = mix(this.tint.mul(0.85), vec3(0.55, 0.72, 0.82), 0.55)
+              const specShare = totalSpec.mul(0.85).div(glowA.max(1e-3)).clamp(0, 1)
+              const glowCol = mix(vec3(1.45, 1.62, 1.75), vec3(2.4, 2.55, 2.7), specShare)
 
-            // Molten lava droplets cool from incandescent orange centers to dark basalt crust over time.
-            const lavaAlpha = max(totalBody.mul(0.86), totalTrail.mul(0.48)).clamp(0, 0.95)
-            const moltenHot = mix(vec3(4.2, 1.6, 0.25), vec3(1.25, 0.24, 0.03), smoothstep(0.06, 0.42, frac))
-            const moltenCooled = mix(moltenHot, vec3(0.14, 0.05, 0.03), smoothstep(0.35, 0.82, frac))
-            const lavaCol = mix(moltenCooled, vec3(0.10, 0.03, 0.02), totalRim.mul(0.85))
-
-            dropColOut.assign(mix(waterCol, lavaCol, this.lava))
-            wetAlpha.assign(mix(waterAlpha, lavaAlpha, this.lava).mul(this.dropGain).clamp(0, 0.95))
+              const veilToEdge = edgeA.div(max(veilA, edgeA).max(1e-3)).clamp(0, 1)
+              const baseWater = mix(veilCol, edgeCol, veilToEdge)
+              const glowShare = glowA.div(waterAlpha.max(1e-3)).clamp(0, 1)
+              dropColOut.assign(mix(baseWater, glowCol, glowShare))
+              wetAlpha.assign(waterAlpha.mul(this.dropGain).clamp(0, 0.95))
+            }).Else(() => {
+              // Molten lava droplets cool from incandescent orange centers to dark basalt crust over time.
+              const lavaAlpha = max(totalBody.mul(0.86), totalTrail.mul(0.48)).clamp(0, 0.95)
+              const moltenHot = mix(vec3(4.2, 1.6, 0.25), vec3(1.25, 0.24, 0.03), smoothstep(0.06, 0.42, frac))
+              const moltenCooled = mix(moltenHot, vec3(0.14, 0.05, 0.03), smoothstep(0.35, 0.82, frac))
+              dropColOut.assign(mix(moltenCooled, vec3(0.10, 0.03, 0.02), totalRim.mul(0.85)))
+              wetAlpha.assign(lavaAlpha.mul(this.dropGain).clamp(0, 0.95))
+            })
           })
 
           const baseAlpha = max(lineAlpha, bodyAlpha)
@@ -349,6 +364,7 @@ export class Waterline {
     this.aspect.value = camera.aspect || 1
     this.dropGain.value = waterLensDrops.value
     this.dripDur.value = dripSeconds
+    this.invDripDur.value = 1 / dripSeconds
   }
 
   dispose(): void {

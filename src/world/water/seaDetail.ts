@@ -73,6 +73,7 @@ for (let i = 0; i < CHOP.length; i++) {
     CHOP_DETAIL_TOTAL += CHOP_A[i]
   }
 }
+const CHOP_DETAIL_SCALE = CHOP_DETAIL_TOTAL > 0 ? VISUAL_DETAIL_MAX / CHOP_DETAIL_TOTAL : 0
 
 /** Fold shared epoch seconds in float64 into a continuous triangle wave [0, halfPeriod]. */
 export function sharedNoiseTime(t: number, halfPeriod = NOISE_HALF_PERIOD): number {
@@ -357,21 +358,31 @@ function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: 
   const across = w.y.mul(seaWindDir.x).sub(w.x.mul(seaWindDir.y))
   const d = float(0).toVar()
   const c3 = cell.mul(3).toVar(), c5 = cell.mul(5).toVar()
-  let total = 0
-  CHOP.forEach(([length, offset, steepness], i) => {
-    if (length < DETAIL_GEOMETRY_LENGTH) return
-    const k = TAU / length, a = steepness / k
-    total += a
-    // Too short for the mesh here (length <= 3 * cell => smoothstep is 0): skip sin() on coarser rings.
-    If(float(length).greaterThan(c3), () => {
-      const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
-      const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
-      const arg = along.mul(k * Math.cos(offset)).add(across.mul(k * Math.sin(offset))).add(phase).add(wx.mul(WARP[i][0])).add(wz.mul(WARP[i][1]))
-      d.addAssign(sin(arg).mul(a).mul(weight).mul(smoothstep(c3, c5, float(length))))
-    })
-  })
+  const addChop = (i: number) => {
+    const length = CHOP[i][0]
+    const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
+    const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
+    const arg = along.mul(CHOP_KX[i]).add(across.mul(CHOP_KZ[i])).add(phase).add(wx.mul(WARP[i][0])).add(wz.mul(WARP[i][1]))
+    d.addAssign(sin(arg).mul(CHOP_A[i]).mul(weight).mul(smoothstep(c3, c5, float(length))))
+  }
+  // CHOP_DETAIL_INDICES is sorted descending by wavelength, and detailHeight already guarantees
+  // cell < CHOP[0][0] / 3 (c3 < length[0]). Nest monotonic guards so coarse rings skip shorter waves.
+  const emitNested = (idx: number) => {
+    if (idx >= CHOP_DETAIL_INDICES.length) return
+    const ci = CHOP_DETAIL_INDICES[idx]
+    if (idx === 0) {
+      addChop(ci)
+      emitNested(1)
+    } else {
+      If(float(CHOP[ci][0]).greaterThan(c3), () => {
+        addChop(ci)
+        emitNested(idx + 1)
+      })
+    }
+  }
+  emitNested(0)
   const patch = float(0.35).add(patchHere.mul(0.65))
-  return d.mul(VISUAL_DETAIL_MAX / total).mul(strength).mul(patch)
+  return d.mul(CHOP_DETAIL_SCALE).mul(strength).mul(patch)
 }
 
 /**
@@ -464,12 +475,12 @@ export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: numb
   for (let j = 0; j < CHOP_DETAIL_INDICES.length; j++) {
     const i = CHOP_DETAIL_INDICES[j]
     const length = CHOP[i][0]
+    if (length <= c3) break
     const fade = smooth01(c3, c5, length)
-    if (fade <= 0) continue
     const arg = along * CHOP_KX[i] + across * CHOP_KZ[i] + s.phases[i] + wx * WARP[i][0] + wz * WARP[i][1]
     d += Math.sin(arg) * CHOP_A[i] * s.weights[i] * fade
   }
-  return (d / CHOP_DETAIL_TOTAL) * VISUAL_DETAIL_MAX * strength * (0.35 + 0.65 * patchHere) * near
+  return d * CHOP_DETAIL_SCALE * strength * (0.35 + 0.65 * patchHere) * near
 }
 
 /**
