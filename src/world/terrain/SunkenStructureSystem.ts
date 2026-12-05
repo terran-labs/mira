@@ -260,11 +260,13 @@ export class SunkenStructures implements System {
       side: THREE.DoubleSide,
     })
     const uEdge = float(1).sub(smoothstep(float(0), float(0.5), uv().x.sub(0.5).abs()))
-    const vFade = smoothstep(float(0), float(0.08), uv().y).mul(float(1).sub(smoothstep(float(0.18), float(1), uv().y)).pow(1.4))
+    const vBottom = smoothstep(float(0), float(0.08), uv().y)
+    const vTop = float(1).sub(smoothstep(float(0.18), float(1), uv().y))
     const beamPulse = sin(this.clock.mul(1.25).sub(uv().y.mul(2.4))).mul(0.16).add(0.84)
     const vBeamScale = attribute('beamAlpha', 'float').mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.85))).toVarying('vBeamScale')
     beamMat.colorNode = attribute('color', 'vec3')
-    beamMat.opacityNode = uEdge.pow(1.4).mul(vFade).mul(beamPulse).mul(vBeamScale)
+    // Combine uEdge^1.4 * vTop^1.4 into (uEdge * vTop)^1.4 to halve fragment pow() calls.
+    beamMat.opacityNode = uEdge.mul(vTop).pow(1.4).mul(vBottom).mul(beamPulse).mul(vBeamScale)
     applyCurve(beamMat)
     this.beamMaterial = beamMat
 
@@ -301,7 +303,7 @@ export class SunkenStructures implements System {
     const vAuraGain = this.auraBreath.mul(0.26).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.25))).toVarying('vAuraGain')
     // Paler where the wisps are thickest.
     auraMat.colorNode = mix(attribute('color', 'vec3'), vec3(1, 1, 1), wisps.mul(within).mul(0.3))
-    auraMat.opacityNode = wisps.mul(within.mul(within.mul(0.6).add(0.4))).mul(overBed).mul(ahead).mul(vAuraGain)
+    auraMat.opacityNode = wisps.mul(auraMask).mul(within.mul(0.6).add(0.4)).mul(vAuraGain)
     applyCurve(auraMat)
     this.auraMaterial = auraMat
 

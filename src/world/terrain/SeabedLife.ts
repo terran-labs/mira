@@ -1765,6 +1765,7 @@ export class SeabedLife implements System {
     this.unregisterPrePassSkip = registerPrePassSkip(scene, this.group)
 
     const worldSizeU = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => this.worldSizeVal)
+    const invWorldSizeU = uniform(1 / 2048).setGroup(renderGroup).onRenderUpdate(() => 1 / this.worldSizeVal)
     const kelpGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, waterKelpGlow.value)))
     // Where the full kelp form starts and finishes its way to the plain one (metres from the
     // camera), and 1 while water.kelpMorph is on. Off, the full form is drawn as it always was.
@@ -1786,12 +1787,13 @@ export class SeabedLife implements System {
      * vehicle, so a plant stands back up as the vehicle leaves. One for kelp, seaweed, plumes
      * and seagrass; the caller scales it by how far up the plant the vertex is.
      */
-    const leanAway = (foot: N, height: N): N => Fn(() => {
+    const leanAway = (foot: N, height: N, mask?: N): N => Fn(() => {
       const out = vec2(0).toVar()
-      If(vehiclePosU.w.greaterThan(0.001), () => {
+      const active: N = mask ? vehiclePosU.w.greaterThan(0.001).and(mask.greaterThan(0.001)) : vehiclePosU.w.greaterThan(0.001)
+      If(active, () => {
         const rawDx = foot.x.sub(vehiclePosU.x), rawDz = foot.z.sub(vehiclePosU.z)
-        const dx = rawDx.sub(floor(rawDx.div(worldSizeU).add(0.5)).mul(worldSizeU))
-        const dz = rawDz.sub(floor(rawDz.div(worldSizeU).add(0.5)).mul(worldSizeU))
+        const dx = rawDx.sub(floor(rawDx.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
+        const dz = rawDz.sub(floor(rawDz.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
         const hDistSq = dx.mul(dx).add(dz.mul(dz)).toVar()
         If(hDistSq.lessThan(64.0), () => {
           const hDist = hDistSq.sqrt()
@@ -1868,8 +1870,13 @@ export class SeabedLife implements System {
     // A vehicle close by lays the meadow over, away from itself, more toward the tips, and the
     // blades come down a little as they go so they keep their length. One lean a tuft.
     const gHeight = gOrig.w.mul(1.1)
-    const gLean = leanAway(vec3(gOrig.x, gOrig.y, gOrig.z), gHeight).mul(gSurf.x).mul(gHeight).mul(0.62)
-    const gDrop = gLean.length().mul(0.42)
+    const gLean = leanAway(vec3(gOrig.x, gOrig.y, gOrig.z), gHeight, gSurf.x).mul(gSurf.x).mul(gHeight).mul(0.62)
+    const gDrop = Fn(() => {
+      const out = float(0).toVar()
+      const sq = gLean.dot(gLean).toVar()
+      If(sq.greaterThan(1e-6), () => { out.assign(sq.sqrt().mul(0.42)) })
+      return out
+    })()
     const grassPos = vec3(gOrig.x.add(rx).add(sway).add(gLean.x), gOrig.y.add(ly).sub(gDrop), gOrig.z.add(rz).add(swayZ).add(gLean.y))
     grassMat.positionNode = grassPos
     const gnAttr = attribute('normal', 'vec3')
@@ -1972,7 +1979,7 @@ export class SeabedLife implements System {
 
       // A vehicle close by parts the plant away from itself. Linear up the plant, and further
       // for a taller one, so a towering frond visibly bows too (2.1 m at the tip of a 4.4 m plant).
-      const lean = leanAway(fOrig, fOrig.w).mul(u).mul(fOrig.w.mul(0.16).add(1.4))
+      const lean = leanAway(fOrig, fOrig.w, u).mul(u).mul(fOrig.w.mul(0.16).add(1.4))
 
       const totX = swayX.add(lean.x)
       const totZ = swayZ.add(lean.y)
@@ -2080,8 +2087,8 @@ export class SeabedLife implements System {
       const out = vec2(0).toVar()
       If(vehiclePosU.w.greaterThan(0.001), () => {
         const fromX = fCenter.x.add(here.x).sub(vehiclePosU.x), fromZ = fCenter.z.add(here.z).sub(vehiclePosU.z)
-        const awayX = fromX.sub(floor(fromX.div(worldSizeU).add(0.5)).mul(worldSizeU))
-        const awayZ = fromZ.sub(floor(fromZ.div(worldSizeU).add(0.5)).mul(worldSizeU))
+        const awayX = fromX.sub(floor(fromX.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
+        const awayZ = fromZ.sub(floor(fromZ.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
         const awayY = fCenter.y.add(here.y).sub(vehiclePosU.y)
         const levelSq = awayX.mul(awayX).add(awayZ.mul(awayZ)).toVar()
         const distSq = levelSq.add(awayY.mul(awayY)).toVar()
@@ -2099,7 +2106,14 @@ export class SeabedLife implements System {
     // The swimming wave, faster for a faster fish, and the fins fluttering behind it.
     const beat = time.mul(fOrbit.y.abs().mul(9).add(4.5)).add(fOrbit.z.mul(5))
     const wave = sin(beat.sub(fSurf.y.mul(5.2))).mul(fSurf.x.add(0.03)).mul(0.12)
-    const flutter = sin(beat.mul(1.3).sub(fSurf.y.mul(9))).mul(fSurf.w).mul(fSurf.z).mul(0.022)
+    // Skip fin-flutter sin() on body vertices where fSurf.w == 0 (~75% of fish vertices).
+    const flutter = Fn(() => {
+      const out = float(0).toVar()
+      If(fSurf.w.greaterThan(0.001), () => {
+        out.assign(sin(beat.mul(1.3).sub(fSurf.y.mul(9))).mul(fSurf.w).mul(fSurf.z).mul(0.022))
+      })
+      return out
+    })()
     const flx = positionLocal.x.add(wave).add(flutter).mul(fTint.w)
     const fly = positionLocal.y.add(flutter.mul(0.6)).mul(fTint.w)
     const flz = positionLocal.z.mul(fTint.w)
@@ -2622,6 +2636,7 @@ export class SeabedLife implements System {
     }
     let n = 0, f = 0
     const reachBandSq = (reach + band) * (reach + band)
+    const invBand = band > 0 ? 1 / band : 0
     for (let i = 0; i < shown; i++) {
       const i4 = i * 4
       const x = src.origins[i4] - cx, y = src.origins[i4 + 1] + src.origins[i4 + 3] * 0.5 - cy, z = src.origins[i4 + 2] - cz
@@ -2637,7 +2652,7 @@ export class SeabedLife implements System {
       } else if (band > 0 && distSq < reachBandSq) {
         // Changing form: how much of the full form shows, 1 at the inner edge to 0 at the outer.
         const dist = Math.sqrt(distSq)
-        const full = Math.min(0.999, Math.max(0.001, 1 - (dist - reach) / band))
+        const full = Math.min(0.999, Math.max(0.001, 1 - (dist - reach) * invBand))
         copyFloraPlant(src, d.near, n++, i, -full)
         copyFloraPlant(src, d.far, f++, i, full)
       } else {

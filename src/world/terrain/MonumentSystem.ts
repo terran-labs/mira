@@ -155,7 +155,7 @@ export class Monument implements System {
       If(c.greaterThan(0.001), () => {
         const row = fract(cut.div(spacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
         out.x.assign(float(1).sub(smoothstep(0.012, 0.028, row.sub(0.5).abs())).mul(c).mul(0.4))
-        out.y.assign(float(1).sub(smoothstep(0.02, 0.06, fract(positionLocal.y.div(5.8)).sub(0.5).abs())).mul(c).mul(0.22))
+        out.y.assign(float(1).sub(smoothstep(0.02, 0.06, fract(positionLocal.y.mul(1 / 5.8)).sub(0.5).abs())).mul(c).mul(0.22))
       })
       return out
     })()
@@ -192,7 +192,7 @@ export class Monument implements System {
     const ends = attribute('boltEnds', 'vec4')
     const boltDelta = modelViewMatrix.mul(vec4(ends.z.sub(ends.x), BOLT_STEP, ends.w.sub(ends.y), 0)).xy
     const radiusAttr = attribute('moteRadius', 'float')
-    const age = fract(this.clock.div(5.5).add(mSeed.x))
+    const age = fract(this.clock.mul(1 / 5.5).add(mSeed.x))
     const angle = mSeed.y.mul(Math.PI * 2).add(age.mul(2.1))
     const rad = radiusAttr.mul(mSeed.z.mul(0.55).add(0.15))
     const rise = float(0.8).add(age.mul(14.5))
@@ -256,17 +256,18 @@ export class Monument implements System {
     // The foot of a ring is buried: its light fades out before the ground.
     const clear = mix(float(1), smoothstep(0.3, 2.4, motePos.y).mul(0.5), this.ringMode)
     const moteAlpha = fade.mul(0.42).mul(clear).toVarying('vMoteAlpha')
-    const moteOpacity = disc.mul(sanctuaryOptics ? moteAlpha.add(this.pillar.mul(0.65)) : moteAlpha)
     fxMat.opacityNode = sanctuaryOptics ? Fn(() => {
-      const opacity = moteOpacity.toVar()
+      const opacity = float(0).toVar()
       If(this.bolt.greaterThan(0), () => {
         const cross = uv().x.sub(0.5).abs().mul(2)
         const core = float(1).sub(smoothstep(0.05, 0.32, cross))
         const halo = float(1).sub(smoothstep(0.05, 1, cross)).mul(0.35)
         opacity.assign(core.add(halo).mul(this.bolt))
+      }).Else(() => {
+        opacity.assign(disc.mul(moteAlpha.add(this.pillar.mul(0.65))))
       })
       return opacity.mul(this.effect)
-    })() : moteOpacity.mul(this.effect)
+    })() : disc.mul(moteAlpha).mul(this.effect)
     fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25)).toVarying('vMonMoteCol')
     applyCurve(fxMat)
     this.fxMaterial = fxMat
