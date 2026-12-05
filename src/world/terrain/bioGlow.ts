@@ -156,7 +156,7 @@ export function stirBioWake(x: number, y: number, z: number, speed: number, worl
   wakeHead = Math.max(want, wakeHead * Math.exp(-dt * INV_WAKE_DECAY))
   if (!Number.isFinite(wakeHead)) wakeHead = 0
   wakeVecs[0].set(x, y, z, wakeHead)
-  let moved = Infinity
+  let movedSq = Infinity
   if (wakeDropCount > 0) {
     const last = wakeDrops[0]
     const invWorld = 1 / worldSize
@@ -165,9 +165,10 @@ export function stirBioWake(x: number, y: number, z: number, speed: number, worl
     const dx = rawDx - worldSize * Math.round(rawDx * invWorld)
     const dy = y - last.y
     const dz = rawDz - worldSize * Math.round(rawDz * invWorld)
-    moved = Math.hypot(dx, dy, dz)
+    movedSq = dx * dx + dy * dy + dz * dz
   }
-  if (wakeHead > 0.05 && moved > Math.max(4, speed * 0.7)) {
+  const minMove = Math.max(4, speed * 0.7)
+  if (wakeHead > 0.05 && movedSq > minMove * minMove) {
     pushWakeDrop(x, y, z, now, wakeHead)
   }
   for (let i = 1; i < WAKE_POINTS; i++) {
@@ -613,7 +614,7 @@ export function crystalGlow(o: CrystalInputs): N {
   return Fn(() => {
     const out = vec3(0).toVar()
     const m = o.mask.toVar()
-    If(m.greaterThan(0.001), () => {
+    If(m.greaterThan(0.001).and(crystalLightNode.greaterThan(0.001)), () => {
       const ray = refract(o.sight, o.normal, float(CRYSTAL.eta))
       const climbed = time.mul(crystalRiseNode)
       const lean = vec3(climbed.mul(CRYSTAL.lean[0]), climbed.negate(), climbed.mul(CRYSTAL.lean[1]))

@@ -60,16 +60,18 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
   const down = mu.lessThan(0.0)
   const ground = down.and(impact.lessThan(R))
   const under = h0.lessThan(base)
-  // Nothing to gather where the ray misses the shell, leaves it behind, or meets the ground under it.
-  const reaches = rOut.greaterThan(impact).and(h0.lessThan(top).or(down)).and(under.and(ground).not())
+  const gain = u.shell.w as N
+  // Nothing to gather where gain is zero, the ray misses the shell, leaves it behind, or meets the ground under it.
+  const reaches = gain.greaterThan(1e-4).and(rOut.greaterThan(impact)).and(h0.lessThan(top).or(down)).and(under.and(ground).not())
   If(reaches, () => {
     const b = rc.mul(mu).toVar() as N
     const thick = top.sub(base).toVar() as N
     const invThick = float(1.0).div(thick).toVar() as N
-    const hDir = direction.xz.div(max(horizontal, 1e-5)).toVar() as N
+    const hDir = direction.xz.mul(float(1.0).div(max(horizontal, 1e-5))).toVar() as N
     const fold = u.fold as N, place = u.place as N, clock = u.clock as N
     const widths = vec2(u.sheet.x, u.sheet.y).toVar() as N
-    const third = widths.div(3.0).toVar() as N
+    const invWidths = vec2(1.0).div(widths).toVar() as N
+    const third = widths.mul(1 / 3).toVar() as N
     const fade = u.look.x as N, rays = u.look.y as N, poleSide = u.look.z as N, warp = u.look.w as N
     const toward = dot(hDir, place.zw).toVar() as N
     // A family's light in a piece: (the first, the second at its strength).
@@ -113,9 +115,9 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
           const a2 = scale.mul(curve).mul(h).mul(h).negate().toVar() as N
           const k0 = a0.mul(a0).toVar() as N, k1 = a0.mul(a1).mul(2.0).toVar() as N, k2 = a1.mul(a1).add(a0.mul(a2).mul(2.0)).toVar() as N
           const k3 = a1.mul(a2).mul(2.0).toVar() as N, k4 = a2.mul(a2).toVar() as N
-          const i0 = k0.add(k1.div(2.0)).add(k2.div(3.0)).add(k3.div(4.0)).add(k4.div(5.0)).toVar() as N
-          const i1 = k0.div(2.0).add(k1.div(3.0)).add(k2.div(4.0)).add(k3.div(5.0)).add(k4.div(6.0)).toVar() as N
-          const i2 = k0.div(3.0).add(k1.div(4.0)).add(k2.div(5.0)).add(k3.div(6.0)).add(k4.div(7.0))
+          const i0 = k0.add(k1.mul(0.5)).add(k2.mul(1 / 3)).add(k3.mul(0.25)).add(k4.mul(0.2)).toVar() as N
+          const i1 = k0.mul(0.5).add(k1.mul(1 / 3)).add(k2.mul(0.25)).add(k3.mul(0.2)).add(k4.mul(1 / 6)).toVar() as N
+          const i2 = k0.mul(1 / 3).add(k1.mul(0.25)).add(k2.mul(0.2)).add(k3.mul(1 / 6)).add(k4.mul(1 / 7))
           sum.addAssign(vec3(i0, from.mul(i0).add(h.mul(i1)), from.mul(from).mul(i0).add(from.mul(h).mul(i1).mul(2.0)).add(h.mul(h).mul(i2))).mul(h))
         })
       }
@@ -172,7 +174,7 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
         const antiderivatives = (f: N): { g: N; g2: N; g3: N } => {
           const uw = f.sub(floor(f.add(0.5))).toVar() as N
           const ua = abs(uw).toVar() as N
-          const c = max(vec2(0.0), vec2(1.0).sub(ua.div(widths))).toVar() as N
+          const c = max(vec2(0.0), vec2(1.0).sub(ua.mul(invWidths))).toVar() as N
           const c2 = c.mul(c).toVar() as N
           const c4 = c2.mul(c2).toVar() as N
           const sgn = sign(uw).toVar() as N
@@ -180,7 +182,7 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
           return {
             g: sgn.mul(third).mul(vec2(1.0).sub(c2.mul(c))).sub(third.mul(2.0).mul(uw)).toVar() as N,
             g2: third.mul(ua.sub(ua2).add(widths.mul(0.25).mul(c4)).sub(g2Mean)).toVar() as N,
-            g3: sgn.mul(third).mul(ua2.mul(0.5).sub(ua2.mul(ua).div(3.0)).sub(ua.mul(g2Mean)).add(w2.mul(0.05).mul(vec2(1.0).sub(c4.mul(c))))).toVar() as N,
+            g3: sgn.mul(third).mul(ua2.mul(0.5).sub(ua2.mul(ua).mul(1 / 3)).sub(ua.mul(g2Mean)).add(w2.mul(0.05).mul(vec2(1.0).sub(c4.mul(c))))).toVar() as N,
           }
         }
         const g0 = antiderivatives(f0), g1 = antiderivatives(f1)
@@ -188,15 +190,16 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
         const dSafe = mix(d, vec2(1.0), flat).toVar() as N
         // Too short a piece for the differences below: the pulse at its middle, and its slope there.
         const um = fm.sub(nearest).toVar() as N
-        const cm = max(vec2(0.0), vec2(1.0).sub(abs(um).div(widths))).toVar() as N
+        const absUm: N = abs(um)
+        const cm = max(vec2(0.0), vec2(1.0).sub(absUm.mul(invWidths))).toVar() as N
         const centre = cm.mul(cm).toVar() as N
-        const tilt = sign(um).mul(cm).mul(d).div(widths.mul(-6.0)).toVar() as N
+        const tilt = sign(um).mul(cm).mul(d).mul(invWidths.mul(-1 / 6)).toVar() as N
         const inv = vec2(1.0).div(dSafe).toVar() as N
         const inv2 = inv.mul(inv).toVar() as N
         const g1d = g1.g.mul(inv).toVar() as N, h1d = g1.g2.mul(inv2).toVar() as N
         const line0 = mix(third.mul(2.0).add(g1d).sub(g0.g.mul(inv)), centre, flat) as N
         const line1 = mix(third.add(g1d).sub(h1d).add(g0.g2.mul(inv2)), centre.mul(0.5).add(tilt), flat) as N
-        const line2 = mix(third.mul(2 / 3).add(g1d).sub(h1d.mul(2.0)).add(g1.g3.sub(g0.g3).mul(inv2).mul(inv).mul(2.0)), centre.div(3.0).add(tilt), flat) as N
+        const line2 = mix(third.mul(2 / 3).add(g1d).sub(h1d.mul(2.0)).add(g1.g3.sub(g0.g3).mul(inv2).mul(inv).mul(2.0)), centre.mul(1 / 3).add(tilt), flat) as N
         m0.assign(mix(m0, line0, straight)); m1.assign(mix(m1, line1, straight)); m2.assign(mix(m2, line2, straight))
       })
       // How the light by height runs through the piece (ionosphere.stepCurve).
@@ -207,19 +210,20 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
       // middle and averaged over its length (ionoMarch's `family`, ionosphere.rayBlur).
       const flatRay = vec2(1.0).sub(step(vec2(IONO_FLAT_STEP), dAbs)).toVar() as N
       const dRay = mix(d, vec2(1.0), flatRay).toVar() as N
-      const cross = nearest.sub(f0).div(dRay).toVar() as N
-      const reachRay = widths.div(abs(dRay)).toVar() as N
+      const invDRay = vec2(1.0).div(dRay).toVar() as N
+      const cross = nearest.sub(f0).mul(invDRay).toVar() as N
+      const reachRay = widths.mul(abs(invDRay)).toVar() as N
       const lo = mix(clamp(cross.sub(reachRay), vec2(0.0), vec2(1.0)), vec2(0.0), flatRay).toVar() as N
       const hi = mix(clamp(cross.add(reachRay), vec2(0.0), vec2(1.0)), vec2(1.0), flatRay).toVar() as N
       const runRay = a1.sub(a0).toVar() as N
       const at = a0.add(runRay.mul(lo.add(hi)).mul(0.5)).toVar() as N
       const half = abs(runRay).mul(hi.sub(lo)).mul(0.5).toVar() as N
-      const blur = (h: N): N => { const h2 = h.mul(h).toVar() as N; return vec2(1.0).div(h2.div(6.0).add(h2.mul(h2).div(40.0)).add(1.0)) }
+      const blur = (h: N): N => { const h2 = h.mul(h).toVar() as N; return vec2(1.0).div(h2.mul(1 / 6).add(h2.mul(h2).mul(0.025)).add(1.0)) }
       const keep = vec2(1.0).sub(smoothstep(vec2(IONO_RAY_FADE_FROM), vec2(IONO_RAY_FADE_TO), dAbs))
       const turning = sin(at.add(clock.mul(0.45))).mul(blur(half)).mul(0.3).add(sin(at.mul(0.37).sub(clock.mul(0.3))).mul(blur(half.mul(0.37))).mul(0.2))
       const rayed = vec2(1.0).sub(turning.mul(keep).add(0.5).mul(rays))
       const family = families.mul(rayed).toVar() as N
-      const even = curve.div(2.0).add(float(1.0).sub(curve).div(3.0)).toVar() as N
+      const even = curve.mul(1 / 6).add(1 / 3).toVar() as N
       const start = dot(m0.sub(curved), family).add(glow.mul(float(1.0).sub(even)))
       const end = dot(curved, family).add(glow.mul(even))
       return w0.mul(start).add(w1.mul(end)).mul(t1.sub(t0).mul(invThick))
@@ -299,8 +303,8 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
           const along0 = tPrev.add(b), sum = along0.add(t.add(b))
           const q = select(abs(sum).lessThan(1e-6), 1.0, along0.mul(2.0).div(sum)).toVar() as N
           // In IONO_PIECES pieces, and the curve's slopes in fold change a piece.
-          const pieces = float(IONO_PIECES)
-          const perPiece = dt.div(pieces).toVar() as N
+          const invPieces = 1 / IONO_PIECES
+          const perPiece = dt.mul(invPieces).toVar() as N
           const slope0 = mPrev.mul(perPiece).toVar() as N, slope1 = slope.mul(perPiece).toVar() as N
           // The piece's start: the last boundary, then each piece's end in turn.
           const fFrom = vec2(fPrev).toVar() as N, sFrom = vec2(slope0).toVar() as N, aFrom = vec2(aPrev).toVar() as N, wFrom = vec2(wPrev).toVar() as N
@@ -308,13 +312,12 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
           const light = vec2(0.0).toVar() as N
           Loop({ start: 1, end: IONO_PIECES + 1, name: 'piece' } as never, ({ piece }: N) => {
             const number = float(piece).toVar() as N
-            If(number.greaterThan(pieces), () => { Break() })
-            const v = number.div(pieces).toVar() as N
+            const v = number.mul(invPieces).toVar() as N
             const v2 = v.mul(v).toVar() as N, v3 = v2.mul(v).toVar() as N
             // The cubic through both ends with both slopes (Hermite), and its slope here.
             const h01 = v2.mul(3.0).sub(v3.mul(2.0)).toVar() as N
             const fTo = fPrev.mul(float(1.0).sub(h01)).add(mPrev.mul(dt.mul(v3.sub(v2.mul(2.0)).add(v)))).add(f.mul(h01)).add(slope.mul(dt.mul(v3.sub(v2)))).toVar() as N
-            const sTo = fPrev.sub(f).mul(v2.sub(v).mul(6.0).div(pieces)).add(slope0.mul(v2.mul(3.0).sub(v.mul(4.0)).add(1.0))).add(slope1.mul(v2.mul(3.0).sub(v.mul(2.0)))).toVar() as N
+            const sTo = fPrev.sub(f).mul(v2.sub(v).mul(6.0 * invPieces)).add(slope0.mul(v2.mul(3.0).sub(v.mul(4.0)).add(1.0))).add(slope1.mul(v2.mul(3.0).sub(v.mul(2.0)))).toVar() as N
             const aTo = mix(aPrev, along, v).toVar() as N
             const wTo = wPrev.add(weight.sub(wPrev).mul(q.mul(v).add(float(1.0).sub(q).mul(v2)))).toVar() as N
             const tTo = tPrev.add(dt.mul(v)).toVar() as N
@@ -330,9 +333,8 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
       })
     })
     // ionosphere.ionoTone: the whole of a faint ray's light, never more than the shoulder of a bright one's.
-    const gain = u.shell.w as N
     const amount = sumNear.x.add(sumNear.y).add(sumFar.x).add(sumFar.y).mul(gain)
-    const drawn = gain.div(amount.div(IONO_SHOULDER).add(1.0)).toVar() as N
+    const drawn = gain.div(amount.mul(1 / IONO_SHOULDER).add(1.0)).toVar() as N
     front.assign(vec3(low).mul(sumNear.x).add(vec3(high).mul(sumNear.y)).mul(drawn))
     back.assign(vec3(low).mul(sumFar.x).add(vec3(high).mul(sumFar.y)).mul(drawn))
   })
