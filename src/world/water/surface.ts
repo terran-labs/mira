@@ -29,7 +29,7 @@ import { output as fogInput } from 'three/tsl'
 import { SEA_COMPONENTS as WAVE_COUNT } from './seaWaves'
 import { rippleField } from './ripples'
 import {
-  CHOP, WARP, chop, chopPhase0, chopPhase1, chopWeight0, chopWeight1, detailHeight, detailOn,
+  CHOP, WARP, chop, chopPhase0, chopPhase1, chopWeight0, chopWeight1, currentSeaDetailSnapshot, detailHeight, detailOn,
   gustBandsAt, patchAtWind, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
 } from './seaDetail'
 export { CHOP, VISUAL_DETAIL_MAX, visualDetailHeight } from './seaDetail'
@@ -307,6 +307,20 @@ export function configureWaterBlending(material: THREE.MeshStandardNodeMaterial)
   material.forceSinglePass = true
 }
 
+const chopLostBaseVec = new THREE.Vector2()
+/** Precomputed 0.5 * sum((steepness_i * weight_i)^2) for chop (x) and ripple (y) bands on CPU. */
+const chopLostBase = uniform(chopLostBaseVec).setGroup(renderGroup).onRenderUpdate(() => {
+  const weights = currentSeaDetailSnapshot().weights
+  let cSum = 0, rSum = 0
+  for (let i = 0; i < CHOP.length; i++) {
+    const sw = CHOP[i][2] * weights[i]
+    const v = 0.5 * sw * sw
+    if (CHOP[i][0] < RIPPLE_LENGTH) rSum += v
+    else cSum += v
+  }
+  return chopLostBaseVec.set(cSum, rSum)
+})
+
 export function createWaterSurface(mode: WaterMode): WaterSurface {
   const level = uniform(0)
   // Wave i: (kx, kz, phase, geometric amplitude) and precomputed (shadeAmp, k, 2*PI / max(k, 1e-4)).
@@ -321,6 +335,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   let source: WaveSource | null = null
   /** Total geometric amplitude, for normalising crest height. */
   const ampTotal = uniform(0)
+  const invAmpTotal = uniform(1000)
 
   const shallowColour = uniform(new THREE.Color(SHALLOW))
   const deepColour = uniform(new THREE.Color(DEEP))
@@ -557,7 +572,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           const c = cos(arg).mul(a).mul(w).mul(keepMul)
           sX.addAssign(c.mul(u.x))
           sZ.addAssign(c.mul(u.y))
-          cSum.addAssign(sin(arg).mul(u.w))
+          If(u.w.greaterThan(0.0001), () => {
+            cSum.addAssign(sin(arg).mul(u.w))
+          })
         })
       }
       return vec4(sX, sZ, cSum, lSum)
@@ -656,12 +673,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           // A little noise in the slope near the camera, scaled down cleanly in calm air.
           add(n1, n2, 3, near.mul(SLOPE_NOISE).mul(chop.min(1)).mul(still), resolved(3))
         }).Else(() => {
-          CHOP.forEach(([length, , steepness], i) => {
-            const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
-            const ripple = length < RIPPLE_LENGTH
-            const slope = (ripple ? rippleShare : chopShare).mul(steepness).mul(weight)
-            lostDetail.addAssign(slope.mul(slope).mul(0.5))
-          })
+          lostDetail.addAssign(chopShare.mul(chopShare).mul(chopLostBase.x).add(rippleShare.mul(rippleShare).mul(chopLostBase.y)))
           const noiseSlope = near.mul(SLOPE_NOISE).mul(chop.min(1)).mul(still)
           lostDetail.addAssign(noiseSlope.mul(noiseSlope).mul(0.5))
         })
@@ -723,10 +735,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // shading, underside Snell window, sun-path glint, and specular anti-aliasing.
   const upNormal = normalize(vec3(sx.negate(), 1, sz.negate()))
   const worldNormal = upNormal.mul(faceDirection)
-  material.normalNode = normalize(cameraViewMatrix.transformDirection(worldNormal))
+  // transformDirection already normalizes the transformed view-space normal.
+  material.normalNode = cameraViewMatrix.transformDirection(worldNormal)
 
   // Colour from above: shallows to deep by depth, lifted a little on the crests.
-  const crestN = crest.div(max(ampTotal, 0.001)).mul(shoalHere)
+  const crestN = crest.mul(invAmpTotal).mul(shoalHere)
   // What the water itself sends back: the shallow tint where little of it lies along the
   // sight line, the deep colour once the line has crossed about a clarity's worth.
   // A river is a few metres deep at most: it darkens over its own depths, so its pools read deep.
@@ -898,7 +911,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
   // A running river is clearer than standing water: twice the clarity, so its bed shows.
   // (Its clarity eases back to standing water's as it settles into some.)
-  const viewY = cameraPosition.y.sub(p.y).div(dist.max(1e-4))
+  const invDist = float(1).div(dist.max(1e-4))
+  const viewY = cameraPosition.y.sub(p.y).mul(invDist)
   const opacityShared = { grazing: grazingHere, path, viewY }
   const clearness = mode === 'river' ? mix(waterOpacityNode(depth, float(0), 2, float(0), opacityShared), waterOpacityNode(depth, float(0), 1, float(0), opacityShared), settle) : waterOpacityNode(depth, float(0), 1, float(0), opacityShared)
   const baseOpacity = clearness.mul(shoreClear)
@@ -915,7 +929,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const underside = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(faceDirection.lessThan(0), () => {
-      const lookUp = p.sub(cameraPosition).div(dist.max(1e-4))
+      const lookUp = p.sub(cameraPosition).mul(invDist)
       const cosUp = lookUp.dot(upNormal)
       const win = smoothstep(underTirCos, underWindowCos, cosUp)
       const edgeGlow = smoothstep(underTirCos.sub(0.2), underTirCos.add(0.02), cosUp).mul(float(1).sub(win))
@@ -942,12 +956,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const out = vec3(0).toVar()
     // sunDir is already unit-length on CPU; also skip underwater back-face pixels completely.
     If(faceDirection.greaterThan(0).and(sunDir.y.greaterThan(0.001)).and(sunPathStrength.greaterThan(0.001)).and(glitter.greaterThan(0.001)), () => {
-      const viewDir = cameraPosition.sub(p).div(dist.max(1e-4))
+      const viewDir = cameraPosition.sub(p).mul(invDist)
       const H = normalize(sunDir.add(viewDir).add(vec3(0, 1e-4, 0)))
-      const viewHoriz = normalize(vec3(viewDir.x.add(1e-4), 0, viewDir.z.add(1e-5)))
-      // 90-degree horizontal rotation of unit viewHoriz is already unit-length (no 2nd normalize).
-      const crossN = vec3(viewHoriz.z.negate(), 0, viewHoriz.x)
-      const crossAlign = abs(H.dot(crossN))
+      const viewHoriz = normalize(vec2(viewDir.x.add(1e-4), viewDir.z.add(1e-5)))
+      // 90-degree horizontal rotation of unit 2D viewHoriz: crossAlign = |H.z * viewHoriz.x - H.x * viewHoriz.y|.
+      const crossAlign = abs(H.z.mul(viewHoriz.x).sub(H.x.mul(viewHoriz.y)))
       const crossWidth = float(0.045).add(foam.mul(0.03))
       If(crossAlign.lessThan(crossWidth), () => {
         const glintFade = float(1).sub(smoothstep(220, 950, dist))
@@ -1065,6 +1078,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         total += geo
       }
       ampTotal.value = total
+      invAmpTotal.value = 1 / Math.max(total, 0.001)
       shoalDepth.value = Math.max(1e-3, field?.shoalDepth ?? 1)
       shoalFloor.value = field?.shoalFloor ?? 0
       shoalLip.value = Math.max(1e-3, field?.shoalLip ?? 1e-3)
