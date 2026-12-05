@@ -32,6 +32,20 @@ export const worldGrottos = defineParam<number>({
   group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
 })
 
+export const scenerySpringPhysics = defineParam<number>({
+  id: 'world.scenerySpringPhysics', label: 'Spring stems and resistant underwater brush',
+  group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const sceneryStemStrength = defineParam<number>({
+  id: 'world.sceneryStemStrength', label: 'Mushroom stem pushback', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+export const sceneryBrushStrength = defineParam<number>({
+  id: 'world.sceneryBrushStrength', label: 'Coral and kelp resistance', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+
 export const waterKelpMorph = defineParam<number>({
   id: 'water.kelpMorph', label: 'Kelp grows into its full form over, metres (0 changes at once)',
   group: 'Water', scope: 'client', default: 0, betaDefault: 14, min: 0, max: 40, step: 1,

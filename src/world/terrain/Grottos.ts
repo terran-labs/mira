@@ -1,5 +1,7 @@
+import { scenerySpringPhysics } from '../../../shared/previewParams'
+import { applyContact, vehicleContact, newLean, recover, type Lean } from './sceneryContact'
 import { forestOccupancy } from './forest'
-import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
+import { structuralOccupancy, SceneryOccupancy, type Footprint } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 /**
  * Mushroom grottos on land (#37; the owner, 3 December 2026: keep the procedural mushroom
@@ -194,6 +196,11 @@ export class Grottos implements System {
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private stands: Stand[] = []
   private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number }[] = []
+  private contacts?: SceneryOccupancy<Footprint & { plant: GrottoPlant }>
+  private readonly lean = new Map<GrottoPlant, Lean>()
+  private readonly slots = new Map<GrottoPlant, { mesh: THREE.InstancedMesh; slot: number; stand: Stand }>()
+  private readonly tilt = new THREE.Quaternion()
+  private readonly angle = new THREE.Euler()
   private sites: GrottoSite[] = []
   footprints?: SceneryOccupancy
   private builtKey = ''
@@ -274,10 +281,13 @@ export class Grottos implements System {
   private key(): string {
     // The sea's level too, once it has settled: a grotto planted by the old shore is planted again by the new.
     if (seaSettled()) this.sea = seaLevel().toFixed(1)
-    return `${Math.round(worldGrottos.value)} ${Math.round(worldGrottoSeed.value)} ${worldGrottoDensity.value} ${Math.round(worldGrottos.value) > 0 ? this.sea : ''}`
+    return `${scenerySpringPhysics.value} ${Math.round(worldGrottos.value)} ${Math.round(worldGrottoSeed.value)} ${worldGrottoDensity.value} ${Math.round(worldGrottos.value) > 0 ? this.sea : ''}`
   }
 
   private clear(): void {
+    this.contacts = undefined
+    this.lean.clear()
+    this.slots.clear()
     for (const c of this.colliders) if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     this.colliders = []
     for (const s of this.stands) for (const mesh of s.meshes.flat()) { this.group.remove(mesh); mesh.dispose(); retire(mesh) }
@@ -304,10 +314,13 @@ export class Grottos implements System {
     )
     const style = treatment - 1
     this.footprints = new SceneryOccupancy(data.size)
+    if (scenerySpringPhysics.value > 0) this.contacts = new SceneryOccupancy(data.size)
     for (const site of this.sites) {
-      for (const p of site.plants) this.footprints.register({
-        x: p.x, z: p.z, radius: p.scale * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom',
-      })
+      for (const plant of site.plants) {
+        const footprint = { x: plant.x, z: plant.z, radius: plant.scale * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom' }
+        this.footprints.register(footprint)
+        this.contacts?.register({ ...footprint, clearance: 8 + plant.scale * GROTTO_HEIGHT, plant })
+      }
       // A mesh for every shape at every level of detail, each with room for all its shape's
       // mushrooms. All are made here, with the one material and the same vertex layout, so a
       // level drawn for the first time builds nothing.
@@ -339,10 +352,12 @@ export class Grottos implements System {
         }
       }
       this.stands.push({ site, meshes, level: new Int8Array(site.plants.length).fill(-1), x: site.x, z: site.z, shown: false, graphics: -1 })
-      // A capsule up each big stem, a little slimmer than it is drawn so a wheel brushes past.
+      // The elder's inner core catches fast chassis after the spring has begun to bend.
       for (const pl of site.plants) {
-        if (pl.scale < SOLID_SCALE) continue
-        const radius = GROTTO_BUILD[style].stem * pl.scale * 0.9, halfHeight = GROTTO_HEIGHT * pl.scale * 0.36
+        const coreShare = this.contacts ? Math.min(0.6, (pl.scale - 2) * 0.6) : 0.9
+        if (pl.scale < SOLID_SCALE || coreShare <= 0) continue
+        const radius = GROTTO_BUILD[style].stem * pl.scale * coreShare
+        const halfHeight = GROTTO_HEIGHT * pl.scale * 0.36
         const desc = RAPIER.ColliderDesc.capsule(halfHeight, radius)
           .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.6)
           .setTranslation(pl.x, pl.y + halfHeight, pl.z)
@@ -371,6 +386,43 @@ export class Grottos implements System {
       c.wx = wx; c.wz = wz
       if (c.collider.isValid()) c.collider.setTranslation({ x: wx, y: c.y, z: wz })
     }
+  }
+
+  interact(body: RAPIER.RigidBody, dt: number): void {
+    const part = SceneryCatalog.mushroom.parts.stem
+    if (part.tier !== 'springy') return
+    const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
+    const style = Math.max(0, Math.min(2, Math.round(worldGrottos.value) - 1))
+    for (const { plant: pl } of this.contacts?.candidates(p.x, p.z) ?? []) {
+      if (!this.slots.has(pl) || p.y < pl.y - 1 || p.y > pl.y + GROTTO_HEIGHT * pl.scale * 0.75 + 1) continue
+      const prior = this.lean.get(pl), h = Math.max(0, p.y - pl.y)
+      const dx = p.x - nearestImage(pl.x, p.x, size) - (prior?.x ?? 0) * h
+      const dz = p.z - nearestImage(pl.z, p.z, size) - (prior?.z ?? 0) * h
+      const force = vehicleContact(body, part, pl.scale, dx, dz, GROTTO_BUILD[style].stem * pl.scale, v.x, v.z, dt)
+      if (!force) continue
+      applyContact(body, force)
+      const lean = prior ?? newLean()
+      lean.vx += force.bendX
+      lean.vz += force.bendZ
+      this.lean.set(pl, lean)
+    }
+    for (const [pl, lean] of this.lean) {
+      const moving = recover(lean, dt, part.stiffness * (1 + pl.scale), part.damping, part.maxBendRadians)
+      const slot = this.slots.get(pl)
+      if (slot) {
+        this.matrix(pl, slot.stand)
+        slot.mesh.setMatrixAt(slot.slot, this.m)
+        slot.mesh.instanceMatrix.needsUpdate = true
+      }
+      if (!moving) this.lean.delete(pl)
+    }
+  }
+
+  private matrix(pl: GrottoPlant, s: Stand): void {
+    const lean = this.lean.get(pl)
+    this.q.setFromAxisAngle(this.up, pl.yaw)
+    if (lean) this.q.premultiply(this.tilt.setFromEuler(this.angle.set(lean.z, 0, -lean.x)))
+    this.m.compose(this.p.set(pl.x - s.x, pl.y, pl.z - s.z), this.q, this.sc.setScalar(pl.scale))
   }
 
   update(): void {
@@ -428,10 +480,11 @@ export class Grottos implements System {
     for (const mesh of s.meshes.flat()) mesh.count = 0
     s.site.plants.forEach((pl, i) => {
       const lod = s.level[i]
-      if (lod < 0) return
+      if (lod < 0) { this.slots.delete(pl); return }
       const mesh = s.meshes[pl.variant][lod], slot = mesh.count++
       // In the stand's own frame, so the whole stand moves as one across the world's seam.
-      this.m.compose(this.p.set(pl.x - s.x, pl.y, pl.z - s.z), this.q.setFromAxisAngle(this.up, pl.yaw), this.sc.setScalar(pl.scale))
+      if (this.contacts) this.slots.set(pl, { mesh, slot, stand: s })
+      this.matrix(pl, s)
       mesh.setMatrixAt(slot, this.m)
       const shade = 0.82 + 0.3 * pl.tone
       mesh.setColorAt(slot, this.tint.setRGB(shade, shade * (0.96 + 0.06 * pl.tone), shade))
