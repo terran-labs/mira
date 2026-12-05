@@ -433,13 +433,14 @@ export function createTerrainMaterial(): TerrainMaterial {
         If(c.greaterThan(0.001), () => {
           const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
           const rock = mix(pal.rockDark, pal.rockLight, strata.mul(0.22).add(mid.mul(0.45)).add(0.35))
-          out.assign(mix(out, rock, c))
+          const rockMix = mix(soil, rock, c)
+          out.assign(rockMix)
           // Scree and talus only live in the cliff-foot transition band (0 < cliff < 1).
           const screeAmt = c.mul(float(1).sub(c)).mul(4).mul(uScree).mul(0.7)
           If(screeAmt.greaterThan(0.001), () => {
             const stones = smoothstep(-0.6, 0.7, grit.add(mid.mul(0.6)))
             const talus = mix(soil.mul(0.88), rock.mul(1.1), stones)
-            out.assign(mix(out, talus, screeAmt))
+            out.assign(mix(rockMix, talus, screeAmt))
           })
         })
         return out
@@ -447,8 +448,9 @@ export function createTerrainMaterial(): TerrainMaterial {
     }
 
     // Skip basalt rock blending on all non-volcanic worlds and off-volcano pixels (rockMask == 0).
+    const preBasalt = col
     const basaltRes = Fn(() => {
-      const c = vec3(col).toVar()
+      const c = vec3(preBasalt).toVar()
       const amt = float(0).toVar()
       const rm = rockMask.toVar()
       If(rm.greaterThan(0.0001), () => {
@@ -456,7 +458,7 @@ export function createTerrainMaterial(): TerrainMaterial {
         // The basalt mask is one value per 4 m vertex: break its border up where it is neither 0 nor 1.
         const basaltEdge = rm.add(big.mul(0.4).add(mid.mul(0.3)).mul(uBlend).mul(rm.mul(float(1).sub(rm)).mul(4)))
         const clamped = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4))).clamp(0, 1)
-        c.assign(mix(c, basalt, clamped))
+        c.assign(mix(preBasalt, basalt, clamped))
         amt.assign(clamped)
       })
       return vec4(c, amt)
@@ -478,8 +480,9 @@ export function createTerrainMaterial(): TerrainMaterial {
       const warm = m2.mul(0.07).mul(uMacro)
       col = col.mul(m1.mul(0.1).mul(uMacro).add(1)).mul(vec3(float(1).add(warm), 1, float(1).sub(warm)))
       // Uniform-guard accent streak and shore-margin math when the active biome has no accent colour.
+      const preAccent = col
       col = Fn(() => {
-        const out = vec3(col).toVar()
+        const out = vec3(preAccent).toVar()
         If(accentMode.x.greaterThan(0.01).and(uAccent.greaterThan(0.001)), () => {
           const where = smoothstep(0.0, 0.45, slow.w)
           If(where.greaterThan(0.001), () => {
@@ -493,7 +496,7 @@ export function createTerrainMaterial(): TerrainMaterial {
               const up = at.y.sub(sea)
               margin.assign(smoothstep(1.5, 4, up).mul(smoothstep(16, 7, up)).mul(float(1).sub(c)).mul(smoothstep(-0.3, 0.3, mid)))
             })
-            out.assign(mix(out, accent, mix(streak, margin, accentMode.y).mul(where).mul(accentMode.x).mul(uAccent).mul(0.6)))
+            out.assign(mix(preAccent, accent, mix(streak, margin, accentMode.y).mul(where).mul(accentMode.x).mul(uAccent).mul(0.6)))
           })
         })
         return out
@@ -501,13 +504,15 @@ export function createTerrainMaterial(): TerrainMaterial {
     }
 
     // Uniform-guard Alpine tundra zone so the other 8 biomes skip zone & tundra blends completely.
+    const preAlpine = col
     const alpineRes = Fn(() => {
-      const out = vec3(col).toVar()
+      const out = vec3(preAlpine).toVar()
       const z = float(0).toVar()
       If(alpine.greaterThan(0.5), () => {
-        z.assign(smoothstep(snowLine.mul(0.45), snowLine.mul(0.9), at.y.add(big.mul(18)).add(huge.mul(30).add(mid.mul(5)).mul(uBlend))))
+        const zVal = smoothstep(snowLine.mul(0.45), snowLine.mul(0.9), at.y.add(big.mul(18)).add(huge.mul(30).add(mid.mul(5)).mul(uBlend)))
+        z.assign(zVal)
         const tundra = mix(color(0x8a8452), color(0x6f6a5c), smoothstep(-0.4, 0.6, mid))
-        out.assign(mix(out, tundra, z.mul(float(1).sub(cliff))))
+        out.assign(mix(preAlpine, tundra, zVal.mul(float(1).sub(cliff))))
       })
       return vec4(out, z)
     })()
@@ -822,14 +827,15 @@ export function createTerrainMaterial(): TerrainMaterial {
     zoned = mix(zoned, float(0.8), cliff.mul(float(1).sub(rockAmount)))
     zoned = mix(zoned, float(0.42), snowAmount.mul(float(1).sub(paved)))
     // Guard road roughness shaping behind paved > 0.001 so ~92% of off-road terrain skips it.
+    const baseZoned = zoned
     zoned = Fn(() => {
-      const z = zoned.toVar()
+      const z = baseZoned.toVar()
       const pAmt = paved.toVar()
       If(pAmt.greaterThan(0.001), () => {
         const roadBaseRough = float(0.74).add(roadProfile.z)
         const rutPolish = max(guideChannel.mul(float(1).sub(track)), rut.mul(track)).mul(0.14)
         const roadRough = max(float(0.34), roadBaseRough.sub(rutPolish).add(shoulderBevel.mul(0.14)))
-        z.assign(mix(z, roadRough, pAmt))
+        z.assign(mix(baseZoned, roadRough, pAmt))
       })
       return z
     })()

@@ -1120,9 +1120,10 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
     const sz = size.toVar()
     If(sz.greaterThan(0.001), () => {
       const soilCol = look ? (look.groundColour(origin, groundAttr.y, groundAttr.w) as GroundNode) : vec3(0.35, 0.3, 0.25)
-      const mine = baseColor.mul(mix(vec3(1), plantTint, tintMix)).toVar()
+      const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix))
+      const mine = rawMine.toVar()
       If(hueOn.greaterThan(0.5), () => {
-        mine.assign((hueTurn as any).mul(mine).max(0))
+        mine.assign((hueTurn as any).mul(rawMine).max(0))
       })
       const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
       const showMine = own.mul(float(1).sub(far.mul(0.55)))
@@ -1142,9 +1143,10 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
       const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
       const g = glow.mul(float(1).sub(far))
       If(g.greaterThan(0.001), () => {
-        const mine = baseColor.mul(mix(vec3(1), plantTint, tintMix)).toVar()
+        const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix))
+        const mine = rawMine.toVar()
         If(hueOn.greaterThan(0.5), () => {
-          mine.assign((hueTurn as any).mul(mine).max(0))
+          mine.assign((hueTurn as any).mul(rawMine).max(0))
         })
         const pulse = sin(time.mul(1.6).sub(origin.x.mul(0.11)).sub(origin.z.mul(0.08))).mul(0.3).add(0.8)
         out.assign(mine.mul(g).mul(pulse).mul(glowScale))
@@ -1252,7 +1254,7 @@ export class GroundCover implements System {
               .add(texture(t, uv.add(vec2(-o, o))).level(mip).r)
               .add(texture(t, uv.add(vec2(o, -o))).level(mip).r)
               .add(texture(t, uv.add(vec2(-o, -o))).level(mip).r).mul(0.2)
-            out.assign(mix(out, out.mul(shadeTint), smoothstep(0.1, 0.8, d).mul(near).mul(shadeStrength).mul(0.75)))
+            out.assign(mix(col, col.mul(shadeTint), smoothstep(0.1, 0.8, d).mul(near).mul(shadeStrength).mul(0.75)))
           })
         })
         return out

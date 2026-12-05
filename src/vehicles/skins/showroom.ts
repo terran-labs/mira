@@ -611,7 +611,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       If(f.greaterThan(0.001), () => {
         const gBase = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0)
         const grazing = gBase.mul(gBase).mul(gBase.sqrt())
-        out.assign(mix(out, out.zxy.mul(.35).add(out.mul(.45)), grazing.mul(.6).mul(f)))
+        out.assign(mix(baseColor, baseColor.zxy.mul(.35).add(baseColor.mul(.45)), grazing.mul(.6).mul(f)))
       })
       return out
     })(color, flip)
