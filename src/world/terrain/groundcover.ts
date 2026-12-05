@@ -797,13 +797,19 @@ class Layer {
   shadeGround(field: PuddleField, cover: Uint8Array): void {
     const O = this.slotOrigin, P = this.slotParam, active = this.activeSlots
     const cx = field.centreX, cz = field.centreZ, r2 = PUDDLE_REACH * PUDDLE_REACH
+    const invSpacing = 1 / SHADE_SPACING
+    const invRange = 1 / (255 * 0.7)
+    const floorOffset = 0.1 / 0.7
     for (let idx = 0; idx < this.activeCount; idx++) {
-      const s = active[idx], x = O[s * 3], z = O[s * 3 + 2]
+      const s = active[idx], o3 = s * 3, x = O[o3], z = O[o3 + 2]
       const dx = x - cx, dz = z - cz
       if (dx * dx + dz * dz > r2) continue
-      const ci = ((Math.floor(x / SHADE_SPACING) % SHADE_N) + SHADE_N) % SHADE_N
-      const cj = ((Math.floor(z / SHADE_SPACING) % SHADE_N) + SHADE_N) % SHADE_N
-      const t = Math.max(0, Math.min(1, (cover[cj * SHADE_N + ci] / 255 - 0.1) / 0.7))
+      let ci = Math.floor(x * invSpacing) % SHADE_N
+      if (ci < 0) ci += SHADE_N
+      let cj = Math.floor(z * invSpacing) % SHADE_N
+      if (cj < 0) cj += SHADE_N
+      const raw = cover[cj * SHADE_N + ci] * invRange - floorOffset
+      const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
       field.splat(x, z, P[s * 4 + 1], 1 - 0.8 * t * t * (3 - 2 * t))
     }
   }

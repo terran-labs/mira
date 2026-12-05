@@ -107,14 +107,31 @@ export function syncVegBlend(): boolean {
   return on
 }
 
+const rootMixFn = Fn(([own]: [N]) => {
+  const out = float(1).toVar()
+  const u = float(1).sub(own.clamp()).toVar()
+  // Upper blade pixels have own === 1 (u === 0); skip pow() (exp2/log2) there.
+  If(u.greaterThan(0.001), () => {
+    out.assign(float(1).sub(u.pow(blendU.y)))
+  })
+  return out
+})
+
 /** `rootMix` in a shader. */
-export const rootMixNode = (own: N): N => float(1).sub(float(1).sub(own.clamp()).pow(blendU.y))
+export const rootMixNode = (own: N): N => rootMixFn(own)
+
+const clumpShadeFn = Fn(([height, density]: [N, N]) => {
+  const out = float(1).toVar()
+  // Shade sits only below CLUMP_SHADE_TOP (0.3 m) and only in dense growth when contact shade is on.
+  If(height.lessThan(CLUMP_SHADE_TOP).and(density.greaterThan(0.001)).and(blendU.z.greaterThan(0.001)), () => {
+    const bump = smoothstep(0, CLUMP_SHADE_AT, height).mul(float(1).sub(smoothstep(CLUMP_SHADE_AT, CLUMP_SHADE_TOP, height)))
+    out.assign(float(1).sub(density.mul(blendU.z).mul(CLUMP_SHADE).min(0.9).mul(bump)))
+  })
+  return out
+})
 
 /** `clumpShade` in a shader: `density` already carries how near the camera the growth is. */
-export const clumpShadeNode = (height: N, density: N): N => {
-  const bump = smoothstep(0, CLUMP_SHADE_AT, height).mul(float(1).sub(smoothstep(CLUMP_SHADE_AT, CLUMP_SHADE_TOP, height)))
-  return float(1).sub(density.mul(blendU.z).mul(CLUMP_SHADE).min(0.9).mul(bump))
-}
+export const clumpShadeNode = (height: N, density: N): N => clumpShadeFn(height, density)
 
 /** `seatDrop` in a shader, for a vertex `off` (x, z) from a foot whose ground normal is `n`. */
 export const seatDropNode = (offX: N, offZ: N, n: N): N =>
@@ -176,16 +193,26 @@ export class PuddleField {
     const dx = x - this.cx, dz = z - this.cz
     if (dx * dx + dz * dz > PUDDLE_REACH * PUDDLE_REACH || !(weight > 0.02)) return
     const radius = puddleRadius(scale), data = this.data
-    const i0 = Math.floor((x - radius) / PUDDLE_CELL), i1 = Math.floor((x + radius) / PUDDLE_CELL)
-    const j0 = Math.floor((z - radius) / PUDDLE_CELL), j1 = Math.floor((z + radius) / PUDDLE_CELL)
+    const radiusSq = radius * radius
+    const invRadius = 1 / radius
+    const invCell = 1 / PUDDLE_CELL
+    const scale255 = 255 * weight
+    const mask = PUDDLE_N - 1
+    const i0 = Math.floor((x - radius) * invCell), i1 = Math.floor((x + radius) * invCell)
+    const j0 = Math.floor((z - radius) * invCell), j1 = Math.floor((z + radius) * invCell)
     for (let j = j0; j <= j1; j++) {
       const tz = (j + 0.5) * PUDDLE_CELL - z
-      const row = (((j % PUDDLE_N) + PUDDLE_N) % PUDDLE_N) * PUDDLE_N
+      const tz2 = tz * tz
+      const row = (j & mask) * PUDDLE_N
       for (let i = i0; i <= i1; i++) {
         const tx = (i + 0.5) * PUDDLE_CELL - x
-        const v = Math.round(255 * weight * puddleFalloff(Math.sqrt(tx * tx + tz * tz), radius))
+        const d2 = tx * tx + tz2
+        if (d2 >= radiusSq) continue
+        const t = Math.sqrt(d2) * invRadius
+        const k = 1 - t * t * (3 - 2 * t)
+        const v = Math.round(scale255 * k * k)
         if (v <= 0) continue
-        const at = row + (((i % PUDDLE_N) + PUDDLE_N) % PUDDLE_N)
+        const at = row + (i & mask)
         // The deepest shade wins: two plants side by side do not blacken the ground between them.
         if (v > data[at]) { data[at] = v; this.pending = true }
       }
@@ -204,8 +231,10 @@ export class PuddleField {
 
   /** The map's value at a world point, 0..1, nearest texel. For tests and the lab. */
   valueAt(x: number, z: number): number {
-    const i = ((Math.floor(x / PUDDLE_CELL) % PUDDLE_N) + PUDDLE_N) % PUDDLE_N
-    const j = ((Math.floor(z / PUDDLE_CELL) % PUDDLE_N) + PUDDLE_N) % PUDDLE_N
+    const invCell = 1 / PUDDLE_CELL
+    const mask = PUDDLE_N - 1
+    const i = Math.floor(x * invCell) & mask
+    const j = Math.floor(z * invCell) & mask
     return this.data[j * PUDDLE_N + i] / 255
   }
 
@@ -218,23 +247,32 @@ export function puddleDepth(): number { return puddleU.value.x }
 /** One map for the module, like the cover's track map: only one ground cover is drawn at a time. */
 export const puddles = new PuddleField()
 
+const puddleShadeFn = Fn(([px, pz]: [N, N]) => {
+  const out = float(0).toVar()
+  If(puddleU.x.greaterThan(0.001), () => {
+    const d = vec2(px, pz).sub(vec2(puddleU.y, puddleU.z))
+    const d2 = d.dot(d).toVar()
+    If(d2.lessThan(PUDDLE_REACH * PUDDLE_REACH), () => {
+      const v = texture(puddles.texture, vec2(px, pz).mul(1 / PUDDLE_SPAN)).level(float(0)).r.toVar()
+      // Skip sqrt() + smoothstep() on open ground texels (v === 0) and inside the inner 9.5 m disc.
+      If(v.greaterThan(0.001), () => {
+        If(d2.greaterThan(PUDDLE_FADE * PUDDLE_FADE), () => {
+          out.assign(v.mul(float(1).sub(smoothstep(PUDDLE_FADE, PUDDLE_REACH, d2.sqrt()))).mul(puddleU.x))
+        }).Else(() => {
+          out.assign(v.mul(puddleU.x))
+        })
+      })
+    })
+  })
+  return out
+})
+
 /**
  * The share of its light the ground at world point (x, z) loses to the plants standing on it,
  * for the terrain's pixels and for a root that must match them. One texture read, and none
  * while the preview is off or beyond the map's reach.
  */
-export const puddleShadeNode = (x: N, z: N): N => Fn(() => {
-  const out = float(0).toVar()
-  If(puddleU.x.greaterThan(0.001), () => {
-    const d = vec2(x, z).sub(vec2(puddleU.y, puddleU.z))
-    const d2 = d.dot(d)
-    If(d2.lessThan(PUDDLE_REACH * PUDDLE_REACH), () => {
-      const v = texture(puddles.texture, vec2(x, z).div(PUDDLE_SPAN)).level(float(0)).r
-      out.assign(v.mul(float(1).sub(smoothstep(PUDDLE_FADE, PUDDLE_REACH, d2.sqrt()))).mul(puddleU.x))
-    })
-  })
-  return out
-})()
+export const puddleShadeNode = (x: N, z: N): N => puddleShadeFn(x, z)
 
 // ---------------------------------------------------------------------------------------
 // Light through the tips
