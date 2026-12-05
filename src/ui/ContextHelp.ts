@@ -129,6 +129,8 @@ export class ContextHelp {
   private anchor: HelpAnchor | '' = ''
   /** While the stack fades out to change anchor: the time it may reappear at the new one. */
   private moveAt = 0
+  private hasLeaving = false
+  private lastEntries: readonly HelpEntry[] | null = null
 
   constructor(parent: HTMLElement, private readonly act: (action: HelpAction) => void) {
     this.element.className = 'hud-help'
@@ -139,11 +141,24 @@ export class ContextHelp {
   }
 
   update(entries: readonly HelpEntry[], anchor: HelpAnchor, now = performance.now()): void {
+    // Fast exit when nothing is fading, anchor is unchanged, and caller passed the same cached entries array.
+    if (!this.hasLeaving && this.moveAt === 0 && anchor === this.anchor && entries === this.lastEntries) return
     // Leaving rows hold their place while they fade, then go.
-    if (this.rows.some(r => r.leaving && now >= r.leaving)) {
-      for (const r of this.rows) if (r.leaving && now >= r.leaving) r.el.remove()
-      this.rows = this.rows.filter(r => !r.leaving || now < r.leaving)
-      if (!this.rows.length) this.hide(true)
+    if (this.hasLeaving) {
+      let expired = false, stillLeaving = false
+      for (let i = 0; i < this.rows.length; i++) {
+        const l = this.rows[i].leaving
+        if (l) {
+          if (now >= l) expired = true
+          else stillLeaving = true
+        }
+      }
+      if (expired) {
+        for (const r of this.rows) if (r.leaving && now >= r.leaving) r.el.remove()
+        this.rows = this.rows.filter(r => !r.leaving || now < r.leaving)
+        if (!this.rows.length) this.hide(true)
+      }
+      this.hasLeaving = stillLeaving
     }
     if (anchor !== this.anchor) {
       // A change of anchor with rows on screen: fade the stack out where it is, then in at the new
@@ -156,18 +171,22 @@ export class ContextHelp {
       for (const r of this.rows) if (!entries.some(e => e.id === r.entry.id)) r.el.remove()
       this.rows = this.rows.filter(r => entries.some(e => e.id === r.entry.id))
       for (const r of this.rows) { r.leaving = 0; r.el.classList.remove('is-leaving') }
+      this.hasLeaving = false
       this.key = ''
+      this.lastEntries = null
       this.element.classList.remove('is-moving')
       this.hide(!this.rows.length)
     } else if (this.moveAt > 0) {
       this.moveAt = 0
       this.element.classList.remove('is-moving')
     }
+    if (entries === this.lastEntries) return
     const key = entries.map(e => `${e.id}:${e.text}:${e.caps.join('+')}`).join('|')
+    this.lastEntries = entries
     if (key === this.key) return
     this.key = key
     const ids = new Set(entries.map(e => e.id))
-    for (const r of this.rows) if (!ids.has(r.entry.id) && !r.leaving) { r.leaving = now + HELP_FADE_MS; r.el.classList.add('is-leaving') }
+    for (const r of this.rows) if (!ids.has(r.entry.id) && !r.leaving) { r.leaving = now + HELP_FADE_MS; r.el.classList.add('is-leaving'); this.hasLeaving = true }
     let before: Row | undefined
     for (const entry of entries) {
       let row = this.rows.find(r => r.entry.id === entry.id)

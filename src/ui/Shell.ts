@@ -1896,7 +1896,8 @@ export class Shell implements System {
     if (!this.started || this.menuVisible) return false
     return this.capturesCursor ? !this.drivingView : this.touchPanels
   }
-  private syncPanels(): void {
+  private lastFocusLocked = false
+  private syncPanels(): boolean {
     const wanted = this.panelsWanted
     if (this.inspector.open !== wanted) {
       this.inspector.hideTooltip(); this.inspector.open = wanted
@@ -1907,13 +1908,15 @@ export class Shell implements System {
     }
     const locked = this.started && !this.menuVisible && !this.game.input.suspended && this.drivingView
     this.interfaceVeil.update(this.started && !this.menuVisible && !this.game.input.suspended)
-    if (this.element.classList.contains('is-focus') !== locked) {
+    if (this.lastFocusLocked !== locked) {
+      this.lastFocusLocked = locked
       this.element.classList.toggle('is-focus', locked)
       // A gear picked with the cursor leaves focus on the drum, where the arrow keys step
       // through gear. Once driving, they must drive.
       const focused = document.activeElement
       if (locked && focused instanceof HTMLElement && this.gearSelector.element.contains(focused)) focused.blur()
     }
+    return locked
   }
   /** Add a card to the end of the sidebar's stack (Players, Chat). */
   addCard(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement { return this.inspector.addCard(id, title, body, summary) }
@@ -3455,6 +3458,14 @@ export class Shell implements System {
    * Every frame: the contextual help's rows for what is driven and what is happening, placed
    * under the column (desktop, cursor free) or under the gear drum (cursor captured, and touch).
    */
+  private readonly helpStateCache: {
+    init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
+    nearPad: boolean; tipsDisabled: boolean; canFlip: boolean; sunk: 'zorb' | 'wings' | null; liftOff: boolean; toFly: boolean; jetIntro: boolean
+  } = {
+    init: false, kind: null, touch: false, locked: false, zorbed: false, flight: false,
+    nearPad: false, tipsDisabled: false, canFlip: false, sunk: null, liftOff: false, toFly: false, jetIntro: false,
+  }
+  private cachedHelpEntries: ReturnType<typeof helpEntries> = []
   private updateContextHelp(dt: number): void {
     const now = performance.now(), touch = this.touch.available, vehicle = this.drivenVehicle
     const locked = document.pointerLockElement === this.game.canvas
@@ -3464,21 +3475,37 @@ export class Shell implements System {
     const on = this.playing && !!vehicle
     // The control tips, when a player turns them on, already teach the jet's buttons.
     const jetTouch = on && touch && vehicle!.kind === 'jet' && !vehicle!.zorbed && !controlTips.value
-    const entries = helpEntries({
-      kind: on ? vehicle.kind : null, touch, locked, zorbed: Boolean(vehicle?.zorbed), flight: this.game.input.state.special,
-      nearPad: on && !this.menuVisible && this.nearVehiclePad(), tipsDisabled: disableContextTips.value,
-      canFlip: Boolean(vehicle?.canFlip), sunk: this.sunk, liftOff: this.liftOffUntil > 0,
-      // Slow (under 8 m/s) and within 12 m of the ground in hover mode: Space to fly.
-      toFly: this.telemetry.speed < 8 && this.telemetry.altitude < 12,
-      jetIntro: jetTouch && this.jetIntro.pending(dt, !this.element.classList.contains('is-panels')),
-    })
-    this.help.update(entries, touch || locked ? 'drum' : 'column', now)
+    const kind = on ? vehicle.kind : null
+    const zorbed = Boolean(vehicle?.zorbed)
+    const flight = this.game.input.state.special
+    const nearPad = on && !this.menuVisible && this.nearVehiclePad()
+    const tipsDisabled = disableContextTips.value
+    const canFlip = Boolean(vehicle?.canFlip)
+    const sunk = this.sunk
+    const liftOff = this.liftOffUntil > 0
+    const toFly = this.telemetry.speed < 8 && this.telemetry.altitude < 12
+    const jetIntro = jetTouch && this.jetIntro.pending(dt, !this.inspector.open)
+    const c = this.helpStateCache
+    if (
+      !c.init || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
+      c.flight !== flight || c.nearPad !== nearPad || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip ||
+      c.sunk !== sunk || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro
+    ) {
+      c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
+      c.flight = flight; c.nearPad = nearPad; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip
+      c.sunk = sunk; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
+      this.cachedHelpEntries = helpEntries(c)
+    }
+    this.help.update(this.cachedHelpEntries, touch || locked ? 'drum' : 'column', now)
   }
   /** A tap or click on a help row: the same as the key or button it names. */
   private nearVehiclePad(): boolean {
     if (!this.ground || !this.self) return false
     const pad = (this.ground.materializationPoint?.() ?? this.ground.spawnPoint(0)).position
-    return Math.hypot(wrapDelta(this.self.x, pad.x, this.ground.size), wrapDelta(this.self.z, pad.z, this.ground.size), this.telemetry.altitude) < 35
+    const dx = wrapDelta(this.self.x, pad.x, this.ground.size)
+    const dz = wrapDelta(this.self.z, pad.z, this.ground.size)
+    const alt = this.telemetry.altitude
+    return dx * dx + dz * dz + alt * alt < 35 * 35
   }
 
   private openVehicleSwitcher(): void {
@@ -3697,6 +3724,9 @@ export class Shell implements System {
   // Installed only by the opt-in renderer. Eligibility belongs to the shell
   // because it owns both the entry transition and the manual quality veil.
   driveGlassFrame?: (playing: boolean, eligible: boolean) => void
+  private glassMarked = false
+  private lastUiFrost = ''
+  private lastDocGfx = ''
 
   update(dt = 0): void {
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
@@ -3711,8 +3741,7 @@ export class Shell implements System {
       this.minimap.update()
     }
     // A captured cursor alone is insufficient while a menu or another flow suspends input.
-    this.syncPanels()
-    const focus = this.element.classList.contains('is-focus')
+    const focus = this.syncPanels()
     const activePlay = this.started && !this.menuVisible && !this.game.input.suspended
     this.performancePanel.setContext(activePlay, focus)
     this.raceHud.update(activePlay, focus, this.self, this.ground?.size)
@@ -3745,7 +3774,7 @@ export class Shell implements System {
       st.world = this.lastWorldTitle
       st.hour = currentHour()
       this.focusHud.update(true, st)
-      if (this.element.dataset.glass !== '1') this.element.dataset.glass = '1'
+      if (!this.glassMarked) { this.glassMarked = true; if (this.element.dataset.glass !== '1') this.element.dataset.glass = '1' }
     }
     // The stylesheet drops frost at the lowest graphics level.
     // Frost goes at the lowest graphics level, and when the quality ladder is shedding post effects.
@@ -3753,10 +3782,11 @@ export class Shell implements System {
     this.driveGlassFrame?.(this.playing, !this.transitioning && !this.qualityVeil && !this.userPaused &&
       !this.game.holdDraws && !this.game.quality.isLoading && !document.hidden &&
       boot !== 'loading' && boot !== 'ready')
-    const gfx = qualityLevel() >= 2 ? '0' : String(levelNumber(graphicsLevel.value))
-    const frost = qualityBudget().uiFrost && qualityLevel() < 2 ? 'on' : 'off'
-    if (this.element.dataset.uiFrost !== frost) this.element.dataset.uiFrost = frost
-    if (document.documentElement.dataset.gfx !== gfx) document.documentElement.dataset.gfx = gfx
+    const qLevel = qualityLevel()
+    const gfx = qLevel >= 2 ? '0' : String(levelNumber(graphicsLevel.value))
+    const frost = qualityBudget().uiFrost && qLevel < 2 ? 'on' : 'off'
+    if (this.lastUiFrost !== frost) { this.lastUiFrost = frost; this.element.dataset.uiFrost = frost }
+    if (this.lastDocGfx !== gfx) { this.lastDocGfx = gfx; document.documentElement.dataset.gfx = gfx }
     if (!this.menuVisible) return
     this.lobbySettings.update()
     this.mobileNudge.sync()
