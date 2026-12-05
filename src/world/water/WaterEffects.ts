@@ -400,8 +400,8 @@ export class WaterEffects implements System {
       return
     }
     if(!Number.isFinite(vSurf)){
-      const lk=this.terrain.liquidKindAt
-      if(!lk||(lk(p.x+4,p.z)!=='water'&&lk(p.x-4,p.z)!=='water'&&lk(p.x,p.z+4)!=='water'&&lk(p.x,p.z-4)!=='water')){
+      const t=this.terrain
+      if(!t.liquidKindAt||(t.liquidKindAt(p.x+4,p.z)!=='water'&&t.liquidKindAt(p.x-4,p.z)!=='water'&&t.liquidKindAt(p.x,p.z+4)!=='water'&&t.liquidKindAt(p.x,p.z-4)!=='water')){
         this.across.treeFixed(obj,p.y,-Infinity)
         return
       }
