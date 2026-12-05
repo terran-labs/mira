@@ -140,13 +140,17 @@ export class SwishField {
       const list = this.activeList
       for (let idx = this.activeCount - 1; idx >= 0; idx--) {
         const i = list[idx]
-        const v = Math.max(0, b[i] - fall)
+        const prev = b[i]
+        const v = prev > fall ? prev - fall : 0
         b[i] = v
-        const w = v < 1 ? v : 1
         const o = i * 4
-        d[o] = Math.round(128 + 127 * this.dirX[i] * w)
-        d[o + 1] = Math.round(128 + 127 * this.dirZ[i] * w)
-        d[o + 2] = Math.round((v < top ? v : top) * invTop255)
+        // During the HOLD window (prev >= 1 && v >= 1) direction bytes stay at full push (w == 1).
+        if (v < 1 || prev < 1) {
+          const w = v < 1 ? v : 1
+          d[o] = (128.5 + 127 * this.dirX[i] * w) | 0
+          d[o + 1] = (128.5 + 127 * this.dirZ[i] * w) | 0
+        }
+        d[o + 2] = ((v < top ? v : top) * invTop255 + 0.5) | 0
         if (v <= 0) this.removeActive(i)
       }
       changed = true

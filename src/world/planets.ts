@@ -263,10 +263,20 @@ export function applyPlanet(
   return seed
 }
 
+let cachedPlanetLook: unknown = Symbol('uninit')
+let cachedPlanetRecipe: PlanetRecipe = PLANETS[0]
+let cachedNameSeed = NaN
+let cachedWorldSeed = NaN
+let cachedWorldTitle = ''
+
 /** The recipe whose look matches the current world, for labels and share links. */
 export function currentPlanet(): PlanetRecipe {
   const look = params.get('terrain.look')?.value
-  return PLANETS.find((p) => p.id === recipeIdForLook(look)) ?? PLANETS[0]
+  if (look !== cachedPlanetLook) {
+    cachedPlanetLook = look
+    cachedPlanetRecipe = PLANETS.find((p) => p.id === recipeIdForLook(look)) ?? PLANETS[0]
+  }
+  return cachedPlanetRecipe
 }
 
 // ---------------------------------------------------------------------------------------
@@ -278,7 +288,14 @@ export const planetName = seedName
 
 /** The current world's name, from its name setting (see `world.nameSeed`). */
 export function currentWorldName(): string {
-  return worldName(worldNameSeed.value, worldSeed.value)
+  const ns = worldNameSeed.value
+  const ws = worldSeed.value
+  if (ns !== cachedNameSeed || ws !== cachedWorldSeed) {
+    cachedNameSeed = ns
+    cachedWorldSeed = ws
+    cachedWorldTitle = worldName(ns, ws)
+  }
+  return cachedWorldTitle
 }
 
 /** A biome's name as the second line under a world's name: "alpine", "mire". */

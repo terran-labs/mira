@@ -594,17 +594,24 @@ export class Volcanics implements System {
     const opts = this.drawnSeaOpts
     if (cam && this.clip && !this.seaIsLava) {
       const field = liquidWaves(SEA_BODY)
-      const depth = level - this.sampler.heightAt(wrapCoord(cam.x, this.sampler.data.size), wrapCoord(cam.z, this.sampler.data.size))
       let reach = VISUAL_DETAIL_MAX
-      for (const c of field.components) reach += Math.abs(c.amplitude)
+      for (let i = 0; i < field.components.length; i++) reach += Math.abs(field.components[i].amplitude)
+      const nearBand = Boolean(waterUnderwater.value && !SEA_BODY.frozen && Math.abs(cam.y - level) < LENS_BAND + reach)
       opts.level = level
       opts.components = field.components
-      opts.shoal = shoal(depth, field)
       opts.cell = CLIPMAP_LAYOUTS[Math.max(0, Math.min(5, this.clipLevel))].base
-      opts.near = Boolean(waterUnderwater.value && !SEA_BODY.frozen && depth > 0 && Math.abs(cam.y - level) < LENS_BAND + reach)
       opts.camX = cam.x
       opts.camZ = cam.z
       opts.nearReach = ((this.camera as THREE.PerspectiveCamera)?.near ?? 0.5) * 2.5
+      if (nearBand) {
+        const depth = level - this.sampler.heightAt(wrapCoord(cam.x, this.sampler.data.size), wrapCoord(cam.z, this.sampler.data.size))
+        opts.shoal = shoal(depth, field)
+        opts.near = depth > 0
+      } else {
+        // Camera is outside the sea surface band (~98% of frames): skip heightAt + shoal.
+        opts.shoal = 0
+        opts.near = false
+      }
       updateDrawnSea(opts)
     } else {
       opts.level = level
