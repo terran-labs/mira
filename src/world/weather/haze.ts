@@ -52,19 +52,33 @@ export interface HazeColourInputs {
  */
 export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
   const cosA = vec2(view.x, view.z).dot(u.sunXZ) as N
-  let towardW = pow(max(cosA, 0.0), u.lobe) as N
-  if (u.lit) towardW = towardW.mul(u.lit)
-  const awayW = max(cosA.negate(), 0.0)
-  const horizon = u.side.add(u.toward.sub(u.side).mul(towardW)).add(u.away.sub(u.side).mul(awayW))
+  const horizon = Fn(() => {
+    const out = (u.side as N).toVar() as N
+    const c = cosA.toVar() as N
+    If(c.greaterThan(0.001), () => {
+      let towardW = pow(c, u.lobe) as N
+      if (u.lit) towardW = towardW.mul(u.lit)
+      out.addAssign(u.toward.sub(u.side).mul(towardW))
+    }).ElseIf(c.lessThan(-0.001), () => {
+      out.addAssign(u.away.sub(u.side).mul(c.negate()))
+    })
+    return out
+  })() as N
   return u.mid ? mix(horizon, u.mid, smoothstep(0.03, 0.35, view.y)) : horizon
 }
 
 /** Shift `color` toward `tint`'s hue at `amount`, keeping its brightness. */
 export function hazeTinted(color: N, tint: N, amount: N): N {
-  const w = vec3(...LUM)
-  const lum = dot(color, w) as N
-  const tinted = tint.mul(lum.div(max(dot(tint, w), 0.05)))
-  return mix(color, tinted, amount)
+  return Fn(() => {
+    const out = (color as N).toVar() as N
+    If((amount as N).greaterThan(0.001), () => {
+      const w = vec3(...LUM)
+      const lum = dot(out, w) as N
+      const tinted = tint.mul(lum.div(max(dot(tint, w), 0.05)))
+      out.assign(mix(out, tinted, amount))
+    })
+    return out
+  })() as N
 }
 
 /** The haze numbers a sky ray needs, as nodes (Environment writes them each frame). */
