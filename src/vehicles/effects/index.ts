@@ -299,11 +299,12 @@ class EffectWorld implements System {
     const enabled=headlightsEnabled.value
     // Cones stay visible independently of the expensive terrain-lighting Headlights switch.
     const conesOn=nightRamp>0 && headlightCones.value>0 && headlightBrightness.value>0
-    this.cones.visible=this.conesBeyond.visible=conesOn
+    this.cones.visible=conesOn
+    this.conesBeyond.visible=conesOn && hasWaterSplit()
     const night=enabled ? nightRamp*Number(groundPools.value)*headlightBrightness.value : 0
     if(night>0)for(const e of this.vehicles.values()){const pool=e.poolSource(night);if(pool)sources.push(pool)}
     const terrain=this.terrain
-    if(enabled&&terrain){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size/2,this.poolGround)}
+    if(enabled&&terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size/2,this.poolGround)}
     const poolsOn=enabled && this.pools.drawn>0
     this.pools.mesh.visible=poolsOn
     this.pools.beyond.visible=poolsOn && hasWaterSplit()
@@ -596,6 +597,7 @@ class VehicleEffects {
   private dry(p:T.Vector3){return (this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)<this.terrain.heightAt(p.x,p.z)-.01}
   /** Vehicle-space points written at the design size are scaled by this (the jet's size; 1 otherwise). */
   private readonly size:number
+  private lastTailBraking:boolean|null=null
   private point(x:number,y:number,z:number,out:T.Vector3){return out.set(x*this.size,y*this.size,z*this.size).applyQuaternion(this.vehicle.object.quaternion).add(this.vehicle.object.position)}
   update(dt:number){
     const v=this.vehicle,w=this.world,p=v.object.position
@@ -607,7 +609,8 @@ class VehicleEffects {
     this.localVelocity.copy(rawVelocity).applyQuaternion(inverse.copy(this.q).invert())
     this.throttle=T.MathUtils.lerp(this.throttle,Math.max(0,v.kind==='hovercraft'?v.input.y:v.input.z),Math.min(1,dt*10))
     if(v.colors.accent!==this.lastAccent){this.lastAccent=v.colors.accent;this.color.set(v.colors.accent)}
-    this.tailMaterial.color.setRGB(v.input.brakes?5:2,0,0)
+    const braking=Boolean(v.input.brakes)
+    if(braking!==this.lastTailBraking){this.lastTailBraking=braking;this.tailMaterial.color.setRGB(braking?5:2,0,0)}
     // Keep the light list stable so switching headlights does not rebuild terrain shaders.
     if(this.headlightRig && (!headlightsEnabled.value||v.zorbed))this.headlightRig.beamIntensity=0
     if(this.headlightRig && headlightsEnabled.value && !v.zorbed){
@@ -616,7 +619,7 @@ class VehicleEffects {
       // Decay 0 within the reach (lamps.ts): SPOT_MATCH keeps the old brightness near the car.
       // The jet's one spot carries what the buggy's two share: a third of its old figure lights its ground as the buggy's does.
       const intensity=clamp((.08-sunY)/.18,0,1)*(v.kind==='jet'?600:1600)/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH
-      if(intensity>0){const pose=lampPoseFor(v.kind);this.spots.forEach((spot,i)=>poseSpot(spot,pose,this.spotX[i],this.size))}
+      if(intensity>0){const pose=lampPoseFor(v.kind);for(let i=0;i<this.spots.length;i++)poseSpot(this.spots[i],pose,this.spotX[i],this.size)}
       this.headlightRig.beamIntensity=intensity*headlightBrightness.value
     }
     const far=p.distanceToSquared(w.game.camera.position)>qualityBudget().drawDistance**2
@@ -653,17 +656,22 @@ class VehicleEffects {
         else if(!grounded){this.endMark(i);continue}
         else if(tank)this.point(i?TANK_TRACK_X:-TANK_TRACK_X,0,0,wp)
         else this.point((i%2?1:-1)*1.1,0,(i<2?-1:1)*1.3,wp)
-        const y=this.terrain.heightAt(wp.x,wp.z)
-        const touching=contact?true:(wp.y-y<1.4&&wp.y-y>-.3)
-        if(!touching){this.endMark(i);continue}
         const wheelLiq=this.terrain.liquidHeightAt?.(wp.x,wp.z)??-Infinity
-        const submerged=wheelLiq>=y-.01
-        const liquidTerrain=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
-        if(submerged&&liquidTerrain.liquidKindAt?.(wp.x,wp.z)!=='water'){this.endMark(i);continue}
+        // When a wheel ray contact already gives position & normal and there is no liquid at this
+        // wheel, skip heightAt() completely (saves 48 height samples/frame on dry land across 12 buggies).
+        let y=0,submerged=false,wet=false
+        if(!contact||Number.isFinite(wheelLiq)){
+          y=this.terrain.heightAt(wp.x,wp.z)
+          if(!contact&&!(wp.y-y<1.4&&wp.y-y>-.3)){this.endMark(i);continue}
+          submerged=wheelLiq>=y-.01
+          const liquidTerrain=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+          if(submerged&&liquidTerrain.liquidKindAt?.(wp.x,wp.z)!=='water'){this.endMark(i);continue}
+        }
         normal.copy(contact?.normal??this.terrain.normalAt(wp.x,wp.z,temp));if(!contact)wp.y=y
         wp.addScaledVector(normal,.04)
         // One lookup per wheel per frame decides the mark and the dust (treads.ts, groundTone.ts).
-        const kind=(this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind,wet=kind!=='rock'&&wheelLiq>y-.6
+        const kind=(this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
+        wet=Number.isFinite(wheelLiq)&&kind!=='rock'&&wheelLiq>y-.6
         const slip=Math.abs(contact?.slip??this.localVelocity.x)
         // Faint rolling, stronger sliding sideways under throttle, or braking; eased, so the
         // mark darkens and fades along its length rather than in steps.
