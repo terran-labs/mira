@@ -13,7 +13,7 @@
 import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { nearestImage } from '../../../shared/wrap'
-import { overHorizon } from '../curve'
+import { markStaticCurveTree, overHorizon } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
 import { SceneryCatalog } from './sceneryCatalog'
@@ -324,6 +324,7 @@ export class Trees implements System {
       this.patches.push(mesh)
       this.group.add(mesh)
     })
+    markStaticCurveTree(this.group)
   }
 
   syncColliders(px: number, pz: number): void {
@@ -374,7 +375,9 @@ export class Trees implements System {
   update(): void {
     const c = this.camera.position
     const size = this.sampler.data.size
-    for (const p of this.patches) {
+    const patches = this.patches
+    for (let i = 0; i < patches.length; i++) {
+      const p = patches[i]
       const s = p.boundingSphere!
       const ox = size * Math.round((c.x - s.center.x) / size)
       const oz = size * Math.round((c.z - s.center.z) / size)
