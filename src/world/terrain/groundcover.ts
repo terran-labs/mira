@@ -739,30 +739,44 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
       const bend = tipness.mul(tipness).mul(sz).mul(gust.mul(0.16).mul(windAmp).add(flutter.mul(0.035)))
       // Vehicles: pressed flat under them, shoved outward at their edge, and shivering in a
       // hovercraft's wash. Decided once per plant from its foot, so a tuft moves as one.
+      // Uniform-guard each bender slot so unused vehicle slots skip length/div/smoothstep.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      let press: any = float(0), push: any = vec2(0, 0)
+      const press: any = float(0).toVar(), push: any = vec2(0, 0).toVar()
       const foot = vec2(origin.x, origin.z)
       for (const b of benders) {
-        const d = foot.sub(vec2(b.x, b.y))
-        const len = d.length()
-        const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w)
-        press = press.max(w)
-        push = push.add(d.div(len.max(0.05)).mul(w))
+        If(b.w.greaterThan(0.001), () => {
+          const d = foot.sub(vec2(b.x, b.y))
+          const len = d.length()
+          const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w)
+          press.assign(press.max(w))
+          push.addAssign(d.div(len.max(0.05)).mul(w))
+        })
       }
       // Wheels and treads: the track map holds how bent the ground is here and which way it was
       // pushed, which is away from the vehicle that pressed it (swish.ts).
-      const track = texture(swish.texture, foot.div(SWISH_N * SWISH_CELL)).level(float(0))
+      // Skip swish texture fetch outside the map and skip lay-over trig on >95% of untouched tufts.
       const edge = foot.sub(swishCentre).abs()
       const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y))
-      const lying = smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap)
-      const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
-      const fall = swept.div(swept.length().max(0.0001))
-      const angle = lying.mul(swishBend).mul(LAY).min(1.54)
+      const lying = float(0).toVar()
+      const laid = vec3(0, 0, 0).toVar()
       const up = local.y.mul(sz)
-      const laid = vec3(fall.x.mul(sin(angle)), cos(angle).sub(1), fall.y.mul(sin(angle))).mul(up)
+      If(inMap.greaterThan(0.001), () => {
+        const track = texture(swish.texture, foot.div(SWISH_N * SWISH_CELL)).level(float(0))
+        lying.assign(smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap))
+        If(lying.greaterThan(0.001), () => {
+          const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
+          const fall = swept.div(swept.length().max(0.0001))
+          const angle = lying.mul(swishBend).mul(LAY).min(1.54)
+          const sA = sin(angle)
+          laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
+        })
+      })
       // The wash: pressed and shoved by the benders above, exactly as before.
       const shove = vec3(push.x.mul(0.85), press.mul(-0.72), push.y.mul(0.85)).mul(up).add(laid)
-      const shiver = sin(time.mul(23).add(origin.x.mul(5.1)).add(origin.z.mul(3.7))).mul(0.03).mul(press).mul(tipness).mul(sz)
+      const shiver = float(0).toVar()
+      If(press.greaterThan(0.001), () => {
+        shiver.assign(sin(time.mul(23).add(origin.x.mul(5.1)).add(origin.z.mul(3.7))).mul(0.03).mul(press).mul(tipness).mul(sz))
+      })
       // A plant lying in a track sways less, and takes the wind back as it rises.
       const calm = float(1).sub(lying.mul(0.75))
       const blown = vec3(wind.x.mul(bend).mul(calm).add(shiver), 0, wind.y.mul(bend).mul(calm).add(shiver))
@@ -802,8 +816,16 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   material.colorNode = mix(soil, mine, showMine).mul(contact)
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
   // Pulses in slow waves that travel across the ground, so a grove breathes together.
-  const pulse = sin(time.mul(1.6).sub(origin.x.mul(0.11)).sub(origin.z.mul(0.08))).mul(0.3).add(0.8)
-  material.emissiveNode = mine.mul(glow).mul(pulse).mul(glowScale).mul(float(1).sub(far))
+  // Skip pulse sin() on >95% of grass fragments whose vertex glow attribute is zero.
+  material.emissiveNode = Fn(() => {
+    const out = vec3(0, 0, 0).toVar()
+    const g = glow.mul(float(1).sub(far)).toVar()
+    If(g.greaterThan(0.001), () => {
+      const pulse = sin(time.mul(1.6).sub(origin.x.mul(0.11)).sub(origin.z.mul(0.08))).mul(0.3).add(0.8)
+      out.assign(mine.mul(g).mul(pulse).mul(glowScale))
+    })
+    return out
+  })()
   return material
 }
 
