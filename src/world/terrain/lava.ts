@@ -38,7 +38,7 @@ import { KIND_VOLCANIC } from './settings'
 import { canyonOffset } from './massifCanyon'
 import { TURN_GENTLE, distanceToPolyline, normalize2, sq, steer, visitNearPolyline } from './raster'
 import { type Road, type RoadFord, rimRoadRadius } from './roads'
-import { FORD_DEPTH, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
+import { FORD_DEPTH, MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
 
 export interface LavaLake {
@@ -446,6 +446,28 @@ function scorch(data: TerrainData, i: number, d: number): void {
   if (w > data.volcanic[i]) data.volcanic[i] = w
 }
 
+/** A stream can arrive below a graded road. Give the player a ramp down to
+ * the crossing on either bank, sized by that height difference. */
+function gradeFordBanks(data: TerrainData, sampler: HeightSampler, river: LavaRiver): void {
+  const approachGrade = MAX_GRADE * 0.8
+  for (let j = 1; j < river.points.length; j++) {
+    const a = river.points[j - 1], b = river.points[j]
+    const x = (a.x + b.x) / 2, z = (a.z + b.z) / 2
+    const ix = Math.round((x + data.size / 2) / data.cell), iz = Math.round((z + data.size / 2) / data.cell)
+    if (data.roadDist[iz * data.resolution + ix] > FORD_HALF + data.cell) continue
+    const cut = Math.max(sampler.heightAt(a.x, a.z) - a.y, sampler.heightAt(b.x, b.z) - b.y) + FORD_DEPTH
+    if (cut <= 0) continue
+    const reach = CHANNEL_HALF + cut / approachGrade + data.cell
+    visitNearPolyline(data, [a, b], false, reach, (i, distance, _seg, t) => {
+      const road = smoothstep(ROAD_FLAT_HALF + ROAD_SHOULDER, ROAD_FLAT_HALF, data.roadDist[i])
+      if (!road) return
+      const bed = a.y + (b.y - a.y) * t - FORD_DEPTH
+      const ramp = bed + Math.max(0, distance - CHANNEL_HALF) * approachGrade
+      if (ramp < data.heights[i]) data.heights[i] += road * (ramp - data.heights[i])
+    })
+  }
+}
+
 /** Use the closest cross section once per vertex. Taking the lowest of
  * overlapping segments would undercut the bed before each steep drop. */
 function carveCalderaOutflow(data: TerrainData, river: LavaRiver): void {
@@ -596,6 +618,7 @@ export const lavaPass: TerrainPass = {
         carveCalderaOutflow(data, r)
         continue
       }
+      if (data.layout.massif && fording) gradeFordBanks(data, s, r)
       const pts = r.points
       const outerWall = r.overflow ? 22 : SCORCH_RADIUS
       visitNearPolyline(data, pts, false, Math.max(SCORCH_RADIUS, outerWall), (i, d, seg, t) => {
