@@ -56,6 +56,12 @@ export interface LabContext {
   /** The lab's renderer and camera, for models that read exposure or camera distance. */
   renderer: THREE.WebGPURenderer
   camera: THREE.PerspectiveCamera
+  /**
+   * Shows the studio under water (turquoise light, a seabed with caustics, silt) or back in its
+   * daylight, for exhibits that show a vehicle submerged. The lab returns to daylight by itself
+   * when another vehicle is selected. Absent where exhibits are built without the lab's studio.
+   */
+  setUnderwater?(on: boolean): void
 }
 
 export interface LabModel {

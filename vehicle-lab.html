@@ -124,6 +124,23 @@ body.collapsed #hud{left:calc(var(--rail) + 12px)}
 .tailfold-row input[type=range]{flex:1 1 90px;min-width:0;height:var(--target)}
 #options .tailfold-row input[type=range]{flex-basis:100%}
 
+/* Hover to submarine study (exhibits/hoverSubMorph.ts): scheme, what it does, then Hover, Sub, Auto, readout, the morph slider and the lighting. */
+.submorph .seg-track label{padding:0 2px}
+#options .submorph .seg-track label{font-size:12px;padding:0}
+.submorph-tagline{margin-top:4px;min-height:1.4em}
+.submorph .seg.inline{display:flex;align-items:center;gap:10px;margin-top:4px}
+.submorph .seg.inline legend{float:none;width:auto;margin:0}
+.submorph .seg.inline .seg-track{flex:1}
+.submorph .seg.inline .seg-track label{min-height:32px}
+.submorph-about{font-size:12px;color:var(--muted);margin-top:4px}
+.submorph-about summary{min-height:28px;display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--text);font-size:13px}
+.submorph-about p{margin:2px 0 6px}
+.submorph-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px}
+.submorph-row .btn{min-height:var(--target);white-space:nowrap}
+.submorph-row input[type=range]{flex:1 1 90px;min-width:0;height:var(--target)}
+#options .submorph-row input[type=range]{flex-basis:100%}
+#hud .submorph{max-width:620px}
+
 /* Bottom sheet: narrow or portrait screens. Keep in step with SHEET in lab.ts. */
 @media (max-width:699px),(orientation:portrait) and (max-width:1100px){
   #side{top:auto;right:0;width:auto;height:min(55vh,560px);border-right:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0;padding-right:env(safe-area-inset-right)}
@@ -133,6 +150,7 @@ body.collapsed #hud{left:calc(var(--rail) + 12px)}
   body.collapsed .brand{display:block}
   body.collapsed .side-head{padding:8px 8px 0 4px}
   #hud,body.collapsed #hud{left:8px;right:8px}
+  #hud .submorph .seg-track label{font-size:12px;padding:0}
 }
 body.still #side,body.still #status,body.still #hud{display:none}
 </style></head><body>

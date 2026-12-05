@@ -146,7 +146,7 @@ async function main(): Promise<void> {
     try { return { exhibit, designs: await exhibit.designs() } } catch (error) { console.error(error); return { exhibit, designs: [], error: String(error) } }
   }))
   const tree: TreeSection[] = buildTree(listed)
-  const ctx = { status: (text: string) => { status.textContent = text }, renderer, camera }
+  const ctx = { status: (text: string) => { status.textContent = text }, renderer, camera, setUnderwater: (on: boolean) => studio.setWater(on) }
 
   // Lab state. `state` is what models see each frame.
   const state: LabState = { time: 0, night: false, headlights: false, braking: params.brake, throttle: 0, steer: 0, pitch: 0, yaw: 0, animate: params.motion ?? false }
@@ -213,6 +213,8 @@ async function main(): Promise<void> {
   function teardown() {
     if (!session) return
     session.dead = true
+    // An exhibit may have put the studio under water (LabContext.setUnderwater); the next one starts dry.
+    studio.setWater(false)
     copies.clear()
     for (const e of session.entries) {
       e.root.removeFromParent()

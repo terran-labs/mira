@@ -24,6 +24,7 @@ Every selection rewrites the URL, so copying the address bar reproduces the view
 - `?vehicle=game-buggy`, `game-buggy-classic`, `game-jet`, `game-hovercraft`, `game-tank`: the
   vehicles as the game builds them.
 - `?vehicle=jet-tail-fold`: the jet tail fold study (see "Jet tail fold study" below).
+- `?vehicle=hover-sub-morph`: the hover to submarine study (see "Hover to submarine study" below).
 
 Old links keep working. `/buggy-bodies.html?round=N` opens round N of the design studies.
 `?vehicle=game-skins` opens the in-game Mira buggy, and `&design=classic` opens the classic
@@ -145,6 +146,7 @@ total for all copies. Counts cover visible meshes only:
 | `webgl=1` | Force three's WebGL 2 backend, as the game's flag does. |
 | `wheels=<id>` | Buggy only: start with a wheel option from `labs/buggy-wheels/index.json`. |
 | `scheme=<id or n>&fold=<0..100>&auto=1` | Jet tail fold study only: the scheme (`stock`, `slide`, `scissor`, `split`, `iris`, or 0 to 4), how far it is folded, and whether it folds and unfolds by itself. |
+| `scheme=<id or n>&morph=<0..100>&env=surface\|underwater&auto=1` | Hover to submarine study only: the scheme (`stock`, `manta`, `nautilus`, `torpedo`, `cuttlefish`, or 0 to 4), how far it has morphed, the lighting, and whether it morphs there and back by itself. |
 
 ## Capture API
 
@@ -270,10 +272,12 @@ begins). To compare variations, return several designs; give them a `group` to r
 | `src/dev/vehicleLab/ui.ts` | Form control builders for the sidebar. |
 | `src/dev/vehicleLab/types.ts` | The exhibit interface. |
 | `src/dev/vehicleLab/logic.ts` | Pure parts (stats, groups, URL parameters, Auto detail), tested in `tests/dev/`. |
-| `src/dev/vehicleLab/studio.ts` | Softbox environment, key light, day and night, floors. |
+| `src/dev/vehicleLab/studio.ts` | Softbox environment, key light, day and night, floors, and the underwater look. |
+| `src/dev/vehicleLab/underwater.ts` | What the underwater look is made of: the caustic net, the water backdrop and the silt. |
 | `src/dev/vehicleLab/materials.ts` | Preview materials, lamps and headlight beams. |
-| `src/dev/vehicleLab/exhibits/` | One file per exhibit: `buggy.ts` (design studies), `gameVehicles.ts` (every game vehicle), `jetTailFold.ts` (the tail fold study). |
+| `src/dev/vehicleLab/exhibits/` | One file per exhibit: `buggy.ts` (design studies), `gameVehicles.ts` (every game vehicle), `jetTailFold.ts` (the tail fold study), `hoverSubMorph.ts` (the hover to submarine study). |
 | `src/dev/vehicleLab/jetTail/rig.ts` | The shipped tail ring as moving parts, and the four fold schemes. |
+| `src/dev/vehicleLab/hoverSub/` | The hover to submarine study: `body.ts` names the shipped hovercraft's pieces, `rig.ts` moves them and holds the four schemes, `parts.ts` and `materials.ts` are the added fittings' shapes and light. |
 
 ## Design studies extras
 
@@ -322,6 +326,63 @@ The study also trims the fins' roots. The shipped fins start on each boom's axis
 a dark V inside the boom thruster's open throat. Here each fin starts on the boom's outer skin,
 tucked 15 mm under it, and never reaches the nozzle's inner wall. This is in the study only; the
 shipped design still has the V.
+
+## Hover to submarine study
+
+`?vehicle=hover-sub-morph` (issue #295) shows four ways for the shipped hovercraft to become a
+submarine, to choose between before the game's hovercraft is changed. It is a lab study: nothing
+under `src/vehicles/` is edited. `src/dev/vehicleLab/hoverSub/body.ts` runs the shipped Lowwing
+generator at the detail the game's close model uses and names the pieces it makes, and `rig.ts`
+hangs them from pivots and adds each scheme's own fittings. Stock, and every scheme at 0 %, is
+the shipped craft with nothing added (`tests/dev/hoverSubMorph.test.ts` holds that).
+
+The panel over the view (and under **Submarine** in the sidebar) has:
+
+- the scheme, with a line saying what it is and, under **What moves, and how it swims**, the
+  mechanism and the handling it is paired with:
+  - **Stock**: the shipped craft, for reference.
+  - **1 Manta** (manta hydro-wing): the wing leaves the duct cowl and settles on the flanks as
+    two swept dive planes; the lift fans tilt, tuck and close behind iris seals; two shrouded
+    propulsors rise from the rear deck; a visor rim closes round the canopy; a warm and a cyan
+    floodlight come up on the nose. Paired with banking, pitching flight through the water.
+  - **2 Nautilus** (bathysphere seal): armoured cowls cover the intakes and a tail cone plugs
+    the duct; the lift blisters draw up and a ballast keel with a lit depth-trim strip grows
+    down; four vectoring dive pods swing out on booms; a titanium halo closes over the canopy.
+    Paired with slow, precise hovering at any depth.
+  - **3 Torpedo** (torpedo-chine propulsor): the lift blisters retract flush and the chine
+    lights; a two-stage dorsal fin rises; the wing sweeps back; bow planes swing out of the nose
+    cheeks; two ring-duct thrusters with counter-rotating rotors slide aft out of the rear
+    quarters. Paired with speed, wide carving turns and ballistic water entry.
+  - **4 Cuttlefish** (bioluminescent mantle): a rippling mantle fin slides out of each flank;
+    gill louvers close over the lift ports; a translucent ridge rises along the spine; a lateral
+    line and its ribs light along the body; three plasma rings telescope out of the duct.
+    Paired with silent, agile swimming on the fins.
+- **Hover** and **Sub**, which play the morph one way or the other;
+- **Auto**, which morphs there and back, over and over;
+- the **Morph** slider, 0 to 100 %, to hold any stage while orbiting;
+- **Lighting**: **Surface** is the studio's daylight, **Underwater** puts the studio under water
+  (turquoise light from above, a seabed with a caustic net playing over it, silt in the water),
+  where the dive lights, the beams and the bioluminescent trim read as they would in use.
+
+Every scheme's handling notes include the same gate the owner set: submarine mode is offered
+only over water or on a ballistic path that ends in it. The lab shows the look and the
+mechanism; it does not simulate the swimming.
+
+The address bar keeps the scheme, morph and lighting, so a copied link reopens them. For
+scripted frames: `control('sub.scheme', 0..4)`, `control('sub.morph', 0..100)`,
+`control('sub.sub', true)` to play, `control('sub.auto', true)`,
+`control('sub.underwater', true)`. `tools/hover-sub-shots.mjs` photographs every scheme at 0, 50
+and 100 % in both lightings at desktop and phone size and lays them out as contact sheets.
+
+Each scheme's fittings stow inside the hull and come out through its skin without modelled
+doors or sockets, as the tail fold study's do. A scheme chosen for the game would need those
+designed, a collision shape and the swimming model. The study's materials carry the shipped
+craft's paint, accent, chrome and canopy numbers but are its own, not the game's showroom
+shading, so that each mode's lights can be driven from the morph.
+
+Any exhibit can use the underwater look: `LabContext.setUnderwater(on)` switches it, and the lab
+returns to daylight when another vehicle is selected. `caustic()` in `underwater.ts` is there
+for an exhibit that wants the caustic net on its own materials.
 
 ## The live lab
 
