@@ -147,6 +147,11 @@ class GeyserPlume {
     parent.add(this.group)
   }
 
+  precompileMeshes(): Iterable<THREE.Mesh> {
+    this.ensureBuilt()
+    return this.meshes
+  }
+
   private ensureBuilt(): void {
     if (this.built) return
     this.built = true
@@ -322,6 +327,14 @@ export class Volcanics implements System {
     this.ambient = new LavaAmbient(scene)
     this.geyser = new GeyserPlume(this.group)
     this.rebuild()
+  }
+
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    // Cadence and strength can change in play. Prepare every caldera that can erupt.
+    const { settings, lava } = this.sampler.data
+    if (this.flowsAreLava && !settings.dry && lava.lake) {
+      yield* this.geyser.precompileMeshes()
+    }
   }
 
   /** True when the sea is lava (world.seaKind 0). */

@@ -119,6 +119,22 @@ function highestFloat(ground: { heightAt(x: number, z: number): number }, waterA
   return worst
 }
 
+describe('covered geyser preparation', () => {
+  it.each(['volcanic', 'alpine'] as const)('prepares the eruption layers only on a volcanic world (%s)', planet => {
+    applyPlanet(planet, 1)
+    const scene = new THREE.Scene()
+    const ground = new HeightSampler(generateTerrain(1, currentTerrainSettings()))
+    const volcanics = new Volcanics(scene, ground)
+    try {
+      const layers = [...volcanics.precompileMeshes()]
+      expect(layers.map(mesh => mesh.name)).toEqual(planet === 'volcanic' ? ['geyser-flame', 'geyser-smoke'] : [])
+      for (const mesh of layers) expect(scene.getObjectByName(mesh.name)).toBe(mesh)
+    } finally {
+      volcanics.dispose()
+    }
+  })
+})
+
 describe('volcanics waterfall and river placement (#139)', () => {
   it('places lakes, pools, rivers, and waterfall sheets in canonical world coordinates and wraps by whole tiles', () => {
     for (const planet of ['archipelago', 'volcanic', 'alpine', 'desert'] as const) {
