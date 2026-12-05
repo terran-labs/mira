@@ -465,7 +465,10 @@ export function createTerrainMaterial(): TerrainMaterial {
 
   // High-resolution sub-metre RoadField lookup near camera, blending seamlessly into coarse vertex distance past 66..84 m.
   const roadSample = Fn(() => {
-    const out = vec4(roadDistVtx.div(ROAD_FIELD_MAX_DIST).min(1), 0.5, 0.5, 0).toVar()
+    // Past the road texture the direction is a fixed one, never (0.5, 0.5): that decodes to a zero
+    // vector, atan(0, 0) is undefined, and on Apple GPUs it is NaN, which blackened all terrain
+    // beyond 88 m. The direction's weight (alongValid) is 0 out there, so its value is never seen.
+    const out = vec4(roadDistVtx.div(ROAD_FIELD_MAX_DIST).min(1), 1.0, 0.5, 0).toVar()
     const dCam = camDist.toVar()
     const pxz = vec2(p.x, p.z).toVar()
     If(dCam.lessThan(88).and(roadTexActive.greaterThan(0.5)), () => {

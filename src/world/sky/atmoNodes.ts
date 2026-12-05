@@ -1,0 +1,145 @@
+/**
+ * The planetary atmosphere (planetaryAtmo.ts) as shader nodes: its uniforms, the optical depth
+ * table as a texture made at run time, the sky ray's march and the cloud shell's mapping.
+ *
+ * One set of uniforms for every material that reads them (the sky, the sun shaft mask), on
+ * the render group and refreshed on every render from `atmoLive`, the pattern curve.ts uses:
+ * an object-group uniform stayed frozen at its first upload in r187. With the gate off
+ * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
+ */
+import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
+import { Break, If, Loop, abs, clamp, dot, exp, float, length, max, min, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
+
+type N = any // TSL node
+
+const shapeValue = new Vector4(), lightValue = new Vector4(), extraValue = new Vector4()
+const tauRValue = new Vector3(), tauMValue = new Vector3(), groundValue = new Vector3()
+const liveU = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
+
+export const atmoU = {
+  /** (planet radius, shell height, camera altitude, gate). */
+  shape: liveU(shapeValue, () => shapeValue.set(atmoLive.radius, atmoLive.height, atmoLive.altitude, atmoLive.on)),
+  /** (brightness scale, ray steps, sine of the ornaments' dip, air left at the camera). */
+  light: liveU(lightValue, () => lightValue.set(atmoLive.sunScale, atmoLive.steps, atmoLive.limb, atmoLive.air)),
+  /** (cloud shell height, daylight star brightness, the sun disc's intensity, the planet's own air 0 to 1). */
+  extra: liveU(extraValue, () => extraValue.set(atmoLive.cloudHeight, atmoLive.starGain, atmoLive.discE, atmoLive.planetAir)),
+  tauR: liveU(tauRValue, () => tauRValue.set(...atmoLive.tauR)),
+  tauM: liveU(tauMValue, () => tauMValue.set(...atmoLive.tauM)),
+  ground: liveU(groundValue, () => groundValue.set(...atmoLive.ground)),
+}
+/** True while sky.planetaryAtmo is on. */
+export const atmoOn: N = atmoU.shape.w.greaterThan(0.5)
+
+// The table: half floats filter on every WebGL 2 and WebGPU device, full floats do not.
+const lutData = new Uint16Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4)
+const lutTexture = new DataTexture(lutData, ATMO_LUT_SIZE, ATMO_LUT_SIZE, RGBAFormat, HalfFloatType)
+lutTexture.name = 'Atmosphere optical depth'
+lutTexture.magFilter = lutTexture.minFilter = LinearFilter
+lutTexture.wrapS = lutTexture.wrapT = ClampToEdgeWrapping
+lutTexture.generateMipmaps = false
+lutTexture.needsUpdate = true
+const lutNode: N = texture(lutTexture)
+
+/** Copy a rebuilt table to the GPU's. A texture upload, never a shader build. */
+export function writeAtmoLut(lut: AtmoLut): void {
+  for (let i = 0; i < lutData.length; i++) lutData[i] = DataUtils.toHalfFloat(lut.data[i])
+  lutTexture.needsUpdate = true
+}
+
+/** A 0 to 1 value as a coordinate that lands on texel centres at both ends, as sampleAtmoLut reads. */
+const lutCoord = (x: N): N => clamp(x, 0.0, 1.0).mul((ATMO_LUT_SIZE - 1) / ATMO_LUT_SIZE).add(0.5 / ATMO_LUT_SIZE)
+
+/**
+ * How much finer the cloud pattern is drawn on the shell than the flat layer's mapping gives.
+ * The flat layer runs to infinity at the horizon, so most of its sky is far, small cloud; a
+ * shell 380 m over a 770 m planet meets the horizon two cloud heights away, and at the flat
+ * layer's scale that is one cloud filling the sky.
+ */
+const CLOUD_SHELL_DETAIL = 5
+
+export interface AtmoRayVars { light: N; through: N; column: N; ground: N }
+
+/**
+ * planetaryAtmo.atmoMarch as nodes: assigns the ray's scattered light, what it lets through,
+ * the air it crossed and whether it ends on the planet into `out` (vars the caller declared).
+ * Call inside a shader function, under `If(atmoOn)`.
+ */
+export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): void {
+  const R = atmoU.shape.x as N, H = atmoU.shape.y as N, h0 = atmoU.shape.z as N, steps = atmoU.light.y as N
+  const top = R.add(H), rc = R.add(h0)
+  const hr = H.mul(RAYLEIGH_SCALE_SHARE), hm = H.mul(MIE_SCALE_SHARE)
+  const mu = direction.y as N
+  const rs = rc.mul(length(direction.xz))
+  // Products, not differences of squares: exact where a ray grazes a large sphere.
+  const discGround = R.sub(rs).mul(R.add(rs)).toVar() as N
+  const ground = mu.lessThan(0.0).and(discGround.greaterThan(0.0))
+  out.ground.assign(select(ground, 1.0, 0.0))
+  const discTop = top.sub(rs).mul(top.add(rs)).toVar() as N
+  If(discTop.greaterThan(0.0), () => {
+    const b = rc.mul(mu).toVar() as N
+    const rootTop = sqrt(discTop)
+    const t0 = max(0.0, b.negate().sub(rootTop)).toVar() as N
+    const t1 = rootTop.sub(b).toVar() as N
+    If(ground, () => { t1.assign(min(t1, b.negate().sub(sqrt(max(discGround, 0.0))))) })
+    If(t1.greaterThan(t0), () => {
+      const cosTheta = dot(direction, sunDir).toVar() as N
+      const c = cosTheta.mul(0.5).add(0.5)
+      const rPhase = float(0.05968310365946075).mul(float(1.0).add(c.mul(c))).toVar() as N
+      const g2 = g.mul(g)
+      const mPhase = float(0.07957747154594767).mul(float(1.0).sub(g2)).div(pow(max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2)), 1.5)).toVar() as N
+      const ds = t1.sub(t0).div(steps).toVar() as N
+      const colR = float(0.0).toVar() as N, colM = float(0.0).toVar() as N
+      const light = vec3(0.0).toVar() as N
+      Loop(ATMO_MAX_STEPS, ({ i }: N) => {
+        If(float(i).greaterThanEqual(steps), () => { Break() })
+        const t = t0.add(float(i).add(0.5).mul(ds)).toVar() as N
+        const q = t.mul(t.add(b.mul(2.0))).toVar() as N
+        const pr = sqrt(rc.mul(rc).add(q)).toVar() as N
+        const h = max(0.0, h0.add(q.div(pr.add(rc)))).toVar() as N
+        const dR = exp(h.div(hr).negate()).mul(ds).div(hr).toVar() as N
+        const dM = exp(h.div(hm).negate()).mul(ds).div(hm).toVar() as N
+        const sunCos = rc.mul(sunDir.y).add(t.mul(cosTheta)).div(pr)
+        const toSun = lutNode.sample(vec2(lutCoord(h.div(H)), lutCoord(sunCos.mul(0.5).add(0.5)))).level(float(0)).toVar() as N
+        const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
+        const gone = exp((atmoU.tauR as N).mul(midR).add((atmoU.tauM as N).mul(midM)).negate())
+        light.addAssign((atmoU.tauR as N).mul(dR.mul(rPhase)).add((atmoU.tauM as N).mul(dM.mul(mPhase))).mul(gone))
+        colR.addAssign(dR)
+        colM.addAssign(dM)
+      })
+      out.light.assign(light)
+      out.through.assign(exp((atmoU.tauR as N).mul(colR).add((atmoU.tauM as N).mul(colM)).negate()))
+      out.column.assign(colR)
+    })
+  })
+}
+
+/**
+ * Where a sky ray meets the cloud layer's shell, R + cloud height: `dir` stands in for the
+ * view direction in the flat layer's mapping (its xz over its y is the ground distance to the
+ * cloud over the layer's height, measured round the planet), and `fade` is 1 where the cloud
+ * shows, easing to 0 where the ray only grazes the shell and 0 where the planet is in the way.
+ * From under the layer the far crossing is seen from below; from over it the near one from above.
+ * Meaningful only while atmoOn.
+ */
+export function cloudShellNode(direction: N): { dir: N; fade: N } {
+  const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, cloud = atmoU.extra.x as N
+  const rc = R.add(h0), shell = R.add(cloud)
+  const mu = direction.y as N
+  const rs = rc.mul(length(direction.xz))
+  const disc = shell.sub(rs).mul(shell.add(rs))
+  const ground = mu.lessThan(0.0).and(R.sub(rs).mul(R.add(rs)).greaterThan(0.0))
+  const under = h0.lessThan(cloud)
+  const b = rc.mul(mu)
+  const root = sqrt(max(disc, 0.0))
+  const t = select(under, root.sub(b), b.negate().sub(root))
+  const seen = disc.greaterThan(0.0).and(t.greaterThan(0.0)).and(under.and(ground).not())
+  // The crossing's angle round the planet from the camera's own radius, as arc over sine:
+  // 1 overhead, by its series (the arc is under a quarter turn wherever the layer is in view).
+  const up = clamp(rc.add(mu.mul(t)).div(shell), -1.0, 1.0)
+  const s2 = float(1.0).sub(up.mul(up))
+  const arc = float(1.0).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(15 / 336))))))
+  const ground2 = direction.xz.mul(t.mul(arc)).mul(CLOUD_SHELL_DETAIL)
+  const grazing = abs(t.add(b)).div(shell)
+  return { dir: vec3(ground2.x, cloud, ground2.y), fade: select(seen, smoothstep(0.0, 0.16, grazing), 0.0) }
+}

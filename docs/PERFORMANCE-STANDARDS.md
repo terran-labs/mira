@@ -105,6 +105,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `water.seabedLife` | 0 | 0 | 0.45 | 0.75 | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
 | `post.clouds` | 0 | 0 | 0 | default | default | default |
+| `sky.atmoRaySteps` | 4 | 4 | 6 | 8 | 10 | 12 |
 | `post.ao` | 0 | 0 | 0 | 0 | default | default |
 | `post.contact` | 0 | 0 | 0 | 0 | default | default |
 | `post.bloom` | 0 | 0 | 0 | default | default | default |

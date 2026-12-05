@@ -155,6 +155,14 @@ export const waterShaftGain = defineParam({
 export const waterCausticDepth = defineParam({
   ...P, id: 'water.causticDepth', label: 'Depth for full beach caustics (m)', default: 2.2, min: 0.6, max: 12, step: 0.1,
 })
+/**
+ * A vehicle's headlights on the water's surface (headlightGlint.ts): the strength of the glints
+ * they raise on wave crests. They never light the surface as a patch (the owner, 4 December
+ * 2026, #277). 0 no trace of a lamp on the water, 1 a true mirror's glints.
+ */
+export const waterHeadlightGlint = defineParam({
+  ...P, id: 'water.headlightGlint', label: 'Headlight glints on water', default: 1, min: 0, max: 2, step: 0.05,
+})
 /** Stretched low-sun specular shimmer column on water surfaces (client quality-gated). */
 export const waterSunPath = defineParam({
   id: 'water.sunPath', label: 'Sun path glitter', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,

@@ -5,7 +5,8 @@
  *  - the half of a beam or pool beyond the surface sorts before the water and the near half after;
  *  - the two halves' weights split every fragment between them exactly once, on either side;
  *  - a submerged lamp's pool lies on the bed under transparent water (never opaque lava);
- *  - a submerged vehicle's mist cone reaches the seabed instead of collapsing at the water surface.
+ *  - a submerged vehicle's mist cone reaches the seabed instead of collapsing at the water surface;
+ *  - a beam from a lamp above the water ends at the surface, and its pool lies on the bed, never on the water.
  */
 import { describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
@@ -14,7 +15,7 @@ import type { Terrain } from '../../src/world/Terrain'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
 import { CONE_ORDER, CONE_ORDER_BEYOND_WATER, headlightCones } from '../../src/vehicles/effects/cones'
 import { headlightsEnabled } from '../../src/vehicles/effects/headlights'
-import { LAMP_POSES } from '../../src/vehicles/effects/lamps'
+import { LAMP_POSES, lampPitch } from '../../src/vehicles/effects/lamps'
 import { GroundPools, POOL_ORDER, POOL_ORDER_BEYOND_WATER } from '../../src/vehicles/effects/pools'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { qualityLevel } from '../../src/core/quality'
@@ -88,7 +89,7 @@ describe('lamps across the water surface', () => {
     }
   })
 
-  it('keeps a pool from a lamp above the water on the surface', () => {
+  it('lays a pool from a lamp above the water on the bed, never on the surface', () => {
     const pools = new GroundPools(2)
     const object = new T.Object3D()
     const pose = LAMP_POSES.buggy
@@ -105,14 +106,17 @@ describe('lamps across the water surface', () => {
         () => -0.5,
       )
       expect(pools.drawn).toBe(1)
-      expect(pools.mesh.geometry.attributes.position.getY(0)).toBeGreaterThan(-0.01)
-      expect(pools.mesh.geometry.attributes.poolBeneath.getX(0)).toBe(0)
+      // No lit patch on the water (the owner, 4 December 2026, #277): the light is on the bed,
+      // drawn before the water so the water tints and absorbs it.
+      expect(pools.mesh.geometry.attributes.position.getY(0)).toBeLessThan(-0.4)
+      expect(pools.mesh.geometry.attributes.poolBeneath.getX(0)).toBe(1)
     } finally {
       pools.dispose()
     }
   })
 
-  it('reaches the seabed with submerged cones even when real headlights are off', ({ onTestFinished }) => {
+  /** A buggy with its front lamps `lampHeight` metres above a 4 m deep sea, and its cone batch written once. */
+  function coneRig(lampHeight: number, onTestFinished: (fn: () => void) => void) {
     const prevLights = headlightsEnabled.value, prevCones = headlightCones.value, prevQuality = qualityLevel.value
     onTestFinished(() => {
       headlightsEnabled.value = prevLights
@@ -146,7 +150,7 @@ describe('lamps across the water surface', () => {
 
     const pose = LAMP_POSES.buggy
     const object = new T.Group()
-    object.position.set(0, bed + pose.restHeight - pose.y, 0)
+    object.position.set(0, water + lampHeight - pose.y, 0)
     object.updateMatrixWorld(true)
     scene.add(object)
     const vehicle = {
@@ -158,22 +162,39 @@ describe('lamps across the water surface', () => {
     } as unknown as Vehicle
 
     const detach = attachVehicleEffects(game, terrain, vehicle, { local: true })
-    try {
-      const world = systems[0] as unknown as { update(dt: number): void }
-      world.update(0)
-      const near = scene.getObjectByName('headlight-cones') as T.InstancedMesh
-      const far = scene.getObjectByName('headlight-cones-beyond-water') as T.InstancedMesh
-      expect(near).toBeTruthy()
-      expect(far).toBeTruthy()
-      expect(near.visible).toBe(true)
-      expect(far.visible).toBe(true)
-      far.onBeforeRender({} as never, scene, camera, far.geometry, far.material as T.Material, scene as never)
-      const m = new T.Matrix4()
-      far.getMatrixAt(0, m)
-      const length = Math.hypot(m.elements[8], m.elements[9], m.elements[10])
-      expect(length).toBeGreaterThan(1)
-    } finally {
-      detach()
-    }
+    onTestFinished(detach)
+    const world = systems[0] as unknown as { update(dt: number): void }
+    world.update(0)
+    const near = scene.getObjectByName('headlight-cones') as T.InstancedMesh
+    const far = scene.getObjectByName('headlight-cones-beyond-water') as T.InstancedMesh
+    far.onBeforeRender({} as never, scene, camera, far.geometry, far.material as T.Material, scene as never)
+    const m = new T.Matrix4()
+    far.getMatrixAt(0, m)
+    const lampWater = far.geometry.getAttribute('lampWater')
+    return { near, far, length: Math.hypot(m.elements[8], m.elements[9], m.elements[10]), wet: lampWater.getX(0), sea: lampWater.getY(0), pose }
+  }
+
+  it('reaches the seabed with submerged cones even when real headlights are off', ({ onTestFinished }) => {
+    // The lamp rests a buggy's height over the bed, 4 m down.
+    const rig = coneRig(-4 + LAMP_POSES.buggy.restHeight, onTestFinished)
+    expect(rig.near.visible).toBe(true)
+    expect(rig.far.visible).toBe(true)
+    expect(rig.length).toBeGreaterThan(1)
+    // A lamp under water: its beam is kept under the surface, where it lights the bed.
+    expect(rig.wet).toBe(1)
+    expect(rig.sea).toBe(1)
+  })
+
+  it('ends a beam from above the water at the surface, not in the deep under it', ({ onTestFinished }) => {
+    // The owner, 4 December 2026 (#277): a hovercraft's beam must not slice into deep water.
+    const height = 1
+    const rig = coneRig(height, onTestFinished)
+    // Along the axis, the surface is the lamp's height over its sine of pitch away; the bed is 5 m down.
+    const toSurface = height / Math.sin(lampPitch(rig.pose)), toBed = (height + 4) / Math.sin(lampPitch(rig.pose))
+    expect(rig.length).toBeCloseTo(toSurface, 1)
+    expect(rig.length).toBeLessThan(toBed / 2)
+    // A lamp in the air over the sea: the shader clips its beam to the air.
+    expect(rig.wet).toBe(0)
+    expect(rig.sea).toBe(1)
   })
 })

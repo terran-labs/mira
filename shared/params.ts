@@ -193,6 +193,13 @@ export const worldNameSeed = defineParam({
   default: 0, min: -999999, max: 999999999, step: 1,
 })
 
+export const jetRepulsors = defineParam<number>({ id: 'jet.repulsors', label: 'Hover repulsor presence', group: 'Jet', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 2, step: .05 })
+export const jetCatchDuration = defineParam<number>({ id: 'jet.catchDuration', label: 'Repulsor engagement (s)', group: 'Jet', scope: 'world', default: .45, min: .05, max: 1, step: .05 })
+
+export const jetPortReach = defineParam<number>({ id: 'jet.portReach', label: 'Repulsor reach under load', group: 'Jet', scope: 'client', default: 3.5, min: 0, max: 7, step: .05 })
+export const jetPortGlow = defineParam<number>({ id: 'jet.portGlow', label: 'Repulsor brightness under load', group: 'Jet', scope: 'client', default: 1.5, min: 0, max: 4, step: .05 })
+export const jetPortTravel = defineParam<number>({ id: 'jet.portTravel', label: 'Repulsor rings per second under load', group: 'Jet', scope: 'client', default: 2, min: 0, max: 6, step: .1 })
+
 export const MAX_WORLD_VEHICLES = 12
 export const MAX_WORLD_BOTS = MAX_WORLD_VEHICLES - 1
 // Whole turns per tile keep both copies of a terrain seam at the same solar hour.

@@ -131,7 +131,7 @@ export class GameJet {
    *   there, critically damped (jet.plumeEase, jet.vectorEase), so a change of throttle, stick or
    *   mode never snaps. Without it they are set at once.
    */
-  update(gear: number, throttle: number, controls?: THREE.Vector3, hover = gear >= .5, dt?: number, grounded = false, wash?: { pitch: number; rollYaw: number; lift: number }): void {
+  update(gear: number, throttle: number, controls?: THREE.Vector3, hover = gear >= .5, dt?: number, grounded = false, wash?: { pitch: number; rollYaw: number; lift: number }, repulsorLoad = 0): void {
     this.gear = gear; this.throttle = throttle
     if (hover) {
       this.controls.set(0, 0, 0)
@@ -145,7 +145,7 @@ export class GameJet {
     if (hover) {
       const steer = wash ? Math.min(1, Math.abs(wash.pitch) * .65 + Math.abs(wash.rollYaw) * .55) : 0
       const drive = grounded ? Math.max(throttle, steer) : Math.max(throttle, steer * .5)
-      this.plume.set(drive, true, dt, grounded)
+      this.plume.set(drive, true, dt, grounded, repulsorLoad)
       if ((grounded && drive <= .01) || !wash) this.plume.setPortPush(0, 0, 0, 0)
       else {
         const liftBias = THREE.MathUtils.clamp((wash.lift - .5) * 1.1, -.55, .7)

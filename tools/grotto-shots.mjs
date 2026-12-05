@@ -2,7 +2,7 @@
  * Mushroom grotto captures (#37): a grotto on each of three worlds, with the buggy beside it
  * for scale, by day, at dusk and at night. A capture for review, not a check.
  *
- *   tools/heavy.sh node tools/grotto-shots.mjs http://127.0.0.1:5631/ /tmp/out <treatment 1..3> [frames,stats,builds,drive,lod,approach] [--phone|--desktop] [--worlds=swamp,archipelago,alpine]
+ *   tools/heavy.sh node tools/grotto-shots.mjs http://127.0.0.1:5631/ /tmp/out <treatment 1..4> [frames,stats,builds,drive,lod,approach,variety] [--phone|--desktop] [--webgl] [--worlds=swamp,archipelago,alpine]
  *
  * `frames`: per world, a wide view by day, dusk and night and a close view under the caps at
  * night; 1440x900 and 390x844 by default. `stats` (first world, desktop): mushrooms and
@@ -10,8 +10,13 @@
  * `builds` (desktop): shader modules and pipelines built on entering the first world with
  * grottos off and with them on, and when dusk arrives with a grotto in view. Writes
  * report-<size>.json beside the PNGs. `drive` (desktop, elder grove): the buggy driven into the
- * tallest stem and under its cap, with what it did.
+ * tallest stem and under its cap, with what it did. `variety` (#283): the first four grottos
+ * of each world, each framed by day and at night, with a sheet of the four side by side, and
+ * what the GPU was asked to build on coming up to each (none is right). `--webgl` runs the
+ * page on WebGL 2 (`?webgl=1`), where the count is of programs and shaders; `--control` makes
+ * the same visits with the grottos never drawn, so what else is built on the way can be told apart.
  */
+import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 
@@ -38,19 +43,29 @@ const helpers = () => {
   }
   /** Count what the GPU is asked to build from now on. */
   window.countBuilds = () => {
-    const device = s.game.renderer.backend?.device
+    const device = s.game.renderer.backend?.device, gl = device ? null : s.game.renderer.backend?.gl
+    if (!window.gpuBuilt && gl) {
+      // WebGL 2: a program is its pipeline, a shader its module.
+      window.gpuBuilt = { modules: 0, pipelines: 0, counted: true, backend: 'webgl2' }
+      for (const [fn, key] of [['createShader', 'modules'], ['createProgram', 'pipelines']]) {
+        const original = gl[fn].bind(gl)
+        gl[fn] = (...args) => { window.gpuBuilt[key]++; return original(...args) }
+      }
+      return
+    }
     if (window.gpuBuilt || !device) { window.gpuBuilt ??= { modules: 0, pipelines: 0, counted: false }; return }
-    window.gpuBuilt = { modules: 0, pipelines: 0, counted: true }
+    window.gpuBuilt = { modules: 0, pipelines: 0, counted: true, backend: 'webgpu' }
     for (const [fn, key] of [['createShaderModule', 'modules'], ['createRenderPipeline', 'pipelines'], ['createRenderPipelineAsync', 'pipelines']]) {
       const original = device[fn].bind(device)
       device[fn] = (...args) => { window.gpuBuilt[key]++; return original(...args) }
     }
   }
-  /** The grotto with the most mushrooms, and the buggy parked beside it. `back` metres from it, `up` above its ground. */
-  window.frameGrotto = (back, up, lookUp) => {
+  /** The grotto with the most mushrooms (or the `index`th), and the buggy parked beside it. `back` metres from it, `up` above its ground. */
+  window.frameGrotto = (back, up, lookUp, index) => {
     const t = s.terrain, sites = t.grottos?.layout?.() ?? []
     if (!sites.length) return null
-    const site = [...sites].sort((a, b) => b.plants.length - a.plants.length)[0]
+    const site = index === undefined ? [...sites].sort((a, b) => b.plants.length - a.plants.length)[0] : sites[index]
+    if (!site) return null
     const y = t.heightAt(site.x, site.z)
     // From the side the ground is lowest between, so no rise hides the stand.
     let best = null
@@ -67,7 +82,7 @@ const helpers = () => {
     s.player.teleport(new V(bx, t.heightAt(bx, bz) + 1, bz), a + 1.2)
     s.game.input.external.brakes = true
     const tallest = Math.max(...site.plants.map(p => p.scale)) * 3
-    return { sites: sites.length, plants: site.plants.length, tallest: +tallest.toFixed(1), at: [site.x, y, site.z].map(n => +n.toFixed(1)) }
+    return { sites: sites.length, plants: site.plants.length, style: site.style, species: site.species, tallest: +tallest.toFixed(1), at: [site.x, y, site.z].map(n => +n.toFixed(1)) }
   }
   window.grottoStats = () => {
     const g = s.terrain.grottos, m = s.game.performance
@@ -89,7 +104,8 @@ try {
       await page.routeWebSocket(/\/ws/, socket => socket.close())
       // A real entry: the grottos are part of the world the link names, so they are planted and
       // warmed with everything else before the veil lifts, as a player's would be.
-      await page.goto(grottos ? `${base}?autoplay=1&vehicle=buggy&world=${world}.1~world.grottos=${grottos}&gfx=4` : `${base}?autoplay=1&vehicle=buggy&planet=${world}&seed=1&gfx=4`)
+      const webgl = flags.includes('--webgl') ? '&webgl=1' : ''
+      await page.goto(grottos ? `${base}?autoplay=1&vehicle=buggy&world=${world}.1~world.grottos=${grottos}&gfx=4${webgl}` : `${base}?autoplay=1&vehicle=buggy&planet=${world}&seed=1&gfx=4${webgl}`)
       await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
       await page.evaluate(helpers)
       await page.evaluate(() => {
@@ -129,6 +145,63 @@ try {
       }
       report[world] = { info, shots, errors: errors.slice(0, 8) }
       console.log(`frames ${size} ${world} ${JSON.stringify(info)} frames=${shots.length} errors=${errors.length}`)
+      for (const e of errors.slice(0, 8)) console.log(`  ${e.slice(0, 300)}`)
+      await page.close()
+    }
+
+    if (wants.includes('variety')) for (const world of worlds) {
+      const backend = flags.includes('--webgl') ? 'webgl2' : 'webgpu'
+      const { page, errors } = await open(world, treatment)
+      // The control: the same visits with the grottos planted but never drawn, to see what else is built on the way.
+      const control = flags.includes('--control')
+      if (control) await page.evaluate(() => { const g = window.mira.game.scene.getObjectByName('grottos'); g.parent.remove(g) })
+      const built = () => page.evaluate(() => ({ ...window.gpuBuilt }))
+      const less = (a, b) => ({ modules: a.modules - b.modules, pipelines: a.pipelines - b.pipelines })
+      const rows = [], sheets = []
+      let mark = await built()
+      const counted = mark.counted, countedBackend = mark.backend
+      for (const [light, h] of [['day', 13], ['night', 23]]) {
+        if (light !== 'day') {
+          // The hour turns with a grotto in view; what that builds is reported apart from the approaches.
+          await hour(page, h)
+          const now = await built()
+          rows.push({ step: `turning to ${light}`, built: less(now, mark) })
+          console.log(`variety ${size} ${backend} ${world} turning to ${light} built ${JSON.stringify(less(now, mark))}`)
+          mark = now
+        }
+        const shots = []
+        for (let index = 0; index < 4; index++) {
+          // Coming up to it: from where it is a few light shapes, to the wide view, to under its caps,
+          // so every level of detail of every shape it has is drawn on the way.
+          let info = null
+          for (const [back, up, lookUp] of [[160, 9, 3], [60, 7, 3], [7, 1.3, 4.5], [24, 5.5, 3]]) {
+            info = await page.evaluate(([back, up, lookUp, index]) => window.frameGrotto(back, up, lookUp, index), [back, up, lookUp, index])
+            if (!info) break
+            await ticks(page, 90)
+          }
+          if (!info) break
+          await ticks(page, 150)
+          const path = `${out}/${world}-${size}-${backend}-${light}-site${index + 1}.png`
+          if (!control) { await page.screenshot({ path }); shots.push(path) }
+          const now = await built()
+          rows.push({ step: `${light} site ${index + 1}`, style: info.style, species: info.species, plants: info.plants, frame: path, built: less(now, mark) })
+          console.log(`variety${control ? ' control' : ''} ${size} ${backend} ${world} ${light} site ${index + 1} formation=${info.style} species=${info.species} plants=${info.plants} built ${JSON.stringify(less(now, mark))}`)
+          mark = now
+        }
+        // The four side by side, each at half size.
+        if (shots.length) {
+          const sheet = await browser.newPage({ viewport: phone ? { width: 780, height: 1688 } : { width: 1440, height: 900 }, deviceScaleFactor: 1 })
+          const images = await Promise.all(shots.map(async p => `data:image/png;base64,${(await readFile(p)).toString('base64')}`))
+          await sheet.setContent(`<body style="margin:0;background:#000;display:grid;grid-template-columns:1fr 1fr;width:100vw;height:100vh">${images.map(src => `<img src="${src}" style="width:100%;height:100%;object-fit:cover;display:block">`).join('')}</body>`)
+          await sheet.waitForFunction(() => [...document.images].every(i => i.complete), null, { timeout: 30000 })
+          const path = `${out}/${world}-${size}-${backend}-${light}-sheet.png`
+          await sheet.screenshot({ path })
+          await sheet.close()
+          sheets.push(path)
+        }
+      }
+      report[`variety-${world}${control ? '-control' : ''}`] = { backend: countedBackend ?? backend, counted, rows, sheets, errors: errors.slice(0, 8) }
+      console.log(`variety ${size} ${backend} ${world} counted=${counted} sheets=${JSON.stringify(sheets)} errors=${errors.length}`)
       for (const e of errors.slice(0, 8)) console.log(`  ${e.slice(0, 300)}`)
       await page.close()
     }
@@ -255,15 +328,18 @@ try {
       const { page, errors } = await open(worlds[0], treatment)
       const plan = await page.evaluate((treatment) => {
         const s = window.mira, t = s.terrain
-        const BUILD = [[1.6, 0.3], [0.8, 0.2], [2.25, 0.42]][treatment - 1], SOLID = 1.4
-        const site = [...t.grottos.layout()].sort((a, b) => b.plants.length - a.plants.length)[0]
+        const SOLID = 1.4
+        // An elder grove where the formations are mixed; otherwise the biggest of the one formation.
+        const all = [...t.grottos.layout()].sort((a, b) => b.plants.length - a.plants.length)
+        const site = (treatment === 1 ? all.find(g => g.style === 0) : null) ?? all[0]
+        const BUILD = [[1.6, 0.3], [0.8, 0.2], [2.25, 0.42]][site.style]
         const tall = site.plants.reduce((a, b) => (b.scale > a.scale ? b : a))
         const solid = site.plants.filter(p => p.scale >= SOLID)
         // A ring is driven across its middle; a grove or a stand past its tallest, under the cap.
-        const aim = treatment === 2 ? { x: site.x, z: site.z } : { x: tall.x, z: tall.z }
+        const aim = site.style === 1 ? { x: site.x, z: site.z } : { x: tall.x, z: tall.z }
         const capR = BUILD[0] * tall.scale
         const lines = []
-        for (let i = 0; i < 24; i++) for (const aside of treatment === 2 ? [0] : [0.45, -0.45, 0.6, -0.6]) {
+        for (let i = 0; i < 24; i++) for (const aside of site.style === 1 ? [0] : [0.45, -0.45, 0.6, -0.6]) {
           const a = i / 24 * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a), off = aside * capR
           const ox = aim.x - dz * off, oz = aim.z + dx * off
           // How near the line passes each solid stem's edge, less the buggy's half width.
@@ -348,7 +424,7 @@ try {
       }
       report.builds = rows
     }
-    await writeFile(`${out}/report-${size}.json`, JSON.stringify(report, null, 1))
+    await writeFile(`${out}/report-${size}${flags.includes('--webgl') ? '-webgl2' : ''}${flags.includes('--control') ? '-control' : ''}.json`, JSON.stringify(report, null, 1))
   }
 } finally {
   await browser.close()

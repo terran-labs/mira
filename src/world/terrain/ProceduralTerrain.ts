@@ -10,6 +10,7 @@ import { longFrames } from '../../core/longFrames'
 import { recordInitialTerrainGeneration } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
+import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { SpawnPoint, Terrain, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
@@ -158,7 +159,7 @@ export class ProceduralTerrain implements Terrain {
       prepareWorldDraw: () => this.syncSceneCurve(),
       // Before each physics step, and before the vehicles' own steps: carry things across
       // the seam and keep the ground under them.
-      fixedUpdate: () => { this.keepSeam(); this.syncIce() },
+      fixedUpdate: dt => { this.keepSeam(dt); this.syncIce() },
       // Until something calls afterCamera() itself, do the camera-dependent work here.
       update: () => { if (!this.cameraLed) this.followCamera() },
     }, 'Terrain and collider')
@@ -296,7 +297,7 @@ export class ProceduralTerrain implements Terrain {
    *  3. The collider is a window of ground centred near the player (the tile plus a margin),
    *     rebuilt when the player has moved about 100 m, so those others have ground too.
    */
-  private keepSeam(): void {
+  private keepSeam(dt: number): void {
     const f = this.seam
     const size = this.data.size
     if (!f) return
@@ -314,7 +315,7 @@ export class ProceduralTerrain implements Terrain {
     const px = p.x + dx
     const pz = p.z + dz
     const pv = f.player.body.linvel()
-    this.seabed.setVehicle(wrapCoord(px, size), p.y, wrapCoord(pz, size), Math.hypot(pv.x, pv.y, pv.z))
+    this.seabed.setVehicle(wrapCoord(px, size), p.y, wrapCoord(pz, size), Math.hypot(pv.x, pv.y, pv.z), pv.x, pv.z)
     for (const v of f.others()) {
       if (v === f.player || !v.body.isValid()) continue
       const t = v.body.translation()
@@ -331,6 +332,11 @@ export class ProceduralTerrain implements Terrain {
     this.caves.syncColliders(px, pz)
     this.arches.syncColliders(px, pz)
     this.grottos.syncColliders(px, pz)
+    if (scenerySpringPhysics.value > 0) {
+      this.grottos.interact(f.player.body, dt)
+      this.seabed.interact(f.player.body, dt)
+      this.benthic.interact(f.player.body, dt)
+    }
   }
 
   /** The frozen sea's slab, when the sea is frozen; see seaIce.ts. */

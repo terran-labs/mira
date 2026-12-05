@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
 import { abs, atan, attribute, clamp, cos, dot, float, floor, fract, mix, normalView, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { defineParam } from '../../../shared/params'
+import { defineParam, jetPortReach, jetPortGlow, jetPortTravel } from '../../../shared/params'
 import { hotExposureNode } from '../skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { loft } from './shapes'
@@ -219,7 +219,8 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const sub: N = mix(dot(subRear.xyz, sideHot), dot(subPort, portHot), port)
   // Rear cones: the shock diamonds, standing, sharpness 6, a filled flame. Ports: their own bands.
   const DIAMONDS: N = mix(look2.x, look3.x, port), PINCH: N = look2.y.mul(rear)
-  const drift: N = time.mul(look3.y).mul(port), sharp: N = mix(float(6), look3.w, port), solid: N = mix(float(1), look3.z, port)
+  const phase: N = uniform(0).onObjectUpdate(({ object }) => object?.userData.repulsorPhase ?? 0)
+  const drift: N = time.mul(look3.y).add(phase).mul(port), sharp: N = mix(float(6), look3.w, port), solid: N = mix(float(1), look3.z, port)
   // Colours from the hue, in the shader so the hue is a uniform: HSL to RGB.
   const hsl = (dh: number, sat: number, light: number): N => {
     const rgb: N = clamp(abs(fract(look.x.add(dh / 360).add(vec3(0, 2 / 3, 1 / 3))).mul(6).sub(3)).sub(1), 0, 1)
@@ -520,7 +521,7 @@ export class JetPlume implements ThrusterOutletSource {
    * A visible idle glow at rest, a strong cone under lift or thrust, a flare near full throttle.
    * Every cone grows in width and height with throttle as well as in length (jet.plumeWidthIdle).
    */
-  set(throttle: number, hover: boolean, dt?: number, grounded = false): void {
+  set(throttle: number, hover: boolean, dt?: number, grounded = false, repulsorLoad = 0): void {
     this.setLook()
     const t = Math.min(1, Math.max(0, throttle)), flare = Math.max(0, (t - .85) / .15)
     const length = .3 + .7 * t + .3 * flare, strength = .35 + 1.1 * t + .6 * flare
@@ -529,16 +530,27 @@ export class JetPlume implements ThrusterOutletSource {
     // in flight the belly ports are shut.
     const tgt = this.targetScratch
     if (hover) {
-      const off = grounded && t <= .01
-      tgt[0] = 0; tgt[1] = 0; tgt[2] = off ? 0 : length; tgt[3] = off ? 0 : strength; tgt[4] = idle; tgt[5] = width
+      const off = grounded && t <= .01 && repulsorLoad === 0
+      tgt[0] = 0; tgt[1] = 0; tgt[2] = off ? 0 : length + repulsorLoad * jetPortReach.value; tgt[3] = off ? 0 : strength + repulsorLoad * jetPortGlow.value; tgt[4] = idle; tgt[5] = width + Math.min(1, repulsorLoad) * .55
     } else { tgt[0] = length; tgt[1] = strength; tgt[2] = .3; tgt[3] = 0; tgt[4] = width; tgt[5] = idle }
     const time = dt === undefined || !this.easedOnce ? 0 : jetPlumeEase.value
     this.easedOnce = true
     const step = Math.max(0, Math.min(dt ?? 0, .1))
+    if (repulsorLoad > 0) {
+      const fullness = Math.min(1, repulsorLoad)
+      this.ports.z += .18 * fullness
+      this.ports.w /= 1 + 2 * fullness
+      this.portFade.x /= 1 + 1.5 * fullness
+    }
+    const phase = this.mesh.userData.repulsorPhase ?? 0
+    this.mesh.userData.repulsorPhase = hover && repulsorLoad > 0 ? (phase + step * repulsorLoad * jetPortTravel.value) % 1 : 0
     const v = this.easedScratch
-    for (let i = 0; i < 6; i++) v[i] = criticalEase(this.eased[i], tgt[i], time, step)
+    for (let i = 0; i < 6; i++) {
+      const lightingPort = repulsorLoad > 0 && (i === 2 || i === 3) && tgt[i] > this.eased[i].x
+      v[i] = criticalEase(this.eased[i], tgt[i], lightingPort ? time * .2 : time, step)
+    }
     this.state.set(Math.max(0, v[0]), Math.max(0, v[1]), Math.max(0, v[2]), Math.max(0, v[3]))
-    this.widths.set(Math.min(1, Math.max(.05, v[4])), Math.min(1, Math.max(.05, v[5])), jetNacelleScale.value, jetNacelleVector.value)
+    this.widths.set(Math.min(1, Math.max(.05, v[4])), Math.min(1.55, Math.max(.05, v[5])), jetNacelleScale.value, jetNacelleVector.value)
   }
 
   private sampleWaterPoint(water: PlumeWater | undefined, m: THREE.Matrix4, step: number, x: number, y: number, z: number, i: number): number {

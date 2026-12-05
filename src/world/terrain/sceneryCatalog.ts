@@ -1,16 +1,16 @@
 import { REEF_KIND } from './reefShapes'
 
-type Part =
+export type SceneryPart =
   | { tier: 'solid'; minimumScale: number }
   | { tier: 'resistant'; drag: number; lateralPush: number; verticalPush: number }
   | { tier: 'springy'; stiffness: number; damping: number; maxBendRadians: number; massScaleExponent: number; restoreScaleExponent: number }
   | { tier: 'passThrough' }
 
-const solid = (minimumScale = 0): Part => ({ tier: 'solid', minimumScale })
-const brush: Part = { tier: 'resistant', drag: 0.5, lateralPush: 0.35, verticalPush: 0.15 }
-const soft: Part = { tier: 'passThrough' }
-const stem: Part = { tier: 'springy', stiffness: 12, damping: 3, maxBendRadians: 0.6, massScaleExponent: 3, restoreScaleExponent: 2 }
-const feature = (radius: number, clearance: number, parts: Record<string, Part>) => ({ radius, clearance, parts })
+const solid = (minimumScale = 0): SceneryPart => ({ tier: 'solid', minimumScale })
+const brush: SceneryPart = { tier: 'resistant', drag: 0.5, lateralPush: 0.35, verticalPush: 0.15 }
+const soft: SceneryPart = { tier: 'passThrough' }
+const stem: SceneryPart = { tier: 'springy', stiffness: 12, damping: 3, maxBendRadians: 0.6, massScaleExponent: 3, restoreScaleExponent: 2 }
+const feature = (radius: number, clearance: number, parts: Record<string, SceneryPart>) => ({ radius, clearance, parts })
 const trunk = (height: number, radius: number, tip: number, lean: number) =>
   ({ height, radius, tip, lean })
 

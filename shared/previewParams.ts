@@ -1,6 +1,21 @@
 /** Runtime preview settings shared by the game and the room, without renderer dependencies. */
 import { defineParam } from './params'
 
+export const lobbyCelestial = defineParam<number>({
+  id: 'sky.lobbyCelestial', label: 'Show celestial bodies from the lobby solar system',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+/**
+ * The sky as the planet's own shell of air (src/world/sky/planetaryAtmo.ts, issue #284): a sky
+ * from the ground, a glowing rim round the planet from high up, space above it. 0 is the
+ * flat-world sky, clouds and fog as shipped.
+ */
+export const skyPlanetaryAtmo = defineParam<number>({
+  id: 'sky.planetaryAtmo', label: 'Planetary atmosphere (curved sky, clouds and haze)',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const skyAuroraStyle = defineParam<number>({
   id: 'sky.auroraStyle', label: 'Aurora look: 0 curtains, 1 low arc, 2 tall curtains, 3 glow',
   group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
@@ -28,8 +43,22 @@ export const macroShapes = defineParam<number>({
 })
 
 export const worldGrottos = defineParam<number>({
-  id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 elder grove, 2 fairy ring, 3 table stand',
-  group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+  id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 mixed formations and species, 2 fairy rings, 3 table stands, 4 elder groves',
+  group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 4, step: 1,
+})
+
+export const scenerySpringPhysics = defineParam<number>({
+  id: 'world.scenerySpringPhysics', label: 'Spring stems and resistant underwater brush',
+  group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const sceneryStemStrength = defineParam<number>({
+  id: 'world.sceneryStemStrength', label: 'Mushroom stem pushback', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+export const sceneryBrushStrength = defineParam<number>({
+  id: 'world.sceneryBrushStrength', label: 'Coral and kelp resistance', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 2, step: 0.05,
 })
 
 export const waterKelpMorph = defineParam<number>({

@@ -36,6 +36,16 @@ export const skyStarTwinkle = defineParam({ id: 'sky.starTwinkle', label: 'Star 
 export const skyStarSize = defineParam({ id: 'sky.starSize', label: 'Star size (px)', group: 'Sky', scope: w, default: 1.8, min: 1, max: 4, step: 0.05 })
 export const skyAurora = defineParam({ id: 'sky.aurora', label: 'Aurora curtains', group: 'Sky', scope: w, default: 0.75, min: 0, max: 2, step: 0.05 })
 export const skyMeteors = defineParam({ id: 'sky.meteors', label: 'Falling stars', group: 'Sky', scope: w, default: 1, min: 0, max: 2, step: 0.05 })
+/**
+ * The planetary atmosphere (sky.planetaryAtmo, planetaryAtmo.ts). Height is where the air
+ * ends above the ground, metres: a sixth of it is the height over which the air thins to a
+ * third. Density scales the air's optical depth: 1 is the depth straight up that the
+ * flat-world sky has, and more deepens the day sky and reddens a low sun.
+ */
+export const skyAtmoHeight = defineParam({ id: 'sky.atmoHeight', label: 'Atmosphere height (m)', group: 'Sky', scope: w, default: 720, min: 200, max: 3000, step: 10 })
+export const skyAtmoDensity = defineParam({ id: 'sky.atmoDensity', label: 'Atmosphere density', group: 'Sky', scope: w, default: 1, min: 0.25, max: 6, step: 0.05 })
+/** Steps each sky pixel takes through the air. Set per quality level (src/core/quality.ts). */
+export const skyAtmoRaySteps = defineParam({ id: 'sky.atmoRaySteps', label: 'Atmosphere ray steps', group: 'Graphics', scope: 'client', default: 8, min: 2, max: 12, step: 1 })
 
 // Sun ----------------------------------------------------------------------------------
 /**

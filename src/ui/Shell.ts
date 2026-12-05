@@ -1257,15 +1257,16 @@ export class Shell implements System {
    */
   deferEntry?: (enter: () => void) => boolean
 
-  play(descend = false, automatic = false, capturedTime?: number): void {
+  play(descend = false, automatic = false, capturedTime?: number, galaxyId = currentPlanet().id): void {
     this.stopAttract()
     if (this.started) { this.closeMenu(); return }
-    if (this.deferEntry?.(() => this.play(descend, automatic, capturedTime))) return
+    if (this.deferEntry?.(() => this.play(descend, automatic, capturedTime, galaxyId))) return
     recordStartupPlayRequest()
     if (!automatic) this.requestEntryCursor()
     const timeOfDay = automatic || this.invited ? undefined : (capturedTime ?? this.lobbySolarHour(currentPlanet().id))
     this.unlockAudio(); this.begin()
     if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { this.onPlay?.({ timeOfDay }); void this.descent(currentPlanet().id); return }
+    this.galaxy?.setSurfaceWorld(galaxyId)
     this.onPlay?.({ timeOfDay }); void this.enterWithoutFlight()
   }
   /** Audio may only start inside a tap or a key press: call this from one. */
@@ -1321,12 +1322,13 @@ export class Shell implements System {
     const changed = id !== currentPlanet().id
     const timeOfDay = capturedTimeOfDay ?? (this.invited && !this.started ? undefined : this.lobbySolarHour(galaxyId))
     if (this.started) {
+      this.galaxy?.setSurfaceWorld(galaxyId)
       if (changed) void this.enterWithoutFlight(() => { if (!this.onSwitchPublicWorld?.(id, timeOfDay)) this.applyGalaxyWorld(galaxyId, timeOfDay) })
       else this.closeMenu()
     } else {
       if (changed) this.applyGalaxyWorld(galaxyId, timeOfDay)
       if (timeOfDay !== undefined && !changed) this.applyGalaxyTime(timeOfDay)
-      this.play(false, false, timeOfDay)
+      this.play(false, false, timeOfDay, galaxyId)
     }
   }
   /** True from a drop's tap until the player is on the ground. */

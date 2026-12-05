@@ -23,9 +23,15 @@ import {
 } from './sky/skyMath'
 import * as P from './sky/skyParams'
 import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver } from './sky/dayCycle'
+import { surfaceSky } from './sky/ephemeris'
+import { currentPlanet } from './planets'
+import { lobbyCelestial, skyPlanetaryAtmo } from '../../shared/previewParams'
+import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, planetarySkyRadiance, updateAtmoState } from './sky/planetaryAtmo'
+import { writeAtmoLut } from './sky/atmoNodes'
+import { postCloudBase, postCloudDepth } from '../fx/post/params'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
-import { AERIAL_HEIGHT, aerialDensityNow, fogRay, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
+import { aerialDensityNow, aerialHeightNow, fogRay, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
 import { horizonHaze } from './weather/haze'
 import { curveFactor } from './curve'
 import { advanceCloudDrift } from './weather/clouds'
@@ -148,6 +154,10 @@ const MOON_TINT: RGB = [0.55, 0.65, 1.0]
 const FOG_MAX = 8
 /** The sunward fog's cap with the sun on the horizon, and the glow's share of eye adaptation. */
 const SUNWARD_ADAPT = 0.1
+/** The height the planetary atmosphere's ground sky is sampled from for the fog's colours, metres. */
+const ATMO_GROUND_EYE = 2
+/** The most the stars are brightened above the air by day, to show as they do on a night's exposure. */
+const STAR_DAY_BOOST = 10
 /** Share of horizon radiance in the diffuse sky fill at low sun. */
 const LOW_SUN_FILL = 0.45
 /** How tightly the sunward fog glow hugs the sun's bearing: broad by day, as narrow as the sky's glow at a low sun. */
@@ -300,6 +310,13 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const avgSky: RGB = [0, 0, 0]
   let adapted = Number.NaN
   const hc = horizonColors(sun, P.currentSkyParams())
+  /** The planetary atmosphere's own horizon, for the fog and haze as the camera leaves the ground. */
+  const hcAtmo = horizonColors(sun, P.currentSkyParams())
+  // The planetary atmosphere (sky.planetaryAtmo): its table and per sky numbers, kept current
+  // below, and its sky as seen from the ground, for the fog's colours once the camera has climbed.
+  const atmo = createAtmoState()
+  let atmoTable = 0
+  const groundSky: typeof skyRadiance = (dir, sunDir, p, out) => planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out)
   let reflectionElapsed = 0
   const prepareReflections = () => {
     const elapsed = reflectionElapsed
@@ -355,9 +372,51 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const camera = game.camera.position
     solarCoordinates(camera.x, camera.z, _terrain.size, P.sunSpatialScale.value, P.sunTilt.value, surfaceObserver)
     hour = wrapHour(currentHour(now) + surfaceObserver.longitude * 12 / Math.PI)
-    sunDirectionAt(hour, surfaceObserver.latitude * 180 / Math.PI, P.sunAzimuth.value, sun, currentDeclination(now))
-    sunDirection.set(sun[0], sun[1], sun[2])
+    const celestial = lobbyCelestial.value > 0
+    sky.celestialEnabled.value = Number(celestial)
+    let brightest = 0
+    let moonDirection: typeof sun | undefined
+    if (celestial) {
+      const bodies = surfaceSky(currentPlanet().id, now, hour, surfaceObserver.latitude * 180 / Math.PI, P.sunAzimuth.value, sun)
+      for (const [i, slot] of sky.bodies.entries()) {
+        const body = bodies[i]
+        if (!body) { slot.disk.value.w = 0; slot.color.value.setScalar(0); continue }
+        slot.disk.value.set(...body.direction, Math.sin(body.radius))
+        slot.light.value.set(...body.light)
+        slot.color.value.set((body.color >> 16 & 255) / 255, (body.color >> 8 & 255) / 255, (body.color & 255) / 255, Number(body.parent))
+        const strength = Math.min(1, body.orbitalRadius ** 2 * 25) * body.phase * smoothstep(0, 0.18, body.direction[1])
+        if (strength > brightest) { brightest = strength; moonDirection = body.direction }
+      }
+    } else {
+      sunDirectionAt(hour, surfaceObserver.latitude * 180 / Math.PI, P.sunAzimuth.value, sun, currentDeclination(now))
+    }
+    sunDirection.set(...sun)
+    sky.moonDirection.value.set(...(moonDirection ?? [0, 1, 0] as const))
+    sky.moonStrength.value = celestial ? brightest : 1
     const sp = P.currentSkyParams()
+
+    // The planet's shell of air. Off, `atmoLive.on` is 0 and nothing else of it is read.
+    const planetary = skyPlanetaryAtmo.value > 0
+    atmoLive.on = planetary ? 1 : 0
+    if (planetary) {
+      updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value)
+      if (atmo.lut.ratio !== atmoTable) { atmoTable = atmo.lut.ratio; writeAtmoLut(atmo.lut) }
+      const altitude = Math.max(game.camera.position.y, ATMO_MIN_ALTITUDE)
+      atmoLive.radius = atmo.shape.radius
+      atmoLive.height = atmo.shape.height
+      atmoLive.altitude = altitude
+      atmoLive.steps = atmo.steps
+      // The sun's strength is one number for the whole sky; the disc keeps Preetham's own units.
+      const sunlight = atmoSunlight(sun[1], atmo.shape, altitude)
+      atmoLive.sunScale = atmo.sunScale * Math.pow(sunlight, ATMO_POWER)
+      atmoLive.discE = atmoDiscE(sun[1], atmo.shape, altitude)
+      atmoLive.planetAir = atmo.air
+      atmoLive.limb = limbSine(atmo.shape.radius, altitude)
+      atmoLive.air = airAt(altitude, atmo.shape) * atmo.air
+      // The sky layer sits in the middle of the volumetric layer's slab, so the two agree.
+      atmoLive.cloudHeight = postCloudBase.value * (0.5 + P.cloudElevation.value) + postCloudDepth.value * 0.5
+      for (let i = 0; i < 3; i++) { atmoLive.tauR[i] = atmo.tauR[i]; atmoLive.tauM[i] = atmo.tauM[i] }
+    }
 
     // Sky uniforms: the per sky terms the shader used to compute per vertex.
     betaR(sp, rgb)
@@ -425,18 +484,23 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       sunColor.setRGB(rgb[0] * k, rgb[1] * k, rgb[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
     } else {
-      const k = moon * P.sunMoonIntensity.value
+      if (moonDirection) lightDirection.set(...moonDirection)
+      else if (celestial) lightDirection.set(0, 1, 0)
+      const k = moon * P.sunMoonIntensity.value * (celestial ? brightest : 1)
       sunColor.setRGB(MOON_TINT[0] * k, MOON_TINT[1] * k, MOON_TINT[2] * k, THREE.LinearSRGBColorSpace)
-      light.position.copy(sunDirection).multiplyScalar(-500)
+      light.position.copy(lightDirection).multiplyScalar(500)
     }
     light.color.copy(sunColor)
     light.intensity = 1
     light.target.position.set(0, 0, 0)
 
     // Ambient and fog from the sky's own colours.
+    // The sun's light, the sky's light and the exposure keep the flat-world sky's numbers with
+    // the planetary atmosphere on: it changes what the sky and the far air look like, not how
+    // the ground is lit.
     horizonColors(sun, sp, hc)
     const amb = Math.PI * P.sunAmbient.value
-    const moonAmb = moon * P.sunMoonIntensity.value * 0.04
+    const moonAmb = moon * P.sunMoonIntensity.value * 0.04 * (celestial ? 0.08 + 0.92 * brightest : 1)
     const z = sanitizeRGB(hc.zenith, 50)
     const m = sanitizeRGB(hc.mean, 50)
     // Low sun fill: the sky light takes some of the horizon's glow (see LOW_SUN_FILL).
@@ -467,9 +531,26 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const target = Math.log(autoExposure(luminance(avgSky), P.skyAutoExposure.value))
     adapted = Number.isNaN(adapted) ? target : adapted + (target - adapted) * Math.min(1, dt * 2)
     game.renderer.toneMappingExposure = P.skyExposure.value * Math.exp(adapted)
+    if (planetary) {
+      // Above the air the sky is dark by day and the stars are out, raised to what a night's
+      // exposure shows of them: the exposure stays the sunlit ground's.
+      const nightSky = diffuseSkyLevel(-1, sp) * luminance(nightTint(sp, tint))
+      const boost = Math.min(STAR_DAY_BOOST, Math.max(1, autoExposure(nightSky, P.skyAutoExposure.value) / Math.exp(adapted)))
+      atmoLive.starGain = P.skyStars.value * (1 - atmoLive.air) * boost
+      // The planet behind the terrain: the horizon's light off dull ground, as the hemisphere light's ground has it.
+      for (let i = 0; i < 3; i++) atmoLive.ground[i] = m[i] * 0.5
+    }
 
     // Scaled, not clamped per channel: a clamp kept one bright channel at the cap and let the
     // others through, so the fog took a different hue from the sky above it.
+    // The fog's colours. On the ground they are the flat-world horizon's, so land fades into
+    // the haze it always has; as the camera climbs out of the air they become the planetary
+    // sky's own, so the planet's edge melts into the rim of air drawn round it.
+    const leftAir = planetary ? 1 - atmoLive.air : 0
+    if (leftAir > 0) {
+      horizonColors(sun, sp, hcAtmo, groundSky)
+      for (const key of ['toward', 'away', 'side'] as const) for (let i = 0; i < 3; i++) hc[key][i] += (hcAtmo[key][i] - hc[key][i]) * leftAir
+    }
     const t = capRGB(sanitizeRGB(hc.toward, 1e3), FOG_MAX)
     fogState.lobe = FOG_LOBE_DAY + (FOG_LOBE_LOW_SUN - FOG_LOBE_DAY) * low
     const a = capRGB(sanitizeRGB(hc.away, 1e3), FOG_MAX)
@@ -485,14 +566,20 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const hz = sky.haze, h = hazeNow(skyHazeState), air = Math.max(0, atmosphereValue()), aer = aerialDensityNow()
     const bearing = fogState.sunXZ
     const horizontal = Math.sqrt(1 - 0.35 ** 2)
-    const mid = capRGB(sanitizeRGB(skyRadiance([-bearing.y * horizontal, 0.35, bearing.x * horizontal], sun, sp), 1e3), FOG_MAX)
+    const midDir: Vec3 = [-bearing.y * horizontal, 0.35, bearing.x * horizontal]
+    const mid = capRGB(sanitizeRGB(skyRadiance(midDir, sun, sp), 1e3), FOG_MAX)
+    if (leftAir > 0) {
+      const midAtmo = capRGB(sanitizeRGB(groundSky(midDir, sun, sp, rgb), 1e3), FOG_MAX)
+      for (let i = 0; i < 3; i++) mid[i] += (midAtmo[i] - mid[i]) * leftAir
+    }
     hz.mid.value.set(...mid)
     hz.strength.value = (h.density > 0 || fogState.density * air > 0 || aer > 0) ? horizonHaze.value : 0
     hz.density.value = h.density
     hz.height.value = h.height
     hz.aerialDensity.value = aer
-    hz.aerialHeight.value = AERIAL_HEIGHT
-    hz.uniformDensity.value = fogState.density * air
+    hz.aerialHeight.value = aerialHeightNow()
+    // The uniform fog thins with the air too, as it does on the land (fog.ts).
+    hz.uniformDensity.value = fogState.density * air * (planetary ? airAt(game.camera.position.y, atmo.shape) : 1)
     hz.camAbove.value = Math.max(0, game.camera.position.y - h.sea)
     hz.invR.value = curveFactor()
     ;(hz.toward.value as THREE.Vector3).copy(fogState.toward)
@@ -554,6 +641,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       unlisten()
       unbindDay()
       reflections.dispose()
+      atmoLive.on = 0
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()
       light.dispose()
