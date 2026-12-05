@@ -38,7 +38,7 @@ import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, unit }
 import { lavaSurfaceAt } from './lava'
 import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
-import { phash2, pperlin } from './noise'
+import { hash2, phash2, pperlin } from './noise'
 import { distanceToPolyline } from './raster'
 import { archPierPositions } from './archLayout'
 import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
@@ -987,12 +987,21 @@ const INV_CLUMP = 1 / CLUMP
 export function clumpAt(g: Ground, x: number, z: number, period: number, seed: number): void {
   const fx = x * INV_CLUMP, fz = z * INV_CLUMP
   const ix = Math.floor(fx), iz = Math.floor(fz)
+  // Pre-wrap the 3x3 lattice indices once (2 modulos instead of 18) and call hash2 directly.
+  const wx1 = ((ix % period) + period) % period
+  const wx0 = wx1 === 0 ? period - 1 : wx1 - 1
+  const wx2 = wx1 + 1 === period ? 0 : wx1 + 1
+  const wz1 = ((iz % period) + period) % period
+  const wz0 = wz1 === 0 ? period - 1 : wz1 - 1
+  const wz2 = wz1 + 1 === period ? 0 : wz1 + 1
   let bestSq = Infinity, bh = 0, bx = 0, bz = 0
   for (let dz = -1; dz <= 1; dz++) {
     const cz = iz + dz
+    const wz = dz === -1 ? wz0 : dz === 0 ? wz1 : wz2
     for (let dx = -1; dx <= 1; dx++) {
       const cx = ix + dx
-      const h = phash2(cx, cz, seed, period)
+      const wx = dx === -1 ? wx0 : dx === 0 ? wx1 : wx2
+      const h = hash2(wx, wz, seed)
       const px = cx + 0.15 + 0.7 * unit(h, 0)
       const pz = cz + 0.15 + 0.7 * unit(h, 10)
       const ddx = fx - px, ddz = fz - pz

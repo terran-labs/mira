@@ -212,10 +212,15 @@ export class ProceduralTerrain implements Terrain {
         }
       }
     }
+    let skyExposureParam = params.get('sky.exposure')
+    const dayExposure = () => {
+      if (!skyExposureParam) skyExposureParam = params.get('sky.exposure')
+      return Number(skyExposureParam?.value ?? game.renderer.toneMappingExposure)
+    }
     this.volcanics = game.add(new Volcanics(
       game.scene, this.sampler,
       () => game.renderer.toneMappingExposure,
-      () => Number(params.get('sky.exposure')?.value ?? game.renderer.toneMappingExposure),
+      dayExposure,
       game.camera,
       () => (game as { coveredIdle?: boolean }).coveredIdle === true,
     ), 'Lava and sea')
@@ -232,7 +237,7 @@ export class ProceduralTerrain implements Terrain {
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Grottos')
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
-      () => game.renderer.toneMappingExposure / Math.max(1e-3, Number(params.get('sky.exposure')?.value ?? game.renderer.toneMappingExposure)),
+      () => game.renderer.toneMappingExposure / Math.max(1e-3, dayExposure()),
       this.look,
       () => this.grottos.footprints,
     ), 'Ground cover')
