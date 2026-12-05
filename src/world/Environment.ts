@@ -179,7 +179,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const scene = game.scene
 
   // Sky ---------------------------------------------------------------------------------
-  const groundFar = game.camera.far
+  let groundFar: number | undefined
   const setFar = (far: number) => {
     if (game.camera.far === far) return
     game.camera.far = far
@@ -403,6 +403,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
 
     // The planet's shell of air. Off, `atmoLive.on` is 0 and nothing else of it is read.
     const planetary = skyPlanetaryAtmo.value > 0
+    groundFar ??= game.camera.far
     setFar(orbitFar(groundFar, camera.y, P.skyAtmoHeight.value, planetary))
     if (planetary) sky.updateOrbitMap(_terrain, camera.x, camera.z)
     atmoLive.on = planetary ? 1 : 0
@@ -649,7 +650,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       unlisten()
       unbindDay()
       reflections.dispose()
-      setFar(groundFar)
+      if (groundFar !== undefined) setFar(groundFar)
       sky.orbitMap.dispose()
       atmoLive.on = 0
       scene.remove(sky, light, light.target, hemi)

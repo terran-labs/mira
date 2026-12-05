@@ -467,7 +467,7 @@ export class AlienSkyMesh extends Mesh {
             const surface = albedo.mul(lit.mul(0.97).add(0.03)).add(vec3(0.23, 0.52, 0.86).mul(rim))
             // Air remains in front of the opaque globe. Background stars disappear even on its night side.
             const throughAir = mix(graded.add(night), surface, visibility.mul(Fex))
-            texColor.assign(mix(texColor, throughAir, limb))
+            texColor.assign(mix(texColor, throughAir, limb.mul(open)))
           })
         }
       })
