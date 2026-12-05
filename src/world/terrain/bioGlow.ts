@@ -114,11 +114,24 @@ const WAKE_PRESENCE = 0.24
 const WAKE_LINGER = 1.1
 const wakeVecs = Array.from({ length: WAKE_POINTS }, () => new Vector4(0, -1e5, 0, 0))
 const wakeNodes = wakeVecs.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate(() => v))
-const wakeDrops: { x: number; y: number; z: number; born: number; strength: number }[] = []
+const WAKE_DROP_CAP = WAKE_POINTS - 1
+const wakeDrops = Array.from({ length: WAKE_DROP_CAP }, () => ({ x: 0, y: -1e5, z: 0, born: 0, strength: 0 }))
+let wakeDropCount = 0
 let wakeHead = 0
 let wakeTime = NaN
 let wakeWorld = 2048
 const worldSizeNode = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => wakeWorld)
+
+function pushWakeDrop(x: number, y: number, z: number, born: number, strength: number): void {
+  const n = Math.min(wakeDropCount, WAKE_DROP_CAP - 1)
+  for (let i = n; i > 0; i--) {
+    const src = wakeDrops[i - 1], dst = wakeDrops[i]
+    dst.x = src.x; dst.y = src.y; dst.z = src.z; dst.born = src.born; dst.strength = src.strength
+  }
+  const head = wakeDrops[0]
+  head.x = x; head.y = y; head.z = z; head.born = born; head.strength = strength
+  if (wakeDropCount < WAKE_DROP_CAP) wakeDropCount++
+}
 
 /**
  * Tell the seabed where the player's vehicle is (canonical tile coordinates) and how fast it
@@ -136,17 +149,26 @@ export function stirBioWake(x: number, y: number, z: number, speed: number, worl
   wakeHead = Math.max(want, wakeHead * Math.exp(-dt / 0.6))
   if (!Number.isFinite(wakeHead)) wakeHead = 0
   wakeVecs[0].set(x, y, z, wakeHead)
-  const wrap = (d: number): number => d - worldSize * Math.round(d / worldSize)
-  const last = wakeDrops[0]
-  const moved = last ? Math.hypot(wrap(x - last.x), y - last.y, wrap(z - last.z)) : Infinity
+  let moved = Infinity
+  if (wakeDropCount > 0) {
+    const last = wakeDrops[0]
+    const rawDx = x - last.x
+    const rawDz = z - last.z
+    const dx = rawDx - worldSize * Math.round(rawDx / worldSize)
+    const dy = y - last.y
+    const dz = rawDz - worldSize * Math.round(rawDz / worldSize)
+    moved = Math.hypot(dx, dy, dz)
+  }
   if (wakeHead > 0.05 && moved > Math.max(4, speed * 0.7)) {
-    wakeDrops.unshift({ x, y, z, born: now, strength: wakeHead })
-    wakeDrops.length = Math.min(wakeDrops.length, WAKE_POINTS - 1)
+    pushWakeDrop(x, y, z, now, wakeHead)
   }
   for (let i = 1; i < WAKE_POINTS; i++) {
-    const d = wakeDrops[i - 1]
-    if (d) wakeVecs[i].set(d.x, d.y, d.z, d.strength * Math.exp(-(now - d.born) / WAKE_LINGER))
-    else wakeVecs[i].set(0, -1e5, 0, 0)
+    if (i - 1 < wakeDropCount) {
+      const d = wakeDrops[i - 1]
+      wakeVecs[i].set(d.x, d.y, d.z, d.strength * Math.exp(-(now - d.born) / WAKE_LINGER))
+    } else {
+      wakeVecs[i].set(0, -1e5, 0, 0)
+    }
   }
 }
 
@@ -158,8 +180,7 @@ export function stirBioWake(x: number, y: number, z: number, speed: number, worl
  */
 export function exciteBioGlow(x: number, y: number, z: number, strength = 1, now = performance.now() / 1000): void {
   if (!Number.isFinite(x + y + z + strength) || !(strength > 0.02)) return
-  wakeDrops.unshift({ x, y, z, born: now, strength: Math.min(1.25, strength * Math.max(0, Math.min(2, waterBioWake.value))) })
-  wakeDrops.length = Math.min(wakeDrops.length, WAKE_POINTS - 1)
+  pushWakeDrop(x, y, z, now, Math.min(1.25, strength * Math.max(0, Math.min(2, waterBioWake.value))))
 }
 
 /**
@@ -380,18 +401,28 @@ export function mineralGlow(o: MineralInputs): N {
       const deepAt = o.world.add(o.sight.mul(0.8)).mul(vec3(1.1, 0.34, 1.1))
       const heatAt = vec3(o.world.x.mul(0.8), o.world.y.mul(0.6).sub(time.mul(0.3)), o.world.z.mul(0.8))
       const second = mx_noise_float(mix(deepAt, heatAt, o.vent))
-      const deep = fall(0.0, 0.22, abs(second))
-      const into = o.facing.clamp(0, 1)
-      const core = into.mul(into).mul(o.along.mul(0.6).add(0.4))
-      // The charge climbs a spire over three seconds; the deeper sheet fills a moment after the near one.
-      const rise = bioSwell(o.organ, o.along.mul(3))
-      const charge = swellLevel(rise)
-      const crystal = seam.mul(0.75).mul(charge).add(deep.mul(0.45).mul(swellLevel(bioSwell(o.organ, o.along.mul(3).add(1.1))))).add(core.mul(0.2).mul(charge)).add(0.03)
-      const heat = unit(second)
-      const hot = still(heat.mul(heat), 0.3)
-      const throat = smoothstep(0.8, 0.95, m)
-      const chimney = mix(seam.mul(hot.mul(1.5).add(0.2)), hot.mul(0.3).add(0.5), throat).mul(rise.mul(0.45).add(0.55))
-      out.assign(swellTint(o.color, rise).mul(m).mul(mix(crystal, chimney, o.vent)).mul(nightBloomNode))
+      // Share hash1(o.organ) across primary and lagged crystal swells.
+      const a = hash1(o.organ), b = hash1(o.organ.add(0.371))
+      const fa = a.mul(0.09).add(0.09), pa = a.mul(TAU * 7)
+      const fb = b.mul(0.04).add(0.04), pb = b.mul(TAU * 11)
+      const t0 = time.sub(o.along.mul(3))
+      const rise = still(smoothstep(0.2, 0.92, sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4))), 0.35)
+      const glowLevel = float(0).toVar()
+      If(o.vent.lessThan(0.5), () => {
+        const deep = fall(0.0, 0.22, abs(second))
+        const into = o.facing.clamp(0, 1)
+        const core = into.mul(into).mul(o.along.mul(0.6).add(0.4))
+        const charge = swellLevel(rise)
+        const t1 = t0.sub(1.1)
+        const riseDeep = still(smoothstep(0.2, 0.92, sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4))), 0.35)
+        glowLevel.assign(seam.mul(0.75).mul(charge).add(deep.mul(0.45).mul(swellLevel(riseDeep))).add(core.mul(0.2).mul(charge)).add(0.03))
+      }).Else(() => {
+        const heat = unit(second)
+        const hot = still(heat.mul(heat), 0.3)
+        const throat = smoothstep(0.8, 0.95, m)
+        glowLevel.assign(mix(seam.mul(hot.mul(1.5).add(0.2)), hot.mul(0.3).add(0.5), throat).mul(rise.mul(0.45).add(0.55)))
+      })
+      out.assign(swellTint(o.color, rise).mul(m).mul(glowLevel).mul(nightBloomNode))
     })
     return out
   })()

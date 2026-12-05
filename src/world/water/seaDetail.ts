@@ -58,6 +58,21 @@ const NOISE_HALF_PERIOD = 1800
 
 const BAND_A_COS = Math.cos(0.18), BAND_A_SIN = Math.sin(0.18), BAND_A_K = TAU / 260, BAND_A_SPEED = 6.0
 const BAND_B_COS = Math.cos(-0.24), BAND_B_SIN = Math.sin(-0.24), BAND_B_K = TAU / 155, BAND_B_SPEED = 4.5
+const BAND_A_OMEGA = BAND_A_K * BAND_A_SPEED
+const BAND_B_OMEGA = BAND_B_K * BAND_B_SPEED
+const CHOP_K = CHOP.map(([length]) => TAU / length)
+const CHOP_OMEGA = CHOP_K.map((k) => Math.sqrt(9.81 * k))
+const CHOP_A = CHOP.map(([, , steepness], i) => steepness / CHOP_K[i])
+const CHOP_KX = CHOP.map(([, offset], i) => CHOP_K[i] * Math.cos(offset))
+const CHOP_KZ = CHOP.map(([, offset], i) => CHOP_K[i] * Math.sin(offset))
+const CHOP_DETAIL_INDICES: number[] = []
+let CHOP_DETAIL_TOTAL = 0
+for (let i = 0; i < CHOP.length; i++) {
+  if (CHOP[i][0] >= DETAIL_GEOMETRY_LENGTH) {
+    CHOP_DETAIL_INDICES.push(i)
+    CHOP_DETAIL_TOTAL += CHOP_A[i]
+  }
+}
 
 /** Fold shared epoch seconds in float64 into a continuous triangle wave [0, halfPeriod]. */
 export function sharedNoiseTime(t: number, halfPeriod = NOISE_HALF_PERIOD): number {
@@ -103,8 +118,12 @@ export interface SeaDetailSnapshot {
   surfPhase: number
 }
 
-/** Compute the complete wind-linked sea detail state for shared clocks `(t, tw)`. */
-export function seaDetailSnapshot(t: number = waterTime(), tw: number = weatherTime()): SeaDetailSnapshot {
+interface MutableSeaDetailSnapshot extends SeaDetailSnapshot {
+  phases: number[]
+  weights: number[]
+}
+
+function fillSeaDetailSnapshot(out: MutableSeaDetailSnapshot, t: number, tw: number): MutableSeaDetailSnapshot {
   const seed = worldSeed.value | 0
   const baseHeading = prevailingWindBaseHeading() + waterWaveTurn.value
   const liveHeading = prevailingWindHeading(tw) + waterWaveTurn.value
@@ -116,35 +135,43 @@ export function seaDetailSnapshot(t: number = waterTime(), tw: number = weatherT
   const seedOx = seedFrac(seed, 10) * 97
   const seedOz = seedFrac(seed, 11) * 97
 
-  const phases: number[] = []
-  const weights: number[] = []
+  const phases = out.phases
+  const weights = out.weights
   for (let i = 0; i < CHOP.length; i++) {
-    const [length, offset] = CHOP[i]
-    const k = TAU / length
-    phases.push(modTau(seedFrac(seed, 20 + i) * TAU - Math.sqrt(9.81 * k) * t))
-    weights.push(0.6 + 0.4 * (0.5 + 0.5 * Math.cos(offset - driftDelta)))
+    const offset = CHOP[i][1]
+    phases[i] = modTau(seedFrac(seed, 20 + i) * TAU - CHOP_OMEGA[i] * t)
+    weights[i] = 0.6 + 0.4 * (0.5 + 0.5 * Math.cos(offset - driftDelta))
   }
 
-  return {
-    seed,
-    baseHeading,
-    liveHeading,
-    driftDelta,
-    windCos: Math.cos(baseHeading),
-    windSin: Math.sin(baseHeading),
-    windStrength,
-    chopStrength,
-    patchDepth,
-    noiseT,
-    seedOx,
-    seedOz,
-    phases,
-    weights,
-    gustPhaseA: modTau(seedFrac(seed, 30) * TAU - BAND_A_K * BAND_A_SPEED * t),
-    gustPhaseB: modTau(seedFrac(seed, 31) * TAU - BAND_B_K * BAND_B_SPEED * t),
-    lapPhase: modTau(t * 0.8),
-    surfPhase: modTau(t * 1.1),
-  }
+  out.seed = seed
+  out.baseHeading = baseHeading
+  out.liveHeading = liveHeading
+  out.driftDelta = driftDelta
+  out.windCos = Math.cos(baseHeading)
+  out.windSin = Math.sin(baseHeading)
+  out.windStrength = windStrength
+  out.chopStrength = chopStrength
+  out.patchDepth = patchDepth
+  out.noiseT = noiseT
+  out.seedOx = seedOx
+  out.seedOz = seedOz
+  out.gustPhaseA = modTau(seedFrac(seed, 30) * TAU - BAND_A_OMEGA * t)
+  out.gustPhaseB = modTau(seedFrac(seed, 31) * TAU - BAND_B_OMEGA * t)
+  out.lapPhase = modTau(t * 0.8)
+  out.surfPhase = modTau(t * 1.1)
+  return out
+}
+
+/** Compute the complete wind-linked sea detail state for shared clocks `(t, tw)`. */
+export function seaDetailSnapshot(t: number = waterTime(), tw: number = weatherTime()): SeaDetailSnapshot {
+  return fillSeaDetailSnapshot({
+    seed: 0, baseHeading: 0, liveHeading: 0, driftDelta: 0,
+    windCos: 1, windSin: 0, windStrength: 0, chopStrength: 0, patchDepth: 0,
+    noiseT: 0, seedOx: 0, seedOz: 0,
+    phases: new Array<number>(CHOP.length),
+    weights: new Array<number>(CHOP.length),
+    gustPhaseA: 0, gustPhaseB: 0, lapPhase: 0, surfPhase: 0,
+  }, t, tw)
 }
 
 /**
@@ -187,11 +214,18 @@ let snapGusts = Number.NaN
 let snapTurn = Number.NaN
 let snapStrength = Number.NaN
 let snapGustiness = Number.NaN
-let cachedSnap: SeaDetailSnapshot | null = null
+const cachedSnap: MutableSeaDetailSnapshot = {
+  seed: 0, baseHeading: 0, liveHeading: 0, driftDelta: 0,
+  windCos: 1, windSin: 0, windStrength: 0, chopStrength: 0, patchDepth: 0,
+  noiseT: 0, seedOx: 0, seedOz: 0,
+  phases: new Array<number>(CHOP.length).fill(0),
+  weights: new Array<number>(CHOP.length).fill(1),
+  gustPhaseA: 0, gustPhaseB: 0, lapPhase: 0, surfPhase: 0,
+}
+let cachedSnapReady = false
 
-function currentSnapshot(): SeaDetailSnapshot {
-  const t = waterTime()
-  const tw = weatherTime()
+/** Zero-alloc cached sea detail snapshot for per-frame uniform and near-plane patch updates. */
+export function currentSeaDetailSnapshot(t: number = waterTime(), tw: number = weatherTime()): SeaDetailSnapshot {
   const seed = worldSeed.value | 0
   const storm = storminess.value
   const ws = windSpeed.value
@@ -203,7 +237,7 @@ function currentSnapshot(): SeaDetailSnapshot {
   const strength = prevailingWindStrength()
   const gust = prevailingWindGustiness()
   if (
-    cachedSnap && t === snapAt && tw === snapTw
+    cachedSnapReady && t === snapAt && tw === snapTw
     && seed === snapSeed && storm === snapStorm && ws === snapWindSpeed
     && gu === snapGust && wd === snapWindDir && ch === snapChop
     && wg === snapGusts && wt === snapTurn && strength === snapStrength && gust === snapGustiness
@@ -211,8 +245,12 @@ function currentSnapshot(): SeaDetailSnapshot {
   snapAt = t; snapTw = tw; snapSeed = seed; snapStorm = storm; snapWindSpeed = ws
   snapGust = gu; snapWindDir = wd; snapChop = ch; snapGusts = wg; snapTurn = wt
   snapStrength = strength; snapGustiness = gust
-  cachedSnap = seaDetailSnapshot(t, tw)
-  return cachedSnap
+  cachedSnapReady = true
+  return fillSeaDetailSnapshot(cachedSnap, t, tw)
+}
+
+function currentSnapshot(): SeaDetailSnapshot {
+  return currentSeaDetailSnapshot()
 }
 
 /** Chop strength: slider scaled nonlinearly from calm stillness to gale roughness. */
@@ -388,28 +426,34 @@ export function cpuPatchAt(vx: number, vz: number, snap: SeaDetailSnapshot = sea
 
 /** CPU twin of `detailHeight` at world vertex `(vx, vz)`, for the near-plane CPU height patch. */
 export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: number, cell: number, t: number = waterTime(), snap?: SeaDetailSnapshot): number {
-  if (!waterDetail.value) return 0
-  const s = snap ?? seaDetailSnapshot(t)
+  if (!waterDetail.value || CHOP_DETAIL_TOTAL <= 0) return 0
+  const dx = vx - camX, dz = vz - camZ
+  const d2 = dx * dx + dz * dz
+  if (d2 >= 6400) return 0
+  const s = snap ?? currentSeaDetailSnapshot(t)
   const strength = Math.min(1, Math.max(0, s.chopStrength * waterWaveVisual.value))
   if (strength <= 0) return 0
-  const dist = Math.hypot(vx - camX, vz - camZ)
-  const near = 1 - smooth01(20, 80, dist)
+  const near = 1 - smooth01(20, 80, Math.sqrt(d2))
   if (near <= 0) return 0
   const patchHere = cpuPatchAt(vx, vz, s)
-  const wx = mxPerlin3D(vx * 0.3 + s.seedOx, vz * 0.3 + s.seedOz, s.noiseT * 0.6)
-  const wz = mxPerlin3D(vx * 0.3 + s.seedOx + 17.3, vz * 0.3 + s.seedOz + 5.1, s.noiseT * 0.6)
+  const qx = vx * 0.3 + s.seedOx
+  const qz = vz * 0.3 + s.seedOz
+  const qt = s.noiseT * 0.6
+  const wx = mxPerlin3D(qx, qz, qt)
+  const wz = mxPerlin3D(qx + 17.3, qz + 5.1, qt)
   const along = vx * s.windCos + vz * s.windSin
   const across = vz * s.windCos - vx * s.windSin
-  let d = 0, total = 0
-  for (let i = 0; i < CHOP.length; i++) {
-    const [length, offset, steepness] = CHOP[i]
-    if (length < DETAIL_GEOMETRY_LENGTH) continue
-    const k = TAU / length, a = steepness / k
-    total += a
-    const arg = along * (k * Math.cos(offset)) + across * (k * Math.sin(offset)) + s.phases[i] + wx * WARP[i][0] + wz * WARP[i][1]
-    d += Math.sin(arg) * a * s.weights[i] * smooth01(3 * cell, 5 * cell, length)
+  let d = 0
+  const c3 = 3 * cell, c5 = 5 * cell
+  for (let j = 0; j < CHOP_DETAIL_INDICES.length; j++) {
+    const i = CHOP_DETAIL_INDICES[j]
+    const length = CHOP[i][0]
+    const fade = smooth01(c3, c5, length)
+    if (fade <= 0) continue
+    const arg = along * CHOP_KX[i] + across * CHOP_KZ[i] + s.phases[i] + wx * WARP[i][0] + wz * WARP[i][1]
+    d += Math.sin(arg) * CHOP_A[i] * s.weights[i] * fade
   }
-  return total > 0 ? (d / total) * VISUAL_DETAIL_MAX * strength * (0.35 + 0.65 * patchHere) * near : 0
+  return (d / CHOP_DETAIL_TOTAL) * VISUAL_DETAIL_MAX * strength * (0.35 + 0.65 * patchHere) * near
 }
 
 /**

@@ -29,7 +29,7 @@ import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floo
 import { defineParam } from '../../../shared/params'
 import { SEA_COMPONENTS, waterTime } from './seaWaves'
 import { waterDetail, waterWaveVisual } from './params'
-import { VISUAL_DETAIL_MAX, cpuDetailHeight, seaDetailSnapshot } from './seaDetail'
+import { VISUAL_DETAIL_MAX, cpuDetailHeight, currentSeaDetailSnapshot } from './seaDetail'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -204,7 +204,7 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
   if (fid === bakedFrame && t === bakedTime && cam === bakedCam && seaState.rev === bakedRev
     && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear
     && detail === bakedDetail && waveVisual === bakedWaveVisual) return
-  const snap = seaDetailSnapshot(t)
+  const snap = currentSeaDetailSnapshot(t)
   const phase0 = snap.phases[0] ?? 0
   if (t === bakedTime && cam === bakedCam && seaState.rev === bakedRev
     && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear
@@ -247,14 +247,18 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
   const bMaxX = Math.min(PATCH_N - 1, Math.ceil((camX + r) / cell) - ox)
   const bMinZ = Math.max(0, Math.floor((camZ - r) / cell) - oz)
   const bMaxZ = Math.min(PATCH_N - 1, Math.ceil((camZ + r) / cell) - oz)
+  // Include +1 corner beyond ceil so every clipmap triangle covering the near plane is populated,
+  // while skipping unused outer border vertices of the 9x9 patch (typically 3x3..4x4 active).
+  const endX = Math.min(PATCH_N - 1, bMaxX + 1)
+  const endZ = Math.min(PATCH_N - 1, bMaxZ + 1)
 
   let minH = Infinity
   let maxH = -Infinity
   const { level: seaLvl, shoal: shoalVal, compKx, compKz, compPhase, compAmp } = seaState
-  for (let gz = 0; gz < PATCH_N; gz++) {
+  for (let gz = bMinZ; gz <= endZ; gz++) {
     const vz = (oz + gz) * cell
-    const inZ = gz >= bMinZ && gz <= bMaxZ
-    for (let gx = 0; gx < PATCH_N; gx++) {
+    const inZ = gz <= bMaxZ
+    for (let gx = bMinX; gx <= endX; gx++) {
       const vx = (ox + gx) * cell
       let sum = 0
       if (shoalVal !== 0) {
@@ -271,7 +275,7 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
       else if (lane === 1) slot.y = h
       else if (lane === 2) slot.z = h
       else slot.w = h
-      if (inZ && gx >= bMinX && gx <= bMaxX) {
+      if (inZ && gx <= bMaxX) {
         if (h < minH) minH = h
         if (h > maxH) maxH = h
       }
@@ -379,6 +383,7 @@ export interface DrawnSeaFrame {
  * plane cuts the mesh: the drawn edge). Set from the page through window.__miraWaterlineProbe.
  */
 let probeMode = 0
+export const waterlineProbeNow = (): boolean => probeMode !== 0
 export const waterlineProbe = uniform(0).setGroup(renderGroup).onRenderUpdate(() => probeMode)
 if (typeof window !== 'undefined') Object.assign(window, { __miraWaterlineProbe: Object.assign((m: number) => { probeMode = m }, { featherPx: FEATHER_PX, referenceHeight: 800 }) })
 
