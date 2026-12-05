@@ -97,6 +97,7 @@ const fireAt=new T.Vector3(),fireOut=new T.Vector3(),fireForward=new T.Vector3()
 // written and read within one statement or one loop pass; nothing keeps a reference to them.
 const coneOrigin=new T.Vector3(),coneAxis=new T.Vector3(),coneQuat=new T.Quaternion()
 const wp=new T.Vector3(),at=new T.Vector3(),tip=new T.Vector3(),rawVelocity=new T.Vector3(),toCamera=new T.Vector3(),inverse=new T.Quaternion(),trailColor=new T.Color()
+const DEFAULT_HIT_NORMAL=new T.Vector3(0,1,0)
 /** terra.jet hover thrusters, local x and z. */
 const HOVER_THRUSTERS:readonly (readonly [number,number])[]=[[-1.544781,1.170159],[0,-1.735762],[1.455346,1.153567]]
 
@@ -291,7 +292,12 @@ class EffectWorld implements System {
     this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;this.crustSparks.windShare=fleckWind.value;fireBodyValue.value=flameBody.value
     this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value
     this.marks.expire();this.trails.expire()
-    for(const e of this.vehicles.values())e.update(dt)
+    const drawDist = qualityBudget().drawDistance
+    const drawDistSq = drawDist * drawDist
+    const lvl = Number(graphicsLevel.value)
+    const rateScale = lvl === 0 ? .25 : lvl === 1 ? .5 : 1
+    const lavaRateScale = lvl === 0 ? .3 : lvl === 1 ? .55 : 1
+    for(const e of this.vehicles.values())e.update(dt, drawDistSq, rateScale, lavaRateScale)
     // Other vehicles' headlights on the ground, from dusk to dawn as the real spot lights.
     const sources=this.poolSources;sources.length=0
     const sunY=this.sunY()
@@ -540,6 +546,7 @@ class VehicleEffects {
     const s=this.size
     this.lampPoints[0].position.set(-pose.x*s,pose.y*s,pose.z*s);this.lampPoints[2].position.set(pose.x*s,pose.y*s,pose.z*s)
     this.mounts=headlampMounts(this.vehicle.kind,pose,s)
+    for(let i=0;i<this.spots.length;i++)poseSpot(this.spots[i],pose,this.spotX[i],s)
   }
   /**
    * This vehicle's physical lamps at `night` (the beams' dusk-to-dawn ramp, 0 with the lamps
@@ -599,7 +606,10 @@ class VehicleEffects {
   private readonly size:number
   private lastTailBraking:boolean|null=null
   private point(x:number,y:number,z:number,out:T.Vector3){return out.set(x*this.size,y*this.size,z*this.size).applyQuaternion(this.vehicle.object.quaternion).add(this.vehicle.object.position)}
-  update(dt:number){
+  private lastSpotLanding=Number.NaN
+  private lastSpotReach=Number.NaN
+  private lastSpotSpread=Number.NaN
+  update(dt:number,drawDistSq:number,rateScale:number,lavaRateScale:number){
     const v=this.vehicle,w=this.world,p=v.object.position
     if(p.distanceToSquared(this.lastPosition)>900)this.reset()
     this.syncLampPose()
@@ -619,21 +629,26 @@ class VehicleEffects {
       // Decay 0 within the reach (lamps.ts): SPOT_MATCH keeps the old brightness near the car.
       // The jet's one spot carries what the buggy's two share: a third of its old figure lights its ground as the buggy's does.
       const intensity=clamp((.08-sunY)/.18,0,1)*(v.kind==='jet'?600:1600)/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH
-      if(intensity>0){const pose=lampPoseFor(v.kind);for(let i=0;i<this.spots.length;i++)poseSpot(this.spots[i],pose,this.spotX[i],this.size)}
+      if(intensity>0){
+        const pose=lampPoseFor(v.kind)
+        if(pose.landing!==this.lastSpotLanding||pose.reach!==this.lastSpotReach||pose.spread!==this.lastSpotSpread){
+          this.lastSpotLanding=pose.landing;this.lastSpotReach=pose.reach;this.lastSpotSpread=pose.spread
+          for(let i=0;i<this.spots.length;i++)poseSpot(this.spots[i],pose,this.spotX[i],this.size)
+        }
+      }
       this.headlightRig.beamIntensity=intensity*headlightBrightness.value
     }
-    const far=p.distanceToSquared(w.game.camera.position)>qualityBudget().drawDistance**2
+    const far=p.distanceToSquared(w.game.camera.position)>drawDistSq
     // Share one liquidHeightAt(p.x, p.z) sample between lavaFire, splash detection, and dry checks.
     const liquid=far?-Infinity:(this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)
     // Lava burns a sealed zorb as it burns anything else, so this runs before the zorb's early out.
-    if(far)this.inLava=false;else this.lavaFire(dt,raw,speed,liquid)
+    if(far)this.inLava=false;else this.lavaFire(dt,raw,speed,liquid,lavaRateScale)
     // A sealed zorb has no running engine plume, headlights, or tyre contact. Keep tail lamps
     // current above; particles already in flight finish their bounded lifetime.
     if(v.zorbed){this.reset();return}
     // Suppress distant emissions. Existing particles continue their bounded shader lifetime.
     if(far)return
     this.dustTimer+=dt;this.exhaustTimer+=dt;this.trailTimer+=dt
-    const rateScale=Number(graphicsLevel.value)===0?.25:Number(graphicsLevel.value)===1?.5:1
     const ground=this.terrain.heightAt(p.x,p.z),height=p.y-ground,isDry=liquid<ground-.01
     const grounded=v.wheelsGrounded>0
     const impact=this.pendingLanding||(!this.buggy&&grounded&&!this.wasGrounded?-this.lastVertical:0)
@@ -797,7 +812,7 @@ class VehicleEffects {
    * and lava.contactSparks (flecks and embers); the rest of the lava.contactGas and lava.fleck
    * settings shape them.
    */
-  private lavaFire(dt:number,raw:{x:number;y:number;z:number},speed:number,surface:number){
+  private lavaFire(dt:number,raw:{x:number;y:number;z:number},speed:number,surface:number,rateScale:number){
     const v=this.vehicle,w=this.world,p=v.object.position
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
     const amount=contactFire.value,sparks=contactSparks.value
@@ -809,7 +824,6 @@ class VehicleEffects {
     if(!(sunk>0)||!(amount>0||sparks>0)||!Number.isFinite(surface)||t.liquidKindAt?.(p.x,p.z)!=='lava'){this.inLava=false;return}
     const depth=clamp(sunk/(belly*1.8),0,1)
     const halfW=zorb||hull[1]*this.size,halfL=zorb||hull[2]*this.size
-    const level=Number(graphicsLevel.value),rateScale=level===0?.3:level===1?.55:1
     const tall=flameHeight.value
     fireForward.set(0,0,-1).applyQuaternion(v.object.quaternion);fireForward.y=0
     if(fireForward.lengthSq()<1e-4)fireForward.set(0,0,-1);fireForward.normalize()
@@ -925,8 +939,8 @@ export function createWeaponEffects(game:Game){
   const world=worldFor(game);world.retain();let disposed=false
   const green=new T.Color(.7,3,1),red=new T.Color(3,.15,.1)
   return {
-    muzzle(position:T.Vector3,direction:T.Vector3,snipe=false){if(disposed)return;(snipe?world.redSparks:world.sparks).emit(position,direction.clone().multiplyScalar(2),.08,snipe?.7:.35,2,snipe?red:green)},
-    impact(position:T.Vector3,hitNormal=new T.Vector3(0,1,0),snipe=false){
+    muzzle(position:T.Vector3,direction:T.Vector3,snipe=false){if(disposed)return;velocity.copy(direction).multiplyScalar(2);(snipe?world.redSparks:world.sparks).emit(position,velocity,.08,snipe?.7:.35,2,snipe?red:green)},
+    impact(position:T.Vector3,hitNormal=DEFAULT_HIT_NORMAL,snipe=false){
       if(disposed)return
       // PlasmaSparks.prefab: four particles,size .4-.7,lifetime .8,rnd velocity3,sizeGrow2.
       for(let i=0;i<4;i++){velocity.set((world.noise()-.5)*6,world.noise()*2,(world.noise()-.5)*6).addScaledVector(hitNormal,1)

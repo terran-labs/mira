@@ -45,6 +45,9 @@ const FAR_SCALE = 1 / 25
 /** At most this many of the vehicle's meshes are drawn again as the silhouette. */
 const MAX_GHOSTS = 32
 const FLASH_SEGMENTS = 12
+const ghostBox = new T.Box3()
+const ghostPartBox = new T.Box3()
+const ghostOrigin = new T.Vector3()
 
 /**
  * 1 in daylight, 0 at night. By day the cloud is deeper coloured and more opaque, since glow
@@ -416,7 +419,7 @@ export class ArrivalLook {
   /** The vehicle's meshes drawn again in light, as children so they move and switch detail with it. */
   private attachGhosts(root: T.Object3D, concealed: boolean): void {
     root.updateWorldMatrix(true, true)
-    const box = new T.Box3()
+    ghostBox.makeEmpty()
     root.traverse(o => {
       const mesh = o as T.Mesh
       if (!mesh.isMesh || this.ghosts.length >= MAX_GHOSTS || mesh.userData.arrivalGhost) return
@@ -448,11 +451,11 @@ export class ArrivalLook {
       } else mesh.add(ghost)
       this.ghosts.push(ghost)
       if (!instanced.isInstancedMesh && mesh.geometry.boundingBox === null) mesh.geometry.computeBoundingBox()
-      if (!instanced.isInstancedMesh && mesh.geometry.boundingBox) box.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld))
+      if (!instanced.isInstancedMesh && mesh.geometry.boundingBox) ghostBox.union(ghostPartBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld))
     })
-    const origin = root.getWorldPosition(new T.Vector3()).y
-    this.low = box.isEmpty() ? -1 : Math.max(-4, box.min.y - origin)
-    this.high = box.isEmpty() ? 1 : Math.min(4, Math.max(this.low + .5, box.max.y - origin))
+    const origin = root.getWorldPosition(ghostOrigin).y
+    this.low = ghostBox.isEmpty() ? -1 : Math.max(-4, ghostBox.min.y - origin)
+    this.high = ghostBox.isEmpty() ? 1 : Math.min(4, Math.max(this.low + .5, ghostBox.max.y - origin))
   }
 
   private detachGhosts(): void {

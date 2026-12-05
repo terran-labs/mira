@@ -51,7 +51,7 @@ import { HeightSampler, sealSeam } from './sampler'
 import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, currentTerrainSettings, terrainRoadStyle, worldSeaKind } from './settings'
 import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID } from './mapColours'
-import { type SurfaceKind, classifySurface, sampleGrid } from './surface'
+import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover } from './groundcover'
 import { Grottos } from './Grottos'
@@ -101,6 +101,10 @@ export class ProceduralTerrain implements Terrain {
   lastCurveNodesVisited = 0
   private readonly sampler: HeightSampler
   private readonly surfaceNormal = { x: 0, y: 1, z: 0 }
+  private readonly surfaceQuery: SurfaceInput = {
+    look: 0, slope: 0, height: 0, sea: 0, lavaSea: false,
+    snowHeight: 1e6, volcanic: 0, roadDist: 1e6, madeRoad: true, padDist: Infinity,
+  }
   private meshes: TerrainMeshes
   /** The last render quality request, re-applied when the meshes are rebuilt. */
   private lod: [number, number] | null = null
@@ -424,28 +428,54 @@ export class ProceduralTerrain implements Terrain {
    * with (see surface.ts). Two grid reads, a height and a normal; no allocation.
    */
   surfaceAt(x: number, z: number): SurfaceKind {
+    // One combined height + normal lookup instead of separate heightAt/normalAt calls.
+    const height = this.sampler.heightAndNormalAt(x, z, this.surfaceNormal)
     // A frozen sea is ice underfoot: the tyre marks, sound and grip all read it as ice.
-    if (this.iceTop > -Infinity && this.sampler.heightAt(x, z) < this.iceTop) return 'ice'
-    const look = this.data.settings.look
+    if (this.iceTop > -Infinity && height < this.iceTop) return 'ice'
+    const data = this.data
+    const size = data.size
+    const look = data.settings.look
     const style = terrainRoadStyle.value as number
-    let padDist = Infinity
-    for (const sp of this.data.layout.spawns) {
-      const d = Math.hypot(wrapDelta(x, sp.x, this.data.size), wrapDelta(z, sp.z, this.data.size))
-      if (d < padDist) padDist = d
+    let padDistSq = Infinity
+    const spawns = data.layout.spawns
+    for (let s = 0; s < spawns.length; s++) {
+      const sp = spawns[s]
+      const dx = wrapDelta(x, sp.x, size)
+      const dz = wrapDelta(z, sp.z, size)
+      const d2 = dx * dx + dz * dz
+      if (d2 < padDistSq) padDistSq = d2
     }
-    return classifySurface({
-      look,
-      slope: 1 - this.sampler.normalAt(x, z, this.surfaceNormal).y,
-      height: this.sampler.heightAt(x, z),
-      sea: seaLevel(),
-      lavaSea: worldSeaKind.value === 0,
-      snowHeight: this.snowHeight(),
-      volcanic: sampleGrid(this.data, this.data.volcanic, x, z),
-      roadDist: sampleGrid(this.data, this.data.roadDist, x, z),
-      // Same rule as the material's applyRoadStyle: 1 forces made roads, 2 forces tracks.
-      madeRoad: style === 1 || (style === 0 && paletteFor(look).track === 0),
-      padDist,
-    })
+    // Share wrapped cell coordinates across both volcanic and roadDist bilinear grid samples.
+    const n = data.resolution
+    const gx = (wrapCoord(x, size) + size * 0.5) / data.cell
+    const gz = (wrapCoord(z, size) + size * 0.5) / data.cell
+    let ix = Math.floor(gx)
+    let iz = Math.floor(gz)
+    if (ix > n - 2) ix = n - 2
+    if (iz > n - 2) iz = n - 2
+    const fx = gx - ix
+    const fz = gz - iz
+    const idx = iz * n + ix
+    const vol = data.volcanic
+    const vTop = vol[idx] + (vol[idx + 1] - vol[idx]) * fx
+    const vBot = vol[idx + n] + (vol[idx + n + 1] - vol[idx + n]) * fx
+    const rd = data.roadDist
+    const rTop = rd[idx] + (rd[idx + 1] - rd[idx]) * fx
+    const rBot = rd[idx + n] + (rd[idx + n + 1] - rd[idx + n]) * fx
+
+    const q = this.surfaceQuery
+    q.look = look
+    q.slope = 1 - this.surfaceNormal.y
+    q.height = height
+    q.sea = seaLevel()
+    q.lavaSea = worldSeaKind.value === 0
+    q.snowHeight = this.snowHeight()
+    q.volcanic = vTop + (vBot - vTop) * fz
+    q.roadDist = rTop + (rBot - rTop) * fz
+    // Same rule as the material's applyRoadStyle: 1 forces made roads, 2 forces tracks.
+    q.madeRoad = style === 1 || (style === 0 && paletteFor(look).track === 0)
+    q.padDist = padDistSq < Infinity ? Math.sqrt(padDistSq) : Infinity
+    return classifySurface(q)
   }
 
   /**
@@ -843,30 +873,34 @@ export class ProceduralTerrain implements Terrain {
 
   waterfallProximity(p: { x: number; y: number; z: number }): number {
     if (this.data.settings.dry > 0 || (worldSeaKind.value as number) !== 1) return 0
-    let near = 0
+    let bestD2 = 9025 // 95^2
     const size = this.data.size
     for (const r of this.data.lava.rivers) {
       for (const drop of r.drops) {
         const q = r.points[(drop.start + drop.end) >> 1]
         if (!q) continue
         const dx = wrapDelta(p.x, q.x, size)
+        const dy = p.y - q.y
         const dz = wrapDelta(p.z, q.z, size)
-        const dist = Math.hypot(dx, p.y - q.y, dz)
-        const prox = 1 - dist / 95
-        if (prox > near) near = prox
+        const d2 = dx * dx + dy * dy + dz * dz
+        if (d2 < bestD2) bestD2 = d2
       }
     }
-    return near < 0 ? 0 : near > 1 ? 1 : near
+    if (bestD2 >= 9025) return 0
+    const prox = 1 - Math.sqrt(bestD2) / 95
+    return prox > 1 ? 1 : prox
   }
 
   monumentProximity(p: { x: number; y: number; z: number }): number {
     const m = this.data.monument
     if (!m) return 0
     const dx = wrapDelta(p.x, m.x, this.data.size)
+    const dy = p.y - (m.y + 10)
     const dz = wrapDelta(p.z, m.z, this.data.size)
-    const dist = Math.hypot(dx, p.y - (m.y + 10), dz)
-    const prox = 1 - dist / 85
-    return prox < 0 ? 0 : prox > 1 ? 1 : prox
+    const d2 = dx * dx + dy * dy + dz * dz
+    if (d2 >= 7225) return 0 // 85^2
+    const prox = 1 - Math.sqrt(d2) / 85
+    return prox > 1 ? 1 : prox
   }
 
   archDraftIntensity(p: { x: number; y: number; z: number }, v: { x: number; z: number }): number {

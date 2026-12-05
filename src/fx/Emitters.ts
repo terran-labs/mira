@@ -195,6 +195,7 @@ export class Emitters implements System {
   readonly listener = { x: 0, y: 0, z: 0 }
   private readonly drift = { x: 0, y: 0, z: 0 }
   update(dt: number) {
+    if (this.vents.length === 0 && !this.dirty && this.meshes.length === 0) return
     // The weather's wind at the vent nearest the camera (one sample: all vents share one
     // uniform, and the nearest is the one that is seen), plus the old lava.windX and windZ
     // sliders as an offset so saved worlds keep their lean.
