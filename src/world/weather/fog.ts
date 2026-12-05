@@ -363,10 +363,10 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const view = fogDir as N
     const sunGlow = Fn(([sDir, sCol]: [N, N]) => {
       const out = vec3(0).toVar() as N
-      // Guard skips c^8, share division, and sun.lit when aerial is off or looking away from sun (>50% of screen).
+      // Guard skips c^8, share division, and sun.lit when aerial is off or c1 <= 0.25 (0.25^8 = 1.5e-5, invisible).
       If((aerialDensity as N).greaterThan(1e-7), () => {
         const c1 = dot(view, sDir).toVar() as N
-        If(c1.greaterThan(0.001), () => {
+        If(c1.greaterThan(0.25), () => {
           // The eighth power as three squarings: pow costs a log and an exp per pixel.
           const c2 = c1.mul(c1) as N
           const c4 = c2.mul(c2) as N

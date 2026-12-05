@@ -62,8 +62,9 @@ export class WeatherSystem implements System {
   apply(v: WindVehicle, f: WindFrame, t: number, terrain: Terrain | null): void {
     const b = v.body
     v.thermalAirspeed = 0
-    if (b.isKinematic() || !this.exposed(v, terrain)) { v.wind.set(0, 0, 0); return }
+    if (f.atmosphere <= 0 || b.isKinematic()) { v.wind.set(0, 0, 0); return }
     const p = b.translation()
+    if (!this.exposed(v, p, terrain)) { v.wind.set(0, 0, 0); return }
     const linvel = b.linvel()
     windAt(f, p.x, p.y, p.z, t, this.w)
     windAcceleration(this.w, linvel, exposureOf(v), b.mass(), f.atmosphere, this.a)
@@ -93,13 +94,12 @@ export class WeatherSystem implements System {
    *  - lying on its side or roof near the ground, not zorbed: the upright rescue waits for
    *    the vehicle to be slower than 3 m/s, and a steady wind sliding it along would stop it.
    */
-  private exposed(v: WindVehicle, terrain: Terrain | null): boolean {
+  private exposed(v: WindVehicle, p: Vec3Like, terrain: Terrain | null): boolean {
     if (v.zorbed) return true
     if (v.stuck || v.lavaDepth > 0) return false
     const r = v.body.rotation()
     const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
     if (upY < 0.3 && terrain) {
-      const p = v.body.translation()
       if (p.y - terrain.heightAt(p.x, p.z) < RESCUE_HEIGHT) return false
     }
     return true

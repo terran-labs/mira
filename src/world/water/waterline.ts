@@ -93,48 +93,49 @@ function dropLayer(
   const row = floor(sy)
   const cell = vec2(col, row).add(seedOffset)
   const hA = hash21(cell)
-  const hB = hash21(cell.add(vec2(17.3, 9.7)))
-  const hC = hash21(cell.add(vec2(31.1, 53.9)))
-  const hD = hash21(cell.add(vec2(71.7, 13.3)))
+  const body = float(0).toVar(), rim = float(0).toVar(), topShade = float(0).toVar()
+  const caustic = float(0).toVar(), spec = float(0).toVar(), trail = float(0).toVar()
+  // ~70% of cells have no drop (presenceMin 0.68..0.76); skip 3 hashes, 3 sin(), 4 sqrt(), and 10 smoothsteps there.
+  If(hA.greaterThan(presenceMin), () => {
+    const hB = hash21(cell.add(vec2(17.3, 9.7)))
+    const hC = hash21(cell.add(vec2(31.1, 53.9)))
+    const hD = hash21(cell.add(vec2(71.7, 13.3)))
 
-  const present = hA.greaterThan(presenceMin).select(float(1), float(0))
-  const clearFront = float(0.62).sub(smoothstep(0.10, 0.96, frac).mul(1.26)).add(sin(q.x.mul(5.5).add(hB.mul(6.283))).mul(0.08))
-  const topClear = float(1).sub(smoothstep(0.0, 0.36, q.y.sub(clearFront)))
-  const fade = topClear.mul(float(1).sub(smoothstep(0.55, 1.0, frac.add(hB.mul(0.22)).min(1))))
-  const fx = p.x.sub(col).sub(0.5).sub(hB.sub(0.5).mul(0.38))
-  const fy = sy.sub(row).sub(0.5).sub(hC.sub(0.5).mul(0.34))
-  const meander = sin(p.y.mul(float(1.8).add(hB.mul(1.4))).add(hC.mul(6.283))).mul(0.07)
-  const lx = fx.sub(meander)
-  const ly = fy
+    const clearFront = float(0.62).sub(smoothstep(0.10, 0.96, frac).mul(1.26)).add(sin(q.x.mul(5.5).add(hB.mul(6.283))).mul(0.08))
+    const topClear = float(1).sub(smoothstep(0.0, 0.36, q.y.sub(clearFront)))
+    const fade = topClear.mul(float(1).sub(smoothstep(0.55, 1.0, frac.add(hB.mul(0.22)).min(1)))).toVar()
+    If(fade.greaterThan(0.001), () => {
+      const fx = p.x.sub(col).sub(0.5).sub(hB.sub(0.5).mul(0.38))
+      const fy = sy.sub(row).sub(0.5).sub(hC.sub(0.5).mul(0.34))
+      const meander = sin(p.y.mul(float(1.8).add(hB.mul(1.4))).add(hC.mul(6.283))).mul(0.07)
+      const lx = fx.sub(meander)
+      const ly = fy
 
-  const rad = float(0.11).add(hD.mul(0.085)).mul(sizeScale).mul(float(0.42).add(fade.mul(0.58))).max(0.025)
-  const taper = mix(float(1), float(1.6), smoothstep(-0.08, 0.24, ly))
-  const dist = vec2(lx.mul(taper), ly.mul(0.72)).length()
-  const rn = dist.div(rad)
-  const body = float(1).sub(smoothstep(0.84, 1.0, rn))
-  const rim = smoothstep(0.76, 0.93, rn).mul(float(1).sub(smoothstep(0.93, 1.03, rn)))
+      const rad = float(0.11).add(hD.mul(0.085)).mul(sizeScale).mul(float(0.42).add(fade.mul(0.58))).max(0.025)
+      const taper = mix(float(1), float(1.6), smoothstep(-0.08, 0.24, ly))
+      const dist = vec2(lx.mul(taper), ly.mul(0.72)).length()
+      const rn = dist.div(rad)
+      const bVal = float(1).sub(smoothstep(0.84, 1.0, rn))
+      const rVal = smoothstep(0.76, 0.93, rn).mul(float(1).sub(smoothstep(0.93, 1.03, rn)))
 
-  const nx = lx.div(rad), ny = ly.div(rad)
-  const topShade = float(1).sub(smoothstep(0.0, 0.72, vec2(nx.mul(0.9), ny.sub(0.34)).length())).mul(smoothstep(-0.1, 0.45, ny)).mul(body)
-  const caustic = float(1).sub(smoothstep(0.0, 0.58, vec2(nx.mul(0.82), ny.add(0.36)).length())).mul(body)
-  const specRaw = max(float(0), float(1).sub(vec2(nx.add(0.25), ny.sub(0.32)).length().mul(2.4)))
-  const spec2 = specRaw.mul(specRaw)
-  const spec = spec2.mul(spec2).mul(body)
+      body.assign(bVal.mul(fade))
+      rim.assign(rVal.mul(fade))
+      If(bVal.greaterThan(0.001), () => {
+        const nx = lx.div(rad), ny = ly.div(rad)
+        topShade.assign(float(1).sub(smoothstep(0.0, 0.72, vec2(nx.mul(0.9), ny.sub(0.34)).length())).mul(smoothstep(-0.1, 0.45, ny)).mul(bVal).mul(fade))
+        caustic.assign(float(1).sub(smoothstep(0.0, 0.58, vec2(nx.mul(0.82), ny.add(0.36)).length())).mul(bVal).mul(fade))
+        const specRaw = max(float(0), float(1).sub(vec2(nx.add(0.25), ny.sub(0.32)).length().mul(2.4)))
+        const spec2 = specRaw.mul(specRaw)
+        spec.assign(spec2.mul(spec2).mul(bVal).mul(fade))
+      })
 
-  const behind = smoothstep(0.02, 0.14, ly).mul(float(1).sub(smoothstep(0.26, 0.46, ly)))
-  const beadBreak = smoothstep(0.15, 0.85, sin(ly.mul(26).add(hC.mul(6.283))).mul(0.5).add(0.5)).mul(0.55).add(0.45)
-  const tRad = rad.mul(0.22)
-  const trail = float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), abs(lx))).mul(behind).mul(beadBreak).mul(0.14 * trailScale)
-
-  const mask = present.mul(fade)
-  return {
-    body: body.mul(mask),
-    rim: rim.mul(mask),
-    topShade: topShade.mul(mask),
-    caustic: caustic.mul(mask),
-    spec: spec.mul(mask),
-    trail: trail.mul(mask),
-  }
+      const behind = smoothstep(0.02, 0.14, ly).mul(float(1).sub(smoothstep(0.26, 0.46, ly)))
+      const beadBreak = smoothstep(0.15, 0.85, sin(ly.mul(26).add(hC.mul(6.283))).mul(0.5).add(0.5)).mul(0.55).add(0.45)
+      const tRad = rad.mul(0.22)
+      trail.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), abs(lx))).mul(behind).mul(beadBreak).mul(0.14 * trailScale).mul(fade))
+    })
+  })
+  return { body, rim, topShade, caustic, spec, trail }
 }
 
 /**
@@ -185,6 +186,17 @@ export class Waterline {
     const material = new T.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false })
     material.fog = false
 
+    // Hoist view-constant waterline plane metrics and film colours to vertex varyings.
+    const gradV = vec2(this.plane.y, this.plane.z).length().max(1e-6)
+    const invGradV = float(1).div(gradV)
+    const nearV = float(1).sub(smoothstep(0.9, 1.2, abs(this.plane.x).mul(invGradV))).mul(this.crossing)
+    const notSeaV = float(1).sub(lensNearSea)
+    const filmNearV = mix(nearV, float(1), lensNearSea)
+    const vPlaneMeta = vec4(invGradV, nearV, filmNearV, notSeaV).toVarying('vWlPlaneMeta')
+    const waterLipV = this.tint.mul(FILM_LIP).add(vec3(0.8, 0.9, 1).mul(liquidDaylightNode).mul(FILM_LIP_SKY)).min(vec3(FILM_LIP_CAP))
+    const vFilmBody = mix(this.tint.mul(FILM_BODY), this.tint.mul(LAVA_FILM_BODY), this.lava).toVarying('vWlFilmBody')
+    const vFilmLip = mix(waterLipV, this.tint.mul(LAVA_FILM_LIP), this.lava).toVarying('vWlFilmLip')
+
     material.outputNode = Fn(() => {
       const out = vec4(0).toVar()
       If(waterlineProbe.equal(1), () => {
@@ -193,25 +205,18 @@ export class Waterline {
         If(waterlineProbe.lessThan(1.5), () => {
           const s = uv().mul(2).sub(1)
           const h = this.plane.x.add(this.plane.y.mul(s.x)).add(this.plane.z.mul(s.y))
-          const grad = vec2(this.plane.y, this.plane.z).length().max(1e-6)
-          const signed = h.div(grad)
+          const signed = h.mul(vPlaneMeta.x)
           const below = float(1).sub(smoothstep(-0.012, 0.012, signed))
           const under = mix(this.tint.mul(1.4), this.tint.mul(0.85), smoothstep(0, 0.6, signed.negate()))
-          const near = float(1).sub(smoothstep(0.9, 1.2, abs(this.plane.x).div(grad))).mul(this.crossing)
-          const planeBody = below.mul(near).mul(0.55)
+          const planeBody = below.mul(vPlaneMeta.y).mul(0.55)
 
           // The film: one profile across the line, from the sea's own curve while the medium is
           // decided per pixel (drawnSurface.ts skips drawnSeaHeight outside the sea band), else
           // from the fitted plane.
-          const notSea = float(1).sub(lensNearSea)
           const film = meniscusProfile(select(lensNearSea.greaterThan(0.5), lensSurfacePx(), signed.mul(SHEET_UNIT_PX)), meniscusWidthNode)
-          const filmNear = mix(near, float(1), lensNearSea)
-          const waterLip = this.tint.mul(FILM_LIP).add(vec3(0.8, 0.9, 1).mul(liquidDaylightNode).mul(FILM_LIP_SKY)).min(vec3(FILM_LIP_CAP))
-          const filmBody = mix(this.tint.mul(FILM_BODY), this.tint.mul(LAVA_FILM_BODY), this.lava)
-          const filmLip = mix(waterLip, this.tint.mul(LAVA_FILM_LIP), this.lava)
-          const lineColour = mix(filmBody, filmLip, film.sheen)
-          const lineAlpha = film.shade.mul(meniscusOpacityNode).mul(filmNear)
-          const bodyAlpha = planeBody.mul(notSea)
+          const lineColour = mix(vFilmBody, vFilmLip, film.sheen)
+          const lineAlpha = film.shade.mul(meniscusOpacityNode).mul(vPlaneMeta.z)
+          const bodyAlpha = planeBody.mul(vPlaneMeta.w)
 
           const dropColOut = vec3(0).toVar()
           const wetAlpha = float(0).toVar()
