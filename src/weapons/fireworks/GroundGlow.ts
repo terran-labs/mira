@@ -64,14 +64,15 @@ export class GroundGlow {
         })
         const p: N = uv().mul(2).sub(1)
         const rSq: N = p.lengthSq()
-        const hw: N = waterHalfWeight(positionWorld, half)
         const vGlowTint: N = (tint as N).mul(fade).mul(hotExposureNode()).toVarying(half === 'far' ? 'vGgFarTint' : 'vGgNearTint')
-        // Skip sqrt() and pow(2.2) on the 21.5% transparent outer disc corners (r >= 1) and inactive water half.
+        // Skip 10-wave-sine waterHalfWeight, sqrt(), and pow(2.2) on the 21.5% outer disc corners (r >= 1) and inactive water half.
         const shape: N = Fn(() => {
           const out = float(0).toVar()
-          const w = hw.toVar()
-          If(rSq.lessThan(1.0).and(w.greaterThan(0.001)), () => {
-            out.assign(float(1).sub(rSq.sqrt()).pow(2.2).mul(w))
+          If(rSq.lessThan(1.0), () => {
+            const w = waterHalfWeight(positionWorld, half).toVar()
+            If(w.greaterThan(0.001), () => {
+              out.assign(float(1).sub(rSq.sqrt()).pow(2.2).mul(w))
+            })
           })
           return out
         })()
@@ -99,24 +100,22 @@ export class GroundGlow {
     if (!slot) return
     this.cursor = (this.cursor + 1) % this.slots.length
     const position = slot.mesh.geometry.getAttribute('position') as T.BufferAttribute
-    for (let i = 0; i < position.count; i++) {
-      // The grid's own corners are -1..1; place each point on the terrain under it.
-      const gx = this.unit(slot, i, 0), gz = this.unit(slot, i, 2)
-      const wx = x + gx * radius, wz = z + gz * radius
-      const h = heightAt ? heightAt(wx, wz) : ground
-      position.setXYZ(i, wx, (Number.isFinite(h) ? h : ground) + LIFT, wz)
+    const n = slot.mesh.geometry.parameters.widthSegments + 1
+    const step = 2 / (n - 1)
+    let idx = 0
+    for (let row = 0; row < n; row++) {
+      const wz = z + (row * step - 1) * radius
+      for (let col = 0; col < n; col++, idx++) {
+        // The grid's own corners are -1..1; place each point on the terrain under it.
+        const wx = x + (col * step - 1) * radius
+        const h = heightAt ? heightAt(wx, wz) : ground
+        position.setXYZ(idx, wx, (Number.isFinite(h) ? h : ground) + LIFT, wz)
+      }
     }
     position.needsUpdate = true
     slot.tint.value.copy(color)
     slot.start = this.clock + delay; slot.seconds = seconds
     slot.fade.value = 0; slot.mesh.visible = false
-  }
-
-  /** The grid's unit coordinate (-1..1) of point `i` on axis `axis`, from its row and column. */
-  private unit(slot: Slot, i: number, axis: 0 | 2): number {
-    const n = (slot.mesh.geometry.parameters.widthSegments) + 1
-    const col = i % n, row = Math.floor(i / n)
-    return axis === 0 ? col / (n - 1) * 2 - 1 : row / (n - 1) * 2 - 1
   }
 
   update(dt: number): void {
