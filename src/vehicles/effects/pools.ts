@@ -169,11 +169,12 @@ export class GroundPools {
       const pose = s.pose
       lamp.set(0, pose.y * s.size, pose.z * s.size).applyQuaternion(o.quaternion).add(o.position)
       axis.copy(lampAxis(pose, axis)).applyQuaternion(o.quaternion).normalize()
-      // A lamp under transparent water lights the bed, not the surface over it.
-      const waterTop = heightAt(lamp.x, lamp.z)
-      const bedY = groundAt ? groundAt(lamp.x, lamp.z) : waterTop
-      const beneath = groundAt !== undefined && bedY < waterTop - 0.01 && lamp.y < waterTop
-      const surfaceAt = beneath ? groundAt : heightAt
+      // Light falls on the bed under transparent water, never on the water's surface, whether the
+      // lamp is under the water or over it (the owner, 4 December 2026, #277: no lit patch on
+      // the water). `groundAt` is that bed; it is the surface itself for opaque lava.
+      const surfaceAt = groundAt ?? heightAt
+      /** Whether the pool at (x, z) lies on a bed with water over it. */
+      const beneathAt = (x: number, z: number) => groundAt !== undefined && groundAt(x, z) < heightAt(x, z) - 0.01
       // No pool unless the lower edge of the light reaches the ground within the reach.
       local.set(1, 0, 0).applyQuaternion(o.quaternion)
       lower.copy(axis).applyQuaternion(q.setFromAxisAngle(local, -pose.spread)).normalize()
@@ -197,16 +198,18 @@ export class GroundPools {
       const left = origin + pitch * Math.floor((minX - origin) / pitch)
       const back = origin + pitch * Math.floor((minZ - origin) / pitch)
       const cols = Math.ceil((maxX - left) / pitch) + 1, rows = Math.ceil((maxZ - back) / pitch) + 1
-      tintAt(lamp.x + along.x * 8, lamp.z + along.z * 8, this.tint, beneath)
+      tintAt(lamp.x + along.x * 8, lamp.z + along.z * 8, this.tint, beneathAt(lamp.x + along.x * 8, lamp.z + along.z * 8))
       const cosSpread = Math.cos(pose.spread)
       const first = vertexCount
       for (let j = 0; j < rows; j++) {
         for (let i = 0; i < cols; i++) {
           const x = left + i * pitch, z = back + j * pitch
           const v = vertexCount++
-          this.positions[v * 3] = x; this.positions[v * 3 + 1] = surfaceAt(x, z) + LIFT; this.positions[v * 3 + 2] = z
+          const y = surfaceAt(x, z)
+          this.positions[v * 3] = x; this.positions[v * 3 + 1] = y + LIFT; this.positions[v * 3 + 2] = z
           this.strengths[v] = strength
-          this.beneath[v] = beneath ? 1 : 0
+          // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
+          this.beneath[v] = groundAt !== undefined && y < heightAt(x, z) - 0.01 ? 1 : 0
           this.tints[v * 3] = this.tint.r; this.tints[v * 3 + 1] = this.tint.g; this.tints[v * 3 + 2] = this.tint.b
           this.lamps[v * 4] = lamp.x; this.lamps[v * 4 + 1] = lamp.y; this.lamps[v * 4 + 2] = lamp.z; this.lamps[v * 4 + 3] = cosSpread
           this.axes[v * 4] = axis.x; this.axes[v * 4 + 1] = axis.y; this.axes[v * 4 + 2] = axis.z; this.axes[v * 4 + 3] = reach

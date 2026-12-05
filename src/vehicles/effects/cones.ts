@@ -24,7 +24,8 @@ import {
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
 import { applyCurve } from '../../world/curve'
 import { defineParam } from '../../../shared/params'
-import { beyondSurfaceNode } from '../../world/water/sideOfSurface'
+import { cameraInWaterNode } from '../../world/water/daylight'
+import { SIDE_BAND, surfaceOffsetNode } from '../../world/water/sideOfSurface'
 import { MAX_SPREAD, lampDepth, lampPitch, underwaterBeam, type LampPose } from './lamps'
 
 type N = any // TSL node
@@ -66,6 +67,11 @@ export const CONE_GAIN = 19.6, CONE_DENSITY_SCALE = 120
 export const CONE_ROOT = 0.32
 /** Metres over which a cone fades where it meets the scene behind it. */
 export const CONE_SOFT_DEPTH = 1.5
+/**
+ * Metres above the water over which an air beam fades in: the water writes no depth, so the
+ * fade against the scene behind (CONE_SOFT_DEPTH) cannot soften a beam's end on it.
+ */
+export const CONE_WATERLINE_SOFT = 0.75
 /** Most cones drawn (two per vehicle). */
 export const MAX_CONES = 128
 
@@ -99,6 +105,9 @@ function coneGeometry(): T.BufferGeometry {
   g.translate(0, -0.5, 0) // apex at the origin, base at y = -1
   g.rotateX(Math.PI / 2) // y -> z: base at z = -1
   g.setAttribute('lampEye', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4))
+  // Per cone: how far under water its lamp is (0 in the air, 1 submerged: lamps.ts lampWetness),
+  // and 1 where the water its beam meets is the sea the shader's surface is (0: no clipping).
+  g.setAttribute('lampWater', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 2), 2))
   return g
 }
 
@@ -152,8 +161,22 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   const bank = m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y))
   const density = height.add(bank)
   const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
-  const beyond = beyondSurfaceNode(positionWorld, haze.sea)
-  const light = vec3(instanceColor).mul(glow).mul(CONE_GAIN).mul(rim).mul(fall).mul(soft).mul(half === 'far' ? beyond : float(1).sub(beyond))
+  // The sea surface here: whether one is live, and how far above it this fragment is.
+  const side = surfaceOffsetNode(positionWorld, haze.sea) as N
+  const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, side.y)) as N
+  // The half beyond the surface from the camera, as beyondSurfaceNode gives it.
+  const beyond = mix(below, float(1).sub(below), cameraInWaterNode).mul(side.x) as N
+  // A beam belongs to its lamp's side of the water (the owner, 4 December 2026, #277): from a
+  // lamp in the air it ends softly at the surface and lights nothing under it; from a lamp under
+  // water it stays in the water. The cone's shell is a round end on a slanted axis, so without
+  // this the lower half of an air beam's end hangs below the surface it stopped at.
+  const water = attribute('lampWater', 'vec2') as N
+  const ownSide = mix(smoothstep(0.0, CONE_WATERLINE_SOFT, side.y), below, water.x) as N
+  const kept = mix(float(1), ownSide, side.x.mul(water.y)) as N
+  // And nothing above the water is drawn for a camera under it: a passing hovercraft's beam in
+  // the air must not glow through a dark sea. The near half there is the water's own side.
+  const halfWeight = half === 'far' ? beyond.mul(float(1).sub(cameraInWaterNode)) : float(1).sub(beyond)
+  const light = vec3(instanceColor).mul(glow).mul(CONE_GAIN).mul(rim).mul(fall).mul(soft).mul(kept).mul(halfWeight)
   material.colorNode = max(light, vec3(0))
   applyCurve(material)
   const mesh = new T.InstancedMesh(share?.geometry ?? coneGeometry(), material, MAX_CONES)
@@ -177,10 +200,13 @@ const tilt = new T.Matrix4(), shape = new T.Matrix4()
  * pose's axis, `lengths[k]` metres long for the k-th front lamp (to
  * where its axis meets the ground, or the reach). Under water a lamp's cone is wider, longer
  * when it meets no ground, and brighter, as its spot light is (lamps.ts underwaterBeam).
+ * `water` holds two numbers per front lamp for the shader's waterline clip (the lampWater
+ * attribute): the lamp's wetness, and 1 where its beam meets the sea. Left out, nothing is clipped.
  * Returns the next free index.
  */
-export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, scratch: T.Matrix4, camera: T.Vector3 | undefined, pose: LampPose, lengths: readonly number[]): number {
+export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, scratch: T.Matrix4, camera: T.Vector3 | undefined, pose: LampPose, lengths: readonly number[], water?: readonly number[]): number {
   tilt.makeRotationX(-lampPitch(pose))
+  const lampWater = mesh.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
   for (let i = 0, k = 0; i < points.length && index < MAX_CONES; i += 2, k++, index++) {
     // The lamp's world height is the translation row of its matrix.
     const boost = underwaterBeam(lampDepth(points[i].matrixWorld.elements[13]))
@@ -195,6 +221,7 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     const lampEye = mesh.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute
     lampEye.setXYZW(index, camera ? local.x : 0, camera ? local.y : 0, camera ? local.z : 1, slope)
     lampEye.needsUpdate = true
+    if (lampWater) { lampWater.setXY(index, water?.[k * 2] ?? 0, water?.[k * 2 + 1] ?? 0); lampWater.needsUpdate = true }
     if (!object.visible || !(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
     mesh.setMatrixAt(index, scratch)
     mesh.setColorAt(index, tmpColour.copy(colour).multiplyScalar(brightness * fade * boost.gain))

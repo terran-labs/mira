@@ -88,20 +88,45 @@ export function seaSurfaceNode(xz: N, level: N): N {
 export function beyondSurfaceNode(world: N, level?: N): N {
   const compute = Fn(([pos]: [N]) => {
     const out = float(0).toVar()
-    const managed = level !== undefined ? waterSplitManagedNode.greaterThan(0.5) : float(1).greaterThan(0.5)
-    const active = level !== undefined ? select(managed, waterSplitActiveNode, float(1)) : waterSplitActiveNode
-    If(active.greaterThan(0.5), () => {
-      const xz = vec2(pos.x, pos.z)
-      const waveOffset = float(0).toVar()
-      const wantSwell = level !== undefined ? select(managed, waterSplitSwellNode, float(1)) : waterSplitSwellNode
-      If(wantSwell.greaterThan(0.5), () => {
-        waveOffset.assign(swellHeightNode(xz))
-      })
-      const managedSurf = waterSplitLevelNode.add(waveOffset)
-      const surf = level !== undefined ? select(managed, managedSurf, level.add(waveOffset)) : managedSurf
+    withLiveSurface(pos, level, (surf) => {
       const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, pos.y.sub(surf)))
       out.assign(mix(below, float(1).sub(below), cameraInWaterNode))
     })
+    return out
+  })
+  return compute(world)
+}
+
+/** Run `body` with the live surface height over `pos`, only where a water surface is live this frame. */
+function withLiveSurface(pos: N, level: N | undefined, body: (surface: N) => void): void {
+  const managed = level !== undefined ? waterSplitManagedNode.greaterThan(0.5) : float(1).greaterThan(0.5)
+  const active = level !== undefined ? select(managed, waterSplitActiveNode, float(1)) : waterSplitActiveNode
+  If(active.greaterThan(0.5), () => {
+    const xz = vec2(pos.x, pos.z)
+    const waveOffset = float(0).toVar()
+    const wantSwell = level !== undefined ? select(managed, waterSplitSwellNode, float(1)) : waterSplitSwellNode
+    If(wantSwell.greaterThan(0.5), () => {
+      waveOffset.assign(swellHeightNode(xz))
+    })
+    const managedSurf = waterSplitLevelNode.add(waveOffset)
+    body(level !== undefined ? select(managed, managedSurf, level.add(waveOffset)) : managedSurf)
+  })
+}
+
+/** Metres `surfaceOffsetNode` reports above the surface where no water surface is live: far above any band. */
+export const NO_SURFACE_OFFSET = 1e6
+
+/**
+ * Where a fragment is against the same surface `beyondSurfaceNode` splits on, whatever side the
+ * camera is on: a vec2 of (1 where a water surface is live this frame, else 0; metres the
+ * fragment is above that surface, NO_SURFACE_OFFSET where none is live). For a thing that
+ * belongs to one side of the water by what it is, not by where it is seen from: a headlight
+ * beam in the air stops at the water (cones.ts).
+ */
+export function surfaceOffsetNode(world: N, level?: N): N {
+  const compute = Fn(([pos]: [N]) => {
+    const out = vec2(0, NO_SURFACE_OFFSET).toVar()
+    withLiveSurface(pos, level, (surf) => { out.assign(vec2(1, pos.y.sub(surf))) })
     return out
   })
   return compute(world)

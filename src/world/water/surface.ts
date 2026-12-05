@@ -42,6 +42,7 @@ import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, undersideHaze, waterlineProbe } from './drawnSurface'
 import { refractThrough } from './refraction'
+import { useWaterLighting } from './headlightGlint'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
 
@@ -305,6 +306,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.08, metalness: 0, side: THREE.DoubleSide })
   waterSurfaceMaterials.add(material)
   configureWaterBlending(material)
+  // Headlights glint on the surface and never light it as a patch (headlightGlint.ts).
+  useWaterLighting(material)
   const p = positionWorld
   const bedMap = texture(NO_BED)
   /** (1 / tile size, half a texel, height the texture is relative to). */
