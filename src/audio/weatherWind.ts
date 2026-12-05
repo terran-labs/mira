@@ -45,14 +45,13 @@ const MAX_CAMERA_SPEED = 400
 export const OWN_MOTION = 0.35
 
 /** Loudness 0..1, body cutoff and whistle frequency (Hz) and whistle level for an airspeed. */
-export function windVoice(airspeed: number, air: number) {
+export function windVoice(airspeed: number, air: number, out = { level: 0, body: 0, whistle: 0, whistleLevel: 0 }) {
   const s = unit((airspeed - WIND_QUIET) / (WIND_LOUD - WIND_QUIET))
-  return {
-    level: unit(air) * s ** 1.5,
-    body: (160 + 2600 * s ** 1.2) / (1 + Math.max(0, air - 1) * 0.25),
-    whistle: 320 + 1300 * s,
-    whistleLevel: 0.3 * s * s,
-  }
+  out.level = unit(air) * s * Math.sqrt(s)
+  out.body = (160 + 2600 * (s > 0 ? s ** 1.2 : 0)) / (1 + Math.max(0, air - 1) * 0.25)
+  out.whistle = 320 + 1300 * s
+  out.whistleLevel = 0.3 * s * s
+  return out
 }
 
 /**
@@ -79,6 +78,12 @@ export class WeatherWind {
   private readonly wind = { x: 0, y: 0, z: 0 }
   private readonly rel = { x: 0, y: 0, z: 0 }
   private readonly right = { x: 1, y: 0, z: 0 }
+  private readonly voiceScratch = { level: 0, body: 0, whistle: 0, whistleLevel: 0 }
+  private lastLevel = NaN
+  private lastBody = NaN
+  private lastWhistle = NaN
+  private lastWhistleGain = NaN
+  private lastPan = NaN
   private disposed = false
   /** Last airspeed at the camera, m/s, for diagnostics and tests. */
   airspeed = 0
@@ -127,19 +132,20 @@ export class WeatherWind {
     rel.x = w.x - v.x * OWN_MOTION; rel.y = w.y - v.y * OWN_MOTION; rel.z = w.z - v.z * OWN_MOTION
     this.airspeed = Math.hypot(rel.x, rel.y, rel.z)
     const air = atmoLive.on ? atmoLive.air : atmosphereValue()
-    const voice = windVoice(this.airspeed, air)
+    const voice = windVoice(this.airspeed, air, this.voiceScratch)
     // Camera right: (1, 0, 0) rotated by the camera's quaternion.
     const q = rotation
     this.right.x = 1 - 2 * (q.y * q.y + q.z * q.z)
     this.right.y = 2 * (q.x * q.y + q.w * q.z)
     this.right.z = 2 * (q.x * q.z - q.w * q.y)
 
-    const target = (param: AudioParam, value: number, time: number) => param.setTargetAtTime(value, now, time)
-    target(this.level.gain, enabled ? voice.level * windVolume.value : 0, 0.25)
-    target(this.body.frequency, voice.body, 0.3)
-    target(this.whistle.frequency, voice.whistle, 0.4)
-    target(this.whistleGain.gain, voice.whistleLevel, 0.3)
-    target(this.pan.pan, windPan(rel, this.right), 0.4)
+    const levelTarget = enabled ? voice.level * windVolume.value : 0
+    if (Math.abs(levelTarget - this.lastLevel) > 1e-4) { this.lastLevel = levelTarget; this.level.gain.setTargetAtTime(levelTarget, now, 0.25) }
+    if (Math.abs(voice.body - this.lastBody) > 0.5) { this.lastBody = voice.body; this.body.frequency.setTargetAtTime(voice.body, now, 0.3) }
+    if (Math.abs(voice.whistle - this.lastWhistle) > 0.5) { this.lastWhistle = voice.whistle; this.whistle.frequency.setTargetAtTime(voice.whistle, now, 0.4) }
+    if (Math.abs(voice.whistleLevel - this.lastWhistleGain) > 1e-4) { this.lastWhistleGain = voice.whistleLevel; this.whistleGain.gain.setTargetAtTime(voice.whistleLevel, now, 0.3) }
+    const panTarget = windPan(rel, this.right)
+    if (Math.abs(panTarget - this.lastPan) > 1e-3) { this.lastPan = panTarget; this.pan.pan.setTargetAtTime(panTarget, now, 0.4) }
     return unit(Math.hypot(w.x, w.z) / FULL_STRENGTH) * unit(air)
   }
 

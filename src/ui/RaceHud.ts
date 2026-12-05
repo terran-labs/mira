@@ -19,6 +19,9 @@ export class RaceHud {
   private role: Readonly<RaceRole> = { id: 0, host: false, connected: false }
   private roomNow = () => 0
   private collapsed = false
+  private hasRaceClass = false
+  private lastCaptured = false
+  private lastArrowDeg = NaN
   private readonly status = document.createElement('strong')
   private readonly destination = document.createElement('span')
   private readonly detail = document.createElement('span')
@@ -52,8 +55,7 @@ export class RaceHud {
     this.render()
   }
   private view() { return this.snapshot ? raceView(this.snapshot, this.role, this.roomNow()) : null }
-  private render(): void {
-    const view = this.view()
+  private render(view = this.view()): void {
     if (!view || !this.snapshot) return
     // Keep countdown updates quiet and avoid replacing unchanged text every frame.
     text(this.status, view.status)
@@ -66,15 +68,31 @@ export class RaceHud {
   update(visible: boolean, captured: boolean, self?: RacePosition, size = 0): void {
     // Written only on a change: Chrome counts a same-value write as an attribute change, and the
     // shell's :has([hidden]) rules then restyle the whole page (about 10 ms a frame on a phone).
-    hide(this.element, !visible || !this.role.connected || !this.snapshot)
-    this.parent.classList.toggle('has-landmark-race', !this.element.hidden)
-    if (this.element.hidden) return
-    this.render()
-    this.element.classList.toggle('is-captured', captured)
-    const view = this.view()!
+    const hidden = !visible || !this.role.connected || !this.snapshot
+    hide(this.element, hidden)
+    const showClass = !hidden
+    if (this.hasRaceClass !== showClass) {
+      this.hasRaceClass = showClass
+      this.parent.classList.toggle('has-landmark-race', showClass)
+    }
+    if (hidden) return
+    const view = this.view()
+    if (!view) return
+    this.render(view)
+    if (this.lastCaptured !== captured) {
+      this.lastCaptured = captured
+      this.element.classList.toggle('is-captured', captured)
+    }
     const direction = self && size > 0 && view.active ? raceDirection(this.snapshot!, self, size) : null
     hide(this.arrow, !direction)
-    if (direction) this.arrow.style.transform = `rotate(${direction.degrees}deg)`
+    if (direction) {
+      if (direction.degrees !== this.lastArrowDeg) {
+        this.lastArrowDeg = direction.degrees
+        this.arrow.style.transform = `rotate(${direction.degrees}deg)`
+      }
+    } else {
+      this.lastArrowDeg = NaN
+    }
     text(this.detail, `${view.role}${direction ? ` · ${distanceText(direction.metres)}` : ''}`)
   }
   dispose(): void { this.abort.abort(); this.parent.classList.remove('has-landmark-race'); this.element.remove() }

@@ -221,12 +221,17 @@ export class BotBrain implements System {
     this.lastPosition.copy(this.vehicle.body.translation())
   }
   private nearestOther(here: { x: number; z: number }): Vehicle | null {
-    let best: Vehicle | null = null, bestDistance = Infinity
-    for (const candidate of [...this.targets, ...this.peers]) {
-      if (candidate === this.vehicle || !candidate.body.isValid()) continue
-      const q = candidate.body.translation(), wrap = this.terrain.wrapSize
-      const d = wrap ? wrapDistance(here.x, here.z, q.x, q.z, wrap) : Math.hypot(q.x - here.x, q.z - here.z)
-      if (d < bestDistance) { bestDistance = d; best = candidate }
+    let best: Vehicle | null = null, bestMetric = Infinity
+    const wrap = this.terrain.wrapSize
+    for (let pass = 0; pass < 2; pass++) {
+      const list = pass === 0 ? this.targets : this.peers
+      for (let i = 0; i < list.length; i++) {
+        const candidate = list[i]
+        if (candidate === this.vehicle || !candidate.body.isValid()) continue
+        const q = candidate.body.translation()
+        const m = wrap ? wrapDistance(here.x, here.z, q.x, q.z, wrap) : (q.x - here.x) * (q.x - here.x) + (q.z - here.z) * (q.z - here.z)
+        if (m < bestMetric) { bestMetric = m; best = candidate }
+      }
     }
     return best
   }
@@ -262,7 +267,7 @@ export class BotBrain implements System {
     const nx = -dz / d * 2, nz = dx / d * 2
     for (let t = 2; t <= Math.min(d, 90); t += 2) {
       const x = a.x + dx / d * t, z = a.z + dz / d * t
-      for (const side of [-1, 0, 1]) if (!this.navigator!.passable(x + nx * side, z + nz * side, GROUND_PROFILE)) return false
+      for (let side = -1; side <= 1; side++) if (!this.navigator!.passable(x + nx * side, z + nz * side, GROUND_PROFILE)) return false
     }
     return true
   }
@@ -303,10 +308,12 @@ export class BotBrain implements System {
     if (kind === 'nod') { const on = t % 0.4 < 0.15; input.y = on ? 0.8 : 0; input.brakes = !on; return }
     // Room for a spin: the target and every other bot at least a spin's width away.
     if (distance < 9) return
-    for (const peer of this.peers) {
+    for (let i = 0; i < this.peers.length; i++) {
+      const peer = this.peers[i]
       if (peer === this.vehicle || !peer.body.isValid()) continue
       const q = this.imageOf(peer.body.translation(), here, this.peerImage)
-      if (Math.hypot(q.x - here.x, q.z - here.z) < 8) return
+      const dx = q.x - here.x, dz = q.z - here.z
+      if (dx * dx + dz * dz < 64) return
     }
     input.x = this.index % 2 ? 1 : -1; input.y = 0.55; input.brakes = false
   }
@@ -317,11 +324,14 @@ export class BotBrain implements System {
     const here = this.vehicle.body.translation()
     let distance = Infinity
     this.target = null
-    for (const candidate of this.targets) {
+    const wrap = this.terrain.wrapSize
+    for (let i = 0; i < this.targets.length; i++) {
+      const candidate = this.targets[i]
       if (candidate === this.vehicle || !candidate.body.isValid()) continue
-      const q = candidate.body.translation(), wrap = this.terrain.wrapSize
-      const flat = wrap ? wrapDistance(here.x, here.z, q.x, q.z, wrap) : Math.hypot(q.x - here.x, q.z - here.z)
-      const d = flat ** 2 + (q.y - here.y) ** 2
+      const q = candidate.body.translation()
+      const flatSq = wrap ? wrapDistance(here.x, here.z, q.x, q.z, wrap) ** 2 : (q.x - here.x) * (q.x - here.x) + (q.z - here.z) * (q.z - here.z)
+      const dy = q.y - here.y
+      const d = flatSq + dy * dy
       if (d < distance) { distance = d; this.target = candidate }
     }
   }
@@ -347,7 +357,7 @@ export class BotBrain implements System {
   /** Moving slower over the ground than a buggy paddles or crawls along a bed. */
   private slow(): boolean {
     const v = this.vehicle.body.linvel()
-    return Math.hypot(v.x, v.z) < 1.5
+    return v.x * v.x + v.z * v.z < 2.25
   }
   /** Somewhere no tow can reach: below the world, or not a number at all. Recovered at once. */
   private lost(here: { x: number; y: number; z: number }): boolean {
