@@ -309,6 +309,7 @@ export class PostChain {
     motionAmount: uniform(0),
     /** Murk focus strength this frame: post.underwaterFocus, faded, times how far the lens is in water. */
     focus: uniform(0),
+    focusSplit: uniform(0),
     focusNear: uniform(6),
     focusFar: uniform(20),
     /** Metres of water above the lens, where a rising sight line leaves the water. */
@@ -574,6 +575,7 @@ export class PostChain {
     const inWater = this.lensInLava ? 0 : cover === null ? underwaterAmountForCamera(camera) : cover === 'above' ? 0 : 1
     const focusAmount = spec.focusOn ? P.postUnderwaterFocus.value * fade * inWater : 0
     u.focus.value = focusAmount
+    u.focusSplit.value = cover === 'split' ? 1 : 0
     u.focusNear.value = P.postUnderwaterFocusNear.value
     u.focusFar.value = Math.max(P.postUnderwaterFocusFar.value, P.postUnderwaterFocusNear.value + 1)
     u.focusDepth.value = Math.max(0, lens?.depth ?? 0)
@@ -1240,20 +1242,16 @@ export class PostChain {
       // vehicle stay sharp, the far bed and the open water soften. A sight line that rises
       // leaves the water at the surface, so the sky in the window overhead is as sharp as the
       // water under it is shallow.
-      const waterPath = (p: N) => {
+      const softnessHere = (p: N) => {
         const view = getViewPosition(p, depth.sample(p).r, u.projInv)
         const distance = view.length()
-        const rise = u.camWorld.mul(vec4(view.div(distance.max(1e-4)), 0)).y
-        return select(rise.greaterThan(1e-4), min(distance, u.focusDepth.div(rise.max(1e-4))), distance)
-      }
-      // The same for the pixel being drawn, with the watched vehicle's sphere in front of it.
-      const softnessHere = (p: N) => {
-        const ray = getViewPosition(p, float(0.5), u.projInv).normalize()
+        const ray = view.div(distance.max(1e-4))
+        const rise = u.camWorld.mul(vec4(ray, 0)).y
+        const path = select(rise.greaterThan(1e-4), min(distance, u.focusDepth.div(rise.max(1e-4))), distance)
         const centre = u.focusSubject.xyz, radius = u.focusSubject.w
         const along = dot(centre, ray)
         const off = dot(centre, centre).sub(along.mul(along)).max(0).sqrt()
         const inside = float(1).sub(smoothstep(radius.mul(FOCUS_SUBJECT_CORE), radius.max(1e-3), off)).mul(step(0, along))
-        const path = waterPath(p)
         return smoothstep(u.focusNear, u.focusFar, path).mul(float(1).sub(inside))
       }
       // Carry weighted radiance and weight through both axes. A dry or focused
@@ -1262,16 +1260,20 @@ export class PostChain {
       const horizontal = Fn(() => {
         const p = uv()
         const sum = vec4(0).toVar()
-        const reach = softnessHere(p).mul(FOCUS_RADIUS / 4).div(u.aspect)
-        for (let i = -4; i <= 4; i++) {
-          // Align the colour and wet mask to the same source texel. Bilinear
-          // colour at an unaligned wet tap could already contain a dry neighbour.
+        const here = softnessHere(p).toVar()
+        If(here.greaterThan(0.001), () => {
+          const reach = here.mul(FOCUS_RADIUS / 4).div(u.aspect)
           const size = vec2(color.size())
-          const q = p.add(vec2(reach.mul(i), 0)).mul(size).floor().clamp(vec2(0), size.sub(1)).add(0.5).div(size)
-          const wet = screenMedium(q, u.projInv, u.camWorld, float(1))
-          const w = softnessHere(q).mul(step(0.999, wet)).mul((5 - Math.abs(i)) / 25)
-          sum.addAssign(vec4(color.sample(q).rgb.mul(w), w))
-        }
+          for (let i = -4; i <= 4; i++) {
+            // Classify the source texel itself, before interpolating across a waterline.
+            const q = p.add(vec2(reach.mul(i), 0)).mul(size).floor().clamp(vec2(0), size.sub(1)).add(0.5).div(size)
+            const w = softnessHere(q).mul((5 - Math.abs(i)) / 25).toVar()
+            If(u.focusSplit.greaterThan(0.5), () => {
+              w.mulAssign(step(0.999, screenMedium(q, u.projInv, u.camWorld, float(1))))
+            })
+            sum.addAssign(vec4(color.sample(q).rgb.mul(w), w))
+          }
+        })
         return sum
       })
       const first: N = rtt(horizontal(), null, null, options)

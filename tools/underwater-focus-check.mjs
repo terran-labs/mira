@@ -3,7 +3,8 @@
  * src/fx/post/PostChain.ts, issue 204). Observations for a pull request: nothing here is a gate.
  *
  *   tools/heavy.sh node tools/underwater-focus-check.mjs <checkout with dist> <out>
- *       [--frames] [--cost] [--builds] [--backends webgpu,webgl] [--levels 0,2,3,5]
+ *       [--frames] [--cost] [--builds] [--invariants] [--backends webgpu,webgl] [--levels 0,2,3,5]
+ * --invariants checks the weight texture at the waterline, the focal range and the dry pass gates.
  *
  * Alpine 4 with the clock stopped at the hour the sun is highest over each pose, and no bots. The camera is held by a system placed
  * ahead of the underwater one, at one of four poses found from the terrain:
@@ -16,7 +17,7 @@
  *           touch phone, DPR 2) on Cinematic, the level the quality table gives the effect.
  * --cost    the pass alone, in three comparisons at each level, each in alternating blocks on
  *           one page. Under water (across) with the pass drawn 41 times a frame against once:
- *           the difference over the 40 extra draws is one draw of the half-resolution pass,
+ *           the difference over the 40 extra pairs is one horizontal and vertical blur,
  *           read above the machine's noise. Under water with the pass at full strength against
  *           idle (a strength below the chain's cut-off: same graph, the pass not redrawn and its
  *           composite branch skipped): the whole effect, pass and composite. In air, the graph
@@ -31,6 +32,7 @@
  *           veil, and on from a saved setting at entry (the covered entry preparation).
  */
 import { chromium } from 'playwright-core'
+import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { cpus, loadavg } from 'node:os'
@@ -43,7 +45,7 @@ const [dir, out] = argv
 if (!dir || !out || dir.startsWith('--') || out.startsWith('--')) throw new Error('usage: underwater-focus-check.mjs <checkout> <out> [--frames] [--cost] [--builds]')
 const backends = opt('--backends', 'webgpu,webgl').split(',')
 const levels = opt('--levels', '0,2,3,5').split(',').map(Number)
-const all = !flag('--frames') && !flag('--cost') && !flag('--builds')
+const all = !flag('--frames') && !flag('--cost') && !flag('--builds') && !flag('--invariants')
 const PARAM = 'post.underwaterFocus'
 /** Below the chain's 0.001 cut-off: the graph keeps the pass, which is neither redrawn nor read. */
 const IDLE = 0.0005
@@ -116,6 +118,10 @@ async function rig(page) {
     if (!deep) throw new Error('no deep water with a long view along the bed')
     const toGrove = { x: (grove.x - stand.x) / 9, z: (grove.z - stand.z) / 9 }
     const poses = {
+      split: {
+        eye: [stand.x, seaLevel, stand.z], look: [grove.x, seaLevel, grove.z],
+        vehicle: [stand.x, bed(stand.x, stand.z) + 1, stand.z],
+      },
       air: {
         eye: [stand.x, sea(stand.x, stand.z) + 5, stand.z], look: [grove.x + toGrove.x * 60, sea(stand.x, stand.z) + 1, grove.z + toGrove.z * 60],
         vehicle: [stand.x + toGrove.x * 7, sea(stand.x, stand.z) + 0.4, stand.z + toGrove.z * 7],
@@ -200,6 +206,58 @@ const chainState = (page) => page.evaluate((id) => {
 }, PARAM)
 
 // --- frames ---------------------------------------------------------------------------------
+// Read the first pass's actual CoC weights. A dry source tap entering this
+// texture could bleed into neighbouring water even when the final air mix is zero.
+if (flag('--invariants')) for (const backend of backends) {
+  const page = await enter(backend, { viewport: { width: 960, height: 640 } })
+  try {
+    await page.evaluate(() => window.mira.params.set('water.waveHeight', 0))
+    await rig(page)
+    await setLevel(page, 3)
+    await setFocus(page, 1)
+    const weights = () => page.evaluate(async () => {
+      const { renderer, postChain } = window.mira.game
+      const { renderTarget: target } = postChain.built.focusHorizontal
+      const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, target.width, target.height)
+      let sum = 0, top = 0, bottom = 0
+      for (let y = 0; y < target.height; y++) for (let x = 0; x < target.width; x++) {
+        const raw = pixels[(y * target.width + x) * 4 + 3]
+        // The target stores positive half floats; zero and ordering are identical
+        // for their unsigned bit patterns. Only zero and relative sums are used.
+        sum += raw
+        if (y < target.height / 8) top += raw
+        if (y > target.height * 7 / 8) bottom += raw
+      }
+      return { sum, top, bottom }
+    })
+    await pose(page, 'across')
+    async function focalRange(near, far) {
+      await page.evaluate(([n, f]) => {
+        window.mira.params.set('post.underwaterFocusNear', n)
+        window.mira.params.set('post.underwaterFocusFar', f)
+      }, [near, far])
+      await frames(page, 6)
+      return (await weights()).sum
+    }
+    const long = await focalRange(40, 150), short = await focalRange(1, 10)
+    assert.ok(short > long, 'Moving the focal range closer softens more of the underwater view')
+    await pose(page, 'split')
+    await frames(page, 6)
+    const split = await weights()
+    // Readback row order differs across renderers. Only the water side may
+    // contain samples; a completely empty target would hide a missing effect.
+    assert.equal(Math.min(split.top, split.bottom), 0, 'The dry side contributes zero blur weight')
+    assert.ok(Math.max(split.top, split.bottom) > 0, 'The submerged side contains blur samples')
+    await pose(page, 'air')
+    await frames(page, 6)
+    assert.deepEqual(await page.evaluate(() => {
+      const graph = window.mira.game.postChain.built
+      return [graph.focusHorizontal.autoUpdate, graph.focusTex.autoUpdate]
+    }), [false, false])
+    console.log('Underwater focus invariants passed', backend)
+  } finally { await page.context().close() }
+}
+
 if (all || flag('--frames')) {
   const sizes = [{ name: 'desktop-1440x900', context: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 } },
     { name: 'phone-390x844', context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true } }]
@@ -263,7 +321,11 @@ const timedBlock = (page, n, repeat = 0) => page.evaluate(async ([n, repeat]) =>
   const drawFocus = focusNode?.updateBefore
   if (repeat && focusNode && typeof drawFocus === 'function') focusNode.updateBefore = function (...args) {
     const result = drawFocus.apply(this, args)
-    if (this.autoUpdate) for (let i = 0; i < repeat; i++) { drawFocus.apply(this, args); extraDraws++ }
+    if (this.autoUpdate) for (let i = 0; i < repeat; i++) {
+      game.postChain.built.focusHorizontal?.updateBefore(...args)
+      drawFocus.apply(this, args)
+      extraDraws++
+    }
     return result
   }
   game.frame = () => {}
