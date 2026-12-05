@@ -500,23 +500,37 @@ try {
   // 4. Ram. The hunter (A on the first run) starts as "it". Park the other just ahead, then drive into it.
   // Wait for both vehicles to finish planet-arrival materialization before teleporting them,
   // so Materialize.pin() does not pull a still-materializing victim back onto the spawn pad.
-  await Promise.all([H, V].map((p) => p.waitForFunction(() => !window.mira.materialize?.isMaterializing?.(window.mira.player), null, { timeout: 20000 }).catch(() => {})))
+  await Promise.all([H, V].map((p) => p.waitForFunction(() => !window.mira.materialize?.isMaterializing?.(window.mira.player), null, { timeout: 20000 })))
   const itBefore = itStart
-  await H.evaluate(() => {
+  const hunterStart = await H.evaluate(() => {
     const s = window.mira.terrain.spawnPoint(0)
     window.mira.player.teleport(s.position, 0)
+    return { x: s.position.x, z: s.position.z }
   })
-  await V.evaluate(() => {
+  const victimStart = await V.evaluate(() => {
     const s = window.mira.terrain.spawnPoint(0)
     s.position.z -= 7
     s.position.y = window.mira.terrain.heightAt(s.position.x, s.position.z) + 1.5
     window.mira.player.teleport(s.position, 0)
+    return { x: s.position.x, z: s.position.z }
   })
-  await wait(1500) // let both settle and the join cooldown expire
+  // Both players have joined and seen the mode reset. Allow a full room cooldown
+  // from here, then verify both views of the fixture immediately before driving.
+  await wait(await H.evaluate(() => window.mira.params.get('tag.cooldown').value * 1000))
   await H.bringToFront()
+  await Promise.all([[H, idV, victimStart], [V, idH, hunterStart]].map(([page, peer, target]) =>
+    page.waitForFunction(({ peer, target }) => {
+      const remote = window.miraNet.remotes.get(peer)
+      if (!remote?.responding || remote.paused) return false
+      const p = remote.vehicle.body.translation()
+      return Math.hypot(p.x - target.x, p.z - target.z) < 1
+    }, { peer, target }, { timeout: 20000 })))
   await H.keyboard.down('KeyW')
-  await H.waitForFunction((base) => window.miraNet.stats.rams > base, ramsBase[H === a ? 0 : 1], { timeout: 8000 }).catch(() => {})
-  await H.keyboard.up('KeyW')
+  try {
+    await H.waitForFunction(id => window.miraNet.game.it === id, idV, { timeout: 8000 }).catch(() => {})
+  } finally {
+    await H.keyboard.up('KeyW')
+  }
   const rammed = await settle(async () => [...await both(() => window.miraNet.stats.rams), ...await both(() => window.miraNet.game.it)],
     ([rA, rB, iA, iB]) => rA - ramsBase[0] + rB - ramsBase[1] > 0 && iA === idV && iB === idV)
   const [ramsA, ramsB, itA, itB] = rammed.value
