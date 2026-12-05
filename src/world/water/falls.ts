@@ -327,12 +327,13 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   // the fall's speed. Its sides fade over a fifth of its width, so it has no hard edge.
   const p = uv(), travel = p.y.sub(time.mul(1.2))
   const rope = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)); return r.mul(r).mul(r) }
-  // Distance-guard the fine 17/m rope octave past 80..150 m where strands merge into the coarse slab.
+  // Distance-guard the fine 17/m rope octave past 80..150 m; evaluate fade in the vertex stage.
+  const fineFade = float(1).sub(smoothstep(80, 150, positionView.length())).toVarying('vFallFineFade')
   const ropes = Fn(() => {
     const coarse = rope(mx_noise_float(vec3(p.x.mul(7), travel.mul(0.6), time.mul(0.2)))).toVar()
-    const fineFade = float(1).sub(smoothstep(80, 150, positionView.length()))
-    If(fineFade.greaterThan(0.001), () => {
-      coarse.assign(max(coarse, rope(mx_noise_float(vec3(p.x.mul(17), travel.mul(1.3), time.mul(0.3).add(5)))).mul(0.8).mul(fineFade)))
+    const w = fineFade.toVar()
+    If(w.greaterThan(0.001), () => {
+      coarse.assign(max(coarse, rope(mx_noise_float(vec3(p.x.mul(17), travel.mul(1.3), time.mul(0.3).add(5)))).mul(0.8).mul(w)))
     })
     return coarse
   })()

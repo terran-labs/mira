@@ -240,61 +240,52 @@ export class WaterfallMist {
     const vMistUp = up.toVarying('vMistUp')
     const vMistView = view.toVarying('vMistView')
     const vMistFadeFwd = vec2(lifeFade.mul(nearFade).mul(farFade).mul(config.z).mul(this.strength), forwardScatter).toVarying('vMistFadeFwd')
+    const vMistTint = mix(tint, vec3(0.95, 0.98, 1), 0.72).mul(this.exposureDim).toVarying('vMistTint')
     const vRq = vMistRQ.xy
     const vAge = vMistRQ.z
     const vDist = vMistRQ.w
 
     const qLenSq = q.lengthSq()
-    const noisePair = Fn(() => {
-      const out = vec2(0.5, 0.5).toVar()
-      // Empty quad corners (|q|^2 >= 1.44 -> radialDist >= 0.99 -> softDisc == 0) skip all 4 FBM octaves.
-      If(qLenSq.lessThan(1.44), () => {
+    // Merge noise, softDisc, wispMask, and puff lighting so empty quad corners (|q|^2 >= 1.44 or
+    // softDisc == 0) skip all 4 FBM octaves, sqrt, normalize, dot, pow, and lighting mixes.
+    const mistShade = Fn(() => {
+      const out = vec4(0, 0, 0, 0).toVar()
+      const r2 = qLenSq.toVar()
+      If(r2.lessThan(1.44), () => {
         const noiseCoord = vec3(
           vRq.mul(1.85).add(vec2(random.z.mul(41.7), random.y.mul(11.3))),
           vAge.mul(0.55).add(random.x.mul(19.1)),
         )
-        out.x.assign(mx_fractal_noise_float(noiseCoord, 2, 2, 0.5).mul(0.5).add(0.5))
-        // Skip fine 2-octave FBM past 110 m where high-frequency mist detail falls below a pixel.
-        If(vDist.lessThan(110), () => {
-          out.y.assign(mx_fractal_noise_float(
-            vec3(vRq.mul(4.1).add(vec2(random.x.mul(29.3), random.z.mul(53.1))), vAge.mul(0.85)),
-            2, 2, 0.5,
-          ).mul(0.5).add(0.5))
+        const coarse = mx_fractal_noise_float(noiseCoord, 2, 2, 0.5).mul(0.5).add(0.5).toVar()
+        const radialDist = r2.sqrt().add(coarse.sub(0.5).mul(0.42))
+        const sd = float(1).sub(smoothstep(0.08, 0.98, radialDist)).max(0).toVar()
+        If(sd.greaterThan(0.001), () => {
+          const fine = float(0.5).toVar()
+          // Skip fine 2-octave FBM past 110 m where high-frequency mist detail falls below a pixel.
+          If(vDist.lessThan(110), () => {
+            fine.assign(mx_fractal_noise_float(
+              vec3(vRq.mul(4.1).add(vec2(random.x.mul(29.3), random.z.mul(53.1))), vAge.mul(0.85)),
+              2, 2, 0.5,
+            ).mul(0.5).add(0.5))
+          })
+          const fbm = coarse.mul(0.62).add(fine.mul(0.38))
+          const wispMask = smoothstep(0.18, 0.78, fbm.mul(sd.pow(0.7)))
+          const zBulge = float(1).sub(r2).max(0.08).sqrt()
+          const puffNormal = normalize(vMistRight.mul(q.x).add(vMistUp.mul(q.y)).add(vMistView.mul(zBulge)))
+          const ndotl = puffNormal.dot(light.sunDir).clamp(-1, 1)
+          const wrapDiffuse = smoothstep(-0.35, 0.85, ndotl)
+          const hemiFactor = puffNormal.y.mul(0.5).add(0.5)
+          const ambient = mix(light.groundRad, light.skyRad, hemiFactor)
+          const direct = light.sunRad.mul(wrapDiffuse.add(vMistFadeFwd.y))
+          const densityShade = mix(0.82, 1.08, coarse)
+          out.xyz.assign(vMistTint.mul(ambient.add(direct)).mul(densityShade))
+          out.w.assign(sd.mul(mix(0.35, 1, wispMask)).mul(vMistFadeFwd.x))
         })
       })
       return out
     })()
-    const coarse = noisePair.x
-    const fine = noisePair.y
-    const fbm = coarse.mul(0.62).add(fine.mul(0.38))
-
-    const radialDist = qLenSq.sqrt().add(coarse.sub(0.5).mul(0.42))
-    const softDisc = float(1).sub(smoothstep(0.08, 0.98, radialDist)).max(0)
-    const wispMask = Fn(() => {
-      const out = float(0).toVar()
-      const sd = softDisc.toVar()
-      If(sd.greaterThan(0.001), () => {
-        out.assign(smoothstep(0.18, 0.78, fbm.mul(sd.pow(0.7))))
-      })
-      return out
-    })()
-    material.opacityNode = softDisc
-      .mul(mix(0.35, 1, wispMask))
-      .mul(vMistFadeFwd.x)
-
-    const zBulge = float(1).sub(qLenSq).max(0.08).sqrt()
-    const puffNormal = normalize(vMistRight.mul(q.x).add(vMistUp.mul(q.y)).add(vMistView.mul(zBulge)))
-    const ndotl = puffNormal.dot(light.sunDir).clamp(-1, 1)
-    const wrapDiffuse = smoothstep(-0.35, 0.85, ndotl)
-    const hemiFactor = puffNormal.y.mul(0.5).add(0.5)
-    const ambient = mix(light.groundRad, light.skyRad, hemiFactor)
-    const direct = light.sunRad.mul(wrapDiffuse.add(vMistFadeFwd.y))
-    const mistTint = mix(tint, vec3(0.95, 0.98, 1), 0.72)
-    const densityShade = mix(0.82, 1.08, coarse)
-    material.colorNode = mistTint
-      .mul(ambient.add(direct))
-      .mul(densityShade)
-      .mul(this.exposureDim)
+    material.colorNode = mistShade.xyz
+    material.opacityNode = mistShade.w
 
     applyCurve(material)
     this.mesh = new THREE.Mesh(geometry, material)

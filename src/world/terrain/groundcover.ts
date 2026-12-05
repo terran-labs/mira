@@ -427,6 +427,7 @@ class Layer {
   /** O(active) list of slots where something actually grows, so compact() skips empty slots. */
   private readonly activeSlots: Int32Array
   private readonly activePos: Int32Array
+  private readonly slotLodMulSq: Float32Array
   private activeCount = 0
   /** Some slot was replanted since the instances were last written. */
   private dirty = false
@@ -474,6 +475,7 @@ class Layer {
     }))
     this.hasFar = this.batches.some((b) => b.far)
     this.slotShape = new Uint8Array(count)
+    this.slotLodMulSq = new Float32Array(count)
     this.cellX = new Int32Array(count)
     this.cellZ = new Int32Array(count)
     this.queue = new Int32Array(count)
@@ -678,8 +680,9 @@ class Layer {
     // on the levels that draw a shorter distance.
     const far = this.spec.n * this.spec.spacing * 0.5 * 0.95 * reachScale.value + this.margin
     const far2 = far * far
-    const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround
+    const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround, sLod = this.slotLodMulSq
     const active = this.activeSlots
+    const lodNearSq = lodNear * lodNear
     const nearMin = lodNear * 0.8
     const nearMax = lodNear * 1.2
     const nearMin2 = nearMin * nearMin
@@ -700,8 +703,7 @@ class Layer {
           const s4 = s * 4
           let isFar = d2 > nearMax2
           if (!isFar && d2 > nearMin2) {
-            const at = lodNear * (0.8 + 0.4 * ((sP[s4] * 2.17) % 1))
-            isFar = d2 > at * at
+            isFar = d2 > lodNearSq * sLod[s]
           }
           if (isFar) {
             if (fk >= fRoom) continue
@@ -756,8 +758,7 @@ class Layer {
       if (distant) {
         let isFar = d2 > nearMax2
         if (!isFar && d2 > nearMin2) {
-          const at = lodNear * (0.8 + 0.4 * ((sP[s * 4] * 2.17) % 1))
-          isFar = d2 > at * at
+          isFar = d2 > lodNearSq * sLod[s]
         }
         if (isFar) { distant.add(sO, sP, sT, sG, s); continue }
       }
@@ -796,7 +797,10 @@ class Layer {
     const x = (cx + 0.1 + 0.8 * unit(h, 0)) * spacing
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
     const P = this.slotParam
-    P[s * 4] = unit(h, 5) * Math.PI * 2
+    const yaw = unit(h, 5) * Math.PI * 2
+    P[s * 4] = yaw
+    const lodMul = 0.8 + 0.4 * ((yaw * 2.17) % 1)
+    this.slotLodMulSq[s] = lodMul * lodMul
     P[s * 4 + 1] = 0
     P[s * 4 + 2] = 0
     P[s * 4 + 3] = 0
@@ -1240,12 +1244,16 @@ export class GroundCover implements System {
       // Guard all 5 texture fetches behind distance so terrain beyond the cover reach skips them.
       return Fn(() => {
         const out = vec3(col).toVar()
-        // Uniform guard skips distance length() and smoothstep on worlds/levels with cover shade off.
+        // Uniform guard skips distance checks on worlds/levels with cover shade off;
+        // squared-distance pre-check skips sqrt() + smoothstep() on ~80% of terrain pixels past ~62 m.
         If(shadeStrength.greaterThan(0.001), () => {
           const shadeReach = reachScale.mul(SHADE_REACH)
-          const dist = vec2(at.x, at.z).sub(vec2(cameraPosition.x, cameraPosition.z)).length()
-          const near = smoothstep(shadeReach.mul(0.95), shadeReach.mul(0.5), dist)
-          If(near.greaterThan(0.001), () => {
+          const maxR = shadeReach.mul(0.95)
+          const delta = vec2(at.x, at.z).sub(vec2(cameraPosition.x, cameraPosition.z))
+          const d2 = delta.dot(delta)
+          If(d2.lessThan(maxR.mul(maxR)), () => {
+            const dist = d2.sqrt()
+            const near = smoothstep(maxR, shadeReach.mul(0.5), dist)
             const uv = vec2(at.x, at.z).div(SHADE_N * SHADE_SPACING)
             const o = 1.6 / SHADE_N
             const mip = smoothstep(20, 65, dist).mul(1.5)

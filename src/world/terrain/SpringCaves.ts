@@ -375,7 +375,7 @@ export class SpringCaves implements System {
     this.group.visible = this.enabled
 
     const p = positionWorld
-    const camDist = positionView.length()
+    const camDist = positionView.length().toVarying('vCaveCamDist')
     const grain = Fn(() => {
       const g = float(0.94).toVar()
       const d = camDist.toVar()

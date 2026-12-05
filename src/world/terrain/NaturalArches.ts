@@ -9,7 +9,7 @@
  * modifications. Colliders wrap cleanly across the torus seam in `syncColliders(px, pz)`.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, mix, normalGeometry, positionWorld, uniform, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, mix, normalGeometry, positionWorld, uniform, vec3 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -200,8 +200,16 @@ export class NaturalArches implements System {
       ? look.groundColour(p, normalGeometry.y, volcanic, true)
       : vec3(0.55, 0.56, 0.58)
     // Exposed glacier-blue inner rock strata on Ice Moon arches while upper flat faces stay snowy white.
-    const iceTint = mix(vec3(0.54, 0.78, 0.94), baseCol, float(0.35).add(normalGeometry.y.max(0).mul(0.65)))
-    const finalCol = mix(baseCol, iceTint, iceLook.mul(this.sunLightTint))
+    // Skip ice tinting on the 8 non-ice worlds where iceLook == 0.
+    const finalCol = Fn(() => {
+      const out = vec3(baseCol).toVar()
+      const iceW = iceLook.mul(this.sunLightTint).toVar()
+      If(iceW.greaterThan(0.001), () => {
+        const iceTint = mix(vec3(0.54, 0.78, 0.94), out, float(0.35).add(normalGeometry.y.max(0).mul(0.65)))
+        out.assign(mix(out, iceTint, iceW))
+      })
+      return out
+    })()
     mat.colorNode = finalCol.mul(ao).mul(mix(vec3(1), stone.gain, rocky))
     mat.roughnessNode = mix(float(0.42), stone.roughness, rocky)
     mat.normalNode = stone.normal(rocky)
