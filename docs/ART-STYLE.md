@@ -44,6 +44,16 @@ In the lobby-synced sky, show the satellites that orbit the player's world. From
 
 The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter of 4° to 6° on Alpine and a parent diameter of 14° to 18° on Moon. Moon has pale highlands and darker grey maria. Alpine has blue seas, green land, broken white cloud bands and a thin sunlit atmospheric rim. The dark hemisphere hides the stars. Judge scale in a frame that includes the horizon (owner review of #284, 4 December 2026).
 
+**The sky is the planet's own air (owner, 4 December 2026, #284; beta preview `sky.planetaryAtmo`).** "If I fly up in the air, I don't want to see a giant foggy zone below the center line of the screen with the planet down below me. I want to see the sun above, and I want to see gorgeous atmospheric rendering, including all the glows, Rayleigh scattering, etc., for the planetary surface. And potentially, if I fly high enough, I just want to see the backdrop of space and a little planet with a little glow around it below." With the preview on:
+
+- The air is a shell round the sphere the terrain is drawn on (`src/world/sky/planetaryAtmo.ts`): the horizon dips where the land's does, and nothing is drawn level with the eye that is not there.
+- From the ground the sky keeps each planet's own colours and the brightness it had. The sun's light, the sky's light and the exposure do not change with the preview.
+- From a jet's hover height the air is a rim of light on the planet's edge, brightest and palest against the surface, thinning to its own blue (or the planet's hue) and then to black. Stars show by day wherever the sky is dark, and never in front of the planet.
+- From high up it is a small planet with a glow round it against space.
+- A world with no air has none of it at any height: black sky and stars from the ground up.
+- Land and sea seen from above stay crisp and in their own colours under a thin veil that thickens only toward the planet's edge. Haze that hides the island from above is a fault.
+- The sky's cloud layer is a shell round the planet, not a plane: it curves down to the horizon and is not stretched there.
+
 - **Subtle celestial phenomema:** Night meteors and comets (`AlienSkyMesh.ts`) must enter and fade gently at realistic delicate scales rather than popping in as abrupt bright blobs.
 - **Unified horizon fog above and below water:** Distant mountain ranges, ocean surfaces (`surface.ts`), and the far underwater seafloor must blend smoothly into perceptual horizon haze with zero hard banded cutoff lines.
 - **Banding-free gradients and depth cues:** Apply smooth HDR lamp/exposure rolloff and subtle pre-display dithering so underwater headlights and sky gradients never show 8-bit color contours.

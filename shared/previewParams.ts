@@ -6,6 +6,16 @@ export const lobbyCelestial = defineParam<number>({
   group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
+/**
+ * The sky as the planet's own shell of air (src/world/sky/planetaryAtmo.ts, issue #284): a sky
+ * from the ground, a glowing rim round the planet from high up, space above it. 0 is the
+ * flat-world sky, clouds and fog as shipped.
+ */
+export const skyPlanetaryAtmo = defineParam<number>({
+  id: 'sky.planetaryAtmo', label: 'Planetary atmosphere (curved sky, clouds and haze)',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const skyAuroraStyle = defineParam<number>({
   id: 'sky.auroraStyle', label: 'Aurora look: 0 curtains, 1 low arc, 2 tall curtains, 3 glow',
   group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,

@@ -60,6 +60,7 @@ import { taau } from './TAAUNode'
 import { CurvedVelocity } from './CurvedVelocity'
 import { cloudVolume, compositeClouds, sampleCompositeCloud } from './clouds'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
+import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
@@ -914,7 +915,9 @@ export class PostChain {
     const seed = Number(params.get('world.seed')?.value ?? 0)
     // Longer streaks as the sun drops toward the horizon.
     const reach = burstReach(sun.y, P.postRayLength.value * Math.PI / 180)
-    const share = rayGlowShare(sun.y, P.postRayHighSun.value)
+    // The rays move the sky's light through the air at the camera. With the planetary atmosphere
+    // on, that air thins as the camera climbs, and above it there is nothing for a ray to light.
+    const share = rayGlowShare(sun.y, P.postRayHighSun.value) * (atmoLive.on > 0 ? atmoLive.air : 1)
     writeBurstFrame(this.burst, sun, seed, this.burstClock, P.postShaftContrast.value, reach)
     this.u.rayShare.value = share
     this.u.rayFill.value = P.postRayFill.value

@@ -150,6 +150,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // low quality levels as we can". The player's own real-time beam is light.headlights
   // (vehicles/effects/headlights.ts), on by default at every level; it is not in this table.
   'light.groundPools': [0, 0, 0, 0, D, D],
+  // Steps a sky pixel takes through the planet's air (src/world/sky/planetaryAtmo.ts), read
+  // only with sky.planetaryAtmo on. The sky covers the screen, so weak levels take few.
+  'sky.atmoRaySteps': [4, 4, 6, 8, 10, 12],
   'post.bloom': highOn,
   'post.heat': highOn,
   'post.temporal': [false, false, false, false, true, true],

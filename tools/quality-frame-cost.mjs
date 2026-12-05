@@ -1,5 +1,7 @@
 // Run from a checkout with dependencies: tools/heavy.sh node tools/quality-frame-cost.mjs [built checkout or release snapshot]
 // Prints a Markdown table for release notes. Timing values are observations. No performance thresholds.
+// To compare a setting, MIRA_FRAME_COST_PARAMS='{"sky.planetaryAtmo":1}' sets parameters after the rig's own, and
+// MIRA_FRAME_COST_SKY=1 tilts the fixed camera up so the sky fills most of the frame. Both are named in the table's first line.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -21,7 +23,7 @@ export function quantile(values, fraction) {
 const fmt = (value) => (value === null || value === undefined ? 'n/a' : Number(value).toFixed(2))
 
 /** Measure settled night frame cost on a built checkout or frozen snapshot across backends and quality levels. */
-export async function measureSnapshot({ dir = '.', browser: passedBrowser = null, backends = DEFAULT_BACKENDS, levels = DEFAULT_LEVELS } = {}) {
+export async function measureSnapshot({ dir = '.', browser: passedBrowser = null, backends = DEFAULT_BACKENDS, levels = DEFAULT_LEVELS, params: extraParams = {}, sky = false } = {}) {
   const release = await readFile(join(dir, 'dist/build.json'), 'utf8').then(JSON.parse).catch(() => ({}))
   const app = await serveStable({ dir, port: 0 })
   const rows = new Map()
@@ -42,8 +44,9 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
         await page.goto(`http://127.0.0.1:${app.server.address().port}/?planet=alpine&seed=4&autoplay=1&vehicle=buggy&daydream=0&room=bench-${backend}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
         await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.miraNet?.isHost, null, { timeout: 90000 })
         assert.equal(await page.evaluate(() => window.mira.game.backend), backend)
-        await page.evaluate(() => {
+        await page.evaluate(({ extraParams, sky }) => {
           const { params, game } = window.mira
+          window.frameCostSky = sky
           game.quality.setAuto(false)
           // Measure settled presets. The manual transition veil starts asynchronous
           // preparation for other variants, which can continue into the next block.
@@ -53,7 +56,8 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
           params.set('bots.count', 4)
           params.set('sun.timeOfDay', 23)
           params.set('sun.dayLength', 0)
-        })
+          for (const [id, value] of Object.entries(extraParams)) params.set(id, value)
+        }, { extraParams, sky })
         await page.waitForFunction(() => {
           const { bots, materialize } = window.mira
           return bots.vehicles.length === 4 && bots.vehicles.every((v) => !materialize.isMaterializing(v))
@@ -72,7 +76,7 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
             vehicle.teleport(place((i - 2) * 6, (i % 2) * 4, 2), 0)
             vehicle.body.setBodyType(2, true) // Rapier position-based kinematic body
           }
-          camera.setCinematicPose(place(0, 32, 8), place(0, 2, 2), 60)
+          camera.setCinematicPose(place(0, 32, 8), place(0, 2, window.frameCostSky ? 30 : 2), 60)
         }
         const byLevel = new Map()
         for (const level of [...order, ...order.toReversed()]) {
@@ -225,6 +229,7 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
       loads,
       loadMin: Math.min(...loads),
       loadMax: Math.max(...loads),
+      variant: [...Object.entries(extraParams).map(([id, value]) => `${id} ${value}`), ...(sky ? ['camera tilted to the sky'] : [])].join(', '),
       rows: measuredRows,
     }
   } finally {
@@ -235,9 +240,9 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
 
 /** Render the classic single-version frame-cost Markdown table for release checks and notes. */
 export function formatSingleVersionTable(measurement) {
-  const { release, browserVersion, cpuModel, platform, arch, loadMin, loadMax, rows } = measurement
+  const { release, browserVersion, cpuModel, platform, arch, loadMin, loadMax, rows, variant } = measurement
   const lines = [
-    `Frame cost (ms), ${release.version ?? 'local build'}. Chrome ${browserVersion}, ${cpuModel}, ${platform} ${arch}, 1280×720 DPR 1. Alpine seed 4, 23:00, four parked mixed bots. Sampled load ${loadMin.toFixed(1)} to ${loadMax.toFixed(1)}.`,
+    `Frame cost (ms), ${release.version ?? 'local build'}. Chrome ${browserVersion}, ${cpuModel}, ${platform} ${arch}, 1280×720 DPR 1. Alpine seed 4, 23:00, four parked mixed bots${variant ? `, ${variant}` : ''}. Sampled load ${loadMin.toFixed(1)} to ${loadMax.toFixed(1)}.`,
     '| Backend | Quality | Script p50 | GPU tail p50 | Total p50 | Total p95 | GPU span p50 |',
     '|---|---|---:|---:|---:|---:|---:|',
     ...rows.map((r) => `| ${[r.label, r.name, fmt(r.scriptP50), fmt(r.tailP50), fmt(r.totalP50), fmt(r.totalP95), fmt(r.gpuSpanP50)].join(' | ')} |`),
@@ -252,7 +257,7 @@ async function main() {
   console.log = console.error
   try {
     const dir = process.argv[2] ?? '.'
-    const measurement = await measureSnapshot({ dir })
+    const measurement = await measureSnapshot({ dir, params: JSON.parse(process.env.MIRA_FRAME_COST_PARAMS ?? '{}'), sky: process.env.MIRA_FRAME_COST_SKY === '1' })
     report(formatSingleVersionTable(measurement))
   } finally {
     console.log = report

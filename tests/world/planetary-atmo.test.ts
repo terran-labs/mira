@@ -1,0 +1,169 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { Vector3 } from 'three/webgpu'
+import { skyPlanetaryAtmo } from '../../shared/previewParams'
+import { curveOffset, curveParam, curveRadius, updateCurve } from '../../src/world/curve'
+import { applyPlanet, PLANETS } from '../../src/world/planets'
+import {
+  ATMO_COLUMN_MAX, ATMO_LUT_SIZE, atmoLive, atmoMarch, atmoSunlight, atmoRadius, buildAtmoLut, createAtmoState, horizonDip, limbSine,
+  planetarySkyRadiance, sampleAtmoLut, updateAtmoState, FLAT_WORLD_RADIUS,
+} from '../../src/world/sky/planetaryAtmo'
+import { horizonColors, luminance, skyRadiance, type Vec3 } from '../../src/world/sky/skyMath'
+import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
+import { AERIAL_HEIGHT, aerialHeightNow } from '../../src/world/weather/fog'
+
+const SIZE = 2048
+const R = curveRadius(SIZE, 0.75)
+const SUN: Vec3 = [0.5, Math.sqrt(0.75), 0]
+const atmoFor = (planet: string, steps = 8) => {
+  applyPlanet(planet, 1)
+  const sky = { ...currentSkyParams(), rayleighColor: [...currentSkyParams().rayleighColor] as [number, number, number] }
+  return { sky, atmo: updateAtmoState(createAtmoState(), sky, R, skyAtmoHeight.value, skyAtmoDensity.value, steps) }
+}
+const lum = (planet: ReturnType<typeof atmoFor>, dir: Vec3, altitude: number, sun = SUN) =>
+  luminance(planetarySkyRadiance(dir, sun, altitude, planet.atmo, planet.sky))
+
+afterEach(() => { applyPlanet('volcanic', 1); curveParam.value = curveParam.def.default; atmoLive.on = 0 })
+
+describe('the optical depth table', () => {
+  const lut = buildAtmoLut({ radius: R, height: 720 })
+  const at = (i: number, j: number, c: number) => lut.data[(j * ATMO_LUT_SIZE + i) * 4 + c]
+
+  it('is finite and within its range everywhere, the planet\'s shadow included', () => {
+    for (const v of lut.data) { expect(Number.isFinite(v)).toBe(true); expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(ATMO_COLUMN_MAX) }
+    // Straight up from the ground is one scale height of each; straight down is the planet.
+    expect(at(0, ATMO_LUT_SIZE - 1, 0)).toBeCloseTo(1, 1)
+    expect(at(0, ATMO_LUT_SIZE - 1, 1)).toBeCloseTo(1, 1)
+    expect(at(0, 0, 0)).toBe(ATMO_COLUMN_MAX)
+  })
+
+  it('never has more air toward a higher sun, nor from higher up with the sun above level', () => {
+    for (let c = 0; c < 2; c++) {
+      for (let i = 0; i < ATMO_LUT_SIZE; i++) for (let j = 1; j < ATMO_LUT_SIZE; j++) expect(at(i, j, c)).toBeLessThanOrEqual(at(i, j - 1, c) + 1e-6)
+      for (let j = ATMO_LUT_SIZE / 2; j < ATMO_LUT_SIZE; j++) for (let i = 1; i < ATMO_LUT_SIZE; i++) expect(at(i, j, c)).toBeLessThanOrEqual(at(i - 1, j, c) + 1e-6)
+    }
+  })
+
+  it('is read between texels as the GPU reads it', () => {
+    const a = sampleAtmoLut(lut, 0, 1)
+    expect(a[0]).toBe(at(0, ATMO_LUT_SIZE - 1, 0))
+    const mid = sampleAtmoLut(lut, 0.5 / (ATMO_LUT_SIZE - 1), 1)
+    expect(mid[0]).toBeCloseTo((at(0, ATMO_LUT_SIZE - 1, 0) + at(1, ATMO_LUT_SIZE - 1, 0)) / 2, 6)
+  })
+})
+
+describe('the sky from the ground up', () => {
+  it('darkens overhead as the camera climbs out of the air: ground, 500 m, 1,200 m', () => {
+    const p = atmoFor('archipelago')
+    const ground = lum(p, [0, 1, 0], 2), mid = lum(p, [0, 1, 0], 500), high = lum(p, [0, 1, 0], 1200)
+    expect(ground).toBeGreaterThan(0.1)
+    expect(mid).toBeLessThan(ground * 0.05)
+    expect(high).toBeLessThan(mid)
+    expect(high).toBeLessThan(1e-4)
+  })
+
+  it('has no wall of horizon colour at eye level from a jet\'s hover height', () => {
+    // The fault this replaces (#284): from 511 m the flat-world sky drew its horizon colour
+    // from level down to the planet's edge, 53 degrees below.
+    const p = atmoFor('archipelago')
+    const groundHorizon = lum(p, [0.9995, 0.03, 0], 2)
+    const level = lum(p, [1, 0, 0], 511)
+    expect(level).toBeLessThan(groundHorizon * 0.02)
+    // The air is a rim on the planet instead: bright just over its edge, gone 30 degrees above it.
+    const dip = horizonDip(R, 511)
+    const over = (degrees: number): Vec3 => { const e = -dip + degrees * Math.PI / 180; return [Math.cos(e), Math.sin(e), 0] }
+    expect(lum(p, over(2), 511)).toBeGreaterThan(level * 50)
+    expect(lum(p, over(30), 511)).toBeLessThan(lum(p, over(2), 511) * 0.1)
+  })
+
+  it('keeps each planet\'s own day sky as bright overhead as the flat-world sky', () => {
+    for (const planet of PLANETS) {
+      const p = atmoFor(planet.id)
+      if (p.atmo.air === 0) continue // no air, no sky: held by the next test
+      const flat = luminance(skyRadiance([0, 1, 0], SUN, p.sky))
+      expect(lum(p, [0, 1, 0], 2), planet.id).toBeGreaterThan(flat * 0.6)
+      expect(lum(p, [0, 1, 0], 2), planet.id).toBeLessThan(flat * 1.6)
+    }
+  })
+
+  it('scatters nothing on a world with no air, from the ground to orbit, by day and at dusk', () => {
+    const p = atmoFor('moon')
+    expect(p.atmo.sunScale).toBe(0)
+    for (const altitude of [2, 100, 511, 2000]) for (const sun of [SUN, [0.999, 0.03, 0] as Vec3, [0.99, -0.1, 0] as Vec3]) {
+      for (const dir of [[0, 1, 0], [1, 0, 0], [0.8, -0.6, 0], [-0.6, 0.8, 0]] as Vec3[]) expect(lum(p, dir, altitude, sun)).toBe(0)
+    }
+  })
+
+  it('goes dark when the flat-world sky does: no sunlight in it after the sun has set', () => {
+    const p = atmoFor('alpine')
+    const night: Vec3 = [0.8, -0.6, 0]
+    const flat = luminance(skyRadiance([0, 1, 0], night, p.sky))
+    // The same moonlit night, to within the little the two skies' own air differs.
+    expect(Math.abs(lum(p, [0, 1, 0], 2, night) - flat)).toBeLessThan(flat * 0.1)
+  })
+
+  it('ends the day on a hilltop when it ends on the shore, and from orbit when the sun meets the planet\'s edge', () => {
+    const shape = { radius: R, height: 720 }
+    for (const sunY of [0.3, 0, -0.03, -0.1]) expect(atmoSunlight(sunY, shape, 60)).toBe(atmoSunlight(sunY, shape, 2))
+    expect(atmoSunlight(-0.1, shape, 60)).toBe(0)
+    // From 511 m the planet's edge is 53 degrees down: a sun 20 degrees below level is still up.
+    expect(atmoSunlight(Math.sin(-20 * Math.PI / 180), shape, 511)).toBeGreaterThan(0.5)
+    expect(atmoSunlight(Math.sin(-60 * Math.PI / 180), shape, 511)).toBe(0)
+  })
+
+  it('stays finite for every planet, height, direction and sun', () => {
+    for (const planet of PLANETS) {
+      const p = atmoFor(planet.id, planet.id === 'desert' ? 4 : 12)
+      for (const altitude of [0, 2, 300, 719, 721, 5000]) for (const sunY of [1, 0.2, 0, -0.04, -0.5]) for (const y of [1, 0.3, 0, -0.3, -0.9, -1]) {
+        const s = Math.sqrt(1 - y * y), c = planetarySkyRadiance([s, y, 0], [Math.sqrt(1 - sunY * sunY), sunY, 0], altitude, p.atmo, p.sky)
+        for (const v of c) { expect(Number.isFinite(v), `${planet.id} ${altitude} ${sunY} ${y}`).toBe(true); expect(v).toBeGreaterThanOrEqual(0) }
+      }
+    }
+  })
+})
+
+describe('the planet\'s edge', () => {
+  it('is where curve.ts draws the sea\'s horizon', () => {
+    curveParam.value = 0.75
+    for (const height of [20, 511, 1000]) {
+      updateCurve(new Vector3(0, height, 0), SIZE)
+      const dip = horizonDip(R, height)
+      // The sea's horizon is the point round the planet by the dip; curve.ts places it.
+      const d = R * dip, o = curveOffset(d, 0, 0, { x: 0, y: 0, z: 0 })
+      const elevation = Math.atan2(o.y - height, d + o.x)
+      expect(elevation).toBeCloseTo(-dip, 6)
+      // A sky ray just over it misses the planet, one just under it ends on it.
+      const p = atmoFor('archipelago')
+      const ray = (e: number) => atmoMarch([Math.cos(e), Math.sin(e), 0], SUN, height, p.atmo)
+      expect(ray(-dip + 0.002).ground).toBe(false)
+      expect(ray(-dip - 0.002).ground).toBe(true)
+    }
+    // The sky's ornaments stay level on the ground and drop with the edge from high up.
+    expect(limbSine(R, 2)).toBe(0)
+    expect(limbSine(R, 511)).toBeCloseTo(Math.sin(horizonDip(R, 508)), 9)
+  })
+
+  it('bends round a large planet when the world is drawn flat', () => {
+    expect(atmoRadius(1 / R)).toBeCloseTo(R, 9)
+    expect(atmoRadius(0)).toBe(FLAT_WORLD_RADIUS)
+    // No jump on the way to flat: a nearly flat world is already at the fallback.
+    expect(atmoRadius(1 / (FLAT_WORLD_RADIUS * 2))).toBe(FLAT_WORLD_RADIUS)
+    const p = atmoFor('alpine')
+    updateAtmoState(p.atmo, p.sky, FLAT_WORLD_RADIUS, 720, 1, 8)
+    expect(lum(p, [0, 1, 0], 2)).toBeGreaterThan(0.1)
+    expect(Number.isFinite(lum(p, [1, 0, 0], 2))).toBe(true)
+  })
+})
+
+describe('shipped off', () => {
+  it('is 0 in production and on in beta, and off leaves the fog and the horizon colours alone', () => {
+    expect(skyPlanetaryAtmo.def.betaDefault).toBe(1)
+    expect(skyPlanetaryAtmo.value).toBe(0)
+    atmoLive.on = 0
+    expect(aerialHeightNow()).toBe(AERIAL_HEIGHT)
+    atmoLive.on = 1; atmoLive.height = 720
+    expect(aerialHeightNow()).toBe(120)
+    atmoLive.on = 0
+    const p = atmoFor('alpine')
+    expect(horizonColors(SUN, p.sky)).toEqual(horizonColors(SUN, p.sky, undefined, skyRadiance))
+  })
+})

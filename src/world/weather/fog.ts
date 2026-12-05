@@ -27,6 +27,7 @@ import { copyCurveState, curveWorldOffset } from '../curve'
 import { hazeTinted } from './haze'
 import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_SATURATION, FOG_BANK_TAU_MAX, FOG_BANK_WARM, VALLEY_TOP_SOFTNESS } from './fogMap'
 import { atmosphereValue, storminess } from './params'
+import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
 
 type N = any // TSL node
 
@@ -77,6 +78,14 @@ export function aerialWeights(out = new THREE.Vector3()): THREE.Vector3 {
 /** The aerial layer's extinction per metre at sea level now: 0 with weather.aerial 0 or no air. */
 export function aerialDensityNow(): number {
   return AERIAL_DENSITY * aerial.value * Math.max(0, atmosphereValue())
+}
+
+/**
+ * The aerial layer's scale height now. With the planetary atmosphere on (sky.planetaryAtmo) it
+ * is the air's own, so the layer thins as the camera climbs out of the air it stands for.
+ */
+export function aerialHeightNow(): number {
+  return atmoLive.on > 0 ? atmoLive.height * RAYLEIGH_SCALE_SHARE : AERIAL_HEIGHT
 }
 
 /** How much a gale (storminess 1) thickens and lifts the haze, beyond the calm values. */
@@ -212,12 +221,18 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const camU = live(camTerms, (frame?: { camera?: THREE.Camera | null }) => {
     const h = hazeNow(camState)
     const above = Math.max((frame?.camera ? camWorld.setFromMatrixPosition(frame.camera.matrixWorld).y : 0) - h.sea, -5)
-    const a = above / h.height, b = above / AERIAL_HEIGHT
+    const a = above / h.height, b = above / aerialHeightNow()
     return camTerms.set(a, Math.exp(-a), b, Math.exp(-b))
   })
   const above = max(y.sub(sea), -5.0) as N
   const ap = above.div(height) as N
-  const dist = L.mul(uniformDensity) as N
+  // The aerial layer's mean density along the sight line, for its own depth below. With the
+  // planetary atmosphere on, the uniform fog thins by it too: looking down from 500 m the
+  // sight line is mostly thin air, and an even fog over its whole length veiled the island.
+  const ah = live(1 / AERIAL_HEIGHT, () => 1 / aerialHeightNow())
+  const aerialMean = meanExp(camU.z, camU.w, above.mul(ah)) as N
+  const planetary = live(0, () => atmoLive.on)
+  const dist = L.mul(uniformDensity).mul(select(planetary.greaterThan(0.5), aerialMean, 1.0)) as N
   const tau = (density as N).mul(L).mul(meanExp(camU.x, camU.y, ap)).add(dist.mul(dist)) as N
   // The fog banks' own optical depth, kept apart so a surface can treat the two layers apart.
   let tauBank: N = float(0)
@@ -269,8 +284,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // The aerial layer, per channel. Zero when weather.aerial is 0 or there is no air.
   const aerialDensity = live(0, () => aerialDensityNow())
   const weights = live(new THREE.Vector3(1, 1, 1), () => aerialWeights(weightsValue))
-  const ah = float(1 / AERIAL_HEIGHT)
-  const tauA = (aerialDensity as N).mul(L).mul(meanExp(camU.z, camU.w, above.mul(ah))) as N
+  const tauA = (aerialDensity as N).mul(L).mul(aerialMean) as N
   const tauRGB = vec3(tau, tau, tau).add((weights as N).mul(tauA)) as N
   // The height haze and aerial layer, per channel, and the fog banks, grey: the whole fog is
   // what both let through, 1 - (1 - haze)(1 - bank).
