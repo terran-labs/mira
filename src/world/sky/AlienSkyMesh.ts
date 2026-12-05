@@ -358,7 +358,7 @@ export class AlienSkyMesh extends Mesh {
             const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(dot(tangent, tangent)), 0)))
             const n = direction.mul(hit).sub(disk.xyz).div(disk.w).toVar() as N
             // Two scales of a continuous 3D field break up the coastlines and lunar basins.
-            const field = (p: N) => dot(sin(p), cos(p.yzx.add(vec3(0.7, 2.5, 1.3))))
+            const field = (p: N) => dot(sin(vec3(p)), cos(vec3(p.yzx).add(vec3(0.7, 2.5, 1.3))))
             const coarse = field(n.mul(4.2))
             const fine = field(n.zxy.mul(12.7).add(coarse.mul(0.7)))
             const terrain = coarse.add(fine.mul(0.34))
