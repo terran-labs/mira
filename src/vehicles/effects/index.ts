@@ -347,6 +347,7 @@ class VehicleEffects {
   private readonly lastPosition=new T.Vector3()
   private readonly localVelocity=new T.Vector3()
   private readonly color=new T.Color()
+  private lastAccent=''
   private readonly q=new T.Quaternion()
   private dustTimer=0
   /** Fractions of a flame, an ember, a spark and a smoke puff owed since the last one was born. */
@@ -536,7 +537,7 @@ class VehicleEffects {
     rawVelocity.set(raw.x,raw.y,raw.z)
     this.localVelocity.copy(rawVelocity).applyQuaternion(inverse.copy(this.q).invert())
     this.throttle=T.MathUtils.lerp(this.throttle,Math.max(0,v.kind==='hovercraft'?v.input.y:v.input.z),Math.min(1,dt*10))
-    this.color.set(v.colors.accent)
+    if(v.colors.accent!==this.lastAccent){this.lastAccent=v.colors.accent;this.color.set(v.colors.accent)}
     this.tailMaterial.color.setRGB(v.input.brakes?5:2,0,0)
     // Keep the light list stable so switching headlights does not rebuild terrain shaders.
     if(this.headlightRig && (!headlightsEnabled.value||v.zorbed))this.headlightRig.beamIntensity=0
@@ -546,7 +547,7 @@ class VehicleEffects {
       // Decay 0 within the reach (lamps.ts): SPOT_MATCH keeps the old brightness near the car.
       // The jet's one spot carries what the buggy's two share: a third of its old figure lights its ground as the buggy's does.
       const intensity=clamp((.08-sunY)/.18,0,1)*(v.kind==='jet'?600:1600)/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH
-      const pose=lampPoseFor(v.kind);this.spots.forEach((spot,i)=>poseSpot(spot,pose,this.spotX[i],this.size))
+      if(intensity>0){const pose=lampPoseFor(v.kind);this.spots.forEach((spot,i)=>poseSpot(spot,pose,this.spotX[i],this.size))}
       this.headlightRig.beamIntensity=intensity*headlightBrightness.value
     }
     const far=p.distanceToSquared(w.game.camera.position)>qualityBudget().drawDistance**2
@@ -575,19 +576,23 @@ class VehicleEffects {
       const wheels=tank?2:4,strength=tyreMarkStrength.value,lifeScale=tyreMarkLife.value
       const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=1/(25*rateScale)&&speed>2
       for(let i=0;i<wheels;i++){
+        if(speed<.5){this.endMark(i);continue}
         const contact=contacts?.[i]
-        if(contact)wp.copy(contact.point)
+        if(contact){if(!contact.grounded){this.endMark(i);continue};wp.copy(contact.point)}
+        else if(!grounded){this.endMark(i);continue}
         else if(tank)this.point(i?TANK_TRACK_X:-TANK_TRACK_X,0,0,wp)
         else this.point((i%2?1:-1)*1.1,0,(i<2?-1:1)*1.3,wp)
         const y=this.terrain.heightAt(wp.x,wp.z)
-        const touching=contact?.grounded??(grounded&&wp.y-y<1.4&&wp.y-y>-.3)
-        const submerged=!this.dry(wp)
+        const touching=contact?true:(wp.y-y<1.4&&wp.y-y>-.3)
+        if(!touching){this.endMark(i);continue}
+        const wheelLiq=this.terrain.liquidHeightAt?.(wp.x,wp.z)??-Infinity
+        const submerged=wheelLiq>=y-.01
         const liquidTerrain=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
-        if(!touching||speed<.5||(submerged&&liquidTerrain.liquidKindAt?.(wp.x,wp.z)!=='water')){this.endMark(i);continue}
+        if(submerged&&liquidTerrain.liquidKindAt?.(wp.x,wp.z)!=='water'){this.endMark(i);continue}
         normal.copy(contact?.normal??this.terrain.normalAt(wp.x,wp.z,temp));if(!contact)wp.y=y
         wp.addScaledVector(normal,.04)
         // One lookup per wheel per frame decides the mark and the dust (treads.ts, groundTone.ts).
-        const kind=(this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind,wet=this.wet(wp,y,kind)
+        const kind=(this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind,wet=kind!=='rock'&&wheelLiq>y-.6
         const slip=Math.abs(contact?.slip??this.localVelocity.x)
         // Faint rolling, stronger sliding sideways under throttle, or braking; eased, so the
         // mark darkens and fades along its length rather than in steps.

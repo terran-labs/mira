@@ -12,7 +12,7 @@
  * crossing or a respawn cannot fill the frame with streaks. Seam jumps and teleports are
  * caught on the CPU and skip one frame of blur entirely.
  */
-import { Fn, If, abs, float, getScreenPosition, getViewPosition, interleavedGradientNoise, length, max, min, screenCoordinate, smoothstep, vec2, vec4 } from 'three/tsl'
+import { Fn, If, abs, float, getScreenPosition, getScreenPositionFromClip, getViewPosition, interleavedGradientNoise, length, max, min, screenCoordinate, smoothstep, vec2, vec4 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -21,6 +21,8 @@ export interface MotionUniforms {
   camWorld: N
   prevView: N
   prevProj: N
+  /** Pre-multiplied prevProj * prevView * camWorld (collapses 3 mat4 multiplies into 1 per pixel). */
+  prevClipFromView?: N
   /** Scene velocity MRT texture node (NDC delta), when temporal history is built. */
   velocityTex?: N | null
   /** 0 off; scales the motion (1 is a shutter open for the whole frame). */
@@ -45,9 +47,9 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
         const motion = vec2(0).toVar()
         const assignDepthMotion = () => {
           const view = getViewPosition(uvN, depth, u.projInv)
-          const world = u.camWorld.mul(vec4(view, 1))
-          const prevView = u.prevView.mul(world).xyz
-          const prevUv = getScreenPosition(prevView, u.prevProj)
+          const prevUv = u.prevClipFromView
+            ? getScreenPositionFromClip(u.prevClipFromView.mul(vec4(view, 1)))
+            : getScreenPosition(u.prevView.mul(u.camWorld.mul(vec4(view, 1))).xyz, u.prevProj)
           const dist = length(view)
           const near = smoothstep(u.nearFade, u.nearFade.mul(2), dist)
           motion.assign(uvN.sub(prevUv).mul(near))

@@ -7,7 +7,7 @@ import { Vector2, Vector3 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
   interleavedGradientNoise, max, min, mix, renderGroup, rtt,
-  screenCoordinate, smoothstep, sqrt, time, uniform, uv, vec2, vec3, vec4,
+  screenCoordinate, select, smoothstep, sqrt, time, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
@@ -23,21 +23,52 @@ export const CLOUD_STEPS = 24
 /** Depth-aware bilateral upsample of the sub-resolution cloud volume (premultiplied rgba). */
 export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility: N = float(1)): N {
   return Fn(() => {
-    const p = uv(), size = vec2(volume.size())
-    const pixel = p.mul(size).sub(0.5), cell = floor(pixel), fraction = fract(pixel)
-    const distance = getViewPosition(p, depth.sample(p).r, projInv).length().max(1)
-    const sum = vec4(0).toVar(), weights = float(0).toVar()
-    for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) {
-      const tap = cell.add(vec2(x, y)).add(0.5).div(size)
-      const tapDistance = getViewPosition(tap, depth.sample(tap).r, projInv).length()
-      const compatible = float(1).sub(smoothstep(0.05, 0.2, abs(tapDistance.sub(distance)).div(distance)))
-      const weight = (x ? fraction.x : float(1).sub(fraction.x))
-        .mul(y ? fraction.y : float(1).sub(fraction.y)).mul(compatible)
-      sum.addAssign(volume.sample(tap).mul(weight)); weights.addAssign(weight)
-    }
-    // The volume is premultiplied: fade its colour and opacity together so submersion
-    // cannot leave a bright cloud painted over the water fog.
-    return sum.div(weights.max(1e-5)).mul(visibility)
+    const p = uv()
+    // Hardware bilinear sample of the premultiplied non-negative cloud target: because bilinear
+    // weights are strictly positive on the exact same 2x2 texels, a near-zero sample guarantees
+    // all contributing texels are empty (~75-85% of screen: all foreground terrain/vehicles and
+    // clear sky), skipping 5 depth reads, 5 getViewPosition mat4 multiplies, and 4 volume reads.
+    const quick = volume.sample(p).level(float(0))
+    const out = vec4(0).toVar()
+    If(quick.a.greaterThan(0.0005).or(max(quick.r, max(quick.g, quick.b)).greaterThan(0.0005)), () => {
+      const size = vec2(volume.size())
+      const pixel = p.mul(size).sub(0.5), cell = floor(pixel), fraction = fract(pixel)
+      const d0 = depth.sample(p).level(float(0)).r
+      const tap00 = cell.add(vec2(0.5, 0.5)).div(size)
+      const tap10 = cell.add(vec2(1.5, 0.5)).div(size)
+      const tap01 = cell.add(vec2(0.5, 1.5)).div(size)
+      const tap11 = cell.add(vec2(1.5, 1.5)).div(size)
+      const d00 = depth.sample(tap00).level(float(0)).r
+      const d10 = depth.sample(tap10).level(float(0)).r
+      const d01 = depth.sample(tap01).level(float(0)).r
+      const d11 = depth.sample(tap11).level(float(0)).r
+      // Interior cloud pixels entirely over open sky have identical depth across all 5 samples:
+      // all bilateral compatibility weights are 1, so the hardware bilinear sample is exact.
+      const allSky = d0.greaterThanEqual(0.99995).and(min(min(d00, d10), min(d01, d11)).greaterThanEqual(0.99995))
+      If(allSky, () => {
+        out.assign(quick.mul(visibility))
+      }).Else(() => {
+        const distance = getViewPosition(p, d0, projInv).length().max(1)
+        const sum = vec4(0).toVar(), weights = float(0).toVar()
+        const taps: [N, N, number, number][] = [
+          [tap00, d00, 0, 0],
+          [tap10, d10, 1, 0],
+          [tap01, d01, 0, 1],
+          [tap11, d11, 1, 1],
+        ]
+        for (const [tap, td, x, y] of taps) {
+          const tapDistance = getViewPosition(tap, td, projInv).length()
+          const compatible = float(1).sub(smoothstep(0.05, 0.2, abs(tapDistance.sub(distance)).div(distance)))
+          const weight = (x ? fraction.x : float(1).sub(fraction.x))
+            .mul(y ? fraction.y : float(1).sub(fraction.y)).mul(compatible)
+          sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
+        }
+        // The volume is premultiplied: fade its colour and opacity together so submersion
+        // cannot leave a bright cloud painted over the water fog.
+        out.assign(sum.div(weights.max(1e-5)).mul(visibility))
+      })
+    })
+    return out
   })()
 }
 
@@ -86,18 +117,24 @@ export function cloudVolume(
   const radius: N = float(1).div(invR.max(1e-6))
   const centre: N = vec3(camera.camPos.x, radius.negate(), camera.camPos.z)
 
-  const hash = Fn(([cell, period]: N[]) => {
-    const wrapped = vec3(cell.x.mod(period).add(period).mod(period), cell.y, cell.z.mod(period).add(period).mod(period))
-    const p = fract(wrapped.mul(vec3(0.1031, 0.11369, 0.13787))).toVar()
+  // Pre-wrapped lattice corner hash: avoids 32 floating-point mod() calls per 3D value-noise evaluation.
+  const hashWrapped = (x: N, y: N, z: N) => {
+    const p = fract(vec3(x, y, z).mul(vec3(0.1031, 0.11369, 0.13787))).toVar()
     p.addAssign(dot(p, p.yzx.add(19.19)))
     return fract(p.x.add(p.y).mul(p.z))
-  })
+  }
   const noise = Fn(([point, period]: N[]) => {
     const cell = floor(vec3(point)), f = fract(vec3(point))
     const t = f.mul(f).mul(float(3).sub(f.mul(2)))
-    const at = (x: number, y: number, z: number) => hash(cell.add(vec3(x, y, z)), period)
-    const low = mix(mix(at(0, 0, 0), at(1, 0, 0), t.x), mix(at(0, 1, 0), at(1, 1, 0), t.x), t.y)
-    const high = mix(mix(at(0, 0, 1), at(1, 0, 1), t.x), mix(at(0, 1, 1), at(1, 1, 1), t.x), t.y)
+    const x0: N = cell.x.sub(floor(cell.x.div(period)).mul(period))
+    const x1Next: N = x0.add(1)
+    const x1: N = select(x1Next.greaterThanEqual(period), float(0), x1Next)
+    const z0: N = cell.z.sub(floor(cell.z.div(period)).mul(period))
+    const z1Next: N = z0.add(1)
+    const z1: N = select(z1Next.greaterThanEqual(period), float(0), z1Next)
+    const y0 = cell.y, y1 = cell.y.add(1)
+    const low = mix(mix(hashWrapped(x0, y0, z0), hashWrapped(x1, y0, z0), t.x), mix(hashWrapped(x0, y1, z0), hashWrapped(x1, y1, z0), t.x), t.y)
+    const high = mix(mix(hashWrapped(x0, y0, z1), hashWrapped(x1, y0, z1), t.x), mix(hashWrapped(x0, y1, z1), hashWrapped(x1, y1, z1), t.x), t.y)
     return mix(low, high, t.z)
   })
 
@@ -203,6 +240,7 @@ export function cloudVolume(
         const baseWeight = mix(float(0.03), float(0.06), nightBlend)
         const directScale = phase.mul(phaseWeight).add(baseWeight)
         const ambTerm = ambient.mul(ambWeight)
+        const invEnd = float(1).div(end.max(1))
         Loop(marchSteps, ({ i }: N) => {
           If(transmission.lessThan(0.01), () => { Break() })
           const distance = start.add(float(i).add(jitter).mul(step))
@@ -214,7 +252,7 @@ export function cloudVolume(
             const lit = exp(opticalDepth.mul(-0.025))
             const illumination = ambTerm.add(sunlight.mul(lit).mul(directScale))
             const alpha = float(1).sub(exp(rho.mul(step).mul(-0.025)))
-            const haze = skyHazeAmount(column, distance.div(end.max(1))).mul(band)
+            const haze = skyHazeAmount(column, distance.mul(invEnd)).mul(band)
             radiance.addAssign(mix(illumination, hazeColour, haze).mul(alpha).mul(transmission))
             transmission.mulAssign(float(1).sub(alpha))
           })
