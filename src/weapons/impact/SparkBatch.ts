@@ -174,34 +174,59 @@ export class SparkBatch {
         // How long the quad is for its width, and how many pixels wide it draws (minWidth 0.004 of
         // the distance is about a pixel and a half): the core is a share of the width, but never
         // under a pixel or so, or a far star would be too thin to light anything.
-        const aspect: N = varying(baseLength.div(baseWidth.max(1e-5)).max(1))
+        const vAspect: N = baseLength.div(baseWidth.max(1e-5)).max(1)
         const pixels: N = baseWidth.div(away.max(1e-3).mul(0.004)).mul(1.5)
-        const core: N = varying(float(1.1).div(pixels.max(0.1)).clamp(0.08, 0.55))
+        const vCore: N = float(1.1).div(pixels.max(0.1)).clamp(0.08, 0.55)
         const id: N = instanceIndex.toFloat()
         // Its own shimmer, and a sputter as it dies: no two stars burn alike.
         const shimmer: N = sin(this.clock.mul(41).add(id.mul(12.9898))).mul(sin(this.clock.mul(27.3).add(id.mul(78.233)))).mul(0.2).add(0.82)
         const gutter: N = fract(sin(floor(this.clock.mul(24)).add(id.mul(7.13))).mul(43758.5453)).greaterThan(0.35).select(float(1), float(0.25))
-        const flicker: N = varying(shimmer.mul(mix(float(1), gutter, smoothstep(0.7, 1, u).mul(0.6))))
+        const vFlicker: N = shimmer.mul(mix(float(1), gutter, smoothstep(0.7, 1, u).mul(0.6)))
+        const vFade: N = float(1).sub(u).max(1e-4).pow(1.2)
+        // Pack per-spark shape/fade scalars into two vec4 varyings to avoid per-fragment pow/div/smoothstep.
+        const vShape: N = vec4(
+          vAspect,
+          float(1).div(vAspect.sub(0.5).max(0.5)),
+          float(1).div(vCore.mul(vCore)),
+          smoothstep(1.2, 3, vAspect),
+        ).toVarying(half === 'far' ? 'vSparkFarSh' : 'vSparkNearSh')
+        const vLife: N = vec4(
+          vFlicker,
+          vFade,
+          smoothstep(0.5, 1, u),
+          smoothstep(0.35, 0.95, u),
+        ).toVarying(half === 'far' ? 'vSparkFarLf' : 'vSparkNearLf')
+        const aspect: N = vShape.x, invTrailSpan: N = vShape.y, invCore2: N = vShape.z, streaked: N = vShape.w
+        const flicker: N = vLife.x, fade: N = vLife.y, uEmber: N = vLife.z, uHot: N = vLife.w
         // Distance back from the quad's leading edge, in widths. The head is a round cap half a
         // width in; behind it the trail runs to the tail.
         const back: N = float(1).sub(head).mul(aspect)
         const cap: N = back.min(0.5).sub(0.5).mul(2)
         const x: N = corner.x.mul(2), q2: N = x.mul(x).add(cap.mul(cap))
-        const trail: N = back.sub(0.5).max(0).div(aspect.sub(0.5).max(0.5)).clamp(0, 1)
-        // Only a streak tapers and cools along its length; a round spark is the same all round.
-        const streaked: N = smoothstep(1.2, 3, aspect)
-        const narrow: N = mix(float(1), float(0.28), trail.mul(streaked))
-        const cooled: N = mix(float(1), float(1).sub(trail).pow(1.8), streaked)
-        const edge: N = float(1).sub(q2.min(1)), window: N = edge.mul(edge)
-        const pin: N = exp(q2.negate().div(core.mul(narrow).mul(core.mul(narrow)))).mul(cooled).mul(window)
-        const halo: N = exp(q2.negate().div(narrow.mul(narrow).mul(0.25))).mul(cooled).mul(window)
-        // A soft round bloom about the head alone, wide and faint.
-        const about: N = back.sub(0.5).mul(2), bloom: N = exp(x.mul(x).add(about.mul(about)).negate().div(0.3)).mul(window)
+        const trail: N = back.sub(0.5).max(0).mul(invTrailSpan).clamp(0, 1)
+        // Skip 3 exp() + pow() on outer quad corners where window == (1 - min(q2, 1))^2 == 0.
+        const phb: N = Fn(([q2v, backv, trailv, invCore2v, xv, streakedv]: [N, N, N, N, N, N]) => {
+          const res = vec3(0, 0, 0).toVar()
+          If(q2v.lessThan(1.0), () => {
+            const narrow: N = mix(float(1), float(0.28), trailv.mul(streakedv))
+            const cooled: N = mix(float(1), float(1).sub(trailv).max(1e-4).pow(1.8), streakedv)
+            const edge: N = float(1).sub(q2v), window: N = edge.mul(edge)
+            const invNarrow2: N = float(1).div(narrow.mul(narrow))
+            const negQ2InvN2: N = q2v.negate().mul(invNarrow2)
+            const cw: N = cooled.mul(window)
+            const pin: N = exp(negQ2InvN2.mul(invCore2v)).mul(cw)
+            const halo: N = exp(negQ2InvN2.mul(4)).mul(cw)
+            const about: N = backv.sub(0.5).mul(2)
+            const bloom: N = exp(xv.mul(xv).add(about.mul(about)).negate().mul(1 / 0.3)).mul(window)
+            res.assign(vec3(pin, halo, bloom))
+          })
+          return res
+        })(q2, back, trail, invCore2, x, streaked)
+        const pin: N = phb.x, halo: N = phb.y, bloom: N = phb.z
         const emberTint: N = tint.mul(vec3(0.9, 0.35, 0.25))
-        const body: N = mix(tint, emberTint, smoothstep(0.5, 1, u).max(trail.mul(streaked).mul(0.7)))
+        const body: N = mix(tint, emberTint, uEmber.max(trail.mul(streaked).mul(0.7)))
         const whiteHot: N = mix(vec3(6, 5.5, 4.8), tint.mul(1.6), 0.3)
-        const hot: N = mix(whiteHot, body.mul(1.6), smoothstep(0.35, 0.95, u))
-        const fade: N = float(1).sub(u).max(1e-4).pow(1.2)
+        const hot: N = mix(whiteHot, body.mul(1.6), uHot)
         let lit: N, shown: N
         if (solid) {
           // By day: the same tapered shape in the spark's own saturated paint, opaque down its

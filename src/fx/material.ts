@@ -130,8 +130,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   }
   /** Active vehicles intersecting lava: (x, surfaceY, z, radius); radius 0 when unused. */
   const contacts = Array.from({ length: LAVA_CONTACTS }, () => uniform(new Vector4(0, -1e6, 0, 0)))
-  /** Each contact's wake: (back along its travel x, z in metres, motion 0..1). */
-  const wakes = Array.from({ length: LAVA_CONTACTS }, () => uniform(new Vector3()))
+  /** Each contact's wake: (back along its travel x, z in metres, motion 0..1, 1 / max(|w|^2, 1e-4)). */
+  const wakes = Array.from({ length: LAVA_CONTACTS }, () => uniform(new Vector4()))
   // Which of the two contact looks runs, as uniforms: a vehicle stopping or starting, or the
   // preview toggling, changes a number and builds nothing. `haloOn` is the shipped collar;
   // `crackOn` is 1 only while the preview is on and some vehicle in lava is moving.
@@ -283,7 +283,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         If(c.w.greaterThan(0).and(w.z.greaterThan(0)), () => {
           const d = positionWorld.xz.sub(c.xz)
           // Nearest point of the wake segment, 0 at the vehicle and 1 at the tail.
-          const t = d.dot(w.xy).div(max(w.xy.dot(w.xy), float(1e-4))).clamp(0, 1)
+          const t = d.dot(w.xy).mul(w.w).clamp(0, 1)
           const off = d.sub(w.xy.mul(t))
           const width = max(c.w, float(0.25)).mul(mix(float(1.5), float(0.6), t))
           const o2 = off.dot(off)
@@ -501,7 +501,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const s = field?.components[i]
       const kx = s ? s.kx : 0, kz = s ? s.kz : 0
       swell[i].value.set(kx, kz, s ? s.phase : 0, s && s.active !== false ? s.amplitude : 0)
-      const wl = (Math.PI * 2) / Math.max(1e-4, Math.hypot(kx, kz))
+      const wl = (Math.PI * 2) / Math.max(1e-4, Math.sqrt(kx * kx + kz * kz))
       if (i === 0) lens.x = wl
       else if (i === 1) lens.y = wl
       else if (i === 2) lens.z = wl
@@ -525,9 +525,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       if (c && c.radius > 0) {
         contacts[i].value.set(c.x, c.y, c.z, c.radius); anyContact = true
         const motion = c.motion ?? 0
-        if (motion > 0) { wakes[i].value.set(c.wx ?? 0, c.wz ?? 0, motion); anyMotion = true }
-        else wakes[i].value.set(0, 0, 0)
-      } else { contacts[i].value.w = 0; wakes[i].value.set(0, 0, 0) }
+        if (motion > 0) {
+          const wx = c.wx ?? 0, wz = c.wz ?? 0
+          wakes[i].value.set(wx, wz, motion, 1 / Math.max(wx * wx + wz * wz, 1e-4))
+          anyMotion = true
+        } else wakes[i].value.set(0, 0, 0, 0)
+      } else { contacts[i].value.w = 0; wakes[i].value.set(0, 0, 0, 0) }
     }
     const cracks = lavaCrustCracks.value >= 0.5
     haloOn.value = anyContact && !cracks ? 1 : 0

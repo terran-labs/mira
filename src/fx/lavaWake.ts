@@ -27,7 +27,7 @@ export function stepLavaWake(state: LavaWakeState, vx: number, vz: number, dt: n
   const k = dt > 0 ? 1 - Math.exp(-dt / Math.max(1e-3, p.crackSettle.value)) : 0
   state.vx += (vx - state.vx) * k
   state.vz += (vz - state.vz) * k
-  const speed = Math.hypot(state.vx, state.vz)
+  const speed = Math.sqrt(state.vx * state.vx + state.vz * state.vz)
   const motion = smooth(CRACK_REST_SPEED, Math.max(CRACK_REST_SPEED + 0.1, p.crackSpeed.value), speed)
   if (!(motion > 0)) { out.wx = 0; out.wz = 0; out.motion = 0; return }
   const reach = Math.min(CRACK_WAKE_MAX, speed * p.crackWake.value) / speed
