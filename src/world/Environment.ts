@@ -22,6 +22,7 @@ import {
   sunE, sunlightColor, lowSunGrade, glowTint, type RGB, type Vec3,
 } from './sky/skyMath'
 import * as P from './sky/skyParams'
+import { nightAmbient, starRadiance } from './sky/airlessLighting'
 import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver } from './sky/dayCycle'
 import { surfaceSky } from './sky/ephemeris'
 import { currentPlanet } from './planets'
@@ -464,10 +465,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const tw = twilightAmount(sun[1]) * TWILIGHT_LEVEL
     twilightTint(sp, tint)
     sky.twilightColor.value.set(tint[0] * tw, tint[1] * tw, tint[2] * tw)
-    sky.starBrightness.value = night * P.skyStars.value
-    sky.starTwinkle.value = P.skyStarTwinkle.value
     sky.starSize.value = P.skyStarSize.value
     const airVis = Math.min(1, Math.max(0, atmosphereValue()))
+    sky.starBrightness.value = night * P.skyStars.value
+    sky.starCellRadius.value = 0.24 - 0.12 * airVis
+    sky.starTwinkle.value = P.skyStarTwinkle.value * airVis
     const nightVis = Math.max(night, Math.min(1, twilightAmount(sun[1]) * 0.55))
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis
     const lookIdx = Math.round(Number(params.get('terrain.look')?.value ?? 2))
@@ -507,6 +509,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
 
     // Direct light: the sun until it stops lighting the sky, then the moon opposite it.
     const moon = moonAmount(sun[1])
+    const starlight = moon * (1 - airVis) * P.sunStarlight.value
     lightDirection.copy(sunDirection).multiplyScalar(moon > 0 ? -1 : 1)
     if (moon <= 0) {
       sanitizeRGB(sunlightColor(sun, sp, rgb), 1)
@@ -515,9 +518,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       light.position.copy(sunDirection).multiplyScalar(500)
     } else {
       if (moonDirection) lightDirection.set(...moonDirection)
-      else if (celestial) lightDirection.set(0, 1, 0)
-      const k = moon * P.sunMoonIntensity.value * (celestial ? brightest : 1)
-      sunColor.setRGB(MOON_TINT[0] * k, MOON_TINT[1] * k, MOON_TINT[2] * k, THREE.LinearSRGBColorSpace)
+      else if (celestial) lightDirection.set(0.58, 0.48, -0.66).normalize()
+      const k = moon * P.sunMoonIntensity.value * (celestial ? brightest : 1) * (2 - airVis)
+      const parent = celestial && moonDirection ? (1 - airVis) * k : 0
+      sunColor.setRGB(MOON_TINT[0] * k + 0.36 * parent + 0.52 * starlight,
+        MOON_TINT[1] * k + 0.15 * parent + 0.68 * starlight,
+        MOON_TINT[2] * k + starlight, THREE.LinearSRGBColorSpace)
       light.position.copy(lightDirection).multiplyScalar(500)
     }
     light.color.copy(sunColor)
@@ -530,7 +536,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // the ground is lit.
     horizonColors(sun, sp, hc)
     const amb = Math.PI * P.sunAmbient.value
-    const moonAmb = moon * P.sunMoonIntensity.value * 0.04 * (celestial ? 0.08 + 0.92 * brightest : 1)
+    const moonAmb = nightAmbient(starlight, moon, P.sunMoonIntensity.value, celestial ? brightest : 1)
     const z = sanitizeRGB(hc.zenith, 50)
     const m = sanitizeRGB(hc.mean, 50)
     // Low sun fill: the sky light takes some of the horizon's glow (see LOW_SUN_FILL).
@@ -558,9 +564,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const sideRaw = hc.side, low = lowSunGrade(sun[1]), glowShare = low * SUNWARD_ADAPT
     const towardRaw = sanitizeRGB(hc.toward, 50)
     for (let i = 0; i < 3; i++) avgSky[i] = (1 - glowShare) * (0.5 * z[i] + 0.5 * sideRaw[i]) + glowShare * towardRaw[i]
-    const target = Math.log(autoExposure(luminance(avgSky), P.skyAutoExposure.value))
+    // With no atmospheric glow to meter, eyes adapt as the sun falls below the horizon.
+    const target = Math.log(autoExposure(luminance(avgSky), P.skyAutoExposure.value) * (1 + 5 * starlight))
     adapted = Number.isNaN(adapted) ? target : adapted + (target - adapted) * Math.min(1, dt * 2)
     game.renderer.toneMappingExposure = P.skyExposure.value * Math.exp(adapted)
+    // Airless daylight leaves the space background black even under fixed ground exposure.
+    sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure)
     if (planetary) {
       // Above the air the sky is dark by day and the stars are out, raised to what a night's
       // exposure shows of them: the exposure stays the sunlit ground's.

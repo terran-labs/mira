@@ -229,6 +229,8 @@ export class AlienSkyMesh extends Mesh {
   readonly twilightColor = uniform(new Vector3(0, 0, 0))
   /** Star and moon brightness (already scaled by night amount). */
   readonly starBrightness = uniform(0)
+  readonly starFieldGain = uniform(0)
+  readonly starCellRadius = uniform(STAR_RADIUS)
   /** How far a star's light dips as it twinkles, 0 steady to 1 (sky.starTwinkle). */
   readonly starTwinkle = uniform(0.25)
   /** The smallest a star is drawn across, in pixels (sky.starSize); its light is spread, not added. */
@@ -435,11 +437,12 @@ export class AlienSkyMesh extends Mesh {
       }
       const stars = this.starBrightness as N
       // Uniform guard: skip star-cell screen derivatives and hash math completely during bright daylight.
-      const starsPossible = stars.greaterThan(0.0).or(atmoOn.and((atmoU.extra.y as N).greaterThan(0.0)))
+      const field = this.starFieldGain as N
+      const starsPossible = field.greaterThan(0.0).or(atmoOn.and((atmoU.extra.y as N).greaterThan(0.0)))
       If(starsPossible, () => {
         // Above the air the stars are out by day wherever the sky is dark, and never in front of the planet.
         const dark = float(1.0).sub(smoothstep(0.02, 0.4, dot(graded, vec3(0.2126, 0.7152, 0.0722))))
-        const starsHere = select(atmoOn, max(stars, (atmoU.extra.y as N).mul(dark)).mul(open), stars).toVar() as N
+        const starsHere = select(atmoOn, max(field, (atmoU.extra.y as N).mul(dark)).mul(open), field).toVar() as N
         const sp = direction.mul(STAR_CELLS).toVar() as N
         // Keep derivatives in uniform control flow (starsPossible is uniform); 1 sqrt instead of 2.
         const spDx = dFdx(sp) as N, spDy = dFdy(sp) as N
@@ -450,10 +453,10 @@ export class AlienSkyMesh extends Mesh {
           // 93% of star cells are empty (present == 0): skip sqrt, smoothstep, and sin() twinkle on them.
           If(h.x.greaterThan(0.93), () => {
             const offset = fract(sp).sub(0.5).sub(h.sub(0.5).mul(STAR_JITTER))
-            const footprint = select(atmoOn, mix(1, this.starSize, atmoU.light.w), this.starSize)
-            const wanted = max(float(STAR_RADIUS), pixel.mul(footprint).mul(0.5))
+            const footprint = this.starSize
+            const wanted = max(this.starCellRadius, pixel.mul(footprint).mul(0.5))
             const radius = min(wanted, STAR_MAX_RADIUS)
-            const spread = float(STAR_RADIUS).div(wanted)
+            const spread = this.starCellRadius.div(wanted)
             const core = float(1.0).sub(smoothstep(0.0, radius, length(offset))).mul(spread.mul(spread))
             const present = smoothstep(0.93, 0.98, h.x)
             const rate = mix(STAR_TWINKLE_RATE[0], STAR_TWINKLE_RATE[1], h.z)
