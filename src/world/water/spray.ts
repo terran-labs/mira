@@ -461,6 +461,7 @@ export class Spray {
       // After the water (transparent, no depth write) so foam lies on it; droplets after foam.
       foamMesh.renderOrder = 2; dropMesh.renderOrder = 3
       for (const mesh of [dropMesh, foamMesh]) {
+        mesh.material.name = mesh.name
         mesh.frustumCulled = false; applyCurve(mesh.material); registerAcrossWater(mesh, 'above'); this.scene.add(mesh)
         // Pack at most once per change, after this frame's emissions, just before the draw.
         mesh.onBeforeRender = () => this.pack()

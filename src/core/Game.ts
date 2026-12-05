@@ -1258,6 +1258,15 @@ export class Game {
           draw()
         }
       }
+      const chain = this.postChain
+      const governor = this.quality?.governor
+      if (chain?.warmCovered && governor?.auto) {
+        const full = this.quality.renderPreset(governor.level, true)
+        const shed = this.quality.renderPreset(governor.level, true, true)
+        if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
+          await chain.warmCovered({ yieldFrame, draw: () => draw() }, shed)
+        }
+      }
       for (const [index, system] of [...this.systems].entries()) {
         check()
         if (!system.warmCovered) continue
@@ -1271,19 +1280,8 @@ export class Game {
       }
       // Match the destination pass for the visible room, reserved bots and departures.
       // Use exact destination targets, including the direct-to-canvas Minimal path.
-      const chain = this.postChain
-      const governor = this.quality?.governor
-      if (!chain?.warmCovered || !governor?.auto) return
+      if (!chain?.warmCovered || !governor?.auto || governor.levelPinned) return
       const entryLevel = governor.level
-      if (governor.levelPinned) {
-        // Pinning the level still lets the governor shed post effects within it.
-        const full = this.quality.renderPreset(entryLevel, true)
-        const shed = this.quality.renderPreset(entryLevel, true, true)
-        if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
-          await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, 'quality') }, shed)
-        }
-        return
-      }
       // Cinematic and Ultra change cascade counts, and a severely throttled device (thermal
       // status >= 3) only pre-warms its immediate lower relief level to avoid GPU watchdog resets.
       const severeThermal = (thermalStatus() ?? 0) >= 3

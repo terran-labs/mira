@@ -178,7 +178,9 @@ with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or split it with
 
 ## 6. Shaders, materials and assets
 
-- **Nothing is built in view.** Enforced by `tools/gl-error-probe.mjs`, one of the release
+- **Nothing is built in view.** During the first 26 seconds of play, the probe counts native
+  shader and pipeline creation on WebGPU and shader and program creation on WebGL 2.
+  Enforced by `tools/gl-error-probe.mjs`, one of the release
   checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
   after entry, through play, a quality change down and back up, four bots arriving and a
   vehicle switch, and fails on any. Materials are built during the covered entry preparation
