@@ -9,15 +9,26 @@ export type AudioTerrain = Terrain & {
 }
 /** The landmark's chord is its own voice since 3 December 2026 (landmarkVoice.ts). */
 export interface WorldAudioMix { waterfall?: number; archDraft?: number }
+const RING_RADII = [0, 12, 32, 70] as const
+const RING_COS = Array.from({ length: 8 }, (_, i) => Math.cos((i * Math.PI) / 4))
+const RING_SIN = Array.from({ length: 8 }, (_, i) => Math.sin((i * Math.PI) / 4))
+
 export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number}):number {
   let near=0
   // Sparse rings find nearby rivers and coastlines without scanning the terrain mesh.
-  for(const radius of [0,12,32,70])for(let i=0;i<(radius?8:1);i++) {
-    const x=p.x+Math.cos(i*Math.PI/4)*radius,z=p.z+Math.sin(i*Math.PI/4)*radius
-    const y=terrain.liquidHeightAt?.(x,z)??-Infinity
-    if(terrain.liquidKindAt?.(x,z)==='lava'&&Number.isFinite(y))near=Math.max(near,unit(1-Math.hypot(radius,p.y-y)/100))
+  if(terrain.liquidKindAt){
+    for(let r=0;r<RING_RADII.length;r++){
+      const radius=RING_RADII[r],n=radius?8:1
+      for(let i=0;i<n;i++){
+        const x=p.x+RING_COS[i]*radius,z=p.z+RING_SIN[i]*radius
+        if(terrain.liquidKindAt(x,z)!=='lava')continue
+        const y=terrain.liquidHeightAt?.(x,z)??-Infinity
+        if(Number.isFinite(y))near=Math.max(near,unit(1-Math.hypot(radius,p.y-y)/100))
+      }
+    }
   }
-  for(const v of terrain.vents?.()??[])near=Math.max(near,unit(1-Math.hypot(v.x-p.x,v.y-p.y,v.z-p.z)/70))
+  const vents=terrain.vents?.()
+  if(vents)for(let i=0;i<vents.length;i++){const v=vents[i];near=Math.max(near,unit(1-Math.hypot(v.x-p.x,v.y-p.y,v.z-p.z)/70))}
   return near
 }
 export class WorldAudio {

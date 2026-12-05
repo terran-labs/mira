@@ -760,9 +760,23 @@ export class ProceduralTerrain implements Terrain {
     const ix = Math.min(n - 1, Math.floor((wrapCoord(x, size) / size + 0.5) * n)), iz = Math.min(n - 1, Math.floor((wrapCoord(z, size) / size + 0.5) * n))
     return this.mapGrid![iz * n + ix]
   }
+  private mapColourKeyVer = -1
+  private mapColourKeySea = Number.NaN
+  private mapColourKeyKind = -1
+  private mapColourKeyIce = Number.NaN
+  private mapColourKeyStr = ''
   /** See Terrain.mapColourKey: the inputs of mapColourAt's bake, read without baking. */
   mapColourKey(): string {
-    return `${this.version}:${seaLevel()}:${worldSeaKind.value}:${this.iceTop}`
+    const sea = seaLevel(), kind = worldSeaKind.value as number, ice = this.iceTop
+    if (
+      this.version !== this.mapColourKeyVer || sea !== this.mapColourKeySea
+      || kind !== this.mapColourKeyKind || ice !== this.mapColourKeyIce
+    ) {
+      this.mapColourKeyVer = this.version; this.mapColourKeySea = sea
+      this.mapColourKeyKind = kind; this.mapColourKeyIce = ice
+      this.mapColourKeyStr = `${this.version}:${sea}:${kind}:${ice}`
+    }
+    return this.mapColourKeyStr
   }
   private mapGrid: Uint32Array | null = null
   private mapKey = ''

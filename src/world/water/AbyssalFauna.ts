@@ -108,6 +108,7 @@ const PRESENCE_GLOW = 0.3
 /** Metres a flash carries. */
 const FLASH_REACH = 14
 
+const FAUNA_QUALITY = [0, 0.5, 0.75, 1, 1, 1] as const
 const HUES: readonly (readonly [number, number, number])[] = [
   [0.16, 0.82, 1.0], // cyan
   [0.60, 0.34, 1.0], // violet
@@ -496,7 +497,6 @@ export class AbyssalFauna {
   readonly jellies: Batch
   readonly mantas: Batch
   private readonly unsubscribe: (() => void) | undefined
-  private key = ''
   /** The still water's height near the camera, kept from the last place it stood over water. */
   private level = 0
   private readonly stimuli: FaunaStimulus[] = []
@@ -505,7 +505,8 @@ export class AbyssalFauna {
 
   constructor(private readonly scene: T.Scene, private readonly terrain: FaunaTerrain, private readonly camera: T.Camera) {
     this.field = new AbyssalField(terrain, terrain.wrapSize ?? terrain.size ?? 2048, terrain.lookIndex?.() ?? 0)
-    this.key = this.worldKey()
+    this.lastMapKey = terrain.mapColourKey?.() ?? ''
+    this.lastLookIdx = terrain.lookIndex?.() ?? 0
     this.unsubscribe = terrain.onRegenerate?.(() => this.field.clear(terrain.lookIndex?.() ?? 0))
 
     const glow = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, waterAbyssalGlow.value)))
@@ -646,23 +647,33 @@ export class AbyssalFauna {
     // Preserve the relative order of the two submerged batches on either side of the lens.
     this.mantas.renderOrder = 2
     this.jellies.renderOrder = 3
-    for (const mesh of this.meshes) registerAcrossWater(mesh, 'below')
+    this.meshList = [this.mantas, this.jellies]
+    this.mantas.onBeforeRender = () => { this.mantasWarmed = true }
+    this.jellies.onBeforeRender = () => { this.jelliesWarmed = true }
+    for (const mesh of this.meshList) registerAcrossWater(mesh, 'below')
     scene.add(this.mantas, this.jellies)
   }
 
-  get meshes(): readonly Batch[] { return [this.mantas, this.jellies] }
+  private readonly meshList: readonly Batch[]
+  private mantasWarmed = false
+  private jelliesWarmed = false
+  private lastMapKey = ''
+  private lastLookIdx = -1
 
-  /** What the layout depends on beyond the heights: the sea's level, kind and freeze. */
-  private worldKey(): string { return `${this.terrain.mapColourKey?.() ?? ''}|${this.terrain.lookIndex?.() ?? 0}` }
+  get meshes(): readonly Batch[] { return this.meshList }
 
   /** Per frame, after the camera is placed. `stimuli` are the vehicles near it, in its image. */
   update(dt: number, stimuli: readonly FaunaStimulus[]): void {
     // A slider moving the sea changes the key every frame: lay out again once it has settled.
-    const key = this.worldKey()
-    if (key !== this.key) { this.key = key; this.sinceKey = 0.4; this.field.clear(this.terrain.lookIndex?.() ?? 0) }
+    const mapKey = this.terrain.mapColourKey?.() ?? ''
+    const lookIdx = this.terrain.lookIndex?.() ?? 0
+    if (mapKey !== this.lastMapKey || lookIdx !== this.lastLookIdx) {
+      this.lastMapKey = mapKey; this.lastLookIdx = lookIdx
+      this.sinceKey = 0.4; this.field.clear(lookIdx)
+    }
     if (this.sinceKey > 0) this.sinceKey -= Math.max(0, dt)
     // Minimal draws none; Low half. Above that the slider alone decides.
-    const quality = [0, 0.5, 0.75, 1, 1, 1][levelNumber(qualityLevel.value)]
+    const quality = FAUNA_QUALITY[levelNumber(qualityLevel.value)]
     const share = this.sinceKey > 0 ? 0 : Math.max(0, Math.min(2, waterAbyssalFauna.value)) * 0.6 * quality
     const eye = this.camera.position, level = this.terrain.liquidKindAt?.(eye.x, eye.z) === 'water' ? this.terrain.liquidLevelAt?.(eye.x, eye.z) ?? this.terrain.liquidHeightAt?.(eye.x, eye.z) ?? NaN : NaN
     if (Number.isFinite(level)) this.level = level
@@ -673,20 +684,32 @@ export class AbyssalFauna {
     lens.x = eye.x; lens.y = eye.y; lens.z = eye.z
     all.push(lens)
     this.field.step(dt, eye, all, Math.min(1, share), this.terrain.wrapSize ?? this.terrain.size ?? 2048)
-    this.upload(this.jellies, this.field.jellyCount, this.field.jellyAt, this.field.jellyPose, this.field.jellyTint)
-    this.upload(this.mantas, this.field.mantaCount, this.field.mantaAt, this.field.mantaPose, this.field.mantaTint)
+    this.upload(this.jellies, this.field.jellyCount, this.field.jellyAt, this.field.jellyPose, this.field.jellyTint, this.jelliesWarmed)
+    this.upload(this.mantas, this.field.mantaCount, this.field.mantaAt, this.field.mantaPose, this.field.mantaTint, this.mantasWarmed)
   }
 
-  private upload(mesh: Batch, count: number, at: Float32Array, pose: Float32Array, tint: Float32Array): void {
+  private upload(mesh: Batch, count: number, at: Float32Array, pose: Float32Array, tint: Float32Array, warmed: boolean): void {
     const g = mesh.geometry
-    if (count === 0 && g.instanceCount === 0) return
-    g.instanceCount = count
-    if (count === 0) return
-    for (const [id, source] of [['faunaAt', at], ['faunaPose', pose], ['faunaTint', tint]] as const) {
-      const a = g.getAttribute(id) as T.InstancedBufferAttribute
-      ;(a.array as Float32Array).set(source.subarray(0, count * 4))
-      a.clearUpdateRanges(); a.addUpdateRange(0, count * 4); a.needsUpdate = true
+    if (count === 0 && g.instanceCount === 0) {
+      if (warmed) mesh.visible = false
+      return
     }
+    g.instanceCount = count
+    if (count === 0) {
+      if (warmed) mesh.visible = false
+      return
+    }
+    mesh.visible = true
+    const n = count * 4
+    this.uploadAttr(g, 'faunaAt', at, n)
+    this.uploadAttr(g, 'faunaPose', pose, n)
+    this.uploadAttr(g, 'faunaTint', tint, n)
+  }
+
+  private uploadAttr(g: T.InstancedBufferGeometry, id: string, source: Float32Array, n: number): void {
+    const a = g.getAttribute(id) as T.InstancedBufferAttribute
+    ;(a.array as Float32Array).set(source.subarray(0, n))
+    a.clearUpdateRanges(); a.addUpdateRange(0, n); a.needsUpdate = true
   }
 
   dispose(): void {
