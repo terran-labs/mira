@@ -9,6 +9,7 @@
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 const dir = process.argv[2] ?? '.'
+const host = process.argv[3] === "beta" ? "beta.localhost" : "127.0.0.1"
 let failed = false
 const app = await serveStable({ dir, port: 0 })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
@@ -38,8 +39,9 @@ await page.addInitScript(() => {
   }
 })
 const errors = []
+page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
 page.on('pageerror', (e) => errors.push(e.message))
-await page.goto(`http://127.0.0.1:${app.server.address().port}/?planet=alpine&seed=4&autoplay=1&vehicle=buggy&daydream=0&room=glp2-${label}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+await page.goto(`http://${host}:${app.server.address().port}/?planet=alpine&seed=4&autoplay=1&vehicle=buggy&daydream=0&room=glp2-${label}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
 await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 90000 })
 const entry = await page.evaluate(() => ({ frame: window.mira.game.frames, t: Math.round(performance.now()) }))
 await page.evaluate(() => {
