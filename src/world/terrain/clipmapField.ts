@@ -20,9 +20,10 @@ export function packClipmap(data: TerrainData): Float32Array {
     const nx = data.heights[z*row+(x+n-1)%n] - data.heights[z*row+(x+1)%n]
     const nz = data.heights[((z+n-1)%n)*row+x] - data.heights[((z+1)%n)*row+x]
     const norm = Math.abs(nx) + 2*data.cell + Math.abs(nz)
-    const pack = (component: number) => Math.round((0.5 + 0.5*component/norm)*(NORMAL_RANGE-1))
+    const halfScale = (0.5 / norm) * (NORMAL_RANGE - 1)
+    const halfOffset = 0.5 * (NORMAL_RANGE - 1)
     const smooth = data.roadDist[i] > 20 && !nearWeldedRock(data, x*data.cell-data.size/2, z*data.cell-data.size/2)
-    rgba[k + 3] = pack(nx) + NORMAL_RANGE*pack(nz) + (smooth ? SMOOTH_FLAG : 0)
+    rgba[k + 3] = Math.round(halfOffset + nx * halfScale) + NORMAL_RANGE * Math.round(halfOffset + nz * halfScale) + (smooth ? SMOOTH_FLAG : 0)
   }
   return rgba
 }
@@ -31,7 +32,11 @@ export class ClipmapField {
   readonly atlas = new T.DataTexture(new Float32Array(4), 1, 1, T.RGBAFormat, T.FloatType)
   readonly eye = uniform(new T.Vector2())
   readonly period = uniform(1)
+  readonly invPeriod = uniform(1)
+  readonly halfPeriod = uniform(0.5)
   readonly cell = uniform(4)
+  readonly invCell = uniform(0.25)
+  readonly halfTile = uniform(2)
   readonly smooth = uniform(0)
   constructor() {
     this.atlas.wrapS = this.atlas.wrapT = T.RepeatWrapping
@@ -43,35 +48,40 @@ export class ClipmapField {
     this.atlas.image = { data: packClipmap(data), width: n, height: n }
     this.atlas.needsUpdate = true
     this.period.value = n
+    this.invPeriod.value = 1 / n
+    this.halfPeriod.value = n * 0.5
     this.cell.value = data.cell
+    this.invCell.value = 1 / data.cell
+    this.halfTile.value = data.cell * n * 0.5
   }
 
   nodes() {
     const model: GroundNode = modelWorldMatrix
     const step = model.element(0).x
+    const invStep = float(1).div(step)
     const origin = model.element(3).xz
     const grid = positionGeometry.xz
     const initial = grid.mul(step).add(origin)
-    const delta = initial.sub(this.eye).abs().div(step)
+    const delta = initial.sub(this.eye).abs().mul(invStep)
     // Both rows removed by a two-cell snap have already collapsed to the parent lattice.
     const morph = smoothstep(MORPH_START, MORPH_END, delta.x.max(delta.y))
-    const odd = grid.sub(grid.div(2).floor().mul(2))
+    const odd = grid.sub(grid.mul(0.5).floor().mul(2))
     // The odd/odd vertex lies on the parent's anti-diagonal. Move along that edge.
     const collapse = vec2(odd.x.mul(float(1).sub(odd.y.mul(2))), odd.y)
     const morphed = grid.sub(collapse.mul(morph))
-    const halfTile = this.cell.mul(this.period).mul(0.5)
     const world: GroundNode = morphed.mul(step).add(origin)
-    const local = world.clamp(this.eye.sub(halfTile), this.eye.add(halfTile)).sub(origin).div(step)
-    const at = local.mul(step).add(origin).div(this.cell).add(this.period.mul(0.5))
+    const clampedWorld = world.clamp(this.eye.sub(this.halfTile), this.eye.add(this.halfTile))
+    const local = clampedWorld.sub(origin).mul(invStep)
+    const at = clampedWorld.mul(this.invCell).add(this.halfPeriod)
     const ij = at.floor(), f = at.fract()
-    const read = (x: number, z: number) => texture(this.atlas, ij.add(vec2(x + 0.5, z + 0.5)).div(this.period)).level(float(0))
+    const read = (x: number, z: number) => texture(this.atlas, ij.add(vec2(x + 0.5, z + 0.5)).mul(this.invPeriod)).level(float(0))
     const a = read(0, 0), b = read(1, 0), c = read(0, 1), d = read(1, 1)
     const low = f.x.add(f.y).lessThanEqual(1)
     const interpolate = (a: GroundNode, b: GroundNode, c: GroundNode, d: GroundNode): GroundNode =>
       low.select(a.add(b.sub(a).mul(f.x)).add(c.sub(a).mul(f.y)),
         d.add(c.sub(d).mul(float(1).sub(f.x))).add(b.sub(d).mul(float(1).sub(f.y))))
     const sample = interpolate(a,b,c,d)
-    const flag = (p: GroundNode) => p.w.div(SMOOTH_FLAG).floor()
+    const flag = (p: GroundNode) => p.w.mul(1 / SMOOTH_FLAG).floor()
     const smoothMask = interpolate(flag(a), flag(b), flag(c), flag(d))
     const cubic = (a: GroundNode, b: GroundNode, c: GroundNode, d: GroundNode, t: GroundNode) =>
       b.add(t.mul(0.5).mul(c.sub(a).add(t.mul(a.mul(2).sub(b.mul(5)).add(c.mul(4)).sub(d)
@@ -88,7 +98,7 @@ export class ClipmapField {
     })()
     const unpackNormal = (p: GroundNode) => {
       const bits = p.w.mod(SMOOTH_FLAG)
-      const xz = vec2(bits.mod(NORMAL_RANGE), bits.div(NORMAL_RANGE).floor()).mul(2/(NORMAL_RANGE-1)).sub(1)
+      const xz = vec2(bits.mod(NORMAL_RANGE), bits.mul(1 / NORMAL_RANGE).floor()).mul(2/(NORMAL_RANGE-1)).sub(1)
       return vec3(xz.x, float(1).sub(xz.x.abs()).sub(xz.y.abs()).max(0), xz.y).normalize()
     }
     const normal = interpolate(unpackNormal(a),unpackNormal(b),unpackNormal(c),unpackNormal(d)).normalize().toVarying()

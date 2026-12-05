@@ -12,7 +12,7 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
-import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainMaterial } from './material'
 import { smoothstep } from './noise'
 import { paletteFor } from './palettes'
@@ -42,6 +42,8 @@ interface CaveEntry {
   colTileZ: number
   /** Height the mesh is placed at: the cave's floor for the shell, 0 for a welded hood (world heights). */
   baseY: number
+  topAngle: number
+  topAngleInvR: number
 }
 
 interface GridNode {
@@ -513,6 +515,8 @@ export class SpringCaves implements System {
         colTileX: c.x,
         colTileZ: c.z,
         baseY: c.y,
+        topAngle: 0,
+        topAngleInvR: -1,
       })
     }
     markStaticCurveTree(this.group)
@@ -539,7 +543,7 @@ export class SpringCaves implements System {
       .setTranslation(c.x, 0, c.z)
     const collider = this.world.createCollider(desc)
     collider.setEnabled(this.enabled)
-    this.entries.push({ placement: c, mesh, colliders: [{ collider, ox: 0, oy: -c.y, oz: 0 }], colTileX: c.x, colTileZ: c.z, baseY: 0 })
+    this.entries.push({ placement: c, mesh, colliders: [{ collider, ox: 0, oy: -c.y, oz: 0 }], colTileX: c.x, colTileZ: c.z, baseY: 0, topAngle: 0, topAngleInvR: -1 })
   }
 
   private syncEnabled(): boolean {
@@ -583,6 +587,8 @@ export class SpringCaves implements System {
     if (!this.entries.length || !this.camera) return
     const cam = this.camera.position
     const size = this.sampler.data.size
+    const hs = horizonState()
+    const hsInvR = hs.invR
     for (const entry of this.entries) {
       const c = entry.placement
       const wx = nearestImage(c.x, cam.x, size)
@@ -592,9 +598,23 @@ export class SpringCaves implements System {
       }
       const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
       const maxD = this.drawDistance + c.clearRadius
-      entry.mesh.visible = this.enabled
-        && distSq <= maxD * maxD
-        && !overHorizon(wx, wz, c.clearRadius + 6, c.y + c.archHeight + c.roofThick + 12)
+      let visible = this.enabled && distSq <= maxD * maxD
+      if (visible && hsInvR > 0) {
+        const top = c.y + c.archHeight + c.roofThick + 12
+        let maxDist: number
+        if (top > 0) {
+          if (entry.topAngleInvR !== hsInvR) {
+            entry.topAngleInvR = hsInvR
+            entry.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+          }
+          maxDist = (hs.eyeAngleMargin + entry.topAngle) * hs.R + c.clearRadius + 6
+        } else {
+          maxDist = hs.seaHorizonAngle * hs.R + c.clearRadius + 6
+        }
+        const hdx = wx - hs.x, hdz = wz - hs.z
+        if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
+      }
+      entry.mesh.visible = visible
       // A welded hood always casts: switching it on at a distance built its shadow pipeline in play.
       const shD = 1040 + c.clearRadius
       entry.mesh.castShadow = entry.baseY === 0 || distSq <= shD * shD
