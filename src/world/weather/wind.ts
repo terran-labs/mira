@@ -122,7 +122,7 @@ const TAU = Math.PI * 2
  * seconds give swells a player can feel and hear arrive and pass.
  */
 function gustNoise(t: number, seed: number): number {
-  return (noise1(t / 13, seed + 101, CELLS.slow) * 0.6 + noise1(t / 5, seed + 202, CELLS.mid) * 0.3 + noise1(t / 2, seed + 303, CELLS.fast) * 0.1) / 0.8
+  return (noise1(t * (1 / 13), seed + 101, CELLS.slow) * 0.6 + noise1(t * 0.2, seed + 202, CELLS.mid) * 0.3 + noise1(t * 0.5, seed + 303, CELLS.fast) * 0.1) * 1.25
 }
 
 // ---------------------------------------------------------------------------------------
@@ -145,8 +145,9 @@ const HEIGHT_LIMIT = ALTITUDE_CAP ** (1 / HEIGHT_EXPONENT)
 
 /** Share of the summit wind at height y: SEA_LEVEL_SHARE at sea level, 1 at the rim. */
 export function heightShare(f: WindFrame, y: number): number {
+  if (y <= f.sea) return SEA_LEVEL_SHARE
   const span = Math.max(20, f.top - f.sea)
-  const h = Math.min(HEIGHT_LIMIT, Math.max(0, (y - f.sea) / span))
+  const h = Math.min(HEIGHT_LIMIT, (y - f.sea) / span)
   return SEA_LEVEL_SHARE + (1 - SEA_LEVEL_SHARE) * h ** HEIGHT_EXPONENT
 }
 
@@ -155,8 +156,9 @@ export function heightShare(f: WindFrame, y: number): number {
  * field is continuous across the seam. About plus or minus 8 s.
  */
 function gustLag(f: WindFrame, x: number, z: number): number {
-  const kx = TAU * x / f.wrap
-  const kz = TAU * z / f.wrap
+  const invWrap = TAU / f.wrap
+  const kx = x * invWrap
+  const kz = z * invWrap
   return 4 * (Math.sin(kx + seedAngle(f.seed, 1)) + Math.sin(kz + seedAngle(f.seed, 2)))
 }
 
@@ -167,8 +169,8 @@ export function gustEnvelope(f: WindFrame, x: number, z: number, t: number): num
 
 /** Prevailing direction in radians (0 blows toward +x) at time t. */
 export function windHeading(f: WindFrame, t: number, gust = 0): number {
-  return seedAngle(f.seed, 3) + f.direction * Math.PI / 180
-    + 0.9 * noise1(t / 240, f.seed + 404, CELLS.drift) + 0.25 * gust * noise1(t / 7, f.seed + 505, CELLS.veer)
+  return seedAngle(f.seed, 3) + f.direction * (Math.PI / 180)
+    + 0.9 * noise1(t * (1 / 240), f.seed + 404, CELLS.drift) + 0.25 * gust * noise1(t * (1 / 7), f.seed + 505, CELLS.veer)
 }
 
 /**
@@ -185,12 +187,14 @@ export function windAt<T extends Vec3Like>(f: WindFrame, x: number, y: number, z
   const gust = gustAmount(f)
   out.y = 0
   if (mean <= 0 || f.wrap <= 0) { out.x = 0; out.z = 0; return out }
-  const n = gustNoise(t - gustLag(f, x, z), f.seed)
+  const invWrap = TAU / f.wrap
+  const kx = x * invWrap
+  const kz = z * invWrap
+  const lag = 4 * (Math.sin(kx + seedAngle(f.seed, 1)) + Math.sin(kz + seedAngle(f.seed, 2)))
+  const n = gustNoise(t - lag, f.seed)
   // Skewed: gusts rise further above the mean than lulls fall below it, as real wind does.
   const g = Math.max(0.15, 1 + gust * (n > 0 ? 1.3 * n : 0.7 * n))
   // A gentle, tile-periodic pattern of sheltered and exposed ground.
-  const kx = TAU * x / f.wrap
-  const kz = TAU * z / f.wrap
   const patch = 1 + 0.15 * Math.sin(kx + seedAngle(f.seed, 4)) * Math.sin(kz + seedAngle(f.seed, 5))
   const speed = mean * heightShare(f, y) * g * patch
   const m = heading
@@ -207,7 +211,7 @@ export function windAt<T extends Vec3Like>(f: WindFrame, x: number, y: number, z
 /** Wind speed at a place as 0..1 of a strong gale, for the score and other mixers. */
 export function windStrength01(f: WindFrame, x: number, y: number, z: number, t: number): number {
   const v = windAt(f, x, y, z, t, scratch)
-  return Math.min(1, Math.hypot(v.x, v.z) / FULL_STRENGTH)
+  return Math.min(1, Math.sqrt(v.x * v.x + v.z * v.z) * (1 / FULL_STRENGTH))
 }
 const scratch = { x: 0, y: 0, z: 0 }
 
