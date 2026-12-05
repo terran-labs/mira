@@ -504,8 +504,9 @@ export abstract class Vehicle implements System {
    */
   protected inOrOverLiquid(t: { x: number; y: number; z: number }): boolean {
     const r = Vehicle.LIQUID_UPRIGHT_REACH
-    for (const [dx, dz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) {
-      const x = t.x + dx, z = t.z + dz
+    for (let i = 0; i < 5; i++) {
+      const x = t.x + (i === 1 ? r : i === 2 ? -r : 0)
+      const z = t.z + (i === 3 ? r : i === 4 ? -r : 0)
       // A terrain that cannot name its liquid has one wherever its surface is above the ground.
       if (this.terrain.liquidKindAt && !this.terrain.liquidKindAt(x, z)) continue
       const surface = this.terrain.liquidHeightAt?.(x, z) ?? -Infinity
@@ -610,7 +611,7 @@ export abstract class Vehicle implements System {
     const from = this.currPos, terrain = this.terrain
     // Past the tile and its collider margin there is no ground to stand on: leave falling
     // off an unwrapped world to the respawn in `localSafety`.
-    const reach = terrain.size / 2 + GUARD_EDGE
+    const reach = terrain.size * 0.5 + GUARD_EDGE
     if (Math.abs(to.x) > reach || Math.abs(to.z) > reach) return false
     const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z
     const distSq = dx * dx + dy * dy + dz * dz

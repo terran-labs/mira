@@ -17,6 +17,7 @@ export const buggyLavaFloat = defineParam({
 const tmpP = new THREE.Vector3()
 const tmpF = new THREE.Vector3()
 const tmpE = new THREE.Vector3()
+const tmpV = new THREE.Vector3()
 
 export interface LavaInput {
   x: number
@@ -58,16 +59,17 @@ export function applyLava(
     ub.angularDrag = 2
 
     const n = points.length
-    for (const local of points) {
-      tmpP.copy(local).applyQuaternion(ub.q).add(pos)
+    const invN = 1 / n
+    for (let i = 0; i < n; i++) {
+      tmpP.copy(points[i]).applyQuaternion(ub.q).add(pos)
       const depth = liquidAt(tmpP.x, tmpP.z) - tmpP.y
       if (depth <= 0) continue
-      const v = b.velocityAtPoint(tmpP)
-      const speed = Math.hypot(v.x, v.y, v.z)
+      const v = ub.velocityAtPoint(tmpP, tmpV)
+      const speed = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
       // Static lift by depth (changed), skip force by speed (original), drag (original).
-      const lift = (weight * 1.6 * Math.min(1, depth / 0.5)) / n
-      const skip = (1.8 * speed * (speed > 15 ? 100 : 15)) / n
-      tmpF.set(-v.x * 200 / n, lift + skip - (v.y * 200) / n, -v.z * 200 / n)
+      const lift = weight * 1.6 * Math.min(1, depth * 2) * invN
+      const skip = 1.8 * speed * (speed > 15 ? 100 : 15) * invN
+      tmpF.set(-v.x * 200 * invN, lift + skip - v.y * 200 * invN, -v.z * 200 * invN)
       ub.addForceAtPosition(tmpF, tmpP)
     }
     if (input.y >= 0) {
@@ -84,7 +86,7 @@ export function applyLava(
   // Diving, Buggy.js 472-475: the original's upward push (200, or 400 with wings) was below the
   // buggy's weight; 1.5 times the weight brings it back up to the float band.
   if (pos.y < h) {
-    const v = b.linvel()
+    const v = ub.linvel
     ub.addForce(tmpF.set(-v.x * 8, -v.y * 8 + weight * (input.wingsOpen ? 2 : 1.5), -v.z * 8))
     ub.angularDrag = 2
     return true

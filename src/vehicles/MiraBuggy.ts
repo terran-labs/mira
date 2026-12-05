@@ -611,6 +611,7 @@ export class MiraBuggy extends Vehicle {
   private readonly vLocal = new THREE.Vector3()
   private readonly v3 = new THREE.Vector3()
   private readonly v4 = new THREE.Vector3()
+  private readonly vFly = new THREE.Vector3()
 
   protected applyForces(dt: number): void {
     const ub = this.ub
@@ -666,11 +667,13 @@ export class MiraBuggy extends Vehicle {
     this.totalSuspensionCompression = 0
 
     // Smart suspension, VB 160-176. Always on in Mira, driven by body speed, lerp rate 1.
+    const invS = 1 / S
+    const vOverS = myVelocity * invS
     let desired = 0.5
     if (this.areWingsOpen) {
       if (!this.raycast(pos, this.v1.set(0, -1, 0), 5)) desired = 0
     } else {
-      desired = lerp(0.4, buggyNextGen.value ? buggyRideHeight.value : 0.1, Math.min(1, myVelocity / S))
+      desired = lerp(0.4, buggyNextGen.value ? buggyRideHeight.value : 0.1, Math.min(1, vOverS))
     }
     this.suspensionRange = lerp(this.suspensionRange, desired, dt * 1)
     this.updateMassProperties()
@@ -688,38 +691,45 @@ export class MiraBuggy extends Vehicle {
 
     // Four wheel steering, VB 215-221. LookRotation((s, 0, 1 - |s|)) is a yaw of
     // atan2(s, 1 - |s|) toward Unity +X; turning right is negative yaw in our frame.
-    let s = smoothed.x * (lerp(30, 25, myVelocity / S) / 90)
-    this.steer[0] = this.steer[1] = -Math.atan2(s, 1 - Math.abs(s))
-    s = -smoothed.x * (lerp(30, 10, myVelocity / S) / 90)
-    // Next-gen: the rear wheels steer against the fronts when slow, and fade to
-    // buggy.rearSteerFast of that (straight, or with the fronts) by the grip fade speed.
-    if (buggyNextGen.value) s *= lerp(1, buggyRearSteerFast.value, THREE.MathUtils.smoothstep(myVelocity, buggyGripFade.value * 0.5, buggyGripFade.value))
-    this.steer[2] = this.steer[3] = -Math.atan2(s, 1 - Math.abs(s))
+    const nextGen = buggyNextGen.value
+    const invGripFade = 1 / buggyGripFade.value
+    const fast = myVelocity * invGripFade
+    if (smoothed.x === 0) {
+      this.steer[0] = this.steer[1] = this.steer[2] = this.steer[3] = 0
+    } else {
+      let s = smoothed.x * (lerp(30, 25, vOverS) * (1 / 90))
+      this.steer[0] = this.steer[1] = -Math.atan2(s, 1 - Math.abs(s))
+      s = -smoothed.x * (lerp(30, 10, vOverS) * (1 / 90))
+      // Next-gen: the rear wheels steer against the fronts when slow, and fade to
+      // buggy.rearSteerFast of that (straight, or with the fronts) by the grip fade speed.
+      if (nextGen) s *= lerp(1, buggyRearSteerFast.value, THREE.MathUtils.smoothstep(myVelocity, buggyGripFade.value * 0.5, buggyGripFade.value))
+      this.steer[2] = this.steer[3] = -Math.atan2(s, 1 - Math.abs(s))
+    }
     // Body velocity and turn rate in the body's frame (Unity: x right, z forward; yaw left
     // positive), for the steering assist and the aerodynamics below.
     const vl = ub.inverseTransformDirectionUnity(lv, this.vLocal)
     const wv = ub.angvel
     const yawRate = wv.x * this.up.x + wv.y * this.up.y + wv.z * this.up.z
-    const nextGen = buggyNextGen.value
-    const nextGenGrip = nextGen ? lerp(buggyGrip.value, buggySlide.value, Math.min(1, myVelocity / buggyGripFade.value)) : 0
+    const nextGenGrip = nextGen ? lerp(buggyGrip.value, buggySlide.value, Math.min(1, fast)) : 0
     if (nextGen) {
       // Opposite front and rear angles turn on a radius of about WHEELBASE / (tan f + tan r).
       // Cap that sum so full lock asks for buggy.steerLimit times the grip the tyres have.
-      const v2 = Math.max(myVelocity * myVelocity, 1)
-      // Precise up to half the grip fade speed (STEER_LIMIT_SLOW times the grip), loosening to
-      // buggy.steerLimit by the fade speed so full lock at speed breaks into a drift.
-      const fast = myVelocity / buggyGripFade.value
-      const grip = nextGenGrip
-      const loose = THREE.MathUtils.clamp(fast * 2 - 1, 0, 1)
-      const limit = lerp(Math.min(STEER_LIMIT_SLOW, buggySteerLimit.value), buggySteerLimit.value, loose)
-      const cap = (this.hubZ * 2 * grip * buggyTraction.value * 9.81 * limit) / v2
-      // Front minus rear: they add when opposed and cancel when the rear steers with the front.
-      const tanF = Math.tan(this.steer[0]), tanR = Math.tan(this.steer[2])
-      const sum = Math.abs(tanF - tanR)
-      if (sum > cap) {
-        const f = cap / sum
-        this.steer[0] = this.steer[1] = Math.atan(tanF * f)
-        this.steer[2] = this.steer[3] = Math.atan(tanR * f)
+      if (this.steer[0] !== 0 || this.steer[2] !== 0) {
+        const v2 = Math.max(myVelocity * myVelocity, 1)
+        // Precise up to half the grip fade speed (STEER_LIMIT_SLOW times the grip), loosening to
+        // buggy.steerLimit by the fade speed so full lock at speed breaks into a drift.
+        const grip = nextGenGrip
+        const loose = THREE.MathUtils.clamp(fast * 2 - 1, 0, 1)
+        const limit = lerp(Math.min(STEER_LIMIT_SLOW, buggySteerLimit.value), buggySteerLimit.value, loose)
+        const cap = (this.hubZ * 2 * grip * buggyTraction.value * 9.81 * limit) / v2
+        // Front minus rear: they add when opposed and cancel when the rear steers with the front.
+        const tanF = Math.tan(this.steer[0]), tanR = Math.tan(this.steer[2])
+        const sum = Math.abs(tanF - tanR)
+        if (sum > cap) {
+          const f = cap / sum
+          this.steer[0] = this.steer[1] = Math.atan(tanF * f)
+          this.steer[2] = this.steer[3] = Math.atan(tanR * f)
+        }
       }
       // Counter-steer assist (buggy.steerFollow). The limit above is measured from the body, so
       // once the body has slid further than that from its direction of travel no steering
@@ -783,14 +793,15 @@ export class MiraBuggy extends Vehicle {
     }
 
     // Motor, VB 280-285.
-    const top = S * 10
+    const invTop = 0.1 * invS
+    const speedRatio = this.motorSpeed * invTop
     this.motorTorque = Math.max(
       1,
-      lerp(buggyPower.value * 5, 0, this.motorSpeed / top) * Math.abs(this.areWingsOpen ? 0 : smoothed.y),
+      lerp(buggyPower.value * 5, 0, speedRatio) * Math.abs(this.areWingsOpen ? 0 : smoothed.y),
     )
-    this.motorAccel = lerp(MAX_ACCELERATION, 0, this.motorSpeed / top)
+    this.motorAccel = lerp(MAX_ACCELERATION, 0, speedRatio)
     const mass = ub.mass
-    if (nextGen) this.drivetrain(dt, smoothed.y)
+    if (nextGen) this.drivetrain(dt, smoothed.y, vl.z)
     else {
       this.motorSpeed += (smoothed.y * this.motorAccel) / MOTOR_MASS * dt
       this.motorSpeed += (-this.motorSpeed * (this.brakes ? 50 : MOTOR_DRAG)) / this.motorTorque * dt
@@ -1063,9 +1074,10 @@ export class MiraBuggy extends Vehicle {
     // The handbrake loosens the rear wheels (2 and 3): their grip falls to buggy.handbrakeGrip
     // of its peak, so the tail steps out and the driven rears spin it round under throttle.
     const rearLoose = this.handbrake && i >= 2
-    const travel = Math.sqrt(slipX * slipX + hv.z * hv.z)
-    // Skip Math.atan2 during low-speed non-handbrake driving where neither recovery nor broadside runs.
-    const slipAngle = rearLoose || travel > SIDE_SPEED_MIN ? Math.atan2(Math.abs(slipX), Math.abs(hv.z)) * DEG : 0
+    const travelSq = slipX * slipX + hv.z * hv.z
+    const fastTravel = travelSq > SIDE_SPEED_MIN * SIDE_SPEED_MIN
+    // Skip Math.atan2 and Math.sqrt during low-speed non-handbrake driving where neither recovery nor broadside runs.
+    const slipAngle = rearLoose || fastTravel ? Math.atan2(Math.abs(slipX), Math.abs(hv.z)) * DEG : 0
     // As the tail steps out, let the rear tyres roll again. This leaves more of
     // their friction budget available to catch the slide under steering.
     const recovery = rearLoose ? THREE.MathUtils.smoothstep(slipAngle, 0, SIDE_ANGLE_GRIP) : 0
@@ -1083,29 +1095,43 @@ export class MiraBuggy extends Vehicle {
     // Friction falls to SLIDE_RATIO of its peak as the contact patch slips faster (a Stribeck curve),
     // so a tyre that has let go keeps most of its bite while it is only just sliding. ABS
     // keeps braking at the peak.
-    const slip = Math.sqrt(slipX * slipX + slipZ * slipZ)
-    let mu = (locked ? grip : grip * lerp(1, SLIDE_RATIO, THREE.MathUtils.smoothstep(slip, SLIP_GRIP, SLIP_SLIDE))) * (rearLoose ? lerp(buggyHandbrakeGrip.value, 1, recovery) : 1)
+    const slipSq = slipX * slipX + slipZ * slipZ
+    let slip = -1
+    let mu: number
+    if (locked) {
+      mu = grip
+    } else if (slipSq <= SLIP_GRIP * SLIP_GRIP) {
+      mu = grip
+    } else if (slipSq >= SLIP_SLIDE * SLIP_SLIDE) {
+      mu = grip * SLIDE_RATIO
+    } else {
+      slip = Math.sqrt(slipSq)
+      mu = grip * lerp(1, SLIDE_RATIO, THREE.MathUtils.smoothstep(slip, SLIP_GRIP, SLIP_SLIDE))
+    }
+    if (rearLoose) mu *= lerp(buggyHandbrakeGrip.value, 1, recovery)
     // A tyre dragged sideways lets go. Steering works the tyre at a modest angle to its travel
     // (the buggy drifts at 20 to 40 degrees), and there it keeps its full grip. Past that, as
     // when the buggy lands or spins broadside, friction falls to buggy.sideGrip, so it slides
     // and bounces on instead of stopping dead. Only at speed: a parked or crawling tyre holds.
-    if (travel > SIDE_SPEED_MIN) {
+    if (fastTravel) {
+      const travel = Math.sqrt(travelSq)
       const broadside = THREE.MathUtils.smoothstep(slipAngle, SIDE_ANGLE_GRIP, SIDE_ANGLE_SLIDE) * THREE.MathUtils.smoothstep(travel, SIDE_SPEED_MIN, SIDE_SPEED_FULL)
       // On the ground a slide keeps buggy.sideHold of the tyre's grip, so it can be caught;
       // the full drop to buggy.sideGrip is for the moments after a landing.
-      const landing = Math.min(1, this.landingSlide / (LANDING_SLIDE * 0.5))
+      const landing = Math.min(1, this.landingSlide * (1 / (LANDING_SLIDE * 0.5)))
       const floor = lerp(Math.max(buggySideGrip.value, buggySideHold.value * mu), buggySideGrip.value, landing)
       mu = Math.min(mu, lerp(mu, floor, broadside))
     }
     // What the wheel is on: ice slides, wet shallows a little (surfaceGrip.ts).
     const cap = mu * traction * load * gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z)
-    const n = Math.sqrt(fx * fx + fz * fz)
-    this.sliding[i] = n > cap
+    const nSq = fx * fx + fz * fz
+    const sliding = nSq > cap * cap
+    this.sliding[i] = sliding
     // Regen is torque limited: past its force the wheel turns with the ground, not the motor.
     const regenCap = this.drive === 'regen' && !this.brakes && !rearLoose ? this.regenForce * 0.25 : Infinity
-    if (this.sliding[i]) {
+    if (sliding) {
       // Saturated: the brush cannot wind up any further than the friction it can carry.
-      const f = cap / n
+      const f = cap / Math.sqrt(nSq)
       fx *= f
       fz *= f
       this.windX[i] *= f
@@ -1119,7 +1145,7 @@ export class MiraBuggy extends Vehicle {
     this.v2.set(fx, 0, -fz).applyQuaternion(this.qWheel)
     this.ub.addForceAtPosition(this.v2, this.hitPoint)
     if (!locked) this.motorSpeed -= (fz * dt) / this.motorTorque
-    eff.slip = this.sliding[i] ? slip : 0
+    eff.slip = sliding ? (slip >= 0 ? slip : Math.sqrt(slipSq)) : 0
   }
 
   /**
@@ -1164,8 +1190,7 @@ export class MiraBuggy extends Vehicle {
    *   tyres' static friction parks the buggy, slopes included. No brake drag freeze.
    * In regen and hold the motor is a fixed reference the tyres pull the body toward.
    */
-  private drivetrain(dt: number, y: number): void {
-    const vf = this.ub.inverseTransformDirectionUnity(this.ub.linvel, this.v1).z
+  private drivetrain(dt: number, y: number, vf: number): void {
     this.drive = this.driveMode(y, vf)
     if (this.brakes) {
       this.motorSpeed = 0
@@ -1227,7 +1252,7 @@ export class MiraBuggy extends Vehicle {
     const air = Math.max(0, atmosphereValue())
     const stallSpeed = air > 1 ? 16 / air : 16
     const aeroTorque = air <= 1 ? air : 1 + (air - 1) * 0.45
-    const vel = ub.velocity
+    const vel = ub.getVelocity(this.vFly)
     vel.y -= this.thermalAirspeed
     const locVel = ub.inverseTransformDirectionUnity(vel, this.v1)
     const e = unityEulerAngles(q, this.euler)
@@ -1280,9 +1305,9 @@ export class MiraBuggy extends Vehicle {
           }
         }
         // Thinner air: the wings turn the motion only part of the way toward the nose.
-        if (air < 1) ub.setVelocity(this.v2.copy(ub.velocity).lerp(vel, 1 - air))
+        if (air < 1) ub.setVelocity(this.v2.copy(ub.linvel).lerp(vel, 1 - air))
         if (this.thermalAirspeed > 0) {
-          const groundVelocity = ub.velocity
+          const groundVelocity = this.v2.copy(ub.linvel)
           groundVelocity.y += this.thermalAirspeed
           ub.setVelocity(groundVelocity)
         }

@@ -117,8 +117,12 @@ export class UnityBody {
   }
 
   get velocity(): THREE.Vector3 {
-    const v = this.body.linvel()
-    return new THREE.Vector3(v.x, v.y, v.z)
+    return this.linvel.clone()
+  }
+
+  /** Copy current world linear velocity into `out` without allocating or crossing WASM FFI. */
+  getVelocity(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(this.linvel)
   }
 
   /** Rigidbody.velocity = v (world). */
@@ -189,8 +193,8 @@ export class UnityBody {
     const b = this.body
     const kv = Math.max(0, 1 - this.drag * dt)
     const kw = Math.max(0, 1 - this.angularDrag * dt)
-    const v = b.linvel()
-    const w = b.angvel()
+    const v = this.linvel
+    const w = this.angvel
     const av = this.flushAv
     av.x = (w.x + this.accDW.x) * kw
     av.y = (w.y + this.accDW.y) * kw
@@ -208,6 +212,8 @@ export class UnityBody {
     lv.z = (v.z + this.accDV.z) * kv
     b.setLinvel(lv, true)
     b.setAngvel(av, true)
+    this.linvel.set(lv.x, lv.y, lv.z)
+    this.angvel.set(av.x, av.y, av.z)
     const g = this.world.gravity
     const m = this.cachedMass > 0 ? this.cachedMass : b.mass()
     const f = this.flushF
