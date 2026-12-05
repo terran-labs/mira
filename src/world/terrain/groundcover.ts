@@ -435,7 +435,16 @@ class Layer {
   private drawnX = 0
   private drawnZ = 0
   /** Precomputed arch pier circles and noise periods so plantCell avoids per-cell setup. */
-  private readonly archPiers: { x: number; z: number; pr2: number }[] = []
+  private readonly archPiers: { x: number; z: number; pr2: number; r: number }[] = []
+  /** Treadmill-filtered clearance subsets updated only when (lowX, lowZ) shifts by a block. */
+  private nearLowX = Number.NaN
+  private nearLowZ = Number.NaN
+  private readonly nearSpawns: { x: number; z: number }[] = []
+  private nearMonument = false
+  private readonly nearArchs: { x: number; z: number; dirX: number; dirZ: number; radius: number }[] = []
+  private readonly nearCaves: { x: number; z: number; clearRadius: number }[] = []
+  private readonly nearPiers: { x: number; z: number; pr2: number }[] = []
+  private hasNearCavern = false
   private readonly forestOcc: SceneryOccupancy
   private readonly cells: number
   private readonly pc: number
@@ -502,7 +511,7 @@ class Layer {
     if (data.arches && data.arches.length) {
       for (const a of data.arches) {
         const pr = a.pierRadius + 4, pr2 = pr * pr
-        for (const pier of archPierPositions(a)) this.archPiers.push({ x: pier.x, z: pier.z, pr2 })
+        for (const pier of archPierPositions(a)) this.archPiers.push({ x: pier.x, z: pier.z, pr2, r: pr })
       }
     }
   }
@@ -592,6 +601,9 @@ class Layer {
     let sinceClock = 0
     const hasWork = this.fullLeft > 0 || this.qCount > 0
     const rivers = hasWork ? getRivers() : undefined
+    if (hasWork && (lowX !== this.nearLowX || lowZ !== this.nearLowZ)) {
+      this.refreshNearClearances(lowX, lowZ)
+    }
     while (this.fullLeft > 0) {
       const s = this.cursor
       this.cursor = s + 1 === count ? 0 : s + 1
@@ -781,6 +793,103 @@ class Layer {
   /** How many plants of each shape this layer draws now, full and far shapes together. */
   get drawnByShape(): number[] { return this.batches.map((b) => b.near.drawn + (b.far?.drawn ?? 0)) }
 
+  /** Filter planet-wide clearance lists once per treadmill block shift instead of per grass cell. */
+  private refreshNearClearances(lowX: number, lowZ: number): void {
+    this.nearLowX = lowX
+    this.nearLowZ = lowZ
+    const data = this.sampler.data
+    const worldSize = data.size
+    const halfWorld = this.halfSize
+    const { n, spacing } = this.spec
+    const cx = wrapCoord((lowX + n * 0.5) * spacing, worldSize)
+    const cz = wrapCoord((lowZ + n * 0.5) * spacing, worldSize)
+    const treadRad = n * spacing * 0.72 + spacing
+
+    const nearSpawns = this.nearSpawns
+    nearSpawns.length = 0
+    const spawns = data.layout.spawns
+    const spawnRad = treadRad + PAD_VEGETATION_FEATHER
+    const spawnRad2 = spawnRad * spawnRad
+    for (let i = 0; i < spawns.length; i++) {
+      const sp = spawns[i]
+      let dx = cx - sp.x
+      if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+      let dz = cz - sp.z
+      if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+      if (dx * dx + dz * dz <= spawnRad2) nearSpawns.push(sp)
+    }
+
+    const monument = data.monument
+    if (monument) {
+      const mr = treadRad + monument.radius + 4
+      let dx = cx - monument.x
+      if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+      let dz = cz - monument.z
+      if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+      this.nearMonument = dx * dx + dz * dz <= mr * mr
+    } else {
+      this.nearMonument = false
+    }
+
+    const nearArchs = this.nearArchs
+    nearArchs.length = 0
+    const archs = data.architectures
+    if (archs && archs.length) {
+      for (let i = 0; i < archs.length; i++) {
+        const site = archs[i]
+        const ar = treadRad + site.radius + 10
+        let dx = cx - site.x
+        if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+        let dz = cz - site.z
+        if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+        if (dx * dx + dz * dz <= ar * ar) nearArchs.push(site)
+      }
+    }
+
+    const nearCaves = this.nearCaves
+    nearCaves.length = 0
+    const caves = data.caves
+    if (caves && caves.length) {
+      for (let i = 0; i < caves.length; i++) {
+        const c = caves[i]
+        const cr = treadRad + c.clearRadius
+        let dx = cx - c.x
+        if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+        let dz = cz - c.z
+        if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+        if (dx * dx + dz * dz <= cr * cr) nearCaves.push(c)
+      }
+    }
+
+    const nearPiers = this.nearPiers
+    nearPiers.length = 0
+    const piers = this.archPiers
+    for (let i = 0; i < piers.length; i++) {
+      const pier = piers[i]
+      const pr = treadRad + pier.r
+      let dx = cx - pier.x
+      if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+      let dz = cz - pier.z
+      if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+      if (dx * dx + dz * dz <= pr * pr) nearPiers.push(pier)
+    }
+
+    let hasCav = false
+    const caverns = data.caverns
+    if (caverns && caverns.length) {
+      for (let i = 0; i < caverns.length; i++) {
+        const c = caverns[i]
+        const cr = treadRad + c.clearRadius + 21
+        let dx = cx - c.centreX
+        if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+        let dz = cz - c.centreZ
+        if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+        if (dx * dx + dz * dz <= cr * cr) { hasCav = true; break }
+      }
+    }
+    this.hasNearCavern = hasCav
+  }
+
   private plantCell(
     s: number,
     cx: number,
@@ -790,34 +899,23 @@ class Layer {
     sea: number,
     rivers: ReturnType<typeof waterRiverLines> | undefined,
   ): void {
+    this.setActive(s, false)
+    if (this.cover) this.cover[s] = 0
+    const cells = this.cells
+    // Early-reject sparse cells (flowers, motes) before hashing position/yaw or sampling terrain.
+    if (!(amount > 0) || unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return
     const data = this.sampler.data
     const { spacing } = this.spec
-    const cells = this.cells
     const h = phash2(cx, cz, this.seed, cells)
     const x = (cx + 0.1 + 0.8 * unit(h, 0)) * spacing
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
-    const P = this.slotParam
-    const yaw = unit(h, 5) * Math.PI * 2
-    P[s * 4] = yaw
-    const lodMul = 0.8 + 0.4 * ((yaw * 2.17) % 1)
-    this.slotLodMulSq[s] = lodMul * lodMul
-    P[s * 4 + 1] = 0
-    P[s * 4 + 2] = 0
-    P[s * 4 + 3] = 0
-    this.setActive(s, false)
-    if (this.cover) this.cover[s] = 0
-    const O = this.slotOrigin
-    O[s * 3] = x
-    O[s * 3 + 2] = z
-    if (!(amount > 0) || unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return
     // Combined height + normal lookup rejects underwater, shore, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
-    O[s * 3 + 1] = y
     if (y < sea + SHORE_MARGIN || UP.y < 0.84) return
     const wx = wrapCoord(x, data.size), wz = wrapCoord(z, data.size)
     const worldSize = data.size, halfWorld = this.halfSize
     let minPadDist2 = Infinity
-    const spawns = data.layout.spawns
+    const spawns = this.nearSpawns
     for (let i = 0; i < spawns.length; i++) {
       const sp = spawns[i]
       let pdx = wx - sp.x
@@ -828,8 +926,8 @@ class Layer {
       if (d2 < PAD_CLEAR_2) return
       if (d2 < minPadDist2) minPadDist2 = d2
     }
-    const monument = data.monument
-    if (monument) {
+    if (this.nearMonument) {
+      const monument = data.monument!
       const mr = monument.radius + 4
       let mdx = wx - monument.x
       if (mdx > halfWorld) mdx -= worldSize; else if (mdx < -halfWorld) mdx += worldSize
@@ -855,8 +953,8 @@ class Layer {
     }
     if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return
-    const archs = data.architectures
-    if (archs && archs.length) {
+    const archs = this.nearArchs
+    if (archs.length) {
       const archEdgeCut = unit(h, 19) * 3
       for (let i = 0; i < archs.length; i++) {
         const site = archs[i]
@@ -871,9 +969,9 @@ class Layer {
       }
     }
     // Over a cavern the grid's ground is the cavern's floor: nothing grows inside or on the pit.
-    if (nearCavern(data, wx, wz, 21)) return
-    const caves = data.caves
-    if (caves && caves.length) {
+    if (this.hasNearCavern && nearCavern(data, wx, wz, 21)) return
+    const caves = this.nearCaves
+    if (caves.length) {
       for (let i = 0; i < caves.length; i++) {
         const c = caves[i]
         let cdx = wx - c.x
@@ -883,7 +981,7 @@ class Layer {
         if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) return
       }
     }
-    const piers = this.archPiers
+    const piers = this.nearPiers
     for (let i = 0; i < piers.length; i++) {
       const pier = piers[i]
       let adx = wx - pier.x
@@ -921,6 +1019,14 @@ class Layer {
     p.scale *= roadScale
     const batch = this.batches[p.shape] ?? this.batches[0]
     this.slotShape[s] = batch === this.batches[p.shape] ? p.shape : 0
+    // Write slot origin, yaw, LOD multiplier, and params only for surviving active cells.
+    const O = this.slotOrigin
+    O[s * 3] = x; O[s * 3 + 1] = y; O[s * 3 + 2] = z
+    const P = this.slotParam
+    const yaw = unit(h, 5) * Math.PI * 2
+    P[s * 4] = yaw
+    const lodMul = 0.8 + 0.4 * ((yaw * 2.17) % 1)
+    this.slotLodMulSq[s] = lodMul * lodMul
     // Soft cap: small plants keep their size, tall ones are pressed under the limit
     // gradually, so a layer near the cap keeps its variety instead of all stopping at it.
     P[s * 4 + 1] = batch.maxScale * Math.tanh(p.scale / batch.maxScale)
