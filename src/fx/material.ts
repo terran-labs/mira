@@ -99,6 +99,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   }
   /** Active vehicles intersecting lava: (x, surfaceY, z, radius); radius 0 when unused. */
   const contacts = Array.from({ length: LAVA_CONTACTS }, () => uniform(new Vector4(0, -1e6, 0, 0)))
+  const hasContacts = uniform(0)
   const contactGlow = uniform(1)
   // Swell: (kx, kz, phase, amplitude) per component and the shoaling numbers.
   const swell = Array.from({ length: SWELL }, () => uniform(new Vector4()))
@@ -134,12 +135,13 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const flowFrame = across.mul(metres.dot(across)).add(direction.mul(metres.dot(direction).div(max(float(1), look.stretch))))
   const coordinates = flowFrame.mul(scale.div(max(float(0.25), fissureGap)))
   const offset = direction.mul(clock).mul(speed).mul(look.flow)
+  const distance = positionWorld.sub(cameraPosition).length()
+  const farFade = o.far ? smoothstep(250, 1400, distance) : float(0)
   // Two slow eddies, one inside the other, bend the pattern as it creeps: the folded, ropy look of
-  // thick lava. Medium and up only: at Low and below the branch is skipped (a uniform branch costs
-  // nothing) so lava costs on a phone what it did.
+  // thick lava. Medium and up only, and skipped past the far fade where the sea settles to average glow.
   const warp = Fn(() => {
     const w = vec2(0, 0).toVar()
-    If(detail.greaterThan(0.5), () => {
+    If(detail.greaterThan(0.5).and(farFade.lessThan(0.99)), () => {
       const slow = vec2(noise(coordinates.mul(0.3).add(clock.mul(0.011))), noise(coordinates.mul(0.3).add(vec2(5.2, 1.3)).sub(clock.mul(0.011)))).sub(0.5)
       const inner = coordinates.add(slow.mul(look.swirl))
       w.assign(slow.mul(look.swirl).add(vec2(noise(inner.mul(0.85).sub(clock.mul(0.017))), noise(inner.mul(0.85).add(vec2(3.1, 8.4)).add(clock.mul(0.014)))).sub(0.5).mul(look.swirl.mul(0.45))))
@@ -169,24 +171,28 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const cellSize = 6
   const bubbles = Fn(() => {
     const out = vec2(0, 0).toVar()
-    If(detail.greaterThan(0.5), () => {
+    If(detail.greaterThan(0.5).and(distance.lessThan(380)), () => {
       const g = positionWorld.xz.div(cellSize)
-      const id = floor(g), f = fract(g)
-      const h1 = hash(id), h2 = hash(id.add(17.1))
-      const period = h1.mul(6).add(4)
-      const phase = fract(clock.div(period).add(h1.mul(3.7)))
-      const centre = vec2(hash(id.add(3.3)).mul(0.5).add(0.25), hash(id.add(9.1)).mul(0.5).add(0.25))
-      const r = length(f.sub(centre)).mul(cellSize).mul(noise(f.mul(5).add(id)).mul(0.35).add(0.83))
-      const radius = smoothstep(0, 0.85, phase).mul(1.25).add(0.2)
-      const swelling = float(1).sub(smoothstep(0.86, 0.88, phase))
-      const dome = float(1).sub(smoothstep(radius.mul(0.1), radius, r)).mul(swelling)
-      const rimDark = smoothstep(radius.mul(0.7), radius, r).mul(float(1).sub(smoothstep(radius, radius.mul(1.25), r))).mul(swelling)
-      const burstT = smoothstep(0.88, 1, phase)
-      const ring = float(1).sub(smoothstep(0, 0.35, r.sub(radius.add(burstT.mul(2.5))).abs())).mul(float(1).sub(burstT)).mul(float(1).sub(swelling))
-      const active = smoothstep(0.62, 0.66, h2)
-      // Soft and uneven: a swelling of brighter melt and a broken ripple, never a disc or a drawn ring.
-      const bubbleNow = active.mul(max(dome.mul(0.6), ring.mul(0.3).mul(noise(f.mul(9).add(id.mul(1.7))))))
-      out.assign(vec2(bubbleNow, rimDark.mul(active)))
+      const id = floor(g)
+      const h2 = hash(id.add(17.1))
+      If(h2.greaterThan(0.62), () => {
+        const f = fract(g)
+        const h1 = hash(id)
+        const period = h1.mul(6).add(4)
+        const phase = fract(clock.div(period).add(h1.mul(3.7)))
+        const centre = vec2(hash(id.add(3.3)).mul(0.5).add(0.25), hash(id.add(9.1)).mul(0.5).add(0.25))
+        const r = length(f.sub(centre)).mul(cellSize).mul(noise(f.mul(5).add(id)).mul(0.35).add(0.83))
+        const radius = smoothstep(0, 0.85, phase).mul(1.25).add(0.2)
+        const swelling = float(1).sub(smoothstep(0.86, 0.88, phase))
+        const dome = float(1).sub(smoothstep(radius.mul(0.1), radius, r)).mul(swelling)
+        const rimDark = smoothstep(radius.mul(0.7), radius, r).mul(float(1).sub(smoothstep(radius, radius.mul(1.25), r))).mul(swelling)
+        const burstT = smoothstep(0.88, 1, phase)
+        const ring = float(1).sub(smoothstep(0, 0.35, r.sub(radius.add(burstT.mul(2.5))).abs())).mul(float(1).sub(burstT)).mul(float(1).sub(swelling))
+        const active = smoothstep(0.62, 0.66, h2)
+        // Soft and uneven: a swelling of brighter melt and a broken ripple, never a disc or a drawn ring.
+        const bubbleNow = active.mul(max(dome.mul(0.6), ring.mul(0.3).mul(noise(f.mul(9).add(id.mul(1.7))))))
+        out.assign(vec2(bubbleNow, rimDark.mul(active)))
+      })
     })
     return out
   })()
@@ -200,11 +206,22 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   if (o.shoreline) {
     const surfaceY = o.clipmap ? altitude : positionWorld.y
     const depth = surfaceY.sub(bedAt(positionWorld.xz))
-    const creep = sin(clock.mul(0.32).add(noise(metres.mul(0.08)).mul(6.28))).mul(0.12).add(noise(metres.mul(0.4).add(clock.mul(0.06))).mul(0.22))
-    const broken = smoothstep(0.3, 0.72, noise(metres.mul(0.27).add(vec2(clock.mul(0.04), clock.mul(-0.03)))))
-    rim = float(1).sub(smoothstep(0, 0.34, depth.add(creep))).mul(smoothstep(-0.4, 0, depth)).mul(broken.mul(0.8).add(0.2)).mul(look.lap)
-    const ragged = noise(metres.mul(0.55)).sub(0.5).mul(0.9)
-    margin = float(1).sub(smoothstep(0.5, 3.2, depth.add(ragged))).mul(smoothstep(-0.2, 0.25, depth)).mul(look.margin)
+    // Guard all 4 shoreline noises behind the shallow shore band (-0.4..3.7 m) so deep lava sea skips them.
+    const shore = Fn(() => {
+      const out = vec2(0, 0).toVar()
+      const d = depth.toVar()
+      If(d.lessThan(3.7).and(d.greaterThan(-0.4)), () => {
+        const creep = sin(clock.mul(0.32).add(noise(metres.mul(0.08)).mul(6.28))).mul(0.12).add(noise(metres.mul(0.4).add(clock.mul(0.06))).mul(0.22))
+        const broken = smoothstep(0.3, 0.72, noise(metres.mul(0.27).add(vec2(clock.mul(0.04), clock.mul(-0.03)))))
+        const r = float(1).sub(smoothstep(0, 0.34, d.add(creep))).mul(smoothstep(-0.4, 0, d)).mul(broken.mul(0.8).add(0.2)).mul(look.lap)
+        const ragged = noise(metres.mul(0.55)).sub(0.5).mul(0.9)
+        const m = float(1).sub(smoothstep(0.5, 3.2, d.add(ragged))).mul(smoothstep(-0.2, 0.25, d)).mul(look.margin)
+        out.assign(vec2(r, m))
+      })
+      return out
+    })()
+    rim = shore.x
+    margin = shore.y
   }
   // Heat of the open melt, 0 (dull red) to 1 (yellow white), and how much skin lies over it.
   const melt = look.warmth.add(broad.sub(0.5).mul(look.contrast)).add(field.sub(0.5).mul(look.contrast).mul(0.7))
@@ -218,29 +235,29 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   // (issue 160); the fire itself is the vehicle's own particles (vehicles/effects lavaFire).
   const hullGlow = Fn(() => {
     const hRim = float(0).toVar(), hCore = float(0).toVar()
-    const pulse = sin(clock.mul(3.4).add(metres.x.mul(0.85)).add(metres.y.mul(0.72))).mul(0.14).add(1.0)
-    const broken = noise(positionWorld.xz.mul(1.6).add(clock.mul(0.22))).mul(0.6).add(noise(positionWorld.xz.mul(4.1).sub(clock.mul(0.35))).mul(0.4))
-    const veins = smoothstep(0.42, 0.7, broken)
-    for (const c of contacts) {
-      If(c.w.greaterThan(0), () => {
-        const dXZ = positionWorld.xz.sub(c.xz).length()
-        const inY = float(1).sub(smoothstep(0.5, 3.5, positionWorld.y.sub(c.y).abs()))
-        const safeR = max(c.w, float(0.25))
-        const ragged = max(float(0), dXZ.add(broken.sub(0.5).mul(safeR).mul(0.55)))
-        const collar = smoothstep(safeR.mul(0.3), safeR.mul(0.75), dXZ).mul(float(1).sub(smoothstep(safeR.mul(0.85), safeR.mul(1.45), ragged)))
-        const pool = float(1).sub(smoothstep(float(0), safeR.mul(0.8), dXZ)).mul(0.4)
-        const strength = collar.mul(veins.mul(0.7).add(0.28)).max(pool).mul(inY).mul(pulse).mul(contactGlow)
-        hRim.assign(hRim.max(strength))
-        hCore.assign(hCore.max(collar.mul(veins).mul(inY).mul(contactGlow).mul(0.5)))
-      })
-    }
+    If(hasContacts.greaterThan(0.5), () => {
+      const pulse = sin(clock.mul(3.4).add(metres.x.mul(0.85)).add(metres.y.mul(0.72))).mul(0.14).add(1.0)
+      const broken = noise(positionWorld.xz.mul(1.6).add(clock.mul(0.22))).mul(0.6).add(noise(positionWorld.xz.mul(4.1).sub(clock.mul(0.35))).mul(0.4))
+      const veins = smoothstep(0.42, 0.7, broken)
+      for (const c of contacts) {
+        If(c.w.greaterThan(0), () => {
+          const dXZ = positionWorld.xz.sub(c.xz).length()
+          const inY = float(1).sub(smoothstep(0.5, 3.5, positionWorld.y.sub(c.y).abs()))
+          const safeR = max(c.w, float(0.25))
+          const ragged = max(float(0), dXZ.add(broken.sub(0.5).mul(safeR).mul(0.55)))
+          const collar = smoothstep(safeR.mul(0.3), safeR.mul(0.75), dXZ).mul(float(1).sub(smoothstep(safeR.mul(0.85), safeR.mul(1.45), ragged)))
+          const pool = float(1).sub(smoothstep(float(0), safeR.mul(0.8), dXZ)).mul(0.4)
+          const strength = collar.mul(veins.mul(0.7).add(0.28)).max(pool).mul(inY).mul(pulse).mul(contactGlow)
+          hRim.assign(hRim.max(strength))
+          hCore.assign(hCore.max(collar.mul(veins).mul(inY).mul(contactGlow).mul(0.5)))
+        })
+      }
+    })
     return vec2(hRim, hCore)
   })()
   const hullRim = hullGlow.x
   const hullCore = hullGlow.y
 
-  const distance = positionWorld.sub(cameraPosition).length()
-  const farFade = o.far ? smoothstep(250, 1400, distance) : float(0)
   // The melt's colour by temperature: dull red where it has cooled, the molten colour in the
   // body, yellow white only in the hottest threads and upwellings.
   const hot = molten.mul(glow).mul(dim)
@@ -291,11 +308,13 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const setWaveSource = (next: WaveSource | null) => { source = next }
   /** Update the 8 active vehicle contact collars on this lava surface. */
   const setContacts = (list: readonly LavaContact[]) => {
+    let any = 0
     for (let i = 0; i < LAVA_CONTACTS; i++) {
       const c = list[i]
-      if (c) contacts[i].value.set(c.x, c.y, c.z, c.radius)
+      if (c && c.radius > 0) { contacts[i].value.set(c.x, c.y, c.z, c.radius); any = 1 }
       else contacts[i].value.w = 0
     }
+    hasContacts.value = any
   }
   const setSunk = (at: { x: number; y: number; z: number } | null, radius = 3.2) => {
     setContacts(at ? [{ x: at.x, y: at.y, z: at.z, radius }] : [])

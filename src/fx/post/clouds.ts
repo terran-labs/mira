@@ -155,66 +155,70 @@ export function cloudVolume(
   })
 
   const volume = Fn(() => {
-    const p = uv()
-    const view = getViewPosition(p, depth.sample(p).r, camera.projInv)
-    const direction = camera.camWorld.mul(vec4(view.normalize(), 0)).xyz.normalize()
-    const origin = camera.camPos
-    const stop = min(view.length(), 10000)
-    const start = float(0).toVar(), end = float(0).toVar()
-    If(invR.greaterThan(0), () => {
-      const outer = sphereHits(origin, direction, radius.add(base).add(thickness))
-      start.assign(max(0, outer.x)); end.assign(min(stop, outer.y))
-      // Starting below the layer: skip the empty distance to its inner boundary.
-      If(origin.sub(centre).length().lessThan(radius.add(base)), () => {
-        start.assign(max(start, sphereHits(origin, direction, radius.add(base)).y))
-      })
-      // Clouds on the far side must not shine through the opaque planet body.
-      const planet = sphereHits(origin, direction, radius)
-      If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { end.assign(min(end, planet.x)) })
-    }).Else(() => {
-      If(abs(direction.y).greaterThan(1e-5), () => {
-        const a = base.sub(origin.y).div(direction.y)
-        const b = base.add(thickness).sub(origin.y).div(direction.y)
-        start.assign(max(0, min(a, b))); end.assign(min(stop, max(a, b)))
+    const out = vec4(0, 0, 0, 0).toVar()
+    If(cover.greaterThan(0.001).and(density.greaterThan(0.001)), () => {
+      const p = uv()
+      const view = getViewPosition(p, depth.sample(p).r, camera.projInv)
+      const direction = camera.camWorld.mul(vec4(view.normalize(), 0)).xyz.normalize()
+      const origin = camera.camPos
+      const stop = min(view.length(), 10000)
+      const start = float(0).toVar(), end = float(0).toVar()
+      If(invR.greaterThan(0), () => {
+        const outer = sphereHits(origin, direction, radius.add(base).add(thickness))
+        start.assign(max(0, outer.x)); end.assign(min(stop, outer.y))
+        // Starting below the layer: skip the empty distance to its inner boundary.
+        If(origin.sub(centre).length().lessThan(radius.add(base)), () => {
+          start.assign(max(start, sphereHits(origin, direction, radius.add(base)).y))
+        })
+        // Clouds on the far side must not shine through the opaque planet body.
+        const planet = sphereHits(origin, direction, radius)
+        If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { end.assign(min(end, planet.x)) })
       }).Else(() => {
-        If(origin.y.greaterThanEqual(base).and(origin.y.lessThanEqual(base.add(thickness))), () => { end.assign(stop) })
-      })
-    })
-    const transmission = float(1).toVar(), radiance = vec3(0).toVar()
-    If(end.greaterThan(start), () => {
-      const step = end.sub(start).div(marchSteps)
-      // Static spatial jitter avoids moving grain while temporal history is unavailable.
-      const jitter = interleavedGradientNoise(screenCoordinate)
-      const phase = float(0.6975).div(float(1.3025).sub(dot(direction, towardLight).mul(1.1)).max(0.05).pow(1.5)).min(8)
-      const air = source.clouds.haze
-      const hazeColour = air ? hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount) : ambient
-      const column = air ? skyHazeDepth(direction, air).mul(air.strength) : float(0)
-      const band = float(1).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
-      const lightStep = thickness.mul(0.25)
-      const nightBlend = night.min(1.5)
-      const ambWeight = mix(float(0.08), float(0.75), nightBlend)
-      const phaseWeight = mix(float(0.04), float(0.11), nightBlend)
-      const baseWeight = mix(float(0.03), float(0.06), nightBlend)
-      const directScale = phase.mul(phaseWeight).add(baseWeight)
-      const ambTerm = ambient.mul(ambWeight)
-      Loop(marchSteps, ({ i }: N) => {
-        If(transmission.lessThan(0.01), () => { Break() })
-        const distance = start.add(float(i).add(jitter).mul(step))
-        const point = origin.add(direction.mul(distance))
-        const rho = sampleDensity(point, float(0))
-        If(rho.greaterThan(0.001), () => {
-          const opticalDepth = float(0).toVar()
-          for (let j = 0; j < 3; j++) opticalDepth.addAssign(sampleDensity(point.add(towardLight.mul(lightStep.mul(j + 0.5))), float(1)).mul(lightStep))
-          const lit = exp(opticalDepth.mul(-0.025))
-          const illumination = ambTerm.add(sunlight.mul(lit).mul(directScale))
-          const alpha = float(1).sub(exp(rho.mul(step).mul(-0.025)))
-          const haze = skyHazeAmount(column, distance.div(end.max(1))).mul(band)
-          radiance.addAssign(mix(illumination, hazeColour, haze).mul(alpha).mul(transmission))
-          transmission.mulAssign(float(1).sub(alpha))
+        If(abs(direction.y).greaterThan(1e-5), () => {
+          const a = base.sub(origin.y).div(direction.y)
+          const b = base.add(thickness).sub(origin.y).div(direction.y)
+          start.assign(max(0, min(a, b))); end.assign(min(stop, max(a, b)))
+        }).Else(() => {
+          If(origin.y.greaterThanEqual(base).and(origin.y.lessThanEqual(base.add(thickness))), () => { end.assign(stop) })
         })
       })
+      const transmission = float(1).toVar(), radiance = vec3(0).toVar()
+      If(end.greaterThan(start), () => {
+        const step = end.sub(start).div(marchSteps)
+        // Static spatial jitter avoids moving grain while temporal history is unavailable.
+        const jitter = interleavedGradientNoise(screenCoordinate)
+        const phase = float(0.6975).div(float(1.3025).sub(dot(direction, towardLight).mul(1.1)).max(0.05).pow(1.5)).min(8)
+        const air = source.clouds.haze
+        const hazeColour = air ? hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount) : ambient
+        const column = air ? skyHazeDepth(direction, air).mul(air.strength) : float(0)
+        const band = float(1).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
+        const lightStep = thickness.mul(0.25)
+        const nightBlend = night.min(1.5)
+        const ambWeight = mix(float(0.08), float(0.75), nightBlend)
+        const phaseWeight = mix(float(0.04), float(0.11), nightBlend)
+        const baseWeight = mix(float(0.03), float(0.06), nightBlend)
+        const directScale = phase.mul(phaseWeight).add(baseWeight)
+        const ambTerm = ambient.mul(ambWeight)
+        Loop(marchSteps, ({ i }: N) => {
+          If(transmission.lessThan(0.01), () => { Break() })
+          const distance = start.add(float(i).add(jitter).mul(step))
+          const point = origin.add(direction.mul(distance))
+          const rho = sampleDensity(point, float(0))
+          If(rho.greaterThan(0.001), () => {
+            const opticalDepth = float(0).toVar()
+            for (let j = 0; j < 3; j++) opticalDepth.addAssign(sampleDensity(point.add(towardLight.mul(lightStep.mul(j + 0.5))), float(1)).mul(lightStep))
+            const lit = exp(opticalDepth.mul(-0.025))
+            const illumination = ambTerm.add(sunlight.mul(lit).mul(directScale))
+            const alpha = float(1).sub(exp(rho.mul(step).mul(-0.025)))
+            const haze = skyHazeAmount(column, distance.div(end.max(1))).mul(band)
+            radiance.addAssign(mix(illumination, hazeColour, haze).mul(alpha).mul(transmission))
+            transmission.mulAssign(float(1).sub(alpha))
+          })
+        })
+      })
+      out.assign(vec4(radiance, float(1).sub(transmission)))
     })
-    return vec4(radiance, float(1).sub(transmission))
+    return out
   })
   const target = rtt(volume()).setResolutionScale(resScale)
   target.renderTarget!.texture.name = 'Cloud radiance and opacity'
