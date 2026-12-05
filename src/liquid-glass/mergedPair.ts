@@ -87,7 +87,8 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
         }
         const face = regularGlass(vec2(radius), distance, gradient, uv(), size, dark, sample, folded, blurred, undefined, tuning)
         const lifted = pressLift ? mix(face, vec3(1), pressLift.mul(tuning?.edges.z ?? .405).mul(float(1).sub(fraction))) : face
-        bg.assign(mix(bg, tuning ? whiteInkFace(lifted, distance, float(textFaceLimit), tuning, uv()) : lifted, coverage))
+        const inked = tuning ? whiteInkFace(lifted, distance, float(textFaceLimit), tuning, uv()) : lifted
+        bg.addAssign(inked.sub(bg).mul(coverage))
       })
       result.assign(vec4(bg, 1))
     })

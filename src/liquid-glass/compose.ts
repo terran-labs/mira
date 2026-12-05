@@ -99,12 +99,12 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
               body.assign(regularGlass(opticalSize, distance, gradient, uv(), size, dark, sample, filtered, blurred, tuning ? undefined : presentation?.y, tuning))
             })
             if (presentation) {
-              body.assign(mix(body, vec3(1), presentation.w.mul(tuning?.edges.z ?? .405)))
+              body.addAssign(vec3(1).sub(body).mul(presentation.w.mul(tuning?.edges.z ?? .405)))
             }
-            if (tuning) body.assign(whiteInkFace(body, distance, presentation?.z ?? float(textFaceLimit), tuning, uv()))
-            under.assign(mix(under, body, coverage))
+            const inked = tuning ? whiteInkFace(body, distance, presentation?.z ?? float(textFaceLimit), tuning, uv()) : body
+            under.addAssign(inked.sub(under).mul(coverage))
           })
-          result.assign(vec4(mix(result.rgb, under, opacity) as N, 1))
+          result.xyz.addAssign(under.sub(result.xyz).mul(opacity))
         })
       })
     })
@@ -112,7 +112,11 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
       If(pair.z.greaterThan(0), () => {
         const merged = mergedGlassPair(result, glass.boxes.element(pair.x.toInt()), glass.boxes.element(pair.y.toInt()),
           glass.viewport, pixelsPerPoint, sample, filtered, blurred, glass.presentation?.element(pair.y.toInt()).w, pair.z, tuning)
-        result.assign(glass.presentation ? mix(result, merged, glass.presentation.element(pair.x.toInt()).x) : merged)
+        if (glass.presentation) {
+          result.addAssign(merged.sub(result).mul(glass.presentation.element(pair.x.toInt()).x))
+        } else {
+          result.assign(merged)
+        }
       })
     }
     return result
