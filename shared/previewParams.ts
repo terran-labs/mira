@@ -101,3 +101,46 @@ export const zorbAnchor = defineParam<number>({
   id: 'zorb.anchor', label: 'Ground brake grip (tenths of g)', group: 'Zorb', scope: 'world',
   default: 0, betaDefault: 12, min: 0, max: 25, step: 1,
 })
+
+/**
+ * Next-gen steering limit at speed, as a multiple of what the tyres can hold. Up to half the
+ * grip fade speed full lock asks for 1.1 times the grip, so it corners without sliding. From
+ * there to the fade speed that loosens to this value: 1 grips, higher breaks into a drift. The
+ * classic Mira angles are always the ceiling.
+ */
+export const buggySteerLimit = defineParam({
+  id: 'buggy.steerLimit', label: 'Steering at speed (x grip)', group: 'Buggy', scope: 'world',
+  default: 2, betaDefault: 4, min: 0.5, max: 4, step: 0.05,
+})
+
+/**
+ * Friction coefficient at the grip fade speed and above. Classic Mira friction had no ceiling,
+ * so it could change direction at speed far harder than a real tyre; this is what lets next-gen
+ * do the same. (The id is from when this was the sliding coefficient.)
+ */
+export const buggySlide = defineParam({
+  id: 'buggy.slide', label: 'Grip at high speed', group: 'Buggy', scope: 'world',
+  default: 3.3, betaDefault: 4.6, min: 0.2, max: 5, step: 0.01,
+})
+
+/** Most the counter-steer assist may swing the front wheels, degrees. Was a fixed 45. */
+export const buggyFollowMax = defineParam({
+  id: 'buggy.followMax', label: 'Counter-steer limit (deg)', group: 'Buggy', scope: 'world',
+  default: 30, betaDefault: 22, min: 5, max: 45, step: 1,
+})
+
+/**
+ * Seconds the counter-steer assist takes to follow the slide angle. Instant, it chased every
+ * bounce over rough ground and steered hard while a wheel was in the air, which threw the buggy
+ * into spins (owner, 30 November 2026). It also weakens with each wheel off the ground.
+ */
+export const buggyFollowSmoothing = defineParam({
+  id: 'buggy.followSmoothing', label: 'Counter-steer smoothing (s)', group: 'Buggy', scope: 'world',
+  default: 0, betaDefault: 0.18, min: 0, max: 1, step: 0.01,
+})
+
+/** Additional grounded downforce under full steering input, in g at 40 m/s. */
+export const buggyCornerDownforce = defineParam({
+  id: 'buggy.cornerDownforce', label: 'Downforce while steering (g)', group: 'Buggy', scope: 'world',
+  default: 0, betaDefault: 0.2, min: 0, max: 1, step: 0.05,
+})

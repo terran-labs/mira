@@ -4,6 +4,7 @@
  * blocks a release. Paste the Markdown into release notes to make a surprising change visible.
  *
  *   npx tsx tools/handling-report.ts          Markdown to stdout
+ *   npx tsx tools/handling-report.ts --only buggy --beta   buggy with beta defaults
  *   npx tsx tools/handling-report.ts --json   JSON to stdout
  *   npx tsx tools/handling-report.ts --tyres  only the buggy tyre size table
  *   npx tsx tools/handling-report.ts --only 'water skipping'   one entry of `vehicles` alone
@@ -17,7 +18,7 @@
  * any vehicle's: a top speed of exactly 400.0 means the vehicle reached the physics cap.
  */
 import * as THREE from 'three/webgpu'
-import { params } from '../shared/params'
+import { applyChannelDefaults, params } from '../shared/params'
 import type { HandlingPreset } from '../shared/presets'
 // Registers world.atmosphere, which the jet and the buggy's wings read.
 import '../src/world/terrain/settings'
@@ -837,6 +838,7 @@ const vehicles: Record<string, { run: () => Promise<VehicleReport>; presets: rea
 const NO_SUMMARY: Summary = { topSpeed: null, toTop: null, brakeDistance: null, turnRadius: null }
 const num = (x: number | null, digits = 1) => (x === null ? 'never' : x.toFixed(digits))
 
+if (process.argv.includes('--beta')) applyChannelDefaults('beta')
 await initPhysics()
 /** Per vehicle, per preset name. */
 const results: Record<string, Record<string, VehicleReport>> = {}
