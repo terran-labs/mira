@@ -360,10 +360,12 @@ export function roleOf(material: T.Material, meshName = ''): SurfaceRole {
  * the cell centre: (edge distance 0 to 0.5, offset y). Pointy-top cells on a (1, sqrt 3) lattice.
  */
 export const hexCell = Fn(([p]: [N]) => {
-  const r = vec2(1, 1.7320508), h = r.mul(.5)
-  const a = mod(p, r).sub(h), b = mod(p.sub(h), r).sub(h)
-  const g = select(dot(a, a).lessThan(dot(b, b)), a, b)
-  const q = abs(g)
+  const r = vec2(1, 1.7320508), invR = vec2(1, 1 / 1.7320508), h = r.mul(.5)
+  const a: N = p.sub(floor(p.mul(invR)).mul(r)).sub(h)
+  const ph: N = p.sub(h)
+  const b: N = ph.sub(floor(ph.mul(invR)).mul(r)).sub(h)
+  const g: N = select(dot(a, a).lessThan(dot(b, b)), a, b)
+  const q: N = abs(g)
   return vec2(float(.5).sub(max(q.x, q.x.mul(.5).add(q.y.mul(.8660254)))), g.y)
 })
 
@@ -379,8 +381,8 @@ const scale = (p: N, lean: number): N => {
  * out as a scale shrinks toward a pixel, which is what stops distant paint from shimmering.
  */
 function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N, activeMask: N | null): ScaleField {
-  const { size, depth } = paintControls(), span: N = size.mul(cell)
-  const footprint = posFootprint.div(span)
+  const { size, depth } = paintControls(), span: N = size.mul(cell), invSpan: N = float(1).div(span)
+  const footprint = posFootprint.mul(invSpan)
   // Full relief down to about three pixels per scale, gone at about one and a half.
   const fade = smoothstep(.7, .3, footprint)
   const h = Fn(() => {
@@ -388,7 +390,7 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
     If(run, () => {
       const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.div(w4.x.add(w4.y).add(w4.z))
-      const p = positionLocal.div(span)
+      const p = positionLocal.mul(invSpan)
       If(w.x.greaterThan(0.001), () => { out.addAssign(scale(p.zy, lean).mul(w.x)) })
       If(w.y.greaterThan(0.001), () => { out.addAssign(scale(p.xz, lean).mul(w.y)) })
       If(w.z.greaterThan(0.001), () => { out.addAssign(scale(p.xy, lean).mul(w.z)) })
@@ -457,7 +459,7 @@ function trackHeight(scroll: N, width: number): { height: N; raised: N; fade: N 
   const across = uv().x, along = uv().y.sub(scroll)
   // Lug phase: the arms sweep back from the centre line by the chevron angle.
   const sweep = width * Math.tan(chevron * Math.PI / 180)
-  const phase = along.add(abs(across.sub(.5)).mul(sweep)).div(pitch)
+  const phase = along.add(abs(across.sub(.5)).mul(sweep)).mul(1 / pitch)
   const half = fill * .5
   // The relief lives in the lug walls, a tenth of the pitch, so it fades sooner than the
   // scales do: full down to about seven pixels per lug, gone at about three.
@@ -759,7 +761,8 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
     })()
   } else {
     // Keep fwidth outside non-uniform control flow for WGSL derivative rules.
-    const footprint = length(fwidth(positionLocal)).div(CANOPY_CELL)
+    const invCanopyCell = 1 / CANOPY_CELL
+    const footprint = length(fwidth(positionLocal)).mul(invCanopyCell)
     const latticeFade = smoothstep(.7, .3, footprint)
     // From inside it is clear: no lattice and no band, so nothing is drawn across the tub or
     // the view (the owner, 4 December 2026, #213: no hexagon shapes inside a cockpit).
@@ -772,7 +775,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
         const latticeBand = float(0).toVar()
         If(latticeFade.greaterThan(0.001), () => {
           const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.div(w4.x.add(w4.y).add(w4.z))
-          const p = positionLocal.div(CANOPY_CELL)
+          const p = positionLocal.mul(invCanopyCell)
           const edge = float(0).toVar()
           If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
           If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })

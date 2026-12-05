@@ -108,7 +108,7 @@ export class BubbleField {
     }
     particles.length=used
     // Ambient bubbles are sparse: most of the budget is for trails behind moving vehicles.
-    this.carry+=dt*capacity/12
+    this.carry+=dt*capacity*(1/12)
     while(this.carry>=1){
       this.carry--
       if(particles.length>=capacity)continue
@@ -180,7 +180,7 @@ export class UnderwaterBubbles {
   /** Trail from a submerged vehicle: denser the faster it moves. */
   trail(x:number,y:number,z:number,speed:number,dt:number){
     const capacity=bubbleCapacity(graphicsLevel.value)
-    const rate=Math.min(1,speed/8)*capacity*.9
+    const rate=Math.min(1,speed*.125)*capacity*.9
     this.trailCarry+=rate*Math.max(0,Math.min(.1,dt))
     const n=Math.floor(this.trailCarry);this.trailCarry-=n
     if(n>0)this.field.emit(x,y,z,n,1.4,this.terrain,capacity)
@@ -218,7 +218,7 @@ export class UnderwaterBubbles {
       const p=particles[i],surface=p.top??this.terrain.liquidHeightAt?.(p.x,p.z)??p.y,depth=surface>p.y?surface-p.y:0
       const o=i*3
       posArr[o]=p.x;posArr[o+1]=p.y;posArr[o+2]=p.z
-      lookArr[o]=p.radius*2;lookArr[o+1]=Math.min(1,p.age/.25,(p.life-p.age)/.4);lookArr[o+2]=depth>14?0:Math.exp(-depth/1.5)
+      lookArr[o]=p.radius*2;lookArr[o+1]=Math.min(1,p.age*4,(p.life-p.age)*2.5);lookArr[o+2]=depth>14?0:Math.exp(-depth*(1/1.5))
     }
     pos.clearUpdateRanges();pos.addUpdateRange(0,n*3);pos.needsUpdate=true
     look.clearUpdateRanges();look.addUpdateRange(0,n*3);look.needsUpdate=true

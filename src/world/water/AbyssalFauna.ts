@@ -654,7 +654,6 @@ export class AbyssalFauna {
     // a little brightness all over.
     const emission = glow.mul(night.mul(0.9).add(0.1)).mul(flare.mul(0.35).add(1)).mul(0.55)
     const lit = liquidDaylightNode.mul(0.9).add(0.04)
-    const view = cameraPosition.sub(positionWorld).normalize()
     // The water's own fog would put out a light at the distance it hides a rock. A thing that
     // shines carries further than a thing that is lit, so the creatures leave the scene fog and
     // fade with distance themselves: soon by day, when they are only glass, far at night.
@@ -667,7 +666,7 @@ export class AbyssalFauna {
     // From the air only their light comes up through the surface, dimmer the deeper they swim.
     const level = uniform(0).setGroup(renderGroup).onRenderUpdate(() => this.level)
     const wet = cameraInWaterNode
-    const seen = through.mul(wet.add(float(1).sub(wet).mul(level.sub(positionWorld.y).max(0).div(-4.5).exp().mul(0.7))))
+    const seen = through.mul(wet.add(float(1).sub(wet).mul(level.sub(positionWorld.y).max(0).mul(-1 / 4.5).exp().mul(0.7))))
     const material = () => { const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide }); m.fog = false; return m }
 
     // Jellies. The bell snaps shut and eases open: the skewed sine spends longer relaxing. Each
@@ -675,20 +674,29 @@ export class AbyssalFauna {
     {
       const m = material(), along = part.x, isRibbon = part.z, beat = time.mul(own1.mul(0.7).add(1.15)).add(phase)
       const squeeze = sin(beat.add(sin(beat).mul(0.7))).mul(0.5).add(0.5)
-      const radial = positionLocal.xz.div(positionLocal.xz.length().max(1e-4))
-      // The rim closes most; the crown lifts as the water is driven out below.
-      const bellXZ = positionLocal.xz.mul(float(1).sub(squeeze.mul(0.3).mul(along.mul(along))))
-      const bellY = positionLocal.y.mul(squeeze.mul(0.14).add(1))
-      // Ribbons follow the rim in, then trail a wave down their length that lags the beat.
-      const wave = sin(along.mul(5.5).sub(time.mul(1.7)).add(part.y.mul(17)).add(phase))
-      const curl = cos(along.mul(4.1).sub(time.mul(1.3)).add(part.y.mul(11)).add(phase))
-      const ribbonXZ = positionLocal.xz.sub(radial.mul(part.w).mul(squeeze.mul(0.3)))
-        .add(radial.mul(wave.mul(along).mul(0.3)))
-        .add(vec2(radial.y.negate(), radial.x).mul(curl.mul(along).mul(0.22)))
-      const ribbonY = positionLocal.y.mul(sin(beat.sub(along.mul(3))).mul(0.08).add(1))
-      const xz = bellXZ.mul(float(1).sub(isRibbon)).add(ribbonXZ.mul(isRibbon))
-      const y = bellY.mul(float(1).sub(isRibbon)).add(ribbonY.mul(isRibbon)).add(squeeze.sub(0.5).mul(0.22))
-      m.positionNode = vec3(at.x.add(xz.x.mul(at.w)), at.y.add(y.mul(at.w)), at.z.add(xz.y.mul(at.w)))
+      // Branch bell vs ribbon vertex deformation so bell vertices skip radial length/div and 3 ribbon trig waves.
+      const bodyPos = Fn(() => {
+        const out = vec3(0, 0, 0).toVar()
+        If(isRibbon.lessThan(0.5), () => {
+          // The rim closes most; the crown lifts as the water is driven out below.
+          const bellXZ = positionLocal.xz.mul(float(1).sub(squeeze.mul(0.3).mul(along.mul(along))))
+          const bellY = positionLocal.y.mul(squeeze.mul(0.14).add(1))
+          out.assign(vec3(bellXZ.x, bellY, bellXZ.y))
+        }).Else(() => {
+          // Ribbons follow the rim in, then trail a wave down their length that lags the beat.
+          const radial = positionLocal.xz.div(positionLocal.xz.length().max(1e-4))
+          const wave = sin(along.mul(5.5).sub(time.mul(1.7)).add(part.y.mul(17)).add(phase))
+          const curl = cos(along.mul(4.1).sub(time.mul(1.3)).add(part.y.mul(11)).add(phase))
+          const ribbonXZ = positionLocal.xz.sub(radial.mul(part.w).mul(squeeze.mul(0.3)))
+            .add(radial.mul(wave.mul(along).mul(0.3)))
+            .add(vec2(radial.y.negate(), radial.x).mul(curl.mul(along).mul(0.22)))
+          const ribbonY = positionLocal.y.mul(sin(beat.sub(along.mul(3))).mul(0.08).add(1))
+          out.assign(vec3(ribbonXZ.x, ribbonY, ribbonXZ.y))
+        })
+        return out
+      })()
+      const y = bodyPos.y.add(squeeze.sub(0.5).mul(0.22))
+      m.positionNode = vec3(at.x.add(bodyPos.x.mul(at.w)), at.y.add(y.mul(at.w)), at.z.add(bodyPos.z.mul(at.w)))
 
       // The pulse. Where a point is on the way light travels through the body, 0..1: down the
       // bell from the crown (0) to the margin (0.4), then out along the oral arms under the
@@ -724,6 +732,7 @@ export class AbyssalFauna {
           // The bell: a glassy film that thickens where the eye grazes it, eight canals down it and
           // a margin, all faint at rest. The pulse lights the crown, runs down the canals and
           // flashes round the margin as it arrives there.
+          const view = cameraPosition.sub(positionWorld).normalize()
           const graze = float(1).sub(attribute('normal', 'vec3').dot(view).abs()), rim = graze.mul(graze)
           const canal = smoothstep(float(0.78), float(1), sin(part.y.mul(Math.PI * 16)).abs())
           const margin = smoothstep(float(0.8), float(1), along)
@@ -738,11 +747,18 @@ export class AbyssalFauna {
           // light a frilled segment at a time; a tentacle is a faint thread strung with nodes, and
           // each node lights as the pulse reaches it.
           const tip = float(1).sub(smoothstep(float(0.7), float(1), along))
-          const segment = sin(along.mul(Math.PI * 5).add(part.y.mul(9))).mul(0.5).add(0.5)
           const node = smoothstep(float(0.5), float(0.95), sin(along.mul(Math.PI * 14).add(part.y.mul(40))).mul(0.5).add(0.5))
-          const armLight = segment.mul(0.5).add(0.5).mul(pulse.mul(0.75).add(0.07))
-          const threadLight = node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035)
-          const ribbonGlow = lit1.mul(float(1).sub(along)).add(vJellyHue2.mul(along)).mul(armLight.mul(vJellyPathArm.y).add(threadLight.mul(float(1).sub(vJellyPathArm.y)))).mul(tip)
+          const ribLight = float(0).toVar()
+          If(vJellyPathArm.y.greaterThan(0.001), () => {
+            const segment = sin(along.mul(Math.PI * 5).add(part.y.mul(9))).mul(0.5).add(0.5)
+            const armLight = segment.mul(0.5).add(0.5).mul(pulse.mul(0.75).add(0.07))
+            ribLight.addAssign(armLight.mul(vJellyPathArm.y))
+          })
+          If(vJellyPathArm.y.lessThan(0.999), () => {
+            const threadLight = node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035)
+            ribLight.addAssign(threadLight.mul(float(1).sub(vJellyPathArm.y)))
+          })
+          const ribbonGlow = lit1.mul(float(1).sub(along)).add(vJellyHue2.mul(along)).mul(ribLight).mul(tip)
           const ribbonAlpha = pulse.mul(0.4).add(node.mul(0.15)).add(0.28).mul(tip)
           out.assign(vec4(ribbonGlow, ribbonAlpha))
         })
