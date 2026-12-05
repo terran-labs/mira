@@ -21,9 +21,9 @@ import {RibbonBatch} from './RibbonBatch'
 import {dustSprite,fireBodyValue,glowSprite,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
 import {contactFire,contactGasDrift,contactGasLife,contactGasLight,contactGasSize,contactSparks,flameBody,flameHeight,fleckLife,fleckSize,fleckThrow,fleckWind} from '../../fx/params'
 import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
-import {DEFAULT_TREAD,DUSTS,TREADS} from './treads'
+import {DEFAULT_TREAD,DUSTS,SILT,TREADS,markChannel,siltChance,wheelMark,type WheelMark} from './treads'
 import {groundColour,markRatio,surfaceTone} from './groundTone'
-import {MARK_END_FADE,tyreMarkFadeIn,tyreMarkLife,tyreMarkSoftness,tyreMarkStrength} from './markParams'
+import {MARK_END_FADE,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkShoulder,tyreMarkSoftness,tyreMarkStrength} from './markParams'
 import type {SurfaceKind} from '../../world/terrain/surface'
 import {windDrift} from '../../world/weather'
 import {warmGear} from '../../weapons/warm'
@@ -84,6 +84,7 @@ const worlds=new WeakMap<Game,EffectWorld>()
 const clamp=T.MathUtils.clamp
 /** Integer hashing keeps cosmetic emission reproducible without touching simulation randomness. */
 export function effectNoise(i:number){let n=Math.imul(i+1,0x45d9f3b);n=Math.imul(n^(n>>>16),0x45d9f3b);return ((n^(n>>>16))>>>0)/4294967296}
+const wheelLaid:WheelMark={alpha:0,dim:1,keep:1,width:1,life:1,tread:0,seabed:0,wet:false}
 const dustColor=new T.Color(.48,.27,.12),markColor=new T.Color(),groundDust=new T.Color(),splashColor=new T.Color()
 /** Spray, not dust, off wet ground by the water: pale, and very little of it. */
 const SPRAY=new T.Color(.72,.78,.84),WET_DUST=.08
@@ -298,7 +299,7 @@ class EffectWorld implements System {
     if(this.level!==graphicsLevel.value)this.rebudget()
     const clock=this.clock;this.dust.clock.value=clock;this.energy.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
     this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;this.crustSparks.windShare=fleckWind.value;fireBodyValue.value=flameBody.value
-    this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value
+    this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value;this.marks.shoulder.value=tyreMarkShoulder.value
     this.marks.expire();this.trails.expire()
     const drawDist = qualityBudget().drawDistance
     const drawDistSq = drawDist * drawDist
@@ -682,7 +683,7 @@ class VehicleEffects {
         const wheelLiq=this.terrain.liquidHeightAt?.(wp.x,wp.z)??-Infinity
         // When a wheel ray contact already gives position & normal and there is no liquid at this
         // wheel, skip heightAt() completely (saves 48 height samples/frame on dry land across 12 buggies).
-        let y=0,submerged=false,wet=false
+        let y=0,submerged=false
         if(!contact||Number.isFinite(wheelLiq)){
           y=this.terrain.heightAt(wp.x,wp.z)
           if(!contact&&!(wp.y-y<1.4&&wp.y-y>-.3)){this.endMark(i);continue}
@@ -694,7 +695,6 @@ class VehicleEffects {
         wp.addScaledVector(normal,.04)
         // One lookup per wheel per frame decides the mark and the dust (treads.ts, groundTone.ts).
         const kind=(this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
-        wet=Number.isFinite(wheelLiq)&&kind!=='rock'&&wheelLiq>y-.6
         const slip=Math.abs(contact?.slip??this.localVelocity.x)
         // Faint rolling, stronger sliding sideways under throttle, or braking; eased, so the
         // mark darkens and fades along its length rather than in steps.
@@ -703,15 +703,16 @@ class VehicleEffects {
         const sliding=slip>Math.abs(this.localVelocity.z)*.3?clamp(Math.max(Math.abs(v.input.y),wheelBraking?1:0),0,1):0
         const target=Math.max(sliding,wheelBraking&&speed>3?.8:0)
         this.slide[i]+=(target-this.slide[i])*Math.min(1,dt*5)
+        // Wet ground by the water takes a darker, firmer print; a bed under water a soft, light,
+        // short lived trough (treads.ts wheelMark, issue 331).
+        const style=this.terrain.surfaceAt?TREADS[kind]:DEFAULT_TREAD
+        const laid=wheelMark(style,kind,wheelLiq-y,this.slide[i],wheelLaid),wet=laid.wet
         if(strength>0){
-          const style=this.terrain.surfaceAt?TREADS[kind]:DEFAULT_TREAD
-          // Wet ground by the water takes a darker, firmer print.
-          const alpha=T.MathUtils.lerp(style.roll,style.slip,this.slide[i])*(wet?1.15:1)
+          const alpha=laid.alpha
           // The mark's tone relative to the ground (groundTone.markRatio): the renderer
-          // multiplies the lit ground under it by this. A sliding or braking wheel churns the
-          // ground darker still; frost stays pale.
-          const c=markRatio(look,kind,style),dim=(wet?.85:1)*(style.frost?1:1-.3*this.slide[i])
-          markColor.setRGB(c[0]<1?c[0]*dim:c[0],c[1]<1?c[1]*dim:c[1],c[2]<1?c[2]*dim:c[2])
+          // multiplies the lit ground under it by this.
+          const c=markRatio(look,kind,style)
+          markColor.setRGB(markChannel(c[0],laid),markChannel(c[1],laid),markChannel(c[2],laid))
           const prev=this.previousMarks[i]
           if(!this.hasMark[i]){
             prev.copy(wp);this.hasMark[i]=true;this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1
@@ -727,7 +728,7 @@ class VehicleEffects {
             if(step>=.05){
               side.copy(wp).sub(prev).cross(normal).normalize()
               const start=this.runLength[i],end=start+step
-              const id=w.marks.mark(prev,wp,side,.5*style.width*(tank?TANK_MARK_WIDTH/.5:contact?.width??1),style.life*lifeScale,this.lastAlpha[i],alpha,this.lastTint[i],markColor,style.tread,start,end,this.lastBorn[i],this.head[i])
+              const id=w.marks.mark(prev,wp,side,.5*laid.width*(tank?TANK_MARK_WIDTH/.5:contact?.width??1),laid.life*lifeScale,this.lastAlpha[i],alpha,this.lastTint[i],markColor,laid.tread,start,end,this.lastBorn[i],this.head[i])
               this.head[i]=id;this.headEnd[i]=end
               if(id>=0&&step>=clamp(speed*.1,.75,2.5)){
                 this.remember(i,id,start,end);this.head[i]=-1
@@ -737,11 +738,17 @@ class VehicleEffects {
           }
         }else this.endMark(i)
         if(dustDue&&submerged){
-          if((kind==='mud'||kind==='dust')&&w.noise()<.08){
+          // Silt stirred from a soft bed: a slow bed coloured cloud left hanging where the wheel
+          // was, spreading sideways a little (treads.ts SILT). Drawn by the dust batch, so it
+          // takes that batch's budget and its two halves across the water's surface.
+          if(w.noise()<siltChance(kind,wheelLiq-y,this.slide[i],speed)*seabedSilt.value){
             const c=surfaceTone(look,kind,DUSTS[kind],1)
-            groundDust.setRGB(c[0],c[1],c[2])
-            velocity.set(-raw.x*.04,.16,-raw.z*.04)
-            w.dust.emit(wp,velocity,.8,.2,.35,groundDust)
+            groundDust.setRGB(c[0]*SILT.shade,c[1]*SILT.shade,c[2]*SILT.shade)
+            velocity.set(raw.x*.03+(w.noise()-.5)*.5,SILT.rise+w.noise()*SILT.rise,raw.z*.03+(w.noise()-.5)*.5)
+            // The weather's wind does not blow under water.
+            const wind=w.dust.windShare;w.dust.windShare=0
+            w.dust.emit(wp,velocity,SILT.life*(.7+w.noise()*.6),SILT.size,SILT.grow,groundDust)
+            w.dust.windShare=wind
           }
         }else if(dustDue){
           // Colour, amount, size and how long it hangs come from the ground, set once per particle.

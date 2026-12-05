@@ -32,5 +32,21 @@ export const tyreMarkFadeIn = defineParam({
   default: 0.35, min: 0, max: 2, step: 0.05,
 })
 
+/**
+ * The paler rim of displaced ground along each side of a print in soft ground (issue 331): a
+ * pressed groove, not a painted stripe. 0 draws none. Scaled by how deep a print the ground
+ * takes (treads.ts `tread`), so hard ground, ice and snow have none at any setting.
+ */
+export const tyreMarkShoulder = defineParam({
+  id: 'gfx.tyreMarks.shoulder', label: 'Tyre mark displaced rim', group: 'Graphics', scope: 'client',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+
+/** Multiplies how often a submerged wheel raises a silt cloud from a soft bed (treads.ts SILT). 0 raises none. */
+export const seabedSilt = defineParam({
+  id: 'gfx.tyreMarks.silt', label: 'Underwater wheel silt', group: 'Graphics', scope: 'client',
+  default: 1, min: 0, max: 2.5, step: 0.05,
+})
+
 /** Metres over which a mark fades in where it starts and out where it ends. */
 export const MARK_END_FADE = 1.2

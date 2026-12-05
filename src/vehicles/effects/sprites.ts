@@ -125,17 +125,21 @@ export const tyreMarkAlpha: MarkAlpha = (u, v, tread) => {
 
 /** The arithmetic `markEnvelope` and `markOpacity` need, for numbers (tests) or shader nodes. */
 export interface EnvelopeOps<X> {
-  smoothstep(a: number, b: number | X, x: X): X
+  smoothstep(a: number | X, b: number | X, x: X): X
+  /** A number or value times a number. */
+  scale(a: number | X, k: number): X
+  max(a: X, b: X): X
   mul(a: X, b: X): X
   oneMinus(x: X): X
   min(a: X, b: number): X
 }
 export const numberOps: EnvelopeOps<number> = {
   smoothstep: (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) },
+  scale: (a, k) => a * k, max: (a, b) => Math.max(a, b),
   mul: (a, b) => a * b, oneMinus: (x) => 1 - x, min: (a, b) => Math.min(a, b),
 }
 export const nodeOps: EnvelopeOps<N> = {
-  smoothstep: (a, b, x) => smoothstep(a, b, x), mul: (a, b) => a.mul(b), oneMinus: (x) => float(1).sub(x), min: (a, b) => a.min(b),
+  smoothstep: (a, b, x) => smoothstep(a, b, x), scale: (a, k) => float(a).mul(k), max: (a, b) => a.max(b), mul: (a, b) => a.mul(b), oneMinus: (x) => float(1).sub(x), min: (a, b) => a.min(b),
 }
 
 /** The most any one mark can cover the ground, whatever the strength setting. */
@@ -150,10 +154,32 @@ export const MAX_MARK_ALPHA = .85
  * fade-in time): zero right at the tyre, so the head of a track grows in instead of appearing.
  */
 export function markEnvelope<X>(o: EnvelopeOps<X>, u: X, start: X, end: X, age: X, soft: number | X, fade: number, arrive: X): X {
-  const across = o.mul(o.smoothstep(0, soft, u), o.smoothstep(0, soft, o.oneMinus(u)))
-  const along = o.mul(o.smoothstep(0, fade, start), o.smoothstep(0, fade, end))
-  return o.mul(o.mul(o.mul(across, along), o.oneMinus(o.smoothstep(.3, 1, age))), o.smoothstep(0, 1, arrive))
+  return o.mul(markAcross(o, u, soft), markAlong(o, start, end, age, fade, arrive))
 }
+/** `markEnvelope` across the mark only: 0 at each edge, 1 in the middle. */
+export function markAcross<X>(o: EnvelopeOps<X>, u: X, soft: number | X): X {
+  return o.mul(o.smoothstep(0, soft, u), o.smoothstep(0, soft, o.oneMinus(u)))
+}
+/** `markEnvelope` along the mark and over its life only: its ends, its fade with age and its ease in. */
+export function markAlong<X>(o: EnvelopeOps<X>, start: X, end: X, age: X, fade: number, arrive: X): X {
+  const along = o.mul(o.smoothstep(0, fade, start), o.smoothstep(0, fade, end))
+  return o.mul(o.mul(along, o.oneMinus(o.smoothstep(.3, 1, age))), o.smoothstep(0, 1, arrive))
+}
+
+/** Where across the soft edge (0 the outer edge, 1 where the flat middle begins) the displaced rim peaks. */
+export const SHOULDER_PEAK = .25
+/**
+ * The rim of ground a tyre displaces to each side of a print (issue 331), 0 to 1 across the
+ * mark: nothing at the outer edge, a peak a quarter of the way into the soft edge, nothing by
+ * three quarters. The trough is `markAcross`; at the rim's peak the trough has barely begun, so
+ * a rim paler than the ground shows outside a darker middle, the way a pressed groove reads.
+ */
+export function markShoulder<X>(o: EnvelopeOps<X>, u: X, soft: number | X): X {
+  const side = (x: X) => o.mul(o.smoothstep(0, o.scale(soft, SHOULDER_PEAK), x), o.oneMinus(o.smoothstep(o.scale(soft, SHOULDER_PEAK), o.scale(soft, .75), x)))
+  return o.max(side(u), side(o.oneMinus(u)))
+}
+/** The most a print's tread depth counts toward its rim: mud displaces no more than soil. */
+export const SHOULDER_TREAD = .6
 
 /** A mark's alpha before its envelope: its own alpha times the strength setting, bounded. */
 export function markOpacity<X>(o: EnvelopeOps<X>, alpha: X, strength: X): X {

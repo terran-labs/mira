@@ -37,6 +37,7 @@ import { LENS_BAND, drawnSeaNearNow, lensBlend, lensNearSeaNow, mediumHere, setL
 import { underwaterShafts } from './shafts'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
+import { resetWaterSight, waterSight } from './sight'
 import { UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
 
 export const waterUnderwater = defineParam<boolean>({ id: 'water.underwater', label: 'Underwater camera', group: 'Water', scope: 'client', default: true })
@@ -364,6 +365,9 @@ export class Underwater {
     const [r, g, b] = this.settings.shallow, peak = Math.max(r, g, b, 1e-4)
     this.seaHue.value.set(r / peak, g / peak, b / peak)
     this.columnLoss.value = 2.3 / Math.max(1, waterClarity.value)
+    // Ground details that multiply the picture (tyre marks) fade with the same water (sight.ts).
+    waterSight.extinction = this.extinction.value; waterSight.level = this.causticLevel.value
+    waterSight.columnLoss = this.columnLoss.value; waterSight.lava = this.lava.value
     if (sky) { sky.underwaterAmount = this.blend.value; sky.underwaterExtinction = this.extinction.value; const c = this.tint.value; sky.underwaterTint.value.set(c.r, c.g, c.b) }
     // Per pixel at a surface: the fog node dims the pixels below the line, the lights stay whole.
     const perPixel = nearSea
@@ -412,6 +416,7 @@ export class Underwater {
   dispose() {
     setLensPlane(false)
     resetWaterSplitSurface()
+    resetWaterSight()
     this.restore()
     cameraAmounts.delete(this.game.camera)
     cameraMedia.delete(this.game.camera)
