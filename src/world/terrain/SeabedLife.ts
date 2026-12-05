@@ -14,7 +14,7 @@ import { structuralOccupancy } from './sceneryOccupancy'
 import { waterKelpMorph } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, max, min, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
   screenCoordinate, select, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -33,6 +33,8 @@ import { bioSwell, nightBloomNode, nightVisNode, shoalGlow, stirBioWake, veinGlo
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
+import type { TerrainMaterial } from './material'
+import { BED_NORMAL, BED_ROUGHNESS, bedShareNode, blendU, syncVegBlend } from './vegBlend'
 import { seaFrozen } from './seaIce'
 import { worldSeaKind } from './settings'
 import { buildSunkenLayout } from './sunkenStructures'
@@ -1629,11 +1631,17 @@ export class SeabedLife implements System {
 
   interact(body: RAPIER.RigidBody, dt: number): void {
     if (this.holdfasts.size === 0) return
-    const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
+    const p = body.translation()
+    // Kelp grows strictly below builtSea: skip linvel and holdfast scans on dry land or above surface.
+    if (p.y > this.builtSea + 1.5) return
+    const v = body.linvel(), size = this.sampler.data.size
     for (const plant of this.holdfasts.keys()) {
       if (p.y < plant.y || p.y > plant.y + plant.height + 1) continue
       const dx = p.x - nearestImage(plant.x, p.x, size), dz = p.z - nearestImage(plant.z, p.z, size)
-      const force = vehicleContact(body, SceneryCatalog.kelp.parts.stipes, plant.girth, dx, dz, 0.5 * plant.girth, v.x, v.z, dt)
+      const radius = 0.5 * plant.girth
+      const maxR = radius + 8
+      if (dx * dx + dz * dz > maxR * maxR) continue
+      const force = vehicleContact(body, SceneryCatalog.kelp.parts.stipes, plant.girth, dx, dz, radius, v.x, v.z, dt)
       if (force) applyContact(body, force)
     }
   }
@@ -1646,28 +1654,53 @@ export class SeabedLife implements System {
     this.anchorX = px
     this.anchorZ = pz
     const size = this.sampler.data.size
-    for (const plant of this.kelp) {
+    // 1. Prune active kelp holdfasts that moved outside 65 m or below active density.
+    for (const [plant, existing] of this.holdfasts) {
       const x = nearestImage(plant.x, px, size), z = nearestImage(plant.z, pz, size)
-      const existing = this.holdfasts.get(plant)
-      if (density < this.visibleFrom.get(plant)! || (x - px) ** 2 + (z - pz) ** 2 > 65 ** 2) {
-        if (existing) {
-          this.world.removeCollider(existing, true)
-          this.holdfasts.delete(plant)
-        }
-        continue
+      const dx = x - px, dz = z - pz
+      if (density < this.visibleFrom.get(plant)! || dx * dx + dz * dz > 4225) {
+        this.world.removeCollider(existing, true)
+        this.holdfasts.delete(plant)
       }
-      const radius = 0.25 * plant.girth
-      const half = Math.max(0, 0.08 * plant.height - radius / 2)
-      const y = plant.y + half
-      if (existing) {
-        const old = existing.translation()
-        if (Math.abs(old.x - x) > 0.01 || Math.abs(old.z - z) > 0.01) existing.setTranslation({ x, y, z })
-      } else {
-        const desc = RAPIER.ColliderDesc.capsule(half, radius).setTranslation(x, y, z).setFriction(0.2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-        this.holdfasts.set(plant, this.world.createCollider(desc))
+    }
+    if (!this.kelpBuckets.length) return
+    const half = size * 0.5
+    const invCell = PATCHES / size
+    let minIx = Math.floor((px - 65 + half) * invCell)
+    let maxIx = Math.floor((px + 65 + half) * invCell)
+    let minIz = Math.floor((pz - 65 + half) * invCell)
+    let maxIz = Math.floor((pz + 65 + half) * invCell)
+    if (maxIx - minIx >= PATCHES) { minIx = 0; maxIx = PATCHES - 1 }
+    if (maxIz - minIz >= PATCHES) { minIz = 0; maxIz = PATCHES - 1 }
+    // 2. Scan only the 1-4 spatial buckets overlapping the 65 m radius.
+    for (let iz = minIz; iz <= maxIz; iz++) {
+      const wz = ((iz % PATCHES) + PATCHES) % PATCHES
+      const row = wz * PATCHES
+      for (let ix = minIx; ix <= maxIx; ix++) {
+        const wx = ((ix % PATCHES) + PATCHES) % PATCHES
+        const bucket = this.kelpBuckets[row + wx]
+        for (let b = 0; b < bucket.length; b++) {
+          const plant = bucket[b]
+          if (density < this.visibleFrom.get(plant)!) continue
+          const x = nearestImage(plant.x, px, size), z = nearestImage(plant.z, pz, size)
+          const dx = x - px, dz = z - pz
+          if (dx * dx + dz * dz > 4225) continue
+          const existing = this.holdfasts.get(plant)
+          const radius = 0.25 * plant.girth
+          const halfH = Math.max(0, 0.08 * plant.height - radius / 2)
+          const y = plant.y + halfH
+          if (existing) {
+            const old = existing.translation()
+            if (Math.abs(old.x - x) > 0.01 || Math.abs(old.z - z) > 0.01) existing.setTranslation({ x, y, z })
+          } else {
+            const desc = RAPIER.ColliderDesc.capsule(halfH, radius).setTranslation(x, y, z).setFriction(0.2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+            this.holdfasts.set(plant, this.world.createCollider(desc))
+          }
+        }
       }
     }
   }
+  private kelpBuckets: SeabedKelpItem[][] = []
 
   private readonly group = new THREE.Group()
   private readonly cobbleGeo = buildCobbleGeometry()
@@ -1725,6 +1758,8 @@ export class SeabedLife implements System {
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
     private readonly world?: RAPIER.World,
+    /** The terrain's material: rooted plants take the bed's colour from it at their feet (terrain.vegBlend). */
+    look: TerrainMaterial | null = null,
   ) {
     this.group.name = 'seabed-life'
     this.unregisterPrePassSkip = registerPrePassSkip(scene, this.group)
@@ -1771,6 +1806,31 @@ export class SeabedLife implements System {
       return out
     })()
 
+    /**
+     * Rooted in the bed (issue #330, terrain.vegBlend; vegBlend.ts). A seabed plant's own colour
+     * ran to its foot, so a holdfast was a green stump standing on sand. With the preview on,
+     * the foot is the bed: the bed's own colour (the terrain material's, read at the plant's
+     * foot) and roughness, with the normal turned to the bed's, all gone within `band` metres
+     * above the bed. The bed is taken as level: its colour under water is nine tenths the
+     * shore's whatever the slope.
+     *
+     * Returns one varying, (bed colour, height in metres above the bed). The pixel works out
+     * its own share of the bed from the height: a share worked out per vertex would run from
+     * the foot to the next vertex half a blade up, and the plant would seem to dissolve. The
+     * ground is evaluated only for the vertices of the lowest stretch of a plant, and not at
+     * all while the preview is off.
+     */
+    const bedAt = (ownColour: N, height: N, band: number, footLocal: N, name: string): N => Fn(() => {
+      const out = vec4(ownColour, height).toVar()
+      If(blendU.x.greaterThan(0.5).and(height.lessThan(band + 0.9)), () => {
+        const at = modelWorldMatrix.mul(vec4(footLocal, 1)).xyz
+        const bed: N = look ? look.groundColour(at, float(1), float(0)) : vec3(0.3, 0.28, 0.22)
+        out.assign(vec4(bed, height))
+      })
+      return out
+    })().toVarying(name)
+    const bedUp = vec3(0, 1, 0)
+
     // The reef's stone at a pebble's size: fine grain, faint bedding, a damp patina and a
     // dusting of silt, from where each cobble lies (`stoneLook`). The stone paints its own
     // vertex colour, so the material does not multiply it in again.
@@ -1816,8 +1876,14 @@ export class SeabedLife implements System {
     const gNrx = gnAttr.x.mul(cy).sub(gnAttr.z.mul(sy))
     const gNrz = gnAttr.x.mul(sy).add(gnAttr.z.mul(cy))
     // Keep yaw trig and view-matrix rotation in the vertex stage; fragment only normalizes.
-    grassMat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(gNrx, gnAttr.y, gNrz)).toVarying('vGrassNormal'))
-    grassMat.colorNode = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3')).toVarying('vGrassCol')
+    // The lowest hand-width of a tuft belongs to the bed.
+    const GRASS_BAND = 0.14
+    grassMat.normalNode = normalize(cameraViewMatrix.transformDirection(mix(vec3(gNrx, gnAttr.y, gNrz), bedUp, bedShareNode(ly, GRASS_BAND).mul(BED_NORMAL))).toVarying('vGrassNormal'))
+    const grassOwn = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3')).toVarying('vGrassCol')
+    const grassBed = bedAt(grassOwn, ly, GRASS_BAND, vec3(gOrig.x, gOrig.y, gOrig.z), 'vGrassBed')
+    const grassShare = bedShareNode(grassBed.w, GRASS_BAND)
+    grassMat.colorNode = mix(grassOwn, grassBed.xyz, grassShare)
+    grassMat.roughnessNode = mix(float(0.72), float(BED_ROUGHNESS), grassShare)
     // Grass carries no vein: a droplet of light at the tip of a blade, on about a third of the
     // tufts, glinting as the blade swings. Driving through a meadow lights every tip near the wake.
     // One varying, as for the plants below.
@@ -1848,6 +1914,7 @@ export class SeabedLife implements System {
       })
       return out
     })()
+    grassMat.name = 'seabed-grass'
     applyCurve(grassMat)
     this.grassMat = grassMat
 
@@ -1917,9 +1984,15 @@ export class SeabedLife implements System {
       const fnrx = fnAttr.x.mul(cyF).sub(fnAttr.z.mul(syF))
       const fnrz = fnAttr.x.mul(syF).add(fnAttr.z.mul(cyF))
       // Keep yaw trig, morph blending, and view-matrix transform in the vertex stage.
-      mat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(fnrx, fnAttr.y, fnrz)).toVarying('vFloraNormal'))
+      // A holdfast, and the first 30 cm of what grows from it, belongs to the bed.
+      const FLORA_BAND = 0.3
+      mat.normalNode = normalize(cameraViewMatrix.transformDirection(mix(vec3(fnrx, fnAttr.y, fnrz), bedUp, bedShareNode(syL, FLORA_BAND).mul(BED_NORMAL))).toVarying('vFloraNormal'))
       const painted: N = morphs ? attribute('color', 'vec3').add(attribute('floraMorphCol', 'vec3').mul(toPlain)) : attribute('color', 'vec3')
-      mat.colorNode = painted.mul(attribute('floraTint', 'vec3')).toVarying('vFloraCol')
+      const floraOwn = painted.mul(attribute('floraTint', 'vec3')).toVarying('vFloraCol')
+      const floraBed = bedAt(floraOwn, syL, FLORA_BAND, vec3(fOrig.x, fOrig.y, fOrig.z), 'vFloraBed')
+      const floraShare = bedShareNode(floraBed.w, FLORA_BAND)
+      mat.colorNode = mix(floraOwn, floraBed.xyz, floraShare)
+      mat.roughnessNode = mix(float(roughness), float(BED_ROUGHNESS), floraShare)
       // What the glow needs of the instance goes to the pixel as one varying of three floats,
       // not a varying for each instance attribute the pixel would otherwise read.
       const carried = vec3(phase, fSpin.y, wakeStir(vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z))).toVarying('vFloraBio')
@@ -1929,7 +2002,7 @@ export class SeabedLife implements System {
         sway: carried.x,
         plant: carried.y,
         flare: carried.z,
-      }).mul(kelpGlowU)
+      })
       if (fades) {
         // A plant changing form (`sortDetail`) is in both of its meshes at once. `floraSpin.w`
         // says how much of each is drawn: 0 all of it; a positive share hides that much of
@@ -1963,18 +2036,20 @@ export class SeabedLife implements System {
     // Kelp: a midrib with nodes, and float pods that glint as the fronds swing.
     this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
-      ribs: 1, nodes: 5,
-    }).mul(0.7), true, true)
+      ribs: 1, nodes: 5, scale: kelpGlowU.mul(0.7),
+    }), true, true)
     // Seaweed: a midrib up each whip and lace blade, spore nodules on the whips.
     this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
-      ribs: 1, nodes: 4,
-    }).mul(0.7))
+      ribs: 1, nodes: 4, scale: kelpGlowU.mul(0.7),
+    }))
     // Plumes: the pearls answer the pulse that climbs the stalk, one after another.
     this.lanternMat = createFloraMaterial(1.42, 0.19, 2.8, 0.42, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
-      ribs: 1, nodes: 6, chorus: 1,
-    }).mul(0.7))
+      ribs: 1, nodes: 6, chorus: 1, scale: kelpGlowU.mul(0.7),
+    }))
+
+    this.kelpMat.name = 'seabed-kelp'; this.seaweedMat.name = 'seabed-seaweed'; this.lanternMat.name = 'seabed-plume'
 
     // Fish. A school swims a loop that is its own shape: every fish follows it at the school's
     // pace, surging and easing a little in its own time, and faces exactly where it is going
@@ -2036,8 +2111,8 @@ export class SeabedLife implements System {
     // Its place in the school and how stirred its water is, in one varying.
     const fishBio = vec2(fOrbit.z, wakeStir(vec3(swimX, swimY, swimZ))).toVarying('vFishBio')
     fishMat.emissiveNode = shoalGlow({
-      color: vec3(fTint.x, fTint.y, fTint.z), tailward: fSurf.y, height: fSurf.z, fin: fSurf.w, turn: fishBio.x, flare: fishBio.y,
-    }).mul(kelpGlowU)
+      color: vec3(fTint.x, fTint.y, fTint.z), tailward: fSurf.y, height: fSurf.z, fin: fSurf.w, turn: fishBio.x, flare: fishBio.y, scale: kelpGlowU,
+    })
     applyCurve(fishMat)
     this.fishMat = fishMat
 
@@ -2064,6 +2139,7 @@ export class SeabedLife implements System {
     this.visibleFrom.clear()
     this.anchorX = this.anchorZ = Infinity
     this.kelp = []
+    this.kelpBuckets = []
     for (const p of this.patches) {
       for (const mesh of p.detail ? [p.mesh, p.detail.mesh] : [p.mesh]) {
         this.group.remove(mesh)
@@ -2228,6 +2304,11 @@ export class SeabedLife implements System {
       const px = Math.min(PATCHES - 1, Math.max(0, Math.floor((x + half) / cell)))
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) / cell)))
       return pz * PATCHES + px
+    }
+    this.kelpBuckets = Array.from({ length: PATCHES * PATCHES }, () => [])
+    for (let i = 0; i < layout.kelp.length; i++) {
+      const k = layout.kelp[i]
+      this.kelpBuckets[patchIdx(k.x, k.z)].push(k)
     }
 
     // 1. Cobbles (InstancedMesh)
@@ -2395,6 +2476,7 @@ export class SeabedLife implements System {
   }
 
   update(): void {
+    syncVegBlend()
     const sea = seaLevel()
     const seaKind = worldSeaKind.value as number
     const frozen = seaFrozen()

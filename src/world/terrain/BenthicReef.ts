@@ -135,35 +135,33 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const nose: N = bedData.w
 
   const broad: N = mx_noise_float(q.mul(0.21))
-  // Skip sub-pixel high-frequency 3D Simplex noise octaves once their resolution weight reaches 0.
-  const rLump: N = resolved(1.7)
-  const lump: N = Fn(() => {
-    const out = float(0).toVar()
-    const w = rLump.toVar()
-    If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(q.mul(1.7)).mul(w)) })
+  // Skip sub-pixel high-frequency 3D Simplex noise octaves hierarchically: since resolved(f) is
+  // strictly decreasing in frequency (1.7 < 3.1 < 6.5 < 21), a pixel past the lump cutoff skips
+  // all three finer smoothsteps and branches in one check.
+  const fineNoise: N = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    const wLump = resolved(1.7).toVar()
+    If(wLump.greaterThan(0.001), () => {
+      out.x.assign(mx_noise_float(q.mul(1.7)).mul(wLump))
+      const wPit = resolved(3.1).toVar()
+      If(wPit.greaterThan(0.001), () => {
+        out.y.assign(smoothstep(0.42, 0.74, mx_noise_float(q.mul(3.1).add(31))).mul(wPit))
+        const wGrit = resolved(6.5).toVar()
+        If(wGrit.greaterThan(0.001), () => {
+          out.z.assign(mx_noise_float(q.mul(6.5)).mul(wGrit))
+          const wSand = resolved(21).toVar()
+          If(wSand.greaterThan(0.001), () => {
+            out.w.assign(mx_noise_float(q.mul(21)).mul(wSand))
+          })
+        })
+      })
+    })
     return out
   })()
-  const rGrit: N = resolved(6.5)
-  const grit: N = Fn(() => {
-    const out = float(0).toVar()
-    const w = rGrit.toVar()
-    If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(q.mul(6.5)).mul(w)) })
-    return out
-  })()
-  const rSand: N = resolved(21)
-  const sand: N = Fn(() => {
-    const out = float(0).toVar()
-    const w = rSand.toVar()
-    If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(q.mul(21)).mul(w)) })
-    return out
-  })()
-  const rPit: N = resolved(3.1)
-  const pit: N = Fn(() => {
-    const out = float(0).toVar()
-    const w = rPit.toVar()
-    If(w.greaterThan(0.001), () => { out.assign(smoothstep(0.42, 0.74, mx_noise_float(q.mul(3.1).add(31))).mul(w)) })
-    return out
-  })()
+  const lump: N = fineNoise.x
+  const pit: N = fineNoise.y
+  const grit: N = fineNoise.z
+  const sand: N = fineNoise.w
   const parting: N = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).mul(open).mul(smoothstep(-0.45, 0.1, lump)).mul(bedSeen)
   const up: N = normalWorldGeometry.y
   // Laminae run on through the partings without a step, so the relief has no edge to catch.
@@ -561,33 +559,39 @@ export class BenthicReef implements System {
 
   interact(body: RAPIER.RigidBody, dt: number): void {
     if (!this.clusters && this.bending.size === 0) return
-    const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
-    for (const c of this.clusters?.candidates(p.x, p.z) ?? []) {
-      const h = p.y - c.y
-      if (c.slot >= c.mesh.count || h < -1 || h > REEF_KIND_HEIGHT[c.kind] * c.scale + 1) continue
-      const dx = p.x - nearestImage(c.x, p.x, size), dz = p.z - nearestImage(c.z, p.z, size)
-      const reach = 8 + 5 * c.girth
-      if (dx * dx + dz * dz > reach * reach) continue
-      const tube = c.kind === REEF_KIND.tubeCoral
-      const part = tube ? SceneryCatalog.tubeCoral.parts.stems : SceneryCatalog.staghornCoral.parts.branches
-      let force = tube ? undefined : vehicleContact(body, part, c.scale, dx, dz, 3 * c.girth, v.x, v.z, dt)
-      if (tube) {
-        for (const stem of this.shapeFor(c.kind).brushStems ?? []) {
-          if (h > stem.top[1] * c.scale + 1) continue
-          const t = Math.max(0, Math.min(1, (h / c.scale - stem.base[1]) / (stem.top[1] - stem.base[1])))
-          const x = (stem.base[0] + (stem.top[0] - stem.base[0]) * t) * c.girth
-          const z = (stem.base[2] + (stem.top[2] - stem.base[2]) * t) * c.girth
-          force = vehicleContact(body, part, c.scale, dx - x * Math.cos(c.yaw) - z * Math.sin(c.yaw),
-            dz + x * Math.sin(c.yaw) - z * Math.cos(c.yaw), stem.radius * c.girth, v.x, v.z, dt)
-          if (force) break
+    const p = body.translation()
+    // Reefs grow strictly underwater below builtSea: skip linvel + spatial lookup when driving on dry land.
+    const aboveReef = p.y > this.builtSea + 5
+    if (aboveReef && this.bending.size === 0) return
+    if (!aboveReef && this.clusters) {
+      const v = body.linvel(), size = this.sampler.data.size
+      for (const c of this.clusters.candidates(p.x, p.z)) {
+        const h = p.y - c.y
+        if (c.slot >= c.mesh.count || h < -1 || h > REEF_KIND_HEIGHT[c.kind] * c.scale + 1) continue
+        const dx = p.x - nearestImage(c.x, p.x, size), dz = p.z - nearestImage(c.z, p.z, size)
+        const reach = 8 + 5 * c.girth
+        if (dx * dx + dz * dz > reach * reach) continue
+        const tube = c.kind === REEF_KIND.tubeCoral
+        const part = tube ? SceneryCatalog.tubeCoral.parts.stems : SceneryCatalog.staghornCoral.parts.branches
+        let force = tube ? undefined : vehicleContact(body, part, c.scale, dx, dz, 3 * c.girth, v.x, v.z, dt)
+        if (tube) {
+          for (const stem of this.shapeFor(c.kind).brushStems ?? []) {
+            if (h > stem.top[1] * c.scale + 1) continue
+            const t = Math.max(0, Math.min(1, (h / c.scale - stem.base[1]) / (stem.top[1] - stem.base[1])))
+            const x = (stem.base[0] + (stem.top[0] - stem.base[0]) * t) * c.girth
+            const z = (stem.base[2] + (stem.top[2] - stem.base[2]) * t) * c.girth
+            force = vehicleContact(body, part, c.scale, dx - x * Math.cos(c.yaw) - z * Math.sin(c.yaw),
+              dz + x * Math.sin(c.yaw) - z * Math.cos(c.yaw), stem.radius * c.girth, v.x, v.z, dt)
+            if (force) break
+          }
         }
+        if (!force) continue
+        applyContact(body, force)
+        const lean = this.bending.get(c) ?? newLean()
+        lean.vx += force.bendX
+        lean.vz += force.bendZ
+        this.bending.set(c, lean)
       }
-      if (!force) continue
-      applyContact(body, force)
-      const lean = this.bending.get(c) ?? newLean()
-      lean.vx += force.bendX
-      lean.vz += force.bendZ
-      this.bending.set(c, lean)
     }
     for (const [c, lean] of this.bending) {
       const moving = recover(lean, dt, 16, 4, 0.18)

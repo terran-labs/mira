@@ -181,6 +181,7 @@ export class TetherLook {
   private readonly view = new THREE.Vector3()
   private readonly side = new THREE.Vector3()
   private readonly edges = [Array.from({ length: POINTS }, () => new THREE.Vector3()), Array.from({ length: POINTS }, () => new THREE.Vector3())]
+  private readonly segDist = new Float32Array(POINTS)
   private readonly t1 = new THREE.Vector3()
   private readonly t2 = new THREE.Vector3()
   private readonly proxies: THREE.BufferGeometry[]
@@ -234,6 +235,7 @@ export class TetherLook {
     tintAndLight(m)
     const along: N = attribute('gtAlong', 'vec4'), col: N = attribute('gtColor', 'vec4'), fade: N = attribute('gtFade', 'float')
     const vHot: N = hotExposureNode().toVarying(sideHalf === 'far' ? 'vTetherFarHot' : 'vTetherNearHot')
+    const vDist: N = positionWorld.distance(cameraPosition).toVarying(sideHalf === 'far' ? 'vTetherFarDist' : 'vTetherNearDist')
     const w: N = waterHalfWeight(positionWorld, sideHalf)
     // Pass waterHalfWeight as an explicit Fn arg so node traversal keeps seeing it, while guarding
     // the full filament/pulse/sheath/bead ALU on the inactive water-half pass (w == 0) and faded cords.
@@ -242,12 +244,12 @@ export class TetherLook {
       If(hw.greaterThan(0.001).and(fade.greaterThan(0.001)), () => {
         const s = along.x, rest = along.y, across = along.z.abs(), tension = along.w
         const ends = smoothstep(0, END_FADE, s).mul(smoothstep(0, END_FADE, rest))
-        const dist = positionWorld.distance(cameraPosition)
+        const dist = vDist
         const half = max(this.ribbon.mul(tension.mul(TAUT_WIDEN).add(1)), dist.mul(this.ribbon).mul(tension.mul(TAUT_SCREEN).add(MIN_SCREEN))).mul(0.5)
         const core = max(this.core, dist.mul(TAUT_FILAMENT).mul(tension).div(half))
         const c = max(float(0), float(1).sub(across.div(core)))
         const filament = c.mul(c).mul(mix(0.9, 1.5, tension))
-        const pf = s.add(col.w.mul(0.5)).div(PULSE_SPACING).fract().sub(0.5).abs().div(PULSE_HALF)
+        const pf = s.add(col.w.mul(0.5)).mul(1 / PULSE_SPACING).fract().sub(0.5).abs().mul(1 / PULSE_HALF)
         const pulse = float(1).sub(smoothstep(0, 1, pf)).mul(tension).mul(ends)
         const soft = float(1).sub(across)
         const soft2 = soft.mul(soft)
@@ -255,7 +257,7 @@ export class TetherLook {
         const soft4 = soft2.mul(soft2)
         const shimmer = sin(s.mul(1.9).sub(this.clock.mul(2.6))).mul(0.5).add(0.5).mul(float(1).sub(tension)).mul(0.6).add(0.7)
         const sheath = soft3.mul(this.sheath).mul(ends).mul(shimmer).mul(tension.mul(0.9).add(pulse.mul(1.2)).add(1)).mul(0.32)
-        const f = s.add(col.w).div(BEAD_SPACING).fract().sub(0.5).abs().mul(BEAD_SPACING).div(BEAD_HALF)
+        const f = s.add(col.w).mul(1 / BEAD_SPACING).fract().sub(0.5).abs().mul(BEAD_SPACING / BEAD_HALF)
         const along1 = max(float(0), float(1).sub(f))
         const wide = max(float(0), float(1).sub(across.div(this.core.mul(2.6))))
         const bead = along1.mul(along1).mul(wide.mul(wide)).mul(mix(0.35, 2.4, tension)).mul(ends)
@@ -289,10 +291,10 @@ export class TetherLook {
     // Branch by spark kind and guard behind waterHalfWeight so each sprite computes only 1 of 4
     // shapes and skips inactive water-half draws and circular quad corners.
     const evalSpark = Fn(([hw, meta]: [N, N]) => {
-      const out = vec2(0).toVar() // (shape, tintA)
+      const out = vec2(0).toVar() // (shape * hw, tintA * hw)
       If(hw.greaterThan(0.001), () => {
         const kind = meta.x, wave = meta.z, tintStr = meta.w
-        const band = (r: N, radius: N, h: number) => { const d = max(float(0), float(1).sub(r.sub(radius).abs().div(h))); return d.mul(d) }
+        const band = (r: N, radius: N, h: number) => { const d = max(float(0), float(1).sub(r.sub(radius).abs().mul(1 / h))); return d.mul(d) }
         If(kind.lessThan(0.5), () => {
           // Star: a soft glow with a hot heart and two faint flares.
           const r2 = p.dot(p)
@@ -329,18 +331,19 @@ export class TetherLook {
           const r2 = p.dot(p)
           If(r2.lessThan(1.0), () => {
             const r = r2.sqrt()
-            const centerDot = max(float(0), float(1).sub(r.div(0.1)))
+            const centerDot = max(float(0), float(1).sub(r.mul(10)))
             const marker = band(r, float(0.84), 0.05).add(band(r, float(0.84), 0.22).mul(0.22)).add(centerDot.mul(centerDot).mul(0.7))
             const ta: N = marker.clamp(0, 1).mul(0.55).mul(tintStr).clamp(0, 1)
             out.assign(vec2(marker, ta))
           })
         })
+        out.mulAssign(hw)
       })
       return out
     })(w, vMeta)
     const shape = evalSpark.x, tintA = evalSpark.y
-    m.colorNode = vCol.mul(shape.mul(vMeta.y).add(tintA.mul(TINT))).mul(w)
-    m.opacityNode = tintA.mul(w)
+    m.colorNode = vCol.mul(shape.mul(vMeta.y).add(tintA.mul(TINT)))
+    m.opacityNode = tintA
     return m
   }
 
@@ -380,12 +383,15 @@ export class TetherLook {
     if (slot < 0) return
     const n = this.segments
     let total = 0
-    for (let i = 1; i <= n; i++) total += points[i].distanceTo(points[i - 1])
-    let s = 0
+    this.segDist[0] = 0
+    for (let i = 1; i <= n; i++) {
+      total += points[i].distanceTo(points[i - 1])
+      this.segDist[i] = total
+    }
     const base = slot * CORD_VERTS
     for (let i = 0; i <= n; i++) {
       const p = points[i]
-      if (i > 0) s += p.distanceTo(points[i - 1])
+      const s = this.segDist[i]
       this.tan.subVectors(points[Math.min(n, i + 1)], points[Math.max(0, i - 1)])
       this.view.subVectors(this.camPos, p)
       // Kept in step with the cord shader, which rebuilds this width per pixel.

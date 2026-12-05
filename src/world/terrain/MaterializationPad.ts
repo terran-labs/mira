@@ -141,7 +141,8 @@ export class MaterializationPad implements System {
     mat.colorNode = mix(deckColor, this.fxColor, inlay.mul(0.45))
     mat.roughnessNode = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
     mat.metalnessNode = mix(float(0.12), float(0.55), trimMask)
-    mat.emissiveNode = this.fxColor.mul(inlay).mul(this.breath).mul(1.6)
+    const vPadEmit = this.fxColor.mul(this.breath).mul(1.6).toVarying('vPadEmit')
+    mat.emissiveNode = vPadEmit.mul(inlay)
     applyCurve(mat)
     this.padMaterial = mat
 
@@ -178,11 +179,20 @@ export class MaterializationPad implements System {
     fxMat.positionNode = vec3(moteAngle.cos().mul(rad), rise, moteAngle.sin().mul(rad))
     const sz = float(0.32).add(mSeed.z.mul(0.28))
     fxMat.scaleNode = vec2(sz, sz)
-    const disc = float(1).sub(smoothstep(0.05, 0.5, uv().sub(0.5).length()))
-    // Per-mote fade is constant across the quad; evaluate in the vertex stage instead of per fragment.
+    const moteUv = uv().sub(0.5)
+    const disc2 = Fn(() => {
+      const out = float(0).toVar()
+      const r2 = moteUv.dot(moteUv)
+      If(r2.lessThan(0.25), () => {
+        const d = float(1).sub(smoothstep(0.05, 0.5, r2.sqrt()))
+        out.assign(d.mul(d))
+      })
+      return out
+    })()
+    // Per-mote fade and tint are constant across the quad; evaluate in the vertex stage.
     const fade = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age))).mul(0.42).mul(this.fxActive).toVarying('vPadMoteFade')
-    fxMat.opacityNode = disc.mul(disc).mul(fade)
-    fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
+    fxMat.opacityNode = disc2.mul(fade)
+    fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25)).toVarying('vPadMoteCol')
     applyCurve(fxMat)
     this.fxMaterial = fxMat
 

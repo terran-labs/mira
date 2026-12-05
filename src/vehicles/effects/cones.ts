@@ -138,45 +138,56 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   const water = attribute('lampWater', 'vec2') as N
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
-    // The sea surface here: whether one is live, and how far above it this fragment is.
-    const side = surfaceOffsetNode(positionWorld, haze.sea) as N
-    const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, side.y)) as N
-    // The half beyond the surface from the camera, as beyondSurfaceNode gives it.
-    const beyond = mix(below, float(1).sub(below), cameraInWaterNode).mul(side.x) as N
-    // And nothing above the water is drawn for a camera under it: a passing hovercraft's beam in
-    // the air must not glow through a dark sea. The near half there is the water's own side.
-    const halfWeight = (half === 'far' ? beyond.mul(float(1).sub(cameraInWaterNode)) : float(1).sub(beyond)).toVar() as N
-    // Skip depth copy fetch, fog-bank fetch, 2x exp, pow(2.6), and 2x normalize on the inactive water half.
-    If(halfWeight.greaterThan(0.001), () => {
-      // A beam belongs to its lamp's side of the water (#277): air beam stops at water, underwater stays under.
-      const ownSide = mix(smoothstep(0.0, CONE_WATERLINE_SOFT, side.y), below, water.x) as N
-      const kept = mix(float(1), ownSide, side.x.mul(water.y)).toVar() as N
-      If(kept.greaterThan(0.001), () => {
-        // How far along the cone (0 at the lamp, 1 at its end).
-        const along = clamp(positionGeometry.z.negate(), 0, 1) as N
-        // Brightest through the middle of the beam, nothing at its rim.
-        const radial = positionGeometry.xy.div(max(positionGeometry.xy.length(), float(1e-6)))
-        const surfaceNormal = normalize(vec3(radial, eye.w))
-        const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
-        const facing = abs(dot(surfaceNormal, normalize(toEye))) as N
-        const up = smoothstep(-0.2, 1.0, positionGeometry.y.div(max(along, float(1e-3))))
-        const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75)))
-        const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, CONE_ROOT, along))
-        const soft = float(1).toVar()
-        If(midPassCopyNode.greaterThan(0.5), () => {
-          const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
-          soft.assign(smoothstep(0.0, CONE_SOFT_DEPTH, positionView.z.sub(sceneZ)))
+    // Uniform early-out: in clear air (no height haze or fog banks) or for the far half when
+    // camera is submerged (halfWeight == 0), skip surfaceOffsetNode (10 wave sines), depth copy,
+    // fog-bank texture fetch, pow(2.6), and 2x normalize across the entire cone batch.
+    const hasAirHaze = (haze.hazeD as N).greaterThan(0.0001).or((haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001))
+    const activeHalf = half === 'far' ? hasAirHaze.and(cameraInWaterNode.lessThan(0.999)) : hasAirHaze
+    If(activeHalf, () => {
+      // The sea surface here: whether one is live, and how far above it this fragment is.
+      const side = surfaceOffsetNode(positionWorld, haze.sea) as N
+      const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, side.y)) as N
+      // The half beyond the surface from the camera, as beyondSurfaceNode gives it.
+      const beyond = mix(below, float(1).sub(below), cameraInWaterNode).mul(side.x) as N
+      // And nothing above the water is drawn for a camera under it: a passing hovercraft's beam in
+      // the air must not glow through a dark sea. The near half there is the water's own side.
+      const halfWeight = (half === 'far' ? beyond.mul(float(1).sub(cameraInWaterNode)) : float(1).sub(beyond)).toVar() as N
+      // Skip depth copy fetch, fog-bank fetch, 2x exp, pow(2.6), and 2x normalize on the inactive water half.
+      If(halfWeight.greaterThan(0.001), () => {
+        // A beam belongs to its lamp's side of the water (#277): air beam stops at water, underwater stays under.
+        const ownSide = mix(smoothstep(0.0, CONE_WATERLINE_SOFT, side.y), below, water.x) as N
+        const kept = mix(float(1), ownSide, side.x.mul(water.y)).toVar() as N
+        If(kept.greaterThan(0.001), () => {
+          // How far along the cone (0 at the lamp, 1 at its end).
+          const along = clamp(positionGeometry.z.negate(), 0, 1) as N
+          // Brightest through the middle of the beam, nothing at its rim.
+          const radial = positionGeometry.xy.div(max(positionGeometry.xy.length(), float(1e-6)))
+          const surfaceNormal = normalize(vec3(radial, eye.w))
+          const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
+          const facing = abs(dot(surfaceNormal, normalize(toEye))) as N
+          const up = smoothstep(-0.2, 1.0, positionGeometry.y.div(max(along, float(1e-3))))
+          const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75)))
+          const fall = pow(float(1).sub(along), float(2.6)).mul(smoothstep(0.0, CONE_ROOT, along))
+          const soft = float(1).toVar()
+          If(midPassCopyNode.greaterThan(0.5), () => {
+            const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
+            soft.assign(smoothstep(0.0, CONE_SOFT_DEPTH, positionView.z.sub(sceneZ)))
+          })
+          // The haze here: height haze, plus the fog banks from the map at this place.
+          const height = float(0).toVar()
+          If((haze.hazeD as N).greaterThan(0.0001), () => {
+            height.assign((haze.hazeD as N).mul(exp((positionWorld.y as N).sub(haze.sea).div(haze.hazeH).negate())))
+          })
+          const bank = float(0).toVar()
+          If((haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001), () => {
+            bank.assign(m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y)))
+          })
+          const density = height.add(bank).toVar()
+          If(density.greaterThan(0.0001), () => {
+            const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
+            out.assign(max(vConeCol.mul(glow).mul(rim).mul(fall).mul(soft).mul(kept).mul(halfWeight), vec3(0)))
+          })
         })
-        // The haze here: height haze, plus the fog banks from the map at this place.
-        const y = positionWorld.y as N
-        const height = (haze.hazeD as N).mul(exp(y.sub(haze.sea).div(haze.hazeH).negate()))
-        const bank = float(0).toVar()
-        If((haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001), () => {
-          bank.assign(m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y)))
-        })
-        const density = height.add(bank)
-        const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
-        out.assign(max(vConeCol.mul(glow).mul(rim).mul(fall).mul(soft).mul(kept).mul(halfWeight), vec3(0)))
       })
     })
     return out

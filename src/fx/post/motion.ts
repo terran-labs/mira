@@ -12,7 +12,7 @@
  * crossing or a respawn cannot fill the frame with streaks. Seam jumps and teleports are
  * caught on the CPU and skip one frame of blur entirely.
  */
-import { Fn, If, abs, float, getScreenPosition, getScreenPositionFromClip, getViewPosition, interleavedGradientNoise, length, max, min, screenCoordinate, smoothstep, vec2, vec4 } from 'three/tsl'
+import { Fn, If, abs, dot, float, getScreenPosition, getScreenPositionFromClip, getViewPosition, interleavedGradientNoise, max, min, screenCoordinate, smoothstep, vec2, vec4 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -47,12 +47,16 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
         const motion = vec2(0).toVar()
         const assignDepthMotion = () => {
           const view = getViewPosition(uvN, depth, u.projInv)
-          const prevUv = u.prevClipFromView
-            ? getScreenPositionFromClip(u.prevClipFromView.mul(vec4(view, 1)))
-            : getScreenPosition(u.prevView.mul(u.camWorld.mul(vec4(view, 1))).xyz, u.prevProj)
-          const dist = length(view)
-          const near = smoothstep(u.nearFade, u.nearFade.mul(2), dist)
-          motion.assign(uvN.sub(prevUv).mul(near))
+          const distSq = dot(view, view)
+          // Skip prevClipFromView mat4 multiply, perspective divide, and sqrt on near vehicle pixels.
+          If(distSq.greaterThan(u.nearFade.mul(u.nearFade)), () => {
+            const prevUv = u.prevClipFromView
+              ? getScreenPositionFromClip(u.prevClipFromView.mul(vec4(view, 1)))
+              : getScreenPosition(u.prevView.mul(u.camWorld.mul(vec4(view, 1))).xyz, u.prevProj)
+            const dist = distSq.sqrt()
+            const near = smoothstep(u.nearFade, u.nearFade.mul(2), dist)
+            motion.assign(uvN.sub(prevUv).mul(near))
+          })
         }
         if (u.velocityTex) {
           const rawVel = u.velocityTex.sample(uvN).xy
@@ -67,9 +71,11 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
           assignDepthMotion()
         }
         motion.mulAssign(u.amount)
-        const len = length(motion)
-        motion.mulAssign(min(float(1), u.maxBlur.div(len.max(1e-5))))
-        If(len.greaterThan(0.0008), () => {
+        const len2 = dot(motion, motion)
+        // Skip sqrt, clamp divide, IGN, and all 10 texture taps on stationary/slow pixels.
+        If(len2.greaterThan(0.0008 * 0.0008), () => {
+          const len = len2.sqrt()
+          motion.mulAssign(min(float(1), u.maxBlur.div(len)))
           const j = interleavedGradientNoise(screenCoordinate)
           const acc = c.toVar()
           for (let i = 0; i < MOTION_TAPS; i++) {

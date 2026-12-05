@@ -246,6 +246,8 @@ export class Trees implements System {
   private lastX = Infinity
   private lastZ = Infinity
   private patches: THREE.InstancedMesh[] = []
+  /** Spatial 8x8 index of tree slots that carry a solid stem collider, for O(local) syncColliders. */
+  private stemBuckets: Int32Array[] = []
   private drawDistance = 1600
   /** Plants currently planted. */
   count = 0
@@ -278,16 +280,20 @@ export class Trees implements System {
     if (!this.count) return
     const half = data.size / 2
     const cell = data.size / PATCHES
-    // One bucket per patch per species.
+    // One bucket per patch per species, plus a spatial stem-only index for fast collider syncing.
     const buckets: number[][] = Array.from({ length: PATCHES * PATCHES * SPECIES_COUNT }, () => [])
+    const stemLists: number[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
     for (let i = 0; i < this.count; i++) {
       const x = trees[i * TREE_STRIDE]
       const z = trees[i * TREE_STRIDE + 2]
       const sp = Math.min(SPECIES_COUNT - 1, Math.max(0, trees[i * TREE_STRIDE + 4] | 0))
       const px = Math.min(PATCHES - 1, Math.max(0, Math.floor((x + half) / cell)))
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) / cell)))
-      buckets[(pz * PATCHES + px) * SPECIES_COUNT + sp].push(i)
+      const pIdx = pz * PATCHES + px
+      buckets[pIdx * SPECIES_COUNT + sp].push(i)
+      if (stems[sp]) stemLists[pIdx].push(i)
     }
+    this.stemBuckets = stemLists.map(list => Int32Array.from(list))
     const m = new THREE.Matrix4()
     const q = new THREE.Quaternion()
     const up = new THREE.Vector3(0, 1, 0)
@@ -333,64 +339,94 @@ export class Trees implements System {
     this.lastX = px
     this.lastZ = pz
     const { trees, size, seed } = this.sampler.data
-    const axis = this.capsuleAxis, quat = this.capsuleQuat, up = this.capsuleUp, pos = this.capsulePos
-    for (let i = 0; i < this.count; i++) {
+    // 1. Prune active capsules that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
+    for (const [i, existing] of this.capsules) {
       const k = i * TREE_STRIDE
-      const species = trees[k + 4]
-      const stem = stems[species]
-      if (!stem) continue
       const x = nearestImage(trees[k], px, size), z = nearestImage(trees[k + 2], pz, size)
-      const existing = this.capsules.get(i)
       const dx = x - px, dz = z - pz
       if (dx * dx + dz * dz > 4225) {
-        if (existing) {
-          this.world.removeCollider(existing.collider, true)
-          this.capsules.delete(i)
-        }
-        continue
+        this.world.removeCollider(existing.collider, true)
+        this.capsules.delete(i)
       }
-      if (existing && existing.wx === x && existing.wz === z) continue
-      const scale = trees[k + 3], hash = hash2(i, 7, seed)
-      const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) / 255))
-      const angle = (hash & 255) / 255 * Math.PI * 2
-      axis.set(stem.lean * girth * Math.cos(angle), stem.height * scale, -stem.lean * girth * Math.sin(angle))
-      pos.x = x + axis.x * 0.5
-      pos.y = trees[k + 1] - FOOT_SINK[species] * scale + axis.y * 0.5
-      pos.z = z + axis.z * 0.5
-      if (existing) {
-        existing.wx = x; existing.wz = z
-        existing.collider.setTranslation(pos)
-      } else {
-        const radius = (stem.radius + stem.tip) * 0.5 * girth
-        const axisLen = axis.length()
-        axis.divideScalar(axisLen || 1)
-        const shape = RAPIER.ColliderDesc.capsule(axisLen / 2 - radius, radius)
-          .setRotation(quat.setFromUnitVectors(up, axis))
-          .setTranslation(pos.x, pos.y, pos.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-        this.capsules.set(i, { collider: this.world.createCollider(shape), wx: x, wz: z })
+    }
+    if (!this.stemBuckets.length) return
+    const axis = this.capsuleAxis, quat = this.capsuleQuat, up = this.capsuleUp, pos = this.capsulePos
+    const half = size * 0.5
+    const invCell = PATCHES / size
+    let minIx = Math.floor((px - 65 + half) * invCell)
+    let maxIx = Math.floor((px + 65 + half) * invCell)
+    let minIz = Math.floor((pz - 65 + half) * invCell)
+    let maxIz = Math.floor((pz + 65 + half) * invCell)
+    if (maxIx - minIx >= PATCHES) { minIx = 0; maxIx = PATCHES - 1 }
+    if (maxIz - minIz >= PATCHES) { minIz = 0; maxIz = PATCHES - 1 }
+    // 2. Visit only the 1-4 spatial patch buckets overlapping the 65 m collider radius.
+    const patchMask = PATCHES - 1
+    for (let iz = minIz; iz <= maxIz; iz++) {
+      const wz = iz & patchMask
+      const row = wz * PATCHES
+      for (let ix = minIx; ix <= maxIx; ix++) {
+        const wx = ix & patchMask
+        const bucket = this.stemBuckets[row + wx]
+        for (let b = 0; b < bucket.length; b++) {
+          const i = bucket[b]
+          const k = i * TREE_STRIDE
+          const species = trees[k + 4]
+          const stem = stems[species]
+          if (!stem) continue
+          const x = nearestImage(trees[k], px, size), z = nearestImage(trees[k + 2], pz, size)
+          const dx = x - px, dz = z - pz
+          if (dx * dx + dz * dz > 4225) continue
+          const existing = this.capsules.get(i)
+          if (existing && existing.wx === x && existing.wz === z) continue
+          const scale = trees[k + 3], hash = hash2(i, 7, seed)
+          const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) / 255))
+          const angle = (hash & 255) / 255 * Math.PI * 2
+          axis.set(stem.lean * girth * Math.cos(angle), stem.height * scale, -stem.lean * girth * Math.sin(angle))
+          pos.x = x + axis.x * 0.5
+          pos.y = trees[k + 1] - FOOT_SINK[species] * scale + axis.y * 0.5
+          pos.z = z + axis.z * 0.5
+          if (existing) {
+            existing.wx = x; existing.wz = z
+            existing.collider.setTranslation(pos)
+          } else {
+            const radius = (stem.radius + stem.tip) * 0.5 * girth
+            const axisLen = axis.length()
+            axis.divideScalar(axisLen || 1)
+            const shape = RAPIER.ColliderDesc.capsule(axisLen / 2 - radius, radius)
+              .setRotation(quat.setFromUnitVectors(up, axis))
+              .setTranslation(pos.x, pos.y, pos.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+            this.capsules.set(i, { collider: this.world.createCollider(shape), wx: x, wz: z })
+          }
+        }
       }
     }
   }
 
   update(): void {
     const c = this.camera.position
+    const camX = c.x, camY = c.y, camZ = c.z
     const size = this.sampler.data.size
+    const half = size * 0.5
     const invSize = 1 / size
+    const drawDist = this.drawDistance
     const patches = this.patches
     for (let i = 0; i < patches.length; i++) {
       const p = patches[i]
       const s = p.boundingSphere!
-      const ox = size * Math.round((c.x - s.center.x) * invSize)
-      const oz = size * Math.round((c.z - s.center.z) * invSize)
+      const scx = s.center.x, scy = s.center.y, scz = s.center.z
+      const relX = camX - scx, relZ = camZ - scz
+      const ox = relX > -half && relX < half ? 0 : size * Math.round(relX * invSize)
+      const oz = relZ > -half && relZ < half ? 0 : size * Math.round(relZ * invSize)
       if (ox !== p.position.x || oz !== p.position.z) {
         p.position.set(ox, 0, oz)
         p.updateMatrix()
       }
-      const cx = s.center.x + ox, cz = s.center.z + oz
-      const dx = cx - c.x, dy = s.center.y - c.y, dz = cz - c.z
-      const maxD = this.drawDistance + s.radius
+      const cx = scx + ox, cz = scz + oz
+      const dx = cx - camX, dy = scy - camY, dz = cz - camZ
+      const sr = s.radius
+      const maxD = drawDist + sr
       p.visible = dx * dx + dy * dy + dz * dz < maxD * maxD &&
-        !overHorizon(cx, cz, s.radius, s.center.y + s.radius)
+        !overHorizon(cx, cz, sr, scy + sr)
     }
   }
 
@@ -403,6 +439,7 @@ export class Trees implements System {
     this.capsules.clear()
     this.lastX = this.lastZ = Infinity
     this.patches = []
+    this.stemBuckets = []
     this.count = 0
   }
 

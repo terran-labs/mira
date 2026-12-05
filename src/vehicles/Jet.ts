@@ -220,10 +220,11 @@ export class Jet extends Vehicle {
   private gearHasContact():boolean {
     let touching=false
     this.game.world.contactPairsWith(this.gearCollider,other=>{
+      if(touching)return
       this.game.world.contactPair(this.gearCollider,other,manifold=>{
-        if(Math.abs(manifold.normal().y)<.5)return
+        if(touching||Math.abs(manifold.normal().y)<.5)return
         for(let i=0;i<manifold.numSolverContacts();i++){
-          if(manifold.solverContactDist(i)<=.02)touching=true
+          if(manifold.solverContactDist(i)<=.02){touching=true;break}
         }
       })
     })
@@ -261,6 +262,7 @@ export class Jet extends Vehicle {
    */
   private readonly controls = new THREE.Vector3()
   private readonly controlTarget = new THREE.Vector3()
+  private readonly washScratch = { pitch: 0, rollYaw: 0, lift: 0 }
   /** The hover hold's throttle as last written into input.z, or NaN (see applyForces). */
   private heldThrottle = NaN
   readonly modelReady = Promise.resolve()
@@ -329,13 +331,14 @@ export class Jet extends Vehicle {
     // Keep a newly spawned or just-landed jet planted, including before contact data is ready.
     if(p.y-this.terrain.heightAt(p.x,p.z)<=2.6*this.size)return
     let grounded=false
-    for(let i=0;i<this.body.numColliders();i++){
+    for(let i=0;i<this.body.numColliders()&&!grounded;i++){
       const collider=this.body.collider(i)
       this.game.world.contactPairsWith(collider,other=>{
+        if(grounded)return
         this.game.world.contactPair(collider,other,manifold=>{
-          if(Math.abs(manifold.normal().y)<.5)return
+          if(grounded||Math.abs(manifold.normal().y)<.5)return
           for(let j=0;j<manifold.numSolverContacts();j++){
-            if(manifold.solverContactDist(j)<=.02)grounded=true
+            if(manifold.solverContactDist(j)<=.02){grounded=true;break}
           }
         })
       })
@@ -591,12 +594,18 @@ export class Jet extends Vehicle {
     this.controlTarget.set(still?0:clamp(-i.y,-1,1),still?0:clamp(i.x,-1,1),still?0:clamp(this.hoverMode?i.x+i.w:i.w,-1,1))
     this.controls.lerp(this.controlTarget,1-Math.exp(-dt*CONTROL_GLIDE))
     const posNow=this.body.translation()
-    const grounded=this.wheelsGrounded>0||(this.hoverMode&&!this.zorbed&&this.gearAmount>.5&&this.smoothed.z<=.01&&posNow.y-this.terrain.heightAt(posNow.x,posNow.z)<=1.65*this.size)
-    const wash=still?{pitch:0,rollYaw:0,lift:0}:{pitch:clamp(this.smoothed.y,-1,1),rollYaw:clamp(this.smoothed.x+.5*this.smoothed.w,-1,1),lift:clamp(this.smoothed.z,0,1)}
-    const clearance = posNow.y - Math.max(this.terrain.heightAt(posNow.x,posNow.z), this.terrain.liquidHeightAt?.(posNow.x,posNow.z) ?? -Infinity)
+    const groundY=this.hoverMode&&!this.zorbed?this.terrain.heightAt(posNow.x,posNow.z):0
+    const grounded=this.wheelsGrounded>0||(this.hoverMode&&!this.zorbed&&this.gearAmount>.5&&this.smoothed.z<=.01&&posNow.y-groundY<=1.65*this.size)
+    const wash=this.washScratch
+    if(still){wash.pitch=0;wash.rollYaw=0;wash.lift=0}
+    else{wash.pitch=clamp(this.smoothed.y,-1,1);wash.rollYaw=clamp(this.smoothed.x+.5*this.smoothed.w,-1,1);wash.lift=clamp(this.smoothed.z,0,1)}
     const burst = this.catchRemaining / jetCatchDuration.value
-    const load = this.hoverMode && !still && (!grounded || wash.lift > .01 || burst > 0)
-      ? jetRepulsors.value * (.35 + wash.lift + .4 * clamp(1 - clearance / 6, 0, 1) + 1.5 * burst) : 0
+    let load = 0
+    if (this.hoverMode && !still && (!grounded || wash.lift > .01 || burst > 0)) {
+      const liqY = !this.terrain.liquidKindAt || this.terrain.liquidKindAt(posNow.x, posNow.z) ? (this.terrain.liquidHeightAt?.(posNow.x, posNow.z) ?? -Infinity) : -Infinity
+      const clearance = posNow.y - Math.max(groundY, liqY)
+      load = jetRepulsors.value * (.35 + wash.lift + .4 * clamp(1 - clearance / 6, 0, 1) + 1.5 * burst)
+    }
     this.object.userData.repulsorLoad = load
     this.object.userData.repulsorBurst = burst * jetRepulsors.value
     this.model.update(this.gearAmount,still?0:Math.max(0,this.smoothed.z),this.controls,this.hoverMode,dt,grounded,wash,load)

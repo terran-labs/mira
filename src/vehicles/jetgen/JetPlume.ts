@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import { Fn, If, abs, atan, attribute, clamp, cos, dot, float, floor, fract, mix, normalView, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, atan, attribute, clamp, cos, dot, float, floor, fract, mix, modelViewMatrix, normalView, positionGeometry, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { defineParam, jetPortReach, jetPortGlow, jetPortTravel } from '../../../shared/params'
 import { hotExposureNode } from '../skins/hotExposure'
@@ -104,6 +104,36 @@ let shared: { near?: THREE.Material; far?: THREE.Material } = {}
 const BEND = .5
 /** Scale of the added light, before jet.plumeBrightness. */
 const ADDED = 1.6
+/**
+ * Where a look's rear-view glow (ThrusterLook.rearGlow) comes in, by how end-on the cone is seen:
+ * the cosine of the angle between the line of sight and the cone's axis, 0 from the side and 1
+ * straight up the cone. None below REAR_VIEW_FROM (within 26 degrees of side on, so the side
+ * view is the look's own, unchanged), all of it from REAR_VIEW_TO (within 36 degrees of the
+ * axis, which is the chase camera at any camera.height), and part of it in a rear three-quarter view.
+ */
+export const REAR_VIEW_FROM = .45, REAR_VIEW_TO = .8
+/** The share of a look's rear-view glow that applies at `endOn` (see REAR_VIEW_FROM): the shader's own curve. */
+export function rearViewWeight(endOn: number): number {
+  const t = Math.min(1, Math.max(0, (Math.abs(endOn) - REAR_VIEW_FROM) / (REAR_VIEW_TO - REAR_VIEW_FROM)))
+  return t * t * (3 - 2 * t)
+}
+/**
+ * The rear-view glow is a halo round the nozzle, measured in nozzle radii from the cone's axis
+ * (1 is the nozzle's lip). It starts at REAR_HALO_CLEAR, so the nozzle's face inside that (the
+ * hovercraft's duct fans, whose blades sweep out to 0.99 of the flat oval duct) takes none of
+ * it; it is whole just outside the lip and fades to nothing at the sheath's edge, which itself
+ * swells by REAR_HALO_SWELL sheath widths as the view comes round behind so the halo has room
+ * to fade.
+ */
+/** The rear-view glow's uniform, by name, so a test can find it in the shared material. */
+export const REAR_VIEW_UNIFORM = 'thrusterRear'
+export const REAR_HALO_CLEAR = 1, REAR_HALO_LIP = 1.18, REAR_HALO_SWELL = 1
+/** The share of the halo's light at `radius` nozzle radii from the axis, seen straight up the cone: the shader's own curve. */
+export function rearHaloWeight(radius: number, swell = 1): number {
+  const step = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+  const out = 1 - step(REAR_HALO_LIP, SHEATH_WIDTH + swell * REAR_HALO_SWELL, radius)
+  return step(REAR_HALO_CLEAR, REAR_HALO_LIP, radius) * out * out
+}
 
 /**
  * What makes one vehicle's exhaust its own, all of it per object: one material and one
@@ -143,6 +173,15 @@ export interface ThrusterLook {
   portPulse?: number
   /** Daylight contrast scale over bright terrain (defaults to thruster.dayContrast). */
   dayContrast?: number
+  /**
+   * A halo of light round the rear nozzle as it is seen from behind, where a cone without
+   * shock diamonds is hidden inside its own outline (issue 342, the owner on the hovercraft:
+   * "looks absolutely perfect from the side, but it should be more visible from behind"). 0 or
+   * absent: none, the jet's. It is added light only, never cover, and none of it falls on the
+   * nozzle's face (REAR_HALO_CLEAR), so what is in the nozzle (the hovercraft's duct fans)
+   * stays in sight; and none of it applies from the side (REAR_VIEW_FROM).
+   */
+  rearGlow?: number
 }
 /** The jet's: violet, with shock diamonds. Hue, length, brightness and heat come from the registry. */
 const JET_LOOK = { diamonds: 4.5, pinch: .3, sheath: .45, flicker: 1, portRings: 2, portSpeed: 0, portSolid: 0, portSharp: 16, portFade: 2.6, portPulse: 2.2 }
@@ -190,6 +229,9 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const look4: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterPortFade as THREE.Vector4 | undefined)
   // Per object, for the belly ports' bands bobbing each on its own: rate, spread, amount, seed.
   const bob: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterBob as THREE.Vector4 | undefined)
+  // Per object: the rear-view glow (ThrusterLook.rearGlow), then one over the first rear
+  // nozzle's radius across and up, which measure the halo in nozzle radii.
+  const rearView: N = uniform(new THREE.Vector4()).setName(REAR_VIEW_UNIFORM).onObjectUpdate(({ object }) => object?.userData.thrusterRear as THREE.Vector4 | undefined)
   // Per object: width and height of the rear cones and of the ports (with throttle); the boom
   // nacelles' size and their vectoring range, as shares of the main cone's.
   const widths: N = uniform(new THREE.Vector4(1, 1, 1, 1)).onObjectUpdate(({ object }) => object?.userData.thrusterWidth as THREE.Vector4 | undefined)
@@ -243,20 +285,33 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const strength: N = mix(state.y, state.w, port).mul(nacellePower)
   const along: N = where.x
   // Each band bobs about its place at its own rate and phase, hashed from the band's index along
-  // the cone (nearest at rest), its port's seed and the look's seed. The bands are narrow, so the
-  // index's switch half-way between two of them falls where neither is lit.
-  const bandAt: N = along.mul(DIAMONDS).sub(drift), index: N = floor(bandAt.add(.5))
-  const key: N = index.mul(12.9898).add(portSeed.mul(78.233)).add(bob.w.mul(3.71))
-  const h1: N = fract(sin(key).mul(43758.5453)), h2: N = fract(sin(key.mul(1.618).add(4.1)).mul(24634.6345))
-  const bandRate: N = bob.x.mul(float(1).add(bob.y.mul(h1.mul(2).sub(1))))
-  const travel: N = drift.add(sin(time.mul(bandRate).add(h2).mul(Math.PI * 2)).mul(bob.z.mul(push.mul(.6).add(1)).min(.45)).mul(port))
-  // Shock diamonds and maglev rings: clamp base before pow so WebGL 2 never hits pow(0, fractional).
-  // Derive ringHalo (pow(sharp * 0.25)) via two sqrts of bandRaw instead of a second transcendental pow().
+  // the cone (nearest at rest), its port's seed and the look's seed. Skip 3x sin() on rear cones (port == 0).
+  const travel: N = Fn(() => {
+    const out = drift.toVar()
+    const p = port.toVar()
+    If(p.greaterThan(0.001), () => {
+      const bandAt: N = along.mul(DIAMONDS).sub(drift), index: N = floor(bandAt.add(.5))
+      const key: N = index.mul(12.9898).add(portSeed.mul(78.233)).add(bob.w.mul(3.71))
+      const h1: N = fract(sin(key).mul(43758.5453)), h2: N = fract(sin(key.mul(1.618).add(4.1)).mul(24634.6345))
+      const bandRate: N = bob.x.mul(float(1).add(bob.y.mul(h1.mul(2).sub(1))))
+      out.assign(drift.add(sin(time.mul(bandRate).add(h2).mul(Math.PI * 2)).mul(bob.z.mul(push.mul(.6).add(1)).min(.45)).mul(p)))
+    })
+    return out
+  })()
+  // Shock diamonds and maglev rings: skip cos/pow/sqrt on outer sheath where bandMask == 0 (~50% of plume area).
   const bandMask: N = mix(smoothstep(.06, .2, along), float(1), port).mul(inner).mul(DIAMONDS.min(1))
-  const bandBase: N = cos(along.mul(DIAMONDS).sub(travel).mul(Math.PI * 2)).mul(.5).add(.5)
-  const bandRaw: N = bandBase.max(1e-5).pow(sharp).toVar()
-  const band: N = bandRaw.mul(bandMask)
-  const ringHalo: N = bandRaw.sqrt().sqrt().mul(bandMask)
+  const bandPair: N = Fn(() => {
+    const out = vec2(0, 0).toVar()
+    const m = bandMask.toVar()
+    If(m.greaterThan(0.001), () => {
+      const bandBase: N = cos(along.mul(DIAMONDS).sub(travel).mul(Math.PI * 2)).mul(.5).add(.5)
+      const bandRaw: N = bandBase.max(1e-5).pow(sharp)
+      out.assign(vec2(bandRaw.mul(m), bandRaw.sqrt().sqrt().mul(m)))
+    })
+    return out
+  })()
+  const band: N = bandPair.x
+  const ringHalo: N = bandPair.y
   const stretch: N = attribute('stretch', 'vec3') as N
   // The cone is modelled at its designed length; each vertex carries the vector that stretches
   // it. `reach` is how far this vertex now lies from the cone's root, `full` the whole cone's.
@@ -265,7 +320,11 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const lip: N = fit.x, exit: N = fit.y, beyond: N = reach.sub(exit)
   // The sheath leaves the deflector (or the nozzle) at the core's width and spreads behind it,
   // so it never glows on the hull or outside the petals.
-  const spread: N = float(1).add(smoothstep(0, full.mul(.25).add(1e-3), beyond).mul(SHEATH_WIDTH - 1).mul(sheath))
+  // A look with a rear-view glow (rearGlow) swells its sheath as the view comes round behind:
+  // how end-on this rear cone is seen, from its axis in view space. Nothing from the side.
+  const axisView: N = modelViewMatrix.mul(vec4(0, 0, 1, 0)).xyz.normalize()
+  const astern: N = smoothstep(REAR_VIEW_FROM, REAR_VIEW_TO, abs(dot(axisView, modelViewMatrix.mul(vec4(positionGeometry, 1)).xyz.normalize()))).mul(rearView.x.min(1)).mul(rear)
+  const spread: N = float(1).add(smoothstep(0, full.mul(.25).add(1e-3), beyond).mul(astern.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH - 1)).mul(sheath))
   // Under water the jet churns: its walls ripple, faster further out, never inside a deflector.
   // Skip atan + 2 sines when in air (sub == 0, ~98% of thruster frames).
   const churn: N = Fn(() => {
@@ -281,74 +340,115 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   })()
   const across: N = mix(widths.x, widths.y, port).mul(nacelleWidth).mul(spread).mul(float(1).add(churn)).mul(float(1).sub(band.mul(PINCH)))
   // It bends with its nozzle: exhaust up for positive pitch, right for positive yaw, and the boom
-  // cones opposite ways for roll. Inside a deflector it follows the deflector's own angle; past
-  // it, half of it: the gas leaves along the deflected lip and straightens behind it.
-  const inside: N = clamp(reach.sub(lip), 0, exit.sub(lip).max(0)), past: N = beyond.max(0)
-  const bend: N = vec3(tan(vector.y.mul(nacelleVector)), tan(vector.x.add(vector.z.mul(side)).mul(nacelleVector)), 0).mul(inside.add(past.mul(BEND))).mul(rear)
-  material.positionNode = positionLocal.sub(radial).add(radial.mul(across)).add(stretch.mul(length.sub(1))).add(bend)
-  const oneMinusAlong: N = float(1).sub(along).max(1e-5)
-  const fade: N = oneMinusAlong.pow(mix(float(1.2), look4.x, port))
-  // Seen from the side the middle of the cone is brightest; seen from behind, up the cone, its
-  // walls are edge on, so the diamonds carry it there as nested rings.
-  const facing: N = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
-  // A fast, uneven flicker, different on each nozzle.
-  const rate: N = time.mul(look2.w)
-  const flicker: N = float(1).add(sin(rate.mul(61).add(side.mul(2.1))).mul(.1)).add(sin(rate.mul(37.3).add(along.mul(9)).add(side)).mul(.08))
-  const pulse: N = sin(time.mul(look4.w).add(portSeed).mul(Math.PI * 2)).mul(.35).add(1)
-  // Apply pulse only to pushing (> 0) pads so unloaded airborne pads (-0.7) stay dim instead of strobing.
-  const power: N = strength.mul(brightness).mul(flicker).mul(float(1).add(push.max(0).mul(pulse)).add(push.min(0)).max(0))
-  // Core: deep saturated tint blended normally (stronger in daylight so bright snow behind it contrasts),
-  // then purple/cyan core, diamonds and white-hot root added.
-  const root: N = float(1).sub(smoothstep(0, heat.mul(.3).add(.03), along))
-  const bandCover: N = band.max(ringHalo.mul(.65).mul(dayBoostV.min(1)))
-  const coreAlpha: N = clamp(fade.mul(power).mul(facing.mul(.3).add(.6)).mul(coverScale), 0, .94).mul(inner).mul(solid.add(bandCover.mul(float(1).sub(solid))))
-  const hot: N = mix(mix(vec3(core), vec3(shock), band), vec3(1), root)
-  const coreLight: N = fade.mul(power).mul(facing.mul(.6).add(.25).mul(solid).add(band.mul(1.6)).add(root.mul(.8).mul(solid)))
-  // Sheath: soft violet added light, with saturated daylight backing against bright snow.
-  const sheathLight: N = oneMinusAlong.pow(1.8).mul(facing.mul(facing)).mul(power).mul(look2.z).mul(sheath)
-  const sheathAlpha: N = clamp(sheathLight.mul(.55).mul(dayBoostV), 0, .55)
-  // under.w: thruster.opacity, how solid the body reads against its glow.
-  const alpha: N = clamp(coreAlpha.add(sheathAlpha), 0, .95).mul(under.w)
-  material.blending = THREE.CustomBlending
-  material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
-  material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
-  const added: N = hot.mul(coreLight).mul(inner).add(vec3(glow).mul(sheathLight)).mul(ADDED).mul(hotExpV).mul(addedScale)
-  // The propulsor under water. Guard the entire underwater path (atan, 4 pows, 4 sines, bubble
-  // cell sqrt) behind sub > 0.001 so air plumes skip it completely.
-  const waterShade: N = Fn(() => {
-    const out = vec4(0, 0, 0, 0).toVar()
-    const s = sub.toVar()
-    If(s.greaterThan(0.001), () => {
-      const angle = atan(mix(radial.y, radial.z, port), radial.x)
-      const energy = clamp(strength.mul(brightness), 0, 2)
-      const r1 = float(1).sub(facing).max(0)
-      const rim = r1.mul(r1.sqrt()), wake = oneMinusAlong.pow(1.3)
-      const accelAlong = along.add(.03).pow(.52)
-      const streak0 = sin(accelAlong.mul(44).sub(time.mul(26)).add(angle.mul(5))).mul(.5).add(.5)
-      const streak2 = streak0.mul(streak0)
-      const streak = streak2.mul(streak2)
-      const cells = vec2(angle.mul(7 / (Math.PI * 2)), accelAlong.mul(full).mul(8.5).sub(time.mul(6.5)))
-      const cell = floor(cells), inCell = fract(cells).sub(.5)
-      const seed = cell.x.mul(12.9898).add(cell.y.mul(78.233)).add(portSeed.mul(37.7)).add(side.mul(5.3)).add(sheath.mul(2.1))
-      const b1 = fract(sin(seed).mul(43758.5453)), b2 = fract(sin(seed.add(1.7)).mul(24634.6345)), b3 = fract(sin(seed.add(3.1)).mul(12345.678))
-      const present = b1.greaterThan(float(1).sub(under.y.mul(.45))).select(1, 0)
-      const size = b2.mul(.16).add(.14)
-      const offset = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).length()
-      const bubble = float(1).sub(smoothstep(size.mul(.72), size, offset)).sub(float(1).sub(smoothstep(size.mul(.3), size.mul(.7), offset)).mul(.75)).max(0)
-        .mul(present).mul(smoothstep(.02, .12, along)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1))
-      const ring = float(1).sub(smoothstep(0, .07, along)).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4))
-      const waterAlpha: N = clamp(rim.mul(.3).add(streak.mul(.12)).add(.04).mul(wake).mul(energy.min(1.2)).add(bubble.mul(.55)).add(ring.mul(.3)), 0, .7)
-        .mul(mix(float(1), float(.6), sheath))
-      const waterLight: N = vec3(.8, .93, 1).mul(rim.mul(.22).add(streak.mul(.12)).mul(wake).mul(energy).add(bubble.mul(.9)))
-        .add(vec3(core).mul(ring.mul(1.4).add(wake.mul(energy).mul(.06))))
-      const waterColour: N = vec3(.62, .8, .88).mul(waterAlpha.mul(.35)).add(waterLight.mul(hotExpV))
-      out.assign(vec4(waterColour, waterAlpha))
+  // cones opposite ways for roll. Skip 2x tan() on belly ports (rear == 0).
+  const bend: N = Fn(() => {
+    const out = vec3(0, 0, 0).toVar()
+    const r = rear.toVar()
+    If(r.greaterThan(0.001), () => {
+      const inside: N = clamp(reach.sub(lip), 0, exit.sub(lip).max(0)), past: N = beyond.max(0)
+      out.assign(vec3(tan(vector.y.mul(nacelleVector)), tan(vector.x.add(vector.z.mul(side)).mul(nacelleVector)), 0).mul(inside.add(past.mul(BEND))).mul(r))
     })
     return out
   })()
+  material.positionNode = positionLocal.sub(radial).add(radial.mul(across)).add(stretch.mul(length.sub(1))).add(bend)
+  const oneMinusAlong: N = float(1).sub(along).max(1e-5)
+  // Guard the entire fragment shader behind waterHalfWeight > 0.001 so the inactive water-half
+  // pass skips flicker sines, core/sheath pows, rear halo length, and underwater propulsor math.
+  // Also skip air-flame math when fully submerged (sub >= 0.999) and underwater math in air (sub <= 0.001).
+  // Pass hw and rearView as explicit Fn parameters so node-graph inspections still discover rearView.
+  const lit: N = varying(astern)
+  const offAxis: N = varying(radial.xy.mul(across).mul(rearView.yz))
   const w: N = waterHalfWeight(positionWorld, half)
-  material.colorNode = mix(deepTint.mul(alpha).add(added), waterShade.rgb, sub).mul(w)
-  material.opacityNode = mix(alpha, waterShade.a, sub).mul(w)
+  const shaded: N = Fn(([hw, rv]: [N, N]) => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    If(hw.greaterThan(0.001), () => {
+      const s = sub.toVar()
+      const facing: N = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
+      const airOut = vec4(0, 0, 0, 0).toVar()
+      If(s.lessThan(0.999), () => {
+        const rate: N = time.mul(look2.w)
+        const flicker: N = float(1).add(sin(rate.mul(61).add(side.mul(2.1))).mul(.1)).add(sin(rate.mul(37.3).add(along.mul(9)).add(side)).mul(.08))
+        const pushFactor = float(1).add(push.min(0)).max(0).toVar()
+        const pPos = push.max(0).toVar()
+        If(pPos.greaterThan(0.001), () => {
+          const pulse: N = sin(time.mul(look4.w).add(portSeed).mul(Math.PI * 2)).mul(.35).add(1)
+          pushFactor.assign(float(1).add(pPos.mul(pulse)).add(push.min(0)).max(0))
+        })
+        const power: N = strength.mul(brightness).mul(flicker).mul(pushFactor)
+        const sheathHaloMul = float(1).toVar()
+        const haloShapeVar = float(0).toVar()
+        const l = lit.toVar()
+        If(l.greaterThan(0.001), () => {
+          const radius: N = offAxis.length()
+          const haloOut: N = float(1).sub(smoothstep(REAR_HALO_LIP, l.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH), radius))
+          const haloSq: N = haloOut.mul(haloOut)
+          sheathHaloMul.assign(mix(float(1), haloSq, l))
+          haloShapeVar.assign(smoothstep(REAR_HALO_CLEAR, REAR_HALO_LIP, radius).mul(haloSq).mul(smoothstep(0, .3, facing)).mul(l))
+        })
+        const haloBase: N = haloShapeVar.mul(rv.x).mul(power)
+        const root: N = float(1).sub(smoothstep(0, heat.mul(.3).add(.03), along))
+        const coreA = float(0).toVar()
+        const coreL = float(0).toVar()
+        const sheathL = float(0).toVar()
+        const coreFade = float(0).toVar()
+        const sheathFade = float(0).toVar()
+        const inn = inner.toVar()
+        const sh = sheath.toVar()
+        If(inn.greaterThan(0.001), () => {
+          const fade: N = oneMinusAlong.pow(mix(float(1.2), look4.x, port))
+          const bandCover: N = band.max(ringHalo.mul(.65).mul(dayBoostV.min(1)))
+          coreA.assign(clamp(fade.mul(power).mul(facing.mul(.3).add(.6)).mul(coverScale), 0, .94).mul(inn).mul(solid.add(bandCover.mul(float(1).sub(solid)))))
+          coreL.assign(fade.mul(power).mul(facing.mul(.6).add(.25).mul(solid).add(band.mul(1.6)).add(root.mul(.8).mul(solid))).mul(inn))
+          coreFade.assign(fade.mul(inn))
+        })
+        If(sh.greaterThan(0.001), () => {
+          const sFade: N = oneMinusAlong.pow(1.8)
+          sheathL.assign(sFade.mul(facing.mul(facing)).mul(power).mul(look2.z).mul(sh).mul(sheathHaloMul))
+          sheathFade.assign(sFade.mul(sh))
+        })
+        const sheathAlpha: N = clamp(sheathL.mul(.55).mul(dayBoostV), 0, .55)
+        const halo: N = haloBase.mul(coreFade.add(sheathFade))
+        const hot: N = mix(mix(vec3(core), vec3(shock), band), vec3(1), root)
+        const alpha: N = clamp(coreA.add(sheathAlpha), 0, .95).mul(under.w)
+        const added: N = hot.mul(coreL).add(vec3(glow).mul(sheathL)).add(mix(vec3(core), vec3(glow), sheath).mul(halo)).mul(ADDED).mul(hotExpV).mul(addedScale)
+        airOut.assign(vec4(deepTint.mul(alpha).add(added), alpha))
+      })
+      const waterOut = vec4(0, 0, 0, 0).toVar()
+      If(s.greaterThan(0.001), () => {
+        const angle = atan(mix(radial.y, radial.z, port), radial.x)
+        const energy = clamp(strength.mul(brightness), 0, 2)
+        const r1 = float(1).sub(facing).max(0)
+        const rim = r1.mul(r1.sqrt()), wake = oneMinusAlong.pow(1.3)
+        const accelAlong = along.add(.03).pow(.52)
+        const streak0 = sin(accelAlong.mul(44).sub(time.mul(26)).add(angle.mul(5))).mul(.5).add(.5)
+        const streak2 = streak0.mul(streak0)
+        const streak = streak2.mul(streak2)
+        const cells = vec2(angle.mul(7 / (Math.PI * 2)), accelAlong.mul(full).mul(8.5).sub(time.mul(6.5)))
+        const cell = floor(cells), inCell = fract(cells).sub(.5)
+        const seed = cell.x.mul(12.9898).add(cell.y.mul(78.233)).add(portSeed.mul(37.7)).add(side.mul(5.3)).add(sheath.mul(2.1))
+        const b1 = fract(sin(seed).mul(43758.5453)), b2 = fract(sin(seed.add(1.7)).mul(24634.6345)), b3 = fract(sin(seed.add(3.1)).mul(12345.678))
+        const present = b1.greaterThan(float(1).sub(under.y.mul(.45))).select(1, 0)
+        const size = b2.mul(.16).add(.14)
+        const offset = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).length()
+        const bubble = float(1).sub(smoothstep(size.mul(.72), size, offset)).sub(float(1).sub(smoothstep(size.mul(.3), size.mul(.7), offset)).mul(.75)).max(0)
+          .mul(present).mul(smoothstep(.02, .12, along)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1))
+        const ring = float(1).sub(smoothstep(0, .07, along)).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4))
+        const waterAlpha: N = clamp(rim.mul(.3).add(streak.mul(.12)).add(.04).mul(wake).mul(energy.min(1.2)).add(bubble.mul(.55)).add(ring.mul(.3)), 0, .7)
+          .mul(mix(float(1), float(.6), sheath))
+        const waterLight: N = vec3(.8, .93, 1).mul(rim.mul(.22).add(streak.mul(.12)).mul(wake).mul(energy).add(bubble.mul(.9)))
+          .add(vec3(core).mul(ring.mul(1.4).add(wake.mul(energy).mul(.06))))
+        const waterColour: N = vec3(.62, .8, .88).mul(waterAlpha.mul(.35)).add(waterLight.mul(hotExpV))
+        waterOut.assign(vec4(waterColour, waterAlpha))
+      })
+      out.assign(mix(airOut, waterOut, s).mul(hw))
+    })
+    return out
+  })(w, rearView)
+  material.blending = THREE.CustomBlending
+  material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
+  material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
+  material.colorNode = shaded.xyz
+  material.opacityNode = shaded.w
   return (shared[half] = material)
 }
 
@@ -451,6 +551,8 @@ export class JetPlume implements ThrusterOutletSource {
   private readonly push = new THREE.Vector4()
   /** The port bands' bobbing (ThrusterLook.bob): rate, spread, amount, seed. */
   private readonly bob = new THREE.Vector4()
+  /** The rear-view glow (ThrusterLook.rearGlow), then one over the first rear nozzle's radius across and up. */
+  private readonly rearView = new THREE.Vector4()
   /** Rear and port cone width (with throttle), nacelle size, nacelle vectoring range. */
   private readonly widths = new THREE.Vector4(1, 1, 1, 1)
   /** How far under water each rear nozzle (left, main, right) and each of the first four ports is. */
@@ -485,10 +587,12 @@ export class JetPlume implements ThrusterOutletSource {
     this.beyond = new THREE.Mesh(geometry, plumeMaterial('far'))
     for (const mesh of [this.mesh, this.beyond]) Object.assign(mesh.userData, {
       plume: this.state, plumeColor: this.colour, plumeVector: this.vector, thrusterLook: this.look, thrusterShape: this.shape,
-      thrusterPorts: this.ports, thrusterPortFade: this.portFade, thrusterBob: this.bob, thrusterPush: this.push,
+      thrusterPorts: this.ports, thrusterPortFade: this.portFade, thrusterBob: this.bob, thrusterRear: this.rearView, thrusterPush: this.push,
       thrusterWidth: this.widths, thrusterSubRear: this.subRear, thrusterSubPort: this.subPort, thrusterUnder: this.under,
     })
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2, 24)
+    const first = fittings.nozzles[0]
+    if (first) { this.rearView.y = 1 / first.r; this.rearView.z = 1 / (first.ry ?? first.r) }
     this.setLook()
   }
 
@@ -514,6 +618,7 @@ export class JetPlume implements ThrusterOutletSource {
     this.portFade.set(look.portFade ?? 1.2, look.dayContrast ?? thrusterDayContrast.value, saturation, look.portPulse ?? 0)
     if (look.bob) this.bob.set(look.bob.rate, look.bob.spread, look.bob.amount, look.bob.seed)
     else this.bob.set(0, 0, 0, 0)
+    this.rearView.x = Math.max(0, look.rearGlow ?? 0)
     this.under.set(thrusterUnderwaterLength.value, thrusterUnderwaterBubbles.value, thrusterUnderwaterGlow.value, thrusterOpacity.value)
   }
 

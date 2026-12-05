@@ -132,11 +132,14 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
       for (const s of f.scare) {
         If(s.w.greaterThan(0.001), () => {
           const d = at.sub(vec2(s.x, s.y))
-          const len = d.length()
           const radius = s.z.mul(radiusScale)
-          const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm)
-          push.addAssign(d.div(len.max(0.2)).mul(w).mul(s.z).mul(SCARE_PUSH))
-          fear.assign(fear.max(w))
+          const d2 = d.dot(d)
+          If(d2.lessThan(radius.mul(radius)), () => {
+            const len = d2.sqrt()
+            const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm)
+            push.addAssign(d.div(len.max(0.2)).mul(w).mul(s.z).mul(SCARE_PUSH))
+            If(w.greaterThan(fear), () => { fear.assign(w) })
+          })
         })
       }
       at = at.add(push)
@@ -152,14 +155,18 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
       const h1 = fract(turn.mul(1.37)), h2 = fract(turn.mul(7.13)), h3 = fract(turn.mul(3.71)), h4 = fract(turn.mul(11.9))
       const t = time
       const emerge = smoothstep(h4.mul(0.5), h4.mul(0.5).add(0.5), f.night)
-      const dist = centre.sub(cameraPosition).length()
+      const relCam = centre.sub(cameraPosition)
+      const distSq: Node = relCam.dot(relCam)
       const drawnReach = reachScale.mul(reach)
-      const goneAt = h1.mul(0.45).add(0.5).mul(drawnReach)
-      const inReach = float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))
-      const flying = float(1).sub(smoothstep(f.out, f.out.add(0.06), fract(turn.mul(5.39))))
-      const shown = emerge.mul(inReach).mul(flying)
-      If(shown.greaterThan(0.001), () => {
-        const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
+      const goneAt: Node = h1.mul(0.45).add(0.5).mul(drawnReach)
+      // Skip sqrt, smoothstep, and firefly blink trig for fireflies beyond their fade radius.
+      If(distSq.lessThan(goneAt.mul(goneAt)), () => {
+        const dist = distSq.sqrt()
+        const inReach = float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))
+        const flying = float(1).sub(smoothstep(f.out, f.out.add(0.06), fract(turn.mul(5.39))))
+        const shown = emerge.mul(inReach).mul(flying)
+        If(shown.greaterThan(0.001), () => {
+          const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
         const fear = flyState.w
         const region = sin(origin.x.mul(0.045).add(origin.z.mul(0.021))).add(cos(origin.z.mul(0.038).sub(origin.x.mul(0.017))))
         const swell = sin(t.mul(0.16).add(region.mul(1.3))).mul(0.5).add(0.5)
@@ -174,6 +181,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
         const drawn: Node = (core as Node).max(dist.mul(0.0022))
         const spread = core.div(drawn)
         out.assign(vec2(drawn.mul(5).mul(shown.mul(50).min(1)), (light as Node).mul(shown).mul(spread.mul(spread).max(spread.mul(0.3)))))
+        })
       })
     })
     return out
@@ -182,13 +190,25 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   material.positionNode = centre
   // The quad is five cores wide: the core, and a faint halo round it.
   material.scaleNode = vec2(flyLook.x, flyLook.x)
+  const flyGain: Node = f.glow.mul(f.brightness).mul(8)
   const lit: Node = varying(vec4(tint as Node, flyLook.y) as Node, 'vFirefly')
-  const r = uv().sub(0.5).length().mul(2)
-  const body = smoothstep(0.24, 0.05, r)
-  const h = float(1).sub(r).max(0)
-  const halo = h.mul(h).mul(h).mul(0.22)
-  material.colorNode = mix(lit.xyz, vec3(1, 1, 1), body.mul(0.35)).mul(f.glow).mul(f.brightness).mul(8)
-  material.opacityNode = body.add(halo).mul(lit.w)
+  const vGain: Node = flyGain.toVarying('vFireflyGain')
+  // Guard radial sqrt/smoothstep behind r2 < 1.0 (skips 21.5% outer quad corners).
+  const pUv = uv().mul(2).sub(1)
+  const shape = Fn(() => {
+    const out = vec2(0, 0).toVar() // (body, body + halo)
+    const r2 = pUv.dot(pUv)
+    If(r2.lessThan(1.0), () => {
+      const r = r2.sqrt()
+      const body = smoothstep(0.24, 0.05, r)
+      const h = float(1).sub(r)
+      const halo = h.mul(h).mul(h).mul(0.22)
+      out.assign(vec2(body, body.add(halo)))
+    })
+    return out
+  })()
+  material.colorNode = mix(lit.xyz, vec3(1, 1, 1), shape.x.mul(0.35)).mul(vGain)
+  material.opacityNode = shape.y.mul(lit.w)
   material.name = 'fireflies'
   applyCurve(material)
   return material

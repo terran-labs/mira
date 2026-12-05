@@ -43,15 +43,16 @@ const SHAPE = {
 const RING_DEPTH = 1.2
 
 /** True where (x, z) is within `margin` metres of a cavern's cavity in plan. Scenery keeps out. */
+const nearCavernLocal = { s: 0, t: 0 }
+
 export function nearCavern(data: TerrainData, x: number, z: number, margin: number): boolean {
   const caverns = data.caverns
   if (!caverns || caverns.length === 0) return false
-  const local = { s: 0, t: 0 }
   for (const c of caverns) {
     const dx = wrapDelta(x, c.centreX, data.size), dz = wrapDelta(z, c.centreZ, data.size)
     if (dx * dx + dz * dz > (c.clearRadius + margin) * (c.clearRadius + margin)) continue
-    toLocal(c, c.centreX - dx, c.centreZ - dz, local)
-    if (planDistance(c, local.s, local.t) < margin) return true
+    toLocal(c, c.centreX - dx, c.centreZ - dz, nearCavernLocal)
+    if (planDistance(c, nearCavernLocal.s, nearCavernLocal.t) < margin) return true
   }
   return false
 }

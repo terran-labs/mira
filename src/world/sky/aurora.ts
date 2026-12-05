@@ -123,21 +123,19 @@ type N = any
 export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, noise: (p: N) => N, moonDir: N): N {
   return Fn(() => {
     const t = u.clock as N
-    // Elevation in the display's own terms, and the sky's plane at its height.
+    // Elevation in the display's own terms. Defer plane projection and poleSide inside active branches.
     const y = direction.y.div(u.height as N).toVar() as N
     const flat = normalize(direction.xz.add(vec2(1e-5, 0))) as N
     const pole = u.pole as N
     // 1 looking at the pole, -1 away; and how far round from it, -1..1.
     const toward = dot(flat, pole).toVar() as N
-    const round = flat.x.mul(pole.y).sub(flat.y.mul(pole.x)).toVar() as N
-    const poleSide = smoothstep(-0.55, 0.75, toward).mul(0.88).add(0.12)
     const offset = vec2((u.seed as N).mul(37.0), (u.seed as N).mul(-23.0))
-    const p = direction.xz.div(y.add(0.2)).add(offset).toVar() as N
     const light = vec3(0.0).toVar() as N
 
     If((u.style as N).lessThan(1.5), () => {
       // 1. A low arc. Skip 5 gradient noises and 2 exp() across the anti-pole hemisphere (reach == 0).
       If(toward.greaterThan(0.05), () => {
+        const round = flat.x.mul(pole.y).sub(flat.y.mul(pole.x)).toVar() as N
         const swell = noise(vec2(round.mul(3.4).add(offset.x), t.mul(0.03))).mul(0.05)
         const sag = noise(vec2(round.mul(7.3).add(offset.y), t.mul(0.05))).mul(0.02)
         const centre = float(0.3).add(swell).add(sag).sub(round.mul(round).mul(0.34))
@@ -156,11 +154,13 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
     }).ElseIf((u.style as N).lessThan(2.5), () => {
       // 2. Tall curtains. hem = 0.12 + w1 * 0.04 >= 0.08, so rise == 0 below y = 0.08.
       If(y.greaterThan(0.08), () => {
+        const p = direction.xz.div(y.add(0.2)).add(offset)
         const q = p.mul(0.9)
         const w1 = noise(q.mul(0.7).add(vec2(t.mul(0.021), t.mul(-0.013)))).toVar() as N
         const hem = float(0.12).add(w1.mul(0.04)).toVar() as N
         const rise = smoothstep(hem, hem.add(0.07), y).toVar() as N
         If(rise.greaterThan(0.001), () => {
+          const poleSide = smoothstep(-0.55, 0.75, toward).mul(0.88).add(0.12)
           const w2 = noise(q.mul(1.9).add(vec2(t.mul(-0.017), t.mul(0.024)))).toVar() as N
           const fold = q.x.mul(1.1).add(q.y.mul(0.75)).add(w1.mul(2.1)).add(w2.mul(0.5)).toVar() as N
           const fold2 = q.x.mul(-0.7).add(q.y.mul(1.2)).add(w2.mul(1.7)).sub(t.mul(0.03))
@@ -179,6 +179,8 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
       // 3. A diffuse glow: gas turning over on itself, with no edge anywhere.
       const veil = smoothstep(0.03, 0.22, y).mul(float(1.0).sub(smoothstep(0.35, 0.95, y))).toVar() as N
       If(veil.greaterThan(0.001), () => {
+        const poleSide = smoothstep(-0.55, 0.75, toward).mul(0.88).add(0.12)
+        const p = direction.xz.div(y.add(0.2)).add(offset)
         const q = p.mul(0.45)
         const warp = vec2(noise(q.add(vec2(t.mul(0.012), 0.0))), noise(q.add(vec2(5.2, t.mul(-0.01)))))
         const g1 = noise(q.mul(1.3).add(warp.mul(1.6)).add(vec2(0.0, t.mul(0.015))))

@@ -43,15 +43,16 @@ export function createCaveRock(look: TerrainMaterial): CaveRock {
   // skip the unused terrain noise graph, and skip lava glow sin() on non-volcanic caves.
   material.colorNode = Fn(() => {
     const ins = inside.toVar()
-    const col = vec3(0).toVar()
+    const groundCol = vec3(0).toVar()
+    const rockCol = vec3(0).toVar()
     If(ins.lessThan(0.999), () => {
-      col.assign(look.groundColour(p, normalGeometry.y, volcanic))
+      groundCol.assign(look.groundColour(p, normalGeometry.y, volcanic))
     })
     If(ins.greaterThan(0.001), () => {
-      const rockCol = look.groundColour(p, normalGeometry.y, volcanic.max(0.55), true).mul(mix(vec3(1), stone.gain, ins))
-      col.assign(ins.greaterThanEqual(0.999).select(rockCol, mix(col, rockCol, ins)))
+      rockCol.assign(look.groundColour(p, normalGeometry.y, volcanic.max(0.55), true).mul(mix(vec3(1), stone.gain, ins)))
     })
-    return col.mul(light)
+    const blended = ins.greaterThanEqual(0.999).select(rockCol, ins.lessThanEqual(0.001).select(groundCol, mix(groundCol, rockCol, ins)))
+    return blended.mul(light)
   })()
   material.roughnessNode = Fn(() => {
     const out = float(0.92).toVar()

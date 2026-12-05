@@ -283,9 +283,10 @@ export class TAAUNode extends Node {
         for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
           const t: N = ivec2(clamp(basePos.add(vec2(dx, dy)), vec2(0, 0), lowMax))
           const d: N = this.depthNode.load(t).r
-          const closer = d.lessThan(bestDepth)
-          bestDepth.assign(closer.select(d, bestDepth))
-          bestTexel.assign(closer.select(t, bestTexel))
+          If(d.lessThan(bestDepth), () => {
+            bestDepth.assign(d)
+            bestTexel.assign(t)
+          })
         }
         const vel = this.velocityNode.load(bestTexel).xy.mul(vec2(0.5, -0.5))
         historyUv = uvNode.sub(vel)
@@ -301,7 +302,10 @@ export class TAAUNode extends Node {
       const validUv = historyUv.x.greaterThanEqual(0).and(historyUv.x.lessThanEqual(1))
         .and(historyUv.y.greaterThanEqual(0)).and(historyUv.y.lessThanEqual(1))
 
-      const currentRgb = max(this.beautyNode.sample(uvNode).level(float(0)).rgb, vec3(0))
+      const currentRgb = max(
+        (this.renderScale < 0.999 ? this.beautyNode.sample(uvNode).level(float(0)).rgb : this.beautyNode.load(baseTexel).rgb),
+        vec3(0),
+      )
       const blended = currentRgb.toVar()
       const useHistory = this._hasHistory.greaterThan(0.5).and(validUv)
       // Skip 4-tap neighborhood loads and 5-tap Catmull-Rom history fetches on frame 0 and disoccluded edges.
@@ -316,25 +320,37 @@ export class TAAUNode extends Node {
           m1.addAssign(nYcc)
           m2.addAssign(nYcc.mul(nYcc))
         }
-        const mean = m1.div(5.0)
-        const sigma = max(m2.div(5.0).sub(mean.mul(mean)), vec3(0)).sqrt()
+        const mean = m1.mul(0.2)
+        const sigma = max(m2.mul(0.2).sub(mean.mul(mean)), vec3(0)).sqrt()
 
         const speedPx = vel.mul(this._outputSize).length()
-        const motion = clamp(speedPx.div(64.0), 0.0, 1.0)
+        const motion = clamp(speedPx.mul(1 / 64), 0.0, 1.0)
         const gamma = mix(1.25, 0.75, motion)
         const minYcc = mean.sub(sigma.mul(gamma))
         const maxYcc = mean.add(sigma.mul(gamma))
 
-        const clampedHistUv = clamp(historyUv, vec2(0), vec2(1))
-        const histRgb = this.renderScale < 0.999
-          ? sampleHistoryCatmullRom(clampedHistUv)
-          : max(this._historyTexNode.sample(clampedHistUv).level(float(0)).rgb, vec3(0))
+        // validUv guarantees historyUv is already within [0, 1].
+        // When the 5-tap neighborhood is flat (sky, clouds, smooth road/water), a single bilinear
+        // history tap matches 5-tap Catmull-Rom within the variance clamp while cutting 4 full-res fetches.
+        let histRgb: N
+        if (this.renderScale < 0.999) {
+          const hOut = vec3(0).toVar()
+          const flatSigma = sigma.x.add(sigma.y).add(sigma.z)
+          If(flatSigma.greaterThan(0.003), () => {
+            hOut.assign(sampleHistoryCatmullRom(historyUv))
+          }).Else(() => {
+            hOut.assign(max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0)))
+          })
+          histRgb = hOut
+        } else {
+          histRgb = max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0))
+        }
         const histYcc = clamp(rgbToYCoCg(histRgb), minYcc, maxYcc)
         const clampedHistRgb = yCoCgToRgb(histYcc)
 
         // Luminance-weighted anti-flicker blend using already-computed YCoCg luma (avoids 2 extra dot products).
         const alpha = mix(float(0.08), float(0.28), motion)
-        const wCur = alpha.div(max(curYcc.x, float(0)).add(1.0))
+        const wCur = alpha.div(curYcc.x.add(1.0))
         const wHist = float(1.0).sub(alpha).div(max(histYcc.x, float(0)).add(1.0))
         blended.assign(currentRgb.mul(wCur).add(clampedHistRgb.mul(wHist)).div(max(wCur.add(wHist), float(1e-5))))
       })

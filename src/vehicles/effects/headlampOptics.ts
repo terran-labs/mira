@@ -213,11 +213,18 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
   m.name = 'headlamp-optics'
   const lens = attribute('lampPart', 'float') as N
   const q = attribute('lampQuat', 'vec4') as N
-  const aim = normalize(attribute('lampAim', 'vec3')) as N
+  // lampAim is per-instance constant: hoist aim and its orthonormal basis (u, v) to vertex varyings
+  // so both lensRay and lensShade skip normalize(cross(up, aim)) and cross(aim, u) per fragment.
+  const aimRaw = normalize(attribute('lampAim', 'vec3')) as N
+  const uRaw = normalize(cross(vec3(0, 1, 0), aimRaw)) as N
+  const vRaw = cross(aimRaw, uRaw) as N
+  const aim = aimRaw.toVarying('vLampAim') as N
+  const uBasis = uRaw.toVarying('vLampU') as N
+  const vBasis = vRaw.toVarying('vLampV') as N
   const light = attribute('lampLight', 'vec4') as N
   const vHotLight = light.xyz.mul(hotExposureNode()).toVarying('vHeadlampLight')
   const P = positionGeometry as N
-  // Guard all interior lens optics (refract, atan, 3x sin, exp, 4x normalize) behind lens > 0.5
+  // Guard all interior lens optics (refract, atan, 3x sin, exp, normalize) behind lens > 0.5
   // so chrome bezels and jet pods (~65% of surface area) pay zero optical shader cost.
   const lensRay = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar() as N
@@ -227,8 +234,7 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
       const inward = refract(view.negate(), glass, float(1 / 1.45)) as N
       const back = aim.negate() as N
       const hit = P.add(inward.mul(float(DEPTH).sub(dot(P, back)).div(max(dot(inward, back), float(.3))))) as N
-      const u = normalize(cross(vec3(0, 1, 0), aim)) as N, v = cross(aim, u) as N
-      const qx = dot(hit, u) as N, qy = dot(hit, v) as N
+      const qx = dot(hit, uBasis) as N, qy = dot(hit, vBasis) as N
       const r = length(vec2(qx, qy)) as N
       out.assign(vec4(qx, qy, r, max(dot(view, aim), float(0))))
     })
@@ -241,14 +247,13 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
     const out = vec4(normalView, float(0)).toVar() as N
     If(lens.greaterThan(0.5), () => {
       const qx = lensRay.x as N, qy = lensRay.y as N
-      const u = normalize(cross(vec3(0, 1, 0), aim)) as N, v = cross(aim, u) as N
-      const radial = u.mul(qx).add(v.mul(qy)).div(max(r, float(1e-4))) as N
+      const radial = uBasis.mul(qx).add(vBasis.mul(qy)).div(max(r, float(1e-4))) as N
       const tangent = cross(aim, radial) as N
       const flute = sin(atan(qy, qx).mul(FLUTES)) as N
       const bowlNormal = normalize(aim.sub(radial.mul(r.mul(.85)))
         .add(tangent.mul(flute.mul(.55).mul(sparkle)))
         .add(radial.mul(sin(r.mul(52)).mul(.1).mul(sparkle)))) as N
-      const coreNormal = normalize(aim.add(radial.mul(r.div(CORE).mul(.9))).add(radial.mul(sin(r.mul(90)).mul(.1)))) as N
+      const coreNormal = normalize(aim.add(radial.mul(r.mul(1 / CORE * .9))).add(radial.mul(sin(r.mul(90)).mul(.1)))) as N
       const rest = max(float(1).sub(inBowl).sub(inCore), float(0)) as N
       const inner = normalize(bowlNormal.mul(inBowl).add(coreNormal.mul(inCore)).add(aim.mul(rest))) as N
       const innerView = normalize(cameraViewMatrix.mul(vec4(turn(inner, q), 0)).xyz) as N
@@ -258,7 +263,7 @@ export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
       const s2 = s1.mul(s1) as N
       const s4 = s2.mul(s2) as N
       const spark = s4.mul(s4) as N
-      const rCore = r.div(.24) as N
+      const rCore = r.mul(1 / .24) as N
       const core = exp(rCore.mul(rCore).negate()).mul(9) as N
       const lit = core.add(inBowl.mul(float(.25).add(spark.mul(1.6)))).mul(mix(float(.3), float(1), onAxis)) as N
       out.assign(vec4(innerView, lit))
@@ -300,8 +305,16 @@ export function headlampGlareMaterial(half: 'near' | 'far'): T.MeshBasicNodeMate
     If(r2.lessThan(1).and(vSide.greaterThan(0.001)), () => {
       const core = exp(r2.mul(-60)) as N
       const halo = exp(r2.mul(-7)).mul(.16) as N
-      const streak = exp(p.y.mul(p.y).mul(-1400)).mul(exp(abs(p.x).mul(-4.5))).mul(.3)
-        .add(exp(p.x.mul(p.x).mul(-1400)).mul(exp(abs(p.y).mul(-7))).mul(.1)) as N
+      // Combine streak exp products into single exp() calls and guard to hairline bands (exp(-14) < 1e-6).
+      const streak = float(0).toVar() as N
+      const py2 = p.y.mul(p.y) as N
+      If(py2.lessThan(0.01), () => {
+        streak.addAssign(exp(py2.mul(-1400).sub(abs(p.x).mul(4.5))).mul(.3))
+      })
+      const px2 = p.x.mul(p.x) as N
+      If(px2.lessThan(0.01), () => {
+        streak.addAssign(exp(px2.mul(-1400).sub(abs(p.y).mul(7))).mul(.1))
+      })
       const edge = float(1).sub(smoothstep(.5, 1, r2.sqrt())) as N
       // Where it meets the world behind it (cones.ts): soft where the depth copy is allowed.
       const soft = float(1).toVar()

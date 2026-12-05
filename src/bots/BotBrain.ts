@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three/webgpu'
 import type { Game, System } from '../core/Game'
-import { emptyInput, type InputState } from '../core/Input'
+import type { InputState } from '../core/Input'
 import { GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import type { Vehicle } from '../vehicles/Vehicle'
 import { zorbSpeed } from '../vehicles/zorb'
@@ -171,6 +171,8 @@ export class BotBrain implements System {
   private readonly zorbNormal = new Vector3()
   private readonly rayDelta = new Vector3()
   private readonly passNormal = new Vector3()
+  private readonly aimScratch = { x: 0, z: 0 }
+  private readonly isStandable = (x: number, z: number) => this.standable(x, z)
   private zorbUntil = 0
   private zorbCooldownUntil = 0
   private zorbCheckAt = 0
@@ -541,7 +543,8 @@ export class BotBrain implements System {
     // Do not even clear input: network playback owns this state.
     if (this.remote) return
     const input = this.vehicle.input
-    Object.assign(input, emptyInput())
+    input.x = 0; input.y = 0; input.z = 0; input.w = 0
+    input.brakes = false; input.special = false; input.fire = false; input.zorb = false
     this.clock += dt
     this.targetTime += dt; this.fireTime += dt
     // VehicleBot.js:11 refreshes enemies every two seconds; invalid targets refresh immediately.
@@ -616,14 +619,16 @@ export class BotBrain implements System {
         const candidates = this.targets.length ? this.targets : [this.localPlayer]
         for (const cand of candidates) {
           if (cand === this.vehicle || cand.botDriven || cand.kind !== 'jet' || !cand.body.isValid()) continue
-          const tp = cand.body.translation(), tv = cand.body.linvel()
+          const tv = cand.body.linvel()
           const tSpeed = Math.hypot(tv.x, tv.z)
-          const ground = Math.max(this.terrain.heightAt(tp.x, tp.z), this.terrain.liquidHeightAt?.(tp.x, tp.z) ?? -Infinity)
-          const agl = tp.y - ground
           const winged = (cand as { wingsOpen?: boolean }).wingsOpen === true || tSpeed > 24
-          if (!winged || agl <= 10 || tSpeed <= 20) continue
+          if (!winged || tSpeed <= 20) continue
+          const tp = cand.body.translation()
           const d = wrap ? wrapDistance(here.x, here.z, tp.x, tp.z, wrap) : Math.hypot(tp.x - here.x, tp.z - here.z)
-          if (d <= bestDist) { bestDist = d; flyLeader = cand }
+          if (d > bestDist) continue
+          const ground = Math.max(this.terrain.heightAt(tp.x, tp.z), this.terrain.liquidHeightAt?.(tp.x, tp.z) ?? -Infinity)
+          if (tp.y - ground <= 10) continue
+          bestDist = d; flyLeader = cand
         }
         if (flyLeader) {
           let slot = 0
@@ -660,7 +665,7 @@ export class BotBrain implements System {
     const ducking = this.mind !== null && this.playful && !this.hunting && !this.raceGoal && p.canDrive.value
     if (ducking) this.duck.follow(this.target)
     this.duck.active = ducking
-    const step = ducking ? this.duck.step(dt, here, there, p.playfulness.value, (x, z) => this.standable(x, z)) : null
+    const step = ducking ? this.duck.step(dt, here, there, p.playfulness.value, this.isStandable) : null
     // On a road the duckling steers as the pursuit does: the road waypoints are tuned for
     // switchbacks and banks. The duck then only sets its speed, which is what keeps the line.
     // Off road it heads for its place on the leader's track (the pursuit would aim ahead of
@@ -743,8 +748,12 @@ export class BotBrain implements System {
     // Repel nearby allies, never the selected target. This prevents a single-file pileup.
     for (const peer of this.peers) {
       if (peer === this.vehicle || peer === this.target || !peer.body.isValid()) continue
-      const pos = this.imageOf(peer.body.translation(), here, this.peerImage), px = here.x - pos.x, pz = here.z - pos.z, separation = Math.hypot(px, pz)
-      if (separation > 0.1 && separation < 7) { aimX += px / separation * (7 - separation) * (waypoint ? 0.25 : 2); aimZ += pz / separation * (7 - separation) * (waypoint ? 0.25 : 2) }
+      const pos = this.imageOf(peer.body.translation(), here, this.peerImage), px = here.x - pos.x, pz = here.z - pos.z
+      const sepSq = px * px + pz * pz
+      if (sepSq > 0.01 && sepSq < 49) {
+        const separation = Math.sqrt(sepSq), push = (7 - separation) * (waypoint ? 0.25 : 2) / separation
+        aimX += px * push; aimZ += pz * push
+      }
     }
     // On a road, queue behind traffic instead of steering around it toward the edge.
     // Include the pursued player: catching a slow leader is not permission to ram on a bend.
@@ -790,7 +799,8 @@ export class BotBrain implements System {
       trafficLimit = Math.min(trafficLimit, Math.max(0, allowed))
     }
     if (step) trafficLimit = Math.min(trafficLimit, step.limit)
-    const error = steeringError(this.forward, { x: aimX - here.x, z: aimZ - here.z })
+    this.aimScratch.x = aimX - here.x; this.aimScratch.z = aimZ - here.z
+    const error = steeringError(this.forward, this.aimScratch)
     // VhiclBot.cs:35-55 and VehicleBot.js:79-91: wrap yaw, divide by 20 degrees,
     // 2 degree dead zone, full steering within 15 metres, 0.6 clamp farther away.
     const rotation = error / (20 * Math.PI / 180)

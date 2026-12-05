@@ -91,7 +91,7 @@ export class PesterCloud {
     const a = role.x, b = role.y, kind = role.z, lag = role.w
     const isCore = kind.lessThan(0.5)
     // Each Pester breathes on its own slow clock.
-    const orb = floor(float(instanceIndex).div(STRIDE))
+    const orb = floor(float(instanceIndex).mul(1 / STRIDE))
     const breathe = sin(t.mul(0.9).add(orb.mul(1.7))).mul(0.12).add(1)
     // A mote wanders on three slow sine paths of its own inside the cloud.
     const wander = vec3(
@@ -134,9 +134,13 @@ export class PesterCloud {
         name: half === 'far' ? 'gear pester light beyond water' : 'gear pester light',
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       })
-      // Evaluate waterHalfWeight, wander/breathe/twinkle, and bright colour once per vertex,
+      // Evaluate waterHalfWeight only on live instances (skipping 10 wave sines on disabled mote slots),
       // collapsing wrong-half quads to zero size to halve Pester fragment fill on water worlds.
-      const hw: N = waterHalfWeight(lightPos, half)
+      const hw: N = Fn(() => {
+        const out = float(0).toVar()
+        If(live.greaterThan(0.5), () => { out.assign(waterHalfWeight(lightPos, half)) })
+        return out
+      })()
       const vCol: N = this.color.mul(bright).mul(hotExposureNode()).toVarying(half === 'far' ? 'vPesterFarCol' : 'vPesterNearCol')
       const vInfo: N = vec3(coreFlag as N, moteWeight as N, fade.mul(hw) as N).toVarying(half === 'far' ? 'vPesterFarInfo' : 'vPesterNearInfo')
       m.positionNode = lightPos
@@ -162,7 +166,11 @@ export class PesterCloud {
         name: half === 'far' ? 'gear pester haze beyond water' : 'gear pester haze',
         transparent: true, depthWrite: false,
       })
-      const hw: N = waterHalfWeight(hazeCentre.xyz, half)
+      const hw: N = Fn(() => {
+        const out = float(0).toVar()
+        If(hazeCentre.w.greaterThan(0), () => { out.assign(waterHalfWeight(hazeCentre.xyz, half)) })
+        return out
+      })()
       const vHazeCol: N = this.color.mul(0.45).toVarying(half === 'far' ? 'vPesterHazeFarCol' : 'vPesterHazeNearCol')
       const vAlpha: N = float(0.6).mul(float(1).sub(hazeMotion.w)).mul(hw).toVarying(half === 'far' ? 'vPesterHazeFar' : 'vPesterHazeNear')
       m.positionNode = hazeCentre.xyz
@@ -245,11 +253,11 @@ export class PesterCloud {
     }
     ;(this.hazeCentre.array as Float32Array).set(this.centre.subarray(0, drawn * 4))
     ;(this.hazeMotion.array as Float32Array).set(this.motion.subarray(0, drawn * 4))
-    for (const [attr, n] of [[this.lightCentre, drawn * STRIDE * 4], [this.lightMotion, drawn * STRIDE * 4], [this.hazeCentre, drawn * 4], [this.hazeMotion, drawn * 4]] as const) {
-      attr.clearUpdateRanges()
-      attr.addUpdateRange(0, n)
-      attr.needsUpdate = true
-    }
+    const lightN = drawn * STRIDE * 4, hazeN = drawn * 4
+    this.lightCentre.clearUpdateRanges(); this.lightCentre.addUpdateRange(0, lightN); this.lightCentre.needsUpdate = true
+    this.lightMotion.clearUpdateRanges(); this.lightMotion.addUpdateRange(0, lightN); this.lightMotion.needsUpdate = true
+    this.hazeCentre.clearUpdateRanges(); this.hazeCentre.addUpdateRange(0, hazeN); this.hazeCentre.needsUpdate = true
+    this.hazeMotion.clearUpdateRanges(); this.hazeMotion.addUpdateRange(0, hazeN); this.hazeMotion.needsUpdate = true
   }
 
   dispose(): void {

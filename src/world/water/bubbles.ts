@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { attribute, float, smoothstep, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { graphicsLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
 
@@ -94,9 +94,9 @@ export class BubbleField {
       p.x+=Math.cos(w)*dt*p.drift*3;p.z+=Math.sin(w)*dt*p.drift*3
       const ex=p.x-eye.x,ey=p.y-eye.y,ez=p.z-eye.z
       if(p.age>=p.life||ex*ex+ey*ey+ez*ez>144){this.pool.push(p);continue}
-      // Refresh wave surface every step within 2.5 m of the surface (or when dt === 0),
-      // and stagger deep-bubble refreshes 1-in-4 frames to cut CPU wave/Perlin lookups by ~75%.
-      const needSurface=p.top===undefined||dt===0||p.y+p.radius>=p.top-2.5||((stepIdx+i)&3)===0
+      // Refresh wave surface every step within 3.5 m of the surface (or when dt === 0),
+      // and stagger deep-bubble refreshes 1-in-16 frames to cut CPU wave/Perlin lookups by ~94%.
+      const needSurface=p.top===undefined||dt===0||p.y+p.radius>=p.top-3.5||((stepIdx+i)&15)===0
       if(needSurface){
         if(water.liquidKindAt?.(p.x,p.z)!=='water'){this.pool.push(p);continue}
         const top=water.liquidHeightAt?.(p.x,p.z)??-Infinity
@@ -108,7 +108,7 @@ export class BubbleField {
     }
     particles.length=used
     // Ambient bubbles are sparse: most of the budget is for trails behind moving vehicles.
-    this.carry+=dt*capacity/12
+    this.carry+=dt*capacity*(1/12)
     while(this.carry>=1){
       this.carry--
       if(particles.length>=capacity)continue
@@ -146,15 +146,32 @@ export class UnderwaterBubbles {
     g.instanceCount=0
     // size, fade, glint. Glint is 1 at the surface and falls with depth: bubbles near the
     // top catch the light through the surface, deep ones are dim rims.
-    const look=attribute('bubbleLook','vec3'),p=uv().mul(2).sub(1),r=p.length()
-    const ring=smoothstep(.6,.86,r).mul(float(1).sub(smoothstep(.86,1,r)))
-    const highlight=float(1).sub(smoothstep(.02,.3,p.sub(vec2(-.3,.36)).length()))
+    // Guard both sqrt()s and smoothsteps behind r^2 < 1 to skip ~21.5% outer quad corners.
+    const look=attribute('bubbleLook','vec3'),p=uv().mul(2).sub(1),r2=p.dot(p)
     const glint=look.z
+    const shade=Fn(()=>{
+      const out=vec4(0,0,0,0).toVar()
+      const d2=r2.toVar()
+      If(d2.lessThan(1),()=>{
+        const r=d2.sqrt()
+        const ring=smoothstep(.6,.86,r).mul(float(1).sub(smoothstep(.86,1,r)))
+        const hlD=p.sub(vec2(-.3,.36))
+        const hlD2=hlD.dot(hlD).toVar()
+        const highlight=float(0).toVar()
+        If(hlD2.lessThan(0.09),()=>{
+          highlight.assign(float(1).sub(smoothstep(.02,.3,hlD2.sqrt())))
+        })
+        const rgb=vec3(.55,.78,.9).mul(glint.mul(.6).add(.4)).add(highlight.mul(glint.mul(.9).add(.15)))
+        const alpha=ring.mul(glint.mul(.35).add(.3)).add(highlight.mul(glint.mul(.5).add(.25))).mul(look.y)
+        out.assign(vec4(rgb,alpha))
+      })
+      return out
+    })()
     const material=new T.SpriteNodeMaterial({transparent:true,depthWrite:false})
     material.positionNode=attribute('bubblePosition','vec3')
     material.scaleNode=vec2(look.x,look.x)
-    material.colorNode=vec3(.55,.78,.9).mul(glint.mul(.6).add(.4)).add(highlight.mul(glint.mul(.9).add(.15)))
-    material.opacityNode=ring.mul(glint.mul(.35).add(.3)).add(highlight.mul(glint.mul(.5).add(.25))).mul(look.y)
+    material.colorNode=shade.xyz
+    material.opacityNode=shade.w
     this.mesh=new T.Mesh(g,material);this.mesh.name='underwater-bubbles';this.mesh.frustumCulled=false
     this.mesh.onBeforeRender=()=>{this.warmed=true}
     this.scene.add(this.mesh)
@@ -163,7 +180,7 @@ export class UnderwaterBubbles {
   /** Trail from a submerged vehicle: denser the faster it moves. */
   trail(x:number,y:number,z:number,speed:number,dt:number){
     const capacity=bubbleCapacity(graphicsLevel.value)
-    const rate=Math.min(1,speed/8)*capacity*.9
+    const rate=Math.min(1,speed*.125)*capacity*.9
     this.trailCarry+=rate*Math.max(0,Math.min(.1,dt))
     const n=Math.floor(this.trailCarry);this.trailCarry-=n
     if(n>0)this.field.emit(x,y,z,n,1.4,this.terrain,capacity)
@@ -195,9 +212,13 @@ export class UnderwaterBubbles {
     g.instanceCount=n
     if(n===0){if(this.warmed)this.mesh.visible=false;return}
     this.mesh.visible=true
+    const posArr=pos.array as Float32Array,lookArr=look.array as Float32Array
+    const particles=this.field.particles
     for(let i=0;i<n;i++){
-      const p=this.field.particles[i],surface=p.top??this.terrain.liquidHeightAt?.(p.x,p.z)??p.y,depth=Math.max(0,surface-p.y)
-      pos.setXYZ(i,p.x,p.y,p.z);look.setXYZ(i,p.radius*2,Math.min(1,p.age/.25,(p.life-p.age)/.4),Math.exp(-depth/1.5))
+      const p=particles[i],surface=p.top??this.terrain.liquidHeightAt?.(p.x,p.z)??p.y,depth=surface>p.y?surface-p.y:0
+      const o=i*3
+      posArr[o]=p.x;posArr[o+1]=p.y;posArr[o+2]=p.z
+      lookArr[o]=p.radius*2;lookArr[o+1]=Math.min(1,p.age*4,(p.life-p.age)*2.5);lookArr[o+2]=depth>14?0:Math.exp(-depth*(1/1.5))
     }
     pos.clearUpdateRanges();pos.addUpdateRange(0,n*3);pos.needsUpdate=true
     look.clearUpdateRanges();look.addUpdateRange(0,n*3);look.needsUpdate=true

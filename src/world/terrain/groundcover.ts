@@ -19,6 +19,12 @@
  *  - far away, plants thin out one by one and their colour sinks back toward the ground's,
  *    so no ring shows where they stop
  *  - glow is confined to hearts and tips, faint by day and stronger at night
+ *
+ * With the preview `terrain.vegBlend` on (issue #330, vegBlend.ts) the root is exactly the
+ * ground: its colour and roughness there with no shade on it, each vertex seated on the slope,
+ * the plant's colour eased in per pixel, shade just above the root in dense growth, a soft
+ * shade on the ground under a lone plant, and light through the tips. Off, the cover is drawn
+ * as shipped: the same shader takes either path by a uniform, so the switch builds nothing.
  */
 import { nearCavern } from './caves/cavernLayout'
 import * as THREE from 'three/webgpu'
@@ -38,7 +44,7 @@ import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, unit }
 import { lavaSurfaceAt } from './lava'
 import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
-import { phash2, pperlin } from './noise'
+import { hash2, phash2, pperlin } from './noise'
 import { distanceToPolyline } from './raster'
 import { archPierPositions } from './archLayout'
 import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
@@ -52,7 +58,11 @@ import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
 import { storminess } from '../weather/params'
 import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, type Footprint } from './swish'
 import { retire } from '../../core/retire'
-import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
+import { fireflyGlades, vegContactShade, wildflowers } from '../../../shared/previewParams'
+import {
+  PUDDLE_DEPTH, PUDDLE_REACH, type PuddleField, blendU, clumpShadeNode, puddleShadeNode, puddles, rootMixNode, seatDropNode,
+  syncVegBlend, usePlantLighting,
+} from './vegBlend'
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 export const groundCover = terrainGroundCover
@@ -134,10 +144,10 @@ export function roadsAreTracks(look: number): boolean {
 }
 
 /** Distance to the nearest road centreline at a wrapped world point, interpolated between grid points. */
-function roadDistAt(data: HeightSampler['data'], wx: number, wz: number): number {
-  const half = data.size / 2, n = data.resolution
-  const fx = Math.max(0, Math.min(n - 1.001, (wx + half) / data.cell))
-  const fz = Math.max(0, Math.min(n - 1.001, (wz + half) / data.cell))
+function roadDistAt(data: HeightSampler['data'], wx: number, wz: number, half = data.size * 0.5, invCell = 1 / data.cell, maxF = data.resolution - 1.001): number {
+  const n = data.resolution
+  const fx = Math.max(0, Math.min(maxF, (wx + half) * invCell))
+  const fz = Math.max(0, Math.min(maxF, (wz + half) * invCell))
   const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
   const r = data.roadDist, i = iz * n + ix
   const a = r[i] + (r[i + 1] - r[i]) * tx
@@ -147,6 +157,7 @@ function roadDistAt(data: HeightSampler['data'], wx: number, wz: number): number
 
 /** Plants count as near a river, pool or shore within this many metres of its edge. */
 const FLOW_REACH = 35
+const INV_FLOW_REACH = 1 / FLOW_REACH
 
 /** Grass clumps: one per cell of this size, its centre jittered inside the cell. Divides every tile size. */
 export const CLUMP = 3.2
@@ -435,7 +446,16 @@ class Layer {
   private drawnX = 0
   private drawnZ = 0
   /** Precomputed arch pier circles and noise periods so plantCell avoids per-cell setup. */
-  private readonly archPiers: { x: number; z: number; pr2: number }[] = []
+  private readonly archPiers: { x: number; z: number; pr2: number; r: number }[] = []
+  /** Treadmill-filtered clearance subsets updated only when (lowX, lowZ) shifts by a block. */
+  private nearLowX = Number.NaN
+  private nearLowZ = Number.NaN
+  private readonly nearSpawns: { x: number; z: number }[] = []
+  private nearMonument = false
+  private readonly nearArchs: { x: number; z: number; dirX: number; dirZ: number; radius: number }[] = []
+  private readonly nearCaves: { x: number; z: number; clearRadius: number }[] = []
+  private readonly nearPiers: { x: number; z: number; pr2: number }[] = []
+  private hasNearCavern = false
   private readonly forestOcc: SceneryOccupancy
   private readonly cells: number
   private readonly pc: number
@@ -447,6 +467,9 @@ class Layer {
   private readonly halfSize: number
   private readonly invCell: number
   private readonly maxIdx: number
+  private readonly maxRoadF: number
+  private readonly invBlockSpacing: number
+  private readonly halfN: number
   private readonly clumpPeriod: number
   private readonly clumpSeed: number
   private readonly usesClump: boolean
@@ -495,6 +518,9 @@ class Layer {
     this.halfSize = data.size * 0.5
     this.invCell = 1 / data.cell
     this.maxIdx = data.resolution - 1
+    this.maxRoadF = data.resolution - 1.001
+    this.invBlockSpacing = 1 / (spec.spacing * BLOCK)
+    this.halfN = spec.n * 0.5
     this.clumpPeriod = Math.round(data.size / CLUMP)
     this.clumpSeed = (data.seed * 7 + 5) | 0
     this.usesClump = !spec.motes
@@ -502,7 +528,7 @@ class Layer {
     if (data.arches && data.arches.length) {
       for (const a of data.arches) {
         const pr = a.pierRadius + 4, pr2 = pr * pr
-        for (const pier of archPierPositions(a)) this.archPiers.push({ x: pier.x, z: pier.z, pr2 })
+        for (const pier of archPierPositions(a)) this.archPiers.push({ x: pier.x, z: pier.z, pr2, r: pr })
       }
     }
   }
@@ -551,10 +577,10 @@ class Layer {
     sea: number,
     getRivers: () => ReturnType<typeof waterRiverLines> | undefined,
   ): boolean {
-    const { n, spacing } = this.spec
+    const { n } = this.spec
     const count = n * n
-    const lowX = Math.floor(camX / spacing / BLOCK) * BLOCK - n / 2
-    const lowZ = Math.floor(camZ / spacing / BLOCK) * BLOCK - n / 2
+    const lowX = Math.floor(camX * this.invBlockSpacing) * BLOCK - this.halfN
+    const lowZ = Math.floor(camZ * this.invBlockSpacing) * BLOCK - this.halfN
     if (!this.filled) {
       this.lowX = lowX
       this.lowZ = lowZ
@@ -592,6 +618,9 @@ class Layer {
     let sinceClock = 0
     const hasWork = this.fullLeft > 0 || this.qCount > 0
     const rivers = hasWork ? getRivers() : undefined
+    if (hasWork && (lowX !== this.nearLowX || lowZ !== this.nearLowZ)) {
+      this.refreshNearClearances(lowX, lowZ)
+    }
     while (this.fullLeft > 0) {
       const s = this.cursor
       this.cursor = s + 1 === count ? 0 : s + 1
@@ -767,6 +796,31 @@ class Layer {
     for (let b = 0; b < batches.length; b++) { batches[b].near.end(); batches[b].far?.end() }
   }
 
+  /**
+   * Draw the shade each plant near the map's centre leaves on the ground at its foot
+   * (vegBlend.ts). `cover` is the shading layer's coverage: where growth is dense the ground
+   * is already shaded as a whole, so a plant there leaves only a fifth of its own.
+   */
+  shadeGround(field: PuddleField, cover: Uint8Array): void {
+    const O = this.slotOrigin, P = this.slotParam, active = this.activeSlots
+    const cx = field.centreX, cz = field.centreZ, r2 = PUDDLE_REACH * PUDDLE_REACH
+    const invSpacing = 1 / SHADE_SPACING
+    const invRange = 1 / (255 * 0.7)
+    const floorOffset = 0.1 / 0.7
+    for (let idx = 0; idx < this.activeCount; idx++) {
+      const s = active[idx], o3 = s * 3, x = O[o3], z = O[o3 + 2]
+      const dx = x - cx, dz = z - cz
+      if (dx * dx + dz * dz > r2) continue
+      let ci = Math.floor(x * invSpacing) % SHADE_N
+      if (ci < 0) ci += SHADE_N
+      let cj = Math.floor(z * invSpacing) % SHADE_N
+      if (cj < 0) cj += SHADE_N
+      const raw = cover[cj * SHADE_N + ci] * invRange - floorOffset
+      const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
+      field.splat(x, z, P[s * 4 + 1], 1 - 0.8 * t * t * (3 - 2 * t))
+    }
+  }
+
   /** The main grass (it shades the ground), night life, or the flowers and other small plants. */
   get kind(): 'grass' | 'motes' | 'plants' { return this.cover ? 'grass' : this.spec.motes ? 'motes' : 'plants' }
 
@@ -781,6 +835,103 @@ class Layer {
   /** How many plants of each shape this layer draws now, full and far shapes together. */
   get drawnByShape(): number[] { return this.batches.map((b) => b.near.drawn + (b.far?.drawn ?? 0)) }
 
+  /** Filter planet-wide clearance lists once per treadmill block shift instead of per grass cell. */
+  private refreshNearClearances(lowX: number, lowZ: number): void {
+    this.nearLowX = lowX
+    this.nearLowZ = lowZ
+    const data = this.sampler.data
+    const worldSize = data.size
+    const halfWorld = this.halfSize
+    const { n, spacing } = this.spec
+    const cx = wrapCoord((lowX + n * 0.5) * spacing, worldSize)
+    const cz = wrapCoord((lowZ + n * 0.5) * spacing, worldSize)
+    const treadRad = n * spacing * 0.72 + spacing
+
+    const nearSpawns = this.nearSpawns
+    nearSpawns.length = 0
+    const spawns = data.layout.spawns
+    const spawnRad = treadRad + PAD_VEGETATION_FEATHER
+    const spawnRad2 = spawnRad * spawnRad
+    for (let i = 0; i < spawns.length; i++) {
+      const sp = spawns[i]
+      let dx = cx - sp.x
+      if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+      let dz = cz - sp.z
+      if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+      if (dx * dx + dz * dz <= spawnRad2) nearSpawns.push(sp)
+    }
+
+    const monument = data.monument
+    if (monument) {
+      const mr = treadRad + monument.radius + 4
+      let dx = cx - monument.x
+      if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+      let dz = cz - monument.z
+      if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+      this.nearMonument = dx * dx + dz * dz <= mr * mr
+    } else {
+      this.nearMonument = false
+    }
+
+    const nearArchs = this.nearArchs
+    nearArchs.length = 0
+    const archs = data.architectures
+    if (archs && archs.length) {
+      for (let i = 0; i < archs.length; i++) {
+        const site = archs[i]
+        const ar = treadRad + site.radius + 10
+        let dx = cx - site.x
+        if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+        let dz = cz - site.z
+        if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+        if (dx * dx + dz * dz <= ar * ar) nearArchs.push(site)
+      }
+    }
+
+    const nearCaves = this.nearCaves
+    nearCaves.length = 0
+    const caves = data.caves
+    if (caves && caves.length) {
+      for (let i = 0; i < caves.length; i++) {
+        const c = caves[i]
+        const cr = treadRad + c.clearRadius
+        let dx = cx - c.x
+        if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+        let dz = cz - c.z
+        if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+        if (dx * dx + dz * dz <= cr * cr) nearCaves.push(c)
+      }
+    }
+
+    const nearPiers = this.nearPiers
+    nearPiers.length = 0
+    const piers = this.archPiers
+    for (let i = 0; i < piers.length; i++) {
+      const pier = piers[i]
+      const pr = treadRad + pier.r
+      let dx = cx - pier.x
+      if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+      let dz = cz - pier.z
+      if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+      if (dx * dx + dz * dz <= pr * pr) nearPiers.push(pier)
+    }
+
+    let hasCav = false
+    const caverns = data.caverns
+    if (caverns && caverns.length) {
+      for (let i = 0; i < caverns.length; i++) {
+        const c = caverns[i]
+        const cr = treadRad + c.clearRadius + 21
+        let dx = cx - c.centreX
+        if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+        let dz = cz - c.centreZ
+        if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+        if (dx * dx + dz * dz <= cr * cr) { hasCav = true; break }
+      }
+    }
+    this.hasNearCavern = hasCav
+  }
+
   private plantCell(
     s: number,
     cx: number,
@@ -790,34 +941,23 @@ class Layer {
     sea: number,
     rivers: ReturnType<typeof waterRiverLines> | undefined,
   ): void {
+    this.setActive(s, false)
+    if (this.cover) this.cover[s] = 0
+    const cells = this.cells
+    // Early-reject sparse cells (flowers, motes) before hashing position/yaw or sampling terrain.
+    if (!(amount > 0) || unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return
     const data = this.sampler.data
     const { spacing } = this.spec
-    const cells = this.cells
     const h = phash2(cx, cz, this.seed, cells)
     const x = (cx + 0.1 + 0.8 * unit(h, 0)) * spacing
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
-    const P = this.slotParam
-    const yaw = unit(h, 5) * Math.PI * 2
-    P[s * 4] = yaw
-    const lodMul = 0.8 + 0.4 * ((yaw * 2.17) % 1)
-    this.slotLodMulSq[s] = lodMul * lodMul
-    P[s * 4 + 1] = 0
-    P[s * 4 + 2] = 0
-    P[s * 4 + 3] = 0
-    this.setActive(s, false)
-    if (this.cover) this.cover[s] = 0
-    const O = this.slotOrigin
-    O[s * 3] = x
-    O[s * 3 + 2] = z
-    if (!(amount > 0) || unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return
     // Combined height + normal lookup rejects underwater, shore, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
-    O[s * 3 + 1] = y
     if (y < sea + SHORE_MARGIN || UP.y < 0.84) return
     const wx = wrapCoord(x, data.size), wz = wrapCoord(z, data.size)
     const worldSize = data.size, halfWorld = this.halfSize
     let minPadDist2 = Infinity
-    const spawns = data.layout.spawns
+    const spawns = this.nearSpawns
     for (let i = 0; i < spawns.length; i++) {
       const sp = spawns[i]
       let pdx = wx - sp.x
@@ -828,8 +968,8 @@ class Layer {
       if (d2 < PAD_CLEAR_2) return
       if (d2 < minPadDist2) minPadDist2 = d2
     }
-    const monument = data.monument
-    if (monument) {
+    if (this.nearMonument) {
+      const monument = data.monument!
       const mr = monument.radius + 4
       let mdx = wx - monument.x
       if (mdx > halfWorld) mdx -= worldSize; else if (mdx < -halfWorld) mdx += worldSize
@@ -838,7 +978,7 @@ class Layer {
       if (mdx * mdx + mdz * mdz < mr * mr) return
     }
     // Dry, gentle ground, off the roads.
-    const road = roadDistAt(data, wx, wz)
+    const road = roadDistAt(data, wx, wz, this.halfSize, this.invCell, this.maxRoadF)
     let roadScale = 1
     if (!this.tracks) {
       if (road < ROAD_CLEAR) return
@@ -855,8 +995,8 @@ class Layer {
     }
     if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return
-    const archs = data.architectures
-    if (archs && archs.length) {
+    const archs = this.nearArchs
+    if (archs.length) {
       const archEdgeCut = unit(h, 19) * 3
       for (let i = 0; i < archs.length; i++) {
         const site = archs[i]
@@ -871,9 +1011,9 @@ class Layer {
       }
     }
     // Over a cavern the grid's ground is the cavern's floor: nothing grows inside or on the pit.
-    if (nearCavern(data, wx, wz, 21)) return
-    const caves = data.caves
-    if (caves && caves.length) {
+    if (this.hasNearCavern && nearCavern(data, wx, wz, 21)) return
+    const caves = this.nearCaves
+    if (caves.length) {
       for (let i = 0; i < caves.length; i++) {
         const c = caves[i]
         let cdx = wx - c.x
@@ -883,7 +1023,7 @@ class Layer {
         if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) return
       }
     }
-    const piers = this.archPiers
+    const piers = this.nearPiers
     for (let i = 0; i < piers.length; i++) {
       const pier = piers[i]
       let adx = wx - pier.x
@@ -921,6 +1061,14 @@ class Layer {
     p.scale *= roadScale
     const batch = this.batches[p.shape] ?? this.batches[0]
     this.slotShape[s] = batch === this.batches[p.shape] ? p.shape : 0
+    // Write slot origin, yaw, LOD multiplier, and params only for surviving active cells.
+    const O = this.slotOrigin
+    O[s * 3] = x; O[s * 3 + 1] = y; O[s * 3 + 2] = z
+    const P = this.slotParam
+    const yaw = unit(h, 5) * Math.PI * 2
+    P[s * 4] = yaw
+    const lodMul = 0.8 + 0.4 * ((yaw * 2.17) % 1)
+    this.slotLodMulSq[s] = lodMul * lodMul
     // Soft cap: small plants keep their size, tall ones are pressed under the limit
     // gradually, so a layer near the cap keeps its variety instead of all stopping at it.
     P[s * 4 + 1] = batch.maxScale * Math.tanh(p.scale / batch.maxScale)
@@ -973,7 +1121,7 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
       best = d
     }
   }
-  const t = Math.max(0, Math.min(1, 1 - best / FLOW_REACH))
+  const t = Math.max(0, Math.min(1, 1 - best * INV_FLOW_REACH))
   return t * t
 }
 
@@ -987,12 +1135,21 @@ const INV_CLUMP = 1 / CLUMP
 export function clumpAt(g: Ground, x: number, z: number, period: number, seed: number): void {
   const fx = x * INV_CLUMP, fz = z * INV_CLUMP
   const ix = Math.floor(fx), iz = Math.floor(fz)
+  // Pre-wrap the 3x3 lattice indices once (2 modulos instead of 18) and call hash2 directly.
+  const wx1 = ((ix % period) + period) % period
+  const wx0 = wx1 === 0 ? period - 1 : wx1 - 1
+  const wx2 = wx1 + 1 === period ? 0 : wx1 + 1
+  const wz1 = ((iz % period) + period) % period
+  const wz0 = wz1 === 0 ? period - 1 : wz1 - 1
+  const wz2 = wz1 + 1 === period ? 0 : wz1 + 1
   let bestSq = Infinity, bh = 0, bx = 0, bz = 0
   for (let dz = -1; dz <= 1; dz++) {
     const cz = iz + dz
+    const wz = dz === -1 ? wz0 : dz === 0 ? wz1 : wz2
     for (let dx = -1; dx <= 1; dx++) {
       const cx = ix + dx
-      const h = phash2(cx, cz, seed, period)
+      const wx = dx === -1 ? wx0 : dx === 0 ? wx1 : wx2
+      const h = hash2(wx, wz, seed)
       const px = cx + 0.15 + 0.7 * unit(h, 0)
       const pz = cz + 0.15 + 0.7 * unit(h, 10)
       const ddx = fx - px, ddz = fz - pz
@@ -1020,7 +1177,7 @@ export function clumpAt(g: Ground, x: number, z: number, period: number, seed: n
 const glowScale = uniform(1)
 
 /** Placement, wind and distance thinning in the vertex stage; colour, light and glow after. */
-function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshStandardNodeMaterial {
+function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null): THREE.MeshStandardNodeMaterial {
   const origin = attribute<'vec3'>('aOrigin', 'vec3')
   const param = attribute<'vec4'>('aParam', 'vec4')
   const plantTint = attribute<'vec3'>('aPlantTint', 'vec3')
@@ -1048,6 +1205,8 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   const size = param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))).mul(inFront).mul(inHoriz)
   const tipness = sway.min(1)
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide })
+  // Named so a pipeline built for it can be told from any other's (tools/veg-blend-shots.mjs).
+  material.name = 'groundcover'
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const wind = windDir as any
   // Culled grass tufts (behind camera, outside horizontal cone, or past drawn reach — >60%
@@ -1087,23 +1246,25 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
             If(d2.lessThan(b.z.mul(b.z)), () => {
               const len = d2.sqrt()
               const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w)
-              press.assign(press.max(w))
+              If(w.greaterThan(press), () => { press.assign(w) })
               push.addAssign(d.div(len.max(0.05)).mul(w))
             })
           })
         }
-        // Skip swish texture fetch outside the map and skip lay-over trig on >95% of untouched tufts.
-        const edge = foot.sub(swishCentre).abs()
-        const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y))
-        If(inMap.greaterThan(0.001), () => {
-          const track = texture(swish.texture, foot.div(SWISH_N * SWISH_CELL)).level(float(0))
-          lying.assign(smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap))
-          If(lying.greaterThan(0.001), () => {
-            const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
-            const fall = swept.div(swept.length().max(0.0001))
-            const angle = lying.mul(swishBend).mul(LAY).min(1.54)
-            const sA = sin(angle)
-            laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
+        // Skip swish range check, texture fetch, and lay-over trig when swish is inactive or outside map.
+        If(swishTop.greaterThan(0.001).and(swishBend.greaterThan(0.001)), () => {
+          const edge = foot.sub(swishCentre).abs()
+          const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y))
+          If(inMap.greaterThan(0.001), () => {
+            const track = texture(swish.texture, foot.mul(1 / (SWISH_N * SWISH_CELL))).level(float(0))
+            lying.assign(smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap))
+            If(lying.greaterThan(0.001), () => {
+              const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
+              const fall = swept.div(swept.length().max(0.0001))
+              const angle = lying.mul(swishBend).mul(LAY).min(1.54)
+              const sA = sin(angle)
+              laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
+            })
           })
         })
       })
@@ -1116,7 +1277,9 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
       // A plant lying in a track sways less, and takes the wind back as it rises.
       const calm = float(1).sub(lying.mul(0.75))
       const blown = vec3(wind.x.mul(bend).mul(calm).add(shiver), 0, wind.y.mul(bend).mul(calm).add(shiver))
-      out.addAssign(turned.add(lean).add(blown).add(shove))
+      // Seated on the slope under it and sunk a little (terrain.vegBlend; nothing while it is off).
+      const seat = vec3(0, seatDropNode(turned.x, turned.z, groundAttr), 0)
+      out.addAssign(turned.add(lean).add(blown).add(shove).add(seat))
     })
     return out
   })()
@@ -1129,28 +1292,91 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   const n = normalize(mix(groundN, vec3(0, 1, 0), tipness.mul(0.16)))
   material.normalNode = normalize(varying(cameraViewMatrix.transformDirection(n)))
 
-  // All colour and emissive inputs (baseColor, plantTint, soil, size, far, local.y, glow, pulse)
-  // are per-vertex or per-instance. Evaluate both in the vertex stage guarded by size > 0.001 so
-  // grass/flower fragments run zero hueTurn branches, zero smoothsteps, and zero sin() calls.
+  // All colour inputs (baseColor, plantTint, soil, size, far, local.y) are per-vertex or
+  // per-instance: they are worked out in the vertex stage, guarded by size > 0.001, and the
+  // pixel only mixes them. Three varyings carry them:
+  //   vSoil  the ground at the root (rgb) and its roughness; with the preview off, the shipped
+  //          colour of the vertex, which the pixel then passes through untouched
+  //   vMine  the plant's own colour (rgb) and how far toward the tip the vertex is
+  //   vPack  the shape's fade, height in metres, how much of the plant shows at this distance,
+  //          and how dense the growth round the foot is; all 0 with the preview off
+  const fallbackSoil = vec3(0.35, 0.3, 0.25)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const vertColor: any = varying(Fn(() => {
-    const out = vec3(0.35, 0.3, 0.25).toVar()
+  const plantColour = (): any => {
+    const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix))
+    const mine = rawMine.toVar()
+    If(hueOn.greaterThan(0.5), () => {
+      mine.assign((hueTurn as any).mul(rawMine).max(0))
+    })
+    return mine
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const vSoil: any = varying(Fn(() => {
+    const out = vec4(fallbackSoil, 1).toVar()
     const sz = size.toVar()
     If(sz.greaterThan(0.001), () => {
-      const soilCol = look ? (look.groundColour(origin, groundAttr.y, groundAttr.w) as GroundNode) : vec3(0.35, 0.3, 0.25)
-      const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix))
-      const mine = rawMine.toVar()
-      If(hueOn.greaterThan(0.5), () => {
-        mine.assign((hueTurn as any).mul(rawMine).max(0))
+      // Where this vertex stands: with the preview on, its own place, so a wide plant's roots
+      // follow the ground's colour across it; off, the plant's foot, skipping yaw cos/sin.
+      const at = vec3(origin).toVar()
+      If(blendU.x.greaterThan(0.5), () => {
+        const c = cos(param.x)
+        const s = sin(param.x)
+        const off = vec2(local.x.mul(c).add(local.z.mul(s)), local.z.mul(c).sub(local.x.mul(s))).mul(sz).mul(blendU.x)
+        at.assign(vec3(origin.x.add(off.x), origin.y, origin.z.add(off.y)))
       })
-      const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
-      const showMine = own.mul(float(1).sub(far.mul(0.55)))
-      const contact = smoothstep(0, 0.22, local.y.mul(sz)).mul(0.45).add(0.55)
-      out.assign(mix(soilCol, mine, showMine).mul(contact))
+      const surface = look
+        ? look.groundSurface(at, groundAttr.y, groundAttr.w)
+        : { col: fallbackSoil as GroundNode, roughness: float(0.9) as GroundNode }
+      const soilCol = vec3(surface.col).toVar()
+      If(blendU.x.greaterThan(0.5), () => {
+        // The ground as the terrain draws it here, the shade plants leave on it included.
+        out.assign(vec4(soilCol.mul(float(1).sub(puddleShadeNode(at.x, at.z))), surface.roughness))
+      }).Else(() => {
+        const mine = plantColour()
+        const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
+        const showMine = own.mul(float(1).sub(far.mul(0.55)))
+        const contact = smoothstep(0, 0.22, local.y.mul(sz)).mul(0.45).add(0.55)
+        out.assign(vec4(mix(soilCol, mine, showMine).mul(contact), 1))
+      })
     })
     return out
   })())
-  material.colorNode = vertColor
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const vMine: any = varying(Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    const sz = size.toVar()
+    If(sz.greaterThan(0.001).and(blendU.x.greaterThan(0.5)), () => {
+      out.assign(vec4(plantColour(), tipness))
+    })
+    return out
+  })())
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const vPack: any = varying(Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    const sz = size.toVar()
+    If(sz.greaterThan(0.001).and(blendU.x.greaterThan(0.5)), () => {
+      const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
+      // How dense the growth round the foot is: one blurred read of the coverage map the
+      // terrain shades itself with, faded with distance exactly as the terrain's shade is.
+      const dense = float(0).toVar()
+      if (coverMap) {
+        const shadeReach = reachScale.mul(SHADE_REACH)
+        const near = smoothstep(shadeReach.mul(0.95), shadeReach.mul(0.5), dist)
+        If(near.greaterThan(0.001), () => {
+          const d = texture(coverMap, vec2(origin.x, origin.z).mul(1 / (SHADE_N * SHADE_SPACING))).level(float(1.5)).r
+          dense.assign(smoothstep(0.1, 0.8, d).mul(near))
+        })
+      }
+      out.assign(vec4(own, local.y.mul(sz), float(1).sub(far.mul(0.55)), dense))
+    })
+    return out
+  })())
+  // The pixel. With the preview off every weight is 0: the colour is vSoil's and the roughness 1.
+  const showMine = rootMixNode(vPack.x).mul(vPack.z)
+  const soilShaded = vSoil.xyz.mul(mix(vec3(1), shadeTint, vPack.w.mul(shadeStrength).mul(0.75)))
+  material.colorNode = mix(soilShaded, vMine.xyz, showMine).mul(clumpShadeNode(vPack.y, vPack.w))
+  material.roughnessNode = mix(vSoil.w, float(1), showMine)
+  usePlantLighting(material, vMine.w)
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
   // Pulses in slow waves that travel across the ground, so a grove breathes together.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1268,7 +1494,7 @@ export class GroundCover implements System {
           If(d2.lessThan(maxR.mul(maxR)), () => {
             const dist = d2.sqrt()
             const near = smoothstep(maxR, shadeReach.mul(0.5), dist)
-            const uv = vec2(at.x, at.z).div(SHADE_N * SHADE_SPACING)
+            const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING))
             const o = 1.6 / SHADE_N
             const mip = smoothstep(20, 65, dist).mul(1.5)
             const d = texture(t, uv).level(mip).r
@@ -1279,6 +1505,8 @@ export class GroundCover implements System {
             out.assign(mix(col, col.mul(shadeTint), smoothstep(0.1, 0.8, d).mul(near).mul(shadeStrength).mul(0.75)))
           })
         })
+        // The soft shade a plant leaves at its foot (terrain.vegBlend): one read, none while it is off.
+        out.mulAssign(float(1).sub(puddleShadeNode(at.x, at.z)))
         return out
       })()
     })
@@ -1377,7 +1605,7 @@ export class GroundCover implements System {
       const reach = spec.n * spec.spacing * 0.5
       let m: THREE.Material | undefined = spec.motes ? (this.flyLook ??= fireflyMaterial(reach, reachScale)) : this.material.find((x) => x.userData.reach === reach)
       if (!m) {
-        const made = coverMaterial(reach, this.look)
+        const made = coverMaterial(reach, this.look, this.coverTex)
         made.userData.reach = reach
         this.material.push(made)
         m = made
@@ -1400,6 +1628,29 @@ export class GroundCover implements System {
     this.plantedSeed = terrainFloraSeed.value
     this.plantedGlades = fireflyGlades.value
     this.plantedWildflowers = wildflowers.value
+    this.puddlesStale = true
+  }
+
+  /** The shade map was drawn for plants that have since changed, and when (this.clock) it was last drawn. */
+  private puddlesStale = true
+  private puddlesAt = -1
+
+  /**
+   * Keep the map of shade at the feet of plants (vegBlend.ts) drawn round the camera: again
+   * when plants near it changed or it has moved a metre and a half, ten times a second at most.
+   */
+  private shadePuddles(camX: number, camZ: number, changed: boolean, on: boolean): void {
+    if (!on) { puddles.setDepth(0); this.puddlesStale = true; return }
+    puddles.setDepth(PUDDLE_DEPTH * vegContactShade.value)
+    if (changed) this.puddlesStale = true
+    const dx = camX - puddles.centreX, dz = camZ - puddles.centreZ
+    if (!(this.puddlesStale || dx * dx + dz * dz > 2.25)) return
+    if (this.clock - this.puddlesAt < 0.1 && this.puddlesAt >= 0) return
+    this.puddlesAt = this.clock
+    this.puddlesStale = false
+    puddles.begin(camX, camZ)
+    for (const l of this.layers) if (l.kind !== 'motes') l.shadeGround(puddles, this.cover)
+    puddles.end()
   }
 
   /** The night life's meshes, so every warm-up draw includes their material. */
@@ -1425,13 +1676,14 @@ export class GroundCover implements System {
 
   update(dt = 1 / 60): void {
     this.applyBudget()
-    if (!(this.budget.density > 0)) return
+    const blended = syncVegBlend()
+    if (!(this.budget.density > 0)) { puddles.setDepth(0); return }
     // These are looks only, so the terrain does not regenerate: replant here.
     if (this.slidersChanged() || this.plantedMushrooms !== this.mushroomFootprints?.()) this.rebuild()
     // At zero nothing is drawn at all.
     this.group.visible = this.amount > 0
     shadeStrength.value = this.amount > 0 ? groundCoverShade.value : 0
-    if (this.amount <= 0) return
+    if (this.amount <= 0) { puddles.setDepth(0); return }
     const over = this.exposureOver()
     // Night is when the exposure has been raised well above its daytime value: measured,
     // it is about 1.9 by day and 7.6 at night on a volcanic world.
@@ -1464,7 +1716,7 @@ export class GroundCover implements System {
       this.scare.update(dt, this.camera.position, this.vehicles?.() ?? null, this.heightAtBound)
     }
     const p = this.camera.position
-    let shadeChanged = false
+    let shadeChanged = false, plantsChanged = false
     // One deadline for all layers, so the frame's replanting is bounded however many
     // layers scrolled at once.
     const deadline = performance.now() + this.sliceMs
@@ -1488,7 +1740,9 @@ export class GroundCover implements System {
       const lChanged = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, this.getRiversBound)
       // Only the shading grass layer writes to this.cover; skip coverTex upload + mipmap regen when only flowers/motes scrolled.
       if (kind === 'grass' && lChanged) shadeChanged = true
+      if (kind !== 'motes' && lChanged) plantsChanged = true
     }
+    this.shadePuddles(p.x, p.z, plantsChanged, blended)
     // The coverage map is 31 kB: re-uploading it when the shading layer scrolled is cheap.
     if (shadeChanged) this.coverTex.needsUpdate = true
   }
@@ -1508,9 +1762,12 @@ export class GroundCover implements System {
         const dx = x - cam.x, dz = z - cam.z
         const d2 = dx * dx + dz * dz
         if (d2 > 8100) continue
-        const clearance = Math.max(0, o.position.y - this.sampler.heightAt(x, z))
         // Whatever rolls on the ground (wheels, treads, a Zorb) leaves a track; see swish.ts.
         const touch = (o.userData.vehicleTouch as (() => VehicleTouch) | undefined)?.()
+        // Only sample terrain height when clearance is actually needed (airborne wheeled/zorb prints within track range, or wash vehicles).
+        const isTracked = touch ? (touch.zorbRadius > 0 || FOOTPRINTS[touch.kind] !== undefined) : false
+        const needsClearance = !isTracked || (d2 <= (SWISH_N * SWISH_CELL * 0.5 + 4) ** 2 && (touch!.zorbRadius > 0 || touch!.grounded <= 0))
+        const clearance = needsClearance ? Math.max(0, o.position.y - this.sampler.heightAt(x, z)) : 0
         const ground = touch ? this.footprint(o, touch, clearance, prints, d2, dt) : 'wash'
         if (ground === 'printed') prints++
         if (ground !== 'wash') continue
@@ -1622,6 +1879,7 @@ export class GroundCover implements System {
     this.flyLook?.dispose()
     this.flyLook = null
     this.look?.setCoverShade(null)
+    puddles.setDepth(0)
     this.coverTex.dispose()
     this.unregisterPrePassSkip()
     this.scene.remove(this.group)

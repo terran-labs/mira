@@ -30,7 +30,7 @@
  * Every drawn object must be bent or it will float off the ground. The sky must not be.
  */
 import { Vector3, type Material } from 'three/webgpu'
-import { cameraViewMatrix, cos, float, modelWorldMatrix, positionLocal, renderGroup, select, sin, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, cos, float, modelWorldMatrix, positionLocal, renderGroup, select, sin, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 
 /**
@@ -83,6 +83,8 @@ const state = new Vector3(0, 0, 0)
  * the fog. One upload per render, not per object.
  */
 const curveState = uniform(new Vector3(0, 0, 0)).setGroup(renderGroup).onRenderUpdate(() => state)
+/** Precomputed planet radius R (1 / invR when curved, 1e9 when flat) so vertex/water shaders skip 1/invR. */
+const curveRadiusU = uniform(1e9).setGroup(renderGroup).onRenderUpdate(() => (curveR > 0 ? curveR : 1e9))
 
 /** Call once per frame before rendering, with the camera's world position. */
 export function updateCurve(cameraPosition: Vector3, size: number): void {
@@ -93,12 +95,16 @@ export function updateCurve(cameraPosition: Vector3, size: number): void {
   // How far round the planet the camera can see ground at sea level: the horizon.
   const eye = cameraPosition.y > 1 ? cameraPosition.y : 1
   eyeAngle = finite ? Math.acos(R / (R + eye)) : 0
-  eyeHorizonDist = finite ? (eyeAngle + 0.02) * R : 0
+  eyeAngleMargin = eyeAngle + 0.02
+  eyeHorizonDist = finite ? eyeAngleMargin * R : 0
+  seaHorizonAngle = finite ? eyeAngleMargin + Math.acos(R / (R + 2)) : 0
 }
 
 let curveR = 0
 let eyeAngle = 0
+let eyeAngleMargin = 0.02
 let eyeHorizonDist = 0
+let seaHorizonAngle = 0
 const dropScratch = { x: 0, y: 0, z: 0 }
 
 /**
@@ -126,9 +132,9 @@ export function overHorizon(x: number, z: number, radius: number, top: number): 
   const minD = eyeHorizonDist + radius
   if (d2 <= minD * minD) return false
   const d = Math.sqrt(d2) - radius
+  if (!(top > 0)) return d * invR > seaHorizonAngle
   const R = curveR || 1 / invR
-  const t = top > 0 ? top + 2 : 2
-  return d * invR > eyeAngle + Math.acos(R / (R + t)) + 0.02
+  return d * invR > eyeAngleMargin + Math.acos(R / (R + top + 2))
 }
 
 /** 1 / R in use, 0 when flat. For tests and tools. */
@@ -185,21 +191,29 @@ function viewDrop(worldPoint: any) {
  * The camera is the bend's anchor, so it is drawn where it is.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function bentGrazing(worldPoint: any, camera: any) {
+const bentGrazingFn = Fn(([worldPoint, camera]: [any, any]) => {
   const invR = curveState.z
-  const flat = invR.lessThanEqual(0)
-  const R = float(1).div(invR.max(1e-9))
-  const d = vec2(worldPoint.x, worldPoint.z).sub(curveState.xy).length()
-  const t = d.mul(invR).min(Math.PI)
-  const r = R.add(worldPoint.y)
-  const st = sin(t), ct = cos(t)
-  // In the plane through the camera, the point and the planet's centre: the point's drawn place,
-  // the line from it to the camera, and the surface's normal there.
-  const along = r.mul(st), up = r.mul(ct).sub(R)
-  const vx = along.negate(), vy = camera.y.sub(up)
-  const bent = vx.mul(st).add(vy.mul(ct)).div(vec2(vx, vy).length().max(1e-6))
-  const level = camera.y.sub(worldPoint.y).div(camera.sub(worldPoint).length().max(1e-6))
-  return select(flat, level, bent)
+  const out = float(0).toVar()
+  If(invR.greaterThan(0), () => {
+    const R = curveRadiusU
+    const d = vec2(worldPoint.x, worldPoint.z).sub(curveState.xy).length()
+    const t = d.mul(invR).min(Math.PI)
+    const r = R.add(worldPoint.y)
+    const st = sin(t), ct = cos(t)
+    // In the plane through the camera, the point and the planet's centre: the point's drawn place,
+    // the line from it to the camera, and the surface's normal there.
+    const along = r.mul(st), up = r.mul(ct).sub(R)
+    const vx = along.negate(), vy = camera.y.sub(up)
+    out.assign(vx.mul(st).add(vy.mul(ct)).div(vec2(vx, vy).length().max(1e-6)))
+  }).Else(() => {
+    out.assign(camera.y.sub(worldPoint.y).div(camera.sub(worldPoint).length().max(1e-6)))
+  })
+  return out
+})
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function bentGrazing(worldPoint: any, camera: any) {
+  return bentGrazingFn(worldPoint, camera)
 }
 
 /** 1 / R in use for drawing (0 when flat), as a shader node. */
@@ -210,7 +224,7 @@ export const curveInverseRadius = curveState.z
 export function curveWorldOffset(worldPoint: any, bend: typeof curveState) {
   const invR = bend.z
   const flat = invR.lessThanEqual(0)
-  const R = float(1).div(invR.max(1e-9))
+  const R = bend === curveState ? curveRadiusU : float(1).div(invR.max(1e-9))
   const delta = vec2(worldPoint.x, worldPoint.z).sub(bend.xy)
   const d = delta.length()
   // Angle round the planet, stopped at the far pole.

@@ -416,14 +416,16 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     }
     const surface = waterAt(terrain, corner.x, corner.z)
     if (!Number.isFinite(surface) || !(surface > corner.y)) continue
+    // Wet now: a strike needs the tyre to have been clear for a moment before this touch.
+    const wasDry = strikes ? strikes.dry[i] >= WHEEL_STRIKE_DRY : false
+    if (strikes) strikes.dry[i] = 0
+    // Deeply submerged hulls (or zero hull surface-lift) cannot plane: skip 4 finite-difference wave queries per corner.
+    if ((atSurface !== undefined && !(atSurface > 0)) || (atSurface === undefined && surface - corner.y > SKIP_UNDER[1] * 2)) continue
     const lo = waterAt(terrain, corner.x - SLOPE_SAMPLE, corner.z), hi = waterAt(terrain, corner.x + SLOPE_SAMPLE, corner.z)
     const bk = waterAt(terrain, corner.x, corner.z - SLOPE_SAMPLE), fw = waterAt(terrain, corner.x, corner.z + SLOPE_SAMPLE)
     surfaceNormal(sampleSlope(lo, hi, surface), sampleSlope(bk, fw, surface), n)
     const depth = (surface - corner.y) * n.y
     if (!(depth > 0)) continue
-    // Wet now: a strike needs the tyre to have been clear for a moment before this touch.
-    const wasDry = strikes ? strikes.dry[i] >= WHEEL_STRIKE_DRY : false
-    if (strikes) strikes.dry[i] = 0
     // Planing is a surface effect: a hull gone under does not plane. The lift fades as its lowest
     // point goes from SKIP_UNDER[0] to SKIP_UNDER[1] below the surface: past where a floating
     // hull's bottom sits, until the hull itself is under (the old planing term faded within a
@@ -547,7 +549,10 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
           const sinA = Math.sin(sa), cosA = Math.cos(sa)
           kl.copy(ur).multiplyScalar(s * cosA).addScaledVector(ut, -sinA)
           const fT = Math.min((0.45 * mass * vt * sinA) / step, keel.grip * totalPushN * mass * sinA)
-          if (Number.isFinite(fT) && fT > 0) body.addForce({ x: kl.x * fT, y: kl.y * fT, z: kl.z * fT }, true)
+          if (Number.isFinite(fT) && fT > 0) {
+            fsum.x = kl.x * fT; fsum.y = kl.y * fT; fsum.z = kl.z * fT
+            body.addForce(fsum, true)
+          }
         }
       }
     }
@@ -597,7 +602,7 @@ export const wetGripFront = defineParam({ ...WG, id: 'water.buggy.keelFront', la
 /** A wheeled hull's wheels for the wet grip: hub half track and half wheelbase, tyre radius, steer (radians, about up; front and rear axles). */
 export interface WetWheels { x: number; z: number; radius: number; steerFront?: number; steerRear?: number }
 
-const wp = new THREE.Vector3(), hub = new THREE.Vector3(), lat = new THREE.Vector3(), wq = new THREE.Quaternion(), wflow = { x: 0, z: 0 }, wetForce = { x: 0, y: 0, z: 0 }
+const wp = new THREE.Vector3(), hub = new THREE.Vector3(), frontLat = new THREE.Vector3(), rearLat = new THREE.Vector3(), wq = new THREE.Quaternion(), wflow = { x: 0, z: 0 }, wetForce = { x: 0, y: 0, z: 0 }
 /**
  * Sideways grip of each wet tyre while wallowing (see above). `bottom` is the tyres' bottom in
  * the body frame (liquidHull.ts `hullBottom`), `skipping` this step's planing lift over weight
@@ -619,8 +624,11 @@ export function applyWetGrip(body: SkipBody & { addForceAtPoint(f: { x: number; 
   wq.set(r.x, r.y, r.z, r.w)
   hub.set(0, wheels.radius, 0).applyQuaternion(wq)
   const frontGrip = wetGripFront.value
+  const af = wheels.steerFront ?? 0, ar = wheels.steerRear ?? 0
+  frontLat.set(Math.cos(af), 0, -Math.sin(af)).applyQuaternion(wq)
+  rearLat.set(Math.cos(ar), 0, -Math.sin(ar)).applyQuaternion(wq)
   for (let i = 0; i < 4; i++) {
-    const front = i < 2, a = (front ? wheels.steerFront : wheels.steerRear) ?? 0
+    const front = i < 2
     wp.set(i & 1 ? wheels.x : -wheels.x, bottom, front ? -wheels.z : wheels.z).applyQuaternion(wq)
     wp.x += p.x; wp.y += p.y; wp.z += p.z
     const surface = waterAt(terrain, wp.x, wp.z)
@@ -628,7 +636,7 @@ export function applyWetGrip(body: SkipBody & { addForceAtPoint(f: { x: number; 
     // Wet from the tyre's bottom up to its hub, then wholly.
     const wet = THREE.MathUtils.clamp((surface - wp.y) / wheels.radius, 0, 1)
     if (!(wet > 0)) continue
-    lat.set(Math.cos(a), 0, -Math.sin(a)).applyQuaternion(wq)
+    const lat = front ? frontLat : rearLat
     // At the hub: a tyre radius up the body's own up axis from its bottom.
     wp.add(hub)
     const v = body.velocityAtPoint(wp)

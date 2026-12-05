@@ -33,6 +33,7 @@ import { writeIonoUniforms } from './sky/ionoNodes'
 import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, updateAtmoState } from './sky/planetaryAtmo'
 import { writeAtmoLut } from './sky/atmoNodes'
 import { postCloudBase, postCloudDepth } from '../fx/post/params'
+import type { CloudSky } from '../fx/post/cloudLook'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
@@ -72,6 +73,10 @@ export interface CloudInputs {
   readonly offset: { readonly x: number; readonly y: number }
   readonly atmosphere: number
   readonly worldSize: number
+  /** The planet's look (terrain.look), which chooses its cloud types (src/fx/post/cloudLook.ts). */
+  readonly look?: number
+  /** The sky's own numbers this frame, for the cloud strata's light. */
+  readonly sky?: CloudSky
 }
 
 export interface Environment extends System {
@@ -369,6 +374,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     fogState.density = P.fogDensity.value
   }
   applyUniforms()
+  const cloudSky: CloudSky = { params: P.currentSkyParams(), intensity: 0, zenith: [0, 0, 0], toward: [0, 0, 0], twilight: [1, 1, 1], aurora: [0, 0, 0] }
   const clouds: CloudInputs = {
     haze: sky.haze,
     get coverage() { return sky.cloudCoverage.value },
@@ -379,6 +385,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     offset: { get x() { return sky.cloudOffset.value.x }, get y() { return sky.cloudOffset.value.y } },
     get atmosphere() { return Math.max(0, Math.min(2.2, atmosphereValue())) },
     get worldSize() { return _terrain.size },
+    get look() { return Math.round(Number(params.get('terrain.look')?.value ?? 2)) },
+    sky: cloudSky,
   }
 
   const unlisten = params.onChange((id, value) => {
@@ -492,10 +500,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.aurora.style.value = aurora.style
     // In the ionosphere's shell: with the planet's air on, and where this device's level draws it.
     const ionoOn = planetary && skyIonosphereAurora.value > 0 && P.skyIonoLayers.value >= 1
-    if (aurora.style > 0 || ionoOn) {
-      // The pole side of the sky, by hemisphere alone: near the equator the season would
-      // otherwise flip it from one day to the next. It turns over about twenty seconds when
-      // the camera crosses the equator, and holds within a few degrees of it.
+    // The pole side of the sky, by hemisphere alone: near the equator the season would
+    // otherwise flip it from one day to the next. It turns over about twenty seconds when
+    // the camera crosses the equator, and holds within a few degrees of it.
+    const turnPole = () => {
       const latitude = surfaceObserver.latitude
       if (Math.abs(latitude) > 0.05 || poleSide === 0) poleSide = latitude < 0 ? -1 : 1
       sunDirectionAt(0, poleSide * 45, P.sunAzimuth.value, poleScratch, 0)
@@ -503,6 +511,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt / 20)) : want
       sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
     }
+    // The old curtains have no pole of their own; in the shell their sheets run across its bearing.
+    if (ionoOn && aurora.style === 0) turnPole()
     if (aurora.style > 0) {
       const dayLength = effectiveDayLength()
       const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value / 24 : 0
@@ -511,10 +521,13 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       auroraOut += (out - auroraOut) * Math.min(1, dt / 10)
       auroraLit = night * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(moonAmount(sun[1]), sky.cloudCoverage.value)
       sky.aurora.gate.value = auroraLit
-      sky.aurora.height.value = skyAuroraHeight.value
-      // Its own clock, kept under an hour so the shader's noise keeps its precision.
-      sky.aurora.clock.value = (sky.aurora.clock.value + dt * skyAuroraSpeed.value) % 3600
-      sky.aurora.seed.value = auroraSeed(worldSeed.value)
+      if (auroraLit > 0 || !Number.isFinite(poleHeading)) {
+        sky.aurora.height.value = skyAuroraHeight.value
+        // Its own clock, kept under an hour so the shader's noise keeps its precision.
+        sky.aurora.clock.value = (sky.aurora.clock.value + dt * skyAuroraSpeed.value) % 3600
+        sky.aurora.seed.value = auroraSeed(worldSeed.value)
+        turnPole()
+      }
     } else {
       auroraOut = 0
       curtainSeconds += dt
@@ -593,11 +606,19 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     skyGround.b += skyFill * MOON_TINT[2] * 0.25
     // Warm bounce off the ground and the sky reflection strength (src/world/lightRig.ts);
     // both at their defaults leave this exactly as before.
-    applyBounce(hemi.groundColor, skyGround, sunColor, light.position.y / Math.max(1e-6, light.position.length()))
+    // light.position is unit sunDirection/lightDirection * 500, so its normalized y is direct.
+    applyBounce(hemi.groundColor, skyGround, sunColor, moon <= 0 ? sunDirection.y : lightDirection.y)
     // Written only when the slider moves, so the underwater look can still set its own.
     if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }
     hemi.intensity = 1
     horizonColor.setRGB(m[0], m[1], m[2], THREE.LinearSRGBColorSpace)
+    // What the cloud strata light themselves with (src/fx/post/cloudStrata.ts).
+    cloudSky.params = sp
+    cloudSky.intensity = P.sunIntensity.value
+    twilightTint(sp, cloudSky.twilight)
+    const towardSan = sanitizeRGB(hc.toward, 50)
+    for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = towardSan[i] }
+    cloudSky.aurora[0] = ga.x * auroraLit; cloudSky.aurora[1] = ga.y * auroraLit; cloudSky.aurora[2] = ga.z * auroraLit
 
     // Eye adaptation from the sky we just evaluated: no render target readback needed.
     // Uses the side horizon, not the mean, so the glow around a setting sun does not
@@ -605,8 +626,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // At a low sun the (graded, bounded) glow toward it gets a small share too: adapting only
     // to the dark sky overhead turned the sunward horizon into a white wall.
     const sideRaw = hc.side, low = lowSunGrade(sun[1]), glowShare = low * SUNWARD_ADAPT
-    const towardRaw = sanitizeRGB(hc.toward, 50)
-    for (let i = 0; i < 3; i++) avgSky[i] = (1 - glowShare) * (0.5 * z[i] + 0.5 * sideRaw[i]) + glowShare * towardRaw[i]
+    for (let i = 0; i < 3; i++) avgSky[i] = (1 - glowShare) * (0.5 * z[i] + 0.5 * sideRaw[i]) + glowShare * towardSan[i]
     // With no atmospheric glow to meter, eyes adapt as the sun falls below the horizon.
     const target = Math.log(autoExposure(luminance(avgSky), P.skyAutoExposure.value) * (1 + 5 * vacuumStarlight))
     adapted = Number.isNaN(adapted) ? target : adapted + (target - adapted) * Math.min(1, dt * 2)
@@ -663,21 +683,33 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       for (let i = 0; i < 3; i++) mid[i] += (midAtmo[i] - mid[i]) * leftAir
     }
     hz.mid.value.set(mid[0], mid[1], mid[2])
+    const camAbove = Math.max(0, game.camera.position.y - h.sea)
+    const invR = curveFactor()
+    const aerialH = aerialHeightNow()
     hz.strength.value = (h.density > 0 || fogState.density * air > 0 || aer > 0) ? horizonHaze.value : 0
     hz.density.value = h.density
     hz.height.value = h.height
     hz.aerialDensity.value = aer
-    hz.aerialHeight.value = aerialHeightNow()
+    hz.aerialHeight.value = aerialH
+    hz.camDensity.value = h.density > 0 ? h.density * Math.exp(-camAbove / Math.max(h.height, 1e-6)) : 0
+    hz.camAerialDensity.value = aer > 0 ? aer * Math.exp(-camAbove / Math.max(aerialH, 1e-6)) : 0
+    hz.curvedK.value = h.height * invR * (8 / Math.PI)
+    hz.aerialCurvedK.value = aerialH * invR * (8 / Math.PI)
     // The uniform fog thins with the air too, as it does on the land (fog.ts).
     hz.uniformDensity.value = fogState.density * air * (planetary ? airAt(game.camera.position.y, atmo.shape) : 1)
-    hz.camAbove.value = Math.max(0, game.camera.position.y - h.sea)
-    hz.invR.value = curveFactor()
+    hz.camAbove.value = camAbove
+    hz.invR.value = invR
     ;(hz.toward.value as THREE.Vector3).copy(fogState.toward)
     ;(hz.side.value as THREE.Vector3).copy(fogState.side)
     ;(hz.away.value as THREE.Vector3).copy(fogState.away)
+    ;(hz.towardDelta.value as THREE.Vector3).copy(fogState.towardDelta)
+    ;(hz.awayDelta.value as THREE.Vector3).copy(fogState.awayDelta)
     ;(hz.sunXZ.value as THREE.Vector2).copy(fogState.sunXZ)
     hz.lobe.value = fogState.lobe
-    ;(hz.tint.value as THREE.Vector3).set(hazeTintR.value, hazeTintG.value, hazeTintB.value)
+    const tr = hazeTintR.value, tg = hazeTintG.value, tb = hazeTintB.value
+    ;(hz.tint.value as THREE.Vector3).set(tr, tg, tb)
+    const invTintLum = 1 / Math.max(tr * 0.2126 + tg * 0.7152 + tb * 0.0722, 0.05)
+    ;(hz.tintNorm.value as THREE.Vector3).set(tr * invTintLum, tg * invTintLum, tb * invTintLum)
     hz.tintAmount.value = hazeTintAmount.value
     banks.update(hour, game.camera.position, sun[1])
 

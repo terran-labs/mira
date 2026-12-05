@@ -12,12 +12,17 @@
 
 /** A coordinate brought into [-size / 2, size / 2). */
 export function wrapCoord(v: number, size: number): number {
+  const half = size * 0.5
+  if (v >= -half && v < half) return v
   return v - size * Math.floor(v / size + 0.5)
 }
 
 /** The image of coordinate `v` nearest to `ref`: within half a world of it. */
 export function nearestImage(v: number, ref: number, size: number): number {
-  return v - size * Math.floor((v - ref) / size + 0.5)
+  const half = size * 0.5
+  const d = v - ref
+  if (d >= -half && d < half) return v
+  return v - size * Math.floor(d / size + 0.5)
 }
 
 /** Shortest signed distance from `from` to `to` along one axis of the wrapping world. */

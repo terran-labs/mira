@@ -73,11 +73,16 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   flow.x=0;flow.z=0;terrain.liquidFlowAt?.(point.x,point.z,flow)
   // The surface's own rise and fall: its waves, and the sea gliding to a new level (terrain).
   const surfaceSpeed=kind==='jet' && fraction===1 ? 0 : terrain.liquidVerticalSpeedAt?.(point.x,point.z)??0
-  // Sample the actual surface, including shoaling and geometric waves only.
-  const hx=terrain.liquidHeightAt?.(point.x+.25,point.z)??surface
-  const hz=terrain.liquidHeightAt?.(point.x,point.z+.25)??surface
-  slope.x=Number.isFinite(hx)?(hx-surface)/.25:0
-  slope.z=Number.isFinite(hz)?(hz-surface)/.25:0
+  // Sample the actual surface, including shoaling and geometric waves only (skip when buoyancy is 0).
+  const buoyCoeff = profile.buoyancy.value
+  if (buoyCoeff !== 0) {
+    const hx=terrain.liquidHeightAt?.(point.x+.25,point.z)??surface
+    const hz=terrain.liquidHeightAt?.(point.x,point.z+.25)??surface
+    slope.x=Number.isFinite(hx)?(hx-surface)/.25:0
+    slope.z=Number.isFinite(hz)?(hz-surface)/.25:0
+  } else {
+    slope.x = 0; slope.z = 0
+  }
   if(!lin){lin=body.linvel();ang=body.angvel();com=body.worldCom()}
   const rx=point.x-com!.x,ry=point.y-com!.y,rz=point.z-com!.z
   const vx=lin.x+(ang!.y*rz-ang!.z*ry)-flow.x
@@ -86,7 +91,7 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   const speed=Math.hypot(vx,vy,vz)
   // F/m = -(linear + quadratic |v|) v. Limit only the numerical decay per step.
   const drag=Math.min(.8/Math.max(dt,.001),waterLinearDrag.value+waterQuadraticDrag.value*speed)*fraction*bulk*mass/n
-  const buoy=profile.buoyancy.value*mass*g*fraction/n
+  const buoy=buoyCoeff*mass*g*fraction/n
   // Planing lift is not here: every vehicle's skip and planing is skip.ts `applySkip`.
   // Heave damping: water resists a hull bobbing up and down far more than drag along it.
   // About critical for the buoyancy spring (omega = sqrt(lift per metre / mass) ~ 4.5 /s).

@@ -59,17 +59,12 @@ export const SUNBURST_GAMMA = 3
 /** Soft ceiling on the cubed pattern: x / (1 + x / ceiling). */
 export const SUNBURST_CEILING = 0.4
 const shapeCpu = (raw: number) => { const x = Math.pow(raw, SUNBURST_GAMMA); return x / (1 + x / SUNBURST_CEILING) }
-/** Mean of the shaped pattern over every direction and a long stretch of time. */
-function meanOf(octaves: number): number {
-  let sum = 0, n = 0
-  for (let t = 0; t < 4000; t += 37) for (let a = 0; a < 256; a++) {
-    const angle = (a / 256) * Math.PI * 2
-    sum += shapeCpu(rawSunburstCpu(Math.cos(angle), Math.sin(angle), t, 0, octaves)); n++
-  }
-  return sum / n
-}
-/** Means for the full burst (three octaves) and the simpler one (two: no fine streaks). */
-export const SUNBURST_MEAN = { 3: meanOf(3), 2: meanOf(2) } as const
+/**
+ * Means for the full burst (three octaves) and the simpler one (two: no fine streaks),
+ * precomputed from `shapeCpu(rawSunburstCpu(...))` over 109 time steps x 256 angles to avoid
+ * 1.1M synchronous hash evaluations on cold startup.
+ */
+export const SUNBURST_MEAN = { 3: 0.09091019664166555, 2: 0.06811157121151284 } as const
 export function sunburstPatternCpu(x: number, y: number, time: number, phase: number, octaves: 2 | 3): number {
   return shapeCpu(rawSunburstCpu(x, y, time, phase, octaves)) / SUNBURST_MEAN[octaves]
 }
@@ -103,7 +98,7 @@ export function sunburstPattern(around: N, time: N, phase: N, octaves: 2 | 3): N
   }
   const s = sum.toVar()
   const cubed = s.mul(s).mul(s).toVar()
-  return cubed.div(cubed.div(SUNBURST_CEILING).add(1)).div(SUNBURST_MEAN[octaves])
+  return cubed.div(cubed.mul(1 / SUNBURST_CEILING).add(1)).mul(1 / SUNBURST_MEAN[octaves])
 }
 
 // ---- Shared by the post chain's rays and the sky's cheap rays ----------------------------
@@ -149,13 +144,17 @@ export function burstSwing(ray: N, b: BurstUniforms, octaves: 2 | 3): N {
     const out = float(0).toVar()
     // Uniform guard skips acos(), exp(), and all 24 3D hashes whenever contrast is zero.
     If(b.contrast.greaterThan(0.001), () => {
-      const angle = acos(clamp(dot(r, b.sun), -1, 1))
-      const reach = smoothstep(BURST_CORE, BURST_CORE * 4, angle).mul(exp(angle.div(b.reach).negate())).toVar()
-      // Skip all 24 3D hashes inside the sun core and on the far hemisphere.
-      If(reach.greaterThan(0.001), () => {
-        const around = vec2(dot(r, b.across), dot(r, b.up))
-        const burst = sunburstPattern(around.div(max(length(around), 1e-5)), b.time, b.phase, octaves)
-        out.assign(burst.sub(1).mul(b.contrast).mul(reach))
+      const cosA = clamp(dot(r, b.sun), -1, 1).toVar()
+      // Inside the sun core (angle < BURST_CORE = 0.012 => cosA > 0.999928), smoothstep is 0.
+      If(cosA.lessThan(0.99993), () => {
+        const angle = acos(cosA)
+        const reach = smoothstep(BURST_CORE, BURST_CORE * 4, angle).mul(exp(angle.div(b.reach).negate())).toVar()
+        // Skip all 24 3D hashes on the far hemisphere.
+        If(reach.greaterThan(0.001), () => {
+          const around = vec2(dot(r, b.across), dot(r, b.up))
+          const burst = sunburstPattern(around.div(max(length(around), 1e-5)), b.time, b.phase, octaves)
+          out.assign(burst.sub(1).mul(b.contrast).mul(reach))
+        })
       })
     })
     return out

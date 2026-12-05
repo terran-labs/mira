@@ -25,6 +25,7 @@ export function cameraWheelNotches(deltaY: number, deltaMode: number): number {
 }
 export const camHeight = number('height', 'Vertical bump ratio', 0.15, 0, 0.6, 0.01)
 export const camMode = number('mode', '0 chase 1 cockpit 2 orbit 3 stationary 4 roam', 0, 0, 4, 1)
+const toggleRide = () => params.set(camMode.def.id, Math.round(camMode.value) === 1 ? 0 : 1)
 export const camOffset = number('offset', 'Vehicle clearance', 3, 0, 10)
 export const camFov = number('fov', 'Chase FOV', 80, 40, 110, 1)
 export const camRideFov = number('rideFov', 'Ride FOV', 70, 10, 110, 0.01)
@@ -88,8 +89,11 @@ const clamp = THREE.MathUtils.clamp
 
 type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt'>>
 function liquidHeight(terrain: CameraTerrain, x: number, z: number): number {
-  // Water Lab: with the underwater camera on, the camera may follow a vehicle under water.
-  if (waterUnderwater.value && terrain.liquidKindAt?.(x, z) === 'water') return -Infinity
+  if (terrain.liquidKindAt) {
+    const kind = terrain.liquidKindAt(x, z)
+    // Dry land has ground >= sea level so ground clearance dominates; underwater camera may enter water.
+    if (!kind || (kind === 'water' && waterUnderwater.value)) return -Infinity
+  }
   const height = terrain.liquidHeightAt?.(x, z)
   return height != null && Number.isFinite(height) ? height : -Infinity
 }
@@ -134,15 +138,21 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
  * the way. Capped, so a cliff face behind the car still falls back to shortening.
  */
 export function armLift(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, cap = 10, from = 0.2): number {
-  const length = pivot.distanceTo(desired)
+  const dx = desired.x - pivot.x, dy = desired.y - pivot.y, dz = desired.z - pivot.z
+  const length = Math.sqrt(dx * dx + dy * dy + dz * dz)
   const steps = Math.min(48, Math.max(4, Math.ceil(length / 0.75)))
+  const invSteps = 1 / steps
   let lift = 0
   for (let i = Math.ceil(steps * from); i <= steps; i++) {
-    const t = i / steps, x = THREE.MathUtils.lerp(pivot.x, desired.x, t), z = THREE.MathUtils.lerp(pivot.z, desired.z, t)
-    const need = surfaceHeight(terrain, x, z) + clearance - THREE.MathUtils.lerp(pivot.y, desired.y, t)
-    if (need > 0) lift = Math.max(lift, need / t)
+    const t = i * invSteps
+    const x = pivot.x + dx * t, y = pivot.y + dy * t, z = pivot.z + dz * t
+    const need = surfaceHeight(terrain, x, z) + clearance - y
+    if (need > 0) {
+      const scaled = need / t
+      if (scaled > lift) lift = scaled
+    }
   }
-  return Math.min(cap, lift)
+  return lift < cap ? lift : cap
 }
 
 /** The highest ground or liquid in a small ring round a point: what the lens has to stay above. */
@@ -244,7 +254,7 @@ export class ChaseCamera implements System {
     listen(window, 'keyup', ((event: KeyboardEvent) => { this.keys.delete(event.code); if (event.code === 'KeyZ') this.scopeHeld = false }) as EventListener)
     listen(window, 'blur', () => { this.keys.clear(); this.scopeHeld = false; this.dragging = false })
     listen(game.canvas, 'pointerdown', ((event: PointerEvent) => {
-      if (event.button === 2) { params.set(camMode.def.id, Math.round(camMode.value) === 1 ? 0 : 1); event.preventDefault() }
+      if (event.button === 2) { toggleRide(); event.preventDefault() }
       if (event.button === 1 || event.button === 0 && event.altKey) { this.dragging = true; event.stopImmediatePropagation(); event.preventDefault() }
     }) as EventListener, { capture: true })
     listen(window, 'pointerup', () => { this.dragging = false })
@@ -257,6 +267,7 @@ export class ChaseCamera implements System {
     // Touch aiming (src/ui/TouchControls.ts): finger travel in CSS px, treated as mouse travel.
     listen(window, 'mira:look', ((event: CustomEvent<{ dx: number; dy: number }>) => this.look(event.detail.dx, event.detail.dy)) as EventListener)
     // Touch pinch in the orbit camera (src/ui/tagStick.ts AimTouches): wheel pixels, positive out.
+    listen(window, 'mira:toggleRide', () => { if (!this.game.input.suspended) toggleRide() })
     listen(window, 'mira:zoom', ((event: CustomEvent<{ deltaY: number }>) => { if (!this.game.input.suspended) this.zoom(event.detail.deltaY, 0, 'pinch') }) as EventListener)
     listen(game.canvas, 'wheel', ((event: WheelEvent) => {
       if (this.game.input.suspended) return

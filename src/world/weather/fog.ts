@@ -20,10 +20,9 @@
  * Storminess thickens it a little and lifts it a little.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, cameraPosition, clamp, min, dot, exp, float, length, max, mix, normalize, output, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, cameraPosition, cameraWorldMatrix, clamp, min, dot, exp, float, length, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../seaLevel'
-import { copyCurveState, curveWorldOffset } from '../curve'
 import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_SATURATION, FOG_BANK_TAU_MAX, FOG_BANK_WARM, VALLEY_TOP_SOFTNESS } from './fogMap'
 import { atmosphereValue, storminess } from './params'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
@@ -64,12 +63,19 @@ export const AERIAL_HEIGHT = 1600
 /** Strength of the aerial layer's forward glow around the sun. */
 export const AERIAL_SUN_GLOW = 0.25
 
+let rayleighRParam = params.get('sky.rayleighR')
+let rayleighGParam = params.get('sky.rayleighG')
+let rayleighBParam = params.get('sky.rayleighB')
+
 /**
  * Per channel weights for the aerial layer: the sky's Rayleigh scattering (sky.rayleighR, G
  * and B over their mean), pulled halfway to grey so far terrain does not all turn one hue.
  */
 export function aerialWeights(out = new THREE.Vector3()): THREE.Vector3 {
-  const r = Number(params.get('sky.rayleighR')?.value ?? 1), g = Number(params.get('sky.rayleighG')?.value ?? 1), b = Number(params.get('sky.rayleighB')?.value ?? 1)
+  if (!rayleighRParam) rayleighRParam = params.get('sky.rayleighR')
+  if (!rayleighGParam) rayleighGParam = params.get('sky.rayleighG')
+  if (!rayleighBParam) rayleighBParam = params.get('sky.rayleighB')
+  const r = Number(rayleighRParam?.value ?? 1), g = Number(rayleighGParam?.value ?? 1), b = Number(rayleighBParam?.value ?? 1)
   const mean = (r + g + b) / 3 || 1
   return out.set(0.5 + 0.5 * r / mean, 0.5 + 0.5 * g / mean, 0.5 + 0.5 * b / mean)
 }
@@ -194,10 +200,11 @@ export interface FogBanksInput {
   glow: N
 }
 
-const bendValue = new THREE.Vector3()
-const bend = uniform(bendValue).setGroup(renderGroup).onRenderUpdate(() => copyCurveState(bendValue))
-export const fogRay = (positionWorld as N).sub(cameraPosition).add(curveWorldOffset(positionWorld, bend))
-export const fogLength = length(fogRay) as N
+// positionView already carries the planet-curve bend applied in setupPositionView (curve.ts),
+// so rotating it by cameraWorldMatrix recovers the curved world sight ray and length(positionView)
+// recovers its exact length without running curveWorldOffset (sqrt, sin, cos, 2x div) per fragment.
+export const fogRay = (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz as N
+export const fogLength = length(positionView) as N
 export const fogDir = (fogRay as N).div(max(fogLength, 1e-4)) as N
 
 export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: FogBanksInput): FogLayers {
@@ -332,10 +339,19 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // The aerial layer, per channel. Zero when weather.aerial is 0 or there is no air.
   const weights = live(new THREE.Vector3(1, 1, 1), () => aerialWeights(weightsValue))
   const tauA = (aerialDensity as N).mul(L).mul(aerialMean) as N
-  const tauRGB = vec3(tau, tau, tau).add((weights as N).mul(tauA)) as N
   // The height haze and aerial layer, per channel, and the fog banks, grey: the whole fog is
-  // what both let through, 1 - tHaze * tBank. Reuse transmittance directly across all channels.
-  const tHaze = exp(tauRGB.negate())
+  // what both let through, 1 - tHaze * tBank. Reuse transmittance directly across all channels,
+  // and compute a single scalar exp() when aerial scattering is inactive.
+  const tHaze = Fn(() => {
+    const out = vec3(1).toVar() as N
+    If((aerialDensity as N).greaterThan(1e-7), () => {
+      out.assign(exp(vec3(tau, tau, tau).add((weights as N).mul(tauA)).negate()))
+    }).Else(() => {
+      const s = exp(tau.negate())
+      out.assign(vec3(s, s, s))
+    })
+    return out
+  })() as N
   const tBank = Fn(() => {
     const out = float(1).toVar() as N
     const tb = (tauBank as N).toVar() as N
@@ -349,10 +365,11 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // Shift the hue toward the tint and keep the sky colour's brightness (equivalent to hazeTinted,
   // using the CPU-normalized tintNormU and skipping the dot + mix when tintAmount is 0).
   let fogged = Fn(() => {
-    const out = (color as N).toVar() as N
+    const baseCol = color as N
+    const out = vec3(baseCol).toVar() as N
     If((tintAmountU as N).greaterThan(0.001), () => {
-      const lum = dot(out, vec3(0.2126, 0.7152, 0.0722)) as N
-      out.assign(mix(out, (tintNormU as N).mul(lum), tintAmountU))
+      const lum = dot(baseCol, vec3(0.2126, 0.7152, 0.0722)) as N
+      out.assign(mix(baseCol, (tintNormU as N).mul(lum), tintAmountU))
     })
     return out
   })() as N

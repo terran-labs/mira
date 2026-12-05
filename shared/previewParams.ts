@@ -29,6 +29,19 @@ export const skyPlanetaryAtmo = defineParam<number>({
   group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Issue 327. The volumetric clouds as strata with sunlit scattering (src/fx/post/cloudStrata.ts):
+ * a low deck of cumulus or stratus shaped by planet, a mid layer of rippled rows or lens bands and
+ * a high veil of cirrus; a silver lining toward the sun, depth in the cloud bodies, sky and ground
+ * fill, sunset colours that reach the cirrus last, and the march's stripes filtered out. 0 is the
+ * one flat layer as shipped. A client setting: it is a look, drawn only where a quality level
+ * draws the volumetric clouds.
+ */
+export const postCloudLook = defineParam<number>({
+  id: 'post.cloudLook', label: 'Cloud strata and sunlit scattering (preview)',
+  group: 'Post', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true,
+})
+
 export const skyAuroraStyle = defineParam<number>({
   id: 'sky.auroraStyle', label: 'Aurora look: 0 curtains, 1 low arc, 2 tall curtains, 3 glow',
   group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
@@ -210,6 +223,39 @@ export const fireflyGlades = defineParam<number>({
 export const wildflowers = defineParam<number>({
   id: 'terrain.wildflowers', label: 'Wildflower varieties in drifts (preview)', group: 'Terrain', scope: 'world',
   default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Issue 330. Plants grow out of the ground instead of sitting on it: a root is exactly the
+ * ground's colour and sheen where it meets the soil, each plant is seated on the slope under
+ * it, sparse plants leave a soft shade on the ground at their foot, tips let low light
+ * through, and seagrass, kelp, seaweed and plumes take the seabed's colour at their holdfasts
+ * (src/world/terrain/vegBlend.ts). 0 is the cover as shipped. A world setting: everyone in a
+ * room sees the same meadow. The four below tune it and do nothing while it is off.
+ */
+export const vegBlend = defineParam<number>({
+  id: 'terrain.vegBlend', label: 'Plants blended into the ground (preview)', group: 'Terrain', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** How far up a plant the ground's colour reaches before its own takes over: higher is a longer, softer root. */
+export const vegRootBlend = defineParam<number>({
+  id: 'terrain.vegRootBlend', label: 'Plant roots: soil colour reach', group: 'Terrain', scope: 'world',
+  default: 1, min: 0.1, max: 3, step: 0.05,
+})
+/** The shade just above the root in dense growth, and the soft shade on the ground under a lone plant. */
+export const vegContactShade = defineParam<number>({
+  id: 'terrain.vegContactShade', label: 'Plant roots: contact shade', group: 'Terrain', scope: 'world',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+/** Low sun, headlights and aurora coming through the tips of leaves and blades. */
+export const vegBacklight = defineParam<number>({
+  id: 'terrain.vegBacklight', label: 'Plant tips: light through leaves', group: 'Terrain', scope: 'world',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+/** How deep every plant is sunk into the ground, so no root edge shows on a slope. */
+export const vegSeat = defineParam<number>({
+  id: 'terrain.vegSeat', label: 'Plant roots: sunk into the ground (cm)', group: 'Terrain', scope: 'world',
+  default: 2, min: 0, max: 6, step: 0.5,
 })
 
 /**

@@ -134,7 +134,7 @@ export interface Jelly extends Reactive { x: number; y: number; z: number; scale
 export interface Manta extends Reactive {
   cx: number; cz: number; y: number
   /** The circuit: an ellipse of radii a and b, turned by `turn`, travelled at `rate` rad/s (signed). */
-  a: number; b: number; turn: number; rate: number
+  a: number; b: number; turn: number; ct: number; st: number; rate: number
   /** How far it rises and falls along the circuit, metres. */
   heave: number
   scale: number; phase: number; rank: number; hue: number
@@ -200,7 +200,7 @@ export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: numb
     const top = ceiling - SURFACE_CLEAR - 1, floor = bed + 3
     if (least >= MANTA_MIN_DEPTH - 3 && top - floor >= 1) {
       const heave = Math.min(1.5, (top - floor) * 0.4)
-      mantas.push({ ...rest, cx, cz, y: floor + heave + (top - floor - 2 * heave) * u, a, b, turn, rate: sign * speed / ((a + b) / 2), heave, scale, phase, rank, hue: own })
+      mantas.push({ ...rest, cx, cz, y: floor + heave + (top - floor - 2 * heave) * u, a, b, turn, ct, st, rate: sign * speed / ((a + b) / 2), heave, scale, phase, rank, hue: own })
     }
   }
   return { jellies, mantas }
@@ -286,6 +286,16 @@ export class AbyssalField {
   private readonly cells = new Map<number, FaunaCell>()
   private readonly response: FaunaResponse = { flare: 0, x: 0, y: 0, z: 0 }
   private readonly placed = { x: 0, y: 0, z: 0 }
+  private stimCap = 0
+  private stimSpeed = new Float32Array(0)
+  private stimBaseReach = new Float32Array(0)
+  private stimWx = new Float32Array(0)
+  private stimWy = new Float32Array(0)
+  private stimWz = new Float32Array(0)
+  private stimW2 = new Float32Array(0)
+  private stimFx = new Float32Array(0)
+  private stimFy = new Float32Array(0)
+  private stimFz = new Float32Array(0)
   private weights: readonly number[]
   private size = 0
   private perSide = 1
@@ -333,11 +343,42 @@ export class AbyssalField {
     this.jellyCount = 0; this.mantaCount = 0
     if (!(share > 0)) return
     const { cell, perSide, time: t } = this, half = size / 2
-    // Precompute exponential decay weights once per frame instead of 4x Math.exp per creature.
+    // Precompute exponential decay weights and per-stimulus kinematics once per frame
+    // instead of repeating Math.sqrt and reach math for every creature x stimulus pair.
     const kFlareUp = 1 - Math.exp(-dt * 5)
     const kFlareDown = 1 - Math.exp(-dt * 0.7)
     const kDriftUp = 1 - Math.exp(-dt * 4)
     const kDriftDown = 1 - Math.exp(-dt * 0.5)
+    const nStim = stimuli.length
+    if (nStim > this.stimCap) {
+      const cap = Math.max(16, nStim)
+      this.stimCap = cap
+      this.stimSpeed = new Float32Array(cap)
+      this.stimBaseReach = new Float32Array(cap)
+      this.stimWx = new Float32Array(cap)
+      this.stimWy = new Float32Array(cap)
+      this.stimWz = new Float32Array(cap)
+      this.stimW2 = new Float32Array(cap)
+      this.stimFx = new Float32Array(cap)
+      this.stimFy = new Float32Array(cap)
+      this.stimFz = new Float32Array(cap)
+    }
+    for (let k = 0; k < nStim; k++) {
+      const s = stimuli[k]
+      const spSq = s.vx * s.vx + s.vy * s.vy + s.vz * s.vz
+      const sp = spSq > 0 ? Math.sqrt(spSq) : 0
+      this.stimSpeed[k] = sp
+      const wx = -s.vx * WAKE_SECONDS, wy = -s.vy * WAKE_SECONDS, wz = -s.vz * WAKE_SECONDS
+      this.stimWx[k] = wx; this.stimWy[k] = wy; this.stimWz[k] = wz
+      this.stimW2[k] = wx * wx + wy * wy + wz * wz
+      this.stimFx[k] = s.x + s.vx * 0.35; this.stimFy[k] = s.y + s.vy * 0.35; this.stimFz[k] = s.z + s.vz * 0.35
+      this.stimBaseReach[k] = Math.max(
+        s.beam > 0 ? BEAM_REACH : 0,
+        sp > 0 ? WAKE_REACH + sp * WAKE_SECONDS : WAKE_REACH,
+        s.radius + Math.max(PRESENCE_REACH, AVOID_MARGIN + sp * 0.35),
+        s.flash ? FLASH_REACH : 0,
+      )
+    }
     const i0 = Math.floor((eye.x - FAUNA_REACH + half) / cell), i1 = Math.floor((eye.x + FAUNA_REACH + half) / cell)
     const j0 = Math.floor((eye.z - FAUNA_REACH + half) / cell), j1 = Math.floor((eye.z + FAUNA_REACH + half) / cell)
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
@@ -364,8 +405,12 @@ export class AbyssalField {
       for (const it of c.mantas) {
         if (it.rank >= share || this.mantaCount >= MANTA_CAPACITY) continue
         if (Math.abs(it.y - eye.y) >= FAUNA_REACH + it.heave) { it.flare = 0; continue }
-        const th = it.phase * Math.PI * 2 + t * it.rate, ct = Math.cos(it.turn), st = Math.sin(it.turn)
-        const ex = Math.cos(th) * it.a, ez = Math.sin(th) * it.b, tx = -Math.sin(th) * it.a * it.rate, tz = Math.cos(th) * it.b * it.rate
+        const mdx = it.cx + sx - eye.x, mdz = it.cz + sz - eye.z
+        const mReach = FAUNA_REACH + (it.a > it.b ? it.a : it.b)
+        if (mdx * mdx + mdz * mdz >= mReach * mReach) { it.flare = 0; continue }
+        const th = it.phase * Math.PI * 2 + t * it.rate, ct = it.ct, st = it.st
+        const cosTh = Math.cos(th), sinTh = Math.sin(th)
+        const ex = cosTh * it.a, ez = sinTh * it.b, tx = -sinTh * it.a * it.rate, tz = cosTh * it.b * it.rate
         const x = it.cx + sx + ex * ct - ez * st, z = it.cz + sz + ex * st + ez * ct
         const y = it.y + Math.sin(t * 0.13 + it.phase * 40) * it.heave
         const fade = this.fade(x, y, z, eye)
@@ -401,20 +446,60 @@ export class AbyssalField {
     it: Reactive, x: number, y: number, z: number, radius: number, stimuli: readonly FaunaStimulus[],
     kFlareUp: number, kFlareDown: number, kDriftUp: number, kDriftDown: number, drop = 0,
   ) {
-    y -= drop
+    const cy = y - drop
     let flare = 0, tx = 0, ty = 0, tz = 0
+    const sSpeed = this.stimSpeed, sBase = this.stimBaseReach
+    const sWx = this.stimWx, sWy = this.stimWy, sWz = this.stimWz, sW2 = this.stimW2
+    const sFx = this.stimFx, sFy = this.stimFy, sFz = this.stimFz
     for (let i = 0; i < stimuli.length; i++) {
-      const r = stimulusResponse(x, y, z, radius, stimuli[i], this.response)
-      if (r.flare > flare) flare = r.flare
-      tx += r.x; ty += r.y; tz += r.z
+      const s = stimuli[i]
+      const dx = x - s.x, dy = cy - s.y, dz = z - s.z
+      const d2 = dx * dx + dy * dy + dz * dz
+      const maxReach = sBase[i] + radius
+      if (d2 >= maxReach * maxReach) continue
+      const d = Math.sqrt(d2)
+      const speed = sSpeed[i]
+      let wake = 0
+      if (speed > 0) {
+        const w2 = sW2[i]
+        const wx = sWx[i], wy = sWy[i], wz = sWz[i]
+        const along = w2 > 1e-6 ? Math.max(0, Math.min(1, (dx * wx + dy * wy + dz * wz) / w2)) : 0
+        const wdx = dx - wx * along, wdy = dy - wy * along, wdz = dz - wz * along
+        const wd2 = wdx * wdx + wdy * wdy + wdz * wdz
+        if (wd2 < WAKE_REACH * WAKE_REACH) wake = Math.min(1, speed / 8) * (1 - Math.sqrt(wd2) / WAKE_REACH)
+      }
+      let beam = 0
+      if (s.beam > 0 && d > 1e-3 && d < BEAM_REACH) {
+        const c = (dx * s.fx + dy * s.fy + dz * s.fz) / d
+        const cone = Math.max(0, Math.min(1, (c - BEAM_OUTER) / (BEAM_INNER - BEAM_OUTER)))
+        beam = s.beam * cone * cone * (3 - 2 * cone) * (1 - d / BEAM_REACH)
+      }
+      const close = Math.max(0, Math.min(1, 1 - (d - s.radius - radius) / PRESENCE_REACH))
+      const touch = (s.presence ?? 1) * close * (PRESENCE_GLOW + (1 - PRESENCE_GLOW) * close * close)
+      const flash = s.flash ? s.flash * Math.max(0, 1 - d / FLASH_REACH) : 0
+      const fVal = Math.min(1, Math.max(wake, beam, touch, flash))
+      if (fVal > flare) flare = fVal
+      const hx = x - sFx[i], hy = cy - sFy[i], hz = z - sFz[i]
+      const keep = s.radius + radius + AVOID_MARGIN
+      const r2 = hx * hx + hy * hy + hz * hz
+      if (r2 < keep * keep) {
+        const r = Math.sqrt(r2)
+        const kPush = (keep - r) / Math.max(r, 1e-3)
+        if (r < 1e-3) { ty -= keep - r } else { tx += hx * kPush; ty += hy * kPush; tz += hz * kPush }
+      }
+    }
+    const p = this.placed
+    if (flare === 0 && it.flare === 0 && tx === 0 && ty === 0 && tz === 0 && it.ox === 0 && it.oy === 0 && it.oz === 0) {
+      p.x = x; p.y = y; p.z = z
+      return p
     }
     // Quick to light and to give way, slow to settle: a startle and a long exhale.
     it.flare += (flare - it.flare) * (flare > it.flare ? kFlareUp : kFlareDown)
+    if (flare === 0 && it.flare < 1e-4) it.flare = 0
     const growing = tx * tx + ty * ty + tz * tz > it.ox * it.ox + it.oy * it.oy + it.oz * it.oz
     const k = growing ? kDriftUp : kDriftDown
     it.ox += (tx - it.ox) * k; it.oy += (ty - it.oy) * k; it.oz += (tz - it.oz) * k
-    const p = this.placed
-    p.x = x + it.ox; p.y = y + it.oy; p.z = z + it.oz
+    p.x = x + it.ox; p.y = cy + it.oy; p.z = z + it.oz
     const moved = Math.abs(it.ox) + Math.abs(it.oy) + Math.abs(it.oz) > 0.02
     if (moved) {
       // However fast the hull came, the creature is never drawn inside it.
@@ -431,6 +516,8 @@ export class AbyssalField {
       const top = (this.water.liquidHeightAt?.(p.x, p.z) ?? Infinity) - radius - 0.6, bed = this.water.heightAt(p.x, p.z) + radius + 0.4
       if (p.y > top) p.y = top
       if (p.y < bed) p.y = Math.min(bed, top)
+    } else if (tx === 0 && ty === 0 && tz === 0 && Math.abs(it.ox) + Math.abs(it.oy) + Math.abs(it.oz) < 1e-4) {
+      it.ox = 0; it.oy = 0; it.oz = 0
     }
     p.y += drop
     return p
@@ -567,7 +654,6 @@ export class AbyssalFauna {
     // a little brightness all over.
     const emission = glow.mul(night.mul(0.9).add(0.1)).mul(flare.mul(0.35).add(1)).mul(0.55)
     const lit = liquidDaylightNode.mul(0.9).add(0.04)
-    const view = cameraPosition.sub(positionWorld).normalize()
     // The water's own fog would put out a light at the distance it hides a rock. A thing that
     // shines carries further than a thing that is lit, so the creatures leave the scene fog and
     // fade with distance themselves: soon by day, when they are only glass, far at night.
@@ -580,7 +666,7 @@ export class AbyssalFauna {
     // From the air only their light comes up through the surface, dimmer the deeper they swim.
     const level = uniform(0).setGroup(renderGroup).onRenderUpdate(() => this.level)
     const wet = cameraInWaterNode
-    const seen = through.mul(wet.add(float(1).sub(wet).mul(level.sub(positionWorld.y).max(0).div(-4.5).exp().mul(0.7))))
+    const seen = through.mul(wet.add(float(1).sub(wet).mul(level.sub(positionWorld.y).max(0).mul(-1 / 4.5).exp().mul(0.7))))
     const material = () => { const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide }); m.fog = false; return m }
 
     // Jellies. The bell snaps shut and eases open: the skewed sine spends longer relaxing. Each
@@ -588,20 +674,29 @@ export class AbyssalFauna {
     {
       const m = material(), along = part.x, isRibbon = part.z, beat = time.mul(own1.mul(0.7).add(1.15)).add(phase)
       const squeeze = sin(beat.add(sin(beat).mul(0.7))).mul(0.5).add(0.5)
-      const radial = positionLocal.xz.div(positionLocal.xz.length().max(1e-4))
-      // The rim closes most; the crown lifts as the water is driven out below.
-      const bellXZ = positionLocal.xz.mul(float(1).sub(squeeze.mul(0.3).mul(along.mul(along))))
-      const bellY = positionLocal.y.mul(squeeze.mul(0.14).add(1))
-      // Ribbons follow the rim in, then trail a wave down their length that lags the beat.
-      const wave = sin(along.mul(5.5).sub(time.mul(1.7)).add(part.y.mul(17)).add(phase))
-      const curl = cos(along.mul(4.1).sub(time.mul(1.3)).add(part.y.mul(11)).add(phase))
-      const ribbonXZ = positionLocal.xz.sub(radial.mul(part.w).mul(squeeze.mul(0.3)))
-        .add(radial.mul(wave.mul(along).mul(0.3)))
-        .add(vec2(radial.y.negate(), radial.x).mul(curl.mul(along).mul(0.22)))
-      const ribbonY = positionLocal.y.mul(sin(beat.sub(along.mul(3))).mul(0.08).add(1))
-      const xz = bellXZ.mul(float(1).sub(isRibbon)).add(ribbonXZ.mul(isRibbon))
-      const y = bellY.mul(float(1).sub(isRibbon)).add(ribbonY.mul(isRibbon)).add(squeeze.sub(0.5).mul(0.22))
-      m.positionNode = vec3(at.x.add(xz.x.mul(at.w)), at.y.add(y.mul(at.w)), at.z.add(xz.y.mul(at.w)))
+      // Branch bell vs ribbon vertex deformation so bell vertices skip radial length/div and 3 ribbon trig waves.
+      const bodyPos = Fn(() => {
+        const out = vec3(0, 0, 0).toVar()
+        If(isRibbon.lessThan(0.5), () => {
+          // The rim closes most; the crown lifts as the water is driven out below.
+          const bellXZ = positionLocal.xz.mul(float(1).sub(squeeze.mul(0.3).mul(along.mul(along))))
+          const bellY = positionLocal.y.mul(squeeze.mul(0.14).add(1))
+          out.assign(vec3(bellXZ.x, bellY, bellXZ.y))
+        }).Else(() => {
+          // Ribbons follow the rim in, then trail a wave down their length that lags the beat.
+          const radial = positionLocal.xz.div(positionLocal.xz.length().max(1e-4))
+          const wave = sin(along.mul(5.5).sub(time.mul(1.7)).add(part.y.mul(17)).add(phase))
+          const curl = cos(along.mul(4.1).sub(time.mul(1.3)).add(part.y.mul(11)).add(phase))
+          const ribbonXZ = positionLocal.xz.sub(radial.mul(part.w).mul(squeeze.mul(0.3)))
+            .add(radial.mul(wave.mul(along).mul(0.3)))
+            .add(vec2(radial.y.negate(), radial.x).mul(curl.mul(along).mul(0.22)))
+          const ribbonY = positionLocal.y.mul(sin(beat.sub(along.mul(3))).mul(0.08).add(1))
+          out.assign(vec3(ribbonXZ.x, ribbonY, ribbonXZ.y))
+        })
+        return out
+      })()
+      const y = bodyPos.y.add(squeeze.sub(0.5).mul(0.22))
+      m.positionNode = vec3(at.x.add(bodyPos.x.mul(at.w)), at.y.add(y.mul(at.w)), at.z.add(bodyPos.z.mul(at.w)))
 
       // The pulse. Where a point is on the way light travels through the body, 0..1: down the
       // bell from the crown (0) to the margin (0.4), then out along the oral arms under the
@@ -637,6 +732,7 @@ export class AbyssalFauna {
           // The bell: a glassy film that thickens where the eye grazes it, eight canals down it and
           // a margin, all faint at rest. The pulse lights the crown, runs down the canals and
           // flashes round the margin as it arrives there.
+          const view = cameraPosition.sub(positionWorld).normalize()
           const graze = float(1).sub(attribute('normal', 'vec3').dot(view).abs()), rim = graze.mul(graze)
           const canal = smoothstep(float(0.78), float(1), sin(part.y.mul(Math.PI * 16)).abs())
           const margin = smoothstep(float(0.8), float(1), along)
@@ -651,20 +747,29 @@ export class AbyssalFauna {
           // light a frilled segment at a time; a tentacle is a faint thread strung with nodes, and
           // each node lights as the pulse reaches it.
           const tip = float(1).sub(smoothstep(float(0.7), float(1), along))
-          const segment = sin(along.mul(Math.PI * 5).add(part.y.mul(9))).mul(0.5).add(0.5)
           const node = smoothstep(float(0.5), float(0.95), sin(along.mul(Math.PI * 14).add(part.y.mul(40))).mul(0.5).add(0.5))
-          const armLight = segment.mul(0.5).add(0.5).mul(pulse.mul(0.75).add(0.07))
-          const threadLight = node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035)
-          const ribbonGlow = lit1.mul(float(1).sub(along)).add(vJellyHue2.mul(along)).mul(armLight.mul(vJellyPathArm.y).add(threadLight.mul(float(1).sub(vJellyPathArm.y)))).mul(tip)
+          const ribLight = float(0).toVar()
+          If(vJellyPathArm.y.greaterThan(0.001), () => {
+            const segment = sin(along.mul(Math.PI * 5).add(part.y.mul(9))).mul(0.5).add(0.5)
+            const armLight = segment.mul(0.5).add(0.5).mul(pulse.mul(0.75).add(0.07))
+            ribLight.addAssign(armLight.mul(vJellyPathArm.y))
+          })
+          If(vJellyPathArm.y.lessThan(0.999), () => {
+            const threadLight = node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035)
+            ribLight.addAssign(threadLight.mul(float(1).sub(vJellyPathArm.y)))
+          })
+          const ribbonGlow = lit1.mul(float(1).sub(along)).add(vJellyHue2.mul(along)).mul(ribLight).mul(tip)
           const ribbonAlpha = pulse.mul(0.4).add(node.mul(0.15)).add(0.28).mul(tip)
           out.assign(vec4(ribbonGlow, ribbonAlpha))
         })
         return out
       })()
+      const vJellyCS = vec2(close, seen).toVarying('vJellyCS')
+      const vJellyBase = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).toVarying('vJellyBase')
       const shine = jellyOut.xyz.mul(vJellyFrontEmit.z)
       const film = jellyOut.w
-      m.colorNode = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).add(shine.min(1.1)).mul(close)
-      m.opacityNode = film.mul(0.7).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(seen)
+      m.colorNode = vJellyBase.add(shine.min(1.1)).mul(vJellyCS.x)
+      m.opacityNode = film.mul(0.7).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(vJellyCS.y)
       applyCurve(m)
       this.jellies = batch(jellyShape(), JELLY_CAPACITY, m, 'abyssal-jellies')
     }
@@ -704,9 +809,10 @@ export class AbyssalFauna {
       // And a faint wash over the whole wing, so its shape reads in the dark between pulses.
       // A flare lights the edges and rays, not the wash: a lit wing is drawn, not filled.
       const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035)).mul(float(1).sub(isTail))
+      const vMantaCS = vec2(close, seen).toVarying('vMantaCS')
       const shine = hue.mul(edge.mul(run.mul(0.45).add(0.22))).add(vMantaHue2.mul(ray.mul(run.mul(0.4).add(0.06)))).mul(vMantaWave.x).add(wash.mul(vMantaWave.w))
-      m.colorNode = skin.mul(wet).add(shine.min(1.1)).mul(close)
-      m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(seen)
+      m.colorNode = skin.mul(wet).add(shine.min(1.1)).mul(vMantaCS.x)
+      m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(vMantaCS.y)
       applyCurve(m)
       this.mantas = batch(mantaShape(), MANTA_CAPACITY, m, 'abyssal-mantas')
     }
@@ -746,7 +852,7 @@ export class AbyssalFauna {
   }
 
   /** Per frame, after the camera is placed. `stimuli` are the vehicles near it, in its image. */
-  update(dt: number, stimuli: readonly FaunaStimulus[]): void {
+  update(dt: number, stimuli: readonly FaunaStimulus[], knownWaterLevel?: number): void {
     // A slider moving the sea changes the key every frame: lay out again once it has settled.
     const mapKey = this.terrain.mapColourKey?.() ?? ''
     const lookIdx = this.terrain.lookIndex?.() ?? 0
@@ -763,7 +869,10 @@ export class AbyssalFauna {
       if (this.mantasWarmed) this.mantas.visible = false
       return
     }
-    const eye = this.camera.position, level = this.terrain.liquidKindAt?.(eye.x, eye.z) === 'water' ? this.terrain.liquidLevelAt?.(eye.x, eye.z) ?? this.terrain.liquidHeightAt?.(eye.x, eye.z) ?? NaN : NaN
+    const eye = this.camera.position
+    const level = knownWaterLevel !== undefined
+      ? knownWaterLevel
+      : (this.terrain.liquidKindAt?.(eye.x, eye.z) === 'water' ? this.terrain.liquidLevelAt?.(eye.x, eye.z) ?? this.terrain.liquidHeightAt?.(eye.x, eye.z) ?? NaN : NaN)
     if (Number.isFinite(level)) this.level = level
     // The camera is one more thing to drift round: it wakes nothing, but nothing swims into it.
     const all = this.stimuli, lens = this.lens

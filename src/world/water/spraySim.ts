@@ -321,6 +321,7 @@ export class SpraySim {
     return h !== undefined && Number.isFinite(h) ? h : fallback
   }
   get wakePoints() { let n = 0; for (let i = 0; i < this.armCount.length; i++) n += this.armCount[i]; return n }
+  private hasWake() { for (let i = 0; i < this.armCount.length; i++) if (this.armCount[i] > 0) return true; return false }
   get vehicleCount() { return this.vehicles.size }
 
   clear() {
@@ -334,53 +335,66 @@ export class SpraySim {
     dt = Math.max(0, Math.min(.1, Number.isFinite(dt) ? dt : 0))
     this.time += dt
     if (dt === 0) return
-    const hadVisible = this.dropletCount > 0 || this.ringCount > 0 || this.rippletCount > 0 || this.wakePoints > 0
+    const hadWake = this.hasWake()
+    const hadVisible = this.dropletCount > 0 || this.ringCount > 0 || this.rippletCount > 0 || hadWake
     if (!hadVisible && this.vehicles.size === 0 && this.crossings.size === 0 && this.requested === 0 && this.requestRate < 1e-6) {
       this.throttle = 1
       return
     }
-    const d = this.droplets
-    const dragMist = Math.exp(-2.5 * dt)
-    const dragWisp = Math.exp(-1.15 * dt)
-    const dragWispY = Math.exp(-.85 * dt)
-    const dragDrop = Math.exp(-.35 * dt)
-    for (let i = 0; i < this.dropletCount;) {
-      const o = i * D, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2
-      d[o + DAGE] += dt
-      // Mist hangs and spreads; frothy wisps decelerate rapidly in air; heavy drops arc cleanly.
-      const drag = mist ? dragMist : wisp ? dragWisp : dragDrop
-      d[o + DVX] *= drag; d[o + DVZ] *= drag
-      d[o + DVY] = d[o + DVY] * (mist ? dragMist : wisp ? dragWispY : 1) - (mist ? .55 : wisp ? GRAVITY * .65 : GRAVITY) * dt
-      d[o + DX] += d[o + DVX] * dt; d[o + DY] += d[o + DVY] * dt; d[o + DZ] += d[o + DVZ] * dt
-      const landed = !mist && d[o + DVY] < 0 && d[o + DY] <= d[o + DFLOOR]
-      if (landed && !wisp && d[o + DSIZE] >= RIPPLET_DROP) this.ripplet(d[o + DX], d[o + DFLOOR], d[o + DZ], d[o + DSIZE])
-      if (d[o + DAGE] >= d[o + DLIFE] || landed) {
-        this.meanLife += (d[o + DAGE] - this.meanLife) * .01
-        const last = (--this.dropletCount) * D
-        if (last !== o) d.copyWithin(o, last, last + D)
-        continue
+    if (this.dropletCount > 0) {
+      const d = this.droplets
+      const dragMist = Math.exp(-2.5 * dt)
+      const dragWisp = Math.exp(-1.15 * dt)
+      const dragWispY = Math.exp(-.85 * dt)
+      const dragDrop = Math.exp(-.35 * dt)
+      for (let i = 0; i < this.dropletCount;) {
+        const o = i * D, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2
+        d[o + DAGE] += dt
+        // Mist hangs and spreads; frothy wisps decelerate rapidly in air; heavy drops arc cleanly.
+        const drag = mist ? dragMist : wisp ? dragWisp : dragDrop
+        d[o + DVX] *= drag; d[o + DVZ] *= drag
+        d[o + DVY] = d[o + DVY] * (mist ? dragMist : wisp ? dragWispY : 1) - (mist ? .55 : wisp ? GRAVITY * .65 : GRAVITY) * dt
+        d[o + DX] += d[o + DVX] * dt; d[o + DY] += d[o + DVY] * dt; d[o + DZ] += d[o + DVZ] * dt
+        const landed = !mist && d[o + DVY] < 0 && d[o + DY] <= d[o + DFLOOR]
+        if (landed && !wisp && d[o + DSIZE] >= RIPPLET_DROP) this.ripplet(d[o + DX], d[o + DFLOOR], d[o + DZ], d[o + DSIZE])
+        if (d[o + DAGE] >= d[o + DLIFE] || landed) {
+          this.meanLife += (d[o + DAGE] - this.meanLife) * .01
+          const last = (--this.dropletCount) * D
+          if (last !== o) d.copyWithin(o, last, last + D)
+          continue
+        }
+        i++
       }
-      i++
     }
     // Smooth the demand over about a second and set the shared throttle from it.
     this.requestRate += (this.requested / dt - this.requestRate) * Math.min(1, dt * 2)
     this.requested = 0
     const demand = this.requestRate * this.meanLife
     this.throttle = demand > this.cap.droplets * .85 ? this.cap.droplets * .85 / demand : 1
-    const p = this.points, P = this.cap.points
-    const wakeSlow = Math.exp(-.45 * dt)
-    for (let arm = 0; arm < this.armCount.length; arm++) {
-      let start = this.armStart[arm], count = this.armCount[arm]
-      // Oldest first: drop expired points from the tail of the ring.
-      while (count > 0 && p[(arm * P + start) * W + WAGE] + dt >= p[(arm * P + start) * W + WLIFE]) { start = (start + 1) % P; count-- }
-      this.armStart[arm] = start; this.armCount[arm] = count
-      if (count > 0) p[(arm * P + start) * W + WLINK] = 0
-      for (let k = 0; k < count; k++) {
-        const o = (arm * P + (start + k) % P) * W
-        p[o + WAGE] += dt
-        p[o + WVX] *= wakeSlow; p[o + WVZ] *= wakeSlow
-        p[o + WX] += p[o + WVX] * dt; p[o + WZ] += p[o + WVZ] * dt
-        p[o + WY] = this.surface(p[o + WX], p[o + WZ], p[o + WY] - WAKE_LIFT) + WAKE_LIFT
+    if (hadWake) {
+      const p = this.points, P = this.cap.points
+      const wakeSlow = Math.exp(-.45 * dt)
+      for (let arm = 0; arm < this.armCount.length; arm++) {
+        let count = this.armCount[arm]
+        if (count === 0) continue
+        let start = this.armStart[arm]
+        const base = arm * P
+        // Oldest first: drop expired points from the tail of the ring.
+        while (count > 0 && p[(base + start) * W + WAGE] + dt >= p[(base + start) * W + WLIFE]) {
+          start = start + 1 === P ? 0 : start + 1
+          count--
+        }
+        this.armStart[arm] = start; this.armCount[arm] = count
+        if (count > 0) p[(base + start) * W + WLINK] = 0
+        for (let k = 0; k < count; k++) {
+          let idx = start + k
+          if (idx >= P) idx -= P
+          const o = (base + idx) * W
+          p[o + WAGE] += dt
+          p[o + WVX] *= wakeSlow; p[o + WVZ] *= wakeSlow
+          p[o + WX] += p[o + WVX] * dt; p[o + WZ] += p[o + WVZ] * dt
+          p[o + WY] = this.surface(p[o + WX], p[o + WZ], p[o + WY] - WAKE_LIFT) + WAKE_LIFT
+        }
       }
     }
     const r = this.rings
@@ -403,7 +417,7 @@ export class SpraySim {
       else if (this.time - s.seen > .25) for (let a = 0; a < ARMS; a++) this.armHeadActive[s.slot * ARMS + a] = 0
     }
     for (const [id, c] of this.crossings) if (this.time - c.seen > 8) this.crossings.delete(id)
-    if (hadVisible || this.dropletCount > 0 || this.ringCount > 0 || this.rippletCount > 0 || this.wakePoints > 0) this.version++
+    if (hadVisible || this.dropletCount > 0 || this.ringCount > 0 || this.rippletCount > 0 || this.hasWake()) this.version++
   }
 
   private slotFor(id: string, x: number, z: number): VehicleState {
@@ -436,7 +450,7 @@ export class SpraySim {
    */
   vehicle(id: string, x: number, y: number, z: number, vx: number, vy: number, vz: number, submerged: number, dt: number, scale = 1, shape: WakeShape = HULL_SHAPE, touchdown = false): boolean {
     this.breachReplacesWake = false
-    if (![x, y, z, vx, vy, vz].every(Number.isFinite)) return false
+    if (!Number.isFinite(x + y + z + vx + vy + vz)) return false
     dt = Math.max(0, Math.min(.1, Number.isFinite(dt) ? dt : 0))
     scale = Math.max(.25, Math.min(3, scale))
     const sub = Math.max(0, Math.min(1, Number.isFinite(submerged) ? submerged : 0))
@@ -512,7 +526,7 @@ export class SpraySim {
       if (this.restrainedWake && speed > .8) {
         const reach = ball ? ballPatch(ball, sub) : shape.beam ?? REF_BEAM
         const strength = Math.min(.32, speed * .032) * Math.min(1, sub * 2) * this.wakeStrength
-        for (const sign of [-1, 1]) {
+        for (let sign = -1; sign <= 1; sign += 2) {
           const arm = s.slot * ARMS + (sign < 0 ? 0 : 1)
           this.armKind[arm] = 4
           this.point(arm, x + sx * sign * reach, y, z + sz * sign * reach, .10 * this.wakeWidth, strength, 1.45, .45, Math.max(.45, speed * 1.5 / (this.cap.points - 2)), fresh, sx * sign, sz * sign, speed * .12)

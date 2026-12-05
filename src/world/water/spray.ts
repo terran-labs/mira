@@ -101,8 +101,10 @@ function sprayLight(): N {
 function waterTint(): N {
   const colour = new T.Color()
   let look = -1
+  let lookParam = params.get('terrain.look')
   return uniform(new T.Color(.2, .6, .7)).setGroup(renderGroup).onRenderUpdate(() => {
-    const now = Number(params.get('terrain.look')?.value ?? 0)
+    if (!lookParam) lookParam = params.get('terrain.look')
+    const now = Number(lookParam?.value ?? 0)
     if (now !== look) { look = now; colour.set(paletteFor(now).seaShallow) }
     return colour
   })
@@ -140,14 +142,17 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const q = uv().mul(2).sub(1)
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
   m.positionNode = centre.add(side.mul(q.x.mul(radius))).add(axis.mul(q.y.mul(half).sub(half.sub(radius))))
-  // Carry per-instance billboard metrics, rotated UV, and bigDrop/length from vertex to fragment
-  // so every mist/wisp/droplet pixel skips cos/sin rotation, camera distance, and billboard math.
+  // Carry per-instance billboard metrics, rotated UV, and affine ahead/invLen from vertex to fragment
+  // so every mist/wisp/droplet pixel skips cos/sin rotation, camera distance, and ahead/length divisions.
   const vGeom = vec4(radius, cover, half, distance).toVarying('vSprayGeom')
-  const vRadius = vGeom.x, vCover = vGeom.y, vHalf = vGeom.z, vDist = vGeom.w
+  const vCover = vGeom.y, vDist = vGeom.w
   const ang = seed.mul(6.2831853), ca = cos(ang), sa = sin(ang)
   const vRQ = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca))).toVarying('vSprayRQ')
-  const vBigLen = vec2(smoothstep(.05, .14, size), half.mul(2).sub(radius).div(radius.max(1e-4)).max(1e-3)).toVarying('vSprayBigLen')
-  const bigDrop = vBigLen.x, vLength = vBigLen.y
+  const invRad = float(1).div(radius.max(1e-4))
+  const lenVert = half.mul(2).sub(radius).mul(invRad).max(1e-3)
+  const aheadVert = q.y.mul(half).sub(half.sub(radius)).mul(invRad)
+  const vShape = vec4(smoothstep(.05, .14, size), lenVert, float(1).div(lenVert), aheadVert).toVarying('vSprayShape')
+  const bigDrop = vShape.x, vLength = vShape.y, vInvLen = vShape.z, vAhead = vShape.w
 
   // Branch strictly by particle kind (mist / wisp / droplet) so each fragment runs only its own
   // noise octaves, pow() shaping, and colour formula instead of evaluating all three and selecting.
@@ -172,80 +177,101 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
     }).ElseIf(wisp, () => {
       const rawAlpha = b.w.sub(4).max(0)
       If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(3.0)), () => {
-        const ahead = q.y.mul(vHalf).sub(vHalf.sub(vRadius)).div(vRadius.max(1e-4))
-        const fall = ahead.negate().div(vLength).clamp(0, 1)
+        const ahead = vAhead
+        const fall = ahead.negate().mul(vInvLen).clamp(0, 1)
         const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(.48)))
-        const coarse = mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5)
-        const fine = mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5)
-        const radial = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
-        const envelope = float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32))))
-        const tex = coarse.mul(.48).add(fine.mul(.58))
-        const cut = ageFrac.mul(.26).add(.26)
-        const lacy = smoothstep(cut.sub(.14), cut.add(.22), tex.mul(envelope.max(1e-4).pow(.65)))
-        const wispAlpha = lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76)
-        const alpha = rawAlpha.mul(smoothstep(3.0, 7.5, vDist))
-        if (lava) {
-          const heat = rawAlpha.clamp(0, 1)
-          const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), smoothstep(.15, .6, heat))
-          out.assign(vec4(molten.mul(wispAlpha.mul(.6).add(.4)), wispAlpha.mul(alpha)))
-        } else {
-          const wispShadow = mix(tint, vec3(.74, .88, .96), .42)
-          const wispLit = mix(wispShadow, vec3(1.16, 1.18, 1.2), smoothstep(.22, .82, lacy.mul(.55).add(uv().y.mul(.45))))
-          out.assign(vec4(wispLit, wispAlpha.mul(alpha)))
-        }
-      })
-    }).Else(() => {
-      const rawAlpha = b.w.max(0)
-      If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(1.5)), () => {
-        const ahead = q.y.mul(vHalf).sub(vHalf.sub(vRadius)).div(vRadius.max(1e-4))
-        const fall = ahead.negate().div(vLength).clamp(0, 1)
-        const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(.72)))
-        const rs = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), q.x.abs().div(width.max(.05)))
-        const coarse = float(0.5).toVar()
-        const fine = float(0.5).toVar()
-        const big = bigDrop.toVar()
-        const needCoarse = lava ? float(0).greaterThan(1) : big.greaterThan(0.001)
-        const needFine = lava ? vLength.greaterThan(1.3) : big.greaterThan(0.001).or(vLength.greaterThan(1.3))
-        If(needCoarse.or(needFine), () => {
-          If(needCoarse, () => {
-            coarse.assign(mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5))
-          })
-          If(needFine, () => {
-            fine.assign(mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5))
-          })
-        })
-        const core = float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9)
-        const tailFade = float(1).sub(fall).max(1e-4).pow(1.6)
-        const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), smoothstep(1.3, 3.0, vLength)))
-        const nearDrop = smoothstep(1.5, 4.5, vDist)
-        if (lava) {
-          const nearFactor = mix(nearDrop, smoothstep(3.0, 7.5, vDist), big)
-          const alpha = rawAlpha.mul(nearFactor)
-          const heat = rawAlpha.clamp(0, 1)
-          const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), smoothstep(.15, .6, heat))
-          out.assign(vec4(molten.mul(bead.mul(.6).add(.4)), bead.mul(alpha).mul(vCover.mul(.75).add(.25)).mul(.95)))
-        } else {
-          const sparkle = float(1).sub(smoothstep(0, .45, vec2(q.x.add(.18), ahead.sub(.18)).length()))
-          const dropAlpha = bead.add(sparkle.mul(tailFade).mul(.35)).min(1)
-          const water = mix(tint, vec3(.80, .92, .99), .48)
-          const col = mix(water, vec3(1.16, 1.18, 1.2), core.max(sparkle).mul(.85)).toVar()
-          const op = dropAlpha.mul(.88).mul(vCover.mul(.75).add(.25)).toVar()
-          const nearFactor = nearDrop.toVar()
-          If(big.greaterThan(0.001), () => {
-            const radial = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
-            const envelope = float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32))))
+        const radial = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), vec2(q.x.div(width.max(.1)), fall.mul(.85)).length()).toVar()
+        // coarse in [0,1] => (coarse - 0.5)*0.32 >= -0.16, so radial >= 1.12 always yields envelope == 0.
+        If(radial.lessThan(1.12), () => {
+          const coarse = mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5)
+          const envelope = float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32)))).toVar()
+          If(envelope.greaterThan(0.001), () => {
+            const fine = mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5)
             const tex = coarse.mul(.48).add(fine.mul(.58))
             const cut = ageFrac.mul(.26).add(.26)
             const lacy = smoothstep(cut.sub(.14), cut.add(.22), tex.mul(envelope.max(1e-4).pow(.65)))
             const wispAlpha = lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76)
-            const wispShadow = mix(tint, vec3(.74, .88, .96), .42)
-            const wispLit = mix(wispShadow, vec3(1.16, 1.18, 1.2), smoothstep(.22, .82, lacy.mul(.55).add(uv().y.mul(.45))))
-            col.assign(mix(col, wispLit, big))
-            op.assign(mix(op, wispAlpha, big))
-            nearFactor.assign(mix(nearDrop, smoothstep(3.0, 7.5, vDist), big))
+            const alpha = rawAlpha.mul(smoothstep(3.0, 7.5, vDist))
+            if (lava) {
+              const heat = rawAlpha.clamp(0, 1)
+              const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), smoothstep(.15, .6, heat))
+              out.assign(vec4(molten.mul(wispAlpha.mul(.6).add(.4)), wispAlpha.mul(alpha)))
+            } else {
+              const wispShadow = mix(tint, vec3(.74, .88, .96), .42)
+              const wispLit = mix(wispShadow, vec3(1.16, 1.18, 1.2), smoothstep(.22, .82, lacy.mul(.55).add(uv().y.mul(.45))))
+              out.assign(vec4(wispLit, wispAlpha.mul(alpha)))
+            }
           })
-          out.assign(vec4(col, op.mul(rawAlpha).mul(nearFactor)))
-        }
+        })
+      })
+    }).Else(() => {
+      const rawAlpha = b.w.max(0)
+      If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(1.5)), () => {
+        const ahead = vAhead
+        const fall = ahead.negate().mul(vInvLen).clamp(0, 1)
+        const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(.72)))
+        const rs = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), q.x.abs().div(width.max(.05))).toVar()
+        const big = bigDrop.toVar()
+        const spDx = q.x.add(.18), spDy = ahead.sub(.18)
+        const spDistSq = spDx.mul(spDx).add(spDy.mul(spDy))
+        const hasDrop = lava ? rs.lessThan(1) : rs.lessThan(1).or(spDistSq.lessThan(0.2025)).or(big.greaterThan(0.001))
+        // Skip fractal noise and pow() on transparent outer corners of droplet quads.
+        If(hasDrop, () => {
+          const coarse = float(0.5).toVar()
+          const fine = float(0.5).toVar()
+          const needCoarse = lava ? float(0).greaterThan(1) : big.greaterThan(0.001)
+          const needFine = lava ? vLength.greaterThan(1.3) : big.greaterThan(0.001).or(vLength.greaterThan(1.3))
+          If(needCoarse.or(needFine), () => {
+            If(needCoarse, () => {
+              coarse.assign(mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5))
+            })
+            If(needFine, () => {
+              fine.assign(mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5))
+            })
+          })
+          const core = float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9)
+          const tailFade = float(1).sub(fall).max(1e-4).pow(1.6)
+          const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), smoothstep(1.3, 3.0, vLength)))
+          const nearDrop = smoothstep(1.5, 4.5, vDist)
+          if (lava) {
+            const nearFactor = mix(nearDrop, smoothstep(3.0, 7.5, vDist), big)
+            const alpha = rawAlpha.mul(nearFactor)
+            const heat = rawAlpha.clamp(0, 1)
+            const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), smoothstep(.15, .6, heat))
+            out.assign(vec4(molten.mul(bead.mul(.6).add(.4)), bead.mul(alpha).mul(vCover.mul(.75).add(.25)).mul(.95)))
+          } else {
+            const sparkle = float(0).toVar()
+            // Guard sqrt + smoothstep to the 0.45 specular highlight disc (~20% of droplet quad).
+            If(spDistSq.lessThan(0.2025), () => {
+              sparkle.assign(float(1).sub(smoothstep(0, .45, spDistSq.sqrt())))
+            })
+            const dropAlpha = bead.add(sparkle.mul(tailFade).mul(.35)).min(1)
+            const water = mix(tint, vec3(.80, .92, .99), .48)
+            const baseCol = mix(water, vec3(1.16, 1.18, 1.2), core.max(sparkle).mul(.85))
+            const baseOp = dropAlpha.mul(.88).mul(vCover.mul(.75).add(.25))
+            const col = vec3(baseCol).toVar()
+            const op = float(baseOp).toVar()
+            const nearFactor = float(nearDrop).toVar()
+            If(big.greaterThan(0.001), () => {
+              const radial = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
+              const envelope = float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32)))).toVar()
+              const wispAlpha = float(0).toVar()
+              const wispLit = vec3(0).toVar()
+              If(envelope.greaterThan(0.001), () => {
+                const tex = coarse.mul(.48).add(fine.mul(.58))
+                const cut = ageFrac.mul(.26).add(.26)
+                const lacy = smoothstep(cut.sub(.14), cut.add(.22), tex.mul(envelope.max(1e-4).pow(.65)))
+                wispAlpha.assign(lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76))
+                const wispShadow = mix(tint, vec3(.74, .88, .96), .42)
+                wispLit.assign(mix(wispShadow, vec3(1.16, 1.18, 1.2), smoothstep(.22, .82, lacy.mul(.55).add(uv().y.mul(.45)))))
+              })
+              col.assign(mix(baseCol, wispLit, big))
+              op.assign(mix(baseOp, wispAlpha, big))
+              nearFactor.assign(mix(nearDrop, smoothstep(3.0, 7.5, vDist), big))
+            })
+            out.assign(vec4(col, op.mul(rawAlpha).mul(nearFactor)))
+          }
+        })
       })
     })
     return out
@@ -449,9 +475,9 @@ export class Spray {
       oldFoam.dispose()
       if (!dropMesh.parent) this.scene.add(dropMesh, foamMesh)
     } else {
-      const light = sprayLight()
-      dropMesh = new T.Mesh(d.g, dropletMaterial(light, waterTint(), lava, octaves))
-      foamMesh = new T.Mesh(f.g, foamMaterial(light, waterTint(), lava, octaves))
+      const light = sprayLight(), tint = waterTint()
+      dropMesh = new T.Mesh(d.g, dropletMaterial(light, tint, lava, octaves))
+      foamMesh = new T.Mesh(f.g, foamMaterial(light, tint, lava, octaves))
       dropMesh.name = `${this.liquid}-spray`; foamMesh.name = `${this.liquid}-foam`
       // After the water (transparent, no depth write) so foam lies on it; droplets after foam.
       foamMesh.renderOrder = 2; dropMesh.renderOrder = 3

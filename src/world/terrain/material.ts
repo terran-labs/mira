@@ -56,6 +56,7 @@ const ROAD_TEX_HYSTERESIS = 16
 const ROAD_TEX_MASK = ROAD_TEX_N - 1
 const ROAD_FIELD_MAX_DIST = 14.0
 const ROAD_ALONG_PERIOD = 16.0
+const ROAD_CLEAR_U32 = new Uint32Array(new Uint8Array([255, 128, 128, 0]).buffer)[0]
 
 const mod = (a: number, n: number): number => ((a % n) + n) % n
 
@@ -87,6 +88,7 @@ interface RoadSlice {
  */
 export class RoadField {
   readonly data = new Uint8Array(ROAD_TEX_N * ROAD_TEX_N * 4)
+  private readonly data32 = new Uint32Array(this.data.buffer)
   readonly texture = new THREE.DataTexture(this.data, ROAD_TEX_N, ROAD_TEX_N, THREE.RGBAFormat, THREE.UnsignedByteType)
   private readonly bestD2 = new Float32Array(ROAD_TEX_N * ROAD_TEX_N)
   private slices: RoadSlice[] = []
@@ -212,17 +214,14 @@ export class RoadField {
   private stampRect(ix0: number, iz0: number, ix1: number, iz1: number): void {
     const maxD2 = ROAD_FIELD_MAX_DIST * ROAD_FIELD_MAX_DIST
     const d = this.data
+    const d32 = this.data32
     const best = this.bestD2
     for (let iz = iz0; iz <= iz1; iz++) {
       const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
       for (let ix = ix0; ix <= ix1; ix++) {
         const slot = row + (ix & ROAD_TEX_MASK)
         best[slot] = maxD2
-        const o = slot * 4
-        d[o] = 255
-        d[o + 1] = 128
-        d[o + 2] = 128
-        d[o + 3] = 0
+        d32[slot] = ROAD_CLEAR_U32
       }
     }
     if (!this.slices.length) return
@@ -245,11 +244,14 @@ export class RoadField {
       if (Math.abs(slice.cx + shiftX - wcx) > whx + slice.hx + ROAD_FIELD_MAX_DIST) continue
       if (Math.abs(slice.cz + shiftZ - wcz) > whz + slice.hz + ROAD_FIELD_MAX_DIST) continue
 
-      for (const seg of slice.segs) {
+      for (let si = 0; si < slice.segs.length; si++) {
+        const seg = slice.segs[si]
         const ax = seg.ax + shiftX
         const az = seg.az + shiftZ
-        const bx = ax + seg.dx
-        const bz = az + seg.dz
+        const segDx = seg.dx
+        const segDz = seg.dz
+        const bx = ax + segDx
+        const bz = az + segDz
         const sMinX = (ax < bx ? ax : bx) - ROAD_FIELD_MAX_DIST
         const sMaxX = (ax > bx ? ax : bx) + ROAD_FIELD_MAX_DIST
         const sMinZ = (az < bz ? az : bz) - ROAD_FIELD_MAX_DIST
@@ -259,28 +261,35 @@ export class RoadField {
         const tz0 = Math.max(iz0, Math.floor(sMinZ * invCell))
         const tz1 = Math.min(iz1, Math.floor(sMaxZ * invCell))
         if (tx0 > tx1 || tz0 > tz1) continue
+        const segInvLen2 = seg.invLen2
+        const segLen = seg.len
+        const segAlong0 = seg.along0
+        const segPhaseScale = seg.phaseScale
+        const segTier = seg.tier
 
         for (let iz = tz0; iz <= tz1; iz++) {
           const pz = (iz + 0.5) * ROAD_TEX_CELL
+          const pzAz = pz - az
+          const dzTerm = pzAz * segDz
           const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
           for (let ix = tx0; ix <= tx1; ix++) {
             const px = (ix + 0.5) * ROAD_TEX_CELL
-            let t = ((px - ax) * seg.dx + (pz - az) * seg.dz) * seg.invLen2
+            let t = ((px - ax) * segDx + dzTerm) * segInvLen2
             if (t < 0) t = 0
             else if (t > 1) t = 1
-            const rx = ax + seg.dx * t - px
-            const rz = az + seg.dz * t - pz
+            const rx = ax + segDx * t - px
+            const rz = segDz * t - pzAz
             const d2 = rx * rx + rz * rz
             const slot = row + (ix & ROAD_TEX_MASK)
             if (d2 >= best[slot]) continue
             best[slot] = d2
             const dist = Math.sqrt(d2)
-            const theta = (seg.along0 + t * seg.len) * seg.phaseScale
+            const theta = (segAlong0 + t * segLen) * segPhaseScale
             const o = slot * 4
-            d[o] = Math.round(dist * invMaxDist255)
-            d[o + 1] = Math.round(128 + 127 * Math.cos(theta))
-            d[o + 2] = Math.round(128 + 127 * Math.sin(theta))
-            d[o + 3] = seg.tier
+            d[o] = (dist * invMaxDist255 + 0.5) | 0
+            d[o + 1] = (128.5 + 127 * Math.cos(theta)) | 0
+            d[o + 2] = (128.5 + 127 * Math.sin(theta)) | 0
+            d[o + 3] = segTier
           }
         }
       }
@@ -304,6 +313,12 @@ export interface TerrainMaterial {
   /** Update the rolling high-resolution RoadField around the active camera position. */
   updateRoadCamera(camX: number, camZ: number): void
   groundColour(at: GroundNode, normalY: GroundNode, rockMask: GroundNode, rockOnly?: boolean): GroundNode
+  /**
+   * The ground's colour and roughness at a point that is not one of its own pixels (a plant's
+   * root, issue #330), from one evaluation of the ground. The roughness is the natural ground's:
+   * soil, rock, cliff and snow, without roads, sparkle or gloss.
+   */
+  groundSurface(at: GroundNode, normalY: GroundNode, rockMask: GroundNode): { col: GroundNode; roughness: GroundNode }
   setCoverShade(fn: ((at: GroundNode, col: GroundNode) => GroundNode) | null): void
   setDetail(share: number): void
   drawCoveredMinimal(draw: () => void): void
@@ -328,6 +343,7 @@ export function createTerrainMaterial(): TerrainMaterial {
   const roadField = new RoadField()
   const roadTexActive = uniform(0)
   const uWorldSize = uniform(2048)
+  const uInvWorldSize = uniform(1 / 2048)
   const uPadCount = uniform(0)
   const padUniforms = Array.from({ length: MAX_PADS }, () => uniform(new THREE.Vector2(1e6, 1e6)))
 
@@ -568,19 +584,26 @@ export function createTerrainMaterial(): TerrainMaterial {
   const roadDist = mix(roadDistVtx, roadSample.r.mul(ROAD_FIELD_MAX_DIST), texBlend)
 
   // Analytic wrapped distance to the nearest spawn / materialization pad for circular staging surfaces (#169).
-  // All pad terms multiply by roadFade (0 past 500 m), so distant terrain skips the MAX_PADS loop + sqrt.
+  // All pad terms multiply by roadFade (0 past 500 m), so distant terrain skips the pad check + sqrt.
   const padDist = Fn(() => {
     const out = float(1000).toVar()
     const dCam = camDist.toVar()
     If(dCam.lessThan(505).and(uPadCount.greaterThan(0.5)), () => {
       const p2 = vec2(p.x, p.z)
-      const best2 = float(1e9).toVar()
-      for (let k = 0; k < MAX_PADS; k++) {
-        const d = p2.sub(padUniforms[k])
-        const wd = d.sub(uWorldSize.mul(floor(d.div(uWorldSize).add(0.5))))
-        const d2 = wd.dot(wd)
-        const activeD2 = mix(float(1e9), d2, step(float(k + 0.5), uPadCount))
-        best2.assign(min(best2, activeD2))
+      let best2: GroundNode
+      if (MAX_PADS === 1) {
+        const d = p2.sub(padUniforms[0])
+        const wd = d.sub(uWorldSize.mul(floor(d.mul(uInvWorldSize).add(0.5))))
+        best2 = wd.dot(wd)
+      } else {
+        best2 = float(1e9)
+        for (let k = 0; k < MAX_PADS; k++) {
+          const d = p2.sub(padUniforms[k])
+          const wd = d.sub(uWorldSize.mul(floor(d.mul(uInvWorldSize).add(0.5))))
+          const d2 = wd.dot(wd)
+          const activeD2 = mix(float(1e9), d2, step(float(k + 0.5), uPadCount))
+          best2 = min(best2, activeD2)
+        }
       }
       // Pad aprons/shoulders fade out within ~36 m (best2 < 1600); skip sqrt on ~99% of terrain pixels.
       If(best2.lessThan(1600), () => {
@@ -673,7 +696,7 @@ export function createTerrainMaterial(): TerrainMaterial {
   })()
   const slabJoint = roadWave.x
   const ribWave = roadWave.y
-  const shoulderBevel = smoothstep(4.15, 4.85, roadDist).mul(smoothstep(5.65, 5.05, roadDist)).mul(nearRoadFade)
+  const shoulderBevelNode = () => smoothstep(4.15, 4.85, roadDist).mul(smoothstep(5.65, 5.05, roadDist)).mul(nearRoadFade)
 
   // Skip sun dot + snow shadow smoothstep on all snowless worlds and lowlands (snowAmount == 0).
   const snowShadowAmt = Fn(() => {
@@ -699,7 +722,7 @@ export function createTerrainMaterial(): TerrainMaterial {
           const petal = smoothstep(0.35, 0.75, mx_noise_float(p.mul(1.9)))
           const bloom = mix(color(0xe8c93a), color(0xb06ad0), smoothstep(-0.2, 0.2, mx_noise_float(p.mul(0.008).add(90))))
           const nearGround = smoothstep(160, 30, camDist)
-          c.assign(mix(c, bloom, patch.mul(petal).mul(nearGround).mul(open).mul(0.7)))
+          c.assign(mix(before, bloom, patch.mul(petal).mul(nearGround).mul(open).mul(0.7)))
         })
       })
       return c
@@ -718,8 +741,10 @@ export function createTerrainMaterial(): TerrainMaterial {
         // Procedural road & pad aggregate base colour: dark slate-basalt composite on Alpine/made roads,
         // biome-matched compacted mineral earth/sand/ash/regolith on track worlds.
         const rawPacked = mix(pal.roadDark, pal.roadLight, smoothstep(-0.6, 0.6, mid.add(fine.mul(0.35))))
-        c.assign(mix(c, mix(c.mul(0.8), rawPacked, 0.45), shAmt))
+        const baseCol = mix(groundCol, mix(groundCol.mul(0.8), rawPacked, 0.45), shAmt)
+        c.assign(baseCol)
         If(pAmt.greaterThan(0.001), () => {
+          const shoulderBevel = shoulderBevelNode()
           const slateComposite = mix(color(0x282d34), color(0x414752), smoothstep(-0.55, 0.55, mid.mul(0.6).add(fine.mul(0.55))))
           const madeSurface = mix(rawPacked, slateComposite, roadProfile.x)
           // Subtle sci-fi infrastructure detail on made roads (zero white edge stripes).
@@ -734,16 +759,16 @@ export function createTerrainMaterial(): TerrainMaterial {
           const madeFinal = mix(madeDetailed, madePad, padMask)
 
           // Track worlds: compacted ground with crisp parallel wheel ruts + fine tread variation (zero diamonds).
-          const compactedTrack = mix(c.mul(0.64), rawPacked, 0.62)
+          const compactedTrack = mix(baseCol.mul(0.64), rawPacked, 0.62)
           const cleatShade = mix(float(0.94), float(1.02), ribWave)
           const trackWithRuts = mix(compactedTrack, compactedTrack.mul(0.84).mul(cleatShade), rut.mul(0.75).mul(nearRoadFade))
           // Circular pad staging texture on natural/track worlds: compacted mineral aggregate matching the planet.
           const radialGrade = smoothstep(PAD_SURFACE_RADIUS, 7.0, padDist).mul(0.14).add(0.86)
-          const wornPad = mix(c.mul(0.58), rawPacked, 0.78).mul(radialGrade).mul(float(1).sub(padCollar.mul(0.08)))
+          const wornPad = mix(baseCol.mul(0.58), rawPacked, 0.78).mul(radialGrade).mul(float(1).sub(padCollar.mul(0.08)))
           const trackFinal = mix(trackWithRuts, wornPad, padMask)
 
           const roadShade = mix(madeFinal, trackFinal, track)
-          c.assign(mix(c, roadShade, pAmt.mul(mix(float(0.94), float(1), track))))
+          c.assign(mix(baseCol, roadShade, pAmt.mul(mix(float(0.94), float(1), track))))
         })
       })
       return c
@@ -774,16 +799,21 @@ export function createTerrainMaterial(): TerrainMaterial {
     return out
   })()
 
-  // Skip crater lava-lake distance sqrt and facing dot on all water, ice, and dry worlds (glow == 0).
+  // Skip crater lava-lake distance sqrt and facing dot on all water, ice, and dry worlds (glow == 0),
+  // and pre-reject volcanic pixels outside the 2.6 * radius glow reach by squared distance.
   const lakeGlow = Fn(() => {
     const out = float(0).toVar()
     If(glow.greaterThan(0.001).and(lake.z.greaterThan(0.5)), () => {
       const toLake = vec2(lake.x.sub(p.x), lake.y.sub(p.z))
-      const lakeDist = toLake.length()
-      const facing = vec2(normalGeometry.x, normalGeometry.z).dot(toLake.div(lakeDist.max(0.001))).max(0)
-      const reach = smoothstep(lake.z.mul(2.6), lake.z.mul(0.9), lakeDist)
-      const rise = smoothstep(lake.w.add(95), lake.w.add(4), p.y).mul(smoothstep(lake.w.sub(6), lake.w.add(1), p.y))
-      out.assign(reach.mul(rise).mul(facing.mul(0.85).add(0.15)).mul(0.55))
+      const d2 = toLake.dot(toLake)
+      const maxR = lake.z.mul(2.6)
+      If(d2.lessThan(maxR.mul(maxR)), () => {
+        const lakeDist = d2.sqrt()
+        const facing = vec2(normalGeometry.x, normalGeometry.z).dot(toLake.div(lakeDist.max(0.001))).max(0)
+        const reach = smoothstep(maxR, lake.z.mul(0.9), lakeDist)
+        const rise = smoothstep(lake.w.add(95), lake.w.add(4), p.y).mul(smoothstep(lake.w.sub(6), lake.w.add(1), p.y))
+        out.assign(reach.mul(rise).mul(facing.mul(0.85).add(0.15)).mul(0.55))
+      })
     })
     return out
   })()
@@ -806,16 +836,19 @@ export function createTerrainMaterial(): TerrainMaterial {
   // Share one world-space pixel footprint between surface sparkle and normal-map resolution gating (1 sqrt instead of 2).
   const pDx = p.dFdx(), pDy = p.dFdy()
   const worldFootprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt()
-  const grainFootprint = worldFootprint.mul(45)
-  const grainVisibility = float(1).sub(smoothstep(0.25, 0.75, grainFootprint))
-  const grain = p.mul(45).floor().mul(0.731)
   const loose = max(snowAmount, accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount))).mul(float(1).sub(paved))
   const spark = Fn(() => {
     const s = float(0).toVar()
-    const amount = loose.mul(grainVisibility).mul(smoothstep(35, 6, camDist)).mul(uResponse).toVar()
-    const cellAt = grain.toVar()
-    If(amount.greaterThan(0), () => {
-      s.assign(smoothstep(0.42, 0.5, mx_noise_float(cellAt.add(0.37))).mul(amount))
+    const dCam = camDist.toVar()
+    const lse = loose.toVar()
+    // Guard grain footprint, smoothstep, floor, and 3D Simplex noise to close snow/sand pixels (~3% of terrain).
+    If(uResponse.greaterThan(0.001).and(dCam.lessThan(35)).and(lse.greaterThan(0.001)), () => {
+      const grainVisibility = float(1).sub(smoothstep(0.25, 0.75, worldFootprint.mul(45)))
+      const amount = lse.mul(grainVisibility).mul(smoothstep(35, 6, dCam)).mul(uResponse).toVar()
+      If(amount.greaterThan(0.001), () => {
+        const cellAt = p.mul(45).floor().mul(0.731)
+        s.assign(smoothstep(0.42, 0.5, mx_noise_float(cellAt.add(0.37))).mul(amount))
+      })
     })
     return s
   })()
@@ -834,7 +867,7 @@ export function createTerrainMaterial(): TerrainMaterial {
       If(pAmt.greaterThan(0.001), () => {
         const roadBaseRough = float(0.74).add(roadProfile.z)
         const rutPolish = max(guideChannel.mul(float(1).sub(track)), rut.mul(track)).mul(0.14)
-        const roadRough = max(float(0.34), roadBaseRough.sub(rutPolish).add(shoulderBevel.mul(0.14)))
+        const roadRough = max(float(0.34), roadBaseRough.sub(rutPolish).add(shoulderBevelNode().mul(0.14)))
         z.assign(mix(baseZoned, roadRough, pAmt))
       })
       return z
@@ -844,13 +877,16 @@ export function createTerrainMaterial(): TerrainMaterial {
 
   const buildNormal = (richSurface: boolean) => Fn(() => {
     const dist = camDist.toVar()
-    const fade = smoothstep(220, 40, dist)
     const footprint = worldFootprint.toVar()
     const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, footprint.mul(frequency)))
-    // Damp natural macro lumpiness on made composite roads and staging pads so they read smooth and graded.
-    const smoothRoadMask = max(made.mul(float(1).sub(track)), padMask.mul(float(1).sub(track).mul(0.6).add(0.35))).mul(roadFade)
-    const lumpScale = float(1).sub(smoothRoadMask.mul(0.72))
-    const height = mid.mul(0.5).mul(lumpScale).add(fine.mul(0.1).mul(resolved(0.7))).mul(fade).toVar()
+    const height = float(0).toVar()
+    If(dist.lessThan(220), () => {
+      const fade = smoothstep(220, 40, dist)
+      // Damp natural macro lumpiness on made composite roads and staging pads so they read smooth and graded.
+      const smoothRoadMask = max(made.mul(float(1).sub(track)), padMask.mul(float(1).sub(track).mul(0.6).add(0.35))).mul(roadFade)
+      const lumpScale = float(1).sub(smoothRoadMask.mul(0.72))
+      height.assign(mid.mul(0.5).mul(lumpScale).add(fine.mul(0.1).mul(resolved(0.7))).mul(fade))
+    })
     if (richSurface) {
       const mid10 = mid.toVar()
       const sandy = accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount)).mul(float(1).sub(paved)).toVar()
@@ -917,12 +953,13 @@ export function createTerrainMaterial(): TerrainMaterial {
     })
     if (!richSurface) return out
     const glint = spark.toVar()
-    const cellAt = grain.toVar()
+    const finalN = out.toVar()
     If(glint.greaterThan(0), () => {
+      const cellAt = p.mul(45).floor().mul(0.731)
       const tilt = vec3(mx_noise_float(cellAt.add(5.1)), mx_noise_float(cellAt.add(11.7)), 0)
-      out.assign(out.add(tilt.mul(glint).mul(0.7)).normalize())
+      finalN.assign(out.add(tilt.mul(glint).mul(0.7)).normalize())
     })
-    return out
+    return finalN
   })()
 
   material.roughnessNode = buildRoughness()
@@ -1010,7 +1047,9 @@ export function createTerrainMaterial(): TerrainMaterial {
       alpine.value = look === LOOK_ALPINE ? 1 : 0
     },
     setRoads(roads, worldSize, spawns = []) {
-      uWorldSize.value = Math.max(256, worldSize)
+      const sz = Math.max(256, worldSize)
+      uWorldSize.value = sz
+      uInvWorldSize.value = 1 / sz
       const count = Math.min(MAX_PADS, spawns.length)
       uPadCount.value = count
       for (let i = 0; i < MAX_PADS; i++) {
@@ -1026,6 +1065,14 @@ export function createTerrainMaterial(): TerrainMaterial {
     },
     groundColour(at, normalY, rockMask, rockOnly) {
       return ground(at, normalY, rockMask, rockOnly).col
+    },
+    groundSurface(at, normalY, rockMask) {
+      const g = ground(at, normalY, rockMask)
+      // As buildRoughness zones natural ground: soil 0.9, basalt 0.52, cliff rock 0.8, snow 0.42.
+      let roughness: GroundNode = mix(float(0.9), float(0.52), g.rockAmount)
+      roughness = mix(roughness, float(0.8), g.cliff.mul(float(1).sub(g.rockAmount)))
+      roughness = mix(roughness, float(0.42), g.snow)
+      return { col: g.col, roughness }
     },
     setDetail(share) {
       const next = groundTier(share)

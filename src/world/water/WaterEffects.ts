@@ -119,6 +119,7 @@ export class WaterEffects implements System {
     const lavaHits=this.lavaHits
     lavaHits.length=0
     let lavaHitCount=0
+    let playerWaterSurface:number|undefined
     if(sprayOrRipples){
       const vehicles=this.vehicleScratch
       vehicles.clear()
@@ -133,8 +134,9 @@ export class WaterEffects implements System {
         const d2Cam=dxCam*dxCam+dzCam*dzCam
         if(d2Cam>22500)continue
         const kind=terrain.liquidKindAt?.(x,z)
-        if(!kind)continue
+        if(!kind){if(v===this.player)playerWaterSurface=-Infinity;continue}
         const surface=terrain.liquidHeightAt?.(x,z)??-Infinity
+        if(v===this.player)playerWaterSurface=kind==='water'?surface:-Infinity
         if(!Number.isFinite(surface))continue
         if(kind==='lava'){
           const minSubmerge=v.kind==='hovercraft'&&!v.zorbed?0:-0.35
@@ -147,12 +149,17 @@ export class WaterEffects implements System {
             lavaHitCount++
           }
         }
-        // Skip double Rapier WASM collider scans when the vehicle is far above max cushion/downwash reach.
-        if(p.y>surface+18&&!v.zorbed){
+        // Skip Rapier WASM collider scans when well above cushion/downwash reach or deeply submerged
+        // with wake already faded to 0.
+        if((p.y>surface+18)||(p.y<surface-8&&!v.zorbed&&this.wake.get(v)===0)){
           const velocity=v.body.linvel();this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
-          this.shape.under=-18;this.shape.height=1;this.shape.ball=0;this.shape.air=null;this.shape.near=0;this.shape.beam=1.2;this.shape.mass=v.body.mass()
+          this.shape.under=p.y>surface?surface-p.y:surface-p.y-2;this.shape.height=1;this.shape.ball=0;this.shape.air=null;this.shape.near=0;this.shape.beam=1.2;this.shape.mass=v.body.mass()
           let id=this.ids.get(v);if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}
           ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,0,dt,this.shape,false)
+          if(p.y<surface){
+            this.wheelSplashes(v,x-p.x,z-p.z)
+            if(kind==='water')this.tyreSpray(v,x-p.x,z-p.z,dt,surface)
+          }
           continue
         }
         // Single Rapier collider pass computes both oriented chassis cuboids (bottom/top)
@@ -221,7 +228,7 @@ export class WaterEffects implements System {
         const sprayFraction=kind==='water'&&planing?Math.max(fraction,Math.min(0.45,(v.liquidState?.skipping??0)*0.18)*presence):fraction
         ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,sprayFraction,dt,this.shape,touchdown)
         this.wheelSplashes(v,x-p.x,z-p.z)
-        if(kind==='water')this.tyreSpray(v,x-p.x,z-p.z,dt)
+        if(kind==='water')this.tyreSpray(v,x-p.x,z-p.z,dt,surface)
       }
     }
     this.ripples.update(dt,game.camera.position.x,game.camera.position.z)
@@ -232,9 +239,9 @@ export class WaterEffects implements System {
     game.camera.updateMatrixWorld()
     this.underwater.update(dt,lensWash(this.lens),camKind,camSurface)
     syncWaterHalves(camPos.y)
-    this.fauna.update(dt, this.fauna.needsStimuli() ? this.faunaStimuli() : EMPTY_STIMULI)
-    let splitView=false
     const camWaterSurface=camKind==='water'?camSurface:-Infinity
+    this.fauna.update(dt, this.fauna.needsStimuli() ? this.faunaStimuli() : EMPTY_STIMULI, camKind==='water'?camSurface:NaN)
+    let splitView=false
     {
       // Skip 4 ocean-wave slope queries when the camera is well away from the liquid surface.
       const nearBand=Math.max(6,game.camera.near*6)
@@ -251,7 +258,7 @@ export class WaterEffects implements System {
       if(cover==='split'||cover==='under')this.motes.update(camKind,1,this.underwater.tintColour,camSurface)
       else this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
     }
-    this.trailBubbles(dt,splitView,camWaterSurface)
+    this.trailBubbles(dt,splitView,camWaterSurface,playerWaterSurface)
     this.thrusterBubbles(dt,splitView,camWaterSurface)
     if(sprayOrRipples)this.flushLavaContacts(lavaHitCount)
     else this.sinkInLava(activeVehicles)
@@ -305,14 +312,21 @@ export class WaterEffects implements System {
    * the faster it spins through the water and the deeper it bites, and works up a little froth
    * where it churns. `water.tyreSpray` drops a second per tyre at full churn, `water.tyreSpraySize`.
    */
-  private tyreSpray(v:Vehicle,ox:number,oz:number,dt:number){
+  private tyreSpray(v:Vehicle,ox:number,oz:number,dt:number,knownSurface?:number){
     const rate=waterTyreSpray.value,ls=v.liquidState,w=ls?.wheel
     if(!(rate>0)||!w||!(w.radius>0)||v.zorbed||!v.kind.includes('buggy')||!(dt>0))return
     const throttle=Math.abs(v.input.y)
     if(throttle<.05)return
+    const p=v.body.translation()
+    // Early-out when well above water or deeply submerged (skips 4 quaternion transforms + 4 wave queries).
+    if(knownSurface!==undefined&&Number.isFinite(knownSurface)&&Math.abs(knownSurface-p.y)>w.radius*3+2.5){
+      const existing=this.tyreOwed.get(v)
+      if(existing)existing.drops.fill(0)
+      return
+    }
     let owed=this.tyreOwed.get(v)
     if(!owed){owed={drops:new Float32Array(4),foam:new Float32Array(4)};this.tyreOwed.set(v,owed)}
-    const r=v.body.rotation(),p=v.body.translation(),lin=v.body.linvel(),q=this.tyreQ.set(r.x,r.y,r.z,r.w)
+    const r=v.body.rotation(),lin=v.body.linvel(),q=this.tyreQ.set(r.x,r.y,r.z,r.w)
     const f=this.tyreF.set(0,0,-1).applyQuaternion(q),u=this.tyreU.set(0,1,0).applyQuaternion(q),side=this.tyreS.set(1,0,0).applyQuaternion(q)
     const forward=lin.x*f.x+lin.y*f.y+lin.z*f.z,rim=ls.wheelSpeed,R=w.radius,bottom=hullBottom(w)
     // How hard the tyres work the water: the motor's effort, more with the rim running through
@@ -385,11 +399,19 @@ export class WaterEffects implements System {
   private sortVehicleAcross(obj:THREE.Object3D){
     const p=obj.position
     const vSurf=this.waterAt(p.x,p.z)
-    // When the vehicle sits well clear of the water surface (> 5 m above or below), every
-    // transparent part shares the same side; skip updateWorldMatrix and per-mesh wave queries.
+    // When the vehicle sits well clear of the water surface (> 5 m above or below), or wholly on
+    // dry land (no water within 4 m of its centre), every transparent part shares the same side;
+    // skip updateWorldMatrix and per-mesh wave queries.
     if(Number.isFinite(vSurf)&&Math.abs(p.y-vSurf)>5){
       this.across.treeFixed(obj,p.y,vSurf)
       return
+    }
+    if(!Number.isFinite(vSurf)){
+      const t=this.terrain
+      if(!t.liquidKindAt||(t.liquidKindAt(p.x+4,p.z)!=='water'&&t.liquidKindAt(p.x-4,p.z)!=='water'&&t.liquidKindAt(p.x,p.z+4)!=='water'&&t.liquidKindAt(p.x,p.z-4)!=='water')){
+        this.across.treeFixed(obj,p.y,-Infinity)
+        return
+      }
     }
     obj.updateWorldMatrix(false,true)
     this.across.tree(obj)
@@ -481,14 +503,15 @@ export class WaterEffects implements System {
     this.flushLavaContacts(hitCount)
   }
   /** A moving submerged player vehicle trails bubbles. */
-  private trailBubbles(dt:number,split=false,camSurface?:number){
+  private trailBubbles(dt:number,split=false,camSurface?:number,knownPlayerSurface?:number){
     if(!waterUnderwater.value)return
     const eye=this.game.camera.position,surface=camSurface!==undefined?camSurface:this.waterAt(eye.x,eye.z)
     if(!split&&!(eye.y<surface))return
     const {terrain}=this,body=this.player.body
     if(!this.game.world.getRigidBody(body.handle))return
     const p=body.translation()
-    if(terrain.liquidKindAt?.(p.x,p.z)!=='water'||!((terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)>p.y+.4))return
+    const pSurf=knownPlayerSurface!==undefined?knownPlayerSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity)
+    if(!(pSurf>p.y+.4))return
     const v=body.linvel()
     this.bubbles.trail(p.x-v.x*.08,p.y,p.z-v.z*.08,Math.hypot(v.x,v.y,v.z),dt)
   }

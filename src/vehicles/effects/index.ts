@@ -217,10 +217,12 @@ class EffectWorld implements System {
     if(x===this.poolSampleX&&z===this.poolSampleZ)return
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
     const ground=t.renderHeightAt?.(x,z)??t.heightAt(x,z)
+    const kind=t.liquidKindAt?t.liquidKindAt(x,z):undefined
     const liquid=t.liquidHeightAt?.(x,z)??-Infinity
-    const ice=liquid===-Infinity && t.surfaceAt?.(x,z)==='ice' ? t.heightAt(x,z) : -Infinity
-    this.poolSampleTop=Math.max(ground,ice,liquid)
-    this.poolSampleBed=liquid>ground && t.liquidKindAt?.(x,z)==='lava' ? liquid : Math.max(ground,ice)
+    const ice=(kind===null||kind===undefined)&&liquid===-Infinity&&t.surfaceAt?.(x,z)==='ice' ? t.heightAt(x,z) : -Infinity
+    const base=ice>ground?ice:ground
+    this.poolSampleTop=liquid>base?liquid:base
+    this.poolSampleBed=kind==='lava'&&liquid>ground ? liquid : base
     this.poolSampleX=x;this.poolSampleZ=z
   }
   /** The surface a pool lies on: the ground, or the water over it. */
@@ -229,8 +231,8 @@ class EffectWorld implements System {
   private readonly poolGround=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleBed}
   /** The colour a pool's light takes: the ground's own (groundTone.ts), or a dim grey on water. */
   private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false)=>{
-    const t=this.terrain!
-    if(!beneath&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)){out.r=out.g=out.b=.12;return}
+    const t=this.terrain! as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    if(!beneath&&(!t.liquidKindAt||t.liquidKindAt(x,z))&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)){out.r=out.g=out.b=.12;return}
     const c=groundColour(t.lookIndex?.()??0,(t.surfaceAt?.(x,z)??'dust') as SurfaceKind);out.r=c[0];out.g=c[1];out.b=c[2]
   }
   private readonly coneHaze:ConeHaze
@@ -478,16 +480,24 @@ class VehicleEffects {
   private readonly coneSurface=(x:number,z:number)=>{
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
     const ground=t.heightAt(x,z)
+    if(!t.liquidKindAt||t.liquidKindAt(x,z)!=='lava')return ground
     const liquid=t.liquidHeightAt?.(x,z)??-Infinity
-    return liquid>ground && t.liquidKindAt?.(x,z)==='lava'?liquid:ground
+    return liquid>ground?liquid:ground
   }
   /** What a beam from the air stops at: the ground, or any liquid lying over it. */
-  private readonly coneTop=(x:number,z:number)=>Math.max(this.terrain.heightAt(x,z),this.terrain.liquidHeightAt?.(x,z)??-Infinity)
+  private readonly coneTop=(x:number,z:number)=>{
+    const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    const ground=t.heightAt(x,z)
+    if(t.liquidKindAt&&!t.liquidKindAt(x,z))return ground
+    const liquid=t.liquidHeightAt?.(x,z)??-Infinity
+    return liquid>ground?liquid:ground
+  }
   /** Whether the sea's water (not a lake's, not lava) lies over the ground at (x, z). */
   private seaAt(x:number,z:number):boolean{
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    if(t.liquidKindAt&&t.liquidKindAt(x,z)!=='water')return false
     const liquid=t.liquidHeightAt?.(x,z)??-Infinity
-    if(!(liquid>t.heightAt(x,z))||t.liquidKindAt?.(x,z)==='lava')return false
+    if(!(liquid>t.heightAt(x,z)))return false
     return (t.liquidLevelAt?.(x,z)??seaLevel())<=seaLevel()+.05
   }
   /** Per front lamp, for the cones' waterline clip (cones.ts lampWater): its wetness, and 1 where its beam meets the sea. */
@@ -519,9 +529,8 @@ class VehicleEffects {
       this.lampPoints[i].getWorldPosition(coneOrigin)
       // A beam from the air ends at the water; from under it, at the bed (#277). The end eases
       // from one to the other over the lamp's first half metre of depth (lamps.ts lampWetness).
-      const liquid=water.liquidHeightAt?.(coneOrigin.x,coneOrigin.z)??-Infinity
-      const lava=water.liquidKindAt?.(coneOrigin.x,coneOrigin.z)==='lava'
-      const wet=lava?0:lampWetness(liquid-coneOrigin.y)
+      const kind=water.liquidKindAt?water.liquidKindAt(coneOrigin.x,coneOrigin.z):'water'
+      const wet=kind==='water'?lampWetness((water.liquidHeightAt?.(coneOrigin.x,coneOrigin.z)??-Infinity)-coneOrigin.y):0
       const top=wet<1?groundHit(coneOrigin,coneAxis,pose.reach,this.coneTop)??pose.reach:0
       const bed=wet>0?groundHit(coneOrigin,coneAxis,pose.reach,this.coneSurface)??pose.reach:0
       this.coneLengths[k]=top+(bed-top)*wet
@@ -608,7 +617,11 @@ class VehicleEffects {
     const c=surfaceTone(this.terrain.lookIndex?.()??0,kind,style,1);out.setRGB(c[0],c[1],c[2])
     return style.amount
   }
-  private dry(p:T.Vector3){return (this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)<this.terrain.heightAt(p.x,p.z)-.01}
+  private dry(p:T.Vector3){
+    const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    if(t.liquidKindAt&&!t.liquidKindAt(p.x,p.z))return true
+    return (t.liquidHeightAt?.(p.x,p.z)??-Infinity)<t.heightAt(p.x,p.z)-.01
+  }
   /** Vehicle-space points written at the design size are scaled by this (the jet's size; 1 otherwise). */
   private readonly size:number
   private lastTailBraking:boolean|null=null

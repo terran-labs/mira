@@ -58,7 +58,9 @@ export function addThermalWind(columns: readonly ThermalColumn[], size: number |
     if (h <= 0 || h >= 1) continue
     const dx = (size ? wrapDelta(c.x, p.x, size) : p.x - c.x) / c.radius
     const dz = (size ? wrapDelta(c.z, p.z, size) : p.z - c.z) / c.radius
-    const lift = scale * (c.hotSpring ? 1.65 : 1) * smooth(1 - dx * dx - dz * dz) * smooth((p.y - c.y) / 10) * smooth((1 - h) * 3)
+    const r2 = dx * dx + dz * dz
+    if (r2 >= 1) continue
+    const lift = scale * (c.hotSpring ? 1.65 : 1) * smooth(1 - r2) * smooth((p.y - c.y) / 10) * smooth((1 - h) * 3)
     out.y += lift
     out.x -= dz * lift * 0.12
     out.z += dx * lift * 0.12

@@ -136,17 +136,26 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
             // Compare sampleY against the surface point in the same bent world space (not flat positionWorld.y)
             // so planet curvature never causes a sharp distance/grazing cutoff or leaks dry land into water.
             const sampleDepth = sceneDepth.sample(bent).level(float(0)).r
-            const view = getViewPosition(bent, sampleDepth, cameraProjectionMatrixInverse)
-            const sampleY = cameraWorldMatrix.mul(vec4(view, 1)).y
-            const behindSurface = view.z.lessThan(positionView.z)
-            const validAbove = sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)).and(behindSurface)
             const isSky = sampleDepth.greaterThanEqual(0.9999)
-            const validBelow = isSky.or(sampleY.greaterThan(surfaceWorldY.add(LEAK_MARGIN)).and(behindSurface))
-            const behind = colour.sample(select(select(fromAbove, validAbove, validBelow), bent, screenUV)).level(float(0)).rgb
+            // Underwater Snell's window looking at open sky (~90% of window pixels) is valid
+            // without reconstructing bent view/world coordinates (skips 2 mat4 multiplies).
+            const validBent = float(1).toVar()
+            If(fromAbove.or(isSky.not()), () => {
+              const view = getViewPosition(bent, sampleDepth, cameraProjectionMatrixInverse)
+              const sampleY = cameraWorldMatrix.mul(vec4(view, 1)).y
+              const behindSurface = view.z.lessThan(positionView.z)
+              const ok = select(
+                fromAbove,
+                sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)).and(behindSurface),
+                sampleY.greaterThan(surfaceWorldY.add(LEAK_MARGIN)).and(behindSurface),
+              )
+              validBent.assign(select(ok, float(1), float(0)))
+            })
+            const behind = colour.sample(select(validBent.greaterThan(0.5), bent, screenUV)).level(float(0)).rgb
             // What blending did, done here with the bent sample instead, and drawn whole.
-            res.assign(vec4(res.rgb.mul(res.a).add(behind.mul(float(1).sub(res.a))), 1))
+            res.assign(vec4(out.rgb.mul(out.a).add(behind.mul(float(1).sub(out.a))), 1))
           }).Else(() => {
-            res.assign(vec4(res.rgb, 1))
+            res.assign(vec4(out.rgb, 1))
           })
         })
       })

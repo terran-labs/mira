@@ -80,8 +80,9 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
     const b = rc.mul(mu).toVar() as N
     const rootTop = sqrt(discTop)
     const t0 = max(0.0, b.negate().sub(rootTop)).toVar() as N
-    const t1 = rootTop.sub(b).toVar() as N
-    If(ground, () => { t1.assign(min(t1, b.negate().sub(sqrt(max(discGround, 0.0))))) })
+    const t1Base = rootTop.sub(b)
+    const t1 = t1Base.toVar() as N
+    If(ground, () => { t1.assign(min(t1Base, b.negate().sub(sqrt(max(discGround, 0.0))))) })
     If(t1.greaterThan(t0), () => {
       const cosTheta = dot(direction, sunDir).toVar() as N
       const c = cosTheta.mul(0.5).add(0.5)

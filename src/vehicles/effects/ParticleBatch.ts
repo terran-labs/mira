@@ -81,14 +81,22 @@ export class ParticleBatch {
   constructor(capacity:number,sprite:Sprite,additive=false,octaves=2,motion:ParticleMotion={}){
     this.buffers = particleBuffers(capacity)
     const cfg=attribute('fxSettings','vec4'),age=this.clock.sub(cfg.x),unit=age.div(cfg.y).clamp(0,1)
+    const aliveBool = age.greaterThanEqual(0).and(age.lessThan(cfg.y))
     // Nothing once its life is over (or before it starts): a zero-size quad is never rasterised.
     // The size grew with age without end, so every dead slot was still drawn, transparent and
     // ever larger, for as long as the batch lived.
-    const size=cfg.z.add(cfg.w.mul(age.max(0))).max(0).mul(age.greaterThanEqual(0).and(age.lessThan(cfg.y)).select(1,0))
+    const size=cfg.z.add(cfg.w.mul(age.max(0))).max(0).mul(aliveBool.select(1,0))
     // Motion is solved in closed form from the birth record, so nothing uploads after emission:
     // drag integrates to (1 - e^-kt) / k, lift is a constant acceleration, wander two slow sines.
     const {lift=0,drag=0,wander=0,streak=0,aspect=1,fire=false}=motion
-    const t=age.max(0),birthVelocity=attribute('fxVelocity','vec3'),slowed=drag>0?t.mul(-drag).exp():float(1)
+    const t=age.max(0),birthVelocity=attribute('fxVelocity','vec3')
+    const slowed = drag > 0
+      ? Fn(() => {
+        const r = float(1).toVar()
+        If(aliveBool, () => { r.assign(t.mul(-drag).exp()) })
+        return r
+      })()
+      : float(1)
     let positionNode:T.Node<'vec3'>=attribute('fxOrigin','vec3').add(birthVelocity.mul(drag>0?float(1).sub(slowed).div(drag):t))
     if(lift)positionNode=positionNode.add(vec3(0,t.mul(t).mul(lift*.5),0))
     if(wander){const s=particleSeed(cfg.x,float(instanceIndex));positionNode=positionNode.add(vec3(sin(t.mul(2.3).add(s.x.mul(40))),0,sin(t.mul(1.7).add(s.y.mul(40)))).mul(t.mul(wander)))}
@@ -106,12 +114,15 @@ export class ParticleBatch {
       m=new T.SpriteNodeMaterial({transparent:true,depthWrite:false,blending:additive?T.AdditiveBlending:T.NormalBlending})
       if (like && "fog" in like) m.fog = (like as T.SpriteNodeMaterial).fog
       m.positionNode=positionNode
-      // Evaluate waterHalfWeight once per particle in the vertex stage (positionNode is the particle
-      // centre) and collapse wrong-side quads to zero size so the far-side clone pays zero fill for
-      // particles on the camera's side of the water.
-      const halfWeight: T.Node<'float'> = waterHalfWeight(positionNode, half)
+      // Evaluate waterHalfWeight only on live particle vertices (skipping 10 wave sines on dead
+      // ring slots) and collapse wrong-side quads to zero size so the far-side clone pays zero fill.
+      const halfWeight: T.Node<'float'> = Fn(() => {
+        const w = float(0).toVar()
+        If(aliveBool, () => { w.assign(waterHalfWeight(positionNode, half)) })
+        return w
+      })()
       const visibleSize = size.mul(halfWeight.greaterThan(0.001).select(float(1), float(0)))
-      const alive = age.greaterThanEqual(0).and(age.lessThan(cfg.y)).select(float(1), float(0))
+      const alive = aliveBool.select(float(1), float(0))
       // Pack per-instance tint*lighting and life*opacity*waterHalf into one vec4 varying so fragments
       // skip per-pixel sin(unit*PI)/smoothsteps, exposure/unlit lighting, and waterHalf multiplication.
       const vertTint = attribute('fxTint', 'vec3').mul(fire || additive ? hotExposureNode() : unlitShadeNode())
@@ -119,6 +130,10 @@ export class ParticleBatch {
         ? smoothstep(0, .1, unit).mul(float(1).sub(smoothstep(.72, 1, unit))).mul(alive).mul(this.opacity).mul(halfWeight)
         : this.opacity.mul(unit.mul(Math.PI).sin().max(0).mul(alive).mul(additive ? .8 : .4)).mul(halfWeight)
       const vPart = vec4(vertTint, vertAlpha).toVarying(half === 'far' ? 'vPartFar' : 'vPartNear')
+      // Pack per-instance seed, clamped age, and life unit into one vec4 varying so fragments skip
+      // per-pixel particleSeed hashing, clock subtraction, and lifetime division.
+      const seedVert = particleSeed(cfg.x, float(instanceIndex))
+      const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying(half === 'far' ? 'vPartMetaFar' : 'vPartMetaNear')
       m.scaleNode=flight?vec2(visibleSize,visibleSize.mul(float(aspect).add(flight.length().mul(streak)))):vec2(visibleSize,visibleSize.mul(aspect))
       // The quad's own up axis turned onto the flight direction (a tiny bias keeps atan defined at rest).
       if(flight)m.rotationNode=atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2)
@@ -130,7 +145,7 @@ export class ParticleBatch {
         const out = vec4(0, 0, 0, 0).toVar()
         If(pLenSq.lessThan(1.0), () => {
           const round = float(1).sub(smoothstep(.84, 1, pLenSq.sqrt()))
-          const s = sprite(p, particleSeed(cfg.x, float(instanceIndex)), age.max(0), count, unit)
+          const s = sprite(p, vPartMeta.xy, vPartMeta.z, count, vPartMeta.w)
           if (fire) {
             const w = vPart.w.mul(round)
             out.assign(vec4(s.rgb.mul(w), s.alpha.mul(w)))
