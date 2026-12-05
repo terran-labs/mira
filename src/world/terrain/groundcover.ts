@@ -274,6 +274,7 @@ const hueOn = uniform(0)
  */
 const BENDERS = 6
 const benders = Array.from({ length: BENDERS }, () => uniform(new THREE.Vector4(0, 0, 1, 0)))
+const TRAIL_TAPS = [[0.22, 0.6], [0.5, 0.3]] as const
 /**
  * Tracks left by what touches the ground (wheels, treads, a Zorb): see swish.ts. One map for
  * the module, like the benders, since only one cover is drawn at a time.
@@ -384,6 +385,9 @@ class Layer {
   private drawnZ = 0
   /** The largest scale this layer's shape may take and stay under MAX_PLANT_HEIGHT. */
   private readonly maxScale: number
+  /** Precomputed arch pier circles so plantCell never allocates archPierPositions() per cell. */
+  private readonly archPiers: { x: number; z: number; pr2: number }[] = []
+  private readonly forestOcc: SceneryOccupancy
 
   constructor(
     private readonly spec: LayerSpec, private readonly sampler: HeightSampler, private readonly seed: number,
@@ -404,6 +408,14 @@ class Layer {
     this.far = spec.far ? new Batch(spec.far, count, material) : null
     this.cellX = new Int32Array(count)
     this.cellZ = new Int32Array(count)
+    const data = sampler.data
+    this.forestOcc = forestOccupancy(data)
+    if (data.arches && data.arches.length) {
+      for (const a of data.arches) {
+        const pr = a.pierRadius + 4, pr2 = pr * pr
+        for (const pier of archPierPositions(a)) this.archPiers.push({ x: pier.x, z: pier.z, pr2 })
+      }
+    }
   }
 
   get meshes(): THREE.Mesh[] { return this.far ? [this.near.mesh, this.far.mesh] : [this.near.mesh] }
@@ -426,6 +438,8 @@ class Layer {
       this.left = count
     }
     let sinceClock = 0
+    const sea = worldLavaAltitude.value
+    const rivers = this.left > 0 ? waterRiverLines(this.sampler.data, this.sampler, sea) : undefined
     while (this.left > 0) {
       const s = this.cursor
       this.cursor = s + 1 === count ? 0 : s + 1
@@ -436,7 +450,7 @@ class Layer {
       if (this.filled && this.cellX[s] === cx && this.cellZ[s] === cz) continue
       this.cellX[s] = cx
       this.cellZ[s] = cz
-      this.plantCell(s, cx, cz, amount, treeLine)
+      this.plantCell(s, cx, cz, amount, treeLine, sea, rivers)
       this.dirty = true
       if (this.filled && ++sinceClock >= SLICE_CELLS) {
         sinceClock = 0
@@ -508,7 +522,15 @@ class Layer {
   /** How many of them are drawn with the full shape. */
   get drawnNear(): number { return this.near.drawn }
 
-  private plantCell(s: number, cx: number, cz: number, amount: number, treeLine: number): void {
+  private plantCell(
+    s: number,
+    cx: number,
+    cz: number,
+    amount: number,
+    treeLine: number,
+    sea: number,
+    rivers: ReturnType<typeof waterRiverLines> | undefined,
+  ): void {
     const data = this.sampler.data
     const { spacing } = this.spec
     const cells = Math.round(data.size / spacing)
@@ -527,19 +549,20 @@ class Layer {
     if (unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return
     const y = this.sampler.heightAt(x, z)
     O[s * 3 + 1] = y
+    // Reject underwater/shore cells immediately before spatial exclusion checks.
+    if (y < sea + SHORE_MARGIN) return
     // Dry, gentle ground, off the roads.
     const wx = wrapCoord(x, data.size), wz = wrapCoord(z, data.size)
-    if (!this.spec.motes && (forestOccupancy(data).overlaps(wx, wz, SceneryCatalog.grass.radius)
+    if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return
     // Strictly exclude all groundcover inside every materialization pad and its staging apron.
-    let minPadDist = Infinity
+    let minPadDist2 = Infinity
     const padClear2 = PAD_VEGETATION_CLEAR * PAD_VEGETATION_CLEAR
     for (const sp of data.layout.spawns) {
       const pdx = wrapDelta(wx, sp.x, data.size), pdz = wrapDelta(wz, sp.z, data.size)
       const d2 = pdx * pdx + pdz * pdz
       if (d2 < padClear2) return
-      const d = Math.sqrt(d2)
-      if (d < minPadDist) minPadDist = d
+      if (d2 < minPadDist2) minPadDist2 = d2
     }
     const monument = data.monument
     if (monument) {
@@ -563,22 +586,14 @@ class Layer {
         if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) return
       }
     }
-    const arches = data.arches
-    if (arches && arches.length) {
-      for (const a of arches) {
-        const pr = a.pierRadius + 4
-        const pr2 = pr * pr
-        for (const pier of archPierPositions(a)) {
-          const adx = wrapDelta(wx, pier.x, data.size), adz = wrapDelta(wz, pier.z, data.size)
-          if (adx * adx + adz * adz < pr2) return
-        }
-      }
+    const piers = this.archPiers
+    for (let i = 0; i < piers.length; i++) {
+      const pier = piers[i]
+      const adx = wrapDelta(wx, pier.x, data.size), adz = wrapDelta(wz, pier.z, data.size)
+      if (adx * adx + adz * adz < pier.pr2) return
     }
-    // Clear of the sea by the tallest wave the Water Lab's waves can raise (1.5 m, its
-    // WAVE_MAX_AMPLITUDE in shared/water/waves.ts) plus a little.
-    const sea = worldLavaAltitude.value
     // Where the water is drawn: the draped water rivers, not their planned lines (falls.ts).
-    if (y < sea + SHORE_MARGIN || lavaSurfaceAt(data.lava, wx, wz, -1e9, waterRiverLines(data, this.sampler, sea)) > y - 0.3) return
+    if (lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - 0.3) return
     const nrm = this.sampler.normalAt(x, z, UP)
     if (nrm.y < 0.84) return
     const half = data.size / 2
@@ -599,7 +614,8 @@ class Layer {
       if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return
       roadScale = 0.55 + 0.45 * t
     }
-    if (minPadDist < PAD_VEGETATION_FEATHER) {
+    if (minPadDist2 < PAD_VEGETATION_FEATHER * PAD_VEGETATION_FEATHER) {
+      const minPadDist = Math.sqrt(minPadDist2)
       const t = (minPadDist - PAD_VEGETATION_CLEAR) / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR)
       if (unit(phash2(cx, cz, this.seed + 7, cells), 9) > t * t * (3 - 2 * t)) return
       roadScale = Math.min(roadScale, 0.55 + 0.45 * t)
@@ -645,11 +661,19 @@ class Layer {
 export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: number): number {
   const lava = sampler.data.lava
   let best = Math.max(0, aboveSea - SHORE_MARGIN) * 2.5
-  for (const p of lava.pools) {
-    const d = Math.hypot(p.x - x, p.z - z) - p.radius
+  const pools = lava.pools
+  for (let i = 0; i < pools.length; i++) {
+    const p = pools[i]
+    const cap = (best < FLOW_REACH ? best : FLOW_REACH) + p.radius
+    const dx = p.x - x, dz = p.z - z
+    const d2 = dx * dx + dz * dz
+    if (d2 >= cap * cap) continue
+    const d = Math.sqrt(d2) - p.radius
     if (d < best) best = d
   }
-  for (const r of lava.rivers) {
+  const rivers = lava.rivers
+  for (let i = 0; i < rivers.length; i++) {
+    const r = rivers[i]
     const b = r.bounds
     if (x < b.minX - FLOW_REACH || x > b.maxX + FLOW_REACH || z < b.minZ - FLOW_REACH || z > b.maxZ + FLOW_REACH) continue
     const d = distanceToPolyline(r.points, false, x, z) - r.width / 2
@@ -666,16 +690,18 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
  */
 function clumpAt(g: Ground, x: number, z: number, period: number, seed: number): void {
   const ix = Math.floor(x / CLUMP), iz = Math.floor(z / CLUMP)
-  let best = Infinity, bh = 0, bx = 0, bz = 0
+  let bestSq = Infinity, bh = 0, bx = 0, bz = 0
   for (let dz = -1; dz <= 1; dz++) {
     for (let dx = -1; dx <= 1; dx++) {
       const h = phash2(ix + dx, iz + dz, seed, period)
       const px = (ix + dx + 0.15 + 0.7 * unit(h, 0)) * CLUMP
       const pz = (iz + dz + 0.15 + 0.7 * unit(h, 10)) * CLUMP
-      const d = Math.hypot(x - px, z - pz)
-      if (d < best) { best = d; bh = h; bx = px; bz = pz }
+      const ddx = x - px, ddz = z - pz
+      const d2 = ddx * ddx + ddz * ddz
+      if (d2 < bestSq) { bestSq = d2; bh = h; bx = px; bz = pz }
     }
   }
+  const best = Math.sqrt(bestSq)
   g.clumpD = best
   g.clump = unit(bh, 20)
   const inv = best > 1e-4 ? 1 / best : 0
@@ -1171,7 +1197,8 @@ export class GroundCover implements System {
       trail.push({ x: lead.x, z: lead.z, t: this.clock, r: lead.r, w: lead.w })
     }
     let k = slots.length
-    for (const [age, share] of [[0.22, 0.6], [0.5, 0.3]]) {
+    for (let ti = 0; ti < TRAIL_TAPS.length; ti++) {
+      const age = TRAIL_TAPS[ti][0], share = TRAIL_TAPS[ti][1]
       let at = null
       for (let i = trail.length - 1; i >= 0; i--) if (this.clock - trail[i].t >= age) { at = trail[i]; break }
       if (at) benders[k].value.set(at.x, at.z, at.r * 0.9, at.w * share)
