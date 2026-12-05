@@ -16,7 +16,8 @@
 import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
 import { scatteredWater } from '../water/underwater'
-import { BackSide, BoxGeometry, Mesh, NodeMaterial, Vector2, Vector3, type Camera } from 'three/webgpu'
+import { BackSide, BoxGeometry, Mesh, NodeMaterial, Vector2, Vector3, Vector4, type Camera } from 'three/webgpu'
+import { MAX_CELESTIAL_BODIES } from './ephemeris'
 import {
   Fn, If, abs, acos, add, cameraPosition, clamp, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, length, max, min, mix,
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, sin, smoothstep, sqrt, sub, time, uniform, vec2, vec3, vec4,
@@ -175,6 +176,12 @@ const STAR_TWINKLE_RATE = [0.6, 2.0] as const
 export class AlienSkyMesh extends Mesh {
   /** Unit vector toward the sun. */
   readonly sunDirection = uniform(new Vector3(0, 1, 0))
+  readonly celestialEnabled = uniform(0)
+  readonly moonDirection = uniform(new Vector3(0, 1, 0))
+  readonly moonStrength = uniform(1)
+  readonly bodies = Array.from({ length: MAX_CELESTIAL_BODIES }, () => ({
+    disk: uniform(new Vector4(0, 1, 0, 0)), color: uniform(new Vector3()), light: uniform(new Vector3()),
+  }))
   /** Rayleigh extinction per metre per channel, from skyMath.betaR. */
   readonly betaR = uniform(new Vector3(5.8e-6, 13.5e-6, 30.2e-6))
   /** Mie extinction per metre per channel, from skyMath.betaM. */
@@ -335,7 +342,25 @@ export class AlienSkyMesh extends Mesh {
         // Moon disc opposite the sun, so the moonlight direction has a visible source.
         const moonCos = dot(direction, sunDir.negate())
         const moon = smoothstep(0.99985, 0.99992, moonCos)
-        texColor.addAssign(vec3(0.75, 0.8, 0.9).mul(moon).mul(stars).mul(0.5).mul(Fex))
+        texColor.addAssign(vec3(0.75, 0.8, 0.9).mul(moon).mul(stars).mul(0.5).mul(Fex).mul(float(1).sub(this.celestialEnabled)))
+      })
+
+      If(this.celestialEnabled.greaterThan(0), () => {
+        const visibility = smoothstep(-0.015, 0.08, direction.y).mul(mix(1, 0.24, smoothstep(-0.1, 0.35, sunDir.y)))
+        for (const slot of this.bodies) {
+          const disk = slot.disk as N
+          const along = dot(direction, disk.xyz)
+          const tangent = direction.sub(disk.xyz.mul(along))
+          const distance = length(tangent)
+          const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001)
+          const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance))
+          // Intersect the view ray with the near hemisphere. Perspective matters
+          // when a nearby parent planet fills much of the moon's sky.
+          const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(dot(tangent, tangent)), 0)))
+          const normal = direction.mul(hit).sub(disk.xyz).div(max(disk.w, 0.00001))
+          const illumination = max(dot(normal, slot.light), 0).mul(0.96).add(0.04)
+          texColor.addAssign(slot.color.mul(illumination).mul(limb).mul(max(along, 0)).mul(visibility).mul(Fex))
+        }
       })
 
       // Procedural polar aurora curtains folded by drifting simplex noise (0 extra draw calls).
@@ -487,10 +512,10 @@ export class AlienSkyMesh extends Mesh {
 
         const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02))
         const nightGlow = float(1.0).sub(smoothstep(-0.2, 0.0, sunDir.y)).mul(this.cloudNightGlow)
-        const moonDir = sunDir.negate()
+        const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
         const moonCos = dot(direction, moonDir)
         const moonSilver = float(0.45).div(pow(sub(1.45, moonCos.mul(1.35)).max(0.05), 1.5)).clamp(0.0, 2.5)
-        const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65)
+        const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength)
         const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25))).add(moonLight.mul(moonSilver).mul(edge).mul(0.55))
         const cloudColor = mix(dayCloud, nightCloud, nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)))
 

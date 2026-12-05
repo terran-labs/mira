@@ -34,6 +34,8 @@ it.each([
   expect(duration.betaDefault).toBeGreaterThan(Number(duration.default))
   expect(guest.welcome.params[duration.id]).toBe(enabled ? duration.betaDefault : duration.default)
   expect(room.channel).toBe(hostChannel)
+  expect(host.welcome.params['sky.lobbyCelestial']).toBe(enabled)
+  expect(guest.welcome.params['sky.lobbyCelestial']).toBe(enabled)
   expect(host.welcome.params['world.scenerySpringPhysics']).toBe(enabled)
   expect(guest.welcome.params['world.scenerySpringPhysics']).toBe(enabled)
   expect(host.welcome.params['terrain.macroShapes']).toBe(enabled)

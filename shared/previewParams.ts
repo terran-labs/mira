@@ -1,6 +1,11 @@
 /** Runtime preview settings shared by the game and the room, without renderer dependencies. */
 import { defineParam } from './params'
 
+export const lobbyCelestial = defineParam<number>({
+  id: 'sky.lobbyCelestial', label: 'Show celestial bodies from the lobby solar system',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const skyAuroraStyle = defineParam<number>({
   id: 'sky.auroraStyle', label: 'Aurora look: 0 curtains, 1 low arc, 2 tall curtains, 3 glow',
   group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,

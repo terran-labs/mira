@@ -23,6 +23,9 @@ import {
 } from './sky/skyMath'
 import * as P from './sky/skyParams'
 import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver } from './sky/dayCycle'
+import { surfaceSky } from './sky/ephemeris'
+import { currentPlanet } from './planets'
+import { lobbyCelestial } from '../../shared/previewParams'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { AERIAL_HEIGHT, aerialDensityNow, fogRay, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
@@ -349,8 +352,27 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const camera = game.camera.position
     solarCoordinates(camera.x, camera.z, _terrain.size, P.sunSpatialScale.value, P.sunTilt.value, surfaceObserver)
     hour = wrapHour(currentHour(now) + surfaceObserver.longitude * 12 / Math.PI)
-    sunDirectionAt(hour, surfaceObserver.latitude * 180 / Math.PI, P.sunAzimuth.value, sun, currentDeclination(now))
-    sunDirection.set(sun[0], sun[1], sun[2])
+    const celestial = lobbyCelestial.value > 0
+    sky.celestialEnabled.value = Number(celestial)
+    let brightest = 0
+    let moonDirection: typeof sun | undefined
+    if (celestial) {
+      const bodies = surfaceSky(currentPlanet().id, now, hour, surfaceObserver.latitude * 180 / Math.PI, P.sunAzimuth.value, sun)
+      for (const [i, slot] of sky.bodies.entries()) {
+        const body = bodies[i]
+        if (!body) { slot.color.value.setScalar(0); continue }
+        slot.disk.value.set(...body.direction, Math.sin(body.radius))
+        slot.light.value.set(...body.light)
+        slot.color.value.set((body.color >> 16 & 255) / 255, (body.color >> 8 & 255) / 255, (body.color & 255) / 255)
+        const strength = Math.min(1, body.radius ** 2 * 25) * body.phase * smoothstep(0, 0.18, body.direction[1])
+        if (strength > brightest) { brightest = strength; moonDirection = body.direction }
+      }
+    } else {
+      sunDirectionAt(hour, surfaceObserver.latitude * 180 / Math.PI, P.sunAzimuth.value, sun, currentDeclination(now))
+    }
+    sunDirection.set(...sun)
+    sky.moonDirection.value.set(...(moonDirection ?? [0, 1, 0] as const))
+    sky.moonStrength.value = celestial ? brightest : 1
     const sp = P.currentSkyParams()
 
     // Sky uniforms: the per sky terms the shader used to compute per vertex.
@@ -419,9 +441,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       sunColor.setRGB(rgb[0] * k, rgb[1] * k, rgb[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
     } else {
-      const k = moon * P.sunMoonIntensity.value
+      if (moonDirection) lightDirection.set(...moonDirection)
+      else if (celestial) lightDirection.set(0, 1, 0)
+      const k = moon * P.sunMoonIntensity.value * (celestial ? brightest : 1)
       sunColor.setRGB(MOON_TINT[0] * k, MOON_TINT[1] * k, MOON_TINT[2] * k, THREE.LinearSRGBColorSpace)
-      light.position.copy(sunDirection).multiplyScalar(-500)
+      light.position.copy(lightDirection).multiplyScalar(500)
     }
     light.color.copy(sunColor)
     light.intensity = 1
@@ -430,7 +454,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // Ambient and fog from the sky's own colours.
     horizonColors(sun, sp, hc)
     const amb = Math.PI * P.sunAmbient.value
-    const moonAmb = moon * P.sunMoonIntensity.value * 0.04
+    const moonAmb = moon * P.sunMoonIntensity.value * 0.04 * (celestial ? 0.08 + 0.92 * brightest : 1)
     const z = sanitizeRGB(hc.zenith, 50)
     const m = sanitizeRGB(hc.mean, 50)
     // Low sun fill: the sky light takes some of the horizon's glow (see LOW_SUN_FILL).
