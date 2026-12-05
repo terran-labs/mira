@@ -37,6 +37,7 @@ const STATOR_TIP = .33
 const STATOR_FACE = .2
 /** Length of the strut along its span (+Y in its own frame, narrow root at the origin). */
 const STRUT_SPAN = .828
+const INV_STRUT_SPAN = 1 / STRUT_SPAN
 
 /**
  * Tail and brake lamps. Under three's ACES tone mapping pure red saturates at about 1.0 and
@@ -173,7 +174,7 @@ function planformOutline(meshes: THREE.Mesh[]): THREE.Vector2[] {
 /** Reused per frame so setWheel and setDrive allocate nothing. */
 const scratch = {
   matrix: new THREE.Matrix4(), shock: new THREE.Matrix4(), foot: new THREE.Vector3(), axis: new THREE.Vector3(), side: new THREE.Vector3(), span: new THREE.Vector3(), thick: new THREE.Vector3(), chord: new THREE.Vector3(),
-  point: new THREE.Vector3(), velocity: new THREE.Vector3(), color: new THREE.Color(), white: new THREE.Color(1, 1, 1), dt: 0,
+  point: new THREE.Vector3(), velocity: new THREE.Vector3(), color: new THREE.Color(), white: new THREE.Color(1, 1, 1), dt: 0, now: 0,
 }
 
 /**
@@ -257,7 +258,8 @@ export class MiraBuggySkin implements BuggySkin {
     // Scripts find the skin by this name (tools/velocity-isolate.mjs).
     this.object.name = 'mira buggy skin'
     const r0 = LAYOUT.rest, m0 = LAYOUT.mounts[3]
-    this.strutRest = Math.hypot(r0.x - m0.x, r0.y - m0.y, r0.z - m0.z)
+    const dx0 = r0.x - m0.x, dy0 = r0.y - m0.y, dz0 = r0.z - m0.z
+    this.strutRest = Math.sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0)
     this.wheels.forEach((w, i) => {
       this.object.add(w)
       w.add(this.rollers[i])
@@ -400,7 +402,7 @@ export class MiraBuggySkin implements BuggySkin {
     // Additive light washes out to white over a sunlit desert, so a normally blended tint layer
     // underneath keeps the accent hue readable at noon; at night the additive glow dominates.
     // Both layers split per fragment across the water surface so waves never flip whole wing meshes.
-    const span = Math.max(0.001, ...outline.map(point => point.x))
+    const invSpan = 1 / Math.max(0.001, ...outline.map(point => point.x))
     // Keep field.lattice (fwidth) and field.contact (depth texture) as explicit Fn args outside the
     // waterHalfWeight branch for WGSL uniformity, while guarding the outline loop, flow, fresnel,
     // scan, and absorb ALU on the inactive water-half pass (w == 0).
@@ -424,7 +426,7 @@ export class MiraBuggySkin implements BuggySkin {
         const afterOut = float(0).toVar()
         If(this.scanOpen.lessThan(0.999), () => {
           const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
-          const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.div(span)).add(wobble)
+          const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.mul(invSpan)).add(wobble)
           cover.assign(smoothstep(-.018, .018, behind))
           const hot = float(1).sub(smoothstep(0, .035, behind.abs()))
           const fade = float(1).sub(smoothstep(.88, .999, this.scanOpen))
@@ -456,7 +458,7 @@ export class MiraBuggySkin implements BuggySkin {
         const cover = float(1).toVar()
         If(this.scanOpen.lessThan(0.999), () => {
           const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
-          const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.div(span)).add(wobble)
+          const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.mul(invSpan)).add(wobble)
           cover.assign(smoothstep(-.018, .018, behind))
         })
         out.assign(ta.mul(cover).mul(w))
@@ -628,10 +630,10 @@ export class MiraBuggySkin implements BuggySkin {
   private strutMatrix(hub: THREE.Vector3, mount: THREE.Vector3, out: THREE.Matrix4): void {
     const span = scratch.span.copy(mount).sub(hub), length = span.length()
     if (length < 1e-6) { out.makeTranslation(hub.x, hub.y, hub.z); return }
-    span.divideScalar(length)
+    span.multiplyScalar(1 / length)
     const thick = scratch.thick.copy(up).addScaledVector(span, -up.dot(span)).normalize().negate()
     const chord = scratch.chord.crossVectors(span, thick)
-    const stretch = Math.max(1, (length + STRUT_SPAN - this.strutRest) / STRUT_SPAN)
+    const stretch = Math.max(1, (length + STRUT_SPAN - this.strutRest) * INV_STRUT_SPAN)
     out.makeBasis(chord, span.multiplyScalar(stretch), thick).setPosition(hub)
   }
 
@@ -760,15 +762,22 @@ export class MiraBuggySkin implements BuggySkin {
     }
     const wheel = this.wheels[index], out = index % 2 ? 1 : -1
     if (!this.tyreBatch?.visible && !this.midTyres?.visible && !showStator) wheel.updateMatrix()
+    const haloSize = lit > .004 ? .08 + .16 * effort : 0
+    const hr = c.r * lit, hg = c.g * lit, hb = c.b * lit
     for (let tip = 0; tip < 2; tip++) {
       const p = scratch.point.set(out * STATOR_FACE, 0, tip ? STATOR_TIP : -STATOR_TIP).applyMatrix4(wheel.matrix)
-      const on = lit > .004
-      this.sparks.setHalo(index * 2 + tip, p.x, p.y, p.z, on ? .08 + .16 * effort : 0, c.r * lit, c.g * lit, c.b * lit)
+      this.sparks.setHalo(index * 2 + tip, p.x, p.y, p.z, haloSize, hr, hg, hb)
     }
     // Sparks: only at the motor's peak load (the caller's `sparks`), a few per second rising
     // to a spray, from a random tip.
-    const now = (performance.now() - this.start) / 1000
-    if (index === 0) { this.lastDriveTime = this.lastDriveTime < 0 ? now : this.lastDriveTime; scratch.dt = Math.min(.1, now - this.lastDriveTime); this.lastDriveTime = now }
+    if (index === 0) {
+      const now = (performance.now() - this.start) * 0.001
+      scratch.now = now
+      this.lastDriveTime = this.lastDriveTime < 0 ? now : this.lastDriveTime
+      scratch.dt = Math.min(.1, now - this.lastDriveTime)
+      this.lastDriveTime = now
+    }
+    const now = scratch.now
     const hard = regen ? 0 : THREE.MathUtils.clamp(sparks, 0, 1)
     this.sparkDebt[index] = Math.min(3, this.sparkDebt[index] + hard * hard * 36 * motorSparkAmount.value * scratch.dt)
     while (this.sparkDebt[index] >= 1) {

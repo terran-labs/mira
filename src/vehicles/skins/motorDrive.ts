@@ -39,7 +39,7 @@ export function motorDrive(s: MotorDriveInput, out: MotorDrive = {effort: 0, reg
   if (Math.sign(y) !== Math.sign(s.forwardSpeed) && Math.abs(s.forwardSpeed) > REGEN_SPEED) {
     // Braking load scales with the speed being shed; quiet below a jog.
     out.regen = true
-    out.effort = Math.abs(y) * Math.min(1, Math.abs(s.forwardSpeed) / 6)
+    out.effort = Math.abs(y) * Math.min(1, Math.abs(s.forwardSpeed) * (1 / 6))
     return out
   }
   // The classic motor's torque falls linearly to nothing at top speed (VB 280-285), so the
