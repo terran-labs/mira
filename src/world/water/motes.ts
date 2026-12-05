@@ -59,11 +59,14 @@ export class Motes {
     const r = uv().sub(0.5).length()
     const disc = float(1).sub(smoothstep(0.15, 0.5, r))
     // Fade at the edge of the box so the wrap is never seen, and very close to the lens.
-    const edge = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, local.length())).mul(smoothstep(0.2, 0.8, local.length()))
+    // Pack all per-instance opacity factors into one vertex varying so fragments only evaluate the radial disc.
+    const localLen = local.length()
+    const edge = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, localLen)).mul(smoothstep(0.2, 0.8, localLen))
     const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65)
     material.colorNode = mix(this.tint.mul(1.6), vec3(4, 1.4, 0.2), this.lava)
     const inLiquid = float(1).sub(smoothstep(-0.08, 0.08, at.y.sub(this.surface)))
-    material.opacityNode = disc.mul(edge).mul(twinkle).mul(inLiquid).mul(this.amount).mul(mix(float(0.35), float(0.9), this.lava))
+    const moteAlpha = edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(mix(float(0.35), float(0.9), this.lava)).toVarying('vMoteAlpha')
+    material.opacityNode = disc.mul(moteAlpha)
     this.mesh = new T.Mesh(g, material)
     this.mesh.name = 'liquid-motes'
     this.mesh.frustumCulled = false

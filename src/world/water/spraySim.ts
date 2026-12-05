@@ -335,14 +335,22 @@ export class SpraySim {
     this.time += dt
     if (dt === 0) return
     const hadVisible = this.dropletCount > 0 || this.ringCount > 0 || this.rippletCount > 0 || this.wakePoints > 0
+    if (!hadVisible && this.vehicles.size === 0 && this.crossings.size === 0 && this.requested === 0 && this.requestRate < 1e-6) {
+      this.throttle = 1
+      return
+    }
     const d = this.droplets
+    const dragMist = Math.exp(-2.5 * dt)
+    const dragWisp = Math.exp(-1.15 * dt)
+    const dragWispY = Math.exp(-.85 * dt)
+    const dragDrop = Math.exp(-.35 * dt)
     for (let i = 0; i < this.dropletCount;) {
       const o = i * D, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2
       d[o + DAGE] += dt
       // Mist hangs and spreads; frothy wisps decelerate rapidly in air; heavy drops arc cleanly.
-      const drag = mist ? Math.exp(-2.5 * dt) : wisp ? Math.exp(-1.15 * dt) : Math.exp(-.35 * dt)
+      const drag = mist ? dragMist : wisp ? dragWisp : dragDrop
       d[o + DVX] *= drag; d[o + DVZ] *= drag
-      d[o + DVY] = d[o + DVY] * (mist ? drag : wisp ? Math.exp(-.85 * dt) : 1) - (mist ? .55 : wisp ? GRAVITY * .65 : GRAVITY) * dt
+      d[o + DVY] = d[o + DVY] * (mist ? dragMist : wisp ? dragWispY : 1) - (mist ? .55 : wisp ? GRAVITY * .65 : GRAVITY) * dt
       d[o + DX] += d[o + DVX] * dt; d[o + DY] += d[o + DVY] * dt; d[o + DZ] += d[o + DVZ] * dt
       const landed = !mist && d[o + DVY] < 0 && d[o + DY] <= d[o + DFLOOR]
       if (landed && !wisp && d[o + DSIZE] >= RIPPLET_DROP) this.ripplet(d[o + DX], d[o + DFLOOR], d[o + DZ], d[o + DSIZE])
@@ -360,6 +368,7 @@ export class SpraySim {
     const demand = this.requestRate * this.meanLife
     this.throttle = demand > this.cap.droplets * .85 ? this.cap.droplets * .85 / demand : 1
     const p = this.points, P = this.cap.points
+    const wakeSlow = Math.exp(-.45 * dt)
     for (let arm = 0; arm < this.armCount.length; arm++) {
       let start = this.armStart[arm], count = this.armCount[arm]
       // Oldest first: drop expired points from the tail of the ring.
@@ -369,8 +378,7 @@ export class SpraySim {
       for (let k = 0; k < count; k++) {
         const o = (arm * P + (start + k) % P) * W
         p[o + WAGE] += dt
-        const slow = Math.exp(-.45 * dt)
-        p[o + WVX] *= slow; p[o + WVZ] *= slow
+        p[o + WVX] *= wakeSlow; p[o + WVZ] *= wakeSlow
         p[o + WX] += p[o + WVX] * dt; p[o + WZ] += p[o + WVZ] * dt
         p[o + WY] = this.surface(p[o + WX], p[o + WZ], p[o + WY] - WAKE_LIFT) + WAKE_LIFT
       }

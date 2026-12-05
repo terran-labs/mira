@@ -114,21 +114,39 @@ export class WaterEffects implements System {
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size
     if(size!==this.size){this.size=size;this.ripples.configure(size)}
     this.spray.update(dt);this.lavaSpray.update(dt)
-    if(waterSpray.value||waterRipples.value){
+    const activeVehicles=net?net.audibleVehicles():this.bots.vehicles
+    const sprayOrRipples=waterSpray.value||waterRipples.value
+    const lavaHits=this.lavaHits
+    lavaHits.length=0
+    let lavaHitCount=0
+    if(sprayOrRipples){
       const vehicles=this.vehicleScratch
       vehicles.clear()
       vehicles.add(this.player)
-      for(const v of (net?net.audibleVehicles():this.bots.vehicles))vehicles.add(v)
+      for(const v of activeVehicles)vehicles.add(v)
+      const camera=game.camera.position
       for(const v of vehicles){
         if(!game.world.getRigidBody(v.body.handle))continue
-        const p=v.body.translation(),camera=game.camera.position
+        const p=v.body.translation()
         const x=nearestImage(p.x,camera.x,size),z=nearestImage(p.z,camera.z,size)
         const dxCam=x-camera.x,dzCam=z-camera.z
-        if(dxCam*dxCam+dzCam*dzCam>22500)continue
+        const d2Cam=dxCam*dxCam+dzCam*dzCam
+        if(d2Cam>22500)continue
         const kind=terrain.liquidKindAt?.(x,z)
         if(!kind)continue
         const surface=terrain.liquidHeightAt?.(x,z)??-Infinity
         if(!Number.isFinite(surface))continue
+        if(kind==='lava'){
+          const minSubmerge=v.kind==='hovercraft'&&!v.zorbed?0:-0.35
+          if(surface-p.y>minSubmerge){
+            const radius=v.zorbed?Math.max(1.8,v.zorb.radius*1.15):v.kind==='jet'?2.9:2.2
+            let slot=this.lavaPool[lavaHitCount]
+            if(!slot){slot={d2:0,c:{x:0,y:0,z:0,radius:0}};this.lavaPool[lavaHitCount]=slot}
+            slot.d2=d2Cam;slot.c.x=x;slot.c.y=surface;slot.c.z=z;slot.c.radius=radius
+            lavaHits.push(slot)
+            lavaHitCount++
+          }
+        }
         // Skip double Rapier WASM collider scans when the vehicle is far above max cushion/downwash reach.
         if(p.y>surface+18&&!v.zorbed){
           const velocity=v.body.linvel();this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
@@ -230,9 +248,10 @@ export class WaterEffects implements System {
     }
     this.trailBubbles(dt,splitView,camWaterSurface)
     this.thrusterBubbles(dt,splitView,camWaterSurface)
-    this.sinkInLava()
+    if(sprayOrRipples)this.flushLavaContacts(lavaHitCount)
+    else this.sinkInLava(activeVehicles)
     this.bubbles.update(dt,waterUnderwater.value,splitView)
-    this.sortAcrossSurface(waterUnderwater.value?camWaterSurface:undefined)
+    this.sortAcrossSurface(waterUnderwater.value?camWaterSurface:undefined,activeVehicles)
     this.sortedFrame=this.game.frames
   }
   private sortedFrame=-1
@@ -358,12 +377,12 @@ export class WaterEffects implements System {
   private readonly waterAt=(x:number,z:number)=>this.terrain.liquidKindAt?.(x,z)==='water'?this.terrain.liquidHeightAt?.(x,z)??-Infinity:-Infinity
   private readonly placeAbove=(child:THREE.Object3D)=>{if((child as THREE.Mesh).isMesh)this.across.place(child,1,0)}
   private readonly placeBelow=(child:THREE.Object3D)=>{if((child as THREE.Mesh).isMesh)this.across.place(child,-1,0)}
-  private sortAcrossSurface(knownCamSurface?:number){
+  private sortAcrossSurface(knownCamSurface?:number,knownVehicles?:Iterable<Vehicle>){
     const {game,across}=this,c=game.camera.position,camSurface=knownCamSurface!==undefined?knownCamSurface:this.waterAt(c.x,c.z)
     across.begin(c.y<camSurface,this.waterAt,camSurface)
     // Vehicles near enough to see; one further off keeps its last order until it comes back.
     if(this.near(this.player.object)){this.player.object.updateWorldMatrix(false,true);across.tree(this.player.object)}
-    for(const v of net?net.audibleVehicles():this.bots.vehicles)if(v!==this.player&&this.near(v.object)){v.object.updateWorldMatrix(false,true);across.tree(v.object)}
+    for(const v of knownVehicles??(net?net.audibleVehicles():this.bots.vehicles))if(v!==this.player&&this.near(v.object)){v.object.updateWorldMatrix(false,true);across.tree(v.object)}
     for(const o of game.scene.children)if(o.userData.zorbShield&&this.near(o))across.visit(o)
     for(const [o,mode] of trackedAcrossWater()){
       if(!o.parent||!o.visible)continue
@@ -401,13 +420,27 @@ export class WaterEffects implements System {
   private readonly lavaPool: { d2: number; c: LavaContact }[] = []
   private readonly lavaOut: LavaContact[] = []
   private hadLavaContacts = false
-  private sinkInLava(){
+  private flushLavaContacts(hitCount:number){
+    if(hitCount===0){
+      if(this.hadLavaContacts){this.hadLavaContacts=false;setLavaContacts([])}
+      return
+    }
+    const hits=this.lavaHits
+    this.hadLavaContacts=true
+    if(hitCount>1)hits.sort((a,b)=>a.d2-b.d2)
+    const out=this.lavaOut
+    const limit=hitCount<8?hitCount:8
+    out.length=limit
+    for(let i=0;i<limit;i++)out[i]=hits[i].c
+    setLavaContacts(out)
+  }
+  private sinkInLava(activeVehicles?:Iterable<Vehicle>){
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size,cam=game.camera.position
     const hits=this.lavaHits;hits.length=0
     const seen=this.vehicleScratch
     seen.clear()
     seen.add(this.player)
-    for(const v of (net?net.audibleVehicles():this.bots.vehicles))seen.add(v)
+    for(const v of (activeVehicles??(net?net.audibleVehicles():this.bots.vehicles)))seen.add(v)
     let hitCount=0
     for(const v of seen){
       if(!game.world.getRigidBody(v.body.handle))continue
@@ -426,17 +459,7 @@ export class WaterEffects implements System {
       hits.push(slot)
       hitCount++
     }
-    if(hitCount===0){
-      if(this.hadLavaContacts){this.hadLavaContacts=false;setLavaContacts([])}
-      return
-    }
-    this.hadLavaContacts=true
-    if(hitCount>1)hits.sort((a,b)=>a.d2-b.d2)
-    const out=this.lavaOut
-    const limit=hitCount<8?hitCount:8
-    out.length=limit
-    for(let i=0;i<limit;i++)out[i]=hits[i].c
-    setLavaContacts(out)
+    this.flushLavaContacts(hitCount)
   }
   /** A moving submerged player vehicle trails bubbles. */
   private trailBubbles(dt:number,split=false,camSurface?:number){
