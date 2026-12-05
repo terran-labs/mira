@@ -18,7 +18,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, length,
+  Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, length,
   max, mix, mod, normalGeometry, normalLocal, normalView, normalize, positionGeometry, positionLocal, positionView, positionViewDirection,
   select, sign, sin, smoothstep, time, uniform, uv, vec2, vec3,
 } from 'three/tsl'
@@ -378,14 +378,23 @@ const scale = (p: N, lean: number): N => {
  * needs no UV unwrap and stays fixed to the body. Height is metres of relief. The relief fades
  * out as a scale shrinks toward a pixel, which is what stops distant paint from shimmering.
  */
-function scaleHeight(cell: number, relief: number, lean: number): ScaleField {
-  const n = abs(normalLocal), w4 = n.mul(n).mul(n).mul(n), w = w4.div(w4.x.add(w4.y).add(w4.z))
+function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N, activeMask: N | null): ScaleField {
   const { size, depth } = paintControls(), span: N = size.mul(cell)
-  const p = positionLocal.div(span)
-  const h = scale(p.zy, lean).mul(w.x).add(scale(p.xz, lean).mul(w.y)).add(scale(p.xy, lean).mul(w.z))
-  const footprint = length(fwidth(positionLocal)).div(span)
+  const footprint = posFootprint.div(span)
   // Full relief down to about three pixels per scale, gone at about one and a half.
   const fade = smoothstep(.7, .3, footprint)
+  const h = Fn(() => {
+    const out = float(0).toVar()
+    const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
+    If(run, () => {
+      const n = abs(normalLocal), w4 = n.mul(n).mul(n).mul(n), w = w4.div(w4.x.add(w4.y).add(w4.z))
+      const p = positionLocal.div(span)
+      If(w.x.greaterThan(0.001), () => { out.addAssign(scale(p.zy, lean).mul(w.x)) })
+      If(w.y.greaterThan(0.001), () => { out.addAssign(scale(p.xz, lean).mul(w.y)) })
+      If(w.z.greaterThan(0.001), () => { out.addAssign(scale(p.xy, lean).mul(w.z)) })
+    })
+    return out
+  })()
   // `lit` is 0 in a seam and 1 on a scale. Past the fade it settles on the average of the
   // pattern, so paint too far away to resolve its scales keeps the same overall tone.
   return { height: h.mul(span).mul(relief).mul(depth).mul(fade), lit: mix(.88, smoothstep(0, .45, h), fade), fade }
@@ -395,16 +404,25 @@ function scaleHeight(cell: number, relief: number, lean: number): ScaleField {
  * Tyre relief in the wheel's own frame (axle along x): chevron lugs across the tread, a centre
  * groove, and fine radial ribs on the sidewall. Returns metres.
  */
-function tyreHeight(): N {
+function tyreHeight(activeMask: N | null): N {
   // Geometry attributes stay in the wheel frame; local nodes include instance transforms.
   // Use the same frame for the footprint so filtering follows each rotating tyre too.
-  const p = positionGeometry, angle = atan(p.y, p.z), radius = length(p.yz)
-  const sidewall = smoothstep(.5, .85, abs(normalGeometry.x))
-  const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(abs(p.x).div(radius.max(.05)).mul(1.6))).sub(.5))
-  const tread = smoothstep(.1, .2, lug).mul(smoothstep(.02, .07, abs(p.x).div(radius.max(.05))))
-  const ribs = sin(angle.mul(96)).mul(.5).add(.5).mul(.25)
+  const p = positionGeometry, radius = length(p.yz)
   const footprint = length(fwidth(positionGeometry)).div(radius.max(.05).mul(.12))
-  return mix(tread, ribs, sidewall).mul(radius.mul(.035)).mul(smoothstep(.6, .15, footprint))
+  const fade = smoothstep(.6, .15, footprint)
+  return Fn(() => {
+    const out = float(0).toVar()
+    const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
+    If(run, () => {
+      const angle = atan(p.y, p.z)
+      const sidewall = smoothstep(.5, .85, abs(normalGeometry.x))
+      const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(abs(p.x).div(radius.max(.05)).mul(1.6))).sub(.5))
+      const tread = smoothstep(.1, .2, lug).mul(smoothstep(.02, .07, abs(p.x).div(radius.max(.05))))
+      const ribs = sin(angle.mul(96)).mul(.5).add(.5).mul(.25)
+      out.assign(mix(tread, ribs, sidewall).mul(radius.mul(.035)).mul(fade))
+    })
+    return out
+  })()
 }
 
 /**
@@ -486,6 +504,23 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   // Faceted panels are a property of the surface, not a look: carried into every tier.
   material.flatShading = first.flatShading
   const id = merged ? attribute<'float'>('surfaceId', 'float').round() : null
+  const masks: N[] = sources.map((_, i) => (id ? id.equal(i).select(1, 0) : float(1)))
+  const cellMasks = new Map<string, N>()
+  let tyreMask: N | null = null
+  if (id) {
+    sources.forEach((_, i) => {
+      const role = roles[i], cell = LOOK[role].cell
+      if (cell > 0) {
+        const key = `${cell}`
+        const prev = cellMasks.get(key)
+        cellMasks.set(key, prev ? prev.add(masks[i]) : masks[i])
+      } else if (role === 'tyre') {
+        tyreMask = tyreMask ? tyreMask.add(masks[i]) : masks[i]
+      }
+    })
+  }
+  const hasScale = roles.some(r => LOOK[r].cell > 0)
+  const posFootprint: N | null = (hasScale || tier === 3) ? length(fwidth(positionLocal)) : null
   let color: N = vec3(0), emission: N = vec3(0), roughness: N = float(0), metalness: N = float(0)
   let coat: N = float(0), coatRoughness: N = float(0), height: N = float(0), flake: N = float(0), flip: N = float(0)
   // 1 everywhere except in the seams between scales.
@@ -495,7 +530,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const heights = new Map<string, N>(), scales = new Map<string, ScaleField>()
   sources.forEach((source, i) => {
     const role = roles[i], look = LOOK[role]
-    const mask: N = id ? id.equal(i).select(1, 0) : float(1)
+    const mask: N = masks[i]
     // Authored physical materials and unclassified trim keep their own response.
     // `trim` is the one role where the vehicle supplies its own roughness and metalness.
     const own = source instanceof T.MeshPhysicalMaterial || role === 'trim' || role === 'lamp'
@@ -513,7 +548,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     coatRoughness = coatRoughness.add(mask.mul(source instanceof T.MeshPhysicalMaterial ? source.clearcoatRoughness : .06))
     if (role === 'tyre') {
       const key = 'tyre'
-      if (!heights.has(key)) heights.set(key, tyreHeight())
+      if (!heights.has(key)) heights.set(key, tyreHeight(tyreMask))
       height = height.add(heights.get(key).mul(mask))
     } else if (role === 'track') {
       if (!track) {
@@ -535,7 +570,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       roughness = roughness.add(float(1).sub(track.fade).mul(.08).mul(mask))
     } else if (look.cell > 0) {
       const key = `${look.cell}`
-      if (!scales.has(key)) { const field = scaleHeight(look.cell, look.relief, look.lean); scales.set(key, field); heights.set(key, field.height) }
+      if (!scales.has(key)) { const field = scaleHeight(look.cell, look.relief, look.lean, posFootprint!, cellMasks.get(key) ?? null); scales.set(key, field); heights.set(key, field.height) }
       const field = scales.get(key)!
       height = height.add(field.height.mul(mask))
       lit = lit.sub(float(1).sub(field.lit).mul(mask))
@@ -544,13 +579,21 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     }
     if (role === 'paint' || role === 'accent') { flake = flake.add(mask); flip = flip.add(mask) }
   })
-  let normal: N = heights.size ? bumpNormal(height, normalView) : normalView
+  const bumped: N = heights.size ? bumpNormal(height, normalView) : normalView
+  let normal: N = bumped
   if (tier === 3) {
     // Metal flakes: each 2.5 mm lattice cell tilts the base layer a little, so single cells
     // catch the sun and the sky as the vehicle turns. Fades before a flake reaches a pixel.
-    const cell = floor(positionLocal.mul(400))
-    const near = smoothstep(.9, .25, length(fwidth(positionLocal)).mul(400))
-    normal = normalize(normal.add(hash3(cell).sub(.5).mul(.34).mul(paintControls().flakes).mul(flake).mul(near)))
+    const near = smoothstep(.9, .25, posFootprint!.mul(400))
+    const flakeWeight = paintControls().flakes.mul(flake).mul(near)
+    normal = Fn(([base, w]: [N, N]) => {
+      const out = base.toVar()
+      If(w.greaterThan(0.001), () => {
+        const cell = floor(positionLocal.mul(400))
+        out.assign(normalize(out.add(hash3(cell).sub(.5).mul(.34).mul(w))))
+      })
+      return out
+    })(normal, flakeWeight)
     // Colour flip: toward grazing angles the paint shifts to its neighbouring hue, the
     // deeper indigo that the 2011 body shows where it turns away from the camera.
     const grazing = float(1).sub(abs(dot(normalView, positionViewDirection))).pow(2.5)
@@ -578,7 +621,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // them dark.
     material.clearcoatNode = scales.size ? coat.mul(mix(float(1).sub(paintControls().seams.mul(.85)), 1, lit)) : coat
     material.clearcoatRoughnessNode = coatRoughness
-    if (heights.size) material.clearcoatNormalNode = normalize(mix(normalView, bumpNormal(height, normalView), .2))
+    if (heights.size) material.clearcoatNormalNode = normalize(mix(normalView, bumped, .2))
   }
   return material
 }
@@ -650,17 +693,30 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   let strength: N
   if (tier === 1) strength = rim.mul(1.1).add(.07).mul(outside)
   else {
-    const n = abs(normalLocal), w4 = n.mul(n).mul(n).mul(n), w = w4.div(w4.x.add(w4.y).add(w4.z))
-    const p = positionLocal.div(CANOPY_CELL)
-    const edge: N = hexCell(p.zy).x.mul(w.x).add(hexCell(p.xz).x.mul(w.y)).add(hexCell(p.xy).x.mul(w.z))
     const footprint = length(fwidth(positionLocal)).div(CANOPY_CELL)
-    const lattice = float(1).sub(smoothstep(0, .07, edge)).mul(smoothstep(.7, .3, footprint))
-    // A band of light travelling from nose to tail about every three seconds.
-    const band = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5).pow(6)
-    const seenOut = rim.mul(1.1).add(lattice.mul(band.mul(.9).add(.22))).add(.06)
+    const latticeFade = smoothstep(.7, .3, footprint)
     // From inside it is clear: no lattice and no band, so nothing is drawn across the tub or
     // the view (the owner, 4 December 2026, #213: no hexagon shapes inside a cockpit).
-    strength = seenOut.mul(outside)
+    strength = Fn(() => {
+      const out = float(0).toVar()
+      If(outside.greaterThan(0.5), () => {
+        const latticeBand = float(0).toVar()
+        If(latticeFade.greaterThan(0.001), () => {
+          const n = abs(normalLocal), w4 = n.mul(n).mul(n).mul(n), w = w4.div(w4.x.add(w4.y).add(w4.z))
+          const p = positionLocal.div(CANOPY_CELL)
+          const edge = float(0).toVar()
+          If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
+          If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
+          If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
+          const lattice = float(1).sub(smoothstep(0, .07, edge)).mul(latticeFade)
+          // A band of light travelling from nose to tail about every three seconds.
+          const band = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5).pow(6)
+          latticeBand.assign(lattice.mul(band.mul(.9).add(.22)))
+        })
+        out.assign(rim.mul(1.1).add(latticeBand).add(.06))
+      })
+      return out
+    })()
   }
   material.blending = T.CustomBlending
   material.blendSrc = T.OneFactor; material.blendDst = T.OneMinusSrcAlphaFactor

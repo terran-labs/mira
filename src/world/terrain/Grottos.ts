@@ -578,7 +578,7 @@ export class Grottos implements System {
 
   /** Put each of a grotto's mushrooms in the mesh of its shape and level. A dozen matrices, only when a level changes. */
   private deal(s: Stand): void {
-    for (const mesh of s.meshes.flat()) mesh.count = 0
+    for (const mesh of s.allMeshes) mesh.count = 0
     s.site.plants.forEach((pl, i) => {
       const lod = s.level[i]
       if (lod < 0) { this.slots.delete(pl); return }
@@ -592,7 +592,7 @@ export class Grottos implements System {
       const young = 1 - Math.max(0, Math.min(1, (pl.scale - 0.35) / 2.2)), shade = (0.86 + 0.24 * young) * (0.9 + 0.2 * pl.tone)
       mesh.setColorAt(slot, this.tint.setRGB(shade * (1 + 0.05 * young), shade * (1 + 0.02 * young), shade * (1 - 0.08 * young)))
     })
-    for (const mesh of s.meshes.flat()) {
+    for (const mesh of s.allMeshes) {
       mesh.visible = mesh.count > 0
       if (!mesh.visible) continue
       mesh.instanceMatrix.needsUpdate = true
@@ -606,7 +606,7 @@ export class Grottos implements System {
     let triangles = 0, draws = 0
     for (const s of this.stands) {
       s.site.plants.forEach((pl, i) => { if (s.level[i] >= 0) { plants.push({ x: pl.x, z: pl.z, lod: s.level[i] }); byLod[s.level[i]]++ } })
-      for (const mesh of s.meshes.flat()) if (mesh.visible && mesh.count > 0) { draws++; triangles += mesh.count * mesh.geometry.getAttribute('position').count / 3 }
+      for (const mesh of s.allMeshes) if (mesh.visible && mesh.count > 0) { draws++; triangles += mesh.count * mesh.geometry.getAttribute('position').count / 3 }
     }
     return { plants, triangles, draws, byLod }
   }

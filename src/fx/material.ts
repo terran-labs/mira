@@ -209,8 +209,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const hullRim = hullGlow.x
   const hullCore = hullGlow.y
 
-  // Lava over the bed here, for the shore (one read of the bed texture).
-  const shoreDepthNode = o.shoreline ? (o.clipmap ? altitude : positionWorld.y).sub(bedAt(positionWorld.xz)) : null
+  // Lava over the bed here, for the shore (one read of the bed texture; explicit mip 0 when
+  // evaluated inside the near-distance guard so WebGPU uniformity stays intact).
+  const shoreDepthNode = o.shoreline ? (o.clipmap ? altitude : positionWorld.y).sub(bedAt(positionWorld.xz, !!o.far)) : null
 
   /**
    * The surface's colour for one pattern: `metres` are its coordinates and `direction` the way it
@@ -251,7 +252,6 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     // Dark skin, in sparse rafts with soft edges: over cool melt, or gathered where cells sink.
     const raft = mix(noise(q.mul(0.75).add(vec2(11.9, 3.3))).mul(0.62).add(b.mul(0.38)), float(1).sub(broad).mul(0.7).add(b.mul(0.3)), look.skinAtSinks)
     const skinLevel = crust.mul(look.skin)
-    const ember = noise(q.mul(3.1)).pow(5).mul(0.09).mul(crustGlowU)
 
     // The shore. Lava cools where it runs thin over the bank: the shallows darken and skin over,
     // their seams still glowing, and right at the contact a thread of fresh melt laps in and out.
@@ -281,6 +281,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       .add(upwelling.sub(0.5).mul(look.cells)).add(seams.mul(look.veins)).add(ropes.sub(0.5).mul(0.13)).sub(margin.mul(0.3))
     const skinEdge = float(0.74).sub(skinLevel.mul(0.3)).sub(margin.mul(0.07))
     const skin = smoothstep(skinEdge, skinEdge.add(0.09), raft).mul(look.skinDark).mul(float(1).sub(seams.mul(0.75)))
+    const crustMix = skin.mul(float(1).sub(max(rim, hullRim)))
 
     // The melt's colour by temperature: dull red where it has cooled, the molten colour in the
     // body, yellow white only in the hottest threads and upwellings.
@@ -290,10 +291,19 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const amber = vec3(1, 0.36, 0.05).mul(glow).mul(dim)
     const body = mix(mix(mix(hot.mul(0.1), hot.mul(0.5), smoothstep(0, 0.34, heat)), hot, smoothstep(0.34, 0.62, heat)), amber, smoothstep(0.62, 0.86, heat))
     const lit = mix(body, white, max(smoothstep(0.88, 1, heat).mul(0.8), hullCore.mul(0.9)))
-    const crustBase = vec3(0.032, 0.02, 0.022).mul(crustDim).mul(mix(float(0.35), float(1), crustGlowU))
-    // Skin is thin: the melt under it shows through as a dull red, so it never reads as a grey slab.
-    const crustColour = crustBase.add(molten.mul(glow).mul(crustDim).mul(ember.add(0.03)))
-    return mix(lit, crustColour, skin.mul(float(1).sub(max(rim, hullRim))))
+    // Skip crust ember noise + pow(5) on open glowing melt pixels where crustMix is 0.
+    return Fn(() => {
+      const out = lit.toVar()
+      const cm = crustMix.toVar()
+      If(cm.greaterThan(0.001), () => {
+        const ember = noise(q.mul(3.1)).pow(5).mul(0.09).mul(crustGlowU)
+        const crustBase = vec3(0.032, 0.02, 0.022).mul(crustDim).mul(mix(float(0.35), float(1), crustGlowU))
+        // Skin is thin: the melt under it shows through as a dull red, so it never reads as a grey slab.
+        const crustColour = crustBase.add(molten.mul(glow).mul(crustDim).mul(ember.add(0.03)))
+        out.assign(mix(out, crustColour, cm))
+      })
+      return out
+    })()
   }
 
   let near: Node<'vec3'>
@@ -315,9 +325,19 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
 
   const hot = molten.mul(glow).mul(dim), skinLevel = crust.mul(look.skin)
   // Far away the pattern is smaller than a pixel: the sea settles to its average glow.
+  // Skip the entire near pattern (8+ noises, bed fetch, bubbles) past the far fade distance.
   const farColour = hot.mul(look.far).mul(mix(float(1), float(0.55), skinLevel))
   // Unlit HDR colour is emissive without adding any real lights or requiring sunlight.
-  material.colorNode = mix(near, farColour, farFade).mul(float(1).sub(rimDarkNow.mul(0.1)))
+  material.colorNode = o.far
+    ? Fn(() => {
+      const out = farColour.toVar()
+      const ff = farFade.toVar()
+      If(ff.lessThan(0.999), () => {
+        out.assign(mix(near, farColour, ff).mul(float(1).sub(rimDarkNow.mul(0.1))))
+      })
+      return out
+    })()
+    : near.mul(float(1).sub(rimDarkNow.mul(0.1)))
   // Lava is 100% opaque so plunging vehicles disappear beneath the surface rather than showing through.
   material.transparent = false
   material.depthWrite = true
@@ -419,9 +439,18 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
   const strands = s1.mul(0.65).add(s2.mul(0.35))
   // Envelope: a gaussian across, narrowing gently upward (a curtain for a fire line, broken into
   // uneven clumps), a soft foot, and a long fade to the top that starts at `reach`.
-  const column = x.div(mix(float(0.5), float(0.22), y))
-  const curtain = smoothstep(0.22, 0.7, fireNoise(vec2(q.x.mul(2.3).add(seed.x.mul(5)), t.mul(0.15).add(seed.y.mul(9))))).mul(float(1).sub(smoothstep(0.5, 0.95, q.x.abs())))
-  const side = mix(exp(column.mul(column).mul(-1.6)), curtain, spread).mul(float(1).sub(smoothstep(0.6, 0.98, q.x.abs())))
+  const edgeFade = float(1).sub(smoothstep(0.6, 0.98, q.x.abs()))
+  const sideCore = Fn(() => {
+    const out = float(0).toVar()
+    If(spread.greaterThan(0.5), () => {
+      out.assign(smoothstep(0.22, 0.7, fireNoise(vec2(q.x.mul(2.3).add(seed.x.mul(5)), t.mul(0.15).add(seed.y.mul(9))))).mul(float(1).sub(smoothstep(0.5, 0.95, q.x.abs()))))
+    }).Else(() => {
+      const column = x.div(mix(float(0.5), float(0.22), y))
+      out.assign(exp(column.mul(column).mul(-1.6)))
+    })
+    return out
+  })()
+  const side = sideCore.mul(edgeFade)
   const foot = smoothstep(0, mix(float(0.16), float(0.42), loose), y)
   const top = float(1).sub(smoothstep(L.reach, 1, y)).pow(1.4)
   // Thinning: the strands must be denser the higher they are to show at all, over a wide soft band.
@@ -431,8 +460,14 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
   // burning out to one white patch at the root.
   const heat = density.pow(1.1).mul(mix(float(1), float(0.42), y)).mul(L.warmth).clamp(0, 1)
   // A wide, faint glow round the root: the hot air the fire stands in. It wavers slowly.
-  const waver = fireNoise(vec2(q.x.mul(1.7).add(seed.y.mul(13)), y.mul(2.2).sub(t.mul(0.9)))).mul(0.6).add(0.55)
-  const haze = exp(q.x.mul(q.x).mul(-2.6)).mul(float(1).sub(smoothstep(0.6, 0.98, q.x.abs()))).mul(float(1).sub(y).pow(2.2)).mul(smoothstep(0, 0.08, y).mul(0.7).add(0.3)).mul(waver).mul(L.haze).mul(float(1).sub(loose))
+  const haze = Fn(() => {
+    const out = float(0).toVar()
+    If(loose.lessThan(0.999).and(y.lessThan(0.95)).and(q.x.abs().lessThan(0.98)), () => {
+      const waver = fireNoise(vec2(q.x.mul(1.7).add(seed.y.mul(13)), y.mul(2.2).sub(t.mul(0.9)))).mul(0.6).add(0.55)
+      out.assign(exp(q.x.mul(q.x).mul(-2.6)).mul(edgeFade).mul(float(1).sub(y).pow(2.2)).mul(smoothstep(0, 0.08, y).mul(0.7).add(0.3)).mul(waver).mul(L.haze).mul(float(1).sub(loose)))
+    })
+    return out
+  })()
   return { density, heat, haze }
 }
 

@@ -76,6 +76,10 @@ export class LavaAmbient implements System {
   readonly flames: T.Mesh<T.InstancedBufferGeometry, T.MeshBasicNodeMaterial>
   private readonly bedMap = texture(NO_BED)
   private readonly bedFrame = uniform(new T.Vector3(1 / 2048, 0, 0))
+  private readonly flamePrefix = new Uint16Array(AMBIENT_CAPACITY + 1)
+  private readonly glowPrefix = new Uint16Array(AMBIENT_CAPACITY + 1)
+  private readonly smokePrefix = new Uint16Array(AMBIENT_CAPACITY + 1)
+  private totalCount = 0
   on = false
 
   constructor(private readonly scene: T.Scene) {
@@ -86,15 +90,29 @@ export class LavaAmbient implements System {
     const flameGeometry = new T.InstancedBufferGeometry().copy(flamePlane as unknown as T.InstancedBufferGeometry)
     plane.dispose()
     flamePlane.dispose()
-    const seeds = new Float32Array(AMBIENT_CAPACITY * 4)
+    // Partition seeds by particle kind so each of the 3 meshes draws only its own live
+    // instances instead of scaling 50-93% of instances to zero in the vertex shader.
+    const flameList: number[] = []
+    const glowList: number[] = []
+    const smokeList: number[] = []
     let s = 4093
     const next = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296)
-    for (let i = 0; i < seeds.length; i++) seeds[i] = next()
-    g.setAttribute('lavaSeed', new T.InstancedBufferAttribute(seeds, 4))
-    g.instanceCount = 0
+    for (let i = 0; i < AMBIENT_CAPACITY; i++) {
+      const a = next(), b = next(), c = next(), d = next()
+      if (d < KIND.line) flameList.push(a, b, c, d)
+      else if (d < KIND.spark) glowList.push(a, b, c, d)
+      else smokeList.push(a, b, c, d)
+      this.flamePrefix[i + 1] = flameList.length >> 2
+      this.glowPrefix[i + 1] = glowList.length >> 2
+      this.smokePrefix[i + 1] = smokeList.length >> 2
+    }
     const smokeGeometry = g.clone()
-    flameGeometry.setAttribute('lavaSeed', new T.InstancedBufferAttribute(seeds, 4))
+    flameGeometry.setAttribute('lavaSeed', new T.InstancedBufferAttribute(new Float32Array(flameList), 4))
     flameGeometry.instanceCount = 0
+    g.setAttribute('lavaSeed', new T.InstancedBufferAttribute(new Float32Array(glowList), 4))
+    g.instanceCount = 0
+    smokeGeometry.setAttribute('lavaSeed', new T.InstancedBufferAttribute(new Float32Array(smokeList), 4))
+    smokeGeometry.instanceCount = 0
     for (const u of [this.level, this.fire, this.embers, this.tall, this.turbulence, this.body, this.wind, this.dim, ...this.swell]) {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
@@ -234,7 +252,16 @@ export class LavaAmbient implements System {
     }
     const budget = Math.min(particleBudget.value, qualityBudget().particles)
     const count = this.on && seaActive ? ambientCount(budget, lavaFire.value, lavaEmbers.value) : 0
-    for (const mesh of [this.flames, this.glow, this.smoke]) { mesh.geometry.instanceCount = count; mesh.visible = count > 0 }
+    this.totalCount = count
+    const flameCount = lavaFire.value > 0 ? this.flamePrefix[count] : 0
+    const glowCount = lavaEmbers.value > 0 ? this.glowPrefix[count] : 0
+    const smokeCount = lavaEmbers.value > 0 ? this.smokePrefix[count] : 0
+    this.flames.geometry.instanceCount = flameCount
+    this.flames.visible = flameCount > 0
+    this.glow.geometry.instanceCount = glowCount
+    this.glow.visible = glowCount > 0
+    this.smoke.geometry.instanceCount = smokeCount
+    this.smoke.visible = smokeCount > 0
     this.level.value = level
     this.fire.value = lavaFire.value
     this.embers.value = lavaEmbers.value
@@ -245,7 +272,7 @@ export class LavaAmbient implements System {
     this.wind.value.set((wind?.x ?? 0) + windX.value, (wind?.z ?? 0) + windZ.value)
   }
 
-  get count(): number { return this.glow.geometry.instanceCount }
+  get count(): number { return this.totalCount }
 
   dispose(): void {
     for (const mesh of [this.flames, this.glow, this.smoke]) { this.scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose() }

@@ -31,7 +31,7 @@ import { writeAtmoLut } from './sky/atmoNodes'
 import { postCloudBase, postCloudDepth } from '../fx/post/params'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
-import { aerialDensityNow, aerialHeightNow, fogRay, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
+import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
 import { horizonHaze } from './weather/haze'
 import { curveFactor } from './curve'
 import { advanceCloudDrift } from './weather/clouds'
@@ -267,7 +267,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const fogSunXZ = live(new THREE.Vector2(1, 0), () => fogState.sunXZ)
   const fogDensityU = live(fogState.density, () => fogState.density * Math.max(0, atmosphereValue()))
   const fogLobe = live(FOG_LOBE_DAY, () => fogState.lobe)
-  const view = normalize(fogRay) as N
+  const view = fogDir as N
   // How far the view ray points toward the sun's bearing. The horizontal part of the unit
   // view ray is used as it is, not normalised: a ray looking down at the ground near the
   // camera points nowhere near the sun, so it takes the neutral side colour. Normalising it
@@ -285,14 +285,21 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // Only while the sun is up: after sunset every surface faces from it, and the twilight in
   // the far haze is the sky's light, which stays.
   const sunUp = smoothNode(-0.05, 0.02, (fogSunDir as N).y)
-  const distCam = (positionWorld as N).sub(cameraPosition).length()
+  const distCam = fogLength as N
   const airLitLocal = mix(float(1), smoothNode(FOG_AIR_SHADE_FROM, FOG_AIR_SHADE_TO, dot(normalWorld, fogSunDir as N)), sunUp)
   // Blend distant fog lighting toward neutral so far horizon silhouettes match the sky haze.
   const airLit = mix(airLitLocal, float(1), smoothNode(400, 1800, distCam)) as N
-  const towardW = pow(max(cosA, 0.0), fogLobe as N).mul(airLit)
-  const awayW = max(cosA.negate(), 0.0)
   const side = fogSide as N
-  const fogColor = side.add((fogToward as N).sub(side).mul(towardW)).add((fogAway as N).sub(side).mul(awayW))
+  const fogColor = Fn(() => {
+    const out = side.toVar() as N
+    const c = cosA.toVar() as N
+    If(c.greaterThan(0.001), () => {
+      out.addAssign((fogToward as N).sub(side).mul(pow(c, fogLobe as N).mul(airLit)))
+    }).Else(() => {
+      out.addAssign((fogAway as N).sub(side).mul(c.negate()))
+    })
+    return out
+  })() as N
   const previousFog = scene.fog
   scene.fog = null
   // Height fog (src/world/weather/fog.ts): per planet haze that thins with altitude, plus the
