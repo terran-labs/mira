@@ -9,11 +9,7 @@
  * position is exact (Rocket.js 82-85). Everywhere else lasers pass through remote vehicles
  * until the server announces the hit.
  *
- * What is drawn is not where the shot is simulated. The shot flies from the muzzle point
- * `aim` gives, along the aimed line, and that alone decides hits. The drawn beam keeps its
- * tail on the firing vehicle's drawn centre until the head is a full beam length out, so it
- * visibly leaves from inside the vehicle on every frame, at any speed, and for remote players
- * whose replicas are drawn a little in the past. A soft glow at that centre marks the shot.
+ * The beam grows from the fired muzzle along the simulated flight path.
  */
 import * as THREE from 'three/webgpu'
 import { float, normalView, positionViewDirection } from 'three/tsl'
@@ -66,7 +62,7 @@ export interface LaserHooks {
   /**
    * Writes the centre of a player's (or bot's) vehicle as it is drawn this frame, at blend
    * `alpha` between the last two physics steps, and returns true; false if it is not here.
-   * The drawn beam leaves from this point. Without it, beams are drawn as they fly.
+   * Used to place the firing glow on the vehicle.
    */
   centreOf?(playerId: number, alpha: number, out: THREE.Vector3): boolean
   /** The world's terrain, for impacts that look like what they struck (impact/ImpactFx.ts). */
@@ -84,7 +80,8 @@ interface Projectile {
   mesh: THREE.Group
   /** Big Red: fat, slow, no drop, no bounce, catches vehicles within its width. */
   red: boolean
-  /** The drawn tail is still held at the shooter's centre. Cleared for good once it lets go. */
+  origin: THREE.Vector3
+  /** The drawn tail is still extending from the fired muzzle. */
   tied: boolean
   /** Seconds since first drawn; -1 before. */
   shown: number
@@ -142,11 +139,11 @@ const FRONT = LENGTH / 2
 const SPAN = TRAIL
 /**
  * A shot learnt of late (another player's, replayed) can already be far out on its first
- * frame. Its drawn tail starts at the shooter and catches up at this speed, metres a second,
+ * frame. Its drawn tail starts at the fired muzzle and catches up at this speed, metres a second,
  * instead of the beam appearing detached in mid air.
  */
 const RETRACT = 400
-/** Seconds such a late shot's tail stays on the shooter first, as a fresh shot's does. */
+/** Seconds such a late shot's tail stays at the muzzle first, as a fresh shot's does. */
 const HOLD = 0.04
 /**
  * The firing glow: radius in metres, how long it lasts, and how far above the vehicle's
@@ -251,27 +248,22 @@ export class Lasers implements System {
 
   private readonly aimQ = new THREE.Quaternion()
   private readonly aimFwd = new THREE.Vector3()
-  private readonly aimUp = new THREE.Vector3()
   private readonly aimO = new THREE.Vector3()
 
-  /** Muzzle, direction and inherited speed for a shot from a vehicle body, as in VehicleMe.js 64. */
+  /** World-space muzzle and firing direction. */
   aim(body: RAPIER.RigidBody, now: number): ShotInfo {
     const r = body.rotation()
     const q = this.aimQ.set(r.x, r.y, r.z, r.w)
     const fwd = this.aimFwd.set(0, 0, -1).applyQuaternion(q)
-    const up = this.aimUp.set(0, 1, 0).applyQuaternion(q)
     // From the middle of the cockpit (weapons/cockpit.ts), not the nose.
     const o = muzzleWorld(body, this.aimO)
-    const v = body.linvel()
-    // Rocket.js 15-18: the launcher's forward speed adds to the laser's.
-    const boost = Math.max(0, v.x * fwd.x + v.y * fwd.y + v.z * fwd.z)
-    return { id: this.nextShotId++, o: [o.x, o.y, o.z], d: [fwd.x, fwd.y, fwd.z], boost, t: now }
+    return { id: this.nextShotId++, o: [o.x, o.y, o.z], d: [fwd.x, fwd.y, fwd.z], boost: 0, t: now }
   }
 
   /** Start a shot. `age` is how long ago it was fired, in seconds; that much is replayed. */
   spawn(shooter: number, shot: ShotInfo, age = 0): void {
     const red = shot.k === 'red'
-    const speed = (red ? bigRedSpeed.value : laserSpeed.value) + shot.boost
+    const speed = red ? bigRedSpeed.value : laserSpeed.value
     const p: Projectile = {
       shooter,
       id: shot.id,
@@ -283,6 +275,7 @@ export class Lasers implements System {
       life: red ? thunderLife(laserLifetime(laserSpeed.value), thunderLifeParam.value) : laserLifetime(laserSpeed.value),
       mesh: new THREE.Group(),
       red,
+      origin: new THREE.Vector3(...shot.o),
       tied: true,
       shown: -1,
       reach: 0,
@@ -329,7 +322,7 @@ export class Lasers implements System {
    * flight, their glows, a burst waiting for the room's word, impacts, scorches and fireworks.
    */
   shift(dx: number, dz: number): void {
-    for (const p of this.shots) { p.pos.x += dx; p.pos.z += dz; p.prev.x += dx; p.prev.z += dz; p.mesh.position.x += dx; p.mesh.position.z += dz }
+    for (const p of this.shots) { p.origin.x += dx; p.origin.z += dz; p.pos.x += dx; p.pos.z += dz; p.prev.x += dx; p.prev.z += dz; p.mesh.position.x += dx; p.mesh.position.z += dz }
     for (const w of this.waiting.values()) { w.at.x += dx; w.at.z += dz }
     this.pulses.shift(dx, dz); this.fx.shift(dx, dz); this.fireworks.shift(dx, dz)
   }
@@ -401,7 +394,7 @@ export class Lasers implements System {
   /**
    * Where a shot is drawn this frame. Free flying, the front of the beam is the interpolated
    * shot plus half the core, and the beam is one span long behind it, along its velocity.
-   * Tied, the tail sits on the shooter's drawn centre and the beam runs from there to the
+   * Tied, the tail starts at the fired muzzle and the beam runs from there to the
    * same front, so it grows out of the vehicle. It lets go once a full span is out.
    */
   private place(p: Projectile, dt: number, alpha: number): void {
@@ -418,29 +411,13 @@ export class Lasers implements System {
     let len = span
     if (!p.red) mesh.scale.x = mesh.scale.y = 0.5
     if (p.tied) {
-      if (this.hooks.centreOf?.(p.shooter, alpha, this.centre)) {
-        const cockpitView = Boolean(this.game.camera && this.centre.distanceTo(this.game.camera.position) < 0.45)
-        if (cockpitView && !p.red) mesh.scale.x = mesh.scale.y = 0.1
-        const v = this.look.subVectors(front, this.centre)
-        const out = v.length()
-        // Through the hold the tail stays on the centre however far out the front is.
-        if (p.shown <= HOLD) p.reach = Math.max(p.reach, out)
-        const allowed = Math.max(span, p.reach - RETRACT * Math.max(0, p.shown - HOLD))
-        // A front still level with or behind the centre (or inside cockpit near plane) holds hidden until clear.
-        if (out < (cockpitView ? 0.25 : 1e-3) || v.dot(dir) <= 0) {
-          mesh.visible = false
-          return
-        }
-        if (out <= allowed) {
-          len = Math.max(1e-3, cockpitView ? out - 0.25 : out)
-          dir.copy(v).divideScalar(out)
-        } else {
-          len = allowed
-          if (allowed <= span) p.tied = false
-        }
-      } else {
-        p.tied = false
-      }
+      const out = Math.max(0, this.look.subVectors(front, p.origin).dot(dir))
+      const cockpitView = this.game.camera && p.origin.distanceTo(this.game.camera.position) < 0.45
+      if (cockpitView && !p.red) mesh.scale.x = mesh.scale.y = 0.1
+      if (p.shown <= HOLD) p.reach = Math.max(p.reach, out)
+      const allowed = Math.max(span, p.reach - RETRACT * Math.max(0, p.shown - HOLD))
+      len = Math.max(1e-3, Math.min(allowed, cockpitView ? out - 0.25 : out))
+      if (out > span && allowed <= span) p.tied = false
     }
     // Quenched under water or lava, the bolt thins away over its last few metres.
     if (p.red && p.quench >= 0) { const f = Math.max(0.05, 1 - p.quench / QUENCH_LENGTH); mesh.scale.x = RED_SCALE[0] * f; mesh.scale.y = RED_SCALE[1] * f }

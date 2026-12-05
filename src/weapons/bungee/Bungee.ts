@@ -386,9 +386,7 @@ export class Bungee implements System {
     if (!me || !bungeeAllowed.value || this.mine || this.game.time < this.readyAt) return false
     const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control)
     if (direction) aim.d.set(...direction).normalize()
-    const v = me.body.linvel()
-    // The hook inherits the vehicle's velocity, so it leaves cleanly at speed.
-    const vel = aim.d.clone().multiplyScalar(bungeeHookSpeed.value).add(new THREE.Vector3(v.x, v.y, v.z))
+    const vel = aim.d.clone().multiplyScalar(bungeeHookSpeed.value)
     this.startHook(this.hooks.self(), aim.o, vel)
     this.stats.launched++
     this.hooks.cue?.('bungeeLaunch', aim.o)

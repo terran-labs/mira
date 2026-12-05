@@ -365,7 +365,7 @@ export interface ShotInfo {
   o: Vec3
   /** Unit direction. */
   d: Vec3
-  /** Extra forward speed inherited from the launcher, m/s. */
+  /** Legacy launch boost field. Current clients send zero. */
   boost: number
   /** Server clock seconds at the moment of firing. */
   t: number

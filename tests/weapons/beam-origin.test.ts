@@ -1,15 +1,5 @@
-/**
- * The drawn tag beam leaves from inside the firing vehicle. The owner's report: from the chase
- * camera the green began in the air behind the buggy and swept forward through it, because
- * the beam's 10 m tail was hung behind a head that started only 2.4 m ahead of the centre.
- *
- * Invariants, on a loop that runs physics steps and drawn frames at different rates so the
- * drawn vehicle is interpolated between steps, as in the game:
- * - while the beam is coming out, its drawn start is the vehicle's drawn centre;
- * - it never starts behind that centre, at rest or at speed, for a fresh shot or for another
- *   player's shot learnt of late while their vehicle is drawn in the past;
- * - its drawn end stays on the line the shot is simulated along, the line hits are judged on.
- */
+import { bigRedSpeed } from '../../src/weapons/bigRedParams'
+import { laserSpeed } from '../../src/weapons/params'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { ShotInfo } from '../../shared/protocol'
@@ -22,12 +12,11 @@ afterEach(() => vi.unstubAllGlobals())
 
 /** Drawn frames at 50 Hz against 60 Hz steps, so the blend between steps varies frame to frame. */
 const FRAME = 1 / 50
-/** How close the drawn start must be to the drawn centre, metres. */
-const NEAR = 0.05
+/** Tolerance for the transformed beam endpoints, metres. */
+const NEAR = 1e-4
 
 interface Run {
-  /** Per drawn frame: drawn start and end, the shooter's drawn centre, and its heading. */
-  frames: { tail: THREE.Vector3; head: THREE.Vector3; centre: THREE.Vector3; fwd: THREE.Vector3; tied: boolean }[]
+  frames: { tail: THREE.Vector3; head: THREE.Vector3 }[]
   shot: ShotInfo
 }
 
@@ -36,7 +25,7 @@ interface Run {
  * frames. `lagSteps` > 0 makes it another player's: the shot is learnt of `lateBy` seconds
  * late and the vehicle is drawn `lagSteps` steps in the past, as replicas are.
  */
-function fly(speed: number, opts: { lagSteps?: number; lateBy?: number; dir?: [number, number, number]; frames?: number } = {}): Run {
+function fly(speed: number, opts: { lagSteps?: number; lateBy?: number; dir?: [number, number, number]; red?: boolean; frames?: number } = {}): Run {
   const world = createWorld(0)
   vi.stubGlobal('window', { performance })
   vi.stubGlobal('document', { pointerLockElement: null })
@@ -64,6 +53,7 @@ function fly(speed: number, opts: { lagSteps?: number; lateBy?: number; dir?: [n
       if (steps === 0) {
         const shot = lasers.aim(body, 0)
         if (opts.dir) shot.d = opts.dir
+        if (opts.red) shot.k = 'red'
         run.shot = shot
         lasers.spawn(7, shot, opts.lateBy ?? 0)
       }
@@ -80,8 +70,7 @@ function fly(speed: number, opts: { lagSteps?: number; lateBy?: number; dir?: [n
       lasers.update(FRAME, alphaNow)
       const span = lasers.drawnSpan(7, run.shot.id)
       if (!span) continue
-      const p = (lasers as unknown as { shots: { tied: boolean }[] }).shots[0]
-      run.frames.push({ ...span, centre: drawn(alphaNow, new THREE.Vector3()), fwd: new THREE.Vector3(0, 0, -1), tied: p.tied })
+      run.frames.push(span)
     }
   } finally {
     lasers.dispose()
@@ -95,38 +84,24 @@ function offLine(shot: ShotInfo, p: THREE.Vector3): number {
   return new THREE.Ray(new THREE.Vector3(...shot.o), new THREE.Vector3(...shot.d).normalize()).distanceToPoint(p)
 }
 
-describe('tag beam origin', () => {
-  for (const speed of [0, 50, 100]) {
-    it(`starts at the firing vehicle's drawn centre and never behind it, at ${speed} m/s`, () => {
-      const run = fly(speed)
-      expect(run.frames.length).toBeGreaterThan(5)
-      // The first drawn frame always shows the beam leaving the vehicle.
-      expect(run.frames[0].tail.distanceTo(run.frames[0].centre)).toBeLessThan(NEAR)
-      for (const f of run.frames) {
-        if (f.tied) expect(f.tail.distanceTo(f.centre)).toBeLessThan(NEAR)
-        expect(f.tail.clone().sub(f.centre).dot(f.fwd)).toBeGreaterThan(-NEAR)
-        expect(offLine(run.shot, f.head)).toBeLessThan(1e-3)
+describe('world-space plasma launch', () => {
+  for (const red of [false, true]) {
+    for (const dir of [[0, 0, -1], [1, 0, 0]] as [number, number, number][]) {
+      for (const lateBy of [0, 0.12]) {
+        it(`keeps ${red ? 'Thunder' : 'Tag'} on ray ${dir} at 200 m/s with ${lateBy}s delay`, () => {
+          const run = fly(200, { dir, red, lateBy, lagSteps: lateBy ? 6 : 0 })
+          expect(run.shot.boost).toBe(0)
+          expect(run.frames).toHaveLength(12)
+          for (const frame of run.frames) {
+            expect(offLine(run.shot, frame.head)).toBeLessThan(NEAR)
+            expect(offLine(run.shot, frame.tail)).toBeLessThan(NEAR)
+            expect(frame.head.distanceTo(frame.tail)).toBeGreaterThan(0)
+          }
+          const first = run.frames[0].head
+          const last = run.frames.at(-1)!.head
+          expect(last.distanceTo(first) / (11 * FRAME)).toBeCloseTo(red ? bigRedSpeed.value : laserSpeed.value, 4)
+        })
       }
-      // And it does let go and fly free.
-      expect(run.frames.at(-1)!.tied).toBe(false)
-    })
-  }
-
-  it('starts at the centre when aimed off to the side and up, and ends on the aimed line', () => {
-    const d = new THREE.Vector3(0.5, 0.2, -1).normalize()
-    const run = fly(80, { dir: [d.x, d.y, d.z] })
-    expect(run.frames[0].tail.distanceTo(run.frames[0].centre)).toBeLessThan(NEAR)
-    for (const f of run.frames) expect(offLine(run.shot, f.head)).toBeLessThan(1e-3)
-  })
-
-  it("starts at the centre of another player's vehicle drawn in the past, for a shot learnt of late", () => {
-    // Replica drawn 6 steps (0.1 s) behind; the shot arrives 0.12 s after it was fired.
-    const run = fly(60, { lagSteps: 6, lateBy: 0.12 })
-    expect(run.frames.length).toBeGreaterThan(3)
-    expect(run.frames[0].tail.distanceTo(run.frames[0].centre)).toBeLessThan(NEAR)
-    for (const f of run.frames) {
-      if (f.tied) expect(f.tail.clone().sub(f.centre).dot(f.fwd)).toBeGreaterThan(-NEAR)
-      expect(offLine(run.shot, f.head)).toBeLessThan(1e-3)
     }
-  })
+  }
 })
