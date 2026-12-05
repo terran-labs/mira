@@ -262,6 +262,37 @@ export function markStaticCurveTree(group: { userData: Record<string, unknown> }
   u.curveVersion = (typeof u.curveVersion === 'number' ? u.curveVersion : 0) + 1
 }
 
+function walkCurve(node: CurveNodeLike, round: boolean, skip?: (node: unknown) => boolean): number {
+  if (skip?.(node)) return 0
+  const u = node.userData
+  const ver = typeof u.curveVersion === 'number' ? u.curveVersion : 0
+  if (u.staticCurveTree === true && u.curveSyncedRound === round && u.curveSyncedVersion === ver) {
+    return 0
+  }
+  let visited = 1
+  const m = node.material
+  if (m) {
+    if (round) {
+      if (Array.isArray(m)) {
+        for (let i = 0; i < m.length; i++) applyCurve(m[i])
+      } else {
+        applyCurve(m)
+      }
+    }
+    if (round && node.frustumCulled) { u.flatCulled = true; node.frustumCulled = false }
+    else if (!round && u.flatCulled) { u.flatCulled = false; node.frustumCulled = true }
+  }
+  const children = node.children
+  if (children) {
+    for (let i = 0; i < children.length; i++) visited += walkCurve(children[i], round, skip)
+  }
+  if (u.staticCurveTree === true) {
+    u.curveSyncedRound = round
+    u.curveSyncedVersion = ver
+  }
+  return visited
+}
+
 /**
  * Synchronise planet-curve shader hooks and frustum-culling flags across a scene graph without
  * re-walking static subtrees already synced for the current `round` and `curveVersion`.
@@ -272,34 +303,7 @@ export function syncCurveObject(
   round: boolean,
   skip?: (node: unknown) => boolean,
 ): number {
-  let visited = 0
-  const walk = (node: CurveNodeLike) => {
-    if (skip?.(node)) return
-    const u = node.userData
-    const ver = typeof u.curveVersion === 'number' ? u.curveVersion : 0
-    if (u.staticCurveTree === true && u.curveSyncedRound === round && u.curveSyncedVersion === ver) {
-      return
-    }
-    visited++
-    const m = node.material
-    if (m) {
-      if (round) {
-        if (Array.isArray(m)) for (const x of m) applyCurve(x)
-        else applyCurve(m)
-      }
-      if (round && node.frustumCulled) { u.flatCulled = true; node.frustumCulled = false }
-      else if (!round && u.flatCulled) { u.flatCulled = false; node.frustumCulled = true }
-    }
-    if (node.children) {
-      for (let i = 0; i < node.children.length; i++) walk(node.children[i])
-    }
-    if (u.staticCurveTree === true) {
-      u.curveSyncedRound = round
-      u.curveSyncedVersion = ver
-    }
-  }
-  walk(root)
-  return visited
+  return walkCurve(root, round, skip)
 }
 
 // Debug handle for tools/terrainlab/curve-shots.mjs: bend materials owned by other lanes at
