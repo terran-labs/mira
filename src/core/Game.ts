@@ -1235,6 +1235,16 @@ export class Game {
     const warm = { draw: (kind?: string, root?: THREE.Object3D) => draw(kind, 'all', root), yieldFrame }
     const preparedLevels = new Set<QualityLevel>()
     const sweep = async () => {
+      const chain = this.postChain
+      const governor = this.quality?.governor
+      if (chain?.warmCovered && governor?.auto) {
+        const full = this.quality.renderPreset(governor.level, true)
+        const shed = this.quality.renderPreset(governor.level, true, true)
+        if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
+          draw(undefined, 'settled')
+          await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, 'quality') }, shed)
+        }
+      }
       if (discover) {
         // Share actual materials across the draws. A single scenery group can contain most
         // of the cold shaders. Layer masks leave child lights and transforms intact.
@@ -1256,15 +1266,6 @@ export class Game {
         for (let i = 0; i < 2; i++) {
           await yieldFrame('Preparing world')
           draw()
-        }
-      }
-      const chain = this.postChain
-      const governor = this.quality?.governor
-      if (chain?.warmCovered && governor?.auto) {
-        const full = this.quality.renderPreset(governor.level, true)
-        const shed = this.quality.renderPreset(governor.level, true, true)
-        if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
-          await chain.warmCovered({ yieldFrame, draw: () => draw() }, shed)
         }
       }
       for (const [index, system] of [...this.systems].entries()) {

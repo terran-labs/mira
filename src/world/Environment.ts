@@ -9,7 +9,7 @@ import { daylightToHeadlights } from './headlightDaylight'
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, vec4, cameraPosition, dot, float, max, mix, normalWorld, normalize, positionWorld, pow, renderGroup, smoothstep as smoothNode, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, vec4, cameraPosition, context, dot, float, max, mix, normalWorld, normalize, positionWorld, pow, renderGroup, smoothstep as smoothNode, uniform, vec2, vec3 } from 'three/tsl'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { flashSwitches } from '../core/flashSwitches'
 import { params, sunNightSkyFill } from '../../shared/params'
@@ -133,7 +133,24 @@ class QualitySunShadow extends CSMShadowNode {
   readonly enabled = uniform(true)
 
   override setup(builder: THREE.NodeBuilder) {
+    const initializing = this.camera === null
     const sampled = super.setup(builder) as N
+    if (initializing) {
+      const depthContext = context({})
+      type Cascade = { renderShadow(frame: { renderer: THREE.WebGPURenderer; scene: THREE.Scene }): void }
+      const { _shadowNodes } = this as unknown as { _shadowNodes: Cascade[] }
+      for (const [index, cascade] of _shadowNodes.entries()) {
+        const name = `Sun cascade ${index + 1} depth`
+        const draw = cascade.renderShadow
+        cascade.renderShadow = function (frame) {
+          if (frame.scene.overrideMaterial) frame.scene.overrideMaterial.name = name
+          const cameraContext = frame.renderer.contextNode
+          frame.renderer.contextNode = depthContext
+          try { draw.call(this, frame) }
+          finally { frame.renderer.contextNode = cameraContext }
+        }
+      }
+    }
     return Fn(() => {
       const value = vec4(1).toVar()
       If(this.enabled, () => { value.assign(sampled) })
