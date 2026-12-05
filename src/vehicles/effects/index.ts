@@ -121,7 +121,7 @@ class EffectWorld implements System {
     this.marks=new RibbonBatch(1024,tyreMarkAlpha,false,MARK_END_FADE);this.trails=new RibbonBatch(TRAIL_CAPACITY,undefined,true,1,{facing:true,keepLive:true});this.trails.fadeIn.value=TRAIL_TIP_FADE
     this.lamps.frustumCulled=false;this.lamps.count=0
     this.lamps.setColorAt(0,new T.Color(0,0,0))
-    this.lamps.onBeforeRender=()=>{this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));let index=0;for(const e of this.vehicles.values())index=e.writeLamps(this.lamps,index);hideUnusedLamps(this.lamps,index);const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
+    this.lamps.onBeforeRender=()=>{this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));let index=0;for(const e of this.vehicles.values())index=e.writeLamps(this.lamps,index);hideUnusedLamps(this.lamps,index);if(index===0&&!this.lampsActive)return;this.lampsActive=index>0;const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
     game.scene.add(this.lamps,this.marks.mesh,this.trails.mesh);this.rebudget();game.scene.userData.vehicleEffects=this.stats
     // Headlight cones in mist (cones.ts): every vehicle's front lamps, lit by the haze round them.
     this.coneHaze=createConeHaze()
@@ -139,10 +139,23 @@ class EffectWorld implements System {
   readonly conesBeyond:T.InstancedMesh
   private coneFrame=-1
   private coneCamId=-1
+  private lampsActive=true
+  private conesActive=true
   private writeConeBatch(camera:T.Camera){
       const frame=this.game.frames??0
       if(this.coneFrame===frame && this.coneCamId===camera.id)return
       this.coneFrame=frame;this.coneCamId=camera.id
+      // The beam's dusk-to-dawn ramp, as the real spot lights use it (VehicleEffects.update).
+      const night=clamp((.08-this.sunY())/.18,0,1)*headlightCones.value*headlightBrightness.value
+      if(night<=0){
+        if(this.conesActive){
+          hideUnusedCones(this.cones,0);this.conesActive=false
+          const n=Math.max(1,this.cones.count)
+          this.cones.instanceMatrix.clearUpdateRanges();this.cones.instanceMatrix.addUpdateRange(0,n*16);this.cones.instanceMatrix.needsUpdate=true
+          if(this.cones.instanceColor){this.cones.instanceColor.clearUpdateRanges();this.cones.instanceColor.addUpdateRange(0,n*3);this.cones.instanceColor.needsUpdate=true}
+        }
+        return
+      }
       const eye=this.coneEye.setFromMatrixPosition(camera.matrixWorld)
       const h=hazeNow(this.coneHazeState),c=this.coneHaze
       c.hazeD.value=h.density;c.hazeH.value=h.height;c.sea.value=h.sea
@@ -150,11 +163,11 @@ class EffectWorld implements System {
       const banks=activeFogBanks()?.input as unknown as {map:{value:T.Texture},weights:{value:T.Vector2},invSize:{value:number}}|undefined
       if(banks){for(const m of c.bankMaps)m.value=banks.map.value;c.bankWeights.value.copy(banks.weights.value);c.bankInvSize.value=banks.invSize.value}
       else c.bankWeights.value.set(0,0)
-      // The beam's dusk-to-dawn ramp, as the real spot lights use it (VehicleEffects.update).
-      const night=clamp((.08-this.sunY())/.18,0,1)*headlightCones.value*headlightBrightness.value
       let index=0
       for(const e of this.vehicles.values())index=e.writeCones(this.cones,index,night,eye)
       hideUnusedCones(this.cones,index)
+      if(index===0&&!this.conesActive)return
+      this.conesActive=index>0
       const n=Math.max(1,this.cones.count)
       this.cones.instanceMatrix.clearUpdateRanges();this.cones.instanceMatrix.addUpdateRange(0,n*16);this.cones.instanceMatrix.needsUpdate=true
       if(this.cones.instanceColor){this.cones.instanceColor.clearUpdateRanges();this.cones.instanceColor.addUpdateRange(0,n*3);this.cones.instanceColor.needsUpdate=true}
