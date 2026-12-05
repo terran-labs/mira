@@ -318,9 +318,9 @@ export class Jet extends Vehicle {
       this.game.input.suspended||this.object.userData.autopilot||this.object.userData.materializing||
       this.body.isKinematic()||this.holdReleased)return
     // Opposing held throttle keys mean an intentional zero, not hands off.
-    const held = this.game.input.held
-    if (held) {
-      for (let i = 0; i < Jet.THROTTLE_KEYS.length; i++) if (held(Jet.THROTTLE_KEYS[i])) return
+    const input = this.game.input
+    if (input.held) {
+      for (let i = 0; i < Jet.THROTTLE_KEYS.length; i++) if (input.held(Jet.THROTTLE_KEYS[i])) return
     }
     // Keep a newly spawned or just-landed jet planted, including before contact data is ready.
     if(p.y-this.terrain.heightAt(p.x,p.z)<=2.6*this.size)return
