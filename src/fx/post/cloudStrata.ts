@@ -24,7 +24,7 @@
 import { Vector2, Vector3 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
-  max, min, mix, renderGroup, rtt,
+  inverseSqrt, max, min, mix, renderGroup, rtt,
   screenCoordinate, select, sin, smoothstep, sqrt, time, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
@@ -115,7 +115,7 @@ export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number
           })
           sum.addAssign(cloud.mul(weight)); weights.addAssign(weight)
         }
-        out.assign(sum.div(weights))
+        out.assign(sum.mul(float(1).div(weights)))
       })
     })
     return out
@@ -293,7 +293,7 @@ export function cloudVolumeStrata(
       const horizontal = point.xz.toVar()
       If(invR.greaterThan(0), () => {
         const angle = acos(clamp(radial.y.div(distance), -1, 1))
-        horizontal.assign(camera.camPos.xz.add(radial.xz.div(sqrt(xz2).max(1e-4)).mul(angle).mul(radius)))
+        horizontal.assign(camera.camPos.xz.add(radial.xz.mul(inverseSqrt(xz2.max(1e-8))).mul(angle).mul(radius)))
       })
       // Value noise lies on a square grid, and heaped cloud drawn straight from it lines up in
       // rows and blocks. Each axis is pushed by a wave along the other, a whole number of waves
@@ -374,11 +374,15 @@ export function cloudVolumeStrata(
       const rXZ2 = radial.x.mul(radial.x).add(radial.z.mul(radial.z))
       const dist = sqrt(rXZ2.add(radial.y.mul(radial.y))).max(1e-4)
       const angle = acos(clamp(radial.y.div(dist), -1, 1))
-      horizontal.assign(camera.camPos.xz.add(radial.xz.div(sqrt(rXZ2).max(1e-4)).mul(angle).mul(radius)))
+      horizontal.assign(camera.camPos.xz.add(radial.xz.mul(inverseSqrt(rXZ2.max(1e-8))).mul(angle).mul(radius)))
     })
     return horizontal.mul(invTileSize)
   })
-  const layerNoise = (g: N, nx: N, nz: N, y: N | number): N => noise(vec3(g.x.mul(nx), y, g.y.mul(nz)), vec2(nx, nz), vec2(float(1).div(nx), float(1).div(nz)))
+  const layerNoise = (g: N, nx: N, nz: N, y: N | number): N => {
+    const invX = float(1).div(nx)
+    const inv = nx === nz ? vec2(invX, invX) : vec2(invX, float(1).div(nz))
+    return noise(vec3(g.x.mul(nx), y, g.y.mul(nz)), vec2(nx, nz), inv)
+  }
 
   /** Cirrus: long streaks drawn out along x, bent by a slow warp, with finer fibres in them. Optical depth. */
   const cirrusField = Fn(([g]: N[]) => {
@@ -484,9 +488,9 @@ export function cloudVolumeStrata(
    */
   const marchOffset = (): N => {
     const cell = floor(screenCoordinate.xy)
-    const third = (v: N): N => v.sub(floor(v.div(3)).mul(3))
+    const third = (v: N): N => v.sub(floor(v.mul(1 / 3)).mul(3))
     const x = third(cell.x), y = third(cell.y)
-    return third(x.add(y)).mul(3).add(third(x.add(y.mul(2)))).add(0.5).div(9)
+    return third(x.add(y)).mul(3).add(third(x.add(y.mul(2)))).add(0.5).mul(1 / 9)
   }
 
   // Shadow taps toward the light: where along the way, and how much of it each stands for.
@@ -499,7 +503,7 @@ export function cloudVolumeStrata(
       const view = getViewPosition(p, depth.sample(p).r, camera.projInv)
       const viewLen = view.length()
       // camera.camWorld is an orthonormal rigid transform, so rotating a unit vector preserves unit length.
-      const direction = camera.camWorld.mul(vec4(view.div(viewLen.max(1e-5)), 0)).xyz
+      const direction = camera.camWorld.mul(vec4(view.mul(float(1).div(viewLen.max(1e-5))), 0)).xyz
       const stop0 = min(viewLen, 10000)
       const stop = stop0.toVar()
       const relSq = float(1).toVar(), b = float(0).toVar()
@@ -575,7 +579,7 @@ export function cloudVolumeStrata(
       If(origin.y.greaterThan(midAltitude), () => { behind(midLayer(direction, stop, relSq, b, hazeColour, farHaze, nightBlend)) })
 
       If(end.greaterThan(start), () => {
-        const step = end.sub(start).sub(gap).div(marchSteps)
+        const step = end.sub(start).sub(gap).mul(1 / marchSteps)
         const jitter = marchOffset()
         const cos = dot(direction, lowDir)
         // Light scattered once keeps its direction: the forward lobe and the silver lining
@@ -590,6 +594,7 @@ export function cloudVolumeStrata(
         // A low sun's light crosses the deck at a slant: the shadow samples reach further.
         const lightStep = thickness.mul(0.25).div(abs(lowDir.y).max(0.35))
         const lightVec = lowDir.mul(lightStep)
+        const lightTapVecs = taps.map(([at, share]) => [lightVec.mul(at), share] as const)
         const lightK = lightStep.mul(SUN_EXTINCTION)
         const negStepK = step.mul(-EXTINCTION)
         const ambientBoost = fill.mul(mix(float(1), float(9), nightBlend))
@@ -601,15 +606,15 @@ export function cloudVolumeStrata(
         const hasPowder = powderShare.greaterThan(0.001)
         const invEnd = float(1).div(end.max(1))
         // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
-        const stepBlur = clamp(step.sub(30).div(400), 0, 0.2)
+        const stepBlur = clamp(step.sub(30).mul(1 / 400), 0, 0.2)
         // The horizon's haze lies under the deck: none of it is in the way from above.
         const underDeck = float(1).sub(smoothstep(base, base.add(thickness), origin.y))
         const deckHazeWeight = band.mul(underDeck)
         const hasDeckHaze = deckHazeWeight.greaterThan(0.001)
         const hasLowSun = max(lowSun.r, max(lowSun.g, lowSun.b)).greaterThan(0.001)
-        Loop(marchSteps, ({ i }: N) => {
+        const along = start.add(jitter.mul(step)).toVar()
+        Loop(marchSteps, () => {
           If(transmission.lessThan(0.01), () => { Break() })
-          const along = start.add(float(i).add(jitter).mul(step))
           const distance = along.add(select(along.greaterThan(gapStart), gap, float(0)))
           const point = origin.add(direction.mul(distance))
           const sample = sampleDensity(point, float(0), stepBlur)
@@ -623,8 +628,8 @@ export function cloudVolumeStrata(
             // Skip shadow-march taps and beer/powder exp() when deck light is zero (dusk handover / dark night).
             If(hasLowSun, () => {
               let depthToSun: N = null
-              for (const [at, share] of taps) {
-                const tap = sampleDensity(point.add(lightVec.mul(at)), float(1), float(0)).x.mul(share)
+              for (const [tapVec, share] of lightTapVecs) {
+                const tap = sampleDensity(point.add(tapVec), float(1), float(0)).x.mul(share)
                 depthToSun = depthToSun ? depthToSun.add(tap) : tap
               }
               const tau = depthToSun.mul(lightK)
@@ -651,6 +656,7 @@ export function cloudVolumeStrata(
             radiance.addAssign(shaded.mul(alpha).mul(transmission))
             transmission.mulAssign(float(1).sub(alpha))
           })
+          along.addAssign(step)
         })
       })
 

@@ -7,7 +7,7 @@
 import { Vector2, Vector3 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
-  interleavedGradientNoise, max, min, mix, renderGroup, rtt,
+  interleavedGradientNoise, inverseSqrt, max, min, mix, renderGroup, rtt,
   screenCoordinate, select, smoothstep, sqrt, time, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
@@ -69,7 +69,7 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
         }
         // The volume is premultiplied: fade its colour and opacity together so submersion
         // cannot leave a bright cloud painted over the water fog.
-        out.assign(sum.div(weights.max(1e-5)).mul(visibility))
+        out.assign(sum.mul(float(1).div(weights.max(1e-5))).mul(visibility))
       })
     })
     return out
@@ -170,7 +170,7 @@ export function cloudVolume(
       const horizontal = point.xz.toVar()
       If(invR.greaterThan(0), () => {
         const angle = acos(clamp(radial.y.div(distance), -1, 1))
-        horizontal.assign(camera.camPos.xz.add(radial.xz.div(sqrt(xz2).max(1e-4)).mul(angle).mul(radius)))
+        horizontal.assign(camera.camPos.xz.add(radial.xz.mul(inverseSqrt(xz2.max(1e-8))).mul(angle).mul(radius)))
       })
       const p = vec3(horizontal.x.mul(frequency).add(drift.x), h.mul(1.2), horizontal.y.mul(frequency).add(drift.y))
       const oct1 = noise(p, cells, invCells).mul(0.5)
@@ -214,7 +214,7 @@ export function cloudVolume(
       const view = getViewPosition(p, depth.sample(p).r, camera.projInv)
       const viewLen = view.length()
       // camera.camWorld is an orthonormal rigid transform, so rotating a unit vector preserves unit length.
-      const direction = camera.camWorld.mul(vec4(view.div(viewLen.max(1e-5)), 0)).xyz
+      const direction = camera.camWorld.mul(vec4(view.mul(float(1).div(viewLen.max(1e-5))), 0)).xyz
       const origin = camera.camPos
       const stop = min(viewLen, 10000)
       const start = float(0).toVar(), end = float(0).toVar()
@@ -245,7 +245,7 @@ export function cloudVolume(
       })
       const transmission = float(1).toVar(), radiance = vec3(0).toVar()
       If(end.greaterThan(start), () => {
-        const step = end.sub(start).div(marchSteps)
+        const step = end.sub(start).mul(1 / marchSteps)
         // Static spatial jitter avoids moving grain while temporal history is unavailable.
         const jitter = interleavedGradientNoise(screenCoordinate)
         const gDen = float(1.3025).sub(dot(direction, towardLight).mul(1.1)).max(0.05)
@@ -264,6 +264,9 @@ export function cloudVolume(
         }
         const lightStep = thickness.mul(0.25)
         const lightVec = towardLight.mul(lightStep)
+        const lightOff0 = lightVec.mul(0.5)
+        const lightOff1 = lightVec.mul(1.5)
+        const lightOff2 = lightVec.mul(2.5)
         const negLightK = lightStep.mul(-0.025)
         const negStepK = step.mul(-0.025)
         const nightBlend = night.min(1.5)
@@ -275,18 +278,19 @@ export function cloudVolume(
         const ambTerm = ambient.mul(ambWeight)
         const hasSun = max(sunlight.r, max(sunlight.g, sunlight.b)).greaterThan(0.001)
         const invEnd = float(1).div(end.max(1))
-        Loop(marchSteps, ({ i }: N) => {
+        const stepVec = direction.mul(step)
+        const distance = start.add(jitter.mul(step)).toVar()
+        const point = origin.add(direction.mul(distance)).toVar()
+        Loop(marchSteps, () => {
           If(transmission.lessThan(0.01), () => { Break() })
-          const distance = start.add(float(i).add(jitter).mul(step))
-          const point = origin.add(direction.mul(distance))
           const rho = sampleDensity(point, float(0))
           If(rho.greaterThan(0.001), () => {
             const illumination = ambTerm.toVar()
             // Skip all 3 light-march density samples (24 3D hashes) when sunlight is dark (night).
             If(hasSun, () => {
-              const opticalDepth = sampleDensity(point.add(lightVec.mul(0.5)), float(1))
-                .add(sampleDensity(point.add(lightVec.mul(1.5)), float(1)))
-                .add(sampleDensity(point.add(lightVec.mul(2.5)), float(1)))
+              const opticalDepth = sampleDensity(point.add(lightOff0), float(1))
+                .add(sampleDensity(point.add(lightOff1), float(1)))
+                .add(sampleDensity(point.add(lightOff2), float(1)))
               const lit = exp(opticalDepth.mul(negLightK))
               illumination.addAssign(sunDirect.mul(lit))
             })
@@ -301,6 +305,8 @@ export function cloudVolume(
             radiance.addAssign(shaded.mul(alpha).mul(transmission))
             transmission.mulAssign(float(1).sub(alpha))
           })
+          distance.addAssign(step)
+          point.addAssign(stepVec)
         })
       })
       out.assign(vec4(radiance, float(1).sub(transmission)))
