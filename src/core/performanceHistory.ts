@@ -11,6 +11,7 @@ export const RECOMMENDATION_IGNORE_KEY = 'mira.performance.ignore'
  */
 export class PipelineCounter {
   private seen = new WeakSet<object>()
+  private readonly result = { live: 0, fresh: 0 }
   created = 0
   /** Returns pipelines not seen before, or null when there is no cache to read. */
   scan(cache: { readonly size: number; values(): Iterable<object> } | null | undefined): { live: number; fresh: number } | null {
@@ -18,7 +19,9 @@ export class PipelineCounter {
     let fresh = 0
     for (const pipeline of cache.values()) if (!this.seen.has(pipeline)) { this.seen.add(pipeline); fresh++ }
     this.created += fresh
-    return { live: cache.size, fresh }
+    this.result.live = cache.size
+    this.result.fresh = fresh
+    return this.result
   }
 }
 /** Bounded observation, never changes rendering. Decisions stay with QualityController. */
@@ -33,7 +36,11 @@ export class PerformanceHistory {
   private clock = 0
   private warmup = 0
   private slow = 0
-  private key = ''
+  private lastLevel = -1
+  private lastRung = -1
+  private lastAuto = false
+  private lastTargetFps = -1
+  private keyInit = false
   private pipelineWindow: number | null = null
   private over50 = 0
   private over1000 = 0
@@ -50,9 +57,11 @@ export class PerformanceHistory {
   observe(metrics: FrameMetrics, visible: boolean): boolean {
     const ms = metrics.frameMs
     if (typeof metrics.pipelinesLive === 'number' && typeof metrics.pipelinesFresh === 'number') {
-      const created = (this.pipelines?.created ?? 0) + metrics.pipelinesFresh
-      if (!this.pipelines || metrics.pipelinesFresh > 0 || this.pipelines.live !== metrics.pipelinesLive) this.dirty = true
-      this.pipelines = Object.freeze({ live: metrics.pipelinesLive, created })
+      if (!this.pipelines || metrics.pipelinesFresh > 0 || this.pipelines.live !== metrics.pipelinesLive) {
+        const created = (this.pipelines?.created ?? 0) + metrics.pipelinesFresh
+        this.dirty = true
+        this.pipelines = Object.freeze({ live: metrics.pipelinesLive, created })
+      }
       this.pipelineWindow = (this.pipelineWindow ?? 0) + metrics.pipelinesFresh
     }
     if (!visible || !Number.isFinite(ms) || ms <= 0) return false
@@ -78,8 +87,10 @@ export class PerformanceHistory {
       const changed = this.recommendation !== null
       this.resetEvidence(); return changed
     }
-    const key = `${quality.level}:${quality.rung}:${quality.auto}:${quality.targetFps}`
-    if (key !== this.key) { this.key = key; this.resetEvidence() }
+    if (!this.keyInit || quality.level !== this.lastLevel || quality.rung !== this.lastRung || quality.auto !== this.lastAuto || quality.targetFps !== this.lastTargetFps) {
+      this.keyInit = true; this.lastLevel = quality.level; this.lastRung = quality.rung; this.lastAuto = quality.auto; this.lastTargetFps = quality.targetFps
+      this.resetEvidence()
+    }
     this.clock += ms
     // A pathological stream must not turn one window into an unbounded allocation.
     if (this.frames.length >= PERFORMANCE_POLICY.maxWindowFrames) { this.resetEvidence(); return false }

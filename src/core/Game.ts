@@ -450,9 +450,11 @@ export class Game {
    * renderer is lost the world still steps (the room and other players go on) but nothing is
    * drawn and no frame's work can throw a dead device's errors into the page.
    */
+  private readonly stepBound = () => this.step()
+
   private frame(): void {
     if (this.coveredTickSkipped()) return
-    try { runGuarded(this.renderer as unknown as GuardedRenderer, () => this.step()) }
+    try { runGuarded(this.renderer as unknown as GuardedRenderer, this.stepBound) }
     finally { longFrames.finish(performance.now()) }
   }
 
