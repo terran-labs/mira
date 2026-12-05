@@ -25,8 +25,14 @@ export const waterProfiles = { buggy:tuning('buggy',1.6,2.5,.3), tank:tuning('ta
 export const waterJetSkipPitch = defineParam({ id:'water.jet.skipPitch', label:'Jet skip bow lift', group:'Water', scope:'world', default:0.45, min:0, max:2, step:0.05 })
 /** A vehicle kind's water profile; a kind with no entry floats like a hovercraft and plans at factor 1. */
 export function waterProfileOf(kind:string){return kind.includes('buggy')?waterProfiles.buggy:waterProfiles[kind as keyof typeof waterProfiles]??waterProfiles.hovercraft}
+const skipFactorsScratch = { friction: 1, keep: 1 }
 /** A vehicle kind's factors on the shared skip friction and energy kept: its own settings, or 1 for a kind with none. */
-export function skipFactors(kind:string):{friction:number;keep:number}{const p=kind.includes('buggy')?waterProfiles.buggy:waterProfiles[kind as keyof typeof waterProfiles];return p?{friction:p.skipFriction.value,keep:p.skipKeep.value}:{friction:1,keep:1}}
+export function skipFactors(kind:string):{friction:number;keep:number}{
+ const p=kind.includes('buggy')?waterProfiles.buggy:waterProfiles[kind as keyof typeof waterProfiles]
+ skipFactorsScratch.friction=p?p.skipFriction.value:1
+ skipFactorsScratch.keep=p?p.skipKeep.value:1
+ return skipFactorsScratch
+}
 /** The planing speed factor for a vehicle kind: its own setting, or 1 for a kind with none. */
 export function planingFactor(kind:string):number{const p=kind.includes('buggy')?waterProfiles.buggy:waterProfiles[kind as keyof typeof waterProfiles];return p?p.planing.value:1}
 const point=new THREE.Vector3(),q=new THREE.Quaternion(),flow={x:0,z:0},slope={x:0,z:0}
@@ -58,8 +64,9 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
  for(let i=0;i<n;i++){
   if(radius)point.copy(p)
   else point.set(i&1? .8:-.8,0,i&2?1.2:-1.2).applyQuaternion(q).add(p)
+  if(terrain.liquidKindAt?.(point.x,point.z)!=='water')continue
   const surface=terrain.liquidHeightAt?.(point.x,point.z)??-Infinity
-  if(!Number.isFinite(surface)||terrain.liquidKindAt?.(point.x,point.z)!=='water')continue
+  if(!Number.isFinite(surface))continue
   const depth=surface-point.y
   const fraction=radius?THREE.MathUtils.clamp((depth+radius)/(2*ZORB_SUPPORT_DEPTH),0,1):THREE.MathUtils.clamp(depth+.5,0,1)
   if(fraction<=0)continue

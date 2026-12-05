@@ -745,6 +745,7 @@ export class MiraBuggy extends Vehicle {
     // distant buggy flies with its wings out and corners with its wheels turned.
     if (kinematic) {
       let grounded = 0, rolling = 0
+      this.lastSteerQ = NaN
       for (let i = 0; i < 4; i++) {
         this.origin.copy(this.origins[i]).applyQuaternion(q).add(pos)
         const hit = this.raycast(this.origin, this.down, rayLength)
@@ -815,6 +816,7 @@ export class MiraBuggy extends Vehicle {
     const wasAirborne = this.wheelsGrounded === 0
     this.landingSlide = wasAirborne ? LANDING_SLIDE : Math.max(0, this.landingSlide - dt)
     let grounded = 0
+    this.lastSteerQ = NaN
     for (let i = 0; i < 4; i++) {
       const worldOrigin = this.worldOrigins[i].copy(this.origins[i]).applyQuaternion(q).add(pos)
       this.origin.copy(worldOrigin)
@@ -835,7 +837,7 @@ export class MiraBuggy extends Vehicle {
       this.totalSuspensionCompression += this.hitCompress[i]
       this.hitPoint.copy(this.down).multiplyScalar(hit.timeOfImpact).add(this.origin)
 
-      const pv = this.mountVelocity(i, q, b.velocityAtPoint(this.origin))
+      const pv = this.mountVelocity(i, q, ub.velocityAtPoint(this.origin, this.v3))
       const hitVel = this.hitVelocity[i]
       eff.grounded = true
       eff.point.copy(this.hitPoint)
@@ -992,10 +994,19 @@ export class MiraBuggy extends Vehicle {
    * velocity `pv` in that frame as Unity components (x lateral, z forward), into
    * hitVelocity[i]. Returns `pv`.
    */
+  private lastSteerQ = NaN
   private mountVelocity<V extends RAPIER.Vector>(i: number, q: THREE.Quaternion, pv: V): V {
-    this.qSteer.setFromAxisAngle(UP, this.steer[i])
-    this.qWheel.multiplyQuaternions(q, this.qSteer)
-    this.qWheelInv.copy(this.qWheel).invert()
+    const steer = this.steer[i]
+    if (steer === 0) {
+      this.qWheel.copy(q)
+      this.qWheelInv.copy(this.ub.qInv)
+      this.lastSteerQ = 0
+    } else if (i === 0 || steer !== this.lastSteerQ) {
+      this.qSteer.setFromAxisAngle(UP, steer)
+      this.qWheel.multiplyQuaternions(q, this.qSteer)
+      this.qWheelInv.copy(this.qWheel).invert()
+      this.lastSteerQ = steer
+    }
     const hv = this.v1.set(pv.x, pv.y, pv.z).applyQuaternion(this.qWheelInv)
     this.hitVelocity[i].set(hv.x, hv.y, -hv.z)
     return pv

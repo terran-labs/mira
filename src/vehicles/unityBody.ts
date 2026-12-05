@@ -58,6 +58,7 @@ export class UnityBody {
   readonly com = new THREE.Vector3()
   readonly linvel = new THREE.Vector3()
   readonly angvel = new THREE.Vector3()
+  private cachedMass = 0
 
   private readonly accF = new THREE.Vector3()
   private readonly accT = new THREE.Vector3()
@@ -87,24 +88,27 @@ export class UnityBody {
     this.com.set(c.x, c.y, c.z)
     this.linvel.set(lv.x, lv.y, lv.z)
     this.angvel.set(av.x, av.y, av.z)
+    this.cachedMass = b.mass()
   }
 
   /** Refresh cached world centre of mass after mass properties change mid-step. */
   syncCom(): void {
     const c = this.body.worldCom()
     this.com.set(c.x, c.y, c.z)
+    this.cachedMass = this.body.mass()
   }
 
-  /** World velocity of a point fixed on the body, computed from begin() state without WASM FFI. */
+  /** World velocity of a point fixed on the body, computed in f32 to match Rapier without WASM FFI. */
   velocityAtPoint(p: { x: number; y: number; z: number }, out: THREE.Vector3): THREE.Vector3 {
-    const rx = p.x - this.com.x
-    const ry = p.y - this.com.y
-    const rz = p.z - this.com.z
-    const wx = this.angvel.x, wy = this.angvel.y, wz = this.angvel.z
+    const f = Math.fround
+    const rx = f(f(p.x) - f(this.com.x))
+    const ry = f(f(p.y) - f(this.com.y))
+    const rz = f(f(p.z) - f(this.com.z))
+    const wx = f(this.angvel.x), wy = f(this.angvel.y), wz = f(this.angvel.z)
     return out.set(
-      this.linvel.x + (wy * rz - wz * ry),
-      this.linvel.y + (wz * rx - wx * rz),
-      this.linvel.z + (wx * ry - wy * rx),
+      f(f(this.linvel.x) + f(f(wy * rz) - f(wz * ry))),
+      f(f(this.linvel.y) + f(f(wz * rx) - f(wx * rz))),
+      f(f(this.linvel.z) + f(f(wx * ry) - f(wy * rx))),
     )
   }
 
@@ -201,7 +205,7 @@ export class UnityBody {
     b.setLinvel(lv, true)
     b.setAngvel(av, true)
     const g = this.world.gravity
-    const m = b.mass()
+    const m = this.cachedMass > 0 ? this.cachedMass : b.mass()
     const f = this.flushF
     f.x = this.accF.x * kv + m * g.x * (kv - 1)
     f.y = this.accF.y * kv + m * g.y * (kv - 1)

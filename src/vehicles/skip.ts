@@ -175,7 +175,13 @@ export interface PlaningPatch { minX: number; maxX: number; minZ: number; maxZ: 
 
 /** Rapier's shape types this reads (ShapeType in @dimforge/rapier3d-compat). */
 const CUBOID = 1, ROUND_CUBOID = 12, CONVEX = 9, ROUND_CONVEX = 16
-const patches = new WeakMap<object, { key: string; patch: PlaningPatch | null }>()
+interface PatchCache {
+  count: number
+  handles: number[]
+  dims: number[]
+  patch: PlaningPatch | null
+}
+const patches = new WeakMap<object, PatchCache>()
 const pv = new THREE.Vector3(), pq = new THREE.Quaternion(), pt = new THREE.Vector3()
 
 /** Minimal slice of a Rapier rigid body this reads, so tests can pass a stand-in. */
@@ -187,21 +193,40 @@ interface PatchBody {
   }
 }
 
+/** Quantize to 0.01 m matching the previous .toFixed(2) cache key semantics. */
+const q100 = (v: number) => Math.round(v * 100)
+
 /**
  * The footprint of a body's solid hull: every boxy or convex collider (chassis, hull, skid,
  * gear), not its wheels or a zorb's ball, in the body's own frame. Cached per body until its
  * colliders change. Null for a body with no such collider.
  */
 export function planingPatch(body: PatchBody): PlaningPatch | null {
-  let key = ''
-  for (let i = 0; i < body.numColliders(); i++) {
-    const c = body.collider(i)
-    if (c.isSensor() || (c.isEnabled && !c.isEnabled())) continue
-    const h = c.halfExtents(), t = c.translationWrtParent()
-    key += `${c.handle}:${h ? `${h.x.toFixed(2)},${h.y.toFixed(2)},${h.z.toFixed(2)}` : ''}:${t ? t.y.toFixed(2) : ''},`
-  }
   const cached = patches.get(body)
-  if (cached && cached.key === key) return cached.patch
+  const total = body.numColliders()
+  if (cached) {
+    let active = 0
+    let match = true
+    for (let i = 0; i < total; i++) {
+      const c = body.collider(i)
+      if (c.isSensor() || (c.isEnabled && !c.isEnabled())) continue
+      if (active >= cached.count || cached.handles[active] !== c.handle) { match = false; break }
+      const h = c.halfExtents(), t = c.translationWrtParent()
+      const d = active * 4
+      const hx = h ? q100(h.x) : NaN, hy = h ? q100(h.y) : NaN, hz = h ? q100(h.z) : NaN, ty = t ? q100(t.y) : NaN
+      const dh = cached.dims
+      if (
+        (Number.isNaN(hx) ? !Number.isNaN(dh[d]) : dh[d] !== hx) ||
+        (Number.isNaN(hy) ? !Number.isNaN(dh[d + 1]) : dh[d + 1] !== hy) ||
+        (Number.isNaN(hz) ? !Number.isNaN(dh[d + 2]) : dh[d + 2] !== hz) ||
+        (Number.isNaN(ty) ? !Number.isNaN(dh[d + 3]) : dh[d + 3] !== ty)
+      ) { match = false; break }
+      active++
+    }
+    if (match && active === cached.count) return cached.patch
+  }
+  const handles: number[] = []
+  const dims: number[] = []
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, bottom = Infinity
   const add = (x: number, y: number, z: number, t: { x: number; y: number; z: number } | null, r: { x: number; y: number; z: number; w: number } | null) => {
     pv.set(x, y, z)
@@ -209,14 +234,16 @@ export function planingPatch(body: PatchBody): PlaningPatch | null {
     if (t) pv.add(pt.set(t.x, t.y, t.z))
     minX = Math.min(minX, pv.x); maxX = Math.max(maxX, pv.x); minZ = Math.min(minZ, pv.z); maxZ = Math.max(maxZ, pv.z); bottom = Math.min(bottom, pv.y)
   }
-  for (let i = 0; i < body.numColliders(); i++) {
+  for (let i = 0; i < total; i++) {
     const c = body.collider(i)
     if (c.isSensor() || (c.isEnabled && !c.isEnabled())) continue
-    const type = c.shapeType(), t = c.translationWrtParent(), r = c.rotationWrtParent()
+    const h0 = c.halfExtents(), t = c.translationWrtParent(), r = c.rotationWrtParent()
+    handles.push(c.handle)
+    dims.push(h0 ? q100(h0.x) : NaN, h0 ? q100(h0.y) : NaN, h0 ? q100(h0.z) : NaN, t ? q100(t.y) : NaN)
+    const type = c.shapeType()
     if (type === CUBOID || type === ROUND_CUBOID) {
-      const h = c.halfExtents()
-      if (!h) continue
-      for (let k = 0; k < 8; k++) add(k & 1 ? h.x : -h.x, k & 2 ? h.y : -h.y, k & 4 ? h.z : -h.z, t, r)
+      if (!h0) continue
+      for (let k = 0; k < 8; k++) add(k & 1 ? h0.x : -h0.x, k & 2 ? h0.y : -h0.y, k & 4 ? h0.z : -h0.z, t, r)
     } else if (type === CONVEX || type === ROUND_CONVEX) {
       const v = c.vertices()
       for (let k = 0; k + 2 < v.length; k += 3) add(v[k], v[k + 1], v[k + 2], t, r)
@@ -224,7 +251,7 @@ export function planingPatch(body: PatchBody): PlaningPatch | null {
   }
   const patch = Number.isFinite(minX + maxX + minZ + maxZ + bottom) && maxX > minX && maxZ > minZ
     ? { minX, maxX, minZ, maxZ, bottom, area: (maxX - minX) * (maxZ - minZ) } : null
-  patches.set(body, { key, patch })
+  patches.set(body, { count: handles.length, handles, dims, patch })
   return patch
 }
 
@@ -388,7 +415,7 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
       corner.x += p.x; corner.y += p.y; corner.z += p.z
     }
     const surface = waterAt(terrain, corner.x, corner.z)
-    if (!Number.isFinite(surface)) continue
+    if (!Number.isFinite(surface) || !(surface > corner.y)) continue
     const lo = waterAt(terrain, corner.x - SLOPE_SAMPLE, corner.z), hi = waterAt(terrain, corner.x + SLOPE_SAMPLE, corner.z)
     const bk = waterAt(terrain, corner.x, corner.z - SLOPE_SAMPLE), fw = waterAt(terrain, corner.x, corner.z + SLOPE_SAMPLE)
     surfaceNormal(sampleSlope(lo, hi, surface), sampleSlope(bk, fw, surface), n)
@@ -570,7 +597,7 @@ export const wetGripFront = defineParam({ ...WG, id: 'water.buggy.keelFront', la
 /** A wheeled hull's wheels for the wet grip: hub half track and half wheelbase, tyre radius, steer (radians, about up; front and rear axles). */
 export interface WetWheels { x: number; z: number; radius: number; steerFront?: number; steerRear?: number }
 
-const wp = new THREE.Vector3(), hub = new THREE.Vector3(), lat = new THREE.Vector3(), wq = new THREE.Quaternion(), wflow = { x: 0, z: 0 }
+const wp = new THREE.Vector3(), hub = new THREE.Vector3(), lat = new THREE.Vector3(), wq = new THREE.Quaternion(), wflow = { x: 0, z: 0 }, wetForce = { x: 0, y: 0, z: 0 }
 /**
  * Sideways grip of each wet tyre while wallowing (see above). `bottom` is the tyres' bottom in
  * the body frame (liquidHull.ts `hullBottom`), `skipping` this step's planing lift over weight
@@ -590,6 +617,8 @@ export function applyWetGrip(body: SkipBody & { addForceAtPoint(f: { x: number; 
   const I = body.principalInertia()
   const mEff = 1 / (1 / mass + (wheels.x * wheels.x + wheels.z * wheels.z) / Math.max(1e-3, I.y))
   wq.set(r.x, r.y, r.z, r.w)
+  hub.set(0, wheels.radius, 0).applyQuaternion(wq)
+  const frontGrip = wetGripFront.value
   for (let i = 0; i < 4; i++) {
     const front = i < 2, a = (front ? wheels.steerFront : wheels.steerRear) ?? 0
     wp.set(i & 1 ? wheels.x : -wheels.x, bottom, front ? -wheels.z : wheels.z).applyQuaternion(wq)
@@ -601,14 +630,15 @@ export function applyWetGrip(body: SkipBody & { addForceAtPoint(f: { x: number; 
     if (!(wet > 0)) continue
     lat.set(Math.cos(a), 0, -Math.sin(a)).applyQuaternion(wq)
     // At the hub: a tyre radius up the body's own up axis from its bottom.
-    wp.add(hub.set(0, wheels.radius, 0).applyQuaternion(wq))
+    wp.add(hub)
     const v = body.velocityAtPoint(wp)
     wflow.x = wflow.z = 0
     terrain.liquidFlowAt?.(wp.x, wp.z, wflow)
     const slip = (v.x - (Number.isFinite(wflow.x) ? wflow.x : 0)) * lat.x + v.y * lat.y + (v.z - (Number.isFinite(wflow.z) ? wflow.z : 0)) * lat.z
     const capW = (0.45 * mEff * Math.abs(slip)) / step / 4
-    const f = -Math.sign(slip) * Math.min(capW, k * (front ? wetGripFront.value : 1) * Math.abs(slip) * wet * share)
+    const f = -Math.sign(slip) * Math.min(capW, k * (front ? frontGrip : 1) * Math.abs(slip) * wet * share)
     if (!Number.isFinite(f) || f === 0) continue
-    body.addForceAtPoint({ x: lat.x * f, y: lat.y * f, z: lat.z * f }, wp, true)
+    wetForce.x = lat.x * f; wetForce.y = lat.y * f; wetForce.z = lat.z * f
+    body.addForceAtPoint(wetForce, wp, true)
   }
 }
