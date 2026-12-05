@@ -69,7 +69,8 @@ import { qualityLevel } from './quality/ladder'
 import { Vector3 } from 'three/webgpu'
 import { PLANETS } from '../world/planets'
 import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, thermalGuard, LEVELS, type QualityLevel } from '../core/quality'
-import { camDistance, camFov, camHeight, camOffset } from '../core/ChaseCamera'
+import { CockpitZoomHud } from './CockpitZoomHud'
+import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset } from '../core/ChaseCamera'
 import { arrivalPath } from '../core/arrival'
 import { applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, planetById, randomSeed } from '../world/planets'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
@@ -614,6 +615,7 @@ export class Shell implements System {
     // that wants that place, so two can never overlap. The pause bar, the driving notices (the
     // slow-frames offer, race status), the entry's "Preparing world" line and the dev server's
     // "New build available" button all live in it, in a fixed order.
+    this.bottomStack.append(this.cockpitZoom.element)
     const noticeStack = this.bottomStack
     noticeStack.className = 'bottom-stack drive-notices'
     this.element.append(noticeStack)
@@ -1728,6 +1730,7 @@ export class Shell implements System {
 
   private performancePanel!: PerformancePanel
   /** The one owner of the bottom-centre strip (bottom-stack.css). */
+  private readonly cockpitZoom = new CockpitZoomHud()
   readonly bottomStack = document.createElement('div')
   /** The room line in the bottom stack (a full room, a parallel universe): see showRoomNotice. */
   private roomNotice?: HTMLElement
@@ -3681,6 +3684,7 @@ export class Shell implements System {
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
     if (this.tintTransition.update(dt)) this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false)
     this.touch.update()
+    this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, Math.round(camMode.value), this.game.camera.fov)
     if (!this.menuVisible && this.minimap) {
       // The camera has moved for this frame already (the chase camera updates before the shell).
       this.minimap.setNorthUp(mapNorthUp.value)

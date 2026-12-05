@@ -27,7 +27,11 @@ export const camHeight = number('height', 'Vertical bump ratio', 0.15, 0, 0.6, 0
 export const camMode = number('mode', '0 chase 1 cockpit 2 orbit 3 stationary 4 roam', 0, 0, 4, 1)
 export const camOffset = number('offset', 'Vehicle clearance', 3, 0, 10)
 export const camFov = number('fov', 'Chase FOV', 80, 40, 110, 1)
-export const camRideFov = number('rideFov', 'Ride FOV', 70, 40, 110, 1)
+export const camRideFov = number('rideFov', 'Ride FOV', 70, 10, 110, 0.01)
+export const cockpitZoomDial = defineParam({ id: 'camera.cockpitZoomDial', label: 'Cockpit zoom dial', group: 'Camera', scope: 'client', default: false, betaDefault: true })
+const referenceTangent = Math.tan(35 * Math.PI / 180)
+export const opticalZoom = (fov: number) => referenceTangent / Math.tan(fov * Math.PI / 360)
+export const opticalFov = (zoom: number) => Math.atan(referenceTangent / zoom) * 360 / Math.PI
 export const camRotationClose = number('rotationClose', 'Near rotation smoothing', 10, 0.1, 30)
 export const camRotationFar = number('rotationFar', 'Far rotation smoothing', 5, 0.1, 30)
 export const camAutoRotation = number('autoRotation', 'Travel direction smoothing', 3, 0.1, 20)
@@ -252,7 +256,7 @@ export class ChaseCamera implements System {
   /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; chase resumes after camera.autoDelay. */
   look(dx: number, dy: number): void {
     if (this.game.input.suspended || !Number.isFinite(dx) || !Number.isFinite(dy)) return
-    const sensitivity = camSensitivity.value * (this.scopeHeld ? 0.75 / 4 : 1) * Math.PI / 180 * 0.1
+    const sensitivity = camSensitivity.value * (Math.round(camMode.value) === 1 ? 1 / Math.max(1, opticalZoom(this.game.camera.fov) * 0.7) : this.scopeHeld ? 0.75 / 4 : 1) * Math.PI / 180 * 0.1
     this.yaw -= dx * sensitivity; this.pitch = clamp(this.pitch - dy * sensitivity, -Math.PI * 0.49, Math.PI * 0.49)
     this.lastManual = this.elapsed
   }
@@ -265,8 +269,13 @@ export class ChaseCamera implements System {
   zoom(deltaY: number, deltaMode = 0, source: 'wheel' | 'pinch' = 'wheel'): void {
     const mode = Math.round(camMode.value)
     const param = this.scopeHeld ? camScope : mode === 1 ? camRideFov : mode === 4 ? camRoamSpeed : camDistance
+    if (param === camRideFov) {
+      const octaves = -cameraWheelNotches(deltaY, deltaMode) / 8
+      params.set(param.def.id, opticalFov(opticalZoom(param.value) * 2 ** octaves))
+      return
+    }
     const scopeStep = source === 'pinch' ? -0.25 : 0.25
-    const step = this.scopeHeld ? scopeStep : param === camRoamSpeed ? 1 : param === camRideFov ? 4 : camZoomSpeed.value
+    const step = this.scopeHeld ? scopeStep : param === camRoamSpeed ? 1 : camZoomSpeed.value
     let next = param.value + cameraWheelNotches(deltaY, deltaMode) * step
     if (param === camDistance) {
       const [near, far] = zoomLimits(this.vehicle?.kind)
@@ -551,7 +560,7 @@ export class ChaseCamera implements System {
     if (mode === 3 && !first) { camera.up.set(0, 1, 0); camera.lookAt(this.pivot) }
     else camera.quaternion.copy(this.rotation)
     // CoreCamera.cs:409,525,529,773: fixed mode FOV, no speed-based FOV change.
-    const fov = first ? camRideFov.value / (this.scopeHeld ? camScope.value : 1) : camFov.value
+    const fov = first ? (this.scopeHeld ? opticalFov(opticalZoom(camRideFov.value) * camScope.value) : camRideFov.value) : camFov.value
     camera.fov = reset ? fov : THREE.MathUtils.lerp(camera.fov, fov, ease(dt, camFovSmoothing.value))
     camera.near = first ? 0.1 : Math.min(0.5, camClearance.value / 2)
     if (close > 0) {

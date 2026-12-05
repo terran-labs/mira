@@ -83,8 +83,8 @@ const gearButtonLabels: Partial<Record<string, GearButtonLabel>> = {
 
 /** How long the reticle and the camera aim outlast the lift, ms: a release shot still goes where it pointed. */
 export const TAG_FADE_MS = 150
-/** The cameras with a distance to pinch: chase (camera.mode 0) and orbit (2). Cockpit, stationary and roam have none. */
-const zoomableCamera = (): boolean => { const mode = Math.round(Number(params.get('camera.mode')?.value ?? 0)); return mode === 0 || mode === 2 }
+/** Pinch adjusts chase and orbit distance or cockpit magnification. */
+const zoomableCamera = (): boolean => { const mode = Math.round(Number(params.get('camera.mode')?.value ?? 0)); return mode === 0 || mode === 1 || mode === 2 }
 export class TouchControls {
   readonly element = document.createElement('div')
   private readonly abort = new AbortController()

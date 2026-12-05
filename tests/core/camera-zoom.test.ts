@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { PerspectiveCamera } from 'three/webgpu'
 import { params } from '../../shared/params'
-import { ChaseCamera, cameraWheelNotches, camZoomSpeed, zoomLimits } from '../../src/core/ChaseCamera'
+import { ChaseCamera, opticalFov, opticalZoom, camRideFov, cameraWheelNotches, camZoomSpeed, zoomLimits } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 
@@ -68,6 +68,26 @@ describe('proportional camera zoom', () => {
     for (let i = 0; i < 80; i++) chase.zoom(-100)
     expect(params.get('camera.distance')!.value).toBeCloseTo(zoomLimits('jet')[0])
     if (typeof sessionStorage !== 'undefined') expect(Number(sessionStorage.getItem('mira.cameraDistance'))).toBeCloseTo(zoomLimits('jet')[0])
+    chase.dispose()
+  })
+  it('preserves optical stops and adjusts each octave proportionally', () => {
+    expect(opticalFov(1)).toBeCloseTo(70)
+    const { chase } = harness()
+    params.set('camera.mode', 1)
+    for (const zoom of [0.5, 1, 2, 4, 8]) {
+      expect(opticalZoom(opticalFov(zoom))).toBeCloseTo(zoom, 10)
+    }
+    for (const source of ['pinch', 'wheel'] as const) {
+      for (const zoom of [1, 2, 4]) {
+        params.set(camRideFov.def.id, opticalFov(zoom))
+        chase.zoom(-25, 0, source)
+        expect(opticalZoom(camRideFov.value) / zoom).toBeCloseTo(2 ** (0.25 / 8), 6)
+      }
+      for (let i = 0; i < 80; i++) chase.zoom(-100, 0, source)
+      expect(camRideFov.value).toBe(camRideFov.def.min)
+      for (let i = 0; i < 80; i++) chase.zoom(100, 0, source)
+      expect(camRideFov.value).toBe(camRideFov.def.max)
+    }
     chase.dispose()
   })
   it('keeps scope and roam units while scaling their fractional deltas', () => {
