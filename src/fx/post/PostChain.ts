@@ -1260,10 +1260,13 @@ export class PostChain {
           const e = color.sample(p.add(vec2(texel.x, 0))).rgb
           const mn = min(c, min(min(n, s), min(w, e)))
           const mx = max(c, max(max(n, s), max(w, e)))
-          // Adaptive weight suppresses ringing on high-contrast specular edges.
-          const amp = clamp(min(mn, vec3(2).sub(mx)).div(max(mx, vec3(1e-4))), vec3(0), vec3(1)).sqrt()
-          const k = amp.mul(u.sharpen.mul(-0.22))
-          out.assign(max(c.add(n.add(s).add(w).add(e).mul(k)).div(vec3(1).add(k.mul(4))), vec3(0)))
+          // Flat sky/water/road neighborhoods have zero contrast to sharpen: skip vec3 div + sqrt + div.
+          If(dot(mx.sub(mn) as N, vec3(1)).greaterThan(0.003), () => {
+            // Adaptive weight suppresses ringing on high-contrast specular edges.
+            const amp = clamp(min(mn, vec3(2).sub(mx)).div(max(mx, vec3(1e-4))), vec3(0), vec3(1)).sqrt()
+            const k = amp.mul(u.sharpen.mul(-0.22))
+            out.assign(max(c.add(n.add(s).add(w).add(e).mul(k)).div(vec3(1).add(k.mul(4))), vec3(0)))
+          })
         })
         return out
       })
