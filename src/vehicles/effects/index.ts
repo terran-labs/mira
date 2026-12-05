@@ -1,7 +1,8 @@
 import {hotExposureDim} from '../skins/hotExposure'
 import {headlightScale,headlightsEnabled,headlightBrightness} from './headlights'
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,writeVehicleCones} from './cones'
-import {SPOT_MATCH,groundHit,lampAxis,lampPoseFor,lampWetness,poseSpot,type LampPose} from './lamps'
+import {SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
+import {HeadlampBatch,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
 import {hasWaterSplit} from '../../world/water/sideOfSurface'
@@ -134,6 +135,24 @@ class EffectWorld implements System {
     this.cones.onBeforeRender=(_r,_s,camera)=>this.writeConeBatch(camera)
     game.scene.add(this.cones,this.conesBeyond)
     game.scene.add(this.pools.mesh,this.pools.beyond)
+    // Physical headlamps (headlampOptics.ts, #304): every vehicle's bezels and lenses in one draw,
+    // their glare in another. Written as each camera draws them, like the cones.
+    for(const mesh of this.headlamps.meshes){mesh.visible=false;mesh.onBeforeRender=(_r,_s,camera)=>this.writeHeadlamps(camera)}
+    game.scene.add(...this.headlamps.meshes)
+  }
+  readonly headlamps=new HeadlampBatch()
+  private lampFrame=-1
+  private lampCamId=-1
+  private writeHeadlamps(camera:T.Camera){
+    const frame=this.game.frames??0
+    if(this.lampFrame===frame && this.lampCamId===camera.id)return
+    this.lampFrame=frame;this.lampCamId=camera.id
+    // Lit from dusk to dawn as the beams are, and under water at any hour.
+    const night=clamp((.08-this.sunY())/.18,0,1)
+    const switched=headlightsEnabled.value||headlightCones.value>0
+    this.headlamps.begin(camera)
+    for(const e of this.vehicles.values())e.writeHeadlamps(this.headlamps,switched?night:0,switched)
+    this.headlamps.end()
   }
   readonly cones:T.InstancedMesh
   readonly conesBeyond:T.InstancedMesh
@@ -208,7 +227,7 @@ class EffectWorld implements System {
   registerWarm(){
     // Particles, lamps and cones already submit their live meshes. Empty ribbons have
     // no triangles to submit until this covered draw.
-    this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,this.cones,this.conesBeyond,this.pools.mesh,this.pools.beyond])
+    this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,this.cones,this.conesBeyond,this.pools.mesh,this.pools.beyond,...this.headlamps.meshes])
   }
   retain(){this.references++}
   release(){if(--this.references===0){worlds.delete(this.game);this.game.remove(this)}}
@@ -259,7 +278,7 @@ class EffectWorld implements System {
   postPhysics(){for(const e of this.vehicles.values())e.captureLanding()}
   update(dt:number){
     const start=performance.now();dt=Math.min(.1,dt);this.clock+=dt
-    this.coneFrame=-1
+    this.coneFrame=-1;this.lampFrame=-1
     if(this.level!==graphicsLevel.value)this.rebudget()
     const clock=this.clock;this.dust.clock.value=clock;this.energy.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
     this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;this.crustSparks.windShare=fleckWind.value;fireBodyValue.value=flameBody.value
@@ -282,11 +301,20 @@ class EffectWorld implements System {
     this.pools.mesh.visible=poolsOn
     this.pools.beyond.visible=poolsOn && hasWaterSplit()
     this.stats.pools=enabled?this.pools.drawn:0
+    // The new lamps draw only with the preview on; the pods only while a jet is in the world.
+    const optics=Number(headlampOptics.value)>0
+    let jets=false
+    if(optics)for(const v of this.vehicles.keys())if(v.kind==='jet'){jets=true;break}
+    this.headlamps.housing.visible=optics
+    this.headlamps.pods.visible=optics&&jets
+    // The glare draws only while a lamp glared in the last frame drawn: by day it is no draw at
+    // all. The bezels' draw writes every lamp's glare, so it comes back a frame after one lights.
+    this.headlamps.glare.visible=optics&&this.headlamps.drawn.glares>0
     this.stats.vehicles=this.vehicles.size;this.stats.marks=this.marks.used
     this.stats.emitted=this.dust.emitted+this.energy.emitted+this.sparks.emitted+this.redSparks.emitted+this.fire.emitted+this.embers.emitted+this.crustSparks.emitted
     this.stats.updateMs=performance.now()-start;this.stats.peakUpdateMs=Math.max(this.stats.peakUpdateMs,this.stats.updateMs)
   }
-  dispose(){this.unwarm?.();this.pools.dispose();this.lamps.removeFromParent();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.conesBeyond.removeFromParent();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();(this.conesBeyond.material as T.Material).dispose();for(const e of this.vehicles.values())e.dispose();this.vehicles.clear();for(const b of [this.dust,this.energy,this.sparks,this.redSparks,this.fire,this.embers,this.crustSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
+  dispose(){this.unwarm?.();this.pools.dispose();this.headlamps.dispose();this.lamps.removeFromParent();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.conesBeyond.removeFromParent();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();(this.conesBeyond.material as T.Material).dispose();for(const e of this.vehicles.values())e.dispose();this.vehicles.clear();for(const b of [this.dust,this.energy,this.sparks,this.redSparks,this.fire,this.embers,this.crustSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
 }
 function worldFor(game:Game){let w=worlds.get(game);if(!w){w=new EffectWorld(game);worlds.set(game,w);game.add(w, 'Vehicle effects');w.registerWarm()}return w}
 
@@ -381,6 +409,8 @@ class VehicleEffects {
     const pose=lampPoseFor(vehicle.kind)
     const width=pose.x*s,front=-pose.z*s,lampY=pose.y*s
     this.pool={object:vehicle.object,pose,size:s,strength:0}
+    this.lampAt.set(pose.x,pose.y,pose.z)
+    this.mounts=headlampMounts(vehicle.kind,pose,s)
     for(const sign of [-1,1]){
       const head=new T.Object3D();head.position.set(sign*width,lampY,-front);this.root.add(head);this.lampPoints.push(head)
       const tail=new T.Object3D();tail.scale.set(1.7,.6,.5);tail.position.set(sign*width,(hover?.35:.12)*s,(jet?2.7:1.7)*s);this.root.add(tail);this.lampPoints.push(tail)
@@ -488,6 +518,34 @@ class VehicleEffects {
     // kind's beam-only factor (cones.ts beamFactorFor). The lamps themselves are untouched.
     return writeVehicleCones(batch,index,this.vehicle.object,this.lampPoints,CONE_COLOUR,night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind),this.lampMatrix,camera,pose,this.coneLengths,this.coneWater)
   }
+  /** Where the lamp points were last put, at the design size: the jet's move with the headlamp preview (lamps.ts JET_POD_POSE). */
+  private readonly lampAt=new T.Vector3()
+  /** This vehicle's physical lamps (headlampOptics.ts), or null for a kind without them. */
+  private mounts:HeadlampMount[]|null
+  /** Follow a beam origin that moved: the front lamp points, and with them the cones and the lamps. */
+  private syncLampPose(){
+    const pose=lampPoseFor(this.vehicle.kind)
+    if(pose.x===this.lampAt.x&&pose.y===this.lampAt.y&&pose.z===this.lampAt.z)return
+    this.lampAt.set(pose.x,pose.y,pose.z)
+    const s=this.size
+    this.lampPoints[0].position.set(-pose.x*s,pose.y*s,pose.z*s);this.lampPoints[2].position.set(pose.x*s,pose.y*s,pose.z*s)
+    this.mounts=headlampMounts(this.vehicle.kind,pose,s)
+  }
+  /**
+   * This vehicle's physical lamps at `night` (the beams' dusk-to-dawn ramp, 0 with the lamps
+   * switched off). Under water they burn at any hour and brighter, as the beam does. A zorbed
+   * vehicle's lamps are dark; one still materializing has none yet.
+   */
+  writeHeadlamps(batch:HeadlampBatch,night:number,switched:boolean){
+    const o=this.vehicle.object
+    if(!this.mounts||!o.visible||o.userData.materializing===true)return
+    this.root.updateWorldMatrix(true,false)
+    const pose=lampPoseFor(this.vehicle.kind),m=this.root.matrixWorld.elements
+    // The lamps' height: the vehicle's origin moved to the beam origin's height and reach.
+    const depth=lampDepth(m[13]+m[5]*pose.y*this.size+m[9]*pose.z*this.size)
+    const lit=!switched||this.vehicle.zorbed?0:Math.max(night,underwaterAmount(depth))*underwaterBeam(depth).gain
+    batch.write(this.root.matrixWorld,this.mounts,lampAxis(pose,coneAxis),lit,this.size)
+  }
   writeLamps(batch:T.InstancedMesh,index:number):number {
     this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar(headlightBrightness.value)
     this.root.updateWorldMatrix(true,true)
@@ -532,6 +590,7 @@ class VehicleEffects {
   update(dt:number){
     const v=this.vehicle,w=this.world,p=v.object.position
     if(p.distanceToSquared(this.lastPosition)>900)this.reset()
+    this.syncLampPose()
     this.lastPosition.copy(p);this.q.copy(v.object.quaternion)
     const raw=v.body.linvel(),speed=Math.hypot(raw.x,raw.y,raw.z)
     rawVelocity.set(raw.x,raw.y,raw.z)
@@ -837,9 +896,9 @@ export function attachVehicleEffects(game:Game,terrain:Terrain,vehicle:Vehicle,o
   const world=worldFor(game)
   if(world.vehicles.has(vehicle))throw new Error('Vehicle effects already attached')
   world.terrain=terrain
-  const effects=new VehicleEffects(world,terrain,vehicle,options.local,options.spots);world.vehicles.set(vehicle,effects);world.lamps.count=Math.min(512,world.vehicles.size*4);world.setConeCount(Math.min(MAX_CONES,world.vehicles.size*2));world.retain()
+  const effects=new VehicleEffects(world,terrain,vehicle,options.local,options.spots);world.vehicles.set(vehicle,effects);world.lamps.count=Math.min(512,world.vehicles.size*4);world.setConeCount(Math.min(MAX_CONES,world.vehicles.size*2));world.headlamps.setCount(world.vehicles.size*2);world.retain()
   let disposed=false
-  return()=>{if(disposed)return;disposed=true;effects.dispose();world.vehicles.delete(vehicle);world.lamps.count=Math.min(512,world.vehicles.size*4);world.setConeCount(Math.min(MAX_CONES,world.vehicles.size*2));world.release()}
+  return()=>{if(disposed)return;disposed=true;effects.dispose();world.vehicles.delete(vehicle);world.lamps.count=Math.min(512,world.vehicles.size*4);world.setConeCount(Math.min(MAX_CONES,world.vehicles.size*2));world.headlamps.setCount(world.vehicles.size*2);world.release()}
 }
 
 /** Visual hooks only. Networking retains projectile authority and audio ownership. */

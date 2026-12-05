@@ -101,3 +101,29 @@ export const zorbAnchor = defineParam<number>({
   id: 'zorb.anchor', label: 'Ground brake response (1/s)', group: 'Zorb', scope: 'world',
   default: 0, betaDefault: 12, min: 0, max: 25, step: 1,
 })
+
+/**
+ * Issue 304. Physical headlamps on every vehicle (src/vehicles/effects/headlampOptics.ts): a
+ * chrome bezel and fluted reflector under a domed lens when off, a lit projector that the bloom
+ * picks up and a soft glare at the lens when on. 0 is the lamp faces as shipped. A world setting:
+ * how vehicles look to everyone, and with it on the jet's beam leaves its new lamp pods.
+ */
+export const headlampOptics = defineParam<number>({
+  id: 'light.headlampOptics', label: 'Chrome headlamps with lenses and glare (preview)',
+  group: 'Vehicle looks', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** How bright a lit lamp's lens and bowl are. The beam on the ground is separate and unchanged. */
+export const headlampGlow = defineParam<number>({
+  id: 'light.headlampGlow', label: 'Headlamp lens brightness', group: 'Vehicle looks', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+/** The soft glare and streak at a lit lens, seen from in front. 0 removes it. */
+export const headlampGlare = defineParam<number>({
+  id: 'light.headlampGlare', label: 'Headlamp glare', group: 'Vehicle looks', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+/** Depth of the reflector's flutes: how much the chrome bowl breaks the sky and sun into glints. */
+export const headlampScintillation = defineParam<number>({
+  id: 'light.headlampScintillation', label: 'Headlamp reflector sparkle', group: 'Vehicle looks', scope: 'world',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
