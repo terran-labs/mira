@@ -215,6 +215,7 @@ export const jetPortTravel = defineParam<number>({ id: 'jet.portTravel', label: 
 
 export const MAX_WORLD_VEHICLES = 12
 export const MAX_WORLD_BOTS = MAX_WORLD_VEHICLES - 1
+export const sunNightSkyFill = defineParam({ id: 'sun.nightSkyFill', label: 'Atmospheric night fill', group: 'Sun', scope: 'world', default: 0.38, min: 0, max: 2, step: 0.01 })
 // Whole turns per tile keep both copies of a terrain seam at the same solar hour.
 export const sunSpatialScale = defineParam({ id: 'sun.spatialScale', label: 'Solar turns per tile', group: 'Sun', scope: 'world', default: 1, min: 0, max: 4, step: 1 })
 

@@ -30,7 +30,7 @@ import {
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
-import { AURORA_CYCLE_SECONDS, COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
+import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { auroraLight, createAuroraUniforms } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
 import { atmoMarchNode, atmoOn, atmoU, cloudShellNode } from './atmoNodes'
@@ -520,15 +520,7 @@ export class AlienSkyMesh extends Mesh {
         texColor.addAssign(auroraLight(direction, this.aurora, this.auroraColorA as N, this.auroraColorB as N, noise, sunDir.negate()).mul(Fex.mul(0.7).add(0.3)))
       })
       If(auroraStyle.lessThan(0.5).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
-        const aCycle = time.div(AURORA_CYCLE_SECONDS)
-        const aSlot = floor(aCycle)
-        const aU = fract(aCycle)
-        const aHash = fract(sin(aSlot.mul(91.7).add(1.23)).mul(43758.5453))
-        const aForce = smoothstep(0.96, 1.0, auroraFreq)
-        const aTrigger = max(float(1.0).sub(smoothstep(auroraFreq.sub(0.01), auroraFreq.add(0.01), aHash)), aForce)
-          .mul(smoothstep(0.0, 0.015, auroraFreq))
-        const aSlotEnv = smoothstep(0.0, 0.18, aU).mul(float(1.0).sub(smoothstep(0.82, 1.0, aU)))
-        const aGate = aTrigger.mul(max(aSlotEnv, aForce))
+        const aGate = this.aurora.gate as N
         If(aGate.greaterThan(0.001), () => {
           const skyXZ = direction.xz.div(direction.y.add(0.18)).toVar() as N
           const t1 = time.mul(0.032)
