@@ -621,7 +621,7 @@ export class AlienSkyMesh extends Mesh {
               const surface = albedo.mul(lit.mul(0.97).add(0.03)).add(vec3(0.23, 0.52, 0.86).mul(rim))
               // Air remains in front of the opaque globe. Background stars disappear even on its night side.
               const throughAir = mix(graded.add(night), surface, visibility.mul(Fex))
-              texColor.assign(mix(texColor, throughAir, limb.mul(open)))
+              texColor.addAssign(throughAir.sub(texColor).mul(limb.mul(open)))
             })
           })
         }
@@ -756,8 +756,8 @@ export class AlienSkyMesh extends Mesh {
             })
 
             texColor.subAssign(L0.mul(0.04).add(sundiscColor).mul(alpha))
-            const cloudAerial = mix(texColor, cloudColor, Fex)
-            texColor.assign(mix(texColor, cloudAerial, alpha))
+            // Algebraically mix(texColor, mix(texColor, cloudColor, Fex), alpha) == texColor + (cloudColor - texColor) * Fex * alpha.
+            texColor.addAssign(cloudColor.sub(texColor).mul(Fex.mul(alpha)))
           })
         })
       })
@@ -769,13 +769,14 @@ export class AlienSkyMesh extends Mesh {
         const colour = hazeTinted(hazeDirectionalColour(direction, haze as never), haze.tint, haze.tintAmount)
         // Faded out before the test's edge, so no line is drawn across the sky there.
         const fade = float(1.0).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
-        texColor.assign(mix(texColor, colour, skyHazeAmount(tau, haze.strength).mul(fade)))
+        texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade)))
       })
 
       // The medium this pixel is seen from: per pixel at the sea's surface (water/drawnSurface.ts),
       // so the sky below the waterline on the lens takes the water's colour and above it does not.
       // Guard underwater path/transmission/scatter behind medium > 0 so dry-air sky pixels skip exp().
-      const outColor = max(texColor, vec3(0.0)).toVar() as N
+      const baseOut = max(texColor, vec3(0.0))
+      const outColor = baseOut.toVar() as N
       If(medium.greaterThan(0.001), () => {
         const level = this.underwaterShaftState.x
         const depthCam = level.sub(cameraPosition.y).max(0)
@@ -794,7 +795,7 @@ export class AlienSkyMesh extends Mesh {
           shafts.assign(underwaterShafts(direction, pathToAir, level, sunDir, this.underwaterShaftState.y))
         })
         const water = scatteredWater(this.underwaterTint, shafts)
-        outColor.assign(mix(outColor, water, medium.mul(float(1).sub(transmission))))
+        outColor.assign(mix(baseOut, water, medium.mul(float(1).sub(transmission))))
       })
       return vec4(outColor, 1.0)
     })()

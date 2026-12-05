@@ -246,7 +246,11 @@ export class Underwater {
           const emerges = emergesFlag.greaterThan(0.5)
           const incident = select(emerges, airRes.rgb, lit)
           const absorbed = incident.mul(mix(tintHue, vec3(1), kept))
-          const shafts = underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava)))
+          const shafts = float(0).toVar()
+          // Skip underwater shaft march at night or when caustics/shafts are disabled.
+          If(causticGain.greaterThan(0.001), () => {
+            shafts.assign(underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava))))
+          })
           // The last tenth of a submerged ridge dissolves over a visibility length.
           const residual = kept.mul(smoothstep(0, 0.1, kept))
           water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual)))
