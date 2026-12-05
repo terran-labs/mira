@@ -65,6 +65,8 @@ export type VehicleDetail=(distance:number,remote:boolean,level:number)=>void
  * Weak levels keep 30 m; capable ones see full detail further out.
  */
 export const vehicleDetailNear=defineParam({id:'vehicle.detailNear',label:'Other vehicles: full detail within (m)',group:'Graphics',scope:'client',default:30,min:10,max:250,step:5})
+/** How far from the camera other vehicles cast dynamic shadows, in metres (0 disables remote shadows). */
+export const vehicleShadowFar=defineParam({id:'vehicle.shadowFar',label:'Other vehicles: cast shadows within (m)',group:'Graphics',scope:'client',default:45,min:0,max:250,step:5})
 /** The reduced model gives way to the silhouette at this multiple of the full-detail distance (30 and 120 m before). */
 export const DETAIL_FAR_RATIO=4
 /**
@@ -97,6 +99,13 @@ export function paintFar(distance:number,remote:boolean,wasFar:boolean):boolean 
   if(!remote)return false
   const out=detailDistances().paint
   return distance>(wasFar?out:out*(1+DETAIL_HYSTERESIS))
+}
+/** Whether another vehicle at `distance` should skip shadow casting (with hysteresis). */
+export function shadowFar(distance:number,remote:boolean,wasOff:boolean):boolean {
+  if(!remote)return false
+  const out=Math.max(0,vehicleShadowFar.value)
+  if(out<=0)return true
+  return distance>(wasOff?out:out*(1+DETAIL_HYSTERESIS))
 }
 /** Models register after loading, when their parent vehicle already exists. Viewers retain full detail. */
 export function registerVehicleDetail(root:T.Object3D,callback:VehicleDetail):()=>void {

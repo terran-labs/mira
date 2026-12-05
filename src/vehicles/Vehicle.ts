@@ -18,7 +18,7 @@ import { type InputState, emptyInput } from '../core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import { graphicsLevel, levelNumber } from '../core/quality'
-import { detailDistances, type VehicleDetail } from './skins/mergeStatic'
+import { detailDistances, shadowFar, type VehicleDetail } from './skins/mergeStatic'
 import type { VehicleKind } from './index'
 import { ZORB_CHEAP_DISTANCE, ZORB_DEFAULT_CAM_OFFSET, ZorbBall, ZorbShield, zorbSpeed } from './zorb'
 
@@ -96,6 +96,9 @@ export const vehicleDetail = { holdNear: false }
 export abstract class Vehicle implements System {
   readonly object = new THREE.Group()
   private readonly visualDetails=new Set<VehicleDetail>()
+  private remoteShadowOff = false
+  private shadowChildCount = -1
+  private readonly authoredShadow = new WeakMap<THREE.Mesh, boolean>()
   readonly liquidState=createLiquidState()
   get lavaDepth():number {return this.liquidState.lavaDepth}
   get stuck():boolean {return this.liquidState.stuck}
@@ -560,6 +563,7 @@ export abstract class Vehicle implements System {
     // Each look at the current level's distances: near, the middle level (beyond paint distance so
     // plain paint compiles there too), then far.
     const d = detailDistances()
+    this.applyRemoteShadow(false)
     for (const distance of [0, (d.near + d.far) / 2, 1e4]) {
       for (const detail of this.visualDetails) detail(distance, !this.isLocal, level)
       this.object.traverse(o => { if (!o.visible && o !== this.object) { hidden.push(o); o.visible = true } })
@@ -573,7 +577,22 @@ export abstract class Vehicle implements System {
     this.object.quaternion.slerpQuaternions(this.prevQuat, this.currQuat, alpha)
     const distance=vehicleDetail.holdNear?0:this.game.camera?.position.distanceTo(this.object.position)??0
     for(const detail of this.visualDetails)detail(distance,!this.isLocal,graphicsLevel.value)
+    this.applyRemoteShadow(!this.isLocal && !vehicleDetail.holdNear && shadowFar(distance, true, this.remoteShadowOff))
     this.updateZorbShield(dt,distance)
+  }
+
+  /** Distance-cull shadow casting on remote/bot vehicles without touching authored non-casters. */
+  private applyRemoteShadow(off: boolean): void {
+    const children = this.object.children.length
+    if (off === this.remoteShadowOff && (!off || children === this.shadowChildCount)) return
+    this.remoteShadowOff = off
+    this.shadowChildCount = children
+    this.object.traverse(o => {
+      if (!(o instanceof THREE.Mesh)) return
+      let authored = this.authoredShadow.get(o)
+      if (authored === undefined) { authored = o.castShadow; this.authoredShadow.set(o, authored) }
+      if (authored) o.castShadow = !off
+    })
   }
 
   /** One shield mesh per zorbed vehicle; level 0 and far remote copies get the fresnel-only one. */
