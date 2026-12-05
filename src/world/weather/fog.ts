@@ -198,6 +198,8 @@ export interface FogBanksInput {
 const bendValue = new THREE.Vector3()
 const bend = uniform(bendValue).setGroup(renderGroup).onRenderUpdate(() => copyCurveState(bendValue))
 export const fogRay = (positionWorld as N).sub(cameraPosition).add(curveWorldOffset(positionWorld, bend))
+export const fogLength = length(fogRay) as N
+export const fogDir = (fogRay as N).div(max(fogLength, 1e-4)) as N
 
 export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: FogBanksInput): FogLayers {
   const state = hazeNow()
@@ -213,7 +215,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const cam = cameraPosition as N
   const groundDelta = (positionWorld as N).xz.sub(cam.xz)
   const y = (positionWorld as N).y
-  const L = length(fogRay) as N
+  const L = fogLength as N
   // The camera's scaled height in each layer and its exp, once per render rather than per
   // pixel: (haze a_c, exp(-a_c), aerial a_c, exp(-a_c)). Same camera as `cameraPosition`.
   const camTerms = new THREE.Vector4(0, 1, 0, 1)
@@ -230,10 +232,24 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // planetary atmosphere on, the uniform fog thins by it too: looking down from 500 m the
   // sight line is mostly thin air, and an even fog over its whole length veiled the island.
   const ah = live(1 / AERIAL_HEIGHT, () => 1 / aerialHeightNow())
-  const aerialMean = meanExp(camU.z, camU.w, above.mul(ah)) as N
+  const aerialDensity = live(0, () => aerialDensityNow())
   const planetary = live(0, () => atmoLive.on)
+  const aerialMean = Fn(() => {
+    const out = float(1).toVar() as N
+    If((aerialDensity as N).greaterThan(1e-7).or((planetary as N).greaterThan(0.5)), () => {
+      out.assign(meanExp(camU.z, camU.w, above.mul(ah)))
+    })
+    return out
+  })() as N
   const dist = L.mul(uniformDensity).mul(select(planetary.greaterThan(0.5), aerialMean, 1.0)) as N
-  const tau = (density as N).mul(L).mul(meanExp(camU.x, camU.y, ap)).add(dist.mul(dist)) as N
+  const hazeTau = Fn(() => {
+    const out = float(0).toVar() as N
+    If((density as N).greaterThan(1e-7), () => {
+      out.assign((density as N).mul(L).mul(meanExp(camU.x, camU.y, ap)))
+    })
+    return out
+  })() as N
+  const tau = hazeTau.add(dist.mul(dist)) as N
   // The fog banks' own optical depth, kept apart so a surface can treat the two layers apart.
   let tauBank: N = float(0)
 
@@ -259,32 +275,41 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         }
         // Each sample brings its own valley fog top: a ray over a hollow to a far peak takes the
         // hollow's lake where it crosses it, not the peak's. Guard coastal and valley profiles
-        // separately so zero-weight layers skip redundant exp() evaluations per screen pixel.
-        const valleyOf = (m: N): N => m.g.mul(profile(sea.add(m.b), float(VALLEY_TOP_SOFTNESS)))
+        // separately and skip exp() evaluations wherever a sample carries zero bank weight.
         const atPixel = mapAt(1)
         const hasCoast = banks.weights.x.greaterThan(0.0001)
         const hasValley = banks.weights.y.greaterThan(0.0001)
         const coastSum = banks.atCamera.x.add(atPixel.r).toVar() as N
         const valleySum = float(0).toVar() as N
         If(hasValley, () => {
-          valleySum.assign(banks.atCamera.y.mul(profile(sea.add(banks.atCamera.z), float(VALLEY_TOP_SOFTNESS))).add(valleyOf(atPixel)))
+          If(banks.atCamera.y.greaterThan(0.0001), () => {
+            valleySum.addAssign(banks.atCamera.y.mul(profile(sea.add(banks.atCamera.z), float(VALLEY_TOP_SOFTNESS))))
+          })
+          If(atPixel.g.greaterThan(0.0001), () => {
+            valleySum.addAssign(atPixel.g.mul(profile(sea.add(atPixel.b), float(VALLEY_TOP_SOFTNESS))))
+          })
         })
         const parts = float(2).toVar() as N
         // Skip the midpoint texture fetch on close surfaces (< 28 m) where endpoints lie within 1-2 map cells.
         If(banks.detail.greaterThan(1.5).and(L.greaterThan(28)), () => {
           const mid = mapAt(0.5)
           coastSum.addAssign(mid.r.mul(4))
-          If(hasValley, () => { valleySum.addAssign(valleyOf(mid).mul(4)) })
+          If(hasValley.and(mid.g.greaterThan(0.0001)), () => {
+            valleySum.addAssign(mid.g.mul(profile(sea.add(mid.b), float(VALLEY_TOP_SOFTNESS))).mul(4))
+          })
           parts.assign(6)
         })
         const coast = float(0).toVar() as N
-        If(hasCoast, () => {
+        If(hasCoast.and(coastSum.greaterThan(0.0001)), () => {
           coast.assign(coastSum.div(parts).mul(banks.weights.x).mul(profile(sea, banks.height)))
         })
         const valley = valleySum.div(parts).mul(banks.weights.y)
-        const bankTop = max(sea.add(banks.height), sea.add(max(atPixel.b, banks.atCamera.z)))
-        const summit = smoothstep(bankTop, bankTop.add(banks.height.max(VALLEY_TOP_SOFTNESS).mul(3)), y)
-        out.assign(min(L.mul(coast.add(valley)), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit)))
+        const total = coast.add(valley).toVar() as N
+        If(total.greaterThan(0.00001), () => {
+          const bankTop = max(sea.add(banks.height), sea.add(max(atPixel.b, banks.atCamera.z)))
+          const summit = smoothstep(bankTop, bankTop.add(banks.height.max(VALLEY_TOP_SOFTNESS).mul(3)), y)
+          out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit)))
+        })
       })
       return out
     })
@@ -292,14 +317,18 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   }
 
   // The aerial layer, per channel. Zero when weather.aerial is 0 or there is no air.
-  const aerialDensity = live(0, () => aerialDensityNow())
   const weights = live(new THREE.Vector3(1, 1, 1), () => aerialWeights(weightsValue))
   const tauA = (aerialDensity as N).mul(L).mul(aerialMean) as N
   const tauRGB = vec3(tau, tau, tau).add((weights as N).mul(tauA)) as N
   // The height haze and aerial layer, per channel, and the fog banks, grey: the whole fog is
   // what both let through, 1 - tHaze * tBank. Reuse transmittance directly across all channels.
   const tHaze = exp(tauRGB.negate())
-  const tBank = exp((tauBank as N).negate())
+  const tBank = Fn(() => {
+    const out = float(1).toVar() as N
+    const tb = (tauBank as N).toVar() as N
+    If(tb.greaterThan(0.0001), () => { out.assign(exp(tb.negate())) })
+    return out
+  })() as N
   const hazeFactor = vec3(1, 1, 1).sub(tHaze)
   const bankFactor = float(1).sub(tBank)
   const factor = vec3(1, 1, 1).sub(tHaze.mul(tBank))
@@ -311,7 +340,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     // A low sun fills the far air: a forward lobe, in the aerial layer's share of the fog only.
     const sunDir = live(new THREE.Vector3(0, 1, 0), sun.direction)
     const sunColor = live(new THREE.Color(), sun.color)
-    const view = normalize(fogRay) as N
+    const view = fogDir as N
     // The eighth power as three squarings: pow costs a log and an exp per pixel.
     const c1 = max(dot(view, sunDir), 0.0) as N
     const c2 = c1.mul(c1) as N
@@ -324,20 +353,28 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // reads as a pale mass from outside without hiding more of what is behind it.
   // Mostly grey at its own brightness, leaning a little warm: mist, never mistaken for water
   // by taking the planet's blue haze tint or the ground's green.
-  let bankColor = banks ? mix(vec3(dot(fogged, vec3(0.2126, 0.7152, 0.0722))), fogged, FOG_BANK_SATURATION).mul(vec3(...FOG_BANK_WARM)).mul(banks.glow) : fogged
+  let bankColor: N
   if (banks && sun?.sky) {
-    // Lit mist: the light falling on the bank, not the colour of the sight line, which from
-    // above is the dim side of the sky and left a dawn bank over the sea the grey of the water.
-    // As a matte face in the scene takes it: the sky's light, plus the sun's by its height, with
-    // a floor because a low sun lights a bank through its side as well as its top. A dawn bank
-    // is then the pale warm of sunlit mist over the dark sea; by night it takes the moon's and
-    // the sky's little light. Paler than the light: mist keeps only part of the light's hue.
-    const skyU = live(new THREE.Color(), sun.sky)
-    const sunDirB = live(new THREE.Vector3(0, 1, 0), sun.direction)
-    const sunColorB = live(new THREE.Color(), sun.color)
-    const onTop = max((sunDirB as N).y, 0.0).add(smoothstep(0, 0.18, (sunDirB as N).y).mul(FOG_BANK_SUN_FLOOR)) as N
-    const light = vec3(skyU as N).add(vec3(sunColorB as N).mul(onTop)).mul(FOG_BANK_ALBEDO) as N
-    bankColor = mix(vec3(dot(light, vec3(0.2126, 0.7152, 0.0722))), light, FOG_BANK_LIT_SATURATION)
+    // Lit mist colour depends only on per-frame sky/sun uniforms; evaluate once per frame on CPU.
+    const bankLitValue = new THREE.Vector3()
+    bankColor = live(bankLitValue, () => {
+      const skyC = sun.sky!()
+      const sunD = sun.direction()
+      const sunC = sun.color()
+      const t = Math.max(0, Math.min(1, sunD.y / 0.18))
+      const onTop = Math.max(sunD.y, 0) + t * t * (3 - 2 * t) * FOG_BANK_SUN_FLOOR
+      const lr = (skyC.r + sunC.r * onTop) * FOG_BANK_ALBEDO
+      const lg = (skyC.g + sunC.g * onTop) * FOG_BANK_ALBEDO
+      const lb = (skyC.b + sunC.b * onTop) * FOG_BANK_ALBEDO
+      const lum = lr * 0.2126 + lg * 0.7152 + lb * 0.0722
+      return bankLitValue.set(
+        lum + (lr - lum) * FOG_BANK_LIT_SATURATION,
+        lum + (lg - lum) * FOG_BANK_LIT_SATURATION,
+        lum + (lb - lum) * FOG_BANK_LIT_SATURATION,
+      )
+    })
+  } else {
+    bankColor = banks ? mix(vec3(dot(fogged, vec3(0.2126, 0.7152, 0.0722))), fogged, FOG_BANK_SATURATION).mul(vec3(...FOG_BANK_WARM)).mul(banks.glow) : fogged
   }
   // One colour for the whole fog that gives mix(mix(o, haze, a), bank, c) when the scene fog
   // applies mix(o, color, factor): each layer's colour weighted by its share of the factor.
