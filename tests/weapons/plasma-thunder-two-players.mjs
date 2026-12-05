@@ -80,9 +80,12 @@ try {
 
   // A turns its aim: B follows.
   await a.evaluate(() => { window.__aim = [-0.6, 0.1] })
-  await a.waitForTimeout(900)
+  // The observer smooths the received direction in simulation time. A busy GPU
+  // can draw only a few frames during a wall-clock sleep.
+  const turnTime = await b.evaluate(() => window.mira.game.time)
+  await b.waitForFunction(t => window.mira.game.time >= t + 0.9, turnTime, { timeout: 15000 })
   const turned = await angle()
-  check(turned < 3, `B follows A's aim after A turns (${turned.toFixed(2)} degrees off, 0.9 s later)`)
+  check(turned < 3, `B follows A's aim after A turns (${turned.toFixed(2)} degrees off after 0.9 s of simulation)`)
   await writeFile(`${out}/two-players-B-sees-A-${backendB}-turned.png`, await b.screenshot())
 
   // A lets go: the bolt flies and B stops drawing the charge.
