@@ -1,0 +1,332 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		000000000000000000000001 /* MiraApp.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Shared/MiraApp.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000002 /* MiraConfig.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Shared/MiraConfig.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000003 /* MiraWebView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Shared/MiraWebView.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000004 /* MiraIcons.xcassets */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder.assetcatalog;
+			path = "MiraIcons.xcassets";
+			sourceTree = "DERIVED_FILE_DIR";
+		};
+		000000000000000000000008 /* Project Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"SWIFT_VERSION" = "5.0";
+				"MACOSX_DEPLOYMENT_TARGET" = "14.0";
+				"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
+				"XROS_DEPLOYMENT_TARGET" = "1.0";
+				"SUPPORTED_PLATFORMS" = "macosx iphoneos iphonesimulator xros xrsimulator";
+				"SDKROOT" = "auto";
+				"TARGETED_DEVICE_FAMILY" = "1,2,7";
+				"ENABLE_HARDENED_RUNTIME" = "YES";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"INFOPLIST_FILE" = "Info.plist";
+				"INFOPLIST_KEY_LSApplicationCategoryType" = "public.app-category.games";
+				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation" = "YES";
+				"INFOPLIST_KEY_UILaunchScreen_Generation" = "YES";
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations" = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				"MARKETING_VERSION" = "1.0";
+				"CURRENT_PROJECT_VERSION" = "1";
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Mira.entitlements";
+			};
+			name = Debug;
+		};
+		000000000000000000000009 /* Project Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"SWIFT_VERSION" = "5.0";
+				"MACOSX_DEPLOYMENT_TARGET" = "14.0";
+				"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
+				"XROS_DEPLOYMENT_TARGET" = "1.0";
+				"SUPPORTED_PLATFORMS" = "macosx iphoneos iphonesimulator xros xrsimulator";
+				"SDKROOT" = "auto";
+				"TARGETED_DEVICE_FAMILY" = "1,2,7";
+				"ENABLE_HARDENED_RUNTIME" = "YES";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"INFOPLIST_FILE" = "Info.plist";
+				"INFOPLIST_KEY_LSApplicationCategoryType" = "public.app-category.games";
+				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation" = "YES";
+				"INFOPLIST_KEY_UILaunchScreen_Generation" = "YES";
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations" = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				"MARKETING_VERSION" = "1.0";
+				"CURRENT_PROJECT_VERSION" = "1";
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Mira.entitlements";
+			};
+			name = Release;
+		};
+		00000000000000000000000a /* Project configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000008 /* Project Debug */,
+				000000000000000000000009 /* Project Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000000c /* Mira.app */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.application;
+			path = "Mira.app";
+			sourceTree = "BUILT_PRODUCTS_DIR";
+		};
+		00000000000000000000000d /* Mira Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"PRODUCT_NAME" = "Mira";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "cc.mira.app";
+				"INFOPLIST_KEY_CFBundleDisplayName" = "Mira";
+				"MIRA_CHANNEL" = "prod";
+				"MIRA_START_URL" = "https://mira.cc/";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "$(inherited)";
+			};
+			name = Debug;
+		};
+		00000000000000000000000e /* Mira Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"PRODUCT_NAME" = "Mira";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "cc.mira.app";
+				"INFOPLIST_KEY_CFBundleDisplayName" = "Mira";
+				"MIRA_CHANNEL" = "prod";
+				"MIRA_START_URL" = "https://mira.cc/";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "$(inherited)";
+			};
+			name = Release;
+		};
+		00000000000000000000000f /* Mira configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000000d /* Mira Debug */,
+				00000000000000000000000e /* Mira Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000010 /* Generate brand icons */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(SRCROOT)/scripts/make-icons.py",
+				"$(SRCROOT)/../../public/brand/mira3-favicon.svg",
+			);
+			name = "Generate brand icons";
+			outputPaths = ("$(DERIVED_FILE_DIR)/MiraIcons.xcassets");
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/usr/bin/python3 \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_INPUT_FILE_1\" \"$SCRIPT_OUTPUT_FILE_0\" \"$MIRA_CHANNEL\" \"$PLATFORM_NAME\"";
+		};
+		000000000000000000000011 /*  MiraApp.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000001 /* MiraApp.swift */;
+		};
+		000000000000000000000012 /*  MiraConfig.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000002 /* MiraConfig.swift */;
+		};
+		000000000000000000000013 /*  MiraWebView.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000003 /* MiraWebView.swift */;
+		};
+		000000000000000000000014 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000011 /*  MiraApp.swift in Sources */,
+				000000000000000000000012 /*  MiraConfig.swift in Sources */,
+				000000000000000000000013 /*  MiraWebView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000015 /*  MiraIcons.xcassets in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000004 /* MiraIcons.xcassets */;
+		};
+		000000000000000000000016 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000015 /*  MiraIcons.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000000b /* Mira */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000000f /* Mira configurations */;
+			buildPhases = (
+				000000000000000000000010 /* Generate brand icons */,
+				000000000000000000000014 /* Sources */,
+				000000000000000000000016 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = "Mira";
+			productName = "Mira";
+			productReference = 00000000000000000000000c /* Mira.app */;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000018 /* Mira Beta.app */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.application;
+			path = "Mira Beta.app";
+			sourceTree = "BUILT_PRODUCTS_DIR";
+		};
+		000000000000000000000019 /* Mira Beta Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"PRODUCT_NAME" = "Mira Beta";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "cc.mira.beta";
+				"INFOPLIST_KEY_CFBundleDisplayName" = "Mira Beta";
+				"MIRA_CHANNEL" = "beta";
+				"MIRA_START_URL" = "https://beta.mira.cc/";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "$(inherited) MIRA_BETA";
+			};
+			name = Debug;
+		};
+		00000000000000000000001a /* Mira Beta Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"PRODUCT_NAME" = "Mira Beta";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "cc.mira.beta";
+				"INFOPLIST_KEY_CFBundleDisplayName" = "Mira Beta";
+				"MIRA_CHANNEL" = "beta";
+				"MIRA_START_URL" = "https://beta.mira.cc/";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "$(inherited) MIRA_BETA";
+			};
+			name = Release;
+		};
+		00000000000000000000001b /* Mira Beta configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000019 /* Mira Beta Debug */,
+				00000000000000000000001a /* Mira Beta Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000001c /* Generate brand icons */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(SRCROOT)/scripts/make-icons.py",
+				"$(SRCROOT)/../../public/brand/mira3-favicon.svg",
+			);
+			name = "Generate brand icons";
+			outputPaths = ("$(DERIVED_FILE_DIR)/MiraIcons.xcassets");
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/usr/bin/python3 \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_INPUT_FILE_1\" \"$SCRIPT_OUTPUT_FILE_0\" \"$MIRA_CHANNEL\" \"$PLATFORM_NAME\"";
+		};
+		00000000000000000000001d /*  MiraApp.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000001 /* MiraApp.swift */;
+		};
+		00000000000000000000001e /*  MiraConfig.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000002 /* MiraConfig.swift */;
+		};
+		00000000000000000000001f /*  MiraWebView.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000003 /* MiraWebView.swift */;
+		};
+		000000000000000000000020 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00000000000000000000001d /*  MiraApp.swift in Sources */,
+				00000000000000000000001e /*  MiraConfig.swift in Sources */,
+				00000000000000000000001f /*  MiraWebView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000021 /*  MiraIcons.xcassets in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000004 /* MiraIcons.xcassets */;
+		};
+		000000000000000000000022 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000021 /*  MiraIcons.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000017 /* Mira Beta */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000001b /* Mira Beta configurations */;
+			buildPhases = (
+				00000000000000000000001c /* Generate brand icons */,
+				000000000000000000000020 /* Sources */,
+				000000000000000000000022 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = "Mira Beta";
+			productName = "Mira Beta";
+			productReference = 000000000000000000000018 /* Mira Beta.app */;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000006 /* Files */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000001 /* MiraApp.swift */,
+				000000000000000000000002 /* MiraConfig.swift */,
+				000000000000000000000003 /* MiraWebView.swift */,
+				000000000000000000000004 /* MiraIcons.xcassets */,
+				000000000000000000000007 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		000000000000000000000007 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000000c /* Mira.app */,
+				000000000000000000000018 /* Mira Beta.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		000000000000000000000005 /* Project */ = {
+			isa = PBXProject;
+			attributes = { BuildIndependentTargetsInParallel = YES; };
+			buildConfigurationList = 00000000000000000000000a /* Project configurations */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			knownRegions = (en, Base);
+			mainGroup = 000000000000000000000006 /* Files */;
+			productRefGroup = 000000000000000000000007 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				00000000000000000000000b /* Mira */,
+				000000000000000000000017 /* Mira Beta */,
+			);
+		};
+	};
+	rootObject = 000000000000000000000005 /* Project */;
+}

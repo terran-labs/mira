@@ -1,0 +1,35 @@
+#!/bin/bash
+set -euo pipefail
+scheme=${1:-Mira}
+case "$scheme" in Mira|"Mira Beta") ;; *) echo "Expected Mira or Mira Beta" >&2; exit 2 ;; esac
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=${APPLE_OUTPUT_DIR:-"$root/build"}
+mkdir -p "$out"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/image"
+identity=${DEVELOPER_ID_APPLICATION:--}
+if [[ "$identity" != "-" ]]; then
+  : "${ASC_KEY_PATH:?Set the notarization API key path}" "${ASC_KEY_ID:?}" "${ASC_ISSUER_ID:?}"
+fi
+xcodebuild -project "$root/Mira.xcodeproj" -scheme "$scheme" -configuration Release \
+  -destination 'generic/platform=macOS' -derivedDataPath "$work/derived" \
+  ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$identity" \
+  ENABLE_HARDENED_RUNTIME=YES build
+app="$work/derived/Build/Products/Release/$scheme.app"
+codesign --verify --strict "$app"
+ditto "$app" "$work/image/$scheme.app"
+ln -s /Applications "$work/image/Applications"
+dmg="$scheme.dmg"
+hdiutil create -fs HFS+ -format UDZO -volname "$scheme" -srcfolder "$work/image" "$work/$dmg"
+if [[ "$identity" != "-" ]]; then
+  codesign --sign "$identity" --timestamp "$work/$dmg"
+  xcrun notarytool submit "$work/$dmg" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" \
+    --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format plist > "$work/notarization.plist"
+  [[ "$(plutil -extract status raw "$work/notarization.plist")" == Accepted ]]
+  xcrun stapler staple "$work/$dmg"
+  xcrun stapler validate "$work/$dmg"
+fi
+ditto "$app" "$out/$scheme.app"
+mv -f "$work/$dmg" "$out/$dmg"
+echo "$out/$dmg"

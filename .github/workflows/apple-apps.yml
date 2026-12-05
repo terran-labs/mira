@@ -1,0 +1,114 @@
+name: Apple apps
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      scheme:
+        description: App Store Connect channel
+        type: choice
+        options: ['Mira Beta', 'Mira']
+      upload:
+        description: Upload builds to App Store Connect
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  dmg:
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        scheme: ['Mira', 'Mira Beta']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Build disk image
+        env:
+          SCHEME: ${{ matrix.scheme }}
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          DEVELOPER_ID_APPLICATION: ${{ secrets.DEVELOPER_ID_APPLICATION }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_OUTPUT_DIR: ${{ runner.temp }}/products
+        run: |
+          set -euo pipefail
+          if [[ -n "$CERTIFICATE$CERT_PASSWORD$DEVELOPER_ID_APPLICATION" ]]; then
+            : "${CERTIFICATE:?}" "${CERT_PASSWORD:?}" "${DEVELOPER_ID_APPLICATION:?}" "${ASC_PRIVATE_KEY:?}"
+            umask 077
+            export ASC_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+            printf '%s\n' "$ASC_PRIVATE_KEY" > "$ASC_KEY_PATH"
+            printf '%s' "$CERTIFICATE" | base64 -D > "$RUNNER_TEMP/developer-id.p12"
+            keychain="$RUNNER_TEMP/developer-id.keychain-db"
+            password=$(openssl rand -hex 32)
+            security create-keychain -p "$password" "$keychain"
+            security set-keychain-settings -lut 3600 "$keychain"
+            security unlock-keychain -p "$password" "$keychain"
+            security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+            security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          fi
+          native/apple/scripts/build-macos-dmg.sh "$SCHEME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.scheme }} macOS
+          path: ${{ runner.temp }}/products/*.dmg
+          if-no-files-found: error
+
+  credentials:
+    if: github.event_name == 'workflow_dispatch' && inputs.upload
+    runs-on: ubuntu-latest
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - id: check
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          if [[ -n "$TEAM" && -n "$KEY" && -n "$KEY_ID" && -n "$ISSUER" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Upload skipped. Configure the four Apple upload secrets."
+          fi
+
+  upload:
+    needs: credentials
+    if: needs.credentials.outputs.configured == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        platform: [iOS, macOS, visionOS]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Install visionOS platform if absent
+        if: matrix.platform == 'visionOS'
+        run: xcrun --sdk xros --show-sdk-path || xcodebuild -downloadPlatform visionOS
+      - name: Archive and upload
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          SCHEME: ${{ inputs.scheme }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          umask 077
+          export ASC_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$ASC_KEY_PATH"
+          native/apple/scripts/upload-appstore.sh "$SCHEME" "$PLATFORM"

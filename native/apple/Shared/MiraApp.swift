@@ -1,0 +1,72 @@
+import SwiftUI
+
+@main
+struct MiraApp: App {
+    var body: some Scene {
+        WindowGroup {
+            GameWindow()
+        }
+        #if os(macOS)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1280, height: 800)
+        #elseif os(visionOS)
+        .defaultSize(width: 1440, height: 900)
+        #endif
+    }
+}
+
+private struct GameWindow: View {
+    static let background = Color(red: 5 / 255, green: 7 / 255, blue: 12 / 255)
+    @State private var failed = false
+    @State private var attempt = 0
+    #if os(macOS)
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var activity: NSObjectProtocol?
+    #endif
+
+    var body: some View {
+        ZStack {
+            Self.background
+            MiraWebView { failed = true }.id(attempt)
+            if failed {
+                Self.background
+                VStack(spacing: 16) {
+                    Text("Couldn’t load " + MiraConfig.displayName)
+                        .font(.title2.weight(.semibold))
+                    Text("Check your connection and try again.")
+                        .foregroundStyle(.secondary)
+                    Button("Retry") {
+                        failed = false
+                        attempt += 1
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(32)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+                .padding()
+            }
+        }
+        .ignoresSafeArea()
+        .preferredColorScheme(.dark)
+        #if os(macOS)
+        .onAppear { setPlaying(scenePhase == .active && !failed) }
+        .onChange(of: scenePhase) { phase in setPlaying(phase == .active && !failed) }
+        .onChange(of: failed) { value in setPlaying(scenePhase == .active && !value) }
+        .onDisappear { setPlaying(false) }
+        #elseif os(iOS)
+        .statusBarHidden()
+        #endif
+    }
+
+    #if os(macOS)
+    private func setPlaying(_ playing: Bool) {
+        if playing, activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Playing Mira")
+        } else if !playing, let activity {
+            ProcessInfo.processInfo.endActivity(activity)
+            self.activity = nil
+        }
+    }
+    #endif
+}
