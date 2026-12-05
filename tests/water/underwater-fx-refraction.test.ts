@@ -24,6 +24,7 @@ import { ScorchMarks } from '../../src/weapons/impact/ScorchMarks'
 import { AbyssalFauna } from '../../src/world/water/AbyssalFauna'
 import { Motes } from '../../src/world/water/motes'
 import { GroundGlow } from '../../src/weapons/fireworks/GroundGlow'
+import { GLARE_ORDER, HeadlampBatch } from '../../src/vehicles/effects/headlampOptics'
 
 describe('underwater grapple drape and transparent effect water splits', () => {
   afterEach(() => {
@@ -237,6 +238,13 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     expect(scorches.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
     expect(scorches.mesh.material).not.toBe(scorches.beyond.material)
     scorches.dispose()
+
+    // Headlamp glare (#304): one instanced batch for every vehicle, split like the beams.
+    const lamps = new HeadlampBatch()
+    expect(lamps.glare.renderOrder).toBe(GLARE_ORDER)
+    expect(lamps.glareBeyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
+    expect(lamps.glare.material).not.toBe(lamps.glareBeyond.material)
+    lamps.dispose()
 
     const glow = new GroundGlow(game)
     glow.build(1)

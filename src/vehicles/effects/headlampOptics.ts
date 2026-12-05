@@ -1,0 +1,442 @@
+/**
+ * Physical headlamps (#304). The owner, 5 December 2026: "The actual physical headlights on all
+ * of our vehicles are incredibly boring right now. They should look like reflective,
+ * scintillating chrome, potentially even with cool little shiny lenses when they are off, and
+ * they should have full glowing bloom effects when they are on."
+ *
+ * One lamp unit, generated here and shared by every vehicle (bots and remote players too):
+ *
+ *   - a chrome bezel standing round a recessed, domed lens (real geometry, smooth normals);
+ *   - behind the lens, a fluted chrome reflector bowl and a small projector lens at its centre.
+ *     These are not geometry: the lens's shader refracts the view ray into the lamp, finds where
+ *     it meets the bowl and hands the bowl's fluted normal to the ordinary metal shading, so the
+ *     sun, the sky and every light in the scene glint in the flutes and move as the camera or the
+ *     vehicle does. The glass dome over it is the material's clear coat: one crisp highlight and
+ *     a Fresnel rim. A lens raked back along the body keeps its reflector facing down the road
+ *     (lampAim), as a real raked headlamp does;
+ *   - lit, the projector and the bowl emit well above the bloom's threshold, so the existing
+ *     bloom pass makes the glow (no pass is added), and a soft additive glare with a faint streak
+ *     sits at the lens, brightest from straight ahead and gone from behind.
+ *
+ * Draws: the lamps of all vehicles are one instanced opaque draw; the glare is one more, and a
+ * third for its half beyond the water while a water surface is live (sideOfSurface.ts
+ * attachWaterHalf: the water then refracts and tints a submerged lamp's glare as it does the bed
+ * the lamp lights). The jet's pods add one draw while a jet is in the world. Nothing is loaded.
+ *
+ * Brightness is the lamp's own (light.headlampGlow): the player's ground beam setting
+ * (light.headlightBrightness) dims the road, not the lens. Under water it rises with the beam
+ * (lamps.ts underwaterBeam).
+ */
+import * as T from 'three/webgpu'
+import {
+  abs, atan, attribute, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cross, dot, exp, float, length, max, mix,
+  normalGeometry, normalView, normalize, perspectiveDepthToViewZ, positionGeometry, positionView, positionWorld, pow,
+  refract, sin, smoothstep, uniform, vec2, vec3, vec4,
+} from 'three/tsl'
+import { headlampGlare, headlampGlow, headlampOptics, headlampScintillation } from '../../../shared/previewParams'
+import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
+import { applyCurve } from '../../world/curve'
+import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
+import { hotExposureNode } from '../skins/hotExposure'
+import type { LampPose } from './lamps'
+
+export { headlampGlare, headlampGlow, headlampOptics, headlampScintillation }
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any // TSL node
+
+/** Most lamps drawn (two per vehicle), as the beams in mist (cones.ts MAX_CONES). */
+export const MAX_HEADLAMPS = 128
+/** Turns of the unit's outline. Smooth shaded: at a 10 cm lens this is a round rim, not a polygon. */
+const SEGMENTS = 24
+
+/**
+ * The unit, in lens radii: the lens's edge is radius 1 and it faces -Z. Each pair is
+ * [radius, height toward the viewer].
+ *   BEZEL  from its buried skirt, up the outside, over the lip and down the inner wall to the
+ *          lens's edge: the lens sits below the lip, recessed.
+ *   LENS   the dome, from its edge to a crown still under the lip.
+ *   POD    a streamlined fairing behind the bezel for a lamp that stands off its hull (the jet).
+ */
+const BEZEL: readonly (readonly [number, number])[] = [[1.02, -.95], [1.16, -.5], [1.24, -.1], [1.22, .06], [1.14, .11], [1.06, .07], [1, -.07]]
+const LENS: readonly (readonly [number, number])[] = [[1, -.07], [.9, -.035], [.72, .01], [.48, .042], [.22, .058]]
+const LENS_CROWN = .062
+const POD: readonly (readonly [number, number])[] = [[1.16, -.5], [1.14, -1.1], [1.02, -1.9], [.78, -2.8], [.46, -3.6], [.16, -4.15]]
+const POD_TIP = -4.3
+
+/** Behind the lens, in lens radii: how deep the bowl's rim plane lies, and the radii of the projector, its shroud and the bowl. */
+const DEPTH = .3, CORE = .3, SHROUD = .4, BOWL = 1.02
+/** Flutes round the bowl. */
+const FLUTES = 40
+
+/** The lamp's light: a cool white, as the buggy's lens faces were (MiraBuggySkin HEAD_LAMP). */
+export const HEADLAMP_TINT = new T.Color(.82, .94, 1)
+/**
+ * A lit lamp's base emission before the shader's shape (the projector's centre is about nine
+ * times this): far over the bloom's threshold (FastBloomNode, 0.8) so the lamp blooms at night
+ * exposure and under water.
+ */
+export const HEADLAMP_EMISSION = 3
+/** Metres from the camera beyond which a lamp's bezel and lens are not drawn: under a pixel. */
+export const HEADLAMP_DETAIL_FAR = 160
+/** The glare: its radius in metres at the lens, and the least it may subtend (radians) so a distant lamp still shows. */
+export const GLARE_RADIUS = .55, GLARE_MIN_ANGLE = .012
+/** Render order of the glare on the camera's side of the water (above the beams in mist, cones.ts CONE_ORDER). */
+export const GLARE_ORDER = 6
+/** Metres over which the glare fades where it meets the scene behind it. */
+const GLARE_SOFT_DEPTH = .5
+
+/** How a kind's lamp is seated at its beam origin (lamps.ts LAMP_POSES), for the right-hand lamp; the left mirrors x. */
+export interface HeadlampFit {
+  /** The lens's half sizes, metres: across and up. */
+  readonly rx: number; readonly ry: number
+  /** The unit's depth scale, metres per lens radius. */
+  readonly depth: number
+  /** The way the lens faces in the vehicle's frame: the body's own surface there. */
+  readonly face: readonly [number, number, number]
+  /** Metres the unit stands out from the beam origin along `face`, so it covers the lamp face under it. */
+  readonly proud: number
+  /** Whether the lamp carries its own fairing (it stands off the hull). */
+  readonly pod: boolean
+}
+
+/**
+ * Seats, measured on each generated body at its beam origin:
+ *   - buggy: the duct lamp (buggygen/parts/sockets.ts DUCT_LAMP): its axis and half sizes, a
+ *     little larger so the bezel covers the old lens's edge;
+ *   - hovercraft: the Lowwing's visor band at its beam origins (hover/lowwing.ts): the band is
+ *     about 5 cm tall there, so the unit is a slim capsule lying along it;
+ *   - jet: a pod on each flank of the nose (lamps.ts JET_POD_POSE), facing down the road.
+ */
+export const HEADLAMP_FITS: Readonly<Record<'buggy' | 'hovercraft' | 'jet', HeadlampFit>> = {
+  buggy: { rx: .105, ry: .092, depth: .1, face: [.7439, .0838, -.663], proud: .024, pod: false },
+  hovercraft: { rx: .13, ry: .036, depth: .05, face: [.4, .37, -.84], proud: .012, pod: false },
+  jet: { rx: .074, ry: .074, depth: .074, face: [.1, -.04, -1], proud: 0, pod: true },
+}
+
+export function headlampFitFor(kind: string): HeadlampFit | null {
+  if (kind.startsWith('buggy')) return HEADLAMP_FITS.buggy
+  return kind === 'hovercraft' || kind === 'jet' ? HEADLAMP_FITS[kind] : null
+}
+
+/** One lamp on a vehicle: where its unit sits in the vehicle's frame. */
+export interface HeadlampMount {
+  /** The unit's frame in the vehicle's: position, rotation and the lens's size. */
+  readonly local: T.Matrix4
+  /** The unit's rotation in the vehicle's frame. */
+  readonly quat: T.Quaternion
+  /** The centre of the lens in the vehicle's frame, metres. */
+  readonly at: T.Vector3
+  readonly pod: boolean
+}
+
+const UP = new T.Vector3(0, 1, 0)
+/**
+ * The two lamps of a vehicle of `kind` drawn at `size`, seated at `pose` (the beam's origin):
+ * left, then right. Null for a kind with no fitted lamp.
+ */
+export function headlampMounts(kind: string, pose: LampPose, size = 1): HeadlampMount[] | null {
+  const fit = headlampFitFor(kind)
+  if (!fit) return null
+  return [-1, 1].map(side => {
+    const face = new T.Vector3(fit.face[0] * side, fit.face[1], fit.face[2]).normalize()
+    // The unit faces -Z: its +Z is the way into the body.
+    const z = face.clone().negate(), x = new T.Vector3().crossVectors(UP, z).normalize(), y = new T.Vector3().crossVectors(z, x)
+    const quat = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(x, y, z))
+    const at = new T.Vector3(pose.x * side, pose.y, pose.z).multiplyScalar(size).addScaledVector(face, fit.proud * size)
+    const local = new T.Matrix4().compose(at, quat, new T.Vector3(fit.rx * size, fit.ry * size, fit.depth * size))
+    return { local, quat, at, pod: fit.pod }
+  })
+}
+
+/** A surface of revolution about Z from a profile of [radius, height toward the viewer], facing -Z; `tip` closes it at that height. */
+function revolve(profile: readonly (readonly [number, number])[], part: number, tip: number | null, outward: boolean): { position: number[]; normal: number[]; part: number[]; index: number[] } {
+  const position: number[] = [], index: number[] = []
+  for (const [r, h] of profile) for (let s = 0; s < SEGMENTS; s++) {
+    const a = s / SEGMENTS * Math.PI * 2
+    position.push(Math.cos(a) * r, Math.sin(a) * r, -h)
+  }
+  const quad = (a: number, b: number, c: number, d: number) => outward ? index.push(a, b, c, b, d, c) : index.push(a, c, b, b, c, d)
+  for (let k = 0; k + 1 < profile.length; k++) for (let s = 0; s < SEGMENTS; s++) {
+    const n = (s + 1) % SEGMENTS
+    quad(k * SEGMENTS + s, k * SEGMENTS + n, (k + 1) * SEGMENTS + s, (k + 1) * SEGMENTS + n)
+  }
+  if (tip !== null) {
+    const centre = position.length / 3, last = (profile.length - 1) * SEGMENTS
+    position.push(0, 0, -tip)
+    for (let s = 0; s < SEGMENTS; s++) { const n = (s + 1) % SEGMENTS; if (outward) index.push(last + s, last + n, centre); else index.push(last + n, last + s, centre) }
+  }
+  // Welded round the turn (the last column joins the first), so the normals are smooth all the way.
+  const g = new T.BufferGeometry()
+  g.setAttribute('position', new T.Float32BufferAttribute(position, 3)); g.setIndex(index); g.computeVertexNormals()
+  const normal = Array.from(g.attributes.normal.array as Float32Array)
+  g.dispose()
+  return { position, normal, part: new Array(position.length / 3).fill(part), index }
+}
+
+function assemble(pieces: readonly ReturnType<typeof revolve>[]): T.BufferGeometry {
+  const position: number[] = [], normal: number[] = [], part: number[] = [], index: number[] = []
+  for (const p of pieces) {
+    const base = position.length / 3
+    position.push(...p.position); normal.push(...p.normal); part.push(...p.part)
+    for (const i of p.index) index.push(base + i)
+  }
+  const g = new T.BufferGeometry()
+  g.setAttribute('position', new T.Float32BufferAttribute(position, 3))
+  g.setAttribute('normal', new T.Float32BufferAttribute(normal, 3))
+  // 0 on the chrome (bezel, pod), 1 on the lens. The two meet at separate vertices: a crisp edge.
+  g.setAttribute('lampPart', new T.Float32BufferAttribute(part, 1))
+  g.setIndex(index)
+  g.setAttribute('lampQuat', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4))
+  g.setAttribute('lampAim', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 3), 3))
+  g.setAttribute('lampLight', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4))
+  return g
+}
+
+/**
+ * Which way a profile's faces wind depends on which way it runs; these are checked by the
+ * geometry test (every normal of the unit points away from its axis or toward the viewer).
+ */
+export function headlampGeometry(): T.BufferGeometry {
+  return assemble([revolve(BEZEL, 0, null, false), revolve(LENS, 1, LENS_CROWN, false)])
+}
+export function headlampPodGeometry(): T.BufferGeometry {
+  return assemble([revolve(POD, 0, POD_TIP, true)])
+}
+
+/** `v` turned by the quaternion node `q`. */
+const turn = (v: N, q: N): N => v.add(cross(q.xyz, cross(q.xyz, v).add(v.mul(q.w))).mul(2))
+
+/** The bezel, lens and pod's one material. `sparkle` is light.headlampScintillation. */
+export function headlampMaterial(sparkle: N): T.MeshPhysicalNodeMaterial {
+  const m = new T.MeshPhysicalNodeMaterial()
+  m.name = 'headlamp-optics'
+  const lens = attribute('lampPart', 'float') as N
+  const q = attribute('lampQuat', 'vec4') as N
+  const aim = normalize(attribute('lampAim', 'vec3')) as N
+  const light = attribute('lampLight', 'vec4') as N
+  // Everything below is in the unit's own frame: the vertex as authored, and the view and the
+  // optical axis turned into it.
+  const P = positionGeometry as N
+  const view = normalize(turn(normalize(cameraPosition.sub(positionWorld)), vec4(q.xyz.negate(), q.w))) as N
+  const glass = normalize(normalGeometry) as N
+  // Into the lamp through the glass, to the plane of the bowl's rim.
+  const inward = refract(view.negate(), glass, float(1 / 1.45)) as N
+  const back = aim.negate() as N
+  const hit = P.add(inward.mul(float(DEPTH).sub(dot(P, back)).div(max(dot(inward, back), float(.3))))) as N
+  const u = normalize(cross(vec3(0, 1, 0), aim)) as N, v = cross(aim, u) as N
+  const qx = dot(hit, u) as N, qy = dot(hit, v) as N
+  const r = length(vec2(qx, qy)) as N
+  const radial = u.mul(qx).add(v.mul(qy)).div(max(r, float(1e-4))) as N
+  const tangent = cross(aim, radial) as N
+  // The bowl: a paraboloid's lean toward its axis, flutes round it and fine steps down it.
+  const flute = sin(atan(qy, qx).mul(FLUTES)) as N
+  const bowlNormal = normalize(aim.sub(radial.mul(r.mul(.85)))
+    .add(tangent.mul(flute.mul(.55).mul(sparkle)))
+    .add(radial.mul(sin(r.mul(52)).mul(.1).mul(sparkle)))) as N
+  // The projector: a small dome with concentric rings.
+  const coreNormal = normalize(aim.add(radial.mul(r.div(CORE).mul(.9))).add(radial.mul(sin(r.mul(90)).mul(.1)))) as N
+  const inCore = float(1).sub(smoothstep(CORE - .03, CORE + .03, r)) as N
+  const inBowl = smoothstep(SHROUD - .02, SHROUD + .02, r).mul(float(1).sub(smoothstep(BOWL - .03, BOWL + .03, r))) as N
+  // The shroud between them and the wall beyond the bowl face the viewer: a dark mirror.
+  const rest = max(float(1).sub(inBowl).sub(inCore), float(0)) as N
+  const inner = normalize(bowlNormal.mul(inBowl).add(coreNormal.mul(inCore)).add(aim.mul(rest))) as N
+  const innerView = normalize(cameraViewMatrix.mul(vec4(turn(inner, q), 0)).xyz) as N
+  m.normalNode = normalize(mix(normalView, innerView, lens))
+  // The glass dome over it all.
+  m.clearcoatNode = lens
+  m.clearcoatRoughnessNode = float(.03)
+  m.clearcoatNormalNode = normalView
+  // The bowl darkens toward its throat; the projector is smoked glass; the wall past the bowl is
+  // dim chrome and the shroud nearly black.
+  const interior = vec3(.93, .95, .97).mul(mix(float(.5), float(1), smoothstep(SHROUD, BOWL, r))).mul(inBowl)
+    .add(vec3(.16, .2, .26).mul(inCore)).add(vec3(.2, .21, .22).mul(smoothstep(BOWL - .03, BOWL + .03, r))).add(vec3(.015)) as N
+  m.colorNode = mix(vec3(.84, .86, .89), interior, lens)
+  m.metalnessNode = float(1)
+  m.roughnessNode = mix(float(.16), mix(float(.35), float(.07), inBowl.add(inCore).min(1)), lens)
+  // Lit: the projector's hot centre, and the bowl catching it, flute by flute, toward the eye.
+  const onAxis = pow(max(dot(view, aim), float(0)), float(2)) as N
+  const spark = pow(abs(dot(bowlNormal, view)), float(8)) as N
+  const core = exp(r.div(.24).pow(2).negate()).mul(9) as N
+  const lit = core.add(inBowl.mul(float(.25).add(spark.mul(1.6)))).mul(mix(float(.3), float(1), onAxis)) as N
+  // A little of it on the bezel's inner wall.
+  const spill = float(1).sub(smoothstep(1, 1.14, length(P.xy))).mul(.12) as N
+  m.emissiveNode = light.xyz.mul(mix(spill, lit, lens)).mul(hotExposureNode())
+  applyCurve(m)
+  return m
+}
+
+/** The glare at a lit lens: a soft core, a wide faint halo and a thin streak, all gone by the quad's edge. */
+export function headlampGlareMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
+  const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, fog: false })
+  m.name = half === 'far' ? 'headlamp-glare-beyond-water' : 'headlamp-glare'
+  const p = positionGeometry.xy as N, r2 = dot(p, p) as N
+  const core = exp(r2.mul(-60)) as N
+  const halo = exp(r2.mul(-7)).mul(.16) as N
+  const streak = exp(p.y.mul(p.y).mul(-1400)).mul(exp(abs(p.x).mul(-4.5))).mul(.3)
+    .add(exp(p.x.mul(p.x).mul(-1400)).mul(exp(abs(p.y).mul(-7))).mul(.1)) as N
+  const edge = float(1).sub(smoothstep(.5, 1, r2.sqrt())) as N
+  // Where it meets the world behind it (cones.ts): soft where the depth copy is allowed.
+  const sceneZ = perspectiveDepthToViewZ(new GatedViewportDepthTexture().x, cameraNear, cameraFar) as N
+  const soft = mix(float(1), smoothstep(0, GLARE_SOFT_DEPTH, positionView.z.sub(sceneZ)), midPassCopyNode) as N
+  // A lamp's glare belongs to the half its lens is in.
+  const side = waterHalfWeight(attribute('glareAt', 'vec3'), half) as N
+  m.colorNode = max((attribute('glareLight', 'vec4') as N).xyz.mul(core.add(halo).add(streak)).mul(edge).mul(soft).mul(side).mul(hotExposureNode()), vec3(0))
+  applyCurve(m)
+  return m
+}
+
+/** How much of a lamp's glare shows from `facing`, the cosine between its beam and the way to the eye: none from the side or behind. */
+export function glareFacing(facing: number): number {
+  const t = Math.min(1, Math.max(0, (facing - .05) / .8))
+  return t * t * (3 - 2 * t)
+}
+
+const hidden = new T.Matrix4().makeScale(0, 0, 0)
+const world = new T.Matrix4(), worldQuat = new T.Quaternion(), lampQuat = new T.Quaternion(), inverse = new T.Quaternion()
+const at = new T.Vector3(), toEye = new T.Vector3(), aimLocal = new T.Vector3(), aimWorld = new T.Vector3(), scale = new T.Vector3(), glareAt = new T.Vector3()
+
+/** Every vehicle's lamps: the instanced draws and what is written to them each frame. */
+export class HeadlampBatch {
+  readonly sparkle = uniform(Number(headlampScintillation.value))
+  readonly housing: T.InstancedMesh
+  readonly pods: T.InstancedMesh
+  readonly glare: T.InstancedMesh
+  readonly glareBeyond: T.InstancedMesh
+  private readonly detach: () => void
+  private readonly eye = new T.Vector3()
+  private readonly eyeQuat = new T.Quaternion()
+  private lamp = 0
+  private pod = 0
+  private flare = 0
+  /** Lamps, pods and glares written this frame, for the readouts and the tests. */
+  readonly drawn = { lamps: 0, pods: 0, glares: 0 }
+  /**
+   * The most slots ever written to each draw. Every frame collapses and sends up to here, not
+   * only what the last frame used: a frame's pending range is replaced by the next frame's, so a
+   * shorter one could leave a lamp from an earlier frame in the GPU's copy (seen on WebGL 2, the
+   * frame after the preview went off).
+   */
+  private readonly peak = { lamps: 1, pods: 1, glares: 1 }
+
+  constructor() {
+    const material = headlampMaterial(this.sparkle)
+    this.housing = new T.InstancedMesh(headlampGeometry(), material, MAX_HEADLAMPS)
+    this.housing.name = 'headlamps'
+    this.pods = new T.InstancedMesh(headlampPodGeometry(), material, MAX_HEADLAMPS)
+    this.pods.name = 'headlamp-pods'
+    const quad = new T.PlaneGeometry(2, 2)
+    quad.setAttribute('glareLight', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4))
+    quad.setAttribute('glareAt', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 3), 3))
+    this.glare = new T.InstancedMesh(quad, headlampGlareMaterial('near'), MAX_HEADLAMPS)
+    this.glare.name = 'headlamp-glare'
+    this.glare.renderOrder = GLARE_ORDER
+    this.glareBeyond = new T.InstancedMesh(quad, headlampGlareMaterial('far'), MAX_HEADLAMPS)
+    // One set of instances for both halves: written once, drawn twice.
+    this.glareBeyond.instanceMatrix = this.glare.instanceMatrix
+    for (const mesh of [this.housing, this.pods, this.glare, this.glareBeyond]) {
+      mesh.frustumCulled = false; mesh.count = 0; mesh.castShadow = false
+      // A new instanced mesh holds identity matrices: collapse every slot until a lamp is written to it.
+      ;(mesh.instanceMatrix.array as Float32Array).fill(0)
+    }
+    this.housing.receiveShadow = this.pods.receiveShadow = true
+    this.detach = attachWaterHalf(this.glare, this.glareBeyond, GLARE_ORDER)
+    this.glareBeyond.count = 0
+  }
+
+  /** The draws to put in the scene; the glare's far half hangs from its near half. */
+  get meshes(): T.InstancedMesh[] { return [this.housing, this.pods, this.glare] }
+
+  /** Room for `lamps` lamps: both glare halves and the bezels draw this many slots. */
+  setCount(lamps: number): void {
+    const n = Math.min(MAX_HEADLAMPS, lamps)
+    this.housing.count = this.pods.count = this.glare.count = this.glareBeyond.count = n
+  }
+
+  /** Start a frame's lamps as `camera` sees them. */
+  begin(camera: T.Camera): void {
+    this.lamp = this.pod = this.flare = 0
+    this.eye.setFromMatrixPosition(camera.matrixWorld)
+    camera.getWorldQuaternion(this.eyeQuat)
+    this.sparkle.value = Number(headlampScintillation.value)
+  }
+
+  /**
+   * One vehicle's lamps. `vehicle` is its world matrix, `axis` its beam's direction in its own
+   * frame (lamps.ts lampAxis), `size` the scale it is drawn at, and `lit` how brightly its lamps
+   * burn: 0 off, 1 on in air, more under water.
+   */
+  write(vehicle: T.Matrix4, mounts: readonly HeadlampMount[], axis: T.Vector3, lit: number, size = 1): void {
+    vehicle.decompose(at, worldQuat, scale)
+    const glow = lit * Number(headlampGlow.value), glareGain = lit * Number(headlampGlare.value)
+    for (const mount of mounts) {
+      at.copy(mount.at).applyMatrix4(vehicle)
+      toEye.copy(this.eye).sub(at)
+      const distance = toEye.length()
+      aimWorld.copy(axis).applyQuaternion(worldQuat)
+      if (distance < HEADLAMP_DETAIL_FAR && this.lamp < this.housing.count) {
+        const i = this.lamp++
+        world.multiplyMatrices(vehicle, mount.local)
+        this.housing.setMatrixAt(i, world)
+        lampQuat.multiplyQuaternions(worldQuat, mount.quat)
+        aimLocal.copy(axis).applyQuaternion(inverse.copy(mount.quat).invert())
+        const g = this.housing.geometry
+        ;(g.getAttribute('lampQuat') as T.InstancedBufferAttribute).setXYZW(i, lampQuat.x, lampQuat.y, lampQuat.z, lampQuat.w)
+        ;(g.getAttribute('lampAim') as T.InstancedBufferAttribute).setXYZ(i, aimLocal.x, aimLocal.y, aimLocal.z)
+        const e = HEADLAMP_EMISSION * glow
+        ;(g.getAttribute('lampLight') as T.InstancedBufferAttribute).setXYZW(i, HEADLAMP_TINT.r * e, HEADLAMP_TINT.g * e, HEADLAMP_TINT.b * e, lit)
+        if (mount.pod && this.pod < this.pods.count) {
+          const k = this.pod++, pg = this.pods.geometry
+          this.pods.setMatrixAt(k, world)
+          ;(pg.getAttribute('lampQuat') as T.InstancedBufferAttribute).setXYZW(k, lampQuat.x, lampQuat.y, lampQuat.z, lampQuat.w)
+          ;(pg.getAttribute('lampAim') as T.InstancedBufferAttribute).setXYZ(k, aimLocal.x, aimLocal.y, aimLocal.z)
+          ;(pg.getAttribute('lampLight') as T.InstancedBufferAttribute).setXYZW(k, 0, 0, 0, 0)
+        }
+      }
+      const seen = glareGain > 0 && distance > 1e-3 ? glareFacing(toEye.dot(aimWorld) / distance) : 0
+      if (seen > 0 && this.flare < this.glare.count) {
+        const i = this.flare++
+        // Wide enough to show from far off, and dimmer by as much as it was widened.
+        const natural = GLARE_RADIUS * size, radius = Math.max(natural, distance * GLARE_MIN_ANGLE)
+        // Stood off toward the eye, clear of the lamp's own nose, and never past the eye.
+        glareAt.copy(at).addScaledVector(toEye, Math.min(.3 * size, distance * .5) / distance)
+        world.compose(glareAt, this.eyeQuat, scale.set(radius, radius, 1))
+        this.glare.setMatrixAt(i, world)
+        const e = seen * glareGain * natural / radius
+        const g = this.glare.geometry
+        ;(g.getAttribute('glareLight') as T.InstancedBufferAttribute).setXYZW(i, HEADLAMP_TINT.r * e, HEADLAMP_TINT.g * e, HEADLAMP_TINT.b * e, 1)
+        ;(g.getAttribute('glareAt') as T.InstancedBufferAttribute).setXYZ(i, at.x, at.y, at.z)
+      }
+    }
+  }
+
+  /** Finish the frame: collapse the slots nothing wrote and send what changed. */
+  end(): void {
+    const { housing, pods, glare } = this
+    const peak = this.peak
+    peak.lamps = Math.max(peak.lamps, this.lamp); peak.pods = Math.max(peak.pods, this.pod); peak.glares = Math.max(peak.glares, this.flare)
+    for (let i = this.lamp; i < peak.lamps; i++) housing.setMatrixAt(i, hidden)
+    for (let i = this.pod; i < peak.pods; i++) pods.setMatrixAt(i, hidden)
+    for (let i = this.flare; i < peak.glares; i++) glare.setMatrixAt(i, hidden)
+    const send = (mesh: T.InstancedMesh, names: readonly string[], n: number) => {
+      mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(0, n * 16); mesh.instanceMatrix.needsUpdate = true
+      for (const name of names) {
+        const a = mesh.geometry.getAttribute(name) as T.InstancedBufferAttribute
+        a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true
+      }
+    }
+    const optics = ['lampQuat', 'lampAim', 'lampLight']
+    send(housing, optics, peak.lamps)
+    send(pods, optics, peak.pods)
+    send(glare, ['glareLight', 'glareAt'], peak.glares)
+    this.drawn.lamps = this.lamp; this.drawn.pods = this.pod; this.drawn.glares = this.flare
+  }
+
+  dispose(): void {
+    this.detach()
+    for (const mesh of [this.housing, this.pods, this.glare, this.glareBeyond]) { mesh.removeFromParent(); mesh.dispose() }
+    this.housing.geometry.dispose(); this.pods.geometry.dispose(); this.glare.geometry.dispose()
+    ;(this.housing.material as T.Material).dispose()
+    ;(this.glare.material as T.Material).dispose(); (this.glareBeyond.material as T.Material).dispose()
+  }
+}

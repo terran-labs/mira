@@ -21,6 +21,7 @@
 import * as T from 'three/webgpu'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../../world/seaLevel'
+import { headlampOptics } from '../../../shared/previewParams'
 
 export interface LampPose {
   /** The right-hand lamp in the vehicle's frame at design size, metres (the left mirrors x). */
@@ -65,9 +66,19 @@ export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank'
   tank: { x: .575, y: .735, z: -3.84, restHeight: 1.43, landing: 8, spread: SPREAD, reach: 50 },
 }
 
-/** The pose for a vehicle kind (the buggy's landing from the registry). */
+/**
+ * The jet's lamp pods (#304, headlampOptics.ts): one on each flank of the nose, where the hull
+ * is 0.29 m from the centre line: far enough ahead of the seat (1.4 m) and small enough that
+ * from the cockpit they are two low shapes beside the nose, not lumps in the view. LAMP_POSES.jet is 0.93 m from the nearest part of the hull, in
+ * the air below and ahead of the wing, so a lamp cannot be seated there. With the headlamp
+ * preview on, the jet's beam leaves the pods; with it off, the shipped point.
+ */
+export const JET_POD_POSE: LampPose = { x: .345, y: -.03, z: -2.75, restHeight: 1.26, landing: 9, spread: SPREAD, reach: 60 }
+
+/** The pose for a vehicle kind (the buggy's landing from the registry; the jet's pods with the headlamp preview on). */
 export function lampPoseFor(kind: string): LampPose {
   if (kind.startsWith('buggy')) return { ...LAMP_POSES.buggy, landing: Number(buggyBeamLanding.value) }
+  if (kind === 'jet' && Number(headlampOptics.value) > 0) return JET_POD_POSE
   return kind === 'hovercraft' || kind === 'jet' || kind === 'tank' ? LAMP_POSES[kind] : LAMP_POSES.buggy
 }
 
