@@ -130,7 +130,8 @@ export class RoadField {
       for (let s = 0; s < segCount; s++) {
         const a = pts[s]
         const b = pts[(s + 1) % pts.length]
-        cumLen[s + 1] = cumLen[s] + Math.hypot(b.x - a.x, b.z - a.z)
+        const dx = b.x - a.x, dz = b.z - a.z
+        cumLen[s + 1] = cumLen[s] + Math.sqrt(dx * dx + dz * dz)
       }
       const totalLen = cumLen[segCount]
       const closedCycles = Math.max(1, Math.round(totalLen / ROAD_ALONG_PERIOD))
@@ -216,12 +217,25 @@ export class RoadField {
     const d = this.data
     const d32 = this.data32
     const best = this.bestD2
-    for (let iz = iz0; iz <= iz1; iz++) {
-      const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
-      for (let ix = ix0; ix <= ix1; ix++) {
-        const slot = row + (ix & ROAD_TEX_MASK)
-        best[slot] = maxD2
-        d32[slot] = ROAD_CLEAR_U32
+    const spanX = ix1 - ix0 + 1
+    if (spanX >= ROAD_TEX_N) {
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
+        best.fill(maxD2, row, row + ROAD_TEX_N)
+        d32.fill(ROAD_CLEAR_U32, row, row + ROAD_TEX_N)
+      }
+    } else {
+      const sx = ix0 & ROAD_TEX_MASK
+      const firstLen = Math.min(spanX, ROAD_TEX_N - sx)
+      const secondLen = spanX - firstLen
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
+        best.fill(maxD2, row + sx, row + sx + firstLen)
+        d32.fill(ROAD_CLEAR_U32, row + sx, row + sx + firstLen)
+        if (secondLen > 0) {
+          best.fill(maxD2, row, row + secondLen)
+          d32.fill(ROAD_CLEAR_U32, row, row + secondLen)
+        }
       }
     }
     if (!this.slices.length) return
@@ -235,17 +249,20 @@ export class RoadField {
     const whx = (wx1 - wx0) * 0.5
     const whz = (wz1 - wz0) * 0.5
     const size = this.worldSize
+    const invSize = 1 / size
     const invCell = 1 / ROAD_TEX_CELL
     const invMaxDist255 = 255 / ROAD_FIELD_MAX_DIST
 
-    for (const slice of this.slices) {
-      const shiftX = size * Math.round((wcx - slice.cx) / size)
-      const shiftZ = size * Math.round((wcz - slice.cz) / size)
+    for (let li = 0; li < this.slices.length; li++) {
+      const slice = this.slices[li]
+      const shiftX = size * Math.round((wcx - slice.cx) * invSize)
+      const shiftZ = size * Math.round((wcz - slice.cz) * invSize)
       if (Math.abs(slice.cx + shiftX - wcx) > whx + slice.hx + ROAD_FIELD_MAX_DIST) continue
       if (Math.abs(slice.cz + shiftZ - wcz) > whz + slice.hz + ROAD_FIELD_MAX_DIST) continue
 
-      for (let si = 0; si < slice.segs.length; si++) {
-        const seg = slice.segs[si]
+      const segs = slice.segs
+      for (let si = 0; si < segs.length; si++) {
+        const seg = segs[si]
         const ax = seg.ax + shiftX
         const az = seg.az + shiftZ
         const segDx = seg.dx
@@ -262,21 +279,21 @@ export class RoadField {
         const tz1 = Math.min(iz1, Math.floor(sMaxZ * invCell))
         if (tx0 > tx1 || tz0 > tz1) continue
         const segInvLen2 = seg.invLen2
-        const segLen = seg.len
-        const segAlong0 = seg.along0
-        const segPhaseScale = seg.phaseScale
+        const phase0 = seg.along0 * seg.phaseScale
+        const phaseLen = seg.len * seg.phaseScale
         const segTier = seg.tier
+        const pxStart = (tx0 + 0.5) * ROAD_TEX_CELL
+        const dxInvLen2 = segDx * segInvLen2
+        const tStep = ROAD_TEX_CELL * dxInvLen2
+        const tX0 = (pxStart - ax) * dxInvLen2
 
         for (let iz = tz0; iz <= tz1; iz++) {
-          const pz = (iz + 0.5) * ROAD_TEX_CELL
-          const pzAz = pz - az
-          const dzTerm = pzAz * segDz
+          const pzAz = (iz + 0.5) * ROAD_TEX_CELL - az
+          let tRaw = tX0 + pzAz * segDz * segInvLen2
+          let px = pxStart
           const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
-          for (let ix = tx0; ix <= tx1; ix++) {
-            const px = (ix + 0.5) * ROAD_TEX_CELL
-            let t = ((px - ax) * segDx + dzTerm) * segInvLen2
-            if (t < 0) t = 0
-            else if (t > 1) t = 1
+          for (let ix = tx0; ix <= tx1; ix++, px += ROAD_TEX_CELL, tRaw += tStep) {
+            const t = tRaw < 0 ? 0 : tRaw > 1 ? 1 : tRaw
             const rx = ax + segDx * t - px
             const rz = segDz * t - pzAz
             const d2 = rx * rx + rz * rz
@@ -284,7 +301,7 @@ export class RoadField {
             if (d2 >= best[slot]) continue
             best[slot] = d2
             const dist = Math.sqrt(d2)
-            const theta = (segAlong0 + t * segLen) * segPhaseScale
+            const theta = phase0 + t * phaseLen
             const o = slot * 4
             d[o] = (dist * invMaxDist255 + 0.5) | 0
             d[o + 1] = (128.5 + 127 * Math.cos(theta)) | 0

@@ -142,6 +142,18 @@ export function curveFactor(): number {
   return state.z
 }
 
+/** Current curved-world horizon state for callers that cache per-chunk top angles across frames. */
+export function horizonState(): { x: number; z: number; invR: number; R: number; eyeAngleMargin: number; seaHorizonAngle: number } {
+  horizonStateOut.x = state.x
+  horizonStateOut.z = state.y
+  horizonStateOut.invR = state.z
+  horizonStateOut.R = curveR || (state.z > 0 ? 1 / state.z : 0)
+  horizonStateOut.eyeAngleMargin = eyeAngleMargin
+  horizonStateOut.seaHorizonAngle = seaHorizonAngle
+  return horizonStateOut
+}
+const horizonStateOut = { x: 0, z: 0, invR: 0, R: 0, eyeAngleMargin: 0, seaHorizonAngle: 0 }
+
 /** Snapshot the bend anchor and curvature before the next frame moves the camera. */
 export function copyCurveState(out: Vector3): Vector3 { return out.copy(state) }
 

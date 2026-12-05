@@ -23,7 +23,7 @@ import * as THREE from 'three/webgpu'
 import { longFrames } from '../../core/longFrames'
 import { defineParam } from '../../../shared/params'
 import { wrapCoord } from '../../../shared/wrap'
-import { markStaticCurveTree, overHorizon } from '../curve'
+import { horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainData } from './generate'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { refineCliffs, type CliffDetail } from './cliffSubdivision'
@@ -318,6 +318,8 @@ interface Chunk {
   radius: number
   effNearSq: number
   effFarSq: number
+  topAngleR: number
+  topAngle: number
 }
 
 export function createTerrainMeshes(data: TerrainData, material: THREE.Material): TerrainMeshes {
@@ -385,6 +387,8 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         radius: Math.SQRT1_2 * cells * data.cell,
         effNearSq: LOD_NEAR * LOD_NEAR,
         effFarSq: LOD_FAR * LOD_FAR,
+        topAngleR: 0,
+        topAngle: 0,
       }
       chunk.levels = STRIDES.map((_, level) => {
         const g = level === 0 ? base : new THREE.BufferGeometry()
@@ -523,6 +527,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
           ch.err2 = metrics.err2
           ch.hasRoad = metrics.hasRoad
           ch.box.copy(ch.base.boundingBox!).translate(wrapShift.set(ch.ox, 0, ch.oz))
+          ch.topAngleR = 0
           for (const m of ch.levels) {
             m.geometry.boundingBox = ch.base.boundingBox
             m.geometry.boundingSphere = ch.base.boundingSphere
@@ -542,14 +547,27 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       const w = Math.max(0, Math.min(2, Number(terrainLodError.value)))
       syncLodThresholds(w)
       const camX = camera.x, camY = camera.y, camZ = camera.z
+      const hs = horizonState()
+      const curved = hs.invR > 0
+      const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
       for (let i = 0; i < chunks.length; i++) {
         const ch = chunks[i]
         place(ch, camX, camZ)
         const b = ch.box
         // On a round world, most chunks are behind the planet: hide them without LOD-switching.
-        if (overHorizon(ch.cx + ch.ox, ch.cz + ch.oz, ch.radius, b.max.y)) {
-          ch.levels[ch.level].visible = false
-          continue
+        if (curved) {
+          if (ch.topAngleR !== hR) {
+            ch.topAngleR = hR
+            const top = b.max.y > 0 ? b.max.y : 0
+            ch.topAngle = Math.acos(hR / (hR + top + 2))
+          }
+          const hdx = ch.cx + ch.ox - hx
+          const hdz = ch.cz + ch.oz - hz
+          const hDist = (eyeMargin + ch.topAngle) * hR + ch.radius
+          if (hdx * hdx + hdz * hdz > hDist * hDist) {
+            ch.levels[ch.level].visible = false
+            continue
+          }
         }
         const dx = camX < b.min.x ? b.min.x - camX : camX > b.max.x ? camX - b.max.x : 0
         const dy = camY < b.min.y ? b.min.y - camY : camY > b.max.y ? camY - b.max.y : 0

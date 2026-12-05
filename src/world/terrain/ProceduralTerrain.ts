@@ -330,7 +330,7 @@ export class ProceduralTerrain implements Terrain {
     const f = this.seam
     const size = this.data.size
     if (!f) return
-    const half = size / 2
+    const half = size * 0.5
     const p = f.player.body.translation()
     // Hysteresis: 4 m past the edge, so a vehicle driving along the seam is not flipped
     // back and forth every step.
@@ -344,7 +344,7 @@ export class ProceduralTerrain implements Terrain {
     const px = p.x + dx
     const pz = p.z + dz
     const pv = f.player.body.linvel()
-    this.seabed.setVehicle(wrapCoord(px, size), p.y, wrapCoord(pz, size), Math.hypot(pv.x, pv.y, pv.z), pv.x, pv.z)
+    this.seabed.setVehicle(wrapCoord(px, size), p.y, wrapCoord(pz, size), Math.sqrt(pv.x * pv.x + pv.y * pv.y + pv.z * pv.z), pv.x, pv.z)
     for (const v of f.others()) {
       if (v === f.player || !v.body.isValid()) continue
       const t = v.body.translation()
