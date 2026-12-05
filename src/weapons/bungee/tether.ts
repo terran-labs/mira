@@ -30,7 +30,7 @@
  * The pipelines compile while the world appears (../warm.ts).
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cameraPosition, float, max, mix, positionWorld, sin, smoothstep, uniform, uv } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, float, max, mix, positionWorld, sin, smoothstep, uniform, uv, vec2, vec4 } from 'three/tsl'
 import type { Game } from '../../core/Game'
 import { graphicsLevel, levelNumber } from '../../core/quality'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
@@ -233,45 +233,43 @@ export class TetherLook {
     const m = new THREE.MeshBasicNodeMaterial({ name: sideHalf === 'far' ? 'gear bungee tether beyond water' : 'gear bungee tether' })
     tintAndLight(m)
     const along: N = attribute('gtAlong', 'vec4'), col: N = attribute('gtColor', 'vec4'), fade: N = attribute('gtFade', 'float')
-    const s = along.x, rest = along.y, across = along.z.abs(), tension = along.w
-    const ends = smoothstep(0, END_FADE, s).mul(smoothstep(0, END_FADE, rest))
-    // This pixel's ribbon half width, as writeCord chose it for the vertex (without the taper
-    // at a grounded end, which only narrows the last segment).
-    const dist = positionWorld.distance(cameraPosition)
-    const half = max(this.ribbon.mul(tension.mul(TAUT_WIDEN).add(1)), dist.mul(this.ribbon).mul(tension.mul(TAUT_SCREEN).add(MIN_SCREEN))).mul(0.5)
-    // The filament: a tight bright line, kept a few pixels wide far off while taut.
-    const core = max(this.core, dist.mul(TAUT_FILAMENT).mul(tension).div(half))
-    const c = max(float(0), float(1).sub(across.div(core)))
-    const filament = c.mul(c).mul(mix(0.9, 1.5, tension))
-    // The pulse: a long soft swell that runs along a taut cord at half the beads' speed.
-    const pf = s.add(col.w.mul(0.5)).div(PULSE_SPACING).fract().sub(0.5).abs().div(PULSE_HALF)
-    const pulse = float(1).sub(smoothstep(0, 1, pf)).mul(tension).mul(ends)
-    // The sheath: a wide soft glow that shimmers while slack and brightens under tension.
-    const soft = float(1).sub(across)
-    const soft2 = soft.mul(soft)
-    const soft3 = soft2.mul(soft)
-    const soft4 = soft2.mul(soft2)
-    const shimmer = sin(s.mul(1.9).sub(this.clock.mul(2.6))).mul(0.5).add(0.5).mul(float(1).sub(tension)).mul(0.6).add(0.7)
-    const sheath = soft3.mul(this.sheath).mul(ends).mul(shimmer).mul(tension.mul(0.9).add(pulse.mul(1.2)).add(1)).mul(0.32)
-    // Beads: a short soft pulse every BEAD_SPACING metres, moving with the phase.
-    const f = s.add(col.w).div(BEAD_SPACING).fract().sub(0.5).abs().mul(BEAD_SPACING).div(BEAD_HALF)
-    const along1 = max(float(0), float(1).sub(f))
-    const wide = max(float(0), float(1).sub(across.div(this.core.mul(2.6))))
-    const bead = along1.mul(along1).mul(wide.mul(wide)).mul(mix(0.35, 2.4, tension)).mul(ends)
-    const hot: N = hotExposureNode()
-    const light = col.xyz.mul(filament.mul(pulse.mul(0.8).add(0.9)).add(sheath).add(bead))
-    // What the cord darkens behind it. At night, as it always was: a soft shade over the whole
-    // sheath, with a deeper shade of its own colour added back. By day that could not show: the
-    // post chain gives back about half of any darkening over a bright sky (tone mapping and
-    // bloom), and the added tint undid the rest, so a taut cord 30 m off was a faint pale line
-    // against the sky. By day it darkens far more, but only near its centre (a thin dark edge
-    // around the bright filament, not a dark rope), and adds no tint back.
-    const nightA = soft2.mul(0.42)
-    const dayA = soft4.mul(DAY_DARKEN)
-    const tintA = mix(nightA, dayA, this.day).mul(ends).clamp(0, 1).mul(fade)
+    const vHot: N = hotExposureNode().toVarying(sideHalf === 'far' ? 'vTetherFarHot' : 'vTetherNearHot')
     const w: N = waterHalfWeight(positionWorld, sideHalf)
-    m.colorNode = light.mul(fade).add(col.xyz.mul(TINT).mul(tintA).mul(float(1).sub(this.day))).mul(hot).mul(w)
-    m.opacityNode = tintA.mul(w)
+    // Pass waterHalfWeight as an explicit Fn arg so node traversal keeps seeing it, while guarding
+    // the full filament/pulse/sheath/bead ALU on the inactive water-half pass (w == 0) and faded cords.
+    const evalCord = Fn(([hw]: [N]) => {
+      const out = vec4(0).toVar()
+      If(hw.greaterThan(0.001).and(fade.greaterThan(0.001)), () => {
+        const s = along.x, rest = along.y, across = along.z.abs(), tension = along.w
+        const ends = smoothstep(0, END_FADE, s).mul(smoothstep(0, END_FADE, rest))
+        const dist = positionWorld.distance(cameraPosition)
+        const half = max(this.ribbon.mul(tension.mul(TAUT_WIDEN).add(1)), dist.mul(this.ribbon).mul(tension.mul(TAUT_SCREEN).add(MIN_SCREEN))).mul(0.5)
+        const core = max(this.core, dist.mul(TAUT_FILAMENT).mul(tension).div(half))
+        const c = max(float(0), float(1).sub(across.div(core)))
+        const filament = c.mul(c).mul(mix(0.9, 1.5, tension))
+        const pf = s.add(col.w.mul(0.5)).div(PULSE_SPACING).fract().sub(0.5).abs().div(PULSE_HALF)
+        const pulse = float(1).sub(smoothstep(0, 1, pf)).mul(tension).mul(ends)
+        const soft = float(1).sub(across)
+        const soft2 = soft.mul(soft)
+        const soft3 = soft2.mul(soft)
+        const soft4 = soft2.mul(soft2)
+        const shimmer = sin(s.mul(1.9).sub(this.clock.mul(2.6))).mul(0.5).add(0.5).mul(float(1).sub(tension)).mul(0.6).add(0.7)
+        const sheath = soft3.mul(this.sheath).mul(ends).mul(shimmer).mul(tension.mul(0.9).add(pulse.mul(1.2)).add(1)).mul(0.32)
+        const f = s.add(col.w).div(BEAD_SPACING).fract().sub(0.5).abs().mul(BEAD_SPACING).div(BEAD_HALF)
+        const along1 = max(float(0), float(1).sub(f))
+        const wide = max(float(0), float(1).sub(across.div(this.core.mul(2.6))))
+        const bead = along1.mul(along1).mul(wide.mul(wide)).mul(mix(0.35, 2.4, tension)).mul(ends)
+        const light = col.xyz.mul(filament.mul(pulse.mul(0.8).add(0.9)).add(sheath).add(bead))
+        const nightA = soft2.mul(0.42)
+        const dayA = soft4.mul(DAY_DARKEN)
+        const tintA = mix(nightA, dayA, this.day).mul(ends).clamp(0, 1).mul(fade)
+        const rgb = light.mul(fade).add(col.xyz.mul(TINT).mul(tintA).mul(float(1).sub(this.day))).mul(vHot).mul(hw)
+        out.assign(vec4(rgb, tintA.mul(hw)))
+      })
+      return out
+    })(w)
+    m.colorNode = evalCord.xyz
+    m.opacityNode = evalCord.w
     return m
   }
 
@@ -283,38 +281,65 @@ export class TetherLook {
     // The plane runs -0.5 to 0.5; the axes are half extents.
     const q: N = attribute('position', 'vec3').mul(2)
     m.positionNode = centre.xyz.add(axisU.xyz.mul(q.x)).add(axisV.xyz.mul(q.y))
+    // Hoist per-instance colour*exposure and metadata to vertex varyings.
+    const vCol: N = col.xyz.mul(hotExposureNode()).toVarying(half === 'far' ? 'vTetherSparkFarCol' : 'vTetherSparkNearCol')
+    const vMeta: N = vec4(centre.w, axisU.w, axisV.w, col.w).toVarying(half === 'far' ? 'vTetherSparkFarMeta' : 'vTetherSparkNearMeta')
     const p: N = uv().mul(2).sub(1)
-    const kind = centre.w, bright = axisU.w, wave = axisV.w
-    const r = p.length()
-    const inside = r.lessThan(1).select(1, 0)
-    const s = max(float(0), float(1).sub(r))
-    const s2 = s.mul(s)
-    const s3 = s2.mul(s)
-    const s4 = s2.mul(s2)
-    const s7 = s4.mul(s3)
-    const s14 = s7.mul(s7)
-    // Star: a soft glow with a hot heart and two faint flares.
-    const flare = max(float(0), float(1).sub(p.y.abs().mul(16))).add(max(float(0), float(1).sub(p.x.abs().mul(16)))).mul(s3).mul(0.5)
-    const star = s3.mul(0.55).add(s14.mul(2.4)).add(flare)
-    // Tail: brightest at the head (x = 1), thinning to nothing behind.
-    const t = p.x.add(1).mul(0.5).clamp(0, 1)
-    const across = max(float(0), float(1).sub(p.y.abs()))
-    const across3 = across.mul(across).mul(across)
-    const tail = t.mul(t).mul(across3).mul(float(1).sub(smoothstep(0.82, 1, p.x))).mul(0.9)
-    // Ring: a crisp band with a soft halo, and one wave that runs outward on attach.
-    const band = (radius: N, half: number) => { const d = max(float(0), float(1).sub(r.sub(radius).abs().div(half))); return d.mul(d) }
-    const waveAt = mix(0.2, 1, wave)
-    const pulse = band(waveAt, 0.09).mul(float(1).sub(wave)).mul(wave.greaterThan(0.001).select(1.6, 0))
-    const ring = band(float(0.74), 0.07).add(band(float(0.74), 0.32).mul(0.3)).add(s2.mul(0.12)).add(pulse).mul(inside)
-    // Landing marker: thinner, with a faint centre point.
-    const centerDot = max(float(0), float(1).sub(r.div(0.1)))
-    const marker = band(float(0.84), 0.05).add(band(float(0.84), 0.22).mul(0.22)).add(centerDot.mul(centerDot).mul(0.7)).mul(inside)
-    const shape = kind.lessThan(0.5).select(star, kind.lessThan(1.5).select(tail, kind.lessThan(2.5).select(ring, marker)))
-    const soft = kind.lessThan(0.5).select(s2, kind.lessThan(1.5).select(tail.mul(0.6), shape.clamp(0, 1).mul(0.55)))
-    const tintA = soft.mul(col.w).clamp(0, 1)
-    const hot: N = hotExposureNode()
     const w: N = waterHalfWeight(positionWorld, half)
-    m.colorNode = col.xyz.mul(shape.mul(bright)).add(col.xyz.mul(TINT).mul(tintA)).mul(hot).mul(w)
+    // Branch by spark kind and guard behind waterHalfWeight so each sprite computes only 1 of 4
+    // shapes and skips inactive water-half draws and circular quad corners.
+    const evalSpark = Fn(([hw, meta]: [N, N]) => {
+      const out = vec2(0).toVar() // (shape, tintA)
+      If(hw.greaterThan(0.001), () => {
+        const kind = meta.x, wave = meta.z, tintStr = meta.w
+        const band = (r: N, radius: N, h: number) => { const d = max(float(0), float(1).sub(r.sub(radius).abs().div(h))); return d.mul(d) }
+        If(kind.lessThan(0.5), () => {
+          // Star: a soft glow with a hot heart and two faint flares.
+          const r2 = p.dot(p)
+          If(r2.lessThan(1.0), () => {
+            const s = float(1).sub(r2.sqrt())
+            const s2 = s.mul(s), s3 = s2.mul(s), s4 = s2.mul(s2), s7 = s4.mul(s3), s14 = s7.mul(s7)
+            const flare = max(float(0), float(1).sub(p.y.abs().mul(16))).add(max(float(0), float(1).sub(p.x.abs().mul(16)))).mul(s3).mul(0.5)
+            const ta: N = s2.mul(tintStr).clamp(0, 1)
+            out.assign(vec2(s3.mul(0.55).add(s14.mul(2.4)).add(flare), ta))
+          })
+        }).ElseIf(kind.lessThan(1.5), () => {
+          // Tail: brightest at the head (x = 1), thinning to nothing behind.
+          const t = p.x.add(1).mul(0.5).clamp(0, 1)
+          const across = max(float(0), float(1).sub(p.y.abs()))
+          const across3 = across.mul(across).mul(across)
+          const tail = t.mul(t).mul(across3).mul(float(1).sub(smoothstep(0.82, 1, p.x))).mul(0.9)
+          out.assign(vec2(tail, tail.mul(0.6).mul(tintStr).clamp(0, 1)))
+        }).ElseIf(kind.lessThan(2.5), () => {
+          // Ring: a crisp band with a soft halo, and one wave that runs outward on attach.
+          const r2 = p.dot(p)
+          If(r2.lessThan(1.0), () => {
+            const r = r2.sqrt()
+            const s = float(1).sub(r), s2 = s.mul(s)
+            const pulse = float(0).toVar()
+            If(wave.greaterThan(0.001), () => {
+              pulse.assign(band(r, mix(0.2, 1, wave), 0.09).mul(float(1).sub(wave)).mul(1.6))
+            })
+            const ring = band(r, float(0.74), 0.07).add(band(r, float(0.74), 0.32).mul(0.3)).add(s2.mul(0.12)).add(pulse)
+            const ta: N = ring.clamp(0, 1).mul(0.55).mul(tintStr).clamp(0, 1)
+            out.assign(vec2(ring, ta))
+          })
+        }).Else(() => {
+          // Landing marker: thinner, with a faint centre point.
+          const r2 = p.dot(p)
+          If(r2.lessThan(1.0), () => {
+            const r = r2.sqrt()
+            const centerDot = max(float(0), float(1).sub(r.div(0.1)))
+            const marker = band(r, float(0.84), 0.05).add(band(r, float(0.84), 0.22).mul(0.22)).add(centerDot.mul(centerDot).mul(0.7))
+            const ta: N = marker.clamp(0, 1).mul(0.55).mul(tintStr).clamp(0, 1)
+            out.assign(vec2(marker, ta))
+          })
+        })
+      })
+      return out
+    })(w, vMeta)
+    const shape = evalSpark.x, tintA = evalSpark.y
+    m.colorNode = vCol.mul(shape.mul(vMeta.y).add(tintA.mul(TINT))).mul(w)
     m.opacityNode = tintA.mul(w)
     return m
   }

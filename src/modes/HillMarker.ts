@@ -122,18 +122,21 @@ export class HillMarker implements System {
     const breathe = 0.88 + Math.sin(this.time * 2.2) * 0.12
     this.game.camera.getWorldPosition(this.cam)
     const d = Math.hypot(this.cam.x - zone.x - this.image.x, this.cam.z - zone.z - this.image.y)
-    const radii = [zone.inner, zone.outer]
-    this.wallMaterials.forEach((mats, w) => {
+    const target = TINTS[this.tint]
+    for (let w = 0; w < 2; w++) {
       // A landmark from afar; out of the way up close, where the posts mark the edge instead.
-      const near = Math.abs(d - radii[w])
+      const near = Math.abs(d - (w === 0 ? zone.inner : zone.outer))
       const fade = smooth((near - FADE_NEAR) / (FADE_FAR - FADE_NEAR))
-      this.walls[w].visible = fade > 0.01 && (w === 1 || zone.inner > 1)
-      mats.forEach((m, i) => {
-        m.color.lerp(TINTS[this.tint], k)
-        m.opacity = BANDS[i][2] * breathe * fade
-      })
-    })
-    this.postMaterial.color.lerp(TINTS[this.tint], k)
+      const visible = fade > 0.01 && (w === 1 || zone.inner > 1)
+      this.walls[w].visible = visible
+      const mats = this.wallMaterials[w]
+      for (let i = 0; i < mats.length; i++) {
+        const m = mats[i]
+        m.color.lerp(target, k)
+        if (visible) m.opacity = BANDS[i][2] * breathe * fade
+      }
+    }
+    this.postMaterial.color.lerp(target, k)
   }
 
   dispose(): void {

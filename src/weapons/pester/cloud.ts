@@ -16,7 +16,7 @@
  * compiles nothing. The shaders compile while the world appears (../warm.ts).
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cos, float, floor, instanceIndex, mix, sin, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cos, float, floor, instanceIndex, mix, sin, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { graphicsLevel, levelNumber } from '../../core/quality'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
@@ -110,14 +110,25 @@ export class PesterCloud {
     const moteSize = this.size.mul(a.mul(0.28).add(0.2)).mul(float(1).sub(lag.mul(0.5)))
     const coreSize = this.size.mul(2.6).mul(breathe).mul(scatter.mul(1.5).add(1))
     const side = isCore.select(coreSize, moteSize).mul(live)
-    const r = uv().mul(2).sub(1).length().clamp(0, 1)
-    const soft = float(1).sub(r)
-    const soft2 = soft.mul(soft)
-    const soft4 = soft2.mul(soft2)
-    const coreLook = soft2.mul(0.75).add(soft4.mul(soft4).mul(0.6))
     const bright = energy.mul(0.7).add(0.5)
     const moteWeight = twinkle.mul(float(1).sub(lag.mul(0.6)))
     const coreFlag = isCore.select(float(1), float(0))
+    const pQuad: N = uv().mul(2).sub(1)
+    const lightOpacity = Fn(([info]: [N]) => {
+      const out = float(0).toVar()
+      const r2 = pQuad.dot(pQuad)
+      If(r2.lessThan(1.0).and(info.z.greaterThan(0.001)), () => {
+        const soft = float(1).sub(r2.sqrt())
+        const soft2 = soft.mul(soft)
+        If(info.x.greaterThan(0.5), () => {
+          const soft4 = soft2.mul(soft2)
+          out.assign(soft2.mul(0.75).add(soft4.mul(soft4).mul(0.6)).mul(info.z).clamp(0, 1))
+        }).Else(() => {
+          out.assign(soft2.mul(info.y).mul(info.z).clamp(0, 1))
+        })
+      })
+      return out
+    })
     const makeLight = (half: 'near' | 'far') => {
       const m = new THREE.SpriteNodeMaterial({
         name: half === 'far' ? 'gear pester light beyond water' : 'gear pester light',
@@ -131,23 +142,33 @@ export class PesterCloud {
       m.positionNode = lightPos
       m.scaleNode = vec2(side.mul(hw), side.mul(hw))
       m.colorNode = vCol
-      m.opacityNode = mix(soft2.mul(vInfo.y), coreLook, vInfo.x).mul(vInfo.z).clamp(0, 1)
+      m.opacityNode = lightOpacity(vInfo)
       return m
     }
 
     const hazeCentre: N = attribute('pcCentre', 'vec4'), hazeMotion: N = attribute('pcMotion', 'vec4')
     const hazeSide = this.size.mul(2.4).mul(hazeCentre.w.greaterThan(0).select(1, 0)).mul(hazeMotion.w.mul(1.5).add(1))
+    const hazeOpacity = Fn(([alpha]: [N]) => {
+      const out = float(0).toVar()
+      const r2 = pQuad.dot(pQuad)
+      If(r2.lessThan(1.0).and(alpha.greaterThan(0.001)), () => {
+        const soft = float(1).sub(r2.sqrt())
+        out.assign(soft.mul(soft.sqrt()).mul(alpha))
+      })
+      return out
+    })
     const makeHaze = (half: 'near' | 'far') => {
       const m = new THREE.SpriteNodeMaterial({
         name: half === 'far' ? 'gear pester haze beyond water' : 'gear pester haze',
         transparent: true, depthWrite: false,
       })
       const hw: N = waterHalfWeight(hazeCentre.xyz, half)
+      const vHazeCol: N = this.color.mul(0.45).toVarying(half === 'far' ? 'vPesterHazeFarCol' : 'vPesterHazeNearCol')
       const vAlpha: N = float(0.6).mul(float(1).sub(hazeMotion.w)).mul(hw).toVarying(half === 'far' ? 'vPesterHazeFar' : 'vPesterHazeNear')
       m.positionNode = hazeCentre.xyz
       m.scaleNode = vec2(hazeSide.mul(hw), hazeSide.mul(hw))
-      m.colorNode = this.color.mul(0.45)
-      m.opacityNode = soft.mul(soft.sqrt()).mul(vAlpha)
+      m.colorNode = vHazeCol
+      m.opacityNode = hazeOpacity(vAlpha)
       return m
     }
 

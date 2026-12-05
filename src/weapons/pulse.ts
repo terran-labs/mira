@@ -166,30 +166,33 @@ export class ImpactPulses {
 
   constructor(private readonly game: Game, private readonly kind: 'ring' | 'glow' = 'ring') {
     const p: N = uv().mul(2).sub(1)
-    // Guard sqrt and pow behind unit disc radius squared (skips 21.5% outer quad corners).
-    const shape = Fn(() => {
+    // Guard sqrt and pow behind waterHalfWeight and unit disc radius squared (skips inactive water half + 21.5% corners).
+    const shapeFor = (hw: N) => Fn(([w]: [N]) => {
       const out = float(0).toVar()
-      const rSq = p.dot(p).toVar()
-      If(rSq.lessThan(1), () => {
-        const r = rSq.sqrt()
-        const inv = float(1).sub(r)
-        if (kind === 'glow') {
-          out.assign(inv.pow(2.2))
-        } else {
-          const band = max(float(0), float(1).sub(r.sub(0.74).abs().div(0.2)))
-          out.assign(band.mul(band).add(inv.mul(inv).mul(inv).mul(0.18)))
-        }
+      If(w.greaterThan(0.001), () => {
+        const rSq = p.dot(p)
+        If(rSq.lessThan(1), () => {
+          const r = rSq.sqrt()
+          const inv = float(1).sub(r)
+          if (kind === 'glow') {
+            out.assign(inv.pow(2.2).mul(w))
+          } else {
+            const band = max(float(0), float(1).sub(r.sub(0.74).abs().div(0.2)))
+            out.assign(band.mul(band).add(inv.mul(inv).mul(inv).mul(0.18)).mul(w))
+          }
+        })
       })
       return out
-    })()
+    })(hw)
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new THREE.MeshBasicNodeMaterial({
         name: (kind === 'glow' ? 'gear impact light' : 'gear impact ring') + (half === 'far' ? ' beyond water' : ''),
         transparent: true, depthWrite: false, side: THREE.DoubleSide,
       })
       const vExp: N = hotExposureNode().toVarying(half === 'far' ? `vPulseFarExp_${kind}` : `vPulseNearExp_${kind}`)
-      m.colorNode = shape.mul(vExp)
-      m.opacityNode = shape.mul(kind === 'glow' ? 1 : 0.65).mul(waterHalfWeight(positionWorld, half))
+      const sw: N = shapeFor(waterHalfWeight(positionWorld, half))
+      m.colorNode = sw.mul(vExp)
+      m.opacityNode = kind === 'glow' ? sw : sw.mul(0.65)
       m.blending = THREE.AdditiveBlending
       m.fog = false
       return m

@@ -1,6 +1,6 @@
 /** Amber light rising around a carried vehicle, computed from cylinder coordinates. */
 import * as THREE from 'three/webgpu'
-import { color, float, max, positionWorld, smoothstep, uniform, uv } from 'three/tsl'
+import { Fn, If, color, float, max, positionWorld, smoothstep, uniform, uv } from 'three/tsl'
 import type { Game } from '../../core/Game'
 import { graphicsLevel, levelNumber } from '../../core/quality'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
@@ -16,23 +16,31 @@ function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: '
     name: half === 'far' ? 'gear yoink lift field beyond water' : 'gear yoink lift field',
     transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
   })
-  const p: N = uv(), y = p.y
-  const edges = smoothstep(0, 0.12, y).mul(float(1).sub(smoothstep(0.8, 1, y)))
-  // Three soft bands rise toward the lifted vehicle. The level-zero field uses only these.
-  const phase = y.mul(3).sub(clock.mul(0.65)).fract()
-  const phaseDist = phase.sub(0.5).abs()
-  const bandBase = max(float(0), float(1).sub(phaseDist.mul(10)))
-  const band = bandBase.mul(bandBase)
-  // Glints spiral up the field. A fixed seed offsets the pattern without a bitmap or noise table.
-  const x = p.x.mul(18).add(y.mul(5)).add(seed).fract().sub(0.5).abs()
-  const dotX = max(float(0), float(1).sub(x.mul(10)))
-  const dotY = max(float(0), float(1).sub(phaseDist.mul(7)))
-  const dots = dotX.mul(dotX).mul(dotX).mul(dotY.mul(dotY).mul(dotY))
-  const shape = band.mul(0.25).add(dots.mul(detail).mul(1.6)).mul(edges).mul(breath)
-  const tint: N = color(new THREE.Color(2.5, 1.25, 0.16))
+  const p: N = uv()
+  const vTint: N = color(new THREE.Color(2.5, 1.25, 0.16)).mul(hotExposureNode()).toVarying(half === 'far' ? 'vLiftFarTint' : 'vLiftNearTint')
   const w: N = waterHalfWeight(positionWorld, half)
-  m.colorNode = tint.mul(shape).mul(hotExposureNode()).mul(w)
-  m.opacityNode = shape.mul(0.3).clamp(0, 0.6).mul(w)
+  // Guard band and glint ALU on the inactive water-half pass and skip glints at level 0.
+  const shapeW = Fn(([hw]: [N]) => {
+    const out = float(0).toVar()
+    If(hw.greaterThan(0.001), () => {
+      const y = p.y
+      const edges = smoothstep(0, 0.12, y).mul(float(1).sub(smoothstep(0.8, 1, y)))
+      const phase = y.mul(3).sub(clock.mul(0.65)).fract()
+      const phaseDist = phase.sub(0.5).abs()
+      const bandBase = max(float(0), float(1).sub(phaseDist.mul(10)))
+      const accum = bandBase.mul(bandBase).mul(0.25).toVar()
+      If(detail.greaterThan(0.5), () => {
+        const x = p.x.mul(18).add(y.mul(5)).add(seed).fract().sub(0.5).abs()
+        const dotX = max(float(0), float(1).sub(x.mul(10)))
+        const dotY = max(float(0), float(1).sub(phaseDist.mul(7)))
+        accum.addAssign(dotX.mul(dotX).mul(dotX).mul(dotY.mul(dotY).mul(dotY)).mul(1.6))
+      })
+      out.assign(accum.mul(edges).mul(breath).mul(hw))
+    })
+    return out
+  })(w)
+  m.colorNode = vTint.mul(shapeW)
+  m.opacityNode = shapeW.mul(0.3).clamp(0, 0.6)
   m.blending = THREE.CustomBlending
   m.blendSrc = THREE.OneFactor
   m.blendDst = THREE.OneMinusSrcAlphaFactor
