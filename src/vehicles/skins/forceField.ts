@@ -118,21 +118,24 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
   const impacts = Array.from({ length: ABSORB_SLOTS }, () => new T.Vector4(0, 0, 0, -1e3))
   const strengths = Array.from({ length: ABSORB_SLOTS }, () => 0)
   const impactNodes = uniformArray(impacts), strengthNodes = uniformArray(strengths)
-  // Uniform-guard each impact slot so idle force fields skip all 16 exp() + 4 length() calls per pixel.
+  const activeUntil = uniform(-1e3)
+  // Single uniform gate skips all 4 impact-slot reads and branches when the field is idle (99%+ of frames).
   const absorb: N = Fn(() => {
     const sum = float(0).toVar()
-    for (let i = 0; i < ABSORB_SLOTS; i++) {
-      const strength: N = strengthNodes.element(i)
-      const impact: N = impactNodes.element(i), age: N = clock.sub(impact.w)
-      If(strength.greaterThan(0.001).and(age.greaterThanEqual(0)).and(age.lessThan(3.0)), () => {
-        const reach: N = length(positionLocal.sub(impact.xyz))
-        const dr: N = reach.sub(age.mul(RING_SPEED)).div(RING_WIDTH)
-        const df: N = reach.div(FLASH_REACH)
-        const ring = exp(dr.mul(dr).negate()).mul(exp(age.div(RING_FADE).negate()))
-        const flash = exp(df.mul(df).negate()).mul(exp(age.div(FLASH_FADE).negate())).mul(1.8)
-        sum.addAssign(ring.add(flash).mul(strength))
-      })
-    }
+    If(clock.lessThan(activeUntil), () => {
+      for (let i = 0; i < ABSORB_SLOTS; i++) {
+        const strength: N = strengthNodes.element(i)
+        const impact: N = impactNodes.element(i), age: N = clock.sub(impact.w)
+        If(strength.greaterThan(0.001).and(age.greaterThanEqual(0)).and(age.lessThan(3.0)), () => {
+          const reach: N = length(positionLocal.sub(impact.xyz))
+          const dr: N = reach.sub(age.mul(RING_SPEED)).div(RING_WIDTH)
+          const df: N = reach.div(FLASH_REACH)
+          const ring = exp(dr.mul(dr).negate()).mul(exp(age.div(RING_FADE).negate()))
+          const flash = exp(df.mul(df).negate()).mul(exp(age.div(FLASH_FADE).negate())).mul(1.8)
+          sum.addAssign(ring.add(flash).mul(strength))
+        })
+      }
+    })
     return sum
   })()
 
@@ -140,8 +143,11 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
   return {
     grazing, lattice, contact, absorb,
     hit(point, strength) {
-      impacts[next].set(point.x, point.y, point.z, fieldNow())
-      strengths[next] = Math.min(1.5, Math.max(0, strength))
+      const now = fieldNow()
+      const s = Math.min(1.5, Math.max(0, strength))
+      impacts[next].set(point.x, point.y, point.z, now)
+      strengths[next] = s
+      if (s > 0.001) activeUntil.value = Math.max(activeUntil.value, now + 3.0)
       next = (next + 1) % ABSORB_SLOTS
     },
   }

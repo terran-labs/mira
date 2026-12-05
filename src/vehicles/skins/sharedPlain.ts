@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import { attribute, float, materialEmissive, uniform, vec3 } from 'three/tsl'
+import { attribute, float, materialEmissive, uniform, vec2, vec3 } from 'three/tsl'
 import { vehicleDecoration } from './decoration'
 import { addLavaGlow, heatOwner } from './lavaGlow'
 import { mergedSurfaces } from './mergeStatic'
@@ -46,7 +46,8 @@ function packedGraph(sources: readonly Standard[]): PackedGraph {
     roughnessNode = roughnessNode.add(mask.mul(source.roughness))
     metalnessNode = metalnessNode.add(mask.mul(source.metalness))
   }
-  const graph = { colorNode, emissiveNode, roughnessNode, metalnessNode }
+  const vRM = vec2(roughnessNode, metalnessNode).toVarying('vPackRM')
+  const graph = { colorNode: colorNode.toVarying('vPackColor'), emissiveNode: emissiveNode.toVarying('vPackEmit'), roughnessNode: vRM.x, metalnessNode: vRM.y }
   packedGraphs.set(key, graph)
   return graph
 }

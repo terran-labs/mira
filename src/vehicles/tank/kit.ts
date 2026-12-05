@@ -17,7 +17,7 @@
  * front axle first.
  */
 import * as T from 'three/webgpu'
-import { attribute, float, uniform, vec3 } from 'three/tsl'
+import { attribute, float, uniform, vec2, vec3 } from 'three/tsl'
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 import { mergedSurfaces, standardEmission } from '../skins/mergeStatic'
 import { TRACK_LUGS, applyShowroom, setRole, wrapTrackScroll, type Decorate } from '../skins/showroom'
@@ -653,9 +653,10 @@ function surfaces(color: T.ColorRepresentation, accent: T.ColorRepresentation, t
     colour = colour.add(uniform(m.color).mul(mask)); emission = emission.add(uniform(m.emissive).mul(m.emissiveIntensity).mul(mask))
     roughness = roughness.add(mask.mul(m.roughness)); metalness = metalness.add(mask.mul(m.metalness))
   })
+  const vColor: N = colour.toVarying('vTankColor'), vEmit: N = emission.toVarying('vTankEmit'), vRM: N = vec2(roughness, metalness).toVarying('vTankRM')
   const packed = new T.MeshStandardNodeMaterial(); packed.name = 'Tank surfaces'
-  packed.colorNode = colour; packed.emissiveNode = emission; packed.roughnessNode = roughness; packed.metalnessNode = metalness
-  mergedSurfaces.set(packed, list); standardEmission.add(emission)
+  packed.colorNode = vColor; packed.emissiveNode = vEmit; packed.roughnessNode = vRM.x; packed.metalnessNode = vRM.y
+  mergedSurfaces.set(packed, list); standardEmission.add(vEmit)
   // Shown as it is only where the shared force field is not applied (the distance levels).
   const canopy = setRole(new T.MeshStandardMaterial({ color: accent, transparent: true, opacity: .18, depthWrite: false, side: T.DoubleSide }), 'canopy')
   canopy.name = 'Tank canopy'

@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import { attribute, float, uniform, vec3 } from 'three/tsl'
+import { attribute, float, uniform, vec2, vec3 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Mat } from '../jetgen/shapes'
 import { mergeStatic, mergedSurfaces, standardEmission } from '../skins/mergeStatic'
@@ -43,9 +43,10 @@ function mergedMaterial(materials: T.MeshStandardMaterial[]): T.MeshStandardNode
     color = color.add(uniform(m.color).mul(mask)); emission = emission.add(uniform(m.emissive).mul(m.emissiveIntensity).mul(mask))
     roughness = roughness.add(mask.mul(m.roughness)); metalness = metalness.add(mask.mul(m.metalness))
   })
+  const vColor = color.toVarying('vSurfColor'), vEmit = emission.toVarying('vSurfEmit'), vRM = vec2(roughness, metalness).toVarying('vSurfRM')
   const material = new T.MeshStandardNodeMaterial()
-  material.colorNode = color; material.emissiveNode = emission; material.roughnessNode = roughness; material.metalnessNode = metalness
-  mergedSurfaces.set(material, materials); standardEmission.add(emission)
+  material.colorNode = vColor; material.emissiveNode = vEmit; material.roughnessNode = vRM.x; material.metalnessNode = vRM.y
+  mergedSurfaces.set(material, materials); standardEmission.add(vEmit)
   return material
 }
 

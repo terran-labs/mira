@@ -20,7 +20,7 @@ import * as T from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, length,
   max, mix, mod, normalGeometry, normalLocal, normalView, normalize, positionGeometry, positionLocal, positionView, positionViewDirection,
-  select, sign, sin, smoothstep, time, uniform, uv, varying, vec2, vec3,
+  select, sign, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
@@ -530,7 +530,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   }
   const hasScale = roles.some(r => LOOK[r].cell > 0)
   const posFootprint: N | null = (hasScale || tier === 3) ? length(fwidth(positionLocal)) : null
-  let color: N = vec3(0), emission: N = vec3(0), roughness: N = float(0), metalness: N = float(0)
+  let color: N = vec3(0), emission: N = vec3(0), baseRoughness: N = float(0), roughnessAdd: N | null = null, metalness: N = float(0)
   let coat: N = float(0), coatRoughness: N = float(0), height: N = float(0), flake: N = float(0), flip: N = float(0)
   // 1 everywhere except in the seams between scales.
   let lit: N = float(1)
@@ -551,7 +551,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     color = color.add((role === 'paint' && source.userData.accentMask === true && accent
       ? mix(own_colour, perObject(accent, paint => paint.accent), clamp(attribute<'float'>('accentMask', 'float'), 0, 1)) : own_colour).mul(mask))
     emission = emission.add(perObject(source.emissive, paint => paint.sources[i]?.emissive).mul(source.emissiveIntensity).mul(mask))
-    roughness = roughness.add(mask.mul(own ? source.roughness : look.roughness))
+    baseRoughness = baseRoughness.add(mask.mul(own ? source.roughness : look.roughness))
     metalness = metalness.add(mask.mul(own ? source.metalness : look.metalness))
     coat = coat.add(mask.mul(own ? authoredCoat : look.coat))
     coatRoughness = coatRoughness.add(mask.mul(source instanceof T.MeshPhysicalMaterial ? source.clearcoatRoughness : .06))
@@ -576,7 +576,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       // Gaps between lugs a shade darker; past the fade, the pattern's average.
       groove = groove.sub(float(1).sub(mix(.92, mix(.78, 1, track.raised), track.fade)).mul(mask))
       // Lugs too small to resolve still scatter light: a little rougher, as the scales do.
-      roughness = roughness.add(float(1).sub(track.fade).mul(.08).mul(mask))
+      const tr = float(1).sub(track.fade).mul(.08).mul(mask)
+      roughnessAdd = roughnessAdd ? roughnessAdd.add(tr) : tr
     } else if (look.cell > 0) {
       const key = `${look.cell}`
       if (!scales.has(key)) { const field = scaleHeight(look.cell, look.relief, look.lean, posFootprint!, cellMasks.get(key) ?? null); scales.set(key, field); heights.set(key, field.height) }
@@ -584,10 +585,28 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       height = height.add(field.height.mul(mask))
       lit = lit.sub(float(1).sub(field.lit).mul(mask))
       // Relief that has faded out still scatters light: unresolved bumps act as roughness.
-      roughness = roughness.add(float(1).sub(field.fade).mul(.16).mul(mask))
+      const sr = float(1).sub(field.fade).mul(.16).mul(mask)
+      roughnessAdd = roughnessAdd ? roughnessAdd.add(sr) : sr
     }
     if (role === 'paint' || role === 'accent') { flake = flake.add(mask); flip = flip.add(mask) }
   })
+  // Each triangle in a merged mesh carries one constant surfaceId: demux base material channels
+  // once per vertex into 3 varyings instead of repeating 6-9 equal/select/uniform ops per fragment.
+  let roughness: N
+  if (merged) {
+    const vCF: N = vec4(color, flake).toVarying('vShowCF')
+    color = vCF.xyz
+    flake = vCF.w
+    flip = flake
+    emission = emission.toVarying('vShowEmit')
+    const vMat: N = vec4(baseRoughness, metalness, coat, coatRoughness).toVarying('vShowMat')
+    roughness = roughnessAdd ? vMat.x.add(roughnessAdd) : vMat.x
+    metalness = vMat.y
+    coat = vMat.z
+    coatRoughness = vMat.w
+  } else {
+    roughness = roughnessAdd ? baseRoughness.add(roughnessAdd) : baseRoughness
+  }
   const bumped: N = heights.size ? bumpNormal(height, normalView) : normalView
   let normal: N = bumped
   if (tier === 3) {
@@ -813,10 +832,13 @@ function plainPacked(source: T.Material, surfaces: readonly Standard[], stator?:
     roughness = roughness.add(mask.mul(surface.roughness))
     metalness = metalness.add(mask.mul(surface.metalness))
   })
-  material.colorNode = color
-  material.emissiveNode = stator ? emission.add(stator.glow) : emission
-  material.roughnessNode = roughness
-  material.metalnessNode = metalness
+  const vColor: N = color.toVarying('vPlainColor')
+  const vEmit: N = emission.toVarying('vPlainEmit')
+  const vRM: N = vec2(roughness, metalness).toVarying('vPlainRM')
+  material.colorNode = vColor
+  material.emissiveNode = stator ? vEmit.add(stator.glow) : vEmit
+  material.roughnessNode = vRM.x
+  material.metalnessNode = vRM.y
   return material
 }
 

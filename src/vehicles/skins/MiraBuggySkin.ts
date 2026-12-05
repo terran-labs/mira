@@ -135,8 +135,23 @@ export function wingVertexMira(x: number, y: number, z: number, open: number, st
   let t = uz * ((steer * .05) + (pitch * .05 * (ux > 0 ? -1 : 1)))
   t *= Math.abs(ux) / 10
   t += ux * (pitch * .01)
-  const nx = y * Math.sin(t) + ux * Math.cos(t)
-  return [-nx, y * Math.cos(t) - nx * Math.sin(t), z]
+  const sinT = Math.sin(t), cosT = Math.cos(t)
+  const nx = y * sinT + ux * cosT
+  return [-nx, y * cosT - nx * sinT, z]
+}
+
+/** Allocation-free writer for per-frame wing flex updates. */
+function wingVertexMiraInto(x: number, y: number, z: number, open: number, steer: number, pitch: number, out: THREE.TypedArray, offset: number): void {
+  if (open < 1) { out[offset] = x * open; out[offset + 1] = y * open; out[offset + 2] = z; return }
+  const ux = -x, uz = -z
+  let t = uz * ((steer * .05) + (pitch * .05 * (ux > 0 ? -1 : 1)))
+  t *= Math.abs(ux) / 10
+  t += ux * (pitch * .01)
+  const sinT = Math.sin(t), cosT = Math.cos(t)
+  const nx = y * sinT + ux * cosT
+  out[offset] = -nx
+  out[offset + 1] = y * cosT - nx * sinT
+  out[offset + 2] = z
 }
 
 /** Convex outline of the wing planform in (|x|, z), so both mirrored halves share it. */
@@ -319,6 +334,7 @@ export class MiraBuggySkin implements BuggySkin {
     this.tyreBatch.name = 'Smooth tyres and chrome rings'
     this.tyreBatch.castShadow = this.tyreBatch.receiveShadow = true
     this.tyreBatch.frustumCulled = false
+    this.tyreBatch.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.object.add(this.tyreBatch)
     this.buildHubMotors(of, fitted.shockTops)
     const midBody = distantBuggyBody(this.bodyColor, this.accentColor, false)
@@ -328,9 +344,11 @@ export class MiraBuggySkin implements BuggySkin {
     const tyre = smoothBuggyWheel(12).children[0] as THREE.Mesh
     this.midTyres = new THREE.InstancedMesh(tyre.geometry, tyre.material, 4)
     this.midTyres.name = 'Mid tyres'; this.midTyres.frustumCulled = false
+    this.midTyres.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     const arm = distantBuggyArm()
     this.midArms = new THREE.InstancedMesh(arm.geometry, arm.material, 4)
     this.midArms.name = 'Mid suspension'; this.midArms.frustumCulled = false
+    this.midArms.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.object.add(this.midTyres, this.midArms)
     midBody.visible = farBody.visible = this.midTyres.visible = this.midArms.visible = false
     this.wheels.forEach((w, i) => this.setWheel(i, w.position, w.rotation.y, this.rollers[i].rotation.x))
@@ -353,73 +371,116 @@ export class MiraBuggySkin implements BuggySkin {
       o.geometry.setAttribute('wingPlan', new THREE.BufferAttribute(plan, 2))
     }
     const p = attribute<'vec2'>('wingPlan', 'vec2')
-    // TSL node types do not compose through a running min, so keep the accumulator loose.
-    // Accumulate squared distance inside the loop so we only take one sqrt() per fragment.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let distSq: any = float(1e8)
+    const outlineSegs: { ax: number; ay: number; dx: number; dy: number; invLenSq: number }[] = []
     for (let i = 0; i < outline.length; i++) {
       const a = outline[i], b = outline[(i + 1) % outline.length]
       // The two halves join on the centre line: no rim there.
       if (a.x < .05 && b.x < .05) continue
-      const ab = vec2(b.x - a.x, b.y - a.y), ap = p.sub(vec2(a.x, a.y))
-      const t = clamp(dot(ap, ab).div(Math.max(1e-6, (b.x - a.x) ** 2 + (b.y - a.y) ** 2)), 0, 1)
-      const d = ap.sub(ab.mul(t))
-      distSq = min(distSq, dot(d, d))
+      const dx = b.x - a.x, dy = b.y - a.y
+      outlineSegs.push({ ax: a.x, ay: a.y, dx, dy, invLenSq: 1 / Math.max(1e-6, dx * dx + dy * dy) })
     }
-    const dist = distSq.sqrt()
-    const edge = float(1).sub(smoothstep(0, .45, dist))
-    const rim = float(1).sub(smoothstep(0, .08, dist))
+    const outlineDist = () => {
+      // Accumulate squared distance inside the loop so we only take one sqrt() per fragment.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let distSq: any = float(1e8)
+      for (let i = 0; i < outlineSegs.length; i++) {
+        const s = outlineSegs[i]
+        const ab = vec2(s.dx, s.dy), ap = p.sub(vec2(s.ax, s.ay))
+        const t = clamp(dot(ap, ab).mul(s.invLenSq), 0, 1)
+        const d = ap.sub(ab.mul(t))
+        distSq = min(distSq, dot(d, d))
+      }
+      return distSq.sqrt()
+    }
     // The shared force field parts: off-angle opacity, the canopy's lattice at wing scale, a
     // glow where a wing meets the ground, another vehicle or its own hull, and the flash and
     // ring of an absorbed blow. The contact glow reads the frame's depth, so it is for the
     // higher graphics tiers; the level is read once, when the skin builds.
     const field = this.wingField = forceField({ cell: WING_CELL, contact: levelNumber(graphicsLevel.value) >= 2 })
-    // Seen edge on, the sheet itself brightens (the original's fresnel term); face on it is
-    // nearly clear, so the ground shows through the middle of a wing seen from above.
-    const fg = field.grazing
-    const fresnel = fg.mul(fg).mul(fg.max(0).sqrt())
-    // Panning bands across the chord.
-    const fb = sin(p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3))).mul(.5).add(.5)
-    const fb2 = fb.mul(fb)
-    const flow = fb2.mul(fb2).mul(fb2)
-    // The lattice is faint until a band or an absorbed blow passes over it.
-    const lattice = field.lattice.mul(flow.mul(.55).add(field.absorb.mul(2.5)).add(.12))
-    const glow = edge.mul(1.2).add(rim.mul(2.2)).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(field.contact.mul(2.6)).add(field.absorb.mul(1.6)).add(.02)
     // Additive light washes out to white over a sunlit desert, so a normally blended tint layer
     // underneath keeps the accent hue readable at noon; at night the additive glow dominates.
     // Both layers split per fragment across the water surface so waves never flip whole wing meshes.
     const span = Math.max(0.001, ...outline.map(point => point.x))
-    const scan = Fn(() => {
-      const result = vec3(1, 0, 0).toVar() // coverage, hot edge, lattice afterglow
-      If(this.scanOpen.lessThan(0.999), () => {
-        const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
-        const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.div(span)).add(wobble)
-        const cover = smoothstep(-.018, .018, behind)
-        const hot = float(1).sub(smoothstep(0, .035, behind.abs()))
-        const fade = float(1).sub(smoothstep(.88, .999, this.scanOpen))
-        const fresh = float(1).sub(smoothstep(0, .09, behind))
-        const trail = float(1).sub(smoothstep(0, .24, behind))
-        result.assign(vec3(cover, hot.mul(fade), fresh.mul(.5).add(field.lattice.mul(trail)).mul(fade)))
+    // Keep field.lattice (fwidth) and field.contact (depth texture) as explicit Fn args outside the
+    // waterHalfWeight branch for WGSL uniformity, while guarding the outline loop, flow, fresnel,
+    // scan, and absorb ALU on the inactive water-half pass (w == 0).
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const wingEnergyEval = Fn(([w, lat, ct]: [any, any, any]) => {
+      const out = vec3(0).toVar() // (energyGlow, scanHot, glowAlpha * w)
+      If(w.greaterThan(0.001), () => {
+        const dist = outlineDist()
+        const edge = float(1).sub(smoothstep(0, .45, dist))
+        const rim = float(1).sub(smoothstep(0, .08, dist))
+        const fg = field.grazing
+        const fresnel = fg.mul(fg).mul(fg.max(0).sqrt())
+        const fb = sin(p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3))).mul(.5).add(.5)
+        const fb2 = fb.mul(fb)
+        const flow = fb2.mul(fb2).mul(fb2)
+        const absb = field.absorb
+        const lattice = lat.mul(flow.mul(.55).add(absb.mul(2.5)).add(.12))
+        const glow = edge.mul(1.2).add(rim.mul(2.2)).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(ct.mul(2.6)).add(absb.mul(1.6)).add(.02)
+        const cover = float(1).toVar()
+        const hotOut = float(0).toVar()
+        const afterOut = float(0).toVar()
+        If(this.scanOpen.lessThan(0.999), () => {
+          const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
+          const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.div(span)).add(wobble)
+          cover.assign(smoothstep(-.018, .018, behind))
+          const hot = float(1).sub(smoothstep(0, .035, behind.abs()))
+          const fade = float(1).sub(smoothstep(.88, .999, this.scanOpen))
+          const fresh = float(1).sub(smoothstep(0, .09, behind))
+          const trail = float(1).sub(smoothstep(0, .24, behind))
+          hotOut.assign(hot.mul(fade))
+          afterOut.assign(fresh.mul(.5).add(lat.mul(trail)).mul(fade))
+        })
+        const eg = glow.add(hotOut).add(afterOut)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const alpha: any = clamp(eg, 0, 1).mul(cover).mul(w)
+        out.assign(vec3(eg, hotOut, alpha))
       })
-      return result
-    })()
-    const energyGlow = glow.add(scan.y).add(scan.z)
-    const glowAlpha = clamp(energyGlow, 0, 1).mul(scan.x)
-    const tintAlpha = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(field.contact.mul(.35)).add(field.absorb.mul(.25)).add(.05), 0, .8)
+      return out
+    })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const wingTintAlpha = Fn(([w, ct]: [any, any]) => {
+      const out = float(0).toVar()
+      If(w.greaterThan(0.001), () => {
+        const dist = outlineDist()
+        const edge = float(1).sub(smoothstep(0, .45, dist))
+        const rim = float(1).sub(smoothstep(0, .08, dist))
+        const fg = field.grazing
+        const fresnel = fg.mul(fg).mul(fg.max(0).sqrt())
+        const fb = sin(p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3))).mul(.5).add(.5)
+        const fb2 = fb.mul(fb)
+        const flow = fb2.mul(fb2).mul(fb2)
+        const ta = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(ct.mul(.35)).add(field.absorb.mul(.25)).add(.05), 0, .8)
+        const cover = float(1).toVar()
+        If(this.scanOpen.lessThan(0.999), () => {
+          const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
+          const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.div(span)).add(wobble)
+          cover.assign(smoothstep(-.018, .018, behind))
+        })
+        out.assign(ta.mul(cover).mul(w))
+      })
+      return out
+    })
+    const vWingExp = hotExposureNode().toVarying('vWingExp')
+    const vWingEnergyCol = this.energyColor.mul(hotExposureNode()).toVarying('vWingEnergyCol')
+    const vWingTintCol = this.energyColor.mul(.55).mul(hotExposureNode()).toVarying('vWingTintCol')
     const wingEnergy = (half: 'near' | 'far') => {
       const m = new THREE.MeshBasicNodeMaterial({transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false})
       m.fog = false
       m.forceSinglePass = true
-      m.colorNode = this.energyColor.mul(energyGlow).add(scan.y).mul(hotExposureNode())
-      m.opacityNode = glowAlpha.mul(waterHalfWeight(positionWorld, half))
+      const res = wingEnergyEval(waterHalfWeight(positionWorld, half), field.lattice, field.contact)
+      m.colorNode = vWingEnergyCol.mul(res.x).add(vWingExp.mul(res.y))
+      m.opacityNode = res.z
       return m
     }
     const wingTint = (half: 'near' | 'far') => {
       const m = new THREE.MeshBasicNodeMaterial({transparent: true, side: THREE.DoubleSide, depthWrite: false})
       m.fog = false
       m.forceSinglePass = true
-      m.colorNode = this.energyColor.mul(.55).mul(hotExposureNode())
-      m.opacityNode = tintAlpha.mul(scan.x).mul(waterHalfWeight(positionWorld, half))
+      m.colorNode = vWingTintCol
+      m.opacityNode = wingTintAlpha(waterHalfWeight(positionWorld, half), field.contact)
       return m
     }
     const energy = wingEnergy('near'), energyBeyond = wingEnergy('far')
@@ -435,6 +496,8 @@ export class MiraBuggySkin implements BuggySkin {
       const underBeyond = new THREE.Mesh(o.geometry, tintBeyond)
       this.detachWaterHalves.push(attachWaterHalf(under, underBeyond, -1, 6))
       this.wings.push({mesh: o, base: new Float32Array(o.geometry.attributes.position.array)})
+      ;(o.geometry.attributes.position as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
+      ;(o.geometry.attributes.normal as THREE.BufferAttribute | undefined)?.setUsage(THREE.StreamDrawUsage)
       this.wingMesh = o
       this.wingTips.push(new WingTipAnchors(o))
     }
@@ -594,12 +657,14 @@ export class MiraBuggySkin implements BuggySkin {
       mergeStatic(part, true)
       const merged = part.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardNodeMaterial>
       const material = merged.material
+      this.statorGlow.setUsage(THREE.StreamDrawUsage)
       merged.geometry.setAttribute('statorGlow', this.statorGlow)
       addStatorGlow(material, STATOR_TIP)
       const mesh = new THREE.InstancedMesh(merged.geometry, material, 4)
       mesh.name = 'Stators'
       mesh.castShadow = false; mesh.receiveShadow = true
       mesh.frustumCulled = false
+      mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
       mesh.visible = !lod
       this.object.add(mesh)
       return mesh
@@ -620,6 +685,7 @@ export class MiraBuggySkin implements BuggySkin {
     this.struts.name = 'Suspension arms'
     this.struts.castShadow = false; this.struts.receiveShadow = true
     this.struts.frustumCulled = false
+    this.struts.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.object.add(this.struts)
     // The shock: chrome rod and collar, spring in the accent colour, one instanced draw.
     if (shockTops.length !== 4) throw new Error('Buggy parts gave no shock anchors')
@@ -638,6 +704,7 @@ export class MiraBuggySkin implements BuggySkin {
     this.shocks.name = 'Shocks'
     this.shocks.castShadow = false; this.shocks.receiveShadow = true
     this.shocks.frustumCulled = false
+    this.shocks.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.object.add(this.shocks)
     this.sparks = new MotorSparks(8, 48)
     this.object.add(this.sparks.mesh)
@@ -782,11 +849,16 @@ export class MiraBuggySkin implements BuggySkin {
       return
     }
     this.lastWingOpen = shapeOpen; this.lastWingSteer = steer; this.lastWingPitch = pitch; this.lastWingScan = scan
+    const clampedShape = THREE.MathUtils.clamp(shapeOpen, 0, 1)
     for (let w = 0; w < this.wings.length; w++) {
       const { mesh, base } = this.wings[w]
       mesh.visible = true
-      const position = mesh.geometry.attributes.position
-      for (let i = 0; i < position.count; i++) position.setXYZ(i, ...wingVertexMira(base[i*3], base[i*3+1], base[i*3+2], shapeOpen, steer, pitch))
+      const position = mesh.geometry.attributes.position as THREE.BufferAttribute
+      const arr = position.array
+      for (let i = 0; i < position.count; i++) {
+        const o = i * 3
+        wingVertexMiraInto(base[o], base[o + 1], base[o + 2], clampedShape, steer, pitch, arr, o)
+      }
       position.needsUpdate = true
       mesh.geometry.computeVertexNormals()
       mesh.geometry.computeBoundingSphere()

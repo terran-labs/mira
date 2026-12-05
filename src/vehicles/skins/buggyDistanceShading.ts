@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import { attribute, float, uniform, vec3 } from 'three/tsl'
+import { attribute, float, uniform, vec2, vec3 } from 'three/tsl'
 import { vehicleDecoration } from './decoration'
 import { heatOwner } from './lavaGlow'
 import { mergedSurfaces } from './mergeStatic'
@@ -48,7 +48,8 @@ function nearGraph(material: StandardNode, sources: readonly Standard[]): Distan
     roughness = roughness.add(mask.mul(surface.roughness))
     metalness = metalness.add(mask.mul(surface.metalness))
   }
-  const graph = { color, emission, roughness, metalness }
+  const vRM = vec2(roughness, metalness).toVarying('vNearRM')
+  const graph = { color: color.toVarying('vNearColor'), emission: emission.toVarying('vNearEmit'), roughness: vRM.x, metalness: vRM.y }
   nearGraphs.set(key, graph)
   return graph
 }
@@ -77,7 +78,8 @@ function distanceGraph(sources: readonly Standard[], colors: Paint): DistanceGra
     roughness = roughness.add(mask.mul(surface.roughness))
     metalness = metalness.add(mask.mul(surface.metalness))
   }
-  const graph = { color, emission, roughness, metalness }
+  const vRM = vec2(roughness, metalness).toVarying('vDistRM')
+  const graph = { color: color.toVarying('vDistColor'), emission: emission.toVarying('vDistEmit'), roughness: vRM.x, metalness: vRM.y }
   distanceGraphs.set(key, graph)
   return graph
 }

@@ -1,6 +1,6 @@
 import {hotExposureNode} from './hotExposure'
 import * as T from 'three/webgpu'
-import {attribute,float,smoothstep,uniform,uv,vec2,vec3} from 'three/tsl'
+import {Fn,If,attribute,float,smoothstep,uniform,uv,vec2,vec3} from 'three/tsl'
 
 /** Vehicle-local gravity for spark arcs, m/s². */
 const GRAVITY = 6
@@ -20,12 +20,31 @@ function makeMaterial(): T.SpriteNodeMaterial {
   m.positionNode=attribute('sparkOrigin','vec3').add(attribute('sparkVelocity','vec3').mul(age).add(vec3(0,-GRAVITY*.5,0).mul(age.mul(age))).mul(spark))
   const size=info.z.mul(float(1).sub(unit.mul(.6).mul(spark)))
   m.scaleNode=vec2(size,size)
-  const r=uv().sub(.5).length().mul(2)
-  // A hard white core for sparks, a soft wide falloff for the halo.
-  const hr=float(1).sub(r).clamp(0,1),sf=float(1).sub(smoothstep(.2,1,r))
-  const falloff=halo.greaterThan(.5).select(hr.mul(hr).mul(hr.sqrt()),sf.mul(sf))
-  m.colorNode=attribute('sparkTint','vec3').mul(hotExposureNode())
-  m.opacityNode=falloff.mul(alive).mul(float(1).sub(unit.mul(spark)))
+  // Per-particle tint * exposure, fade alpha, and kind are uniform across the quad: hoist to varyings.
+  const vSparkCol=attribute('sparkTint','vec3').mul(hotExposureNode()).toVarying('vSparkCol')
+  const vSparkMeta=vec2(alive.mul(float(1).sub(unit.mul(spark))),halo).toVarying('vSparkMeta')
+  // A hard white core for sparks, a soft wide falloff for the halo; skip outer corners and dead quads.
+  // Pass vSparkMeta as an explicit Fn parameter so node traversal still finds the per-object clock uniform.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const opacity=Fn(([meta]:[any])=>{
+    const out=float(0).toVar()
+    const p=uv().mul(2).sub(1)
+    const r2=p.dot(p)
+    const alpha=meta.x
+    If(r2.lessThan(1.0).and(alpha.greaterThan(0.001)),()=>{
+      const r=r2.sqrt()
+      If(meta.y.greaterThan(.5),()=>{
+        const hr=float(1).sub(r)
+        out.assign(hr.mul(hr).mul(hr.sqrt()).mul(alpha))
+      }).Else(()=>{
+        const sf=float(1).sub(smoothstep(.2,1,r))
+        out.assign(sf.mul(sf).mul(alpha))
+      })
+    })
+    return out
+  })(vSparkMeta)
+  m.colorNode=vSparkCol
+  m.opacityNode=opacity
   return m
 }
 
