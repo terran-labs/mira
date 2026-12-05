@@ -46,11 +46,16 @@ export class Ripples {
   private origin = uniform(new T.Vector2())
   private shift = uniform(new T.Vector2())
   private extent = uniform(128)
+  private halfExtent = uniform(64)
+  private invExtent = uniform(1 / 128)
+  private slopeScale = uniform((RIPPLE_SLOPE * 256 * 0.5) / 128)
   private active = uniform(0)
   private wakeSheen = uniform(1).setGroup(renderGroup).onRenderUpdate(()=>waterWakeLook.value === 1 ? .018 : 1)
   private stepWave = uniform(0)
   private coeff = uniform(0.01)
   private keep = uniform(.992)
+  private lastPersistence = -1
+  private readonly savedClear = new T.Color()
   private events = Array.from({length:32},()=>uniform(new T.Vector4(0,0,1,0)))
   private eventCount = uniform(0)
   private source = texture(EMPTY_RIPPLE_TEX)
@@ -59,6 +64,7 @@ export class Ripples {
   private accumulator = 0
   private positioned = false
   private tileSize = uniform(0)
+  private invTileSize = uniform(0)
   readonly cells = 256
   private renderer!:T.WebGPURenderer
   /** Binding is separate so sea materials can capture nodes before game systems exist. */
@@ -67,7 +73,12 @@ export class Ripples {
     this.renderer=renderer
   }
   /** Set the wrapping world width; zero is an unbounded flat lab. */
-  configure(tileSize:number) { this.resetField();this.tileSize.value=Math.max(0,tileSize) }
+  configure(tileSize:number) {
+    this.resetField()
+    const t = Math.max(0, tileSize)
+    this.tileSize.value = t
+    this.invTileSize.value = t > 0 ? 1 / t : 0
+  }
   disturb(x:number,z:number,radius:number,strength:number,hullWake=false) {
     if(!waterRipples.value)return
     strength*=waterRippleGain.value
@@ -102,10 +113,9 @@ export class Ripples {
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleHeight(worldXZ:any,lighting=false):any {
-    const delta=worldXZ.sub(this.origin).sub(this.extent.mul(.5))
-    const tile=this.tileSize.max(1)
-    const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.div(tile).add(.5).floor().mul(tile)),delta)
-    const p=local.div(this.extent).add(.5)
+    const delta=worldXZ.sub(this.origin).sub(this.halfExtent)
+    const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta)
+    const p=local.mul(this.invExtent).add(.5)
     return this.sampleCoord(p,lighting)
   }
   /** Metres to lift a surface vertex at `worldXZ` (water.rippleLift): the field made solid. */
@@ -115,10 +125,9 @@ export class Ripples {
       const out=float(0).toVar()
       // Uniform guard skips tile wrap, 4 smoothsteps, and texture fetch on every sea vertex when asleep.
       If(this.active.greaterThan(.5).and(this.lift.greaterThan(.001)),()=>{
-        const delta=xz.sub(this.origin).sub(this.extent.mul(.5))
-        const tile=this.tileSize.max(1)
-        const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.div(tile).add(.5).floor().mul(tile)),delta)
-        const p=local.div(this.extent).add(.5)
+        const delta=xz.sub(this.origin).sub(this.halfExtent)
+        const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta)
+        const p=local.mul(this.invExtent).add(.5)
         const inWindow=p.x.greaterThan(0).and(p.x.lessThan(1)).and(p.y.greaterThan(0)).and(p.y.lessThan(1))
         If(inWindow,()=>{
           out.assign(this.sampleCoord(p,false).mul(this.lift))
@@ -136,15 +145,14 @@ export class Ripples {
       const s=vec2(0,0).toVar()
       // Uniform guard skips tile wrap and bounds math on every sea pixel when ripples are asleep.
       If(this.active.greaterThan(.5),()=>{
-        const delta=xz.sub(this.origin).sub(this.extent.mul(.5))
-        const tile=this.tileSize.max(1)
-        const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.div(tile).add(.5).floor().mul(tile)),delta)
-        const coord=local.div(this.extent).add(.5)
+        const delta=xz.sub(this.origin).sub(this.halfExtent)
+        const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta)
+        const coord=local.mul(this.invExtent).add(.5)
         const inWindow=coord.x.greaterThan(0).and(coord.x.lessThan(1)).and(coord.y.greaterThan(0)).and(coord.y.lessThan(1))
         If(inWindow,()=>{
           const inv=this.invCells
           const edge=smoothstep(0,.06,coord.x).mul(smoothstep(0,.06,coord.y)).mul(smoothstep(0,.06,float(1).sub(coord.x))).mul(smoothstep(0,.06,float(1).sub(coord.y)))
-          const scale=float(RIPPLE_SLOPE * this.cells * 0.5).div(this.extent).mul(edge).mul(this.active)
+          const scale=this.slopeScale.mul(edge).mul(this.active)
           const dx=this.sampleHeight(coord.add(vec2(inv,0)),true).sub(this.sampleHeight(coord.sub(vec2(inv,0)),true)).mul(scale)
           const dz=this.sampleHeight(coord.add(vec2(0,inv)),true).sub(this.sampleHeight(coord.sub(vec2(0,inv)),true)).mul(scale)
           s.assign(vec2(dx,dz))
@@ -217,7 +225,7 @@ export class Ripples {
   }
   /** Zero both height buffers: a fresh field, and one waking after its window moved unseen. */
   private flatten() {
-    const saved=this.renderer.getRenderTarget(), clear=this.renderer.getClearColor(new T.Color()), alpha=this.renderer.getClearAlpha()
+    const saved=this.renderer.getRenderTarget(), clear=this.renderer.getClearColor(this.savedClear), alpha=this.renderer.getClearAlpha()
     this.renderer.setClearColor(0,0)
     for(const target of this.targets){this.renderer.setRenderTarget(target);this.renderer.clear()}
     this.renderer.setRenderTarget(saved);this.renderer.setClearColor(clear,alpha)
@@ -250,11 +258,14 @@ export class Ripples {
     const size=waterRippleSize.value
     const cfl=waterRippleSpeed.value/120/(size/this.cells)
     this.coeff.value=Math.min(.5,cfl*cfl)
-    this.keep.value=Math.exp(-1/(120*persistence))
+    if(persistence!==this.lastPersistence){this.lastPersistence=persistence;this.keep.value=Math.exp(-1/(120*persistence))}
     if(size!==this.extent.value){
       // Old texels represent different world positions at the new extent. Start flat
       // at the camera, then apply this frame's disturbances in world coordinates.
       this.extent.value=size
+      this.halfExtent.value=size*0.5
+      this.invExtent.value=1/size
+      this.slopeScale.value=(RIPPLE_SLOPE*this.cells*0.5)/size
       this.positioned=false
       this.accumulator=0
     }

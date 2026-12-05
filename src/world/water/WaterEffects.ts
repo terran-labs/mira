@@ -151,7 +151,7 @@ export class WaterEffects implements System {
         }
         // Skip Rapier WASM collider scans when well above cushion/downwash reach or deeply submerged
         // with wake already faded to 0.
-        if((p.y>surface+18&&!v.zorbed)||(p.y<surface-8&&!v.zorbed&&this.wake.get(v)===0)){
+        if((p.y>surface+18)||(p.y<surface-8&&!v.zorbed&&this.wake.get(v)===0)){
           const velocity=v.body.linvel();this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
           this.shape.under=p.y>surface?surface-p.y:surface-p.y-2;this.shape.height=1;this.shape.ball=0;this.shape.air=null;this.shape.near=0;this.shape.beam=1.2;this.shape.mass=v.body.mass()
           let id=this.ids.get(v);if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}

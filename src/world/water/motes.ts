@@ -49,7 +49,7 @@ export class Motes {
     const curl = vec3(sin(time.mul(0.7).add(seed.w.mul(30))), 0, sin(time.mul(0.6).add(seed.x.mul(30)))).mul(mix(float(0.15), float(0.6), this.lava))
     const home = seed.xyz.mul(BOX).add(drift)
     // Wrap into the box round the camera.
-    const local = fract(home.sub(cameraPosition).div(BOX)).sub(0.5).mul(BOX)
+    const local = fract(home.sub(cameraPosition).mul(1 / BOX)).sub(0.5).mul(BOX)
     const material = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending })
     material.fog = false
     const at = cameraPosition.add(local).add(curl)
