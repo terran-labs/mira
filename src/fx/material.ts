@@ -110,6 +110,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const direction = uniform(new Vector2()), molten = uniform(new Color()), altitude = uniform(0)
   /** The flow direction still lava creeps in, in world metres: what a river settles into. */
   const stillDirection = uniform(new Vector2())
+  // Precomputed per-frame uniform reciprocals and HDR colour products (avoid per-pixel divs/muls across lava sea).
+  const invStretch = uniform(1), coordScale = uniform(0), flowMag = uniform(0)
+  const hotCol = uniform(new Vector3()), whiteCol = uniform(new Vector3()), amberCol = uniform(new Vector3())
   const bedMap = texture(NO_BED)
   /** (1 / tile size, half a texel, height the texture is relative to). */
   const bedFrame = uniform(new Vector3(1 / 2048, 0, 0))
@@ -162,7 +165,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const bubbles = Fn(() => {
     const out = vec2(0, 0).toVar()
     If(detail.greaterThan(0.5).and(distance.lessThan(380)), () => {
-      const g = positionWorld.xz.div(cellSize)
+      const g = positionWorld.xz.mul(1 / cellSize)
       const id = floor(g)
       const h2 = hash(id.add(17.1))
       If(h2.greaterThan(0.62), () => {
@@ -261,9 +264,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     // Pattern space. The flow frame draws the pattern out along the flow (`stretch`), which is what
     // makes skin rafts and veins read as carried by a thick liquid instead of scattered on it.
     const across = vec2(direction.y.negate(), direction.x)
-    const flowFrame = across.mul(metres.dot(across)).add(direction.mul(metres.dot(direction).div(max(float(1), look.stretch))))
-    const coordinates = flowFrame.mul(scale.div(max(float(0.25), fissureGap)))
-    const offset = direction.mul(clock).mul(speed).mul(look.flow)
+    const flowFrame = across.mul(metres.dot(across)).add(direction.mul(metres.dot(direction).mul(invStretch)))
+    const coordinates = flowFrame.mul(coordScale)
+    const offset = direction.mul(flowMag)
     // Two slow eddies, one inside the other, bend the pattern as it creeps: the folded, ropy look of
     // thick lava. Medium and up only, and skipped past the far fade where the sea settles to average glow.
     const warp = Fn(() => {
@@ -351,12 +354,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
 
     // The melt's colour by temperature: dull red where it has cooled, the molten colour in the
     // body, yellow white only in the hottest threads and upwellings.
-    const hot = molten.mul(glow).mul(dim)
-    const white = vec3(1, 0.64, 0.24).mul(glow).mul(dim).mul(1.2)
     const heat = max(max(melt, bubble.mul(0.95)), max(rim, hullRim)).clamp(0, 1)
-    const amber = vec3(1, 0.36, 0.05).mul(glow).mul(dim)
-    const body = mix(mix(mix(hot.mul(0.1), hot.mul(0.5), smoothstep(0, 0.34, heat)), hot, smoothstep(0.34, 0.62, heat)), amber, smoothstep(0.62, 0.86, heat))
-    const lit = mix(body, white, max(smoothstep(0.88, 1, heat).mul(0.8), hullCore.mul(0.9)))
+    const body = mix(mix(mix(hotCol.mul(0.1), hotCol.mul(0.5), smoothstep(0, 0.34, heat)), hotCol, smoothstep(0.34, 0.62, heat)), amberCol, smoothstep(0.62, 0.86, heat))
+    const lit = mix(body, whiteCol, max(smoothstep(0.88, 1, heat).mul(0.8), hullCore.mul(0.9)))
     // Skip crust ember noise + pow(5) on open glowing melt pixels where crustMix is 0.
     return Fn(() => {
       const out = lit.toVar()
@@ -391,10 +391,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     near = shade(river ? uv() : positionWorld.xz, direction, shoreDepthNode, bubble, hullRim, hullCore)
   }
 
-  const hot = molten.mul(glow).mul(dim), skinLevel = crust.mul(look.skin)
+  const skinLevel = crust.mul(look.skin)
   // Far away the pattern is smaller than a pixel: the sea settles to its average glow.
   // Skip the entire near pattern (8+ noises, bed fetch, bubbles) past the far fade distance.
-  const farColour = hot.mul(look.far).mul(mix(float(1), float(0.55), skinLevel))
+  const farColour = hotCol.mul(look.far).mul(mix(float(1), float(0.55), skinLevel))
   // Unlit HDR colour is emissive without adding any real lights or requiring sunlight.
   material.colorNode = o.far
     ? Fn(() => {
@@ -421,10 +421,17 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     for (const k of lookKeys) look[k].value = wear[k]
     clock.value += dt; speed.value = p.flowSpeed.value; scale.value = p.noiseScale.value
     crust.value = p.crustAmount.value; glow.value = p.glowIntensity.value; altitude.value = level
+    invStretch.value = 1 / Math.max(1, wear.stretch)
+    coordScale.value = scale.value / Math.max(0.25, fissureGap.value)
+    flowMag.value = clock.value * speed.value * wear.flow
     const fDir = p.flowDirection.value, fCos = Math.cos(fDir), fSin = Math.sin(fDir)
     direction.value.set(river ? 0 : fCos, river ? 1 : fSin)
     stillDirection.value.set(fCos, fSin)
     molten.value.setRGB(p.glowRed.value, p.glowGreen.value, p.glowBlue.value)
+    const gd = glow.value * dim.value
+    hotCol.value.set(p.glowRed.value * gd, p.glowGreen.value * gd, p.glowBlue.value * gd)
+    whiteCol.value.set(gd * 1.2, 0.64 * gd * 1.2, 0.24 * gd * 1.2)
+    amberCol.value.set(gd, 0.36 * gd, 0.05 * gd)
     const field = source?.() ?? null
     const lens = swellLen.value
     for (let i = 0; i < SWELL; i++) {
