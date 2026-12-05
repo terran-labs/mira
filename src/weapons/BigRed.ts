@@ -14,6 +14,8 @@ import { bigRedAllowed, bigRedCharge, bigRedCooldown } from './bigRedParams'
 import { sharedLook, warmGear } from './warm'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 import { ChargeMotes } from './chargeMotes'
+import { type ChargeField, type ChargeSlot, chargeFieldOf } from './chargeField'
+import { thunderPlasmaLook } from './thunderParams'
 import { HeldFire } from './heldFire'
 
 export interface BigRedHooks {
@@ -65,6 +67,15 @@ export class BigRed implements System {
   private readonly motes: ChargeMotes
   private readonly shared: { look: BigRedLook; release(): void }
   private readonly offset = new THREE.Vector3()
+  /** The plasma look's funnel (chargeField.ts): one field per game, a slot for this vehicle while it charges. */
+  private readonly field: { look: ChargeField; release(): void }
+  private slot: ChargeSlot | null = null
+  /**
+   * Where the charge is aimed, a unit vector, kept current every frame while charging: where
+   * the camera looks for a player with the cursor captured, the bot's own aim for a bot, else
+   * straight ahead. The funnel is drawn along it and the room is told it (net/index.ts).
+   */
+  readonly aim = new THREE.Vector3(0, 0, -1)
   stats = { sent: 0, fizzled: 0 }
 
   constructor(private readonly game: Game, private readonly hooks: BigRedHooks) {
@@ -80,6 +91,23 @@ export class BigRed implements System {
     this.glow.add(this.core)
     registerAcrossWater(this.glow, 'auto')
     game.scene.add(this.glow)
+    this.field = chargeFieldOf(game)
+  }
+
+  /** Give the funnel's slot back between charges, so idle gear never keeps another vehicle's charge from drawing. */
+  private dropSlot(): void {
+    this.slot?.release()
+    this.slot = null
+  }
+
+  /** Point `aim` where a shot let go now would be sent. */
+  private takeAim(body: RAPIER.RigidBody | undefined, o: THREE.Object3D): void {
+    const control = this.hooks.control?.()
+    if (control) this.aim.set(...control.direction)
+    else if (body && this.game.world) this.aim.copy(aimFrom(this.game, body, 400, 0.4, 2.4, 0, true).d)
+    else this.aim.set(0, 0, -1).applyQuaternion(o.quaternion)
+    if (!(this.aim.lengthSq() > 1e-8) || !Number.isFinite(this.aim.lengthSq())) this.aim.set(0, 0, -1).applyQuaternion(o.quaternion)
+    this.aim.normalize()
   }
 
   /** True when a full charge is waiting for release. */
@@ -148,6 +176,7 @@ export class BigRed implements System {
     this.readyAt = 0
     this.glow.visible = false
     this.motes.hide()
+    this.dropSlot()
   }
 
   private wasCharging = true
@@ -166,9 +195,18 @@ export class BigRed implements System {
     if (o && body) muzzleLocal(body.handle, this.offset, 1.9, 1.2).applyQuaternion(o.quaternion).add(o.position)
     else if (o) this.offset.set(0, 1.9, -1.2).applyQuaternion(o.quaternion).add(o.position)
     else this.offset.set(0, 0, 0)
-    this.motes.update(this.offset, o ? this.charge : -1, this.game.time, o?.quaternion)
+    const charging = this.charge >= 0 && Boolean(o)
+    if (charging && o) this.takeAim(body, o)
+    // The plasma look draws the funnel along the aim and nothing else; without it, the flecks
+    // and the glow as before. Both are prepared at entry, so the switch builds nothing.
+    const plasma = thunderPlasmaLook.value
+    if (plasma && charging) {
+      this.slot ??= this.field.look.claim()
+      this.slot?.set(this.offset, this.aim, this.charge, this.game.time)
+    } else this.dropSlot()
+    this.motes.update(this.offset, o && !plasma ? this.charge : -1, this.game.time, o?.quaternion)
     const camClose = Boolean(this.game.camera && this.offset.distanceTo(this.game.camera.position) < 0.45)
-    if (this.charge < 0 || !o || camClose) { this.glow.visible = false; return }
+    if (this.charge < 0 || !o || camClose || (plasma && this.slot)) { this.glow.visible = false; return }
     const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
     this.shared.look.mat.color.setRGB(GLOW_RGB[0] * dim, GLOW_RGB[1] * dim, GLOW_RGB[2] * dim)
     const t = this.game.time
@@ -183,6 +221,8 @@ export class BigRed implements System {
     unregisterAcrossWater(this.glow)
     this.game.scene.remove(this.glow)
     this.motes.dispose()
+    this.dropSlot()
+    this.field.release()
     this.shared.release()
   }
 }
