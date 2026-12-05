@@ -929,7 +929,10 @@ export class Game {
     if (level === current.level && current.easing === null) return true
     // These neighbouring presets retain the shadow rig and the corresponding
     // vehicle materials. Larger transitions can release one of those resources.
-    if (Math.min(level, current.level) < 1 || Math.max(level, current.level) > 3 ||
+    // Low has no night life (cover.nightLife 0, src/core/quality.ts), so the step between Low and
+    // Medium builds or drops the fireflies: with no veil their graph and pipeline were built in
+    // play (tools/gl-error-probe.mjs, WebGL 2, once entry warm-up finished inside its limit).
+    if (Math.min(level, current.level) < 2 || Math.max(level, current.level) > 3 ||
         Math.abs(level - current.level) > 1) return false
     const actor = this.scene.userData.playerVehicleCache?.active
     if (actor && !((this.manualVehicleLevels.get(actor) ?? 0) & (1 << level))) return false
