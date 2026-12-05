@@ -279,14 +279,15 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // Mean of the bank's profile along the ray: full density below its top, exp(-(y - top) /
         // soft) above. The ray's height runs linearly from the camera's to the pixel's, so the
         // share of it below the top is exact, and the part above takes meanExp in closed form.
-        const lo = min(cam.y, y) as N, hi = max(cam.y, y) as N, span = max(hi.sub(lo), 1e-3) as N
-        const profile = (top: N, soft: N): N => {
+        const lo = min(cam.y, y) as N, hi = max(cam.y, y) as N, invSpan = float(1).div(max(hi.sub(lo), 1e-3)) as N
+        const invValleySoft = float(1 / VALLEY_TOP_SOFTNESS) as N
+        const profile = (top: N, invSoft: N): N => {
           const res = float(1).toVar() as N
           // When both ray endpoints lie below the bank top, profile is identically 1; skip both exp() calls.
           If(hi.greaterThan(top), () => {
-            const below = clamp(top.sub(lo).div(span), 0.0, 1.0) as N
-            const aLo = max(lo.sub(top), 0.0).div(soft) as N
-            const aHi = max(hi.sub(top), 0.0).div(soft) as N
+            const below = clamp(top.sub(lo).mul(invSpan), 0.0, 1.0) as N
+            const aLo = max(lo.sub(top), 0.0).mul(invSoft) as N
+            const aHi = max(hi.sub(top), 0.0).mul(invSoft) as N
             const ec = float(1).toVar() as N
             If(aLo.greaterThan(0), () => { ec.assign(exp(aLo.negate())) })
             res.assign(below.add(float(1).sub(below).mul(meanExp(aLo, ec, aHi))))
@@ -303,27 +304,27 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const valleySum = float(0).toVar() as N
         If(hasValley, () => {
           If(banks.atCamera.y.greaterThan(0.0001), () => {
-            valleySum.addAssign(banks.atCamera.y.mul(profile(sea.add(banks.atCamera.z), float(VALLEY_TOP_SOFTNESS))))
+            valleySum.addAssign(banks.atCamera.y.mul(profile(sea.add(banks.atCamera.z), invValleySoft)))
           })
           If(atPixel.g.greaterThan(0.0001), () => {
-            valleySum.addAssign(atPixel.g.mul(profile(sea.add(atPixel.b), float(VALLEY_TOP_SOFTNESS))))
+            valleySum.addAssign(atPixel.g.mul(profile(sea.add(atPixel.b), invValleySoft)))
           })
         })
-        const parts = float(2).toVar() as N
+        const invParts = float(0.5).toVar() as N
         // Skip the midpoint texture fetch on close surfaces (< 28 m) where endpoints lie within 1-2 map cells.
         If(banks.detail.greaterThan(1.5).and(L.greaterThan(28)), () => {
           const mid = mapAt(0.5)
           coastSum.addAssign(mid.r.mul(4))
           If(hasValley.and(mid.g.greaterThan(0.0001)), () => {
-            valleySum.addAssign(mid.g.mul(profile(sea.add(mid.b), float(VALLEY_TOP_SOFTNESS))).mul(4))
+            valleySum.addAssign(mid.g.mul(profile(sea.add(mid.b), invValleySoft)).mul(4))
           })
-          parts.assign(6)
+          invParts.assign(1 / 6)
         })
         const coast = float(0).toVar() as N
         If(hasCoast.and(coastSum.greaterThan(0.0001)), () => {
-          coast.assign(coastSum.div(parts).mul(banks.weights.x).mul(profile(sea, banks.height)))
+          coast.assign(coastSum.mul(invParts).mul(banks.weights.x).mul(profile(sea, float(1).div(banks.height))))
         })
-        const valley = valleySum.div(parts).mul(banks.weights.y)
+        const valley = valleySum.mul(invParts).mul(banks.weights.y)
         const total = coast.add(valley).toVar() as N
         If(total.greaterThan(0.00001), () => {
           const bankTop = max(sea.add(banks.height), sea.add(max(atPixel.b, banks.atCamera.z)))

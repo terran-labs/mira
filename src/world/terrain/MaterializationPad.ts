@@ -122,7 +122,7 @@ export class MaterializationPad implements System {
       const out = float(0).toVar()
       If(outerRing.greaterThan(0.001), () => {
         const angle = atan(pos.x, pos.z)
-        const sectorPhase = fract(angle.div(Math.PI * 0.25).add(0.5)).sub(0.5).abs()
+        const sectorPhase = fract(angle.mul(4 / Math.PI).add(0.5)).sub(0.5).abs()
         out.assign(outerRing.mul(smoothstep(0.04, 0.08, sectorPhase)))
       })
       return out
@@ -167,7 +167,7 @@ export class MaterializationPad implements System {
     fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
 
     const mSeed = attribute('moteSeed', 'vec3')
-    const age = fract(this.moteClock.div(4.2).add(mSeed.x))
+    const age = fract(this.moteClock.mul(1 / 4.2).add(mSeed.x))
     const moteAngle = mSeed.y.mul(Math.PI * 2).add(age.mul(1.2))
     const rad = this.moteRadius.add(mSeed.z.mul(0.55))
     const rise = float(0.25).add(age.mul(5.2))
