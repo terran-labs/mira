@@ -140,12 +140,12 @@ export class WeatherWind {
     this.right.z = 2 * (q.x * q.z - q.w * q.y)
 
     const levelTarget = enabled ? voice.level * windVolume.value : 0
-    if (Math.abs(levelTarget - this.lastLevel) > 1e-4) { this.lastLevel = levelTarget; this.level.gain.setTargetAtTime(levelTarget, now, 0.25) }
-    if (Math.abs(voice.body - this.lastBody) > 0.5) { this.lastBody = voice.body; this.body.frequency.setTargetAtTime(voice.body, now, 0.3) }
-    if (Math.abs(voice.whistle - this.lastWhistle) > 0.5) { this.lastWhistle = voice.whistle; this.whistle.frequency.setTargetAtTime(voice.whistle, now, 0.4) }
-    if (Math.abs(voice.whistleLevel - this.lastWhistleGain) > 1e-4) { this.lastWhistleGain = voice.whistleLevel; this.whistleGain.gain.setTargetAtTime(voice.whistleLevel, now, 0.3) }
+    if (!(Math.abs(levelTarget - this.lastLevel) <= 1e-4)) { this.lastLevel = levelTarget; this.level.gain.setTargetAtTime(levelTarget, now, 0.25) }
+    if (!(Math.abs(voice.body - this.lastBody) <= 0.5)) { this.lastBody = voice.body; this.body.frequency.setTargetAtTime(voice.body, now, 0.3) }
+    if (!(Math.abs(voice.whistle - this.lastWhistle) <= 0.5)) { this.lastWhistle = voice.whistle; this.whistle.frequency.setTargetAtTime(voice.whistle, now, 0.4) }
+    if (!(Math.abs(voice.whistleLevel - this.lastWhistleGain) <= 1e-4)) { this.lastWhistleGain = voice.whistleLevel; this.whistleGain.gain.setTargetAtTime(voice.whistleLevel, now, 0.3) }
     const panTarget = windPan(rel, this.right)
-    if (Math.abs(panTarget - this.lastPan) > 1e-3) { this.lastPan = panTarget; this.pan.pan.setTargetAtTime(panTarget, now, 0.4) }
+    if (!(Math.abs(panTarget - this.lastPan) <= 1e-3)) { this.lastPan = panTarget; this.pan.pan.setTargetAtTime(panTarget, now, 0.4) }
     return unit(Math.hypot(w.x, w.z) / FULL_STRENGTH) * unit(air)
   }
 

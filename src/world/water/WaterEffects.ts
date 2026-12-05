@@ -232,9 +232,11 @@ export class WaterEffects implements System {
     this.sinkInLava()
     this.bubbles.update(dt,waterUnderwater.value,splitView)
     this.sortAcrossSurface(waterUnderwater.value?camWaterSurface:undefined)
+    this.sortedFrame=this.game.frames
   }
-  prepareCoveredDraw(){this.underwater.update(0,0);syncWaterHalves()}
-  prepareWorldDraw(){syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
+  private sortedFrame=-1
+  prepareCoveredDraw(){this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}
+  prepareWorldDraw(){if(this.sortedFrame===this.game.frames)return;syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
   private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))
   private readonly stirring:FaunaStimulus[]=[]
   /**
@@ -333,12 +335,14 @@ export class WaterEffects implements System {
     const s=v.liquidState?.wheelSkips;if(!s)return
     let seen=this.wheelSeen.get(v)
     if(!seen){seen=new Uint32Array(4);this.wheelSeen.set(v,seen)}
+    if(seen[0]===s.seq[0]&&seen[1]===s.seq[1]&&seen[2]===s.seq[2]&&seen[3]===s.seq[3])return
     const vel=v.body.linvel(),at=v.body.translation()
     for(let i=0;i<4;i++){
       if(seen[i]===s.seq[i])continue
       seen[i]=s.seq[i]
       // Only a fresh strike, beside the tyre: not one left from before the vehicle came near.
-      if(Math.hypot(s.x[i]-at.x,s.z[i]-at.z)>WHEEL_SPLASH_REACH)continue
+      const dx=s.x[i]-at.x,dz=s.z[i]-at.z
+      if(dx*dx+dz*dz>WHEEL_SPLASH_REACH*WHEEL_SPLASH_REACH)continue
       const x=s.x[i]+ox,z=s.z[i]+oz
       if(this.terrain.liquidKindAt?.(x,z)!=='water')continue
       this.spray.wheelSkip(this.wheelAt.set(x,s.y[i],z),vel.x,vel.z,s.into[i],s.along[i])

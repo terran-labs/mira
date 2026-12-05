@@ -216,13 +216,31 @@ export interface FaunaResponse { flare: number; x: number; y: number; z: number 
  * brushes it wakes it fully.
  */
 export function stimulusResponse(px: number, py: number, pz: number, radius: number, s: FaunaStimulus, out: FaunaResponse): FaunaResponse {
-  const dx = px - s.x, dy = py - s.y, dz = pz - s.z, d = Math.hypot(dx, dy, dz)
-  const speed = Math.hypot(s.vx, s.vy, s.vz)
+  const dx = px - s.x, dy = py - s.y, dz = pz - s.z
+  const d2 = dx * dx + dy * dy + dz * dz
+  const speedSq = s.vx * s.vx + s.vy * s.vy + s.vz * s.vz
+  const speed = speedSq > 0 ? Math.sqrt(speedSq) : 0
+  // Fast squared-distance reject when outside every possible influence radius (beam, wake, presence, flash, avoid).
+  const maxReach = Math.max(
+    s.beam > 0 ? BEAM_REACH : 0,
+    speed > 0 ? WAKE_REACH + speed * WAKE_SECONDS : WAKE_REACH,
+    s.radius + radius + Math.max(PRESENCE_REACH, AVOID_MARGIN + speed * 0.35),
+    s.flash ? FLASH_REACH : 0,
+  )
+  if (d2 >= maxReach * maxReach) {
+    out.flare = 0; out.x = 0; out.y = 0; out.z = 0
+    return out
+  }
+  const d = Math.sqrt(d2)
   // Nearest point of the wake: the segment from the vehicle back along where it came from.
-  const wx = -s.vx * WAKE_SECONDS, wy = -s.vy * WAKE_SECONDS, wz = -s.vz * WAKE_SECONDS, w2 = wx * wx + wy * wy + wz * wz
-  const along = w2 > 1e-6 ? Math.max(0, Math.min(1, (dx * wx + dy * wy + dz * wz) / w2)) : 0
-  const wakeDistance = Math.hypot(dx - wx * along, dy - wy * along, dz - wz * along)
-  const wake = Math.min(1, speed / 8) * Math.max(0, 1 - wakeDistance / WAKE_REACH)
+  let wake = 0
+  if (speed > 0) {
+    const wx = -s.vx * WAKE_SECONDS, wy = -s.vy * WAKE_SECONDS, wz = -s.vz * WAKE_SECONDS, w2 = wx * wx + wy * wy + wz * wz
+    const along = w2 > 1e-6 ? Math.max(0, Math.min(1, (dx * wx + dy * wy + dz * wz) / w2)) : 0
+    const wdx = dx - wx * along, wdy = dy - wy * along, wdz = dz - wz * along
+    const wd2 = wdx * wdx + wdy * wdy + wdz * wdz
+    if (wd2 < WAKE_REACH * WAKE_REACH) wake = Math.min(1, speed / 8) * (1 - Math.sqrt(wd2) / WAKE_REACH)
+  }
   let beam = 0
   if (s.beam > 0 && d > 1e-3 && d < BEAM_REACH) {
     const c = (dx * s.fx + dy * s.fy + dz * s.fz) / d
@@ -236,8 +254,10 @@ export function stimulusResponse(px: number, py: number, pz: number, radius: num
   out.flare = Math.min(1, Math.max(wake, beam, touch, flash))
   // Aside from where the hull will be in a moment, so a creature starts to move before it arrives.
   const hx = px - (s.x + s.vx * 0.35), hy = py - (s.y + s.vy * 0.35), hz = pz - (s.z + s.vz * 0.35)
-  const r = Math.hypot(hx, hy, hz), keep = s.radius + radius + AVOID_MARGIN
-  if (r < keep) {
+  const keep = s.radius + radius + AVOID_MARGIN
+  const r2 = hx * hx + hy * hy + hz * hz
+  if (r2 < keep * keep) {
+    const r = Math.sqrt(r2)
     const k = (keep - r) / Math.max(r, 1e-3)
     // Dead ahead and dead centre there is no side to pick: sink.
     if (r < 1e-3) { out.x = 0; out.y = -(keep - r); out.z = 0 } else { out.x = hx * k; out.y = hy * k; out.z = hz * k }
@@ -313,6 +333,11 @@ export class AbyssalField {
     this.jellyCount = 0; this.mantaCount = 0
     if (!(share > 0)) return
     const { cell, perSide, time: t } = this, half = size / 2
+    // Precompute exponential decay weights once per frame instead of 4x Math.exp per creature.
+    const kFlareUp = 1 - Math.exp(-dt * 5)
+    const kFlareDown = 1 - Math.exp(-dt * 0.7)
+    const kDriftUp = 1 - Math.exp(-dt * 4)
+    const kDriftDown = 1 - Math.exp(-dt * 0.5)
     const i0 = Math.floor((eye.x - FAUNA_REACH + half) / cell), i1 = Math.floor((eye.x + FAUNA_REACH + half) / cell)
     const j0 = Math.floor((eye.z - FAUNA_REACH + half) / cell), j1 = Math.floor((eye.z + FAUNA_REACH + half) / cell)
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
@@ -321,13 +346,14 @@ export class AbyssalField {
       const sx = (i - ci) * cell, sz = (j - cj) * cell
       for (const it of c.jellies) {
         if (it.rank >= share || this.jellyCount >= JELLY_CAPACITY) continue
+        if (Math.abs(it.y - eye.y) >= FAUNA_REACH + it.sway) { it.flare = 0; continue }
         const p = it.phase * 40
         const x = it.x + sx + Math.sin(t * 0.11 + p) * 2 + Math.sin(t * 0.047 + p * 1.7) * 1.5
         const z = it.z + sz + Math.cos(t * 0.093 + p * 1.3) * 2 + Math.sin(t * 0.052 + p * 0.6) * 1.5
         const y = it.y + Math.sin(t * 0.09 + p * 2.1) * it.sway
         const fade = this.fade(x, y, z, eye)
         if (!(fade > 0)) { it.flare = 0; continue }
-        const at = this.react(it, x, y, z, it.scale * JELLY_BODY.radius, stimuli, dt, it.scale * JELLY_BODY.drop)
+        const at = this.react(it, x, y, z, it.scale * JELLY_BODY.radius, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown, it.scale * JELLY_BODY.drop)
         const o = this.jellyCount++ * 4, h = HUES[it.hue]
         this.jellyAt[o] = at.x; this.jellyAt[o + 1] = at.y; this.jellyAt[o + 2] = at.z; this.jellyAt[o + 3] = it.scale
         this.jellyPose[o] = 0; this.jellyPose[o + 1] = 0; this.jellyPose[o + 2] = it.phase; this.jellyPose[o + 3] = it.flare
@@ -335,6 +361,7 @@ export class AbyssalField {
       }
       for (const it of c.mantas) {
         if (it.rank >= share || this.mantaCount >= MANTA_CAPACITY) continue
+        if (Math.abs(it.y - eye.y) >= FAUNA_REACH + it.heave) { it.flare = 0; continue }
         const th = it.phase * Math.PI * 2 + t * it.rate, ct = Math.cos(it.turn), st = Math.sin(it.turn)
         const ex = Math.cos(th) * it.a, ez = Math.sin(th) * it.b, tx = -Math.sin(th) * it.a * it.rate, tz = Math.cos(th) * it.b * it.rate
         const x = it.cx + sx + ex * ct - ez * st, z = it.cz + sz + ex * st + ez * ct
@@ -344,7 +371,7 @@ export class AbyssalField {
         // Forward is the model's -z: heading turns it to the direction of travel.
         const vx = tx * ct - tz * st, vz = tx * st + tz * ct, heading = Math.atan2(-vx, -vz)
         const rx = Math.cos(heading), rz = -Math.sin(heading)
-        const at = this.react(it, x, y, z, it.scale, stimuli, dt)
+        const at = this.react(it, x, y, z, it.scale, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown)
         // Lean into the circuit's turn, and away from whatever it is drifting round.
         const inward = (it.cx + sx - x) * rx + (it.cz + sz - z) * rz, aside = it.ox * rx + it.oz * rz
         const bank = -Math.sign(inward) * 0.2 - Math.max(-0.6, Math.min(0.6, aside * 0.14))
@@ -357,34 +384,44 @@ export class AbyssalField {
   }
 
   private fade(x: number, y: number, z: number, eye: { x: number; y: number; z: number }): number {
-    const d = Math.hypot(x - eye.x, y - eye.y, z - eye.z)
-    return d >= FAUNA_REACH ? 0 : Math.min(1, (FAUNA_REACH - d) / (FAUNA_REACH - FAUNA_FADE))
+    const dx = x - eye.x, dy = y - eye.y, dz = z - eye.z
+    const d2 = dx * dx + dy * dy + dz * dz
+    if (d2 >= FAUNA_REACH * FAUNA_REACH) return 0
+    if (d2 <= FAUNA_FADE * FAUNA_FADE) return 1
+    return (FAUNA_REACH - Math.sqrt(d2)) / (FAUNA_REACH - FAUNA_FADE)
   }
 
   /**
    * Ease a creature's flare and drift toward what the vehicles ask, and return where it is drawn.
    * Its body is a ball of `radius` centred `drop` metres under the point it is drawn from.
    */
-  private react(it: Reactive, x: number, y: number, z: number, radius: number, stimuli: readonly FaunaStimulus[], dt: number, drop = 0) {
+  private react(
+    it: Reactive, x: number, y: number, z: number, radius: number, stimuli: readonly FaunaStimulus[],
+    kFlareUp: number, kFlareDown: number, kDriftUp: number, kDriftDown: number, drop = 0,
+  ) {
     y -= drop
     let flare = 0, tx = 0, ty = 0, tz = 0
-    for (const s of stimuli) {
-      const r = stimulusResponse(x, y, z, radius, s, this.response)
-      flare = Math.max(flare, r.flare); tx += r.x; ty += r.y; tz += r.z
+    for (let i = 0; i < stimuli.length; i++) {
+      const r = stimulusResponse(x, y, z, radius, stimuli[i], this.response)
+      if (r.flare > flare) flare = r.flare
+      tx += r.x; ty += r.y; tz += r.z
     }
     // Quick to light and to give way, slow to settle: a startle and a long exhale.
-    it.flare += (flare - it.flare) * (1 - Math.exp(-dt * (flare > it.flare ? 5 : 0.7)))
+    it.flare += (flare - it.flare) * (flare > it.flare ? kFlareUp : kFlareDown)
     const growing = tx * tx + ty * ty + tz * tz > it.ox * it.ox + it.oy * it.oy + it.oz * it.oz
-    const k = 1 - Math.exp(-dt * (growing ? 4 : 0.5))
+    const k = growing ? kDriftUp : kDriftDown
     it.ox += (tx - it.ox) * k; it.oy += (ty - it.oy) * k; it.oz += (tz - it.oz) * k
     const p = this.placed
     p.x = x + it.ox; p.y = y + it.oy; p.z = z + it.oz
     const moved = Math.abs(it.ox) + Math.abs(it.oy) + Math.abs(it.oz) > 0.02
     if (moved) {
       // However fast the hull came, the creature is never drawn inside it.
-      for (const s of stimuli) {
-        const dx = p.x - s.x, dy = p.y - s.y, dz = p.z - s.z, d = Math.hypot(dx, dy, dz), least = s.radius + radius * 0.6
-        if (d >= least) continue
+      for (let i = 0; i < stimuli.length; i++) {
+        const s = stimuli[i]
+        const dx = p.x - s.x, dy = p.y - s.y, dz = p.z - s.z, least = s.radius + radius * 0.6
+        const d2 = dx * dx + dy * dy + dz * dz
+        if (d2 >= least * least) continue
+        const d = Math.sqrt(d2)
         const push = least / Math.max(d, 1e-3)
         if (d < 1e-3) p.y = s.y - least; else { p.x = s.x + dx * push; p.y = s.y + dy * push; p.z = s.z + dz * push }
       }

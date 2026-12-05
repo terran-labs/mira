@@ -72,23 +72,23 @@ export class WorldAudio {
   update(proximity:number,enabled:boolean,extras?:WorldAudioMix):void{
     const now=this.context.currentTime
     const prox=unit(proximity),level=enabled?prox*.3:0
-    if(Math.abs(level-this.lastLevel)>1e-4){
+    if(!(Math.abs(level-this.lastLevel)<=1e-4)){
       this.lastLevel=level
       this.gain.gain.setTargetAtTime(level,now,.4)
       this.depth.gain.setTargetAtTime(level*.55,now,.4)
     }
-    if(Math.abs(prox-this.lastProx)>1e-4){
+    if(!(Math.abs(prox-this.lastProx)<=1e-4)){
       this.lastProx=prox
       this.filter.frequency.setTargetAtTime(100+prox*110,now,.4)
     }
     const falls=enabled?unit(extras?.waterfall??0):0
-    if(Math.abs(falls-this.lastFalls)>1e-4){
+    if(!(Math.abs(falls-this.lastFalls)<=1e-4)){
       this.lastFalls=falls
       this.fallsGain.gain.setTargetAtTime(falls*.22,now,.35)
       this.fallsFilter.frequency.setTargetAtTime(580+falls*520,now,.35)
     }
     const draft=enabled?unit(extras?.archDraft??0):0
-    if(Math.abs(draft-this.lastDraft)>1e-4){
+    if(!(Math.abs(draft-this.lastDraft)<=1e-4)){
       this.lastDraft=draft
       this.archGain.gain.setTargetAtTime(draft*.24,now,.09)
       this.archFilter.frequency.setTargetAtTime(340+draft*640,now,.09)

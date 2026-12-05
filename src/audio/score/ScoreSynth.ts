@@ -656,7 +656,7 @@ export class ScoreSynth {
     else if (!rising && this.riseOn && this.riseBus.gain.value < 0.001) { this.riseBus.disconnect(); this.riseOn = false }
     const riseTarget = rising ? (arc.tension - 0.5) * 0.5 * this.trim.pad : 0
     const riseTau = rising ? 0.8 : 0.05
-    if (Math.abs(riseTarget - this.lvlTargets[32]) > 1e-4 || riseTau !== this.riseBusTau) {
+    if (!(Math.abs(riseTarget - this.lvlTargets[32]) <= 1e-4) || riseTau !== this.riseBusTau) {
       this.lvlTargets[32] = riseTarget; this.riseBusTau = riseTau
       this.riseBus.gain.setTargetAtTime(riseTarget, now, riseTau)
     }
