@@ -182,14 +182,16 @@ function lowSunGraded(base: N, grade: N, glowTint: N): N {
     // When sunDir.y >= 0.45 (midday), grade == 0 and lowSunGraded is the exact identity function.
     If(g.greaterThan(0.001), () => {
       const lum = max(dot(b, vec3(0.2126, 0.7152, 0.0722)), 1e-9) as N
-      const above = max(lum.div(GLOW_KNEE), 1.0)
-      const gradedLum = float(GLOW_KNEE).mul(min(lum.div(GLOW_KNEE), 1.0)).mul(pow(above, float(1.0).sub(g.mul(1.0 - GLOW_POWER))))
+      const lumRatio = lum.mul(1 / GLOW_KNEE)
+      const above = max(lumRatio, 1.0)
+      const gradedLum = float(GLOW_KNEE).mul(min(lumRatio, 1.0)).mul(pow(above, float(1.0).sub(g.mul(1.0 - GLOW_POWER))))
       const hi = max(b.x, max(b.y, b.z)), lo = min(b.x, min(b.y, b.z))
-      const sat = hi.sub(lo).div(max(hi, 1e-9))
+      const invHi = float(1.0).div(max(hi, 1e-9))
+      const sat = hi.sub(lo).mul(invHi)
       // skyMath.coolness: only cold hues (green or blue over red) take the saturation lean.
-      const cool = smoothstep(0.0, 0.25, max(b.y, b.z).sub(b.x).div(max(hi, 1e-9)))
+      const cool = smoothstep(0.0, 0.25, max(b.y, b.z).sub(b.x).mul(invHi))
       const lean = min(g.mul(1.5), 1.0).mul(max(float(GLOW_DESAT).mul(smoothstep(GLOW_KNEE, 6 * GLOW_KNEE, lum)), smoothstep(0.15, 0.6, sat).mul(SAT_LEAN).mul(cool)))
-      out.assign(mix(b.div(lum), tint, lean).mul(gradedLum))
+      out.assign(mix(b.mul(float(1.0).div(lum)), tint, lean).mul(gradedLum))
     })
     return out
   })
@@ -482,8 +484,11 @@ export class AlienSkyMesh extends Mesh {
           open.assign(float(1.0).sub(ray.ground))
           // A low sun's light leans to the planet's glow tint along deep sight lines (planetaryAtmo.planetarySkyBase).
           const tint = this.glowTint as N
-          const warm = mix(vec3(1.0), tint.mul(tint), grade.mul(ATMO_DUSK_WARMTH).mul(min(ray.column.div(ATMO_DUSK_COLUMN), 1.0)))
-          const scattered = pow(ray.light, vec3(ATMO_POWER)).mul(atmoU.light.x).mul(warm).toVar() as N
+          const warm = mix(vec3(1.0), tint.mul(tint), grade.mul(ATMO_DUSK_WARMTH).mul(min(ray.column.mul(1 / ATMO_DUSK_COLUMN), 1.0)))
+          // ATMO_POWER === 1.5 -> x^1.5 === x * sqrt(x), avoiding 3 exp2/log2 pow() calls per sky pixel.
+          const rayLightSafe = max(ray.light, vec3(0.0))
+          const rayPow = ATMO_POWER === 1.5 ? rayLightSafe.mul(sqrt(rayLightSafe)) : pow(rayLightSafe, vec3(ATMO_POWER))
+          const scattered = rayPow.mul(atmoU.light.x).mul(warm).toVar() as N
           // Deep air glows pale: the light scattered more than once that single scattering leaves out.
           const deep = smoothstep(1.0, ATMO_DEEP_COLUMN, ray.column)
           const lit = mix(scattered, vec3(dot(scattered, vec3(0.2126, 0.7152, 0.0722))), deep.mul(ATMO_DEEP_PALE).mul(float(1.0).sub(grade))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0))
@@ -572,17 +577,21 @@ export class AlienSkyMesh extends Mesh {
           const h = hash3(cell)
           // 93% of star cells are empty (present == 0): skip sqrt, smoothstep, and sin() twinkle on them.
           If(h.x.greaterThan(0.93), () => {
-            const offset = fract(sp).sub(0.5).sub(h.sub(0.5).mul(STAR_JITTER))
+            const offset = fract(sp).sub(0.5).sub(h.sub(0.5).mul(STAR_JITTER)) as N
+            const offsetSq = dot(offset, offset) as N
             const footprint = this.starSize
             const wanted = max(this.starCellRadius, pixel.mul(footprint).mul(0.5))
             const radius = min(wanted, STAR_MAX_RADIUS)
-            const spread = this.starCellRadius.div(wanted)
-            const core = float(1.0).sub(smoothstep(0.0, radius, length(offset))).mul(spread.mul(spread))
-            const present = smoothstep(0.93, 0.98, h.x)
-            const rate = mix(STAR_TWINKLE_RATE[0], STAR_TWINKLE_RATE[1], h.z)
-            const twinkle = float(1.0).sub((this.starTwinkle as N).mul(sin(time.mul(rate).add(h.y.mul(6.2832))).mul(0.5).add(0.5)))
-            const tint = mix(vec3(1.0, 0.8, 0.65), vec3(0.7, 0.85, 1.0), h.z)
-            texColor.addAssign(tint.mul(core.mul(present).mul(twinkle).mul(starsHere).mul(0.6).mul(Fex)))
+            // ~70% of occupied star cells lie outside the star disc (offsetSq >= radius^2): skip sqrt/sin/smoothstep.
+            If(offsetSq.lessThan(radius.mul(radius)), () => {
+              const spread = this.starCellRadius.div(wanted)
+              const core = float(1.0).sub(smoothstep(0.0, radius, offsetSq.sqrt())).mul(spread.mul(spread))
+              const present = smoothstep(0.93, 0.98, h.x)
+              const rate = mix(STAR_TWINKLE_RATE[0], STAR_TWINKLE_RATE[1], h.z)
+              const twinkle = float(1.0).sub((this.starTwinkle as N).mul(sin(time.mul(rate).add(h.y.mul(6.2832))).mul(0.5).add(0.5)))
+              const tint = mix(vec3(1.0, 0.8, 0.65), vec3(0.7, 0.85, 1.0), h.z)
+              texColor.addAssign(tint.mul(core.mul(present).mul(twinkle).mul(starsHere).mul(0.6).mul(Fex)))
+            })
           })
           // Moon disc opposite the sun, so the moonlight direction has a visible source (skip when celestial moons active).
           If(stars.greaterThan(0.0).and(this.celestialEnabled.lessThan(0.5)), () => {
@@ -606,7 +615,7 @@ export class AlienSkyMesh extends Mesh {
             const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance))
             If(skyNeed.and(along.greaterThan(0)).and(limb.greaterThan(0)), () => {
               const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(dot(tangent, tangent)), 0)))
-              const n = direction.mul(hit).sub(disk.xyz).div(disk.w).toVar() as N
+              const n = direction.mul(hit).sub(disk.xyz).mul(float(1).div(disk.w)).toVar() as N
               // Two scales of a continuous 3D field break up the coastlines and lunar basins.
               const field = (p: N) => dot(sin(vec3(p)), cos(vec3(p.yzx).add(vec3(0.7, 2.5, 1.3))))
               const coarse = field(n.mul(4.2))
@@ -728,11 +737,15 @@ export class AlienSkyMesh extends Mesh {
             // Clouds are lit by the same scattering, so they turn the sky's colours at dusk.
             const dayFactor = smoothstep(-0.08, 0.3, sunDir.y)
             // Sunlit cloud takes the graded sun and sky too (skyMath.sunlightColor, gradeGlow).
-            const rawSun = vSunE.mul(Fex).mul(0.22).mul(0.04) as N
-            const sunLum = dot(rawSun, vec3(0.2126, 0.7152, 0.0722))
-            const sunHi = max(rawSun.x, max(rawSun.y, rawSun.z))
-            const sunCool = smoothstep(0.0, 0.25, max(rawSun.y, rawSun.z).sub(rawSun.x).div(max(sunHi, 1e-9)))
-            const sunColor = mix(rawSun, (this.glowTint as N).mul(sunLum), grade.mul(SUN_DESAT).mul(sunCool)).toVar() as N
+            const rawSun = vSunE.mul(Fex).mul(0.22 * 0.04) as N
+            const sunColor = rawSun.toVar() as N
+            // When sunDir.y >= 0.45 (daytime), grade == 0 so sunColor === rawSun; skip dot/div/smoothstep.
+            If(grade.greaterThan(0.001), () => {
+              const sunLum = dot(rawSun, vec3(0.2126, 0.7152, 0.0722))
+              const sunHi = max(rawSun.x, max(rawSun.y, rawSun.z))
+              const sunCool = smoothstep(0.0, 0.25, max(rawSun.y, rawSun.z).sub(rawSun.x).div(max(sunHi, 1e-9)))
+              sunColor.assign(mix(rawSun, (this.glowTint as N).mul(sunLum), grade.mul(SUN_DESAT).mul(sunCool)))
+            })
             const skyAmbient = graded.add(night)
 
             const depth = max(0.0, cloudNoise.sub(threshold)).toVar() as N
