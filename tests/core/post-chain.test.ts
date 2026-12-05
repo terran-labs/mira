@@ -2,11 +2,18 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Param, ParamValue } from '../../shared/params'
 import type { QualityLevel } from '../../src/core/quality'
-import { PostChain as LivePostChain, type PostGraphPreset } from '../../src/fx/post/PostChain'
+import { PostChain as LivePostChain, type PostGraphPreset, updateFocusPass } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'
 import { drawFrame, type PostChain } from '../../src/core/renderOptions'
 
 describe('post chain hook', () => {
+  it('parks underwater focus after resizing in air and resumes on the next dive', () => {
+    const pass = { autoUpdate: true, textureNeedsUpdate: true }
+    updateFocusPass(pass, 0)
+    expect(pass).toEqual({ autoUpdate: false, textureNeedsUpdate: false })
+    updateFocusPass(pass, 1)
+    expect(pass.autoUpdate).toBe(true)
+  })
   const scene = { name: 'scene' }, camera = { name: 'camera' }
   const fakeRenderer = () => { const calls: unknown[][] = []; return { calls, render(...args: unknown[]) { calls.push(args) } } }
   it('draws straight through the renderer, once, when no chain is registered', () => {

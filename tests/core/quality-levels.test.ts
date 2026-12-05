@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Game } from '../../src/core/Game'
-import { params } from '../../shared/params'
+import { applyChannelDefaults, params } from '../../shared/params'
 import '../../src/fx/params'
 import '../../src/fx/post/params'
 import { GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, QualityController, RUNG_TIMING, STATE_KEY, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, type QualityLevel, type QualityState } from '../../src/core/quality'
@@ -31,6 +31,16 @@ function play(c: QualityController, ms: number, frameMs = VSYNC, judge = true) {
 afterEach(() => { vi.unstubAllGlobals(); params.set('gfx.auto', true); params.set('gfx.cap60', false); params.set('gfx.frameCap', 0); params.set('gfx.maxPixelRatio', 2); params.set('gfx.quality', 4); for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) params.set(id, def.default) } })
 
 describe('level presets', () => {
+  it('enables underwater focus from High on beta and keeps production opt-in', () => {
+    const strengths = () => LEVELS.map((_, i) => presetFor(i as QualityLevel)['post.underwaterFocus'])
+    try {
+      applyChannelDefaults('beta')
+      expect(strengths()).toEqual([0, 0, 0, 1, 1, 1])
+    } finally {
+      applyChannelDefaults('production')
+    }
+    expect(strengths()).toEqual([0, 0, 0, 0, 0, 0])
+  })
   it('names six levels and gives each a complete preset of the registered parameters', () => {
     expect(LEVELS.map(l => l.name)).toEqual(['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra'])
     const registered = PRESET_IDS.filter(id => params.get(id))
