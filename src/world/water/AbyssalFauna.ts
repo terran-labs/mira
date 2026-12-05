@@ -661,10 +661,12 @@ export class AbyssalFauna {
         })
         return out
       })()
+      const vJellyCS = vec2(close, seen).toVarying('vJellyCS')
+      const vJellyBase = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).toVarying('vJellyBase')
       const shine = jellyOut.xyz.mul(vJellyFrontEmit.z)
       const film = jellyOut.w
-      m.colorNode = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).add(shine.min(1.1)).mul(close)
-      m.opacityNode = film.mul(0.7).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(seen)
+      m.colorNode = vJellyBase.add(shine.min(1.1)).mul(vJellyCS.x)
+      m.opacityNode = film.mul(0.7).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(vJellyCS.y)
       applyCurve(m)
       this.jellies = batch(jellyShape(), JELLY_CAPACITY, m, 'abyssal-jellies')
     }
@@ -704,9 +706,10 @@ export class AbyssalFauna {
       // And a faint wash over the whole wing, so its shape reads in the dark between pulses.
       // A flare lights the edges and rays, not the wash: a lit wing is drawn, not filled.
       const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035)).mul(float(1).sub(isTail))
+      const vMantaCS = vec2(close, seen).toVarying('vMantaCS')
       const shine = hue.mul(edge.mul(run.mul(0.45).add(0.22))).add(vMantaHue2.mul(ray.mul(run.mul(0.4).add(0.06)))).mul(vMantaWave.x).add(wash.mul(vMantaWave.w))
-      m.colorNode = skin.mul(wet).add(shine.min(1.1)).mul(close)
-      m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(seen)
+      m.colorNode = skin.mul(wet).add(shine.min(1.1)).mul(vMantaCS.x)
+      m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(vMantaCS.y)
       applyCurve(m)
       this.mantas = batch(mantaShape(), MANTA_CAPACITY, m, 'abyssal-mantas')
     }
