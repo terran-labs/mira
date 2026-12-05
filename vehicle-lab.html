@@ -109,6 +109,21 @@ input[type=range]{width:100%;height:28px;margin:0;accent-color:var(--accent)}
 .swatch{width:var(--target);height:var(--target);border-radius:50%;border:2px solid #ffffff40;cursor:pointer;padding:0}
 .swatch[aria-pressed=true]{border:3px solid #fff;box-shadow:0 0 0 2px #000}
 
+/* Overlay: controls a model puts over the view (LabModel.overlay), beside the sidebar or above the sheet. */
+#hud{position:fixed;z-index:1;top:calc(8px + env(safe-area-inset-top));left:calc(var(--side) + 12px);right:12px;display:flex;justify-content:center;pointer-events:none}
+body.collapsed #hud{left:calc(var(--rail) + 12px)}
+#hud>*{pointer-events:auto;width:100%;max-width:560px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px 12px 10px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.btn:disabled,input:disabled{opacity:.45;cursor:default}
+
+/* Tail fold study (exhibits/jetTailFold.ts): scheme, caption, then play, auto, readout and the fold slider. */
+.tailfold .note{margin-top:4px;min-height:2.8em}
+.tailfold .seg-track label{padding:0 2px}
+#options .tailfold .seg-track label{font-size:12px;padding:0}
+.tailfold-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.tailfold-row .btn{min-height:var(--target);white-space:nowrap}
+.tailfold-row input[type=range]{flex:1 1 90px;min-width:0;height:var(--target)}
+#options .tailfold-row input[type=range]{flex-basis:100%}
+
 /* Bottom sheet: narrow or portrait screens. Keep in step with SHEET in lab.ts. */
 @media (max-width:699px),(orientation:portrait) and (max-width:1100px){
   #side{top:auto;right:0;width:auto;height:min(55vh,560px);border-right:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0;padding-right:env(safe-area-inset-right)}
@@ -117,8 +132,9 @@ input[type=range]{width:100%;height:28px;margin:0;accent-color:var(--accent)}
   body.collapsed #side{width:auto;height:calc(var(--head) + 8px + env(safe-area-inset-bottom))}
   body.collapsed .brand{display:block}
   body.collapsed .side-head{padding:8px 8px 0 4px}
+  #hud,body.collapsed #hud{left:8px;right:8px}
 }
-body.still #side,body.still #status{display:none}
+body.still #side,body.still #status,body.still #hud{display:none}
 </style></head><body>
 <div id="view"></div>
 <aside id="side" aria-label="Vehicle lab">
@@ -132,5 +148,6 @@ body.still #side,body.still #status{display:none}
     <div id="options" aria-label="Options"></div>
   </div>
 </aside>
+<div id="hud"></div>
 <div id="status">Loading…</div>
 <script type="module" src="/src/dev/vehicleLab/lab.ts"></script></body></html>
