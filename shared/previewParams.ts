@@ -203,3 +203,8 @@ export const headlampScintillation = defineParam<number>({
   id: 'light.headlampScintillation', label: 'Headlamp reflector sparkle', group: 'Vehicle looks', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,
 })
+
+export const hoverStunts = defineParam<number>({
+  id: 'hover.stunts', label: 'Cliff air control', group: 'Hovercraft',
+  scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
