@@ -97,7 +97,7 @@ export class ParticleBatch {
         return r
       })()
       : float(1)
-    let positionNode:T.Node<'vec3'>=attribute('fxOrigin','vec3').add(birthVelocity.mul(drag>0?float(1).sub(slowed).div(drag):t))
+    let positionNode:T.Node<'vec3'>=attribute('fxOrigin','vec3').add(birthVelocity.mul(drag>0?float(1).sub(slowed).mul(1/drag):t))
     if(lift)positionNode=positionNode.add(vec3(0,t.mul(t).mul(lift*.5),0))
     if(wander){const s=particleSeed(cfg.x,float(instanceIndex));positionNode=positionNode.add(vec3(sin(t.mul(2.3).add(s.x.mul(40))),0,sin(t.mul(1.7).add(s.y.mul(40)))).mul(t.mul(wander)))}
     // On screen flight direction and speed, for sparks drawn as streaks along their path.

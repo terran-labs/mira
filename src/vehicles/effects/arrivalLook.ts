@@ -154,7 +154,7 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const vGndA: N = vec4(
     u.progress.mul(.8).add(.2).mul(liveSqrt),
     u.release.greaterThan(0).select(livePos.mul(liveSqrt), 0),
-    mix(float(.5), u.release.mul(1.05), u.motion.sub(.25).div(.75).clamp(0, 1)),
+    mix(float(.5), u.release.mul(1.05), u.motion.sub(.25).mul(1 / .75).clamp(0, 1)),
     day,
   ).toVarying('vArrGndA')
   const vGndGain: N = u.strength.mul(hotExposureNode()).toVarying('vArrGndGain')
@@ -166,7 +166,7 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
       const pool = float(1).sub(r).clamp(0, 1).pow(1.6).mul(vGndA.x)
       const ring = float(0).toVar()
       If(vGndA.y.greaterThan(0.001), () => {
-        const dr = r.sub(vGndA.z).div(.05)
+        const dr = r.sub(vGndA.z).mul(20)
         If(dr.abs().lessThan(4.0), () => {
           ring.assign(exp(dr.mul(dr).negate()).mul(vGndA.y))
         })
@@ -230,7 +230,7 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const relBase = float(1).sub(u.release)
   const lineScale = u.motion.greaterThan(.5).select(1, 0).mul(float(1).sub(u.release.mul(4)).clamp(0, 1))
   const vGhost: N = vec4(
-    u.motion.sub(.25).div(.75).clamp(0, 1),
+    u.motion.sub(.25).mul(1 / .75).clamp(0, 1),
     relBase,
     lineScale,
     u.strength.mul(hotExposureNode()),
@@ -240,7 +240,7 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const line: N = Fn(() => {
     const out = float(0).toVar()
     If(vGhost.z.greaterThan(0.001), () => {
-      const dy = y.sub(u.front).div(.06)
+      const dy = y.sub(u.front).mul(1 / .06)
       If(dy.abs().lessThan(4.0), () => {
         out.assign(exp(dy.mul(dy).negate()).mul(vGhost.z))
       })

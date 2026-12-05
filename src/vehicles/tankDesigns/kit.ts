@@ -331,7 +331,7 @@ export function skin(m: Mats, l: Livery) {
   type N = any
   const p = positionLocal, ax = abs(p.x), e = .006
   const inside = (v: N, lo: number, hi: number): N => smoothstep(lo - e, lo + e, v).mul(oneMinus(smoothstep(hi - e, hi + e, v)))
-  const mullion = (v: N, pitch: number, gap: number): N => smoothstep(gap / 2 - e, gap / 2 + e, abs(fract(v.div(pitch)).sub(.5)).mul(pitch))
+  const mullion = (v: N, pitch: number, gap: number): N => smoothstep(gap / 2 - e, gap / 2 + e, abs(fract(v.mul(1 / pitch)).sub(.5)).mul(pitch))
   const rgb = (hex: number): N => { const c = new THREE.Color(hex); return vec3(c.r, c.g, c.b) }
   const under: N = oneMinus(smoothstep(-.45, -.2, normalLocal.y))
   let color: N = mix(m.paintU as N, rgb(l.lower), under), rough: N = mix(float(.36), float(l.lowerRough ?? .45), under), metal: N = mix(float(.15), float(l.lowerMetal ?? .2), under)
@@ -350,7 +350,7 @@ export function skin(m: Mats, l: Livery) {
     else put(k, 0x0a1838, .22, .7)
   }
   for (const s of l.spots ?? []) {
-    const k: N = oneMinus(smoothstep(s.r - e, s.r + e, length(vec3(ax.sub(s.at[0]), p.y.sub(s.at[1]), p.z.sub(s.at[2]).div(s.long ?? 1)))))
+    const k: N = oneMinus(smoothstep(s.r - e, s.r + e, length(vec3(ax.sub(s.at[0]), p.y.sub(s.at[1]), p.z.sub(s.at[2]).mul(1 / (s.long ?? 1))))))
     if (s.kind === 'glass') put(k, l.glass ?? 0x05070a, .05, .6)
     else if (s.kind === 'dark') put(k, 0x0c0d10, .6, .3)
     else { put(k, 0x111111, .3, 0); glow = max(glow, rgb(s.kind === 'glow' ? 0xfff2d2 : 0xff2414).mul(k)) }

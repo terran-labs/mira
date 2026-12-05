@@ -1,6 +1,6 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {Fn,If,attribute,cameraPosition,cross,float,positionLocal,positionView,positionWorld,smoothstep,uniform,uv,vec3,vec4} from 'three/tsl'
+import {Fn,If,attribute,cameraPosition,cross,float,inverseSqrt,max,positionLocal,positionView,positionWorld,smoothstep,uniform,uv,vec3,vec4} from 'three/tsl'
 import {SHOULDER_TREAD,markAcross,markAlong,markOpacity,markShoulder,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
 import {groundSeenThroughWaterNode} from '../../world/water/sight'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
@@ -120,7 +120,7 @@ export class RibbonBatch {
         let vertOpacity=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,age))).mul(age.lessThan(1).select(1,0))
         if(this.side){
           const s=attribute('fxSide','vec4'),across3=cross(s.xyz,cameraPosition.sub(positionLocal))
-          m.positionNode=positionLocal.add(across3.div(across3.length().max(1e-5)).mul(s.w))
+          m.positionNode=positionLocal.add(across3.mul(inverseSqrt(max(across3.dot(across3),1e-10))).mul(s.w))
           vertOpacity=vertOpacity.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x)))
         }
         // Pack per-vertex colour and life fade in one varying so trail fragments only evaluate across^2 * waterHalf.

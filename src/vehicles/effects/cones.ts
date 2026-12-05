@@ -18,7 +18,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, abs, attribute, cameraFar, cameraNear, clamp, dot, exp, float, instanceColor, max, mix, normalize, perspectiveDepthToViewZ,
+  Fn, If, abs, attribute, cameraFar, cameraNear, clamp, dot, exp, float, instanceColor, inverseSqrt, max, mix, normalize, perspectiveDepthToViewZ,
   positionGeometry, positionView, positionWorld, pow, smoothstep, texture, uniform, vec2, vec3,
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
@@ -161,7 +161,7 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
           // How far along the cone (0 at the lamp, 1 at its end).
           const along = clamp(positionGeometry.z.negate(), 0, 1) as N
           // Brightest through the middle of the beam, nothing at its rim.
-          const radial = positionGeometry.xy.div(max(positionGeometry.xy.length(), float(1e-6)))
+          const radial = positionGeometry.xy.mul(inverseSqrt(max(dot(positionGeometry.xy, positionGeometry.xy), float(1e-12))))
           const surfaceNormal = normalize(vec3(radial, eye.w))
           const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
           const facing = abs(dot(surfaceNormal, normalize(toEye))) as N
