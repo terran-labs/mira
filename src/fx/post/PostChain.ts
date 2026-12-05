@@ -57,6 +57,7 @@ import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
 import { taau } from './TAAUNode'
 import { CurvedVelocity } from './CurvedVelocity'
+import { getPrePassSkip } from '../../core/prePassSkip'
 import { cloudVolume, sampleCompositeCloud } from './clouds'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
 import { atmoLive } from '../../world/sky/planetaryAtmo'
@@ -1006,6 +1007,28 @@ export class PostChain {
         unlit.enabled = false
         prePass.lighting = unlit
         disposables.push(unlit)
+      }
+      // Hide fine grass and underwater seabed flora during the half-res prepass so Ultra/Cinematic
+      // GTAO/SSS do not rasterize ~200k sub-pixel flora triangles into a 0.5x normal buffer.
+      const prePassNode = prePass as N
+      const origUpdateBefore = prePassNode.updateBefore.bind(prePassNode)
+      const hiddenScratch: THREE.Object3D[] = []
+      prePassNode.updateBefore = (frame: N) => {
+        const skipSet = getPrePassSkip(scene)
+        if (!skipSet || skipSet.size === 0) return origUpdateBefore(frame)
+        hiddenScratch.length = 0
+        for (const obj of skipSet) {
+          if (obj.visible) {
+            obj.visible = false
+            hiddenScratch.push(obj)
+          }
+        }
+        try {
+          return origUpdateBefore(frame)
+        } finally {
+          for (let i = 0; i < hiddenScratch.length; i++) hiddenScratch[i].visible = true
+          hiddenScratch.length = 0
+        }
       }
       disposables.push(prePass as never)
     }

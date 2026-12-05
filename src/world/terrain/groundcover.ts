@@ -26,8 +26,9 @@ import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
   attribute, cameraPosition, cameraViewMatrix, cos, float, fract, mix, normalize, sin, smoothstep, step, texture, time, uniform,
-  varying, vec2, vec3,
+  varying, vec2, vec3, vec4,
 } from 'three/tsl'
+import { registerPrePassSkip } from '../../core/prePassSkip'
 import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
@@ -710,7 +711,12 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   const dist = origin.sub(cameraPosition).length()
   const drawnReach = reachScale.mul(reach)
   const goneAt = pick.mul(0.45).add(0.5).mul(drawnReach)
-  const size = param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist)))
+  // Half-space and wide-cone vertex cull: collapse grass tufts behind or far outside the camera
+  // frustum to zero size so the GPU discards >55% of the 360-degree treadmill without rasterizing.
+  const viewOrigin = cameraViewMatrix.mul(vec4(origin, 1))
+  const inFront = step(viewOrigin.z, float(2.5))
+  const inHoriz = step(viewOrigin.x.abs(), viewOrigin.z.negate().max(0).mul(1.85).add(5.0))
+  const size = param.y.mul(float(1).sub(smoothstep(goneAt.sub(drawnReach.mul(0.2)), goneAt, dist))).mul(inFront).mul(inHoriz)
   const turned = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(size)
   // Clump lean: the whole plant shears sideways with height.
   const lean = vec3(param.z, 0, param.w).mul(local.y.mul(size))
@@ -819,6 +825,7 @@ export class GroundCover implements System {
   private readonly cover = new Uint8Array(SHADE_N * SHADE_N)
   private plantedMushrooms?: SceneryOccupancy
   private readonly coverTex = new THREE.DataTexture(this.cover, SHADE_N, SHADE_N, THREE.RedFormat, THREE.UnsignedByteType)
+  private readonly unregisterPrePassSkip: () => void
 
   /**
    * `exposureOver` reports how many times its daytime value the camera exposure is now.
@@ -833,6 +840,7 @@ export class GroundCover implements System {
   ) {
     this.group.name = 'groundcover'
     scene.add(this.group)
+    this.unregisterPrePassSkip = registerPrePassSkip(scene, this.group)
     const t = this.coverTex
     t.wrapS = t.wrapT = THREE.RepeatWrapping
     t.magFilter = THREE.LinearFilter
@@ -1154,6 +1162,7 @@ export class GroundCover implements System {
     this.flyLook = null
     this.look?.setCoverShade(null)
     this.coverTex.dispose()
+    this.unregisterPrePassSkip()
     this.scene.remove(this.group)
   }
 }

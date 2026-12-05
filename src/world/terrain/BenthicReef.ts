@@ -17,6 +17,7 @@ import { qualityLevel } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
+import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { waterClarity } from '../water/params'
 import { mineralGlow, polypGlow, wakeFlare } from './bioGlow'
@@ -213,6 +214,10 @@ export class BenthicReef implements System {
   /** What is built now, kept for capture tools and diagnostics. */
   private layout: BenthicLayout | null = null
   private patches: { mesh: THREE.InstancedMesh; fullCount: number; solidCount: number; family: DrawnFamily; maxY: number }[] = []
+  private readonly frustum = new THREE.Frustum()
+  private readonly projScreen = new THREE.Matrix4()
+  private readonly cullSphere = new THREE.Sphere()
+  private readonly unregisterPrePassSkip: () => void
   private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number }[] = []
   private syncX = NaN
   private syncZ = NaN
@@ -231,6 +236,7 @@ export class BenthicReef implements System {
     private readonly camera?: THREE.Camera,
   ) {
     this.group.name = 'benthic-reef'
+    this.unregisterPrePassSkip = registerPrePassSkip(scene, this.group)
     // Every material: a mottle drawn from position, so a 10 m spire is not flat paint. The
     // colour node multiplies the vertex and instance colours; it does not replace them.
     const mottle = mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(mx_noise_float(positionLocal.mul(6.5)).mul(0.07)).add(1)
@@ -557,6 +563,12 @@ export class BenthicReef implements System {
     const aboveSea = c.y > sea + 1.5
     const deepCutoffY = sea - Math.max(18, waterClarity.value * 1.8)
     const maxDist = aboveSea ? Math.min(this.drawDistance, 140) : this.drawDistance
+    const hasFrustum = aboveSea && Math.abs(this.camera.projectionMatrix.elements[0]) > 1e-6
+    if (hasFrustum) {
+      this.camera.updateMatrixWorld()
+      this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+      this.frustum.setFromProjectionMatrix(this.projScreen)
+    }
     for (const { mesh: p, maxY } of this.patches) {
       if (aboveSea && maxY < deepCutoffY) {
         p.visible = false
@@ -570,13 +582,22 @@ export class BenthicReef implements System {
         p.updateMatrix()
       }
       const dx = s.center.x + ox - c.x, dy = s.center.y - c.y, dz = s.center.z + oz - c.z
-      p.visible = p.count > 0 && Math.sqrt(dx * dx + dy * dy + dz * dz) - s.radius < maxDist &&
+      const inRange = p.count > 0 && Math.sqrt(dx * dx + dy * dy + dz * dz) - s.radius < maxDist &&
         !overHorizon(s.center.x + ox, s.center.z + oz, s.radius, s.center.y + s.radius)
+      if (!inRange) { p.visible = false; continue }
+      if (hasFrustum) {
+        this.cullSphere.center.set(s.center.x + ox, s.center.y, s.center.z + oz)
+        this.cullSphere.radius = s.radius + 16
+        p.visible = this.frustum.intersectsSphere(this.cullSphere)
+      } else {
+        p.visible = true
+      }
     }
   }
 
   dispose(): void {
     this.clear()
+    this.unregisterPrePassSkip()
     this.scene.remove(this.group)
     for (const g of this.geometries.values()) g.dispose()
     this.geometries.clear()

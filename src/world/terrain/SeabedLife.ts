@@ -25,6 +25,7 @@ import type { System } from '../../core/Game'
 import { retire } from '../../core/retire'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
+import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { waterClarity, waterKelpGlow, waterSeabedLife } from '../water/params'
 import { stoneLook } from './BenthicReef'
@@ -1671,6 +1672,7 @@ export class SeabedLife implements System {
   private readonly vehicleVec = new THREE.Vector4(1e6, 1e6, 1e6, 0)
   private worldSizeVal = 2048
   private patches: PatchEntry[] = []
+  private readonly unregisterPrePassSkip: () => void
   private built = false
   private builtSea = NaN
   private builtSeaKind = -1
@@ -1690,6 +1692,7 @@ export class SeabedLife implements System {
     private readonly world?: RAPIER.World,
   ) {
     this.group.name = 'seabed-life'
+    this.unregisterPrePassSkip = registerPrePassSkip(scene, this.group)
 
     const worldSizeU = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => this.worldSizeVal)
     const kelpGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, waterKelpGlow.value)))
@@ -2051,7 +2054,7 @@ export class SeabedLife implements System {
         geom.boundingBox = box
         geom.boundingSphere = sphere
         const mesh = new THREE.Mesh(geom, mat)
-        mesh.frustumCulled = false
+        mesh.frustumCulled = true
         mesh.castShadow = false
         mesh.receiveShadow = true
         mesh.matrixAutoUpdate = false
@@ -2182,7 +2185,7 @@ export class SeabedLife implements System {
       geom.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
 
       const mesh = new THREE.Mesh(geom, this.grassMat)
-      mesh.frustumCulled = false
+      mesh.frustumCulled = true
       mesh.castShadow = false
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
@@ -2244,7 +2247,7 @@ export class SeabedLife implements System {
       geom.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
 
       const mesh = new THREE.Mesh(geom, this.fishMat)
-      mesh.frustumCulled = false
+      mesh.frustumCulled = true
       mesh.castShadow = false
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
@@ -2302,7 +2305,10 @@ export class SeabedLife implements System {
       }
       if (shown <= 0 || (aboveSea && entry.maxY < deepCutoffY)) {
         entry.mesh.visible = false
-        if (entry.detail) entry.detail.mesh.visible = false
+        if (entry.detail) {
+          entry.detail.mesh.visible = false
+          ;(entry.detail.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = 0
+        }
         continue
       }
       if (!c) {
@@ -2393,6 +2399,7 @@ export class SeabedLife implements System {
 
   dispose(): void {
     this.clear()
+    this.unregisterPrePassSkip()
     this.scene.remove(this.group)
     this.cobbleGeo.dispose()
     this.cobbleMat.dispose()
