@@ -1,3 +1,4 @@
+import { formatInt } from './formatNumber'
 import { markedName, markedText, type MarkedPlayer } from './playerMarks'
 import { setLiveText } from './liveText'
 export interface MatchScore { name: string; score: number; you?: boolean }
@@ -71,13 +72,13 @@ export class MatchHud {
     holder.append(...markedText(next.winner ? `${next.winner} wins` : next.contested ? 'Contested · scoring paused' : next.holderName ? next.holderIsYou ? 'You hold the hill' : `${next.holderName} holds the hill` : 'Hill unclaimed', roster))
     const timer = document.createElement('small')
     const holderScore = next.scores.find(row => next.holderIsYou ? row.you : row.name === next.holderName)?.score ?? 0
-    timer.textContent = next.winner ? 'Round complete' : next.contested ? `First to ${next.target}s wins` : next.holderName ? `${Math.ceil(Math.max(0, next.target - holderScore))}s to win` : `Hold for ${next.target}s to win`
+    timer.textContent = next.winner ? 'Round complete' : next.contested ? `First to ${formatInt(next.target)}s wins` : next.holderName ? `${formatInt(Math.ceil(Math.max(0, next.target - holderScore)))}s to win` : `Hold for ${formatInt(next.target)}s to win`
     const race = document.createElement('div'); race.className = 'match-race'
     for (const row of raceScores(next.scores)) {
       const entry = document.createElement('div'); entry.className = 'match-score'; entry.classList.toggle('is-you', Boolean(row.you))
       const name = document.createElement('span'); name.title = `${row.name}${row.you ? ' (you)' : ''}`
       name.append(...markedName(roster.find(p => p.name === row.name) ?? { name: row.name, bot: false }, name.title))
-      const score = document.createElement('span'); score.textContent = `${Math.floor(row.score)} / ${next.target}s`
+      const score = document.createElement('span'); score.textContent = `${formatInt(Math.floor(row.score))} / ${formatInt(next.target)}s`
       const bar = document.createElement('progress'); bar.max = next.target; bar.value = Math.min(row.score, next.target); bar.setAttribute('aria-label', `${row.name}: ${score.textContent}`)
       entry.append(name, score, bar); race.append(entry)
     }
@@ -90,7 +91,7 @@ export class MatchHud {
       const count = document.createElement('small'); this.announcement.replaceChildren(title, count)
       // Ten times a second, for a number that changes once a second: setLiveText skips the same
       // words and edits the kept text node, so the shell's :has() rules are not re-checked.
-      const tick = () => { const seconds = Math.max(0, Math.ceil((this.roundEnds - performance.now()) / 1000)); if(seconds>0&&seconds<=5&&seconds!==this.lastTick){this.lastTick=seconds;this.countdownTick()} setLiveText(count, seconds ? `Next round in ${seconds}` : 'Waiting for the next round') }
+      const tick = () => { const seconds = Math.max(0, Math.ceil((this.roundEnds - performance.now()) / 1000)); if(seconds>0&&seconds<=5&&seconds!==this.lastTick){this.lastTick=seconds;this.countdownTick()} setLiveText(count, seconds ? `Next round in ${formatInt(seconds)}` : 'Waiting for the next round') }
       clearInterval(this.roundTimer); tick(); this.roundTimer = setInterval(tick, 100)
     } else if (message) {
       this.announcement.textContent = message; this.announcement.hidden = false; this.parent.classList.add('match-announcing')

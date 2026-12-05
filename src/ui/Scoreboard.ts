@@ -1,3 +1,4 @@
+import { formatInt } from './formatNumber'
 import { chatLink } from './chat/chatLink'
 import { markedName, type MarkedPlayer } from './playerMarks'
 import { labelLevel, rowLabels, type PlayerWhereabouts } from './players/rowLabel'
@@ -206,7 +207,8 @@ export class Scoreboard {
       row.paused ? 'PAUSED' : '', row.muted && !rich ? 'MUTED' : '',
     ].filter(Boolean).join(' · ')
     if (flags.textContent !== label) flags.textContent = label
-    if (score.textContent !== String(row.score)) score.textContent = String(row.score)
+    const reading = formatInt(row.score)
+    if (score.textContent !== reading) score.textContent = reading
     if (rich && row.player) this.updateRich(element, row, row.player)
   }
 

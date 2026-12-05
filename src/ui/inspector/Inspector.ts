@@ -1,3 +1,4 @@
+import { formatInt } from '../formatNumber'
 import { vehicleOption } from '../VehicleChoice'
 import { glassStyleChoice, glassStyles, LIQUID_TUNING_GROUPS, liquidEligible, liquidQualityHint } from '../glassMaterial'
 import { CARD_CLOSE } from '../cardClose'
@@ -447,7 +448,7 @@ export class Inspector {
     // per-frame refresh below queries nothing.
     for (const card of this.live.cards) {
       const id = card.dataset.section!, extra = this.extras.get(id), sum = card.getElementsByClassName('wi-sum')[0] as HTMLElement
-      const text = extra ? extra.summary() : this.options.summary(id) || `${this.tree.find(s => s.id === id)?.count ?? 0} properties`
+      const text = extra ? extra.summary() : this.options.summary(id) || `${formatInt(this.tree.find(s => s.id === id)?.count ?? 0)} properties`
       setLiveText(sum, text)
     }
     // The stored hour is the day clock's anchor; the row shows the hour now (dayCycle.ts).
@@ -973,7 +974,7 @@ export class Inspector {
       // and write the label only when it changes (liveText.ts says why).
       const display = (text: string) => { setLiveText(number, text); const label = `${def.label}: ${text}, edit`; if (number.getAttribute('aria-label') !== label) number.setAttribute('aria-label', label) }
       const percent = this.options.percent?.(def) ?? false
-      const shown = (value: ParamValue) => percent ? `${Math.round(Number(value) * 100)}%` : show(toShown(value), view)
+      const shown = (value: ParamValue) => percent ? `${formatInt(Number(value) * 100)}%` : show(toShown(value), view)
       number.addEventListener('click', () => this.edit(def, number))
       number.addEventListener('keydown', event => { if (event.key === 'F2') { event.preventDefault(); this.edit(def, number) } })
       // A property marked deferred (the terrain rebuilds) applies when the slider is let go.
@@ -1021,7 +1022,8 @@ export class Inspector {
     field.className = 'wi-num-edit'; field.autocomplete = 'off'; field.spellcheck = false
     field.setAttribute('aria-label', def.label); field.setAttribute('aria-describedby', 'setting-tooltip')
     const percent = number.dataset.percent !== undefined
-    const before = (number.textContent ?? '').replace(/%$/, '')
+    const value = Number(params.get(def.id)?.value)
+    const before = String(percent ? Math.round(value * 100) : shownValue(def, value))
     field.value = before
     let done = false, flash: ReturnType<typeof setTimeout> | undefined
     const mark = (element: HTMLElement) => { element.classList.remove('is-invalid'); void element.offsetWidth; element.classList.add('is-invalid'); clearTimeout(flash); flash = setTimeout(() => element.classList.remove('is-invalid'), 700) }
@@ -1201,7 +1203,7 @@ export class Inspector {
       if (rows.length < 2) continue
       let item = this.groupResets.get(fold)
       if (!item) {
-        const reset = resetAllButton({ label: n => `Reset ${n} ${n === 1 ? 'change' : 'changes'}`, confirm: n => `Confirm: reset ${n}`, tip: 'Puts the settings in this group back to their defaults', run: runAll(() => changedIn([...this.resets.keys()].filter(row => row.isConnected && fold.contains(row)))), className: 'wi-group-reset-button' })
+        const reset = resetAllButton({ label: n => `Reset ${formatInt(n)} ${n === 1 ? 'change' : 'changes'}`, confirm: n => `Confirm: reset ${formatInt(n)}`, tip: 'Puts the settings in this group back to their defaults', run: runAll(() => changedIn([...this.resets.keys()].filter(row => row.isConnected && fold.contains(row)))), className: 'wi-group-reset-button' })
         const json = this.jsonActions(fold)
         const foot = document.createElement('div'); foot.className = 'wi-group-reset'; foot.append(json, reset.element)
         item = { reset, json, foot }
@@ -1217,7 +1219,7 @@ export class Inspector {
       const n = changedIn(rows).length
       reset.count(n)
       const count = fold.querySelector<HTMLElement>(':scope > summary > small')
-      if (count) { count.dataset.rows ??= count.textContent ?? ''; const text = n ? `${count.dataset.rows} · ${n} changed` : count.dataset.rows; if (count.textContent !== text) count.textContent = text }
+      if (count) { count.dataset.rows ??= count.textContent ?? ''; const text = n ? `${count.dataset.rows} · ${formatInt(n)} changed` : count.dataset.rows; if (count.textContent !== text) count.textContent = text }
     }
     for (const [card, rows] of cards) {
       // All in one fold (outermost in the card): that fold's own reset already covers them.
@@ -1227,7 +1229,7 @@ export class Inspector {
       if (rows.length < 2 || oneFold || card.querySelector('[data-resets-card]')) continue
       let item = this.groupResets.get(card)
       if (!item) {
-        const reset = resetAllButton({ label: n => `Reset all ${n}`, confirm: n => `Confirm: reset ${n} ${n === 1 ? 'setting' : 'settings'}`, tip: 'Puts this card’s settings back to their defaults. Names, colours, saved worlds and the quality level are not settings and stay as they are', run: runAll(() => changedIn([...this.resets.keys()].filter(row => row.isConnected && row.closest('.wi-card') === card))), className: 'wi-card-reset-button' })
+        const reset = resetAllButton({ label: n => `Reset all ${formatInt(n)}`, confirm: n => `Confirm: reset ${formatInt(n)} ${n === 1 ? 'setting' : 'settings'}`, tip: 'Puts this card’s settings back to their defaults. Names, colours, saved worlds and the quality level are not settings and stay as they are', run: runAll(() => changedIn([...this.resets.keys()].filter(row => row.isConnected && row.closest('.wi-card') === card))), className: 'wi-card-reset-button' })
         item = { reset, json: this.jsonActions(card) }
         this.groupResets.set(card, item)
       }

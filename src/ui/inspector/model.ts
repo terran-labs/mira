@@ -1,3 +1,4 @@
+import { formatInt, formatNumber } from '../formatNumber'
 /**
  * The world inspector's data, with no DOM in it: every registered property arranged into
  * logical sections and groups, a plain-language description and the limits of each, and a
@@ -214,10 +215,10 @@ const rank = (order: readonly string[], name: string) => { const i = order.index
 /** A number as a person would read it: no trailing noise, small values kept precise. */
 export function show(value: number | boolean, def?: Pick<PropertyDef, 'step'>): string {
   if (typeof value === 'boolean') return value ? 'on' : 'off'
-  if (!Number.isFinite(value)) return String(value)
+  if (!Number.isFinite(value)) return 'Unavailable'
   const step = def?.step ?? 0
   const places = step >= 1 || Number.isInteger(value) && step === 0 ? 0 : Math.min(6, Math.max(1, Math.ceil(-Math.log10(step || Math.max(1e-6, Math.abs(value) / 1000)))))
-  return String(Number(value.toFixed(places)))
+  return formatNumber(value, 0, places)
 }
 /** What the property is for, in a sentence, or an empty string if nobody has written one. */
 export function describe(def: PropertyDef): string { return def.description ?? DESCRIPTIONS[def.id] ?? '' }
@@ -318,5 +319,5 @@ export function parseWorld(text: string, defs: readonly PropertyDef[], options: 
 /** One line saying what a paste did. */
 export function pasteSummary(result: Extract<PasteResult, { ok: true }>): string {
   const adjusted = result.entries.filter(entry => entry.adjusted).length
-  return [`${result.entries.length} ${result.entries.length === 1 ? 'property' : 'properties'} pasted`, adjusted ? `${adjusted} pulled inside limits` : '', result.skipped.length ? `${result.skipped.length} left out` : ''].filter(Boolean).join(', ') + '.'
+  return [`${formatInt(result.entries.length)} ${result.entries.length === 1 ? 'property' : 'properties'} pasted`, adjusted ? `${formatInt(adjusted)} pulled inside limits` : '', result.skipped.length ? `${formatInt(result.skipped.length)} left out` : ''].filter(Boolean).join(', ') + '.'
 }

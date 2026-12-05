@@ -1,3 +1,4 @@
+import { formatInt } from '../formatNumber'
 /**
  * The display shown while the cursor is captured and the player is driving: almost nothing.
  * A reticle at the centre of the view and a few readings drawn as thin lines and small
@@ -37,7 +38,7 @@ export interface Telemetry {
   /** The hour on this world, 0 to 24. */
   hour: number
 }
-export const thrustPercent = (value: number) => `${Math.round(Math.max(-1, Math.min(1, Number.isFinite(value) ? value : 0)) * 100)}%`
+export const thrustPercent = (value: number) => `${formatInt(Math.round(Math.max(-1, Math.min(1, Number.isFinite(value) ? value : 0)) * 100))}%`
 const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 /** Compass bearing in degrees, 0 north, clockwise, from the game's heading. */
 export const bearing = (heading: number) => ((-(heading * 180) / Math.PI) % 360 + 360) % 360
