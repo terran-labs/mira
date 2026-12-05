@@ -1,6 +1,7 @@
+import { defaultForChannel, localizedThermals, thermalClimb, thermalRadius, worldGravity } from '../../shared/params'
 import { expect, it } from 'vitest'
 import type { Terrain } from '../../src/world/Terrain'
-import { addThermalWind, buildThermals } from '../../src/world/weather/thermals'
+import { addThermalWind, buildThermals, plumePosition, thermalAcceleration, thermalColumns } from '../../src/world/weather/thermals'
 
 it('keeps the same updraft on either side of the world seam', () => {
   const terrain = { size: 500, wrapSize: 500, heightAt: () => 0,
@@ -42,4 +43,49 @@ it('leaves a thermal over dry ground on the ground', () => {
   const terrain = { size: 500, wrapSize: 500, heightAt: () => 30, liquidLevelAt: () => 0,
     vents: () => [{ x: 0, y: 30, z: 0, size: 3 }] } as unknown as Terrain
   expect(buildThermals(terrain, 4)[0]!.y).toBe(30)
+})
+
+
+it('keeps the visible pocket inside the lift field as host and guest retune its radius', () => {
+  const terrain = () => ({ vents: () => [{ x: 0, y: 0, z: 0, size: 12 }] }) as unknown as Terrain
+  const host = terrain(), guest = terrain()
+  const previous = localizedThermals.value, radius = thermalRadius.value
+  try {
+    localizedThermals.value = defaultForChannel(localizedThermals.def, 'production')
+    expect(thermalColumns(host, 1)[0].radius).toBe(60)
+    localizedThermals.value = defaultForChannel(localizedThermals.def, 'beta')
+    const initial = thermalColumns(host, 1)[0]
+    expect(initial.radius).toBeLessThan(60)
+    thermalRadius.value = 2 * radius
+    const column = thermalColumns(host, 1)[0]
+    expect(column.radius).toBeCloseTo(2 * initial.radius)
+    expect(thermalColumns(guest, 1)[0]).toEqual(column)
+    const point = { x: 0, y: 0, z: 0 }
+    plumePosition(column, 15, 16, 0, 0.95, true, point)
+    expect(point.y).toBeCloseTo(column.height * 0.95)
+    expect(Math.hypot(point.x, point.z)).toBeGreaterThan(column.radius * 0.9)
+    const wind = { x: 0, y: 0, z: 0 }
+    addThermalWind([column], undefined, point, 1, wind)
+    expect(wind.y).toBeGreaterThan(0)
+    wind.y = 0
+    addThermalWind([column], undefined, { ...point, x: column.radius + 1 }, 1, wind)
+    expect(wind.y).toBe(0)
+  } finally {
+    localizedThermals.value = previous
+    thermalRadius.value = radius
+  }
+})
+
+
+it('stops adding upward acceleration when the vehicle reaches the tuned climb limit', () => {
+  const cap = thermalClimb.value
+  for (const strength of [0.1, 0.6, 1]) {
+    let speed = 0
+    for (let i = 0; i < 600; i++) {
+      speed += thermalAcceleration(strength, cap, speed, worldGravity.value) / 60
+      expect(speed).toBeLessThanOrEqual(cap)
+    }
+    expect(speed).toBeGreaterThan(0)
+    expect(thermalAcceleration(strength, cap, cap + 1, worldGravity.value)).toBe(0)
+  }
 })

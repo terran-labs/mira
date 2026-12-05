@@ -1,19 +1,20 @@
 import * as THREE from 'three/webgpu'
-import { float, smoothstep, uv } from 'three/tsl'
-import { worldSeed } from '../../../shared/params'
+import { float, smoothstep, uniform, uv, vec2 } from 'three/tsl'
+import { localizedThermals, worldSeed } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { atmosphereValue, thermals } from './params'
-import { thermalColumns } from './thermals'
+import { plumePosition, thermalColumns } from './thermals'
 
 const flecks = 16
 const warmAir = new THREE.Color(0xff9868)
 const steam = new THREE.Color(0xbbdada)
 export class ThermalPlumes implements System {
   private time = 0
+  private readonly calibrated = uniform(0)
   private readonly material = new THREE.MeshBasicNodeMaterial({
     color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
   })
@@ -27,8 +28,11 @@ export class ThermalPlumes implements System {
   private readonly point = new THREE.Object3D()
 
   constructor(private readonly game: Game, private readonly terrain: Terrain, _sunDirection: THREE.Vector3) {
-    const d = uv().sub(0.5).length()
-    this.material.opacityNode = float(1).sub(smoothstep(0.02, 0.5, d)).mul(0.23)
+    const local = uv().sub(0.5)
+    const bend = local.y.mul(8).sin().mul(0.16).mul(this.calibrated)
+    const d = vec2(local.x.add(bend), local.y).length()
+    this.material.opacityNode = float(1).sub(smoothstep(0.02, 0.5, d)).mul(this.calibrated.mul(0.24).add(0.23))
+    this.mesh.setColorAt(0, steam)
     applyCurve(this.material)
     this.mesh.frustumCulled = false
     registerAcrossWater(this.mesh, 'above')
@@ -41,6 +45,8 @@ export class ThermalPlumes implements System {
 
   update(dt: number): void {
     this.time += dt
+    const localized = localizedThermals.value > 0
+    this.calibrated.value = localized ? 1 : 0
     const camera = this.game.camera
     let count = 0
     let bubbleCount = 0
@@ -66,12 +72,14 @@ export class ThermalPlumes implements System {
       }
       for (let i = 0; i < flecks; i++) {
         const angle = i * 2.4 + c.x
-        const phase = (this.time * (0.09 + (i % 3) * 0.02) + i * 0.618) % 1
-        const radius = 1 + i % 6
-        const drift = Math.sin(angle + phase * 5) * phase
-        this.point.position.set(x + Math.cos(angle) * radius + drift, c.y + phase * 17, z + Math.sin(angle) * radius)
+        const height = localized ? c.height : 17
+        const phase = (this.time * (localized ? 4 / height : (0.09 + (i % 3) * 0.02)) + i * 0.618) % 1
+        plumePosition(c, i, flecks, angle, phase, localized, this.point.position)
+        this.point.position.x += x - c.x
+        this.point.position.z += z - c.z
         this.point.quaternion.copy(camera.quaternion)
-        const width = Math.sin(Math.PI * phase) * thermals.value
+        if (localized) this.point.rotateZ(0.28 * Math.sin(angle + phase * 4))
+        const width = Math.sin(Math.PI * phase) * thermals.value * (localized ? 7 : 1)
         const ember = i % 3 === 0
         this.point.scale.set(width * (ember ? 0.17 : 0.7), width * (ember ? 0.26 : 2.1), 1)
         this.point.updateMatrix()

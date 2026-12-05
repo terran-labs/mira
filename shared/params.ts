@@ -168,6 +168,19 @@ export const worldGravity = defineParam({
   default: 9.81, min: 0.81, max: 18.81, step: 0.01,
 })
 
+export const localizedThermals = defineParam<number>({
+  id: 'weather.localizedThermals', label: 'Localized thermals', group: 'Weather', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+export const thermalRadius = defineParam<number>({
+  id: 'weather.thermalRadius', label: 'Thermal radius scale', group: 'Weather', scope: 'world',
+  default: 1, min: 0.5, max: 2, step: 0.05,
+})
+export const thermalClimb = defineParam<number>({
+  id: 'weather.thermalClimb', label: 'Thermal climb limit (m/s)', group: 'Weather', scope: 'world',
+  default: 5, min: 1, max: 8, step: 0.1,
+})
+
 /** Altitude of the lava or sea surface in metres. */
 export const worldLavaAltitude = defineParam({
   id: 'world.lavaAltitude', label: 'Sea level (m)', group: 'World', scope: 'world',

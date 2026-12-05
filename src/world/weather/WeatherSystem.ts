@@ -1,3 +1,4 @@
+import { localizedThermals, thermalClimb, worldGravity } from '../../../shared/params'
 /**
  * Weather system: sets the wind on the vehicles this client simulates.
  *
@@ -12,7 +13,7 @@
 import type { System } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { thermals, thermalLift } from './params'
-import { addThermalWind, thermalColumns } from './thermals'
+import { addThermalWind, thermalAcceleration, thermalColumns } from './thermals'
 import { exposureOf, windAcceleration } from './drag'
 import { type Vec3Like, type WindFrame, currentWindFrame, setWindTerrain, weatherTime, windAt } from './wind'
 
@@ -73,7 +74,11 @@ export class WeatherSystem implements System {
           const scale = lift * Math.min(1, clearance / 8) * f.atmosphere * thermals.value * thermalLift.value
           const ambientY = this.a.y
           addThermalWind(thermalColumns(terrain, f.seed), terrain.wrapSize, p, scale, this.a)
-          if (v.wingsOpen && (v.kind === 'buggy' || v.kind === 'buggy-syn3h')) v.thermalAirspeed = (this.a.y - ambientY) * 0.45
+          if (localizedThermals.value) {
+            const strength = Math.min(1, (this.a.y - ambientY) / lift)
+            const cap = thermalClimb.value * (0.6 + 0.4 * lift / 20)
+            this.a.y = ambientY + thermalAcceleration(strength, cap, b.linvel().y, worldGravity.value)
+          } else if (v.wingsOpen && (v.kind === 'buggy' || v.kind === 'buggy-syn3h')) v.thermalAirspeed = (this.a.y - ambientY) * 0.45
         }
       }
     }
