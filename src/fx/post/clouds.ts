@@ -257,6 +257,7 @@ export function cloudVolume(
         const baseWeight = mix(float(0.03), float(0.06), nightBlend)
         const directScale = phase.mul(phaseWeight).add(baseWeight)
         const ambTerm = ambient.mul(ambWeight)
+        const hasSun = max(sunlight.r, max(sunlight.g, sunlight.b)).greaterThan(0.001)
         const invEnd = float(1).div(end.max(1))
         Loop(marchSteps, ({ i }: N) => {
           If(transmission.lessThan(0.01), () => { Break() })
@@ -264,11 +265,15 @@ export function cloudVolume(
           const point = origin.add(direction.mul(distance))
           const rho = sampleDensity(point, float(0))
           If(rho.greaterThan(0.001), () => {
-            const opticalDepth = sampleDensity(point.add(lightVec.mul(0.5)), float(1))
-              .add(sampleDensity(point.add(lightVec.mul(1.5)), float(1)))
-              .add(sampleDensity(point.add(lightVec.mul(2.5)), float(1)))
-            const lit = exp(opticalDepth.mul(negLightK))
-            const illumination = ambTerm.add(sunlight.mul(lit).mul(directScale))
+            const illumination = ambTerm.toVar()
+            // Skip all 3 light-march density samples (24 3D hashes) when sunlight is dark (night).
+            If(hasSun, () => {
+              const opticalDepth = sampleDensity(point.add(lightVec.mul(0.5)), float(1))
+                .add(sampleDensity(point.add(lightVec.mul(1.5)), float(1)))
+                .add(sampleDensity(point.add(lightVec.mul(2.5)), float(1)))
+              const lit = exp(opticalDepth.mul(negLightK))
+              illumination.addAssign(sunlight.mul(lit).mul(directScale))
+            })
             const alpha = float(1).sub(exp(rho.mul(negStepK)))
             const shaded = illumination.toVar()
             if (air) {
