@@ -222,10 +222,12 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     // Coasting drag stops a hull moving through the water, sinking or not, but not one resting
     // on the bed: a sunk buggy dragged along by a tow feels the bed and the water, not a plough.
     // (Gating it on the surface instead let a coasting buggy that had just gone under glide on.)
-    const reachDown = HULL.bottom - 1.2 * Math.max(0, (input.wheel?.radius ?? 0.5) - 0.5)
-    const clearance = pos.y + reachDown - terrain.heightAt(pos.x, pos.z)
-    const onBed = 1 - THREE.MathUtils.smoothstep(clearance, 0.6, 1.2)
-    coasting = (p.coast ?? 0) * (1 - effort) * (input.brakes ? 2.5 : 1) * (1 - onBed)
+    if (effort < 1 && (p.coast ?? 0) > 0) {
+      const reachDown = HULL.bottom - 1.2 * Math.max(0, (input.wheel?.radius ?? 0.5) - 0.5)
+      const clearance = pos.y + reachDown - terrain.heightAt(pos.x, pos.z)
+      const onBed = 1 - THREE.MathUtils.smoothstep(clearance, 0.6, 1.2)
+      coasting = (p.coast ?? 0) * (1 - effort) * (input.brakes ? 2.5 : 1) * (1 - onBed)
+    }
   }
   // Big tyres are big floats and big paddles: the columns spread with the hubs and reach down
   // with the tyres, and the paddles push in proportion to the tyre's reach.
@@ -412,9 +414,11 @@ export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain:
   for (let k = 0; k < 2; k++) {
     const side = k ? 1 : -1
     wingPoint.set(side * WING.span, WING.up, WING.back).applyQuaternion(q).add(pos)
-    const surface = terrain.liquidHeightAt?.(wingPoint.x, wingPoint.z) ?? -Infinity
+    // Check liquidKindAt before liquidHeightAt so dry or mismatched wings skip wave evaluation.
     const kind = terrain.liquidKindAt ? terrain.liquidKindAt(wingPoint.x, wingPoint.z) : 'lava'
-    if (kind !== liquid || !Number.isFinite(surface)) continue
+    if (kind !== liquid) continue
+    const surface = terrain.liquidHeightAt?.(wingPoint.x, wingPoint.z) ?? -Infinity
+    if (!Number.isFinite(surface)) continue
     // The plate is thin: it goes from dry to wholly wet over a hand's breadth of depth.
     const x = THREE.MathUtils.clamp((surface - wingPoint.y + 0.15) / 0.3, 0, 1)
     const sub = x * x * (3 - 2 * x)

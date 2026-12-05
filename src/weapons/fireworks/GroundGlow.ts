@@ -64,16 +64,19 @@ export class GroundGlow {
         })
         const p: N = uv().mul(2).sub(1)
         const rSq: N = p.lengthSq()
-        // Skip sqrt() and pow(2.2) on the 21.5% transparent outer disc corners (r >= 1).
+        const hw: N = waterHalfWeight(positionWorld, half)
+        const vGlowTint: N = (tint as N).mul(fade).mul(hotExposureNode()).toVarying(half === 'far' ? 'vGgFarTint' : 'vGgNearTint')
+        // Skip sqrt() and pow(2.2) on the 21.5% transparent outer disc corners (r >= 1) and inactive water half.
         const shape: N = Fn(() => {
           const out = float(0).toVar()
-          If(rSq.lessThan(1.0), () => {
-            out.assign(float(1).sub(rSq.sqrt()).pow(2.2))
+          const w = hw.toVar()
+          If(rSq.lessThan(1.0).and(w.greaterThan(0.001)), () => {
+            out.assign(float(1).sub(rSq.sqrt()).pow(2.2).mul(w))
           })
           return out
         })()
-        material.colorNode = (tint as N).mul(shape).mul(fade).mul(hotExposureNode())
-        material.opacityNode = shape.mul(fade).mul(waterHalfWeight(positionWorld, half))
+        material.colorNode = vGlowTint.mul(shape)
+        material.opacityNode = shape.mul(fade)
         material.fog = false
         material.polygonOffset = true; material.polygonOffsetFactor = -2; material.polygonOffsetUnits = -2
         return material

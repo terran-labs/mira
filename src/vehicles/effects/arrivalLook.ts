@@ -25,7 +25,7 @@
  */
 import * as T from 'three/webgpu'
 import type {Terrain} from '../../world/Terrain'
-import {abs,clamp,dot,exp,float,mix,mx_fractal_noise_float,normalView,positionLocal,positionViewDirection,positionWorld,renderGroup,smoothstep,time,uniform,uv,vec3} from 'three/tsl'
+import {Fn,If,abs,clamp,dot,exp,float,mix,mx_fractal_noise_float,normalView,positionLocal,positionViewDirection,positionWorld,renderGroup,smoothstep,time,uniform,uv,vec3,vec4} from 'three/tsl'
 import {hotExposureNode} from '../skins/hotExposure'
 import {vehicleNightAmount} from '../skins/nightReadability'
 import { retire } from '../../core/retire'
@@ -89,38 +89,83 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
   // Facing the viewer straight on, the sight line crosses the whole sphere: thick. At the rim, thin.
   const facing: N = abs(dot(normalView, positionViewDirection))
   const live = float(1).sub(u.release)
+  const live2 = live.mul(live)
+  const day = daylight()
+  const pBase = u.progress.max(0)
+  // Hoist uniform-per-draw exposure, release powers, and day-mix factors to vertex varyings.
+  const vVolA: N = vec4(
+    u.progress.mul(.75).add(.25).mul(live2.mul(live)),
+    pBase.mul(pBase.sqrt()).mul(live),
+    u.release.greaterThan(0).select(live2, 0),
+    day,
+  ).toVarying('vArrVolA')
+  const vVolGain: N = u.strength.mul(hotExposureNode()).toVarying('vArrVolGain')
   // Soft all the way to the rim, so it reads as a cloud and not a ball.
   // A steady fill the noise only shades, so it reads as one cloud rather than separate blots.
   const density = mix(float(.45), float(1), smoothstep(-.5, .5, inflow.mul(.75).add(churn.mul(.35)))).mul(smoothstep(.05, .85, facing))
-  const live2 = live.mul(live)
-  const cloud = density.mul(u.progress.mul(.75).add(.25)).mul(live2.mul(live))
-  const f2 = facing.mul(facing), f4 = f2.mul(f2), pBase = u.progress.max(0)
-  const core = f4.mul(f2).mul(facing).mul(pBase.mul(pBase.sqrt())).mul(live)
-  const sf = float(1).sub(facing).max(0)
-  const shell = sf.mul(sf).mul(sf.sqrt()).mul(u.release.greaterThan(0).select(live2, 0))
+  const cloud = density.mul(vVolA.x)
+  // Skip 7th-power core on outer rim (0.25^7 < 1e-4) and shell pow(2.5) during the gather phase (release == 0).
+  const core: N = Fn(() => {
+    const out = float(0).toVar()
+    If(facing.greaterThan(0.25).and(vVolA.y.greaterThan(0.001)), () => {
+      const f2 = facing.mul(facing), f4 = f2.mul(f2)
+      out.assign(f4.mul(f2).mul(facing).mul(vVolA.y))
+    })
+    return out
+  })()
+  const shell: N = Fn(() => {
+    const out = float(0).toVar()
+    If(vVolA.z.greaterThan(0.001), () => {
+      const sf = float(1).sub(facing).max(0)
+      out.assign(sf.mul(sf).mul(sf.sqrt()).mul(vVolA.z))
+    })
+    return out
+  })()
   // Mostly the accent; the body colour only shades the deeper folds.
   const tint = mix(u.accent, u.body, smoothstep(.1, .7, churn).mul(.45))
-  const day = daylight()
-  m.colorNode = tint.mul(cloud.mul(mix(1.1, .8, day)).add(mix(.35, .3, day))).add(vec3(1, 1, 1).mul(core.mul(mix(1.8, 1.2, day)))).add(u.accent.mul(shell.mul(2.5))).mul(u.strength).mul(hotExposureNode())
-  m.opacityNode = clamp(cloud.mul(mix(1.5, 2.6, day)).add(core.mul(.7)).add(shell.mul(.9)), 0, 1).mul(clamp(u.strength, 0, 1))
+  const d = vVolA.w
+  m.colorNode = tint.mul(cloud.mul(mix(1.1, .8, d)).add(mix(.35, .3, d))).add(vec3(1, 1, 1).mul(core.mul(mix(1.8, 1.2, d)))).add(u.accent.mul(shell.mul(2.5))).mul(vVolGain)
+  m.opacityNode = clamp(cloud.mul(mix(1.5, 2.6, d)).add(core.mul(.7)).add(shell.mul(.9)), 0, 1).mul(clamp(u.strength, 0, 1))
   return m
 }
 
 function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2})
   m.fog = false
-  const r = uv().mul(2).sub(1).length()
+  const p = uv().mul(2).sub(1)
+  const rSq = p.lengthSq()
   const live = float(1).sub(u.release)
   const livePos = live.max(0), liveSqrt = livePos.sqrt()
-  // The pool of light under the cloud.
-  const pool = float(1).sub(r).clamp(0, 1).pow(1.6).mul(u.progress.mul(.8).add(.2)).mul(liveSqrt)
-  // The release ring runs outward; with reduced motion it stays at half radius and only fades.
-  const reach = mix(float(.5), u.release.mul(1.05), u.motion.sub(.25).div(.75).clamp(0, 1))
-  const dr = r.sub(reach).div(.05)
-  const ring = exp(dr.mul(dr).negate()).mul(u.release.greaterThan(0).select(livePos.mul(liveSqrt), 0))
   const day = daylight()
-  m.colorNode = u.accent.mul(pool.mul(mix(1.6, .9, day))).add(mix(u.accent, vec3(1, 1, 1), .35).mul(ring.mul(4))).mul(u.strength).mul(hotExposureNode())
-  m.opacityNode = clamp(pool.mul(mix(.7, 1.2, day)).add(ring), 0, 1).mul(float(1).sub(smoothstep(.95, 1, r))).mul(clamp(u.strength, 0, 1))
+  // Hoist per-draw pool/ring gains, reach, and exposure to vertex varyings.
+  const vGndA: N = vec4(
+    u.progress.mul(.8).add(.2).mul(liveSqrt),
+    u.release.greaterThan(0).select(livePos.mul(liveSqrt), 0),
+    mix(float(.5), u.release.mul(1.05), u.motion.sub(.25).div(.75).clamp(0, 1)),
+    day,
+  ).toVarying('vArrGndA')
+  const vGndGain: N = u.strength.mul(hotExposureNode()).toVarying('vArrGndGain')
+  // Skip sqrt, pow(1.6), and release ring exp() on the 21.5% outer corners (r >= 1) and during gather.
+  const gndOut: N = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    If(rSq.lessThan(1.0), () => {
+      const r = rSq.sqrt()
+      const pool = float(1).sub(r).clamp(0, 1).pow(1.6).mul(vGndA.x)
+      const ring = float(0).toVar()
+      If(vGndA.y.greaterThan(0.001), () => {
+        const dr = r.sub(vGndA.z).div(.05)
+        If(dr.abs().lessThan(4.0), () => {
+          ring.assign(exp(dr.mul(dr).negate()).mul(vGndA.y))
+        })
+      })
+      const d = vGndA.w
+      out.xyz.assign(u.accent.mul(pool.mul(mix(1.6, .9, d))).add(mix(u.accent, vec3(1, 1, 1), .35).mul(ring.mul(4))).mul(vGndGain))
+      out.w.assign(clamp(pool.mul(mix(.7, 1.2, d)).add(ring), 0, 1).mul(float(1).sub(smoothstep(.95, 1, r))).mul(clamp(u.strength, 0, 1)))
+    })
+    return out
+  })()
+  m.colorNode = gndOut.xyz
+  m.opacityNode = gndOut.w
   return m
 }
 
@@ -131,19 +176,33 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const facing: N = abs(dot(normalView, positionViewDirection))
   const liveRel = float(1).sub(u.release)
   const flash = u.release.greaterThan(0).select(liveRel.mul(liveRel).mul(1.6), 0)
-  const level = u.progress.mul(.6).add(.15).add(flash)
-  // Against a pale daytime sky a glow has nothing to show against, so by day and from afar the
-  // beam is a dark accent core edged with a bright rim: contrast either way. Close up, and at
-  // night, it glows (a dark pillar through the vehicle would hide the arrival).
-  const day = daylight().mul(u.far)
+  // Hoist uniform-per-draw level, day factor, and exposure gain to vertex varying.
+  const vBeam: N = vec4(
+    u.progress.mul(.6).add(.15).add(flash),
+    daylight().mul(u.far),
+    u.strength.mul(hotExposureNode()),
+    clamp(u.strength, 0, 1),
+  ).toVarying('vArrBeam')
+  const level = vBeam.x, day = vBeam.y
   const fade = float(1).sub(v).pow(1.2)
   const f2 = facing.mul(facing)
   const lit = mix(f2, facing.pow(.6), day).mul(fade).mul(level)
-  const rim = smoothstep(.15, .45, facing).mul(float(1).sub(smoothstep(.45, .8, facing)))
-  const night = mix(u.accent, vec3(1, 1, 1), f2.mul(f2).mul(f2).mul(.5)).mul(lit.mul(2.5))
-  const daytime = u.accent.mul(.22).mul(smoothstep(.5, .9, facing)).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
-  m.colorNode = mix(night, daytime.mul(fade).mul(level), day).mul(u.strength).mul(hotExposureNode())
-  m.opacityNode = clamp(mix(lit.mul(.8), fade.mul(level).mul(smoothstep(.1, .35, facing)).mul(1.6), day), 0, 1).mul(clamp(u.strength, 0, 1))
+  // Uniform-guard night vs daytime branches so close/night beams skip daytime rim smoothsteps.
+  const beamCol: N = Fn(() => {
+    const out = vec3(0).toVar()
+    If(day.lessThan(0.999), () => {
+      const night = mix(u.accent, vec3(1, 1, 1), f2.mul(f2).mul(f2).mul(.5)).mul(lit.mul(2.5))
+      out.addAssign(night.mul(float(1).sub(day)))
+    })
+    If(day.greaterThan(0.001), () => {
+      const rim = smoothstep(.15, .45, facing).mul(float(1).sub(smoothstep(.45, .8, facing)))
+      const daytime = u.accent.mul(.22).mul(smoothstep(.5, .9, facing)).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
+      out.addAssign(daytime.mul(fade).mul(level).mul(day))
+    })
+    return out.mul(vBeam.z)
+  })()
+  m.colorNode = beamCol
+  m.opacityNode = clamp(mix(lit.mul(.8), fade.mul(level).mul(smoothstep(.1, .35, facing)).mul(1.6), day), 0, 1).mul(vBeam.w)
   return m
 }
 
@@ -155,12 +214,29 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   // cross-fades the whole body instead of sweeping it.
   const sweep = smoothstep(u.front.sub(.06), u.front.add(.06), y)
   const still = float(1).sub(u.progress)
-  const unresolved = mix(still, sweep, u.motion.sub(.25).div(.75).clamp(0, 1)).mul(float(1).sub(u.release))
-  const dy = y.sub(u.front).div(.06)
-  const line = exp(dy.mul(dy).negate()).mul(u.motion.greaterThan(.5).select(1, 0)).mul(float(1).sub(u.release.mul(4)).clamp(0, 1))
-  const rBase = float(1).sub(abs(dot(normalView, positionViewDirection))), relBase = float(1).sub(u.release)
-  const rim = rBase.mul(rBase).mul(relBase.mul(relBase))
-  m.colorNode = u.accent.mul(unresolved.mul(.85).add(rim.mul(.9))).add(vec3(1, 1, 1).mul(line.mul(2))).mul(u.strength).mul(hotExposureNode())
+  const relBase = float(1).sub(u.release)
+  const lineScale = u.motion.greaterThan(.5).select(1, 0).mul(float(1).sub(u.release.mul(4)).clamp(0, 1))
+  const vGhost: N = vec4(
+    u.motion.sub(.25).div(.75).clamp(0, 1),
+    relBase,
+    lineScale,
+    u.strength.mul(hotExposureNode()),
+  ).toVarying('vArrGhost')
+  const unresolved = mix(still, sweep, vGhost.x).mul(vGhost.y)
+  // Guard scan-line Gaussian exp() to +/-0.24 m around u.front (~95% of silhouette skips exp()).
+  const line: N = Fn(() => {
+    const out = float(0).toVar()
+    If(vGhost.z.greaterThan(0.001), () => {
+      const dy = y.sub(u.front).div(.06)
+      If(dy.abs().lessThan(4.0), () => {
+        out.assign(exp(dy.mul(dy).negate()).mul(vGhost.z))
+      })
+    })
+    return out
+  })()
+  const rBase = float(1).sub(abs(dot(normalView, positionViewDirection)))
+  const rim = rBase.mul(rBase).mul(vGhost.y.mul(vGhost.y))
+  m.colorNode = u.accent.mul(unresolved.mul(.85).add(rim.mul(.9))).add(vec3(1, 1, 1).mul(line.mul(2))).mul(vGhost.w)
   m.opacityNode = clamp(unresolved.mul(.88).add(line).add(rim.mul(.5)), 0, 1).mul(clamp(u.strength, 0, 1))
   return m
 }
