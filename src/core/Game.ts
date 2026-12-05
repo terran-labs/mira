@@ -1238,10 +1238,11 @@ export class Game {
       const chain = this.postChain
       const governor = this.quality?.governor
       if (chain?.warmCovered && governor?.auto) {
+        // The first draw binds the scene and camera before the chain can identify either preset.
+        draw(undefined, 'settled')
         const full = this.quality.renderPreset(governor.level, true)
         const shed = this.quality.renderPreset(governor.level, true, true)
         if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
-          draw(undefined, 'settled')
           await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, 'quality') }, shed)
         }
       }
