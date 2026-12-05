@@ -12,7 +12,7 @@ import {
 import { padMoteRadius, padMoteSpeed } from '../../vehicles/effects/materializeParams'
 import type { System } from '../../core/Game'
 import { nearestImage } from '../../../shared/wrap'
-import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { HeightSampler } from './sampler'
@@ -214,6 +214,7 @@ export class MaterializationPad implements System {
     const spot = materializationPointOf(this.sampler)
     const groundY = this.sampler.heightAt(spot.x, spot.z)
     this.pad = { x: spot.x, y: groundY, z: spot.z, heading: spot.heading }
+    this.topAngleInvR = -1
     this.group.rotation.y = spot.heading
     this.place()
   }
@@ -226,6 +227,9 @@ export class MaterializationPad implements System {
   setDrawDistance(metres: number): void {
     this.drawDistance = metres
   }
+
+  private topAngle = 0
+  private topAngleInvR = -1
 
   private place(): void {
     if (!this.camera) {
@@ -242,8 +246,26 @@ export class MaterializationPad implements System {
     }
     const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
     const maxD = this.drawDistance + PAD_OUTER_RADIUS
-    this.group.visible = distSq <= maxD * maxD && !overHorizon(wx, wz, PAD_OUTER_RADIUS + 4, this.pad.y + 6)
-
+    let visible = distSq <= maxD * maxD
+    if (visible) {
+      const hs = horizonState()
+      if (hs.invR > 0) {
+        const top = this.pad.y + 6
+        let maxDist: number
+        if (top > 0) {
+          if (this.topAngleInvR !== hs.invR) {
+            this.topAngleInvR = hs.invR
+            this.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+          }
+          maxDist = (hs.eyeAngleMargin + this.topAngle) * hs.R + PAD_OUTER_RADIUS + 4
+        } else {
+          maxDist = hs.seaHorizonAngle * hs.R + PAD_OUTER_RADIUS + 4
+        }
+        const hdx = wx - hs.x, hdz = wz - hs.z
+        if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
+      }
+    }
+    this.group.visible = visible
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {

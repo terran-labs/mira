@@ -1137,7 +1137,7 @@ type Vec = [number, number, number]
 const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-const unit = (a: Vec): Vec => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l] }
+const unit = (a: Vec): Vec => { const lSq = a[0] * a[0] + a[1] * a[1] + a[2] * a[2]; const inv = lSq > 0 ? 1 / Math.sqrt(lSq) : 1; return [a[0] * inv, a[1] * inv, a[2] * inv] }
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 /**
  * An easing written as a share per frame at thirty frames a second, for a step of dt seconds.
@@ -1466,7 +1466,7 @@ export class Galaxy {
   frameName(): void {
     if (this.chosen >= 0 || this.flight || this.opening !== null || this.returnTo) return
     const to = { ...this.freshPose(), yaw: this.yaw }
-    if (Math.abs(to.pitch - this.pitch) < 1e-3 && Math.abs(to.distance / this.distance - 1) < 1e-3 && Math.hypot(...this.target) < 1e-3) return
+    if (Math.abs(to.pitch - this.pitch) < 1e-3 && Math.abs(to.distance / this.distance - 1) < 1e-3 && this.target[0] * this.target[0] + this.target[1] * this.target[1] + this.target[2] * this.target[2] < 1e-6) return
     this.handled = performance.now(); this.wake = 2
     if (this.reduced?.matches) { this.applyPose(to); this.target = [0, 0, 0]; this.reach = to.distance; this.markRig.pose = null; return }
     this.returnTo = { start: this.present.now, from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to, target: [...this.target], reach: this.reach, framing: true }
@@ -1904,7 +1904,9 @@ export class Galaxy {
     }
     // Close enough that a held-still view can stop drawing; it snaps the last step so the
     // frame left on screen is where the camera was going.
-    this.settled = Math.abs(this.reach - wantDistance) < 0.01 * wantDistance && Math.hypot(...sub(this.target, goal)) < 0.01 * wantDistance
+    const tdx = this.target[0] - goal[0], tdy = this.target[1] - goal[1], tdz = this.target[2] - goal[2]
+    const settleTol = 0.01 * wantDistance
+    this.settled = Math.abs(this.reach - wantDistance) < settleTol && tdx * tdx + tdy * tdy + tdz * tdz < settleTol * settleTol
     if (this.settled && this.holding) { this.target = goal; this.reach = wantDistance }
     if (!this.flight) {
       this.dive = Math.max(0, this.dive - 1.5 * this.step)
@@ -2342,7 +2344,8 @@ export class Galaxy {
     const placement = this.aimLift(liftPlacement(base, lift), markView, lift)
     // Holographic vertical dissolve is a direct function of the live camera's height around the
     // galactic plane (y = 0): solid above +logoPlaneFade, mid-dissolve at 0, invisible below -logoPlaneFade.
-    const wipe = mode >= 4 ? planeWipeAtHeight(view.eye[1], Math.hypot(...view.eye), logoPlaneFade.value) : 1
+    const eyeLen = Math.sqrt(view.eye[0] * view.eye[0] + view.eye[1] * view.eye[1] + view.eye[2] * view.eye[2])
+    const wipe = mode >= 4 ? planeWipeAtHeight(view.eye[1], eyeLen, logoPlaneFade.value) : 1
     this.markFrame = { mode, screen, system, correction }
     const now = this.present.now
     if (this.markStart === null) this.markStart = held ? now - 1e6 : now
