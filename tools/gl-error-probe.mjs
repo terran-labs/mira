@@ -1,4 +1,4 @@
-// Run from a checkout with dependencies: tools/heavy.sh node tools/gl-error-probe.mjs [snapshot] [production|beta] [desktop|phone]
+// Run from a checkout with dependencies: tools/heavy.sh node tools/gl-error-probe.mjs [snapshot] [production|beta] [desktop|phone] [from-lobby]
 //
 // GL errors and shaders built in play, which no other check sees. On WebGL 2 every GL call is
 // followed by getError, through loading, play, a quality change down and back up, four bots
@@ -12,6 +12,7 @@ const dir = process.argv[2] ?? '.'
 const host = process.argv[3] === "beta" ? "beta.localhost" : "127.0.0.1"
 const phone = process.argv[4] === 'phone'
 const graphics = process.argv[4] ? `&gfx=${phone ? 2 : 4}` : ''
+const fromLobby = process.argv[5] === 'from-lobby'
 let failed = false
 const app = await serveStable({ dir, port: 0 })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
@@ -55,7 +56,7 @@ await page.addInitScript(() => {
 const errors = []
 page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
 page.on('pageerror', (e) => errors.push(e.message))
-await page.goto(`http://${host}:${app.server.address().port}/?planet=alpine&seed=4&autoplay=1&vehicle=buggy&daydream=0${graphics}&room=glp2-${label}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+await page.goto(`http://${host}:${app.server.address().port}/?planet=alpine&seed=4${fromLobby ? '' : '&autoplay=1'}&vehicle=buggy&daydream=0${graphics}&room=glp2-${label}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
 await page.waitForFunction(() => window.mira?.game.renderer.backend, null, { timeout: 90000 })
 await page.evaluate(() => {
   const b = window.mira.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
@@ -79,13 +80,17 @@ await page.evaluate(() => {
   b.createNodeBuilder = function (...args) { const node = builder.apply(this, args), build = node.build; node.build = function (...a) { record('graph ' + id(this.object, this.material)); return build.apply(this, a) }; return node }
   b.createRenderPipeline = function (ro, ...args) { record('pipeline ' + id(ro.object, ro.material)); return pipeline.call(this, ro, ...args) }
 })
+if (fromLobby) {
+  await page.waitForFunction(() => window.mira.game.startupFrames >= 3 && !window.mira.game.startupWarm && !window.mira.game.quality.isLoading, null, { timeout: 90000 })
+  await page.evaluate(() => window.mira.shell.play(false, true))
+}
 await page.waitForFunction(() => window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: 90000 })
 const entry = await page.evaluate(() => ({ frame: window.mira.game.frames, t: Math.round(performance.now()) }))
 const preparation = await page.evaluate(() => {
   const report = window.mira.shell.performanceSource.diagnosticReport()
   return { ms: Math.round(window.miraStartup.entryPrecompileMs), timedOut: report.includes('Entry warm-up timed out'), incomplete: window.mira.game.incompleteEntryLevel !== undefined }
 })
-console.log(`${label}: covered entry ${JSON.stringify(preparation)}`)
+console.log(`${label}: covered entry ${JSON.stringify({ route: fromLobby ? 'lobby' : 'autoplay', ...preparation })}`)
 const actualBackend = await page.evaluate(() => window.mira.game.renderer.backend.device ? 'webgpu' : 'webgl')
 if (actualBackend !== backend) throw new Error(`Expected ${backend}, got ${actualBackend}`)
 await page.evaluate(() => { window.__phase = 'entry dwell' })
