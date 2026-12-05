@@ -145,9 +145,10 @@ export function cloudVolume(
 
   const sampleDensity = Fn(([point, coarse]: N[]) => {
     const radial = point.sub(centre)
-    const distance = radial.length().max(1e-4)
+    const distance = float(0).toVar()
     const altitude = float(point.y).toVar()
     If(invR.greaterThan(0), () => {
+      distance.assign(radial.length().max(1e-4))
       altitude.assign(distance.sub(radius))
     })
     const h = altitude.sub(base).mul(invThickness)
@@ -183,10 +184,10 @@ export function cloudVolume(
     return result
   })
 
-  const sphereHits = Fn(([origin, direction, r]: N[]) => {
-    const relative = origin.sub(centre)
-    const b = dot(relative, direction)
-    const disc = b.mul(b).sub(dot(relative, relative).sub(r.mul(r)))
+  // Since centre = (camPos.x, -radius, camPos.z), origin - centre = (0, origin.y + radius, 0),
+  // so b = (origin.y + radius) * direction.y and relSq = (origin.y + radius)^2 are shared across all shells.
+  const sphereHitsFrom = Fn(([b, relSq, r]: N[]) => {
+    const disc = b.mul(b).sub(relSq.sub(r.mul(r)))
     const hits = vec2(1, -1).toVar()
     If(disc.greaterThanEqual(0), () => {
       const root = sqrt(max(disc, 0))
@@ -200,19 +201,23 @@ export function cloudVolume(
     If(cover.greaterThan(0.001).and(density.greaterThan(0.001)), () => {
       const p = uv()
       const view = getViewPosition(p, depth.sample(p).r, camera.projInv)
-      const direction = camera.camWorld.mul(vec4(view.normalize(), 0)).xyz.normalize()
+      const viewLen = view.length()
+      const direction = camera.camWorld.mul(vec4(view.div(viewLen.max(1e-5)), 0)).xyz.normalize()
       const origin = camera.camPos
-      const stop = min(view.length(), 10000)
+      const stop = min(viewLen, 10000)
       const start = float(0).toVar(), end = float(0).toVar()
       If(invR.greaterThan(0), () => {
-        const outer = sphereHits(origin, direction, radius.add(base).add(thickness))
+        const relY = origin.y.add(radius)
+        const relSq = relY.mul(relY)
+        const b = relY.mul(direction.y)
+        const outer = sphereHitsFrom(b, relSq, radius.add(base).add(thickness))
         start.assign(max(0, outer.x)); end.assign(min(stop, outer.y))
         // Starting below the layer: skip the empty distance to its inner boundary.
-        If(origin.sub(centre).length().lessThan(radius.add(base)), () => {
-          start.assign(max(start, sphereHits(origin, direction, radius.add(base)).y))
+        If(origin.y.lessThan(base), () => {
+          start.assign(max(start, sphereHitsFrom(b, relSq, radius.add(base)).y))
         })
         // Clouds on the far side must not shine through the opaque planet body.
-        const planet = sphereHits(origin, direction, radius)
+        const planet = sphereHitsFrom(b, relSq, radius)
         If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { end.assign(min(end, planet.x)) })
       }).Else(() => {
         If(abs(direction.y).greaterThan(1e-5), () => {
@@ -228,12 +233,24 @@ export function cloudVolume(
         const step = end.sub(start).div(marchSteps)
         // Static spatial jitter avoids moving grain while temporal history is unavailable.
         const jitter = interleavedGradientNoise(screenCoordinate)
-        const phase = float(0.6975).div(float(1.3025).sub(dot(direction, towardLight).mul(1.1)).max(0.05).pow(1.5)).min(8)
+        const gDen = float(1.3025).sub(dot(direction, towardLight).mul(1.1)).max(0.05)
+        const phase = float(0.6975).div(gDen.mul(gDen.sqrt())).min(8)
         const air = source.clouds.haze
-        const hazeColour = air ? hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount) : ambient
-        const column = air ? skyHazeDepth(direction, air).mul(air.strength) : float(0)
         const band = float(1).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
+        const hasHaze = band.greaterThan(0.001)
+        // Skip horizon haze colour, optical depth, and per-step exp() across the upper sky dome.
+        const hazeColour = vec3(ambient).toVar()
+        const column = float(0).toVar()
+        if (air) {
+          If(hasHaze, () => {
+            hazeColour.assign(hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount))
+            column.assign(skyHazeDepth(direction, air).mul(air.strength))
+          })
+        }
         const lightStep = thickness.mul(0.25)
+        const lightVec = towardLight.mul(lightStep)
+        const negLightK = lightStep.mul(-0.025)
+        const negStepK = step.mul(-0.025)
         const nightBlend = night.min(1.5)
         const ambWeight = mix(float(0.08), float(0.75), nightBlend)
         const phaseWeight = mix(float(0.04), float(0.11), nightBlend)
@@ -247,13 +264,20 @@ export function cloudVolume(
           const point = origin.add(direction.mul(distance))
           const rho = sampleDensity(point, float(0))
           If(rho.greaterThan(0.001), () => {
-            const opticalDepth = float(0).toVar()
-            for (let j = 0; j < 3; j++) opticalDepth.addAssign(sampleDensity(point.add(towardLight.mul(lightStep.mul(j + 0.5))), float(1)).mul(lightStep))
-            const lit = exp(opticalDepth.mul(-0.025))
+            const opticalDepth = sampleDensity(point.add(lightVec.mul(0.5)), float(1))
+              .add(sampleDensity(point.add(lightVec.mul(1.5)), float(1)))
+              .add(sampleDensity(point.add(lightVec.mul(2.5)), float(1)))
+            const lit = exp(opticalDepth.mul(negLightK))
             const illumination = ambTerm.add(sunlight.mul(lit).mul(directScale))
-            const alpha = float(1).sub(exp(rho.mul(step).mul(-0.025)))
-            const haze = skyHazeAmount(column, distance.mul(invEnd)).mul(band)
-            radiance.addAssign(mix(illumination, hazeColour, haze).mul(alpha).mul(transmission))
+            const alpha = float(1).sub(exp(rho.mul(negStepK)))
+            const shaded = illumination.toVar()
+            if (air) {
+              If(hasHaze, () => {
+                const haze = skyHazeAmount(column, distance.mul(invEnd)).mul(band)
+                shaded.assign(mix(illumination, hazeColour, haze))
+              })
+            }
+            radiance.addAssign(shaded.mul(alpha).mul(transmission))
             transmission.mulAssign(float(1).sub(alpha))
           })
         })

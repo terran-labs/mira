@@ -158,7 +158,8 @@ export class LavaAmbient implements System {
     // Embers leave fast and slow as they cool; sparks are thrown and fall back.
     const emberRise = float(1).sub(float(1).sub(age).pow(1.6)).mul(float(3.5).add(seed.z.mul(8))).mul(this.tall)
     const throwUp = seed.z.mul(2.6).add(1.6)
-    const sparkY = age.mul(life).mul(throwUp).sub(age.mul(life).pow(2).mul(4.9)).max(0)
+    const sparkT = age.mul(life)
+    const sparkY = sparkT.mul(throwUp).sub(sparkT.mul(sparkT).mul(4.9)).max(0)
     const rise = select(isFlame, float(0), select(isEmber, emberRise, select(isSpark, sparkY, age.mul(3.5))))
     const sideways = select(isFlame, vec2(0, 0), select(isEmber, curl.add(drift), select(isSpark, own.sub(0.5).mul(age.mul(2.6)), drift)))
 
