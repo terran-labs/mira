@@ -316,6 +316,8 @@ interface Chunk {
   cx: number
   cz: number
   radius: number
+  effNearSq: number
+  effFarSq: number
 }
 
 export function createTerrainMeshes(data: TerrainData, material: THREE.Material): TerrainMeshes {
@@ -381,6 +383,8 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         cx: -data.size / 2 + (cx + 0.5) * cells * data.cell,
         cz: -data.size / 2 + (cz + 0.5) * cells * data.cell,
         radius: Math.SQRT1_2 * cells * data.cell,
+        effNearSq: LOD_NEAR * LOD_NEAR,
+        effFarSq: LOD_FAR * LOD_FAR,
       }
       chunk.levels = STRIDES.map((_, level) => {
         const g = level === 0 ? base : new THREE.BufferGeometry()
@@ -406,12 +410,46 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
 
   let refErr1 = MIN_REF_ERR1
   let refErr2 = MIN_REF_ERR2
+  let lodNear = LOD_NEAR
+  let lodFar = LOD_FAR
+  let lastLodW = NaN
+  let lastLodNear = NaN
+  let lastLodFar = NaN
+  let thresholdsDirty = true
+  const syncLodThresholds = (w: number) => {
+    if (!thresholdsDirty && w === lastLodW && lodNear === lastLodNear && lodFar === lastLodFar) return
+    thresholdsDirty = false
+    lastLodW = w; lastLodNear = lodNear; lastLodFar = lodFar
+    const nearFloor = Math.min(lodNear, 48)
+    for (let i = 0; i < chunks.length; i++) {
+      const ch = chunks[i]
+      let effNear = lodNear
+      let effFar = lodFar
+      if (w > 0) {
+        const rawNearMul = Math.min(1.75, Math.max(ch.hasRoad ? 0.9 : 0.45, ch.err1 / refErr1))
+        const rawFarMul = Math.min(1.45, Math.max(ch.hasRoad ? 0.85 : 0.48, ch.err2 / refErr2))
+        const targetNear = Math.max(nearFloor, lodNear * rawNearMul)
+        const targetFar = Math.max(targetNear, lodFar * rawFarMul)
+        if (w <= 1) {
+          effNear = lodNear + (targetNear - lodNear) * w
+          effFar = Math.max(effNear, lodFar + (targetFar - lodFar) * w)
+        } else {
+          const extra = w - 1
+          effNear = Math.min(lodNear * 2.4, targetNear * (1 + extra * 0.4))
+          effFar = Math.max(effNear, Math.min(lodFar * 2.0, targetFar * (1 + extra * 0.35)))
+        }
+      }
+      ch.effNearSq = effNear * effNear
+      ch.effFarSq = effFar * effFar
+    }
+  }
   const updateErrorRefs = () => {
     const e1 = chunks.map((ch) => ch.err1).sort((a, b) => a - b)
     const e2 = chunks.map((ch) => ch.err2).sort((a, b) => a - b)
     const p = Math.min(chunks.length - 1, Math.floor(chunks.length * 0.6))
     refErr1 = Math.max(MIN_REF_ERR1, e1[p] ?? 0)
     refErr2 = Math.max(MIN_REF_ERR2, e2[p] ?? 0)
+    thresholdsDirty = true
   }
   updateErrorRefs()
   markStaticCurveTree(group)
@@ -431,8 +469,6 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
     }
     ch.box.copy(ch.base.boundingBox!).translate(wrapShift.set(ox, 0, oz))
   }
-  let lodNear = LOD_NEAR
-  let lodFar = LOD_FAR
   const setLevel = (ch: Chunk, level: number) => {
     if (ch.level === level) return
     ch.levels[ch.level].visible = false
@@ -509,7 +545,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         for (const ch of chunks) applyDetail(ch)
       }
       const w = Math.max(0, Math.min(2, Number(terrainLodError.value)))
-      const nearFloor = Math.min(lodNear, 48)
+      syncLodThresholds(w)
       const camX = camera.x, camY = camera.y, camZ = camera.z
       for (let i = 0; i < chunks.length; i++) {
         const ch = chunks[i]
@@ -519,23 +555,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         const dy = camY < b.min.y ? b.min.y - camY : camY > b.max.y ? camY - b.max.y : 0
         const dz = camZ < b.min.z ? b.min.z - camZ : camZ > b.max.z ? camZ - b.max.z : 0
         const d2 = dx * dx + dy * dy + dz * dz
-        let effNear = lodNear
-        let effFar = lodFar
-        if (w > 0) {
-          const rawNearMul = Math.min(1.75, Math.max(ch.hasRoad ? 0.9 : 0.45, ch.err1 / refErr1))
-          const rawFarMul = Math.min(1.45, Math.max(ch.hasRoad ? 0.85 : 0.48, ch.err2 / refErr2))
-          const targetNear = Math.max(nearFloor, lodNear * rawNearMul)
-          const targetFar = Math.max(targetNear, lodFar * rawFarMul)
-          if (w <= 1) {
-            effNear = lodNear + (targetNear - lodNear) * w
-            effFar = Math.max(effNear, lodFar + (targetFar - lodFar) * w)
-          } else {
-            const extra = w - 1
-            effNear = Math.min(lodNear * 2.4, targetNear * (1 + extra * 0.4))
-            effFar = Math.max(effNear, Math.min(lodFar * 2.0, targetFar * (1 + extra * 0.35)))
-          }
-        }
-        setLevel(ch, d2 < effNear * effNear ? 0 : d2 < effFar * effFar ? 1 : 2)
+        setLevel(ch, d2 < ch.effNearSq ? 0 : d2 < ch.effFarSq ? 1 : 2)
         // On a round world, most chunks are behind the planet: do not draw those.
         ch.levels[ch.level].visible = !overHorizon(ch.cx + ch.ox, ch.cz + ch.oz, ch.radius, b.max.y)
       }

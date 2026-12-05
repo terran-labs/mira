@@ -122,10 +122,19 @@ export class GearRack implements System {
     params.onChange(() => this.notifyIfChanged())
   }
 
+  private listMask = -1
+  private cachedList: GearId[] = ['beam']
+
   /** Gear the host allows, in rack order. Never empty: the tag beam stands in. */
   list(): GearId[] {
-    const on = ORDER.filter((g) => ALLOWED[g].value)
-    return on.length ? on : ['beam']
+    let mask = 0
+    for (let i = 0; i < ORDER.length; i++) if (ALLOWED[ORDER[i]].value) mask |= 1 << i
+    if (mask === this.listMask) return this.cachedList
+    this.listMask = mask
+    const on: GearId[] = []
+    for (let i = 0; i < ORDER.length; i++) if (mask & (1 << i)) on.push(ORDER[i])
+    this.cachedList = on.length ? on : ['beam']
+    return this.cachedList
   }
 
   /** The chosen gear if allowed, else the first allowed. Same as `list()` gives, without allocating. */
