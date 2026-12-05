@@ -50,9 +50,10 @@ export class CameraDirector {
   update(dt: number, vehicle: THREE.Vector3, velocity: { x: number; y: number; z: number }, terrain: DirectorTerrain, position: THREE.Vector3, target: THREE.Vector3): boolean {
     if (!this.active) return false
     this.shotTime += dt
-    const speed = Math.hypot(velocity.x, velocity.z)
+    const speedSq = velocity.x * velocity.x + velocity.z * velocity.z
+    const speed = Math.sqrt(speedSq)
     // Keep the last real heading while stopped, so shots do not swing about at rest.
-    if (speed > 1) this.heading.set(velocity.x / speed, 0, velocity.z / speed)
+    if (speed > 1) { const invSpeed = 1 / speed; this.heading.set(velocity.x * invSpeed, 0, velocity.z * invSpeed) }
     const h = this.heading, px = -h.z * this.side, pz = h.x * this.side
     if (this.shotTime >= SEQUENCE[this.index][1]) this.next()
     // A fly-by needs something flying by.

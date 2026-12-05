@@ -425,6 +425,7 @@ export class Hovercraft extends Vehicle {
     const revEngage=rev>0?rev*THREE.MathUtils.clamp((1.5-along)/1.5,0,1):0
     // The pads: each pushes off the surface under it, at its own position.
     let total=0,grounded=0
+    let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
     const avgNormal=this.avgNormal.set(0,0,0)
     const com=b.worldCom()
     for(let i=0;i<this.pads.length&&i<4;i++){
@@ -454,7 +455,13 @@ export class Hovercraft extends Vehicle {
       const force=Math.max(surfaceForce,approach)*tiltScale
       forces[i]=force;total+=force
       // Repulsion acts between the pad and the surface under it: along that surface's normal.
-      if(force>0){grounded++;avgNormal.addScaledVector(n,force);b.addForceAtPoint(this.f.copy(n).multiplyScalar(force),at,true)}
+      if(force>0){
+        grounded++
+        avgNormal.addScaledVector(n,force)
+        const pfx=n.x*force,pfy=n.y*force,pfz=n.z*force
+        sumFx+=pfx;sumFy+=pfy;sumFz+=pfz
+        sumTx+=ry*pfz-rz*pfy;sumTy+=rz*pfx-rx*pfz;sumTz+=rx*pfy-ry*pfx
+      }
     }
     this.wheelsGrounded=grounded
     if(total>0)avgNormal.normalize()
@@ -478,7 +485,7 @@ export class Hovercraft extends Vehicle {
       const err=targetBack-backSpeed
       const maxRev=hoverReverseThrust.value*scale
       const revForce=THREE.MathUtils.clamp(err*mass*2.5,-maxRev*.5,maxRev)*revEngage*cushion
-      b.addForce(this.f.copy(backDir).multiplyScalar(revForce),true)
+      sumFx+=backDir.x*revForce;sumFy+=backDir.y*revForce;sumFz+=backDir.z*revForce
       this.lastRevEngage=revEngage*cushion
     }else{
       this.lastRevEngage=0
@@ -535,7 +542,8 @@ export class Hovercraft extends Vehicle {
     if(total>0&&hoverGrip.value>0){
       const grip=THREE.MathUtils.clamp(-slip*mass*hoverGrip.value,-hoverGripLimit.value*total,hoverGripLimit.value*total)
       const brakeSteer=this.input.brakes?THREE.MathUtils.smoothstep(Math.abs(this.input.x),.05,1):0
-      b.addForce(this.f.copy(right).multiplyScalar(grip*THREE.MathUtils.lerp(1,hoverBrakeGripScale.value,brakeSteer)),true)
+      const gScale=grip*THREE.MathUtils.lerp(1,hoverBrakeGripScale.value,brakeSteer)
+      sumFx+=right.x*gScale;sumFy+=right.y*gScale;sumFz+=right.z*gScale
     }
     // Air drag, quadratic, at the centre of pressure: on the hull's axis through the centre of
     // mass and behind it by the fin arm, so it turns the nose into the airflow like a dart's fins
@@ -547,26 +555,42 @@ export class Hovercraft extends Vehicle {
       ? THREE.MathUtils.smoothstep(alt, 3, 6) * (1 - Math.min(1, levelEngage))
       : 0
     const finArm=(1-.9*freeAir)*hoverFinArm.value*Math.max(0,1-Math.min(1,levelEngage))
-    if(speed>0)b.addForceAtPoint(this.f.copy(v).multiplyScalar(-hoverDragCoefficient()*scale*speed),this.point.set(0,hoverComHeight.value,finArm).applyQuaternion(q).add(pos),true)
+    if(speed>0){
+      const dk=-hoverDragCoefficient()*scale*speed
+      const dfx=v.x*dk,dfy=v.y*dk,dfz=v.z*dk
+      const dp=this.point.set(0,hoverComHeight.value,finArm).applyQuaternion(q).add(pos)
+      const drx=dp.x-com.x,dry=dp.y-com.y,drz=dp.z-com.z
+      sumFx+=dfx;sumFy+=dfy;sumFz+=dfz
+      sumTx+=dry*dfz-drz*dfy;sumTy+=drz*dfx-drx*dfz;sumTz+=drx*dfy-dry*dfx
+    }
     // Gentle horizontal eddy/skirt drag when coasting off-throttle with active pad cushion.
     const throttle=THREE.MathUtils.clamp(this.input.y,0,1),hs=Math.sqrt(v.x*v.x+v.z*v.z)
     const drive=Math.max(throttle,revEngage)
     const decel=total>0&&drive<1?hoverCoastDecel(hs,scale)*(1-drive):0
-    if(decel>0&&hs>1e-4){const k=-mass*decel/hs;b.addForce(this.f.set(v.x*k,0,v.z*k),true)}
+    if(decel>0&&hs>1e-4){const k=-mass*decel/hs;sumFx+=v.x*k;sumFz+=v.z*k}
     // The rear duct: thrust along the hull, or braking at the duct (trimmed down to CoM when airborne).
     const padDenom=Math.max(1,2*padWeight*.45)
     const frontSupport=THREE.MathUtils.clamp((forces[0]+forces[1])/padDenom,0,1)
     const rearSupport=THREE.MathUtils.clamp((forces[2]+forces[3])/padDenom,0,1)
+    let ductForce=0,ductSupport=0
     if(this.input.brakes){
-      const duct=this.point.set(0,THREE.MathUtils.lerp(hoverComHeight.value,this.duct.y,rearSupport),this.duct.z).applyQuaternion(q).add(pos)
-      b.addForceAtPoint(this.f.copy(forward).multiplyScalar(-hoverBrakeForce.value*scale*THREE.MathUtils.clamp(along/2,-1,1)),duct,true)
+      ductSupport=rearSupport
+      ductForce=-hoverBrakeForce.value*scale*THREE.MathUtils.clamp(along/2,-1,1)
     }else if(this.input.y<0&&along>.2){
-      const duct=this.point.set(0,THREE.MathUtils.lerp(hoverComHeight.value,this.duct.y,rearSupport),this.duct.z).applyQuaternion(q).add(pos)
-      b.addForceAtPoint(this.f.copy(forward).multiplyScalar(-hoverBrakeForce.value*scale*rev*THREE.MathUtils.clamp(along/2,0,1)),duct,true)
+      ductSupport=rearSupport
+      ductForce=-hoverBrakeForce.value*scale*rev*THREE.MathUtils.clamp(along/2,0,1)
     }else if(this.input.y>0){
-      const duct=this.point.set(0,THREE.MathUtils.lerp(hoverComHeight.value,this.duct.y,frontSupport),this.duct.z).applyQuaternion(q).add(pos)
-      b.addForceAtPoint(this.f.copy(forward).multiplyScalar(hoverThrust.value*scale*Math.min(1,this.input.y)),duct,true)
+      ductSupport=frontSupport
+      ductForce=hoverThrust.value*scale*Math.min(1,this.input.y)
     }
+    if(ductForce!==0){
+      const duct=this.point.set(0,THREE.MathUtils.lerp(hoverComHeight.value,this.duct.y,ductSupport),this.duct.z).applyQuaternion(q).add(pos)
+      const tfx=forward.x*ductForce,tfy=forward.y*ductForce,tfz=forward.z*ductForce
+      const trx=duct.x-com.x,try_=duct.y-com.y,trz=duct.z-com.z
+      sumFx+=tfx;sumFy+=tfy;sumFz+=tfz
+      sumTx+=try_*tfz-trz*tfy;sumTy+=trz*tfx-trx*tfz;sumTz+=trx*tfy-try_*tfx
+    }
+    if(sumFx!==0||sumFy!==0||sumFz!==0)b.addForce(this.f.set(sumFx,sumFy,sumFz),true)
     // Rudders in the duct's stream turn the hull about its own up axis toward the asked yaw rate.
     const I=this.inertia
     const boost=this.input.brakes && this.input.x!==0?hoverBrakeTurnBoost.value:1
@@ -602,6 +626,7 @@ export class Hovercraft extends Vehicle {
     }else{
       this.landingFlare=Math.max(0,this.landingFlare-dt*4)
     }
+    torque.x+=sumTx;torque.y+=sumTy;torque.z+=sumTz
     b.addTorque(torque,true)
   }
 
