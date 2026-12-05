@@ -711,34 +711,37 @@ export class Shell implements System {
     // The column's width and its grab handle (sidebarWidth.ts). Mounted before the shell's own
     // keydown listener, so the handle's arrow keys resize instead of driving.
     mountSidebarResize({ shell: this.element, rail: this.inspector.element, signal })
-    // Phones: Close panels, at the foot of the panels under the thumb, back to driving. A tap in
-    // the empty space below the last card does the same, but only 12 px or more below it, so a
-    // near miss on a header never throws the player back into the drive.
+    // Phones: Close panels, at the foot of the panels under the thumb, back to driving.
     // No glass: a label and chevrons with the HUD's own drop shadow (the owner, 26 November 2026).
     const closeAll = document.createElement('button'); closeAll.type = 'button'; closeAll.className = 'panels-close'
     closeAll.innerHTML = '<span aria-hidden="true" class="nav-chevrons">»</span><span>Close panels</span>'
     this.inspector.element.append(closeAll)
     closeAll.addEventListener('click', () => this.returnToDriving(), { signal })
-    cards.addEventListener('click', event => {
-      if (event.target !== cards || !this.touch.available || !this.mqPhone.matches || this.inspector.element.classList.contains('is-single')) return
-      const shown = [...cards.children].filter(card => card instanceof HTMLElement && !card.hidden)
-      const last = shown.at(-1)?.getBoundingClientRect().bottom ?? cards.getBoundingClientRect().top
-      if ((event as MouseEvent).clientY >= last + 12) this.returnToDriving()
-    }, { signal })
     // Phones: a tap on the open game beside the panels closes them (the owner, 26 November 2026:
     // "tapping anywhere left of the panels ... should, of course, close the panels"), and does
     // nothing else: the touch never reaches the game, so no shot and no steer. Only a tap: a
     // drag, or a touch that started inside the panels, closes nothing.
     let outside: { id: number; x: number; y: number; at: number } | null = null
     const panelsUp = () => this.touch.available && this.mqPhone.matches && this.playing && this.inspector.open
-    const beside = (target: EventTarget | null) => target instanceof Element && !target.closest('.world-inspector, .wi-tooltip, #player-panel, dialog, .exit-confirm, .chat-menu, .lobby-sheet, .bottom-stack, .pause-veil, .in-play-about, .report-sheet, .join-card')
+    const beside = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Element)) return false
+      // The inspector extends below Close panels. Its bare layout boxes are backdrop.
+      if (target === this.inspector.element || target === command || target === foot) return true
+      if (target === cards) {
+        // Only the scroller's empty content area. A native scrollbar owns its gutter.
+        const left = cards.getBoundingClientRect().left + cards.clientLeft
+        return event.clientX >= left && event.clientX < left + cards.clientWidth
+      }
+      return !target.closest('.world-inspector, .wi-tooltip, #player-panel, dialog, [aria-modal="true"], .exit-confirm, .chat-menu, .lobby-sheet, .bottom-stack, .pause-veil, .in-play-about, .report-sheet, .join-card')
+    }
     const swallow = (event: Event) => { event.stopImmediatePropagation(); if (event.cancelable) event.preventDefault() }
     window.addEventListener('pointerdown', event => {
-      outside = panelsUp() && beside(event.target) ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() } : null
+      outside = panelsUp() && beside(event) ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() } : null
       if (outside) swallow(event)
     }, { capture: true, signal })
     for (const type of ['pointermove', 'touchstart', 'touchmove', 'touchend', 'mousedown', 'mouseup', 'click'] as const) {
-      window.addEventListener(type, event => { if (outside || (panelsUp() && beside(event.target))) swallow(event) }, { capture: true, passive: false, signal })
+      window.addEventListener(type, event => { if (outside) swallow(event) }, { capture: true, passive: false, signal })
     }
     window.addEventListener('pointerup', event => {
       const tap = outside; if (!tap || tap.id !== event.pointerId) return
