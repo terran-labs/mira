@@ -1960,7 +1960,7 @@ export class SeabedLife implements System {
         sway: carried.x,
         plant: carried.y,
         flare: carried.z,
-      }).mul(kelpGlowU)
+      })
       if (fades) {
         // A plant changing form (`sortDetail`) is in both of its meshes at once. `floraSpin.w`
         // says how much of each is drawn: 0 all of it; a positive share hides that much of
@@ -1994,18 +1994,18 @@ export class SeabedLife implements System {
     // Kelp: a midrib with nodes, and float pods that glint as the fronds swing.
     this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
-      ribs: 1, nodes: 5,
-    }).mul(0.7), true, true)
+      ribs: 1, nodes: 5, scale: kelpGlowU.mul(0.7),
+    }), true, true)
     // Seaweed: a midrib up each whip and lace blade, spore nodules on the whips.
     this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
-      ribs: 1, nodes: 4,
-    }).mul(0.7))
+      ribs: 1, nodes: 4, scale: kelpGlowU.mul(0.7),
+    }))
     // Plumes: the pearls answer the pulse that climbs the stalk, one after another.
     this.lanternMat = createFloraMaterial(1.42, 0.19, 2.8, 0.42, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
-      ribs: 1, nodes: 6, chorus: 1,
-    }).mul(0.7))
+      ribs: 1, nodes: 6, chorus: 1, scale: kelpGlowU.mul(0.7),
+    }))
 
     // Fish. A school swims a loop that is its own shape: every fish follows it at the school's
     // pace, surging and easing a little in its own time, and faces exactly where it is going
@@ -2067,8 +2067,8 @@ export class SeabedLife implements System {
     // Its place in the school and how stirred its water is, in one varying.
     const fishBio = vec2(fOrbit.z, wakeStir(vec3(swimX, swimY, swimZ))).toVarying('vFishBio')
     fishMat.emissiveNode = shoalGlow({
-      color: vec3(fTint.x, fTint.y, fTint.z), tailward: fSurf.y, height: fSurf.z, fin: fSurf.w, turn: fishBio.x, flare: fishBio.y,
-    }).mul(kelpGlowU)
+      color: vec3(fTint.x, fTint.y, fTint.z), tailward: fSurf.y, height: fSurf.z, fin: fSurf.w, turn: fishBio.x, flare: fishBio.y, scale: kelpGlowU,
+    })
     applyCurve(fishMat)
     this.fishMat = fishMat
 

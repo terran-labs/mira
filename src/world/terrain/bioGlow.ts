@@ -346,9 +346,13 @@ export function polypGlow(o: PolypInputs): N {
         const h = hash3(cell), h2 = fract(h.mul(61.7)), h3 = fract(h.mul(113.3))
         const d = length(fract(o.cells).sub(0.5).sub(vec3(h, h2, h3).sub(0.5).mul(0.6)))
         // Three cells in ten are bare, and none sits on the lattice.
-        polyp.assign(fall(0.09, 0.24, d).mul(smoothstep(0.26, 0.3, fract(h.mul(29.3)))))
-        const open = unit(sin(time.mul(h2.mul(0.5).add(0.35)).add(h.add(o.colony).mul(TAU))))
-        polypLight.assign(polyp.mul(still(open.mul(open), 0.5).mul(mood.mul(0.6).add(0.4)).mul(1.9).add(0.35)))
+        const polypVal = fall(0.09, 0.24, d).mul(smoothstep(0.26, 0.3, fract(h.mul(29.3)))).toVar()
+        polyp.assign(polypVal)
+        // Skip per-polyp pulse sin() on the ~70% of coral surface between polyps.
+        If(polypVal.greaterThan(0.001), () => {
+          const open = unit(sin(time.mul(h2.mul(0.5).add(0.35)).add(h.add(o.colony).mul(TAU))))
+          polypLight.assign(polypVal.mul(still(open.mul(open), 0.5).mul(mood.mul(0.6).add(0.4)).mul(1.9).add(0.35)))
+        })
       })
       // The colony's own swell: at the root first, the tips a couple of seconds on, limb after limb.
       const rise = bioSwell(o.colony, o.along.mul(2.4).add(o.organ.mul(5)))
@@ -469,6 +473,8 @@ export interface VeinInputs {
   /** 0..1: how much the droplets answer the pulse climbing the vein (a plume's pearls do). */
   chorus?: number
   flare?: N
+  /** Optional uniform scale multiplier; when <= 0.001 the whole glow shader early-outs. */
+  scale?: N
 }
 
 /**
@@ -481,7 +487,7 @@ export function veinGlow(o: VeinInputs): N {
   const active: N = o.flare ? o.mask.add(o.flare) : o.mask
   return Fn(() => {
     const out = vec3(0).toVar()
-    const act = active.toVar()
+    const act = (o.scale ? active.mul(o.scale) : active).toVar()
     If(act.greaterThan(0.001), () => {
       const drop = smoothstep(1.3, 1.5, o.across).toVar()
       // The plant's own numbers: one for its tempo, one for its swell.
@@ -497,9 +503,13 @@ export function veinGlow(o: VeinInputs): N {
       const line = float(0).toVar()
       const vein = float(0).toVar()
       If(drop.lessThan(0.999), () => {
-        line.assign(smoothstep(0.93, 0.995, unit(cos(o.across.mul(Math.PI * (o.ribs ?? 1))))))
-        const bead = smoothstep(0.8, 0.97, unit(sin(o.u.mul(TAU * (o.nodes ?? 5)).add(o.phase))))
-        vein.assign(line.mul(bead.mul(calm.mul(0.45).add(0.25)).mul(level).add(sap.mul(1.3)).add(level.mul(0.1))).mul(o.mask.mul(2.2)))
+        const lineVal = smoothstep(0.93, 0.995, unit(cos(o.across.mul(Math.PI * (o.ribs ?? 1))))).toVar()
+        line.assign(lineVal)
+        // Midrib covers ~10% of blade width: skip bead sin() on the ~90% of blade pixels outside it.
+        If(lineVal.greaterThan(0.001), () => {
+          const bead = smoothstep(0.8, 0.97, unit(sin(o.u.mul(TAU * (o.nodes ?? 5)).add(o.phase))))
+          vein.assign(lineVal.mul(bead.mul(calm.mul(0.45).add(0.25)).mul(level).add(sap.mul(1.3)).add(level.mul(0.1))).mul(o.mask.mul(2.2)))
+        })
       })
       const point = o.across.sub(1.6).mul(2.5).clamp(0, 1)
       const dropLight = float(0).toVar()
@@ -508,15 +518,16 @@ export function veinGlow(o: VeinInputs): N {
         dropLight.assign(o.mask.mul(calm.mul(0.25).add(0.2).add(still(glint.mul(glint), 0.3).mul(0.4)).mul(level).add(sap.mul(0.9 * (o.chorus ?? 0)))).mul(point.mul(point).mul(0.7).add(0.3)))
       })
       const own = swellTint(o.color, rise).mul(mix(vein, dropLight, drop))
+      const mult = o.scale ? nightBloomNode.mul(o.scale) : nightBloomNode
       if (!o.flare) {
-        out.assign(own.mul(nightBloomNode))
+        out.assign(own.mul(mult))
       } else {
         const woken = vec3(0).toVar()
         const flare = o.flare.toVar()
         If(flare.greaterThan(0.001), () => {
           woken.assign(stirredColor(o.color).mul(stirred(flare, o.u, own1)).mul(mix(line.mul(0.9).add(0.05), point.mul(0.5).add(0.25), drop)).mul(o.mask.mul(1.5).add(0.12)))
         })
-        out.assign(own.add(woken).mul(nightBloomNode))
+        out.assign(own.add(woken).mul(mult))
       }
     })
     return out
@@ -539,6 +550,8 @@ export interface ShoalInputs {
   turn: N
   /** 0..1.25 a vehicle is near. */
   flare?: N
+  /** Optional uniform scale multiplier; when <= 0.001 the whole glow shader early-outs. */
+  scale?: N
 }
 
 /**
@@ -552,7 +565,7 @@ export function shoalGlow(o: ShoalInputs): N {
   const active: N = o.flare ? nightVisNode.add(o.flare) : nightVisNode
   return Fn(() => {
     const out = vec3(0).toVar()
-    const act = active.toVar()
+    const act = (o.scale ? active.mul(o.scale) : active).toVar()
     If(act.greaterThan(0.001), () => {
       const body = float(1).sub(o.fin).toVar()
       // Skip lateral-line photophore sin() and smoothsteps on fin-only pixels.
@@ -574,15 +587,16 @@ export function shoalGlow(o: ShoalInputs): N {
       const edge = o.fin.mul(smoothstep(0.86, 1.0, o.tailward)).mul(signal.mul(0.5).add(0.03))
       const light = organs.mul(signal.add(0.1)).add(edge).add(body.mul(0.012))
       const ownLight = o.color.mul(light).mul(nightVisNode)
+      const mult = o.scale ? nightBloomNode.mul(o.scale) : nightBloomNode
       if (!o.flare) {
-        out.assign(ownLight.mul(nightBloomNode))
+        out.assign(ownLight.mul(mult))
       } else {
         const woken = vec3(0).toVar()
         const flare = o.flare.toVar()
         If(flare.greaterThan(0.001), () => {
           woken.assign(stirredColor(o.color).mul(stirred(flare, o.tailward, own)).mul(organs.mul(1.4).add(o.fin.mul(0.06))))
         })
-        out.assign(ownLight.add(woken).mul(nightBloomNode))
+        out.assign(ownLight.add(woken).mul(mult))
       }
     })
     return out
