@@ -34,7 +34,11 @@ export const UNDERWATER_DEFAULTS: UnderwaterSettings = { brightness: 1, visibili
  * planet's shallow colour near the top, leaning to its deep colour lower down, lit by however
  * much light gets there.
  */
-export function underwaterLook(depth: number, s: UnderwaterSettings = UNDERWATER_DEFAULTS) {
+export function underwaterLook(
+  depth: number,
+  s: UnderwaterSettings = UNDERWATER_DEFAULTS,
+  out: { transmission: number; extinction: number; red: number; green: number; blue: number } = { transmission: 0, extinction: 0, red: 0, green: 0, blue: 0 },
+) {
   const d = Math.max(0, depth)
   // Light comes down roughly along the vertical: lose it at a third of the sight-line rate.
   const extinction = 2.3 / Math.max(1, s.visibility)
@@ -42,8 +46,13 @@ export function underwaterLook(depth: number, s: UnderwaterSettings = UNDERWATER
   const deepness = 1 - Math.exp(-d / 30)
   // Scattered light is a fraction of what arrives: 0.6 of it reads as bright, clear water.
   const gain = .6 * Math.max(0, s.brightness) * Math.max(0, s.daylight) * transmission
-  const mixc = (i: 0 | 1 | 2) => (s.shallow[i] + (s.deep[i] * 3 - s.shallow[i]) * deepness * .5) * gain
-  return { transmission, extinction, red: mixc(0), green: mixc(1), blue: mixc(2) }
+  const halfDeep = deepness * .5
+  out.transmission = transmission
+  out.extinction = extinction
+  out.red = (s.shallow[0] + (s.deep[0] * 3 - s.shallow[0]) * halfDeep) * gain
+  out.green = (s.shallow[1] + (s.deep[1] * 3 - s.shallow[1]) * halfDeep) * gain
+  out.blue = (s.shallow[2] + (s.deep[2] * 3 - s.shallow[2]) * halfDeep) * gain
+  return out
 }
 
 /** Relative luminance of a linear colour. */
@@ -88,12 +97,16 @@ export function easeWake(shown: number, target: number, dt: number): number {
 }
 
 /** Scattered skylight persists through twilight. Direct beams need the sun above the horizon. */
-export function underwaterLighting(sunY: number, nightFloor: number) {
-  const ramp = (t: number) => { const x = Math.max(0, Math.min(1, t)); return x * x * (3 - 2 * x) }
-  return {
-    ambient: nightFloor + (1 - nightFloor) * ramp((sunY + 0.1) / 0.45),
-    direct: ramp(sunY / 0.12),
-  }
+export function underwaterLighting(
+  sunY: number,
+  nightFloor: number,
+  out: { ambient: number; direct: number } = { ambient: 0, direct: 0 },
+) {
+  const xa = Math.max(0, Math.min(1, (sunY + 0.1) / 0.45))
+  const xd = Math.max(0, Math.min(1, sunY / 0.12))
+  out.ambient = nightFloor + (1 - nightFloor) * (xa * xa * (3 - 2 * xa))
+  out.direct = xd * xd * (3 - 2 * xd)
+  return out
 }
 
 /** Depth at which the caustic network reaches full strength from each side of the surface. */
