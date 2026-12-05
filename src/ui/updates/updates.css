@@ -147,7 +147,9 @@ body.has-game-shell:has(.mira-shell:not(.is-playing)) #mira-build-notice { displ
 
 /* The in-play chip: a line in the sidebar header, never over the world. */
 /* A house glass button (glass.css .liquid-glass), as the update bar's own, not an outlined pill. */
-.mira-shell.exploration-ui .rail-update.liquid-glass { display: block; width: 100%; min-height: 44px; margin: 6px 0 0; padding: 6px 12px; color: var(--s3-accent-2); font: 500 12.5px/1.2 'Barlow', sans-serif; letter-spacing: .04em; cursor: pointer; }
+.mira-shell.exploration-ui .rail-update.liquid-glass { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px 6px; width: 100%; min-height: 44px; margin: 6px 0 0; padding: 6px 12px; color: var(--s3-accent-2); font: 500 12.5px/1.2 'Barlow', sans-serif; letter-spacing: .04em; cursor: pointer; }
+.rail-update-version { color: var(--s3-dim); white-space: nowrap; }
+.rail-update-version:empty { display: none; }
 .mira-shell.exploration-ui .rail-update[hidden] { display: none; }
 
 /* A phone in landscape: the in-play guide's tabs sit closer to its header. */
