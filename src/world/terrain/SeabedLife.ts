@@ -14,7 +14,7 @@ import { structuralOccupancy } from './sceneryOccupancy'
 import { waterKelpMorph } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
-  attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, max, min, mx_noise_float, normalize, positionLocal, renderGroup,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, max, min, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
   screenCoordinate, select, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -1731,8 +1731,15 @@ export class SeabedLife implements System {
     // vertex colour, so the material does not multiply it in again.
     const cobbleMat = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.86, metalness: 0.03 })
     const pebble = stoneLook(positionLocal, { scale: 3.2, relief: 0.7, bedding: 0.3, silt: 0.3 })
-    // Each cobble in a cluster is a different rock: break the colour up at the scale of a stone.
-    const variety = mx_noise_float(positionLocal.mul(1.9).add(41)).mul(0.14).add(1)
+    // Each cobble in a cluster is a different rock: break the colour up at the scale of a stone,
+    // fading out past 50..100 m to skip 3D Simplex noise on distant seabed pebbles.
+    const varietyW = float(1).sub(smoothstep(50, 100, positionView.length()))
+    const variety = Fn(() => {
+      const out = float(1).toVar()
+      const w = varietyW.toVar()
+      If(w.greaterThan(0.001), () => { out.addAssign(mx_noise_float(positionLocal.mul(1.9).add(41)).mul(0.14).mul(w)) })
+      return out
+    })()
     cobbleMat.colorNode = pebble.paint(attribute('color', 'vec3').mul(variety))
     cobbleMat.roughnessNode = pebble.roughness.sub(0.06)
     cobbleMat.normalNode = pebble.normal()
