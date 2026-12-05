@@ -187,6 +187,7 @@ export class BigRed implements System {
         this.wasCharging = false
         this.glow.visible = false
         this.motes.hide()
+        this.dropSlot()
       }
       return
     }
