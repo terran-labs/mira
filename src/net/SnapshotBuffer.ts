@@ -223,14 +223,18 @@ export function slerp(out: number[], a: readonly number[], b: readonly number[],
     kb = t
   } else {
     const theta = Math.acos(cos)
-    const sin = Math.sin(theta)
-    ka = Math.sin((1 - t) * theta) / sin
-    kb = Math.sin(t * theta) / sin
+    const invSin = 1 / Math.sin(theta)
+    ka = Math.sin((1 - t) * theta) * invSin
+    kb = Math.sin(t * theta) * invSin
   }
-  out[0] = a[0] * ka + bx * kb
-  out[1] = a[1] * ka + by * kb
-  out[2] = a[2] * ka + bz * kb
-  out[3] = a[3] * ka + bw * kb
-  const len = Math.hypot(out[0], out[1], out[2], out[3]) || 1
-  for (let k = 0; k < 4; k++) out[k] /= len
+  const ox = a[0] * ka + bx * kb
+  const oy = a[1] * ka + by * kb
+  const oz = a[2] * ka + bz * kb
+  const ow = a[3] * ka + bw * kb
+  const lenSq = ox * ox + oy * oy + oz * oz + ow * ow
+  const invLen = lenSq > 0 ? 1 / Math.sqrt(lenSq) : 1
+  out[0] = ox * invLen
+  out[1] = oy * invLen
+  out[2] = oz * invLen
+  out[3] = ow * invLen
 }

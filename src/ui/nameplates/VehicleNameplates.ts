@@ -229,14 +229,21 @@ export class VehicleNameplates {
     const view = viewportSize(), w = view.width, h = view.height, presentation = this.options.presentation(), size = this.options.wrapSize()
     const dpr = globalThis.devicePixelRatio || 1
     const screenSize = Math.max(SMALLEST_SCREEN, Math.min(1, w / REFERENCE_SCREEN[0], h / REFERENCE_SCREEN[1]))
+    const invScreenSize = 1 / screenSize
     // The camera this frame, after every system has moved it: labels cannot lag their vehicles.
     this.camera.updateMatrixWorld()
-    this.camera.getWorldPosition(this.eye)
+    if (this.camera.parent === null || this.camera.parent.parent === null) {
+      this.eye.copy(this.camera.position)
+    } else {
+      this.camera.getWorldPosition(this.eye)
+    }
     copyCurveState(this.bend) // Snapshot the same state uploaded to applyCurve this render.
     const focal = h / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2))
     const allocate = now >= this.nextAllocation
     if (allocate) { this.nextAllocation = now + ALLOCATE_MS; this.terrainBudget = 512; this.candidates.length = 0 }
     const instant = this.reducedMotion?.matches === true
+    const fontsReady = document.fonts?.status === 'loaded'
+    const nearHemiMaxDistSq = this.bend.z > 0 ? (Math.PI * 0.48 / this.bend.z) ** 2 : Infinity
     const body = this.body
     let shownCount = 0
     for (const t of list) {
@@ -251,7 +258,11 @@ export class VehicleNameplates {
       this.projection.project(this.anchor, this.bend, this.camera, w, h, this.projected)
       const x = this.projected.x, y = this.projected.y, depth = this.projected.z
       const beyondHorizon = overHorizon(this.center.x, this.center.z, Math.max(body.radius, body.reach), this.center.y + body.rise)
-      const nearHemisphere = t.bot || !(this.bend.z > 0) || Math.hypot(this.center.x - this.bend.x, this.center.z - this.bend.y) * this.bend.z < Math.PI * 0.48
+      let nearHemisphere = true
+      if (!t.bot && this.bend.z > 0) {
+        const bdx = this.center.x - this.bend.x, bdz = this.center.z - this.bend.y
+        nearHemisphere = bdx * bdx + bdz * bdz < nearHemiMaxDistSq
+      }
       // Hard limits, decided every frame without hold: these are facts, not judgements.
       const usable = Number.isFinite(x + y + depth + distance) && depth > this.camera.near && depth < this.camera.far &&
         x > -OFF_SCREEN && x < w + OFF_SCREEN && y > -OFF_SCREEN && y < h + OFF_SCREEN &&
@@ -267,7 +278,7 @@ export class VehicleNameplates {
         this.step(p, dt, instant); continue
       }
       // Size: snapped whole-pixel name size; one line past the compact distance.
-      const apparent = distance / screenSize
+      const apparent = distance * invScreenSize
       // Distance thresholds differ for entering and leaving, and the change holds 400 ms.
       const compact = hold(p.compact, compactAt(apparent, t.bot, p.compact.value), now)
       p.px = snapPx(namePx(apparent, t.bot), p.px)
@@ -280,7 +291,6 @@ export class VehicleNameplates {
       const name = t.name.length > 48 ? t.name.slice(0, 48) : t.name
       const tag = t.bot ? t.note : (t.note ? `Player · ${t.note}` : 'Player')
       // Reuse cached plate width once fonts have loaded and name/tag/compact/moreCount/role are unchanged.
-      const fontsReady = document.fonts?.status === 'loaded'
       let width = p.width
       const identityChanged = p.rawName !== name || p.isBot !== t.bot || p.rawRole !== t.role
       if (!p.widthCached || !fontsReady || identityChanged || p.widthCompact !== compact || p.widthMore !== p.moreCount || (!compact && p.widthTag !== tag)) {

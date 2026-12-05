@@ -1892,6 +1892,7 @@ export class NetClient implements System {
 
   /** Apply relayed pushes whose ram our own physics did not feel; see shove.ts. */
   private applyShoves(): void {
+    if (this.shoves.size === 0) return
     const now = this.ctx.player.body.linvel()
     const due = this.shoves.take(this.ctx.game.time, (from) => this.remotes.get(from)?.lastContactAt ?? -Infinity, [now.x, now.y, now.z])
     for (const { from, push } of due) {
@@ -1902,14 +1903,16 @@ export class NetClient implements System {
       if (!remote || !remote.responding) continue
       const me = body.translation()
       const it = remote.vehicle.body.translation()
-      const flat = this.wrapSize > 0 ? wrapDistance(me.x, me.z, it.x, it.z, this.wrapSize) : Math.hypot(it.x - me.x, it.z - me.z)
-      if (Math.hypot(flat, it.y - me.y) > SHOVE_REACH) continue
+      const flat = this.wrapSize > 0 ? wrapDistance(me.x, me.z, it.x, it.z, this.wrapSize) : Math.sqrt((it.x - me.x) ** 2 + (it.z - me.z) ** 2)
+      const dy = it.y - me.y
+      if (flat * flat + dy * dy > SHOVE_REACH * SHOVE_REACH) continue
       const v = body.linvel()
       body.setLinvel({ x: v.x + push[0], y: v.y + push[1], z: v.z + push[2] }, true)
       this.stats.shoves++
       const audio = this.ctx.audio
-      if (audio?.vehicleContact) audio.vehicleContact(remote.vehicle, Math.hypot(...push))
-      else audio?.impact(Math.hypot(...push), body.translation())
+      const pushSpeed = Math.sqrt(push[0] * push[0] + push[1] * push[1] + push[2] * push[2])
+      if (audio?.vehicleContact) audio.vehicleContact(remote.vehicle, pushSpeed)
+      else audio?.impact(pushSpeed, body.translation())
       this.event(`Ram: ${this.nameOf(from)} and you`)
     }
   }
@@ -1920,7 +1923,7 @@ export class NetClient implements System {
     const p = this.ctx.player.body.translation()
     const audio = this.ctx.audio
     if (audio?.vehicleContact) audio.vehicleContact(other)
-    else { const a = this.ctx.player.body.linvel(), b = other.body.linvel(); audio?.impact(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z), p) }
+    else { const a = this.ctx.player.body.linvel(), b = other.body.linvel(); const dvx = a.x - b.x, dvy = a.y - b.y, dvz = a.z - b.z; audio?.impact(Math.sqrt(dvx * dvx + dvy * dvy + dvz * dvz), p) }
     this.event(`Ram: you and ${this.nameOf(id)}`)
     // In tag only contact involving "it" means anything; on the hill every touch may be the
     // push that dunks someone. The server checks again anyway.
