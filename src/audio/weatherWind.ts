@@ -25,6 +25,7 @@ import { atmosphereValue } from '../world/weather/params'
 import { FULL_STRENGTH, windDrift } from '../world/weather/wind'
 import { seamlessBuffer, unit } from './Engine'
 import { windVolume } from './params'
+import { atmoLive } from '../world/sky/planetaryAtmo'
 import { kRate } from './kRate'
 
 /** Airspeed (m/s) where the wind starts to be heard, and where it is at full voice. */
@@ -123,7 +124,7 @@ export class WeatherWind {
     const rel = this.rel
     rel.x = w.x - v.x * OWN_MOTION; rel.y = w.y - v.y * OWN_MOTION; rel.z = w.z - v.z * OWN_MOTION
     this.airspeed = Math.hypot(rel.x, rel.y, rel.z)
-    const air = atmosphereValue()
+    const air = atmoLive.on ? atmoLive.air : atmosphereValue()
     const voice = windVoice(this.airspeed, air)
     // Camera right: (1, 0, 0) rotated by the camera's quaternion.
     const q = rotation

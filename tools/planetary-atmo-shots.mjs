@@ -150,11 +150,11 @@ try {
             params.set('sun.timeOfDay', shot.hour)
           }, { shot, atmo })
           await ticks(page, 5)
+          const before = await page.evaluate(() => ({ ...window.gpuBuilt }))
           await page.evaluate(shot => window.pose(shot), shot)
           if (evalJs) console.log('eval:', JSON.stringify(await page.evaluate(evalJs)))
           // The camera eases to its pose and the exposure settles.
           await ticks(page, 150)
-          const before = await page.evaluate(() => ({ ...window.gpuBuilt }))
           await ticks(page, 60)
           const after = await page.evaluate(() => ({ ...window.gpuBuilt }))
           const info = await page.evaluate(() => ({ y: +window.mira.game.camera.position.y.toFixed(1), level: window.mira.game.quality.governor.level, sunY: +window.sunBearing()[2].toFixed(3) }))

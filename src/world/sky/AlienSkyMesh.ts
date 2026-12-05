@@ -20,6 +20,9 @@ import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
 import { scatteredWater } from '../water/underwater'
 import { BackSide, BoxGeometry, Mesh, NodeMaterial, Vector2, Vector3, Vector4, type Camera } from 'three/webgpu'
+import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three/webgpu'
+import { texture } from 'three/tsl'
+import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
 import {
   Fn, If, abs, acos, add, cameraPosition, clamp, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, length, max, min, mix,
@@ -276,10 +279,36 @@ export class AlienSkyMesh extends Mesh {
   private readonly underwaterMix = uniform(0).setGroup(renderGroup).onRenderUpdate(frame =>
     frame.camera === this.underwaterCamera ? this.underwaterAmount : 0)
 
+  readonly orbitMap = new DataTexture(new Uint8Array(64 * 64 * 4), 64, 64)
+  private readonly orbitTile = uniform(new Vector3())
+  private mapKey?: string
+
+  updateOrbitMap(terrain: Terrain, x: number, z: number): void {
+    this.orbitTile.value.set(x, z, terrain.size)
+    const key = terrain.mapColourKey?.()
+    if (!terrain.mapColourAt || key === this.mapKey) return
+    this.mapKey = key
+    const { width, height } = this.orbitMap.image
+    const data = this.orbitMap.image.data!
+    for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
+      const color = terrain.mapColourAt(((i + 0.5) / width - 0.5) * terrain.size, ((j + 0.5) / height - 0.5) * terrain.size)
+      const offset = 4 * (j * width + i)
+      data[offset] = color >> 16
+      data[offset + 1] = color >> 8
+      data[offset + 2] = color
+      data[offset + 3] = 255
+    }
+    this.orbitMap.needsUpdate = true
+  }
+
   constructor() {
     const material = new NodeMaterial()
     super(new BoxGeometry(1, 1, 1), material)
 
+    this.orbitMap.colorSpace = SRGBColorSpace
+    this.orbitMap.wrapS = this.orbitMap.wrapT = RepeatWrapping
+    this.orbitMap.magFilter = this.orbitMap.minFilter = LinearFilter
+    const orbitTexture = texture(this.orbitMap)
     const sunDir = this.sunDirection as N
     const vSunE = this.sunE as N
 
@@ -336,7 +365,24 @@ export class AlienSkyMesh extends Mesh {
 
       const texColor = graded.add(sundiscColor).add(night).toVar() as N
       // The planet itself, behind the terrain: what the sky's reflection and any gap see.
-      If(atmoOn, () => { texColor.addAssign((atmoU.ground as N).mul(Fex).mul(float(1.0).sub(open))) })
+      If(atmoOn.and(open.lessThan(0.5)), () => {
+        const radius = atmoU.shape.x as N
+        const altitude = atmoU.shape.z as N
+        const centerDistance = radius.add(altitude)
+        const impact = centerDistance.mul(length(direction.xz))
+        const chord = sqrt(max(0, radius.sub(impact).mul(radius.add(impact))))
+        const hit = direction.y.negate().mul(centerDistance).sub(chord)
+        const normal = normalize(direction.mul(hit).add(vec3(0, centerDistance, 0))) as N
+        // Invert curve.ts's radial bend: arc length on the sphere is distance on the tile.
+        const arc = acos(clamp(normal.y, -1, 1)).mul(radius)
+        const tile = this.orbitTile as N
+        const offset = normal.xz.mul(arc.div(max(length(normal.xz), 0.000001)))
+        const uv = tile.xy.add(offset).div(max(1, tile.z)).add(0.5)
+        const surface = orbitTexture.sample(uv).level(float(0)).rgb
+        const daylight = max(0, dot(normal, sunDir)).mul(0.96).add(0.04)
+        const blend = smoothstep(0.1, 1, altitude.div(atmoU.shape.y))
+        texColor.addAssign(mix(atmoU.ground, surface.mul(daylight), blend).mul(Fex))
+      })
 
       // Cheap sun rays, before the clouds so a cloud covers them. With no march toward the sun,
       // nothing dims the gaps round a sun hidden behind a ridge, so a dark streak takes at most
@@ -382,7 +428,8 @@ export class AlienSkyMesh extends Mesh {
         // at STAR_MAX_RADIUS, inside its cell whatever the jitter; past that (a very coarse
         // render scale) the light still shrinks with the wanted size, so the star dims rather
         // than flickers.
-        const wanted = max(float(STAR_RADIUS), pixel.mul(this.starSize as N).mul(0.5))
+        const footprint = select(atmoOn, mix(1, this.starSize, atmoU.light.w), this.starSize)
+        const wanted = max(float(STAR_RADIUS), pixel.mul(footprint).mul(0.5))
         const radius = min(wanted, STAR_MAX_RADIUS)
         const spread = float(STAR_RADIUS).div(wanted)
         const core = float(1.0).sub(smoothstep(0.0, radius, length(offset))).mul(spread.mul(spread))
@@ -427,7 +474,7 @@ export class AlienSkyMesh extends Mesh {
             const surface = albedo.mul(lit.mul(0.97).add(0.03)).add(vec3(0.23, 0.52, 0.86).mul(rim))
             // Air remains in front of the opaque globe. Background stars disappear even on its night side.
             const throughAir = mix(graded.add(night), surface, visibility.mul(Fex))
-            texColor.assign(mix(texColor, throughAir, limb))
+            texColor.assign(mix(texColor, throughAir, limb.mul(open)))
           })
         }
       })

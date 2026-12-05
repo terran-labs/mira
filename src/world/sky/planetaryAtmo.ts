@@ -80,6 +80,11 @@ export const atmoLive = {
   ground: [0, 0, 0] as RGB,
 }
 
+/** Ground projection stays fixed. Add the climb beyond the shell to the depth range. */
+export function orbitFar(base: number, altitude: number, shellHeight: number, enabled: boolean): number {
+  return base + (enabled ? Math.max(0, altitude - shellHeight) : 0)
+}
+
 export interface AtmoShape {
   /** The drawn planet's radius, metres. */
   radius: number
