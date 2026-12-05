@@ -67,6 +67,14 @@ describe('bounded vehicle effects',()=>{
    const batches = meshes(), materials = batches.map(mesh => mesh.material)
    // Dust, exhaust, two plasmas, and the three lava fire batches (flames, embers, crust sparks).
    expect(new Set(materials).size).toBe(7)
+   // Idle parents and water-disabled children can both be hidden when preparation starts.
+   for (const fixtures of [effects!.precompileMeshes!(), effects!.precompileQualityMeshes!()]) {
+    const prepared = new Set(fixtures)
+    for (const mesh of batches) {
+     expect(prepared.has(mesh)).toBe(true)
+     expect(prepared.has(mesh.children.find(child => child.userData.splitAcrossWater) as T.Mesh)).toBe(true)
+    }
+   }
    const medium = batches.map(mesh => mesh.geometry.instanceCount)
    let releasedGeometry = 0, releasedMaterials = 0
    for (const mesh of batches) {

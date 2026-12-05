@@ -232,10 +232,18 @@ class EffectWorld implements System {
   private readonly coneHazeState={density:0,height:40,sea:0}
   private readonly coneEye=new T.Vector3()
   registerWarm(){
-    // Particles, lamps and cones already submit their live meshes. Empty ribbons have
-    // no triangles to submit until this covered draw.
+    // Empty ribbons have no triangles to submit until this covered draw.
     this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,this.cones,this.conesBeyond,this.pools.mesh,this.pools.beyond,...this.headlamps.meshes])
   }
+  // Idle particle parents hide themselves after a draw. Entry and quality preparation
+  // must expose both halves even when the camera has no active water surface.
+  *precompileMeshes(): Iterable<T.Mesh> {
+    for (const batch of [this.dust, this.energy, this.sparks, this.redSparks, this.fire, this.embers, this.crustSparks]) {
+      yield batch.mesh
+      yield batch.beyond
+    }
+  }
+  precompileQualityMeshes() { return this.precompileMeshes() }
   retain(){this.references++}
   release(){if(--this.references===0){worlds.delete(this.game);this.game.remove(this)}}
   drawCoveredMinimal(draw: () => void) { ParticleBatch.drawCoveredMinimal(this.game.scene, draw) }
