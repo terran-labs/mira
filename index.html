@@ -254,18 +254,11 @@
          swells as loading goes on. When loading ends the veil goes in 0.3 s and the galaxy,
          drawing the same point beneath it, makes it the sun. The name waits for the reveal
          (intro 1 and 2) or stays on the veil as today (3). */
-      /* Where the point sits: exactly where the galaxy draws its sun on the opening's first frame,
-         so the Big Bang leaves from the point (the owner, 18 November 2026). The galaxy publishes
-         that place as --sun-x and --sun-y on <html> while the opening waits (Galaxy.ts,
-         publishSun), following any resize or rotation; before its first frame the default here
-         is its own framing (FRAME_Y: 53% down). --boot-ring-r is the pulse rings' largest radius:
-         the lines under the point start that far below it, plus a margin, so no ring crosses them. */
-      :root { --boot-ring-r: 60px; --boot-under: calc(var(--sun-y, 53%) + var(--boot-ring-r) + 18px); }
-      @media (max-aspect-ratio: 3/4) { :root { --sun-y: 50%; } }
+      :root { --sun-x: 50%; --sun-y: 50%; --boot-ring-r: 60px; --boot-under: calc(var(--sun-y, 50%) + var(--boot-ring-r) + 18px); }
       .boot-point, .boot-pulse { display: none; }
       html[data-intro] .boot-mark { display: none; }
       html[data-intro] .boot-point {
-        display: block; position: fixed; left: var(--sun-x, 50%); top: var(--sun-y, 53%); width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%;
+        display: block; position: fixed; left: var(--sun-x, 50%); top: var(--sun-y, 50%); width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%;
         /* Gathering: from a faint speck to a bright point with a warm glow, plainly growing. */
         background: #fffaf0; opacity: calc(0.65 + var(--boot-progress, 0) * 0.35);
         transform: scale(calc(0.8 + var(--boot-progress, 0) * 1.1));
@@ -281,7 +274,7 @@
          showed its pixels (the owner, 18 November 2026). The outer box follows loading as the
          point does; the inner one is the beat. Both scale at most 1. */
       html[data-intro] .boot-pulse {
-        display: block; position: fixed; left: var(--sun-x, 50%); top: var(--sun-y, 53%); width: calc(var(--boot-ring-r) * 2); height: calc(var(--boot-ring-r) * 2);
+        display: block; position: fixed; left: var(--sun-x, 50%); top: var(--sun-y, 50%); width: calc(var(--boot-ring-r) * 2); height: calc(var(--boot-ring-r) * 2);
         margin: calc(var(--boot-ring-r) * -1) 0 0 calc(var(--boot-ring-r) * -1); pointer-events: none;
         transform: scale(calc((0.8 + var(--boot-progress, 0) * 1.1) / 1.9));
       }

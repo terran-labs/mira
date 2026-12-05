@@ -2675,7 +2675,7 @@ export class Shell implements System {
           // In landscape the controls stand beside the scene. Keep its full height below the mark.
           this.linksTop = innerHeight - 8
           const top = this.brandBottom + 4
-          this.galaxyFrame = [0.5, 1 - (top + this.linksTop) / 2 / innerHeight, 1.5 * (this.linksTop - top) / innerHeight]
+          this.galaxyFrame = [0.5, 0.5, 1.5 * (this.linksTop - top) / innerHeight]
         } else {
           const navTop = nav.getBoundingClientRect().top
           this.galaxyFrame = undefined
@@ -2864,6 +2864,7 @@ export class Shell implements System {
       quality: () => lobbyQualityPolicy(levelNumber(qualityParam.value), this.hostThermal, this.isMobileDevice, thermalGuard.value),
       // With a lobby sheet open, raise the name to the top of the screen (clear of any notch or
       // safe area) on every viewport so the sheet contents scroll freely below it.
+      safeTop,
       liftTop: () => safeTop() + 12,
       presenceVisible: () => this.lobbyPresenceVisible() && (!this.twins || !!this.galaxy?.live),
       onPresence: values => {

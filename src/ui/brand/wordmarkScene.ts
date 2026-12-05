@@ -112,8 +112,8 @@ export function planeWipeAtHeight(eyeY: number, distance: number, halfBand: numb
 }
 export const wordmarkRise = defineParam({ id: 'lobby.logo.rise', lobbyGroup: 'Mira name', label: 'Height of the name above the plane', group: 'Lobby logo', scope: 'client', default: 0.68, min: 0.2, max: 0.9, step: 0.01 })
 /** Where the wordmark stands for a placement, seen from `view` (the rig, not the live camera). */
-export function placeWordmark(mode: number, view: View, box: ScreenBox, system = 10, below = false): Placement {
-  if (mode >= 4) return placeInSystem(mode, view, system, below)
+export function placeWordmark(mode: number, view: View, box: ScreenBox, system = 10, below = false, rise = wordmarkRise.value): Placement {
+  if (mode >= 4) return placeInSystem(mode, view, system, below, rise)
   const sunZ = Math.max(0.5, -dot(view.eye, view.forward))
   let z = sunZ, unit = box.unit
   const x = box.x, y = box.y
@@ -130,7 +130,7 @@ const FLAT: Shape = { kind: 0, radius: 0, bearing: 0, size: 1, offset: 0, flip: 
  * (`system`, world units) and set on its far side as seen from the rig, so the planets and
  * their orbit lines pass in front.
  */
-function placeInSystem(mode: number, view: View, system: number, below = false): Placement {
+function placeInSystem(mode: number, view: View, system: number, below: boolean, rise: number): Placement {
   // Far is away from the camera, along the plane; side is the camera's right, on the plane.
   const flat = Math.hypot(view.eye[0], view.eye[2]) || 1
   const far: Vec3 = [-view.eye[0] / flat, 0, -view.eye[2] / flat], side: Vec3 = [-far[2], 0, far[0]]
@@ -159,7 +159,7 @@ function placeInSystem(mode: number, view: View, system: number, below = false):
   const dist = system * 2.6
   // Below the plane it hangs a little lower than it stands above, clear of the labels, which
   // sit under their worlds there. Both are zero at edge-on, so the glide is continuous.
-  const offset = size * (level >= 0 ? wordmarkRise.value : wordmarkRise.value + 0.28) * level
+  const offset = size * (level >= 0 ? rise : rise + 0.28) * level
   const centre = add(scale(far, dist), up, offset)
   const curve = wordmarkCurvature.value
   if (Math.abs(curve) < 1e-4) return panel(centre, size)

@@ -21,7 +21,7 @@ import { PresenceFeed, type Populations } from './presence'
 import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
-import { liftPlacement, placementOf, placeWordmark, planeWipeAtHeight, poseView, raisePlacement, surfacePoint, logoPlaneFade, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
+import { liftPlacement, placementOf, placeWordmark, planeSide, wordmarkRise, wordmarkSize, wordmarkCurvature, planeWipeAtHeight, poseView, raisePlacement, surfacePoint, logoPlaneFade, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
 import { ASPECT } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
 import { recordStartupLobbyFrame, startupTiming } from '../../core/diagnostics'
@@ -126,6 +126,7 @@ export interface GalaxyOptions {
    * host's top, asked each frame; undefined keeps the usual lift (liftPlacement). Raising it to
    * the top gives the sheet beneath it the screen's full height across phones and desktop.
    */
+  safeTop?(): number
   liftTop?(): number | undefined
   onPresence?(values: Populations): void
   presenceVisible?(): boolean
@@ -137,14 +138,10 @@ export interface GalaxyOptions {
 export const GALAXY_MAX = 12
 /** The rest pulses' seed: the same breathing every visit, so checks can reproduce it. */
 const REST_SEED = 20261116
-/** Where the sun sits in the default view, up from the bottom: a little below the middle (53% down). */
-const FRAME_Y = 0.47
-/**
- * Vertically centers the lobby sun (0.5) on screens much taller than wide (portrait phones),
- * matching `@media (max-aspect-ratio: 3/4)` in index.html so loading dots and sun stay aligned.
- */
-export function lobbyFrameY(width: number, height: number): number {
-  return width > 0 && height > 0 && height * 3 >= width * 4 ? 0.5 : FRAME_Y
+/** Normalized viewport height shared with the boot veil. */
+const FRAME_Y = 0.5
+export function lobbyFrameY(_width: number, _height: number): number {
+  return FRAME_Y
 }
 const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
 const MAX = GALAXY_MAX
@@ -1328,8 +1325,10 @@ export class Galaxy {
     // the address bar shows or hides; it was a black flash in the lobby, 22 November 2026.
     this.resizeObserver = new ResizeObserver(() => {
       // Both absolute canvases are positioned in the host padding box.
-      this.hostWidth = this.host.clientWidth
-      this.hostHeight = this.host.clientHeight
+      const w = this.host.clientWidth, h = this.host.clientHeight
+      if (w <= 0 || h <= 0) return
+      this.hostWidth = w
+      this.hostHeight = h
       if (this.resize() && this.active && !document.hidden) { cancelAnimationFrame(this.frame); this.loop(performance.now(), true) }
     }); this.resizeObserver.observe(host)
     document.addEventListener('visibilitychange', () => { this.syncPresence(); cancelAnimationFrame(this.frame); if (this.active && !document.hidden) { this.last = -Infinity; this.present.resume(performance.now()); this.loop(performance.now(), true) } }, { signal: this.abort.signal })
@@ -1831,7 +1830,9 @@ export class Galaxy {
     if (!this.gl) return false
     // Reuse ResizeObserver dimensions so ladder/policy resizes inside loop() never force layout.
     if (this.hostWidth <= 1 || this.hostHeight <= 1) {
-      this.hostWidth = this.host.clientWidth; this.hostHeight = this.host.clientHeight
+      const width = this.host.clientWidth, height = this.host.clientHeight
+      if (width <= 0 || height <= 0) return false
+      this.hostWidth = width; this.hostHeight = height
     }
     // Graphics level, thermal cap, and ladder scale: whole steps, applied with the redraw so no blank frame shows.
     const policy = this.options.quality?.()
@@ -2008,18 +2009,12 @@ export class Galaxy {
     // Not during the opening: it lands on the fresh-load pose (freshPose), the pose a return
     // from a world eases to, and the drift and the resting tilt take over only once it has.
     this.swing(elapsed, !this.drag && this.chosen < 0 && !still && !this.clockHold && this.opening === null)
-    // Behind the loading veil the frame is the veil's own, on every layout: no band for an update
-    // banner (it is under the veil, unseen), no short-landscape frame, and no easing (nothing drawn
-    // here is seen yet). The sun then lands exactly where the veil drew its point (index.html,
-    // --sun-y's default, FRAME_Y), so publishSun moves nothing on the veil. It had: a banner's
-    // band, or the frame easing in from the middle, moved the point and the lines under it 12 px
-    // late in a slow load (loading-lines.mjs, 23 November 2026). Once the veil lifts, the frame
-    // eases to its layout's place, in view.
+    // Use the same central anchor on both sides of the loading veil.
     const behindVeil = veiled()
     const baseFrameY = lobbyFrameY(this.hostWidth, this.hostHeight)
     const inset = Math.min(0.3, Math.max(0, this.options.topInset?.() ?? 0) / Math.max(1, this.hostHeight))
     // The short landscape layout (Shell, SHORT_LANDSCAPE) supplies its own frame.
-    const frameGoal: Vec = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (this.options.frame?.() as Vec | undefined) ?? [0.5, baseFrameY - inset / 2, 1 - inset]
+    const frameGoal: Vec = behindVeil ? [0.5, baseFrameY, 1] : this.editing ? (this.hostWidth <= 700 ? [0.5, 0.75, 0.55] : [0.28, 0.45, 0.8]) : (this.options.frame?.() as Vec | undefined) ?? [0.5, baseFrameY, 1 - inset]
     const framingMoves = !behindVeil && this.framing.some((v, i) => Math.abs(v - frameGoal[i]) > 0.001)
     this.framing = this.framing.map((v, i) => framingMoves ? mix(v, frameGoal[i], perFrame(0.18, elapsed)) : frameGoal[i]) as Vec
     const places = this.places(time), view = this.camera(places), worlds = this.options.worlds
@@ -2205,7 +2200,6 @@ export class Galaxy {
     this.drewGlassBackdrop = glassBackdrop
     this.frames++
     // Tell the labels where the worlds are, and notice arrival.
-    this.publishSun()
     this.options.onLayout?.(this.screen, this.chosen >= 0 ? worlds[this.chosen].id : undefined)
     if (this.options.twins) this.options.onTwinLayout?.(this.twinScreen)
     this.options.onRest?.(this.pulses)
@@ -2223,23 +2217,6 @@ export class Galaxy {
   private skipped: { pointer: number; screen: Galaxy['screen']; sun: ScreenDisc } | null = null
   /** Where the sun's core is on screen, as of the last frame drawn. */
   sunScreen: { x: number; y: number; radius: number; depth?: number } = { x: -1e4, y: -1e4, radius: 0 }
-  private sunPublished = { x: NaN, y: NaN }
-  /**
-   * While the loading veil is up, the veil's point of light (index.html, .boot-point) sits where
-   * this draws the sun, so the Big Bang leaves from the point: the sun's place goes on <html> as
-   * --sun-x and --sun-y, rewritten only when it moves by a quarter pixel (a resize, a rotation,
-   * the framing settling). The host fills the screen from its top left corner, so its
-   * coordinates are the page's. Once the veil has gone the point is gone, and nothing is written.
-   */
-  private publishSun(): void {
-    const root = document.documentElement
-    if (root.dataset.boot === 'done' || !root.hasAttribute('data-boot')) return
-    const { x, y } = this.sunScreen
-    if (!Number.isFinite(x) || !Number.isFinite(y) || x < -1e3) return
-    if (Math.abs(x - this.sunPublished.x) < 0.25 && Math.abs(y - this.sunPublished.y) < 0.25) return
-    this.sunPublished = { x, y }
-    root.style.setProperty('--sun-x', `${x.toFixed(2)}px`); root.style.setProperty('--sun-y', `${y.toFixed(2)}px`)
-  }
   private readonly markRig = new WordmarkRig()
   /** The planet glow (hoverGlow.ts), and what asks for it: the pointer, keyboard focus, a finger. */
   private readonly glow = new GlowState()
@@ -2350,7 +2327,9 @@ export class Galaxy {
     const fx = (box.x + box.width / 2) * sx, fy = this.canvas.height - (box.y + box.height / 2) * sy
     const screen = { x: (fx - this.framing[0] * this.canvas.width) / minSide * 2, y: (fy - this.framing[1] * this.canvas.height) / minSide * 2, unit: box.height * sy / minSide * 2 }
     // The system's size, out to the far edge of the outermost world: what the in-system placements are sized by.
-    const system = Math.max(...orbitLayout(this.options.worlds.map(bodyOf), 0).map(p => p.reach + p.radius), INNER)
+    const orbits = orbitLayout(this.options.worlds.map(bodyOf), 0)
+    const system = Math.max(...orbits.map(p => p.reach + p.radius), INNER)
+    const outer = orbits.reduce<OrbitPlace | undefined>((best, p) => p.path && (!best || best.orbit < p.orbit) ? p : best, undefined)
     // A panel open: the name eases up and a little smaller (liftPlacement), and back on close.
     const liftGoal = this.markLift > 0 ? 1 : 0
     // (Not `held`: behind a panel the galaxy holds still, and the name must still glide there.)
@@ -2358,11 +2337,13 @@ export class Galaxy {
     if (Math.abs(this.liftShown - liftGoal) < 0.002) this.liftShown = liftGoal
     const lift = this.liftShown * this.liftShown * (3 - 2 * this.liftShown)
     const markView = poseView(this.markRig.pose!, VIEW_TAN)
-    const placement = this.aimLift(liftPlacement(placeWordmark(mode, markView, screen, system), lift), markView, lift)
+    const correction = mode === 7 && outer ? this.restMarkRise(system, outer) : 0
+    const base = raisePlacement(placeWordmark(mode, markView, screen, system), correction * Math.max(0, planeSide(markView)))
+    const placement = this.aimLift(liftPlacement(base, lift), markView, lift)
     // Holographic vertical dissolve is a direct function of the live camera's height around the
     // galactic plane (y = 0): solid above +logoPlaneFade, mid-dissolve at 0, invisible below -logoPlaneFade.
     const wipe = mode >= 4 ? planeWipeAtHeight(view.eye[1], Math.hypot(...view.eye), logoPlaneFade.value) : 1
-    this.markFrame = { mode, screen, system }
+    this.markFrame = { mode, screen, system, correction }
     const now = this.present.now
     if (this.markStart === null) this.markStart = held ? now - 1e6 : now
     // The opening and a return carry their own fade (opening.ts); otherwise (a placement
@@ -2370,20 +2351,63 @@ export class Galaxy {
     const opacity = this.opening || (this.returnTo && !this.returnTo.framing) || this.returning !== null ? 1 : wordmarkFade((now - this.markStart) / 1000)
     return { mode, placement, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1, opacity, wipe, moving: rigMoving || opacity < 1 || this.liftShown !== liftGoal, layout }
   }
+  private restMarkCache?: { key: string; rise: number }
+  /** Solve once in the arrival view so a camera drag cannot pin the name to the screen. */
+  private restMarkRise(system: number, outer: OrbitPlace): number {
+    const { nearest, normal, eccentricity } = outer.path!
+    const safe = this.options.safeTop?.() ?? 0
+    const key = [system, outer.orbit, ...nearest, ...normal, eccentricity, this.hostWidth, this.hostHeight,
+      ...this.framing, safe, lobbyZoom.value, lobbyZoomPortrait.value, wordmarkSize.value, wordmarkCurvature.value].join(',')
+    if (this.restMarkCache?.key === key) return this.restMarkCache.rise
+    const pose = this.freshPose()
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN)
+    const short = Math.min(this.hostWidth, this.hostHeight) * this.framing[2]
+    // The ellipse is centre + major*cos(t) + minor*sin(t). At its projected
+    // top the plane through the eye with slope q = up/depth is tangent to it.
+    const major = nearest.map(x => x * outer.orbit) as Vec
+    const minor = cross(normal, nearest).map(x => x * outer.orbit * Math.sqrt(1 - eccentricity ** 2)) as Vec
+    const centreRay = major.map((x, i) => -eccentricity * x - view.eye[i]) as Vec
+    const u = dot(centreRay, view.up), a = dot(major, view.up), b = dot(minor, view.up)
+    const z = dot(centreRay, view.forward), c = dot(major, view.forward), d = dot(minor, view.forward)
+    const denom = z * z - c * c - d * d
+    if (denom <= 0) return 0
+    const linear = u * z - a * c - b * d
+    const slope = (linear + Math.sqrt(Math.max(0, linear ** 2 - denom * (u * u - a * a - b * b)))) / denom
+    const ringTop = this.hostHeight * (1 - this.framing[1]) - short * slope / (2 * view.tan)
+    const base = placeWordmark(7, view, { x: 0, y: 0, unit: 1 }, system, false, wordmarkRise.def.default)
+    const centre = (rise: number) => {
+      const p = raisePlacement(base, rise)
+      const top = Math.min(...this.projectLine(p, view, 0.5 + MARK_STAR, 8).map(pt => pt[1]))
+      const bottom = Math.max(...this.projectLine(p, view, -0.5, 8).map(pt => pt[1]))
+      return (top + bottom) / 2
+    }
+    const goal = (safe + ringTop) / 2
+    let rise = 0
+    for (let i = 0; i < 10; i++) {
+      const y = centre(rise)
+      if (Math.abs(y - goal) < 0.01) break
+      const step = system * 0.001
+      const gradient = (centre(rise + step) - y) / step
+      if (!(gradient < -1e-6)) break
+      rise += (goal - y) / gradient
+    }
+    this.restMarkCache = { key, rise }
+    return rise
+  }
   /** For checks: the in-space wordmark's opacity as last drawn (0 when hidden). */
   markShown = 0
   /** For tests and screenshots: the in-space wordmark's state. */
   private markView: { eye: Vec; forward: Vec; right: Vec; up: Vec; tan: number } | null = null
   private markPlaced: ReturnType<typeof placeWordmark> | null = null
   /** The inputs stepMark last placed the name from, for wordmarkEdges' prediction. */
-  private markFrame: { mode: number; screen: { x: number; y: number; unit: number }; system: number } | null = null
+  private markFrame: { mode: number; screen: { x: number; y: number; unit: number }; system: number; correction: number } | null = null
   /** 1 while a lobby panel is open: the name moves up and a little smaller to stand over it (LobbySheet). */
   markLift = 0
   /** The eased lift drawn this frame, 0 to 1; 1 when the name has finished moving. */
   liftShown = 0
   /**
    * The lifted name raised further, so its top stands at liftTop() (CSS px from the host's top),
-   * in proportion to `lift`. Only ever up: a name already above that line stays.
+   * in proportion to `lift`. A tall viewport can require lowering the smaller name to that line.
    */
   private aimLift(p: Placement, v: ReturnType<typeof poseView>, lift: number): Placement {
     const goal = lift > 0 ? this.options.liftTop?.() : undefined
@@ -2396,16 +2420,16 @@ export class Galaxy {
     // A few Newton steps: the perspective makes the rise slightly non-linear, and the slope
     // stays strictly positive as d increases, so it converges cleanly from either side of goal.
     let d = 0, y = top(p)
-    if (!(y > goal)) return p
+    if (Math.abs(y - goal) < 0.05) return p
     const eps = Math.max(0.2, Math.hypot(...p.up) * 0.2)
     for (let i = 0; i < 8 && Math.abs(y - goal) > 0.5; i++) {
       const y1 = top(raisePlacement(p, d + eps))
       const slope = (y - y1) / eps
       if (!(slope > 1e-4)) break
-      d = Math.max(0, d + (y - goal) / slope)
+      d += (y - goal) / slope
       y = top(raisePlacement(p, d))
     }
-    return raisePlacement(p, Math.max(0, d) * lift)
+    return raisePlacement(p, d * lift)
   }
   /** A line across the name (`along` from -0.5 bottom to 0.5 top) on screen, CSS px of the host. */
   private projectLine(p: Placement, v: ReturnType<typeof poseView>, along: number, steps: number): [number, number][] {
@@ -2439,7 +2463,7 @@ export class Galaxy {
     if (r?.framing && f && !now) {
       v = poseView({ yaw: r.to.yaw, pitch: r.to.pitch, reach: r.to.distance, target: [0, 0, 0] }, VIEW_TAN)
       const lift = this.markLift > 0 ? 1 : 0
-      p = this.aimLift(liftPlacement(placeWordmark(f.mode, v, f.screen, f.system), lift), v, lift)
+      p = this.aimLift(liftPlacement(raisePlacement(placeWordmark(f.mode, v, f.screen, f.system), f.correction * Math.max(0, planeSide(v))), lift), v, lift)
     }
     const width = this.hostWidth, height = this.hostHeight, short = Math.min(width, height) * this.framing[2]
     const line = (along: number) => Array.from({ length: steps + 1 }, (_, i): [number, number] => {
