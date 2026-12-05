@@ -361,10 +361,19 @@ export function uprightQuad(base: N, width: N, height: N, lean: N): N {
  * (ParticleBatch `streak`). It cools from yellow white to dull red over its life and flickers.
  */
 export const sparkSprite: Sprite = (p, seed, age, _octaves, life = float(0)) => {
-  const core = float(1).sub(smoothstep(.08, .5, p.x.abs())).mul(float(1).sub(smoothstep(.25, 1, p.y.abs())))
-  const haloBase = float(1).sub(smoothstep(0, 1, p.length())), halo = haloBase.mul(haloBase).mul(.22)
-  const flicker = sin(age.mul(27).add(seed.x.mul(60))).mul(.22).add(.78)
-  return { rgb: fireRamp(mix(float(1), float(.2), life)).mul(core.add(halo)).mul(flicker), alpha: float(0) }
+  // Skip sqrt, flicker sin(), and 5-stop fireRamp where both core (|x|<0.5) and halo (d2<1) are zero.
+  const rgb = Fn(() => {
+    const out = vec3(0, 0, 0).toVar()
+    const d2 = p.dot(p).toVar()
+    If(d2.lessThan(1).or(p.x.abs().lessThan(0.5)), () => {
+      const core = float(1).sub(smoothstep(.08, .5, p.x.abs())).mul(float(1).sub(smoothstep(.25, 1, p.y.abs())))
+      const haloBase = float(1).sub(smoothstep(0, 1, d2.sqrt())), halo = haloBase.mul(haloBase).mul(.22)
+      const flicker = sin(age.mul(27).add(seed.x.mul(60))).mul(.22).add(.78)
+      out.assign(fireRamp(mix(float(1), float(.2), life)).mul(core.add(halo)).mul(flicker))
+    })
+    return out
+  })()
+  return { rgb, alpha: float(0) }
 }
 
 let fireBodyNode: N = null

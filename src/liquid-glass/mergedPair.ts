@@ -42,22 +42,25 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
       const slope = max(length(gradient), .012)
       const contourDistance = distance.div(slope)
       const coverage = clamp(float(.5).sub(contourDistance.mul(ratio)), 0, 1)
-      const exterior = max(contourDistance, 0)
       const bg = result.rgb.toVar()
-      const luma = dot(bg, vec3(.2126, .7152, .0722))
-      const light = float(.9).sub(luma.mul(.59))
-      const lOver = max(luma.sub(.5), 0)
-      const opacity = light.add(dark.mul(lOver.mul(lOver)).mul(1.22).div(max(luma,.001)))
-      // Facing tips lose most of the isolated cap's dark hairline.
-      // Native open-gap captures show a weaker, broader exterior falloff.
-      const hairWidth = float(.5).add(float(1).sub(slope).mul(.75))
-      const hair = clamp(hairWidth.sub(exterior).mul(ratio).add(.5), 0, 1)
-        .mul(slope.pow(1.7))
-      const gyOverSlope = gradient.y.div(slope)
-      const direction = float(1).sub(gyOverSlope.mul(gyOverSlope).mul(mix(.69, 1, dark)))
-      const halo = max(gradient.y.add(.2).div(1.2), 0).mul(.014)
-        .mul(clamp(float(1).sub(exterior.div(14)), 0, 1))
-      bg.mulAssign(float(1).sub(halo).mul(float(1).sub(opacity.mul(hair).mul(direction).mul(tuning?.edges.y ?? 1).min(1))))
+      // Skip exterior hairline/halo shading (including slope^1.7) on fully covered interior pixels.
+      If(coverage.lessThan(0.999), () => {
+        const exterior = max(contourDistance, 0)
+        const luma = dot(bg, vec3(.2126, .7152, .0722))
+        const light = float(.9).sub(luma.mul(.59))
+        const lOver = max(luma.sub(.5), 0)
+        const opacity = light.add(dark.mul(lOver.mul(lOver)).mul(1.22).div(max(luma,.001)))
+        // Facing tips lose most of the isolated cap's dark hairline.
+        // Native open-gap captures show a weaker, broader exterior falloff.
+        const hairWidth = float(.5).add(float(1).sub(slope).mul(.75))
+        const hair = clamp(hairWidth.sub(exterior).mul(ratio).add(.5), 0, 1)
+          .mul(slope.pow(1.7))
+        const gyOverSlope = gradient.y.div(slope)
+        const direction = float(1).sub(gyOverSlope.mul(gyOverSlope).mul(mix(.69, 1, dark)))
+        const halo = max(gradient.y.add(.2).div(1.2), 0).mul(.014)
+          .mul(clamp(float(1).sub(exterior.div(14)), 0, 1))
+        bg.mulAssign(float(1).sub(halo).mul(float(1).sub(opacity.mul(hair).mul(direction).mul(tuning?.edges.y ?? 1).min(1))))
+      })
       If(coverage.greaterThan(0), () => {
         const radius = mix(pill.w, circle.w, fraction)
         // A 32-point native phase grating measures a shallower fold in
