@@ -55,10 +55,14 @@ export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, siz
   const depth = max(distance.negate(), 0)
   // Phase of the 32-point native grating, unwrapped from the undistorted centre.
   const small = clamp(float(30).sub(radius).div(6), 0, 1)
-  const amplitude = mix(.743, float(.832).add(normal.y.abs().mul(.044)), small)
   const reach = radius.mul(mix(.767, 1.4, small))
-  const power = mix(4.28, float(8.75).sub(normal.y.abs().mul(.34)), small)
-  const shift = radius.mul(amplitude).mul(clamp(float(1).sub(depth.div(reach)), 0, 1).pow(power))
+  // Skip refraction pow() inside flat card interiors where depth >= reach (shift == 0).
+  const shift = float(0).toVar()
+  If(depth.lessThan(reach), () => {
+    const amplitude = mix(.743, float(.832).add(normal.y.abs().mul(.044)), small)
+    const power = mix(4.28, float(8.75).sub(normal.y.abs().mul(.34)), small)
+    shift.assign(radius.mul(amplitude).mul(float(1).sub(depth.div(reach)).pow(power)))
+  })
   const at = screen.sub(normal.mul(shift).div(size))
   const detail = filtered ? filtered(clamp(at, 0, 1), float(1.15)) : sample(clamp(at, 0, 1))
   const wide = vec3(0).toVar()
@@ -78,21 +82,28 @@ export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, siz
     wide.divAssign(wideOffsets.length)
   }
   const { tone, chroma } = regularResponse(detail, wide, dark, panel, tuning)
-  const vertical = normal.y.abs()
-  const v2 = vertical.mul(vertical)
-  const v4 = v2.mul(v2)
-  const v8 = v4.mul(v4)
-  const narrow = max(float(1).sub(depth.div(1.17)), 0)
-  const contour = max(float(1).sub(depth.div(.48)), 0)
-  // Measured on neutral fields. The narrow peak sits on both vertical normals;
-  // the weaker shoulder decays into the face. Bright faces reflect less light.
-  const response = (light: number, lightSlope: number, night: number, nightSlope: number) =>
-    mix(light, night, dark).add(tone.mul(mix(lightSlope, nightSlope, dark)))
-  const rim = narrow.mul(v2).mul(response(.1225, -.0184, .1478, -.069))
-    .add(narrow.mul(v8).mul(response(.0442, -.087, .019, .0065)))
-    .add(depth.mul(-.5).exp().mul(v4).mul(response(.101, -.0911, .0909, -.0779)))
-    .add(depth.mul(-.2).exp().mul(float(1).sub(v2)).mul(response(.0007, -.028, .0031, -.0344)))
-    .add(contour.mul(response(-.1476, .0954, -.0743, .0941)))
+  // Rim highlights decay exponentially from the perimeter: skip both exp() calls inside deep panel interiors.
+  const rim = float(0).toVar()
+  If(depth.lessThan(35), () => {
+    const vertical = normal.y.abs()
+    const v2 = vertical.mul(vertical)
+    const v4 = v2.mul(v2)
+    const response = (light: number, lightSlope: number, night: number, nightSlope: number) =>
+      mix(light, night, dark).add(tone.mul(mix(lightSlope, nightSlope, dark)))
+    const acc = depth.mul(-.2).exp().mul(float(1).sub(v2)).mul(response(.0007, -.028, .0031, -.0344)).toVar()
+    If(depth.lessThan(18.5), () => {
+      acc.addAssign(depth.mul(-.5).exp().mul(v4).mul(response(.101, -.0911, .0909, -.0779)))
+    })
+    If(depth.lessThan(1.2), () => {
+      const v8 = v4.mul(v4)
+      const narrow = max(float(1).sub(depth.div(1.17)), 0)
+      const contour = max(float(1).sub(depth.div(.48)), 0)
+      acc.addAssign(narrow.mul(v2).mul(response(.1225, -.0184, .1478, -.069))
+        .add(narrow.mul(v8).mul(response(.0442, -.087, .019, .0065)))
+        .add(contour.mul(response(-.1476, .0954, -.0743, .0941))))
+    })
+    rim.assign(acc)
+  })
   return clamp(vec3(tone.add(tuning ? rim.mul(tuning.edges.x) : rim)).add(chroma), 0, 1)
 }
 
