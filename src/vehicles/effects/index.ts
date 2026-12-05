@@ -6,7 +6,7 @@ import {SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampWetness,poseSpot
 import {HeadlampBatch,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
-import {hasWaterSplit} from '../../world/water/sideOfSurface'
+import {mayHaveWaterSplit} from '../../world/water/sideOfSurface'
 import {hazeNow} from '../../world/weather/fog'
 import {activeFogBanks} from '../../world/weather/fogBanks'
 /** The beam's colour (the spot lights', effects/index.ts). */
@@ -300,14 +300,14 @@ class EffectWorld implements System {
     // Cones stay visible independently of the expensive terrain-lighting Headlights switch.
     const conesOn=nightRamp>0 && headlightCones.value>0 && headlightBrightness.value>0
     this.cones.visible=conesOn
-    this.conesBeyond.visible=conesOn && hasWaterSplit()
+    this.conesBeyond.visible=conesOn && mayHaveWaterSplit()
     const night=enabled ? nightRamp*Number(groundPools.value)*headlightBrightness.value : 0
     if(night>0)for(const e of this.vehicles.values()){const pool=e.poolSource(night);if(pool)sources.push(pool)}
     const terrain=this.terrain
     if(enabled&&terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size/2,this.poolGround)}
     const poolsOn=enabled && this.pools.drawn>0
     this.pools.mesh.visible=poolsOn
-    this.pools.beyond.visible=poolsOn && hasWaterSplit()
+    this.pools.beyond.visible=poolsOn && mayHaveWaterSplit()
     this.stats.pools=enabled?this.pools.drawn:0
     // The new lamps draw only with the preview on; the pods only while a jet is in the world.
     const optics=Number(headlampOptics.value)>0

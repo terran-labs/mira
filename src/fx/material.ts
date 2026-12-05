@@ -22,13 +22,21 @@ const noise = (v: Node<'vec2'>) => {
 export const LAVA_CONTACTS = 8
 export interface LavaContact { x: number; y: number; z: number; radius: number }
 
-let currentContacts: LavaContact[] = []
+const currentContactPool: LavaContact[] = Array.from({ length: LAVA_CONTACTS }, () => ({ x: 0, y: 0, z: 0, radius: 0 }))
+const currentContacts: LavaContact[] = []
 /** Every lava surface's `setContacts`, so vehicle effects update them all together. */
 const sinkers = new Set<(list: readonly LavaContact[]) => void>()
 
 /** Update the active list of vehicles intersecting lava (up to LAVA_CONTACTS nearest). */
 export function setLavaContacts(list: readonly LavaContact[]): void {
-  currentContacts = list.slice(0, LAVA_CONTACTS).map((c) => ({ ...c }))
+  const n = Math.min(list.length, LAVA_CONTACTS)
+  if (n === 0 && currentContacts.length === 0) return
+  currentContacts.length = n
+  for (let i = 0; i < n; i++) {
+    const src = list[i], dst = currentContactPool[i]
+    dst.x = src.x; dst.y = src.y; dst.z = src.z; dst.radius = src.radius
+    currentContacts[i] = dst
+  }
   for (const set of sinkers) set(currentContacts)
 }
 
@@ -355,8 +363,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     for (const k of lookKeys) look[k].value = wear[k]
     clock.value += dt; speed.value = p.flowSpeed.value; scale.value = p.noiseScale.value
     crust.value = p.crustAmount.value; glow.value = p.glowIntensity.value; altitude.value = level
-    direction.value.set(river ? 0 : Math.cos(p.flowDirection.value), river ? 1 : Math.sin(p.flowDirection.value))
-    stillDirection.value.set(Math.cos(p.flowDirection.value), Math.sin(p.flowDirection.value))
+    const fDir = p.flowDirection.value, fCos = Math.cos(fDir), fSin = Math.sin(fDir)
+    direction.value.set(river ? 0 : fCos, river ? 1 : fSin)
+    stillDirection.value.set(fCos, fSin)
     molten.value.setRGB(p.glowRed.value, p.glowGreen.value, p.glowBlue.value)
     const field = source?.() ?? null
     for (let i = 0; i < SWELL; i++) {
@@ -429,48 +438,56 @@ export interface WispShape { density: N; heat: N; haze: N }
  */
 export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = float(0), loose: N = float(0)): WispShape {
   const L: Record<keyof FireLookNodes, N> = fireLookNodes()
-  const y = q.y.clamp(0, 1), t = flow.mul(L.flow)
-  // The whole column sways and folds, more the higher it is: slow, large, never a shear.
-  const w1 = fireNoise(vec2(q.x.mul(1.1).add(seed.x.mul(37)), y.mul(1.5).sub(t.mul(0.6))))
-  const w2 = fireNoise(vec2(q.x.mul(2.4).add(seed.y.mul(19)), y.mul(3.1).sub(t.mul(1.2))))
-  const x = q.x.add(w1.sub(0.5).mul(0.95).add(w2.sub(0.5).mul(0.4)).mul(mix(y.pow(0.8), float(0.7), loose)).mul(turbulence))
-  // Strands: noise three times longer than wide, climbing, bent by the same fold.
-  const fine = x.mul(mix(float(1), float(2.6), spread)).mul(L.grain)
-  const s1 = fireNoise(vec2(fine.mul(2.1).add(seed.x.mul(11)), y.mul(L.grain).mul(0.8).sub(t.mul(1.5)).add(w1.mul(1.2))))
-  const s2 = fireNoise(vec2(fine.mul(4.9).add(seed.y.mul(7)), y.mul(L.grain).mul(1.9).sub(t.mul(2.6))))
-  const strands = s1.mul(0.65).add(s2.mul(0.35))
-  // Envelope: a gaussian across, narrowing gently upward (a curtain for a fire line, broken into
-  // uneven clumps), a soft foot, and a long fade to the top that starts at `reach`.
-  const edgeFade = float(1).sub(smoothstep(0.6, 0.98, q.x.abs()))
-  const sideCore = Fn(() => {
-    const out = float(0).toVar()
-    If(spread.greaterThan(0.5), () => {
-      out.assign(smoothstep(0.22, 0.7, fireNoise(vec2(q.x.mul(2.3).add(seed.x.mul(5)), t.mul(0.15).add(seed.y.mul(9))))).mul(float(1).sub(smoothstep(0.5, 0.95, q.x.abs()))))
-    }).Else(() => {
-      const column = x.div(mix(float(0.5), float(0.22), y))
-      out.assign(exp(column.mul(column).mul(-1.6)))
+  // Guard both the outer horizontal margin (|q.x| >= 0.98 => edgeFade == 0 => density, heat, haze == 0)
+  // and the tapered flame envelope (env <= 0.001 skips 2x fireNoise + 2x pow() on ~40% of empty upper corners).
+  const res = Fn(() => {
+    const out = vec3(0, 0, 0).toVar()
+    const absX = q.x.abs().toVar()
+    If(absX.lessThan(0.98), () => {
+      const y = q.y.clamp(0, 1).toVar()
+      const t = flow.mul(L.flow).toVar()
+      const edgeFade = float(1).sub(smoothstep(0.6, 0.98, absX)).toVar()
+      // The whole column sways and folds, more the higher it is: slow, large, never a shear.
+      const w1 = fireNoise(vec2(q.x.mul(1.1).add(seed.x.mul(37)), y.mul(1.5).sub(t.mul(0.6)))).toVar()
+      const w2 = fireNoise(vec2(q.x.mul(2.4).add(seed.y.mul(19)), y.mul(3.1).sub(t.mul(1.2))))
+      const x = q.x.add(w1.sub(0.5).mul(0.95).add(w2.sub(0.5).mul(0.4)).mul(mix(y.pow(0.8), float(0.7), loose)).mul(turbulence)).toVar()
+      // Envelope: a gaussian across, narrowing gently upward (a curtain for a fire line, broken into
+      // uneven clumps), a soft foot, and a long fade to the top that starts at `reach`.
+      const sideCore = float(0).toVar()
+      If(spread.greaterThan(0.5), () => {
+        sideCore.assign(smoothstep(0.22, 0.7, fireNoise(vec2(q.x.mul(2.3).add(seed.x.mul(5)), t.mul(0.15).add(seed.y.mul(9))))).mul(float(1).sub(smoothstep(0.5, 0.95, absX))))
+      }).Else(() => {
+        const column = x.div(mix(float(0.5), float(0.22), y))
+        sideCore.assign(exp(column.mul(column).mul(-1.6)))
+      })
+      const side = sideCore.mul(edgeFade)
+      const foot = smoothstep(0, mix(float(0.16), float(0.42), loose), y)
+      const top = float(1).sub(smoothstep(L.reach, 1, y)).pow(1.4)
+      const env = side.mul(foot).mul(top).toVar()
+      If(env.greaterThan(0.001), () => {
+        // Strands: noise three times longer than wide, climbing, bent by the same fold.
+        const fine = x.mul(mix(float(1), float(2.6), spread)).mul(L.grain)
+        const s1 = fireNoise(vec2(fine.mul(2.1).add(seed.x.mul(11)), y.mul(L.grain).mul(0.8).sub(t.mul(1.5)).add(w1.mul(1.2))))
+        const s2 = fireNoise(vec2(fine.mul(4.9).add(seed.y.mul(7)), y.mul(L.grain).mul(1.9).sub(t.mul(2.6))))
+        const strands = s1.mul(0.65).add(s2.mul(0.35))
+        // Thinning: the strands must be denser the higher they are to show at all, over a wide soft band.
+        const thin = smoothstep(y.mul(0.6).sub(0.15), y.mul(0.6).add(0.4), strands)
+        const d = env.mul(thin).mul(mix(float(0.4), float(1.5), strands.pow(L.filament))).clamp(0, 1).toVar()
+        // Only the dense heart of a layer is hot, so a stack of layers keeps its structure instead of
+        // burning out to one white patch at the root.
+        const h = d.pow(1.1).mul(mix(float(1), float(0.42), y)).mul(L.warmth).clamp(0, 1)
+        out.x.assign(d)
+        out.y.assign(h)
+      })
+      // A wide, faint glow round the root: the hot air the fire stands in. It wavers slowly.
+      If(loose.lessThan(0.999).and(y.lessThan(0.95)), () => {
+        const waver = fireNoise(vec2(q.x.mul(1.7).add(seed.y.mul(13)), y.mul(2.2).sub(t.mul(0.9)))).mul(0.6).add(0.55)
+        out.z.assign(exp(q.x.mul(q.x).mul(-2.6)).mul(edgeFade).mul(float(1).sub(y).pow(2.2)).mul(smoothstep(0, 0.08, y).mul(0.7).add(0.3)).mul(waver).mul(L.haze).mul(float(1).sub(loose)))
+      })
     })
     return out
   })()
-  const side = sideCore.mul(edgeFade)
-  const foot = smoothstep(0, mix(float(0.16), float(0.42), loose), y)
-  const top = float(1).sub(smoothstep(L.reach, 1, y)).pow(1.4)
-  // Thinning: the strands must be denser the higher they are to show at all, over a wide soft band.
-  const thin = smoothstep(y.mul(0.6).sub(0.15), y.mul(0.6).add(0.4), strands)
-  const density = side.mul(foot).mul(top).mul(thin).mul(mix(float(0.4), float(1.5), strands.pow(L.filament))).clamp(0, 1)
-  // Only the dense heart of a layer is hot, so a stack of layers keeps its structure instead of
-  // burning out to one white patch at the root.
-  const heat = density.pow(1.1).mul(mix(float(1), float(0.42), y)).mul(L.warmth).clamp(0, 1)
-  // A wide, faint glow round the root: the hot air the fire stands in. It wavers slowly.
-  const haze = Fn(() => {
-    const out = float(0).toVar()
-    If(loose.lessThan(0.999).and(y.lessThan(0.95)).and(q.x.abs().lessThan(0.98)), () => {
-      const waver = fireNoise(vec2(q.x.mul(1.7).add(seed.y.mul(13)), y.mul(2.2).sub(t.mul(0.9)))).mul(0.6).add(0.55)
-      out.assign(exp(q.x.mul(q.x).mul(-2.6)).mul(edgeFade).mul(float(1).sub(y).pow(2.2)).mul(smoothstep(0, 0.08, y).mul(0.7).add(0.3)).mul(waver).mul(L.haze).mul(float(1).sub(loose)))
-    })
-    return out
-  })()
-  return { density, heat, haze }
+  return { density: res.x, heat: res.y, haze: res.z }
 }
 
 /**

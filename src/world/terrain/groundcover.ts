@@ -309,6 +309,9 @@ export function hueMatrix(degrees: number, out = new THREE.Matrix3()): THREE.Mat
   return out.set(c + k, k - s, k + s, k + s, c + k, k - s, k - s, k + s, c + k)
 }
 
+const PAD_CLEAR_2 = PAD_VEGETATION_CLEAR * PAD_VEGETATION_CLEAR
+const PAD_FEATHER_2 = PAD_VEGETATION_FEATHER * PAD_VEGETATION_FEATHER
+
 /** One shape drawn many times: its mesh and the per-plant values the shader reads. */
 class Batch {
   readonly mesh: THREE.Mesh
@@ -317,20 +320,28 @@ class Batch {
   private readonly param: THREE.InstancedBufferAttribute
   private readonly tint: THREE.InstancedBufferAttribute
   private readonly ground: THREE.InstancedBufferAttribute
+  readonly originArr: Float32Array
+  readonly paramArr: Float32Array
+  readonly tintArr: Float32Array
+  readonly groundArr: Float32Array
   private readonly attrs: readonly THREE.InstancedBufferAttribute[]
   /** Plants written so far in this pass, and last uploaded count. */
-  private k = 0
+  k = 0
   private lastCount = -1
 
-  constructor(shape: THREE.BufferGeometry, private readonly room: number, material: THREE.Material) {
+  constructor(shape: THREE.BufferGeometry, readonly room: number, material: THREE.Material) {
     const count = room
     const g = shape as THREE.InstancedBufferGeometry
     g.instanceCount = 0
     this.geometry = g
-    this.origin = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
-    this.param = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
-    this.tint = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
-    this.ground = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
+    this.originArr = new Float32Array(count * 3)
+    this.paramArr = new Float32Array(count * 4)
+    this.tintArr = new Float32Array(count * 3)
+    this.groundArr = new Float32Array(count * 4)
+    this.origin = new THREE.InstancedBufferAttribute(this.originArr, 3)
+    this.param = new THREE.InstancedBufferAttribute(this.paramArr, 4)
+    this.tint = new THREE.InstancedBufferAttribute(this.tintArr, 3)
+    this.ground = new THREE.InstancedBufferAttribute(this.groundArr, 4)
     this.attrs = [this.origin, this.param, this.tint, this.ground]
     g.setAttribute('aOrigin', this.origin)
     g.setAttribute('aParam', this.param)
@@ -347,13 +358,12 @@ class Batch {
   add(sO: Float32Array, sP: Float32Array, sT: Float32Array, sG: Float32Array, s: number): void {
     // A shape given a share of the layer's cells (LayerSpec.share) draws no more than that.
     if (this.k >= this.room) return
-    const k = this.k++
-    const O = this.origin.array as Float32Array, P = this.param.array as Float32Array
-    const T = this.tint.array as Float32Array, G = this.ground.array as Float32Array
-    O[k * 3] = sO[s * 3]; O[k * 3 + 1] = sO[s * 3 + 1]; O[k * 3 + 2] = sO[s * 3 + 2]
-    P[k * 4] = sP[s * 4]; P[k * 4 + 1] = sP[s * 4 + 1]; P[k * 4 + 2] = sP[s * 4 + 2]; P[k * 4 + 3] = sP[s * 4 + 3]
-    T[k * 3] = sT[s * 3]; T[k * 3 + 1] = sT[s * 3 + 1]; T[k * 3 + 2] = sT[s * 3 + 2]
-    G[k * 4] = sG[s * 4]; G[k * 4 + 1] = sG[s * 4 + 1]; G[k * 4 + 2] = sG[s * 4 + 2]; G[k * 4 + 3] = sG[s * 4 + 3]
+    const k = this.k++, k3 = k * 3, k4 = k * 4, s3 = s * 3, s4 = s * 4
+    const O = this.originArr, P = this.paramArr, T = this.tintArr, G = this.groundArr
+    O[k3] = sO[s3]; O[k3 + 1] = sO[s3 + 1]; O[k3 + 2] = sO[s3 + 2]
+    P[k4] = sP[s4]; P[k4 + 1] = sP[s4 + 1]; P[k4 + 2] = sP[s4 + 2]; P[k4 + 3] = sP[s4 + 3]
+    T[k3] = sT[s3]; T[k3 + 1] = sT[s3 + 1]; T[k3 + 2] = sT[s3 + 2]
+    G[k4] = sG[s4]; G[k4 + 1] = sG[s4 + 1]; G[k4 + 2] = sG[s4 + 2]; G[k4 + 3] = sG[s4 + 3]
   }
 
   /** Draw what was added, uploading only that much. */
@@ -648,18 +658,87 @@ class Layer {
     const far = this.spec.n * this.spec.spacing * 0.5 * 0.95 * reachScale.value + this.margin
     const far2 = far * far
     const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround
-    const active = this.activeSlots, shapeOf = this.slotShape
+    const active = this.activeSlots
+    const nearMin = lodNear * 0.8
+    const nearMax = lodNear * 1.2
+    const nearMin2 = nearMin * nearMin
+    const nearMax2 = nearMax * nearMax
+    if (batches.length === 1) {
+      const { near, far: distant } = batches[0]
+      const nO = near.originArr, nP = near.paramArr, nT = near.tintArr, nG = near.groundArr, nRoom = near.room
+      let nk = 0
+      if (distant) {
+        const fO = distant.originArr, fP = distant.paramArr, fT = distant.tintArr, fG = distant.groundArr, fRoom = distant.room
+        let fk = 0
+        for (let idx = 0; idx < activeCount; idx++) {
+          const s = active[idx]
+          const s3 = s * 3
+          const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
+          const d2 = dx * dx + dz * dz
+          if (d2 > far2) continue
+          const s4 = s * 4
+          let isFar = d2 > nearMax2
+          if (!isFar && d2 > nearMin2) {
+            const at = lodNear * (0.8 + 0.4 * ((sP[s4] * 2.17) % 1))
+            isFar = d2 > at * at
+          }
+          if (isFar) {
+            if (fk >= fRoom) continue
+            const k3 = fk * 3, k4 = fk * 4
+            fk++
+            fO[k3] = sO[s3]; fO[k3 + 1] = sO[s3 + 1]; fO[k3 + 2] = sO[s3 + 2]
+            fP[k4] = sP[s4]; fP[k4 + 1] = sP[s4 + 1]; fP[k4 + 2] = sP[s4 + 2]; fP[k4 + 3] = sP[s4 + 3]
+            fT[k3] = sT[s3]; fT[k3 + 1] = sT[s3 + 1]; fT[k3 + 2] = sT[s3 + 2]
+            fG[k4] = sG[s4]; fG[k4 + 1] = sG[s4 + 1]; fG[k4 + 2] = sG[s4 + 2]; fG[k4 + 3] = sG[s4 + 3]
+          } else {
+            if (nk >= nRoom) continue
+            const k3 = nk * 3, k4 = nk * 4
+            nk++
+            nO[k3] = sO[s3]; nO[k3 + 1] = sO[s3 + 1]; nO[k3 + 2] = sO[s3 + 2]
+            nP[k4] = sP[s4]; nP[k4 + 1] = sP[s4 + 1]; nP[k4 + 2] = sP[s4 + 2]; nP[k4 + 3] = sP[s4 + 3]
+            nT[k3] = sT[s3]; nT[k3 + 1] = sT[s3 + 1]; nT[k3 + 2] = sT[s3 + 2]
+            nG[k4] = sG[s4]; nG[k4 + 1] = sG[s4 + 1]; nG[k4 + 2] = sG[s4 + 2]; nG[k4 + 3] = sG[s4 + 3]
+          }
+        }
+        near.k = nk
+        distant.k = fk
+        near.end()
+        distant.end()
+      } else {
+        for (let idx = 0; idx < activeCount; idx++) {
+          const s = active[idx]
+          const s3 = s * 3
+          const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
+          if (dx * dx + dz * dz > far2) continue
+          if (nk >= nRoom) break
+          const s4 = s * 4, k3 = nk * 3, k4 = nk * 4
+          nk++
+          nO[k3] = sO[s3]; nO[k3 + 1] = sO[s3 + 1]; nO[k3 + 2] = sO[s3 + 2]
+          nP[k4] = sP[s4]; nP[k4 + 1] = sP[s4 + 1]; nP[k4 + 2] = sP[s4 + 2]; nP[k4 + 3] = sP[s4 + 3]
+          nT[k3] = sT[s3]; nT[k3 + 1] = sT[s3 + 1]; nT[k3 + 2] = sT[s3 + 2]
+          nG[k4] = sG[s4]; nG[k4 + 1] = sG[s4 + 1]; nG[k4 + 2] = sG[s4 + 2]; nG[k4 + 3] = sG[s4 + 3]
+        }
+        near.k = nk
+        near.end()
+      }
+      return
+    }
+    const shapeOf = this.slotShape
     for (let b = 0; b < batches.length; b++) { batches[b].near.begin(); batches[b].far?.begin() }
     for (let idx = 0; idx < activeCount; idx++) {
       const s = active[idx]
-      const dx = sO[s * 3] - camX, dz = sO[s * 3 + 2] - camZ
+      const s3 = s * 3
+      const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
       const d2 = dx * dx + dz * dz
       if (d2 > far2) continue
       const { near, far: distant } = batches[shapeOf[s]]
       if (distant) {
-        // Each plant changes shape at its own distance, picked by its random turn.
-        const at = lodNear * (0.8 + 0.4 * ((sP[s * 4] * 2.17) % 1))
-        if (d2 > at * at) { distant.add(sO, sP, sT, sG, s); continue }
+        let isFar = d2 > nearMax2
+        if (!isFar && d2 > nearMin2) {
+          const at = lodNear * (0.8 + 0.4 * ((sP[s * 4] * 2.17) % 1))
+          isFar = d2 > at * at
+        }
+        if (isFar) { distant.add(sO, sP, sT, sG, s); continue }
       }
       near.add(sO, sP, sT, sG, s)
     }
@@ -731,11 +810,12 @@ class Layer {
       || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return
     // Strictly exclude all groundcover inside every materialization pad and its staging apron.
     let minPadDist2 = Infinity
-    const padClear2 = PAD_VEGETATION_CLEAR * PAD_VEGETATION_CLEAR
-    for (const sp of data.layout.spawns) {
+    const spawns = data.layout.spawns
+    for (let i = 0; i < spawns.length; i++) {
+      const sp = spawns[i]
       const pdx = wrapDelta(wx, sp.x, data.size), pdz = wrapDelta(wz, sp.z, data.size)
       const d2 = pdx * pdx + pdz * pdz
-      if (d2 < padClear2) return
+      if (d2 < PAD_CLEAR_2) return
       if (d2 < minPadDist2) minPadDist2 = d2
     }
     const monument = data.monument
@@ -744,18 +824,24 @@ class Layer {
       const mdx = wrapDelta(wx, monument.x, data.size), mdz = wrapDelta(wz, monument.z, data.size)
       if (mdx * mdx + mdz * mdz < mr * mr) return
     }
-    for (const site of data.architectures ?? []) {
-      const dx = wrapDelta(wx, site.x, data.size), dz = wrapDelta(wz, site.z, data.size)
-      const along = dx * site.dirX + dz * site.dirZ
-      const across = dx * site.dirZ - dz * site.dirX
-      const edge = Math.max(Math.abs(along) - site.radius - 5, Math.abs(across) - site.radius * 0.65)
-      if (edge < unit(h, 19) * 3) return
+    const archs = data.architectures
+    if (archs && archs.length) {
+      const archEdgeCut = unit(h, 19) * 3
+      for (let i = 0; i < archs.length; i++) {
+        const site = archs[i]
+        const dx = wrapDelta(wx, site.x, data.size), dz = wrapDelta(wz, site.z, data.size)
+        const along = dx * site.dirX + dz * site.dirZ
+        const across = dx * site.dirZ - dz * site.dirX
+        const edge = Math.max(Math.abs(along) - site.radius - 5, Math.abs(across) - site.radius * 0.65)
+        if (edge < archEdgeCut) return
+      }
     }
     // Over a cavern the grid's ground is the cavern's floor: nothing grows inside or on the pit.
     if (nearCavern(data, wx, wz, 21)) return
     const caves = data.caves
     if (caves && caves.length) {
-      for (const c of caves) {
+      for (let i = 0; i < caves.length; i++) {
+        const c = caves[i]
         const cdx = wrapDelta(wx, c.x, data.size), cdz = wrapDelta(wz, c.z, data.size)
         if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) return
       }
@@ -771,7 +857,7 @@ class Layer {
     const half = data.size * 0.5
     const gi = Math.min(data.resolution - 1, Math.round((wz + half) / data.cell)) * data.resolution +
       Math.min(data.resolution - 1, Math.round((wx + half) / data.cell))
-    if (minPadDist2 < PAD_VEGETATION_FEATHER * PAD_VEGETATION_FEATHER) {
+    if (minPadDist2 < PAD_FEATHER_2) {
       const minPadDist = Math.sqrt(minPadDist2)
       const t = (minPadDist - PAD_VEGETATION_CLEAR) / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR)
       if (unit(phash2(cx, cz, this.seed + 7, cells), 9) > t * t * (3 - 2 * t)) return
@@ -1011,17 +1097,23 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
     return out
   })()
   // Far plants sink back toward the ground's colour before they vanish.
+  // Keep size (cameraViewMatrix*vec4 + length + smoothstep) and far (length + smoothstep)
+  // in the vertex stage: both are constant per plant instance, so packing them in one vec2
+  // varying removes a 4x4 matrix multiply, sqrt, fract, and two smoothsteps from every fragment.
   const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
-  const showMine = own.mul(float(1).sub(far.mul(0.55)))
+  const plantVert = varying(vec2(size, far))
+  const sizeV = plantVert.x
+  const farV = plantVert.y
+  const showMine = own.mul(float(1).sub(farV.mul(0.55)))
   // The base is darkened: a contact shadow where the plant meets the soil.
-  const contact = smoothstep(0, 0.22, local.y.mul(size)).mul(0.45).add(0.55)
+  const contact = smoothstep(0, 0.22, local.y.mul(sizeV)).mul(0.45).add(0.55)
   material.colorNode = mix(soil, mine, showMine).mul(contact)
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
   // Pulses in slow waves that travel across the ground, so a grove breathes together.
   // Skip pulse sin() on >95% of grass fragments whose vertex glow attribute is zero.
   material.emissiveNode = Fn(() => {
     const out = vec3(0, 0, 0).toVar()
-    const g = glow.mul(float(1).sub(far)).toVar()
+    const g = glow.mul(float(1).sub(farV)).toVar()
     If(g.greaterThan(0.001), () => {
       const pulse = sin(time.mul(1.6).sub(origin.x.mul(0.11)).sub(origin.z.mul(0.08))).mul(0.3).add(0.8)
       out.assign(mine.mul(g).mul(pulse).mul(glowScale))
@@ -1063,6 +1155,18 @@ export class GroundCover implements System {
     Array.from({ length: 4 }, () => ({ x: 0, z: 0, r: 1, w: 0, d2: Infinity, o: null }))
   private trailOf: THREE.Object3D | null = null
   private readonly trail: { x: number; z: number; t: number; r: number; w: number }[] = []
+  private readonly trailPool: { x: number; z: number; t: number; r: number; w: number }[] = []
+  private riversLoaded = false
+  private riversSea = Number.NaN
+  private riversCache: ReturnType<typeof waterRiverLines> | undefined
+  private readonly getRiversBound = (): ReturnType<typeof waterRiverLines> | undefined => {
+    if (!this.riversLoaded) {
+      this.riversLoaded = true
+      this.riversCache = waterRiverLines(this.sampler.data, this.sampler, this.riversSea)
+    }
+    return this.riversCache
+  }
+  private readonly heightAtBound = (x: number, z: number): number => this.sampler.heightAt(x, z)
   /** How long replanting may take each frame, in milliseconds. Tests set it to finish at once or to crawl. */
   sliceMs = SLICE_MS
   private treeLine = 0
@@ -1296,7 +1400,7 @@ export class GroundCover implements System {
       const rough = Math.max(strength, Math.max(0, (storminess.value - 0.5) * 2))
       fireflies.out.value = 1 - 0.8 * Math.min(1, Math.max(0, (rough - 0.3) / 0.6))
       fireflies.wind.value.set(Math.cos(heading), Math.sin(heading)).multiplyScalar(0.3 + 1.2 * strength)
-      this.scare.update(dt, this.camera.position, this.vehicles?.() ?? null, (x, z) => this.sampler.heightAt(x, z))
+      this.scare.update(dt, this.camera.position, this.vehicles?.() ?? null, this.heightAtBound)
     }
     const p = this.camera.position
     let changed = false
@@ -1306,22 +1410,17 @@ export class GroundCover implements System {
     const flowers = this.amount * this.budget.flowers * terrainFlowers.value
     const nightLife = this.budget.nightlife * terrainNightLife.value
     const sea = worldLavaAltitude.value
-    let riversLoaded = false
-    let riversCache: ReturnType<typeof waterRiverLines> | undefined
-    const getRivers = () => {
-      if (!riversLoaded) {
-        riversLoaded = true
-        riversCache = waterRiverLines(this.sampler.data, this.sampler, sea)
-      }
-      return riversCache
-    }
-    for (const l of this.layers) {
+    this.riversLoaded = false
+    this.riversSea = sea
+    this.riversCache = undefined
+    for (let li = 0; li < this.layers.length; li++) {
+      const l = this.layers[li]
       const kind = l.kind
       // Night life is planted all day and stays in the draw list all day: by day each light
       // is a quad of no size (fireflies.ts), so its pipeline is built with the world's first
       // frame and dusk has nothing to plant, show or compile.
       const amount = kind === 'grass' ? this.amount * this.budget.density : kind === 'motes' ? nightLife : flowers
-      changed = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, getRivers) || changed
+      changed = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, this.getRiversBound) || changed
     }
     // The coverage map is 31 kB: re-uploading it when any row scrolled is cheap.
     if (changed) this.coverTex.needsUpdate = true
@@ -1366,11 +1465,16 @@ export class GroundCover implements System {
     swishCentre.value.copy(swish.centre); swishTop.value = swish.top; swishBend.value = coverSwishBend.value
     // The trail: where the nearest vehicle was about a quarter and a half second ago.
     const lead = slots[0], trail = this.trail
-    if (lead.o !== this.trailOf) { this.trailOf = lead.o; trail.length = 0 }
-    while (trail.length && this.clock - trail[0].t > 1) trail.shift()
+    if (lead.o !== this.trailOf) {
+      this.trailOf = lead.o
+      while (trail.length) this.trailPool.push(trail.pop()!)
+    }
+    while (trail.length && this.clock - trail[0].t > 1) this.trailPool.push(trail.shift()!)
     const last = trail[trail.length - 1]
     if (lead.o && (!last || (lead.x - last.x) ** 2 + (lead.z - last.z) ** 2 > 0.09)) {
-      trail.push({ x: lead.x, z: lead.z, t: this.clock, r: lead.r, w: lead.w })
+      const rec = this.trailPool.pop() ?? { x: 0, z: 0, t: 0, r: 0, w: 0 }
+      rec.x = lead.x; rec.z = lead.z; rec.t = this.clock; rec.r = lead.r; rec.w = lead.w
+      trail.push(rec)
     }
     let k = slots.length
     for (let ti = 0; ti < TRAIL_TAPS.length; ti++) {

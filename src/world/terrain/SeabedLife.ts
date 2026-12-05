@@ -1562,6 +1562,26 @@ interface PatchEntry {
 /** Per-plant values of a patch of plants, in the order they were planted. */
 interface PlantArrays { origins: Float32Array; spins: Float32Array; tints: Float32Array; glows: Float32Array }
 
+/** Copy plant `i` from `src` into slot `k` of `to`, setting fade share in `spins[k*4+3]`. */
+function copyFloraPlant(src: PlantArrays, to: PlantArrays, k: number, i: number, share: number): void {
+  const k4 = k * 4, i4 = i * 4
+  to.origins[k4] = src.origins[i4]
+  to.origins[k4 + 1] = src.origins[i4 + 1]
+  to.origins[k4 + 2] = src.origins[i4 + 2]
+  to.origins[k4 + 3] = src.origins[i4 + 3]
+  to.spins[k4] = src.spins[i4]
+  to.spins[k4 + 1] = src.spins[i4 + 1]
+  to.spins[k4 + 2] = src.spins[i4 + 2]
+  to.spins[k4 + 3] = share
+  const k3 = k * 3, i3 = i * 3
+  to.tints[k3] = src.tints[i3]
+  to.tints[k3 + 1] = src.tints[i3 + 1]
+  to.tints[k3 + 2] = src.tints[i3 + 2]
+  to.glows[k3] = src.glows[i3]
+  to.glows[k3 + 1] = src.glows[i3 + 1]
+  to.glows[k3 + 2] = src.glows[i3 + 2]
+}
+
 /**
  * A kelp patch in two forms. `mesh` draws the plants near the camera in full detail; the
  * patch's own mesh draws the rest plain. `source` is every plant as planted; the two meshes
@@ -1712,8 +1732,11 @@ export class SeabedLife implements System {
     // camera), and 1 while water.kelpMorph is on. Off, the full form is drawn as it always was.
     const kelpMorphAt = new THREE.Vector3(0, 1, 0)
     const kelpMorphU = uniform(kelpMorphAt).setGroup(renderGroup).onRenderUpdate(() => {
-      const lod = kelpLod()
-      return lod.band > 0 ? kelpMorphAt.set(lod.reach - lod.band, lod.reach, 1) : kelpMorphAt.set(0, 1, 0)
+      const morphVal = waterKelpMorph.value
+      if (!(morphVal > 0)) return kelpMorphAt.set(0, 1, 0)
+      const reach = Math.max(0, waterKelpDetail.value) * KELP_LOD_REACH[levelNumber(qualityLevel.value)]
+      const band = Math.min(reach, morphVal)
+      return band > 0 ? kelpMorphAt.set(reach - band, reach, 1) : kelpMorphAt.set(0, 1, 0)
     })
     const travel = uniform(this.vehicleTravel).setGroup(renderGroup).onRenderUpdate(() => this.vehicleTravel)
     const vehiclePosU = uniform(this.vehicleVec).setGroup(renderGroup).onRenderUpdate(() => this.vehicleVec)
@@ -1752,7 +1775,8 @@ export class SeabedLife implements System {
     const pebble = stoneLook(positionLocal, { scale: 3.2, relief: 0.7, bedding: 0.3, silt: 0.3 })
     // Each cobble in a cluster is a different rock: break the colour up at the scale of a stone,
     // fading out past 50..100 m to skip 3D Simplex noise on distant seabed pebbles.
-    const varietyW = float(1).sub(smoothstep(50, 100, positionView.length()))
+    // Evaluate the fade in the vertex stage (cobbles are <1 m across) to skip per-fragment length().
+    const varietyW = float(1).sub(smoothstep(50, 100, positionView.length())).toVarying('vCobbleVar')
     const variety = Fn(() => {
       const out = float(1).toVar()
       const w = varietyW.toVar()
@@ -2357,7 +2381,12 @@ export class SeabedLife implements System {
     const aboveSea = !!c && c.y > sea + 1.5
     const deepCutoffY = sea - Math.max(18, waterClarity.value * 1.8)
     const maxDist = aboveSea ? Math.min(this.drawDistance, 140) : this.drawDistance
-    for (const entry of this.patches) {
+    const morphOn = waterKelpMorph.value > 0
+    const kelpReach = Math.max(0, waterKelpDetail.value) * (morphOn ? KELP_LOD_REACH[levelNumber(qualityLevel.value)] : 1)
+    const kelpHold = morphOn && kelpReach > 0 ? KELP_LOD_HOLD : 0
+    const kelpBand = kelpHold > 0 ? kelpHold : kelpReach > 0 ? Math.max(0, waterKelpFade.value) : 0
+    for (let pi = 0; pi < this.patches.length; pi++) {
+      const entry = this.patches[pi]
       const shown = Math.max(0, Math.round(entry.fullCount * density))
       if (entry.isCobble) {
         (entry.mesh as THREE.InstancedMesh).count = shown
@@ -2384,10 +2413,15 @@ export class SeabedLife implements System {
         entry.mesh.updateMatrix()
       }
       const dx = s.center.x + ox - c.x, dy = s.center.y - c.y, dz = s.center.z + oz - c.z
-      const gap = Math.sqrt(dx * dx + dy * dy + dz * dz) - s.radius
-      entry.mesh.visible = gap < maxDist &&
+      const distSq = dx * dx + dy * dy + dz * dz
+      const maxR = maxDist + s.radius
+      const visible = distSq < maxR * maxR &&
         !overHorizon(s.center.x + ox, s.center.z + oz, s.radius, s.center.y + s.radius)
-      if (entry.detail) this.sortDetail(entry, entry.detail, shown, c.x - ox, c.y, c.z - oz, gap)
+      entry.mesh.visible = visible
+      if (entry.detail) {
+        const gap = visible ? Math.sqrt(distSq) - s.radius : Infinity
+        this.sortDetail(entry, entry.detail, shown, c.x - ox, c.y, c.z - oz, gap, kelpReach, kelpHold, kelpBand)
+      }
     }
   }
 
@@ -2401,11 +2435,12 @@ export class SeabedLife implements System {
    * dealt again each frame: a few dozen plants, four small buffers. Both meshes use the kelp
    * material, so a plant changing form builds nothing.
    */
-  private sortDetail(entry: PatchEntry, d: PatchDetail, shown: number, cx: number, cy: number, cz: number, gap: number): void {
+  private sortDetail(
+    entry: PatchEntry, d: PatchDetail, shown: number, cx: number, cy: number, cz: number, gap: number,
+    reach: number, hold: number, band: number,
+  ): void {
     // With water.kelpMorph on, the detail distance follows the graphics level, a plant in its
     // full form keeps it `hold` metres past that distance, and there is no stippled fade.
-    const lod = kelpLod(), reach = lod.reach, hold = lod.hold
-    const band = hold > 0 ? hold : reach > 0 ? Math.max(0, waterKelpFade.value) : 0
     const farGeom = entry.mesh.geometry as THREE.InstancedBufferGeometry, nearGeom = d.mesh.geometry as THREE.InstancedBufferGeometry
     if (!entry.mesh.visible || gap > reach + band || reach <= 0) {
       d.mesh.visible = false
@@ -2424,11 +2459,12 @@ export class SeabedLife implements System {
       return
     }
     const src = d.source
+    const reachSq = reach * reach, reachHoldSq = (reach + hold) * (reach + hold)
     if (hold > 0 && d.dealt && shown === d.lastShown && reach === d.lastReach && hold === d.lastHold) {
-      const reachSq = reach * reach, reachHoldSq = (reach + hold) * (reach + hold)
       let changed = false
       for (let i = 0; i < shown; i++) {
-        const x = src.origins[i * 4] - cx, y = src.origins[i * 4 + 1] + src.origins[i * 4 + 3] * 0.5 - cy, z = src.origins[i * 4 + 2] - cz
+        const i4 = i * 4
+        const x = src.origins[i4] - cx, y = src.origins[i4 + 1] + src.origins[i4 + 3] * 0.5 - cy, z = src.origins[i4 + 2] - cz
         const distSq = x * x + y * y + z * z
         const full = distSq < reachSq || (d.full[i] === 1 && distSq < reachHoldSq)
         if ((full ? 1 : 0) !== d.full[i]) { changed = true; break }
@@ -2459,31 +2495,27 @@ export class SeabedLife implements System {
       }
     }
     let n = 0, f = 0
-    /** Copy plant `i` into slot `k` of `to`, drawn as `share` says (see the kelp material). */
-    const put = (to: PlantArrays, k: number, i: number, share: number): void => {
-      for (let j = 0; j < 4; j++) { to.origins[k * 4 + j] = src.origins[i * 4 + j]; to.spins[k * 4 + j] = src.spins[i * 4 + j] }
-      to.spins[k * 4 + 3] = share
-      for (let j = 0; j < 3; j++) { to.tints[k * 3 + j] = src.tints[i * 3 + j]; to.glows[k * 3 + j] = src.glows[i * 3 + j] }
-    }
-    const reachSq = reach * reach, reachHoldSq = (reach + hold) * (reach + hold)
+    const reachBandSq = (reach + band) * (reach + band)
     for (let i = 0; i < shown; i++) {
-      const x = src.origins[i * 4] - cx, y = src.origins[i * 4 + 1] + src.origins[i * 4 + 3] * 0.5 - cy, z = src.origins[i * 4 + 2] - cz
+      const i4 = i * 4
+      const x = src.origins[i4] - cx, y = src.origins[i4 + 1] + src.origins[i4 + 3] * 0.5 - cy, z = src.origins[i4 + 2] - cz
+      const distSq = x * x + y * y + z * z
       if (hold > 0) {
         // Levels of detail: into the full form inside the detail distance, out of it only
         // `hold` metres beyond. Out there the full form is drawn in the plain form's shape.
-        const distSq = x * x + y * y + z * z
         const full = distSq < reachSq || (d.full[i] === 1 && distSq < reachHoldSq)
         d.full[i] = full ? 1 : 0
-        if (full) put(d.near, n++, i, 0); else put(d.far, f++, i, 0)
+        if (full) copyFloraPlant(src, d.near, n++, i, 0); else copyFloraPlant(src, d.far, f++, i, 0)
+      } else if (distSq < reachSq) {
+        copyFloraPlant(src, d.near, n++, i, 0)
+      } else if (band > 0 && distSq < reachBandSq) {
+        // Changing form: how much of the full form shows, 1 at the inner edge to 0 at the outer.
+        const dist = Math.sqrt(distSq)
+        const full = Math.min(0.999, Math.max(0.001, 1 - (dist - reach) / band))
+        copyFloraPlant(src, d.near, n++, i, -full)
+        copyFloraPlant(src, d.far, f++, i, full)
       } else {
-        const dist = Math.sqrt(x * x + y * y + z * z)
-        if (dist < reach) put(d.near, n++, i, 0)
-        else if (dist < reach + band) {
-          // Changing form: how much of the full form shows, 1 at the inner edge to 0 at the outer.
-          const full = Math.min(0.999, Math.max(0.001, 1 - (dist - reach) / band))
-          put(d.near, n++, i, -full)
-          put(d.far, f++, i, full)
-        } else put(d.far, f++, i, 0)
+        copyFloraPlant(src, d.far, f++, i, 0)
       }
     }
     nearGeom.instanceCount = n
