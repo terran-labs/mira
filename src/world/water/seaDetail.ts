@@ -6,7 +6,7 @@
  * sea and the waterline on the lens meets the water where it is drawn.
  */
 import * as THREE from 'three/webgpu'
-import { cameraPosition, float, mix, mx_noise_float, renderGroup, sin, smoothstep, uniform, vec3 } from 'three/tsl'
+import { Fn, If, cameraPosition, float, mix, mx_noise_float, renderGroup, sin, smoothstep, uniform, vec3 } from 'three/tsl'
 import { worldSeed } from '../../../shared/params'
 import { prevailingWindBaseHeading, prevailingWindGustiness, prevailingWindHeading, prevailingWindStrength, weatherTime, windDirection } from '../weather'
 import { gustiness, storminess, windSpeed } from '../weather/params'
@@ -270,8 +270,7 @@ export const patchAt = (xz: THREE.Node<'vec2'>) => {
   return patchAtWind(along, across)
 }
 
-function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: THREE.Node<'float'>) {
-  const strength = chop.mul(visual).clamp(0, 1).mul(detailOn)
+function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: THREE.Node<'float'>, strength: THREE.Node<'float'>) {
   const q = vec3(w.x.mul(0.3).add(seaSeedOffset.x), w.y.mul(0.3).add(seaSeedOffset.y), seaNoiseTime.mul(0.6))
   const wx = mx_noise_float(q)
   const wz = mx_noise_float(q.add(vec3(17.3, 5.1, 0)))
@@ -391,7 +390,13 @@ export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: numb
  * the surface the physics floats on. Phase-warped by the same noise as the chop's normals, so
  * the shapes you see are the ones the light picks out. Nothing at the levels without detail.
  */
-export const detailHeight = (w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: THREE.Node<'float'> = patchAt(w)) => {
-  const near = float(1).sub(smoothstep(20, 80, w.sub(cameraPosition.xz).length()))
-  return detailSum(w, cell, patchHere).mul(near)
-}
+export const detailHeight = (w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere?: THREE.Node<'float'>) => Fn(() => {
+  const out = float(0).toVar()
+  const near = float(1).sub(smoothstep(20, 80, w.sub(cameraPosition.xz).length())).toVar()
+  const strength = chop.mul(visual).clamp(0, 1).mul(detailOn).toVar()
+  // Skip 3x 3D Simplex noises + 4x sin() on >95% of clipmap sea vertices past 80 m or with coarse cells.
+  If(near.greaterThan(0.001).and(strength.greaterThan(0.001)).and(cell.lessThan(CHOP[0][0] / 3)), () => {
+    out.assign(detailSum(w, cell, patchHere ?? patchAt(w), strength).mul(near))
+  })
+  return out
+})()

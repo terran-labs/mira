@@ -575,10 +575,13 @@ export function createTerrainMaterial(): TerrainMaterial {
       const open = meadow.toVar()
       If(alpine.greaterThan(0.5).and(camDist.lessThan(160)).and(open.greaterThan(0.01)), () => {
         const patch = smoothstep(0.25, 0.6, mx_noise_float(p.mul(0.021).add(40)))
-        const petal = smoothstep(0.35, 0.75, mx_noise_float(p.mul(1.9)))
-        const bloom = mix(color(0xe8c93a), color(0xb06ad0), smoothstep(-0.2, 0.2, mx_noise_float(p.mul(0.008).add(90))))
-        const nearGround = smoothstep(160, 30, camDist)
-        c.assign(mix(c, bloom, patch.mul(petal).mul(nearGround).mul(open).mul(0.7)))
+        // Skip petal and bloom 3D Simplex noises on ~75% of Alpine meadow pixels outside wildflower patches.
+        If(patch.greaterThan(0.001), () => {
+          const petal = smoothstep(0.35, 0.75, mx_noise_float(p.mul(1.9)))
+          const bloom = mix(color(0xe8c93a), color(0xb06ad0), smoothstep(-0.2, 0.2, mx_noise_float(p.mul(0.008).add(90))))
+          const nearGround = smoothstep(160, 30, camDist)
+          c.assign(mix(c, bloom, patch.mul(petal).mul(nearGround).mul(open).mul(0.7)))
+        })
       })
       return c
     })()
