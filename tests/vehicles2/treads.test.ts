@@ -6,8 +6,10 @@ import {describe,expect,it} from 'vitest'
 import * as T from 'three/webgpu'
 import {ParticleBatch} from '../../src/vehicles/effects/ParticleBatch'
 import {OPEN_END,RibbonBatch} from '../../src/vehicles/effects/RibbonBatch'
-import {MAX_MARK_ALPHA,dustSprite,markEnvelope,markOpacity,numberOps,tyreMarkAlpha} from '../../src/vehicles/effects/sprites'
-import {DUSTS,TREADS} from '../../src/vehicles/effects/treads'
+import {MAX_MARK_ALPHA,dustSprite,markAcross,markEnvelope,markOpacity,markShoulder,numberOps,tyreMarkAlpha} from '../../src/vehicles/effects/sprites'
+import {DUSTS,SEABED,SHORE,TREADS,markChannel,seabedShare,siltChance,wheelMark,type WheelMark} from '../../src/vehicles/effects/treads'
+import {groundSeenThroughWater,sightNumbers,waterSightNodes} from '../../src/world/water/sight'
+import {waterTransmission} from '../../src/world/water/waterEffectsMath'
 import {LOOK_COUNT,MAX_RATIO,groundColour,luminance,markRatio,surfaceTone} from '../../src/vehicles/effects/groundTone'
 import {tyreMarkStrength} from '../../src/vehicles/effects/markParams'
 import {SURFACE_KINDS,classifySurface} from '../../src/world/terrain/surface'
@@ -139,5 +141,70 @@ describe('tyre marks and dust by surface',()=>{
   expect([tint.getX(0),tint.getY(0),tint.getZ(0)].map(n=>+n.toFixed(3))).toEqual([.9,.95,1])
   expect(tint.version).toBe(version)
   b.dispose?.()
+ })
+ // Issue 331 (the owner, 5 December 2026: "Your underwater tread marks suck"): marks on a bed
+ // 5 m down were charcoal stripes drawn at full strength through the water's haze.
+ it('fades a mark with the water between it and the camera, as the bed under it fades',()=>{
+  const S=sightNumbers,extinction=2.3/38,seen=(d:number)=>groundSeenThroughWater(S,1,d,extinction,0,0)
+  // In air, nothing is lost.
+  expect(groundSeenThroughWater(S,0,80,extinction,0,.1)).toBe(1)
+  // In the water, never more than the share of the bed's colour the haze lets through...
+  for(const d of [1,5,20,38,70,160])expect(seen(d),`${d} m`).toBeLessThanOrEqual(waterTransmission(d,extinction)+1e-9)
+  // ...less with every metre, and nothing where the bed itself is gone into the haze.
+  for(const [a,b] of [[2,10],[10,38],[38,70]])expect(seen(b)).toBeLessThan(seen(a))
+  expect(seen(160)).toBeLessThan(1e-3)
+  // From above, deeper water hides more of it, and dry ground none.
+  const above=(column:number)=>groundSeenThroughWater(S,0,0,extinction,column,.08)
+  expect(above(0)).toBe(1);expect(above(8)).toBeLessThan(above(1));expect(above(1)).toBeLessThan(1)
+ })
+ it('draws tyre marks with that fade, on both halves across the water surface',()=>{
+  const r=new RibbonBatch(4,tyreMarkAlpha,false,1.2)
+  for(const mesh of [r.mesh,r.beyond]){
+   const found=new Set<unknown>();(mesh.material.colorNode as unknown as {traverse(f:(n:unknown)=>void):void}).traverse(n=>{if(waterSightNodes.includes(n))found.add(n)})
+   expect(found.size,mesh.name).toBe(waterSightNodes.length)
+  }
+  r.dispose()
+ })
+ it('lays a lighter, wider, shorter lived mark on a bed under water than on the same ground dry or at the shore',()=>{
+  const m=():WheelMark=>({alpha:0,dim:1,keep:1,width:1,life:1,tread:0,seabed:0,wet:false})
+  // Darkening of the ground at the middle of the mark, as a share of its luminance.
+  const dark=(look:number,kind:typeof SURFACE_KINDS[number],w:WheelMark)=>{const g=groundColour(look,kind),r=markRatio(look,kind,TREADS[kind]);return w.alpha*(1-luminance(r.map((c,i)=>markChannel(c,w)*g[i]))/luminance(g))}
+  for(let look=0;look<LOOK_COUNT;look++)for(const kind of ['sand','mud','dust'] as const)for(const slide of [0,1]){
+   const s=TREADS[kind],dry=wheelMark(s,kind,-Infinity,slide,m()),shore=wheelMark(s,kind,-.2,slide,m()),bed=wheelMark(s,kind,5,slide,m())
+   const name=`${look} ${kind} slide ${slide}`
+   expect(shore.wet&&!dry.wet&&shore.seabed===0,name).toBe(true)
+   // The shoreline keeps its darker, firmer print.
+   expect(dark(look,kind,shore),name).toBeGreaterThan(dark(look,kind,dry))
+   // The bed never takes it: lighter than the same ground dry, and still a mark.
+   expect(dark(look,kind,bed),name).toBeLessThan(dark(look,kind,dry))
+   expect(dark(look,kind,bed),name).toBeGreaterThan(0)
+   expect(bed.life,name).toBeLessThan(dry.life);expect(bed.width,name).toBeGreaterThan(dry.width)
+   for(const n of [bed.alpha,bed.dim,bed.keep,bed.width,bed.life,bed.tread])expect(Number.isFinite(n)&&n>=0,name).toBe(true)
+  }
+  // No step where a track wades in: the waterline is still the shore's print.
+  expect(seabedShare(0)).toBe(0);expect(seabedShare(-1)).toBe(0);expect(seabedShare(SEABED.depth)).toBe(1)
+  const at=wheelMark(TREADS.sand,'sand',0,0,m());expect(at.alpha).toBeCloseTo(TREADS.sand.roll*SHORE.alpha);expect(at.keep).toBe(1)
+  // Frost stays frost: a pale mark is not dimmed toward the ground's tone.
+  expect(markChannel(1.3,wheelMark(TREADS.snow,'snow',5,1,m()))).toBe(1.3)
+ })
+ it('stirs silt from a soft bed under water, sand included, and none on dry or hard ground',()=>{
+  for(const kind of ['sand','mud','dust'] as const){
+   expect(siltChance(kind,5,0,6),kind).toBeGreaterThan(0)
+   expect(siltChance(kind,5,1,20),kind).toBeLessThanOrEqual(1)
+   expect(siltChance(kind,5,1,6),kind).toBeGreaterThanOrEqual(siltChance(kind,5,0,6))
+   for(const water of [-Infinity,-.3,0])expect(siltChance(kind,water,1,20),`${kind} ${water}`).toBe(0)
+  }
+  for(const kind of ['rock','road','ice','glass'] as const)expect(siltChance(kind,5,1,20),kind).toBe(0)
+ })
+ it('raises a displaced rim only inside a mark\'s soft edges, outside its trough',()=>{
+  for(const soft of [.1,.3,.4,.5]){
+   for(const u of [0,.5,1])expect(markShoulder(E,u,soft),`${soft} ${u}`).toBe(0)
+   let peak=0,at=0
+   for(let u=0;u<=.5;u+=.005){const s=markShoulder(E,u,soft);expect(s).toBeGreaterThanOrEqual(0);expect(s).toBeLessThanOrEqual(1);if(s>peak){peak=s;at=u}}
+   expect(peak,`${soft}`).toBeGreaterThan(.5)
+   // Where the rim is highest the trough has hardly begun, and both sides match.
+   expect(markAcross(E,at,soft),`${soft}`).toBeLessThan(.5)
+   expect(markShoulder(E,1-at,soft)).toBeCloseTo(peak)
+  }
  })
 })

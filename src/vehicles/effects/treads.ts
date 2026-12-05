@@ -88,3 +88,105 @@ export const DUSTS:Readonly<Record<SurfaceKind,DustStyle>>={
   road:{shade:1,sat:.3,frost:0,amount:.12,life:.5,size:.2,rise:.4},
   track:{shade:1.1,sat:.75,frost:0,amount:.9,life:1,size:.3,rise:.6},
 }
+
+/**
+ * A wheel on ground with water over it (issue 331; the owner, 5 December 2026: "Your underwater
+ * tread marks suck"). The wet shoreline rule (a darker, firmer print within SHORE.reach of the
+ * waterline) was also applied to a bed metres under the sea, where it made the heaviest, blackest
+ * marks in the game. A bed is the opposite case: the vehicle is partly floating, water fills the
+ * sand, and a trough is a soft shade of the bed that the current soon settles.
+ */
+export const SHORE={
+  /** Metres above the waterline that still count as wet ground. */
+  reach:.6,
+  /** A wet print's alpha and tone against the dry one. */
+  alpha:1.15,dim:.85,
+}
+export const SEABED={
+  /** Metres of water over the ground by which a mark is wholly a seabed mark; eased from the waterline. */
+  depth:.5,
+  /** Alpha against the dry mark: a floating vehicle presses lightly. */
+  alpha:.9,
+  /** Share of the dry mark's darkening kept: a trough in the bed's own tone, never charcoal. */
+  keep:.8,
+  /** Extra darkening of a sliding wheel (.3 on dry ground). */
+  slide:.12,
+  /** Width against the dry mark: wet sand slumps outward, which also softens the edges. */
+  width:1.3,
+  /** Lifetime against the dry mark: the current washes the sand back. */
+  life:.4,
+  /** Tread depth against the dry mark: lugs print softer in saturated sand. */
+  tread:.7,
+}
+
+/** What one wheel lays this frame: how `TREADS` is applied where the wheel is. */
+export interface WheelMark {
+  alpha:number
+  /** Multiplies each darkening channel of the mark's tone ratio (groundTone.markRatio). */
+  dim:number
+  /** Share of the darkening kept after `dim`: 1 on land. */
+  keep:number
+  width:number
+  life:number
+  tread:number
+  /** 0 on land and at the waterline, 1 on a bed under SEABED.depth of water or more. */
+  seabed:number
+  /** Wet ground at a shore, as before: within SHORE.reach of the waterline, never rock. */
+  wet:boolean
+}
+
+/** 0 at and above the waterline, 1 under SEABED.depth of water or more, eased. */
+export function seabedShare(water:number):number {
+  if(!(water>0))return 0
+  const t=Math.min(1,water/SEABED.depth)
+  return t*t*(3-2*t)
+}
+
+/**
+ * The mark a wheel lays on `kind` with `water` metres of water over the ground there (negative
+ * above the waterline, -Infinity with no water) while it slides by `slide` (0 rolling, 1 sliding
+ * or braking). Writes into `out`. Eased from the shoreline's wet print to the bed's soft trough,
+ * so a track that wades in changes along its length, not at a line.
+ */
+export function wheelMark(style:TreadStyle,kind:SurfaceKind,water:number,slide:number,out:WheelMark):WheelMark {
+  const wet=kind!=='rock'&&water>-SHORE.reach,bed=seabedShare(water),mix=(a:number,b:number)=>a+(b-a)*bed
+  out.wet=wet;out.seabed=bed
+  out.alpha=(style.roll+(style.slip-style.roll)*slide)*mix(wet?SHORE.alpha:1,SEABED.alpha)
+  // A sliding or braking wheel churns the ground darker still; frost stays pale.
+  out.dim=mix((wet?SHORE.dim:1)*(style.frost?1:1-.3*slide),style.frost?1:1-SEABED.slide*slide)
+  out.keep=mix(1,SEABED.keep)
+  out.width=style.width*mix(1,SEABED.width)
+  out.life=style.life*mix(1,SEABED.life)
+  out.tread=style.tread*mix(1,SEABED.tread)
+  return out
+}
+
+/** One channel of a mark's tone ratio as the wheel lays it: darkening dimmed, then eased toward the ground. */
+export function markChannel(ratio:number,m:WheelMark):number {
+  return ratio<1?1-(1-ratio*m.dim)*m.keep:ratio
+}
+
+/**
+ * Silt a submerged wheel stirs from a soft bed: slow, wide, bed coloured clouds that hang and
+ * drift. Before issue 331 only mud and soil raised any, and sand, the bed of the Desert's and
+ * the Archipelago's seas, raised none. Share of the dust emission ticks that raise a cloud
+ * (25 a second per wheel at full quality), so the particle budget is the dust's own.
+ */
+export const SILT={
+  kinds:['mud','dust','sand'] as readonly SurfaceKind[],
+  /** Chance per tick when rolling, and the most when sliding or fast. */
+  roll:.4,most:.8,
+  /** Seconds a cloud hangs, its size at birth (m) and growth (m/s), and its rise (m/s). */
+  life:2.6,size:.6,grow:1.3,rise:.3,
+  /**
+   * Brightness against dry dust of the same ground. An unlit sprite under dimmed light, and a
+   * cloud the bed's own tone cannot be seen against the bed: at .85 it was there and invisible.
+   */
+  shade:.7,
+}
+
+/** Chance that a submerged wheel raises a silt cloud this tick; 0 on hard beds and at the waterline. */
+export function siltChance(kind:SurfaceKind,water:number,slide:number,speed:number):number {
+  if(!SILT.kinds.includes(kind))return 0
+  return seabedShare(water)*Math.min(SILT.most,SILT.roll+.2*slide+speed*.008)
+}

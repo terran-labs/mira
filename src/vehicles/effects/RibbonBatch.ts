@@ -1,7 +1,8 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
 import {attribute,cameraPosition,cross,float,positionLocal,positionView,positionWorld,smoothstep,uniform,uv,vec3} from 'three/tsl'
-import {markEnvelope,markOpacity,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
+import {SHOULDER_TREAD,markAcross,markAlong,markOpacity,markShoulder,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
+import {groundSeenThroughWaterNode} from '../../world/water/sight'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 
 /** Run distance written where a mark has not ended (yet): far beyond any end fade. */
@@ -37,6 +38,8 @@ export class RibbonBatch {
   readonly softness=uniform(.4)
   /** Seconds a newly laid stretch takes to ease in to full strength: tyre marks, and facing trails. */
   readonly fadeIn=uniform(.35)
+  /** Tyre marks: strength of the paler rim of displaced ground beside a print (markParams.ts). */
+  readonly shoulder=uniform(1)
   private cursor=0
   private count=0
   private live=0
@@ -84,13 +87,22 @@ export class RibbonBatch {
         m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-4
         const r=attribute('fxRun','vec2')
         const arrive=this.clock.sub(d.x).div(this.fadeIn.max(1e-3)).clamp(0,1)
-        const envelope=markEnvelope(nodeOps,uv().x,r.x,r.y,age,this.softness,endFade,arrive)
+        const along=markAlong(nodeOps,r.x,r.y,age,endFade,arrive)
         const viewDist=positionView.length()
         const far=float(1).sub(smoothstep(70,160,viewDist))
         const pattern=mark(uv().x,uv().y,tint.w)
         const filtered=smoothstep(20,70,viewDist).mix(pattern,float(.7))
-        const amount=markOpacity(nodeOps,d.z,this.strength).mul(envelope).mul(filtered).mul(far).clamp(0,1).mul(waterHalfWeight(positionWorld,half))
-        m.colorNode=vec3(1).add(tint.xyz.sub(1).mul(amount)).mul(.5)
+        // What reaches the camera of anything painted on the ground here: all of it in air; under
+        // water what the haze leaves of the bed itself (sight.ts). Without it a mark darkened the
+        // water's haze, not the bed: charcoal stripes out through the distance (issue 331).
+        const seen=far.mul(groundSeenThroughWaterNode()).mul(waterHalfWeight(positionWorld,half))
+        const body=markOpacity(nodeOps,d.z,this.strength).mul(along)
+        const amount=body.mul(markAcross(nodeOps,uv().x,this.softness)).mul(filtered).clamp(0,1).mul(seen)
+        // The displaced rim: paler than the ground by a share of what the trough is darker, so it
+        // is the ground's own tone and nothing at all on frost (a tint above 1). Gone by 70 m,
+        // before it is finer than a pixel.
+        const rim=body.mul(markShoulder(nodeOps,uv().x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(smoothstep(20,70,viewDist))).clamp(0,1).mul(seen)
+        m.colorNode=vec3(1).add(tint.xyz.sub(1).mul(amount)).add(vec3(1).sub(tint.xyz).max(0).mul(rim)).mul(.5)
         m.opacityNode=float(1)
       }else{
         m.colorNode=tint.xyz.mul(additive?hotExposureNode():unlitShadeNode())
