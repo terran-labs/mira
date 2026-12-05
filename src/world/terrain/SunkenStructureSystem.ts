@@ -283,7 +283,8 @@ export class SunkenStructures implements System {
       const m = auraMask.toVar()
       If(m.greaterThan(0.001), () => {
         const spin = this.clock.mul(0.09).mul(sheetId.mul(2).sub(1)).add(out.mul(1.1))
-        const turnedX = disc.x.mul(cos(spin)).sub(disc.y.mul(sin(spin))), turnedY = disc.x.mul(sin(spin)).add(disc.y.mul(cos(spin)))
+        const cs = cos(spin), sn = sin(spin)
+        const turnedX = disc.x.mul(cs).sub(disc.y.mul(sn)), turnedY = disc.x.mul(sn).add(disc.y.mul(cs))
         const broad = mx_noise_float(vec3(turnedX.mul(1.7), turnedY.mul(1.7), this.clock.mul(0.13).add(sheetId.mul(7.3))))
         const fine = mx_noise_float(vec3(turnedX.mul(4.1).add(broad.mul(0.9)), turnedY.mul(4.1).sub(broad.mul(0.7)), this.clock.mul(0.27).add(sheetId.mul(3.1))))
         w.assign(smoothstep(-0.25, 0.8, broad.mul(0.65).add(fine.mul(0.5))))
@@ -403,7 +404,7 @@ export class SunkenStructures implements System {
   }
 
   private place(): void {
-    if (!this.camera) return
+    if (!this.camera || !this.placed.length) return
     const cam = this.camera.position
     const size = this.sampler.data.size
     const glowActive = this.glowScale.value > 0.01
@@ -413,14 +414,20 @@ export class SunkenStructures implements System {
     for (const p of this.placed) {
       const wx = nearestImage(p.site.x, cam.x, size)
       const wz = nearestImage(p.site.z, cam.z, size)
-      p.mesh.position.set(wx, p.site.y, wz)
-      const dist = Math.hypot(wx - cam.x, wz - cam.z)
-      const inRange = dist <= this.drawDistance + p.site.radius && !overHorizon(wx, wz, p.site.radius + 6, p.site.y + Math.max(p.height, 42))
-      const deepHidden = aboveSea && (p.site.y + p.height < deepCutoffY) && dist > 320 + p.site.radius
+      if (p.mesh.position.x !== wx || p.mesh.position.z !== wz || p.mesh.position.y !== p.site.y) {
+        p.mesh.position.set(wx, p.site.y, wz)
+        if (p.beam) p.beam.position.set(wx, p.site.y, wz)
+      }
+      const dx = wx - cam.x, dz = wz - cam.z
+      const distSq = dx * dx + dz * dz
+      const maxD = this.drawDistance + p.site.radius
+      const inRange = distSq <= maxD * maxD && !overHorizon(wx, wz, p.site.radius + 6, p.site.y + Math.max(p.height, 42))
+      const deepMax = 320 + p.site.radius
+      const deepHidden = aboveSea && (p.site.y + p.height < deepCutoffY) && distSq > deepMax * deepMax
       p.mesh.visible = inRange && !deepHidden
       if (p.beam) {
-        p.beam.position.set(wx, p.site.y, wz)
-        p.beam.visible = inRange && glowActive && (!aboveSea || dist <= 520 + p.site.radius)
+        const beamMax = 520 + p.site.radius
+        p.beam.visible = inRange && glowActive && (!aboveSea || distSq <= beamMax * beamMax)
       }
     }
   }

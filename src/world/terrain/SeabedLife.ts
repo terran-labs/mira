@@ -1786,7 +1786,8 @@ export class SeabedLife implements System {
     const gnAttr = attribute('normal', 'vec3')
     const gNrx = gnAttr.x.mul(cy).sub(gnAttr.z.mul(sy))
     const gNrz = gnAttr.x.mul(sy).add(gnAttr.z.mul(cy))
-    grassMat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(gNrx, gnAttr.y, gNrz)))
+    // Keep yaw trig and view-matrix rotation in the vertex stage; fragment only normalizes.
+    grassMat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(gNrx, gnAttr.y, gNrz)).toVarying('vGrassNormal'))
     grassMat.colorNode = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3'))
     // Grass carries no vein: a droplet of light at the tip of a blade, on about a third of the
     // tufts, glinting as the blade swings. Driving through a meadow lights every tip near the wake.
@@ -1872,7 +1873,8 @@ export class SeabedLife implements System {
       const fnAttr: N = morphs ? attribute('normal', 'vec3').add(attribute('floraMorphNor', 'vec3').mul(toPlain)) : attribute('normal', 'vec3')
       const fnrx = fnAttr.x.mul(cyF).sub(fnAttr.z.mul(syF))
       const fnrz = fnAttr.x.mul(syF).add(fnAttr.z.mul(cyF))
-      mat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(fnrx, fnAttr.y, fnrz)))
+      // Keep yaw trig, morph blending, and view-matrix transform in the vertex stage.
+      mat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(fnrx, fnAttr.y, fnrz)).toVarying('vFloraNormal'))
       const painted: N = morphs ? attribute('color', 'vec3').add(attribute('floraMorphCol', 'vec3').mul(toPlain)).toVarying('vKelpPaint') : attribute('color', 'vec3')
       mat.colorNode = painted.mul(attribute('floraTint', 'vec3'))
       // What the glow needs of the instance goes to the pixel as one varying of three floats,
@@ -1979,7 +1981,8 @@ export class SeabedLife implements System {
     const flz = positionLocal.z.mul(fTint.w)
     fishMat.positionNode = vec3(swimX, swimY, swimZ).add(right.mul(flx)).add(up.mul(fly)).add(fwd.mul(flz))
     const fnAttr = attribute('normal', 'vec3')
-    fishMat.normalNode = normalize(cameraViewMatrix.transformDirection(right.mul(fnAttr.x).add(up.mul(fnAttr.y)).add(fwd.mul(fnAttr.z))))
+    // Keep the 14-trig swimAt() orbit basis and view transform in the vertex stage, never per fragment.
+    fishMat.normalNode = normalize(cameraViewMatrix.transformDirection(right.mul(fnAttr.x).add(up.mul(fnAttr.y)).add(fwd.mul(fnAttr.z))).toVarying('vFishNormal'))
     fishMat.colorNode = attribute('color', 'vec3').mul(vec3(fTint.x, fTint.y, fTint.z))
     // Its place in the school and how stirred its water is, in one varying.
     const fishBio = vec2(fOrbit.z, wakeStir(vec3(swimX, swimY, swimZ))).toVarying('vFishBio')
@@ -2402,9 +2405,6 @@ export class SeabedLife implements System {
     const lod = kelpLod(), reach = lod.reach, hold = lod.hold
     const band = hold > 0 ? hold : reach > 0 ? Math.max(0, waterKelpFade.value) : 0
     const farGeom = entry.mesh.geometry as THREE.InstancedBufferGeometry, nearGeom = d.mesh.geometry as THREE.InstancedBufferGeometry
-    const touch = (g: THREE.InstancedBufferGeometry): void => {
-      for (const name of ['floraOrigin', 'floraSpin', 'floraTint', 'floraGlow']) g.getAttribute(name).needsUpdate = true
-    }
     if (!entry.mesh.visible || gap > reach + band || reach <= 0) {
       d.mesh.visible = false
       if (!d.dealt) {
@@ -2414,7 +2414,7 @@ export class SeabedLife implements System {
       // Back to as planted: every plant plain and whole, in its own order.
       d.far.origins.set(d.source.origins); d.far.spins.set(d.source.spins); d.far.tints.set(d.source.tints); d.far.glows.set(d.source.glows)
       farGeom.instanceCount = shown
-      touch(farGeom)
+      this.touchFlora(farGeom, shown)
       nearGeom.instanceCount = 0
       d.dealt = false
       d.lastShown = -1
@@ -2486,7 +2486,8 @@ export class SeabedLife implements System {
     }
     nearGeom.instanceCount = n
     farGeom.instanceCount = f
-    touch(nearGeom); touch(farGeom)
+    if (n > 0) this.touchFlora(nearGeom, n)
+    if (f > 0) this.touchFlora(farGeom, f)
     d.mesh.visible = n > 0
     entry.mesh.visible = f > 0
     if (d.mesh.position.x !== entry.mesh.position.x || d.mesh.position.z !== entry.mesh.position.z) {
@@ -2503,6 +2504,17 @@ export class SeabedLife implements System {
     d.lastNearCount = n
     d.lastFarCount = f
     d.dealt = true
+  }
+
+  private touchFlora(g: THREE.InstancedBufferGeometry, count: number): void {
+    const o = g.getAttribute('floraOrigin') as THREE.InstancedBufferAttribute
+    const s = g.getAttribute('floraSpin') as THREE.InstancedBufferAttribute
+    const t = g.getAttribute('floraTint') as THREE.InstancedBufferAttribute
+    const gl = g.getAttribute('floraGlow') as THREE.InstancedBufferAttribute
+    o.clearUpdateRanges(); o.addUpdateRange(0, count * 4); o.needsUpdate = true
+    s.clearUpdateRanges(); s.addUpdateRange(0, count * 4); s.needsUpdate = true
+    t.clearUpdateRanges(); t.addUpdateRange(0, count * 3); t.needsUpdate = true
+    gl.clearUpdateRanges(); gl.addUpdateRange(0, count * 3); gl.needsUpdate = true
   }
 
   dispose(): void {

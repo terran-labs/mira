@@ -1,6 +1,6 @@
 import { waterSplashTreatment } from '../../../shared/previewParams'
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, mix, mx_fractal_noise_float, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, mix, mx_fractal_noise_float, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam, params, worldGravity } from '../../../shared/params'
 import { paletteFor } from '../terrain/palettes'
 import { windDrift } from '../weather/wind'
@@ -140,67 +140,115 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const q = uv().mul(2).sub(1)
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
   m.positionNode = centre.add(side.mul(q.x.mul(radius))).add(axis.mul(q.y.mul(half).sub(half.sub(radius))))
-  const ahead = q.y.mul(half).sub(half.sub(radius)).div(radius.max(1e-4))
-  const length = half.mul(2).sub(radius).div(radius.max(1e-4)).max(1e-3)
-  const fall = ahead.negate().div(length).clamp(0, 1)
-  const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(select(wisp, float(.48), float(.72)))))
-  const rs = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), q.x.abs().div(width.max(.05)))
-  // Two-scale rotated FBM with immutable seed: shredded lacy spray with zero world-space boiling.
-  // Guard unused FBM calls so mist skips `fine` and small round droplets skip both.
+  // Carry per-instance billboard metrics from vertex to fragment in one varying so the fragment
+  // stage skips camera distance, velocity projection, and billboard axis math.
+  const vGeom = vec4(radius, cover, half, distance).toVarying('vSprayGeom')
+  const vRadius = vGeom.x, vCover = vGeom.y, vHalf = vGeom.z, vDist = vGeom.w
   const bigDrop = smoothstep(.05, .14, size)
-  const noisePair = Fn(() => {
-    const out = vec2(0.5, 0.5).toVar()
-    const needCoarse = wisp.or(mist).or(bigDrop.greaterThan(0.001))
-    const needFine = mist.not().and(wisp.or(bigDrop.greaterThan(0.001)).or(length.greaterThan(1.3)))
-    If(needCoarse.or(needFine), () => {
+
+  // Branch strictly by particle kind (mist / wisp / droplet) so each fragment runs only its own
+  // noise octaves, pow() shaping, and colour formula instead of evaluating all three and selecting.
+  const shaped = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    If(mist, () => {
       const ang = seed.mul(6.2831853), ca = cos(ang), sa = sin(ang)
       const rq = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca)))
-      If(needCoarse, () => {
-        out.x.assign(mx_fractal_noise_float(vec3(rq.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5))
+      const coarse = mx_fractal_noise_float(vec3(rq.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5)
+      const mistEnv = float(1).sub(smoothstep(.04, .92, q.length().add(coarse.sub(.5).mul(.35)).add(ageFrac.mul(.16)))).max(1e-4).pow(1.8)
+      const puffAlpha = mistEnv.mul(coarse.mul(.4).add(.6)).mul(.34)
+      const rawAlpha = b.w.sub(2).max(0)
+      const alpha = rawAlpha.mul(smoothstep(4.0, 10.0, vDist))
+      if (lava) {
+        const heat = rawAlpha.clamp(0, 1)
+        out.assign(vec4(mix(vec3(.25, .2, .2), vec3(.9, .3, .06), heat.mul(.6)), puffAlpha.mul(alpha)))
+      } else {
+        out.assign(vec4(mix(tint, vec3(1, 1, 1), .78).mul(1.06), puffAlpha.mul(alpha)))
+      }
+    }).ElseIf(wisp, () => {
+      const ahead = q.y.mul(vHalf).sub(vHalf.sub(vRadius)).div(vRadius.max(1e-4))
+      const length = vHalf.mul(2).sub(vRadius).div(vRadius.max(1e-4)).max(1e-3)
+      const fall = ahead.negate().div(length).clamp(0, 1)
+      const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(.48)))
+      const ang = seed.mul(6.2831853), ca = cos(ang), sa = sin(ang)
+      const rq = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca)))
+      const coarse = mx_fractal_noise_float(vec3(rq.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5)
+      const fine = mx_fractal_noise_float(vec3(rq.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5)
+      const radial = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
+      const envelope = float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32))))
+      const tex = coarse.mul(.48).add(fine.mul(.58))
+      const cut = ageFrac.mul(.26).add(.26)
+      const lacy = smoothstep(cut.sub(.14), cut.add(.22), tex.mul(envelope.max(1e-4).pow(.65)))
+      const wispAlpha = lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76)
+      const rawAlpha = b.w.sub(4).max(0)
+      const alpha = rawAlpha.mul(smoothstep(3.0, 7.5, vDist))
+      if (lava) {
+        const heat = rawAlpha.clamp(0, 1)
+        const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), smoothstep(.15, .6, heat))
+        out.assign(vec4(molten.mul(wispAlpha.mul(.6).add(.4)), wispAlpha.mul(alpha)))
+      } else {
+        const wispShadow = mix(tint, vec3(.74, .88, .96), .42)
+        const wispLit = mix(wispShadow, vec3(1.16, 1.18, 1.2), smoothstep(.22, .82, lacy.mul(.55).add(uv().y.mul(.45))))
+        out.assign(vec4(wispLit, wispAlpha.mul(alpha)))
+      }
+    }).Else(() => {
+      const ahead = q.y.mul(vHalf).sub(vHalf.sub(vRadius)).div(vRadius.max(1e-4))
+      const length = vHalf.mul(2).sub(vRadius).div(vRadius.max(1e-4)).max(1e-3)
+      const fall = ahead.negate().div(length).clamp(0, 1)
+      const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(.72)))
+      const rs = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), q.x.abs().div(width.max(.05)))
+      const coarse = float(0.5).toVar()
+      const fine = float(0.5).toVar()
+      const big = bigDrop.toVar()
+      const needCoarse = lava ? float(0).greaterThan(1) : big.greaterThan(0.001)
+      const needFine = lava ? length.greaterThan(1.3) : big.greaterThan(0.001).or(length.greaterThan(1.3))
+      If(needCoarse.or(needFine), () => {
+        const ang = seed.mul(6.2831853), ca = cos(ang), sa = sin(ang)
+        const rq = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca)))
+        If(needCoarse, () => {
+          coarse.assign(mx_fractal_noise_float(vec3(rq.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5))
+        })
+        If(needFine, () => {
+          fine.assign(mx_fractal_noise_float(vec3(rq.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5))
+        })
       })
-      If(needFine, () => {
-        out.y.assign(mx_fractal_noise_float(vec3(rq.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5))
-      })
+      const core = float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9)
+      const tailFade = float(1).sub(fall).max(1e-4).pow(1.6)
+      const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), smoothstep(1.3, 3.0, length)))
+      const rawAlpha = b.w.max(0)
+      const nearDrop = smoothstep(1.5, 4.5, vDist)
+      if (lava) {
+        const nearFactor = mix(nearDrop, smoothstep(3.0, 7.5, vDist), big)
+        const alpha = rawAlpha.mul(nearFactor)
+        const heat = rawAlpha.clamp(0, 1)
+        const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), smoothstep(.15, .6, heat))
+        out.assign(vec4(molten.mul(bead.mul(.6).add(.4)), bead.mul(alpha).mul(vCover.mul(.75).add(.25)).mul(.95)))
+      } else {
+        const sparkle = float(1).sub(smoothstep(0, .45, vec2(q.x.add(.18), ahead.sub(.18)).length()))
+        const dropAlpha = bead.add(sparkle.mul(tailFade).mul(.35)).min(1)
+        const water = mix(tint, vec3(.80, .92, .99), .48)
+        const col = mix(water, vec3(1.16, 1.18, 1.2), core.max(sparkle).mul(.85)).toVar()
+        const op = dropAlpha.mul(.88).mul(vCover.mul(.75).add(.25)).toVar()
+        const nearFactor = nearDrop.toVar()
+        If(big.greaterThan(0.001), () => {
+          const radial = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
+          const envelope = float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32))))
+          const tex = coarse.mul(.48).add(fine.mul(.58))
+          const cut = ageFrac.mul(.26).add(.26)
+          const lacy = smoothstep(cut.sub(.14), cut.add(.22), tex.mul(envelope.max(1e-4).pow(.65)))
+          const wispAlpha = lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76)
+          const wispShadow = mix(tint, vec3(.74, .88, .96), .42)
+          const wispLit = mix(wispShadow, vec3(1.16, 1.18, 1.2), smoothstep(.22, .82, lacy.mul(.55).add(uv().y.mul(.45))))
+          col.assign(mix(col, wispLit, big))
+          op.assign(mix(op, wispAlpha, big))
+          nearFactor.assign(mix(nearDrop, smoothstep(3.0, 7.5, vDist), big))
+        })
+        out.assign(vec4(col, op.mul(rawAlpha).mul(nearFactor)))
+      }
     })
     return out
   })()
-  const coarse = noisePair.x
-  const fine = noisePair.y
-  // Solid-core glistening droplet streak (no hollow rim ring).
-  const core = float(1).sub(smoothstep(0, 1, rs)).max(1e-4).pow(1.9)
-  const tailFade = float(1).sub(fall).max(1e-4).pow(1.6)
-  const sparkle = float(1).sub(smoothstep(0, .45, vec2(q.x.add(.18), ahead.sub(.18)).length()))
-  const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), smoothstep(1.3, 3.0, length)))
-  const dropAlpha = bead.add(sparkle.mul(tailFade).mul(.35)).min(1)
-  // Shredded lacy white-water spray wisps (and smoothly blended for larger droplets).
-  const radial = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), vec2(q.x.div(width.max(.1)), fall.mul(.85)).length())
-  const envelope = float(1).sub(smoothstep(.08, .96, radial.add(coarse.sub(.5).mul(.32))))
-  const tex = coarse.mul(.48).add(fine.mul(.58))
-  const cut = ageFrac.mul(.26).add(.26)
-  const lacy = smoothstep(cut.sub(.14), cut.add(.22), tex.mul(envelope.max(1e-4).pow(.65)))
-  const wispAlpha = lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76)
-  // Subtle airy mist.
-  const mistEnv = float(1).sub(smoothstep(.04, .92, q.length().add(coarse.sub(.5).mul(.35)).add(ageFrac.mul(.16)))).max(1e-4).pow(1.8)
-  const puffAlpha = mistEnv.mul(coarse.mul(.4).add(.6)).mul(.34)
-  // Smooth distance fades near the camera lens.
-  const nearDrop = smoothstep(1.5, 4.5, distance), nearWisp = smoothstep(3.0, 7.5, distance), nearMist = smoothstep(4.0, 10.0, distance)
-  const nearFactor = select(mist, nearMist, select(wisp, nearWisp, mix(nearDrop, nearWisp, bigDrop)))
-  const rawAlpha = select(wisp, b.w.sub(4), select(mist, b.w.sub(2), b.w)).max(0)
-  const alpha = rawAlpha.mul(nearFactor)
-  const effectiveDrop = mix(dropAlpha.mul(.88).mul(cover.mul(.75).add(.25)), wispAlpha, bigDrop)
-  m.opacityNode = select(wisp, wispAlpha.mul(alpha), select(mist, puffAlpha.mul(alpha), effectiveDrop.mul(alpha)))
-  const water = mix(tint, vec3(.80, .92, .99), .48)
-  const dropLit = mix(water, vec3(1.16, 1.18, 1.2), core.max(sparkle).mul(.85))
-  const wispShadow = mix(tint, vec3(.74, .88, .96), .42)
-  const wispLit = mix(wispShadow, vec3(1.16, 1.18, 1.2), smoothstep(.22, .82, lacy.mul(.55).add(uv().y.mul(.45))))
-  const mistLit = mix(tint, vec3(1, 1, 1), .78).mul(1.06)
-  m.colorNode = select(wisp, wispLit, select(mist, mistLit, mix(dropLit, wispLit, bigDrop))).mul(light)
-  if (lava) {
-    const heat = rawAlpha.clamp(0, 1)
-    const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), smoothstep(.15, .6, heat))
-    m.colorNode = select(mist, mix(vec3(.25, .2, .2), vec3(.9, .3, .06), heat.mul(.6)), molten.mul(select(wisp, wispAlpha, bead).mul(.6).add(.4)))
-    m.opacityNode = select(mist, puffAlpha.mul(alpha), select(wisp, wispAlpha.mul(alpha), bead.mul(alpha).mul(cover.mul(.75).add(.25)).mul(.95)))
-  }
+  m.colorNode = lava ? shaped.xyz : shaped.xyz.mul(light)
+  m.opacityNode = shaped.w
   return m
 }
 
@@ -235,32 +283,19 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
     const out = vec2(0, 1).toVar()
     If(ring, () => {
       // Rings: a band of foam, broken into arcs and flecks from the first frame, fading from the outside in.
-      // A ripplet (where a drop landed) is a soft patch of disturbed water, never an outline.
+      // Dispatch strictly by ring sub-kind (breach / collar / ripplet / band) so unused formulas never run.
+      const qLen = q.length()
       const around = mx_fractal_noise_float(vec3(q.x.mul(2.2), q.y.mul(2.2), A.x.add(A.z).mul(.13)), octaves, 2, .5).mul(.5).add(.5)
       const flecks = mx_fractal_noise_float(vec3(q.x.mul(7), q.y.mul(7), A.x.sub(A.z).mul(.11).add(7)), octaves, 2, .5).mul(.5).add(.5)
-      const rr = q.length().add(around.sub(.5).mul(.12))
-      const thick = mix(float(.26), float(.09), age.clamp(0, 1)).mul(around.mul(.8).add(.6))
-      const centreR = float(.8)
-      const band = float(1).sub(smoothstep(thick.mul(.2), thick, rr.sub(centreR).abs()))
-      const outerGone = smoothstep(centreR.add(thick.mul(float(1).sub(age.mul(1.3)).max(-1))), centreR.add(thick.mul(float(1).sub(age.mul(1.3)).max(-1))).add(.12), rr)
-      const arcs = smoothstep(.4, .58, around.mul(.55).add(flecks.mul(.55)).sub(age.mul(.25)))
-      const ringFoam = band.mul(arcs).mul(float(1).sub(outerGone)).mul(flecks.mul(.6).add(.55))
-      const inside = float(1).sub(smoothstep(.3, .75, rr)).mul(float(1).sub(smoothstep(0, .35, age))).mul(.12)
-      const patchBase = float(1).sub(smoothstep(0, .95, rr))
-      const patch = patchBase.mul(patchBase.sqrt()).mul(smoothstep(.3, .7, flecks.mul(.6).add(lace.mul(.5)))).mul(.6)
-      // A collar: lacy aerated white-water boil at the breach, opening from the center and dissolving into froth.
-      const boilEdge = float(1).sub(smoothstep(.15, .92, rr.add(around.sub(.5).mul(.24)).add(flecks.sub(.5).mul(.18))))
-      const centreHole = smoothstep(.08, .55, rr.add(age.mul(.35)))
-      const boilWeb = smoothstep(age.mul(.42).add(.26), age.mul(.42).add(.56), flecks.mul(.55).add(lace.mul(.55)))
-      const collarFoam = boilEdge.mul(boilWeb.max(float(1).sub(smoothstep(0, .28, age)).mul(.35))).mul(mix(float(1), centreHole, smoothstep(.15, .75, age))).mul(.72)
-      const opacity = select(collar, collarFoam, select(ripplet, patch, ringFoam.add(inside))).toVar()
+      const opacity = float(0).toVar()
+      const lift = float(1).toVar()
       If(B.w.lessThan(0), () => {
         // Sample in the expanding ring coordinates so each fragment keeps its shape.
         // Broad eddies bend the contact line; smaller ones tear and disperse the foam.
         const eddy = around.sub(.5)
         const tear = mx_fractal_noise_float(vec3(q.mul(3.1), A.x.sub(A.z).mul(.17)), octaves, 2, .5)
         const radius = eddy.mul(.58).add(tear.mul(.11)).add(.75)
-        const offset = q.length().sub(radius)
+        const offset = qLen.sub(radius)
         const density = flecks.mul(.62).add(around.mul(.38))
         const erosion = age.mul(.31).add(.36)
         const tuft = smoothstep(erosion, erosion.add(.20), density)
@@ -271,9 +306,32 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
         const strand = float(1).sub(smoothstep(.003, .026, offset.sub(drift).abs()))
           .mul(smoothstep(.12, .40, tear.abs())).mul(.48)
         opacity.assign(crest.max(strand).mul(tuft).mul(flecks.mul(.65).add(.24)))
+      }).ElseIf(collar, () => {
+        const rr = qLen.add(around.sub(.5).mul(.12))
+        // A collar: lacy aerated white-water boil at the breach, opening from the center and dissolving into froth.
+        const boilEdge = float(1).sub(smoothstep(.15, .92, rr.add(around.sub(.5).mul(.24)).add(flecks.sub(.5).mul(.18))))
+        const centreHole = smoothstep(.08, .55, rr.add(age.mul(.35)))
+        const boilWeb = smoothstep(age.mul(.42).add(.26), age.mul(.42).add(.56), flecks.mul(.55).add(lace.mul(.55)))
+        opacity.assign(boilEdge.mul(boilWeb.max(float(1).sub(smoothstep(0, .28, age)).mul(.35))).mul(mix(float(1), centreHole, smoothstep(.15, .75, age))).mul(.72))
+      }).ElseIf(ripplet, () => {
+        const rr = qLen.add(around.sub(.5).mul(.12))
+        const patchBase = float(1).sub(smoothstep(0, .95, rr))
+        opacity.assign(patchBase.mul(patchBase.sqrt()).mul(smoothstep(.3, .7, flecks.mul(.6).add(lace.mul(.5)))).mul(.6))
+      }).Else(() => {
+        const rr = qLen.add(around.sub(.5).mul(.12))
+        const thick = mix(float(.26), float(.09), age.clamp(0, 1)).mul(around.mul(.8).add(.6))
+        const centreR = float(.8)
+        const band = float(1).sub(smoothstep(thick.mul(.2), thick, rr.sub(centreR).abs()))
+        const outerEdge = centreR.add(thick.mul(float(1).sub(age.mul(1.3)).max(-1)))
+        const outerGone = smoothstep(outerEdge, outerEdge.add(.12), rr)
+        const arcs = smoothstep(.4, .58, around.mul(.55).add(flecks.mul(.55)).sub(age.mul(.25)))
+        const ringFoam = band.mul(arcs).mul(float(1).sub(outerGone)).mul(flecks.mul(.6).add(.55))
+        const inside = float(1).sub(smoothstep(.3, .75, rr)).mul(float(1).sub(smoothstep(0, .35, age))).mul(.12)
+        opacity.assign(ringFoam.add(inside))
+        lift.assign(ringFoam.mul(.12).add(1))
       })
-      const ringAlpha = opacity.mul(float(1).sub(smoothstep(.92, 1, q.length()))).mul(fade)
-      out.assign(vec2(ringAlpha.clamp(0, 1), ringFoam.mul(.12).add(1)))
+      const ringAlpha = opacity.mul(float(1).sub(smoothstep(.92, 1, qLen))).mul(fade)
+      out.assign(vec2(ringAlpha.clamp(0, 1), lift))
     }).Else(() => {
       // Along the strip in metres, across it in its own proportions: patches spread as it widens.
       const along = dot(positionWorld.xz, vec2(sides.y, sides.x.negate()))
