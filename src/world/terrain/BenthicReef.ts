@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, mx_noise_float, normalView, normalWorldGeometry, positionGeometry,
+  Fn, If, abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, mx_noise_float, normalView, normalWorldGeometry, positionGeometry,
   positionLocal, positionView, positionViewDirection, positionWorld, sin, smoothstep, vec2, vec3,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
@@ -122,9 +122,28 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
 
   const broad: N = mx_noise_float(q.mul(0.21))
   const lump: N = mx_noise_float(q.mul(1.7))
-  const grit: N = mx_noise_float(q.mul(6.5)).mul(resolved(6.5))
-  const sand: N = mx_noise_float(q.mul(21)).mul(resolved(21))
-  const pit: N = smoothstep(0.42, 0.74, mx_noise_float(q.mul(3.1).add(31))).mul(resolved(3.1))
+  // Skip sub-pixel high-frequency 3D Simplex noise octaves once their resolution weight reaches 0.
+  const rGrit: N = resolved(6.5)
+  const grit: N = Fn(() => {
+    const out = float(0).toVar()
+    const w = rGrit.toVar()
+    If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(q.mul(6.5)).mul(w)) })
+    return out
+  })()
+  const rSand: N = resolved(21)
+  const sand: N = Fn(() => {
+    const out = float(0).toVar()
+    const w = rSand.toVar()
+    If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(q.mul(21)).mul(w)) })
+    return out
+  })()
+  const rPit: N = resolved(3.1)
+  const pit: N = Fn(() => {
+    const out = float(0).toVar()
+    const w = rPit.toVar()
+    If(w.greaterThan(0.001), () => { out.assign(smoothstep(0.42, 0.74, mx_noise_float(q.mul(3.1).add(31))).mul(w)) })
+    return out
+  })()
   const parting: N = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).mul(open).mul(smoothstep(-0.45, 0.1, lump)).mul(bedSeen)
   const up: N = normalWorldGeometry.y
   // Laminae run on through the partings without a step, so the relief has no edge to catch.

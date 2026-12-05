@@ -7,7 +7,7 @@
  * snow caps match the surrounding mountain seamlessly without rebuilding shaders on quality changes.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, mx_noise_float, normalGeometry, positionWorld, sin, uniform, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, mx_noise_float, normalGeometry, positionView, positionWorld, sin, smoothstep as smoothstepNode, uniform, vec3 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -369,9 +369,20 @@ export class SpringCaves implements System {
     this.group.visible = this.enabled
 
     const p = positionWorld
-    const grain = float(0.94)
-      .add(mx_noise_float(p.mul(0.55)).mul(0.08))
-      .add(mx_noise_float(p.mul(1.6)).mul(0.04))
+    const camDist = positionView.length()
+    const grain = Fn(() => {
+      const g = float(0.94).toVar()
+      const d = camDist.toVar()
+      const wCoarse = float(1).sub(smoothstepNode(150, 280, d)).toVar()
+      If(wCoarse.greaterThan(0.001), () => {
+        g.addAssign(mx_noise_float(p.mul(0.55)).mul(0.08).mul(wCoarse))
+        const wFine = float(1).sub(smoothstepNode(60, 120, d)).toVar()
+        If(wFine.greaterThan(0.001), () => {
+          g.addAssign(mx_noise_float(p.mul(1.6)).mul(0.04).mul(wFine))
+        })
+      })
+      return g
+    })()
 
     const mat = new THREE.MeshStandardNodeMaterial({
       vertexColors: !look,
@@ -528,6 +539,7 @@ export class SpringCaves implements System {
       entry.mesh.visible = this.enabled
         && dist <= this.drawDistance + c.clearRadius
         && !overHorizon(wx, wz, c.clearRadius + 6, c.y + c.archHeight + c.roofThick + 12)
+      entry.mesh.castShadow = dist <= 1040 + c.clearRadius
     }
   }
 

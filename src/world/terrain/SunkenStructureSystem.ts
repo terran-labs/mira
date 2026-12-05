@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  attribute, cos, float, mix, modelPosition, mx_noise_float, normalWorld, positionGeometry, positionLocal, positionView, positionWorld, sin, smoothstep, uniform, uv, vec3,
+  Fn, If, attribute, cos, float, mix, modelPosition, mx_noise_float, normalWorld, positionGeometry, positionLocal, positionView, positionWorld, sin, smoothstep, uniform, uv, vec3,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -18,6 +18,7 @@ import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { waterClarity } from '../water/params'
 import { solidGeometry } from './BenthicReef'
 import { conduitGlow, nightVisNode, wakeFlare } from './bioGlow'
 import { MONUMENT_ACCENT_HEX } from './monumentShapes'
@@ -208,11 +209,26 @@ export class SunkenStructures implements System {
     this.group.name = 'sunken-structures'
     // Alloy & monolith stone under the sea: silt and underwater growth fade above `seaLevel()`.
     const surf = attribute('surf', 'vec2')
-    const mottle = mx_noise_float(positionLocal.mul(0.55)).mul(0.14).add(mx_noise_float(positionLocal.mul(4.3)).mul(0.06))
-    const patch = mx_noise_float(positionLocal.mul(0.23)).mul(0.5).add(0.5)
+    const fineFade = float(1).sub(smoothstep(65, 130, positionView.length()))
+    const mottleFine = Fn(() => {
+      const out = float(0).toVar()
+      const w = fineFade.toVar()
+      If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(4.3)).mul(0.06).mul(w)) })
+      return out
+    })()
+    const mottle = mx_noise_float(positionLocal.mul(0.55)).mul(0.14).add(mottleFine)
     const submerged = float(1).sub(smoothstep(this.seaUniform.sub(0.8), this.seaUniform.add(0.4), positionWorld.y))
-    const settled = smoothstep(0.15, 0.85, normalWorld.y).mul(0.75).add(patch.mul(0.35))
-    const growth = smoothstep(0.35, 0.95, settled).mul(float(1).sub(surf.x)).mul(float(1).sub(surf.y.mul(0.5))).mul(submerged)
+    const growthMask = float(1).sub(surf.x).mul(float(1).sub(surf.y.mul(0.5))).mul(submerged)
+    const growth = Fn(() => {
+      const out = float(0).toVar()
+      const gm = growthMask.toVar()
+      If(gm.greaterThan(0.001), () => {
+        const patch = mx_noise_float(positionLocal.mul(0.23)).mul(0.5).add(0.5)
+        const settled = smoothstep(0.15, 0.85, normalWorld.y).mul(0.75).add(patch.mul(0.35))
+        out.assign(smoothstep(0.35, 0.95, settled).mul(gm))
+      })
+      return out
+    })()
     const base = attribute('color', 'vec3').mul(mottle.add(1))
     const mat = this.material
     mat.colorNode = mix(vec3(1, 1, 1), this.growthTint.mul(0.62), growth).mul(mottle.add(1))
@@ -258,14 +274,22 @@ export class SunkenStructures implements System {
       side: THREE.DoubleSide,
     })
     const disc = uv(), sheetId = attribute('auraSheet', 'float'), out = disc.length()
-    const spin = this.clock.mul(0.09).mul(sheetId.mul(2).sub(1)).add(out.mul(1.1))
-    const turnedX = disc.x.mul(cos(spin)).sub(disc.y.mul(sin(spin))), turnedY = disc.x.mul(sin(spin)).add(disc.y.mul(cos(spin)))
-    const broad = mx_noise_float(vec3(turnedX.mul(1.7), turnedY.mul(1.7), this.clock.mul(0.13).add(sheetId.mul(7.3))))
-    const fine = mx_noise_float(vec3(turnedX.mul(4.1).add(broad.mul(0.9)), turnedY.mul(4.1).sub(broad.mul(0.7)), this.clock.mul(0.27).add(sheetId.mul(3.1))))
-    const wisps = smoothstep(-0.25, 0.8, broad.mul(0.65).add(fine.mul(0.5)))
     const within = float(1).sub(smoothstep(0.35, 1.0, out))
     const overBed = smoothstep(0.4, 3.2, positionGeometry.y)
     const ahead = smoothstep(2.5, 10, positionView.z.negate())
+    const auraMask = within.mul(overBed).mul(ahead)
+    const wisps = Fn(() => {
+      const w = float(0).toVar()
+      const m = auraMask.toVar()
+      If(m.greaterThan(0.001), () => {
+        const spin = this.clock.mul(0.09).mul(sheetId.mul(2).sub(1)).add(out.mul(1.1))
+        const turnedX = disc.x.mul(cos(spin)).sub(disc.y.mul(sin(spin))), turnedY = disc.x.mul(sin(spin)).add(disc.y.mul(cos(spin)))
+        const broad = mx_noise_float(vec3(turnedX.mul(1.7), turnedY.mul(1.7), this.clock.mul(0.13).add(sheetId.mul(7.3))))
+        const fine = mx_noise_float(vec3(turnedX.mul(4.1).add(broad.mul(0.9)), turnedY.mul(4.1).sub(broad.mul(0.7)), this.clock.mul(0.27).add(sheetId.mul(3.1))))
+        w.assign(smoothstep(-0.25, 0.8, broad.mul(0.65).add(fine.mul(0.5))))
+      })
+      return w
+    })()
     const auraBreath = sin(this.clock.mul(0.37)).mul(0.14).add(0.86)
     // Paler where the wisps are thickest.
     auraMat.colorNode = mix(attribute('color', 'vec3'), vec3(1, 1, 1), wisps.mul(within).mul(0.3))
@@ -383,16 +407,20 @@ export class SunkenStructures implements System {
     const cam = this.camera.position
     const size = this.sampler.data.size
     const glowActive = this.glowScale.value > 0.01
+    const sea = this.seaUniform.value
+    const aboveSea = cam.y > sea + 1.5
+    const deepCutoffY = sea - Math.max(16, waterClarity.value * 1.6)
     for (const p of this.placed) {
       const wx = nearestImage(p.site.x, cam.x, size)
       const wz = nearestImage(p.site.z, cam.z, size)
       p.mesh.position.set(wx, p.site.y, wz)
       const dist = Math.hypot(wx - cam.x, wz - cam.z)
-      const vis = dist <= this.drawDistance + p.site.radius && !overHorizon(wx, wz, p.site.radius + 6, p.site.y + Math.max(p.height, 42))
-      p.mesh.visible = vis
+      const inRange = dist <= this.drawDistance + p.site.radius && !overHorizon(wx, wz, p.site.radius + 6, p.site.y + Math.max(p.height, 42))
+      const deepHidden = aboveSea && (p.site.y + p.height < deepCutoffY) && dist > 320 + p.site.radius
+      p.mesh.visible = inRange && !deepHidden
       if (p.beam) {
         p.beam.position.set(wx, p.site.y, wz)
-        p.beam.visible = vis && glowActive
+        p.beam.visible = inRange && glowActive && (!aboveSea || dist <= 520 + p.site.radius)
       }
     }
   }

@@ -1007,12 +1007,14 @@ export class PostChain {
       // The source pass must never inherit the final pass's screen-space lighting:
       // that would feed its own GI/contact textures back into their input.
       prePass.contextNode = context({ getAO: () => null, getGI: () => null, getShadow: ({ shadowColorNode }: N) => shadowColorNode })
-      if (!giOn) {
-        const unlit = new THREE.Lighting()
-        unlit.enabled = false
-        prePass.lighting = unlit
-        disposables.push(unlit)
-      }
+      // Always give prePass its own Lighting instance so Three allocates a dedicated
+      // RenderList for (scene, camera, prePass.lighting). Without this on Cinematic (giOn),
+      // prePass shares scenePass's RenderList and hiding skipSet shrinks renderList.opaque
+      // mid-iteration inside scenePass._renderObjects.
+      const prePassLighting = new THREE.Lighting()
+      if (!giOn) prePassLighting.enabled = false
+      prePass.lighting = prePassLighting
+      disposables.push(prePassLighting)
       // Hide fine grass and underwater seabed flora during the half-res prepass so Ultra/Cinematic
       // GTAO/SSS do not rasterize ~200k sub-pixel flora triangles into a 0.5x normal buffer.
       const prePassNode = prePass as N
@@ -1068,16 +1070,18 @@ export class PostChain {
       sssNode.thickness.value = 0.12
       sssNode.quality.value = 0.5
       disposables.push(sssNode)
-      // The raw march speckles open ground (depth precision where each ray starts). A 3x3
-      // blur three pixels apart, then a remap: scattered specks average near white and
-      // go back to 1; a real contact shadow, solid under a tyre, stays dark.
+      // The raw march speckles open ground (depth precision where each ray starts). A 4-tap
+      // bilinear box on the half-res SSS target covers the same ~6 px footprint as 9 taps with
+      // 55% fewer texture fetches inside every full-res opaque fragment shader.
       const raw: N = sssNode.getTextureNode()
       const blurAt = Fn(() => {
         const p = screenUV
-        const px = vec2(3, 3).div(screenSize)
-        const sum = float(0).toVar()
-        for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) sum.addAssign(raw.sample(p.add(px.mul(vec2(x, y)))).r)
-        return smoothstep(0.45, 0.85, sum.div(9))
+        const px = vec2(2, 2).div(screenSize)
+        const sum = raw.sample(p.add(vec2(px.x.negate(), px.y.negate()))).r
+          .add(raw.sample(p.add(vec2(px.x, px.y.negate()))).r)
+          .add(raw.sample(p.add(vec2(px.x.negate(), px.y))).r)
+          .add(raw.sample(p.add(px)).r)
+        return smoothstep(0.45, 0.85, sum.mul(0.25))
       })
       const contact = blurAt()
       contactTex = contact

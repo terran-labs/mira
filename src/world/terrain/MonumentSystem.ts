@@ -5,7 +5,7 @@
  * or bitmaps: one shared procedural stone/obsidian/inlay material across everything.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, fract, mix, mx_noise_float, positionLocal, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, fract, mix, mx_noise_float, positionLocal, positionView, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -117,12 +117,31 @@ export class Monument implements System {
     const course = mix(surf.z, surf.z.negate().sub(1), arch)
     const polish = mix(surf.y, surf.y.add(this.finish.x.mul(float(1).sub(surf.y))).mul(this.archTuning.y).clamp(0, 1), arch)
     const matt = float(1).sub(polish)
-    const mottle = mx_noise_float(positionLocal.mul(0.4)).mul(0.11).add(mx_noise_float(positionLocal.mul(3.7)).mul(0.045))
-    const streak = mx_noise_float(positionLocal.mul(vec3(1.1, 0.07, 1.1))).mul(0.14).mul(matt)
+    const fineFade = float(1).sub(smoothstep(70, 140, positionView.length()))
+    const mottleFine = Fn(() => {
+      const out = float(0).toVar()
+      const w = fineFade.toVar()
+      If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(3.7)).mul(0.045).mul(w)) })
+      return out
+    })()
+    const mottle = mx_noise_float(positionLocal.mul(0.4)).mul(0.11).add(mottleFine)
+    const streak = Fn(() => {
+      const out = float(0).toVar()
+      const m = matt.toVar()
+      If(m.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(vec3(1.1, 0.07, 1.1))).mul(0.14).mul(m)) })
+      return out
+    })()
     const cut = positionLocal.y.add(positionLocal.z.mul(0.38).add(positionLocal.x.abs().mul(this.finish.z)).mul(arch))
     const spacing = mix(float(2.3), this.finish.y, arch)
-    const row = fract(cut.div(spacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
-    const joint = float(1).sub(smoothstep(0.012, 0.028, row.sub(0.5).abs())).mul(course).mul(0.4)
+    const joint = Fn(() => {
+      const out = float(0).toVar()
+      const c = course.toVar()
+      If(c.greaterThan(0.001), () => {
+        const row = fract(cut.div(spacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
+        out.assign(float(1).sub(smoothstep(0.012, 0.028, row.sub(0.5).abs())).mul(c).mul(0.4))
+      })
+      return out
+    })()
     const band = float(1).sub(smoothstep(0.02, 0.06, fract(positionLocal.y.div(5.8)).sub(0.5).abs())).mul(course).mul(0.22)
     const groundAO = smoothstep(-0.8, 3.2, positionLocal.y).mul(0.28).add(0.72)
     const solid = this.solidMaterial
@@ -460,6 +479,7 @@ export class Monument implements System {
       this.mainGroup.position.set(wx, m.y, wz)
       const dist = Math.hypot(wx - cam.x, wz - cam.z)
       this.mainGroup.visible = dist <= this.drawDistance + m.radius && !overHorizon(wx, wz, m.radius + 6, m.y + this.height)
+      if (this.solidMesh) this.solidMesh.castShadow = dist <= 1040 + m.radius
     } else {
       this.mainGroup.visible = false
     }
@@ -472,6 +492,7 @@ export class Monument implements System {
         const dist = Math.hypot(wx - cam.x, wz - cam.z)
         entry.mesh.visible = dist <= this.drawDistance + a.radius + 16 &&
           !overHorizon(wx, wz, a.radius + 8, a.y + entry.height + 6)
+        entry.mesh.castShadow = dist <= 1040 + a.radius + 16
       }
     }
   }

@@ -362,6 +362,7 @@ export class NaturalArches implements System {
       entry.mesh.visible = this.enabled
         && dist <= this.drawDistance + span
         && !overHorizon(wx, wz, span + 6, a.y + a.archHeight + a.crownThick + 12)
+      entry.mesh.castShadow = dist <= 1040 + span
     }
   }
 
