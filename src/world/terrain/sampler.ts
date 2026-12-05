@@ -20,46 +20,82 @@ export interface Vec3Like {
 }
 
 export class HeightSampler {
-  constructor(public data: TerrainData) {}
+  private _data: TerrainData | null = null
+  private _cell = 1
+  private _invCell = 1
+  private _cellSq = 1
+  private _n = 0
+  private _maxIdx = 0
+  private _size = 0
+  private _half = 0
+
+  constructor(public data: TerrainData) {
+    this._sync(data)
+  }
+
+  private _sync(data: TerrainData): void {
+    this._data = data
+    this._cell = data.cell
+    this._invCell = 1 / data.cell
+    this._cellSq = data.cell * data.cell
+    this._n = data.resolution
+    this._maxIdx = data.resolution - 2
+    this._size = data.size
+    this._half = data.size * 0.5
+  }
 
   heightAt(x: number, z: number): number {
     const data = this.data
-    const cell = data.cell, n = data.resolution, size = data.size
-    const half = size * 0.5
-    const gx = (wrapCoord(x, size) + half) / cell
-    const gz = (wrapCoord(z, size) + half) / cell
+    if (data !== this._data) this._sync(data)
+    const half = this._half
+    const size = this._size
+    const invCell = this._invCell
+    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+    const gx = (wx + half) * invCell
+    const gz = (wz + half) * invCell
     // Rounding can land exactly on the far edge; the last cell covers it.
     let ix = Math.floor(gx)
     let iz = Math.floor(gz)
-    if (ix > n - 2) ix = n - 2
-    if (iz > n - 2) iz = n - 2
+    const maxIdx = this._maxIdx
+    if (ix > maxIdx) ix = maxIdx
+    if (iz > maxIdx) iz = maxIdx
     const fx = gx - ix
     const fz = gz - iz
     const h = data.heights
+    const n = this._n
     const i = iz * n + ix
-    const h00 = h[i]
     const h10 = h[i + 1] // x + 1
     const h01 = h[i + n] // z + 1
+    if (fx + fz <= 1) {
+      const h00 = h[i]
+      return h00 + (h10 - h00) * fx + (h01 - h00) * fz
+    }
     const h11 = h[i + n + 1]
-    return fx + fz <= 1
-      ? h00 + (h10 - h00) * fx + (h01 - h00) * fz
-      : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
+    return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
   }
 
   /** Face normal of the collider triangle under (x, z). */
   normalAt<T extends Vec3Like>(x: number, z: number, out: T): T {
     const data = this.data
-    const c = data.cell, n = data.resolution, size = data.size
-    const half = size * 0.5
-    const gx = (wrapCoord(x, size) + half) / c
-    const gz = (wrapCoord(z, size) + half) / c
+    if (data !== this._data) this._sync(data)
+    const c = this._cell
+    const half = this._half
+    const size = this._size
+    const invCell = this._invCell
+    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+    const gx = (wx + half) * invCell
+    const gz = (wz + half) * invCell
     let ix = Math.floor(gx)
     let iz = Math.floor(gz)
-    if (ix > n - 2) ix = n - 2
-    if (iz > n - 2) iz = n - 2
+    const maxIdx = this._maxIdx
+    if (ix > maxIdx) ix = maxIdx
+    if (iz > maxIdx) iz = maxIdx
     const fx = gx - ix
     const fz = gz - iz
     const h = data.heights
+    const n = this._n
     const i = iz * n + ix
     let dx: number
     let dz: number
@@ -72,7 +108,7 @@ export class HeightSampler {
       dx = h11 - h[i + n]
       dz = h11 - h[i + 1]
     }
-    const inv = 1 / Math.sqrt(dx * dx + c * c + dz * dz)
+    const inv = 1 / Math.sqrt(dx * dx + this._cellSq + dz * dz)
     out.x = -dx * inv
     out.y = c * inv
     out.z = -dz * inv
@@ -82,17 +118,24 @@ export class HeightSampler {
   /** Combined height and collider-triangle face normal in a single grid lookup (zero allocations). */
   heightAndNormalAt<T extends Vec3Like>(x: number, z: number, out: T): number {
     const data = this.data
-    const c = data.cell, n = data.resolution, size = data.size
-    const half = size * 0.5
-    const gx = (wrapCoord(x, size) + half) / c
-    const gz = (wrapCoord(z, size) + half) / c
+    if (data !== this._data) this._sync(data)
+    const c = this._cell
+    const half = this._half
+    const size = this._size
+    const invCell = this._invCell
+    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+    const gx = (wx + half) * invCell
+    const gz = (wz + half) * invCell
     let ix = Math.floor(gx)
     let iz = Math.floor(gz)
-    if (ix > n - 2) ix = n - 2
-    if (iz > n - 2) iz = n - 2
+    const maxIdx = this._maxIdx
+    if (ix > maxIdx) ix = maxIdx
+    if (iz > maxIdx) iz = maxIdx
     const fx = gx - ix
     const fz = gz - iz
     const h = data.heights
+    const n = this._n
     const i = iz * n + ix
     let y: number
     let dx: number
@@ -110,7 +153,7 @@ export class HeightSampler {
       dz = h11 - h10
       y = h11 - dx * (1 - fx) - dz * (1 - fz)
     }
-    const inv = 1 / Math.sqrt(dx * dx + c * c + dz * dz)
+    const inv = 1 / Math.sqrt(dx * dx + this._cellSq + dz * dz)
     out.x = -dx * inv
     out.y = c * inv
     out.z = -dz * inv

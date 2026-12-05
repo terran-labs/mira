@@ -93,12 +93,16 @@ export function updateCurve(cameraPosition: Vector3, size: number): void {
   // How far round the planet the camera can see ground at sea level: the horizon.
   const eye = cameraPosition.y > 1 ? cameraPosition.y : 1
   eyeAngle = finite ? Math.acos(R / (R + eye)) : 0
-  eyeHorizonDist = finite ? (eyeAngle + 0.02) * R : 0
+  eyeAngleMargin = eyeAngle + 0.02
+  eyeHorizonDist = finite ? eyeAngleMargin * R : 0
+  seaHorizonAngle = finite ? eyeAngleMargin + Math.acos(R / (R + 2)) : 0
 }
 
 let curveR = 0
 let eyeAngle = 0
+let eyeAngleMargin = 0.02
 let eyeHorizonDist = 0
+let seaHorizonAngle = 0
 const dropScratch = { x: 0, y: 0, z: 0 }
 
 /**
@@ -126,9 +130,9 @@ export function overHorizon(x: number, z: number, radius: number, top: number): 
   const minD = eyeHorizonDist + radius
   if (d2 <= minD * minD) return false
   const d = Math.sqrt(d2) - radius
+  if (!(top > 0)) return d * invR > seaHorizonAngle
   const R = curveR || 1 / invR
-  const t = top > 0 ? top + 2 : 2
-  return d * invR > eyeAngle + Math.acos(R / (R + t)) + 0.02
+  return d * invR > eyeAngleMargin + Math.acos(R / (R + top + 2))
 }
 
 /** 1 / R in use, 0 when flat. For tests and tools. */

@@ -470,12 +470,6 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
     }
     ch.box.copy(ch.base.boundingBox!).translate(wrapShift.set(ox, 0, oz))
   }
-  const setLevel = (ch: Chunk, level: number) => {
-    if (ch.level === level) return
-    ch.levels[ch.level].visible = false
-    ch.levels[level].visible = true
-    ch.level = level
-  }
 
   return {
     group,
@@ -552,13 +546,21 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         const ch = chunks[i]
         place(ch, camX, camZ)
         const b = ch.box
+        // On a round world, most chunks are behind the planet: hide them without LOD-switching.
+        if (overHorizon(ch.cx + ch.ox, ch.cz + ch.oz, ch.radius, b.max.y)) {
+          ch.levels[ch.level].visible = false
+          continue
+        }
         const dx = camX < b.min.x ? b.min.x - camX : camX > b.max.x ? camX - b.max.x : 0
         const dy = camY < b.min.y ? b.min.y - camY : camY > b.max.y ? camY - b.max.y : 0
         const dz = camZ < b.min.z ? b.min.z - camZ : camZ > b.max.z ? camZ - b.max.z : 0
         const d2 = dx * dx + dy * dy + dz * dz
-        setLevel(ch, d2 < ch.effNearSq ? 0 : d2 < ch.effFarSq ? 1 : 2)
-        // On a round world, most chunks are behind the planet: do not draw those.
-        ch.levels[ch.level].visible = !overHorizon(ch.cx + ch.ox, ch.cz + ch.oz, ch.radius, b.max.y)
+        const nextLevel = d2 < ch.effNearSq ? 0 : d2 < ch.effFarSq ? 1 : 2
+        if (ch.level !== nextLevel) {
+          ch.levels[ch.level].visible = false
+          ch.level = nextLevel
+        }
+        ch.levels[ch.level].visible = true
       }
     },
     setLodDistances(near, far) {
