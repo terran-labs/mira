@@ -352,6 +352,8 @@ export class AlienSkyMesh extends Mesh {
       const limb = atmoU.light.z as N
       const skyY = select(atmoOn, direction.y.add(limb).div(limb.add(1.0)), direction.y).toVar() as N
       const air = float(1.0).toVar() as N, open = float(1.0).toVar() as N
+      const raysStrength = (this.rays.strength as N).mul(this.raysOn)
+      const cheapRayLight = vec3(0.0).toVar() as N
       If(atmoOn, () => {
         const ray = { light: vec3(0.0).toVar() as N, through: vec3(1.0).toVar() as N, column: float(0.0).toVar() as N, ground: float(0.0).toVar() as N }
         atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray)
@@ -371,6 +373,9 @@ export class AlienSkyMesh extends Mesh {
         const scatter = skyScatter(direction, this, false)
         graded.assign(scatter.graded)
         Fex.assign(scatter.Fex)
+        If(raysStrength.greaterThan(0.0).and(skyY.greaterThan(-0.02)), () => {
+          cheapRayLight.assign(rayLight(scatter, this.rays.share, this.rays.fill))
+        })
       })
       const L0 = vec3(0.1).mul(Fex)
 
@@ -413,7 +418,6 @@ export class AlienSkyMesh extends Mesh {
       // Cheap sun rays, before the clouds so a cloud covers them. With no march toward the sun,
       // nothing dims the gaps round a sun hidden behind a ridge, so a dark streak takes at most
       // RAY_DARK of the light it carries: gaps read as shade between rays, never as a hole.
-      const raysStrength = (this.rays.strength as N).mul(this.raysOn)
       If(raysStrength.greaterThan(0.0).and(skyY.greaterThan(-0.02)), () => {
         const swing = burstSwing(direction, this.rays.burst, 2).mul(raysStrength).max(-RAY_DARK)
         const moved = vec3(0.0).toVar() as N
@@ -422,8 +426,7 @@ export class AlienSkyMesh extends Mesh {
           const near = max(cosTheta, 0.0).mul(max(cosTheta, 0.0))
           moved.assign(graded.mul((this.rays.share as N).mul(min(near.mul(near).add(this.rays.fill), 1.0))))
         }).Else(() => {
-          const scatter = skyScatter(direction, this, false)
-          moved.assign(rayLight(scatter, this.rays.share, this.rays.fill))
+          moved.assign(cheapRayLight)
         })
         texColor.addAssign(moved.mul(swing))
       })
@@ -683,13 +686,18 @@ export class AlienSkyMesh extends Mesh {
 
             const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02))
             const nightGlow = float(1.0).sub(smoothstep(-0.2, 0.0, sunDir.y)).mul(this.cloudNightGlow)
-            const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
-            const moonCos = dot(direction, moonDir)
-            const md = sub(1.45, moonCos.mul(1.35)).max(0.05)
-            const moonSilver = float(0.45).div(md.mul(sqrt(md))).clamp(0.0, 2.5)
-            const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength)
-            const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25))).add(moonLight.mul(moonSilver).mul(edge).mul(0.55))
-            const cloudColor = mix(dayCloud, nightCloud, nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)))
+            const nightWeight = nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)).toVar() as N
+            const cloudColor = dayCloud.toVar() as N
+            // Uniform guard skips moon silver-lining and night cloud lighting on daytime skies.
+            If(nightWeight.greaterThan(0.001), () => {
+              const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
+              const moonCos = dot(direction, moonDir)
+              const md = sub(1.45, moonCos.mul(1.35)).max(0.05)
+              const moonSilver = float(0.45).div(md.mul(sqrt(md))).clamp(0.0, 2.5)
+              const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength)
+              const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25))).add(moonLight.mul(moonSilver).mul(edge).mul(0.55))
+              cloudColor.assign(mix(dayCloud, nightCloud, nightWeight))
+            })
 
             texColor.subAssign(L0.mul(0.04).add(sundiscColor).mul(alpha))
             const cloudAerial = mix(texColor, cloudColor, Fex)
