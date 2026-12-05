@@ -30,7 +30,7 @@ import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createSeaIceMaterial, seaFrozen } from './seaIce'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, worldSeaKind } from './settings'
-import { type RiverDrop, riverSpeed } from './lava'
+import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { waterUnderwater } from '../water/underwater'
 import { CLIPMAP_LAYOUTS, Clipmap, clipmapReach } from '../water/clipmap'
@@ -39,7 +39,7 @@ import { liquidWaves, type LiquidBody } from '../water/liquidWaves'
 import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurface, createWaterSurface, shoal, type WaterBed } from '../water/surface'
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { WaterfallMist, fallsFromRivers } from '../water/mist'
-import { createFallMaterial, drapedRivers, receivingWater, riverPieces } from '../water/falls'
+import { confluenceLine, createFallMaterial, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
 
@@ -51,6 +51,11 @@ import { retire } from '../../core/retire'
  * up; lava, which writes depth, goes before that (fx/material.ts).
  */
 export const WATER_RENDER_ORDER = -2
+/**
+ * Added to a seated river ribbon's render order: after the lake or pool it runs onto, and still
+ * before the first thing drawn over the water (a wing's tint, -1).
+ */
+const RIVER_OVER_STILL = 0.5
 
 /** The bodies each surface draws the waves of (liquidWaves.ts). */
 const SEA_BODY: LiquidBody = { kind: 'sea', liquid: 'water', frozen: false }
@@ -232,7 +237,7 @@ export class Volcanics implements System {
   // Both looks of the sea are built once and swapped, so changing the sea is instant.
   private readonly lavaSea = createLavaMaterial({ shoreline: true, far: true, clipmap: true })
   private readonly lavaStill = createLavaMaterial({ shoreline: true })
-  private readonly lavaRiver = createLavaMaterial({ river: true, shoreline: true })
+  private readonly lavaRiver = createLavaMaterial({ river: true, shoreline: true, confluence: true })
   // The sea/still/river water material in three modes.
   private readonly newSea = createWaterSurface('sea')
   private readonly newStill = createWaterSurface('still')
@@ -388,16 +393,23 @@ export class Volcanics implements System {
 
     const lava = data.lava
     const hot = this.flowsAreLava
+    // Issue 289 (previewParams.ts riverSeating): rivers lie in the ground under them across
+    // their width, lava rivers are draped like water ones, and a ribbon carries the weights
+    // that blend it into the still liquid it meets. Off, every ribbon is built as before.
+    const seated = !!data.settings.riverSeating
+    // Seated, a lake's or pool's rim lies on the ground where its lip is low, but for a river's way in or out.
+    const crossing = riverCrossing(lava)
+    const lip = seated ? (x: number, z: number) => !crossing(x, z) : undefined
     // Mesh spacing for lakes, pools and rivers: fine enough near the player's level of detail to
     // carry their waves (see surface.ts WaveSource). Quality 0 Minimal .. 5 Cinematic.
     const level = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const stillSpacing = [4, 3, 2, 1.5, 1, 0.75][level]
     const riverStep = [4, 3, 2.5, 2, 1.5, 1][level]
     this.bodyLevel = level
-    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing) => {
+    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0) => {
       const mesh = new THREE.Mesh(geometry, material)
       mesh.userData.spacing = spacing
-      mesh.renderOrder = hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER
+      mesh.renderOrder = (hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER) + order
       geometry.computeBoundingSphere()
       const c = geometry.boundingSphere!.center
       this.meshes.push({ mesh, x: c.x, z: c.z, worldUv })
@@ -406,22 +418,29 @@ export class Volcanics implements System {
     if (!hot) {
       // Water: still surfaces with the bed under them, rivers at their true surface.
       const still = this.newStill.material
-      if (lava.lake) add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing), still, true)
-      for (const p of lava.pools) add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing), still, true)
+      if (lava.lake) add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip), still, true)
+      for (const p of lava.pools) add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true)
       // Receiving water for a river's mouth: the lake, a pool or the sea, never a river.
       const seaLevel = data.settings.dry ? -Infinity : this.builtSea
       const waterAt = receivingWater(lava, seaLevel)
       const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, seaLevel)
+      // The lake and pools alone: what a river's mouth is carried on over (confluenceLine).
+      const bodyAt = receivingWater(lava, -Infinity)
       const drawn: { points: { x: number; y: number; z: number }[]; width: number; drops: RiverDrop[] }[] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
-      const lines = drapedRivers(lava, this.sampler, seaLevel)
+      const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
         const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri])
         if (pieces.points.length < 2) continue
         const spacing = pieces.drops.length ? Math.min(riverStep, 1) : riverStep
-        const ribbon = buildRiverSurface(ground, pieces.points, r.width + 1.5, (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing)
+        // Seated: the mouth runs on over the water it reaches and thins away there, and the
+        // lake is still water for an overflow river's head (it is only draped past it).
+        const ribbon = buildRiverSurface(
+          ground, seated ? confluenceLine(pieces.points, waterAt, bodyAt) : pieces.points, r.width + 1.5,
+          (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing, seated ? { seat: seatLevel(r, waterAt) } : {},
+        )
         const positions = ribbon.getAttribute("position")
         const bed = ribbon.getAttribute("groundHeight")
         const slope = ribbon.getAttribute("slope")
@@ -431,7 +450,10 @@ export class Volcanics implements System {
             positions.setY(i, Math.max(positions.getY(i), bed.getX(i) + 0.45))
           }
         }
-        add(ribbon, this.newRiver.material, false, spacing)
+        // Seated, a river is drawn after the still water it runs onto, every frame from every
+        // side (they were sorted by distance, and whichever came second covered the other where
+        // the water composites what is behind it). Still below everything drawn over the water.
+        add(ribbon, this.newRiver.material, false, spacing, seated ? RIVER_OVER_STILL : 0)
         for (const sheet of pieces.sheets) add(sheet, this.fallMaterial, false)
         drawn.push({ ...pieces, width: r.width })
       }
@@ -443,10 +465,24 @@ export class Volcanics implements System {
     this.mist.clear()
     const still = this.lavaStill.material
     // Lava lakes and pools use the same rings as water, so they can carry a slow swell too.
-    if (lava.lake) add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing * 1.5), still, true, stillSpacing * 1.5)
-    for (const p of lava.pools) add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5), still, true, stillSpacing * 1.5)
-    for (const r of lava.rivers) {
+    if (lava.lake) add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
+    for (const p of lava.pools) add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
+    // Seated, a lava river lies on the bed physics floats things on (ProceduralTerrain
+    // .waterRivers, one line for both): thick lava hugs the slope all the way down, where water
+    // would leap off a lip. Its planned line stood metres above a steep flank, whose 4 m ground
+    // cells are carved down to the lowest point of the channel crossing them, and tens of
+    // metres above the bowl of the pool it ends in.
+    const lines = seated ? waterRiverLines(data, this.sampler, this.builtSea) : undefined
+    const stillAt = receivingWater(lava, data.settings.dry ? -Infinity : this.builtSea)
+    for (const [ri, r] of lava.rivers.entries()) {
       if (r.points.length < 2) continue
+      if (lines) {
+        if (lines[ri].length < 2) continue
+        const ribbon = buildRiverSurface(ground, confluenceLine(lines[ri], stillAt), r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), alongSurface: true })
+        ribbon.computeVertexNormals()
+        add(ribbon, this.lavaRiver.material, false, riverStep)
+        continue
+      }
       // The liquid centreline reaches the pool level. Drape only the edges onto the banks.
       const ribbon = buildRiverSurface(ground, r.points, r.width + 1.5, () => 0, riverStep)
       ribbon.computeVertexNormals()
@@ -486,12 +522,18 @@ export class Volcanics implements System {
     this.emitters.clear()
     this.placedVents = []
     const size = this.sampler.data.size
-    for (const v of this.sampler.data.vents) {
+    const data = this.sampler.data
+    // Vents along a river were planned at its planned height. Seated, the river lies lower
+    // wherever that line hung in the air, and its vents come down onto it with it.
+    const lines = data.settings.riverSeating ? waterRiverLines(data, this.sampler, this.builtSea) : undefined
+    for (const v of data.vents) {
       const x = nearestImage(v.x, camX, size)
       const z = nearestImage(v.z, camZ, size)
       this.placedVents.push({ x, z })
+      const bed = lines ? this.sampler.heightAt(v.x, v.z) : 0
+      const y = lines ? Math.min(v.y, Math.max(bed, lavaSurfaceAt(data.lava, v.x, v.z, -Infinity, lines, bed))) : v.y
       this.emitters.addVent(
-        { x, y: v.y + 0.3, z },
+        { x, y: y + 0.3, z },
         {
           kind: v.kind,
           radius: v.kind === 'embers' ? Math.max(0.6, v.size * 0.4) : v.size * 0.5,

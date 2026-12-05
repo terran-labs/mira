@@ -1,7 +1,7 @@
 import type { Node, Texture } from 'three/webgpu'
 import { Color, FrontSide, MeshBasicNodeMaterial, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, exp, float, floor, fract, length, max, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, sin,
+  Fn, If, attribute, cameraPosition, exp, float, floor, fract, length, max, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, sin,
   smoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { NO_BED } from '../world/water/bed'
@@ -54,6 +54,12 @@ export interface LavaOptions {
   far?: boolean
   /** Drawn on the clipmap (clipmap.ts) at the sea level, not on its own mesh. */
   clipmap?: boolean
+  /**
+   * A river whose ribbon carries the `confluence` attribute (falls.ts confluenceLine): where it
+   * lies in a lake or pool it is drawn exactly as that still lava is, and over the run beside it
+   * the two patterns cross-fade (issue 289).
+   */
+  confluence?: boolean
 }
 
 /**
@@ -74,7 +80,11 @@ export interface LavaOptions {
  *  - Translucent round a vehicle sinking into it (`setSunk`), so it glows through the top layer.
  *
  * Pattern coordinates are world metres (`positionWorld.xz`), or for a river its own
- * across-and-along uv so the crust runs downstream.
+ * across-and-along uv so the crust runs downstream. A river with `confluence` is both: its own
+ * pattern along its free length, the still lava's world pattern where it lies in a lake or pool,
+ * and a cross-fade of the two colours between. Each pattern is only evaluated where it shows, so
+ * the free river costs what it did. Mixing the coordinates instead would shear the pattern: the
+ * two differ by the river's whole length, and the difference grows with the clock.
  */
 export function createLavaMaterial(options: LavaOptions | boolean = {}, legacyShoreline = false, legacyFar = false) {
   const o: LavaOptions = typeof options === 'boolean' ? { river: options, shoreline: legacyShoreline, far: legacyFar } : options
@@ -90,6 +100,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   /** 1 at Medium quality and up: the domain warp and the bubbles. */
   const detail = uniform(1)
   const direction = uniform(new Vector2()), molten = uniform(new Color()), altitude = uniform(0)
+  /** The flow direction still lava creeps in, in world metres: what a river settles into. */
+  const stillDirection = uniform(new Vector2())
   const bedMap = texture(NO_BED)
   /** (1 / tile size, half a texel, height the texture is relative to). */
   const bedFrame = uniform(new Vector3(1 / 2048, 0, 0))
@@ -128,44 +140,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     material.positionNode = positionLocal.add(vec3(0, swellAt(w, spacing).mul(shoal(positionGeometry.y.sub(bedAt(w, true)))), 0))
   }
 
-  // Pattern space. The flow frame draws the pattern out along the flow (`stretch`), which is what
-  // makes skin rafts and veins read as carried by a thick liquid instead of scattered on it.
-  const metres = river ? uv() : positionWorld.xz
-  const across = vec2(direction.y.negate(), direction.x)
-  const flowFrame = across.mul(metres.dot(across)).add(direction.mul(metres.dot(direction).div(max(float(1), look.stretch))))
-  const coordinates = flowFrame.mul(scale.div(max(float(0.25), fissureGap)))
-  const offset = direction.mul(clock).mul(speed).mul(look.flow)
+  // Shared by every pattern drawn on this surface: the distance, bubbles, the vehicle collars
+  // and the depth of lava over the bed. In world metres, so a river and the pool it enters have
+  // the same ones.
   const distance = positionWorld.sub(cameraPosition).length()
   const farFade = o.far ? smoothstep(250, 1400, distance) : float(0)
-  // Two slow eddies, one inside the other, bend the pattern as it creeps: the folded, ropy look of
-  // thick lava. Medium and up only, and skipped past the far fade where the sea settles to average glow.
-  const warp = Fn(() => {
-    const w = vec2(0, 0).toVar()
-    If(detail.greaterThan(0.5).and(farFade.lessThan(0.99)), () => {
-      const slow = vec2(noise(coordinates.mul(0.3).add(clock.mul(0.011))), noise(coordinates.mul(0.3).add(vec2(5.2, 1.3)).sub(clock.mul(0.011)))).sub(0.5)
-      const inner = coordinates.add(slow.mul(look.swirl))
-      w.assign(slow.mul(look.swirl).add(vec2(noise(inner.mul(0.85).sub(clock.mul(0.017))), noise(inner.mul(0.85).add(vec2(3.1, 8.4)).add(clock.mul(0.014)))).sub(0.5).mul(look.swirl.mul(0.45))))
-    })
-    return w
-  })()
-  const q = coordinates.add(warp).sub(offset)
-  const a = noise(q), b = noise(q.mul(2.17).add(offset.mul(0.43)))
-  // A third, finer layer so the surface still has detail when a vehicle is sitting in it.
-  const c = noise(q.mul(6.3).sub(offset.mul(1.7)))
-  const field = a.mul(0.6).add(b.mul(0.26)).add(c.mul(0.14))
-  // Temperature of the open melt: broad slow regions, hot where fresh lava wells up, with the
-  // finer field riding on them so no patch is one flat colour.
-  const broad = noise(q.mul(0.42).add(vec2(7.3, -4.1)))
-  const upwelling = smoothstep(0.3, 0.78, broad)
-  // Ropes: fine folds lying across the flow, the wrinkled skin of lava pushed from behind.
-  const ropes = noise(vec2(q.dot(across).mul(1.3), q.dot(direction).mul(5.5)).add(vec2(b, a).mul(2.2)))
-  // Bright threads along the seams where sheets of the flow meet; they come and go with `broad`.
-  const gap = field.sub(0.5).abs()
-  const seams = float(1).sub(smoothstep(float(0), look.veinWidth, gap)).mul(mix(float(0.3), float(1), smoothstep(0.25, 0.7, noise(q.mul(0.9).add(vec2(-2.7, 6.1))))))
-  // Dark skin, in sparse rafts with soft edges: over cool melt, or gathered where cells sink.
-  const raft = mix(noise(q.mul(0.75).add(vec2(11.9, 3.3))).mul(0.62).add(b.mul(0.38)), float(1).sub(broad).mul(0.7).add(b.mul(0.3)), look.skinAtSinks)
-  const skinLevel = crust.mul(look.skin)
-  const ember = noise(q.mul(3.1)).pow(5).mul(0.09).mul(crustGlowU)
 
   // Bubbles (Medium and up), in world metres: one possible bubble per 6 m cell, about a third of cells active.
   const cellSize = 6
@@ -199,44 +178,16 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const bubble = bubbles.x
   const rimDarkNow = bubbles.y
 
-  // The shore. Lava cools where it runs thin over the bank: the shallows darken and skin over,
-  // their seams still glowing, and right at the contact a thread of fresh melt laps in and out.
-  // The thread is broken along the shore by noise, so no pool wears an even bright ring.
-  let rim: Node<'float'> = float(0), margin: Node<'float'> = float(0)
-  if (o.shoreline) {
-    const surfaceY = o.clipmap ? altitude : positionWorld.y
-    const depth = surfaceY.sub(bedAt(positionWorld.xz))
-    // Guard all 4 shoreline noises behind the shallow shore band (-0.4..3.7 m) so deep lava sea skips them.
-    const shore = Fn(() => {
-      const out = vec2(0, 0).toVar()
-      const d = depth.toVar()
-      If(d.lessThan(3.7).and(d.greaterThan(-0.4)), () => {
-        const creep = sin(clock.mul(0.32).add(noise(metres.mul(0.08)).mul(6.28))).mul(0.12).add(noise(metres.mul(0.4).add(clock.mul(0.06))).mul(0.22))
-        const broken = smoothstep(0.3, 0.72, noise(metres.mul(0.27).add(vec2(clock.mul(0.04), clock.mul(-0.03)))))
-        const r = float(1).sub(smoothstep(0, 0.34, d.add(creep))).mul(smoothstep(-0.4, 0, d)).mul(broken.mul(0.8).add(0.2)).mul(look.lap)
-        const ragged = noise(metres.mul(0.55)).sub(0.5).mul(0.9)
-        const m = float(1).sub(smoothstep(0.5, 3.2, d.add(ragged))).mul(smoothstep(-0.2, 0.25, d)).mul(look.margin)
-        out.assign(vec2(r, m))
-      })
-      return out
-    })()
-    rim = shore.x
-    margin = shore.y
-  }
-  // Heat of the open melt, 0 (dull red) to 1 (yellow white), and how much skin lies over it.
-  const melt = look.warmth.add(broad.sub(0.5).mul(look.contrast)).add(field.sub(0.5).mul(look.contrast).mul(0.7))
-    .add(upwelling.sub(0.5).mul(look.cells)).add(seams.mul(look.veins)).add(ropes.sub(0.5).mul(0.13)).sub(margin.mul(0.3))
-  const skinEdge = float(0.74).sub(skinLevel.mul(0.3)).sub(margin.mul(0.07))
-  const skin = smoothstep(skinEdge, skinEdge.add(0.09), raft).mul(look.skinDark).mul(float(1).sub(seams.mul(0.75)))
-
   // Where a vehicle sits in the lava its weight breaks the crust: a ring of open melt round the
   // hull, ragged at its outer edge and shot through with brighter veins that crawl. It was one
   // smooth disc four metres across, white to its edge, which read as a spotlight on the lava
   // (issue 160); the fire itself is the vehicle's own particles (vehicles/effects lavaFire).
+  // (Its pulse runs in world metres on a confluence river, so it is the pool's own there.)
+  const pulseAt = river && !o.confluence ? uv() : positionWorld.xz
   const hullGlow = Fn(() => {
     const hRim = float(0).toVar(), hCore = float(0).toVar()
     If(hasContacts.greaterThan(0.5), () => {
-      const pulse = sin(clock.mul(3.4).add(metres.x.mul(0.85)).add(metres.y.mul(0.72))).mul(0.14).add(1.0)
+      const pulse = sin(clock.mul(3.4).add(pulseAt.x.mul(0.85)).add(pulseAt.y.mul(0.72))).mul(0.14).add(1.0)
       const broken = noise(positionWorld.xz.mul(1.6).add(clock.mul(0.22))).mul(0.6).add(noise(positionWorld.xz.mul(4.1).sub(clock.mul(0.35))).mul(0.4))
       const veins = smoothstep(0.42, 0.7, broken)
       for (const c of contacts) {
@@ -258,18 +209,111 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const hullRim = hullGlow.x
   const hullCore = hullGlow.y
 
-  // The melt's colour by temperature: dull red where it has cooled, the molten colour in the
-  // body, yellow white only in the hottest threads and upwellings.
-  const hot = molten.mul(glow).mul(dim)
-  const white = vec3(1, 0.64, 0.24).mul(glow).mul(dim).mul(1.2)
-  const heat = max(max(melt, bubble.mul(0.95)), max(rim, hullRim)).clamp(0, 1)
-  const amber = vec3(1, 0.36, 0.05).mul(glow).mul(dim)
-  const body = mix(mix(mix(hot.mul(0.1), hot.mul(0.5), smoothstep(0, 0.34, heat)), hot, smoothstep(0.34, 0.62, heat)), amber, smoothstep(0.62, 0.86, heat))
-  const lit = mix(body, white, max(smoothstep(0.88, 1, heat).mul(0.8), hullCore.mul(0.9)))
-  const crustBase = vec3(0.032, 0.02, 0.022).mul(crustDim).mul(mix(float(0.35), float(1), crustGlowU))
-  // Skin is thin: the melt under it shows through as a dull red, so it never reads as a grey slab.
-  const crustColour = crustBase.add(molten.mul(glow).mul(crustDim).mul(ember.add(0.03)))
-  const near = mix(lit, crustColour, skin.mul(float(1).sub(max(rim, hullRim))))
+  // Lava over the bed here, for the shore (one read of the bed texture).
+  const shoreDepthNode = o.shoreline ? (o.clipmap ? altitude : positionWorld.y).sub(bedAt(positionWorld.xz)) : null
+
+  /**
+   * The surface's colour for one pattern: `metres` are its coordinates and `direction` the way it
+   * creeps in them. Everything it builds is its own, so two patterns can each sit in a branch.
+   */
+  const shade = (metres: Node<'vec2'>, direction: Node<'vec2'>, shoreDepth: Node<'float'> | null, bubble: Node<'float'>, hullRim: Node<'float'>, hullCore: Node<'float'>): Node<'vec3'> => {
+    // Pattern space. The flow frame draws the pattern out along the flow (`stretch`), which is what
+    // makes skin rafts and veins read as carried by a thick liquid instead of scattered on it.
+    const across = vec2(direction.y.negate(), direction.x)
+    const flowFrame = across.mul(metres.dot(across)).add(direction.mul(metres.dot(direction).div(max(float(1), look.stretch))))
+    const coordinates = flowFrame.mul(scale.div(max(float(0.25), fissureGap)))
+    const offset = direction.mul(clock).mul(speed).mul(look.flow)
+    // Two slow eddies, one inside the other, bend the pattern as it creeps: the folded, ropy look of
+    // thick lava. Medium and up only, and skipped past the far fade where the sea settles to average glow.
+    const warp = Fn(() => {
+      const w = vec2(0, 0).toVar()
+      If(detail.greaterThan(0.5).and(farFade.lessThan(0.99)), () => {
+        const slow = vec2(noise(coordinates.mul(0.3).add(clock.mul(0.011))), noise(coordinates.mul(0.3).add(vec2(5.2, 1.3)).sub(clock.mul(0.011)))).sub(0.5)
+        const inner = coordinates.add(slow.mul(look.swirl))
+        w.assign(slow.mul(look.swirl).add(vec2(noise(inner.mul(0.85).sub(clock.mul(0.017))), noise(inner.mul(0.85).add(vec2(3.1, 8.4)).add(clock.mul(0.014)))).sub(0.5).mul(look.swirl.mul(0.45))))
+      })
+      return w
+    })()
+    const q = coordinates.add(warp).sub(offset)
+    const a = noise(q), b = noise(q.mul(2.17).add(offset.mul(0.43)))
+    // A third, finer layer so the surface still has detail when a vehicle is sitting in it.
+    const c = noise(q.mul(6.3).sub(offset.mul(1.7)))
+    const field = a.mul(0.6).add(b.mul(0.26)).add(c.mul(0.14))
+    // Temperature of the open melt: broad slow regions, hot where fresh lava wells up, with the
+    // finer field riding on them so no patch is one flat colour.
+    const broad = noise(q.mul(0.42).add(vec2(7.3, -4.1)))
+    const upwelling = smoothstep(0.3, 0.78, broad)
+    // Ropes: fine folds lying across the flow, the wrinkled skin of lava pushed from behind.
+    const ropes = noise(vec2(q.dot(across).mul(1.3), q.dot(direction).mul(5.5)).add(vec2(b, a).mul(2.2)))
+    // Bright threads along the seams where sheets of the flow meet; they come and go with `broad`.
+    const gap = field.sub(0.5).abs()
+    const seams = float(1).sub(smoothstep(float(0), look.veinWidth, gap)).mul(mix(float(0.3), float(1), smoothstep(0.25, 0.7, noise(q.mul(0.9).add(vec2(-2.7, 6.1))))))
+    // Dark skin, in sparse rafts with soft edges: over cool melt, or gathered where cells sink.
+    const raft = mix(noise(q.mul(0.75).add(vec2(11.9, 3.3))).mul(0.62).add(b.mul(0.38)), float(1).sub(broad).mul(0.7).add(b.mul(0.3)), look.skinAtSinks)
+    const skinLevel = crust.mul(look.skin)
+    const ember = noise(q.mul(3.1)).pow(5).mul(0.09).mul(crustGlowU)
+
+    // The shore. Lava cools where it runs thin over the bank: the shallows darken and skin over,
+    // their seams still glowing, and right at the contact a thread of fresh melt laps in and out.
+    // The thread is broken along the shore by noise, so no pool wears an even bright ring.
+    let rim: Node<'float'> = float(0), margin: Node<'float'> = float(0)
+    if (shoreDepth) {
+      const depth = shoreDepth
+      // Guard all 4 shoreline noises behind the shallow shore band (-0.4..3.7 m) so deep lava sea skips them.
+      const shore = Fn(() => {
+        const out = vec2(0, 0).toVar()
+        const d = depth.toVar()
+        If(d.lessThan(3.7).and(d.greaterThan(-0.4)), () => {
+          const creep = sin(clock.mul(0.32).add(noise(metres.mul(0.08)).mul(6.28))).mul(0.12).add(noise(metres.mul(0.4).add(clock.mul(0.06))).mul(0.22))
+          const broken = smoothstep(0.3, 0.72, noise(metres.mul(0.27).add(vec2(clock.mul(0.04), clock.mul(-0.03)))))
+          const r = float(1).sub(smoothstep(0, 0.34, d.add(creep))).mul(smoothstep(-0.4, 0, d)).mul(broken.mul(0.8).add(0.2)).mul(look.lap)
+          const ragged = noise(metres.mul(0.55)).sub(0.5).mul(0.9)
+          const m = float(1).sub(smoothstep(0.5, 3.2, d.add(ragged))).mul(smoothstep(-0.2, 0.25, d)).mul(look.margin)
+          out.assign(vec2(r, m))
+        })
+        return out
+      })()
+      rim = shore.x
+      margin = shore.y
+    }
+    // Heat of the open melt, 0 (dull red) to 1 (yellow white), and how much skin lies over it.
+    const melt = look.warmth.add(broad.sub(0.5).mul(look.contrast)).add(field.sub(0.5).mul(look.contrast).mul(0.7))
+      .add(upwelling.sub(0.5).mul(look.cells)).add(seams.mul(look.veins)).add(ropes.sub(0.5).mul(0.13)).sub(margin.mul(0.3))
+    const skinEdge = float(0.74).sub(skinLevel.mul(0.3)).sub(margin.mul(0.07))
+    const skin = smoothstep(skinEdge, skinEdge.add(0.09), raft).mul(look.skinDark).mul(float(1).sub(seams.mul(0.75)))
+
+    // The melt's colour by temperature: dull red where it has cooled, the molten colour in the
+    // body, yellow white only in the hottest threads and upwellings.
+    const hot = molten.mul(glow).mul(dim)
+    const white = vec3(1, 0.64, 0.24).mul(glow).mul(dim).mul(1.2)
+    const heat = max(max(melt, bubble.mul(0.95)), max(rim, hullRim)).clamp(0, 1)
+    const amber = vec3(1, 0.36, 0.05).mul(glow).mul(dim)
+    const body = mix(mix(mix(hot.mul(0.1), hot.mul(0.5), smoothstep(0, 0.34, heat)), hot, smoothstep(0.34, 0.62, heat)), amber, smoothstep(0.62, 0.86, heat))
+    const lit = mix(body, white, max(smoothstep(0.88, 1, heat).mul(0.8), hullCore.mul(0.9)))
+    const crustBase = vec3(0.032, 0.02, 0.022).mul(crustDim).mul(mix(float(0.35), float(1), crustGlowU))
+    // Skin is thin: the melt under it shows through as a dull red, so it never reads as a grey slab.
+    const crustColour = crustBase.add(molten.mul(glow).mul(crustDim).mul(ember.add(0.03)))
+    return mix(lit, crustColour, skin.mul(float(1).sub(max(rim, hullRim))))
+  }
+
+  let near: Node<'vec3'>
+  if (river && o.confluence) {
+    // (blend, fade) from falls.ts confluenceLine; lava is opaque and uses the blend alone.
+    const settle = attribute<'vec2'>('confluence', 'vec2').x
+    near = Fn(() => {
+      // Evaluated here, outside both branches, so neither reads a value only the other set.
+      const depth = shoreDepthNode ? shoreDepthNode.toVar() : null
+      const b = bubble.toVar(), rimGlow = hullRim.toVar(), core = hullCore.toVar()
+      const out = vec3(0, 0, 0).toVar()
+      If(settle.lessThan(0.999), () => { out.assign(shade(uv(), direction, depth, b, rimGlow, core).mul(float(1).sub(settle))) })
+      If(settle.greaterThan(0.001), () => { out.addAssign(shade(positionWorld.xz, stillDirection, depth, b, rimGlow, core).mul(settle)) })
+      return out
+    })()
+  } else {
+    near = shade(river ? uv() : positionWorld.xz, direction, shoreDepthNode, bubble, hullRim, hullCore)
+  }
+
+  const hot = molten.mul(glow).mul(dim), skinLevel = crust.mul(look.skin)
   // Far away the pattern is smaller than a pixel: the sea settles to its average glow.
   const farColour = hot.mul(look.far).mul(mix(float(1), float(0.55), skinLevel))
   // Unlit HDR colour is emissive without adding any real lights or requiring sunlight.
@@ -290,6 +334,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     clock.value += dt; speed.value = p.flowSpeed.value; scale.value = p.noiseScale.value
     crust.value = p.crustAmount.value; glow.value = p.glowIntensity.value; altitude.value = level
     direction.value.set(river ? 0 : Math.cos(p.flowDirection.value), river ? 1 : Math.sin(p.flowDirection.value))
+    stillDirection.value.set(Math.cos(p.flowDirection.value), Math.sin(p.flowDirection.value))
     molten.value.setRGB(p.glowRed.value, p.glowGreen.value, p.glowBlue.value)
     const field = source?.() ?? null
     for (let i = 0; i < SWELL; i++) {

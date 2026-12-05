@@ -691,8 +691,9 @@ export class ProceduralTerrain implements Terrain {
     const sea = seaLevel()
     x = wrapCoord(x, this.data.size)
     z = wrapCoord(z, this.data.size)
-    const surface = lavaSurfaceAt(this.data.lava, x, z, sea, this.waterRivers(sea))
     const ground = this.sampler.heightAt(x, z)
+    // Seated rivers (previewParams.ts riverSeating) stand no deeper than a river over the ground.
+    const surface = lavaSurfaceAt(this.data.lava, x, z, sea, this.waterRivers(sea), this.data.settings.riverSeating ? ground : undefined)
     this.restSurface = surface
     this.restGround = ground
     if (surface <= ground) return null
@@ -706,13 +707,15 @@ export class ProceduralTerrain implements Terrain {
   /** The liquid surface at rest: liquidHeightAt without the sea's waves. */
   liquidLevelAt(x: number, z: number): number {
     const sea = seaLevel()
-    return lavaSurfaceAt(this.data.lava, wrapCoord(x, this.data.size), wrapCoord(z, this.data.size), sea, this.waterRivers(sea))
+    x = wrapCoord(x, this.data.size)
+    z = wrapCoord(z, this.data.size)
+    return lavaSurfaceAt(this.data.lava, x, z, sea, this.waterRivers(sea), this.data.settings.riverSeating ? this.sampler.heightAt(x, z) : undefined)
   }
 
   /**
-   * The draped river lines when the rivers are drawn draped (water rivers with the new water,
-   * volcanics.ts), so physics floats things on the river that is drawn; undefined otherwise
-   * (lava rivers and the old water draw their planned lines). See falls.ts drapedRivers.
+   * The draped river lines when the rivers are drawn draped (water rivers, and lava rivers once
+   * rivers are seated; volcanics.ts), so physics floats things on the river that is drawn;
+   * undefined otherwise (unseated lava rivers draw their planned lines). See falls.ts drapedRivers.
    */
   private waterRivers(sea: number): readonly (readonly { x: number; y: number; z: number }[])[] | undefined {
     return waterRiverLines(this.data, this.sampler, sea)
