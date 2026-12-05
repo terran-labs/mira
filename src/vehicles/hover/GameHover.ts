@@ -90,6 +90,11 @@ export class GameHover {
   /** Eased rear thrust (throttle 0..1) and its swing (radians). */
   private readonly thrust = { x: 0, v: 0 }
   private readonly swing = { x: 0, v: 0 }
+  private readonly hoverBob = { rate: 0, spread: 0, amount: 0, seed: 0 }
+  private readonly hoverLook = {
+    hue: 0, length: 1, brightness: 1, heat: .08, diamonds: 0, pinch: 0, sheath: .6, flicker: .15,
+    ...HOVER_PORT_LOOK, portSpeed: 0, bob: null as unknown as { rate: number; spread: number; amount: number; seed: number }, portPulse: 0,
+  }
   /** Each pad's smoothed push, as drawn. */
   private readonly pads = [0, 0, 0, 0]
 
@@ -144,7 +149,11 @@ export class GameHover {
   private exhaust(throttle: number, running: number, ground: number, jumpFlare = 0): void {
     const rearLength = .4 + .55 * throttle
     const rearStrength = (.4 + .95 * throttle) * hoverGlowStrength.value * running
-    this.plume.setLook({ hue: hoverGlowHue.value, length: 1, brightness: 1, heat: .08, diamonds: 0, pinch: 0, sheath: .6, flicker: .15, ...HOVER_PORT_LOOK, portSpeed: hoverRingSpeed.value, bob: { rate: hoverRingBobRate.value, spread: hoverRingBobSpread.value, amount: hoverRingBobAmount.value, seed: hoverRingBobSeed.value }, portPulse: hoverPadPulse.value })
+    const bob = this.hoverBob
+    bob.rate = hoverRingBobRate.value; bob.spread = hoverRingBobSpread.value; bob.amount = hoverRingBobAmount.value; bob.seed = hoverRingBobSeed.value
+    const look = this.hoverLook
+    look.hue = hoverGlowHue.value; look.portSpeed = hoverRingSpeed.value; look.bob = bob; look.portPulse = hoverPadPulse.value
+    this.plume.setLook(look)
     // Four compact pad fields sit directly under the hover pads and compress gently near terrain.
     const near = Math.max(0, Math.min(1, 1 - (ground - 1) / 3))
     const designed = HOVER_SHAPE.port * PORT_RX

@@ -222,9 +222,12 @@ interface Stand {
   girth: number
   tall: number
   meshes: THREE.InstancedMesh[][]
+  allMeshes: THREE.InstancedMesh[]
   level: Int8Array
   x: number
   z: number
+  groundY: number
+  youngTotal: number
   shown: boolean
   graphics: number
 }
@@ -421,7 +424,15 @@ export class Grottos implements System {
           meshes[variant].push(mesh)
         }
       }
-      this.stands.push({ site, girth: kind.girth, tall: kind.tall, meshes, level: new Int8Array(site.plants.length).fill(-1), x: site.x, z: site.z, shown: false, graphics: -1 })
+      const allMeshes = meshes.flat()
+      let youngTotal = 0
+      for (const pl of site.plants) if (pl.scale < SOLID_SCALE) youngTotal++
+      this.stands.push({
+        site, girth: kind.girth, tall: kind.tall, meshes, allMeshes,
+        level: new Int8Array(site.plants.length).fill(-1),
+        x: site.x, z: site.z, groundY: this.sampler.heightAt(site.x, site.z), youngTotal,
+        shown: false, graphics: -1,
+      })
       // The elder's inner core catches fast chassis after the spring has begun to bend.
       for (const pl of site.plants) {
         const coreShare = this.contacts ? Math.min(0.6, (pl.scale - 2) * 0.6) : 0.9
@@ -503,12 +514,12 @@ export class Grottos implements System {
     let count = 0, inView = 0
     for (const s of this.stands) {
       const x = c ? nearestImage(s.x, c.x, size) : s.x, z = c ? nearestImage(s.z, c.z, size) : s.z
-      const shown = !c || (Math.hypot(x - c.x, z - c.z) < this.drawDistance && !overHorizon(x, z, 14, this.sampler.heightAt(s.x, s.z) + 12))
+      const shown = !c || (Math.hypot(x - c.x, z - c.z) < this.drawDistance && !overHorizon(x, z, 14, s.groundY + 12))
       let changed = shown !== s.shown || graphics !== s.graphics
       s.shown = shown; s.graphics = graphics
       // The young are thinned for a weaker device; the grown, which can be hit, are always drawn.
       let young = 0
-      const youngShown = Math.round(s.site.plants.filter(pl => pl.scale < SOLID_SCALE).length * QUALITY_SHARE[graphics])
+      const youngShown = Math.round(s.youngTotal * QUALITY_SHARE[graphics])
       for (let i = 0; i < s.site.plants.length; i++) {
         const pl = s.site.plants[i]
         let want = -1
@@ -527,7 +538,7 @@ export class Grottos implements System {
         if (want !== s.level[i]) { s.level[i] = want; changed = true }
       }
       if (changed) this.deal(s)
-      for (const mesh of s.meshes.flat()) {
+      for (const mesh of s.allMeshes) {
         if (mesh.count > 0 && (mesh.position.x !== x || mesh.position.z !== z)) { mesh.position.set(x, 0, z); mesh.updateMatrix() }
         count += mesh.count
       }

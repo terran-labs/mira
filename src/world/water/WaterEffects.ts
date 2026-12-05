@@ -106,6 +106,7 @@ export class WaterEffects implements System {
   private onTileShift=({dx,dz}:{dx:number;dz:number})=>{this.spray.shift(dx,dz);this.lavaSpray.shift(dx,dz)}
   /** `?water=1` preview switch: applied once play has begun, after any room state lands. */
   private queryApplied=false
+  private readonly vehicleScratch=new Set<Vehicle>()
   renderUpdate(dt:number){
     this.time+=Math.max(0,dt)
     if(!this.queryApplied&&this.game.time>2){this.queryApplied=true;applyWaterQuery()}
@@ -113,15 +114,28 @@ export class WaterEffects implements System {
     if(size!==this.size){this.size=size;this.ripples.configure(size)}
     this.spray.update(dt);this.lavaSpray.update(dt)
     if(waterSpray.value||waterRipples.value){
-      const vehicles=new Set<Vehicle>([this.player,...(net?net.audibleVehicles():this.bots.vehicles)])
+      const vehicles=this.vehicleScratch
+      vehicles.clear()
+      vehicles.add(this.player)
+      for(const v of (net?net.audibleVehicles():this.bots.vehicles))vehicles.add(v)
       for(const v of vehicles){
         if(!game.world.getRigidBody(v.body.handle))continue
         const p=v.body.translation(),camera=game.camera.position
         const x=nearestImage(p.x,camera.x,size),z=nearestImage(p.z,camera.z,size)
+        const dxCam=x-camera.x,dzCam=z-camera.z
+        if(dxCam*dxCam+dzCam*dzCam>22500)continue
         const kind=terrain.liquidKindAt?.(x,z)
-        if(Math.hypot(x-camera.x,z-camera.z)>150||!kind)continue
+        if(!kind)continue
         const surface=terrain.liquidHeightAt?.(x,z)??-Infinity
         if(!Number.isFinite(surface))continue
+        // Skip double Rapier WASM collider scans when the vehicle is far above max cushion/downwash reach.
+        if(p.y>surface+18&&!v.zorbed){
+          const velocity=v.body.linvel();this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
+          this.shape.under=-18;this.shape.height=1;this.shape.ball=0;this.shape.air=null;this.shape.near=0;this.shape.beam=1.2;this.shape.mass=v.body.mass()
+          let id=this.ids.get(v);if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}
+          ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,0,dt,this.shape,false)
+          continue
+        }
         // Use oriented chassis cuboids, excluding wheels and the optional zorb ball.
         let bottom=Infinity,top=-Infinity
         for(let i=0;i<v.body.numColliders();i++){

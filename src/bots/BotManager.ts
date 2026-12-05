@@ -677,10 +677,28 @@ export class BotManager implements System {
     // would have tested them), so a bot behind the camera would still be submitted: test
     // that here. Eight metres of slack covers the vehicle's size and the bend up close.
     const round = curveFactor() > 0, camera = this.game.camera
-    if (round) camera.getWorldDirection(this.look)
+    const hasRoundCam = round && !!camera
+    let rx = 1, rz = 0
+    if (hasRoundCam) {
+      camera.getWorldDirection(this.look)
+      const camRightX = -this.look.z, camRightZ = this.look.x
+      const camRightLen = Math.hypot(camRightX, camRightZ) || 1
+      rx = camRightX / camRightLen; rz = camRightZ / camRightLen
+    }
+    const sideCullDistSq = 60 * 60
     for (const bot of this.bots) {
       const p = bot.body.translation()
-      const behind = round && (p.x - camera.position.x) * this.look.x + (p.y - camera.position.y) * this.look.y + (p.z - camera.position.z) * this.look.z < -8
+      let behind = false
+      if (hasRoundCam) {
+        const dx = p.x - camera.position.x, dy = p.y - camera.position.y, dz = p.z - camera.position.z
+        const fwd = dx * this.look.x + dy * this.look.y + dz * this.look.z
+        let offSide = false
+        if (dx * dx + dz * dz > sideCullDistSq) {
+          const side = Math.abs(dx * rx + dz * rz)
+          offSide = side > Math.max(0, fwd) * 1.65 + 16
+        }
+        behind = fwd < -8 || offSide
+      }
       bot.object.visible = !behind && !overHorizon(p.x, p.z, 4, p.y + 3)
     }
   }

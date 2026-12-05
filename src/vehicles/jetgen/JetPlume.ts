@@ -469,6 +469,8 @@ export class JetPlume implements ThrusterOutletSource {
     this.setLook()
   }
 
+  private accentHue = 0
+  private accentSat = 1
   /** This exhaust's look (ThrusterLook); by default the jet's, from the registry. Cheap: call per frame. */
   setLook(look?: ThrusterLook): void {
     if (!look) {
@@ -480,10 +482,8 @@ export class JetPlume implements ThrusterOutletSource {
     }
     let hue = ((look.hue % 360) + 360) % 360 / 360, saturation = 1
     if (this.accented && thrusterAccent.value) {
-      // The hue in linear light, where the shader builds its colours, so the drawn flame keeps
-      // the accent's hue through the display encoding; the saturation as the eye sees it.
-      hue = this.colour.getHSL(this.hsl, THREE.LinearSRGBColorSpace).h
-      saturation = this.colour.getHSL(this.hsl).s
+      hue = this.accentHue
+      saturation = this.accentSat
     }
     this.look.set(hue, look.length, look.brightness, look.heat)
     this.shape.set(look.diamonds, look.pinch, look.sheath, look.flicker)
@@ -616,7 +616,13 @@ export class JetPlume implements ThrusterOutletSource {
   }
 
   /** The vehicle's accent colour, which the flame takes while thruster.accentColor is on. */
-  setColor(accent: THREE.ColorRepresentation): void { this.colour.set(accent); this.accented = true }
+  setColor(accent: THREE.ColorRepresentation): void {
+    this.colour.set(accent)
+    this.accented = true
+    // Cache linear hue and sRGB saturation here instead of recomputing getHSL twice per frame.
+    this.accentHue = this.colour.getHSL(this.hsl, THREE.LinearSRGBColorSpace).h
+    this.accentSat = this.colour.getHSL(this.hsl).s
+  }
 
   dispose(): void {
     submergedThrusters.delete(this)
