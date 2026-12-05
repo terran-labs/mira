@@ -42,6 +42,19 @@ export const macroShapes = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Issue 289. Rivers, lava and water, lie in the ground under them and run into the lake, pool or
+ * sea they reach without a seam. On: a lava river is draped onto its carved bed like a water river
+ * (it hung in the air wherever the ground fell away faster than its planned line), no river stands
+ * more than its own depth above the ground across its width, drawn or floated on, and a river
+ * takes on the look of the still liquid it meets. It changes where liquid is, so it is a world
+ * setting and the room knows it.
+ */
+export const riverSeating = defineParam<number>({
+  id: 'terrain.riverSeating', label: 'Rivers seated in their channels and blended into pools',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const worldGrottos = defineParam<number>({
   id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 mixed formations and species, 2 fairy rings, 3 table stands, 4 elder groves',
   group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 4, step: 1,

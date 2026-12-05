@@ -152,6 +152,11 @@ const CHANNEL_HALF = 6
 const CHANNEL_DEPTH = 2.4
 /** Lava depth in the channel: the surface sits this far above the bed. */
 export const RIVER_LAVA_DEPTH = 1.4
+/**
+ * The most a draped river's surface stands above the ground under it: the liquid's depth over
+ * the carved bed (RIVER_LAVA_DEPTH) plus sampling slack. See falls.ts drapeRiver.
+ */
+export const RIVER_DRAPE_DEPTH = 1.7
 const RIVER_STEP = 6
 /** Shorter stretches between roads are not worth a river. */
 const MIN_RIVER_LENGTH = 72
@@ -524,7 +529,9 @@ export const lavaPass: TerrainPass = {
         const out = d > flat ? (d - flat) / CHANNEL_HALF : 0
         // A sloping mouth can fall by a full cell between the centreline and its
         // supporting vertices. Keep the interpolated bed below the liquid there.
-        const mouthDepth = mouthShoulder * Math.max(0, slope) * (1 - onRoad)
+        // A seated river (previewParams.ts riverSeating) is laid on the bed it has, so it needs no
+        // such trench, which on a steep flank dug metres under the pool and out past its rim.
+        const mouthDepth = data.settings.riverSeating ? 0 : mouthShoulder * Math.max(0, slope) * (1 - onRoad)
         const target = surface - floor - mouthDepth + CHANNEL_DEPTH * out * out
         if (d <= CHANNEL_HALF * 1.6) {
           if (target < h[i]) h[i] = target
@@ -697,7 +704,18 @@ export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number
  * river its strip counts (riverStripAt), not the highest of every segment within reach: at a bend
  * or below a lip the upstream run would otherwise lift the water metres above the ribbon.
  */
-export function lavaSurfaceAt(lava: LavaFeatures, x: number, z: number, fallback: number, rivers?: readonly (readonly { x: number; y: number; z: number }[])[]): number {
+export function lavaSurfaceAt(
+  lava: LavaFeatures, x: number, z: number, fallback: number, rivers?: readonly (readonly { x: number; y: number; z: number }[])[],
+  /**
+   * The ground height at (x, z), for a seated river (previewParams.ts riverSeating): its liquid
+   * stands no more than RIVER_DRAPE_DEPTH above the ground anywhere across its width, exactly as
+   * the ribbon is drawn (surface.ts buildRiverSurface `seat`). Without it a river is level across
+   * its width, and where a bank is missing it stood in the air beside the channel, drawn and
+   * floated on alike. Still liquid is not capped: a lake is as deep as its basin, and so is the
+   * pool a river feeds where it backs up into the river's mouth.
+   */
+  seatGround?: number,
+): number {
   let y = fallback
   const lake = lava.lake
   if (lake && sq(x - lake.x) + sq(z - lake.z) < sq(lake.radius) && lake.surface > y) y = lake.surface
@@ -710,7 +728,9 @@ export function lavaSurfaceAt(lava: LavaFeatures, x: number, z: number, fallback
     const w = r.width / 2
     if (x < b.minX - w || x > b.maxX + w || z < b.minZ - w || z > b.maxZ + w) continue
     if (rivers) {
-      const sy = riverStripAt(rivers[ri], w, x, z)
+      let sy = riverStripAt(rivers[ri], w, x, z)
+      // (Never below the pool it feeds, which backs up into its mouth: falls.ts seatLevel.)
+      if (seatGround !== undefined && sy > seatGround + RIVER_DRAPE_DEPTH) sy = Math.max(seatGround + RIVER_DRAPE_DEPTH, Math.min(sy, r.pool.surface))
       if (sy > y) y = sy
       continue
     }

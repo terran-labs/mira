@@ -1,13 +1,13 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, abs, float, materialColor, max, mix, mx_noise_float, positionView, smoothstep, time, uv, vec3 } from 'three/tsl'
-import { DROP_FALL, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
+import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
+import { distanceToPolyline } from '../terrain/raster'
 import { KIND_VOLCANIC } from '../terrain/settings'
 
 type Point = { x: number; y: number; z: number }
 type Ground = { heightAt(x: number, z: number): number }
 
-/** Water depth over the carved channel bed (lava.ts RIVER_LAVA_DEPTH) plus sampling slack. */
-export const RIVER_DRAPE_DEPTH = 1.7
+export { RIVER_DRAPE_DEPTH }
 
 /**
  * Where a water river is, drawn and floated on alike (drapedRivers; physics reads it through
@@ -18,8 +18,20 @@ export const RIVER_DRAPE_DEPTH = 1.7
  * on the receiving water (`waterAt`: lake, pool or sea surface, -Infinity where there is
  * none), whichever is higher. The tail that lies on the receiving water is cut one point in,
  * so the ribbon meets that surface instead of lying flat on it.
+ *
+ * `floor` is the surface of the pool the river feeds, for a seated river (previewParams.ts
+ * riverSeating): it never runs lower than that. The bed at a mouth is carved well below the pool
+ * and beyond its disc (lava.ts mouthDepth), and a river laid on that bed dived under the pool's
+ * own level and stepped back up onto it: the pool backs up into its mouth instead.
+ *
+ * `standAt`, also for a seated river, is still liquid the river lies on without ending in it:
+ * the summit lake a river runs out of. Its head was laid on the lake's bed plus a river's depth,
+ * under the lake's surface; it lies at the lake's level until it leaves the lake.
  */
-export function drapeRiver(ground: Ground, points: readonly Point[], waterAt: (x: number, z: number) => number): Point[] {
+export function drapeRiver(
+  ground: Ground, points: readonly Point[], waterAt: (x: number, z: number) => number, floor = -Infinity,
+  standAt: (x: number, z: number) => number = waterAt,
+): Point[] {
   // On the ribbon's own 3 m spacing, so no vertex the ribbon adds lies between drape samples.
   const dense: Point[] = []
   for (let i = 0; i < points.length - 1; i++) {
@@ -31,7 +43,7 @@ export function drapeRiver(ground: Ground, points: readonly Point[], waterAt: (x
   const out: Point[] = []
   const held = (p: Point, y: number) => {
     const bed = ground.heightAt(p.x, p.z)
-    return Math.max(bed + 0.15, Math.min(y, Math.max(bed + RIVER_DRAPE_DEPTH, waterAt(p.x, p.z))))
+    return Math.max(bed + 0.15, Math.min(y, Math.max(bed + RIVER_DRAPE_DEPTH, standAt(p.x, p.z), floor)))
   }
   for (const p of dense) {
     const y = held(p, p.y)
@@ -72,38 +84,138 @@ export function receivingWater(lava: LavaFeatures, sea: number): (x: number, z: 
 
 /** Per world, the drapes for the last few sea levels: physics reads the live, gliding level and
  * grass the target one, and one slot would make them push each other out on every call. */
-const draped = new WeakMap<LavaFeatures, { sea: number; ground: Ground; rivers: readonly (readonly Point[])[] }[]>()
+const draped = new WeakMap<LavaFeatures, { sea: number; ground: Ground; seated: boolean; rivers: readonly (readonly Point[])[] }[]>()
 const DRAPES_KEPT = 4
 
 /**
  * Every river's draped centre line (`drapeRiver`), in `lava.rivers` order: the surface water
  * rivers are drawn at and float things at. A pure function of the world (its rivers, its ground)
  * and the sea level, so every client computes the same line. Memoised per world and sea level;
- * the sea gliding to a new level recomputes it, a few milliseconds.
+ * the sea gliding to a new level recomputes it, a few milliseconds. `seated` (previewParams.ts
+ * riverSeating) holds each river at or above the pool it feeds (drapeRiver `floor`).
  */
-export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number): readonly (readonly Point[])[] {
+export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number, seated = false): readonly (readonly Point[])[] {
   let kept = draped.get(lava)
   if (!kept) draped.set(lava, (kept = []))
-  const known = kept.find((k) => k.sea === sea && k.ground === ground)
+  const known = kept.find((k) => k.sea === sea && k.ground === ground && k.seated === seated)
   if (known) return known.rivers
   const waterAt = receivingWater(lava, sea)
   const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, sea)
-  const rivers = lava.rivers.map((r) => (r.points.length < 2 ? [] : drapeRiver(ground, r.points, r.overflow ? poolAndSea : waterAt)))
-  kept.unshift({ sea, ground, rivers })
+  const rivers = lava.rivers.map((r) => {
+    if (r.points.length < 2) return []
+    const arriveAt = r.overflow ? poolAndSea : waterAt
+    return seated ? drapeRiver(ground, r.points, arriveAt, r.pool.surface, waterAt) : drapeRiver(ground, r.points, arriveAt)
+  })
+  kept.unshift({ sea, ground, seated, rivers })
   kept.length = Math.min(kept.length, DRAPES_KEPT)
   return rivers
 }
 
 /**
- * The river lines water is drawn and floated at, for anything that asks where a world's water
- * is (physics, the minimap's colours, where grass grows): the draped lines when water rivers are
- * drawn draped (the new water, water.waves, on a world whose rivers are water), else undefined,
- * meaning each river's planned line (lava rivers, and the old water, are drawn on those).
+ * The river lines liquid is drawn and floated at, for anything that asks where a world's liquid
+ * is (physics, the minimap's colours, where grass grows): the draped lines for water rivers, and
+ * for lava rivers too once rivers are seated (previewParams.ts riverSeating); else undefined,
+ * meaning each river's planned line, which is where unseated lava rivers are drawn.
  */
-export function waterRiverLines(data: { lava: LavaFeatures; settings: { kind: number; dry: number } }, ground: Ground, sea: number): readonly (readonly Point[])[] | undefined {
-  if (data.settings.kind === KIND_VOLCANIC) return undefined
-  return drapedRivers(data.lava, ground, data.settings.dry ? -Infinity : sea)
+export function waterRiverLines(data: { lava: LavaFeatures; settings: { kind: number; dry: number; riverSeating?: number } }, ground: Ground, sea: number): readonly (readonly Point[])[] | undefined {
+  if (data.settings.kind === KIND_VOLCANIC && !data.settings.riverSeating) return undefined
+  return drapedRivers(data.lava, ground, data.settings.dry ? -Infinity : sea, !!data.settings.riverSeating)
 }
+
+/**
+ * The still liquid a seated river may stand on at (x, z), for the cap on its depth across its
+ * width (surface.ts buildRiverSurface `seat`, lava.ts lavaSurfaceAt `seatGround`): the lake, pool
+ * or sea there, and everywhere the pool this river feeds, which backs up into its mouth.
+ */
+export function seatLevel(river: { pool: { surface: number } }, stillAt: (x: number, z: number) => number): (x: number, z: number) => number {
+  return (x, z) => Math.max(stillAt(x, z), river.pool.surface)
+}
+
+/**
+ * Whether a river runs through (x, z), a little wider than its ribbon: where a lake's or pool's
+ * rim is a river's mouth or outlet, not a lip (surface.ts buildStillSurface `lip`).
+ */
+export function riverCrossing(lava: LavaFeatures): (x: number, z: number) => boolean {
+  return (x, z) => lava.rivers.some((r) => {
+    const reach = r.width / 2 + 3, b = r.bounds
+    if (r.points.length < 2 || x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) return false
+    return distanceToPolyline(r.points, false, x, z) < reach
+  })
+}
+
+/** A river point as it is drawn: `blend` and `fade` are the ribbon's confluence weights. */
+export interface ConfluencePoint extends Point {
+  /** 0 where the river runs free, 1 where it lies in the still liquid it meets. */
+  blend: number
+  /** 1 everywhere but an end laid on still liquid, where the ribbon thins to 0. */
+  fade: number
+}
+
+/** Metres of river over which it takes on the look of the still liquid it meets, or leaves. */
+export const CONFLUENCE_RUN = 16
+/** Metres a water ribbon reaches out over the still water it enters, thinning to nothing. */
+export const CONFLUENCE_REACH = 9
+/** A river point this close above a still surface that covers it lies in that liquid, metres. */
+const IN_STILL = 0.3
+
+/**
+ * A draped river line with its confluence weights (issue 289): where a river runs into a lake,
+ * a pool or the sea, and where one runs out of the summit lake, the ribbon is given the still
+ * surface's look over CONFLUENCE_RUN, so no line shows where the two are drawn (the materials
+ * cross-fade on `blend`: fx/material.ts createLavaMaterial, surface.ts createWaterSurface).
+ *
+ * `stillAt` is the still liquid's level at a point (receivingWater, the lake included). `blend`
+ * is 1 on the points that lie in still liquid at either end and eases to 0 over the run beside
+ * them. `reach` is for water, which is drawn translucent over the lake it lies on: it gives the
+ * level of the lake or pool at a point (not the sea, -Infinity elsewhere). A mouth in one is
+ * carried on over it for up to CONFLUENCE_REACH at its level and `fade` thins the ribbon to
+ * nothing there, and over the stretch inside the lake at the head: the ribbon has no end to see.
+ * Opaque lava needs none: at `blend` 1 it is the pool's own colour. A mouth in the open sea is
+ * not carried on: the sea is drawn with its own waves, which a ribbon lying on it would cover.
+ *
+ * The added points lie on still liquid at its level, so nothing floats differently for them.
+ */
+export function confluenceLine(points: readonly Point[], stillAt: (x: number, z: number) => number, reach?: (x: number, z: number) => number): ConfluencePoint[] {
+  const n = points.length
+  if (n < 2) return points.map((p) => ({ ...p, blend: 0, fade: 1 }))
+  const along = [0]
+  for (let i = 1; i < n; i++) along.push(along[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z))
+  const ease = (t: number) => { const c = Math.min(1, Math.max(0, t)); return c * c * (3 - 2 * c) }
+  const inStill = (p: Point) => p.y <= stillAt(p.x, p.z) + IN_STILL
+  // The head: the leading points that lie in still liquid (a river out of the summit lake).
+  let head = 0
+  while (head < n - 1 && inStill(points[head])) head++
+  const headEnd = head > 0 ? along[head - 1] : -Infinity
+  // The mouth: a drape ends on the liquid it reaches (drapeRiver), so its last point is in it.
+  const last = points[n - 1], level = stillAt(last.x, last.z)
+  const arrived = inStill(last)
+  const out: ConfluencePoint[] = points.map((p, i) => {
+    const fromHead = head > 0 ? 1 - ease((along[i] - headEnd) / CONFLUENCE_RUN) : 0
+    const fromMouth = arrived ? 1 - ease((along[n - 1] - along[i]) / CONFLUENCE_RUN) : 0
+    // Thin in from the start across the stretch that lies in the lake.
+    const fade = reach && headEnd > 1 ? ease(along[i] / Math.min(headEnd, CONFLUENCE_REACH)) : 1
+    return { x: p.x, y: p.y, z: p.z, blend: Math.max(fromHead, fromMouth), fade }
+  })
+  if (reach && arrived && Number.isFinite(level) && reach(last.x, last.z) >= level - 0.01) {
+    // On over the still water, as far as it is still that water, thinning to nothing.
+    let dx = 0, dz = 0
+    for (let i = n - 2; i >= 0 && dx === 0 && dz === 0; i--) {
+      const l = Math.hypot(last.x - points[i].x, last.z - points[i].z)
+      if (l > 1e-6) { dx = (last.x - points[i].x) / l; dz = (last.z - points[i].z) / l }
+    }
+    const added: Point[] = []
+    for (let d = REACH_STEP; d <= CONFLUENCE_REACH + 1e-6 && (dx !== 0 || dz !== 0); d += REACH_STEP) {
+      const x = last.x + dx * d, z = last.z + dz * d
+      if (reach(x, z) < level - 0.01) break
+      added.push({ x, y: level, z })
+    }
+    const total = added.length * REACH_STEP
+    added.forEach((p, i) => out.push({ ...p, blend: 1, fade: 1 - ease(((i + 1) * REACH_STEP) / total) }))
+  }
+  return out
+}
+
+const REACH_STEP = 1.5
 
 function lerp(a: Point, b: Point, t: number): Point {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t }

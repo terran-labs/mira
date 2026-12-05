@@ -8,7 +8,9 @@
  *  - 'still' lake and pools: no swell, light wind ripples.
  *  - 'river' a ribbon at the river's true surface whose detail runs downstream at the speed
  *            Manning's formula gives each stretch, turning to white water where the bed is
- *            steep: a cascade on a steep run, a falling sheet on the steepest.
+ *            steep: a cascade on a steep run, a falling sheet on the steepest. Where it meets
+ *            still water its `confluence` attribute (falls.ts confluenceLine) turns it into the
+ *            'still' surface and thins it away, so no line shows where one ends (issue 289).
  *
  * Everything is generated: no textures. Depth comes from a `groundHeight` attribute (the bed
  * under each vertex), so shore effects need no depth pass.
@@ -41,10 +43,11 @@ import { NO_BED, type WaterBed } from './bed'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, undersideHaze, waterlineProbe } from './drawnSurface'
-import { refractThrough } from './refraction'
+import { refractThrough, refractionOn } from './refraction'
 import { useWaterLighting } from './headlightGlint'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
+import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -312,6 +315,18 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const bedMap = texture(NO_BED)
   /** (1 / tile size, half a texel, height the texture is relative to). */
   const bedFrame = uniform(new THREE.Vector3(1 / 2048, 0, 0))
+  // A river's confluence weights, per vertex (falls.ts confluenceLine; 0 and 1 along a free
+  // river, so an unseated river is drawn exactly as before): `settle` is how far the ribbon has
+  // become the still water it meets, `thin` fades an end that lies on that water to nothing.
+  const confluence = mode === 'river' ? attribute<'vec2'>('confluence', 'vec2') : null
+  const settle: THREE.Node<'float'> = confluence ? confluence.x : float(0)
+  // Thinning an end away only works where sheets blend. Where the water composites what is
+  // behind it itself (refraction.ts: WebGPU from Medium up) a sheet replaces the one under it,
+  // and a thinned ribbon would show the bare bed through the lake. There the ribbon is drawn
+  // whole instead: it is drawn after the lake (volcanics.ts) and settled it is shaded exactly
+  // as the lake is, so the same pixels come out and its end still cannot be seen.
+  const whole = uniform(0).setGroup(renderGroup).onRenderUpdate(({ renderer }) => (refractionOn(renderer as never) ? 1 : 0))
+  const thin: THREE.Node<'float'> = confluence ? max(confluence.y, whole) : float(1)
 
   // Water depth at rest, per pixel, from the height field itself.
   const surfaceY = mode === 'sea' ? level : positionGeometry.y
@@ -379,7 +394,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       h = h.add(u.w.mul(smoothstep(spacing.mul(3), spacing.mul(5), length)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
     }
     const shoal = shoalNode(positionGeometry.y.sub(bedHere))
-    const lift = h.add(detailHeight(w, spacing).mul(mode === 'still' ? 0.7 : 0.4)).add(mode === 'still' ? rippleField.rippleLift(w) : float(0)).mul(shoal)
+    // A river's small detail grows to the still water's as it settles into it.
+    const lift = h.add(detailHeight(w, spacing).mul(mode === 'still' ? float(0.7) : mix(float(0.4), float(0.7), settle))).add(mode === 'still' ? rippleField.rippleLift(w) : float(0)).mul(shoal)
     material.positionNode = positionLocal.add(vec3(0, lift, 0))
   }
 
@@ -487,35 +503,32 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const seaDrift = seaNoiseTime.mul(0.6)
   const vec4Lane = (v: THREE.Node<'vec4'>, i: number): THREE.Node<'float'> => ([v.x, v.y, v.z, v.w] as const)[i]
   let rx: Sum, rz: Sum
-  if (mode === 'river') {
-    // uv: x across the river in metres, y metres along it. Scroll downstream at the flow speed.
-    const along = uv().y.sub(time.mul(flowSpeed))
-    const q = vec3(uv().x.mul(0.6), along.mul(0.35), drift)
-    rx = mx_noise_float(q)
-    rz = mx_noise_float(q.add(vec3(17.3, 5.1, 0)))
-  } else {
-    // The sea and still water: chop and fine ripples driven by the room's shared wind and clock.
-    const detail = Fn(() => {
+  // The sea and still water: chop and fine ripples driven by the room's shared wind and clock.
+  // `still` is the share a sheltered body takes; `where` is where the block runs at all.
+  const windDetail = (still: number, where: THREE.Node<'bool'>) => Fn(() => {
       const nx = float(0).toVar(), cx = float(0).toVar(), cz = float(0).toVar(), lostDetail = float(0).toVar()
-      If(detailOn.greaterThan(0.5), () => {
+      If(where, () => {
+        // (On a river this block sits in its own branch, so it takes a clock of its own, and does
+        // not ask how near the shore is: a value first evaluated inside one branch is not there
+        // for another, and the river's shore is worked out in its own branch below.)
+        const driftHere = mode === 'river' ? seaNoiseTime.mul(0.6) : seaDrift
         const along = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y))
         const across = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y))
         const patch = isSea ? patchAtWind(along.add(mN1.mul(65).mul(farBreak.min(1))), across.add(mN1b.mul(45).mul(farBreak.min(1)))) : patchAtWind(along, across)
-        const still = mode === 'still' ? 0.45 : 1
         // Strong contrast between sheltered mirror lulls and wind-ruffled gust patches.
         const chopShare = chop.mul(still).mul(float(0.35).add(patch.mul(0.65))).toVar()
         const rippleShare = chop.mul(still).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toVar()
         const hasChop = resolved(CHOP[0][0]).greaterThan(0.0001)
         // Skip n1, n2, n3 3D Simplex noises and 8x cos() on distant sea pixels where all chop waves
         // are sub-pixel, keeping the exact analytic Toksvig slope variance for far-sea sheen.
-        If(hasChop.or(nearShoreBand), () => {
-          const q = vec3(p.x.mul(0.3).add(seaSeedOffset.x), p.z.mul(0.3).add(seaSeedOffset.y), seaDrift)
+        If(mode === 'river' ? hasChop : hasChop.or(nearShoreBand), () => {
+          const q = vec3(p.x.mul(0.3).add(seaSeedOffset.x), p.z.mul(0.3).add(seaSeedOffset.y), driftHere)
           const n1 = mx_noise_float(q), n2 = mx_noise_float(q.add(vec3(17.3, 5.1, 0)))
           const rippleSeen = float(1).sub(smoothstep(RIPPLE_SEEN[0], RIPPLE_SEEN[1], dist)).toVar()
           // A finer noise (features about 0.6 m) for the ripples alone: skip beyond ripple visibility range.
           const n3 = float(0).toVar()
           If(rippleSeen.greaterThan(0.001), () => {
-            n3.assign(mx_noise_float(vec3(p.x.mul(1.7).add(seaSeedOffset.x), p.z.mul(1.7).add(seaSeedOffset.y), seaDrift.mul(1.6).add(31.7))))
+            n3.assign(mx_noise_float(vec3(p.x.mul(1.7).add(seaSeedOffset.x), p.z.mul(1.7).add(seaSeedOffset.y), driftHere.mul(1.6).add(31.7))))
           })
           nx.assign(n1)
           const rippleResolved = (length: number) => smoothstep(footprint.mul(RIPPLE_FOOTPRINTS[0]), footprint.mul(RIPPLE_FOOTPRINTS[1]), float(length))
@@ -555,6 +568,14 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       })
       return vec4(cx, cz, lostDetail, nx)
     })()
+  if (mode === 'river') {
+    // uv: x across the river in metres, y metres along it. Scroll downstream at the flow speed.
+    const along = uv().y.sub(time.mul(flowSpeed))
+    const q = vec3(uv().x.mul(0.6), along.mul(0.35), drift)
+    rx = mx_noise_float(q)
+    rz = mx_noise_float(q.add(vec3(17.3, 5.1, 0)))
+  } else {
+    const detail = windDetail(mode === 'still' ? 0.45 : 1, detailOn.greaterThan(0.5))
     lost = lost.add(detail.z)
     sx = sx.add(detail.x)
     sz = sz.add(detail.y)
@@ -563,17 +584,30 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
   // The simulated ripples round the camera (water.ripples): vehicle wakes and splashes. Zero
   // outside their window and while they are off. Seen in the lighting, on still water too.
-  if (mode !== 'river') {
+  // On a river only where it has settled into still water, as that water shows them.
+  {
     const ripple = rippleField.rippleNormal(p.xz)
-    sx = sx.sub(ripple.x.div(ripple.y))
-    sz = sz.sub(ripple.z.div(ripple.y))
+    const share = mode === 'river' ? settle : float(1)
+    sx = sx.sub(ripple.x.div(ripple.y).mul(share))
+    sz = sz.sub(ripple.z.div(ripple.y).mul(share))
   }
   // On a river, the noise is its running texture: features about 2.5 m long.
   if (mode === 'river') {
-    const rippleGain = float(0.18).add(steep.mul(0.6))
+    // The running texture dies away as the river settles into still water...
+    const rippleGain = float(0.18).add(steep.mul(0.6)).mul(float(1).sub(settle))
     const rippleKeep = filtered(2.5, rippleGain.mul(near))
     sx = sx.add(rx.mul(rippleGain).mul(near).mul(rippleKeep))
     sz = sz.add(rz.mul(rippleGain).mul(near).mul(rippleKeep))
+    // ...and the still water's own wind chop comes up in its place, the same field in world
+    // metres the lake is drawn with, so the two surfaces carry one pattern where they meet.
+    // Skipped along the free river (settle 0), which is nearly all of it. Added after the
+    // running texture so everything both use (the footprint, `near`) is already evaluated
+    // outside this branch.
+    const lakeDetail = windDetail(0.45, detailOn.greaterThan(0.5).and(settle.greaterThan(0.001)))
+    lost = lost.add(lakeDetail.z.mul(settle))
+    sx = sx.add(lakeDetail.x.mul(settle))
+    sz = sz.add(lakeDetail.y.mul(settle))
+    rx = mix(rx, lakeDetail.w, settle)
   }
 
   // Lit as the slope says, flipped when seen from below.
@@ -590,9 +624,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // drops to the deep colour past the shelf. Both colours are the planet's own, so a murky world
   // stays murky. A river keeps its short ramp.
   const path = waterPath(depth)
-  const grade = mode === 'river'
-    ? smoothstep(0.3, 9, path)
-    : smoothstep(1.5, 9, path).mul(LAGOON_BAND).add(smoothstep(9, 30, path).mul(1 - LAGOON_BAND))
+  const lagoon = smoothstep(1.5, 9, path).mul(LAGOON_BAND).add(smoothstep(9, 30, path).mul(1 - LAGOON_BAND))
+  const grade = mode === 'river' ? mix(smoothstep(0.3, 9, path), lagoon, settle) : lagoon
   const body = mix(shallowColour, deepColour, grade)
   // Swell crests catch the light: a step toward the shallow colour, brightened. Only the swell:
   // when the chop lifted the colour too, every small cell was printed into the water's body.
@@ -625,8 +658,31 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // pool both keep it that far out), broken by noise and lapping in and out. Between it and the
   // land lies clear water over the bed.
   const lap = sin((mode === 'river' ? time.mul(0.8) : seaFoamPhase.x).add(breakup.mul(9)))
-  const shoreClear = mode === 'river' ? float(1) : smoothstep(0, shoreFade.max(1e-3), depth.add(lap.mul(0.03).mul(smoothstep(0, 0.12, depth))))
-  let foam: Sum = float(0)
+  const stillShore = (lapping: THREE.Node<'float'>) => smoothstep(0, shoreFade.max(1e-3), depth.add(lapping.mul(0.03).mul(smoothstep(0, 0.12, depth))))
+  // A river settled into still water has that water's shore: cleared over the last of its depth
+  // and wearing its foam band, by the lake's own clock and noise, so the two sheets agree to the
+  // pixel where they overlap. One branch, skipped along the free river; everything in it is made
+  // here, for the reason given at the lake detail above.
+  const lakeShore = mode !== 'river' ? null : Fn(() => {
+    const clear = float(1).toVar(), band = float(0).toVar()
+    If(settle.greaterThan(0.001), () => {
+      const still = seaNoiseTime.mul(0.6)
+      const broken = mx_noise_float(vec3(p.x.mul(0.12).add(seaSeedOffset.x), p.z.mul(0.12).add(seaSeedOffset.y), still.mul(0.5))).mul(0.5).add(0.5)
+      const lapping = sin(seaFoamPhase.x.add(broken.mul(9)))
+      clear.assign(stillShore(lapping))
+      const half = shoreWidth.mul(0.5)
+      const wobble = mx_noise_float(vec3(p.x.mul(0.3).add(seaSeedOffset.x), p.z.mul(0.3).add(seaSeedOffset.y), still))
+      const fromBand = abs(toShore.add(wobble.mul(half.mul(0.3))).add(lapping.mul(half.mul(0.5))).sub(shoreOffset))
+      If(fromBand.lessThan(half).and(depth.greaterThan(0)), () => {
+        const lace = mx_noise_float(vec3(p.x.mul(1.3), p.z.mul(1.3), time.mul(0.3))).mul(0.5).add(0.5)
+        const profile = float(1).sub(smoothstep(0, half, fromBand))
+        band.assign(profile.mul(profile).mul(smoothstep(0.42, 0.8, lace.mul(0.7).add(broken.mul(0.4)))).mul(shoreFoam).mul(0.8))
+      })
+    })
+    return vec2(clear, band)
+  })()
+  const shoreClear = lakeShore ? mix(float(1), lakeShore.x, settle) : stillShore(lap)
+  let foam: Sum = lakeShore ? lakeShore.y.mul(settle) : float(0)
   if (mode !== 'river') {
     const half = shoreWidth.mul(0.5)
     // How far, in metres, this pixel lies from the middle of the foam band, which laps a quarter of
@@ -691,7 +747,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const breaking = max(max(churn, smoothstep(0.3, 1.1, steep).mul(0.85)), smoothstep(2, 4, froude).mul(smoothstep(0.15, 0.6, depth)).mul(0.3))
     const white = Fn(() => {
       const w = float(0).toVar()
-      const brk = breaking.toVar()
+      // Still water does not break: the white goes as the river settles.
+      const brk = breaking.mul(float(1).sub(settle)).toVar()
       const d = depth.toVar()
       If(brk.greaterThan(0.002).and(d.greaterThan(0.05)), () => {
         const ridge = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)); return r.mul(r).mul(r).mul(r) }
@@ -705,7 +762,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       return w
     })()
     // Water this thin shows its bed, white or not; the skirt fades to nothing at the mesh's edge.
-    riverFade = smoothstep(0.02, 0.35, depth).mul(smoothstep(0, RIVER_SKIRT, edge))
+    // Settled into still water it is cleared at the shore as that water is (shoreClear), and an
+    // end that lies on still water thins to nothing so the ribbon has no end to see.
+    riverFade = mix(smoothstep(0.02, 0.35, depth), float(1), settle).mul(mix(smoothstep(0, RIVER_SKIRT, edge), float(1), settle.mul(whole))).mul(thin)
     foam = max(foam, white)
   }
   // A running river is clearer than standing water: twice the clarity, so its bed shows.
@@ -714,7 +773,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Faded to clear at the shore, the foam band excepted: it lies on clear water. A sight line
   // that leaves the water without meeting the bed is whole as before (it meets the bed at once
   // where the water is shallow, so this never redraws the shoreline).
-  const surfaceOpacity = max(max(waterOpacityNode(depth, float(0), mode === 'river' ? 2 : 1).mul(shoreClear), behindIsAbove), foam.mul(0.9)).mul(riverFade)
+  // (Its clarity eases back to standing water's as it settles into some.)
+  const clearness = mode === 'river' ? mix(waterOpacityNode(depth, float(0), 2), waterOpacityNode(depth, float(0), 1), settle) : waterOpacityNode(depth, float(0), 1)
+  const surfaceOpacity = max(max(clearness.mul(shoreClear), behindIsAbove), foam.mul(0.9)).mul(riverFade)
   const above = mix(lifted, color(FOAM), foam.mul(0.9))
 
   // Inside Snell's window, blend overhead refracted light smoothly into underwater haze with distance;
@@ -870,11 +931,23 @@ const RIVER_CHURN_RUN = 6
  */
 export function buildRiverSurface(
   ground: { heightAt(x: number, z: number): number },
-  points: readonly { x: number; y: number; z: number }[],
+  /** `blend` and `fade` are the confluence weights (falls.ts confluenceLine): 0 and 1 if absent. */
+  points: readonly { x: number; y: number; z: number; blend?: number; fade?: number }[],
   width: number,
   speedAt: (slope: number) => number,
   /** Metres between cross sections; the columns across are about as far apart. */
   step = RIVER_STEP,
+  options: {
+    /**
+     * Seat the liquid across its width (previewParams.ts riverSeating): no vertex stands more
+     * than RIVER_DRAPE_DEPTH above the ground under it, unless on the still liquid there, whose
+     * level this returns (-Infinity where there is none). Physics caps the river the same way
+     * (lava.ts lavaSurfaceAt `seatGround`).
+     */
+    seat?: (x: number, z: number) => number
+    /** Measure uv along the surface, not its plan: a pattern keeps its scale down a steep face. */
+    alongSurface?: boolean
+  } = {},
 ): THREE.BufferGeometry {
   // Columns across, as offsets from the centre line: about `step` apart, one on the centre line,
   // one on each edge of the river itself (the skirt starts there) and one at each outer edge.
@@ -888,7 +961,7 @@ export function buildRiverSurface(
   // Resample along the path. Each cross-section lies square to its stretch, and at a joint along
   // the bisector of the two stretches, whatever the step: exactly as physics reads the river
   // (lava.ts riverStripAt), so the two agree across the width at every quality.
-  const path: { x: number; y: number; z: number; slope: number; dx: number; dz: number }[] = []
+  const path: { x: number; y: number; z: number; slope: number; dx: number; dz: number; blend: number; fade: number }[] = []
   const unit = (i: number) => {
     const a = points[i], b = points[i + 1], l = Math.hypot(b.x - a.x, b.z - a.z)
     return l > 1e-9 ? [(b.x - a.x) / l, (b.z - a.z) / l] : null
@@ -906,12 +979,15 @@ export function buildRiverSurface(
     const n = Math.max(1, Math.ceil(run / step))
     for (let k = 0; k < n; k++) {
       const t = k / n
-      path.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, slope, dx: k === 0 ? jx : here[0], dz: k === 0 ? jz : here[1] })
+      path.push({
+        x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, slope, dx: k === 0 ? jx : here[0], dz: k === 0 ? jz : here[1],
+        blend: (a.blend ?? 0) + ((b.blend ?? 0) - (a.blend ?? 0)) * t, fade: (a.fade ?? 1) + ((b.fade ?? 1) - (a.fade ?? 1)) * t,
+      })
     }
     before = here
   }
   const last = points[points.length - 1]
-  path.push({ x: last.x, y: last.y, z: last.z, slope: path.length ? path[path.length - 1].slope : 0, dx: before?.[0] ?? 1, dz: before?.[1] ?? 0 })
+  path.push({ x: last.x, y: last.y, z: last.z, slope: path.length ? path[path.length - 1].slope : 0, dx: before?.[0] ?? 1, dz: before?.[1] ?? 0, blend: last.blend ?? 0, fade: last.fade ?? 1 })
 
   // Where the river breaks: the change of slope along it, over about RIVER_CHURN_RUN metres either
   // side. A lip (gentle into steep), the foot of a fall (steep into gentle) and a step in a
@@ -931,6 +1007,7 @@ export function buildRiverSurface(
   const slopes: number[] = []
   const churn: number[] = []
   const edge: number[] = []
+  const confluence: number[] = []
   const index: number[] = []
   let distance = 0
   for (let i = 0; i < path.length; i++) {
@@ -940,7 +1017,7 @@ export function buildRiverSurface(
     const dx = p.dx
     const dz = p.dz
     const len = Math.hypot(dx, dz) || 1
-    if (i) distance += Math.hypot(p.x - prev.x, p.z - prev.z)
+    if (i) distance += options.alongSurface ? Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z) : Math.hypot(p.x - prev.x, p.z - prev.z)
     // Smooth the slope over neighbours so white water does not flicker segment to segment.
     const slope = (prev.slope + p.slope * 2 + next.slope) / 4
     // Let the flow texture and foam settle over the final channel width at the pool.
@@ -954,13 +1031,18 @@ export function buildRiverSurface(
       // it (lavaSurfaceAt). Only the skirt beyond, on the banks, is laid on a bank lower than the
       // water, so the edge spills over rather than floating past it.
       const skirt = Math.abs(offset) > inner + 1e-6
-      positions.push(x, skirt ? Math.min(p.y, g + RIVER_EDGE_CLEARANCE) : p.y, z)
+      // Seated, the liquid also sinks with a bank that falls away under it: it lies on the
+      // ground it has, never level in the air beside its channel.
+      const held = options.seat ? Math.min(p.y, Math.max(g + RIVER_DRAPE_DEPTH, options.seat(x, z))) : p.y
+      // (The skirt too stays on still liquid it lies in: it does not dive to a lake's bed.)
+      positions.push(x, skirt ? Math.min(held, Math.max(g + RIVER_EDGE_CLEARANCE, options.seat?.(x, z) ?? -Infinity)) : held, z)
       uvs.push(offset, distance)
       bed.push(g)
       speed.push(speedAt(slope) * mouthBlend)
       slopes.push(slope)
       churn.push(churns[i] * mouthBlend)
       edge.push(half - Math.abs(offset))
+      confluence.push(p.blend, p.fade)
     }
     if (i) {
       const a = (i - 1) * cols
@@ -975,6 +1057,7 @@ export function buildRiverSurface(
   geometry.setAttribute('slope', new THREE.Float32BufferAttribute(slopes, 1))
   geometry.setAttribute('churn', new THREE.Float32BufferAttribute(churn, 1))
   geometry.setAttribute('edge', new THREE.Float32BufferAttribute(edge, 1))
+  geometry.setAttribute('confluence', new THREE.Float32BufferAttribute(confluence, 2))
   geometry.setIndex(index)
   geometry.computeBoundingSphere()
   return geometry
@@ -985,8 +1068,14 @@ export function buildRiverSurface(
  * `spacing` metres apart, each with as many vertices as keeps its arcs that long too, so waves
  * down to about four spacings can move it. Capped at MAX_STILL_VERTICES by widening the
  * spacing on a very large lake.
+ *
+ * `lip` (previewParams.ts riverSeating) lays the rim on the ground wherever the ground there
+ * is lower than the surface: a pool on a slope has a low lip somewhere, and its disc stood out
+ * over it as a shelf in the air. It spills to the ground over its last ring instead. `lip` says
+ * where on the rim: everywhere but where a river crosses it (falls.ts riverCrossing), whose bed
+ * is under the surface by design and whose ribbon meets the disc there at its level.
  */
-export function buildStillSurface(ground: { heightAt(x: number, z: number): number }, x: number, y: number, z: number, radius: number, spacing = 3): THREE.BufferGeometry {
+export function buildStillSurface(ground: { heightAt(x: number, z: number): number }, x: number, y: number, z: number, radius: number, spacing = 3, lip?: (x: number, z: number) => boolean): THREE.BufferGeometry {
   // Vertex count is about pi r^2 / s^2.
   const s = Math.max(spacing, Math.sqrt((Math.PI * radius * radius) / MAX_STILL_VERTICES))
   const rings = Math.max(2, Math.ceil(radius / s))
@@ -1002,10 +1091,11 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2
       const px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr
+      const g = ground.heightAt(px, pz)
       ring.push(positions.length / 3)
-      positions.push(px, y, pz)
+      positions.push(px, lip && r === rings && lip(px, pz) ? Math.min(y, g + RIVER_EDGE_CLEARANCE) : y, pz)
       uvs.push(px, pz)
-      bed.push(ground.heightAt(px, pz))
+      bed.push(g)
     }
     // Stitch to the ring inside by walking both round together.
     let i = 0, j = 0
