@@ -21,7 +21,7 @@ export class ThermalPlumes implements System {
   private readonly mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(), this.material, 12 * flecks)
   private readonly bubbles = new THREE.InstancedMesh(
     new THREE.SphereGeometry(1, 12, 8),
-    new THREE.MeshPhysicalNodeMaterial({ color: 0xb6d9d0, metalness: 0.05, roughness: 0.16,
+    new THREE.MeshStandardNodeMaterial({ color: 0xb6d9d0, metalness: 0.05, roughness: 0.16,
       transparent: true, opacity: 0.32, depthWrite: false }),
     12 * 8,
   )
@@ -47,12 +47,13 @@ export class ThermalPlumes implements System {
 
   update(dt: number): void {
     this.time += dt
+    const active = atmosphereValue() > 0.05 && thermals.value > 0
+    if (!active && this.mesh.count === 0 && this.bubbles.count === 0) return
     const localized = localizedThermals.value > 0
     this.calibrated.value = localized ? 1 : 0
     const camera = this.game.camera
     let count = 0
     let bubbleCount = 0
-    const active = atmosphereValue() > 0.05 && thermals.value > 0
     if (active) {
       const size = this.terrain.wrapSize
       const camX = camera.position.x, camZ = camera.position.z
