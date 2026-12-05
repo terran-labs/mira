@@ -24,7 +24,7 @@
  * the material's road paint.
  */
 import {
-  FOOT_RING, SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, type TerrainPass, approachMeander, rimRadius,
+  FOOT_RING, ROAD_DIST_CAP, SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, type TerrainPass, approachMeander, rimRadius,
 } from './generate'
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, distanceToPolyline, normalize2, sq, steer, visitNearPolyline } from './raster'
@@ -1017,7 +1017,8 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   const landing = Math.max(0.25 * R, v.calderaRadius + ROAD_FLAT_HALF + data.cell)
   const rise = summitHeight - SPAWN_LEVEL
   const turns = Math.min(6, Math.max(2, Math.ceil(rise / (MAX_GRADE * R))))
-  const bend = (footStation - landing) / (2 * turns)
+  const stationStep = (footStation - landing) / turns
+  const bend = Math.min(0.5 * stationStep, Math.max(17, 0.31 * stationStep))
   // A tall narrow mountain needs a longer traverse to buy the same rise.
   const span = Math.max(style === 3 ? 0.40 : 0.49, rise / (MAX_GRADE * R * 1.75 * turns)) * R
   let points: RoadPoint[] = []
@@ -1060,8 +1061,10 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
     curve(start, edge + dir * k * bend, start - (1 - k) * bend, tip, start - bend, tip)
     curve(u - k * bend, w, start - 2 * bend, edge + dir * k * bend, start - 2 * bend, edge)
     const next = i === turns - 1 ? 0 : -dir * span * (0.78 + random() * 0.22)
-    // Let the traverse dip into the drainage before it rounds the next spur.
-    curve(u, w + (next - w) * 0.28, u, w + (next - w) * 0.72, u, next)
+    // Buy elevation on the long traverse as well as the turn. Smooth horizontal
+    // tangents at both ends keep the inside tyre on the bench round a hairpin.
+    const nextStation = start - stationStep
+    curve(u, w + (next - w) * 0.28, nextStation, w + (next - w) * 0.72, nextStation, next)
   }
   profile(points, false, SPAWN_LEVEL, summitHeight)
   const main: Road = { kind: 'volcano', points, width: ROAD_WIDTH, closed: false, fords: [] }
@@ -1087,6 +1090,32 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   return [main, rim, foot, ...approaches, ...hills]
 }
 
+/** Cut daylight above the switchback and spread fill below it. The road paint
+ * retains its normal width. The rounded earthworks only reach into the hillside
+ * where the natural slope would otherwise leave a near-vertical wall. */
+function gradeMassifBanks(data: TerrainData): void {
+  const reach = Math.min(60, data.layout.volcano.radius * 0.2)
+  const best = data.roadDist
+  const grade = new Float32Array(best.length)
+  for (const road of data.roads) {
+    if (road.kind !== 'volcano' && road.kind !== 'rim') continue
+    visitNearPolyline(data, road.points, false, reach, (i, d, seg, t) => {
+      if (d >= best[i]) return
+      best[i] = d
+      const a = road.points[seg], b = road.points[seg + 1]
+      grade[i] = a.y + t * (b.y - a.y)
+    })
+  }
+  for (let i = 0; i < best.length; i++) {
+    if (best[i] >= reach) continue
+    const bankHeight = Math.max(0, best[i] - ROAD_FLAT_HALF) * 0.78
+    const h = data.heights[i]
+    const target = Math.max(grade[i] - bankHeight, Math.min(grade[i] + bankHeight, h))
+    data.heights[i] = h + (target - h) * smoothstep(reach, reach * 0.6, best[i])
+    best[i] = ROAD_DIST_CAP
+  }
+}
+
 export const roadsPass: TerrainPass = {
   name: 'roads',
   run(data) {
@@ -1094,6 +1123,7 @@ export const roadsPass: TerrainPass = {
     const style = data.layout.massif
     if (style) {
       data.roads = massifRoads(data, s, style)
+      gradeMassifBanks(data)
       flattenRoads(data, data.roads)
       return
     }

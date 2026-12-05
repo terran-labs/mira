@@ -44,5 +44,12 @@ export function massifRelief(layout: TerrainLayout, x: number, dz: number, rough
     const ledge = smoothstep(0.88, 0.58, length(u * 0.93, cross * 1.32))
     relief = 0.20 + ledge * scarp * (0.55 + 0.28 * w - 0.16 * u + 0.08 * crags)
   }
-  return v.height * apron * relief
+  // The arrival flank is a sloping fan. The terraces that appear when a road
+  // is cut through a summit wall disappear when the traverses follow its fan.
+  const station = u + 0.28 * w * w
+  const fan = smoothstep(0.02, 0.26, u) * smoothstep(0.82, 0.49, Math.abs(w))
+  const landing = Math.max(0.25, (v.calderaRadius + 14) / v.radius)
+  const slope = Math.min(1, Math.max(0, (1.06 - station) / (1.06 - landing)))
+  const shoulder = 0.48 * slope + 0.025 * noise * slope
+  return v.height * (apron * relief * (1 - fan) + shoulder * fan * smoothstep(1, 0.90, edge))
 }

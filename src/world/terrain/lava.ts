@@ -192,31 +192,33 @@ function calderaOutflow(data: TerrainData, sampler: HeightSampler): Planned {
   const foot = pts.findIndex(p => (p.x - v.x) * dirX + (p.z - v.z) * dirZ >= v.radius)
   if (foot >= 0) {
     const start = pts[foot]
-    let best = Infinity, mouthX = 0, mouthZ = 0
+    let best = Infinity, outlet: Planned['pts'] | undefined
+    const margin = ROAD_FLAT_HALF + CHANNEL_HALF + data.cell + Math.min(26, v.radius * 0.07)
     for (let i = 0; i < data.heights.length; i++) {
       if (data.heights[i] > -1) continue
+      const n = data.resolution
+      if (data.heights[i - 1] <= -1 && data.heights[i + 1] <= -1 &&
+          data.heights[i - n] <= -1 && data.heights[i + n] <= -1) continue
       const x = (i % data.resolution) * data.cell - data.size / 2
       const z = Math.floor(i / data.resolution) * data.cell - data.size / 2
       if (Math.max(Math.abs(x), Math.abs(z)) > data.size / 2 - SCORCH_RADIUS) continue
       const dx = x - start.x, dz = z - start.z
-      if (dx * dirX + dz * dirZ <= 0) continue
-      const cost = sq(dx) + sq(dz) + sq(dx * dirZ - dz * dirX)
-      if (cost < best) { best = cost; mouthX = x; mouthZ = z }
-    }
-    if (Number.isFinite(best)) {
-      pts.length = foot + 1
-      const count = Math.ceil(Math.hypot(mouthX - start.x, mouthZ - start.z) / RIVER_STEP)
-      const run = (mouthX - start.x) * dirX + (mouthZ - start.z) * dirZ
-      const across = (mouthZ - start.z) * dirX - (mouthX - start.x) * dirZ
-      for (let i = 1; i <= count; i++) {
-        const t = i / count
+      const run = dx * dirX + dz * dirZ, across = dz * dirX - dx * dirZ
+      const cost = sq(dx) + sq(dz) + sq(across)
+      if (run <= 0 || cost >= best) continue
+      const count = Math.ceil(Math.hypot(dx, dz) / RIVER_STEP)
+      const turn: Planned['pts'] = []
+      for (let j = 1; j <= count; j++) {
+        const t = j / count
         const bend = across * smoothstep(0, 1, t)
         const x = start.x + dirX * run * t - dirZ * bend, z = start.z + dirZ * run * t + dirX * bend
-        pts.push({ x, z })
-        if (sampler.heightAt(x, z) < -1) break
+        const col = Math.round((x + data.size / 2) / data.cell), row = Math.round((z + data.size / 2) / data.cell)
+        if (data.roadDist[row * data.resolution + col] < margin) break
+        turn.push({ x, z })
+        if (sampler.heightAt(x, z) <= -1 || j === count) { outlet = turn; best = cost; break }
       }
-      return { pts, dirX, dirZ, overflow: true, seaMouth: true }
     }
+    if (outlet) return { pts: pts.slice(0, foot + 1).concat(outlet), dirX, dirZ, overflow: true, seaMouth: true }
   }
   // Custom land coverage can leave no sea at all downstream.
   return { pts, dirX, dirZ, overflow: true }

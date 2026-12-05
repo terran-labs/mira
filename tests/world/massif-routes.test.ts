@@ -7,6 +7,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 it.each(PLANETS)('$id has a continuous climb from the deck to an open summit overlook', recipe => {
   const settings = { ...settingsForRecipe(recipe), massifStyle: 1, caves: 1, riverSeating: 1, macroShapes: 1 }
   const terrain = generateTerrain(417, settings)
+  console.log(recipe.id, 'generation ms', Math.round(Object.values(terrain.timings).reduce((a, b) => a + b, 0)))
   const sampler = new HeightSampler(terrain)
   expect(terrain.heights.every(Number.isFinite)).toBe(true)
   const pad = terrain.layout.spawns[0]
