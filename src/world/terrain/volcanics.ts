@@ -169,8 +169,7 @@ class GeyserPlume {
       geometry.setAttribute('geyserSeed', new THREE.InstancedBufferAttribute(seeds, 3))
 
       const seed = attribute('geyserSeed', 'vec3')
-      const life = float(smoke ? 3.2 : 1.35)
-      const age = fract(this.clock.div(life).add(seed.x))
+      const age = fract(this.clock.mul(smoke ? 1 / 3.2 : 1 / 1.35).add(seed.x))
       const reach = this.size.y.mul(this.intensity).max(this.telegraph.mul(5.5))
       const angle = seed.y.mul(Math.PI * 2).add(age.mul(seed.z.sub(0.5).mul(6.5)))
       const spread = smoke ? mix(float(0.32), float(1.75), age) : mix(float(0.18), float(1.05), age)

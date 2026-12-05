@@ -170,7 +170,7 @@ export class Emitters implements System {
       material = sprite
     } else {
       const lifetime = 8
-      const age = fract(this.clock.sub(config.w).div(lifetime).add(random.x))
+      const age = fract(this.clock.sub(config.w).mul(0.125).add(random.x))
       const angle = random.y.mul(Math.PI * 2)
       const radius = config.x.mul(age.mul(2).add(0.5)).mul(random.x.sqrt())
       const drift = this.wind.mul(age).mul(lifetime)
@@ -189,12 +189,14 @@ export class Emitters implements System {
         const r2 = float(q.dot(q)).toVar()
         If(r2.lessThan(0.8464), () => {
           const ragged = float(fireNoise(q.mul(1.8).add(random.mul(41)).add(vec2(0, this.clock.mul(-0.12)))))
-          const veil = float(fireNoise(q.mul(3.7).add(random.mul(17)).add(vec2(this.clock.mul(0.05), this.clock.mul(-0.2)))))
-          const puffBase = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35))))
-          const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3))
-          const warm = young.mul(float(1).sub(smoothstep(-0.7, 0.5, q.y)).mul(0.6).add(0.4))
-          const col = mix(smokeGrey, vec3(0.95, 0.34, 0.08).mul(hot), warm).mul(ragged.mul(0.45).add(0.75))
-          out.assign(vec4(col, puff.mul(fade)))
+          const puffBase = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35)))).toVar()
+          If(puffBase.greaterThan(0.001), () => {
+            const veil = float(fireNoise(q.mul(3.7).add(random.mul(17)).add(vec2(this.clock.mul(0.05), this.clock.mul(-0.2)))))
+            const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3))
+            const warm = young.mul(float(1).sub(smoothstep(-0.7, 0.5, q.y)).mul(0.6).add(0.4))
+            const col = mix(smokeGrey, vec3(0.95, 0.34, 0.08).mul(hot), warm).mul(ragged.mul(0.45).add(0.75))
+            out.assign(vec4(col, puff.mul(fade)))
+          })
         })
         return out
       })()
@@ -214,7 +216,7 @@ export class Emitters implements System {
     // uniform, and the nearest is the one that is seen), plus the old lava.windX and windZ
     // sliders as an offset so saved worlds keep their lean.
     let near: Vent | null = null, best = Infinity
-    for (const v of this.vents) { const d = (v.x - this.listener.x) ** 2 + (v.z - this.listener.z) ** 2; if (d < best) { best = d; near = v } }
+    for (const v of this.vents) { const dx = v.x - this.listener.x, dz = v.z - this.listener.z, d = dx * dx + dz * dz; if (d < best) { best = d; near = v } }
     const at = near ?? this.listener
     windDrift(at.x, at.y, at.z, this.drift)
     this.clock.value += dt; this.wind.value.set(this.drift.x + windX.value, this.drift.z + windZ.value)

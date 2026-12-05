@@ -33,16 +33,16 @@ export const wispCentre = (quad: number, sink = 0.12): number => -WISP_ROOT * qu
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
-let shared: { turbulence: N; rise: N } | null = null
+let shared: { turbulence: N; invRise: N } | null = null
 const live = (read: () => number): N => (uniform(read()) as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => number): N } }).setGroup(renderGroup).onRenderUpdate(read)
 
 export const contactWispSprite: Sprite = (p, seed, age, _octaves, life = float(0)) => {
   shared ??= {
     turbulence: live(() => flameTurbulence.value),
-    // Height over width, as a share of the quad: 1 metre of height on a quad `wispQuad(w)` across.
-    rise: live(() => Math.min(WISP_TOP, Math.max(0.15, 2 * WISP_SPAN * contactGasHeight.value * flameHeight.value))),
+    // Reciprocal of height over width, as a share of the quad: 1 metre of height on a quad `wispQuad(w)` across.
+    invRise: live(() => 1 / Math.min(WISP_TOP, Math.max(0.15, 2 * WISP_SPAN * contactGasHeight.value * flameHeight.value))),
   }
-  const q = vec2(p.x.div(WISP_SPAN), p.y.sub(WISP_ROOT).div(shared.rise))
+  const q = vec2(p.x.mul(1 / WISP_SPAN), p.y.sub(WISP_ROOT).mul(shared.invRise))
   // Skip multi-octave flameWisp FBM and 5-stop wispOutput outside the wisp vertical/horizontal envelope.
   const out = Fn(() => {
     const res = vec4(0, 0, 0, 0).toVar()

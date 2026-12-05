@@ -174,12 +174,15 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const period = h1.mul(6).add(4)
         const phase = fract(clock.div(period).add(h1.mul(3.7)))
         const centre = vec2(hash(id.add(3.3)).mul(0.5).add(0.25), hash(id.add(9.1)).mul(0.5).add(0.25))
-        const rawDist = length(f.sub(centre)).mul(cellSize)
+        const df = f.sub(centre)
         const radius = smoothstep(0, 0.85, phase).mul(1.25).add(0.2)
         const swelling = float(1).sub(smoothstep(0.86, 0.88, phase))
-        // During swelling (86% of cycle), ring == 0 and r >= rawDist * 0.83; skip both bubble
-        // noises on the ~70% of cell pixels outside radius * 1.25.
-        If(swelling.lessThan(0.999).or(rawDist.mul(0.83).lessThan(radius.mul(1.25))), () => {
+        // During swelling (86% of cycle), ring == 0 and r >= rawDist * 0.83; compare squared
+        // cell-space distance first to skip sqrt + both bubble noises on ~70% of cell pixels.
+        const maxCellR = radius.mul(1.25 / (0.83 * cellSize))
+        const dfSq = df.dot(df).toVar()
+        If(swelling.lessThan(0.999).or(dfSq.lessThan(maxCellR.mul(maxCellR))), () => {
+          const rawDist = dfSq.sqrt().mul(cellSize)
           const r = rawDist.mul(noise(f.mul(5).add(id)).mul(0.35).add(0.83))
           const dome = float(1).sub(smoothstep(radius.mul(0.1), radius, r)).mul(swelling)
           const rimDark = smoothstep(radius.mul(0.7), radius, r).mul(float(1).sub(smoothstep(radius, radius.mul(1.25), r))).mul(swelling)
@@ -328,17 +331,21 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     let rim: Node<'float'> = float(0), margin: Node<'float'> = float(0)
     if (shoreDepth) {
       const depth = shoreDepth
-      // Guard all 4 shoreline noises behind the shallow shore band (-0.4..3.7 m) so deep lava sea skips them.
+      // Guard shoreline noises behind exact depth bounds: creep >= -0.12 means rim == 0 for d >= 0.46,
+      // skipping sin() + 3 noises on ~80% of the shallow shore band, and deep lava sea skips all 4.
       const shore = Fn(() => {
         const out = vec2(0, 0).toVar()
         const d = depth.toVar()
         If(d.lessThan(3.7).and(d.greaterThan(-0.4)), () => {
-          const creep = sin(clock.mul(0.32).add(noise(metres.mul(0.08)).mul(6.28))).mul(0.12).add(noise(metres.mul(0.4).add(clock.mul(0.06))).mul(0.22))
-          const broken = smoothstep(0.3, 0.72, noise(metres.mul(0.27).add(vec2(clock.mul(0.04), clock.mul(-0.03)))))
-          const r = float(1).sub(smoothstep(0, 0.34, d.add(creep))).mul(smoothstep(-0.4, 0, d)).mul(broken.mul(0.8).add(0.2)).mul(look.lap)
-          const ragged = noise(metres.mul(0.55)).sub(0.5).mul(0.9)
-          const m = float(1).sub(smoothstep(0.5, 3.2, d.add(ragged))).mul(smoothstep(-0.2, 0.25, d)).mul(look.margin)
-          out.assign(vec2(r, m))
+          If(d.lessThan(0.47).and(look.lap.greaterThan(0.001)), () => {
+            const creep = sin(clock.mul(0.32).add(noise(metres.mul(0.08)).mul(6.28))).mul(0.12).add(noise(metres.mul(0.4).add(clock.mul(0.06))).mul(0.22))
+            const broken = smoothstep(0.3, 0.72, noise(metres.mul(0.27).add(vec2(clock.mul(0.04), clock.mul(-0.03)))))
+            out.x.assign(float(1).sub(smoothstep(0, 0.34, d.add(creep))).mul(smoothstep(-0.4, 0, d)).mul(broken.mul(0.8).add(0.2)).mul(look.lap))
+          })
+          If(d.greaterThan(-0.2).and(look.margin.greaterThan(0.001)), () => {
+            const ragged = noise(metres.mul(0.55)).sub(0.5).mul(0.9)
+            out.y.assign(float(1).sub(smoothstep(0.5, 3.2, d.add(ragged))).mul(smoothstep(-0.2, 0.25, d)).mul(look.margin))
+          })
         })
         return out
       })()
@@ -519,37 +526,43 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
       const y = q.y.clamp(0, 1).toVar()
       const t = flow.mul(L.flow).toVar()
       const edgeFade = float(1).sub(smoothstep(0.6, 0.98, absX)).toVar()
-      // The whole column sways and folds, more the higher it is: slow, large, never a shear.
-      const w1 = fireNoise(vec2(q.x.mul(1.1).add(seed.x.mul(37)), y.mul(1.5).sub(t.mul(0.6)))).toVar()
-      const w2 = fireNoise(vec2(q.x.mul(2.4).add(seed.y.mul(19)), y.mul(3.1).sub(t.mul(1.2))))
-      const x = q.x.add(w1.sub(0.5).mul(0.95).add(w2.sub(0.5).mul(0.4)).mul(mix(y.pow(0.8), float(0.7), loose)).mul(turbulence)).toVar()
-      // Envelope: a gaussian across, narrowing gently upward (a curtain for a fire line, broken into
-      // uneven clumps), a soft foot, and a long fade to the top that starts at `reach`.
-      const sideCore = float(0).toVar()
-      If(spread.greaterThan(0.5), () => {
-        sideCore.assign(smoothstep(0.22, 0.7, fireNoise(vec2(q.x.mul(2.3).add(seed.x.mul(5)), t.mul(0.15).add(seed.y.mul(9))))).mul(float(1).sub(smoothstep(0.5, 0.95, absX))))
-      }).Else(() => {
-        const column = x.div(mix(float(0.5), float(0.22), y))
-        sideCore.assign(exp(column.mul(column).mul(-1.6)))
-      })
-      const side = sideCore.mul(edgeFade)
       const foot = smoothstep(0, mix(float(0.16), float(0.42), loose), y)
-      const top = float(1).sub(smoothstep(L.reach, 1, y)).pow(1.4)
-      const env = side.mul(foot).mul(top).toVar()
-      If(env.greaterThan(0.001), () => {
-        // Strands: noise three times longer than wide, climbing, bent by the same fold.
-        const fine = x.mul(mix(float(1), float(2.6), spread)).mul(L.grain)
-        const s1 = fireNoise(vec2(fine.mul(2.1).add(seed.x.mul(11)), y.mul(L.grain).mul(0.8).sub(t.mul(1.5)).add(w1.mul(1.2))))
-        const s2 = fireNoise(vec2(fine.mul(4.9).add(seed.y.mul(7)), y.mul(L.grain).mul(1.9).sub(t.mul(2.6))))
-        const strands = s1.mul(0.65).add(s2.mul(0.35))
-        // Thinning: the strands must be denser the higher they are to show at all, over a wide soft band.
-        const thin = smoothstep(y.mul(0.6).sub(0.15), y.mul(0.6).add(0.4), strands)
-        const d = env.mul(thin).mul(mix(float(0.4), float(1.5), strands.pow(L.filament))).clamp(0, 1).toVar()
-        // Only the dense heart of a layer is hot, so a stack of layers keeps its structure instead of
-        // burning out to one white patch at the root.
-        const h = d.pow(1.1).mul(mix(float(1), float(0.42), y)).mul(L.warmth).clamp(0, 1)
-        out.x.assign(d)
-        out.y.assign(h)
+      const topBase = float(1).sub(smoothstep(L.reach, 1, y))
+      // Skip fold noises, y^0.8, and Gaussian column where the vertical envelope is already zero.
+      If(foot.mul(topBase).greaterThan(0.001), () => {
+        // The whole column sways and folds, more the higher it is: slow, large, never a shear.
+        const w1 = fireNoise(vec2(q.x.mul(1.1).add(seed.x.mul(37)), y.mul(1.5).sub(t.mul(0.6)))).toVar()
+        const w2 = fireNoise(vec2(q.x.mul(2.4).add(seed.y.mul(19)), y.mul(3.1).sub(t.mul(1.2))))
+        const foldGain = float(0.7).toVar()
+        If(loose.lessThan(0.999), () => { foldGain.assign(mix(y.pow(0.8), float(0.7), loose)) })
+        const x = q.x.add(w1.sub(0.5).mul(0.95).add(w2.sub(0.5).mul(0.4)).mul(foldGain).mul(turbulence)).toVar()
+        // Envelope: a gaussian across, narrowing gently upward (a curtain for a fire line, broken into
+        // uneven clumps), a soft foot, and a long fade to the top that starts at `reach`.
+        const sideCore = float(0).toVar()
+        If(spread.greaterThan(0.5), () => {
+          sideCore.assign(smoothstep(0.22, 0.7, fireNoise(vec2(q.x.mul(2.3).add(seed.x.mul(5)), t.mul(0.15).add(seed.y.mul(9))))).mul(float(1).sub(smoothstep(0.5, 0.95, absX))))
+        }).Else(() => {
+          const column = x.div(mix(float(0.5), float(0.22), y))
+          sideCore.assign(exp(column.mul(column).mul(-1.6)))
+        })
+        const side = sideCore.mul(edgeFade)
+        const top = topBase.pow(1.4)
+        const env = side.mul(foot).mul(top).toVar()
+        If(env.greaterThan(0.001), () => {
+          // Strands: noise three times longer than wide, climbing, bent by the same fold.
+          const fine = x.mul(mix(float(1), float(2.6), spread)).mul(L.grain)
+          const s1 = fireNoise(vec2(fine.mul(2.1).add(seed.x.mul(11)), y.mul(L.grain).mul(0.8).sub(t.mul(1.5)).add(w1.mul(1.2))))
+          const s2 = fireNoise(vec2(fine.mul(4.9).add(seed.y.mul(7)), y.mul(L.grain).mul(1.9).sub(t.mul(2.6))))
+          const strands = s1.mul(0.65).add(s2.mul(0.35))
+          // Thinning: the strands must be denser the higher they are to show at all, over a wide soft band.
+          const thin = smoothstep(y.mul(0.6).sub(0.15), y.mul(0.6).add(0.4), strands)
+          const d = env.mul(thin).mul(mix(float(0.4), float(1.5), strands.pow(L.filament))).clamp(0, 1).toVar()
+          // Only the dense heart of a layer is hot, so a stack of layers keeps its structure instead of
+          // burning out to one white patch at the root.
+          const h = d.pow(1.1).mul(mix(float(1), float(0.42), y)).mul(L.warmth).clamp(0, 1)
+          out.x.assign(d)
+          out.y.assign(h)
+        })
       })
       // A wide, faint glow round the root: the hot air the fire stands in. It wavers slowly.
       If(loose.lessThan(0.999).and(y.lessThan(0.95)), () => {

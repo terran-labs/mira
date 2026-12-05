@@ -121,142 +121,158 @@ export class LavaAmbient implements System {
     const kind = seed.w
     const isGreat = kind.lessThan(KIND.great)
     const isLine = kind.greaterThanEqual(KIND.tongue).and(kind.lessThan(KIND.line))
-    const isFlame = kind.lessThan(KIND.line)
     const isEmber = kind.greaterThanEqual(KIND.line).and(kind.lessThan(KIND.ember))
-    const isSpark = kind.greaterThanEqual(KIND.ember).and(kind.lessThan(KIND.spark))
-    const isWisp = kind.greaterThanEqual(KIND.spark)
-
-    // A life, and which life this is: a flame burns for a few seconds, then lights somewhere else.
-    const life = select(isFlame, float(2.4).add(seed.z.mul(2.2)), select(isEmber, float(3).add(seed.z.mul(2.5)), select(isSpark, float(0.9).add(seed.z.mul(0.7)), float(5).add(seed.z.mul(3)))))
-    const phase = time.div(life).add(seed.z.mul(7.3))
-    const age = fract(phase), cycle = floor(phase)
-    const hop = fract(sin(vec2(cycle.mul(12.9898).add(seed.x.mul(78.233)), cycle.mul(39.346).add(seed.y.mul(11.135)))).mul(43758.5453))
-    // This life's own random pair, for everything that should differ from the last flame here.
-    const own = fract(hop.add(seed.xy))
-
-    // Home in a world anchored square that wraps round the camera. Flames gather into fires: the
-    // square is cut into cells, each with one fire somewhere in it, and a flame stands within a
-    // few metres of its cell's fire, so tongues overlap into a blaze instead of dotting the lake.
-    const box = select(isFlame, float(BOX * 0.9), float(BOX))
     const camXZ = cameraPosition.xz
-    const cellOf = floor(own.mul(FIRES)), within = fract(own.mul(FIRES))
-    const fireAt = fract(sin(vec2(cellOf.dot(vec2(127.1, 311.7)), cellOf.dot(vec2(269.5, 183.3)))).mul(43758.5453)).mul(0.7).add(0.15)
-    const gathered = cellOf.add(fireAt).div(FIRES).add(within.sub(0.5).mul(select(isLine, float(FIRE_SPREAD * 1.6), float(FIRE_SPREAD)).div(box)))
-    const home = fract(select(isFlame, gathered, own).sub(camXZ.div(box))).sub(0.5).mul(box).add(camXZ)
+    const swellLift = (home: T.Node<'vec2'>) => {
+      let lift: T.Node<'float'> = float(0)
+      for (const u of this.swell) lift = lift.add(u.w.mul(sin(u.x.mul(home.x).add(u.y.mul(home.y)).add(u.z))))
+      return lift
+    }
+    const bedDepth = (home: T.Node<'vec2'>) => this.level.sub(this.bedMap.sample(home.mul(this.bedFrame.x).add(this.bedFrame.y.add(0.5))).level(float(0)).r.add(this.bedFrame.z))
+    const lifeCycle = (life: T.Node<'float'>) => {
+      const phase = time.div(life).add(seed.z.mul(7.3))
+      const age = fract(phase), cycle = floor(phase)
+      const hop = fract(sin(vec2(cycle.mul(12.9898).add(seed.x.mul(78.233)), cycle.mul(39.346).add(seed.y.mul(11.135)))).mul(43758.5453))
+      return { age, own: fract(hop.add(seed.xy)) }
+    }
+    const patchAt = (home: T.Node<'vec2'>) =>
+      smoothstep(0.38, 0.56, fireNoise(home.mul(0.022).sub(this.wind.mul(time.mul(0.02)))).mul(0.7).add(fireNoise(home.mul(0.09).add(time.mul(0.05))).mul(0.3)))
 
-    const bed = this.bedMap.sample(home.mul(this.bedFrame.x).add(this.bedFrame.y.add(0.5))).level(float(0)).r.add(this.bedFrame.z)
-    const depth = this.level.sub(bed)
-    const open = smoothstep(0.35, 0.8, depth)
-    const shore = smoothstep(-0.12, 0.12, depth).mul(float(1).sub(smoothstep(0.45, 0.95, depth)))
+    // Partitioned vertex paths: each of the 3 meshes holds only its own kind, so flames skip
+    // ember curl/pow, embers skip fire-cell gathering, and smoke skips patch noise + curl + pow.
+    // 1. Flames (great flames, tongues, and fire lines).
+    {
+      const flameBox = BOX * 0.9, invFlameBox = 1 / flameBox
+      const { age, own } = lifeCycle(float(2.4).add(seed.z.mul(2.2)))
+      const cellOf = floor(own.mul(FIRES)), within = fract(own.mul(FIRES))
+      const fireAt = fract(sin(vec2(cellOf.dot(vec2(127.1, 311.7)), cellOf.dot(vec2(269.5, 183.3)))).mul(43758.5453)).mul(0.7).add(0.15)
+      const gathered = cellOf.add(fireAt).mul(1 / FIRES).add(within.sub(0.5).mul(select(isLine, float((FIRE_SPREAD * 1.6) * invFlameBox), float(FIRE_SPREAD * invFlameBox))))
+      const home = fract(gathered.sub(camXZ.mul(invFlameBox))).sub(0.5).mul(flameBox).add(camXZ)
+      const depth = bedDepth(home)
+      const open = smoothstep(0.35, 0.8, depth)
+      const shore = smoothstep(-0.12, 0.12, depth).mul(float(1).sub(smoothstep(0.45, 0.95, depth)))
+      const patch = patchAt(home)
+      const position = vec3(home.x, this.level.add(select(isLine, float(-0.04), float(-0.2))).add(swellLift(home)), home.y)
+      const offCentre = home.sub(camXZ).abs()
+      const inBox = float(1).sub(smoothstep(float(flameBox * 0.38), float(flameBox * 0.5), offCentre.x.max(offCentre.y)))
+      const where = inBox.mul(open.mul(patch).max(shore.mul(0.85))).mul(this.fire.min(1))
+      const shown = where.greaterThan(0.02).select(1, 0)
+      const scale = this.fire.max(0.5).min(1.5)
+      const tongueWidth = float(1).add(own.y.mul(own.y).mul(1.7)).mul(select(isGreat, float(1.8), float(1)))
+      const width = select(isLine, float(2.2).add(own.y.mul(2.2)), tongueWidth.mul(L.width)).mul(scale)
+      const tongueHeight = tongueWidth.mul(float(1.2).add(seed.z.mul(1))).add(shore.mul(0.4))
+      const grow = smoothstep(0, 0.2, age), die = float(1).sub(smoothstep(0.68, 1, age))
+      const breathe = sin(time.mul(float(2.1).add(seed.x.mul(1.7))).add(seed.y.mul(40))).mul(0.09).add(0.95)
+      const height = select(isLine, float(1.1).add(seed.z.mul(0.9)), tongueHeight).mul(scale).mul(this.tall).mul(L.height).mul(grow.mul(0.75).add(0.25)).mul(die.mul(0.5).add(0.5)).mul(breathe)
+      const lean = this.wind.mul(height).mul(0.04).add(vec2(sin(time.mul(1.1).add(seed.x.mul(50))), sin(time.mul(0.9).add(seed.y.mul(50)))).mul(height.mul(0.05)))
 
-    // Drifting patches of fire across open lava, and a steadier burn along the shore.
-    const patch = smoothstep(0.38, 0.56, fireNoise(home.mul(0.022).sub(this.wind.mul(time.mul(0.02)))).mul(0.7).add(fireNoise(home.mul(0.09).add(time.mul(0.05))).mul(0.3)))
+      const flame = new T.MeshBasicNodeMaterial({ side: T.DoubleSide })
+      applyFireBlend(flame)
+      flame.fog = false
+      flame.positionNode = uprightQuad(position, width.mul(shown), height.mul(shown), lean)
+      const flow = time.mul(float(1.5).add(seed.x.mul(0.9))).add(own.y.mul(17))
+      const flameData = varying(vec4(own.x, own.y, flow, isLine.select(1, 0)))
+      const strength = varying(grow.mul(die).mul(where).mul(select(isGreat, float(1.12), float(1))).mul(smoothstep(2.5, 9, position.sub(cameraPosition).length())))
+      const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), flameData.xy, flameData.z, this.turbulence, flameData.w)
+      const lit = wispOutput(shape, strength, this.body)
+      flame.colorNode = lit.rgb.mul(this.dim)
+      flame.opacityNode = lit.alpha
+      this.flames = new T.Mesh(flameGeometry, flame)
+    }
 
-    const drift = this.wind.mul(age).mul(life).mul(0.6)
-    const curl = vec2(sin(time.mul(1.7).add(seed.x.mul(40))), sin(time.mul(1.3).add(seed.y.mul(40)))).mul(age.mul(1.1))
-      .add(vec2(fireNoise(vec2(seed.x.mul(31), time.mul(0.6))), fireNoise(vec2(seed.y.mul(31), time.mul(0.6).add(9)))).sub(0.5).mul(age.mul(2.4)))
-    // Embers leave fast and slow as they cool; sparks are thrown and fall back.
-    const emberRise = float(1).sub(float(1).sub(age).pow(1.6)).mul(float(3.5).add(seed.z.mul(8))).mul(this.tall)
-    const throwUp = seed.z.mul(2.6).add(1.6)
-    const sparkT = age.mul(life)
-    const sparkY = sparkT.mul(throwUp).sub(sparkT.mul(sparkT).mul(4.9)).max(0)
-    const rise = select(isFlame, float(0), select(isEmber, emberRise, select(isSpark, sparkY, age.mul(3.5))))
-    const sideways = select(isFlame, vec2(0, 0), select(isEmber, curl.add(drift), select(isSpark, own.sub(0.5).mul(age.mul(2.6)), drift)))
+    // 2. Embers and sparks: the shared spark look, cooling over the particle's life.
+    {
+      const invBox = 1 / BOX
+      const life = select(isEmber, float(3).add(seed.z.mul(2.5)), float(0.9).add(seed.z.mul(0.7)))
+      const { age, own } = lifeCycle(life)
+      const home = fract(own.sub(camXZ.mul(invBox))).sub(0.5).mul(BOX).add(camXZ)
+      const depth = bedDepth(home)
+      const open = smoothstep(0.35, 0.8, depth)
+      const shore = smoothstep(-0.12, 0.12, depth).mul(float(1).sub(smoothstep(0.45, 0.95, depth)))
+      const patch = patchAt(home)
+      const drift = this.wind.mul(age).mul(life).mul(0.6)
+      const curl = vec2(sin(time.mul(1.7).add(seed.x.mul(40))), sin(time.mul(1.3).add(seed.y.mul(40)))).mul(age.mul(1.1))
+        .add(vec2(fireNoise(vec2(seed.x.mul(31), time.mul(0.6))), fireNoise(vec2(seed.y.mul(31), time.mul(0.6).add(9)))).sub(0.5).mul(age.mul(2.4)))
+      const emberRise = float(1).sub(float(1).sub(age).pow(1.6)).mul(float(3.5).add(seed.z.mul(8))).mul(this.tall)
+      const throwUp = seed.z.mul(2.6).add(1.6)
+      const sparkT = age.mul(life)
+      const sparkY = sparkT.mul(throwUp).sub(sparkT.mul(sparkT).mul(4.9)).max(0)
+      const rise = select(isEmber, emberRise, sparkY)
+      const sideways = select(isEmber, curl.add(drift), own.sub(0.5).mul(age.mul(2.6)))
+      const position = vec3(home.x.add(sideways.x), this.level.add(0.04).add(swellLift(home)).add(rise), home.y.add(sideways.y))
+      const offCentre = home.sub(camXZ).abs()
+      const inBox = float(1).sub(smoothstep(float(BOX * 0.38), float(BOX * 0.5), offCentre.x.max(offCentre.y)))
+      const emberWhere = open.mul(patch.mul(0.7).add(0.3))
+      const sparkWhere = shore.max(open.mul(patch).mul(0.45))
+      const where = inBox.mul(this.embers.min(1)).mul(select(isEmber, emberWhere, sparkWhere))
+      const shown = where.greaterThan(0.02).select(1, 0)
 
-    let lift: T.Node<'float'> = float(0)
-    for (const u of this.swell) lift = lift.add(u.w.mul(sin(u.x.mul(home.x).add(u.y.mul(home.y)).add(u.z))))
-    // A tongue's foot sits a little under the surface, so the swell never shows a gap beneath it.
-    // A fire line is low, and sunk that far the surface would cut it off square: it barely dips.
-    const position = vec3(home.x.add(sideways.x), this.level.add(select(isFlame, select(isLine, float(-0.04), float(-0.2)), float(0.04))).add(lift).add(rise), home.y.add(sideways.y))
+      const glow = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending })
+      glow.fog = false
+      glow.positionNode = position
+      const moteSize = select(isEmber, float(0.1).add(seed.y.mul(0.14)), float(0.08).add(seed.y.mul(0.08))).mul(L.emberSize)
+      glow.scaleNode = vec2(moteSize, moteSize).mul(shown)
+      const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
+      const glowFlicker = sin(age.mul(life).mul(27).add(seed.x.mul(60))).mul(0.22).add(0.78)
+      const vGlowCol = fireRamp(mix(float(1), float(0.2), age)).mul(glowFlicker).mul(this.dim).mul(L.emberLight).mul(1.5).toVarying('vLavaGlowCol')
+      const vGlowFade = varying(fade.mul(where))
+      const gp = uv().mul(2).sub(1)
+      const glowShape = Fn(() => {
+        const out = float(0).toVar()
+        const r2 = gp.dot(gp).toVar()
+        If(r2.lessThan(1.0), () => {
+          const core = float(1).sub(smoothstep(0.08, 0.5, gp.x.abs())).mul(float(1).sub(smoothstep(0.25, 1, gp.y.abs())))
+          const haloBase = float(1).sub(smoothstep(0, 1, r2.sqrt()))
+          out.assign(core.add(haloBase.mul(haloBase).mul(0.22)))
+        })
+        return out
+      })()
+      glow.colorNode = vGlowCol.mul(glowShape)
+      glow.opacityNode = vGlowFade
+      this.glow = new T.Mesh(g, glow)
+    }
 
-    // Ascending smoothstep edges keep GPU culling & wrapping strictly well-defined on WGSL and GLSL ES 3.00.
-    const offCentre = home.sub(camXZ).abs()
-    const inBox = float(1).sub(smoothstep(box.mul(0.38), box.mul(0.5), offCentre.x.max(offCentre.y)))
-    const flameWhere = inBox.mul(open.mul(patch).max(shore.mul(0.85))).mul(this.fire.min(1))
-    const emberWhere = open.mul(patch.mul(0.7).add(0.3))
-    const sparkWhere = shore.max(open.mul(patch).mul(0.45))
-    const moteWhere = inBox.mul(this.embers.min(1)).mul(select(isEmber, emberWhere, sparkWhere))
-    const where = select(isFlame, flameWhere, moteWhere)
-    const shown = where.greaterThan(0.02).select(1, 0)
+    // 3. Smoke: a thin veil, orange underneath where the lava lights it, grey above.
+    {
+      const invBox = 1 / BOX
+      const life = float(5).add(seed.z.mul(3))
+      const { age, own } = lifeCycle(life)
+      const home = fract(own.sub(camXZ.mul(invBox))).sub(0.5).mul(BOX).add(camXZ)
+      const depth = bedDepth(home)
+      const shore = smoothstep(-0.12, 0.12, depth).mul(float(1).sub(smoothstep(0.45, 0.95, depth)))
+      const drift = this.wind.mul(age).mul(life).mul(0.6)
+      const position = vec3(home.x.add(drift.x), this.level.add(0.04).add(swellLift(home)).add(age.mul(3.5)), home.y.add(drift.y))
+      const offCentre = home.sub(camXZ).abs()
+      const inBox = float(1).sub(smoothstep(float(BOX * 0.38), float(BOX * 0.5), offCentre.x.max(offCentre.y)))
+      const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
 
-    // Flames. A tongue is one teardrop; a great flame the same, larger; a fire line a ragged wall
-    // of many small ones across a wide, low quad (sprites.ts flameTongue, `spread`).
-    const scale = this.fire.max(0.5).min(1.5)
-    const tongueWidth = float(1).add(own.y.mul(own.y).mul(1.7)).mul(select(isGreat, float(1.8), float(1)))
-    const width = select(isLine, float(2.2).add(own.y.mul(2.2)), tongueWidth.mul(L.width)).mul(scale)
-    const tongueHeight = tongueWidth.mul(float(1.2).add(seed.z.mul(1))).add(shore.mul(0.4))
-    // A flame grows from nothing, stands, and sinks back; it also breathes a little while it stands.
-    const grow = smoothstep(0, 0.2, age), die = float(1).sub(smoothstep(0.68, 1, age))
-    const breathe = sin(time.mul(float(2.1).add(seed.x.mul(1.7))).add(seed.y.mul(40))).mul(0.09).add(0.95)
-    const height = select(isLine, float(1.1).add(seed.z.mul(0.9)), tongueHeight).mul(scale).mul(this.tall).mul(L.height).mul(grow.mul(0.75).add(0.25)).mul(die.mul(0.5).add(0.5)).mul(breathe)
-    const lean = this.wind.mul(height).mul(0.04).add(vec2(sin(time.mul(1.1).add(seed.x.mul(50))), sin(time.mul(0.9).add(seed.y.mul(50)))).mul(height.mul(0.05)))
-    const visible = shown.mul(isFlame.select(1, 0))
-
-    const flame = new T.MeshBasicNodeMaterial({ side: T.DoubleSide })
-    applyFireBlend(flame)
-    flame.fog = false
-    flame.positionNode = uprightQuad(position, width.mul(visible), height.mul(visible), lean)
-    // Worked out per vertex and handed down: the bed lookup, flow, and patch noise are not paid per pixel.
-    const flow = time.mul(float(1.5).add(seed.x.mul(0.9))).add(own.y.mul(17))
-    const flameData = varying(vec4(own.x, own.y, flow, isLine.select(1, 0)))
-    const strength = varying(grow.mul(die).mul(where).mul(select(isGreat, float(1.12), float(1))).mul(smoothstep(2.5, 9, position.sub(cameraPosition).length())))
-    const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), flameData.xy, flameData.z, this.turbulence, flameData.w)
-    const lit = wispOutput(shape, strength, this.body)
-    flame.colorNode = lit.rgb.mul(this.dim)
-    flame.opacityNode = lit.alpha
-    this.flames = new T.Mesh(flameGeometry, flame)
-
-    // Embers and sparks: the shared spark look, cooling over the particle's life.
-    const glow = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending })
-    glow.fog = false
-    glow.positionNode = position
-    const moteSize = select(isEmber, float(0.1).add(seed.y.mul(0.14)), float(0.08).add(seed.y.mul(0.08))).mul(L.emberSize)
-    glow.scaleNode = vec2(moteSize, moteSize).mul(shown).mul(isEmber.or(isSpark).select(1, 0))
-    const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
-    // Hoist per-ember temperature ramp, flicker sin(), exposure dim, and emberLight to the vertex stage.
-    const glowFlicker = sin(age.mul(life).mul(27).add(seed.x.mul(60))).mul(0.22).add(0.78)
-    const vGlowCol = fireRamp(mix(float(1), float(0.2), age)).mul(glowFlicker).mul(this.dim).mul(L.emberLight).mul(1.5).toVarying('vLavaGlowCol')
-    const vGlowFade = varying(fade.mul(where))
-    const gp = uv().mul(2).sub(1)
-    const glowShape = Fn(() => {
-      const out = float(0).toVar()
-      const r2 = gp.dot(gp).toVar()
-      If(r2.lessThan(1.0), () => {
-        const core = float(1).sub(smoothstep(0.08, 0.5, gp.x.abs())).mul(float(1).sub(smoothstep(0.25, 1, gp.y.abs())))
-        const haloBase = float(1).sub(smoothstep(0, 1, r2.sqrt()))
-        out.assign(core.add(haloBase.mul(haloBase).mul(0.22)))
-      })
-      return out
-    })()
-    glow.colorNode = vGlowCol.mul(glowShape)
-    glow.opacityNode = vGlowFade
-    this.glow = new T.Mesh(g, glow)
-
-    // Smoke: a thin veil, orange underneath where the lava lights it, grey above.
-    const smoke = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false })
-    smoke.positionNode = position
-    const wisp = float(0.9).add(seed.y).mul(age.add(0.4)).mul(isWisp.select(1, 0)).mul(shore.greaterThan(0.02).select(1, 0))
-    smoke.scaleNode = vec2(wisp, wisp)
-    const q = uv().mul(2).sub(1)
-    const vSmoke = varying(vec2(smoothstep(0, 0.5, age), fade.mul(shore).mul(inBox).mul(this.embers.min(1)).mul(0.26).mul(isWisp.select(1, 0))))
-    // Since fireNoise >= 0, q.length() >= 0.92 (dot(q,q) >= 0.8464) guarantees puff == 0;
-    // skip both noise octaves and pow(1.5) on the 33.5% empty corners of every smoke quad.
-    const smokeShade = Fn(() => {
-      const out = vec4(0, 0, 0, 0).toVar()
-      const r2 = float(q.dot(q)).toVar()
-      If(r2.lessThan(0.8464), () => {
-        const ragged = float(fireNoise(q.mul(1.9).add(seed.xy.mul(41)).add(vec2(0, time.mul(-0.25)))))
-        const veil = float(fireNoise(q.mul(3.7).add(seed.xy.mul(17)).add(vec2(time.mul(0.05), time.mul(-0.2)))))
-        const puffBase = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35))))
-        const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3)).mul(L.smoke)
-        const col = mix(vec3(0.9, 0.33, 0.08).mul(this.dim), vec3(0.27, 0.25, 0.28), vSmoke.x.max(smoothstep(-0.6, 0.5, q.y).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
-        out.assign(vec4(col, puff.mul(vSmoke.y)))
-      })
-      return out
-    })()
-    smoke.colorNode = smokeShade.rgb
-    smoke.opacityNode = smokeShade.a
-    this.smoke = new T.Mesh(smokeGeometry, smoke)
+      const smoke = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false })
+      smoke.positionNode = position
+      const wisp = float(0.9).add(seed.y).mul(age.add(0.4)).mul(shore.greaterThan(0.02).select(1, 0))
+      smoke.scaleNode = vec2(wisp, wisp)
+      const q = uv().mul(2).sub(1)
+      const vSmoke = varying(vec2(smoothstep(0, 0.5, age), fade.mul(shore).mul(inBox).mul(this.embers.min(1)).mul(0.26)))
+      // Since fireNoise >= 0, q.length() >= 0.92 (dot(q,q) >= 0.8464) guarantees puff == 0;
+      // skip both noise octaves and pow(1.5) on the 33.5% empty corners of every smoke quad.
+      const smokeShade = Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        const r2 = float(q.dot(q)).toVar()
+        If(r2.lessThan(0.8464), () => {
+          const ragged = float(fireNoise(q.mul(1.9).add(seed.xy.mul(41)).add(vec2(0, time.mul(-0.25)))))
+          const puffBase = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35)))).toVar()
+          If(puffBase.greaterThan(0.001), () => {
+            const veil = float(fireNoise(q.mul(3.7).add(seed.xy.mul(17)).add(vec2(time.mul(0.05), time.mul(-0.2)))))
+            const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3)).mul(L.smoke)
+            const col = mix(vec3(0.9, 0.33, 0.08).mul(this.dim), vec3(0.27, 0.25, 0.28), vSmoke.x.max(smoothstep(-0.6, 0.5, q.y).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
+            out.assign(vec4(col, puff.mul(vSmoke.y)))
+          })
+        })
+        return out
+      })()
+      smoke.colorNode = smokeShade.rgb
+      smoke.opacityNode = smokeShade.a
+      this.smoke = new T.Mesh(smokeGeometry, smoke)
+    }
 
     for (const [mesh, name, order] of [[this.flames, 'lava-flames', 1], [this.glow, 'lava-ambient', 2], [this.smoke, 'lava-ambient-smoke', 3]] as const) {
       mesh.name = name
