@@ -814,26 +814,7 @@ class Layer {
     const y = this.sampler.heightAndNormalAt(x, z, UP)
     O[s * 3 + 1] = y
     if (y < sea + SHORE_MARGIN || UP.y < 0.84) return
-    // Dry, gentle ground, off the roads.
     const wx = wrapCoord(x, data.size), wz = wrapCoord(z, data.size)
-    const road = roadDistAt(data, wx, wz)
-    let roadScale = 1
-    if (!this.tracks) {
-      if (road < ROAD_CLEAR) return
-    } else if (road < TRACK_CROWN) {
-      // Only short grass on the crown between the ruts.
-      if (!this.cover) return
-      roadScale = 0.45
-    } else if (road < TRACK_CLEAR) {
-      if (road < TRACK_RUTS) return
-      // Thinning back in from the worn edge of the track, shorter nearer it.
-      const t = (road - TRACK_RUTS) / (TRACK_CLEAR - TRACK_RUTS)
-      if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return
-      roadScale = 0.55 + 0.45 * t
-    }
-    if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
-      || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return
-    // Strictly exclude all groundcover inside every materialization pad and its staging apron.
     const worldSize = data.size, halfWorld = this.halfSize
     let minPadDist2 = Infinity
     const spawns = data.layout.spawns
@@ -856,6 +837,24 @@ class Layer {
       if (mdz > halfWorld) mdz -= worldSize; else if (mdz < -halfWorld) mdz += worldSize
       if (mdx * mdx + mdz * mdz < mr * mr) return
     }
+    // Dry, gentle ground, off the roads.
+    const road = roadDistAt(data, wx, wz)
+    let roadScale = 1
+    if (!this.tracks) {
+      if (road < ROAD_CLEAR) return
+    } else if (road < TRACK_CROWN) {
+      // Only short grass on the crown between the ruts.
+      if (!this.cover) return
+      roadScale = 0.45
+    } else if (road < TRACK_CLEAR) {
+      if (road < TRACK_RUTS) return
+      // Thinning back in from the worn edge of the track, shorter nearer it.
+      const t = (road - TRACK_RUTS) / (TRACK_CLEAR - TRACK_RUTS)
+      if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return
+      roadScale = 0.55 + 0.45 * t
+    }
+    if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
+      || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return
     const archs = data.architectures
     if (archs && archs.length) {
       const archEdgeCut = unit(h, 19) * 3
@@ -957,15 +956,22 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
     const d2 = dx * dx + dz * dz
     if (d2 >= cap * cap) continue
     const d = Math.sqrt(d2) - p.radius
-    if (d < best) best = d
+    if (d < best) {
+      if (d <= 0) return 1
+      best = d
+    }
   }
   const rivers = lava.rivers
   for (let i = 0; i < rivers.length; i++) {
     const r = rivers[i]
     const b = r.bounds
-    if (x < b.minX - FLOW_REACH || x > b.maxX + FLOW_REACH || z < b.minZ - FLOW_REACH || z > b.maxZ + FLOW_REACH) continue
+    const reach = best < FLOW_REACH ? best : FLOW_REACH
+    if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) continue
     const d = distanceToPolyline(r.points, false, x, z) - r.width / 2
-    if (d < best) best = d
+    if (d < best) {
+      if (d <= 0) return 1
+      best = d
+    }
   }
   const t = Math.max(0, Math.min(1, 1 - best / FLOW_REACH))
   return t * t
@@ -979,24 +985,27 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
 const INV_CLUMP = 1 / CLUMP
 
 export function clumpAt(g: Ground, x: number, z: number, period: number, seed: number): void {
-  const ix = Math.floor(x * INV_CLUMP), iz = Math.floor(z * INV_CLUMP)
+  const fx = x * INV_CLUMP, fz = z * INV_CLUMP
+  const ix = Math.floor(fx), iz = Math.floor(fz)
   let bestSq = Infinity, bh = 0, bx = 0, bz = 0
   for (let dz = -1; dz <= 1; dz++) {
+    const cz = iz + dz
     for (let dx = -1; dx <= 1; dx++) {
-      const h = phash2(ix + dx, iz + dz, seed, period)
-      const px = (ix + dx + 0.15 + 0.7 * unit(h, 0)) * CLUMP
-      const pz = (iz + dz + 0.15 + 0.7 * unit(h, 10)) * CLUMP
-      const ddx = x - px, ddz = z - pz
+      const cx = ix + dx
+      const h = phash2(cx, cz, seed, period)
+      const px = cx + 0.15 + 0.7 * unit(h, 0)
+      const pz = cz + 0.15 + 0.7 * unit(h, 10)
+      const ddx = fx - px, ddz = fz - pz
       const d2 = ddx * ddx + ddz * ddz
       if (d2 < bestSq) { bestSq = d2; bh = h; bx = px; bz = pz }
     }
   }
-  const best = Math.sqrt(bestSq)
-  g.clumpD = best
+  const bestNorm = Math.sqrt(bestSq)
+  g.clumpD = bestNorm * CLUMP
   g.clump = unit(bh, 20)
-  const inv = best > 1e-4 ? 1 / best : 0
-  g.outX = (x - bx) * inv
-  g.outZ = (z - bz) * inv
+  const inv = bestNorm > 1e-4 / CLUMP ? 1 / bestNorm : 0
+  g.outX = (fx - bx) * inv
+  g.outZ = (fz - bz) * inv
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1052,45 +1061,50 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
       const s = sin(param.x)
       const turned = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(sz)
       // Clump lean: the whole plant shears sideways with height.
-      const lean = vec3(param.z, 0, param.w).mul(local.y.mul(sz))
+      const up = local.y.mul(sz)
+      const lean = vec3(param.z, 0, param.w).mul(up)
       // Wind: a slow gust front crossing the world plus each plant's own flutter, bending the
-      // tips and leaving the roots still. Plumes (sway above 1) bob a little more.
-      const along = origin.x.mul(windDir.x).add(origin.z.mul(windDir.y))
-      const gust = sin(along.mul(0.08).sub(gustPhase)).mul(0.5).add(0.5)
-      const flutter = sin(time.mul(2.6).add(origin.x.mul(1.7)).add(origin.z.mul(2.3)))
-      const bend = tipness.mul(tipness).mul(sz).mul(gust.mul(0.16).mul(windAmp).add(flutter.mul(0.035)))
-      // Vehicles: pressed flat under them, shoved outward at their edge, and shivering in a
-      // hovercraft's wash. Decided once per plant from its foot, so a tuft moves as one.
-      // Uniform-guard each bender slot so unused vehicle slots skip length/div/smoothstep.
+      // tips and leaving the roots still. Skip wind trig on root vertices where tipness == 0.
+      const bend = float(0).toVar()
+      If(tipness.greaterThan(0.001), () => {
+        const along = origin.x.mul(windDir.x).add(origin.z.mul(windDir.y))
+        const gust = sin(along.mul(0.08).sub(gustPhase)).mul(0.5).add(0.5)
+        const flutter = sin(time.mul(2.6).add(origin.x.mul(1.7)).add(origin.z.mul(2.3)))
+        bend.assign(tipness.mul(tipness).mul(sz).mul(gust.mul(0.16).mul(windAmp).add(flutter.mul(0.035))))
+      })
+      // Vehicles & tyre tracks: skip all 12 benders and swish texture fetch on root vertices (up == 0),
+      // and pre-reject each bender by squared radius so >99% of vertices skip sqrt/smoothstep/div.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const press: any = float(0).toVar(), push: any = vec2(0, 0).toVar()
-      const foot = vec2(origin.x, origin.z)
-      for (const b of benders) {
-        If(b.w.greaterThan(0.001), () => {
-          const d = foot.sub(vec2(b.x, b.y))
-          const len = d.length()
-          const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w)
-          press.assign(press.max(w))
-          push.addAssign(d.div(len.max(0.05)).mul(w))
-        })
-      }
-      // Wheels and treads: the track map holds how bent the ground is here and which way it was
-      // pushed, which is away from the vehicle that pressed it (swish.ts).
-      // Skip swish texture fetch outside the map and skip lay-over trig on >95% of untouched tufts.
-      const edge = foot.sub(swishCentre).abs()
-      const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y))
       const lying = float(0).toVar()
       const laid = vec3(0, 0, 0).toVar()
-      const up = local.y.mul(sz)
-      If(inMap.greaterThan(0.001), () => {
-        const track = texture(swish.texture, foot.div(SWISH_N * SWISH_CELL)).level(float(0))
-        lying.assign(smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap))
-        If(lying.greaterThan(0.001), () => {
-          const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
-          const fall = swept.div(swept.length().max(0.0001))
-          const angle = lying.mul(swishBend).mul(LAY).min(1.54)
-          const sA = sin(angle)
-          laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
+      If(up.greaterThan(0.0001), () => {
+        const foot = vec2(origin.x, origin.z)
+        for (const b of benders) {
+          If(b.w.greaterThan(0.001), () => {
+            const d = foot.sub(vec2(b.x, b.y))
+            const d2 = d.dot(d)
+            If(d2.lessThan(b.z.mul(b.z)), () => {
+              const len = d2.sqrt()
+              const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w)
+              press.assign(press.max(w))
+              push.addAssign(d.div(len.max(0.05)).mul(w))
+            })
+          })
+        }
+        // Skip swish texture fetch outside the map and skip lay-over trig on >95% of untouched tufts.
+        const edge = foot.sub(swishCentre).abs()
+        const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y))
+        If(inMap.greaterThan(0.001), () => {
+          const track = texture(swish.texture, foot.div(SWISH_N * SWISH_CELL)).level(float(0))
+          lying.assign(smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap))
+          If(lying.greaterThan(0.001), () => {
+            const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
+            const fall = swept.div(swept.length().max(0.0001))
+            const angle = lying.mul(swishBend).mul(LAY).min(1.54)
+            const sA = sin(angle)
+            laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
+          })
         })
       })
       // The wash: pressed and shoved by the benders above, exactly as before.

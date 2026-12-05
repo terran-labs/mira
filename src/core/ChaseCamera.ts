@@ -112,12 +112,14 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
   result.y = Math.max(result.y, liquidHeight(terrain, result.x, result.z) + clearance)
   const distance = start.distanceTo(result)
   const steps = Math.min(160, Math.max(1, Math.ceil(distance / 0.25)))
+  const invSteps = 1 / steps
+  const dx = result.x - start.x, dy = result.y - start.y, dz = result.z - start.z
   // `from` skips the start of the arm: on a road cut into a hillside the ground beside the
   // car is above the arm's first metre, and that is the car's own ground, not an obstacle.
   for (let i = Math.max(1, Math.ceil(steps * from)); i <= steps; i++) {
-    const t = i / steps, x = THREE.MathUtils.lerp(start.x, result.x, t), z = THREE.MathUtils.lerp(start.z, result.z, t)
-    const y = THREE.MathUtils.lerp(start.y, result.y, t)
-    if (y < surfaceHeight(terrain, x, z, y) + clearance) { result.lerpVectors(start, result, Math.max(0, (i - 1) / steps)); break }
+    const t = i * invSteps, x = start.x + dx * t, y = start.y + dy * t, z = start.z + dz * t
+    const ground = terrain.viewHeightAt ? terrain.viewHeightAt(x, z, y) : terrain.heightAt(x, z)
+    if (y < ground + clearance || y < liquidHeight(terrain, x, z) + clearance) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); break }
   }
   // Essential after collision shortening, teleports and interpolation.
   result.y = Math.max(result.y, surfaceHeight(terrain, result.x, result.z, result.y) + clearance)

@@ -110,7 +110,7 @@ export class GameAudio implements System {
   private sensedAt = 0
   private terrain?: AudioTerrain
   private vehicleSource: () => readonly Vehicle[] = () => []
-  private readonly remote = new Map<Vehicle, {engine:Engine;panner:PannerNode}>()
+  private readonly remote = new Map<Vehicle, {engine:Engine;panner:PannerNode;px:number;py:number;pz:number}>()
   private readonly cueStops = new Set<() => void>()
   private readonly events = new Map<Vehicle,{wings:boolean;landed:boolean;liquid:'lava'|'water'|null;planingAt:number;under:boolean;deepest:number}>()
   /** Each vehicle's tyre strikes already heard, when each tyre last splashed, and when any did. */
@@ -846,7 +846,7 @@ export class GameAudio implements System {
         if(nearest.length>4)nearest.length=4
       }
       for(const [v,voice] of this.remote)if(!nearest.includes(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
-      for(const v of nearest)if(!this.remote.has(v)){const panner=this.context.createPanner();panner.panningModel='HRTF';panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise)})}
+      for(const v of nearest)if(!this.remote.has(v)){const panner=this.context.createPanner();panner.panningModel='HRTF';panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise),px:NaN,py:NaN,pz:NaN})}
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
       this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0
     }
@@ -854,7 +854,16 @@ export class GameAudio implements System {
     // Reading a removed Rapier body corrupts the physics world, so drop its voice first.
     for(const [v,voice] of this.remote)if(!alive(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
     const remoteMotion=this.remoteMotion??(this.remoteMotion={speed:0,throttle:0,airborne:false})
-    for(const [v,voice] of this.remote){const p=v.object.position;voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z;voice.engine.update(this.readVehicle(v,remoteMotion),this.enabled);if(runEvents)this.vehicleEvents(v)}
+    for(const [v,voice] of this.remote){
+      if(this.enabled){
+        const p=v.object.position
+        if(!(Math.abs(p.x-voice.px)<=1e-2&&Math.abs(p.y-voice.py)<=1e-2&&Math.abs(p.z-voice.pz)<=1e-2)){
+          voice.px=p.x;voice.py=p.y;voice.pz=p.z
+          voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z
+        }
+      }
+      voice.engine.update(this.readVehicle(v,remoteMotion),this.enabled);if(runEvents)this.vehicleEvents(v)
+    }
     const archDraft=this.enabled&&localAlive&&this.localVel?(this.terrain?.archDraftIntensity?.(this.local!.object.position,this.localVel)??0):0
     const worldExtras=this.worldExtras??(this.worldExtras={waterfall:0,archDraft:0})
     worldExtras.waterfall=this.waterfallNear;worldExtras.archDraft=archDraft
