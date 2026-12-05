@@ -24,6 +24,7 @@ export function glassOptics(localHalf: N, distance: N, gradient: N, screen: N, s
     const green = vec2(screen).toVar()
     const fresnel = f0.toVar()
     const environment = vec3(FLAT_ENV_R, FLAT_ENV_G, FLAT_ENV_B).toVar()
+    const invSize = vec2(1).div(size)
     // Flat central face (u == 0) has normal = (0,0,1): all 3 chromatic rays hit `screen` identically,
     // skipping 3x refract, 2 extra texture fetches, sqrt, normalize, and reflect on ~65-75% of button pixels.
     If(u.greaterThan(0.001), () => {
@@ -37,7 +38,7 @@ export function glassOptics(localHalf: N, distance: N, gradient: N, screen: N, s
       const incident = vec3(0, 0, -1)
       const exit = (index: N) => {
         const ray = refract(incident, normal, float(1).div(index))
-        return clamp(screen.add(ray.xy.mul(height).div(max(ray.z.negate(), 0.001)).div(size)), 0, 1)
+        return clamp(screen.add(ray.xy.mul(height).div(max(ray.z.negate(), 0.001)).mul(invSize)), 0, 1)
       }
       const halfSpread = material.w.mul(0.5)
       const gUv = exit(ior)
@@ -58,7 +59,7 @@ export function glassOptics(localHalf: N, distance: N, gradient: N, screen: N, s
     // the image folded through the bevel. Skip 2 scatter fetches when frost is 0.
     const frost = vec3(through).toVar()
     If(state.x.greaterThan(0.001), () => {
-      const scatter = vec2(0.16, -0.16).mul(state.x).div(size)
+      const scatter = vec2(0.16, -0.16).mul(state.x).mul(invSize)
       frost.assign(sample(clamp(green.add(scatter), 0, 1)).add(sample(clamp(green.sub(scatter), 0, 1))).mul(0.5))
     })
     const transmitted = mix(mix(through, frost, 0.065), tint.rgb, tint.a)
