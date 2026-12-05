@@ -636,39 +636,54 @@ export class Volcanics implements System {
     const dim = over > 1 ? 1 / (over * 1.15 - 0.15) : 1
     const crustDim = over > 1 ? 1 / (over * 2.8 - 1.8) : 1
     const mistDim = over > 1 ? 1 / (over * 1.8 - 0.8) : 1
-    this.lavaSea.update(dt, level, dim, crustDim)
+    const seaWaterActive = !this.seaIsLava && !seaFrozen()
+    const flowsWaterActive = !this.flowsAreLava
+    if (this.seaIsLava) this.lavaSea.update(dt, level, dim, crustDim)
     this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0, mistDim)
-    if (!this.sunLight || this.sunLight.parent !== this.scene) {
-      this.sunLight = null
-      for (const o of this.scene.children) {
-        if (o instanceof THREE.DirectionalLight) { this.sunLight = o; break }
+    if (seaWaterActive || flowsWaterActive) {
+      if (!this.sunLight || this.sunLight.parent !== this.scene) {
+        this.sunLight = null
+        for (const o of this.scene.children) {
+          if (o instanceof THREE.DirectionalLight) { this.sunLight = o; break }
+        }
+      }
+      if (this.sunLight) {
+        this.sunDirScratch.copy(this.sunLight.position)
+        if (this.sunDirScratch.lengthSq() > 1e-6) this.sunDirScratch.normalize()
+        else this.sunDirScratch.set(0, 1, 0)
+        this.sunColScratch.copy(this.sunLight.color).multiplyScalar(this.sunLight.intensity)
+      } else {
+        this.sunDirScratch.set(0.4, 0.5, 0.7).normalize()
+        this.sunColScratch.setRGB(1, 1, 1)
+      }
+      const env = this.scene.environment
+      if (seaWaterActive) {
+        this.newSea.setEnvironment(env)
+        this.newSea.setSun(this.sunDirScratch, this.sunColScratch)
+        this.newSea.update(level)
+      }
+      if (flowsWaterActive) {
+        this.newStill.setEnvironment(env)
+        this.newStill.setSun(this.sunDirScratch, this.sunColScratch)
+        this.newStill.update(0)
+        this.newRiver.setEnvironment(env)
+        this.newRiver.setSun(this.sunDirScratch, this.sunColScratch)
+        this.newRiver.update(0)
       }
     }
-    if (this.sunLight) {
-      this.sunDirScratch.copy(this.sunLight.position)
-      if (this.sunDirScratch.lengthSq() > 1e-6) this.sunDirScratch.normalize()
-      else this.sunDirScratch.set(0, 1, 0)
-      this.sunColScratch.copy(this.sunLight.color).multiplyScalar(this.sunLight.intensity)
-    } else {
-      this.sunDirScratch.set(0.4, 0.5, 0.7).normalize()
-      this.sunColScratch.setRGB(1, 1, 1)
-    }
-    for (const w of [this.newSea, this.newStill, this.newRiver]) {
-      w.setEnvironment(this.scene.environment)
-      w.setSun(this.sunDirScratch, this.sunColScratch)
-    }
-    this.newSea.update(level)
-    this.newStill.update(0)
-    this.newRiver.update(0)
     if (!this.cameraLed) this.syncDrawnSea(level)
-    this.lavaStill.update(dt, 0, dim, crustDim)
-    this.lavaRiver.update(dt, 0, dim, crustDim)
+    if (this.flowsAreLava) {
+      this.lavaStill.update(dt, 0, dim, crustDim)
+      this.lavaRiver.update(dt, 0, dim, crustDim)
+    }
     if (this.camera) { this.emitters.listener.x = this.camera.position.x; this.emitters.listener.y = this.camera.position.y; this.emitters.listener.z = this.camera.position.z }
     this.emitters.update(dt)
-    this.ambient.on = (this.seaIsLava || getLavaContacts().length > 0) && !this.sampler.data.settings.dry
+    const dry = !!this.sampler.data.settings.dry
+    const lavaSeaLive = this.seaIsLava && !dry
+    this.ambient.on = (this.seaIsLava || getLavaContacts().length > 0) && !dry
     const cam = this.camera?.position
-    if (cam) windDrift(cam.x, cam.y, cam.z, this.wind)
-    this.ambient.update(dt, level, dim, this.wind, liquidWaves(LAVA_BODY), this.seaIsLava && !this.sampler.data.settings.dry)
+    if (cam && (this.ambient.on || this.flowsAreLava)) windDrift(cam.x, cam.y, cam.z, this.wind)
+    this.ambient.update(dt, level, dim, this.wind, lavaSeaLive ? liquidWaves(LAVA_BODY) : null, lavaSeaLive)
     const nowSec = weatherTime()
     const gState = this.flowsAreLava ? sampleMagmaGeyser(this.sampler.data, nowSec) : null
     if (gState) {

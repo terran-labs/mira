@@ -498,7 +498,9 @@ export function createTerrainMaterial(): TerrainMaterial {
     const out = vec4(roadDistVtx.div(ROAD_FIELD_MAX_DIST).min(1), 1.0, 0.5, 0).toVar()
     const dCam = camDist.toVar()
     const pxz = vec2(p.x, p.z).toVar()
-    If(dCam.lessThan(88).and(roadTexActive.greaterThan(0.5)), () => {
+    // RoadField covers distances <= 14 m; vertex roadDist >= 22 m guarantees the fragment is off-road
+    // even across LOD1 diagonals, letting ~85% of near terrain skip the 1 MB RoadField texture fetch.
+    If(dCam.lessThan(88).and(roadTexActive.greaterThan(0.5)).and(roadDistVtx.lessThan(22)), () => {
       out.assign(texture(roadField.texture, pxz.div(ROAD_TEX_SPAN)).level(float(0)))
     })
     return out
@@ -521,7 +523,10 @@ export function createTerrainMaterial(): TerrainMaterial {
         const activeD2 = mix(float(1e9), d2, step(float(k + 0.5), uPadCount))
         best2.assign(min(best2, activeD2))
       }
-      out.assign(best2.sqrt())
+      // Pad aprons/shoulders fade out within ~36 m (best2 < 1600); skip sqrt on ~99% of terrain pixels.
+      If(best2.lessThan(1600), () => {
+        out.assign(best2.sqrt())
+      })
     })
     return out
   })()
@@ -550,7 +555,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     const r = float(0).toVar()
     const d = roadDist.toVar()
     const fade = rutPadFade.toVar()
-    If(d.lessThan(3.2).and(fade.greaterThan(0.01)), () => {
+    If(d.lessThan(3.2).and(fade.greaterThan(0.01)).and(track.greaterThan(0.001)), () => {
       const wobble = mx_noise_float(p.mul(0.21)).mul(0.11)
       r.assign(smoothstep(0.62, 0.12, d.sub(1.3).add(wobble).abs()).mul(fade))
     })
@@ -741,13 +746,6 @@ export function createTerrainMaterial(): TerrainMaterial {
       const mid10 = mid.toVar()
       const sandy = accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount)).mul(float(1).sub(paved)).toVar()
       const pavedLocal = paved.toVar()
-      const rutRelief = mix(guideChannel, rut, track).toVar()
-      const ribRelief = ribWave.toVar()
-      const jointRelief = slabJoint.toVar()
-      const seamRelief = padSeam.toVar()
-      const trackWeight = track.toVar()
-      const cleatWeight = roadProfile.w.toVar()
-      const compositeWeight = roadProfile.y.toVar()
       If(dist.lessThan(60).and(uDetail.greaterThan(0)), () => {
         // Guard high-frequency 3D Simplex noise octaves on their screen-footprint resolution weight
         // so pixels past ~12 m skip 23/m noise and past ~30 m skip 8.7/m noise.
@@ -762,12 +760,20 @@ export function createTerrainMaterial(): TerrainMaterial {
         If(sandy.greaterThan(0.001), () => {
           ripple.assign(sin(p.x.mul(9.2).add(p.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(p.mul(0.35)).mul(5))).mul(0.007).mul(sandy))
         })
-        // Subtle road track grooves, expansion seams, and cleat impressions in surface normal.
-        const roadMicro = ribRelief.sub(0.5).mul(0.032).mul(rutRelief).mul(mix(compositeWeight, cleatWeight, trackWeight)).mul(resolved(2.0))
-          .sub(rutRelief.mul(trackWeight).mul(0.09).mul(resolved(0.9)))
-          .sub(jointRelief.mul(0.045).mul(float(1).sub(trackWeight)).mul(resolved(1.2)))
-          .sub(seamRelief.mul(0.035).mul(float(1).sub(trackWeight)).mul(resolved(1.2)))
-          .mul(pavedLocal)
+        // Subtle road track grooves, expansion seams, and cleat impressions in surface normal;
+        // skipped on >90% of off-road terrain pixels.
+        const roadMicro = float(0).toVar()
+        If(pavedLocal.greaterThan(0.001), () => {
+          const rutRelief = mix(guideChannel, rut, track)
+          const trackWeight = track
+          roadMicro.assign(
+            ribWave.sub(0.5).mul(0.032).mul(rutRelief).mul(mix(roadProfile.y, roadProfile.w, trackWeight)).mul(resolved(2.0))
+              .sub(rutRelief.mul(trackWeight).mul(0.09).mul(resolved(0.9)))
+              .sub(slabJoint.mul(0.045).mul(float(1).sub(trackWeight)).mul(resolved(1.2)))
+              .sub(padSeam.mul(0.035).mul(float(1).sub(trackWeight)).mul(resolved(1.2)))
+              .mul(pavedLocal),
+          )
+        })
         height.addAssign(close.add(ripple.mul(resolved(2))).add(roadMicro).mul(smoothstep(60, 6, dist)).mul(uDetail))
       })
     }
