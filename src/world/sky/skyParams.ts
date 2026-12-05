@@ -62,6 +62,7 @@ export const sunAzimuth = defineParam({ id: 'sun.azimuth', label: 'Azimuth (°)'
 export const sunIntensity = defineParam({ id: 'sun.intensity', label: 'Sunlight', group: 'Sun', scope: w, default: 12, min: 0, max: 20, step: 0.05 })
 export const sunAmbient = defineParam({ id: 'sun.ambient', label: 'Sky ambient', group: 'Sun', scope: w, default: 0.6, min: 0, max: 4, step: 0.01 })
 export const sunMoonIntensity = defineParam({ id: 'sun.moonIntensity', label: 'Moonlight', group: 'Sun', scope: w, default: 0.6, min: 0, max: 3, step: 0.01 })
+export const sunStarlight = defineParam({ id: 'sun.starlight', label: 'Airless night fill', group: 'Sun', scope: w, default: 0.38, min: 0, max: 2, step: 0.01 })
 
 // Weather ------------------------------------------------------------------------------
 export const cloudCoverage = defineParam({ id: 'weather.cloudCoverage', label: 'Cloud coverage', group: 'Weather', scope: w, default: 0.15, min: 0, max: 1, step: 0.01 })

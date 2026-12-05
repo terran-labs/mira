@@ -44,6 +44,8 @@ Summit lakes need gently sloping shores a buggy can climb and shallow outlets th
 
 In the lobby-synced sky, show the satellites that orbit the player's world. From a moon, show its parent planet. Their apparent sizes follow their distance from the surface, the lit side faces the sun, and the atmosphere softens the limb near the horizon. A moonless world has only starlight after dark (owner, 4 December 2026, #284).
 
+On the airless Moon, stars stay crisp and steady above sunlit ground. At night, cool starlight reveals the crater slopes even with Alpine below the horizon. Alpine adds warmer planetshine when visible (owner playtest, 5 December 2026, #326).
+
 The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter of 4° to 6° on Alpine and a parent diameter of 14° to 18° on Moon. Moon has pale highlands and darker grey maria. Alpine has blue seas, green land, broken white cloud bands and a thin sunlit atmospheric rim. The dark hemisphere hides the stars. Judge scale in a frame that includes the horizon (owner review of #284, 4 December 2026).
 
 **The sky is the planet's own air (owner, 4 December 2026, #284; beta preview `sky.planetaryAtmo`).** "If I fly up in the air, I don't want to see a giant foggy zone below the center line of the screen with the planet down below me. I want to see the sun above, and I want to see gorgeous atmospheric rendering, including all the glows, Rayleigh scattering, etc., for the planetary surface. And potentially, if I fly high enough, I just want to see the backdrop of space and a little planet with a little glow around it below." With the preview on:
