@@ -89,26 +89,37 @@ let tileSize = 2048
  */
 export function configureLiquidWaves(size: number): void {
   tileSize = size
-  at.sea = at.lava = at.inland = Number.NaN
-  keys.sea = keys.lava = keys.inland = ''
+  caches.sea.t = caches.lava.t = caches.inland.t = Number.NaN
 }
+
+const usedM = new Int32Array(COUNT)
+const usedN = new Int32Array(COUNT)
 
 function addFanComponents(
   b: BodyWaves, out: LiquidWaveField, offset: number, heading: number, angles: readonly number[], scale: number, hashBias: number, t: number,
 ): void {
   const sum = RATIO.reduce((a, r) => a + r, 0)
   const g = worldGravity.value
-  const used = new Set<string>()
+  let usedLen = 0
   for (let i = 0; i < COUNT; i++) {
     const c = (out.components[offset + i] ??= { kx: 0, kz: 0, amplitude: 0, omega: 0, phase: 0 })
     const wanted = b.length * RATIO[i]
     const angle = heading + angles[i]
+    const ca = Math.cos(angle), sa = Math.sin(angle)
     // Snap the wave vector to the tile so the surface has no seam on a wrapping planet.
-    let m = Math.round((tileSize / wanted) * Math.cos(angle))
-    let n = Math.round((tileSize / wanted) * Math.sin(angle))
+    let m = Math.round((tileSize / wanted) * ca)
+    let n = Math.round((tileSize / wanted) * sa)
     if (m === 0 && n === 0) m = 1
-    while (used.has(`${m},${n}`)) Math.abs(Math.cos(angle)) > Math.abs(Math.sin(angle)) ? (m += Math.sign(m) || 1) : (n += Math.sign(n) || 1)
-    used.add(`${m},${n}`)
+    for (;;) {
+      let dup = false
+      for (let k = 0; k < usedLen; k++) if (usedM[k] === m && usedN[k] === n) { dup = true; break }
+      if (!dup) break
+      if (Math.abs(ca) > Math.abs(sa)) m += Math.sign(m) || 1
+      else n += Math.sign(n) || 1
+    }
+    usedM[usedLen] = m
+    usedN[usedLen] = n
+    usedLen++
     c.kx = (TAU * m) / tileSize
     c.kz = (TAU * n) / tileSize
     c.amplitude = (b.height / 2) * (RATIO[i] / sum) * scale
@@ -138,14 +149,17 @@ function bodyField(b: BodyWaves, out: LiquidWaveField, t: number): void {
   out.shoalLip = 0.3
 }
 
-const fields = { sea: newField(), lava: newField(), inland: newField() }
-const at = { sea: Number.NaN, lava: Number.NaN, inland: Number.NaN }
-const keys = { sea: '', lava: '', inland: '' }
-function newField(): LiquidWaveField { return { components: [], shoalDepth: 3.6, shoalFloor: 0.35, shoalLip: 0.3 } }
-
-function stateKey(): string {
-  return `${tileSize}|${weatherTime()}|${prevailingWindStrength()}|${windDirection.value}|${worldGravity.value}|${worldSeed.value | 0}|${waterWaveHeight.value}|${waterWaveLength.value}|${waterWaveTurn.value}`
+interface FieldCache {
+  t: number; k: number; tile: number; wt: number; windStr: number; windDir: number
+  grav: number; seed: number; wh: number; wl: number; wturn: number
 }
+const newCache = (): FieldCache => ({
+  t: Number.NaN, k: Number.NaN, tile: 0, wt: Number.NaN, windStr: Number.NaN, windDir: Number.NaN,
+  grav: Number.NaN, seed: 0, wh: Number.NaN, wl: Number.NaN, wturn: Number.NaN,
+})
+const fields = { sea: newField(), lava: newField(), inland: newField() }
+const caches = { sea: newCache(), lava: newCache(), inland: newCache() }
+function newField(): LiquidWaveField { return { components: [], shoalDepth: 3.6, shoalFloor: 0.35, shoalLip: 0.3 } }
 
 /**
  * The waves on a body now: components with their phases at `waterTime()`, amplitudes already
@@ -155,16 +169,23 @@ function stateKey(): string {
 export function liquidWaves(body: LiquidBody): LiquidWaveField {
   const which = fieldOf(body)
   if (!which) return EMPTY
-  const t = waterTime(), k = waveScale(), key = stateKey()
-  if (at[which] === t && scaled[which] === k && keys[which] === key) return fields[which]
+  const t = waterTime(), k = waveScale()
+  const wt = weatherTime(), windStr = prevailingWindStrength(), wDir = windDirection.value
+  const grav = worldGravity.value, seed = worldSeed.value | 0
+  const wh = waterWaveHeight.value, wl = waterWaveLength.value, wturn = waterWaveTurn.value
+  const cache = caches[which]
+  if (
+    cache.t === t && cache.k === k && cache.tile === tileSize && cache.wt === wt
+    && cache.windStr === windStr && cache.windDir === wDir && cache.grav === grav
+    && cache.seed === seed && cache.wh === wh && cache.wl === wl && cache.wturn === wturn
+  ) return fields[which]
   liquidWavesAt(body, t, fields[which])
-  at[which] = t
-  scaled[which] = k
-  keys[which] = key
+  cache.t = t; cache.k = k; cache.tile = tileSize; cache.wt = wt
+  cache.windStr = windStr; cache.windDir = wDir; cache.grav = grav
+  cache.seed = seed; cache.wh = wh; cache.wl = wl; cache.wturn = wturn
   for (const c of fields[which].components) c.amplitude *= k
   return fields[which]
 }
-const scaled = { sea: Number.NaN, lava: Number.NaN, inland: Number.NaN }
 const fieldOf = (body: LiquidBody) => (body.frozen || !seaWaves.enabled ? null : body.liquid === 'lava' ? 'lava' : body.kind === 'sea' ? 'sea' : 'inland')
 
 /**

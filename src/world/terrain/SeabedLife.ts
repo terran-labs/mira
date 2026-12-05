@@ -1620,7 +1620,8 @@ export class SeabedLife implements System {
 
   syncColliders(px: number, pz: number): void {
     const density = Math.max(0, Math.min(1, waterSeabedLife.value))
-    if (!this.world || (density === this.lastDensity && Math.hypot(px - this.anchorX, pz - this.anchorZ) < 12)) return
+    const dpx = px - this.anchorX, dpz = pz - this.anchorZ
+    if (!this.world || (density === this.lastDensity && dpx * dpx + dpz * dpz < 144)) return
     this.lastDensity = density
     this.anchorX = px
     this.anchorZ = pz

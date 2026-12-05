@@ -71,7 +71,15 @@ export function waveScale(): number {
 }
 
 class SeaWaves {
-  private key = ''
+  private keyValid = false
+  private keyTile = 0
+  private keySeed = 0
+  private keyWorldSeed = 0
+  private keyHeight = Number.NaN
+  private keyLength = Number.NaN
+  private keyTurn = Number.NaN
+  private keyGravity = Number.NaN
+  private keyWindDir = Number.NaN
   private readonly fans = new Map<number, WaveSet>()
   private readonly merged: WaveSet = { components: [], amplitude: 0, dominantLength: 60 }
   private mergedAt = Number.NaN
@@ -85,7 +93,7 @@ class SeaWaves {
   configure(tileSize: number, seed: number): void {
     this.tileSize = tileSize
     this.seed = seed
-    this.key = ''
+    this.keyValid = false
     this.mergedAt = Number.NaN
     this.mergedWind = Number.NaN
     this.phaseTime = Number.NaN
@@ -123,9 +131,26 @@ class SeaWaves {
    * into the amplitudes, as one list of SEA_COMPONENTS components.
    */
   get waves(): WaveSet {
-    const key = `${this.tileSize}|${this.seed}|${worldSeed.value | 0}|${waterWaveHeight.value}|${waterWaveLength.value}|${waterWaveTurn.value}|${worldGravity.value}|${windDirection.value}`
-    if (key !== this.key) {
-      this.key = key
+    const ws = worldSeed.value | 0
+    const wh = waterWaveHeight.value
+    const wl = waterWaveLength.value
+    const wt = waterWaveTurn.value
+    const g = worldGravity.value
+    const wd = windDirection.value
+    if (
+      !this.keyValid || this.tileSize !== this.keyTile || this.seed !== this.keySeed
+      || ws !== this.keyWorldSeed || wh !== this.keyHeight || wl !== this.keyLength
+      || wt !== this.keyTurn || g !== this.keyGravity || wd !== this.keyWindDir
+    ) {
+      this.keyValid = true
+      this.keyTile = this.tileSize
+      this.keySeed = this.seed
+      this.keyWorldSeed = ws
+      this.keyHeight = wh
+      this.keyLength = wl
+      this.keyTurn = wt
+      this.keyGravity = g
+      this.keyWindDir = wd
       this.fans.clear()
       this.mergedAt = Number.NaN
       this.mergedWind = Number.NaN

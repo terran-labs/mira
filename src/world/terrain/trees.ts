@@ -323,7 +323,8 @@ export class Trees implements System {
   }
 
   syncColliders(px: number, pz: number): void {
-    if (Math.hypot(px - this.lastX, pz - this.lastZ) < 12) return
+    const dpx = px - this.lastX, dpz = pz - this.lastZ
+    if (dpx * dpx + dpz * dpz < 144) return
     this.lastX = px
     this.lastZ = pz
     const { trees, size, seed } = this.sampler.data
@@ -371,7 +372,8 @@ export class Trees implements System {
         p.updateMatrix()
       }
       const dx = s.center.x + ox - c.x, dy = s.center.y - c.y, dz = s.center.z + oz - c.z
-      p.visible = Math.sqrt(dx * dx + dy * dy + dz * dz) - s.radius < this.drawDistance &&
+      const maxD = this.drawDistance + s.radius
+      p.visible = dx * dx + dy * dy + dz * dz < maxD * maxD &&
         !overHorizon(s.center.x + ox, s.center.z + oz, s.radius, s.center.y + s.radius)
     }
   }

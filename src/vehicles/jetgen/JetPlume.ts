@@ -246,10 +246,12 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const bandRate: N = bob.x.mul(float(1).add(bob.y.mul(h1.mul(2).sub(1))))
   const travel: N = drift.add(sin(time.mul(bandRate).add(h2).mul(Math.PI * 2)).mul(bob.z.mul(push.mul(.6).add(1)).min(.45)).mul(port))
   // Shock diamonds and maglev rings: clamp base before pow so WebGL 2 never hits pow(0, fractional).
+  // Derive ringHalo (pow(sharp * 0.25)) via two sqrts of bandRaw instead of a second transcendental pow().
   const bandMask: N = mix(smoothstep(.06, .2, along), float(1), port).mul(inner).mul(DIAMONDS.min(1))
   const bandBase: N = cos(along.mul(DIAMONDS).sub(travel).mul(Math.PI * 2)).mul(.5).add(.5)
-  const band: N = bandBase.max(1e-5).pow(sharp).mul(bandMask)
-  const ringHalo: N = bandBase.max(1e-5).pow(sharp.mul(.25)).mul(bandMask)
+  const bandRaw: N = bandBase.max(1e-5).pow(sharp).toVar()
+  const band: N = bandRaw.mul(bandMask)
+  const ringHalo: N = bandRaw.sqrt().sqrt().mul(bandMask)
   const stretch: N = attribute('stretch', 'vec3') as N
   // The cone is modelled at its designed length; each vertex carries the vector that stretches
   // it. `reach` is how far this vertex now lies from the cone's root, `full` the whole cone's.
@@ -279,7 +281,8 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const inside: N = clamp(reach.sub(lip), 0, exit.sub(lip).max(0)), past: N = beyond.max(0)
   const bend: N = vec3(tan(vector.y.mul(nacelleVector)), tan(vector.x.add(vector.z.mul(side)).mul(nacelleVector)), 0).mul(inside.add(past.mul(BEND))).mul(rear)
   material.positionNode = positionLocal.sub(radial).add(radial.mul(across)).add(stretch.mul(length.sub(1))).add(bend)
-  const fade: N = float(1).sub(along).pow(mix(float(1.2), look4.x, port))
+  const oneMinusAlong: N = float(1).sub(along).max(1e-5)
+  const fade: N = oneMinusAlong.pow(mix(float(1.2), look4.x, port))
   // Seen from the side the middle of the cone is brightest; seen from behind, up the cone, its
   // walls are edge on, so the diamonds carry it there as nested rings.
   const facing: N = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
@@ -298,7 +301,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const hot: N = mix(mix(vec3(core), vec3(shock), band), vec3(1), root)
   const coreLight: N = fade.mul(power).mul(facing.mul(.6).add(.25).mul(solid).add(band.mul(1.6)).add(root.mul(.8).mul(solid)))
   // Sheath: soft violet added light, with saturated daylight backing against bright snow.
-  const sheathLight: N = float(1).sub(along).pow(1.8).mul(facing.mul(facing)).mul(power).mul(look2.z).mul(sheath)
+  const sheathLight: N = oneMinusAlong.pow(1.8).mul(facing.mul(facing)).mul(power).mul(look2.z).mul(sheath)
   const sheathAlpha: N = clamp(sheathLight.mul(.55).mul(dayBoost), 0, .55)
   // under.w: thruster.opacity, how solid the body reads against its glow.
   const alpha: N = clamp(coreAlpha.add(sheathAlpha), 0, .95).mul(under.w)
@@ -315,7 +318,8 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
     If(s.greaterThan(0.001), () => {
       const angle = atan(mix(radial.y, radial.z, port), radial.x)
       const energy = clamp(strength.mul(brightness), 0, 2)
-      const rim = float(1).sub(facing).pow(1.5), wake = float(1).sub(along).pow(1.3)
+      const r1 = float(1).sub(facing).max(0)
+      const rim = r1.mul(r1.sqrt()), wake = oneMinusAlong.pow(1.3)
       const accelAlong = along.add(.03).pow(.52)
       const streak0 = sin(accelAlong.mul(44).sub(time.mul(26)).add(angle.mul(5))).mul(.5).add(.5)
       const streak2 = streak0.mul(streak0)
