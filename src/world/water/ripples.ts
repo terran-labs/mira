@@ -84,7 +84,7 @@ export class Ripples {
     strength*=waterRippleGain.value
     if(!(strength!==0))return
     const tile=this.tileSize.value
-    if(tile>0&&this.positioned){x+=Math.round((this.origin.value.x+this.extent.value/2-x)/tile)*tile;z+=Math.round((this.origin.value.y+this.extent.value/2-z)/tile)*tile}
+    if(tile>0&&this.positioned){const inv=this.invTileSize.value;x+=Math.round((this.origin.value.x+this.extent.value*0.5-x)*inv)*tile;z+=Math.round((this.origin.value.y+this.extent.value*0.5-z)*inv)*tile}
     this.queue.push(x,z,radius,strength,hullWake)
   }
   /**

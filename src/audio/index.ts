@@ -722,7 +722,7 @@ export class GameAudio implements System {
     out.repulsorBurst=v.object.userData?.repulsorBurst
     out.zorbed=v.zorbed
     out.kind=v.kind
-    out.speed=Math.hypot(velocity.x,velocity.y,velocity.z)
+    out.speed=Math.sqrt(velocity.x*velocity.x+velocity.y*velocity.y+velocity.z*velocity.z)
     out.throttle=v.kind==='jet'?(v.wingsOpen&&v.input.brakes?0:Math.max(0,v.input.z)):v.input.y
     out.airborne=v.wheelsGrounded===0
     out.wings=v.wingsOpen
@@ -733,8 +733,8 @@ export class GameAudio implements System {
     out.clearance=Math.max(0,p.y-ground)
     return out
   }
-  private vehicleEvents(v:Vehicle):void {
-    if (!alive(v)) return
+  private vehicleEvents(v:Vehicle,knownAlive = false):void {
+    if (!knownAlive && !alive(v)) return
     const now=this.context?.currentTime??0,planing=(v.liquidState?.skipping??0)>0
     const p=v.object.position
     // Check liquidKindAt first so dry ground skips liquidHeightAt wave evaluation and avoids a second kind query.
@@ -810,13 +810,14 @@ export class GameAudio implements System {
     if(this.scrapes.size)this.sweepScrapes(!this.enabled)
     if(this.local){
       const v = this.local
+      const localOk = alive(v)
       // Only local physics is authoritative. Remote interpolation can jump in velocity.
-      if (this.enabled && !v.zorbed && alive(v)) {
+      if (localOk && this.enabled && !v.zorbed) {
         if (v.landedThisStep) this.crashes.suppress(this.context.currentTime)
         const lost = this.crashes.step(v.body.translation(), v.body.linvel(), this.context.currentTime)
         if (lost && v.wheelsGrounded > 0) this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind)
       } else this.crashes.reset()
-      if (alive(v)) this.vehicleEvents(v)
+      if (localOk) this.vehicleEvents(v, true)
     }
     for (const [vehicle, voice] of this.remote) {
       if (!alive(vehicle)) {
@@ -826,7 +827,7 @@ export class GameAudio implements System {
         this.events.delete(vehicle)
         continue
       }
-      this.vehicleEvents(vehicle)
+      this.vehicleEvents(vehicle, true)
     }
   }
   update(): void {
@@ -836,7 +837,7 @@ export class GameAudio implements System {
     this.eventsTicked = false
     if (this.enabled !== this.mixedFor) this.syncMix()
     const localAlive = !!(this.local && alive(this.local))
-    if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true);if(runEvents)this.vehicleEvents(this.local!)}
+    if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true);if(runEvents)this.vehicleEvents(this.local!,true)}
     this.engine!.update(this.motion, this.enabled)
     this.camera.getWorldPosition(this.position); this.camera.getWorldQuaternion(this.rotation)
     this.forward.set(0, 0, -1).applyQuaternion(this.rotation); this.up.set(0, 1, 0).applyQuaternion(this.rotation)
@@ -870,7 +871,7 @@ export class GameAudio implements System {
           voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z
         }
       }
-      voice.engine.update(this.readVehicle(v,remoteMotion),this.enabled);if(runEvents)this.vehicleEvents(v)
+      voice.engine.update(this.readVehicle(v,remoteMotion),this.enabled);if(runEvents)this.vehicleEvents(v,true)
     }
     const archDraft=this.enabled&&localAlive&&this.localVel?(this.terrain?.archDraftIntensity?.(this.local!.object.position,this.localVel)??0):0
     const worldExtras=this.worldExtras??(this.worldExtras={waterfall:0,archDraft:0})

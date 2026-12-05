@@ -27,7 +27,7 @@ import { AbyssalFauna, type FaunaStimulus } from './AbyssalFauna'
 import { liquidDaylight } from './daylight'
 
 /** Heights (m) of a hovercraft's hull and of a jet above the liquid where they stop disturbing it. */
-const HOVER_REACH=6,JET_REACH=5
+const HOVER_REACH=6,JET_REACH=5,INV_HOVER_REACH=1/HOVER_REACH,INV_JET_REACH=1/JET_REACH
 /** Metres from the camera within which a vehicle can stir the deep-sea fauna, and how many may at once. */
 const FAUNA_STIR_REACH=140,FAUNA_STIRRERS=8
 /** Metres from the camera within which transparent vehicle parts are sorted against the water. */
@@ -39,7 +39,7 @@ const EMPTY_STIMULI:readonly FaunaStimulus[]=[]
  * a shape back from Rapier builds it anew, so it is never read per frame. Null for shapes with
  * no bounded extent here (a height field, a half space).
  */
-type LocalBox={c:{x:number;y:number;z:number};h:{x:number;y:number;z:number}}
+type LocalBox={c:{x:number;y:number;z:number};h:{x:number;y:number;z:number};rawH:{x:number;y:number;z:number}|null;sameAsRaw:boolean}
 const localBoxes=new WeakMap<object,LocalBox|null>()
 function localBox(c:{shape:unknown}):LocalBox|null{
   let box=localBoxes.get(c)
@@ -47,15 +47,17 @@ function localBox(c:{shape:unknown}):LocalBox|null{
   const s=c.shape as {type:number;radius?:number;halfHeight?:number;halfExtents?:{x:number;y:number;z:number};vertices?:Float32Array;borderRadius?:number}
   const r=s.borderRadius??0,at0={x:0,y:0,z:0}
   box=null
-  if(s.halfExtents)box={c:at0,h:{x:s.halfExtents.x+r,y:s.halfExtents.y+r,z:s.halfExtents.z+r}}
-  else if(s.vertices&&s.vertices.length>=3){
+  if(s.halfExtents){
+    const rawH={x:s.halfExtents.x,y:s.halfExtents.y,z:s.halfExtents.z}
+    box={c:at0,h:r>0?{x:rawH.x+r,y:rawH.y+r,z:rawH.z+r}:rawH,rawH,sameAsRaw:r<=0}
+  }else if(s.vertices&&s.vertices.length>=3){
     const v=s.vertices,lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity]
     for(let i=0;i<v.length;i++){const k=i%3;lo[k]=Math.min(lo[k],v[i]);hi[k]=Math.max(hi[k],v[i])}
-    box={c:{x:(lo[0]+hi[0])/2,y:(lo[1]+hi[1])/2,z:(lo[2]+hi[2])/2},h:{x:(hi[0]-lo[0])/2+r,y:(hi[1]-lo[1])/2+r,z:(hi[2]-lo[2])/2+r}}
+    box={c:{x:(lo[0]+hi[0])/2,y:(lo[1]+hi[1])/2,z:(lo[2]+hi[2])/2},h:{x:(hi[0]-lo[0])/2+r,y:(hi[1]-lo[1])/2+r,z:(hi[2]-lo[2])/2+r},rawH:null,sameAsRaw:false}
   }else if(s.radius!==undefined){
     // A ball, or a capsule, cylinder or cone along its local y.
     const hh=(s.halfHeight??0)+(s.type===2?s.radius:0)
-    box={c:at0,h:{x:s.radius+r,y:(s.halfHeight!==undefined?hh:s.radius)+r,z:s.radius+r}}
+    box={c:at0,h:{x:s.radius+r,y:(s.halfHeight!==undefined?hh:s.radius)+r,z:s.radius+r},rawH:null,sameAsRaw:false}
   }
   localBoxes.set(c,box)
   return box
@@ -169,22 +171,22 @@ export class WaterEffects implements System {
         for(let i=0;i<nCol;i++){
           const c=v.body.collider(i)
           if(c.isSensor()||(c.isEnabled&&!c.isEnabled()))continue
-          const h=c.halfExtents(),q=c.rotation(),t=c.translation()
-          if(h){
-            const half=verticalHalfExtent(h,q)
+          const box=localBox(c)
+          if(!box)continue
+          const q=c.rotation(),t=c.translation()
+          if(box.rawH){
+            const half=verticalHalfExtent(box.rawH,q)
             const lo=t.y-half,hi=t.y+half
             if(lo<bottom)bottom=lo
             if(hi>top)top=hi
             if(lo<realBottom)realBottom=lo
             if(hi>realTop)realTop=hi
+            if(box.sameAsRaw)continue
           }
-          const box=localBox(c)
-          if(box){
-            // The box centre's height after the collider's rotation, and its half height.
-            const cy=t.y+2*(q.x*q.y+q.w*q.z)*box.c.x+(1-2*(q.x*q.x+q.z*q.z))*box.c.y+2*(q.y*q.z-q.w*q.x)*box.c.z,half=verticalHalfExtent(box.h,q)
-            if(cy+half>realTop)realTop=cy+half
-            if(cy-half<realBottom)realBottom=cy-half
-          }
+          // The box centre's height after the collider's rotation, and its half height.
+          const cy=t.y+2*(q.x*q.y+q.w*q.z)*box.c.x+(1-2*(q.x*q.x+q.z*q.z))*box.c.y+2*(q.y*q.z-q.w*q.x)*box.c.z,half=verticalHalfExtent(box.h,q)
+          if(cy+half>realTop)realTop=cy+half
+          if(cy-half<realBottom)realBottom=cy-half
         }
         // How high the craft's own hull rides above the liquid, for a cushion or a downwash.
         const clearance=bottom-surface
@@ -214,7 +216,7 @@ export class WaterEffects implements System {
         // and only while the jet itself is clear of it.
         const hover=v.kind==='hovercraft'&&!v.zorbed,jet=v.kind==='jet'&&!v.zorbed
         this.shape.air=hover?'cushion':jet?'downwash':null
-        this.shape.near=(hover?1-clearance/HOVER_REACH:jet?1-clearance/JET_REACH:0)*presence
+        this.shape.near=(hover?1-clearance*INV_HOVER_REACH:jet?1-clearance*INV_JET_REACH:0)*presence
         this.shape.beam=hover?1.6:1.2 + (v.object.userData?.repulsorLoad ?? 0) * .5
         this.shape.mass=v.body.mass()
         const fraction=submergedFraction(bottom,top,surface)*presence

@@ -293,6 +293,8 @@ export class AbyssalField {
   private stimWy = new Float32Array(0)
   private stimWz = new Float32Array(0)
   private stimW2 = new Float32Array(0)
+  private stimInvW2 = new Float32Array(0)
+  private stimWakeGain = new Float32Array(0)
   private stimFx = new Float32Array(0)
   private stimFy = new Float32Array(0)
   private stimFz = new Float32Array(0)
@@ -300,6 +302,7 @@ export class AbyssalField {
   private size = 0
   private perSide = 1
   private cell = CELL
+  private invCell = 1 / CELL
 
   constructor(private readonly water: FaunaWater, size: number, private look = 0) {
     this.weights = hueWeights(look)
@@ -316,6 +319,7 @@ export class AbyssalField {
     this.size = size
     this.perSide = Math.max(1, Math.round(size / CELL))
     this.cell = size / this.perSide
+    this.invCell = 1 / this.cell
     this.clear()
   }
 
@@ -359,6 +363,8 @@ export class AbyssalField {
       this.stimWy = new Float32Array(cap)
       this.stimWz = new Float32Array(cap)
       this.stimW2 = new Float32Array(cap)
+      this.stimInvW2 = new Float32Array(cap)
+      this.stimWakeGain = new Float32Array(cap)
       this.stimFx = new Float32Array(cap)
       this.stimFy = new Float32Array(cap)
       this.stimFz = new Float32Array(cap)
@@ -368,9 +374,12 @@ export class AbyssalField {
       const spSq = s.vx * s.vx + s.vy * s.vy + s.vz * s.vz
       const sp = spSq > 0 ? Math.sqrt(spSq) : 0
       this.stimSpeed[k] = sp
+      this.stimWakeGain[k] = Math.min(1, sp * 0.125)
       const wx = -s.vx * WAKE_SECONDS, wy = -s.vy * WAKE_SECONDS, wz = -s.vz * WAKE_SECONDS
       this.stimWx[k] = wx; this.stimWy[k] = wy; this.stimWz[k] = wz
-      this.stimW2[k] = wx * wx + wy * wy + wz * wz
+      const w2 = wx * wx + wy * wy + wz * wz
+      this.stimW2[k] = w2
+      this.stimInvW2[k] = w2 > 1e-6 ? 1 / w2 : 0
       this.stimFx[k] = s.x + s.vx * 0.35; this.stimFy[k] = s.y + s.vy * 0.35; this.stimFz[k] = s.z + s.vz * 0.35
       this.stimBaseReach[k] = Math.max(
         s.beam > 0 ? BEAM_REACH : 0,
@@ -379,13 +388,16 @@ export class AbyssalField {
         s.flash ? FLASH_REACH : 0,
       )
     }
-    const i0 = Math.floor((eye.x - FAUNA_REACH + half) / cell), i1 = Math.floor((eye.x + FAUNA_REACH + half) / cell)
-    const j0 = Math.floor((eye.z - FAUNA_REACH + half) / cell), j1 = Math.floor((eye.z + FAUNA_REACH + half) / cell)
+    const invCell = this.invCell
+    const i0 = Math.floor((eye.x - FAUNA_REACH + half) * invCell), i1 = Math.floor((eye.x + FAUNA_REACH + half) * invCell)
+    const j0 = Math.floor((eye.z - FAUNA_REACH + half) * invCell), j1 = Math.floor((eye.z + FAUNA_REACH + half) * invCell)
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const ci = mod(i, perSide), cj = mod(j, perSide), c = this.cellAt(ci, cj)
       // The image of this cell the eye is in: whole tiles away from its canonical place.
       const sx = (i - ci) * cell, sz = (j - cj) * cell
-      for (const it of c.jellies) {
+      const jellies = c.jellies
+      for (let ji = 0; ji < jellies.length; ji++) {
+        const it = jellies[ji]
         if (it.rank >= share || this.jellyCount >= JELLY_CAPACITY) continue
         const jdx = it.x + sx - eye.x, jdy = it.y - eye.y, jdz = it.z + sz - eye.z
         const jReach = FAUNA_REACH + 5.0 + it.sway
@@ -402,7 +414,9 @@ export class AbyssalField {
         this.jellyPose[o] = 0; this.jellyPose[o + 1] = 0; this.jellyPose[o + 2] = it.phase; this.jellyPose[o + 3] = it.flare
         this.jellyTint[o] = h[0]; this.jellyTint[o + 1] = h[1]; this.jellyTint[o + 2] = h[2]; this.jellyTint[o + 3] = fade
       }
-      for (const it of c.mantas) {
+      const mantas = c.mantas
+      for (let mi = 0; mi < mantas.length; mi++) {
+        const it = mantas[mi]
         if (it.rank >= share || this.mantaCount >= MANTA_CAPACITY) continue
         if (Math.abs(it.y - eye.y) >= FAUNA_REACH + it.heave) { it.flare = 0; continue }
         const mdx = it.cx + sx - eye.x, mdz = it.cz + sz - eye.z
@@ -435,7 +449,7 @@ export class AbyssalField {
     const d2 = dx * dx + dy * dy + dz * dz
     if (d2 >= FAUNA_REACH * FAUNA_REACH) return 0
     if (d2 <= FAUNA_FADE * FAUNA_FADE) return 1
-    return (FAUNA_REACH - Math.sqrt(d2)) / (FAUNA_REACH - FAUNA_FADE)
+    return (FAUNA_REACH - Math.sqrt(d2)) * (1 / (FAUNA_REACH - FAUNA_FADE))
   }
 
   /**
@@ -449,7 +463,7 @@ export class AbyssalField {
     const cy = y - drop
     let flare = 0, tx = 0, ty = 0, tz = 0
     const sSpeed = this.stimSpeed, sBase = this.stimBaseReach
-    const sWx = this.stimWx, sWy = this.stimWy, sWz = this.stimWz, sW2 = this.stimW2
+    const sWx = this.stimWx, sWy = this.stimWy, sWz = this.stimWz, sInvW2 = this.stimInvW2, sWakeGain = this.stimWakeGain
     const sFx = this.stimFx, sFy = this.stimFy, sFz = this.stimFz
     for (let i = 0; i < stimuli.length; i++) {
       const s = stimuli[i]
@@ -461,12 +475,12 @@ export class AbyssalField {
       const speed = sSpeed[i]
       let wake = 0
       if (speed > 0) {
-        const w2 = sW2[i]
+        const invW2 = sInvW2[i]
         const wx = sWx[i], wy = sWy[i], wz = sWz[i]
-        const along = w2 > 1e-6 ? Math.max(0, Math.min(1, (dx * wx + dy * wy + dz * wz) / w2)) : 0
+        const along = invW2 > 0 ? Math.max(0, Math.min(1, (dx * wx + dy * wy + dz * wz) * invW2)) : 0
         const wdx = dx - wx * along, wdy = dy - wy * along, wdz = dz - wz * along
         const wd2 = wdx * wdx + wdy * wdy + wdz * wdz
-        if (wd2 < WAKE_REACH * WAKE_REACH) wake = Math.min(1, speed / 8) * (1 - Math.sqrt(wd2) / WAKE_REACH)
+        if (wd2 < WAKE_REACH * WAKE_REACH) wake = sWakeGain[i] * (1 - Math.sqrt(wd2) * (1 / WAKE_REACH))
       }
       let beam = 0
       if (s.beam > 0 && d > 1e-3 && d < BEAM_REACH) {
@@ -778,12 +792,21 @@ export class AbyssalFauna {
     // manta at its own tempo.
     {
       const m = material(), span = part.x, chord = part.y, isTail = part.z, inside = part.w, beat = time.mul(own1.mul(0.5).add(1.45)).add(phase)
-      const flap = sin(beat.sub(span.mul(1.9)).add(chord.mul(0.6))).mul(span.mul(span)).mul(0.42).add(span.mul(0.05))
-      const whip = sin(beat.mul(0.6).sub(chord.mul(2.5))).mul(chord).mul(0.12).mul(isTail)
-      // The body counters the wings: it sinks as they rise.
-      const lx = positionLocal.x.add(whip).mul(at.w)
-      const ly = positionLocal.y.add(flap.mul(float(1).sub(isTail))).add(sin(beat.add(1.2)).mul(0.04)).mul(at.w)
-      const lz = positionLocal.z.mul(at.w)
+      // Branch wing vs tail vertex deformation so wing vertices (~90%) skip tail whip sin()
+      // and tail vertices skip wing flap sin().
+      const mantaLocal = Fn(() => {
+        const lx = positionLocal.x.toVar()
+        const ly = positionLocal.y.add(sin(beat.add(1.2)).mul(0.04)).toVar()
+        If(isTail.lessThan(0.5), () => {
+          const flap = sin(beat.sub(span.mul(1.9)).add(chord.mul(0.6))).mul(span.mul(span)).mul(0.42).add(span.mul(0.05))
+          ly.addAssign(flap)
+        }).Else(() => {
+          const whip = sin(beat.mul(0.6).sub(chord.mul(2.5))).mul(chord).mul(0.12)
+          lx.addAssign(whip)
+        })
+        return vec3(lx.mul(at.w), ly.mul(at.w), positionLocal.z.mul(at.w))
+      })()
+      const lx = mantaLocal.x, ly = mantaLocal.y, lz = mantaLocal.z
       // Bank about the spine, then turn to the heading.
       const cb = cos(pose.y), sb = sin(pose.y), ch = cos(pose.x), sh = sin(pose.x)
       const bx = lx.mul(cb).sub(ly.mul(sb)), by = lx.mul(sb).add(ly.mul(cb))
@@ -793,7 +816,6 @@ export class AbyssalFauna {
       const skin = vec3(0.03, 0.055, 0.1).mul(float(1).sub(belly)).add(vec3(0.12, 0.17, 0.2).mul(belly)).mul(float(1).sub(span.mul(0.35))).mul(lit)
       // Light along the outline and down five fin rays, pulsing from the spine to the tips.
       const edge = float(1).sub(smoothstep(float(0), float(0.16), inside)).mul(float(1).sub(isTail.mul(0.65)))
-      const ray = float(1).sub(smoothstep(float(0.02), float(0.09), chord.mul(5).fract().sub(0.5).abs())).mul(smoothstep(float(0.1), float(0.35), span)).mul(float(1).sub(isTail))
       // The pulses keep the manta's own tempo, and swell and sink on a slow period that is its
       // own too (30 to 50 seconds): half strength between swells, full at the top of one or woken.
       const tide = sin(time.mul(own2.mul(0.08).add(0.13)).add(pose.z.mul(19))).mul(0.5).add(0.5)
@@ -806,11 +828,17 @@ export class AbyssalFauna {
         glow.mul(night.mul(0.9).add(0.1)).mul(0.55),
       ).toVarying('vMantaWave')
       const pulse = sin(span.add(chord.mul(isTail)).mul(6).add(vMantaWave.z)).mul(0.5).add(0.5), run = pulse.mul(pulse).mul(vMantaWave.y)
-      // And a faint wash over the whole wing, so its shape reads in the dark between pulses.
-      // A flare lights the edges and rays, not the wash: a lit wing is drawn, not filled.
-      const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035)).mul(float(1).sub(isTail))
       const vMantaCS = vec2(close, seen).toVarying('vMantaCS')
-      const shine = hue.mul(edge.mul(run.mul(0.45).add(0.22))).add(vMantaHue2.mul(ray.mul(run.mul(0.4).add(0.06)))).mul(vMantaWave.x).add(wash.mul(vMantaWave.w))
+      // Guard wing fin-ray and wash shading behind isTail < 0.5 so tail pixels skip fract/smoothsteps.
+      const shine = Fn(() => {
+        const out = hue.mul(edge.mul(run.mul(0.45).add(0.22))).mul(vMantaWave.x).toVar()
+        If(isTail.lessThan(0.5), () => {
+          const ray = float(1).sub(smoothstep(float(0.02), float(0.09), chord.mul(5).fract().sub(0.5).abs())).mul(smoothstep(float(0.1), float(0.35), span))
+          const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035))
+          out.addAssign(vMantaHue2.mul(ray.mul(run.mul(0.4).add(0.06))).mul(vMantaWave.x).add(wash.mul(vMantaWave.w)))
+        })
+        return out
+      })()
       m.colorNode = skin.mul(wet).add(shine.min(1.1)).mul(vMantaCS.x)
       m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(vMantaCS.y)
       applyCurve(m)
