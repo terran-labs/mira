@@ -465,7 +465,7 @@ export class JetPlume implements ThrusterOutletSource {
       thrusterPorts: this.ports, thrusterPortFade: this.portFade, thrusterBob: this.bob, thrusterPush: this.push,
       thrusterWidth: this.widths, thrusterSubRear: this.subRear, thrusterSubPort: this.subPort, thrusterUnder: this.under,
     })
-    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2, 24)
     this.setLook()
   }
 

@@ -1257,7 +1257,7 @@ export class ZorbShield implements ShieldData {
     this.mesh.userData.zorbShield = this
     this.beyond = new THREE.Mesh(this.materials.geometry, this.materials.fullBeyond)
     this.beyond.userData.zorbShield = this
-    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2, 8)
     this.morph = new THREE.Mesh(this.materials.geometry, this.materials.morph)
     this.morph.name = 'zorb-morph'
     this.morph.castShadow = false
@@ -1267,7 +1267,7 @@ export class ZorbShield implements ShieldData {
     this.morph.userData.zorbShield = this
     this.morphBeyond = new THREE.Mesh(this.materials.geometry, this.materials.morphBeyond)
     this.morphBeyond.userData.zorbShield = this
-    this.detachMorphHalf = attachWaterHalf(this.morph, this.morphBeyond, 2)
+    this.detachMorphHalf = attachWaterHalf(this.morph, this.morphBeyond, 2, 8)
     this.mesh.add(this.morph)
     scene.add(this.mesh)
   }

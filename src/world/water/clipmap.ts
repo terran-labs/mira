@@ -164,8 +164,17 @@ export class Clipmap {
     for (const mesh of this.meshes) if (mesh.material !== m) mesh.material = m
   }
 
-  /** Centre every level on (x, z) at height `y`. Returns the outermost level's centre. */
-  update(x: number, z: number, y: number): { x: number; z: number; half: number } {
+  /**
+   * Centre every level on (x, z) at height `y`. Returns the outermost level's centre.
+   * When `minGround` is supplied, inner rings strictly buried beneath opaque land (`minGround > y + 8`)
+   * are hidden to skip underground wave vertex work while keeping the outer ring visible.
+   */
+  update(
+    x: number,
+    z: number,
+    y: number,
+    minGround?: (cx: number, cz: number, halfExtent: number) => number,
+  ): { x: number; z: number; half: number } {
     const { base, levels, cells } = this.layout
     let fx = 0
     let fz = 0
@@ -181,6 +190,11 @@ export class Clipmap {
         const oz = Math.round((fz - cz) / cell)
         const geometry = this.geometries[l][(ox + 1) * 3 + (oz + 1)]
         if (mesh.geometry !== geometry) mesh.geometry = geometry
+      }
+      if (minGround && l < levels - 1) {
+        mesh.visible = minGround(cx, cz, (cells / 2) * cell) <= y + 8
+      } else {
+        mesh.visible = true
       }
       fx = cx
       fz = cz

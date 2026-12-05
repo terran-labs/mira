@@ -267,6 +267,34 @@ export class Volcanics implements System {
   private sunLight: THREE.DirectionalLight | null = null
   private readonly sunDirScratch = new THREE.Vector3()
   private readonly sunColScratch = new THREE.Color()
+  /** Coarse 64x64 cell-minimum height table for skipping inner sea clipmap rings buried under land. */
+  private minGroundGrid: Float32Array | null = null
+  private readonly minGroundCells = 64
+  private readonly minGroundInSquare = (cx: number, cz: number, halfExtent: number): number => {
+    const grid = this.minGroundGrid
+    if (!grid) return -Infinity
+    const size = this.sampler.data.size
+    if (halfExtent >= size * 0.45) return -Infinity
+    const n = this.minGroundCells
+    const half = size * 0.5
+    const scale = n / size
+    const x0 = Math.floor((cx - halfExtent + half) * scale)
+    const x1 = Math.floor((cx + halfExtent + half) * scale)
+    const z0 = Math.floor((cz - halfExtent + half) * scale)
+    const z1 = Math.floor((cz + halfExtent + half) * scale)
+    if (x1 - x0 >= n - 1 || z1 - z0 >= n - 1) return -Infinity
+    let minH = Infinity
+    for (let gz = z0; gz <= z1; gz++) {
+      const wz = ((gz % n) + n) % n
+      const row = wz * n
+      for (let gx = x0; gx <= x1; gx++) {
+        const wx = ((gx % n) + n) % n
+        const h = grid[row + wx]
+        if (h < minH) minH = h
+      }
+    }
+    return minH
+  }
 
   /**
    * `exposure` reports the camera exposure in use (it rises at night) and `dayExposure` the
@@ -314,6 +342,31 @@ export class Volcanics implements System {
     this.bed?.texture.dispose()
     this.builtSea = seaLevel()
     this.bed = buildBedTexture(data, this.builtSea)
+    // Build conservative 64x64 cell-minimum height grid so clipmap rings wholly buried under land skip draws.
+    const nCells = this.minGroundCells
+    const grid = this.minGroundGrid ?? (this.minGroundGrid = new Float32Array(nCells * nCells))
+    grid.fill(Infinity)
+    const res = data.resolution
+    const spans = Math.max(1, res - 1)
+    const heights = data.heights
+    for (let gz = 0; gz < nCells; gz++) {
+      const iz0 = Math.floor((gz / nCells) * spans)
+      const iz1 = Math.min(res - 1, Math.ceil(((gz + 1) / nCells) * spans))
+      const row = gz * nCells
+      for (let gx = 0; gx < nCells; gx++) {
+        const ix0 = Math.floor((gx / nCells) * spans)
+        const ix1 = Math.min(res - 1, Math.ceil(((gx + 1) / nCells) * spans))
+        let minH = Infinity
+        for (let iz = iz0; iz <= iz1; iz++) {
+          const base = iz * res
+          for (let ix = ix0; ix <= ix1; ix++) {
+            const h = heights[base + ix]
+            if (h < minH) minH = h
+          }
+        }
+        grid[row + gx] = minH
+      }
+    }
     for (const w of [this.newSea, this.newStill, this.newRiver]) { w.setColours(palette.seaShallow, palette.seaDeep); w.setBed(this.bed) }
     this.ambient.setBed(this.bed)
     // Every surface shows the shared field for its body (liquidWaves.ts): what floats and what is
@@ -412,7 +465,7 @@ export class Volcanics implements System {
     const camX = cam?.x ?? 0
     const camZ = cam?.z ?? 0
     if (this.clip) {
-      const outer = this.clip.update(camX, camZ, seaLevel())
+      const outer = this.clip.update(camX, camZ, seaLevel(), this.minGroundInSquare)
       this.apron!.position.set(outer.x, seaLevel(), outer.z)
     }
     for (const m of this.meshes) shiftTo(m.mesh, near(m.x, camX), near(m.z, camZ), m.worldUv)
