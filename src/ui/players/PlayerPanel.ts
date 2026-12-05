@@ -1,3 +1,4 @@
+import { formatInt } from '../formatNumber'
 /**
  * The player panel (the owner, 25 November 2026): click any player or bot in the Players &
  * session card and a panel opens to the left of the sidebar, level with that row. A person's
@@ -401,7 +402,7 @@ export class PlayerPanel {
     // The set's reset (resetControl.ts): present at none (disabled) so nothing jumps; asks once.
     this.resetAll = resetAllButton({
       label: () => 'Reset to its nature',
-      confirm: n => `Confirm: reset ${n === 1 ? '1 trait' : `${n} traits`}`,
+      confirm: n => `Confirm: reset ${n === 1 ? '1 trait' : `${formatInt(n)} traits`}`,
       run: () => this.actions.resetBotTraits(p.id, this.actions.botTraits(p.id)?.overridden ?? []),
       tip: "Returns every trait you changed to this bot's own nature.",
       className: 'pp-reset-all',

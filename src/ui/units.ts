@@ -1,3 +1,4 @@
+import { formatInt, formatDecimal } from './formatNumber'
 /**
  * Units for every speed, height and distance the game shows a player: metric (km/h, metres,
  * kilometres) or imperial (mph, feet, miles). One personal setting drives them all, so the
@@ -61,7 +62,7 @@ export const heightUnit = (system?: number) => imperial(system) ? 'ft' : 'm'
 /** A whole number as a player reads it: a real minus sign, and never "-0". */
 export function wholeNumber(value: number): string {
   const n = Math.round(Number.isFinite(value) ? value : 0)
-  return n < 0 ? `−${-n}` : String(n === 0 ? 0 : n)
+  return n < 0 ? `−${formatInt(-n)}` : formatInt(n)
 }
 
 /** A distance to something, from metres: "350 m" or "1.2 km", "900 ft" or "0.4 mi". */
@@ -69,9 +70,9 @@ export function distanceText(metres: number, system?: number): string {
   const d = Math.max(0, Number.isFinite(metres) ? metres : 0)
   if (imperial(system)) {
     const feet = d * FEET_PER_METRE
-    return feet < 1000 ? `${Math.round(feet)} ft` : `${(d / METRES_PER_MILE).toFixed(1)} mi`
+    return feet < 1000 ? `${formatInt(feet)} ft` : `${formatDecimal(d / METRES_PER_MILE, 1)} mi`
   }
-  return d < 1000 ? `${Math.round(d)} m` : `${(d / 1000).toFixed(1)} km`
+  return d < 1000 ? `${formatInt(d)} m` : `${formatDecimal(d / 1000, 1)} km`
 }
 
 const KEY = 'mira.units'

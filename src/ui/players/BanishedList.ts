@@ -1,3 +1,4 @@
+import { formatInt } from '../formatNumber'
 /**
  * Banished (N): the room's active banishes, for whoever may moderate, at the foot of the
  * Players card above Invite and Welcome. Folded by default and absent when there are none, so
@@ -19,9 +20,9 @@ export function timeLeft(until: number | null, now = Date.now()): string {
   const seconds = Math.max(0, Math.round((until - now) / 1000))
   if (seconds < 60) return seconds > 5 ? '1 min left' : 'Ending'
   const minutes = Math.ceil(seconds / 60)
-  if (minutes < 60) return `${minutes} min left`
+  if (minutes < 60) return `${formatInt(minutes)} min left`
   const hours = Math.ceil(minutes / 60)
-  return `${hours} h left`
+  return `${formatInt(hours)} h left`
 }
 
 export class BanishedList {
@@ -43,7 +44,7 @@ export class BanishedList {
   set(list: readonly Banish[], lift: ((id: string) => void) | null): void {
     this.items = lift ? list : []
     this.host.hidden = !this.items.length
-    this.summary.textContent = `Banished (${this.items.length})`
+    this.summary.textContent = `Banished (${formatInt(this.items.length)})`
     this.list.replaceChildren(...this.items.map(banish => {
       const li = document.createElement('li')
       const name = Object.assign(document.createElement('span'), { className: 'banished-name', textContent: banish.name })

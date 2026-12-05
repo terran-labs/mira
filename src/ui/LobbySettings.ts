@@ -1,3 +1,4 @@
+import { formatInt } from './formatNumber'
 /**
  * The lobby's settings: Settings above Welcome in the lower right of the galaxy (the owner, 20
  * November 2026), the running version in the lower left (it opens Updates), and a right-hand settings card that Settings opens. The card is the in-game sidebar's own
@@ -78,7 +79,7 @@ export function cycleFocus<T>(focusable: readonly T[], current: T | null, back: 
 /** A volume: an audio setting from 0 to 1, shown as a percentage like the card's summary. */
 export const isVolume = (def: PropertyDef) => def.group === 'Audio' && def.min === 0 && def.max === 1
 
-const percent = (id: string) => `${Math.round(Number(params.get(id)?.value ?? 0) * 100)}%`
+const percent = (id: string) => `${formatInt(Number(params.get(id)?.value ?? 0) * 100)}%`
 
 /** A gear outline drawn as one path: `teeth` square teeth around a ring, and a hub circle. */
 export function gearPath(teeth = 8, outer = 10.5, inner = 8, hub = 3.4): string {

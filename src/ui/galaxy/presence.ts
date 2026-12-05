@@ -1,3 +1,4 @@
+import { formatInt } from '../formatNumber'
 import type { PresenceSnapshot } from '../../../shared/presence'
 import { lobbyTwinsEnabled } from '../../core/twinPreview'
 export type { PresenceSnapshot } from '../../../shared/presence'
@@ -42,7 +43,7 @@ export function populations(snapshot: PresenceSnapshot | null, recipes: readonly
  * count of people shown beside a planet; zero is for the caller (the caption shows nothing).
  */
 export function activePlayersLabel(active: number): string {
-  return active === 1 ? '1 active player' : `${active} active players`
+  return active === 1 ? '1 active player' : `${formatInt(active)} active players`
 }
 
 /**

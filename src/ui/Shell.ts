@@ -1,3 +1,4 @@
+import { formatInt } from './formatNumber'
 import { readGamepads } from '../../shared/gamepad'
 import { FpsMeter } from './FpsMeter'
 import { setLiveText } from './liveText'
@@ -602,7 +603,7 @@ export class Shell implements System {
     this.syncSessionBots()
     this.sessionCard = this.inspector.addCard('players', 'Players', players, () => {
       const people = this.playerCount, bots = this.sessionBotCount
-      return people || bots ? `${people} ${people === 1 ? 'player' : 'players'}, ${bots} ${bots === 1 ? 'bot' : 'bots'}` : ''
+      return people || bots ? `${formatInt(people)} ${people === 1 ? 'player' : 'players'}, ${formatInt(bots)} ${bots === 1 ? 'bot' : 'bots'}` : ''
     }, { after: 'game', owns: () => [botCount.def.id, botsKeepCount.def.id, botsSpawnNearPlayer.def.id, diagnostics.def.id] })
     // Performance follows World; its controls remain part of the searchable card stack.
     if (game.quality) {
@@ -812,8 +813,8 @@ export class Shell implements System {
     const toggle = this.element.querySelector<HTMLButtonElement>('.inspector-toggle')!
     const panelLabel = toggle.querySelector<HTMLElement>('.nav-label')!
     const showUnread = (count: number) => {
-      panelLabel.textContent = count ? `Panels · ${count > 99 ? '99+' : count}` : 'Panels'
-      toggle.setAttribute('aria-label', count ? `Open the panels, ${count} unread chat messages` : 'Open the panels')
+      panelLabel.textContent = count ? `Panels · ${count > 99 ? '99+' : formatInt(count)}` : 'Panels'
+      toggle.setAttribute('aria-label', count ? `Open the panels, ${formatInt(count)} unread chat messages` : 'Open the panels')
     }
     showUnread(chatLink.unread)
     signal.addEventListener('abort', chatLink.subscribe(showUnread), { once: true })
@@ -3613,7 +3614,7 @@ export class Shell implements System {
   ejected(by: string, banish: string, seconds: number | null): void {
     const when = banish === 'none' ? 'You can go back in any time.'
       : seconds === null ? 'You cannot return to it.'
-      : `You can return in ${seconds >= 3600 ? `${Math.round(seconds / 3600)} hours` : `${Math.max(1, Math.round(seconds / 60))} minutes`}.`
+      : `You can return in ${seconds >= 3600 ? `${formatInt(Math.round(seconds / 3600))} hours` : `${formatInt(Math.max(1, Math.round(seconds / 60)))} minutes`}.`
     this.playerPanel?.close(false)
     this.showRoomNotice(`You were ejected from this world by ${by}. ${when}`, [])
     if (this.started) void this.ascent()
@@ -3656,7 +3657,7 @@ export class Shell implements System {
     if (input.value !== String(count)) input.value = String(count)
     if (key === this.sessionBotsKey) return
     this.sessionBotsKey = key
-    const label = count === this.sessionBotCount ? String(count) : `${count} requested · ${this.sessionBotCount} in room`
+    const label = count === this.sessionBotCount ? formatInt(count) : `${formatInt(count)} requested · ${formatInt(this.sessionBotCount)} in room`
     if (output.textContent !== label) output.textContent = label
     input.disabled = !editable
     output.classList.toggle('is-disabled', !editable)
@@ -3743,7 +3744,7 @@ export class Shell implements System {
    */
   private compassHeading(): number { return mapNorthUp.value || !this.minimap ? this.self?.heading ?? 0 : this.minimap.turn }
   setSpeed(metresPerSecond: number): void {
-    setLiveText(this.speed, String(Math.round(speedValue(metresPerSecond))))
+    setLiveText(this.speed, formatInt(speedValue(metresPerSecond)))
     setLiveText(this.speed.nextElementSibling as HTMLElement, speedUnit().toUpperCase())
   }
   // Installed only by the opt-in renderer. Eligibility belongs to the shell
@@ -3848,7 +3849,7 @@ export class Shell implements System {
     this.element.classList.toggle('is-explore', !mode || Number(mode.value) === 2)
     const bots = params.get('bots.count')
     assign(dom.botsRow, 'hidden', !bots)
-    if (bots) { assign(dom.botsInput, 'disabled', !canManageBots() || invitedOnly); assign(dom.botsInput, 'min', String(bots.def.min ?? 0)); assign(dom.botsInput, 'max', String(bots.def.max ?? MAX_WORLD_BOTS)); assign(dom.botsInput, 'value', String(bots.value)); setLiveText(dom.botsOutput, String(bots.value)) }
+    if (bots) { assign(dom.botsInput, 'disabled', !canManageBots() || invitedOnly); assign(dom.botsInput, 'min', String(bots.def.min ?? 0)); assign(dom.botsInput, 'max', String(bots.def.max ?? MAX_WORLD_BOTS)); assign(dom.botsInput, 'value', String(bots.value)); setLiveText(dom.botsOutput, formatInt(Number(bots.value))) }
     const keep = params.get('bots.keepCount')
     assign(dom.keepRow, 'hidden', !bots || !keep)
     if (keep && dom.keepInput.checked !== (keep.value === true)) dom.keepInput.checked = keep.value === true

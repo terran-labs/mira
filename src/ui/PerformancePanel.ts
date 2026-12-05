@@ -1,3 +1,4 @@
+import { formatDecimal, formatInt } from './formatNumber'
 import { Phase, phases, type FrameProfiler } from '../core/frameProfiler'
 import { longFrames } from '../core/longFrames'
 import { params } from '../../shared/params'
@@ -15,7 +16,7 @@ import { setLiveText } from './liveText'
 import { thermalText } from '../core/thermal'
 import { betaPreviewSummary } from '../core/diagnosticSystem'
 
-const number = (value: number | undefined, digits = 1) => value !== undefined && Number.isFinite(value) ? value.toFixed(digits) : 'Unavailable'
+const number = (value: number | undefined, digits = 1) => value !== undefined && Number.isFinite(value) ? formatDecimal(value, digits) : 'Unavailable'
 /** Set hidden only when it differs (see showRecommendation). */
 const hide = (element: HTMLElement, hidden: boolean) => { if (element.hidden !== hidden) element.hidden = hidden }
 
@@ -39,7 +40,7 @@ export function renderSize(width: number, height: number, pixelRatio: number): [
  */
 export function statusLines(s: { name: string; auto?: boolean; pinned?: boolean; easing?: string | null; pixelRatio?: number; post?: number; targetFps?: number }): [string, string] {
   const easing = s.easing === 'post' ? 'Post effects reduced automatically' : s.easing === 'resolution' ? 'Resolution reduced automatically' : ''
-  const main = [s.name, s.auto === undefined ? '' : `Auto quality ${s.auto ? 'on' : 'off'}`, s.targetFps ? `aiming for ${s.targetFps} fps` : '', easing].filter(Boolean).join(' · ')
+  const main = [s.name, s.auto === undefined ? '' : `Auto quality ${s.auto ? 'on' : 'off'}`, s.targetFps ? `aiming for ${formatInt(s.targetFps)} fps` : '', easing].filter(Boolean).join(' · ')
   const detail = [
     s.pixelRatio !== undefined ? `Pixel ratio ${number(s.pixelRatio, 2)}` : '',
     s.post !== undefined ? `Post budget ${number(s.post * 100, 0)}%` : '',
@@ -327,7 +328,7 @@ export class PerformancePanel {
     const levels = this.quality?.qualityLevels ?? [], first = levels[0]?.index ?? 0, last = levels.at(-1)?.index ?? 0
     if (document.activeElement !== this.select) this.select.value = String(state.level)
     if (document.activeElement !== this.capSelect) this.capSelect.value = String(state.frameCap)
-    this.element.querySelector('.wi-level-of')!.textContent = `Level ${levels.findIndex(level => level.index === state.level) + 1} of ${levels.length}`
+    this.element.querySelector('.wi-level-of')!.textContent = `Level ${formatInt(levels.findIndex(level => level.index === state.level) + 1)} of ${formatInt(levels.length)}`
     this.element.querySelector<HTMLButtonElement>('[data-quality=down]')!.disabled = state.level <= first
     this.element.querySelector<HTMLButtonElement>('[data-quality=up]')!.disabled = state.level >= last
     this.auto.set(state.auto)
@@ -360,16 +361,16 @@ export class PerformancePanel {
     const row = this.element.querySelector<HTMLElement>('.wi-resolution')!
     row.classList.toggle('is-auto', chosen === null)
     // At Auto the number is what Auto draws now; the filled Auto button says who chose it.
-    this.element.querySelector('.wi-res-value')!.textContent = `${Math.round(share * 100)}%`
+    this.element.querySelector('.wi-res-value')!.textContent = `${formatInt(Math.round(share * 100))}%`
     const button = this.element.querySelector<HTMLButtonElement>('.wi-res-auto')!
     button.setAttribute('aria-pressed', String(chosen === null)); button.classList.toggle('is-on', chosen === null)
     this.resolutionReset.set({ changed: state.resolution !== null, defaultText: 'Auto', name: 'Render resolution' })
     const [width, height] = renderSize(innerWidth, innerHeight, ratio)
-    this.element.querySelector('.wi-res-size')!.textContent = `${width} × ${height} px${chosen === null ? ' · set by Auto' : ''}`
+    this.element.querySelector('.wi-res-size')!.textContent = `${formatInt(width)} × ${formatInt(height)} px${chosen === null ? ' · set by Auto' : ''}`
   }
 
   private levelName(index: number): string {
-    return this.quality?.qualityLevels.find(level => level.index === index)?.name ?? QUALITY[index]?.name ?? `Level ${index + 1}`
+    return this.quality?.qualityLevels.find(level => level.index === index)?.name ?? QUALITY[index]?.name ?? `Level ${formatInt(index + 1)}`
   }
 
   /** Show the chosen level, automation and reductions without requiring the diagnostics fold. */
@@ -480,7 +481,7 @@ export class PerformancePanel {
       for (const sync of syncs) sync()
       reload.hidden = !pendingReload()
       const on = FIELD_SWITCHES.filter(f => isOn(f.key)).length
-      count.textContent = on ? `${on} on` : 'none on'
+      count.textContent = on ? `${formatInt(on)} on` : 'none on'
     }
     signal.addEventListener('abort', onFieldSwitches(sync), { once: true })
     sync()
@@ -498,7 +499,7 @@ export class PerformancePanel {
   private renderBlankFrames(): void {
     const counts = this.source?.blankFrameCounts?.()
     const text = !recordBlankFrames.value && !counts?.total ? 'Off'
-      : counts ? `${counts.lastMinute} in the last minute, ${counts.total} in total` : 'Starting'
+      : counts ? `${formatInt(counts.lastMinute)} in the last minute, ${formatInt(counts.total)} in total` : 'Starting'
     const field = this.blankCount
     if (field && field.textContent !== text) field.textContent = text
   }
@@ -519,7 +520,7 @@ export class PerformancePanel {
     if (offer) {
       // Bots are offered first when they measurably cost frames; a lower level keeps them as they are.
       const bots = offer.fewerBots ? offer.bots ?? 0 : 0, lower = offer.targetLevel !== offer.level
-      const company = bots === 1 ? '1 bot' : `${bots} bots`
+      const company = bots === 1 ? '1 bot' : `${formatInt(bots)} bots`
       setLiveText(this.recommendation.querySelector('p')!, bots && lower
         ? `Running slow at ${this.levelName(offer.level)} with ${company} (${number(offer.observedFps, 0)} fps). Try fewer bots, or ${this.levelName(offer.targetLevel)} with the current bots?`
         : bots ? `Running slow with ${company} (${number(offer.observedFps, 0)} fps). Try fewer bots?`
@@ -548,11 +549,11 @@ export class PerformancePanel {
     }).filter((p): p is string => p !== null).join(' ')
     this.element.querySelector('.performance-thermal-line')!.setAttribute('points', thermalPts)
     const hasThermal = thermalPts.length > 0
-    this.element.querySelector('.performance-chart')!.setAttribute('aria-label', `Frame time${hasThermal ? ' and thermal' : ''} history, ${history.length} eligible play samples, scale 0 to ${Math.ceil(ceiling)} milliseconds`)
-    this.element.querySelector('.performance-history')!.textContent = history.length ? `${history.length}/120 eligible play samples · 0 to ${Math.ceil(ceiling)} ms${hasThermal ? ' · amber: thermal' : ''}` : 'Waiting for eligible play samples'
+    this.element.querySelector('.performance-chart')!.setAttribute('aria-label', `Frame time${hasThermal ? ' and thermal' : ''} history, ${formatInt(history.length)} eligible play samples, scale 0 to ${formatInt(Math.ceil(ceiling))} milliseconds`)
+    this.element.querySelector('.performance-history')!.textContent = history.length ? `${formatInt(history.length)}/120 eligible play samples · 0 to ${formatInt(Math.ceil(ceiling))} ms${hasThermal ? ' · amber: thermal' : ''}` : 'Waiting for eligible play samples'
     const rows: [string, string][] = [
       ['FPS / median frame', latest && latest.frameMs > 0 ? `${number(1000 / latest.frameMs, 0)} / ${number(latest.p50Ms)} ms` : 'Unavailable'],
-      ['Display refresh', snapshot.displayHz ? `${snapshot.displayHz} Hz${frameCapHz() > 0 ? ` (${frameCapHz()} FPS cap)` : ''}` : 'Measuring'],
+      ['Display refresh', snapshot.displayHz ? `${formatInt(snapshot.displayHz)} Hz${frameCapHz() > 0 ? ` (${formatInt(frameCapHz())} FPS cap)` : ''}` : 'Measuring'],
       // The host's thermal status (core/thermal.ts): the Android shell reports it, a browser cannot. Headroom 1.0 is where throttling starts.
       ['Thermal (host)', thermalText()],
       ['Frame / p90 / p95', latest ? `${number(latest.frameMs)} / ${number(latest.p90Ms)} / ${number(latest.p95Ms)} ms` : 'Unavailable'],
@@ -560,14 +561,14 @@ export class PerformancePanel {
       // What this device carries against what the host asked for; a guest's bots are the host's.
       ['Bots carried / asked for', snapshot.bots
         ? snapshot.bots.asked !== undefined && snapshot.bots.asked !== snapshot.bots.requested
-          ? `${snapshot.bots.carried} / ${snapshot.bots.asked} (budget ${snapshot.bots.requested})`
-          : `${snapshot.bots.carried} / ${snapshot.bots.requested}`
+          ? `${formatInt(snapshot.bots.carried)} / ${formatInt(snapshot.bots.asked)} (budget ${formatInt(snapshot.bots.requested)})`
+          : `${formatInt(snapshot.bots.carried)} / ${formatInt(snapshot.bots.requested)}`
         : 'Simulated by the host'],
       ['Draws', number(latest?.drawCalls, 0)], ['Triangles', number(latest?.triangles, 0)],
-      ['Stalls / frames', latest ? `${latest.stalls} / ${latest.frames}` : 'Unavailable'],
+      ['Stalls / frames', latest ? `${formatInt(latest.stalls)} / ${formatInt(latest.frames)}` : 'Unavailable'],
       ['Backend', environment.backend || 'Unavailable'], ['Graphics hardware', environment.adapter || 'Unavailable'],
       ['Memory (browser estimate)', environment.memoryGB === null ? 'Unavailable' : `${number(environment.memoryGB, 0)} GB`],
-      ['Texture limit', environment.maxTextureSize === null ? 'Unavailable' : `${environment.maxTextureSize} px`],
+      ['Texture limit', environment.maxTextureSize === null ? 'Unavailable' : `${formatInt(environment.maxTextureSize)} px`],
     ]
     const previews = betaPreviewSummary()
     if (previews !== undefined) rows.push(['In preview on beta', previews])

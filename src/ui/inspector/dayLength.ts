@@ -1,3 +1,4 @@
+import { formatDecimal, formatInt } from '../formatNumber'
 /**
  * The World card's day length control. The setting (`sun.dayLength`) stores seconds, 0 for a
  * stopped clock and ORBIT_DEFAULT to follow the planet's orbit (src/world/sky/dayCycle.ts).
@@ -46,9 +47,9 @@ export function stepSetting(setting: number, orbitDay: number, direction: 1 | -1
 /** A day length as the card shows it: "5.0 min", "12 min", "45 s", "Off" (a stopped clock). */
 export function showDay(seconds: number): string {
   if (!(seconds > 0)) return 'Off'
-  if (seconds < 60) return `${Math.round(seconds)} s`
+  if (seconds < 60) return `${formatInt(Math.round(seconds))} s`
   const minutes = seconds / 60
-  return minutes < 10 ? `${minutes.toFixed(1)} min` : `${Math.round(minutes)} min`
+  return minutes < 10 ? `${formatDecimal(minutes, 1)} min` : `${formatInt(minutes)} min`
 }
 /** What a person typed: "5" or "5 min" is minutes, "90 s" seconds, "1h" an hour, "stop" or 0 stops it, "orbit" the default. */
 export function parseDay(text: string): number | null {

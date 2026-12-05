@@ -1,3 +1,4 @@
+import { formatDecimal, formatInt } from './formatNumber'
 /**
  * A frame rate meter in the lower right corner: the current rate and a strip of the last few
  * seconds of frame times (owner, 30 November 2026: "show the current frame rate and the frame
@@ -157,7 +158,7 @@ export class FpsMeter {
       const ms = this.times[(this.head - this.count + i + SAMPLES * 2) % SAMPLES]
       if (ms > worst) worst = ms
     }
-    setLiveText(this.label, mean > 0 ? `${Math.round(1000 / mean)} FPS · ${mean.toFixed(1)} ms · worst ${worst.toFixed(0)} ms` : 'FPS')
+    setLiveText(this.label, mean > 0 ? `${formatInt(1000 / mean)} FPS · ${formatDecimal(mean, 1)} ms · worst ${formatInt(worst)} ms` : 'FPS')
     const g = this.ctx
     if (!g) return
     const sx = this.canvas.width / WIDTH, sy = this.canvas.height / HEIGHT
@@ -173,7 +174,7 @@ export class FpsMeter {
       if (!selected) continue
       const values = this.series[index]
       const scale = trace.unit === 'ms' ? SCALE_MS : Math.max(1, ...values.subarray(0, this.count))
-      const caption = trace.unit === 'ms' ? trace.label : `${trace.label} ≤${scale.toLocaleString()}`
+      const caption = trace.unit === 'ms' ? trace.label : `${trace.label} ≤${formatInt(scale)}`
       if (chip.textContent !== caption) chip.textContent = caption
       g.strokeStyle = trace.color; g.lineWidth = 1.2; g.beginPath()
       let connected = false

@@ -1,3 +1,4 @@
+import { formatInt } from './formatNumber'
 import type { RaceState } from '../../shared/protocol'
 import { wrapDelta } from '../../shared/wrap'
 
@@ -12,8 +13,8 @@ export function raceView(race: Readonly<RaceState>, role: Readonly<RaceRole>, ro
   const active = race.phase === 'countdown' || race.phase === 'running'
   const participant = race.participants.find(p => p.id === role.id)
   const seconds = raceSeconds(race, roomNow)
-  const status = race.phase === 'countdown' ? (seconds ? `Starts in ${seconds}` : 'Waiting for start')
-    : race.phase === 'running' ? (seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} left` : 'Waiting for result')
+  const status = race.phase === 'countdown' ? (seconds ? `Starts in ${formatInt(seconds)}` : 'Waiting for start')
+    : race.phase === 'running' ? (seconds ? `${formatInt(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')} left` : 'Waiting for result')
     : race.phase === 'finished' ? (race.winnerName ? `${race.winnerName} wins` : 'Race finished')
     : `Race cancelled${race.reason ? `: ${race.reason}` : ''}`
   return { status, active, leave: role.connected && active && participant?.status === 'racing',

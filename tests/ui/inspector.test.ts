@@ -106,3 +106,7 @@ describe('a world as JSON', () => {
     expect(mismatch).toEqual({ ok: false, why: 'Nothing in that JSON can be pasted here.' })
   })
 })
+
+it('groups large settings values using the device locale', () => {
+  expect(show(4800, { step: 48 })).toBe(new Intl.NumberFormat().format(4800))
+})
