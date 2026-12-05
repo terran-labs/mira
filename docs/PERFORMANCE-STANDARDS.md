@@ -98,6 +98,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 <!-- generated:presets (from PRESET_TABLE in src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->
 | Setting | Minimal | Low | Medium | High | Cinematic | Ultra |
 |---|---|---|---|---|---|---|
+| `terrain.clipmapSpacing` | 4 | 4 | 2 | 2 | 1 | 0.5 |
 | `gfx.shadowQuality` | 0 | 0 | 1 | 1 | 2 | 3 |
 | `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |
 | `vehicle.detailNear` | 30 | 30 | 45 | 70 | 90 | 110 |

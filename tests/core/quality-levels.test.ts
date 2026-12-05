@@ -62,8 +62,14 @@ describe('level presets', () => {
     expect(at(4, 'post.temporal')).toBe(true); expect(at(3, 'post.temporal')).toBe(false)
     // Indirect light is the heaviest by structure: Ultra only.
     expect(at(4, 'post.gi')).toBe(0); expect(at(5, 'post.gi')).toBeGreaterThan(0)
-    for (const id of PRESET_IDS.filter(id => params.get(id))) for (let level = 1; level <= 5; level++)
-      expect(Number(at(level as QualityLevel, id)), `${id} at ${level}`).toBeGreaterThanOrEqual(Number(at((level - 1) as QualityLevel, id)))
+    for (const id of PRESET_IDS.filter(id => params.get(id))) {
+      const detail = (level: QualityLevel) => {
+        const value = Number(at(level, id))
+        return id === 'terrain.clipmapSpacing' ? 1 / value : value
+      }
+      for (let level = 1; level <= 5; level++)
+        expect(detail(level as QualityLevel), `${id} at ${level}`).toBeGreaterThanOrEqual(detail((level - 1) as QualityLevel))
+    }
   })
 })
 

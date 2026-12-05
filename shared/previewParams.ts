@@ -1,6 +1,15 @@
 /** Runtime preview settings shared by the game and the room, without renderer dependencies. */
 import { defineParam } from './params'
 
+export const terrainClipmap = defineParam<number>({
+  id: 'terrain.clipmap', label: 'Camera-centred terrain rings', group: 'Terrain', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true,
+})
+export const clipmapSpacing = defineParam<number>({
+  id: 'terrain.clipmapSpacing', label: 'Finest terrain grid target (m)', group: 'Terrain', scope: 'client',
+  default: 2, min: 0.5, max: 4, step: 0.5,
+})
+
 export const monumentPhenomena = defineParam<number>({
   id: 'world.monumentPhenomena', label: 'Monument sanctuary phenomena', group: 'World',
   scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
