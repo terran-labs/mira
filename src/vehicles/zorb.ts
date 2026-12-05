@@ -1142,15 +1142,15 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
         const at: N = u.add(wisp.mul(0.035))
         const front: N = fold.mul(span + 4 * w).sub(2 * w)
         const covered: N = float(1).sub(smoothstep(front.sub(w), front.add(w), at))
-        const d: N = at.sub(front).div(w)
+        const d: N = at.sub(front).mul(1 / w)
         const behind: N = max(front.sub(at), 0)
-        return { covered, edge: exp(d.mul(d).negate()), trail: exp(behind.mul(-3.5)), fresh: exp(behind.mul(-9)) }
+        return { covered, edge: exp(d.mul(d).negate()), trail: exp(behind.mul(-3.5)), fresh: () => exp(behind.mul(-9)) }
       }
       const pat = vec2(0, 0).toVar()
       If(abs(style.sub(1)).lessThan(0.5), () => {
         // 1. Meridian fold: angle around the nose to tail axis, 0 on the wing plane, 1 at the roof.
         const turn: N = atan(abs(dir.y), abs(dir.x).add(1e-4))
-        const a = sweep(turn.div(Math.PI / 2), 1)
+        const a = sweep(turn.mul(2 / Math.PI), 1)
         // Ribs of longitude, faded where they run together at the nose and tail.
         const axial: N = sqrt(max(float(1).sub(dir.z.mul(dir.z)), 0))
         const hub: N = smoothstep(0.04, 0.4, axial)
@@ -1167,11 +1167,14 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
         const n2: N = aDir.mul(aDir)
         const n4: N = n2.mul(n2), tri: N = n4.div(n4.x.add(n4.y).add(n4.z))
         const cell: N = dir.mul(detail.mul(MORPH_CELLS))
-        const wall: N = hexCell(cell.zy).x.mul(tri.x).add(hexCell(cell.xz).x.mul(tri.y)).add(hexCell(cell.xy).x.mul(tri.z))
+        const wall = float(0).toVar()
+        If(tri.x.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.zy).x.mul(tri.x)) })
+        If(tri.y.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xz).x.mul(tri.y)) })
+        If(tri.z.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xy).x.mul(tri.z)) })
         const footprint: N = dirFootprint.mul(detail).mul(MORPH_CELLS)
         const lattice: N = float(1).sub(smoothstep(0, 0.085, wall)).mul(float(1).sub(smoothstep(0.3, 0.7, footprint)))
         // A cell flashes whole as the front reaches it, then only its walls stay lit.
-        const panel: N = smoothstep(0.02, 0.3, wall).mul(b.fresh).mul(0.5)
+        const panel: N = smoothstep(0.02, 0.3, wall).mul(b.fresh()).mul(0.5)
         const bloom: N = b.edge.mul(lattice.mul(1.2).add(0.45)).add(b.covered.mul(lattice.mul(b.trail.mul(1.3).add(0.28)).add(panel).add(0.04)))
         pat.assign(vec2(b.edge, bloom))
       }).Else(() => {
@@ -1186,7 +1189,7 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
         const p2: N = petal.mul(petal)
         const p4: N = p2.mul(p2)
         const midrib: N = p4.mul(p4).mul(petal).mul(crown)
-        const unfurl: N = c.edge.mul(1.45).add(c.covered.mul(midrib.mul(c.trail.mul(0.8).add(0.2)).add(petal.mul(c.fresh).mul(0.3)).add(0.05)))
+        const unfurl: N = c.edge.mul(1.45).add(c.covered.mul(midrib.mul(c.trail.mul(0.8).add(0.2)).add(petal.mul(c.fresh()).mul(0.3)).add(0.05)))
         pat.assign(vec2(c.edge, unfurl))
       })
       // Seen edge on the shell thickens, as the shield does, but its face keeps more of its light.

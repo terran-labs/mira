@@ -283,9 +283,9 @@ export class Grottos implements System {
     const marking = of(new THREE.Vector4(), l => l.marking), pattern = of(new THREE.Vector4(0, 7, 24, 0), l => l.pattern)
     // The paint by zone: the stalk warming toward the gills as it climbs; the underside from
     // the gills out to the rim; the rim; the dome, a little of the rim again at its crown.
-    const stalkPaint = mix(stemC, gillC, zone.div(0.65).clamp(0, 1).mul(0.3))
+    const stalkPaint = mix(stemC, gillC, zone.mul(1 / 0.65).clamp(0, 1).mul(0.3))
     const underPaint = mix(mix(gillC, mix(gillC, rimC, 0.5), zone.sub(1).clamp(0, 1)), rimC, zone.sub(2).clamp(0, 1))
-    const domePaint = mix(mix(underPaint, capC, zone.sub(3).div(0.8).clamp(0, 1)), mix(capC, rimC, 0.3), zone.sub(3.8).div(1.2).clamp(0, 1))
+    const domePaint = mix(mix(underPaint, capC, zone.sub(3).mul(1 / 0.8).clamp(0, 1)), mix(capC, rimC, 0.3), zone.sub(3.8).mul(1 / 1.2).clamp(0, 1))
     // The marking of the species on its dome, each of the four as strong as the species says
     // and none of them a noise of its own: warts are the grain where it peaks; rings follow
     // the distance from the crown across the cap's own plane; ribs the way round it, fading
@@ -350,7 +350,7 @@ export class Grottos implements System {
     const grottoGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, grottoGlow.value)))
     // Hoist per-species ember colour * nightScale to vertex varying; guard emissive behind nightScale > 0.001.
     const nightScaleV = nightVisNode.mul(grottoGlowU)
-    const emberColV = mix(glowC, vec3(glowC.x.add(glowC.y).add(glowC.z).div(3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
+    const emberColV = mix(glowC, vec3(glowC.x.add(glowC.y).add(glowC.z).mul(1 / 3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
     const vGrottoEmber = emberColV.mul(nightScaleV).toVarying('vGrottoEmber')
     this.material.emissiveNode = Fn(() => {
       const res = vec3(0, 0, 0).toVar()
@@ -360,7 +360,7 @@ export class Grottos implements System {
         const u = underside.toVar()
         If(u.greaterThan(0.001), () => {
           // The waviness is a field over the cap's own plane, a pixel at a time.
-          const turns = atan(bio.w, bio.y.add(1e-5)).div(Math.PI * 2)
+          const turns = atan(bio.w, bio.y.add(1e-5)).mul(1 / (Math.PI * 2))
           const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006))
           const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS))))
           const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))

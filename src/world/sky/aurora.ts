@@ -139,11 +139,18 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
         const swell = noise(vec2(round.mul(3.4).add(offset.x), t.mul(0.03))).mul(0.05)
         const sag = noise(vec2(round.mul(7.3).add(offset.y), t.mul(0.05))).mul(0.02)
         const centre = float(0.3).add(swell).add(sag).sub(round.mul(round).mul(0.34))
-        const d = y.sub(centre)
-        const feather = noise(vec2(round.mul(4.6).sub(offset.x), t.mul(0.04))).mul(0.035).add(0.08)
-        const df = d.div(feather)
-        const below = exp(df.mul(df).negate())
-        const above = exp(d.max(0.0).div(0.13).negate())
+        const d = y.sub(centre).toVar() as N
+        // Evaluate below-hem noise/div/exp only when d < 0.01 and above-hem exp only when d > -0.01.
+        const below = float(0.0).toVar() as N
+        const above = float(0.0).toVar() as N
+        If(d.lessThan(0.01), () => {
+          const feather = noise(vec2(round.mul(4.6).sub(offset.x), t.mul(0.04))).mul(0.035).add(0.08)
+          const df = d.div(feather)
+          below.assign(exp(df.mul(df).negate()))
+        })
+        If(d.greaterThan(-0.01), () => {
+          above.assign(exp(d.max(0.0).mul(-1 / 0.13)))
+        })
         const band = mix(below, above, smoothstep(-0.01, 0.01, d))
         const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
         const stretch = noise(vec2(round.mul(2.9).add(offset.y.mul(0.5)), t.mul(0.025))).mul(0.3).add(0.75)

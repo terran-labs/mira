@@ -107,20 +107,22 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
       const f1 = h2.mul(0.09).add(0.11), f2 = h3.mul(0.14).add(0.27)
       const wx = sin(t.mul(f1).add(turn)).mul(0.62).add(sin(t.mul(f2).add(turn.mul(2.3))).mul(0.38))
       const wz = cos(t.mul(f1.mul(0.83)).add(turn.mul(1.7))).mul(0.62).add(sin(t.mul(f2.mul(1.21)).add(turn.mul(0.6))).mul(0.38))
-      const bob = sin(t.mul(0.5).add(turn.mul(3.1))).mul(0.22)
-      const flyAt = vec2(wx, wz).mul(f.wander)
-      // The spare lean component holds a glade fly’s cruising height in slider units.
+      // Branch firefly vs ember displacement so embers skip bob sin() and fireflies skip ember age math.
       const clustered = float(param.w.greaterThan(0))
-      const heightScale = mix(h1.mul(0.9).add(0.35), param.w, clustered)
-      const flyUp = f.height.mul(heightScale).mul(mix(float(0.12), float(1), emerge)).add(bob.mul(emerge))
-
-      // An ember's life: up on the heat over a quarter of a minute, carried downwind as it goes.
-      const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
-      const emberAt = vec2(wx, wz).mul(f.wander.mul(0.3)).add(f.wind.mul(age).mul(4))
-      const emberUp = age.mul(h3.mul(2).add(2.5)).add(0.15)
-
-      let at: Node = vec2(origin.x, origin.z).add(mix(flyAt, emberAt, ember))
-      let up: Node = mix(flyUp, emberUp, ember)
+      const atOff = vec2(0, 0).toVar()
+      const upVal = float(0).toVar()
+      If(ember.lessThan(0.5), () => {
+        const bob = sin(t.mul(0.5).add(turn.mul(3.1))).mul(0.22)
+        const heightScale = mix(h1.mul(0.9).add(0.35), param.w, clustered)
+        atOff.assign(vec2(wx, wz).mul(f.wander))
+        upVal.assign(f.height.mul(heightScale).mul(mix(float(0.12), float(1), emerge)).add(bob.mul(emerge)))
+      }).Else(() => {
+        const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
+        atOff.assign(vec2(wx, wz).mul(f.wander.mul(0.3)).add(f.wind.mul(age).mul(4)))
+        upVal.assign(age.mul(h3.mul(2).add(2.5)).add(0.15))
+      })
+      let at: Node = vec2(origin.x, origin.z).add(atOff)
+      let up: Node = upVal
 
       // Away from vehicles. The push falls from SCARE_PUSH of the radius at the centre to nothing
       // at the edge, gently enough that flies never cross over one another even where a vehicle's
@@ -166,21 +168,25 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
         const flying = float(1).sub(smoothstep(f.out, f.out.add(0.06), fract(turn.mul(5.39))))
         const shown = emerge.mul(inReach).mul(flying)
         If(shown.greaterThan(0.001), () => {
-          const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
-        const fear = flyState.w
-        const region = sin(origin.x.mul(0.045).add(origin.z.mul(0.021))).add(cos(origin.z.mul(0.038).sub(origin.x.mul(0.017))))
-        const swell = sin(t.mul(0.16).add(region.mul(1.3))).mul(0.5).add(0.5)
-        const inStep = smoothstep(0.25, 0.8, swell).mul(f.sync).mul(float(1).sub(fear))
-        const own = h3.sub(0.5).add(sin(t.mul(h2.mul(0.07).add(0.07)).add(turn.mul(5))).mul(0.25))
-        const beat = fract(t.mul(f.rate).add(region.mul(0.08)).add(own.mul(float(1).sub(inStep.mul(0.94)))))
-        const flash = smoothstep(0, 0.08, beat).mul(float(1).sub(smoothstep(0.08, 0.45, beat)))
-        const flyLight = flash.add(0.07)
-        const emberLight = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(sin(t.mul(7).add(turn.mul(9))).mul(0.2).add(0.8)).mul(0.6)
-        const light = mix(flyLight, emberLight, ember)
-        const core = param.y.mul(0.3).add(0.7).mul(h2.mul(0.03).add(0.045))
-        const drawn: Node = (core as Node).max(dist.mul(0.0022))
-        const spread = core.div(drawn)
-        out.assign(vec2(drawn.mul(5).mul(shown.mul(50).min(1)), (light as Node).mul(shown).mul(spread.mul(spread).max(spread.mul(0.3)))))
+          const light = float(0).toVar()
+          // Branch firefly vs ember light so fireflies skip ember sin() and embers skip 4x sync/blink trig.
+          If(ember.lessThan(0.5), () => {
+            const fear = flyState.w
+            const region = sin(origin.x.mul(0.045).add(origin.z.mul(0.021))).add(cos(origin.z.mul(0.038).sub(origin.x.mul(0.017))))
+            const swell = sin(t.mul(0.16).add(region.mul(1.3))).mul(0.5).add(0.5)
+            const inStep = smoothstep(0.25, 0.8, swell).mul(f.sync).mul(float(1).sub(fear))
+            const own = h3.sub(0.5).add(sin(t.mul(h2.mul(0.07).add(0.07)).add(turn.mul(5))).mul(0.25))
+            const beat = fract(t.mul(f.rate).add(region.mul(0.08)).add(own.mul(float(1).sub(inStep.mul(0.94)))))
+            const flash = smoothstep(0, 0.08, beat).mul(float(1).sub(smoothstep(0.08, 0.45, beat)))
+            light.assign(flash.add(0.07))
+          }).Else(() => {
+            const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1))
+            light.assign(smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.45, 1, age))).mul(sin(t.mul(7).add(turn.mul(9))).mul(0.2).add(0.8)).mul(0.6))
+          })
+          const core = param.y.mul(0.3).add(0.7).mul(h2.mul(0.03).add(0.045))
+          const drawn: Node = (core as Node).max(dist.mul(0.0022))
+          const spread = core.div(drawn)
+          out.assign(vec2(drawn.mul(5).mul(shown.mul(50).min(1)), light.mul(shown).mul(spread.mul(spread).max(spread.mul(0.3)))))
         })
       })
     })
