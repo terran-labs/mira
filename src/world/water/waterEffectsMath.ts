@@ -61,6 +61,7 @@ export function underwaterLook(
   if (zones > 0) {
     const twilight = depthRamp(d, 5, 17), abyss = depthRamp(d, 18, 32)
     const shallow = 1 - twilight, middle = twilight - abyss
+    out.transmission *= 1 - zones * (.42 * twilight + .34 * abyss)
     // Linear scattered light. Keep some of the planet's own hue at every depth.
     const mix = 0.88 * zones
     out.red += mix * (gain * (.045 * shallow + .016 * middle + .025 * abyss) - out.red)

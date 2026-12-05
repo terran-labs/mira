@@ -42,6 +42,12 @@ describe('underwater depth', () => {
       expect(previous).toBe(1)
     }
     expect(underwaterLook(32, undefined, undefined, 0)).toEqual(underwaterLook(32))
-    expect(underwaterLook(32, undefined, undefined, 1).blue).toBeGreaterThan(0)
+    const shallow = underwaterLook(3, undefined, undefined, 1)
+    const twilight = underwaterLook(16, undefined, undefined, 1)
+    const abyss = underwaterLook(32, undefined, undefined, 1)
+    expect(shallow.transmission).toBeGreaterThan(twilight.transmission)
+    expect(twilight.transmission).toBeGreaterThan(abyss.transmission)
+    expect(abyss.transmission).toBeGreaterThan(0)
+    expect(abyss.blue).toBeGreaterThan(0)
   })
 })
