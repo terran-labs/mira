@@ -63,6 +63,7 @@ import { taau } from './TAAUNode'
 import { CurvedVelocity } from './CurvedVelocity'
 import { getPrePassSkip } from '../../core/prePassSkip'
 import { cloudVolume, sampleCompositeCloud } from './clouds'
+import { filterCloudVolume } from './cloudStrata'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
 import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
@@ -99,6 +100,8 @@ export const RAY_WET_FADE = 0.5
 export const RAY_SKY_FLOOR = 0.35
 /** Cloud opacity at which a cloud starts to block the sun for the shafts, and blocks it fully. */
 export const CLOUD_THIN = 0.12, CLOUD_SOLID = 0.55
+/** The same for the cloud strata preview, whose thin layers stay under THIN_LAYER_CAP. */
+export const STRATA_THIN = 0.35, STRATA_SOLID = 0.85
 /**
  * The sun's disc as the glare and flare see it: SUN_TAPS depth reads over a disc SUN_PROBE
  * screen heights across (radius), a little wider than the drawn disc so an edge closing on it
@@ -183,6 +186,9 @@ interface GraphSpec {
   cloudsOn: boolean
   cloudScale: number
   cloudSteps: number
+  /** post.cloudLook and its shadow samples: 0 is the one layer as shipped. */
+  cloudLook: number
+  cloudLightTaps: number
   temporalOn: boolean
   aaMode: number
   taauScale: number
@@ -665,6 +671,8 @@ export class PostChain {
     const cloudsOn = effects && value(P.postClouds) > 0 && !!clouds && clouds.coverage > 0 && clouds.density > 0 && clouds.atmosphere > 0
     const cloudScale = cloudsOn ? Math.max(0.25, Math.min(0.5, Math.round(Number(value(P.postCloudScale)) * 20) / 20)) : 0.5
     const cloudSteps = cloudsOn ? Math.max(8, Math.min(32, Math.round(Number(value(P.postCloudSteps)) / 4) * 4)) : 24
+    const cloudLook = cloudsOn && value(P.postCloudLook) > 0 ? 1 : 0
+    const cloudLightTaps = cloudLook && value(P.postCloudLightTaps) < 2.5 ? 2 : 3
     const light = effects && value(P.postContact) > 0 ? findSun(scene) : null
     const glassOnly = !value(P.postOn) && !!this.glass && glassStyle.value === 0 && (preset?.level ?? this.host.quality.getQualityState?.().level ?? 0) >= 2
     const toneMap = glassOnly ? renderer.toneMapping : TONE_MAPS[Math.round(value(P.postToneMap))] ?? renderer.toneMapping
@@ -680,8 +688,8 @@ export class PostChain {
     const motionOn = effects && value(P.postMotionBlur) > 0
     const composeOn = effects && (motionOn || value(P.postHeat) > 0)
     const historyKey = temporalOn ? ['world.curve', 'world.seed', 'terrain.kind', 'terrain.planetSize', 'camera.mode'].map(id => preset?.value(id) ?? params.get(id)?.value).join('|') : ''
-    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}|${focusOn}@${focusScale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
-    return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
+    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}|${focusOn}@${focusScale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
+    return { glassOnly, key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
   }
 
   /** The lobby may have drawn this preset before the covered glass warm-up. */
@@ -998,7 +1006,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, shaftsOn, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudLightTaps, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
     const u = this.u as Record<keyof PostChain['u'], N>
     const disposables: Built['disposables'] = []
     let maskRef: N = null
@@ -1159,7 +1167,12 @@ export class PostChain {
 
     let inlineCloud: { volume: N; visibility: N } | null = null
     if (cloudsOn) {
-      const volume: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps })
+      const marched: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps })
+      // The strata preview averages the march's per-pixel offsets over neighbours, at the
+      // volume's own resolution, so the offsets leave no pattern (cloudStrata.ts).
+      const averaged: N = cloudLook ? filterCloudVolume(marched, depth, u.projInv, cloudScale) : marched
+      const volume: N = cloudLook ? filterCloudVolume(averaged, depth, u.projInv, cloudScale, 'cross') : marched
+      if (cloudLook) disposables.push(marched, averaged)
       cloudCover = volume
       // Capture the scene camera, not the fullscreen pass camera used by the composite.
       // Surface crossings update only uniforms and preserve the pipeline graph. At a surface the
@@ -1379,7 +1392,10 @@ export class PostChain {
       // Cloud that looks solid blocks the sun outright; only thin edges let some through.
       const cloudOpen = (p: N, direction: N) => {
         const cloud = volumeCover ? volumeCover.sample(p).level(float(0)).a : skyCloud ? skyCloudField(direction, skyCloud).opacity : float(0)
-        return float(1).sub(smoothstep(CLOUD_THIN, CLOUD_SOLID, cloud))
+        // With the strata preview the thin mid and cirrus layers veil the sun without hiding
+        // it (their opacity is capped, cloudStrata.ts THIN_LAYER_CAP): only the low deck's
+        // body blocks it outright.
+        return float(1).sub(cloudLook ? smoothstep(STRATA_THIN, STRATA_SOLID, cloud) : smoothstep(CLOUD_THIN, CLOUD_SOLID, cloud))
       }
       const mask = Fn(() => {
         const p = uv()
@@ -1520,7 +1536,9 @@ export class PostChain {
           })
           // The sun's glare: with its disc covered, the frame round it loses that share of its light
           // (post.sunGlare); with the disc in view or on solid pixels nothing changes.
-          const glareWeight = u.glare.mul(float(1).sub(seen)).mul(inAir).mul(float(1).sub(solid)).toVar()
+          // Never more than the setting's own ceiling: on a dense-air world the air's share
+          // took this past 1, and the frame round a covered sun went black (issue 327).
+          const glareWeight = u.glare.mul(float(1).sub(seen)).mul(inAir).mul(float(1).sub(solid)).min(0.9).toVar()
           If(glareWeight.greaterThan(0.0005), () => {
             const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).div(u.glareReach).negate())
             out.mulAssign(float(1).sub(glareWeight.mul(glareAt)))
