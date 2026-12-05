@@ -298,17 +298,21 @@ export class Grottos implements System {
       If(d.greaterThan(0.001), () => {
         const grain = mx_noise_float(positionGeometry.add(vec3(pattern.x, pattern.x.mul(0.37), pattern.x.mul(-0.71))).mul(4.2)).toVar()
         const angle = atan(bio.w, bio.y.add(1e-5)).toVar()
-        const m = smoothstep(0.16, 0.3, grain).mul(marking.x).toVar()
+        const m0 = smoothstep(0.16, 0.3, grain).mul(marking.x)
+        const m1 = float(0).toVar()
+        const m2 = float(0).toVar()
+        const m3 = float(0).toVar()
         If(marking.y.greaterThan(0.001), () => {
           const across = vec2(bio.y, bio.w).length()
-          m.assign(max(m, smoothstep(0.15, 0.8, sin(across.mul(pattern.y).add(grain.mul(1.3)).add(pattern.x))).mul(marking.y).mul(0.7)))
+          m1.assign(smoothstep(0.15, 0.8, sin(across.mul(pattern.y).add(grain.mul(1.3)).add(pattern.x))).mul(marking.y).mul(0.7))
         })
         If(marking.z.greaterThan(0.001), () => {
-          m.assign(max(m, smoothstep(-0.1, 0.9, sin(angle.mul(pattern.z).add(grain.mul(0.7)))).mul(marking.z).mul(0.6).mul(fall(4.3, 4.95, zone))))
+          m2.assign(smoothstep(-0.1, 0.9, sin(angle.mul(pattern.z).add(grain.mul(0.7)))).mul(marking.z).mul(0.6).mul(fall(4.3, 4.95, zone)))
         })
         If(marking.w.greaterThan(0.001), () => {
-          m.assign(max(m, smoothstep(0.42, 0.7, mx_noise_float(positionGeometry.mul(11))).mul(marking.w).mul(0.55)))
+          m3.assign(smoothstep(0.42, 0.7, mx_noise_float(positionGeometry.mul(11))).mul(marking.w).mul(0.55))
         })
+        const m = max(max(m0, m1), max(m2, m3))
         out.x.assign(m.mul(d))
         out.y.assign(sin(angle.mul(37).add(grain.mul(5))).mul(0.07).mul(d).mul(fall(4.4, 5, zone)))
       })
