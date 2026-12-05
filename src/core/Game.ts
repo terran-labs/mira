@@ -544,12 +544,15 @@ export class Game {
       this.canvas.style.visibility = hideCanvas ? 'hidden' : ''
     }
     // The first startup draw behind the opaque galaxy is a request for its pipelines, not a draw:
-    // the draws follow once they are built (requestStartupPipelines, worldDrawDue).
+    // the draws follow once they are built (requestStartupPipelines, worldDrawDue). A single
+    // catch-up pass runs right before frame 1 in case systems activated new materials during
+    // the async build window (water effects, shadows, sprites), keeping frame 1 free of sync stalls.
     let requested = false
-    if (draw && this.startupFrames === 0 && view === 'covered' && this.startupWarm === undefined) {
-      this.startupWarm = this.requestStartupPipelines(frameMs)
+    if (draw && this.startupFrames === 0 && view === 'covered' && !this.startupWarm && this.startupWarmPasses < 2) {
+      this.startupWarm = this.requestStartupPipelines(frameMs, alpha, this.startupWarmPasses > 0)
       requested = this.startupWarm !== null
       if (requested) draw = false
+      else this.startupWarmPasses = 2
     }
     this.renderDt += frameDt
     if (draw) {
@@ -1370,6 +1373,7 @@ export class Game {
    * built, not applicable (WebGL 2, nothing pending) or taken by a real draw; undefined before.
    */
   private startupWarm: Promise<void> | null | undefined
+  private startupWarmPasses = 0
   /**
    * The first startup frame behind the opaque galaxy drew the world for real, and that draw
    * created every pipeline of the level synchronously: on a Galaxy Z Fold8 at High, 165 draws'
@@ -1382,12 +1386,24 @@ export class Game {
    * (worldDrawDue); the three startup draws then find their pipelines built. Returns null when the
    * path is unavailable (WebGL 2) or nothing was pending: the real draws follow this frame as before.
    */
-  private requestStartupPipelines(frameMs: number): Promise<void> | null {
+  private requestStartupPipelines(frameMs: number, alpha: number, catchUp = false): Promise<void> | null {
     const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
     if (!batch) return null
+    this.startupWarmPasses++
     const start = performance.now()
+    for (const system of this.systems) system.renderUpdate?.(0, alpha)
     this.quality.takePixelRatio(); this.viewFit?.fit()
+    for (const system of this.systems) system.prepareCoveredDraw?.()
     for (const system of this.systems) system.prepareWorldDraw?.()
+    if (catchUp) {
+      batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
+      if (batch.pendingCount === 0) return null
+      recordStartupPhase('frame 1 straggler pipelines requested asynchronously', start, `${batch.pendingCount} pipelines`)
+      return batch.ready().then(ok => {
+        recordStartupPhase('frame 1 straggler pipelines built', start, ok ? undefined : 'a pipeline failed; the real draw retries it')
+        this.startupWarm = null
+      })
+    }
     // Partition scene meshes by material into 3 slices with macrotask yields so TSL node-graph
     // construction does not freeze the lobby opening while keeping repeated post-chain traversal overhead low.
     const STARTUP_SLICES = 3
