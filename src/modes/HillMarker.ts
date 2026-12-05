@@ -120,13 +120,21 @@ export class HillMarker implements System {
     // Ease between tints so a capture reads as a change, not a flicker; breathe gently.
     const k = Math.min(1, dt * 4)
     const breathe = 0.88 + Math.sin(this.time * 2.2) * 0.12
-    this.game.camera.getWorldPosition(this.cam)
-    const d = Math.hypot(this.cam.x - zone.x - this.image.x, this.cam.z - zone.z - this.image.y)
+    const camera = this.game.camera
+    if (camera.parent === null || camera.parent === this.game.scene) {
+      this.cam.copy(camera.position)
+    } else {
+      camera.getWorldPosition(this.cam)
+    }
+    const dx = this.cam.x - zone.x - this.image.x
+    const dz = this.cam.z - zone.z - this.image.y
+    const d = Math.sqrt(dx * dx + dz * dz)
+    const invFadeSpan = 1 / (FADE_FAR - FADE_NEAR)
     const target = TINTS[this.tint]
     for (let w = 0; w < 2; w++) {
       // A landmark from afar; out of the way up close, where the posts mark the edge instead.
       const near = Math.abs(d - (w === 0 ? zone.inner : zone.outer))
-      const fade = smooth((near - FADE_NEAR) / (FADE_FAR - FADE_NEAR))
+      const fade = smooth((near - FADE_NEAR) * invFadeSpan)
       const visible = fade > 0.01 && (w === 1 || zone.inner > 1)
       this.walls[w].visible = visible
       const mats = this.wallMaterials[w]

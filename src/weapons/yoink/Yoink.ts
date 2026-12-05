@@ -436,9 +436,9 @@ export class Yoink implements System {
     const body = this.hooks.vehicleOf(id)?.body
     if (!body) return
     const most = flingLimit()
-    const n = Math.hypot(v[0], v[1], v[2])
-    if (!Number.isFinite(n)) return
-    const k = n > most ? most / n : 1
+    const nSq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+    if (!Number.isFinite(nSq)) return
+    const k = nSq > most * most ? most / Math.sqrt(nSq) : 1
     if (carried) {
       body.setLinvel({ x: v[0] * k, y: v[1] * k, z: v[2] * k }, true)
       return
@@ -468,14 +468,16 @@ export class Yoink implements System {
     const t = holder.body.translation()
     const lv = holder.body.linvel()
     const r = holder.body.rotation()
-    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w))
-    fwd.y = 0
-    if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1)
-    fwd.normalize()
+    // Forward (0, 0, -1) rotated by quaternion r, flattened onto XZ.
+    let fx = -2 * (r.x * r.z + r.w * r.y)
+    let fz = -(1 - 2 * (r.x * r.x + r.y * r.y))
+    const fSq = fx * fx + fz * fz
+    if (fSq < 1e-6) { fx = 0; fz = -1 }
+    else { const invF = 1 / Math.sqrt(fSq); fx *= invF; fz *= invF }
     const k = Math.max(0, Math.min(0.5, lag))
     const ahead = yoinkHoldDistance.value
     return {
-      p: [t.x + lv.x * k + fwd.x * ahead, t.y + lv.y * k + yoinkHoldHeight.value, t.z + lv.z * k + fwd.z * ahead],
+      p: [t.x + lv.x * k + fx * ahead, t.y + lv.y * k + yoinkHoldHeight.value, t.z + lv.z * k + fz * ahead],
       v: [lv.x, lv.y, lv.z],
     }
   }

@@ -30,8 +30,9 @@ export interface SkipRule {
  */
 export function skipOff(v: Readonly<V3>, n: Readonly<V3>, rule: SkipRule): V3 | null {
   if (!(rule.left > 0)) return null
-  const speed = Math.hypot(v[0], v[1], v[2])
-  if (!(speed > 1e-6)) return null
+  const speedSq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+  if (!(speedSq > 1e-12)) return null
+  const speed = Math.sqrt(speedSq)
   const into = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]
   // Moving away from the surface (grazing out of it): nothing to skip.
   if (into >= 0) return null
@@ -61,7 +62,8 @@ export function nearestOnSegment(a: Readonly<V3>, b: Readonly<V3>, c: Readonly<V
   const len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]
   const t = len2 > 0 ? Math.max(0, Math.min(1, ((c[0] - a[0]) * ab[0] + (c[1] - a[1]) * ab[1] + (c[2] - a[2]) * ab[2]) / len2)) : 0
   const point: V3 = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t]
-  return { distance: Math.hypot(c[0] - point[0], c[1] - point[1], c[2] - point[2]), point }
+  const dx = c[0] - point[0], dy = c[1] - point[1], dz = c[2] - point[2]
+  return { distance: Math.sqrt(dx * dx + dy * dy + dz * dz), point }
 }
 
 /** What a detonation does to the vehicle it was set off by, in a mode. */
