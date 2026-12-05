@@ -154,7 +154,7 @@ html[data-glass-material="flat"]:not([data-gfx="0"], [data-drive-glass="shed"]):
   html { --flat-card-blur: none; }
 }
 /* These older shell surfaces also have theme rules for Frost. Flat keeps their fill. */
-html[data-glass-material="flat"] .mira-shell.exploration-ui :is(.lobby-panels, .in-play-about),
+html[data-glass-material="flat"] .mira-shell.exploration-ui :is(.lobby-panels, .in-play-about, .modal-card),
 html[data-glass-material="flat"] .mira-shell.exploration-ui .world-inspector .rail-players {
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }

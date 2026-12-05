@@ -8,7 +8,7 @@
 
 /* ---- Everything else steps out. Opacity and visibility only: nothing is laid out again. ---- */
 /* The ~ rule covers the body children created after the shell (touch controls, name tags, daydream pill). */
-.mira-shell.is-paused > :not(.shell-minimap, .pause-veil, .bottom-stack, .exit-confirm, .in-play-about, .report-sheet, .wi-tooltip),
+.mira-shell.is-paused > :not(.shell-minimap, .pause-veil, .bottom-stack, .exit-confirm, .in-play-about, .report-sheet, dialog[open], .wi-tooltip),
 .mira-shell.is-paused ~ :is(.touch-controls, .mira-nametags, .daydream-pill),
 .mira-shell.is-paused .touch-controls {
   opacity: 0 !important; visibility: hidden; pointer-events: none;

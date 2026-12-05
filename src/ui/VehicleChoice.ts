@@ -22,6 +22,21 @@ export const VEHICLE_GLYPHS: readonly { id: VehicleKind; label: string; glyph: s
  * lands in the one they last chose. The glyph table, less any vehicle hidden in this build.
  */
 export const PLAY_VEHICLES = VEHICLE_GLYPHS.filter(vehicle => isVehicleAvailable(vehicle.id))
+/** One radio option shared by the Game card and the in-play switcher. */
+export function vehicleOption(option: { id: string; label: string; glyph?: string }, selected: boolean): HTMLButtonElement {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'wi-vehicle-option'
+  button.setAttribute('role', 'radio')
+  button.setAttribute('aria-checked', String(selected))
+  button.dataset.segVehicle = option.id
+  button.innerHTML = option.glyph ? `<svg viewBox="0 0 24 14" aria-hidden="true" focusable="false"><path d="${option.glyph}"/></svg>` : ''
+  const label = document.createElement('span')
+  label.textContent = option.label
+  button.append(label)
+  return button
+}
+
 const defaults: VehicleChoice = { vehicleKind: 'buggy-syn3h', bodyColor: '#1768b4', accentColor: '#49e6ff' }
 export function sanitizeVehicleChoice(value: Partial<VehicleChoice> | null): VehicleChoice {
   const color = (value: unknown, fallback: string) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback

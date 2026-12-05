@@ -87,24 +87,9 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehic
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-picker > .wi-vehicle-option { flex-direction: column; gap: 3px; padding: 0 4px; font-size: 12.5px; }
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-option svg { width: 22px; height: 12px; }
 }
-dialog.creator-portal {
-  position: fixed;
-  inset: 0;
-  margin: auto;
-  box-sizing: border-box;
-  width: min(22rem, calc(100vw - 2rem));
-  padding: 1.25rem;
-  background: #242322;
-  color: #fafafa;
-  border: 1px solid rgb(255 255 255 / .22);
-  border-radius: 16px;
-  font: 400 15px/1.45 Barlow, sans-serif;
-}
-.creator-portal::backdrop { background: rgb(0 0 0 / .55); }
-.creator-portal h2 { margin: 0 0 1rem; font-size: 1rem; }
 .creator-portal .creator-key-form { display: flex; gap: .65rem; }
 .creator-portal input { flex: 1; min-width: 0; }
-.creator-portal input, .creator-portal button { color: inherit; background: #343332; border: 1px solid #777; border-radius: 6px; padding: .45rem .65rem; font: inherit; font-size: 16px; }
+.creator-portal input, .creator-key-form button { color: inherit; background: #343332; border: 1px solid #777; border-radius: 6px; padding: .45rem .65rem; font: inherit; font-size: 16px; }
 .creator-portal .creator-key-note:empty { display: none; }
 
 .lobby-player-name { display: flex; align-items: center; gap: 1rem; padding: .75rem 1rem; }

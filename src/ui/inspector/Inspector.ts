@@ -1,3 +1,4 @@
+import { vehicleOption } from '../VehicleChoice'
 import { glassStyleChoice, glassStyles, LIQUID_TUNING_GROUPS, liquidEligible, liquidQualityHint } from '../glassMaterial'
 import { CARD_CLOSE } from '../cardClose'
 import { setLiveText } from '../liveText'
@@ -683,10 +684,8 @@ export class Inspector {
     const wrap = document.createElement('div'); wrap.className = 'wi-vehicle'
     const group = document.createElement('div'); group.className = 'wi-vehicle-picker'; group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', 'Vehicle')
     for (const option of this.options.vehicles().options) {
-      const button = document.createElement('button'); button.type = 'button'; button.className = 'wi-vehicle-option'; button.setAttribute('role', 'radio')
-      button.dataset.segVehicle = option.id; button.setAttribute('aria-checked', 'false'); button.tabIndex = -1
-      button.innerHTML = `${option.glyph ? `<svg viewBox="0 0 24 14" aria-hidden="true" focusable="false"><path d="${option.glyph}"/></svg>` : ''}<span></span>`
-      button.querySelector('span')!.textContent = option.label
+      const button = vehicleOption(option, false)
+      button.tabIndex = -1
       group.append(button)
     }
     const choose = (button: HTMLElement | null) => { if (button?.dataset.segVehicle && !button.matches('[aria-disabled=true]')) this.options.onVehicle(button.dataset.segVehicle) }

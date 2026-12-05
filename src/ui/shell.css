@@ -537,19 +537,7 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
   touch-action: pan-y;
   white-space: normal;
 }
-.mira-shell .galaxy-twin-chooser {
-  position: fixed;
-  max-width: min(420px, calc(100% - 32px));
-  padding: 22px;
-  margin: auto;
-  border: 1px solid var(--s3-line-quiet);
-  border-radius: var(--s3-radius);
-  background: var(--s3-space);
-  color: var(--s3-ink);
-  text-align: center;
-}
-.mira-shell .galaxy-twin-chooser::backdrop { background: rgb(0 0 0 / .55); }
-.mira-shell .galaxy-twin-chooser h2 { margin: 0 0 16px; font-size: 28px; }
+.galaxy-twin-chooser header { margin-bottom: 16px; }
 .mira-shell .galaxy-twin-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .mira-shell .galaxy-twin-actions button { min-height: 44px; }
 
@@ -723,13 +711,23 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
   right: auto; left: max(12px, env(safe-area-inset-left));
 }
 
-.play-help-dialog { color: #ecf5ff; background: #101a28; border: 1px solid #597185; border-radius: 12px; padding: 0; width: min(24rem, 90vw); }
-.play-help-dialog::backdrop { background: rgb(0 0 0 / 55%); }
-.play-help-dialog header { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 1rem; }
-.play-help-dialog header::after { position: absolute; content: ''; inset: auto 0 0; height: 1px; background: var(--rule); opacity: var(--scroll-rule-opacity, 0); transition: opacity 120ms ease-out; }
-@media (prefers-reduced-motion: reduce) { .play-help-dialog header::after { transition: none; } }
-.play-help-dialog section { overflow-y: auto; max-height: 65dvh; padding: 1rem; }
-.play-help-dialog section > button { display: block; width: 100%; margin-top: .6rem; }
+.mira-shell dialog.modal-card {
+  position: fixed; inset: 0; margin: auto; box-sizing: border-box;
+  width: min(460px, calc(100vw - 32px)); padding: 24px 28px 28px;
+  color: var(--s3-ink); border: 1px solid var(--s3-line-quiet); border-radius: var(--halo-r, 20px);
+  font: 400 15px/1.45 Barlow, sans-serif;
+}
+dialog.modal-card::backdrop { background: var(--dialog-dim, rgb(0 0 0 / .45)); }
+.modal-card header { position: relative; display: flex; align-items: center; justify-content: space-between; }
+.modal-card h2 { margin: 0; font: 600 19px/1.2 Barlow, sans-serif; letter-spacing: .06em; text-transform: uppercase; }
+.modal-card header::after { position: absolute; content: ''; inset: auto 0 0; height: 1px; background: var(--rule); opacity: var(--scroll-rule-opacity, 0); transition: opacity 120ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .modal-card header::after { transition: none; } }
+.play-help-dialog section { overflow-y: auto; max-height: 65dvh; }
+.play-help-dialog p { margin: 12px 0 22px; }
+.play-help-dialog .wi-vehicle-picker { display: flex; gap: 8px; }
+.play-help-dialog .wi-vehicle-option svg { width: 28px; height: 17px; fill: currentColor; }
+@media (max-width: 520px) { .mira-shell dialog.modal-card { padding: 20px 20px 24px; } }
+
 
 .policy-links { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1rem; }
 .policy-links a { color: inherit; text-underline-offset: .2em; }
