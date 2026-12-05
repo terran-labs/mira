@@ -243,20 +243,33 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const strength: N = mix(state.y, state.w, port).mul(nacellePower)
   const along: N = where.x
   // Each band bobs about its place at its own rate and phase, hashed from the band's index along
-  // the cone (nearest at rest), its port's seed and the look's seed. The bands are narrow, so the
-  // index's switch half-way between two of them falls where neither is lit.
-  const bandAt: N = along.mul(DIAMONDS).sub(drift), index: N = floor(bandAt.add(.5))
-  const key: N = index.mul(12.9898).add(portSeed.mul(78.233)).add(bob.w.mul(3.71))
-  const h1: N = fract(sin(key).mul(43758.5453)), h2: N = fract(sin(key.mul(1.618).add(4.1)).mul(24634.6345))
-  const bandRate: N = bob.x.mul(float(1).add(bob.y.mul(h1.mul(2).sub(1))))
-  const travel: N = drift.add(sin(time.mul(bandRate).add(h2).mul(Math.PI * 2)).mul(bob.z.mul(push.mul(.6).add(1)).min(.45)).mul(port))
-  // Shock diamonds and maglev rings: clamp base before pow so WebGL 2 never hits pow(0, fractional).
-  // Derive ringHalo (pow(sharp * 0.25)) via two sqrts of bandRaw instead of a second transcendental pow().
+  // the cone (nearest at rest), its port's seed and the look's seed. Skip 3x sin() on rear cones (port == 0).
+  const travel: N = Fn(() => {
+    const out = drift.toVar()
+    const p = port.toVar()
+    If(p.greaterThan(0.001), () => {
+      const bandAt: N = along.mul(DIAMONDS).sub(drift), index: N = floor(bandAt.add(.5))
+      const key: N = index.mul(12.9898).add(portSeed.mul(78.233)).add(bob.w.mul(3.71))
+      const h1: N = fract(sin(key).mul(43758.5453)), h2: N = fract(sin(key.mul(1.618).add(4.1)).mul(24634.6345))
+      const bandRate: N = bob.x.mul(float(1).add(bob.y.mul(h1.mul(2).sub(1))))
+      out.assign(drift.add(sin(time.mul(bandRate).add(h2).mul(Math.PI * 2)).mul(bob.z.mul(push.mul(.6).add(1)).min(.45)).mul(p)))
+    })
+    return out
+  })()
+  // Shock diamonds and maglev rings: skip cos/pow/sqrt on outer sheath where bandMask == 0 (~50% of plume area).
   const bandMask: N = mix(smoothstep(.06, .2, along), float(1), port).mul(inner).mul(DIAMONDS.min(1))
-  const bandBase: N = cos(along.mul(DIAMONDS).sub(travel).mul(Math.PI * 2)).mul(.5).add(.5)
-  const bandRaw: N = bandBase.max(1e-5).pow(sharp).toVar()
-  const band: N = bandRaw.mul(bandMask)
-  const ringHalo: N = bandRaw.sqrt().sqrt().mul(bandMask)
+  const bandPair: N = Fn(() => {
+    const out = vec2(0, 0).toVar()
+    const m = bandMask.toVar()
+    If(m.greaterThan(0.001), () => {
+      const bandBase: N = cos(along.mul(DIAMONDS).sub(travel).mul(Math.PI * 2)).mul(.5).add(.5)
+      const bandRaw: N = bandBase.max(1e-5).pow(sharp)
+      out.assign(vec2(bandRaw.mul(m), bandRaw.sqrt().sqrt().mul(m)))
+    })
+    return out
+  })()
+  const band: N = bandPair.x
+  const ringHalo: N = bandPair.y
   const stretch: N = attribute('stretch', 'vec3') as N
   // The cone is modelled at its designed length; each vertex carries the vector that stretches
   // it. `reach` is how far this vertex now lies from the cone's root, `full` the whole cone's.
@@ -281,38 +294,66 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   })()
   const across: N = mix(widths.x, widths.y, port).mul(nacelleWidth).mul(spread).mul(float(1).add(churn)).mul(float(1).sub(band.mul(PINCH)))
   // It bends with its nozzle: exhaust up for positive pitch, right for positive yaw, and the boom
-  // cones opposite ways for roll. Inside a deflector it follows the deflector's own angle; past
-  // it, half of it: the gas leaves along the deflected lip and straightens behind it.
-  const inside: N = clamp(reach.sub(lip), 0, exit.sub(lip).max(0)), past: N = beyond.max(0)
-  const bend: N = vec3(tan(vector.y.mul(nacelleVector)), tan(vector.x.add(vector.z.mul(side)).mul(nacelleVector)), 0).mul(inside.add(past.mul(BEND))).mul(rear)
+  // cones opposite ways for roll. Skip 2x tan() on belly ports (rear == 0).
+  const bend: N = Fn(() => {
+    const out = vec3(0, 0, 0).toVar()
+    const r = rear.toVar()
+    If(r.greaterThan(0.001), () => {
+      const inside: N = clamp(reach.sub(lip), 0, exit.sub(lip).max(0)), past: N = beyond.max(0)
+      out.assign(vec3(tan(vector.y.mul(nacelleVector)), tan(vector.x.add(vector.z.mul(side)).mul(nacelleVector)), 0).mul(inside.add(past.mul(BEND))).mul(r))
+    })
+    return out
+  })()
   material.positionNode = positionLocal.sub(radial).add(radial.mul(across)).add(stretch.mul(length.sub(1))).add(bend)
   const oneMinusAlong: N = float(1).sub(along).max(1e-5)
-  const fade: N = oneMinusAlong.pow(mix(float(1.2), look4.x, port))
   // Seen from the side the middle of the cone is brightest; seen from behind, up the cone, its
   // walls are edge on, so the diamonds carry it there as nested rings.
   const facing: N = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
   // A fast, uneven flicker, different on each nozzle.
   const rate: N = time.mul(look2.w)
   const flicker: N = float(1).add(sin(rate.mul(61).add(side.mul(2.1))).mul(.1)).add(sin(rate.mul(37.3).add(along.mul(9)).add(side)).mul(.08))
-  const pulse: N = sin(time.mul(look4.w).add(portSeed).mul(Math.PI * 2)).mul(.35).add(1)
-  // Apply pulse only to pushing (> 0) pads so unloaded airborne pads (-0.7) stay dim instead of strobing.
-  const power: N = strength.mul(brightness).mul(flicker).mul(float(1).add(push.max(0).mul(pulse)).add(push.min(0)).max(0))
-  // Core: deep saturated tint blended normally (stronger in daylight so bright snow behind it contrasts),
-  // then purple/cyan core, diamonds and white-hot root added.
+  // Skip pulse sin() on rear cones and unloaded ports (push <= 0).
+  const pushFactor: N = Fn(() => {
+    const out = float(1).add(push.min(0)).max(0).toVar()
+    const pPos = push.max(0).toVar()
+    If(pPos.greaterThan(0.001), () => {
+      const pulse: N = sin(time.mul(look4.w).add(portSeed).mul(Math.PI * 2)).mul(.35).add(1)
+      out.assign(float(1).add(pPos.mul(pulse)).add(push.min(0)).max(0))
+    })
+    return out
+  })()
+  const power: N = strength.mul(brightness).mul(flicker).mul(pushFactor)
+  // Core vs sheath branches: skip core pow() on sheath pixels and sheath pow(1.8) on core pixels.
+  const coreSheath: N = Fn(() => {
+    const coreA = float(0).toVar()
+    const coreL = float(0).toVar()
+    const sheathL = float(0).toVar()
+    const sheathA = float(0).toVar()
+    const inn = inner.toVar()
+    const sh = sheath.toVar()
+    If(inn.greaterThan(0.001), () => {
+      const fade: N = oneMinusAlong.pow(mix(float(1.2), look4.x, port))
+      const root: N = float(1).sub(smoothstep(0, heat.mul(.3).add(.03), along))
+      const bandCover: N = band.max(ringHalo.mul(.65).mul(dayBoostV.min(1)))
+      coreA.assign(clamp(fade.mul(power).mul(facing.mul(.3).add(.6)).mul(coverScale), 0, .94).mul(inn).mul(solid.add(bandCover.mul(float(1).sub(solid)))))
+      coreL.assign(fade.mul(power).mul(facing.mul(.6).add(.25).mul(solid).add(band.mul(1.6)).add(root.mul(.8).mul(solid))).mul(inn))
+    })
+    If(sh.greaterThan(0.001), () => {
+      const sLight = oneMinusAlong.pow(1.8).mul(facing.mul(facing)).mul(power).mul(look2.z).mul(sh)
+      sheathL.assign(sLight)
+      sheathA.assign(clamp(sLight.mul(.55).mul(dayBoostV), 0, .55))
+    })
+    return vec4(coreA, coreL, sheathL, sheathA)
+  })()
+  const coreAlpha: N = coreSheath.x, coreLight: N = coreSheath.y, sheathLight: N = coreSheath.z, sheathAlpha: N = coreSheath.w
   const root: N = float(1).sub(smoothstep(0, heat.mul(.3).add(.03), along))
-  const bandCover: N = band.max(ringHalo.mul(.65).mul(dayBoostV.min(1)))
-  const coreAlpha: N = clamp(fade.mul(power).mul(facing.mul(.3).add(.6)).mul(coverScale), 0, .94).mul(inner).mul(solid.add(bandCover.mul(float(1).sub(solid))))
   const hot: N = mix(mix(vec3(core), vec3(shock), band), vec3(1), root)
-  const coreLight: N = fade.mul(power).mul(facing.mul(.6).add(.25).mul(solid).add(band.mul(1.6)).add(root.mul(.8).mul(solid)))
-  // Sheath: soft violet added light, with saturated daylight backing against bright snow.
-  const sheathLight: N = oneMinusAlong.pow(1.8).mul(facing.mul(facing)).mul(power).mul(look2.z).mul(sheath)
-  const sheathAlpha: N = clamp(sheathLight.mul(.55).mul(dayBoostV), 0, .55)
   // under.w: thruster.opacity, how solid the body reads against its glow.
   const alpha: N = clamp(coreAlpha.add(sheathAlpha), 0, .95).mul(under.w)
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
-  const added: N = hot.mul(coreLight).mul(inner).add(vec3(glow).mul(sheathLight)).mul(ADDED).mul(hotExpV).mul(addedScale)
+  const added: N = hot.mul(coreLight).add(vec3(glow).mul(sheathLight)).mul(ADDED).mul(hotExpV).mul(addedScale)
   // The propulsor under water. Guard the entire underwater path (atan, 4 pows, 4 sines, bubble
   // cell sqrt) behind sub > 0.001 so air plumes skip it completely.
   const waterShade: N = Fn(() => {
