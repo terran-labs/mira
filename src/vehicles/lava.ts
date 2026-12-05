@@ -243,23 +243,30 @@ function softenController(body:RAPIER.RigidBody,state:LiquidState,grip:number):v
 }
 /** Runs after each vehicle controller, so wheel, wing and jet forces cannot skim through lava. */
 export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terrain:Terrain,input:{x:number;y:number;z:number;brakes?:boolean},kind:string,state:LiquidState,dt:number,wingsOpen=false):void {
- const p=body.translation(),surface=terrain.liquidHeightAt?.(p.x,p.z)??-Infinity
+ const p=body.translation()
  const type=liquidKind(terrain,p.x,p.z)
- state.lavaDepth=type==='lava'&&Number.isFinite(surface)?Math.max(0,surface-p.y):0
  state.stuck=false;state.skipping=0
  ageWheelSkips(state.wheelSkips,dt)
  state.heat=Math.max(0,state.heat-dt/lavaCoolingTime.value)
- // Contact begins when the lower chassis enters, not while a hover vehicle rides above it.
- const immersion=Number.isFinite(surface)&&type?Math.max(0,surface-p.y+.25):0
+ state.wingLiftSurface=-Infinity;state.wingLiftSpeed=0;state.wingLaunchSpeed=0;state.fastWingContact=false
+ state.wingWasOpen=wingsOpen
  const buggy=kind==='buggy'||kind==='buggy-syn3h'||kind==='buggy-classic'
+ if(!type){
+  state.lavaDepth=0;state.wingLiftAvailable=false;state.wasImmersed=false
+  if(buggy){state.hullWet=0;state.hull.mean=0;state.hull.axle=0}
+  return
+ }
+ const surface=terrain.liquidHeightAt?.(p.x,p.z)??-Infinity
+ const lava=type==='lava'
+ state.lavaDepth=lava&&Number.isFinite(surface)?Math.max(0,surface-p.y):0
+ // Contact begins when the lower chassis enters, not while a hover vehicle rides above it.
+ const immersion=Number.isFinite(surface)?Math.max(0,surface-p.y+.25):0
  // Wings get a buggy out of trouble by floating it, not by a lift field: no escape state.
  state.wingLiftAvailable=buggy&&liquidWingBuoyancy.value>0&&immersion>0
- state.wingLiftSurface=-Infinity;state.wingLiftSpeed=0;state.wingLaunchSpeed=0;state.fastWingContact=false
- state.wasImmersed=immersion>0;state.wingWasOpen=wingsOpen
+ state.wasImmersed=immersion>0
  if(type==='water'&&immersion>0){state.heat=0;state.heatHeight=-100}
- const lava=type==='lava'
- const v=body.linvel(),w=body.angvel(),r=body.rotation();liquidQ.set(r.x,r.y,r.z,r.w)
  if(lava&&immersion>0){
+  const r=body.rotation();liquidQ.set(r.x,r.y,r.z,r.w)
   const wasCold=state.heat===0
   state.heat=1
   wetNormal.set(0,1,0).applyQuaternion(inverseQ.copy(liquidQ).invert())
@@ -267,12 +274,14 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   if(state.heatHeight===-100||surface-p.y>state.heatHeight||wasCold){state.heatNormal.copy(wetNormal);state.heatHeight=surface-p.y}
  }
  // Out of the liquid the hull is dry: nothing stale may drag the motor or soften the tyres.
- if(buggy&&!(type&&(lava||waterSinking.value))){state.hullWet=0;state.hull.mean=0;state.hull.axle=0}
- if(buggy&&type&&(lava||waterSinking.value)){
+ if(buggy&&!(lava||waterSinking.value)){state.hullWet=0;state.hull.mean=0;state.hull.axle=0}
+ if(buggy&&(lava||waterSinking.value)){
   // The buggy's hull columns reach a metre above its centre, so it feels the liquid before its centre is in.
   if(!Number.isFinite(surface)||p.y>surface+1.2+(wingsOpen?1:0)){state.hullWet=0;state.hull.mean=0;state.hull.axle=0;return}
+  const v=body.linvel()
   state.stuck=lava&&state.lavaDepth>=.3&&Math.hypot(v.x,v.z)<1.5
   if(body.isKinematic())return
+  if(!lava){const r=body.rotation();liquidQ.set(r.x,r.y,r.z,r.w)}
   // Forces only. Tyres on the bed bite less as the liquid carries the weight; with the wings
   // open the air flight model fades out as the hull goes under and the wings work as hydrofoils.
   softenController(body,state,wingsOpen?1-Math.min(1,state.hull.mean*2):1-(1-(lava?lavaGrip:waterGrip).value)*Math.min(1,state.hullWet*2))
@@ -329,6 +338,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   return
  }
  if(!immersion||type==='water')return
+ const v=body.linvel(),w=body.angvel(),r=body.rotation();liquidQ.set(r.x,r.y,r.z,r.w)
  const fraction=Math.min(1,immersion/.5)
  state.stuck=state.lavaDepth>=lavaSinkDepth.value*.65&&Math.hypot(v.x,v.z)<1.5
  if(body.isKinematic())return

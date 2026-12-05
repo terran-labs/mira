@@ -62,7 +62,12 @@ function fillArc(path: SVGPathElement, last: number, start: number, turn: 1 | -1
 
 export class FocusHud {
   readonly element = document.createElement('div')
-  private readonly text = new Map<string, HTMLElement[]>()
+  private readonly speedEl: HTMLElement | null
+  private readonly altitudeEl: HTMLElement | null
+  private readonly speedUnitEl: HTMLElement | null
+  private readonly heightUnitEl: HTMLElement | null
+  private readonly worldEl: HTMLElement | null
+  private readonly thrustEl: HTMLElement | null
   /** The THRUST lines, cached so the per-frame update neither queries nor allocates. */
   private thrustRows: HTMLElement[] = []
   private thrustHoldEl: HTMLElement | null = null
@@ -73,6 +78,13 @@ export class FocusHud {
   private altitudeFill = -1
   private thrustShown = false
   private thrustHeldShown = false
+  private lastStyle = -1
+  private lastReticle = -1
+  private lastUnits = -1
+  private lastWorld = ''
+  private lastSpeedStr = ''
+  private lastAltStr = ''
+  private lastThrustStr = ''
   constructor(parent: HTMLElement) {
     this.element.className = 'focus-hud'; this.element.setAttribute('aria-hidden', 'true')
     this.element.innerHTML = `<svg viewBox="-800 -450 1600 900" preserveAspectRatio="xMidYMid slice">
@@ -83,7 +95,12 @@ export class FocusHud {
     <div class="fh-read fh-left" data-style="0"><b><span data-t="speed"></span><i data-t="speedUnit"></i></b><small>SPEED</small></div>
     <div class="fh-read fh-right" data-style="0"><b><span data-t="altitude"></span><i data-t="heightUnit"></i></b><small title="Altitude above sea level">ALT</small><small data-thrust hidden>THRUST <span data-t="thrust"></span><span data-thrust-hold hidden> · HOLD</span></small></div>
     <div class="fh-read fh-top" data-style="0"><small data-t="world"></small></div>`
-    for (const node of this.element.querySelectorAll<HTMLElement>('[data-t]')) { const key = node.dataset.t!; this.text.set(key, [...(this.text.get(key) ?? []), node]) }
+    this.speedEl = this.element.querySelector<HTMLElement>('[data-t="speed"]')
+    this.altitudeEl = this.element.querySelector<HTMLElement>('[data-t="altitude"]')
+    this.speedUnitEl = this.element.querySelector<HTMLElement>('[data-t="speedUnit"]')
+    this.heightUnitEl = this.element.querySelector<HTMLElement>('[data-t="heightUnit"]')
+    this.worldEl = this.element.querySelector<HTMLElement>('[data-t="world"]')
+    this.thrustEl = this.element.querySelector<HTMLElement>('[data-t="thrust"]')
     this.thrustRows = [...this.element.querySelectorAll<HTMLElement>('[data-thrust]')]
     this.thrustHoldEl = this.element.querySelector<HTMLElement>('[data-thrust-hold]')
     // Drawn every frame: held once, as the markup above is built once.
@@ -91,31 +108,36 @@ export class FocusHud {
     this.altitudeArc = this.element.querySelector<SVGPathElement>('[data-arc=altitude]')!
     parent.append(this.element)
   }
-  private set(key: string, value: string): void { for (const node of this.text.get(key) ?? []) setLiveText(node, value) }
   /** Call every frame; it does nothing unless the display is on screen. */
   update(visible: boolean, t: Telemetry): void {
-    const style = String(Math.round(focusStyle.value)), reticle = String(Math.round(reticleStyle.value))
-    if (this.element.dataset.showStyle !== style) this.element.dataset.showStyle = style
-    if (this.element.dataset.showReticle !== reticle) this.element.dataset.showReticle = reticle
+    const styleNum = Math.round(focusStyle.value), reticleNum = Math.round(reticleStyle.value)
+    if (styleNum !== this.lastStyle) { this.lastStyle = styleNum; this.element.dataset.showStyle = String(styleNum) }
+    if (reticleNum !== this.lastReticle) { this.lastReticle = reticleNum; this.element.dataset.showReticle = String(reticleNum) }
     if (!visible) return
     // Only the Jet reports thrust; every other vehicle leaves it undefined and the line hides.
     const thrust = t.thrust !== undefined
     if (thrust !== this.thrustShown) { this.thrustShown = thrust; for (const node of this.thrustRows) node.hidden = !thrust }
     if (thrust) {
-      this.set('thrust', thrustPercent(t.thrust!))
+      const ts = thrustPercent(t.thrust!)
+      if (ts !== this.lastThrustStr) { this.lastThrustStr = ts; if (this.thrustEl) setLiveText(this.thrustEl, ts) }
       const held = Boolean(t.thrustHeld)
       if (held !== this.thrustHeldShown) { this.thrustHeldShown = held; if (this.thrustHoldEl) this.thrustHoldEl.hidden = !held }
     } else if (this.thrustHeldShown) {
       this.thrustHeldShown = false
       if (this.thrustHoldEl) this.thrustHoldEl.hidden = true
     }
-    const units = displayUnits.value, speed = speedValue(t.speed, units), height = heightValue(t.altitude, units)
-    // The arcs keep one physical scale whatever the units: speed full at the vehicle's own scale
-    // (instrumentScales.ts; the old 140 mph when none is given), height at its scale (600 m today).
-    this.set('speed', wholeNumber(speed)); this.set('altitude', wholeNumber(height))
-    this.set('speedUnit', speedUnit(units)); this.set('heightUnit', heightUnit(units))
-    this.set('world', t.world)
-    if (style === '0') {
+    const units = displayUnits.value
+    if (units !== this.lastUnits) {
+      this.lastUnits = units
+      if (this.speedUnitEl) setLiveText(this.speedUnitEl, speedUnit(units))
+      if (this.heightUnitEl) setLiveText(this.heightUnitEl, heightUnit(units))
+    }
+    const speedStr = wholeNumber(speedValue(t.speed, units))
+    if (speedStr !== this.lastSpeedStr) { this.lastSpeedStr = speedStr; if (this.speedEl) setLiveText(this.speedEl, speedStr) }
+    const altStr = wholeNumber(heightValue(t.altitude, units))
+    if (altStr !== this.lastAltStr) { this.lastAltStr = altStr; if (this.altitudeEl) setLiveText(this.altitudeEl, altStr) }
+    if (t.world !== this.lastWorld) { this.lastWorld = t.world; if (this.worldEl) setLiveText(this.worldEl, t.world) }
+    if (styleNum === 0) {
       this.speedFill = fillArc(this.speedArc, this.speedFill, 150, 1, Math.abs(t.speed) / (t.speedScale ?? FALLBACK_TOP_SPEED))
       this.altitudeFill = fillArc(this.altitudeArc, this.altitudeFill, 30, -1, Math.max(0, t.altitude) / (t.heightScale ?? HEIGHT_FULL_SCALE))
     }

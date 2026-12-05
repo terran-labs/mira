@@ -169,6 +169,10 @@ const FOG_LOBE_DAY = 4, FOG_LOBE_LOW_SUN = 48
  */
 const FOG_AIR_SHADE_FROM = -0.1, FOG_AIR_SHADE_TO = 0.25
 /** Scale a colour down so its brightest channel is at most `max`, keeping its hue. */
+const HORIZONTAL_MID = Math.sqrt(1 - 0.35 ** 2)
+const midDirScratch: Vec3 = [0, 0.35, 0]
+const midRgbScratch: RGB = [0, 0, 0]
+
 function capRGB(c: RGB, max: number): RGB {
   const m = Math.max(c[0], c[1], c[2])
   if (m > max) for (let i = 0; i < 3; i++) c[i] *= max / m
@@ -591,14 +595,14 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // colour the land fades into, so the planet's edge melts into the sky.
     const hz = sky.haze, h = hazeNow(skyHazeState), air = Math.max(0, atmosphereValue()), aer = aerialDensityNow()
     const bearing = fogState.sunXZ
-    const horizontal = Math.sqrt(1 - 0.35 ** 2)
-    const midDir: Vec3 = [-bearing.y * horizontal, 0.35, bearing.x * horizontal]
-    const mid = capRGB(sanitizeRGB(skyRadiance(midDir, sun, sp), 1e3), FOG_MAX)
+    midDirScratch[0] = -bearing.y * HORIZONTAL_MID
+    midDirScratch[2] = bearing.x * HORIZONTAL_MID
+    const mid = capRGB(sanitizeRGB(skyRadiance(midDirScratch, sun, sp, midRgbScratch), 1e3), FOG_MAX)
     if (leftAir > 0) {
-      const midAtmo = capRGB(sanitizeRGB(groundSky(midDir, sun, sp, rgb), 1e3), FOG_MAX)
+      const midAtmo = capRGB(sanitizeRGB(groundSky(midDirScratch, sun, sp, rgb), 1e3), FOG_MAX)
       for (let i = 0; i < 3; i++) mid[i] += (midAtmo[i] - mid[i]) * leftAir
     }
-    hz.mid.value.set(...mid)
+    hz.mid.value.set(mid[0], mid[1], mid[2])
     hz.strength.value = (h.density > 0 || fogState.density * air > 0 || aer > 0) ? horizonHaze.value : 0
     hz.density.value = h.density
     hz.height.value = h.height

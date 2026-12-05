@@ -216,13 +216,14 @@ export class Ripples {
     this.pulses.clear()
     this.sleep.reset()
   }
+  private readonly emitDisturb = (x: number, z: number, r: number, s: number) => this.disturb(x, z, r, s)
   update(dt:number,cameraX:number,cameraZ:number) {
     if(!this.renderer)return
     if(!waterRipples.value){
       if(this.positioned||this.queue.events.length||this.pulses.count)this.resetField()
       return
     }
-    this.pulses.step(dt,(x,z,r,s)=>this.disturb(x,z,r,s))
+    if(this.pulses.count)this.pulses.step(dt,this.emitDisturb)
     // Per 120 Hz step, so the field falls to 1/e over water.ripplePersistence seconds.
     const persistence=Math.max(.05,waterRipplePersistence.value)
     this.sleep.settle=Math.max(10,persistence*7)

@@ -235,8 +235,15 @@ export class ProceduralTerrain implements Terrain {
     // Every vehicle in the scene (the player, bots and other players) marks its object
     // with its heat state; the grass bends under those.
     const scene = game.scene
-    this.cover.setVehicles(function* () {
-      for (const o of scene.children) if (o.userData.vehicleHeat) yield o
+    const coverVehicles: THREE.Object3D[] = []
+    this.cover.setVehicles(() => {
+      coverVehicles.length = 0
+      const children = scene.children
+      for (let i = 0; i < children.length; i++) {
+        const o = children[i]
+        if (o.userData.vehicleHeat) coverVehicles.push(o)
+      }
+      return coverVehicles
     })
 
     this.unsubscribe = params.onChange((id) => {
