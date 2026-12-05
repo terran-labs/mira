@@ -1,0 +1,10 @@
+windows/target/
+windows/icon.ico
+windows/gen/
+windows/tauri.conf.json
+linux/channel.json
+linux/icon.png
+linux/electron-builder.json
+linux/dist/
+__pycache__/
+windows/icon.png
