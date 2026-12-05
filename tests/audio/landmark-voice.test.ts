@@ -2,7 +2,7 @@
 // cutoff or frequency makes setTargetAtTime throw and stops the frame's whole audio update; a
 // landmark heard with world.monumentEffect at 0 or in the lobby.
 import { describe, expect, it } from 'vitest'
-import { LANDMARK_MODES, landmarkChord, landmarkMix } from '../../src/audio/landmarkVoice'
+import { LANDMARK_MODES, landmarkChord, landmarkMix, scheduleSanctuaryThunder } from '../../src/audio/landmarkVoice'
 import { landmarkResonance, stepResonance, type LandmarkResonance } from '../../src/world/terrain/landmarkResonance'
 
 const right = { x: 1, y: 0, z: 0 }
@@ -11,6 +11,17 @@ const state = (over: Partial<LandmarkResonance> = {}): LandmarkResonance =>
 const finite = (o: Record<string, number>) => Object.values(o).every(Number.isFinite)
 
 describe('landmark voice', () => {
+  it('schedules an audible thunderclap that returns to silence', () => {
+    const envelope: { gain: number; time: number }[] = []
+    const record = (gain: number, time: number) => envelope.push({ gain, time })
+    scheduleSanctuaryThunder({
+      cancelScheduledValues: () => {},
+      setValueAtTime: record, exponentialRampToValueAtTime: record, linearRampToValueAtTime: record,
+    } as unknown as AudioParam, 10)
+    expect(envelope.every((v, i) => Number.isFinite(v.gain) && (i === 0 || v.time > envelope[i - 1].time))).toBe(true)
+    expect(Math.max(...envelope.map(v => v.gain))).toBeGreaterThan(0)
+    expect(envelope[envelope.length - 1].gain).toBe(0)
+  })
   it('gives every biome and seed a finite, audible chord', () => {
     for (let kind = -1; kind <= LANDMARK_MODES.length; kind++) {
       for (const seed of [0, 1, 7, 123456, -99, 2 ** 31, NaN]) {

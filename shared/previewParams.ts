@@ -1,6 +1,19 @@
 /** Runtime preview settings shared by the game and the room, without renderer dependencies. */
 import { defineParam } from './params'
 
+export const monumentPhenomena = defineParam<number>({
+  id: 'world.monumentPhenomena', label: 'Monument sanctuary phenomena', group: 'World',
+  scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+export const phenomenaDelay = defineParam<number>({
+  id: 'monument.phenomenaDelay', label: 'Sanctuary charge time (s)', group: 'World',
+  scope: 'world', default: 6, min: 0.25, max: 60, step: 0.25,
+})
+export const phenomenaSelector = defineParam<number>({
+  id: 'monument.phenomenaSelector', label: 'Sanctuary phenomenon (-1 shuffle, 0 float, 1 colour, 2 X-ray, 3 storm, 4 soar, 5 pillar)', group: 'World',
+  scope: 'world', default: -1, min: -1, max: 5, step: 1,
+})
+
 export const lobbyCelestial = defineParam<number>({
   id: 'sky.lobbyCelestial', label: 'Show celestial bodies from the lobby solar system',
   group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
