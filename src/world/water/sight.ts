@@ -18,7 +18,7 @@
  * The uniforms are written by `Underwater.update` once a frame. With no Underwater installed
  * (labs, tests) they describe dry air and the share is 1.
  */
-import { Fn, If, cameraPosition, cameraWorldMatrix, exp, float, mix, positionView, positionWorld, renderGroup, smoothstep, uniform } from 'three/tsl'
+import { Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max, mix, positionView, positionWorld, renderGroup, smoothstep, uniform } from 'three/tsl'
 import { lensBlend, mediumHere } from './drawnSurface'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -90,7 +90,7 @@ export function groundSeenThroughWaterNode(): N {
     If(under.lessThanEqual(0.001), () => {
       If(below.greaterThan(0.001), () => {
         const d = positionWorld.sub(cameraPosition)
-        const absY = d.y.abs().div(d.length().max(1e-5))
+        const absY = d.y.abs().mul(inverseSqrt(max(d.dot(d), 1e-10)))
         const column = below.mul(float(1.3).add(float(1).sub(absY).mul(0.6)))
         out.assign(exp(column.mul(colLoss.mul(COLUMN_SCATTER)).negate()))
       })

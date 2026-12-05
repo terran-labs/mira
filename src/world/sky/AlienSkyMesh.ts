@@ -371,7 +371,7 @@ export class AlienSkyMesh extends Mesh {
     const buildCometVertex = (part: 'head' | 'tail') => Fn(() => {
       const out = vec4(0.0, 1.0, 0.0, 0.0).toVar() as N
       If(starsV.greaterThan(0.0).and(cometFreqV.greaterThan(0.0)).and(cometStrV.greaterThan(0.0)), () => {
-        const cCycle = time.div(COMET_CYCLE_SECONDS)
+        const cCycle = time.mul(1 / COMET_CYCLE_SECONDS)
         const cSlot = floor(cCycle)
         const cU = fract(cCycle)
         const cHash = fract(sin(cSlot.mul(137.3).add(2.41)).mul(43758.5453))
