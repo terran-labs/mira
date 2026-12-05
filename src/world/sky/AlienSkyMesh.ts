@@ -294,10 +294,13 @@ export class AlienSkyMesh extends Mesh {
    */
   readonly haze = {
     strength: uniform(0), density: uniform(0), height: uniform(40), aerialDensity: uniform(0), aerialHeight: uniform(1600),
+    camDensity: uniform(0), camAerialDensity: uniform(0),
+    curvedK: uniform(0), aerialCurvedK: uniform(0),
     uniformDensity: uniform(0),
     camAbove: uniform(2), invR: uniform(0),
     mid: uniform(new Vector3()), toward: uniform(new Vector3()), side: uniform(new Vector3()), away: uniform(new Vector3()),
-    sunXZ: uniform(new Vector2(1, 0)), lobe: uniform(4), tint: uniform(new Vector3(1, 1, 1)), tintAmount: uniform(0),
+    towardDelta: uniform(new Vector3()), awayDelta: uniform(new Vector3()),
+    sunXZ: uniform(new Vector2(1, 0)), lobe: uniform(4), tint: uniform(new Vector3(1, 1, 1)), tintNorm: uniform(new Vector3(1, 1, 1)), tintAmount: uniform(0),
   }
   raysCamera: Camera | null = null
   private readonly raysOn = uniform(0).setGroup(renderGroup).onRenderUpdate(frame =>
@@ -766,7 +769,7 @@ export class AlienSkyMesh extends Mesh {
       const haze = this.haze as Record<string, N>
       If(skyNeed.and(haze.strength.greaterThan(0.0)).and(direction.y.lessThan(SKY_HAZE_TOP)), () => {
         const tau = skyHazeDepth(direction, haze as never)
-        const colour = hazeTinted(hazeDirectionalColour(direction, haze as never), haze.tint, haze.tintAmount)
+        const colour = hazeTinted(hazeDirectionalColour(direction, haze as never), haze.tint, haze.tintAmount, haze.tintNorm)
         // Faded out before the test's edge, so no line is drawn across the sky there.
         const fade = float(1.0).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
         texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade)))

@@ -18,7 +18,7 @@
  * The uniforms are written by `Underwater.update` once a frame. With no Underwater installed
  * (labs, tests) they describe dry air and the share is 1.
  */
-import { Fn, If, cameraPosition, cameraWorldMatrix, exp, float, mix, normalize, positionView, positionWorld, renderGroup, select, smoothstep, uniform } from 'three/tsl'
+import { Fn, If, cameraPosition, cameraWorldMatrix, exp, float, mix, positionView, positionWorld, renderGroup, smoothstep, uniform } from 'three/tsl'
 import { lensBlend, mediumHere } from './drawnSurface'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -89,16 +89,21 @@ export function groundSeenThroughWaterNode(): N {
     const below = lvl.sub(positionWorld.y).clamp(0, 1e3)
     If(under.lessThanEqual(0.001), () => {
       If(below.greaterThan(0.001), () => {
-        const sight = normalize(positionWorld.sub(cameraPosition))
-        const column = below.mul(float(1.3).add(float(1).sub(sight.y.abs()).mul(0.6)))
+        const d = positionWorld.sub(cameraPosition)
+        const absY = d.y.abs().div(d.length().max(1e-5))
+        const column = below.mul(float(1.3).add(float(1).sub(absY).mul(0.6)))
         out.assign(exp(column.mul(colLoss.mul(COLUMN_SCATTER)).negate()))
       })
     }).Else(() => {
       const distance = positionView.length()
       const view = cameraWorldMatrix.transformDirection(positionView)
-      const toSurface = lvl.sub(cameraPosition.y).max(0).div(view.y.max(1e-5))
       const exits = view.y.greaterThan(0).and(isLava.lessThan(0.5))
-      const waterPath = select(exits, distance.min(toSurface), distance)
+      const waterPath = distance.toVar()
+      // Skip surface-exit division on downward underwater sight lines (nearly all ground marks).
+      If(exits, () => {
+        const toSurface = lvl.sub(cameraPosition.y).max(0).div(view.y.max(1e-5))
+        waterPath.assign(distance.min(toSurface))
+      })
       const kept = exp(waterPath.mul(ext).negate())
       const within = kept.mul(smoothstep(0, 0.1, kept))
       If(under.greaterThanEqual(0.999), () => {
@@ -106,8 +111,8 @@ export function groundSeenThroughWaterNode(): N {
       }).Else(() => {
         const above = float(1).toVar()
         If(below.greaterThan(0.001), () => {
-          const sight = normalize(positionWorld.sub(cameraPosition))
-          const column = below.mul(float(1.3).add(float(1).sub(sight.y.abs()).mul(0.6)))
+          const absY = view.y.abs().div(distance.max(1e-5))
+          const column = below.mul(float(1.3).add(float(1).sub(absY).mul(0.6)))
           above.assign(exp(column.mul(colLoss.mul(COLUMN_SCATTER)).negate()))
         })
         out.assign(mix(above, within, under))

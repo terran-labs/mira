@@ -661,21 +661,33 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       for (let i = 0; i < 3; i++) mid[i] += (midAtmo[i] - mid[i]) * leftAir
     }
     hz.mid.value.set(mid[0], mid[1], mid[2])
+    const camAbove = Math.max(0, game.camera.position.y - h.sea)
+    const invR = curveFactor()
+    const aerialH = aerialHeightNow()
     hz.strength.value = (h.density > 0 || fogState.density * air > 0 || aer > 0) ? horizonHaze.value : 0
     hz.density.value = h.density
     hz.height.value = h.height
     hz.aerialDensity.value = aer
-    hz.aerialHeight.value = aerialHeightNow()
+    hz.aerialHeight.value = aerialH
+    hz.camDensity.value = h.density > 0 ? h.density * Math.exp(-camAbove / Math.max(h.height, 1e-6)) : 0
+    hz.camAerialDensity.value = aer > 0 ? aer * Math.exp(-camAbove / Math.max(aerialH, 1e-6)) : 0
+    hz.curvedK.value = h.height * invR * (8 / Math.PI)
+    hz.aerialCurvedK.value = aerialH * invR * (8 / Math.PI)
     // The uniform fog thins with the air too, as it does on the land (fog.ts).
     hz.uniformDensity.value = fogState.density * air * (planetary ? airAt(game.camera.position.y, atmo.shape) : 1)
-    hz.camAbove.value = Math.max(0, game.camera.position.y - h.sea)
-    hz.invR.value = curveFactor()
+    hz.camAbove.value = camAbove
+    hz.invR.value = invR
     ;(hz.toward.value as THREE.Vector3).copy(fogState.toward)
     ;(hz.side.value as THREE.Vector3).copy(fogState.side)
     ;(hz.away.value as THREE.Vector3).copy(fogState.away)
+    ;(hz.towardDelta.value as THREE.Vector3).copy(fogState.towardDelta)
+    ;(hz.awayDelta.value as THREE.Vector3).copy(fogState.awayDelta)
     ;(hz.sunXZ.value as THREE.Vector2).copy(fogState.sunXZ)
     hz.lobe.value = fogState.lobe
-    ;(hz.tint.value as THREE.Vector3).set(hazeTintR.value, hazeTintG.value, hazeTintB.value)
+    const tr = hazeTintR.value, tg = hazeTintG.value, tb = hazeTintB.value
+    ;(hz.tint.value as THREE.Vector3).set(tr, tg, tb)
+    const invTintLum = 1 / Math.max(tr * 0.2126 + tg * 0.7152 + tb * 0.0722, 0.05)
+    ;(hz.tintNorm.value as THREE.Vector3).set(tr * invTintLum, tg * invTintLum, tb * invTintLum)
     hz.tintAmount.value = hazeTintAmount.value
     banks.update(hour, game.camera.position, sun[1])
 

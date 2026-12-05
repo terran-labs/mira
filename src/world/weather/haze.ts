@@ -40,6 +40,9 @@ export interface HazeColourInputs {
   sunXZ: N
   /** Power of the glow toward the sun (narrow at a low sun). */
   lobe: N
+  /** Precomputed CPU deltas (toward - side, away - side) when provided. */
+  towardDelta?: N
+  awayDelta?: N
   /** Share of the sun-ward glow the air at this pixel takes (1 open air; see Environment). */
   mid?: N
   lit?: N
@@ -55,12 +58,13 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
   const horizon = Fn(() => {
     const out = (u.side as N).toVar() as N
     const c = cosA.toVar() as N
-    If(c.greaterThan(0.001), () => {
+    // Match Environment.ts: 0.05^4 = 6.25e-6 is invisible, skipping pow() near perpendicular.
+    If(c.greaterThan(0.05), () => {
       let towardW = pow(c, u.lobe) as N
       if (u.lit) towardW = towardW.mul(u.lit)
-      out.addAssign(u.toward.sub(u.side).mul(towardW))
+      out.addAssign((u.towardDelta ?? u.toward.sub(u.side)).mul(towardW))
     }).ElseIf(c.lessThan(-0.001), () => {
-      out.addAssign(u.away.sub(u.side).mul(c.negate()))
+      out.addAssign((u.awayDelta ?? u.away.sub(u.side)).mul(c.negate()))
     })
     return out
   })() as N
@@ -68,14 +72,15 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
 }
 
 /** Shift `color` toward `tint`'s hue at `amount`, keeping its brightness. */
-export function hazeTinted(color: N, tint: N, amount: N): N {
+export function hazeTinted(color: N, tint: N, amount: N, tintNorm?: N): N {
   return Fn(() => {
     const baseCol = color as N
     const out = vec3(baseCol).toVar() as N
     If((amount as N).greaterThan(0.001), () => {
       const w = vec3(...LUM)
       const lum = dot(baseCol, w) as N
-      const tinted = tint.mul(lum.div(max(dot(tint, w), 0.05)))
+      // When tintNorm (= tint / max(dot(tint, LUM), 0.05)) is precomputed on CPU, skip dot/max/div.
+      const tinted = tintNorm ? tintNorm.mul(lum) : tint.mul(lum.div(max(dot(tint, w), 0.05)))
       out.assign(mix(baseCol, tinted, amount))
     })
     return out
@@ -88,6 +93,10 @@ export interface SkyHazeInputs {
   density: N; height: N
   /** Aerial layer at sea level (per metre) and its scale height. */
   aerialDensity: N; aerialHeight: N
+  /** Optional CPU-precomputed density * exp(-max(camAbove, 0) / height) per layer. */
+  camDensity?: N; camAerialDensity?: N
+  /** Optional CPU-precomputed height * invR * (8 / pi) per layer. */
+  curvedK?: N; aerialCurvedK?: N
   /** The camera's height above the sea. */
   camAbove: N
   /** 1 / the drawn planet radius (0 for a flat world). */
@@ -104,14 +113,17 @@ export const SKY_HAZE_REACH = 20000
 // matches the Gaussian tangent column and the plane-parallel zenith column.
 export function skyHazeDepth(dir: N, u: SkyHazeInputs): N {
   const y = max(dir.y, 0)
-  const column = (height: N, density: N) => Fn(() => {
+  const y2 = y.mul(y)
+  const column = (height: N, density: N, camDensity?: N, curvedK?: N) => Fn(() => {
     const out = float(0).toVar()
+    const effDensity = camDensity ?? density
     // Uniform guard skips both curved and flat column paths when layer density is 0,
     // and skips flat-world exp/div on curved planets (u.invR > 0).
-    If(density.greaterThan(1e-7), () => {
+    If(effDensity.greaterThan(1e-7), () => {
       const spanOut = float(0).toVar()
       If(u.invR.greaterThan(0), () => {
-        const slope = y.add(sqrt(y.mul(y).add(height.mul(u.invR).mul(8 / Math.PI)))).mul(0.5)
+        const k = curvedK ?? height.mul(u.invR).mul(8 / Math.PI)
+        const slope = y.add(sqrt(y2.add(k))).mul(0.5)
         spanOut.assign(min(height.div(max(slope, 1e-9)), float(SKY_HAZE_REACH)))
       }).Else(() => {
         const flatExponent = y.mul(SKY_HAZE_REACH).div(height)
@@ -119,15 +131,22 @@ export function skyHazeDepth(dir: N, u: SkyHazeInputs): N {
           height.div(max(y, 1e-9)).mul(float(1).sub(exp(flatExponent.negate()))))
         spanOut.assign(flatSpan)
       })
-      out.assign(density.mul(exp(max(u.camAbove, 0).div(height).negate())).mul(spanOut))
+      out.assign(camDensity ? camDensity.mul(spanOut) : density.mul(exp(max(u.camAbove, 0).div(height).negate())).mul(spanOut))
     })
     return out
   })()
-  const tau = column(u.height, u.density).add(column(u.aerialHeight, u.aerialDensity))
+  const tau = column(u.height, u.density, u.camDensity, u.curvedK)
+    .add(column(u.aerialHeight, u.aerialDensity, u.camAerialDensity, u.aerialCurvedK))
   if (!u.uniformDensity) return tau
-  const fogSpan = min(float(2800), float(420).div(max(dir.y, 0.08).add(0.04)))
-  const uni = fogSpan.mul(u.uniformDensity)
-  return tau.add(uni.mul(uni))
+  return Fn(() => {
+    const total = tau.toVar()
+    If(u.uniformDensity!.greaterThan(1e-7), () => {
+      const fogSpan = min(float(2800), float(420).div(max(dir.y, 0.08).add(0.04)))
+      const uni = fogSpan.mul(u.uniformDensity)
+      total.addAssign(uni.mul(uni))
+    })
+    return total
+  })()
 }
 
 /** CPU twin of skyHazeDepth, for tests. */

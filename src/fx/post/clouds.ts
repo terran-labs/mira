@@ -257,8 +257,8 @@ export function cloudVolume(
         const hazeColour = vec3(ambient).toVar()
         const column = float(0).toVar()
         if (air) {
-          If(hasHaze, () => {
-            hazeColour.assign(hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount))
+          If(hasHaze.and(air.strength.greaterThan(0)), () => {
+            hazeColour.assign(hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount, air.tintNorm))
             column.assign(skyHazeDepth(direction, air).mul(air.strength))
           })
         }

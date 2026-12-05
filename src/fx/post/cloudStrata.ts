@@ -556,9 +556,9 @@ export function cloudVolumeStrata(
       const column = float(0).toVar()
       const farHaze = float(0).toVar()
       if (air) {
-        If(hasHaze, () => {
+        If(hasHaze.and(air.strength.greaterThan(0)), () => {
           const col = skyHazeDepth(direction, air).mul(air.strength)
-          hazeColour.assign(hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount))
+          hazeColour.assign(hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount, air.tintNorm))
           column.assign(col)
           farHaze.assign(skyHazeAmount(col, float(1)).mul(band))
         })
