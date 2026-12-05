@@ -74,6 +74,10 @@ export class UnityBody {
     this.angularDrag = angularDrag
   }
 
+  get mass(): number {
+    return this.cachedMass
+  }
+
   /** Call at the start of FixedUpdate. */
   begin(): void {
     const b = this.body
@@ -88,7 +92,7 @@ export class UnityBody {
     this.com.set(c.x, c.y, c.z)
     this.linvel.set(lv.x, lv.y, lv.z)
     this.angvel.set(av.x, av.y, av.z)
-    this.cachedMass = b.mass()
+    if (this.cachedMass <= 0) this.cachedMass = b.mass()
   }
 
   /** Refresh cached world centre of mass after mass properties change mid-step. */

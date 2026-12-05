@@ -311,6 +311,7 @@ export class MiraBuggy extends Vehicle {
   get handbraking(): boolean { return this.handbrake }
   readonly hitDistance = [-1, -1, -1, -1]
   readonly hitCompress = [0, 0, 0, 0]
+  private readonly suspForce = [0, 0, 0, 0]
   /** Mount velocity in wheel space, Unity components (z forward). */
   readonly hitVelocity = [0, 1, 2, 3].map(() => new THREE.Vector3())
   /** Steering yaw per wheel, radians about our +Y. */
@@ -699,14 +700,16 @@ export class MiraBuggy extends Vehicle {
     const vl = ub.inverseTransformDirectionUnity(lv, this.vLocal)
     const wv = ub.angvel
     const yawRate = wv.x * this.up.x + wv.y * this.up.y + wv.z * this.up.z
-    if (buggyNextGen.value) {
+    const nextGen = buggyNextGen.value
+    const nextGenGrip = nextGen ? lerp(buggyGrip.value, buggySlide.value, Math.min(1, myVelocity / buggyGripFade.value)) : 0
+    if (nextGen) {
       // Opposite front and rear angles turn on a radius of about WHEELBASE / (tan f + tan r).
       // Cap that sum so full lock asks for buggy.steerLimit times the grip the tyres have.
       const v2 = Math.max(myVelocity * myVelocity, 1)
       // Precise up to half the grip fade speed (STEER_LIMIT_SLOW times the grip), loosening to
       // buggy.steerLimit by the fade speed so full lock at speed breaks into a drift.
       const fast = myVelocity / buggyGripFade.value
-      const grip = lerp(buggyGrip.value, buggySlide.value, Math.min(1, fast))
+      const grip = nextGenGrip
       const loose = THREE.MathUtils.clamp(fast * 2 - 1, 0, 1)
       const limit = lerp(Math.min(STEER_LIMIT_SLOW, buggySteerLimit.value), buggySteerLimit.value, loose)
       const cap = (this.hubZ * 2 * grip * buggyTraction.value * 9.81 * limit) / v2
@@ -786,8 +789,7 @@ export class MiraBuggy extends Vehicle {
       lerp(buggyPower.value * 5, 0, this.motorSpeed / top) * Math.abs(this.areWingsOpen ? 0 : smoothed.y),
     )
     this.motorAccel = lerp(MAX_ACCELERATION, 0, this.motorSpeed / top)
-    const nextGen = buggyNextGen.value
-    const mass = b.mass()
+    const mass = ub.mass
     if (nextGen) this.drivetrain(dt, smoothed.y)
     else {
       this.motorSpeed += (smoothed.y * this.motorAccel) / MOTOR_MASS * dt
@@ -800,7 +802,7 @@ export class MiraBuggy extends Vehicle {
     // the beach. inLiquid is last step's value here.
     const hull = this.liquidState.hull
     if (this.lavaDepth > 0 || this.inLiquid || hull.mean > 0) {
-      const vf = ub.inverseTransformDirectionUnity(ub.linvel, this.v1).z
+      const vf = vl.z
       const drag = this.lavaDepth > 0 || (hull.mean > 0 && hull.liquid === 'lava') ? LAVA_MOTOR_DRAG * Math.max(0.5, lavaThickness.value) : WATER_MOTOR_DRAG
       this.motorSpeed = vf + (this.motorSpeed - vf) * Math.exp(-drag * dt)
     }
@@ -858,7 +860,7 @@ export class MiraBuggy extends Vehicle {
       }
 
       if (nextGen) {
-        this.tyre(i, dt, myVelocity, mass)
+        this.tyre(i, dt, nextGenGrip, mass)
         continue
       }
       const friction =
@@ -880,7 +882,7 @@ export class MiraBuggy extends Vehicle {
     if (!this.isInverted) {
       for (let i = 0; i < 4; i++) {
         if (this.hitDistance[i] === -1) continue
-        const f = this.suspensionForce(i, mass, nextGen)
+        const f = nextGen ? this.suspForce[i] : this.suspensionForce(i, mass, false)
         ub.addForceAtPosition(this.v2.copy(this.up).multiplyScalar(f), this.worldOrigins[i])
       }
     }
@@ -1048,28 +1050,29 @@ export class MiraBuggy extends Vehicle {
    * Next-gen tyre force for grounded wheel i (see TYRE_MASS). Uses this step's ray hit:
    * hitVelocity (mount velocity in wheel space), hitCompress, hitPoint and qWheel.
    */
-  private tyre(i: number, dt: number, speed: number, mass: number): void {
+  private tyre(i: number, dt: number, grip: number, mass: number): void {
     const hv = this.hitVelocity[i]
     const eff = this.wheelEffects[i]
-    // Load is the force the suspension pass applies at this wheel.
+    // Load is the force the suspension pass applies at this wheel; cache for the suspension pass.
     const load = this.isInverted ? 0 : this.suspensionForce(i, mass, true)
+    this.suspForce[i] = load
     const traction = buggyTraction.value
-    // Peak friction: buggy.grip at rest, buggy.slide (grip at speed) by the grip fade speed.
-    const grip = lerp(buggyGrip.value, buggySlide.value, Math.min(1, speed / buggyGripFade.value))
     // Longitudinal slip acts on the body and the motor together; locked brakes make the motor
     // immovable. Mass terms follow the classic motor reaction (VB 323): dv = F dt / torque.
     const slipX = hv.x
     // The handbrake loosens the rear wheels (2 and 3): their grip falls to buggy.handbrakeGrip
     // of its peak, so the tail steps out and the driven rears spin it round under throttle.
     const rearLoose = this.handbrake && i >= 2
+    const travel = Math.sqrt(slipX * slipX + hv.z * hv.z)
+    // Skip Math.atan2 during low-speed non-handbrake driving where neither recovery nor broadside runs.
+    const slipAngle = rearLoose || travel > SIDE_SPEED_MIN ? Math.atan2(Math.abs(slipX), Math.abs(hv.z)) * DEG : 0
     // As the tail steps out, let the rear tyres roll again. This leaves more of
     // their friction budget available to catch the slide under steering.
-    const slipAngle = Math.atan2(Math.abs(slipX), Math.abs(hv.z)) * DEG
     const recovery = rearLoose ? THREE.MathUtils.smoothstep(slipAngle, 0, SIDE_ANGLE_GRIP) : 0
     const slipZ = rearLoose ? hv.z * (1 - recovery) : hv.z - this.motorStep
     // Each wheel drives a quarter of the motor; all four see the same motor speed this step.
     const locked = rearLoose || this.brakes || this.drive === 'regen' || this.drive === 'hold'
-    const motorMass = locked ? Infinity : this.motorTorque / 4
+    const motorMass = locked ? Infinity : this.motorTorque * 0.25
     const longMass = 1 / (1 / TYRE_MASS + 1 / motorMass)
     const damp = TYRE_DAMP / dt
     const k = TYRE_OMEGA * TYRE_OMEGA
@@ -1080,13 +1083,12 @@ export class MiraBuggy extends Vehicle {
     // Friction falls to SLIDE_RATIO of its peak as the contact patch slips faster (a Stribeck curve),
     // so a tyre that has let go keeps most of its bite while it is only just sliding. ABS
     // keeps braking at the peak.
-    const slip = Math.hypot(slipX, slipZ)
+    const slip = Math.sqrt(slipX * slipX + slipZ * slipZ)
     let mu = (locked ? grip : grip * lerp(1, SLIDE_RATIO, THREE.MathUtils.smoothstep(slip, SLIP_GRIP, SLIP_SLIDE))) * (rearLoose ? lerp(buggyHandbrakeGrip.value, 1, recovery) : 1)
     // A tyre dragged sideways lets go. Steering works the tyre at a modest angle to its travel
     // (the buggy drifts at 20 to 40 degrees), and there it keeps its full grip. Past that, as
     // when the buggy lands or spins broadside, friction falls to buggy.sideGrip, so it slides
     // and bounces on instead of stopping dead. Only at speed: a parked or crawling tyre holds.
-    const travel = Math.hypot(slipX, hv.z)
     if (travel > SIDE_SPEED_MIN) {
       const broadside = THREE.MathUtils.smoothstep(slipAngle, SIDE_ANGLE_GRIP, SIDE_ANGLE_SLIDE) * THREE.MathUtils.smoothstep(travel, SIDE_SPEED_MIN, SIDE_SPEED_FULL)
       // On the ground a slide keeps buggy.sideHold of the tyre's grip, so it can be caught;
@@ -1097,10 +1099,10 @@ export class MiraBuggy extends Vehicle {
     }
     // What the wheel is on: ice slides, wet shallows a little (surfaceGrip.ts).
     const cap = mu * traction * load * gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z)
-    const n = Math.hypot(fx, fz)
+    const n = Math.sqrt(fx * fx + fz * fz)
     this.sliding[i] = n > cap
     // Regen is torque limited: past its force the wheel turns with the ground, not the motor.
-    const regenCap = this.drive === 'regen' && !this.brakes && !rearLoose ? this.regenForce / 4 : Infinity
+    const regenCap = this.drive === 'regen' && !this.brakes && !rearLoose ? this.regenForce * 0.25 : Infinity
     if (this.sliding[i]) {
       // Saturated: the brush cannot wind up any further than the friction it can carry.
       const f = cap / n

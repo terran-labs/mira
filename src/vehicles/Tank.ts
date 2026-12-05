@@ -170,7 +170,7 @@ export class Tank extends Vehicle {
     const com=this.body.worldCom()
     this.groundedTracks=0
     for(let i=0;i<6;i++){
-      const origin=ORIGIN.set(i%2?2:-2,CAST_Y,(Math.floor(i/2)-1)*2.5).applyQuaternion(q).add(position)
+      const origin=ORIGIN.set((i&1)?2:-2,CAST_Y,((i>>1)-1)*2.5).applyQuaternion(q).add(position)
       const hit=this.game.world.castShape(origin,q,down,this.shape,0,SPRING_LENGTH,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,this.body)
       const normal=hit?NORMAL.copy(hit.normal1).normalize():NORMAL.copy(up)
       const touching=!!hit&&normal.dot(up)>=.1
@@ -212,7 +212,7 @@ export class Tank extends Vehicle {
     // TankMe.js 26-40: recovery only when the overturned hull touches terrain. TankMe.js 27
     // skips it inside a zorb ball.
     if(up.y>Math.cos(35*Math.PI/180)||this.zorbed)this.bellyUp=false
-    if(!this.zorbed&&up.y<Math.cos(130*Math.PI/180)&&speed*speed<20&&ANGULAR.copy(this.body.angvel()).lengthSq()<5){
+    if(!this.zorbed&&up.y<Math.cos(130*Math.PI/180)&&speed*speed<20&&ANGULAR.lengthSq()<5){
       this.bellyRay.origin=position
       const hit=this.game.world.castRay(this.bellyRay,1.8,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,this.body)
       if(hit)this.bellyUp=true

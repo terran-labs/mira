@@ -616,8 +616,12 @@ export class Hovercraft extends Vehicle {
     const padWeight=this.cachedMass*Math.max(.01,-this.game.world.gravity.y)/4
     const weight=Math.max(1,padWeight)
     const simulated=!this.body.isKinematic()
-    const q=this.object.quaternion,down=this.down.set(0,-1,0).applyQuaternion(q)
-    const tiltScale=THREE.MathUtils.clamp((-down.y-.05)/.2,0,1)
+    const q=this.object.quaternion
+    let down=this.down,tiltScale=0
+    if(!simulated&&!rest){
+      down=this.down.set(0,-1,0).applyQuaternion(q)
+      tiltScale=THREE.MathUtils.clamp((-down.y-.05)*5,0,1)
+    }
     for(let i=0;i<4;i++){
       const pad=this.pads[i]
       if(!pad||rest){this.padPush[i]=0;continue}

@@ -467,8 +467,9 @@ export class Jet extends Vehicle {
       const airAuthority=lerp(0,1,(speed/effStall)*.7)*this.atmosDensity
       const authority=airAuthority+Math.max(0,1-air)*JET_THRUSTER_AUTHORITY
       this.applyLocalTorque(input.y*mass*jetSteer.value*.2*authority,0,-input.x*mass*jetSteer.value*.75*authority,q)
-      this.vectorPitch(q,inv,throttle,mass)
-      this.stabilise(local,speed,airAuthority,input.x,mass,weight,velocity,up,q,inv,submerged?0:throttle)
+      const angVelLocal=this.vBuf6.copy(this.body.angvel()).applyQuaternion(inv)
+      this.vectorPitch(q,angVelLocal,throttle,mass)
+      this.stabilise(local,speed,effStall,airAuthority,angVelLocal,input.x,mass,weight,velocity,up,q,submerged?0:throttle)
       if(this.stallFactor<1){
         // VhiclJet.cs 180 has an asymmetric negative-AoA clamp; preserve it for the port.
         const coefficient=aoa>0?-Math.min(.3,aoa):Math.max(-.3,-aoa)
@@ -487,7 +488,7 @@ export class Jet extends Vehicle {
         this.body.applyImpulse(dv.multiplyScalar(mass),true)
       }
     }
-    if(drag>0)this.body.setLinvel(this.vBuf5.copy(this.body.linvel()).multiplyScalar(Math.max(0,1-drag*dt)),true)
+    if(drag>0)this.body.setLinvel(this.vBuf5.copy(velNow).multiplyScalar(Math.max(0,1-drag*dt)),true)
     if(angularDrag>0)this.body.setAngvel(this.vBuf5.copy(this.body.angvel()).multiplyScalar(Math.max(0,1-angularDrag*dt)),true)
   }
   /**
@@ -508,11 +509,11 @@ export class Jet extends Vehicle {
     return jetVectorPitch.value*this.cachedMass*clamp(this.smoothed.z,0,1)
   }
   /** Flight: the thrust-vectoring pitch torque (jet.vectorPitch), fading out toward jet.vectorMaxRate. */
-  private vectorPitch(q:THREE.Quaternion,inv:THREE.Quaternion,throttle:number,mass:number):void {
+  private vectorPitch(q:THREE.Quaternion,angVelLocal:THREE.Vector3,throttle:number,mass:number):void {
     const stick=this.smoothed.y
     if(stick===0||throttle<=0||jetVectorPitch.value<=0)return
     // Nose up is +x in the jet's frame; pulling back (stick below 0) asks for nose up.
-    const rate=this.vBuf5.copy(this.body.angvel()).applyQuaternion(inv).x*-Math.sign(stick)
+    const rate=angVelLocal.x*-Math.sign(stick)
     const fade=clamp(1-rate/(jetVectorMaxRate.value*Math.PI/180),0,1)
     const x=-stick*jetVectorPitch.value*mass*throttle*fade
     this.body.addTorque(this.vBuf5.set(x,0,0).applyQuaternion(q),true)
@@ -528,15 +529,22 @@ export class Jet extends Vehicle {
    * it wants, as it already does for the hover mode's self-righting.
    */
   stabilityTorque(out=this.torqueOut):THREE.Vector3 {
-    out.set(0,0,0)
     const q=this.qBuf.copy(this.body.rotation()),inv=this.invQ.copy(q).invert()
     const local=this.vBuf5.copy(this.body.linvel()).applyQuaternion(inv),speed=local.length()
-    const mass=this.cachedMass,density=this.atmosDensity/1.225
     const air=Math.max(0,atmosphereValue())
     const effStall=air>1?jetStall.value/Math.sqrt(air):jetStall.value
     const airAuthority=lerp(0,1,(speed/effStall)*.7)*this.atmosDensity
-    const dampAuth=Math.min(airAuthority,3.2)
     const w=this.vBuf6.copy(this.body.angvel()).applyQuaternion(inv)
+    return this.computeStabilityTorque(local,speed,effStall,airAuthority,w,q,this.cachedMass,out)
+  }
+
+  private computeStabilityTorque(
+    local:THREE.Vector3,speed:number,effStall:number,airAuthority:number,
+    w:THREE.Vector3,q:THREE.Quaternion,mass:number,out:THREE.Vector3,
+  ):THREE.Vector3 {
+    out.set(0,0,0)
+    const density=this.atmosDensity*(1/1.225)
+    const dampAuth=Math.min(airAuthority,3.2)
     // Weathervane: nose toward the airflow. Pitch error is the flow's angle above the nose
     // (negative when nose is pitched up for positive lift), yaw error its angle to the right;
     // both read the whole circle, so a tail-first jet turns round. Stronger with airspeed
@@ -544,7 +552,8 @@ export class Jet extends Vehicle {
     // ([-0.3, +0.05] rad, VhiclJet.cs 178: lift grows to 0.3), so positive-AoA turns keep
     // their lift and only a stall or worse is pulled back.
     if(speed>1){
-      const vane=jetWeathervane.value*mass*Math.min(1,(speed/effStall)**2)*density
+      const ratio=speed/effStall
+      const vane=jetWeathervane.value*mass*Math.min(1,ratio*ratio)*density
       const pitchError=Math.atan2(local.y,-local.z)
       out.x+=vane*(pitchError-clamp(pitchError,-JET_LIFT_BAND_ABOVE,JET_LIFT_BAND_BELOW))
       out.y-=vane*Math.atan2(local.x,-local.z)
@@ -560,9 +569,9 @@ export class Jet extends Vehicle {
     return out
   }
 
-  private stabilise(local:THREE.Vector3,speed:number,airAuthority:number,rollInput:number,mass:number,weight:number,
-    velocity:THREE.Vector3,up:THREE.Vector3,q:THREE.Quaternion,_inv:THREE.Quaternion,throttle:number):void {
-    const t=this.stabilityTorque(this.torqueOut)
+  private stabilise(local:THREE.Vector3,speed:number,effStall:number,airAuthority:number,angVelLocal:THREE.Vector3,rollInput:number,mass:number,weight:number,
+    velocity:THREE.Vector3,up:THREE.Vector3,q:THREE.Quaternion,throttle:number):void {
+    const t=this.computeStabilityTorque(local,speed,effStall,airAuthority,angVelLocal,q,mass,this.torqueOut)
     // Coordinated turn: A and D also yaw the way they roll (rollInput > 0 rolls right).
     t.y-=rollInput*mass*jetSteer.value*.2*jetTurnYaw.value*airAuthority
     this.body.addTorque(this.torqueScratch.copy(t).applyQuaternion(q),true)
@@ -593,18 +602,19 @@ export class Jet extends Vehicle {
     const i=this.input,still=this.zorbed||this.object.userData.materializing===true
     this.controlTarget.set(still?0:clamp(-i.y,-1,1),still?0:clamp(i.x,-1,1),still?0:clamp(this.hoverMode?i.x+i.w:i.w,-1,1))
     this.controls.lerp(this.controlTarget,1-Math.exp(-dt*CONTROL_GLIDE))
-    const posNow=this.body.translation()
-    const groundY=this.hoverMode&&!this.zorbed?this.terrain.heightAt(posNow.x,posNow.z):0
-    const grounded=this.wheelsGrounded>0||(this.hoverMode&&!this.zorbed&&this.gearAmount>.5&&this.smoothed.z<=.01&&posNow.y-groundY<=1.65*this.size)
+    const hoverOpen=this.hoverMode&&!this.zorbed
+    const posNow=hoverOpen?this.body.translation():null
+    const groundY=posNow?this.terrain.heightAt(posNow.x,posNow.z):0
+    const grounded=this.wheelsGrounded>0||(!!posNow&&this.gearAmount>.5&&this.smoothed.z<=.01&&posNow.y-groundY<=1.65*this.size)
     const wash=this.washScratch
     if(still){wash.pitch=0;wash.rollYaw=0;wash.lift=0}
     else{wash.pitch=clamp(this.smoothed.y,-1,1);wash.rollYaw=clamp(this.smoothed.x+.5*this.smoothed.w,-1,1);wash.lift=clamp(this.smoothed.z,0,1)}
     const burst = this.catchRemaining / jetCatchDuration.value
     let load = 0
-    if (this.hoverMode && !still && (!grounded || wash.lift > .01 || burst > 0)) {
+    if (posNow && !still && (!grounded || wash.lift > .01 || burst > 0)) {
       const liqY = !this.terrain.liquidKindAt || this.terrain.liquidKindAt(posNow.x, posNow.z) ? (this.terrain.liquidHeightAt?.(posNow.x, posNow.z) ?? -Infinity) : -Infinity
       const clearance = posNow.y - Math.max(groundY, liqY)
-      load = jetRepulsors.value * (.35 + wash.lift + .4 * clamp(1 - clearance / 6, 0, 1) + 1.5 * burst)
+      load = jetRepulsors.value * (.35 + wash.lift + .4 * clamp(1 - clearance * (1 / 6), 0, 1) + 1.5 * burst)
     }
     this.object.userData.repulsorLoad = load
     this.object.userData.repulsorBurst = burst * jetRepulsors.value
