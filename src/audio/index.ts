@@ -722,9 +722,12 @@ export class GameAudio implements System {
   private vehicleEvents(v:Vehicle):void {
     if (!alive(v)) return
     const now=this.context?.currentTime??0,planing=(v.liquidState?.skipping??0)>0
-    const p=v.object.position,liquid=this.terrain?.liquidHeightAt?.(p.x,p.z)??-Infinity
+    const p=v.object.position
+    // Check liquidKindAt first so dry ground skips liquidHeightAt wave evaluation and avoids a second kind query.
+    const rawKind=this.terrain?.liquidKindAt?.(p.x,p.z)??null
+    const liquid=rawKind?(this.terrain?.liquidHeightAt?.(p.x,p.z)??-Infinity):-Infinity
     // A thick gloop going into lava, a splash going into a sea, lake or river.
-    const liquidKind=p.y<liquid+1?this.terrain?.liquidKindAt?.(p.x,p.z)??null:null
+    const liquidKind=rawKind&&p.y<liquid+1?rawKind:null
     const previous=this.events.get(v)
     if(this.enabled&&!v.zorbed&&previous){
       if(previous.wings!==v.wingsOpen)this.cue(v.wingsOpen?'deploy':'retract',p)
@@ -741,8 +744,13 @@ export class GameAudio implements System {
     // faster and deeper. A Zorb's ball is what breaches, the loudest of them; it counts zorbed too.
     const col=v.zorbed&&v.zorb?.collider&&v.zorb.radius>0&&(v.zorb.collider.isValid?.()??true)?v.zorb.collider:null
     const r=col?v.zorb.radius:0,c=col?col.translation():p
-    const sea=r?this.terrain?.liquidHeightAt?.(c.x,c.z)??-Infinity:liquid
-    const inWater=Number.isFinite(sea)&&(r?this.terrain?.liquidKindAt?.(c.x,c.z)==='water':(liquidKind!==null?liquidKind==='water':this.terrain?.liquidKindAt?.(c.x,c.z)==='water'))
+    let sea=liquid,inWater=false
+    if(r){
+      const zKind=this.terrain?.liquidKindAt?.(c.x,c.z)??null
+      if(zKind==='water'){sea=this.terrain?.liquidHeightAt?.(c.x,c.z)??-Infinity;inWater=Number.isFinite(sea)}
+    }else if(rawKind==='water'){
+      inWater=Number.isFinite(sea)
+    }
     // Metres the centre is under the surface; a ball counts from its top.
     const depth=inWater?sea-c.y-r:-Infinity
     let under=previous?.under??false,deepest=previous?.deepest??0

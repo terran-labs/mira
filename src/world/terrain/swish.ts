@@ -100,11 +100,13 @@ export class SwishField {
     this.activePos[i] = -1
   }
 
-  private clearCell(i: number): void {
-    if (this.bend[i] > 0) this.removeActive(i)
+  private clearCell(i: number): boolean {
+    if (this.bend[i] <= 0) return false
+    this.removeActive(i)
     this.bend[i] = 0
     const d = this.data, k = i * 4
     d[k] = 128; d[k + 1] = 128; d[k + 2] = 0; d[k + 3] = 255
+    return true
   }
   private clearAll(): void {
     this.activeCount = 0
@@ -161,21 +163,27 @@ export class SwishField {
     this.centre.set((ox + half) * SWISH_CELL, (oz + half) * SWISH_CELL)
     if (ox === this.ox && oz === this.oz) return
     const dx = ox - this.ox, dz = oz - this.oz
+    this.ox = ox; this.oz = oz
+    // Every cell with bend == 0 already holds neutral bytes (128, 128, 0, 255), so when no cell is bent
+    // scrolling the window needs zero byte writes and zero 36 KB DataTexture uploads.
+    if (this.activeCount === 0) return
+    let dirty = false
     if (!Number.isFinite(dx) || !Number.isFinite(dz) || Math.abs(dx) >= SWISH_N || Math.abs(dz) >= SWISH_N) {
       this.clearAll()
+      dirty = true
     } else {
       // The cells entering on the leading edge share their indices with those leaving behind.
+      const prevOx = ox - dx, prevOz = oz - dz
       for (let k = 0; k < Math.abs(dx); k++) {
-        const col = mod(dx > 0 ? this.ox + SWISH_N + k : ox + k, SWISH_N)
-        for (let r = 0; r < SWISH_N; r++) this.clearCell(r * SWISH_N + col)
+        const col = mod(dx > 0 ? prevOx + SWISH_N + k : ox + k, SWISH_N)
+        for (let r = 0; r < SWISH_N; r++) if (this.clearCell(r * SWISH_N + col)) dirty = true
       }
       for (let k = 0; k < Math.abs(dz); k++) {
-        const row = mod(dz > 0 ? this.oz + SWISH_N + k : oz + k, SWISH_N)
-        for (let c = 0; c < SWISH_N; c++) this.clearCell(row * SWISH_N + c)
+        const row = mod(dz > 0 ? prevOz + SWISH_N + k : oz + k, SWISH_N)
+        for (let c = 0; c < SWISH_N; c++) if (this.clearCell(row * SWISH_N + c)) dirty = true
       }
     }
-    this.ox = ox; this.oz = oz
-    this.texture.needsUpdate = true
+    if (dirty) this.texture.needsUpdate = true
   }
 
   /**
