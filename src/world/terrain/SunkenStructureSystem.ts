@@ -210,6 +210,11 @@ export class SunkenStructures implements System {
     this.group.name = 'sunken-structures'
     // Alloy & monolith stone under the sea: silt and underwater growth fade above `seaLevel()`.
     const surf = attribute('surf', 'vec2')
+    const vSurf = vec3(
+      float(1).sub(surf.x).mul(float(1).sub(surf.y.mul(0.5))),
+      mix(float(0.82), float(0.3), surf.y),
+      mix(float(0.1), float(0.45), surf.y),
+    ).toVarying('vSunkenSurf')
     const fineFade = float(1).sub(smoothstep(65, 130, positionView.length())).toVarying('vSunkenFine')
     const mottleFine = Fn(() => {
       const out = float(0).toVar()
@@ -219,7 +224,7 @@ export class SunkenStructures implements System {
     })()
     const mottle = mx_noise_float(positionLocal.mul(0.55)).mul(0.14).add(mottleFine)
     const submerged = float(1).sub(smoothstep(this.seaUniform.sub(0.8), this.seaUniform.add(0.4), positionWorld.y))
-    const growthMask = float(1).sub(surf.x).mul(float(1).sub(surf.y.mul(0.5))).mul(submerged)
+    const growthMask = vSurf.x.mul(submerged)
     const growth = Fn(() => {
       const out = float(0).toVar()
       const gm = growthMask.toVar()
@@ -233,8 +238,8 @@ export class SunkenStructures implements System {
     const base = attribute('color', 'vec3').mul(mottle.add(1))
     const mat = this.material
     mat.colorNode = mix(vec3(1, 1, 1), this.growthTint.mul(0.62), growth).mul(mottle.add(1))
-    mat.roughnessNode = mix(mix(float(0.82), float(0.3), surf.y), float(0.95), growth)
-    mat.metalnessNode = mix(float(0.1), float(0.45), surf.y).mul(float(1).sub(growth))
+    mat.roughnessNode = mix(vSurf.y, float(0.95), growth)
+    mat.metalnessNode = vSurf.z.mul(float(1).sub(growth))
     // Made light, not living light: segmented inlays that change in steps (`conduitGlow`), in the
     // structure's own metres so the segments stay put on it. A vehicle within 16 m wakes them.
     mat.emissiveNode = conduitGlow({

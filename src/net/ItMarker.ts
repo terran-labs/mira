@@ -13,7 +13,7 @@
  * the chase camera sees it above the car instead of on whoever is ahead (itMarkerRules.ts).
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, min, mix, normalView, positionViewDirection, select, smoothstep, uniform, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, min, mix, normalView, positionViewDirection, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
 import type { Game, System } from '../core/Game'
 import type { Vehicle } from '../vehicles/Vehicle'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
@@ -120,23 +120,36 @@ export function buildItMarkerMaterial() {
   const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: true, side: THREE.FrontSide })
   m.fog = false
   const partId = attribute('itPart', 'float'), mk = attribute('itMark', 'vec4')
-  const facing = normalView.dot(positionViewDirection).abs()
-
-  // Gem: brightest in the middle of each facet and where it faces you, dark along the edges.
-  const centre = smoothstep(0, 1, min(mk.x, min(mk.y, mk.z)).mul(3))
-  const glow = centre.mul(0.55).add(facing.pow(3).mul(0.6)).mul(mk.w).clamp(0, 1)
-  const gem = mix(vec3(GEM_EDGE.r, GEM_EDGE.g, GEM_EDGE.b), vec3(GEM_CORE.r, GEM_CORE.g, GEM_CORE.b), glow.mul(glow))
-    .add(vec3(GEM_RIM.r, GEM_RIM.g, GEM_RIM.b).mul(float(1).sub(facing).pow(2)))
-  // Halo: soft on both edges of the band.
-  const across = float(1).sub(mk.x.mul(mk.x))
-  const haloAlpha = across.mul(across).mul(0.75)
-  // Beam: soft at the sides, a short ramp in at the foot, then a long smooth fade to nothing.
-  const along = mk.y
-  const beamAlpha = facing.pow(1.5).mul(smoothstep(0, 0.006, along)).mul(float(1).sub(along).pow(2.2)).mul(0.85)
-
-  const isGem = partId.lessThan(0.5), isHalo = partId.lessThan(1.5)
-  m.colorNode = select(isGem, gem, select(isHalo, vec3(HALO.r, HALO.g, HALO.b), vec3(BEAM.r, BEAM.g, BEAM.b))).mul(scale)
-  m.opacityNode = select(isGem, float(1), select(isHalo, haloAlpha, beamAlpha.mul(beam))).mul(fade)
+  // Branch by part so each sub-mesh runs only 1 of 3 shapes and replace integer/half pow() with mul/sqrt.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const evalPart = Fn(([part, mark]: [any, any]) => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    If(part.lessThan(0.5), () => {
+      // Gem: brightest in the middle of each facet and where it faces you, dark along the edges.
+      const facing = normalView.dot(positionViewDirection).abs()
+      const centre = smoothstep(0, 1, min(mark.x, min(mark.y, mark.z)).mul(3))
+      const glow = centre.mul(0.55).add(facing.mul(facing).mul(facing).mul(0.6)).mul(mark.w).clamp(0, 1)
+      const invF = float(1).sub(facing)
+      const gem = mix(vec3(GEM_EDGE.r, GEM_EDGE.g, GEM_EDGE.b), vec3(GEM_CORE.r, GEM_CORE.g, GEM_CORE.b), glow.mul(glow))
+        .add(vec3(GEM_RIM.r, GEM_RIM.g, GEM_RIM.b).mul(invF.mul(invF)))
+      out.assign(vec4(gem, float(1)))
+    }).ElseIf(part.lessThan(1.5), () => {
+      // Halo: soft on both edges of the band.
+      const across = float(1).sub(mark.x.mul(mark.x))
+      out.assign(vec4(HALO.r, HALO.g, HALO.b, across.mul(across).mul(0.75)))
+    }).Else(() => {
+      // Beam: soft at the sides, a short ramp in at the foot, then a long smooth fade to nothing.
+      const facing = normalView.dot(positionViewDirection).abs()
+      const along = mark.y
+      const beamAlpha = facing.mul(facing.sqrt()).mul(smoothstep(0, 0.006, along)).mul(float(1).sub(along).pow(2.2)).mul(0.85).mul(beam)
+      out.assign(vec4(BEAM.r, BEAM.g, BEAM.b, beamAlpha))
+    })
+    return out
+  })(partId, mk)
+  const vScale = scale.toVarying('vItScale')
+  const vFade = fade.toVarying('vItFade')
+  m.colorNode = evalPart.xyz.mul(vScale)
+  m.opacityNode = evalPart.w.mul(vFade)
   return { material: m, scale, fade, beam }
 }
 
