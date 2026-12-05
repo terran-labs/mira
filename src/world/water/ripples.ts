@@ -90,13 +90,15 @@ export class Ripples {
   private lastEventCount = 0
   // TSL node arguments intentionally accept any node shape supplied by the sea material.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private sampleCoord(p:any,lighting=false):any {
-    const edge=smoothstep(0,.06,p.x).mul(smoothstep(0,.06,p.y)).mul(smoothstep(0,.06,float(1).sub(p.x))).mul(smoothstep(0,.06,float(1).sub(p.y)))
-    // Always sample mip 0 explicitly: the field has no mipmaps, and rippleNormal/rippleLift sample inside
+  private sampleHeight(p:any,lighting=false):any {
+    // Always sample mip 0 explicitly: the field has no mipmaps, and rippleSlope/rippleLift sample inside
     // a non-uniform If(inWindow) branch where implicit-derivative sampling is invalid in WGSL.
     const field=this.source.sample(p).level(float(0))
-    const height=lighting ? this.wakeSheen.equal(1).select(field.r,field.b.add(field.r.sub(field.b).mul(this.wakeSheen))) : field.r
-    return height.mul(edge).mul(this.active)
+    return lighting ? this.wakeSheen.equal(1).select(field.r,field.b.add(field.r.sub(field.b).mul(this.wakeSheen))) : field.r
+  }
+  private sampleCoord(p:any,lighting=false):any {
+    const edge=smoothstep(0,.06,p.x).mul(smoothstep(0,.06,p.y)).mul(smoothstep(0,.06,float(1).sub(p.x))).mul(smoothstep(0,.06,float(1).sub(p.y)))
+    return this.sampleHeight(p,lighting).mul(edge).mul(this.active)
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleHeight(worldXZ:any,lighting=false):any {
@@ -127,10 +129,11 @@ export class Ripples {
     return compute(worldXZ)
   }
   private lift = uniform(waterRippleLift.value).setGroup(renderGroup).onRenderUpdate(()=>waterRippleLift.value)
+  /** Surface slope (dx, dz) directly, sharing one 4-smoothstep window edge instead of 4x4 + normalize + div. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  rippleNormal(worldXZ:any):any {
+  rippleSlope(worldXZ:any):any {
     const compute=Fn(([xz]:[any])=>{
-      const n=vec3(0,1,0).toVar()
+      const s=vec2(0,0).toVar()
       // Uniform guard skips tile wrap and bounds math on every sea pixel when ripples are asleep.
       If(this.active.greaterThan(.5),()=>{
         const delta=xz.sub(this.origin).sub(this.extent.mul(.5))
@@ -140,15 +143,21 @@ export class Ripples {
         const inWindow=coord.x.greaterThan(0).and(coord.x.lessThan(1)).and(coord.y.greaterThan(0)).and(coord.y.lessThan(1))
         If(inWindow,()=>{
           const inv=this.invCells
-          const scale=float(RIPPLE_SLOPE * this.cells * 0.5).div(this.extent)
-          const dx=this.sampleCoord(coord.add(vec2(inv,0)),true).sub(this.sampleCoord(coord.sub(vec2(inv,0)),true)).mul(scale)
-          const dz=this.sampleCoord(coord.add(vec2(0,inv)),true).sub(this.sampleCoord(coord.sub(vec2(0,inv)),true)).mul(scale)
-          n.assign(vec3(dx.negate(),1,dz.negate()).normalize())
+          const edge=smoothstep(0,.06,coord.x).mul(smoothstep(0,.06,coord.y)).mul(smoothstep(0,.06,float(1).sub(coord.x))).mul(smoothstep(0,.06,float(1).sub(coord.y)))
+          const scale=float(RIPPLE_SLOPE * this.cells * 0.5).div(this.extent).mul(edge).mul(this.active)
+          const dx=this.sampleHeight(coord.add(vec2(inv,0)),true).sub(this.sampleHeight(coord.sub(vec2(inv,0)),true)).mul(scale)
+          const dz=this.sampleHeight(coord.add(vec2(0,inv)),true).sub(this.sampleHeight(coord.sub(vec2(0,inv)),true)).mul(scale)
+          s.assign(vec2(dx,dz))
         })
       })
-      return n
+      return s
     })
     return compute(worldXZ)
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  rippleNormal(worldXZ:any):any {
+    const s = this.rippleSlope(worldXZ)
+    return vec3(s.x.negate(), 1, s.y.negate()).normalize()
   }
   private allocate() {
     this.targets=Array.from({length:2},()=>new T.RenderTarget(this.cells,this.cells,{type:T.HalfFloatType,format:T.RGBAFormat,minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:false}))

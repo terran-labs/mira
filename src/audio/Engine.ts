@@ -223,9 +223,10 @@ export class Engine {
     if(this.windSource || this.disposed)return
     const s=this.context.createBufferSource(),f=this.context.createBiquadFilter();s.buffer=seamlessBuffer(this.context,buffer);s.loop=true;f.type='lowpass';f.frequency.value=1600;s.connect(f).connect(this.wind);s.start();this.windSource=s;this.sources.push(s);this.nodes.push(s,f)
   }
-  private setTarget(slot: number, param: AudioParam, value: number, now: number, time = 0.12): void {
+  private setTarget(slot: number, param: AudioParam, value: number, now: number, time = 0.12, relEps = 0): void {
     const pv = this.paramVal[slot]
-    if (Math.abs(value - pv) <= 1e-4 && time === this.paramTime[slot]) return
+    const eps = relEps > 0 ? Math.max(1e-4, Math.abs(pv) * relEps) : 1e-4
+    if (Math.abs(value - pv) <= eps && time === this.paramTime[slot]) return
     this.paramVal[slot] = value
     this.paramTime[slot] = time
     param.setTargetAtTime(value, now, time)
@@ -241,13 +242,13 @@ export class Engine {
     const m=motionMix(motion, this.mixScratch),p=voiceProfile(motion, this.profileScratch),now=this.context.currentTime,level=enabled?1:0
     const motor=motorLevel(motion)*level
     const oscs=this.oscillators
-    for(let i=0;i<oscs.length;i++)this.setTarget(i,oscs[i].frequency,p.pitch*(i?2.003:1),now,.18)
+    for(let i=0;i<oscs.length;i++)this.setTarget(i,oscs[i].frequency,p.pitch*(i?2.003:1),now,.18,5e-4)
     const engagement = (motion.repulsorBurst ?? 0) * engineVolume.value
-    this.setTarget(2,this.filter.frequency,p.cutoff,now);this.setTarget(3,this.tone.gain,m.engine*p.tone*motor,now)
+    this.setTarget(2,this.filter.frequency,p.cutoff,now,.12,5e-4);this.setTarget(3,this.tone.gain,m.engine*p.tone*motor,now)
     this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor,now,engagement > 0 ? .025 : .12)
     const ground=m.dirt*(motion.kind==='tank'?1.35:1)*level
-    this.setTarget(5,this.dirt.gain,ground,now);this.setTarget(6,this.pulse.frequency,p.pulse,now);this.setTarget(7,this.pulseDepth.gain,ground*p.depth*motor,now)
-    this.setTarget(8,this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)/55)*400,now)
+    this.setTarget(5,this.dirt.gain,ground,now);this.setTarget(6,this.pulse.frequency,p.pulse,now,.12,5e-4);this.setTarget(7,this.pulseDepth.gain,ground*p.depth*motor,now)
+    this.setTarget(8,this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)/55)*400,now,.12,5e-4)
     this.setTarget(9,this.wind.gain,m.wind*level,now,.3)
     const hum = repulsorHumGain(motion.repulsorLoad)
     this.setTarget(10,this.field.gain,(motion.kind === 'jet' ? hum : motion.wings ? .025 : 0)*level,now,motion.kind === 'jet' ? .06 : .2)
@@ -258,9 +259,12 @@ export class Engine {
     const scrub=slipVoice(si, this.slipScratch),scrubLevel=scrubGain(scrub.level)*level
     const scrubRate = scrubLevel > this.lastScrubTarget ? .12 : .25
     this.lastScrubTarget = scrubLevel
+    const scrubActive = scrubLevel > 1e-4 || this.paramVal[11] > 1e-4
     this.setTarget(11,this.scrub.gain,scrubLevel,now,scrubRate)
-    this.setTarget(12,this.scrubBand.frequency,scrub.centre,now,.15);this.setTarget(13,this.scrubBody.gain,scrub.body*2,now,.2)
-    this.setTarget(14,this.gritDepth.gain,scrub.grit*.8,now,.2);this.setTarget(15,this.grit.frequency,scrub.rate,now,.2)
+    if (scrubActive) {
+      this.setTarget(12,this.scrubBand.frequency,scrub.centre,now,.15,5e-4);this.setTarget(13,this.scrubBody.gain,scrub.body*2,now,.2)
+      this.setTarget(14,this.gritDepth.gain,scrub.grit*.8,now,.2);this.setTarget(15,this.grit.frequency,scrub.rate,now,.2,5e-4)
+    }
   }
   /** Fade before stopping sources; all intermediate nodes are explicitly disconnected. */
   dispose(immediate = false): void {

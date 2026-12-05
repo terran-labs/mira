@@ -695,10 +695,10 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // outside their window and while they are off. Seen in the lighting, on still water too.
   // On a river only where it has settled into still water, as that water shows them.
   {
-    const ripple = rippleField.rippleNormal(p.xz)
+    const ripple = rippleField.rippleSlope(p.xz)
     const share = mode === 'river' ? settle : float(1)
-    sx = sx.sub(ripple.x.div(ripple.y).mul(share))
-    sz = sz.sub(ripple.z.div(ripple.y).mul(share))
+    sx = sx.add(ripple.x.mul(share))
+    sz = sz.add(ripple.y.mul(share))
   }
   // On a river, the noise is its running texture: features about 2.5 m long.
   if (mode === 'river') {
