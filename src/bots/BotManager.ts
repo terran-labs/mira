@@ -525,7 +525,7 @@ export class BotManager implements System {
     } else {
       const p = this.player.body.translation(), v = this.player.body.linvel()
       // Where the player is heading: the way they are moving, or the way the vehicle faces.
-      const moving = Math.hypot(v.x, v.z) > 2
+      const moving = v.x * v.x + v.z * v.z > 4
       const r = this.player.body.rotation()
       const facing = moving ? Math.atan2(v.x, v.z) : Math.atan2(2 * (r.w * r.y + r.x * r.z), 1 - 2 * (r.y * r.y + r.x * r.x))
       // Bands of bearing off the heading, best first, each tried on both sides and at a few distances.
@@ -704,8 +704,8 @@ export class BotManager implements System {
     if (hasRoundCam) {
       camera.getWorldDirection(this.look)
       const camRightX = -this.look.z, camRightZ = this.look.x
-      const camRightLen = Math.hypot(camRightX, camRightZ) || 1
-      rx = camRightX / camRightLen; rz = camRightZ / camRightLen
+      const invCamRightLen = 1 / (Math.sqrt(camRightX * camRightX + camRightZ * camRightZ) || 1)
+      rx = camRightX * invCamRightLen; rz = camRightZ * invCamRightLen
     }
     const sideCullDistSq = 60 * 60
     for (const bot of this.bots) {
