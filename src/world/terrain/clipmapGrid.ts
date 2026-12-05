@@ -1,6 +1,22 @@
 /** Half width in vertices. Each shell is twice as wide as its central hole. */
 export const RING_RADIUS = 32
 
+export const MORPH_START = RING_RADIUS - 9
+export const MORPH_END = RING_RADIUS - 3
+
+/** Unbent world position of a morphed vertex. Keep in step with ClipmapField.nodes(). */
+export function ringVertex(ix: number, iz: number, spacing: number, ox: number, oz: number,
+  eyeX: number, eyeZ: number, halfTile: number) {
+  const wx = ox + ix * spacing, wz = oz + iz * spacing
+  const distance = Math.max(Math.abs(wx - eyeX), Math.abs(wz - eyeZ)) / spacing
+  const t = Math.max(0, Math.min(1, (distance - MORPH_START) / (MORPH_END - MORPH_START)))
+  const morph = t * t * (3 - 2 * t)
+  return {
+    x: Math.max(eyeX - halfTile, Math.min(eyeX + halfTile, wx - (ix & 1) * (1 - 2 * (iz & 1)) * spacing * morph)),
+    z: Math.max(eyeZ - halfTile, Math.min(eyeZ + halfTile, wz - (iz & 1) * spacing * morph)),
+  }
+}
+
 export function snapRing(camera: number, spacing: number): number {
   const pair = 2 * spacing
   return Math.floor(camera / pair) * pair
@@ -25,4 +41,3 @@ export function ringIndices(hole: { x: number; z: number } | null): Uint16Array 
   }
   return new Uint16Array(indices)
 }
-

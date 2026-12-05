@@ -112,8 +112,9 @@ export class ProceduralTerrain implements Terrain {
   private lod: [number, number] | null = null
   private readonly look: TerrainMaterial
   private clip: { field: ClipmapField; look: TerrainMaterial } | null = null
-  private coverShade: Parameters<TerrainMaterial['setCoverShade']>[0] = null
+
   private detail = 1
+  private disposed = false
 
   private makeMeshes(): TerrainMeshes {
     if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material)
@@ -122,7 +123,7 @@ export class ProceduralTerrain implements Terrain {
     this.clip = { field, look }
     look.setSummit(this.summitHeight())
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
-    look.setCoverShade(this.coverShade)
+    if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
     look.setDetail(this.detail)
     this.lightLake()
     return createClipmap(this.data, look.material, field)
@@ -190,12 +191,6 @@ export class ProceduralTerrain implements Terrain {
     this.look.setSummit(this.summitHeight())
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
-    const setShade = this.look.setCoverShade
-    this.look.setCoverShade = fn => {
-      this.coverShade = fn
-      setShade(fn)
-      this.clip?.look.setCoverShade(fn)
-    }
     this.meshes = this.makeMeshes()
     game.scene.add(this.meshes.group)
     this.collider = createTerrainCollider(game.world, this.data)
@@ -238,18 +233,14 @@ export class ProceduralTerrain implements Terrain {
             if (o instanceof THREE.DirectionalLight) { this.sunLight = o; break }
           }
         }
-        if (this.skyMesh) {
-          this.sunDirScratch.copy(this.skyMesh.sunDirection.value)
+        const sun = this.skyMesh?.sunDirection.value ?? this.sunLight?.position
+        if (sun) {
+          this.sunDirScratch.copy(sun)
           if (this.sunDirScratch.lengthSq() > 1e-6) this.sunDirScratch.normalize()
           else this.sunDirScratch.set(0, 1, 0)
-          this.look.setSun(this.sunDirScratch, Math.max(0, Math.min(1, this.sunDirScratch.y * 5)))
-          this.clip?.look.setSun(this.sunDirScratch, Math.max(0, Math.min(1, this.sunDirScratch.y * 5)))
-        } else if (this.sunLight) {
-          this.sunDirScratch.copy(this.sunLight.position)
-          if (this.sunDirScratch.lengthSq() > 1e-6) this.sunDirScratch.normalize()
-          else this.sunDirScratch.set(0, 1, 0)
-          this.look.setSun(this.sunDirScratch, Math.max(0, Math.min(1, this.sunDirScratch.y * 5)))
-          this.clip?.look.setSun(this.sunDirScratch, Math.max(0, Math.min(1, this.sunDirScratch.y * 5)))
+          const daylight = Math.max(0, Math.min(1, this.sunDirScratch.y * 5))
+          this.look.setSun(this.sunDirScratch, daylight)
+          this.clip?.look.setSun(this.sunDirScratch, daylight)
         }
       }
     }
@@ -282,6 +273,7 @@ export class ProceduralTerrain implements Terrain {
       this.look,
       () => this.grottos.footprints,
     ), 'Ground cover')
+    this.clip?.look.setCoverShade(this.look.coverShade)
     // Every vehicle in the scene (the player, bots and other players) marks its object
     // with its heat state; the grass bends under those.
     const scene = game.scene
@@ -298,7 +290,7 @@ export class ProceduralTerrain implements Terrain {
 
     this.unsubscribe = params.onChange((id) => {
       if (id === terrainClipmap.def.id) {
-        const apply = () => { if (!!this.clip !== !!terrainClipmap.value) this.replaceMeshes() }
+        const apply = () => { if (!this.disposed && !!this.clip !== !!terrainClipmap.value) this.replaceMeshes() }
         if (game.quality) game.quality.preparePostChange('Applying terrain detail', apply)
         else apply()
         return
@@ -1132,6 +1124,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   dispose(): void {
+    this.disposed = true
     this.unsubscribe()
     this.building = 0
     this.worker?.terminate(); this.worker = null

@@ -303,6 +303,7 @@ export class RoadField {
 
 export interface TerrainMaterial {
   readonly roadField: RoadField
+  readonly coverShade: Parameters<TerrainMaterial['setCoverShade']>[0]
   material: THREE.MeshStandardNodeMaterial
   setSummit(height: number): void
   setSea(level: number): void
@@ -1044,6 +1045,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   return {
     material, roadField,
+    get coverShade() { return coverShade },
     setSummit(height) {
       summit.value = Math.max(20, height)
     },

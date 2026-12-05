@@ -4,7 +4,7 @@ import { clipmapSpacing, terrainClipmap } from '../../shared/previewParams'
 import { params } from '../../shared/params'
 import { createClipmap } from '../../src/world/terrain/clipmap'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
-import { RING_RADIUS as R, ringHole, ringIndices, snapRing } from '../../src/world/terrain/clipmapGrid'
+import { RING_RADIUS as R, ringHole, ringIndices, ringVertex, snapRing } from '../../src/world/terrain/clipmapGrid'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import type { TerrainData } from '../../src/world/terrain/generate'
 
@@ -16,6 +16,17 @@ it('matches the child boundary to the parent hole across positive and negative c
       for (const side of [-1, 1]) {
         expect(snapRing(x, 2*s)+(offset+side*R/2)*2*s).toBe(snapRing(x,s)+side*R*s)
       }
+    }
+  }
+  for (const s of [0.5, 2, 8]) for (const camera of [-2.001, -1.999, 0.2, 1.99, 2.01]) {
+    const camZ = -camera
+    const point = (i: number, j: number, step: number) => ringVertex(i,j,step,
+      snapRing(camera,step),snapRing(camZ,step),camera,camZ,4096)
+    const hx = ringHole(camera,2*s), hz = ringHole(camZ,2*s)
+    for (const side of [-1,1]) for (let i = -R; i <= R; i++) {
+      const parent = Math.floor(i/2)
+      expect(point(i,side*R,s)).toEqual(point(hx+parent,hz+side*R/2,2*s))
+      expect(point(side*R,i,s)).toEqual(point(hx+side*R/2,hz+parent,2*s))
     }
   }
   for (const hx of [0,1]) for (const hz of [0,1]) {
@@ -61,4 +72,3 @@ it('keeps the drivable surface within a centimetre through moving fine-ring tran
     material.dispose()
   }
 })
-

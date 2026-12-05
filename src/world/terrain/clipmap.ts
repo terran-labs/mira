@@ -2,11 +2,13 @@ import * as T from 'three/webgpu'
 import { nearestImage } from '../../../shared/wrap'
 import { clipmapSpacing } from '../../../shared/previewParams'
 import { bicubicElevation } from './bicubic'
-import { RING_RADIUS as R, ringHole, ringIndices, snapRing } from './clipmapGrid'
-import type { ClipmapField } from './clipmapField'
+import { MORPH_START, RING_RADIUS as R, ringHole, ringIndices, ringVertex, snapRing } from './clipmapGrid'
+import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
 import type { TerrainData } from './generate'
 import type { TerrainMeshes } from './mesh'
 import { HeightSampler } from './sampler'
+
+const CELL_OFFSETS = [0, -1, 1] as const
 
 export function createClipmap(data: TerrainData, material: T.Material, field: ClipmapField): TerrainMeshes {
   const group = new T.Group()
@@ -60,18 +62,12 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
   const vertex = (ring: T.Mesh, ix: number, iz: number) => {
     const s = ring.scale.x
     const eye = field.eye.value
-    const wx = ring.position.x + ix*s, wz = ring.position.z + iz*s
-    const distance = Math.max(Math.abs(wx-eye.x), Math.abs(wz-eye.y)) / s
-    const f = Math.max(0, Math.min(1, (distance - (R-9)) / 6))
-    const morph = f*f*(3-2*f)
-    const half = data.size / 2
-    const x = Math.max(eye.x-half, Math.min(eye.x+half, wx - (ix & 1)*(1-2*(iz & 1))*s*morph))
-    const z = Math.max(eye.y-half, Math.min(eye.y+half, wz - (iz & 1)*s*morph))
+    const { x, z } = ringVertex(ix, iz, s, ring.position.x, ring.position.z, eye.x, eye.y, data.size / 2)
     let y = sampler.heightAt(x, z)
     if (s < data.cell) {
       const gx = (x+data.size/2)/data.cell, gz = (z+data.size/2)/data.cell
       const n = data.resolution-1
-      const pixel = (i: number, j: number) => field.atlas.image.data![4*((j%n+n)%n*n+(i%n+n)%n)+3]
+      const pixel = (i: number, j: number) => Number(field.atlas.image.data![4*((j%n+n)%n*n+(i%n+n)%n)+3] >= SMOOTH_FLAG)
       const i = Math.floor(gx), j = Math.floor(gz), u = gx-i, v = gz-j
       const mask = u+v <= 1 ? pixel(i,j)*(1-u-v)+pixel(i+1,j)*u+pixel(i,j+1)*v :
         pixel(i+1,j+1)*(u+v-1)+pixel(i,j+1)*(1-u)+pixel(i+1,j)*(1-v)
@@ -86,13 +82,22 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     heightAt(rawX, rawZ) {
       const x = nearestImage(rawX, field.eye.value.x, data.size)
       const z = nearestImage(rawZ, field.eye.value.y, data.size)
+      const finest = rings[0].scale.x
+      const distance = Math.max(Math.abs(x-field.eye.value.x), Math.abs(z-field.eye.value.y))
+      if (finest === data.cell && distance < (MORPH_START-1)*finest) return sampler.heightAt(x,z)
       for (let level = 0; level < rings.length; level++) {
         const ring = rings[level]
         if (!ring.visible) continue
         const s = ring.scale.x, ix = Math.floor((x-ring.position.x)/s), iz = Math.floor((z-ring.position.z)/s)
         const hx = ringHole(field.eye.value.x,s), hz = ringHole(field.eye.value.y,s)
-        for (let j = Math.max(-R,iz-1); j <= Math.min(R-1,iz+1); j++) {
-          for (let i = Math.max(-R,ix-1); i <= Math.min(R-1,ix+1); i++) {
+        // Away from the morph strip the first cell contains the point. A moving
+        // vertex can shift its triangle by at most one cell along either axis.
+        for (const jOffset of CELL_OFFSETS) {
+          const j = iz + jOffset
+          if (j < -R || j >= R) continue
+          for (const iOffset of CELL_OFFSETS) {
+            const i = ix + iOffset
+            if (i < -R || i >= R) continue
             if (level && i >= hx-R/2 && i < hx+R/2 && j >= hz-R/2 && j < hz+R/2) continue
             const a=vertex(ring,i,j), b=vertex(ring,i+1,j), c=vertex(ring,i,j+1), d=vertex(ring,i+1,j+1)
             for (const [p,q,r] of [[a,b,c],[d,c,b]]) {
@@ -115,4 +120,3 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     dispose() { for (const g of geometries) g.dispose(); field.atlas.dispose() },
   }
 }
-
