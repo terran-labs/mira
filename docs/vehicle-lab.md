@@ -23,6 +23,7 @@ Every selection rewrites the URL, so copying the address bar reproduces the view
 - `?vehicle=buggy`: the next Mira buggy design studies, round by round.
 - `?vehicle=game-buggy`, `game-buggy-classic`, `game-jet`, `game-hovercraft`, `game-tank`: the
   vehicles as the game builds them.
+- `?vehicle=jet-tail-fold`: the jet tail fold study (see "Jet tail fold study" below).
 
 Old links keep working. `/buggy-bodies.html?round=N` opens round N of the design studies.
 `?vehicle=game-skins` opens the in-game Mira buggy, and `&design=classic` opens the classic
@@ -143,6 +144,7 @@ total for all copies. Counts cover visible meshes only:
 | `still=1` | Hide the interface, stop motion and the turntable, render the mirror at full resolution. |
 | `webgl=1` | Force three's WebGL 2 backend, as the game's flag does. |
 | `wheels=<id>` | Buggy only: start with a wheel option from `labs/buggy-wheels/index.json`. |
+| `scheme=<id or n>&fold=<0..100>&auto=1` | Jet tail fold study only: the scheme (`stock`, `slide`, `scissor`, `split`, `iris`, or 0 to 4), how far it is folded, and whether it folds and unfolds by itself. |
 
 ## Capture API
 
@@ -165,7 +167,7 @@ total for all copies. Counts cover visible meshes only:
 | `setMotion(on)`, `setTurntable(on)`, `setFloor('Gloss' \| 'Shadow')` | As the buttons. |
 | `setIdle(seconds)`, `idle()` | Set the wait before the idle show (0 is off), and read whether it is running. |
 | `setLod(i)` | Detail level index, or -1 for Auto. |
-| `control(id, value)` | Sets one of the exhibit's own controls: a toggle (boolean), a cycle (option index) or a slider (number). `control('game.special', 1)` opens a game vehicle's wings. |
+| `control(id, value)` | Sets one of the exhibit's own controls: a toggle (boolean), a cycle (option index), a slider (number) or a custom control (whatever its `set` takes). `control('game.special', 1)` opens a game vehicle's wings. |
 | `sidebar(open)` | Shows or hides the sidebar (on a phone, opens or closes the sheet). |
 | `param(id, value?)` | Sets a game parameter; with no value, resets it. |
 | `paint(body, accent)` | Colours as numbers. |
@@ -199,7 +201,10 @@ Report `groundY`, the height of the ground contact relative to the origin (negat
 origin is above the ground); the lab lifts the model onto the floor. Everything else is optional:
 leave out `lods` and there is no Level choice, leave out `cockpit` and there is no Cockpit
 switch. Controls you return in `controls` appear in the Options tree under their `group`
-heading (default 'Vehicle').
+heading (default 'Vehicle'). A control of kind `custom` builds its own row with `build()` (or has
+none) and keeps it up to date itself; `set(value)` is what `vehicleLab.control` calls. A model
+may also return `overlay`, an element the lab shows over the view, beside the sidebar or above
+the phone's sheet, while that model is the one on show: for controls used while orbiting.
 
 Keep the model's materials your own business. For procedural models,
 `src/dev/vehicleLab/materials.ts` has the standard preview set the tank studies used (car paint
@@ -267,7 +272,8 @@ begins). To compare variations, return several designs; give them a `group` to r
 | `src/dev/vehicleLab/logic.ts` | Pure parts (stats, groups, URL parameters, Auto detail), tested in `tests/dev/`. |
 | `src/dev/vehicleLab/studio.ts` | Softbox environment, key light, day and night, floors. |
 | `src/dev/vehicleLab/materials.ts` | Preview materials, lamps and headlight beams. |
-| `src/dev/vehicleLab/exhibits/` | One file per exhibit: `buggy.ts` (design studies), `gameVehicles.ts` (every game vehicle). |
+| `src/dev/vehicleLab/exhibits/` | One file per exhibit: `buggy.ts` (design studies), `gameVehicles.ts` (every game vehicle), `jetTailFold.ts` (the tail fold study). |
+| `src/dev/vehicleLab/jetTail/rig.ts` | The shipped tail ring as moving parts, and the four fold schemes. |
 
 ## Design studies extras
 
@@ -279,6 +285,31 @@ begins). To compare variations, return several designs; give them a `group` to r
   body an entry was built on (in its notes and the round heading). Without any marks, Wide body
   carries into the rounds after round 1 as before. A round opens on its first design that is
   not carried over.
+
+## Jet tail fold study
+
+`?vehicle=jet-tail-fold` (issue #287) explores how the Mk2's hexagonal tail ring could fold out
+of sight for hover and landing, leaving the two pairs of fins that carry it. It is a lab study:
+the game's jet is not changed. `src/dev/vehicleLab/jetTail/rig.ts` runs the shipped design's own
+build function, keeps the ring's panels and joints back, and rebuilds them as separate parts
+from the same numbers, so Stock and every scheme at 0 % are the shipped tail.
+
+The panel over the view (and under **Tail fold** in the sidebar) has:
+
+- the scheme: **Stock**, **1 Slide** (counter-slide retract), **2 Scissor** (scissor accordion
+  tuck), **3 Split** (split-bar telescope and dock), **4 Iris** (radial iris collapse), with a
+  line saying how the chosen one works;
+- **Flight ⇄ Hover**, which plays the fold one way and, pressed again, back;
+- **Auto**, which folds and unfolds over and over;
+- the **Fold** slider, 0 to 100 %, to hold any stage while orbiting.
+
+**Landing gear** (sidebar) is **With fold** (the gear comes down over the last part of the
+fold), **Up** or **Down**. The address bar keeps the scheme and fold, so a copied link reopens
+them. For scripted frames: `control('tail.scheme', 0..4)`, `control('tail.fold', 0..100)`,
+`control('tail.hover', true)` to play, `control('tail.auto', true)`.
+
+The parts vanish into the booms and the hull without modelled doors or sockets. A scheme chosen
+for the game would need those designed.
 
 ## The live lab
 

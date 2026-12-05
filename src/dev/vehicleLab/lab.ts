@@ -367,6 +367,11 @@ async function main(): Promise<void> {
     const e = entries[current]
     const model = e?.model
 
+    // The model's own controls over the view, when it is the one design on show.
+    const hud = $('hud')
+    const overlay = side || stress > 1 ? undefined : model?.overlay
+    if (hud.firstElementChild !== (overlay ?? null)) hud.replaceChildren(...(overlay ? [overlay] : []))
+
     // Info panel.
     const info = ui.el('div', 'info')
     // A one design vehicle would repeat its name, so its section heads the panel instead.
@@ -454,7 +459,7 @@ async function main(): Promise<void> {
     for (const c of model?.controls ?? []) { const g = c.group ?? 'Vehicle'; byGroup.set(g, [...byGroup.get(g) ?? [], c]) }
     for (const [group, list] of byGroup) {
       const sec = ui.section(`ctl:${s.exhibit.id}:${group}`, group)
-      for (const c of list) sec.body.append(controlRow(c))
+      for (const c of list) { const row = controlRow(c); if (row) sec.body.append(row) }
       optionsBox.append(sec.root)
     }
 
@@ -479,7 +484,9 @@ async function main(): Promise<void> {
   }
 
   /** One exhibit control. A change applies to every built model with a control of that id. */
-  function controlRow(c: LabControl): HTMLElement {
+  function controlRow(c: LabControl): HTMLElement | null {
+    // A custom control draws and updates its own row, or has none and is for scripts only.
+    if (c.kind === 'custom') return c.build?.() ?? null
     const all = () => entries.flatMap(x => x.model?.controls?.filter(y => y.id === c.id && y.kind === c.kind) ?? [])
     if (c.kind === 'toggle') return ui.toggle(c.label, c.value, v => { for (const x of all()) if (x.kind === 'toggle') { x.value = v; x.onChange(v) } }).root
     if (c.kind === 'cycle') return ui.pick(c.label, c.options, c.index, i => { for (const x of all()) if (x.kind === 'cycle') { x.index = i; x.onChange(i) } }).root
@@ -805,6 +812,7 @@ async function main(): Promise<void> {
       for (const c of entries.flatMap(e => e.model?.controls?.filter(x => x.id === id) ?? [])) {
         if (c.kind === 'toggle') { c.value = Boolean(value); c.onChange(c.value) }
         else if (c.kind === 'cycle') { c.index = Number(value); c.onChange(c.index) }
+        else if (c.kind === 'custom') c.set?.(value)
         else { c.value = Number(value); c.onChange(c.value) }
       }
       refresh()
