@@ -913,9 +913,9 @@ void main() {
 #ifndef MARK_ONLY
       // A quiet cousin of the flat logo's plasma: a warm halo on the plane round the letters,
       // flowing slowly, so the letterforms hold against the sky when the shafts move off them.
-      if (d > 0.0 && d < 0.3) {
+      if (d < 0.3 && (uMarkSolid > 0.5 || d > 0.0)) {
         float flow = 0.6 + 0.4 * noise(vec3(markAt.xy * vec2(2.2, 3.1), uTime * 0.12));
-        float halo = exp(-d / 0.06) * (1.0 - smoothstep(0.16, 0.29, d)) * flow * uMarkOpacity * clamp(wipeMask + wipeSeam * 1.45 + holoSparks * 0.9, 0.0, 1.8) * resolved * clear;
+        float halo = exp(-max(d, 0.0) / 0.06) * (1.0 - smoothstep(0.16, 0.29, d)) * flow * uMarkOpacity * clamp(wipeMask + wipeSeam * 1.45 + holoSparks * 0.9, 0.0, 1.8) * resolved * clear;
         vec3 haloTintMark = mix(mix(vec3(1.0, 0.86, 0.66), WARM, 0.3), vec3(0.48, 0.88, 1.0), 0.15 + 0.65 * clamp(wipeSeam + holoZone * 0.4, 0.0, 1.0));
         c += haloTintMark * halo * (uMarkMode == 2 ? 0.5 : 0.38) * (uMarkSolid > 0.5 ? uMetalD.w : 1.0);
         if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; c += vec3(1.0, 0.86, 0.66) * halo * 1.6 * (k > 0.0 ? exp(-k / 0.25) : exp(-pow(k / 0.07, 2.0))); }
@@ -1311,12 +1311,10 @@ export class Galaxy {
     // animation callbacks: left for the next frame, the cleared (black) canvas is what the
     // screen shows for one frame. So the new size is drawn now. On an iPhone this fires each time
     // the address bar shows or hides; it was a black flash in the lobby, 22 November 2026.
-    this.resizeObserver = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect
-      if (rect && rect.width > 0 && rect.height > 0) {
-        this.hostWidth = Math.round(rect.width)
-        this.hostHeight = Math.round(rect.height)
-      }
+    this.resizeObserver = new ResizeObserver(() => {
+      // Both absolute canvases are positioned in the host padding box.
+      this.hostWidth = this.host.clientWidth
+      this.hostHeight = this.host.clientHeight
       if (this.resize() && this.active && !document.hidden) { cancelAnimationFrame(this.frame); this.loop(performance.now(), true) }
     }); this.resizeObserver.observe(host)
     document.addEventListener('visibilitychange', () => { this.syncPresence(); cancelAnimationFrame(this.frame); if (this.active && !document.hidden) { this.last = -Infinity; this.present.resume(performance.now()); this.loop(performance.now(), true) } }, { signal: this.abort.signal })
@@ -2138,10 +2136,10 @@ export class Galaxy {
     // Glass samples this framebuffer. A separate high-resolution logo plane would
     // cover the finished material wherever a card or button overlaps the mark.
     const crispRatio = Math.min(policy?.crispMaxDpr ?? 3, devicePixelRatio || 1)
-    const crisp = !glassBackdrop && (policy?.crispAllowed ?? true) && this.markCrisp?.ok && mark.placement && wordmarkCrispPass.value && crispRatio > this.canvas.width / Math.max(1, this.hostWidth) + 0.05 ? this.markCrisp : null
+    const smear = this.flight && this.blurProgram && this.blur > 0.003 && qualityShed(2) < 1
+    const crisp = !smear && this.dive <= 0 && !glassBackdrop && (policy?.crispAllowed ?? true) && this.markCrisp?.ok && mark.placement && wordmarkCrispPass.value && crispRatio > this.canvas.width / Math.max(1, this.hostWidth) + 0.05 ? this.markCrisp : null
     setFrame(gl, u, this.canvas.width, this.canvas.height, () => { this.logo!.distanceField!.bind(name => u[name]); gl.useProgram(this.program) }, crisp ? 1 : 0)
     gl.viewport(0, 0, this.canvas.width, this.canvas.height)
-    const smear = this.flight && this.blurProgram && this.blur > 0.003 && qualityShed(2) < 1
     if (smear) gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     if (smear) {
