@@ -539,9 +539,7 @@ export class MiraBuggy extends Vehicle {
   /** VB 178-179. Only touches Rapier when the centre of mass moved. */
   private updateMassProperties(): void {
     const y = buggyCG.value * this.suspensionRange * 0.5 - TYRE_COM_DROP * this.tyreExtra
-    // 1 mm tolerance avoids calling Rapier's recomputeMassPropertiesFromColliders every 50 Hz
-    // step while suspensionRange continuously lerps with vehicle speed.
-    if (Math.abs(y - this.comY) < 1e-3) return
+    if (Math.abs(y - this.comY) < 1e-5) return
     this.comY = y
     // Unity (x, y, 0.2): z forward, ours -0.2.
     this.comLocal.set(0, y, -0.2)
