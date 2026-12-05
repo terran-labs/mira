@@ -338,10 +338,10 @@ class Batch {
     this.paramArr = new Float32Array(count * 4)
     this.tintArr = new Float32Array(count * 3)
     this.groundArr = new Float32Array(count * 4)
-    this.origin = new THREE.InstancedBufferAttribute(this.originArr, 3)
-    this.param = new THREE.InstancedBufferAttribute(this.paramArr, 4)
-    this.tint = new THREE.InstancedBufferAttribute(this.tintArr, 3)
-    this.ground = new THREE.InstancedBufferAttribute(this.groundArr, 4)
+    this.origin = new THREE.InstancedBufferAttribute(this.originArr, 3).setUsage(THREE.StreamDrawUsage)
+    this.param = new THREE.InstancedBufferAttribute(this.paramArr, 4).setUsage(THREE.StreamDrawUsage)
+    this.tint = new THREE.InstancedBufferAttribute(this.tintArr, 3).setUsage(THREE.StreamDrawUsage)
+    this.ground = new THREE.InstancedBufferAttribute(this.groundArr, 4).setUsage(THREE.StreamDrawUsage)
     this.attrs = [this.origin, this.param, this.tint, this.ground]
     g.setAttribute('aOrigin', this.origin)
     g.setAttribute('aParam', this.param)
@@ -659,13 +659,19 @@ class Layer {
     this.drawnX = camX
     this.drawnZ = camZ
     const { batches, activeCount } = this
-    if (activeCount === 0 && batches.every((b) => b.near.drawn === 0 && (!b.far || b.far.drawn === 0))) {
-      // Ensure initial GPU buffer binding on first empty compact, then skip future empty passes.
+    if (activeCount === 0) {
+      let allEmpty = true
       for (let b = 0; b < batches.length; b++) {
-        batches[b].near.begin(); batches[b].near.end()
-        if (batches[b].far) { batches[b].far!.begin(); batches[b].far!.end() }
+        if (batches[b].near.drawn !== 0 || (batches[b].far && batches[b].far!.drawn !== 0)) { allEmpty = false; break }
       }
-      return
+      if (allEmpty) {
+        // Ensure initial GPU buffer binding on first empty compact, then skip future empty passes.
+        for (let b = 0; b < batches.length; b++) {
+          batches[b].near.begin(); batches[b].near.end()
+          if (batches[b].far) { batches[b].far!.begin(); batches[b].far!.end() }
+        }
+        return
+      }
     }
     // No plant is drawn past 0.95 of the reach (see coverMaterial), so those beyond it are
     // left out: the corners of the square treadmill on every device, and the outer ring
@@ -824,11 +830,15 @@ class Layer {
     if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return
     // Strictly exclude all groundcover inside every materialization pad and its staging apron.
+    const worldSize = data.size, halfWorld = this.halfSize
     let minPadDist2 = Infinity
     const spawns = data.layout.spawns
     for (let i = 0; i < spawns.length; i++) {
       const sp = spawns[i]
-      const pdx = wrapDelta(wx, sp.x, data.size), pdz = wrapDelta(wz, sp.z, data.size)
+      let pdx = wx - sp.x
+      if (pdx > halfWorld) pdx -= worldSize; else if (pdx < -halfWorld) pdx += worldSize
+      let pdz = wz - sp.z
+      if (pdz > halfWorld) pdz -= worldSize; else if (pdz < -halfWorld) pdz += worldSize
       const d2 = pdx * pdx + pdz * pdz
       if (d2 < PAD_CLEAR_2) return
       if (d2 < minPadDist2) minPadDist2 = d2
@@ -836,7 +846,10 @@ class Layer {
     const monument = data.monument
     if (monument) {
       const mr = monument.radius + 4
-      const mdx = wrapDelta(wx, monument.x, data.size), mdz = wrapDelta(wz, monument.z, data.size)
+      let mdx = wx - monument.x
+      if (mdx > halfWorld) mdx -= worldSize; else if (mdx < -halfWorld) mdx += worldSize
+      let mdz = wz - monument.z
+      if (mdz > halfWorld) mdz -= worldSize; else if (mdz < -halfWorld) mdz += worldSize
       if (mdx * mdx + mdz * mdz < mr * mr) return
     }
     const archs = data.architectures
@@ -844,7 +857,10 @@ class Layer {
       const archEdgeCut = unit(h, 19) * 3
       for (let i = 0; i < archs.length; i++) {
         const site = archs[i]
-        const dx = wrapDelta(wx, site.x, data.size), dz = wrapDelta(wz, site.z, data.size)
+        let dx = wx - site.x
+        if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+        let dz = wz - site.z
+        if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
         const along = dx * site.dirX + dz * site.dirZ
         const across = dx * site.dirZ - dz * site.dirX
         const edge = Math.max(Math.abs(along) - site.radius - 5, Math.abs(across) - site.radius * 0.65)
@@ -857,14 +873,20 @@ class Layer {
     if (caves && caves.length) {
       for (let i = 0; i < caves.length; i++) {
         const c = caves[i]
-        const cdx = wrapDelta(wx, c.x, data.size), cdz = wrapDelta(wz, c.z, data.size)
+        let cdx = wx - c.x
+        if (cdx > halfWorld) cdx -= worldSize; else if (cdx < -halfWorld) cdx += worldSize
+        let cdz = wz - c.z
+        if (cdz > halfWorld) cdz -= worldSize; else if (cdz < -halfWorld) cdz += worldSize
         if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) return
       }
     }
     const piers = this.archPiers
     for (let i = 0; i < piers.length; i++) {
       const pier = piers[i]
-      const adx = wrapDelta(wx, pier.x, data.size), adz = wrapDelta(wz, pier.z, data.size)
+      let adx = wx - pier.x
+      if (adx > halfWorld) adx -= worldSize; else if (adx < -halfWorld) adx += worldSize
+      let adz = wz - pier.z
+      if (adz > halfWorld) adz -= worldSize; else if (adz < -halfWorld) adz += worldSize
       if (adx * adx + adz * adz < pier.pr2) return
     }
     // Where the water is drawn: the draped water rivers, not their planned lines (falls.ts).
@@ -1089,53 +1111,48 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   const n = normalize(mix(groundN, vec3(0, 1, 0), tipness.mul(0.16)))
   material.normalNode = normalize(varying(cameraViewMatrix.transformDirection(n)))
 
-  // The ground's own colour at the plant's foot, once per vertex (constant across a plant).
-  // Skip terrain noise evaluation completely on culled zero-scale grass tufts.
+  // All colour and emissive inputs (baseColor, plantTint, soil, size, far, local.y, glow, pulse)
+  // are per-vertex or per-instance. Evaluate both in the vertex stage guarded by size > 0.001 so
+  // grass/flower fragments run zero hueTurn branches, zero smoothsteps, and zero sin() calls.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const soil: any = look
-    ? varying(Fn(() => {
-      const col = vec3(0.35, 0.3, 0.25).toVar()
-      const sz = size.toVar()
-      If(sz.greaterThan(0.001), () => {
-        col.assign(look.groundColour(origin, groundAttr.y, groundAttr.w) as GroundNode)
+  const vertColor: any = varying(Fn(() => {
+    const out = vec3(0.35, 0.3, 0.25).toVar()
+    const sz = size.toVar()
+    If(sz.greaterThan(0.001), () => {
+      const soilCol = look ? (look.groundColour(origin, groundAttr.y, groundAttr.w) as GroundNode) : vec3(0.35, 0.3, 0.25)
+      const mine = baseColor.mul(mix(vec3(1), plantTint, tintMix)).toVar()
+      If(hueOn.greaterThan(0.5), () => {
+        mine.assign((hueTurn as any).mul(mine).max(0))
       })
-      return col
-    })())
-    : vec3(0.35, 0.3, 0.25)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix))
-  // Uniform guard skips mat3*vec3 multiply on 100% of grass pixels when terrain.floraHue is 0.
-  const mine: any = Fn(() => {
-    const out = rawMine.toVar()
-    If(hueOn.greaterThan(0.5), () => {
-      out.assign((hueTurn as any).mul(out).max(0))
+      const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
+      const showMine = own.mul(float(1).sub(far.mul(0.55)))
+      const contact = smoothstep(0, 0.22, local.y.mul(sz)).mul(0.45).add(0.55)
+      out.assign(mix(soilCol, mine, showMine).mul(contact))
     })
     return out
-  })()
-  // Far plants sink back toward the ground's colour before they vanish.
-  // Keep size (cameraViewMatrix*vec4 + length + smoothstep) and far (length + smoothstep)
-  // in the vertex stage: both are constant per plant instance, so packing them in one vec2
-  // varying removes a 4x4 matrix multiply, sqrt, fract, and two smoothsteps from every fragment.
-  const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
-  const plantVert = varying(vec2(size, far))
-  const sizeV = plantVert.x
-  const farV = plantVert.y
-  const showMine = own.mul(float(1).sub(farV.mul(0.55)))
-  // The base is darkened: a contact shadow where the plant meets the soil.
-  const contact = smoothstep(0, 0.22, local.y.mul(sizeV)).mul(0.45).add(0.55)
-  material.colorNode = mix(soil, mine, showMine).mul(contact)
+  })())
+  material.colorNode = vertColor
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
   // Pulses in slow waves that travel across the ground, so a grove breathes together.
-  // Skip pulse sin() on >95% of grass fragments whose vertex glow attribute is zero.
-  material.emissiveNode = Fn(() => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const vertEmissive: any = varying(Fn(() => {
     const out = vec3(0, 0, 0).toVar()
-    const g = glow.mul(float(1).sub(farV)).toVar()
-    If(g.greaterThan(0.001), () => {
-      const pulse = sin(time.mul(1.6).sub(origin.x.mul(0.11)).sub(origin.z.mul(0.08))).mul(0.3).add(0.8)
-      out.assign(mine.mul(g).mul(pulse).mul(glowScale))
+    const sz = size.toVar()
+    If(sz.greaterThan(0.001).and(glow.greaterThan(0.001)), () => {
+      const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
+      const g = glow.mul(float(1).sub(far))
+      If(g.greaterThan(0.001), () => {
+        const mine = baseColor.mul(mix(vec3(1), plantTint, tintMix)).toVar()
+        If(hueOn.greaterThan(0.5), () => {
+          mine.assign((hueTurn as any).mul(mine).max(0))
+        })
+        const pulse = sin(time.mul(1.6).sub(origin.x.mul(0.11)).sub(origin.z.mul(0.08))).mul(0.3).add(0.8)
+        out.assign(mine.mul(g).mul(pulse).mul(glowScale))
+      })
     })
     return out
-  })()
+  })())
+  material.emissiveNode = vertEmissive
   return material
 }
 
@@ -1423,7 +1440,7 @@ export class GroundCover implements System {
       this.scare.update(dt, this.camera.position, this.vehicles?.() ?? null, this.heightAtBound)
     }
     const p = this.camera.position
-    let changed = false
+    let shadeChanged = false
     // One deadline for all layers, so the frame's replanting is bounded however many
     // layers scrolled at once.
     const deadline = performance.now() + this.sliceMs
@@ -1444,10 +1461,12 @@ export class GroundCover implements System {
       // is a quad of no size (fireflies.ts), so its pipeline is built with the world's first
       // frame and dusk has nothing to plant, show or compile.
       const amount = kind === 'grass' ? this.amount * this.budget.density : kind === 'motes' ? nightLife : flowers
-      changed = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, this.getRiversBound) || changed
+      const lChanged = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, this.getRiversBound)
+      // Only the shading grass layer writes to this.cover; skip coverTex upload + mipmap regen when only flowers/motes scrolled.
+      if (kind === 'grass' && lChanged) shadeChanged = true
     }
-    // The coverage map is 31 kB: re-uploading it when any row scrolled is cheap.
-    if (changed) this.coverTex.needsUpdate = true
+    // The coverage map is 31 kB: re-uploading it when the shading layer scrolled is cheap.
+    if (shadeChanged) this.coverTex.needsUpdate = true
   }
 
   /**
