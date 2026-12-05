@@ -20,23 +20,26 @@ export const keycapFaceLimit = .075
 // keycap need separate ceilings to clear 4.5:1 with their actual painted ink.
 // Scale in linear light so bright saturated backdrops retain their hue.
 export function whiteInkFace(rgb: N, distance: N, limit: N, tuning: RegularUniforms, at: N): N {
-  const linear: N = sRGBTransferEOTF(rgb)
-  let adapted: N = linear
-  if (tuning.exposure) {
-    const pair = tuning.exposure(at)
-    const delta = pair.x.sub(pair.y)
-    // f(history) - f(now) for the measured quadratic button transfer.
-    const slope = pair.x.add(pair.y).mul(tuning.face.x).add(tuning.face.y)
-    adapted = sRGBTransferEOTF(clamp(rgb.add(delta.mul(slope)), 0, 1))
-  }
-  const luminance = dot(adapted, vec3(.2126, .7152, .0722))
   return Fn(() => {
     const out = vec3(rgb).toVar()
-    const lum = luminance.toVar()
-    // Guard sRGBTransferOETF (3x pow(1/2.4)) behind luminance > limit, matching lobby.frag.glsl.
-    If(lum.greaterThan(limit), () => {
-      const safe: N = sRGBTransferOETF(linear.mul(limit.div(lum)))
-      out.assign(mix(out, safe, clamp(distance.negate().sub(1), 0, 1).mul(tuning.inkResponse ?? 1)))
+    const blend = clamp(distance.negate().sub(1), 0, 1).mul(tuning.inkResponse ?? 1).toVar()
+    // Skip EOTF/OETF pow() calls and exposure lookup on perimeter pixels where blend == 0.
+    If(blend.greaterThan(0.001), () => {
+      const linear: N = sRGBTransferEOTF(rgb)
+      let adapted: N = linear
+      if (tuning.exposure) {
+        const pair = tuning.exposure(at)
+        const delta = pair.x.sub(pair.y)
+        // f(history) - f(now) for the measured quadratic button transfer.
+        const slope = pair.x.add(pair.y).mul(tuning.face.x).add(tuning.face.y)
+        adapted = sRGBTransferEOTF(clamp(rgb.add(delta.mul(slope)), 0, 1))
+      }
+      const lum = dot(adapted, vec3(.2126, .7152, .0722)).toVar()
+      // Guard sRGBTransferOETF (3x pow(1/2.4)) behind luminance > limit, matching lobby.frag.glsl.
+      If(lum.greaterThan(limit), () => {
+        const safe: N = sRGBTransferOETF(linear.mul(limit.div(lum)))
+        out.assign(mix(rgb, safe, blend))
+      })
     })
     return out
   })()
