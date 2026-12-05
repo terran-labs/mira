@@ -40,7 +40,7 @@ function browserLabel(ua: string): string {
     ['Opera', /\b(?:OPR|OPiOS)\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
     ['Samsung Internet', /\bSamsungBrowser\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
     ['Firefox', /\b(?:Firefox|FxiOS)\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
-    ['Chrome', /\b(?:Chrome|CriOS)\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
+    ['Chrome', /\b(?:HeadlessChrome|Chrome|CriOS)\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=\s|[;)]|$)/],
     ['Safari', /\bVersion\/(\d{1,4}(?:\.\d{1,6}){0,3})(?=[^\n]*\bSafari\/)/],
   ]
   for (const [name, pattern] of browsers) {

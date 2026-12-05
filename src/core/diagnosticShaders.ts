@@ -56,6 +56,11 @@ export function shaderWorkCount(): number {
   return count
 }
 
+/** Completed CPU build calls since the first gameplay overlay faded. */
+export function lateShaderWorkCount(): number {
+  return work.reduce((total, kind) => total + phases[1].totals[kind].calls, 0)
+}
+
 let revealAt = Infinity
 let depth = 0
 

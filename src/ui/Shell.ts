@@ -1,3 +1,7 @@
+import { postAAMode, postTaauPreset, postTemporal } from "../fx/post/params"
+import { cameraMediumFor } from "../world/water/underwater"
+import { onRescue } from "../core/rescueLog"
+import { composeBugshot, bugshotSections } from "./bugshot"
 import { formatInt } from './formatNumber'
 import { readGamepads } from '../../shared/gamepad'
 import { FpsMeter } from './FpsMeter'
@@ -96,7 +100,6 @@ import { Minimap, cameraHeading, type MapEntity } from './Minimap'
 import { AccessoryControls } from './AccessoryControls'
 import { ContextHelp, FirstUse, helpEntries, type HelpAction } from './ContextHelp'
 import { ChatRow } from './ChatRow'
-import type { AccessoryVehicle } from '../vehicles/accessories'
 import { bootLoading } from './LoadingScreen'
 import { tapToBegin } from './TapToBegin'
 import { fillHelpLine, renderHelp, touchHelp } from './VehicleHelp'
@@ -240,6 +243,8 @@ const CLEAR_ICON = 'M7 7l10 10M17 7 7 17'
 const PAUSE_WHISPER_MS = 2500
 /** The pause screen's three buttons, drawn in the rail icons' line (24 px box, stroked). */
 const WELCOME_ICON = 'M12 20.2a8.2 8.2 0 1 0 0-16.4 8.2 8.2 0 0 0 0 16.4ZM12 11v5.2M12 7.9v.1'
+type ShotKind = "shot" | "ultrashot" | "bugshot"
+const BUGSHOT_ICON = "M3 8h4l2-3h6l2 3h4v12H3ZM9 12a3 3 0 0 1 6 0v2a3 3 0 0 1-6 0ZM7 12h2m6 0h2m-10 3h2m6 0h2"
 const ULTRASHOT_ICON = 'M12 3a9 9 0 1 0 9 9M7 5l6 10m-8-4h12m-9 8 6-10m4-8 1.1 3.9L23 6l-3.9 1.1L18 11l-1.1-3.9L13 6l3.9-1.1Z'
 const SHOT_ICON = 'M4.5 8.6A1.6 1.6 0 0 1 6.1 7h2.1l1.4-2h4.8l1.4 2h2.1a1.6 1.6 0 0 1 1.6 1.6v8.8a1.6 1.6 0 0 1-1.6 1.6H6.1a1.6 1.6 0 0 1-1.6-1.6ZM12 16.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z'
 const SAVED_ICON = 'M6 12.5l4 4 8-9'
@@ -416,7 +421,7 @@ export class Shell implements System {
     <aside class="shell-hud" hidden><div class="shell-speed"><strong>0</strong><span>MPH</span></div><div class="hud-scoreboard"></div></aside>
     <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the panels" aria-pressed="false"><span class="nav-glyph" aria-hidden="true">≡</span>${PANELS_CHEVRONS_UP}<span class="nav-label"> Panels</span></button></nav>
     <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="panel-action exit-stay">Stay</button><button type="button" class="panel-action exit-leave">Leave world</button></div></div></div>
-    <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-shot liquid-glass" data-shot-preview aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-ultrashot liquid-glass" data-shot-preview aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span class="pause-word"><span class="pause-long">Ultrashot</span><span class="pause-short">Ultra</span></span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
+    <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span class="pause-word"><span class="pause-long">Ultrashot</span><span class="pause-short">Ultra</span></span></button><button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics">${pauseIcon(BUGSHOT_ICON)}<span class="pause-word pause-long">Bugshot</span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
     <button type="button" class="pause-veil" hidden><strong>Paused</strong><span class="pause-how">Click to resume</span><small hidden>The world carries on without you.</small></button>
     <aside class="spawn-help" role="status" hidden><strong>Controls</strong><div></div><small></small></aside>
     <div class="shell-toast" role="status" aria-live="polite" hidden></div>`
@@ -787,7 +792,9 @@ export class Shell implements System {
     // The pause screen's other two buttons. They sit beside the veil, not on it, so a click on
     // one never also resumes.
     this.element.querySelector('.pause-exit')!.addEventListener('click', () => this.askExit(), { signal })
-    this.element.querySelector('.pause-ultrashot')!.addEventListener('click', () => { void this.takeShot(true) }, { signal })
+    signal.addEventListener("abort", onRescue(() => { this.rescueCount++ }), { once: true })
+    this.element.querySelector(".pause-bugshot")!.addEventListener("click", () => { void this.takeShot("bugshot") }, { signal })
+    this.element.querySelector('.pause-ultrashot')!.addEventListener('click', () => { void this.takeShot("ultrashot") }, { signal })
     this.element.querySelector('.pause-shot')!.addEventListener('click', () => { void this.takeShot() }, { signal })
     // Report a bug (src/ui/report): the same picture and diagnostics, ready to post. Diagnostics' own button pauses first.
     this.reportSheet = new ReportSheet(this.element, { capture: () => this.captureShot(), report: () => this.performanceSource?.diagnosticReport?.(), secrets: () => { const chat = chatOnPage(this.element); return { room: this.room, chat: chat.chat, names: [this.nameInput.value, ...(chat.names ?? [])] } }, fileName: () => shotFileName(currentWorldName(), currentPlanet().label, new Date()), touch: () => this.touch.available, closed: () => {} }, signal)
@@ -2032,45 +2039,47 @@ export class Shell implements System {
   private whisperWatch?: AbortController
   private whisperTimer?: ReturnType<typeof setTimeout>
   private shooting = false
+  private rescueCount = 0
   /**
    * Save what the player is looking at (src/ui/screenshot.ts). Only on the pause screen: the
    * loop is stopped there, so the extra frame and the encode cost nothing in play. The picture
    * is the canvas alone, with the paused camera, so no interface and no pause shade are in it.
    * The Screenshot button says how it went, quietly, in place.
    */
-  private async takeShot(ultra = false): Promise<void> {
+  private async takeShot(kind: ShotKind = "shot"): Promise<void> {
     if (!this.userPaused || this.shooting) return
     this.shooting = true
     clearTimeout(this.shotTimer)
-    const buttons = this.element.querySelectorAll<HTMLButtonElement>('.pause-shot, .pause-ultrashot')
+    const icons = { shot: SHOT_ICON, ultrashot: ULTRASHOT_ICON, bugshot: BUGSHOT_ICON }
+    const buttons = this.element.querySelectorAll<HTMLButtonElement>('.pause-actions [data-shot]')
     for (const control of buttons) {
       control.disabled = true
       if (control.classList.contains('is-saved')) {
         control.classList.remove('is-saved')
-        control.querySelector('path')!.setAttribute('d', control.matches('.pause-shot') ? SHOT_ICON : ULTRASHOT_ICON)
+        control.querySelector('path')!.setAttribute('d', icons[control.dataset.shot as ShotKind])
       }
     }
-    const button = this.element.querySelector<HTMLButtonElement>(ultra ? '.pause-ultrashot' : '.pause-shot')!, hint = this.element.querySelector<HTMLElement>('.pause-shot-hint')!
+    const button = this.element.querySelector<HTMLButtonElement>('.pause-' + kind)!, hint = this.element.querySelector<HTMLElement>('.pause-shot-hint')!
     const say = (text: string, done: boolean) => {
       hint.textContent = text; hint.hidden = !text
-      button.classList.toggle('is-saved', done); button.querySelector('path')!.setAttribute('d', done ? SAVED_ICON : ultra ? ULTRASHOT_ICON : SHOT_ICON)
+      button.classList.toggle('is-saved', done); button.querySelector('path')!.setAttribute('d', done ? SAVED_ICON : icons[kind])
     }
     let waiting = false
     try {
       // A picture already made, waiting for the tap Safari asked for: share it now, in this tap.
-      const ready = this.shotReadyUltra === ultra ? this.shotReady : null; this.shotReady = null
+      const ready = this.shotReadyKind === kind ? this.shotReady : null; this.shotReady = null
       const result = ready ? { outcome: await shareShot(ready), file: ready } : await (async () => {
         // The device's full resolution, whatever Auto resolution chose for play (Game.snapshot).
-        if (ultra) {
+        if (kind === "ultrashot") {
           say('Preparing Ultrashot…', false)
           await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
           if (!this.userPaused) return null
         }
-        const blob = await this.captureShot(ultra)
-        return blob ? deliverShot(blob, shotFileName(currentWorldName(), currentPlanet().label, new Date()), this.touch.available) : null
+        const blob = kind === "bugshot" ? await this.captureBugshot() : await this.captureShot(kind === "ultrashot")
+        return blob ? deliverShot(blob, shotFileName(kind === "bugshot" ? "bugshot-" + (build ?? "dev") : currentWorldName(), currentPlanet().label, new Date()), this.touch.available) : null
       })()
       if (!result) { say('The view could not be captured', false); return }
-      if (result.outcome === 'blocked' && result.file) { this.shotReadyUltra = ultra; this.shotReady = result.file; waiting = true; say('Ready. Tap again to share', false); return }
+      if (result.outcome === 'blocked' && result.file) { this.shotReadyKind = kind; this.shotReady = result.file; waiting = true; say('Ready. Tap again to share', false); return }
       if (result.outcome !== 'cancelled') say(result.outcome === 'shared' ? 'Shared' : 'Saved', true)
     } catch { say('The view could not be captured', false) } finally {
       for (const control of buttons) control.disabled = false
@@ -2079,10 +2088,37 @@ export class Shell implements System {
       if (!waiting) this.shotTimer = setTimeout(() => say('', false), 2200)
     }
   }
+  private async captureBugshot(): Promise<Blob | null> {
+    const vehicle = this.drivenVehicle
+    const pos = vehicle?.body.translation()
+    const camera = this.game.camera.position
+    const lens = cameraMediumFor(this.game.camera)
+    const sky = this.game.scene.children.find(object => "sunDirection" in object) as { sunDirection?: {value: {y: number}} } | undefined
+    const profiler = this.game.profiler
+    const sections = bugshotSections(this.performanceSource?.getPerformanceSnapshot() ?? null, [
+      currentWorldName() + " · " + currentPlanet().label,
+      "Seed " + worldSeed.value + " · local hour " + currentHour().toFixed(2) + " · sunY " + (sky?.sunDirection?.value.y.toFixed(3) ?? "unavailable"),
+      "Camera " + (["chase", "cockpit", "orbit", "stationary", "roam"][Math.round(camMode.value)] ?? "unknown") + " · XYZ " + camera.toArray().map(n => n.toFixed(1)).join(", "),
+      "Vehicle " + this.activeVehicleKind + (vehicle?.zorbed ? " · Zorb" : "") + (vehicle?.wingsOpen ? " · wings" : ""),
+      "Yaw / pitch (rad): " + this.game.camera.rotation.y.toFixed(2) + " / " + this.game.camera.rotation.x.toFixed(2),
+      "Camera medium: " + (lens ? lens.kind ?? "air" : "unavailable") + (lens?.kind ? " · depth " + lens.depth.toFixed(1) : ""),
+      "Ground contacts: " + (vehicle?.wheelsGrounded ?? "unavailable") + " · rescues: " + this.rescueCount,
+      "Immersed: " + (vehicle?.liquidState.wasImmersed ?? "unavailable") + " · lava depth " + (vehicle?.lavaDepth.toFixed(1) ?? "unavailable"),
+      "Players " + this.playerCount + " · bots " + this.sessionBotCount,
+      "Player XYZ " + (pos ? [pos.x, pos.y, pos.z].map(n => n.toFixed(1)).join(", ") : "unavailable"),
+      this.telemetry.speed.toFixed(1) + " m/s · altitude " + this.telemetry.altitude.toFixed(1) + " m",
+    ], new Date(), { ...this.game.performance, build })
+    sections[2].push("Render buffer " + this.game.canvas.width + " × " + this.game.canvas.height,
+      "AA selection: " + (["preset", "TAAU velocity", "edge AA", "TAAU depth"][postAAMode.value] ?? "unknown"),
+      "Temporal " + postTemporal.value + " · TAAU preset " + postTaauPreset.value)
+    if (profiler.passCount) sections[1].push("GPU passes (ms): " + Array.from(profiler.gpuPasses.slice(0, profiler.passCount), n => n.toFixed(1)).join(", "))
+    const frame = this.game.snapshot({ full: true })
+    return frame ? encodeShot(composeBugshot(frame, sections)) : null
+  }
   /** The pause screen's picture, encoded: Screenshot's and Report a bug's one capture. */
   private async captureShot(ultra = false): Promise<Blob | null> { const frame = ultra ? await this.game.ultrashot() : this.game.snapshot({ full: true }); return frame ? encodeShot(frame) : null }
   /** A picture made but refused by the share sheet for want of a fresh tap: the next tap shares it. Dropped on resume. */
-  private shotReadyUltra = false
+  private shotReadyKind: ShotKind = "shot"
   private shotReady: File | null = null
   private shotTimer?: ReturnType<typeof setTimeout>
   private keydown(event: KeyboardEvent): void {
@@ -3302,7 +3338,7 @@ export class Shell implements System {
   /** Until when the lift-off prompt shows (performance.now ms); 0 when not. */
   private liftOffUntil = 0
   /** The vehicle being driven, for the accessory controls; set every frame by the bridge. */
-  private drivenVehicle: AccessoryVehicle | null = null
+  private drivenVehicle: Vehicle | null = null
   private gearRack?: GearRack
   private gearView?: GearSource
   /** The rack, wrapped once so the drum gets every gear's player-facing name. */
@@ -3343,7 +3379,7 @@ export class Shell implements System {
   }
   private hasSeveralGear = false
   /** The vehicle being driven, read by the accessory controls each frame. */
-  setDrivenVehicle(vehicle: AccessoryVehicle | null): void { this.drivenVehicle = vehicle }
+  setDrivenVehicle(vehicle: Vehicle | null): void { this.drivenVehicle = vehicle }
   setVehicleKind(kind: VehicleKind): void { this.activeVehicleKind = kind; this.touch.setVehicleKind(kind); if (this.started) this.showHelp(false) }
   /**
    * The controls card, in the lower left so it never covers the vehicle. After Play it is the
