@@ -664,10 +664,19 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     })()
   if (mode === 'river') {
     // uv: x across the river in metres, y metres along it. Scroll downstream at the flow speed.
-    const along = uv().y.sub(time.mul(flowSpeed))
-    const q = vec3(uv().x.mul(0.6), along.mul(0.35), drift)
-    rx = mx_noise_float(q)
-    rz = mx_noise_float(q.add(vec3(17.3, 5.1, 0)))
+    // Skip both 3D Simplex noises on settled/distant river pixels where running ripple weight is 0.
+    const riverNoise = Fn(() => {
+      const out = vec2(0, 0).toVar()
+      const active = float(1).sub(settle).mul(near)
+      If(active.greaterThan(0.001), () => {
+        const along = uv().y.sub(time.mul(flowSpeed))
+        const q = vec3(uv().x.mul(0.6), along.mul(0.35), drift)
+        out.assign(vec2(mx_noise_float(q), mx_noise_float(q.add(vec3(17.3, 5.1, 0)))))
+      })
+      return out
+    })()
+    rx = riverNoise.x
+    rz = riverNoise.y
   } else {
     const detail = windDetail(mode === 'still' ? 0.45 : 1, detailOn.greaterThan(0.5))
     lost = lost.add(detail.z)
