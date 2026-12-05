@@ -219,14 +219,14 @@ export class LandmarkVoice {
     this.right.z = 2 * (q.x * q.z - q.w * q.y)
     const mix = landmarkMix(s, position.x, position.y, position.z, this.right, enabled, undefined, undefined, undefined, this.last)
     const now = this.context.currentTime
-    if (Math.abs(mix.gain - this.lastGain) > 1e-4) { this.lastGain = mix.gain; this.body.gain.setTargetAtTime(mix.gain, now, 0.25) }
-    if (Math.abs(mix.cutoff - this.lastCutoff) > 0.5) { this.lastCutoff = mix.cutoff; this.filter.frequency.setTargetAtTime(mix.cutoff, now, 0.3) }
-    if (Math.abs(mix.shimmer - this.lastShimmer) > 1e-4) {
+    if (!(Math.abs(mix.gain - this.lastGain) <= 1e-4)) { this.lastGain = mix.gain; this.body.gain.setTargetAtTime(mix.gain, now, 0.25) }
+    if (!(Math.abs(mix.cutoff - this.lastCutoff) <= 0.5)) { this.lastCutoff = mix.cutoff; this.filter.frequency.setTargetAtTime(mix.cutoff, now, 0.3) }
+    if (!(Math.abs(mix.shimmer - this.lastShimmer) <= 1e-4)) {
       this.lastShimmer = mix.shimmer
       this.shimmer.gain.setTargetAtTime(mix.shimmer, now, 0.2)
       this.flutter.gain.setTargetAtTime(mix.shimmer * 0.35, now, 0.2)
     }
-    if (Math.abs(mix.pan - this.lastPan) > 1e-3) { this.lastPan = mix.pan; this.pan.pan.setTargetAtTime(mix.pan, now, 0.3) }
+    if (!(Math.abs(mix.pan - this.lastPan) <= 1e-3)) { this.lastPan = mix.pan; this.pan.pan.setTargetAtTime(mix.pan, now, 0.3) }
     return mix
   }
 
