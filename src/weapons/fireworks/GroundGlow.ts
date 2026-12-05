@@ -10,7 +10,7 @@
  * slot is hidden. Grid detail by graphics level.
  */
 import * as T from 'three/webgpu'
-import { float, max, positionWorld, uniform, uv } from 'three/tsl'
+import { Fn, If, float, positionWorld, uniform, uv } from 'three/tsl'
 import type { Game } from '../../core/Game'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
@@ -62,8 +62,16 @@ export class GroundGlow {
           name: half === 'far' ? 'firework ground glow beyond water' : 'firework ground glow',
           transparent: true, depthWrite: false, blending: T.AdditiveBlending,
         })
-        const r: N = uv().mul(2).sub(1).length()
-        const shape: N = max(float(0), float(1).sub(r)).pow(2.2)
+        const p: N = uv().mul(2).sub(1)
+        const rSq: N = p.lengthSq()
+        // Skip sqrt() and pow(2.2) on the 21.5% transparent outer disc corners (r >= 1).
+        const shape: N = Fn(() => {
+          const out = float(0).toVar()
+          If(rSq.lessThan(1.0), () => {
+            out.assign(float(1).sub(rSq.sqrt()).pow(2.2))
+          })
+          return out
+        })()
         material.colorNode = (tint as N).mul(shape).mul(fade).mul(hotExposureNode())
         material.opacityNode = shape.mul(fade).mul(waterHalfWeight(positionWorld, half))
         material.fog = false
@@ -121,6 +129,7 @@ export class GroundGlow {
   /** Move every glow by (dx, dz), for a world seam. */
   shift(dx: number, dz: number): void {
     for (const s of this.slots) {
+      if (this.clock >= s.start + s.seconds) continue
       const p = s.mesh.geometry.getAttribute('position') as T.BufferAttribute
       for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + dx, p.getY(i), p.getZ(i) + dz)
       p.needsUpdate = true
