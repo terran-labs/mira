@@ -71,8 +71,8 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   }
   const p = positionWorld.xz
   const at = (scale: number, salt: number) => mx_noise_float(vec3(p.x.mul(scale), float(salt), p.y.mul(scale)))
-  // How far away: fine detail fades out by 160 m, before it is smaller than a pixel.
-  const near = smoothstep(float(160), float(40), length(positionWorld.sub(cameraPosition)))
+  // How far away: fine detail fades out by 160 m, before it is smaller than a pixel; evaluate per vertex.
+  const near = smoothstep(float(160), float(40), length(positionWorld.sub(cameraPosition))).toVarying('vIceNear')
   const floes = at(0.006, 0.5).mul(0.5).add(0.5)
   // Exact range bounds for secondary noise octaves (mx_noise_float in [-1, 1]):
   // skip fine warp/detail octaves where the coarse octave alone determines 0 or 1.

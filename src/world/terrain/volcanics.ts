@@ -13,7 +13,7 @@
  * the camera has moved an eighth of a tile.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, fract, mix, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, fract, mix, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { worldGravity } from '../../../shared/params'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
@@ -187,13 +187,25 @@ class GeyserPlume {
       const scale = this.size.x.mul(smoke ? mix(float(0.55), float(1.4), age) : mix(float(0.58), float(0.28), age))
       material.scaleNode = vec2(scale, smoke ? scale : scale.mul(2.15))
 
-      const disc = float(1).sub(smoothstep(0.06, 0.5, uv().sub(0.5).length()))
+      // Hoist per-particle colour and life*active fade into one vertex varying, and skip outer corners.
       const fade = smoothstep(0, 0.12, age).mul(float(1).sub(smoothstep(0.45, 1, age)))
       const active = this.intensity.max(this.telegraph.mul(0.42))
-      material.opacityNode = disc.mul(disc).mul(fade).mul(active).mul(smoke ? 0.24 : 0.56)
-      material.colorNode = smoke
+      const gColor = smoke
         ? mix(vec3(0.95, 0.34, 0.08), vec3(0.22, 0.2, 0.24), smoothstep(0.05, 0.5, age)).mul(this.dim)
         : mix(vec3(2.8, 1.05, 0.16), vec3(1.1, 0.12, 0.01), smoothstep(0, 0.72, age)).mul(this.dim)
+      const vCA = vec4(gColor, fade.mul(active).mul(smoke ? 0.24 : 0.56)).toVarying(smoke ? 'vGeyserSmokeCA' : 'vGeyserFlameCA')
+      const pUv = uv().sub(0.5)
+      const disc2 = Fn(() => {
+        const out = float(0).toVar()
+        const r2 = pUv.dot(pUv)
+        If(r2.lessThan(0.25), () => {
+          const d = float(1).sub(smoothstep(0.06, 0.5, r2.sqrt()))
+          out.assign(d.mul(d))
+        })
+        return out
+      })()
+      material.opacityNode = disc2.mul(vCA.w)
+      material.colorNode = vCA.xyz
       applyCurve(material)
 
       const mesh = new THREE.Mesh(geometry, material)
