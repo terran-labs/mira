@@ -420,11 +420,13 @@ export class MiraBuggySkin implements BuggySkin {
     this.detachDetail=registerVehicleDetail(this.object,(distance,remote,level)=>{
       lastDetail = detailLevel(distance, remote, lastDetail)
       const near = lastDetail === 0, mid = lastDetail === 1
+      // Interior wheel-hub stators, shocks, and suspension arms are sub-pixel beyond 30 m on remote buggies.
+      const subDetail = near && (!remote || distance < 30)
       staticBody.visible = canopy.visible = wingGroup.visible = near
       this.tyreBatch!.visible = near
-      this.struts!.visible = near
-      if (this.shocks) this.shocks.visible = near
-      this.stators.forEach((s, i) => { s.visible = near && i === 0 })
+      this.struts!.visible = subDetail
+      if (this.shocks) this.shocks.visible = subDetail
+      this.stators.forEach((s, i) => { s.visible = subDetail && i === 0 })
       midBody.visible = this.midTyres!.visible = this.midArms!.visible = mid
       farBody.visible = lastDetail === 2
 

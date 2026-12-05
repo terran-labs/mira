@@ -25,7 +25,7 @@ import { retire } from '../../core/retire'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
-import { waterKelpGlow, waterSeabedLife } from '../water/params'
+import { waterClarity, waterKelpGlow, waterSeabedLife } from '../water/params'
 import { stoneLook } from './BenthicReef'
 import { bioSwell, nightBloomNode, nightVisNode, shoalGlow, stirBioWake, veinGlow, wakeStir } from './bioGlow'
 import type { TerrainData } from './generate'
@@ -1552,6 +1552,7 @@ interface PatchEntry {
   mesh: THREE.Mesh
   fullCount: number
   isCobble: boolean
+  maxY: number
   /** Kelp only: the same plants drawn in full detail when near the camera. See `sortDetail`. */
   detail?: PatchDetail
 }
@@ -1988,6 +1989,7 @@ export class SeabedLife implements System {
         box.expandByPoint(p.set(item.x, item.y, item.z))
         box.expandByPoint(p.set(item.x, item.y + item.height, item.z))
       })
+      const maxY = box.max.y
       box.expandByScalar(padBox)
       const sphere = box.getBoundingSphere(new THREE.Sphere())
       /** One mesh of these plants in the shape `shape`, reading its per-plant values from `plants`. */
@@ -2032,7 +2034,7 @@ export class SeabedLife implements System {
       }
       const source: PlantArrays = { origins, spins, tints, glows }
       if (!detailBase) {
-        this.patches.push({ mesh: meshOf(base, source, name, list.length), fullCount: list.length, isCobble: false })
+        this.patches.push({ mesh: meshOf(base, source, name, list.length), fullCount: list.length, isCobble: false, maxY })
         continue
       }
       // Two forms of the same plants, each with its own copy of them to be dealt out (`sortDetail`).
@@ -2041,7 +2043,7 @@ export class SeabedLife implements System {
       const detailMesh = meshOf(detailBase, near, `${name}-detail`, 0)
       detailMesh.visible = false
       this.patches.push({
-        mesh: meshOf(base, far, name, list.length), fullCount: list.length, isCobble: false,
+        mesh: meshOf(base, far, name, list.length), fullCount: list.length, isCobble: false, maxY,
         detail: { mesh: detailMesh, source, near, far, dealt: false, full: new Uint8Array(list.length) },
       })
     }
@@ -2093,12 +2095,14 @@ export class SeabedLife implements System {
       if (!list.length) continue
       const mesh = new THREE.InstancedMesh(this.cobbleGeo, this.cobbleMat, list.length)
       const box = new THREE.Box3()
+      let maxY = -Infinity
       list.forEach((c, idx) => {
         q.setFromAxisAngle(up, c.yaw)
         m.compose(p.set(c.x, c.y, c.z), q, sc.set(c.scaleXZ, c.scaleY, c.scaleXZ))
         mesh.setMatrixAt(idx, m)
         mesh.setColorAt(idx, tint.setRGB(c.shade, c.shade * 0.98, c.shade * 0.94))
         box.expandByPoint(p.set(c.x, c.y, c.z))
+        if (c.y + c.scaleY > maxY) maxY = c.y + c.scaleY
       })
       box.expandByScalar(12)
       mesh.instanceMatrix.needsUpdate = true
@@ -2109,7 +2113,7 @@ export class SeabedLife implements System {
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-cobbles'
-      this.patches.push({ mesh, fullCount: list.length, isCobble: true })
+      this.patches.push({ mesh, fullCount: list.length, isCobble: true, maxY })
       this.group.add(mesh)
     }
 
@@ -2129,6 +2133,7 @@ export class SeabedLife implements System {
       const spins = new Float32Array(list.length * 2)
       const tints = new Float32Array(list.length * 3)
       const box = new THREE.Box3()
+      let maxY = -Infinity
       list.forEach((g, idx) => {
         origins[idx * 4] = g.x
         origins[idx * 4 + 1] = g.y
@@ -2140,6 +2145,7 @@ export class SeabedLife implements System {
         tints[idx * 3 + 1] = g.g
         tints[idx * 3 + 2] = g.b
         box.expandByPoint(p.set(g.x, g.y, g.z))
+        if (g.y + g.scale > maxY) maxY = g.y + g.scale
       })
       box.expandByScalar(12)
       geom.setAttribute('grassOrigin', new THREE.InstancedBufferAttribute(origins, 4))
@@ -2154,7 +2160,7 @@ export class SeabedLife implements System {
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-grass'
-      this.patches.push({ mesh, fullCount: list.length, isCobble: false })
+      this.patches.push({ mesh, fullCount: list.length, isCobble: false, maxY })
       this.group.add(mesh)
     }
 
@@ -2187,6 +2193,7 @@ export class SeabedLife implements System {
       const orbits = new Float32Array(list.length * 4)
       const tints = new Float32Array(list.length * 4)
       const box = new THREE.Box3()
+      let maxY = -Infinity
       list.forEach((f, idx) => {
         centers[idx * 3] = f.cx
         centers[idx * 3 + 1] = f.cy
@@ -2200,6 +2207,7 @@ export class SeabedLife implements System {
         tints[idx * 4 + 2] = f.b
         tints[idx * 4 + 3] = f.scale
         box.expandByPoint(p.set(f.cx, f.cy, f.cz))
+        if (f.cy + f.bobAmp + f.scale > maxY) maxY = f.cy + f.bobAmp + f.scale
       })
       box.expandByScalar(16)
       geom.setAttribute('shoalCenter', new THREE.InstancedBufferAttribute(centers, 3))
@@ -2214,7 +2222,7 @@ export class SeabedLife implements System {
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-fish'
-      this.patches.push({ mesh, fullCount: list.length, isCobble: false })
+      this.patches.push({ mesh, fullCount: list.length, isCobble: false, maxY })
       this.group.add(mesh)
     }
 
@@ -2254,6 +2262,10 @@ export class SeabedLife implements System {
     this.group.visible = true
     const c = this.camera?.position
     const size = this.sampler.data.size
+    // Skip deep seabed patches hidden behind Beer-Lambert water extinction + Fresnel from land.
+    const aboveSea = !!c && c.y > sea + 1.5
+    const deepCutoffY = sea - Math.max(18, waterClarity.value * 1.8)
+    const maxDist = aboveSea ? Math.min(this.drawDistance, 140) : this.drawDistance
     for (const entry of this.patches) {
       const shown = Math.max(0, Math.round(entry.fullCount * density))
       if (entry.isCobble) {
@@ -2261,7 +2273,7 @@ export class SeabedLife implements System {
       } else {
         (entry.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = shown
       }
-      if (shown <= 0) {
+      if (shown <= 0 || (aboveSea && entry.maxY < deepCutoffY)) {
         entry.mesh.visible = false
         if (entry.detail) entry.detail.mesh.visible = false
         continue
@@ -2278,9 +2290,10 @@ export class SeabedLife implements System {
         entry.mesh.updateMatrix()
       }
       const dx = s.center.x + ox - c.x, dy = s.center.y - c.y, dz = s.center.z + oz - c.z
-      entry.mesh.visible = Math.sqrt(dx * dx + dy * dy + dz * dz) - s.radius < this.drawDistance &&
+      const gap = Math.sqrt(dx * dx + dy * dy + dz * dz) - s.radius
+      entry.mesh.visible = gap < maxDist &&
         !overHorizon(s.center.x + ox, s.center.z + oz, s.radius, s.center.y + s.radius)
-      if (entry.detail) this.sortDetail(entry, entry.detail, shown, c.x - ox, c.y, c.z - oz, Math.sqrt(dx * dx + dy * dy + dz * dz) - s.radius)
+      if (entry.detail) this.sortDetail(entry, entry.detail, shown, c.x - ox, c.y, c.z - oz, gap)
     }
   }
 

@@ -40,8 +40,8 @@ export interface SparkSpec {
 }
 
 export class SparkBatch {
-  readonly mesh: T.Mesh
-  readonly beyond: T.Mesh
+  readonly mesh: T.Mesh<T.InstancedBufferGeometry>
+  readonly beyond: T.Mesh<T.InstancedBufferGeometry>
   readonly clock = uniform(0)
   /** The narrowest a spark draws, as a share of its distance from the camera (0.004: about a pixel and a half). */
   readonly minWidth = uniform(0.004)
@@ -56,6 +56,7 @@ export class SparkBatch {
   private motion!: T.InstancedBufferAttribute
   private tint!: T.InstancedBufferAttribute
   private next = 0
+  private maxExpiry = -Infinity
   private attributes!: readonly (readonly [T.InstancedBufferAttribute, number])[]
   private readonly detachHalf: () => void
   emitted = 0
@@ -89,6 +90,7 @@ export class SparkBatch {
     this.mesh.geometry = geometry
     this.beyond.geometry = geometry
     this.next = this.emitted = 0
+    this.maxExpiry = -Infinity
     this.lo = this.hi = -1
     this.wrapped = false
     previous.dispose()
@@ -133,14 +135,25 @@ export class SparkBatch {
     }
     this.mesh = new T.Mesh(g, makeMaterial('near')); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4
     this.beyond = new T.Mesh(g, makeMaterial('far'))
+    const syncInstanceCount = () => {
+      this.mesh.geometry.instanceCount = this.emitted > 0 && this.clock.value <= this.maxExpiry
+        ? Math.min(this.emitted, this.capacity)
+        : 1
+    }
+    this.mesh.onBeforeRender = syncInstanceCount
+    this.beyond.onBeforeRender = syncInstanceCount
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 4)
   }
 
   /** One spark, born now or `delay` seconds from now (a firework's later stages). */
   emit(at: { x: number; y: number; z: number }, velocity: { x: number; y: number; z: number }, spec: SparkSpec, color: T.Color, delay = 0): void {
     const i = this.next; this.next = (i + 1) % this.capacity; this.emitted++
+    const birth = this.clock.value + Math.max(0, delay)
+    const expiry = birth + spec.life
+    if (expiry > this.maxExpiry) this.maxExpiry = expiry
+    this.mesh.geometry.instanceCount = Math.min(this.emitted, this.capacity)
     this.origin.setXYZ(i, at.x, at.y, at.z); this.velocity.setXYZ(i, velocity.x, velocity.y, velocity.z)
-    this.settings.setXYZW(i, this.clock.value + Math.max(0, delay), spec.life, spec.width, spec.drag)
+    this.settings.setXYZW(i, birth, spec.life, spec.width, spec.drag)
     this.plane.setXYZW(i, spec.normal.x, spec.normal.y, spec.normal.z, spec.bounce)
     this.motion.setXY(i, spec.gravity, spec.streak); this.tint.setXYZ(i, color.r, color.g, color.b)
     // The slots written this frame, uploaded together by flush: an impact writes a dozen or so
