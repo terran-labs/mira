@@ -79,6 +79,8 @@ export class AcrossSurface {
   private surface: Surface = () => -Infinity
   private cameraBelow = false
   private cameraSurface = -Infinity
+  private originY = 0
+  private originSurface = -Infinity
   private readonly centre = { x: 0, y: 0, z: 0 }
 
   /** Start a frame: where the camera is, and the liquid height (water only; -Infinity for none). */
@@ -91,16 +93,18 @@ export class AcrossSurface {
   /** Every transparent mesh under `root`, sorted by its own centre. */
   tree(root: THREE.Object3D): void { root.traverse(this.visit) }
 
+  private readonly placeOrigin = (object: THREE.Object3D): void => {
+    const mesh = object as THREE.Mesh
+    if (!mesh.isMesh || mesh.userData.splitAcrossWater === true || !transparent(mesh.material)) return
+    this.place(mesh, this.originY, this.originSurface)
+  }
+
   /** Sort all transparent meshes under `root` by `root`'s world origin instead of a tall bounding sphere. */
   visitOrigin(root: THREE.Object3D): void {
     const e = root.matrixWorld.elements
-    const surface = this.surface(e[12], e[14])
-    const y = e[13]
-    root.traverse((object) => {
-      const mesh = object as THREE.Mesh
-      if (!mesh.isMesh || mesh.userData.splitAcrossWater === true || !transparent(mesh.material)) return
-      this.place(mesh, y, surface)
-    })
+    this.originSurface = this.surface(e[12], e[14])
+    this.originY = e[13]
+    root.traverse(this.placeOrigin)
   }
 
   /** One mesh, by its world bounding-sphere centre. */

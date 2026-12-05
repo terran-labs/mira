@@ -32,6 +32,7 @@ const HOVER_REACH=6,JET_REACH=5
 const FAUNA_STIR_REACH=140,FAUNA_STIRRERS=8
 /** Metres from the camera within which transparent vehicle parts are sorted against the water. */
 const SORT_REACH=400
+const EMPTY_STIMULI:readonly FaunaStimulus[]=[]
 
 /**
  * A collider's shape as a box in its own frame (centre and half extents), measured once: reading
@@ -210,7 +211,7 @@ export class WaterEffects implements System {
     game.camera.updateMatrixWorld()
     this.underwater.update(dt,lensWash(this.lens))
     syncWaterHalves(game.camera.position.y)
-    this.fauna.update(dt,this.faunaStimuli())
+    this.fauna.update(dt, this.fauna.needsStimuli() ? this.faunaStimuli() : EMPTY_STIMULI)
     let splitView=false
     let camWaterSurface=-Infinity
     {
@@ -365,7 +366,7 @@ export class WaterEffects implements System {
     for(const v of net?net.audibleVehicles():this.bots.vehicles)if(v!==this.player&&this.near(v.object)){v.object.updateWorldMatrix(false,true);across.tree(v.object)}
     for(const o of game.scene.children)if(o.userData.zorbShield&&this.near(o))across.visit(o)
     for(const [o,mode] of trackedAcrossWater()){
-      if(!o.parent)continue
+      if(!o.parent||!o.visible)continue
       if(mode==='above')o.traverse(this.placeAbove)
       else if(mode==='below')o.traverse(this.placeBelow)
       else if(mode==='origin'){if(this.near(o)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
@@ -449,15 +450,20 @@ export class WaterEffects implements System {
     const v=body.linvel()
     this.bubbles.trail(p.x-v.x*.08,p.y,p.z-v.z*.08,Math.hypot(v.x,v.y,v.z),dt)
   }
+  private thrusterDt=0
+  private readonly emitThrusterOutlet=(x:number,y:number,z:number,dx:number,dy:number,dz:number,reach:number,power:number)=>{
+    const eye=this.game.camera.position
+    // The field keeps bubbles within 12 m of the eye only.
+    const ox=x-eye.x,oy=y-eye.y,oz=z-eye.z
+    if(ox*ox+oy*oy+oz*oz<196)this.bubbles.jet(x,y,z,dx,dy,dz,reach,power,this.thrusterDt)
+  }
   /** Every submerged thruster near enough to matter sheds bubbles along its jet (issue 81). */
   private thrusterBubbles(dt:number,split=false,camSurface?:number){
     if(!waterUnderwater.value||!submergedThrusters.size)return
     const eye=this.game.camera.position,surface=camSurface!==undefined?camSurface:this.waterAt(eye.x,eye.z)
     if(!split&&!(eye.y<surface))return
-    for(const source of submergedThrusters)source.forEachOutlet((x,y,z,dx,dy,dz,reach,power)=>{
-      // The field keeps bubbles within 12 m of the eye only.
-      if((x-eye.x)**2+(y-eye.y)**2+(z-eye.z)**2<196)this.bubbles.jet(x,y,z,dx,dy,dz,reach,power,dt)
-    })
+    this.thrusterDt=dt
+    for(const source of submergedThrusters)source.forEachOutlet(this.emitThrusterOutlet)
   }
   private readonly unfollow:()=>void
   private get player():Vehicle {return this.slot.current}

@@ -28,7 +28,7 @@
  */
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cos, float, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cos, float, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any
@@ -618,29 +618,40 @@ export class AbyssalFauna {
       // Warmer and paler where the pulse is passing.
       const lit1 = hue.add(hue2.mul(0.5).add(0.1).sub(hue.mul(0.35)).mul(pulse.mul(0.6)))
 
-      // The bell: a glassy film that thickens where the eye grazes it, eight canals down it and
-      // a margin, all faint at rest. The pulse lights the crown, runs down the canals and
-      // flashes round the margin as it arrives there.
-      const graze = float(1).sub(attribute('normal', 'vec3').dot(view).abs()), rim = graze.mul(graze)
-      const canal = smoothstep(float(0.78), float(1), sin(part.y.mul(Math.PI * 16)).abs())
-      const margin = smoothstep(float(0.8), float(1), along)
-      const crown = float(1).sub(smoothstep(float(0), float(0.45), along))
-      // The whole dome holds a little light, like a lantern's paper.
-      const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(pulse.mul(0.95).add(0.06))).add(margin.mul(pulse.mul(0.95).add(0.16))).add(0.045))
-        .add(hue2.mul(crown.mul(pulse.mul(0.55).add(0.1))))
-      const bellAlpha = rim.mul(0.4).add(canal.mul(0.2)).add(margin.mul(0.3)).add(0.12)
-      // A ribbon slides from the first colour to the second toward its tip. The broad arms
-      // light a frilled segment at a time; a tentacle is a faint thread strung with nodes, and
-      // each node lights as the pulse reaches it.
-      const tip = float(1).sub(smoothstep(float(0.7), float(1), along))
-      const segment = sin(along.mul(Math.PI * 5).add(part.y.mul(9))).mul(0.5).add(0.5)
-      const node = smoothstep(float(0.5), float(0.95), sin(along.mul(Math.PI * 14).add(part.y.mul(40))).mul(0.5).add(0.5))
-      const armLight = segment.mul(0.5).add(0.5).mul(pulse.mul(0.75).add(0.07))
-      const threadLight = node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035)
-      const ribbonGlow = lit1.mul(float(1).sub(along)).add(hue2.mul(along)).mul(armLight.mul(isArm).add(threadLight.mul(isRibbon.sub(isArm)))).mul(tip)
-      const ribbonAlpha = pulse.mul(0.4).add(node.mul(0.15)).add(0.28).mul(tip)
-      const shine = bellGlow.mul(float(1).sub(isRibbon)).add(ribbonGlow.mul(isRibbon)).mul(emission)
-      const film = bellAlpha.mul(float(1).sub(isRibbon)).add(ribbonAlpha.mul(isRibbon))
+      // Branch bell vs ribbon shading in the fragment stage so bell pixels skip tentacle sin()
+      // waves and ribbon pixels skip bell rim/canal/crown calculations.
+      const jellyOut = Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        If(isRibbon.lessThan(0.5), () => {
+          // The bell: a glassy film that thickens where the eye grazes it, eight canals down it and
+          // a margin, all faint at rest. The pulse lights the crown, runs down the canals and
+          // flashes round the margin as it arrives there.
+          const graze = float(1).sub(attribute('normal', 'vec3').dot(view).abs()), rim = graze.mul(graze)
+          const canal = smoothstep(float(0.78), float(1), sin(part.y.mul(Math.PI * 16)).abs())
+          const margin = smoothstep(float(0.8), float(1), along)
+          const crown = float(1).sub(smoothstep(float(0), float(0.45), along))
+          // The whole dome holds a little light, like a lantern's paper.
+          const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(pulse.mul(0.95).add(0.06))).add(margin.mul(pulse.mul(0.95).add(0.16))).add(0.045))
+            .add(hue2.mul(crown.mul(pulse.mul(0.55).add(0.1))))
+          const bellAlpha = rim.mul(0.4).add(canal.mul(0.2)).add(margin.mul(0.3)).add(0.12)
+          out.assign(vec4(bellGlow, bellAlpha))
+        }).Else(() => {
+          // A ribbon slides from the first colour to the second toward its tip. The broad arms
+          // light a frilled segment at a time; a tentacle is a faint thread strung with nodes, and
+          // each node lights as the pulse reaches it.
+          const tip = float(1).sub(smoothstep(float(0.7), float(1), along))
+          const segment = sin(along.mul(Math.PI * 5).add(part.y.mul(9))).mul(0.5).add(0.5)
+          const node = smoothstep(float(0.5), float(0.95), sin(along.mul(Math.PI * 14).add(part.y.mul(40))).mul(0.5).add(0.5))
+          const armLight = segment.mul(0.5).add(0.5).mul(pulse.mul(0.75).add(0.07))
+          const threadLight = node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035)
+          const ribbonGlow = lit1.mul(float(1).sub(along)).add(hue2.mul(along)).mul(armLight.mul(isArm).add(threadLight.mul(float(1).sub(isArm)))).mul(tip)
+          const ribbonAlpha = pulse.mul(0.4).add(node.mul(0.15)).add(0.28).mul(tip)
+          out.assign(vec4(ribbonGlow, ribbonAlpha))
+        })
+        return out
+      })()
+      const shine = jellyOut.xyz.mul(emission)
+      const film = jellyOut.w
       m.colorNode = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).add(shine.min(1.1)).mul(close)
       m.opacityNode = film.mul(0.7).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(seen)
       applyCurve(m)
@@ -699,6 +710,11 @@ export class AbyssalFauna {
 
   get meshes(): readonly Batch[] { return this.meshList }
 
+  /** True when deep-sea fauna will actually run this frame and need vehicle stimuli. */
+  needsStimuli(): boolean {
+    return this.sinceKey <= 0 && waterAbyssalFauna.value > 0 && FAUNA_QUALITY[levelNumber(qualityLevel.value)] > 0
+  }
+
   /** Per frame, after the camera is placed. `stimuli` are the vehicles near it, in its image. */
   update(dt: number, stimuli: readonly FaunaStimulus[]): void {
     // A slider moving the sea changes the key every frame: lay out again once it has settled.
@@ -712,6 +728,11 @@ export class AbyssalFauna {
     // Minimal draws none; Low half. Above that the slider alone decides.
     const quality = FAUNA_QUALITY[levelNumber(qualityLevel.value)]
     const share = this.sinceKey > 0 ? 0 : Math.max(0, Math.min(2, waterAbyssalFauna.value)) * 0.6 * quality
+    if (share <= 0 && this.field.jellyCount === 0 && this.field.mantaCount === 0) {
+      if (this.jelliesWarmed) this.jellies.visible = false
+      if (this.mantasWarmed) this.mantas.visible = false
+      return
+    }
     const eye = this.camera.position, level = this.terrain.liquidKindAt?.(eye.x, eye.z) === 'water' ? this.terrain.liquidLevelAt?.(eye.x, eye.z) ?? this.terrain.liquidHeightAt?.(eye.x, eye.z) ?? NaN : NaN
     if (Number.isFinite(level)) this.level = level
     // The camera is one more thing to drift round: it wakes nothing, but nothing swims into it.
