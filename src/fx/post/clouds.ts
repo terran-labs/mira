@@ -104,21 +104,25 @@ export function cloudVolume(
   const drift = offset.mul(1000)
   const evolve = time.mul(speed).mul(300)
   const threshold = float(0.85).sub(cover.mul(0.65))
+  const invThickness = float(1).div(thickness)
 
   const sampleDensity = Fn(([point, coarse]: N[]) => {
-    const horizontal = point.xz.toVar()
-    const altitude = point.y.toVar()
+    const radial = point.sub(centre)
+    const distance = radial.length().max(1e-4)
+    const altitude = float(point.y).toVar()
     If(invR.greaterThan(0), () => {
-      const radial = point.sub(centre)
-      const distance = radial.length().max(1e-4)
       altitude.assign(distance.sub(radius))
-      const angle = acos(clamp(radial.y.div(distance), -1, 1))
-      horizontal.assign(camera.camPos.xz.add(radial.xz.div(radial.xz.length().max(1e-4)).mul(angle).mul(radius)))
     })
-    const h = altitude.sub(base).div(thickness)
+    const h = altitude.sub(base).mul(invThickness)
     const layer = smoothstep(0, 0.15, h).mul(float(1).sub(smoothstep(0.65, 1, h)))
     const result = float(0).toVar()
     If(layer.greaterThan(0), () => {
+      // Defer spherical arc-length acos + sqrt until the sample is inside the cloud layer.
+      const horizontal = point.xz.toVar()
+      If(invR.greaterThan(0), () => {
+        const angle = acos(clamp(radial.y.div(distance), -1, 1))
+        horizontal.assign(camera.camPos.xz.add(radial.xz.div(radial.xz.length().max(1e-4)).mul(angle).mul(radius)))
+      })
       const p = vec3(horizontal.x.mul(frequency).add(drift.x), h.mul(1.2), horizontal.y.mul(frequency).add(drift.y))
       const oct1 = noise(p, cells).mul(0.5)
       If(coarse.greaterThan(0.5), () => {

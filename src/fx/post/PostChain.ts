@@ -1155,19 +1155,24 @@ export class PostChain {
     }
     if (sharpenOn) {
       // Inline 5-tap Contrast-Adaptive Sharpening (RCAS, zero extra render pass).
+      // Guard on live u.sharpen so setting sharpening to 0 skips all 4 full-res neighbor taps.
       const rcas = Fn(([c]: [N]) => {
-        const p = uv()
-        const texel = vec2(1, 1).div(screenSize)
-        const n = color.sample(p.add(vec2(0, texel.y.negate()))).rgb
-        const s = color.sample(p.add(vec2(0, texel.y))).rgb
-        const w = color.sample(p.add(vec2(texel.x.negate(), 0))).rgb
-        const e = color.sample(p.add(vec2(texel.x, 0))).rgb
-        const mn = min(c, min(min(n, s), min(w, e)))
-        const mx = max(c, max(max(n, s), max(w, e)))
-        // Adaptive weight suppresses ringing on high-contrast specular edges.
-        const amp = clamp(min(mn, vec3(2).sub(mx)).div(max(mx, vec3(1e-4))), vec3(0), vec3(1)).sqrt()
-        const k = amp.mul(u.sharpen.mul(-0.22))
-        return max(c.add(n.add(s).add(w).add(e).mul(k)).div(vec3(1).add(k.mul(4))), vec3(0))
+        const out = vec3(c).toVar()
+        If(u.sharpen.greaterThan(0.001), () => {
+          const p = uv()
+          const texel = vec2(1, 1).div(screenSize)
+          const n = color.sample(p.add(vec2(0, texel.y.negate()))).rgb
+          const s = color.sample(p.add(vec2(0, texel.y))).rgb
+          const w = color.sample(p.add(vec2(texel.x.negate(), 0))).rgb
+          const e = color.sample(p.add(vec2(texel.x, 0))).rgb
+          const mn = min(c, min(min(n, s), min(w, e)))
+          const mx = max(c, max(max(n, s), max(w, e)))
+          // Adaptive weight suppresses ringing on high-contrast specular edges.
+          const amp = clamp(min(mn, vec3(2).sub(mx)).div(max(mx, vec3(1e-4))), vec3(0), vec3(1)).sqrt()
+          const k = amp.mul(u.sharpen.mul(-0.22))
+          out.assign(max(c.add(n.add(s).add(w).add(e).mul(k)).div(vec3(1).add(k.mul(4))), vec3(0)))
+        })
+        return out
       })
       hdr = rcas(hdr)
     }
@@ -1308,14 +1313,15 @@ export class PostChain {
       const skyDirection = (p: N) => u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz.normalize()
       // Cloud that looks solid blocks the sun outright; only thin edges let some through.
       const cloudOpen = (p: N, direction: N) => {
-        const cloud = volumeCover ? volumeCover.sample(p).a : skyCloud ? skyCloudField(direction, skyCloud).opacity : float(0)
+        const cloud = volumeCover ? volumeCover.sample(p).level(float(0)).a : skyCloud ? skyCloudField(direction, skyCloud).opacity : float(0)
         return float(1).sub(smoothstep(CLOUD_THIN, CLOUD_SOLID, cloud))
       }
       const mask = Fn(() => {
         const p = uv()
         const open = smoothstep(0.99995, 1.0, depth.sample(p).r).toVar()
         const direction = skyDirection(p)
-        open.mulAssign(cloudOpen(p, direction))
+        // Skip cloud field evaluation on solid ground/vehicle pixels (~55% of the screen).
+        If(open.greaterThan(0.001), () => { open.mulAssign(cloudOpen(p, direction)) })
         const glow = sky ? rayLight(skyScatter(direction, sky, false), u.rayShare, u.rayFill) : vec3(0)
         return vec4(glow, open)
       })
@@ -1323,22 +1329,32 @@ export class PostChain {
       const maskTex: N = rtt(mask(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, type: THREE.HalfFloatType })
       disposables.push(maskTex)
       maskRef = maskTex
-      // How much of the sun's disc is seen, once a frame: a 1x1 pass reads the full-resolution
-      // depth at SUN_TAPS points over the disc, times the cloud at its centre. The mask is too
-      // coarse for this: a jet's struts and wing edges cover some taps and not others, so a
-      // vehicle passing in front flickers the sun's glare and flare as a real lens does.
+      // How much of the sun's disc is seen (r) and the peak HDR sun colour (gba), once a frame
+      // in a 1x1 pass: reads full-res depth at SUN_TAPS points over the disc plus a tight 5-tap
+      // HDR cross around sunUv so lens flare avoids repeating those 5 taps on every screen pixel.
       const sunSeen = Fn(() => {
         const sum = float(0).toVar()
         for (let i = 0; i < SUN_TAPS; i++) {
           const r = Math.sqrt((i + 0.5) / SUN_TAPS) * SUN_PROBE, a = i * 2.39996323
           sum.addAssign(smoothstep(0.99995, 1.0, depth.sample(u.sunUv.add(vec2(Math.cos(a) * r, Math.sin(a) * r).div(vec2(u.aspect, 1)))).r))
         }
-        return vec4(sum.div(SUN_TAPS).mul(cloudOpen(u.sunUv, skyDirection(u.sunUv))), 0, 0, 1)
+        const seenVal = sum.div(SUN_TAPS).mul(cloudOpen(u.sunUv, skyDirection(u.sunUv)))
+        const stepU = float(SUN_PROBE * 0.5).div(u.aspect.max(1e-4))
+        const stepV = float(SUN_PROBE * 0.5)
+        const rawSun = min(max(
+          max(color.sample(u.sunUv).rgb, color.sample(clamp(u.sunUv.add(vec2(stepU, 0)), 0, 1)).rgb),
+          max(
+            max(color.sample(clamp(u.sunUv.sub(vec2(stepU, 0)), 0, 1)).rgb, color.sample(clamp(u.sunUv.add(vec2(0, stepV)), 0, 1)).rgb),
+            color.sample(clamp(u.sunUv.sub(vec2(0, stepV)), 0, 1)).rgb,
+          ),
+        ), vec3(60000))
+        return vec4(seenVal, rawSun.r, rawSun.g, rawSun.b)
       })
       const sunSeenTex: N = rtt(sunSeen(), 1, 1, { type: THREE.HalfFloatType })
       disposables.push(sunSeenTex)
       sunSeenRef = sunSeenTex
-      const seen = sunSeenTex.sample(vec2(0.5, 0.5)).r
+      const sunProbe = sunSeenTex.sample(vec2(0.5, 0.5))
+      const seen = sunProbe.r
       const taps = shaftTaps(tier)
       // How open the way to the sun is, judged near the sun: the march averages the mask's
       // alpha weighted toward the sun's end, where the light comes from, so every pixel on a
@@ -1431,21 +1447,9 @@ export class PostChain {
         })
 
         if (flareOn) {
-          If(u.sunVis.greaterThan(0.0005).and(u.flare.greaterThan(0.0005)), () => {
+          If(u.sunVis.greaterThan(0.0005).and(u.flare.greaterThan(0.0005)).and(seen.greaterThan(0.001)), () => {
             const p = uv()
-            // The sun's own light, as much of its disc as is seen: the volcano or a vehicle in
-            // front eclipses it, and a strut or wing edge crossing it makes it flicker. Sample a tight
-            // cross around sunUv so a 1-px dark strut does not snap the whole flare to black.
-            const stepU = float(SUN_PROBE * 0.5).div(u.aspect.max(1e-4))
-            const stepV = float(SUN_PROBE * 0.5)
-            const rawSun = max(
-              max(color.sample(u.sunUv).rgb, color.sample(clamp(u.sunUv.add(vec2(stepU, 0)), 0, 1)).rgb),
-              max(
-                max(color.sample(clamp(u.sunUv.sub(vec2(stepU, 0)), 0, 1)).rgb, color.sample(clamp(u.sunUv.add(vec2(0, stepV)), 0, 1)).rgb),
-                color.sample(clamp(u.sunUv.sub(vec2(0, stepV)), 0, 1)).rgb,
-              ),
-            )
-            const sunLight = min(rawSun.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seen)
+            const sunLight = min(sunProbe.gba.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seen)
             const toSun = p.sub(u.sunUv).mul(vec2(u.aspect, 1))
             // Anamorphic streak: thin and long, a little blue, as a coated lens gives.
             const streak = exp(abs(toSun.y).mul(-140)).mul(exp(abs(toSun.x).mul(-2.4)))
