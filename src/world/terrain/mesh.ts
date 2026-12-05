@@ -26,6 +26,12 @@ import { wrapCoord } from '../../../shared/wrap'
 import { markStaticCurveTree, overHorizon } from '../curve'
 import type { TerrainData } from './generate'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
+import { refineCliffs, type CliffDetail } from './cliffSubdivision'
+
+export const cliffSubdiv = defineParam<number>({
+  id: 'terrain.cliffSubdiv', label: 'Subdivide steep cliffs', group: 'Terrain',
+  scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
 
 /** Cells per chunk side. 512 cells / 64 = 8 x 8 chunks. */
 export const CHUNK_CELLS = 64
@@ -284,6 +290,8 @@ function fillChunk(
 }
 
 interface Chunk {
+  detail?: CliffDetail
+  source: TerrainData
   x0: number
   z0: number
   cells: number
@@ -332,6 +340,12 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
     new THREE.BufferAttribute(chunkIndices(cells, Math.min(STRIDES[2], cells)), 1),
   ] as const
   const chunks: Chunk[] = []
+  let subdivide = cliffSubdiv.value >= 0.5
+  const applyDetail = (ch: Chunk) => {
+    ch.detail?.geometry.dispose()
+    ch.detail = subdivide ? refineCliffs(ch.base, ch.source, ch.x0, ch.z0, cells, CLIFF_ROAD_CLEAR, CLIFF_FLIP_NY) : undefined
+    ch.levels[0].geometry = ch.detail?.geometry ?? ch.base
+  }
 
   for (let cz = 0; cz < perSide; cz++) {
     for (let cx = 0; cx < perSide; cx++) {
@@ -348,6 +362,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       const z0 = cz * cells
       const metrics = fillChunk(base, data, x0, z0, cells, level0Index, flipped)
       const chunk: Chunk = {
+        source: data,
         x0,
         z0,
         cells,
@@ -382,6 +397,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         return mesh
       })
       chunk.box.copy(base.boundingBox!)
+      applyDetail(chunk)
       chunks.push(chunk)
     }
   }
@@ -435,11 +451,24 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       const ix = Math.min(cells - stride, Math.floor(lx / stride) * stride)
       const iz = Math.min(cells - stride, Math.floor(lz / stride) * stride)
       const fx = (lx - ix) / stride, fz = (lz - iz) / stride
+      if (stride === 1 && ch.detail) {
+        const start = ch.detail.offsets[iz * cells + ix]
+        if (start >= 0) {
+          const sx = Math.min(1, Math.floor(fx*2)), sz = Math.min(1, Math.floor(fz*2))
+          const u = fx*2-sx, v = fz*2-sz
+          const geometry = ch.detail.geometry
+          const p = geometry.getAttribute('position')
+          const first = start + (2*sz+sx)*6
+          const y = (i: number) => p.getY(geometry.index!.getX(first+i))
+          return u+v <= 1 ? y(0)*(1-u-v) + y(1)*v + y(2)*u
+            : y(5)*(u+v-1) + y(4)*(1-u) + y(3)*(1-v)
+        }
+      }
       const positions = ch.base.getAttribute('position')
       const row = cells + 1, i = iz * row + ix
       const h00 = positions.getY(i), h10 = positions.getY(i + stride)
       const h01 = positions.getY(i + stride * row), h11 = positions.getY(i + stride * (row + 1))
-      if (stride === 1 && ch.flipped[iz * cells + ix] === 1) {
+      if (stride === 1 && !ch.detail && ch.flipped[iz * cells + ix] === 1) {
         return fz >= fx
           ? h00 + (h11 - h01) * fx + (h01 - h00) * fz
           : h00 + (h10 - h00) * fx + (h11 - h10) * fz
@@ -456,6 +485,8 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         try {
           const metrics = fillChunk(ch.base, next, ch.x0, ch.z0, ch.cells, ch.level0Index, ch.flipped)
           ch.err1 = metrics.err1
+          ch.source = next
+          applyDetail(ch)
           ch.err2 = metrics.err2
           ch.hasRoad = metrics.hasRoad
           ch.box.copy(ch.base.boundingBox!).translate(wrapShift.set(ch.ox, 0, ch.oz))
@@ -471,6 +502,10 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       updateErrorRefs()
     },
     updateLod(camera) {
+      if (subdivide !== (cliffSubdiv.value >= 0.5)) {
+        subdivide = cliffSubdiv.value >= 0.5
+        for (const ch of chunks) applyDetail(ch)
+      }
       const w = Math.max(0, Math.min(2, Number(terrainLodError.value)))
       const nearFloor = Math.min(lodNear, 48)
       for (const ch of chunks) {
@@ -522,7 +557,10 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       return out
     },
     dispose() {
-      for (const ch of chunks) for (const m of ch.levels) m.geometry.dispose()
+      for (const ch of chunks) {
+        if (ch.detail) ch.base.dispose()
+        for (const m of ch.levels) m.geometry.dispose()
+      }
     },
   }
 }

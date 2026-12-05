@@ -4,7 +4,7 @@ import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
 import { terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
-import { LOD_NEAR, createTerrainMeshes, terrainLodError } from '../../src/world/terrain/mesh'
+import { LOD_NEAR, cliffSubdiv, createTerrainMeshes, terrainLodError } from '../../src/world/terrain/mesh'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
@@ -24,11 +24,61 @@ function blankTerrain(resolution: number, cell = 4): TerrainData {
 }
 
 afterEach(() => {
+  params.set(cliffSubdiv.def.id, cliffSubdiv.def.default)
   params.set(terrainLodError.def.id, terrainLodError.def.default)
   applyPlanet('volcanic', 1)
 })
 
 describe('terrain error-metric LOD and steep diagonal flip (#133)', () => {
+  it('subdivides near cliffs, seals chunk and tile edges, and preserves road contact and coarse LODs', () => {
+    const data = blankTerrain(129)
+    for (let z = 0; z < 129; z++) for (let x = 0; x < 129; x++) {
+      const i = z * 129 + x
+      data.heights[i] = (z % 4) * 8 + (x % 4) ** 2
+      if (z % 32 < 4) data.roadDist[i] = 0
+    }
+    const material = new THREE.MeshBasicMaterial()
+    const meshes = createTerrainMeshes(data, material)
+    try {
+      const levels = meshes.group.children as THREE.Mesh[]
+      const original = levels.map(m => m.geometry)
+      params.set(cliffSubdiv.def.id, 1)
+      meshes.setLodDistances(5000, 6000)
+      meshes.updateLod(new THREE.Vector3())
+      const sampler = new HeightSampler(data)
+      for (let i = 0; i < levels.length; i++) {
+        if (i % 3) expect(levels[i].geometry).toBe(original[i])
+        else expect(levels[i].geometry.index!.count).toBeGreaterThan(original[i].index!.count)
+      }
+      for (const x of [-256, 0, 256]) {
+        for (const z of [-250.5, -206, 0.25, 31.75]) {
+          expect(meshes.heightAt(x+0.000001,z)).toBeCloseTo(meshes.heightAt(x-0.000001,z), 4)
+          expect(meshes.heightAt(x,z)).toBeCloseTo(sampler.heightAt(x,z), 5)
+        }
+      }
+      for (const x of [-249.2, 28.5, 130.9]) {
+        for (const z of [1.1, 6.9, 11.25]) {
+          expect(meshes.heightAt(x,z)).toBeCloseTo(sampler.heightAt(x,z), 6)
+        }
+      }
+      meshes.group.updateMatrixWorld(true)
+      // Sample the uploaded triangle topology independently of the mesh height query.
+      const near = levels.filter((_, i) => i % 3 === 0)
+      const down = new THREE.Vector3(0, -1, 0)
+      for (const [x,z] of [[-3.7,-41.2], [-0.1,-39.3], [0.1,-39.3], [3.7,1.1], [33,14.25]]) {
+        const ray = new THREE.Raycaster(new THREE.Vector3(x, 100, z), down)
+        const hit = ray.intersectObjects(near, false)[0]
+        expect(hit).toBeDefined()
+        expect(hit.point.y).toBeCloseTo(meshes.heightAt(x,z), 5)
+      }
+      params.set(cliffSubdiv.def.id, 0)
+      meshes.updateLod(new THREE.Vector3())
+      levels.forEach((m,i) => expect(m.geometry).toBe(original[i]))
+    } finally {
+      meshes.dispose()
+      material.dispose()
+    }
+  })
   it('keeps high-error steep chunks at full detail longer while coarsening flat roadless chunks earlier', () => {
     const data = blankTerrain(257, 4) // 1024 m tile -> 4 x 4 chunks of 64 cells (256 m) each
     const n = data.resolution
