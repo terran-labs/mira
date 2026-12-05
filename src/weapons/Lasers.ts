@@ -244,18 +244,24 @@ export class Lasers implements System {
       name, color: new THREE.Color(...rgb), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
     })
     // Facing the camera at the middle, edge on at the rim: a soft disc in every direction.
-    m.opacityNode = normalView.dot(positionViewDirection).max(0).pow(float(3.5)).mul(0.75)
+    const d = normalView.dot(positionViewDirection).max(0)
+    m.opacityNode = d.mul(d).mul(d).mul(d.sqrt()).mul(0.75)
     return m
   }
+
+  private readonly aimQ = new THREE.Quaternion()
+  private readonly aimFwd = new THREE.Vector3()
+  private readonly aimUp = new THREE.Vector3()
+  private readonly aimO = new THREE.Vector3()
 
   /** Muzzle, direction and inherited speed for a shot from a vehicle body, as in VehicleMe.js 64. */
   aim(body: RAPIER.RigidBody, now: number): ShotInfo {
     const r = body.rotation()
-    const q = new THREE.Quaternion(r.x, r.y, r.z, r.w)
-    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q)
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
+    const q = this.aimQ.set(r.x, r.y, r.z, r.w)
+    const fwd = this.aimFwd.set(0, 0, -1).applyQuaternion(q)
+    const up = this.aimUp.set(0, 1, 0).applyQuaternion(q)
     // From the middle of the cockpit (weapons/cockpit.ts), not the nose.
-    const o = muzzleWorld(body, new THREE.Vector3())
+    const o = muzzleWorld(body, this.aimO)
     const v = body.linvel()
     // Rocket.js 15-18: the launcher's forward speed adds to the laser's.
     const boost = Math.max(0, v.x * fwd.x + v.y * fwd.y + v.z * fwd.z)

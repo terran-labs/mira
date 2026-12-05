@@ -13,7 +13,7 @@
  * A spark whose life is over (or has not begun) collapses to a point and is never rasterised.
  */
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cross, dot, exp, float, mix, normalize, positionGeometry, positionWorld, smoothstep, uniform, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, cross, dot, exp, float, mix, normalize, positionGeometry, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 
@@ -114,22 +114,34 @@ export class SparkBatch {
     const vel: N = under.lessThan(0).select(v.sub(n.mul(dot(v, n).mul(rebound))), v)
     const speed: N = vel.length()
     const along: N = speed.greaterThan(1e-3).select(vel.div(speed.max(1e-3)), vec3(0, 1, 0))
-    const side: N = normalize(cross(along, normalize(cameraPosition.sub(centre))))
-    const away: N = cameraPosition.sub(centre).length()
-    const width: N = cfg.z.max(away.mul(this.minWidth)).mul(alive), length: N = speed.mul(motion.y).max(width.mul(2)).min(this.maxLength).mul(alive)
+    const toCam: N = cameraPosition.sub(centre)
+    const away: N = toCam.length()
+    const side: N = normalize(cross(along, toCam.div(away.max(1e-4))))
+    const baseWidth: N = cfg.z.max(away.mul(this.minWidth)).mul(alive)
+    const baseLength: N = speed.mul(motion.y).max(baseWidth.mul(2)).min(this.maxLength).mul(alive)
     const corner: N = positionGeometry
-    const positionNode = centre.add(along.mul(corner.y.mul(length))).add(side.mul(corner.x.mul(width)))
     const u: N = t.div(life).clamp(0, 1)
     const tint: N = attribute('sparkTint', 'vec3')
     const colour: N = mix(tint, mix(mix(vec3(6, 5.4, 4.4), tint, smoothstep(0, 0.2, u)), tint.mul(vec3(0.9, 0.35, 0.25)), smoothstep(0.45, 1, u)), this.heat)
-    const across: N = float(1).sub(corner.x.mul(2).abs())
+    const vertColor: N = solid ? tint : colour.mul(hotExposureNode()).mul(this.glow)
+    const remU: N = float(1).sub(u).max(0)
+    const vertFade: N = this.opacity.mul(remU.mul(remU.sqrt()))
+    const across: N = float(1).sub(corner.x.mul(2).abs()).max(0)
     const head: N = corner.y.add(0.5)
-    const baseOpacity: N = this.opacity.mul(float(1).sub(u).max(1e-4).pow(1.5)).mul(across.max(1e-4).pow(1.5)).mul(head.mul(0.75).add(0.25))
+    const quadShape: N = across.mul(across.sqrt()).mul(head.mul(0.75).add(0.25))
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? `${name} beyond water` : name, transparent: true, depthWrite: false, blending: solid ? T.NormalBlending : T.AdditiveBlending })
-      m.positionNode = positionNode
-      m.colorNode = solid ? tint : colour.mul(hotExposureNode()).mul(this.glow)
-      m.opacityNode = baseOpacity.mul(waterHalfWeight(positionWorld, half))
+      // Evaluate waterHalfWeight once per spark vertex and collapse wrong-side quads to zero size
+      // so the far-side clone pays zero fragment fill for above-water fireworks and sparks.
+      const halfWeight: N = waterHalfWeight(centre, half)
+      const sideOn: N = halfWeight.greaterThan(0.001).select(float(1), float(0))
+      const width: N = baseWidth.mul(sideOn)
+      const length: N = baseLength.mul(sideOn)
+      m.positionNode = centre.add(along.mul(corner.y.mul(length))).add(side.mul(corner.x.mul(width)))
+      // Carry per-spark colour and life*waterHalf fade from vertex to fragment in one vec4 varying.
+      const vColFade: N = vec4(vertColor, vertFade.mul(halfWeight)).toVarying(half === 'far' ? 'vSparkFarCF' : 'vSparkNearCF')
+      m.colorNode = vColFade.xyz
+      m.opacityNode = quadShape.mul(vColFade.w)
       m.fog = false
       return m
     }
