@@ -1646,28 +1646,53 @@ export class SeabedLife implements System {
     this.anchorX = px
     this.anchorZ = pz
     const size = this.sampler.data.size
-    for (const plant of this.kelp) {
+    // 1. Prune active kelp holdfasts that moved outside 65 m or below active density.
+    for (const [plant, existing] of this.holdfasts) {
       const x = nearestImage(plant.x, px, size), z = nearestImage(plant.z, pz, size)
-      const existing = this.holdfasts.get(plant)
-      if (density < this.visibleFrom.get(plant)! || (x - px) ** 2 + (z - pz) ** 2 > 65 ** 2) {
-        if (existing) {
-          this.world.removeCollider(existing, true)
-          this.holdfasts.delete(plant)
-        }
-        continue
+      const dx = x - px, dz = z - pz
+      if (density < this.visibleFrom.get(plant)! || dx * dx + dz * dz > 4225) {
+        this.world.removeCollider(existing, true)
+        this.holdfasts.delete(plant)
       }
-      const radius = 0.25 * plant.girth
-      const half = Math.max(0, 0.08 * plant.height - radius / 2)
-      const y = plant.y + half
-      if (existing) {
-        const old = existing.translation()
-        if (Math.abs(old.x - x) > 0.01 || Math.abs(old.z - z) > 0.01) existing.setTranslation({ x, y, z })
-      } else {
-        const desc = RAPIER.ColliderDesc.capsule(half, radius).setTranslation(x, y, z).setFriction(0.2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-        this.holdfasts.set(plant, this.world.createCollider(desc))
+    }
+    if (!this.kelpBuckets.length) return
+    const half = size * 0.5
+    const invCell = PATCHES / size
+    let minIx = Math.floor((px - 65 + half) * invCell)
+    let maxIx = Math.floor((px + 65 + half) * invCell)
+    let minIz = Math.floor((pz - 65 + half) * invCell)
+    let maxIz = Math.floor((pz + 65 + half) * invCell)
+    if (maxIx - minIx >= PATCHES) { minIx = 0; maxIx = PATCHES - 1 }
+    if (maxIz - minIz >= PATCHES) { minIz = 0; maxIz = PATCHES - 1 }
+    // 2. Scan only the 1-4 spatial buckets overlapping the 65 m radius.
+    for (let iz = minIz; iz <= maxIz; iz++) {
+      const wz = ((iz % PATCHES) + PATCHES) % PATCHES
+      const row = wz * PATCHES
+      for (let ix = minIx; ix <= maxIx; ix++) {
+        const wx = ((ix % PATCHES) + PATCHES) % PATCHES
+        const bucket = this.kelpBuckets[row + wx]
+        for (let b = 0; b < bucket.length; b++) {
+          const plant = bucket[b]
+          if (density < this.visibleFrom.get(plant)!) continue
+          const x = nearestImage(plant.x, px, size), z = nearestImage(plant.z, pz, size)
+          const dx = x - px, dz = z - pz
+          if (dx * dx + dz * dz > 4225) continue
+          const existing = this.holdfasts.get(plant)
+          const radius = 0.25 * plant.girth
+          const halfH = Math.max(0, 0.08 * plant.height - radius / 2)
+          const y = plant.y + halfH
+          if (existing) {
+            const old = existing.translation()
+            if (Math.abs(old.x - x) > 0.01 || Math.abs(old.z - z) > 0.01) existing.setTranslation({ x, y, z })
+          } else {
+            const desc = RAPIER.ColliderDesc.capsule(halfH, radius).setTranslation(x, y, z).setFriction(0.2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+            this.holdfasts.set(plant, this.world.createCollider(desc))
+          }
+        }
       }
     }
   }
+  private kelpBuckets: SeabedKelpItem[][] = []
 
   private readonly group = new THREE.Group()
   private readonly cobbleGeo = buildCobbleGeometry()
@@ -2064,6 +2089,7 @@ export class SeabedLife implements System {
     this.visibleFrom.clear()
     this.anchorX = this.anchorZ = Infinity
     this.kelp = []
+    this.kelpBuckets = []
     for (const p of this.patches) {
       for (const mesh of p.detail ? [p.mesh, p.detail.mesh] : [p.mesh]) {
         this.group.remove(mesh)
@@ -2228,6 +2254,11 @@ export class SeabedLife implements System {
       const px = Math.min(PATCHES - 1, Math.max(0, Math.floor((x + half) / cell)))
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) / cell)))
       return pz * PATCHES + px
+    }
+    this.kelpBuckets = Array.from({ length: PATCHES * PATCHES }, () => [])
+    for (let i = 0; i < layout.kelp.length; i++) {
+      const k = layout.kelp[i]
+      this.kelpBuckets[patchIdx(k.x, k.z)].push(k)
     }
 
     // 1. Cobbles (InstancedMesh)
