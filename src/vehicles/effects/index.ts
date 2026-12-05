@@ -1,3 +1,4 @@
+import { headlightLevel } from '../../world/headlightDaylight'
 import { wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {headlightScale,headlightsEnabled,headlightBrightness} from './headlights'
@@ -153,7 +154,7 @@ class EffectWorld implements System {
     if(this.lampFrame===frame && this.lampCamId===camera.id)return
     this.lampFrame=frame;this.lampCamId=camera.id
     // Lit from dusk to dawn as the beams are, and under water at any hour.
-    const night=clamp((.08-this.sunY())/.18,0,1)
+    const night=headlightLevel(this.game.scene)
     const switched=headlightsEnabled.value||headlightCones.value>0
     this.headlamps.begin(camera)
     // With the preview off nothing is written, whoever draws the batch: the gear warm-up shows
@@ -173,7 +174,7 @@ class EffectWorld implements System {
       if(this.coneFrame===frame && this.coneCamId===camera.id)return
       this.coneFrame=frame;this.coneCamId=camera.id
       // The beam's dusk-to-dawn ramp, as the real spot lights use it (VehicleEffects.update).
-      const night=clamp((.08-this.sunY())/.18,0,1)*headlightCones.value*headlightBrightness.value
+      const night=headlightLevel(this.game.scene)*headlightCones.value*headlightBrightness.value
       if(night<=0){
         if(this.conesActive){
           hideUnusedCones(this.cones,0);this.conesActive=false
@@ -286,12 +287,6 @@ class EffectWorld implements System {
   }
   /** Carry everything already drawn across a world seam with the local player (see VehicleEffects.onTileShift). */
   shift(dx:number,dz:number){this.dust.shift(dx,dz);this.energy.shift(dx,dz);this.sparks.shift(dx,dz);this.redSparks.shift(dx,dz);this.fire.shift(dx,dz);this.embers.shift(dx,dz);this.crustSparks.shift(dx,dz);this.marks.shift(dx,dz);this.trails.shift(dx,dz)}
-  private sky:(T.Object3D&{sunDirection?:{value:T.Vector3}})|null=null
-  /** Height of the sun, for the headlights. The sky is found once and looked up again only if it leaves the scene. */
-  sunY():number {
-    if(this.sky?.parent!==this.game.scene)this.sky=(this.game.scene.children.find(o=>'sunDirection' in o)??null) as typeof this.sky
-    return this.sky?.sunDirection?.value.y??1
-  }
   postPhysics(){for(const e of this.vehicles.values())e.captureLanding()}
   update(dt:number){
     const start=performance.now();dt=Math.min(.1,dt);this.clock+=dt
@@ -309,8 +304,7 @@ class EffectWorld implements System {
     for(const e of this.vehicles.values())e.update(dt, drawDistSq, rateScale, lavaRateScale)
     // Other vehicles' headlights on the ground, from dusk to dawn as the real spot lights.
     const sources=this.poolSources;sources.length=0
-    const sunY=this.sunY()
-    const nightRamp=clamp((.08-sunY)/.18,0,1)
+    const nightRamp=headlightLevel(this.game.scene)
     const enabled=headlightsEnabled.value
     // Cones stay visible independently of the expensive terrain-lighting Headlights switch.
     const conesOn=nightRamp>0 && headlightCones.value>0 && headlightBrightness.value>0
@@ -574,7 +568,9 @@ class VehicleEffects {
   }
   writeLamps(batch:T.InstancedMesh,index:number):number {
     if(this.vehicle.object.userData.ownLamps===true)return index
-    this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar(headlightBrightness.value)
+    const night = headlightLevel(this.world.game.scene)
+    this.tailMaterial.color.setRGB(this.lastTailBraking ? 5 : 2 * night, 0, 0)
+    this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar(night * headlightBrightness.value)
     this.root.updateWorldMatrix(true,true)
     return writeVehicleLamps(batch,index,this.vehicle.object,this.lampPoints,this.headMaterial.color,this.tailMaterial.color,this.lampMatrix,!this.vehicle.zorbed)
   }
@@ -629,15 +625,15 @@ class VehicleEffects {
     this.throttle=T.MathUtils.lerp(this.throttle,Math.max(0,v.kind==='hovercraft'?v.input.y:v.input.z),Math.min(1,dt*10))
     if(v.colors.accent!==this.lastAccent){this.lastAccent=v.colors.accent;this.color.set(v.colors.accent)}
     const braking=Boolean(v.input.brakes)
-    if(braking!==this.lastTailBraking){this.lastTailBraking=braking;this.tailMaterial.color.setRGB(braking?5:2,0,0)}
+    this.lastTailBraking=braking
     // Keep the light list stable so switching headlights does not rebuild terrain shaders.
     if(this.headlightRig && (!headlightsEnabled.value||v.zorbed))this.headlightRig.beamIntensity=0
     if(this.headlightRig && headlightsEnabled.value && !v.zorbed){
-      const sunY=w.sunY()
+      const night=headlightLevel(w.game.scene)
       // The buggy's beam follows the headlight setting (headlights.ts); other kinds are unchanged.
       // Decay 0 within the reach (lamps.ts): SPOT_MATCH keeps the old brightness near the car.
       // The jet's one spot carries what the buggy's two share: a third of its old figure lights its ground as the buggy's does.
-      const intensity=clamp((.08-sunY)/.18,0,1)*(v.kind==='jet'?600:1600)/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH
+      const intensity=night*(v.kind==='jet'?600:1600)/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH
       if(intensity>0){
         const pose=lampPoseFor(v.kind)
         if(pose.landing!==this.lastSpotLanding||pose.reach!==this.lastSpotReach||pose.spread!==this.lastSpotSpread){

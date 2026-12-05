@@ -167,7 +167,7 @@ export class GameHover {
    * hard each pad is pushing this frame (0 at rest). The rear cone eases to throttle and
    * steering and the pads to their push. Only the visible level is touched.
    */
-  update(steer: number, throttle: number, braking: boolean, running = true, dt = 0, ground = 2.5, push?: readonly number[], jumpFlare = 0): void {
+  update(steer: number, throttle: number, braking: boolean, running = true, dt = 0, ground = 2.5, push?: readonly number[], jumpFlare = 0, night = 1): void {
     const step = Math.max(0, Math.min(dt, .1))
     const eased = Math.max(0, Math.min(1, ease(this.thrust, running ? throttle : 0, hoverThrustEase.value, step)))
     const yaw = ease(this.swing, steer * .35, hoverVectorEase.value, step)
@@ -183,7 +183,7 @@ export class GameHover {
     this.plume.setPortPush(pads[0], pads[1], pads[2], pads[3])
     const h = this.levels[this.level]
     if (this.level === 0) { h.setVector(yaw); h.fan?.update(dt, eased, running) }
-    if (this.level < 2) { h.setThrottle(eased, running); h.setLights(running, braking) }
+    if (this.level < 2) { h.setThrottle(eased, running); h.setLights(running, braking, night) }
   }
 
   resetMotion(): void {

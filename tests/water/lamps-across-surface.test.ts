@@ -132,8 +132,7 @@ describe('lamps across the water surface', () => {
     camera.position.set(0, 4, 10)
     camera.updateMatrixWorld(true)
     const scene = new T.Scene()
-    const sky = Object.assign(new T.Object3D(), { sunDirection: { value: new T.Vector3(0, -1, 0) } })
-    scene.add(sky)
+    scene.userData.headlightLevel=1
     const game = {
       scene, camera, frames: 1, renderer: { toneMappingExposure: 1 },
       add(s: System) { systems.push(s); return s },

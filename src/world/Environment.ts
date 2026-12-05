@@ -1,3 +1,4 @@
+import { daylightToHeadlights } from './headlightDaylight'
 /**
  * Seam: sky, sun, shadows and fog. Nothing is baked: everything follows one sun direction.
  *
@@ -590,6 +591,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     adapted = Number.isNaN(adapted) ? target : adapted + (target - adapted) * Math.min(1, dt * 2)
     const expAdapted = Math.exp(adapted)
     game.renderer.toneMappingExposure = P.skyExposure.value * expAdapted
+    scene.userData.headlightLevel = daylightToHeadlights(sun[1], sunColor, hemi.color, game.renderer.toneMappingExposure)
     // Airless daylight leaves the space background black even under fixed ground exposure.
     sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure)
     if (planetary) {
@@ -709,6 +711,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       if (groundFar !== undefined) setFar(groundFar)
       sky.orbitMap.dispose()
       atmoLive.on = 0
+      delete scene.userData.headlightLevel
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()
       light.dispose()

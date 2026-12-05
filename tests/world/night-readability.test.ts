@@ -48,3 +48,39 @@ it.each(PLANETS)('keeps $label terrain readable at midnight', recipe => {
     params.applySnapshot(saved)
   }
 })
+
+it.each(PLANETS)('lights the road through dusk on $label', recipe => {
+  const saved = params.snapshot('all')
+  applyPlanet(recipe.id, 4)
+  params.set('sky.lobbyCelestial', 1)
+  const scene = new Scene()
+  const game = { scene, camera: new PerspectiveCamera(), renderer: {}, worldDrawDue: () => false }
+  const env = createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+  const orbitSpy = vi.spyOn(orbit, 'surfaceSky')
+  try {
+    for (const y of [1, 0.02, 0, -0.105, -0.208, -1]) {
+      orbitSpy.mockImplementation((_id, _time, _hour, _lat, _az, sun) => {
+        sun.splice(0, 3, Math.sqrt(1 - y * y), y, 0)
+        return []
+      })
+      env.update!(1, 0)
+      expect(env.sunDirection.y).toBe(y)
+      const level = scene.userData.headlightLevel
+      if (y === 1) {
+        expect(level).toBe(0)
+        // Keep the sun overhead and extinguish the light reaching the ground.
+        const direct = params.get('sun.intensity')!.value, ambient = params.get('sun.ambient')!.value
+        params.set('sun.intensity', 0)
+        params.set('sun.ambient', 0)
+        env.update!(1, 0)
+        expect(scene.userData.headlightLevel).toBe(1)
+        params.set('sun.intensity', direct)
+        params.set('sun.ambient', ambient)
+      } else expect(level).toBe(1)
+    }
+  } finally {
+    orbitSpy.mockRestore()
+    env.dispose?.()
+    params.applySnapshot(saved)
+  }
+})

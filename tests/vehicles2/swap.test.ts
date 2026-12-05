@@ -64,7 +64,7 @@ describe('swapping the player vehicle in place',()=>{
   onTestFinished(()=>{headlightsEnabled.value=initial})
   headlightsEnabled.value=true
   const w=world(),{swapper}=player(w)
-  w.game.scene.add(Object.assign(new T.Object3D(),{sunDirection:{value:new T.Vector3(0,-1,0)}}))
+  w.game.scene.userData.headlightLevel=1
   const beams=()=>w.game.scene.getObjectsByProperty('isSpotLight',true) as T.SpotLight[]
   const original=beams()
   expect(original).toHaveLength(2)

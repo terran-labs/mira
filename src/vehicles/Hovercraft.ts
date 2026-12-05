@@ -1,3 +1,4 @@
+import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
@@ -557,7 +558,7 @@ export class Hovercraft extends Vehicle {
     this.jumpFlare = Math.max(0, this.jumpFlare - dt * 2.5)
     const ground=at.y-Math.max(this.terrain.heightAt(at.x,at.z),this.terrain.liquidHeightAt?.(at.x,at.z)??-Infinity)
     const braking=this.input.brakes||this.input.y<0
-    this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&braking,!rest,dt,ground,this.padPush,this.jumpFlare)
+    this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&braking,!rest,dt,ground,this.padPush,this.jumpFlare,headlightLevel(this.game.scene))
     // Under water its rear thrust and pad fields turn to propulsors, each as it goes under.
     this.study.plume.mesh.visible=!rest
     this.study.plume.setWater(this.terrain,dt)
