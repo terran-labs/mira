@@ -91,7 +91,8 @@ export class BubbleField {
         p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt
       }
       const w=p.phase+p.age*(5+p.radius*40)
-      p.x+=Math.cos(w)*dt*p.drift*3;p.z+=Math.sin(w)*dt*p.drift*3
+      const wobble=dt*3*p.drift
+      p.x+=Math.cos(w)*wobble;p.z+=Math.sin(w)*wobble
       const ex=p.x-eye.x,ey=p.y-eye.y,ez=p.z-eye.z
       if(p.age>=p.life||ex*ex+ey*ey+ez*ez>144){this.pool.push(p);continue}
       // Refresh wave surface every step within 3.5 m of the surface (or when dt === 0),

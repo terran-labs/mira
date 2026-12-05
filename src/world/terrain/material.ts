@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, atan, attribute, cameraPosition, color, cos, float, floor, max, min, mix, mx_noise_float,
+  Fn, If, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mx_noise_float,
   normalGeometry, normalView, positionView, positionWorld, select, sin, smoothstep, step, texture, time,
   uniform, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -836,8 +836,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const d2 = toLake.dot(toLake)
       const maxR = lake.z.mul(2.6)
       If(d2.lessThan(maxR.mul(maxR)), () => {
-        const lakeDist = d2.sqrt()
-        const facing = vec2(surfaceNormal.x, surfaceNormal.z).dot(toLake).div(lakeDist.max(0.001)).max(0)
+        const invLakeDist = inverseSqrt(max(d2, 1e-6))
+        const lakeDist = d2.mul(invLakeDist)
+        const facing = vec2(surfaceNormal.x, surfaceNormal.z).dot(toLake).mul(invLakeDist).max(0)
         const reach = smoothstep(maxR, lake.z.mul(0.9), lakeDist)
         const rise = smoothstep(lake.w.add(95), lake.w.add(4), p.y).mul(smoothstep(lake.w.sub(6), lake.w.add(1), p.y))
         out.assign(reach.mul(rise).mul(facing.mul(0.85).add(0.15)).mul(0.55))

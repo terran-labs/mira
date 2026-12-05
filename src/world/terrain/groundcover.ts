@@ -1107,7 +1107,7 @@ class Layer {
     } else if (road < TRACK_CLEAR) {
       if (road < TRACK_RUTS) return
       // Thinning back in from the worn edge of the track, shorter nearer it.
-      const t = (road - TRACK_RUTS) / (TRACK_CLEAR - TRACK_RUTS)
+      const t = (road - TRACK_RUTS) * (1 / (TRACK_CLEAR - TRACK_RUTS))
       if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return
       roadScale = 0.55 + 0.45 * t
     }
@@ -1156,7 +1156,7 @@ class Layer {
       Math.min(this.maxIdx, Math.round((wx + this.halfSize) * this.invCell))
     if (minPadDist2 < PAD_FEATHER_2) {
       const minPadDist = Math.sqrt(minPadDist2)
-      const t = (minPadDist - PAD_VEGETATION_CLEAR) / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR)
+      const t = (minPadDist - PAD_VEGETATION_CLEAR) * (1 / (PAD_VEGETATION_FEATHER - PAD_VEGETATION_CLEAR))
       if (unit(phash2(cx, cz, this.seed + 7, cells), 9) > t * t * (3 - 2 * t)) return
       roadScale = Math.min(roadScale, 0.55 + 0.45 * t)
     }
@@ -1805,7 +1805,7 @@ export class GroundCover implements System {
     const over = this.exposureOver()
     // Night is when the exposure has been raised well above its daytime value: measured,
     // it is about 1.9 by day and 7.6 at night on a volcanic world.
-    const night = Math.max(0, Math.min(1, (over - 2.5) / 3.5))
+    const night = Math.max(0, Math.min(1, (over - 2.5) * (1 / 3.5)))
     glowScale.value = (0.3 + 3.7 * night) / Math.max(1, over)
     const hue = terrainFloraHue.value
     if (hue !== this.lastHue) {
@@ -1874,6 +1874,7 @@ export class GroundCover implements System {
     const cam = this.camera.position, slots = this.pressing
     for (const s of slots) { s.w = 0; s.d2 = Infinity; s.o = null }
     let prints = 0
+    const swishFootprintReachSq = (SWISH_N * SWISH_CELL * 0.5 + 4) ** 2
     if (this.vehicles) {
       for (const o of this.vehicles()) {
         const x = o.position.x, z = o.position.z
@@ -1884,7 +1885,7 @@ export class GroundCover implements System {
         const touch = (o.userData.vehicleTouch as (() => VehicleTouch) | undefined)?.()
         // Only sample terrain height when clearance is actually needed (airborne wheeled/zorb prints within track range, or wash vehicles).
         const isTracked = touch ? (touch.zorbRadius > 0 || FOOTPRINTS[touch.kind] !== undefined) : false
-        const needsClearance = !isTracked || (d2 <= (SWISH_N * SWISH_CELL * 0.5 + 4) ** 2 && (touch!.zorbRadius > 0 || touch!.grounded <= 0))
+        const needsClearance = !isTracked || (d2 <= swishFootprintReachSq && (touch!.zorbRadius > 0 || touch!.grounded <= 0))
         const clearance = needsClearance ? Math.max(0, o.position.y - this.sampler.heightAt(x, z)) : 0
         const ground = touch ? this.footprint(o, touch, clearance, prints, d2, dt) : 'wash'
         if (ground === 'printed') prints++
