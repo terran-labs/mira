@@ -362,18 +362,24 @@ export class ProceduralTerrain implements Terrain {
 
   /** The frozen sea's slab, when the sea is frozen; see seaIce.ts. */
   private ice: RAPIER.Collider | null = null
-  private iceKey = ''
+  private iceFrozen = false
+  private iceX = NaN
+  private iceZ = NaN
+  private iceSea = NaN
+  private iceDirty = true
   /** The ice sheet's top, or -Infinity when the sea is open. */
   private iceTop = -Infinity
   /** Keep the ice slab with the heightfield's window and the sea level, or remove it. */
   private syncIce(): void {
     const frozen = seaFrozen() && this.data.settings.dry <= 0 && (worldSeaKind.value as number) === 1
-    const key = frozen ? `${this.colliderX},${this.colliderZ},${seaLevel()}` : ''
-    if (key === this.iceKey) return
+    const sea = frozen ? seaLevel() : NaN
+    if (!this.iceDirty && frozen === this.iceFrozen && (!frozen || (this.colliderX === this.iceX && this.colliderZ === this.iceZ && sea === this.iceSea))) return
+    this.iceDirty = false
+    this.iceFrozen = frozen
+    this.iceX = this.colliderX; this.iceZ = this.colliderZ; this.iceSea = sea
     if (this.ice) { this.game.world.removeCollider(this.ice, true); this.ice = null }
-    if (frozen) this.ice = createSeaIceCollider(this.game.world, this.data, this.colliderX, this.colliderZ, seaLevel())
-    this.iceTop = frozen ? seaLevel() : -Infinity
-    this.iceKey = key
+    if (frozen) this.ice = createSeaIceCollider(this.game.world, this.data, this.colliderX, this.colliderZ, sea)
+    this.iceTop = frozen ? sea : -Infinity
   }
 
   private moveCollider(x: number, z: number): void {
@@ -572,7 +578,7 @@ export class ProceduralTerrain implements Terrain {
       this.colliderX = 0
       this.colliderZ = 0
       this.collider = createTerrainCollider(this.game.world, this.data)
-      this.iceKey = 'rebuilt'; this.syncIce()
+      this.iceDirty = true; this.syncIce()
     } finally {
       longFrames.end('terrain.collider.replace', colliderStart)
     }

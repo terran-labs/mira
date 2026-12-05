@@ -292,7 +292,14 @@ async function main(): Promise<void> {
     ;(terrain as { followSeam?: (f: unknown) => void }).followSeam?.({ get player() { return slot.current }, camera, others: () => bots.vehicles })
     // Wind: a force on the vehicles this client owns (the player and its bots), never on remote
     // copies, whose owners apply it themselves. `?weather=0.5` sets the storminess for a look.
-    game.add(new WeatherSystem(() => terrain, () => [slot.current, ...bots.vehicles]), 'Weather')
+    const weatherVehicles: Vehicle[] = []
+    game.add(new WeatherSystem(() => terrain, () => {
+      weatherVehicles.length = 0
+      weatherVehicles.push(slot.current)
+      const bv = bots.vehicles
+      for (let i = 0; i < bv.length; i++) weatherVehicles.push(bv[i])
+      return weatherVehicles
+    }), 'Weather')
     game.add(new ThermalPlumes(game, terrain, environment.sunDirection), 'Thermal plumes')
     applyWeatherQuery(location.search)
     // The round planet is drawn relative to the camera: place it after the camera has moved.
@@ -706,11 +713,16 @@ async function main(): Promise<void> {
 
   const panel = new ParamPanel()
   shell.setParamPanel(panel)
+  let lastHudMph = -1, lastHudFps = -1, lastHudBackend = '', lastHudNet = ''
   game.add({
     renderUpdate() {
       const v = slot.current.body.linvel()
       const mph = Math.round(Math.hypot(v.x, v.y, v.z) * 2.23)
-      setLiveText(hud, [`${mph} MPH   ${game.backend}   ${Math.round(game.fps)} fps`, ...netStatus].join('\n'))
+      const fps = Math.round(game.fps)
+      const netLine = netStatus.length ? netStatus.join('\n') : ''
+      if (mph === lastHudMph && fps === lastHudFps && game.backend === lastHudBackend && netLine === lastHudNet) return
+      lastHudMph = mph; lastHudFps = fps; lastHudBackend = game.backend; lastHudNet = netLine
+      setLiveText(hud, netLine ? `${mph} MPH   ${game.backend}   ${fps} fps\n${netLine}` : `${mph} MPH   ${game.backend}   ${fps} fps`)
     },
   }, 'Driving HUD')
 
