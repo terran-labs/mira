@@ -241,24 +241,33 @@ describe('fast zorb morph', () => {
     } finally { done() }
   })
 
-  it('does not grow a sphere through a neighbouring hull and resumes after it leaves', () => {
-    params.set('zorb.morph', 1)
+  it.each(['dynamic', 'kinematic'])('opens against a parked %s hull on the ground', kind => {
+    params.set('zorb.morph', 2)
+    params.set('zorb.morphTime', .25)
     const { h, v, done } = spawn('buggy')
     try {
-      const hull = h.world.createCollider(RAPIER.ColliderDesc.cuboid(1.4, 1, 1.9).setTranslation(3.7, 1, 0)
-        .setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL)))
+      const desc = kind === 'dynamic' ? RAPIER.RigidBodyDesc.dynamic() : RAPIER.RigidBodyDesc.kinematicPositionBased()
+      const other = h.world.createRigidBody(desc.setTranslation(0, 1, -4))
+      h.world.createCollider(RAPIER.ColliderDesc.cuboid(1.4, 1, 1.9).setMass(v.body.mass())
+        .setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL)), other)
       h.step(v, 100)
+      const start = v.body.translation().z, neighbour = other.translation().z
       v.input.zorb = true
-      for (let i = 0; i < morphSteps() * 3; i++) {
+      let peak = 0
+      for (let i = 0; i < morphSteps(); i++) {
         h.step(v)
-        const center = v.zorb.centre(new THREE.Vector3())
-        const contact = hull.contactShape(new RAPIER.Ball(v.zorb.radius), center, { x: 0, y: 0, z: 0, w: 1 }, .1)
-        expect(contact?.distance ?? 0).toBeGreaterThan(-.05)
+        for (const body of [v.body, other]) {
+          const speed = body.linvel()
+          peak = Math.max(peak, Math.hypot(speed.x, speed.z))
+        }
       }
-      expect(v.zorb.radius).toBeLessThan(v.zorb.target)
-      h.world.removeCollider(hull, true)
-      h.step(v, morphSteps() * 3)
+      expect(v.zorb.morphS).toBe(1)
       expect(v.zorb.radius).toBe(v.zorb.target)
+      h.step(v, 12)
+      expect(v.body.translation().z).toBeGreaterThan(start)
+      if (kind === 'dynamic') expect(other.translation().z).toBeLessThan(neighbour)
+      expect(peak).toBeLessThan(v.zorb.target / v.zorb.morphSeconds)
+      expect(finite(v)).toBe(true)
     } finally { done() }
   })
 

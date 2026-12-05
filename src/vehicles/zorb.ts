@@ -423,7 +423,7 @@ export class ZorbBall {
         center.y = Math.max(center.y, y + (this.openingProbe.radius + slop - nextGap) / support.up)
       }
       return !this.world.intersectionWithShape(center, ZERO_ROTATION, this.openingProbe,
-        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, BALL_GROUPS, undefined, this.body)
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
     }
     if (fits(wanted)) return wanted
     let low = this.radius, high = wanted
