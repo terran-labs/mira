@@ -83,6 +83,11 @@ export function linkSeed(query: URLSearchParams): number | null {
 /** 'buggy-syn3h' is an alias, and the retired 'buggy-classic' now resumes as the Mira buggy. */
 const normalizeKind = (kind: string) => kind === 'buggy-syn3h' || kind === 'buggy-classic' ? 'buggy' : kind
 
+export function resumesHere(saved: ResumeSnapshot | null, room: string, kind: string): saved is ResumeSnapshot {
+  return !!saved && Date.now() - saved.savedAt < RESUME_MAX_AGE && saved.room === canonicalRoom(room)
+    && saved.seed === worldSeed.value && normalizeKind(saved.kind) === normalizeKind(kind)
+}
+
 /**
  * Whether a saved position can be restored as it is. Only a broken pose is refused: not a
  * number, outside the world, under the ground or absurdly high. A vehicle saved in lava or
@@ -138,7 +143,7 @@ export class ResumeSession implements System {
         }
       }
       const s = o.saved
-      if (s && Date.now() - s.savedAt < RESUME_MAX_AGE && s.room === this.currentRoom() && s.seed === worldSeed.value && normalizeKind(s.kind) === normalizeKind(o.player.kind)) {
+      if (resumesHere(s, this.currentRoom(), o.player.kind)) {
         if (safeResumePosition(s, o.terrain)) {
           o.player.teleport(new Vector3(...s.p))
           const q = new Quaternion(...s.q).normalize()
