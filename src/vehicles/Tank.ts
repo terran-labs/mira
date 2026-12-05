@@ -1,3 +1,4 @@
+import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
@@ -218,7 +219,7 @@ export class Tank extends Vehicle {
     const tank=this.generated
     if(!tank)return
     for(let i=0;i<6;i++)tank.setPod(i,this.lastLift[i]+(this.podLift[i]-this.lastLift[i])*alpha,this.lastRock[i]+(this.podRock[i]-this.lastRock[i])*alpha,this.lastRun[i]+(this.podRun[i]-this.lastRun[i])*alpha)
-    tank.setLights(this.input.brakes, !this.zorbed)
+    tank.setLights(this.input.brakes, !this.zorbed, headlightLevel(this.game.scene))
     tank.pose()
   }
   override teleport(position:THREE.Vector3,heading=0){super.teleport(position,heading);this.motors.forEach(m=>{m.speed=m.velocity=0});this.bellyUp=false}

@@ -190,9 +190,7 @@ describe('bounded vehicle effects',()=>{
   params.set(groundPools.def.id,true)
   const systems:System[]=[]
   const scene=new T.Scene()
-  const sky=new T.Object3D() as T.Object3D & {sunDirection:{value:T.Vector3}}
-  sky.sunDirection={value:new T.Vector3(0,-.5,0)}
-  scene.add(sky)
+  scene.userData.headlightLevel=1
   const camera=new T.PerspectiveCamera()
   camera.position.set(0,3,8);camera.updateMatrixWorld(true)
   const game={

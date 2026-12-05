@@ -3,10 +3,7 @@ import * as T from 'three/webgpu'
 import {addNightReadability,vehicleNightAmount} from '../../src/vehicles/skins/nightReadability'
 it('fades the readability aid out during daylight and leaves viewers unchanged',()=>{
  const scene=new T.Scene();expect(vehicleNightAmount(scene)).toBe(0)
- const sky=new T.Object3D() as T.Object3D&{sunDirection:{value:T.Vector3}}
- sky.sunDirection={value:new T.Vector3(0,1,0)};scene.add(sky)
- expect(vehicleNightAmount(scene)).toBe(0)
- sky.sunDirection.value.y=-.2;expect(vehicleNightAmount(scene)).toBe(1)
+ scene.userData.headlightLevel=.625;expect(vehicleNightAmount(scene)).toBe(.625)
 })
 it('retains source emission and does not modify transparent cockpit materials',()=>{
  const root=new T.Group(),paint=new T.MeshStandardNodeMaterial(),glass=new T.MeshPhysicalMaterial({transparent:true})
