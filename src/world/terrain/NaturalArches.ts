@@ -314,6 +314,7 @@ export class NaturalArches implements System {
       })
     }
     markStaticCurveTree(this.group)
+    this.syncX = this.syncZ = Infinity
     this.place()
   }
 
@@ -330,10 +331,16 @@ export class NaturalArches implements System {
     return enabled
   }
 
+  private syncX = Infinity
+  private syncZ = Infinity
+
   /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
     this.syncEnabled()
     if (!this.entries.length) return
+    if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
+    this.syncX = px
+    this.syncZ = pz
     const size = this.sampler.data.size
     for (const entry of this.entries) {
       const m = entry.placement

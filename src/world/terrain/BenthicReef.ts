@@ -91,7 +91,8 @@ export interface StoneLook {
 export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const scale = opt.scale ?? 1, relief = opt.relief ?? 1, bedding = opt.bedding ?? 1, siltShare = opt.silt ?? 1
   const q: N = at.mul(scale)
-  const footprint: N = max(at.dFdx().length(), at.dFdy().length()).mul(scale)
+  const aDx: N = at.dFdx(), aDy: N = at.dFdy()
+  const footprint: N = max(aDx.dot(aDx), aDy.dot(aDy)).sqrt().mul(scale)
   /** 1 while a feature of `frequency` to the metre is wider than a pixel, 0 once it is not. */
   const resolved = (frequency: number): N => float(1).sub(smoothstep(0.25, 0.75, footprint.mul(frequency)))
 
@@ -134,8 +135,14 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const nose: N = bedData.w
 
   const broad: N = mx_noise_float(q.mul(0.21))
-  const lump: N = mx_noise_float(q.mul(1.7))
   // Skip sub-pixel high-frequency 3D Simplex noise octaves once their resolution weight reaches 0.
+  const rLump: N = resolved(1.7)
+  const lump: N = Fn(() => {
+    const out = float(0).toVar()
+    const w = rLump.toVar()
+    If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(q.mul(1.7)).mul(w)) })
+    return out
+  })()
   const rGrit: N = resolved(6.5)
   const grit: N = Fn(() => {
     const out = float(0).toVar()
@@ -559,7 +566,8 @@ export class BenthicReef implements System {
       const h = p.y - c.y
       if (c.slot >= c.mesh.count || h < -1 || h > REEF_KIND_HEIGHT[c.kind] * c.scale + 1) continue
       const dx = p.x - nearestImage(c.x, p.x, size), dz = p.z - nearestImage(c.z, p.z, size)
-      if (Math.hypot(dx, dz) > 8 + 5 * c.girth) continue
+      const reach = 8 + 5 * c.girth
+      if (dx * dx + dz * dz > reach * reach) continue
       const tube = c.kind === REEF_KIND.tubeCoral
       const part = tube ? SceneryCatalog.tubeCoral.parts.stems : SceneryCatalog.staghornCoral.parts.branches
       let force = tube ? undefined : vehicleContact(body, part, c.scale, dx, dz, 3 * c.girth, v.x, v.z, dt)

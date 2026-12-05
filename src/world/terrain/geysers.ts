@@ -63,6 +63,10 @@ let geyserCacheClock = Number.NaN
 let geyserCacheInterval = Number.NaN
 let geyserCacheStrength = Number.NaN
 let geyserCacheResult: MagmaGeyserState | null = null
+const geyserCacheObj: MagmaGeyserState = {
+  x: 0, y: 0, z: 0, radius: 0, height: 0, lakeRadius: 0, lakeSurface: 0, lakeFloor: 0,
+  intensity: 0, telegraph: 0, elapsed: 0, duration: 0,
+}
 
 /**
  * Deterministic sample of the caldera's magma geyser at `clockSec` seconds on the room clock.
@@ -129,20 +133,19 @@ export function sampleMagmaGeyser(
 
   geyserCacheData = data; geyserCacheClock = clockSec
   geyserCacheInterval = intervalSec; geyserCacheStrength = strength
-  geyserCacheResult = {
-    x: lake.x + dx * offset,
-    y: lake.surface,
-    z: lake.z + dz * offset,
-    radius,
-    height,
-    lakeRadius: lake.radius,
-    lakeSurface: lake.surface,
-    lakeFloor: lake.floor,
-    intensity,
-    telegraph,
-    elapsed,
-    duration,
-  }
+  geyserCacheObj.x = lake.x + dx * offset
+  geyserCacheObj.y = lake.surface
+  geyserCacheObj.z = lake.z + dz * offset
+  geyserCacheObj.radius = radius
+  geyserCacheObj.height = height
+  geyserCacheObj.lakeRadius = lake.radius
+  geyserCacheObj.lakeSurface = lake.surface
+  geyserCacheObj.lakeFloor = lake.floor
+  geyserCacheObj.intensity = intensity
+  geyserCacheObj.telegraph = telegraph
+  geyserCacheObj.elapsed = elapsed
+  geyserCacheObj.duration = duration
+  geyserCacheResult = geyserCacheObj
   return geyserCacheResult
 }
 
@@ -163,6 +166,9 @@ export function magmaGeyserForce(
   const geyser = sampleMagmaGeyser(data, clockSec, intervalSec, strength)
   if (!geyser || geyser.intensity <= 0.001) return false
 
+  const ceiling = geyser.lakeSurface + Math.max(14, geyser.height * 0.65)
+  if (y < geyser.lakeFloor - 4 || y > ceiling) return false
+
   const wx = nearestImage(x, geyser.x, data.size)
   const wz = nearestImage(z, geyser.z, data.size)
   const dx = wx - geyser.x
@@ -173,9 +179,6 @@ export function magmaGeyserForce(
   const wLx = nearestImage(x, lake.x, data.size)
   const wLz = nearestImage(z, lake.z, data.size)
   const distFromLakeCenter = Math.hypot(wLx - lake.x, wLz - lake.z)
-
-  const ceiling = geyser.lakeSurface + Math.max(14, geyser.height * 0.65)
-  if (y < geyser.lakeFloor - 4 || y > ceiling) return false
 
   // Submerged anywhere in the central caldera magma pool OR rising inside the hot updraft column.
   const submergedInCaldera = distFromLakeCenter <= geyser.lakeRadius * 0.92 && y <= geyser.lakeSurface + 1.5
