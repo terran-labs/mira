@@ -391,6 +391,8 @@ export class AbyssalField {
     const invCell = this.invCell
     const i0 = Math.floor((eye.x - FAUNA_REACH + half) * invCell), i1 = Math.floor((eye.x + FAUNA_REACH + half) * invCell)
     const j0 = Math.floor((eye.z - FAUNA_REACH + half) * invCell), j1 = Math.floor((eye.z + FAUNA_REACH + half) * invCell)
+    const t011 = t * 0.11, t047 = t * 0.047, t093 = t * 0.093, t052 = t * 0.052, t09 = t * 0.09, t13 = t * 0.13
+    const hasStim = nStim > 0
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const ci = mod(i, perSide), cj = mod(j, perSide), c = this.cellAt(ci, cj)
       // The image of this cell the eye is in: whole tiles away from its canonical place.
@@ -399,18 +401,24 @@ export class AbyssalField {
       for (let ji = 0; ji < jellies.length; ji++) {
         const it = jellies[ji]
         if (it.rank >= share || this.jellyCount >= JELLY_CAPACITY) continue
-        const jdx = it.x + sx - eye.x, jdy = it.y - eye.y, jdz = it.z + sz - eye.z
         const jReach = FAUNA_REACH + 5.0 + it.sway
+        const jdy = it.y - eye.y
+        if (Math.abs(jdy) >= jReach) { it.flare = 0; continue }
+        const jdx = it.x + sx - eye.x, jdz = it.z + sz - eye.z
         if (jdx * jdx + jdy * jdy + jdz * jdz >= jReach * jReach) { it.flare = 0; continue }
         const p = it.phase * 40
-        const x = it.x + sx + Math.sin(t * 0.11 + p) * 2 + Math.sin(t * 0.047 + p * 1.7) * 1.5
-        const z = it.z + sz + Math.cos(t * 0.093 + p * 1.3) * 2 + Math.sin(t * 0.052 + p * 0.6) * 1.5
-        const y = it.y + Math.sin(t * 0.09 + p * 2.1) * it.sway
+        const x = it.x + sx + Math.sin(t011 + p) * 2 + Math.sin(t047 + p * 1.7) * 1.5
+        const z = it.z + sz + Math.cos(t093 + p * 1.3) * 2 + Math.sin(t052 + p * 0.6) * 1.5
+        const y = it.y + Math.sin(t09 + p * 2.1) * it.sway
         const fade = this.fade(x, y, z, eye)
         if (!(fade > 0)) { it.flare = 0; continue }
-        const at = this.react(it, x, y, z, it.scale * JELLY_BODY.radius, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown, it.scale * JELLY_BODY.drop)
+        let ax = x, ay = y, az = z
+        if (hasStim || it.flare !== 0 || it.ox !== 0 || it.oy !== 0 || it.oz !== 0) {
+          const at = this.react(it, x, y, z, it.scale * JELLY_BODY.radius, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown, it.scale * JELLY_BODY.drop)
+          ax = at.x; ay = at.y; az = at.z
+        }
         const o = this.jellyCount++ * 4, h = HUES[it.hue]
-        this.jellyAt[o] = at.x; this.jellyAt[o + 1] = at.y; this.jellyAt[o + 2] = at.z; this.jellyAt[o + 3] = it.scale
+        this.jellyAt[o] = ax; this.jellyAt[o + 1] = ay; this.jellyAt[o + 2] = az; this.jellyAt[o + 3] = it.scale
         this.jellyPose[o] = 0; this.jellyPose[o + 1] = 0; this.jellyPose[o + 2] = it.phase; this.jellyPose[o + 3] = it.flare
         this.jellyTint[o] = h[0]; this.jellyTint[o + 1] = h[1]; this.jellyTint[o + 2] = h[2]; this.jellyTint[o + 3] = fade
       }
@@ -426,7 +434,7 @@ export class AbyssalField {
         const cosTh = Math.cos(th), sinTh = Math.sin(th)
         const ex = cosTh * it.a, ez = sinTh * it.b, tx = -sinTh * it.a * it.rate, tz = cosTh * it.b * it.rate
         const x = it.cx + sx + ex * ct - ez * st, z = it.cz + sz + ex * st + ez * ct
-        const y = it.y + Math.sin(t * 0.13 + it.phase * 40) * it.heave
+        const y = it.y + Math.sin(t13 + it.phase * 40) * it.heave
         const fade = this.fade(x, y, z, eye)
         if (!(fade > 0)) { it.flare = 0; continue }
         // Forward is the model's -z: heading turns it to the direction of travel.
@@ -438,12 +446,16 @@ export class AbyssalField {
           rx = -vz * invV
           rz = vx * invV
         }
-        const at = this.react(it, x, y, z, it.scale, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown)
+        let ax = x, ay = y, az = z
+        if (hasStim || it.flare !== 0 || it.ox !== 0 || it.oy !== 0 || it.oz !== 0) {
+          const at = this.react(it, x, y, z, it.scale, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown)
+          ax = at.x; ay = at.y; az = at.z
+        }
         // Lean into the circuit's turn, and away from whatever it is drifting round.
         const inward = (it.cx + sx - x) * rx + (it.cz + sz - z) * rz, aside = it.ox * rx + it.oz * rz
         const bank = -Math.sign(inward) * 0.2 - Math.max(-0.6, Math.min(0.6, aside * 0.14))
         const o = this.mantaCount++ * 4, h = HUES[it.hue]
-        this.mantaAt[o] = at.x; this.mantaAt[o + 1] = at.y; this.mantaAt[o + 2] = at.z; this.mantaAt[o + 3] = it.scale
+        this.mantaAt[o] = ax; this.mantaAt[o + 1] = ay; this.mantaAt[o + 2] = az; this.mantaAt[o + 3] = it.scale
         this.mantaPose[o] = heading; this.mantaPose[o + 1] = bank; this.mantaPose[o + 2] = it.phase; this.mantaPose[o + 3] = it.flare
         this.mantaTint[o] = h[0]; this.mantaTint[o + 1] = h[1]; this.mantaTint[o + 2] = h[2]; this.mantaTint[o + 3] = fade
       }

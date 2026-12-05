@@ -123,6 +123,8 @@ export class WaterEffects implements System {
     lavaHits.length=0
     let lavaHitCount=0
     let playerWaterSurface:number|undefined
+    const cachedSurf=this.vehicleWaterSurf
+    cachedSurf.clear()
     if(sprayOrRipples){
       const vehicles=this.vehicleScratch
       vehicles.clear()
@@ -137,9 +139,11 @@ export class WaterEffects implements System {
         const d2Cam=dxCam*dxCam+dzCam*dzCam
         if(d2Cam>22500)continue
         const kind=terrain.liquidKindAt?.(x,z)
-        if(!kind){if(v===this.player)playerWaterSurface=-Infinity;continue}
+        if(!kind){cachedSurf.set(v.object,-Infinity);if(v===this.player)playerWaterSurface=-Infinity;continue}
         const surface=terrain.liquidHeightAt?.(x,z)??-Infinity
-        if(v===this.player)playerWaterSurface=kind==='water'?surface:-Infinity
+        const waterSurf=kind==='water'?surface:-Infinity
+        cachedSurf.set(v.object,waterSurf)
+        if(v===this.player)playerWaterSurface=waterSurf
         if(!Number.isFinite(surface))continue
         if(kind==='lava'){
           const minSubmerge=v.kind==='hovercraft'&&!v.zorbed?0:-0.35
@@ -399,12 +403,14 @@ export class WaterEffects implements System {
    * effects, and the underwater bubbles, which are always below it.
    */
   private readonly across=new AcrossSurface()
+  private readonly vehicleWaterSurf=new Map<THREE.Object3D,number>()
   private readonly waterAt=(x:number,z:number)=>this.terrain.liquidKindAt?.(x,z)==='water'?this.terrain.liquidHeightAt?.(x,z)??-Infinity:-Infinity
   private readonly placeAbove=(child:THREE.Object3D)=>{if((child as THREE.Mesh).isMesh)this.across.place(child,1,0)}
   private readonly placeBelow=(child:THREE.Object3D)=>{if((child as THREE.Mesh).isMesh)this.across.place(child,-1,0)}
   private sortVehicleAcross(obj:THREE.Object3D){
     const p=obj.position
-    const vSurf=this.waterAt(p.x,p.z)
+    const cached=this.vehicleWaterSurf.get(obj)
+    const vSurf=cached!==undefined?cached:this.waterAt(p.x,p.z)
     // When the vehicle sits well clear of the water surface (> 5 m above or below), or wholly on
     // dry land (no water within 4 m of its centre), every transparent part shares the same side;
     // skip updateWorldMatrix and per-mesh wave queries.
@@ -428,7 +434,7 @@ export class WaterEffects implements System {
     // Vehicles near enough to see; one further off keeps its last order until it comes back.
     if(this.near(this.player.object))this.sortVehicleAcross(this.player.object)
     for(const v of knownVehicles??(net?net.audibleVehicles():this.bots.vehicles))if(v!==this.player&&this.near(v.object))this.sortVehicleAcross(v.object)
-    for(const o of game.scene.children)if(o.userData.zorbShield&&this.near(o))across.visit(o)
+    for(const o of game.scene.children)if(o.visible&&o.userData.zorbShield&&this.near(o))across.visit(o)
     for(const [o,mode] of trackedAcrossWater()){
       if(!o.parent||!o.visible)continue
       if(mode==='above'){if((o as THREE.Mesh).isMesh&&o.children.length===0)across.place(o,1,0);else o.traverseVisible(this.placeAbove)}
