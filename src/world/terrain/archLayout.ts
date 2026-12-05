@@ -81,16 +81,18 @@ function archSlipstreamSample(
   const sClamped = Math.min(2, strength)
   let peak = 0
   for (const a of data.arches) {
+    const relY = y - a.y
+    if (relY < -1.0 || relY > a.archHeight * 0.94) continue
     const dx = wrapDelta(a.x, x, data.size)
     const dz = wrapDelta(a.z, z, data.size)
     const sinY = Math.sin(a.yaw)
     const cosY = Math.cos(a.yaw)
     const along = dx * sinY + dz * cosY
-    const across = dx * cosY - dz * sinY
-    const relY = y - a.y
     const maxAlong = Math.max(12, a.pierRadius * 2.4 + 6)
+    if (Math.abs(along) >= maxAlong) continue
+    const across = dx * cosY - dz * sinY
     const maxAcross = a.halfSpan * 0.85
-    if (Math.abs(along) >= maxAlong || Math.abs(across) >= maxAcross || relY < -1.0 || relY > a.archHeight * 0.94) continue
+    if (Math.abs(across) >= maxAcross) continue
 
     const vAlong = (Number.isFinite(vx) ? vx : 0) * sinY + (Number.isFinite(vz) ? vz : 0) * cosY
     const speedAlong = Math.abs(vAlong)

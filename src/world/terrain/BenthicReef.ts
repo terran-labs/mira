@@ -681,14 +681,20 @@ export class BenthicReef implements System {
         const part = tube ? SceneryCatalog.tubeCoral.parts.stems : SceneryCatalog.staghornCoral.parts.branches
         let force = tube ? undefined : vehicleContact(body, part, c.scale, dx, dz, 3 * c.girth, v.x, v.z, dt)
         if (tube) {
-          for (const stem of this.shapeFor(c.kind).brushStems ?? []) {
-            if (h > stem.top[1] * c.scale + 1) continue
-            const t = Math.max(0, Math.min(1, (h / c.scale - stem.base[1]) / (stem.top[1] - stem.base[1])))
-            const x = (stem.base[0] + (stem.top[0] - stem.base[0]) * t) * c.girth
-            const z = (stem.base[2] + (stem.top[2] - stem.base[2]) * t) * c.girth
-            force = vehicleContact(body, part, c.scale, dx - x * Math.cos(c.yaw) - z * Math.sin(c.yaw),
-              dz + x * Math.sin(c.yaw) - z * Math.cos(c.yaw), stem.radius * c.girth, v.x, v.z, dt)
-            if (force) break
+          const stems = this.shapeFor(c.kind).brushStems
+          if (stems && stems.length > 0) {
+            const cosY = Math.cos(c.yaw), sinY = Math.sin(c.yaw)
+            const invScale = 1 / c.scale
+            for (let si = 0; si < stems.length; si++) {
+              const stem = stems[si]
+              if (h > stem.top[1] * c.scale + 1) continue
+              const t = Math.max(0, Math.min(1, (h * invScale - stem.base[1]) / (stem.top[1] - stem.base[1])))
+              const x = (stem.base[0] + (stem.top[0] - stem.base[0]) * t) * c.girth
+              const z = (stem.base[2] + (stem.top[2] - stem.base[2]) * t) * c.girth
+              force = vehicleContact(body, part, c.scale, dx - x * cosY - z * sinY,
+                dz + x * sinY - z * cosY, stem.radius * c.girth, v.x, v.z, dt)
+              if (force) break
+            }
           }
         }
         if (!force) continue
@@ -702,7 +708,7 @@ export class BenthicReef implements System {
     for (const [c, lean] of this.bending) {
       const moving = recover(lean, dt, 16, 4, 0.18)
       const o = this.pose
-      o.position.set(c.x, c.y - Math.hypot(lean.x, lean.z) * c.scale * 0.12, c.z)
+      o.position.set(c.x, c.y - Math.sqrt(lean.x * lean.x + lean.z * lean.z) * c.scale * 0.12, c.z)
       o.rotation.set(0, c.yaw, 0)
       o.quaternion.premultiply(this.tilt.setFromEuler(this.angles.set(lean.z, 0, -lean.x)))
       o.scale.set(c.girth, c.scale, c.girth)

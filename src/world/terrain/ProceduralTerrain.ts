@@ -149,7 +149,10 @@ export class ProceduralTerrain implements Terrain {
   private readonly grottos: Grottos
   private readonly cover: GroundCover
   private staticObstacleCache: TerrainStaticObstacle[] = []
-  private staticObstacleKey = ''
+  private staticObstacleVer = -1
+  private staticObstacleArches = false
+  private staticObstacleCaves = false
+  private staticObstacleArchs = false
 
   constructor(private readonly game: Game, private seed: number) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
@@ -988,8 +991,12 @@ export class ProceduralTerrain implements Terrain {
     const archesOn = Boolean(worldArches.value)
     const cavesOn = Boolean(worldSpringCaves.value)
     const archsOn = Boolean(worldArchitecture.value)
-    const key = `${this.version}:${archesOn ? 1 : 0}:${cavesOn ? 1 : 0}:${archsOn ? 1 : 0}`
-    if (key === this.staticObstacleKey) return this.staticObstacleCache
+    if (
+      this.version === this.staticObstacleVer
+      && archesOn === this.staticObstacleArches
+      && cavesOn === this.staticObstacleCaves
+      && archsOn === this.staticObstacleArchs
+    ) return this.staticObstacleCache
     const obs: TerrainStaticObstacle[] = []
     const m = this.data.monument
     if (m) obs.push({ x: m.x, z: m.z, radius: m.radius + 2.5, topY: m.y + 45 })
@@ -1031,7 +1038,10 @@ export class ProceduralTerrain implements Terrain {
       }
     }
     this.staticObstacleCache = obs
-    this.staticObstacleKey = key
+    this.staticObstacleVer = this.version
+    this.staticObstacleArches = archesOn
+    this.staticObstacleCaves = cavesOn
+    this.staticObstacleArchs = archsOn
     return obs
   }
 
