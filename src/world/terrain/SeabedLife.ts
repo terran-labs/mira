@@ -1608,6 +1608,7 @@ export class SeabedLife implements System {
   private anchorZ = Infinity
 
   interact(body: RAPIER.RigidBody, dt: number): void {
+    if (this.holdfasts.size === 0) return
     const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
     for (const plant of this.holdfasts.keys()) {
       if (p.y < plant.y || p.y > plant.y + plant.height + 1) continue

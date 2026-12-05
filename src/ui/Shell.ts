@@ -373,6 +373,16 @@ export class Shell implements System {
   }
   private lastGalaxyLabelKey = ''
   private readonly chipPulseCache = new Map<string, string>()
+  private lastDiagnostics: boolean | null = null
+  private lastWorldName = ''
+  private lastPlanetLabel = ''
+  private lastWorldTitle = ''
+  private readonly focusHudState: {
+    speed: number; speedScale: number; heightScale: number; altitude: number
+    thrust?: number; thrustHeld?: boolean; heading: number; world: string; hour: number
+  } = {
+    speed: 0, speedScale: 1, heightScale: 1, altitude: 0, thrust: undefined, thrustHeld: undefined, heading: 0, world: '', hour: 0,
+  }
 
   constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null) {
     game.onCoveredClimb = (level, job) => this.showCoveredClimb(level, job)
@@ -3701,28 +3711,47 @@ export class Shell implements System {
     }
     // A captured cursor alone is insufficient while a menu or another flow suspends input.
     this.syncPanels()
-    this.performancePanel.setContext(this.started && !this.menuVisible && !this.game.input.suspended, this.element.classList.contains('is-focus'))
-    this.raceHud.update(this.started && !this.menuVisible && !this.game.input.suspended, this.element.classList.contains('is-focus'), this.self, this.ground?.size)
-    this.element.classList.toggle('show-diagnostics', diagnostics.value)
-    this.switches.get('diagnostics')!(diagnostics.value)
+    const focus = this.element.classList.contains('is-focus')
+    const activePlay = this.started && !this.menuVisible && !this.game.input.suspended
+    this.performancePanel.setContext(activePlay, focus)
+    this.raceHud.update(activePlay, focus, this.self, this.ground?.size)
+    const diag = diagnostics.value
+    if (diag !== this.lastDiagnostics) {
+      this.lastDiagnostics = diag
+      this.element.classList.toggle('show-diagnostics', diag)
+      this.switches.get('diagnostics')!(diag)
+    }
     this.updateGear()
-    this.gearSelector.update(this.element.classList.contains('is-focus'))
+    this.gearSelector.update(focus)
     this.accessories.update(this.drivenVehicle)
     this.updateContextHelp(dt)
     this.touch.setFlipReady(Boolean(this.drivenVehicle?.canFlip))
     if (this.inspector.open) this.updateGI()
     if (this.started && !this.menuVisible) {
-      const focus = this.element.classList.contains('is-focus')
       if (!focus && this.inspector.open) this.inspector.update()
-      const world = `${currentWorldName()} · ${currentPlanet().label}`
-      this.focusHud.update(true, { speed: this.telemetry.speed, speedScale: speedFullScale(this.activeVehicleKind), heightScale: heightFullScale(this.activeVehicleKind), altitude: this.telemetry.seaAltitude, thrust: this.telemetry.thrust, thrustHeld: this.telemetry.thrustHeld, heading: this.compassHeading(), world, hour: currentHour() })
+      const wn = currentWorldName(), pl = currentPlanet().label
+      if (wn !== this.lastWorldName || pl !== this.lastPlanetLabel) {
+        this.lastWorldName = wn; this.lastPlanetLabel = pl; this.lastWorldTitle = `${wn} · ${pl}`
+      }
+      const st = this.focusHudState
+      st.speed = this.telemetry.speed
+      st.speedScale = speedFullScale(this.activeVehicleKind)
+      st.heightScale = heightFullScale(this.activeVehicleKind)
+      st.altitude = this.telemetry.seaAltitude
+      st.thrust = this.telemetry.thrust
+      st.thrustHeld = this.telemetry.thrustHeld
+      st.heading = this.compassHeading()
+      st.world = this.lastWorldTitle
+      st.hour = currentHour()
+      this.focusHud.update(true, st)
       if (this.element.dataset.glass !== '1') this.element.dataset.glass = '1'
     }
     // The stylesheet drops frost at the lowest graphics level.
     // Frost goes at the lowest graphics level, and when the quality ladder is shedding post effects.
+    const boot = document.documentElement.dataset.boot
     this.driveGlassFrame?.(this.playing, !this.transitioning && !this.qualityVeil && !this.userPaused &&
       !this.game.holdDraws && !this.game.quality.isLoading && !document.hidden &&
-      !document.documentElement.matches('[data-boot=loading], [data-boot=ready]'))
+      boot !== 'loading' && boot !== 'ready')
     const gfx = qualityLevel() >= 2 ? '0' : String(levelNumber(graphicsLevel.value))
     const frost = qualityBudget().uiFrost && qualityLevel() < 2 ? 'on' : 'off'
     if (this.element.dataset.uiFrost !== frost) this.element.dataset.uiFrost = frost

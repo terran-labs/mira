@@ -548,6 +548,7 @@ export class BenthicReef implements System {
   }
 
   interact(body: RAPIER.RigidBody, dt: number): void {
+    if (!this.clusters && this.bending.size === 0) return
     const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
     for (const c of this.clusters?.candidates(p.x, p.z) ?? []) {
       const h = p.y - c.y

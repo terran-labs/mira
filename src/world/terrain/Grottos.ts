@@ -505,6 +505,7 @@ export class Grottos implements System {
   interact(body: RAPIER.RigidBody, dt: number): void {
     const part = SceneryCatalog.mushroom.parts.stem
     if (part.tier !== 'springy') return
+    if (!this.contacts && this.lean.size === 0) return
     const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
     for (const { plant: pl } of this.contacts?.candidates(p.x, p.z) ?? []) {
       const stand = this.slots.get(pl)?.stand

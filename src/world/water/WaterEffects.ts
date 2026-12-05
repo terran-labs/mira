@@ -212,10 +212,12 @@ export class WaterEffects implements System {
     syncWaterHalves(game.camera.position.y)
     this.fauna.update(dt,this.faunaStimuli())
     let splitView=false
+    let camWaterSurface=-Infinity
     {
       const c=game.camera.position,kind=waterUnderwater.value?terrain.liquidKindAt?.(c.x,c.z)??null:null
       // The surface at the lens and its slope, from the one surface physics floats on.
       const surface=kind?terrain.liquidHeightAt?.(c.x,c.z)??-Infinity:-Infinity
+      if(kind==='water')camWaterSurface=surface
       const slope=liquidSurfaceSlope(terrain,c.x,c.z,surface,kind)
       this.waterline.update(game.camera,surface,kind,this.underwater.tintColour,dt,lensWash(this.lens),slope.sx,slope.sz)
       // At a surface the view is split per pixel (drawnSurface.ts): the motes hang below the line
@@ -225,11 +227,11 @@ export class WaterEffects implements System {
       if(cover==='split'||cover==='under')this.motes.update(kind,1,this.underwater.tintColour,surface)
       else this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
     }
-    this.trailBubbles(dt,splitView)
-    this.thrusterBubbles(dt,splitView)
+    this.trailBubbles(dt,splitView,camWaterSurface)
+    this.thrusterBubbles(dt,splitView,camWaterSurface)
     this.sinkInLava()
     this.bubbles.update(dt,waterUnderwater.value,splitView)
-    this.sortAcrossSurface()
+    this.sortAcrossSurface(waterUnderwater.value?camWaterSurface:undefined)
   }
   prepareCoveredDraw(){this.underwater.update(0,0);syncWaterHalves()}
   prepareWorldDraw(){syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
@@ -241,24 +243,26 @@ export class WaterEffects implements System {
    * where its headlights point. Beams are lit from dusk to dawn, as the real lamps are, and
    * a Zorb's ball has none.
    */
+  private addFaunaStimulus(v:Vehicle,size:number,camX:number,camY:number,camZ:number,night:number):void {
+    const out=this.stirring
+    if(out.length>=FAUNA_STIRRERS||!this.game.world.getRigidBody(v.body.handle))return
+    const p=v.body.translation(),x=nearestImage(p.x,camX,size),z=nearestImage(p.z,camZ,size)
+    const dx=x-camX,dz=z-camZ
+    if(dx*dx+dz*dz>FAUNA_STIR_REACH*FAUNA_STIR_REACH)return
+    const s=this.stirrers[out.length],l=v.body.linvel(),r=v.body.rotation()
+    s.x=x;s.y=p.y;s.z=z;s.vx=l.x;s.vy=l.y;s.vz=l.z
+    // The body's forward, -z, turned by its rotation.
+    s.fx=-2*(r.x*r.z+r.w*r.y);s.fy=-2*(r.y*r.z-r.w*r.x);s.fz=-(1-2*(r.x*r.x+r.y*r.y))
+    s.beam=v.zorbed?0:night
+    s.radius=v.zorbed?Math.max(1.8,v.zorb.radius*1.15):v.kind==='jet'?2.9:2.2
+    out.push(s)
+  }
   private faunaStimuli():readonly FaunaStimulus[]{
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size,camera=game.camera.position,out=this.stirring
     out.length=0
     const night=THREE.MathUtils.clamp((.6-liquidDaylight.value)/.4,0,1)
-    const add=(v:Vehicle)=>{
-      if(out.length>=FAUNA_STIRRERS||!game.world.getRigidBody(v.body.handle))return
-      const p=v.body.translation(),x=nearestImage(p.x,camera.x,size),z=nearestImage(p.z,camera.z,size)
-      if(Math.hypot(x-camera.x,z-camera.z)>FAUNA_STIR_REACH)return
-      const s=this.stirrers[out.length],l=v.body.linvel(),r=v.body.rotation()
-      s.x=x;s.y=p.y;s.z=z;s.vx=l.x;s.vy=l.y;s.vz=l.z
-      // The body's forward, -z, turned by its rotation.
-      s.fx=-2*(r.x*r.z+r.w*r.y);s.fy=-2*(r.y*r.z-r.w*r.x);s.fz=-(1-2*(r.x*r.x+r.y*r.y))
-      s.beam=v.zorbed?0:night
-      s.radius=v.zorbed?Math.max(1.8,v.zorb.radius*1.15):v.kind==='jet'?2.9:2.2
-      out.push(s)
-    }
-    add(this.player)
-    for(const v of net?net.audibleVehicles():this.bots.vehicles)if(v!==this.player)add(v)
+    this.addFaunaStimulus(this.player,size,camera.x,camera.y,camera.z,night)
+    for(const v of net?net.audibleVehicles():this.bots.vehicles)if(v!==this.player)this.addFaunaStimulus(v,size,camera.x,camera.y,camera.z,night)
     return out
   }
   /** Fractional drops owed to each vehicle's tyres, and the time since each last frothed. */
@@ -347,8 +351,10 @@ export class WaterEffects implements System {
    */
   private readonly across=new AcrossSurface()
   private readonly waterAt=(x:number,z:number)=>this.terrain.liquidKindAt?.(x,z)==='water'?this.terrain.liquidHeightAt?.(x,z)??-Infinity:-Infinity
-  private sortAcrossSurface(){
-    const {game,across}=this,c=game.camera.position,camSurface=this.waterAt(c.x,c.z)
+  private readonly placeAbove=(child:THREE.Object3D)=>{if((child as THREE.Mesh).isMesh)this.across.place(child,1,0)}
+  private readonly placeBelow=(child:THREE.Object3D)=>{if((child as THREE.Mesh).isMesh)this.across.place(child,-1,0)}
+  private sortAcrossSurface(knownCamSurface?:number){
+    const {game,across}=this,c=game.camera.position,camSurface=knownCamSurface!==undefined?knownCamSurface:this.waterAt(c.x,c.z)
     across.begin(c.y<camSurface,this.waterAt,camSurface)
     // Vehicles near enough to see; one further off keeps its last order until it comes back.
     if(this.near(this.player.object)){this.player.object.updateWorldMatrix(false,true);across.tree(this.player.object)}
@@ -356,8 +362,8 @@ export class WaterEffects implements System {
     for(const o of game.scene.children)if(o.userData.zorbShield&&this.near(o))across.visit(o)
     for(const [o,mode] of trackedAcrossWater()){
       if(!o.parent)continue
-      if(mode==='above')o.traverse(child=>{if((child as THREE.Mesh).isMesh)across.place(child,1,0)})
-      else if(mode==='below')o.traverse(child=>{if((child as THREE.Mesh).isMesh)across.place(child,-1,0)})
+      if(mode==='above')o.traverse(this.placeAbove)
+      else if(mode==='below')o.traverse(this.placeBelow)
       else if(mode==='origin'){if(this.near(o)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
       else if(this.near(o)){o.updateWorldMatrix(true,true);across.tree(o)}
     }
@@ -369,7 +375,8 @@ export class WaterEffects implements System {
     const c=this.game.camera.position,size=this.terrain.wrapSize??this.terrain.size
     let x=o.position.x,z=o.position.z
     if(o.parent&&o.parent!==this.game.scene){o.updateWorldMatrix(true,false);x=o.matrixWorld.elements[12];z=o.matrixWorld.elements[14]}
-    return Math.hypot(nearestImage(x,c.x,size)-c.x,nearestImage(z,c.z,size)-c.z)<SORT_REACH
+    const dx=nearestImage(x,c.x,size)-c.x,dz=nearestImage(z,c.z,size)-c.z
+    return dx*dx+dz*dz<SORT_REACH*SORT_REACH
   }
   /** Water-owned lens rule, applied after the chase camera has placed the lens. */
   readonly lens=newLensState()
@@ -427,10 +434,10 @@ export class WaterEffects implements System {
     setLavaContacts(out)
   }
   /** A moving submerged player vehicle trails bubbles. */
-  private trailBubbles(dt:number,split=false){
+  private trailBubbles(dt:number,split=false,camSurface?:number){
     if(!waterUnderwater.value)return
-    const eye=this.game.camera.position,camSurface=this.waterAt(eye.x,eye.z)
-    if(!split&&!(eye.y<camSurface))return
+    const eye=this.game.camera.position,surface=camSurface!==undefined?camSurface:this.waterAt(eye.x,eye.z)
+    if(!split&&!(eye.y<surface))return
     const {terrain}=this,body=this.player.body
     if(!this.game.world.getRigidBody(body.handle))return
     const p=body.translation()
@@ -439,10 +446,10 @@ export class WaterEffects implements System {
     this.bubbles.trail(p.x-v.x*.08,p.y,p.z-v.z*.08,Math.hypot(v.x,v.y,v.z),dt)
   }
   /** Every submerged thruster near enough to matter sheds bubbles along its jet (issue 81). */
-  private thrusterBubbles(dt:number,split=false){
+  private thrusterBubbles(dt:number,split=false,camSurface?:number){
     if(!waterUnderwater.value||!submergedThrusters.size)return
-    const eye=this.game.camera.position,camSurface=this.waterAt(eye.x,eye.z)
-    if(!split&&!(eye.y<camSurface))return
+    const eye=this.game.camera.position,surface=camSurface!==undefined?camSurface:this.waterAt(eye.x,eye.z)
+    if(!split&&!(eye.y<surface))return
     for(const source of submergedThrusters)source.forEachOutlet((x,y,z,dx,dy,dz,reach,power)=>{
       // The field keeps bubbles within 12 m of the eye only.
       if((x-eye.x)**2+(y-eye.y)**2+(z-eye.z)**2<196)this.bubbles.jet(x,y,z,dx,dy,dz,reach,power,dt)
