@@ -752,10 +752,19 @@ try {
         return Math.abs(hOut - hIn) < 2.5 && Math.abs(hNext - hPrev) < 2.5
       }
       const offsets = [-0.15, 0, 0.15, 0.30]
+      let bestAng = null, bestSlope = Infinity
       for (let k = 0; k < 64; k++) {
         const ang = (k * Math.PI * 2) / 64
-        if (offsets.every((d) => isDry(ang + d, r) && isDry(ang + d, r - 6) && isDry(ang + d, r + 6) && isFlat(ang + d))) return ang
+        if (offsets.every((d) => isDry(ang + d, r) && isDry(ang + d, r - 6) && isDry(ang + d, r + 6) && isFlat(ang + d))) {
+          const slope = Math.max(...offsets.map((d) => {
+            const hIn = terrain.heightAt(zone.x + Math.cos(ang + d) * (r - 5), zone.z + Math.sin(ang + d) * (r - 5))
+            const hOut = terrain.heightAt(zone.x + Math.cos(ang + d) * (r + 5), zone.z + Math.sin(ang + d) * (r + 5))
+            return Math.abs(hOut - hIn)
+          }))
+          if (slope < bestSlope) { bestSlope = slope; bestAng = ang }
+        }
       }
+      if (bestAng !== null) return bestAng
       for (let k = 0; k < 64; k++) {
         const ang = (k * Math.PI * 2) / 64
         if (isDry(ang, r) && isDry(ang + 0.15, r)) return ang
@@ -775,6 +784,8 @@ try {
     check('match display: A holds, scores in seconds, target 60', held?.mode === 'koth' && held.holderName === 'Alice' && !held.holderIsYou && held.target === 60 && held.scores.find((x) => x.name === 'Alice')?.score >= 2 && held.scores.some((x) => x.you), held)
     await b.screenshot({ path: '/tmp/syn3h-koth-far.png' })
 
+    // Re-seat A right before B joins so A has not drifted off a sloped crater rim during the solo scoring wait.
+    await park(a, baseAngle)
     await park(b, baseAngle + 0.15)
     // Both pages must have seen the contest before the baseline is taken. The room sends any
     // point it scored before the hill became contested ahead of the 'contest' update, so a page
