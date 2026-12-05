@@ -23,21 +23,52 @@ export const CLOUD_STEPS = 24
 /** Depth-aware bilateral upsample of the sub-resolution cloud volume (premultiplied rgba). */
 export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility: N = float(1)): N {
   return Fn(() => {
-    const p = uv(), size = vec2(volume.size())
-    const pixel = p.mul(size).sub(0.5), cell = floor(pixel), fraction = fract(pixel)
-    const distance = getViewPosition(p, depth.sample(p).r, projInv).length().max(1)
-    const sum = vec4(0).toVar(), weights = float(0).toVar()
-    for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) {
-      const tap = cell.add(vec2(x, y)).add(0.5).div(size)
-      const tapDistance = getViewPosition(tap, depth.sample(tap).r, projInv).length()
-      const compatible = float(1).sub(smoothstep(0.05, 0.2, abs(tapDistance.sub(distance)).div(distance)))
-      const weight = (x ? fraction.x : float(1).sub(fraction.x))
-        .mul(y ? fraction.y : float(1).sub(fraction.y)).mul(compatible)
-      sum.addAssign(volume.sample(tap).mul(weight)); weights.addAssign(weight)
-    }
-    // The volume is premultiplied: fade its colour and opacity together so submersion
-    // cannot leave a bright cloud painted over the water fog.
-    return sum.div(weights.max(1e-5)).mul(visibility)
+    const p = uv()
+    // Hardware bilinear sample of the premultiplied non-negative cloud target: because bilinear
+    // weights are strictly positive on the exact same 2x2 texels, a near-zero sample guarantees
+    // all contributing texels are empty (~75-85% of screen: all foreground terrain/vehicles and
+    // clear sky), skipping 5 depth reads, 5 getViewPosition mat4 multiplies, and 4 volume reads.
+    const quick = volume.sample(p).level(float(0))
+    const out = vec4(0).toVar()
+    If(quick.a.greaterThan(0.0005).or(max(quick.r, max(quick.g, quick.b)).greaterThan(0.0005)), () => {
+      const size = vec2(volume.size())
+      const pixel = p.mul(size).sub(0.5), cell = floor(pixel), fraction = fract(pixel)
+      const d0 = depth.sample(p).level(float(0)).r
+      const tap00 = cell.add(vec2(0.5, 0.5)).div(size)
+      const tap10 = cell.add(vec2(1.5, 0.5)).div(size)
+      const tap01 = cell.add(vec2(0.5, 1.5)).div(size)
+      const tap11 = cell.add(vec2(1.5, 1.5)).div(size)
+      const d00 = depth.sample(tap00).level(float(0)).r
+      const d10 = depth.sample(tap10).level(float(0)).r
+      const d01 = depth.sample(tap01).level(float(0)).r
+      const d11 = depth.sample(tap11).level(float(0)).r
+      // Interior cloud pixels entirely over open sky have identical depth across all 5 samples:
+      // all bilateral compatibility weights are 1, so the hardware bilinear sample is exact.
+      const allSky = d0.greaterThanEqual(0.99995).and(min(min(d00, d10), min(d01, d11)).greaterThanEqual(0.99995))
+      If(allSky, () => {
+        out.assign(quick.mul(visibility))
+      }).Else(() => {
+        const distance = getViewPosition(p, d0, projInv).length().max(1)
+        const sum = vec4(0).toVar(), weights = float(0).toVar()
+        const taps: [N, N, number, number][] = [
+          [tap00, d00, 0, 0],
+          [tap10, d10, 1, 0],
+          [tap01, d01, 0, 1],
+          [tap11, d11, 1, 1],
+        ]
+        for (const [tap, td, x, y] of taps) {
+          const tapDistance = getViewPosition(tap, td, projInv).length()
+          const compatible = float(1).sub(smoothstep(0.05, 0.2, abs(tapDistance.sub(distance)).div(distance)))
+          const weight = (x ? fraction.x : float(1).sub(fraction.x))
+            .mul(y ? fraction.y : float(1).sub(fraction.y)).mul(compatible)
+          sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
+        }
+        // The volume is premultiplied: fade its colour and opacity together so submersion
+        // cannot leave a bright cloud painted over the water fog.
+        out.assign(sum.div(weights.max(1e-5)).mul(visibility))
+      })
+    })
+    return out
   })()
 }
 
