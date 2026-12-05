@@ -235,6 +235,7 @@ export class PostChain {
   private generation = 0
   private disposed = false
   private warming = false
+  private covered = false
   private warmPreset: PostGraphPreset | undefined
   private volumetricCloudsActive = false
   private coveredDraws = 0
@@ -353,7 +354,10 @@ export class PostChain {
   private readonly burst = createBurstUniforms()
   private burstClock = 0
 
-  setCovered(covered: boolean): void { if (this.glass) this.glass.covered = covered }
+  setCovered(covered: boolean): void {
+    this.covered = covered
+    if (this.glass) this.glass.covered = covered
+  }
   /** The drawn graph's scene pass sample count (0 under temporal AA), or null before one is built. */
   sceneSamples(): number | null { return this.built?.scenePass?.renderTarget?.samples ?? null }
   /** The scene pass colour this frame's graph drew, or null when the frame did not go through a graph (?frameProbe=1, core/frameProbe.ts). */
@@ -598,8 +602,11 @@ export class PostChain {
     if (built.sunSeenTex) built.sunSeenTex.autoUpdate = sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3)
     if (built.raysTex) built.raysTex.autoUpdate = sunLit && shaftAmount > 0
     // In air the blur is neither redrawn nor read (the composite branches on the same strength).
-    updateFocusPass(built.focusHorizontal, focusAmount)
-    updateFocusPass(built.focusTex, focusAmount)
+    // The active and manually pinned levels prepare through ordinary covered draws.
+    // Only neighbouring presets necessarily pass through renderCovered.
+    const focusPassStrength = this.covered ? 1 : focusAmount
+    updateFocusPass(built.focusHorizontal, focusPassStrength)
+    updateFocusPass(built.focusTex, focusPassStrength)
     this.setVolumetricCloudsActive(built.clouds)
     this.drewGraph = true
     try {
