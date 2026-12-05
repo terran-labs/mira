@@ -230,36 +230,41 @@ export class Underwater {
         airPath.assign(select(exits, distance.sub(toSurface).max(0), float(0)))
         If(emerges, () => { needAir.assign(true) })
       })
-      const result = vec4(seen, output.a).toVar()
+      const airRes = vec4(seen, output.a).toVar()
       If(needAir, () => {
-        result.assign(air)
+        airRes.assign(air)
       })
+      const finalRes = vec4(airRes).toVar()
       If(here.greaterThan(0.001), () => {
         // Beyond the surface, the sky and the peaks share the same overhead window.
         const window = mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath))
         const kept = exp(waterDist.mul(extinction).negate()).mul(window)
-        // Water: the object's colour, absorbed toward the water's hue, then in-scattered light.
-        const emerges = emergesFlag.greaterThan(0.5)
-        const incident = select(emerges, result.rgb, lit)
-        const absorbed = incident.mul(mix(tintHue, vec3(1), kept))
-        const shafts = underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava)))
-        // The last tenth of a submerged ridge dissolves over a visibility length.
-        const residual = kept.mul(smoothstep(0, 0.1, kept))
-        const water = mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual))
+        const water = vec3(0).toVar()
+        // Skip shafts and water scatter when fully submerged in lava (lava >= 0.999).
+        If(lava.lessThan(0.999), () => {
+          // Water: the object's colour, absorbed toward the water's hue, then in-scattered light.
+          const emerges = emergesFlag.greaterThan(0.5)
+          const incident = select(emerges, airRes.rgb, lit)
+          const absorbed = incident.mul(mix(tintHue, vec3(1), kept))
+          const shafts = underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava)))
+          // The last tenth of a submerged ridge dissolves over a visibility length.
+          const residual = kept.mul(smoothstep(0, 0.1, kept))
+          water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual)))
+        })
         // Lava: incandescent all round, cells of brighter melt drifting through it and darker
         // crust tumbling past, brightest looking up toward the surface. Skip 3D noise on normal water pixels.
-        const mediumColor = water.toVar()
+        const mediumColor = vec3(water).toVar()
         If(lava.greaterThan(0.001), () => {
           const cell = mx_noise_float(cameraPosition.add(view.mul(3)).mul(0.35).add(vec3(0, time.mul(0.4), time.mul(0.15)))).mul(0.5).add(0.5)
           const crust = smoothstep(0.62, 0.75, mx_noise_float(cameraPosition.add(view.mul(2)).mul(0.8).add(vec3(time.mul(0.3), time.mul(-0.5), 0))).mul(0.5).add(0.5))
           const upward = view.y.mul(0.5).add(0.5)
           const glow = tint.mul(mix(float(0.55), float(1.5), upward)).mul(cell.mul(0.9).add(0.4)).mul(float(1).sub(crust.mul(0.75)))
           const molten = mix(glow, lit.add(tint.mul(0.25)), kept)
-          mediumColor.assign(mix(water, molten, lava))
+          mediumColor.assign(lava.greaterThanEqual(0.999).select(molten, mix(water, molten, lava)))
         })
-        result.assign(mix(result, vec4(mediumColor, output.a), here))
+        finalRes.assign(here.greaterThanEqual(0.999).select(vec4(mediumColor, output.a), mix(airRes, vec4(mediumColor, output.a), here)))
       })
-      return result
+      return finalRes
     })()
     // Retain Environment's live air graph. Swapping its identity at the surface rebuilds
     // every affected material and GPU pipeline, even on the tenth crossing.
