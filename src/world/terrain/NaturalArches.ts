@@ -356,13 +356,17 @@ export class NaturalArches implements System {
       const a = entry.placement
       const wx = nearestImage(a.x, cam.x, size)
       const wz = nearestImage(a.z, cam.z, size)
-      entry.mesh.position.set(wx, a.y, wz)
+      if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== a.y) {
+        entry.mesh.position.set(wx, a.y, wz)
+      }
       const span = a.halfSpan + a.pierRadius * 2 + 4
-      const dist = Math.hypot(wx - cam.x, wz - cam.z)
+      const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
+      const maxD = this.drawDistance + span
       entry.mesh.visible = this.enabled
-        && dist <= this.drawDistance + span
+        && distSq <= maxD * maxD
         && !overHorizon(wx, wz, span + 6, a.y + a.archHeight + a.crownThick + 12)
-      entry.mesh.castShadow = dist <= 1040 + span
+      const shD = 1040 + span
+      entry.mesh.castShadow = distSq <= shD * shD
     }
   }
 

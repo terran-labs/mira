@@ -224,9 +224,12 @@ export class MaterializationPad implements System {
     const size = this.sampler.data.size
     const wx = nearestImage(this.pad.x, cam.x, size)
     const wz = nearestImage(this.pad.z, cam.z, size)
-    this.group.position.set(wx, this.pad.y, wz)
-    const dist = Math.hypot(wx - cam.x, wz - cam.z)
-    this.group.visible = dist <= this.drawDistance + PAD_OUTER_RADIUS && !overHorizon(wx, wz, PAD_OUTER_RADIUS + 4, this.pad.y + 6)
+    if (this.group.position.x !== wx || this.group.position.z !== wz || this.group.position.y !== this.pad.y) {
+      this.group.position.set(wx, this.pad.y, wz)
+    }
+    const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
+    const maxD = this.drawDistance + PAD_OUTER_RADIUS
+    this.group.visible = distSq <= maxD * maxD && !overHorizon(wx, wz, PAD_OUTER_RADIUS + 4, this.pad.y + 6)
 
   }
 
@@ -241,8 +244,10 @@ export class MaterializationPad implements System {
 
   update(dt: number): void {
     this.clock.value += dt
-    this.moteClock.value += dt * padMoteSpeed.value
-    this.moteRadius.value = padMoteRadius.value
+    if (this.fxMesh.visible) {
+      this.moteClock.value += dt * padMoteSpeed.value
+      this.moteRadius.value = padMoteRadius.value
+    }
     this.place()
   }
 
