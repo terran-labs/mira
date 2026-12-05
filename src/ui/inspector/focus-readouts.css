@@ -8,8 +8,7 @@
  * and its tips are 182 units out and 105 units above and below. Positions here use the same
  * numbers, so the readouts stay on their arcs at any size.
  *
- * Each readout is the number with its unit beside it (one instrument, "54 km/h") over a small
- * caption naming it (SPEED, ALT). The pair mirror each other about the centre: each sits just
+ * Each readout places its unit over its caption in a column beside the number. The pair mirror each other about the centre: each sits just
  * outside its arc and grows away from it, so a longer number never creeps into the view. The
  * number's middle, not the block's, sits on the anchor line, so the Jet's THRUST line hangs
  * below without moving it. The unit letters and captions are white, like the numbers.
@@ -31,7 +30,8 @@
 }
 .focus-hud .fh-left { right: calc(50% + var(--fh-out)); left: auto; text-align: right; justify-items: end; }
 .focus-hud .fh-right { left: calc(50% + var(--fh-out)); right: auto; text-align: left; justify-items: start; }
-.focus-hud :is(.fh-left, .fh-right) b { display: flex; align-items: baseline; gap: 4px; font-size: var(--fh-number); line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.focus-hud :is(.fh-left, .fh-right) b { display: flex; align-items: center; gap: 4px; font-size: var(--fh-number); line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.focus-hud .fh-caption { display: grid; gap: 1px; text-align: left; letter-spacing: .12em; }
 .focus-hud :is(.fh-left, .fh-right) b i { font-style: normal; font-size: 12px; font-weight: 600; letter-spacing: .12em; color: #fff; }
 .focus-hud :is(.fh-left, .fh-right) small { white-space: nowrap; }
 
