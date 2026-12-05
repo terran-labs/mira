@@ -51,3 +51,7 @@ writeFileSync(join(res, 'drawable/ic_launcher_background.xml'), background)
 writeFileSync(join(res, 'mipmap-anydpi-v26/ic_launcher.xml'), adaptive)
 writeFileSync(join(res, 'mipmap-anydpi-v26/ic_launcher_round.xml'), adaptive)
 console.log(`icon: art scale ${f(scale)}, offset ${f(offset)} dp; wrote drawable/ic_launcher_{foreground,background}.xml and mipmap-anydpi-v26/ic_launcher{,_round}.xml`)
+const betaDrawable = join(res, '../../beta/res/drawable')
+mkdirSync(betaDrawable, { recursive: true })
+const badge = '    <path android:fillColor="#ffbe50" android:pathData="M65,66h12l-5,6h-12z M60,74h12l-5,6h-12z"/>'
+writeFileSync(join(betaDrawable, 'ic_launcher_foreground.xml'), foreground.replace('</vector>', badge + '\n</vector>'))

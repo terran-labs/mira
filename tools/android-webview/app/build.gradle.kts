@@ -1,18 +1,43 @@
 plugins { id("com.android.application") }
+
+val miraVersion = providers.gradleProperty("miraVersion").get()
+val keyPath = System.getenv("MIRA_ANDROID_KEYSTORE_PATH")
 android {
     namespace = "cc.mira.app"
     compileSdk = 37
-    defaultConfig { applicationId = "cc.mira.app"; minSdk = 33; targetSdk = 37; versionCode = 3; versionName = "0.3" }
+    defaultConfig {
+        minSdk = 33
+        targetSdk = 37
+        versionName = miraVersion
+        versionCode = providers.gradleProperty("miraVersionCode").get().toInt()
+    }
+    flavorDimensions += "channel"
+    productFlavors {
+        create("prod") {
+            dimension = "channel"
+            applicationId = "cc.mira.app"
+            manifestPlaceholders["label"] = "Mira"
+            buildConfigField("String", "HOST", "\"mira.cc\"")
+        }
+        create("beta") {
+            dimension = "channel"
+            applicationId = "cc.mira.beta"
+            manifestPlaceholders["label"] = "Mira Beta"
+            buildConfigField("String", "HOST", "\"beta.mira.cc\"")
+        }
+    }
+    if (keyPath != null) {
+        signingConfigs.create("distribution") {
+            storeFile = file(keyPath)
+            storePassword = requireNotNull(System.getenv("MIRA_ANDROID_KEYSTORE_PASSWORD"))
+            keyAlias = requireNotNull(System.getenv("MIRA_ANDROID_KEY_ALIAS"))
+            keyPassword = requireNotNull(System.getenv("MIRA_ANDROID_KEY_PASSWORD"))
+        }
+    }
+    buildTypes.getByName("release") {
+        signingConfig = signingConfigs.getByName(if (keyPath == null) "debug" else "distribution")
+    }
     buildFeatures { buildConfig = true }
-    // The site the bundled build stands in for (its origin, and so its room server): -PmiraHost=mira.cc
-    defaultConfig.buildConfigField("String", "HOST", "\"${project.findProperty("miraHost") ?: "beta.mira.cc"}\"")
+    sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    // The web build lives in app/src/main/assets (build.sh copies it there); keep its hashed
-    // names uncompressed so the WebView can stream the wasm and the large chunks.
-    androidResources { noCompress += listOf("wasm", "js", "json", "woff2") }
-}
-dependencies {
-    // WebViewAssetLoader: the package's files on an https origin, so storage, workers and
-    // audio worklets behave as they do on the web.
-    implementation("androidx.webkit:webkit:1.12.1")
 }
