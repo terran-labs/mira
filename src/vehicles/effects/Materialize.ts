@@ -188,7 +188,7 @@ type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const cloudSprite:Sprite=(p:N,seed:N,age:N,octaves:number)=>{
   const n=mx_fractal_noise_float(vec3(p.mul(1.6).add(seed.mul(17)),age.mul(1.4)),octaves,2,.5)
   const r=p.length().add(n.mul(.25)).clamp(0,1)
-  const body=float(1).sub(r).pow(2),core=float(1).sub(smoothstep(0,.5,r))
+  const bodyBase=float(1).sub(r),body=bodyBase.mul(bodyBase),core=float(1).sub(smoothstep(0,.5,r))
   return {rgb:mix(vec3(.55,.75,1),vec3(1,1,1),core),alpha:body.mul(n.mul(.5).add(.8).clamp(.3,1.3)).mul(.45)}
 }
 /** Height the vehicle's origin rests at above the surface, as Vehicle.heightAboveSurface reads it. */

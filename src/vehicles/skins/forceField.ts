@@ -74,12 +74,26 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
 
   let lattice: N = float(0)
   if (options.cell) {
-    const n = abs(normalLocal), w4 = n.mul(n).mul(n).mul(n), w = w4.div(w4.x.add(w4.y).add(w4.z))
-    const p = positionLocal.div(options.cell)
-    const edge: N = hexCell(p.zy).x.mul(w.x).add(hexCell(p.xz).x.mul(w.y)).add(hexCell(p.xy).x.mul(w.z))
+    const cell = options.cell
     // Fade the lines out before they are finer than a pixel, so the field does not shimmer.
-    const footprint = length(fwidth(positionLocal)).div(options.cell)
-    lattice = float(1).sub(smoothstep(0, .07, edge)).mul(smoothstep(.7, .3, footprint))
+    // Guard triplanar hexCell evaluations behind latticeFade > 0.001 and per-axis weight > 0.001
+    // so distant fields skip all 3 calls and flat surfaces (like wings) skip the 2 unused axes.
+    const footprint = length(fwidth(positionLocal)).div(cell)
+    const latticeFade = smoothstep(.7, .3, footprint)
+    lattice = Fn(() => {
+      const out = float(0).toVar()
+      const lf = latticeFade.toVar()
+      If(lf.greaterThan(0.001), () => {
+        const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.div(w4.x.add(w4.y).add(w4.z))
+        const p = positionLocal.div(cell)
+        const edge = float(0).toVar()
+        If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
+        If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
+        If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
+        out.assign(float(1).sub(smoothstep(0, .07, edge)).mul(lf))
+      })
+      return out
+    })()
   }
 
   let contact: N = float(0)
@@ -112,8 +126,10 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
       const impact: N = impactNodes.element(i), age: N = clock.sub(impact.w)
       If(strength.greaterThan(0.001).and(age.greaterThanEqual(0)).and(age.lessThan(3.0)), () => {
         const reach: N = length(positionLocal.sub(impact.xyz))
-        const ring = exp(reach.sub(age.mul(RING_SPEED)).div(RING_WIDTH).pow(2).negate()).mul(exp(age.div(RING_FADE).negate()))
-        const flash = exp(reach.div(FLASH_REACH).pow(2).negate()).mul(exp(age.div(FLASH_FADE).negate())).mul(1.8)
+        const dr: N = reach.sub(age.mul(RING_SPEED)).div(RING_WIDTH)
+        const df: N = reach.div(FLASH_REACH)
+        const ring = exp(dr.mul(dr).negate()).mul(exp(age.div(RING_FADE).negate()))
+        const flash = exp(df.mul(df).negate()).mul(exp(age.div(FLASH_FADE).negate())).mul(1.8)
         sum.addAssign(ring.add(flash).mul(strength))
       })
     }

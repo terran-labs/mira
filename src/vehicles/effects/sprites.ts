@@ -56,7 +56,7 @@ export function plasmaSprite(red: boolean): Sprite {
   return (p, seed, age, octaves) => {
     const n = mx_fractal_noise_float(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55)
     const heat = float(1).sub(smoothstep(.05, .92, p.length().add(n.mul(.32)))).mul(n.mul(.35).add(1))
-    const main = heat.mul(1.7).clamp(0, 1), white = heat.pow(3).mul(1.15).clamp(0, 1)
+    const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1)
     return { rgb: red ? vec3(main, white, white.mul(.92)) : vec3(white.mul(.95), main, white), alpha: float(1) }
   }
 }
@@ -69,7 +69,7 @@ export function plasmaSprite(red: boolean): Sprite {
 export const glowSprite: Sprite = (p, seed, age, octaves) => {
   const n = mx_fractal_noise_float(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5)
   const r = p.length().add(n.mul(.22)).clamp(0, 1)
-  const body = float(1).sub(r).pow(1.5), core = float(1).sub(smoothstep(0, .35, r))
+  const bodyBase = float(1).sub(r), body = bodyBase.mul(bodyBase.sqrt()), core = float(1).sub(smoothstep(0, .35, r))
   return { rgb: mix(vec3(.42, .09, .85), vec3(1, .85, 1), core.mul(.6)), alpha: body.mul(n.mul(.6).add(.9).clamp(.4, 1.3)).mul(.16) }
 }
 
@@ -295,7 +295,7 @@ export function uprightQuad(base: N, width: N, height: N, lean: N): N {
  */
 export const sparkSprite: Sprite = (p, seed, age, _octaves, life = float(0)) => {
   const core = float(1).sub(smoothstep(.08, .5, p.x.abs())).mul(float(1).sub(smoothstep(.25, 1, p.y.abs())))
-  const halo = float(1).sub(smoothstep(0, 1, p.length())).pow(2).mul(.22)
+  const haloBase = float(1).sub(smoothstep(0, 1, p.length())), halo = haloBase.mul(haloBase).mul(.22)
   const flicker = sin(age.mul(27).add(seed.x.mul(60))).mul(.22).add(.78)
   return { rgb: fireRamp(mix(float(1), float(.2), life)).mul(core.add(halo)).mul(flicker), alpha: float(0) }
 }
