@@ -26,7 +26,7 @@ import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver 
 import { surfaceSky } from './sky/ephemeris'
 import { currentPlanet } from './planets'
 import { lobbyCelestial, skyPlanetaryAtmo } from '../../shared/previewParams'
-import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, planetarySkyRadiance, updateAtmoState } from './sky/planetaryAtmo'
+import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, updateAtmoState } from './sky/planetaryAtmo'
 import { writeAtmoLut } from './sky/atmoNodes'
 import { postCloudBase, postCloudDepth } from '../fx/post/params'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
@@ -179,6 +179,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const scene = game.scene
 
   // Sky ---------------------------------------------------------------------------------
+  const groundFar = game.camera.far
+  const setFar = (far: number) => {
+    if (game.camera.far === far) return
+    game.camera.far = far
+    game.camera.updateProjectionMatrix()
+  }
   const sky = new AlienSkyMesh()
   // The box corners must stay inside the camera far plane (20 km).
   sky.scale.setScalar(10000)
@@ -397,6 +403,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
 
     // The planet's shell of air. Off, `atmoLive.on` is 0 and nothing else of it is read.
     const planetary = skyPlanetaryAtmo.value > 0
+    setFar(orbitFar(groundFar, camera.y, P.skyAtmoHeight.value, planetary))
+    if (planetary) sky.updateOrbitMap(_terrain, camera.x, camera.z)
     atmoLive.on = planetary ? 1 : 0
     if (planetary) {
       updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value)
@@ -641,6 +649,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       unlisten()
       unbindDay()
       reflections.dispose()
+      setFar(groundFar)
+      sky.orbitMap.dispose()
       atmoLive.on = 0
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()

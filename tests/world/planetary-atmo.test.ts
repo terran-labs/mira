@@ -5,11 +5,18 @@ import { curveOffset, curveParam, curveRadius, updateCurve } from '../../src/wor
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import {
   ATMO_COLUMN_MAX, ATMO_LUT_SIZE, atmoLive, atmoMarch, atmoSunlight, atmoRadius, buildAtmoLut, createAtmoState, horizonDip, limbSine,
-  planetarySkyRadiance, sampleAtmoLut, updateAtmoState, FLAT_WORLD_RADIUS,
+  orbitFar, planetarySkyRadiance, sampleAtmoLut, updateAtmoState, FLAT_WORLD_RADIUS,
 } from '../../src/world/sky/planetaryAtmo'
 import { horizonColors, luminance, skyRadiance, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
 import { AERIAL_HEIGHT, aerialHeightNow } from '../../src/world/weather/fog'
+
+it('preserves ground depth precision and keeps the globe in range on a high climb', () => {
+  const base = 20000, shell = 720, altitude = base * 2
+  expect(orbitFar(base, 0, shell, true)).toBe(base)
+  expect(orbitFar(base, altitude, shell, false)).toBe(base)
+  expect(orbitFar(base, altitude, shell, true)).toBeGreaterThan(altitude + 2 * R)
+})
 
 const SIZE = 2048
 const R = curveRadius(SIZE, 0.75)
@@ -124,7 +131,7 @@ describe('the sky from the ground up', () => {
 describe('the planet\'s edge', () => {
   it('is where curve.ts draws the sea\'s horizon', () => {
     curveParam.value = 0.75
-    for (const height of [20, 511, 1000]) {
+    for (const height of [20, 511, 1200, 2500, 3000]) {
       updateCurve(new Vector3(0, height, 0), SIZE)
       const dip = horizonDip(R, height)
       // The sea's horizon is the point round the planet by the dip; curve.ts places it.
