@@ -119,7 +119,7 @@ export interface SkyScatterInputs { sunDirection: N; betaR: N; betaM: N; sunE: N
  * skyMath.rayGlowShare, which keeps some of it with the sun high.
  */
 export function skyScatter(direction: N, s: SkyScatterInputs, withGlow = true): { graded: N; glow: N; forward: (share: N) => N; Fex: N; L0: N; cosTheta: N; grade: N; c: N } {
-  const pi = float(Math.PI)
+  const RAD_TO_DEG = float(180.0 / Math.PI)
   const THREE_OVER_SIXTEENPI = float(0.05968310365946075)
   const ONE_OVER_FOURPI = float(0.07957747154594767)
   const sunDir = s.sunDirection as N, vBetaR = s.betaR as N, vBetaM = s.betaM as N, vSunE = s.sunE as N, g = s.mieDirectionalG as N
@@ -127,7 +127,7 @@ export function skyScatter(direction: N, s: SkyScatterInputs, withGlow = true): 
   // Optical length; the cutoff at 90 degrees avoids the formula's singularity.
   const cosZenith = max(0.0, direction.y) as N
   const zenithAngle = acos(cosZenith) as N
-  const inverse = float(1.0).div(cosZenith.add(float(0.15).mul(pow(float(93.885).sub(zenithAngle.mul(180.0).div(pi)), -1.253))))
+  const inverse = float(1.0).div(cosZenith.add(float(0.15).mul(pow(float(93.885).sub(zenithAngle.mul(RAD_TO_DEG)), -1.253))))
   const sR = float(RAYLEIGH_ZENITH_LENGTH).mul(inverse)
   const sM = float(MIE_ZENITH_LENGTH).mul(inverse)
   const Fex = exp(mul(vBetaR, sR).add(mul(vBetaM, sM)).negate()).toVar() as N
@@ -483,10 +483,12 @@ export class AlienSkyMesh extends Mesh {
             const tint = mix(vec3(1.0, 0.8, 0.65), vec3(0.7, 0.85, 1.0), h.z)
             texColor.addAssign(tint.mul(core.mul(present).mul(twinkle).mul(starsHere).mul(0.6).mul(Fex)))
           })
-          // Moon disc opposite the sun, so the moonlight direction has a visible source.
-          const moonCos = dot(direction, sunDir.negate())
-          const moon = smoothstep(0.99985, 0.99992, moonCos)
-          texColor.addAssign(vec3(0.75, 0.8, 0.9).mul(moon).mul(stars).mul(0.5).mul(Fex).mul(float(1).sub(this.celestialEnabled)))
+          // Moon disc opposite the sun, so the moonlight direction has a visible source (skip when celestial moons active).
+          If(stars.greaterThan(0.0).and(this.celestialEnabled.lessThan(0.5)), () => {
+            const moonCos = dot(direction, sunDir.negate())
+            const moon = smoothstep(0.99985, 0.99992, moonCos)
+            texColor.addAssign(vec3(0.75, 0.8, 0.9).mul(moon).mul(stars).mul(0.5).mul(Fex))
+          })
         })
       })
 
