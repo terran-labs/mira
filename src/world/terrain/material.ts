@@ -302,6 +302,7 @@ export class RoadField {
 }
 
 export interface TerrainMaterial {
+  readonly roadField: RoadField
   material: THREE.MeshStandardNodeMaterial
   setSummit(height: number): void
   setSea(level: number): void
@@ -333,14 +334,16 @@ export function groundTier(share: number): 0 | 1 | 2 {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type GroundNode = any
 
-export function createTerrainMaterial(): TerrainMaterial {
+export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
+  const surfaceNormal = clipmap?.normal ?? normalGeometry
   const summit = uniform(200)
   const sea = uniform(0)
   const lake = uniform(new THREE.Vector4(0, 0, 0, -1000))
   const p = positionWorld
-  const volcanic = attribute<'float'>('volcanic', 'float')
+  const volcanicMask = attribute<'float'>('volcanic', 'float')
+  const volcanic = clipmap?.volcanic ?? volcanicMask
 
-  const roadField = new RoadField()
+  const roadField = sharedRoadField ?? new RoadField()
   const roadTexActive = uniform(0)
   const uWorldSize = uniform(2048)
   const uInvWorldSize = uniform(1 / 2048)
@@ -553,13 +556,14 @@ export function createTerrainMaterial(): TerrainMaterial {
     return { col, cliff, mid, big, zone, snow, rockAmount }
   }
 
-  let base = ground(p, normalGeometry.y, volcanic)
+  let base = ground(p, surfaceNormal.y, volcanic)
   const { cliff, mid, big, zone, snow: snowAmount, rockAmount } = base
   const aboveSea = p.y.sub(sea)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let coverShade: ((at: any, col: any) => any) | null = null
 
-  const roadDistVtx = attribute<'float'>('road', 'float')
+  const roadAttr = attribute<'float'>('road', 'float')
+  const roadDistVtx = clipmap?.road ?? roadAttr
   const edge = ROAD_WIDTH / 2
   const roadFade = smoothstep(500, 280, camDist)
   const track = uniform(0)
@@ -707,7 +711,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     const out = float(0).toVar()
     const s = snowAmount.toVar()
     If(s.greaterThan(0.001).and(sunDaylight.greaterThan(0.001)), () => {
-      const snowAway = smoothstep(0.35, -0.18, normalGeometry.dot(sunDir))
+      const snowAway = smoothstep(0.35, -0.18, surfaceNormal.dot(sunDir))
       out.assign(s.mul(float(1).sub(paved)).mul(snowAway).mul(sunDaylight))
     })
     return out
@@ -815,7 +819,7 @@ export function createTerrainMaterial(): TerrainMaterial {
       const maxR = lake.z.mul(2.6)
       If(d2.lessThan(maxR.mul(maxR)), () => {
         const lakeDist = d2.sqrt()
-        const facing = vec2(normalGeometry.x, normalGeometry.z).dot(toLake).div(lakeDist.max(0.001)).max(0)
+        const facing = vec2(surfaceNormal.x, surfaceNormal.z).dot(toLake).div(lakeDist.max(0.001)).max(0)
         const reach = smoothstep(maxR, lake.z.mul(0.9), lakeDist)
         const rise = smoothstep(lake.w.add(95), lake.w.add(4), p.y).mul(smoothstep(lake.w.sub(6), lake.w.add(1), p.y))
         out.assign(reach.mul(rise).mul(facing.mul(0.85).add(0.15)).mul(0.55))
@@ -955,7 +959,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     const dH = vec2(height.dFdx(), height.dFdy()).mul(uRelief)
     const sx = positionView.dFdx()
     const sy = positionView.dFdy()
-    const n = normalView
+    const n = clipmap?.viewNormal ?? normalView
     const out = n.toVar()
     // Derivatives run unconditionally for uniform 2x2 quad evaluation; skip Mikkelsen cross/normalize on flat/distant ground.
     If(dH.x.abs().add(dH.y.abs()).greaterThan(1e-6), () => {
@@ -988,7 +992,7 @@ export function createTerrainMaterial(): TerrainMaterial {
       material.roughnessNode = saved.roughnessNode
       material.normalNode = saved.normalNode
     } else {
-      base = ground(p, normalGeometry.y, volcanic)
+      base = ground(p, surfaceNormal.y, volcanic)
       material.colorNode = buildColour()
       material.roughnessNode = buildRoughness()
       material.normalNode = buildNormal(rich)
@@ -996,7 +1000,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     }
     material.needsUpdate = true
   }
-  params.onChange((id) => {
+  const stopMaterialSettings = params.onChange((id) => {
     if (id === terrainRelief.def.id) { uRelief.value = terrainRelief.value; return }
     if (id === terrainCliffRelief.def.id) { uCliffRelief.value = terrainCliffRelief.value; return }
     if (id === terrainBlendWidth.def.id) { uBlend.value = terrainBlendWidth.value; return }
@@ -1013,6 +1017,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     const on = d > 0 || r > 0 || m > 0 || a > 0
     if (on !== rich) { rich = on; rebuild() }
   }
+  if (clipmap) material.positionNode = clipmap.position
   material.name = 'terrain'
   applyCurve(material)
 
@@ -1023,7 +1028,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     track.value = t > 0 ? 1 : 0
     wear.value = t
   }
-  params.onChange((id) => { if (id === terrainRoadStyle.def.id) applyRoadStyle() })
+  const stopRoadStyle = params.onChange((id) => { if (id === terrainRoadStyle.def.id) applyRoadStyle() })
 
   const ROAD_PROFILES: readonly [number, number, number, number][] = [
     [0.15, 0.45, 0.04, 0.55], // 0 Volcanic: compacted ash/basalt grit
@@ -1038,7 +1043,7 @@ export function createTerrainMaterial(): TerrainMaterial {
   ]
 
   return {
-    material,
+    material, roadField,
     setSummit(height) {
       summit.value = Math.max(20, height)
     },
@@ -1070,9 +1075,9 @@ export function createTerrainMaterial(): TerrainMaterial {
         if (i < count) padUniforms[i].value.set(spawns[i].x, spawns[i].z)
         else padUniforms[i].value.set(1e6, 1e6)
       }
-      roadField.setRoads(roads, worldSize)
+      if (!sharedRoadField) roadField.setRoads(roads, worldSize)
       roadTexActive.value = roads.length > 0 ? 1 : 0
-      if (count > 0) roadField.update(spawns[0].x, spawns[0].z)
+      if (!sharedRoadField && count > 0) roadField.update(spawns[0].x, spawns[0].z)
     },
     updateRoadCamera(camX, camZ) {
       if (roadTexActive.value > 0) roadField.update(camX, camZ)
@@ -1118,7 +1123,9 @@ export function createTerrainMaterial(): TerrainMaterial {
       sunDaylight.value = daylight
     },
     dispose() {
-      roadField.dispose()
+      stopMaterialSettings()
+      stopRoadStyle()
+      if (!sharedRoadField) roadField.dispose()
       material.dispose()
     },
   }
