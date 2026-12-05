@@ -190,6 +190,7 @@ export class SunkenStructures implements System {
   private readonly beamMaterial: THREE.MeshBasicNodeMaterial
   private readonly auraMaterial: THREE.MeshBasicNodeMaterial
   private readonly clock = uniform(0)
+  private readonly auraBreath = uniform(0.86)
   private readonly glowScale = uniform(1)
   private readonly seaUniform = uniform(0)
   private readonly growthTintVec = new THREE.Vector3(0.27, 0.72, 0.60)
@@ -209,7 +210,7 @@ export class SunkenStructures implements System {
     this.group.name = 'sunken-structures'
     // Alloy & monolith stone under the sea: silt and underwater growth fade above `seaLevel()`.
     const surf = attribute('surf', 'vec2')
-    const fineFade = float(1).sub(smoothstep(65, 130, positionView.length()))
+    const fineFade = float(1).sub(smoothstep(65, 130, positionView.length())).toVarying('vSunkenFine')
     const mottleFine = Fn(() => {
       const out = float(0).toVar()
       const w = fineFade.toVar()
@@ -256,8 +257,9 @@ export class SunkenStructures implements System {
     const uEdge = float(1).sub(smoothstep(float(0), float(0.5), uv().x.sub(0.5).abs()))
     const vFade = smoothstep(float(0), float(0.08), uv().y).mul(float(1).sub(smoothstep(float(0.18), float(1), uv().y)).pow(1.4))
     const beamPulse = sin(this.clock.mul(1.25).sub(uv().y.mul(2.4))).mul(0.16).add(0.84)
+    const vBeamScale = attribute('beamAlpha', 'float').mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.85))).toVarying('vBeamScale')
     beamMat.colorNode = attribute('color', 'vec3')
-    beamMat.opacityNode = uEdge.pow(1.4).mul(vFade).mul(beamPulse).mul(attribute('beamAlpha', 'float')).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.85)))
+    beamMat.opacityNode = uEdge.pow(1.4).mul(vFade).mul(beamPulse).mul(vBeamScale)
     applyCurve(beamMat)
     this.beamMaterial = beamMat
 
@@ -291,10 +293,10 @@ export class SunkenStructures implements System {
       })
       return w
     })()
-    const auraBreath = sin(this.clock.mul(0.37)).mul(0.14).add(0.86)
+    const vAuraGain = this.auraBreath.mul(0.26).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.25))).toVarying('vAuraGain')
     // Paler where the wisps are thickest.
     auraMat.colorNode = mix(attribute('color', 'vec3'), vec3(1, 1, 1), wisps.mul(within).mul(0.3))
-    auraMat.opacityNode = wisps.mul(within.mul(within.mul(0.6).add(0.4))).mul(overBed).mul(ahead).mul(auraBreath).mul(0.26).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.25)))
+    auraMat.opacityNode = wisps.mul(within.mul(within.mul(0.6).add(0.4))).mul(overBed).mul(ahead).mul(vAuraGain)
     applyCurve(auraMat)
     this.auraMaterial = auraMat
 
@@ -451,6 +453,7 @@ export class SunkenStructures implements System {
     const kind = worldSeaKind.value as number
     if (!this.built || kind !== this.builtSeaKind || (sea !== this.builtSea && seaSettled())) this.rebuild()
     this.clock.value += dt
+    this.auraBreath.value = Math.sin(this.clock.value * 0.37) * 0.14 + 0.86
     this.glowScale.value = Math.max(0, Math.min(2, worldSunkenGlow.value))
     if (Number.isFinite(sea)) this.seaUniform.value = sea
     this.place()

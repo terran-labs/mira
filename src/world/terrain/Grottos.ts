@@ -341,33 +341,38 @@ export class Grottos implements System {
     const out = zone.sub(1).clamp(0, 1)
     const under = float(1).sub(smoothstep(-0.3, 0.25, normalWorld.y))
     const underside = smoothstep(0.75, 1.05, zone).mul(fall(2.0, 2.35, zone)).mul(under)
-    const gillLight = Fn(() => {
-      const res = float(0).toVar()
-      const u = underside.toVar()
-      If(u.mul(nightVisNode).greaterThan(0.001), () => {
-        // The waviness is a field over the cap's own plane, a pixel at a time.
-        const turns = atan(bio.w, bio.y.add(1e-5)).div(Math.PI * 2)
-        const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006))
-        const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS))))
-        const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
-        const gills = smoothstep(0.3, 0.95, mix(fine, max(fine, forked.mul(0.85)), smoothstep(0.45, 0.75, out)))
-        const pool = float(1).sub(out).pow(1.7)
-        const clock = float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2)
-        const breath = sin(time.mul(0.42).add(clock)).mul(0.14).add(0.86)
-        res.assign(u.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out)))).mul(breath))
+    // Breath clock is constant per mushroom instance; hoist fract + sin to vertex varying.
+    const vGrottoBreath = sin(time.mul(0.42).add(float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2))).mul(0.14).add(0.86).toVarying('vGrottoBreath')
+    const grottoGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, grottoGlow.value)))
+    // Guard entire emissive computation behind nightVisNode > 0.001 so daytime mushrooms skip all glow math.
+    this.material.emissiveNode = Fn(() => {
+      const res = vec3(0, 0, 0).toVar()
+      const nightScale = nightVisNode.mul(grottoGlowU).toVar()
+      If(nightScale.greaterThan(0.001), () => {
+        const gillLight = float(0).toVar()
+        const u = underside.toVar()
+        If(u.greaterThan(0.001), () => {
+          // The waviness is a field over the cap's own plane, a pixel at a time.
+          const turns = atan(bio.w, bio.y.add(1e-5)).div(Math.PI * 2)
+          const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006))
+          const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS))))
+          const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
+          const gills = smoothstep(0.3, 0.95, mix(fine, max(fine, forked.mul(0.85)), smoothstep(0.45, 0.75, out)))
+          const pool = float(1).sub(out).pow(1.7)
+          gillLight.assign(u.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out)))).mul(vGrottoBreath))
+        })
+        // A trace only: the rim is the palest paint on the mushroom, and at night's exposure any more is a neon band.
+        const rimLight = onRim.mul(0.003)
+        const domeLight = onDome.mul(float(0.005).add(attribute('surf', 'vec2').x.mul(0.07)))
+        const stalkLight = fall(0.9, 1.0, zone).mul(zone).mul(zone).mul(0.12)
+        // The light is the species' own colour, paled and warmed toward ember: a saturated hue lit
+        // at full strength reads as a lamp.
+        const hue = glowC
+        const ember = mix(hue, vec3(hue.x.add(hue.y).add(hue.z).div(3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
+        res.assign(ember.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight)).mul(nightScale))
       })
       return res
     })()
-    // A trace only: the rim is the palest paint on the mushroom, and at night's exposure any more is a neon band.
-    const rimLight = onRim.mul(0.003)
-    const domeLight = onDome.mul(float(0.005).add(attribute('surf', 'vec2').x.mul(0.07)))
-    const stalkLight = fall(0.9, 1.0, zone).mul(zone).mul(zone).mul(0.12)
-    // The light is the species' own colour, paled and warmed toward ember: a saturated hue lit
-    // at full strength reads as a lamp.
-    const hue = glowC
-    const ember = mix(hue, vec3(hue.x.add(hue.y).add(hue.z).div(3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
-    this.material.emissiveNode = ember.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight))
-      .mul(nightVisNode).mul(uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, grottoGlow.value))))
 
     applyCurve(this.material)
     scene.add(this.group)
