@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { NextJet } from '../../src/vehicles/jetgen/NextJet'
-import { SHIPPED_JET } from '../../src/vehicles/jetgen/shipped'
-import { readShippedTail, TAILLESS_JET, TAIL_SCHEMES, TailRig } from '../../src/dev/vehicleLab/jetTail/rig'
+import { MK2_FITTINGS, SHIPPED_JET } from '../../src/vehicles/jetgen/shipped'
+import { boomSkin, readFins, readShippedTail, TAILLESS_JET, TAIL_SCHEMES, TailRig } from '../../src/dev/vehicleLab/jetTail/rig'
 
 /**
  * The vehicle lab's tail fold study (issue #287) rebuilds the shipped ring from the shipped
@@ -69,5 +69,34 @@ describe('jet tail fold study', () => {
     const top = part('tail-nt-R').matrix.elements, bottom = part('tail-nb-R').matrix.elements
     expect(top[12]).toBeLessThan(-.1); expect(top[13]).toBeLessThan(-.05)
     expect(bottom[12]).toBeGreaterThan(.1); expect(bottom[13]).toBeGreaterThan(.05)
+  })
+
+  it('scheme 1 slides each side column whole: the right one up into its upper corner, the left one down', () => {
+    const { rig } = study(), part = (name: string) => rig.object.getObjectByName(name)!
+    const spec = readShippedTail(), top = spec.flank.b[1], foot = spec.flank.a[1]
+    const span = (name: string) => { const box = bounds(part(name)); return [box.min.y, box.max.y] }
+    for (const fold of [.4, .5, .6, .7, .8]) {
+      rig.pose(1, fold)
+      // Right column: its two halves still meet, its foot has left the lower corner and its head stops at the upper one.
+      const [lowR, midR] = span('tail-fl1-R'), headR = part('tail-fl2-R').visible ? span('tail-fl2-R') : [midR, midR]
+      expect(headR[0]).toBeCloseTo(midR, 4)
+      expect(lowR).toBeGreaterThan(foot + .02)
+      expect(headR[1]).toBeLessThanOrEqual(top + 1e-4)
+      // Left column: the mirror of that, downward.
+      const [midL, highL] = span('tail-fl2-L'), footL = part('tail-fl1-L').visible ? span('tail-fl1-L') : [midL, midL]
+      expect(footL[1]).toBeCloseTo(midL, 4)
+      expect(highL).toBeLessThan(top - .02)
+      expect(footL[0]).toBeGreaterThanOrEqual(foot - 1e-4)
+    }
+  })
+
+  it('the fins start on the booms\u2019 skin, clear of the boom thrusters\u2019 throats', () => {
+    const { fins, boom } = readFins(), nozzle = MK2_FITTINGS.nozzles[1]
+    for (const [root] of fins) {
+      // Along the whole chord the root is on or under the skin, so no gap shows...
+      for (let i = 0; i <= 10; i++) expect(boomSkin(boom, root[0], root[1], root[2] + root[3] * i / 10)).toBeLessThanOrEqual(1)
+      // ...and it stays outside the nozzle's lip radius, so nothing stands in the open throat.
+      expect(Math.hypot(root[0] - boom.x, root[1] - nozzle.y)).toBeGreaterThanOrEqual(nozzle.r)
+    }
   })
 })

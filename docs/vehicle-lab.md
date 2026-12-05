@@ -312,6 +312,17 @@ them. For scripted frames: `control('tail.scheme', 0..4)`, `control('tail.fold',
 The parts vanish into the booms and the hull without modelled doors or sockets. A scheme chosen
 for the game would need those designed.
 
+Scheme 1 is the owner's direction of 4 December 2026. The four corner torpedoes stay on the fin
+tips. Everything else goes counterclockwise seen from behind: the top torpedo slides whole down
+and to the left into the upper left corner, the bottom one up and to the right into the lower
+right, all four arms draw into their corners, the right side column slides whole up into the
+upper right corner and the left one whole down into the lower left.
+
+The study also trims the fins' roots. The shipped fins start on each boom's axis, which leaves
+a dark V inside the boom thruster's open throat. Here each fin starts on the boom's outer skin,
+tucked 15 mm under it, and never reaches the nozzle's inner wall. This is in the study only; the
+shipped design still has the V.
+
 ## The live lab
 
 There is one lab link for everyone, served by the `lab` preview service (`tools/lab-live.mjs`).

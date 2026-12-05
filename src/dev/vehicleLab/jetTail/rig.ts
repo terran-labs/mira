@@ -28,12 +28,12 @@
  * posed by position, roll, length and girth. Every scheme is a pure function of fold 0..1.
  */
 import * as THREE from 'three/webgpu'
-import { bodyRings, Builder, loft, type Mat } from '../../../vehicles/jetgen/shapes'
+import { bodyRings, Builder, cr, loft, type Mat } from '../../../vehicles/jetgen/shapes'
 import { MK2_FITTINGS, SHIPPED_JET, type JetDesign } from '../../../vehicles/jetgen/shipped'
 
 export const TAIL_SCHEMES = [
   { id: 'stock', short: 'Stock', name: 'Stock', caption: 'The shipped tail ring. Nothing folds.' },
-  { id: 'slide', short: '1 Slide', name: 'Counter-slide retract', caption: 'The four corner torpedoes stay on the fin tips. Seen from behind, the top torpedo slides down and left and the bottom one up and right, each seating in a corner torpedo as all four arms draw in. The side columns part in the middle and draw up and down into the corners.' },
+  { id: 'slide', short: '1 Slide', name: 'Counter-slide retract', caption: 'The four corner torpedoes stay on the fin tips. Seen from behind, the top torpedo slides down and left and the bottom one up and right, each seating in a corner torpedo as all four arms draw in. The side columns follow the same way round, whole: the right one slides up into its upper corner, the left one down into its lower.' },
   { id: 'scissor', short: '2 Scissor', name: 'Scissor accordion tuck', caption: 'Each arm jackknifes at a mid hinge and swings about its corner pin to lie along its fin. The packs ride the fins into the pods while the side column buckles flat between them.' },
   { id: 'split', short: '3 Split', name: 'Split-bar telescope and dock', caption: 'Roof and floor drop to a low box around the nozzle. All four sides then part in the middle and telescope into the corner nodes, which run down the fins and dock in the pods.' },
   { id: 'iris', short: '4 Iris', name: 'Radial iris collapse', caption: 'The ring lets go of the fins and spirals shut around the main nozzle like a camera aperture. The blades draw into their nodes and the nodes seat in the hull.' },
@@ -41,7 +41,49 @@ export const TAIL_SCHEMES = [
 
 type SurfOptions = NonNullable<Parameters<Builder['surf']>[1]>
 type BodyOptions = NonNullable<Parameters<Builder['body']>[2]>
-interface Recorded { panels: { keys: number[][]; o: SurfOptions }[]; joints: { keys: number[][]; o: BodyOptions }[]; fixed: number[][][] }
+interface Recorded {
+  panels: { keys: number[][]; o: SurfOptions }[]; joints: { keys: number[][]; o: BodyOptions }[]; fixed: number[][][]
+  /** The boom the fins grow from: its section rows and how far off the centre line it sits. */
+  boom?: { keys: number[][]; x: number }
+  /** Each fin's rows as this study builds it: root on the boom's skin, then the shipped tip. */
+  fins: number[][][]
+}
+const recording = (): Recorded => ({ panels: [], joints: [], fixed: [], fins: [] })
+
+/** How far a fin's root is tucked under the boom's skin, metres: enough to clear the skin's facets. */
+const ROOT_TUCK = .015
+
+/** A lofted body's section at station z: [halfWidth, top, bottom, centreY, exponent]. */
+function sectionAt(keys: number[][], z: number): number[] {
+  let lo = 0, hi = 1
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (cr(keys, mid)[0] < z) lo = mid; else hi = mid }
+  return cr(keys, (lo + hi) / 2).slice(1)
+}
+
+/**
+ * Where (x, y) at station z lies against a boom's skin: under 1 is inside it, 1 is on it. The
+ * skin is the superellipse bodyRings draws, about the boom's own axis.
+ */
+export function boomSkin(boom: { keys: number[][]; x: number }, x: number, y: number, z: number): number {
+  const [w, t, b, cy, e] = sectionAt(boom.keys, z), n = Math.max(e, 1.2), dy = y - cy
+  return (Math.abs(x - boom.x) / w) ** n + (Math.abs(dy) / (dy >= 0 ? t : b)) ** n
+}
+
+/**
+ * A fin as the shipped design gives it, root row first, with its root moved out along the fin's
+ * own line to the boom's skin. The shipped root is on the boom's axis, which puts the last of
+ * the fin inside the boom thruster's open throat (the owner, 4 December 2026: a black V in the
+ * nozzle). The boom narrows aft, so the root is placed by the skin at the fin's trailing edge:
+ * it is on or under the skin along its whole chord and never reaches the nozzle's inner wall.
+ * The rest of the fin is the shipped surface, untouched.
+ */
+function trimFin(keys: number[][], boom: { keys: number[][]; x: number }): number[][] {
+  const [root, tip] = keys, at = (u: number) => root.map((v, i) => v + (tip[i] - v) * u)
+  const inside = (u: number) => { const r = at(u); return boomSkin(boom, r[0], r[1], r[2] + r[3]) < 1 }
+  let lo = 0, hi = 1
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (inside(mid)) lo = mid; else hi = mid }
+  return [at(Math.max(0, hi - ROOT_TUCK / Math.hypot(tip[0] - root[0], tip[1] - root[1]))), tip]
+}
 interface Panel { a: number[]; b: number[]; o: SurfOptions }
 interface Joint { keys: number[][]; o: BodyOptions; x: number; y: number; z: number }
 
@@ -64,21 +106,41 @@ function withoutTail(b: Builder | null, rec: Recorded): Builder {
     cockpit: (...a) => { b?.cockpit(...a) },
     port: (...a) => { b?.port(...a) },
     leg: (...a) => { b?.leg(...a) },
-    body: (mat, keys, o = {}) => { if (mat === 'chrome' && o.seg === 3 && o.around === 8) rec.joints.push({ keys, o }); else b?.body(mat, keys, o) },
-    surf: (keys, o = {}) => { if (o.flap) rec.panels.push({ keys, o }); else { rec.fixed.push(keys); b?.surf(keys, o) } },
+    body: (mat, keys, o = {}) => {
+      if (mat === 'chrome' && o.seg === 3 && o.around === 8) { rec.joints.push({ keys, o }); return }
+      // The booms: the mirrored bodies that end in a thruster.
+      if (o.exhaust && o.mirror && o.x) rec.boom = { keys, x: o.x }
+      b?.body(mat, keys, o)
+    },
+    surf: (keys, o = {}) => {
+      if (o.flap) { rec.panels.push({ keys, o }); return }
+      rec.fixed.push(keys)
+      // A fin: two rows, from the boom's axis to a corner of the side column (built before it).
+      const column = rec.panels.find(p => p.keys[p.keys.length - 1][0] !== 0), boom = rec.boom
+      const fin = keys.length === 2 && boom && keys[0][0] === boom.x && column?.keys.some(row => Math.hypot(row[0] - keys[1][0], row[1] - keys[1][1]) < .06)
+      if (fin) { const trimmed = trimFin(keys, boom); rec.fins.push(trimmed); b?.surf(trimmed, o) } else b?.surf(keys, o)
+    },
   }
   return stand as unknown as Builder
 }
 
-/** The shipped jet with its tail ring left out. The fins that carried the ring stay. */
+/** The shipped jet with its tail ring left out. The fins that carried the ring stay, their roots trimmed to the booms' skin. */
 export const TAILLESS_JET: JetDesign = {
   ...SHIPPED_JET, id: 'hex-mk2-tail-study', name: 'Hexring Mk2 tail fold',
-  build: b => SHIPPED_JET.build(withoutTail(b, { panels: [], joints: [], fixed: [] })),
+  build: b => SHIPPED_JET.build(withoutTail(b, recording())),
+}
+
+/** The fins as the study builds them (root row, tip row; right side) and the boom they meet, for checks. */
+export function readFins(): { fins: number[][][]; boom: { keys: number[][]; x: number } } {
+  const rec = recording()
+  SHIPPED_JET.build(withoutTail(null, rec))
+  if (!rec.boom || rec.fins.length !== 2) throw new Error('Tail fold study: the shipped jet no longer has two fins on a boom.')
+  return { fins: rec.fins, boom: rec.boom }
 }
 
 /** Reads the ring out of the shipped design. Throws if the ring is no longer three panels and four joints. */
 export function readShippedTail(): TailSpec {
-  const rec: Recorded = { panels: [], joints: [], fixed: [] }
+  const rec = recording()
   SHIPPED_JET.build(withoutTail(null, rec))
   const stop = (what: string): never => { throw new Error(`Tail fold study: the shipped jet's tail ring changed (${what}). Update src/dev/vehicleLab/jetTail/rig.ts.`) }
   const panel = (p: Recorded['panels'][number]): Panel => ({ a: p.keys[0], b: p.keys[p.keys.length - 1], o: p.o })
@@ -364,10 +426,13 @@ export class TailRig {
     // them draw into their own corner nodes at the same time, with bare ends.
     this.draw(1, this.ua1, this.ua2, this.nt, g.ur, g.aU, g.lU, upper); this.draw(0, this.ua1, this.ua2, null, g.ur, g.aU, g.lU, upper)
     this.draw(0, this.la1, this.la2, this.nb, g.lr, g.aL, g.lL, lower); this.draw(1, this.la1, this.la2, null, g.lr, g.aL, g.lL, lower)
-    // Each side column parts in the middle: the lower half draws down into the lower corner
-    // node and the upper half up into the upper one.
-    this.bar2(this.fl1, g.lr[0], g.lr[1], Math.PI / 2, 0, 1 - column)
-    this.bar2(this.fl2, g.ur[0], g.ur[1] - g.lF / 2, Math.PI / 2, column, 1)
+    // The side columns go counterclockwise too, each whole: the right one slides up into the
+    // upper right corner node, the left one down into the lower left.
+    const h = g.lF / 2
+    this.bar(this.fl1[0], g.lr[0], g.lr[1] + g.lF * column, Math.PI / 2, 0, clamp01((1 - column) / .5))
+    this.bar(this.fl2[0], g.lr[0], g.lr[1] + h + g.lF * column, Math.PI / 2, 0, clamp01((.5 - column) / .5))
+    this.bar(this.fl1[1], -g.lr[0], g.lr[1] - g.lF * column, Math.PI / 2, clamp01(column / .5), 1)
+    this.bar(this.fl2[1], -g.lr[0], g.lr[1] + h - g.lF * column, Math.PI / 2, clamp01((column - .5) / .5), 1)
   }
 
   /**
