@@ -17,10 +17,11 @@
  *
  * Horizontal only: y is always 0.
  */
-import { worldSeed } from '../../../shared/params'
+import { localizedThermals, thermalClimb, worldSeed } from '../../../shared/params'
 import { seaLevel } from '../seaLevel'
 import type { Terrain } from '../Terrain'
-import { STORMINESS_REFERENCE, atmosphereValue, gustiness, storminess, windDirection, windSpeed } from './params'
+import { addThermalWind, thermalColumns } from './thermals'
+import { thermalLift, thermals, STORMINESS_REFERENCE, atmosphereValue, gustiness, storminess, windDirection, windSpeed } from './params'
 
 /** Everything the field depends on, as plain numbers. */
 export interface WindFrame {
@@ -286,6 +287,12 @@ export function windDrift<T extends Vec3Like>(x: number, y: number, z: number, o
 // ---------------------------------------------------------------------------------------
 
 const roomFrame = {} as WindFrame
+
+export function addThermalWindAtListener(position: Vec3Like, out: Vec3Like): void {
+  if (!localizedThermals.value || !driftTerrain || atmosphereValue() <= 0.05) return
+  addThermalWind(thermalColumns(driftTerrain as Terrain, worldSeed.value), driftTerrain.wrapSize,
+    position, thermalClimb.value * thermals.value * thermalLift.value * atmosphereValue() / 1.65, out)
+}
 
 /**
  * The room's prevailing wind heading in radians, 0 blowing toward +x and pi / 2 toward +z.

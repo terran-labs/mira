@@ -1,3 +1,4 @@
+import { localizedThermals, thermalRadius } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
 import type { LavaFeatures } from '../terrain/lava'
 import type { Terrain } from '../Terrain'
@@ -25,12 +26,14 @@ export function buildThermals(terrain: Terrain, seed: number): ThermalColumn[] {
     return state / 4294967296
   }
   function add(x: number, y: number, z: number, radius: number, hotSpring = false): void {
+    const localized = localizedThermals.value > 0
+    if (localized) radius = (20 + (radius - 48) / 3) * thermalRadius.value
     if (columns.some(c => {
       const dx = terrain.wrapSize ? wrapDelta(c.x, x, terrain.wrapSize) : x - c.x
       const dz = terrain.wrapSize ? wrapDelta(c.z, z, terrain.wrapSize) : z - c.z
       return Math.hypot(dx, dz) < radius + c.radius
     })) return
-    columns.push({ x, y, z, radius, hotSpring, height: radius * (4 + random() * 2) })
+    columns.push({ x, y, z, radius, hotSpring, height: localized ? 120 + 80 * random() : radius * (4 + random() * 2) })
   }
   const world = terrain as Terrain & { data?: { lava: LavaFeatures } }
   for (const pool of world.data?.lava.pools ?? []) {
@@ -62,16 +65,36 @@ export function addThermalWind(columns: readonly ThermalColumn[], size: number |
   }
 }
 
-const cache = new WeakMap<Terrain, { seed: number; columns: ThermalColumn[] }>()
+// Reduce gravity support over the last metre per second so crossing the cap is smooth.
+export function thermalAcceleration(strength: number, cap: number, verticalSpeed: number, gravity: number): number {
+  const error = cap - verticalSpeed
+  const support = Math.min(1, Math.max(0, error))
+  return strength * support * (gravity + 2 * Math.min(cap, Math.max(0, error)))
+}
+
+/** Distribute rising wisps through the same volume sampled by the vehicle. */
+export function plumePosition(c: ThermalColumn, i: number, count: number, angle: number,
+  phase: number, localized: boolean, out: Vec3Like): void {
+  const radius = localized ? c.radius * Math.sqrt((i + 0.5) / count) : 1 + i % 6
+  const drift = Math.sin(angle + phase * 5) * phase
+  const heading = localized ? angle + drift * 0.15 : angle
+  out.x = c.x + Math.cos(heading) * radius + (localized ? 0 : drift)
+  out.y = c.y + phase * (localized ? c.height : 17)
+  out.z = c.z + Math.sin(heading) * radius
+}
+
+const cache = new WeakMap<Terrain, { seed: number; radiusScale: number; columns: ThermalColumn[] }>()
 export function thermalColumns(terrain: Terrain, seed: number): readonly ThermalColumn[] {
   let entry = cache.get(terrain)
   if (!entry) {
-    entry = { seed: NaN, columns: [] }
+    entry = { seed: NaN, radiusScale: NaN, columns: [] }
     cache.set(terrain, entry)
     terrain.onRegenerate?.(() => { entry!.seed = NaN })
   }
-  if (entry.seed !== seed) {
+  const radiusScale = localizedThermals.value ? thermalRadius.value : 0
+  if (entry.seed !== seed || entry.radiusScale !== radiusScale) {
     entry.columns = buildThermals(terrain, seed)
+    entry.radiusScale = radiusScale
     entry.seed = seed
   }
   return entry.columns

@@ -67,6 +67,7 @@ The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter o
 ## 7. Photorealistic FX, Fire, Smoke, Energy, and Geometry-Matched Glows
 
 - **Volumetric subtlety over hard silhouettes:** Fire, lava fumes, thermal plumes, smoke, mist, and energy FX must rely on soft volumetric noise wisps, delicate heat distortion or shimmer, and crisp pinpoint embers or floating sparks (`ThermalPlumes.ts`, `fx/`).
+- The owner chose localized thermal pockets on 5 December 2026. Spread their rising wisps across the radius and height where a vehicle can catch lift.
 - **Strict cutout and cartoon ban:** Never use opaque cartoon cutouts, hard-edged teardrop sprites, cover-blended billboard silhouettes, flat solid cones or discs, or oversized uniform ring loops. Flame tongues and plasma bursts must dissolve organically into atmosphere with zero sticker-like borders.
 - **Geometry-matched structure glows:** Particle glows and aura fields must belong to the geometry of their host structure. For example, giant underwater rings carry a soft dancing interior aura filling the ring opening rather than a vertical bar slicing across them; reserve vertical light columns strictly for vertical structures such as obelisks and spires.
 - **Zorb lattice bloom** (owner, 4 December 2026, #226). Give the vertical scan time to read. The shell starts opening as the wings start folding and starts closing as the wings unfold.

@@ -1,3 +1,4 @@
+import { addThermalWindAtListener } from '../world/weather/wind'
 /**
  * The wind, generated: filtered noise whose loudness and brightness follow the speed of the
  * air past the CAMERA.
@@ -121,6 +122,7 @@ export class WeatherWind {
     last.x = position.x; last.y = position.y; last.z = position.z; last.t = now
 
     const w = windDrift(position.x, position.y, position.z, this.wind)
+    addThermalWindAtListener(position, w)
     const rel = this.rel
     rel.x = w.x - v.x * OWN_MOTION; rel.y = w.y - v.y * OWN_MOTION; rel.z = w.z - v.z * OWN_MOTION
     this.airspeed = Math.hypot(rel.x, rel.y, rel.z)
