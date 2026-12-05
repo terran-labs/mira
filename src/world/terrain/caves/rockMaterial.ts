@@ -1,0 +1,70 @@
+/**
+ * The one material every rock built by the cave foundation wears (issue #288): cavern walls,
+ * roofs, pillars and portal collars, and spring cave hoods welded into their slope.
+ *
+ * Its whole job is the join. A vertex's `cavernSkin` says how much it is still the hill: at 1
+ * the colour is the terrain's own ground colour at that spot, with no relief of its own, so
+ * where the rock runs into the ground the two are the same surface to the eye; toward 0 it
+ * becomes rock, with the reef's stone (bedding, grain, crevices, relief). `cavernLight` darkens
+ * with depth and `cavernGlow` lights a lava spring's vault.
+ *
+ * One instance per world, shared by the systems that use it, so it is one node graph and one
+ * set of pipelines however many caves there are.
+ */
+import * as THREE from 'three/webgpu'
+import { attribute, float, mix, normalGeometry, positionWorld, sin, uniform, vec3 } from 'three/tsl'
+import { applyCurve } from '../../curve'
+import { stoneLook } from '../BenthicReef'
+import type { TerrainMaterial } from '../material'
+
+export interface CaveRock {
+  material: THREE.MeshStandardNodeMaterial
+  /** Strength of a lava spring's inner glow (`world.springCaveGlow`). */
+  lavaGlow: { value: number }
+  /** Seconds, for the glow's slow flicker. */
+  clock: { value: number }
+  dispose(): void
+}
+
+export function createCaveRock(look: TerrainMaterial): CaveRock {
+  const lavaGlow = uniform(1), clock = uniform(0)
+  const p = positionWorld
+  const skin = attribute<'float'>('cavernSkin', 'float')
+  const light = attribute<'float'>('cavernLight', 'float')
+  const glow = attribute<'float'>('cavernGlow', 'float')
+  const volcanic = attribute<'float'>('volcanic', 'float')
+  // The reef's stone at the size of a cave wall. Relief and bedding fade out toward the join,
+  // where the rock becomes the hill and takes the ground's own colour.
+  const stone = stoneLook(p, { scale: 0.45, relief: 1.25, silt: 0.15 })
+  const inside = float(1).sub(skin)
+  const rock = look.groundColour(p, normalGeometry.y, volcanic.max(0.55), true)
+  const ground = look.groundColour(p, normalGeometry.y, volcanic)
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
+  material.name = 'cave-rock'
+  material.colorNode = mix(ground, rock.mul(mix(vec3(1), stone.gain, inside)), inside).mul(light)
+  material.roughnessNode = mix(float(0.92), stone.roughness, inside)
+  material.normalNode = stone.normal(inside)
+  material.emissiveNode = vec3(1.25, 0.28, 0.03).mul(glow).mul(lavaGlow)
+    .mul(sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94))
+  applyCurve(material)
+  return { material, lavaGlow, clock, dispose: () => material.dispose() }
+}
+
+/** A geometry for the cave rock material from plain arrays. */
+export function caveRockGeometry(name: string, a: {
+  positions: Float32Array; normals: Float32Array; volcanic: Float32Array
+  skin: Float32Array; light: Float32Array; glow: Float32Array; indices: Uint32Array
+}): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry()
+  g.name = name
+  g.setAttribute('position', new THREE.BufferAttribute(a.positions, 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(a.normals, 3))
+  g.setAttribute('volcanic', new THREE.BufferAttribute(a.volcanic, 1))
+  g.setAttribute('cavernSkin', new THREE.BufferAttribute(a.skin, 1))
+  g.setAttribute('cavernLight', new THREE.BufferAttribute(a.light, 1))
+  g.setAttribute('cavernGlow', new THREE.BufferAttribute(a.glow, 1))
+  g.setIndex(new THREE.BufferAttribute(a.indices, 1))
+  g.computeBoundingBox()
+  g.computeBoundingSphere()
+  return g
+}

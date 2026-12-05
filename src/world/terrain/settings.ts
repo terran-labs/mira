@@ -3,7 +3,7 @@
  * (`deferred`) because regenerating the mesh and collider is a visible hitch.
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
-import { macroShapes, riverSeating } from '../../../shared/previewParams'
+import { macroShapes, riverSeating, terrainCaves } from '../../../shared/previewParams'
 import { BIOME_NAMES } from '../../../shared/recipes'
 
 const P = { scope: 'world', group: 'Terrain', deferred: true } as const
@@ -162,6 +162,8 @@ export interface TerrainSettings {
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
+  /** 1: caves are welded into their slopes and a prototype cavern is cut (previewParams.ts terrainCaves). */
+  caves: number
   volcanoHeight: number
   volcanoRadius: number
   calderaSize: number
@@ -202,6 +204,7 @@ export interface TerrainSettings {
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   macroShapes,
   riverSeating,
+  caves: terrainCaves,
   volcanoHeight: terrainVolcanoHeight,
   volcanoRadius: terrainVolcanoRadius,
   calderaSize: terrainCalderaSize,

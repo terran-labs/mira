@@ -85,6 +85,11 @@ export interface Terrain {
   heightAt(x: number, z: number): number
   /** Visible mesh height before the common planet bend; respects the current render LOD. */
   renderHeightAt?(x: number, z: number): number
+  /**
+   * The ground a camera at height `y` must stay above at (x, z). Differs from `heightAt` only
+   * over a cavern, whose floor is the height grid: from above, the ground is the hill's surface.
+   */
+  viewHeightAt?(x: number, z: number, y: number): number
   /** Base grid spacing for exact visual segment/triangle intersection samples. */
   readonly renderCellSize?: number
   /** Unit ground normal at a world position. */

@@ -21,6 +21,7 @@
  * Every plant is on dry ground above the sea, on a slope gentle enough to hold it, and
  * clear of roads, spawn pads, rivers, pools and the lake. `treeCover` scales how much grows.
  */
+import { nearCavern } from './caves/cavernLayout'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
 import { archPierPositions } from './archLayout'
 import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
@@ -92,6 +93,9 @@ function riverEdgeDistance(data: TerrainData, x: number, z: number, within: numb
 
 const unit = (bits: number) => (bits & 1023) / 1023
 
+/** Nothing is planted over a cavern's carved pit: its ground there is the cavern's floor, under the hill. */
+const CAVERN_PLANT_CLEAR = 17
+
 export const forestPass: TerrainPass = {
   name: 'forest',
   run(data) {
@@ -134,6 +138,7 @@ export const forestPass: TerrainPass = {
           const mdz = wrapDelta(z, monument.z, data.size)
           if (mdx * mdx + mdz * mdz < monR2) continue
         }
+        if (nearCavern(data, x, z, CAVERN_PLANT_CLEAR)) continue
         if (caves.length) {
           let inCave = false
           for (const c of caves) {

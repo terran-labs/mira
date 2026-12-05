@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { bicubicElevation } from './bicubic'
 import type { TerrainData } from './generate'
+import { nearWeldedRock } from './caves/cavernLayout'
 
 /** Offsets point to four anti-diagonally split half-cells, in row-major order. */
 export interface CliffDetail {
@@ -54,7 +55,10 @@ export function refineCliffs(base: THREE.BufferGeometry, data: TerrainData, x0: 
       const meanZ = (hc - ha + hd - hb) / 2
       const slope = Math.min(meanX ** 2 + meanZ ** 2,
         (hb - ha) ** 2 + (hc - ha) ** 2, (hd - hc) ** 2 + (hd - hb) ** 2)
-      if (slope > minGradientSq && Math.min(road.getX(a), road.getX(b), road.getX(c), road.getX(d)) > roadClear) {
+      // By a cavern or a welded spring cave the rock is joined to the ground as the collider has
+      // it: a curved midpoint there would bulge through the join.
+      if (slope > minGradientSq && Math.min(road.getX(a), road.getX(b), road.getX(c), road.getX(d)) > roadClear
+        && !nearWeldedRock(data, (x0 + x + 0.5) * data.cell - data.size / 2, (z0 + z + 0.5) * data.cell - data.size / 2)) {
         eligible[z * cells + x] = 1
       }
     }
