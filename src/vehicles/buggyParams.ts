@@ -6,6 +6,9 @@
 import { defineParam } from '../../shared/params'
 import { definePresets } from '../../shared/presets'
 
+import { buggyCornerDownforce, buggySteerLimit, buggySlide, buggyFollowMax, buggyFollowSmoothing } from '../../shared/previewParams'
+export { buggySteerLimit, buggySlide, buggyFollowMax, buggyFollowSmoothing }
+
 export const buggyPower = defineParam({
   id: 'buggy.power', label: 'Power', group: 'Buggy', scope: 'world',
   default: 1, min: 0.5, max: 1.5, step: 0.01,
@@ -120,28 +123,19 @@ export const buggyGrip = defineParam({
   default: 1.2, min: 0.3, max: 2, step: 0.01,
 })
 /**
- * Friction coefficient at the grip fade speed and above. Classic Mira friction had no ceiling,
- * so it could change direction at speed far harder than a real tyre; this is what lets next-gen
- * do the same. (The id is from when this was the sliding coefficient.)
+ * Next-gen aerodynamic downforce with the wheels down, in g at 40 m/s. It grows with speed
+ * squared. Off by default: grip at speed is already three times the grip at rest, and with
+ * the tail fin on, 0.3 g of it pressed the buggy onto its bump stops hard enough to flip it
+ * over a 0.4 m bump at 42 m/s, where the owner wants a clean launch.
  */
-export const buggySlide = defineParam({
-  id: 'buggy.slide', label: 'Grip at high speed', group: 'Buggy', scope: 'world',
-  default: 3.3, min: 0.2, max: 4, step: 0.01,
+export const buggyDownforce = defineParam({
+  id: 'buggy.downforce', label: 'Downforce at speed (g)', group: 'Buggy', scope: 'world',
+  default: 0, min: 0, max: 1, step: 0.05,
 })
 /** Speed (m/s) by which grip has gone from its low speed to its high speed value. */
 export const buggyGripFade = defineParam({
   id: 'buggy.gripFade', label: 'High speed from (m/s)', group: 'Buggy', scope: 'world',
   default: 30, min: 5, max: 80, step: 1,
-})
-/**
- * Next-gen steering limit at speed, as a multiple of what the tyres can hold. Up to half the
- * grip fade speed full lock asks for 1.1 times the grip, so it corners without sliding. From
- * there to the fade speed that loosens to this value: 1 grips, higher breaks into a drift. The
- * classic Mira angles are always the ceiling.
- */
-export const buggySteerLimit = defineParam({
-  id: 'buggy.steerLimit', label: 'Steering at speed (x grip)', group: 'Buggy', scope: 'world',
-  default: 2, min: 0.5, max: 4, step: 0.05,
 })
 /** Next-gen regen braking on the reverse key while rolling forward, in g at full key. */
 export const buggyRegen = defineParam({
@@ -215,15 +209,6 @@ export const buggySteerOverride = defineParam({
   default: 0.5, min: 0, max: 1, step: 0.05,
 })
 /**
- * Seconds the counter-steer assist takes to follow the slide angle. Instant, it chased every
- * bounce over rough ground and steered hard while a wheel was in the air, which threw the buggy
- * into spins (owner, 30 November 2026). It also weakens with each wheel off the ground.
- */
-export const buggyFollowSmoothing = defineParam({
-  id: 'buggy.followSmoothing', label: 'Counter-steer smoothing (s)', group: 'Buggy', scope: 'world',
-  default: 0, min: 0, max: 1, step: 0.01,
-})
-/**
  * Shift as a rear handbrake (owner, 30 November 2026: "holding Shift should be more like a rear
  * axle handbrake that allows me to take turns at speed and drift around corners, especially when
  * the throttle is also on"). Above buggy.handbrakeStop the rear wheels keep only this share of
@@ -245,11 +230,6 @@ export const buggyHandbrakeStop = defineParam({
   id: 'buggy.handbrakeStop', label: 'Handbrake below this, full brake (m/s)', group: 'Buggy', scope: 'world',
   default: 4, min: 0, max: 15, step: 0.5,
 })
-/** Most the counter-steer assist may swing the front wheels, degrees. Was a fixed 45. */
-export const buggyFollowMax = defineParam({
-  id: 'buggy.followMax', label: 'Counter-steer limit (deg)', group: 'Buggy', scope: 'world',
-  default: 30, min: 5, max: 45, step: 1,
-})
 /**
  * Next-gen rear steering at speed, as a fraction of the Mira rear angle. Mira steers the
  * rear wheels against the fronts at every speed (1), which tightens slow turns but makes the
@@ -269,16 +249,6 @@ export const buggyRearSteerFast = defineParam({
 export const buggySideHold = defineParam({
   id: 'buggy.sideHold', label: 'Grip kept in a slide', group: 'Buggy', scope: 'world',
   default: 0.5, min: 0, max: 1, step: 0.05,
-})
-/**
- * Next-gen aerodynamic downforce with the wheels down, in g at 40 m/s. It grows with speed
- * squared. Off by default: grip at speed is already three times the grip at rest, and with
- * the tail fin on, 0.3 g of it pressed the buggy onto its bump stops hard enough to flip it
- * over a 0.4 m bump at 42 m/s, where the owner wants a clean launch.
- */
-export const buggyDownforce = defineParam({
-  id: 'buggy.downforce', label: 'Downforce at speed (g)', group: 'Buggy', scope: 'world',
-  default: 0, min: 0, max: 1, step: 0.05,
 })
 /**
  * Next-gen tail fin: a side force at the tail that grows with speed and turns the buggy to
@@ -358,27 +328,35 @@ export const buggySelfRightSpin = defineParam({
 export const BUGGY_PRESETS = definePresets('Buggy', [
   {
     name: 'Assisted',
-    description: 'The default. Counter-steer assist and a tail fin catch any slide, so it stays under control at speed; it is heavier to turn at speed and the wheels steer themselves. Three changes from the Sunday 15 November version: the fin works only on the ground, the wings keep stall blending, and grip at high speed is 3.3 instead of 3.',
-    values: { 'buggy.steerFollow': 1, 'buggy.rearSteerFast': 0, 'buggy.sideHold': 0.5, 'buggy.fin': 1, 'buggy.finAir': false, 'buggy.stability': 0, 'buggy.steerLimit': 2, 'buggy.slide': 3.3, 'buggy.downforce': 0, 'buggy.flightSlip': true, 'buggy.flightModel': 1 },
+    description: 'The default. Counter-steer and a tail fin help catch slides at speed.',
+    values: {
+      'buggy.steerFollow': 1, 'buggy.rearSteerFast': 0, 'buggy.sideHold': 0.5,
+      'buggy.fin': 1, 'buggy.finAir': false, 'buggy.stability': 0,
+      // Resolve these when selecting or matching the preset, after the room chooses its channel.
+      get 'buggy.steerLimit'() { return buggySteerLimit.def.default },
+      get 'buggy.slide'() { return buggySlide.def.default },
+      get 'buggy.cornerDownforce'() { return buggyCornerDownforce.def.default },
+      'buggy.downforce': 0, 'buggy.flightSlip': true, 'buggy.flightModel': 1,
+    },
   },
   {
     name: 'Balanced',
     description: 'The default until 26 November. Turns in sharper than it did before the assists, settles itself when you let go of the steering, and nothing acts on it in the air.',
-    values: { 'buggy.steerFollow': 0, 'buggy.rearSteerFast': 1, 'buggy.sideHold': 0.5, 'buggy.fin': 0, 'buggy.finAir': false, 'buggy.stability': 1, 'buggy.steerLimit': 2.75, 'buggy.slide': 3.3, 'buggy.downforce': 0, 'buggy.flightSlip': true, 'buggy.flightModel': 1 },
+    values: { 'buggy.steerFollow': 0, 'buggy.rearSteerFast': 1, 'buggy.sideHold': 0.5, 'buggy.fin': 0, 'buggy.finAir': false, 'buggy.stability': 1, 'buggy.steerLimit': 2.75, 'buggy.slide': 3.3, 'buggy.cornerDownforce': 0, 'buggy.downforce': 0, 'buggy.flightSlip': true, 'buggy.flightModel': 1 },
   },
   {
     name: 'Planted',
     description: 'Easy to turn at speed and the wheels never steer themselves; a small fin on the ground helps catch a slide, and nothing acts in the air.',
-    values: { 'buggy.steerFollow': 0, 'buggy.rearSteerFast': 0.6, 'buggy.sideHold': 0.7, 'buggy.fin': 0.4, 'buggy.finAir': false, 'buggy.stability': 0, 'buggy.steerLimit': 2.5, 'buggy.slide': 3.3, 'buggy.downforce': 0, 'buggy.flightSlip': true, 'buggy.flightModel': 1 },
+    values: { 'buggy.steerFollow': 0, 'buggy.rearSteerFast': 0.6, 'buggy.sideHold': 0.7, 'buggy.fin': 0.4, 'buggy.finAir': false, 'buggy.stability': 0, 'buggy.steerLimit': 2.5, 'buggy.slide': 3.3, 'buggy.cornerDownforce': 0, 'buggy.downforce': 0, 'buggy.flightSlip': true, 'buggy.flightModel': 1 },
   },
   {
     name: 'Classic',
     description: 'How it drove before the assists (Saturday 14 November): the tail steps out in a turn, and a slide is caught by letting go, not by counter-steering.',
-    values: { 'buggy.steerFollow': 0, 'buggy.rearSteerFast': 1, 'buggy.sideHold': 0, 'buggy.fin': 0, 'buggy.finAir': false, 'buggy.stability': 0, 'buggy.steerLimit': 2, 'buggy.slide': 3, 'buggy.downforce': 0, 'buggy.flightSlip': false, 'buggy.flightModel': 0 },
+    values: { 'buggy.steerFollow': 0, 'buggy.rearSteerFast': 1, 'buggy.sideHold': 0, 'buggy.fin': 0, 'buggy.finAir': false, 'buggy.stability': 0, 'buggy.steerLimit': 2, 'buggy.slide': 3, 'buggy.cornerDownforce': 0, 'buggy.downforce': 0, 'buggy.flightSlip': false, 'buggy.flightModel': 0 },
   },
   {
     name: 'Direct',
     description: 'No assists at all: the wheels do only what you say and nothing acts in the air. On the ground it drives as Classic does; the wings use stall blending.',
-    values: { 'buggy.steerFollow': 0, 'buggy.rearSteerFast': 1, 'buggy.sideHold': 0, 'buggy.fin': 0, 'buggy.finAir': false, 'buggy.stability': 0, 'buggy.steerLimit': 2, 'buggy.slide': 3, 'buggy.downforce': 0, 'buggy.flightSlip': true, 'buggy.flightModel': 1 },
+    values: { 'buggy.steerFollow': 0, 'buggy.rearSteerFast': 1, 'buggy.sideHold': 0, 'buggy.fin': 0, 'buggy.finAir': false, 'buggy.stability': 0, 'buggy.steerLimit': 2, 'buggy.slide': 3, 'buggy.cornerDownforce': 0, 'buggy.downforce': 0, 'buggy.flightSlip': true, 'buggy.flightModel': 1 },
   },
 ])

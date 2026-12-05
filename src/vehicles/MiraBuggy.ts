@@ -12,6 +12,7 @@
  * Unity semantics (forces, drag, ForceMode, euler angles, handedness) live in unityBody.ts.
  */
 import * as THREE from 'three/webgpu'
+import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
 import type { Game } from '../core/Game'
@@ -1103,7 +1104,7 @@ export class MiraBuggy extends Vehicle {
    */
   private aero(dt: number, mass: number, speed: number, grounded: number, side: number, yawRate: number, steerInput: number, pos: THREE.Vector3, q: THREE.Quaternion): void {
     const ub = this.ub
-    const down = buggyDownforce.value
+    const down = buggyDownforce.value + buggyCornerDownforce.value * Math.abs(steerInput)
     if (down > 0 && grounded > 0) {
       const k = Math.min(speed, AERO_SPEED_MAX) / AERO_SPEED
       ub.addForce(this.v2.copy(this.down).multiplyScalar(down * 9.81 * mass * k * k * (grounded / 4)))

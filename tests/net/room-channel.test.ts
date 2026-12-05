@@ -33,6 +33,10 @@ it.each([
   const duration = params.get('zorb.morphTime')!.def
   expect(duration.betaDefault).toBeGreaterThan(Number(duration.default))
   expect(guest.welcome.params[duration.id]).toBe(enabled ? duration.betaDefault : duration.default)
+  for (const id of ['buggy.steerLimit', 'buggy.cornerDownforce', 'buggy.slide', 'buggy.followMax', 'buggy.followSmoothing']) {
+    const def = params.get(id)!.def
+    expect(guest.welcome.params[id]).toBe(enabled ? def.betaDefault : def.default)
+  }
   expect(room.channel).toBe(hostChannel)
   expect(host.welcome.params['sky.lobbyCelestial']).toBe(enabled)
   expect(guest.welcome.params['sky.lobbyCelestial']).toBe(enabled)
