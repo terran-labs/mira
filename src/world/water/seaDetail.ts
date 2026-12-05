@@ -177,19 +177,40 @@ const foamPhaseVec = new THREE.Vector2()
 
 let snapAt = Number.NaN
 let snapTw = Number.NaN
-let snapKey = ''
+let snapSeed = Number.NaN
+let snapStorm = Number.NaN
+let snapWindSpeed = Number.NaN
+let snapGust = Number.NaN
+let snapWindDir = Number.NaN
+let snapChop = Number.NaN
+let snapGusts = Number.NaN
+let snapTurn = Number.NaN
+let snapStrength = Number.NaN
+let snapGustiness = Number.NaN
 let cachedSnap: SeaDetailSnapshot | null = null
 
 function currentSnapshot(): SeaDetailSnapshot {
   const t = waterTime()
   const tw = weatherTime()
+  const seed = worldSeed.value | 0
+  const storm = storminess.value
+  const ws = windSpeed.value
+  const gu = gustiness.value
+  const wd = windDirection.value
+  const ch = waterChop.value
+  const wg = waterGusts.value
+  const wt = waterWaveTurn.value
   const strength = prevailingWindStrength()
   const gust = prevailingWindGustiness()
-  const key = `${worldSeed.value | 0}|${storminess.value}|${windSpeed.value}|${gustiness.value}|${windDirection.value}|${waterChop.value}|${waterGusts.value}|${waterWaveTurn.value}|${strength}|${gust}`
-  if (cachedSnap && t === snapAt && tw === snapTw && key === snapKey) return cachedSnap
-  snapAt = t
-  snapTw = tw
-  snapKey = key
+  if (
+    cachedSnap && t === snapAt && tw === snapTw
+    && seed === snapSeed && storm === snapStorm && ws === snapWindSpeed
+    && gu === snapGust && wd === snapWindDir && ch === snapChop
+    && wg === snapGusts && wt === snapTurn && strength === snapStrength && gust === snapGustiness
+  ) return cachedSnap
+  snapAt = t; snapTw = tw; snapSeed = seed; snapStorm = storm; snapWindSpeed = ws
+  snapGust = gu; snapWindDir = wd; snapChop = ch; snapGusts = wg; snapTurn = wt
+  snapStrength = strength; snapGustiness = gust
   cachedSnap = seaDetailSnapshot(t, tw)
   return cachedSnap
 }
@@ -253,15 +274,22 @@ export const gustBandsAt = (xz: THREE.Node<'vec2'>) => {
 
 /** Calm (0) to rough (1) elongated cat's-paw patches drifting downwind in wind coordinates. */
 export function patchAtWind(along: THREE.Node<'float'>, across: THREE.Node<'float'>) {
-  const n = mx_noise_float(vec3(
-    along.mul(PATCH_ALONG_FREQ).add(seaSeedOffset.x),
-    across.mul(PATCH_ACROSS_FREQ).add(seaSeedOffset.y),
-    seaNoiseTime.mul(PATCH_RATE),
-  ))
-  const gA = sin(along.mul(BAND_A_COS * BAND_A_K).add(across.mul(BAND_A_SIN * BAND_A_K)).add(gustPhase.x))
-  const gB = sin(along.mul(BAND_B_COS * BAND_B_K).add(across.mul(BAND_B_SIN * BAND_B_K)).add(gustPhase.y))
-  const raw = n.mul(0.65).add(gA.mul(0.22)).add(gB.mul(0.13))
-  return mix(float(1), smoothstep(-0.45, 0.35, raw), patchiness)
+  return Fn(() => {
+    const out = float(1).toVar()
+    // Uniform guard skips 3D Perlin noise + 2 sines when gusts are off or calm.
+    If(patchiness.greaterThan(0.001), () => {
+      const n = mx_noise_float(vec3(
+        along.mul(PATCH_ALONG_FREQ).add(seaSeedOffset.x),
+        across.mul(PATCH_ACROSS_FREQ).add(seaSeedOffset.y),
+        seaNoiseTime.mul(PATCH_RATE),
+      ))
+      const gA = sin(along.mul(BAND_A_COS * BAND_A_K).add(across.mul(BAND_A_SIN * BAND_A_K)).add(gustPhase.x))
+      const gB = sin(along.mul(BAND_B_COS * BAND_B_K).add(across.mul(BAND_B_SIN * BAND_B_K)).add(gustPhase.y))
+      const raw = n.mul(0.65).add(gA.mul(0.22)).add(gB.mul(0.13))
+      out.assign(mix(float(1), smoothstep(-0.45, 0.35, raw), patchiness))
+    })
+    return out
+  })()
 }
 
 export const patchAt = (xz: THREE.Node<'vec2'>) => {
@@ -359,27 +387,27 @@ export function cpuPatchAt(vx: number, vz: number, snap: SeaDetailSnapshot = sea
 }
 
 /** CPU twin of `detailHeight` at world vertex `(vx, vz)`, for the near-plane CPU height patch. */
-export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: number, cell: number, t: number = waterTime()): number {
+export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: number, cell: number, t: number = waterTime(), snap?: SeaDetailSnapshot): number {
   if (!waterDetail.value) return 0
-  const snap = seaDetailSnapshot(t)
-  const strength = Math.min(1, Math.max(0, snap.chopStrength * waterWaveVisual.value))
+  const s = snap ?? seaDetailSnapshot(t)
+  const strength = Math.min(1, Math.max(0, s.chopStrength * waterWaveVisual.value))
   if (strength <= 0) return 0
   const dist = Math.hypot(vx - camX, vz - camZ)
   const near = 1 - smooth01(20, 80, dist)
   if (near <= 0) return 0
-  const patchHere = cpuPatchAt(vx, vz, snap)
-  const wx = mxPerlin3D(vx * 0.3 + snap.seedOx, vz * 0.3 + snap.seedOz, snap.noiseT * 0.6)
-  const wz = mxPerlin3D(vx * 0.3 + snap.seedOx + 17.3, vz * 0.3 + snap.seedOz + 5.1, snap.noiseT * 0.6)
-  const along = vx * snap.windCos + vz * snap.windSin
-  const across = vz * snap.windCos - vx * snap.windSin
+  const patchHere = cpuPatchAt(vx, vz, s)
+  const wx = mxPerlin3D(vx * 0.3 + s.seedOx, vz * 0.3 + s.seedOz, s.noiseT * 0.6)
+  const wz = mxPerlin3D(vx * 0.3 + s.seedOx + 17.3, vz * 0.3 + s.seedOz + 5.1, s.noiseT * 0.6)
+  const along = vx * s.windCos + vz * s.windSin
+  const across = vz * s.windCos - vx * s.windSin
   let d = 0, total = 0
   for (let i = 0; i < CHOP.length; i++) {
     const [length, offset, steepness] = CHOP[i]
     if (length < DETAIL_GEOMETRY_LENGTH) continue
     const k = TAU / length, a = steepness / k
     total += a
-    const arg = along * (k * Math.cos(offset)) + across * (k * Math.sin(offset)) + snap.phases[i] + wx * WARP[i][0] + wz * WARP[i][1]
-    d += Math.sin(arg) * a * snap.weights[i] * smooth01(3 * cell, 5 * cell, length)
+    const arg = along * (k * Math.cos(offset)) + across * (k * Math.sin(offset)) + s.phases[i] + wx * WARP[i][0] + wz * WARP[i][1]
+    d += Math.sin(arg) * a * s.weights[i] * smooth01(3 * cell, 5 * cell, length)
   }
   return total > 0 ? (d / total) * VISUAL_DETAIL_MAX * strength * (0.35 + 0.65 * patchHere) * near : 0
 }

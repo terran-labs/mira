@@ -248,8 +248,11 @@ export class TetherLook {
     const pulse = float(1).sub(smoothstep(0, 1, pf)).mul(tension).mul(ends)
     // The sheath: a wide soft glow that shimmers while slack and brightens under tension.
     const soft = float(1).sub(across)
+    const soft2 = soft.mul(soft)
+    const soft3 = soft2.mul(soft)
+    const soft4 = soft2.mul(soft2)
     const shimmer = sin(s.mul(1.9).sub(this.clock.mul(2.6))).mul(0.5).add(0.5).mul(float(1).sub(tension)).mul(0.6).add(0.7)
-    const sheath = soft.pow(3).mul(this.sheath).mul(ends).mul(shimmer).mul(tension.mul(0.9).add(pulse.mul(1.2)).add(1)).mul(0.32)
+    const sheath = soft3.mul(this.sheath).mul(ends).mul(shimmer).mul(tension.mul(0.9).add(pulse.mul(1.2)).add(1)).mul(0.32)
     // Beads: a short soft pulse every BEAD_SPACING metres, moving with the phase.
     const f = s.add(col.w).div(BEAD_SPACING).fract().sub(0.5).abs().mul(BEAD_SPACING).div(BEAD_HALF)
     const along1 = max(float(0), float(1).sub(f))
@@ -263,8 +266,8 @@ export class TetherLook {
     // bloom), and the added tint undid the rest, so a taut cord 30 m off was a faint pale line
     // against the sky. By day it darkens far more, but only near its centre (a thin dark edge
     // around the bright filament, not a dark rope), and adds no tint back.
-    const nightA = soft.pow(2).mul(0.42)
-    const dayA = soft.pow(4).mul(DAY_DARKEN)
+    const nightA = soft2.mul(0.42)
+    const dayA = soft4.mul(DAY_DARKEN)
     const tintA = mix(nightA, dayA, this.day).mul(ends).clamp(0, 1).mul(fade)
     const w: N = waterHalfWeight(positionWorld, sideHalf)
     m.colorNode = light.mul(fade).add(col.xyz.mul(TINT).mul(tintA).mul(float(1).sub(this.day))).mul(hot).mul(w)
@@ -285,22 +288,29 @@ export class TetherLook {
     const r = p.length()
     const inside = r.lessThan(1).select(1, 0)
     const s = max(float(0), float(1).sub(r))
+    const s2 = s.mul(s)
+    const s3 = s2.mul(s)
+    const s4 = s2.mul(s2)
+    const s7 = s4.mul(s3)
+    const s14 = s7.mul(s7)
     // Star: a soft glow with a hot heart and two faint flares.
-    const flare = max(float(0), float(1).sub(p.y.abs().mul(16))).add(max(float(0), float(1).sub(p.x.abs().mul(16)))).mul(s.pow(3)).mul(0.5)
-    const star = s.pow(3).mul(0.55).add(s.pow(14).mul(2.4)).add(flare)
+    const flare = max(float(0), float(1).sub(p.y.abs().mul(16))).add(max(float(0), float(1).sub(p.x.abs().mul(16)))).mul(s3).mul(0.5)
+    const star = s3.mul(0.55).add(s14.mul(2.4)).add(flare)
     // Tail: brightest at the head (x = 1), thinning to nothing behind.
     const t = p.x.add(1).mul(0.5).clamp(0, 1)
     const across = max(float(0), float(1).sub(p.y.abs()))
-    const tail = t.mul(t).mul(across.pow(3)).mul(float(1).sub(smoothstep(0.82, 1, p.x))).mul(0.9)
+    const across3 = across.mul(across).mul(across)
+    const tail = t.mul(t).mul(across3).mul(float(1).sub(smoothstep(0.82, 1, p.x))).mul(0.9)
     // Ring: a crisp band with a soft halo, and one wave that runs outward on attach.
     const band = (radius: N, half: number) => { const d = max(float(0), float(1).sub(r.sub(radius).abs().div(half))); return d.mul(d) }
     const waveAt = mix(0.2, 1, wave)
     const pulse = band(waveAt, 0.09).mul(float(1).sub(wave)).mul(wave.greaterThan(0.001).select(1.6, 0))
-    const ring = band(float(0.74), 0.07).add(band(float(0.74), 0.32).mul(0.3)).add(s.pow(2).mul(0.12)).add(pulse).mul(inside)
+    const ring = band(float(0.74), 0.07).add(band(float(0.74), 0.32).mul(0.3)).add(s2.mul(0.12)).add(pulse).mul(inside)
     // Landing marker: thinner, with a faint centre point.
-    const marker = band(float(0.84), 0.05).add(band(float(0.84), 0.22).mul(0.22)).add(max(float(0), float(1).sub(r.div(0.1))).pow(2).mul(0.7)).mul(inside)
+    const centerDot = max(float(0), float(1).sub(r.div(0.1)))
+    const marker = band(float(0.84), 0.05).add(band(float(0.84), 0.22).mul(0.22)).add(centerDot.mul(centerDot).mul(0.7)).mul(inside)
     const shape = kind.lessThan(0.5).select(star, kind.lessThan(1.5).select(tail, kind.lessThan(2.5).select(ring, marker)))
-    const soft = kind.lessThan(0.5).select(s.pow(2), kind.lessThan(1.5).select(tail.mul(0.6), shape.clamp(0, 1).mul(0.55)))
+    const soft = kind.lessThan(0.5).select(s2, kind.lessThan(1.5).select(tail.mul(0.6), shape.clamp(0, 1).mul(0.55)))
     const tintA = soft.mul(col.w).clamp(0, 1)
     const hot: N = hotExposureNode()
     const w: N = waterHalfWeight(positionWorld, half)

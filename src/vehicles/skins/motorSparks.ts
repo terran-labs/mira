@@ -22,7 +22,8 @@ function makeMaterial(): T.SpriteNodeMaterial {
   m.scaleNode=vec2(size,size)
   const r=uv().sub(.5).length().mul(2)
   // A hard white core for sparks, a soft wide falloff for the halo.
-  const falloff=halo.greaterThan(.5).select(float(1).sub(r).clamp(0,1).pow(2.5),float(1).sub(smoothstep(.2,1,r)).pow(2))
+  const hr=float(1).sub(r).clamp(0,1),sf=float(1).sub(smoothstep(.2,1,r))
+  const falloff=halo.greaterThan(.5).select(hr.mul(hr).mul(hr.sqrt()),sf.mul(sf))
   m.colorNode=attribute('sparkTint','vec3').mul(hotExposureNode())
   m.opacityNode=falloff.mul(alive).mul(float(1).sub(unit.mul(spark)))
   return m
@@ -78,9 +79,15 @@ export class MotorSparks {
   /** Call once per frame after the halos and emissions. The buffers are small (under 2 KB). */
   commit(time:number,allowed:boolean):void {
     this.clock.value=time
-    const active=allowed&&(this.halosLit||time<this.sparksUntil)
+    const hasSparks=time<this.sparksUntil
+    const active=allowed&&(this.halosLit||hasSparks)
     this.mesh.visible=active
-    if(active)for(const a of [this.origin,this.velocity,this.info,this.tint])a.needsUpdate=true
+    if(active){
+      this.origin.needsUpdate=true
+      if(hasSparks)this.velocity.needsUpdate=true
+      this.info.needsUpdate=true
+      this.tint.needsUpdate=true
+    }
     this.halosLit=false
   }
 

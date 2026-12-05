@@ -86,39 +86,65 @@ export class Ripples {
     this.disturb(x,z,radius*1.8,strength*.4)
     this.pulses.add(x,z,Math.max(.6,radius*.4),strength*.5)
   }
+  private invCells = 1 / 256
+  private lastEventCount = 0
   // TSL node arguments intentionally accept any node shape supplied by the sea material.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private sampleCoord(p:any,lighting=false):any {
+    const edge=smoothstep(0,.06,p.x).mul(smoothstep(0,.06,p.y)).mul(smoothstep(0,.06,float(1).sub(p.x))).mul(smoothstep(0,.06,float(1).sub(p.y)))
+    // Always sample mip 0 explicitly: the field has no mipmaps, and rippleNormal/rippleLift sample inside
+    // a non-uniform If(inWindow) branch where implicit-derivative sampling is invalid in WGSL.
+    const field=this.source.sample(p).level(float(0))
+    const height=lighting ? this.wakeSheen.equal(1).select(field.r,field.b.add(field.r.sub(field.b).mul(this.wakeSheen))) : field.r
+    return height.mul(edge).mul(this.active)
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleHeight(worldXZ:any,lighting=false):any {
     const delta=worldXZ.sub(this.origin).sub(this.extent.mul(.5))
     const tile=this.tileSize.max(1)
     const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.div(tile).add(.5).floor().mul(tile)),delta)
     const p=local.div(this.extent).add(.5)
-    const edge=smoothstep(0,.06,p.x).mul(smoothstep(0,.06,p.y)).mul(smoothstep(0,.06,float(1).sub(p.x))).mul(smoothstep(0,.06,float(1).sub(p.y)))
-    const sample=this.source.sample(p)
-    // Always sample mip 0 explicitly: the field has no mipmaps, and rippleNormal samples inside
-    // a non-uniform If(inWindow) branch where implicit-derivative sampling is invalid in WGSL.
-    const field=sample.level(float(0))
-    const height=lighting ? this.wakeSheen.equal(1).select(field.r,field.b.add(field.r.sub(field.b).mul(this.wakeSheen))) : field.r
-    return height.mul(edge).mul(this.active)
+    return this.sampleCoord(p,lighting)
   }
   /** Metres to lift a surface vertex at `worldXZ` (water.rippleLift): the field made solid. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  rippleLift(worldXZ:any):any { return this.rippleHeight(worldXZ).mul(this.lift) }
+  rippleLift(worldXZ:any):any {
+    const compute=Fn(([xz]:[any])=>{
+      const out=float(0).toVar()
+      // Uniform guard skips tile wrap, 4 smoothsteps, and texture fetch on every sea vertex when asleep.
+      If(this.active.greaterThan(.5).and(this.lift.greaterThan(.001)),()=>{
+        const delta=xz.sub(this.origin).sub(this.extent.mul(.5))
+        const tile=this.tileSize.max(1)
+        const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.div(tile).add(.5).floor().mul(tile)),delta)
+        const p=local.div(this.extent).add(.5)
+        const inWindow=p.x.greaterThan(0).and(p.x.lessThan(1)).and(p.y.greaterThan(0)).and(p.y.lessThan(1))
+        If(inWindow,()=>{
+          out.assign(this.sampleCoord(p,false).mul(this.lift))
+        })
+      })
+      return out
+    })
+    return compute(worldXZ)
+  }
   private lift = uniform(waterRippleLift.value).setGroup(renderGroup).onRenderUpdate(()=>waterRippleLift.value)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleNormal(worldXZ:any):any {
     const compute=Fn(([xz]:[any])=>{
       const n=vec3(0,1,0).toVar()
-      const delta=xz.sub(this.origin).sub(this.extent.mul(.5))
-      const tile=this.tileSize.max(1)
-      const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.div(tile).add(.5).floor().mul(tile)),delta)
-      const coord=local.div(this.extent).add(.5)
-      const inWindow=coord.x.greaterThan(0).and(coord.x.lessThan(1)).and(coord.y.greaterThan(0)).and(coord.y.lessThan(1))
-      If(this.active.greaterThan(.5).and(inWindow),()=>{
-        const d=this.extent.div(this.cells)
-        const dx=this.rippleHeight(xz.add(vec2(d,0)),true).sub(this.rippleHeight(xz.sub(vec2(d,0)),true)).div(d.mul(2)).mul(RIPPLE_SLOPE)
-        const dz=this.rippleHeight(xz.add(vec2(0,d)),true).sub(this.rippleHeight(xz.sub(vec2(0,d)),true)).div(d.mul(2)).mul(RIPPLE_SLOPE)
-        n.assign(vec3(dx.negate(),1,dz.negate()).normalize())
+      // Uniform guard skips tile wrap and bounds math on every sea pixel when ripples are asleep.
+      If(this.active.greaterThan(.5),()=>{
+        const delta=xz.sub(this.origin).sub(this.extent.mul(.5))
+        const tile=this.tileSize.max(1)
+        const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.div(tile).add(.5).floor().mul(tile)),delta)
+        const coord=local.div(this.extent).add(.5)
+        const inWindow=coord.x.greaterThan(0).and(coord.x.lessThan(1)).and(coord.y.greaterThan(0)).and(coord.y.lessThan(1))
+        If(inWindow,()=>{
+          const inv=this.invCells
+          const scale=float(RIPPLE_SLOPE * this.cells * 0.5).div(this.extent)
+          const dx=this.sampleCoord(coord.add(vec2(inv,0)),true).sub(this.sampleCoord(coord.sub(vec2(inv,0)),true)).mul(scale)
+          const dz=this.sampleCoord(coord.add(vec2(0,inv)),true).sub(this.sampleCoord(coord.sub(vec2(0,inv)),true)).mul(scale)
+          n.assign(vec3(dx.negate(),1,dz.negate()).normalize())
+        })
       })
       return n
     })
@@ -136,16 +162,21 @@ export class Ripples {
       const sample=(offset:any)=>this.source.sample(p.add(offset)).rb
       const state=this.source.sample(p), h=state.rb, previous=state.ga
       const lap=sample(vec2(d,0)).add(sample(vec2(-d,0))).add(sample(vec2(0,d))).add(sample(vec2(0,-d))).sub(h.mul(4))
-      const coefficient=this.speed.div(120).div(this.extent.div(this.cells)).pow(2).min(.5)
+      const cfl=this.speed.div(120).div(this.extent.div(this.cells))
+      const coefficient=cfl.mul(cfl).min(.5)
       const impulse=vec2(0).toVar()
       const world=uv().mul(this.extent).add(this.origin)
       If(this.eventCount.greaterThan(0),()=>{
-        let sum: any=vec2(0)
+        const sum=vec2(0).toVar()
         // Negative packed radius marks ordinary bow/stern forcing. Both fields share
         // sampling, propagation and the existing RGBA targets in this single pass.
+        // Uniform-guard each slot on e.w != 0 so 1-4 disturbance frames skip the remaining 28-31 sqrts.
         for(const e of this.events) {
-          const kick=float(1).sub(world.sub(e.xy).length().div(e.z.abs())).max(0).pow(2).mul(e.w)
-          sum=sum.add(vec2(kick,e.z.lessThan(0).select(0,kick)))
+          If(e.w.notEqual(0),()=>{
+            const fall=float(1).sub(world.sub(e.xy).length().div(e.z.abs())).max(0)
+            const kick=fall.mul(fall).mul(e.w)
+            sum.addAssign(vec2(kick,e.z.lessThan(0).select(0,kick)))
+          })
         }
         impulse.assign(sum)
       })
@@ -221,16 +252,26 @@ export class Ripples {
     this.accumulator+=Math.max(0,Math.min(.05,dt))
     const count=Math.min(6,Math.floor(this.accumulator*120));this.accumulator-=count/120
     const events=this.queue.drain()
-    this.eventCount.value=Math.min(this.events.length,events.length)
-    this.events.forEach((u,i)=>{const e=events[i];u.value.set(e?.x??0,e?.z??0,e?.hullWake ? -e.radius : e?.radius??1,e?.strength??0)})
+    const activeEvents=Math.min(this.events.length,events.length)
+    this.eventCount.value=activeEvents
+    const touch=Math.max(activeEvents,this.lastEventCount)
+    for(let i=0;i<touch;i++){
+      const e=events[i]
+      if(e)this.events[i].value.set(e.x,e.z,e.hullWake ? -e.radius : e.radius,e.strength)
+      else this.events[i].value.set(0,0,1,0)
+    }
+    this.lastEventCount=activeEvents
     const saved=this.renderer.getRenderTarget()
     try {
       for(let i=0;i<Math.max(1,count);i++){
         this.stepWave.value=count>0?1:0
         this.index=1-this.index;this.renderer.setRenderTarget(this.targets[this.index]);this.quad!.render(this.renderer);this.stats.passes++
         this.source.value=this.targets[this.index].texture;this.shift.value.set(0,0)
-        this.eventCount.value=0
-        for(const e of this.events)e.value.w=0
+        if(i===0 && activeEvents>0){
+          this.eventCount.value=0
+          for(let k=0;k<activeEvents;k++)this.events[k].value.w=0
+          this.lastEventCount=0
+        }
       }
     } finally {this.renderer.setRenderTarget(saved)}
   }

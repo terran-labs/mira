@@ -18,7 +18,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  abs, attribute, cameraFar, cameraNear, clamp, dot, exp, float, instanceColor, max, mix, normalize, perspectiveDepthToViewZ,
+  Fn, If, abs, attribute, cameraFar, cameraNear, clamp, dot, exp, float, instanceColor, max, mix, normalize, perspectiveDepthToViewZ,
   positionGeometry, positionView, positionWorld, pow, smoothstep, texture, uniform, vec2, vec3,
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
@@ -143,7 +143,7 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   // Brightest through the middle of the beam and gone at its outline; the upper half of the
   // shell is dimmer still, so the beam's top edge is a soft fade, not a line against the dark.
   const up = smoothstep(-0.2, 1.0, positionGeometry.y.div(max(along, float(1e-3))))
-  const rim = pow(facing, float(3)).mul(float(1).sub(up.mul(0.75)))
+  const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75)))
   // Bright near the lamp, thinning toward the beam's reach: most of it in the first third. The
   // root eases in over the first CONE_ROOT of the length, so the narrow throat at the lamp, where
   // the shell's walls crowd into a few pixels, is not a white blob (#12).
@@ -158,7 +158,14 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   const height = (haze.hazeD as N).mul(exp(y.sub(haze.sea).div(haze.hazeH).negate()))
   const m = (texture(emptyMap()) as N).sample(vec2(positionWorld.x, positionWorld.z).mul(haze.bankInvSize).add(0.5)).level(float(0))
   haze.bankMaps.push(m)
-  const bank = m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y))
+  const bank = Fn(() => {
+    const out = float(0).toVar()
+    // Uniform guard skips fog-bank texture fetch when no fog banks are active.
+    If((haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001), () => {
+      out.assign(m.r.mul(haze.bankWeights.x).add(m.g.mul(haze.bankWeights.y)))
+    })
+    return out
+  })()
   const density = height.add(bank)
   const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
   // The sea surface here: whether one is live, and how far above it this fragment is.
@@ -206,7 +213,9 @@ const tilt = new T.Matrix4(), shape = new T.Matrix4()
  */
 export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, scratch: T.Matrix4, camera: T.Vector3 | undefined, pose: LampPose, lengths: readonly number[], water?: readonly number[]): number {
   tilt.makeRotationX(-lampPitch(pose))
+  const lampEye = mesh.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute
   const lampWater = mesh.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
+  const active = object.visible && brightness > 0
   for (let i = 0, k = 0; i < points.length && index < MAX_CONES; i += 2, k++, index++) {
     // The lamp's world height is the translation row of its matrix.
     const boost = underwaterBeam(lampDepth(points[i].matrixWorld.elements[13]))
@@ -217,12 +226,11 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     shape.makeScale(radius, radius, length)
     scratch.copy(points[i].matrixWorld).multiply(tilt).multiply(shape)
     let fade = 1
-    if (camera) fade = insideFade(scratch, camera, radius, length)
-    const lampEye = mesh.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute
-    lampEye.setXYZW(index, camera ? local.x : 0, camera ? local.y : 0, camera ? local.z : 1, slope)
+    if (active && camera) fade = insideFade(scratch, camera, radius, length)
+    lampEye.setXYZW(index, active && camera ? local.x : 0, active && camera ? local.y : 0, active && camera ? local.z : 1, slope)
     lampEye.needsUpdate = true
     if (lampWater) { lampWater.setXY(index, water?.[k * 2] ?? 0, water?.[k * 2 + 1] ?? 0); lampWater.needsUpdate = true }
-    if (!object.visible || !(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
+    if (!active || !(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
     mesh.setMatrixAt(index, scratch)
     mesh.setColorAt(index, tmpColour.copy(colour).multiplyScalar(brightness * fade * boost.gain))
   }

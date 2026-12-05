@@ -179,23 +179,24 @@ class EffectWorld implements System {
   /** The ground, for laying the pools; set when a vehicle attaches. */
   terrain:Terrain|null=null
   private readonly poolSources:PoolSource[]=[]
-  /** The surface a pool lies on: the ground, or the water over it. */
-  private readonly poolHeight=(x:number,z:number)=>{
-    const t=this.terrain!
-    const ground=t.renderHeightAt?.(x,z)??t.heightAt(x,z)
-    const liquid=t.liquidHeightAt?.(x,z)??-Infinity
-    const ice=liquid===-Infinity && t.surfaceAt?.(x,z)==='ice' ? t.heightAt(x,z) : -Infinity
-    return Math.max(ground,ice,liquid)
-  }
-  /** The bed below transparent water (opaque lava still stops the pool on top). */
-  private readonly poolGround=(x:number,z:number)=>{
+  private poolSampleX = Number.NaN
+  private poolSampleZ = Number.NaN
+  private poolSampleTop = 0
+  private poolSampleBed = 0
+  private samplePoolHeights(x:number,z:number){
+    if(x===this.poolSampleX&&z===this.poolSampleZ)return
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
     const ground=t.renderHeightAt?.(x,z)??t.heightAt(x,z)
     const liquid=t.liquidHeightAt?.(x,z)??-Infinity
-    if(liquid>ground && t.liquidKindAt?.(x,z)==='lava')return liquid
     const ice=liquid===-Infinity && t.surfaceAt?.(x,z)==='ice' ? t.heightAt(x,z) : -Infinity
-    return Math.max(ground,ice)
+    this.poolSampleTop=Math.max(ground,ice,liquid)
+    this.poolSampleBed=liquid>ground && t.liquidKindAt?.(x,z)==='lava' ? liquid : Math.max(ground,ice)
+    this.poolSampleX=x;this.poolSampleZ=z
   }
+  /** The surface a pool lies on: the ground, or the water over it. */
+  private readonly poolHeight=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleTop}
+  /** The bed below transparent water (opaque lava still stops the pool on top). */
+  private readonly poolGround=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleBed}
   /** The colour a pool's light takes: the ground's own (groundTone.ts), or a dim grey on water. */
   private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false)=>{
     const t=this.terrain!
@@ -277,7 +278,7 @@ class EffectWorld implements System {
     const night=enabled ? nightRamp*Number(groundPools.value)*headlightBrightness.value : 0
     if(night>0)for(const e of this.vehicles.values()){const pool=e.poolSource(night);if(pool)sources.push(pool)}
     const terrain=this.terrain
-    if(enabled&&terrain)this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size/2,this.poolGround)
+    if(enabled&&terrain){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size/2,this.poolGround)}
     const poolsOn=enabled && this.pools.drawn>0
     this.pools.mesh.visible=poolsOn
     this.pools.beyond.visible=poolsOn && hasWaterSplit()
@@ -489,6 +490,7 @@ class VehicleEffects {
     return writeVehicleCones(batch,index,this.vehicle.object,this.lampPoints,CONE_COLOUR,night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind),this.lampMatrix,camera,pose,this.coneLengths,this.coneWater)
   }
   writeLamps(batch:T.InstancedMesh,index:number):number {
+    if(this.vehicle.object.userData.ownLamps===true)return index
     this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar(headlightBrightness.value)
     this.root.updateWorldMatrix(true,true)
     return writeVehicleLamps(batch,index,this.vehicle.object,this.lampPoints,this.headMaterial.color,this.tailMaterial.color,this.lampMatrix,!this.vehicle.zorbed)
@@ -551,8 +553,10 @@ class VehicleEffects {
       this.headlightRig.beamIntensity=intensity*headlightBrightness.value
     }
     const far=p.distanceToSquared(w.game.camera.position)>qualityBudget().drawDistance**2
+    // Share one liquidHeightAt(p.x, p.z) sample between lavaFire, splash detection, and dry checks.
+    const liquid=far?-Infinity:(this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity)
     // Lava burns a sealed zorb as it burns anything else, so this runs before the zorb's early out.
-    if(far)this.inLava=false;else this.lavaFire(dt,raw,speed)
+    if(far)this.inLava=false;else this.lavaFire(dt,raw,speed,liquid)
     // A sealed zorb has no running engine plume, headlights, or tyre contact. Keep tail lamps
     // current above; particles already in flight finish their bounded lifetime.
     if(v.zorbed){this.reset();return}
@@ -560,12 +564,12 @@ class VehicleEffects {
     if(far)return
     this.dustTimer+=dt;this.exhaustTimer+=dt;this.trailTimer+=dt
     const rateScale=Number(graphicsLevel.value)===0?.25:Number(graphicsLevel.value)===1?.5:1
-    const ground=this.terrain.heightAt(p.x,p.z),height=p.y-ground
+    const ground=this.terrain.heightAt(p.x,p.z),height=p.y-ground,isDry=liquid<ground-.01
     const grounded=v.wheelsGrounded>0
     const impact=this.pendingLanding||(!this.buggy&&grounded&&!this.wasGrounded?-this.lastVertical:0)
-    if(impact>2&&this.dry(p)){at.set(p.x,ground+.15,p.z);const amount=this.dustAt(at,groundDust);w.puff(at,Math.min(2,impact/8)*Math.min(1,.4+amount*.6),groundDust)}
+    if(impact>2&&isDry){at.set(p.x,ground+.15,p.z);const amount=this.dustAt(at,groundDust);w.puff(at,Math.min(2,impact/8)*Math.min(1,.4+amount*.6),groundDust)}
     this.pendingLanding=0
-    const liquid=this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity,inside=p.y<liquid+.15
+    const inside=p.y<liquid+.15
     if(inside&&!this.inLiquid){const kind=(this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}).liquidKindAt?.(p.x,p.z)
       w.puff(at.set(p.x,liquid+.2,p.z),1.5,splashColor.setRGB(kind==='water'?.5:.65,kind==='water'?.7:.6,kind==='water'?.8:.55))}
     this.inLiquid=inside
@@ -653,7 +657,7 @@ class VehicleEffects {
         }
       }
       if(this.dustTimer>=1/(25*rateScale))this.dustTimer=0
-    }else if((v.kind==='hovercraft'||v.kind==='jet'&&!v.input.special)&&height<(v.kind==='hovercraft'?hoverPadRange.value:20)&&height>0&&this.dry(p)&&this.dustTimer>=1/(50*rateScale)){
+    }else if((v.kind==='hovercraft'||v.kind==='jet'&&!v.input.special)&&height<(v.kind==='hovercraft'?hoverPadRange.value:20)&&height>0&&isDry&&this.dustTimer>=1/(50*rateScale)){
       const maxDust=v.kind==='hovercraft'?hoverPadRange.value:20
       this.dustTimer=0;const strength=clamp(1-height/maxDust,0,1)*(v.kind==='jet'?this.throttle:1)
       if(strength>.02){const a=w.noise()*Math.PI*2,r=(v.kind==='hovercraft'?1.8:2)*w.noise();at.set(p.x+Math.cos(a)*r,ground+.15,p.z+Math.sin(a)*r)
@@ -718,10 +722,9 @@ class VehicleEffects {
    * and lava.contactSparks (flecks and embers); the rest of the lava.contactGas and lava.fleck
    * settings shape them.
    */
-  private lavaFire(dt:number,raw:{x:number;y:number;z:number},speed:number){
+  private lavaFire(dt:number,raw:{x:number;y:number;z:number},speed:number,surface:number){
     const v=this.vehicle,w=this.world,p=v.object.position
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
-    const surface=t.liquidHeightAt?.(p.x,p.z)??-Infinity
     const amount=contactFire.value,sparks=contactSparks.value
     const hull=LAVA_HULLS[this.buggy?'buggy':v.kind]??LAVA_HULLS.buggy
     const zorb=v.zorbed?Math.max(1,v.zorb?.radius??1.8):0

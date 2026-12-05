@@ -20,7 +20,7 @@
  * for the fog node and the sky band, so the two can never drift apart.
  */
 import { defineParam } from '../../../shared/params'
-import { dot, exp, float, max, min, mix, pow, select, smoothstep, sqrt, vec2, vec3 } from 'three/tsl'
+import { Fn, If, dot, exp, float, max, min, mix, pow, select, smoothstep, sqrt, vec2, vec3 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -89,14 +89,25 @@ export const SKY_HAZE_REACH = 20000
 // matches the Gaussian tangent column and the plane-parallel zenith column.
 export function skyHazeDepth(dir: N, u: SkyHazeInputs): N {
   const y = max(dir.y, 0)
-  const column = (height: N, density: N) => {
-    const slope = y.add(sqrt(y.mul(y).add(height.mul(u.invR).mul(8 / Math.PI)))).mul(0.5)
-    const span = height.div(max(slope, 1e-9))
-    const flatExponent = y.mul(SKY_HAZE_REACH).div(height)
-    const flatSpan = select(flatExponent.lessThan(0.001), float(SKY_HAZE_REACH).mul(float(1).sub(flatExponent.mul(0.5))),
-      height.div(max(y, 1e-9)).mul(float(1).sub(exp(flatExponent.negate()))))
-    return density.mul(exp(max(u.camAbove, 0).div(height).negate())).mul(select(u.invR.greaterThan(0), min(span, SKY_HAZE_REACH), flatSpan))
-  }
+  const column = (height: N, density: N) => Fn(() => {
+    const out = float(0).toVar()
+    // Uniform guard skips both curved and flat column paths when layer density is 0,
+    // and skips flat-world exp/div on curved planets (u.invR > 0).
+    If(density.greaterThan(1e-7), () => {
+      const spanOut = float(0).toVar()
+      If(u.invR.greaterThan(0), () => {
+        const slope = y.add(sqrt(y.mul(y).add(height.mul(u.invR).mul(8 / Math.PI)))).mul(0.5)
+        spanOut.assign(min(height.div(max(slope, 1e-9)), float(SKY_HAZE_REACH)))
+      }).Else(() => {
+        const flatExponent = y.mul(SKY_HAZE_REACH).div(height)
+        const flatSpan = select(flatExponent.lessThan(0.001), float(SKY_HAZE_REACH).mul(float(1).sub(flatExponent.mul(0.5))),
+          height.div(max(y, 1e-9)).mul(float(1).sub(exp(flatExponent.negate()))))
+        spanOut.assign(flatSpan)
+      })
+      out.assign(density.mul(exp(max(u.camAbove, 0).div(height).negate())).mul(spanOut))
+    })
+    return out
+  })()
   const tau = column(u.height, u.density).add(column(u.aerialHeight, u.aerialDensity))
   if (!u.uniformDensity) return tau
   const fogSpan = min(float(2800), float(420).div(max(dir.y, 0.08).add(0.04)))

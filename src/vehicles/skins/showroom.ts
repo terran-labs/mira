@@ -387,7 +387,7 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
     const out = float(0).toVar()
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
     If(run, () => {
-      const n = abs(normalLocal), w4 = n.mul(n).mul(n).mul(n), w = w4.div(w4.x.add(w4.y).add(w4.z))
+      const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.div(w4.x.add(w4.y).add(w4.z))
       const p = positionLocal.div(span)
       If(w.x.greaterThan(0.001), () => { out.addAssign(scale(p.zy, lean).mul(w.x)) })
       If(w.y.greaterThan(0.001), () => { out.addAssign(scale(p.xz, lean).mul(w.y)) })
@@ -407,8 +407,8 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
 function tyreHeight(activeMask: N | null): N {
   // Geometry attributes stay in the wheel frame; local nodes include instance transforms.
   // Use the same frame for the footprint so filtering follows each rotating tyre too.
-  const p = positionGeometry, radius = length(p.yz)
-  const footprint = length(fwidth(positionGeometry)).div(radius.max(.05).mul(.12))
+  const p = positionGeometry, radius = length(p.yz), rSafe = radius.max(.05)
+  const footprint = length(fwidth(positionGeometry)).div(rSafe.mul(.12))
   const fade = smoothstep(.6, .15, footprint)
   return Fn(() => {
     const out = float(0).toVar()
@@ -416,8 +416,9 @@ function tyreHeight(activeMask: N | null): N {
     If(run, () => {
       const angle = atan(p.y, p.z)
       const sidewall = smoothstep(.5, .85, abs(normalGeometry.x))
-      const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(abs(p.x).div(radius.max(.05)).mul(1.6))).sub(.5))
-      const tread = smoothstep(.1, .2, lug).mul(smoothstep(.02, .07, abs(p.x).div(radius.max(.05))))
+      const ax = abs(p.x).div(rSafe)
+      const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5))
+      const tread = smoothstep(.1, .2, lug).mul(smoothstep(.02, .07, ax))
       const ribs = sin(angle.mul(96)).mul(.5).add(.5).mul(.25)
       out.assign(mix(tread, ribs, sidewall).mul(radius.mul(.035)).mul(fade))
     })
@@ -596,7 +597,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     })(normal, flakeWeight)
     // Colour flip: toward grazing angles the paint shifts to its neighbouring hue, the
     // deeper indigo that the 2011 body shows where it turns away from the camera.
-    const grazing = float(1).sub(abs(dot(normalView, positionViewDirection))).pow(2.5)
+    const gBase = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0)
+    const grazing = gBase.mul(gBase).mul(gBase.sqrt())
     color = mix(color, color.zxy.mul(.35).add(color.mul(.45)), grazing.mul(.6).mul(flip))
   }
   // A little colour sinks into the grooves so the scales read in flat light as well.
@@ -687,7 +689,8 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   // setColors; a model shown alone falls back to the colour it was authored with.
   const tint = glowTint(accentOf(source, accent), .34)
   const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
-  const rim = float(1).sub(facing).pow(2.5)
+  const rBase = float(1).sub(facing)
+  const rim = rBase.mul(rBase).mul(rBase.sqrt())
   // faceDirection is 1 on the outside and -1 seen from within.
   const outside = faceDirection.mul(.5).add(.5)
   let strength: N
@@ -702,7 +705,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
       If(outside.greaterThan(0.5), () => {
         const latticeBand = float(0).toVar()
         If(latticeFade.greaterThan(0.001), () => {
-          const n = abs(normalLocal), w4 = n.mul(n).mul(n).mul(n), w = w4.div(w4.x.add(w4.y).add(w4.z))
+          const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.div(w4.x.add(w4.y).add(w4.z))
           const p = positionLocal.div(CANOPY_CELL)
           const edge = float(0).toVar()
           If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
@@ -710,7 +713,9 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
           If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
           const lattice = float(1).sub(smoothstep(0, .07, edge)).mul(latticeFade)
           // A band of light travelling from nose to tail about every three seconds.
-          const band = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5).pow(6)
+          const b1 = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5)
+          const b2 = b1.mul(b1)
+          const band = b2.mul(b2).mul(b2)
           latticeBand.assign(lattice.mul(band.mul(.9).add(.22)))
         })
         out.assign(rim.mul(1.1).add(latticeBand).add(.06))

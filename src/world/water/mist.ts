@@ -226,25 +226,31 @@ export class WaterfallMist {
     })
     material.positionNode = centre.add(right.mul(q.x.mul(halfSize))).add(up.mul(q.y.mul(halfSize)))
 
-    const noiseCoord = vec3(
-      rq.mul(1.85).add(vec2(random.z.mul(41.7), random.y.mul(11.3))),
-      age.mul(0.55).add(random.x.mul(19.1)),
-    )
-    const coarse = mx_fractal_noise_float(noiseCoord, 2, 2, 0.5).mul(0.5).add(0.5)
-    // Skip fine 2-octave FBM past 110 m where high-frequency mist detail falls below a pixel.
-    const fine = Fn(() => {
-      const f = float(0.5).toVar()
-      If(dist.lessThan(110), () => {
-        f.assign(mx_fractal_noise_float(
-          vec3(rq.mul(4.1).add(vec2(random.x.mul(29.3), random.z.mul(53.1))), age.mul(0.85)),
-          2, 2, 0.5,
-        ).mul(0.5).add(0.5))
+    const qLenSq = q.lengthSq()
+    const noisePair = Fn(() => {
+      const out = vec2(0.5, 0.5).toVar()
+      // Empty quad corners (|q|^2 >= 1.44 -> radialDist >= 0.99 -> softDisc == 0) skip all 4 FBM octaves.
+      If(qLenSq.lessThan(1.44), () => {
+        const noiseCoord = vec3(
+          rq.mul(1.85).add(vec2(random.z.mul(41.7), random.y.mul(11.3))),
+          age.mul(0.55).add(random.x.mul(19.1)),
+        )
+        out.x.assign(mx_fractal_noise_float(noiseCoord, 2, 2, 0.5).mul(0.5).add(0.5))
+        // Skip fine 2-octave FBM past 110 m where high-frequency mist detail falls below a pixel.
+        If(dist.lessThan(110), () => {
+          out.y.assign(mx_fractal_noise_float(
+            vec3(rq.mul(4.1).add(vec2(random.x.mul(29.3), random.z.mul(53.1))), age.mul(0.85)),
+            2, 2, 0.5,
+          ).mul(0.5).add(0.5))
+        })
       })
-      return f
+      return out
     })()
+    const coarse = noisePair.x
+    const fine = noisePair.y
     const fbm = coarse.mul(0.62).add(fine.mul(0.38))
 
-    const radialDist = q.length().add(coarse.sub(0.5).mul(0.42))
+    const radialDist = qLenSq.sqrt().add(coarse.sub(0.5).mul(0.42))
     const softDisc = float(1).sub(smoothstep(0.08, 0.98, radialDist)).max(0)
     const wispMask = smoothstep(0.18, 0.78, fbm.mul(softDisc.max(1e-4).pow(0.7)))
     const lifeFade = smoothstep(0, 0.16, age).mul(float(1).sub(smoothstep(0.38, 1, age)))
@@ -260,11 +266,12 @@ export class WaterfallMist {
 
     const light = createMistLighting()
     const tint = waterTint()
-    const zBulge = float(1).sub(q.lengthSq()).max(0.08).sqrt()
+    const zBulge = float(1).sub(qLenSq).max(0.08).sqrt()
     const puffNormal = normalize(right.mul(q.x).add(up.mul(q.y)).add(view.mul(zBulge)))
     const ndotl = puffNormal.dot(light.sunDir).clamp(-1, 1)
     const wrapDiffuse = smoothstep(-0.35, 0.85, ndotl)
-    const forwardScatter = view.negate().dot(light.sunDir).max(0).pow(3).mul(0.55)
+    const fwdDot = view.negate().dot(light.sunDir).max(0)
+    const forwardScatter = fwdDot.mul(fwdDot).mul(fwdDot).mul(0.55)
     const hemiFactor = puffNormal.y.mul(0.5).add(0.5)
     const ambient = mix(light.groundRad, light.skyRad, hemiFactor)
     const direct = light.sunRad.mul(wrapDiffuse.add(forwardScatter))
@@ -291,7 +298,23 @@ export class WaterfallMist {
     this.clock.value += dt
     this.strength.value = waterfallMist.value
     this.exposureDim.value = exposureDim
-    if (this.mesh) this.mesh.visible = waterfallMist.value > 0
+    if (this.mesh) {
+      let show = waterfallMist.value > 0
+      if (show && this.falls.length > 0 && this.tile.value > 0) {
+        const tile = this.tile.value
+        show = false
+        for (let i = 0; i < this.falls.length; i++) {
+          const f = this.falls[i]
+          const sx = Math.round((cameraX - f.x) / tile) * tile
+          const sz = Math.round((cameraZ - f.z) / tile) * tile
+          const dx = f.x + sx - cameraX
+          const dz = f.z + sz - cameraZ
+          const dy = f.y - cameraY
+          if (dx * dx + dy * dy + dz * dz < 260 * 260) { show = true; break }
+        }
+      }
+      this.mesh.visible = show
+    }
     // The wind where the camera is: mist is only seen nearby, and one sample keeps it one draw.
     windDrift(cameraX, cameraY, cameraZ, this.drift)
     this.wind.value.set(this.drift.x, this.drift.z)

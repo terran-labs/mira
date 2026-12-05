@@ -89,9 +89,12 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
   // Soft all the way to the rim, so it reads as a cloud and not a ball.
   // A steady fill the noise only shades, so it reads as one cloud rather than separate blots.
   const density = mix(float(.45), float(1), smoothstep(-.5, .5, inflow.mul(.75).add(churn.mul(.35)))).mul(smoothstep(.05, .85, facing))
-  const cloud = density.mul(u.progress.mul(.75).add(.25)).mul(live.pow(3))
-  const core = facing.pow(7).mul(u.progress.pow(1.5)).mul(live)
-  const shell = float(1).sub(facing).pow(2.5).mul(u.release.greaterThan(0).select(live.pow(2), 0))
+  const live2 = live.mul(live)
+  const cloud = density.mul(u.progress.mul(.75).add(.25)).mul(live2.mul(live))
+  const f2 = facing.mul(facing), f4 = f2.mul(f2), pBase = u.progress.max(0)
+  const core = f4.mul(f2).mul(facing).mul(pBase.mul(pBase.sqrt())).mul(live)
+  const sf = float(1).sub(facing).max(0)
+  const shell = sf.mul(sf).mul(sf.sqrt()).mul(u.release.greaterThan(0).select(live2, 0))
   // Mostly the accent; the body colour only shades the deeper folds.
   const tint = mix(u.accent, u.body, smoothstep(.1, .7, churn).mul(.45))
   const day = daylight()
@@ -105,11 +108,13 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   m.fog = false
   const r = uv().mul(2).sub(1).length()
   const live = float(1).sub(u.release)
+  const livePos = live.max(0), liveSqrt = livePos.sqrt()
   // The pool of light under the cloud.
-  const pool = float(1).sub(r).clamp(0, 1).pow(1.6).mul(u.progress.mul(.8).add(.2)).mul(live.pow(.5))
+  const pool = float(1).sub(r).clamp(0, 1).pow(1.6).mul(u.progress.mul(.8).add(.2)).mul(liveSqrt)
   // The release ring runs outward; with reduced motion it stays at half radius and only fades.
   const reach = mix(float(.5), u.release.mul(1.05), u.motion.sub(.25).div(.75).clamp(0, 1))
-  const ring = exp(r.sub(reach).div(.05).pow(2).negate()).mul(u.release.greaterThan(0).select(live.pow(1.5), 0))
+  const dr = r.sub(reach).div(.05)
+  const ring = exp(dr.mul(dr).negate()).mul(u.release.greaterThan(0).select(livePos.mul(liveSqrt), 0))
   const day = daylight()
   m.colorNode = u.accent.mul(pool.mul(mix(1.6, .9, day))).add(mix(u.accent, vec3(1, 1, 1), .35).mul(ring.mul(4))).mul(u.strength).mul(hotExposureNode())
   m.opacityNode = clamp(pool.mul(mix(.7, 1.2, day)).add(ring), 0, 1).mul(float(1).sub(smoothstep(.95, 1, r))).mul(clamp(u.strength, 0, 1))
@@ -121,16 +126,18 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   m.fog = false
   const v = uv().y
   const facing: N = abs(dot(normalView, positionViewDirection))
-  const flash = u.release.greaterThan(0).select(float(1).sub(u.release).pow(2).mul(1.6), 0)
+  const liveRel = float(1).sub(u.release)
+  const flash = u.release.greaterThan(0).select(liveRel.mul(liveRel).mul(1.6), 0)
   const level = u.progress.mul(.6).add(.15).add(flash)
   // Against a pale daytime sky a glow has nothing to show against, so by day and from afar the
   // beam is a dark accent core edged with a bright rim: contrast either way. Close up, and at
   // night, it glows (a dark pillar through the vehicle would hide the arrival).
   const day = daylight().mul(u.far)
   const fade = float(1).sub(v).pow(1.2)
-  const lit = mix(facing.pow(2), facing.pow(.6), day).mul(fade).mul(level)
+  const f2 = facing.mul(facing)
+  const lit = mix(f2, facing.pow(.6), day).mul(fade).mul(level)
   const rim = smoothstep(.15, .45, facing).mul(float(1).sub(smoothstep(.45, .8, facing)))
-  const night = mix(u.accent, vec3(1, 1, 1), facing.pow(6).mul(.5)).mul(lit.mul(2.5))
+  const night = mix(u.accent, vec3(1, 1, 1), f2.mul(f2).mul(f2).mul(.5)).mul(lit.mul(2.5))
   const daytime = u.accent.mul(.22).mul(smoothstep(.5, .9, facing)).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
   m.colorNode = mix(night, daytime.mul(fade).mul(level), day).mul(u.strength).mul(hotExposureNode())
   m.opacityNode = clamp(mix(lit.mul(.8), fade.mul(level).mul(smoothstep(.1, .35, facing)).mul(1.6), day), 0, 1).mul(clamp(u.strength, 0, 1))
@@ -146,8 +153,10 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const sweep = smoothstep(u.front.sub(.06), u.front.add(.06), y)
   const still = float(1).sub(u.progress)
   const unresolved = mix(still, sweep, u.motion.sub(.25).div(.75).clamp(0, 1)).mul(float(1).sub(u.release))
-  const line = exp(y.sub(u.front).div(.06).pow(2).negate()).mul(u.motion.greaterThan(.5).select(1, 0)).mul(float(1).sub(u.release.mul(4)).clamp(0, 1))
-  const rim = float(1).sub(abs(dot(normalView, positionViewDirection))).pow(2).mul(float(1).sub(u.release).pow(2))
+  const dy = y.sub(u.front).div(.06)
+  const line = exp(dy.mul(dy).negate()).mul(u.motion.greaterThan(.5).select(1, 0)).mul(float(1).sub(u.release.mul(4)).clamp(0, 1))
+  const rBase = float(1).sub(abs(dot(normalView, positionViewDirection))), relBase = float(1).sub(u.release)
+  const rim = rBase.mul(rBase).mul(relBase.mul(relBase))
   m.colorNode = u.accent.mul(unresolved.mul(.85).add(rim.mul(.9))).add(vec3(1, 1, 1).mul(line.mul(2))).mul(u.strength).mul(hotExposureNode())
   m.opacityNode = clamp(unresolved.mul(.88).add(line).add(rim.mul(.5)), 0, 1).mul(clamp(u.strength, 0, 1))
   return m
@@ -204,7 +213,7 @@ export class ArrivalLook {
     flashMaterial.fog = false
     flashMaterial.colorNode = this.u.accent.mul(hotExposureNode())
     const falloff = float(1).sub(smoothstep(0, 1, uv().mul(2).sub(1).length()))
-    flashMaterial.opacityNode = falloff.pow(2).mul(this.flashStrength)
+    flashMaterial.opacityNode = falloff.mul(falloff).mul(this.flashStrength)
     this.flash = new T.Mesh(new T.PlaneGeometry(2, 2, FLASH_SEGMENTS, FLASH_SEGMENTS).rotateX(-Math.PI / 2), flashMaterial)
     this.flash.renderOrder = 3
     this.flash.visible = level === 2

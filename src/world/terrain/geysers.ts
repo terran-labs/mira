@@ -58,6 +58,12 @@ const unit = (bits: number): number => (bits >>> 0) / 4294967296
 const TELEGRAPH_SEC = 1.15
 const MAX_GEYSER_ACCEL = 115
 
+let geyserCacheData: TerrainData | null = null
+let geyserCacheClock = Number.NaN
+let geyserCacheInterval = Number.NaN
+let geyserCacheStrength = Number.NaN
+let geyserCacheResult: MagmaGeyserState | null = null
+
 /**
  * Deterministic sample of the caldera's magma geyser at `clockSec` seconds on the room clock.
  * Returns null on non-volcanic, dry, or lakeless worlds, or when cadence/strength is disabled.
@@ -68,6 +74,10 @@ export function sampleMagmaGeyser(
   intervalSec: number = worldGeyserInterval.value,
   strength: number = worldGeyserStrength.value,
 ): MagmaGeyserState | null {
+  if (
+    data === geyserCacheData && clockSec === geyserCacheClock
+    && intervalSec === geyserCacheInterval && strength === geyserCacheStrength
+  ) return geyserCacheResult
   const lake = data.lava.lake
   if (
     data.settings.kind !== KIND_VOLCANIC ||
@@ -77,6 +87,9 @@ export function sampleMagmaGeyser(
     !(strength > 0) ||
     !Number.isFinite(clockSec)
   ) {
+    geyserCacheData = data; geyserCacheClock = clockSec
+    geyserCacheInterval = intervalSec; geyserCacheStrength = strength
+    geyserCacheResult = null
     return null
   }
   const bucket = Math.floor(clockSec / intervalSec)
@@ -114,7 +127,9 @@ export function sampleMagmaGeyser(
   const radius = 12 + 12 * unit(h2 >>> 10)
   const height = (45 + 35 * unit(h2 >>> 20)) * strength
 
-  return {
+  geyserCacheData = data; geyserCacheClock = clockSec
+  geyserCacheInterval = intervalSec; geyserCacheStrength = strength
+  geyserCacheResult = {
     x: lake.x + dx * offset,
     y: lake.surface,
     z: lake.z + dz * offset,
@@ -128,6 +143,7 @@ export function sampleMagmaGeyser(
     elapsed,
     duration,
   }
+  return geyserCacheResult
 }
 
 /**

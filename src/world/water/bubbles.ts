@@ -3,7 +3,7 @@ import { attribute, float, smoothstep, uv, vec2, vec3 } from 'three/tsl'
 import { graphicsLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
 
-export interface Bubble { x:number; y:number; z:number; radius:number; age:number; life:number; speed:number; phase:number; drift:number; vx?:number; vy?:number; vz?:number; ax?:number; ay?:number; az?:number; jetTime?:number }
+export interface Bubble { x:number; y:number; z:number; radius:number; age:number; life:number; speed:number; phase:number; drift:number; top?:number; vx?:number; vy?:number; vz?:number; ax?:number; ay?:number; az?:number; jetTime?:number }
 type Water = Pick<Terrain, 'heightAt'|'liquidHeightAt'|'liquidKindAt'>
 // A trail of bubbles off a moving vehicle needs a few dozen live at once to read as a stream.
 const capacities=[24,80,160]
@@ -62,6 +62,7 @@ export class BubbleField {
       p.x+=Math.cos(w)*dt*p.drift*3;p.z+=Math.sin(w)*dt*p.drift*3
       const top=water.liquidHeightAt?.(p.x,p.z)??-Infinity
       if(p.age>=p.life||p.y+p.radius>=top||water.liquidKindAt?.(p.x,p.z)!=='water'||Math.hypot(p.x-eye.x,p.y-eye.y,p.z-eye.z)>12)continue
+      p.top=top
       if(used<capacity)this.particles[used++]=p
     }
     this.particles.length=used
@@ -72,8 +73,9 @@ export class BubbleField {
       if(this.particles.length>=capacity)continue
       const x=eye.x+(this.random()-.5)*12,z=eye.z+(this.random()-.5)*12
       const y=eye.y-.3-this.random()*3,radius=.01+this.random()*this.random()*.035
-      if(water.liquidKindAt?.(x,z)!=='water'||y-radius<=water.heightAt(x,z)||y+radius>=(water.liquidHeightAt?.(x,z)??-Infinity))continue
-      this.particles.push({x,y,z,radius,age:0,life:3+this.random()*3,speed:bubbleRiseSpeed(radius),phase:this.random()*Math.PI*2,drift:.03+this.random()*.06})
+      const top=water.liquidHeightAt?.(x,z)??-Infinity
+      if(water.liquidKindAt?.(x,z)!=='water'||y-radius<=water.heightAt(x,z)||y+radius>=top)continue
+      this.particles.push({x,y,z,radius,age:0,life:3+this.random()*3,speed:bubbleRiseSpeed(radius),phase:this.random()*Math.PI*2,drift:.03+this.random()*.06,top})
     }
   }
 }
@@ -89,6 +91,7 @@ export class UnderwaterBubbles {
   readonly mesh:T.Mesh<T.InstancedBufferGeometry,T.SpriteNodeMaterial>
   readonly capacity=bubbleBatchCapacity
   private unsubscribe: (()=>void)|undefined
+  private warmed = false
   constructor(private scene:T.Scene,private terrain:Terrain,private camera:T.Camera){
     this.unsubscribe=terrain.onRegenerate?.(()=>this.clear())
     const plane=new T.PlaneGeometry(1,1),g=new T.InstancedBufferGeometry().copy(plane as unknown as T.InstancedBufferGeometry);plane.dispose()
@@ -107,9 +110,10 @@ export class UnderwaterBubbles {
     material.colorNode=vec3(.55,.78,.9).mul(glint.mul(.6).add(.4)).add(highlight.mul(glint.mul(.9).add(.15)))
     material.opacityNode=ring.mul(glint.mul(.35).add(.3)).add(highlight.mul(glint.mul(.5).add(.25))).mul(look.y)
     this.mesh=new T.Mesh(g,material);this.mesh.name='underwater-bubbles';this.mesh.frustumCulled=false
+    this.mesh.onBeforeRender=()=>{this.warmed=true}
     this.scene.add(this.mesh)
   }
-  clear(){this.field.clear();this.mesh.geometry.instanceCount=0}
+  clear(){this.field.clear();this.mesh.geometry.instanceCount=0;if(this.warmed)this.mesh.visible=false}
   /** Trail from a submerged vehicle: denser the faster it moves. */
   trail(x:number,y:number,z:number,speed:number,dt:number){
     const capacity=bubbleCapacity(graphicsLevel.value)
@@ -141,11 +145,12 @@ export class UnderwaterBubbles {
     this.field.step(dt,this.camera.position,this.terrain,capacity,enabled,split)
     const g=this.mesh.geometry,pos=g.getAttribute('bubblePosition') as T.InstancedBufferAttribute,look=g.getAttribute('bubbleLook') as T.InstancedBufferAttribute
     const n=Math.min(this.capacity,this.field.particles.length)
-    if(n===0&&g.instanceCount===0)return
+    if(n===0&&g.instanceCount===0){if(this.warmed)this.mesh.visible=false;return}
     g.instanceCount=n
-    if(n===0)return
+    if(n===0){if(this.warmed)this.mesh.visible=false;return}
+    this.mesh.visible=true
     for(let i=0;i<n;i++){
-      const p=this.field.particles[i],depth=Math.max(0,(this.terrain.liquidHeightAt?.(p.x,p.z)??p.y)-p.y)
+      const p=this.field.particles[i],surface=p.top??this.terrain.liquidHeightAt?.(p.x,p.z)??p.y,depth=Math.max(0,surface-p.y)
       pos.setXYZ(i,p.x,p.y,p.z);look.setXYZ(i,p.radius*2,Math.min(1,p.age/.25,(p.life-p.age)/.4),Math.exp(-depth/1.5))
     }
     pos.clearUpdateRanges();pos.addUpdateRange(0,n*3);pos.needsUpdate=true

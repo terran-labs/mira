@@ -264,6 +264,8 @@ const gustPhase = uniform(0)
 
 /** Turns plant colours round the colour wheel (terrain.floraHue). */
 const hueTurn = uniform(new THREE.Matrix3())
+/** 1 when terrain.floraHue is non-zero; uniform guard skips mat3*vec3 on every grass pixel at default 0. */
+const hueOn = uniform(0)
 
 /**
  * What presses the grass down: up to four vehicles and two points on the nearest one's
@@ -705,8 +707,6 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   const glow = shape.z
   const own = shape.w
 
-  const c = cos(param.x)
-  const s = sin(param.x)
   // Thin out with distance plant by plant: each one (picked by its random turn) vanishes
   // at its own distance between half the treadmill's reach and its edge, so the edge of
   // the cover is a gradual thinning, not a ring.
@@ -725,12 +725,14 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const wind = windDir as any
   // Culled grass tufts (behind camera, outside horizontal cone, or past drawn reach — >60%
-  // of the 360-degree treadmill) collapse to origin with zero scale. Guarding wind, vehicle
-  // benders, swish track texture fetch, and vertex soil noise skips all of that ALU per vertex.
+  // of the 360-degree treadmill) collapse to origin with zero scale. Guarding yaw trig, wind,
+  // vehicle benders, swish track texture fetch, and vertex soil noise skips all of that ALU per vertex.
   const worldPos = Fn(() => {
     const out = (origin as any).toVar()
     const sz = size.toVar()
     If(sz.greaterThan(0.001), () => {
+      const c = cos(param.x)
+      const s = sin(param.x)
       const turned = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(sz)
       // Clump lean: the whole plant shears sideways with height.
       const lean = vec3(param.z, 0, param.w).mul(local.y.mul(sz))
@@ -791,10 +793,10 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
   material.positionNode = worldPos as any
 
   // Lit with the ground's normal at the plant's foot, tipped a little toward straight up
-  // for the upper parts so tall stems catch some sky.
+  // for the upper parts so tall stems catch some sky. Evaluate view-space transform per vertex.
   const groundN = vec3(groundAttr.x, groundAttr.y, groundAttr.z)
   const n = normalize(mix(groundN, vec3(0, 1, 0), tipness.mul(0.16)))
-  material.normalNode = normalize(cameraViewMatrix.transformDirection(n))
+  material.normalNode = normalize(varying(cameraViewMatrix.transformDirection(n)))
 
   // The ground's own colour at the plant's foot, once per vertex (constant across a plant).
   // Skip terrain noise evaluation completely on culled zero-scale grass tufts.
@@ -810,7 +812,15 @@ function coverMaterial(reach: number, look: TerrainMaterial | null): THREE.MeshS
     })())
     : vec3(0.35, 0.3, 0.25)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const mine = (hueTurn as any).mul(baseColor.mul(mix(vec3(1), plantTint, tintMix))).max(0)
+  const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix))
+  // Uniform guard skips mat3*vec3 multiply on 100% of grass pixels when terrain.floraHue is 0.
+  const mine: any = Fn(() => {
+    const out = rawMine.toVar()
+    If(hueOn.greaterThan(0.5), () => {
+      out.assign((hueTurn as any).mul(out).max(0))
+    })
+    return out
+  })()
   // Far plants sink back toward the ground's colour before they vanish.
   const far = smoothstep(drawnReach.mul(0.45), drawnReach.mul(0.92), dist)
   const showMine = own.mul(float(1).sub(far.mul(0.55)))
@@ -847,7 +857,12 @@ export class GroundCover implements System {
   private readonly scare = new FireflyScare()
   private amount = -1
   /** The sliders the planting was last done for: a change in any replants. */
-  private planted = ''
+  private plantedCover = Number.NaN
+  private plantedRoad = Number.NaN
+  private plantedFlowers = Number.NaN
+  private plantedNight = Number.NaN
+  private plantedSeed = Number.NaN
+  private lastHue = Number.NaN
   /** The budget in force: a copy of the cover.* settings, refreshed every frame. */
   private budget: CoverBudget = { ...COVER_LEVELS[4] }
   private vehicles: (() => Iterable<THREE.Object3D>) | null = null
@@ -892,19 +907,22 @@ export class GroundCover implements System {
       // Guard all 5 texture fetches behind distance so terrain beyond the cover reach skips them.
       return Fn(() => {
         const out = vec3(col).toVar()
-        const shadeReach = reachScale.mul(SHADE_REACH)
-        const dist = vec2(at.x, at.z).sub(vec2(cameraPosition.x, cameraPosition.z)).length()
-        const near = smoothstep(shadeReach.mul(0.95), shadeReach.mul(0.5), dist)
-        If(near.greaterThan(0.001).and(shadeStrength.greaterThan(0.001)), () => {
-          const uv = vec2(at.x, at.z).div(SHADE_N * SHADE_SPACING)
-          const o = 1.6 / SHADE_N
-          const mip = smoothstep(20, 65, dist).mul(1.5)
-          const d = texture(t, uv).level(mip).r
-            .add(texture(t, uv.add(vec2(o, o))).level(mip).r)
-            .add(texture(t, uv.add(vec2(-o, o))).level(mip).r)
-            .add(texture(t, uv.add(vec2(o, -o))).level(mip).r)
-            .add(texture(t, uv.add(vec2(-o, -o))).level(mip).r).mul(0.2)
-          out.assign(mix(out, out.mul(shadeTint), smoothstep(0.1, 0.8, d).mul(near).mul(shadeStrength).mul(0.75)))
+        // Uniform guard skips distance length() and smoothstep on worlds/levels with cover shade off.
+        If(shadeStrength.greaterThan(0.001), () => {
+          const shadeReach = reachScale.mul(SHADE_REACH)
+          const dist = vec2(at.x, at.z).sub(vec2(cameraPosition.x, cameraPosition.z)).length()
+          const near = smoothstep(shadeReach.mul(0.95), shadeReach.mul(0.5), dist)
+          If(near.greaterThan(0.001), () => {
+            const uv = vec2(at.x, at.z).div(SHADE_N * SHADE_SPACING)
+            const o = 1.6 / SHADE_N
+            const mip = smoothstep(20, 65, dist).mul(1.5)
+            const d = texture(t, uv).level(mip).r
+              .add(texture(t, uv.add(vec2(o, o))).level(mip).r)
+              .add(texture(t, uv.add(vec2(-o, o))).level(mip).r)
+              .add(texture(t, uv.add(vec2(o, -o))).level(mip).r)
+              .add(texture(t, uv.add(vec2(-o, -o))).level(mip).r).mul(0.2)
+            out.assign(mix(out, out.mul(shadeTint), smoothstep(0.1, 0.8, d).mul(near).mul(shadeStrength).mul(0.75)))
+          })
         })
         return out
       })()
@@ -1019,7 +1037,11 @@ export class GroundCover implements System {
     })
     markStaticCurveTree(this.group)
     this.amount = groundCover.value
-    this.planted = this.sliders()
+    this.plantedCover = groundCover.value
+    this.plantedRoad = terrainRoadStyle.value
+    this.plantedFlowers = terrainFlowers.value
+    this.plantedNight = terrainNightLife.value
+    this.plantedSeed = terrainFloraSeed.value
   }
 
   /** The night life's meshes, so every warm-up draw includes their material. */
@@ -1033,15 +1055,19 @@ export class GroundCover implements System {
   /** The sliders that decide what is planted, as one value to compare. */
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
-  private sliders(): string {
-    return `${groundCover.value} ${terrainRoadStyle.value} ${terrainFlowers.value} ${terrainNightLife.value} ${terrainFloraSeed.value}`
+  private slidersChanged(): boolean {
+    return groundCover.value !== this.plantedCover
+      || terrainRoadStyle.value !== this.plantedRoad
+      || terrainFlowers.value !== this.plantedFlowers
+      || terrainNightLife.value !== this.plantedNight
+      || terrainFloraSeed.value !== this.plantedSeed
   }
 
   update(dt = 1 / 60): void {
     this.applyBudget()
     if (!(this.budget.density > 0)) return
     // These are looks only, so the terrain does not regenerate: replant here.
-    if (this.sliders() !== this.planted || this.plantedMushrooms !== this.mushroomFootprints?.()) this.rebuild()
+    if (this.slidersChanged() || this.plantedMushrooms !== this.mushroomFootprints?.()) this.rebuild()
     // At zero nothing is drawn at all.
     this.group.visible = this.amount > 0
     shadeStrength.value = this.amount > 0 ? groundCoverShade.value : 0
@@ -1051,7 +1077,12 @@ export class GroundCover implements System {
     // it is about 1.9 by day and 7.6 at night on a volcanic world.
     const night = Math.max(0, Math.min(1, (over - 2.5) / 3.5))
     glowScale.value = (0.3 + 3.7 * night) / Math.max(1, over)
-    hueMatrix(terrainFloraHue.value, hueTurn.value)
+    const hue = terrainFloraHue.value
+    if (hue !== this.lastHue) {
+      this.lastHue = hue
+      hueOn.value = Math.abs(hue) > 1e-4 ? 1 : 0
+      hueMatrix(hue, hueTurn.value)
+    }
     // The room's wind: its heading, and its strength from a calm to a gale.
     const heading = prevailingWindHeading(), strength = prevailingWindStrength()
     windDir.value.set(Math.cos(heading), Math.sin(heading))

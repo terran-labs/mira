@@ -106,7 +106,8 @@ export class Emitters implements System {
       const angle = own.x.mul(Math.PI * 2), reach = config.x.mul(own.y.sqrt()).mul(select(standing, float(0.75), float(0.55)))
       const tall = this.tall.mul(config.y).mul(L.height)
       // Licks leave the body of the fire fast and slow as they cool.
-      const climb = select(standing, float(0), float(1).sub(float(1).sub(age).pow(2)).mul(tall).mul(0.62).add(tall.mul(0.12)))
+      const rem = float(1).sub(age)
+      const climb = select(standing, float(0), float(1).sub(rem.mul(rem)).mul(tall).mul(0.62).add(tall.mul(0.12)))
       const drift = this.wind.mul(age).mul(lifetime).mul(select(standing, float(0), float(0.16)))
       const base = origin.add(vec3(angle.cos().mul(reach).add(drift.x), climb, angle.sin().mul(reach).add(drift.y)))
       const grow = smoothstep(0, select(standing, float(0.2), float(0.12)), age), die = float(1).sub(smoothstep(select(standing, float(0.7), float(0.45)), 1, age))
@@ -175,7 +176,8 @@ export class Emitters implements System {
         If(r2.lessThan(0.8464), () => {
           const ragged = float(fireNoise(q.mul(1.8).add(random.mul(41)).add(vec2(0, this.clock.mul(-0.12)))))
           const veil = float(fireNoise(q.mul(3.7).add(random.mul(17)).add(vec2(this.clock.mul(0.05), this.clock.mul(-0.2)))))
-          const puff = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35)))).pow(1.5).mul(veil.mul(0.75).add(0.3))
+          const puffBase = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35))))
+          const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3))
           const warm = young.mul(float(1).sub(smoothstep(-0.7, 0.5, q.y)).mul(0.6).add(0.4))
           const col = mix(smokeGrey, vec3(0.95, 0.34, 0.08).mul(hot), warm).mul(ragged.mul(0.45).add(0.75))
           out.assign(vec4(col, puff.mul(fade)))

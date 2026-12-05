@@ -19,7 +19,8 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
       const local = point.sub(pill.xy)
       const spine = pill.z.sub(pill.w)
       const b = vec2(local.x.sub(clamp(local.x, spine.negate(), spine)), local.y)
-      const da = length(a).sub(circle.w), db = length(b).sub(pill.w)
+      const lenA = length(a), lenB = length(b)
+      const da = lenA.sub(circle.w), db = lenB.sub(pill.w)
       // Fitted to both sides of the native contour across eight gaps.
       // The compact blend leaves the remote cap unchanged. At its centre
       // it lowers the field by the measured depression in points.
@@ -33,7 +34,7 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
       const weight = blendWeight.mul(.5)
       const fraction = mix(float(1).sub(weight), weight, step(0, delta))
       const distance = min(da, db).sub(depression.mul(overlap).mul(blendWeight))
-      const gradient = mix(b.div(max(length(b), .001)), a.div(max(length(a), .001)), fraction)
+      const gradient = mix(b.div(max(lenB, .001)), a.div(max(lenA, .001)), fraction)
       // At the saddle the derivative goes continuously to zero. Normalizing
       // it there would turn an arbitrarily small tilt into a full lens fold.
       // The smooth minimum is an implicit field. Convert its value to
@@ -45,13 +46,15 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
       const bg = result.rgb.toVar()
       const luma = dot(bg, vec3(.2126, .7152, .0722))
       const light = float(.9).sub(luma.mul(.59))
-      const opacity = light.add(dark.mul(max(luma.sub(.5), 0).pow(2)).mul(1.22).div(max(luma,.001)))
+      const lOver = max(luma.sub(.5), 0)
+      const opacity = light.add(dark.mul(lOver.mul(lOver)).mul(1.22).div(max(luma,.001)))
       // Facing tips lose most of the isolated cap's dark hairline.
       // Native open-gap captures show a weaker, broader exterior falloff.
       const hairWidth = float(.5).add(float(1).sub(slope).mul(.75))
       const hair = clamp(hairWidth.sub(exterior).mul(ratio).add(.5), 0, 1)
         .mul(slope.pow(1.7))
-      const direction = float(1).sub(gradient.y.abs().div(slope).pow(2).mul(mix(.69, 1, dark)))
+      const gyOverSlope = gradient.y.div(slope)
+      const direction = float(1).sub(gyOverSlope.mul(gyOverSlope).mul(mix(.69, 1, dark)))
       const halo = max(gradient.y.add(.2).div(1.2), 0).mul(.014)
         .mul(clamp(float(1).sub(exterior.div(14)), 0, 1))
       bg.mulAssign(float(1).sub(halo).mul(float(1).sub(opacity.mul(hair).mul(direction).mul(tuning?.edges.y ?? 1).min(1))))

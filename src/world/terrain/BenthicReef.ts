@@ -9,7 +9,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, mx_noise_float, normalView, normalWorldGeometry, positionGeometry,
-  positionLocal, positionView, positionViewDirection, positionWorld, sin, smoothstep, vec2, vec3,
+  positionLocal, positionView, positionViewDirection, positionWorld, sin, smoothstep, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -108,17 +108,30 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const bedSeen: N = float(1).sub(smoothstep(0.25, 0.6, bedPixel)).mul(bedding)
   const hardOf = (id: N): N => sin(id.mul(BED.hardK).add(BED.hardP)).mul(0.5).add(0.5)
   const castOf = (id: N): N => sin(id.mul(1.3).add(2.1))
-  const hard: N = hardOf(bed)
-  // A bed's tone runs into its neighbour's over a few pixels at their boundary, so a parting
-  // that has healed leaves a soft change of tone and never a stair of pixels.
-  const beside: N = bed.add(through.sub(0.5).sign())
-  const into: N = float(0.5).sub(smoothstep(0.0, max(float(0.035), bedPixel.mul(1.5)), edge).mul(0.5))
-  const tone: N = mix(hard, hardOf(beside), into)
-  const cast: N = mix(castOf(bed), castOf(beside), into)
-  // A parting is as open as its own number says, and breaks off where the stone has healed.
-  const open: N = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
-  const x: N = through.mul(2).sub(1), x2: N = x.mul(x)
-  const nose: N = float(1).sub(x2.mul(x2)).mul(hard.mul(0.55).add(0.45))
+  // Guard all 5 bedding sin() calls behind bedSeen > 0.001 so distant reef, cobble, and arch pixels skip them.
+  const bedData: N = Fn(() => {
+    const out = vec4(0.5, 0, 0, 0).toVar()
+    const bs = bedSeen.toVar()
+    If(bs.greaterThan(0.001), () => {
+      const hard: N = hardOf(bed)
+      // A bed's tone runs into its neighbour's over a few pixels at their boundary, so a parting
+      // that has healed leaves a soft change of tone and never a stair of pixels.
+      const beside: N = bed.add(through.sub(0.5).sign())
+      const into: N = float(0.5).sub(smoothstep(0.0, max(float(0.035), bedPixel.mul(1.5)), edge).mul(0.5))
+      const tone: N = mix(hard, hardOf(beside), into)
+      const cast: N = mix(castOf(bed), castOf(beside), into)
+      // A parting is as open as its own number says, and breaks off where the stone has healed.
+      const open: N = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
+      const x: N = through.mul(2).sub(1), x2: N = x.mul(x)
+      const nose: N = float(1).sub(x2.mul(x2)).mul(hard.mul(0.55).add(0.45))
+      out.assign(vec4(tone, cast, open, nose))
+    })
+    return out
+  })()
+  const tone: N = bedData.x
+  const cast: N = bedData.y
+  const open: N = bedData.z
+  const nose: N = bedData.w
 
   const broad: N = mx_noise_float(q.mul(0.21))
   const lump: N = mx_noise_float(q.mul(1.7))

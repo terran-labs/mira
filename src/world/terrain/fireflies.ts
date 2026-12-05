@@ -120,13 +120,16 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
       // Away from vehicles. The push falls from SCARE_PUSH of the radius at the centre to nothing
       // at the edge, gently enough that flies never cross over one another even where a vehicle's
       // two scares coincide: a clear ring opens round it and the displaced flies crowd its rim.
-      let fear: Node = float(0), push: Node = vec2(0, 0)
+      // Uniform-guard each scare slot so unused slots skip length/div/smoothstep.
+      const fear: Node = float(0).toVar(), push: Node = vec2(0, 0).toVar()
       for (const s of f.scare) {
-        const d = at.sub(vec2(s.x, s.y))
-        const len = d.length()
-        const w = smoothstep(s.z, s.z.mul(0.25), len).mul(s.w)
-        push = push.add(d.div(len.max(0.2)).mul(w).mul(s.z).mul(SCARE_PUSH))
-        fear = fear.max(w)
+        If(s.w.greaterThan(0.001), () => {
+          const d = at.sub(vec2(s.x, s.y))
+          const len = d.length()
+          const w = smoothstep(s.z, s.z.mul(0.25), len).mul(s.w)
+          push.addAssign(d.div(len.max(0.2)).mul(w).mul(s.z).mul(SCARE_PUSH))
+          fear.assign(fear.max(w))
+        })
       }
       at = at.add(push)
       up = up.add(fear.mul(0.7))
@@ -174,7 +177,8 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   const lit: Node = varying(vec4(tint as Node, flyLook.y) as Node, 'vFirefly')
   const r = uv().sub(0.5).length().mul(2)
   const body = smoothstep(0.24, 0.05, r)
-  const halo = float(1).sub(r).max(0).pow(3).mul(0.22)
+  const h = float(1).sub(r).max(0)
+  const halo = h.mul(h).mul(h).mul(0.22)
   material.colorNode = mix(lit.xyz, vec3(1, 1, 1), body.mul(0.35)).mul(f.glow).mul(f.brightness).mul(8)
   material.opacityNode = body.add(halo).mul(lit.w)
   material.name = 'fireflies'

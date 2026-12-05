@@ -1,6 +1,6 @@
 // Adapted from Shayan's liquidglass (Apache-2.0). See NOTICE.md for provenance.
 // This TSL implementation and its control-size calibration differ from the SkSL original.
-import { sRGBTransferEOTF, sRGBTransferOETF, clamp, dot, float, max, min, mix, vec2, vec3 } from 'three/tsl'
+import { Fn, If, sRGBTransferEOTF, sRGBTransferOETF, clamp, dot, float, max, min, mix, vec2, vec3 } from 'three/tsl'
 
 type N = any
 
@@ -30,8 +30,16 @@ export function whiteInkFace(rgb: N, distance: N, limit: N, tuning: RegularUnifo
     adapted = sRGBTransferEOTF(clamp(rgb.add(delta.mul(slope)), 0, 1))
   }
   const luminance = dot(adapted, vec3(.2126, .7152, .0722))
-  const safe: N = sRGBTransferOETF(linear.mul(limit.div(max(limit, luminance))))
-  return mix(rgb, safe, clamp(distance.negate().sub(1), 0, 1).mul(float(luminance.greaterThan(limit))).mul(tuning.inkResponse ?? 1))
+  return Fn(() => {
+    const out = vec3(rgb).toVar()
+    const lum = luminance.toVar()
+    // Guard sRGBTransferOETF (3x pow(1/2.4)) behind luminance > limit, matching lobby.frag.glsl.
+    If(lum.greaterThan(limit), () => {
+      const safe: N = sRGBTransferOETF(linear.mul(limit.div(lum)))
+      out.assign(mix(out, safe, clamp(distance.negate().sub(1), 0, 1).mul(tuning.inkResponse ?? 1)))
+    })
+    return out
+  })()
 }
 
 export interface RegularUniforms {
@@ -71,16 +79,19 @@ export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, siz
   }
   const { tone, chroma } = regularResponse(detail, wide, dark, panel, tuning)
   const vertical = normal.y.abs()
+  const v2 = vertical.mul(vertical)
+  const v4 = v2.mul(v2)
+  const v8 = v4.mul(v4)
   const narrow = max(float(1).sub(depth.div(1.17)), 0)
   const contour = max(float(1).sub(depth.div(.48)), 0)
   // Measured on neutral fields. The narrow peak sits on both vertical normals;
   // the weaker shoulder decays into the face. Bright faces reflect less light.
   const response = (light: number, lightSlope: number, night: number, nightSlope: number) =>
     mix(light, night, dark).add(tone.mul(mix(lightSlope, nightSlope, dark)))
-  const rim = narrow.mul(vertical.pow(2)).mul(response(.1225, -.0184, .1478, -.069))
-    .add(narrow.mul(vertical.pow(8)).mul(response(.0442, -.087, .019, .0065)))
-    .add(depth.mul(-.5).exp().mul(vertical.pow(4)).mul(response(.101, -.0911, .0909, -.0779)))
-    .add(depth.mul(-.2).exp().mul(float(1).sub(vertical.pow(2))).mul(response(.0007, -.028, .0031, -.0344)))
+  const rim = narrow.mul(v2).mul(response(.1225, -.0184, .1478, -.069))
+    .add(narrow.mul(v8).mul(response(.0442, -.087, .019, .0065)))
+    .add(depth.mul(-.5).exp().mul(v4).mul(response(.101, -.0911, .0909, -.0779)))
+    .add(depth.mul(-.2).exp().mul(float(1).sub(v2)).mul(response(.0007, -.028, .0031, -.0344)))
     .add(contour.mul(response(-.1476, .0954, -.0743, .0941)))
   return clamp(vec3(tone.add(tuning ? rim.mul(tuning.edges.x) : rim)).add(chroma), 0, 1)
 }

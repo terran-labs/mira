@@ -350,16 +350,19 @@ export class MiraBuggySkin implements BuggySkin {
     }
     const p = attribute<'vec2'>('wingPlan', 'vec2')
     // TSL node types do not compose through a running min, so keep the accumulator loose.
+    // Accumulate squared distance inside the loop so we only take one sqrt() per fragment.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let dist: any = float(1e4)
+    let distSq: any = float(1e8)
     for (let i = 0; i < outline.length; i++) {
       const a = outline[i], b = outline[(i + 1) % outline.length]
       // The two halves join on the centre line: no rim there.
       if (a.x < .05 && b.x < .05) continue
       const ab = vec2(b.x - a.x, b.y - a.y), ap = p.sub(vec2(a.x, a.y))
       const t = clamp(dot(ap, ab).div(Math.max(1e-6, (b.x - a.x) ** 2 + (b.y - a.y) ** 2)), 0, 1)
-      dist = min(dist, length(ap.sub(ab.mul(t))))
+      const d = ap.sub(ab.mul(t))
+      distSq = min(distSq, dot(d, d))
     }
+    const dist = distSq.sqrt()
     const edge = float(1).sub(smoothstep(0, .45, dist))
     const rim = float(1).sub(smoothstep(0, .08, dist))
     // The shared force field parts: off-angle opacity, the canopy's lattice at wing scale, a
@@ -369,9 +372,12 @@ export class MiraBuggySkin implements BuggySkin {
     const field = this.wingField = forceField({ cell: WING_CELL, contact: levelNumber(graphicsLevel.value) >= 2 })
     // Seen edge on, the sheet itself brightens (the original's fresnel term); face on it is
     // nearly clear, so the ground shows through the middle of a wing seen from above.
-    const fresnel = field.grazing.pow(2.5)
+    const fg = field.grazing
+    const fresnel = fg.mul(fg).mul(fg.max(0).sqrt())
     // Panning bands across the chord.
-    const flow = sin(p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3))).mul(.5).add(.5).pow(6)
+    const fb = sin(p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3))).mul(.5).add(.5)
+    const fb2 = fb.mul(fb)
+    const flow = fb2.mul(fb2).mul(fb2)
     // The lattice is faint until a band or an absorbed blow passes over it.
     const lattice = field.lattice.mul(flow.mul(.55).add(field.absorb.mul(2.5)).add(.12))
     const glow = edge.mul(1.2).add(rim.mul(2.2)).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(field.contact.mul(2.6)).add(field.absorb.mul(1.6)).add(.02)

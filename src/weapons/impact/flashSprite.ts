@@ -9,6 +9,6 @@ import type { Sprite } from '../../vehicles/effects/sprites'
 
 export const flashSprite: Sprite = (p) => {
   const r = p.length().clamp(0, 1)
-  const core = float(1).sub(smoothstep(0, 0.16, r)), halo = float(1).sub(r).pow(3)
+  const core = float(1).sub(smoothstep(0, 0.16, r)), invR = float(1).sub(r), halo = invR.mul(invR).mul(invR)
   return { rgb: vec3(1, 1, 1).mul(core.mul(2.5).add(1)), alpha: core.add(halo.mul(0.6)).clamp(0, 1) }
 }

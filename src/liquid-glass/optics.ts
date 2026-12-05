@@ -32,10 +32,13 @@ export function glassOptics(localHalf: N, distance: N, gradient: N, screen: N, s
   const transmitted = mix(mix(through, frost, 0.065), tint.rgb, tint.a)
   const r = ior.sub(1).div(ior.add(1))
   const f0 = r.mul(r)
-  const fresnel = f0.add(float(1).sub(f0).mul(float(1).sub(normal.z).pow(5)))
+  const omz = float(1).sub(normal.z)
+  const omz2 = omz.mul(omz)
+  const fresnel = f0.add(float(1).sub(f0).mul(omz2.mul(omz2).mul(omz)))
   // A broad window and a dark surround, reflected by the very same surface.
   const reflected = reflect(incident, normal)
-  const window = smoothstep(-0.15, 0.8, dot(reflected, vec3(-0.62, -0.70, 0.35).normalize()))
+  // Pre-normalised (-0.62, -0.70, 0.35) avoids per-fragment constant normalize().
+  const window = smoothstep(-0.15, 0.8, dot(reflected, vec3(-0.6209349, -0.7010556, 0.3505278)))
   const environment = mix(vec3(0.12, 0.13, 0.15), vec3(1.12, 1.15, 1.18), window)
   return mix(transmitted, environment, fresnel)
 }

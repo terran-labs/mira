@@ -207,7 +207,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   let tintAmount = 0
   const live = <T,>(initial: T, read: (frame?: { camera?: THREE.Camera | null }) => T) => (uniform(initial as never) as N).setGroup(renderGroup).onRenderUpdate(read)
   const density = live(state.density, () => { hazeNow(state); return state.density })
-  const height = live(state.height, () => state.height)
+  const invHeight = live(1 / state.height, () => 1 / state.height)
   const sea = live(state.sea, () => state.sea)
   const tintU = live(tint, () => tint.set(hazeTintR.value, hazeTintG.value, hazeTintB.value))
   const tintAmountU = live(tintAmount, () => (tintAmount = hazeTintAmount.value))
@@ -227,7 +227,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     return camTerms.set(a, Math.exp(-a), b, Math.exp(-b))
   })
   const above = max(y.sub(sea), -5.0) as N
-  const ap = above.div(height) as N
+  const ap = above.mul(invHeight) as N
   // The aerial layer's mean density along the sight line, for its own depth below. With the
   // planetary atmosphere on, the uniform fog thins by it too: looking down from 500 m the
   // sight line is mostly thin air, and an even fog over its whole length veiled the island.
@@ -269,9 +269,17 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // share of it below the top is exact, and the part above takes meanExp in closed form.
         const lo = min(cam.y, y) as N, hi = max(cam.y, y) as N, span = max(hi.sub(lo), 1e-3) as N
         const profile = (top: N, soft: N): N => {
-          const below = clamp(top.sub(lo).div(span), 0.0, 1.0) as N
-          const aLo = max(lo.sub(top), 0.0).div(soft) as N, aHi = max(hi.sub(top), 0.0).div(soft) as N
-          return below.add(float(1).sub(below).mul(meanExp(aLo, exp(aLo.negate()), aHi)))
+          const res = float(1).toVar() as N
+          // When both ray endpoints lie below the bank top, profile is identically 1; skip both exp() calls.
+          If(hi.greaterThan(top), () => {
+            const below = clamp(top.sub(lo).div(span), 0.0, 1.0) as N
+            const aLo = max(lo.sub(top), 0.0).div(soft) as N
+            const aHi = max(hi.sub(top), 0.0).div(soft) as N
+            const ec = float(1).toVar() as N
+            If(aLo.greaterThan(0), () => { ec.assign(exp(aLo.negate())) })
+            res.assign(below.add(float(1).sub(below).mul(meanExp(aLo, ec, aHi))))
+          })
+          return res
         }
         // Each sample brings its own valley fog top: a ray over a hollow to a far peak takes the
         // hollow's lake where it crosses it, not the peak's. Guard coastal and valley profiles
@@ -341,13 +349,23 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const sunDir = live(new THREE.Vector3(0, 1, 0), sun.direction)
     const sunColor = live(new THREE.Color(), sun.color)
     const view = fogDir as N
-    // The eighth power as three squarings: pow costs a log and an exp per pixel.
-    const c1 = max(dot(view, sunDir), 0.0) as N
-    const c2 = c1.mul(c1) as N
-    const c4 = c2.mul(c2) as N
-    const lobe = c4.mul(c4) as N
-    const share = tauA.div(tau.add(tauA).add(1e-6)) as N
-    fogged = fogged.add(vec3(sunColor as N).mul(lobe.mul(share).mul(AERIAL_SUN_GLOW).mul(sun.lit ?? float(1))))
+    const sunGlow = Fn(([sDir, sCol]: [N, N]) => {
+      const out = vec3(0).toVar() as N
+      // Guard skips c^8, share division, and sun.lit when aerial is off or looking away from sun (>50% of screen).
+      If((aerialDensity as N).greaterThan(1e-7), () => {
+        const c1 = dot(view, sDir).toVar() as N
+        If(c1.greaterThan(0.001), () => {
+          // The eighth power as three squarings: pow costs a log and an exp per pixel.
+          const c2 = c1.mul(c1) as N
+          const c4 = c2.mul(c2) as N
+          const lobe = c4.mul(c4) as N
+          const share = tauA.div(tau.add(tauA).add(1e-6)) as N
+          out.assign(vec3(sCol).mul(lobe.mul(share).mul(AERIAL_SUN_GLOW).mul(sun.lit ?? float(1))))
+        })
+      })
+      return out
+    })
+    fogged = fogged.add(sunGlow(sunDir, sunColor))
   }
   // Fog banks are lit mist: by day brighter than the haze round them (banks.glow), so a bank
   // reads as a pale mass from outside without hiding more of what is behind it.
@@ -378,8 +396,15 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   }
   // One colour for the whole fog that gives mix(mix(o, haze, a), bank, c) when the scene fog
   // applies mix(o, color, factor): each layer's colour weighted by its share of the factor.
+  // Guard skips the vec3 blend and vec3 division on every clear-air pixel where bankFactor is 0.
   const wholeColor = banks
-    ? fogged.mul(hazeFactor).mul(tBank).add(bankColor.mul(bankFactor)).div(max(factor, vec3(1e-4)))
+    ? Fn(() => {
+      const out = (fogged as N).toVar() as N
+      If((bankFactor as N).greaterThan(0.0001), () => {
+        out.assign(fogged.mul(hazeFactor).mul(tBank).add(bankColor.mul(bankFactor)).div(max(factor, vec3(1e-4))))
+      })
+      return out
+    })() as N
     : fogged
   return { color: wholeColor, factor, hazeColor: fogged, hazeFactor, bankColor, bankFactor }
 }

@@ -239,16 +239,23 @@ export function fungalGlow(o: FungalInputs): N {
   const gill = smoothstep(0.7, 1.0, z).mul(fall(2.0, 2.5, z)).mul(o.under ?? 1)
   const rim = smoothstep(2.55, 3.0, z).mul(fall(3.0, 3.3, z))
   const top = smoothstep(3.3, 4.0, z)
-  const around = atan(o.capZ, o.capX.add(1e-5)).div(TAU)
   const stem = fall(0.9, 1.0, z).mul(z).mul(z)
   const radial = z.sub(1).clamp(0, 1)
   const clock = time.mul(0.52).add(o.phase)
   const breath = still(breathe(clock), 0.6)
   const after = still(breathe(clock.sub(0.9)), 0.6)
-  // 1 on a gill's edge, 0 in the dark between two gills.
-  const ridge = float(1).sub(abs(sin(around.mul(Math.PI * lamellae))))
-  // Where the gills crowd together at the stem they merge into an even glow.
-  const lamella = mix(float(0.3), smoothstep(0.62, 0.97, ridge), smoothstep(0.04, 0.3, radial))
+  // Guard gill atan()+sin() behind gill+top > 0.001 so stalks skip trig completely.
+  const lamella = Fn(() => {
+    const out = float(0.3).toVar()
+    If(gill.add(top).greaterThan(0.001), () => {
+      const around = atan(o.capZ, o.capX.add(1e-5))
+      // 1 on a gill's edge, 0 in the dark between two gills.
+      const ridge = float(1).sub(abs(sin(around.mul(lamellae * 0.5))))
+      // Where the gills crowd together at the stem they merge into an even glow.
+      out.assign(mix(float(0.3), smoothstep(0.62, 0.97, ridge), smoothstep(0.04, 0.3, radial)))
+    })
+    return out
+  })()
   const seep = fall(-0.25, 0.15, radial.sub(breath.mul(1.2)))
   const gillLight = gill.mul(lamella.mul(0.94).add(0.06)).mul(seep.mul(0.82).add(0.18)).mul(float(1).sub(radial.mul(0.3)))
   const rimLight = rim.mul(after.mul(0.4).add(0.14))

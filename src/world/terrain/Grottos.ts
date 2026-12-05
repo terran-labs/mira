@@ -270,7 +270,6 @@ export class Grottos implements System {
     // Where on the mushroom, from the zone: stalk, the underside with its gills, the rolled rim, the dome.
     const onStalk = fall(0.7, 0.95, zone), onDome = smoothstep(3.3, 3.9, zone)
     const onRim = smoothstep(2.4, 3.0, zone).mul(fall(3.0, 3.7, zone))
-    const turns = atan(bio.w, bio.y.add(1e-5)).div(Math.PI * 2)
     // The stand's species, read from the mesh being drawn: one material and one pipeline for
     // every species, as a jet's plume reads its thruster (`JetPlume.ts`).
     const of = <T extends THREE.Color | THREE.Vector4>(start: T, read: (look: StandLook) => T): N =>
@@ -287,20 +286,31 @@ export class Grottos implements System {
     // and none of them a noise of its own: warts are the grain where it peaks; rings follow
     // the distance from the crown across the cap's own plane; ribs the way round it, fading
     // into the crown where they would crowd; freckles the fine noise the dome always had.
-    const grain = mx_noise_float(positionGeometry.add(vec3(pattern.x, pattern.x.mul(0.37), pattern.x.mul(-0.71))).mul(4.2))
-    const across = vec2(bio.y, bio.w).length()
-    const spots = smoothstep(0.16, 0.3, grain).mul(marking.x)
-    const bands = smoothstep(0.15, 0.8, sin(across.mul(pattern.y).add(grain.mul(1.3)).add(pattern.x))).mul(marking.y).mul(0.7)
-    const ribs = smoothstep(-0.1, 0.9, sin(turns.mul(Math.PI * 2).mul(pattern.z).add(grain.mul(0.7)))).mul(marking.z).mul(0.6).mul(fall(4.3, 4.95, zone))
-    const speckle = Fn(() => {
-      const out = float(0).toVar()
-      const w = marking.w.mul(onDome).toVar()
-      If(w.greaterThan(0.001), () => {
-        out.assign(smoothstep(0.42, 0.7, mx_noise_float(positionGeometry.mul(11))).mul(w).mul(0.55))
+    // Guard all dome markings and streaks behind onDome > 0.001 so stalks and undersides skip
+    // 2x 3D noise, atan, length, and 3x sin().
+    const domeDetail = Fn(() => {
+      const out = vec2(0, 0).toVar()
+      const d = onDome.toVar()
+      If(d.greaterThan(0.001), () => {
+        const grain = mx_noise_float(positionGeometry.add(vec3(pattern.x, pattern.x.mul(0.37), pattern.x.mul(-0.71))).mul(4.2)).toVar()
+        const angle = atan(bio.w, bio.y.add(1e-5)).toVar()
+        const m = smoothstep(0.16, 0.3, grain).mul(marking.x).toVar()
+        If(marking.y.greaterThan(0.001), () => {
+          const across = vec2(bio.y, bio.w).length()
+          m.assign(max(m, smoothstep(0.15, 0.8, sin(across.mul(pattern.y).add(grain.mul(1.3)).add(pattern.x))).mul(marking.y).mul(0.7)))
+        })
+        If(marking.z.greaterThan(0.001), () => {
+          m.assign(max(m, smoothstep(-0.1, 0.9, sin(angle.mul(pattern.z).add(grain.mul(0.7)))).mul(marking.z).mul(0.6).mul(fall(4.3, 4.95, zone))))
+        })
+        If(marking.w.greaterThan(0.001), () => {
+          m.assign(max(m, smoothstep(0.42, 0.7, mx_noise_float(positionGeometry.mul(11))).mul(marking.w).mul(0.55)))
+        })
+        out.x.assign(m.mul(d))
+        out.y.assign(sin(angle.mul(37).add(grain.mul(5))).mul(0.07).mul(d).mul(fall(4.4, 5, zone)))
       })
       return out
     })()
-    const marked = max(max(spots, bands), max(ribs, speckle)).mul(onDome)
+    const marked = domeDetail.x
     const paint = mix(mix(stalkPaint, domePaint, step(0.9, zone)), markC, marked)
     // The surface, as a multiplier over the paint and the vertex and instance shades: a soft
     // mottle all over; fibres up the stalk; fine radial streaks on the dome; and the rim a
@@ -314,7 +324,7 @@ export class Grottos implements System {
       })
       return out
     })()
-    const streak = sin(turns.mul(Math.PI * 2 * 37).add(grain.mul(5))).mul(0.07).mul(onDome).mul(fall(4.4, 5, zone))
+    const streak = domeDetail.y
     // After dark the lip is shaded down: it is the palest paint on the mushroom, and under the
     // night's raised exposure it read as a lit band.
     this.material.colorNode = paint.mul(mottle.add(fibre).add(streak).add(onRim.mul(0.1))).mul(float(1).sub(onRim.mul(nightVisNode).mul(0.72)))
@@ -332,6 +342,7 @@ export class Grottos implements System {
       const u = underside.toVar()
       If(u.mul(nightVisNode).greaterThan(0.001), () => {
         // The waviness is a field over the cap's own plane, a pixel at a time.
+        const turns = atan(bio.w, bio.y.add(1e-5)).div(Math.PI * 2)
         const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006))
         const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS))))
         const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))

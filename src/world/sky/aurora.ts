@@ -147,7 +147,8 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
       const centre = float(0.3).add(swell).add(sag).sub(round.mul(round).mul(0.34))
       const d = y.sub(centre)
       const feather = noise(vec2(round.mul(4.6).sub(offset.x), t.mul(0.04))).mul(0.035).add(0.08)
-      const below = exp(d.div(feather).pow(2.0).negate())
+      const df = d.div(feather)
+      const below = exp(df.mul(df).negate())
       const above = exp(d.max(0.0).div(0.13).negate())
       const band = mix(below, above, smoothstep(-0.01, 0.01, d))
       const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
@@ -162,8 +163,10 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
       const w2 = noise(q.mul(1.9).add(vec2(t.mul(-0.017), t.mul(0.024)))).toVar() as N
       const fold = q.x.mul(1.1).add(q.y.mul(0.75)).add(w1.mul(2.1)).add(w2.mul(0.5)).toVar() as N
       const fold2 = q.x.mul(-0.7).add(q.y.mul(1.2)).add(w2.mul(1.7)).sub(t.mul(0.03))
-      const sheet = pow(float(1.0).sub(abs(sin(fold))).max(1e-5), 3.0)
-      const sheet2 = pow(float(1.0).sub(abs(sin(fold2))).max(1e-5), 3.5).mul(0.55)
+      const s1 = float(1.0).sub(abs(sin(fold))).max(1e-5)
+      const s2 = float(1.0).sub(abs(sin(fold2))).max(1e-5)
+      const sheet = s1.mul(s1).mul(s1)
+      const sheet2 = s2.mul(s2).mul(s2).mul(s2.sqrt()).mul(0.55)
       // Lit from a hem that wanders a little, brightest just above it, fading far overhead.
       const hem = float(0.12).add(w1.mul(0.04))
       const rise = smoothstep(hem, hem.add(0.07), y)

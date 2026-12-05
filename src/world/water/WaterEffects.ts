@@ -136,30 +136,32 @@ export class WaterEffects implements System {
           ;(kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,0,dt,this.shape,false)
           continue
         }
-        // Use oriented chassis cuboids, excluding wheels and the optional zorb ball.
-        let bottom=Infinity,top=-Infinity
-        for(let i=0;i<v.body.numColliders();i++){
-          const c=v.body.collider(i),h=c.halfExtents()
-          if(!h||c.isSensor()||(c.isEnabled&&!c.isEnabled()))continue
-          const half=verticalHalfExtent(h,c.rotation()),y=c.translation().y
-          bottom=Math.min(bottom,y-half);top=Math.max(top,y+half)
+        // Single Rapier collider pass computes both oriented chassis cuboids (bottom/top)
+        // and full solid bounds including convex hulls (realBottom/realTop), halving WASM FFI calls.
+        let bottom=Infinity,top=-Infinity,realBottom=Infinity,realTop=-Infinity
+        const nCol=v.body.numColliders()
+        for(let i=0;i<nCol;i++){
+          const c=v.body.collider(i)
+          if(c.isSensor()||(c.isEnabled&&!c.isEnabled()))continue
+          const h=c.halfExtents(),q=c.rotation(),t=c.translation()
+          if(h){
+            const half=verticalHalfExtent(h,q)
+            const lo=t.y-half,hi=t.y+half
+            if(lo<bottom)bottom=lo
+            if(hi>top)top=hi
+            if(lo<realBottom)realBottom=lo
+            if(hi>realTop)realTop=hi
+          }
+          const box=localBox(c)
+          if(box){
+            // The box centre's height after the collider's rotation, and its half height.
+            const cy=t.y+2*(q.x*q.y+q.w*q.z)*box.c.x+(1-2*(q.x*q.x+q.z*q.z))*box.c.y+2*(q.y*q.z-q.w*q.x)*box.c.z,half=verticalHalfExtent(box.h,q)
+            if(cy+half>realTop)realTop=cy+half
+            if(cy-half<realBottom)realBottom=cy-half
+          }
         }
         // How high the craft's own hull rides above the liquid, for a cushion or a downwash.
         const clearance=bottom-surface
-        // Its real top and height, the ball's included, before the envelope below: a vehicle
-        // whose top has gone under makes no wake, cushion or downwash (wakePresence), eased so
-        // bobbing at the surface does not flicker it. Bubbles (trailBubbles) are not touched.
-        // Every solid collider counts here, whatever its shape: the buggy's hull is a convex
-        // hull (no half extents) standing well above the thin plate the cuboids describe.
-        let realTop=top,realBottom=bottom
-        for(let i=0;i<v.body.numColliders();i++){
-          const c=v.body.collider(i);if(c.isSensor()||(c.isEnabled&&!c.isEnabled()))continue
-          const box=localBox(c);if(!box)continue
-          const q=c.rotation(),t=c.translation()
-          // The box centre's height after the collider's rotation, and its half height.
-          const cy=t.y+2*(q.x*q.y+q.w*q.z)*box.c.x+(1-2*(q.x*q.x+q.z*q.z))*box.c.y+2*(q.y*q.z-q.w*q.x)*box.c.z,half=verticalHalfExtent(box.h,q)
-          realTop=Math.max(realTop,cy+half);realBottom=Math.min(realBottom,cy-half)
-        }
         const presence=easeWake(this.wake.get(v)??1,wakePresence(realTop,realTop-realBottom,surface),dt)
         this.wake.set(v,presence)
         this.shape.under=surface-realTop;this.shape.height=realTop-realBottom
@@ -384,10 +386,17 @@ export class WaterEffects implements System {
    * and intersection flames (`fx/material.ts setLavaContacts`, up to 8 nearest).
    */
   private readonly lavaHits: { d2: number; c: LavaContact }[] = []
+  private readonly lavaPool: { d2: number; c: LavaContact }[] = []
+  private readonly lavaOut: LavaContact[] = []
+  private hadLavaContacts = false
   private sinkInLava(){
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size,cam=game.camera.position
     const hits=this.lavaHits;hits.length=0
-    const seen=new Set<Vehicle>([this.player,...(net?net.audibleVehicles():this.bots.vehicles)])
+    const seen=this.vehicleScratch
+    seen.clear()
+    seen.add(this.player)
+    for(const v of (net?net.audibleVehicles():this.bots.vehicles))seen.add(v)
+    let hitCount=0
     for(const v of seen){
       if(!game.world.getRigidBody(v.body.handle))continue
       const p=v.body.translation()
@@ -399,10 +408,23 @@ export class WaterEffects implements System {
       if(!(surface-p.y>minSubmerge))continue
       const radius=v.zorbed?Math.max(1.8,v.zorb.radius*1.15):v.kind==='jet'?2.9:2.2
       const dx=x-cam.x,dz=z-cam.z
-      hits.push({d2:dx*dx+dz*dz,c:{x,y:surface,z,radius}})
+      let slot=this.lavaPool[hitCount]
+      if(!slot){slot={d2:0,c:{x:0,y:0,z:0,radius:0}};this.lavaPool[hitCount]=slot}
+      slot.d2=dx*dx+dz*dz;slot.c.x=x;slot.c.y=surface;slot.c.z=z;slot.c.radius=radius
+      hits.push(slot)
+      hitCount++
     }
-    hits.sort((a,b)=>a.d2-b.d2)
-    setLavaContacts(hits.slice(0,8).map(h=>h.c))
+    if(hitCount===0){
+      if(this.hadLavaContacts){this.hadLavaContacts=false;setLavaContacts([])}
+      return
+    }
+    this.hadLavaContacts=true
+    if(hitCount>1)hits.sort((a,b)=>a.d2-b.d2)
+    const out=this.lavaOut
+    const limit=hitCount<8?hitCount:8
+    out.length=limit
+    for(let i=0;i<limit;i++)out[i]=hits[i].c
+    setLavaContacts(out)
   }
   /** A moving submerged player vehicle trails bubbles. */
   private trailBubbles(dt:number,split=false){

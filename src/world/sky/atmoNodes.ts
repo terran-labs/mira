@@ -87,7 +87,8 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
       const c = cosTheta.mul(0.5).add(0.5)
       const rPhase = float(0.05968310365946075).mul(float(1.0).add(c.mul(c))).toVar() as N
       const g2 = g.mul(g)
-      const mPhase = float(0.07957747154594767).mul(float(1.0).sub(g2)).div(pow(max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2)), 1.5)).toVar() as N
+      const mDen = max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2))
+      const mPhase = float(0.07957747154594767).mul(float(1.0).sub(g2)).div(mDen.mul(sqrt(mDen))).toVar() as N
       const ds = t1.sub(t0).div(steps).toVar() as N
       // Hoist loop-invariant reciprocals and phase products out of the 8-12 step sky march.
       const invHr = float(1.0).div(hr).toVar() as N

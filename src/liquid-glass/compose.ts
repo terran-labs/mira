@@ -45,13 +45,14 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
         const radius = mix(top, bottom, step(0, local.y))
         const q = vec2(abs(local).sub(box.zw).add(radius) as N)
         const outer = max(q, vec2(0))
-        const roundDistance = length(outer).add(min(max(q.x, q.y), 0)).sub(radius)
+        const outerLen = length(outer)
+        const roundDistance = outerLen.add(min(max(q.x, q.y), 0)).sub(radius)
         const presentation = glass.presentation?.element(i)
         const opacity = presentation?.x ?? float(1)
         // Keep the same filtered detail sample across the face. Switching to the
         // unfiltered composite at a fixed inset left a rectangle in short cards.
         const side = step(q.y, q.x)
-        const gradient = mix(vec2(side, float(1).sub(side)), outer.div(max(length(outer), 0.001)), step(0.001, length(outer))).mul(local.sign())
+        const gradient = mix(vec2(side, float(1).sub(side)), outer.div(max(outerLen, 0.001)), step(0.001, outerLen)).mul(local.sign())
         const clear = glass.viewport.w.greaterThan(.5)
         const dark = glass.viewport.z
         // SwiftUI's continuous capsule rolls into the cap a fraction of a
@@ -71,11 +72,12 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
         If(clear.not(), () => {
           const luma = dot(under, vec3(.2126, .7152, .0722))
           const lightOpacity = float(.90).sub(luma.mul(.59))
-          const darkOpacity = lightOpacity.add(max(luma.sub(.5), 0).pow(2).mul(1.22).div(max(luma, .001)))
+          const lOver = max(luma.sub(.5), 0)
+          const darkOpacity = lightOpacity.add(lOver.mul(lOver).mul(1.22).div(max(luma, .001)))
           // The half-point contour ends at half coverage. Its antialiasing
           // footprint is one backing pixel, including at fractional scale.
           const hair = clamp(float(.5).sub(d).mul(pixelsPerPoint).add(.5), 0, 1)
-          const pole = gradient.y.abs().pow(2)
+          const pole = gradient.y.mul(gradient.y)
           const direction = float(1).sub(pole.mul(mix(.69, 1, dark)))
           const halo = float(.014).mul(max(gradient.y.add(.2).div(1.2), 0))
             .mul(clamp(float(1).sub(d.div(14)), 0, 1))

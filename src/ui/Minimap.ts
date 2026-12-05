@@ -146,21 +146,27 @@ export const RIM_AURA_STOPS = { center: '38', mid: '12', edge: '00' } as const
  * Computes rim-arrow dimensions and glow from linear distance fade (1 at the rim, 0 at farthest)
  * without saturating near the rim, so distant targets visibly shrink as they move farther away.
  */
-export function rimArrowMetrics(kind: MapKind, fade: number, m: number, px: number, crowd = false): RimArrowMetrics {
+export function rimArrowMetrics(
+  kind: MapKind,
+  fade: number,
+  m: number,
+  px: number,
+  crowd = false,
+  out: RimArrowMetrics = { length: 0, width: 0, auraRadius: 0, auraAlpha: 0, arcAlpha: 0, arcWidth: 0, arcSpan: 0 },
+): RimArrowMetrics {
   const person = kind === 'person'
   const f = Math.min(1, Math.max(0, fade))
   const distScale = 0.36 + 0.64 * f
   const length = (person ? 11.5 : crowd ? 5.8 : 8.5) * m * distScale
   const width = (person ? 3.1 : crowd ? 1.7 : 2.2) * m * distScale
-  return {
-    length,
-    width,
-    auraRadius: length * (person ? 0.85 : 0.7),
-    auraAlpha: person ? 0.42 : 0.3,
-    arcAlpha: person ? 0.52 : 0.36,
-    arcWidth: (person ? 1.3 : 0.9) * px,
-    arcSpan: person ? 0.024 + 0.08 * f : 0.014 + 0.042 * f,
-  }
+  out.length = length
+  out.width = width
+  out.auraRadius = length * (person ? 0.85 : 0.7)
+  out.auraAlpha = person ? 0.42 : 0.3
+  out.arcAlpha = person ? 0.52 : 0.36
+  out.arcWidth = (person ? 1.3 : 0.9) * px
+  out.arcSpan = person ? 0.024 + 0.08 * f : 0.014 + 0.042 * f
+  return out
 }
 /** Arrow sizes inside the map (units from the centre to the tip). */
 export const ARROW = { self: 13.5, person: 11.5, bot: 7 } as const
@@ -751,11 +757,15 @@ export class Minimap {
    * bright core, a soft glow and a trailing arc along the ring whose length and brightness
    * say how near it is. A thin dark edge on the tick keeps it legible over bright sky and ice.
    */
+  private readonly rimMetrics: RimArrowMetrics = { length: 0, width: 0, auraRadius: 0, auraAlpha: 0, arcAlpha: 0, arcWidth: 0, arcSpan: 0 }
   private rimGlyph(ctx: CanvasRenderingContext2D, s: Slot, alpha: number, m: number): void {
     const person = s.kind === 'person'
-    const metrics = rimArrowMetrics(s.kind, s.fade, m, this.px, s.crowd)
-    const angle = Math.atan2(s.place.y, s.place.x), dx = Math.cos(angle), dy = Math.sin(angle)
-    const base = Math.hypot(s.place.x, s.place.y), width = metrics.width, length = metrics.length
+    const metrics = rimArrowMetrics(s.kind, s.fade, m, this.px, s.crowd, this.rimMetrics)
+    const base = Math.hypot(s.place.x, s.place.y)
+    const invBase = base > 1e-6 ? 1 / base : 0
+    const dx = s.place.x * invBase, dy = s.place.y * invBase
+    const angle = Math.atan2(s.place.y, s.place.x)
+    const width = metrics.width, length = metrics.length
     const tipX = dx * (base + length), tipY = dy * (base + length)
     const midX = dx * (base + length * .5), midY = dy * (base + length * .5)
     // Subtle glow, then the rim arc, then the tapered tick.
