@@ -119,6 +119,10 @@ export class ParticleBatch {
         ? smoothstep(0, .1, unit).mul(float(1).sub(smoothstep(.72, 1, unit))).mul(alive).mul(this.opacity).mul(halfWeight)
         : this.opacity.mul(unit.mul(Math.PI).sin().max(0).mul(alive).mul(additive ? .8 : .4)).mul(halfWeight)
       const vPart = vec4(vertTint, vertAlpha).toVarying(half === 'far' ? 'vPartFar' : 'vPartNear')
+      // Pack per-instance seed, clamped age, and life unit into one vec4 varying so fragments skip
+      // per-pixel particleSeed hashing, clock subtraction, and lifetime division.
+      const seedVert = particleSeed(cfg.x, float(instanceIndex))
+      const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying(half === 'far' ? 'vPartMetaFar' : 'vPartMetaNear')
       m.scaleNode=flight?vec2(visibleSize,visibleSize.mul(float(aspect).add(flight.length().mul(streak)))):vec2(visibleSize,visibleSize.mul(aspect))
       // The quad's own up axis turned onto the flight direction (a tiny bias keeps atan defined at rest).
       if(flight)m.rotationNode=atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2)
@@ -130,7 +134,7 @@ export class ParticleBatch {
         const out = vec4(0, 0, 0, 0).toVar()
         If(pLenSq.lessThan(1.0), () => {
           const round = float(1).sub(smoothstep(.84, 1, pLenSq.sqrt()))
-          const s = sprite(p, particleSeed(cfg.x, float(instanceIndex)), age.max(0), count, unit)
+          const s = sprite(p, vPartMeta.xy, vPartMeta.z, count, vPartMeta.w)
           if (fire) {
             const w = vPart.w.mul(round)
             out.assign(vec4(s.rgb.mul(w), s.alpha.mul(w)))
