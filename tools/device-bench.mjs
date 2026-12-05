@@ -102,6 +102,7 @@ export const FEATURES = {
   '+heat': promote('post.heat'), '+clouds': promote('post.clouds'), '+flare': promote('post.flare'), '+motionBlur': promote('post.motionBlur'),
   '+cover0.8': param('cover.density', 0.8), '+seabed0.75': param('water.seabedLife', 0.75),
   // Modern AA, TAAU, sharpening, and volumetric cloud presets (within-load paired A/B toggles).
+  '+msaa': multi([['post.taauPreset', false], ['post.aaMode', 0], ['post.taauScale', 1], ['post.sharpen', 0], ['post.cloudScale', 0.5], ['post.cloudSteps', 24]]),
   '+taau100': multi([['post.aaMode', 3], ['post.taauScale', 1], ['post.sharpen', 0]]),
   '+taau75': multi([['post.aaMode', 3], ['post.taauScale', 0.75], ['post.sharpen', 0.45]]),
   '+taau65': multi([['post.aaMode', 3], ['post.taauScale', 0.65], ['post.sharpen', 0.5]]),
