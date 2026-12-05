@@ -360,11 +360,12 @@ export class Trees implements System {
     if (maxIx - minIx >= PATCHES) { minIx = 0; maxIx = PATCHES - 1 }
     if (maxIz - minIz >= PATCHES) { minIz = 0; maxIz = PATCHES - 1 }
     // 2. Visit only the 1-4 spatial patch buckets overlapping the 65 m collider radius.
+    const patchMask = PATCHES - 1
     for (let iz = minIz; iz <= maxIz; iz++) {
-      const wz = ((iz % PATCHES) + PATCHES) % PATCHES
+      const wz = iz & patchMask
       const row = wz * PATCHES
       for (let ix = minIx; ix <= maxIx; ix++) {
-        const wx = ((ix % PATCHES) + PATCHES) % PATCHES
+        const wx = ix & patchMask
         const bucket = this.stemBuckets[row + wx]
         for (let b = 0; b < bucket.length; b++) {
           const i = bucket[b]
@@ -403,23 +404,29 @@ export class Trees implements System {
 
   update(): void {
     const c = this.camera.position
+    const camX = c.x, camY = c.y, camZ = c.z
     const size = this.sampler.data.size
+    const half = size * 0.5
     const invSize = 1 / size
+    const drawDist = this.drawDistance
     const patches = this.patches
     for (let i = 0; i < patches.length; i++) {
       const p = patches[i]
       const s = p.boundingSphere!
-      const ox = size * Math.round((c.x - s.center.x) * invSize)
-      const oz = size * Math.round((c.z - s.center.z) * invSize)
+      const scx = s.center.x, scy = s.center.y, scz = s.center.z
+      const relX = camX - scx, relZ = camZ - scz
+      const ox = relX > -half && relX < half ? 0 : size * Math.round(relX * invSize)
+      const oz = relZ > -half && relZ < half ? 0 : size * Math.round(relZ * invSize)
       if (ox !== p.position.x || oz !== p.position.z) {
         p.position.set(ox, 0, oz)
         p.updateMatrix()
       }
-      const cx = s.center.x + ox, cz = s.center.z + oz
-      const dx = cx - c.x, dy = s.center.y - c.y, dz = cz - c.z
-      const maxD = this.drawDistance + s.radius
+      const cx = scx + ox, cz = scz + oz
+      const dx = cx - camX, dy = scy - camY, dz = cz - camZ
+      const sr = s.radius
+      const maxD = drawDist + sr
       p.visible = dx * dx + dy * dy + dz * dz < maxD * maxD &&
-        !overHorizon(cx, cz, s.radius, s.center.y + s.radius)
+        !overHorizon(cx, cz, sr, scy + sr)
     }
   }
 

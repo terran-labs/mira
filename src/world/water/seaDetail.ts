@@ -123,8 +123,23 @@ interface MutableSeaDetailSnapshot extends SeaDetailSnapshot {
   weights: number[]
 }
 
+let cachedFracSeed = Number.NaN
+let cachedSeedOx = 0
+let cachedSeedOz = 0
+let cachedGustSeedA = 0
+let cachedGustSeedB = 0
+const cachedChopSeedTau = new Float64Array(CHOP.length)
+
 function fillSeaDetailSnapshot(out: MutableSeaDetailSnapshot, t: number, tw: number): MutableSeaDetailSnapshot {
   const seed = worldSeed.value | 0
+  if (seed !== cachedFracSeed) {
+    cachedFracSeed = seed
+    cachedSeedOx = seedFrac(seed, 10) * 97
+    cachedSeedOz = seedFrac(seed, 11) * 97
+    cachedGustSeedA = seedFrac(seed, 30) * TAU
+    cachedGustSeedB = seedFrac(seed, 31) * TAU
+    for (let i = 0; i < CHOP.length; i++) cachedChopSeedTau[i] = seedFrac(seed, 20 + i) * TAU
+  }
   const baseHeading = prevailingWindBaseHeading() + waterWaveTurn.value
   const liveHeading = prevailingWindHeading(tw) + waterWaveTurn.value
   const driftDelta = liveHeading - baseHeading
@@ -132,14 +147,12 @@ function fillSeaDetailSnapshot(out: MutableSeaDetailSnapshot, t: number, tw: num
   const chopStrength = waterChop.value * (0.06 + 1.44 * Math.pow(windStrength, 0.85))
   const patchDepth = waterGusts.value * Math.min(1, prevailingWindGustiness() * 1.35)
   const noiseT = sharedNoiseTime(t, NOISE_HALF_PERIOD)
-  const seedOx = seedFrac(seed, 10) * 97
-  const seedOz = seedFrac(seed, 11) * 97
 
   const phases = out.phases
   const weights = out.weights
   for (let i = 0; i < CHOP.length; i++) {
     const offset = CHOP[i][1]
-    phases[i] = modTau(seedFrac(seed, 20 + i) * TAU - CHOP_OMEGA[i] * t)
+    phases[i] = modTau(cachedChopSeedTau[i] - CHOP_OMEGA[i] * t)
     weights[i] = 0.6 + 0.4 * (0.5 + 0.5 * Math.cos(offset - driftDelta))
   }
 
@@ -153,10 +166,10 @@ function fillSeaDetailSnapshot(out: MutableSeaDetailSnapshot, t: number, tw: num
   out.chopStrength = chopStrength
   out.patchDepth = patchDepth
   out.noiseT = noiseT
-  out.seedOx = seedOx
-  out.seedOz = seedOz
-  out.gustPhaseA = modTau(seedFrac(seed, 30) * TAU - BAND_A_OMEGA * t)
-  out.gustPhaseB = modTau(seedFrac(seed, 31) * TAU - BAND_B_OMEGA * t)
+  out.seedOx = cachedSeedOx
+  out.seedOz = cachedSeedOz
+  out.gustPhaseA = modTau(cachedGustSeedA - BAND_A_OMEGA * t)
+  out.gustPhaseB = modTau(cachedGustSeedB - BAND_B_OMEGA * t)
   out.lapPhase = modTau(t * 0.8)
   out.surfPhase = modTau(t * 1.1)
   return out
@@ -342,17 +355,20 @@ function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: 
   const wz = mx_noise_float(q.add(vec3(17.3, 5.1, 0)))
   const along = w.x.mul(seaWindDir.x).add(w.y.mul(seaWindDir.y))
   const across = w.y.mul(seaWindDir.x).sub(w.x.mul(seaWindDir.y))
-  let d: Sum = float(0)
+  const d = float(0).toVar()
+  const c3 = cell.mul(3).toVar(), c5 = cell.mul(5).toVar()
   let total = 0
   CHOP.forEach(([length, offset, steepness], i) => {
     if (length < DETAIL_GEOMETRY_LENGTH) return
     const k = TAU / length, a = steepness / k
     total += a
-    const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
-    const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
-    const arg = along.mul(k * Math.cos(offset)).add(across.mul(k * Math.sin(offset))).add(phase).add(wx.mul(WARP[i][0])).add(wz.mul(WARP[i][1]))
-    // Too short for the mesh here: left to the normals (the shape stays bounded either way).
-    d = d.add(sin(arg).mul(a).mul(weight).mul(smoothstep(cell.mul(3), cell.mul(5), float(length))))
+    // Too short for the mesh here (length <= 3 * cell => smoothstep is 0): skip sin() on coarser rings.
+    If(float(length).greaterThan(c3), () => {
+      const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
+      const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
+      const arg = along.mul(k * Math.cos(offset)).add(across.mul(k * Math.sin(offset))).add(phase).add(wx.mul(WARP[i][0])).add(wz.mul(WARP[i][1]))
+      d.addAssign(sin(arg).mul(a).mul(weight).mul(smoothstep(c3, c5, float(length))))
+    })
   })
   const patch = float(0.35).add(patchHere.mul(0.65))
   return d.mul(VISUAL_DETAIL_MAX / total).mul(strength).mul(patch)
@@ -464,11 +480,15 @@ export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: numb
  */
 export const detailHeight = (w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere?: THREE.Node<'float'>) => Fn(() => {
   const out = float(0).toVar()
-  const near = float(1).sub(smoothstep(20, 80, w.sub(cameraPosition.xz).length())).toVar()
   const strength = chop.mul(visual).clamp(0, 1).mul(detailOn).toVar()
-  // Skip 3x 3D Simplex noises + 4x sin() on >95% of clipmap sea vertices past 80 m or with coarse cells.
-  If(near.greaterThan(0.001).and(strength.greaterThan(0.001)).and(cell.lessThan(CHOP[0][0] / 3)), () => {
-    out.assign(detailSum(w, cell, patchHere ?? patchAt(w), strength).mul(near))
+  // Reject coarse outer clipmap rings and vertices past 80 m by squared distance before sqrt + smoothstep + 3D Perlin noise.
+  If(strength.greaterThan(0.001).and(cell.lessThan(CHOP[0][0] / 3)), () => {
+    const delta = w.sub(cameraPosition.xz)
+    const d2 = delta.dot(delta)
+    If(d2.lessThan(6400), () => {
+      const near = float(1).sub(smoothstep(20, 80, d2.sqrt()))
+      out.assign(detailSum(w, cell, patchHere ?? patchAt(w), strength).mul(near))
+    })
   })
   return out
 })()

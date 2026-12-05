@@ -61,12 +61,24 @@ export function setWaterClock(fn: () => number): void {
   switchedAt = wall()
 }
 export function waterTime(): number {
+  if (!previous) return clock()
   const since = wall() - switchedAt
-  return previous && since < CLOCK_SWITCH_SECONDS / 2 ? previous() : clock()
+  if (since >= CLOCK_SWITCH_SECONDS / 2) {
+    previous = null
+    return clock()
+  }
+  return previous()
 }
 /** 1 normally; eases to 0 and back to 1 across a clock change. Smoothstep each way. */
 export function waveScale(): number {
-  const x = Math.min(1, Math.abs(wall() - switchedAt - CLOCK_SWITCH_SECONDS / 2) / (CLOCK_SWITCH_SECONDS / 2))
+  if (switchedAt === -Infinity) return 1
+  const since = wall() - switchedAt
+  if (since >= CLOCK_SWITCH_SECONDS) {
+    switchedAt = -Infinity
+    return 1
+  }
+  const half = CLOCK_SWITCH_SECONDS * 0.5
+  const x = Math.min(1, Math.abs(since - half) / half)
   return x * x * (3 - 2 * x)
 }
 
@@ -175,9 +187,15 @@ class SeaWaves {
       const floor = COMPONENT_CALM_FLOOR[j]
       const windGain = floor + (1 - floor) * windCurve
       const weight = (i < WAVE_COUNT ? 1 - s : s) * windGain
-      const c = (out[i] ??= { ...from })
-      Object.assign(c, from)
-      c.amplitude = from.amplitude * weight
+      let c = out[i]
+      if (c) {
+        c.kx = from.kx; c.kz = from.kz
+        c.amplitude = from.amplitude * weight
+        c.omega = from.omega; c.phase0 = from.phase0
+        c.length = from.length; c.lightOnly = from.lightOnly
+      } else {
+        c = out[i] = { ...from, amplitude: from.amplitude * weight }
+      }
       if (!c.lightOnly) total += c.amplitude
     }
     this.merged.amplitude = total
