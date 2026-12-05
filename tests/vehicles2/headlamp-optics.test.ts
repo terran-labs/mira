@@ -182,6 +182,14 @@ describe('what the batch writes each frame', () => {
     b.dispose()
   })
 
+  it('two empty frames in a row still send every slot a lamp was ever written to', () => {
+    const b = frame(new T.Vector3(0, 1, -12), 1)
+    b.begin(new T.PerspectiveCamera()); b.end()
+    b.begin(new T.PerspectiveCamera()); b.end()
+    for (const mesh of [b.housing, b.glare]) expect(mesh.instanceMatrix.updateRanges[0].count, mesh.name).toBeGreaterThanOrEqual(2 * 16)
+    b.dispose()
+  })
+
   it('a batch nothing has written to draws nothing, whoever shows it', () => {
     const b = new HeadlampBatch()
     b.setCount(8)

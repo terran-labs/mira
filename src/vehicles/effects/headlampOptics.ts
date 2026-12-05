@@ -311,6 +311,13 @@ export class HeadlampBatch {
   private flare = 0
   /** Lamps, pods and glares written this frame, for the readouts and the tests. */
   readonly drawn = { lamps: 0, pods: 0, glares: 0 }
+  /**
+   * The most slots ever written to each draw. Every frame collapses and sends up to here, not
+   * only what the last frame used: a frame's pending range is replaced by the next frame's, so a
+   * shorter one could leave a lamp from an earlier frame in the GPU's copy (seen on WebGL 2, the
+   * frame after the preview went off).
+   */
+  private readonly peak = { lamps: 1, pods: 1, glares: 1 }
 
   constructor() {
     const material = headlampMaterial(this.sparkle)
@@ -406,9 +413,11 @@ export class HeadlampBatch {
   /** Finish the frame: collapse the slots nothing wrote and send what changed. */
   end(): void {
     const { housing, pods, glare } = this
-    for (let i = this.lamp; i < Math.max(this.drawn.lamps, 1) && i < housing.count; i++) housing.setMatrixAt(i, hidden)
-    for (let i = this.pod; i < Math.max(this.drawn.pods, 1) && i < pods.count; i++) pods.setMatrixAt(i, hidden)
-    for (let i = this.flare; i < Math.max(this.drawn.glares, 1) && i < glare.count; i++) glare.setMatrixAt(i, hidden)
+    const peak = this.peak
+    peak.lamps = Math.max(peak.lamps, this.lamp); peak.pods = Math.max(peak.pods, this.pod); peak.glares = Math.max(peak.glares, this.flare)
+    for (let i = this.lamp; i < peak.lamps; i++) housing.setMatrixAt(i, hidden)
+    for (let i = this.pod; i < peak.pods; i++) pods.setMatrixAt(i, hidden)
+    for (let i = this.flare; i < peak.glares; i++) glare.setMatrixAt(i, hidden)
     const send = (mesh: T.InstancedMesh, names: readonly string[], n: number) => {
       mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(0, n * 16); mesh.instanceMatrix.needsUpdate = true
       for (const name of names) {
@@ -417,9 +426,9 @@ export class HeadlampBatch {
       }
     }
     const optics = ['lampQuat', 'lampAim', 'lampLight']
-    send(housing, optics, Math.max(this.lamp, this.drawn.lamps, 1))
-    send(pods, optics, Math.max(this.pod, this.drawn.pods, 1))
-    send(glare, ['glareLight', 'glareAt'], Math.max(this.flare, this.drawn.glares, 1))
+    send(housing, optics, peak.lamps)
+    send(pods, optics, peak.pods)
+    send(glare, ['glareLight', 'glareAt'], peak.glares)
     this.drawn.lamps = this.lamp; this.drawn.pods = this.pod; this.drawn.glares = this.flare
   }
 

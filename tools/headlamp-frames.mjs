@@ -229,6 +229,13 @@ for (const viewport of sizes) for (const vehicle of vehicles) {
   await page.context().close()
 }
 
+// Every preview-off frame on one sheet per size: no lamp, pod or glare of the preview may show in any.
+for (const viewport of sizes) {
+  const size = `${viewport.width}x${viewport.height}`
+  const row = (view) => report.frames.filter((f) => f.size === size && f.view === view).map((f) => ({ file: f.file, label: `${f.vehicle} ${view}, preview off` }))
+  await sheet(`${out}/${name}${beta ? '-beta' : ''}-${report.backend}-${size}-preview-off-sheet.png`, [row('day-old'), row('night-old'), row('sea-old')], viewport.width < viewport.height ? 1170 : 2160)
+}
+
 await browser.close()
 await app.close?.()
 app.server.close()
