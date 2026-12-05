@@ -51,7 +51,7 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
 import { nightVisNode } from './bioGlow'
@@ -136,15 +136,30 @@ export function buildGrottoLayout(
     }
     if (!open) continue
     const m = data.monument
-    if (m && Math.hypot(wrap(x - m.x), wrap(z - m.z)) < 90) continue
+    if (m) {
+      const mdx = wrap(x - m.x), mdz = wrap(z - m.z)
+      if (mdx * mdx + mdz * mdz < 90 * 90) continue
+    }
     // Clear of everything built or grown that has its own ground: ramps and monoliths, arches,
     // spring caves, and the pads players arrive on.
-    const near = (list: readonly { x: number; z: number }[] | undefined, by: number): boolean =>
-      !!list?.some(o => Math.hypot(wrap(x - o.x), wrap(z - o.z)) < by)
+    const near = (list: readonly { x: number; z: number }[] | undefined, by: number): boolean => {
+      if (!list) return false
+      const bySq = by * by
+      for (let i = 0; i < list.length; i++) {
+        const dx = wrap(x - list[i].x), dz = wrap(z - list[i].z)
+        if (dx * dx + dz * dz < bySq) return true
+      }
+      return false
+    }
     if (near(data.architectures, GROTTO_CLEAR.architectures) || near(data.arches, GROTTO_CLEAR.arches) || near(data.caves, GROTTO_CLEAR.caves)
       || near(data.layout.spawns, GROTTO_CLEAR.spawns) || near(data.layout.routeAnchors, GROTTO_CLEAR.routeAnchors)) continue
     if (nearCavern(data, x, z, 30)) continue
-    if (sites.some(s => Math.hypot(wrap(x - s.x), wrap(z - s.z)) < 140)) continue
+    let tooCloseSite = false
+    for (let i = 0; i < sites.length; i++) {
+      const dx = wrap(x - sites[i].x), dz = wrap(z - sites[i].z)
+      if (dx * dx + dz * dz < 140 * 140) { tooCloseSite = true; break }
+    }
+    if (tooCloseSite) continue
     // By the sites already planted: three in a row are three formations, eight in a row eight
     // species, and the ninth, which repeats the first's species, is in another formation.
     const style = held ?? formations[sites.length % GROTTO_STYLES]
@@ -156,7 +171,11 @@ export function buildGrottoLayout(
       const radius = SceneryCatalog.mushroom.radius * scale * girth
       if (trees.overlaps(px, pz, radius, SceneryCatalog.mushroom.clearance) || structures.overlaps(px, pz, radius)) return
       // Clear of its neighbours by the sum of their stems and a little, so no two grow through each other.
-      if (plants.some(p => Math.hypot(p.x - px, p.z - pz) < 0.5 * (p.scale + scale) * girth + 0.4)) return
+      for (let i = 0; i < plants.length; i++) {
+        const p = plants[i]
+        const dx = p.x - px, dz = p.z - pz, minR = 0.5 * (p.scale + scale) * girth + 0.4
+        if (dx * dx + dz * dz < minR * minR) return
+      }
       const hh = hash2(n, k + 3, g)
       plants.push({ x: px, y: py, z: pz, scale, yaw: unit(hh, 0) * Math.PI * 2, variant: (hh >>> 12) % GROTTO_VARIANTS, tone: unit(hh, 20) })
     }
@@ -232,6 +251,8 @@ interface Stand {
   youngTotal: number
   shown: boolean
   graphics: number
+  topAngle: number
+  topAngleInvR: number
 }
 
 export class Grottos implements System {
@@ -490,7 +511,7 @@ export class Grottos implements System {
         site, girth: kind.girth, tall: kind.tall, meshes, allMeshes,
         level: new Int8Array(site.plants.length).fill(-1),
         x: site.x, z: site.z, groundY: this.sampler.heightAt(site.x, site.z), youngTotal,
-        shown: false, graphics: -1,
+        shown: false, graphics: -1, topAngle: 0, topAngleInvR: -1,
       })
       // The elder's inner core catches fast chassis after the spring has begun to bend.
       for (const pl of site.plants) {
@@ -576,6 +597,8 @@ export class Grottos implements System {
     const lodCap = LOD_CAP[graphics]
     const qualityShare = QUALITY_SHARE[graphics]
     const farCutSq = (LOD_REACH[0] * (1 + LOD_HYSTERESIS)) ** 2
+    const hs = horizonState()
+    const hsInvR = hs.invR
     let count = 0, inView = 0
     for (let si = 0; si < this.stands.length; si++) {
       const s = this.stands[si]
@@ -583,7 +606,22 @@ export class Grottos implements System {
       let shown = true
       if (c) {
         const sdx = x - c.x, sdz = z - c.z
-        shown = sdx * sdx + sdz * sdz < drawDistSq && !overHorizon(x, z, 14, s.groundY + 12)
+        shown = sdx * sdx + sdz * sdz < drawDistSq
+        if (shown && hsInvR > 0) {
+          const top = s.groundY + 12
+          let maxDist: number
+          if (top > 0) {
+            if (s.topAngleInvR !== hsInvR) {
+              s.topAngleInvR = hsInvR
+              s.topAngle = Math.acos(hs.R / (hs.R + top + 2))
+            }
+            maxDist = (hs.eyeAngleMargin + s.topAngle) * hs.R + 14
+          } else {
+            maxDist = hs.seaHorizonAngle * hs.R + 14
+          }
+          const hdx = x - hs.x, hdz = z - hs.z
+          if (hdx * hdx + hdz * hdz > maxDist * maxDist) shown = false
+        }
       }
       if (!shown && !s.shown) { s.graphics = graphics; continue }
       let changed = shown !== s.shown || graphics !== s.graphics

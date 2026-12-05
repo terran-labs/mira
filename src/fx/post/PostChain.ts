@@ -280,6 +280,8 @@ export class PostChain {
     exposure: uniform(1),
     invExposure: uniform(1),
     aspect: uniform(16 / 9),
+    invAspect: uniform(9 / 16),
+    invScreenSize: uniform(new THREE.Vector2(1 / 1920, 1 / 1080)),
     xray: uniform(0),
     sanctuaryFlash: uniform(0),
     sunUv: uniform(new THREE.Vector2(0.5, 0.3)),
@@ -291,6 +293,7 @@ export class PostChain {
     shaftLength: uniform(0.75),
     shaftHaze: uniform(0.35),
     shaftReach: uniform(0.05),
+    invShaftReach: uniform(1 / 0.05),
     /** Swing at a fully edged path (post.gapShafts times post.gapContrast). */
     gapGain: uniform(1),
     /** Share of the forward glow the rays carry at this sun height (skyMath.rayGlowShare). */
@@ -354,6 +357,8 @@ export class PostChain {
   private readonly tmp = new THREE.Vector3()
   private readonly forward = new THREE.Vector3()
   private readonly drawSize = new THREE.Vector2()
+  private terrainKindParam: Param<ParamValue> | undefined
+  private seaKindParam: Param<ParamValue> | undefined
   /** The sky, whose near-sun forward glow the sunburst modulates. */
   private sky: AlienSkyMesh | null = null
   private screenFade = 0
@@ -548,7 +553,9 @@ export class PostChain {
     u.shafts.value = shaftAmount
     u.shaftLength.value = P.postShaftLength.value
     u.shaftHaze.value = P.postShaftHaze.value
-    u.shaftReach.value = P.postShaftReach.value
+    const shaftReachVal = Math.max(1e-4, P.postShaftReach.value)
+    u.shaftReach.value = shaftReachVal
+    u.invShaftReach.value = 1 / shaftReachVal
     u.gapGain.value = P.postGapShafts.value * P.postGapContrast.value
     // Ghosts and streak belong to a low sun; overhead they read as smudges on the ground.
     u.flare.value = P.postFlare.value * fade * dry * (0.25 + 0.75 * lowSunAmount(this.sun.sunDirection.y))
@@ -559,7 +566,9 @@ export class PostChain {
     const glareReachVal = Math.max(1e-4, P.postSunGlareReach.value)
     u.glareReach.value = glareReachVal
     u.negInvGlareReach.value = -1 / glareReachVal
-    const g = gradeFor(lookForKind(params.get('terrain.kind')?.value), P.postLook.value, { contrast: P.postContrast.value, saturation: P.postSaturation.value, warmth: P.postWarmth.value }, this.grade)
+    const kindParam = this.terrainKindParam ?? (this.terrainKindParam = params.get('terrain.kind'))
+    const kindVal = kindParam?.value
+    const g = gradeFor(lookForKind(kindVal), P.postLook.value, { contrast: P.postContrast.value, saturation: P.postSaturation.value, warmth: P.postWarmth.value }, this.grade)
     ;(u.gain.value as THREE.Vector3).set(g.gain[0], g.gain[1], g.gain[2])
     ;(u.lift.value as THREE.Vector3).set(g.lift[0], g.lift[1], g.lift[2])
     u.contrast.value = g.contrast
@@ -586,8 +595,8 @@ export class PostChain {
     if (b.sssNode) b.sssNode.shadowIntensity.value = contactStrength
     // Heat shimmer only rises above glowing lava: zero on non-volcanic water/ice/dry worlds
     // to skip a full-res HDR texture fetch and three sines per screen pixel every frame.
-    const kindVal = params.get('terrain.kind')?.value
-    const seaKindVal = params.get('world.seaKind')?.value
+    const seaKindParam = this.seaKindParam ?? (this.seaKindParam = params.get('world.seaKind'))
+    const seaKindVal = seaKindParam?.value
     const hasLava = kindVal === undefined || Number(kindVal) === 0 || Number(seaKindVal ?? 1) === 0
     u.heat.value = hasLava ? P.postHeat.value * fade : 0
     // Murk focus: water's own, as far as the lens is in it. With the lens at a surface the
@@ -1001,7 +1010,10 @@ export class PostChain {
     const sun = this.sun.sunDirection
     const cam = camera as THREE.PerspectiveCamera
     const size = renderer.getDrawingBufferSize(this.drawSize)
-    this.u.aspect.value = size.y > 0 ? size.x / size.y : 16 / 9
+    const aspect = size.y > 0 ? size.x / size.y : 16 / 9
+    this.u.aspect.value = aspect
+    this.u.invAspect.value = 1 / Math.max(1e-4, aspect)
+    ;(this.u.invScreenSize.value as THREE.Vector2).set(size.x > 0 ? 1 / size.x : 1 / 1920, size.y > 0 ? 1 / size.y : 1 / 1080)
     camera.getWorldDirection(this.forward)
     const inFront = this.forward.dot(sun) > 0.02
     this.tmp.copy(sun).multiplyScalar(Math.min(1000, (cam.far ?? 2000) * 0.5)).add(camera.position).project(camera)
@@ -1227,7 +1239,7 @@ export class PostChain {
       const edgeAA = Fn(([cM]: [N]) => {
         const out = vec3(cM).toVar()
         const p = uv()
-        const texel = vec2(1, 1).div(screenSize)
+        const texel = u.invScreenSize
         const cN = color.sample(p.add(vec2(0, texel.y.negate()))).level(float(0)).rgb
         const cS = color.sample(p.add(vec2(0, texel.y))).level(float(0)).rgb
         const cW = color.sample(p.add(vec2(texel.x.negate(), 0))).level(float(0)).rgb
@@ -1259,7 +1271,7 @@ export class PostChain {
         const out = vec3(c).toVar()
         If(u.sharpen.greaterThan(0.001), () => {
           const p = uv()
-          const texel = vec2(1, 1).div(screenSize)
+          const texel = u.invScreenSize
           const n = color.sample(p.add(vec2(0, texel.y.negate()))).level(float(0)).rgb
           const s = color.sample(p.add(vec2(0, texel.y))).level(float(0)).rgb
           const w = color.sample(p.add(vec2(texel.x.negate(), 0))).level(float(0)).rgb
@@ -1309,7 +1321,7 @@ export class PostChain {
         const sum = vec4(0).toVar()
         const here = softnessHere(p).toVar()
         If(here.greaterThan(0.001), () => {
-          const reach = here.mul(FOCUS_RADIUS / 4).div(u.aspect)
+          const reach: N = here.mul(FOCUS_RADIUS / 4).mul(u.invAspect)
           const size = vec2(color.size())
           const invSize = vec2(1, 1).div(size)
           const maxIdx = size.sub(1)
@@ -1376,7 +1388,7 @@ export class PostChain {
           const film = meniscusProfile(px, u.meniscus.y).shade
           If(film.greaterThan(0.004), () => {
             // One pixel of REFERENCE_HEIGHT across the line, in uv.
-            const pixel = u.meniscusAcross.mul(vec2(float(1).div(u.aspect), 1)).mul(1 / REFERENCE_HEIGHT)
+            const pixel = u.meniscusAcross.mul(vec2(u.invAspect, 1)).mul(1 / REFERENCE_HEIGHT)
             // The wedge magnifies: each side reads from nearer the line, most at mid band.
             const bend = px.div(u.meniscus.y).mul(film).mul(u.meniscus.x).mul(-MENISCUS_BEND)
             const centre = at.add(pixel.mul(bend))
@@ -1458,7 +1470,7 @@ export class PostChain {
       // HDR cross around sunUv so lens flare avoids repeating those 5 taps on every screen pixel.
       const sunSeen = Fn(() => {
         const sum = float(0).toVar()
-        const invAspect = float(1).div(u.aspect.max(1e-4))
+        const invAspect = u.invAspect
         for (let i = 0; i < SUN_TAPS; i++) {
           const r = Math.sqrt((i + 0.5) / SUN_TAPS) * SUN_PROBE, a = i * 2.39996323
           sum.addAssign(smoothstep(0.99995, 1.0, depth.sample(u.sunUv.add(vec2(invAspect.mul(Math.cos(a) * r), Math.sin(a) * r))).r))
@@ -1494,7 +1506,7 @@ export class PostChain {
         // Distance to the sun shrinks linearly along the straight march (post.shaftLength <= 1),
         // so exp(-fromSun / shaftReach) advances as a geometric progression (1 sqrt + 2 exp vs 24 each).
         const dist0 = length(delta.mul(vec2(u.aspect, 1)))
-        const invReach = float(1).div(u.shaftReach)
+        const invReach = u.invShaftReach
         const w = exp(dist0.mul(float(1).sub(kStep.mul(dither))).mul(invReach).negate()).toVar()
         const wMul = exp(dist0.mul(kStep).mul(invReach))
         const sum = float(0).toVar()
@@ -1557,7 +1569,7 @@ export class PostChain {
               // sun just behind a ridge still throws rays past it; the march shapes the rest into beams.
               // A small cross blur at the rays target's own texel size hides the march's dither, which
               // otherwise shows as a fixed screen-door pattern over the sky as the camera moves.
-              const raysStep = vec2(tier === 'full' ? 3 : 6, tier === 'full' ? 3 : 6).div(screenSize)
+              const raysStep = u.invScreenSize.mul(tier === 'full' ? 3 : 6)
               const stepX = vec2(raysStep.x, 0)
               const stepY = vec2(0, raysStep.y)
               const blurred = raysTex.sample(at).level(float(0)).mul(0.4)
