@@ -257,23 +257,40 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
   const c = cosTheta * 0.5 + 0.5
   const rPhase = THREE_OVER_SIXTEENPI * (1 + c * c)
   const g2 = a.g * a.g
-  const mPhase = ONE_OVER_FOURPI * (1 - g2) / Math.pow(Math.max(1e-6, 1 - 2 * a.g * cosTheta + g2), 1.5)
+  const mDen = Math.max(1e-6, 1 - 2 * a.g * cosTheta + g2)
+  const mPhase = ONE_OVER_FOURPI * (1 - g2) / (mDen * Math.sqrt(mDen))
   const n = a.steps, ds = (t1 - t0) / n
+  const invHr = 1 / hr, invHm = 1 / hm, invH = 1 / H
+  const dsOverHr = ds * invHr, dsOverHm = ds * invHm
+  const rc2 = rc * rc, b2 = 2 * b, rcSunY = rc * sun[1]
+  const tauR0 = a.tauR[0], tauR1 = a.tauR[1], tauR2 = a.tauR[2]
+  const tauM0 = a.tauM[0], tauM1 = a.tauM[1], tauM2 = a.tauM[2]
+  const tauRP0 = tauR0 * rPhase, tauRP1 = tauR1 * rPhase, tauRP2 = tauR2 * rPhase
+  const tauMP0 = tauM0 * mPhase, tauMP1 = tauM1 * mPhase, tauMP2 = tauM2 * mPhase
+  const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
   let colR = 0, colM = 0
+  let light0 = 0, light1 = 0, light2 = 0
   for (let i = 0; i < n; i++) {
     const t = t0 + (i + 0.5) * ds
-    const pr = Math.sqrt(rc * rc + t * (t + 2 * b))
-    const h = Math.max(0, h0 + t * (t + 2 * b) / (pr + rc))
-    const dR = Math.exp(-h / hr) * ds / hr, dM = Math.exp(-h / hm) * ds / hm
-    const sunCos = (rc * sun[1] + t * cosTheta) / pr
-    const toSun = sampleAtmoLut(a.lut, h / H, sunCos, _lut)
+    const q = t * (t + b2)
+    const pr = Math.sqrt(rc2 + q)
+    const h = Math.max(0, h0 + q / (pr + rc))
+    const eR = Math.exp(-h * invHr)
+    const dR = eR * dsOverHr
+    const eR2 = eR * eR
+    const dM = (exactMieQuartic ? eR2 * eR2 : Math.exp(-h * invHm)) * dsOverHm
+    const sunCos = (rcSunY + t * cosTheta) / pr
+    const toSun = sampleAtmoLut(a.lut, h * invH, sunCos, _lut)
     const midR = colR + 0.5 * dR + toSun[0], midM = colM + 0.5 * dM + toSun[1]
-    for (let k = 0; k < 3; k++) {
-      out.light[k] += (a.tauR[k] * dR * rPhase + a.tauM[k] * dM * mPhase) * Math.exp(-(a.tauR[k] * midR + a.tauM[k] * midM))
-    }
+    light0 += (tauRP0 * dR + tauMP0 * dM) * Math.exp(-(tauR0 * midR + tauM0 * midM))
+    light1 += (tauRP1 * dR + tauMP1 * dM) * Math.exp(-(tauR1 * midR + tauM1 * midM))
+    light2 += (tauRP2 * dR + tauMP2 * dM) * Math.exp(-(tauR2 * midR + tauM2 * midM))
     colR += dR; colM += dM
   }
-  for (let k = 0; k < 3; k++) out.through[k] = Math.exp(-(a.tauR[k] * colR + a.tauM[k] * colM))
+  out.light[0] = light0; out.light[1] = light1; out.light[2] = light2
+  out.through[0] = Math.exp(-(tauR0 * colR + tauM0 * colM))
+  out.through[1] = Math.exp(-(tauR1 * colR + tauM1 * colM))
+  out.through[2] = Math.exp(-(tauR2 * colR + tauM2 * colM))
   out.column = colR
   return out
 }
@@ -323,9 +340,10 @@ export const ATMO_DEEP_COLUMN = 3
  * horizon, with the sun counted as up from high above until it meets the planet's edge as
  * seen from `altitude`. On the ground the sky goes dark when it always has.
  */
+const ATMO_SUN_ZENITH = Math.max(0, 1 - Math.exp(-CUTOFF_ANGLE / ATMO_SUN_STEEPNESS))
 export function atmoSunlight(sunY: number, shape: AtmoShape, altitude: number): number {
-  const fade = (y: number) => Math.max(0, 1 - Math.exp(-(CUTOFF_ANGLE - Math.acos(clamp(y, -1, 1))) / ATMO_SUN_STEEPNESS))
-  return fade(sunAboveLimb(sunY, shape, altitude)) / fade(1)
+  const y = sunAboveLimb(sunY, shape, altitude)
+  return Math.max(0, 1 - Math.exp(-(CUTOFF_ANGLE - Math.acos(clamp(y, -1, 1))) / ATMO_SUN_STEEPNESS)) / ATMO_SUN_ZENITH
 }
 
 /** Preetham's sun intensity for the sun's disc, lit from high above until it meets the planet's edge. */
@@ -344,7 +362,10 @@ const MATCH_DIR: Vec3 = [0, 1, 0]
 export function atmoSunScale(a: AtmoState, p: SkyParams): number {
   const ray = atmoMarch(MATCH_DIR, MATCH_SUN, 0, a, _ray)
   const sunlight = atmoSunlight(MATCH_SUN[1], a.shape, 0)
-  for (let i = 0; i < 3; i++) _rgb[i] = Math.pow(ray.light[i] * sunlight, ATMO_POWER)
+  for (let i = 0; i < 3; i++) {
+    const v = Math.max(0, ray.light[i] * sunlight)
+    _rgb[i] = ATMO_POWER === 1.5 ? v * Math.sqrt(v) : Math.pow(v, ATMO_POWER)
+  }
   const mine = luminance(_rgb)
   if (!(mine > BETA_EPSILON)) return 0
   skyRadianceBase(MATCH_DIR, MATCH_SUN, p, _ref)
@@ -366,7 +387,11 @@ export function planetarySkyBase(dir: Vec3, sun: Vec3, altitude: number, a: Atmo
   const sunlight = atmoSunlight(sun[1], a.shape, altitude)
   const grade = lowSunGrade(sun[1]), tint = glowTint(p, _glow)
   const warm = grade * ATMO_DUSK_WARMTH * Math.min(1, ray.column / ATMO_DUSK_COLUMN)
-  for (let i = 0; i < 3; i++) out[i] = a.sunScale * Math.pow(ray.light[i] * sunlight, ATMO_POWER) * (1 + (tint[i] * tint[i] - 1) * warm)
+  for (let i = 0; i < 3; i++) {
+    const v = Math.max(0, ray.light[i] * sunlight)
+    const pwr = ATMO_POWER === 1.5 ? v * Math.sqrt(v) : Math.pow(v, ATMO_POWER)
+    out[i] = a.sunScale * pwr * (1 + (tint[i] * tint[i] - 1) * warm)
+  }
   const deep = smoothstep(1, ATMO_DEEP_COLUMN, ray.column), grey = luminance(out)
   for (let i = 0; i < 3; i++) {
     out[i] = (out[i] + (grey - out[i]) * ATMO_DEEP_PALE * deep * (1 - grade)) * (1 + (ATMO_DEEP_GAIN - 1) * deep)

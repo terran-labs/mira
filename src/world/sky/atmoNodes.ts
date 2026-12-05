@@ -24,9 +24,9 @@ export const atmoU = {
   light: liveU(lightValue, () => lightValue.set(atmoLive.sunScale, atmoLive.steps, atmoLive.limb, atmoLive.air)),
   /** (cloud shell height, daylight star brightness, the sun disc's intensity, the planet's own air 0 to 1). */
   extra: liveU(extraValue, () => extraValue.set(atmoLive.cloudHeight, atmoLive.starGain, atmoLive.discE, atmoLive.planetAir)),
-  tauR: liveU(tauRValue, () => tauRValue.set(...atmoLive.tauR)),
-  tauM: liveU(tauMValue, () => tauMValue.set(...atmoLive.tauM)),
-  ground: liveU(groundValue, () => groundValue.set(...atmoLive.ground)),
+  tauR: liveU(tauRValue, () => tauRValue.set(atmoLive.tauR[0], atmoLive.tauR[1], atmoLive.tauR[2])),
+  tauM: liveU(tauMValue, () => tauMValue.set(atmoLive.tauM[0], atmoLive.tauM[1], atmoLive.tauM[2])),
+  ground: liveU(groundValue, () => groundValue.set(atmoLive.ground[0], atmoLive.ground[1], atmoLive.ground[2])),
 }
 /** True while sky.planetaryAtmo is on. */
 export const atmoOn: N = atmoU.shape.w.greaterThan(0.5)
@@ -111,8 +111,12 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
         const q = t.mul(t.add(b2)).toVar() as N
         const pr = sqrt(rc2.add(q)).toVar() as N
         const h = max(0.0, h0.add(q.div(pr.add(rc)))).toVar() as N
-        const dR = exp(h.mul(invHr).negate()).mul(dsOverHr).toVar() as N
-        const dM = exp(h.mul(invHm).negate()).mul(dsOverHm).toVar() as N
+        const eR = exp(h.mul(invHr).negate()).toVar() as N
+        const dR = eR.mul(dsOverHr).toVar() as N
+        // MIE_SCALE_SHARE = RAYLEIGH_SCALE_SHARE / 4 -> exp(-h/hm) = exp(-4*h/hr) = eR^4 (saves 1 exp per step).
+        const eR2 = eR.mul(eR)
+        const eM = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4 ? eR2.mul(eR2) : exp(h.mul(invHm).negate())
+        const dM = eM.mul(dsOverHm).toVar() as N
         const sunCos = rcSunY.add(t.mul(cosTheta)).div(pr)
         const toSun = lutNode.sample(vec2(lutCoord(h.mul(invH)), lutCoord(sunCos.mul(0.5).add(0.5)))).level(float(0)).toVar() as N
         const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
