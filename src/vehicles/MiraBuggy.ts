@@ -1476,10 +1476,12 @@ export class MiraBuggy extends Vehicle {
         this.motorSparks[i] = smoothSparks(this.motorSparks[i], sparkLevel(motorLoad(l), motorSparkLoad.value), dt)
         this.skin.setDrive(i, this.motorEffort[i], drive.regen, this.motorSparks[i])
       }
-      const g = this.fbWheels[i]
-      g.position.copy(this.wheelPos)
-      g.rotation.y = this.steer[i]
-      this.fbSpinners[i].rotation.x = this.spin
+      if (this.fallback.visible) {
+        const g = this.fbWheels[i]
+        g.position.copy(this.wheelPos)
+        g.rotation.y = this.steer[i]
+        this.fbSpinners[i].rotation.x = this.spin
+      }
     }
     // An EV lights its brake lamps for regeneration as well as the brakes.
     this.skin?.setLights?.(this.brakes || this.handbrake || this.drive === 'regen', !this.zorbed)
