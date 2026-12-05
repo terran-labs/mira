@@ -622,7 +622,8 @@ export class Volcanics implements System {
     // The sea kind is a live slider: swap the look the moment it changes.
     const want = this.seaMaterial()
     if (this.clip) {
-      this.clip.material = want === this.seaIce ? this.seaIceClip : want
+      const clipMat = want === this.seaIce ? this.seaIceClip : want
+      if (this.clip.material !== clipMat) this.clip.material = clipMat
       this.clip.renderOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
     }
     if (this.apron) {
