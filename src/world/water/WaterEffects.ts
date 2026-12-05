@@ -225,32 +225,37 @@ export class WaterEffects implements System {
       }
     }
     this.ripples.update(dt,game.camera.position.x,game.camera.position.z)
-    this.applyLens(dt)
+    const camPos=game.camera.position
+    const camKind=waterUnderwater.value?terrain.liquidKindAt?.(camPos.x,camPos.z)??null:null
+    const camSurface=camKind?terrain.liquidHeightAt?.(camPos.x,camPos.z)??-Infinity:-Infinity
+    this.applyLens(dt,camKind==='water'?camSurface:-Infinity)
     game.camera.updateMatrixWorld()
-    this.underwater.update(dt,lensWash(this.lens))
-    syncWaterHalves(game.camera.position.y)
+    this.underwater.update(dt,lensWash(this.lens),camKind,camSurface)
+    syncWaterHalves(camPos.y)
     this.fauna.update(dt, this.fauna.needsStimuli() ? this.faunaStimuli() : EMPTY_STIMULI)
     let splitView=false
-    let camWaterSurface=-Infinity
+    const camWaterSurface=camKind==='water'?camSurface:-Infinity
     {
-      const c=game.camera.position,kind=waterUnderwater.value?terrain.liquidKindAt?.(c.x,c.z)??null:null
-      // The surface at the lens and its slope, from the one surface physics floats on.
-      const surface=kind?terrain.liquidHeightAt?.(c.x,c.z)??-Infinity:-Infinity
-      if(kind==='water')camWaterSurface=surface
-      const slope=liquidSurfaceSlope(terrain,c.x,c.z,surface,kind)
-      this.waterline.update(game.camera,surface,kind,this.underwater.tintColour,dt,lensWash(this.lens),slope.sx,slope.sz)
+      // Skip 4 ocean-wave slope queries when the camera is well away from the liquid surface.
+      const nearBand=Math.max(6,game.camera.near*6)
+      let sx=0,sz=0
+      if(camKind&&Number.isFinite(camSurface)&&Math.abs(camPos.y-camSurface)<=nearBand){
+        const slope=liquidSurfaceSlope(terrain,camPos.x,camPos.z,camSurface,camKind)
+        sx=slope.sx;sz=slope.sz
+      }
+      this.waterline.update(game.camera,camSurface,camKind,this.underwater.tintColour,dt,lensWash(this.lens),sx,sz)
       // At a surface the view is split per pixel (drawnSurface.ts): the motes hang below the line
       // as soon as any of the lens is in the liquid, and never above it.
       const medium=cameraMedium(),cover=lensCoverNow(game.camera)
       splitView=cover==='split'
-      if(cover==='split'||cover==='under')this.motes.update(kind,1,this.underwater.tintColour,surface)
+      if(cover==='split'||cover==='under')this.motes.update(camKind,1,this.underwater.tintColour,camSurface)
       else this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
     }
     this.trailBubbles(dt,splitView,camWaterSurface)
     this.thrusterBubbles(dt,splitView,camWaterSurface)
     if(sprayOrRipples)this.flushLavaContacts(lavaHitCount)
     else this.sinkInLava(activeVehicles)
-    this.bubbles.update(dt,waterUnderwater.value,splitView)
+    this.bubbles.update(dt,waterUnderwater.value,splitView,camWaterSurface)
     this.sortAcrossSurface(waterUnderwater.value?camWaterSurface:undefined,activeVehicles)
     this.sortedFrame=this.game.frames
   }
@@ -377,17 +382,29 @@ export class WaterEffects implements System {
   private readonly waterAt=(x:number,z:number)=>this.terrain.liquidKindAt?.(x,z)==='water'?this.terrain.liquidHeightAt?.(x,z)??-Infinity:-Infinity
   private readonly placeAbove=(child:THREE.Object3D)=>{if((child as THREE.Mesh).isMesh)this.across.place(child,1,0)}
   private readonly placeBelow=(child:THREE.Object3D)=>{if((child as THREE.Mesh).isMesh)this.across.place(child,-1,0)}
+  private sortVehicleAcross(obj:THREE.Object3D){
+    const p=obj.position
+    const vSurf=this.waterAt(p.x,p.z)
+    // When the vehicle sits well clear of the water surface (> 5 m above or below), every
+    // transparent part shares the same side; skip updateWorldMatrix and per-mesh wave queries.
+    if(Number.isFinite(vSurf)&&Math.abs(p.y-vSurf)>5){
+      this.across.treeFixed(obj,p.y,vSurf)
+      return
+    }
+    obj.updateWorldMatrix(false,true)
+    this.across.tree(obj)
+  }
   private sortAcrossSurface(knownCamSurface?:number,knownVehicles?:Iterable<Vehicle>){
     const {game,across}=this,c=game.camera.position,camSurface=knownCamSurface!==undefined?knownCamSurface:this.waterAt(c.x,c.z)
     across.begin(c.y<camSurface,this.waterAt,camSurface)
     // Vehicles near enough to see; one further off keeps its last order until it comes back.
-    if(this.near(this.player.object)){this.player.object.updateWorldMatrix(false,true);across.tree(this.player.object)}
-    for(const v of knownVehicles??(net?net.audibleVehicles():this.bots.vehicles))if(v!==this.player&&this.near(v.object)){v.object.updateWorldMatrix(false,true);across.tree(v.object)}
+    if(this.near(this.player.object))this.sortVehicleAcross(this.player.object)
+    for(const v of knownVehicles??(net?net.audibleVehicles():this.bots.vehicles))if(v!==this.player&&this.near(v.object))this.sortVehicleAcross(v.object)
     for(const o of game.scene.children)if(o.userData.zorbShield&&this.near(o))across.visit(o)
     for(const [o,mode] of trackedAcrossWater()){
       if(!o.parent||!o.visible)continue
-      if(mode==='above')o.traverse(this.placeAbove)
-      else if(mode==='below')o.traverse(this.placeBelow)
+      if(mode==='above')o.traverseVisible(this.placeAbove)
+      else if(mode==='below')o.traverseVisible(this.placeBelow)
       else if(mode==='origin'){if(this.near(o)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
       else if(this.near(o)){o.updateWorldMatrix(true,true);across.tree(o)}
     }
@@ -404,12 +421,14 @@ export class WaterEffects implements System {
   }
   /** Water-owned lens rule, applied after the chase camera has placed the lens. */
   readonly lens=newLensState()
-  private applyLens(dt:number){
+  private applyLens(dt:number,knownWaterSurface?:number){
     const {terrain}=this,p=this.game.camera.position
     // Roam mode moves the lens from its own last position, so the rule would trap it at
     // the surface; the free camera crosses as the player flies it.
-    const surface=waterUnderwater.value&&Math.round(camMode.value)!==4&&terrain.liquidKindAt?.(p.x,p.z)==='water'
-      ?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity
+    let surface=-Infinity
+    if(waterUnderwater.value&&Math.round(camMode.value)!==4){
+      surface=knownWaterSurface!==undefined?knownWaterSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity)
+    }
     p.y=stepLens(this.lens,p.y,surface,dt)
   }
   /**

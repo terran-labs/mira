@@ -329,8 +329,13 @@ export class SunkenStructures implements System {
     this.placed = []
   }
 
+  private syncX = NaN
+  private syncZ = NaN
+
   rebuild(): void {
     this.clear()
+    this.syncX = NaN
+    this.syncZ = NaN
     const data = this.sampler.data
     const sea = seaLevel()
     const kind = worldSeaKind.value as number
@@ -394,6 +399,10 @@ export class SunkenStructures implements System {
 
   /** Shift each wreck's colliders to the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
+    if (!this.placed.length) return
+    if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
+    this.syncX = px
+    this.syncZ = pz
     const size = this.sampler.data.size
     for (const p of this.placed) {
       const wx = nearestImage(p.site.x, px, size)

@@ -90,8 +90,8 @@ export class AcrossSurface {
     this.cameraSurface = cameraSurface
   }
 
-  /** Every transparent mesh under `root`, sorted by its own centre. */
-  tree(root: THREE.Object3D): void { root.traverse(this.visit) }
+  /** Every transparent visible mesh under `root`, sorted by its own centre. */
+  tree(root: THREE.Object3D): void { root.traverseVisible(this.visit) }
 
   private readonly placeOrigin = (object: THREE.Object3D): void => {
     const mesh = object as THREE.Mesh
@@ -99,12 +99,19 @@ export class AcrossSurface {
     this.place(mesh, this.originY, this.originSurface)
   }
 
+  /** Sort all visible transparent meshes under `root` against a pre-sampled `(y, surface)`. */
+  treeFixed(root: THREE.Object3D, y: number, surface: number): void {
+    this.originY = y
+    this.originSurface = surface
+    root.traverseVisible(this.placeOrigin)
+  }
+
   /** Sort all transparent meshes under `root` by `root`'s world origin instead of a tall bounding sphere. */
   visitOrigin(root: THREE.Object3D): void {
     const e = root.matrixWorld.elements
     this.originSurface = this.surface(e[12], e[14])
     this.originY = e[13]
-    root.traverse(this.placeOrigin)
+    root.traverseVisible(this.placeOrigin)
   }
 
   /** One mesh, by its world bounding-sphere centre. */

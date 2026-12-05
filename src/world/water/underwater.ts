@@ -318,11 +318,11 @@ export class Underwater {
    * `wash` (0..1) is the lens rule's waterline moment: it briefly thickens the water fog
    * round the crossing so the surface reads as a soft pass, not a cut.
    */
-  update(dt = 1 / 60, wash = 0) {
+  update(dt = 1 / 60, wash = 0, knownKind?: 'water' | 'lava' | null, knownSurface?: number) {
     this.restore()
     const p = this.game.camera.position
-    const kind = this.terrain.liquidKindAt?.(p.x, p.z) ?? null
-    const surface = waterUnderwater.value && kind ? this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity : -Infinity
+    const kind = knownKind !== undefined ? knownKind : (this.terrain.liquidKindAt?.(p.x, p.z) ?? null)
+    const surface = knownSurface !== undefined ? (waterUnderwater.value && kind ? knownSurface : -Infinity) : (waterUnderwater.value && kind ? this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity : -Infinity)
     const depth = surface - p.y
     const wet = Number.isFinite(depth) && depth > 0
     const split = this.lensPlane(kind, surface)

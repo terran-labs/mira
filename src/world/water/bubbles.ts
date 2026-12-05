@@ -57,9 +57,17 @@ export class BubbleField {
     b.vx=dx*v0;b.vy=dy*v0;b.vz=dz*v0;b.ax=dx*acc;b.ay=dy*acc;b.az=dz*acc;b.jetTime=.55
     this.particles.push(b)
   }
-  step(dt:number,eye:{x:number;y:number;z:number},water:Water,capacity:number,enabled=true,split=false){
-    const surface=water.liquidHeightAt?.(eye.x,eye.z)??-Infinity
-    if(!enabled||water.liquidKindAt?.(eye.x,eye.z)!=='water'||(!split&&!(eye.y<surface))){this.clear();return}
+  step(dt:number,eye:{x:number;y:number;z:number},water:Water,capacity:number,enabled=true,split=false,knownSurface?:number){
+    if(!enabled){this.clear();return}
+    let surface:number
+    if(knownSurface!==undefined){
+      if(!Number.isFinite(knownSurface)){this.clear();return}
+      surface=knownSurface
+    }else{
+      if(water.liquidKindAt?.(eye.x,eye.z)!=='water'){this.clear();return}
+      surface=water.liquidHeightAt?.(eye.x,eye.z)??-Infinity
+    }
+    if(!split&&!(eye.y<surface)){this.clear();return}
     const ldx=eye.x-this.last.x,ldy=eye.y-this.last.y,ldz=eye.z-this.last.z
     if(ldx*ldx+ldy*ldy+ldz*ldz>400)this.clear()
     this.last.x=eye.x;this.last.y=eye.y;this.last.z=eye.z
@@ -178,9 +186,9 @@ export class UnderwaterBubbles {
   }
   private jetCarry=0
   private jetSeed=977
-  update(dt:number,enabled=true,split=false){
+  update(dt:number,enabled=true,split=false,knownSurface?:number){
     const capacity=bubbleCapacity(graphicsLevel.value)
-    this.field.step(dt,this.camera.position,this.terrain,capacity,enabled,split)
+    this.field.step(dt,this.camera.position,this.terrain,capacity,enabled,split,knownSurface)
     const g=this.mesh.geometry,pos=this.posAttr,look=this.lookAttr
     const n=Math.min(this.capacity,this.field.particles.length)
     if(n===0&&g.instanceCount===0){if(this.warmed)this.mesh.visible=false;return}
