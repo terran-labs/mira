@@ -654,15 +654,17 @@ export class GameAudio implements System {
   setVehicles(source:()=>readonly Vehicle[]):void {this.vehicleSource=source}
   /** The match as the score hears it: holding the hill is triumph, a contested hill is tension. */
   setMatch(match:MatchMood|null):void {this.match=match;this.score?.setMatch(match)}
+  private readonly readVehiclePos = (v: Vehicle) => v.object.position
+  private readonly readTerrainHeight = (x: number, z: number) => this.terrain!.heightAt(x, z)
   /** The other vehicles and the ground ahead, for the score. Removed vehicles are never read. */
   private sense():void {
     const now=this.context!.currentTime,seconds=now-this.sensedAt;this.sensedAt=now
     this.others.length=0
     if(this.enabled)for(const v of this.vehicleSource())if(v!==this.local&&alive(v)&&!this.others.includes(v))this.others.push(v)
     // Remote vehicles are already placed at their nearest image on a wrapping world.
-    senseConvoy(this.convoy,this.position,this.forward,this.up,this.others,v=>v.object.position,this.convoyMemory,seconds)
+    senseConvoy(this.convoy,this.position,this.forward,this.up,this.others,this.readVehiclePos,this.convoyMemory,seconds)
     const local=this.local
-    this.relief=this.enabled&&local&&alive(local)&&this.terrain?senseRelief(this.reliefHeights,local.object.position,local.body.linvel(),(x,z)=>this.terrain!.heightAt(x,z)):undefined
+    this.relief=this.enabled&&local&&alive(local)&&this.terrain?senseRelief(this.reliefHeights,local.object.position,local.body.linvel(),this.readTerrainHeight):undefined
   }
   /** Metres the camera lens sits below a liquid surface; 0 when above liquid, dry, or in the lobby. */
   private submersion():number {
