@@ -71,6 +71,10 @@ export function pointsOfInterest(terrain: Terrain): PointOfInterest[] {
       if (rim && rim.points.length >= 4) {
         const p = rim.points[Math.floor((q * rim.points.length) / 4)]
         add(p.x, p.z, 'summit', `Summit rim ${compass(p.x - centreX, p.z - centreZ)}`, p.y)
+      } else if (summit.landing) {
+        const p = summit.landing
+        add(p.x, p.z, 'summit', 'Summit overlook', p.y)
+        break
       } else {
         const a = (q * Math.PI) / 2
         const x = summit.x + Math.sin(a) * summit.rimRadius

@@ -94,6 +94,11 @@ export const macroShapes = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
+export const massifStyle = defineParam<number>({
+  id: 'terrain.massifStyle', label: 'Central mountain: 0 classic, 1 by biome, 2 breached caldera, 3 twin peaks, 4 rift mesa',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 4, step: 1,
+})
+
 /**
  * Issue 289. Rivers, lava and water, lie in the ground under them and run into the lake, pool or
  * sea they reach without a seam. On: a lava river is draped onto its carved bed like a water river

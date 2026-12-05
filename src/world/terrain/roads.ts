@@ -1005,10 +1005,98 @@ function alignCrossing(primary: Road, secondary: Road): void {
   }
 }
 
+/** A folded climb on the arrival flank. Each reversal is a pair of quarter-circle
+ * Beziers. The tread stays wide at the inside of the turn even on small planets. */
+function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[] {
+  const { volcano: v, summitHeight, spawnRadius } = data.layout
+  const R = v.radius
+  const random = rng(subSeed(data.seed, 318))
+  const hand = random() < 0.5 ? 1 : -1
+  const shelfSkew = 0.15 + 0.12 * random()
+  const footStation = 1.06 * R
+  const landing = Math.max(0.25 * R, v.calderaRadius + ROAD_FLAT_HALF + data.cell)
+  const rise = summitHeight - SPAWN_LEVEL
+  const turns = Math.min(6, Math.max(2, Math.ceil(rise / (MAX_GRADE * R))))
+  const bend = (footStation - landing) / (2 * turns)
+  // A tall narrow mountain needs a longer traverse to buy the same rise.
+  const span = Math.max(style === 3 ? 0.40 : 0.49, rise / (MAX_GRADE * R * 1.75 * turns)) * R
+  let points: RoadPoint[] = []
+  let u = spawnRadius - (SPAWN_FLAT_RADIUS - 15), w = 0
+  const append = (along: number, across: number) => {
+    // Wrap the outer ends of each traverse a little around the convex mountainside.
+    let station = along - 0.28 * across * across / R
+    if (style === 2) {
+      // The nearer spur pushes the pass out on one side of the saddle.
+      station += shelfSkew * across * smoothstep(1.05 * R, 0.32 * R, along)
+    } else if (style === 3) {
+      // Follow the edge of the tilted shelf, then duck back in beside the gorge.
+      station += 0.13 * R * smoothstep(0, 0.4 * R, across) * smoothstep(footStation, landing, along)
+    }
+    const x = v.x + v.gentleX * station - hand * v.gentleZ * across
+    const z = v.z + v.gentleZ * station + hand * v.gentleX * across
+    points.push({ x, z, y: s.heightAt(x, z) })
+  }
+  append(u, w)
+  // Sample cubic spans on the generator's normal road grid. Coordinates are in
+  // metres along and across the gentle axis, before the shared projection above.
+  function curve(u1: number, w1: number, u2: number, w2: number, endU: number, endW: number) {
+    const length = Math.hypot(u1 - u, w1 - w) + Math.hypot(u2 - u1, w2 - w1) + Math.hypot(endU - u2, endW - w2)
+    const count = Math.max(1, Math.ceil(length / STEP))
+    for (let j = 1; j <= count; j++) {
+      const t = j / count, q = 1 - t
+      const a = q * q * q, b = 3 * q * q * t, c = 3 * q * t * t, d = t * t * t
+      append(a * u + b * u1 + c * u2 + d * endU, a * w + b * w1 + c * w2 + d * endW)
+    }
+    u = endU
+    w = endW
+  }
+  const first = span * (0.85 + random() * 0.12)
+  curve(u - (u - footStation) * 0.65, 0, footStation, first * 0.43, footStation, first)
+  const k = 0.5522847498307936
+  for (let i = 0; i < turns; i++) {
+    const dir = i % 2 === 0 ? 1 : -1
+    const start = u, edge = w
+    const tip = edge + dir * bend
+    curve(start, edge + dir * k * bend, start - (1 - k) * bend, tip, start - bend, tip)
+    curve(u - k * bend, w, start - 2 * bend, edge + dir * k * bend, start - 2 * bend, edge)
+    const next = i === turns - 1 ? 0 : -dir * span * (0.78 + random() * 0.22)
+    // Let the traverse dip into the drainage before it rounds the next spur.
+    curve(u, w + (next - w) * 0.28, u, w + (next - w) * 0.72, u, next)
+  }
+  profile(points, false, SPAWN_LEVEL, summitHeight)
+  const main: Road = { kind: 'volcano', points, width: ROAD_WIDTH, closed: false, fords: [] }
+  const last = points[points.length - 1]
+  points = [{ ...last }]
+  const side = turns % 2 === 0 ? 1 : -1
+  curve(u, side * 0.11 * R, u + 0.035 * R, side * 0.2 * R, u + 0.06 * R, side * 0.29 * R)
+  profile(points, false, last.y)
+  const rim: Road = { kind: 'rim', points, width: ROAD_WIDTH, closed: false, fords: [] }
+
+  // Open the foot road and remove any approach that would cross the outflow.
+  // The upstream road keeps the established road kinds for map and bot routing.
+  const sx = -v.gentleX, sz = -v.gentleZ
+  data.layout.spillway = { dirX: sx, dirZ: sz }
+  const clearance = Math.max(48, R * 0.34)
+  const ring = footRoad(data, s)
+  const arc = openRimSpillway(ring, v.x, v.z, sx, sz, clearance)
+  const foot = arc ? { ...arc, kind: 'plain' as const } : ring
+  alignCrossing(main, foot)
+  const outsideOutlet = (road: Road) => road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
+  const approaches = approachRoads(data, s, foot).filter(outsideOutlet)
+  const hills = hillRoads(data, s, foot, approaches, main).filter(outsideOutlet)
+  return [main, rim, foot, ...approaches, ...hills]
+}
+
 export const roadsPass: TerrainPass = {
   name: 'roads',
   run(data) {
     const s = new HeightSampler(data)
+    const style = data.layout.massif
+    if (style) {
+      data.roads = massifRoads(data, s, style)
+      flattenRoads(data, data.roads)
+      return
+    }
     const rimFull = rimRoad(data, s)
     const main = volcanoRoad(data, s, rimFull)
     let rim = rimFull

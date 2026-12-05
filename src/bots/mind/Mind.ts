@@ -603,6 +603,11 @@ export class Mind {
   private pickSummit(): NavPoint | null {
     const s = this.terrain.summit?.()
     if (!s) return null
+    if (s.landing) {
+      const rim = this.terrain.roadPaths?.().find(road => road.kind === 'rim')
+      const point = rim?.points.length ? rim.points[Math.floor(this.random() * rim.points.length)] : s.landing
+      return (this.visits.get(this.cellOf(point.x, point.z)) ?? 0) > 20 ? null : point
+    }
     const angle = this.random() * Math.PI * 2
     const point = { x: s.x + Math.cos(angle) * s.rimRadius, z: s.z + Math.sin(angle) * s.rimRadius, y: s.rimHeight }
     return (this.visits.get(this.cellOf(point.x, point.z)) ?? 0) > 20 ? null : point
