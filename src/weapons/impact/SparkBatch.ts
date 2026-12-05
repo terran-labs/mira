@@ -120,10 +120,10 @@ export class SparkBatch {
     const v: N = v0.mul(keep).add(fall.mul(t))
     const vel: N = under.lessThan(0).select(v.sub(n.mul(dot(v, n).mul(rebound))), v)
     const speed: N = vel.length()
-    const along: N = speed.greaterThan(1e-3).select(vel.div(speed.max(1e-3)), vec3(0, 1, 0))
+    const along: N = speed.greaterThan(1e-3).select(vel.mul(float(1).div(speed.max(1e-3))), vec3(0, 1, 0))
     const toCam: N = cameraPosition.sub(centre)
     const away: N = toCam.length()
-    const side: N = normalize(cross(along, toCam.div(away.max(1e-4))))
+    const side: N = normalize(cross(along, toCam.mul(float(1).div(away.max(1e-4)))))
     const baseWidth: N = cfg.z.max(away.mul(this.minWidth)).mul(alive)
     const baseLength: N = speed.mul(motion.y).max(baseWidth.mul(2)).min(this.maxLength).mul(alive)
     const corner: N = positionGeometry

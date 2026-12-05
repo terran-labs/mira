@@ -515,7 +515,7 @@ export class WaterEffects implements System {
     const pSurf=knownPlayerSurface!==undefined?knownPlayerSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity)
     if(!(pSurf>p.y+.4))return
     const v=body.linvel()
-    this.bubbles.trail(p.x-v.x*.08,p.y,p.z-v.z*.08,Math.hypot(v.x,v.y,v.z),dt)
+    this.bubbles.trail(p.x-v.x*.08,p.y,p.z-v.z*.08,Math.sqrt(v.x*v.x+v.y*v.y+v.z*v.z),dt)
   }
   private thrusterDt=0
   private readonly emitThrusterOutlet=(x:number,y:number,z:number,dx:number,dy:number,dz:number,reach:number,power:number)=>{

@@ -441,8 +441,9 @@ export class SpraySim {
     scale = Math.max(.25, Math.min(3, scale))
     const sub = Math.max(0, Math.min(1, Number.isFinite(submerged) ? submerged : 0))
     const s = this.slotFor(id, x, z)
-    const teleported = Math.hypot(x - s.x, z - s.z) > 10
-    const speed = Math.hypot(vx, vz)
+    const dxs = x - s.x, dzs = z - s.z
+    const teleported = dxs * dxs + dzs * dzs > 100
+    const speed = Math.sqrt(vx * vx + vz * vz)
     if (speed > .3) { s.dirX = vx / speed; s.dirZ = vz / speed }
     const fx = s.dirX, fz = s.dirZ, sx = -fz, sz = fx
     // From dry or nearly dry only, so a hull bobbing back down after a landing does not splash again.
@@ -625,7 +626,7 @@ export class SpraySim {
   }
 
   /** Impact speed for an entry: all of the vertical speed and part of the horizontal. */
-  static impact(vx: number, vy: number, vz: number): number { return Math.hypot(vy, .45 * Math.hypot(vx, vz)) }
+  static impact(vx: number, vy: number, vz: number): number { return Math.sqrt(vy * vy + 0.2025 * (vx * vx + vz * vz)) }
 
   /** A splash with no vehicle behind it (a shot hitting the surface): as an entry at that velocity. */
   impact(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number): void { this.splash(x, y, z, vx, vy, vz, scale) }
@@ -665,7 +666,7 @@ export class SpraySim {
       this.drop(x + Math.cos(a) * r, y + .1, z + Math.sin(a) * r, Math.cos(a) * .5, lift, Math.sin(a) * .5, .1 + this.random() * .2, y, 0, scale)
     }
     // Sheets thrown forward in a fan along the direction of travel.
-    const h = Math.hypot(vx, vz)
+    const h = Math.sqrt(vx * vx + vz * vz)
     if (h > 1 && k.sheet > 0) {
       const fx = vx / h, fz = vz / h, sheet = Math.round(k.sheet * 80 * share)
       for (let i = 0; i < sheet; i++) {
@@ -862,7 +863,8 @@ export class SpraySim {
     let count = this.armCount[arm]
     if (count > 0 && !fresh) {
       const o = (arm * P + (this.armStart[arm] + count - 1) % P) * W
-      if (Math.hypot(x - p[o + WX], z - p[o + WZ]) < spacing) return
+      const dxp = x - p[o + WX], dzp = z - p[o + WZ]
+      if (dxp * dxp + dzp * dzp < spacing * spacing) return
     }
     if (count === P) { this.armStart[arm] = (this.armStart[arm] + 1) % P; count--; p[(arm * P + this.armStart[arm]) * W + WLINK] = 0 }
     const o = (arm * P + (this.armStart[arm] + count) % P) * W
@@ -870,7 +872,7 @@ export class SpraySim {
     p[o + WAGE] = 0; p[o + WLIFE] = life; p[o + WWIDTH] = half; p[o + WSTRENGTH] = strength; p[o + WSPREAD] = spread
     p[o + WLINK] = count > 0 && !fresh ? 1 : 0
     // Metres from where this piece began, for its soft ends.
-    if (p[o + WLINK]) { const l = (arm * P + (this.armStart[arm] + count - 1) % P) * W; p[o + WRUN] = p[l + WRUN] + Math.hypot(x - p[l + WX], z - p[l + WZ]) } else p[o + WRUN] = 0
+    if (p[o + WLINK]) { const l = (arm * P + (this.armStart[arm] + count - 1) % P) * W; const dxl = x - p[l + WX], dzl = z - p[l + WZ]; p[o + WRUN] = p[l + WRUN] + Math.sqrt(dxl * dxl + dzl * dzl) } else p[o + WRUN] = 0
     this.armCount[arm] = count + 1
   }
   private off(s: VehicleState, except = -1) { for (let a = 0; a < ARMS; a++) if (a !== except) this.armHeadActive[s.slot * ARMS + a] = 0 }
@@ -1045,7 +1047,7 @@ export class SpraySim {
     let k = count - 1, end = head ? Infinity : count ? p[(arm * P + (start + k) % P) * W + WRUN] : 0
     // Where the live head reaches along the newest piece, for the fade-in from the source.
     this.headRun = Infinity
-    if (head && count) { const o = (arm * P + (start + k) % P) * W, h = arm * 5; this.headRun = p[o + WRUN] + Math.hypot(this.armHead[h] - p[o + WX], this.armHead[h + 2] - p[o + WZ]) }
+    if (head && count) { const o = (arm * P + (start + k) % P) * W, h = arm * 5; const dxh = this.armHead[h] - p[o + WX], dzh = this.armHead[h + 2] - p[o + WZ]; this.headRun = p[o + WRUN] + Math.sqrt(dxh * dxh + dzh * dzh) }
     for (; k >= 0; k--) {
       const o = (arm * P + (start + k) % P) * W
       this.ends[k] = end
@@ -1087,8 +1089,9 @@ export class SpraySim {
     // A strip folds on the inside of a bend tighter than its half width. Estimate the bend
     // radius from the turn between the two end sides and fade the segment as it approaches that.
     const turn = Math.acos(Math.max(-1, Math.min(1, side[n * 4] * side[n * 4 + 2] + side[n * 4 + 1] * side[n * 4 + 3])))
-    const length = Math.hypot(s[12] - s[6], s[14] - s[8]), half = Math.max(s[9], s[15])
-    const fold = turn > 1e-3 ? Math.max(0, Math.min(1, (length / turn / Math.max(half, 1e-3) - 1) / .5)) : 1
+    const dxs = s[12] - s[6], dzs = s[14] - s[8]
+    const length = Math.sqrt(dxs * dxs + dzs * dzs), half = Math.max(s[9], s[15])
+    const fold = turn > 1e-3 ? Math.max(0, Math.min(1, (length / (turn * Math.max(half, 1e-3)) - 1) * 2)) : 1
     // Strips carry side vectors of length three (a soft trail); rings have none.
     const mark = this.armKind[arm] || (arm % ARMS === CENTRE ? 2 : 1)
     if (mark > 1) for (let j = 0; j < 4; j++) side[n * 4 + j] *= mark
@@ -1101,8 +1104,9 @@ export class SpraySim {
 
 /** Unit vector to the left of the ground direction from a to b, written at out[at], out[at + 1]. */
 function sideOf(ax: number, az: number, bx: number, bz: number, out: Float32Array, at: number) {
-  let tx = bx - ax, tz = bz - az; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l
-  out[at] = -tz; out[at + 1] = tx
+  const tx = bx - ax, tz = bz - az
+  const invL = 1 / (Math.sqrt(tx * tx + tz * tz) || 1)
+  out[at] = -tz * invL; out[at + 1] = tx * invL
 }
 
 /** Fraction left over by the last `due`, so emission counts do not depend on frame rate. */
