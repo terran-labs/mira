@@ -64,8 +64,9 @@ export class WeatherSystem implements System {
     v.thermalAirspeed = 0
     if (b.isKinematic() || !this.exposed(v, terrain)) { v.wind.set(0, 0, 0); return }
     const p = b.translation()
+    const linvel = b.linvel()
     windAt(f, p.x, p.y, p.z, t, this.w)
-    windAcceleration(this.w, b.linvel(), exposureOf(v), b.mass(), f.atmosphere, this.a)
+    windAcceleration(this.w, linvel, exposureOf(v), b.mass(), f.atmosphere, this.a)
     if (terrain && f.atmosphere > 0.05 && thermals.value > 0 && thermalLift.value > 0 && !v.stuck && !(v.lavaDepth > 0)) {
       const lift = v.wingsOpen ? 20 : v.kind === 'jet' ? 13 : v.zorbed ? 10 : v.kind === 'hovercraft' ? 9 : 0
       if (lift > 0) {
@@ -77,7 +78,7 @@ export class WeatherSystem implements System {
           if (localizedThermals.value) {
             const strength = Math.min(1, (this.a.y - ambientY) / lift)
             const cap = thermalClimb.value * (0.6 + 0.4 * lift / 20)
-            this.a.y = ambientY + thermalAcceleration(strength, cap, b.linvel().y, worldGravity.value)
+            this.a.y = ambientY + thermalAcceleration(strength, cap, linvel.y, worldGravity.value)
           } else if (v.wingsOpen && (v.kind === 'buggy' || v.kind === 'buggy-syn3h')) v.thermalAirspeed = (this.a.y - ambientY) * 0.45
         }
       }

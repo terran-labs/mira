@@ -32,10 +32,12 @@ export class ThermalPlumes implements System {
     const bend = local.y.mul(8).sin().mul(0.16).mul(this.calibrated)
     const d = vec2(local.x.add(bend), local.y).length()
     this.material.opacityNode = float(1).sub(smoothstep(0.02, 0.5, d)).mul(this.calibrated.mul(0.24).add(0.23))
+    this.mesh.name = 'thermal-plumes'
     this.mesh.setColorAt(0, steam)
     applyCurve(this.material)
     this.mesh.frustumCulled = false
     registerAcrossWater(this.mesh, 'above')
+    this.bubbles.name = 'thermal-bubbles'
     this.bubbles.frustumCulled = false
     applyCurve(this.bubbles.material)
     registerAcrossWater(this.bubbles, 'above')
@@ -50,51 +52,65 @@ export class ThermalPlumes implements System {
     const camera = this.game.camera
     let count = 0
     let bubbleCount = 0
-    for (const c of thermalColumns(this.terrain, worldSeed.value)) {
-      if (atmosphereValue() <= 0.05 || thermals.value <= 0) break
+    const active = atmosphereValue() > 0.05 && thermals.value > 0
+    if (active) {
       const size = this.terrain.wrapSize
-      const x = size ? nearestImage(c.x, camera.position.x, size) : c.x
-      const z = size ? nearestImage(c.z, camera.position.z, size) : c.z
-      if (Math.hypot(x - camera.position.x, z - camera.position.z) > 280) continue
-      if (c.hotSpring) {
-        for (let i = 0; i < 8; i++) {
-          const cycle = this.time * (0.6 + i * 0.035) + i * 0.618
-          const phase = cycle % 1
-          const angle = c.x + i * 2.4 + Math.floor(cycle) * 1.73
-          const radius = (1 + i % 4) * 0.75
-          const width = Math.sin(Math.PI * phase) * (0.12 + (i % 3) * 0.09)
-          this.point.position.set(x + radius * Math.cos(angle), c.y + width * 0.46, z + radius * Math.sin(angle))
-          this.point.quaternion.identity()
-          this.point.scale.set(width, width * 0.45, width)
-          this.point.updateMatrix()
-          this.bubbles.setMatrixAt(bubbleCount++, this.point.matrix)
+      const camX = camera.position.x, camZ = camera.position.z
+      for (const c of thermalColumns(this.terrain, worldSeed.value)) {
+        const x = size ? nearestImage(c.x, camX, size) : c.x
+        const z = size ? nearestImage(c.z, camZ, size) : c.z
+        const dx = x - camX, dz = z - camZ
+        if (dx * dx + dz * dz > 78400) continue
+        if (c.hotSpring) {
+          for (let i = 0; i < 8; i++) {
+            const cycle = this.time * (0.6 + i * 0.035) + i * 0.618
+            const phase = cycle % 1
+            const angle = c.x + i * 2.4 + Math.floor(cycle) * 1.73
+            const radius = (1 + i % 4) * 0.75
+            const width = Math.sin(Math.PI * phase) * (0.12 + (i % 3) * 0.09)
+            this.point.position.set(x + radius * Math.cos(angle), c.y + width * 0.46, z + radius * Math.sin(angle))
+            this.point.quaternion.identity()
+            this.point.scale.set(width, width * 0.45, width)
+            this.point.updateMatrix()
+            this.bubbles.setMatrixAt(bubbleCount++, this.point.matrix)
+          }
         }
-      }
-      for (let i = 0; i < flecks; i++) {
-        const angle = i * 2.4 + c.x
-        const height = localized ? c.height : 17
-        const phase = (this.time * (localized ? 4 / height : (0.09 + (i % 3) * 0.02)) + i * 0.618) % 1
-        plumePosition(c, i, flecks, angle, phase, localized, this.point.position)
-        this.point.position.x += x - c.x
-        this.point.position.z += z - c.z
-        this.point.quaternion.copy(camera.quaternion)
-        if (localized) this.point.rotateZ(0.28 * Math.sin(angle + phase * 4))
-        const width = Math.sin(Math.PI * phase) * thermals.value * (localized ? 7 : 1)
-        const ember = i % 3 === 0
-        this.point.scale.set(width * (ember ? 0.17 : 0.7), width * (ember ? 0.26 : 2.1), 1)
-        this.point.updateMatrix()
-        this.mesh.setColorAt(count, c.hotSpring ? steam : warmAir)
-        this.mesh.setMatrixAt(count++, this.point.matrix)
+        for (let i = 0; i < flecks; i++) {
+          const angle = i * 2.4 + c.x
+          const height = localized ? c.height : 17
+          const phase = (this.time * (localized ? 4 / height : (0.09 + (i % 3) * 0.02)) + i * 0.618) % 1
+          plumePosition(c, i, flecks, angle, phase, localized, this.point.position)
+          this.point.position.x += x - c.x
+          this.point.position.z += z - c.z
+          this.point.quaternion.copy(camera.quaternion)
+          if (localized) this.point.rotateZ(0.28 * Math.sin(angle + phase * 4))
+          const width = Math.sin(Math.PI * phase) * thermals.value * (localized ? 7 : 1)
+          const ember = i % 3 === 0
+          this.point.scale.set(width * (ember ? 0.17 : 0.7), width * (ember ? 0.26 : 2.1), 1)
+          this.point.updateMatrix()
+          this.mesh.setColorAt(count, c.hotSpring ? steam : warmAir)
+          this.mesh.setMatrixAt(count++, this.point.matrix)
+        }
       }
     }
     this.bubbles.count = bubbleCount
     this.bubbles.visible = bubbleCount > 0
-    if (bubbleCount) this.bubbles.instanceMatrix.needsUpdate = true
+    if (bubbleCount) {
+      this.bubbles.instanceMatrix.clearUpdateRanges()
+      this.bubbles.instanceMatrix.addUpdateRange(0, bubbleCount * 16)
+      this.bubbles.instanceMatrix.needsUpdate = true
+    }
     this.mesh.count = count
     this.mesh.visible = count > 0
     if (count) {
+      this.mesh.instanceMatrix.clearUpdateRanges()
+      this.mesh.instanceMatrix.addUpdateRange(0, count * 16)
       this.mesh.instanceMatrix.needsUpdate = true
-      if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true
+      if (this.mesh.instanceColor) {
+        this.mesh.instanceColor.clearUpdateRanges()
+        this.mesh.instanceColor.addUpdateRange(0, count * 3)
+        this.mesh.instanceColor.needsUpdate = true
+      }
     }
   }
 

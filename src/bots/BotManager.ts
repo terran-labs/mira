@@ -641,6 +641,8 @@ export class BotManager implements System {
    */
   private get paced(): boolean { return typeof (this.game as Partial<Game>).precompile === 'function' }
 
+  private readonly pacerState = { have: 0, wanted: 0, targetMs: 1000 / 60, level: 0, open: false, judge: false, keep: false }
+
   /** Reconcile outside the physics iterator so removing bots cannot skip another body's step. */
   update(dt = 0) {
     if (this.disposed) return
@@ -662,9 +664,15 @@ export class BotManager implements System {
       const gate = this.gate()
       const rawFrameMs = (this.game as { lastFrameMs?: number }).lastFrameMs
       const frameMs = typeof rawFrameMs === 'number' && rawFrameMs > 0 ? rawFrameMs : dt * 1000
-      const action = this.pacer.step(performance.now(), frameMs, {
-        have: this.bots.length + (this.arriving ? 1 : 0), wanted, targetMs: governor?.targetMs ?? 1000 / 60, level: governor?.level ?? 0, open: gate !== 'closed', judge: gate === 'playing', keep: botsKeepCount.value,
-      })
+      const ps = this.pacerState
+      ps.have = this.bots.length + (this.arriving ? 1 : 0)
+      ps.wanted = wanted
+      ps.targetMs = governor?.targetMs ?? 1000 / 60
+      ps.level = governor?.level ?? 0
+      ps.open = gate !== 'closed'
+      ps.judge = gate === 'playing'
+      ps.keep = botsKeepCount.value
+      const action = this.pacer.step(performance.now(), frameMs, ps)
       if (action === 'remove') { if (!this.arriving) this.depart() }
       else if (action === 'add' && !this.arriving && this.bots.length < this.roomBotCap) {
         this.arriving = true
