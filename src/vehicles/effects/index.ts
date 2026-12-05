@@ -128,7 +128,7 @@ class EffectWorld implements System {
     this.lamps.instanceMatrix.setUsage(T.StreamDrawUsage)
     this.lamps.setColorAt(0,new T.Color(0,0,0))
     this.lamps.instanceColor?.setUsage(T.StreamDrawUsage)
-    this.lamps.onBeforeRender=()=>{this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));let index=0;for(const e of this.vehicles.values())index=e.writeLamps(this.lamps,index);hideUnusedLamps(this.lamps,index);if(index===0&&!this.lampsActive)return;this.lampsActive=index>0;const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
+    this.lamps.onBeforeRender=()=>{this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));const night=headlightLevel(game.scene),bright=headlightBrightness.value;let index=0;for(const e of this.vehicles.values())index=e.writeLamps(this.lamps,index,night,bright);hideUnusedLamps(this.lamps,index);if(index===0&&!this.lampsActive)return;this.lampsActive=index>0;const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
     game.scene.add(this.lamps,this.marks.mesh,this.trails.mesh);this.rebudget();game.scene.userData.vehicleEffects=this.stats
     // Headlight cones in mist (cones.ts): every vehicle's front lamps, lit by the haze round them.
     this.coneHaze=createConeHaze()
@@ -577,11 +577,10 @@ class VehicleEffects {
     const lit=!switched||this.vehicle.zorbed?0:Math.max(night,underwaterAmount(depth))*underwaterBeam(depth).gain
     batch.write(this.root.matrixWorld,this.mounts,lampAxis(pose,coneAxis),lit,this.size)
   }
-  writeLamps(batch:T.InstancedMesh,index:number):number {
+  writeLamps(batch:T.InstancedMesh,index:number,night=headlightLevel(this.world.game.scene),bright=headlightBrightness.value):number {
     if(this.vehicle.object.userData.ownLamps===true)return index
-    const night = headlightLevel(this.world.game.scene)
     this.tailMaterial.color.setRGB(this.lastTailBraking ? 5 : 2 * night, 0, 0)
-    this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar(night * headlightBrightness.value)
+    this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar(night * bright)
     this.root.updateWorldMatrix(true,true)
     return writeVehicleLamps(batch,index,this.vehicle.object,this.lampPoints,this.headMaterial.color,this.tailMaterial.color,this.lampMatrix,!this.vehicle.zorbed)
   }
@@ -692,6 +691,10 @@ class VehicleEffects {
         const contacts=this.buggy?v.getWheelEffects?.():undefined
         const strength=tyreMarkStrength.value,lifeScale=tyreMarkLife.value
         const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=1/(25*rateScale)&&speed>2
+        const hb=!tank&&Boolean((v as EffectsVehicle).handbraking)
+        const slideBlend=Math.min(1,dt*5)
+        const absLocalZ=Math.abs(this.localVelocity.z)*.3
+        const liquidTerrain=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
         for(let i=0;i<wheels;i++){
           const contact=contacts?.[i]
           if(contact){if(!contact.grounded){this.endMark(i);continue};wp.copy(contact.point)}
@@ -699,15 +702,17 @@ class VehicleEffects {
           else if(tank)this.point(i?TANK_TRACK_X:-TANK_TRACK_X,0,0,wp)
           else this.point((i%2?1:-1)*1.1,0,(i<2?-1:1)*1.3,wp)
           const wheelLiq=this.terrain.liquidHeightAt?.(wp.x,wp.z)??-Infinity
-          // When a wheel ray contact already gives position & normal and there is no liquid at this
-          // wheel, skip heightAt() completely (saves 48 height samples/frame on dry land across 12 buggies).
-          let y=0,submerged=false
-          if(!contact||Number.isFinite(wheelLiq)){
+          // A grounded wheel ray contact already gives the ground height `wp.y`; skip heightAt() on dry land.
+          let y:number,submerged=false
+          if(contact){
+            y=wp.y
+          }else{
             y=this.terrain.heightAt(wp.x,wp.z)
-            if(!contact&&!(wp.y-y<1.4&&wp.y-y>-.3)){this.endMark(i);continue}
-            submerged=wheelLiq>=y-.01
-            const liquidTerrain=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
-            if(submerged&&liquidTerrain.liquidKindAt?.(wp.x,wp.z)!=='water'){this.endMark(i);continue}
+            if(!(wp.y-y<1.4&&wp.y-y>-.3)){this.endMark(i);continue}
+          }
+          if(Number.isFinite(wheelLiq)&&wheelLiq>=y-.01){
+            submerged=true
+            if(liquidTerrain.liquidKindAt?.(wp.x,wp.z)!=='water'){this.endMark(i);continue}
           }
           normal.copy(contact?.normal??this.terrain.normalAt(wp.x,wp.z,temp));if(!contact)wp.y=y
           wp.addScaledVector(normal,.04)
@@ -716,11 +721,10 @@ class VehicleEffects {
           const slip=Math.abs(contact?.slip??this.localVelocity.x)
           // Faint rolling, stronger sliding sideways under throttle, or braking; eased, so the
           // mark darkens and fades along its length rather than in steps.
-          const hb=!tank&&Boolean((v as EffectsVehicle).handbraking)
           const wheelBraking=hb?i>=2:v.input.brakes
-          const sliding=slip>Math.abs(this.localVelocity.z)*.3?clamp(Math.max(Math.abs(v.input.y),wheelBraking?1:0),0,1):0
+          const sliding=slip>absLocalZ?clamp(Math.max(Math.abs(v.input.y),wheelBraking?1:0),0,1):0
           const target=Math.max(sliding,wheelBraking&&speed>3?.8:0)
-          this.slide[i]+=(target-this.slide[i])*Math.min(1,dt*5)
+          this.slide[i]+=(target-this.slide[i])*slideBlend
           // Wet ground by the water takes a darker, firmer print; a bed under water a soft, light,
           // short lived trough (treads.ts wheelMark, issue 331).
           const style=this.terrain.surfaceAt?TREADS[kind]:DEFAULT_TREAD
@@ -736,14 +740,15 @@ class VehicleEffects {
               prev.copy(wp);this.hasMark[i]=true;this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1
               this.lastAlpha[i]=alpha;this.lastTint[i].copy(markColor);this.lastBorn[i]=w.clock
             }else{
-              const step=prev.distanceTo(wp)
+              const stepSq=prev.distanceToSquared(wp)
               // Every frame the head quad stretches from the last committed point to the tyre,
               // so the track grows continuously from the contact; its newest end is laid now and
               // eases in over the fade-in time (RibbonBatch, markEnvelope). Once it is a segment
               // long it is committed as it stands and the next head starts from its end: nothing
               // is redrawn, so nothing steps. Longer segments at speed: a straight run at 20 m/s
               // keeps about 500 m of track per wheel in the shared ring instead of 190.
-              if(step>=.05){
+              if(stepSq>=.0025){
+                const step=Math.sqrt(stepSq)
                 side.copy(wp).sub(prev).cross(normal).normalize()
                 const start=this.runLength[i],end=start+step
                 const id=w.marks.mark(prev,wp,side,.5*laid.width*(tank?TANK_MARK_WIDTH*2:contact?.width??1),laid.life*lifeScale,this.lastAlpha[i],alpha,this.lastTint[i],markColor,laid.tread,start,end,this.lastBorn[i],this.head[i])
@@ -848,14 +853,15 @@ class VehicleEffects {
    */
   private lavaFire(dt:number,raw:{x:number;y:number;z:number},speed:number,surface:number,rateScale:number){
     const v=this.vehicle,w=this.world,p=v.object.position
-    const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
-    const amount=contactFire.value,sparks=contactSparks.value
     const hull=LAVA_HULLS[this.buggy?'buggy':v.kind]??LAVA_HULLS.buggy
     const zorb=v.zorbed?Math.max(1,v.zorb?.radius??1.8):0
     const belly=zorb||hull[0]*this.size
     // Metres of the vehicle under the surface, and that as a share of a full sinking.
     const sunk=surface-(p.y-belly)
-    if(!(sunk>0)||!(amount>0||sparks>0)||!Number.isFinite(surface)||t.liquidKindAt?.(p.x,p.z)!=='lava'){this.inLava=false;return}
+    if(!(sunk>0)||!Number.isFinite(surface)){this.inLava=false;return}
+    const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    const amount=contactFire.value,sparks=contactSparks.value
+    if(!(amount>0||sparks>0)||t.liquidKindAt?.(p.x,p.z)!=='lava'){this.inLava=false;return}
     const depth=clamp(sunk/(belly*1.8),0,1)
     const halfW=zorb||hull[1]*this.size,halfL=zorb||hull[2]*this.size
     const tall=flameHeight.value
