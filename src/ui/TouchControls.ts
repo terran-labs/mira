@@ -322,7 +322,7 @@ export class TouchControls {
     this.resetters.push(this.cancelAim)
     addEventListener('pointerdown', (event) => {
       if (!this.active || this.input.suspended || this.gestures.claimed(event.pointerId) || this.role(event) !== 'aim') return
-      if (touches.down(event.pointerId, event.clientX, event.clientY, !touchCameraGestures.value && zoomableCamera()) === 'pinch') event.preventDefault()
+      if (touches.down(event.pointerId, event.clientX, event.clientY, zoomableCamera()) === 'pinch') event.preventDefault()
     }, { capture: true, signal })
     addEventListener('pointermove', (event) => {
       if (this.input.suspended) { touches.reset(); return }

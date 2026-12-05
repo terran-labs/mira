@@ -3,7 +3,7 @@
  * Each test names the bug it catches. No sensitivities are pinned: the tuning comes from the
  * parameter registry and only directions and counts are asserted.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AimTouches, TagStick, aimRate, tagModeFor, type TagMode } from '../../src/ui/tagStick'
 
 /** A fake game: the tag control as Input.external.fire, and fixed steps that see it. */
@@ -235,6 +235,9 @@ describe('pinch on the free right side', () => {
   })
 })
 
+import { params } from '../../shared/params'
+import { TouchControls } from '../../src/ui/TouchControls'
+import { touchCameraGestures } from '../../src/ui/TouchPreferences'
 import { CameraGestures } from '../../src/ui/cameraGestures'
 
 describe('free canvas camera gestures', () => {
@@ -281,6 +284,49 @@ describe('free canvas camera gestures', () => {
       expect(Math.sign(zoom.reduce((a, b) => a + b, 0))).toBe(sign)
       expect(modes).toEqual([])
     }
+  })
+
+  it('leaves a wide aim-side pinch available while close camera gestures are active', () => {
+    const { g, modes, zoom } = setup()
+    const events = new EventTarget()
+    const controller = new AbortController()
+    const previous = touchCameraGestures.value
+    // Exercise the actual two pointer listeners. Only hit testing and browser events are stubbed.
+    const controls = Object.assign(Object.create(TouchControls.prototype), {
+      active: true, input: { suspended: false }, gestures: g, resetters: [],
+      role: () => 'aim', onZoom: (delta: number) => zoom.push(delta),
+    })
+    const send = (type: string, pointerId: number, clientX: number) => events.dispatchEvent(
+      Object.assign(new Event(type), { pointerType: 'touch', pointerId, clientX, clientY: 100 }),
+    )
+    try {
+      params.set(touchCameraGestures.def.id, true)
+      vi.stubGlobal('addEventListener', events.addEventListener.bind(events))
+      controls.cameraGestures(controller.signal)
+      controls.aim(controller.signal)
+      send('pointerdown', 1, 600); send('pointerdown', 2, 800)
+      send('pointermove', 2, 760)
+      expect(zoom).toHaveLength(1)
+      expect(zoom[0]).toBeGreaterThan(0)
+      expect(modes).toEqual([])
+    } finally {
+      controller.abort()
+      vi.unstubAllGlobals()
+      params.set(touchCameraGestures.def.id, previous)
+    }
+  })
+
+  it('keeps a spreading pinch on its axis as both fingers drift down', () => {
+    const { g, zoom } = setup()
+    g.down(1, 100, 100, 0, true); g.down(2, 200, 100, 5, true)
+    g.move(2, 225, 100)
+    expect(zoom).toEqual([-25])
+    for (let y = 101; y <= 130; y++) {
+      g.move(1, 100, y); g.move(2, 225, y)
+    }
+    // Each subsequent move was only one pixel. The final spread is unchanged.
+    expect(zoom.slice(1).every(delta => Math.abs(delta) <= 1)).toBe(true)
+    expect(zoom.reduce((total, delta) => total + delta, 0)).toBeCloseTo(-25)
   })
 
   it('keeps distant thumbs, control touches and active stick drags independent', () => {
