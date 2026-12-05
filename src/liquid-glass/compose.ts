@@ -30,76 +30,81 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
     Loop(glass.surfaceCount ?? glass.capacity, ({ i }: { i: N }) => {
       const box: N = glass.boxes.element(i)
       const local = pixel.sub(box.xy)
-      const visible = box.z.greaterThan(0)
-      const single = pair ? visible.and(pair.z.lessThanEqual(0).or(i.notEqual(pair.x).and(i.notEqual(pair.y)))) : visible
-      const clip = glass.clips?.element(i)
-      let inside = clip ? single.and(pixel.x.greaterThanEqual(clip.x)).and(pixel.y.greaterThanEqual(clip.y))
-        .and(pixel.x.lessThan(clip.z)).and(pixel.y.lessThan(clip.w)) : single
-      if (native !== undefined && glass.nativeSlots) {
-        inside = inside.and(glass.nativeSlots.element(i).equal(Number(native)))
-      }
-      If(inside.and(abs(local.x).lessThanEqual(box.z.add(14))).and(abs(local.y).lessThanEqual(box.w.add(14))), () => {
-        const corners: N = glass.radii.element(i)
-        const top = mix(corners.x, corners.y, step(0, local.x))
-        const bottom = mix(corners.z, corners.w, step(0, local.x))
-        const radius = mix(top, bottom, step(0, local.y))
-        const q = vec2(abs(local).sub(box.zw).add(radius) as N)
-        const outer = max(q, vec2(0))
-        const outerLen = length(outer)
-        const roundDistance = outerLen.add(min(max(q.x, q.y), 0)).sub(radius)
-        const presentation = glass.presentation?.element(i)
-        const opacity = presentation?.x ?? float(1)
-        // Keep the same filtered detail sample across the face. Switching to the
-        // unfiltered composite at a fixed inset left a rectangle in short cards.
-        const side = step(q.y, q.x)
-        const gradient = mix(vec2(side, float(1).sub(side)), outer.div(max(outerLen, 0.001)), step(0.001, outerLen)).mul(local.sign())
-        const clear = glass.viewport.w.greaterThan(.5)
-        const dark = glass.viewport.z
-        // SwiftUI's continuous capsule rolls into the cap a fraction of a
-        // point before a circular arc would. Its extrema and centre coincide.
-        const short = min(box.z, box.w)
-        const horizontal = step(box.w, box.z)
-        const along = mix(local.y.abs(), local.x.abs(), horizontal)
-        const acrossNormal = mix(gradient.x.abs(), gradient.y.abs(), horizontal)
-        const spine = max(box.z, box.w).sub(short)
-        const capPosition = along.sub(spine).sub(short.mul(.12)).div(max(short.mul(.28), .01))
-        const join = capPosition.mul(capPosition).negate().exp().mul(short.mul(.017))
-          .mul(acrossNormal.mul(acrossNormal)).mul(clamp(spine.div(short), 0, 1))
-          .mul(clamp(radius.div(short).sub(.9).mul(10), 0, 1))
-        const distance = roundDistance.add(join)
-        const d = max(distance, 0)
-        const under = result.rgb.toVar()
-        If(clear.not(), () => {
-          const luma = dot(under, vec3(.2126, .7152, .0722))
-          const lightOpacity = float(.90).sub(luma.mul(.59))
-          const lOver = max(luma.sub(.5), 0)
-          const darkOpacity = lightOpacity.add(lOver.mul(lOver).mul(1.22).div(max(luma, .001)))
-          // The half-point contour ends at half coverage. Its antialiasing
-          // footprint is one backing pixel, including at fractional scale.
-          const hair = clamp(float(.5).sub(d).mul(pixelsPerPoint).add(.5), 0, 1)
-          const pole = gradient.y.mul(gradient.y)
-          const direction = float(1).sub(pole.mul(mix(.69, 1, dark)))
-          const halo = float(.014).mul(max(gradient.y.add(.2).div(1.2), 0))
-            .mul(clamp(float(1).sub(d.div(14)), 0, 1))
-          const opacity = mix(lightOpacity, darkOpacity, dark).mul(hair).mul(direction).mul(tuning?.edges.y ?? 1).min(1)
-          under.assign(under.mul(float(1).sub(halo)).mul(float(1).sub(opacity)))
-        })
-        const coverage = clamp(float(.5).sub(distance.mul(pixelsPerPoint)), 0, 1)
-        If(coverage.greaterThan(0), () => {
-          const body = vec3(0).toVar()
-          If(clear, () => {
-            body.assign(glassOptics(box.zw, distance, gradient, uv(), size, material, glass.filters.element(i), glass.bodies.element(i), sample))
-          }).Else(() => {
-            const opticalSize = presentation ? mix(box.zw, vec2(radius.max(1)), presentation.y) : box.zw
-            body.assign(regularGlass(opticalSize, distance, gradient, uv(), size, dark, sample, filtered, blurred, tuning ? undefined : presentation?.y, tuning))
+      // Pre-reject by AABB + positive width before fetching clips/nativeSlots uniform arrays (~90% of screen).
+      If(box.z.greaterThan(0).and(abs(local.x).lessThanEqual(box.z.add(14))).and(abs(local.y).lessThanEqual(box.w.add(14))), () => {
+        const single = pair ? pair.z.lessThanEqual(0).or(i.notEqual(pair.x).and(i.notEqual(pair.y))) : float(1).greaterThan(0)
+        const clip = glass.clips?.element(i)
+        let inside = clip ? single.and(pixel.x.greaterThanEqual(clip.x)).and(pixel.y.greaterThanEqual(clip.y))
+          .and(pixel.x.lessThan(clip.z)).and(pixel.y.lessThan(clip.w)) : single
+        if (native !== undefined && glass.nativeSlots) {
+          inside = inside.and(glass.nativeSlots.element(i).equal(Number(native)))
+        }
+        If(inside, () => {
+          const corners: N = glass.radii.element(i)
+          const top = mix(corners.x, corners.y, step(0, local.x))
+          const bottom = mix(corners.z, corners.w, step(0, local.x))
+          const radius = mix(top, bottom, step(0, local.y))
+          const q = vec2(abs(local).sub(box.zw).add(radius) as N)
+          const outer = max(q, vec2(0))
+          const outerLen = length(outer)
+          const roundDistance = outerLen.add(min(max(q.x, q.y), 0)).sub(radius)
+          const presentation = glass.presentation?.element(i)
+          const opacity = presentation?.x ?? float(1)
+          // Keep the same filtered detail sample across the face. Switching to the
+          // unfiltered composite at a fixed inset left a rectangle in short cards.
+          const side = step(q.y, q.x)
+          const gradient = mix(vec2(side, float(1).sub(side)), outer.div(max(outerLen, 0.001)), step(0.001, outerLen)).mul(local.sign())
+          const clear = glass.viewport.w.greaterThan(.5)
+          const dark = glass.viewport.z
+          // SwiftUI's continuous capsule rolls into the cap a fraction of a
+          // point before a circular arc would. Skip exp() on circles and rectangular cards.
+          const short = min(box.z, box.w)
+          const spine = max(box.z, box.w).sub(short)
+          const join = float(0).toVar()
+          If(spine.greaterThan(0.001).and(radius.greaterThan(short.mul(0.9))), () => {
+            const horizontal = step(box.w, box.z)
+            const along = mix(local.y.abs(), local.x.abs(), horizontal)
+            const acrossNormal = mix(gradient.x.abs(), gradient.y.abs(), horizontal)
+            const capPosition = along.sub(spine).sub(short.mul(.12)).div(max(short.mul(.28), .01))
+            join.assign(capPosition.mul(capPosition).negate().exp().mul(short.mul(.017))
+              .mul(acrossNormal.mul(acrossNormal)).mul(clamp(spine.div(short), 0, 1))
+              .mul(clamp(radius.div(short).sub(.9).mul(10), 0, 1)))
           })
-          if (presentation) {
-            body.assign(mix(body, vec3(1), presentation.w.mul(tuning?.edges.z ?? .405)))
-          }
-          if (tuning) body.assign(whiteInkFace(body, distance, presentation?.z ?? float(textFaceLimit), tuning, uv()))
-          under.assign(mix(under, body, coverage))
+          const distance = roundDistance.add(join)
+          const d = max(distance, 0)
+          const under = result.rgb.toVar()
+          If(clear.not(), () => {
+            const luma = dot(under, vec3(.2126, .7152, .0722))
+            const lightOpacity = float(.90).sub(luma.mul(.59))
+            const lOver = max(luma.sub(.5), 0)
+            const darkOpacity = lightOpacity.add(lOver.mul(lOver).mul(1.22).div(max(luma, .001)))
+            // The half-point contour ends at half coverage. Its antialiasing
+            // footprint is one backing pixel, including at fractional scale.
+            const hair = clamp(float(.5).sub(d).mul(pixelsPerPoint).add(.5), 0, 1)
+            const pole = gradient.y.mul(gradient.y)
+            const direction = float(1).sub(pole.mul(mix(.69, 1, dark)))
+            const halo = float(.014).mul(max(gradient.y.add(.2).div(1.2), 0))
+              .mul(clamp(float(1).sub(d.div(14)), 0, 1))
+            const opacity = mix(lightOpacity, darkOpacity, dark).mul(hair).mul(direction).mul(tuning?.edges.y ?? 1).min(1)
+            under.assign(under.mul(float(1).sub(halo)).mul(float(1).sub(opacity)))
+          })
+          const coverage = clamp(float(.5).sub(distance.mul(pixelsPerPoint)), 0, 1)
+          If(coverage.greaterThan(0), () => {
+            const body = vec3(0).toVar()
+            If(clear, () => {
+              body.assign(glassOptics(box.zw, distance, gradient, uv(), size, material, glass.filters.element(i), glass.bodies.element(i), sample))
+            }).Else(() => {
+              const opticalSize = presentation ? mix(box.zw, vec2(radius.max(1)), presentation.y) : box.zw
+              body.assign(regularGlass(opticalSize, distance, gradient, uv(), size, dark, sample, filtered, blurred, tuning ? undefined : presentation?.y, tuning))
+            })
+            if (presentation) {
+              body.assign(mix(body, vec3(1), presentation.w.mul(tuning?.edges.z ?? .405)))
+            }
+            if (tuning) body.assign(whiteInkFace(body, distance, presentation?.z ?? float(textFaceLimit), tuning, uv()))
+            under.assign(mix(under, body, coverage))
+          })
+          result.assign(vec4(mix(result.rgb, under, opacity) as N, 1))
         })
-        result.assign(vec4(mix(result.rgb, under, opacity) as N, 1))
       })
     })
     if (pair && filtered && blurred) {
