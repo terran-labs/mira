@@ -1817,7 +1817,7 @@ export class SeabedLife implements System {
     const gNrz = gnAttr.x.mul(sy).add(gnAttr.z.mul(cy))
     // Keep yaw trig and view-matrix rotation in the vertex stage; fragment only normalizes.
     grassMat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(gNrx, gnAttr.y, gNrz)).toVarying('vGrassNormal'))
-    grassMat.colorNode = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3'))
+    grassMat.colorNode = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3')).toVarying('vGrassCol')
     // Grass carries no vein: a droplet of light at the tip of a blade, on about a third of the
     // tufts, glinting as the blade swings. Driving through a meadow lights every tip near the wake.
     // One varying, as for the plants below.
@@ -1918,8 +1918,8 @@ export class SeabedLife implements System {
       const fnrz = fnAttr.x.mul(syF).add(fnAttr.z.mul(cyF))
       // Keep yaw trig, morph blending, and view-matrix transform in the vertex stage.
       mat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(fnrx, fnAttr.y, fnrz)).toVarying('vFloraNormal'))
-      const painted: N = morphs ? attribute('color', 'vec3').add(attribute('floraMorphCol', 'vec3').mul(toPlain)).toVarying('vKelpPaint') : attribute('color', 'vec3')
-      mat.colorNode = painted.mul(attribute('floraTint', 'vec3'))
+      const painted: N = morphs ? attribute('color', 'vec3').add(attribute('floraMorphCol', 'vec3').mul(toPlain)) : attribute('color', 'vec3')
+      mat.colorNode = painted.mul(attribute('floraTint', 'vec3')).toVarying('vFloraCol')
       // What the glow needs of the instance goes to the pixel as one varying of three floats,
       // not a varying for each instance attribute the pixel would otherwise read.
       const carried = vec3(phase, fSpin.y, wakeStir(vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z))).toVarying('vFloraBio')
@@ -2003,16 +2003,18 @@ export class SeabedLife implements System {
     // Parting round the vehicle: aside, level, by up to 2.4 m, easing in from 7 m.
     const fishShy = Fn(() => {
       const out = vec2(0).toVar()
-      const fromX = fCenter.x.add(here.x).sub(vehiclePosU.x), fromZ = fCenter.z.add(here.z).sub(vehiclePosU.z)
-      const awayX = fromX.sub(floor(fromX.div(worldSizeU).add(0.5)).mul(worldSizeU))
-      const awayZ = fromZ.sub(floor(fromZ.div(worldSizeU).add(0.5)).mul(worldSizeU))
-      const awayY = fCenter.y.add(here.y).sub(vehiclePosU.y)
-      const levelSq = awayX.mul(awayX).add(awayZ.mul(awayZ)).toVar()
-      const distSq = levelSq.add(awayY.mul(awayY)).toVar()
-      If(distSq.lessThan(49.0), () => {
-        const level = levelSq.sqrt()
-        const shy = smoothstep(float(7), float(1.5), distSq.sqrt()).mul(2.4).div(max(level, 0.3))
-        out.assign(vec2(awayX.mul(shy), awayZ.mul(shy)))
+      If(vehiclePosU.w.greaterThan(0.001), () => {
+        const fromX = fCenter.x.add(here.x).sub(vehiclePosU.x), fromZ = fCenter.z.add(here.z).sub(vehiclePosU.z)
+        const awayX = fromX.sub(floor(fromX.div(worldSizeU).add(0.5)).mul(worldSizeU))
+        const awayZ = fromZ.sub(floor(fromZ.div(worldSizeU).add(0.5)).mul(worldSizeU))
+        const awayY = fCenter.y.add(here.y).sub(vehiclePosU.y)
+        const levelSq = awayX.mul(awayX).add(awayZ.mul(awayZ)).toVar()
+        const distSq = levelSq.add(awayY.mul(awayY)).toVar()
+        If(distSq.lessThan(49.0), () => {
+          const level = levelSq.sqrt()
+          const shy = smoothstep(float(7), float(1.5), distSq.sqrt()).mul(2.4).div(max(level, 0.3))
+          out.assign(vec2(awayX.mul(shy), awayZ.mul(shy)))
+        })
       })
       return out
     })()
@@ -2030,7 +2032,7 @@ export class SeabedLife implements System {
     const fnAttr = attribute('normal', 'vec3')
     // Keep the 14-trig swimAt() orbit basis and view transform in the vertex stage, never per fragment.
     fishMat.normalNode = normalize(cameraViewMatrix.transformDirection(right.mul(fnAttr.x).add(up.mul(fnAttr.y)).add(fwd.mul(fnAttr.z))).toVarying('vFishNormal'))
-    fishMat.colorNode = attribute('color', 'vec3').mul(vec3(fTint.x, fTint.y, fTint.z))
+    fishMat.colorNode = attribute('color', 'vec3').mul(vec3(fTint.x, fTint.y, fTint.z)).toVarying('vFishCol')
     // Its place in the school and how stirred its water is, in one varying.
     const fishBio = vec2(fOrbit.z, wakeStir(vec3(swimX, swimY, swimZ))).toVarying('vFishBio')
     fishMat.emissiveNode = shoalGlow({
@@ -2149,10 +2151,20 @@ export class SeabedLife implements System {
           geom.setAttribute('floraSurf', new THREE.BufferAttribute(shape.surf, FLORA_SURF))
         }
         geom.instanceCount = count
-        geom.setAttribute('floraOrigin', new THREE.InstancedBufferAttribute(plants.origins, 4))
-        geom.setAttribute('floraSpin', new THREE.InstancedBufferAttribute(plants.spins, 4))
-        geom.setAttribute('floraTint', new THREE.InstancedBufferAttribute(plants.tints, 3))
-        geom.setAttribute('floraGlow', new THREE.InstancedBufferAttribute(plants.glows, 3))
+        const oAttr = new THREE.InstancedBufferAttribute(plants.origins, 4)
+        const sAttr = new THREE.InstancedBufferAttribute(plants.spins, 4)
+        const tAttr = new THREE.InstancedBufferAttribute(plants.tints, 3)
+        const gAttr = new THREE.InstancedBufferAttribute(plants.glows, 3)
+        if (detailBase) {
+          oAttr.setUsage(THREE.StreamDrawUsage)
+          sAttr.setUsage(THREE.StreamDrawUsage)
+          tAttr.setUsage(THREE.StreamDrawUsage)
+          gAttr.setUsage(THREE.StreamDrawUsage)
+        }
+        geom.setAttribute('floraOrigin', oAttr)
+        geom.setAttribute('floraSpin', sAttr)
+        geom.setAttribute('floraTint', tAttr)
+        geom.setAttribute('floraGlow', gAttr)
         geom.boundingBox = box
         geom.boundingSphere = sphere
         const mesh = new THREE.Mesh(geom, mat)
@@ -2398,6 +2410,7 @@ export class SeabedLife implements System {
     this.group.visible = true
     const c = this.camera?.position
     const size = this.sampler.data.size
+    const invSize = 1 / size
     // Skip deep seabed patches hidden behind Beer-Lambert water extinction + Fresnel from land.
     const aboveSea = !!c && c.y > sea + 1.5
     const deepCutoffY = sea - Math.max(18, waterClarity.value * 1.8)
@@ -2406,6 +2419,7 @@ export class SeabedLife implements System {
     const kelpReach = Math.max(0, waterKelpDetail.value) * (morphOn ? KELP_LOD_REACH[levelNumber(qualityLevel.value)] : 1)
     const kelpHold = morphOn && kelpReach > 0 ? KELP_LOD_HOLD : 0
     const kelpBand = kelpHold > 0 ? kelpHold : kelpReach > 0 ? Math.max(0, waterKelpFade.value) : 0
+    const kelpLimit = kelpReach + kelpBand
     const wantKelpFade = !morphOn && kelpBand > 0
     if (wantKelpFade !== this.kelpFadeActive) {
       this.kelpFadeActive = wantKelpFade
@@ -2434,20 +2448,22 @@ export class SeabedLife implements System {
         continue
       }
       const s = entry.isCobble ? (entry.mesh as THREE.InstancedMesh).boundingSphere! : entry.mesh.geometry.boundingSphere!
-      const ox = size * Math.round((c.x - s.center.x) / size)
-      const oz = size * Math.round((c.z - s.center.z) / size)
+      const ox = size * Math.round((c.x - s.center.x) * invSize)
+      const oz = size * Math.round((c.z - s.center.z) * invSize)
       if (ox !== entry.mesh.position.x || oz !== entry.mesh.position.z) {
         entry.mesh.position.set(ox, 0, oz)
         entry.mesh.updateMatrix()
       }
-      const dx = s.center.x + ox - c.x, dy = s.center.y - c.y, dz = s.center.z + oz - c.z
+      const cx = s.center.x + ox, cz = s.center.z + oz
+      const dx = cx - c.x, dy = s.center.y - c.y, dz = cz - c.z
       const distSq = dx * dx + dy * dy + dz * dz
       const maxR = maxDist + s.radius
       const visible = distSq < maxR * maxR &&
-        !overHorizon(s.center.x + ox, s.center.z + oz, s.radius, s.center.y + s.radius)
+        !overHorizon(cx, cz, s.radius, s.center.y + s.radius)
       entry.mesh.visible = visible
       if (entry.detail) {
-        const gap = visible ? Math.sqrt(distSq) - s.radius : Infinity
+        const detailMax = kelpLimit + s.radius
+        const gap = visible && kelpReach > 0 && distSq <= detailMax * detailMax ? Math.sqrt(distSq) - s.radius : Infinity
         this.sortDetail(entry, entry.detail, shown, c.x - ox, c.y, c.z - oz, gap, kelpReach, kelpHold, kelpBand)
       }
     }

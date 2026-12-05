@@ -291,8 +291,8 @@ export class BenthicReef implements System {
     this.unregisterPrePassSkip = registerPrePassSkip(scene, this.group)
     // Every material: a mottle drawn from position, so a 10 m spire is not flat paint. The
     // colour node multiplies the vertex and instance colours; it does not replace them.
-    // Guard fine 6.5/m mottle past 35..75 m where it is sub-pixel.
-    const fineMottleW = float(1).sub(smoothstep(35, 75, positionView.length()))
+    // Guard fine 6.5/m mottle past 35..75 m where it is sub-pixel; evaluate fade per vertex to skip per-fragment length().
+    const fineMottleW = float(1).sub(smoothstep(35, 75, positionView.length())).toVarying('vReefFineW')
     const fineMottle = Fn(() => {
       const out = float(0).toVar()
       const w = fineMottleW.toVar()
@@ -619,6 +619,7 @@ export class BenthicReef implements System {
     if (!this.group.visible || !this.camera) return
     const c = this.camera.position
     const size = this.sampler.data.size
+    const invSize = 1 / size
     // From above the sea surface, Beer-Lambert absorption + grazing Fresnel make deep abyss
     // formations (> 1.8x water clarity below the surface) < 1% visible. Skip them until the
     // camera approaches or enters the water.
@@ -637,19 +638,20 @@ export class BenthicReef implements System {
         continue
       }
       const s = p.boundingSphere!
-      const ox = size * Math.round((c.x - s.center.x) / size)
-      const oz = size * Math.round((c.z - s.center.z) / size)
+      const ox = size * Math.round((c.x - s.center.x) * invSize)
+      const oz = size * Math.round((c.z - s.center.z) * invSize)
       if (ox !== p.position.x || oz !== p.position.z) {
         p.position.set(ox, 0, oz)
         p.updateMatrix()
       }
-      const dx = s.center.x + ox - c.x, dy = s.center.y - c.y, dz = s.center.z + oz - c.z
+      const cx = s.center.x + ox, cz = s.center.z + oz
+      const dx = cx - c.x, dy = s.center.y - c.y, dz = cz - c.z
       const maxR = maxDist + s.radius
       const inRange = p.count > 0 && dx * dx + dy * dy + dz * dz < maxR * maxR &&
-        !overHorizon(s.center.x + ox, s.center.z + oz, s.radius, s.center.y + s.radius)
+        !overHorizon(cx, cz, s.radius, s.center.y + s.radius)
       if (!inRange) { p.visible = false; continue }
       if (hasFrustum) {
-        this.cullSphere.center.set(s.center.x + ox, s.center.y, s.center.z + oz)
+        this.cullSphere.center.set(cx, s.center.y, cz)
         this.cullSphere.radius = s.radius + 16
         p.visible = this.frustum.intersectsSphere(this.cullSphere)
       } else {

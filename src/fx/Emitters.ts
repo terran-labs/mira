@@ -3,7 +3,7 @@ import { Fn, If, attribute, cameraPosition, float, floor, fract, mix, select, si
 import type { System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
 import { PARTICLE_SHARES, flameBody, flameHeight, flameTurbulence, particleBudget, windX, windZ } from './params'
-import { applyFireBlend, fireNoise, sparkSprite, uprightQuad } from '../vehicles/effects/sprites'
+import { applyFireBlend, fireNoise, fireRamp, uprightQuad } from '../vehicles/effects/sprites'
 import { fireLookNodes, flameWisp, wispOutput } from './material'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
 import { windDrift } from '../world/weather'
@@ -120,7 +120,8 @@ export class Emitters implements System {
       flame.fog = false
       flame.positionNode = uprightQuad(base, width, height, lean)
       const flow = this.clock.mul(float(1.9).add(random.x.mul(1.1))).add(random.y.mul(23))
-      const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), varying(own), flow, this.turbulence, float(0), varying(standing.select(0, 1)))
+      const vFlame = varying(vec4(own.x, own.y, flow, standing.select(0, 1)))
+      const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), vFlame.xy, vFlame.z, this.turbulence, float(0), vFlame.w)
       // A wisp that has left the hottest part of the fire starts orange and cools from there.
       const cooled = { ...shape, heat: shape.heat.mul(varying(select(standing, float(1), float(0.82).sub(age.mul(0.45))))) }
       // A layer fades out as the lens comes up to it: one layer filling the view is a smeared pane.
@@ -150,8 +151,21 @@ export class Emitters implements System {
       sprite.positionNode = origin.add(vec3(angle.cos().mul(reach).add(drift.x).add(wander.x), select(thrown, arc, float_), angle.sin().mul(reach).add(drift.y).add(wander.y)))
       const size = float(0.1).add(random.y.mul(0.13)).mul(L.emberSize)
       sprite.scaleNode = vec2(size, size)
-      const mote = sparkSprite(uv().mul(2).sub(1), random, seconds, 1, age)
-      sprite.colorNode = mote.rgb.mul(hot).mul(L.emberLight).mul(1.5)
+      // Hoist per-ember lifetime/age/flicker sin() and 5-stop fireRamp() to the vertex stage.
+      const emberFlicker = sin(seconds.mul(27).add(random.x.mul(60))).mul(0.22).add(0.78)
+      const vEmberCol = fireRamp(mix(float(1), float(0.2), age)).mul(emberFlicker).mul(hot).mul(L.emberLight).mul(1.5).toVarying('vVentEmberCol')
+      const ep = uv().mul(2).sub(1)
+      const emberShape = Fn(() => {
+        const out = float(0).toVar()
+        const r2 = ep.dot(ep).toVar()
+        If(r2.lessThan(1.0), () => {
+          const core = float(1).sub(smoothstep(0.08, 0.5, ep.x.abs())).mul(float(1).sub(smoothstep(0.25, 1, ep.y.abs())))
+          const haloBase = float(1).sub(smoothstep(0, 1, r2.sqrt()))
+          out.assign(core.add(haloBase.mul(haloBase).mul(0.22)))
+        })
+        return out
+      })()
+      sprite.colorNode = vEmberCol.mul(emberShape)
       sprite.opacityNode = varying(smoothstep(0, 0.06, age).mul(float(1).sub(smoothstep(0.65, 1, age))).mul(config.z.min(1.5)))
       material = sprite
     } else {

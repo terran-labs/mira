@@ -543,6 +543,20 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
  */
 export function wispOutput(shape: WispShape, strength: N, body: N): { rgb: N; alpha: N } {
   const L: Record<keyof FireLookNodes, N> = fireLookNodes()
-  const light = fireRamp(shape.heat).mul(shape.density).mul(L.light).add(vec3(1.0, 0.24, 0.035).mul(shape.haze).mul(0.07))
-  return { rgb: light.mul(strength), alpha: shape.density.mul(L.cover).mul(body).mul(strength.min(1)).clamp(0, 0.3) }
+  // Empty wisp corners/margins have density == 0; skip the 5-stop HDR fireRamp there while preserving root haze.
+  const out = Fn(() => {
+    const res = vec4(0, 0, 0, 0).toVar()
+    const str = strength.toVar()
+    If(str.greaterThan(0.001), () => {
+      const d = shape.density.toVar()
+      const light = vec3(1.0, 0.24, 0.035).mul(shape.haze).mul(0.07).toVar()
+      If(d.greaterThan(0.001), () => {
+        light.addAssign(fireRamp(shape.heat).mul(d).mul(L.light))
+        res.w.assign(d.mul(L.cover).mul(body).mul(str.min(1)).clamp(0, 0.3))
+      })
+      res.xyz.assign(light.mul(str))
+    })
+    return res
+  })()
+  return { rgb: out.xyz, alpha: out.w }
 }

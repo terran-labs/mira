@@ -36,7 +36,7 @@ import { qualityBudget } from '../core/quality'
 import { NO_BED, type WaterBed } from '../world/water/bed'
 import { applyCurve } from '../world/curve'
 import type { WaveField } from '../world/water/surface'
-import { applyFireBlend, fireNoise, sparkSprite, uprightQuad } from '../vehicles/effects/sprites'
+import { applyFireBlend, fireNoise, fireRamp, uprightQuad } from '../vehicles/effects/sprites'
 import { fireLookNodes, flameWisp, wispOutput } from './material'
 import { PARTICLE_SHARES, flameBody, flameHeight, flameTurbulence, lavaEmbers, lavaFire, particleBudget, windX, windZ } from './params'
 
@@ -213,10 +213,23 @@ export class LavaAmbient implements System {
     const moteSize = select(isEmber, float(0.1).add(seed.y.mul(0.14)), float(0.08).add(seed.y.mul(0.08))).mul(L.emberSize)
     glow.scaleNode = vec2(moteSize, moteSize).mul(shown).mul(isEmber.or(isSpark).select(1, 0))
     const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
-    const vGlow = varying(vec3(age, age.mul(life), fade.mul(where)))
-    const mote = sparkSprite(uv().mul(2).sub(1), seed.xy, vGlow.y, 1, vGlow.x)
-    glow.colorNode = mote.rgb.mul(this.dim).mul(L.emberLight).mul(1.5)
-    glow.opacityNode = vGlow.z
+    // Hoist per-ember temperature ramp, flicker sin(), exposure dim, and emberLight to the vertex stage.
+    const glowFlicker = sin(age.mul(life).mul(27).add(seed.x.mul(60))).mul(0.22).add(0.78)
+    const vGlowCol = fireRamp(mix(float(1), float(0.2), age)).mul(glowFlicker).mul(this.dim).mul(L.emberLight).mul(1.5).toVarying('vLavaGlowCol')
+    const vGlowFade = varying(fade.mul(where))
+    const gp = uv().mul(2).sub(1)
+    const glowShape = Fn(() => {
+      const out = float(0).toVar()
+      const r2 = gp.dot(gp).toVar()
+      If(r2.lessThan(1.0), () => {
+        const core = float(1).sub(smoothstep(0.08, 0.5, gp.x.abs())).mul(float(1).sub(smoothstep(0.25, 1, gp.y.abs())))
+        const haloBase = float(1).sub(smoothstep(0, 1, r2.sqrt()))
+        out.assign(core.add(haloBase.mul(haloBase).mul(0.22)))
+      })
+      return out
+    })()
+    glow.colorNode = vGlowCol.mul(glowShape)
+    glow.opacityNode = vGlowFade
     this.glow = new T.Mesh(g, glow)
 
     // Smoke: a thin veil, orange underneath where the lava lights it, grey above.

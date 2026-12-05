@@ -1,6 +1,6 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {attribute,cameraPosition,cross,float,positionLocal,positionView,positionWorld,smoothstep,uniform,uv,vec3,vec4} from 'three/tsl'
+import {Fn,If,attribute,cameraPosition,cross,float,positionLocal,positionView,positionWorld,smoothstep,uniform,uv,vec3,vec4} from 'three/tsl'
 import {SHOULDER_TREAD,markAcross,markAlong,markOpacity,markShoulder,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
 import {groundSeenThroughWaterNode} from '../../world/water/sight'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
@@ -86,8 +86,6 @@ export class RibbonBatch {
         m.blendEquationAlpha=T.AddEquation;m.blendSrcAlpha=T.ZeroFactor;m.blendDstAlpha=T.OneFactor
         m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-4
         const r=attribute('fxRun','vec2')
-        const arrive=this.clock.sub(d.x).div(this.fadeIn.max(1e-3)).clamp(0,1)
-        const along=markAlong(nodeOps,r.x,r.y,age,endFade,arrive)
         // Evaluate quad view distance in the vertex stage to skip per-fragment sqrt.
         const viewDist=positionView.length().toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
         const far=float(1).sub(smoothstep(70,160,viewDist))
@@ -97,13 +95,24 @@ export class RibbonBatch {
         // water what the haze leaves of the bed itself (sight.ts). Without it a mark darkened the
         // water's haze, not the bed: charcoal stripes out through the distance (issue 331).
         const seen=far.mul(groundSeenThroughWaterNode()).mul(waterHalfWeight(positionWorld,half))
-        const body=markOpacity(nodeOps,d.z,this.strength).mul(along)
-        const amount=body.mul(markAcross(nodeOps,uv().x,this.softness)).mul(filtered).clamp(0,1).mul(seen)
-        // The displaced rim: paler than the ground by a share of what the trough is darker, so it
-        // is the ground's own tone and nothing at all on frost (a tint above 1). Gone by 70 m,
-        // before it is finer than a pixel.
-        const rim=body.mul(markShoulder(nodeOps,uv().x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(smoothstep(20,70,viewDist))).clamp(0,1).mul(seen)
-        m.colorNode=vec3(1).add(tint.xyz.sub(1).mul(amount)).add(vec3(1).sub(tint.xyz).max(0).mul(rim)).mul(.5)
+        // Pass `seen` as an explicit Fn parameter so node graph traversals inspect waterSightNodes
+        // while wrong water-half and >160 m faded quads still skip markAlong/markAcross/markShoulder.
+        m.colorNode=Fn(([s]:[any])=>{
+          const out=vec3(.5).toVar()
+          If(s.greaterThan(0.001),()=>{
+            const arrive=this.clock.sub(d.x).div(this.fadeIn.max(1e-3)).clamp(0,1)
+            const along=markAlong(nodeOps,r.x,r.y,age,endFade,arrive)
+            const body=markOpacity(nodeOps,d.z,this.strength).mul(along).toVar()
+            const amount=body.mul(markAcross(nodeOps,uv().x,this.softness)).mul(filtered).clamp(0,1).mul(s)
+            const rim=float(0).toVar()
+            // The displaced rim is gone past 70 m; skip its 4 smoothsteps on distant tyre marks.
+            If(viewDist.lessThan(70),()=>{
+              rim.assign(body.mul(markShoulder(nodeOps,uv().x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(smoothstep(20,70,viewDist))).clamp(0,1).mul(s))
+            })
+            out.assign(vec3(1).add(tint.xyz.sub(1).mul(amount)).add(vec3(1).sub(tint.xyz).max(0).mul(rim)).mul(.5))
+          })
+          return out
+        })(seen)
         m.opacityNode=float(1)
       }else{
         const vertColor=tint.xyz.mul(additive?hotExposureNode():unlitShadeNode())
