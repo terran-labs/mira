@@ -806,18 +806,34 @@ export class ProceduralTerrain implements Terrain {
   /** The liquid surface at rest: liquidHeightAt without the sea's waves. */
   liquidLevelAt(x: number, z: number): number {
     const sea = seaLevel()
+    if (
+      x === this.liquidCacheX && z === this.liquidCacheZ
+      && sea === this.liquidCacheSea && this.version === this.liquidCacheVer
+      && (worldSeaKind.value as number) === this.liquidCacheKind
+      && waterSeaFrozen.value === this.liquidCacheFrozen
+      && Boolean(this.data.settings.riverSeating) === this.liquidCacheSeated
+    ) return this.restSurface
     x = wrapCoord(x, this.data.size)
     z = wrapCoord(z, this.data.size)
     return lavaSurfaceAt(this.data.lava, x, z, sea, this.waterRivers(sea), this.data.settings.riverSeating ? this.sampler.heightAt(x, z) : undefined)
   }
 
+  private riversCacheSea = Number.NaN
+  private riversCacheVer = -1
+  private riversCacheSeated = false
+  private riversCacheLines: ReturnType<typeof waterRiverLines> | undefined
   /**
    * The draped river lines when the rivers are drawn draped (water rivers, and lava rivers once
    * rivers are seated; volcanics.ts), so physics floats things on the river that is drawn;
    * undefined otherwise (unseated lava rivers draw their planned lines). See falls.ts drapedRivers.
    */
   private waterRivers(sea: number): readonly (readonly { x: number; y: number; z: number }[])[] | undefined {
-    return waterRiverLines(this.data, this.sampler, sea)
+    const seated = Boolean(this.data.settings.riverSeating)
+    if (sea === this.riversCacheSea && this.version === this.riversCacheVer && seated === this.riversCacheSeated) return this.riversCacheLines
+    this.riversCacheSea = sea
+    this.riversCacheVer = this.version
+    this.riversCacheSeated = seated
+    return (this.riversCacheLines = waterRiverLines(this.data, this.sampler, sea))
   }
 
   /**

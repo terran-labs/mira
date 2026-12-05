@@ -222,15 +222,22 @@ export class GroundPools {
       }
       // Match the terrain's anti-diagonal. Interpolate the slope between vertices so the
       // falloff of a grazing light is continuous across each shared triangle edge.
-      for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
-        const v = first + j * cols + i
-        const west = v - Number(i > 0), east = v + Number(i + 1 < cols)
-        const north = v - (j > 0 ? cols : 0), south = v + (j + 1 < rows ? cols : 0)
-        this.slopes[v * 2] = (this.positions[east * 3 + 1] - this.positions[west * 3 + 1]) / (Math.max(1, east - west) * pitch)
-        this.slopes[v * 2 + 1] = (this.positions[south * 3 + 1] - this.positions[north * 3 + 1]) / (Math.max(1, (south - north) / cols) * pitch)
-        if (i + 1 === cols || j + 1 === rows) continue
-        this.indices[indexCount++] = v; this.indices[indexCount++] = v + cols; this.indices[indexCount++] = v + 1
-        this.indices[indexCount++] = v + 1; this.indices[indexCount++] = v + cols; this.indices[indexCount++] = v + cols + 1
+      const invPitch = 1 / pitch, inv2Pitch = 0.5 * invPitch
+      for (let j = 0; j < rows; j++) {
+        const hasN = j > 0, hasS = j + 1 < rows
+        const scaleZ = hasN && hasS ? inv2Pitch : invPitch
+        const rowBase = first + j * cols
+        const northOff = hasN ? -cols : 0, southOff = hasS ? cols : 0
+        for (let i = 0; i < cols; i++) {
+          const v = rowBase + i
+          const hasW = i > 0, hasE = i + 1 < cols
+          const west = hasW ? v - 1 : v, east = hasE ? v + 1 : v
+          this.slopes[v * 2] = (this.positions[east * 3 + 1] - this.positions[west * 3 + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
+          this.slopes[v * 2 + 1] = (this.positions[(v + southOff) * 3 + 1] - this.positions[(v + northOff) * 3 + 1]) * scaleZ
+          if (!hasE || !hasS) continue
+          this.indices[indexCount++] = v; this.indices[indexCount++] = v + cols; this.indices[indexCount++] = v + 1
+          this.indices[indexCount++] = v + 1; this.indices[indexCount++] = v + cols; this.indices[indexCount++] = v + cols + 1
+        }
       }
       n++
     }
@@ -291,8 +298,11 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
     const st = vPoolSt.toVar()
     If(st.greaterThan(0.001), () => {
       // The patch's own vertices are world positions (the mesh is not moved), before the planet's curve.
-      const toLamp = lampA.xyz.sub(positionGeometry) as N, distance = toLamp.length() as N
-      If(distance.lessThan(axisA.w), () => {
+      // Compare squared distance against reach^2 before taking sqrt for the cone falloff.
+      const toLamp = lampA.xyz.sub(positionGeometry) as N
+      const distSq = dot(toLamp, toLamp) as N
+      If(distSq.lessThan(axisA.w.mul(axisA.w)), () => {
+        const distance = distSq.sqrt() as N
         const l = toLamp.div(max(distance, float(1e-5))) as N
         const spot = smoothstep(lampA.w, float(1), dot(l.negate(), axisA.xyz)) as N
         If(spot.greaterThan(0.001), () => {
