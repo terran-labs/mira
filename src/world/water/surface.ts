@@ -21,7 +21,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  abs, attribute, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, faceDirection, float, max, mix, modelWorldMatrix,
+  abs, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, faceDirection, float, Loop, max, min, mix, modelWorldMatrix,
   Fn, If, mx_noise_float, normalize, positionGeometry, positionView, positionLocal, positionWorld, sin, smoothstep, texture, time, uniform, uv, vec2, vec3, vec4, renderGroup,
 } from 'three/tsl'
 // The fragment's colour as the scene fog reads it (hazeCurve).
@@ -224,19 +224,25 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
       const t0 = d.mul(invR).min(Math.PI), r0 = R.add(sy)
       const ex = r0.mul(sin(t0)), ey = r0.mul(cos(t0)).sub(R)
       const ray = vec2(ex, ey.sub(cameraPosition.y)), v = ray.div(ray.length().max(1e-6))
-      let best: Sum = float(0)
-      let u: THREE.Node<'float'> = max(dep, 0.05).div(sinA)
-      for (let k = 0; k < 8; k++) {
-        const s = u.min(reachLimit)
+      const best = float(0).toVar()
+      const u = max(dep, 0.05).div(sinA).toVar()
+      const done = float(0).toVar()
+      // Early-break as soon as the sight line hits the bed (best >= 0.999) or reaches reachLimit
+      // once, skipping redundant repeated bedMap fetches and atan2/sqrt on shallow coastal water.
+      Loop(8, () => {
+        If(best.greaterThan(0.999).or(done.greaterThan(0.5)), () => { Break() })
+        const s = min(u, reachLimit)
+        If(u.greaterThanEqual(reachLimit), () => { done.assign(1) })
         const px = ex.add(v.x.mul(s)), py = ey.add(v.y.mul(s))
         const rho = vec2(px, py.add(R)).length(), t = px.atan(py.add(R))
         const ground = vec2(cameraPosition.x, cameraPosition.z).add(dir.mul(R.mul(t)))
         const hit = smoothstep(0, SIGHT_LINE_MARGIN, bedAt(ground).sub(rho.sub(R)))
         // Far shores across open water exceed water clarity, so they cannot clear foreground opacity.
         const withinClarity = float(1).sub(smoothstep(clarity.mul(1.2), clarity.mul(2.8), s))
-        best = best.max(hit.mul(withinClarity))
-        u = u.mul(2)
-      }
+        const cand = hit.mul(withinClarity)
+        If(cand.greaterThan(best), () => { best.assign(cand) })
+        u.mulAssign(2)
+      })
       out.assign(best)
     })
     return out
@@ -259,7 +265,7 @@ export const WATER_HAZE = { near: 0.15, from: 300, to: 1600 }
  * fog node the material is compiled against, so a rebuilt Environment is picked up when its
  * new fog node recompiles the material.
  */
-export function hazeCurve(material: THREE.NodeMaterial, sea = false): void {
+export function hazeCurve(material: THREE.NodeMaterial, sea = false, precomputedGrazing?: THREE.Node<'float'>): void {
   type FogSetup = (this: unknown, builder: { fogNode: unknown }, output: THREE.Node) => THREE.Node
   const m = material as unknown as { setupFog: FogSetup }
   const base = Object.getPrototypeOf(material).setupFog as FogSetup
@@ -284,7 +290,7 @@ export function hazeCurve(material: THREE.NodeMaterial, sea = false): void {
     const hazed = mix(fogInput.rgb, layers.hazeColor as THREE.Node<'vec3'>, layers.hazeFactor as THREE.Node<'vec3'>)
     const eased = mix(hazed, plain.rgb, keep)
     // A small world's tangent can be much closer than the haze's distance scale.
-    const tangent = sea ? float(1).sub(smoothstep(0, 0.18, abs(bentGrazing(positionWorld, cameraPosition))))
+    const tangent = sea ? float(1).sub(smoothstep(0, 0.18, abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
       .mul(smoothstep(12, 80, viewDist)) : float(0)
     const horizon = mix(eased, layers.hazeColor as THREE.Node<'vec3'>, tangent)
     const above = vec4(mix(horizon, layers.bankColor as THREE.Node<'vec3'>, layers.bankFactor as THREE.Node<'float'>), plain.a)
@@ -1004,7 +1010,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // all ambient and reflected light there and leave the top exactly as it is.
   material.aoNode = mix(float(0.1), float(1), fromAbove)
 
-  hazeCurve(material, isSea)
+  hazeCurve(material, isSea, grazingHere)
   // From Medium up, what lies under the surface wobbles with it (refraction.ts).
   refractThrough(material, { x: sx, z: sz }, depth)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at
