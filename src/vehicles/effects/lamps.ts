@@ -104,6 +104,20 @@ export function groundHit(origin: T.Vector3, dir: T.Vector3, reach: number, heig
 }
 
 /**
+ * A beam ends at the water it is shone at from the air (the owner, 4 December 2026: a headlight
+ * above the water "should not be visible from below the water"), and runs on to the bed from a
+ * lamp under it. WATERLINE_BAND is the metres of lamp depth over which the end eases from the
+ * one to the other, so a lamp dipping through a swell does not snap its beam's length.
+ */
+export const WATERLINE_BAND = 0.5
+/** 0 for a lamp in the air, easing to 1 once it is WATERLINE_BAND metres under water. */
+export function lampWetness(depth: number): number {
+  if (!(depth > 0)) return 0
+  const t = Math.min(1, depth / WATERLINE_BAND)
+  return t * t * (3 - 2 * t)
+}
+
+/**
  * The player's spot lights' settings from the pose: same angle, an even fall from the axis
  * (penumbra 1), a linear fall with distance (decay 1) that three.js eases to nothing at the
  * reach: a hot zone near the car that eases away, not a slab to the reach. SPOT_MATCH scales

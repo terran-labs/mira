@@ -1,7 +1,8 @@
 import {hotExposureDim} from '../skins/hotExposure'
 import {headlightScale,headlightsEnabled,headlightBrightness} from './headlights'
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,writeVehicleCones} from './cones'
-import {SPOT_MATCH,groundHit,lampAxis,lampPoseFor,poseSpot,type LampPose} from './lamps'
+import {SPOT_MATCH,groundHit,lampAxis,lampPoseFor,lampWetness,poseSpot,type LampPose} from './lamps'
+import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
 import {hazeNow} from '../../world/weather/fog'
 import {activeFogBanks} from '../../world/weather/fogBanks'
@@ -412,6 +413,17 @@ class VehicleEffects {
     const liquid=t.liquidHeightAt?.(x,z)??-Infinity
     return liquid>ground && t.liquidKindAt?.(x,z)==='lava'?liquid:ground
   }
+  /** What a beam from the air stops at: the ground, or any liquid lying over it. */
+  private readonly coneTop=(x:number,z:number)=>Math.max(this.terrain.heightAt(x,z),this.terrain.liquidHeightAt?.(x,z)??-Infinity)
+  /** Whether the sea's water (not a lake's, not lava) lies over the ground at (x, z). */
+  private seaAt(x:number,z:number):boolean{
+    const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    const liquid=t.liquidHeightAt?.(x,z)??-Infinity
+    if(!(liquid>t.heightAt(x,z))||t.liquidKindAt?.(x,z)==='lava')return false
+    return (t.liquidLevelAt?.(x,z)??seaLevel())<=seaLevel()+.05
+  }
+  /** Per front lamp, for the cones' waterline clip (cones.ts lampWater): its wetness, and 1 where its beam meets the sea. */
+  private readonly coneWater=[0,0,0,0]
   /**
    * Other vehicles only: your own vehicle has real spot lights. Strength as the beam in mist
    * (writeCones): the buggy's headlight setting, the kind's beam factor, and `night`, which
@@ -432,15 +444,32 @@ class VehicleEffects {
     // Each front lamp's cone runs along the pose's axis to where it meets the ground, or to the
     // reach (where it has faded out) when it misses: a jet high up points at nothing it lights.
     const pose=lampPoseFor(this.vehicle.kind)
+    const water=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
     this.root.getWorldQuaternion(coneQuat)
     lampAxis(pose,coneAxis).applyQuaternion(coneQuat).normalize()
     for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
       this.lampPoints[i].getWorldPosition(coneOrigin)
-      this.coneLengths[k]=groundHit(coneOrigin,coneAxis,pose.reach,this.coneSurface)??pose.reach
+      // A beam from the air ends at the water; from under it, at the bed (#277). The end eases
+      // from one to the other over the lamp's first half metre of depth (lamps.ts lampWetness).
+      const liquid=water.liquidHeightAt?.(coneOrigin.x,coneOrigin.z)??-Infinity
+      const lava=water.liquidKindAt?.(coneOrigin.x,coneOrigin.z)==='lava'
+      const wet=lava?0:lampWetness(liquid-coneOrigin.y)
+      const top=wet<1?groundHit(coneOrigin,coneAxis,pose.reach,this.coneTop)??pose.reach:0
+      const bed=wet>0?groundHit(coneOrigin,coneAxis,pose.reach,this.coneSurface)??pose.reach:0
+      this.coneLengths[k]=top+(bed-top)*wet
+      // The shader clips against the sea's surface, so only a beam over the sea is clipped: the
+      // sea lies under its lamp, its end or the middle of its run (a level beam from a bobbing
+      // craft misses the water, and the lower half of its shell still dips into it). A lake
+      // keeps the unclipped beam, and a beam over dry ground below sea level is never mistaken
+      // for one under water.
+      const run=this.coneLengths[k]
+      let sea=false
+      for(let s=0;s<=2&&!sea;s++)sea=this.seaAt(coneOrigin.x+coneAxis.x*run*s/2,coneOrigin.z+coneAxis.z*run*s/2)
+      this.coneWater[k*2]=wet;this.coneWater[k*2+1]=sea?1:0
     }
     // The beam follows its lamp (the buggy's headlight setting; others' lamps are 1) times the
     // kind's beam-only factor (cones.ts beamFactorFor). The lamps themselves are untouched.
-    return writeVehicleCones(batch,index,this.vehicle.object,this.lampPoints,CONE_COLOUR,night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind),this.lampMatrix,camera,pose,this.coneLengths)
+    return writeVehicleCones(batch,index,this.vehicle.object,this.lampPoints,CONE_COLOUR,night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind),this.lampMatrix,camera,pose,this.coneLengths,this.coneWater)
   }
   writeLamps(batch:T.InstancedMesh,index:number):number {
     this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar(headlightBrightness.value)
