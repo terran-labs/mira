@@ -32,6 +32,7 @@ const HOVER_REACH=6,JET_REACH=5
 const FAUNA_STIR_REACH=140,FAUNA_STIRRERS=8
 /** Metres from the camera within which transparent vehicle parts are sorted against the water. */
 const SORT_REACH=400
+const EMPTY_STIMULI:readonly FaunaStimulus[]=[]
 
 /**
  * A collider's shape as a box in its own frame (centre and half extents), measured once: reading
@@ -113,21 +114,39 @@ export class WaterEffects implements System {
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size
     if(size!==this.size){this.size=size;this.ripples.configure(size)}
     this.spray.update(dt);this.lavaSpray.update(dt)
-    if(waterSpray.value||waterRipples.value){
+    const activeVehicles=net?net.audibleVehicles():this.bots.vehicles
+    const sprayOrRipples=waterSpray.value||waterRipples.value
+    const lavaHits=this.lavaHits
+    lavaHits.length=0
+    let lavaHitCount=0
+    if(sprayOrRipples){
       const vehicles=this.vehicleScratch
       vehicles.clear()
       vehicles.add(this.player)
-      for(const v of (net?net.audibleVehicles():this.bots.vehicles))vehicles.add(v)
+      for(const v of activeVehicles)vehicles.add(v)
+      const camera=game.camera.position
       for(const v of vehicles){
         if(!game.world.getRigidBody(v.body.handle))continue
-        const p=v.body.translation(),camera=game.camera.position
+        const p=v.body.translation()
         const x=nearestImage(p.x,camera.x,size),z=nearestImage(p.z,camera.z,size)
         const dxCam=x-camera.x,dzCam=z-camera.z
-        if(dxCam*dxCam+dzCam*dzCam>22500)continue
+        const d2Cam=dxCam*dxCam+dzCam*dzCam
+        if(d2Cam>22500)continue
         const kind=terrain.liquidKindAt?.(x,z)
         if(!kind)continue
         const surface=terrain.liquidHeightAt?.(x,z)??-Infinity
         if(!Number.isFinite(surface))continue
+        if(kind==='lava'){
+          const minSubmerge=v.kind==='hovercraft'&&!v.zorbed?0:-0.35
+          if(surface-p.y>minSubmerge){
+            const radius=v.zorbed?Math.max(1.8,v.zorb.radius*1.15):v.kind==='jet'?2.9:2.2
+            let slot=this.lavaPool[lavaHitCount]
+            if(!slot){slot={d2:0,c:{x:0,y:0,z:0,radius:0}};this.lavaPool[lavaHitCount]=slot}
+            slot.d2=d2Cam;slot.c.x=x;slot.c.y=surface;slot.c.z=z;slot.c.radius=radius
+            lavaHits.push(slot)
+            lavaHitCount++
+          }
+        }
         // Skip double Rapier WASM collider scans when the vehicle is far above max cushion/downwash reach.
         if(p.y>surface+18&&!v.zorbed){
           const velocity=v.body.linvel();this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
@@ -210,7 +229,7 @@ export class WaterEffects implements System {
     game.camera.updateMatrixWorld()
     this.underwater.update(dt,lensWash(this.lens))
     syncWaterHalves(game.camera.position.y)
-    this.fauna.update(dt,this.faunaStimuli())
+    this.fauna.update(dt, this.fauna.needsStimuli() ? this.faunaStimuli() : EMPTY_STIMULI)
     let splitView=false
     let camWaterSurface=-Infinity
     {
@@ -229,12 +248,15 @@ export class WaterEffects implements System {
     }
     this.trailBubbles(dt,splitView,camWaterSurface)
     this.thrusterBubbles(dt,splitView,camWaterSurface)
-    this.sinkInLava()
+    if(sprayOrRipples)this.flushLavaContacts(lavaHitCount)
+    else this.sinkInLava(activeVehicles)
     this.bubbles.update(dt,waterUnderwater.value,splitView)
-    this.sortAcrossSurface(waterUnderwater.value?camWaterSurface:undefined)
+    this.sortAcrossSurface(waterUnderwater.value?camWaterSurface:undefined,activeVehicles)
+    this.sortedFrame=this.game.frames
   }
-  prepareCoveredDraw(){this.underwater.update(0,0);syncWaterHalves()}
-  prepareWorldDraw(){syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
+  private sortedFrame=-1
+  prepareCoveredDraw(){this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}
+  prepareWorldDraw(){if(this.sortedFrame===this.game.frames)return;syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
   private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))
   private readonly stirring:FaunaStimulus[]=[]
   /**
@@ -333,12 +355,14 @@ export class WaterEffects implements System {
     const s=v.liquidState?.wheelSkips;if(!s)return
     let seen=this.wheelSeen.get(v)
     if(!seen){seen=new Uint32Array(4);this.wheelSeen.set(v,seen)}
+    if(seen[0]===s.seq[0]&&seen[1]===s.seq[1]&&seen[2]===s.seq[2]&&seen[3]===s.seq[3])return
     const vel=v.body.linvel(),at=v.body.translation()
     for(let i=0;i<4;i++){
       if(seen[i]===s.seq[i])continue
       seen[i]=s.seq[i]
       // Only a fresh strike, beside the tyre: not one left from before the vehicle came near.
-      if(Math.hypot(s.x[i]-at.x,s.z[i]-at.z)>WHEEL_SPLASH_REACH)continue
+      const dx=s.x[i]-at.x,dz=s.z[i]-at.z
+      if(dx*dx+dz*dz>WHEEL_SPLASH_REACH*WHEEL_SPLASH_REACH)continue
       const x=s.x[i]+ox,z=s.z[i]+oz
       if(this.terrain.liquidKindAt?.(x,z)!=='water')continue
       this.spray.wheelSkip(this.wheelAt.set(x,s.y[i],z),vel.x,vel.z,s.into[i],s.along[i])
@@ -353,15 +377,15 @@ export class WaterEffects implements System {
   private readonly waterAt=(x:number,z:number)=>this.terrain.liquidKindAt?.(x,z)==='water'?this.terrain.liquidHeightAt?.(x,z)??-Infinity:-Infinity
   private readonly placeAbove=(child:THREE.Object3D)=>{if((child as THREE.Mesh).isMesh)this.across.place(child,1,0)}
   private readonly placeBelow=(child:THREE.Object3D)=>{if((child as THREE.Mesh).isMesh)this.across.place(child,-1,0)}
-  private sortAcrossSurface(knownCamSurface?:number){
+  private sortAcrossSurface(knownCamSurface?:number,knownVehicles?:Iterable<Vehicle>){
     const {game,across}=this,c=game.camera.position,camSurface=knownCamSurface!==undefined?knownCamSurface:this.waterAt(c.x,c.z)
     across.begin(c.y<camSurface,this.waterAt,camSurface)
     // Vehicles near enough to see; one further off keeps its last order until it comes back.
     if(this.near(this.player.object)){this.player.object.updateWorldMatrix(false,true);across.tree(this.player.object)}
-    for(const v of net?net.audibleVehicles():this.bots.vehicles)if(v!==this.player&&this.near(v.object)){v.object.updateWorldMatrix(false,true);across.tree(v.object)}
+    for(const v of knownVehicles??(net?net.audibleVehicles():this.bots.vehicles))if(v!==this.player&&this.near(v.object)){v.object.updateWorldMatrix(false,true);across.tree(v.object)}
     for(const o of game.scene.children)if(o.userData.zorbShield&&this.near(o))across.visit(o)
     for(const [o,mode] of trackedAcrossWater()){
-      if(!o.parent)continue
+      if(!o.parent||!o.visible)continue
       if(mode==='above')o.traverse(this.placeAbove)
       else if(mode==='below')o.traverse(this.placeBelow)
       else if(mode==='origin'){if(this.near(o)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
@@ -396,13 +420,27 @@ export class WaterEffects implements System {
   private readonly lavaPool: { d2: number; c: LavaContact }[] = []
   private readonly lavaOut: LavaContact[] = []
   private hadLavaContacts = false
-  private sinkInLava(){
+  private flushLavaContacts(hitCount:number){
+    if(hitCount===0){
+      if(this.hadLavaContacts){this.hadLavaContacts=false;setLavaContacts([])}
+      return
+    }
+    const hits=this.lavaHits
+    this.hadLavaContacts=true
+    if(hitCount>1)hits.sort((a,b)=>a.d2-b.d2)
+    const out=this.lavaOut
+    const limit=hitCount<8?hitCount:8
+    out.length=limit
+    for(let i=0;i<limit;i++)out[i]=hits[i].c
+    setLavaContacts(out)
+  }
+  private sinkInLava(activeVehicles?:Iterable<Vehicle>){
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size,cam=game.camera.position
     const hits=this.lavaHits;hits.length=0
     const seen=this.vehicleScratch
     seen.clear()
     seen.add(this.player)
-    for(const v of (net?net.audibleVehicles():this.bots.vehicles))seen.add(v)
+    for(const v of (activeVehicles??(net?net.audibleVehicles():this.bots.vehicles)))seen.add(v)
     let hitCount=0
     for(const v of seen){
       if(!game.world.getRigidBody(v.body.handle))continue
@@ -421,17 +459,7 @@ export class WaterEffects implements System {
       hits.push(slot)
       hitCount++
     }
-    if(hitCount===0){
-      if(this.hadLavaContacts){this.hadLavaContacts=false;setLavaContacts([])}
-      return
-    }
-    this.hadLavaContacts=true
-    if(hitCount>1)hits.sort((a,b)=>a.d2-b.d2)
-    const out=this.lavaOut
-    const limit=hitCount<8?hitCount:8
-    out.length=limit
-    for(let i=0;i<limit;i++)out[i]=hits[i].c
-    setLavaContacts(out)
+    this.flushLavaContacts(hitCount)
   }
   /** A moving submerged player vehicle trails bubbles. */
   private trailBubbles(dt:number,split=false,camSurface?:number){
@@ -445,15 +473,20 @@ export class WaterEffects implements System {
     const v=body.linvel()
     this.bubbles.trail(p.x-v.x*.08,p.y,p.z-v.z*.08,Math.hypot(v.x,v.y,v.z),dt)
   }
+  private thrusterDt=0
+  private readonly emitThrusterOutlet=(x:number,y:number,z:number,dx:number,dy:number,dz:number,reach:number,power:number)=>{
+    const eye=this.game.camera.position
+    // The field keeps bubbles within 12 m of the eye only.
+    const ox=x-eye.x,oy=y-eye.y,oz=z-eye.z
+    if(ox*ox+oy*oy+oz*oz<196)this.bubbles.jet(x,y,z,dx,dy,dz,reach,power,this.thrusterDt)
+  }
   /** Every submerged thruster near enough to matter sheds bubbles along its jet (issue 81). */
   private thrusterBubbles(dt:number,split=false,camSurface?:number){
     if(!waterUnderwater.value||!submergedThrusters.size)return
     const eye=this.game.camera.position,surface=camSurface!==undefined?camSurface:this.waterAt(eye.x,eye.z)
     if(!split&&!(eye.y<surface))return
-    for(const source of submergedThrusters)source.forEachOutlet((x,y,z,dx,dy,dz,reach,power)=>{
-      // The field keeps bubbles within 12 m of the eye only.
-      if((x-eye.x)**2+(y-eye.y)**2+(z-eye.z)**2<196)this.bubbles.jet(x,y,z,dx,dy,dz,reach,power,dt)
-    })
+    this.thrusterDt=dt
+    for(const source of submergedThrusters)source.forEachOutlet(this.emitThrusterOutlet)
   }
   private readonly unfollow:()=>void
   private get player():Vehicle {return this.slot.current}

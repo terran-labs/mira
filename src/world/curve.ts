@@ -87,13 +87,17 @@ const curveState = uniform(new Vector3(0, 0, 0)).setGroup(renderGroup).onRenderU
 /** Call once per frame before rendering, with the camera's world position. */
 export function updateCurve(cameraPosition: Vector3, size: number): void {
   const R = curveRadius(size, curveParam.value)
-  state.set(cameraPosition.x, cameraPosition.z, Number.isFinite(R) ? 1 / R : 0)
+  const finite = Number.isFinite(R)
+  state.set(cameraPosition.x, cameraPosition.z, finite ? 1 / R : 0)
+  curveR = finite ? R : 0
   // How far round the planet the camera can see ground at sea level: the horizon.
   const eye = cameraPosition.y > 1 ? cameraPosition.y : 1
-  eyeAngle = Number.isFinite(R) ? Math.acos(R / (R + eye)) : 0
+  eyeAngle = finite ? Math.acos(R / (R + eye)) : 0
 }
 
+let curveR = 0
 let eyeAngle = 0
+const dropScratch = { x: 0, y: 0, z: 0 }
 
 /**
  * Is something entirely behind the planet? On a round world most of the map is over the
@@ -114,9 +118,10 @@ export function overHorizon(x: number, z: number, radius: number, top: number): 
   if (!(invR > 0)) return false
   const dx = x - state.x
   const dz = z - state.y
-  const d = Math.sqrt(dx * dx + dz * dz) - radius
-  if (d <= 0) return false
-  const R = 1 / invR
+  const d2 = dx * dx + dz * dz
+  if (d2 <= radius * radius) return false
+  const d = Math.sqrt(d2) - radius
+  const R = curveR || 1 / invR
   const t = top > 0 ? top + 2 : 2
   return d * invR > eyeAngle + Math.acos(R / (R + t)) + 0.02
 }
@@ -155,7 +160,7 @@ export function curveOffsetAt(bend: Vector3, x: number, y: number, z: number, ou
 
 /** How far below its true height a point on the sea surface at (x, z) is drawn, in metres. */
 export function curveDrop(x: number, z: number): number {
-  return -curveOffset(x, 0, z, { x: 0, y: 0, z: 0 }).y
+  return -curveOffset(x, 0, z, dropScratch).y
 }
 
 /**
@@ -182,11 +187,12 @@ export function bentGrazing(worldPoint: any, camera: any) {
   const d = vec2(worldPoint.x, worldPoint.z).sub(curveState.xy).length()
   const t = d.mul(invR).min(Math.PI)
   const r = R.add(worldPoint.y)
+  const st = sin(t), ct = cos(t)
   // In the plane through the camera, the point and the planet's centre: the point's drawn place,
   // the line from it to the camera, and the surface's normal there.
-  const along = r.mul(sin(t)), up = r.mul(cos(t)).sub(R)
+  const along = r.mul(st), up = r.mul(ct).sub(R)
   const vx = along.negate(), vy = camera.y.sub(up)
-  const bent = vx.mul(sin(t)).add(vy.mul(cos(t))).div(vec2(vx, vy).length().max(1e-6))
+  const bent = vx.mul(st).add(vy.mul(ct)).div(vec2(vx, vy).length().max(1e-6))
   const level = camera.y.sub(worldPoint.y).div(camera.sub(worldPoint).length().max(1e-6))
   return select(flat, level, bent)
 }
@@ -199,16 +205,16 @@ export const curveInverseRadius = curveState.z
 export function curveWorldOffset(worldPoint: any, bend: typeof curveState) {
   const invR = bend.z
   const flat = invR.lessThanEqual(0)
-  const safeInv = invR.max(1e-9)
+  const R = float(1).div(invR.max(1e-9))
   const delta = vec2(worldPoint.x, worldPoint.z).sub(bend.xy)
   const d = delta.length()
-  const dir = delta.div(d.max(1e-4))
   // Angle round the planet, stopped at the far pole.
   const t = d.mul(invR).min(Math.PI)
-  const r = float(1).div(safeInv).add(worldPoint.y)
+  const r = R.add(worldPoint.y)
   const along = select(flat, d, r.mul(sin(t)))
-  const up = select(flat, worldPoint.y, r.mul(cos(t)).sub(float(1).div(safeInv)))
-  return vec3(dir.x.mul(along.sub(d)), up.sub(worldPoint.y), dir.y.mul(along.sub(d)))
+  const up = select(flat, worldPoint.y, r.mul(cos(t)).sub(R))
+  const scale = along.sub(d).div(d.max(1e-4))
+  return vec3(delta.x.mul(scale), up.sub(worldPoint.y), delta.y.mul(scale))
 }
 
 type Hooked = Material & {
@@ -262,6 +268,37 @@ export function markStaticCurveTree(group: { userData: Record<string, unknown> }
   u.curveVersion = (typeof u.curveVersion === 'number' ? u.curveVersion : 0) + 1
 }
 
+function walkCurve(node: CurveNodeLike, round: boolean, skip?: (node: unknown) => boolean): number {
+  if (skip?.(node)) return 0
+  const u = node.userData
+  const ver = typeof u.curveVersion === 'number' ? u.curveVersion : 0
+  if (u.staticCurveTree === true && u.curveSyncedRound === round && u.curveSyncedVersion === ver) {
+    return 0
+  }
+  let visited = 1
+  const m = node.material
+  if (m) {
+    if (round) {
+      if (Array.isArray(m)) {
+        for (let i = 0; i < m.length; i++) applyCurve(m[i])
+      } else {
+        applyCurve(m)
+      }
+    }
+    if (round && node.frustumCulled) { u.flatCulled = true; node.frustumCulled = false }
+    else if (!round && u.flatCulled) { u.flatCulled = false; node.frustumCulled = true }
+  }
+  const children = node.children
+  if (children) {
+    for (let i = 0; i < children.length; i++) visited += walkCurve(children[i], round, skip)
+  }
+  if (u.staticCurveTree === true) {
+    u.curveSyncedRound = round
+    u.curveSyncedVersion = ver
+  }
+  return visited
+}
+
 /**
  * Synchronise planet-curve shader hooks and frustum-culling flags across a scene graph without
  * re-walking static subtrees already synced for the current `round` and `curveVersion`.
@@ -272,34 +309,7 @@ export function syncCurveObject(
   round: boolean,
   skip?: (node: unknown) => boolean,
 ): number {
-  let visited = 0
-  const walk = (node: CurveNodeLike) => {
-    if (skip?.(node)) return
-    const u = node.userData
-    const ver = typeof u.curveVersion === 'number' ? u.curveVersion : 0
-    if (u.staticCurveTree === true && u.curveSyncedRound === round && u.curveSyncedVersion === ver) {
-      return
-    }
-    visited++
-    const m = node.material
-    if (m) {
-      if (round) {
-        if (Array.isArray(m)) for (const x of m) applyCurve(x)
-        else applyCurve(m)
-      }
-      if (round && node.frustumCulled) { u.flatCulled = true; node.frustumCulled = false }
-      else if (!round && u.flatCulled) { u.flatCulled = false; node.frustumCulled = true }
-    }
-    if (node.children) {
-      for (let i = 0; i < node.children.length; i++) walk(node.children[i])
-    }
-    if (u.staticCurveTree === true) {
-      u.curveSyncedRound = round
-      u.curveSyncedVersion = ver
-    }
-  }
-  walk(root)
-  return visited
+  return walkCurve(root, round, skip)
 }
 
 // Debug handle for tools/terrainlab/curve-shots.mjs: bend materials owned by other lanes at

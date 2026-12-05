@@ -219,7 +219,19 @@ export class Pesters implements System {
     }
   }
 
+  private wasDrawing = true
+
   update(dt: number, alpha: number): void {
+    if (this.orbs.length === 0) {
+      if (this.wasDrawing) {
+        this.wasDrawing = false
+        for (let i = 0; i < OUTLINES; i++) this.edges.look.set(this.edgeFirst + i, null, 0)
+        this.cloud.update(this.game.time)
+        this.edges.look.commit()
+      }
+      return
+    }
+    this.wasDrawing = true
     const size = this.hooks.wrapSize(), day = 1 - vehicleNightAmount(this.game.scene)
     // Slots whose Chaser ended last frame are cleared here; live ones are written below.
     for (let i = 0; i < OUTLINES; i++) this.edges.look.set(this.edgeFirst + i, null, 0)

@@ -1,3 +1,8 @@
+import { postAAMode, postTaauPreset, postTemporal } from "../fx/post/params"
+import { cameraMediumFor } from "../world/water/underwater"
+import { onRescue } from "../core/rescueLog"
+import { composeBugshot, bugshotSections } from "./bugshot"
+import { formatInt } from './formatNumber'
 import { readGamepads } from '../../shared/gamepad'
 import { FpsMeter } from './FpsMeter'
 import { setLiveText } from './liveText'
@@ -49,7 +54,7 @@ import { Galaxy, GALAXY_MAX, pickLobbyTarget, utcSolarHour, type GalaxyOptions, 
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, thermalStatus } from '../core/thermal'
-import { CAPTION_INSET, captionClearance, captionKey, captionLayout, captionOptions, preferPrevious, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
+import { CAPTION_INSET, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionOptions, preferPrevious, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
@@ -95,7 +100,6 @@ import { Minimap, cameraHeading, type MapEntity } from './Minimap'
 import { AccessoryControls } from './AccessoryControls'
 import { ContextHelp, FirstUse, helpEntries, type HelpAction } from './ContextHelp'
 import { ChatRow } from './ChatRow'
-import type { AccessoryVehicle } from '../vehicles/accessories'
 import { bootLoading } from './LoadingScreen'
 import { tapToBegin } from './TapToBegin'
 import { fillHelpLine, renderHelp, touchHelp } from './VehicleHelp'
@@ -239,6 +243,9 @@ const CLEAR_ICON = 'M7 7l10 10M17 7 7 17'
 const PAUSE_WHISPER_MS = 2500
 /** The pause screen's three buttons, drawn in the rail icons' line (24 px box, stroked). */
 const WELCOME_ICON = 'M12 20.2a8.2 8.2 0 1 0 0-16.4 8.2 8.2 0 0 0 0 16.4ZM12 11v5.2M12 7.9v.1'
+type ShotKind = "shot" | "ultrashot" | "bugshot"
+const BUGSHOT_ICON = "M3 8h4l2-3h6l2 3h4v12H3ZM9 12a3 3 0 0 1 6 0v2a3 3 0 0 1-6 0ZM7 12h2m6 0h2m-10 3h2m6 0h2"
+const ULTRASHOT_ICON = 'M12 3a9 9 0 1 0 9 9M7 5l6 10m-8-4h12m-9 8 6-10m4-8 1.1 3.9L23 6l-3.9 1.1L18 11l-1.1-3.9L13 6l3.9-1.1Z'
 const SHOT_ICON = 'M4.5 8.6A1.6 1.6 0 0 1 6.1 7h2.1l1.4-2h4.8l1.4 2h2.1a1.6 1.6 0 0 1 1.6 1.6v8.8a1.6 1.6 0 0 1-1.6 1.6H6.1a1.6 1.6 0 0 1-1.6-1.6ZM12 16.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z'
 const SAVED_ICON = 'M6 12.5l4 4 8-9'
 const pauseIcon = (path: string) => `<svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${path}"/></svg>`
@@ -414,7 +421,7 @@ export class Shell implements System {
     <aside class="shell-hud" hidden><div class="shell-speed"><strong>0</strong><span>MPH</span></div><div class="hud-scoreboard"></div></aside>
     <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the panels" aria-pressed="false"><span class="nav-glyph" aria-hidden="true">≡</span>${PANELS_CHEVRONS_UP}<span class="nav-label"> Panels</span></button></nav>
     <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="panel-action exit-stay">Stay</button><button type="button" class="panel-action exit-leave">Leave world</button></div></div></div>
-    <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-shot liquid-glass" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
+    <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span class="pause-word"><span class="pause-long">Ultrashot</span><span class="pause-short">Ultra</span></span></button><button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics">${pauseIcon(BUGSHOT_ICON)}<span class="pause-word pause-long">Bugshot</span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
     <button type="button" class="pause-veil" hidden><strong>Paused</strong><span class="pause-how">Click to resume</span><small hidden>The world carries on without you.</small></button>
     <aside class="spawn-help" role="status" hidden><strong>Controls</strong><div></div><small></small></aside>
     <div class="shell-toast" role="status" aria-live="polite" hidden></div>`
@@ -601,7 +608,7 @@ export class Shell implements System {
     this.syncSessionBots()
     this.sessionCard = this.inspector.addCard('players', 'Players', players, () => {
       const people = this.playerCount, bots = this.sessionBotCount
-      return people || bots ? `${people} ${people === 1 ? 'player' : 'players'}, ${bots} ${bots === 1 ? 'bot' : 'bots'}` : ''
+      return people || bots ? `${formatInt(people)} ${people === 1 ? 'player' : 'players'}, ${formatInt(bots)} ${bots === 1 ? 'bot' : 'bots'}` : ''
     }, { after: 'game', owns: () => [botCount.def.id, botsKeepCount.def.id, botsSpawnNearPlayer.def.id, diagnostics.def.id] })
     // Performance follows World; its controls remain part of the searchable card stack.
     if (game.quality) {
@@ -785,6 +792,9 @@ export class Shell implements System {
     // The pause screen's other two buttons. They sit beside the veil, not on it, so a click on
     // one never also resumes.
     this.element.querySelector('.pause-exit')!.addEventListener('click', () => this.askExit(), { signal })
+    signal.addEventListener("abort", onRescue(() => { this.rescueCount++ }), { once: true })
+    this.element.querySelector(".pause-bugshot")!.addEventListener("click", () => { void this.takeShot("bugshot") }, { signal })
+    this.element.querySelector('.pause-ultrashot')!.addEventListener('click', () => { void this.takeShot("ultrashot") }, { signal })
     this.element.querySelector('.pause-shot')!.addEventListener('click', () => { void this.takeShot() }, { signal })
     // Report a bug (src/ui/report): the same picture and diagnostics, ready to post. Diagnostics' own button pauses first.
     this.reportSheet = new ReportSheet(this.element, { capture: () => this.captureShot(), report: () => this.performanceSource?.diagnosticReport?.(), secrets: () => { const chat = chatOnPage(this.element); return { room: this.room, chat: chat.chat, names: [this.nameInput.value, ...(chat.names ?? [])] } }, fileName: () => shotFileName(currentWorldName(), currentPlanet().label, new Date()), touch: () => this.touch.available, closed: () => {} }, signal)
@@ -810,8 +820,8 @@ export class Shell implements System {
     const toggle = this.element.querySelector<HTMLButtonElement>('.inspector-toggle')!
     const panelLabel = toggle.querySelector<HTMLElement>('.nav-label')!
     const showUnread = (count: number) => {
-      panelLabel.textContent = count ? `Panels · ${count > 99 ? '99+' : count}` : 'Panels'
-      toggle.setAttribute('aria-label', count ? `Open the panels, ${count} unread chat messages` : 'Open the panels')
+      panelLabel.textContent = count ? `Panels · ${count > 99 ? '99+' : formatInt(count)}` : 'Panels'
+      toggle.setAttribute('aria-label', count ? `Open the panels, ${formatInt(count)} unread chat messages` : 'Open the panels')
     }
     showUnread(chatLink.unread)
     signal.addEventListener('abort', chatLink.subscribe(showUnread), { once: true })
@@ -1168,7 +1178,18 @@ export class Shell implements System {
     this.lastMatch=state?{...state}:null
     this.matchHud.setState(state)
   }
-  setTerrain(terrain: Terrain): void { this.ground = terrain; this.minimap?.dispose(); this.minimap = new Minimap(terrain, this.element); }
+  private padDirty = true
+  private padX = 0
+  private padZ = 0
+  private padUnsub?: () => void
+  setTerrain(terrain: Terrain): void {
+    this.padUnsub?.()
+    this.ground = terrain
+    this.padDirty = true
+    this.padUnsub = terrain.onRegenerate?.(() => { this.padDirty = true })
+    this.minimap?.dispose()
+    this.minimap = new Minimap(terrain, this.element)
+  }
   /** The camera the descent from the galaxy drives. */
   setCinematicCamera(camera: CinematicCamera): void { this.cinematic = camera }
   /**
@@ -1896,7 +1917,8 @@ export class Shell implements System {
     if (!this.started || this.menuVisible) return false
     return this.capturesCursor ? !this.drivingView : this.touchPanels
   }
-  private syncPanels(): void {
+  private lastFocusLocked = false
+  private syncPanels(): boolean {
     const wanted = this.panelsWanted
     if (this.inspector.open !== wanted) {
       this.inspector.hideTooltip(); this.inspector.open = wanted
@@ -1907,13 +1929,15 @@ export class Shell implements System {
     }
     const locked = this.started && !this.menuVisible && !this.game.input.suspended && this.drivingView
     this.interfaceVeil.update(this.started && !this.menuVisible && !this.game.input.suspended)
-    if (this.element.classList.contains('is-focus') !== locked) {
+    if (this.lastFocusLocked !== locked) {
+      this.lastFocusLocked = locked
       this.element.classList.toggle('is-focus', locked)
       // A gear picked with the cursor leaves focus on the drum, where the arrow keys step
       // through gear. Once driving, they must drive.
       const focused = document.activeElement
       if (locked && focused instanceof HTMLElement && this.gearSelector.element.contains(focused)) focused.blur()
     }
+    return locked
   }
   /** Add a card to the end of the sidebar's stack (Players, Chat). */
   addCard(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement { return this.inspector.addCard(id, title, body, summary) }
@@ -1965,7 +1989,7 @@ export class Shell implements System {
     if (this.pauseControl) this.pauseControl.pause('user'); else this.applyPause(true, 'user')
   }
   private requestResume(): void {
-    if (!this.userPaused || this.aboutOpen || this.reportSheet?.isOpen) return
+    if (!this.userPaused || this.shooting || this.aboutOpen || this.reportSheet?.isOpen) return
     if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null)
     // The click, tap or key that resumes is a gesture: go straight back to driving.
     if (this.capturesCursor) void this.captureCursor(); else { this.touchPanels = false; this.syncPanels() }
@@ -2015,41 +2039,86 @@ export class Shell implements System {
   private whisperWatch?: AbortController
   private whisperTimer?: ReturnType<typeof setTimeout>
   private shooting = false
+  private rescueCount = 0
   /**
    * Save what the player is looking at (src/ui/screenshot.ts). Only on the pause screen: the
    * loop is stopped there, so the extra frame and the encode cost nothing in play. The picture
    * is the canvas alone, with the paused camera, so no interface and no pause shade are in it.
    * The Screenshot button says how it went, quietly, in place.
    */
-  private async takeShot(): Promise<void> {
+  private async takeShot(kind: ShotKind = "shot"): Promise<void> {
     if (!this.userPaused || this.shooting) return
     this.shooting = true
-    const button = this.element.querySelector<HTMLButtonElement>('.pause-shot')!, hint = this.element.querySelector<HTMLElement>('.pause-shot-hint')!
+    clearTimeout(this.shotTimer)
+    const icons = { shot: SHOT_ICON, ultrashot: ULTRASHOT_ICON, bugshot: BUGSHOT_ICON }
+    const buttons = this.element.querySelectorAll<HTMLButtonElement>('.pause-actions [data-shot]')
+    for (const control of buttons) {
+      control.disabled = true
+      if (control.classList.contains('is-saved')) {
+        control.classList.remove('is-saved')
+        control.querySelector('path')!.setAttribute('d', icons[control.dataset.shot as ShotKind])
+      }
+    }
+    const button = this.element.querySelector<HTMLButtonElement>('.pause-' + kind)!, hint = this.element.querySelector<HTMLElement>('.pause-shot-hint')!
     const say = (text: string, done: boolean) => {
       hint.textContent = text; hint.hidden = !text
-      button.classList.toggle('is-saved', done); button.querySelector('path')!.setAttribute('d', done ? SAVED_ICON : SHOT_ICON)
+      button.classList.toggle('is-saved', done); button.querySelector('path')!.setAttribute('d', done ? SAVED_ICON : icons[kind])
     }
     let waiting = false
     try {
       // A picture already made, waiting for the tap Safari asked for: share it now, in this tap.
-      const ready = this.shotReady; this.shotReady = null
+      const ready = this.shotReadyKind === kind ? this.shotReady : null; this.shotReady = null
       const result = ready ? { outcome: await shareShot(ready), file: ready } : await (async () => {
         // The device's full resolution, whatever Auto resolution chose for play (Game.snapshot).
-        const blob = await this.captureShot()
-        return blob ? deliverShot(blob, shotFileName(currentWorldName(), currentPlanet().label, new Date()), this.touch.available) : null
+        if (kind === "ultrashot") {
+          say('Preparing Ultrashot…', false)
+          await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+          if (!this.userPaused) return null
+        }
+        const blob = kind === "bugshot" ? await this.captureBugshot() : await this.captureShot(kind === "ultrashot")
+        return blob ? deliverShot(blob, shotFileName(kind === "bugshot" ? "bugshot-" + (build ?? "dev") : currentWorldName(), currentPlanet().label, new Date()), this.touch.available) : null
       })()
       if (!result) { say('The view could not be captured', false); return }
-      if (result.outcome === 'blocked' && result.file) { this.shotReady = result.file; waiting = true; say('Ready. Tap again to share', false); return }
+      if (result.outcome === 'blocked' && result.file) { this.shotReadyKind = kind; this.shotReady = result.file; waiting = true; say('Ready. Tap again to share', false); return }
       if (result.outcome !== 'cancelled') say(result.outcome === 'shared' ? 'Shared' : 'Saved', true)
-    } finally {
+    } catch { say('The view could not be captured', false) } finally {
+      for (const control of buttons) control.disabled = false
       this.shooting = false
       clearTimeout(this.shotTimer)
       if (!waiting) this.shotTimer = setTimeout(() => say('', false), 2200)
     }
   }
+  private async captureBugshot(): Promise<Blob | null> {
+    const vehicle = this.drivenVehicle
+    const pos = vehicle?.body.translation()
+    const camera = this.game.camera.position
+    const lens = cameraMediumFor(this.game.camera)
+    const sky = this.game.scene.children.find(object => "sunDirection" in object) as { sunDirection?: {value: {y: number}} } | undefined
+    const profiler = this.game.profiler
+    const sections = bugshotSections(this.performanceSource?.getPerformanceSnapshot() ?? null, [
+      currentWorldName() + " · " + currentPlanet().label,
+      "Seed " + worldSeed.value + " · local hour " + currentHour().toFixed(2) + " · sunY " + (sky?.sunDirection?.value.y.toFixed(3) ?? "unavailable"),
+      "Camera " + (["chase", "cockpit", "orbit", "stationary", "roam"][Math.round(camMode.value)] ?? "unknown") + " · XYZ " + camera.toArray().map(n => n.toFixed(1)).join(", "),
+      "Vehicle " + this.activeVehicleKind + (vehicle?.zorbed ? " · Zorb" : "") + (vehicle?.wingsOpen ? " · wings" : ""),
+      "Yaw / pitch (rad): " + this.game.camera.rotation.y.toFixed(2) + " / " + this.game.camera.rotation.x.toFixed(2),
+      "Camera medium: " + (lens ? lens.kind ?? "air" : "unavailable") + (lens?.kind ? " · depth " + lens.depth.toFixed(1) : ""),
+      "Ground contacts: " + (vehicle?.wheelsGrounded ?? "unavailable") + " · rescues: " + this.rescueCount,
+      "Immersed: " + (vehicle?.liquidState.wasImmersed ?? "unavailable") + " · lava depth " + (vehicle?.lavaDepth.toFixed(1) ?? "unavailable"),
+      "Players " + this.playerCount + " · bots " + this.sessionBotCount,
+      "Player XYZ " + (pos ? [pos.x, pos.y, pos.z].map(n => n.toFixed(1)).join(", ") : "unavailable"),
+      this.telemetry.speed.toFixed(1) + " m/s · altitude " + this.telemetry.altitude.toFixed(1) + " m",
+    ], new Date(), { ...this.game.performance, build })
+    sections[2].push("Render buffer " + this.game.canvas.width + " × " + this.game.canvas.height,
+      "AA selection: " + (["preset", "TAAU velocity", "edge AA", "TAAU depth"][postAAMode.value] ?? "unknown"),
+      "Temporal " + postTemporal.value + " · TAAU preset " + postTaauPreset.value)
+    if (profiler.passCount) sections[1].push("GPU passes (ms): " + Array.from(profiler.gpuPasses.slice(0, profiler.passCount), n => n.toFixed(1)).join(", "))
+    const frame = this.game.snapshot({ full: true })
+    return frame ? encodeShot(composeBugshot(frame, sections)) : null
+  }
   /** The pause screen's picture, encoded: Screenshot's and Report a bug's one capture. */
-  private async captureShot(): Promise<Blob | null> { const frame = this.game.snapshot({ full: true }); return frame ? encodeShot(frame) : null }
+  private async captureShot(ultra = false): Promise<Blob | null> { const frame = ultra ? await this.game.ultrashot() : this.game.snapshot({ full: true }); return frame ? encodeShot(frame) : null }
   /** A picture made but refused by the share sheet for want of a fresh tap: the next tap shares it. Dropped on resume. */
+  private shotReadyKind: ShotKind = "shot"
   private shotReady: File | null = null
   private shotTimer?: ReturnType<typeof setTimeout>
   private keydown(event: KeyboardEvent): void {
@@ -2084,15 +2153,30 @@ export class Shell implements System {
       return
     }
     const editing = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(event.target.tagName))
-    if (this.element.querySelector('.play-help-dialog[open]')) { event.stopImmediatePropagation(); return }
-    if (!(event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) && this.playing && !this.menuVisible && !event.repeat && event.code === 'KeyV' && !this.touch.available && this.nearVehiclePad()) {
-      event.preventDefault(); event.stopImmediatePropagation(); this.openVehicleSwitcher(); return
+    const inField = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))
+    const switchKey = event.code === 'KeyV' && !event.repeat && !inField && !event.ctrlKey && !event.metaKey && !event.altKey
+    const helpDialog = this.element.querySelector<HTMLDialogElement>('.play-help-dialog[open]')
+    if (helpDialog) {
+      if (switchKey && helpDialog.getAttribute('aria-labelledby') === 'vehicle-switcher-title') {
+        event.preventDefault()
+        helpDialog.close()
+      }
+      event.stopImmediatePropagation()
+      return
+    }
+    if (switchKey && this.playing && !this.transitioning && !this.userPaused &&
+        !this.inviteOpen && !this.exitAsking && !document.querySelector('dialog[open], .exit-confirm:not([hidden])')) {
+      const net = this.sessionNet()
+      if (net?.gear.current === 'bungee' && net.bungee.attached) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      this.openVehicleSwitcher()
+      return
     }
     if (!editing && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }
     // The invite view holds only buttons, and its Back says "J": J closes it from any of them
     // (Copy keeps focus after a click). Space and Enter still press the focused button, and J
     // typed into a text field elsewhere is never taken.
-    const inField = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))
     if (this.inviteOpen && !inField && !event.repeat && event.code === 'KeyJ' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); event.stopImmediatePropagation(); this.closeJoin(); return }
     if (!editing && !event.repeat && event.code === 'KeyJ') { event.preventDefault(); event.stopImmediatePropagation(); this.inviteOpen ? this.closeJoin() : this.openJoin(); return }
     if (this.exitAsking) {
@@ -2808,6 +2892,7 @@ export class Shell implements System {
         // Written only on a change: Blink invalidates style for an attribute set to its own value,
         // and the galaxy's next layout read then recalculated every label every frame (50 ms a
         // second of forced layout on a Galaxy Z Fold8, 4 December 2026).
+        const returning = !!chip.hidden || chip.classList.contains('is-suppressed')
         const hide = !visible.has(id)
         if (chip.hidden !== hide) chip.hidden = hide
         chip.classList.toggle('is-suppressed', suppressed)
@@ -2818,7 +2903,9 @@ export class Shell implements System {
         // Never over a nearer globe or the sun, the rework's rule: a held or gliding name that would be goes straight to its place.
         const own = places.find(p => p.id === id)
         const clear = (box: ScreenBox) => !own || captionClearance(box, own, places, sun) >= 0
-        placement = this.captionMotion(id, chip, placement, now, dt, still, leapt.has(id) || fromOpening, clear, layout)
+        const anchor = computeAt(placement, 0, 0)
+        const snap = captionNeedsSnap(returning, this.chipDrawn.get(chip), anchor, short)
+        placement = this.captionMotion(id, chip, placement, now, dt, still, snap || leapt.has(id) || fromOpening, clear, layout)
         if (chip.dataset.captionContent !== placement.content) chip.dataset.captionContent = placement.content
         const inline = placement.inline ?? 'center'
         if (chip.dataset.captionInline !== inline) chip.dataset.captionInline = inline
@@ -2981,6 +3068,10 @@ export class Shell implements System {
     let glide = this.captionGlide.get(id)
     if (!glide) { glide = { x: 0, y: 0, key, left: placement.box.left, top: placement.box.top, until: 0 }; this.captionGlide.set(id, glide) }
     if (leapt) {
+      // Commit zero opacity before moving. Removing this class restores the normal fade.
+      chip.classList.add('is-reanchoring')
+      void getComputedStyle(chip).opacity
+      chip.classList.remove('is-reanchoring')
       glide.x = glide.y = 0; glide.key = key; glide.held = undefined; chip.classList.remove('is-reflowing'); this.captionReserve.delete(id)
       this.captionKeys.set(id, key); this.lastPlacement.set(id, placement)
       return placement
@@ -3247,7 +3338,7 @@ export class Shell implements System {
   /** Until when the lift-off prompt shows (performance.now ms); 0 when not. */
   private liftOffUntil = 0
   /** The vehicle being driven, for the accessory controls; set every frame by the bridge. */
-  private drivenVehicle: AccessoryVehicle | null = null
+  private drivenVehicle: Vehicle | null = null
   private gearRack?: GearRack
   private gearView?: GearSource
   /** The rack, wrapped once so the drum gets every gear's player-facing name. */
@@ -3282,13 +3373,13 @@ export class Shell implements System {
     if (!on) status = `GI is off: post effects are turned off at ${level}. Turn Post effects on to use it.`
     else if (state.postTier === 'off' || state.postTier === 'base') status = `GI is unavailable at ${level}. Choose Medium or higher to enable indirect light.`
     else if (budget <= 0) status = `GI is paused while ${level} eases its post effects to keep the frame rate.`
-    else if (value === 0) status = `GI is off at ${level}. Raise this strength, or choose Cinematic, to turn on indirect light.`
+    else if (value === 0) status = `GI is off at ${level}. Raise this strength, or choose Ultra, to turn on indirect light.`
     else status = budget < .99 ? `GI is on at reduced strength while ${level} eases its post effects.` : `GI is on at ${level}: indirect light from visible surfaces.`
     this.inspector.setGIStatus(status, eligible)
   }
   private hasSeveralGear = false
   /** The vehicle being driven, read by the accessory controls each frame. */
-  setDrivenVehicle(vehicle: AccessoryVehicle | null): void { this.drivenVehicle = vehicle }
+  setDrivenVehicle(vehicle: Vehicle | null): void { this.drivenVehicle = vehicle }
   setVehicleKind(kind: VehicleKind): void { this.activeVehicleKind = kind; this.touch.setVehicleKind(kind); if (this.started) this.showHelp(false) }
   /**
    * The controls card, in the lower left so it never covers the vehicle. After Play it is the
@@ -3380,6 +3471,10 @@ export class Shell implements System {
   readonly tips = new Lessons()
   /** The lines last drawn, to touch the DOM only when they change. */
   private tipsShown = ''
+  private readonly tipArgsScratch: TipInput = {
+    kind: 'buggy', x: 0, y: 0, z: 0, brakes: false, special: false, fire: false, zorbed: false,
+    touch: false, leftHanded: false, tagAllowed: true,
+  }
   /** The controls card, found once (no DOM queries in the frame loop). */
   private tipsCard?: HTMLElement
   private tipsFade?: ReturnType<typeof setTimeout>
@@ -3409,7 +3504,14 @@ export class Shell implements System {
     const busy = !card.hidden && !card.classList.contains('is-tips')
     const on = controlTips.value && this.started && this.playing && !this.menuVisible && !busy
     const leftHanded = touch && Boolean(params.get('touch.leftHanded')?.value)
-    const lines: TipLine[] = on ? this.tips.update(dt, { ...input, touch, leftHanded, tagAllowed: Boolean(params.get('laser.allowed')?.value ?? true) }) : []
+    let lines: TipLine[] = []
+    if (on) {
+      const a = this.tipArgsScratch
+      a.kind = input.kind; a.x = input.x; a.y = input.y; a.z = input.z
+      a.brakes = input.brakes; a.special = input.special; a.fire = input.fire; a.zorbed = input.zorbed
+      a.touch = touch; a.leftHanded = leftHanded; a.tagAllowed = Boolean(params.get('laser.allowed')?.value ?? true)
+      lines = this.tips.update(dt, a)
+    }
     if (busy) return
     // Something moved the bands without resizing them: read them once, and only while tips show.
     if (this.bandsDirty && lines.length) { this.bandsDirty = false; this.measureBands() }
@@ -3455,6 +3557,14 @@ export class Shell implements System {
    * Every frame: the contextual help's rows for what is driven and what is happening, placed
    * under the column (desktop, cursor free) or under the gear drum (cursor captured, and touch).
    */
+  private readonly helpStateCache: {
+    init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
+    nearPad: boolean; tipsDisabled: boolean; canFlip: boolean; sunk: 'zorb' | 'wings' | null; liftOff: boolean; toFly: boolean; jetIntro: boolean
+  } = {
+    init: false, kind: null, touch: false, locked: false, zorbed: false, flight: false,
+    nearPad: false, tipsDisabled: false, canFlip: false, sunk: null, liftOff: false, toFly: false, jetIntro: false,
+  }
+  private cachedHelpEntries: ReturnType<typeof helpEntries> = []
   private updateContextHelp(dt: number): void {
     const now = performance.now(), touch = this.touch.available, vehicle = this.drivenVehicle
     const locked = document.pointerLockElement === this.game.canvas
@@ -3464,32 +3574,54 @@ export class Shell implements System {
     const on = this.playing && !!vehicle
     // The control tips, when a player turns them on, already teach the jet's buttons.
     const jetTouch = on && touch && vehicle!.kind === 'jet' && !vehicle!.zorbed && !controlTips.value
-    const entries = helpEntries({
-      kind: on ? vehicle.kind : null, touch, locked, zorbed: Boolean(vehicle?.zorbed), flight: this.game.input.state.special,
-      nearPad: on && !this.menuVisible && this.nearVehiclePad(), tipsDisabled: disableContextTips.value,
-      canFlip: Boolean(vehicle?.canFlip), sunk: this.sunk, liftOff: this.liftOffUntil > 0,
-      // Slow (under 8 m/s) and within 12 m of the ground in hover mode: Space to fly.
-      toFly: this.telemetry.speed < 8 && this.telemetry.altitude < 12,
-      jetIntro: jetTouch && this.jetIntro.pending(dt, !this.element.classList.contains('is-panels')),
-    })
-    this.help.update(entries, touch || locked ? 'drum' : 'column', now)
+    const kind = on ? vehicle.kind : null
+    const zorbed = Boolean(vehicle?.zorbed)
+    const flight = this.game.input.state.special
+    const nearPad = on && !this.menuVisible && this.nearVehiclePad()
+    const tipsDisabled = disableContextTips.value
+    const canFlip = Boolean(vehicle?.canFlip)
+    const sunk = this.sunk
+    const liftOff = this.liftOffUntil > 0
+    const toFly = this.telemetry.speed < 8 && this.telemetry.altitude < 12
+    const jetIntro = jetTouch && this.jetIntro.pending(dt, !this.inspector.open)
+    const c = this.helpStateCache
+    if (
+      !c.init || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
+      c.flight !== flight || c.nearPad !== nearPad || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip ||
+      c.sunk !== sunk || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro
+    ) {
+      c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
+      c.flight = flight; c.nearPad = nearPad; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip
+      c.sunk = sunk; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
+      this.cachedHelpEntries = helpEntries(c)
+    }
+    this.help.update(this.cachedHelpEntries, touch || locked ? 'drum' : 'column', now)
   }
   /** A tap or click on a help row: the same as the key or button it names. */
   private nearVehiclePad(): boolean {
     if (!this.ground || !this.self) return false
-    const pad = (this.ground.materializationPoint?.() ?? this.ground.spawnPoint(0)).position
-    return Math.hypot(wrapDelta(this.self.x, pad.x, this.ground.size), wrapDelta(this.self.z, pad.z, this.ground.size), this.telemetry.altitude) < 35
+    if (this.padDirty) {
+      this.padDirty = false
+      const pad = (this.ground.materializationPoint?.() ?? this.ground.spawnPoint(0)).position
+      this.padX = pad.x
+      this.padZ = pad.z
+    }
+    const dx = wrapDelta(this.self.x, this.padX, this.ground.size)
+    const dz = wrapDelta(this.self.z, this.padZ, this.ground.size)
+    const alt = this.telemetry.altitude
+    return dx * dx + dz * dz + alt * alt < 35 * 35
   }
 
   private openVehicleSwitcher(): void {
     if (this.element.querySelector('.play-help-dialog')) return
+    const wasLocked = document.pointerLockElement === this.game.canvas
     this.releaseCursor()
     const dialog = document.createElement('dialog')
     dialog.className = 'play-help-dialog modal-card wi-glass'
     dialog.setAttribute('closedby', 'any')
     dialog.setAttribute('aria-labelledby', 'vehicle-switcher-title')
     dialog.innerHTML = `<header data-scroll-header-rule><h2 id="vehicle-switcher-title">Vehicle Switcher</h2><button type="button" class="card-close" aria-label="Close">${CARD_CLOSE}</button></header>
-      <section data-scroll-header-body><p>Choose a vehicle. ${this.touch.available ? "You can also switch in the Game card." : "Press V near the pad to switch again."}</p>
+      <section data-scroll-header-body><p>Choose a vehicle. ${this.touch.available ? "You can also switch in the Game card." : "Press V to switch again."}</p>
       <div class="wi-vehicle-picker" role="radiogroup" aria-label="Vehicle"></div></section>`
     dialog.querySelector('button')!.onclick = () => dialog.close()
     const current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
@@ -3499,7 +3631,10 @@ export class Shell implements System {
       button.onclick = () => { dialog.close(); this.switchVehicle(vehicle.id) }
       picker.append(button)
     }
-    dialog.onclose = () => dialog.remove()
+    dialog.onclose = () => {
+      dialog.remove()
+      if (wasLocked && this.playing && !this.menuVisible && !this.userPaused) void this.captureCursor()
+    }
     this.element.append(dialog)
     dialog.showModal()
   }
@@ -3561,7 +3696,7 @@ export class Shell implements System {
   ejected(by: string, banish: string, seconds: number | null): void {
     const when = banish === 'none' ? 'You can go back in any time.'
       : seconds === null ? 'You cannot return to it.'
-      : `You can return in ${seconds >= 3600 ? `${Math.round(seconds / 3600)} hours` : `${Math.max(1, Math.round(seconds / 60))} minutes`}.`
+      : `You can return in ${seconds >= 3600 ? `${formatInt(Math.round(seconds / 3600))} hours` : `${formatInt(Math.max(1, Math.round(seconds / 60)))} minutes`}.`
     this.playerPanel?.close(false)
     this.showRoomNotice(`You were ejected from this world by ${by}. ${when}`, [])
     if (this.started) void this.ascent()
@@ -3604,7 +3739,7 @@ export class Shell implements System {
     if (input.value !== String(count)) input.value = String(count)
     if (key === this.sessionBotsKey) return
     this.sessionBotsKey = key
-    const label = count === this.sessionBotCount ? String(count) : `${count} requested · ${this.sessionBotCount} in room`
+    const label = count === this.sessionBotCount ? formatInt(count) : `${formatInt(count)} requested · ${formatInt(this.sessionBotCount)} in room`
     if (output.textContent !== label) output.textContent = label
     input.disabled = !editable
     output.classList.toggle('is-disabled', !editable)
@@ -3691,12 +3826,15 @@ export class Shell implements System {
    */
   private compassHeading(): number { return mapNorthUp.value || !this.minimap ? this.self?.heading ?? 0 : this.minimap.turn }
   setSpeed(metresPerSecond: number): void {
-    setLiveText(this.speed, String(Math.round(speedValue(metresPerSecond))))
+    setLiveText(this.speed, formatInt(speedValue(metresPerSecond)))
     setLiveText(this.speed.nextElementSibling as HTMLElement, speedUnit().toUpperCase())
   }
   // Installed only by the opt-in renderer. Eligibility belongs to the shell
   // because it owns both the entry transition and the manual quality veil.
   driveGlassFrame?: (playing: boolean, eligible: boolean) => void
+  private glassMarked = false
+  private lastUiFrost = ''
+  private lastDocGfx = ''
 
   update(dt = 0): void {
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
@@ -3711,8 +3849,7 @@ export class Shell implements System {
       this.minimap.update()
     }
     // A captured cursor alone is insufficient while a menu or another flow suspends input.
-    this.syncPanels()
-    const focus = this.element.classList.contains('is-focus')
+    const focus = this.syncPanels()
     const activePlay = this.started && !this.menuVisible && !this.game.input.suspended
     this.performancePanel.setContext(activePlay, focus)
     this.raceHud.update(activePlay, focus, this.self, this.ground?.size)
@@ -3745,7 +3882,7 @@ export class Shell implements System {
       st.world = this.lastWorldTitle
       st.hour = currentHour()
       this.focusHud.update(true, st)
-      if (this.element.dataset.glass !== '1') this.element.dataset.glass = '1'
+      if (!this.glassMarked) { this.glassMarked = true; if (this.element.dataset.glass !== '1') this.element.dataset.glass = '1' }
     }
     // The stylesheet drops frost at the lowest graphics level.
     // Frost goes at the lowest graphics level, and when the quality ladder is shedding post effects.
@@ -3753,10 +3890,11 @@ export class Shell implements System {
     this.driveGlassFrame?.(this.playing, !this.transitioning && !this.qualityVeil && !this.userPaused &&
       !this.game.holdDraws && !this.game.quality.isLoading && !document.hidden &&
       boot !== 'loading' && boot !== 'ready')
-    const gfx = qualityLevel() >= 2 ? '0' : String(levelNumber(graphicsLevel.value))
-    const frost = qualityBudget().uiFrost && qualityLevel() < 2 ? 'on' : 'off'
-    if (this.element.dataset.uiFrost !== frost) this.element.dataset.uiFrost = frost
-    if (document.documentElement.dataset.gfx !== gfx) document.documentElement.dataset.gfx = gfx
+    const qLevel = qualityLevel()
+    const gfx = qLevel >= 2 ? '0' : String(levelNumber(graphicsLevel.value))
+    const frost = qualityBudget().uiFrost && qLevel < 2 ? 'on' : 'off'
+    if (this.lastUiFrost !== frost) { this.lastUiFrost = frost; this.element.dataset.uiFrost = frost }
+    if (this.lastDocGfx !== gfx) { this.lastDocGfx = gfx; document.documentElement.dataset.gfx = gfx }
     if (!this.menuVisible) return
     this.lobbySettings.update()
     this.mobileNudge.sync()
@@ -3793,7 +3931,7 @@ export class Shell implements System {
     this.element.classList.toggle('is-explore', !mode || Number(mode.value) === 2)
     const bots = params.get('bots.count')
     assign(dom.botsRow, 'hidden', !bots)
-    if (bots) { assign(dom.botsInput, 'disabled', !canManageBots() || invitedOnly); assign(dom.botsInput, 'min', String(bots.def.min ?? 0)); assign(dom.botsInput, 'max', String(bots.def.max ?? MAX_WORLD_BOTS)); assign(dom.botsInput, 'value', String(bots.value)); setLiveText(dom.botsOutput, String(bots.value)) }
+    if (bots) { assign(dom.botsInput, 'disabled', !canManageBots() || invitedOnly); assign(dom.botsInput, 'min', String(bots.def.min ?? 0)); assign(dom.botsInput, 'max', String(bots.def.max ?? MAX_WORLD_BOTS)); assign(dom.botsInput, 'value', String(bots.value)); setLiveText(dom.botsOutput, formatInt(Number(bots.value))) }
     const keep = params.get('bots.keepCount')
     assign(dom.keepRow, 'hidden', !bots || !keep)
     if (keep && dom.keepInput.checked !== (keep.value === true)) dom.keepInput.checked = keep.value === true
@@ -3802,6 +3940,7 @@ export class Shell implements System {
     if (near && dom.nearInput.checked !== (near.value === true)) dom.nearInput.checked = near.value === true
   }
   dispose(): void {
+    this.padUnsub?.(); this.padUnsub = undefined
     this.sessionChatUnsubscribe?.()
     this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
@@ -3952,26 +4091,51 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     activePlayer.name = name
     ;(window as unknown as { miraNet?: { setName?(name: string): void } }).miraNet?.setName?.(name)
   }
+  const selfMark: MapEntity = { x: 0, z: 0, heading: 0, color: '#ffffff', zorbed: false, self: true }
+  const audioMotion = { speed: 0, throttle: 0, airborne: false }
+  const hintInput = {
+    kind: activePlayer.kind, touch: false, altitude: 0, speed: 0, steer: 0, pitch: 0, throttle: 0,
+    hoverMode: true, canLiftOut: false, zorbed: false, zorbAvailable: true,
+  }
+  const tipInput: Omit<TipInput, 'touch' | 'tagAllowed'> = {
+    kind: activePlayer.kind, x: 0, y: 0, z: 0, brakes: false, special: false, fire: false, zorbed: false,
+  }
   const bridge = game.add({ update(dt = 0) {
     const v = activePlayer.body.linvel(), p = activePlayer.body.translation(), speed = Math.hypot(v.x, v.y, v.z)
     shell.setSpeed(speed)
     const q = activePlayer.body.rotation()
     const heading = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
-    shell.setMapSelf({ x: p.x, z: p.z, heading, color: activePlayer.colors.body, zorbed: activePlayer.zorbed, self: true })
+    selfMark.x = p.x; selfMark.z = p.z; selfMark.heading = heading; selfMark.color = activePlayer.colors.body; selfMark.zorbed = activePlayer.zorbed
+    shell.setMapSelf(selfMark)
     shell.setDrivenVehicle(activePlayer)
+    // Sample ground height once per frame and reuse across telemetry, audio motion, and play hints.
+    const groundY = terrain.heightAt(p.x, p.z)
+    const clearance = p.y - groundY
     // Height above ground (contact surfaces, 0 when resting) for the arrival camera; the ALT
     // readout shows the contact surfaces' height above sea level instead.
     const jet = activePlayer as { thrustReadout?: number; throttleLatchState?: 0 | 1 | null }
     const latched = activePlayer.kind === 'jet' && !activePlayer.zorbed && (jet.throttleLatchState === 0 || jet.throttleLatchState === 1)
-    shell.setTelemetry(speed, height.read(activePlayer, p.y, terrain.heightAt(p.x, p.z)), activePlayer.kind === 'jet' && !activePlayer.zorbed ? (jet.thrustReadout ?? activePlayer.input.z) : undefined, altitudeAboveSea(activePlayer.contactHeight()), latched)
-    audio.motion = { speed, throttle: activePlayer.kind === 'jet' ? activePlayer.input.z : activePlayer.input.y, airborne: p.y - terrain.heightAt(p.x, p.z) > 2 }
+    shell.setTelemetry(speed, height.read(activePlayer, p.y, groundY), activePlayer.kind === 'jet' && !activePlayer.zorbed ? (jet.thrustReadout ?? activePlayer.input.z) : undefined, altitudeAboveSea(activePlayer.contactHeight()), latched)
     const input = activePlayer.input
+    audioMotion.speed = speed
+    audioMotion.throttle = activePlayer.kind === 'jet' ? input.z : input.y
+    audioMotion.airborne = clearance > 2
+    audio.motion = audioMotion
     // Only the player's own driving teaches: the arrival's descent sets the jet's throttle itself.
-    const hint = !shell.playing || shell.transitioning ? null : hints.update(dt, { kind: activePlayer.kind, touch: shell.touch.available, altitude: p.y - terrain.heightAt(p.x, p.z), speed, steer: input.x, pitch: input.y, throttle: input.z, hoverMode: !input.special, canLiftOut: activePlayer.canLiftOut, zorbed: activePlayer.zorbed, zorbAvailable: zorbSpeed.value > 0 })
+    let hint: Hint | null = null
+    if (shell.playing && !shell.transitioning) {
+      hintInput.kind = activePlayer.kind; hintInput.touch = shell.touch.available; hintInput.altitude = clearance
+      hintInput.speed = speed; hintInput.steer = input.x; hintInput.pitch = input.y; hintInput.throttle = input.z
+      hintInput.hoverMode = !input.special; hintInput.canLiftOut = activePlayer.canLiftOut
+      hintInput.zorbed = activePlayer.zorbed; hintInput.zorbAvailable = zorbSpeed.value > 0
+      hint = hints.update(dt, hintInput)
+    }
     if (hint) shell.showHint(hint)
     shell.setSunk(hints.sunk)
     shell.cueZorb(hints.zorbCue)
-    shell.updateTips(dt, { kind: activePlayer.kind, x: input.x, y: input.y, z: input.z, brakes: input.brakes, special: input.special, fire: input.fire, zorbed: activePlayer.zorbed })
+    tipInput.kind = activePlayer.kind; tipInput.x = input.x; tipInput.y = input.y; tipInput.z = input.z
+    tipInput.brakes = input.brakes; tipInput.special = input.special; tipInput.fire = input.fire; tipInput.zorbed = activePlayer.zorbed
+    shell.updateTips(dt, tipInput)
   } }, 'Telemetry and hints')
   game.add(audio, 'Game audio')
   return { shell, audio, setPlayer(next) { activePlayer = next; height = new HeightAboveGround(); hints.reset(); audio.setPlayer(next,terrain); shell.setVehicleKind(next.kind) }, dispose() { game.remove(bridge); game.remove(shell); game.remove(audio) } }

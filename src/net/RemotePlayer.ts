@@ -18,6 +18,10 @@ const MAX_CLEARANCE = 1.5
 
 /** A dynamic proxy farther than this from its target is snapped, not blended. */
 const SNAP_DISTANCE = 15
+const SNAP_DISTANCE_SQ = SNAP_DISTANCE * SNAP_DISTANCE
+const scratchPos = { x: 0, y: 0, z: 0 }
+const scratchRot = { x: 0, y: 0, z: 0, w: 1 }
+const scratchVec = { x: 0, y: 0, z: 0 }
 
 export class RemotePlayer {
   readonly buffer = new SnapshotBuffer(32)
@@ -108,40 +112,47 @@ export class RemotePlayer {
 
     const body = this.vehicle.body
     const at = body.translation()
-    let [px, py, pz] = s.p
-    let cur = { x: at.x, y: at.y, z: at.z }
+    let px = s.p[0], py = s.p[1], pz = s.p[2]
+    let cx = at.x, cy = at.y, cz = at.z
     this.jumped = false
     if (this.wrapSize > 0) {
       // The target at the image nearest us, and the body at the image nearest that target.
       px = nearestImage(px, localPos.x, this.wrapSize)
       pz = nearestImage(pz, localPos.z, this.wrapSize)
-      cur = { x: nearestImage(at.x, px, this.wrapSize), y: at.y, z: nearestImage(at.z, pz, this.wrapSize) }
-      if (cur.x !== at.x || cur.z !== at.z) {
+      cx = nearestImage(at.x, px, this.wrapSize)
+      cz = nearestImage(at.z, pz, this.wrapSize)
+      if (cx !== at.x || cz !== at.z) {
         // A whole tile, in one move, with no velocity implied and nothing blended. shiftBy
         // moves the drawn position with the body, so nothing streaks across the world.
-        this.vehicle.shiftBy(cur.x - at.x, cur.z - at.z)
+        this.vehicle.shiftBy(cx - at.x, cz - at.z)
         this.jumped = true
       }
     }
     // Never inside a hill: see groundAt. Aircraft and anything airborne are untouched.
     if (this.groundAt) py = Math.max(py, this.groundAt(px, pz) + this.clearance)
-    const near = Math.hypot(cur.x - localPos.x, cur.y - localPos.y, cur.z - localPos.z) < radius
+    const ndx = cx - localPos.x, ndy = cy - localPos.y, ndz = cz - localPos.z
+    const near = ndx * ndx + ndy * ndy + ndz * ndz < radius * radius
     // A parked (hidden tab) vehicle is frozen on its owner's screen, so it is a wall here too.
     this.setPhysical(near && this.responding && !this.paused)
 
     if (!this.physical) {
-      body.setNextKinematicTranslation({ x: px, y: py, z: pz })
-      body.setNextKinematicRotation({ x: s.q[0], y: s.q[1], z: s.q[2], w: s.q[3] })
+      scratchPos.x = px; scratchPos.y = py; scratchPos.z = pz
+      scratchRot.x = s.q[0]; scratchRot.y = s.q[1]; scratchRot.z = s.q[2]; scratchRot.w = s.q[3]
+      body.setNextKinematicTranslation(scratchPos)
+      body.setNextKinematicRotation(scratchRot)
       return
     }
-    const err = Math.hypot(px - cur.x, py - cur.y, pz - cur.z)
-    const k = err > SNAP_DISTANCE ? 1 : blend
-    body.setTranslation({ x: cur.x + (px - cur.x) * k, y: cur.y + (py - cur.y) * k, z: cur.z + (pz - cur.z) * k }, true)
+    const ex = px - cx, ey = py - cy, ez = pz - cz
+    const k = ex * ex + ey * ey + ez * ez > SNAP_DISTANCE_SQ ? 1 : blend
+    scratchPos.x = cx + ex * k; scratchPos.y = cy + ey * k; scratchPos.z = cz + ez * k
+    body.setTranslation(scratchPos, true)
     const r = body.rotation()
     this.q.set(r.x, r.y, r.z, r.w).slerp(this.qt.set(s.q[0], s.q[1], s.q[2], s.q[3]), k)
     body.setRotation(this.q, true)
-    body.setLinvel({ x: s.v[0], y: s.v[1], z: s.v[2] }, true)
-    body.setAngvel({ x: s.w[0], y: s.w[1], z: s.w[2] }, true)
+    scratchVec.x = s.v[0]; scratchVec.y = s.v[1]; scratchVec.z = s.v[2]
+    body.setLinvel(scratchVec, true)
+    scratchVec.x = s.w[0]; scratchVec.y = s.w[1]; scratchVec.z = s.w[2]
+    body.setAngvel(scratchVec, true)
   }
 
   /**

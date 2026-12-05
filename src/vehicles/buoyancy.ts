@@ -25,8 +25,14 @@ export const waterProfiles = { buggy:tuning('buggy',1.6,2.5,.3), tank:tuning('ta
 export const waterJetSkipPitch = defineParam({ id:'water.jet.skipPitch', label:'Jet skip bow lift', group:'Water', scope:'world', default:0.45, min:0, max:2, step:0.05 })
 /** A vehicle kind's water profile; a kind with no entry floats like a hovercraft and plans at factor 1. */
 export function waterProfileOf(kind:string){return kind.includes('buggy')?waterProfiles.buggy:waterProfiles[kind as keyof typeof waterProfiles]??waterProfiles.hovercraft}
+const skipFactorsScratch = { friction: 1, keep: 1 }
 /** A vehicle kind's factors on the shared skip friction and energy kept: its own settings, or 1 for a kind with none. */
-export function skipFactors(kind:string):{friction:number;keep:number}{const p=kind.includes('buggy')?waterProfiles.buggy:waterProfiles[kind as keyof typeof waterProfiles];return p?{friction:p.skipFriction.value,keep:p.skipKeep.value}:{friction:1,keep:1}}
+export function skipFactors(kind:string):{friction:number;keep:number}{
+ const p=kind.includes('buggy')?waterProfiles.buggy:waterProfiles[kind as keyof typeof waterProfiles]
+ skipFactorsScratch.friction=p?p.skipFriction.value:1
+ skipFactorsScratch.keep=p?p.skipKeep.value:1
+ return skipFactorsScratch
+}
 /** The planing speed factor for a vehicle kind: its own setting, or 1 for a kind with none. */
 export function planingFactor(kind:string):number{const p=kind.includes('buggy')?waterProfiles.buggy:waterProfiles[kind as keyof typeof waterProfiles];return p?p.planing.value:1}
 const point=new THREE.Vector3(),q=new THREE.Quaternion(),flow={x:0,z:0},slope={x:0,z:0}
@@ -48,16 +54,19 @@ const ZORB_SUPPORT_DEPTH=.4
  * scales the drag and heave damping (not the buoyancy): a skipping zorb gives them way to its
  * own skimming lift (zorb.ts `skimForce`).
  */
+const buoyForce={x:0,y:0,z:0}
 export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrain:Terrain,kind:string,dt:number, radius=0,centre?:THREE.Vector3,bulk=1):void {
  if(body.isKinematic())return
  const profile=waterProfileOf(kind)
  const p=centre??body.translation(),r=body.rotation();q.set(r.x,r.y,r.z,r.w)
  const mass=body.mass(),g=-world.gravity.y,n=radius?1:4
+ let lin:RAPIER.Vector|null=null,ang:RAPIER.Vector|null=null,com:RAPIER.Vector|null=null
  for(let i=0;i<n;i++){
   if(radius)point.copy(p)
   else point.set(i&1? .8:-.8,0,i&2?1.2:-1.2).applyQuaternion(q).add(p)
+  if(terrain.liquidKindAt?.(point.x,point.z)!=='water')continue
   const surface=terrain.liquidHeightAt?.(point.x,point.z)??-Infinity
-  if(!Number.isFinite(surface)||terrain.liquidKindAt?.(point.x,point.z)!=='water')continue
+  if(!Number.isFinite(surface))continue
   const depth=surface-point.y
   const fraction=radius?THREE.MathUtils.clamp((depth+radius)/(2*ZORB_SUPPORT_DEPTH),0,1):THREE.MathUtils.clamp(depth+.5,0,1)
   if(fraction<=0)continue
@@ -69,7 +78,11 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   const hz=terrain.liquidHeightAt?.(point.x,point.z+.25)??surface
   slope.x=Number.isFinite(hx)?(hx-surface)/.25:0
   slope.z=Number.isFinite(hz)?(hz-surface)/.25:0
-  const v=body.velocityAtPoint(point),vx=v.x-flow.x,vy=v.y-surfaceSpeed,vz=v.z-flow.z
+  if(!lin){lin=body.linvel();ang=body.angvel();com=body.worldCom()}
+  const rx=point.x-com!.x,ry=point.y-com!.y,rz=point.z-com!.z
+  const vx=lin.x+(ang!.y*rz-ang!.z*ry)-flow.x
+  const vy=lin.y+(ang!.z*rx-ang!.x*rz)-surfaceSpeed
+  const vz=lin.z+(ang!.x*ry-ang!.y*rx)-flow.z
   const speed=Math.hypot(vx,vy,vz)
   // F/m = -(linear + quadratic |v|) v. Limit only the numerical decay per step.
   const drag=Math.min(.8/Math.max(dt,.001),waterLinearDrag.value+waterQuadraticDrag.value*speed)*fraction*bulk*mass/n
@@ -79,6 +92,9 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   // About critical for the buoyancy spring (omega = sqrt(lift per metre / mass) ~ 4.5 /s).
   // Only while the hull is crossing the surface: fully under, it sinks at its drag speed.
   const heave=6*4*fraction*(1-fraction)*bulk*mass/n
-  body.addForceAtPoint({x:-vx*drag-buoy*slope.x,y:buoy-vy*drag-vy*heave,z:-vz*drag-buoy*slope.z},point,true)
+  buoyForce.x=-vx*drag-buoy*slope.x
+  buoyForce.y=buoy-vy*drag-vy*heave
+  buoyForce.z=-vz*drag-buoy*slope.z
+  body.addForceAtPoint(buoyForce,point,true)
  }
 }

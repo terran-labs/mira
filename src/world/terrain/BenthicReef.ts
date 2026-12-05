@@ -91,7 +91,8 @@ export interface StoneLook {
 export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const scale = opt.scale ?? 1, relief = opt.relief ?? 1, bedding = opt.bedding ?? 1, siltShare = opt.silt ?? 1
   const q: N = at.mul(scale)
-  const footprint: N = max(at.dFdx().length(), at.dFdy().length()).mul(scale)
+  const aDx: N = at.dFdx(), aDy: N = at.dFdy()
+  const footprint: N = max(aDx.dot(aDx), aDy.dot(aDy)).sqrt().mul(scale)
   /** 1 while a feature of `frequency` to the metre is wider than a pixel, 0 once it is not. */
   const resolved = (frequency: number): N => float(1).sub(smoothstep(0.25, 0.75, footprint.mul(frequency)))
 
@@ -134,8 +135,14 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const nose: N = bedData.w
 
   const broad: N = mx_noise_float(q.mul(0.21))
-  const lump: N = mx_noise_float(q.mul(1.7))
   // Skip sub-pixel high-frequency 3D Simplex noise octaves once their resolution weight reaches 0.
+  const rLump: N = resolved(1.7)
+  const lump: N = Fn(() => {
+    const out = float(0).toVar()
+    const w = rLump.toVar()
+    If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(q.mul(1.7)).mul(w)) })
+    return out
+  })()
   const rGrit: N = resolved(6.5)
   const grit: N = Fn(() => {
     const out = float(0).toVar()
@@ -197,17 +204,22 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const height: N = nose.mul(0.06).mul(bedSeen).add(laminae.mul(0.004))
     .add(lump.mul(0.03)).add(grit.mul(0.012)).add(sand.mul(0.0035).mul(float(1).sub(silt)))
     .sub(pit.mul(0.022)).mul(relief / scale)
-  const normal = (weight: N = 1): N => {
+  const normal = (weight: N = 1): N => Fn(() => {
     const dH = vec2(height.dFdx(), height.dFdy()).mul(weight)
     const sx = positionView.dFdx()
     const sy = positionView.dFdy()
     const n = normalView
-    const r1 = sy.cross(n)
-    const r2 = n.cross(sx)
-    const det = sx.dot(r1)
-    const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
-    return det.abs().mul(n).sub(grad).normalize()
-  }
+    const out = n.toVar()
+    // Derivatives run unconditionally for uniform 2x2 quad evaluation; skip Mikkelsen cross/normalize on flat/distant pixels.
+    If(dH.x.abs().add(dH.y.abs()).greaterThan(1e-6), () => {
+      const r1 = sy.cross(n)
+      const r2 = n.cross(sx)
+      const det = sx.dot(r1)
+      const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
+      out.assign(det.abs().mul(n).sub(grad).normalize())
+    })
+    return out
+  })()
   return { gain, paint, roughness, normal }
 }
 
@@ -554,7 +566,8 @@ export class BenthicReef implements System {
       const h = p.y - c.y
       if (c.slot >= c.mesh.count || h < -1 || h > REEF_KIND_HEIGHT[c.kind] * c.scale + 1) continue
       const dx = p.x - nearestImage(c.x, p.x, size), dz = p.z - nearestImage(c.z, p.z, size)
-      if (Math.hypot(dx, dz) > 8 + 5 * c.girth) continue
+      const reach = 8 + 5 * c.girth
+      if (dx * dx + dz * dz > reach * reach) continue
       const tube = c.kind === REEF_KIND.tubeCoral
       const part = tube ? SceneryCatalog.tubeCoral.parts.stems : SceneryCatalog.staghornCoral.parts.branches
       let force = tube ? undefined : vehicleContact(body, part, c.scale, dx, dz, 3 * c.girth, v.x, v.z, dt)
@@ -631,7 +644,8 @@ export class BenthicReef implements System {
         p.updateMatrix()
       }
       const dx = s.center.x + ox - c.x, dy = s.center.y - c.y, dz = s.center.z + oz - c.z
-      const inRange = p.count > 0 && Math.sqrt(dx * dx + dy * dy + dz * dz) - s.radius < maxDist &&
+      const maxR = maxDist + s.radius
+      const inRange = p.count > 0 && dx * dx + dy * dy + dz * dz < maxR * maxR &&
         !overHorizon(s.center.x + ox, s.center.z + oz, s.radius, s.center.y + s.radius)
       if (!inRange) { p.visible = false; continue }
       if (hasFrustum) {

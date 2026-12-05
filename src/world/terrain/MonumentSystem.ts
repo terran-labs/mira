@@ -68,6 +68,7 @@ export class Monument implements System {
   private readonly archTuning = uniform(new THREE.Vector3(1, 1, 1))
   private readonly clock = uniform(0)
   private readonly effect = uniform(1)
+  private readonly emissiveGain = uniform(2.1)
   private readonly fxColor = uniform(new THREE.Color(0x48e8d8))
   /** The biome's accent before the landmark's answer brightens it (landmarkResonance.ts). */
   private readonly accent = new THREE.Color(0x48e8d8)
@@ -117,7 +118,7 @@ export class Monument implements System {
     const course = mix(surf.z, surf.z.negate().sub(1), arch)
     const polish = mix(surf.y, surf.y.add(this.finish.x.mul(float(1).sub(surf.y))).mul(this.archTuning.y).clamp(0, 1), arch)
     const matt = float(1).sub(polish)
-    const fineFade = float(1).sub(smoothstep(70, 140, positionView.length()))
+    const fineFade = float(1).sub(smoothstep(70, 140, positionView.length())).toVarying('vMonFine')
     const mottleFine = Fn(() => {
       const out = float(0).toVar()
       const w = fineFade.toVar()
@@ -145,7 +146,7 @@ export class Monument implements System {
     })()
     const joint = jointAndBand.x
     const band = jointAndBand.y
-    const groundAO = smoothstep(-0.8, 3.2, positionLocal.y).mul(0.28).add(0.72)
+    const groundAO = smoothstep(-0.8, 3.2, positionLocal.y).mul(0.28).add(0.72).toVarying('vMonGroundAO')
     const solid = this.solidMaterial
     const detail = mix(float(1), this.archTuning.x, arch)
     const depositGain = this.finish.w.mul(arch).mul(matt).mul(0.27)
@@ -163,9 +164,8 @@ export class Monument implements System {
       const out = vec3(0).toVar()
       const glowW = surf.x.toVar()
       If(glowW.greaterThan(0.001), () => {
-        const breath = sin(this.clock.mul(0.7)).mul(0.1).add(0.9)
         const wave = sin(positionLocal.y.mul(0.26).sub(this.clock.mul(1.05))).mul(0.22).add(0.88)
-        out.assign(mix(this.fxColor, this.archLamp.mul(this.archTuning.z), arch).mul(glowW).mul(breath).mul(wave).mul(this.effect.min(1).mul(0.4).add(0.6)).mul(2.1))
+        out.assign(mix(this.fxColor, this.archLamp.mul(this.archTuning.z), arch).mul(glowW).mul(wave).mul(this.emissiveGain))
       })
       return out
     })()
@@ -202,11 +202,21 @@ export class Monument implements System {
     // Broad and faint in a ring, so the motes run together into one soft light.
     const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode))
     fxMat.scaleNode = vec2(sz, sz)
-    const disc = float(1).sub(smoothstep(0.05, 0.5, uv().sub(0.5).length()))
+    const moteUv = uv().sub(0.5)
+    const disc = Fn(() => {
+      const out = float(0).toVar()
+      const rSq = moteUv.dot(moteUv).toVar()
+      If(rSq.lessThan(0.25), () => {
+        const d = float(1).sub(smoothstep(0.05, 0.5, rSq.sqrt()))
+        out.assign(d.mul(d))
+      })
+      return out
+    })()
     const fade = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age)))
     // The foot of a ring is buried: its light fades out before the ground.
-    const clear = mix(float(1), smoothstep(0.3, 2.4, motePos.y).mul(0.5), this.ringMode).toVarying('vMoteClear')
-    fxMat.opacityNode = disc.mul(disc).mul(fade).mul(0.42).mul(clear).mul(this.effect)
+    const clear = mix(float(1), smoothstep(0.3, 2.4, motePos.y).mul(0.5), this.ringMode)
+    const moteAlpha = fade.mul(0.42).mul(clear).mul(this.effect).toVarying('vMoteAlpha')
+    fxMat.opacityNode = disc.mul(moteAlpha)
     fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
     applyCurve(fxMat)
     this.fxMaterial = fxMat
@@ -551,6 +561,8 @@ export class Monument implements System {
     this.clock.value += dt
     const eff = Math.max(0, Math.min(2, worldMonumentEffect.value))
     this.effect.value = eff
+    const breath = Math.sin(this.clock.value * 0.7) * 0.1 + 0.9
+    this.emissiveGain.value = breath * (Math.min(1, eff) * 0.4 + 0.6) * 2.1
     if (this.fxMesh) this.fxMesh.visible = eff > 0.01
     this.place()
     this.answer(dt, eff)

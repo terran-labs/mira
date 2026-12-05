@@ -1,6 +1,6 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {atan,attribute,cameraViewMatrix,float,instanceIndex,sin,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,atan,attribute,cameraViewMatrix,float,instanceIndex,sin,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import {applyFireBlend,particleSeed,unlitShadeNode,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 
@@ -106,23 +106,51 @@ export class ParticleBatch {
       m=new T.SpriteNodeMaterial({transparent:true,depthWrite:false,blending:additive?T.AdditiveBlending:T.NormalBlending})
       if (like && "fog" in like) m.fog = (like as T.SpriteNodeMaterial).fog
       m.positionNode=positionNode
-      m.scaleNode=flight?vec2(size,size.mul(float(aspect).add(flight.length().mul(streak)))):vec2(size,size.mul(aspect))
+      // Evaluate waterHalfWeight once per particle in the vertex stage (positionNode is the particle
+      // centre) and collapse wrong-side quads to zero size so the far-side clone pays zero fill for
+      // particles on the camera's side of the water.
+      const halfWeight: T.Node<'float'> = waterHalfWeight(positionNode, half)
+      const visibleSize = size.mul(halfWeight.greaterThan(0.001).select(float(1), float(0)))
+      const alive = age.greaterThanEqual(0).and(age.lessThan(cfg.y)).select(float(1), float(0))
+      // Pack per-instance tint*lighting and life*opacity*waterHalf into one vec4 varying so fragments
+      // skip per-pixel sin(unit*PI)/smoothsteps, exposure/unlit lighting, and waterHalf multiplication.
+      const vertTint = attribute('fxTint', 'vec3').mul(fire || additive ? hotExposureNode() : unlitShadeNode())
+      const vertAlpha = fire
+        ? smoothstep(0, .1, unit).mul(float(1).sub(smoothstep(.72, 1, unit))).mul(alive).mul(this.opacity).mul(halfWeight)
+        : this.opacity.mul(unit.mul(Math.PI).sin().max(0).mul(alive).mul(additive ? .8 : .4)).mul(halfWeight)
+      const vPart = vec4(vertTint, vertAlpha).toVarying(half === 'far' ? 'vPartFar' : 'vPartNear')
+      m.scaleNode=flight?vec2(visibleSize,visibleSize.mul(float(aspect).add(flight.length().mul(streak)))):vec2(visibleSize,visibleSize.mul(aspect))
       // The quad's own up axis turned onto the flight direction (a tiny bias keeps atan defined at rest).
       if(flight)m.rotationNode=atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2)
-      const look=sprite(uv().mul(2).sub(1),particleSeed(cfg.x,float(instanceIndex)),age.max(0),count,unit)
-      const alive=age.greaterThanEqual(0).select(1,0).mul(age.lessThan(cfg.y).select(1,0)),round=float(1).sub(smoothstep(.42,.5,uv().sub(.5).length()))
+      const p = uv().mul(2).sub(1)
+      const pLenSq = p.lengthSq()
+      // Round mask is identically 0 outside the inscribed disc (|p| >= 1, 21.5% of every quad);
+      // guard sprite() and sqrt() so outer corner pixels skip all procedural noise octaves and fire ramps.
+      const looked = Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        If(pLenSq.lessThan(1.0), () => {
+          const round = float(1).sub(smoothstep(.84, 1, pLenSq.sqrt()))
+          const s = sprite(p, particleSeed(cfg.x, float(instanceIndex)), age.max(0), count, unit)
+          if (fire) {
+            const w = vPart.w.mul(round)
+            out.assign(vec4(s.rgb.mul(w), s.alpha.mul(w)))
+          } else {
+            out.assign(vec4(s.rgb, s.alpha.mul(round).mul(vPart.w)))
+          }
+        })
+        return out
+      })()
       if(fire){
         // Fire comes in fast and dies away slowly, and carries its own cover: the colour is added
         // whole and the alpha hides the background, so both take the same weight.
         applyFireBlend(m)
         // Scene fog would be added across the whole quad, which this blend shows as a square of haze.
         m.fog=false
-        const weight=smoothstep(0,.1,unit).mul(float(1).sub(smoothstep(.72,1,unit))).mul(alive).mul(round).mul(this.opacity).mul(waterHalfWeight(positionNode, half))
-        m.colorNode=attribute('fxTint','vec3').mul(look.rgb).mul(hotExposureNode()).mul(weight)
-        m.opacityNode=look.alpha.mul(weight)
+        m.colorNode=vPart.xyz.mul(looked.xyz)
+        m.opacityNode=looked.w
       }else{
-      m.colorNode=attribute('fxTint','vec3').mul(look.rgb).mul(additive?hotExposureNode():unlitShadeNode())
-      m.opacityNode=look.alpha.mul(this.opacity).mul(unit.mul(Math.PI).sin().max(0).mul(alive).mul(additive?.8:.4).mul(round)).mul(waterHalfWeight(positionNode, half))
+        m.colorNode=vPart.xyz.mul(looked.xyz)
+        m.opacityNode=looked.w
       }
       cache.set(count, m)
       return m

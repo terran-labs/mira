@@ -131,6 +131,7 @@ interface Hold {
 }
 
 const UP=new T.Vector3(0,1,0)
+const ZERO_VEC={x:0,y:0,z:0}
 const forward=new T.Vector3(),q=new T.Quaternion(),cuePoint=new T.Vector3()
 // Scratch for emission; each is written and read inside one emit call.
 const at=new T.Vector3(),velocity=new T.Vector3(),tint=new T.Color()
@@ -219,6 +220,7 @@ export class Materialize implements System {
   private aliveUntil=0
   private serial=0
   private lastWall=now()
+  private lastPadGlow=-1
   /** Pooled arrival looks for the current graphics level. */
   private looks:ArrivalLook[]=[]
   private buggyStatorGeometry?:T.BufferGeometry
@@ -482,7 +484,7 @@ export class Materialize implements System {
       if(arcs>0&&this.noise()<arcs*dt*30)this.arc(centre)
       if(hold.look){hold.look.centre.copy(centre);this.progress.set(hold.look,hold.seconds>0?Math.min(1,hold.elapsed/hold.seconds):1)}
     }
-    this.terrain.setPadArrivalGlow?.(padGlow)
+    if(padGlow!==this.lastPadGlow){this.lastPadGlow=padGlow;this.terrain.setPadArrivalGlow?.(padGlow)}
     cloud.mesh.visible=this.clock<this.aliveUntil
     this.updateLooks(wallDt)
   }
@@ -604,7 +606,7 @@ export class Materialize implements System {
     const b=hold.vehicle.body,p=hold.point,r=hold.rotation
     b.setTranslation(p,false);b.setRotation(r,false)
     b.setNextKinematicTranslation(p);b.setNextKinematicRotation(r)
-    b.setLinvel({x:0,y:0,z:0},false);b.setAngvel({x:0,y:0,z:0},false)
+    b.setLinvel(ZERO_VEC,false);b.setAngvel(ZERO_VEC,false)
   }
 
   private release(hold:Hold,cue:boolean):void {

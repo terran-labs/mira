@@ -447,20 +447,34 @@ export class ScoreSynth {
     this.out.gain.setTargetAtTime(level, now, seconds / 3)
   }
 
+  private readonly lvlTargets = new Float64Array(36).fill(NaN)
+  private riseBusTau = NaN
+  private choirMen?: AudioParam
+  private choirWomen?: AudioParam
+  private choirOpen?: AudioParam
+  private hallDecay?: AudioParam
+
+  private glide(slot: number, param: AudioParam, value: number, now: number, tau = 0.5, eps = 1e-4): void {
+    const prev = this.lvlTargets[slot]
+    if (Math.abs(value - prev) <= eps) return
+    this.lvlTargets[slot] = value
+    param.setTargetAtTime(value, now, tau)
+  }
+
   /** Move every layer toward the levels the mood asks for. Called every frame. */
   setLevels(level: Levels, depth: number, reverb: number, arc: Arc = { tension: 0, release: 0 }): void {
-    const now = this.context.currentTime, to = (param: AudioParam, value: number, tau = 0.5) => param.setTargetAtTime(value, now, tau)
+    const now = this.context.currentTime
     if (!this.parked && now > this.parkAt) { this.out.disconnect(); this.parked = true }
     // While unplugged nothing reads these parameters, so nothing clears what is scheduled on them.
     // Scheduling every frame regardless would pile up events for as long as the score stayed silent.
     if (this.parked) return
     const trim = this.trim, bright = unit(level.brightness + 0.3 * arc.tension + 0.2 * arc.release)
     this.brightness = bright; this.drums = level.drums
-    to(this.swell.gain, 0.72 + 0.1 * arc.tension + 0.33 * arc.release, 0.3)
+    this.glide(0, this.swell.gain, 0.72 + 0.1 * arc.tension + 0.33 * arc.release, now, 0.3)
     const lobby = this.lobby = arc.lobby
-    to(this.padBus.gain, level.pad * 0.9 * trim.pad * (lobby?.pad ?? 1))
-    to(this.padFilter.frequency, 320 + bright ** 1.5 * 4200)
-    to(this.droneGain.gain, level.drone * 0.4 * trim.drone * (lobby?.pad ?? 1))
+    this.glide(1, this.padBus.gain, level.pad * 0.9 * trim.pad * (lobby?.pad ?? 1), now)
+    this.glide(2, this.padFilter.frequency, 320 + bright * Math.sqrt(bright) * 4200, now, 0.5, 0.5)
+    this.glide(3, this.droneGain.gain, level.drone * 0.4 * trim.drone * (lobby?.pad ?? 1), now)
     // The low choir is always near; the release brings it and the high choir fully forward.
     // The men are always near; the women are held back for a release or for high open air, so
     // their entry means something. The mouths open as the music climbs. The oscillator choirs
@@ -468,41 +482,55 @@ export class ScoreSynth {
     // In a convoy the neighbours carry these parts: each is as loud as its vehicle is near, and sits on its side.
     // A part with no neighbour to carry it stays with the player, and a far neighbour only
     // softens its part: driving alone or at a distance never thins the music out.
-    const carried = (slot: number) => { const voice = this.convoy?.[slot]; return voice ? 0.4 + 0.6 * voice.level : 1 }, side = (slot: number) => this.convoy?.[slot]?.pan ?? 0
-    to(this.stringPan.pan, side(0), 0.3); to(this.brassPan.pan, side(1), 0.3); to(this.organPan.pan, side(2), 0.3); to(this.bellPan.pan, side(2), 0.3)
-    const men = unit(Math.max(level.choir, arc.release * 0.9, 0.2)) * trim.choir, women = unit(Math.max(arc.release, (level.choir - 0.5) * 2)) * trim.choir * carried(1)
-    to(this.choirGain.gain, this.choir ? 0 : men * 0.5, 1.2)
-    to(this.highChoirGain.gain, this.choir ? 0 : women * 0.45, 0.8)
+    const cv = this.convoy
+    const c0 = cv?.[0], c1 = cv?.[1], c2 = cv?.[2]
+    const carried0 = c0 ? 0.4 + 0.6 * c0.level : 1
+    const carried1 = c1 ? 0.4 + 0.6 * c1.level : 1
+    const carried2 = c2 ? 0.4 + 0.6 * c2.level : 1
+    const side0 = c0?.pan ?? 0, side1 = c1?.pan ?? 0, side2 = c2?.pan ?? 0
+    this.glide(4, this.stringPan.pan, side0, now, 0.3)
+    this.glide(5, this.brassPan.pan, side1, now, 0.3)
+    this.glide(6, this.organPan.pan, side2, now, 0.3)
+    this.glide(7, this.bellPan.pan, side2, now, 0.3)
+    const men = unit(Math.max(level.choir, arc.release * 0.9, 0.2)) * trim.choir, women = unit(Math.max(arc.release, (level.choir - 0.5) * 2)) * trim.choir * carried1
+    this.glide(8, this.choirGain.gain, this.choir ? 0 : men * 0.5, now, 1.2)
+    this.glide(9, this.highChoirGain.gain, this.choir ? 0 : women * 0.45, now, 0.8)
     if (this.choir) {
-      to(this.choir.parameters.get('men')!, men * 0.9, 1.2)
-      to(this.choir.parameters.get('women')!, women, 0.6)
-      to(this.choir.parameters.get('open')!, unit(0.15 + 0.6 * arc.tension + 0.25 * level.choir), 1)
+      const pMen = this.choirMen ??= this.choir.parameters.get('men')
+      const pWomen = this.choirWomen ??= this.choir.parameters.get('women')
+      const pOpen = this.choirOpen ??= this.choir.parameters.get('open')
+      if (pMen) this.glide(10, pMen, men * 0.9, now, 1.2)
+      if (pWomen) this.glide(11, pWomen, women, now, 0.6)
+      if (pOpen) this.glide(12, pOpen, unit(0.15 + 0.6 * arc.tension + 0.25 * level.choir), now, 1)
     }
-    to(this.shimmerOut.gain, (lobby ? lobby.shimmer : unit(0.15 + 0.5 * arc.tension + 0.35 * level.choir + 0.3 * arc.release) * 0.7) * trim.shimmer, 1.5)
-    to(this.stringBus.gain, 0.55 * trim.strings * carried(0))
-    to(this.tagBus.gain, 0.5 * trim.tags)
-    to(this.weatherBus.gain, 0.5 * trim.weather)
+    this.glide(13, this.shimmerOut.gain, (lobby ? lobby.shimmer : unit(0.15 + 0.5 * arc.tension + 0.35 * level.choir + 0.3 * arc.release) * 0.7) * trim.shimmer, now, 1.5)
+    this.glide(14, this.stringBus.gain, 0.55 * trim.strings * carried0, now)
+    this.glide(15, this.tagBus.gain, 0.5 * trim.tags, now)
+    this.glide(16, this.weatherBus.gain, 0.5 * trim.weather, now)
     this.climb(arc, now)
-    to(this.organGain.gain, unit(Math.max(arc.release, level.choir * 0.5)) * 0.5 * trim.organ * carried(2), 0.8)
-    to(this.haloGain.gain, unit(arc.tension * 0.7 + level.choir * 0.4) * 0.12 * trim.pad, 1.5)
-    to(this.arpBus.gain, level.arp * 0.6 * trim.sequencer)
-    to(this.bassBus.gain, level.bass * 0.5 * trim.bass)
-    to(this.bassDrive.gain, 0.5 + level.drive * 3.5)
-    to(this.bassTrim.gain, 1.5 - level.drive * 0.75)
+    this.glide(17, this.organGain.gain, unit(Math.max(arc.release, level.choir * 0.5)) * 0.5 * trim.organ * carried2, now, 0.8)
+    this.glide(18, this.haloGain.gain, unit(arc.tension * 0.7 + level.choir * 0.4) * 0.12 * trim.pad, now, 1.5)
+    this.glide(19, this.arpBus.gain, level.arp * 0.6 * trim.sequencer, now)
+    this.glide(20, this.bassBus.gain, level.bass * 0.5 * trim.bass, now)
+    this.glide(21, this.bassDrive.gain, 0.5 + level.drive * 3.5, now)
+    this.glide(22, this.bassTrim.gain, 1.5 - level.drive * 0.75, now)
     // The climb's drum roll and the release's heartbeat sound however calm the play is.
-    to(this.drumBus.gain, Math.max(level.drums, arc.tension > 0.5 ? 0.6 : 0, arc.release * 0.7) * 0.8 * trim.drums)
+    this.glide(23, this.drumBus.gain, Math.max(level.drums, arc.tension > 0.5 ? 0.6 : 0, arc.release * 0.7) * 0.8 * trim.drums, now)
     // The lead's bus. `arc.lead` (time of day, the lobby) scales it; when it may sing at all it
     // keeps a floor, so a night theme over a moving mix is distant rather than lost.
-    to(this.leadBus.gain, Math.max(level.lead * 0.6, arc.lead === undefined ? 0 : 0.6, arc.release) * 0.2 * trim.theremin * unit(arc.lead ?? 1), 1)
-    to(this.airBus.gain, level.air * 0.1 * trim.air * (1 - 0.8 * unit(this.wind)), 2)
-    to(this.pluckBus.gain, 0.5 * trim.pluck * (lobby ? lobby.pluck : 1))
-    to(this.glassBus.gain, 0.5 * trim.pluck * (lobby?.glass ?? 1), 1)
-    to(this.brassBus.gain, 0.45 * trim.brass * carried(1))
-    to(this.bellBus.gain, 0.6 * trim.bells * carried(2))
+    this.glide(24, this.leadBus.gain, Math.max(level.lead * 0.6, arc.lead === undefined ? 0 : 0.6, arc.release) * 0.2 * trim.theremin * unit(arc.lead ?? 1), now, 1)
+    this.glide(25, this.airBus.gain, level.air * 0.1 * trim.air * (1 - 0.8 * unit(this.wind)), now, 2)
+    this.glide(26, this.pluckBus.gain, 0.5 * trim.pluck * (lobby ? lobby.pluck : 1), now)
+    this.glide(27, this.glassBus.gain, 0.5 * trim.pluck * (lobby?.glass ?? 1), now, 1)
+    this.glide(28, this.brassBus.gain, 0.45 * trim.brass * carried1, now)
+    this.glide(29, this.bellBus.gain, 0.6 * trim.bells * carried2, now)
     // Under water the hall grows, as if the sound had nowhere to go.
-    to(this.reverbSend.gain, reverb * (0.8 + 0.5 * unit(depth)) * (lobby?.hall ?? 1))
+    this.glide(30, this.reverbSend.gain, reverb * (0.8 + 0.5 * unit(depth)) * (lobby?.hall ?? 1), now)
     // The algorithmic hall can do what a recorded impulse cannot: its tail lengthens at a release and under water.
-    if (this.hall) to(this.hall.parameters.get('decay')!, (this.lite ? 4 : 5.5) * (1 + 0.6 * arc.release + 0.5 * unit(depth)), 0.5)
+    if (this.hall) {
+      const pDecay = this.hallDecay ??= this.hall.parameters.get('decay')
+      if (pDecay) this.glide(31, pDecay, (this.lite ? 4 : 5.5) * (1 + 0.6 * arc.release + 0.5 * unit(depth)), now, 0.5, 1e-3)
+    }
     if (this.braamUntil >= 0 && now > this.braamUntil) { this.braamVca.disconnect(); this.braamUntil = -1 }
   }
 
@@ -626,7 +654,12 @@ export class ScoreSynth {
     // Plugged in only while it climbs.
     if (rising && !this.riseOn) { for (const to of this.riseOut) this.riseBus.connect(to); this.riseOn = true }
     else if (!rising && this.riseOn && this.riseBus.gain.value < 0.001) { this.riseBus.disconnect(); this.riseOn = false }
-    this.riseBus.gain.setTargetAtTime(rising ? (arc.tension - 0.5) * 0.5 * this.trim.pad : 0, now, rising ? 0.8 : 0.05)
+    const riseTarget = rising ? (arc.tension - 0.5) * 0.5 * this.trim.pad : 0
+    const riseTau = rising ? 0.8 : 0.05
+    if (!(Math.abs(riseTarget - this.lvlTargets[32]) <= 1e-4) || riseTau !== this.riseBusTau) {
+      this.lvlTargets[32] = riseTarget; this.riseBusTau = riseTau
+      this.riseBus.gain.setTargetAtTime(riseTarget, now, riseTau)
+    }
     if (!rising) return
     // One octave every twelve seconds, faster as the climb nears its top.
     this.risePhase = (this.risePhase + dt * (0.06 + 0.08 * arc.tension)) % 1

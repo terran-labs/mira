@@ -7,12 +7,12 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, float, fract, length, max, mix, mx_noise_float, positionLocal,
-  positionView, sin, smoothstep, step, uniform, uv, vec2, vec3,
+  positionView, smoothstep, step, uniform, uv, vec2, vec3,
 } from 'three/tsl'
 import { padMoteRadius, padMoteSpeed } from '../../vehicles/effects/materializeParams'
 import type { System } from '../../core/Game'
 import { nearestImage } from '../../../shared/wrap'
-import { applyCurve, overHorizon } from '../curve'
+import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { HeightSampler } from './sampler'
@@ -81,7 +81,8 @@ export class MaterializationPad implements System {
   private readonly fxMaterial: THREE.SpriteNodeMaterial
   private readonly padMesh: THREE.Mesh
   private readonly fxMesh: THREE.Mesh
-  private readonly clock = uniform(0)
+  private clockSec = 0
+  private readonly breath = uniform(0.82)
   private readonly moteClock = uniform(0)
   private readonly moteRadius = uniform(padMoteRadius.value)
   private readonly fxActive = uniform(1)
@@ -104,10 +105,11 @@ export class MaterializationPad implements System {
     })
     const pos = positionLocal
     const r = length(vec2(pos.x, pos.z))
-    // Distance-guard deck micro-grain past 40..80 m where it falls below a pixel.
+    // Distance-guard deck micro-grain past 40..80 m where it falls below a pixel; evaluate fade per vertex.
+    const grainFade = float(1).sub(smoothstep(40, 80, length(positionView))).toVarying('vPadGrainFade')
     const grain = Fn(() => {
       const out = float(0).toVar()
-      const fade = float(1).sub(smoothstep(40, 80, length(positionView)))
+      const fade = grainFade.toVar()
       If(fade.greaterThan(0.001), () => {
         out.assign(mx_noise_float(pos.mul(1.8)).mul(0.08).mul(fade))
       })
@@ -139,8 +141,7 @@ export class MaterializationPad implements System {
     mat.colorNode = mix(deckColor, this.fxColor, inlay.mul(0.45))
     mat.roughnessNode = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
     mat.metalnessNode = mix(float(0.12), float(0.55), trimMask)
-    const breath = sin(this.clock.mul(1.6)).mul(0.18).add(0.82)
-    mat.emissiveNode = this.fxColor.mul(inlay).mul(breath).mul(1.6)
+    mat.emissiveNode = this.fxColor.mul(inlay).mul(this.breath).mul(1.6)
     applyCurve(mat)
     this.padMaterial = mat
 
@@ -178,8 +179,9 @@ export class MaterializationPad implements System {
     const sz = float(0.32).add(mSeed.z.mul(0.28))
     fxMat.scaleNode = vec2(sz, sz)
     const disc = float(1).sub(smoothstep(0.05, 0.5, uv().sub(0.5).length()))
-    const fade = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age)))
-    fxMat.opacityNode = disc.mul(disc).mul(fade).mul(0.42).mul(this.fxActive)
+    // Per-mote fade is constant across the quad; evaluate in the vertex stage instead of per fragment.
+    const fade = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age))).mul(0.42).mul(this.fxActive).toVarying('vPadMoteFade')
+    fxMat.opacityNode = disc.mul(disc).mul(fade)
     fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
     applyCurve(fxMat)
     this.fxMaterial = fxMat
@@ -194,6 +196,7 @@ export class MaterializationPad implements System {
     fxMesh.visible = false
 
     scene.add(this.group)
+    markStaticCurveTree(this.group)
     this.rebuild()
   }
 
@@ -243,7 +246,8 @@ export class MaterializationPad implements System {
   }
 
   update(dt: number): void {
-    this.clock.value += dt
+    this.clockSec += dt
+    this.breath.value = Math.sin(this.clockSec * 1.6) * 0.18 + 0.82
     if (this.fxMesh.visible) {
       this.moteClock.value += dt * padMoteSpeed.value
       this.moteRadius.value = padMoteRadius.value

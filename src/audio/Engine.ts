@@ -8,15 +8,16 @@ export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; sp
 export const unit = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
 const throttleLoad = (m: Pick<MotionAudio, 'kind' | 'throttle'>) =>
   m.kind === 'jet' ? unit(m.throttle) : unit(Math.abs(m.throttle))
-export function motionMix(motion: MotionAudio) {
+export interface MotionMixOut { pitch: number; engine: number; dirt: number; wind: number }
+export function motionMix(motion: MotionAudio, out: MotionMixOut = { pitch: 0, engine: 0, dirt: 0, wind: 0 }): MotionMixOut {
   const speed = unit(Math.abs(motion.speed) / 55), load = throttleLoad(motion)
-  const engine = motion.kind === 'jet'
+  out.pitch = engineIdle.value + engineRange.value * (speed * .72 + load * .28)
+  out.engine = motion.kind === 'jet'
     ? engineVolume.value * (0.05 + load * 0.67 + speed * 0.28 * load)
     : engineVolume.value * (.22 + load * .5 + speed * .28)
-  return { pitch: engineIdle.value + engineRange.value * (speed * .72 + load * .28),
-    engine,
-    dirt: motion.airborne ? 0 : dirtVolume.value * Math.sqrt(speed),
-    wind: windVolume.value * unit(speed * speed + (motion.airborne ? .25 : 0) + unit((motion.altitude ?? 0) / 600) * .3) }
+  out.dirt = motion.airborne ? 0 : dirtVolume.value * Math.sqrt(speed)
+  out.wind = windVolume.value * unit(speed * speed + (motion.airborne ? .25 : 0) + unit((motion.altitude ?? 0) / 600) * .3)
+  return out
 }
 /** Blend a circular overlap so decoded loops and generated noise have no boundary jump. */
 export function seamlessBuffer(context: BaseAudioContext, input: AudioBuffer): AudioBuffer {
@@ -79,14 +80,22 @@ const SCRUB_GENERAL = { centre: 750, body: 0.5, grit: 0.4, rate: 17, level: 0.9 
  * Hz (never above 1.5 kHz), and the surface's body and grit. Silent until the lateral slip
  * passes the allowance for this speed, then eased in, so a slide never switches on.
  */
-export function slipVoice(m: Pick<MotionAudio, 'speed' | 'slide' | 'airborne' | 'surface'>) {
+export interface SlipVoiceOut { level: number; centre: number; body: number; grit: number; rate: number }
+export function slipVoice(
+  m: Pick<MotionAudio, 'speed' | 'slide' | 'airborne' | 'surface'>,
+  out: SlipVoiceOut = { level: 0, centre: 0, body: 0, grit: 0, rate: 0 },
+): SlipVoiceOut {
   const speed = Number.isFinite(m.speed) ? Math.abs(m.speed) : 0, slip = m.airborne ? 0 : Math.max(0, Number.isFinite(m.slide ?? 0) ? m.slide ?? 0 : 0)
   const allowance = SLIP_ALLOW + SLIP_ALLOW_PER_MS * speed
   const a = unit((slip - allowance) / (SLIP_SPAN + SLIP_SPAN_PER_MS * speed)), amount = a * a * (3 - 2 * a)
   const ground = SCRUB[m.surface ?? ''] ?? SCRUB_GENERAL
   // Brighter the harder and faster the tyres slide, within the band below the most sensitive part of hearing.
-  const centre = Math.min(1500, ground.centre * (0.55 + 0.45 * amount) * (0.85 + 0.3 * unit(slip / 30)))
-  return { level: amount * ground.level, centre, body: ground.body, grit: ground.grit, rate: ground.rate * (0.7 + 0.6 * unit(slip / 25)) }
+  out.level = amount * ground.level
+  out.centre = Math.min(1500, ground.centre * (0.55 + 0.45 * amount) * (0.85 + 0.3 * unit(slip / 30)))
+  out.body = ground.body
+  out.grit = ground.grit
+  out.rate = ground.rate * (0.7 + 0.6 * unit(slip / 25))
+  return out
 }
 /** Seconds for the heard slide to rise and to fall: brief kicks are smoothed away, a held slide comes through. */
 export const SLIDE_ATTACK = 0.15, SLIDE_RELEASE = 0.1
@@ -106,21 +115,36 @@ function whiteBuffer(context: BaseAudioContext): AudioBuffer {
   return buffer
 }
 
-export function voiceProfile(m: MotionAudio) {
+export interface VoiceProfileOut { pitch: number; tone: number; roar: number; cutoff: number; pulse: number; depth: number }
+export function voiceProfile(m: MotionAudio, out: VoiceProfileOut = { pitch: 0, tone: 0, roar: 0, cutoff: 0, pulse: 0, depth: 0 }): VoiceProfileOut {
   const speed = unit(Math.abs(m.speed) / 55), load = throttleLoad(m), flight = m.wings ? 1 : 0
   switch (m.kind) {
-    case 'jet': return {
-      pitch: 58 + load * 86 + speed * 25 * (0.2 + 0.8 * load),
-      tone: .5 - flight * .3,
-      roar: .05 + load * (.48 + flight * .8),
-      cutoff: 280 + load * (2370 + flight * 1200),
-      pulse: 24,
-      depth: .04,
-    }
-    case 'hovercraft': return { pitch: 62 + load * 44 + speed * 20, tone: .65, roar: .35 + load * .25 + .25 * (1 - unit((m.clearance ?? 2) / 8)), cutoff: 500 + speed * 850, pulse: 32 + load * 15, depth: .18 }
-    case 'tank': return { pitch: 27 + load * 18 + speed * 22, tone: 1.4, roar: .65, cutoff: 210 + load * 170, pulse: 12 + speed * 36, depth: .55 }
-    case 'buggy-classic': return { pitch: motionMix(m).pitch, tone: 1, roar: .45, cutoff: 300 + load * 450 + speed * 400, pulse: 16 + speed * 25, depth: .2 }
-    default: return { pitch: 95 + load * 110 + speed * 210, tone: .75, roar: .14 + speed * .15, cutoff: 600 + speed * 1700, pulse: 9, depth: .06 }
+    case 'jet':
+      out.pitch = 58 + load * 86 + speed * 25 * (0.2 + 0.8 * load)
+      out.tone = .5 - flight * .3
+      out.roar = .05 + load * (.48 + flight * .8)
+      out.cutoff = 280 + load * (2370 + flight * 1200)
+      out.pulse = 24
+      out.depth = .04
+      return out
+    case 'hovercraft':
+      out.pitch = 62 + load * 44 + speed * 20; out.tone = .65
+      out.roar = .35 + load * .25 + .25 * (1 - unit((m.clearance ?? 2) / 8))
+      out.cutoff = 500 + speed * 850; out.pulse = 32 + load * 15; out.depth = .18
+      return out
+    case 'tank':
+      out.pitch = 27 + load * 18 + speed * 22; out.tone = 1.4; out.roar = .65
+      out.cutoff = 210 + load * 170; out.pulse = 12 + speed * 36; out.depth = .55
+      return out
+    case 'buggy-classic':
+      out.pitch = engineIdle.value + engineRange.value * (speed * .72 + load * .28)
+      out.tone = 1; out.roar = .45; out.cutoff = 300 + load * 450 + speed * 400
+      out.pulse = 16 + speed * 25; out.depth = .2
+      return out
+    default:
+      out.pitch = 95 + load * 110 + speed * 210; out.tone = .75; out.roar = .14 + speed * .15
+      out.cutoff = 600 + speed * 1700; out.pulse = 9; out.depth = .06
+      return out
   }
 }
 /**
@@ -158,7 +182,12 @@ export class Engine {
   private slide = 0
   private slideAt = -1
   private readonly scrubInput: Pick<MotionAudio, 'speed' | 'slide' | 'airborne' | 'surface'> = { speed: 0, slide: 0, airborne: false, surface: undefined }
-  private readonly paramCache = new Map<AudioParam, { v: number; t: number }>()
+  private readonly mixScratch: MotionMixOut = { pitch: 0, engine: 0, dirt: 0, wind: 0 }
+  private readonly profileScratch: VoiceProfileOut = { pitch: 0, tone: 0, roar: 0, cutoff: 0, pulse: 0, depth: 0 }
+  private readonly slipScratch: SlipVoiceOut = { level: 0, centre: 0, body: 0, grit: 0, rate: 0 }
+  private readonly paramVal = new Float64Array(16).fill(NaN)
+  private readonly paramTime = new Float64Array(16).fill(NaN)
+  private lastScrubTarget = 0
   private disposed = false
   constructor(private readonly context: BaseAudioContext, output: AudioNode, readonly noise = noiseBuffer(context)) {
     const own = <T extends AudioNode>(node:T):T => { this.nodes.push(node); return node }
@@ -194,14 +223,11 @@ export class Engine {
     if(this.windSource || this.disposed)return
     const s=this.context.createBufferSource(),f=this.context.createBiquadFilter();s.buffer=seamlessBuffer(this.context,buffer);s.loop=true;f.type='lowpass';f.frequency.value=1600;s.connect(f).connect(this.wind);s.start();this.windSource=s;this.sources.push(s);this.nodes.push(s,f)
   }
-  private setTarget(param: AudioParam, value: number, now: number, time = 0.12): void {
-    const prev = this.paramCache.get(param)
-    if (prev) {
-      if (Math.abs(value - prev.v) <= 1e-4 && time === prev.t) return
-      prev.v = value; prev.t = time
-    } else {
-      this.paramCache.set(param, { v: value, t: time })
-    }
+  private setTarget(slot: number, param: AudioParam, value: number, now: number, time = 0.12): void {
+    const pv = this.paramVal[slot]
+    if (Math.abs(value - pv) <= 1e-4 && time === this.paramTime[slot]) return
+    this.paramVal[slot] = value
+    this.paramTime[slot] = time
     param.setTargetAtTime(value, now, time)
   }
   update(motion: MotionAudio, enabled = true): void {
@@ -212,27 +238,29 @@ export class Engine {
       holdGain(this.vehicleGain.gain, now)
       this.vehicleGain.gain.linearRampToValueAtTime(this.zorbed ? 0 : 1, now + .2)
     }
-    const m=motionMix(motion),p=voiceProfile(motion),now=this.context.currentTime,level=enabled?1:0
+    const m=motionMix(motion, this.mixScratch),p=voiceProfile(motion, this.profileScratch),now=this.context.currentTime,level=enabled?1:0
     const motor=motorLevel(motion)*level
     const oscs=this.oscillators
-    for(let i=0;i<oscs.length;i++)this.setTarget(oscs[i].frequency,p.pitch*(i?2.003:1),now,.18)
+    for(let i=0;i<oscs.length;i++)this.setTarget(i,oscs[i].frequency,p.pitch*(i?2.003:1),now,.18)
     const engagement = (motion.repulsorBurst ?? 0) * engineVolume.value
-    this.setTarget(this.filter.frequency,p.cutoff,now);this.setTarget(this.tone.gain,m.engine*p.tone*motor,now)
-    this.setTarget(this.roar.gain,(m.engine*p.roar + engagement)*motor,now,engagement > 0 ? .025 : .12)
+    this.setTarget(2,this.filter.frequency,p.cutoff,now);this.setTarget(3,this.tone.gain,m.engine*p.tone*motor,now)
+    this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor,now,engagement > 0 ? .025 : .12)
     const ground=m.dirt*(motion.kind==='tank'?1.35:1)*level
-    this.setTarget(this.dirt.gain,ground,now);this.setTarget(this.pulse.frequency,p.pulse,now);this.setTarget(this.pulseDepth.gain,ground*p.depth*motor,now)
-    this.setTarget(this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)/55)*400,now)
-    this.setTarget(this.wind.gain,m.wind*level,now,.3)
+    this.setTarget(5,this.dirt.gain,ground,now);this.setTarget(6,this.pulse.frequency,p.pulse,now);this.setTarget(7,this.pulseDepth.gain,ground*p.depth*motor,now)
+    this.setTarget(8,this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)/55)*400,now)
+    this.setTarget(9,this.wind.gain,m.wind*level,now,.3)
     const hum = repulsorHumGain(motion.repulsorLoad)
-    this.setTarget(this.field.gain,(motion.kind === 'jet' ? hum : motion.wings ? .025 : 0)*level,now,motion.kind === 'jet' ? .06 : .2)
+    this.setTarget(10,this.field.gain,(motion.kind === 'jet' ? hum : motion.wings ? .025 : 0)*level,now,motion.kind === 'jet' ? .06 : .2)
     // Tyre scrub, on its own slider. Soft onset and release (0.12 s and 0.25 s) so it never clicks or whistles on and off.
     this.slide=followSlide(this.slide,motion.airborne?0:motion.slide??0,this.slideAt<0?0:now-this.slideAt);this.slideAt=now
     const si=this.scrubInput
     si.speed=motion.speed;si.slide=this.slide;si.airborne=motion.airborne;si.surface=motion.surface
-    const scrub=slipVoice(si),scrubLevel=scrubGain(scrub.level)*level
-    this.setTarget(this.scrub.gain,scrubLevel,now,scrubLevel>this.scrub.gain.value?.12:.25)
-    this.setTarget(this.scrubBand.frequency,scrub.centre,now,.15);this.setTarget(this.scrubBody.gain,scrub.body*2,now,.2)
-    this.setTarget(this.gritDepth.gain,scrub.grit*.8,now,.2);this.setTarget(this.grit.frequency,scrub.rate,now,.2)
+    const scrub=slipVoice(si, this.slipScratch),scrubLevel=scrubGain(scrub.level)*level
+    const scrubRate = scrubLevel > this.lastScrubTarget ? .12 : .25
+    this.lastScrubTarget = scrubLevel
+    this.setTarget(11,this.scrub.gain,scrubLevel,now,scrubRate)
+    this.setTarget(12,this.scrubBand.frequency,scrub.centre,now,.15);this.setTarget(13,this.scrubBody.gain,scrub.body*2,now,.2)
+    this.setTarget(14,this.gritDepth.gain,scrub.grit*.8,now,.2);this.setTarget(15,this.grit.frequency,scrub.rate,now,.2)
   }
   /** Fade before stopping sources; all intermediate nodes are explicitly disconnected. */
   dispose(immediate = false): void {

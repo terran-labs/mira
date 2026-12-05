@@ -1,3 +1,4 @@
+import { headlightLevel } from '../world/headlightDaylight'
 /**
  * The Mira buggy (kinds 'buggy' and 'buggy-syn3h', the default), ported from the Syn3h Unity
  * client: `_Actors/Packages/Buggy/Components/Scripts/VhiclBuggy.cs` (cited "VB NNN"), with the
@@ -546,6 +547,7 @@ export class MiraBuggy extends Vehicle {
     this.comLocal.set(0, y, -0.2)
     this.body.setAdditionalMassProperties(MASS, this.comLocal, this.inertia, this.inertiaFrame, true)
     this.body.recomputeMassPropertiesFromColliders()
+    this.ub?.syncCom()
   }
 
   private lastBodyGrip = NaN
@@ -612,14 +614,14 @@ export class MiraBuggy extends Vehicle {
   protected applyForces(dt: number): void {
     const ub = this.ub
     const b = this.body
-    this.updateTyres(dt, b.isKinematic())
+    const kinematic = b.isKinematic()
+    this.updateTyres(dt, kinematic)
     ub.begin()
     const q = ub.q
     const pos = ub.pos
     this.up.copy(UP).applyQuaternion(q)
     this.down.copy(this.up).negate()
-    const kinematic = b.isKinematic()
-    const lv = kinematic ? this.carriedVelocity(pos, dt) : b.linvel()
+    const lv = kinematic ? this.carriedVelocity(pos, dt) : ub.linvel
     if (!kinematic) this.carriedValid = false
     this.feelBlow(lv, pos, dt, kinematic)
     const speedSq = lv.x * lv.x + lv.y * lv.y + lv.z * lv.z
@@ -694,8 +696,8 @@ export class MiraBuggy extends Vehicle {
     this.steer[2] = this.steer[3] = -Math.atan2(s, 1 - Math.abs(s))
     // Body velocity and turn rate in the body's frame (Unity: x right, z forward; yaw left
     // positive), for the steering assist and the aerodynamics below.
-    const vl = ub.inverseTransformDirectionUnity(kinematic ? this.v2.set(lv.x, lv.y, lv.z) : ub.velocity, this.vLocal)
-    const wv = b.angvel()
+    const vl = ub.inverseTransformDirectionUnity(lv, this.vLocal)
+    const wv = ub.angvel
     const yawRate = wv.x * this.up.x + wv.y * this.up.y + wv.z * this.up.z
     if (buggyNextGen.value) {
       // Opposite front and rear angles turn on a radius of about WHEELBASE / (tan f + tan r).
@@ -744,6 +746,7 @@ export class MiraBuggy extends Vehicle {
     // distant buggy flies with its wings out and corners with its wheels turned.
     if (kinematic) {
       let grounded = 0, rolling = 0
+      this.lastSteerQ = NaN
       for (let i = 0; i < 4; i++) {
         this.origin.copy(this.origins[i]).applyQuaternion(q).add(pos)
         const hit = this.raycast(this.origin, this.down, rayLength)
@@ -795,7 +798,7 @@ export class MiraBuggy extends Vehicle {
     // the beach. inLiquid is last step's value here.
     const hull = this.liquidState.hull
     if (this.lavaDepth > 0 || this.inLiquid || hull.mean > 0) {
-      const vf = ub.inverseTransformDirectionUnity(ub.velocity, this.v1).z
+      const vf = ub.inverseTransformDirectionUnity(ub.linvel, this.v1).z
       const drag = this.lavaDepth > 0 || (hull.mean > 0 && hull.liquid === 'lava') ? LAVA_MOTOR_DRAG * Math.max(0.5, lavaThickness.value) : WATER_MOTOR_DRAG
       this.motorSpeed = vf + (this.motorSpeed - vf) * Math.exp(-drag * dt)
     }
@@ -814,6 +817,7 @@ export class MiraBuggy extends Vehicle {
     const wasAirborne = this.wheelsGrounded === 0
     this.landingSlide = wasAirborne ? LANDING_SLIDE : Math.max(0, this.landingSlide - dt)
     let grounded = 0
+    this.lastSteerQ = NaN
     for (let i = 0; i < 4; i++) {
       const worldOrigin = this.worldOrigins[i].copy(this.origins[i]).applyQuaternion(q).add(pos)
       this.origin.copy(worldOrigin)
@@ -834,7 +838,7 @@ export class MiraBuggy extends Vehicle {
       this.totalSuspensionCompression += this.hitCompress[i]
       this.hitPoint.copy(this.down).multiplyScalar(hit.timeOfImpact).add(this.origin)
 
-      const pv = this.mountVelocity(i, q, b.velocityAtPoint(this.origin))
+      const pv = this.mountVelocity(i, q, ub.velocityAtPoint(this.origin, this.v3))
       const hitVel = this.hitVelocity[i]
       eff.grounded = true
       eff.point.copy(this.hitPoint)
@@ -991,10 +995,19 @@ export class MiraBuggy extends Vehicle {
    * velocity `pv` in that frame as Unity components (x lateral, z forward), into
    * hitVelocity[i]. Returns `pv`.
    */
+  private lastSteerQ = NaN
   private mountVelocity<V extends RAPIER.Vector>(i: number, q: THREE.Quaternion, pv: V): V {
-    this.qSteer.setFromAxisAngle(UP, this.steer[i])
-    this.qWheel.multiplyQuaternions(q, this.qSteer)
-    this.qWheelInv.copy(this.qWheel).invert()
+    const steer = this.steer[i]
+    if (steer === 0) {
+      this.qWheel.copy(q)
+      this.qWheelInv.copy(this.ub.qInv)
+      this.lastSteerQ = 0
+    } else if (i === 0 || steer !== this.lastSteerQ) {
+      this.qSteer.setFromAxisAngle(UP, steer)
+      this.qWheel.multiplyQuaternions(q, this.qSteer)
+      this.qWheelInv.copy(this.qWheel).invert()
+      this.lastSteerQ = steer
+    }
     const hv = this.v1.set(pv.x, pv.y, pv.z).applyQuaternion(this.qWheelInv)
     this.hitVelocity[i].set(hv.x, hv.y, -hv.z)
     return pv
@@ -1143,7 +1156,7 @@ export class MiraBuggy extends Vehicle {
    * In regen and hold the motor is a fixed reference the tyres pull the body toward.
    */
   private drivetrain(dt: number, y: number): void {
-    const vf = this.ub.inverseTransformDirectionUnity(this.ub.velocity, this.v1).z
+    const vf = this.ub.inverseTransformDirectionUnity(this.ub.linvel, this.v1).z
     this.drive = this.driveMode(y, vf)
     if (this.brakes) {
       this.motorSpeed = 0
@@ -1476,13 +1489,15 @@ export class MiraBuggy extends Vehicle {
         this.motorSparks[i] = smoothSparks(this.motorSparks[i], sparkLevel(motorLoad(l), motorSparkLoad.value), dt)
         this.skin.setDrive(i, this.motorEffort[i], drive.regen, this.motorSparks[i])
       }
-      const g = this.fbWheels[i]
-      g.position.copy(this.wheelPos)
-      g.rotation.y = this.steer[i]
-      this.fbSpinners[i].rotation.x = this.spin
+      if (this.fallback.visible) {
+        const g = this.fbWheels[i]
+        g.position.copy(this.wheelPos)
+        g.rotation.y = this.steer[i]
+        this.fbSpinners[i].rotation.x = this.spin
+      }
     }
     // An EV lights its brake lamps for regeneration as well as the brakes.
-    this.skin?.setLights?.(this.brakes || this.handbrake || this.drive === 'regen', !this.zorbed)
+    this.skin?.setLights?.(this.brakes || this.handbrake || this.drive === 'regen', !this.zorbed, headlightLevel(this.game.scene))
     // The skin rewrites every wing vertex, so only call it when something visible changed.
     const w = this.lastWings
     const ws = this.wingState, wx = this.inputSmoothed.x, wp = this.motorInputSmoothed

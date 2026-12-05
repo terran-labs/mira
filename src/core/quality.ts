@@ -28,7 +28,7 @@ export interface AdjacentRenderPreset {
   readonly shed?: boolean
   value(id: string): ParamValue | undefined
 }
-export const qualityLevel = defineParam<number>({ id: 'gfx.quality', label: 'Quality level: 0 Minimal to 5 Cinematic', group: 'Graphics', scope: 'client', default: 3, min: 0, max: 5, step: 1 })
+export const qualityLevel = defineParam<number>({ id: 'gfx.quality', label: 'Quality level: 0 Minimal to 5 Ultra', group: 'Graphics', scope: 'client', default: 3, min: 0, max: 5, step: 1 })
 /**
  * The three-step value older consumers read (0, 1 or 2). It follows gfx.quality and is kept
  * only until those consumers read the level budget instead. Do not bind new code to it.
@@ -72,8 +72,8 @@ export const LEVELS: readonly LevelBudget[] = [
   { name: 'Low', pixelRatio: 1, targetFps: 30, shadows: 0, shading: 0, particles: 960, bots: 4, drawDistance: 1400, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'base' },
   { name: 'Medium', pixelRatio: 1, targetFps: 60, shadows: 1, shading: 1, particles: 960, bots: 4, drawDistance: 1400, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
   { name: 'High', pixelRatio: 1.25, targetFps: 60, shadows: 1, shading: 2, particles: 1600, bots: 6, drawDistance: 2200, detail: 0.9, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'lite' },
-  { name: 'Ultra', pixelRatio: 1.5, targetFps: 60, shadows: 2, shading: 3, particles: 2400, bots: 8, drawDistance: 3000, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
-  { name: 'Cinematic', pixelRatio: 2, targetFps: 60, shadows: 3, shading: 3, particles: 4800, bots: MAX_WORLD_BOTS, drawDistance: 3000, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
+  { name: 'Cinematic', pixelRatio: 1.5, targetFps: 60, shadows: 2, shading: 3, particles: 2400, bots: 8, drawDistance: 3000, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
+  { name: 'Ultra', pixelRatio: 2, targetFps: 60, shadows: 3, shading: 3, particles: 4800, bots: MAX_WORLD_BOTS, drawDistance: 3000, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
 ]
 /** Older name for the level table. */
 export const QUALITY = LEVELS
@@ -146,8 +146,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'gfx.fogBanks': [0, 1, 2, 2, 2, 2],
   // Headlight cones in mist (src/vehicles/effects/cones.ts): off at Minimal.
   'light.headlightCones': [0, D, D, D, D, D],
-  // Other vehicles' headlights on the ground (src/vehicles/effects/pools.ts): only at Ultra and
-  // Cinematic. The owner, 2 December 2026: "default it to off for all vehicles at all but the
+  // Other vehicles' headlights on the ground (src/vehicles/effects/pools.ts): only at Cinematic and
+  // Ultra. The owner, 2 December 2026: "default it to off for all vehicles at all but the
   // highest rendering quality levels, but default it to on for the player's vehicle down to as
   // low quality levels as we can". The player's own real-time beam is light.headlights
   // (vehicles/effects/headlights.ts), on by default at every level; it is not in this table.
@@ -159,7 +159,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.heat': highOn,
   'post.temporal': [false, false, false, false, true, true],
   // On beta, Medium and High default to Zero-MRT TAAU at 0.75x with lighter volumetric clouds
-  // (0.35x / 16 steps) while Ultra and Cinematic stay at native 1.0x and full 0.5x / 24 steps.
+  // (0.35x / 16 steps) while Cinematic and Ultra stay at native 1.0x and full 0.5x / 24 steps.
   'post.taauScale': [D, D, D, D, 1, 1],
   'post.ao': off4,
   'post.contact': off4,
@@ -173,9 +173,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.motionBlur': highOn,
   'post.gi': [0, 0, 0, 0, 0, D],
   // Underwater murk focus (src/fx/post/PostChain.ts): a half-resolution pass while the camera is
-  // in water. Ultra and Cinematic only: High is over its GPU budget on the reference phone
+  // in water. Cinematic and Ultra only: High is over its GPU budget on the reference phone
   // (docs/PERFORMANCE-STANDARDS.md, section 1). Shipped default is 0; betaDefault is 1 (issue 204).
-  'post.underwaterFocus': off4,
+  'post.underwaterFocus': [0, 0, 0, D, D, D],
+  'post.underwaterFocusScale': [0.25, 0.25, 0.25, 0.25, 0.5, 0.5],
   // Ground cover. The numbers are Vegetation's COVER_LEVELS rows (src/world/terrain/groundcover.ts);
   // the shared amount, terrain.groundCover, is a world parameter and is not touched.
   'cover.density': [0, 0.3, 0.5, 0.8, 1, 1],
@@ -212,7 +213,7 @@ export interface Capability { /** First-visit level. */ start: QualityLevel; /**
  * What the graphics stack can do, never what kind of device it is: no user agent or touch
  * test. A software adapter or the WebGL 2 path starts at Medium or below and automatic
  * climbs stop at Medium; players may choose higher levels manually. Startup revalidation
- * may lower a saved choice again. Everything else may reach Cinematic; the first visit
+ * may lower a saved choice again. Everything else may reach Ultra; the first visit
  * starts at High, or Medium on a small texture limit or two gigabytes of memory, and the
  * governor moves from there on measured frames.
  */
@@ -243,7 +244,7 @@ export function finishLoad(storage: StorageLike | null) { storageWrite(storage, 
 export interface SavedQuality { level: QualityLevel; auto: boolean; pinned: boolean; overrides: Record<string, ParamValue> }
 /**
  * The level this device settled on, with the player's fine-tuning. Falls back to the settings
- * of the three earlier tiers (0, 1, 2 become Minimal, Medium, Ultra), and to nothing when
+ * of the three earlier tiers (0, 1, 2 become Minimal, Medium, Cinematic), and to nothing when
  * storage is empty, unreadable or corrupt.
  */
 export function loadSavedQuality(stores: ReadonlyArray<StorageLike | null>): SavedQuality | null {
@@ -1124,6 +1125,32 @@ export class QualityController implements QualitySource {
           this.store = store; this.transient = transient
         }
       },
+    }
+  }
+  /** Render a paused photo with an isolated governor and the full Ultra preset. */
+  async withUltraCapture<T>(capture: () => Promise<T>): Promise<T> {
+    const values = params.snapshot('all')
+    const pending = this.pendingPixelRatio
+    const session = this.session
+    const sweep = this.beginDiagnosticSweep()
+    try {
+      this.session = null
+      this.overrides = {}
+      this.governor.setManualLevel(5)
+      this.reapply = true
+      this.apply('start')
+      this.settleCoveredPostBudget()
+      return await capture()
+    } finally {
+      try {
+        sweep.restore()
+        for (const id of PRESET_IDS) {
+          if (values[id] !== undefined && params.get(id)?.value !== values[id]) this.write(id, values[id])
+        }
+      } finally {
+        this.pendingPixelRatio = pending
+        this.session = session
+      }
     }
   }
   /** The shell can cover cold choices. Standalone viewers and startup apply immediately. */

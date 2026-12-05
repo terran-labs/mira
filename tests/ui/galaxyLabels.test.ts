@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { captionBlocked, captionBox, captionClearance, captionHidden, captionLayout, captionOptions, captionRows, covered, type CaptionOption, type LabelPlace } from '../../src/ui/galaxy/labels'
+import { captionBlocked, captionBox, captionClearance, captionHidden, captionNeedsSnap, captionLayout, captionOptions, captionRows, covered, type CaptionOption, type LabelPlace } from '../../src/ui/galaxy/labels'
 
 const place = (id: string, x: number, y: number, radius: number, depth: number): LabelPlace => ({ id, x, y, radius, visible: true, depth })
 
@@ -253,5 +253,18 @@ describe('caption placement', () => {
     // Desert itself can still take its own reserved box when its preferred option is unavailable
     const ownOnly = [{ id: 'desert', priority: 1, options: [opt(200, 100)] }]
     expect(captionLayout(ownOnly, reserved).get('desert')?.box.left).toBe(200)
+  })
+})
+
+describe('caption reanchoring', () => {
+  const anchor = { x: 200, y: 300 }
+  it('reanchors a returning caption even when its stale position is nearby', () => {
+    expect(captionNeedsSnap(true, anchor, anchor, 390)).toBe(true)
+  })
+  it('reanchors a visible caption across a large camera jump', () => {
+    expect(captionNeedsSnap(false, { x: 500, y: 300 }, anchor, 900)).toBe(true)
+  })
+  it('tracks small orbital steps continuously', () => {
+    expect(captionNeedsSnap(false, { x: 198, y: 303 }, anchor, 390)).toBe(false)
   })
 })

@@ -2,7 +2,7 @@
 /**
  * Capture the release showcase at the top of what the game can draw: stills at 3840 x 2160
  * and short clips at a steady 60 frames per second, from a frozen release build, at the
- * Cinematic quality level. See docs/RELEASE-SHOWCASE.md.
+ * Ultra quality level. See docs/RELEASE-SHOWCASE.md.
  *
  *   /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/showcase.mjs --version v26.11.1607 --publish
  *
@@ -851,7 +851,7 @@ async function openShot(browser, shot) {
   page.on('console', (m) => { const t = m.text(); if (/GPUValidationError|pipeline creation failed|device (was )?lost/i.test(t)) errors.gpu.push(t.slice(0, 300)) })
   await page.goto(sceneUrl(base, shot, runTag), { waitUntil: 'load' })
   await page.waitForFunction(() => window.mira?.game?.tick > 30, null, { timeout: 180000 })
-  // Cinematic, fixed: automatic relief off, the clock of the sky stopped, no idle autopilot.
+  // Ultra, fixed: automatic relief off, the clock of the sky stopped, no idle autopilot.
   await page.evaluate((shot) => {
     const s = window.mira
     const set = (id, v) => { if (s.params.get(id)) s.params.set(id, v) }

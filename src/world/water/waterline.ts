@@ -22,7 +22,7 @@ import {
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { liquidDaylightNode } from './daylight'
-import { REFERENCE_HEIGHT, heightAtLens, lensNearSea, lensNearSeaNow, lensSurfacePx, meniscusOpacityNode, meniscusProfile, meniscusWidthNode, waterlineProbe } from './drawnSurface'
+import { REFERENCE_HEIGHT, heightAtLens, lensCoverNow, lensNearSea, lensNearSeaNow, lensSurfacePx, meniscusOpacityNode, meniscusProfile, meniscusWidthNode, waterlineProbe, waterlineProbeNow } from './drawnSurface'
 
 /** How far in front of the lens the sheet sits, in near-plane distances. */
 const SHEET = 1.5
@@ -148,11 +148,10 @@ export function waterlinePlane(
   height: number, forward: { x: number; y: number; z: number }, right: readonly number[], up: readonly number[],
   d: number, halfW: number, halfH: number, slopeX: number, slopeZ: number, out: T.Vector3,
 ): T.Vector3 {
-  const rise = (x: number, y: number, z: number) => y - slopeX * x - slopeZ * z
   return out.set(
-    height + d * rise(forward.x, forward.y, forward.z),
-    halfW * rise(right[0], right[1], right[2]),
-    halfH * rise(up[0], up[1], up[2]),
+    height + d * (forward.y - slopeX * forward.x - slopeZ * forward.z),
+    halfW * (right[1] - slopeX * right[0] - slopeZ * right[2]),
+    halfH * (up[1] - slopeX * up[0] - slopeZ * up[2]),
   )
 }
 
@@ -301,8 +300,19 @@ export class Waterline {
     this.surfaced = Math.min(99, this.surfaced + Math.max(0, Math.min(0.1, dt)))
     const dropsActive = this.surfaced < dripSeconds && waterLensDrops.value > 0
     const nearSea = lensNearSeaNow()
+    const probe = waterlineProbeNow()
+    // When per-pixel sea/plane mode is active but the near plane sits completely above or below the
+    // conservative surface band (and neither lens drops nor debug probes are on), every fragment
+    // outputs alpha 0; hide the full-screen quad to skip the transparent overdraw pass.
+    if (nearSea && !dropsActive && !probe) {
+      const cover = lensCoverNow(camera)
+      if (cover === 'above' || cover === 'under') {
+        this.mesh.visible = false
+        return
+      }
+    }
     // Fast skip on dry-land frames far from any liquid surface when no lens droplets remain.
-    if (!dropsActive && !nearSea && (crossing <= 0.01 || !Number.isFinite(surface) || Math.abs(height) > Math.max(5, camera.near * 6))) {
+    if (!dropsActive && !nearSea && !probe && (crossing <= 0.01 || !Number.isFinite(surface) || Math.abs(height) > Math.max(5, camera.near * 6))) {
       this.mesh.visible = false
       return
     }

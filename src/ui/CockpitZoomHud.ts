@@ -1,3 +1,4 @@
+import { formatDecimal } from './formatNumber'
 import { params } from '../../shared/params'
 import { camRideFov, opticalFov, opticalZoom } from '../core/ChaseCamera'
 import './cockpit-zoom.css'
@@ -62,7 +63,7 @@ export class CockpitZoomHud {
     if (offset === this.offset) return
     this.offset = offset
     this.tape.style.transform = `translate3d(${offset}px,0,0)`
-    const label = `${zoom.toFixed(1)}×`
+    const label = `${formatDecimal(zoom, 1)}×`
     if (this.readout.textContent !== label) this.readout.textContent = label
     const stop = Math.round(octave)
     const active = Math.abs(octave - stop) < 0.035 ? this.stops[stop + 1] : undefined

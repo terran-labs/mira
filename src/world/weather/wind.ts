@@ -215,17 +215,19 @@ const scratch = { x: 0, y: 0, z: 0 }
 // Frame from the live world
 // ---------------------------------------------------------------------------------------
 
-const summitCache = new WeakMap<object, { key: string; top: number }>()
+const summitCache = new WeakMap<object, { version: number; seed: number; top: number }>()
 const DEFAULT_TOP = 300
 
 /** The rim height of a terrain's summit, cached per terrain generation. */
 function summitTop(terrain: Partial<Terrain> | null | undefined): number {
   if (!terrain?.summit) return DEFAULT_TOP
-  const key = `${(terrain as { version?: number }).version ?? 0}:${worldSeed.value}`
+  const version = (terrain as { version?: number }).version ?? 0
+  const seed = worldSeed.value
   const hit = summitCache.get(terrain)
-  if (hit && hit.key === key) return hit.top
+  if (hit && hit.version === version && hit.seed === seed) return hit.top
   const top = terrain.summit()?.rimHeight ?? DEFAULT_TOP
-  summitCache.set(terrain, { key, top })
+  if (hit) { hit.version = version; hit.seed = seed; hit.top = top }
+  else summitCache.set(terrain, { version, seed, top })
   return top
 }
 

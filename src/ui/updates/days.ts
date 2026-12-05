@@ -1,3 +1,4 @@
+import { formatInt } from '../formatNumber'
 /**
  * The Updates view's model: the release feed (/releases.json, tools/release-feed.mjs) grouped
  * into one entry per day, the way Freed's changelog groups a day's builds under one card.
@@ -220,7 +221,7 @@ export function planUpdates(releases: readonly Release[], running: string | null
       key: group.day.key,
       label: `${group.day.day} ${MONTHS[group.day.month - 1]}${group.day.year === newestYear ? '' : ` ${group.day.year}`}`,
       summary: daySummary(list),
-      count: `${n} ${n === 1 ? 'release' : 'releases'}`,
+      count: `${formatInt(n)} ${n === 1 ? 'release' : 'releases'}`,
       playing: releaseEntries.some(r => r.playing),
       isNew: releaseEntries.some(r => r.isNew),
       expanded: index === 0,

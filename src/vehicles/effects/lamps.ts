@@ -75,9 +75,14 @@ export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank'
  */
 export const JET_POD_POSE: LampPose = { x: .345, y: -.03, z: -2.75, restHeight: 1.26, landing: 9, spread: SPREAD, reach: 60 }
 
+const cachedBuggyPose = { ...LAMP_POSES.buggy }
+
 /** The pose for a vehicle kind (the buggy's landing from the registry; the jet's pods with the headlamp preview on). */
 export function lampPoseFor(kind: string): LampPose {
-  if (kind.startsWith('buggy')) return { ...LAMP_POSES.buggy, landing: Number(buggyBeamLanding.value) }
+  if (kind.startsWith('buggy')) {
+    cachedBuggyPose.landing = Number(buggyBeamLanding.value)
+    return cachedBuggyPose
+  }
   if (kind === 'jet' && Number(headlampOptics.value) > 0) return JET_POD_POSE
   return kind === 'hovercraft' || kind === 'jet' || kind === 'tank' ? LAMP_POSES[kind] : LAMP_POSES.buggy
 }

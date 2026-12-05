@@ -244,18 +244,24 @@ export class Lasers implements System {
       name, color: new THREE.Color(...rgb), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
     })
     // Facing the camera at the middle, edge on at the rim: a soft disc in every direction.
-    m.opacityNode = normalView.dot(positionViewDirection).max(0).pow(float(3.5)).mul(0.75)
+    const d = normalView.dot(positionViewDirection).max(0)
+    m.opacityNode = d.mul(d).mul(d).mul(d.sqrt()).mul(0.75)
     return m
   }
+
+  private readonly aimQ = new THREE.Quaternion()
+  private readonly aimFwd = new THREE.Vector3()
+  private readonly aimUp = new THREE.Vector3()
+  private readonly aimO = new THREE.Vector3()
 
   /** Muzzle, direction and inherited speed for a shot from a vehicle body, as in VehicleMe.js 64. */
   aim(body: RAPIER.RigidBody, now: number): ShotInfo {
     const r = body.rotation()
-    const q = new THREE.Quaternion(r.x, r.y, r.z, r.w)
-    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q)
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
+    const q = this.aimQ.set(r.x, r.y, r.z, r.w)
+    const fwd = this.aimFwd.set(0, 0, -1).applyQuaternion(q)
+    const up = this.aimUp.set(0, 1, 0).applyQuaternion(q)
     // From the middle of the cockpit (weapons/cockpit.ts), not the nose.
-    const o = muzzleWorld(body, new THREE.Vector3())
+    const o = muzzleWorld(body, this.aimO)
     const v = body.linvel()
     // Rocket.js 15-18: the launcher's forward speed adds to the laser's.
     const boost = Math.max(0, v.x * fwd.x + v.y * fwd.y + v.z * fwd.z)
@@ -349,24 +355,31 @@ export class Lasers implements System {
   /** Hidden meshes to draw under the world entry's cover: the fireworks' (Fireworks.precompileMeshes). */
   *precompileMeshes(): Iterable<THREE.Mesh> { yield* this.fireworks.precompileMeshes() }
 
+  private lastDim = Number.NaN
+
   update(dt: number, alpha: number): void {
     this.pulses.update(dt)
     this.fx.update(dt)
     this.fireworks.update(dt)
     // A shot another client spoke for, whose word never came: burst where it ended, no push.
-    for (const [key, w] of this.waiting) if (this.game.time > w.until) { this.waiting.delete(key); this.burst(w.shooter, w.shot, w.at, w.normal, 'end', false) }
+    if (this.waiting.size) {
+      for (const [key, w] of this.waiting) if (this.game.time > w.until) { this.waiting.delete(key); this.burst(w.shooter, w.shot, w.at, w.normal, 'end', false) }
+    }
     // The sky raises the exposure at night, which would bleach these unlit HDR colours toward
     // white. Scale each from its own constant every frame; never from the current colour,
     // which would compound.
     const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
-    this.coreMat.color.setRGB(CORE_RGB[0] * dim, CORE_RGB[1] * dim, CORE_RGB[2] * dim)
-    this.haloMat.color.setRGB(HALO_RGB[0] * dim, HALO_RGB[1] * dim, HALO_RGB[2] * dim)
-    this.tintMat.color.setRGB(TINT_RGB[0] * dim, TINT_RGB[1] * dim, TINT_RGB[2] * dim)
-    this.redCoreMat.color.setRGB(RED_CORE_RGB[0] * dim, RED_CORE_RGB[1] * dim, RED_CORE_RGB[2] * dim)
-    this.redHaloMat.color.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
-    this.redTintMat.color.setRGB(RED_TINT_RGB[0] * dim, RED_TINT_RGB[1] * dim, RED_TINT_RGB[2] * dim)
-    this.glowMat.color.setRGB(HALO_RGB[0] * dim, HALO_RGB[1] * dim, HALO_RGB[2] * dim)
-    this.redGlowMat.color.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
+    if (dim !== this.lastDim) {
+      this.lastDim = dim
+      this.coreMat.color.setRGB(CORE_RGB[0] * dim, CORE_RGB[1] * dim, CORE_RGB[2] * dim)
+      this.haloMat.color.setRGB(HALO_RGB[0] * dim, HALO_RGB[1] * dim, HALO_RGB[2] * dim)
+      this.tintMat.color.setRGB(TINT_RGB[0] * dim, TINT_RGB[1] * dim, TINT_RGB[2] * dim)
+      this.redCoreMat.color.setRGB(RED_CORE_RGB[0] * dim, RED_CORE_RGB[1] * dim, RED_CORE_RGB[2] * dim)
+      this.redHaloMat.color.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
+      this.redTintMat.color.setRGB(RED_TINT_RGB[0] * dim, RED_TINT_RGB[1] * dim, RED_TINT_RGB[2] * dim)
+      this.glowMat.color.setRGB(HALO_RGB[0] * dim, HALO_RGB[1] * dim, HALO_RGB[2] * dim)
+      this.redGlowMat.color.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
+    }
     for (const p of this.shots) this.place(p, dt, alpha)
     for (let i = this.glows.length - 1; i >= 0; i--) {
       const g = this.glows[i]

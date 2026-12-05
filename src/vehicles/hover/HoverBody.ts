@@ -196,10 +196,10 @@ export class HoverBody {
     this.glow.emissiveIntensity = value * 2
     for (const mesh of this.glowMeshes) mesh.userData.glow = value
   }
-  setLights(on: boolean, braking: boolean): void {
+  setLights(on: boolean, braking: boolean, night = 1): void {
     // mergeStatic keeps references to emissive colours, so update colours, not copied scalars.
-    this.head.emissive.set(0xe8f4ff).multiplyScalar(on ? 3 : 0)
-    this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 1.5 : on ? .6 : .08)
+    this.head.emissive.set(0xe8f4ff).multiplyScalar(on ? 3 * night : 0)
+    this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 1.5 : (on ? .6 : .08) * night)
   }
   triangles(): number {
     let n = 0

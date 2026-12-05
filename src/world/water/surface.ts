@@ -164,21 +164,28 @@ function waterPath(depth: THREE.Node<'float'>, grazing: THREE.Node<'float'> = be
  * mirrors the sky more the shallower the view, so the far sea is a mirror and the water at
  * your wheels is a window. The same graph on both backends and every quality tier.
  */
-export function waterOpacityNode(depth: THREE.Node<'float'>, foam: THREE.Node<'float'>, clarityScale = 1, behindIsAbove: THREE.Node<'float'> = float(0)) {
+export function waterOpacityNode(
+  depth: THREE.Node<'float'>,
+  foam: THREE.Node<'float'>,
+  clarityScale = 1,
+  behindIsAbove: THREE.Node<'float'> = float(0),
+  precomputed?: { grazing?: THREE.Node<'float'>; path?: THREE.Node<'float'>; viewY?: THREE.Node<'float'> },
+) {
   const clarity = uniform(waterClarity.value * clarityScale).setGroup(renderGroup).onRenderUpdate(() => waterClarity.value * clarityScale)
-  const view = normalize(cameraPosition.sub(positionWorld))
+  const viewY = precomputed?.viewY ?? normalize(cameraPosition.sub(positionWorld)).y
   // Fresnel from the true grazing angle: on a small planet the near surface is tilted toward the
   // camera, so it mirrors less than the flat angle says.
-  const grazing = bentGrazing(positionWorld, cameraPosition)
-  const kept = waterPath(depth, grazing).mul(-2.3).div(clarity).exp()
+  const grazing = precomputed?.grazing ?? bentGrazing(positionWorld, cameraPosition)
+  const path = precomputed?.path ?? waterPath(depth, grazing)
+  const kept = path.mul(-2.3).div(clarity).exp()
   const f1 = float(1).sub(abs(grazing).min(1))
   const f2 = f1.mul(f1)
   const mirror = f2.mul(f2).mul(f1).mul(0.98).add(0.02)
   // Whole where the straight sight line leaves the water without meeting the bed (sightLineMeetsBed).
   const above = max(max(float(1).sub(float(1).sub(mirror).mul(kept)), foam.mul(0.9)), behindIsAbove)
   // From underwater, a clear Snell window and nearly opaque reflection outside its cone.
-  const window = smoothstep(SNELL_COS - .14, SNELL_COS + .06, view.y.negate())
-  return view.y.greaterThanEqual(0).select(above, mix(float(.98), float(.12), window))
+  const window = smoothstep(SNELL_COS - .14, SNELL_COS + .06, viewY.negate())
+  return viewY.greaterThanEqual(0).select(above, mix(float(.98), float(.12), window))
 }
 
 /** Metres below the bed over which a sight line counts as reaching it (sightLineMeetsBed). */
@@ -199,8 +206,8 @@ const SIGHT_LINE_MARGIN = 1.5
  * fetches per pixel; no extra pass. Always 1 on a flat world, where the line never comes back out.
  * tools/sea-see-through-scan.ts casts the same test over real terrain.
  */
-function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'float'>, baseOpacity: THREE.Node<'float'>, bedAt: (xz: THREE.Node<'vec2'>) => THREE.Node<'float'>) {
-  return Fn(([sy, dep, baseOp]: [any, any, any]) => {
+function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'float'>, baseOpacity: THREE.Node<'float'>, grazing: THREE.Node<'float'>, bedAt: (xz: THREE.Node<'vec2'>) => THREE.Node<'float'>) {
+  return Fn(([sy, dep, baseOp, grz]: [any, any, any, any]) => {
     const out = float(1).toVar()
     const invR = curveInverseRadius
     // Skip 8 bedMap fetches + 8 atan2/sqrt on opaque deep/grazing ocean pixels (~85% of sea)
@@ -208,7 +215,7 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
     If(invR.greaterThan(0).and(baseOp.lessThan(0.998)).and(faceDirection.greaterThan(0)), () => {
       const clarity = uniform(waterClarity.value).setGroup(renderGroup).onRenderUpdate(() => waterClarity.value)
       const R = float(1).div(invR.max(1e-9))
-      const sinA = bentGrazing(positionWorld, cameraPosition).max(1e-3)
+      const sinA = grz.max(1e-3)
       const chord = sinA.mul(2).mul(R)
       const reachLimit = chord.mul(0.95).min(clarity.mul(3))
       const flat = vec2(positionWorld.x, positionWorld.z).sub(vec2(cameraPosition.x, cameraPosition.z))
@@ -233,7 +240,7 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
       out.assign(best)
     })
     return out
-  })(surfaceY, depth, baseOpacity)
+  })(surfaceY, depth, baseOpacity, grazing)
 }
 
 /** Share of the scene's aerial haze the water takes at the camera, and the distances it eases over. */
@@ -332,28 +339,60 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const whole = uniform(0).setGroup(renderGroup).onRenderUpdate(({ renderer }) => (refractionOn(renderer as never) ? 1 : 0))
   const thin: THREE.Node<'float'> = confluence ? max(confluence.y, whole) : float(1)
 
+  const shoreFade = uniform(waterShoreFade.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFade.value)
+  const shoreOffset = uniform(waterShoreFoamOffset.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoamOffset.value)
+  const shoreWidth = uniform(waterShoreFoamWidth.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoamWidth.value)
+  const shoreFoam = uniform(waterShoreFoam.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoam.value)
+
   // Water depth at rest, per pixel, from the height field itself.
   const surfaceY = mode === 'sea' ? level : positionGeometry.y
+  const bedAt = (xz: THREE.Node<'vec2'>) => bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).r.add(bedFrame.z)
   // Filtered by hand: the four texels round the pixel, each read at its centre, blended in full
   // precision along the same anti-diagonal triangle split the terrain mesh and collider use so
   // shallow shorelines never slice along bilinear-vs-triangle seams.
   const bedTexels = float(0.5).div(bedFrame.y.max(1e-7))
-  const sampleBedTriangle = (xz: THREE.Node<'vec2'>) => {
-    const bedCell = xz.mul(bedFrame.x).add(0.5).mul(bedTexels)
+  // Vertex-only height uses 3 texel fetches (the active triangle's vertices) and skips slope ALU.
+  const sampleBedHeight = (xz: THREE.Node<'vec2'>) => Fn(([pos]: [any]) => {
+    const bedCell = pos.mul(bedFrame.x).add(0.5).mul(bedTexels)
     const bedBase = bedCell.floor(), bedFrac = bedCell.sub(bedBase)
-    const tex = (dx: number, dz: number) => bedMap.sample(bedBase.add(vec2(dx + 0.5, dz + 0.5)).div(bedTexels)).level(float(0)).r
-    const c00 = tex(0, 0), c10 = tex(1, 0), c01 = tex(0, 1), c11 = tex(1, 1)
-    const tri1 = c00.add(bedFrac.x.mul(c10.sub(c00))).add(bedFrac.y.mul(c01.sub(c00)))
-    const tri2 = c11.add(float(1).sub(bedFrac.x).mul(c01.sub(c11))).add(float(1).sub(bedFrac.y).mul(c10.sub(c11)))
-    const height = select(bedFrac.x.add(bedFrac.y).lessThanEqual(1), tri1, tri2).add(bedFrame.z)
-    const slope = vec2(mix(c10.sub(c00), c11.sub(c01), bedFrac.y), mix(c01.sub(c00), c11.sub(c10), bedFrac.x)).length().mul(bedTexels.mul(bedFrame.x))
-    return { height, slope }
-  }
-  const bed = sampleBedTriangle(vec2(p.x, p.z))
-  const bedHeight = bed.height
+    const invTexels = bedFrame.y.mul(2)
+    const tex = (dx: number, dz: number) => bedMap.sample(bedBase.add(vec2(dx + 0.5, dz + 0.5)).mul(invTexels)).level(float(0)).r
+    const c10 = tex(1, 0), c01 = tex(0, 1)
+    const h = float(0).toVar()
+    If(bedFrac.x.add(bedFrac.y).lessThanEqual(1), () => {
+      const c00 = tex(0, 0)
+      h.assign(c00.add(bedFrac.x.mul(c10.sub(c00))).add(bedFrac.y.mul(c01.sub(c00))))
+    }).Else(() => {
+      const c11 = tex(1, 1)
+      h.assign(c11.add(float(1).sub(bedFrac.x).mul(c01.sub(c11))).add(float(1).sub(bedFrac.y).mul(c10.sub(c11))))
+    })
+    return h.add(bedFrame.z)
+  })(xz)
+  // Fragment bed sample: 1 hardware-bilinear fetch on deep open water (depth > shallowGuard),
+  // reserving the exact 4-texel anti-diagonal triangle-split + slope for shorelines and shoals.
+  const shallowGuard = shoalDepth.max(shoreOffset.add(shoreWidth.mul(1.5)).add(6)).add(6)
+  const bed = Fn(() => {
+    const xz = vec2(p.x, p.z)
+    const coarse = bedAt(xz)
+    const outH = coarse.toVar()
+    const outS = float(1).toVar()
+    If(surfaceY.sub(coarse).lessThan(shallowGuard), () => {
+      const bedCell = xz.mul(bedFrame.x).add(0.5).mul(bedTexels)
+      const bedBase = bedCell.floor(), bedFrac = bedCell.sub(bedBase)
+      const invTexels = bedFrame.y.mul(2)
+      const tex = (dx: number, dz: number) => bedMap.sample(bedBase.add(vec2(dx + 0.5, dz + 0.5)).mul(invTexels)).level(float(0)).r
+      const c00 = tex(0, 0), c10 = tex(1, 0), c01 = tex(0, 1), c11 = tex(1, 1)
+      const tri1 = c00.add(bedFrac.x.mul(c10.sub(c00))).add(bedFrac.y.mul(c01.sub(c00)))
+      const tri2 = c11.add(float(1).sub(bedFrac.x).mul(c01.sub(c11))).add(float(1).sub(bedFrac.y).mul(c10.sub(c11)))
+      outH.assign(select(bedFrac.x.add(bedFrac.y).lessThanEqual(1), tri1, tri2).add(bedFrame.z))
+      outS.assign(vec2(mix(c10.sub(c00), c11.sub(c01), bedFrac.y), mix(c01.sub(c00), c11.sub(c10), bedFrac.x)).length().mul(bedTexels.mul(bedFrame.x)))
+    })
+    return vec2(outH, outS)
+  })()
+  const bedHeight = bed.x
   const depth = surfaceY.sub(bedHeight)
   /** Rise of the bed per metre across the ground here (texels per metre times rise per texel). */
-  const bedSlope = bed.slope
+  const bedSlope = bed.y
   /** Metres from here to the water's edge, the bank taken as a plane at this slope. */
   const toShore = max(depth, 0).div(bedSlope.max(0.01))
   const shoalHere = shoalNode(depth)
@@ -365,8 +404,19 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const innerCos = () => Math.cos((waterUnderTirAngle.value - waterUnderWindowSoftness.value) * Math.PI / 180)
   const underWindowCos = uniform(innerCos()).setGroup(renderGroup).onRenderUpdate(innerCos)
   const underWindowOpacity = uniform(waterUnderWindowOpacity.value).setGroup(renderGroup).onRenderUpdate(() => waterUnderWindowOpacity.value)
-  const sunDir = uniform(new THREE.Vector3(0.4, 0.5, 0.7)).setGroup(renderGroup)
+  const sunDir = uniform(new THREE.Vector3(0.4, 0.5, 0.7).normalize()).setGroup(renderGroup)
   const sunLightCol = uniform(new THREE.Color(1, 1, 1)).setGroup(renderGroup)
+  const computeSunPathParams = (dirY: number, col: THREE.Color, out: THREE.Vector4) => {
+    const lt = Math.max(0, Math.min(1, (0.55 - dirY) / (0.55 - 0.06)))
+    const ls = lt * lt * (3 - 2 * lt)
+    const lowSunBoost = 1.0 + (2.4 - 1.0) * ls
+    const alongExp = 28 + (9 - 28) * ls
+    const at = Math.max(0, Math.min(1, dirY / 0.04))
+    const sunAbove = at * at * (3 - 2 * at)
+    const sunMax = Math.max(col.r, col.g, col.b, 1e-4)
+    return out.set(lowSunBoost * sunAbove * 0.65, alongExp, sunMax, 1 / sunMax)
+  }
+  const sunPathParams = uniform(computeSunPathParams(sunDir.value.y, sunLightCol.value, new THREE.Vector4())).setGroup(renderGroup)
   const sunPathStrength = uniform(waterSunPath.value).setGroup(renderGroup).onRenderUpdate(() => waterSunPath.value)
   // Vertex: swell, on the clipmap (clipmap.ts). Every component the shared field holds,
   // evaluated at the morphed world xz; components too short for the level's cells fade out
@@ -374,7 +424,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   if (mode === 'sea') {
     const grid = clipmapNodes()
     const w = grid.world
-    const bedHere = sampleBedTriangle(w).height
+    const bedHere = sampleBedHeight(w)
     const h = Fn(() => {
       const sum = float(0).toVar()
       for (let i = 0; i < WAVE_COUNT; i++) {
@@ -398,7 +448,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     // spacing (userData.spacing, metres) decides which components it can carry.
     const spacing = uniform(3).onObjectUpdate(({ object }) => (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3)
     const w = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz
-    const bedHere = sampleBedTriangle(w).height
+    const bedHere = sampleBedHeight(w)
     const h = Fn(() => {
       const sum = float(0).toVar()
       for (let i = 0; i < WAVE_COUNT; i++) {
@@ -531,10 +581,6 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     sz = sz.mul(shoalHere)
   }
 
-  const shoreFade = uniform(waterShoreFade.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFade.value)
-  const shoreOffset = uniform(waterShoreFoamOffset.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoamOffset.value)
-  const shoreWidth = uniform(waterShoreFoamWidth.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoamWidth.value)
-  const shoreFoam = uniform(waterShoreFoam.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFoam.value)
   const nearShoreBand = toShore.lessThan(shoreOffset.add(shoreWidth.mul(1.5)).add(0.5))
 
   // Detail: small wind ripples near the camera, and on a river they run downstream.
@@ -672,7 +718,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // bed showing through, from the opacity), eases to a band between the planet's two colours, and
   // drops to the deep colour past the shelf. Both colours are the planet's own, so a murky world
   // stays murky. A river keeps its short ramp.
-  const path = waterPath(depth)
+  const grazingHere = bentGrazing(p, cameraPosition)
+  const path = waterPath(depth, grazingHere)
   const lagoon = smoothstep(1.5, 9, path).mul(LAGOON_BAND).add(smoothstep(9, 30, path).mul(1 - LAGOON_BAND))
   const grade = mode === 'river' ? mix(smoothstep(0.3, 9, path), lagoon, settle) : lagoon
   const body = mix(shallowColour, deepColour, grade)
@@ -818,10 +865,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
   // A running river is clearer than standing water: twice the clarity, so its bed shows.
   // (Its clarity eases back to standing water's as it settles into some.)
-  const bedAt = (xz: THREE.Node<'vec2'>) => bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).r.add(bedFrame.z)
-  const clearness = mode === 'river' ? mix(waterOpacityNode(depth, float(0), 2), waterOpacityNode(depth, float(0), 1), settle) : waterOpacityNode(depth, float(0), 1)
+  const viewY = cameraPosition.y.sub(p.y).div(dist.max(1e-4))
+  const opacityShared = { grazing: grazingHere, path, viewY }
+  const clearness = mode === 'river' ? mix(waterOpacityNode(depth, float(0), 2, float(0), opacityShared), waterOpacityNode(depth, float(0), 1, float(0), opacityShared), settle) : waterOpacityNode(depth, float(0), 1, float(0), opacityShared)
   const baseOpacity = clearness.mul(shoreClear)
-  const behindIsAbove = mode === 'sea' ? float(1).sub(sightLineMeetsBed(surfaceY, depth, baseOpacity, bedAt)) : float(0)
+  const behindIsAbove = mode === 'sea' ? float(1).sub(sightLineMeetsBed(surfaceY, depth, baseOpacity, grazingHere, bedAt)) : float(0)
   // Faded to clear at the shore, the foam band excepted: it lies on clear water. A sight line
   // that leaves the water without meeting the bed is whole as before (it meets the bed at once
   // where the water is shallow, so this never redraws the shoreline).
@@ -870,22 +918,18 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         const facetNormal = normalize(upNormal.add(vec3(gWave1.mul(0.08).add(gWave2.mul(0.05)).mul(glintFade), 0, gWave2.mul(0.08).sub(gWave1.mul(0.05)).mul(glintFade))))
         const crossLobe = float(1).sub(smoothstep(float(0), crossWidth, crossAlign))
         const hDotN = max(H.dot(facetNormal), float(0))
-        const lowSunBoost = mix(float(1.0), float(2.4), smoothstep(0.55, 0.06, sunDir.y))
-        const alongExp = mix(float(28), float(9), smoothstep(0.55, 0.06, sunDir.y))
-        const alongLobe = hDotN.pow(alongExp)
+        const alongLobe = hDotN.pow(sunPathParams.y)
         const sparkleNoise = gWave1.mul(0.5).add(gWave2.mul(0.5)).mul(0.5).add(0.5).clamp(0, 1)
         const sp2 = sparkleNoise.mul(sparkleNoise)
         const sparkle = sp2.mul(sp2).mul(sp2).mul(2.8).add(0.32)
-        const grazingAbove = abs(bentGrazing(p, cameraPosition)).min(1)
+        const grazingAbove = abs(grazingHere).min(1)
         const fr1 = float(1).sub(grazingAbove)
         const fr2 = fr1.mul(fr1)
         const fresnelAbove = fr2.mul(fr2).mul(fr1).mul(0.98).add(0.02)
-        const sunAbove = smoothstep(0.0, 0.04, sunDir.y)
         const foamMask = float(1).sub(foam.mul(0.85)).max(0)
         const depthMask = mode === 'sea' ? shoreClear : riverFade
-        const sunPathScalar = crossLobe.mul(alongLobe).mul(sparkle).mul(lowSunBoost).mul(fresnelAbove).mul(sunAbove).mul(foamMask).mul(depthMask).mul(glitter).mul(sunPathStrength).mul(0.65)
-        const sunMax = max(sunLightCol.r, max(sunLightCol.g, sunLightCol.b)).max(1e-4)
-        out.assign(sunLightCol.mul(sunPathScalar.mul(sunMax).min(3.5).div(sunMax)))
+        const sunPathScalar = crossLobe.mul(alongLobe).mul(sparkle).mul(fresnelAbove).mul(foamMask).mul(depthMask).mul(glitter).mul(sunPathStrength).mul(sunPathParams.x)
+        out.assign(sunLightCol.mul(sunPathScalar.mul(sunPathParams.z).min(3.5).mul(sunPathParams.w)))
       })
     })
     return out
@@ -907,11 +951,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const nx = dFdx(upNormal), ny = dFdy(upNormal)
   const kernel = nx.dot(nx).add(ny.dot(ny)).mul(SPECULAR_AA_VARIANCE * 2).min(SPECULAR_AA_MAX)
   const glassy = filteredRoughness(float(0.05).add(foam.mul(0.6)).add(abs(rx).mul(0.03)), lost.add(kernel))
-  material.roughnessNode = mix(float(1), glassy, faceDirection.mul(0.5).add(0.5))
+  material.roughnessNode = mix(float(1), glassy, fromAbove)
   // Roughness alone still lets the capture light the underside as a blurred blue sky. Under
   // water the surface outside Snell's window reflects the dark water below, so occlude nearly
   // all ambient and reflected light there and leave the top exactly as it is.
-  material.aoNode = mix(float(0.1), float(1), faceDirection.mul(0.5).add(0.5))
+  material.aoNode = mix(float(0.1), float(1), fromAbove)
 
   hazeCurve(material, isSea)
   // From Medium up, what lies under the surface wobbles with it (refraction.ts).
@@ -949,6 +993,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     setSun(dir: THREE.Vector3, lightColor: THREE.Color) {
       sunDir.value.copy(dir).normalize()
       sunLightCol.value.copy(lightColor)
+      computeSunPathParams(sunDir.value.y, sunLightCol.value, sunPathParams.value)
     },
     setWaveSource(next: WaveSource | null) { source = next },
     update(l: number) {

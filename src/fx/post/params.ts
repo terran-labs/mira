@@ -137,11 +137,12 @@ export const postHeat = defineParam({ id: 'post.heat', label: 'Heat shimmer over
  * within post.underwaterFocusNear and fully soft past post.underwaterFocusFar. Drawn only
  * while the camera is in water: above it the pass is not redrawn and its composite is skipped.
  * 0 removes it from the pipeline. Ships off in production (default 0); on in beta (betaDefault 1)
- * at Ultra and Cinematic via PRESET_TABLE for owner review (issue 204).
+ * at High, Cinematic and Ultra via PRESET_TABLE for owner review (issue 332).
  */
 export const postUnderwaterFocus = defineParam({ id: 'post.underwaterFocus', label: 'Underwater murk focus (distance blur)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1.5, step: 0.05, deferred: true })
-export const postUnderwaterFocusNear = defineParam({ id: 'post.underwaterFocusNear', label: 'Underwater focus: sharp within (m of water)', group: g, scope: c, default: 9, min: 1, max: 40, step: 0.5 })
-export const postUnderwaterFocusFar = defineParam({ id: 'post.underwaterFocusFar', label: 'Underwater focus: fully soft past (m of water)', group: g, scope: c, default: 42, min: 10, max: 150, step: 1 })
+export const postUnderwaterFocusScale = defineParam({ id: 'post.underwaterFocusScale', label: 'Underwater focus resolution scale', group: g, scope: c, default: 0.5, min: 0.25, max: 0.5, step: 0.25, deferred: true })
+export const postUnderwaterFocusNear = defineParam({ id: 'post.underwaterFocusNear', label: 'Underwater focus: sharp within (m of water)', group: g, scope: c, default: 6, min: 1, max: 40, step: 0.5 })
+export const postUnderwaterFocusFar = defineParam({ id: 'post.underwaterFocusFar', label: 'Underwater focus: fully soft past (m of water)', group: g, scope: c, default: 20, min: 10, max: 150, step: 1 })
 
 export const postLook = defineParam({ id: 'post.look', label: 'Planet colour look', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postContrast = defineParam({ id: 'post.contrast', label: 'Contrast', group: g, scope: c, default: 0, min: -0.5, max: 0.5, step: 0.01 })

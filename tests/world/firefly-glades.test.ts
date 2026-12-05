@@ -7,7 +7,7 @@ import { fireflyHeight } from '../../src/world/terrain/fireflies'
 it.each([2, 3, 0, 5, 8])('samples whole glades and legacy cells on terrain look %i', look => {
   const layer = FLORA[look].layers(100).find(layer => layer.motes)!
   const saved = fireflyGlades.value
-  const plant = { scale: 0, lx: 0, lz: 0, r: 0, g: 0, b: 0 }
+  const plant = { scale: 0, lx: 0, lz: 0, r: 0, g: 0, b: 0, shape: 0 }
   const glades = look === 2 || look === 3
   let original = 0, preview = 0, low = Infinity, high = 0
   const groups = new Uint16Array(32 * 32)
@@ -15,7 +15,7 @@ it.each([2, 3, 0, 5, 8])('samples whole glades and legacy cells on terrain look 
     for (let x = 0; x < 256; x++) for (let z = 0; z < 256; z++) {
       const noise = (n: number, seed: number) => 0.5 + 0.5 * pperlin(x*n/256, z*n/256, seed, n, n)
       const ground = { x: x*1.6, z: z*1.6, y: 10, treeLine: 100, rock: 0, flow: 0.2,
-        patch: noise(5, 13), region: noise(2, 4242), clump: 0, clumpD: 0, outX: 0, outZ: 0 }
+        patch: noise(5, 13), region: noise(2, 4242), clump: 0, clumpD: 0, outX: 0, outZ: 0, pocket: 0 }
       const hash = phash2(x, z, 4, 256)
       fireflyGlades.value = 0
       plant.scale = plant.lz = 0

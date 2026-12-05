@@ -1,3 +1,4 @@
+import { formatInt } from '../formatNumber'
 /**
  * Welcome's pictures in a row, styled after the "in Action" carousel on the owner's own site
  * (the owner, 25 November 2026: "This is the style of image carousel you should use for the
@@ -36,14 +37,14 @@ export function ringHtml(cards: readonly string[], shots: readonly RingShot[]): 
   const count = cards.length
   return `<section class="welcome-ring" aria-roledescription="carousel" aria-label="Mira in pictures" style="--count:${count}">
   <div class="welcome-ring-stage">
-    <ol class="welcome-ring-track">${cards.map((card, i) => `<li class="welcome-ring-card" aria-roledescription="slide" aria-label="${i + 1} of ${count}">${card}</li>`).join('')}</ol>
+    <ol class="welcome-ring-track">${cards.map((card, i) => `<li class="welcome-ring-card" aria-roledescription="slide" aria-label="${formatInt(i + 1)} of ${formatInt(count)}">${card}</li>`).join('')}</ol>
   </div>
   <div class="welcome-ring-foot">
     <button type="button" class="welcome-ring-arrow" data-ring="prev" aria-label="Previous picture" data-tip="Previous picture">${arrow(LEFT)}</button>
     <p class="welcome-ring-caption" aria-hidden="true"><strong></strong><span></span></p>
     <button type="button" class="welcome-ring-arrow" data-ring="next" aria-label="Next picture" data-tip="Next picture">${arrow(RIGHT)}</button>
   </div>
-  <div class="welcome-ring-dots" role="group" aria-label="Choose a picture">${shots.map((shot, i) => `<button type="button" class="welcome-ring-dot" data-ring-dot="${i}" aria-label="Picture ${i + 1} of ${count}: ${escape(shot.title)}"></button>`).join('')}</div>
+  <div class="welcome-ring-dots" role="group" aria-label="Choose a picture">${shots.map((shot, i) => `<button type="button" class="welcome-ring-dot" data-ring-dot="${i}" aria-label="Picture ${formatInt(i + 1)} of ${formatInt(count)}: ${escape(shot.title)}"></button>`).join('')}</div>
   <p class="welcome-ring-status" role="status" aria-live="polite"></p>
 </section>`
 }
@@ -124,7 +125,7 @@ export function wireRing(root: HTMLElement, shots: readonly RingShot[], signal?:
     caption.querySelector('span')!.textContent = shot.caption
     if (!moved) return
     // Screen readers hear the move; the visible caption is the front figure's own, so it is not read twice.
-    status.textContent = `${current + 1} of ${count}: ${shot.title}`
+    status.textContent = `${formatInt(current + 1)} of ${formatInt(count)}: ${shot.title}`
     if (!instant) caption.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease-out' })
   }
   const pick = (index: number): void => {

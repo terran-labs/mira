@@ -24,7 +24,6 @@ import { Fn, If, abs, cameraPosition, clamp, min, dot, exp, float, length, max, 
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../seaLevel'
 import { copyCurveState, curveWorldOffset } from '../curve'
-import { hazeTinted } from './haze'
 import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_SATURATION, FOG_BANK_TAU_MAX, FOG_BANK_WARM, VALLEY_TOP_SOFTNESS } from './fogMap'
 import { atmosphereValue, storminess } from './params'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
@@ -203,13 +202,19 @@ export const fogDir = (fogRay as N).div(max(fogLength, 1e-4)) as N
 
 export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: FogBanksInput): FogLayers {
   const state = hazeNow()
-  const tint = new THREE.Vector3(1, 1, 1)
+  // Pre-normalize tint by its Rec. 709 luminance once per frame on CPU so every fragment skips
+  // dot(tint, LUM) + max + div across the whole scene.
+  const tintNorm = new THREE.Vector3(1, 1, 1)
   let tintAmount = 0
   const live = <T,>(initial: T, read: (frame?: { camera?: THREE.Camera | null }) => T) => (uniform(initial as never) as N).setGroup(renderGroup).onRenderUpdate(read)
   const density = live(state.density, () => { hazeNow(state); return state.density })
   const invHeight = live(1 / state.height, () => 1 / state.height)
   const sea = live(state.sea, () => state.sea)
-  const tintU = live(tint, () => tint.set(hazeTintR.value, hazeTintG.value, hazeTintB.value))
+  const tintNormU = live(tintNorm, () => {
+    const r = hazeTintR.value, g = hazeTintG.value, b = hazeTintB.value
+    const invLum = 1 / Math.max(r * 0.2126 + g * 0.7152 + b * 0.0722, 0.05)
+    return tintNorm.set(r * invLum, g * invLum, b * invLum)
+  })
   const tintAmountU = live(tintAmount, () => (tintAmount = hazeTintAmount.value))
 
   const cam = cameraPosition as N
@@ -341,9 +346,16 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const bankFactor = float(1).sub(tBank)
   const factor = vec3(1, 1, 1).sub(tHaze.mul(tBank))
 
-  // Shift the hue toward the tint and keep the sky colour's brightness (the sky's horizon
-  // band uses the same function, src/world/weather/haze.ts).
-  let fogged = hazeTinted(color, tintU, tintAmountU) as N
+  // Shift the hue toward the tint and keep the sky colour's brightness (equivalent to hazeTinted,
+  // using the CPU-normalized tintNormU and skipping the dot + mix when tintAmount is 0).
+  let fogged = Fn(() => {
+    const out = (color as N).toVar() as N
+    If((tintAmountU as N).greaterThan(0.001), () => {
+      const lum = dot(out, vec3(0.2126, 0.7152, 0.0722)) as N
+      out.assign(mix(out, (tintNormU as N).mul(lum), tintAmountU))
+    })
+    return out
+  })() as N
   if (sun) {
     // A low sun fills the far air: a forward lobe, in the aerial layer's share of the fog only.
     const sunDir = live(new THREE.Vector3(0, 1, 0), sun.direction)

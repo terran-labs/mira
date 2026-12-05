@@ -247,7 +247,11 @@ export class Grottos implements System {
   private readonly angle = new THREE.Euler()
   private sites: GrottoSite[] = []
   footprints?: SceneryOccupancy
-  private builtKey = ''
+  private builtSpring = NaN
+  private builtTreatment = NaN
+  private builtGrottoSeed = NaN
+  private builtDensity = NaN
+  private builtSea = ''
   private sea = ''
   private builtSeed = NaN
   private syncX = NaN
@@ -337,33 +341,38 @@ export class Grottos implements System {
     const out = zone.sub(1).clamp(0, 1)
     const under = float(1).sub(smoothstep(-0.3, 0.25, normalWorld.y))
     const underside = smoothstep(0.75, 1.05, zone).mul(fall(2.0, 2.35, zone)).mul(under)
-    const gillLight = Fn(() => {
-      const res = float(0).toVar()
-      const u = underside.toVar()
-      If(u.mul(nightVisNode).greaterThan(0.001), () => {
-        // The waviness is a field over the cap's own plane, a pixel at a time.
-        const turns = atan(bio.w, bio.y.add(1e-5)).div(Math.PI * 2)
-        const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006))
-        const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS))))
-        const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
-        const gills = smoothstep(0.3, 0.95, mix(fine, max(fine, forked.mul(0.85)), smoothstep(0.45, 0.75, out)))
-        const pool = float(1).sub(out).pow(1.7)
-        const clock = float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2)
-        const breath = sin(time.mul(0.42).add(clock)).mul(0.14).add(0.86)
-        res.assign(u.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out)))).mul(breath))
+    // Breath clock is constant per mushroom instance; hoist fract + sin to vertex varying.
+    const vGrottoBreath = sin(time.mul(0.42).add(float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2))).mul(0.14).add(0.86).toVarying('vGrottoBreath')
+    const grottoGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, grottoGlow.value)))
+    // Guard entire emissive computation behind nightVisNode > 0.001 so daytime mushrooms skip all glow math.
+    this.material.emissiveNode = Fn(() => {
+      const res = vec3(0, 0, 0).toVar()
+      const nightScale = nightVisNode.mul(grottoGlowU).toVar()
+      If(nightScale.greaterThan(0.001), () => {
+        const gillLight = float(0).toVar()
+        const u = underside.toVar()
+        If(u.greaterThan(0.001), () => {
+          // The waviness is a field over the cap's own plane, a pixel at a time.
+          const turns = atan(bio.w, bio.y.add(1e-5)).div(Math.PI * 2)
+          const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006))
+          const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS))))
+          const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
+          const gills = smoothstep(0.3, 0.95, mix(fine, max(fine, forked.mul(0.85)), smoothstep(0.45, 0.75, out)))
+          const pool = float(1).sub(out).pow(1.7)
+          gillLight.assign(u.mul(float(0.06).add(pool.mul(0.42)).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out)))).mul(vGrottoBreath))
+        })
+        // A trace only: the rim is the palest paint on the mushroom, and at night's exposure any more is a neon band.
+        const rimLight = onRim.mul(0.003)
+        const domeLight = onDome.mul(float(0.005).add(attribute('surf', 'vec2').x.mul(0.07)))
+        const stalkLight = fall(0.9, 1.0, zone).mul(zone).mul(zone).mul(0.12)
+        // The light is the species' own colour, paled and warmed toward ember: a saturated hue lit
+        // at full strength reads as a lamp.
+        const hue = glowC
+        const ember = mix(hue, vec3(hue.x.add(hue.y).add(hue.z).div(3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
+        res.assign(ember.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight)).mul(nightScale))
       })
       return res
     })()
-    // A trace only: the rim is the palest paint on the mushroom, and at night's exposure any more is a neon band.
-    const rimLight = onRim.mul(0.003)
-    const domeLight = onDome.mul(float(0.005).add(attribute('surf', 'vec2').x.mul(0.07)))
-    const stalkLight = fall(0.9, 1.0, zone).mul(zone).mul(zone).mul(0.12)
-    // The light is the species' own colour, paled and warmed toward ember: a saturated hue lit
-    // at full strength reads as a lamp.
-    const hue = glowC
-    const ember = mix(hue, vec3(hue.x.add(hue.y).add(hue.z).div(3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
-    this.material.emissiveNode = ember.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight))
-      .mul(nightVisNode).mul(uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, grottoGlow.value))))
 
     applyCurve(this.material)
     scene.add(this.group)
@@ -375,10 +384,24 @@ export class Grottos implements System {
   /** What is planted now, for capture tools and tests. */
   layout(): readonly GrottoSite[] { return this.sites }
 
-  private key(): string {
-    // The sea's level too, once it has settled: a grotto planted by the old shore is planted again by the new.
+  private settingsChanged(): boolean {
     if (seaSettled()) this.sea = seaLevel().toFixed(1)
-    return `${scenerySpringPhysics.value} ${Math.round(worldGrottos.value)} ${Math.round(worldGrottoSeed.value)} ${worldGrottoDensity.value} ${Math.round(worldGrottos.value) > 0 ? this.sea : ''}`
+    const treatment = Math.round(worldGrottos.value)
+    const seaKey = treatment > 0 ? this.sea : ''
+    return scenerySpringPhysics.value !== this.builtSpring
+      || treatment !== this.builtTreatment
+      || Math.round(worldGrottoSeed.value) !== this.builtGrottoSeed
+      || worldGrottoDensity.value !== this.builtDensity
+      || seaKey !== this.builtSea
+  }
+
+  private recordBuiltSettings(): void {
+    if (seaSettled()) this.sea = seaLevel().toFixed(1)
+    this.builtSpring = scenerySpringPhysics.value
+    this.builtTreatment = Math.round(worldGrottos.value)
+    this.builtGrottoSeed = Math.round(worldGrottoSeed.value)
+    this.builtDensity = worldGrottoDensity.value
+    this.builtSea = this.builtTreatment > 0 ? this.sea : ''
   }
 
   private clear(): void {
@@ -398,7 +421,7 @@ export class Grottos implements System {
   /** The terrain or a grotto setting changed: plant for the world as it is now. */
   rebuild(): void {
     this.clear()
-    this.builtKey = this.key()
+    this.recordBuiltSettings()
     this.syncX = this.syncZ = NaN
     const treatment = Math.round(worldGrottos.value)
     if (treatment < 1) { this.group.visible = false; return }
@@ -541,38 +564,63 @@ export class Grottos implements System {
   }
 
   update(): void {
-    if (this.key() !== this.builtKey) { this.rebuild(); return }
+    if (this.settingsChanged()) { this.rebuild(); return }
     if (!this.stands.length) return
     const graphics = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const c = this.camera?.position, size = this.sampler.data.size
+    const drawDistSq = this.drawDistance * this.drawDistance
+    const lodScale = LOD_SCALE[graphics]
+    const lodCap = LOD_CAP[graphics]
+    const qualityShare = QUALITY_SHARE[graphics]
     let count = 0, inView = 0
-    for (const s of this.stands) {
+    for (let si = 0; si < this.stands.length; si++) {
+      const s = this.stands[si]
       const x = c ? nearestImage(s.x, c.x, size) : s.x, z = c ? nearestImage(s.z, c.z, size) : s.z
-      const shown = !c || (Math.hypot(x - c.x, z - c.z) < this.drawDistance && !overHorizon(x, z, 14, s.groundY + 12))
+      let shown = true
+      if (c) {
+        const sdx = x - c.x, sdz = z - c.z
+        shown = sdx * sdx + sdz * sdz < drawDistSq && !overHorizon(x, z, 14, s.groundY + 12)
+      }
+      if (!shown && !s.shown) { s.graphics = graphics; continue }
       let changed = shown !== s.shown || graphics !== s.graphics
       s.shown = shown; s.graphics = graphics
       // The young are thinned for a weaker device; the grown, which can be hit, are always drawn.
       let young = 0
-      const youngShown = Math.round(s.youngTotal * QUALITY_SHARE[graphics])
-      for (let i = 0; i < s.site.plants.length; i++) {
-        const pl = s.site.plants[i]
+      const youngShown = Math.round(s.youngTotal * qualityShare)
+      const plants = s.site.plants
+      const offX = x - s.x - (c ? c.x : 0), offZ = z - s.z - (c ? c.z : 0)
+      for (let i = 0; i < plants.length; i++) {
+        const pl = plants[i]
         let want = -1
         if (shown && (pl.scale >= SOLID_SCALE || young++ < youngShown)) {
           // Distance for its size: a mushroom twice as tall holds each level twice as far.
-          const d = c ? Math.hypot(pl.x - s.x + x - c.x, pl.y + GROTTO_HEIGHT * pl.scale * s.tall * 0.6 - c.y, pl.z - s.z + z - c.z) / (pl.scale * LOD_SCALE[graphics]) : 0
           const now = s.level[i] < 0 ? -1 : s.level[i]
-          want = d < LOD_REACH[2] ? 3 : d < LOD_REACH[1] ? 2 : d < LOD_REACH[0] ? 1 : 0
-          // Hysteresis: stay where it is unless it is clear of the boundary it would cross.
-          if (now >= 0 && want !== now) {
-            const edge = LOD_REACH[Math.min(want, now)]
-            if (want > now ? d > edge * (1 - LOD_HYSTERESIS) : d < edge * (1 + LOD_HYSTERESIS)) want = now
+          if (c) {
+            const dx = pl.x + offX, dy = pl.y + GROTTO_HEIGHT * pl.scale * s.tall * 0.6 - c.y, dz = pl.z + offZ
+            const invScale = 1 / (pl.scale * lodScale)
+            const dSq = (dx * dx + dy * dy + dz * dz) * invScale * invScale
+            if (dSq > (LOD_REACH[0] * (1 + LOD_HYSTERESIS)) ** 2) {
+              want = 0
+            } else {
+              const d = Math.sqrt(dSq)
+              want = d < LOD_REACH[2] ? 3 : d < LOD_REACH[1] ? 2 : d < LOD_REACH[0] ? 1 : 0
+              // Hysteresis: stay where it is unless it is clear of the boundary it would cross.
+              if (now >= 0 && want !== now) {
+                const edge = LOD_REACH[Math.min(want, now)]
+                if (want > now ? d > edge * (1 - LOD_HYSTERESIS) : d < edge * (1 + LOD_HYSTERESIS)) want = now
+              }
+            }
+          } else {
+            want = 3
           }
-          want = Math.min(want, LOD_CAP[graphics])
+          if (want > lodCap) want = lodCap
         }
         if (want !== s.level[i]) { s.level[i] = want; changed = true }
       }
       if (changed) this.deal(s)
-      for (const mesh of s.allMeshes) {
+      const allMeshes = s.allMeshes
+      for (let mi = 0; mi < allMeshes.length; mi++) {
+        const mesh = allMeshes[mi]
         if (mesh.count > 0 && (mesh.position.x !== x || mesh.position.z !== z)) { mesh.position.set(x, 0, z); mesh.updateMatrix() }
         count += mesh.count
       }
@@ -592,10 +640,13 @@ export class Grottos implements System {
 
   /** Put each of a grotto's mushrooms in the mesh of its shape and level. A dozen matrices, only when a level changes. */
   private deal(s: Stand): void {
-    for (const mesh of s.allMeshes) mesh.count = 0
-    s.site.plants.forEach((pl, i) => {
+    const allMeshes = s.allMeshes
+    for (let mi = 0; mi < allMeshes.length; mi++) allMeshes[mi].count = 0
+    const plants = s.site.plants
+    for (let i = 0; i < plants.length; i++) {
+      const pl = plants[i]
       const lod = s.level[i]
-      if (lod < 0) { this.slots.delete(pl); return }
+      if (lod < 0) { this.slots.delete(pl); continue }
       const mesh = s.meshes[pl.variant][lod], slot = mesh.count++
       // In the stand's own frame, so the whole stand moves as one across the world's seam.
       if (this.contacts) this.slots.set(pl, { mesh, slot, stand: s })
@@ -605,8 +656,9 @@ export class Grottos implements System {
       // elders deeper and duller. And each a shade of its own.
       const young = 1 - Math.max(0, Math.min(1, (pl.scale - 0.35) / 2.2)), shade = (0.86 + 0.24 * young) * (0.9 + 0.2 * pl.tone)
       mesh.setColorAt(slot, this.tint.setRGB(shade * (1 + 0.05 * young), shade * (1 + 0.02 * young), shade * (1 - 0.08 * young)))
-    })
-    for (const mesh of s.allMeshes) {
+    }
+    for (let mi = 0; mi < allMeshes.length; mi++) {
+      const mesh = allMeshes[mi]
       mesh.visible = mesh.count > 0
       if (!mesh.visible) continue
       mesh.instanceMatrix.needsUpdate = true

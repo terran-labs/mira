@@ -196,10 +196,11 @@ export class LavaAmbient implements System {
     applyFireBlend(flame)
     flame.fog = false
     flame.positionNode = uprightQuad(position, width.mul(visible), height.mul(visible), lean)
-    // Worked out per vertex and handed down: the bed lookup and the patch noise are not paid per pixel.
-    const ownSeed = varying(own), strength = varying(grow.mul(die).mul(where).mul(select(isGreat, float(1.12), float(1))).mul(smoothstep(2.5, 9, position.sub(cameraPosition).length())))
-    const flow = time.mul(float(1.5).add(seed.x.mul(0.9))).add(ownSeed.y.mul(17))
-    const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), ownSeed, flow, this.turbulence, varying(isLine.select(1, 0)))
+    // Worked out per vertex and handed down: the bed lookup, flow, and patch noise are not paid per pixel.
+    const flow = time.mul(float(1.5).add(seed.x.mul(0.9))).add(own.y.mul(17))
+    const flameData = varying(vec4(own.x, own.y, flow, isLine.select(1, 0)))
+    const strength = varying(grow.mul(die).mul(where).mul(select(isGreat, float(1.12), float(1))).mul(smoothstep(2.5, 9, position.sub(cameraPosition).length())))
+    const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), flameData.xy, flameData.z, this.turbulence, flameData.w)
     const lit = wispOutput(shape, strength, this.body)
     flame.colorNode = lit.rgb.mul(this.dim)
     flame.opacityNode = lit.alpha
@@ -212,9 +213,10 @@ export class LavaAmbient implements System {
     const moteSize = select(isEmber, float(0.1).add(seed.y.mul(0.14)), float(0.08).add(seed.y.mul(0.08))).mul(L.emberSize)
     glow.scaleNode = vec2(moteSize, moteSize).mul(shown).mul(isEmber.or(isSpark).select(1, 0))
     const fade = smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.6, 1, age)))
-    const mote = sparkSprite(uv().mul(2).sub(1), seed.xy, age.mul(life), 1, age)
+    const vGlow = varying(vec3(age, age.mul(life), fade.mul(where)))
+    const mote = sparkSprite(uv().mul(2).sub(1), seed.xy, vGlow.y, 1, vGlow.x)
     glow.colorNode = mote.rgb.mul(this.dim).mul(L.emberLight).mul(1.5)
-    glow.opacityNode = varying(fade.mul(where))
+    glow.opacityNode = vGlow.z
     this.glow = new T.Mesh(g, glow)
 
     // Smoke: a thin veil, orange underneath where the lava lights it, grey above.
@@ -223,8 +225,7 @@ export class LavaAmbient implements System {
     const wisp = float(0.9).add(seed.y).mul(age.add(0.4)).mul(isWisp.select(1, 0)).mul(shore.greaterThan(0.02).select(1, 0))
     smoke.scaleNode = vec2(wisp, wisp)
     const q = uv().mul(2).sub(1)
-    const smokeAge = varying(smoothstep(0, 0.5, age))
-    const smokeAlpha = varying(fade.mul(shore).mul(inBox).mul(this.embers.min(1)).mul(0.26).mul(isWisp.select(1, 0)))
+    const vSmoke = varying(vec2(smoothstep(0, 0.5, age), fade.mul(shore).mul(inBox).mul(this.embers.min(1)).mul(0.26).mul(isWisp.select(1, 0))))
     // Since fireNoise >= 0, q.length() >= 0.92 (dot(q,q) >= 0.8464) guarantees puff == 0;
     // skip both noise octaves and pow(1.5) on the 33.5% empty corners of every smoke quad.
     const smokeShade = Fn(() => {
@@ -235,8 +236,8 @@ export class LavaAmbient implements System {
         const veil = float(fireNoise(q.mul(3.7).add(seed.xy.mul(17)).add(vec2(time.mul(0.05), time.mul(-0.2)))))
         const puffBase = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35))))
         const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3)).mul(L.smoke)
-        const col = mix(vec3(0.9, 0.33, 0.08).mul(this.dim), vec3(0.27, 0.25, 0.28), smokeAge.max(smoothstep(-0.6, 0.5, q.y).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
-        out.assign(vec4(col, puff.mul(smokeAlpha)))
+        const col = mix(vec3(0.9, 0.33, 0.08).mul(this.dim), vec3(0.27, 0.25, 0.28), vSmoke.x.max(smoothstep(-0.6, 0.5, q.y).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
+        out.assign(vec4(col, puff.mul(vSmoke.y)))
       })
       return out
     })()
@@ -261,22 +262,26 @@ export class LavaAmbient implements System {
 
   /** Per frame. Drawn while `on` and the sea is lava (`seaActive`): every layer lives on the sea. */
   update(_dt: number, level = 0, dim = 1, wind?: { x: number; z: number }, swell?: WaveField | null, seaActive = true): void {
-    for (let i = 0; i < this.swell.length; i++) {
-      const c = swell?.components[i]
-      this.swell[i].value.set(c?.kx ?? 0, c?.kz ?? 0, c?.phase ?? 0, c && c.active !== false ? c.amplitude : 0)
-    }
-    const budget = Math.min(particleBudget.value, qualityBudget().particles)
-    const count = this.on && seaActive ? ambientCount(budget, lavaFire.value, lavaEmbers.value) : 0
+    const active = this.on && seaActive
+    if (!active && this.totalCount === 0) return
+    const budget = active ? Math.min(particleBudget.value, qualityBudget().particles) : 0
+    const count = active ? ambientCount(budget, lavaFire.value, lavaEmbers.value) : 0
+    if (count === 0 && this.totalCount === 0) return
     this.totalCount = count
-    const flameCount = lavaFire.value > 0 ? this.flamePrefix[count] : 0
-    const glowCount = lavaEmbers.value > 0 ? this.glowPrefix[count] : 0
-    const smokeCount = lavaEmbers.value > 0 ? this.smokePrefix[count] : 0
+    const flameCount = count > 0 && lavaFire.value > 0 ? this.flamePrefix[count] : 0
+    const glowCount = count > 0 && lavaEmbers.value > 0 ? this.glowPrefix[count] : 0
+    const smokeCount = count > 0 && lavaEmbers.value > 0 ? this.smokePrefix[count] : 0
     this.flames.geometry.instanceCount = flameCount
     this.flames.visible = flameCount > 0
     this.glow.geometry.instanceCount = glowCount
     this.glow.visible = glowCount > 0
     this.smoke.geometry.instanceCount = smokeCount
     this.smoke.visible = smokeCount > 0
+    if (count === 0) return
+    for (let i = 0; i < this.swell.length; i++) {
+      const c = swell?.components[i]
+      this.swell[i].value.set(c?.kx ?? 0, c?.kz ?? 0, c?.phase ?? 0, c && c.active !== false ? c.amplitude : 0)
+    }
     this.level.value = level
     this.fire.value = lavaFire.value
     this.embers.value = lavaEmbers.value

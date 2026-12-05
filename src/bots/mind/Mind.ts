@@ -65,6 +65,10 @@ const CAPTIONS: Record<ActivityKind, string> = {
 const VISIT_CELL = 64
 /** Candidate headings relative to the wanted one, nearest first, radians. */
 const SWERVES = [0, 0.3, -0.3, 0.6, -0.6, 1, -1, 1.5, -1.5]
+const FLIGHT_LOOK_REACHES = [12, 25, 45, 70] as const
+const FLEE_TURNS = [0, 0.7, -0.7, 1.4, -1.4] as const
+const HEX_COS = [0, 1, 2, 3, 4, 5].map(i => Math.cos(i * Math.PI / 3))
+const HEX_SIN = [0, 1, 2, 3, 4, 5].map(i => Math.sin(i * Math.PI / 3))
 
 /** A reachability test: the route it found (null without a navigator), or null when unreachable. */
 type Reach = { route: Route | null } | null
@@ -104,6 +108,10 @@ export class Mind {
   private readonly normal = new Vector3()
   private readonly leaderFwd = new Vector3()
   private readonly avoidBuf: { x: number; y: number; z: number }[] = []
+  private readonly avoidPool: { x: number; y: number; z: number }[] = []
+  private readonly followDest: NavPoint = { x: 0, z: 0 }
+  private readonly clearOut = { x: 0, z: 0, swerved: false }
+  private readonly minNormalY: number
   private readonly idle: PilotStatus = { stuckFor: 0, airborne: false, flipped: false }
   /**
    * Route searches are rationed across every mind on the navigator (see nav/budget.ts). A
@@ -122,6 +130,15 @@ export class Mind {
     this.personality = options.personality ?? personalityFor(options.seed, vehicle.kind)
     this.random = seededRandom(hashString(`mind:${options.seed}`))
     this.budget = options.navigator ? planningBudget(options.navigator) : null
+    this.minNormalY = 1 / Math.hypot(1, pilot.profile.maxGrade * 1.5)
+  }
+
+  private pushAvoid(x: number, y: number, z: number): void {
+    const idx = this.avoidBuf.length
+    let slot = this.avoidPool[idx]
+    if (!slot) { slot = { x, y, z }; this.avoidPool[idx] = slot }
+    else { slot.x = x; slot.y = y; slot.z = z }
+    this.avoidBuf.push(slot)
   }
 
   /** A short phrase for what it is doing now. */
@@ -181,17 +198,26 @@ export class Mind {
     // A jump in one step is a teleport. Across the seam of a wrapping world it is a whole
     // tile, and the plan is still good once it is moved the same way; otherwise start afresh.
     const jx = here.x - this.lastX, jz = here.z - this.lastZ
-    if (Number.isFinite(jx) && Math.hypot(jx, jz) > 30) {
+    if (Number.isFinite(jx) && jx * jx + jz * jz > 900) {
       const wrap = this.terrain.wrapSize
       const sx = wrap ? Math.round(jx / wrap) * wrap : 0, sz = wrap ? Math.round(jz / wrap) * wrap : 0
-      if ((sx || sz) && Math.hypot(jx - sx, jz - sz) < 30) this.shiftPlan(sx, sz)
+      const rjx = jx - sx, rjz = jz - sz
+      if ((sx || sz) && rjx * rjx + rjz * rjz < 900) this.shiftPlan(sx, sz)
       else this.reset()
     }
     this.lastX = here.x; this.lastZ = here.z
     const cell = this.cellOf(here.x, here.z)
     this.visits.set(cell, (this.visits.get(cell) ?? 0) + dt)
     const crumb = this.trail[this.trail.length - 1]
-    if (!crumb || Math.hypot(crumb.x - here.x, crumb.z - here.z) > 8) { this.trail.push({ x: here.x, z: here.z }); if (this.trail.length > 48) this.trail.shift() }
+    if (!crumb || (crumb.x - here.x) * (crumb.x - here.x) + (crumb.z - here.z) * (crumb.z - here.z) > 64) {
+      if (this.trail.length >= 48) {
+        const recycled = this.trail.shift()!
+        recycled.x = here.x; recycled.z = here.z
+        this.trail.push(recycled)
+      } else {
+        this.trail.push({ x: here.x, z: here.z })
+      }
+    }
 
     const a = this.activity
     if (a.kind === 'follow' && !a.leader?.body.isValid()) {
@@ -202,16 +228,22 @@ export class Mind {
       // Sit a few lengths behind the leader, on a side that is stable for this driver.
       // On a wrapping world, tail the nearest image of the leader: it may be just over the seam.
       const raw = a.leader.body.translation(), wrap = this.terrain.wrapSize
-      const p = wrap ? { x: nearestImage(raw.x, here.x, wrap), z: nearestImage(raw.z, here.z, wrap) } : raw
-      const lv = a.leader.body.linvel(), ls = Math.hypot(lv.x, lv.z) || 1
+      const px = wrap ? nearestImage(raw.x, here.x, wrap) : raw.x
+      const pz = wrap ? nearestImage(raw.z, here.z, wrap) : raw.z
+      const lv = a.leader.body.linvel(), lvSpeed = Math.hypot(lv.x, lv.z), ls = lvSpeed || 1
       const side = this.personality.mischief > 0.5 ? 4 : -4
+      const fd = this.followDest
       if (this.contact) {
         // For contact: where it will be a moment from now, not a few lengths behind it.
-        const lead = Math.min(1.2, Math.hypot(p.x - here.x, p.z - here.z) / 20)
-        a.destination = { x: p.x + lv.x * lead, z: p.z + lv.z * lead }
-      } else a.destination = { x: p.x - lv.x / ls * 9 + lv.z / ls * side, z: p.z - lv.z / ls * 9 - lv.x / ls * side }
+        const lead = Math.min(1.2, Math.hypot(px - here.x, pz - here.z) / 20)
+        fd.x = px + lv.x * lead; fd.z = pz + lv.z * lead
+      } else {
+        fd.x = px - lv.x / ls * 9 + lv.z / ls * side
+        fd.z = pz - lv.z / ls * 9 - lv.x / ls * side
+      }
+      a.destination = fd
       // A leader that has stopped is no longer leading anywhere (unless the point is to reach it).
-      this.leaderIdle = !this.contact && Math.hypot(lv.x, lv.z) < 1.5 ? this.leaderIdle + dt : 0
+      this.leaderIdle = !this.contact && lvSpeed < 1.5 ? this.leaderIdle + dt : 0
       if (this.leaderIdle > (this.pilot.profile.flies ? 10 : 4)) a.until = 0
     }
     if (a.kind === 'flee') {
@@ -223,12 +255,13 @@ export class Mind {
         this.fleeTime = 2
         const t = a.leader.body.translation(), away = Math.atan2(here.z - t.z, here.x - t.x)
         a.destination = null
-        for (const turn of [0, 0.7, -0.7, 1.4, -1.4]) {
+        for (const turn of FLEE_TURNS) {
           const x = here.x + Math.cos(away + turn) * 110, z = here.z + Math.sin(away + turn) * 110
           if (this.standable(x, z)) { a.destination = { x, z }; break }
         }
         this.route = null; this.bestDistance = Infinity; this.bestTime = this.time
-        if (!a.destination || Math.hypot(t.x - here.x, t.z - here.z) > 160) a.until = 0
+        const tdx = t.x - here.x, tdz = t.z - here.z
+        if (!a.destination || tdx * tdx + tdz * tdz > 25600) a.until = 0
       }
     }
     const destination = a.destination
@@ -272,7 +305,7 @@ export class Mind {
       goal.speed = 9
       // A donut drifts. If it has wandered to within a few lengths of anything it cannot
       // stand on, that is the end of the show.
-      for (let i = 0; i < 6; i++) if (!this.standable(here.x + Math.cos(i * Math.PI / 3) * 12, here.z + Math.sin(i * Math.PI / 3) * 12)) { act.until = 0; break }
+      for (let i = 0; i < 6; i++) if (!this.standable(here.x + HEX_COS[i] * 12, here.z + HEX_SIN[i] * 12)) { act.until = 0; break }
     } else {
       // A follow chosen this step has no offset point yet: aim at the leader itself for now.
       const target = act.destination ?? act.leader?.body.translation() ?? here
@@ -283,7 +316,13 @@ export class Mind {
         aimX += dz / d * swing; aimZ -= dx / d * swing
       }
       goal.speed = this.cruiseSpeed(act, distance)
-      const clear = act.kind === 'retreat' ? { x: aimX, z: aimZ, swerved: true } : this.steerClear(here, aimX, aimZ, speed)
+      let clear: { x: number; z: number; swerved: boolean } | null
+      if (act.kind === 'retreat') {
+        this.clearOut.x = aimX; this.clearOut.z = aimZ; this.clearOut.swerved = true
+        clear = this.clearOut
+      } else {
+        clear = this.steerClear(here, aimX, aimZ, speed)
+      }
       if (clear) { goal.x = clear.x; goal.z = clear.z; if (clear.swerved) goal.speed = Math.min(goal.speed, 7) }
       else {
         // Nothing ahead is drivable: stop, let the pilot back out, and count the trouble.
@@ -308,7 +347,8 @@ export class Mind {
       // down in proportion to how fast that ground rises, because it can only climb so quickly.
       const dx = goal.x - here.x, dz = goal.z - here.z, d = Math.hypot(dx, dz) || 1, base = this.surface(here.x, here.z)
       let top = base, grade = 0
-      for (const reach of [12, 25, 45, 70]) {
+      for (let i = 0; i < FLIGHT_LOOK_REACHES.length; i++) {
+        const reach = FLIGHT_LOOK_REACHES[i]
         const h = this.surface(here.x + dx / d * reach, here.z + dz / d * reach)
         top = Math.max(top, h); grade = Math.max(grade, (h - base) / reach)
       }
@@ -319,13 +359,16 @@ export class Mind {
     if (this.pilot.profile.flies && this.options.others) {
       this.avoidBuf.length = 0
       const wrap = this.terrain.wrapSize
-      for (const other of this.options.others()) {
+      const others = this.options.others()
+      for (let i = 0; i < others.length; i++) {
+        const other = others[i]
         if (other === this.vehicle || !other.body.isValid()) continue
         const p = other.body.translation()
         const ox = wrap ? nearestImage(p.x, here.x, wrap) : p.x
         const oz = wrap ? nearestImage(p.z, here.z, wrap) : p.z
-        if (Math.hypot(ox - here.x, oz - here.z) < 35 && Math.abs(p.y - here.y) < 20) {
-          this.avoidBuf.push({ x: ox, y: p.y, z: oz })
+        const odx = ox - here.x, odz = oz - here.z
+        if (odx * odx + odz * odz < 1225 && Math.abs(p.y - here.y) < 20) {
+          this.pushAvoid(ox, p.y, oz)
         }
       }
       if (this.avoidBuf.length) goal.avoidPeers = this.avoidBuf
@@ -376,7 +419,7 @@ export class Mind {
           const reach = Math.min(d, 260), x = here.x + dx / d * reach, z = here.z + dz / d * reach
           const alignMin = act.kind === 'hold' ? 0.85 : 0.72
           const aligned = (this.forward.x * dx + this.forward.z * dz) / d > alignMin
-          if (aligned && this.crossable(here.x, here.z, x, z)) {
+          if (aligned && this.crossable(here.x, here.z, x, z, here.y)) {
             goal.x = x; goal.z = z; goal.altitude = Math.max(32, goal.altitude ?? 0); goal.special = true
             if (act.kind !== 'hold') {
               goal.speed = Math.max(goal.speed, jetCruiseSpeed.value)
@@ -594,7 +637,12 @@ export class Mind {
       }
       const points = this.route?.points
       if (points?.length) {
-        while (this.routeIndex < points.length - 1 && Math.hypot(points[this.routeIndex].x - here.x, points[this.routeIndex].z - here.z) < look) this.routeIndex++
+        const lookSq = look * look
+        while (this.routeIndex < points.length - 1) {
+          const pdx = points[this.routeIndex].x - here.x, pdz = points[this.routeIndex].z - here.z
+          if (pdx * pdx + pdz * pdz >= lookSq) break
+          this.routeIndex++
+        }
         // Aim at the spot on the route that is `look` metres away, sliding along it, rather
         // than at the next waypoint: a waypoint aim jumps each time one is passed, and every
         // jump is a twitch at the wheel.
@@ -646,11 +694,16 @@ export class Mind {
       const midX = here.x + cx * reach * 0.5, midZ = here.z + cz * reach * 0.5
       const endX = here.x + cx * reach, endZ = here.z + cz * reach
       const nearX = here.x + cx * reach * 0.25, nearZ = here.z + cz * reach * 0.25
-      if (!this.crossable(here.x, here.z, nearX, nearZ) || !this.crossable(nearX, nearZ, midX, midZ) || !this.crossable(midX, midZ, endX, endZ)) continue
+      if (!this.crossable(here.x, here.z, nearX, nearZ, here.y) || !this.crossable(nearX, nearZ, midX, midZ, here.y) || !this.crossable(midX, midZ, endX, endZ, here.y)) continue
       if (this.parkedInWay(here, endX, endZ)) continue
-      if (swerve === 0) return { x: aimX, z: aimZ, swerved: false }
+      if (swerve === 0) {
+        this.clearOut.x = aimX; this.clearOut.z = aimZ; this.clearOut.swerved = false
+        return this.clearOut
+      }
       if (swerve * this.swerveSide < 0) this.swerveSide = -this.swerveSide
-      return { x: here.x + cx * Math.max(reach, Math.min(d, 20)), z: here.z + cz * Math.max(reach, Math.min(d, 20)), swerved: true }
+      const stepDist = Math.max(reach, Math.min(d, 20))
+      this.clearOut.x = here.x + cx * stepDist; this.clearOut.z = here.z + cz * stepDist; this.clearOut.swerved = true
+      return this.clearOut
     }
     return null
   }
@@ -665,12 +718,17 @@ export class Mind {
     if (!others || this.pilot.profile.flies) return false
     const dx = bx - here.x, dz = bz - here.z, length = Math.hypot(dx, dz) || 1
     const a = this.activity, hill = a.kind === 'hold' ? a.destination : null
-    for (const other of others) {
+    const holdRadiusSq = this.holdRadius * this.holdRadius
+    for (let i = 0; i < others.length; i++) {
+      const other = others[i]
       if (other === this.vehicle || other === a.leader || !other.body.isValid()) continue
       const v = other.body.linvel()
       if (v.x * v.x + v.z * v.z > 9) continue
       const p = other.body.translation(), px = p.x - here.x, pz = p.z - here.z
-      if (hill && Math.hypot(p.x - hill.x, p.z - hill.z) < this.holdRadius) continue
+      if (hill) {
+        const hdx = p.x - hill.x, hdz = p.z - hill.z
+        if (hdx * hdx + hdz * hdz < holdRadiusSq) continue
+      }
       const along = (px * dx + pz * dz) / length
       if (along < 0 || along > length) continue
       if (Math.abs(px * dz - pz * dx) / length < 4) return true
@@ -679,7 +737,7 @@ export class Mind {
   }
 
   /** May this vehicle travel from a to b: dry (or floating), inside the world, not too steep. */
-  private crossable(ax: number, az: number, bx: number, bz: number): boolean {
+  private crossable(ax: number, az: number, bx: number, bz: number, hereY?: number): boolean {
     const profile = this.pilot.profile
     if (profile.flies) {
       // Fly over what rises gently and round what towers: a mesa, a spire or a crag face
@@ -688,7 +746,7 @@ export class Mind {
       // slips between two samples taken thirty metres apart.
       // An aircraft cannot stop in three metres: turn back well before the world's edge.
       if (!this.terrain.wrapSize && (Math.abs(bx) > this.terrain.size / 2 - 40 || Math.abs(bz) > this.terrain.size / 2 - 40)) return false
-      const ceiling = this.vehicle.body.translation().y + 22, dx = bx - ax, dz = bz - az, length = Math.hypot(dx, dz) || 1
+      const ceiling = (hereY ?? this.vehicle.body.translation().y) + 22, dx = bx - ax, dz = bz - az, length = Math.hypot(dx, dz) || 1
       const sx = -dz / length * 5, sz = dx / length * 5
       for (let t = 6; t <= length; t += 6) {
         const x = ax + dx / length * t, z = az + dz / length * t
@@ -703,7 +761,7 @@ export class Mind {
     if (grade > profile.maxGrade || grade < -profile.maxGrade * 1.5) return false
     // Gentle along the line of travel can still be a steep side slope: a traverse across a
     // flank rolls a wheeled vehicle. Reject ground tilted past the descent limit any way.
-    return profile.liquid !== 'blocked' || this.terrain.normalAt(bx, bz, this.normal).y >= 1 / Math.hypot(1, profile.maxGrade * 1.5)
+    return profile.liquid !== 'blocked' || this.terrain.normalAt(bx, bz, this.normal).y >= this.minNormalY
   }
 
   private standable(x: number, z: number): boolean {
@@ -764,14 +822,16 @@ export class Mind {
     const alongErr = (sx - here.x) * hx + (sz - here.z) * hz
 
     this.avoidBuf.length = 0
-    this.avoidBuf.push({ x: lx, y: rawL.y, z: lz })
-    for (const peer of peers) {
+    this.pushAvoid(lx, rawL.y, lz)
+    for (let i = 0; i < peers.length; i++) {
+      const peer = peers[i]
       if (peer === this.vehicle || peer === leader || !peer.body.isValid()) continue
       const rp = peer.body.translation()
       const px = wrap ? nearestImage(rp.x, here.x, wrap) : rp.x
       const pz = wrap ? nearestImage(rp.z, here.z, wrap) : rp.z
-      if (Math.hypot(px - here.x, pz - here.z) < 40 && Math.abs(rp.y - here.y) < 25) {
-        this.avoidBuf.push({ x: px, y: rp.y, z: pz })
+      const pdx = px - here.x, pdz = pz - here.z
+      if (pdx * pdx + pdz * pdz < 1600 && Math.abs(rp.y - here.y) < 25) {
+        this.pushAvoid(px, rp.y, pz)
       }
     }
 

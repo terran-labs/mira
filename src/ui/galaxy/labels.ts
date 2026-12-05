@@ -38,6 +38,11 @@ export interface ScreenBox { left: number; top: number; right: number; bottom: n
 const CONTROL_MARGIN = 8
 /** The least gap between a caption and the screen's edge, px. */
 export const CAPTION_INSET = 6
+
+/** Only local placement adjustments can travel visibly beside a globe. */
+export function captionNeedsSnap(returning: boolean, drawn: { x: number; y: number } | undefined, anchor: { x: number; y: number }, shortSide: number): boolean {
+  return returning || !drawn || Math.hypot(drawn.x - anchor.x, drawn.y - anchor.y) > Math.min(96, shortSide * .12)
+}
 const CAPTION_SEPARATION = 2
 const MOON_CLEARANCE = 5
 // The bright bloom extends beyond the physical solar core, even on the near side of its depth.

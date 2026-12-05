@@ -14,7 +14,7 @@
  * above that as lava.contactGasHeight and lava.flameHeight say. Both are uniforms, so tuning
  * them builds no shader.
  */
-import { float, renderGroup, smoothstep, uniform, vec2 } from 'three/tsl'
+import { Fn, If, float, renderGroup, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
 import { fireBody, type Sprite } from '../vehicles/effects/sprites'
 import { flameWisp, wispOutput } from './material'
 import { contactGasHeight, flameHeight, flameTurbulence } from './params'
@@ -43,14 +43,23 @@ export const contactWispSprite: Sprite = (p, seed, age, _octaves, life = float(0
     rise: live(() => Math.min(WISP_TOP, Math.max(0.15, 2 * WISP_SPAN * contactGasHeight.value * flameHeight.value))),
   }
   const q = vec2(p.x.div(WISP_SPAN), p.y.sub(WISP_ROOT).div(shared.rise))
-  // The same climb rate as a wisp over open lava (LavaAmbient).
-  const flow = age.mul(float(1.5).add(seed.x.mul(0.9))).add(seed.y.mul(17))
-  const shape = flameWisp(q, seed, flow, shared.turbulence)
-  // Nothing above the wisp's top or below its root: the envelope is zero there already, and this
-  // keeps the noise outside it from leaking through the haze.
-  const inside = smoothstep(0, 0.04, q.y).mul(float(1).sub(smoothstep(0.96, 1, q.y)))
-  // It swells in and sinks back slowly, as the surface gases do; the batch adds its own short fade.
-  const breath = smoothstep(0, 0.25, life).mul(float(1).sub(smoothstep(0.55, 1, life)))
-  const lit = wispOutput(shape, breath.mul(inside), fireBody())
-  return { rgb: lit.rgb, alpha: lit.alpha }
+  // Skip multi-octave flameWisp FBM and 5-stop wispOutput outside the wisp vertical/horizontal envelope.
+  const out = Fn(() => {
+    const res = vec4(0, 0, 0, 0).toVar()
+    const qy = q.y.toVar()
+    If(qy.greaterThan(0).and(qy.lessThan(1)).and(q.x.abs().lessThan(1.3)), () => {
+      // The same climb rate as a wisp over open lava (LavaAmbient).
+      const flow = age.mul(float(1.5).add(seed.x.mul(0.9))).add(seed.y.mul(17))
+      const shape = flameWisp(q, seed, flow, shared!.turbulence)
+      // Nothing above the wisp's top or below its root: the envelope is zero there already, and this
+      // keeps the noise outside it from leaking through the haze.
+      const inside = smoothstep(0, 0.04, qy).mul(float(1).sub(smoothstep(0.96, 1, qy)))
+      // It swells in and sinks back slowly, as the surface gases do; the batch adds its own short fade.
+      const breath = smoothstep(0, 0.25, life).mul(float(1).sub(smoothstep(0.55, 1, life)))
+      const lit = wispOutput(shape, breath.mul(inside), fireBody())
+      res.assign(vec4(lit.rgb, lit.alpha))
+    })
+    return res
+  })()
+  return { rgb: out.xyz, alpha: out.w }
 }

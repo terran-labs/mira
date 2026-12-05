@@ -150,6 +150,8 @@ export const PLANETS: readonly PlanetRecipe[] = [
     values: {
       ...planetWeather('obsidian'),
       ...SKY_PRESETS['Violet dusk'], 'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.35,
+      // The black glass reflects much less skylight than the other ground palettes.
+      'sun.nightSkyFill': 1.8,
       'terrain.kind': 0, 'terrain.look': 5, 'world.seaKind': 0, 'world.lavaAltitude': 0,
       'terrain.islandRadius': 800, 'terrain.coastWobble': 0.28,
       'terrain.volcanoHeight': 600, 'terrain.volcanoRadius': 330, 'terrain.calderaSize': 62,

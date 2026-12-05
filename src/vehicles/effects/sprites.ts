@@ -11,7 +11,7 @@
  * Colours are written in linear space, measured from the original images after the sRGB decode
  * the old loader applied, so the tints that callers pass keep their meaning.
  */
-import {Fn,If,cameraPosition,float,floor,fract,fwidth,mix,mx_fractal_noise_float,mx_noise_float,positionGeometry,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,vec2,vec3} from 'three/tsl'
+import {Fn,If,cameraPosition,float,floor,fract,fwidth,mix,mx_fractal_noise_float,mx_noise_float,positionGeometry,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,vec2,vec3,vec4} from 'three/tsl'
 import {CustomBlending,OneFactor,OneMinusSrcAlphaFactor} from 'three/webgpu'
 import type * as T from 'three/webgpu'
 import {vehicleNightAmount} from '../skins/nightReadability'
@@ -85,8 +85,8 @@ export const glowSprite: Sprite = (p, seed, age, octaves) => {
  * edges and ends are `markEnvelope`, applied by the ribbon.
  */
 export const tyreMarkAlpha: MarkAlpha = (u, v, tread) => {
-  // The pattern gives way to a plain smear from 8 to 30 m away.
-  const viewDist = positionView.length()
+  // The pattern gives way to a plain smear from 8 to 30 m away; evaluate view distance per vertex.
+  const viewDist = positionView.length().toVarying('vMarkDist')
   const near = float(1).sub(smoothstep(8, 30, viewDist))
   const depth = tread.mul(near)
   const ribs = 6, lugs = 3
@@ -125,17 +125,21 @@ export const tyreMarkAlpha: MarkAlpha = (u, v, tread) => {
 
 /** The arithmetic `markEnvelope` and `markOpacity` need, for numbers (tests) or shader nodes. */
 export interface EnvelopeOps<X> {
-  smoothstep(a: number, b: number | X, x: X): X
+  smoothstep(a: number | X, b: number | X, x: X): X
+  /** A number or value times a number. */
+  scale(a: number | X, k: number): X
+  max(a: X, b: X): X
   mul(a: X, b: X): X
   oneMinus(x: X): X
   min(a: X, b: number): X
 }
 export const numberOps: EnvelopeOps<number> = {
   smoothstep: (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) },
+  scale: (a, k) => a * k, max: (a, b) => Math.max(a, b),
   mul: (a, b) => a * b, oneMinus: (x) => 1 - x, min: (a, b) => Math.min(a, b),
 }
 export const nodeOps: EnvelopeOps<N> = {
-  smoothstep: (a, b, x) => smoothstep(a, b, x), mul: (a, b) => a.mul(b), oneMinus: (x) => float(1).sub(x), min: (a, b) => a.min(b),
+  smoothstep: (a, b, x) => smoothstep(a, b, x), scale: (a, k) => float(a).mul(k), max: (a, b) => a.max(b), mul: (a, b) => a.mul(b), oneMinus: (x) => float(1).sub(x), min: (a, b) => a.min(b),
 }
 
 /** The most any one mark can cover the ground, whatever the strength setting. */
@@ -150,10 +154,32 @@ export const MAX_MARK_ALPHA = .85
  * fade-in time): zero right at the tyre, so the head of a track grows in instead of appearing.
  */
 export function markEnvelope<X>(o: EnvelopeOps<X>, u: X, start: X, end: X, age: X, soft: number | X, fade: number, arrive: X): X {
-  const across = o.mul(o.smoothstep(0, soft, u), o.smoothstep(0, soft, o.oneMinus(u)))
-  const along = o.mul(o.smoothstep(0, fade, start), o.smoothstep(0, fade, end))
-  return o.mul(o.mul(o.mul(across, along), o.oneMinus(o.smoothstep(.3, 1, age))), o.smoothstep(0, 1, arrive))
+  return o.mul(markAcross(o, u, soft), markAlong(o, start, end, age, fade, arrive))
 }
+/** `markEnvelope` across the mark only: 0 at each edge, 1 in the middle. */
+export function markAcross<X>(o: EnvelopeOps<X>, u: X, soft: number | X): X {
+  return o.mul(o.smoothstep(0, soft, u), o.smoothstep(0, soft, o.oneMinus(u)))
+}
+/** `markEnvelope` along the mark and over its life only: its ends, its fade with age and its ease in. */
+export function markAlong<X>(o: EnvelopeOps<X>, start: X, end: X, age: X, fade: number, arrive: X): X {
+  const along = o.mul(o.smoothstep(0, fade, start), o.smoothstep(0, fade, end))
+  return o.mul(o.mul(along, o.oneMinus(o.smoothstep(.3, 1, age))), o.smoothstep(0, 1, arrive))
+}
+
+/** Where across the soft edge (0 the outer edge, 1 where the flat middle begins) the displaced rim peaks. */
+export const SHOULDER_PEAK = .25
+/**
+ * The rim of ground a tyre displaces to each side of a print (issue 331), 0 to 1 across the
+ * mark: nothing at the outer edge, a peak a quarter of the way into the soft edge, nothing by
+ * three quarters. The trough is `markAcross`; at the rim's peak the trough has barely begun, so
+ * a rim paler than the ground shows outside a darker middle, the way a pressed groove reads.
+ */
+export function markShoulder<X>(o: EnvelopeOps<X>, u: X, soft: number | X): X {
+  const side = (x: X) => o.mul(o.smoothstep(0, o.scale(soft, SHOULDER_PEAK), x), o.oneMinus(o.smoothstep(o.scale(soft, SHOULDER_PEAK), o.scale(soft, .75), x)))
+  return o.max(side(u), side(o.oneMinus(u)))
+}
+/** The most a print's tread depth counts toward its rim: mud displaces no more than soil. */
+export const SHOULDER_TREAD = .6
 
 /** A mark's alpha before its envelope: its own alpha times the strength setting, bounded. */
 export function markOpacity<X>(o: EnvelopeOps<X>, alpha: X, strength: X): X {
@@ -237,17 +263,35 @@ export function flameTongue(p: N, seed: N, flow: N, turbulence: N, octaves: numb
   const sway = sin(y.mul(4.4).sub(flow.mul(.9)).add(seed.x.mul(40))).mul(.24)
   const curl = big.sub(.5).mul(1.7).add(mid.sub(.5).mul(.55)).add(sway).mul(y.pow(1.1)).mul(turbulence)
   const x = p.x.add(curl)
-  // Half width up the flame: a belly a fifth of the way up, then a long concave run to the tip.
-  const half = smoothstep(-.12, .22, y).mul(.72).mul(float(1).sub(y).pow(1.25)).add(.035).mul(big.mul(.5).add(.75))
-  const tongue = float(1).sub(x.abs().div(half)).mul(1.45)
-  const wall = float(1).sub(smoothstep(.6, 1, p.x.abs())).mul(big.mul(1.7).sub(.12)).add(float(1).sub(y).mul(.4)).sub(y.mul(.75)).mul(1.3)
+  // Guard single-tongue (pow+div) and wall-line branches separately so tongues skip wall math and fire lines skip tongue pow/div.
+  const bodyShape = Fn(() => {
+    const out = float(0).toVar()
+    const sp = spread.toVar()
+    If(sp.lessThan(0.999), () => {
+      // Half width up the flame: a belly a fifth of the way up, then a long concave run to the tip.
+      const half = smoothstep(-.12, .22, y).mul(.72).mul(float(1).sub(y).pow(1.25)).add(.035).mul(big.mul(.5).add(.75))
+      const tongue = float(1).sub(x.abs().div(half)).mul(1.45)
+      out.addAssign(tongue.mul(float(1).sub(sp)))
+    })
+    If(sp.greaterThan(0.001), () => {
+      const wall = float(1).sub(smoothstep(.6, 1, p.x.abs())).mul(big.mul(1.7).sub(.12)).add(float(1).sub(y).mul(.4)).sub(y.mul(.75)).mul(1.3)
+      out.addAssign(wall.mul(sp))
+    })
+    return out
+  })()
   const tear = mid.mul(.8).add(fine.mul(.55)).mul(y.mul(1.4).add(.1))
-  const planted = float(1).sub(loose)
-  const root = float(1).sub(smoothstep(0, .3, y)).mul(float(1).sub(p.x.abs())).max(0).mul(.35).mul(planted)
+  const root = Fn(() => {
+    const out = float(0).toVar()
+    const planted = float(1).sub(loose).toVar()
+    If(planted.greaterThan(0.001).and(y.lessThan(0.3)), () => {
+      out.assign(float(1).sub(smoothstep(0, .3, y)).mul(float(1).sub(p.x.abs())).max(0).mul(.35).mul(planted))
+    })
+    return out
+  })()
   // The lower end: a soft foot for a planted flame (softer and uneven along a wide fire line, whose
   // base would otherwise draw as a ruled line), a rounded tail for a loose lick.
   const foot = smoothstep(0, mix(mix(float(.13), big.mul(.3).add(.14), spread), float(.42), loose), y)
-  const raw = mix(tongue, wall, spread).sub(tear).add(root).mul(foot).mul(float(1).sub(smoothstep(.8, 1, y)))
+  const raw = bodyShape.sub(tear).add(root).mul(foot).mul(float(1).sub(smoothstep(.8, 1, y)))
   const heat = raw.clamp(0, 1)
   return { heat: heat.pow(1.45).mul(mix(float(1.12), float(.5), y)).clamp(0, 1), cover: smoothstep(.01, .2, heat) }
 }
@@ -260,9 +304,19 @@ export function flameTongue(p: N, seed: N, flow: N, turbulence: N, octaves: numb
  * see-through, lit but hiding nothing: solid, it drew a dark outline round every flame by day.
  */
 export function fireOutput(shape: FlameShape, strength: N, body: N): SpriteLook {
-  const light = fireRamp(shape.heat).mul(shape.cover).mul(strength)
-  const solid = mix(float(1), float(.82), smoothstep(.3, .8, shape.heat)).mul(smoothstep(.01, .3, shape.heat))
-  return { rgb: light, alpha: shape.cover.mul(solid).mul(body).mul(strength.min(1)).clamp(0, .96) }
+  const out = Fn(() => {
+    const res = vec4(0, 0, 0, 0).toVar()
+    const cov = shape.cover.toVar()
+    const str = strength.toVar()
+    // Transparent flame margins have cover == 0; skip the 5-stop HDR fireRamp and solid smoothsteps there.
+    If(cov.greaterThan(0.001).and(str.greaterThan(0.001)), () => {
+      const light = fireRamp(shape.heat).mul(cov).mul(str)
+      const solid = mix(float(1), float(.82), smoothstep(.3, .8, shape.heat)).mul(smoothstep(.01, .3, shape.heat))
+      res.assign(vec4(light, cov.mul(solid).mul(body).mul(str.min(1)).clamp(0, .96)))
+    })
+    return res
+  })()
+  return { rgb: out.xyz, alpha: out.w }
 }
 
 /** Blend a material as light plus cover: its colour is added whole, its alpha hides what is behind. */

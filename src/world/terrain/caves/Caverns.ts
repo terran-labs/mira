@@ -148,12 +148,21 @@ export class Caverns implements System {
       stats.count++
     }
     this.stats = stats
+    this.lastSyncX = NaN
+    this.lastSyncZ = NaN
     markStaticCurveTree(this.group)
     this.place()
   }
 
+  private lastSyncX = NaN
+  private lastSyncZ = NaN
   /** Shift each collider to the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
+    if (!this.entries.length) return
+    const sdx = px - this.lastSyncX, sdz = pz - this.lastSyncZ
+    if (sdx * sdx + sdz * sdz < 36) return
+    this.lastSyncX = px
+    this.lastSyncZ = pz
     const size = this.sampler.data.size
     for (const entry of this.entries) {
       const c = entry.placement
@@ -169,20 +178,27 @@ export class Caverns implements System {
     if (!this.entries.length || !this.camera) return
     const cam = this.camera.position
     const size = this.sampler.data.size
-    for (const entry of this.entries) {
+    for (let ei = 0; ei < this.entries.length; ei++) {
+      const entry = this.entries[ei]
       const c = entry.placement
       const wx = nearestImage(c.centreX, cam.x, size), wz = nearestImage(c.centreZ, cam.z, size)
-      const dist = Math.hypot(wx - cam.x, wz - cam.z)
+      const dx = wx - cam.x, dz = wz - cam.z
+      const distSq = dx * dx + dz * dz
       // The hill's surface over the pit is ground: it is drawn as far as the ground is.
       const visible = !overHorizon(wx, wz, c.clearRadius + 30, entry.top + 12)
-      const near = dist <= LOD_DISTANCE + c.clearRadius
-      entry.levels.forEach((level, i) => {
+      const lodD = LOD_DISTANCE + c.clearRadius
+      const drawD = this.drawDistance + c.clearRadius
+      const near = distSq <= lodD * lodD
+      const rockInRange = distSq <= drawD * drawD
+      const levels = entry.levels
+      for (let i = 0; i < levels.length; i++) {
+        const level = levels[i]
         const on = visible && (i === 0) === near
-        level.ground.position.set(wx, 0, wz)
-        level.rock.position.set(wx, 0, wz)
+        if (level.ground.position.x !== wx || level.ground.position.z !== wz) level.ground.position.set(wx, 0, wz)
+        if (level.rock.position.x !== wx || level.rock.position.z !== wz) level.rock.position.set(wx, 0, wz)
         level.ground.visible = on
-        level.rock.visible = on && dist <= this.drawDistance + c.clearRadius
-      })
+        level.rock.visible = on && rockInRange
+      }
     }
   }
 

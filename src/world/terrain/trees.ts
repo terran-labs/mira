@@ -13,7 +13,7 @@
 import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { nearestImage } from '../../../shared/wrap'
-import { overHorizon } from '../curve'
+import { markStaticCurveTree, overHorizon } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
 import { SceneryCatalog } from './sceneryCatalog'
@@ -238,7 +238,11 @@ export class Trees implements System {
   private readonly glow = new THREE.MeshStandardNodeMaterial({
     vertexColors: true, roughness: 0.35, metalness: 0, emissive: new THREE.Color(0x19d6c6), emissiveIntensity: 1.6,
   })
-  private readonly capsules = new Map<number, RAPIER.Collider>()
+  private readonly capsules = new Map<number, { collider: RAPIER.Collider; wx: number; wz: number }>()
+  private readonly capsuleUp = new THREE.Vector3(0, 1, 0)
+  private readonly capsuleAxis = new THREE.Vector3()
+  private readonly capsuleQuat = new THREE.Quaternion()
+  private readonly capsulePos = { x: 0, y: 0, z: 0 }
   private lastX = Infinity
   private lastZ = Infinity
   private patches: THREE.InstancedMesh[] = []
@@ -320,6 +324,7 @@ export class Trees implements System {
       this.patches.push(mesh)
       this.group.add(mesh)
     })
+    markStaticCurveTree(this.group)
   }
 
   syncColliders(px: number, pz: number): void {
@@ -328,6 +333,7 @@ export class Trees implements System {
     this.lastX = px
     this.lastZ = pz
     const { trees, size, seed } = this.sampler.data
+    const axis = this.capsuleAxis, quat = this.capsuleQuat, up = this.capsuleUp, pos = this.capsulePos
     for (let i = 0; i < this.count; i++) {
       const k = i * TREE_STRIDE
       const species = trees[k + 4]
@@ -335,27 +341,33 @@ export class Trees implements System {
       if (!stem) continue
       const x = nearestImage(trees[k], px, size), z = nearestImage(trees[k + 2], pz, size)
       const existing = this.capsules.get(i)
-      if ((x - px) ** 2 + (z - pz) ** 2 > 65 ** 2) {
+      const dx = x - px, dz = z - pz
+      if (dx * dx + dz * dz > 4225) {
         if (existing) {
-          this.world.removeCollider(existing, true)
+          this.world.removeCollider(existing.collider, true)
           this.capsules.delete(i)
         }
         continue
       }
+      if (existing && existing.wx === x && existing.wz === z) continue
       const scale = trees[k + 3], hash = hash2(i, 7, seed)
       const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) / 255))
       const angle = (hash & 255) / 255 * Math.PI * 2
-      const axis = V(stem.lean * girth * Math.cos(angle), stem.height * scale, -stem.lean * girth * Math.sin(angle))
-      const center = axis.clone().multiplyScalar(0.5).add(V(x, trees[k + 1] - FOOT_SINK[species] * scale, z))
+      axis.set(stem.lean * girth * Math.cos(angle), stem.height * scale, -stem.lean * girth * Math.sin(angle))
+      pos.x = x + axis.x * 0.5
+      pos.y = trees[k + 1] - FOOT_SINK[species] * scale + axis.y * 0.5
+      pos.z = z + axis.z * 0.5
       if (existing) {
-        const old = existing.translation()
-        if (Math.abs(old.x - center.x) > 0.01 || Math.abs(old.z - center.z) > 0.01) existing.setTranslation(center)
+        existing.wx = x; existing.wz = z
+        existing.collider.setTranslation(pos)
       } else {
         const radius = (stem.radius + stem.tip) * 0.5 * girth
-        const shape = RAPIER.ColliderDesc.capsule(axis.length() / 2 - radius, radius)
-          .setRotation(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), axis.normalize()))
-          .setTranslation(center.x, center.y, center.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-        this.capsules.set(i, this.world.createCollider(shape))
+        const axisLen = axis.length()
+        axis.divideScalar(axisLen || 1)
+        const shape = RAPIER.ColliderDesc.capsule(axisLen / 2 - radius, radius)
+          .setRotation(quat.setFromUnitVectors(up, axis))
+          .setTranslation(pos.x, pos.y, pos.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+        this.capsules.set(i, { collider: this.world.createCollider(shape), wx: x, wz: z })
       }
     }
   }
@@ -363,7 +375,9 @@ export class Trees implements System {
   update(): void {
     const c = this.camera.position
     const size = this.sampler.data.size
-    for (const p of this.patches) {
+    const patches = this.patches
+    for (let i = 0; i < patches.length; i++) {
+      const p = patches[i]
       const s = p.boundingSphere!
       const ox = size * Math.round((c.x - s.center.x) / size)
       const oz = size * Math.round((c.z - s.center.z) / size)
@@ -383,7 +397,7 @@ export class Trees implements System {
       this.group.remove(p)
       p.dispose()
     }
-    for (const collider of this.capsules.values()) this.world.removeCollider(collider, true)
+    for (const entry of this.capsules.values()) this.world.removeCollider(entry.collider, true)
     this.capsules.clear()
     this.lastX = this.lastZ = Infinity
     this.patches = []

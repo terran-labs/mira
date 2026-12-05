@@ -1,3 +1,4 @@
+import { formatInt } from './formatNumber'
 /**
  * The ?blank=1 counter (core/flashSwitches.ts): the blank-frame recorder's counts on screen, so
  * the owner can watch them on his phone without pasting a report, and a Test flash control.
@@ -109,7 +110,7 @@ export function startFlashCounter(recorder: () => BlankFrameRecorder | null, inP
     const lines: string[] = []
     // Once a test flash has gone unseen, a zero would be a false all-clear.
     // At most 22 characters a line, as the canary's and the probe's (see place()).
-    if (r) lines.push(`${r.testsAsked > 0 && r.testsSeen === 0 ? 'Recorder blind here:\nit cannot see frames' : `Blank ${r.blank}  partly ${r.partly}`}\nTest seen ${r.testsSeen} of ${r.testsAsked}`)
+    if (r) lines.push(`${r.testsAsked > 0 && r.testsSeen === 0 ? 'Recorder blind here:\nit cannot see frames' : `Blank ${formatInt(r.blank)}  partly ${formatInt(r.partly)}`}\nTest seen ${formatInt(r.testsSeen)} of ${formatInt(r.testsAsked)}`)
     if (c) lines.push(c.counterLines())
     if (p) lines.push(p.counterLines())
     const line = lines.join('\n')

@@ -61,6 +61,7 @@ describe('hovercraft repulsor pads', () => {
   })
 
   it('rides over deep liquid on its pads, its hull clear of the surface', () => {
+    params.set('hover.stunts', 1)
     const h = harness(9.81, false); h.terrain.heightAt = () => -30; h.terrain.liquidHeightAt = () => 5
     const v = new Hovercraft(h.game, h.terrain, new T.Vector3(0, 7, 0)); v.isLocal = false
     for (let i = 0; i < 500; i++) { h.step(v); expect(v.body.translation().y).toBeGreaterThan(5) }
@@ -70,6 +71,7 @@ describe('hovercraft repulsor pads', () => {
 
   it('at its top speed over rolling ground it stays upright and on its pads', () => {
     // The owner, issue 98: it must hold together at its top speed, not porpoise or launch on bumps.
+    params.set('hover.stunts', 1)
     const h = harness(9.81, false)
     h.terrain.heightAt = (x, z) => .6 + .35 * Math.sin(x / 1.7) * Math.sin(z / 2.3) + .25 * Math.sin(z / 1.9 + x / 3.1)
     const v = new Hovercraft(h.game, h.terrain, new T.Vector3(0, 4, 0)); v.isLocal = false
@@ -102,6 +104,7 @@ describe('hovercraft repulsor pads', () => {
   })
 
   it('surfacing from deep water climbs cleanly without launching metres into the air', () => {
+    params.set('hover.stunts', 1)
     const h = harness(9.81, false)
     h.terrain.heightAt = () => -20; h.terrain.liquidHeightAt = () => 5; h.terrain.liquidKindAt = () => 'water'
     const v = new Hovercraft(h.game, h.terrain, new T.Vector3(0, -7, 0)); v.isLocal = false
@@ -137,6 +140,7 @@ describe('hovercraft repulsor pads', () => {
   })
 
   it('high-speed drive over bumpy crest terrain avoids forward cartwheeling while keeping pitch and roll motion', () => {
+    params.set('hover.stunts', 1)
     const h = harness(9.81, false)
     h.terrain.heightAt = (x, z) => 1.8 * Math.exp(-(((z + 50) / 8) ** 2)) + .45 * Math.sin(z / 3.1) + .35 * Math.sin((x + .9) / 2.1) * Math.cos(z / 2.7)
     h.terrain.normalAt = (x, z, out) => {
@@ -172,8 +176,9 @@ describe('hovercraft repulsor pads', () => {
     v.dispose(); h.world.free()
   })
 
-  it('cliff drop tumbles inverted early in the fall then aligns to an 18 deg slope before touchdown', () => {
-    const h = harness(9.81, false), edge = 0, drop = 42, angle = 18 * T.MathUtils.DEG2RAD, slope = Math.tan(angle)
+  it.each([0, 18])('held pitch flips off a cliff and recovers before touching a %i degree slope', degrees => {
+    params.set('hover.stunts', 1)
+    const h = harness(9.81, false), edge = 0, drop = 42, angle = degrees * T.MathUtils.DEG2RAD, slope = Math.tan(angle)
     h.terrain.heightAt = (x, z) => (z > edge ? drop : x * slope)
     h.terrain.normalAt = (x, z, out) => {
       const e = .25, c = h.terrain.heightAt(x, z)
@@ -189,21 +194,26 @@ describe('hovercraft repulsor pads', () => {
     h.step(v, 80)
     v.input.y = 1
     for (let i = 0; i < 300 && v.body.translation().z > edge; i++) h.step(v)
-    v.input.y = 0
+    v.input.y = 1
     v.body.setLinvel({ x: 0, y: 0, z: -22 }, true)
-    v.body.setAngvel({ x: 5.5, y: 0, z: 2.5 }, true)
     const slopeNormal = new T.Vector3(-Math.sin(angle), Math.cos(angle), 0)
     const upVec = new T.Vector3()
-    let minUp = 1, touchdownAlign = 0
+    let minUp = 1, touchdownAlign = 0, airPitch = 0
+    const right = new T.Vector3(), rotation = new T.Quaternion()
     for (let i = 0; i < 400; i++) {
       h.step(v)
       upVec.set(0, 1, 0).applyQuaternion(new T.Quaternion().copy(v.body.rotation()))
+      if (!v.wheelsGrounded && v.body.translation().y - h.terrain.heightAt(v.body.translation().x, v.body.translation().z) > 12) {
+        right.set(1, 0, 0).applyQuaternion(rotation.copy(v.body.rotation()))
+        airPitch += right.dot(v.body.angvel()) * h.world.timestep
+      }
       minUp = Math.min(minUp, upVec.y)
-      if (v.wheelsGrounded > 0 && touchdownAlign === 0) touchdownAlign = upVec.dot(slopeNormal)
+      if (airPitch < -Math.PI && v.wheelsGrounded > 0 && touchdownAlign === 0) touchdownAlign = upVec.dot(slopeNormal)
       if (v.wheelsGrounded >= 3 && i > 180) break
     }
     upVec.set(0, 1, 0).applyQuaternion(new T.Quaternion().copy(v.body.rotation()))
-    expect(minUp).toBeLessThan(0)
+    expect(airPitch).toBeLessThan(-Math.PI)
+    expect(minUp).toBeLessThan(-.95)
     expect(touchdownAlign).toBeGreaterThan(.85)
     expect(upVec.dot(slopeNormal)).toBeGreaterThan(.85)
     expect(finite(v)).toBe(true)

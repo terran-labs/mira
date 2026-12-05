@@ -58,7 +58,7 @@ export function levelsTable(source) {
  * parameter's own default.
  */
 export function presetsTable(source, ids) {
-  const head = '| Setting | Minimal | Low | Medium | High | Ultra | Cinematic |\n|---|---|---|---|---|---|---|'
+  const head = '| Setting | Minimal | Low | Medium | High | Cinematic | Ultra |\n|---|---|---|---|---|---|---|'
   const rows = ids.map(id => {
     const value = new RegExp(`'${id.replace(/\./g, '\\.')}':\\s*(\\[[^\\]]*\\]|\\w+)`).exec(source)?.[1]
     if (!value) throw new Error(`${id} not found in PRESET_TABLE`)
@@ -98,7 +98,7 @@ export function axisTable(source) {
   ].join('\n')
 }
 
-export const PRESET_ROWS = ['gfx.shadowQuality', 'gfx.vehicleShading', 'vehicle.detailNear', 'lava.particleBudget', 'water.seabedLife', 'water.rippleSize', 'post.clouds', 'sky.atmoRaySteps', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
+export const PRESET_ROWS = ['gfx.shadowQuality', 'gfx.vehicleShading', 'vehicle.detailNear', 'lava.particleBudget', 'water.seabedLife', 'water.rippleSize', 'post.clouds', 'post.underwaterFocus', 'post.underwaterFocusScale', 'sky.atmoRaySteps', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
 
 const GENERATORS = {
   levels: () => levelsTable(read('src/core/quality.ts')),

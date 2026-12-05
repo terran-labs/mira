@@ -7,7 +7,7 @@
 // Two pages in one room on this checkout's server (serve-stable, with its room). A, the observer,
 // enters at High; B, the other player, enters at Minimal and parks 400 m behind A's camera. For each
 // kind: B switches to it out of sight, then is placed in front of A's camera at 30, 60, 90 and 120 m
-// in turn, a second each, while A records every pipeline created. Then A climbs to Ultra through the
+// in turn, a second each, while A records every pipeline created. Then A climbs to Cinematic through the
 // shell's veil, as a player does, and the three kinds are shown again.
 import { writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
@@ -105,7 +105,7 @@ try {
     await a.evaluate(() => window.mira.game.quality.setLevel(4))
     await a.waitForFunction(() => window.mira.game.quality.governor.level === 4 && !document.querySelector('.quality-change-veil'), null, { timeout: 120000 })
     await frames(a, 90)
-    await show('after a climb to Ultra')
+    await show('after a climb to Cinematic')
   }
 } catch (e) { out.errors.push(String(e)) } finally {
   await writeFile(`/tmp/syn3h-queue/remote-view-builds-${label}.json`, JSON.stringify(out, null, 2))

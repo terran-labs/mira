@@ -66,6 +66,11 @@ export function hasWaterSplit(): boolean {
   return splitState.active > 0.5
 }
 
+/** True unless the world's water manager has explicitly turned water splitting off (dry/lava/frozen worlds). */
+export function mayHaveWaterSplit(): boolean {
+  return splitState.managed < 0.5 || splitState.active > 0.5
+}
+
 /** The sea's swell components now, one vec4 (kx, kz, phase, amplitude) each, refreshed per render. */
 const swell = Array.from({ length: SEA_COMPONENTS }, (_, i) => {
   const v = new THREE.Vector4()

@@ -37,6 +37,7 @@ import { LENS_BAND, drawnSeaNearNow, lensBlend, lensNearSeaNow, mediumHere, setL
 import { underwaterShafts } from './shafts'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
+import { resetWaterSight, waterSight } from './sight'
 import { UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
 
 export const waterUnderwater = defineParam<boolean>({ id: 'water.underwater', label: 'Underwater camera', group: 'Water', scope: 'client', default: true })
@@ -99,6 +100,7 @@ export function airFogOf(fogNode: unknown): unknown {
 /** Installed after Environment, before the first frame. Crossings change uniforms only. */
 export class Underwater {
   private tint = uniform(new T.Color())
+  private tintHue = uniform(new T.Vector3(1, 1, 1))
   private extinction = uniform(0.06)
   private blend = uniform(0)
   /** 0 water, 1 lava: which medium the blend shows. */
@@ -118,6 +120,9 @@ export class Underwater {
   private savedEnvironment = 1
   private appliedEnvironment = 1
   private lights: LightState[] = []
+  private readonly lightPool: LightState[] = []
+  private readonly lightingOut = { ambient: 1, direct: 1 }
+  private readonly lookOut = { transmission: 1, extinction: 0.06, red: 0, green: 0, blue: 0 }
   private active = false
   private readonly settings: UnderwaterSettings = { ...UNDERWATER_DEFAULTS, shallow: [...UNDERWATER_DEFAULTS.shallow], deep: [...UNDERWATER_DEFAULTS.deep] }
   private look = -1
@@ -125,12 +130,13 @@ export class Underwater {
   constructor(private game: Game, private terrain: Terrain) {
     const surfaceLook = underwaterLook(0)
     this.tint.value.setRGB(surfaceLook.red, surfaceLook.green, surfaceLook.blue)
-    for (const u of [this.tint, this.extinction, this.blend, this.lava, this.causticLevel, this.causticGain, this.sunDirection, this.seaHue, this.columnLoss, this.pixelTransmission]) {
+    this.syncTintHue()
+    for (const u of [this.tint, this.tintHue, this.extinction, this.blend, this.lava, this.causticLevel, this.causticGain, this.sunDirection, this.seaHue, this.columnLoss, this.pixelTransmission]) {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
     this.savedFog = game.scene.fogNode
     const air = (this.savedFog ?? output) as T.Node<'vec4'>
-    const { tint, extinction, blend, lava, causticLevel, causticGain, sunDirection, seaHue, columnLoss, pixelTransmission } = this
+    const { tint, tintHue, extinction, blend, lava, causticLevel, causticGain, sunDirection, seaHue, columnLoss, pixelTransmission } = this
     const depths = new T.Vector2()
     const causticDepth = uniform(depths).setGroup(renderGroup).onRenderUpdate(() => {
       const range = causticDepthRange(waterCausticDepth.value)
@@ -212,9 +218,8 @@ export class Underwater {
         const window = mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath))
         const kept = exp(waterDist.mul(extinction).negate()).mul(window)
         // Water: the object's colour, absorbed toward the water's hue, then in-scattered light.
-        const hue = tint.div(tint.r.max(tint.g).max(tint.b).max(1e-4))
         const incident = select(emerges, result.rgb, lit)
-        const absorbed = incident.mul(mix(hue, vec3(1), kept))
+        const absorbed = incident.mul(mix(tintHue, vec3(1), kept))
         const shafts = underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava)))
         // The last tenth of a submerged ridge dissolves over a visibility length.
         const residual = kept.mul(smoothstep(0, 0.1, kept))
@@ -241,13 +246,22 @@ export class Underwater {
     airUnder.set(this.fogNode, this.savedFog)
   }
 
+  private syncTintHue() {
+    const c = this.tint.value
+    const peak = Math.max(c.r, c.g, c.b, 1e-4)
+    this.tintHue.value.set(c.r / peak, c.g / peak, c.b / peak)
+  }
+
   /** Restore light overrides without disturbing newer Environment writes. */
   private restore() {
     if (!this.active) return
     const scene = this.game.scene
     if (scene.environmentIntensity === this.appliedEnvironment) scene.environmentIntensity = this.savedEnvironment
-    for (const s of this.lights) if (s.light.intensity === s.applied) s.light.intensity = s.before
-    this.lights = []
+    for (let i = 0; i < this.lights.length; i++) {
+      const s = this.lights[i]
+      if (s.light.intensity === s.applied) s.light.intensity = s.before
+    }
+    this.lights.length = 0
     this.active = false
   }
 
@@ -308,24 +322,28 @@ export class Underwater {
 
     const sky = this.findSky()
     const sunY = sky?.sunDirection?.value?.y ?? 1
-    const lighting = underwaterLighting(sunY, waterNightLight.value)
+    const lighting = underwaterLighting(sunY, waterNightLight.value, this.lightingOut)
     if (sky?.sunDirection?.value) this.sunDirection.value.copy(sky.sunDirection.value)
     this.planetColours()
     this.settings.brightness = waterUnderBrightness.value
     this.settings.visibility = waterUnderVisibility.value
     this.settings.daylight = lighting.ambient
     liquidDaylight.value = this.settings.daylight
-    const look = underwaterLook(Math.max(0, Number.isFinite(depth) ? depth : 0), this.settings)
+    const nearSea = lensNearSeaNow()
+    const needsWaterLook = !(kind === 'lava' && (wet || split)) && (wet || wash > 0 || nearSea || this.blend.value > 0)
+    const look = needsWaterLook ? underwaterLook(Math.max(0, Number.isFinite(depth) ? depth : 0), this.settings, this.lookOut) : this.lookOut
     // At a lava surface the pixels below the line see lava even while the lens centre is above it.
     if (kind === 'lava' && (wet || split)) {
       this.lava.value = 1
       this.tint.value.setRGB(LAVA_GLOW.x, LAVA_GLOW.y, LAVA_GLOW.z)
+      this.syncTintHue()
       this.extinction.value = 2.3 / LAVA_VISIBILITY
-    } else if (wet || wash > 0 || lensNearSeaNow()) {
+    } else if (wet || wash > 0 || nearSea) {
       // At the sea's surface the look is decided per pixel: the water's colours must be ready
       // for the pixels below the line even while the lens centre is above it.
       this.lava.value = 0
       this.tint.value.setRGB(look.red, look.green, look.blue)
+      this.syncTintHue()
       this.extinction.value = look.extinction + wash * 0.3
     }
     // Caustics under the camera's water, or on the bed of a water sea seen from above it.
@@ -341,14 +359,18 @@ export class Underwater {
     } else {
       setWaterSplitSurface(false, -1e9, false)
     }
-    this.causticGain.value = waterCaustics.value * lighting.direct
+    // Zero causticGain when no water surface exists so Volcanic/Desert/Ice Moon skip dFdx/dFdy on all opaque pixels.
+    this.causticGain.value = this.causticLevel.value > -1e8 ? waterCaustics.value * lighting.direct : 0
     sky?.underwaterShaftState?.value.set(this.causticLevel.value, this.lava.value ? 0 : this.causticGain.value)
     const [r, g, b] = this.settings.shallow, peak = Math.max(r, g, b, 1e-4)
     this.seaHue.value.set(r / peak, g / peak, b / peak)
     this.columnLoss.value = 2.3 / Math.max(1, waterClarity.value)
+    // Ground details that multiply the picture (tyre marks) fade with the same water (sight.ts).
+    waterSight.extinction = this.extinction.value; waterSight.level = this.causticLevel.value
+    waterSight.columnLoss = this.columnLoss.value; waterSight.lava = this.lava.value
     if (sky) { sky.underwaterAmount = this.blend.value; sky.underwaterExtinction = this.extinction.value; const c = this.tint.value; sky.underwaterTint.value.set(c.r, c.g, c.b) }
     // Per pixel at a surface: the fog node dims the pixels below the line, the lights stay whole.
-    const perPixel = lensNearSeaNow()
+    const perPixel = nearSea
     this.pixelTransmission.value = perPixel && this.lava.value === 0 ? look.transmission : 1
     if (perPixel || this.blend.value === 0 || this.lava.value === 1) return
     const scene = this.game.scene
@@ -356,10 +378,16 @@ export class Underwater {
     this.savedEnvironment = scene.environmentIntensity
     this.appliedEnvironment = this.savedEnvironment * transmission
     scene.environmentIntensity = this.appliedEnvironment
-    for (const object of scene.children) {
+    const children = scene.children
+    for (let i = 0; i < children.length; i++) {
+      const object = children[i]
       if (!(object instanceof T.DirectionalLight || object instanceof T.HemisphereLight)) continue
       const before = object.intensity, applied = before * transmission
-      this.lights.push({ light: object, before, applied })
+      const slotIdx = this.lights.length
+      let entry = this.lightPool[slotIdx]
+      if (!entry) { entry = { light: object, before, applied }; this.lightPool[slotIdx] = entry }
+      else { entry.light = object; entry.before = before; entry.applied = applied }
+      this.lights.push(entry)
       object.intensity = applied
     }
     this.active = true
@@ -388,6 +416,7 @@ export class Underwater {
   dispose() {
     setLensPlane(false)
     resetWaterSplitSurface()
+    resetWaterSight()
     this.restore()
     cameraAmounts.delete(this.game.camera)
     cameraMedia.delete(this.game.camera)

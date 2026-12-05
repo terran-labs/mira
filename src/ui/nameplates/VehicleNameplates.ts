@@ -1,3 +1,4 @@
+import { formatInt } from '../formatNumber'
 import { badgedName } from '../playerMarks'
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
@@ -199,7 +200,7 @@ export class VehicleNameplates {
   /** Write the stacked count, and the padding that keeps the name clear of it. */
   private showMore(p: Plate, count: number): void {
     if (count === p.moreCount && (count || !p.more.textContent)) return
-    p.moreCount = count; p.more.textContent = count ? `+${count}` : ''
+    p.moreCount = count; p.more.textContent = count ? `+${formatInt(count)}` : ''
   }
   /**
    * Hide or show every plate. Called every frame, so written only on a change: Chrome counts a

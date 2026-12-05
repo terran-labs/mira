@@ -55,6 +55,11 @@ export class ChargeMotes {
    */
   update(at: THREE.Vector3, charge: number, time: number, facing?: THREE.Quaternion): void {
     const active = charge >= 0
+    if (!active && this.warming === 0) {
+      this.mesh.visible = false
+      this.last = time
+      return
+    }
     this.mesh.position.copy(at)
     if (facing) this.mesh.quaternion.copy(facing)
     const few = levelNumber(graphicsLevel.value) === 0

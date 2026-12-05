@@ -7,7 +7,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, cos, cross, float, fract, mix, mx_fractal_noise_float, normalize, renderGroup,
-  select, sin, smoothstep, uniform, uv, vec2, vec3,
+  select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { applyCurve } from '../curve'
@@ -226,20 +226,38 @@ export class WaterfallMist {
     })
     material.positionNode = centre.add(right.mul(q.x.mul(halfSize))).add(up.mul(q.y.mul(halfSize)))
 
+    const light = createMistLighting()
+    const tint = waterTint()
+    // Carry per-vertex rotated quad coords, age, distance, billboard basis, fade, and forward sun
+    // scatter as varyings so mist fragments skip all billboard trig, cross products, and 4 smoothsteps.
+    const lifeFade = smoothstep(0, 0.16, age).mul(float(1).sub(smoothstep(0.38, 1, age)))
+    const nearFade = smoothstep(2, 7, dist)
+    const farFade = float(1).sub(smoothstep(130, 240, dist))
+    const fwdDot = view.negate().dot(light.sunDir).max(0)
+    const forwardScatter = fwdDot.mul(fwdDot).mul(fwdDot).mul(0.55)
+    const vMistRQ = vec4(rq, age, dist).toVarying('vMistRQ')
+    const vMistRight = right.toVarying('vMistRight')
+    const vMistUp = up.toVarying('vMistUp')
+    const vMistView = view.toVarying('vMistView')
+    const vMistFadeFwd = vec2(lifeFade.mul(nearFade).mul(farFade).mul(config.z).mul(this.strength), forwardScatter).toVarying('vMistFadeFwd')
+    const vRq = vMistRQ.xy
+    const vAge = vMistRQ.z
+    const vDist = vMistRQ.w
+
     const qLenSq = q.lengthSq()
     const noisePair = Fn(() => {
       const out = vec2(0.5, 0.5).toVar()
       // Empty quad corners (|q|^2 >= 1.44 -> radialDist >= 0.99 -> softDisc == 0) skip all 4 FBM octaves.
       If(qLenSq.lessThan(1.44), () => {
         const noiseCoord = vec3(
-          rq.mul(1.85).add(vec2(random.z.mul(41.7), random.y.mul(11.3))),
-          age.mul(0.55).add(random.x.mul(19.1)),
+          vRq.mul(1.85).add(vec2(random.z.mul(41.7), random.y.mul(11.3))),
+          vAge.mul(0.55).add(random.x.mul(19.1)),
         )
         out.x.assign(mx_fractal_noise_float(noiseCoord, 2, 2, 0.5).mul(0.5).add(0.5))
         // Skip fine 2-octave FBM past 110 m where high-frequency mist detail falls below a pixel.
-        If(dist.lessThan(110), () => {
+        If(vDist.lessThan(110), () => {
           out.y.assign(mx_fractal_noise_float(
-            vec3(rq.mul(4.1).add(vec2(random.x.mul(29.3), random.z.mul(53.1))), age.mul(0.85)),
+            vec3(vRq.mul(4.1).add(vec2(random.x.mul(29.3), random.z.mul(53.1))), vAge.mul(0.85)),
             2, 2, 0.5,
           ).mul(0.5).add(0.5))
         })
@@ -252,29 +270,25 @@ export class WaterfallMist {
 
     const radialDist = qLenSq.sqrt().add(coarse.sub(0.5).mul(0.42))
     const softDisc = float(1).sub(smoothstep(0.08, 0.98, radialDist)).max(0)
-    const wispMask = smoothstep(0.18, 0.78, fbm.mul(softDisc.max(1e-4).pow(0.7)))
-    const lifeFade = smoothstep(0, 0.16, age).mul(float(1).sub(smoothstep(0.38, 1, age)))
-    const nearFade = smoothstep(2, 7, dist)
-    const farFade = float(1).sub(smoothstep(130, 240, dist))
+    const wispMask = Fn(() => {
+      const out = float(0).toVar()
+      const sd = softDisc.toVar()
+      If(sd.greaterThan(0.001), () => {
+        out.assign(smoothstep(0.18, 0.78, fbm.mul(sd.pow(0.7))))
+      })
+      return out
+    })()
     material.opacityNode = softDisc
       .mul(mix(0.35, 1, wispMask))
-      .mul(lifeFade)
-      .mul(nearFade)
-      .mul(farFade)
-      .mul(config.z)
-      .mul(this.strength)
+      .mul(vMistFadeFwd.x)
 
-    const light = createMistLighting()
-    const tint = waterTint()
     const zBulge = float(1).sub(qLenSq).max(0.08).sqrt()
-    const puffNormal = normalize(right.mul(q.x).add(up.mul(q.y)).add(view.mul(zBulge)))
+    const puffNormal = normalize(vMistRight.mul(q.x).add(vMistUp.mul(q.y)).add(vMistView.mul(zBulge)))
     const ndotl = puffNormal.dot(light.sunDir).clamp(-1, 1)
     const wrapDiffuse = smoothstep(-0.35, 0.85, ndotl)
-    const fwdDot = view.negate().dot(light.sunDir).max(0)
-    const forwardScatter = fwdDot.mul(fwdDot).mul(fwdDot).mul(0.55)
     const hemiFactor = puffNormal.y.mul(0.5).add(0.5)
     const ambient = mix(light.groundRad, light.skyRad, hemiFactor)
-    const direct = light.sunRad.mul(wrapDiffuse.add(forwardScatter))
+    const direct = light.sunRad.mul(wrapDiffuse.add(vMistFadeFwd.y))
     const mistTint = mix(tint, vec3(0.95, 0.98, 1), 0.72)
     const densityShade = mix(0.82, 1.08, coarse)
     material.colorNode = mistTint
@@ -296,25 +310,26 @@ export class WaterfallMist {
 
   update(dt: number, cameraX: number, cameraZ: number, cameraY = 0, exposureDim = 1): void {
     this.clock.value += dt
-    this.strength.value = waterfallMist.value
-    this.exposureDim.value = exposureDim
-    if (this.mesh) {
-      let show = waterfallMist.value > 0
-      if (show && this.falls.length > 0 && this.tile.value > 0) {
-        const tile = this.tile.value
-        show = false
-        for (let i = 0; i < this.falls.length; i++) {
-          const f = this.falls[i]
-          const sx = Math.round((cameraX - f.x) / tile) * tile
-          const sz = Math.round((cameraZ - f.z) / tile) * tile
-          const dx = f.x + sx - cameraX
-          const dz = f.z + sz - cameraZ
-          const dy = f.y - cameraY
-          if (dx * dx + dy * dy + dz * dz < 260 * 260) { show = true; break }
-        }
+    if (!this.mesh) return
+    const str = waterfallMist.value
+    let show = str > 0
+    if (show && this.falls.length > 0 && this.tile.value > 0) {
+      const tile = this.tile.value
+      show = false
+      for (let i = 0; i < this.falls.length; i++) {
+        const f = this.falls[i]
+        const sx = Math.round((cameraX - f.x) / tile) * tile
+        const sz = Math.round((cameraZ - f.z) / tile) * tile
+        const dx = f.x + sx - cameraX
+        const dz = f.z + sz - cameraZ
+        const dy = f.y - cameraY
+        if (dx * dx + dy * dy + dz * dz < 260 * 260) { show = true; break }
       }
-      this.mesh.visible = show
     }
+    this.mesh.visible = show
+    if (!show) return
+    this.strength.value = str
+    this.exposureDim.value = exposureDim
     // The wind where the camera is: mist is only seen nearby, and one sample keeps it one draw.
     windDrift(cameraX, cameraY, cameraZ, this.drift)
     this.wind.value.set(this.drift.x, this.drift.z)

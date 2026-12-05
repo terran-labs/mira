@@ -217,8 +217,9 @@ export class FireflyScare {
     this.frame++
     for (const o of vehicles ?? []) {
       const x = o.position.x, z = o.position.z
-      const d2 = (x - cam.x) ** 2 + (z - cam.z) ** 2
-      if (d2 > 80 * 80) continue
+      const dx = x - cam.x, dz = z - cam.z
+      const d2 = dx * dx + dz * dz
+      if (d2 > 6400) continue
       const clearance = Math.max(0, o.position.y - heightAt(x, z))
       if (clearance > 6) continue
       let i = slots.length - 1
@@ -234,11 +235,12 @@ export class FireflyScare {
       if (!s.o || flee <= 0) { live.w = 0; ghost.w = 0; continue }
       const x = s.o.position.x, z = s.o.position.z
       let m = this.seen.get(s.o)
+      const moved = m ? Math.hypot(x - m.x, z - m.z) : 0
       // New, back after a gap, or moved further than any drive: start where it is now.
-      const jumped = !m || m.seen !== this.frame - 1 || Math.hypot(x - m.x, z - m.z) > 4 + 90 * dt
+      const jumped = !m || m.seen !== this.frame - 1 || moved > 4 + 90 * dt
       if (!m) { m = { x, z, gx: x, gz: z, r: 0, seen: 0 }; this.seen.set(s.o, m) }
       if (jumped) { m.gx = x; m.gz = z; m.r = 0 }
-      const speed = jumped || dt <= 0 ? 0 : Math.hypot(x - m.x, z - m.z) / dt
+      const speed = jumped || dt <= 0 ? 0 : moved / dt
       const k = Math.min(1, Math.max(0, (speed - 0.5) / 7.5))
       const want = (2.2 + (flee - 2.2) * k * k * (3 - 2 * k)) * (1 - s.clearance / 6)
       // The radius eases over about half a second, and the ghost trails by a second and a half.

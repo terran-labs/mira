@@ -1,3 +1,5 @@
+import {headlightLevel as vehicleNightAmount} from '../../world/headlightDaylight'
+export {vehicleNightAmount}
 import {hotExposureDim,hotExposureNode} from './hotExposure'
 import * as T from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
@@ -15,12 +17,6 @@ function sceneSky(scene: T.Scene): SkyLike | null {
  sky = (scene.children.find(o => 'sunDirection' in o) as SkyLike | undefined) ?? null
  sceneSkyCache.set(scene, sky)
  return sky
-}
-
-/** Match the effects' night ramp without changing the world's exposure or lighting. */
-export function vehicleNightAmount(scene:T.Scene):number {
- const sky=sceneSky(scene)
- return T.MathUtils.clamp((.08-(sky?.sunDirection?.value.y??1))/.18,0,1)
 }
 
 const sharedNight = uniform(0).setGroup(renderGroup).onRenderUpdate(frame => {
@@ -64,7 +60,7 @@ export function addNightReadability(root:T.Object3D):void {
     material.onBeforeRender=function(renderer,scene,camera,geometry,object,group){
      before.call(this,renderer,scene,camera,geometry,object,group)
      const sky=sceneSky(scene)
-     const night=T.MathUtils.clamp((.08-(sky?.sunDirection?.value.y??1))/.18,0,1)
+     const night=vehicleNightAmount(scene)
      this.emissive.copy(original).multiplyScalar(sky ? hotExposureDim(renderer.toneMappingExposure) : 1);this.emissive.r+=this.color.r*.018*night;this.emissive.g+=this.color.g*.018*night;this.emissive.b+=this.color.b*.018*night
     }
    }

@@ -1,7 +1,8 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {attribute,cameraPosition,cross,float,positionLocal,positionView,positionWorld,smoothstep,uniform,uv,vec3} from 'three/tsl'
-import {markEnvelope,markOpacity,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
+import {attribute,cameraPosition,cross,float,positionLocal,positionView,positionWorld,smoothstep,uniform,uv,vec3,vec4} from 'three/tsl'
+import {SHOULDER_TREAD,markAcross,markAlong,markOpacity,markShoulder,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
+import {groundSeenThroughWaterNode} from '../../world/water/sight'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 
 /** Run distance written where a mark has not ended (yet): far beyond any end fade. */
@@ -37,6 +38,8 @@ export class RibbonBatch {
   readonly softness=uniform(.4)
   /** Seconds a newly laid stretch takes to ease in to full strength: tyre marks, and facing trails. */
   readonly fadeIn=uniform(.35)
+  /** Tyre marks: strength of the paler rim of displaced ground beside a print (markParams.ts). */
+  readonly shoulder=uniform(1)
   private cursor=0
   private count=0
   private live=0
@@ -84,24 +87,38 @@ export class RibbonBatch {
         m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-4
         const r=attribute('fxRun','vec2')
         const arrive=this.clock.sub(d.x).div(this.fadeIn.max(1e-3)).clamp(0,1)
-        const envelope=markEnvelope(nodeOps,uv().x,r.x,r.y,age,this.softness,endFade,arrive)
-        const viewDist=positionView.length()
+        const along=markAlong(nodeOps,r.x,r.y,age,endFade,arrive)
+        // Evaluate quad view distance in the vertex stage to skip per-fragment sqrt.
+        const viewDist=positionView.length().toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
         const far=float(1).sub(smoothstep(70,160,viewDist))
         const pattern=mark(uv().x,uv().y,tint.w)
         const filtered=smoothstep(20,70,viewDist).mix(pattern,float(.7))
-        const amount=markOpacity(nodeOps,d.z,this.strength).mul(envelope).mul(filtered).mul(far).clamp(0,1).mul(waterHalfWeight(positionWorld,half))
-        m.colorNode=vec3(1).add(tint.xyz.sub(1).mul(amount)).mul(.5)
+        // What reaches the camera of anything painted on the ground here: all of it in air; under
+        // water what the haze leaves of the bed itself (sight.ts). Without it a mark darkened the
+        // water's haze, not the bed: charcoal stripes out through the distance (issue 331).
+        const seen=far.mul(groundSeenThroughWaterNode()).mul(waterHalfWeight(positionWorld,half))
+        const body=markOpacity(nodeOps,d.z,this.strength).mul(along)
+        const amount=body.mul(markAcross(nodeOps,uv().x,this.softness)).mul(filtered).clamp(0,1).mul(seen)
+        // The displaced rim: paler than the ground by a share of what the trough is darker, so it
+        // is the ground's own tone and nothing at all on frost (a tint above 1). Gone by 70 m,
+        // before it is finer than a pixel.
+        const rim=body.mul(markShoulder(nodeOps,uv().x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(smoothstep(20,70,viewDist))).clamp(0,1).mul(seen)
+        m.colorNode=vec3(1).add(tint.xyz.sub(1).mul(amount)).add(vec3(1).sub(tint.xyz).max(0).mul(rim)).mul(.5)
         m.opacityNode=float(1)
       }else{
-        m.colorNode=tint.xyz.mul(additive?hotExposureNode():unlitShadeNode())
-        const across0=float(1).sub(uv().x.sub(.5).abs().mul(2))
-        const across=across0.mul(across0)
-        const opacity=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,age))).mul(age.lessThan(1).select(1,0)).mul(across)
+        const vertColor=tint.xyz.mul(additive?hotExposureNode():unlitShadeNode())
+        let vertOpacity=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,age))).mul(age.lessThan(1).select(1,0))
         if(this.side){
           const s=attribute('fxSide','vec4'),across3=cross(s.xyz,cameraPosition.sub(positionLocal))
           m.positionNode=positionLocal.add(across3.div(across3.length().max(1e-5)).mul(s.w))
-          m.opacityNode=opacity.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x))).mul(waterHalfWeight(positionWorld,half))
-        }else m.opacityNode=opacity.mul(waterHalfWeight(positionWorld,half))
+          vertOpacity=vertOpacity.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x)))
+        }
+        // Pack per-vertex colour and life fade in one varying so trail fragments only evaluate across^2 * waterHalf.
+        const vTrail=vec4(vertColor,vertOpacity).toVarying(half==='far'?'vTrailFar':'vTrailNear')
+        m.colorNode=vTrail.xyz
+        const across0=float(1).sub(uv().x.sub(.5).abs().mul(2))
+        const across=across0.mul(across0)
+        m.opacityNode=vTrail.w.mul(across).mul(waterHalfWeight(positionWorld,half))
       }
       return m
     }
@@ -129,9 +146,9 @@ export class RibbonBatch {
   mark(a:T.Vector3,b:T.Vector3,side:T.Vector3,width:number,life:number,alphaA:number,alphaB:number,colorA:T.Color,colorB:T.Color,tread=1,startA=OPEN_END,startB=OPEN_END,bornA=this.clock.value,into=-1):number{
     const ok=Number.isFinite
     if(!(ok(a.x)&&ok(a.y)&&ok(a.z)&&ok(b.x)&&ok(b.y)&&ok(b.z)&&ok(width)&&ok(life)&&ok(alphaA)&&ok(alphaB)&&ok(bornA))||a.distanceToSquared(b)>900||!(life>0))return -1
-    const slot=this.take(into)
-    if(slot===-1)return -1
-    const [i,serial]=slot
+    const i=this.take(into)
+    if(i===-1)return -1
+    const serial=this.takenSerial
     const half=width*.5,now=this.clock.value
     // The ground's normal, from the quad's own sides: side = along x normal.
     const nx=side.y*(b.z-a.z)-side.z*(b.y-a.y),ny=side.z*(b.x-a.x)-side.x*(b.z-a.z),nz=side.x*(b.y-a.y)-side.y*(b.x-a.x),nl=Math.hypot(nx,ny,nz)||1
@@ -151,15 +168,17 @@ export class RibbonBatch {
    * overwrites its oldest quad, still live or not, unless the batch keeps live quads: then the
    * new quad is refused (-1).
    */
-  private take(into:number):[number,number]|-1{
+  private takenSerial=0
+  private take(into:number):number{
     const own=this.slotOf(into)
-    if(own>=0)return [own,this.serials[own]]
+    if(own>=0){this.takenSerial=this.serials[own];return own}
     if(this.live===this.capacity&&this.keepLive){this.refused++;return -1}
     const i=this.cursor;this.cursor=(i+1)%this.capacity
     if(this.count<this.capacity)this.count++
     if(this.live===this.capacity)this.oldest=(this.oldest+1)%this.capacity
     else this.live++
-    return [i,this.serials[i]=++this.serial]
+    this.takenSerial=this.serials[i]=++this.serial
+    return i
   }
   /**
    * A facing trail quad (batch made with `facing`) along the centre line from `a`, laid at clock
@@ -171,9 +190,9 @@ export class RibbonBatch {
   trail(a:T.Vector3,bornA:number,alphaA:number,b:T.Vector3,alphaB:number,width:number,life:number,color:T.Color,into=-1):number{
     const ok=Number.isFinite,side=this.side
     if(!side||!(ok(a.x)&&ok(a.y)&&ok(a.z)&&ok(b.x)&&ok(b.y)&&ok(b.z)&&ok(width)&&ok(life)&&ok(alphaA)&&ok(alphaB)&&ok(bornA))||a.distanceToSquared(b)>900||!(life>0))return -1
-    const slot=this.take(into)
-    if(slot===-1)return -1
-    const [i,serial]=slot,now=this.clock.value,half=width*.5
+    const i=this.take(into)
+    if(i===-1)return -1
+    const serial=this.takenSerial,now=this.clock.value,half=width*.5
     let ax=b.x-a.x,ay=b.y-a.y,az=b.z-a.z
     const l=Math.hypot(ax,ay,az)
     if(l>1e-6){ax/=l;ay/=l;az/=l}else{ax=0;ay=0;az=1}

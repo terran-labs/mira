@@ -1,6 +1,6 @@
 /** Amber light rising around a carried vehicle, computed from cylinder coordinates. */
 import * as THREE from 'three/webgpu'
-import { color, float, max, positionWorld, sin, smoothstep, uniform, uv } from 'three/tsl'
+import { color, float, max, positionWorld, smoothstep, uniform, uv } from 'three/tsl'
 import type { Game } from '../../core/Game'
 import { graphicsLevel, levelNumber } from '../../core/quality'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
@@ -11,7 +11,7 @@ type N = any
 export interface LiftFieldOptions { radius: number; height: number; seed: number }
 export const liftFieldOptions: LiftFieldOptions = { radius: 3.2, height: 3.8, seed: 17 }
 
-function liftFieldMaterial(clock: N, detail: N, seed: number, half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
+function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
   const m = new THREE.MeshBasicNodeMaterial({
     name: half === 'far' ? 'gear yoink lift field beyond water' : 'gear yoink lift field',
     transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
@@ -28,7 +28,6 @@ function liftFieldMaterial(clock: N, detail: N, seed: number, half: 'near' | 'fa
   const dotX = max(float(0), float(1).sub(x.mul(10)))
   const dotY = max(float(0), float(1).sub(phaseDist.mul(7)))
   const dots = dotX.mul(dotX).mul(dotX).mul(dotY.mul(dotY).mul(dotY))
-  const breath = sin(clock.mul(2)).mul(0.08).add(0.92)
   const shape = band.mul(0.25).add(dots.mul(detail).mul(1.6)).mul(edges).mul(breath)
   const tint: N = color(new THREE.Color(2.5, 1.25, 0.16))
   const w: N = waterHalfWeight(positionWorld, half)
@@ -47,12 +46,13 @@ export class LiftFieldLook {
   readonly material: THREE.MeshBasicNodeMaterial
   readonly beyondMaterial: THREE.MeshBasicNodeMaterial
   private readonly clock: N = uniform(0)
+  private readonly breath: N = uniform(0.92)
   private readonly detail: N = uniform(1)
   private readonly unwarm: () => void
 
   constructor(game: Game, readonly options = liftFieldOptions) {
-    this.material = liftFieldMaterial(this.clock, this.detail, options.seed, 'near')
-    this.beyondMaterial = liftFieldMaterial(this.clock, this.detail, options.seed, 'far')
+    this.material = liftFieldMaterial(this.clock, this.breath, this.detail, options.seed, 'near')
+    this.beyondMaterial = liftFieldMaterial(this.clock, this.breath, this.detail, options.seed, 'far')
     this.unwarm = warmGear(game, [[this.geometry, this.material], [this.geometry, this.beyondMaterial]])
   }
 
@@ -67,6 +67,7 @@ export class LiftFieldLook {
 
   update(time: number): void {
     this.clock.value = time
+    this.breath.value = Math.sin(time * 2) * 0.08 + 0.92
     this.detail.value = levelNumber(graphicsLevel.value) === 0 ? 0 : 1
   }
 

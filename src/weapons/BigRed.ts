@@ -150,7 +150,18 @@ export class BigRed implements System {
     this.motes.hide()
   }
 
+  private wasCharging = true
+
   update(): void {
+    if (this.charge < 0) {
+      if (this.wasCharging) {
+        this.wasCharging = false
+        this.glow.visible = false
+        this.motes.hide()
+      }
+      return
+    }
+    this.wasCharging = true
     const o = this.hooks.object(), body = this.hooks.body()
     if (o && body) muzzleLocal(body.handle, this.offset, 1.9, 1.2).applyQuaternion(o.quaternion).add(o.position)
     else if (o) this.offset.set(0, 1.9, -1.2).applyQuaternion(o.quaternion).add(o.position)

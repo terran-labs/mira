@@ -308,16 +308,20 @@ export class Jet extends Vehicle {
     this.applyColors()
   }
 
+  private static readonly THROTTLE_KEYS = ['KeyQ', 'KeyE', 'KeyR', 'KeyF'] as const
+
   /** Resolve the human's neutral command before smoothing and replication. Pilots own theirs. */
-  private neutralThrottle():void {
+  private neutralThrottle(p: RAPIER.Vector):void {
     if(!this.hoverMode&&this.input.z>0&&!this.object.userData.materializing)this.holdReleased=false
     // A latched idle (Q twice) is a real zero, not hands off.
     if(!this.isLocal||this.hoverMode||this.zorbed||this.input.z!==0||this.input.brakes||this.throttleLatchState!==null||
       this.game.input.suspended||this.object.userData.autopilot||this.object.userData.materializing||
       this.body.isKinematic()||this.holdReleased)return
     // Opposing held throttle keys mean an intentional zero, not hands off.
-    if(['KeyQ','KeyE','KeyR','KeyF'].some(code=>this.game.input.held?.(code)))return
-    const p=this.body.translation()
+    const input = this.game.input
+    if (input.held) {
+      for (let i = 0; i < Jet.THROTTLE_KEYS.length; i++) if (input.held(Jet.THROTTLE_KEYS[i])) return
+    }
     // Keep a newly spawned or just-landed jet planted, including before contact data is ready.
     if(p.y-this.terrain.heightAt(p.x,p.z)<=2.6*this.size)return
     let grounded=false
@@ -341,7 +345,7 @@ export class Jet extends Vehicle {
     this.heldThrottle=NaN
     const posNow=this.body.translation()
     const submerged=waterSinking.value && this.terrain.liquidKindAt?.(posNow.x,posNow.z)==='water' && (this.terrain.liquidHeightAt?.(posNow.x,posNow.z)??-Infinity)>posNow.y+.5
-    if(!submerged)this.neutralThrottle()
+    if(!submerged)this.neutralThrottle(posNow)
     this.catchRemaining = nextJetCatch(this.catchRemaining, this.wasFlying, this.hoverMode && !this.zorbed && !this.object.userData.materializing, dt)
     this.wingsOpen=!this.hoverMode&&!this.zorbed
     this.wasFlying = this.wingsOpen
@@ -476,8 +480,8 @@ export class Jet extends Vehicle {
         this.body.applyImpulse(dv.multiplyScalar(mass),true)
       }
     }
-    this.body.setLinvel(this.vBuf5.copy(this.body.linvel()).multiplyScalar(Math.max(0,1-drag*dt)),true)
-    this.body.setAngvel(this.vBuf5.copy(this.body.angvel()).multiplyScalar(Math.max(0,1-angularDrag*dt)),true)
+    if(drag>0)this.body.setLinvel(this.vBuf5.copy(this.body.linvel()).multiplyScalar(Math.max(0,1-drag*dt)),true)
+    if(angularDrag>0)this.body.setAngvel(this.vBuf5.copy(this.body.angvel()).multiplyScalar(Math.max(0,1-angularDrag*dt)),true)
   }
   /**
    * The share of pitch the thrust vectoring holds, 0 to 1: pitch stick deflection times the

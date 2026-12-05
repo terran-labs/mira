@@ -35,7 +35,7 @@ runs): without it, an automated window shows the free-cursor panels, not the dri
 
 - **Headed Chrome on the real GPU** (WebGPU, Metal), one browser, one shot at a time, each in
   a fresh context and a fresh room with a fixed seed.
-- **Cinematic quality, fixed.** `gfx.quality` 5 with `gfx.auto` off, so automatic relief
+- **Ultra quality, fixed.** `gfx.quality` 5 with `gfx.auto` off, so automatic relief
   never lowers it; every effect the level owns is on. The sky clock is stopped
   (`sun.dayLength` 0) at the shot's hour, and the idle autopilot is off.
 - **3840 x 2160.** A 1920 x 1080 window at device pixel ratio 2. The interface is laid out

@@ -49,7 +49,7 @@ import * as THREE from 'three/webgpu'
 import { applyCurve, worldCurve } from '../world/curve'
 import {
   Fn, If, abs, atan, cos, dot, exp, float, fwidth, length, max, min, mix, mx_fractal_noise_float, mx_noise_float, mx_noise_vec3, normalView,
-  positionLocal, positionViewDirection, positionWorld, pow, round, sin, smoothstep, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
+  positionLocal, positionViewDirection, positionWorld, round, sin, smoothstep, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Game, System } from '../core/Game'
@@ -204,8 +204,20 @@ const BALL_GROUPS = groups(GROUP_VEHICLE, GROUP_ALL)
 const ZERO_ROTATION = { x: 0, y: 0, z: 0, w: 1 }
 type ZorbSupport = { gap: number; up: number; nx: number; nz: number }
 const tmpV = new THREE.Vector3()
+const scratchVec = { x: 0, y: 0, z: 0 }
+const supportOut: ZorbSupport = { gap: 0, up: 1, nx: 0, nz: 0 }
 const skimFlow = { x: 0, z: 0 }
 const skimOut: ZorbSkim = { x: 0, y: 0, z: 0, share: 0, depth: 0 }
+
+function sampleLiquidKindHeight(terrain: ZorbLiquidTerrain, kind: string, x: number, z: number): number {
+  if (terrain.liquidKindAt && terrain.liquidKindAt(x, z) !== kind) return NaN
+  return terrain.liquidHeightAt?.(x, z) ?? NaN
+}
+
+function slopeAt(lo: number, hi: number, surface: number, d: number): number {
+  return Number.isFinite(lo) && Number.isFinite(hi) ? (hi - lo) / (2 * d)
+    : Number.isFinite(hi) ? (hi - surface) / d : Number.isFinite(lo) ? (surface - lo) / d : 0
+}
 const tmpN = new THREE.Vector3()
 const tmpQ = new THREE.Quaternion()
 // The hop's own scratch, apart from tmpV / tmpN / tmpC, which its prediction uses.
@@ -233,15 +245,13 @@ type ZorbLiquidTerrain = Pick<Terrain, 'liquidHeightAt' | 'liquidKindAt' | 'liqu
 export function zorbSkimAt(terrain: ZorbLiquidTerrain, kind: string, p: { x: number; y: number; z: number }, r: number, surface: number,
   v: { x: number; y: number; z: number }, g: number, mass: number, out: ZorbSkim): ZorbSkim {
   out.x = out.y = out.z = out.share = out.depth = 0
-  const at = (x: number, z: number) => {
-    if (terrain.liquidKindAt && terrain.liquidKindAt(x, z) !== kind) return NaN
-    return terrain.liquidHeightAt?.(x, z) ?? NaN
-  }
   // Central differences, or one-sided at a shore.
   const d = SKIM_SLOPE_SAMPLE
-  const slope = (lo: number, hi: number) => Number.isFinite(lo) && Number.isFinite(hi) ? (hi - lo) / (2 * d)
-    : Number.isFinite(hi) ? (hi - surface) / d : Number.isFinite(lo) ? (surface - lo) / d : 0
-  surfaceNormal(slope(at(p.x - d, p.z), at(p.x + d, p.z)), slope(at(p.x, p.z - d), at(p.x, p.z + d)), skimN)
+  surfaceNormal(
+    slopeAt(sampleLiquidKindHeight(terrain, kind, p.x - d, p.z), sampleLiquidKindHeight(terrain, kind, p.x + d, p.z), surface, d),
+    slopeAt(sampleLiquidKindHeight(terrain, kind, p.x, p.z - d), sampleLiquidKindHeight(terrain, kind, p.x, p.z + d), surface, d),
+    skimN,
+  )
   const h = r - (p.y - surface) * skimN.y
   if (!(h > 0) || !(r > 0) || !(g > 0)) return out
   out.depth = h
@@ -392,7 +402,11 @@ export class ZorbBall {
       const float = c.y - (liquid - ZORB_FLOAT_DEPTH)
       if (float >= 0 && float < gap) { gap = float; up = 1; nx = 0; nz = 0 }
     }
-    return gap <= reach ? { gap, up, nx, nz } : undefined
+    if (gap <= reach) {
+      supportOut.gap = gap; supportOut.up = up; supportOut.nx = nx; supportOut.nz = nz
+      return supportOut
+    }
+    return undefined
   }
 
   private openingVelocity(next: number, dt: number, vy: number, support?: ZorbSupport): number {
@@ -474,7 +488,8 @@ export class ZorbBall {
       this.carried = true
     } else this.carried = false
     if (vy === v.y) return
-    this.body.setLinvel({ x: v.x, y: vy, z: v.z }, true)
+    scratchVec.x = v.x; scratchVec.y = vy; scratchVec.z = v.z
+    this.body.setLinvel(scratchVec, true)
     // Not a collision: keep it out of the impact flare (`observe`), as a hop's lift is.
     this.lastVelocity.y += vy - v.y
   }
@@ -487,7 +502,8 @@ export class ZorbBall {
     const v = this.body.linvel()
     if (v.y >= 0) return
     const vy = Math.min(0, v.y + lent)
-    this.body.setLinvel({ x: v.x, y: vy, z: v.z }, true)
+    scratchVec.x = v.x; scratchVec.y = vy; scratchVec.z = v.z
+    this.body.setLinvel(scratchVec, true)
     this.lastVelocity.y += vy - v.y
   }
 
@@ -502,7 +518,8 @@ export class ZorbBall {
     const v = this.body.linvel()
     const vy = Math.min(v.y, this.carryBase)
     if (vy === v.y) return
-    this.body.setLinvel({ x: v.x, y: vy, z: v.z }, true)
+    scratchVec.x = v.x; scratchVec.y = vy; scratchVec.z = v.z
+    this.body.setLinvel(scratchVec, true)
     this.lastVelocity.y += vy - v.y
   }
 
@@ -540,7 +557,10 @@ export class ZorbBall {
       // fall speed the contact never removes, and the car would hit the ground with it. On the
       // ground, cap the descent at the shrink speed.
       const v = this.body.linvel()
-      if (this.contact > 0.5 && !this.body.isKinematic() && v.y < -this.shrinkSpeed) this.body.setLinvel({ x: v.x, y: -this.shrinkSpeed, z: v.z }, true)
+      if (this.contact > 0.5 && !this.body.isKinematic() && v.y < -this.shrinkSpeed) {
+        scratchVec.x = v.x; scratchVec.y = -this.shrinkSpeed; scratchVec.z = v.z
+        this.body.setLinvel(scratchVec, true)
+      }
       if (this.radius <= ZORB_RELEASE_RADIUS) this.remove()
       else this.collider.setRadius(this.radius)
       return
@@ -688,7 +708,11 @@ export class ZorbBall {
     // The tumble goes on a step after the lift, once the ball is off the ground: spun while
     // still pressed into it, friction turned some of the lift into rolling.
     if (this.tumble.lengthSq() > 0) {
-      if (this.collider && !this.body.isKinematic()) { const w = this.body.angvel(); this.body.setAngvel({ x: w.x + this.tumble.x, y: w.y, z: w.z + this.tumble.z }, true) }
+      if (this.collider && !this.body.isKinematic()) {
+        const w = this.body.angvel()
+        scratchVec.x = w.x + this.tumble.x; scratchVec.y = w.y; scratchVec.z = w.z + this.tumble.z
+        this.body.setAngvel(scratchVec, true)
+      }
       this.tumble.set(0, 0, 0)
     }
     if (!this.hopPending) return
@@ -707,7 +731,9 @@ export class ZorbBall {
     // keel offset (0.35 m) with the tumble.
     const s = Math.max(0, launch + g * FIXED_DT - v.y) / kick.y
     if (s > 0) {
-      this.body.applyImpulse({ x: kick.x * s * this.body.mass(), y: kick.y * s * this.body.mass(), z: kick.z * s * this.body.mass() }, true)
+      const m = this.body.mass() * s
+      scratchVec.x = kick.x * m; scratchVec.y = kick.y * m; scratchVec.z = kick.z * m
+      this.body.applyImpulse(scratchVec, true)
       // Not a collision: keep the hop out of the impact flare (`observe`).
       this.lastVelocity.addScaledVector(kick, s)
       this.tumble.copy(this.tumbleFor(v, Math.min(1, s / launch)))
@@ -736,7 +762,8 @@ export class ZorbBall {
     const magSq = w.x * w.x + w.y * w.y + w.z * w.z
     if (magSq > cap * cap) {
       const scale = cap / Math.sqrt(magSq)
-      this.body.setAngvel({ x: w.x * scale, y: w.y * scale, z: w.z * scale }, true)
+      scratchVec.x = w.x * scale; scratchVec.y = w.y * scale; scratchVec.z = w.z * scale
+      this.body.setAngvel(scratchVec, true)
     } else if (alwaysWrite) {
       this.body.setAngvel(w, true)
     }
@@ -780,9 +807,11 @@ export class ZorbBall {
     const magSq = x * x + y * y + z * z
     if (magSq > cap * cap) {
       const scale = cap / Math.sqrt(magSq)
-      this.body.setAngvel({ x: x * scale, y: y * scale, z: z * scale }, true)
+      scratchVec.x = x * scale; scratchVec.y = y * scale; scratchVec.z = z * scale
+      this.body.setAngvel(scratchVec, true)
     } else if (drag < 1) {
-      this.body.setAngvel({ x, y, z }, true)
+      scratchVec.x = x; scratchVec.y = y; scratchVec.z = z
+      this.body.setAngvel(scratchVec, true)
     }
   }
 
@@ -793,12 +822,14 @@ export class ZorbBall {
     tmpV.set(side, 0, -input.y * speed).applyQuaternion(view)
     tmpV.y = 0
     const mass = this.body.mass()
-    this.body.addForce({ x: tmpV.x * mass, y: 0, z: tmpV.z * mass }, true)
+    scratchVec.x = tmpV.x * mass; scratchVec.y = 0; scratchVec.z = tmpV.z * mass
+    this.body.addForce(scratchVec, true)
     // Unity camera-local torque (y, 0, -x) mirrored to our frame is (-y, 0, -x). ForceMode
     // Acceleration ignores inertia, so it is an angular velocity change, as in UnityBody.
     tmpV.set(-input.y, 0, -input.x).applyQuaternion(view).multiplyScalar(speed * dt)
     const w = this.body.angvel()
-    this.clampAngvel({ x: w.x + tmpV.x, y: w.y + tmpV.y, z: w.z + tmpV.z })
+    scratchVec.x = w.x + tmpV.x; scratchVec.y = w.y + tmpV.y; scratchVec.z = w.z + tmpV.z
+    this.clampAngvel(scratchVec)
   }
 
   /**
@@ -846,7 +877,8 @@ export class ZorbBall {
     const lift = Math.min(3, depth / ZORB_FLOAT_DEPTH) * g - v.y * 2.5 * bulk
     const wet = Math.min(1, depth / ZORB_FLOAT_DEPTH)
     const drag = (kind === 'lava' ? lavaViscosity.value : 1.2) * 0.15 * wet * bulk
-    this.body.addForce({ x: -v.x * drag * mass, y: Math.max(0, lift) * mass, z: -v.z * drag * mass }, true)
+    scratchVec.x = -v.x * drag * mass; scratchVec.y = Math.max(0, lift) * mass; scratchVec.z = -v.z * drag * mass
+    this.body.addForce(scratchVec, true)
   }
 
   /**
@@ -855,10 +887,13 @@ export class ZorbBall {
    * vehicle inside hangs from the ball, and a push at the ball's base would only spin it.
    */
   private skim(terrain: ZorbLiquidTerrain, kind: string, p: THREE.Vector3, r: number, surface: number): number {
-    const f = zorbSkimAt(terrain, kind, p, r, surface, this.body.linvel(), -this.world.gravity.y, this.body.mass(), skimOut)
-    if (!Number.isFinite(f.x + f.y + f.z + f.share)) return 0
     const mass = this.body.mass()
-    if (f.depth > 0) this.body.addForce({ x: f.x * mass, y: f.y * mass, z: f.z * mass }, true)
+    const f = zorbSkimAt(terrain, kind, p, r, surface, this.body.linvel(), -this.world.gravity.y, mass, skimOut)
+    if (!Number.isFinite(f.x + f.y + f.z + f.share)) return 0
+    if (f.depth > 0) {
+      scratchVec.x = f.x * mass; scratchVec.y = f.y * mass; scratchVec.z = f.z * mass
+      this.body.addForce(scratchVec, true)
+    }
     this.skimming = f.share
     return f.share
   }
@@ -982,27 +1017,37 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNo
   const alpha = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.alpha ?? 0)
   const contact = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.contact ?? 0)
   const contactDir = uniform(new THREE.Vector3(0, -1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.contactDir)
-  // The mesh keeps world rotation identity (RamoSphere.js Update), so the local position is a
-  // world direction from the centre: no UVs, so no pinching at the poles.
-  const dir = positionLocal.normalize()
-  const patch = smoothstep(0.93, 1, dot(dir, contactDir)).mul(contact)
-  const ramp = facingRamp()
-  let colour
-  if (cheap) {
-    // Fresnel only: the ramp at the Plasma texture's mean grey, plus a plain contact glow.
-    colour = ramp.mul(0.45).add(patch.mul(0.35))
-  } else {
-    // Plasma.png: grey marble with thin bright ridges. A domain-warped noise field, banded by a
-    // sine, gives the same ridged swirl. It scrolls downward at the original rate and the warp
-    // drifts slowly, so the pattern swirls rather than just sliding.
-    const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0))
-    const warp = mx_noise_vec3(p.mul(0.6).add(vec3(time.mul(0.07), 0, time.mul(-0.05))))
-    const n = mx_fractal_noise_float(p.add(warp.mul(1.3)), 3, 2, 0.5)
-    const ridge = pow(float(1).sub(abs(sin(n.mul(10)))), 5)
-    const marble = ridge.mul(0.85).add(n.mul(0.5).add(0.5).mul(0.3))
-    // Where the ball meets the ground the ridges brighten into a caustic-like patch.
-    colour = marble.mul(ramp).add(patch.mul(ridge.mul(1.3).add(0.1)))
-  }
+  const w = waterHalfWeight(positionWorld, half)
+  // Guard plasma fBM & ramp behind alpha > 0 and water half weight > 0 so the non-visible
+  // water half skips 6x 3D Perlin noise evaluations across the whole sphere.
+  const strength = Fn(() => {
+    const out = float(0).toVar()
+    If(alpha.greaterThan(0.001).and(w.greaterThan(0.001)), () => {
+      // The mesh keeps world rotation identity (RamoSphere.js Update), so the local position is a
+      // world direction from the centre: no UVs, so no pinching at the poles.
+      const dir = positionLocal.normalize()
+      const patch = smoothstep(0.93, 1, dot(dir, contactDir)).mul(contact)
+      const ramp = facingRamp()
+      if (cheap) {
+        // Fresnel only: the ramp at the Plasma texture's mean grey, plus a plain contact glow.
+        out.assign(ramp.mul(0.45).add(patch.mul(0.35)).mul(alpha))
+      } else {
+        // Plasma.png: grey marble with thin bright ridges. A domain-warped noise field, banded by a
+        // sine, gives the same ridged swirl. It scrolls downward at the original rate and the warp
+        // drifts slowly, so the pattern swirls rather than just sliding.
+        const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0))
+        const warp = mx_noise_vec3(p.mul(0.6).add(vec3(time.mul(0.07), 0, time.mul(-0.05))))
+        const n = mx_fractal_noise_float(p.add(warp.mul(1.3)), 3, 2, 0.5)
+        const base = float(1).sub(abs(sin(n.mul(10))))
+        const b2 = base.mul(base)
+        const ridge = b2.mul(b2).mul(base)
+        const marble = ridge.mul(0.85).add(n.mul(0.5).add(0.5).mul(0.3))
+        // Where the ball meets the ground the ridges brighten into a caustic-like patch.
+        out.assign(marble.mul(ramp).add(patch.mul(ridge.mul(1.3).add(0.1))).mul(alpha))
+      }
+    })
+    return out
+  })()
   const material = new THREE.MeshBasicNodeMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
   })
@@ -1014,8 +1059,6 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNo
   // washes toward white, so the shield also holds back a little of what is behind it
   // (premultiplied: source + destination * (1 - coverage)). The tint then survives at noon,
   // and at night, where there is little behind it, the result is the additive look as before.
-  const strength = colour.mul(alpha)
-  const w = waterHalfWeight(positionWorld, half)
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
@@ -1070,69 +1113,79 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
   // The mesh turns with the vehicle: x across the wings, y up through the roof, z nose to tail.
   const dir = positionLocal.normalize()
   const w = MORPH_EDGE
-  // A slow drifting noise: it wobbles each front and unevens the light behind it.
-  const wisp = mx_noise_float(dir.mul(2.3).add(vec3(0, time.mul(0.6), time.mul(-0.4))))
+  const weight = waterHalfWeight(positionWorld, half)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   type N = any
-  /** For a sweep coordinate `u` (0 where the front starts, `span` where it ends): covered, the front's glow, and light that fades behind it. */
-  const sweep = (u: N, span: number) => {
-    const at: N = u.add(wisp.mul(0.035))
-    const front: N = fold.mul(span + 4 * w).sub(2 * w)
-    const covered: N = float(1).sub(smoothstep(front.sub(w), front.add(w), at))
-    const d: N = at.sub(front).div(w)
-    const behind: N = max(front.sub(at), 0)
-    return { covered, edge: exp(d.mul(d).negate()), trail: exp(behind.mul(-3.5)), fresh: exp(behind.mul(-9)) }
-  }
-  // Keep derivative outside uniform style branch and evaluate only the active morph style.
+  // Keep derivative outside uniform/weight branches and evaluate only the active morph style & half.
   const dirFootprint: N = length(fwidth(dir))
   const styleResult: N = Fn(() => {
-    const out = vec2(0, 0).toVar() // (hot, patternStrength)
-    If(abs(style.sub(1)).lessThan(0.5), () => {
-      // 1. Meridian fold: angle around the nose to tail axis, 0 on the wing plane, 1 at the roof.
-      const turn: N = atan(abs(dir.y), abs(dir.x).add(1e-4))
-      const a = sweep(turn.div(Math.PI / 2), 1)
-      // Ribs of longitude, faded where they run together at the nose and tail.
-      const axial: N = sqrt(max(float(1).sub(dir.z.mul(dir.z)), 0))
-      const hub: N = smoothstep(0.04, 0.4, axial)
-      const ribs: N = pow(cos(turn.mul(round(detail.mul(MORPH_RIBS)).mul(2))).mul(0.5).add(0.5), 7)
-      const run: N = sin(dir.z.mul(8).sub(time.mul(13))).mul(0.25).add(0.75)
-      const meridian: N = a.edge.mul(1.5).mul(hub).add(a.covered.mul(ribs.mul(run).mul(hub).mul(a.trail.mul(0.95).add(0.22)).add(0.05)))
-      out.assign(vec2(a.edge, meridian))
-    }).ElseIf(abs(style.sub(2)).lessThan(0.5), () => {
-      // 2. Lattice bloom: height from the belt, either way.
-      const b = sweep(abs(dir.y), 1)
-      const n4: N = pow(abs(dir), vec3(4)), tri: N = n4.div(n4.x.add(n4.y).add(n4.z))
-      const cell: N = dir.mul(detail.mul(MORPH_CELLS))
-      const wall: N = hexCell(cell.zy).x.mul(tri.x).add(hexCell(cell.xz).x.mul(tri.y)).add(hexCell(cell.xy).x.mul(tri.z))
-      const footprint: N = dirFootprint.mul(detail).mul(MORPH_CELLS)
-      const lattice: N = float(1).sub(smoothstep(0, 0.085, wall)).mul(float(1).sub(smoothstep(0.3, 0.7, footprint)))
-      // A cell flashes whole as the front reaches it, then only its walls stay lit.
-      const panel: N = smoothstep(0.02, 0.3, wall).mul(b.fresh).mul(0.5)
-      const bloom: N = b.edge.mul(lattice.mul(1.2).add(0.45)).add(b.covered.mul(lattice.mul(b.trail.mul(1.3).add(0.28)).add(panel).add(0.04)))
-      out.assign(vec2(b.edge, bloom))
-    }).Else(() => {
-      // 3. Petal unfurl: height from the floor, the petals' centres leading the gaps between them.
-      const rise: N = dir.y.mul(0.5).add(0.5)
-      const around: N = atan(dir.x, dir.z).add(rise.mul(Math.PI / 2))
-      // The petals run together into a plain ring where they meet at the floor and the roof.
-      const crown: N = smoothstep(0.08, 0.5, sqrt(max(float(1).sub(dir.y.mul(dir.y)), 0)))
-      const petal: N = mix(float(0.5), cos(around.mul(round(detail.mul(MORPH_PETALS)))).mul(0.5).add(0.5), crown)
-      const c = sweep(rise.add(float(1).sub(petal).mul(PETAL_LAG)), 1 + PETAL_LAG)
-      // Each petal's midrib.
-      const midrib: N = pow(petal, 9).mul(crown)
-      const unfurl: N = c.edge.mul(1.45).add(c.covered.mul(midrib.mul(c.trail.mul(0.8).add(0.2)).add(petal.mul(c.fresh).mul(0.3)).add(0.05)))
-      out.assign(vec2(c.edge, unfurl))
+    const out = vec2(0, 0).toVar() // (hot, strength)
+    If(light.greaterThan(0.001).and(weight.greaterThan(0.001)), () => {
+      // A slow drifting noise: it wobbles each front and unevens the light behind it.
+      const wisp = mx_noise_float(dir.mul(2.3).add(vec3(0, time.mul(0.6), time.mul(-0.4))))
+      /** For a sweep coordinate `u` (0 where the front starts, `span` where it ends): covered, the front's glow, and light that fades behind it. */
+      const sweep = (u: N, span: number) => {
+        const at: N = u.add(wisp.mul(0.035))
+        const front: N = fold.mul(span + 4 * w).sub(2 * w)
+        const covered: N = float(1).sub(smoothstep(front.sub(w), front.add(w), at))
+        const d: N = at.sub(front).div(w)
+        const behind: N = max(front.sub(at), 0)
+        return { covered, edge: exp(d.mul(d).negate()), trail: exp(behind.mul(-3.5)), fresh: exp(behind.mul(-9)) }
+      }
+      const pat = vec2(0, 0).toVar()
+      If(abs(style.sub(1)).lessThan(0.5), () => {
+        // 1. Meridian fold: angle around the nose to tail axis, 0 on the wing plane, 1 at the roof.
+        const turn: N = atan(abs(dir.y), abs(dir.x).add(1e-4))
+        const a = sweep(turn.div(Math.PI / 2), 1)
+        // Ribs of longitude, faded where they run together at the nose and tail.
+        const axial: N = sqrt(max(float(1).sub(dir.z.mul(dir.z)), 0))
+        const hub: N = smoothstep(0.04, 0.4, axial)
+        const ribBase: N = cos(turn.mul(round(detail.mul(MORPH_RIBS)).mul(2))).mul(0.5).add(0.5)
+        const r2: N = ribBase.mul(ribBase)
+        const ribs: N = r2.mul(r2).mul(r2).mul(ribBase)
+        const run: N = sin(dir.z.mul(8).sub(time.mul(13))).mul(0.25).add(0.75)
+        const meridian: N = a.edge.mul(1.5).mul(hub).add(a.covered.mul(ribs.mul(run).mul(hub).mul(a.trail.mul(0.95).add(0.22)).add(0.05)))
+        pat.assign(vec2(a.edge, meridian))
+      }).ElseIf(abs(style.sub(2)).lessThan(0.5), () => {
+        // 2. Lattice bloom: height from the belt, either way.
+        const b = sweep(abs(dir.y), 1)
+        const aDir: N = abs(dir)
+        const n2: N = aDir.mul(aDir)
+        const n4: N = n2.mul(n2), tri: N = n4.div(n4.x.add(n4.y).add(n4.z))
+        const cell: N = dir.mul(detail.mul(MORPH_CELLS))
+        const wall: N = hexCell(cell.zy).x.mul(tri.x).add(hexCell(cell.xz).x.mul(tri.y)).add(hexCell(cell.xy).x.mul(tri.z))
+        const footprint: N = dirFootprint.mul(detail).mul(MORPH_CELLS)
+        const lattice: N = float(1).sub(smoothstep(0, 0.085, wall)).mul(float(1).sub(smoothstep(0.3, 0.7, footprint)))
+        // A cell flashes whole as the front reaches it, then only its walls stay lit.
+        const panel: N = smoothstep(0.02, 0.3, wall).mul(b.fresh).mul(0.5)
+        const bloom: N = b.edge.mul(lattice.mul(1.2).add(0.45)).add(b.covered.mul(lattice.mul(b.trail.mul(1.3).add(0.28)).add(panel).add(0.04)))
+        pat.assign(vec2(b.edge, bloom))
+      }).Else(() => {
+        // 3. Petal unfurl: height from the floor, the petals' centres leading the gaps between them.
+        const rise: N = dir.y.mul(0.5).add(0.5)
+        const around: N = atan(dir.x, dir.z).add(rise.mul(Math.PI / 2))
+        // The petals run together into a plain ring where they meet at the floor and the roof.
+        const crown: N = smoothstep(0.08, 0.5, sqrt(max(float(1).sub(dir.y.mul(dir.y)), 0)))
+        const petal: N = mix(float(0.5), cos(around.mul(round(detail.mul(MORPH_PETALS)))).mul(0.5).add(0.5), crown)
+        const c = sweep(rise.add(float(1).sub(petal).mul(PETAL_LAG)), 1 + PETAL_LAG)
+        // Each petal's midrib.
+        const p2: N = petal.mul(petal)
+        const p4: N = p2.mul(p2)
+        const midrib: N = p4.mul(p4).mul(petal).mul(crown)
+        const unfurl: N = c.edge.mul(1.45).add(c.covered.mul(midrib.mul(c.trail.mul(0.8).add(0.2)).add(petal.mul(c.fresh).mul(0.3)).add(0.05)))
+        pat.assign(vec2(c.edge, unfurl))
+      })
+      // Seen edge on the shell thickens, as the shield does, but its face keeps more of its light.
+      const strengthVal: N = pat.y.mul(facingRamp().mul(0.6).add(0.4)).mul(wisp.mul(0.22).add(0.86)).mul(light)
+      out.assign(vec2(pat.x, strengthVal))
     })
     return out
   })()
   const hot: N = styleResult.x
-  // Seen edge on the shell thickens, as the shield does, but its face keeps more of its light.
   const strength: N = styleResult.y
-    .mul(facingRamp().mul(0.6).add(0.4)).mul(wisp.mul(0.22).add(0.86)).mul(light)
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
   material.fog = false
   material.forceSinglePass = true
-  const weight = waterHalfWeight(positionWorld, half)
   // The shield's own blend: additive light that also holds back a little of what is behind it.
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
@@ -1253,6 +1306,7 @@ export class ZorbShield implements ShieldData {
   private morphS = 0
   private foldFrom = 0
   readonly tint = new THREE.Color()
+  private lastAccent: THREE.ColorRepresentation | null = null
   /** RamoSphere.js colorSet: a fresh shield starts transparent and eases in. */
   alpha = 0
   contact = 0
@@ -1343,7 +1397,10 @@ export class ZorbShield implements ShieldData {
     this.mesh.quaternion.copy(tmpQ.identity())
     this.contact = THREE.MathUtils.lerp(this.contact, ball.active ? ball.contact : 0, Math.min(1, dt * 8))
     this.contactDir.lerp(ball.contactDir, Math.min(1, dt * 8)).normalize()
-    this.tint.set(accent)
+    if (accent !== this.lastAccent) {
+      this.lastAccent = accent
+      this.tint.set(accent)
+    }
     this.mesh.material = cheap ? this.materials.cheap : this.materials.full
     this.beyond.material = cheap ? this.materials.cheapBeyond : this.materials.fullBeyond
     // The shield mesh keeps world rotation identity, so its child takes the vehicle's whole.

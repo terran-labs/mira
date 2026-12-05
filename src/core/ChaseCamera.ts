@@ -99,9 +99,13 @@ function surfaceHeight(terrain: CameraTerrain, x: number, z: number, y?: number)
   return Math.max(ground, liquidHeight(terrain, x, z))
 }
 
+const constrainStart = new THREE.Vector3()
+const RING6_COS = [1, 0.5, -0.5, -1, -0.5, 0.5] as const
+const RING6_SIN = [0, 0.8660254037844386, 0.8660254037844386, 0, -0.8660254037844386, -0.8660254037844386] as const
+
 /** Sample the camera arm so hills cannot hide the car; stay above liquid too. */
-export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, from = 0): THREE.Vector3 {
-  const start = pivot.clone(), result = desired.clone()
+export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, from = 0, out: THREE.Vector3 = new THREE.Vector3()): THREE.Vector3 {
+  const start = constrainStart.copy(pivot), result = out.copy(desired)
   // Lift a submerged arm instead of collapsing it onto the vehicle at the shore.
   // Existing rotation easing still controls the chase; the surface is a hard lower bound.
   start.y = Math.max(start.y, liquidHeight(terrain, start.x, start.z) + clearance)
@@ -142,7 +146,7 @@ export function armLift(terrain: CameraTerrain, pivot: THREE.Vector3, desired: T
 /** The highest ground or liquid in a small ring round a point: what the lens has to stay above. */
 function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number): number {
   let top = surfaceHeight(terrain, x, z)
-  for (let a = 0; a < 6; a++) top = Math.max(top, surfaceHeight(terrain, x + Math.cos(a * Math.PI / 3) * radius, z + Math.sin(a * Math.PI / 3) * radius))
+  for (let a = 0; a < 6; a++) top = Math.max(top, surfaceHeight(terrain, x + RING6_COS[a] * radius, z + RING6_SIN[a] * radius))
   return top
 }
 
@@ -180,6 +184,11 @@ export class ChaseCamera implements System {
   }
   private readonly aheadPivot = new THREE.Vector3()
   private readonly aheadDesired = new THREE.Vector3()
+  private readonly constrained = new THREE.Vector3()
+  private lastProjFov = Number.NaN
+  private lastProjNear = Number.NaN
+  private lastProjFar = Number.NaN
+  private lastProjAspect = Number.NaN
   /** Share of the full arm length in use, 1 unless something forced the camera in. */
   private arm = 1
   /** The vehicle's own clearance behind the pivot (camOffset, or a zorb ball's radius), eased so a switch never cuts the framing. */
@@ -367,7 +376,13 @@ export class ChaseCamera implements System {
     const blend = this.blend
     if (!blend) return
     if (this.cinematic) { this.blend = null; return }
-    blend.own = { position: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov }
+    if (blend.own) {
+      blend.own.position.copy(camera.position)
+      blend.own.turn.copy(camera.quaternion)
+      blend.own.fov = camera.fov
+    } else {
+      blend.own = { position: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov }
+    }
     blend.time += clamp(dt, 0, 0.25)
     const t = clamp(blend.time / blend.length, 0, 1), w = t * t * (3 - 2 * t)
     camera.position.lerpVectors(blend.from, blend.own.position, w)
@@ -426,8 +441,10 @@ export class ChaseCamera implements System {
     const flight = camFlight.value && Boolean(vehicle?.wingsOpen || vehicle?.wingOpen || vehicle?.kind === 'jet')
     this.speed = THREE.MathUtils.lerp(this.speed, speed, ease(dt, camVelocitySmoothing.value))
     // Within this vehicle's limits: a far jet distance becomes the buggy's furthest, and comes back for the jet.
-    const [near, far] = zoomLimits(vehicle?.kind)
-    this.distance = THREE.MathUtils.lerp(this.distance, clamp(camDistance.value, near, far), ease(dt, camDistanceSmoothing.value))
+    const kind = vehicle?.kind
+    const nearLimit = kind === 'jet' ? 3 : kind === 'tank' ? 2.5 : 1.5
+    const farLimit = camZoomFar.value + (kind === 'jet' ? 8 : kind === 'tank' ? 2 : 0)
+    this.distance = THREE.MathUtils.lerp(this.distance, clamp(camDistance.value, nearLimit, farLimit), ease(dt, camDistanceSmoothing.value))
     this.pivot.copy(target.position)
     // A zorb ball is a larger clearance: keep the camera outside it (src/vehicles/zorb.ts).
     const wantedOffset = Math.max(vehicle?.camOffset ?? camOffset.value, vehicle?.zorb?.radius ?? 0)
@@ -539,7 +556,7 @@ export class ChaseCamera implements System {
       this.lift = reset ? wanted : THREE.MathUtils.lerp(this.lift, wanted, ease(dt, wanted > this.lift ? 12 : 1.5))
       this.desired.y += this.lift
     }
-    camera.position.copy(constrainCamera(this.terrain, mode === 4 ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === 4 || first ? 0 : from))
+    camera.position.copy(constrainCamera(this.terrain, mode === 4 ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === 4 || first ? 0 : from, this.constrained))
     if (mode !== 4 && !first) {
       // If the arm still has to shorten (a cliff face behind the car), pull in quickly and
       // let out slowly, so the distance never snaps and never flutters.
@@ -577,7 +594,10 @@ export class ChaseCamera implements System {
       }
       camera.position.y += correction
     }
-    camera.updateProjectionMatrix()
+    if (camera.fov !== this.lastProjFov || camera.near !== this.lastProjNear || camera.far !== this.lastProjFar || camera.aspect !== this.lastProjAspect) {
+      this.lastProjFov = camera.fov; this.lastProjNear = camera.near; this.lastProjFar = camera.far; this.lastProjAspect = camera.aspect
+      camera.updateProjectionMatrix()
+    }
     // A vehicle's model loads after the vehicle exists, so its tags can appear while the whole
     // target is already hidden: look again now and then until some are found.
     if (first && (this.hiddenTarget !== target || (this.hidWhole && ++this.hideCheck >= 30))) this.hideForRide(target)

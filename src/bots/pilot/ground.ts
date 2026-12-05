@@ -43,7 +43,7 @@ export function createGroundPilot(vehicle: Vehicle): Pilot {
       const flat = Math.hypot(forward.x, forward.z) || 1
       const forwardSpeed = (v.x * forward.x + v.z * forward.z) / flat, speed = Math.hypot(v.x, v.z)
       const dx = goal.x - here.x, dz = goal.z - here.z, distance = Math.hypot(dx, dz)
-      const error = headingError(forward, { x: dx, z: dz })
+      const error = Math.atan2(forward.x * dz - forward.z * dx, forward.x * dx + forward.z * dz)
       status.flipped = up.y < 0.2
       status.airborne = vehicle.wheelsGrounded === 0
       input.x = input.y = input.z = input.w = 0

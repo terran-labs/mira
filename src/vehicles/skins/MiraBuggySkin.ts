@@ -211,10 +211,11 @@ export class MiraBuggySkin implements BuggySkin {
   /** The headlight lenses' glow: HEAD_LAMP times the headlight setting (effects/headlights.ts), kept current by unlistenLamps. */
   private headLamps?: THREE.Color
   private headlightsOn = true
+  private lampNight = 1
   /** Follows the headlight setting and active headlight state while this skin lives; removed in dispose. */
   private updateHeadLamps() {
     const lit = this.headlightsOn && (headlightsEnabled.value || headlightCones.value > 0)
-    this.headLamps?.copy(HEAD_LAMP).multiplyScalar(lit ? headlightScale().lamp * headlightBrightness.value : 0)
+    this.headLamps?.copy(HEAD_LAMP).multiplyScalar(lit ? this.lampNight * headlightScale().lamp * headlightBrightness.value : 0)
   }
   private readonly unlistenLamps = params.onChange(id => {
     if ([buggyHeadlights.def.id, headlightsEnabled.def.id, headlightBrightness.def.id, headlightCones.def.id].includes(id)) this.updateHeadLamps()
@@ -442,23 +443,35 @@ export class MiraBuggySkin implements BuggySkin {
     this.setWings(this.wingInput[0], this.wingInput[1], this.wingInput[2])
     const shadows:THREE.Mesh[]=[];this.object.traverse(o=>{if(o instanceof THREE.Mesh&&o.castShadow)shadows.push(o)})
     let lastDetail: 0 | 1 | 2 = 0
+    let prevDetail: -1 | 0 | 1 | 2 = -1
+    let prevSubDetail: boolean | null = null
+    let prevCast: boolean | null = null
     this.detachDetail=registerVehicleDetail(this.object,(distance,remote,level)=>{
       lastDetail = detailLevel(distance, remote, lastDetail)
       const near = lastDetail === 0, mid = lastDetail === 1
       // Interior wheel-hub stators, shocks, and suspension arms are sub-pixel beyond 30 m on remote buggies.
       const subDetail = near && (!remote || distance < 30)
-      staticBody.visible = canopy.visible = wingGroup.visible = near
-      this.tyreBatch!.visible = near
-      this.struts!.visible = subDetail
-      if (this.shocks) this.shocks.visible = subDetail
-      this.stators.forEach((s, i) => { s.visible = subDetail && i === 0 })
-      midBody.visible = this.midTyres!.visible = this.midArms!.visible = mid
-      farBody.visible = lastDetail === 2
+      const detailChanged = lastDetail !== prevDetail || subDetail !== prevSubDetail
+      if (detailChanged) {
+        prevDetail = lastDetail
+        prevSubDetail = subDetail
+        staticBody.visible = canopy.visible = wingGroup.visible = near
+        this.tyreBatch!.visible = near
+        this.struts!.visible = subDetail
+        if (this.shocks) this.shocks.visible = subDetail
+        for (let i = 0; i < this.stators.length; i++) this.stators[i].visible = subDetail && i === 0
+        midBody.visible = this.midTyres!.visible = this.midArms!.visible = mid
+        farBody.visible = lastDetail === 2
+        if (near || mid) this.syncAllWheels()
+      }
 
       // Sparks are a close-up detail; other players' buggies only show them nearby.
       this.sparksAllowed=!remote||distance<(level===2?40:20)
       const cast=!remote||distance<(level===2?20:0)
-      shadows.forEach(m=>{m.castShadow=cast})
+      if (cast !== prevCast) {
+        prevCast = cast
+        for (let i = 0; i < shadows.length; i++) shadows[i].castShadow = cast
+      }
     })
     const reduced = [midBody, farBody, this.midTyres, this.midArms]
     for (const part of reduced) markReducedShowroomDetail(part)
@@ -469,13 +482,20 @@ export class MiraBuggySkin implements BuggySkin {
     this.object.visible = true
   }
 
+  private syncAllWheels(): void {
+    for (let i = 0; i < this.wheels.length; i++) {
+      const w = this.wheels[i]
+      this.setWheel(i, w.position, w.rotation.y, this.rollers[i].rotation.x)
+    }
+  }
+
   /**
    * Tyre size: scales each wheel's root, so the tyre, rotor ring, stator, glow and sparks all
    * grow together about the hub. The arm and shock run hub to body and only follow the hub.
    */
   setTyreScale(radius: number, width: number): void {
     this.tyreScale.set(width, radius, radius)
-    this.wheels.forEach((w, i) => this.setWheel(i, w.position, w.rotation.y, this.rollers[i].rotation.x))
+    this.syncAllWheels()
   }
 
   setWheel(index: number, localPosition: THREE.Vector3, steerAngle: number, spinAngle: number): void {
@@ -488,20 +508,34 @@ export class MiraBuggySkin implements BuggySkin {
     // the `Roll` child (tyre and rotor ring), while `Rim` (the stator) sits on the steered root.
     wheel.rotation.set(0, steerAngle, 0)
     this.rollers[index].rotation.x = spinAngle
-    if (this.tyreBatch) {
-      wheel.updateMatrix(); this.rollers[index].updateMatrix()
-      scratch.matrix.multiplyMatrices(wheel.matrix, this.rollers[index].matrix)
-      this.tyreBatch.setMatrixAt(index, scratch.matrix); this.tyreBatch.instanceMatrix.needsUpdate = true
-      if (this.midTyres) { this.midTyres.setMatrixAt(index, scratch.matrix); this.midTyres.instanceMatrix.needsUpdate = true }
-    }
-    const mount = LAYOUT.mounts[index]
-    if (this.struts) {
+    // Only compute and upload instance matrices for batches that are visible at the active detail level.
+    const wantTyre = Boolean(this.tyreBatch?.visible)
+    const wantMidTyre = Boolean(this.midTyres?.visible)
+    const wantStrut = Boolean(this.struts?.visible)
+    const wantMidArm = Boolean(this.midArms?.visible)
+    const wantShock = Boolean(this.shocks?.visible)
+    const wantStator = wantStrut && this.stators.length > 0 && this.stators[0].visible
+    if (wantTyre || wantMidTyre || wantStator) {
       wheel.updateMatrix()
-      for (const s of this.stators) { s.setMatrixAt(index, wheel.matrix); s.instanceMatrix.needsUpdate = true }
+      if (wantTyre || wantMidTyre) {
+        this.rollers[index].updateMatrix()
+        scratch.matrix.multiplyMatrices(wheel.matrix, this.rollers[index].matrix)
+        if (wantTyre) { this.tyreBatch!.setMatrixAt(index, scratch.matrix); this.tyreBatch!.instanceMatrix.needsUpdate = true }
+        if (wantMidTyre) { this.midTyres!.setMatrixAt(index, scratch.matrix); this.midTyres!.instanceMatrix.needsUpdate = true }
+      }
+      if (wantStator) {
+        for (let i = 0; i < this.stators.length; i++) {
+          const s = this.stators[i]
+          if (s.visible) { s.setMatrixAt(index, wheel.matrix); s.instanceMatrix.needsUpdate = true }
+        }
+      }
+    }
+    if (wantStrut || wantMidArm || wantShock) {
+      const mount = LAYOUT.mounts[index]
       this.strutMatrix(localPosition, mount, scratch.matrix)
-      this.struts.setMatrixAt(index, scratch.matrix); this.struts.instanceMatrix.needsUpdate = true
-      if (this.midArms) { this.midArms.setMatrixAt(index, scratch.matrix); this.midArms.instanceMatrix.needsUpdate = true }
-      if (this.shocks) {
+      if (wantStrut) { this.struts!.setMatrixAt(index, scratch.matrix); this.struts!.instanceMatrix.needsUpdate = true }
+      if (wantMidArm) { this.midArms!.setMatrixAt(index, scratch.matrix); this.midArms!.instanceMatrix.needsUpdate = true }
+      if (wantShock) {
         // Foot carried by the arm, top fixed in the body; unit length along +Y in between.
         const foot = scratch.foot.copy(this.shockFoot).applyMatrix4(scratch.matrix)
         const axis = scratch.axis.copy(this.shockTops[index]).sub(foot)
@@ -509,7 +543,7 @@ export class MiraBuggySkin implements BuggySkin {
         if (side.lengthSq() < 1e-8) side.set(1, 0, 0)
         side.normalize()
         scratch.shock.makeBasis(side, axis, scratch.span.crossVectors(side, axis).normalize()).setPosition(foot)
-        this.shocks.setMatrixAt(index, scratch.shock); this.shocks.instanceMatrix.needsUpdate = true
+        this.shocks!.setMatrixAt(index, scratch.shock); this.shocks!.instanceMatrix.needsUpdate = true
       }
     }
     // Rotor speed for the spark direction, from successive spin angles.
@@ -615,9 +649,19 @@ export class MiraBuggySkin implements BuggySkin {
     this.wingField.hit(this.wingMesh.worldToLocal(scratch.point.copy(worldPoint)), strength)
   }
 
-  setLights(braking: boolean, headlights = true): void {
-    this.tailLamps?.setRGB(braking ? BRAKE_LAMP : TAIL_LAMP, 0, 0)
-    if (headlights !== this.headlightsOn) {
+  private lastBraking: boolean | null = null
+  private lastWingOpen = NaN
+  private lastWingSteer = NaN
+  private lastWingPitch = NaN
+  private lastWingScan: boolean | null = null
+
+  setLights(braking: boolean, headlights = true, night = 1): void {
+    if (braking !== this.lastBraking || night !== this.lampNight) {
+      this.lastBraking = braking
+      this.tailLamps?.setRGB(braking ? BRAKE_LAMP : TAIL_LAMP * night, 0, 0)
+    }
+    if (headlights !== this.headlightsOn || night !== this.lampNight) {
+      this.lampNight = night
       this.headlightsOn = headlights
       this.updateHeadLamps()
     }
@@ -627,13 +671,28 @@ export class MiraBuggySkin implements BuggySkin {
     if (!this.sparks) return
     effort = THREE.MathUtils.clamp(effort, 0, 1)
     this.effort[index] = effort; this.regen[index] = regen
+    const showStator = this.stators.length > 0 && this.stators[0].visible
+    if (!showStator && !this.sparksAllowed) {
+      if (index === 3 && this.sparks.mesh.visible) this.sparks.commit(0, false)
+      return
+    }
     // Regeneration glows dimmer and cooler: the accent washed toward white.
     const c = scratch.color.copy(this.accentColor)
     if (regen) c.lerp(scratch.white, .5).multiplyScalar(.45)
     const lit = effort * effort
-    this.statorGlow.setXYZ(index, c.r * lit, c.g * lit, c.b * lit); this.statorGlow.needsUpdate = true
+    if (showStator) {
+      const r = c.r * lit, g = c.g * lit, b = c.b * lit
+      const arr = this.statorGlow.array as Float32Array, o = index * 3
+      if (Math.abs(arr[o] - r) > 1e-4 || Math.abs(arr[o + 1] - g) > 1e-4 || Math.abs(arr[o + 2] - b) > 1e-4) {
+        this.statorGlow.setXYZ(index, r, g, b); this.statorGlow.needsUpdate = true
+      }
+    }
+    if (!this.sparksAllowed) {
+      if (index === 3 && this.sparks.mesh.visible) this.sparks.commit(0, false)
+      return
+    }
     const wheel = this.wheels[index], out = index % 2 ? 1 : -1
-    wheel.updateMatrix()
+    if (!this.tyreBatch?.visible && !this.midTyres?.visible && !showStator) wheel.updateMatrix()
     for (let tip = 0; tip < 2; tip++) {
       const p = scratch.point.set(out * STATOR_FACE, 0, tip ? STATOR_TIP : -STATOR_TIP).applyMatrix4(wheel.matrix)
       const on = lit > .004
@@ -706,13 +765,28 @@ export class MiraBuggySkin implements BuggySkin {
   }
 
   setWings(openAmount: number, steer: number, pitch: number): void {
-    this.scanOpen.value = wingScan.value ? openAmount : 1
-    this.wingInput = [openAmount, steer, pitch]
-    for (const body of this.distantBodies) body.userData.setWings(THREE.MathUtils.clamp(openAmount, 0, 1), !!wingScan.value)
-    for (const {mesh, base} of this.wings) {
-      mesh.visible = openAmount > 0
+    const scan = !!wingScan.value
+    this.scanOpen.value = scan ? openAmount : 1
+    this.wingInput[0] = openAmount; this.wingInput[1] = steer; this.wingInput[2] = pitch
+    const clamped = THREE.MathUtils.clamp(openAmount, 0, 1)
+    for (let i = 0; i < this.distantBodies.length; i++) this.distantBodies[i].userData.setWings(clamped, scan)
+    const visible = openAmount > 0
+    if (!visible) {
+      for (let i = 0; i < this.wings.length; i++) this.wings[i].mesh.visible = false
+      this.lastWingOpen = 0
+      return
+    }
+    const shapeOpen = scan ? 1 : openAmount
+    if (this.lastWingOpen === shapeOpen && this.lastWingSteer === steer && this.lastWingPitch === pitch && this.lastWingScan === scan) {
+      for (let i = 0; i < this.wings.length; i++) this.wings[i].mesh.visible = true
+      return
+    }
+    this.lastWingOpen = shapeOpen; this.lastWingSteer = steer; this.lastWingPitch = pitch; this.lastWingScan = scan
+    for (let w = 0; w < this.wings.length; w++) {
+      const { mesh, base } = this.wings[w]
+      mesh.visible = true
       const position = mesh.geometry.attributes.position
-      for (let i = 0; i < position.count; i++) position.setXYZ(i, ...wingVertexMira(base[i*3], base[i*3+1], base[i*3+2], wingScan.value ? 1 : openAmount, steer, pitch))
+      for (let i = 0; i < position.count; i++) position.setXYZ(i, ...wingVertexMira(base[i*3], base[i*3+1], base[i*3+2], shapeOpen, steer, pitch))
       position.needsUpdate = true
       mesh.geometry.computeVertexNormals()
       mesh.geometry.computeBoundingSphere()

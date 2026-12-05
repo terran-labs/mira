@@ -1,3 +1,4 @@
+import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
@@ -163,9 +164,10 @@ export class Tank extends Vehicle {
     const velocity=VELOCITY.copy(this.body.linvel()),speed=velocity.length()
     const parked=this.input.brakes&&speed<3
     // TankMe.js 7-19: stationary braking differs from the ordinary .01 drag and 2 angular drag.
-    if(!driven){}
-    else if(parked){this.body.setLinvel(ZERO,true);this.body.setAngvel(ZERO,true)}
-    else{this.body.setLinvel(velocity.multiplyScalar(Math.max(0,1-.01*dt)),true);this.body.setAngvel(ANGULAR.copy(this.body.angvel()).multiplyScalar(Math.max(0,1-2*dt)),true)}
+    if(!driven){ANGULAR.copy(this.body.angvel())}
+    else if(parked){velocity.set(0,0,0);ANGULAR.set(0,0,0);this.body.setLinvel(ZERO,true);this.body.setAngvel(ZERO,true)}
+    else{velocity.multiplyScalar(Math.max(0,1-.01*dt));this.body.setLinvel(velocity,true);ANGULAR.copy(this.body.angvel()).multiplyScalar(Math.max(0,1-2*dt));this.body.setAngvel(ANGULAR,true)}
+    const com=this.body.worldCom()
     this.groundedTracks=0
     for(let i=0;i<6;i++){
       const origin=ORIGIN.set(i%2?2:-2,CAST_Y,(Math.floor(i/2)-1)*2.5).applyQuaternion(q).add(position)
@@ -181,7 +183,16 @@ export class Tank extends Vehicle {
       this.podRock[i]+=(rockTarget-this.podRock[i])*Math.min(1,dt*12)
       if(!hit||!touching)continue
       this.groundedTracks++
-      const point=POINT.copy(hit.witness1),pointVelocity=POINT_VELOCITY.copy(this.body.velocityAtPoint(point)),v=LOCAL.copy(pointVelocity).applyQuaternion(inv).clampLength(0,1000)
+      const point=POINT.copy(hit.witness1)
+      const f=Math.fround
+      const rx=f(f(point.x)-f(com.x)),ry=f(f(point.y)-f(com.y)),rz=f(f(point.z)-f(com.z))
+      const wx=f(ANGULAR.x),wy=f(ANGULAR.y),wz=f(ANGULAR.z)
+      const pointVelocity=POINT_VELOCITY.set(
+        f(f(velocity.x)+f(f(wy*rz)-f(wz*ry))),
+        f(f(velocity.y)+f(f(wz*rx)-f(wx*rz))),
+        f(f(velocity.z)+f(f(wx*ry)-f(wy*rx))),
+      )
+      const v=LOCAL.copy(pointVelocity).applyQuaternion(inv).clampLength(0,1000)
       // The belt runs with the ground under it, as the original scrolled its tread texture.
       this.podRun[i]-=v.z*dt
       if(!driven)continue
@@ -218,7 +229,7 @@ export class Tank extends Vehicle {
     const tank=this.generated
     if(!tank)return
     for(let i=0;i<6;i++)tank.setPod(i,this.lastLift[i]+(this.podLift[i]-this.lastLift[i])*alpha,this.lastRock[i]+(this.podRock[i]-this.lastRock[i])*alpha,this.lastRun[i]+(this.podRun[i]-this.lastRun[i])*alpha)
-    tank.setLights(this.input.brakes, !this.zorbed)
+    tank.setLights(this.input.brakes, !this.zorbed, headlightLevel(this.game.scene))
     tank.pose()
   }
   override teleport(position:THREE.Vector3,heading=0){super.teleport(position,heading);this.motors.forEach(m=>{m.speed=m.velocity=0});this.bellyUp=false}

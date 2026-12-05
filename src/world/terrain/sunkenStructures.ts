@@ -850,18 +850,22 @@ export function sunkenGateForceAt(
   const sClamped = Math.min(2, strength)
   for (const site of sites) {
     if (site.kind !== SUNKEN_KIND.ringGate) continue
+    const maxAlong = 14 * site.scale
+    const maxRadial = 12.5 * site.scale
+    const cy = site.y + 4.6 * site.scale
+    const dy = y - cy
+    if (y < site.y - 1.0 || dy >= maxRadial || dy <= -maxRadial) continue
     const wx = nearestImage(x, site.x, data.size)
     const wz = nearestImage(z, site.z, data.size)
     const dx = wx - site.x
     const dz = wz - site.z
     const along = dx * site.dirX + dz * site.dirZ
+    if (along >= maxAlong || along <= -maxAlong) continue
     const across = dx * site.dirZ - dz * site.dirX
-    const cy = site.y + 4.6 * site.scale
-    const dy = y - cy
-    const radial = Math.hypot(across, dy)
-    const maxAlong = 14 * site.scale
-    const maxRadial = 12.5 * site.scale
-    if (Math.abs(along) >= maxAlong || radial >= maxRadial || y < site.y - 1.0) continue
+    if (across >= maxRadial || across <= -maxRadial) continue
+    const radSq = across * across + dy * dy
+    if (radSq >= maxRadial * maxRadial) continue
+    const radial = Math.sqrt(radSq)
 
     const axialFall = smoothstep(maxAlong, maxAlong * 0.2, Math.abs(along))
     const radFall = smoothstep(maxRadial, maxRadial * 0.3, radial)

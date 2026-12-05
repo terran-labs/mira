@@ -8,7 +8,7 @@ import { QUALITY } from '../../src/core/quality'
 import { createTerrainMaterial, groundTier, terrainDetailNormal } from '../../src/world/terrain/material'
 
 describe('ground shading by performance level', () => {
-  it('maps six levels: Minimal plain, Low and Medium colour, High through Cinematic full', () => {
+  it('maps six levels: Minimal plain, Low and Medium colour, High through Ultra full', () => {
     expect(QUALITY.map((q) => groundTier(q.detail))).toEqual([0, 1, 1, 2, 2, 2])
   })
 

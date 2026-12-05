@@ -53,6 +53,7 @@ const ROAD_TEX_SPAN = ROAD_TEX_N * ROAD_TEX_CELL // 192 m toroidal window (96 m 
 // Re-centre in 16-texel (6.0 m) blocks: leaves >=90 m valid radius around the camera (shader samples <88 m)
 // while cutting 1 MB DataTexture uploads and strip rasterization by >10x while driving.
 const ROAD_TEX_HYSTERESIS = 16
+const ROAD_TEX_MASK = ROAD_TEX_N - 1
 const ROAD_FIELD_MAX_DIST = 14.0
 const ROAD_ALONG_PERIOD = 16.0
 
@@ -176,8 +177,8 @@ export class RoadField {
 
   /** Sample the rasterized distance stored at world `(x, z)` inside the current window. For tests. */
   distAt(x: number, z: number): number {
-    const ix = mod(Math.floor(x / ROAD_TEX_CELL), ROAD_TEX_N)
-    const iz = mod(Math.floor(z / ROAD_TEX_CELL), ROAD_TEX_N)
+    const ix = Math.floor(x / ROAD_TEX_CELL) & ROAD_TEX_MASK
+    const iz = Math.floor(z / ROAD_TEX_CELL) & ROAD_TEX_MASK
     return (this.data[(iz * ROAD_TEX_N + ix) * 4] / 255) * ROAD_FIELD_MAX_DIST
   }
 
@@ -213,9 +214,9 @@ export class RoadField {
     const d = this.data
     const best = this.bestD2
     for (let iz = iz0; iz <= iz1; iz++) {
-      const row = mod(iz, ROAD_TEX_N) * ROAD_TEX_N
+      const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
       for (let ix = ix0; ix <= ix1; ix++) {
-        const slot = row + mod(ix, ROAD_TEX_N)
+        const slot = row + (ix & ROAD_TEX_MASK)
         best[slot] = maxD2
         const o = slot * 4
         d[o] = 255
@@ -235,6 +236,8 @@ export class RoadField {
     const whx = (wx1 - wx0) * 0.5
     const whz = (wz1 - wz0) * 0.5
     const size = this.worldSize
+    const invCell = 1 / ROAD_TEX_CELL
+    const invMaxDist255 = 255 / ROAD_FIELD_MAX_DIST
 
     for (const slice of this.slices) {
       const shiftX = size * Math.round((wcx - slice.cx) / size)
@@ -251,15 +254,15 @@ export class RoadField {
         const sMaxX = (ax > bx ? ax : bx) + ROAD_FIELD_MAX_DIST
         const sMinZ = (az < bz ? az : bz) - ROAD_FIELD_MAX_DIST
         const sMaxZ = (az > bz ? az : bz) + ROAD_FIELD_MAX_DIST
-        const tx0 = Math.max(ix0, Math.floor(sMinX / ROAD_TEX_CELL))
-        const tx1 = Math.min(ix1, Math.floor(sMaxX / ROAD_TEX_CELL))
-        const tz0 = Math.max(iz0, Math.floor(sMinZ / ROAD_TEX_CELL))
-        const tz1 = Math.min(iz1, Math.floor(sMaxZ / ROAD_TEX_CELL))
+        const tx0 = Math.max(ix0, Math.floor(sMinX * invCell))
+        const tx1 = Math.min(ix1, Math.floor(sMaxX * invCell))
+        const tz0 = Math.max(iz0, Math.floor(sMinZ * invCell))
+        const tz1 = Math.min(iz1, Math.floor(sMaxZ * invCell))
         if (tx0 > tx1 || tz0 > tz1) continue
 
         for (let iz = tz0; iz <= tz1; iz++) {
           const pz = (iz + 0.5) * ROAD_TEX_CELL
-          const row = mod(iz, ROAD_TEX_N) * ROAD_TEX_N
+          const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
           for (let ix = tx0; ix <= tx1; ix++) {
             const px = (ix + 0.5) * ROAD_TEX_CELL
             let t = ((px - ax) * seg.dx + (pz - az) * seg.dz) * seg.invLen2
@@ -268,13 +271,13 @@ export class RoadField {
             const rx = ax + seg.dx * t - px
             const rz = az + seg.dz * t - pz
             const d2 = rx * rx + rz * rz
-            const slot = row + mod(ix, ROAD_TEX_N)
+            const slot = row + (ix & ROAD_TEX_MASK)
             if (d2 >= best[slot]) continue
             best[slot] = d2
             const dist = Math.sqrt(d2)
             const theta = (seg.along0 + t * seg.len) * seg.phaseScale
             const o = slot * 4
-            d[o] = Math.round((dist / ROAD_FIELD_MAX_DIST) * 255)
+            d[o] = Math.round(dist * invMaxDist255)
             d[o + 1] = Math.round(128 + 127 * Math.cos(theta))
             d[o + 2] = Math.round(128 + 127 * Math.sin(theta))
             d[o + 3] = seg.tier
@@ -498,7 +501,9 @@ export function createTerrainMaterial(): TerrainMaterial {
     const out = vec4(roadDistVtx.div(ROAD_FIELD_MAX_DIST).min(1), 1.0, 0.5, 0).toVar()
     const dCam = camDist.toVar()
     const pxz = vec2(p.x, p.z).toVar()
-    If(dCam.lessThan(88).and(roadTexActive.greaterThan(0.5)), () => {
+    // RoadField covers distances <= 14 m; vertex roadDist >= 22 m guarantees the fragment is off-road
+    // even across LOD1 diagonals, letting ~85% of near terrain skip the 1 MB RoadField texture fetch.
+    If(dCam.lessThan(88).and(roadTexActive.greaterThan(0.5)).and(roadDistVtx.lessThan(22)), () => {
       out.assign(texture(roadField.texture, pxz.div(ROAD_TEX_SPAN)).level(float(0)))
     })
     return out
@@ -521,7 +526,10 @@ export function createTerrainMaterial(): TerrainMaterial {
         const activeD2 = mix(float(1e9), d2, step(float(k + 0.5), uPadCount))
         best2.assign(min(best2, activeD2))
       }
-      out.assign(best2.sqrt())
+      // Pad aprons/shoulders fade out within ~36 m (best2 < 1600); skip sqrt on ~99% of terrain pixels.
+      If(best2.lessThan(1600), () => {
+        out.assign(best2.sqrt())
+      })
     })
     return out
   })()
@@ -550,7 +558,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     const r = float(0).toVar()
     const d = roadDist.toVar()
     const fade = rutPadFade.toVar()
-    If(d.lessThan(3.2).and(fade.greaterThan(0.01)), () => {
+    If(d.lessThan(3.2).and(fade.greaterThan(0.01)).and(track.greaterThan(0.001)), () => {
       const wobble = mx_noise_float(p.mul(0.21)).mul(0.11)
       r.assign(smoothstep(0.62, 0.12, d.sub(1.3).add(wobble).abs()).mul(fade))
     })
@@ -741,13 +749,6 @@ export function createTerrainMaterial(): TerrainMaterial {
       const mid10 = mid.toVar()
       const sandy = accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount)).mul(float(1).sub(paved)).toVar()
       const pavedLocal = paved.toVar()
-      const rutRelief = mix(guideChannel, rut, track).toVar()
-      const ribRelief = ribWave.toVar()
-      const jointRelief = slabJoint.toVar()
-      const seamRelief = padSeam.toVar()
-      const trackWeight = track.toVar()
-      const cleatWeight = roadProfile.w.toVar()
-      const compositeWeight = roadProfile.y.toVar()
       If(dist.lessThan(60).and(uDetail.greaterThan(0)), () => {
         // Guard high-frequency 3D Simplex noise octaves on their screen-footprint resolution weight
         // so pixels past ~12 m skip 23/m noise and past ~30 m skip 8.7/m noise.
@@ -762,12 +763,20 @@ export function createTerrainMaterial(): TerrainMaterial {
         If(sandy.greaterThan(0.001), () => {
           ripple.assign(sin(p.x.mul(9.2).add(p.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(p.mul(0.35)).mul(5))).mul(0.007).mul(sandy))
         })
-        // Subtle road track grooves, expansion seams, and cleat impressions in surface normal.
-        const roadMicro = ribRelief.sub(0.5).mul(0.032).mul(rutRelief).mul(mix(compositeWeight, cleatWeight, trackWeight)).mul(resolved(2.0))
-          .sub(rutRelief.mul(trackWeight).mul(0.09).mul(resolved(0.9)))
-          .sub(jointRelief.mul(0.045).mul(float(1).sub(trackWeight)).mul(resolved(1.2)))
-          .sub(seamRelief.mul(0.035).mul(float(1).sub(trackWeight)).mul(resolved(1.2)))
-          .mul(pavedLocal)
+        // Subtle road track grooves, expansion seams, and cleat impressions in surface normal;
+        // skipped on >90% of off-road terrain pixels.
+        const roadMicro = float(0).toVar()
+        If(pavedLocal.greaterThan(0.001), () => {
+          const rutRelief = mix(guideChannel, rut, track)
+          const trackWeight = track
+          roadMicro.assign(
+            ribWave.sub(0.5).mul(0.032).mul(rutRelief).mul(mix(roadProfile.y, roadProfile.w, trackWeight)).mul(resolved(2.0))
+              .sub(rutRelief.mul(trackWeight).mul(0.09).mul(resolved(0.9)))
+              .sub(slabJoint.mul(0.045).mul(float(1).sub(trackWeight)).mul(resolved(1.2)))
+              .sub(padSeam.mul(0.035).mul(float(1).sub(trackWeight)).mul(resolved(1.2)))
+              .mul(pavedLocal),
+          )
+        })
         height.addAssign(close.add(ripple.mul(resolved(2))).add(roadMicro).mul(smoothstep(60, 6, dist)).mul(uDetail))
       })
     }

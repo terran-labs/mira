@@ -68,7 +68,7 @@ export interface LobbyQualityPolicy {
 }
 
 /**
- * Compute the lobby's quality policy from the graphics level (0 Minimal .. 5 Cinematic),
+ * Compute the lobby's quality policy from the graphics level (0 Minimal .. 5 Ultra),
  * Android host thermal status (0 .. 6, or null in browsers), whether the device is a phone
  * or tablet, and whether `gfx.thermalGuard` is enabled.
  */
@@ -101,7 +101,7 @@ export function lobbyQualityPolicy(
     case 3: // High
       ratioCap = phone ? lobbyPhoneScaleMax.value : lobbyRenderScaleMax.value
       break
-    default: // Ultra (4) / Cinematic (5)
+    default: // Cinematic (4) / Ultra (5)
       ratioCap = lobbyRenderScaleMax.value
       break
   }

@@ -29,7 +29,7 @@ import { retire } from '../../core/retire'
 export interface ClipmapLayout { cells: number; base: number; levels: number }
 
 /**
- * Clipmap per quality level (0 Minimal .. 5 Cinematic): cell at the camera and ring count.
+ * Clipmap per quality level (0 Minimal .. 5 Ultra): cell at the camera and ring count.
  * The outermost ring reaches `cells / 2 * base * 2^(levels - 1)` from the camera; every layout
  * reaches at least 8 km, past the fog and over the horizon of every planet.
  */
@@ -129,10 +129,18 @@ export class Clipmap {
   private readonly meshes: THREE.Mesh[] = []
   /** [level][variant]: variant = (ox + 1) * 3 + (oz + 1). Level 0 has one. */
   private readonly geometries: THREE.BufferGeometry[][] = []
+  private readonly lastSnapX: Float64Array
+  private readonly lastSnapZ: Float64Array
+  private readonly lastSnapY: Float64Array
+  private lastMinGround: ((cx: number, cz: number, halfExtent: number) => number) | undefined
+  private readonly outerOut = { x: 0, z: 0, half: 0 }
 
   constructor(layout: ClipmapLayout, material: THREE.Material) {
     this.layout = layout
     this.group.name = 'liquid-clipmap'
+    this.lastSnapX = new Float64Array(layout.levels).fill(Number.NaN)
+    this.lastSnapZ = new Float64Array(layout.levels).fill(Number.NaN)
+    this.lastSnapY = new Float64Array(layout.levels).fill(Number.NaN)
     const positions = gridPositions(layout.cells)
     const reach = clipmapReach(layout)
     for (let l = 0; l < layout.levels; l++) {
@@ -176,14 +184,22 @@ export class Clipmap {
     minGround?: (cx: number, cz: number, halfExtent: number) => number,
   ): { x: number; z: number; half: number } {
     const { base, levels, cells } = this.layout
+    const groundChanged = minGround !== this.lastMinGround
+    this.lastMinGround = minGround
     let fx = 0
     let fz = 0
     for (let l = 0; l < levels; l++) {
-      const cell = base * 2 ** l
+      const cell = base * (1 << l)
       const cx = snap(x, 2 * cell)
       const cz = snap(z, 2 * cell)
       const mesh = this.meshes[l]
-      mesh.position.set(cx, y, cz)
+      const moved = cx !== this.lastSnapX[l] || cz !== this.lastSnapZ[l] || y !== this.lastSnapY[l]
+      if (moved) {
+        mesh.position.set(cx, y, cz)
+        this.lastSnapX[l] = cx
+        this.lastSnapZ[l] = cz
+        this.lastSnapY[l] = y
+      }
       if (l > 0) {
         // Where the finer level sits inside this one, in this level's cells.
         const ox = Math.round((fx - cx) / cell)
@@ -192,14 +208,17 @@ export class Clipmap {
         if (mesh.geometry !== geometry) mesh.geometry = geometry
       }
       if (minGround && l < levels - 1) {
-        mesh.visible = minGround(cx, cz, (cells / 2) * cell) <= y + 8
+        if (moved || groundChanged) mesh.visible = minGround(cx, cz, (cells / 2) * cell) <= y + 8
       } else {
         mesh.visible = true
       }
       fx = cx
       fz = cz
     }
-    return { x: fx, z: fz, half: (cells / 2) * base * 2 ** (levels - 1) }
+    this.outerOut.x = fx
+    this.outerOut.z = fz
+    this.outerOut.half = (cells / 2) * base * (1 << (levels - 1))
+    return this.outerOut
   }
 
   get vertexCount(): number { return clipmapVertices(this.layout) }

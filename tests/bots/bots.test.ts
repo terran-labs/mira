@@ -440,7 +440,7 @@ describe('the host\'s bots through a dropped connection', () => {
 })
 
 describe('twelve-vehicle world cap', () => {
-  it('clamps bots.count at MAX_WORLD_BOTS even at Cinematic quality and with keepCount on', () => {
+  it('clamps bots.count at MAX_WORLD_BOTS even at Ultra quality and with keepCount on', () => {
     const { game } = harness(), player = stationaryTarget(game)
     const manager = game.add(new BotManager(game, terrain, player))
     const prevQuality = params.get('gfx.quality')!.value

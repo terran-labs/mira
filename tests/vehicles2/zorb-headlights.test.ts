@@ -45,6 +45,7 @@ describe('vehicle body headlamps turn off in Zorb mode', () => {
       // 1. MiraBuggy
       {
         const h = harness()
+        h.game.scene.userData.headlightLevel = 1
         const v = new MiraBuggy(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, 'buggy', () => new MiraBuggySkin())
         try {
           v.isLocal = false
@@ -54,6 +55,11 @@ describe('vehicle body headlamps turn off in Zorb mode', () => {
           h.step(v, 5); v.update(1 / 60, 1)
           expect(head!.emissive.r).toBeGreaterThan(0)
           expect(head!.emissive.b).toBeGreaterThan(0)
+          const full = head!.emissive.r
+          h.game.scene.userData.headlightLevel = .625
+          v.update(1 / 60, 1)
+          expect(head!.emissive.r / full).toBeCloseTo(.625)
+          h.game.scene.userData.headlightLevel = 1
 
           v.input.zorb = true
           h.step(v, 30); v.update(1 / 60, 1)
@@ -75,6 +81,7 @@ describe('vehicle body headlamps turn off in Zorb mode', () => {
       // 2. Tank
       {
         const h = harness()
+        h.game.scene.userData.headlightLevel = 1
         const v = new Tank(h.game, h.terrain, new THREE.Vector3(0, 2, 0))
         try {
           v.isLocal = false
@@ -103,6 +110,7 @@ describe('vehicle body headlamps turn off in Zorb mode', () => {
       // 3. Hovercraft
       {
         const h = harness()
+        h.game.scene.userData.headlightLevel = 1
         const v = new Hovercraft(h.game, h.terrain, new THREE.Vector3(0, 2, 0))
         try {
           v.isLocal = false
