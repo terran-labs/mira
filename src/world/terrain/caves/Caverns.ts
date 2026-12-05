@@ -148,12 +148,21 @@ export class Caverns implements System {
       stats.count++
     }
     this.stats = stats
+    this.lastSyncX = NaN
+    this.lastSyncZ = NaN
     markStaticCurveTree(this.group)
     this.place()
   }
 
+  private lastSyncX = NaN
+  private lastSyncZ = NaN
   /** Shift each collider to the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
+    if (!this.entries.length) return
+    const sdx = px - this.lastSyncX, sdz = pz - this.lastSyncZ
+    if (sdx * sdx + sdz * sdz < 36) return
+    this.lastSyncX = px
+    this.lastSyncZ = pz
     const size = this.sampler.data.size
     for (const entry of this.entries) {
       const c = entry.placement

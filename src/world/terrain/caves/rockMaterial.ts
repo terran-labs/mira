@@ -53,7 +53,14 @@ export function createCaveRock(look: TerrainMaterial): CaveRock {
     })
     return col.mul(light)
   })()
-  material.roughnessNode = mix(float(0.92), stone.roughness, inside)
+  material.roughnessNode = Fn(() => {
+    const out = float(0.92).toVar()
+    const ins = inside.toVar()
+    If(ins.greaterThan(0.001), () => {
+      out.assign(mix(float(0.92), stone.roughness, ins))
+    })
+    return out
+  })()
   material.normalNode = stone.normal(inside)
   material.emissiveNode = Fn(() => {
     const out = vec3(0).toVar()
