@@ -283,42 +283,58 @@ export class Yoink implements System {
     for (const [to, c] of [...this.carries]) if (c.holder === id) this.endCarry(to)
   }
 
+  private wasDrawing = true
+
   fixedUpdate(dt: number): void {
     if (!yoinkAllowed.value) {
-      for (const to of [...this.carries.keys()]) this.endCarry(to)
+      if (this.carries.size) for (const to of [...this.carries.keys()]) this.endCarry(to)
       this.fireWas = false
       return
     }
     this.controls()
-    for (const [to, c] of [...this.carries]) this.carry(to, c, dt)
+    if (this.carries.size) {
+      for (const [to, c] of [...this.carries]) this.carry(to, c, dt)
+    }
   }
 
   update(dt: number): void {
-    const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
-    this.look.field.update(this.game.time)
-    for (const [to, c] of this.carries) this.drawField(to, c)
-    const day = 1 - vehicleNightAmount(this.game.scene)
-    for (let i = this.waves.length - 1; i >= 0; i--) {
-      const w = this.waves[i]
-      w.age += dt
-      const k = w.age / GUST_LIFE
-      w.mesh.scale.setScalar(1 + k * yoinkPuntRange.value * 0.35)
-      w.mat.opacity = 0.8 * Math.max(0, 1 - k)
-      w.mat.color.setRGB(BEAM_RGB[0] * dim, BEAM_RGB[1] * dim, BEAM_RGB[2] * dim)
-      // Its dark edge by day, just outside the band (the ring is 0.6 to 1 of its radius; the edge
-      // quad is drawn a tenth larger, so the band at 1.035 is 0.94 of it).
-      w.mesh.updateMatrix()
-      this.edgeMatrix.copy(w.mesh.matrix).multiply(EDGE_GROW)
-      // By day only (the gust ring is never in your own headlight: it starts at your nose).
-      this.look.edges.look.set(w.slot, k < 1 ? this.edgeMatrix : null, Math.max(0, 1 - k) * day, 1.035 / 1.1, 0.035 / 1.1)
-      if (k >= 1) {
-        unregisterAcrossWater(w.mesh)
-        this.game.scene.remove(w.mesh)
-        w.busy = false
-        this.waves.splice(i, 1)
+    if (this.carries.size === 0 && this.waves.length === 0) {
+      if (this.wasDrawing) {
+        this.wasDrawing = false
+        this.look.edges.look.commit()
       }
+      return
     }
-    this.look.edges.look.commit()
+    this.wasDrawing = true
+    const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
+    if (this.carries.size) {
+      this.look.field.update(this.game.time)
+      for (const [to, c] of this.carries) this.drawField(to, c)
+    }
+    if (this.waves.length) {
+      const day = 1 - vehicleNightAmount(this.game.scene)
+      for (let i = this.waves.length - 1; i >= 0; i--) {
+        const w = this.waves[i]
+        w.age += dt
+        const k = w.age / GUST_LIFE
+        w.mesh.scale.setScalar(1 + k * yoinkPuntRange.value * 0.35)
+        w.mat.opacity = 0.8 * Math.max(0, 1 - k)
+        w.mat.color.setRGB(BEAM_RGB[0] * dim, BEAM_RGB[1] * dim, BEAM_RGB[2] * dim)
+        // Its dark edge by day, just outside the band (the ring is 0.6 to 1 of its radius; the edge
+        // quad is drawn a tenth larger, so the band at 1.035 is 0.94 of it).
+        w.mesh.updateMatrix()
+        this.edgeMatrix.copy(w.mesh.matrix).multiply(EDGE_GROW)
+        // By day only (the gust ring is never in your own headlight: it starts at your nose).
+        this.look.edges.look.set(w.slot, k < 1 ? this.edgeMatrix : null, Math.max(0, 1 - k) * day, 1.035 / 1.1, 0.035 / 1.1)
+        if (k >= 1) {
+          unregisterAcrossWater(w.mesh)
+          this.game.scene.remove(w.mesh)
+          w.busy = false
+          this.waves.splice(i, 1)
+        }
+      }
+      this.look.edges.look.commit()
+    }
   }
 
   dispose(): void {
