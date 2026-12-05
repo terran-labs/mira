@@ -29,6 +29,7 @@ import { lobbyCelestial, skyPlanetaryAtmo } from '../../shared/previewParams'
 import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, updateAtmoState } from './sky/planetaryAtmo'
 import { writeAtmoLut } from './sky/atmoNodes'
 import { postCloudBase, postCloudDepth } from '../fx/post/params'
+import type { CloudSky } from '../fx/post/cloudLook'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
@@ -68,6 +69,10 @@ export interface CloudInputs {
   readonly offset: { readonly x: number; readonly y: number }
   readonly atmosphere: number
   readonly worldSize: number
+  /** The planet's look (terrain.look), which chooses its cloud types (src/fx/post/cloudLook.ts). */
+  readonly look?: number
+  /** The sky's own numbers this frame, for the cloud strata's light. */
+  readonly sky?: CloudSky
 }
 
 export interface Environment extends System {
@@ -363,6 +368,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     fogState.density = P.fogDensity.value
   }
   applyUniforms()
+  const cloudSky: CloudSky = { params: P.currentSkyParams(), intensity: 0, zenith: [0, 0, 0], toward: [0, 0, 0], twilight: [1, 1, 1], aurora: [0, 0, 0] }
   const clouds: CloudInputs = {
     haze: sky.haze,
     get coverage() { return sky.cloudCoverage.value },
@@ -373,6 +379,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     offset: { get x() { return sky.cloudOffset.value.x }, get y() { return sky.cloudOffset.value.y } },
     get atmosphere() { return Math.max(0, Math.min(2.2, atmosphereValue())) },
     get worldSize() { return _terrain.size },
+    get look() { return Math.round(Number(params.get('terrain.look')?.value ?? 2)) },
+    sky: cloudSky,
   }
 
   const unlisten = params.onChange((id, value) => {
@@ -549,6 +557,13 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }
     hemi.intensity = 1
     horizonColor.setRGB(m[0], m[1], m[2], THREE.LinearSRGBColorSpace)
+    // What the cloud strata light themselves with (src/fx/post/cloudStrata.ts).
+    cloudSky.params = sp
+    cloudSky.intensity = P.sunIntensity.value
+    twilightTint(sp, cloudSky.twilight)
+    const cloudToward = sanitizeRGB(hc.toward, 50)
+    for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = cloudToward[i] }
+    cloudSky.aurora[0] = ga.x * auroraLit; cloudSky.aurora[1] = ga.y * auroraLit; cloudSky.aurora[2] = ga.z * auroraLit
 
     // Eye adaptation from the sky we just evaluated: no render target readback needed.
     // Uses the side horizon, not the mean, so the glow around a setting sun does not

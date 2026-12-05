@@ -166,6 +166,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.clouds': highOn,
   'post.cloudScale': [D, D, D, D, 0.5, 0.5],
   'post.cloudSteps': [D, D, D, D, 24, 24],
+  // The cloud strata preview (post.cloudLook, issue 327): shadow samples a lit step takes toward
+  // the sun. High takes two, as its clouds are the frame's dearest pass on the reference phone.
+  'post.cloudLightTaps': [2, 2, 2, 2, 3, 3],
   'post.flare': highOn,
   'post.motionBlur': highOn,
   'post.gi': [0, 0, 0, 0, 0, D],

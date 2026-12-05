@@ -16,6 +16,19 @@ export const skyPlanetaryAtmo = defineParam<number>({
   group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Issue 327. The volumetric clouds as strata with sunlit scattering (src/fx/post/cloudStrata.ts):
+ * a low deck of cumulus or stratus shaped by planet, a mid layer of rippled rows or lens bands and
+ * a high veil of cirrus; a silver lining toward the sun, depth in the cloud bodies, sky and ground
+ * fill, sunset colours that reach the cirrus last, and the march's stripes filtered out. 0 is the
+ * one flat layer as shipped. A client setting: it is a look, drawn only where a quality level
+ * draws the volumetric clouds.
+ */
+export const postCloudLook = defineParam<number>({
+  id: 'post.cloudLook', label: 'Cloud strata and sunlit scattering (preview)',
+  group: 'Post', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true,
+})
+
 export const skyAuroraStyle = defineParam<number>({
   id: 'sky.auroraStyle', label: 'Aurora look: 0 curtains, 1 low arc, 2 tall curtains, 3 glow',
   group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,

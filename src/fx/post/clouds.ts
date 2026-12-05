@@ -1,4 +1,5 @@
 /** Procedural cloud density integrated through a layer in the rendered world's space.
+ * With post.cloudLook on, cloudStrata.ts draws the volume instead (strata and sunlit scattering).
  * A curved world uses a spherical shell around the camera's tangent anchor; flat worlds
  * use a horizontal slab. Scene depth clips the march, including when flying inside it.
  * This adds cloud self-shadowing, not cloud shadows on terrain. No textures are downloaded.
@@ -16,6 +17,7 @@ import { nightClouds } from '../../world/weather/params'
 import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { postCloudBase, postCloudDepth, postClouds } from './params'
+import { cloudVolumeStrata } from './cloudStrata'
 
 type N = any
 export const CLOUD_STEPS = 24
@@ -84,10 +86,12 @@ export function cloudVolume(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale?: number; steps?: number } = {},
+  options: { scale?: number; steps?: number; look?: number; lightTaps?: number } = {},
 ): N {
   const marchSteps = Math.max(8, Math.min(32, Math.round(options.steps ?? CLOUD_STEPS)))
   const resScale = Math.max(0.25, Math.min(0.5, options.scale ?? 0.5))
+  // The strata preview (post.cloudLook, issue 327) is its own graph; below is the layer as shipped.
+  if (options.look) return cloudVolumeStrata(depth, camera, source, { scale: resScale, steps: marchSteps, lightTaps: options.lightTaps ?? 3 })
   const live = (read: () => number) => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
   const cover = live(() => source.clouds.coverage)
   const density = live(() => source.clouds.density * source.clouds.atmosphere * postClouds.value)

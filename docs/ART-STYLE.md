@@ -58,6 +58,15 @@ The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter o
 - Land and sea seen from above stay crisp and in their own colours under a thin veil that thickens only toward the planet's edge. Haze that hides the island from above is a fault.
 - The sky's cloud layer is a shell round the planet, not a plane: it curves down to the horizon and is not stretched there.
 
+**Clouds come in layers and take the sun's light (owner, 5 December 2026, `#327`; beta preview `post.cloudLook`).** "The clouds have a weird checkerboard stripe pattern. Please give the volumetric cloud system some more love. I'm also very interested in different types of clouds at different altitudes. I feel like you could also use sunlight scattering through the clouds to much greater effect. Right now they're all relatively uniform in color, but this is a tremendous artistic opportunity for us." With the preview on (`src/fx/post/cloudStrata.ts`, numbers in `src/fx/post/cloudLook.ts`):
+
+- No pattern from the renderer shows in a cloud: no stripes, checkers or grain, from the ground or from above the deck.
+- Cloud stands in three layers by height: a low deck of heaped cumulus with rounded tops and flat bases, a mid layer of rippled rows or smooth lens bands, and a high veil of wind-drawn cirrus. Each layer drifts at its own speed.
+- Each planet has its own mix (`CLOUD_STRATA`): rich cumulus under cirrus on Alpine and Archipelago, lens bands off Alpine's peaks, sparse cloud under a wide cirrus veil on Desert, tall anvil-topped cloud on Badlands, low stratus and a heavy mid layer on the Mire, dark ash-laden cloud on Volcanic and Obsidian. A world with no air has no cloud of any kind.
+- A cloud is never one flat colour. Its sunlit side is bright, its edge toward the sun carries a silver lining, its body has depth, its top takes the sky's colour and its base the horizon's glow and the lit ground's.
+- As the sun sets, cloud turns gold, then peach, coral and rose, then violet, and stays lit after the ground has lost the sun. The low deck loses the sun first and the cirrus keeps it longest. A planet's own twilight colour bends the palette toward that world. By night the moon lights the layers, with a trace of an aurora's colour when one is out.
+- The thin mid and cirrus layers are seen whole from the ground and again from above. They thin to nothing as the camera climbs into them: never a sheet snapping past the lens.
+
 - **Subtle celestial phenomema:** Night meteors and comets (`AlienSkyMesh.ts`) must enter and fade gently at realistic delicate scales rather than popping in as abrupt bright blobs.
 - **Unified horizon fog above and below water:** Distant mountain ranges, ocean surfaces (`surface.ts`), and the far underwater seafloor must blend smoothly into perceptual horizon haze with zero hard banded cutoff lines.
 - **Banding-free gradients and depth cues:** Apply smooth HDR lamp/exposure rolloff and subtle pre-display dithering so underwater headlights and sky gradients never show 8-bit color contours.

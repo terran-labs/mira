@@ -1,0 +1,572 @@
+/**
+ * The cloud volume with strata and sunlit scattering (issue #327, preview `post.cloudLook`).
+ *
+ * Three layers in the rendered world's space, each a shell round the planet (a slab or plane on
+ * a flat world):
+ *
+ *   low deck   marched: heaped cumulus with rounded tops and flat bases, flat stratus or
+ *              anvil-topped cloud by planet (cloudLook.ts CLOUD_STRATA)
+ *   mid layer  one sample where the sight line crosses its shell: rippled rows or lens bands
+ *   cirrus     one sample on a higher shell: wind-drawn streaks and fibres
+ *
+ * Light: a dual-lobe Henyey-Greenstein phase with a tight silver-lining lobe, Beer's law with
+ * a deep share for light scattered many times and the powder term, the zenith sky on tops and
+ * the horizon's glow and the lit ground on bases, and per layer the sunlight that layer still
+ * sees (a layer keeps the sun after the ground has lost it; cloudLook.ts layerSunlight).
+ *
+ * The march starts each pixel at one of nine offsets, laid out so that every 3x3 block of
+ * pixels holds all nine. `filterCloudVolume` averages exactly such a block, depth aware, at the
+ * volume's own low resolution, so every pixel gets the same nine offsets; a second, lighter
+ * pass takes out what is left where cloud changes from pixel to pixel. No pattern remains.
+ *
+ * No textures are downloaded. Everything adjustable is on the registry (params.ts).
+ */
+import { Vector2, Vector3 } from 'three/webgpu'
+import {
+  Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
+  max, min, mix, renderGroup, rtt,
+  screenCoordinate, select, sin, smoothstep, sqrt, time, uniform, uv, vec2, vec3, vec4,
+} from 'three/tsl'
+import { curveFactor } from '../../world/curve'
+import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
+import { nightAmount } from '../../world/sky/skyMath'
+import { nightClouds } from '../../world/weather/params'
+import type { CloudInputs } from '../../world/Environment'
+import type { SunSource } from './PostChain'
+import {
+  DEEP_REACH, DEEP_SHARE, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT,
+  deckThickness, layerLightShares, layerSunlight, strataAltitudes, strataFor,
+} from './cloudLook'
+import {
+  postCloudBase, postCloudBillow, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudFill, postCloudMid,
+  postCloudMidHeight, postCloudPowder, postCloudSilver, postCloudSunset, postClouds,
+} from './params'
+
+type N = any
+
+/** Most a thin layer (mid or cirrus) hides of what is behind it: the sun shows through as a veiled disc. */
+export const THIN_LAYER_CAP = 0.45
+
+/** A folded octave averages lower than a plain one; this much is added back so coverage holds. */
+const FOLD_LIFT = 0.05
+
+/** Extinction per metre of full-density cloud: along the sight line, and toward the sun (less, so cores keep some light). */
+const EXTINCTION = 0.04, SUN_EXTINCTION = 0.025
+
+/**
+ * Depth-aware 3x3 average of the cloud volume at its own resolution (premultiplied rgba).
+ * The march's nine start offsets tile every 3x3 block, so this average gives each pixel all
+ * nine and removes the pattern a single offset leaves. A neighbour is taken unless what stands
+ * behind it is far nearer or farther than at the centre, so cloud behind a ridge does not bleed
+ * onto it. The test is loose on purpose: sea or ground seen at a grazing angle changes distance
+ * quickly from row to row, and refusing those rows would leave the pattern in. The
+ * full-resolution reconstruction (clouds.ts sampleCompositeCloud) keeps the strict test at
+ * silhouettes.
+ *
+ * `kernel` 'box' is that average. 'cross' is a second, lighter pass over its result (the centre
+ * twice, its four neighbours once): where cloud changes from pixel to pixel the nine offsets do
+ * not cancel exactly, and what is left alternates from one pixel to the next, which this removes.
+ */
+export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number, kernel: 'box' | 'cross' = 'box'): N {
+  const target = rtt(Fn(() => {
+    const p = uv()
+    const texel = vec2(1).div(vec2(volume.size()))
+    const d0 = depth.sample(p).level(float(0)).r
+    const sky0 = d0.greaterThanEqual(0.99995)
+    const distance = getViewPosition(p, d0, projInv).length().max(1)
+    const sum = vec4(0).toVar(), weights = float(0).toVar()
+    for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
+      if (kernel === 'cross' && x && y) continue
+      const tap = x || y ? p.add(texel.mul(vec2(x, y))) : p
+      const cloud = volume.sample(tap).level(float(0))
+      if (!x && !y) { const own = kernel === 'cross' ? 2 : 1; sum.addAssign(cloud.mul(own)); weights.addAssign(own); continue }
+      const td = depth.sample(tap).level(float(0)).r
+      // Open sky beside open sky needs no distance: most of a cloudy frame.
+      const weight = float(0).toVar()
+      If(sky0.and(td.greaterThanEqual(0.99995)), () => { weight.assign(1) }).Else(() => {
+        const tapDistance = getViewPosition(tap, td, projInv).length()
+        weight.assign(float(1).sub(smoothstep(0.3, 0.7, abs(tapDistance.sub(distance)).div(distance))))
+      })
+      sum.addAssign(cloud.mul(weight)); weights.addAssign(weight)
+    }
+    return sum.div(weights)
+  })()).setResolutionScale(scale)
+  target.renderTarget!.texture.name = kernel === 'cross' ? 'Cloud radiance and opacity, smoothed' : 'Cloud radiance and opacity, filtered'
+  return target
+}
+
+export function cloudVolumeStrata(
+  depth: N,
+  camera: { projInv: N; camWorld: N; camPos: N },
+  source: SunSource & { clouds: CloudInputs },
+  options: { scale: number; steps: number; lightTaps: number },
+): N {
+  const marchSteps = options.steps
+  const live = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
+
+  // Everything a frame's light and layout need, worked out once a render and read by the
+  // uniforms below.
+  const s = {
+    id: -1 as number | undefined, strata: strataFor(2, 1), thickness: 0, base: 0, altitude: { mid: 0, cirrus: 0 },
+    dir: [new Vector3(0, 1, 0), new Vector3(0, 1, 0), new Vector3(0, 1, 0)], sun: [new Vector3(), new Vector3(), new Vector3()],
+    zenith: new Vector3(), horizon: new Vector3(), under: new Vector3(), albedo: new Vector3(1, 1, 1), cells: 1,
+  }
+  const lifts = [SUN_LIFT.low, SUN_LIFT.mid, SUN_LIFT.cirrus]
+  const shares = { sun: 0, moon: 0 }
+  const rgb: [number, number, number] = [0, 0, 0], sunVec: [number, number, number] = [0, 1, 0]
+  const refresh = (frame?: { renderId?: number }): typeof s => {
+    const id = frame?.renderId
+    if (id !== undefined && id === s.id) return s
+    s.id = id
+    const clouds = source.clouds, sky = clouds.sky
+    s.strata = strataFor(clouds.look ?? 2, clouds.atmosphere)
+    s.base = postCloudBase.value * (0.5 + clouds.elevation)
+    s.thickness = deckThickness(postCloudDepth.value, s.strata, postCloudBillow.value)
+    strataAltitudes(s.base + s.thickness, postCloudMidHeight.value, postCloudCirrusHeight.value, s.altitude)
+    s.cells = Math.max(1, Math.round(clouds.worldSize * clouds.scale / 0.024))
+    const sunDirection = source.sunDirection, moonDirection = source.lightDirection ?? sunDirection
+    const lamp = source.sunColor, horizon = source.horizonColor
+    sunVec[0] = sunDirection.x; sunVec[1] = sunDirection.y; sunVec[2] = sunDirection.z
+    for (let i = 0; i < 3; i++) {
+      layerLightShares(sunDirection.y, lifts[i], shares)
+      if (sky && shares.sun > 0) {
+        layerSunlight(sunVec, lifts[i], sky.params, postCloudSunset.value, sky.twilight, rgb)
+        const k = sky.intensity * shares.sun
+        s.dir[i].copy(sunDirection); s.sun[i].set(rgb[0] * k, rgb[1] * k, rgb[2] * k)
+      } else if (sky) {
+        s.dir[i].copy(moonDirection); s.sun[i].set((lamp?.r ?? 0) * shares.moon, (lamp?.g ?? 0) * shares.moon, (lamp?.b ?? 0) * shares.moon)
+      } else {
+        // A source with no sky numbers (a fixture): its one light as it stands.
+        s.dir[i].copy(moonDirection); s.sun[i].set(lamp?.r ?? 0, lamp?.g ?? 0, lamp?.b ?? 0)
+      }
+    }
+    s.horizon.set(horizon?.r ?? 0, horizon?.g ?? 0, horizon?.b ?? 0)
+    if (sky) {
+      // Tops take the zenith, and a trace of an aurora when one is out.
+      s.zenith.set(sky.zenith[0] + sky.aurora[0] * 0.6, sky.zenith[1] + sky.aurora[1] * 0.6, sky.zenith[2] + sky.aurora[2] * 0.6)
+      // Bases take the horizon's glow, half of it from under the sun, and the sunlit ground.
+      const ground = Math.max(0, sunDirection.y) * 0.035, low = s.sun[0]
+      s.under.set(
+        0.5 * s.horizon.x + 0.5 * Math.min(sky.toward[0], 40) + low.x * ground,
+        0.5 * s.horizon.y + 0.5 * Math.min(sky.toward[1], 40) + low.y * ground * 0.92,
+        0.5 * s.horizon.z + 0.5 * Math.min(sky.toward[2], 40) + low.z * ground * 0.8,
+      )
+    } else { s.zenith.copy(s.horizon); s.under.copy(s.horizon) }
+    const ash = s.strata.ash, tint = s.strata.tint
+    s.albedo.set(1 + (tint[0] - 1) * ash, 1 + (tint[1] - 1) * ash, 1 + (tint[2] - 1) * ash)
+    return s
+  }
+  type Frame = { renderId?: number }
+  const frameNumber = (read: (state: typeof s) => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate((frame: Frame) => read(refresh(frame)))
+  const frameVec = (read: (state: typeof s) => Vector3): N => uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector3 }) => { self.value.copy(read(refresh(frame))) })
+
+  const planetCover = live(() => source.clouds.coverage)
+  const cover = frameNumber(f => Math.min(1, source.clouds.coverage * f.strata.cumulus))
+  const density = live(() => source.clouds.density * source.clouds.atmosphere * postClouds.value)
+  const base = frameNumber(f => f.base)
+  const thickness = frameNumber(f => f.thickness)
+  const roundness = frameNumber(f => 0.3 * Math.min(1.5, f.strata.billow * postCloudBillow.value))
+  const anvil = frameNumber(f => 0.1 * f.strata.anvil)
+  // The shells thin with the planet's coverage, cirrus less than the mid layer.
+  const midAmount = frameNumber(f => f.strata.mid * postCloudMid.value * Math.min(1, source.clouds.coverage / 0.35) * Math.min(1, source.clouds.atmosphere) * Math.min(1, postClouds.value))
+  const cirrusAmount = frameNumber(f => f.strata.cirrus * postCloudCirrus.value * (0.55 + 0.45 * Math.min(1, source.clouds.coverage / 0.4)) * Math.min(1, source.clouds.atmosphere) * Math.min(1, postClouds.value))
+  const lens = frameNumber(f => f.strata.lens)
+  const midAltitude = frameNumber(f => f.altitude.mid)
+  const cirrusAltitude = frameNumber(f => f.altitude.cirrus)
+  const lowDir = frameVec(f => f.dir[0]), lowSun = frameVec(f => f.sun[0])
+  const midDir = frameVec(f => f.dir[1]), midSun = frameVec(f => f.sun[1])
+  const cirrusDir = frameVec(f => f.dir[2]), cirrusSun = frameVec(f => f.sun[2])
+  const zenith = frameVec(f => f.zenith), horizon = frameVec(f => f.horizon), under = frameVec(f => f.under)
+  const albedo = frameVec(f => f.albedo)
+  const silver = live(() => postCloudSilver.value)
+  const powder = live(() => Math.max(0, Math.min(1, postCloudPowder.value)))
+  const fill = live(() => postCloudFill.value)
+
+  // Fit whole lattice cells to the wrapping tile. At scale .0002 a cell is about 120 m;
+  // each octave repeats at the tile boundary, including while wind moves the field.
+  const tileSize = live(() => Math.max(1, source.clouds.worldSize))
+  const cells = frameNumber(f => f.cells)
+  // Whole cells across the tile for each shell pattern, so every one of them wraps with it.
+  const count = (share: number, least: number) => frameNumber(f => Math.max(least, Math.round(f.cells * share)))
+  const cirrusPatch = count(0.2, 2), warpCells = count(0.3, 2), cirrusLong = count(0.5, 3), cirrusAcross = count(2.2, 6)
+  const midPatch = count(0.2, 2), midAcross = count(1.6, 4), midLong = count(0.35, 2), midLumps = count(0.8, 3)
+  const lensLong = count(0.45, 3), lensAcross = count(1.2, 5)
+  const frequency: N = cells.div(tileSize)
+  const speed = live(() => source.clouds.speed)
+  const invR = live(curveFactor)
+  const offset = uniform(new Vector2()).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
+    self.value.set(source.clouds.offset.x, source.clouds.offset.y)
+  })
+  const night = live(() => nightAmount(source.sunDirection?.y ?? 1) * nightClouds.value)
+  const radius: N = float(1).div(invR.max(1e-6))
+  const centre: N = vec3(camera.camPos.x, radius.negate(), camera.camPos.z)
+
+  // Lattice corner hash on cell numbers already wrapped to the tile.
+  const hashWrapped = (x: N, y: N, z: N) => {
+    const p = fract(vec3(x, y, z).mul(vec3(0.1031, 0.11369, 0.13787))).toVar()
+    p.addAssign(dot(p, p.yzx.add(19.19)))
+    return fract(p.x.add(p.y).mul(p.z))
+  }
+  /** Value noise that repeats every `period.x` cells along x and `period.y` along z. */
+  const noise = Fn(([point, period]: N[]) => {
+    const cell = floor(vec3(point)), f = fract(vec3(point))
+    const t = f.mul(f).mul(float(3).sub(f.mul(2)))
+    const per = vec2(period)
+    const x0: N = cell.x.sub(floor(cell.x.div(per.x)).mul(per.x))
+    const x1Next: N = x0.add(1)
+    const x1: N = select(x1Next.greaterThanEqual(per.x), float(0), x1Next)
+    const z0: N = cell.z.sub(floor(cell.z.div(per.y)).mul(per.y))
+    const z1Next: N = z0.add(1)
+    const z1: N = select(z1Next.greaterThanEqual(per.y), float(0), z1Next)
+    const y0 = cell.y, y1 = cell.y.add(1)
+    const low = mix(mix(hashWrapped(x0, y0, z0), hashWrapped(x1, y0, z0), t.x), mix(hashWrapped(x0, y1, z0), hashWrapped(x1, y1, z0), t.x), t.y)
+    const high = mix(mix(hashWrapped(x0, y0, z1), hashWrapped(x1, y0, z1), t.x), mix(hashWrapped(x0, y1, z1), hashWrapped(x1, y1, z1), t.x), t.y)
+    return mix(low, high, t.z)
+  })
+
+  const billowed = (n: N): N => abs(n.mul(2).sub(1))
+  const drift: N = offset.mul(1000)
+  const evolve: N = time.mul(speed).mul(300)
+  const threshold: N = float(0.85).sub(cover.mul(0.65))
+  const invThickness = float(1).div(thickness)
+  const square: N = vec2(cells, cells)
+  /** One wave to the tile, in radians per lattice cell. */
+  const wave: N = float(Math.PI * 2).div(cells)
+
+  /**
+   * The low deck's density at a point, and its height in the deck (0 base, 1 top), as a vec2.
+   * A column reaches higher the further its base noise clears the coverage threshold, so the
+   * middle of a cloud stands tall and its rim stays low: rounded tops over a flat base.
+   * `blur` widens the cloud's edge for a march whose steps are long (a grazing sight line through
+   * a kilometre of deck): detail finer than a step can only alias, so it is smoothed away.
+   */
+  const sampleDensity = Fn(([point, coarse, blur]: N[]) => {
+    const radial = point.sub(centre)
+    const distance = float(0).toVar()
+    const altitude = float(point.y).toVar()
+    If(invR.greaterThan(0), () => {
+      distance.assign(radial.length().max(1e-4))
+      altitude.assign(distance.sub(radius))
+    })
+    const h = altitude.sub(base).mul(invThickness).toVar()
+    const result = float(0).toVar()
+    If(h.greaterThan(0).and(h.lessThan(1)), () => {
+      // Defer spherical arc-length acos + sqrt until the sample is inside the cloud layer.
+      const horizontal = point.xz.toVar()
+      If(invR.greaterThan(0), () => {
+        const angle = acos(clamp(radial.y.div(distance), -1, 1))
+        horizontal.assign(camera.camPos.xz.add(radial.xz.div(radial.xz.length().max(1e-4)).mul(angle).mul(radius)))
+      })
+      // Value noise lies on a square grid, and heaped cloud drawn straight from it lines up in
+      // rows and blocks. Each axis is pushed by a wave along the other, a whole number of waves
+      // to the tile so the field still wraps: the grid's straight lines become meanders.
+      const gx = horizontal.x.mul(frequency).add(drift.x), gz = horizontal.y.mul(frequency).add(drift.y)
+      // Gentle: a stronger push shears heaped cloud into streaks.
+      const p: N = vec3(gx.add(sin(gz.mul(wave.mul(3))).mul(0.14)), h.mul(1.6), gz.add(sin(gx.mul(wave.mul(4))).mul(0.14)))
+      // Higher needs more: domes. An anvil lets the top spread again.
+      const need: N = threshold.add(h.mul(h).sub(0.2).mul(roundness)).sub(smoothstep(0.55, 0.9, h).mul(anvil)).sub(blur.mul(0.5))
+      const envelope = smoothstep(0, 0.07, h).mul(float(1).sub(smoothstep(0.88, 1, h))).mul(density)
+      const oct1: N = noise(p, square).mul(0.5)
+      If(coarse.greaterThan(0.5), () => {
+        // Light-march shadow taps only need low-frequency base density (3x fewer hashes).
+        result.assign(smoothstep(need, need.add(0.1), oct1.add(0.25)).mul(envelope))
+      }).Else(() => {
+        // Exact early-out: octaves 2 + 3 and the lift sum to at most 0.6, so empty air skips both octaves.
+        If(oct1.add(0.5 + FOLD_LIFT).greaterThan(need), () => {
+          // Folded about its middle, an octave is round bulges with creases between: heaped cloud.
+          const oct12 = oct1.add(billowed(noise(p.mul(2).add(vec3(11.1, evolve, 4.7)), square.mul(2))).mul(0.3))
+          // Exact early-out: octave 3 and the lift contribute at most 0.3.
+          If(oct12.add(0.2 + FOLD_LIFT).greaterThan(need), () => {
+            const field = oct12.add(FOLD_LIFT).add(billowed(noise(p.mul(4).add(vec3(evolve, 7.3, 19.1)), square.mul(4))).mul(0.2))
+            // Edges soften with height into wisps; tops are denser than bases.
+            result.assign(smoothstep(need, need.add(h.mul(0.1).add(0.06)).add(blur.mul(1.5)), field).mul(envelope).mul(h.mul(0.6).add(0.7)))
+          })
+        })
+      })
+    })
+    return vec2(result, h)
+  })
+
+  // Since centre = (camPos.x, -radius, camPos.z), origin - centre = (0, origin.y + radius, 0),
+  // so b = (origin.y + radius) * direction.y and relSq = (origin.y + radius)^2 are shared across all shells.
+  const sphereHitsFrom = Fn(([b, relSq, r]: N[]) => {
+    const disc = b.mul(b).sub(relSq.sub(r.mul(r)))
+    const hits = vec2(1, -1).toVar()
+    If(disc.greaterThanEqual(0), () => {
+      const root = sqrt(max(disc, 0))
+      hits.assign(vec2(b.negate().sub(root), b.negate().add(root)))
+    })
+    return hits
+  })
+
+  const origin = camera.camPos
+
+  /** Distance along a sight line to the shell at `altitude`, or -1: the near crossing from outside, the far one from inside. */
+  const shellHit = Fn(([direction, altitude]: N[]) => {
+    const t = float(-1).toVar()
+    If(invR.greaterThan(0), () => {
+      const relY = origin.y.add(radius)
+      const relSq = relY.mul(relY)
+      const b = relY.mul(direction.y)
+      const hits = sphereHitsFrom(b, relSq, radius.add(altitude))
+      If(hits.y.greaterThanEqual(hits.x), () => {
+        t.assign(select(origin.y.lessThan(altitude), hits.y, hits.x))
+        // The planet's own body hides a shell behind it.
+        const planet = sphereHitsFrom(b, relSq, radius)
+        If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)).and(planet.x.lessThan(t)), () => { t.assign(-1) })
+      })
+    }).Else(() => {
+      If(abs(direction.y).greaterThan(1e-5), () => { t.assign(altitude.sub(origin.y).div(direction.y)) })
+    })
+    return t
+  })
+
+  /** How far inside the planet's disc a sight line passes: 0 at its edge and outside, rising inward. */
+  const planetShare = Fn(([direction]: N[]) => {
+    const relY = origin.y.add(radius)
+    const b = relY.mul(direction.y)
+    // The discriminant of the sight line against the planet, as a share of the squared distance to its centre.
+    return b.mul(b).sub(relY.mul(relY).sub(radius.mul(radius))).div(relY.mul(relY)).mul(select(direction.y.lessThan(0), float(1), float(0)))
+  })
+
+  /** A point's place on the wrapping tile, as fractions of it, following the planet's curve. */
+  const tilePlace = Fn(([point]: N[]) => {
+    const horizontal = vec2(point.x, point.z).toVar()
+    If(invR.greaterThan(0), () => {
+      const radial = point.sub(centre)
+      const angle = acos(clamp(radial.y.div(radial.length().max(1e-4)), -1, 1))
+      horizontal.assign(camera.camPos.xz.add(radial.xz.div(radial.xz.length().max(1e-4)).mul(angle).mul(radius)))
+    })
+    return horizontal.div(tileSize)
+  })
+  const layerNoise = (g: N, nx: N, nz: N, y: N | number): N => noise(vec3(g.x.mul(nx), y, g.y.mul(nz)), vec2(nx, nz))
+
+  /** Cirrus: long streaks drawn out along x, bent by a slow warp, with finer fibres in them. Optical depth. */
+  const cirrusField = Fn(([g]: N[]) => {
+    const patch = layerNoise(g, cirrusPatch, cirrusPatch, evolve.mul(0.05).add(3.1))
+    const warp = layerNoise(g, warpCells, warpCells, 7.7).sub(0.5)
+    const bent = vec2(g.x, g.y.add(warp.mul(1.3).div(cirrusAcross)))
+    const streak = layerNoise(bent, cirrusLong, cirrusAcross, evolve.mul(0.1).add(1.3))
+    const fibre = layerNoise(bent, cirrusLong.mul(3), cirrusAcross.mul(3), 5.9)
+    const d = smoothstep(0.5, 0.92, streak.mul(0.62).add(fibre.mul(0.38)).mul(patch.mul(1.4).add(0.25)))
+    return d.mul(d).mul(0.5).add(d.mul(0.08))
+  })
+
+  /** The mid layer: rows rippled across x in patches, or smooth lens-shaped bands. Optical depth. */
+  const midField = Fn(([g]: N[]) => {
+    const patch = layerNoise(g, midPatch, midPatch, evolve.mul(0.05).add(11.3))
+    const warp = layerNoise(g, warpCells, warpCells, 9.1).sub(0.5)
+    const bent = vec2(g.x.add(warp.div(midAcross)), g.y)
+    const rows = layerNoise(bent, midAcross, midLong, 2.7)
+    const lumps = layerNoise(g, midLumps, midLumps, evolve.mul(0.1).add(6.1))
+    const rippled = smoothstep(0.58, 0.86, rows.mul(0.55).add(lumps.mul(0.45)).mul(patch.mul(1.2).add(0.4)))
+    // A lens is smooth inside and soft at its rim, drawn out along x, with a trace of the rows in it.
+    const lensShape = smoothstep(0.62, 0.8, layerNoise(g, lensLong, lensAcross, 4.4).mul(patch.mul(0.5).add(0.75))).mul(rows.mul(0.2).add(0.8))
+    return mix(rippled, lensShape, lens)
+  })
+
+  const hgNode = (cos: N, g: number): N => {
+    const d = max(1e-4, float(1 + g * g).sub(cos.mul(2 * g)))
+    return float(1 - g * g).div(d.mul(sqrt(d)))
+  }
+  /** Light a cloud sends toward the eye per unit of sunlight: both lobes, an even floor, the silver lobe. */
+  const directScale = (cos: N): N => {
+    const phase = min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE).add(hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE)))
+    return phase.mul(0.09).add(0.05).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))
+  }
+
+  /** One thin layer where the sight line crosses its shell: premultiplied colour and opacity. */
+  const shellLayer = (field: N, altitude: N, amount: N, lightDir: N, sunlight: N, driftSpeed: number) => Fn(([direction, stop, hazeColour, hazeMix, nightBlend]: N[]) => {
+    const out = vec4(0).toVar()
+    // From under it a thin layer is seen whole from the ground and thins as the camera climbs
+    // into it; it is seen again from above once the camera is clear of it.
+    const seen = select(origin.y.lessThan(altitude), float(1).sub(smoothstep(altitude.mul(0.35), altitude.mul(0.65), origin.y)), smoothstep(altitude.add(12), altitude.add(80), origin.y))
+    If(amount.mul(seen).greaterThan(0.001), () => {
+      const t = shellHit(direction, altitude)
+      If(t.greaterThan(0).and(t.lessThan(stop)), () => {
+        const point = origin.add(direction.mul(t))
+        const g = tilePlace(point).add(drift.div(cells).mul(driftSpeed))
+        const tau = field(g).mul(amount)
+        If(tau.greaterThan(0.002), () => {
+          // A grazing sight line crosses more of a thin layer, and at the shell's own limb the
+          // layer is edge on: it thins out there rather than ending in a hard arc.
+          const across = select(invR.greaterThan(0), abs(dot(direction, point.sub(centre).normalize())), abs(direction.y))
+          // Seen from above, a thin layer shows over the planet and fades out beyond its
+          // edge: a veil against black space reads as a grey smudge.
+          const overPlanet = select(invR.greaterThan(0).and(origin.y.greaterThan(altitude)), smoothstep(0, 0.06, planetShare(direction)), float(1))
+          const alpha = float(1).sub(exp(tau.div(across.max(0.3)).negate())).mul(seen).mul(smoothstep(0.04, 0.22, across)).mul(overPlanet).min(THIN_LAYER_CAP)
+          const cos = dot(direction, lightDir)
+          // Lit from behind, thick parts are dark and thin ones glow; lit from the front, thick parts are bright.
+          const shade = mix(exp(tau.mul(-1.3)), float(1).sub(exp(tau.mul(-2))).mul(0.3).add(0.7), cos.mul(-0.5).add(0.5))
+          const direct = sunlight.mul(shade).mul(directScale(cos)).mul(mix(float(1), float(2.5), nightBlend))
+          const ambient = zenith.mul(0.17).add(horizon.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(mix(float(1), float(9), nightBlend))
+          // The horizon's haze lies under the layer: none of it is in the way from above.
+          const colour: N = mix(direct.add(ambient).mul(albedo), hazeColour, hazeMix.mul(float(1).sub(smoothstep(altitude.mul(0.5), altitude, origin.y))))
+          out.assign(vec4(colour.mul(alpha), alpha))
+        })
+      })
+    })
+    return out
+  })
+  const midLayer = shellLayer(midField, midAltitude, midAmount, midDir, midSun, 1.25)
+  const cirrusLayer = shellLayer(cirrusField, cirrusAltitude, cirrusAmount, cirrusDir, cirrusSun, 1.7)
+
+  /**
+   * Where in its first step a pixel's march starts: one of nine evenly spaced offsets, laid out
+   * so that every 3x3 block of pixels holds each of the nine once. filterCloudVolume averages
+   * exactly such a block, so every pixel ends up with the same nine offsets and none of the
+   * pattern is left, which a random or interleaved-gradient offset cannot promise.
+   */
+  const marchOffset = (): N => {
+    const cell = floor(screenCoordinate.xy)
+    const third = (v: N): N => v.sub(floor(v.div(3)).mul(3))
+    const x = third(cell.x), y = third(cell.y)
+    return third(x.add(y)).mul(3).add(third(x.add(y.mul(2)))).add(0.5).div(9)
+  }
+
+  // Shadow taps toward the light: where along the way, and how much of it each stands for.
+  const taps: readonly (readonly [number, number])[] = options.lightTaps >= 3 ? [[0.5, 1], [1.5, 1], [2.5, 1]] : [[0.6, 1.2], [2.1, 1.8]]
+
+  const volume = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    If(planetCover.greaterThan(0.001).and(density.greaterThan(0.001)), () => {
+      const p = uv()
+      const view = getViewPosition(p, depth.sample(p).r, camera.projInv)
+      const viewLen = view.length()
+      const direction = camera.camWorld.mul(vec4(view.div(viewLen.max(1e-5)), 0)).xyz.normalize()
+      const stop = min(viewLen, 10000)
+      const start = float(0).toVar(), end = float(0).toVar()
+      // A stretch of clear air inside the march's range that the steps skip: where it starts, how long it is.
+      const gapStart = float(1e9).toVar(), gap = float(0).toVar()
+      If(cover.greaterThan(0.001), () => {
+        If(invR.greaterThan(0), () => {
+          const relY = origin.y.add(radius)
+          const relSq = relY.mul(relY)
+          const b = relY.mul(direction.y)
+          const outer = sphereHitsFrom(b, relSq, radius.add(base).add(thickness))
+          start.assign(max(0, outer.x)); end.assign(min(stop, outer.y))
+          // Starting below the layer: skip the empty distance to its inner boundary.
+          If(origin.y.lessThan(base), () => {
+            start.assign(max(start, sphereHitsFrom(b, relSq, radius.add(base)).y))
+          })
+          // Clouds on the far side must not shine through the opaque planet body.
+          const planet = sphereHitsFrom(b, relSq, radius)
+          If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { end.assign(min(end, planet.x)) })
+          // From above the deck's base a sight line that dips under the deck crosses clear air
+          // there. No step is spent on it: the march ends at the base, or, where the line comes
+          // up through the deck again beyond the planet's curve, skips to that far crossing.
+          If(origin.y.greaterThanEqual(base), () => {
+            const inner = sphereHitsFrom(b, relSq, radius.add(base))
+            If(inner.y.greaterThanEqual(inner.x).and(inner.x.greaterThan(start)).and(inner.x.lessThan(end)), () => {
+              If(end.greaterThan(inner.y), () => { gapStart.assign(inner.x); gap.assign(inner.y.sub(inner.x)) })
+                .Else(() => { end.assign(inner.x) })
+            })
+          })
+        }).Else(() => {
+          If(abs(direction.y).greaterThan(1e-5), () => {
+            const a = base.sub(origin.y).div(direction.y)
+            const b = base.add(thickness).sub(origin.y).div(direction.y)
+            start.assign(max(0, min(a, b))); end.assign(min(stop, max(a, b)))
+          }).Else(() => {
+            If(origin.y.greaterThanEqual(base).and(origin.y.lessThanEqual(base.add(thickness))), () => { end.assign(stop) })
+          })
+        })
+      })
+
+      // The horizon's haze, which every layer fades into as the sky does.
+      const air = source.clouds.haze
+      const band = float(1).sub(smoothstep(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, direction.y))
+      const hasHaze = band.greaterThan(0.001)
+      const hazeColour = vec3(horizon).toVar()
+      const column = float(0).toVar()
+      if (air) {
+        If(hasHaze, () => {
+          hazeColour.assign(hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount))
+          column.assign(skyHazeDepth(direction, air).mul(air.strength))
+        })
+      }
+      const farHaze = air ? skyHazeAmount(column, float(1)).mul(band) : float(0)
+      const nightBlend = night.min(1.5)
+
+      // Layers between the eye and the deck, nearest first: from above the cirrus, both shells.
+      const transmission = float(1).toVar(), radiance = vec3(0).toVar()
+      const behind = (layer: N) => {
+        radiance.addAssign(layer.rgb.mul(transmission))
+        transmission.mulAssign(float(1).sub(layer.a))
+      }
+      If(origin.y.greaterThan(cirrusAltitude), () => { behind(cirrusLayer(direction, stop, hazeColour, farHaze, nightBlend)) })
+      If(origin.y.greaterThan(midAltitude), () => { behind(midLayer(direction, stop, hazeColour, farHaze, nightBlend)) })
+
+      If(end.greaterThan(start), () => {
+        const step = end.sub(start).sub(gap).div(marchSteps)
+        const jitter = marchOffset()
+        const cos = dot(direction, lowDir)
+        // Light scattered once keeps its direction: the forward lobe and the silver lining
+        // reach the eye only through thin cloud (Beer's law alone). Light scattered many times
+        // has lost its direction and comes out of deep cloud too: the backward lobe and the
+        // even floor take the deep share and the powder term.
+        const nightDirect = mix(float(1), float(2.5), nightBlend)
+        const forward = min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE)).mul(0.09).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004)).mul(nightDirect)
+        const diffuse = hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE * 0.09).add(0.05).mul(nightDirect)
+        // Toward the sun the powder term would dull the silver lining: take it looking away.
+        const powderShare = powder.mul(float(1).sub(smoothstep(-0.3, 0.7, cos)))
+        // A low sun's light crosses the deck at a slant: the shadow samples reach further.
+        const lightStep = thickness.mul(0.25).div(abs(lowDir.y).max(0.35))
+        const lightVec = lowDir.mul(lightStep)
+        const lightK = lightStep.mul(SUN_EXTINCTION)
+        const negStepK = step.mul(-EXTINCTION)
+        const ambientBoost = fill.mul(mix(float(1), float(9), nightBlend))
+        const invEnd = float(1).div(end.max(1))
+        // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
+        const stepBlur = clamp(step.sub(30).div(400), 0, 0.2)
+        // The horizon's haze lies under the deck: none of it is in the way from above.
+        const underDeck = float(1).sub(smoothstep(base, base.add(thickness), origin.y))
+        Loop(marchSteps, ({ i }: N) => {
+          If(transmission.lessThan(0.01), () => { Break() })
+          const along = start.add(float(i).add(jitter).mul(step))
+          const distance = along.add(select(along.greaterThan(gapStart), gap, float(0)))
+          const point = origin.add(direction.mul(distance))
+          const sample = sampleDensity(point, float(0), stepBlur)
+          const rho = sample.x
+          If(rho.greaterThan(0.001), () => {
+            const h = sample.y
+            let depthToSun: N = null
+            for (const [at, share] of taps) {
+              const tap = sampleDensity(point.add(lightVec.mul(at)), float(1), float(0)).x.mul(share)
+              depthToSun = depthToSun ? depthToSun.add(tap) : tap
+            }
+            const tau = depthToSun.mul(lightK)
+            const beer = max(exp(tau.negate()), exp(tau.mul(-DEEP_REACH)).mul(DEEP_SHARE))
+            const sugar = float(1).sub(exp(tau.add(rho.mul(0.5)).mul(-2)))
+            const energy = beer.mul(float(1).add(sugar.mul(1.7).sub(1).mul(powderShare)))
+            // Tops open to the zenith, bases to the horizon's glow and the ground.
+            const lower = float(1).sub(h)
+            const ambient = zenith.mul(h.mul(0.7).add(0.3)).mul(0.18).add(horizon.mul(0.1)).add(under.mul(lower.mul(lower)).mul(0.14)).mul(ambientBoost)
+            const illumination = ambient.add(lowSun.mul(exp(tau.negate()).mul(forward).add(energy.mul(diffuse)))).mul(albedo)
+            const alpha = float(1).sub(exp(rho.mul(negStepK)))
+            const shaded = illumination.toVar()
+            if (air) {
+              If(hasHaze, () => {
+                const haze = skyHazeAmount(column, distance.mul(invEnd)).mul(band).mul(underDeck)
+                shaded.assign(mix(illumination, hazeColour, haze))
+              })
+            }
+            radiance.addAssign(shaded.mul(alpha).mul(transmission))
+            transmission.mulAssign(float(1).sub(alpha))
+          })
+        })
+      })
+
+      // Layers beyond the deck, where any light still gets through it.
+      If(transmission.greaterThan(0.02), () => {
+        If(origin.y.lessThanEqual(midAltitude), () => { behind(midLayer(direction, stop, hazeColour, farHaze, nightBlend)) })
+        If(origin.y.lessThanEqual(cirrusAltitude), () => { behind(cirrusLayer(direction, stop, hazeColour, farHaze, nightBlend)) })
+      })
+      out.assign(vec4(radiance, float(1).sub(transmission)))
+    })
+    return out
+  })
+  const target = rtt(volume()).setResolutionScale(options.scale)
+  target.renderTarget!.texture.name = 'Cloud radiance and opacity'
+  return target
+}
