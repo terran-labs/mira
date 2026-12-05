@@ -129,10 +129,14 @@ function dropLayer(
         spec.assign(spec2.mul(spec2).mul(bVal).mul(fade))
       })
 
-      const behind = smoothstep(0.02, 0.14, ly).mul(float(1).sub(smoothstep(0.26, 0.46, ly)))
-      const beadBreak = smoothstep(0.15, 0.85, sin(ly.mul(26).add(hC.mul(6.283))).mul(0.5).add(0.5)).mul(0.55).add(0.45)
+      const behind = smoothstep(0.02, 0.14, ly).mul(float(1).sub(smoothstep(0.26, 0.46, ly))).toVar()
       const tRad = rad.mul(0.22)
-      trail.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), abs(lx))).mul(behind).mul(beadBreak).mul(0.14 * trailScale).mul(fade))
+      const absLx = abs(lx).toVar()
+      // Guard trail sin() to the narrow vertical trail strip (~5% of cell area).
+      If(behind.greaterThan(0.001).and(absLx.lessThan(tRad.mul(1.15))), () => {
+        const beadBreak = smoothstep(0.15, 0.85, sin(ly.mul(26).add(hC.mul(6.283))).mul(0.5).add(0.5)).mul(0.55).add(0.45)
+        trail.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), absLx)).mul(behind).mul(beadBreak).mul(0.14 * trailScale).mul(fade))
+      })
     })
   })
   return { body, rim, topShade, caustic, spec, trail }

@@ -415,11 +415,18 @@ function tyreHeight(activeMask: N | null): N {
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
     If(run, () => {
       const angle = atan(p.y, p.z)
-      const sidewall = smoothstep(.5, .85, abs(normalGeometry.x))
-      const ax = abs(p.x).div(rSafe)
-      const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5))
-      const tread = smoothstep(.1, .2, lug).mul(smoothstep(.02, .07, ax))
-      const ribs = sin(angle.mul(96)).mul(.5).add(.5).mul(.25)
+      const sidewall = smoothstep(.5, .85, abs(normalGeometry.x)).toVar()
+      const tread = float(0).toVar()
+      const ribs = float(0).toVar()
+      // Skip tread fract/smoothsteps on pure sidewalls and skip sin(96*angle) on pure treads.
+      If(sidewall.lessThan(0.999), () => {
+        const ax = abs(p.x).div(rSafe)
+        const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5))
+        tread.assign(smoothstep(.1, .2, lug).mul(smoothstep(.02, .07, ax)))
+      })
+      If(sidewall.greaterThan(0.001), () => {
+        ribs.assign(sin(angle.mul(96)).mul(.5).add(.5).mul(.25))
+      })
       out.assign(mix(tread, ribs, sidewall).mul(radius.mul(.035)).mul(fade))
     })
     return out
@@ -480,11 +487,17 @@ export function wrapTrackScroll(metres: number): number {
  * keeps its physical depth at any zoom.
  */
 const bumpNormal = Fn(([height, base]: [N, N]) => {
+  // Derivatives stay in uniform control flow; skip Mikkelsen cross/dot/normalize on flat/distant pixels.
+  const dhx = dFdx(height), dhy = dFdy(height)
   const sx = dFdx(positionView), sy = dFdy(positionView)
-  const r1 = cross(sy, base), r2 = cross(base, sx)
-  const det = dot(sx, r1).mul(faceDirection)
-  const gradient = sign(det).mul(dFdx(height).mul(r1).add(dFdy(height).mul(r2)))
-  return normalize(abs(det).mul(base).sub(gradient))
+  const out = base.toVar()
+  If(abs(dhx).add(abs(dhy)).greaterThan(1e-7), () => {
+    const r1 = cross(sy, base), r2 = cross(base, sx)
+    const det = dot(sx, r1).mul(faceDirection)
+    const gradient = sign(det).mul(dhx.mul(r1).add(dhy.mul(r2)))
+    out.assign(normalize(abs(det).mul(base).sub(gradient)))
+  })
+  return out
 })
 
 /** Three decorrelated values in 0 to 1 for a lattice cell. */
@@ -657,7 +670,13 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // them dark.
     material.clearcoatNode = scales.size ? coat.mul(mix(float(1).sub(paintControls().seams.mul(.85)), 1, lit)) : coat
     material.clearcoatRoughnessNode = coatRoughness
-    if (heights.size) material.clearcoatNormalNode = normalize(mix(normalView, bumped, .2))
+    if (heights.size) {
+      material.clearcoatNormalNode = Fn(([base, bump, c]: [N, N, N]) => {
+        const out = base.toVar()
+        If(c.greaterThan(0.001), () => { out.assign(normalize(mix(base, bump, .2) as N)) })
+        return out
+      })(normalView, bumped, coat)
+    }
   }
   return material
 }
