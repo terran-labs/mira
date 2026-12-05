@@ -146,14 +146,17 @@ export const BURST_CORE = 0.012
  */
 export function burstSwing(ray: N, b: BurstUniforms, octaves: 2 | 3): N {
   const compute = Fn(([r]: [N]) => {
-    const angle = acos(clamp(dot(r, b.sun), -1, 1))
-    const reach = smoothstep(BURST_CORE, BURST_CORE * 4, angle).mul(exp(angle.div(b.reach).negate())).toVar()
     const out = float(0).toVar()
-    // Skip all 24 3D hashes inside the sun core, on the far hemisphere, or when contrast is zero.
-    If(reach.greaterThan(0.001).and(b.contrast.greaterThan(0.001)), () => {
-      const around = vec2(dot(r, b.across), dot(r, b.up))
-      const burst = sunburstPattern(around.div(max(length(around), 1e-5)), b.time, b.phase, octaves)
-      out.assign(burst.sub(1).mul(b.contrast).mul(reach))
+    // Uniform guard skips acos(), exp(), and all 24 3D hashes whenever contrast is zero.
+    If(b.contrast.greaterThan(0.001), () => {
+      const angle = acos(clamp(dot(r, b.sun), -1, 1))
+      const reach = smoothstep(BURST_CORE, BURST_CORE * 4, angle).mul(exp(angle.div(b.reach).negate())).toVar()
+      // Skip all 24 3D hashes inside the sun core and on the far hemisphere.
+      If(reach.greaterThan(0.001), () => {
+        const around = vec2(dot(r, b.across), dot(r, b.up))
+        const burst = sunburstPattern(around.div(max(length(around), 1e-5)), b.time, b.phase, octaves)
+        out.assign(burst.sub(1).mul(b.contrast).mul(reach))
+      })
     })
     return out
   })
