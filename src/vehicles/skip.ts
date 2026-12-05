@@ -279,6 +279,12 @@ const SKEG_WN = 5.5
 // the tyres touch in turn. Its bounce and drag are the shared spring's (`skipForce`), with the
 // buggy's own water.buggy.skipKeep and water.buggy.skipFriction.
 
+const skipTorque = { x: 0, y: 0, z: 0 }
+function sampleSlope(a: number, b: number, surface: number): number {
+  return Number.isFinite(a) && Number.isFinite(b) ? (b - a) / (2 * SLOPE_SAMPLE)
+    : Number.isFinite(b) ? (b - surface) / SLOPE_SAMPLE : Number.isFinite(a) ? (surface - a) / SLOPE_SAMPLE : 0
+}
+
 const WS = { group: 'Water', scope: 'world' as const }
 /** Each tyre's planing lift, a factor on its quarter of the hull's (1: the four carry the hull at its planing speed). */
 export const wheelSkipLift = defineParam({ ...WS, id: 'water.buggy.wheelLift', label: 'Buggy: each tyre\'s skip lift (factor)', default: 1, min: 0, max: 3, step: 0.05 })
@@ -385,9 +391,7 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     if (!Number.isFinite(surface)) continue
     const lo = waterAt(terrain, corner.x - SLOPE_SAMPLE, corner.z), hi = waterAt(terrain, corner.x + SLOPE_SAMPLE, corner.z)
     const bk = waterAt(terrain, corner.x, corner.z - SLOPE_SAMPLE), fw = waterAt(terrain, corner.x, corner.z + SLOPE_SAMPLE)
-    const slope = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b) ? (b - a) / (2 * SLOPE_SAMPLE)
-      : Number.isFinite(b) ? (b - surface) / SLOPE_SAMPLE : Number.isFinite(a) ? (surface - a) / SLOPE_SAMPLE : 0
-    surfaceNormal(slope(lo, hi), slope(bk, fw), n)
+    surfaceNormal(sampleSlope(lo, hi, surface), sampleSlope(bk, fw, surface), n)
     const depth = (surface - corner.y) * n.y
     if (!(depth > 0)) continue
     // Wet now: a strike needs the tyre to have been clear for a moment before this touch.
@@ -457,7 +461,10 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     // Only when the lift is carrying the hull (a skip or a plane), not a paddling hull's little lift.
     // A tyred hull's own, much lower (`water.buggy.skipSteady`): each tyre's strike rocks it.
     const k = (tyres ? wheelSkipSteady.value : SKIP_STEADY) * THREE.MathUtils.smoothstep(most, 0.5, 1.5) * (I.x + I.z) / 2
-    if (Number.isFinite(k + w.x + w.z) && k > 0) body.addTorque({ x: -w.x * k, y: 0, z: -w.z * k }, true)
+    if (Number.isFinite(k + w.x + w.z) && k > 0) {
+      skipTorque.x = -w.x * k; skipTorque.y = 0; skipTorque.z = -w.z * k
+      body.addTorque(skipTorque, true)
+    }
     if (!tyres && bowPitch > 0 && totalPushN > 0) {
       fwdH.set(0, 0, -1).applyQuaternion(rq)
       const nosePitch = Math.asin(THREE.MathUtils.clamp(fwdH.y, -1, 1))

@@ -393,6 +393,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   let auroraOut = 0, auroraLit = 0
   const poleScratch: [number, number, number] = [0, 0, -1]
   let poleSide = 0, poleHeading = Number.NaN
+  const terrainLookParam = params.get('terrain.look')
   const update = (dt: number) => {
     // Clouds drift downwind (src/world/weather/clouds.ts).
     advanceCloudDrift(sky.cloudOffset.value, P.cloudSpeed.value, dt, _terrain)
@@ -406,20 +407,23 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     let moonDirection: typeof sun | undefined
     if (celestial) {
       const bodies = surfaceSky(currentPlanet().id, now, hour, surfaceObserver.latitude * 180 / Math.PI, P.sunAzimuth.value, sun)
-      for (const [i, slot] of sky.bodies.entries()) {
+      for (let i = 0; i < sky.bodies.length; i++) {
+        const slot = sky.bodies[i]
         const body = bodies[i]
         if (!body) { slot.disk.value.w = 0; slot.color.value.setScalar(0); continue }
-        slot.disk.value.set(...body.direction, Math.sin(body.radius))
-        slot.light.value.set(...body.light)
+        const bd = body.direction, bl = body.light
+        slot.disk.value.set(bd[0], bd[1], bd[2], Math.sin(body.radius))
+        slot.light.value.set(bl[0], bl[1], bl[2])
         slot.color.value.set((body.color >> 16 & 255) / 255, (body.color >> 8 & 255) / 255, (body.color & 255) / 255, Number(body.parent))
-        const strength = Math.min(1, body.orbitalRadius ** 2 * 25) * body.phase * smoothstep(0, 0.18, body.direction[1])
-        if (strength > brightest) { brightest = strength; moonDirection = body.direction }
+        const strength = Math.min(1, body.orbitalRadius * body.orbitalRadius * 25) * body.phase * smoothstep(0, 0.18, bd[1])
+        if (strength > brightest) { brightest = strength; moonDirection = bd }
       }
     } else {
       sunDirectionAt(hour, surfaceObserver.latitude * 180 / Math.PI, P.sunAzimuth.value, sun, currentDeclination(now))
     }
-    sunDirection.set(...sun)
-    sky.moonDirection.value.set(...(moonDirection ?? [0, 1, 0] as const))
+    sunDirection.set(sun[0], sun[1], sun[2])
+    if (moonDirection) sky.moonDirection.value.set(moonDirection[0], moonDirection[1], moonDirection[2])
+    else sky.moonDirection.value.set(0, 1, 0)
     sky.moonStrength.value = celestial ? brightest : 1
     const sp = P.currentSkyParams()
 
@@ -472,7 +476,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.starTwinkle.value = P.skyStarTwinkle.value * airVis
     const nightVis = Math.max(night, Math.min(1, twilightAmount(sun[1]) * 0.55))
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis
-    const lookIdx = Math.round(Number(params.get('terrain.look')?.value ?? 2))
+    const lookIdx = Math.round(Number((terrainLookParam ?? params.get('terrain.look'))?.value ?? 2))
     const [aurA, aurB] = AURORA_PALETTES[lookIdx] ?? AURORA_PALETTES[2]
     sky.auroraColorA.value.set(aurA[0], aurA[1], aurA[2])
     sky.auroraColorB.value.set(aurB[0], aurB[1], aurB[2])
@@ -517,7 +521,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       sunColor.setRGB(rgb[0] * k, rgb[1] * k, rgb[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
     } else {
-      if (moonDirection) lightDirection.set(...moonDirection)
+      if (moonDirection) lightDirection.set(moonDirection[0], moonDirection[1], moonDirection[2])
       else if (celestial) lightDirection.set(0.58, 0.48, -0.66).normalize()
       const k = moon * P.sunMoonIntensity.value * (celestial ? brightest : 1) * (2 - airVis)
       const parent = celestial && moonDirection ? (1 - airVis) * k : 0
@@ -567,14 +571,15 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // With no atmospheric glow to meter, eyes adapt as the sun falls below the horizon.
     const target = Math.log(autoExposure(luminance(avgSky), P.skyAutoExposure.value) * (1 + 5 * starlight))
     adapted = Number.isNaN(adapted) ? target : adapted + (target - adapted) * Math.min(1, dt * 2)
-    game.renderer.toneMappingExposure = P.skyExposure.value * Math.exp(adapted)
+    const expAdapted = Math.exp(adapted)
+    game.renderer.toneMappingExposure = P.skyExposure.value * expAdapted
     // Airless daylight leaves the space background black even under fixed ground exposure.
     sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure)
     if (planetary) {
       // Above the air the sky is dark by day and the stars are out, raised to what a night's
       // exposure shows of them: the exposure stays the sunlit ground's.
       const nightSky = diffuseSkyLevel(-1, sp) * luminance(nightTint(sp, tint))
-      const boost = Math.min(STAR_DAY_BOOST, Math.max(1, autoExposure(nightSky, P.skyAutoExposure.value) / Math.exp(adapted)))
+      const boost = Math.min(STAR_DAY_BOOST, Math.max(1, autoExposure(nightSky, P.skyAutoExposure.value) / expAdapted))
       atmoLive.starGain = P.skyStars.value * (1 - atmoLive.air) * boost
       // The planet behind the terrain: the horizon's light off dull ground, as the hemisphere light's ground has it.
       for (let i = 0; i < 3; i++) atmoLive.ground[i] = m[i] * 0.5
@@ -588,7 +593,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const leftAir = planetary ? 1 - atmoLive.air : 0
     if (leftAir > 0) {
       horizonColors(sun, sp, hcAtmo, groundSky)
-      for (const key of ['toward', 'away', 'side'] as const) for (let i = 0; i < 3; i++) hc[key][i] += (hcAtmo[key][i] - hc[key][i]) * leftAir
+      for (let i = 0; i < 3; i++) {
+        hc.toward[i] += (hcAtmo.toward[i] - hc.toward[i]) * leftAir
+        hc.away[i] += (hcAtmo.away[i] - hc.away[i]) * leftAir
+        hc.side[i] += (hcAtmo.side[i] - hc.side[i]) * leftAir
+      }
     }
     const t = capRGB(sanitizeRGB(hc.toward, 1e3), FOG_MAX)
     fogState.lobe = FOG_LOBE_DAY + (FOG_LOBE_LOW_SUN - FOG_LOBE_DAY) * low
