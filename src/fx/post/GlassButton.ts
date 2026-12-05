@@ -366,7 +366,11 @@ export class GlassButton {
     for (let i = 0; i < list.length; i++) list[i].apply(this.allowed[i])
   }
 
-  get animating(): boolean { return this.clock.active || [...this.presses.values()].some(p => p.active) }
+  get animating(): boolean {
+    if (this.clock.active) return true
+    for (const p of this.presses.values()) if (p.active) return true
+    return false
+  }
   get reducedTransparency(): boolean { return respectReducedTransparency && this.reduced.matches }
   get available(): boolean {
     const { driveGlass, gfx } = document.documentElement.dataset
