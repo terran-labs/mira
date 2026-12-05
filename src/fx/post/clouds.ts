@@ -7,7 +7,7 @@ import { Vector2, Vector3 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
   interleavedGradientNoise, max, min, mix, renderGroup, rtt,
-  screenCoordinate, smoothstep, sqrt, time, uniform, uv, vec2, vec3, vec4,
+  screenCoordinate, select, smoothstep, sqrt, time, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
@@ -117,18 +117,24 @@ export function cloudVolume(
   const radius: N = float(1).div(invR.max(1e-6))
   const centre: N = vec3(camera.camPos.x, radius.negate(), camera.camPos.z)
 
-  const hash = Fn(([cell, period]: N[]) => {
-    const wrapped = vec3(cell.x.mod(period).add(period).mod(period), cell.y, cell.z.mod(period).add(period).mod(period))
-    const p = fract(wrapped.mul(vec3(0.1031, 0.11369, 0.13787))).toVar()
+  // Pre-wrapped lattice corner hash: avoids 32 floating-point mod() calls per 3D value-noise evaluation.
+  const hashWrapped = (x: N, y: N, z: N) => {
+    const p = fract(vec3(x, y, z).mul(vec3(0.1031, 0.11369, 0.13787))).toVar()
     p.addAssign(dot(p, p.yzx.add(19.19)))
     return fract(p.x.add(p.y).mul(p.z))
-  })
+  }
   const noise = Fn(([point, period]: N[]) => {
     const cell = floor(vec3(point)), f = fract(vec3(point))
     const t = f.mul(f).mul(float(3).sub(f.mul(2)))
-    const at = (x: number, y: number, z: number) => hash(cell.add(vec3(x, y, z)), period)
-    const low = mix(mix(at(0, 0, 0), at(1, 0, 0), t.x), mix(at(0, 1, 0), at(1, 1, 0), t.x), t.y)
-    const high = mix(mix(at(0, 0, 1), at(1, 0, 1), t.x), mix(at(0, 1, 1), at(1, 1, 1), t.x), t.y)
+    const x0: N = cell.x.sub(floor(cell.x.div(period)).mul(period))
+    const x1Next: N = x0.add(1)
+    const x1: N = select(x1Next.greaterThanEqual(period), float(0), x1Next)
+    const z0: N = cell.z.sub(floor(cell.z.div(period)).mul(period))
+    const z1Next: N = z0.add(1)
+    const z1: N = select(z1Next.greaterThanEqual(period), float(0), z1Next)
+    const y0 = cell.y, y1 = cell.y.add(1)
+    const low = mix(mix(hashWrapped(x0, y0, z0), hashWrapped(x1, y0, z0), t.x), mix(hashWrapped(x0, y1, z0), hashWrapped(x1, y1, z0), t.x), t.y)
+    const high = mix(mix(hashWrapped(x0, y0, z1), hashWrapped(x1, y0, z1), t.x), mix(hashWrapped(x0, y1, z1), hashWrapped(x1, y1, z1), t.x), t.y)
     return mix(low, high, t.z)
   })
 
@@ -234,6 +240,7 @@ export function cloudVolume(
         const baseWeight = mix(float(0.03), float(0.06), nightBlend)
         const directScale = phase.mul(phaseWeight).add(baseWeight)
         const ambTerm = ambient.mul(ambWeight)
+        const invEnd = float(1).div(end.max(1))
         Loop(marchSteps, ({ i }: N) => {
           If(transmission.lessThan(0.01), () => { Break() })
           const distance = start.add(float(i).add(jitter).mul(step))
@@ -245,7 +252,7 @@ export function cloudVolume(
             const lit = exp(opticalDepth.mul(-0.025))
             const illumination = ambTerm.add(sunlight.mul(lit).mul(directScale))
             const alpha = float(1).sub(exp(rho.mul(step).mul(-0.025)))
-            const haze = skyHazeAmount(column, distance.div(end.max(1))).mul(band)
+            const haze = skyHazeAmount(column, distance.mul(invEnd)).mul(band)
             radiance.addAssign(mix(illumination, hazeColour, haze).mul(alpha).mul(transmission))
             transmission.mulAssign(float(1).sub(alpha))
           })

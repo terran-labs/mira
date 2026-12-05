@@ -89,26 +89,39 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars): 
       const g2 = g.mul(g)
       const mPhase = float(0.07957747154594767).mul(float(1.0).sub(g2)).div(pow(max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2)), 1.5)).toVar() as N
       const ds = t1.sub(t0).div(steps).toVar() as N
+      // Hoist loop-invariant reciprocals and phase products out of the 8-12 step sky march.
+      const invHr = float(1.0).div(hr).toVar() as N
+      const invHm = float(1.0).div(hm).toVar() as N
+      const invH = float(1.0).div(H).toVar() as N
+      const dsOverHr = ds.mul(invHr).toVar() as N
+      const dsOverHm = ds.mul(invHm).toVar() as N
+      const rc2 = rc.mul(rc).toVar() as N
+      const b2 = b.mul(2.0).toVar() as N
+      const rcSunY = rc.mul(sunDir.y).toVar() as N
+      const tauR = atmoU.tauR as N
+      const tauM = atmoU.tauM as N
+      const tauRPhase = tauR.mul(rPhase).toVar() as N
+      const tauMPhase = tauM.mul(mPhase).toVar() as N
       const colR = float(0.0).toVar() as N, colM = float(0.0).toVar() as N
       const light = vec3(0.0).toVar() as N
       Loop(ATMO_MAX_STEPS, ({ i }: N) => {
         If(float(i).greaterThanEqual(steps), () => { Break() })
         const t = t0.add(float(i).add(0.5).mul(ds)).toVar() as N
-        const q = t.mul(t.add(b.mul(2.0))).toVar() as N
-        const pr = sqrt(rc.mul(rc).add(q)).toVar() as N
+        const q = t.mul(t.add(b2)).toVar() as N
+        const pr = sqrt(rc2.add(q)).toVar() as N
         const h = max(0.0, h0.add(q.div(pr.add(rc)))).toVar() as N
-        const dR = exp(h.div(hr).negate()).mul(ds).div(hr).toVar() as N
-        const dM = exp(h.div(hm).negate()).mul(ds).div(hm).toVar() as N
-        const sunCos = rc.mul(sunDir.y).add(t.mul(cosTheta)).div(pr)
-        const toSun = lutNode.sample(vec2(lutCoord(h.div(H)), lutCoord(sunCos.mul(0.5).add(0.5)))).level(float(0)).toVar() as N
+        const dR = exp(h.mul(invHr).negate()).mul(dsOverHr).toVar() as N
+        const dM = exp(h.mul(invHm).negate()).mul(dsOverHm).toVar() as N
+        const sunCos = rcSunY.add(t.mul(cosTheta)).div(pr)
+        const toSun = lutNode.sample(vec2(lutCoord(h.mul(invH)), lutCoord(sunCos.mul(0.5).add(0.5)))).level(float(0)).toVar() as N
         const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
-        const gone = exp((atmoU.tauR as N).mul(midR).add((atmoU.tauM as N).mul(midM)).negate())
-        light.addAssign((atmoU.tauR as N).mul(dR.mul(rPhase)).add((atmoU.tauM as N).mul(dM.mul(mPhase))).mul(gone))
+        const gone = exp(tauR.mul(midR).add(tauM.mul(midM)).negate())
+        light.addAssign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone))
         colR.addAssign(dR)
         colM.addAssign(dM)
       })
       out.light.assign(light)
-      out.through.assign(exp((atmoU.tauR as N).mul(colR).add((atmoU.tauM as N).mul(colM)).negate()))
+      out.through.assign(exp(tauR.mul(colR).add(tauM.mul(colM)).negate()))
       out.column.assign(colR)
     })
   })
