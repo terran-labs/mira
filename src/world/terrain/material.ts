@@ -339,6 +339,9 @@ export function createTerrainMaterial(): TerrainMaterial {
     mx_noise_float(at.mul(0.0041).add(77)), mx_noise_float(at.mul(0.006).add(3)),
   )
   const terrainSlow = slowNoise(p).toVarying()
+  // Pack 83 m macro noise (0.012) and 250 m vein mask (0.004) in one vertex varying so
+  // 100% of terrain fragments skip a full 3D Simplex noise evaluation.
+  const terrainMidSlow = vec2(mx_noise_float(p.mul(0.012)), mx_noise_float(p.mul(0.004).add(17))).toVarying()
 
   const U = (hex: number) => uniform(new THREE.Color(hex))
   const pal = {
@@ -393,7 +396,7 @@ export function createTerrainMaterial(): TerrainMaterial {
   const ground = (at: any, normalY: any, rockMask: any, rockOnly = false) => {
     const slow = at === p ? terrainSlow : slowNoise(at)
     const huge = slow.x
-    const big = mx_noise_float(at.mul(0.012))
+    const big = at === p ? terrainMidSlow.x : mx_noise_float(at.mul(0.012))
     const mid = mx_noise_float(at.mul(0.09))
     const slope = float(1).sub(normalY)
     // ~1.5 m grain; the terrain's own pixels already have it.
@@ -495,8 +498,6 @@ export function createTerrainMaterial(): TerrainMaterial {
   })()
   const texBlend = smoothstep(84, 66, camDist).mul(roadTexActive)
   const roadDist = mix(roadDistVtx, roadSample.r.mul(ROAD_FIELD_MAX_DIST), texBlend)
-  const alongVec = vec2(roadSample.g, roadSample.b).mul(2).sub(1)
-  const alongValid = smoothstep(0.28, 0.75, alongVec.length()).mul(texBlend)
 
   // Analytic wrapped distance to the nearest spawn / materialization pad for circular staging surfaces (#169).
   // All pad terms multiply by roadFade (0 past 500 m), so distant terrain skips the MAX_PADS loop + sqrt.
@@ -555,12 +556,14 @@ export function createTerrainMaterial(): TerrainMaterial {
 
   // Sci-fi composite road detail signals (strictly zero Mario Kart white stripes).
   const nearRoadFade = smoothstep(64, 16, camDist)
-  // Guard atan2, sin (8 m joints), and cos (0.5 m ribs) to road pixels within 64 m (~97% of terrain skips all 3).
+  // Guard alongVec.length(), atan2, sin (8 m joints), and cos (0.5 m ribs) to road pixels within 64 m (~97% of terrain skips all 4).
   const roadWave = Fn(() => {
     const out = vec2(0, 0.5).toVar()
     const dCam = camDist.toVar()
     const dRoad = roadDist.toVar()
     If(dCam.lessThan(66).and(dRoad.lessThan(6.0)).and(roadTexActive.greaterThan(0.5)), () => {
+      const alongVec = vec2(roadSample.g, roadSample.b).mul(2).sub(1)
+      const alongValid = smoothstep(0.28, 0.75, alongVec.length()).mul(texBlend)
       const theta = atan(alongVec.y, alongVec.x)
       const joint = float(1).sub(smoothstep(0.02, 0.095, sin(theta).abs())).mul(alongValid).mul(nearRoadFade)
       const rib = cos(theta.mul(32)).mul(0.5).add(0.5)
@@ -601,35 +604,47 @@ export function createTerrainMaterial(): TerrainMaterial {
     if (coverShade) col = coverShade(p, col)
     col = mix(col, col.mul(vec3(0.76, 0.89, 1.16)), snowAmount.mul(float(1).sub(paved)).mul(snowAway).mul(sunDaylight).mul(0.85))
 
-    // Procedural road & pad aggregate base colour: dark slate-basalt composite on Alpine/made roads,
-    // biome-matched compacted mineral earth/sand/ash/regolith on track worlds.
-    const rawPacked = mix(pal.roadDark, pal.roadLight, smoothstep(-0.6, 0.6, mid.add(fine.mul(0.35))))
-    const slateComposite = mix(color(0x282d34), color(0x414752), smoothstep(-0.55, 0.55, mid.mul(0.6).add(fine.mul(0.55))))
-    const madeSurface = mix(rawPacked, slateComposite, roadProfile.x)
-    col = mix(col, mix(col.mul(0.8), rawPacked, 0.45), padShoulder)
+    // Guard road & pad composite shading behind paved/padShoulder > 0.001 so ~92% of off-road
+    // terrain pixels skip all 15 mix/smoothstep road evaluations every frame.
+    const groundCol = col
+    col = Fn(() => {
+      const c = vec3(groundCol).toVar()
+      const pAmt = paved.toVar()
+      const shAmt = padShoulder.toVar()
+      If(pAmt.greaterThan(0.001).or(shAmt.greaterThan(0.001)), () => {
+        // Procedural road & pad aggregate base colour: dark slate-basalt composite on Alpine/made roads,
+        // biome-matched compacted mineral earth/sand/ash/regolith on track worlds.
+        const rawPacked = mix(pal.roadDark, pal.roadLight, smoothstep(-0.6, 0.6, mid.add(fine.mul(0.35))))
+        c.assign(mix(c, mix(c.mul(0.8), rawPacked, 0.45), shAmt))
+        If(pAmt.greaterThan(0.001), () => {
+          const slateComposite = mix(color(0x282d34), color(0x414752), smoothstep(-0.55, 0.55, mid.mul(0.6).add(fine.mul(0.55))))
+          const madeSurface = mix(rawPacked, slateComposite, roadProfile.x)
+          // Subtle sci-fi infrastructure detail on made roads (zero white edge stripes).
+          const ribTint = mix(float(0.84), float(0.95), ribWave)
+          let madeDetailed = mix(madeSurface, madeSurface.mul(ribTint), guideChannel.mul(roadProfile.y))
+          madeDetailed = madeDetailed.mul(float(1).sub(slabJoint.mul(0.22).mul(roadProfile.y)))
+          madeDetailed = madeDetailed.mul(float(1).sub(shoulderBevel.mul(0.18)))
+          // Circular pad staging texture on made-road worlds: clean composite apron + subtle collar/seam.
+          const madePad = madeSurface
+            .mul(float(1).sub(padCollar.mul(0.15)))
+            .mul(float(1).sub(padSeam.mul(0.16).mul(roadProfile.y)))
+          const madeFinal = mix(madeDetailed, madePad, padMask)
 
-    // Subtle sci-fi infrastructure detail on made roads (zero white edge stripes).
-    const ribTint = mix(float(0.84), float(0.95), ribWave)
-    let madeDetailed = mix(madeSurface, madeSurface.mul(ribTint), guideChannel.mul(roadProfile.y))
-    madeDetailed = madeDetailed.mul(float(1).sub(slabJoint.mul(0.22).mul(roadProfile.y)))
-    madeDetailed = madeDetailed.mul(float(1).sub(shoulderBevel.mul(0.18)))
-    // Circular pad staging texture on made-road worlds: clean composite apron + subtle collar/seam.
-    const madePad = madeSurface
-      .mul(float(1).sub(padCollar.mul(0.15)))
-      .mul(float(1).sub(padSeam.mul(0.16).mul(roadProfile.y)))
-    const madeFinal = mix(madeDetailed, madePad, padMask)
+          // Track worlds: compacted ground with crisp parallel wheel ruts + fine tread variation (zero diamonds).
+          const compactedTrack = mix(c.mul(0.64), rawPacked, 0.62)
+          const cleatShade = mix(float(0.94), float(1.02), ribWave)
+          const trackWithRuts = mix(compactedTrack, compactedTrack.mul(0.84).mul(cleatShade), rut.mul(0.75).mul(nearRoadFade))
+          // Circular pad staging texture on natural/track worlds: compacted mineral aggregate matching the planet.
+          const radialGrade = smoothstep(PAD_SURFACE_RADIUS, 7.0, padDist).mul(0.14).add(0.86)
+          const wornPad = mix(c.mul(0.58), rawPacked, 0.78).mul(radialGrade).mul(float(1).sub(padCollar.mul(0.08)))
+          const trackFinal = mix(trackWithRuts, wornPad, padMask)
 
-    // Track worlds: compacted ground with crisp parallel wheel ruts + fine tread variation (zero diamonds).
-    const compactedTrack = mix(col.mul(0.64), rawPacked, 0.62)
-    const cleatShade = mix(float(0.94), float(1.02), ribWave)
-    const trackWithRuts = mix(compactedTrack, compactedTrack.mul(0.84).mul(cleatShade), rut.mul(0.75).mul(nearRoadFade))
-    // Circular pad staging texture on natural/track worlds: compacted mineral aggregate matching the planet.
-    const radialGrade = smoothstep(PAD_SURFACE_RADIUS, 7.0, padDist).mul(0.14).add(0.86)
-    const wornPad = mix(col.mul(0.58), rawPacked, 0.78).mul(radialGrade).mul(float(1).sub(padCollar.mul(0.08)))
-    const trackFinal = mix(trackWithRuts, wornPad, padMask)
-
-    const roadShade = mix(madeFinal, trackFinal, track)
-    col = mix(col, roadShade, paved.mul(mix(float(0.94), float(1), track)))
+          const roadShade = mix(madeFinal, trackFinal, track)
+          c.assign(mix(c, roadShade, pAmt.mul(mix(float(0.94), float(1), track))))
+        })
+      })
+      return c
+    })()
 
     // Fine mineral grit across ground, roads, and pads so close surfaces never look like flat paint.
     return col.mul(fine.mul(0.08).add(0.96))
@@ -671,13 +686,14 @@ export function createTerrainMaterial(): TerrainMaterial {
   })()
 
   const vein = smoothstep(0.014, 0.0, big.add(mid.mul(0.12)).abs())
-    .mul(smoothstep(-0.25, 0.35, mx_noise_float(p.mul(0.004).add(17)).toVarying()))
+    .mul(smoothstep(-0.25, 0.35, terrainMidSlow.y))
     .mul(float(1).sub(paved))
   const snowSkyShadow = vec3(0.055, 0.125, 0.25).mul(snowAmount).mul(float(1).sub(paved)).mul(snowAway).mul(sunDaylight).mul(0.45)
   material.emissiveNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
 
-  // Share one world-space pixel footprint between surface sparkle and normal-map resolution gating.
-  const worldFootprint = max(p.dFdx().length(), p.dFdy().length())
+  // Share one world-space pixel footprint between surface sparkle and normal-map resolution gating (1 sqrt instead of 2).
+  const pDx = p.dFdx(), pDy = p.dFdy()
+  const worldFootprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt()
   const grainFootprint = worldFootprint.mul(45)
   const grainVisibility = float(1).sub(smoothstep(0.25, 0.75, grainFootprint))
   const grain = p.mul(45).floor().mul(0.731)
@@ -768,11 +784,15 @@ export function createTerrainMaterial(): TerrainMaterial {
     const sx = positionView.dFdx()
     const sy = positionView.dFdy()
     const n = normalView
-    const r1 = sy.cross(n)
-    const r2 = n.cross(sx)
-    const det = sx.dot(r1)
-    const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
-    const out = det.abs().mul(n).sub(grad).normalize().toVar()
+    const out = n.toVar()
+    // Derivatives run unconditionally for uniform 2x2 quad evaluation; skip Mikkelsen cross/normalize on flat/distant ground.
+    If(dH.x.abs().add(dH.y.abs()).greaterThan(1e-6), () => {
+      const r1 = sy.cross(n)
+      const r2 = n.cross(sx)
+      const det = sx.dot(r1)
+      const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
+      out.assign(det.abs().mul(n).sub(grad).normalize())
+    })
     if (!richSurface) return out
     const glint = spark.toVar()
     const cellAt = grain.toVar()

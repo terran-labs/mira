@@ -1067,23 +1067,32 @@ export class PostChain {
       disposables.push(aoNode)
       scenePass.contextNode = builtinAOContext(aoNode.getTextureNode().sample(screenUV).r)
     }
+    let giFilteredRef: N = null
     if (giOn) {
       const sourceDepth: N = prePass!.getTextureNode('depth')
       giNode = ssgi(prePass!.getTextureNode('output'), sourceDepth, normals, camera as THREE.PerspectiveCamera)
       // Fixed sampling and a depth/normal-aware spatial filter work without temporal
       // history. Only visible surfaces contribute; the existing sky/ground fill remains.
-      // SSGINode also outputs AO in the same half-res raymarch pass, so reuse giNode.getAONode()
-      // instead of paying for a separate GTAONode pass.
+      // SSGINode also outputs AO in the same half-res raymarch pass; pack denoised GI (.rgb)
+      // and SSGI AO (.a) into one half-res rgba16float RTT so scenePass samples both in a
+      // single fetch and never binds SSGI.AO directly (preventing a WebGPU read/write hazard).
       giNode.useTemporalFiltering = false
       giNode.resolutionScale = 0.5
       giNode.sliceCount.value = 2
       giNode.stepCount.value = 6
       const filter = denoise(giNode.getGINode(), sourceDepth, normals, camera)
       filter.radius.value = 3
-      const filtered: N = rtt(filter, null, null, { resolutionScale: 0.5, type: THREE.HalfFloatType })
+      const filtered: N = rtt(
+        vec4((filter as N).rgb, aoOn ? giNode.getAONode().sample(uv()).r : float(1)),
+        null,
+        null,
+        { resolutionScale: 0.5, type: THREE.HalfFloatType },
+      )
       disposables.push(giNode, filter, filtered)
-      const occlusion: N = aoOn ? giNode.getAONode().sample(screenUV).r : float(1)
-      scenePass.contextNode = builtinGIContext(occlusion, filtered.sample(screenUV).rgb)
+      giFilteredRef = filtered
+      const giSample = filtered.sample(screenUV)
+      const occlusion: N = aoOn ? giSample.a : float(1)
+      scenePass.contextNode = builtinGIContext(occlusion, giSample.rgb)
     }
     if (light) {
       sssNode = sss(prePass!.getTextureNode('depth'), camera, light)
@@ -1248,23 +1257,26 @@ export class PostChain {
       const lumWeights = vec3(0.2126, 0.7152, 0.0722)
       const blur = Fn(() => {
         const p = uv()
-        const here = softnessHere(p)
-        const reach = vec2(float(1).div(u.aspect), 1).mul(FOCUS_RADIUS).mul(min(u.focus, 1.5)).mul(here)
+        const here = softnessHere(p).toVar()
         const centre = color.sample(p).rgb
         const sum = vec3(centre).toVar()
         const weight = float(1).toVar()
-        const floor = float(0.02).div(u.exposure)
-        const light = dot(centre, lumWeights)
-        for (const [ring, count] of FOCUS_TAPS) for (let i = 0; i < count; i++) {
-          const a = (i + ring * 1.7) * 2 * Math.PI / count
-          const q = p.add(reach.mul(vec2(Math.cos(a) * ring, Math.sin(a) * ring)))
-          const tap = color.sample(q).rgb
-          const tapLight = dot(tap, lumWeights)
-          const unlike = abs(tapLight.sub(light)).div(tapLight.add(light).add(floor))
-          const w = clamp(softness(q).div(here.max(1e-3)), 0, 1).mul(float(1).sub(smoothstep(FOCUS_ALIKE[0], FOCUS_ALIKE[1], unlike)))
-          sum.addAssign(tap.mul(w))
-          weight.addAssign(w)
-        }
+        // Sharp near underwater pixels (vehicle, close flora, shallow sky) need zero blur taps.
+        If(here.greaterThan(0.001), () => {
+          const reach = vec2(float(1).div(u.aspect), 1).mul(FOCUS_RADIUS).mul(min(u.focus, 1.5)).mul(here)
+          const floor = float(0.02).div(u.exposure)
+          const light = dot(centre, lumWeights)
+          for (const [ring, count] of FOCUS_TAPS) for (let i = 0; i < count; i++) {
+            const a = (i + ring * 1.7) * 2 * Math.PI / count
+            const q = p.add(reach.mul(vec2(Math.cos(a) * ring, Math.sin(a) * ring)))
+            const tap = color.sample(q).rgb
+            const tapLight = dot(tap, lumWeights)
+            const unlike = abs(tapLight.sub(light)).div(tapLight.add(light).add(floor))
+            const w = clamp(softness(q).div(here.max(1e-3)), 0, 1).mul(float(1).sub(smoothstep(FOCUS_ALIKE[0], FOCUS_ALIKE[1], unlike)))
+            sum.addAssign(tap.mul(w))
+            weight.addAssign(w)
+          }
+        })
         return vec4(sum.div(weight), 1)
       })
       const focusTex: N = rtt(blur(), null, null, { resolutionScale: 0.5, type: THREE.HalfFloatType })
@@ -1435,58 +1447,66 @@ export class PostChain {
       const applySunEffects = Fn(([inHdr]: [N]) => {
         const out = vec3(inHdr).toVar()
         If(u.shafts.greaterThan(0.0005).or(u.glare.greaterThan(0.0005)), () => {
-          // The burst: the streak pattern round the sun, fixed in the world (burstAcross and
-          // burstUp span the plane square to the sun), mean 1. It moves the glow up in bright
-          // streaks and down in dark ones, as far as the way to the sun is open, so where it is
-          // shut the sky is as drawn. In front of cloud or distant terrain a share of it shows (the
-          // haze lit between them and the eye); near things such as the vehicle get none.
           const at = uv()
-          const here = maskTex.sample(at)
           const d = depth.r
           const solid = float(1).sub(step(0.99995, d))
-          const view = getViewPosition(at, d, u.projInv)
-          const distance = view.length()
-          const ray = u.camWorld.mul(vec4(view.normalize(), 0)).xyz.normalize()
-          // Two octaves at every tier: the third's fine streaks read as hard spokes.
-          const pattern = burstSwing(ray, this.burst, 2)
-          const haze = u.shaftHaze.mul(mix(float(1), float(1).sub(exp(distance.div(-SHAFT_HAZE_DEPTH))), solid))
-          // The mask is coarser than the screen: at a ridge its openness bleeds onto the terrain
-          // pixels next to the sky. Solid pixels take only the haze share, never the mask's own.
-          // Open sky keeps RAY_SKY_FLOOR of the burst even where the march finds the way shut, so a
-          // sun just behind a ridge still throws rays past it; the march shapes the rest into beams.
-          // A small cross blur at the rays target's own texel size hides the march's dither, which
-          // otherwise shows as a fixed screen-door pattern over the sky as the camera moves.
-          const texel = vec2(1, 1).div(screenSize.mul(tier === 'full' ? 0.5 : 0.25))
-          const blurred = raysTex.sample(at).mul(0.4)
-            .add(raysTex.sample(at.add(texel.mul(vec2(1.5, 0)))).mul(0.15)).add(raysTex.sample(at.sub(texel.mul(vec2(1.5, 0)))).mul(0.15))
-            .add(raysTex.sample(at.add(texel.mul(vec2(0, 1.5)))).mul(0.15)).add(raysTex.sample(at.sub(texel.mul(vec2(0, 1.5)))).mul(0.15))
-          const marched = blurred.r
-          // Beams through gaps and past edges are stronger and crisper; open sky keeps the shipped
-          // burst (post.gapShafts, post.gapContrast).
-          const gap = mix(float(1), u.gapGain, smoothstep(0.05, 0.5, blurred.g))
-          const skyOpen = here.a.mul(float(1).sub(solid))
-          const open = mix(marched.mul(haze), max(marched, float(RAY_SKY_FLOOR)), skyOpen)
-          // Over terrain a streak may at most double the pixel's own light; anywhere it removes at
-          // most RAY_DARK of the light it carries.
-          const swing = clamp(pattern.mul(open).mul(u.shafts).mul(gap), -RAY_DARK, mix(float(1e4), float(1), solid))
-          // Bright streaks in open sky add the glow, the approved look. Anywhere else (every dark
-          // streak, and bright ones over terrain) the streak scales the pixel by up to the glow's
-          // share of its light. That keeps the pixel's own hue: subtracting the sky's glow from
-          // terrain, which holds far less light, drove channels negative and the tone mapper
-          // turned them into cyan and red teeth along sunlit ridges (v26.11.1701).
-          const lumWeights = vec3(0.2126, 0.7152, 0.0722)
-          const share = min(dot(here.rgb, lumWeights).div(max(dot(out, lumWeights), 1e-6)), 1)
-          const additive = step(0, swing).mul(float(1).sub(solid))
           // Light through air: at a surface the rays stop per pixel at the waterline (the whole-lens
           // case is the CPU's dryness, already in u.shafts).
           const inAir = float(1).sub(screenMedium(at, u.projInv, u.camWorld, float(0)))
-          const moved = mix(out.mul(swing.mul(share)), here.rgb.mul(swing), additive).mul(inAir)
-          // No channel reaches the tone mapper below zero.
-          out.assign(max(out.add(moved), vec3(0)))
+          If(u.shafts.greaterThan(0.0005), () => {
+            // The burst: the streak pattern round the sun, fixed in the world (burstAcross and
+            // burstUp span the plane square to the sun), mean 1. It moves the glow up in bright
+            // streaks and down in dark ones, as far as the way to the sun is open, so where it is
+            // shut the sky is as drawn. In front of cloud or distant terrain a share of it shows (the
+            // haze lit between them and the eye); near things such as the vehicle get none.
+            const here = maskTex.sample(at)
+            const view = getViewPosition(at, d, u.projInv)
+            const distance = view.length()
+            const ray = u.camWorld.mul(vec4(view.div(distance.max(1e-5)), 0)).xyz.normalize()
+            // Two octaves at every tier: the third's fine streaks read as hard spokes.
+            const pattern = burstSwing(ray, this.burst, 2)
+            const haze = u.shaftHaze.toVar()
+            If(solid.greaterThan(0.5), () => {
+              haze.assign(u.shaftHaze.mul(float(1).sub(exp(distance.div(-SHAFT_HAZE_DEPTH)))))
+            })
+            // The mask is coarser than the screen: at a ridge its openness bleeds onto the terrain
+            // pixels next to the sky. Solid pixels take only the haze share, never the mask's own.
+            // Open sky keeps RAY_SKY_FLOOR of the burst even where the march finds the way shut, so a
+            // sun just behind a ridge still throws rays past it; the march shapes the rest into beams.
+            // A small cross blur at the rays target's own texel size hides the march's dither, which
+            // otherwise shows as a fixed screen-door pattern over the sky as the camera moves.
+            const texel = vec2(1, 1).div(screenSize.mul(tier === 'full' ? 0.5 : 0.25))
+            const blurred = raysTex.sample(at).mul(0.4)
+              .add(raysTex.sample(at.add(texel.mul(vec2(1.5, 0)))).mul(0.15)).add(raysTex.sample(at.sub(texel.mul(vec2(1.5, 0)))).mul(0.15))
+              .add(raysTex.sample(at.add(texel.mul(vec2(0, 1.5)))).mul(0.15)).add(raysTex.sample(at.sub(texel.mul(vec2(0, 1.5)))).mul(0.15))
+            const marched = blurred.r
+            // Beams through gaps and past edges are stronger and crisper; open sky keeps the shipped
+            // burst (post.gapShafts, post.gapContrast).
+            const gap = mix(float(1), u.gapGain, smoothstep(0.05, 0.5, blurred.g))
+            const skyOpen = here.a.mul(float(1).sub(solid))
+            const open = mix(marched.mul(haze), max(marched, float(RAY_SKY_FLOOR)), skyOpen)
+            // Over terrain a streak may at most double the pixel's own light; anywhere it removes at
+            // most RAY_DARK of the light it carries.
+            const swing = clamp(pattern.mul(open).mul(u.shafts).mul(gap), -RAY_DARK, mix(float(1e4), float(1), solid))
+            // Bright streaks in open sky add the glow, the approved look. Anywhere else (every dark
+            // streak, and bright ones over terrain) the streak scales the pixel by up to the glow's
+            // share of its light. That keeps the pixel's own hue: subtracting the sky's glow from
+            // terrain, which holds far less light, drove channels negative and the tone mapper
+            // turned them into cyan and red teeth along sunlit ridges (v26.11.1701).
+            const lumWeights = vec3(0.2126, 0.7152, 0.0722)
+            const share = min(dot(here.rgb, lumWeights).div(max(dot(out, lumWeights), 1e-6)), 1)
+            const additive = step(0, swing).mul(float(1).sub(solid))
+            const moved = mix(out.mul(swing.mul(share)), here.rgb.mul(swing), additive).mul(inAir)
+            // No channel reaches the tone mapper below zero.
+            out.assign(max(out.add(moved), vec3(0)))
+          })
           // The sun's glare: with its disc covered, the frame round it loses that share of its light
-          // (post.sunGlare); with the disc in view nothing changes.
-          const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).div(u.glareReach).negate())
-          out.mulAssign(float(1).sub(u.glare.mul(float(1).sub(seen)).mul(glareAt).mul(inAir).mul(float(1).sub(solid))))
+          // (post.sunGlare); with the disc in view or on solid pixels nothing changes.
+          const glareWeight = u.glare.mul(float(1).sub(seen)).mul(inAir).mul(float(1).sub(solid)).toVar()
+          If(glareWeight.greaterThan(0.0005), () => {
+            const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).div(u.glareReach).negate())
+            out.mulAssign(float(1).sub(glareWeight.mul(glareAt)))
+          })
         })
 
         if (flareOn) {
@@ -1543,8 +1563,8 @@ export class PostChain {
     const glass = this.glass && this.preparesGlass() && !debug
       ? this.glass.build(out, color, renderer, toneMap, velocity, temporalNode, scenePass, disposables) : undefined
     // Debug views: the raw occlusion or contact shadow buffers, white is unoccluded.
-    const aoDebugTex: N = aoNode ? aoNode.getTextureNode() : (giNode && aoOn ? giNode.getAONode() : null)
-    if (debug === 1 && aoDebugTex) out = vec4(vec3(aoDebugTex.sample(uv()).r), 1)
+    const aoDebugTex: N = aoNode ? aoNode.getTextureNode() : (giFilteredRef && aoOn ? giFilteredRef : null)
+    if (debug === 1 && aoDebugTex) out = vec4(vec3(aoNode ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
     if (debug === 2 && contactTex) out = vec4(vec3(contactTex), 1)
     if (debug === 3 && raysRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
     const pipeline = new THREE.RenderPipeline(renderer, velocity ? out.context({ velocity }) : out)

@@ -377,8 +377,15 @@ export class AlienSkyMesh extends Mesh {
 
       // Moonlit night: brighter toward the horizon, matching skyMath.skyRadiance.
       const nightShape = float(0.6).add(float(0.4).mul(sub(1.0, clamp(skyY, 0.0, 1.0))))
-      const night = (this.nightColor as N).mul(nightShape)
-        .add((this.twilightColor as N).mul(c.mul(c).mul(c).mul(exp(max(skyY, 0.0).mul(-6.0))))).mul(air)
+      const twiColor = this.twilightColor as N
+      const twilightTerm = Fn(() => {
+        const out = vec3(0.0).toVar()
+        If(twiColor.r.add(twiColor.g).add(twiColor.b).greaterThan(0.0001), () => {
+          out.assign(twiColor.mul(c.mul(c).mul(c).mul(exp(max(skyY, 0.0).mul(-6.0)))))
+        })
+        return out
+      })()
+      const night = (this.nightColor as N).mul(nightShape).add(twilightTerm).mul(air)
 
       const texColor = graded.add(sundiscColor).add(night).toVar() as N
       // The planet itself, behind the terrain: what the sky's reflection and any gap see.
@@ -434,8 +441,9 @@ export class AlienSkyMesh extends Mesh {
         const dark = float(1.0).sub(smoothstep(0.02, 0.4, dot(graded, vec3(0.2126, 0.7152, 0.0722))))
         const starsHere = select(atmoOn, max(stars, (atmoU.extra.y as N).mul(dark)).mul(open), stars).toVar() as N
         const sp = direction.mul(STAR_CELLS).toVar() as N
-        // Keep derivatives in uniform control flow (starsPossible is uniform).
-        const pixel = max(length(dFdx(sp)), length(dFdy(sp))).toVar() as N
+        // Keep derivatives in uniform control flow (starsPossible is uniform); 1 sqrt instead of 2.
+        const spDx = dFdx(sp) as N, spDy = dFdy(sp) as N
+        const pixel = max(dot(spDx, spDx), dot(spDy, spDy)).sqrt().toVar() as N
         If(starsHere.greaterThan(0.0).and(skyY.greaterThan(-0.05)), () => {
           const cell = floor(sp)
           const h = hash3(cell)
@@ -505,7 +513,7 @@ export class AlienSkyMesh extends Mesh {
       If(auroraStyle.greaterThan(0.5).and((this.aurora.gate as N).greaterThan(0.001)).and(skyY.greaterThan(0.01)), () => {
         texColor.addAssign(auroraLight(direction, this.aurora, this.auroraColorA as N, this.auroraColorB as N, noise, sunDir.negate()).mul(Fex.mul(0.7).add(0.3)))
       })
-      If(auroraStyle.lessThan(0.5).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)), () => {
+      If(auroraStyle.lessThan(0.5).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
         const aCycle = time.div(AURORA_CYCLE_SECONDS)
         const aSlot = floor(aCycle)
         const aU = fract(aCycle)
@@ -565,20 +573,24 @@ export class AlienSkyMesh extends Mesh {
           const antiSun = normalize(sunDir.negate().mul(0.75).sub(driftTan.mul(0.25)).add(vec3(0.0013, 0.0021, 0.0017)))
           const tailAxis = normalize(antiSun.sub(headDir.mul(dot(antiSun, headDir))).add(vec3(0.0007, 0.0011, 0.0009)))
           const rel = direction.sub(headDir)
-          const along = dot(rel, tailAxis)
-          const perpSq = max(dot(rel, rel).sub(along.mul(along)), 0.0)
-          const tailLen = mix(0.14, 0.24, fract(cH.z.mul(5.7)))
-          const halfWidth = float(0.0022).add(max(along, 0.0).mul(0.048))
-          const coma = exp(dot(rel, rel).mul(-24000.0)).mul(0.55)
-          const nucleus = exp(dot(rel, rel).mul(-260000.0)).mul(2.1)
-          const tailCross = exp(perpSq.negate().div(halfWidth.mul(halfWidth)))
-          const tailMask = smoothstep(-0.002, 0.006, along)
-            .mul(float(1.0).sub(smoothstep(tailLen.mul(0.35), tailLen, along)))
-            .mul(exp(max(along, 0.0).negate().div(tailLen.mul(0.45))))
-          const comaTint = vec3(0.95, 0.97, 1.0)
-          const ionTint = vec3(0.62, 0.86, 1.0)
-          const cometGlow = comaTint.mul(nucleus.add(coma)).add(ionTint.mul(tailCross.mul(tailMask).mul(0.55)))
-          texColor.addAssign(cometGlow.mul(cGate).mul(cometStr).mul(stars).mul(Fex))
+          const relSq = dot(rel, rel).toVar()
+          // Guard all 4 comet exp() calls to the ~2% sky cone around headDir + tail (max tailLen 0.24).
+          If(relSq.lessThan(0.08), () => {
+            const along = dot(rel, tailAxis)
+            const perpSq = max(relSq.sub(along.mul(along)), 0.0)
+            const tailLen = mix(0.14, 0.24, fract(cH.z.mul(5.7)))
+            const halfWidth = float(0.0022).add(max(along, 0.0).mul(0.048))
+            const coma = exp(relSq.mul(-24000.0)).mul(0.55)
+            const nucleus = exp(relSq.mul(-260000.0)).mul(2.1)
+            const tailCross = exp(perpSq.negate().div(halfWidth.mul(halfWidth)))
+            const tailMask = smoothstep(-0.002, 0.006, along)
+              .mul(float(1.0).sub(smoothstep(tailLen.mul(0.35), tailLen, along)))
+              .mul(exp(max(along, 0.0).negate().div(tailLen.mul(0.45))))
+            const comaTint = vec3(0.95, 0.97, 1.0)
+            const ionTint = vec3(0.62, 0.86, 1.0)
+            const cometGlow = comaTint.mul(nucleus.add(coma)).add(ionTint.mul(tailCross.mul(tailMask).mul(0.55)))
+            texColor.addAssign(cometGlow.mul(cGate).mul(cometStr).mul(stars).mul(Fex))
+          })
         })
       })
 
@@ -614,17 +626,22 @@ export class AlienSkyMesh extends Mesh {
               const arcDist = mix(0.14, 0.42, hB.z)
               const headDir = normalize(startDir.add(tanDir.mul(u.mul(arcDist))))
               const rel = direction.sub(headDir)
-              const along = dot(rel, tanDir)
-              const perpSq = max(0.0, dot(rel, rel).sub(along.mul(along)))
-              const sizeScale = mix(0.52, 0.86, hC.x.mul(hC.x))
-              const tailLen = mix(0.03, 0.085, hC.y).mul(sizeScale)
-              const behind = clamp(along.negate().div(tailLen), 0.0, 1.0)
-              const inSpan = float(1.0).sub(smoothstep(0.0, 0.004, along)).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
-              const headGlow = exp(dot(rel, rel).mul(float(-95000.0).div(sizeScale.mul(sizeScale))))
-              const trail = exp(perpSq.mul(float(-400000.0).div(sizeScale.mul(sizeScale)))).mul(inSpan).mul(float(1.0).sub(behind))
-              const streakLum = headGlow.mul(mix(0.28, 0.65, hC.x)).add(trail.mul(mix(0.12, 0.36, hC.y))).mul(env).mul(chance).mul(smoothstep(0.05, 0.12, direction.y))
-              const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), hB.z)
-              texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
+              const relSq = dot(rel, rel).toVar()
+              // Guard both meteor exp() calls to the ~0.5% sky cone around the active streak (max tailLen 0.073).
+              If(relSq.lessThan(0.012), () => {
+                const along = dot(rel, tanDir)
+                const perpSq = max(0.0, relSq.sub(along.mul(along)))
+                const sizeScale = mix(0.52, 0.86, hC.x.mul(hC.x))
+                const invSizeSq = float(1.0).div(sizeScale.mul(sizeScale))
+                const tailLen = mix(0.03, 0.085, hC.y).mul(sizeScale)
+                const behind = clamp(along.negate().div(tailLen), 0.0, 1.0)
+                const inSpan = float(1.0).sub(smoothstep(0.0, 0.004, along)).mul(float(1.0).sub(smoothstep(0.75, 1.0, behind)))
+                const headGlow = exp(relSq.mul(-95000.0).mul(invSizeSq))
+                const trail = exp(perpSq.mul(-400000.0).mul(invSizeSq)).mul(inSpan).mul(float(1.0).sub(behind))
+                const streakLum = headGlow.mul(mix(0.28, 0.65, hC.x)).add(trail.mul(mix(0.12, 0.36, hC.y))).mul(env).mul(chance).mul(smoothstep(0.05, 0.12, direction.y))
+                const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), hB.z)
+                texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
+              })
             })
           })
         }

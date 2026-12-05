@@ -133,16 +133,18 @@ export class Monument implements System {
     })()
     const cut = positionLocal.y.add(positionLocal.z.mul(0.38).add(positionLocal.x.abs().mul(this.finish.z)).mul(arch))
     const spacing = mix(float(2.3), this.finish.y, arch)
-    const joint = Fn(() => {
-      const out = float(0).toVar()
+    const jointAndBand = Fn(() => {
+      const out = vec2(0, 0).toVar()
       const c = course.toVar()
       If(c.greaterThan(0.001), () => {
         const row = fract(cut.div(spacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
-        out.assign(float(1).sub(smoothstep(0.012, 0.028, row.sub(0.5).abs())).mul(c).mul(0.4))
+        out.x.assign(float(1).sub(smoothstep(0.012, 0.028, row.sub(0.5).abs())).mul(c).mul(0.4))
+        out.y.assign(float(1).sub(smoothstep(0.02, 0.06, fract(positionLocal.y.div(5.8)).sub(0.5).abs())).mul(c).mul(0.22))
       })
       return out
     })()
-    const band = float(1).sub(smoothstep(0.02, 0.06, fract(positionLocal.y.div(5.8)).sub(0.5).abs())).mul(course).mul(0.22)
+    const joint = jointAndBand.x
+    const band = jointAndBand.y
     const groundAO = smoothstep(-0.8, 3.2, positionLocal.y).mul(0.28).add(0.72)
     const solid = this.solidMaterial
     const detail = mix(float(1), this.archTuning.x, arch)
@@ -496,10 +498,16 @@ export class Monument implements System {
     if (m) {
       const wx = nearestImage(m.x, cam.x, size)
       const wz = nearestImage(m.z, cam.z, size)
-      this.mainGroup.position.set(wx, m.y, wz)
-      const dist = Math.hypot(wx - cam.x, wz - cam.z)
-      this.mainGroup.visible = dist <= this.drawDistance + m.radius && !overHorizon(wx, wz, m.radius + 6, m.y + this.height)
-      if (this.solidMesh) this.solidMesh.castShadow = dist <= 1040 + m.radius
+      if (this.mainGroup.position.x !== wx || this.mainGroup.position.z !== wz || this.mainGroup.position.y !== m.y) {
+        this.mainGroup.position.set(wx, m.y, wz)
+      }
+      const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
+      const maxD = this.drawDistance + m.radius
+      this.mainGroup.visible = distSq <= maxD * maxD && !overHorizon(wx, wz, m.radius + 6, m.y + this.height)
+      if (this.solidMesh) {
+        const shD = 1040 + m.radius
+        this.solidMesh.castShadow = distSq <= shD * shD
+      }
     } else {
       this.mainGroup.visible = false
     }
@@ -508,11 +516,15 @@ export class Monument implements System {
         const a = entry.placement
         const wx = nearestImage(a.x, cam.x, size)
         const wz = nearestImage(a.z, cam.z, size)
-        entry.mesh.position.set(wx, a.y, wz)
-        const dist = Math.hypot(wx - cam.x, wz - cam.z)
-        entry.mesh.visible = dist <= this.drawDistance + a.radius + 16 &&
+        if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== a.y) {
+          entry.mesh.position.set(wx, a.y, wz)
+        }
+        const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
+        const maxD = this.drawDistance + a.radius + 16
+        entry.mesh.visible = distSq <= maxD * maxD &&
           !overHorizon(wx, wz, a.radius + 8, a.y + entry.height + 6)
-        entry.mesh.castShadow = dist <= 1040 + a.radius + 16
+        const shD = 1040 + a.radius + 16
+        entry.mesh.castShadow = distSq <= shD * shD
       }
     }
   }

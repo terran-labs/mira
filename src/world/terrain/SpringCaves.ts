@@ -580,13 +580,17 @@ export class SpringCaves implements System {
       const c = entry.placement
       const wx = nearestImage(c.x, cam.x, size)
       const wz = nearestImage(c.z, cam.z, size)
-      entry.mesh.position.set(wx, entry.baseY, wz)
-      const dist = Math.hypot(wx - cam.x, wz - cam.z)
+      if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== entry.baseY) {
+        entry.mesh.position.set(wx, entry.baseY, wz)
+      }
+      const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
+      const maxD = this.drawDistance + c.clearRadius
       entry.mesh.visible = this.enabled
-        && dist <= this.drawDistance + c.clearRadius
+        && distSq <= maxD * maxD
         && !overHorizon(wx, wz, c.clearRadius + 6, c.y + c.archHeight + c.roofThick + 12)
       // A welded hood always casts: switching it on at a distance built its shadow pipeline in play.
-      entry.mesh.castShadow = entry.baseY === 0 || dist <= 1040 + c.clearRadius
+      const shD = 1040 + c.clearRadius
+      entry.mesh.castShadow = entry.baseY === 0 || distSq <= shD * shD
     }
   }
 
