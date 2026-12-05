@@ -10,8 +10,9 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { initPhysics, RAPIER, GROUP_ALL, GROUP_TERRAIN, groups } from '../../src/core/physics'
 import { params } from '../../shared/params'
-import { Hovercraft, hoverPadRange, hoverReverseSpeed, hoverTopSpeedParam } from '../../src/vehicles/Hovercraft'
+import { Hovercraft, hoverBrakeTurnBoost, hoverPadRange, hoverReverseSpeed, hoverTopSpeedParam, hoverTurnRate } from '../../src/vehicles/Hovercraft'
 import { harness } from './harness'
+import { buildArchitectureShape } from '../../src/world/terrain/architectureShapes'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
@@ -22,6 +23,89 @@ const rollDeg = (v: Hovercraft) => Math.asin(T.MathUtils.clamp(new T.Vector3(1, 
 const finite = (v: Hovercraft) => { const p = v.body.translation(), w = v.body.angvel(); return [p.x, p.y, p.z, w.x, w.y, w.z].every(Number.isFinite) }
 
 describe('hovercraft repulsor pads', () => {
+  it.each([['launch-ramp',70],['spine-ramp',40],['split-kickers',100]] as const)('clears a generated %s at %i m/s', (kind,speed) => {
+    const h=harness()
+    const shape=buildArchitectureShape({kind,seed:1,scale:1,look:0,radius:20,x:0,y:0,z:0,dirX:0,dirZ:1})
+    for(const spec of shape.colliders){
+      const desc=spec.kind==='cyl'?RAPIER.ColliderDesc.cylinder(spec.h[1],spec.h[0]):RAPIER.ColliderDesc.cuboid(...spec.h)
+      if(spec.q)desc.setRotation(new T.Quaternion(...spec.q))
+      h.world.createCollider(desc.setTranslation(...spec.p).setCollisionGroups(groups(GROUP_TERRAIN,GROUP_ALL)))
+    }
+    const x=kind==='split-kickers'?-5.8:0
+    const exit=kind==='split-kickers'?3:22
+    const v=new Hovercraft(h.game,h.terrain,new T.Vector3(x,2,-29),Math.PI)
+    v.isLocal=false
+    h.step(v,150)
+    v.body.setLinvel({x:0,y:0,z:speed},true)
+    v.input.y=1
+    let touched=false
+    for(let i=0;i<100 && v.body.translation().z<exit;i++){
+      h.step(v)
+      const hull=v.body.collider(0)
+      h.world.contactPairsWith(hull,c=>h.world.contactPair(hull,c,manifold=>{
+        if(manifold.numSolverContacts()>0)touched=true
+      }))
+    }
+    expect(touched).toBe(false)
+    expect(v.body.translation().z).toBeGreaterThanOrEqual(exit)
+    expect(v.body.linvel().y).toBeGreaterThan(0)
+    v.dispose(); h.world.free()
+  })
+
+  it('rides an elevated ramp on its pads and leaves the lip airborne', () => {
+    const h = harness()
+    const angle = .12, half = 18
+    const rotation = new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),angle)
+    const center = new T.Vector3(0,-.25,-half).applyQuaternion(rotation)
+    const ramp = h.world.createCollider(RAPIER.ColliderDesc.cuboid(5,.25,half)
+      .setTranslation(center.x,center.y,center.z).setRotation(rotation)
+      .setCollisionGroups(groups(GROUP_TERRAIN,GROUP_ALL)))
+    const v = new Hovercraft(h.game,h.terrain,new T.Vector3(0,2,8))
+    v.isLocal = false
+    h.step(v,150)
+    v.body.setLinvel({x:0,y:0,z:-45},true)
+    v.input.y = 1
+    let lifted = false, touched = false, launched = false
+    for(let i=0;i<100;i++){
+      h.step(v)
+      h.world.contactPair(v.body.collider(0),ramp,manifold => {
+        if(manifold.numSolverContacts()>0) touched=true
+      })
+      const p=v.body.translation()
+      if(-p.z>half && -p.z<1.8*half && v.padForces[0]>0 && pitchDeg(v)>0) lifted=true
+      if(-p.z>2*half+3){
+        launched=v.wheelsGrounded===0 && p.y>2*half*Math.sin(angle) && v.body.linvel().y>0
+        break
+      }
+    }
+    expect(lifted).toBe(true)
+    expect(touched).toBe(false)
+    expect(launched).toBe(true)
+    expect(-v.body.linvel().z).toBeGreaterThan(45*Math.cos(angle)*.9)
+    v.dispose(); h.world.free()
+  })
+
+  it.each(['ground','water','air'])('tracks the configured turn rates and brakes straight over %s', surface => {
+    const h=harness()
+    if(surface==='water')h.terrain.liquidHeightAt=()=>4
+    const height=surface==='air'?1000:surface==='water'?6:2
+    const v=new Hovercraft(h.game,h.terrain,new T.Vector3(0,height,0))
+    v.isLocal=false
+    h.step(v,150)
+    const yawRate=()=>new T.Vector3(0,1,0).applyQuaternion(new T.Quaternion().copy(v.body.rotation())).dot(v.body.angvel())
+    v.body.setLinvel({x:0,y:0,z:-10},true)
+    v.input.brakes=true
+    h.step(v,50)
+    expect(yawRate()).toBeCloseTo(0,3)
+    v.input.x=1
+    for(const brakes of [false,true]){
+      v.input.brakes=brakes
+      h.step(v,150)
+      const target=hoverTurnRate.value*T.MathUtils.DEG2RAD*(brakes?hoverBrakeTurnBoost.value:1)
+      expect(-yawRate()).toBeCloseTo(target,1)
+    }
+    v.dispose(); h.world.free()
+  })
   it('rests upright on all four pads with its hull clear of the ground', () => {
     const h = harness(), v = new Hovercraft(h.game, h.terrain, new T.Vector3(0, 3, 0)); v.isLocal = false
     h.step(v, 300)
