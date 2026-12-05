@@ -44,7 +44,12 @@ const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 export const bearing = (heading: number) => ((-(heading * 180) / Math.PI) % 360 + 360) % 360
 export const compassPoint = (degrees: number) => POINTS[Math.round(degrees / 45) % 8]
 // An arc of radius 210 from 150 to 210 degrees (left) or -30 to 30 (right), as an SVG path.
-const arc = (from: number, to: number) => { const p = (a: number) => `${(Math.cos(a * Math.PI / 180) * 210).toFixed(1)} ${(Math.sin(a * Math.PI / 180) * 210).toFixed(1)}`; return `M${p(from)}A210 210 0 0 ${to > from ? 1 : 0} ${p(to)}` }
+const DEG_TO_RAD = Math.PI / 180
+const arc = (from: number, to: number) => { const p = (a: number) => `${(Math.cos(a * DEG_TO_RAD) * 210).toFixed(1)} ${(Math.sin(a * DEG_TO_RAD) * 210).toFixed(1)}`; return `M${p(from)}A210 210 0 0 ${to > from ? 1 : 0} ${p(to)}` }
+const LEFT_ARC_CACHE = new Array<string | undefined>(401)
+const RIGHT_ARC_CACHE = new Array<string | undefined>(401)
+const LEFT_ARC_PREFIX = `M${(Math.cos(150 * DEG_TO_RAD) * 210).toFixed(1)} ${(Math.sin(150 * DEG_TO_RAD) * 210).toFixed(1)}A210 210 0 0 1 `
+const RIGHT_ARC_PREFIX = `M${(Math.cos(30 * DEG_TO_RAD) * 210).toFixed(1)} ${(Math.sin(30 * DEG_TO_RAD) * 210).toFixed(1)}A210 210 0 0 0 `
 
 /**
  * The bold part of a crescent: one arc from its bottom end, `fraction` of the way to its top
@@ -57,7 +62,20 @@ const arc = (from: number, to: number) => { const p = (a: number) => `${(Math.co
  */
 function fillArc(path: SVGPathElement, last: number, start: number, turn: 1 | -1, fraction: number): number {
   const steps = Math.round(Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0)) * 400)
-  if (steps !== last) path.setAttribute('d', steps === 0 ? '' : arc(start, start + turn * 60 * steps / 400))
+  if (steps !== last) {
+    if (steps === 0) {
+      path.setAttribute('d', '')
+    } else {
+      const cache = turn === 1 ? LEFT_ARC_CACHE : RIGHT_ARC_CACHE
+      let d = cache[steps]
+      if (d === undefined) {
+        const a = (start + turn * 0.15 * steps) * DEG_TO_RAD
+        d = `${turn === 1 ? LEFT_ARC_PREFIX : RIGHT_ARC_PREFIX}${(Math.cos(a) * 210).toFixed(1)} ${(Math.sin(a) * 210).toFixed(1)}`
+        cache[steps] = d
+      }
+      path.setAttribute('d', d)
+    }
+  }
   return steps
 }
 

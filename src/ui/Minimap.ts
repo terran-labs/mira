@@ -478,8 +478,8 @@ export class Minimap {
   private describe(): void {
     this.canvas.setAttribute('aria-label', `Terrain map, centred on your vehicle. White dart is you (a white circle while Zorb is active); people are larger folded darts, bots small flat plates, and vehicles in Zorb mode show as circles in their own colour. Glowing ticks on the ring point to vehicles beyond it, fainter and shorter the farther away. ${this.northUp ? 'North is up.' : 'The map turns with the camera: up is the way you are looking, and N on the ring marks north.'}`)
   }
-  update(): void {
-    const now = performance.now()
+  update(knownNow?: number): void {
+    const now = knownNow ?? performance.now()
     this.turn = this.northUp || !this.hasView ? 0 : followTurn(this.turn, this.viewHeading)
     // Every frame the terrain, ticks, N and marks turn by transforms; the marks are redrawn
     // at the new angle only once they have been carried REDRAW_TURN, so a sweeping camera
@@ -510,8 +510,10 @@ export class Minimap {
     const cx = me && Number.isFinite(me.x) ? me.x : 0, cz = me && Number.isFinite(me.z) ? me.z : 0
     // Where the tile's top left corner lands so that (cx, cz) is at the centre, wrapped into
     // (-n, 0], then the tile is tiled four times to fill the square.
-    const px = (cx / size + .5) * n, pz = (cz / size + .5) * n
-    const rx = Math.round(-((((px - n / 2) % n) + n) % n)), rz = Math.round(-((((pz - n / 2) % n) + n) % n))
+    const invSize = 1 / size
+    const px = (cx * invSize + .5) * n, pz = (cz * invSize + .5) * n
+    const halfN = n * 0.5
+    const rx = Math.round(-((((px - halfN) % n) + n) % n)), rz = Math.round(-((((pz - halfN) % n) + n) % n))
     // Skip all 4 base-map canvas blits when the scrolled tile offset is unchanged (e.g. rotating in place).
     if (rx !== this.lastRx || rz !== this.lastRz) {
       this.lastRx = rx; this.lastRz = rz

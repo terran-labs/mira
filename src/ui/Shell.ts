@@ -3604,8 +3604,8 @@ export class Shell implements System {
     nearPad: false, tipsDisabled: false, canFlip: false, sunk: null, liftOff: false, toFly: false, jetIntro: false,
   }
   private cachedHelpEntries: ReturnType<typeof helpEntries> = []
-  private updateContextHelp(dt: number): void {
-    const now = performance.now(), touch = this.touch.available, vehicle = this.drivenVehicle
+  private updateContextHelp(dt: number, knownNow?: number): void {
+    const now = knownNow ?? performance.now(), touch = this.touch.available, vehicle = this.drivenVehicle
     const locked = document.pointerLockElement === this.game.canvas
     if (this.liftOffUntil && (now >= this.liftOffUntil || !vehicle || vehicle.kind !== 'jet' || vehicle.zorbed || this.game.input.state.special || this.telemetry.altitude >= 2.5)) {
       this.liftOffUntil = 0; this.touch.highlight(null)
@@ -3886,18 +3886,20 @@ export class Shell implements System {
   private glassMarked = false
   private lastUiFrost = ''
   private lastDocGfx = ''
+  private bootSettled = false
 
   update(dt = 0): void {
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
     if (this.tintTransition.update(dt)) this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false)
     this.touch.update()
     this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, Math.round(camMode.value), this.game.camera.fov)
+    const now = performance.now()
     if (!this.menuVisible && this.minimap) {
       // The camera has moved for this frame already (the chase camera updates before the shell).
       this.minimap.setNorthUp(mapNorthUp.value)
       this.viewHeading = cameraHeading(this.game.camera.quaternion, this.viewHeading)
       this.minimap.setView(this.viewHeading)
-      this.minimap.update()
+      this.minimap.update(now)
     }
     // A captured cursor alone is insufficient while a menu or another flow suspends input.
     const focus = this.syncPanels()
@@ -3913,7 +3915,7 @@ export class Shell implements System {
     this.updateGear()
     this.gearSelector.update(focus)
     this.accessories.update(this.drivenVehicle)
-    this.updateContextHelp(dt)
+    this.updateContextHelp(dt, now)
     this.touch.setFlipReady(Boolean(this.drivenVehicle?.canFlip))
     if (this.inspector.open) this.updateGI()
     if (this.started && !this.menuVisible) {
@@ -3938,10 +3940,14 @@ export class Shell implements System {
     // The stylesheet drops frost at the lowest graphics level.
     // Frost goes at the lowest graphics level, and when the quality ladder is shedding post effects.
     if (this.driveGlassFrame) {
-      const boot = document.documentElement.dataset.boot
+      let bootOk = this.bootSettled
+      if (!bootOk) {
+        const boot = document.documentElement.dataset.boot
+        bootOk = boot !== 'loading' && boot !== 'ready'
+        if (bootOk) this.bootSettled = true
+      }
       this.driveGlassFrame(this.playing, !this.transitioning && !this.qualityVeil && !this.userPaused &&
-        !this.game.holdDraws && !this.game.quality.isLoading && !document.hidden &&
-        boot !== 'loading' && boot !== 'ready')
+        !this.game.holdDraws && !this.game.quality.isLoading && !document.hidden && bootOk)
     }
     const qLevel = qualityLevel()
     const gfx = qLevel >= 2 ? '0' : String(levelNumber(graphicsLevel.value))
