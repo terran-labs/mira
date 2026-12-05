@@ -56,6 +56,7 @@ const ROAD_TEX_HYSTERESIS = 16
 const ROAD_TEX_MASK = ROAD_TEX_N - 1
 const ROAD_FIELD_MAX_DIST = 14.0
 const ROAD_ALONG_PERIOD = 16.0
+const ROAD_CLEAR_U32 = new Uint32Array(new Uint8Array([255, 128, 128, 0]).buffer)[0]
 
 const mod = (a: number, n: number): number => ((a % n) + n) % n
 
@@ -87,6 +88,7 @@ interface RoadSlice {
  */
 export class RoadField {
   readonly data = new Uint8Array(ROAD_TEX_N * ROAD_TEX_N * 4)
+  private readonly data32 = new Uint32Array(this.data.buffer)
   readonly texture = new THREE.DataTexture(this.data, ROAD_TEX_N, ROAD_TEX_N, THREE.RGBAFormat, THREE.UnsignedByteType)
   private readonly bestD2 = new Float32Array(ROAD_TEX_N * ROAD_TEX_N)
   private slices: RoadSlice[] = []
@@ -212,17 +214,14 @@ export class RoadField {
   private stampRect(ix0: number, iz0: number, ix1: number, iz1: number): void {
     const maxD2 = ROAD_FIELD_MAX_DIST * ROAD_FIELD_MAX_DIST
     const d = this.data
+    const d32 = this.data32
     const best = this.bestD2
     for (let iz = iz0; iz <= iz1; iz++) {
       const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
       for (let ix = ix0; ix <= ix1; ix++) {
         const slot = row + (ix & ROAD_TEX_MASK)
         best[slot] = maxD2
-        const o = slot * 4
-        d[o] = 255
-        d[o + 1] = 128
-        d[o + 2] = 128
-        d[o + 3] = 0
+        d32[slot] = ROAD_CLEAR_U32
       }
     }
     if (!this.slices.length) return
@@ -245,11 +244,14 @@ export class RoadField {
       if (Math.abs(slice.cx + shiftX - wcx) > whx + slice.hx + ROAD_FIELD_MAX_DIST) continue
       if (Math.abs(slice.cz + shiftZ - wcz) > whz + slice.hz + ROAD_FIELD_MAX_DIST) continue
 
-      for (const seg of slice.segs) {
+      for (let si = 0; si < slice.segs.length; si++) {
+        const seg = slice.segs[si]
         const ax = seg.ax + shiftX
         const az = seg.az + shiftZ
-        const bx = ax + seg.dx
-        const bz = az + seg.dz
+        const segDx = seg.dx
+        const segDz = seg.dz
+        const bx = ax + segDx
+        const bz = az + segDz
         const sMinX = (ax < bx ? ax : bx) - ROAD_FIELD_MAX_DIST
         const sMaxX = (ax > bx ? ax : bx) + ROAD_FIELD_MAX_DIST
         const sMinZ = (az < bz ? az : bz) - ROAD_FIELD_MAX_DIST
@@ -259,28 +261,35 @@ export class RoadField {
         const tz0 = Math.max(iz0, Math.floor(sMinZ * invCell))
         const tz1 = Math.min(iz1, Math.floor(sMaxZ * invCell))
         if (tx0 > tx1 || tz0 > tz1) continue
+        const segInvLen2 = seg.invLen2
+        const segLen = seg.len
+        const segAlong0 = seg.along0
+        const segPhaseScale = seg.phaseScale
+        const segTier = seg.tier
 
         for (let iz = tz0; iz <= tz1; iz++) {
           const pz = (iz + 0.5) * ROAD_TEX_CELL
+          const pzAz = pz - az
+          const dzTerm = pzAz * segDz
           const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
           for (let ix = tx0; ix <= tx1; ix++) {
             const px = (ix + 0.5) * ROAD_TEX_CELL
-            let t = ((px - ax) * seg.dx + (pz - az) * seg.dz) * seg.invLen2
+            let t = ((px - ax) * segDx + dzTerm) * segInvLen2
             if (t < 0) t = 0
             else if (t > 1) t = 1
-            const rx = ax + seg.dx * t - px
-            const rz = az + seg.dz * t - pz
+            const rx = ax + segDx * t - px
+            const rz = segDz * t - pzAz
             const d2 = rx * rx + rz * rz
             const slot = row + (ix & ROAD_TEX_MASK)
             if (d2 >= best[slot]) continue
             best[slot] = d2
             const dist = Math.sqrt(d2)
-            const theta = (seg.along0 + t * seg.len) * seg.phaseScale
+            const theta = (segAlong0 + t * segLen) * segPhaseScale
             const o = slot * 4
-            d[o] = Math.round(dist * invMaxDist255)
-            d[o + 1] = Math.round(128 + 127 * Math.cos(theta))
-            d[o + 2] = Math.round(128 + 127 * Math.sin(theta))
-            d[o + 3] = seg.tier
+            d[o] = (dist * invMaxDist255 + 0.5) | 0
+            d[o + 1] = (128.5 + 127 * Math.cos(theta)) | 0
+            d[o + 2] = (128.5 + 127 * Math.sin(theta)) | 0
+            d[o + 3] = segTier
           }
         }
       }
