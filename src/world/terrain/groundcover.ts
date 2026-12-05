@@ -144,10 +144,10 @@ export function roadsAreTracks(look: number): boolean {
 }
 
 /** Distance to the nearest road centreline at a wrapped world point, interpolated between grid points. */
-function roadDistAt(data: HeightSampler['data'], wx: number, wz: number): number {
-  const half = data.size / 2, n = data.resolution
-  const fx = Math.max(0, Math.min(n - 1.001, (wx + half) / data.cell))
-  const fz = Math.max(0, Math.min(n - 1.001, (wz + half) / data.cell))
+function roadDistAt(data: HeightSampler['data'], wx: number, wz: number, half = data.size * 0.5, invCell = 1 / data.cell, maxF = data.resolution - 1.001): number {
+  const n = data.resolution
+  const fx = Math.max(0, Math.min(maxF, (wx + half) * invCell))
+  const fz = Math.max(0, Math.min(maxF, (wz + half) * invCell))
   const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
   const r = data.roadDist, i = iz * n + ix
   const a = r[i] + (r[i + 1] - r[i]) * tx
@@ -157,6 +157,7 @@ function roadDistAt(data: HeightSampler['data'], wx: number, wz: number): number
 
 /** Plants count as near a river, pool or shore within this many metres of its edge. */
 const FLOW_REACH = 35
+const INV_FLOW_REACH = 1 / FLOW_REACH
 
 /** Grass clumps: one per cell of this size, its centre jittered inside the cell. Divides every tile size. */
 export const CLUMP = 3.2
@@ -466,6 +467,9 @@ class Layer {
   private readonly halfSize: number
   private readonly invCell: number
   private readonly maxIdx: number
+  private readonly maxRoadF: number
+  private readonly invBlockSpacing: number
+  private readonly halfN: number
   private readonly clumpPeriod: number
   private readonly clumpSeed: number
   private readonly usesClump: boolean
@@ -514,6 +518,9 @@ class Layer {
     this.halfSize = data.size * 0.5
     this.invCell = 1 / data.cell
     this.maxIdx = data.resolution - 1
+    this.maxRoadF = data.resolution - 1.001
+    this.invBlockSpacing = 1 / (spec.spacing * BLOCK)
+    this.halfN = spec.n * 0.5
     this.clumpPeriod = Math.round(data.size / CLUMP)
     this.clumpSeed = (data.seed * 7 + 5) | 0
     this.usesClump = !spec.motes
@@ -570,10 +577,10 @@ class Layer {
     sea: number,
     getRivers: () => ReturnType<typeof waterRiverLines> | undefined,
   ): boolean {
-    const { n, spacing } = this.spec
+    const { n } = this.spec
     const count = n * n
-    const lowX = Math.floor(camX / spacing / BLOCK) * BLOCK - n / 2
-    const lowZ = Math.floor(camZ / spacing / BLOCK) * BLOCK - n / 2
+    const lowX = Math.floor(camX * this.invBlockSpacing) * BLOCK - this.halfN
+    const lowZ = Math.floor(camZ * this.invBlockSpacing) * BLOCK - this.halfN
     if (!this.filled) {
       this.lowX = lowX
       this.lowZ = lowZ
@@ -971,7 +978,7 @@ class Layer {
       if (mdx * mdx + mdz * mdz < mr * mr) return
     }
     // Dry, gentle ground, off the roads.
-    const road = roadDistAt(data, wx, wz)
+    const road = roadDistAt(data, wx, wz, this.halfSize, this.invCell, this.maxRoadF)
     let roadScale = 1
     if (!this.tracks) {
       if (road < ROAD_CLEAR) return
@@ -1114,7 +1121,7 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
       best = d
     }
   }
-  const t = Math.max(0, Math.min(1, 1 - best / FLOW_REACH))
+  const t = Math.max(0, Math.min(1, 1 - best * INV_FLOW_REACH))
   return t * t
 }
 
@@ -1244,18 +1251,20 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
             })
           })
         }
-        // Skip swish texture fetch outside the map and skip lay-over trig on >95% of untouched tufts.
-        const edge = foot.sub(swishCentre).abs()
-        const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y))
-        If(inMap.greaterThan(0.001), () => {
-          const track = texture(swish.texture, foot.div(SWISH_N * SWISH_CELL)).level(float(0))
-          lying.assign(smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap))
-          If(lying.greaterThan(0.001), () => {
-            const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
-            const fall = swept.div(swept.length().max(0.0001))
-            const angle = lying.mul(swishBend).mul(LAY).min(1.54)
-            const sA = sin(angle)
-            laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
+        // Skip swish range check, texture fetch, and lay-over trig when swish is inactive or outside map.
+        If(swishTop.greaterThan(0.001).and(swishBend.greaterThan(0.001)), () => {
+          const edge = foot.sub(swishCentre).abs()
+          const inMap = smoothstep(SWISH_N * SWISH_CELL * 0.5, SWISH_N * SWISH_CELL * 0.5 - 3, edge.x.max(edge.y))
+          If(inMap.greaterThan(0.001), () => {
+            const track = texture(swish.texture, foot.mul(1 / (SWISH_N * SWISH_CELL))).level(float(0))
+            lying.assign(smoothstep(0, 1, track.z.mul(swishTop).min(1)).mul(inMap))
+            If(lying.greaterThan(0.001), () => {
+              const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127)
+              const fall = swept.div(swept.length().max(0.0001))
+              const angle = lying.mul(swishBend).mul(LAY).min(1.54)
+              const sA = sin(angle)
+              laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
+            })
           })
         })
       })
@@ -1307,11 +1316,14 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const sz = size.toVar()
     If(sz.greaterThan(0.001), () => {
       // Where this vertex stands: with the preview on, its own place, so a wide plant's roots
-      // follow the ground's colour across it; off, the plant's foot, as shipped.
-      const c = cos(param.x)
-      const s = sin(param.x)
-      const off = vec2(local.x.mul(c).add(local.z.mul(s)), local.z.mul(c).sub(local.x.mul(s))).mul(sz).mul(blendU.x)
-      const at = vec3(origin.x.add(off.x), origin.y, origin.z.add(off.y))
+      // follow the ground's colour across it; off, the plant's foot, skipping yaw cos/sin.
+      const at = vec3(origin).toVar()
+      If(blendU.x.greaterThan(0.5), () => {
+        const c = cos(param.x)
+        const s = sin(param.x)
+        const off = vec2(local.x.mul(c).add(local.z.mul(s)), local.z.mul(c).sub(local.x.mul(s))).mul(sz).mul(blendU.x)
+        at.assign(vec3(origin.x.add(off.x), origin.y, origin.z.add(off.y)))
+      })
       const surface = look
         ? look.groundSurface(at, groundAttr.y, groundAttr.w)
         : { col: fallbackSoil as GroundNode, roughness: float(0.9) as GroundNode }
@@ -1351,7 +1363,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
         const shadeReach = reachScale.mul(SHADE_REACH)
         const near = smoothstep(shadeReach.mul(0.95), shadeReach.mul(0.5), dist)
         If(near.greaterThan(0.001), () => {
-          const d = texture(coverMap, vec2(origin.x, origin.z).div(SHADE_N * SHADE_SPACING)).level(float(1.5)).r
+          const d = texture(coverMap, vec2(origin.x, origin.z).mul(1 / (SHADE_N * SHADE_SPACING))).level(float(1.5)).r
           dense.assign(smoothstep(0.1, 0.8, d).mul(near))
         })
       }
@@ -1482,7 +1494,7 @@ export class GroundCover implements System {
           If(d2.lessThan(maxR.mul(maxR)), () => {
             const dist = d2.sqrt()
             const near = smoothstep(maxR, shadeReach.mul(0.5), dist)
-            const uv = vec2(at.x, at.z).div(SHADE_N * SHADE_SPACING)
+            const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING))
             const o = 1.6 / SHADE_N
             const mip = smoothstep(20, 65, dist).mul(1.5)
             const d = texture(t, uv).level(mip).r

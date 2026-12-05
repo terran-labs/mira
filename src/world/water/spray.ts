@@ -142,14 +142,17 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const q = uv().mul(2).sub(1)
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
   m.positionNode = centre.add(side.mul(q.x.mul(radius))).add(axis.mul(q.y.mul(half).sub(half.sub(radius))))
-  // Carry per-instance billboard metrics, rotated UV, and bigDrop/length from vertex to fragment
-  // so every mist/wisp/droplet pixel skips cos/sin rotation, camera distance, and billboard math.
+  // Carry per-instance billboard metrics, rotated UV, and affine ahead/invLen from vertex to fragment
+  // so every mist/wisp/droplet pixel skips cos/sin rotation, camera distance, and ahead/length divisions.
   const vGeom = vec4(radius, cover, half, distance).toVarying('vSprayGeom')
-  const vRadius = vGeom.x, vCover = vGeom.y, vHalf = vGeom.z, vDist = vGeom.w
+  const vCover = vGeom.y, vDist = vGeom.w
   const ang = seed.mul(6.2831853), ca = cos(ang), sa = sin(ang)
   const vRQ = vec2(q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca))).toVarying('vSprayRQ')
-  const vBigLen = vec2(smoothstep(.05, .14, size), half.mul(2).sub(radius).div(radius.max(1e-4)).max(1e-3)).toVarying('vSprayBigLen')
-  const bigDrop = vBigLen.x, vLength = vBigLen.y
+  const invRad = float(1).div(radius.max(1e-4))
+  const lenVert = half.mul(2).sub(radius).mul(invRad).max(1e-3)
+  const aheadVert = q.y.mul(half).sub(half.sub(radius)).mul(invRad)
+  const vShape = vec4(smoothstep(.05, .14, size), lenVert, float(1).div(lenVert), aheadVert).toVarying('vSprayShape')
+  const bigDrop = vShape.x, vLength = vShape.y, vInvLen = vShape.z, vAhead = vShape.w
 
   // Branch strictly by particle kind (mist / wisp / droplet) so each fragment runs only its own
   // noise octaves, pow() shaping, and colour formula instead of evaluating all three and selecting.
@@ -174,8 +177,8 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
     }).ElseIf(wisp, () => {
       const rawAlpha = b.w.sub(4).max(0)
       If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(3.0)), () => {
-        const ahead = q.y.mul(vHalf).sub(vHalf.sub(vRadius)).div(vRadius.max(1e-4))
-        const fall = ahead.negate().div(vLength).clamp(0, 1)
+        const ahead = vAhead
+        const fall = ahead.negate().mul(vInvLen).clamp(0, 1)
         const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(.48)))
         const radial = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), vec2(q.x.div(width.max(.1)), fall.mul(.85)).length()).toVar()
         // coarse in [0,1] => (coarse - 0.5)*0.32 >= -0.16, so radial >= 1.12 always yields envelope == 0.
@@ -204,8 +207,8 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
     }).Else(() => {
       const rawAlpha = b.w.max(0)
       If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(1.5)), () => {
-        const ahead = q.y.mul(vHalf).sub(vHalf.sub(vRadius)).div(vRadius.max(1e-4))
-        const fall = ahead.negate().div(vLength).clamp(0, 1)
+        const ahead = vAhead
+        const fall = ahead.negate().mul(vInvLen).clamp(0, 1)
         const width = select(ahead.greaterThan(0), float(1), float(1).sub(fall.mul(.72)))
         const rs = select(ahead.greaterThan(0), vec2(q.x, ahead).length(), q.x.abs().div(width.max(.05))).toVar()
         const big = bigDrop.toVar()
@@ -237,7 +240,11 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
             const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), smoothstep(.15, .6, heat))
             out.assign(vec4(molten.mul(bead.mul(.6).add(.4)), bead.mul(alpha).mul(vCover.mul(.75).add(.25)).mul(.95)))
           } else {
-            const sparkle = float(1).sub(smoothstep(0, .45, spDistSq.sqrt()))
+            const sparkle = float(0).toVar()
+            // Guard sqrt + smoothstep to the 0.45 specular highlight disc (~20% of droplet quad).
+            If(spDistSq.lessThan(0.2025), () => {
+              sparkle.assign(float(1).sub(smoothstep(0, .45, spDistSq.sqrt())))
+            })
             const dropAlpha = bead.add(sparkle.mul(tailFade).mul(.35)).min(1)
             const water = mix(tint, vec3(.80, .92, .99), .48)
             const baseCol = mix(water, vec3(1.16, 1.18, 1.2), core.max(sparkle).mul(.85))
@@ -468,9 +475,9 @@ export class Spray {
       oldFoam.dispose()
       if (!dropMesh.parent) this.scene.add(dropMesh, foamMesh)
     } else {
-      const light = sprayLight()
-      dropMesh = new T.Mesh(d.g, dropletMaterial(light, waterTint(), lava, octaves))
-      foamMesh = new T.Mesh(f.g, foamMaterial(light, waterTint(), lava, octaves))
+      const light = sprayLight(), tint = waterTint()
+      dropMesh = new T.Mesh(d.g, dropletMaterial(light, tint, lava, octaves))
+      foamMesh = new T.Mesh(f.g, foamMaterial(light, tint, lava, octaves))
       dropMesh.name = `${this.liquid}-spray`; foamMesh.name = `${this.liquid}-foam`
       // After the water (transparent, no depth write) so foam lies on it; droplets after foam.
       foamMesh.renderOrder = 2; dropMesh.renderOrder = 3
