@@ -67,6 +67,16 @@ export const terrainCaves = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Issue 319. How Alpine's made roads are drawn (src/world/terrain/material.ts). A look only: the
+ * road bed and how it drives are the same, so each player picks their own. 0 is the slate
+ * composite as shipped. Switching is one uniform: no shader is built.
+ */
+export const alpineRoadLook = defineParam<number>({
+  id: 'terrain.alpineRoadLook', label: 'Alpine roads (preview): 0 slate composite, 1 stone causeway, 2 basalt decking, 3 granite pass',
+  group: 'Terrain', scope: 'client', default: 0, betaDefault: 2, min: 0, max: 3, step: 1,
+})
+
 export const worldGrottos = defineParam<number>({
   id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 mixed formations and species, 2 fairy rings, 3 table stands, 4 elder groves',
   group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 4, step: 1,

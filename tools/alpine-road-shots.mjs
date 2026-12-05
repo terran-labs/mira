@@ -1,0 +1,170 @@
+/**
+ * Alpine road look captures (#319): each `terrain.alpineRoadLook` value from the driving seat in
+ * meadow, from the driving seat above the snowline, from a jet's height over a mountain road, and
+ * at dusk. A capture for review, not a check.
+ *
+ *   tools/heavy.sh node tools/alpine-road-shots.mjs /tmp/out [shots] [--desktop|--phone] [--webgl|--webgpu] [--looks=0,1,2,3] [--seed=4]
+ *
+ * `shots` is a comma list of names from SHOTS below (default all). Serves this checkout itself
+ * and stops it when done. Writes a report beside the PNGs: per frame, shader modules and
+ * pipelines built while the pose was held, per page those built by switching between the looks
+ * in play (0 is right for both), and console errors.
+ */
+import { mkdir, writeFile } from 'node:fs/promises'
+import { chromium } from 'playwright-core'
+
+const [out = '/tmp/pico/alpine-roads-319/frames', list = 'all', ...flags] = process.argv.slice(2)
+const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
+const backends = flags.includes('--webgl') ? ['webgl'] : flags.includes('--webgpu') ? ['webgpu'] : ['webgpu', 'webgl']
+const looks = (flags.find(f => f.startsWith('--looks='))?.slice(8) ?? '0,1,2,3').split(',').map(Number)
+const seed = flags.find(f => f.startsWith('--seed='))?.slice(7) ?? '4'
+const tag = flags.find(f => f.startsWith('--tag='))?.slice(6) ?? ''
+const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
+// The whole job is bounded: a hung page must not hold a heavy slot.
+setTimeout(() => { console.log('alpine-road-shots: deadline reached, giving up'); process.exit(2) }, 40 * 60 * 1000).unref()
+
+/**
+ * name: where on the road network (`low` the lowest stretch, `high` the highest, `mid` between),
+ * the hour, the eye's height above the road, how far back along the road it stands from the
+ * point it looks at, and `toSun` to look along the road toward the sun's side (for sheen).
+ */
+const SHOTS = {
+  'drive-meadow': { at: 'low', hour: 13, up: 2.4, back: 16, toSun: false },
+  'drive-snow': { at: 'high', hour: 13, up: 2.6, back: 16, toSun: false },
+  'aerial-pass': { at: 'mid', hour: 14, up: 138, back: 150, toSun: false },
+  'aerial-snow': { at: 'high', hour: 14, up: 120, back: 120, toSun: false },
+  'dusk-road': { at: 'mid', hour: 17.7, up: 3.2, back: 22, toSun: true },
+  'night-road': { at: 'mid', hour: 21.5, up: 3.2, back: 22, toSun: false },
+}
+const names = list === 'all' ? Object.keys(SHOTS) : list.split(',')
+for (const n of names) if (!SHOTS[n]) { console.log(`unknown shot ${n}; known: ${Object.keys(SHOTS).join(', ')}`); process.exit(1) }
+await mkdir(out, { recursive: true })
+
+const { createServer } = await import('vite')
+const server = await createServer({ server: { port: 0, host: '127.0.0.1', strictPort: false }, logLevel: 'warn' })
+await server.listen()
+const base = `http://127.0.0.1:${server.httpServer.address().port}/`
+
+const ticks = async (page, n) => {
+  const from = await page.evaluate(() => window.mira.game.tick)
+  await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 120000 })
+}
+
+const helpers = () => {
+  const s = window.mira, V = s.game.camera.position.constructor
+  window.hideUi = () => {
+    const canvas = document.querySelector('canvas')
+    for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
+  }
+  window.countBuilds = () => {
+    const device = s.game.renderer.backend?.device, gl = device ? null : s.game.renderer.backend?.gl
+    if (window.gpuBuilt) return
+    window.gpuBuilt = { modules: 0, pipelines: 0, counted: !!(device || gl) }
+    const wrap = (target, fn, key) => { const original = target[fn].bind(target); target[fn] = (...args) => { window.gpuBuilt[key]++; return original(...args) } }
+    if (gl) { wrap(gl, 'createShader', 'modules'); wrap(gl, 'createProgram', 'pipelines') }
+    else if (device) { wrap(device, 'createShaderModule', 'modules'); wrap(device, 'createRenderPipeline', 'pipelines'); wrap(device, 'createRenderPipelineAsync', 'pipelines') }
+  }
+  window.sunBearing = () => {
+    let sky = null
+    s.game.scene.traverse(o => { if (o.sunDirection?.value && o.cloudCoverage) sky = o })
+    const d = sky.sunDirection.value, l = Math.hypot(d.x, d.z) || 1
+    return [d.x / l, d.z / l]
+  }
+  /** Road stretches, each a point with the road's direction there, clear of pads and water. */
+  window.roadSpots = () => {
+    const t = s.terrain, data = t.data, spots = []
+    const pads = data.layout.spawns
+    for (const road of data.roads) {
+      const pts = road.points
+      for (let i = 12; i < pts.length - 12; i += 3) {
+        const a = pts[i - 6], b = pts[i + 6], here = pts[i]
+        const len = Math.hypot(b.x - a.x, b.z - a.z)
+        if (len < 20) continue
+        if (pads.some(pad => Math.hypot(pad.x - here.x, pad.z - here.z) < 60)) continue
+        const y = t.heightAt(here.x, here.z)
+        if (Math.abs(y - here.y) > 1.5) continue
+        // A gentle bend reads better than a dead straight: how far the middle sits off the chord.
+        const bend = Math.abs((b.x - a.x) * (a.z - here.z) - (a.x - here.x) * (b.z - a.z)) / len
+        spots.push({ x: here.x, y, z: here.z, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, bend })
+      }
+    }
+    spots.sort((p, q) => p.y - q.y)
+    return spots
+  }
+  window.pose = ({ at, up, back, toSun }) => {
+    const spots = window.roadSpots()
+    const n = spots.length
+    // The lowest and highest tenths, or the middle fifth; within it, the stretch with a gentle bend.
+    const band = at === 'low' ? spots.slice(Math.floor(n * 0.04), Math.ceil(n * 0.14)) : at === 'high' ? spots.slice(Math.floor(n * 0.9)) : spots.slice(Math.floor(n * 0.5), Math.ceil(n * 0.7))
+    const spot = band.reduce((best, c) => Math.abs(c.bend - 2.5) < Math.abs(best.bend - 2.5) ? c : best, band[0])
+    let { dx, dz } = spot
+    if (toSun) { const [bx, bz] = window.sunBearing(); if (dx * bx + dz * bz < 0) { dx = -dx; dz = -dz } }
+    const ex = spot.x - dx * back, ez = spot.z - dz * back
+    const eye = new V(ex, Math.max(s.terrain.heightAt(ex, ez) + Math.min(up, 3), spot.y + up), ez)
+    // Look a little past the spot so the road runs up the frame.
+    const ahead = up > 50 ? 0 : 14
+    s.camera.setCinematicPose(eye, new V(spot.x + dx * ahead, spot.y + (up > 50 ? 0 : 0.6), spot.z + dz * ahead), up > 50 ? 60 : 62)
+    s.game.input.external.brakes = true
+    return { x: +spot.x.toFixed(1), y: +spot.y.toFixed(1), z: +spot.z.toFixed(1), spots: n }
+  }
+}
+
+const report = []
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+try {
+  for (const backend of backends) for (const size of sizes) {
+    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const errors = []
+    page.on('pageerror', e => errors.push(e.message))
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+    await page.goto(`${base}?planet=alpine&seed=${seed}&autoplay=1&vehicle=jet&daydream=0&room=roads-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+    await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
+    const actual = await page.evaluate(() => window.mira.game.backend)
+    await page.evaluate(helpers)
+    await page.evaluate(() => {
+      const { params, game } = window.mira
+      game.quality.setAuto(false)
+      params.set('sun.dayLength', 0)
+      params.set('sun.spatialScale', 0)
+      params.set('bots.keepCount', true); params.set('bots.count', 0)
+      window.hideUi(); window.countBuilds()
+    })
+    // Switching between the looks in play must build nothing.
+    await page.evaluate(() => { window.mira.params.set('sun.timeOfDay', 13); window.pose({ at: 'low', up: 2.4, back: 16 }) })
+    await ticks(page, 120)
+    await page.evaluate(() => { window.gpuBuilt.modules = 0; window.gpuBuilt.pipelines = 0 })
+    for (const v of [1, 2, 3, 0, 2, 1, 3, 0]) { await page.evaluate(v => window.mira.params.set('terrain.alpineRoadLook', v), v); await ticks(page, 20) }
+    const switched = await page.evaluate(() => ({ ...window.gpuBuilt }))
+    const switchRow = { file: '(switching between looks)', backend: actual, size, newModules: switched.modules, newPipelines: switched.pipelines, counted: switched.counted, errors: errors.splice(0) }
+    report.push(switchRow)
+    console.log(JSON.stringify(switchRow))
+    for (const name of names) {
+      const shot = SHOTS[name]
+      await page.evaluate(shot => window.mira.params.set('sun.timeOfDay', shot.hour), shot)
+      await ticks(page, 5)
+      const spot = await page.evaluate(shot => window.pose(shot), shot)
+      // The camera eases to its pose, the ground refines round it and the exposure settles.
+      await ticks(page, 240)
+      for (const look of looks) {
+        const before = await page.evaluate(() => ({ ...window.gpuBuilt }))
+        await page.evaluate(look => window.mira.params.set('terrain.alpineRoadLook', look), look)
+        await ticks(page, 40)
+        const after = await page.evaluate(() => ({ ...window.gpuBuilt }))
+        const level = await page.evaluate(() => window.mira.game.quality.governor.level)
+        const file = `${name}-look${look}-${size}-${actual}${tag ? '-' + tag : ''}.png`
+        await page.screenshot({ path: `${out}/${file}` })
+        const row = { file, backend: actual, size, level, spot, newModules: after.modules - before.modules, newPipelines: after.pipelines - before.pipelines, counted: after.counted, errors: errors.splice(0) }
+        report.push(row)
+        console.log(JSON.stringify(row))
+      }
+    }
+    await page.close()
+  }
+} finally {
+  await browser.close()
+  await server.close()
+}
+await writeFile(`${out}/report-${sizes.join('+')}-${backends.join('+')}${tag ? '-' + tag : ''}.json`, JSON.stringify(report, null, 1))
+const bad = report.filter(r => r.errors.length || r.newModules || r.newPipelines)
+console.log(`alpine-road-shots: ${report.length} rows, ${bad.length} with errors or builds`)
+process.exit(0)
