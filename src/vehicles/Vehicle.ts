@@ -1,4 +1,7 @@
 import { ThrottleLatch } from '../core/ThrottleLatch'
+import { monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
+import { landmarkResonance } from '../world/terrain/landmarkResonance'
+import { sanctuaryVisit } from '../world/terrain/sanctuaryVisit'
 import { COCKPIT_BELOW_EYE, clearCockpit, muzzleLocal, setCockpit } from '../weapons/cockpit'
 import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava'
 /**
@@ -183,6 +186,39 @@ export abstract class Vehicle implements System {
   private readonly liveColors = { body: new THREE.Color(this.colors.body), accent: new THREE.Color(this.colors.accent) }
 
   protected applyColors(): void {}
+  private sanctuaryPainted = false
+  private readonly sanctuaryColor = new THREE.Color()
+
+  private stepSanctuary(dt: number) {
+    const monument = landmarkResonance
+    const pos = this.body.translation()
+    const velocity = this.body.linvel()
+    const inside = monument.active && Math.hypot(pos.x - monument.x, pos.z - monument.z) < monument.radius * 0.75
+      && Math.abs(pos.y - monument.y) < monument.radius
+    sanctuaryVisit.step(dt, inside, Math.hypot(velocity.x, velocity.z) < 3, phenomenaDelay.value, phenomenaSelector.value)
+    const { effect, strength, elapsed } = sanctuaryVisit
+    if (effect === 0 || effect === 4) {
+      const gravity = -this.game.world.gravity.y * this.body.gravityScale()
+      const acceleration = effect === 4 ? gravity * 0.75
+        : gravity + Math.max(-gravity, Math.min(12, 2 * (monument.y + 4 - pos.y) - 3 * velocity.y))
+      const mass = this.body.mass()
+      this.body.addForce({ x: 0, y: acceleration * mass * strength, z: 0 }, true)
+      if (effect === 0) this.body.addTorque({ x: 0, y: mass * strength * (0.2 - this.body.angvel().y), z: 0 }, true)
+    }
+    if (effect === 1) {
+      const { body, accent } = this.colors
+      const hue = (elapsed * 0.12) % 1
+      const bodyTint = this.sanctuaryColor.setHSL(hue, 0.84, 0.5).lerp(this.liveColors.body.set(body), 1 - strength).getHex()
+      const accentTint = this.sanctuaryColor.setHSL((hue + 0.3) % 1, 0.95, 0.65).lerp(this.liveColors.accent.set(accent), 1 - strength).getHex()
+      this.setColors(bodyTint, accentTint)
+      this.colors.body = body
+      this.colors.accent = accent
+      this.sanctuaryPainted = true
+    } else if (this.sanctuaryPainted) {
+      this.setColors(this.colors.body, this.colors.accent)
+      this.sanctuaryPainted = false
+    }
+  }
 
   private readonly prevPos = new THREE.Vector3()
   private readonly prevQuat = new THREE.Quaternion()
@@ -287,6 +323,11 @@ export abstract class Vehicle implements System {
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
     if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt)}
     else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen)
+    if (this.isLocal && monumentPhenomena.value) this.stepSanctuary(dt)
+    else if (this.sanctuaryPainted) {
+      this.setColors(this.colors.body, this.colors.accent)
+      this.sanctuaryPainted = false
+    }
     if(this.lavaDepth>0 && 'inLiquid' in this)(this as unknown as {inLiquid:boolean}).inLiquid=true
     // Last, so the controllers and the liquid pass are untouched and the force still reaches
     // the integrator. A force, never a velocity write: buggies integrate their own accelerations.

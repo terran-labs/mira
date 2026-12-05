@@ -1,4 +1,8 @@
 import { glassStyle } from '../../ui/inspector/params'
+import { monumentPhenomena } from '../../../shared/previewParams'
+import { sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
+import { fwidth } from 'three/tsl'
+import { channel } from '../../core/channel'
 import { liquidSelected } from '../../ui/glassMaterial'
 import type { GlassPost } from './GlassPost'
 import { registerCoveredPassNode } from '../../core/coveredPipelines'
@@ -269,6 +273,8 @@ export class PostChain {
   private readonly u = {
     exposure: uniform(1),
     aspect: uniform(16 / 9),
+    xray: uniform(0),
+    sanctuaryFlash: uniform(0),
     sunUv: uniform(new THREE.Vector2(0.5, 0.3)),
     sunVis: uniform(0),
     bloom: uniform(0.5),
@@ -595,6 +601,9 @@ export class PostChain {
       guard.set(this.tmp.x, this.tmp.y, this.tmp.z, FOCUS_SUBJECT_RADIUS)
     } else guard.w = 0
     u.time.value = (performance.now() / 1000) % 1000
+    u.xray.value = monumentPhenomena.value && sanctuaryVisit.effect === 2 ? sanctuaryVisit.strength : 0
+    u.sanctuaryFlash.value = monumentPhenomena.value && sanctuaryVisit.effect === 3
+      ? Math.max(0, 1 - sanctuaryVisit.elapsed / 0.24) ** 2 : 0
     // The shaft passes cost nothing while the sun is out of view: their stale contents are
     // multiplied by a sun visibility of 0, so they are simply not redrawn.
     const built = this.built!
@@ -1546,6 +1555,7 @@ export class PostChain {
 
     // Tone map and convert as renderer.render would, then grade the display values.
     const mapped: N = renderOutput(vec4(hdr, 1), toneMap, renderer.outputColorSpace)
+    const sanctuaryOptics = Boolean(monumentPhenomena.value) || channel() === 'beta'
     const graded = Fn(() => {
       const p = uv()
       const c = clamp(mapped.rgb, 0, 1).mul(u.gain).toVar()
@@ -1555,12 +1565,20 @@ export class PostChain {
       c.assign(mix(c, s, u.contrast))
       const lum = dot(c, vec3(0.2126, 0.7152, 0.0722))
       c.assign(mix(vec3(lum), c, u.saturation))
+      if (sanctuaryOptics) If(u.xray.greaterThan(0), () => {
+        const edge = clamp(fwidth(lum).mul(6).add(fwidth(depth.r).mul(180)), 0, 1)
+        const film = mix(vec3(0.025, 0.008, 0.12), vec3(0.18, 0.48, 0.62), float(1).sub(lum))
+        c.assign(mix(c, film.add(vec3(0.45, 0.95, 1).mul(edge)), u.xray))
+      })
       const q = p.sub(0.5).mul(vec2(max(u.aspect, 1).mul(0.62), 1))
       c.mulAssign(float(1).sub(u.vignette.mul(smoothstep(0.32, 0.9, length(q)))))
       // Grain: a dither everywhere (no banding in the sky) and a little more in the midtones.
       const n = interleavedGradientNoise(screenCoordinate.add(vec2(u.seed, u.seed.mul(0.37)))).sub(0.5)
       const mid = clamp(lum.mul(float(1).sub(lum)).mul(4), 0, 1)
       c.addAssign(n.mul(u.grain).mul(float(1.5 / 255).add(mid.mul(0.035))))
+      if (sanctuaryOptics) If(u.sanctuaryFlash.greaterThan(0), () => {
+        c.assign(mix(c, vec3(0.87, 0.94, 1), u.sanctuaryFlash.mul(0.65)))
+      })
       return vec4(c, 1)
     })
 

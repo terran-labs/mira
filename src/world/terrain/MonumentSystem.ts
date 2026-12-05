@@ -21,6 +21,9 @@ import { type ArchitecturePlacement, worldArchitecture } from './architectureLay
 import { architectureFinish, structureDetail, structureInlay, structurePolish } from './architectureFinish'
 import { buildArchitectureShape } from './architectureShapes'
 import { landmarkResonance, stepResonance } from './landmarkResonance'
+import { clearSanctuary, sanctuaryVisit } from './sanctuaryVisit'
+import { monumentPhenomena } from '../../../shared/previewParams'
+import { channel } from '../../core/channel'
 import { landmarkAnswer } from '../../audio/params'
 
 interface PlacedCollider {
@@ -67,6 +70,9 @@ export class Monument implements System {
   private readonly archLamp = uniform(new THREE.Color())
   private readonly archTuning = uniform(new THREE.Vector3(1, 1, 1))
   private readonly clock = uniform(0)
+  private readonly pillar = uniform(0)
+  private readonly bolt = uniform(0)
+  private readonly skyWhite = new THREE.Color(4, 4, 6)
   private readonly effect = uniform(1)
   private readonly fxColor = uniform(new THREE.Color(0x48e8d8))
   /** The biome's accent before the landmark's answer brightens it (landmarkResonance.ts). */
@@ -172,6 +178,7 @@ export class Monument implements System {
     applyCurve(solid)
 
     const mSeed = attribute('moteSeed', 'vec3')
+    const sanctuaryOptics = Boolean(monumentPhenomena.value) || channel() === 'beta'
     const radiusAttr = attribute('moteRadius', 'float')
     const age = fract(this.clock.div(5.5).add(mSeed.x))
     const angle = mSeed.y.mul(Math.PI * 2).add(age.mul(2.1))
@@ -196,18 +203,25 @@ export class Monument implements System {
       }).Else(() => {
         out.assign(vec3(angle.cos().mul(rad), rise, angle.sin().mul(rad)))
       })
+      if (sanctuaryOptics) If(this.pillar.add(this.bolt).greaterThan(0), () => {
+        const h = attribute('moteHeight', 'float')
+        const bend = h.mul(18)
+        out.assign(vec3(sin(bend).mul(1.8).add(sin(bend.mul(2.7))).mul(this.bolt), h.mul(100).add(4), sin(bend.mul(1.7)).mul(this.bolt)))
+      })
       return out
     })()
     fxMat.positionNode = motePos
     // Broad and faint in a ring, so the motes run together into one soft light.
     const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode))
-    fxMat.scaleNode = vec2(sz, sz)
+    fxMat.scaleNode = sanctuaryOptics
+      ? vec2(sz.add(this.pillar.mul(6)).add(this.bolt), sz.add(this.pillar.mul(11)).add(this.bolt.mul(7)))
+      : vec2(sz, sz)
     const disc = float(1).sub(smoothstep(0.05, 0.5, uv().sub(0.5).length()))
     const fade = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age)))
     // The foot of a ring is buried: its light fades out before the ground.
     const clear = mix(float(1), smoothstep(0.3, 2.4, motePos.y).mul(0.5), this.ringMode)
     const moteAlpha = fade.mul(0.42).mul(clear).toVarying('vMoteAlpha')
-    fxMat.opacityNode = disc.mul(disc).mul(moteAlpha).mul(this.effect)
+    fxMat.opacityNode = disc.mul(disc).mul(sanctuaryOptics ? moteAlpha.add(this.pillar.mul(0.65)).add(this.bolt) : moteAlpha).mul(this.effect)
     fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
     applyCurve(fxMat)
     this.fxMaterial = fxMat
@@ -318,6 +332,7 @@ export class Monument implements System {
     this.colTileZ = NaN
     this.placement = null
     landmarkResonance.active = false
+    clearSanctuary()
     landmarkResonance.swell = 0
   }
 
@@ -391,6 +406,7 @@ export class Monument implements System {
       const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
       plane.dispose()
       fxGeom.instanceCount = count
+      fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => i / (count - 1)), 1))
       fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
       fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(radii, 1))
       const fxMesh = new THREE.Mesh(fxGeom, this.fxMaterial)
@@ -572,6 +588,14 @@ export class Monument implements System {
     r.clock = this.clock.value
     const lift = r.swell * Math.max(0, Math.min(2, landmarkAnswer.value)) * Math.min(1, eff) * 0.9
     this.fxColor.value.copy(this.accent).multiplyScalar(1 + lift)
+    const visit = sanctuaryVisit
+    this.pillar.value = monumentPhenomena.value && visit.effect === 5 ? visit.strength : 0
+    this.bolt.value = monumentPhenomena.value && visit.effect === 3 ? Math.max(0, 1 - visit.elapsed * 2) : 0
+    if (this.bolt.value) this.fxColor.value.lerp(this.skyWhite, this.bolt.value)
+    if (this.pillar.value) this.fxColor.value.setHSL((visit.elapsed * 0.1) % 1, 0.85, 0.62).multiplyScalar(2)
+    if (monumentPhenomena.value && visit.charge) {
+      this.fxColor.value.multiplyScalar(1 + visit.charge * (0.5 + 0.5 * Math.sin(visit.charge * 32)))
+    }
   }
 
   dispose(): void {

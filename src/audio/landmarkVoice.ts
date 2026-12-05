@@ -23,6 +23,8 @@
  * lobby), and when the landmark is out of range.
  */
 import { BREATH_RATE, type LandmarkResonance } from '../world/terrain/landmarkResonance'
+import { monumentPhenomena } from '../../shared/previewParams'
+import { sanctuaryVisit } from '../world/terrain/sanctuaryVisit'
 import { unit } from './Engine'
 import { landmarkAnswer, landmarkRange, landmarkVolume } from './params'
 
@@ -137,6 +139,17 @@ export function landmarkMix(
   return out
 }
 
+/** The sharp attack dies away before the lower, slower second peak. */
+export function scheduleSanctuaryThunder(gain: AudioParam, now: number) {
+  gain.cancelScheduledValues(now)
+  gain.setValueAtTime(0.001, now)
+  gain.exponentialRampToValueAtTime(0.14, now + 0.008)
+  gain.exponentialRampToValueAtTime(0.012, now + 0.09)
+  gain.exponentialRampToValueAtTime(0.072, now + 0.26)
+  gain.exponentialRampToValueAtTime(0.0001, now + 2.4)
+  gain.linearRampToValueAtTime(0, now + 2.45)
+}
+
 export class LandmarkVoice {
   private readonly nodes: AudioNode[] = []
   private readonly sources: OscillatorNode[] = []
@@ -147,6 +160,8 @@ export class LandmarkVoice {
   private readonly shimmer: GainNode
   private readonly flutter: GainNode
   private readonly pan: StereoPannerNode
+  private thunder: GainNode | null = null
+  private striking = false
   private readonly right = { x: 1, y: 0, z: 0 }
   private chordKind = NaN
   private chordSeed = NaN
@@ -170,6 +185,16 @@ export class LandmarkVoice {
     this.shimmer = own(context.createGain()); this.shimmer.gain.value = 0
     this.flutter = own(context.createGain()); this.flutter.gain.value = 0
     this.pan = own(context.createStereoPanner())
+    if (monumentPhenomena.value) {
+      this.thunder = own(context.createGain())
+      this.thunder.gain.value = 0
+      this.thunder.connect(this.pan)
+      for (const hz of [37, 43, 59, 83, 139]) {
+        const rumble = osc(hz)
+        rumble.type = hz > 100 ? 'sawtooth' : 'triangle'
+        rumble.connect(this.thunder)
+      }
+    }
     const chord = landmarkChord(0, 0)
     for (let i = 0; i < 4; i++) {
       const weight = own(context.createGain()); weight.gain.value = WEIGHTS[i] * TONE_NORM
@@ -219,6 +244,20 @@ export class LandmarkVoice {
     this.right.z = 2 * (q.x * q.z - q.w * q.y)
     const mix = landmarkMix(s, position.x, position.y, position.z, this.right, enabled, undefined, undefined, undefined, this.last)
     const now = this.context.currentTime
+    const visit = sanctuaryVisit
+    const strike = Boolean(enabled && monumentPhenomena.value && visit.effect === 3 && visit.elapsed < 0.5)
+    if (strike && !this.striking && this.thunder) {
+      scheduleSanctuaryThunder(this.thunder.gain, now)
+    }
+    this.striking = strike
+    if (monumentPhenomena.value && visit.charge > 0) {
+      mix.cutoff *= 1 + visit.charge
+      mix.shimmer *= 1 + visit.charge
+    }
+    if (monumentPhenomena.value && visit.effect === 5) {
+      mix.gain *= 1 + visit.strength
+      mix.shimmer *= 1 + 3 * visit.strength
+    }
     if (!(Math.abs(mix.gain - this.lastGain) <= 1e-4)) { this.lastGain = mix.gain; this.body.gain.setTargetAtTime(mix.gain, now, 0.25) }
     if (!(Math.abs(mix.cutoff - this.lastCutoff) <= 0.5)) { this.lastCutoff = mix.cutoff; this.filter.frequency.setTargetAtTime(mix.cutoff, now, 0.3) }
     if (!(Math.abs(mix.shimmer - this.lastShimmer) <= 1e-4)) {

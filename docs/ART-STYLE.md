@@ -16,6 +16,8 @@ Summit lakes need gently sloping shores a buggy can climb and shallow outlets th
 
 ## 2. Sci-Fi Monoliths, Structures, and Ramps
 
+- A monument rewards someone who lingers inside it. Its answer can lift the vehicle, shift its colours, reveal an X-ray view or call down lightning and thunder. Leave the player free to drive out (owner direction, 5 December 2026, #339).
+
 - **Intentional sharp angles:** Constructed alien/sci-fi monoliths (`monumentShapes.ts`), launch ramps and bridges (`architectureShapes.ts`), pads (`MaterializationPad.ts`), and starship/gate wrecks (`sunkenStructures.ts`) intentionally wear sharp bevelled geometry, dark basalt or obsidian plating, machined joints, and restrained glowing accent inlays.
 - **No floating or harsh seams:** Every structure must integrate with the terrain underneath and around it physically (site grading/aprons), collider-wise (buried lead-in wedges with zero snagging lips), and visually (ground-creep moss, silt, or dust blending into local soil and rock shaders, plus feathered groundcover clearing).
 
