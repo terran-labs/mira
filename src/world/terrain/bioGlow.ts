@@ -112,6 +112,10 @@ const WAKE_FULL_SPEED = 9
 const WAKE_PRESENCE = 0.24
 /** Seconds for stirred light to fade to about a third. */
 const WAKE_LINGER = 1.1
+const INV_WAKE_LINGER = 1 / WAKE_LINGER
+const INV_WAKE_DECAY = 1 / 0.6
+const INV_CONDUIT_SEGMENT = 1 / 2.3
+const INV_CONDUIT_LAP = 1 / 48
 const wakeVecs = Array.from({ length: WAKE_POINTS }, () => new Vector4(0, -1e5, 0, 0))
 const wakeNodes = wakeVecs.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate(() => v))
 const WAKE_DROP_CAP = WAKE_POINTS - 1
@@ -147,17 +151,18 @@ export function stirBioWake(x: number, y: number, z: number, speed: number, worl
   wakeWorld = worldSize
   const k = Math.max(0, Math.min(1, (speed - WAKE_MIN_SPEED) / (WAKE_FULL_SPEED - WAKE_MIN_SPEED)))
   const want = Math.max(0, Math.min(2, waterBioWake.value)) * Math.max(WAKE_PRESENCE, k * k * (3 - 2 * k))
-  wakeHead = Math.max(want, wakeHead * Math.exp(-dt / 0.6))
+  wakeHead = Math.max(want, wakeHead * Math.exp(-dt * INV_WAKE_DECAY))
   if (!Number.isFinite(wakeHead)) wakeHead = 0
   wakeVecs[0].set(x, y, z, wakeHead)
   let moved = Infinity
   if (wakeDropCount > 0) {
     const last = wakeDrops[0]
+    const invWorld = 1 / worldSize
     const rawDx = x - last.x
     const rawDz = z - last.z
-    const dx = rawDx - worldSize * Math.round(rawDx / worldSize)
+    const dx = rawDx - worldSize * Math.round(rawDx * invWorld)
     const dy = y - last.y
-    const dz = rawDz - worldSize * Math.round(rawDz / worldSize)
+    const dz = rawDz - worldSize * Math.round(rawDz * invWorld)
     moved = Math.hypot(dx, dy, dz)
   }
   if (wakeHead > 0.05 && moved > Math.max(4, speed * 0.7)) {
@@ -166,7 +171,7 @@ export function stirBioWake(x: number, y: number, z: number, speed: number, worl
   for (let i = 1; i < WAKE_POINTS; i++) {
     if (i - 1 < wakeDropCount) {
       const d = wakeDrops[i - 1]
-      wakeVecs[i].set(d.x, d.y, d.z, d.strength * Math.exp(-(now - d.born) / WAKE_LINGER))
+      wakeVecs[i].set(d.x, d.y, d.z, d.strength * Math.exp(-(now - d.born) * INV_WAKE_LINGER))
     } else {
       wakeVecs[i].set(0, -1e5, 0, 0)
     }
@@ -490,34 +495,36 @@ export function veinGlow(o: VeinInputs): N {
     const act = (o.scale ? active.mul(o.scale) : active).toVar()
     If(act.greaterThan(0.001), () => {
       const drop = smoothstep(1.3, 1.5, o.across).toVar()
-      // The plant's own numbers: one for its tempo, one for its swell.
-      const own1 = hash1(o.plant.mul(0.159)), own2 = hash1(o.plant.mul(0.159).add(0.53))
-      // 9 to 20 seconds between pulses of sap, each stalk a little after the last.
-      const s = fract(time.mul(own1.mul(0.06).add(0.05)).add(o.plant.mul(0.31)).add(o.phase.mul(0.17))).mul(2.6).sub(0.5)
-      const sap = still(front(o.u, s, 0.25), 0).toVar()
-      const calm = still(breathe(time.mul(own2.mul(0.3).add(0.22)).add(o.plant).add(o.phase)), 0.5).toVar()
-      // The swell climbs the plant over three seconds, stalk after stalk.
-      const rise = bioSwell(own2, o.u.mul(3).add(o.phase.mul(0.45))).toVar()
-      const level = swellLevel(rise).toVar()
-      // Branch blade veins vs droplets so blades skip droplet glint sin() and droplets skip blade rib cos()/bead sin().
+      // Check blade midrib before evaluating sap/breathe/bioSwell (8 sin() calls): ~90% of blade
+      // pixels lie outside the midrib with drop == 0 and produce zero own light.
       const line = float(0).toVar()
-      const vein = float(0).toVar()
       If(drop.lessThan(0.999), () => {
-        const lineVal = smoothstep(0.93, 0.995, unit(cos(o.across.mul(Math.PI * (o.ribs ?? 1))))).toVar()
-        line.assign(lineVal)
-        // Midrib covers ~10% of blade width: skip bead sin() on the ~90% of blade pixels outside it.
-        If(lineVal.greaterThan(0.001), () => {
-          const bead = smoothstep(0.8, 0.97, unit(sin(o.u.mul(TAU * (o.nodes ?? 5)).add(o.phase))))
-          vein.assign(lineVal.mul(bead.mul(calm.mul(0.45).add(0.25)).mul(level).add(sap.mul(1.3)).add(level.mul(0.1))).mul(o.mask.mul(2.2)))
-        })
+        line.assign(smoothstep(0.93, 0.995, unit(cos(o.across.mul(Math.PI * (o.ribs ?? 1))))))
       })
       const point = o.across.sub(1.6).mul(2.5).clamp(0, 1)
-      const dropLight = float(0).toVar()
-      If(drop.greaterThan(0.001), () => {
-        const glint = unit(sin(o.sway.mul(2).add(o.phase.mul(2.3))))
-        dropLight.assign(o.mask.mul(calm.mul(0.25).add(0.2).add(still(glint.mul(glint), 0.3).mul(0.4)).mul(level).add(sap.mul(0.9 * (o.chorus ?? 0)))).mul(point.mul(point).mul(0.7).add(0.3)))
+      const own = vec3(0).toVar()
+      If(line.greaterThan(0.001).or(drop.greaterThan(0.001)), () => {
+        // The plant's own numbers: one for its tempo, one for its swell.
+        const own1 = hash1(o.plant.mul(0.159)), own2 = hash1(o.plant.mul(0.159).add(0.53))
+        // 9 to 20 seconds between pulses of sap, each stalk a little after the last.
+        const s = fract(time.mul(own1.mul(0.06).add(0.05)).add(o.plant.mul(0.31)).add(o.phase.mul(0.17))).mul(2.6).sub(0.5)
+        const sap = still(front(o.u, s, 0.25), 0).toVar()
+        const calm = still(breathe(time.mul(own2.mul(0.3).add(0.22)).add(o.plant).add(o.phase)), 0.5).toVar()
+        // The swell climbs the plant over three seconds, stalk after stalk.
+        const rise = bioSwell(own2, o.u.mul(3).add(o.phase.mul(0.45))).toVar()
+        const level = swellLevel(rise).toVar()
+        const vein = float(0).toVar()
+        If(line.greaterThan(0.001), () => {
+          const bead = smoothstep(0.8, 0.97, unit(sin(o.u.mul(TAU * (o.nodes ?? 5)).add(o.phase))))
+          vein.assign(line.mul(bead.mul(calm.mul(0.45).add(0.25)).mul(level).add(sap.mul(1.3)).add(level.mul(0.1))).mul(o.mask.mul(2.2)))
+        })
+        const dropLight = float(0).toVar()
+        If(drop.greaterThan(0.001), () => {
+          const glint = unit(sin(o.sway.mul(2).add(o.phase.mul(2.3))))
+          dropLight.assign(o.mask.mul(calm.mul(0.25).add(0.2).add(still(glint.mul(glint), 0.3).mul(0.4)).mul(level).add(sap.mul(0.9 * (o.chorus ?? 0)))).mul(point.mul(point).mul(0.7).add(0.3)))
+        })
+        own.assign(swellTint(o.color, rise).mul(mix(vein, dropLight, drop)))
       })
-      const own = swellTint(o.color, rise).mul(mix(vein, dropLight, drop))
       const mult = o.scale ? nightBloomNode.mul(o.scale) : nightBloomNode
       if (!o.flare) {
         out.assign(own.mul(mult))
@@ -525,6 +532,7 @@ export function veinGlow(o: VeinInputs): N {
         const woken = vec3(0).toVar()
         const flare = o.flare.toVar()
         If(flare.greaterThan(0.001), () => {
+          const own1 = hash1(o.plant.mul(0.159))
           woken.assign(stirredColor(o.color).mul(stirred(flare, o.u, own1)).mul(mix(line.mul(0.9).add(0.05), point.mul(0.5).add(0.25), drop)).mul(o.mask.mul(1.5).add(0.12)))
         })
         out.assign(own.add(woken).mul(mult))
@@ -633,12 +641,12 @@ export function conduitGlow(o: ConduitInputs): N {
     If(m.greaterThan(0.001), () => {
       // Height plus distance from the axis: a mast is cut level, a spoke or rib across its run, and
       // an inlay circling the axis is left whole. Parallel cuts on the diagonal read as stripes.
-      const q = o.pos.y.add(length(o.pos.xz)).div(CONDUIT_SEGMENT)
+      const q = o.pos.y.add(length(o.pos.xz)).mul(INV_CONDUIT_SEGMENT)
       const seg = floor(q), f = fract(q)
       const joint = smoothstep(0.012, 0.03, f).mul(fall(0.97, 0.988, f))
       const tick = floor(time.mul(0.45).add(hash1(seg).mul(5)))
       const level = floor(hash1(seg.add(tick.mul(13.7)).add(o.site.mul(31))).mul(3)).mul(0.5)
-      const lap = seg.sub(floor(seg.div(48)).mul(48))
+      const lap = seg.sub(floor(seg.mul(INV_CONDUIT_LAP)).mul(48))
       const mark = fall(0.5, 1.5, abs(lap.sub(floor(fract(time.mul(0.09).add(o.site)).mul(48)))))
       const hum = unit(sin(time.mul(0.33).add(o.site.mul(TAU)))).mul(0.12).add(0.88)
       const light = joint.mul(still(level, 0.5).mul(0.3).add(0.45).add(still(mark, 0).mul(0.7))).mul(hum)
