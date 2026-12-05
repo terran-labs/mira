@@ -301,7 +301,7 @@ export class SpraySim {
   private drops = 0
   /** Bumped whenever anything visible changes, so the renderer packs at most once per change. */
   version = 0
-  constructor(cap: SprayCapacity, private water: SprayWater | null = null) {
+  constructor(cap: SprayCapacity, private water: SprayWater | null = null, private liquid: 'water' | 'lava' = 'water') {
     this.cap = cap
     this.droplets = new Float32Array(cap.droplets * D)
     this.points = new Float32Array(cap.vehicles * ARMS * cap.points * W)
@@ -528,7 +528,7 @@ export class SpraySim {
       // clears (a ball: as its upper dome breaks ~45% of radius above the surface, capped at 1.2 m).
       // The burst follows the rising centre. A coastal dive can immerse most of a
       // large ball without ever putting its crown under. Peeling starts at the crown.
-      const crossingDepth = under! + (gradualBreach ? 0 : ball)
+      const crossingDepth = under! + (!gradualBreach && this.liquid === 'water' ? ball : 0)
       if (crossingDepth > EXIT_BAND) { s.under = true; s.deepest = Math.max(s.deepest, crossingDepth) }
       const clear = ball ? Math.min(ball * .45, 1.2) : Math.min(height! * EXIT_OUT, .5)
       out = crossingDepth < (gradualBreach ? 0 : -clear)
