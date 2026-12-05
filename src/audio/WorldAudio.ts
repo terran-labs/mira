@@ -16,24 +16,33 @@ const RING_SIN = Array.from({ length: 8 }, (_, i) => Math.sin((i * Math.PI) / 4)
 export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number}):number {
   let near=0
   // Sparse rings find nearby rivers and coastlines without scanning the terrain mesh.
+  // Radii increase monotonically, so stop checking outer rings once a closer hit beats them.
   if(terrain.liquidKindAt){
+    let bestD2=10000
     for(let r=0;r<RING_RADII.length;r++){
-      const radius=RING_RADII[r],n=radius?8:1
+      const radius=RING_RADII[r],r2=radius*radius
+      if(r2>=bestD2)break
+      const n=radius?8:1
       for(let i=0;i<n;i++){
         const x=p.x+RING_COS[i]*radius,z=p.z+RING_SIN[i]*radius
         if(terrain.liquidKindAt(x,z)!=='lava')continue
         const y=terrain.liquidHeightAt?.(x,z)??-Infinity
         if(Number.isFinite(y)){
-          const dy=p.y-y,d2=radius*radius+dy*dy
-          if(d2<10000)near=Math.max(near,unit(1-Math.sqrt(d2)/100))
+          const dy=p.y-y,d2=r2+dy*dy
+          if(d2<bestD2)bestD2=d2
         }
       }
     }
+    if(bestD2<10000)near=unit(1-Math.sqrt(bestD2)/100)
   }
   const vents=terrain.vents?.()
-  if(vents)for(let i=0;i<vents.length;i++){
-    const v=vents[i],dx=v.x-p.x,dy=v.y-p.y,dz=v.z-p.z,d2=dx*dx+dy*dy+dz*dz
-    if(d2<4900)near=Math.max(near,unit(1-Math.sqrt(d2)/70))
+  if(vents){
+    let bestVentD2=4900
+    for(let i=0;i<vents.length;i++){
+      const v=vents[i],dx=v.x-p.x,dy=v.y-p.y,dz=v.z-p.z,d2=dx*dx+dy*dy+dz*dz
+      if(d2<bestVentD2)bestVentD2=d2
+    }
+    if(bestVentD2<4900)near=Math.max(near,unit(1-Math.sqrt(bestVentD2)/70))
   }
   return near
 }

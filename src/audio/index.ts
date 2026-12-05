@@ -26,7 +26,7 @@ import { synthMaterialize, synthZorbPulse, type MaterializeVoice } from './Vehic
 import type { SurfaceKind } from '../world/terrain/surface'
 import { WorldAudio, lavaProximity, type AudioTerrain } from './WorldAudio'
 import type { Vehicle } from '../vehicles/Vehicle'
-import { Score, scoreReportLine, scoreSeed, type MatchMood } from './score/Score'
+import { Score, scoreConvoy, scoreReportLine, scoreSeed, scoreTerrain, type MatchMood } from './score/Score'
 import { applySubmerge } from './score/ScoreSynth'
 import { WeatherWind } from './weatherWind'
 import { LandmarkVoice } from './landmarkVoice'
@@ -660,12 +660,14 @@ export class GameAudio implements System {
   /** The other vehicles and the ground ahead, for the score. Removed vehicles are never read. */
   private sense():void {
     const now=this.context!.currentTime,seconds=now-this.sensedAt;this.sensedAt=now
-    this.others.length=0
-    if(this.enabled)for(const v of this.vehicleSource())if(v!==this.local&&alive(v)&&!this.others.includes(v))this.others.push(v)
-    // Remote vehicles are already placed at their nearest image on a wrapping world.
-    senseConvoy(this.convoy,this.position,this.forward,this.up,this.others,this.readVehiclePos,this.convoyMemory,seconds)
+    if(this.enabled&&scoreConvoy.value){
+      this.others.length=0
+      for(const v of this.vehicleSource())if(v!==this.local&&alive(v)&&!this.others.includes(v))this.others.push(v)
+      // Remote vehicles are already placed at their nearest image on a wrapping world.
+      senseConvoy(this.convoy,this.position,this.forward,this.up,this.others,this.readVehiclePos,this.convoyMemory,seconds)
+    }else if(this.convoy.length)this.convoy.length=0
     const local=this.local
-    this.relief=this.enabled&&local&&alive(local)&&this.terrain?senseRelief(this.reliefHeights,local.object.position,local.body.linvel(),this.readTerrainHeight):undefined
+    this.relief=this.enabled&&scoreTerrain.value&&local&&alive(local)&&this.terrain?senseRelief(this.reliefHeights,local.object.position,local.body.linvel(),this.readTerrainHeight):undefined
   }
   /** Metres the camera lens sits below a liquid surface; 0 when above liquid, dry, or in the lobby. */
   private submersion():number {
@@ -694,7 +696,10 @@ export class GameAudio implements System {
   private lastLisUx = NaN; private lastLisUy = NaN; private lastLisUz = NaN
   private lastSubmergeDepth = NaN
   private readVehicle(v:Vehicle, out:MotionAudio, saveLocalVel = false):MotionAudio {
-    const velocity=v.body.linvel(),p=v.object.position,ground=this.terrain?.heightAt(p.x,p.z)??p.y
+    const velocity=v.body.linvel(),p=v.object.position
+    // Only hovercraft engines (ground effect roar) and an airborne local vehicle (score lift) read clearance.
+    const needsClearance=v.kind==='hovercraft'||(saveLocalVel&&v.wheelsGrounded===0)
+    const ground=needsClearance?(this.terrain?.heightAt(p.x,p.z)??p.y):p.y
     if (saveLocalVel) { const lv = (this.localVel ??= { x: 0, y: 0, z: 0 }); lv.x = velocity.x; lv.y = velocity.y; lv.z = velocity.z }
     const allWheels=v.getWheelEffects?.()
     let groundedCount=0,slip=0
@@ -707,8 +712,9 @@ export class GameAudio implements System {
     // A slide is the body moving sideways with at least two wheels down (Engine.ts, slipVoice).
     let slide=0
     if(groundedCount>=2){
-      this.right.set(1,0,0).applyQuaternion(v.object.quaternion)
-      slide=Math.abs(velocity.x*this.right.x+velocity.y*this.right.y+velocity.z*this.right.z)
+      const q=v.object.quaternion
+      const rx=1-2*(q.y*q.y+q.z*q.z),ry=2*(q.x*q.y+q.w*q.z),rz=2*(q.x*q.z-q.w*q.y)
+      slide=Math.abs(velocity.x*rx+velocity.y*ry+velocity.z*rz)
     }
     // The ground colours the tyre scrub; it is looked up only while the body slides.
     const surface=slide>SLIP_ALLOW?this.terrain?.surfaceAt?.(p.x,p.z):undefined
