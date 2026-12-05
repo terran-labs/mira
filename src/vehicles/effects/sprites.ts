@@ -67,10 +67,20 @@ export function plasmaSprite(red: boolean): Sprite {
  * matches the old image's .028, so additive exhaust is no brighter overall than it was.
  */
 export const glowSprite: Sprite = (p, seed, age, octaves) => {
-  const n = mx_fractal_noise_float(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5)
-  const r = p.length().add(n.mul(.22)).clamp(0, 1)
-  const bodyBase = float(1).sub(r), body = bodyBase.mul(bodyBase.sqrt()), core = float(1).sub(smoothstep(0, .35, r))
-  return { rgb: mix(vec3(.42, .09, .85), vec3(1, .85, 1), core.mul(.6)), alpha: body.mul(n.mul(.6).add(.9).clamp(.4, 1.3)).mul(.16) }
+  const out = Fn(() => {
+    const res = vec4(0, 0, 0, 0).toVar()
+    const r2 = p.dot(p).toVar()
+    // Outside |p| >= 1.22, r = |p| + n*0.22 >= 1.0 (since n >= -1) -> alpha == 0; skip FBM and sqrt.
+    If(r2.lessThan(1.49), () => {
+      const n = mx_fractal_noise_float(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5)
+      const r = r2.sqrt().add(n.mul(.22)).clamp(0, 1)
+      const bodyBase = float(1).sub(r), body = bodyBase.mul(bodyBase.sqrt()), core = float(1).sub(smoothstep(0, .35, r))
+      const rgb = mix(vec3(.42, .09, .85), vec3(1, .85, 1), core.mul(.6))
+      res.assign(vec4(rgb, body.mul(n.mul(.6).add(.9).clamp(.4, 1.3)).mul(.16)))
+    })
+    return res
+  })()
+  return { rgb: out.xyz, alpha: out.w }
 }
 
 /**
@@ -305,8 +315,17 @@ export function flameTongue(p: N, seed: N, flow: N, turbulence: N, octaves: numb
   // base would otherwise draw as a ruled line), a rounded tail for a loose lick.
   const foot = smoothstep(0, mix(mix(float(.13), big.mul(.3).add(.14), spread), float(.42), loose), y)
   const raw = bodyShape.sub(tear).add(root).mul(foot).mul(float(1).sub(smoothstep(.8, 1, y)))
-  const heat = raw.clamp(0, 1)
-  return { heat: heat.pow(1.45).mul(mix(float(1.12), float(.5), y)).clamp(0, 1), cover: smoothstep(.01, .2, heat) }
+  // Guard pow(1.45) and smoothstep behind raw > 0.01 (transparent outer flame margins have cover == 0).
+  const hc = Fn(() => {
+    const out = vec2(0, 0).toVar()
+    const r = raw.toVar()
+    If(r.greaterThan(0.01), () => {
+      const heat = r.min(1)
+      out.assign(vec2(heat.pow(1.45).mul(mix(float(1.12), float(.5), y)).clamp(0, 1), smoothstep(.01, .2, heat)))
+    })
+    return out
+  })()
+  return { heat: hc.x, cover: hc.y }
 }
 
 /**

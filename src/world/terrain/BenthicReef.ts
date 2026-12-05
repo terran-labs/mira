@@ -135,35 +135,33 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const nose: N = bedData.w
 
   const broad: N = mx_noise_float(q.mul(0.21))
-  // Skip sub-pixel high-frequency 3D Simplex noise octaves once their resolution weight reaches 0.
-  const rLump: N = resolved(1.7)
-  const lump: N = Fn(() => {
-    const out = float(0).toVar()
-    const w = rLump.toVar()
-    If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(q.mul(1.7)).mul(w)) })
+  // Skip sub-pixel high-frequency 3D Simplex noise octaves hierarchically: since resolved(f) is
+  // strictly decreasing in frequency (1.7 < 3.1 < 6.5 < 21), a pixel past the lump cutoff skips
+  // all three finer smoothsteps and branches in one check.
+  const fineNoise: N = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    const wLump = resolved(1.7).toVar()
+    If(wLump.greaterThan(0.001), () => {
+      out.x.assign(mx_noise_float(q.mul(1.7)).mul(wLump))
+      const wPit = resolved(3.1).toVar()
+      If(wPit.greaterThan(0.001), () => {
+        out.y.assign(smoothstep(0.42, 0.74, mx_noise_float(q.mul(3.1).add(31))).mul(wPit))
+        const wGrit = resolved(6.5).toVar()
+        If(wGrit.greaterThan(0.001), () => {
+          out.z.assign(mx_noise_float(q.mul(6.5)).mul(wGrit))
+          const wSand = resolved(21).toVar()
+          If(wSand.greaterThan(0.001), () => {
+            out.w.assign(mx_noise_float(q.mul(21)).mul(wSand))
+          })
+        })
+      })
+    })
     return out
   })()
-  const rGrit: N = resolved(6.5)
-  const grit: N = Fn(() => {
-    const out = float(0).toVar()
-    const w = rGrit.toVar()
-    If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(q.mul(6.5)).mul(w)) })
-    return out
-  })()
-  const rSand: N = resolved(21)
-  const sand: N = Fn(() => {
-    const out = float(0).toVar()
-    const w = rSand.toVar()
-    If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(q.mul(21)).mul(w)) })
-    return out
-  })()
-  const rPit: N = resolved(3.1)
-  const pit: N = Fn(() => {
-    const out = float(0).toVar()
-    const w = rPit.toVar()
-    If(w.greaterThan(0.001), () => { out.assign(smoothstep(0.42, 0.74, mx_noise_float(q.mul(3.1).add(31))).mul(w)) })
-    return out
-  })()
+  const lump: N = fineNoise.x
+  const pit: N = fineNoise.y
+  const grit: N = fineNoise.z
+  const sand: N = fineNoise.w
   const parting: N = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).mul(open).mul(smoothstep(-0.45, 0.1, lump)).mul(bedSeen)
   const up: N = normalWorldGeometry.y
   // Laminae run on through the partings without a step, so the relief has no edge to catch.
