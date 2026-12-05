@@ -12,7 +12,7 @@ import {
 import { padMoteRadius, padMoteSpeed } from '../../vehicles/effects/materializeParams'
 import type { System } from '../../core/Game'
 import { nearestImage } from '../../../shared/wrap'
-import { applyCurve, overHorizon } from '../curve'
+import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import { seaLevel } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { HeightSampler } from './sampler'
@@ -196,6 +196,7 @@ export class MaterializationPad implements System {
     fxMesh.visible = false
 
     scene.add(this.group)
+    markStaticCurveTree(this.group)
     this.rebuild()
   }
 
