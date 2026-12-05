@@ -25,7 +25,7 @@ import { forestOccupancy } from './forest'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
-  attribute, cameraPosition, cameraViewMatrix, cos, float, fract, mix, normalize, sin, smoothstep, step, texture, time, uniform,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, mix, normalize, sin, smoothstep, step, texture, time, uniform,
   varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -850,13 +850,25 @@ export class GroundCover implements System {
     look?.setCoverShade((at: GroundNode, col: GroundNode) => {
       // Five taps spread over about three cells: the shade follows the density of the
       // growth, not each tuft, so it reads as a damp, shaded meadow floor, not as spots.
-      const uv = vec2(at.x, at.z).div(SHADE_N * SHADE_SPACING)
-      const o = 1.6 / SHADE_N
-      const d = texture(t, uv).r.add(texture(t, uv.add(vec2(o, o))).r).add(texture(t, uv.add(vec2(-o, o))).r)
-        .add(texture(t, uv.add(vec2(o, -o))).r).add(texture(t, uv.add(vec2(-o, -o))).r).mul(0.2)
-      const shadeReach = reachScale.mul(SHADE_REACH)
-      const near = smoothstep(shadeReach.mul(0.95), shadeReach.mul(0.5), vec2(at.x, at.z).sub(vec2(cameraPosition.x, cameraPosition.z)).length())
-      return mix(col, col.mul(shadeTint), smoothstep(0.1, 0.8, d).mul(near).mul(shadeStrength).mul(0.75))
+      // Guard all 5 texture fetches behind distance so terrain beyond the cover reach skips them.
+      return Fn(() => {
+        const out = vec3(col).toVar()
+        const shadeReach = reachScale.mul(SHADE_REACH)
+        const dist = vec2(at.x, at.z).sub(vec2(cameraPosition.x, cameraPosition.z)).length()
+        const near = smoothstep(shadeReach.mul(0.95), shadeReach.mul(0.5), dist)
+        If(near.greaterThan(0.001).and(shadeStrength.greaterThan(0.001)), () => {
+          const uv = vec2(at.x, at.z).div(SHADE_N * SHADE_SPACING)
+          const o = 1.6 / SHADE_N
+          const mip = smoothstep(20, 65, dist).mul(1.5)
+          const d = texture(t, uv).level(mip).r
+            .add(texture(t, uv.add(vec2(o, o))).level(mip).r)
+            .add(texture(t, uv.add(vec2(-o, o))).level(mip).r)
+            .add(texture(t, uv.add(vec2(o, -o))).level(mip).r)
+            .add(texture(t, uv.add(vec2(-o, -o))).level(mip).r).mul(0.2)
+          out.assign(mix(out, out.mul(shadeTint), smoothstep(0.1, 0.8, d).mul(near).mul(shadeStrength).mul(0.75)))
+        })
+        return out
+      })()
     })
     this.budget = { ...this.budget, density: -1 }
     this.applyBudget()

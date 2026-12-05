@@ -430,7 +430,15 @@ export function createTerrainMaterial(): TerrainMaterial {
       const warm = m2.mul(0.07).mul(uMacro)
       col = col.mul(m1.mul(0.1).mul(uMacro).add(1)).mul(vec3(float(1).add(warm), 1, float(1).sub(warm)))
       const where = smoothstep(0.0, 0.45, slow.w)
-      const streak = smoothstep(0.2, 0.65, mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9))).mul(cliff)
+      const streak = Fn(() => {
+        const s = float(0).toVar()
+        const c = cliff.toVar()
+        const w = where.toVar()
+        If(c.greaterThan(0.01).and(w.greaterThan(0.01)).and(accentMode.x.greaterThan(0.01)).and(accentMode.y.lessThan(0.99)), () => {
+          s.assign(smoothstep(0.2, 0.65, mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9))).mul(c))
+        })
+        return s
+      })()
       const up = at.y.sub(sea)
       const margin = smoothstep(1.5, 4, up).mul(smoothstep(16, 7, up)).mul(float(1).sub(cliff)).mul(smoothstep(-0.3, 0.3, mid))
       col = mix(col, accent, mix(streak, margin, accentMode.y).mul(where).mul(accentMode.x).mul(uAccent).mul(0.6))
@@ -551,7 +559,7 @@ export function createTerrainMaterial(): TerrainMaterial {
     col = Fn(() => {
       const c = vec3(before).toVar()
       const open = meadow.toVar()
-      If(alpine.greaterThan(0.5), () => {
+      If(alpine.greaterThan(0.5).and(camDist.lessThan(160)).and(open.greaterThan(0.01)), () => {
         const patch = smoothstep(0.25, 0.6, mx_noise_float(p.mul(0.021).add(40)))
         const petal = smoothstep(0.35, 0.75, mx_noise_float(p.mul(1.9)))
         const bloom = mix(color(0xe8c93a), color(0xb06ad0), smoothstep(-0.2, 0.2, mx_noise_float(p.mul(0.008).add(90))))
@@ -601,10 +609,22 @@ export function createTerrainMaterial(): TerrainMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })
   material.colorNode = buildColour()
 
-  const scorchCracks = smoothstep(0.62, 0.85, mx_noise_float(vec3(p.x.mul(0.55), p.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5))
-  const shoreGlow = smoothstep(3, -1.5, aboveSea).pow(2).mul(0.55)
-    .add(smoothstep(1.2, -0.2, aboveSea).mul(scorchCracks).mul(1.4))
-    .mul(sin(time.mul(0.9).add(p.x.mul(0.13)).add(p.z.mul(0.11))).mul(0.12).add(0.95))
+  const shoreGlow = Fn(() => {
+    const out = float(0).toVar()
+    const h = aboveSea.toVar()
+    If(glow.greaterThan(0.001).and(h.lessThan(3.0)), () => {
+      const cracks = float(0).toVar()
+      If(h.lessThan(1.2), () => {
+        cracks.assign(smoothstep(0.62, 0.85, mx_noise_float(vec3(p.x.mul(0.55), p.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5)))
+      })
+      out.assign(
+        smoothstep(3, -1.5, h).pow(2).mul(0.55)
+          .add(smoothstep(1.2, -0.2, h).mul(cracks).mul(1.4))
+          .mul(sin(time.mul(0.9).add(p.x.mul(0.13)).add(p.z.mul(0.11))).mul(0.12).add(0.95)),
+      )
+    })
+    return out
+  })()
 
   const toLake = vec2(lake.x.sub(p.x), lake.y.sub(p.z))
   const lakeDist = toLake.length()
@@ -671,7 +691,10 @@ export function createTerrainMaterial(): TerrainMaterial {
         const close = mx_noise_float(p.mul(3.1)).mul(0.05).mul(resolved(3.1))
           .add(mx_noise_float(p.mul(8.7)).mul(0.02).mul(resolved(8.7)))
           .add(mx_noise_float(p.mul(23)).mul(0.008).mul(resolved(23)))
-        const ripple = sin(p.x.mul(9.2).add(p.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(p.mul(0.35)).mul(5))).mul(0.007).mul(sandy)
+        const ripple = float(0).toVar()
+        If(sandy.greaterThan(0.001), () => {
+          ripple.assign(sin(p.x.mul(9.2).add(p.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(p.mul(0.35)).mul(5))).mul(0.007).mul(sandy))
+        })
         // Subtle road track grooves, expansion seams, and cleat impressions in surface normal.
         const roadMicro = ribRelief.sub(0.5).mul(0.032).mul(rutRelief).mul(mix(compositeWeight, cleatWeight, trackWeight)).mul(resolved(2.0))
           .sub(rutRelief.mul(trackWeight).mul(0.09).mul(resolved(0.9)))
