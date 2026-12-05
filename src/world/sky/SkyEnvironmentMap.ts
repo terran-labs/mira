@@ -29,9 +29,13 @@ export class SkyEnvironmentMap {
   update(dt:number,quality:number){
     this.elapsed+=dt
     const sun = this.sky.sunDirection.value
-    // Reuse the captured texture as the sun moves through a small arc.
-    if(this.target&&this.elapsed < 2 / Math.max(1, quality))return
-    if(this.target&&!this.dirty&&this.capturedSun.dot(sun) > Math.cos(Math.PI / 90))return
+    const dot = this.capturedSun.dot(sun)
+    // Large jumps (time-of-day edits or planet switches) refresh within ~1 s; gradual day-cycle
+    // motion waits for 6 deg / 4 s to avoid firing 90-pass PMREM spikes every few seconds.
+    const bigJump = dot < Math.cos(Math.PI / 18)
+    const minInterval = bigJump ? 2 / Math.max(1, quality) : 4
+    if(this.target&&!this.dirty&&this.elapsed < minInterval)return
+    if(this.target&&!this.dirty&&dot > Math.cos(Math.PI / 30))return
     const start=performance.now()
     // A camera volume does not appear in the sky-only capture. Keep the existing layer
     // in reflections without changing coverage, drift, or the capture schedule.

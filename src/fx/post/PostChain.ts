@@ -50,7 +50,7 @@ import {
   Fn, If, Loop, abs, screenSize, select, sin, clamp, dot, exp, float, interleavedGradientNoise, length, max, min, mix, pass,
   builtinAOContext, builtinGIContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step,  uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
-import { bloom } from 'three/addons/tsl/display/BloomNode.js'
+import { fastBloom } from './FastBloomNode'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { sss } from 'three/addons/tsl/display/SSSNode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
@@ -1251,12 +1251,12 @@ export class PostChain {
       // the whole frame; the sun's own light is the shafts' and the flare's job.
       const solid = float(1).sub(step(0.99995, depth.r))
       const exposed = min(color.rgb.mul(u.exposure), vec3(hot)).mul(solid)
-      const glow: N = bloom(vec4(exposed, 1), u.bloom, u.bloomRadius, u.bloomThreshold)
-      // Quarter-res bloom on lite/upscaled tiers (75% less bloom fill across 12 mip passes)
-      // and 0.35x on native Ultra/Cinematic (51% less fill) preserves wide soft halos cleanly.
+      const glow: N = fastBloom(vec4(exposed, 1), u.bloom, u.bloomRadius, u.bloomThreshold)
+      // Quarter-res Dual-Kawase bloom on lite/upscaled tiers and 0.35x on native Ultra/Cinematic
+      // cuts 5 full render passes per frame (12 -> 7) while keeping lava and light halos smooth.
       glow.setResolutionScale(tier === 'full' && (!isTaau || taauScale >= 0.999) ? 0.35 : 0.25)
       disposables.push(glow)
-      hdr = hdr.add(glow.rgb.div(u.exposure))
+      hdr = hdr.add(glow.getTextureNode().rgb.div(u.exposure))
     }
 
     if (shaftsOn) {
