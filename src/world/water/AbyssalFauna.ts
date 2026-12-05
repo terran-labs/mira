@@ -28,7 +28,7 @@
  */
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cos, float, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cos, float, inverseSqrt, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any
@@ -431,7 +431,13 @@ export class AbyssalField {
         if (!(fade > 0)) { it.flare = 0; continue }
         // Forward is the model's -z: heading turns it to the direction of travel.
         const vx = tx * ct - tz * st, vz = tx * st + tz * ct, heading = Math.atan2(-vx, -vz)
-        const rx = Math.cos(heading), rz = -Math.sin(heading)
+        const vLenSq = vx * vx + vz * vz
+        let rx = 1, rz = 0
+        if (vLenSq > 1e-12) {
+          const invV = 1 / Math.sqrt(vLenSq)
+          rx = -vz * invV
+          rz = vx * invV
+        }
         const at = this.react(it, x, y, z, it.scale, stimuli, kFlareUp, kFlareDown, kDriftUp, kDriftDown)
         // Lean into the circuit's turn, and away from whatever it is drifting round.
         const inward = (it.cx + sx - x) * rx + (it.cz + sz - z) * rz, aside = it.ox * rx + it.oz * rz
@@ -485,12 +491,12 @@ export class AbyssalField {
       let beam = 0
       if (s.beam > 0 && d > 1e-3 && d < BEAM_REACH) {
         const c = (dx * s.fx + dy * s.fy + dz * s.fz) / d
-        const cone = Math.max(0, Math.min(1, (c - BEAM_OUTER) / (BEAM_INNER - BEAM_OUTER)))
-        beam = s.beam * cone * cone * (3 - 2 * cone) * (1 - d / BEAM_REACH)
+        const cone = Math.max(0, Math.min(1, (c - BEAM_OUTER) * (1 / (BEAM_INNER - BEAM_OUTER))))
+        beam = s.beam * cone * cone * (3 - 2 * cone) * (1 - d * (1 / BEAM_REACH))
       }
-      const close = Math.max(0, Math.min(1, 1 - (d - s.radius - radius) / PRESENCE_REACH))
+      const close = Math.max(0, Math.min(1, 1 - (d - s.radius - radius) * (1 / PRESENCE_REACH)))
       const touch = (s.presence ?? 1) * close * (PRESENCE_GLOW + (1 - PRESENCE_GLOW) * close * close)
-      const flash = s.flash ? s.flash * Math.max(0, 1 - d / FLASH_REACH) : 0
+      const flash = s.flash ? s.flash * Math.max(0, 1 - d * (1 / FLASH_REACH)) : 0
       const fVal = Math.min(1, Math.max(wake, beam, touch, flash))
       if (fVal > flare) flare = fVal
       const hx = x - sFx[i], hy = cy - sFy[i], hz = z - sFz[i]
@@ -613,13 +619,20 @@ export function mantaShape(): Shape {
 
 type Batch = T.Mesh<T.InstancedBufferGeometry, T.MeshBasicNodeMaterial>
 
-function batch(shape: Shape, capacity: number, material: T.MeshBasicNodeMaterial, name: string): Batch {
+function batch(
+  shape: Shape,
+  buffers: readonly [Float32Array, Float32Array, Float32Array],
+  material: T.MeshBasicNodeMaterial,
+  name: string,
+): Batch {
   const g = new T.InstancedBufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(shape.position, 3))
   g.setAttribute('normal', new T.Float32BufferAttribute(shape.normal, 3))
   g.setAttribute('faunaPart', new T.Float32BufferAttribute(shape.part, 4))
   g.setIndex(shape.index)
-  for (const id of ['faunaAt', 'faunaPose', 'faunaTint']) g.setAttribute(id, new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.StreamDrawUsage))
+  g.setAttribute('faunaAt', new T.InstancedBufferAttribute(buffers[0], 4).setUsage(T.StreamDrawUsage))
+  g.setAttribute('faunaPose', new T.InstancedBufferAttribute(buffers[1], 4).setUsage(T.StreamDrawUsage))
+  g.setAttribute('faunaTint', new T.InstancedBufferAttribute(buffers[2], 4).setUsage(T.StreamDrawUsage))
   g.instanceCount = 0
   const mesh = new T.Mesh(g, material)
   mesh.name = name
@@ -698,7 +711,7 @@ export class AbyssalFauna {
           out.assign(vec3(bellXZ.x, bellY, bellXZ.y))
         }).Else(() => {
           // Ribbons follow the rim in, then trail a wave down their length that lags the beat.
-          const radial = positionLocal.xz.div(positionLocal.xz.length().max(1e-4))
+          const radial = positionLocal.xz.mul(inverseSqrt(positionLocal.xz.dot(positionLocal.xz).max(1e-8)))
           const wave = sin(along.mul(5.5).sub(time.mul(1.7)).add(part.y.mul(17)).add(phase))
           const curl = cos(along.mul(4.1).sub(time.mul(1.3)).add(part.y.mul(11)).add(phase))
           const ribbonXZ = positionLocal.xz.sub(radial.mul(part.w).mul(squeeze.mul(0.3)))
@@ -785,7 +798,7 @@ export class AbyssalFauna {
       m.colorNode = vJellyBase.add(shine.min(1.1)).mul(vJellyCS.x)
       m.opacityNode = film.mul(0.7).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(vJellyCS.y)
       applyCurve(m)
-      this.jellies = batch(jellyShape(), JELLY_CAPACITY, m, 'abyssal-jellies')
+      this.jellies = batch(jellyShape(), [this.field.jellyAt, this.field.jellyPose, this.field.jellyTint], m, 'abyssal-jellies')
     }
 
     // Mantas. A wave runs out each wing from the spine, later and larger toward the tip, each
@@ -842,7 +855,7 @@ export class AbyssalFauna {
       m.colorNode = skin.mul(wet).add(shine.min(1.1)).mul(vMantaCS.x)
       m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(tint.w).mul(vMantaCS.y)
       applyCurve(m)
-      this.mantas = batch(mantaShape(), MANTA_CAPACITY, m, 'abyssal-mantas')
+      this.mantas = batch(mantaShape(), [this.field.mantaAt, this.field.mantaPose, this.field.mantaTint], m, 'abyssal-mantas')
     }
     // Preserve the relative order of the two submerged batches on either side of the lens.
     this.mantas.renderOrder = 2
@@ -909,14 +922,14 @@ export class AbyssalFauna {
     lens.x = eye.x; lens.y = eye.y; lens.z = eye.z
     all.push(lens)
     this.field.step(dt, eye, all, Math.min(1, share), this.terrain.wrapSize ?? this.terrain.size ?? 2048)
-    this.upload(this.jellies, this.jellyAttrs, this.field.jellyCount, this.field.jellyAt, this.field.jellyPose, this.field.jellyTint, this.jelliesWarmed)
-    this.upload(this.mantas, this.mantaAttrs, this.field.mantaCount, this.field.mantaAt, this.field.mantaPose, this.field.mantaTint, this.mantasWarmed)
+    this.upload(this.jellies, this.jellyAttrs, this.field.jellyCount, this.jelliesWarmed)
+    this.upload(this.mantas, this.mantaAttrs, this.field.mantaCount, this.mantasWarmed)
   }
 
   private upload(
     mesh: Batch,
     attrs: readonly [T.InstancedBufferAttribute, T.InstancedBufferAttribute, T.InstancedBufferAttribute],
-    count: number, at: Float32Array, pose: Float32Array, tint: Float32Array, warmed: boolean,
+    count: number, warmed: boolean,
   ): void {
     const g = mesh.geometry
     if (count === 0 && g.instanceCount === 0) {
@@ -930,13 +943,12 @@ export class AbyssalFauna {
     }
     mesh.visible = true
     const n = count * 4
-    this.uploadAttr(attrs[0], at, n)
-    this.uploadAttr(attrs[1], pose, n)
-    this.uploadAttr(attrs[2], tint, n)
+    this.uploadAttr(attrs[0], n)
+    this.uploadAttr(attrs[1], n)
+    this.uploadAttr(attrs[2], n)
   }
 
-  private uploadAttr(a: T.InstancedBufferAttribute, source: Float32Array, n: number): void {
-    ;(a.array as Float32Array).set(source.subarray(0, n))
+  private uploadAttr(a: T.InstancedBufferAttribute, n: number): void {
     a.clearUpdateRanges(); a.addUpdateRange(0, n); a.needsUpdate = true
   }
 

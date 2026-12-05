@@ -334,6 +334,8 @@ export class Underwater {
     this.settings.deep = srgbToLinear(palette.seaDeep)
   }
 
+  private seaKindParam = params.get('world.seaKind')
+  private seaFrozenParam = params.get('world.seaFrozen')
   /**
    * `wash` (0..1) is the lens rule's waterline moment: it briefly thickens the water fog
    * round the crossing so the surface reads as a soft pass, not a cut.
@@ -392,7 +394,9 @@ export class Underwater {
     }
     // Caustics under the camera's water, or on the bed of a water sea seen from above it.
     // A frozen sea is ice, not water: no caustics on what lies under it.
-    const seaIsWater = Number(params.get('world.seaKind')?.value ?? 0) === 1 && params.get('world.seaFrozen')?.value !== true
+    if (!this.seaKindParam) this.seaKindParam = params.get('world.seaKind')
+    if (!this.seaFrozenParam) this.seaFrozenParam = params.get('world.seaFrozen')
+    const seaIsWater = Number(this.seaKindParam?.value ?? 0) === 1 && this.seaFrozenParam?.value !== true
     // At a lake's surface its own level: the fog node measures the water a sight line crosses from it.
     this.causticLevel.value = (wet || split) && kind === 'water' ? surface : seaIsWater ? seaLevel() : -1e9
     if (wet && kind === 'water') {
@@ -406,8 +410,8 @@ export class Underwater {
     // Zero causticGain when no water surface exists so Volcanic/Desert/Ice Moon skip dFdx/dFdy on all opaque pixels.
     this.causticGain.value = this.causticLevel.value > -1e8 ? waterCaustics.value * lighting.direct : 0
     sky?.underwaterShaftState?.value.set(this.causticLevel.value, this.lava.value ? 0 : this.causticGain.value)
-    const [r, g, b] = this.settings.shallow, peak = Math.max(r, g, b, 1e-4)
-    const hr = r / peak, hg = g / peak, hb = b / peak
+    const [r, g, b] = this.settings.shallow, invPeak = 1 / Math.max(r, g, b, 1e-4)
+    const hr = r * invPeak, hg = g * invPeak, hb = b * invPeak
     this.seaHue.value.set(hr, hg, hb)
     const loss = 2.3 / Math.max(1, waterClarity.value)
     this.columnLoss.value = loss

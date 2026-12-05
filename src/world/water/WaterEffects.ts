@@ -334,11 +334,13 @@ export class WaterEffects implements System {
     // How hard the tyres work the water: the motor's effort, more with the rim running through
     // the water faster than the hull goes (the water drags a wallowing tyre to near the hull's
     // own speed, so the effort carries most of it), and with the spin itself.
-    const churn=THREE.MathUtils.clamp(throttle*(.45+Math.abs(rim-forward)/6+Math.abs(rim)/25),0,1)
+    const churn=THREE.MathUtils.clamp(throttle*(.45+Math.abs(rim-forward)*(1/6)+Math.abs(rim)*.04),0,1)
     if(!(churn>.02))return
     const dir=Math.sign(rim)||Math.sign(v.input.y)||1
     // The rim's speed for the throw: its own, but at least what a powered tyre sheds paddling.
     const throwSpeed=dir*Math.min(10,Math.max(Math.abs(rim)*.55,2.2+2*throttle))
+    const invR=1/R
+    const throwOverR=throwSpeed*invR
     for(let i=0;i<4;i++){
       const hub=this.tyreHub.set(i&1?w.x:-w.x,bottom+R,i<2?-w.z:w.z).applyQuaternion(q)
       hub.x+=p.x+ox;hub.y+=p.y;hub.z+=p.z+oz
@@ -347,7 +349,7 @@ export class WaterEffects implements System {
       // Wet from the tyre's bottom; a tyre almost wholly under throws nothing up into the air.
       const dy=surface-hub.y
       if(dy<-R||dy>R*.9){owed.drops[i]=0;continue}
-      const bite=THREE.MathUtils.clamp((dy+R)/R,0,1)
+      const bite=THREE.MathUtils.clamp((dy+R)*invR,0,1)
       owed.drops[i]+=rate*churn*bite*dt
       owed.foam[i]+=dt
       // Where the rim comes up out of the water: behind the hub for a tyre turning forward.
@@ -360,7 +362,7 @@ export class WaterEffects implements System {
         // (a, b) in the wheel's forward-up plane moves as (b, -a) times the spin.
         const t=this.tyreRandom()*.6,ca=Math.cos(t),sa=Math.sin(t)
         const pa=a*ca+dy*sa*dir,pb=dy*ca-a*sa*dir
-        const k=(throwSpeed/R)*(.55+.45*this.tyreRandom()),off=(this.tyreRandom()-.5)*.5
+        const k=throwOverR*(.55+.45*this.tyreRandom()),off=(this.tyreRandom()-.5)*.5
         const at=this.tyreAt.copy(hub).addScaledVector(f,pa).addScaledVector(u,Math.max(pb,dy)).addScaledVector(side,(i&1?1:-1)*.15+off*.3)
         const vf=k*pb,vu=Math.min(4.8,Math.abs(k*pa)*.45),spread=(this.tyreRandom()-.5)*.22*speed
         this.spray.tyreDrop(at,lin.x+f.x*vf+u.x*vu+side.x*spread,lin.y+f.y*vf+u.y*vu+side.y*spread+.2,lin.z+f.z*vf+u.z*vu+side.z*spread,.025+.03*this.tyreRandom(),this.tyreRandom()<.1)
@@ -427,8 +429,8 @@ export class WaterEffects implements System {
     for(const o of game.scene.children)if(o.userData.zorbShield&&this.near(o))across.visit(o)
     for(const [o,mode] of trackedAcrossWater()){
       if(!o.parent||!o.visible)continue
-      if(mode==='above')o.traverseVisible(this.placeAbove)
-      else if(mode==='below')o.traverseVisible(this.placeBelow)
+      if(mode==='above'){if((o as THREE.Mesh).isMesh&&o.children.length===0)across.place(o,1,0);else o.traverseVisible(this.placeAbove)}
+      else if(mode==='below'){if((o as THREE.Mesh).isMesh&&o.children.length===0)across.place(o,-1,0);else o.traverseVisible(this.placeBelow)}
       else if(mode==='origin'){if(this.near(o)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
       else if(this.near(o)){o.updateWorldMatrix(true,true);across.tree(o)}
     }
