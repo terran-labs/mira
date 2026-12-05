@@ -70,12 +70,13 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
 /** Shift `color` toward `tint`'s hue at `amount`, keeping its brightness. */
 export function hazeTinted(color: N, tint: N, amount: N): N {
   return Fn(() => {
-    const out = (color as N).toVar() as N
+    const baseCol = color as N
+    const out = vec3(baseCol).toVar() as N
     If((amount as N).greaterThan(0.001), () => {
       const w = vec3(...LUM)
-      const lum = dot(out, w) as N
+      const lum = dot(baseCol, w) as N
       const tinted = tint.mul(lum.div(max(dot(tint, w), 0.05)))
-      out.assign(mix(out, tinted, amount))
+      out.assign(mix(baseCol, tinted, amount))
     })
     return out
   })() as N

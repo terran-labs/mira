@@ -809,18 +809,28 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     foam = shoreBand.mul(shoreFoam).mul(mode === 'sea' ? 1 : 0.8)
   }
   if (mode === 'sea') {
-    // Rolling lines running in to the shore: guard noise behind shallow depth (< 2.6 m) so deep ocean skips it.
-    const shoreRoll = Fn(() => {
+    // Rolling lines running in to the shore and shoaling crest spill: guard both behind shallow
+    // depth (< 3.5 m) so ~95% of deep open ocean pixels skip noise, sin(), and 5 smoothsteps.
+    const shoreShallowFoam = Fn(() => {
       const f = float(0).toVar()
       const d = depth.toVar()
-      If(d.lessThan(2.6).and(d.greaterThan(0)), () => {
-        const warp = mx_noise_float(vec3(p.x.mul(0.045).add(seaSeedOffset.x), p.z.mul(0.045).add(seaSeedOffset.y), seaDrift.mul(0.2))).mul(0.9)
-        const lines = smoothstep(0.88, 0.99, sin(d.add(warp).mul(1.7).add(seaFoamPhase.y)).mul(0.5).add(0.5))
-        f.assign(lines.mul(float(1).sub(smoothstep(0.5, 2.6, d))).mul(smoothstep(0, shoreOffset.add(0.2), toShore)).mul(smoothstep(0.35, 0.75, breakup)).mul(float(0.35).add(seaWindStrength.mul(0.45))))
+      If(d.lessThan(3.5).and(d.greaterThan(0)), () => {
+        const spill = smoothstep(0.35, 0.75, crestN)
+          .mul(float(1).sub(smoothstep(1.2, 3.5, d)))
+          .mul(smoothstep(0.3, 0.9, d))
+          .mul(smoothstep(0.3, 0.7, breakup))
+          .mul(float(0.55).add(seaWindStrength.mul(0.35)))
+        f.assign(spill)
+        If(d.lessThan(2.6), () => {
+          const warp = mx_noise_float(vec3(p.x.mul(0.045).add(seaSeedOffset.x), p.z.mul(0.045).add(seaSeedOffset.y), seaDrift.mul(0.2))).mul(0.9)
+          const lines = smoothstep(0.88, 0.99, sin(d.add(warp).mul(1.7).add(seaFoamPhase.y)).mul(0.5).add(0.5))
+          const roll = lines.mul(float(1).sub(smoothstep(0.5, 2.6, d))).mul(smoothstep(0, shoreOffset.add(0.2), toShore)).mul(smoothstep(0.35, 0.75, breakup)).mul(float(0.35).add(seaWindStrength.mul(0.45)))
+          f.assign(max(spill, roll))
+        })
       })
       return f
     })()
-    foam = max(foam, shoreRoll)
+    foam = max(foam, shoreShallowFoam)
     // Wind-linked whitecaps: absent in calm air, cresting and tracking gust bands in gale winds.
     const whitecap = Fn(() => {
       const f = float(0).toVar()
@@ -834,8 +844,6 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       return f
     })()
     foam = max(foam, whitecap)
-    // Waves shoaling over the last few metres crest and spill white before the shore.
-    foam = max(foam, smoothstep(0.35, 0.75, crestN).mul(float(1).sub(smoothstep(1.2, 3.5, depth))).mul(smoothstep(0.3, 0.9, depth)).mul(smoothstep(0.3, 0.7, breakup)).mul(float(0.55).add(seaWindStrength.mul(0.35))))
   }
   // A river: clear moving water over its bed, white only where it breaks, fading to nothing over
   // its shallows and its skirt so it has no edge. The owner, on v26.11.1801: "make areas where
