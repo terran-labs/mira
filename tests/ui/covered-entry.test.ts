@@ -209,3 +209,51 @@ it('returns to the previous level at the hard bound, building nothing after', as
   await vi.advanceTimersByTimeAsync(1000)
   expect(late()).toBe(0)
 })
+
+it('paces confirmation draws with GPU drains and caps relief pre-warming at thermal status 3', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  vi.stubGlobal('window', { MiraNative: { thermalStatus: () => 3 } })
+  const gpuDone = vi.fn(async () => {})
+  const scene = new Scene()
+  const warmedLevels: number[] = []
+  const backend = {
+    device: { queue: { onSubmittedWorkDone: gpuDone } },
+    createRenderPipeline(_obj: unknown, promises: Promise<unknown>[] | null) {
+      promises?.push(Promise.resolve())
+    },
+    draw: vi.fn(),
+  }
+  const postChain = {
+    render: vi.fn(() => { backend.createRenderPipeline({ object: {}, scene, pipeline: {}, geometry: {} }, null) }),
+    coveredVariantKey: (preset: { level: number; shed?: boolean }) => `${preset.level}:${preset.shed ? 's' : 'f'}`,
+    warmCovered: async (warm: CoveredWarm, preset: { level: number }) => {
+      warmedLevels.push(preset.level)
+      await warm.yieldFrame('Preparing relief')
+      warm.draw()
+    },
+  }
+  const game = Object.assign(Object.create(Game.prototype), {
+    systems: [],
+    scene,
+    backend: 'webgpu',
+    postChain,
+    quality: {
+      governor: { level: 3, auto: true, levelPinned: false },
+      renderPreset: (level: number) => ({ level, value: () => 0 }),
+    },
+    renderer: {
+      render: vi.fn(),
+      _nodes: { nodeFrame: { frameId: 0 } },
+      backend,
+    },
+  })
+  const entryRun = game.precompile()
+  await vi.advanceTimersByTimeAsync(500)
+  await entryRun
+  // At thermal status 3, only the immediate next-lower level (2) is pre-warmed, never levels 1 or 0.
+  expect(warmedLevels.length).toBeGreaterThan(0)
+  expect(Math.min(...warmedLevels)).toBe(2)
+  // GPU queue drains between confirmation draws instead of stacking back-to-back submits.
+  expect(gpuDone.mock.calls.length).toBeGreaterThanOrEqual(2)
+})

@@ -36,6 +36,7 @@ import { deviceClassSync } from './device'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
+import { thermalStatus } from './thermal'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
 
 /** A normal frame through the production post chain, drawn with the entry overlay opaque. */
@@ -1123,11 +1124,22 @@ export class Game {
     const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     let sliceStart = performance.now()
     let lastShaderWork = shaderWorkCount()
+    let discover = !!batch
+    let confirmationDraws = 0
     const yieldFrame = async (label: string) => {
       check()
       progress?.(label)
       if (!batch) {
         await nextFrame()
+      } else if (!discover) {
+        // Confirmation submits real GPU draws. Pace across animation frames, and drain the
+        // queue on warm/throttled devices so stacked draws cannot trip a 2s GPU watchdog.
+        if (confirmationDraws > 0 && (thermalStatus() ?? 0) >= 2) {
+          await this.finishWorldFrame(signal, check, false)
+        }
+        await nextFrame()
+        sliceStart = performance.now()
+        lastShaderWork = shaderWorkCount()
       } else if (performance.now() - sliceStart >= entrySliceMs.value && shaderWorkCount() !== lastShaderWork) {
         // Give pending input and paint a turn without requiring a refresh for every batch.
         await new Promise<void>(resolve => setTimeout(resolve, 0))
@@ -1136,7 +1148,6 @@ export class Game {
       }
       check()
     }
-    let discover = !!batch
     const draw = (vehicleKind?: string, view: 'all' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
@@ -1171,6 +1182,7 @@ export class Game {
           if (batch) batch.run(discover, submit)
           else submit()
         })
+        if (!discover) confirmationDraws++
       } finally {
         this.postChain?.setCovered?.(false)
         if (omit) for (let i = 0; i < layerMasks.length; i++) omit[i].layers.mask = layerMasks[i]
@@ -1232,9 +1244,10 @@ export class Game {
         }
         return
       }
-      // Ultra and Cinematic change cascade counts. Preview just their existing neighbour
-      // until the renderer can retain the actual destination shadow state.
-      const lowest = entryLevel > 3 ? entryLevel - 1 : 0
+      // Ultra and Cinematic change cascade counts, and a severely throttled device (thermal
+      // status >= 3) only pre-warms its immediate lower relief level to avoid GPU watchdog resets.
+      const severeThermal = (thermalStatus() ?? 0) >= 3
+      const lowest = entryLevel > 3 || severeThermal ? Math.max(0, entryLevel - 1) : 0
       for (let lower = entryLevel - 1; lower >= lowest; lower--) {
         const level = lower as QualityLevel
         const preset = this.quality.renderPreset(level, true)

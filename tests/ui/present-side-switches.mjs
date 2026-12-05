@@ -33,7 +33,9 @@ const record = () => {
   const begin = GPUCommandEncoder.prototype.beginRenderPass
   GPUCommandEncoder.prototype.beginRenderPass = function (d) {
     touch()
-    if (frame && d?.colorAttachments?.[0]?.view?.__label?.startsWith('ShadowMap')) frame.shadowPasses++
+    const isShadowPass = d?.colorAttachments?.[0]?.view?.__label?.startsWith('ShadowMap')
+      || d?.depthStencilAttachment?.view?.__label?.startsWith('ShadowDepthTexture')
+    if (frame && isShadowPass) frame.shadowPasses++
     return begin.call(this, d)
   }
   const finish = GPUCommandEncoder.prototype.finish
