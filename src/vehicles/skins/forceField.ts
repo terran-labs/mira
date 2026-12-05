@@ -74,18 +74,18 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
 
   let lattice: N = float(0)
   if (options.cell) {
-    const cell = options.cell
+    const invCell = 1 / options.cell
     // Fade the lines out before they are finer than a pixel, so the field does not shimmer.
     // Guard triplanar hexCell evaluations behind latticeFade > 0.001 and per-axis weight > 0.001
     // so distant fields skip all 3 calls and flat surfaces (like wings) skip the 2 unused axes.
-    const footprint = length(fwidth(positionLocal)).div(cell)
+    const footprint = length(fwidth(positionLocal)).mul(invCell)
     const latticeFade = smoothstep(.7, .3, footprint)
     lattice = Fn(() => {
       const out = float(0).toVar()
       const lf = latticeFade.toVar()
       If(lf.greaterThan(0.001), () => {
         const n = abs(normalLocal), n2 = n.mul(n), w4 = n2.mul(n2), w = w4.div(w4.x.add(w4.y).add(w4.z))
-        const p = positionLocal.div(cell)
+        const p = positionLocal.mul(invCell)
         const edge = float(0).toVar()
         If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
         If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
@@ -128,10 +128,10 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
         const impact: N = impactNodes.element(i), age: N = clock.sub(impact.w)
         If(strength.greaterThan(0.001).and(age.greaterThanEqual(0)).and(age.lessThan(3.0)), () => {
           const reach: N = length(positionLocal.sub(impact.xyz))
-          const dr: N = reach.sub(age.mul(RING_SPEED)).div(RING_WIDTH)
-          const df: N = reach.div(FLASH_REACH)
-          const ring = exp(dr.mul(dr).negate()).mul(exp(age.div(RING_FADE).negate()))
-          const flash = exp(df.mul(df).negate()).mul(exp(age.div(FLASH_FADE).negate())).mul(1.8)
+          const dr: N = reach.sub(age.mul(RING_SPEED)).mul(1 / RING_WIDTH)
+          const df: N = reach.mul(1 / FLASH_REACH)
+          const ring = exp(dr.mul(dr).negate()).mul(exp(age.mul(-1 / RING_FADE)))
+          const flash = exp(df.mul(df).negate()).mul(exp(age.mul(-1 / FLASH_FADE))).mul(1.8)
           sum.addAssign(ring.add(flash).mul(strength))
         })
       }

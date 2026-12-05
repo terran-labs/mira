@@ -290,6 +290,7 @@ export abstract class Vehicle implements System {
       this.releaseHoverHold?.()
       return
     }
+    let entryVelocity: { x: number; y: number; z: number } | null = null
     if (this.isLocal) {
       const controls = this.game.input
       const st = controls.state
@@ -302,17 +303,25 @@ export abstract class Vehicle implements System {
       }
       else this.throttleGesture.apply(controls, this.input, this.kind === 'jet', dt)
       this.zorbView = this.game.camera?.quaternion ?? null
-      this.localSafety()
-      if (this.game.input.takeFlip?.()) this.flipUpright()
-      this.flipReadyFor = this.flipPossible() ? this.flipReadyFor + dt : 0
+      const safety = this.localSafety()
+      const flipped = this.game.input.takeFlip?.() ? this.flipUpright() : false
+      if (flipped || !safety) {
+        this.flipReadyFor = this.flipPossible() ? this.flipReadyFor + dt : 0
+      } else {
+        entryVelocity = safety.v
+        const canFlipNow = !this.zorbed
+          && safety.upY < Vehicle.FLIP_TILT
+          && safety.speedSq < Vehicle.FLIP_MAX_SPEED * Vehicle.FLIP_MAX_SPEED
+        this.flipReadyFor = canFlipNow ? this.flipReadyFor + dt : 0
+      }
     }
     this.body.resetForces(true)
     this.body.resetTorques(true)
     // Before the controller, so its guards see this step's ball. Messaging.js 67: no zorbing
     // while zorbSpeed is 0.
     this.zorb.sync(this.input.zorb && zorbSpeed.value > 0, dt, this.terrain)
-    const entryVelocity=this.body.linvel()
-    this.liquidState.entrySpeed=Math.hypot(entryVelocity.x,entryVelocity.z)
+    if (!entryVelocity || this.zorbed) entryVelocity = this.body.linvel()
+    this.liquidState.entrySpeed = Math.hypot(entryVelocity.x, entryVelocity.z)
     // The buggy's liquid hull softens what the controller did this step, measured from here.
     {const w=this.body.angvel();this.liquidState.preV.set(entryVelocity.x,entryVelocity.y,entryVelocity.z);this.liquidState.preW.set(w.x,w.y,w.z)}
     // Forward means launch thrust while the escape field owns motion. Feeding it
@@ -322,7 +331,7 @@ export abstract class Vehicle implements System {
     // Zorb mode: the controller sees its mechanisms at rest (zorb.ts hold); Space leaves the ball (Input.pressSpecial).
     this.zorb.hold(this.input, this.isLocal ? this.game.input.state : null, dt)
     try {this.applyForces(dt)} finally {this.zorb.release(this.input);this.input.y=escapeThrottle}
-    if (this.zorbView) this.zorb.drive(this.input, this.zorbView, dt)
+    if (this.zorbView && this.zorbed) this.zorb.drive(this.input, this.zorbView, dt)
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
     if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt)}
     else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen)
@@ -380,7 +389,9 @@ export abstract class Vehicle implements System {
    *    no terrain beneath, put it back on the surface 3 m up (the prefab CamOffset).
    *  - Speed clamp (Mars Explorer VehicleMe.js 77): above 500 m/s, halve the velocity.
    */
-  protected localSafety(): void {
+  private readonly safetyOut = { v: { x: 0, y: 0, z: 0 }, speedSq: 0, upY: 1 }
+
+  protected localSafety(): { v: { x: number; y: number; z: number }; speedSq: number; upY: number } | null {
     const b = this.body
     const t = b.translation()
     if (t.y < -300) {
@@ -390,11 +401,12 @@ export abstract class Vehicle implements System {
       this.teleport(s.position, s.heading)
       b.setLinvel({ x: v.x / len, y: v.y / len, z: v.z / len }, true)
       reportRescue('fell')
-      return
+      return null
     }
     const half = this.terrain.size / 2
+    let ground = NaN
     if (Math.abs(t.x) < half && Math.abs(t.z) < half) {
-      const ground = this.terrain.heightAt(t.x, t.z)
+      ground = this.terrain.heightAt(t.x, t.z)
       if (t.y < ground - 0.5) {
         this.safetyRay.origin = t
         const below = this.game.world.castRay(
@@ -404,11 +416,21 @@ export abstract class Vehicle implements System {
         if (!below) { b.setTranslation({ x: t.x, y: ground + 3, z: t.z }, true); reportRescue('underground') }
       }
     }
-    const v = b.linvel()
-    if (v.x * v.x + v.y * v.y + v.z * v.z > 500 * 500) b.setLinvel({ x: v.x * 0.5, y: v.y * 0.5, z: v.z * 0.5 }, true)
+    let v = b.linvel()
+    let speedSq = v.x * v.x + v.y * v.y + v.z * v.z
+    if (speedSq > 500 * 500) {
+      v = { x: v.x * 0.5, y: v.y * 0.5, z: v.z * 0.5 }
+      b.setLinvel(v, true)
+      speedSq *= 0.25
+    }
+    const r = b.rotation()
+    const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
     // A zorbed vehicle tumbles with its ball by design; do not set it upright.
     if (this.zorbed) this.stuckSteps = 0
-    else this.uprightRescue()
+    else if (this.uprightRescue(t, upY, speedSq, ground)) return null
+    const out = this.safetyOut
+    out.v = v; out.speedSq = speedSq; out.upY = upY
+    return out
   }
 
   /** Fixed steps spent stuck on the roof or side; see `uprightRescue`. */
@@ -423,19 +445,34 @@ export abstract class Vehicle implements System {
    * slower than 3 m/s and within 3 m of the ground for 3 s: set it upright in place, keeping
    * its heading, lifted clear of the ground.
    */
-  protected uprightRescue(): void {
+  protected uprightRescue(
+    knownT?: { x: number; y: number; z: number },
+    knownUpY?: number,
+    knownSpeedSq?: number,
+    knownGround?: number,
+  ): boolean {
     const b = this.body
-    const r = b.rotation()
-    const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
-    if (upY >= 0.3) { this.stuckSteps = 0; return }
-    const v = b.linvel()
-    if (v.x * v.x + v.y * v.y + v.z * v.z >= 9) { this.stuckSteps = 0; return }
-    const t = b.translation()
-    const ground = this.terrain.heightAt(t.x, t.z)
+    let upY: number
+    if (knownUpY !== undefined) upY = knownUpY
+    else {
+      const r = b.rotation()
+      upY = 1 - 2 * (r.x * r.x + r.z * r.z)
+    }
+    if (upY >= 0.3) { this.stuckSteps = 0; return false }
+    let speedSq: number
+    if (knownSpeedSq !== undefined) speedSq = knownSpeedSq
+    else {
+      const v = b.linvel()
+      speedSq = v.x * v.x + v.y * v.y + v.z * v.z
+    }
+    if (speedSq >= 9) { this.stuckSteps = 0; return false }
+    const t = knownT ?? b.translation()
+    const ground = knownGround !== undefined && Number.isFinite(knownGround) ? knownGround : this.terrain.heightAt(t.x, t.z)
     const stuck = t.y - ground < 3 && !this.inOrOverLiquid(t)
     this.stuckSteps = stuck ? this.stuckSteps + 1 : 0
-    if (this.stuckSteps * FIXED_DT < Vehicle.STUCK_SECONDS) return
+    if (this.stuckSteps * FIXED_DT < Vehicle.STUCK_SECONDS) return false
     this.setUpright()
+    return true
   }
 
   /** How far above a liquid's surface a vehicle still counts as in it, for `inOrOverLiquid`, in metres. */
@@ -563,13 +600,20 @@ export abstract class Vehicle implements System {
     const distSq = dx * dx + dy * dy + dz * dz
     // A teleport, respawn or whole tile shift is not motion to sweep.
     if (distSq > GUARD_MAX_STEP * GUARD_MAX_STEP) return false
-    const slices = distSq <= GUARD_SLICE * GUARD_SLICE ? 1 : Math.ceil(Math.sqrt(distSq) / GUARD_SLICE)
+    let slices = 1
     let hit = 0
-    for (let i = 1; i <= slices; i++) {
-      const k = i / slices
-      if (from.y + dy * k - terrain.heightAt(from.x + dx * k, from.z + dz * k) < -GUARD_DEPTH) { hit = i; break }
+    if (distSq <= GUARD_SLICE * GUARD_SLICE) {
+      if (to.y - terrain.heightAt(to.x, to.z) >= -GUARD_DEPTH) return false
+      hit = 1
+    } else {
+      slices = Math.ceil(Math.sqrt(distSq) / GUARD_SLICE)
+      const invSlices = 1 / slices
+      for (let i = 1; i <= slices; i++) {
+        const k = i * invSlices
+        if (from.y + dy * k - terrain.heightAt(from.x + dx * k, from.z + dz * k) < -GUARD_DEPTH) { hit = i; break }
+      }
+      if (!hit) return false
     }
-    if (!hit) return false
     // Bisect the slice for where the centre met the surface.
     let lo = (hit - 1) / slices, hi = hit / slices
     for (let i = 0; i < 6; i++) {
