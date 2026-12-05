@@ -24,6 +24,8 @@ import {
   worldSpringCaves,
   type SpringCavePlacement,
 } from './springCaveLayout'
+import { buildSpringHood } from './caves/hoodVolume'
+import { type CaveRock, caveRockGeometry } from './caves/rockMaterial'
 
 interface PlacedCollider {
   collider: RAPIER.Collider
@@ -38,6 +40,8 @@ interface CaveEntry {
   colliders: PlacedCollider[]
   colTileX: number
   colTileZ: number
+  /** Height the mesh is placed at: the cave's floor for the shell, 0 for a welded hood (world heights). */
+  baseY: number
 }
 
 interface GridNode {
@@ -364,6 +368,8 @@ export class SpringCaves implements System {
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
     private readonly look?: TerrainMaterial,
+    /** The world's cave rock, for hoods welded into their slope (`terrain.caves`). Not owned here. */
+    private readonly caveRock?: CaveRock,
   ) {
     this.group.name = 'spring-caves'
     this.group.visible = this.enabled
@@ -433,6 +439,16 @@ export class SpringCaves implements System {
     this.enabled = Boolean(worldSpringCaves.value)
     this.group.visible = this.enabled
 
+    // Issue 288: with terrain.caves on, each hood is grown out of its slope from one rock field
+    // (caves/hoodVolume.ts) and collides as the triangles that are drawn.
+    this.joinGap = 0
+    if (d.settings.caves && this.caveRock) {
+      for (const c of caves) this.addWelded(c)
+      markStaticCurveTree(this.group)
+      this.place()
+      return
+    }
+
     for (const c of caves) {
       const geometry = buildCaveHoodGeometry(c, this.sampler, lookIdx, snowHeight)
       const mesh = new THREE.Mesh(geometry, this.material)
@@ -489,10 +505,33 @@ export class SpringCaves implements System {
         colliders,
         colTileX: c.x,
         colTileZ: c.z,
+        baseY: c.y,
       })
     }
     markStaticCurveTree(this.group)
     this.place()
+  }
+
+  /** The most a welded hood's edge stands above the ground it joins, metres (negative: under it); 0 when none is welded. */
+  joinGap = 0
+
+  private addWelded(c: SpringCavePlacement): void {
+    const hood = buildSpringHood(this.sampler.data, this.sampler, c)
+    this.joinGap = this.entries.length ? Math.max(this.joinGap, hood.joinGap) : hood.joinGap
+    const mesh = new THREE.Mesh(caveRockGeometry('spring-cave-welded', hood), this.caveRock!.material)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    mesh.name = 'spring-cave'
+    mesh.position.set(c.x, 0, c.z)
+    this.group.add(mesh)
+    // Vertices are world heights, so the collider and the mesh sit at height 0 (oy cancels c.y).
+    const desc = RAPIER.ColliderDesc.trimesh(hood.positions, hood.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+      .setFriction(0.8)
+      .setTranslation(c.x, 0, c.z)
+    const collider = this.world.createCollider(desc)
+    collider.setEnabled(this.enabled)
+    this.entries.push({ placement: c, mesh, colliders: [{ collider, ox: 0, oy: -c.y, oz: 0 }], colTileX: c.x, colTileZ: c.z, baseY: 0 })
   }
 
   private syncEnabled(): boolean {
@@ -534,12 +573,13 @@ export class SpringCaves implements System {
       const c = entry.placement
       const wx = nearestImage(c.x, cam.x, size)
       const wz = nearestImage(c.z, cam.z, size)
-      entry.mesh.position.set(wx, c.y, wz)
+      entry.mesh.position.set(wx, entry.baseY, wz)
       const dist = Math.hypot(wx - cam.x, wz - cam.z)
       entry.mesh.visible = this.enabled
         && dist <= this.drawDistance + c.clearRadius
         && !overHorizon(wx, wz, c.clearRadius + 6, c.y + c.archHeight + c.roofThick + 12)
-      entry.mesh.castShadow = dist <= 1040 + c.clearRadius
+      // A welded hood always casts: switching it on at a distance built its shadow pipeline in play.
+      entry.mesh.castShadow = entry.baseY === 0 || dist <= 1040 + c.clearRadius
     }
   }
 
@@ -554,6 +594,7 @@ export class SpringCaves implements System {
   update(dt: number): void {
     this.clock.value += dt
     this.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))
+    if (this.caveRock) { this.caveRock.clock.value = this.clock.value; this.caveRock.lavaGlow.value = this.lavaGlow.value }
     this.syncEnabled()
     this.place()
   }

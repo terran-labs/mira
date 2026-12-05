@@ -1,3 +1,4 @@
+import { nearCavern } from './caves/cavernLayout'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { applyContact, vehicleContact, newLean, recover, type Lean } from './sceneryContact'
 import { forestOccupancy } from './forest'
@@ -142,6 +143,7 @@ export function buildGrottoLayout(
       !!list?.some(o => Math.hypot(wrap(x - o.x), wrap(z - o.z)) < by)
     if (near(data.architectures, GROTTO_CLEAR.architectures) || near(data.arches, GROTTO_CLEAR.arches) || near(data.caves, GROTTO_CLEAR.caves)
       || near(data.layout.spawns, GROTTO_CLEAR.spawns) || near(data.layout.routeAnchors, GROTTO_CLEAR.routeAnchors)) continue
+    if (nearCavern(data, x, z, 30)) continue
     if (sites.some(s => Math.hypot(wrap(x - s.x), wrap(z - s.z)) < 140)) continue
     // By the sites already planted: three in a row are three formations, eight in a row eight
     // species, and the ninth, which repeats the first's species, is in another formation.

@@ -20,6 +20,7 @@
  *    so no ring shows where they stop
  *  - glow is confined to hearts and tips, faint by day and stronger at night
  */
+import { nearCavern } from './caves/cavernLayout'
 import * as THREE from 'three/webgpu'
 import { forestOccupancy } from './forest'
 import type { SceneryOccupancy } from './sceneryOccupancy'
@@ -550,6 +551,8 @@ class Layer {
       const edge = Math.max(Math.abs(along) - site.radius - 5, Math.abs(across) - site.radius * 0.65)
       if (edge < unit(h, 19) * 3) return
     }
+    // Over a cavern the grid's ground is the cavern's floor: nothing grows inside or on the pit.
+    if (nearCavern(data, wx, wz, 21)) return
     const caves = data.caves
     if (caves && caves.length) {
       for (const c of caves) {

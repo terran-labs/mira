@@ -1,0 +1,205 @@
+/**
+ * Draws a world's caverns (`data.caverns`) and gives them colliders (issue #288).
+ *
+ * Each cavern is two meshes built by cavernVolume.ts from the same rock field:
+ *
+ *  - the hill's surface over the carved pit, drawn with the terrain's own material, so it is
+ *    the ground: same colour, same grain, same response to every ground setting, and no
+ *    pipeline of its own;
+ *  - the rock of the tunnel, chamber and portal collar, in the world's cave rock material
+ *    (rockMaterial.ts): the ground's colour at the lip, the reef's stone inside.
+ *
+ * Two discrete levels of detail, switched per cavern by distance (docs/PERFORMANCE-STANDARDS.md,
+ * section 4): the field meshed at 1 m, and at 2 m with a quarter of the triangles. Both use the
+ * same two materials, so the switch builds nothing.
+ *
+ * The collider is one triangle mesh of roof, walls and collar at full detail. The floor is the
+ * terrain's heightfield (cavernLayout.ts carved it), so wheels, the camera and the nets for
+ * broken states all stand on the ground they already know.
+ */
+import * as THREE from 'three/webgpu'
+import type { System } from '../../../core/Game'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
+import { retire } from '../../../core/retire'
+import { nearestImage } from '../../../../shared/wrap'
+import { markStaticCurveTree, overHorizon } from '../../curve'
+import type { TerrainMaterial } from '../material'
+import type { HeightSampler } from '../sampler'
+import type { CavernPlacement } from './cavernShape'
+import { type CavernVolume, buildCavernVolume } from './cavernVolume'
+import { type CaveRock, caveRockGeometry } from './rockMaterial'
+
+/** Beyond this distance from a cavern the 2 m mesh is drawn. */
+const LOD_DISTANCE = 240
+
+interface CavernEntry {
+  placement: CavernPlacement
+  /** Per level of detail: the hill's surface and the rock. */
+  levels: { ground: THREE.Mesh; rock: THREE.Mesh }[]
+  collider: RAPIER.Collider
+  colX: number
+  colZ: number
+  top: number
+}
+
+export interface CavernStats {
+  count: number
+  /** Triangles at full detail and at the far level, and in the collider. */
+  near: number
+  far: number
+  collider: number
+  /** Milliseconds building the volumes, both levels. */
+  ms: number
+}
+
+function groundGeometry(v: CavernVolume): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry()
+  g.name = 'cavern-ground'
+  // The terrain chunks' own attributes, so the terrain's material draws it as it draws them.
+  g.setAttribute('position', new THREE.BufferAttribute(v.ground.positions, 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(v.ground.normals, 3))
+  g.setAttribute('volcanic', new THREE.BufferAttribute(v.ground.volcanic, 1))
+  g.setAttribute('road', new THREE.BufferAttribute(v.ground.road, 1))
+  g.setIndex(new THREE.BufferAttribute(v.ground.indices, 1))
+  g.computeBoundingBox()
+  g.computeBoundingSphere()
+  return g
+}
+
+function rockGeometry(v: CavernVolume): THREE.BufferGeometry {
+  return caveRockGeometry('cavern-rock', {
+    ...v.rock, light: v.rock.occlusion, glow: new Float32Array(v.rock.skin.length),
+  })
+}
+
+export class Caverns implements System {
+  private readonly group = new THREE.Group()
+  private readonly entries: CavernEntry[] = []
+  private drawDistance = 1600
+  /** What the last rebuild made, for diagnostics and the capture tool. */
+  stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly world: RAPIER.World,
+    private readonly sampler: HeightSampler,
+    private readonly camera: THREE.Camera | undefined,
+    private readonly look: TerrainMaterial,
+    /** The world's cave rock (rockMaterial.ts), shared with the spring caves. Not owned here. */
+    private readonly caveRock: CaveRock,
+  ) {
+    this.group.name = 'caverns'
+    scene.add(this.group)
+    this.rebuild()
+  }
+
+  setDrawDistance(metres: number): void {
+    this.drawDistance = metres
+  }
+
+  private clear(): void {
+    for (const entry of this.entries) {
+      for (const level of entry.levels) {
+        this.group.remove(level.ground, level.rock)
+        level.ground.geometry.dispose()
+        level.rock.geometry.dispose()
+        retire(level.ground, level.rock)
+      }
+      if (entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
+    }
+    this.entries.length = 0
+  }
+
+  rebuild(): void {
+    this.clear()
+    const data = this.sampler.data
+    const stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
+    for (const c of data.caverns ?? []) {
+      const levels: CavernEntry['levels'] = []
+      let collider: RAPIER.Collider | null = null
+      let top = c.y
+      for (const voxel of [1, 2]) {
+        const volume = buildCavernVolume(data, c, voxel)
+        stats.ms += volume.ms
+        const ground = new THREE.Mesh(groundGeometry(volume), this.look.material)
+        const rock = new THREE.Mesh(rockGeometry(volume), this.caveRock.material)
+        for (const mesh of [ground, rock]) {
+          mesh.castShadow = true
+          mesh.receiveShadow = true
+          mesh.position.set(c.centreX, 0, c.centreZ)
+          this.group.add(mesh)
+        }
+        ground.name = `cavern-ground-${voxel}m`
+        rock.name = `cavern-rock-${voxel}m`
+        levels.push({ ground, rock })
+        const triangles = (volume.ground.indices.length + volume.rock.indices.length) / 3
+        if (voxel === 1) {
+          stats.near += triangles
+          stats.collider += volume.collider.indices.length / 3
+          top = ground.geometry.boundingBox!.max.y
+          const desc = RAPIER.ColliderDesc.trimesh(volume.collider.vertices, volume.collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+            .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+            .setFriction(1)
+            .setTranslation(c.centreX, 0, c.centreZ)
+          collider = this.world.createCollider(desc)
+        } else stats.far += triangles
+      }
+      this.entries.push({ placement: c, levels, collider: collider!, colX: c.centreX, colZ: c.centreZ, top })
+      stats.count++
+    }
+    this.stats = stats
+    markStaticCurveTree(this.group)
+    this.place()
+  }
+
+  /** Shift each collider to the tile image nearest the player (`keepSeam()`). */
+  syncColliders(px: number, pz: number): void {
+    const size = this.sampler.data.size
+    for (const entry of this.entries) {
+      const c = entry.placement
+      const wx = nearestImage(c.centreX, px, size), wz = nearestImage(c.centreZ, pz, size)
+      if (wx === entry.colX && wz === entry.colZ) continue
+      entry.colX = wx
+      entry.colZ = wz
+      if (entry.collider.isValid()) entry.collider.setTranslation({ x: wx, y: 0, z: wz })
+    }
+  }
+
+  private place(): void {
+    if (!this.entries.length || !this.camera) return
+    const cam = this.camera.position
+    const size = this.sampler.data.size
+    for (const entry of this.entries) {
+      const c = entry.placement
+      const wx = nearestImage(c.centreX, cam.x, size), wz = nearestImage(c.centreZ, cam.z, size)
+      const dist = Math.hypot(wx - cam.x, wz - cam.z)
+      // The hill's surface over the pit is ground: it is drawn as far as the ground is.
+      const visible = !overHorizon(wx, wz, c.clearRadius + 30, entry.top + 12)
+      const near = dist <= LOD_DISTANCE + c.clearRadius
+      entry.levels.forEach((level, i) => {
+        const on = visible && (i === 0) === near
+        level.ground.position.set(wx, 0, wz)
+        level.rock.position.set(wx, 0, wz)
+        level.ground.visible = on
+        level.rock.visible = on && dist <= this.drawDistance + c.clearRadius
+      })
+    }
+  }
+
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    for (const entry of this.entries) for (const level of entry.levels) { yield level.ground; yield level.rock }
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
+  }
+
+  update(): void {
+    this.place()
+  }
+
+  dispose(): void {
+    this.clear()
+    this.scene.remove(this.group)
+  }
+}

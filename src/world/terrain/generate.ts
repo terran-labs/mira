@@ -29,6 +29,8 @@ import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
 import { type ArchitecturePlacement, architecturePass } from './architectureLayout'
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
+import type { CavernPlacement } from './caves/cavernShape'
+import { cavernPass } from './caves/cavernLayout'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, type TerrainSettings } from './settings'
 import { tileSize } from '../../../shared/protocol'
@@ -278,6 +280,8 @@ export interface TerrainData {
   monument?: MonumentPlacement | null
   /** Seed-driven mountain spring caves placed at non-overflow river sources. See springCaves.ts. */
   caves?: SpringCavePlacement[]
+  /** The prototype cavern cut into a hillside, with the ground it replaced. See caves/cavernLayout.ts. */
+  caverns?: CavernPlacement[]
   /** Seed-driven natural stone and ice arches placed across terrain and roads. See archLayout.ts. */
   arches?: ArchPlacement[]
   /** Seed-driven secondary monolith architecture and angular ramps. See architectureLayout.ts. */
@@ -886,7 +890,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, roadsPass, lavaPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, forestPass]
+  return [shapePass, roadsPass, lavaPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, cavernPass, forestPass]
 }
 
 /** Only for profiling: never feeds into heights. */
@@ -911,6 +915,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     roads: [], lava: { lake: null, rivers: [], pools: [] }, vents: [], trees: new Float32Array(0),
     monument: null,
     caves: [],
+    caverns: [],
     arches: [],
     architectures: [],
     layout, timings,

@@ -55,6 +55,18 @@ export const riverSeating = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Issue 288. The cave foundation: spring cave hoods and natural arch feet are welded into the
+ * slope they stand on (ground-snapped skirts, the ground's own normals and shading at the join),
+ * and rocky worlds get one prototype cavern cut into a hillside, with a tunnel and a chamber
+ * meshed from a rock field. It changes the ground and its colliders, so it is a world setting
+ * and the room knows it.
+ */
+export const terrainCaves = defineParam<number>({
+  id: 'terrain.caves', label: 'Caves grown out of the slope, and a prototype cavern',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const worldGrottos = defineParam<number>({
   id: 'world.grottos', label: 'Mushroom grottos (preview): 0 none, 1 mixed formations and species, 2 fairy rings, 3 table stands, 4 elder groves',
   group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 4, step: 1,

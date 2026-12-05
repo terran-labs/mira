@@ -86,15 +86,17 @@ const DISTANCE_KEY = 'mira.cameraDistance'
 const ease = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate)
 const clamp = THREE.MathUtils.clamp
 
-type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt'>>
+type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt'>>
 function liquidHeight(terrain: CameraTerrain, x: number, z: number): number {
   // Water Lab: with the underwater camera on, the camera may follow a vehicle under water.
   if (waterUnderwater.value && terrain.liquidKindAt?.(x, z) === 'water') return -Infinity
   const height = terrain.liquidHeightAt?.(x, z)
   return height != null && Number.isFinite(height) ? height : -Infinity
 }
-function surfaceHeight(terrain: CameraTerrain, x: number, z: number): number {
-  return Math.max(terrain.heightAt(x, z), liquidHeight(terrain, x, z))
+/** `y`, where the caller has one, is the lens's height: over a cavern it picks the roof or the floor. */
+function surfaceHeight(terrain: CameraTerrain, x: number, z: number, y?: number): number {
+  const ground = y !== undefined && terrain.viewHeightAt ? terrain.viewHeightAt(x, z, y) : terrain.heightAt(x, z)
+  return Math.max(ground, liquidHeight(terrain, x, z))
 }
 
 /** Sample the camera arm so hills cannot hide the car; stay above liquid too. */
@@ -111,10 +113,10 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
   for (let i = Math.max(1, Math.ceil(steps * from)); i <= steps; i++) {
     const t = i / steps, x = THREE.MathUtils.lerp(start.x, result.x, t), z = THREE.MathUtils.lerp(start.z, result.z, t)
     const y = THREE.MathUtils.lerp(start.y, result.y, t)
-    if (y < surfaceHeight(terrain, x, z) + clearance) { result.lerpVectors(start, result, Math.max(0, (i - 1) / steps)); break }
+    if (y < surfaceHeight(terrain, x, z, y) + clearance) { result.lerpVectors(start, result, Math.max(0, (i - 1) / steps)); break }
   }
   // Essential after collision shortening, teleports and interpolation.
-  result.y = Math.max(result.y, surfaceHeight(terrain, result.x, result.z) + clearance)
+  result.y = Math.max(result.y, surfaceHeight(terrain, result.x, result.z, result.y) + clearance)
   return result
 }
 

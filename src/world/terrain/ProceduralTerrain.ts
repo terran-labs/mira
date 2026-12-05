@@ -30,6 +30,11 @@ import { SunkenStructures } from './SunkenStructureSystem'
 import { sunkenGateForceAt } from './sunkenStructures'
 import { worldSpringCaves } from './springCaveLayout'
 import { SpringCaves } from './SpringCaves'
+import { Caverns } from './caves/Caverns'
+import { nearCavern } from './caves/cavernLayout'
+import { CAVERN_REACH } from './caves/cavernShape'
+import { cavernRoofAt } from './caves/cavernVolume'
+import { type CaveRock, createCaveRock } from './caves/rockMaterial'
 import { weatherTime } from '../weather/wind'
 import { waterRiverLines } from '../water/falls'
 import { seaWaves, setWaterClock } from '../water/seaWaves'
@@ -132,6 +137,10 @@ export class ProceduralTerrain implements Terrain {
   private readonly sunken: SunkenStructures
   private readonly caves: SpringCaves
   private readonly arches: NaturalArches
+  /** The prototype cavern (#288). Builds nothing unless the world has one (terrain.caves). */
+  readonly caverns: Caverns
+  /** The rock every cave of the world wears: one material for caverns and welded spring hoods. */
+  private readonly caveRock: CaveRock
   /** Mushroom grottos on land (#37). Off unless world.grottos is set: it builds nothing at 0. */
   private readonly grottos: Grottos
   private readonly cover: GroundCover
@@ -212,8 +221,10 @@ export class ProceduralTerrain implements Terrain {
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera), 'Benthic reef')
     this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world), 'Seabed life')
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera), 'Sunken structures')
-    this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look), 'Spring caves')
+    this.caveRock = createCaveRock(this.look)
+    this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
+    this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock), 'Caverns')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Grottos')
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
@@ -331,6 +342,7 @@ export class ProceduralTerrain implements Terrain {
     this.sunken.syncColliders(px, pz)
     this.caves.syncColliders(px, pz)
     this.arches.syncColliders(px, pz)
+    this.caverns.syncColliders(px, pz)
     this.grottos.syncColliders(px, pz)
     if (scenerySpringPhysics.value > 0) {
       this.grottos.interact(f.player.body, dt)
@@ -607,6 +619,7 @@ export class ProceduralTerrain implements Terrain {
       this.sunken.rebuild()
       this.caves.rebuild()
       this.arches.rebuild()
+      this.caverns.rebuild()
       this.grottos.rebuild()
     } finally {
       longFrames.end('terrain.rebuild.trees', treesStart)
@@ -642,6 +655,22 @@ export class ProceduralTerrain implements Terrain {
   /** The ground: on a frozen sea, the ice is the ground (the HUD, bots and everything that stands on it). */
   heightAt(x: number, z: number): number {
     return Math.max(this.sampler.heightAt(x, z), this.iceTop)
+  }
+
+  /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */
+  viewHeightAt(x: number, z: number, y: number): number {
+    const ground = this.heightAt(x, z)
+    const caverns = this.data.caverns
+    if (!caverns || caverns.length === 0) return ground
+    const size = this.data.size
+    const cx = wrapCoord(x, size), cz = wrapCoord(z, size)
+    if (!nearCavern(this.data, cx, cz, CAVERN_REACH)) return ground
+    for (const c of caverns) {
+      const roof = cavernRoofAt(this.data, c, cx, cz)
+      // Inside, the lens is metres under the roof's rock: only a lens at the surface takes it.
+      if (roof - ground > 1 && y > roof - 2) return roof
+    }
+    return ground
   }
 
   renderHeightAt(x: number, z: number): number {
@@ -923,6 +952,7 @@ export class ProceduralTerrain implements Terrain {
     this.caves.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.grottos.setDrawDistance(quality.drawDistance)
     this.arches.setDrawDistance(Math.min(1800, quality.drawDistance))
+    this.caverns.setDrawDistance(Math.min(1800, quality.drawDistance))
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
     this.look.setDetail(quality.detail)
     // Grass and flowers: everything on desktop, a thinner and nearer cover on phones and
@@ -959,11 +989,13 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.sunken)
     this.game.remove(this.caves)
     this.game.remove(this.arches)
+    this.game.remove(this.caverns)
     this.game.remove(this.grottos)
     this.game.remove(this.cover)
     this.listeners.clear()
     this.game.scene.remove(this.meshes.group)
     this.meshes.dispose()
+    this.caveRock.dispose()
     this.look.dispose()
     this.game.world.removeCollider(this.collider, false)
     if (this.ice) { this.game.world.removeCollider(this.ice, false); this.ice = null }
