@@ -455,11 +455,12 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
   markStaticCurveTree(group)
 
   const size = data.size
+  const invSize = 1 / size
   const wrapShift = new THREE.Vector3()
   /** Move a chunk to the image nearest (x, z). */
   const place = (ch: Chunk, x: number, z: number) => {
-    const ox = size * Math.round((x - ch.cx) / size)
-    const oz = size * Math.round((z - ch.cz) / size)
+    const ox = size * Math.round((x - ch.cx) * invSize)
+    const oz = size * Math.round((z - ch.cz) * invSize)
     if (ox === ch.ox && oz === ch.oz) return
     ch.ox = ox
     ch.oz = oz

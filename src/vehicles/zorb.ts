@@ -245,6 +245,7 @@ type ZorbLiquidTerrain = Pick<Terrain, 'liquidHeightAt' | 'liquidKindAt' | 'liqu
 export function zorbSkimAt(terrain: ZorbLiquidTerrain, kind: string, p: { x: number; y: number; z: number }, r: number, surface: number,
   v: { x: number; y: number; z: number }, g: number, mass: number, out: ZorbSkim): ZorbSkim {
   out.x = out.y = out.z = out.share = out.depth = 0
+  if (!(r > 0) || !(g > 0) || p.y - surface > r * 3) return out
   // Central differences, or one-sided at a shore.
   const d = SKIM_SLOPE_SAMPLE
   surfaceNormal(
@@ -918,9 +919,16 @@ export class ZorbBall {
     }
     this.lastVelocity.copy(velocity)
     this.hasVelocity = true
-    terrain.normalAt(centre.x, centre.z, tmpN)
-    const gap = (centre.y - terrain.heightAt(centre.x, centre.z)) * tmpN.y - Math.max(MIN_RADIUS, this.radius)
-    this.contact = THREE.MathUtils.clamp(1 - gap / 0.6, 0, 1)
+    const groundY = terrain.heightAt(centre.x, centre.z)
+    const minRad = Math.max(MIN_RADIUS, this.radius)
+    // Skip 3-4 terrain normal height samples when the ball is well airborne (even above steep cliffs).
+    if (centre.y - groundY > (minRad + 0.6) * 3) {
+      this.contact = 0
+    } else {
+      terrain.normalAt(centre.x, centre.z, tmpN)
+      const gap = (centre.y - groundY) * tmpN.y - minRad
+      this.contact = THREE.MathUtils.clamp(1 - gap / 0.6, 0, 1)
+    }
     const step = dt / zorbSailTime.value
     this.sail = this.contact > 0 ? Math.max(0, this.sail - step) : Math.min(1, this.sail + step)
     if (this.contact > 0) this.contactDir.copy(tmpN).negate()
@@ -1026,7 +1034,11 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNo
       // The mesh keeps world rotation identity (RamoSphere.js Update), so the local position is a
       // world direction from the centre: no UVs, so no pinching at the poles.
       const dir = positionLocal.normalize()
-      const patch = smoothstep(0.93, 1, dot(dir, contactDir)).mul(contact)
+      const patch = float(0).toVar()
+      // Skip ground-contact dot/smoothstep on airborne and hopping zorbs.
+      If(contact.greaterThan(0.001), () => {
+        patch.assign(smoothstep(0.93, 1, dot(dir, contactDir)).mul(contact))
+      })
       const ramp = facingRamp()
       if (cheap) {
         // Fresnel only: the ramp at the Plasma texture's mean grey, plus a plain contact glow.
@@ -1062,7 +1074,9 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNo
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
-  material.colorNode = tint.mul(strength).mul(SHIELD_GAIN).mul(hotExposureNode()).mul(w)
+  // Tint * SHIELD_GAIN * hotExposure is constant across the whole sphere: evaluate once per vertex.
+  const vZorbColor = tint.mul(SHIELD_GAIN).mul(hotExposureNode()).toVarying(half === 'far' ? 'vZorbFarCol' : 'vZorbNearCol')
+  material.colorNode = vZorbColor.mul(strength).mul(w)
   material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7).mul(w)
   material.name = (cheap ? 'zorb-shield-cheap' : 'zorb-shield') + (half === 'far' ? '-beyond-water' : '')
   return material
@@ -1190,8 +1204,9 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
+  const vMorphGain = hotExposureNode().mul(SHIELD_GAIN).toVarying(half === 'far' ? 'vZorbMorphFarGain' : 'vZorbMorphNearGain')
   // The front itself runs toward white, like the rim of a wing.
-  material.colorNode = mix(tint, vec3(1), clamp(hot.mul(0.4), 0, 0.4)).mul(strength).mul(SHIELD_GAIN).mul(hotExposureNode()).mul(weight)
+  material.colorNode = mix(tint, vec3(1), clamp(hot.mul(0.4), 0, 0.4)).mul(strength).mul(vMorphGain).mul(weight)
   material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7).mul(weight)
   material.name = 'zorb-morph' + (half === 'far' ? '-beyond-water' : '')
   return material

@@ -81,8 +81,13 @@ const swell = Array.from({ length: SEA_COMPONENTS }, (_, i) => {
 })
 
 function swellHeightNode(xz: N): N {
-  let h: N = float(0)
-  for (const u of swell) h = h.add(u.w.mul(sin(u.x.mul(xz.x).add(u.y.mul(xz.y)).add(u.z))))
+  const h: N = float(0).toVar()
+  for (const u of swell) {
+    // Uniform guard skips inactive wave fan slots (~50% on steady sea).
+    If(u.w.greaterThan(0.0001), () => {
+      h.addAssign(u.w.mul(sin(u.x.mul(xz.x).add(u.y.mul(xz.y)).add(u.z))))
+    })
+  }
   return h
 }
 
@@ -202,6 +207,7 @@ export function syncWaterHalves(cameraY?: number): void {
   const camAbove = cameraY > hi
   const camBelow = cameraY < lo
   for (const { parent, beyond, boundsRadius } of trackedHalves) {
+    if (!parent.visible) continue
     if (boundsRadius === undefined || (!camAbove && !camBelow)) {
       beyond.visible = true
       continue
