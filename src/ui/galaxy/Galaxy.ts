@@ -698,7 +698,8 @@ void main() {
       vec3 air = uAir[i].rgb;
       float toward = 0.3 + 0.7 * clamp(dot(normalize(-uWorld[i].xyz), normalize(oc + ray * (-b))) * 0.5 + 0.5, 0.0, 1.0);
       // Tint and strength add up, so where two halos overlap the colour blends, not switches.
-      float h = pow(clamp(1.0 - miss / (r * 0.14 * sqrt(uAir[i].w) + 1e-5), 0.0, 1.0), 2.5) * toward * 0.6 * min(uAir[i].w, 1.5); halo += h; haloTint += air * h;
+      float hBase = clamp(1.0 - miss / (r * 0.14 * sqrt(uAir[i].w) + 1e-5), 0.0, 1.0);
+      float h = (hBase * hBase * sqrt(hBase)) * toward * 0.6 * min(uAir[i].w, 1.5); halo += h; haloTint += air * h;
       // The nearest halo on this ray is kept apart: it also shows over a world farther off.
       if (h > 0.0 && -b < haloNear) { haloNear = -b; haloFront = air * h; }
     }
@@ -707,8 +708,9 @@ void main() {
   // The sun at the centre, as a light in the sky: core, bloom and haze by angle from it.
   vec3 sunP = toScreen(vec3(0.0));
   vec2 toSun = q * 0.5 - sunP.xy * 0.5;
-  float sunDistance = sunP.z > 0.0 ? length(toSun) : 9.0;
-  vec2 sunDirection = toSun / max(length(toSun), 0.00001);
+  float toSunLen = length(toSun);
+  float sunDistance = sunP.z > 0.0 ? toSunLen : 9.0;
+  vec2 sunDirection = toSun / max(toSunLen, 0.00001);
   // The opening (opening.ts): the sun grows from a point, flaring a little past itself.
   // As a point it matches the loading veil's point of light (index.html), in pixels.
   // Before ignition it gathers: swelling to twice its size and brightening (uReveal.w).
@@ -722,11 +724,15 @@ void main() {
   // still has the sun in front of it, but must not have the whole glow painted over it.
   vec3 sunHaze = mix(WARM, ACCENT_B, 0.35) * exp(-sunDistance * 2.8) * 0.22 * sunGrown;
   // The pop's soft round burst: a warm ring rolling out from the sun and fading, never a flash.
-  if (uBurst.y > 0.0) sunHaze += mix(WARM, vec3(1.0, 0.9, 0.75), 0.5) * uBurst.y * exp(-pow((sunDistance - uBurst.x) / (0.05 + 0.08 * uBurst.x), 2.0));
-  float shafts =
-    pow(noise(vec3(sunDirection * 2.4, uTime * 0.09)), 2.0) * 0.9 +
-    pow(noise(vec3(sunDirection * 6.5 + 3.0, uTime * 0.15)), 3.0) * 0.8 +
-    pow(noise(vec3(sunDirection * 17.0 + 9.0, uTime * 0.24)), 4.0) * 0.6;
+  if (uBurst.y > 0.0) { float bd = (sunDistance - uBurst.x) / (0.05 + 0.08 * uBurst.x); sunHaze += mix(WARM, vec3(1.0, 0.9, 0.75), 0.5) * uBurst.y * exp(-(bd * bd)); }
+  float shafts = 0.0;
+  if (uRays > 0.001) {
+    float sn1 = noise(vec3(sunDirection * 2.4, uTime * 0.09));
+    float sn2 = noise(vec3(sunDirection * 6.5 + 3.0, uTime * 0.15));
+    float sn3 = noise(vec3(sunDirection * 17.0 + 9.0, uTime * 0.24));
+    float sn3_2 = sn3 * sn3;
+    shafts = (sn1 * sn1) * 0.9 + (sn2 * sn2 * sn2) * 0.8 + (sn3_2 * sn3_2) * 0.6;
+  }
 #ifndef MARK_ONLY
   float reach = exp(-sunDistance * 1.7) * smoothstep(0.015, 0.14, sunDistance) * sunFlare;
   // The shafts burst outward from the sun as the opening's front passes.
@@ -743,7 +749,7 @@ void main() {
     vec3 w = toScreen(uWorld[i].xyz);
     if (w.z <= 0.0) continue;
     vec2 centre = w.xy * 0.5 - sunP.xy * 0.5;                // from the sun, on screen
-    float along = dot(centre, sunDirection), size = uWorld[i].w / (w.z * uTan) * 0.5, past = length(toSun) - along;
+    float along = dot(centre, sunDirection), size = uWorld[i].w / (w.z * uTan) * 0.5, past = toSunLen - along;
     // Most pixels lie where every ramp below is exactly zero: skip them, as cheaply as the old
     // hard gate did, without making an edge (the skipped value is the computed one).
     bool far = dot(centre, centre) >= size * size * 2.56;
@@ -778,7 +784,8 @@ void main() {
   vec2 view = q * 0.5, sunView = sunP.xy * 0.5;
   float ghostA = 1.0 - smoothstep(0.035, 0.05, length(view - sunView * 0.45));
   float ghostB = 1.0 - smoothstep(0.012, 0.022, length(view + sunView * 0.25));
-  float ghostC = (1.0 - smoothstep(0.07, 0.09, length(view + sunView * 0.8))) * smoothstep(0.045, 0.07, length(view + sunView * 0.8));
+  float ghostCDist = length(view + sunView * 0.8);
+  float ghostC = (1.0 - smoothstep(0.07, 0.09, ghostCDist)) * smoothstep(0.045, 0.07, ghostCDist);
   flare += vec3(0.4, 0.7, 1.0) * ghostA * 0.07 + vec3(1.0, 0.6, 0.3) * ghostB * 0.12 + vec3(0.6, 1.0, 0.8) * ghostC * 0.035;
   flare *= (1.0 - uShed.x) * step(0.0, sunP.z) * sunGrown;
 #endif
@@ -802,7 +809,8 @@ void main() {
       // A world still forming: plates of dark crust drifting on magma, never the same twice.
       float plates = fbm(g * 2.4 + vec3(0.0, uTime * 0.05, uKind[found].w)), cracks = fbm(g * 6.0 + vec3(uTime * 0.11, 0.0, 3.0));
       molten = smoothstep(0.42, 0.6, plates * 0.65 + cracks * 0.5 + 0.08 * sin(uTime * 0.7 + plates * 9.0));
-      surface = mix(vec3(0.07, 0.05, 0.06), vec3(1.0, 0.42, 0.08), molten) + vec3(1.0, 0.85, 0.5) * pow(molten, 6.0) * 0.6;
+      float m2 = molten * molten, m6 = m2 * m2 * m2;
+      surface = mix(vec3(0.07, 0.05, 0.06), vec3(1.0, 0.42, 0.08), molten) + vec3(1.0, 0.85, 0.5) * m6 * 0.6;
     } else if (uKind[found].y > 0.5) {
       // The painted map: colour, and in alpha how dry the ground is (0 sea, lake or river).
       vec4 m = mapAt(found, vec2(atan(g.x, g.z) / 6.2831853 + 0.5, 0.5 - asin(clamp(g.y, -1.0, 1.0)) / 3.1415927));
@@ -835,9 +843,12 @@ void main() {
     float tail = uNight * 0.05 * smoothstep(-0.28, 0.0, facing) * (1.0 - smoothstep(0.0, 0.12, facing));
     vec3 fill = vec3(0.72, 0.82, 1.0) * uNight * 0.075 * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * night;
     // Glints: water always, glassy or icy ground by its gloss. Lava is too rough to mirror the sun.
-    vec3 halfway = normalize(light - ray);
     float shine = wet * (uKind[found].x > 0.5 ? 0.0 : 0.55) + look.y * (1.0 - wet) * 0.8;
-    float glint = pow(max(dot(normal, halfway), 0.0), mix(40.0, 140.0, look.y)) * shine * step(0.0, facing);
+    float glint = 0.0;
+    if (facing > 0.0 && shine > 0.001) {
+      vec3 halfway = normalize(light - ray);
+      glint = pow(max(dot(normal, halfway), 0.0), mix(40.0, 140.0, look.y)) * shine;
+    }
     // A little fill, so a world seen from its night side is still a world and not a hole.
     vec3 ground = surface * (0.06 + 1.06 * day) + vec3(1.0, 0.96, 0.88) * glint * (1.0 - cloud);
     vec3 world = mix(ground, uCloud[found] * (0.04 + 1.0 * day), cloud);
@@ -845,7 +856,7 @@ void main() {
     // Night side: lava glows through its crust; a wetland's glowcaps make a faint green shimmer.
     float dark = 1.0 - smoothstep(-0.05, 0.25, facing);
     if (look.z > 0.5 && look.z < 1.5) world += surface * wet * (0.35 + 0.55 * dark) * (1.0 - cloud * 0.6);
-    if (look.z > 1.5 && uShed.y < 1.0) world += vec3(0.25, 0.9, 0.55) * pow(noise(g * 140.0), 6.0) * (1.0 - wet) * dark * 0.35 * (1.0 - cloud) * (1.0 - uShed.y);
+    if (look.z > 1.5 && uShed.y < 1.0 && dark > 0.001) { float gn = noise(g * 140.0); float gn2 = gn * gn; world += vec3(0.25, 0.9, 0.55) * (gn2 * gn2 * gn2) * (1.0 - wet) * dark * 0.35 * (1.0 - cloud) * (1.0 - uShed.y); }
     world += surface * molten * 0.9;                                              // and magma lights itself
     // A short, emissive line centered on the seeded materialization pad.
     vec4 site = uSite[found];
@@ -857,7 +868,8 @@ void main() {
       float dist = dot(stroke, stroke) / (width * width);
       world += vec3(0.65, 0.94, 1.0) * site.w * (exp(-dist) + 0.18 * exp(-0.14 * dist));
     }
-    world += airOf.rgb * pow(1.0 - clamp(dot(normal, -ray), 0.0, 1.0), 3.0) * (0.1 + 0.75 * day) * min(airOf.w, 1.3);
+    float airEdge = 1.0 - clamp(dot(normal, -ray), 0.0, 1.0);
+    world += airOf.rgb * (airEdge * airEdge * airEdge) * (0.1 + 0.75 * day) * min(airOf.w, 1.3);
     // The air of a nearer world, where its limb crosses this one: not cut off at this disc.
     if (haloNear < nearest) world += haloFront;
     // Behind a lobby sheet the worlds fade (uWorlds) to the sky that is behind them.
@@ -905,8 +917,9 @@ void main() {
         float wipeFade = smoothstep(0.0, 0.06, wipeW);
         holoZone = (1.0 - smoothstep(0.0, 0.28, abs(wipeDist))) * wipeActive;
         wipeMask = smoothstep(-0.15, 0.13, wipeDist) * mix(1.0, 0.58 + 0.42 * holoScan, holoZone) * wipeFade;
-        wipeSeam = exp(-pow(wipeDist / 0.06, 2.0)) * wipeActive * wipeFade;
-        holoSparks = smoothstep(0.64, 0.90, holoN2) * exp(-pow((wipeDist + 0.06) / 0.11, 2.0)) * wipeActive * wipeFade;
+        float wSeamT = wipeDist / 0.06, wSparkT = (wipeDist + 0.06) / 0.11;
+        wipeSeam = exp(-(wSeamT * wSeamT)) * wipeActive * wipeFade;
+        holoSparks = smoothstep(0.64, 0.90, holoN2) * exp(-(wSparkT * wSparkT)) * wipeActive * wipeFade;
       }
       float d = wordmarkDistance(markAt.xy), cover = wordmarkCoverage(d, markW) * uMarkOpacity * wipeMask * resolved * clear;
       vec3 at = uEye + ray * markAt.z;
@@ -918,7 +931,7 @@ void main() {
         float halo = exp(-d / 0.06) * (1.0 - smoothstep(0.16, 0.29, d)) * flow * uMarkOpacity * clamp(wipeMask + wipeSeam * 1.45 + holoSparks * 0.9, 0.0, 1.8) * resolved * clear;
         vec3 haloTintMark = mix(mix(vec3(1.0, 0.86, 0.66), WARM, 0.3), vec3(0.48, 0.88, 1.0), 0.15 + 0.65 * clamp(wipeSeam + holoZone * 0.4, 0.0, 1.0));
         c += haloTintMark * halo * (uMarkMode == 2 ? 0.5 : 0.38) * (uMarkSolid > 0.5 ? uMetalD.w : 1.0);
-        if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; c += vec3(1.0, 0.86, 0.66) * halo * 1.6 * (k > 0.0 ? exp(-k / 0.25) : exp(-pow(k / 0.07, 2.0))); }
+        if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; float kt = k / 0.07; c += vec3(1.0, 0.86, 0.66) * halo * 1.6 * (k > 0.0 ? exp(-k / 0.25) : exp(-(kt * kt))); }
       }
 #endif
       if (cover > 0.0) {
@@ -972,8 +985,9 @@ void main() {
           vec2 sunAt = markHit(uEye, normalize(-uEye)).xy, toSun = sunAt - markAt.xy;
           float e = 0.004;
           vec2 g = vec2(wordmarkDistance(markAt.xy + vec2(e, 0.0)) - d, wordmarkDistance(markAt.xy + vec2(0.0, e)) - d);
-          float facing = max(0.0, dot(g / max(length(g), 1e-6), toSun / max(length(toSun), 1e-6)));
-          float rim = (1.0 - smoothstep(0.0, 0.03, -d)) * pow(facing, 2.0) * exp(-length(toSun) * 0.3);
+          float toSunMarkLen = length(toSun);
+          float facing = max(0.0, dot(g / max(length(g), 1e-6), toSun / max(toSunMarkLen, 1e-6)));
+          float rim = (1.0 - smoothstep(0.0, 0.03, -d)) * (facing * facing) * exp(-toSunMarkLen * 0.3);
           mark += rimColour * rim * 1.6 + rimColour * 0.03; lineStrength = 0.3;
         }
         mark = mix(mark, vec3(1.0, 0.93, 0.84), line * lineStrength);
@@ -985,7 +999,7 @@ void main() {
         }
         // The opening: the shafts' front lights the letters as it sweeps across them.
         // Each letter kindles as the front reaches it, then settles back to its resting glow.
-        if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; mark += rimColour * 2.4 * (k > 0.0 ? exp(-k / 0.2) : exp(-pow(k / 0.05, 2.0))); }
+        if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; float kt = k / 0.05; mark += rimColour * 2.4 * (k > 0.0 ? exp(-k / 0.2) : exp(-(kt * kt))); }
         // Orbit lines nearer than the letters still cross them.
         if (traceT < markAt.z - 0.05) mark += orbitLines;
         markColour = mark; markCover = cover;
@@ -1023,7 +1037,8 @@ void main() {
   c += (sunLight + sunHaze + sunShafts + flare * (found >= 0 ? mix(1.0, 0.2, uWorlds) : 1.0)) * sunShown;
   // The dive: streaks rushing outward, then the brightness of air as the world fills the view.
   if (uDive > 0.0) {
-    float rush = pow(noise(vec3(normalize(q + 0.0001) * 11.0, uTime * 3.2)), 3.0) * smoothstep(0.15, 1.3, length(q));
+    float rn = noise(vec3(normalize(q + 0.0001) * 11.0, uTime * 3.2));
+    float rush = (rn * rn * rn) * smoothstep(0.15, 1.3, length(q));
     // Air, never a flat sheet: the streaks keep rushing through it to the last frame.
     c = mix(c, uDiveVeil, smoothstep(0.5, 1.0, uDive) * 0.68);
     c += uDiveStreak * rush * uDive * 1.3;

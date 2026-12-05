@@ -296,7 +296,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const out = lit.toVar()
       const cm = crustMix.toVar()
       If(cm.greaterThan(0.001), () => {
-        const ember = noise(q.mul(3.1)).pow(5).mul(0.09).mul(crustGlowU)
+        const en = noise(q.mul(3.1))
+        const en2 = en.mul(en)
+        const ember = en2.mul(en2).mul(en).mul(0.09).mul(crustGlowU)
         const crustBase = vec3(0.032, 0.02, 0.022).mul(crustDim).mul(mix(float(0.35), float(1), crustGlowU))
         // Skin is thin: the melt under it shows through as a dull red, so it never reads as a grey slab.
         const crustColour = crustBase.add(molten.mul(glow).mul(crustDim).mul(ember.add(0.03)))

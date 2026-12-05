@@ -246,7 +246,8 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
       const arcs = smoothstep(.4, .58, around.mul(.55).add(flecks.mul(.55)).sub(age.mul(.25)))
       const ringFoam = band.mul(arcs).mul(float(1).sub(outerGone)).mul(flecks.mul(.6).add(.55))
       const inside = float(1).sub(smoothstep(.3, .75, rr)).mul(float(1).sub(smoothstep(0, .35, age))).mul(.12)
-      const patch = float(1).sub(smoothstep(0, .95, rr)).pow(1.5).mul(smoothstep(.3, .7, flecks.mul(.6).add(lace.mul(.5)))).mul(.6)
+      const patchBase = float(1).sub(smoothstep(0, .95, rr))
+      const patch = patchBase.mul(patchBase.sqrt()).mul(smoothstep(.3, .7, flecks.mul(.6).add(lace.mul(.5)))).mul(.6)
       // A collar: lacy aerated white-water boil at the breach, opening from the center and dissolving into froth.
       const boilEdge = float(1).sub(smoothstep(.15, .92, rr.add(around.sub(.5).mul(.24)).add(flecks.sub(.5).mul(.18))))
       const centreHole = smoothstep(.08, .55, rr.add(age.mul(.35)))

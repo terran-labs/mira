@@ -232,7 +232,8 @@ export class LavaAmbient implements System {
       If(r2.lessThan(0.8464), () => {
         const ragged = float(fireNoise(q.mul(1.9).add(seed.xy.mul(41)).add(vec2(0, time.mul(-0.25)))))
         const veil = float(fireNoise(q.mul(3.7).add(seed.xy.mul(17)).add(vec2(time.mul(0.05), time.mul(-0.2)))))
-        const puff = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35)))).pow(1.5).mul(veil.mul(0.75).add(0.3)).mul(L.smoke)
+        const puffBase = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35))))
+        const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3)).mul(L.smoke)
         const col = mix(vec3(0.9, 0.33, 0.08).mul(this.dim), vec3(0.27, 0.25, 0.28), smokeAge.max(smoothstep(-0.6, 0.5, q.y).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
         out.assign(vec4(col, puff.mul(smokeAlpha)))
       })
