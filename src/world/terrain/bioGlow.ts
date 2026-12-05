@@ -181,17 +181,23 @@ export function wakeStir(pos: N, reach = 7): N {
 
 function wakeSum(pos: N, reach: number, rings: boolean): N {
   const r2 = reach * reach
-  let sum: N = float(0)
-  for (const u of wakeNodes) {
-    const rx = pos.x.sub(u.x), rz = pos.z.sub(u.z)
-    const dx = rx.sub(floor(rx.div(worldSizeNode).add(0.5)).mul(worldSizeNode))
-    const dz = rz.sub(floor(rz.div(worldSizeNode).add(0.5)).mul(worldSizeNode))
-    const dy = pos.y.sub(u.y).mul(0.7)
-    const d2 = dx.mul(dx).add(dz.mul(dz)).add(dy.mul(dy))
-    const near = u.w.mul(fall(r2 * 0.05, r2, d2))
-    sum = sum.add(rings ? near.mul(still(unit(sin(d2.add(0.01).sqrt().mul(1.4).sub(time.mul(3.4)))), 0.7).mul(0.5).add(0.5)) : near)
-  }
-  return min(sum, float(1.25))
+  return Fn(() => {
+    const sum = float(0).toVar()
+    for (const u of wakeNodes) {
+      If(u.w.greaterThan(0.001), () => {
+        const rx = pos.x.sub(u.x), rz = pos.z.sub(u.z)
+        const dx = rx.sub(floor(rx.div(worldSizeNode).add(0.5)).mul(worldSizeNode))
+        const dz = rz.sub(floor(rz.div(worldSizeNode).add(0.5)).mul(worldSizeNode))
+        const dy = pos.y.sub(u.y).mul(0.7)
+        const d2 = dx.mul(dx).add(dz.mul(dz)).add(dy.mul(dy)).toVar()
+        If(d2.lessThan(r2), () => {
+          const near = u.w.mul(fall(r2 * 0.05, r2, d2))
+          sum.addAssign(rings ? near.mul(still(unit(sin(d2.add(0.01).sqrt().mul(1.4).sub(time.mul(3.4)))), 0.7).mul(0.5).add(0.5)) : near)
+        })
+      })
+    }
+    return min(sum, float(1.25))
+  })()
 }
 
 // ---------------------------------------------------------------------------------------

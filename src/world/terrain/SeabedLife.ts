@@ -1576,6 +1576,16 @@ interface PatchDetail {
   dealt: boolean
   /** 1 for each plant now in its full form: it keeps it a little past the detail distance (KELP_LOD_HOLD). */
   full: Uint8Array
+  /** Last dealt state so unchanged frames skip rewriting and re-uploading all 8 GPU buffers. */
+  lastShown: number
+  lastReach: number
+  lastBand: number
+  lastHold: number
+  lastCx: number
+  lastCy: number
+  lastCz: number
+  lastNearCount: number
+  lastFarCount: number
 }
 
 /** Transform the radial XZ offset into a forward sweep with its lateral component intact. */
@@ -1713,18 +1723,25 @@ export class SeabedLife implements System {
      * vehicle, so a plant stands back up as the vehicle leaves. One for kelp, seaweed, plumes
      * and seagrass; the caller scales it by how far up the plant the vertex is.
      */
-    const leanAway = (foot: N, height: N): N => {
-      const rawDx = foot.x.sub(vehiclePosU.x), rawDz = foot.z.sub(vehiclePosU.z)
-      const dx = rawDx.sub(floor(rawDx.div(worldSizeU).add(0.5)).mul(worldSizeU))
-      const dz = rawDz.sub(floor(rawDz.div(worldSizeU).add(0.5)).mul(worldSizeU))
-      const hDist = dx.mul(dx).add(dz.mul(dz)).sqrt()
-      const dy = vehiclePosU.y.sub(foot.y.add(height.mul(0.5))).abs()
-      const inVert = smoothstep(height.mul(0.65).add(4.0), height.mul(0.32), dy)
-      const inHoriz = smoothstep(float(8.0), float(1.3), hDist)
-      const radial = vec2(dx, dz).div(max(hDist, 0.25))
-      const sweep = travel.mul(vec3(radial, 1)).xy
-      return sweep.div(max(sweep.length(), 1)).mul(inHoriz).mul(inVert).mul(vehiclePosU.w)
-    }
+    const leanAway = (foot: N, height: N): N => Fn(() => {
+      const out = vec2(0).toVar()
+      If(vehiclePosU.w.greaterThan(0.001), () => {
+        const rawDx = foot.x.sub(vehiclePosU.x), rawDz = foot.z.sub(vehiclePosU.z)
+        const dx = rawDx.sub(floor(rawDx.div(worldSizeU).add(0.5)).mul(worldSizeU))
+        const dz = rawDz.sub(floor(rawDz.div(worldSizeU).add(0.5)).mul(worldSizeU))
+        const hDistSq = dx.mul(dx).add(dz.mul(dz)).toVar()
+        If(hDistSq.lessThan(64.0), () => {
+          const hDist = hDistSq.sqrt()
+          const dy = vehiclePosU.y.sub(foot.y.add(height.mul(0.5))).abs()
+          const inVert = smoothstep(height.mul(0.65).add(4.0), height.mul(0.32), dy)
+          const inHoriz = smoothstep(float(8.0), float(1.3), hDist)
+          const radial = vec2(dx, dz).div(max(hDist, 0.25))
+          const sweep = travel.mul(vec3(radial, 1)).xy
+          out.assign(sweep.div(max(sweep.length(), 1)).mul(inHoriz).mul(inVert).mul(vehiclePosU.w))
+        })
+      })
+      return out
+    })()
 
     // The reef's stone at a pebble's size: fine grain, faint bedding, a damp patina and a
     // dusting of silt, from where each cobble lies (`stoneLook`). The stone paints its own
@@ -1783,12 +1800,24 @@ export class SeabedLife implements System {
     ).toVarying('vGrassBio')
     const tuftLit = grassBio.y, grassFlare = grassBio.z
     const tipDrop = smoothstep(0.8, 1.0, gSurf.x)
-    const glint = sin(grassBio.x).mul(0.5).add(0.5)
-    grassMat.emissiveNode = attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86))
-      .mul(tipDrop)
-      .mul(tuftLit.mul(nightVisNode).mul(glint.mul(glint).mul(0.7).add(0.25)).mul(grassBio.w.mul(0.5).add(0.14)).add(grassFlare.mul(0.9)))
-      .mul(nightBloomNode)
-      .mul(kelpGlowU)
+    grassMat.emissiveNode = Fn(() => {
+      const out = vec3(0).toVar()
+      const td = tipDrop.toVar()
+      If(td.greaterThan(0.001).and(kelpGlowU.greaterThan(0.001)), () => {
+        const nightW = tuftLit.mul(nightVisNode).toVar()
+        If(nightW.greaterThan(0.001).or(grassFlare.greaterThan(0.001)), () => {
+          const glint = sin(grassBio.x).mul(0.5).add(0.5)
+          out.assign(
+            attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86))
+              .mul(td)
+              .mul(nightW.mul(glint.mul(glint).mul(0.7).add(0.25)).mul(grassBio.w.mul(0.5).add(0.14)).add(grassFlare.mul(0.9)))
+              .mul(nightBloomNode)
+              .mul(kelpGlowU),
+          )
+        })
+      })
+      return out
+    })()
     applyCurve(grassMat)
     this.grassMat = grassMat
 
@@ -1865,10 +1894,17 @@ export class SeabedLife implements System {
         // move with time, so it does not crawl under the night's temporal upscaling. The
         // material stays opaque: pixels are dropped by the alpha test, never blended.
         const share = fSpin.w.toVarying('vFloraFade')
-        const grain = fract(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))).mul(52.9829189))
-        const plainKeeps = step(share, grain)
-        const fullKeeps = select(share.lessThan(0), float(1).sub(step(share.negate(), grain)), float(1))
-        mat.opacityNode = plainKeeps.mul(fullKeeps)
+        mat.opacityNode = Fn(() => {
+          const out = float(1).toVar()
+          const s = share.toVar()
+          If(s.notEqual(0), () => {
+            const grain = fract(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))).mul(52.9829189))
+            const plainKeeps = step(s, grain)
+            const fullKeeps = select(s.lessThan(0), float(1).sub(step(s.negate(), grain)), float(1))
+            out.assign(plainKeeps.mul(fullKeeps))
+          })
+          return out
+        })()
         mat.alphaTest = 0.5
       }
       applyCurve(mat)
@@ -1916,15 +1952,24 @@ export class SeabedLife implements System {
     const right: N = normalize(vec3(fwd.z, 0, fwd.x.negate()))
     const up: N = cross(fwd, right)
     // Parting round the vehicle: aside, level, by up to 2.4 m, easing in from 7 m.
-    const fromX = fCenter.x.add(here.x).sub(vehiclePosU.x), fromZ = fCenter.z.add(here.z).sub(vehiclePosU.z)
-    const awayX = fromX.sub(floor(fromX.div(worldSizeU).add(0.5)).mul(worldSizeU))
-    const awayZ = fromZ.sub(floor(fromZ.div(worldSizeU).add(0.5)).mul(worldSizeU))
-    const level = awayX.mul(awayX).add(awayZ.mul(awayZ)).sqrt()
-    const awayY = fCenter.y.add(here.y).sub(vehiclePosU.y)
-    const shy = smoothstep(float(7), float(1.5), level.mul(level).add(awayY.mul(awayY)).sqrt()).mul(2.4).div(max(level, 0.3))
-    const swimX = fCenter.x.add(here.x).add(awayX.mul(shy))
+    const fishShy = Fn(() => {
+      const out = vec2(0).toVar()
+      const fromX = fCenter.x.add(here.x).sub(vehiclePosU.x), fromZ = fCenter.z.add(here.z).sub(vehiclePosU.z)
+      const awayX = fromX.sub(floor(fromX.div(worldSizeU).add(0.5)).mul(worldSizeU))
+      const awayZ = fromZ.sub(floor(fromZ.div(worldSizeU).add(0.5)).mul(worldSizeU))
+      const awayY = fCenter.y.add(here.y).sub(vehiclePosU.y)
+      const levelSq = awayX.mul(awayX).add(awayZ.mul(awayZ)).toVar()
+      const distSq = levelSq.add(awayY.mul(awayY)).toVar()
+      If(distSq.lessThan(49.0), () => {
+        const level = levelSq.sqrt()
+        const shy = smoothstep(float(7), float(1.5), distSq.sqrt()).mul(2.4).div(max(level, 0.3))
+        out.assign(vec2(awayX.mul(shy), awayZ.mul(shy)))
+      })
+      return out
+    })()
+    const swimX = fCenter.x.add(here.x).add(fishShy.x)
     const swimY = fCenter.y.add(here.y)
-    const swimZ = fCenter.z.add(here.z).add(awayZ.mul(shy))
+    const swimZ = fCenter.z.add(here.z).add(fishShy.y)
     // The swimming wave, faster for a faster fish, and the fins fluttering behind it.
     const beat = time.mul(fOrbit.y.abs().mul(9).add(4.5)).add(fOrbit.z.mul(5))
     const wave = sin(beat.sub(fSurf.y.mul(5.2))).mul(fSurf.x.add(0.03)).mul(0.12)
@@ -2081,7 +2126,11 @@ export class SeabedLife implements System {
       detailMesh.visible = false
       this.patches.push({
         mesh: meshOf(base, far, name, list.length), fullCount: list.length, isCobble: false, maxY,
-        detail: { mesh: detailMesh, source, near, far, dealt: false, full: new Uint8Array(list.length) },
+        detail: {
+          mesh: detailMesh, source, near, far, dealt: false, full: new Uint8Array(list.length),
+          lastShown: -1, lastReach: -1, lastBand: -1, lastHold: -1,
+          lastCx: NaN, lastCy: NaN, lastCz: NaN, lastNearCount: 0, lastFarCount: list.length,
+        },
       })
     }
   }
@@ -2307,7 +2356,7 @@ export class SeabedLife implements System {
       const shown = Math.max(0, Math.round(entry.fullCount * density))
       if (entry.isCobble) {
         (entry.mesh as THREE.InstancedMesh).count = shown
-      } else {
+      } else if (!entry.detail || !entry.detail.dealt) {
         (entry.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = shown
       }
       if (shown <= 0 || (aboveSea && entry.maxY < deepCutoffY)) {
@@ -2358,16 +2407,55 @@ export class SeabedLife implements System {
     }
     if (!entry.mesh.visible || gap > reach + band || reach <= 0) {
       d.mesh.visible = false
-      if (!d.dealt) return
+      if (!d.dealt) {
+        farGeom.instanceCount = shown
+        return
+      }
       // Back to as planted: every plant plain and whole, in its own order.
       d.far.origins.set(d.source.origins); d.far.spins.set(d.source.spins); d.far.tints.set(d.source.tints); d.far.glows.set(d.source.glows)
+      farGeom.instanceCount = shown
       touch(farGeom)
       nearGeom.instanceCount = 0
       d.dealt = false
+      d.lastShown = -1
       d.full.fill(0)
       return
     }
     const src = d.source
+    if (hold > 0 && d.dealt && shown === d.lastShown && reach === d.lastReach && hold === d.lastHold) {
+      const reachSq = reach * reach, reachHoldSq = (reach + hold) * (reach + hold)
+      let changed = false
+      for (let i = 0; i < shown; i++) {
+        const x = src.origins[i * 4] - cx, y = src.origins[i * 4 + 1] + src.origins[i * 4 + 3] * 0.5 - cy, z = src.origins[i * 4 + 2] - cz
+        const distSq = x * x + y * y + z * z
+        const full = distSq < reachSq || (d.full[i] === 1 && distSq < reachHoldSq)
+        if ((full ? 1 : 0) !== d.full[i]) { changed = true; break }
+      }
+      if (!changed) {
+        nearGeom.instanceCount = d.lastNearCount
+        farGeom.instanceCount = d.lastFarCount
+        d.mesh.visible = d.lastNearCount > 0
+        entry.mesh.visible = d.lastFarCount > 0
+        if (d.mesh.position.x !== entry.mesh.position.x || d.mesh.position.z !== entry.mesh.position.z) {
+          d.mesh.position.copy(entry.mesh.position)
+          d.mesh.updateMatrix()
+        }
+        return
+      }
+    } else if (hold <= 0 && d.dealt && shown === d.lastShown && reach === d.lastReach && band === d.lastBand && d.lastHold <= 0) {
+      const dcx = cx - d.lastCx, dcy = cy - d.lastCy, dcz = cz - d.lastCz
+      if (dcx * dcx + dcy * dcy + dcz * dcz < 0.01) {
+        nearGeom.instanceCount = d.lastNearCount
+        farGeom.instanceCount = d.lastFarCount
+        d.mesh.visible = d.lastNearCount > 0
+        entry.mesh.visible = d.lastFarCount > 0
+        if (d.mesh.position.x !== entry.mesh.position.x || d.mesh.position.z !== entry.mesh.position.z) {
+          d.mesh.position.copy(entry.mesh.position)
+          d.mesh.updateMatrix()
+        }
+        return
+      }
+    }
     let n = 0, f = 0
     /** Copy plant `i` into slot `k` of `to`, drawn as `share` says (see the kelp material). */
     const put = (to: PlantArrays, k: number, i: number, share: number): void => {
@@ -2375,22 +2463,26 @@ export class SeabedLife implements System {
       to.spins[k * 4 + 3] = share
       for (let j = 0; j < 3; j++) { to.tints[k * 3 + j] = src.tints[i * 3 + j]; to.glows[k * 3 + j] = src.glows[i * 3 + j] }
     }
+    const reachSq = reach * reach, reachHoldSq = (reach + hold) * (reach + hold)
     for (let i = 0; i < shown; i++) {
       const x = src.origins[i * 4] - cx, y = src.origins[i * 4 + 1] + src.origins[i * 4 + 3] * 0.5 - cy, z = src.origins[i * 4 + 2] - cz
-      const dist = Math.sqrt(x * x + y * y + z * z)
       if (hold > 0) {
         // Levels of detail: into the full form inside the detail distance, out of it only
         // `hold` metres beyond. Out there the full form is drawn in the plain form's shape.
-        const full = dist < reach || (d.full[i] === 1 && dist < reach + hold)
+        const distSq = x * x + y * y + z * z
+        const full = distSq < reachSq || (d.full[i] === 1 && distSq < reachHoldSq)
         d.full[i] = full ? 1 : 0
         if (full) put(d.near, n++, i, 0); else put(d.far, f++, i, 0)
-      } else if (dist < reach) put(d.near, n++, i, 0)
-      else if (dist < reach + band) {
-        // Changing form: how much of the full form shows, 1 at the inner edge to 0 at the outer.
-        const full = Math.min(0.999, Math.max(0.001, 1 - (dist - reach) / band))
-        put(d.near, n++, i, -full)
-        put(d.far, f++, i, full)
-      } else put(d.far, f++, i, 0)
+      } else {
+        const dist = Math.sqrt(x * x + y * y + z * z)
+        if (dist < reach) put(d.near, n++, i, 0)
+        else if (dist < reach + band) {
+          // Changing form: how much of the full form shows, 1 at the inner edge to 0 at the outer.
+          const full = Math.min(0.999, Math.max(0.001, 1 - (dist - reach) / band))
+          put(d.near, n++, i, -full)
+          put(d.far, f++, i, full)
+        } else put(d.far, f++, i, 0)
+      }
     }
     nearGeom.instanceCount = n
     farGeom.instanceCount = f
@@ -2401,6 +2493,15 @@ export class SeabedLife implements System {
       d.mesh.position.copy(entry.mesh.position)
       d.mesh.updateMatrix()
     }
+    d.lastShown = shown
+    d.lastReach = reach
+    d.lastBand = band
+    d.lastHold = hold
+    d.lastCx = cx
+    d.lastCy = cy
+    d.lastCz = cz
+    d.lastNearCount = n
+    d.lastFarCount = f
     d.dealt = true
   }
 
