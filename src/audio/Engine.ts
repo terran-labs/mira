@@ -157,6 +157,8 @@ export class Engine {
   /** The sideways speed heard, smoothed (followSlide), and when it was last updated. */
   private slide = 0
   private slideAt = -1
+  private readonly scrubInput: Pick<MotionAudio, 'speed' | 'slide' | 'airborne' | 'surface'> = { speed: 0, slide: 0, airborne: false, surface: undefined }
+  private readonly paramCache = new Map<AudioParam, { v: number; t: number }>()
   private disposed = false
   constructor(private readonly context: BaseAudioContext, output: AudioNode, readonly noise = noiseBuffer(context)) {
     const own = <T extends AudioNode>(node:T):T => { this.nodes.push(node); return node }
@@ -192,6 +194,16 @@ export class Engine {
     if(this.windSource || this.disposed)return
     const s=this.context.createBufferSource(),f=this.context.createBiquadFilter();s.buffer=seamlessBuffer(this.context,buffer);s.loop=true;f.type='lowpass';f.frequency.value=1600;s.connect(f).connect(this.wind);s.start();this.windSource=s;this.sources.push(s);this.nodes.push(s,f)
   }
+  private setTarget(param: AudioParam, value: number, now: number, time = 0.12): void {
+    const prev = this.paramCache.get(param)
+    if (prev) {
+      if (Math.abs(value - prev.v) <= 1e-4 && time === prev.t) return
+      prev.v = value; prev.t = time
+    } else {
+      this.paramCache.set(param, { v: value, t: time })
+    }
+    param.setTargetAtTime(value, now, time)
+  }
   update(motion: MotionAudio, enabled = true): void {
     if(this.disposed)return
     if (Boolean(motion.zorbed) !== this.zorbed) {
@@ -202,23 +214,25 @@ export class Engine {
     }
     const m=motionMix(motion),p=voiceProfile(motion),now=this.context.currentTime,level=enabled?1:0
     const motor=motorLevel(motion)*level
-    const smooth=(param:AudioParam,value:number,time=.12)=>param.setTargetAtTime(value,now,time)
-    this.oscillators.forEach((o,i)=>smooth(o.frequency,p.pitch*(i?2.003:1),.18))
+    const oscs=this.oscillators
+    for(let i=0;i<oscs.length;i++)this.setTarget(oscs[i].frequency,p.pitch*(i?2.003:1),now,.18)
     const engagement = (motion.repulsorBurst ?? 0) * engineVolume.value
-    smooth(this.filter.frequency,p.cutoff);smooth(this.tone.gain,m.engine*p.tone*motor)
-    smooth(this.roar.gain,(m.engine*p.roar + engagement)*motor,engagement > 0 ? .025 : .12)
+    this.setTarget(this.filter.frequency,p.cutoff,now);this.setTarget(this.tone.gain,m.engine*p.tone*motor,now)
+    this.setTarget(this.roar.gain,(m.engine*p.roar + engagement)*motor,now,engagement > 0 ? .025 : .12)
     const ground=m.dirt*(motion.kind==='tank'?1.35:1)*level
-    smooth(this.dirt.gain,ground);smooth(this.pulse.frequency,p.pulse);smooth(this.pulseDepth.gain,ground*p.depth*motor)
-    smooth(this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)/55)*400)
-    smooth(this.wind.gain,m.wind*level,.3)
+    this.setTarget(this.dirt.gain,ground,now);this.setTarget(this.pulse.frequency,p.pulse,now);this.setTarget(this.pulseDepth.gain,ground*p.depth*motor,now)
+    this.setTarget(this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)/55)*400,now)
+    this.setTarget(this.wind.gain,m.wind*level,now,.3)
     const hum = repulsorHumGain(motion.repulsorLoad)
-    smooth(this.field.gain,(motion.kind === 'jet' ? hum : motion.wings ? .025 : 0)*level,motion.kind === 'jet' ? .06 : .2)
+    this.setTarget(this.field.gain,(motion.kind === 'jet' ? hum : motion.wings ? .025 : 0)*level,now,motion.kind === 'jet' ? .06 : .2)
     // Tyre scrub, on its own slider. Soft onset and release (0.12 s and 0.25 s) so it never clicks or whistles on and off.
     this.slide=followSlide(this.slide,motion.airborne?0:motion.slide??0,this.slideAt<0?0:now-this.slideAt);this.slideAt=now
-    const scrub=slipVoice({...motion,slide:this.slide}),scrubLevel=scrubGain(scrub.level)*level
-    smooth(this.scrub.gain,scrubLevel,scrubLevel>this.scrub.gain.value?.12:.25)
-    smooth(this.scrubBand.frequency,scrub.centre,.15);smooth(this.scrubBody.gain,scrub.body*2,.2)
-    smooth(this.gritDepth.gain,scrub.grit*.8,.2);smooth(this.grit.frequency,scrub.rate,.2)
+    const si=this.scrubInput
+    si.speed=motion.speed;si.slide=this.slide;si.airborne=motion.airborne;si.surface=motion.surface
+    const scrub=slipVoice(si),scrubLevel=scrubGain(scrub.level)*level
+    this.setTarget(this.scrub.gain,scrubLevel,now,scrubLevel>this.scrub.gain.value?.12:.25)
+    this.setTarget(this.scrubBand.frequency,scrub.centre,now,.15);this.setTarget(this.scrubBody.gain,scrub.body*2,now,.2)
+    this.setTarget(this.gritDepth.gain,scrub.grit*.8,now,.2);this.setTarget(this.grit.frequency,scrub.rate,now,.2)
   }
   /** Fade before stopping sources; all intermediate nodes are explicitly disconnected. */
   dispose(immediate = false): void {

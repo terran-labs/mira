@@ -299,6 +299,13 @@ export class Waterline {
     this.wasUnder = under
     const dripSeconds = Math.max(0.2, waterLensDripSeconds.value)
     this.surfaced = Math.min(99, this.surfaced + Math.max(0, Math.min(0.1, dt)))
+    const dropsActive = this.surfaced < dripSeconds && waterLensDrops.value > 0
+    const nearSea = lensNearSeaNow()
+    // Fast skip on dry-land frames far from any liquid surface when no lens droplets remain.
+    if (!dropsActive && !nearSea && (crossing <= 0.01 || !Number.isFinite(surface) || Math.abs(height) > Math.max(5, camera.near * 6))) {
+      this.mesh.visible = false
+      return
+    }
 
     const d = camera.near * SHEET
     const halfH = d * Math.tan((camera.fov * Math.PI) / 360) * SHEET_OVERSIZE, halfW = halfH * camera.aspect
@@ -312,8 +319,7 @@ export class Waterline {
     this.upAxis[0] = e[4]; this.upAxis[1] = e[5]; this.upAxis[2] = e[6]
     waterlinePlane(height, this.forward, this.rightAxis, this.upAxis, d, halfW, halfH, slopeX, slopeZ, this.plane.value)
     const p = this.plane.value, reach = Math.hypot(p.y, p.z)
-    const dropsActive = this.surfaced < dripSeconds && waterLensDrops.value > 0
-    const active = (Math.abs(p.x) < reach * 1.2 && crossing > 0.01) || dropsActive || lensNearSeaNow()
+    const active = (Math.abs(p.x) < reach * 1.2 && crossing > 0.01) || dropsActive || nearSea
     this.mesh.visible = active
     if (!active) return
     if (kind) {

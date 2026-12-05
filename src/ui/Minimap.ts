@@ -376,6 +376,11 @@ export class Minimap {
   private labelY = 0
   private width = 0
   private readonly offset = { x: 0, y: 0 }
+  private canvasCtx: CanvasRenderingContext2D | null = null
+  private marksCtx: CanvasRenderingContext2D | null = null
+  private lastNorthTurn = Number.NaN
+  private lastNorthWidth = -1
+  private lastNorthLabelR = -1
   constructor(private readonly terrain: Terrain, parent: HTMLElement) {
     this.element.className = 'shell-minimap'; this.canvas.width = this.canvas.height = this.base.width = this.base.height = this.pixels
     this.marks.className = 'shell-minimap-marks'; this.marks.width = this.marks.height = 2 * UNITS
@@ -489,14 +494,17 @@ export class Minimap {
    */
   private draw(): void {
     this.drawnTurn = this.turn; this.placeNorth()
-    const ctx = this.canvas.getContext('2d')!, n = this.pixels, size = this.terrain.size
+    const ctx = this.canvasCtx ?? (this.canvasCtx = this.canvas.getContext('2d')!), n = this.pixels, size = this.terrain.size
     const me = this.self
     const cx = me && Number.isFinite(me.x) ? me.x : 0, cz = me && Number.isFinite(me.z) ? me.z : 0
     // Where the tile's top left corner lands so that (cx, cz) is at the centre, wrapped into
     // (-n, 0], then the tile is tiled four times to fill the square.
     const [px, pz] = mapPoint(cx, cz, size, n)
-    const ox = -((((px - n / 2) % n) + n) % n), oz = -((((pz - n / 2) % n) + n) % n)
-    for (const dz of [0, n]) for (const dx of [0, n]) ctx.drawImage(this.base, Math.round(ox) + dx, Math.round(oz) + dz)
+    const rx = Math.round(-((((px - n / 2) % n) + n) % n)), rz = Math.round(-((((pz - n / 2) % n) + n) % n))
+    ctx.drawImage(this.base, rx, rz)
+    ctx.drawImage(this.base, rx + n, rz)
+    ctx.drawImage(this.base, rx, rz + n)
+    ctx.drawImage(this.base, rx + n, rz + n)
     this.drawMarks(cx, cz, size)
   }
   /**
@@ -524,12 +532,17 @@ export class Minimap {
       const r = this.labelRadius
       this.northLabel.style.transform = turn === 0 ? '' : `translate(-50%, 0) translate(${(north.x * r).toFixed(2)}px, ${(north.y * r - this.labelY).toFixed(2)}px)`
     }
-    turnOffset(0, -1, this.drawnTurn, north)
-    const k = this.width > 0 ? UNITS / this.width : 0
-    this.northX = north.x * this.labelRadius * k; this.northY = north.y * this.labelRadius * k
+    if (this.drawnTurn !== this.lastNorthTurn || this.width !== this.lastNorthWidth || this.labelRadius !== this.lastNorthLabelR) {
+      this.lastNorthTurn = this.drawnTurn
+      this.lastNorthWidth = this.width
+      this.lastNorthLabelR = this.labelRadius
+      turnOffset(0, -1, this.drawnTurn, north)
+      const k = this.width > 0 ? UNITS / this.width : 0
+      this.northX = north.x * this.labelRadius * k; this.northY = north.y * this.labelRadius * k
+    }
   }
   private drawMarks(cx: number, cz: number, size: number): void {
-    const ctx = this.marks.getContext('2d')!, k = this.marks.width / UNITS, m = this.markScale
+    const ctx = this.marksCtx ?? (this.marksCtx = this.marks.getContext('2d')!), k = this.marks.width / UNITS, m = this.markScale
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, this.marks.width, this.marks.height)
     ctx.setTransform(k, 0, 0, k, UNITS / 2 * k, UNITS / 2 * k)
     ctx.lineJoin = 'miter'; ctx.lineCap = 'butt'
