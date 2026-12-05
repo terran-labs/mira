@@ -75,10 +75,11 @@ export function terrainSightline(terrain: { wrapSize?: number; heightAt(x: numbe
   const dx = size ? wrapDelta(observer.x, target.x, size) : target.x - observer.x
   const dz = size ? wrapDelta(observer.z, target.z, size) : target.z - observer.z
   const dy = target.y - observer.y
-  if (Math.hypot(dx, dy, dz) > 220) return false
-  const steps = Math.ceil(Math.hypot(dx, dz) / 4)
+  if (dx * dx + dy * dy + dz * dz > 220 * 220) return false
+  const steps = Math.ceil(Math.sqrt(dx * dx + dz * dz) * 0.25)
+  const invSteps = 1 / steps
   for (let i = 1; i < steps; i++) {
-    const t = i / steps
+    const t = i * invSteps
     const x = observer.x + dx * t, z = observer.z + dz * t
     if (terrain.heightAt(size ? wrapCoord(x, size) : x, size ? wrapCoord(z, size) : z) >= observer.y + dy * t + 1.5) return false
   }
@@ -168,7 +169,7 @@ export class HostBanter implements System {
         tug: (bot, target, pull, hold) => rescue.tug(bot, target, pull, hold),
         attached: (bot, person) => { const c = net.botCord(bot); return !!c && !c.flying && c.to === person },
         say: (bot, text, exempt) => director.announce(bot, text, exempt),
-        distance: (a, b) => { const p = a.body.translation(), q = b.body.translation(), w = this.terrain.wrapSize; return w ? wrapDistance(p.x, p.z, q.x, q.z, w) : Math.hypot(p.x - q.x, p.z - q.z) },
+        distance: (a, b) => { const p = a.body.translation(), q = b.body.translation(), w = this.terrain.wrapSize; if (w) return wrapDistance(p.x, p.z, q.x, q.z, w); const dx = p.x - q.x, dz = p.z - q.z; return Math.sqrt(dx * dx + dz * dz) },
       }, `${this.net.id}:${Date.now()}`)
       net.onBotUnhooked = (by, bot) => this.play?.unhooked(by, bot)
     }
@@ -203,7 +204,7 @@ export class HostBanter implements System {
       terrain: this.terrain,
       gear: (botId) => this.rescue?.skyTowGear(botId) ?? null,
       rescuing: (botId) => this.rescue?.active().some((r) => r.stuck === botId || r.rescuers.includes(botId)) ?? false,
-      distance: (a, b) => { const p = a.body.translation(), q = b.body.translation(), w = this.terrain.wrapSize; return w ? wrapDistance(p.x, p.z, q.x, q.z, w) : Math.hypot(p.x - q.x, p.z - q.z) },
+      distance: (a, b) => { const p = a.body.translation(), q = b.body.translation(), w = this.terrain.wrapSize; if (w) return wrapDistance(p.x, p.z, q.x, q.z, w); const dx = p.x - q.x, dz = p.z - q.z; return Math.sqrt(dx * dx + dz * dz) },
       say: (bot, text) => this.director?.announce(bot, text) ?? false,
     }, { seed: `${this.net.id}:${Date.now()}` })
     this.skyTow.update()
@@ -229,7 +230,7 @@ export class HostBanter implements System {
       const liquid = this.terrain.liquidHeightAt?.(p.x, p.z)
       const wet = liquid != null && Number.isFinite(liquid) && liquid > this.terrain.heightAt(p.x, p.z) && p.y < liquid + 1
       const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
-      const busy = Math.hypot(vel.x, vel.z) > 20 || (track?.air ?? 0) > 0 || wet || upY < 0.5
+      const busy = vel.x * vel.x + vel.z * vel.z > 400 || (track?.air ?? 0) > 0 || wet || upY < 0.5
         || v.object.userData.materializing === true || this.net.pausedOf?.(info.id) === true
       out.push({ id: info.id, name: this.net.displayName(info.id), vehicle: v, allows: info.play !== false, busy })
     }
@@ -244,29 +245,37 @@ export class HostBanter implements System {
     const host = this.net.vehicleOf(this.net.id)
     if (!brain || !host || brain.mood !== 'chase') return null
     const a = brain.vehicle.body.translation(), b = host.body.translation()
-    return Math.hypot(a.x - b.x, a.z - b.z) < 50 ? this.net.id : null
+    const dx = a.x - b.x, dz = a.z - b.z
+    return dx * dx + dz * dz < 2500 ? this.net.id : null
+  }
+
+  private seaKindParam = params.get('world.seaKind')
+  private seaKindValue(): number {
+    if (!this.seaKindParam) this.seaKindParam = params.get('world.seaKind')
+    return Math.round(Number(this.seaKindParam?.value ?? 0))
   }
 
   private sample(dt: number): void {
     this.hour = this.environment?.hour ?? this.hour
     const lava = worldLavaAltitude.value
-    const lavaSea = Math.round(Number(params.get('world.seaKind')?.value ?? 0)) === 0
+    const lavaSea = this.seaKindValue() === 0
     const brains = this.bots.brainList
     const views: BanterBot[] = []
     for (const [id, v] of liveBots(this.bots.vehicles, this.game.world)) {
       const brain = brains[id - BOT_ID_BASE]
       if (!brain) continue
       const p = v.body.translation(), vel = v.body.linvel()
-      const track = this.track(id, v, dt)
+      const track = this.track(id, v, dt, p, vel)
       const trouble = brain.trouble
       const sight = brain.mind?.sightKind ?? null
       const dest = brain.mind?.activity.destination
+      const sdx = dest ? dest.x - p.x : 0, sdz = dest ? dest.z - p.z : 0
       views.push({
-        id, name: this.net.displayName(id), role: this.net.botRole?.(id), x: p.x, y: p.y, z: p.z, speed: Math.hypot(vel.x, vel.z),
+        id, name: this.net.displayName(id), role: this.net.botRole?.(id), x: p.x, y: p.y, z: p.z, speed: Math.sqrt(vel.x * vel.x + vel.z * vel.z),
         activity: brain.mind?.activity.kind ?? brain.mood, caption: brain.mind?.caption ?? 'driving about',
         stuckFor: trouble.stuck, flippedFor: Math.max(trouble.flipped, track.flipped), bogFor: trouble.bog, airFor: track.air, resets: brain.rescues,
         nearLava: lavaSea && p.y - lava < 2.5 && p.y - lava > -1,
-        sight: sight && dest && Math.hypot(dest.x - p.x, dest.z - p.z) < 30 ? sight : null,
+        sight: sight && dest && sdx * sdx + sdz * sdz < 900 ? sight : null,
       })
     }
     this.botViews = views
@@ -276,8 +285,8 @@ export class HostBanter implements System {
       const v = this.net.vehicleOf(info.id)
       if (!v || !v.body.isValid()) continue
       const p = v.body.translation(), vel = v.body.linvel()
-      const track = this.track(info.id, v, dt)
-      players.push({ zorbed: v.zorbed, id: info.id, name: this.net.displayName(info.id), x: p.x, y: p.y, z: p.z, speed: Math.hypot(vel.x, vel.z), airFor: track.air, idleFor: track.idle, kind: info.kind.replace('buggy-classic', 'buggy').replace('buggy-syn3h', 'buggy'), flippedFor: track.flipped, stuckFor: 0 })
+      const track = this.track(info.id, v, dt, p, vel)
+      players.push({ zorbed: v.zorbed, id: info.id, name: this.net.displayName(info.id), x: p.x, y: p.y, z: p.z, speed: Math.sqrt(vel.x * vel.x + vel.z * vel.z), airFor: track.air, idleFor: track.idle, kind: info.kind.replace('buggy-classic', 'buggy').replace('buggy-syn3h', 'buggy'), flippedFor: track.flipped, stuckFor: 0 })
     }
     this.playerViews = players
     // A chasing bot that reaches its player has tagged them.
@@ -286,21 +295,23 @@ export class HostBanter implements System {
       const d = brain?.directive
       if (d?.kind !== 'chase') continue
       const q = d.leader.body.translation()
-      if (Math.hypot(q.x - b.x, q.z - b.z) < 6) this.director?.caught(b.id)
+      const cdx = q.x - b.x, cdz = q.z - b.z
+      if (cdx * cdx + cdz * cdz < 36) this.director?.caught(b.id)
     }
   }
 
   /** Seconds in the air, sitting still and upside down, accumulated per vehicle. */
-  private track(id: number, v: Vehicle, dt: number): Track {
+  private track(id: number, v: Vehicle, dt: number, knownP?: { x: number; y: number; z: number }, knownVel?: { x: number; y: number; z: number }): Track {
     let t = this.tracks.get(id)
     if (!t) this.tracks.set(id, (t = { air: 0, idle: 0, flipped: 0 }))
-    const p = v.body.translation(), vel = v.body.linvel(), q = v.body.rotation()
+    const p = knownP ?? v.body.translation(), vel = knownVel ?? v.body.linvel(), q = v.body.rotation()
     const ground = this.terrain.heightAt(p.x, p.z)
+    const speed3 = Math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z)
     t.air = p.y - ground > 2.6 ? t.air + dt : 0
-    t.idle = Math.hypot(vel.x, vel.y, vel.z) < 0.8 ? t.idle + dt : 0
+    t.idle = speed3 < 0.8 ? t.idle + dt : 0
     // The body's up vector's y component: 1 - 2(x^2 + z^2).
     const upY = 1 - 2 * (q.x * q.x + q.z * q.z)
-    t.flipped = invertedTime(t.flipped, dt, v.zorbed, upY, Math.hypot(vel.x, vel.y, vel.z))
+    t.flipped = invertedTime(t.flipped, dt, v.zorbed, upY, speed3)
     return t
   }
 
@@ -312,17 +323,18 @@ export class HostBanter implements System {
       players: () => self.playerViews,
       hour: () => self.hour,
       planet: () => LOOKS[Math.round(terrainLook.value)] ?? 'small',
-      sea: () => (Math.round(Number(params.get('world.seaKind')?.value ?? 0)) === 0 ? 'lava' as const : 'water' as const),
+      sea: () => (self.seaKindValue() === 0 ? 'lava' as const : 'water' as const),
       hasLineOfSight: (a: BanterBot, b: BanterBot | BanterPlayer) => terrainSightline(self.terrain, a, b),
       cloudy: () => cloudCoverage.value > 0.55,
       feature: (x: number, z: number) => {
         self.pois ??= pointsOfInterest(self.terrain)
-        const water = Math.round(Number(params.get('world.seaKind')?.value ?? 0)) === 1
-        let best: PointOfInterest | null = null, d = 45
+        const water = self.seaKindValue() === 1
+        let best: PointOfInterest | null = null, bestD2 = 45 * 45
         for (const poi of self.pois) {
           if (poi.kind === 'road-mid') continue
-          const dist = Math.hypot(poi.x - x, poi.z - z)
-          if (dist < d) { d = dist; best = poi }
+          const dx = poi.x - x, dz = poi.z - z
+          const d2 = dx * dx + dz * dz
+          if (d2 < bestD2) { bestD2 = d2; best = poi }
         }
         if (!best) return null
         const phrase = FEATURE_PHRASES[best.kind]?.[water ? 1 : 0] ?? 'this spot'

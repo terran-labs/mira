@@ -780,7 +780,8 @@ export class BanterDirector {
       const p = this.world.players().find((q) => q.id === player.id)
       const me = this.view(b)
       if (!p || !me || !this.bots.has(b.id)) return
-      const close = Math.hypot(p.x - me.x, p.z - me.z) < 30
+      const dx = p.x - me.x, dz = p.z - me.z
+      const close = dx * dx + dz * dz < 900
       const feature = this.world.feature(p.x, p.z)
       if (close) this.speak(b, feature ? 'look.comment' : 'look.nothing', { player: player.name, you: player.name, feature: feature?.phrase ?? '' })
     }
@@ -871,10 +872,11 @@ export class BanterDirector {
     const people = this.world.players()
     if (ids.some((id) => people.some((p) => p.id === id))) return true
     const range = botRescueNewsRange.value
+    const rangeSq = range * range
     const bots = this.world.bots()
     for (const id of ids) {
       const v = bots.find((b) => b.id === id)
-      if (v && people.some((p) => Math.hypot(p.x - v.x, p.z - v.z) <= range)) return true
+      if (v && people.some((p) => { const dx = p.x - v.x, dz = p.z - v.z; return dx * dx + dz * dz <= rangeSq })) return true
     }
     return false
   }
@@ -1068,7 +1070,7 @@ export class BanterDirector {
     for (const v of this.world.bots()) {
       const s = this.bots.get(v.id)
       if (!s || !eligible(s)) continue
-      const dist = p ? Math.hypot(v.x - p.x, v.z - p.z) : this.r()
+      const dist = p ? (v.x - p.x) * (v.x - p.x) + (v.z - p.z) * (v.z - p.z) : this.r()
       if (dist < d) { d = dist; best = s }
     }
     return best

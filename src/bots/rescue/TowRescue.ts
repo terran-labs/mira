@@ -152,7 +152,8 @@ export class TowRescue {
     switch (this.phase) {
       case 'approach': {
         const a = this.anchor()
-        const d = Math.hypot(a.x - here.x, a.z - here.z)
+        const adx = a.x - here.x, adz = a.z - here.z
+        const dSq = adx * adx + adz * adz
         // Far off, the planner's route (it sees cliffs and seas, not narrow notches); close in,
         // a straight drive if the ground on the way is level and dry, or round by the nearest
         // waypoint whose legs both are. Re-chosen once a second.
@@ -160,8 +161,8 @@ export class TowRescue {
         if (this.waypointTime <= 0) { this.waypointTime = 1; this.waypoint = this.chooseWay(here, a) }
         const w = this.waypoint ?? a
         const last = w === a
-        this.drive(input, dt, w.x, w.z, d > 25 ? 10 : last ? 5 : 7, last ? 2.5 : undefined)
-        if (d < 4.5) return this.set('brace')
+        this.drive(input, dt, w.x, w.z, dSq > 625 ? 10 : last ? 5 : 7, last ? 2.5 : undefined)
+        if (dSq < 20.25) return this.set('brace')
         if (this.inPhase > APPROACH_S) return this.retry()
         return this.phase
       }
@@ -188,12 +189,14 @@ export class TowRescue {
         // back into the hole. Reel while the cord is long; once it is short, hold the line
         // and let driving away take up the strain.
         const s = this.stuck.body.translation()
-        const span = Math.hypot(s.x - here.x, s.y - here.y, s.z - here.z)
+        const sdx = s.x - here.x, sdy = s.y - here.y, sdz = s.z - here.z
+        const span = Math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz)
         // Wheels near water: never reel. The grapple pulls the rescuer as hard as the stuck one,
         // and a buggy dragged into the shallows helps nobody. Hold the line and drive instead.
         const wheeled = this.rescuer.kind !== 'hovercraft' && this.rescuer.kind !== 'jet'
-        const toward = { x: (s.x - here.x) / (span || 1), z: (s.z - here.z) / (span || 1) }
-        const waterClose = wheeled && (this.wet(here.x, here.z) || this.wet(here.x + toward.x * 5, here.z + toward.z * 5))
+        const invSpan = span > 0 ? 1 / span : 1
+        const towardX = sdx * invSpan, towardZ = sdz * invSpan
+        const waterClose = wheeled && (this.wet(here.x, here.z) || this.wet(here.x + towardX * 5, here.z + towardZ * 5))
         if (span > MIN_SPAN && !waterClose) this.gear.reel(this.stuck); else this.gear.hold(this.stuck)
         const a = this.anchor()
         if (this.rescuer.kind === 'hovercraft') this.drive(input, dt, a.x + this.pull.x * 40, a.z + this.pull.z * 40, 24, undefined, true)
@@ -220,20 +223,29 @@ export class TowRescue {
 
   /** The next point to drive to on the way to the anchor `a`. */
   private chooseWay(here: { x: number; z: number }, a: NavPoint): NavPoint {
-    const d = Math.hypot(a.x - here.x, a.z - here.z)
+    const adx = a.x - here.x, adz = a.z - here.z
     const nav = this.options.navigator
-    if (nav && d > 40) {
+    if (nav && adx * adx + adz * adz > 1600) {
       this.route ??= nav.route({ x: here.x, z: here.z }, a, this.pilot.profile)?.points ?? []
-      while (this.route.length > 1 && Math.hypot(this.route[0].x - here.x, this.route[0].z - here.z) < 10) this.route.shift()
+      while (this.route.length > 1) {
+        const rx = this.route[0].x - here.x, rz = this.route[0].z - here.z
+        if (rx * rx + rz * rz >= 100) break
+        this.route.shift()
+      }
       if (this.route.length > 1) return this.route[0]
     }
     if (this.clear(here, a)) return a
     const s = this.stuck.body.translation()
     let best: NavPoint | null = null, cost = Infinity
     for (const reach of [10, 16, 24]) for (let k = 0; k < 8; k++) {
-      const w = { x: s.x + Math.cos(k * Math.PI / 4) * reach, z: s.z + Math.sin(k * Math.PI / 4) * reach }
-      const c = Math.hypot(w.x - here.x, w.z - here.z) + Math.hypot(a.x - w.x, a.z - w.z)
-      if (c < cost && this.level(w.x, w.z) && this.clear(here, w) && this.clear(w, a)) { cost = c; best = w }
+      const ang = k * (Math.PI * 0.25)
+      const wx = s.x + Math.cos(ang) * reach, wz = s.z + Math.sin(ang) * reach
+      const dx1 = wx - here.x, dz1 = wz - here.z, dx2 = a.x - wx, dz2 = a.z - wz
+      const c = Math.sqrt(dx1 * dx1 + dz1 * dz1) + Math.sqrt(dx2 * dx2 + dz2 * dz2)
+      if (c < cost && this.level(wx, wz)) {
+        const w = { x: wx, z: wz }
+        if (this.clear(here, w) && this.clear(w, a)) { cost = c; best = w }
+      }
     }
     return best ?? a
   }
@@ -245,9 +257,12 @@ export class TowRescue {
 
   /** The straight drive from a to b crosses only level, dry ground. */
   private clear(a: { x: number; z: number }, b: { x: number; z: number }): boolean {
-    const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(d / 1.5)
+    const dx = b.x - a.x, dz = b.z - a.z
+    const n = Math.ceil(Math.sqrt(dx * dx + dz * dz) * (1 / 1.5))
+    const invN = 1 / n
     for (let i = 1; i < n; i++) {
-      const x = a.x + (b.x - a.x) * i / n, z = a.z + (b.z - a.z) * i / n
+      const f = i * invN
+      const x = a.x + dx * f, z = a.z + dz * f
       const liquid = this.terrain.liquidHeightAt?.(x, z)
       if (liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(x, z) < liquid + 0.3) return false
       if (this.terrain.normalAt(x, z, this.up).y < 0.85) return false
@@ -257,10 +272,12 @@ export class TowRescue {
 
   /** Level, dry ground a vehicle can stand on, sampled around (x, z). */
   private level(x: number, z: number): boolean {
-    for (const [dx, dz] of [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]) {
-      const liquid = this.terrain.liquidHeightAt?.(x + dx, z + dz)
-      if (liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(x + dx, z + dz) < liquid + 0.3) return false
-      if (this.terrain.normalAt(x + dx, z + dz, this.up).y < 0.9) return false
+    for (let i = 0; i < 5; i++) {
+      const sx = x + (i === 1 ? 3 : i === 2 ? -3 : 0)
+      const sz = z + (i === 3 ? 3 : i === 4 ? -3 : 0)
+      const liquid = this.terrain.liquidHeightAt?.(sx, sz)
+      if (liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(sx, sz) < liquid + 0.3) return false
+      if (this.terrain.normalAt(sx, sz, this.up).y < 0.9) return false
     }
     return true
   }
@@ -301,8 +318,8 @@ export class TowRescue {
     const liquid = this.terrain.liquidHeightAt?.(p.x, p.z)
     // Free of the water once it is shallower than 30 cm: a vehicle can drive out of that itself.
     const wet = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(p.x, p.z) < liquid - 0.3
-    const moved = Math.hypot(p.x - this.start.x, p.z - this.start.z)
-    const ok = this.up.y > 0.75 && !wet && (this.options.kind === 'flipped' ? true : moved > 3.5)
+    const mdx = p.x - this.start.x, mdz = p.z - this.start.z
+    const ok = this.up.y > 0.75 && !wet && (this.options.kind === 'flipped' ? true : mdx * mdx + mdz * mdz > 12.25)
     this.freedFor = ok ? this.freedFor + dt : 0
     return this.freedFor > 0.5
   }
@@ -333,8 +350,9 @@ export class TowRescue {
   private rightingTorque(dt: number): void {
     const s = this.stuck.body.translation(), r = this.rescuer.body.translation()
     let dx = r.x - s.x, dy = r.y - s.y, dz = r.z - s.z
-    const len = Math.hypot(dx, dy, dz) || 1
-    dx /= len; dy /= len; dz /= len
+    const len = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1
+    const invLen = 1 / len
+    dx *= invLen; dy *= invLen; dz *= invLen
     // Roughly the grapple's own pull on this body: two g, shared with the rescuer.
     const mass = this.stuck.body.mass()
     const force = mass * 9.81 * 2
