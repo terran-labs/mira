@@ -197,17 +197,22 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const height: N = nose.mul(0.06).mul(bedSeen).add(laminae.mul(0.004))
     .add(lump.mul(0.03)).add(grit.mul(0.012)).add(sand.mul(0.0035).mul(float(1).sub(silt)))
     .sub(pit.mul(0.022)).mul(relief / scale)
-  const normal = (weight: N = 1): N => {
+  const normal = (weight: N = 1): N => Fn(() => {
     const dH = vec2(height.dFdx(), height.dFdy()).mul(weight)
     const sx = positionView.dFdx()
     const sy = positionView.dFdy()
     const n = normalView
-    const r1 = sy.cross(n)
-    const r2 = n.cross(sx)
-    const det = sx.dot(r1)
-    const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
-    return det.abs().mul(n).sub(grad).normalize()
-  }
+    const out = n.toVar()
+    // Derivatives run unconditionally for uniform 2x2 quad evaluation; skip Mikkelsen cross/normalize on flat/distant pixels.
+    If(dH.x.abs().add(dH.y.abs()).greaterThan(1e-6), () => {
+      const r1 = sy.cross(n)
+      const r2 = n.cross(sx)
+      const det = sx.dot(r1)
+      const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
+      out.assign(det.abs().mul(n).sub(grad).normalize())
+    })
+    return out
+  })()
   return { gain, paint, roughness, normal }
 }
 
@@ -631,7 +636,8 @@ export class BenthicReef implements System {
         p.updateMatrix()
       }
       const dx = s.center.x + ox - c.x, dy = s.center.y - c.y, dz = s.center.z + oz - c.z
-      const inRange = p.count > 0 && Math.sqrt(dx * dx + dy * dy + dz * dz) - s.radius < maxDist &&
+      const maxR = maxDist + s.radius
+      const inRange = p.count > 0 && dx * dx + dy * dy + dz * dz < maxR * maxR &&
         !overHorizon(s.center.x + ox, s.center.z + oz, s.radius, s.center.y + s.radius)
       if (!inRange) { p.visible = false; continue }
       if (hasFrustum) {
