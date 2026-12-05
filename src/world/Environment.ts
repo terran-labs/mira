@@ -494,19 +494,21 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       auroraOut += (out - auroraOut) * Math.min(1, dt / 10)
       auroraLit = night * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(moonAmount(sun[1]), sky.cloudCoverage.value)
       sky.aurora.gate.value = auroraLit
-      sky.aurora.height.value = skyAuroraHeight.value
-      // Its own clock, kept under an hour so the shader's noise keeps its precision.
-      sky.aurora.clock.value = (sky.aurora.clock.value + dt * skyAuroraSpeed.value) % 3600
-      sky.aurora.seed.value = auroraSeed(worldSeed.value)
-      // The pole side of the sky, by hemisphere alone: near the equator the season would
-      // otherwise flip it from one day to the next. It turns over about twenty seconds when
-      // the camera crosses the equator, and holds within a few degrees of it.
-      const latitude = surfaceObserver.latitude
-      if (Math.abs(latitude) > 0.05 || poleSide === 0) poleSide = latitude < 0 ? -1 : 1
-      sunDirectionAt(0, poleSide * 45, P.sunAzimuth.value, poleScratch, 0)
-      const want = auroraPoleHeading(poleScratch[0], poleScratch[2], poleHeading)
-      poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt / 20)) : want
-      sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
+      if (auroraLit > 0 || !Number.isFinite(poleHeading)) {
+        sky.aurora.height.value = skyAuroraHeight.value
+        // Its own clock, kept under an hour so the shader's noise keeps its precision.
+        sky.aurora.clock.value = (sky.aurora.clock.value + dt * skyAuroraSpeed.value) % 3600
+        sky.aurora.seed.value = auroraSeed(worldSeed.value)
+        // The pole side of the sky, by hemisphere alone: near the equator the season would
+        // otherwise flip it from one day to the next. It turns over about twenty seconds when
+        // the camera crosses the equator, and holds within a few degrees of it.
+        const latitude = surfaceObserver.latitude
+        if (Math.abs(latitude) > 0.05 || poleSide === 0) poleSide = latitude < 0 ? -1 : 1
+        sunDirectionAt(0, poleSide * 45, P.sunAzimuth.value, poleScratch, 0)
+        const want = auroraPoleHeading(poleScratch[0], poleScratch[2], poleHeading)
+        poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt / 20)) : want
+        sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
+      }
     } else {
       auroraOut = 0
       curtainSeconds += dt

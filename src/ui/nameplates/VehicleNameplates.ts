@@ -120,6 +120,7 @@ interface Plate {
   alpha: number; target: number
   /** Last written values, so unchanged frames write nothing. */
   color: string; text: string; tag: string; transform: string; width: number; opacity: number; displayed: boolean
+  paddingRight: string; isBot: boolean; isCompact: boolean; rawName: string; rawRole: string | undefined; widthCached: boolean; widthMore: number; widthTag: string; widthCompact: boolean
 }
 /** One pooled overlay, drawn once per frame after the camera has moved (see renderHook.ts). */
 export class VehicleNameplates {
@@ -183,7 +184,8 @@ export class VehicleNameplates {
       el.append(name, note, more); this.root.append(el)
       p = { el, name, note, more, moreCount: 0, moreWant: 0, moreSince: -Infinity, candidate: { id, bot: false, x: 0, y: 0, distance: 0, width: 0, height: 0, compact: false, held: false, nudged: false },
         stamp: 0, shown: { value: false, since: -Infinity }, behind: { value: false, since: -Infinity }, lifted: { value: false, since: -Infinity }, offered: false, nudge: { x: 0, v: 0 }, compact: { value: false, since: -Infinity }, px: NaN, scale: 1,
-        alpha: 0, target: 0, color: '', text: '', tag: '', transform: '', width: 0, opacity: -1, displayed: false }
+        alpha: 0, target: 0, color: '', text: '', tag: '', transform: '', width: 0, opacity: -1, displayed: false,
+        paddingRight: '', isBot: false, isCompact: false, rawName: '', rawRole: undefined, widthCached: false, widthMore: -1, widthTag: '', widthCompact: false }
     }
     this.reset(p)
     p.candidate.id = id; p.el.dataset.vehicle = id
@@ -196,6 +198,7 @@ export class VehicleNameplates {
     p.nudge.x = p.nudge.v = 0; p.candidate.held = p.candidate.nudged = false; p.compact.value = false; p.compact.since = -Infinity; p.px = NaN
     p.alpha = p.target = 0; this.paint(p)
     p.moreWant = 0; p.moreSince = -Infinity; this.showMore(p, 0)
+    p.widthCached = false
   }
   /** Write the stacked count, and the padding that keeps the name clear of it. */
   private showMore(p: Plate, count: number): void {
@@ -274,14 +277,25 @@ export class VehicleNameplates {
       // The tag stays written when compact: the plate folds it away (label-plate.css) as it fades.
       // A bot is marked by the bot icon before its name (playerMarks.ts), never by the word: its
       // second line is only its note, and without one the plate is a single line.
-      const name = t.name.slice(0, 48), tag = [t.bot ? '' : 'Player', t.note].filter(Boolean).join(' · ')
-      // Room on the name line for the stacked count, if any: the plate grows by it.
-      const moreWidth = p.moreCount ? Math.ceil(textWidth(`+${p.moreCount}`, MORE_FONT, NAME_SPACING, 10)) + MORE_GAP : 0
-      // An even width, so centring by -50% lands on whole pixels and the text stays sharp.
-      const width = 2 * Math.round(Math.min(PLATE_MAX, Math.max(PLATE_MIN, PLATE_INSET + moreWidth + Math.max(
-        textWidth(name, t.bot ? BOT_NAME : PERSON_NAME, NAME_SPACING, base) + (t.bot ? BOT_MARK_WIDTH : t.role === 'creator' ? CREATOR_MARK_WIDTH : PERSON_MARK_WIDTH), compact ? 0 : textWidth(tag, t.bot ? BOT_TAG : PERSON_TAG, TAG_SPACING, t.bot ? 9 : 10)))) / 2)
-      const padding = moreWidth ? `${(t.bot ? 9 : 10) + moreWidth}px` : ''
-      if (p.el.style.paddingRight !== padding) p.el.style.paddingRight = padding
+      const name = t.name.length > 48 ? t.name.slice(0, 48) : t.name
+      const tag = t.bot ? t.note : (t.note ? `Player · ${t.note}` : 'Player')
+      // Reuse cached plate width once fonts have loaded and name/tag/compact/moreCount/role are unchanged.
+      const fontsReady = document.fonts?.status === 'loaded'
+      let width = p.width
+      const identityChanged = p.rawName !== name || p.isBot !== t.bot || p.rawRole !== t.role
+      if (!p.widthCached || !fontsReady || identityChanged || p.widthCompact !== compact || p.widthMore !== p.moreCount || (!compact && p.widthTag !== tag)) {
+        // Room on the name line for the stacked count, if any: the plate grows by it.
+        const moreWidth = p.moreCount ? Math.ceil(textWidth(`+${p.moreCount}`, MORE_FONT, NAME_SPACING, 10)) + MORE_GAP : 0
+        // An even width, so centring by -50% lands on whole pixels and the text stays sharp.
+        width = 2 * Math.round(Math.min(PLATE_MAX, Math.max(PLATE_MIN, PLATE_INSET + moreWidth + Math.max(
+          textWidth(name, t.bot ? BOT_NAME : PERSON_NAME, NAME_SPACING, base) + (t.bot ? BOT_MARK_WIDTH : t.role === 'creator' ? CREATOR_MARK_WIDTH : PERSON_MARK_WIDTH), compact ? 0 : textWidth(tag, t.bot ? BOT_TAG : PERSON_TAG, TAG_SPACING, t.bot ? 9 : 10)))) / 2)
+        const padding = moreWidth ? `${(t.bot ? 9 : 10) + moreWidth}px` : ''
+        if (p.paddingRight !== padding) { p.paddingRight = padding; p.el.style.paddingRight = padding }
+        p.widthCached = fontsReady
+        p.widthMore = p.moreCount
+        p.widthTag = tag
+        p.widthCompact = compact
+      }
       const height = HEIGHT[t.bot ? 'bot' : 'person'][compact || !tag ? 1 : 0]
       const c = p.candidate
       // The layout tests the plate where it is drawn: its centre, after keeping it on screen.
@@ -297,12 +311,21 @@ export class VehicleNameplates {
         if (p.offered) this.candidates.push(c)
       }
       // Words and styles: written only when they change (every plate carries a tinted glyph or badge).
-      const text = t.bot ? `bot:${name}` : t.role === 'creator' ? `creator:${name}` : name
-      if (p.text !== text || t.color !== p.color) { p.text = text; p.name.replaceChildren(...badgedName({ name, bot: t.bot, color: t.color, role: t.role })) }
+      const colorChanged = t.color !== p.color
+      if (identityChanged || colorChanged || p.text === '') {
+        p.rawName = name; p.rawRole = t.role
+        p.text = t.bot ? `bot:${name}` : t.role === 'creator' ? `creator:${name}` : name
+        p.name.replaceChildren(...badgedName({ name, bot: t.bot, color: t.color, role: t.role }))
+      }
       if (p.tag !== tag) { p.tag = tag; p.note.textContent = tag }
-      p.el.classList.toggle('is-bot', t.bot); p.el.classList.toggle('is-person', !t.bot); p.el.classList.toggle('is-compact', compact)
+      if (p.isBot !== t.bot || !p.el.classList.contains(t.bot ? 'is-bot' : 'is-person')) {
+        p.isBot = t.bot
+        p.el.classList.toggle('is-bot', t.bot)
+        p.el.classList.toggle('is-person', !t.bot)
+      }
+      if (p.isCompact !== compact) { p.isCompact = compact; p.el.classList.toggle('is-compact', compact) }
       // --vehicle-tint is the same colour under the name chat's speaker mark reads (src/ui/chat).
-      if (t.color !== p.color) { p.color = t.color; const tint = liftTint(t.color); p.el.style.setProperty('--plate-tint', tint); p.el.style.setProperty('--vehicle-tint', tint) }
+      if (colorChanged) { p.color = t.color; const tint = liftTint(t.color); p.el.style.setProperty('--plate-tint', tint); p.el.style.setProperty('--vehicle-tint', tint) }
       if (width !== p.width) { p.width = width; p.el.style.width = `${width}px` }
       p.scale = scale
       this.place(p, x, y, w, dpr, dt, c.width, scale)
