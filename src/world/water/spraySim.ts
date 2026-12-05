@@ -41,8 +41,6 @@ const D = 13, DX = 0, DY = 1, DZ = 2, DVX = 3, DVY = 4, DVZ = 5, DAGE = 6, DLIFE
 // Wake point layout: position, outward drift velocity, age, life, starting half width, strength, linked to previous.
 const W = 12, WX = 0, WY = 1, WZ = 2, WVX = 3, WVZ = 4, WAGE = 5, WLIFE = 6, WWIDTH = 7, WSTRENGTH = 8, WLINK = 9, WSPREAD = 10, WRUN = 11
 // Ring layout.
-// Distinct from the entry ring (0), wake ring (1), ripplet (2) and original collar (3).
-const BREACH_LACE = -1
 const R = 8, RX = 0, RY = 1, RZ = 2, RAGE = 3, RLIFE = 4, RSIZE = 5, RSTRENGTH = 6, RSOFT = 7
 /** Arms per vehicle: left, right and the churned wash down the middle. */
 export const ARMS = 3
@@ -206,8 +204,6 @@ interface VehicleState {
   shedCarry: number
   shedHull: boolean
   shedReach: number
-  /** Highest fraction of hull height exposed on this breach; negative when idle. */
-  exposure: number
   /** It has been wholly under since it last came out: an exit may fire. */
   under: boolean
   /** Simulation time of its last exit splash. */
@@ -244,12 +240,7 @@ export class SpraySim {
    * its top went under at which it is full size (water.splash.zorbBreachDepth, metres).
    */
   exitScale = 1
-  /** Whether the last vehicle call was under water or shedding a newly exposed band. */
-  breachReplacesWake = false
   restrainedWake = false
-  treatment = 0
-  windAt?: (x: number, y: number, z: number, out: { x: number; y: number; z: number }) => void
-  private breeze = { x: 0, y: 0, z: 0 }
   depthGain = .08
   zorbBreach = 1
   zorbBreachDepth = 8
@@ -292,10 +283,6 @@ export class SpraySim {
   refused = 0
   private slotUsed: Uint8Array
   private time = 0
-  private sortUntil = -Infinity
-  private order: number[] = []
-  private depths?: Float32Array
-  private readonly fartherFirst = (a: number, b: number) => this.depths![b] - this.depths![a] || this.droplets[a * D + DSEED] - this.droplets[b * D + DSEED]
   private seed = 0x5eed
   /** Droplets emitted, for their drawn size. */
   private drops = 0
@@ -436,7 +423,7 @@ export class SpraySim {
     }
     this.slotUsed[slot] = 1
     this.armKind.fill(0, slot * ARMS, slot * ARMS + ARMS)
-    s = { slot, seen: this.time, submerged: 0, x, z, dirX: 0, dirZ: 1, bow: 0, tail: 0, mist: 0, touching: false, speed: 0, ball: 0, dry: 0, depth: 0, deepest: 0, under: false, exitAt: -Infinity, clearAt: -Infinity, enterAt: -Infinity, shed: 0, shedSize: 0, shedCarry: 0, shedHull: false, shedReach: 0, exposure: -1 }
+    s = { slot, seen: this.time, submerged: 0, x, z, dirX: 0, dirZ: 1, bow: 0, tail: 0, mist: 0, touching: false, speed: 0, ball: 0, dry: 0, depth: 0, deepest: 0, under: false, exitAt: -Infinity, clearAt: -Infinity, enterAt: -Infinity, shed: 0, shedSize: 0, shedCarry: 0, shedHull: false, shedReach: 0 }
     const kept = this.crossings.get(id)
     if (kept) { Object.assign(s, kept, { seen: this.time }); this.crossings.delete(id) }
     this.vehicles.set(id, s)
@@ -449,7 +436,6 @@ export class SpraySim {
    * true when this call detected an entry splash.
    */
   vehicle(id: string, x: number, y: number, z: number, vx: number, vy: number, vz: number, submerged: number, dt: number, scale = 1, shape: WakeShape = HULL_SHAPE, touchdown = false): boolean {
-    this.breachReplacesWake = false
     if (!Number.isFinite(x + y + z + vx + vy + vz)) return false
     dt = Math.max(0, Math.min(.1, Number.isFinite(dt) ? dt : 0))
     scale = Math.max(.25, Math.min(3, scale))
@@ -470,8 +456,6 @@ export class SpraySim {
     // Wholly under (its top below the surface, with the depth known) it touches no surface: no bow
     // spray, no wake, no cushion/downwash mark and no trail.
     const wholeUnder = depthKnown && shape.under! > 0
-    const gradualBreach = this.treatment > 0
-    if (!gradualBreach || wholeUnder || teleported || vy < -EXIT_RISE) s.exposure = -1
     if (depthKnown && shape.under! + shape.height! < 0) s.clearAt = this.time
     // In: its bottom clear of the water a moment ago and in it now.
     const wasClear = !depthKnown || (this.time - s.clearAt < ENTRY_CLEAR && shape.under! + shape.height! >= 0)
@@ -491,9 +475,7 @@ export class SpraySim {
     for (let a = 0; a < ARMS; a++) this.armKind[s.slot * ARMS + a] = 3
     s.ball = ball
     const fresh = teleported || skipped || s.under
-    const peeling = gradualBreach && vy > EXIT_RISE && (s.under || s.exposure >= 0)
-    this.breachReplacesWake = gradualBreach && (wholeUnder || peeling)
-    if (wet && dt > 0 && !peeling) {
+    if (wet && dt > 0) {
       // Bow spray: rate grows with speed; a slow wade sheds only the odd drop.
       // Demand is measured before throttling; measuring after it would chase its own tail.
       const want = this.throttle
@@ -549,38 +531,25 @@ export class SpraySim {
       // The caller's depth of the craft's top: wholly under past the band, out once its hull
       // clears (a ball: as its upper dome breaks ~45% of radius above the surface, capped at 1.2 m).
       // The burst follows the rising centre. A coastal dive can immerse most of a
-      // large ball without ever putting its crown under. Peeling starts at the crown.
-      const crossingDepth = under! + (!gradualBreach && this.liquid === 'water' ? ball : 0)
+      // large ball without ever putting its crown under.
+      const crossingDepth = under! + (this.liquid === 'water' ? ball : 0)
       if (crossingDepth > EXIT_BAND) { s.under = true; s.deepest = Math.max(s.deepest, crossingDepth) }
       const clear = ball ? Math.min(ball * .45, 1.2) : Math.min(height! * EXIT_OUT, .5)
-      out = crossingDepth < (gradualBreach ? 0 : -clear)
+      out = crossingDepth < -clear
     } else {
       if (sub < .999) s.depth = sub
       else s.depth = Math.max(s.depth, 1) - vy * dt
       const top = ball ? 2 * ball : 1
       if (s.depth > top + EXIT_BAND) { s.under = true; s.deepest = Math.max(s.deepest, s.depth - top) }
-      out = ball || gradualBreach ? s.depth < top : sub < EXIT_OUT
+      out = ball ? s.depth < top : sub < EXIT_OUT
     }
     if (s.under && out && vy > EXIT_RISE && !teleported) {
-      if (gradualBreach) {
-        this.exits++
-        s.exposure = 0
-        s.shed = 0
-        s.shedCarry = 0
-        const depthGain = ball ? Math.min(1.5, s.deepest / this.zorbBreachDepth) * this.zorbBreach : 1 + Math.min(30, s.deepest) * this.depthGain
-        s.shedSize = Math.min(2, depthGain * this.exitScale * Math.sqrt(vy / 4) * size)
-      } else {
-        const k = this.exitSplash(x, y, z, vx, vy, vz, scale * size, ball, s.deepest)
-        if (ball && k > 0) { s.shed = .65 + .35 * Math.min(1.4, k); s.shedSize = k; s.shedCarry = 0; s.shedHull = false; s.shedReach = ball }
-        else if (!ball && k > .05) { s.shed = .45 + .25 * Math.min(1.2, k); s.shedSize = Math.min(1.5, k); s.shedCarry = 0; s.shedHull = true; s.shedReach = shape.beam ?? 1.2 }
-      }
+      const k = this.exitSplash(x, y, z, vx, vy, vz, scale * size, ball, s.deepest)
+      if (ball && k > 0) { s.shed = .65 + .35 * Math.min(1.4, k); s.shedSize = k; s.shedCarry = 0; s.shedHull = false; s.shedReach = ball }
+      else if (!ball && k > .05) { s.shed = .45 + .25 * Math.min(1.2, k); s.shedSize = Math.min(1.5, k); s.shedCarry = 0; s.shedHull = true; s.shedReach = shape.beam ?? 1.2 }
       s.under = false; s.deepest = 0; s.exitAt = this.time
     } else if (s.under && out) { s.under = false; s.deepest = 0 }
     if (wholeUnder && s.shed > 0) s.shed = 0
-    if (s.exposure >= 0 && dt > 0) {
-      const h = depthKnown ? height! : ball ? 2 * ball : 1
-      this.peel(s, x, y, z, vx, vy, vz, h, depthKnown ? -under! : h - s.depth, shape, scale, dt)
-    }
     // Continuous water peeling off an emerging Zorb's waterline and lower curve, or falling from a lifted hull.
     if (s.shed > 0 && dt > 0) {
       s.shed -= dt
@@ -624,43 +593,6 @@ export class SpraySim {
     s.submerged = sub; s.x = x; s.z = z
     this.version++
     return entering
-  }
-
-  /** Each newly exposed band sheds water once. A stationary hull cannot keep emitting. */
-  private peel(s: VehicleState, x: number, y: number, z: number, vx: number, vy: number, vz: number, height: number, freeboard: number, shape: WakeShape, scale: number, dt: number) {
-    const exposed = Math.min(1, Math.max(0, freeboard / height))
-    const previous = s.exposure
-    if (exposed <= previous) return
-    s.exposure = exposed === 1 ? -1 : exposed
-    const runoff = this.treatment === 2, bloom = this.treatment === 3
-    const reach = shape.ball || shape.beam || REF_BEAM
-    // Leave one broken arc at the expanding contact line. A paused or bobbing hull
-    // cannot reprint it because exposure only advances through newly exposed bands.
-    if (previous < .3 && exposed >= .3 && s.shedSize > 0 && scale > 0) {
-      this.ring(x, y, z, reach * 1.35, Math.min(.38, s.shedSize * scale * .24), 1.35, BREACH_LACE)
-    }
-    const count = (runoff ? 32 : bloom ? 23 : 52) * Math.sqrt(reach) * s.shedSize * scale
-    const amount = Math.min(count * (smoothstep01(exposed) - smoothstep01(previous)), dt * this.cap.droplets * .30)
-    this.requested += amount
-    const total = s.shedCarry + amount * this.throttle, n = Math.floor(total)
-    s.shedCarry = total - n
-    if (!n) return
-    this.sortUntil = this.time + 3 // Maximum lifetime of a ballistic drop.
-    this.windAt?.(x, y, z, this.breeze)
-    for (let i = 0; i < n; i++) {
-      const angle = this.random() * 2 * Math.PI, nx = Math.cos(angle), nz = Math.sin(angle)
-      const mist = bloom && this.random() < .32
-      // The runoff clings to the just-exposed skin before falling. Crown and bloom
-      // break at the chord where the body meets the sea, never on its dry dome.
-      const lift = runoff ? Math.min(height * exposed * .65, reach * .45) * this.random() : 0
-      const latitude = 1 - 2 * exposed + lift / reach
-      const r = shape.ball ? reach * Math.sqrt(Math.max(0, 1 - latitude * latitude)) : reach * (.7 + .3 * this.random())
-      const spread = (runoff ? .45 : bloom ? 1.2 : 2.8) * (.4 + this.random())
-      const up = runoff ? .3 - this.random() : mist ? .45 : (.9 + this.random() * 2 + Math.min(12, Math.max(0, vy)) * .25)
-      const size = mist ? .20 + this.random() * .25 : (runoff ? .038 : .017) * (.7 + this.random())
-      const wind = mist ? .65 : .12, hull = runoff ? .82 : .48
-      this.drop(x + nx * r, y + .1 + lift, z + nz * r, vx * hull + nx * spread + this.breeze.x * wind, up, vz * hull + nz * spread + this.breeze.z * wind, size, y, mist ? 1 : 0, scale)
-    }
   }
 
   private drop(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, floor: number, kind: number, scale: number, priority = false, stretch = 1, life = 0) {
@@ -1031,25 +963,12 @@ export class SpraySim {
    * Droplets as vec4 buffers: `a` (x, y, z, radius), `b` (vx, vy, vz, alpha flagged), and optional
    * `c` (stable seed, age fraction 0..1, kind, velocity stretch). Returns the instance count.
    */
-  packDroplets(a: Float32Array, b: Float32Array, c?: Float32Array, view?: { x: number; y: number; z: number }): number {
+  packDroplets(a: Float32Array, b: Float32Array, c?: Float32Array): number {
     const d = this.droplets
     const maxC = c ? c.length >> 2 : Infinity
     const n = Math.min(this.dropletCount, a.length >> 2, b.length >> 2, maxC)
-    // Pool slots move when drops land. Keep near flecks in front of the far mist
-    // regardless of those swaps, using the existing batch and instance layout.
-    const sorted = view && this.treatment > 0 && this.time < this.sortUntil && n > 1
-    if (sorted) {
-      this.depths ??= new Float32Array(this.cap.droplets)
-      this.order.length = n
-      for (let i = 0; i < n; i++) {
-        const o = i * D
-        this.depths[i] = d[o + DX] * view.x + d[o + DY] * view.y + d[o + DZ] * view.z
-        this.order[i] = i
-      }
-      this.order.sort(this.fartherFirst)
-    }
     for (let i = 0; i < n; i++) {
-      const o = (sorted ? this.order[i] : i) * D, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2, age = d[o + DAGE], life = Math.max(1e-3, d[o + DLIFE])
+      const o = i * D, kind = d[o + DKIND], mist = kind === 1, wisp = kind === 2, age = d[o + DAGE], life = Math.max(1e-3, d[o + DLIFE])
       const ageFrac = Math.min(1, Math.max(0, age / life))
       let alpha: number
       if (mist) alpha = Math.sin(Math.PI * ageFrac) * .38
@@ -1098,7 +1017,7 @@ export class SpraySim {
   private packRings(r: Float32Array, count: number, n: number, max: number, a: Float32Array, b: Float32Array, side: Float32Array, look: Float32Array) {
     for (let i = 0; i < count && n < max; i++, n++) {
       const o = i * R, t = r[o + RAGE] / r[o + RLIFE]
-      a[n * 4] = r[o + RX]; a[n * 4 + 1] = r[o + RY]; a[n * 4 + 2] = r[o + RZ]; a[n * 4 + 3] = r[o + RSIZE] * (r[o + RSOFT] === BREACH_LACE ? .85 + .3 * t : .35 + .65 * (1 - (1 - t) ** 2))
+      a[n * 4] = r[o + RX]; a[n * 4 + 1] = r[o + RY]; a[n * 4 + 2] = r[o + RZ]; a[n * 4 + 3] = r[o + RSIZE] * (.35 + .65 * (1 - (1 - t) ** 2))
       b.fill(0, n * 4, n * 4 + 4); side.fill(0, n * 4, n * 4 + 4); b[n * 4 + 3] = r[o + RSOFT]
       const alpha = r[o + RSTRENGTH] * Math.min(1, r[o + RAGE] / .08) * (1 - t) ** 1.5
       look[n * 4] = alpha; look[n * 4 + 1] = alpha; look[n * 4 + 2] = r[o + RAGE]; look[n * 4 + 3] = t
