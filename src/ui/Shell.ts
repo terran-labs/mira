@@ -484,7 +484,12 @@ export class Shell implements System {
     this.inspector = new Inspector(this.element, {
       summary: id => this.inspectorSummary(id),
       // Vehicles are chosen in play only (the lobby offers planets). One design each.
-      vehicles: () => ({ options: PLAY_VEHICLES, current: this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind, pending: this.pendingVehicle }),
+      vehicles: () => {
+        const out = this.inspectorVehicles
+        out.current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
+        out.pending = this.pendingVehicle
+        return out
+      },
       onVehicle: id => this.switchVehicle(id as VehicleKind),
       playerName: () => this.playerName,
       onRename: name => this.setPlayerName(name),
@@ -1205,14 +1210,37 @@ export class Shell implements System {
    * above sea level (m, which the focus display's ALT readout shows).
    */
   setTelemetry(speed: number, altitude: number, thrust?: number, seaAltitude = altitude, thrustHeld = false): void { this.telemetry.speed = speed; this.telemetry.altitude = altitude; this.telemetry.thrust = thrust; this.telemetry.thrustHeld = thrustHeld; this.telemetry.seaAltitude = seaAltitude }
+  private readonly inspectorVehicles: { options: typeof PLAY_VEHICLES; current: string; pending?: VehicleKind } = { options: PLAY_VEHICLES, current: 'buggy-syn3h', pending: undefined }
+  private lastWorldSumMin = -1
+  private lastWorldSumName = ''
+  private lastWorldSumPlanet = ''
+  private lastWorldSumText = ''
+  private lastGameSumName = ''
+  private lastGameSumVehicle = ''
+  private lastGameSumMode = -1
+  private lastGameSumText = ''
+
   private inspectorSummary(id: string): string {
     if (id === 'world') {
       const hour = currentHour()
-      const time = `${String(Math.floor(hour) % 24).padStart(2, '0')}:${String(Math.floor((hour % 1) * 60)).padStart(2, '0')}`
-      return `${currentWorldName()} · ${currentPlanet().label} · ${time}`
+      const h = Math.floor(hour) % 24, m = Math.floor((hour % 1) * 60), minKey = h * 60 + m
+      const wn = currentWorldName(), pl = currentPlanet().label
+      if (minKey !== this.lastWorldSumMin || wn !== this.lastWorldSumName || pl !== this.lastWorldSumPlanet) {
+        this.lastWorldSumMin = minKey; this.lastWorldSumName = wn; this.lastWorldSumPlanet = pl
+        this.lastWorldSumText = `${wn} · ${pl} · ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+      }
+      return this.lastWorldSumText
     }
     // Game: who you are and what is being played, "Ada · Buggy · Explore".
-    if (id === 'game') { const current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind; const playing = Number(params.get('game.mode')?.value ?? 2); return [this.playerName, PLAY_VEHICLES.find(vehicle => vehicle.id === current)?.label ?? '', modeName(playing)].filter(Boolean).join(' · ') }
+    if (id === 'game') {
+      const current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
+      const playing = Number(params.get('game.mode')?.value ?? 2)
+      if (this.playerName !== this.lastGameSumName || current !== this.lastGameSumVehicle || playing !== this.lastGameSumMode) {
+        this.lastGameSumName = this.playerName; this.lastGameSumVehicle = current; this.lastGameSumMode = playing
+        this.lastGameSumText = [this.playerName, PLAY_VEHICLES.find(vehicle => vehicle.id === current)?.label ?? '', modeName(playing)].filter(Boolean).join(' · ')
+      }
+      return this.lastGameSumText
+    }
     return ''
   }
   /**
@@ -3362,11 +3390,20 @@ export class Shell implements System {
     const rack = (window as unknown as { miraNet?: { gear?: GearRack } }).miraNet?.gear
     this.hasSeveralGear = (rack?.list().length ?? 0) > 1
   }
+  private lastGIOn = false
+  private lastGIVal = NaN
+  private lastGILevel = ''
+  private lastGITier = ''
+  private lastGIBudgetQ = -1
+
   private updateGI(): void {
     // Match the post gate: lite and full allow effects selected by their strength.
     const value = Number(params.get('post.gi')?.value ?? 0), on = Boolean(params.get('post.on')?.value)
     const state = this.game.quality.getQualityState(), level = state.name
     const budget = Math.min(1, Math.max(0, this.game.quality.postBudget))
+    const budgetQ = Math.round(budget * 100)
+    if (on === this.lastGIOn && value === this.lastGIVal && level === this.lastGILevel && state.postTier === this.lastGITier && budgetQ === this.lastGIBudgetQ) return
+    this.lastGIOn = on; this.lastGIVal = value; this.lastGILevel = level; this.lastGITier = state.postTier; this.lastGIBudgetQ = budgetQ
     const tier = postTier({ on, tier: state.postTier, shed: 1 - budget })
     const eligible = tier === 'lite' || tier === 'full'
     let status: string
@@ -3900,10 +3937,12 @@ export class Shell implements System {
     }
     // The stylesheet drops frost at the lowest graphics level.
     // Frost goes at the lowest graphics level, and when the quality ladder is shedding post effects.
-    const boot = document.documentElement.dataset.boot
-    this.driveGlassFrame?.(this.playing, !this.transitioning && !this.qualityVeil && !this.userPaused &&
-      !this.game.holdDraws && !this.game.quality.isLoading && !document.hidden &&
-      boot !== 'loading' && boot !== 'ready')
+    if (this.driveGlassFrame) {
+      const boot = document.documentElement.dataset.boot
+      this.driveGlassFrame(this.playing, !this.transitioning && !this.qualityVeil && !this.userPaused &&
+        !this.game.holdDraws && !this.game.quality.isLoading && !document.hidden &&
+        boot !== 'loading' && boot !== 'ready')
+    }
     const qLevel = qualityLevel()
     const gfx = qLevel >= 2 ? '0' : String(levelNumber(graphicsLevel.value))
     const frost = qualityBudget().uiFrost && qLevel < 2 ? 'on' : 'off'
@@ -4115,7 +4154,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     kind: activePlayer.kind, x: 0, y: 0, z: 0, brakes: false, special: false, fire: false, zorbed: false,
   }
   const bridge = game.add({ update(dt = 0) {
-    const v = activePlayer.body.linvel(), p = activePlayer.body.translation(), speed = Math.hypot(v.x, v.y, v.z)
+    const v = activePlayer.body.linvel(), p = activePlayer.body.translation(), speed = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
     shell.setSpeed(speed)
     const q = activePlayer.body.rotation()
     const heading = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))

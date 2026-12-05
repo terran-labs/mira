@@ -223,7 +223,7 @@ export interface MarkPlace { x: number; y: number; distance: number; bearing: nu
  * `turnOffset` first when the map is heading up.
  */
 export function placeMark(dx: number, dz: number, unitsPerMetre: number, lane: number, out: MarkPlace): MarkPlace {
-  const distance = Math.hypot(dx, dz), r = distance * unitsPerMetre
+  const distance = Math.sqrt(dx * dx + dz * dz), r = distance * unitsPerMetre
   const bearing = Math.atan2(dz, dx)
   const s = Math.min(1, Math.max(0, (r - (RIM_UNITS - HANDOVER)) / (2 * HANDOVER)))
   const blend = s * s * (3 - 2 * s)
@@ -594,7 +594,7 @@ export class Minimap {
     for (let a = 0; a < order.length; a++) {
       const s = this.slots[order[a]]
       if (s.kind === 'landmark' || s.place.blend <= 0 || !s.shown || s.crowd || !this.collides(a, s)) continue
-      const x0 = s.place.x, y0 = s.place.y, radius = Math.hypot(x0, y0), turn = (2 * s.look.radius + 1.5) / Math.max(1, radius)
+      const x0 = s.place.x, y0 = s.place.y, radius = Math.sqrt(x0 * x0 + y0 * y0), turn = (2 * s.look.radius + 1.5) / Math.max(1, radius)
       let free = false
       for (let step = 1; step <= 8 && !free; step++) {
         const angle = s.place.bearing + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * turn
@@ -662,7 +662,7 @@ export class Minimap {
     for (let k = first; k <= last; k++) widest = Math.max(widest, this.at(start, k).look.radius)
     const step = Math.max(span / (count - 1), (2 * widest + 1.5) / RIM_UNITS), centre = from + span / 2
     for (let k = first; k <= last; k++) {
-      const s = this.at(start, k), angle = centre + (k - first - (count - 1) / 2) * step, radius = Math.hypot(s.place.x, s.place.y)
+      const s = this.at(start, k), angle = centre + (k - first - (count - 1) / 2) * step, radius = Math.sqrt(s.place.x * s.place.x + s.place.y * s.place.y)
       s.place.x = Math.cos(angle) * radius; s.place.y = Math.sin(angle) * radius; s.crowd = true
     }
   }
@@ -801,7 +801,7 @@ export class Minimap {
   private rimGlyph(ctx: CanvasRenderingContext2D, s: Slot, alpha: number, m: number): void {
     const person = s.kind === 'person'
     const metrics = rimArrowMetrics(s.kind, s.fade, m, this.px, s.crowd, this.rimMetrics)
-    const base = Math.hypot(s.place.x, s.place.y)
+    const base = Math.sqrt(s.place.x * s.place.x + s.place.y * s.place.y)
     const invBase = base > 1e-6 ? 1 / base : 0
     const dx = s.place.x * invBase, dy = s.place.y * invBase
     const angle = Math.atan2(s.place.y, s.place.x)
