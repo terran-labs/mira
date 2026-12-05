@@ -546,6 +546,7 @@ export class MiraBuggy extends Vehicle {
     this.comLocal.set(0, y, -0.2)
     this.body.setAdditionalMassProperties(MASS, this.comLocal, this.inertia, this.inertiaFrame, true)
     this.body.recomputeMassPropertiesFromColliders()
+    this.ub?.syncCom()
   }
 
   private lastBodyGrip = NaN
@@ -612,14 +613,14 @@ export class MiraBuggy extends Vehicle {
   protected applyForces(dt: number): void {
     const ub = this.ub
     const b = this.body
-    this.updateTyres(dt, b.isKinematic())
+    const kinematic = b.isKinematic()
+    this.updateTyres(dt, kinematic)
     ub.begin()
     const q = ub.q
     const pos = ub.pos
     this.up.copy(UP).applyQuaternion(q)
     this.down.copy(this.up).negate()
-    const kinematic = b.isKinematic()
-    const lv = kinematic ? this.carriedVelocity(pos, dt) : b.linvel()
+    const lv = kinematic ? this.carriedVelocity(pos, dt) : ub.linvel
     if (!kinematic) this.carriedValid = false
     this.feelBlow(lv, pos, dt, kinematic)
     const speedSq = lv.x * lv.x + lv.y * lv.y + lv.z * lv.z
@@ -694,8 +695,8 @@ export class MiraBuggy extends Vehicle {
     this.steer[2] = this.steer[3] = -Math.atan2(s, 1 - Math.abs(s))
     // Body velocity and turn rate in the body's frame (Unity: x right, z forward; yaw left
     // positive), for the steering assist and the aerodynamics below.
-    const vl = ub.inverseTransformDirectionUnity(kinematic ? this.v2.set(lv.x, lv.y, lv.z) : ub.velocity, this.vLocal)
-    const wv = b.angvel()
+    const vl = ub.inverseTransformDirectionUnity(lv, this.vLocal)
+    const wv = ub.angvel
     const yawRate = wv.x * this.up.x + wv.y * this.up.y + wv.z * this.up.z
     if (buggyNextGen.value) {
       // Opposite front and rear angles turn on a radius of about WHEELBASE / (tan f + tan r).
@@ -795,7 +796,7 @@ export class MiraBuggy extends Vehicle {
     // the beach. inLiquid is last step's value here.
     const hull = this.liquidState.hull
     if (this.lavaDepth > 0 || this.inLiquid || hull.mean > 0) {
-      const vf = ub.inverseTransformDirectionUnity(ub.velocity, this.v1).z
+      const vf = ub.inverseTransformDirectionUnity(ub.linvel, this.v1).z
       const drag = this.lavaDepth > 0 || (hull.mean > 0 && hull.liquid === 'lava') ? LAVA_MOTOR_DRAG * Math.max(0.5, lavaThickness.value) : WATER_MOTOR_DRAG
       this.motorSpeed = vf + (this.motorSpeed - vf) * Math.exp(-drag * dt)
     }
@@ -834,7 +835,7 @@ export class MiraBuggy extends Vehicle {
       this.totalSuspensionCompression += this.hitCompress[i]
       this.hitPoint.copy(this.down).multiplyScalar(hit.timeOfImpact).add(this.origin)
 
-      const pv = this.mountVelocity(i, q, b.velocityAtPoint(this.origin))
+      const pv = this.mountVelocity(i, q, ub.velocityAtPoint(this.origin, this.v3))
       const hitVel = this.hitVelocity[i]
       eff.grounded = true
       eff.point.copy(this.hitPoint)
@@ -1143,7 +1144,7 @@ export class MiraBuggy extends Vehicle {
    * In regen and hold the motor is a fixed reference the tyres pull the body toward.
    */
   private drivetrain(dt: number, y: number): void {
-    const vf = this.ub.inverseTransformDirectionUnity(this.ub.velocity, this.v1).z
+    const vf = this.ub.inverseTransformDirectionUnity(this.ub.linvel, this.v1).z
     this.drive = this.driveMode(y, vf)
     if (this.brakes) {
       this.motorSpeed = 0
