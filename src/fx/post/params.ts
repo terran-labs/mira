@@ -121,7 +121,7 @@ export const postHeat = defineParam({ id: 'post.heat', label: 'Heat shimmer over
  * within post.underwaterFocusNear and fully soft past post.underwaterFocusFar. Drawn only
  * while the camera is in water: above it the pass is not redrawn and its composite is skipped.
  * 0 removes it from the pipeline. Ships off in production (default 0); on in beta (betaDefault 1)
- * at Ultra and Cinematic via PRESET_TABLE for owner review (issue 204).
+ * at Cinematic and Ultra via PRESET_TABLE for owner review (issue 204).
  */
 export const postUnderwaterFocus = defineParam({ id: 'post.underwaterFocus', label: 'Underwater murk focus (distance blur)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1.5, step: 0.05, deferred: true })
 export const postUnderwaterFocusNear = defineParam({ id: 'post.underwaterFocusNear', label: 'Underwater focus: sharp within (m of water)', group: g, scope: c, default: 9, min: 1, max: 40, step: 0.5 })

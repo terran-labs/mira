@@ -235,7 +235,7 @@ try {
       const rows = []
       for (let level = 0; level <= 5; level++) {
         await page.evaluate((level) => window.mira.params.set('gfx.quality', level), level)
-        // A level this machine cannot run headless (Cinematic stalls here) is reported as not run.
+        // A level this machine cannot run headless (Ultra stalls here) is reported as not run.
         if (!await ticks(page, 240).then(() => true, () => false)) { console.log(`lod ${worlds[0]} level ${level}: the game did not advance; not measured`); rows.push({ level, notRun: true }); break }
         const row = { level }
         // From far to near, so each figure is the level a mushroom settles at on the way in.

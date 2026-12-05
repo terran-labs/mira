@@ -62,7 +62,7 @@ Same device, same night, same source. Costs are GPU time unless they say otherwi
   clouds alone are 5.9 ms. Switching ambient occlusion on cost 9.1 ms and contact shadows
   5.5 ms, measured across the material recompile the switch causes; their steady cost was not
   separated from it.
-- **Cinematic is a desktop level.** Its post chain alone is 34 ms of its frame on this GPU.
+- **Ultra is a desktop level.** Its post chain alone is 34 ms of its frame on this GPU.
 - **Most single effects are small.** Bloom is 0.6 to 1.2 ms. Ground cover is 0.5 to 1.2 ms in
   10 draw calls. Heat shimmer 0.7 ms. Shadows level 2 about 0.9 ms. Flare, motion blur,
   caustics, ripples, tyre marks, fog banks, headlight cones, sky reflection, water detail,
@@ -89,14 +89,14 @@ In code: `LEVELS`, `PRESET_TABLE` and the governor in `src/core/quality.ts`
 | 1 Low | 1 | 30 | 960 | 0 | 4 | 1400 | 0.75 | base |
 | 2 Medium | 1 | 60 | 960 | 1 | 4 | 1400 | 0.75 | lite |
 | 3 High | 1.25 | 60 | 1600 | 1 | 6 | 2200 | 0.9 | lite |
-| 4 Ultra | 1.5 | 60 | 2400 | 2 | 8 | 3000 | 1 | full |
-| 5 Cinematic | 2 | 60 | 4800 | 3 | all | 3000 | 1 | full |
+| 4 Cinematic | 1.5 | 60 | 2400 | 2 | 8 | 3000 | 1 | full |
+| 5 Ultra | 2 | 60 | 4800 | 3 | all | 3000 | 1 | full |
 <!-- /generated:levels -->
 
 Settings each level owns, chosen for what they cost ("default" is the parameter's own default):
 
 <!-- generated:presets (from PRESET_TABLE in src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->
-| Setting | Minimal | Low | Medium | High | Ultra | Cinematic |
+| Setting | Minimal | Low | Medium | High | Cinematic | Ultra |
 |---|---|---|---|---|---|---|
 | `gfx.shadowQuality` | 0 | 0 | 1 | 1 | 2 | 3 |
 | `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |

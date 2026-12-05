@@ -6,7 +6,7 @@
 //   tools/heavy.sh node tools/switch-after-climb.mjs <built checkout> [label]
 //
 // Per backend (WebGPU, WebGL 2): enter at Medium, then climb in play through the shell's veil
-// (as a player does) to High, then Ultra. After each climb, switch buggy, jet, hovercraft, buggy:
+// (as a player does) to High, then Cinematic. After each climb, switch buggy, jet, hovercraft, buggy:
 // each the first switch to that kind at that level. For each switch, the render pipelines
 // created in the two seconds after it and the swap call's time. Also each climb's veil time.
 import { writeFile } from 'node:fs/promises'

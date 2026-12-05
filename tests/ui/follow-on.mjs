@@ -33,9 +33,9 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop','ip
       mira.shell.configurePerformance(f.source)
       mira.shell.configurePerformance(f.source)
       // A fake quality controller: six levels, Auto, and the calls the panel makes.
-      const names=['Minimal','Low','Medium','High','Ultra','Cinematic']
+      const names=['Minimal','Low','Medium','High','Cinematic','Ultra']
       f.qualityListeners=new Set();f.qualityCalls={level:[],auto:[]}
-      f.qualityState=Object.freeze({level:4,name:'Ultra',auto:true,pinned:false,rung:0,rungs:3,easing:null,ceiling:5,postTier:'full',presetIds:[],preset:{},overrides:{}})
+      f.qualityState=Object.freeze({level:4,name:'Cinematic',auto:true,pinned:false,rung:0,rungs:3,easing:null,ceiling:5,postTier:'full',presetIds:[],preset:{},overrides:{}})
       f.emitQuality=patch=>{f.qualityState=Object.freeze({...f.qualityState,...patch});for(const listener of f.qualityListeners)listener(f.qualityState)}
       f.quality={qualityLevels:names.map((name,index)=>({index,name})),getQualityState:()=>f.qualityState,
         setLevel:level=>{f.qualityCalls.level.push(level);f.emitQuality({level,name:names[level],pinned:true})},
@@ -53,14 +53,14 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop','ip
     assert.equal(await page.locator('.performance-card .performance-body').isVisible(),true)
     // Six levels from the quality source, the active one selected; choosing calls setLevel.
     const level=page.getByRole('combobox',{name:'Quality level'})
-    assert.deepEqual(await level.locator('option').allInnerTexts(),['Minimal','Low','Medium','High','Ultra','Cinematic'])
+    assert.deepEqual(await level.locator('option').allInnerTexts(),['Minimal','Low','Medium','High','Cinematic','Ultra'])
     assert.equal(await level.inputValue(),'4')
     await level.selectOption('2'); assert.deepEqual(await page.evaluate(()=>fixture.qualityCalls.level),[2])
     assert.match(await page.locator('.performance-quality').innerText(),/^Medium\b.*Auto quality on/); assert.match(await page.locator('.performance-quality-detail').innerText(),/Level pinned/)
     await page.locator('.wi-auto input').uncheck(); assert.deepEqual(await page.evaluate(()=>fixture.qualityCalls.auto),[false])
-    await page.evaluate(()=>fixture.emitQuality({level:4,name:'Ultra',auto:true,pinned:false,easing:'resolution'}))
+    await page.evaluate(()=>fixture.emitQuality({level:4,name:'Cinematic',auto:true,pinned:false,easing:'resolution'}))
     assert.equal(await level.inputValue(),'4'); assert.equal(await page.locator('.wi-auto input').isChecked(),true)
-    assert.match(await page.locator('.performance-quality').innerText(),/^Ultra\b.*Auto quality on.*Resolution reduced automatically/); assert.match(await page.locator('.performance-quality-detail').innerText(),/Level not pinned/)
+    assert.match(await page.locator('.performance-quality').innerText(),/^Cinematic\b.*Auto quality on.*Resolution reduced automatically/); assert.match(await page.locator('.performance-quality-detail').innerText(),/Level not pinned/)
     assert.equal(await page.locator('.performance-chart polyline').evaluate(el=>el.getAttribute('points').split(' ').length),120)
     assert.match(await page.locator('.performance-body').innerText(),/Unavailable/)
     assert.match(await page.locator('.performance-body').innerText(),/Fallback/)

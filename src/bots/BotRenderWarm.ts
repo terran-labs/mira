@@ -18,7 +18,7 @@ const medium: Look = { name: 'medium', get distance() { const d = detailDistance
 const far: Look = { name: 'silhouette', get distance() { return detailDistances().far * (1 + DETAIL_HYSTERESIS) + 10 } }
 // Full shape in plain paint: between the paint and full-detail distances (paint steps down
 // first). Drawn, not only compiled (Vehicle.prepareLooks), so the passes a level adds (ambient
-// occlusion at Ultra, indirect light at Cinematic) have it before a bot drives into that band.
+// occlusion at Cinematic, indirect light at Ultra) have it before a bot drives into that band.
 const plain: Look = { name: 'near plain paint', get distance() { const d = detailDistances(); return (d.paint + d.near) / 2 } }
 const looks = [near, plain, medium, far]
 // Not spread from `medium`: a spread copies its distance once, at load, before any level is set.

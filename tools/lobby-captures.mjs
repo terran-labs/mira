@@ -22,7 +22,7 @@
  *                  lobby.webp, 1600 x 900) and the card into its brand-resources/mira/
  *
  * The README still and clip are tools/showcase.mjs's own lobby shots, unchanged in method
- * (docs/RELEASE-SHOWCASE.md): headed Chrome on the real GPU, Cinematic quality fixed, a virtual
+ * (docs/RELEASE-SHOWCASE.md): headed Chrome on the real GPU, Ultra quality fixed, a virtual
  * 60 fps clock, the shot taken once the lobby says its opening is over (READY.lobby there: every
  * world arrived, the wordmark's reveal and fade done, the camera at rest) and the frames have gone
  * quiet. 3840 x 2160 (lobby.jpg) and 1600 x 900 (lobby-1600.webp, also the site's lobby.webp).

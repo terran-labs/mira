@@ -10,7 +10,7 @@ const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5211/'
 const shots = 'tests/ui/artifacts/quality-card'
 await mkdir(shots, { recursive: true })
 const RETIRED = /\b(tiers?|safe|mobile|desktop|unmeasured)\b/i
-const BUDGET = 'lava.particleBudget' // 240, 960, 960, 1600, 2400, 4800 from Minimal to Cinematic
+const BUDGET = 'lava.particleBudget' // 240, 960, 960, 1600, 2400, 4800 from Minimal to Ultra
 
 const state = page => page.evaluate(() => mira.game.quality.getQualityState())
 const settled = page => page.waitForFunction(() => !document.querySelector('.wi-cards').getAnimations({ subtree: true }).some(a => a.playState === 'running'))
@@ -48,7 +48,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     assert.ok(d.x + d.width <= m.x && m.x + m.width <= u.x, 'down, level, up from left to right')
     for (const box of [d, u]) assert.ok(box.width >= 44 - .5 && box.height >= 44 - .5, 'arrow buttons are 44 px targets')
     assert.ok(m.height >= 44 - .5, `level dropdown is a 44 px target (actual ${m.height})`)
-    assert.deepEqual(await select.locator('option').allInnerTexts(), ['Minimal', 'Low', 'Medium', 'High', 'Ultra', 'Cinematic'])
+    assert.deepEqual(await select.locator('option').allInnerTexts(), ['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra'])
     assert.doesNotMatch(await card.innerText(), RETIRED, 'no retired words in the card')
 
     // ---- The dropdown chooses a level; the rows under it follow. ----
@@ -74,9 +74,9 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     await select.selectOption('5')
     await page.waitForFunction(() => mira.game.quality.getQualityState().level > 0, null, { timeout: 30000 })
     const top = await state(page)
-    // The controller may hold a device below Cinematic; the arrow tracks the six, not the cap.
-    if (top.level === 5) assert.equal(await up.isDisabled(), true, 'nothing above Cinematic')
-    else console.log(`${mode}: Cinematic held at ${top.name} by the controller (ceiling ${top.ceiling}); top arrow not asserted`)
+    // The controller may hold a device below Ultra; the arrow tracks the six, not the cap.
+    if (top.level === 5) assert.equal(await up.isDisabled(), true, 'nothing above Ultra')
+    else console.log(`${mode}: Ultra held at ${top.name} by the controller (ceiling ${top.ceiling}); top arrow not asserted`)
     assert.equal(await down.isDisabled(), false)
     await select.selectOption('2'); await levelIs(page, 2)
 

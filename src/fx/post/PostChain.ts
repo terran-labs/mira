@@ -550,7 +550,7 @@ export class PostChain {
       b.giNode.radius.value = P.postGIRadius.value
       b.giNode.giIntensity.value = P.postGI.value * fade
       // SSGINode already computes hemisphere AO in the same raymarch pass; drive its aoIntensity
-      // directly instead of running a duplicate GTAONode pass on Cinematic.
+      // directly instead of running a duplicate GTAONode pass on Ultra.
       b.giNode.aoIntensity.value = P.postAO.value * fade
     }
     // Contact shadows march toward the sun with no surface bias, so a low sun grazing the
@@ -1000,7 +1000,7 @@ export class PostChain {
     const depth: N = scenePass.getTextureNode('depth')
     let temporalNode: N = null
     if (temporalOn) {
-      // Use zero-copy ping-pong TAAUNode for both native 1.0x Ultra/Cinematic (with Velocity MRT)
+      // Use zero-copy ping-pong TAAUNode for both native 1.0x Cinematic/Ultra (with Velocity MRT)
       // and sub-resolution TAAU, avoiding Three TRAANode's two full-screen copyTextureToTexture blits.
       temporalNode = taau(color, depth, velocity ? scenePass.getTextureNode('velocity') : null, camera, isTaau ? taauScale : 1)
       color = temporalNode.getTextureNode()
@@ -1028,14 +1028,14 @@ export class PostChain {
       // that would feed its own GI/contact textures back into their input.
       prePass.contextNode = context({ getAO: () => null, getGI: () => null, getShadow: ({ shadowColorNode }: N) => shadowColorNode })
       // Always give prePass its own Lighting instance so Three allocates a dedicated
-      // RenderList for (scene, camera, prePass.lighting). Without this on Cinematic (giOn),
+      // RenderList for (scene, camera, prePass.lighting). Without this on Ultra (giOn),
       // prePass shares scenePass's RenderList and hiding skipSet shrinks renderList.opaque
       // mid-iteration inside scenePass._renderObjects.
       const prePassLighting = new THREE.Lighting()
       if (!giOn) prePassLighting.enabled = false
       prePass.lighting = prePassLighting
       disposables.push(prePassLighting)
-      // Hide fine grass and underwater seabed flora during the half-res prepass so Ultra/Cinematic
+      // Hide fine grass and underwater seabed flora during the half-res prepass so Cinematic/Ultra
       // GTAO/SSS do not rasterize ~200k sub-pixel flora triangles into a 0.5x normal buffer.
       const prePassNode = prePass as N
       const origUpdateBefore = prePassNode.updateBefore.bind(prePassNode)
@@ -1335,7 +1335,7 @@ export class PostChain {
       const solid = float(1).sub(step(0.99995, depth.r))
       const exposed = min(color.rgb.mul(u.exposure), vec3(hot)).mul(solid)
       const glow: N = fastBloom(vec4(exposed, 1), u.bloom, u.bloomRadius, u.bloomThreshold)
-      // Quarter-res Dual-Kawase bloom on lite/upscaled tiers and 0.35x on native Ultra/Cinematic
+      // Quarter-res Dual-Kawase bloom on lite/upscaled tiers and 0.35x on native Cinematic/Ultra
       // cuts 5 full render passes per frame (12 -> 7) while keeping lava and light halos smooth.
       glow.setResolutionScale(tier === 'full' && (!isTaau || taauScale >= 0.999) ? 0.35 : 0.25)
       disposables.push(glow)

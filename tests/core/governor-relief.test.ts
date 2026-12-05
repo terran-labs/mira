@@ -15,7 +15,7 @@ describe('quality relief without overriding a pinned choice', () => {
     expect(GOVERNOR.settleMs).toBe(2000)
     expect(GOVERNOR.manualSettleMs).toBe(5000)
   })
-  it('preserves a pinned Ultra under sustained pressure and exhausts its cheap sheds', () => {
+  it('preserves a pinned Cinematic under sustained pressure and exhausts its cheap sheds', () => {
     const g = new QualityGovernor({ level: 4, levelPinned: true, auto: true, devicePixelRatio: 2 })
     g.setPostActive(true)
     for (let t = 0; t < 120000; t += 50) g.sample(50)

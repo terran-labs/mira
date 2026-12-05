@@ -90,7 +90,7 @@ const MAX_STEPS_PER_FRAME = 5
 /**
  * A manual quality change behind its veil (Game.prepareManualQuality): past the soft point the veil
  * says it is still preparing and keeps waiting; at the hard bound the new level is given up.
- * WebGL 2 at Cinematic on a loaded machine has been measured needing more than 15 s.
+ * WebGL 2 at Ultra on a loaded machine has been measured needing more than 15 s.
  */
 export const MANUAL_PREPARE_SOFT_MS = 15_000, MANUAL_PREPARE_HARD_MS = 45_000
 
@@ -370,6 +370,38 @@ export class Game {
     this.renderer.setAnimationLoop(() => this.frame())
   }
 
+  async ultrashot(): Promise<HTMLCanvasElement | null> {
+    if (!this.paused || !this.started || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return null
+    const ratio = this.renderer.getPixelRatio()
+    try {
+      return await this.quality.withUltraCapture(async () => {
+        this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 3840 / Math.max(innerWidth, innerHeight)))
+        // WebGL links on the first visible draw. Batch WebGPU pipelines before settling.
+        const batch = this.backend === 'webgpu' ? CoveredPipelines.forRenderer(this.renderer, this.scene) : null
+        for (const system of this.systems) system.prepareClimb?.()
+        if (batch) {
+          batch.run(true, () => this.drawWorldCapture(1))
+          const ready = await withDeadline(batch.ready(), MANUAL_PREPARE_HARD_MS)
+          if (!ready.ok || !ready.value) return null
+        }
+        // Temporal passes use the renderer's animation-frame serial. Settle their
+        // targets on distinct browser frames without running the simulation loop.
+        for (let frame = 0; frame < 4; frame++) {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+          if (!this.paused) return null
+          this.drawWorldCapture(1)
+        }
+        await this.finishWorldFrame(new AbortController().signal, () => {}, false)
+        if (!this.paused) return null
+        return this.copyFrame(2, true)
+      })
+    } finally {
+      this.renderer.setPixelRatio(ratio)
+      for (const system of this.systems) system.prepareClimb?.()
+      this.redrawPaused()
+    }
+  }
+
   /**
    * The view as it stands, for a screenshot (src/ui/screenshot.ts): draw it with the camera
    * exactly where it is, through the same post chain, and copy the canvas into a new 2D canvas
@@ -434,7 +466,13 @@ export class Game {
     let drawn = false
     runGuarded(this.renderer as unknown as GuardedRenderer, () => {
       for (const system of this.systems) system.prepareWorldCapture?.()
-      for (let i = 0; i < draws; i++) drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+      // pause() stops Three's animation bookkeeping too. Invalidate per-frame
+      // pass caches without advancing shader time, physics or the camera.
+      const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: { frameId: number } } })._nodes?.nodeFrame
+      for (let i = 0; i < draws; i++) {
+        if (this.paused && clock) clock.frameId++
+        drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+      }
       drawn = true
     })
     return drawn
@@ -624,7 +662,7 @@ export class Game {
     // Frames in the lobby say how the lobby runs, not how the game will: only play is judged.
     if (!this.applyingQuality && judged) {
       // A pending climb to High or below is not applied on one covered frame: Game takes it as a job
-      // in slices (takeCoveredClimb). A climb to Ultra or Cinematic is applied on the covered frame
+      // in slices (takeCoveredClimb). A climb to Cinematic or Ultra is applied on the covered frame
       // by frame() and prepared in one draw just after, as in v26.11.2204 (see SLICED_CLIMB_TOP for
       // why). The climb back in play to a level just dropped from (canClimbVisible) still happens
       // inside frame(): its pipelines are alive.
@@ -637,7 +675,7 @@ export class Game {
       const phoneCoveredHold = view === 'covered' && deviceClassSync() === 'phone'
       if (view !== 'playing' && !phoneCoveredHold && sliced && !this.climbJob && this.quality.pendingClimbReady() && !this.holdDraws && !lost) this.climbJob = this.takeCoveredClimb()
       else if (view !== 'playing' && !phoneCoveredHold && !this.climbJob && this.quality.governor.level > before && this.quality.governor.level > SLICED_CLIMB_TOP && !this.holdDraws && !lost) {
-        // Ultra or Cinematic, just applied on this covered frame: its pipelines are built now, in
+        // Cinematic or Ultra, just applied on this covered frame: its pipelines are built now, in
         // this frame, with the render scale it brings (the frame's last draw).
         this.quality.takePixelRatio(); this.viewFit?.fit()
         this.prepareClimbedLevel({ systems: true, fleet: true }, draw => draw())
@@ -812,7 +850,7 @@ export class Game {
       const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
       // The hold target carries the renderer's own MSAA sample count: with a render target set, three
       // takes the sample count from it (Renderer.currentSamples), so a target without samples made
-      // the climb prepare 1-sample pipelines for levels that draw with 4 (Ultra, Cinematic).
+      // the climb prepare 1-sample pipelines for levels that draw with 4 (Cinematic, Ultra).
       if (this.climbHold && this.climbHold.samples !== this.renderer.samples) { this.climbHold.dispose(); this.climbHold = null }
       const holdTarget = this.climbHold ??= new THREE.RenderTarget(4, 4, { samples: this.renderer.samples })
       // The last picture is held (the preparation draws composite off screen) only where the world
@@ -1244,7 +1282,7 @@ export class Game {
         }
         return
       }
-      // Ultra and Cinematic change cascade counts, and a severely throttled device (thermal
+      // Cinematic and Ultra change cascade counts, and a severely throttled device (thermal
       // status >= 3) only pre-warms its immediate lower relief level to avoid GPU watchdog resets.
       const severeThermal = (thermalStatus() ?? 0) >= 3
       const lowest = entryLevel > 3 || severeThermal ? Math.max(0, entryLevel - 1) : 0

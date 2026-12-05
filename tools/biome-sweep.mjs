@@ -17,7 +17,7 @@
  *     Builds until the climb's job ends (behind the Applying veil, if Resume came first) count as
  *     covered; only builds after it are in play. A job still running 30 s after Resume fails the row.
  * The forced diagnostic sweep applies any climb in the middle of play, which production never
- * does; forced from High to Ultra it builds about 150 shaders that no player can meet. Do not
+ * does; forced from High to Cinematic it builds about 150 shaders that no player can meet. Do not
  * read its climb numbers as freezes.
  *
  * Real frame evidence is withheld between steps (governor.sample returns null), so only the

@@ -239,6 +239,7 @@ const CLEAR_ICON = 'M7 7l10 10M17 7 7 17'
 const PAUSE_WHISPER_MS = 2500
 /** The pause screen's three buttons, drawn in the rail icons' line (24 px box, stroked). */
 const WELCOME_ICON = 'M12 20.2a8.2 8.2 0 1 0 0-16.4 8.2 8.2 0 0 0 0 16.4ZM12 11v5.2M12 7.9v.1'
+const ULTRASHOT_ICON = 'M12 3a9 9 0 1 0 9 9M7 5l6 10m-8-4h12m-9 8 6-10m4-8 1.1 3.9L23 6l-3.9 1.1L18 11l-1.1-3.9L13 6l3.9-1.1Z'
 const SHOT_ICON = 'M4.5 8.6A1.6 1.6 0 0 1 6.1 7h2.1l1.4-2h4.8l1.4 2h2.1a1.6 1.6 0 0 1 1.6 1.6v8.8a1.6 1.6 0 0 1-1.6 1.6H6.1a1.6 1.6 0 0 1-1.6-1.6ZM12 16.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z'
 const SAVED_ICON = 'M6 12.5l4 4 8-9'
 const pauseIcon = (path: string) => `<svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${path}"/></svg>`
@@ -414,7 +415,7 @@ export class Shell implements System {
     <aside class="shell-hud" hidden><div class="shell-speed"><strong>0</strong><span>MPH</span></div><div class="hud-scoreboard"></div></aside>
     <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the panels" aria-pressed="false"><span class="nav-glyph" aria-hidden="true">≡</span>${PANELS_CHEVRONS_UP}<span class="nav-label"> Panels</span></button></nav>
     <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="panel-action exit-stay">Stay</button><button type="button" class="panel-action exit-leave">Leave world</button></div></div></div>
-    <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-shot liquid-glass" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
+    <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-shot liquid-glass" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-ultrashot liquid-glass" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span class="pause-word"><span class="pause-long">Ultrashot</span><span class="pause-short">Ultra</span></span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
     <button type="button" class="pause-veil" hidden><strong>Paused</strong><span class="pause-how">Click to resume</span><small hidden>The world carries on without you.</small></button>
     <aside class="spawn-help" role="status" hidden><strong>Controls</strong><div></div><small></small></aside>
     <div class="shell-toast" role="status" aria-live="polite" hidden></div>`
@@ -785,6 +786,7 @@ export class Shell implements System {
     // The pause screen's other two buttons. They sit beside the veil, not on it, so a click on
     // one never also resumes.
     this.element.querySelector('.pause-exit')!.addEventListener('click', () => this.askExit(), { signal })
+    this.element.querySelector('.pause-ultrashot')!.addEventListener('click', () => { void this.takeShot(true) }, { signal })
     this.element.querySelector('.pause-shot')!.addEventListener('click', () => { void this.takeShot() }, { signal })
     // Report a bug (src/ui/report): the same picture and diagnostics, ready to post. Diagnostics' own button pauses first.
     this.reportSheet = new ReportSheet(this.element, { capture: () => this.captureShot(), report: () => this.performanceSource?.diagnosticReport?.(), secrets: () => { const chat = chatOnPage(this.element); return { room: this.room, chat: chat.chat, names: [this.nameInput.value, ...(chat.names ?? [])] } }, fileName: () => shotFileName(currentWorldName(), currentPlanet().label, new Date()), touch: () => this.touch.available, closed: () => {} }, signal)
@@ -1965,7 +1967,7 @@ export class Shell implements System {
     if (this.pauseControl) this.pauseControl.pause('user'); else this.applyPause(true, 'user')
   }
   private requestResume(): void {
-    if (!this.userPaused || this.aboutOpen || this.reportSheet?.isOpen) return
+    if (!this.userPaused || this.shooting || this.aboutOpen || this.reportSheet?.isOpen) return
     if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null)
     // The click, tap or key that resumes is a gesture: go straight back to driving.
     if (this.capturesCursor) void this.captureCursor(); else { this.touchPanels = false; this.syncPanels() }
@@ -2021,35 +2023,51 @@ export class Shell implements System {
    * is the canvas alone, with the paused camera, so no interface and no pause shade are in it.
    * The Screenshot button says how it went, quietly, in place.
    */
-  private async takeShot(): Promise<void> {
+  private async takeShot(ultra = false): Promise<void> {
     if (!this.userPaused || this.shooting) return
     this.shooting = true
-    const button = this.element.querySelector<HTMLButtonElement>('.pause-shot')!, hint = this.element.querySelector<HTMLElement>('.pause-shot-hint')!
+    clearTimeout(this.shotTimer)
+    const buttons = this.element.querySelectorAll<HTMLButtonElement>('.pause-shot, .pause-ultrashot')
+    for (const control of buttons) {
+      control.disabled = true
+      if (control.classList.contains('is-saved')) {
+        control.classList.remove('is-saved')
+        control.querySelector('path')!.setAttribute('d', control.matches('.pause-shot') ? SHOT_ICON : ULTRASHOT_ICON)
+      }
+    }
+    const button = this.element.querySelector<HTMLButtonElement>(ultra ? '.pause-ultrashot' : '.pause-shot')!, hint = this.element.querySelector<HTMLElement>('.pause-shot-hint')!
     const say = (text: string, done: boolean) => {
       hint.textContent = text; hint.hidden = !text
-      button.classList.toggle('is-saved', done); button.querySelector('path')!.setAttribute('d', done ? SAVED_ICON : SHOT_ICON)
+      button.classList.toggle('is-saved', done); button.querySelector('path')!.setAttribute('d', done ? SAVED_ICON : ultra ? ULTRASHOT_ICON : SHOT_ICON)
     }
     let waiting = false
     try {
       // A picture already made, waiting for the tap Safari asked for: share it now, in this tap.
-      const ready = this.shotReady; this.shotReady = null
+      const ready = this.shotReadyUltra === ultra ? this.shotReady : null; this.shotReady = null
       const result = ready ? { outcome: await shareShot(ready), file: ready } : await (async () => {
         // The device's full resolution, whatever Auto resolution chose for play (Game.snapshot).
-        const blob = await this.captureShot()
+        if (ultra) {
+          say('Preparing Ultrashot…', false)
+          await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+          if (!this.userPaused) return null
+        }
+        const blob = await this.captureShot(ultra)
         return blob ? deliverShot(blob, shotFileName(currentWorldName(), currentPlanet().label, new Date()), this.touch.available) : null
       })()
       if (!result) { say('The view could not be captured', false); return }
-      if (result.outcome === 'blocked' && result.file) { this.shotReady = result.file; waiting = true; say('Ready. Tap again to share', false); return }
+      if (result.outcome === 'blocked' && result.file) { this.shotReadyUltra = ultra; this.shotReady = result.file; waiting = true; say('Ready. Tap again to share', false); return }
       if (result.outcome !== 'cancelled') say(result.outcome === 'shared' ? 'Shared' : 'Saved', true)
-    } finally {
+    } catch { say('The view could not be captured', false) } finally {
+      for (const control of buttons) control.disabled = false
       this.shooting = false
       clearTimeout(this.shotTimer)
       if (!waiting) this.shotTimer = setTimeout(() => say('', false), 2200)
     }
   }
   /** The pause screen's picture, encoded: Screenshot's and Report a bug's one capture. */
-  private async captureShot(): Promise<Blob | null> { const frame = this.game.snapshot({ full: true }); return frame ? encodeShot(frame) : null }
+  private async captureShot(ultra = false): Promise<Blob | null> { const frame = ultra ? await this.game.ultrashot() : this.game.snapshot({ full: true }); return frame ? encodeShot(frame) : null }
   /** A picture made but refused by the share sheet for want of a fresh tap: the next tap shares it. Dropped on resume. */
+  private shotReadyUltra = false
   private shotReady: File | null = null
   private shotTimer?: ReturnType<typeof setTimeout>
   private keydown(event: KeyboardEvent): void {
@@ -3282,7 +3300,7 @@ export class Shell implements System {
     if (!on) status = `GI is off: post effects are turned off at ${level}. Turn Post effects on to use it.`
     else if (state.postTier === 'off' || state.postTier === 'base') status = `GI is unavailable at ${level}. Choose Medium or higher to enable indirect light.`
     else if (budget <= 0) status = `GI is paused while ${level} eases its post effects to keep the frame rate.`
-    else if (value === 0) status = `GI is off at ${level}. Raise this strength, or choose Cinematic, to turn on indirect light.`
+    else if (value === 0) status = `GI is off at ${level}. Raise this strength, or choose Ultra, to turn on indirect light.`
     else status = budget < .99 ? `GI is on at reduced strength while ${level} eases its post effects.` : `GI is on at ${level}: indirect light from visible surfaces.`
     this.inspector.setGIStatus(status, eligible)
   }

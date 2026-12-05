@@ -7,8 +7,8 @@
 // --close parks them from 8 m to 28 m instead: inside the old 30 m full-detail distance.
 //
 // Levels are changed as a player changes them, through the shell's veil. Alpine seed 4 at 23:00,
-// WebGPU, 1280 by 720. For High (6 bots to 66 m), Ultra (8 to 85 m) and
-// Cinematic (16 to 105 m): the level set and settled, bots materialised and parked out of sight
+// WebGPU, 1280 by 720. For High (6 bots to 66 m), Cinematic (8 to 85 m) and
+// Ultra (16 to 105 m): the level set and settled, bots materialised and parked out of sight
 // 400 m behind the camera, then every render pipeline created from the moment they are parked in
 // view until 120 frames later, each with its material, object and the vehicle it belongs to.
 import { writeFile } from 'node:fs/promises'

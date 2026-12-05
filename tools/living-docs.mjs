@@ -58,7 +58,7 @@ export function levelsTable(source) {
  * parameter's own default.
  */
 export function presetsTable(source, ids) {
-  const head = '| Setting | Minimal | Low | Medium | High | Ultra | Cinematic |\n|---|---|---|---|---|---|---|'
+  const head = '| Setting | Minimal | Low | Medium | High | Cinematic | Ultra |\n|---|---|---|---|---|---|---|'
   const rows = ids.map(id => {
     const value = new RegExp(`'${id.replace(/\./g, '\\.')}':\\s*(\\[[^\\]]*\\]|\\w+)`).exec(source)?.[1]
     if (!value) throw new Error(`${id} not found in PRESET_TABLE`)

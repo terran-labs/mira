@@ -93,3 +93,8 @@ html .mira-shell .pause-actions button {
   .mira-shell .pause-actions { animation: none; }
   .mira-shell .pause-veil::before, .mira-shell .pause-veil > *, .mira-shell .pause-actions .pause-shot-keys { transition: none; }
 }
+
+@media (max-width: 520px) {
+  .mira-shell .pause-actions { gap: 4px; }
+  html .mira-shell .pause-actions button { padding-inline: 7px; gap: 4px; letter-spacing: 0; }
+}

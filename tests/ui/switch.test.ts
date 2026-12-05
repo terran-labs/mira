@@ -51,5 +51,5 @@ it('keeps every Performance fact when splitting the status into a plain and a te
   const [main, detail] = statusLines({ name: 'High', auto: true, pinned: false, easing: null, pixelRatio: 1.25, post: 1, targetFps: 60 })
   expect(main).toMatch(/^High · Auto quality on · aiming for 60 fps$/)
   for (const fact of ['Pixel ratio 1.25', 'Post budget 100%', 'not pinned', 'Full resolution']) expect(detail).toContain(fact)
-  expect(statusLines({ name: 'Ultra', auto: false, pinned: true, easing: 'resolution' })[0]).toBe('Ultra · Auto quality off · Resolution reduced automatically')
+  expect(statusLines({ name: 'Cinematic', auto: false, pinned: true, easing: 'resolution' })[0]).toBe('Cinematic · Auto quality off · Resolution reduced automatically')
 })

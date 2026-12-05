@@ -15,7 +15,7 @@ import {
 import { renderNotes, upsertPerformanceSection } from './release-notes.mjs'
 
 const TOOLS_DIR = dirname(fileURLToPath(import.meta.url))
-const LEVELS = ['Minimal', 'Low', 'Medium', 'High', 'Ultra', 'Cinematic']
+const LEVELS = ['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra']
 
 function makeMeasurement(baseTotalByBackend, loadShift = 0, loads = [2.0 + loadShift, 2.5 + loadShift]) {
   const rows = []
