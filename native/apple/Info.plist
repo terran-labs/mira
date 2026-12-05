@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+    <key>MiraChannel</key><string>$(MIRA_CHANNEL)</string>
+    <key>MiraStartURL</key><string>$(MIRA_START_URL)</string>
+    <key>CADisableMinimumFrameDurationOnPhone</key><true/>
+</dict></plist>
