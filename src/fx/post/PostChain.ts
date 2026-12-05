@@ -548,7 +548,12 @@ export class PostChain {
     // sun's height; at a low sun the long cascaded shadows carry the scene anyway.
     const sunUp = smooth01(0.25, 0.45, this.sun.sunDirection.y)
     if (b.sssNode) b.sssNode.shadowIntensity.value = P.postContact.value * fade * sunUp
-    u.heat.value = P.postHeat.value * fade
+    // Heat shimmer only rises above glowing lava: zero on non-volcanic water/ice/dry worlds
+    // to skip a full-res HDR texture fetch and three sines per screen pixel every frame.
+    const kindVal = params.get('terrain.kind')?.value
+    const seaKindVal = params.get('world.seaKind')?.value
+    const hasLava = kindVal === undefined || Number(kindVal) === 0 || Number(seaKindVal ?? 1) === 0
+    u.heat.value = hasLava ? P.postHeat.value * fade : 0
     // Murk focus: water's own, as far as the lens is in it. With the lens at a surface the
     // composite decides per pixel (screenMedium), so the whole-lens share is all or nothing.
     // The lens's liquid is remembered through the eased crossing, when its kind is already null.
