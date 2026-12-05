@@ -539,13 +539,21 @@ export class MiraBuggy extends Vehicle {
   /** VB 178-179. Only touches Rapier when the centre of mass moved. */
   private updateMassProperties(): void {
     const y = buggyCG.value * this.suspensionRange * 0.5 - TYRE_COM_DROP * this.tyreExtra
-    if (Math.abs(y - this.comY) < 1e-5) return
+    // 1 mm tolerance avoids calling Rapier's recomputeMassPropertiesFromColliders every 50 Hz
+    // step while suspensionRange continuously lerps with vehicle speed.
+    if (Math.abs(y - this.comY) < 1e-3) return
     this.comY = y
     // Unity (x, y, 0.2): z forward, ours -0.2.
     this.comLocal.set(0, y, -0.2)
     this.body.setAdditionalMassProperties(MASS, this.comLocal, this.inertia, this.inertiaFrame, true)
     this.body.recomputeMassPropertiesFromColliders()
   }
+
+  private lastBodyGrip = NaN
+  private lastRoofGrip = NaN
+  private readonly liquidAtBound = (x: number, z: number) => this.liquidAt(x, z)
+  private readonly lavaInput = { x: 0, y: 0, wingsOpen: false }
+  private readonly worldOrigins = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]
 
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
   private raycast(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): RAPIER.RayColliderIntersection | null {
@@ -646,9 +654,11 @@ export class MiraBuggy extends Vehicle {
     this.wingTime = this.shouldWingsBeOpen ? this.wingTime + dt : 0
     // Buggy.js 488 (Mars Explorer): no self righting inside a zorb ball.
     this.selfRight(dt, speedSq)
-    // Body friction follows its settings live.
-    if (Math.abs(this.hull.friction() - buggyBodyGrip.value) > 1e-6) this.hull.setFriction(buggyBodyGrip.value)
-    if (Math.abs(this.roof.friction() - buggyRoofGrip.value) > 1e-6) this.roof.setFriction(buggyRoofGrip.value)
+    // Body friction follows its settings live (cached in JS to skip per-step Rapier FFI calls).
+    const bodyGrip = buggyBodyGrip.value
+    if (bodyGrip !== this.lastBodyGrip) { this.lastBodyGrip = bodyGrip; this.hull.setFriction(bodyGrip) }
+    const roofGrip = buggyRoofGrip.value
+    if (roofGrip !== this.lastRoofGrip) { this.lastRoofGrip = roofGrip; this.roof.setFriction(roofGrip) }
 
     let wheelsAreTouchingGround = false
     this.totalSuspensionCompression = 0
@@ -806,8 +816,9 @@ export class MiraBuggy extends Vehicle {
     this.landingSlide = wasAirborne ? LANDING_SLIDE : Math.max(0, this.landingSlide - dt)
     let grounded = 0
     for (let i = 0; i < 4; i++) {
-      this.origin.copy(this.origins[i]).applyQuaternion(q).add(pos)
-      const hit = this.raycast(this.origin, this.down, rayLength)
+      const worldOrigin = this.worldOrigins[i].copy(this.origins[i]).applyQuaternion(q).add(pos)
+      this.origin.copy(worldOrigin)
+      const hit = this.raycast(worldOrigin, this.down, rayLength)
       const eff = this.wheelEffects[i]
       if (!hit) {
         this.hitDistance[i] = -1
@@ -864,8 +875,7 @@ export class MiraBuggy extends Vehicle {
     for (let i = 0; i < 4; i++) {
       if (this.hitDistance[i] === -1 || this.isInverted) continue
       const f = this.suspensionForce(i, mass, nextGen)
-      this.origin.copy(this.origins[i]).applyQuaternion(q).add(pos)
-      ub.addForceAtPosition(this.v2.copy(this.up).multiplyScalar(f), this.origin)
+      ub.addForceAtPosition(this.v2.copy(this.up).multiplyScalar(f), this.worldOrigins[i])
     }
 
     if (nextGen && !this.shouldWingsBeOpen && !this.isInverted) this.aero(dt, mass, myVelocity, grounded, vl.x, yawRate, smoothed.x, pos, q)
@@ -897,9 +907,10 @@ export class MiraBuggy extends Vehicle {
     // Water: float and paddle (Mars Explorer Buggy.js 435-475, see lava.ts), after drag like the
     // original. applyLava does nothing in lava, which is sticky instead: the base class applies
     // that after this controller and sets inLiquid, lavaDepth and stuck.
-    this.inLiquid = applyLava(ub, FLOAT_POINTS, (x, z) => this.liquidAt(x, z), {
-      x: smoothed.x, y: smoothed.y, wingsOpen: this.areWingsOpen,
-    })
+    this.lavaInput.x = smoothed.x
+    this.lavaInput.y = smoothed.y
+    this.lavaInput.wingsOpen = this.areWingsOpen
+    this.inLiquid = applyLava(ub, FLOAT_POINTS, this.liquidAtBound, this.lavaInput)
 
     ub.flush(dt)
   }

@@ -326,6 +326,8 @@ export class PostChain {
     meniscusAcross: uniform(new THREE.Vector2(0, -1)),
     /** The watched vehicle in the camera's space, and its guard radius (0 with none). */
     focusSubject: uniform(new THREE.Vector4(0, 0, -1, 0)),
+    /** 1 while contact shadows (SSS) are active above low sun; 0 skips the SSS pass and 4-tap opaque lookup. */
+    contactActive: uniform(1),
     motionNear: uniform(14),
     motionMax: uniform(0.04),
   }
@@ -555,7 +557,9 @@ export class PostChain {
     // ground makes the ground shadow itself (noise, then scanlines). Fade them in with the
     // sun's height; at a low sun the long cascaded shadows carry the scene anyway.
     const sunUp = smooth01(0.25, 0.45, this.sun.sunDirection.y)
-    if (b.sssNode) b.sssNode.shadowIntensity.value = P.postContact.value * fade * sunUp
+    const contactStrength = P.postContact.value * fade * sunUp
+    u.contactActive.value = contactStrength > 0.001 ? 1 : 0
+    if (b.sssNode) b.sssNode.shadowIntensity.value = contactStrength
     // Heat shimmer only rises above glowing lava: zero on non-volcanic water/ice/dry worlds
     // to skip a full-res HDR texture fetch and three sines per screen pixel every frame.
     const kindVal = params.get('terrain.kind')?.value
@@ -1087,19 +1091,32 @@ export class PostChain {
       sssNode.maxDistance.value = 0.5
       sssNode.thickness.value = 0.12
       sssNode.quality.value = 0.5
+      // Skip the half-res SSS raymarch pass at night, dusk, and dawn once warmed up.
+      let sssWarmed = false
+      const origSssUpdate = sssNode.updateBefore.bind(sssNode)
+      sssNode.updateBefore = (frame: N) => {
+        if (sssWarmed && sssNode.shadowIntensity.value <= 0.001) return
+        sssWarmed = true
+        return origSssUpdate(frame)
+      }
       disposables.push(sssNode)
       // The raw march speckles open ground (depth precision where each ray starts). A 4-tap
       // bilinear box on the half-res SSS target covers the same ~6 px footprint as 9 taps with
       // 55% fewer texture fetches inside every full-res opaque fragment shader.
       const raw: N = sssNode.getTextureNode()
       const blurAt = Fn(() => {
-        const p = screenUV
-        const px = vec2(2, 2).div(screenSize)
-        const sum = raw.sample(p.add(vec2(px.x.negate(), px.y.negate()))).r
-          .add(raw.sample(p.add(vec2(px.x, px.y.negate()))).r)
-          .add(raw.sample(p.add(vec2(px.x.negate(), px.y))).r)
-          .add(raw.sample(p.add(px)).r)
-        return smoothstep(0.45, 0.85, sum.mul(0.25))
+        const out = float(1).toVar()
+        // Uniform branch: at night/dusk/dawn every opaque pixel skips all 4 half-res fetches.
+        If(u.contactActive.greaterThan(0.001), () => {
+          const p = screenUV
+          const px = vec2(2, 2).div(screenSize)
+          const sum = raw.sample(p.add(vec2(px.x.negate(), px.y.negate()))).r
+            .add(raw.sample(p.add(vec2(px.x, px.y.negate()))).r)
+            .add(raw.sample(p.add(vec2(px.x.negate(), px.y))).r)
+            .add(raw.sample(p.add(px)).r)
+          out.assign(smoothstep(0.45, 0.85, sum.mul(0.25)))
+        })
+        return out
       })
       const contact = blurAt()
       contactTex = contact
@@ -1379,19 +1396,27 @@ export class PostChain {
       // line out from the sun shares the gap or cloud it passed through. That is a beam.
       const rays = Fn(() => {
         const p = uv().toVar()
-        const step = u.sunUv.sub(p).mul(u.shaftLength).div(taps)
-        p.addAssign(step.mul(interleavedGradientNoise(screenCoordinate)))
+        const delta = p.sub(u.sunUv)
+        const kStep = u.shaftLength.div(taps)
+        const step = delta.mul(kStep.negate())
+        const dither = interleavedGradientNoise(screenCoordinate)
+        p.addAssign(step.mul(dither))
+        // Distance to the sun shrinks linearly along the straight march (post.shaftLength <= 1),
+        // so exp(-fromSun / shaftReach) advances as a geometric progression (1 sqrt + 2 exp vs 24 each).
+        const dist0 = length(delta.mul(vec2(u.aspect, 1)))
+        const invReach = float(1).div(u.shaftReach)
+        const w = exp(dist0.mul(float(1).sub(kStep.mul(dither))).mul(invReach).negate()).toVar()
+        const wMul = exp(dist0.mul(kStep).mul(invReach))
         const sum = float(0).toVar()
         const squares = float(0).toVar()
         const total = float(1e-4).toVar()
         Loop(taps, () => {
-          const fromSun = length(p.sub(u.sunUv).mul(vec2(u.aspect, 1)))
-          const w = exp(fromSun.div(u.shaftReach).negate())
           const a = maskTex.sample(p).a
           sum.addAssign(a.mul(w))
           squares.addAssign(a.mul(a).mul(w))
           total.addAssign(w)
           p.addAssign(step)
+          w.mulAssign(wMul)
         })
         // Squared: a path half blocked passes a quarter, so beams keep their edges; a clear
         // path is still 1, so open sky still balances.
