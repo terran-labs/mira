@@ -367,7 +367,13 @@ export class ChaseCamera implements System {
     const blend = this.blend
     if (!blend) return
     if (this.cinematic) { this.blend = null; return }
-    blend.own = { position: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov }
+    if (blend.own) {
+      blend.own.position.copy(camera.position)
+      blend.own.turn.copy(camera.quaternion)
+      blend.own.fov = camera.fov
+    } else {
+      blend.own = { position: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov }
+    }
     blend.time += clamp(dt, 0, 0.25)
     const t = clamp(blend.time / blend.length, 0, 1), w = t * t * (3 - 2 * t)
     camera.position.lerpVectors(blend.from, blend.own.position, w)

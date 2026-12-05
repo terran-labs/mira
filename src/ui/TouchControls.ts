@@ -416,7 +416,10 @@ export class TouchControls {
     button.setAttribute('aria-label', label.name)
   }
 
+  private lastCord: boolean | null = null
+
   update(): void {
+    if (!this.available) return
     this.syncGearButton()
     if (this.tagStick.held) {
       const now = performance.now()
@@ -426,7 +429,10 @@ export class TouchControls {
       this.syncTag()
     }
     const cord = Boolean(this.gear?.attached())
-    for (const button of this.cordButtons) if (button.hidden === cord) button.hidden = !cord
+    if (cord !== this.lastCord) {
+      this.lastCord = cord
+      for (let i = 0; i < this.cordButtons.length; i++) this.cordButtons[i].hidden = !cord
+    }
     // Inside the Zorb the wings are stowed, so the button shows them off; pressing it closes the ball and opens them.
     pressed(this.specialButton, this.kind !== 'hovercraft' && this.input.state.special && !this.input.state.zorb)
     pressed(this.zorbButton, this.input.state.zorb)
