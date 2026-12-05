@@ -29,7 +29,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  attribute, cameraPosition, float, floor, fract, mix, renderGroup, select, sin, smoothstep, texture, time, uniform, uv, varying, vec2, vec3,
+  Fn, If, attribute, cameraPosition, float, floor, fract, mix, renderGroup, select, sin, smoothstep, texture, time, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
@@ -222,11 +222,24 @@ export class LavaAmbient implements System {
     const wisp = float(0.9).add(seed.y).mul(age.add(0.4)).mul(isWisp.select(1, 0)).mul(shore.greaterThan(0.02).select(1, 0))
     smoke.scaleNode = vec2(wisp, wisp)
     const q = uv().mul(2).sub(1)
-    const ragged = fireNoise(q.mul(1.9).add(seed.xy.mul(41)).add(vec2(0, time.mul(-0.25))))
-    const veil = fireNoise(q.mul(3.7).add(seed.xy.mul(17)).add(vec2(time.mul(0.05), time.mul(-0.2))))
-    const puff = float(1).sub(smoothstep(0, 0.92, q.length().add(ragged.mul(0.35)))).pow(1.5).mul(veil.mul(0.75).add(0.3)).mul(L.smoke)
-    smoke.colorNode = mix(vec3(0.9, 0.33, 0.08).mul(this.dim), vec3(0.27, 0.25, 0.28), varying(smoothstep(0, 0.5, age)).max(smoothstep(-0.6, 0.5, q.y).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
-    smoke.opacityNode = puff.mul(varying(fade.mul(shore).mul(inBox).mul(this.embers.min(1)).mul(0.26).mul(isWisp.select(1, 0))))
+    const smokeAge = varying(smoothstep(0, 0.5, age))
+    const smokeAlpha = varying(fade.mul(shore).mul(inBox).mul(this.embers.min(1)).mul(0.26).mul(isWisp.select(1, 0)))
+    // Since fireNoise >= 0, q.length() >= 0.92 (dot(q,q) >= 0.8464) guarantees puff == 0;
+    // skip both noise octaves and pow(1.5) on the 33.5% empty corners of every smoke quad.
+    const smokeShade = Fn(() => {
+      const out = vec4(0, 0, 0, 0).toVar()
+      const r2 = float(q.dot(q)).toVar()
+      If(r2.lessThan(0.8464), () => {
+        const ragged = float(fireNoise(q.mul(1.9).add(seed.xy.mul(41)).add(vec2(0, time.mul(-0.25)))))
+        const veil = float(fireNoise(q.mul(3.7).add(seed.xy.mul(17)).add(vec2(time.mul(0.05), time.mul(-0.2)))))
+        const puff = float(1).sub(smoothstep(0, 0.92, r2.sqrt().add(ragged.mul(0.35)))).pow(1.5).mul(veil.mul(0.75).add(0.3)).mul(L.smoke)
+        const col = mix(vec3(0.9, 0.33, 0.08).mul(this.dim), vec3(0.27, 0.25, 0.28), smokeAge.max(smoothstep(-0.6, 0.5, q.y).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
+        out.assign(vec4(col, puff.mul(smokeAlpha)))
+      })
+      return out
+    })()
+    smoke.colorNode = smokeShade.rgb
+    smoke.opacityNode = smokeShade.a
     this.smoke = new T.Mesh(smokeGeometry, smoke)
 
     for (const [mesh, name, order] of [[this.flames, 'lava-flames', 1], [this.glow, 'lava-ambient', 2], [this.smoke, 'lava-ambient-smoke', 3]] as const) {
