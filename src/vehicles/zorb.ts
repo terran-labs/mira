@@ -295,8 +295,6 @@ export class ZorbBall {
   impacts = 0
   /** Fraction of full sail reached since losing ground contact. */
   private sail = 0
-  private anchorPoint: THREE.Vector3 | null = null
-  releaseGroundAnchor(): void { this.anchorPoint = null }
   get windExposure(): number { return zorbGroundExposure.value + (1 - zorbGroundExposure.value) * this.sail }
   /** 0..1: how firmly the ball sits on the ground, for the contact glow. */
   contact = 0
@@ -752,25 +750,32 @@ export class ZorbBall {
 
   /** Apply pure-marble angular damping and spin ceiling while zorbed so all vehicles roll consistently. */
   dampMotion(dt: number): void {
-    if (!this.on || !this.collider || this.body.isKinematic()) return
-    const response = zorbAnchor.value
-    const planted = response > 0 && this.raw.brakes && this.contact > 0 && !this.onLiquid && !this.hopPending
-    if (planted) {
-      const p = this.body.translation()
-      const v = this.body.linvel()
-      this.anchorPoint ??= new THREE.Vector3(p.x, p.y, p.z)
-      // A critically damped horizontal spring lets contact physics support the ball.
-      const k = response * response
+    if (!this.collider) return
+    const grip = this.on && this.raw.brakes && this.contact > 0 && !this.onLiquid && !this.hopPending
+      ? zorbAnchor.value * 0.1 * this.damp : 0
+    const friction = Math.max(ZORB_FRICTION, grip)
+    if (this.collider.friction() !== Math.fround(friction)) this.collider.setFriction(friction)
+    if (!this.on || this.body.isKinematic()) return
+    let brakeAcceleration = 0
+    if (grip > 0 && dt > 0) {
+      const normal = tmpN.copy(this.contactDir).negate().normalize()
+      if (!normal.lengthSq()) normal.set(0, 1, 0)
+      const gravity = this.world.gravity
       const mass = this.body.mass()
-      this.body.addForce({
-        x: mass * (k * (this.anchorPoint.x - p.x) - 2 * response * v.x),
-        y: 0,
-        z: mass * (k * (this.anchorPoint.z - p.z) - 2 * response * v.z),
-      }, true)
-    } else this.anchorPoint = null
-    const drag = Math.max(0, 1 - (zorbSpinDrag.value + (planted ? response : 0)) * dt)
+      const velocity = this.body.linvel()
+      const force = this.body.userForce()
+      brakeAcceleration = grip * Math.max(0, -gravity.y * normal.y)
+      // Cancel at most one step of tangent momentum, including gravity and wind.
+      tmpV.set(velocity.x, velocity.y, velocity.z).multiplyScalar(1 / dt)
+      tmpV.addScaledVector(force, 1 / mass).add(gravity).projectOnPlane(normal)
+      tmpV.clampLength(0, brakeAcceleration).multiplyScalar(-mass)
+      this.body.addForce(tmpV, true)
+    }
     const cap = Math.max(0.1, zorbMaxSpin.value)
     const w = this.body.angvel()
+    const rimSpeed = this.radius * Math.hypot(w.x, w.y, w.z)
+    const brakeDrag = rimSpeed > 0 ? brakeAcceleration * dt / rimSpeed : 0
+    const drag = Math.max(0, 1 - zorbSpinDrag.value * dt - brakeDrag)
     const x = w.x * drag, y = w.y * drag, z = w.z * drag
     const magSq = x * x + y * y + z * z
     if (magSq > cap * cap) {
@@ -865,7 +870,7 @@ export class ZorbBall {
    * velocity change outside gravity stands in for it, divided by (1 + e) for the rebound.
    */
   observe(velocity: THREE.Vector3, centre: THREE.Vector3, gravity: { x: number; y: number; z: number }, dt: number, terrain: ZorbTerrain): void {
-    if (!this.collider) { this.hasVelocity = false; this.contact = 0; this.sail = 0; this.anchorPoint = null; return }
+    if (!this.collider) { this.hasVelocity = false; this.contact = 0; this.sail = 0; return }
     // Closing: the shrinking ball lowering the car, and the car settling onto its wheels or a
     // slope, are not blows. Flaring for them lit the fading shield up again (the owner's
     // "flash where it turns green and gets larger and then smaller" when closing).
@@ -878,11 +883,12 @@ export class ZorbBall {
     }
     this.lastVelocity.copy(velocity)
     this.hasVelocity = true
-    const gap = centre.y - Math.max(MIN_RADIUS, this.radius) - terrain.heightAt(centre.x, centre.z)
+    terrain.normalAt(centre.x, centre.z, tmpN)
+    const gap = (centre.y - terrain.heightAt(centre.x, centre.z)) * tmpN.y - Math.max(MIN_RADIUS, this.radius)
     this.contact = THREE.MathUtils.clamp(1 - gap / 0.6, 0, 1)
     const step = dt / zorbSailTime.value
     this.sail = this.contact > 0 ? Math.max(0, this.sail - step) : Math.min(1, this.sail + step)
-    if (this.contact > 0) terrain.normalAt(centre.x, centre.z, this.contactDir).negate()
+    if (this.contact > 0) this.contactDir.copy(tmpN).negate()
   }
 
   /** World position of the ball centre from the body's pose. */
@@ -928,7 +934,6 @@ export class ZorbBall {
     this.lastSpecial = false
     this.shrinkSpeed = 0
     this.sail = 0
-    this.anchorPoint = null
     this.contact = 0
     this.impact = 0
     this.morphDir = 0
