@@ -24,6 +24,7 @@ import { ScorchMarks } from '../../src/weapons/impact/ScorchMarks'
 import { AbyssalFauna } from '../../src/world/water/AbyssalFauna'
 import { Motes } from '../../src/world/water/motes'
 import { GroundGlow } from '../../src/weapons/fireworks/GroundGlow'
+import { ChargeField } from '../../src/weapons/chargeField'
 
 describe('underwater grapple drape and transparent effect water splits', () => {
   afterEach(() => {
@@ -232,6 +233,25 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     expect(sparks.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
     expect(sparks.mesh.material).not.toBe(sparks.beyond.material)
     sparks.dispose()
+
+    // Plasma Thunder's fireworks draw their stars with the incandescent look (#294).
+    for (const solid of [false, true]) {
+      const stars = new SparkBatch(4, 'test-stars', solid, true)
+      expect(stars.mesh.userData.splitAcrossWater).toBe(true)
+      expect(stars.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
+      expect(stars.mesh.material).not.toBe(stars.beyond.material)
+      stars.dispose()
+    }
+
+    // And its charge funnel: one batch for every charging vehicle, split per fragment.
+    const charge = new ChargeField(game)
+    expect(scene.children).toEqual([charge.mesh])
+    expect(charge.mesh.userData.splitAcrossWater).toBe(true)
+    expect(charge.beyond.userData.splitAcrossWater).toBe(true)
+    expect(charge.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
+    expect(charge.mesh.material).not.toBe(charge.beyond.material)
+    charge.dispose()
+    expect(scene.children).toHaveLength(0)
 
     const scorches = new ScorchMarks()
     expect(scorches.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)

@@ -549,6 +549,12 @@ export type ClientMessage =
   | { type: 'cord'; cord: CordWire; bot?: number }
   /** I grabbed, flung or dropped a vehicle with Yoink. */
   | { type: 'yoink'; y: YoinkWire; bot?: number }
+  /**
+   * My Plasma Thunder charge and where it is aimed (shared/chargeAim.ts): a packed aim while
+   * charging, -1 when the charge ends. `bot`: the host speaks for a bot it simulates. Sent only
+   * to a room whose welcome says `chargeAim`: an older room counts the type as malformed.
+   */
+  | { type: 'charge'; c: number; bot?: number }
   /** A human announces their own driving state; lobby spectators default to ineligible. */
   | { type: 'race-ready'; driving: boolean }
   | { type: 'race'; race: RaceUpdate }
@@ -597,6 +603,8 @@ export type ServerMessage =
       race?: RaceState | null
       /** This room understands a ram reported for a bot (`ram.bot`). Absent from older rooms. */
       botRams?: true
+      /** This room relays Plasma Thunder's charge and aim (`charge`). Absent from older rooms. */
+      chargeAim?: true
       /** Voice is available in this room (configured and not switched off on the server). */
       voice?: true
     }
@@ -618,6 +626,8 @@ export type ServerMessage =
   | { type: 'cord'; from: number; cord: CordWire; t: number }
   /** Player `from` used Yoink on vehicle `y.to`. */
   | { type: 'yoink'; from: number; y: YoinkWire }
+  /** Player `from`'s Plasma Thunder charge and aim (shared/chargeAim.ts), relayed; -1 when it ends. Older clients ignore it. */
+  | { type: 'charge'; from: number; c: number }
   | { type: 'race'; race: RaceState | null }
   | { type: 'game'; game: GameState; event?: TagEvent; actor?: number; target?: number
       /** event 'host': the previous host and why it changed. event 'mute': the new state. */
