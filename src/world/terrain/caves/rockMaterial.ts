@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, mix, normalGeometry, positionWorld, sin, uniform, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, mix, normalGeometry, positionWorld, sin, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { stoneLook } from '../BenthicReef'
 import type { TerrainMaterial } from '../material'
@@ -37,15 +37,32 @@ export function createCaveRock(look: TerrainMaterial): CaveRock {
   // where the rock becomes the hill and takes the ground's own colour.
   const stone = stoneLook(p, { scale: 0.45, relief: 1.25, silt: 0.15 })
   const inside = float(1).sub(skin)
-  const rock = look.groundColour(p, normalGeometry.y, volcanic.max(0.55), true)
-  const ground = look.groundColour(p, normalGeometry.y, volcanic)
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
-  material.colorNode = mix(ground, rock.mul(mix(vec3(1), stone.gain, inside)), inside).mul(light)
+  // Guard ground vs rock groundColour evaluations so cavern interiors (skin=0) and outer skirts (inside=0)
+  // skip the unused terrain noise graph, and skip lava glow sin() on non-volcanic caves.
+  material.colorNode = Fn(() => {
+    const ins = inside.toVar()
+    const col = vec3(0).toVar()
+    If(ins.lessThan(0.999), () => {
+      col.assign(look.groundColour(p, normalGeometry.y, volcanic))
+    })
+    If(ins.greaterThan(0.001), () => {
+      const rockCol = look.groundColour(p, normalGeometry.y, volcanic.max(0.55), true).mul(mix(vec3(1), stone.gain, ins))
+      col.assign(ins.greaterThanEqual(0.999).select(rockCol, mix(col, rockCol, ins)))
+    })
+    return col.mul(light)
+  })()
   material.roughnessNode = mix(float(0.92), stone.roughness, inside)
   material.normalNode = stone.normal(inside)
-  material.emissiveNode = vec3(1.25, 0.28, 0.03).mul(glow).mul(lavaGlow)
-    .mul(sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94))
+  material.emissiveNode = Fn(() => {
+    const out = vec3(0).toVar()
+    const g = glow.mul(lavaGlow).toVar()
+    If(g.greaterThan(0.001), () => {
+      out.assign(vec3(1.25, 0.28, 0.03).mul(g).mul(sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)))
+    })
+    return out
+  })()
   applyCurve(material)
   return { material, lavaGlow, clock, dispose: () => material.dispose() }
 }

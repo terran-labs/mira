@@ -205,8 +205,9 @@ export class Monument implements System {
     const disc = float(1).sub(smoothstep(0.05, 0.5, uv().sub(0.5).length()))
     const fade = smoothstep(0, 0.18, age).mul(float(1).sub(smoothstep(0.55, 1, age)))
     // The foot of a ring is buried: its light fades out before the ground.
-    const clear = mix(float(1), smoothstep(0.3, 2.4, motePos.y).mul(0.5), this.ringMode).toVarying('vMoteClear')
-    fxMat.opacityNode = disc.mul(disc).mul(fade).mul(0.42).mul(clear).mul(this.effect)
+    const clear = mix(float(1), smoothstep(0.3, 2.4, motePos.y).mul(0.5), this.ringMode)
+    const moteAlpha = fade.mul(0.42).mul(clear).toVarying('vMoteAlpha')
+    fxMat.opacityNode = disc.mul(disc).mul(moteAlpha).mul(this.effect)
     fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
     applyCurve(fxMat)
     this.fxMaterial = fxMat

@@ -253,7 +253,7 @@ export class SunkenStructures implements System {
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     })
-    const uEdge = smoothstep(float(0), float(0.5), uv().x).mul(smoothstep(float(1), float(0.5), uv().x))
+    const uEdge = float(1).sub(smoothstep(float(0), float(0.5), uv().x.sub(0.5).abs()))
     const vFade = smoothstep(float(0), float(0.08), uv().y).mul(float(1).sub(smoothstep(float(0.18), float(1), uv().y)).pow(1.4))
     const beamPulse = sin(this.clock.mul(1.25).sub(uv().y.mul(2.4))).mul(0.16).add(0.84)
     beamMat.colorNode = attribute('color', 'vec3')
