@@ -1,6 +1,6 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {attribute,cameraPosition,cross,float,positionLocal,positionView,positionWorld,smoothstep,uniform,uv,vec3} from 'three/tsl'
+import {attribute,cameraPosition,cross,float,positionLocal,positionView,positionWorld,smoothstep,uniform,uv,vec3,vec4} from 'three/tsl'
 import {markEnvelope,markOpacity,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 
@@ -85,7 +85,8 @@ export class RibbonBatch {
         const r=attribute('fxRun','vec2')
         const arrive=this.clock.sub(d.x).div(this.fadeIn.max(1e-3)).clamp(0,1)
         const envelope=markEnvelope(nodeOps,uv().x,r.x,r.y,age,this.softness,endFade,arrive)
-        const viewDist=positionView.length()
+        // Evaluate quad view distance in the vertex stage to skip per-fragment sqrt.
+        const viewDist=positionView.length().toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
         const far=float(1).sub(smoothstep(70,160,viewDist))
         const pattern=mark(uv().x,uv().y,tint.w)
         const filtered=smoothstep(20,70,viewDist).mix(pattern,float(.7))
@@ -93,15 +94,19 @@ export class RibbonBatch {
         m.colorNode=vec3(1).add(tint.xyz.sub(1).mul(amount)).mul(.5)
         m.opacityNode=float(1)
       }else{
-        m.colorNode=tint.xyz.mul(additive?hotExposureNode():unlitShadeNode())
-        const across0=float(1).sub(uv().x.sub(.5).abs().mul(2))
-        const across=across0.mul(across0)
-        const opacity=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,age))).mul(age.lessThan(1).select(1,0)).mul(across)
+        const vertColor=tint.xyz.mul(additive?hotExposureNode():unlitShadeNode())
+        let vertOpacity=d.z.mul(float(1).sub(smoothstep(additive?0:.65,1,age))).mul(age.lessThan(1).select(1,0))
         if(this.side){
           const s=attribute('fxSide','vec4'),across3=cross(s.xyz,cameraPosition.sub(positionLocal))
           m.positionNode=positionLocal.add(across3.div(across3.length().max(1e-5)).mul(s.w))
-          m.opacityNode=opacity.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x))).mul(waterHalfWeight(positionWorld,half))
-        }else m.opacityNode=opacity.mul(waterHalfWeight(positionWorld,half))
+          vertOpacity=vertOpacity.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x)))
+        }
+        // Pack per-vertex colour and life fade in one varying so trail fragments only evaluate across^2 * waterHalf.
+        const vTrail=vec4(vertColor,vertOpacity).toVarying(half==='far'?'vTrailFar':'vTrailNear')
+        m.colorNode=vTrail.xyz
+        const across0=float(1).sub(uv().x.sub(.5).abs().mul(2))
+        const across=across0.mul(across0)
+        m.opacityNode=vTrail.w.mul(across).mul(waterHalfWeight(positionWorld,half))
       }
       return m
     }
