@@ -48,8 +48,8 @@ import { zorbAnchor, zorbGroundExposure, zorbMorph, zorbMorphTime, zorbSailTime 
 import * as THREE from 'three/webgpu'
 import { applyCurve, worldCurve } from '../world/curve'
 import {
-  Fn, abs, atan, cos, dot, exp, float, fwidth, length, max, min, mix, mx_fractal_noise_float, mx_noise_float, mx_noise_vec3, normalView,
-  positionLocal, positionViewDirection, positionWorld, pow, round, sin, smoothstep, sqrt, time, uniform, vec3, clamp } from 'three/tsl'
+  Fn, If, abs, atan, cos, dot, exp, float, fwidth, length, max, min, mix, mx_fractal_noise_float, mx_noise_float, mx_noise_vec3, normalView,
+  positionLocal, positionViewDirection, positionWorld, pow, round, sin, smoothstep, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Game, System } from '../core/Game'
@@ -1078,40 +1078,51 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
     const behind: N = max(front.sub(at), 0)
     return { covered, edge: exp(d.mul(d).negate()), trail: exp(behind.mul(-3.5)), fresh: exp(behind.mul(-9)) }
   }
-  // 1. Meridian fold: angle around the nose to tail axis, 0 on the wing plane, 1 at the roof.
-  const turn: N = atan(abs(dir.y), abs(dir.x).add(1e-4))
-  const a = sweep(turn.div(Math.PI / 2), 1)
-  // Ribs of longitude, faded where they run together at the nose and tail.
-  const axial: N = sqrt(max(float(1).sub(dir.z.mul(dir.z)), 0))
-  const hub: N = smoothstep(0.04, 0.4, axial)
-  const ribs: N = pow(cos(turn.mul(round(detail.mul(MORPH_RIBS)).mul(2))).mul(0.5).add(0.5), 7)
-  const run: N = sin(dir.z.mul(8).sub(time.mul(13))).mul(0.25).add(0.75)
-  const meridian: N = a.edge.mul(1.5).mul(hub).add(a.covered.mul(ribs.mul(run).mul(hub).mul(a.trail.mul(0.95).add(0.22)).add(0.05)))
-  // 2. Lattice bloom: height from the belt, either way.
-  const b = sweep(abs(dir.y), 1)
-  const n4: N = pow(abs(dir), vec3(4)), tri: N = n4.div(n4.x.add(n4.y).add(n4.z))
-  const cell: N = dir.mul(detail.mul(MORPH_CELLS))
-  const wall: N = hexCell(cell.zy).x.mul(tri.x).add(hexCell(cell.xz).x.mul(tri.y)).add(hexCell(cell.xy).x.mul(tri.z))
-  const footprint: N = length(fwidth(dir)).mul(detail).mul(MORPH_CELLS)
-  const lattice: N = float(1).sub(smoothstep(0, 0.085, wall)).mul(float(1).sub(smoothstep(0.3, 0.7, footprint)))
-  // A cell flashes whole as the front reaches it, then only its walls stay lit.
-  const panel: N = smoothstep(0.02, 0.3, wall).mul(b.fresh).mul(0.5)
-  const bloom: N = b.edge.mul(lattice.mul(1.2).add(0.45)).add(b.covered.mul(lattice.mul(b.trail.mul(1.3).add(0.28)).add(panel).add(0.04)))
-  // 3. Petal unfurl: height from the floor, the petals' centres leading the gaps between them.
-  const rise: N = dir.y.mul(0.5).add(0.5)
-  const around: N = atan(dir.x, dir.z).add(rise.mul(Math.PI / 2))
-  // The petals run together into a plain ring where they meet at the floor and the roof.
-  const crown: N = smoothstep(0.08, 0.5, sqrt(max(float(1).sub(dir.y.mul(dir.y)), 0)))
-  const petal: N = mix(float(0.5), cos(around.mul(round(detail.mul(MORPH_PETALS)))).mul(0.5).add(0.5), crown)
-  const c = sweep(rise.add(float(1).sub(petal).mul(PETAL_LAG)), 1 + PETAL_LAG)
-  // Each petal's midrib.
-  const midrib: N = pow(petal, 9).mul(crown)
-  const unfurl: N = c.edge.mul(1.45).add(c.covered.mul(midrib.mul(c.trail.mul(0.8).add(0.2)).add(petal.mul(c.fresh).mul(0.3)).add(0.05)))
-  // One look at a time, picked by the uniform.
-  const pick = (n: number): N => float(1).sub(min(abs(style.sub(n)), 1))
-  const hot: N = a.edge.mul(pick(1)).add(b.edge.mul(pick(2))).add(c.edge.mul(pick(3)))
+  // Keep derivative outside uniform style branch and evaluate only the active morph style.
+  const dirFootprint: N = length(fwidth(dir))
+  const styleResult: N = Fn(() => {
+    const out = vec2(0, 0).toVar() // (hot, patternStrength)
+    If(abs(style.sub(1)).lessThan(0.5), () => {
+      // 1. Meridian fold: angle around the nose to tail axis, 0 on the wing plane, 1 at the roof.
+      const turn: N = atan(abs(dir.y), abs(dir.x).add(1e-4))
+      const a = sweep(turn.div(Math.PI / 2), 1)
+      // Ribs of longitude, faded where they run together at the nose and tail.
+      const axial: N = sqrt(max(float(1).sub(dir.z.mul(dir.z)), 0))
+      const hub: N = smoothstep(0.04, 0.4, axial)
+      const ribs: N = pow(cos(turn.mul(round(detail.mul(MORPH_RIBS)).mul(2))).mul(0.5).add(0.5), 7)
+      const run: N = sin(dir.z.mul(8).sub(time.mul(13))).mul(0.25).add(0.75)
+      const meridian: N = a.edge.mul(1.5).mul(hub).add(a.covered.mul(ribs.mul(run).mul(hub).mul(a.trail.mul(0.95).add(0.22)).add(0.05)))
+      out.assign(vec2(a.edge, meridian))
+    }).ElseIf(abs(style.sub(2)).lessThan(0.5), () => {
+      // 2. Lattice bloom: height from the belt, either way.
+      const b = sweep(abs(dir.y), 1)
+      const n4: N = pow(abs(dir), vec3(4)), tri: N = n4.div(n4.x.add(n4.y).add(n4.z))
+      const cell: N = dir.mul(detail.mul(MORPH_CELLS))
+      const wall: N = hexCell(cell.zy).x.mul(tri.x).add(hexCell(cell.xz).x.mul(tri.y)).add(hexCell(cell.xy).x.mul(tri.z))
+      const footprint: N = dirFootprint.mul(detail).mul(MORPH_CELLS)
+      const lattice: N = float(1).sub(smoothstep(0, 0.085, wall)).mul(float(1).sub(smoothstep(0.3, 0.7, footprint)))
+      // A cell flashes whole as the front reaches it, then only its walls stay lit.
+      const panel: N = smoothstep(0.02, 0.3, wall).mul(b.fresh).mul(0.5)
+      const bloom: N = b.edge.mul(lattice.mul(1.2).add(0.45)).add(b.covered.mul(lattice.mul(b.trail.mul(1.3).add(0.28)).add(panel).add(0.04)))
+      out.assign(vec2(b.edge, bloom))
+    }).Else(() => {
+      // 3. Petal unfurl: height from the floor, the petals' centres leading the gaps between them.
+      const rise: N = dir.y.mul(0.5).add(0.5)
+      const around: N = atan(dir.x, dir.z).add(rise.mul(Math.PI / 2))
+      // The petals run together into a plain ring where they meet at the floor and the roof.
+      const crown: N = smoothstep(0.08, 0.5, sqrt(max(float(1).sub(dir.y.mul(dir.y)), 0)))
+      const petal: N = mix(float(0.5), cos(around.mul(round(detail.mul(MORPH_PETALS)))).mul(0.5).add(0.5), crown)
+      const c = sweep(rise.add(float(1).sub(petal).mul(PETAL_LAG)), 1 + PETAL_LAG)
+      // Each petal's midrib.
+      const midrib: N = pow(petal, 9).mul(crown)
+      const unfurl: N = c.edge.mul(1.45).add(c.covered.mul(midrib.mul(c.trail.mul(0.8).add(0.2)).add(petal.mul(c.fresh).mul(0.3)).add(0.05)))
+      out.assign(vec2(c.edge, unfurl))
+    })
+    return out
+  })()
+  const hot: N = styleResult.x
   // Seen edge on the shell thickens, as the shield does, but its face keeps more of its light.
-  const strength: N = meridian.mul(pick(1)).add(bloom.mul(pick(2))).add(unfurl.mul(pick(3)))
+  const strength: N = styleResult.y
     .mul(facingRamp().mul(0.6).add(0.4)).mul(wisp.mul(0.22).add(0.86)).mul(light)
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
   material.fog = false

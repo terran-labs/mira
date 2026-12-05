@@ -106,12 +106,12 @@ export class BotBrain implements System {
   private gear: BotGearController | null = null
   setGear(hooks: BotGearHooks | null) {
     if (hooks && !this.gear) this.gear = new BotGearController(this.vehicle, () => this.terrain.wrapSize, target => {
-      const here = this.vehicle.body.translation(), there = this.imageOf(target.body.translation(), here)
-      const delta = new Vector3(there.x - here.x, there.y - here.y, there.z - here.z), length = delta.length()
+      const here = this.vehicle.body.translation(), there = this.imageOf(target.body.translation(), here, this.peerImage)
+      const delta = this.rayDelta.set(there.x - here.x, there.y - here.y, there.z - here.z), length = delta.length()
       if (length < 0.01) return false
       delta.multiplyScalar(1 / length)
       return !this.game.world.castRay(new RAPIER.Ray(here, delta), length, true, undefined, groups(GROUP_PROJECTILE, GROUP_TERRAIN))
-    }, (x, z) => isSafeGround(this.terrain, x, z) && (this.navigator?.passable(x, z, GROUND_PROFILE) ?? this.terrain.normalAt(x, z, new Vector3()).y > 0.85))
+    }, (x, z) => isSafeGround(this.terrain, x, z) && (this.navigator?.passable(x, z, GROUND_PROFILE) ?? this.terrain.normalAt(x, z, this.passNormal).y > 0.85))
     this.gear?.setHooks(hooks)
   }
   dispose() { this.clearZorb(); this.gear?.setHooks(null) }
@@ -169,6 +169,8 @@ export class BotBrain implements System {
   private readonly zorbQuat = new Quaternion()
   private readonly zorbAxis = new Vector3(0, 1, 0)
   private readonly zorbNormal = new Vector3()
+  private readonly rayDelta = new Vector3()
+  private readonly passNormal = new Vector3()
   private zorbUntil = 0
   private zorbCooldownUntil = 0
   private zorbCheckAt = 0
@@ -738,15 +740,23 @@ export class BotBrain implements System {
     // Include the pursued player: catching a slow leader is not permission to ram on a bend.
     let trafficLimit = Infinity
     const roadAhead = (aimX - here.x) * this.forward.x + (aimZ - here.z) * this.forward.z
-    if (waypoint && roadAhead > Math.hypot(aimX - here.x, aimZ - here.z) * 0.8) for (const peer of new Set(this.hunting ? this.peers : [...this.peers, this.target])) {
-      if (peer === this.vehicle || !peer.body.isValid()) continue
-      const pos = this.imageOf(peer.body.translation(), here, this.peerImage)
-      const px = pos.x - here.x, pz = pos.z - here.z
-      const ahead = px * this.forward.x + pz * this.forward.z
-      const side = Math.abs(px * this.forward.z - pz * this.forward.x)
-      if (ahead <= 3 || ahead > 25 || side > 4 || Math.abs(pos.y - here.y) > 6) continue
-      const v = peer.body.linvel(), along = Math.max(0, v.x * this.forward.x + v.z * this.forward.z)
-      trafficLimit = Math.min(trafficLimit, Math.max(0, along + (ahead - 6 - speed * 0.7) * 0.8))
+    if (waypoint && roadAhead > Math.hypot(aimX - here.x, aimZ - here.z) * 0.8) {
+      let seenTarget = this.hunting || !this.target
+      const checkTraffic = (peer: Vehicle) => {
+        if (peer === this.vehicle || !peer.body.isValid()) return
+        const pos = this.imageOf(peer.body.translation(), here, this.peerImage)
+        const px = pos.x - here.x, pz = pos.z - here.z
+        const ahead = px * this.forward.x + pz * this.forward.z
+        const side = Math.abs(px * this.forward.z - pz * this.forward.x)
+        if (ahead <= 3 || ahead > 25 || side > 4 || Math.abs(pos.y - here.y) > 6) return
+        const v = peer.body.linvel(), along = Math.max(0, v.x * this.forward.x + v.z * this.forward.z)
+        trafficLimit = Math.min(trafficLimit, Math.max(0, along + (ahead - 6 - speed * 0.7) * 0.8))
+      }
+      for (const peer of this.peers) {
+        if (peer === this.target) seenTarget = true
+        checkTraffic(peer)
+      }
+      if (!seenTarget && this.target) checkTraffic(this.target)
     }
     // Playful by default: below RAM_AGGRESSION the chase ends a little way short of the
     // target, closing no faster than it pulls away plus a margin that shrinks to nothing at
@@ -861,7 +871,7 @@ export class BotBrain implements System {
     // VehicleBot.js:124-126 fires once per second if terrain does not block the target.
     // Weapons consume input.fire; this controller never spawns projectiles itself.
     if (p.canFire.value && this.fireTime >= p.fireInterval.value) {
-      const delta = new Vector3(dx, there.y - here.y, dz), length = delta.length()
+      const delta = this.rayDelta.set(dx, there.y - here.y, dz), length = delta.length()
       if (length > 0.01) {
         delta.multiplyScalar(1 / length)
         const hit = this.game.world.castRay(new RAPIER.Ray(here, delta), length, true, undefined, groups(GROUP_PROJECTILE, GROUP_TERRAIN))
