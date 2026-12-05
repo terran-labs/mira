@@ -429,7 +429,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // to a sheen that keeps the brightness of the detail it can no longer show. By footprint, not by
   // distance, so a low camera, a high one and any screen resolution are each filtered for what
   // they actually resolve.
-  const footprint = max(dFdx(p.xz).length(), dFdy(p.xz).length()).max(1e-4)
+  const pDx = dFdx(p.xz), pDy = dFdy(p.xz)
+  const footprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt().max(1e-4)
   const resolved = (length: THREE.Node<'float'> | number) => smoothstep(footprint.mul(FOOTPRINT_GONE), footprint.mul(FOOTPRINT_WHOLE), length)
   let lost: Sum = float(0)
   /** Fade one wave's slope (s, its peak slope) by the filter and record what was removed. */
@@ -833,7 +834,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const underside = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(faceDirection.lessThan(0), () => {
-      const lookUp = normalize(p.sub(cameraPosition))
+      const lookUp = p.sub(cameraPosition).div(dist.max(1e-4))
       const cosUp = lookUp.dot(upNormal)
       const win = smoothstep(underTirCos, underWindowCos, cosUp)
       const edgeGlow = smoothstep(underTirCos.sub(0.2), underTirCos.add(0.02), cosUp).mul(float(1).sub(win))
@@ -853,12 +854,13 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // (and 100% at night) skip both 3D Simplex noises and high-exponent specular math.
   const sunPathGlow = Fn(() => {
     const out = vec3(0).toVar()
-    const sDir = normalize(sunDir.add(vec3(0, 1e-4, 0)))
-    If(sDir.y.greaterThan(0.001).and(sunPathStrength.greaterThan(0.001)).and(glitter.greaterThan(0.001)), () => {
-      const viewDir = normalize(cameraPosition.sub(p).add(vec3(0, 1e-4, 0)))
-      const H = normalize(sDir.add(viewDir).add(vec3(0, 1e-4, 0)))
+    // sunDir is already unit-length on CPU; also skip underwater back-face pixels completely.
+    If(faceDirection.greaterThan(0).and(sunDir.y.greaterThan(0.001)).and(sunPathStrength.greaterThan(0.001)).and(glitter.greaterThan(0.001)), () => {
+      const viewDir = cameraPosition.sub(p).div(dist.max(1e-4))
+      const H = normalize(sunDir.add(viewDir).add(vec3(0, 1e-4, 0)))
       const viewHoriz = normalize(vec3(viewDir.x.add(1e-4), 0, viewDir.z.add(1e-5)))
-      const crossN = normalize(vec3(viewHoriz.z.negate(), 0, viewHoriz.x))
+      // 90-degree horizontal rotation of unit viewHoriz is already unit-length (no 2nd normalize).
+      const crossN = vec3(viewHoriz.z.negate(), 0, viewHoriz.x)
       const crossAlign = abs(H.dot(crossN))
       const crossWidth = float(0.045).add(foam.mul(0.03))
       If(crossAlign.lessThan(crossWidth), () => {
@@ -868,8 +870,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         const facetNormal = normalize(upNormal.add(vec3(gWave1.mul(0.08).add(gWave2.mul(0.05)).mul(glintFade), 0, gWave2.mul(0.08).sub(gWave1.mul(0.05)).mul(glintFade))))
         const crossLobe = float(1).sub(smoothstep(float(0), crossWidth, crossAlign))
         const hDotN = max(H.dot(facetNormal), float(0))
-        const lowSunBoost = mix(float(1.0), float(2.4), smoothstep(0.55, 0.06, sDir.y))
-        const alongExp = mix(float(28), float(9), smoothstep(0.55, 0.06, sDir.y))
+        const lowSunBoost = mix(float(1.0), float(2.4), smoothstep(0.55, 0.06, sunDir.y))
+        const alongExp = mix(float(28), float(9), smoothstep(0.55, 0.06, sunDir.y))
         const alongLobe = hDotN.pow(alongExp)
         const sparkleNoise = gWave1.mul(0.5).add(gWave2.mul(0.5)).mul(0.5).add(0.5).clamp(0, 1)
         const sp2 = sparkleNoise.mul(sparkleNoise)
@@ -878,7 +880,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         const fr1 = float(1).sub(grazingAbove)
         const fr2 = fr1.mul(fr1)
         const fresnelAbove = fr2.mul(fr2).mul(fr1).mul(0.98).add(0.02)
-        const sunAbove = smoothstep(0.0, 0.04, sDir.y)
+        const sunAbove = smoothstep(0.0, 0.04, sunDir.y)
         const foamMask = float(1).sub(foam.mul(0.85)).max(0)
         const depthMask = mode === 'sea' ? shoreClear : riverFade
         const sunPathScalar = crossLobe.mul(alongLobe).mul(sparkle).mul(lowSunBoost).mul(fresnelAbove).mul(sunAbove).mul(foamMask).mul(depthMask).mul(glitter).mul(sunPathStrength).mul(0.65)
