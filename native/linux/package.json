@@ -1,0 +1,13 @@
+{
+  "name": "mira-desktop-build",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Mira exploration game",
+  "author": "Terran Labs <support@mira.cc>",
+  "homepage": "https://mira.cc",
+  "main": "main.cjs",
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  }
+}

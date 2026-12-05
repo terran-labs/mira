@@ -1,0 +1,14 @@
+{
+  "prod": {
+    "name": "Mira",
+    "slug": "mira",
+    "id": "cc.mira.desktop",
+    "url": "https://mira.cc/"
+  },
+  "beta": {
+    "name": "Mira Beta",
+    "slug": "mira-beta",
+    "id": "cc.mira.beta.desktop",
+    "url": "https://beta.mira.cc/"
+  }
+}
