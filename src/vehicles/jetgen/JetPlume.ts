@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import { Fn, If, abs, atan, attribute, clamp, cos, dot, float, floor, fract, mix, normalView, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, atan, attribute, clamp, cos, dot, float, floor, fract, mix, modelViewMatrix, normalView, positionGeometry, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { defineParam, jetPortReach, jetPortGlow, jetPortTravel } from '../../../shared/params'
 import { hotExposureNode } from '../skins/hotExposure'
@@ -104,6 +104,36 @@ let shared: { near?: THREE.Material; far?: THREE.Material } = {}
 const BEND = .5
 /** Scale of the added light, before jet.plumeBrightness. */
 const ADDED = 1.6
+/**
+ * Where a look's rear-view glow (ThrusterLook.rearGlow) comes in, by how end-on the cone is seen:
+ * the cosine of the angle between the line of sight and the cone's axis, 0 from the side and 1
+ * straight up the cone. None below REAR_VIEW_FROM (within 26 degrees of side on, so the side
+ * view is the look's own, unchanged), all of it from REAR_VIEW_TO (within 36 degrees of the
+ * axis, which is the chase camera at any camera.height), and part of it in a rear three-quarter view.
+ */
+export const REAR_VIEW_FROM = .45, REAR_VIEW_TO = .8
+/** The share of a look's rear-view glow that applies at `endOn` (see REAR_VIEW_FROM): the shader's own curve. */
+export function rearViewWeight(endOn: number): number {
+  const t = Math.min(1, Math.max(0, (Math.abs(endOn) - REAR_VIEW_FROM) / (REAR_VIEW_TO - REAR_VIEW_FROM)))
+  return t * t * (3 - 2 * t)
+}
+/**
+ * The rear-view glow is a halo round the nozzle, measured in nozzle radii from the cone's axis
+ * (1 is the nozzle's lip). It starts at REAR_HALO_CLEAR, so the nozzle's face inside that (the
+ * hovercraft's duct fans, whose blades sweep out to 0.99 of the flat oval duct) takes none of
+ * it; it is whole just outside the lip and fades to nothing at the sheath's edge, which itself
+ * swells by REAR_HALO_SWELL sheath widths as the view comes round behind so the halo has room
+ * to fade.
+ */
+/** The rear-view glow's uniform, by name, so a test can find it in the shared material. */
+export const REAR_VIEW_UNIFORM = 'thrusterRear'
+export const REAR_HALO_CLEAR = 1, REAR_HALO_LIP = 1.18, REAR_HALO_SWELL = 1
+/** The share of the halo's light at `radius` nozzle radii from the axis, seen straight up the cone: the shader's own curve. */
+export function rearHaloWeight(radius: number, swell = 1): number {
+  const step = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+  const out = 1 - step(REAR_HALO_LIP, SHEATH_WIDTH + swell * REAR_HALO_SWELL, radius)
+  return step(REAR_HALO_CLEAR, REAR_HALO_LIP, radius) * out * out
+}
 
 /**
  * What makes one vehicle's exhaust its own, all of it per object: one material and one
@@ -143,6 +173,15 @@ export interface ThrusterLook {
   portPulse?: number
   /** Daylight contrast scale over bright terrain (defaults to thruster.dayContrast). */
   dayContrast?: number
+  /**
+   * A halo of light round the rear nozzle as it is seen from behind, where a cone without
+   * shock diamonds is hidden inside its own outline (issue 342, the owner on the hovercraft:
+   * "looks absolutely perfect from the side, but it should be more visible from behind"). 0 or
+   * absent: none, the jet's. It is added light only, never cover, and none of it falls on the
+   * nozzle's face (REAR_HALO_CLEAR), so what is in the nozzle (the hovercraft's duct fans)
+   * stays in sight; and none of it applies from the side (REAR_VIEW_FROM).
+   */
+  rearGlow?: number
 }
 /** The jet's: violet, with shock diamonds. Hue, length, brightness and heat come from the registry. */
 const JET_LOOK = { diamonds: 4.5, pinch: .3, sheath: .45, flicker: 1, portRings: 2, portSpeed: 0, portSolid: 0, portSharp: 16, portFade: 2.6, portPulse: 2.2 }
@@ -190,6 +229,9 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const look4: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterPortFade as THREE.Vector4 | undefined)
   // Per object, for the belly ports' bands bobbing each on its own: rate, spread, amount, seed.
   const bob: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterBob as THREE.Vector4 | undefined)
+  // Per object: the rear-view glow (ThrusterLook.rearGlow), then one over the first rear
+  // nozzle's radius across and up, which measure the halo in nozzle radii.
+  const rearView: N = uniform(new THREE.Vector4()).setName(REAR_VIEW_UNIFORM).onObjectUpdate(({ object }) => object?.userData.thrusterRear as THREE.Vector4 | undefined)
   // Per object: width and height of the rear cones and of the ports (with throttle); the boom
   // nacelles' size and their vectoring range, as shares of the main cone's.
   const widths: N = uniform(new THREE.Vector4(1, 1, 1, 1)).onObjectUpdate(({ object }) => object?.userData.thrusterWidth as THREE.Vector4 | undefined)
@@ -260,7 +302,11 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const lip: N = fit.x, exit: N = fit.y, beyond: N = reach.sub(exit)
   // The sheath leaves the deflector (or the nozzle) at the core's width and spreads behind it,
   // so it never glows on the hull or outside the petals.
-  const spread: N = float(1).add(smoothstep(0, full.mul(.25).add(1e-3), beyond).mul(SHEATH_WIDTH - 1).mul(sheath))
+  // A look with a rear-view glow (rearGlow) swells its sheath as the view comes round behind:
+  // how end-on this rear cone is seen, from its axis in view space. Nothing from the side.
+  const axisView: N = modelViewMatrix.mul(vec4(0, 0, 1, 0)).xyz.normalize()
+  const astern: N = smoothstep(REAR_VIEW_FROM, REAR_VIEW_TO, abs(dot(axisView, modelViewMatrix.mul(vec4(positionGeometry, 1)).xyz.normalize()))).mul(rearView.x.min(1)).mul(rear)
+  const spread: N = float(1).add(smoothstep(0, full.mul(.25).add(1e-3), beyond).mul(astern.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH - 1)).mul(sheath))
   // Under water the jet churns: its walls ripple, faster further out, never inside a deflector.
   // Skip atan + 2 sines when in air (sub == 0, ~98% of thruster frames).
   const churn: N = Fn(() => {
@@ -300,16 +346,26 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const coreAlpha: N = clamp(fade.mul(power).mul(facing.mul(.3).add(.6)).mul(coverScale), 0, .94).mul(inner).mul(solid.add(bandCover.mul(float(1).sub(solid))))
   const hot: N = mix(mix(vec3(core), vec3(shock), band), vec3(1), root)
   const coreLight: N = fade.mul(power).mul(facing.mul(.6).add(.25).mul(solid).add(band.mul(1.6)).add(root.mul(.8).mul(solid)))
-  // Sheath: soft violet added light, with saturated daylight backing against bright snow.
-  const sheathLight: N = oneMinusAlong.pow(1.8).mul(facing.mul(facing)).mul(power).mul(look2.z).mul(sheath)
+  // The rear-view glow: a halo round the nozzle, by this fragment's own distance from the cone's
+  // axis in nozzle radii, so it is round whatever the cone's facets are. Light only: it is
+  // never added to alpha, and puts nothing inside REAR_HALO_CLEAR, where the nozzle's face is.
+  const lit: N = varying(astern)
+  const offAxis: N = varying(radial.xy.mul(across).mul(rearView.yz))
+  const radius: N = offAxis.length()
+  const haloOut: N = float(1).sub(smoothstep(REAR_HALO_LIP, lit.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH), radius))
+  // Sheath: soft violet added light, with saturated daylight backing against bright snow. A
+  // swollen sheath's own light fades to its edge with the halo, so the swell shows no outline.
+  const sheathLight: N = oneMinusAlong.pow(1.8).mul(facing.mul(facing)).mul(power).mul(look2.z).mul(sheath).mul(mix(float(1), haloOut.mul(haloOut), lit))
   const sheathAlpha: N = clamp(sheathLight.mul(.55).mul(dayBoost), 0, .55)
+  // And it fades where a wall turns edge on, so a swollen sheath seen from a rear quarter has no rim.
+  const halo: N = smoothstep(REAR_HALO_CLEAR, REAR_HALO_LIP, radius).mul(haloOut).mul(haloOut).mul(smoothstep(0, .3, facing)).mul(lit).mul(rearView.x).mul(power).mul(mix(fade, oneMinusAlong.pow(1.8), sheath))
   // under.w: thruster.opacity, how solid the body reads against its glow.
   const alpha: N = clamp(coreAlpha.add(sheathAlpha), 0, .95).mul(under.w)
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
   const addedScale: N = float(1).add(dayBoost.mul(.45))
-  const added: N = hot.mul(coreLight).mul(inner).add(vec3(glow).mul(sheathLight)).mul(ADDED).mul(hotExp).mul(addedScale)
+  const added: N = hot.mul(coreLight).mul(inner).add(vec3(glow).mul(sheathLight)).add(mix(vec3(core), vec3(glow), sheath).mul(halo)).mul(ADDED).mul(hotExp).mul(addedScale)
   // The propulsor under water. Guard the entire underwater path (atan, 4 pows, 4 sines, bubble
   // cell sqrt) behind sub > 0.001 so air plumes skip it completely.
   const waterShade: N = Fn(() => {
@@ -448,6 +504,8 @@ export class JetPlume implements ThrusterOutletSource {
   private readonly push = new THREE.Vector4()
   /** The port bands' bobbing (ThrusterLook.bob): rate, spread, amount, seed. */
   private readonly bob = new THREE.Vector4()
+  /** The rear-view glow (ThrusterLook.rearGlow), then one over the first rear nozzle's radius across and up. */
+  private readonly rearView = new THREE.Vector4()
   /** Rear and port cone width (with throttle), nacelle size, nacelle vectoring range. */
   private readonly widths = new THREE.Vector4(1, 1, 1, 1)
   /** How far under water each rear nozzle (left, main, right) and each of the first four ports is. */
@@ -482,10 +540,12 @@ export class JetPlume implements ThrusterOutletSource {
     this.beyond = new THREE.Mesh(geometry, plumeMaterial('far'))
     for (const mesh of [this.mesh, this.beyond]) Object.assign(mesh.userData, {
       plume: this.state, plumeColor: this.colour, plumeVector: this.vector, thrusterLook: this.look, thrusterShape: this.shape,
-      thrusterPorts: this.ports, thrusterPortFade: this.portFade, thrusterBob: this.bob, thrusterPush: this.push,
+      thrusterPorts: this.ports, thrusterPortFade: this.portFade, thrusterBob: this.bob, thrusterRear: this.rearView, thrusterPush: this.push,
       thrusterWidth: this.widths, thrusterSubRear: this.subRear, thrusterSubPort: this.subPort, thrusterUnder: this.under,
     })
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2, 24)
+    const first = fittings.nozzles[0]
+    if (first) { this.rearView.y = 1 / first.r; this.rearView.z = 1 / (first.ry ?? first.r) }
     this.setLook()
   }
 
@@ -511,6 +571,7 @@ export class JetPlume implements ThrusterOutletSource {
     this.portFade.set(look.portFade ?? 1.2, look.dayContrast ?? thrusterDayContrast.value, saturation, look.portPulse ?? 0)
     if (look.bob) this.bob.set(look.bob.rate, look.bob.spread, look.bob.amount, look.bob.seed)
     else this.bob.set(0, 0, 0, 0)
+    this.rearView.x = Math.max(0, look.rearGlow ?? 0)
     this.under.set(thrusterUnderwaterLength.value, thrusterUnderwaterBubbles.value, thrusterUnderwaterGlow.value, thrusterOpacity.value)
   }
 

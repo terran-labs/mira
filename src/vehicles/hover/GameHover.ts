@@ -17,6 +17,16 @@ import { criticalEase as ease } from '../damp'
 /** Used while thruster.accentColor is off; on, the glow takes the craft's accent colour. */
 export const hoverGlowHue = defineParam<number>({ id: 'hover.glowHue', label: 'Lift and thrust glow colour (hue)', group: 'Hovercraft', scope: 'world', default: 190, min: 0, max: 360, step: 1 })
 export const hoverGlowStrength = defineParam<number>({ id: 'hover.glowStrength', label: 'Rear thrust glow strength', group: 'Hovercraft', scope: 'world', default: 1.3, min: 0, max: 3, step: .05 })
+/**
+ * The rear thrust seen from behind (issue 342, the owner on 5 December 2026: "The hovercraft's
+ * flame looks absolutely perfect from the side, but it should be more visible from behind. I
+ * should still be able to see the rotating fans with the flame at full, but it should be much
+ * more noticeable than it is"). Seen up the cone its walls are edge on and its light all but
+ * went; this adds it back as the view comes round behind (ThrusterLook.rearGlow): light only,
+ * no cover, so the duct fans show through it, and none of it from the side. 0 is the flame as
+ * it was.
+ */
+export const hoverRearGlow = defineParam<number>({ id: 'hover.rearGlow', label: 'Rear thrust glow seen from behind', group: 'Hovercraft', scope: 'world', default: 1.5, min: 0, max: 4, step: .05 })
 /** The pad fields' calm glow at rest. Raised from 0.4 on v26.11.3006 (the owner: "glow more"). */
 export const hoverLiftStrength = defineParam<number>({ id: 'hover.liftStrength', label: 'Hover pad field strength', group: 'Hovercraft', scope: 'world', default: .6, min: 0, max: 2, step: .05 })
 /**
@@ -93,7 +103,7 @@ export class GameHover {
   private readonly hoverBob = { rate: 0, spread: 0, amount: 0, seed: 0 }
   private readonly hoverLook = {
     hue: 0, length: 1, brightness: 1, heat: .08, diamonds: 0, pinch: 0, sheath: .6, flicker: .15,
-    ...HOVER_PORT_LOOK, portSpeed: 0, bob: null as unknown as { rate: number; spread: number; amount: number; seed: number }, portPulse: 0,
+    ...HOVER_PORT_LOOK, portSpeed: 0, bob: null as unknown as { rate: number; spread: number; amount: number; seed: number }, portPulse: 0, rearGlow: 0,
   }
   /** Each pad's smoothed push, as drawn. */
   private readonly pads = [0, 0, 0, 0]
@@ -152,7 +162,7 @@ export class GameHover {
     const bob = this.hoverBob
     bob.rate = hoverRingBobRate.value; bob.spread = hoverRingBobSpread.value; bob.amount = hoverRingBobAmount.value; bob.seed = hoverRingBobSeed.value
     const look = this.hoverLook
-    look.hue = hoverGlowHue.value; look.portSpeed = hoverRingSpeed.value; look.bob = bob; look.portPulse = hoverPadPulse.value
+    look.hue = hoverGlowHue.value; look.portSpeed = hoverRingSpeed.value; look.bob = bob; look.portPulse = hoverPadPulse.value; look.rearGlow = hoverRearGlow.value
     this.plume.setLook(look)
     // Four compact pad fields sit directly under the hover pads and compress gently near terrain.
     const near = Math.max(0, Math.min(1, 1 - (ground - 1) / 3))
