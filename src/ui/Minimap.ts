@@ -228,7 +228,12 @@ export function placeMark(dx: number, dz: number, unitsPerMetre: number, lane: n
   const s = Math.min(1, Math.max(0, (r - (RIM_UNITS - HANDOVER)) / (2 * HANDOVER)))
   const blend = s * s * (3 - 2 * s)
   const radius = r + blend * (RIM_UNITS + lane - r)
-  out.x = Math.cos(bearing) * radius; out.y = Math.sin(bearing) * radius
+  if (distance > 0) {
+    const scale = radius / distance
+    out.x = dx * scale; out.y = dz * scale
+  } else {
+    out.x = radius; out.y = 0
+  }
   out.distance = distance; out.bearing = bearing; out.blend = blend
   return out
 }
@@ -422,8 +427,11 @@ export class Minimap {
     watchRatio()
     this.regenerate(); this.unsubscribe = terrain.onRegenerate?.(() => this.regenerate())
   }
+  private lastRx = NaN
+  private lastRz = NaN
   private regenerate(): void {
     this.bakedKey = this.colourKey(); this.baked = performance.now()
+    this.lastRx = NaN; this.lastRz = NaN
     const ctx = this.base.getContext('2d')!, data = ctx.createImageData(this.pixels, this.pixels)
     data.data.set(heightPixels(this.terrain, this.pixels)); ctx.putImageData(data, 0, 0)
     this.element.dataset.revision = String(Number(this.element.dataset.revision || 0) + 1)
@@ -504,10 +512,14 @@ export class Minimap {
     // (-n, 0], then the tile is tiled four times to fill the square.
     const px = (cx / size + .5) * n, pz = (cz / size + .5) * n
     const rx = Math.round(-((((px - n / 2) % n) + n) % n)), rz = Math.round(-((((pz - n / 2) % n) + n) % n))
-    ctx.drawImage(this.base, rx, rz)
-    ctx.drawImage(this.base, rx + n, rz)
-    ctx.drawImage(this.base, rx, rz + n)
-    ctx.drawImage(this.base, rx + n, rz + n)
+    // Skip all 4 base-map canvas blits when the scrolled tile offset is unchanged (e.g. rotating in place).
+    if (rx !== this.lastRx || rz !== this.lastRz) {
+      this.lastRx = rx; this.lastRz = rz
+      ctx.drawImage(this.base, rx, rz)
+      ctx.drawImage(this.base, rx + n, rz)
+      ctx.drawImage(this.base, rx, rz + n)
+      ctx.drawImage(this.base, rx + n, rz + n)
+    }
     this.drawMarks(cx, cz, size)
   }
   /**
@@ -563,11 +575,12 @@ export class Minimap {
     const unitsPerMetre = UNITS / size, rimDistance = RIM_UNITS / unitsPerMetre, farthest = size * Math.SQRT1_2
     // Lay out, then order by priority (people, the hill, bots; nearer first) without allocating.
     const order = this.order; order.length = 0
+    const cosT = Math.cos(this.turn), sinT = Math.sin(this.turn)
     for (let i = 0; i < this.count; i++) {
       const s = this.slots[i]
       // Wrap first (the nearest image round the planet), then turn: turning keeps distances.
-      const o = turnOffset(wrapDelta(cx, s.x, size), wrapDelta(cz, s.z, size), this.turn, this.offset)
-      placeMark(o.x, o.y, unitsPerMetre, 0, s.place)
+      const wdx = wrapDelta(cx, s.x, size), wdz = wrapDelta(cz, s.z, size)
+      placeMark(wdx * cosT - wdz * sinT, wdx * sinT + wdz * cosT, unitsPerMetre, 0, s.place)
       s.fade = s.kind === 'zone' || s.kind === 'flare' || s.kind === 'landmark' ? 1 : rimFade(s.place.distance, rimDistance, farthest); s.crowd = false
       markLook(s.kind, s.fade, s.look)
       s.look.radius *= m; s.shown = s.look.alpha * s.place.blend > .01 || s.place.blend < 1

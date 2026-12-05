@@ -3515,7 +3515,9 @@ export class Shell implements System {
     if (busy) return
     // Something moved the bands without resizing them: read them once, and only while tips show.
     if (this.bandsDirty && lines.length) { this.bandsDirty = false; this.measureBands() }
-    const key = `${leftHanded ? 'L ' : ''}${lines.map(l => `${l.id}${l.learned ? '+' : ''}`).join(' ')}`
+    const key = lines.length === 0
+      ? (leftHanded ? 'L ' : '')
+      : `${leftHanded ? 'L ' : ''}${lines.map(l => `${l.id}${l.learned ? '+' : ''}`).join(' ')}`
     if (key === this.tipsShown) return
     this.tipsShown = key
     if (!lines.length) {
