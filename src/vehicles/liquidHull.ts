@@ -199,9 +199,9 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   const churn = p.paddleLift ? THREE.MathUtils.clamp((input.wheelSpeed - forward) / Math.max(0.5, p.paddleSpin ?? 10), 0, 1) * (throttle > 0 ? 1 : 0) : 0
   // The gait follows the wheels' own spin where they paddle, else the throttle.
   s.phase = (s.phase + 2 * Math.PI * p.gait * (p.paddleLift ? churn : effort) * dt) % (2 * Math.PI)
-  // Left and right bite in turn (sway); front and rear a quarter cycle later (pitch), so
-  // the hull walks in a slow circle of roll and pitch, as a swimmer does.
-  const sway = Math.sin(s.phase), surge = Math.cos(s.phase)
+  // Compute gait trig only when paddling or paddle-wheel bob is active.
+  const sway = effort > 0 ? Math.sin(s.phase) : 0
+  const surge = effort > 0 ? Math.cos(s.phase) : 0
   // Paddles push by the wheels' slip through the liquid, never past their grip speed.
   // Thrust fades to nothing as the hull reaches the paddles' own speed through the liquid.
   const slip = THREE.MathUtils.clamp(throttle - forward / Math.max(1, p.paddleSpeed), -1, 1)
@@ -210,7 +210,8 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   // Lift from effort: paddling, or still moving fast, holds the hull up; stopped, it sinks.
   // Only at the surface: once wholly under, paddles and speed no longer lift it, so it drives
   // along the bed (open wings float it up).
-  let buoyancy = p.buoyancy, coasting = 0, lifted = 1
+  let buoyancy = p.buoyancy, coasting = -1, lifted = 1
+  const needsCoasting = p.sink !== undefined && effort < 1 && (p.coast ?? 0) > 0
   if (p.sink !== undefined) {
     const ls = Math.max(0.5, p.liftSpeed ?? 3)
     const moving = THREE.MathUtils.smoothstep(Math.hypot(lin.x, lin.z), 0.4 * ls, ls)
@@ -219,15 +220,6 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     s.lift += (Math.max(Math.sqrt(effort), moving) * atSurface - s.lift) * (1 - Math.exp(-dt / 0.3))
     lifted = s.lift
     buoyancy = p.sink + (p.buoyancy - p.sink) * lifted
-    // Coasting drag stops a hull moving through the water, sinking or not, but not one resting
-    // on the bed: a sunk buggy dragged along by a tow feels the bed and the water, not a plough.
-    // (Gating it on the surface instead let a coasting buggy that had just gone under glide on.)
-    if (effort < 1 && (p.coast ?? 0) > 0) {
-      const reachDown = HULL.bottom - 1.2 * Math.max(0, (input.wheel?.radius ?? 0.5) - 0.5)
-      const clearance = pos.y + reachDown - terrain.heightAt(pos.x, pos.z)
-      const onBed = 1 - THREE.MathUtils.smoothstep(clearance, 0.6, 1.2)
-      coasting = (p.coast ?? 0) * (1 - effort) * (input.brakes ? 2.5 : 1) * (1 - onBed)
-    }
   }
   // Big tyres are big floats and big paddles: the columns spread with the hubs and reach down
   // with the tyres, and the paddles push in proportion to the tyre's reach.
@@ -238,7 +230,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   const reach = Math.sqrt(Math.max(0.5, wheel.radius / STANDARD_WHEEL.radius))
   const steer = THREE.MathUtils.clamp(input.steer ?? 0, -1, 1)
   const angle = STEER.angle * p.steer * steer
-  const steerCos = Math.cos(angle), steerSin = Math.sin(angle)
+  const steerCos = angle === 0 ? 1 : Math.cos(angle), steerSin = angle === 0 ? 0 : Math.sin(angle)
   // Hoist loop-invariant hull drag, skim, tyre, and paddle constants outside the 4-corner loop.
   const skim = 1 - (1 - p.skim) * Math.min(1, Math.abs(plane)) * (p.sink !== undefined ? Math.max(effort, 0.7) : 1)
   const bulk = THREE.MathUtils.clamp(input.bulk ?? 1, 0, 1)
@@ -285,6 +277,16 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     const vx = vpx - flow.x, vz = vpz - flow.z, vh = Math.hypot(vx, vz)
     // Planing wets less hull, but only under power: coasting, the bow ploughs in.
     const drag = Math.min(maxDrag, p.thickness * (p.linear + p.quadratic * vh) * sub * skim * bulk)
+    // Lazily query bed height for coasting drag only once at least one corner is wet.
+    if (coasting < 0) {
+      if (needsCoasting) {
+        const clearance = pos.y + colBottom - terrain.heightAt(pos.x, pos.z)
+        const onBed = 1 - THREE.MathUtils.smoothstep(clearance, 0.6, 1.2)
+        coasting = (p.coast ?? 0) * (1 - effort) * (input.brakes ? 2.5 : 1) * (1 - onBed)
+      } else {
+        coasting = 0
+      }
+    }
     // Coasting drag acts low on the hull, so letting go pitches the nose down into it.
     const plough = Math.min(maxDrag - drag, coasting * (1 + vh / 16) * Math.min(1, sub * 2) * ploughScale)
     // Wholly under, a column falls or rises through the liquid with `sunkHeave` instead of the

@@ -3827,9 +3827,21 @@ export class Shell implements System {
    * heading when the map is heading up, your vehicle's when it is north up.
    */
   private compassHeading(): number { return mapNorthUp.value || !this.minimap ? this.self?.heading ?? 0 : this.minimap.turn }
+  private lastSpeedInt = NaN
+  private lastSpeedUnit = ''
+  private speedUnitEl?: HTMLElement | null
   setSpeed(metresPerSecond: number): void {
-    setLiveText(this.speed, formatInt(speedValue(metresPerSecond)))
-    setLiveText(this.speed.nextElementSibling as HTMLElement, speedUnit().toUpperCase())
+    const rounded = Math.round(speedValue(metresPerSecond))
+    if (rounded !== this.lastSpeedInt) {
+      this.lastSpeedInt = rounded
+      setLiveText(this.speed, formatInt(rounded))
+    }
+    const unit = speedUnit()
+    if (unit !== this.lastSpeedUnit) {
+      this.lastSpeedUnit = unit
+      const el = this.speedUnitEl ?? (this.speedUnitEl = this.speed.nextElementSibling as HTMLElement | null)
+      if (el) setLiveText(el, unit.toUpperCase())
+    }
   }
   // Installed only by the opt-in renderer. Eligibility belongs to the shell
   // because it owns both the entry transition and the manual quality veil.

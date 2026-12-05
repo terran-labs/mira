@@ -83,9 +83,9 @@ export class FocusHud {
   private lastReticle = -1
   private lastUnits = -1
   private lastWorld = ''
-  private lastSpeedStr = ''
-  private lastAltStr = ''
-  private lastThrustStr = ''
+  private lastSpeedInt = NaN
+  private lastAltInt = NaN
+  private lastThrustInt = NaN
   constructor(parent: HTMLElement) {
     this.element.className = 'focus-hud'; this.element.setAttribute('aria-hidden', 'true')
     this.element.innerHTML = `<svg viewBox="-800 -450 1600 900" preserveAspectRatio="xMidYMid slice">
@@ -119,8 +119,8 @@ export class FocusHud {
     const thrust = t.thrust !== undefined
     if (thrust !== this.thrustShown) { this.thrustShown = thrust; for (const node of this.thrustRows) node.hidden = !thrust }
     if (thrust) {
-      const ts = thrustPercent(t.thrust!)
-      if (ts !== this.lastThrustStr) { this.lastThrustStr = ts; if (this.thrustEl) setLiveText(this.thrustEl, ts) }
+      const ti = Math.round(Math.max(-1, Math.min(1, Number.isFinite(t.thrust!) ? t.thrust! : 0)) * 100)
+      if (ti !== this.lastThrustInt) { this.lastThrustInt = ti; if (this.thrustEl) setLiveText(this.thrustEl, `${formatInt(ti)}%`) }
       const held = Boolean(t.thrustHeld)
       if (held !== this.thrustHeldShown) { this.thrustHeldShown = held; if (this.thrustHoldEl) this.thrustHoldEl.hidden = !held }
     } else if (this.thrustHeldShown) {
@@ -130,13 +130,15 @@ export class FocusHud {
     const units = displayUnits.value
     if (units !== this.lastUnits) {
       this.lastUnits = units
+      this.lastSpeedInt = NaN
+      this.lastAltInt = NaN
       if (this.speedUnitEl) setLiveText(this.speedUnitEl, speedUnit(units))
       if (this.heightUnitEl) setLiveText(this.heightUnitEl, heightUnit(units))
     }
-    const speedStr = wholeNumber(speedValue(t.speed, units))
-    if (speedStr !== this.lastSpeedStr) { this.lastSpeedStr = speedStr; if (this.speedEl) setLiveText(this.speedEl, speedStr) }
-    const altStr = wholeNumber(heightValue(t.altitude, units))
-    if (altStr !== this.lastAltStr) { this.lastAltStr = altStr; if (this.altitudeEl) setLiveText(this.altitudeEl, altStr) }
+    const sv = speedValue(t.speed, units), speedInt = Number.isFinite(sv) ? Math.round(sv) : 0
+    if (speedInt !== this.lastSpeedInt) { this.lastSpeedInt = speedInt; if (this.speedEl) setLiveText(this.speedEl, wholeNumber(speedInt)) }
+    const av = heightValue(t.altitude, units), altInt = Number.isFinite(av) ? Math.round(av) : 0
+    if (altInt !== this.lastAltInt) { this.lastAltInt = altInt; if (this.altitudeEl) setLiveText(this.altitudeEl, wholeNumber(altInt)) }
     if (t.world !== this.lastWorld) { this.lastWorld = t.world; if (this.worldEl) setLiveText(this.worldEl, t.world) }
     if (styleNum === 0) {
       this.speedFill = fillArc(this.speedArc, this.speedFill, 150, 1, Math.abs(t.speed) / (t.speedScale ?? FALLBACK_TOP_SPEED))
