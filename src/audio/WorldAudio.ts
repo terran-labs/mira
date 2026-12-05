@@ -23,12 +23,18 @@ export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number
         const x=p.x+RING_COS[i]*radius,z=p.z+RING_SIN[i]*radius
         if(terrain.liquidKindAt(x,z)!=='lava')continue
         const y=terrain.liquidHeightAt?.(x,z)??-Infinity
-        if(Number.isFinite(y))near=Math.max(near,unit(1-Math.hypot(radius,p.y-y)/100))
+        if(Number.isFinite(y)){
+          const dy=p.y-y,d2=radius*radius+dy*dy
+          if(d2<10000)near=Math.max(near,unit(1-Math.sqrt(d2)/100))
+        }
       }
     }
   }
   const vents=terrain.vents?.()
-  if(vents)for(let i=0;i<vents.length;i++){const v=vents[i];near=Math.max(near,unit(1-Math.hypot(v.x-p.x,v.y-p.y,v.z-p.z)/70))}
+  if(vents)for(let i=0;i<vents.length;i++){
+    const v=vents[i],dx=v.x-p.x,dy=v.y-p.y,dz=v.z-p.z,d2=dx*dx+dy*dy+dz*dz
+    if(d2<4900)near=Math.max(near,unit(1-Math.sqrt(d2)/70))
+  }
   return near
 }
 export class WorldAudio {
@@ -44,6 +50,10 @@ export class WorldAudio {
   private readonly archFilter:BiquadFilterNode
   private readonly archGain:GainNode
   private disposed=false
+  private lastLevel=NaN
+  private lastProx=NaN
+  private lastFalls=NaN
+  private lastDraft=NaN
   constructor(private readonly context:BaseAudioContext,output:AudioNode,noise:AudioBuffer){
     this.source=context.createBufferSource();this.source.buffer=noise;this.source.loop=true
     this.filter=context.createBiquadFilter();this.filter.type='lowpass';this.filter.frequency.value=135;this.filter.Q.value=1.2
@@ -61,12 +71,28 @@ export class WorldAudio {
   }
   update(proximity:number,enabled:boolean,extras?:WorldAudioMix):void{
     const now=this.context.currentTime
-    const level=enabled?unit(proximity)*.3:0
-    this.gain.gain.setTargetAtTime(level,now,.4);this.depth.gain.setTargetAtTime(level*.55,now,.4);this.filter.frequency.setTargetAtTime(100+unit(proximity)*110,now,.4)
+    const prox=unit(proximity),level=enabled?prox*.3:0
+    if(Math.abs(level-this.lastLevel)>1e-4){
+      this.lastLevel=level
+      this.gain.gain.setTargetAtTime(level,now,.4)
+      this.depth.gain.setTargetAtTime(level*.55,now,.4)
+    }
+    if(Math.abs(prox-this.lastProx)>1e-4){
+      this.lastProx=prox
+      this.filter.frequency.setTargetAtTime(100+prox*110,now,.4)
+    }
     const falls=enabled?unit(extras?.waterfall??0):0
-    this.fallsGain.gain.setTargetAtTime(falls*.22,now,.35);this.fallsFilter.frequency.setTargetAtTime(580+falls*520,now,.35)
+    if(Math.abs(falls-this.lastFalls)>1e-4){
+      this.lastFalls=falls
+      this.fallsGain.gain.setTargetAtTime(falls*.22,now,.35)
+      this.fallsFilter.frequency.setTargetAtTime(580+falls*520,now,.35)
+    }
     const draft=enabled?unit(extras?.archDraft??0):0
-    this.archGain.gain.setTargetAtTime(draft*.24,now,.09);this.archFilter.frequency.setTargetAtTime(340+draft*640,now,.09)
+    if(Math.abs(draft-this.lastDraft)>1e-4){
+      this.lastDraft=draft
+      this.archGain.gain.setTargetAtTime(draft*.24,now,.09)
+      this.archFilter.frequency.setTargetAtTime(340+draft*640,now,.09)
+    }
   }
   dispose():void{
     if(this.disposed)return;this.disposed=true
