@@ -82,15 +82,25 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
   // On the planet's shell of air the layer is a sphere round the planet (atmoNodes.cloudShellNode).
   const toward = select(atmoOn, shell.dir, direction) as N
   const cloudUV = toward.xz.div(max(toward.y, 1e-4).mul(elevation)).mul(c.scale).add(c.offset).toVar() as N
-  const evolve = time.mul(c.speed).mul(300.0)
-  const cloudNoise = fbm(cloudUV.mul(1000.0), evolve).mul(0.7).add(0.5).clamp(0.0, 1.0).toVar() as N
-  const region = noise(cloudUV.mul(300.0)).mul(0.37).add(0.5)
-  const cov = clamp(c.coverage.add(region.sub(0.5).mul(0.6)), 0.0, 1.0)
-  const threshold = sub(1.0, cov).toVar() as N
-  const fade = select(atmoOn, shell.fade, smoothstep(0.0, add(0.03, mul(0.06, c.elevation)), direction.y))
-  const mask = smoothstep(threshold, threshold.add(0.3), cloudNoise).mul(fade).toVar() as N
-  const depth = max(0.0, cloudNoise.sub(threshold))
-  const opacity = sub(1.0, exp(depth.mul(c.density).mul(-12.0))).mul(fade).mul(c.coverage.greaterThan(0.0).select(1.0, 0.0)).toVar() as N
+  const fade = select(atmoOn, shell.fade, smoothstep(0.0, add(0.03, mul(0.06, c.elevation)), direction.y)).toVar() as N
+  const cloudNoise = float(0.0).toVar() as N
+  const threshold = float(1.0).toVar() as N
+  const mask = float(0.0).toVar() as N
+  const opacity = float(0.0).toVar() as N
+  // Evaluate coarse 1-octave region first; skip 4-octave FBM and Beer-Lambert exp on clear patches
+  // where threshold == 1.0 (depth = max(0, cloudNoise - 1) == 0) or below the horizon.
+  If(c.coverage.greaterThan(0.0).and(fade.greaterThan(0.001)), () => {
+    const region = noise(cloudUV.mul(300.0)).mul(0.37).add(0.5)
+    const cov = clamp(c.coverage.add(region.sub(0.5).mul(0.6)), 0.0, 1.0)
+    If(cov.greaterThan(0.001), () => {
+      const evolve = time.mul(c.speed).mul(300.0)
+      cloudNoise.assign(fbm(cloudUV.mul(1000.0), evolve).mul(0.7).add(0.5).clamp(0.0, 1.0))
+      threshold.assign(sub(1.0, cov))
+      mask.assign(smoothstep(threshold, threshold.add(0.3), cloudNoise).mul(fade))
+      const depth = max(0.0, cloudNoise.sub(threshold))
+      opacity.assign(sub(1.0, exp(depth.mul(c.density).mul(-12.0))).mul(fade))
+    })
+  })
   return { noise: cloudNoise, threshold, mask, fade, opacity }
 }
 
@@ -341,6 +351,10 @@ export class AlienSkyMesh extends Mesh {
       const sunAngularDiameterCos = float(0.9999566769464484)
 
       const direction = normalize((positionWorld as N).sub(cameraPosition)) as N
+      // Underwater outside Snell's window (medium >= 0.999 and direction.y <= 0.45), transmission is
+      // identically 0 so the final pixel is pure water scatter: skip sky scattering, clouds, and haze.
+      const medium = (mediumHere(this.underwaterMix) as N).toVar()
+      const skyNeed = medium.lessThan(0.999).or(direction.y.greaterThan(0.45))
       const cosTheta = dot(direction, sunDir).toVar() as N
       const c = cosTheta.mul(0.5).add(0.5)
       const grade = float(1.0).sub(smoothstep(0.02, 0.45, sunDir.y))
@@ -354,27 +368,29 @@ export class AlienSkyMesh extends Mesh {
       const air = float(1.0).toVar() as N, open = float(1.0).toVar() as N
       const raysStrength = (this.rays.strength as N).mul(this.raysOn)
       const cheapRayLight = vec3(0.0).toVar() as N
-      If(atmoOn, () => {
-        const ray = { light: vec3(0.0).toVar() as N, through: vec3(1.0).toVar() as N, column: float(0.0).toVar() as N, ground: float(0.0).toVar() as N }
-        atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray)
-        air.assign(min(ray.column, 1.0).mul(atmoU.extra.w))
-        open.assign(float(1.0).sub(ray.ground))
-        // A low sun's light leans to the planet's glow tint along deep sight lines (planetaryAtmo.planetarySkyBase).
-        const tint = this.glowTint as N
-        const warm = mix(vec3(1.0), tint.mul(tint), grade.mul(ATMO_DUSK_WARMTH).mul(min(ray.column.div(ATMO_DUSK_COLUMN), 1.0)))
-        const scattered = pow(ray.light, vec3(ATMO_POWER)).mul(atmoU.light.x).mul(warm).toVar() as N
-        // Deep air glows pale: the light scattered more than once that single scattering leaves out.
-        const deep = smoothstep(1.0, ATMO_DEEP_COLUMN, ray.column)
-        const lit = mix(scattered, vec3(dot(scattered, vec3(0.2126, 0.7152, 0.0722))), deep.mul(ATMO_DEEP_PALE).mul(float(1.0).sub(grade))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0))
-        const base = lit.add(ray.through.mul(0.1 * SKY_SCALE).add(vec3(...SKY_FLOOR)).mul(air))
-        graded.assign(lowSunGraded(base, grade, this.glowTint as N))
-        Fex.assign(ray.through)
-      }).Else(() => {
-        const scatter = skyScatter(direction, this, false)
-        graded.assign(scatter.graded)
-        Fex.assign(scatter.Fex)
-        If(raysStrength.greaterThan(0.0).and(skyY.greaterThan(-0.02)), () => {
-          cheapRayLight.assign(rayLight(scatter, this.rays.share, this.rays.fill))
+      If(skyNeed, () => {
+        If(atmoOn, () => {
+          const ray = { light: vec3(0.0).toVar() as N, through: vec3(1.0).toVar() as N, column: float(0.0).toVar() as N, ground: float(0.0).toVar() as N }
+          atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray)
+          air.assign(min(ray.column, 1.0).mul(atmoU.extra.w))
+          open.assign(float(1.0).sub(ray.ground))
+          // A low sun's light leans to the planet's glow tint along deep sight lines (planetaryAtmo.planetarySkyBase).
+          const tint = this.glowTint as N
+          const warm = mix(vec3(1.0), tint.mul(tint), grade.mul(ATMO_DUSK_WARMTH).mul(min(ray.column.div(ATMO_DUSK_COLUMN), 1.0)))
+          const scattered = pow(ray.light, vec3(ATMO_POWER)).mul(atmoU.light.x).mul(warm).toVar() as N
+          // Deep air glows pale: the light scattered more than once that single scattering leaves out.
+          const deep = smoothstep(1.0, ATMO_DEEP_COLUMN, ray.column)
+          const lit = mix(scattered, vec3(dot(scattered, vec3(0.2126, 0.7152, 0.0722))), deep.mul(ATMO_DEEP_PALE).mul(float(1.0).sub(grade))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0))
+          const base = lit.add(ray.through.mul(0.1 * SKY_SCALE).add(vec3(...SKY_FLOOR)).mul(air))
+          graded.assign(lowSunGraded(base, grade, this.glowTint as N))
+          Fex.assign(ray.through)
+        }).Else(() => {
+          const scatter = skyScatter(direction, this, false)
+          graded.assign(scatter.graded)
+          Fex.assign(scatter.Fex)
+          If(raysStrength.greaterThan(0.0).and(skyY.greaterThan(-0.02)), () => {
+            cheapRayLight.assign(rayLight(scatter, this.rays.share, this.rays.fill))
+          })
         })
       })
       const L0 = vec3(0.1).mul(Fex)
@@ -387,7 +403,7 @@ export class AlienSkyMesh extends Mesh {
       const twiColor = this.twilightColor as N
       const twilightTerm = Fn(() => {
         const out = vec3(0.0).toVar()
-        If(twiColor.r.add(twiColor.g).add(twiColor.b).greaterThan(0.0001), () => {
+        If(skyNeed.and(twiColor.r.add(twiColor.g).add(twiColor.b).greaterThan(0.0001)), () => {
           out.assign(twiColor.mul(c.mul(c).mul(c).mul(exp(max(skyY, 0.0).mul(-6.0)))))
         })
         return out
@@ -396,7 +412,7 @@ export class AlienSkyMesh extends Mesh {
 
       const texColor = graded.add(sundiscColor).add(night).toVar() as N
       // The planet itself, behind the terrain: what the sky's reflection and any gap see.
-      If(atmoOn.and(open.lessThan(0.5)), () => {
+      If(skyNeed.and(atmoOn).and(open.lessThan(0.5)), () => {
         const radius = atmoU.shape.x as N
         const altitude = atmoU.shape.z as N
         const centerDistance = radius.add(altitude)
@@ -418,7 +434,7 @@ export class AlienSkyMesh extends Mesh {
       // Cheap sun rays, before the clouds so a cloud covers them. With no march toward the sun,
       // nothing dims the gaps round a sun hidden behind a ridge, so a dark streak takes at most
       // RAY_DARK of the light it carries: gaps read as shade between rays, never as a hole.
-      If(raysStrength.greaterThan(0.0).and(skyY.greaterThan(-0.02)), () => {
+      If(skyNeed.and(raysStrength.greaterThan(0.0)).and(skyY.greaterThan(-0.02)), () => {
         const swing = burstSwing(direction, this.rays.burst, 2).mul(raysStrength).max(-RAY_DARK)
         const moved = vec3(0.0).toVar() as N
         If(atmoOn, () => {
@@ -450,7 +466,7 @@ export class AlienSkyMesh extends Mesh {
         // Keep derivatives in uniform control flow (starsPossible is uniform); 1 sqrt instead of 2.
         const spDx = dFdx(sp) as N, spDy = dFdy(sp) as N
         const pixel = max(dot(spDx, spDx), dot(spDy, spDy)).sqrt().toVar() as N
-        If(starsHere.greaterThan(0.0).and(skyY.greaterThan(-0.05)), () => {
+        If(skyNeed.and(starsHere.greaterThan(0.0)).and(skyY.greaterThan(-0.05)), () => {
           const cell = floor(sp)
           const h = hash3(cell)
           // 93% of star cells are empty (present == 0): skip sqrt, smoothstep, and sin() twinkle on them.
@@ -485,7 +501,7 @@ export class AlienSkyMesh extends Mesh {
             const distance = length(tangent)
             const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001)
             const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance))
-            If(along.greaterThan(0).and(limb.greaterThan(0)), () => {
+            If(skyNeed.and(along.greaterThan(0)).and(limb.greaterThan(0)), () => {
               const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(dot(tangent, tangent)), 0)))
               const n = direction.mul(hit).sub(disk.xyz).div(disk.w).toVar() as N
               // Two scales of a continuous 3D field break up the coastlines and lunar basins.
@@ -516,10 +532,10 @@ export class AlienSkyMesh extends Mesh {
       const auroraStr = this.auroraStrength as N
       const auroraFreq = clamp(this.auroraFrequency as N, 0.0, 1.0)
       const auroraStyle = this.aurora.style as N
-      If(auroraStyle.greaterThan(0.5).and((this.aurora.gate as N).greaterThan(0.001)).and(skyY.greaterThan(0.01)), () => {
+      If(skyNeed.and(auroraStyle.greaterThan(0.5)).and((this.aurora.gate as N).greaterThan(0.001)).and(skyY.greaterThan(0.01)), () => {
         texColor.addAssign(auroraLight(direction, this.aurora, this.auroraColorA as N, this.auroraColorB as N, noise, sunDir.negate()).mul(Fex.mul(0.7).add(0.3)))
       })
-      If(auroraStyle.lessThan(0.5).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
+      If(skyNeed.and(auroraStyle.lessThan(0.5)).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
         const aGate = this.aurora.gate as N
         If(aGate.greaterThan(0.001), () => {
           const skyXZ = direction.xz.div(direction.y.add(0.18)).toVar() as N
@@ -547,7 +563,7 @@ export class AlienSkyMesh extends Mesh {
       // Procedural rare deep-sky comet (fuzzy icy coma and sunlit ion tail).
       const cometFreq = clamp(this.cometFrequency as N, 0.0, 1.0)
       const cometStr = this.cometStrength as N
-      If(stars.greaterThan(0.0).and(cometFreq.greaterThan(0.0)).and(cometStr.greaterThan(0.0)).and(skyY.greaterThan(0.03)), () => {
+      If(skyNeed.and(stars.greaterThan(0.0)).and(cometFreq.greaterThan(0.0)).and(cometStr.greaterThan(0.0)).and(skyY.greaterThan(0.03)), () => {
         const cCycle = time.div(COMET_CYCLE_SECONDS)
         const cSlot = floor(cCycle)
         const cU = fract(cCycle)
@@ -594,7 +610,7 @@ export class AlienSkyMesh extends Mesh {
 
       // Periodic deterministic shooting stars with randomized duration, speed, and size.
       const meteorStr = this.meteorStrength as N
-      If(meteorStr.greaterThan(0.0).and(skyY.greaterThan(0.05)), () => {
+      If(skyNeed.and(meteorStr.greaterThan(0.0)).and(skyY.greaterThan(0.05)), () => {
         for (let lane = 0; lane < 2; lane++) {
           const period = float(lane === 0 ? 7.2 : 10.3)
           const cycle = time.add(float(lane * 3.15)).div(period)
@@ -648,7 +664,7 @@ export class AlienSkyMesh extends Mesh {
       const coverage = this.cloudCoverage as N
       const elevationU = this.cloudElevation as N
       // Skip shell ray-sphere math on every sky pixel when volumetric clouds replace the dome layer.
-      If(coverage.greaterThan(0.0).and(this.cloudVisibility.greaterThan(0)), () => {
+      If(skyNeed.and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
         // The layer's shell round the planet (atmoNodes.cloudShellNode): in view wherever the ray meets it.
         const shell = cloudShellNode(direction)
         If(select(atmoOn, shell.fade, direction.y).greaterThan(0.0), () => {
@@ -700,7 +716,7 @@ export class AlienSkyMesh extends Mesh {
 
       // The horizon's haze band, after the clouds so a cloud low on the horizon fades too.
       const haze = this.haze as Record<string, N>
-      If(haze.strength.greaterThan(0.0).and(direction.y.lessThan(SKY_HAZE_TOP)), () => {
+      If(skyNeed.and(haze.strength.greaterThan(0.0)).and(direction.y.lessThan(SKY_HAZE_TOP)), () => {
         const tau = skyHazeDepth(direction, haze as never)
         const colour = hazeTinted(hazeDirectionalColour(direction, haze as never), haze.tint, haze.tintAmount)
         // Faded out before the test's edge, so no line is drawn across the sky there.
@@ -712,18 +728,22 @@ export class AlienSkyMesh extends Mesh {
       // so the sky below the waterline on the lens takes the water's colour and above it does not.
       // Guard underwater path/transmission/scatter behind medium > 0 so dry-air sky pixels skip exp().
       const outColor = max(texColor, vec3(0.0)).toVar() as N
-      const medium = mediumHere(this.underwaterMix)
       If(medium.greaterThan(0.001), () => {
-        const pathToAir = this.underwaterShaftState.x.sub(cameraPosition.y).max(0).div(direction.y.max(1e-5))
-        const transmission = exp(pathToAir.mul(this.waterLoss).negate()).mul(smoothstep(0.45, 0.72, direction.y))
+        const level = this.underwaterShaftState.x
+        const depthCam = level.sub(cameraPosition.y).max(0)
+        const pathToAir = float(SHAFT_REACH).toVar()
+        const transmission = float(0).toVar()
+        If(direction.y.greaterThan(0), () => {
+          const distSurf = depthCam.div(direction.y.max(1e-5))
+          pathToAir.assign(distSurf.min(SHAFT_REACH))
+          // Outside Snell's window (direction.y <= 0.45), smoothstep is 0; skip exp().
+          If(direction.y.greaterThan(0.45), () => {
+            transmission.assign(exp(distSurf.mul(this.waterLoss).negate()).mul(smoothstep(0.45, 0.72, direction.y)))
+          })
+        })
         const shafts = float(0).toVar()
         If(this.underwaterShaftState.y.greaterThan(0), () => {
-          const level = this.underwaterShaftState.x
-          const reach = float(SHAFT_REACH).toVar()
-          If(direction.y.greaterThan(0), () => {
-            reach.assign(level.sub(cameraPosition.y).max(0).div(direction.y).min(SHAFT_REACH))
-          })
-          shafts.assign(underwaterShafts(direction, reach, level, sunDir, this.underwaterShaftState.y))
+          shafts.assign(underwaterShafts(direction, pathToAir, level, sunDir, this.underwaterShaftState.y))
         })
         const water = scatteredWater(this.underwaterTint, shafts)
         outColor.assign(mix(outColor, water, medium.mul(float(1).sub(transmission))))

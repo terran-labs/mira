@@ -176,16 +176,18 @@ export function shouldDeployJetGear(q: JetGearQuery): boolean {
   } else {
     if (clearance <= (q.deployed ? 4.5 * q.size : 3.5 * q.size) && q.velocity.y <= 1) return true
   }
-  const speed = Math.hypot(q.velocity.x, q.velocity.y, q.velocity.z)
-  if (speed > 0.5 && (q.velocity.y < -0.5 || clearance <= 45)) {
-    const horizon = (q.lookahead ?? jetGearLookahead.value) * (q.deployed ? 1.15 : 1)
-    const margin = (q.deployed ? 2.5 : 1.8) * q.size
-    for (let i = 1; i <= 6; i++) {
-      const t = (i / 6) * horizon
-      const px = q.position.x + q.velocity.x * t
-      const py = q.position.y + q.velocity.y * t
-      const pz = q.position.z + q.velocity.z * t
-      if (py - q.terrain.heightAt(px, pz) <= margin) return true
+  if (q.velocity.y < -0.5 || clearance <= 45) {
+    const speedSq = q.velocity.x * q.velocity.x + q.velocity.y * q.velocity.y + q.velocity.z * q.velocity.z
+    if (speedSq > 0.25) {
+      const horizon = (q.lookahead ?? jetGearLookahead.value) * (q.deployed ? 1.15 : 1)
+      const margin = (q.deployed ? 2.5 : 1.8) * q.size
+      for (let i = 1; i <= 6; i++) {
+        const t = (i / 6) * horizon
+        const px = q.position.x + q.velocity.x * t
+        const py = q.position.y + q.velocity.y * t
+        const pz = q.position.z + q.velocity.z * t
+        if (py - q.terrain.heightAt(px, pz) <= margin) return true
+      }
     }
   }
   return false
@@ -204,6 +206,7 @@ export class Jet extends Vehicle {
    * nozzle, eye, camera and effect points. Mass and inertia stay the original's.
    */
   readonly size: number
+  private readonly cachedMass: number
   private readonly nozzlePosition: THREE.Vector3
   readonly ridePosition = new THREE.Object3D()
   private readonly model: GameJet
@@ -295,6 +298,7 @@ export class Jet extends Vehicle {
     collider.setShape(scaledHull.shape)
     this.body.setAdditionalMassProperties(200,{x:0,y:0,z:0},inertia,inertiaFrame,true)
     this.body.recomputeMassPropertiesFromColliders()
+    this.cachedMass=this.body.mass()
     // The prefab's landing-gear cube is 3.5 x 1 x 3.5, under the animated gear transform.
     this.gearCollider=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(1.75*size,.5*size,1.75*size).setTranslation(0,-.783*size,-.3*size).setDensity(0).setCollisionGroups(Vehicle.chassisGroups()),this.body)
     this.gearCollider.setEnabled(false)
@@ -385,7 +389,7 @@ export class Jet extends Vehicle {
     const q=this.qBuf.copy(this.body.rotation()), inv=this.invQ.copy(q).invert()
     const velocity=this.vBuf1.copy(velNow), speed=velocity.length()
     const local=this.vBuf2.copy(velocity).applyQuaternion(inv), up=this.vBuf3.set(0,1,0).applyQuaternion(q)
-    const position=this.vBuf4.copy(posNow), mass=this.body.mass()
+    const position=this.vBuf4.copy(posNow), mass=this.cachedMass
     const weight=Math.max(0,-this.game.world.gravity.y)*mass
     let drag=0,angularDrag=3
     if(this.hoverMode){
@@ -498,7 +502,7 @@ export class Jet extends Vehicle {
    */
   vectorPitchTorque():number {
     if(this.hoverMode||this.input.brakes)return 0
-    return jetVectorPitch.value*this.body.mass()*clamp(this.smoothed.z,0,1)
+    return jetVectorPitch.value*this.cachedMass*clamp(this.smoothed.z,0,1)
   }
   /** Flight: the thrust-vectoring pitch torque (jet.vectorPitch), fading out toward jet.vectorMaxRate. */
   private vectorPitch(q:THREE.Quaternion,inv:THREE.Quaternion,throttle:number,mass:number):void {
@@ -524,7 +528,7 @@ export class Jet extends Vehicle {
     out.set(0,0,0)
     const q=this.qBuf.copy(this.body.rotation()),inv=this.invQ.copy(q).invert()
     const local=this.vBuf5.copy(this.body.linvel()).applyQuaternion(inv),speed=local.length()
-    const mass=this.body.mass(),density=this.atmosDensity/1.225
+    const mass=this.cachedMass,density=this.atmosDensity/1.225
     const air=Math.max(0,atmosphereValue())
     const effStall=air>1?jetStall.value/Math.sqrt(air):jetStall.value
     const airAuthority=lerp(0,1,(speed/effStall)*.7)*this.atmosDensity
