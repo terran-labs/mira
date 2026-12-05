@@ -49,7 +49,7 @@ export class Ripples {
   private active = uniform(0)
   private wakeSheen = uniform(1).setGroup(renderGroup).onRenderUpdate(()=>waterWakeLook.value === 1 ? .018 : 1)
   private stepWave = uniform(0)
-  private speed = uniform(waterRippleSpeed.value)
+  private coeff = uniform(0.01)
   private keep = uniform(.992)
   private events = Array.from({length:32},()=>uniform(new T.Vector4(0,0,1,0)))
   private eventCount = uniform(0)
@@ -162,8 +162,7 @@ export class Ripples {
       const sample=(offset:any)=>this.source.sample(p.add(offset)).rb
       const state=this.source.sample(p), h=state.rb, previous=state.ga
       const lap=sample(vec2(d,0)).add(sample(vec2(-d,0))).add(sample(vec2(0,d))).add(sample(vec2(0,-d))).sub(h.mul(4))
-      const cfl=this.speed.div(120).div(this.extent.div(this.cells))
-      const coefficient=cfl.mul(cfl).min(.5)
+      const coefficient=this.coeff
       const impulse=vec2(0).toVar()
       const world=uv().mul(this.extent).add(this.origin)
       If(this.eventCount.greaterThan(0),()=>{
@@ -173,9 +172,15 @@ export class Ripples {
         // Uniform-guard each slot on e.w != 0 so 1-4 disturbance frames skip the remaining 28-31 sqrts.
         for(const e of this.events) {
           If(e.w.notEqual(0),()=>{
-            const fall=float(1).sub(world.sub(e.xy).length().div(e.z.abs())).max(0)
-            const kick=fall.mul(fall).mul(e.w)
-            sum.addAssign(vec2(kick,e.z.lessThan(0).select(0,kick)))
+            const deltaE = world.sub(e.xy)
+            const r = e.z.abs()
+            const d2 = deltaE.dot(deltaE).toVar()
+            // Guard sqrt/div/select behind d2 < r^2 (skips ~98% of 256x256 texels per active disturbance).
+            If(d2.lessThan(r.mul(r)),()=>{
+              const fall=float(1).sub(d2.sqrt().div(r))
+              const kick=fall.mul(fall).mul(e.w)
+              sum.addAssign(vec2(kick,e.z.lessThan(0).select(0,kick)))
+            })
           })
         }
         impulse.assign(sum)
@@ -234,7 +239,8 @@ export class Ripples {
       return
     }
     const size=waterRippleSize.value
-    this.speed.value=waterRippleSpeed.value
+    const cfl=waterRippleSpeed.value/120/(size/this.cells)
+    this.coeff.value=Math.min(.5,cfl*cfl)
     this.keep.value=Math.exp(-1/(120*persistence))
     if(size!==this.extent.value){
       // Old texels represent different world positions at the new extent. Start flat
