@@ -81,6 +81,11 @@ await page.evaluate(() => {
 })
 await page.waitForFunction(() => window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: 90000 })
 const entry = await page.evaluate(() => ({ frame: window.mira.game.frames, t: Math.round(performance.now()) }))
+const preparation = await page.evaluate(() => {
+  const report = window.mira.shell.performanceSource.diagnosticReport()
+  return { ms: Math.round(window.miraStartup.entryPrecompileMs), timedOut: report.includes('Entry warm-up timed out'), incomplete: window.mira.game.incompleteEntryLevel !== undefined }
+})
+console.log(`${label}: covered entry ${JSON.stringify(preparation)}`)
 const actualBackend = await page.evaluate(() => window.mira.game.renderer.backend.device ? 'webgpu' : 'webgl')
 if (actualBackend !== backend) throw new Error(`Expected ${backend}, got ${actualBackend}`)
 await page.evaluate(() => { window.__phase = 'entry dwell' })
