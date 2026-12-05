@@ -452,7 +452,7 @@ export class PostChain {
     // only where the level draws them here; at Minimal and Low the sky draws its cheap form,
     // which nothing sheds.
     const levelEffects = drawsEffects(qualityTier)
-    this.reportActive(tier !== 'off' && (P.postTemporal.value || P.postAAMode.value > 0 || [P.postBloom, levelEffects ? P.postShafts : null, P.postFlare, P.postAO, P.postContact, P.postMotionBlur, P.postGI, P.postClouds, P.postUnderwaterFocus].some(p => p && p.value > 0)))
+    this.reportActive(tier !== 'off' && (P.postTemporal.value || P.postAAMode.value > 0 || (levelEffects && P.postTaauPreset.value) || [P.postBloom, levelEffects ? P.postShafts : null, P.postFlare, P.postAO, P.postContact, P.postMotionBlur, P.postGI, P.postClouds, P.postUnderwaterFocus].some(p => p && p.value > 0)))
     const fade = tier === 'base' || tier === 'off' ? 0 : 1 - shed
     // Sun rays, lens flare and their passes are light through air. With the camera in water or
     // lava they would draw the sky's glow through the medium as hard white spokes (the owner,
@@ -500,7 +500,7 @@ export class PostChain {
     u.bloom.value = P.postBloom.value * fade
     u.bloomThreshold.value = P.postBloomThreshold.value
     u.bloomRadius.value = P.postBloomRadius.value
-    u.sharpen.value = P.postSharpen.value
+    u.sharpen.value = spec.sharpenOn ? P.postSharpen.value : 0
     // The burst needs the sun on screen (its openness march aims at it); past 1 it deepens.
     const shaftAmount = shaftsOn ? P.postShafts.value * shaftShare * dry : 0
     u.shafts.value = shaftAmount
@@ -611,10 +611,12 @@ export class PostChain {
     const glassOnly = !value(P.postOn) && !!this.glass && glassStyle.value === 0 && (preset?.level ?? this.host.quality.getQualityState?.().level ?? 0) >= 2
     const toneMap = glassOnly ? renderer.toneMapping : TONE_MAPS[Math.round(value(P.postToneMap))] ?? renderer.toneMapping
     const debug = Math.round(value(P.postDebug))
-    const aaMode = effects && debug === 0 ? Math.max(0, Math.min(3, Math.round(Number(value(P.postAAMode))))) : 0
+    const rawAAMode = effects && debug === 0 ? Math.max(0, Math.min(3, Math.round(Number(value(P.postAAMode))))) : 0
+    const presetTaau = rawAAMode === 0 && effects && debug === 0 && !value(P.postTemporal) && Boolean(value(P.postTaauPreset))
+    const aaMode = presetTaau ? 3 : rawAAMode
     const isTaau = aaMode === 1 || aaMode === 3
     const taauScale = isTaau ? Math.max(0.5, Math.min(1, Math.round(Number(value(P.postTaauScale)) * 20) / 20)) : 1
-    const sharpenOn = effects && debug === 0 && Number(value(P.postSharpen)) > 0
+    const sharpenOn = effects && debug === 0 && !(value(P.postTemporal) && rawAAMode === 0) && Number(value(P.postSharpen)) > 0
     const temporalOn = effects && debug === 0 && (isTaau || (aaMode === 0 && value(P.postTemporal)))
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && value(P.postMotionBlur) > 0

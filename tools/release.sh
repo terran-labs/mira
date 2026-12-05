@@ -123,8 +123,16 @@ need_secrets() {
     # Tests only: "worker=NAME,NAME;worker=..." stands in for wrangler secret list.
     _have="$(printf '%s' "$MIRA_SECRETS_STUB" | tr ';' '\n' | awk -F= -v w="$2" '$1 == w { print $2 }' | tr ',' '\n')"
   else
-    _have="$(with_cf_token node "$WRANGLER" secret list --name "$2" --format json </dev/null 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).map(x=>x.name).join("\n"))}catch{process.exit(1)}})')" \
-      || fail "could not list the secrets of Worker $2 (nothing deployed)"
+    _have=""
+    for _try in 1 2 3; do
+      if _have="$(with_cf_token node "$WRANGLER" secret list --name "$2" --format json </dev/null 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).map(x=>x.name).join("\n"))}catch{process.exit(1)}})')" ; then
+        break
+      fi
+      _have=""
+      [ "$_try" = 3 ] && fail "could not list the secrets of Worker $2 (nothing deployed)"
+      echo "secret list on $2 failed (attempt $_try/3); retrying in 3 s..." >&2
+      sleep 3
+    done
   fi
   _missing=""
   for _s in $_need; do printf '%s\n' "$_have" | grep -qx "$_s" || _missing="$_missing $_s"; done
@@ -432,8 +440,17 @@ else
       _served="$(curl -sf --max-time 15 "${STAGING_URL}build.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).id||"")}catch{}})')"
       [ "$_served" = "$ID" ] || fail "staging serves ${_served:-nothing readable}, not $ID: nothing to resume (deploy a new beta)"
     else
-    (cd "$STAGING_DEST" && with_cf_token node "$WRANGLER" deploy --config wrangler.staging.toml --message "$MILESTONE $COMMIT: $NOTE" </dev/null) >"$LOG-staging-deploy.log" 2>&1 \
-      || { cat "$LOG-staging-deploy.log"; fail "staging deploy failed (production untouched)"; }
+    _deploy_ok=0
+    for _try in 1 2 3; do
+      if (cd "$STAGING_DEST" && with_cf_token node "$WRANGLER" deploy --config wrangler.staging.toml --message "$MILESTONE $COMMIT: $NOTE" </dev/null) >"$LOG-staging-deploy.log" 2>&1; then
+        _deploy_ok=1
+        break
+      fi
+      [ "$_try" = 3 ] && break
+      echo "staging deploy failed (attempt $_try/3); retrying in 5 s..." >&2
+      sleep 5
+    done
+    [ "$_deploy_ok" = 1 ] || { cat "$LOG-staging-deploy.log"; fail "staging deploy failed (production untouched)"; }
     STAGING_URL="$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' "$LOG-staging-deploy.log" | head -1)/"
     [ "$STAGING_URL" != "/" ] || fail "no staging address in the deploy output (production untouched)"
     fi

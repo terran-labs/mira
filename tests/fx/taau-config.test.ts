@@ -1,15 +1,44 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { PerspectiveCamera } from 'three/webgpu'
+import { applyChannelDefaults } from '../../shared/params'
+import { presetFor } from '../../src/core/quality'
 import { TAAUNode } from '../../src/fx/post/TAAUNode'
-import { postAAMode, postCloudScale, postCloudSteps, postSharpen, postTaauScale } from '../../src/fx/post/params'
+import { postAAMode, postCloudScale, postCloudSteps, postSharpen, postTaauPreset, postTaauScale } from '../../src/fx/post/params'
+
+afterEach(() => {
+  applyChannelDefaults('production')
+})
 
 describe('TAAU and cloud tuning parameters', () => {
-  it('registers AA, TAAU, sharpen, and cloud knobs with safe defaults', () => {
+  it('registers AA, TAAU, sharpen, and cloud knobs with safe production defaults', () => {
+    expect(postTaauPreset.def.default).toBe(false)
     expect(postAAMode.def.default).toBe(0)
     expect(postTaauScale.def.default).toBe(1)
     expect(postSharpen.def.default).toBe(0)
     expect(postCloudScale.def.default).toBe(0.5)
     expect(postCloudSteps.def.default).toBe(24)
+  })
+
+  it('enables Zero-MRT TAAU 0.75x + RCAS 0.45 + lighter clouds on Medium and High on beta while preserving Ultra and Cinematic', () => {
+    applyChannelDefaults('beta')
+    expect(postTaauPreset.value).toBe(true)
+    expect(postSharpen.value).toBe(0.45)
+
+    for (const level of [2, 3] as const) {
+      const p = presetFor(level)
+      expect(p['post.temporal']).toBe(false)
+      expect(p['post.taauScale']).toBe(0.75)
+      expect(p['post.cloudScale']).toBe(0.35)
+      expect(p['post.cloudSteps']).toBe(16)
+    }
+
+    for (const level of [4, 5] as const) {
+      const p = presetFor(level)
+      expect(p['post.temporal']).toBe(true)
+      expect(p['post.taauScale']).toBe(1)
+      expect(p['post.cloudScale']).toBe(0.5)
+      expect(p['post.cloudSteps']).toBe(24)
+    }
   })
 
   it('clamps TAAU render scale, resizes both ping-pong targets, and applies Halton view offsets', () => {

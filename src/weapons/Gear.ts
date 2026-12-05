@@ -12,6 +12,7 @@
  * gear itself. Ids, parameter ids, wire messages and cue names keep the older words (beam,
  * red, pester, bungee); only the names players read changed.
  */
+import { readGamepads } from '../../shared/gamepad'
 import { params } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import type { BigRed } from './BigRed'
@@ -208,7 +209,7 @@ export class GearRack implements System {
   }
 
   update(): void {
-    const pad = navigator.getGamepads?.().find((p) => p && p.connected)
+    const pad = readGamepads().find((p) => p && p.connected)
     if (!pad) return
     const left = Boolean(pad.buttons[14]?.pressed)
     const right = Boolean(pad.buttons[15]?.pressed)

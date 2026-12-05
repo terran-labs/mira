@@ -13,20 +13,25 @@ const c = 'client' as const
 
 export const postOn = defineParam({ id: 'post.on', label: 'Post effects on', group: g, scope: c, default: true })
 export const postTemporal = defineParam({ id: 'post.temporal', label: 'Temporal antialiasing', group: g, scope: c, default: true })
+export const postTaauPreset = defineParam({
+  id: 'post.taauPreset',
+  label: 'Use Zero-MRT TAAU by default on Medium and High',
+  group: g, scope: c, default: false, betaDefault: true, deferred: true,
+})
 export const postAAMode = defineParam({
   id: 'post.aaMode',
-  label: 'Antialiasing experiment: 0 preset default (MSAA/TRAA), 1 TAAU (MRT velocity), 2 MSAA-off inline edge AA, 3 TAAU (zero-MRT depth reprojection)',
+  label: 'Antialiasing experiment: 0 preset default (MSAA/TRAA or beta TAAU), 1 TAAU (MRT velocity), 2 MSAA-off inline edge AA, 3 TAAU (zero-MRT depth reprojection)',
   group: g, scope: c, default: 0, min: 0, max: 3, step: 1, deferred: true,
 })
 export const postTaauScale = defineParam({
   id: 'post.taauScale',
   label: 'TAAU internal render scale (1 = native, 0.75 = 56% pixels)',
-  group: g, scope: c, default: 1, min: 0.5, max: 1, step: 0.05, deferred: true,
+  group: g, scope: c, default: 1, betaDefault: 0.75, min: 0.5, max: 1, step: 0.05, deferred: true,
 })
 export const postSharpen = defineParam({
   id: 'post.sharpen',
   label: 'Contrast-adaptive sharpening (0 off)',
-  group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true,
+  group: g, scope: c, default: 0, betaDefault: 0.45, min: 0, max: 1, step: 0.05, deferred: true,
 })
 
 export const postBloom = defineParam<number>({ id: 'post.bloom', label: 'Glow strength', group: g, scope: c, default: 1, min: 0, max: 1.5, step: 0.05, deferred: true })
@@ -96,8 +101,8 @@ export const postAO = defineParam({ id: 'post.ao', label: 'Ambient occlusion', g
 export const postGI = defineParam({ id: 'post.gi', label: 'Indirect light from visible surfaces', group: g, scope: c, default: 1, min: 0, max: 4, step: 0.1, deferred: true })
 export const postGIRadius = defineParam({ id: 'post.giRadius', label: 'Indirect light reach (m)', group: g, scope: c, default: 6, min: 1, max: 20, step: 0.5 })
 export const postClouds = defineParam({ id: 'post.clouds', label: 'Volumetric clouds', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.1, deferred: true })
-export const postCloudScale = defineParam({ id: 'post.cloudScale', label: 'Cloud volume resolution scale', group: g, scope: c, default: 0.5, min: 0.25, max: 0.5, step: 0.05, deferred: true })
-export const postCloudSteps = defineParam({ id: 'post.cloudSteps', label: 'Cloud raymarch steps', group: g, scope: c, default: 24, min: 8, max: 32, step: 4, deferred: true })
+export const postCloudScale = defineParam({ id: 'post.cloudScale', label: 'Cloud volume resolution scale', group: g, scope: c, default: 0.5, betaDefault: 0.35, min: 0.25, max: 0.5, step: 0.05, deferred: true })
+export const postCloudSteps = defineParam({ id: 'post.cloudSteps', label: 'Cloud raymarch steps', group: g, scope: c, default: 24, betaDefault: 16, min: 8, max: 32, step: 4, deferred: true })
 export const postCloudBase = defineParam({ id: 'post.cloudBase', label: 'Cloud base height (m)', group: g, scope: c, default: 300, min: 50, max: 1500, step: 10 })
 export const postCloudDepth = defineParam({ id: 'post.cloudDepth', label: 'Cloud layer thickness (m)', group: g, scope: c, default: 160, min: 20, max: 500, step: 10 })
 export const postAORadius = defineParam({ id: 'post.aoRadius', label: 'Ambient occlusion radius (m)', group: g, scope: c, default: 1.5, min: 0.2, max: 6, step: 0.1 })

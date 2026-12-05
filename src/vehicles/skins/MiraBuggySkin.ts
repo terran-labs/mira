@@ -304,7 +304,8 @@ export class MiraBuggySkin implements BuggySkin {
     mergeStatic(canopy, true)
     // The force field stays in view from the seat: MiraBuggy sets userData.cockpit on the
     // vehicle, which tells the ride camera to hide nothing.
-    canopy.traverse(o => { if (o instanceof THREE.Mesh) o.name = 'Canopy' })
+    // Transparent canopy glass never casts opaque shadows (matches HoverBody and Tank).
+    canopy.traverse(o => { if (o instanceof THREE.Mesh) { o.name = 'Canopy'; o.castShadow = false } })
     canopy.name = 'Canopy'
     this.object.add(canopy)
     const wheel = smoothBuggyWheel()
@@ -536,7 +537,7 @@ export class MiraBuggySkin implements BuggySkin {
       addStatorGlow(material, STATOR_TIP)
       const mesh = new THREE.InstancedMesh(merged.geometry, material, 4)
       mesh.name = 'Stators'
-      mesh.castShadow = mesh.receiveShadow = true
+      mesh.castShadow = false; mesh.receiveShadow = true
       mesh.frustumCulled = false
       mesh.visible = !lod
       this.object.add(mesh)
@@ -556,7 +557,7 @@ export class MiraBuggySkin implements BuggySkin {
     const axle = arm.children[0] as THREE.Mesh
     this.struts = new THREE.InstancedMesh(axle.geometry, axle.material, 4)
     this.struts.name = 'Suspension arms'
-    this.struts.castShadow = this.struts.receiveShadow = true
+    this.struts.castShadow = false; this.struts.receiveShadow = true
     this.struts.frustumCulled = false
     this.object.add(this.struts)
     // The shock: chrome rod and collar, spring in the accent colour, one instanced draw.
@@ -574,7 +575,7 @@ export class MiraBuggySkin implements BuggySkin {
     const spring = shock.children[0] as THREE.Mesh
     this.shocks = new THREE.InstancedMesh(spring.geometry, spring.material, 4)
     this.shocks.name = 'Shocks'
-    this.shocks.castShadow = this.shocks.receiveShadow = true
+    this.shocks.castShadow = false; this.shocks.receiveShadow = true
     this.shocks.frustumCulled = false
     this.object.add(this.shocks)
     this.sparks = new MotorSparks(8, 48)
