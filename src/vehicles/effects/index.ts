@@ -634,7 +634,7 @@ class VehicleEffects {
     if(p.distanceToSquared(this.lastPosition)>900)this.reset()
     this.syncLampPose()
     this.lastPosition.copy(p);this.q.copy(v.object.quaternion)
-    const raw=v.body.linvel(),speed=Math.hypot(raw.x,raw.y,raw.z)
+    const raw=v.body.linvel(),speed=Math.sqrt(raw.x*raw.x+raw.y*raw.y+raw.z*raw.z)
     rawVelocity.set(raw.x,raw.y,raw.z)
     this.throttle=T.MathUtils.lerp(this.throttle,Math.max(0,v.kind==='hovercraft'?v.input.y:v.input.z),Math.min(1,dt*10))
     if(v.colors.accent!==this.lastAccent){this.lastAccent=v.colors.accent;this.color.set(v.colors.accent)}
@@ -674,7 +674,7 @@ class VehicleEffects {
     let ground=0,height=0,isDry=false
     if(impact>2||needsHoverWash){
       ground=this.terrain.heightAt(p.x,p.z);height=p.y-ground;isDry=liquid<ground-.01
-      if(impact>2&&isDry){at.set(p.x,ground+.15,p.z);const amount=this.dustAt(at,groundDust);w.puff(at,Math.min(2,impact/8)*Math.min(1,.4+amount*.6),groundDust)}
+      if(impact>2&&isDry){at.set(p.x,ground+.15,p.z);const amount=this.dustAt(at,groundDust);w.puff(at,Math.min(2,impact*.125)*Math.min(1,.4+amount*.6),groundDust)}
     }
     this.pendingLanding=0
     const inside=p.y<liquid+.15
@@ -746,7 +746,7 @@ class VehicleEffects {
               if(step>=.05){
                 side.copy(wp).sub(prev).cross(normal).normalize()
                 const start=this.runLength[i],end=start+step
-                const id=w.marks.mark(prev,wp,side,.5*laid.width*(tank?TANK_MARK_WIDTH/.5:contact?.width??1),laid.life*lifeScale,this.lastAlpha[i],alpha,this.lastTint[i],markColor,laid.tread,start,end,this.lastBorn[i],this.head[i])
+                const id=w.marks.mark(prev,wp,side,.5*laid.width*(tank?TANK_MARK_WIDTH*2:contact?.width??1),laid.life*lifeScale,this.lastAlpha[i],alpha,this.lastTint[i],markColor,laid.tread,start,end,this.lastBorn[i],this.head[i])
                 this.head[i]=id;this.headEnd[i]=end
                 if(id>=0&&step>=clamp(speed*.1,.75,2.5)){
                   this.remember(i,id,start,end);this.head[i]=-1
@@ -772,7 +772,7 @@ class VehicleEffects {
             // Colour, amount, size and how long it hangs come from the ground, set once per particle.
             const ds=DUSTS[kind],amount=wet?WET_DUST:ds.amount
             if(wet)groundDust.copy(SPRAY);else{const c=surfaceTone(look,kind,ds,1);groundDust.setRGB(c[0],c[1],c[2])}
-            const n=Math.floor(amount)+(w.noise()<amount%1?1:0),scale=ds.size/.3
+            const n=Math.floor(amount)+(w.noise()<amount%1?1:0),scale=ds.size*(1/.3)
             for(let k=0;k<n;k++){
               velocity.set(raw.x*-.08+(w.noise()-.5)*slip*.3,ds.rise+w.noise()*ds.rise*1.6,raw.z*-.08)
               w.dust.emit(wp,velocity,ds.life,(.25+Math.min(1,slip*.08+speed*.008))*scale,2*scale,groundDust)
@@ -862,7 +862,9 @@ class VehicleEffects {
     fireForward.set(0,0,-1).applyQuaternion(v.object.quaternion);fireForward.y=0
     if(fireForward.lengthSq()<1e-4)fireForward.set(0,0,-1);fireForward.normalize()
     fireRight.set(-fireForward.z,0,fireForward.x)
-    const flat=Math.hypot(raw.x,raw.z),dirX=flat>.5?raw.x/flat:0,dirZ=flat>.5?raw.z/flat:0
+    const flat=Math.sqrt(raw.x*raw.x+raw.z*raw.z)
+    let dirX=0,dirZ=0
+    if(flat>.5){const invFlat=1/flat;dirX=raw.x*invFlat;dirZ=raw.z*invFlat}
     // A point on the hull's rim at the surface, `lead` -1 to 1 biasing it toward the direction of travel.
     const rim=(out:T.Vector3,lead:number)=>{
       let a=w.noise()*Math.PI*2
@@ -882,7 +884,7 @@ class VehicleEffects {
       return surfaceAt(rim(out,lead))
     }
     // How hard the vehicle is going through the lava for flecks: lava is thick, so 7 m/s is a hard drive.
-    const churn=clamp(speed/7,0,2)
+    const churn=clamp(speed*(1/7),0,2)
     const gasWidth=contactGasSize.value,gasLife=contactGasLife.value,gasLight=contactGasLight.value,creep=contactGasDrift.value
     const gas=(lead:number,push:number)=>{
       place(fireAt,lead)

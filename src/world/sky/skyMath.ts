@@ -396,6 +396,12 @@ export interface HorizonColors {
 /** Elevation of the sample just above the horizon, where Preetham's formula is well behaved. */
 const HORIZON_Y = 0.03
 
+const HORIZON_K = Math.sqrt(1 - HORIZON_Y * HORIZON_Y)
+const _dirToward: Vec3 = [HORIZON_K, HORIZON_Y, 0]
+const _dirAway: Vec3 = [-HORIZON_K, HORIZON_Y, 0]
+const _dirSide: Vec3 = [0, HORIZON_Y, HORIZON_K]
+const _dirZenith: Vec3 = [0, 1, 0]
+
 /**
  * Sample the sky at the horizon and zenith. The fog node interpolates between these.
  * `radiance` is the sky to sample: Preetham's, or the planetary atmosphere's from the ground.
@@ -404,14 +410,19 @@ export function horizonColors(sun: Vec3, p: SkyParams, out?: HorizonColors, radi
   const o = out ?? { toward: [0, 0, 0], away: [0, 0, 0], side: [0, 0, 0], mean: [0, 0, 0], zenith: [0, 0, 0] }
   let hx = sun[0]
   let hz = sun[2]
-  const len = Math.hypot(hx, hz)
-  if (len < 1e-6) { hx = 1; hz = 0 } else { hx /= len; hz /= len }
-  const k = Math.sqrt(1 - HORIZON_Y * HORIZON_Y)
-  radiance([hx * k, HORIZON_Y, hz * k], sun, p, o.toward)
-  radiance([-hx * k, HORIZON_Y, -hz * k], sun, p, o.away)
-  radiance([-hz * k, HORIZON_Y, hx * k], sun, p, o.side)
-  radiance([0, 1, 0], sun, p, o.zenith)
-  for (let i = 0; i < 3; i++) o.mean[i] = (o.toward[i] + o.away[i] + 2 * o.side[i]) / 4
+  const len = Math.sqrt(hx * hx + hz * hz)
+  if (len < 1e-6) { hx = 1; hz = 0 } else { const invLen = 1 / len; hx *= invLen; hz *= invLen }
+  const hxk = hx * HORIZON_K, hzk = hz * HORIZON_K
+  _dirToward[0] = hxk; _dirToward[2] = hzk
+  _dirAway[0] = -hxk; _dirAway[2] = -hzk
+  _dirSide[0] = -hzk; _dirSide[2] = hxk
+  radiance(_dirToward, sun, p, o.toward)
+  radiance(_dirAway, sun, p, o.away)
+  radiance(_dirSide, sun, p, o.side)
+  radiance(_dirZenith, sun, p, o.zenith)
+  o.mean[0] = (o.toward[0] + o.away[0] + 2 * o.side[0]) * 0.25
+  o.mean[1] = (o.toward[1] + o.away[1] + 2 * o.side[1]) * 0.25
+  o.mean[2] = (o.toward[2] + o.away[2] + 2 * o.side[2]) * 0.25
   return o
 }
 

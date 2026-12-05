@@ -347,7 +347,8 @@ export class BenthicReef implements System {
     // Every material: a mottle drawn from position, so a 10 m spire is not flat paint. The
     // colour node multiplies the vertex and instance colours; it does not replace them.
     // Guard fine 6.5/m mottle past 35..75 m where it is sub-pixel; evaluate fade per vertex to skip per-fragment length().
-    const fineMottleW = float(1).sub(smoothstep(35, 75, positionView.length())).toVarying('vReefFineW')
+    const viewDist = positionView.length()
+    const fineMottleW = float(1).sub(smoothstep(35, 75, viewDist)).toVarying('vReefFineW')
     const fineMottle = Fn(() => {
       const out = float(0).toVar()
       const w = fineMottleW.toVar()
@@ -393,7 +394,7 @@ export class BenthicReef implements System {
     // Translucent spires (#314): the crystal's own colour, its fracture light set drifting
     // inside it, and its upper faces let a little clear. The deep light and the ridges are drawn
     // near the eye only; the fade is worked out a vertex at a time.
-    const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, positionView.length())).toVarying('vCrystalNear')
+    const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, viewDist)).toVarying('vCrystalNear')
     this.crystalMaterial.colorNode = vec3(mottle)
     this.crystalMaterial.emissiveNode = crystalGlow({
       color: tint.mul(1.1), mask: glow, world: positionWorld, sight, normal: normalWorld,
