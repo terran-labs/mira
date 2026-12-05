@@ -686,8 +686,14 @@ export class GameAudio implements System {
   /** The music line of Copy diagnostics. */
   get musicReportLine(): string { return scoreReportLine(this.score) }
   get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size}}
-  private readVehicle(v:Vehicle, out:MotionAudio):MotionAudio {
+  private localVel?: { x: number; y: number; z: number }
+  private eventsTicked = false
+  private lastLisPx = NaN; private lastLisPy = NaN; private lastLisPz = NaN
+  private lastLisFx = NaN; private lastLisFy = NaN; private lastLisFz = NaN
+  private lastLisUx = NaN; private lastLisUy = NaN; private lastLisUz = NaN
+  private readVehicle(v:Vehicle, out:MotionAudio, saveLocalVel = false):MotionAudio {
     const velocity=v.body.linvel(),p=v.object.position,ground=this.terrain?.heightAt(p.x,p.z)??p.y
+    if (saveLocalVel) { const lv = (this.localVel ??= { x: 0, y: 0, z: 0 }); lv.x = velocity.x; lv.y = velocity.y; lv.z = velocity.z }
     const allWheels=v.getWheelEffects?.()
     let groundedCount=0,slip=0
     if(allWheels){
@@ -792,6 +798,7 @@ export class GameAudio implements System {
   fixedUpdate(): void {
     // A landing flag may clear before the next rendered frame on a slow device.
     if(!this.context || this.disposed || this.paused)return
+    this.eventsTicked = true
     if(this.scrapes.size)this.sweepScrapes(!this.enabled)
     if(this.local){
       const v = this.local
@@ -817,8 +824,11 @@ export class GameAudio implements System {
   update(): void {
     // Nothing is scheduled onto a paused clock: it would all fire at once on resume.
     if (!this.context || this.disposed || this.paused || this.hushed) return
+    const runEvents = !this.eventsTicked
+    this.eventsTicked = false
     if (this.enabled !== this.mixedFor) this.syncMix()
-    if(this.local&&alive(this.local)){this.motion=this.readVehicle(this.local,this.motion??(this.motion={speed:0,throttle:0,airborne:false}));this.vehicleEvents(this.local)}
+    const localAlive = !!(this.local && alive(this.local))
+    if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true);if(runEvents)this.vehicleEvents(this.local!)}
     this.engine!.update(this.motion, this.enabled)
     this.camera.getWorldPosition(this.position); this.camera.getWorldQuaternion(this.rotation)
     this.forward.set(0, 0, -1).applyQuaternion(this.rotation); this.up.set(0, 1, 0).applyQuaternion(this.rotation)
@@ -844,8 +854,8 @@ export class GameAudio implements System {
     // Reading a removed Rapier body corrupts the physics world, so drop its voice first.
     for(const [v,voice] of this.remote)if(!alive(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
     const remoteMotion=this.remoteMotion??(this.remoteMotion={speed:0,throttle:0,airborne:false})
-    for(const [v,voice] of this.remote){const p=v.object.position;voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z;voice.engine.update(this.readVehicle(v,remoteMotion),this.enabled);this.vehicleEvents(v)}
-    const archDraft=this.enabled&&this.local&&alive(this.local)?(this.terrain?.archDraftIntensity?.(this.local.body.translation(),this.local.body.linvel())??0):0
+    for(const [v,voice] of this.remote){const p=v.object.position;voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z;voice.engine.update(this.readVehicle(v,remoteMotion),this.enabled);if(runEvents)this.vehicleEvents(v)}
+    const archDraft=this.enabled&&localAlive&&this.localVel?(this.terrain?.archDraftIntensity?.(this.local!.object.position,this.localVel)??0):0
     const worldExtras=this.worldExtras??(this.worldExtras={waterfall:0,archDraft:0})
     worldExtras.waterfall=this.waterfallNear;worldExtras.archDraft=archDraft
     this.world!.update(this.lavaNear,this.enabled,worldExtras)
@@ -862,9 +872,17 @@ export class GameAudio implements System {
     applySubmerge(this.submerge!,this.score?.mood.depth??0,this.context.currentTime)
     const l = this.context.listener, p = this.position, f = this.forward, u = this.up
     if (l.positionX) {
-      l.positionX.value = p.x; l.positionY.value = p.y; l.positionZ.value = p.z
-      l.forwardX.value = f.x; l.forwardY.value = f.y; l.forwardZ.value = f.z
-      l.upX.value = u.x; l.upY.value = u.y; l.upZ.value = u.z
+      if (!(Math.abs(p.x - this.lastLisPx) <= 1e-3 && Math.abs(p.y - this.lastLisPy) <= 1e-3 && Math.abs(p.z - this.lastLisPz) <= 1e-3)) {
+        this.lastLisPx = p.x; this.lastLisPy = p.y; this.lastLisPz = p.z
+        l.positionX.value = p.x; l.positionY.value = p.y; l.positionZ.value = p.z
+      }
+      if (!(Math.abs(f.x - this.lastLisFx) <= 1e-4 && Math.abs(f.y - this.lastLisFy) <= 1e-4 && Math.abs(f.z - this.lastLisFz) <= 1e-4 &&
+            Math.abs(u.x - this.lastLisUx) <= 1e-4 && Math.abs(u.y - this.lastLisUy) <= 1e-4 && Math.abs(u.z - this.lastLisUz) <= 1e-4)) {
+        this.lastLisFx = f.x; this.lastLisFy = f.y; this.lastLisFz = f.z
+        this.lastLisUx = u.x; this.lastLisUy = u.y; this.lastLisUz = u.z
+        l.forwardX.value = f.x; l.forwardY.value = f.y; l.forwardZ.value = f.z
+        l.upX.value = u.x; l.upY.value = u.y; l.upZ.value = u.z
+      }
     } else { l.setPosition(p.x,p.y,p.z); l.setOrientation(f.x,f.y,f.z,u.x,u.y,u.z) }
   }
   dispose(): void {

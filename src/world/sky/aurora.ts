@@ -154,24 +154,27 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
         light.assign(mix(low, high, smoothstep(0.02, 0.22, d).mul(0.45)).mul(band.mul(rays).mul(stretch).mul(reach).mul(breathe).mul(0.8)))
       })
     }).ElseIf((u.style as N).lessThan(2.5), () => {
-      // 2. Tall curtains. Two sheets, each a soft ridge of a slowly warped field.
-      const q = p.mul(0.9)
-      const w1 = noise(q.mul(0.7).add(vec2(t.mul(0.021), t.mul(-0.013)))).toVar() as N
-      const w2 = noise(q.mul(1.9).add(vec2(t.mul(-0.017), t.mul(0.024)))).toVar() as N
-      const fold = q.x.mul(1.1).add(q.y.mul(0.75)).add(w1.mul(2.1)).add(w2.mul(0.5)).toVar() as N
-      const fold2 = q.x.mul(-0.7).add(q.y.mul(1.2)).add(w2.mul(1.7)).sub(t.mul(0.03))
-      const s1 = float(1.0).sub(abs(sin(fold))).max(1e-5)
-      const s2 = float(1.0).sub(abs(sin(fold2))).max(1e-5)
-      const sheet = s1.mul(s1).mul(s1)
-      const sheet2 = s2.mul(s2).mul(s2).mul(s2.sqrt()).mul(0.55)
-      // Lit from a hem that wanders a little, brightest just above it, fading far overhead.
-      const hem = float(0.12).add(w1.mul(0.04))
-      const rise = smoothstep(hem, hem.add(0.07), y)
-      const fall = exp(y.sub(hem).max(0.0).mul(-2.2))
-      // Fine rays along the sheet. They ride the sky plane, so they lean toward the zenith.
-      const fine = noise(vec2(fold.mul(5.5), t.mul(0.16))).mul(0.5).add(0.5)
-      const rays = mix(float(0.55), float(1.0), fine)
-      light.assign(mix(low, high, smoothstep(0.1, 0.6, y.sub(hem))).mul(sheet.add(sheet2).mul(rays).mul(rise).mul(fall).mul(poleSide).mul(0.7)))
+      // 2. Tall curtains. hem = 0.12 + w1 * 0.04 >= 0.08, so rise == 0 below y = 0.08.
+      If(y.greaterThan(0.08), () => {
+        const q = p.mul(0.9)
+        const w1 = noise(q.mul(0.7).add(vec2(t.mul(0.021), t.mul(-0.013)))).toVar() as N
+        const hem = float(0.12).add(w1.mul(0.04)).toVar() as N
+        const rise = smoothstep(hem, hem.add(0.07), y).toVar() as N
+        If(rise.greaterThan(0.001), () => {
+          const w2 = noise(q.mul(1.9).add(vec2(t.mul(-0.017), t.mul(0.024)))).toVar() as N
+          const fold = q.x.mul(1.1).add(q.y.mul(0.75)).add(w1.mul(2.1)).add(w2.mul(0.5)).toVar() as N
+          const fold2 = q.x.mul(-0.7).add(q.y.mul(1.2)).add(w2.mul(1.7)).sub(t.mul(0.03))
+          const s1 = float(1.0).sub(abs(sin(fold))).max(1e-5)
+          const s2 = float(1.0).sub(abs(sin(fold2))).max(1e-5)
+          const sheet = s1.mul(s1).mul(s1)
+          const sheet2 = s2.mul(s2).mul(s2).mul(s2.sqrt()).mul(0.55)
+          const fall = exp(y.sub(hem).max(0.0).mul(-2.2))
+          // Fine rays along the sheet. They ride the sky plane, so they lean toward the zenith.
+          const fine = noise(vec2(fold.mul(5.5), t.mul(0.16))).mul(0.5).add(0.5)
+          const rays = mix(float(0.55), float(1.0), fine)
+          light.assign(mix(low, high, smoothstep(0.1, 0.6, y.sub(hem))).mul(sheet.add(sheet2).mul(rays).mul(rise).mul(fall).mul(poleSide).mul(0.7)))
+        })
+      })
     }).Else(() => {
       // 3. A diffuse glow: gas turning over on itself, with no edge anywhere.
       const veil = smoothstep(0.03, 0.22, y).mul(float(1.0).sub(smoothstep(0.35, 0.95, y))).toVar() as N

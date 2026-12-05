@@ -217,8 +217,9 @@ export class FireflyScare {
     this.frame++
     for (const o of vehicles ?? []) {
       const x = o.position.x, z = o.position.z
-      const d2 = (x - cam.x) ** 2 + (z - cam.z) ** 2
-      if (d2 > 80 * 80) continue
+      const dx = x - cam.x, dz = z - cam.z
+      const d2 = dx * dx + dz * dz
+      if (d2 > 6400) continue
       const clearance = Math.max(0, o.position.y - heightAt(x, z))
       if (clearance > 6) continue
       let i = slots.length - 1
