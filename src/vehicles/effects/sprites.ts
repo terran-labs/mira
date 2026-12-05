@@ -191,6 +191,19 @@ export function particleSeed(birth: N, slot: N): N {
   return fract(vec2(birth.mul(.7548).add(slot.mul(.1347)), birth.mul(.5698).add(slot.mul(.2718))))
 }
 
+let lastUnlitScene: T.Scene | null = null
+let lastUnlitFrame = -1
+let lastUnlitValue = 1
+const sharedUnlitShade: N = uniform(1).setGroup(renderGroup).onRenderUpdate(frame => {
+  const scene = frame.scene as T.Scene
+  const fid = frame.frameId ?? -1
+  if (scene === lastUnlitScene && fid >= 0 && fid === lastUnlitFrame) return lastUnlitValue
+  lastUnlitScene = scene
+  lastUnlitFrame = fid
+  lastUnlitValue = 1 - .8 * vehicleNightAmount(scene)
+  return lastUnlitValue
+})
+
 /**
  * Brightness for unlit, normally blended effects (dust). The scene's lights do not reach a
  * sprite, so without this a tinted puff glows at night. It follows the same night ramp as the
@@ -198,7 +211,7 @@ export function particleSeed(birth: N, slot: N): N {
  * dust caught by headlights and moonlight. One render-group uniform, no per-frame allocation.
  */
 export function unlitShadeNode(): N {
-  return uniform(1).setGroup(renderGroup).onRenderUpdate(frame => 1 - .8 * vehicleNightAmount(frame.scene as T.Scene))
+  return sharedUnlitShade
 }
 
 /*

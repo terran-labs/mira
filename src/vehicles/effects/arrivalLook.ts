@@ -49,11 +49,24 @@ const ghostBox = new T.Box3()
 const ghostPartBox = new T.Box3()
 const ghostOrigin = new T.Vector3()
 
+let lastDaylightScene: T.Scene | null = null
+let lastDaylightFrame = -1
+let lastDaylightValue = 1
+const sharedDaylight: N = uniform(1).setGroup(renderGroup).onRenderUpdate(frame => {
+  const scene = frame.scene as T.Scene
+  const fid = frame.frameId ?? -1
+  if (scene === lastDaylightScene && fid >= 0 && fid === lastDaylightFrame) return lastDaylightValue
+  lastDaylightScene = scene
+  lastDaylightFrame = fid
+  lastDaylightValue = 1 - vehicleNightAmount(scene)
+  return lastDaylightValue
+})
+
 /**
  * 1 in daylight, 0 at night. By day the cloud is deeper coloured and more opaque, since glow
  * does not read against a bright sky; at night it glows.
  */
-const daylight = (): N => uniform(1).setGroup(renderGroup).onRenderUpdate(frame => 1 - vehicleNightAmount(frame.scene as T.Scene))
+const daylight = (): N => sharedDaylight
 
 /** Smoothstep easing, 0 to 1. */
 const ease = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t) }

@@ -288,8 +288,14 @@ export function fungalGlow(o: FungalInputs): N {
   const stemLight = stem.mul(breath.mul(0.08).add(0.05))
   const own = o.color.mul(gillLight.add(rimLight).add(through).add(spotLight).add(stemLight))
   if (!o.flare) return own.mul(nightBloomNode)
-  const stirred = stirredColor(o.color).mul(o.flare).mul(gill.mul(lamella).mul(1.1).add(rim.mul(0.8)))
-  return own.add(stirred).mul(nightBloomNode)
+  return Fn(() => {
+    const woken = vec3(0).toVar()
+    const flare = o.flare.toVar()
+    If(flare.greaterThan(0.001), () => {
+      woken.assign(stirredColor(o.color).mul(flare).mul(gill.mul(lamella).mul(1.1).add(rim.mul(0.8))))
+    })
+    return own.add(woken).mul(nightBloomNode)
+  })()
 }
 
 // ---------------------------------------------------------------------------------------
@@ -358,7 +364,11 @@ export function polypGlow(o: PolypInputs): N {
       if (!o.flare) {
         out.assign(own.mul(nightBloomNode))
       } else {
-        const woken = stirredColor(o.color).mul(stirred(o.flare, o.along.add(o.organ), o.colony)).mul(mix(float(0.3), polyp.mul(1.6), dots)).mul(o.mask.mul(0.9).add(0.1))
+        const woken = vec3(0).toVar()
+        const flare = o.flare.toVar()
+        If(flare.greaterThan(0.001), () => {
+          woken.assign(stirredColor(o.color).mul(stirred(flare, o.along.add(o.organ), o.colony)).mul(mix(float(0.3), polyp.mul(1.6), dots)).mul(o.mask.mul(0.9).add(0.1)))
+        })
         out.assign(own.add(woken).mul(nightBloomNode))
       }
     })
@@ -501,7 +511,11 @@ export function veinGlow(o: VeinInputs): N {
       if (!o.flare) {
         out.assign(own.mul(nightBloomNode))
       } else {
-        const woken = stirredColor(o.color).mul(stirred(o.flare, o.u, own1)).mul(mix(line.mul(0.9).add(0.05), point.mul(0.5).add(0.25), drop)).mul(o.mask.mul(1.5).add(0.12))
+        const woken = vec3(0).toVar()
+        const flare = o.flare.toVar()
+        If(flare.greaterThan(0.001), () => {
+          woken.assign(stirredColor(o.color).mul(stirred(flare, o.u, own1)).mul(mix(line.mul(0.9).add(0.05), point.mul(0.5).add(0.25), drop)).mul(o.mask.mul(1.5).add(0.12)))
+        })
         out.assign(own.add(woken).mul(nightBloomNode))
       }
     })
@@ -563,7 +577,11 @@ export function shoalGlow(o: ShoalInputs): N {
       if (!o.flare) {
         out.assign(ownLight.mul(nightBloomNode))
       } else {
-        const woken = stirredColor(o.color).mul(stirred(o.flare, o.tailward, own)).mul(organs.mul(1.4).add(o.fin.mul(0.06)))
+        const woken = vec3(0).toVar()
+        const flare = o.flare.toVar()
+        If(flare.greaterThan(0.001), () => {
+          woken.assign(stirredColor(o.color).mul(stirred(flare, o.tailward, own)).mul(organs.mul(1.4).add(o.fin.mul(0.06))))
+        })
         out.assign(ownLight.add(woken).mul(nightBloomNode))
       }
     })
