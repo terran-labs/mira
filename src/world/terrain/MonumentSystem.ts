@@ -5,7 +5,7 @@
  * or bitmaps: one shared procedural stone/obsidian/inlay material across everything.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, fract, mix, mx_noise_float, positionLocal, positionView, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, fract, mix, mx_noise_float, positionLocal, positionView, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -114,9 +114,12 @@ export class Monument implements System {
     // where course is, and a hairline inlay lit in the biome's accent where glow is.
     const surf = attribute('surf', 'vec3')
     // Negative course values identify secondary structures in the same vertex layout.
-    const arch = surf.z.lessThan(0).toFloat()
-    const course = mix(surf.z, surf.z.negate().sub(1), arch)
-    const polish = mix(surf.y, surf.y.add(this.finish.x.mul(float(1).sub(surf.y))).mul(this.archTuning.y).clamp(0, 1), arch)
+    // Hoist per-vertex surf decoding (arch, course, polish, glow) into one vec4 varying.
+    const archV = surf.z.lessThan(0).toFloat()
+    const courseV = mix(surf.z, surf.z.negate().sub(1), archV)
+    const polishV = mix(surf.y, surf.y.add(this.finish.x.mul(float(1).sub(surf.y))).mul(this.archTuning.y).clamp(0, 1), archV)
+    const vSurf = vec4(archV, courseV, polishV, surf.x).toVarying('vMonSurf')
+    const arch = vSurf.x, course = vSurf.y, polish = vSurf.z, glowAttr = vSurf.w
     const matt = float(1).sub(polish)
     const fineFade = float(1).sub(smoothstep(70, 140, positionView.length())).toVarying('vMonFine')
     const mottleFine = Fn(() => {
@@ -162,7 +165,7 @@ export class Monument implements System {
     solid.metalnessNode = mix(float(0), float(0.62), polish)
     solid.emissiveNode = Fn(() => {
       const out = vec3(0).toVar()
-      const glowW = surf.x.toVar()
+      const glowW = glowAttr.toVar()
       If(glowW.greaterThan(0.001), () => {
         const wave = sin(positionLocal.y.mul(0.26).sub(this.clock.mul(1.05))).mul(0.22).add(0.88)
         out.assign(mix(this.fxColor, this.archLamp.mul(this.archTuning.z), arch).mul(glowW).mul(wave).mul(this.emissiveGain))
@@ -217,7 +220,7 @@ export class Monument implements System {
     const clear = mix(float(1), smoothstep(0.3, 2.4, motePos.y).mul(0.5), this.ringMode)
     const moteAlpha = fade.mul(0.42).mul(clear).mul(this.effect).toVarying('vMoteAlpha')
     fxMat.opacityNode = disc.mul(moteAlpha)
-    fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
+    fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25)).toVarying('vMonMoteCol')
     applyCurve(fxMat)
     this.fxMaterial = fxMat
 

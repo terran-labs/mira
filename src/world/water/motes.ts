@@ -10,7 +10,7 @@
  */
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, float, fract, mix, renderGroup, sin, smoothstep, time, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, float, fract, mix, renderGroup, sin, smoothstep, time, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { qualityBudget } from '../../core/quality'
 
 /** Edge of the box of motes round the camera, metres. */
@@ -56,14 +56,21 @@ export class Motes {
     material.positionNode = at
     const size = mix(float(0.025).add(seed.w.mul(0.03)), float(0.04).add(seed.w.mul(0.07)), this.lava)
     material.scaleNode = vec2(size, size)
-    const r = uv().sub(0.5).length()
-    const disc = float(1).sub(smoothstep(0.15, 0.5, r))
+    const pUv = uv().sub(0.5)
+    const disc = Fn(() => {
+      const out = float(0).toVar()
+      const r2 = pUv.dot(pUv)
+      If(r2.lessThan(0.25), () => {
+        out.assign(float(1).sub(smoothstep(0.15, 0.5, r2.sqrt())))
+      })
+      return out
+    })()
     // Fade at the edge of the box so the wrap is never seen, and very close to the lens.
-    // Pack all per-instance opacity factors into one vertex varying so fragments only evaluate the radial disc.
+    // Pack per-instance colour and opacity factors into vertex varyings so fragments only evaluate the radial disc.
     const localLen = local.length()
     const edge = float(1).sub(smoothstep(BOX * 0.3, BOX * 0.5, localLen)).mul(smoothstep(0.2, 0.8, localLen))
     const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65)
-    material.colorNode = mix(this.tint.mul(1.6), vec3(4, 1.4, 0.2), this.lava)
+    material.colorNode = mix(this.tint.mul(1.6), vec3(4, 1.4, 0.2), this.lava).toVarying('vMoteCol')
     const inLiquid = float(1).sub(smoothstep(-0.08, 0.08, at.y.sub(this.surface)))
     const moteAlpha = edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(mix(float(0.35), float(0.9), this.lava)).toVarying('vMoteAlpha')
     material.opacityNode = disc.mul(moteAlpha)
