@@ -101,6 +101,8 @@ export class Monument implements System {
   private archEnabled: boolean = Boolean(worldArchitecture.value)
   private colTileX = NaN
   private colTileZ = NaN
+  private syncX = Infinity
+  private syncZ = Infinity
   private drawDistance = 1600
   private builtVariant = -1
   private height = 24
@@ -373,6 +375,8 @@ export class Monument implements System {
     this.archEntries = []
     this.colTileX = NaN
     this.colTileZ = NaN
+    this.syncX = Infinity
+    this.syncZ = Infinity
     this.placement = null
     landmarkResonance.active = false
     clearSanctuary()
@@ -535,6 +539,9 @@ export class Monument implements System {
   /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
     this.syncArchEnabled()
+    if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
+    this.syncX = px
+    this.syncZ = pz
     const size = this.sampler.data.size
     const m = this.placement
     if (m && this.colliders.length) {

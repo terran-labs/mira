@@ -23,7 +23,7 @@ import { LavaAmbient } from '../../fx/LavaAmbient'
 import { windDrift } from '../weather'
 import { weatherTime } from '../weather/wind'
 import { createLavaMaterial, getLavaContacts } from '../../fx/material'
-import { applyCurve } from '../curve'
+import { applyCurve, markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
@@ -413,6 +413,7 @@ export class Volcanics implements System {
       this.clipLevel = Math.round(qualityLevel.value)
       const layout = CLIPMAP_LAYOUTS[Math.max(0, Math.min(5, this.clipLevel))]
       this.clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
+      markStaticCurveTree(this.clip.group)
       this.group.add(this.clip.group)
       this.apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
       this.apron.frustumCulled = false
@@ -642,7 +643,10 @@ export class Volcanics implements System {
     const want = this.seaMaterial()
     if (this.clip) {
       const clipMat = want === this.seaIce ? this.seaIceClip : want
-      if (this.clip.material !== clipMat) this.clip.material = clipMat
+      if (this.clip.material !== clipMat) {
+        this.clip.material = clipMat
+        markStaticCurveTree(this.clip.group)
+      }
       this.clip.renderOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
     }
     if (this.apron) {

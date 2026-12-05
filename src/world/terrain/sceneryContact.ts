@@ -41,20 +41,26 @@ export function contact(part: SceneryPart, scale: number, dx: number, dz: number
     z: nz * push - vz * drag, bendX: vx * drag - nx * push, bendZ: vz * drag - nz * push }
 }
 
+const _probe = { x: 0, y: 0, z: 0 }
+const _impulse = { x: 0, y: 0, z: 0 }
+
 /** Use the actual chassis at its current orientation, including a nose-first approach. */
 export function vehicleContact(body: RigidBody, part: SceneryPart, scale: number, dx: number, dz: number,
   radius: number, vx: number, vz: number, dt: number) {
-  const distance = Math.hypot(dx, dz)
-  if (distance > radius + 8 || !body.isDynamic()) return
+  const maxR = radius + 8
+  const d2 = dx * dx + dz * dz
+  if (d2 > maxR * maxR || !body.isDynamic()) return
+  const distance = Math.sqrt(d2)
   const p = body.translation()
-  const probe = { x: p.x - dx, y: p.y, z: p.z - dz }
+  _probe.x = p.x - dx; _probe.y = p.y; _probe.z = p.z - dz
   let gap = Infinity
   for (let i = 0; i < body.numColliders(); i++) {
     const collider = body.collider(i)
     if (collider.isSensor()) continue
-    const hit = collider.projectPoint(probe, false)
+    const hit = collider.projectPoint(_probe, false)
     if (!hit) continue
-    const separation = Math.hypot(hit.point.x - probe.x, hit.point.y - probe.y, hit.point.z - probe.z)
+    const hx = hit.point.x - _probe.x, hy = hit.point.y - _probe.y, hz = hit.point.z - _probe.z
+    const separation = Math.sqrt(hx * hx + hy * hy + hz * hz)
     gap = Math.min(gap, hit.isInside ? -separation : separation)
   }
   if (gap >= radius) return
@@ -63,5 +69,6 @@ export function vehicleContact(body: RigidBody, part: SceneryPart, scale: number
 
 export function applyContact(body: RigidBody, force: NonNullable<ReturnType<typeof contact>>) {
   const m = body.mass()
-  body.applyImpulse({ x: force.x * m, y: force.y * m, z: force.z * m }, true)
+  _impulse.x = force.x * m; _impulse.y = force.y * m; _impulse.z = force.z * m
+  body.applyImpulse(_impulse, true)
 }

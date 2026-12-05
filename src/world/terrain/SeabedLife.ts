@@ -1629,11 +1629,17 @@ export class SeabedLife implements System {
 
   interact(body: RAPIER.RigidBody, dt: number): void {
     if (this.holdfasts.size === 0) return
-    const p = body.translation(), v = body.linvel(), size = this.sampler.data.size
+    const p = body.translation()
+    // Kelp grows strictly below builtSea: skip linvel and holdfast scans on dry land or above surface.
+    if (p.y > this.builtSea + 1.5) return
+    const v = body.linvel(), size = this.sampler.data.size
     for (const plant of this.holdfasts.keys()) {
       if (p.y < plant.y || p.y > plant.y + plant.height + 1) continue
       const dx = p.x - nearestImage(plant.x, p.x, size), dz = p.z - nearestImage(plant.z, p.z, size)
-      const force = vehicleContact(body, SceneryCatalog.kelp.parts.stipes, plant.girth, dx, dz, 0.5 * plant.girth, v.x, v.z, dt)
+      const radius = 0.5 * plant.girth
+      const maxR = radius + 8
+      if (dx * dx + dz * dz > maxR * maxR) continue
+      const force = vehicleContact(body, SceneryCatalog.kelp.parts.stipes, plant.girth, dx, dz, radius, v.x, v.z, dt)
       if (force) applyContact(body, force)
     }
   }
