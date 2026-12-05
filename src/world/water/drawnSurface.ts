@@ -263,7 +263,7 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
           if (a !== 0) sum += a * Math.sin(compKx[i] * vx + compKz[i] * vz + compPhase[i])
         }
       }
-      const h = seaLvl + sum * shoalVal + cpuDetailHeight(vx, vz, camX, camZ, cell, t)
+      const h = seaLvl + sum * shoalVal + cpuDetailHeight(vx, vz, camX, camZ, cell, t, snap)
       const idx = gz * PATCH_N + gx
       const slot = packedVecs[idx >> 2]
       const lane = idx & 3

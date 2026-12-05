@@ -678,6 +678,14 @@ export class ProceduralTerrain implements Terrain {
 
   private restSurface = 0
   private restGround = 0
+  private liquidCacheX = Number.NaN
+  private liquidCacheZ = Number.NaN
+  private liquidCacheSea = Number.NaN
+  private liquidCacheVer = -1
+  private liquidCacheKind = -1
+  private liquidCacheFrozen = false
+  private liquidCacheSeated = false
+  private liquidCacheBody: LiquidBody | null = null
   private readonly bodies = {
     sea: { kind: 'sea', liquid: 'water', frozen: false } as LiquidBody,
     inland: { kind: 'inland', liquid: 'water', frozen: false } as LiquidBody,
@@ -689,19 +697,31 @@ export class ProceduralTerrain implements Terrain {
    */
   liquidBodyAt(x: number, z: number): LiquidBody | null {
     const sea = seaLevel()
-    x = wrapCoord(x, this.data.size)
-    z = wrapCoord(z, this.data.size)
-    const ground = this.sampler.heightAt(x, z)
+    const seaKind = worldSeaKind.value as number
+    const seaFrozen = waterSeaFrozen.value
+    const seated = Boolean(this.data.settings.riverSeating)
+    if (
+      x === this.liquidCacheX && z === this.liquidCacheZ
+      && sea === this.liquidCacheSea && this.version === this.liquidCacheVer
+      && seaKind === this.liquidCacheKind && seaFrozen === this.liquidCacheFrozen
+      && seated === this.liquidCacheSeated
+    ) return this.liquidCacheBody
+    const wx = wrapCoord(x, this.data.size)
+    const wz = wrapCoord(z, this.data.size)
+    const ground = this.sampler.heightAt(wx, wz)
     // Seated rivers (previewParams.ts riverSeating) stand no deeper than a river over the ground.
-    const surface = lavaSurfaceAt(this.data.lava, x, z, sea, this.waterRivers(sea), this.data.settings.riverSeating ? ground : undefined)
+    const surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? ground : undefined)
     this.restSurface = surface
     this.restGround = ground
-    if (surface <= ground) return null
+    this.liquidCacheX = x; this.liquidCacheZ = z; this.liquidCacheSea = sea
+    this.liquidCacheVer = this.version; this.liquidCacheKind = seaKind
+    this.liquidCacheFrozen = seaFrozen; this.liquidCacheSeated = seated
+    if (surface <= ground) return (this.liquidCacheBody = null)
     const inland = surface > sea
     const b = inland ? this.bodies.inland : this.bodies.sea
-    b.liquid = (inland ? this.data.settings.kind === KIND_VOLCANIC : worldSeaKind.value === 0) ? 'lava' : 'water'
-    b.frozen = !inland && waterSeaFrozen.value
-    return b
+    b.liquid = (inland ? this.data.settings.kind === KIND_VOLCANIC : seaKind === 0) ? 'lava' : 'water'
+    b.frozen = !inland && seaFrozen
+    return (this.liquidCacheBody = b)
   }
 
   /** The liquid surface at rest: liquidHeightAt without the sea's waves. */

@@ -112,8 +112,10 @@ export class PesterCloud {
     const side = isCore.select(coreSize, moteSize).mul(live)
     const r = uv().mul(2).sub(1).length().clamp(0, 1)
     const soft = float(1).sub(r)
-    const coreLook = soft.pow(2).mul(0.75).add(soft.pow(8).mul(0.6))
-    const moteLook = soft.mul(soft).mul(twinkle).mul(float(1).sub(lag.mul(0.6)))
+    const soft2 = soft.mul(soft)
+    const soft4 = soft2.mul(soft2)
+    const coreLook = soft2.mul(0.75).add(soft4.mul(soft4).mul(0.6))
+    const moteLook = soft2.mul(twinkle).mul(float(1).sub(lag.mul(0.6)))
     const bright = energy.mul(0.7).add(0.5)
     const makeLight = (half: 'near' | 'far') => {
       const m = new THREE.SpriteNodeMaterial({
@@ -137,7 +139,7 @@ export class PesterCloud {
       m.positionNode = hazeCentre.xyz
       m.scaleNode = vec2(hazeSide, hazeSide)
       m.colorNode = this.color.mul(0.45)
-      m.opacityNode = soft.pow(1.5).mul(0.6).mul(float(1).sub(hazeMotion.w)).mul(waterHalfWeight(hazeCentre.xyz, half))
+      m.opacityNode = soft.mul(soft.sqrt()).mul(0.6).mul(float(1).sub(hazeMotion.w)).mul(waterHalfWeight(hazeCentre.xyz, half))
       return m
     }
 
@@ -212,8 +214,8 @@ export class PesterCloud {
         lm[d] = this.motion[s]; lm[d + 1] = this.motion[s + 1]; lm[d + 2] = this.motion[s + 2]; lm[d + 3] = this.motion[s + 3]
       }
     }
-    ;(this.hazeCentre.array as Float32Array).set(this.centre)
-    ;(this.hazeMotion.array as Float32Array).set(this.motion)
+    ;(this.hazeCentre.array as Float32Array).set(this.centre.subarray(0, drawn * 4))
+    ;(this.hazeMotion.array as Float32Array).set(this.motion.subarray(0, drawn * 4))
     for (const [attr, n] of [[this.lightCentre, drawn * STRIDE * 4], [this.lightMotion, drawn * STRIDE * 4], [this.hazeCentre, drawn * 4], [this.hazeMotion, drawn * 4]] as const) {
       attr.clearUpdateRanges()
       attr.addUpdateRange(0, n)

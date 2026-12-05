@@ -20,10 +20,14 @@ function liftFieldMaterial(clock: N, detail: N, seed: number, half: 'near' | 'fa
   const edges = smoothstep(0, 0.12, y).mul(float(1).sub(smoothstep(0.8, 1, y)))
   // Three soft bands rise toward the lifted vehicle. The level-zero field uses only these.
   const phase = y.mul(3).sub(clock.mul(0.65)).fract()
-  const band = max(float(0), float(1).sub(phase.sub(0.5).abs().mul(10))).pow(2)
+  const phaseDist = phase.sub(0.5).abs()
+  const bandBase = max(float(0), float(1).sub(phaseDist.mul(10)))
+  const band = bandBase.mul(bandBase)
   // Glints spiral up the field. A fixed seed offsets the pattern without a bitmap or noise table.
   const x = p.x.mul(18).add(y.mul(5)).add(seed).fract().sub(0.5).abs()
-  const dots = max(float(0), float(1).sub(x.mul(10))).pow(3).mul(max(float(0), float(1).sub(phase.sub(0.5).abs().mul(7))).pow(3))
+  const dotX = max(float(0), float(1).sub(x.mul(10)))
+  const dotY = max(float(0), float(1).sub(phaseDist.mul(7)))
+  const dots = dotX.mul(dotX).mul(dotX).mul(dotY.mul(dotY).mul(dotY))
   const breath = sin(clock.mul(2)).mul(0.08).add(0.92)
   const shape = band.mul(0.25).add(dots.mul(detail).mul(1.6)).mul(edges).mul(breath)
   const tint: N = color(new THREE.Color(2.5, 1.25, 0.16))

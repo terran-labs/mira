@@ -1,7 +1,7 @@
 import {hotExposureNode} from './hotExposure'
 import * as T from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import {positionWorld,renderGroup,smoothstep,uniform,vec3} from 'three/tsl'
+import {Fn,If,positionWorld,renderGroup,smoothstep,uniform,vec3} from 'three/tsl'
 import type {LiquidState} from '../lava'
 
 // TSL node types do not compose through arithmetic chains, so shader values stay loosely typed.
@@ -15,11 +15,21 @@ export function heatOwner(object:T.Object3D):T.Object3D|null {
  return owner
 }
 
+const glowFromFn = Fn(([plane, heat]: [N, N]) => {
+ const out=vec3(0).toVar()
+ // Uniform guard skips plane dot, smoothstep, and exposure lookup on cold vehicles.
+ If(heat.greaterThan(.001),()=>{
+  const wet=smoothstep(.15,-.15,positionWorld.dot(plane.xyz).add(plane.w))
+  out.assign(vec3(.9,.055,.002).mul(heat.mul(heat)).mul(wet).mul(hotExposureNode()))
+ })
+ return out
+})
+
 /** The glow at a vehicle's heat line, from its heat plane and level as uniforms. */
 function glowFrom(plane:N,heat:N):Node<'vec3'> {
- const wet=smoothstep(.15,-.15,positionWorld.dot(plane.xyz).add(plane.w))
- return vec3(.9,.055,.002).mul(heat.mul(heat)).mul(wet).mul(hotExposureNode())
+ return glowFromFn(plane,heat)
 }
+const noPlane=new T.Vector4(0,1,0,1e9)
 const scratch={normal:new T.Vector3(),position:new T.Vector3(),rotation:new T.Quaternion()}
 function planeOf(vehicle:T.Object3D,out:T.Vector4):T.Vector4 {
  const state=vehicle.userData.vehicleHeat as LiquidState
@@ -34,8 +44,8 @@ function planeOf(vehicle:T.Object3D,out:T.Vector4):T.Vector4 {
  * first frame of a many-meshed vehicle (a jet) then stalled for half a second at Low.
  */
 function vehicleGlow(vehicle:T.Object3D):Node<'vec3'> {
- const planeValue=new T.Vector4()
- const plane=uniform(planeValue).setGroup(renderGroup).onRenderUpdate(()=>planeOf(vehicle,planeValue))
+ const planeValue=new T.Vector4().copy(noPlane)
+ const plane=uniform(planeValue).setGroup(renderGroup).onRenderUpdate(()=>((vehicle.userData.vehicleHeat as LiquidState).heat>0?planeOf(vehicle,planeValue):noPlane))
  const heat=uniform(0).setGroup(renderGroup).onRenderUpdate(()=>(vehicle.userData.vehicleHeat as LiquidState).heat)
  return glowFrom(plane,heat)
 }
@@ -55,7 +65,6 @@ const ownerOf=(object:T.Object3D|undefined|null):T.Object3D|null=>{
 // (almost always): no plane, and the glow is zero by heat anyway. A hot vehicle's plane is worked
 // out once per frame (its world position and rotation walk the parent chain) and reused by all
 // its meshes and passes.
-const noPlane=new T.Vector4(0,1,0,1e9)
 const planes=new WeakMap<T.Object3D,{frame:number;value:T.Vector4}>()
 function sharedPlane(vehicle:T.Object3D|null,frame:number):T.Vector4 {
  if(!vehicle||!((vehicle.userData.vehicleHeat as LiquidState).heat>0))return noPlane
