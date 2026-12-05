@@ -20,10 +20,9 @@
  * Storminess thickens it a little and lifts it a little.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, cameraPosition, clamp, min, dot, exp, float, length, max, mix, normalize, output, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, cameraPosition, cameraWorldMatrix, clamp, min, dot, exp, float, length, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../seaLevel'
-import { copyCurveState, curveWorldOffset } from '../curve'
 import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_SATURATION, FOG_BANK_TAU_MAX, FOG_BANK_WARM, VALLEY_TOP_SOFTNESS } from './fogMap'
 import { atmosphereValue, storminess } from './params'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
@@ -201,10 +200,11 @@ export interface FogBanksInput {
   glow: N
 }
 
-const bendValue = new THREE.Vector3()
-const bend = uniform(bendValue).setGroup(renderGroup).onRenderUpdate(() => copyCurveState(bendValue))
-export const fogRay = (positionWorld as N).sub(cameraPosition).add(curveWorldOffset(positionWorld, bend))
-export const fogLength = length(fogRay) as N
+// positionView already carries the planet-curve bend applied in setupPositionView (curve.ts),
+// so rotating it by cameraWorldMatrix recovers the curved world sight ray and length(positionView)
+// recovers its exact length without running curveWorldOffset (sqrt, sin, cos, 2x div) per fragment.
+export const fogRay = (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz as N
+export const fogLength = length(positionView) as N
 export const fogDir = (fogRay as N).div(max(fogLength, 1e-4)) as N
 
 export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: FogBanksInput): FogLayers {
