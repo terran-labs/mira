@@ -6,10 +6,10 @@
  * Both families of sheets ride in one vec2 through the whole march.
  */
 import { Vector4 } from 'three/webgpu'
-import { Break, If, Loop, abs, atan, ceil, clamp, cos, dot, exp, float, floor, length, max, min, mix, select, sign, sin, smoothstep, sqrt, step, uniform, vec2, vec3 } from 'three/tsl'
+import { Break, If, Loop, abs, atan, clamp, cos, dot, exp, float, floor, length, max, min, mix, select, sign, sin, smoothstep, sqrt, step, uniform, vec2, vec3 } from 'three/tsl'
 import { atmoU } from './atmoNodes'
 import {
-  IONO_CURVED_REACH, IONO_FLAT_STEP, IONO_HEM, IONO_HIGH_FROM, IONO_HIGH_GAIN, IONO_HIGH_TO, IONO_MAX_LAYERS, IONO_MAX_PIECES, IONO_MIN_PIECES, IONO_PIECE_LENGTH, IONO_POLE_REACH, IONO_RAY_FADE_FROM, IONO_RAY_FADE_TO,
+  IONO_CURVED_REACH, IONO_FLAT_STEP, IONO_HEM, IONO_HIGH_FROM, IONO_HIGH_GAIN, IONO_HIGH_TO, IONO_LAYER_LIMIT, IONO_PIECES, IONO_POLE_REACH, IONO_RAY_FADE_FROM, IONO_RAY_FADE_TO,
   IONO_RAY_FREQUENCY, IONO_SHOULDER, IONO_STRAIGHT_REACH, IONO_SWELL, IONO_TOP_FADE, IONO_WARP, IONO_WARP_WAVELENGTH, IONO_WAVES, type IonoState,
 } from './ionosphere'
 
@@ -235,7 +235,7 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
 
     // ionosphere.ionoBoundaries in one loop: the camera, the levels going down, the lowest point, the levels coming up.
     const count = layers.mul(2.0).add(4.0).toVar() as N
-    Loop(IONO_MAX_LAYERS * 2 + 4, ({ i }: N) => {
+    Loop(IONO_LAYER_LIMIT * 2 + 4, ({ i }: N) => {
       const index = float(i).toVar() as N
       If(index.greaterThanEqual(count), () => { Break() })
       const valid = float(0.0).toVar() as N, t = float(0.0).toVar() as N, x = float(0.0).toVar() as N, ends = float(0.0).toVar() as N
@@ -298,15 +298,15 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
           const dt = t.sub(tPrev).toVar() as N
           const along0 = tPrev.add(b), sum = along0.add(t.add(b))
           const q = select(abs(sum).lessThan(1e-6), 1.0, along0.mul(2.0).div(sum)).toVar() as N
-          // In so many pieces (ionosphere.ionoPieces), and the curve's slopes in fold change a piece.
-          const pieces = clamp(ceil(dt.div(IONO_PIECE_LENGTH)), IONO_MIN_PIECES, IONO_MAX_PIECES).toVar() as N
+          // In IONO_PIECES pieces, and the curve's slopes in fold change a piece.
+          const pieces = float(IONO_PIECES)
           const perPiece = dt.div(pieces).toVar() as N
           const slope0 = mPrev.mul(perPiece).toVar() as N, slope1 = slope.mul(perPiece).toVar() as N
           // The piece's start: the last boundary, then each piece's end in turn.
           const fFrom = vec2(fPrev).toVar() as N, sFrom = vec2(slope0).toVar() as N, aFrom = vec2(aPrev).toVar() as N, wFrom = vec2(wPrev).toVar() as N
           const tFrom = float(tPrev).toVar() as N
           const light = vec2(0.0).toVar() as N
-          Loop({ start: 1, end: IONO_MAX_PIECES + 1, name: 'piece' } as never, ({ piece }: N) => {
+          Loop({ start: 1, end: IONO_PIECES + 1, name: 'piece' } as never, ({ piece }: N) => {
             const number = float(piece).toVar() as N
             If(number.greaterThan(pieces), () => { Break() })
             const v = number.div(pieces).toVar() as N

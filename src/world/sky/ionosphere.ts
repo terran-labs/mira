@@ -26,7 +26,7 @@
  *    that curve (`stepCurve`), so a ray that skims a level gathers what one just under it does.
  *  - The fold is not straight along a step either where a sheet curls. Each step end carries
  *    the fold's own slope along the ray (the waves' gradients are exact), and a step is
- *    taken in pieces along the smooth curve those slopes give (`ionoPieces`), with no more
+ *    taken in IONO_PIECES pieces along the smooth curve those slopes give, with no more
  *    reads of the waves.
  *  - Where a sheet curls and is seen nearly edge on, the fold along the ray is all curve: it
  *    comes up to the sheet, turns and leaves. A straight piece cannot follow that, and what
@@ -45,21 +45,32 @@
  * for the same reason the air's shell is (planetaryAtmo.ts): the planet is 770 m in radius.
  */
 
-/** The most layers the shell is cut into (sky.ionoLayers tops out here). A ray takes a step a layer it crosses. */
+/** The most layers the shell is cut into from under or inside it (sky.ionoLayers tops out here). A ray takes a step a layer it crosses. */
 export const IONO_MAX_LAYERS = 8
 /** The fewest it is drawn with: the hem and the rest. */
 export const IONO_MIN_LAYERS = 2
 /**
- * Pieces a step is taken in, along the smooth curve through its ends: one for each
- * IONO_PIECE_LENGTH metres of it, between IONO_MIN_PIECES and IONO_MAX_PIECES. Both are 2: a
- * count that changed with a step's length drew a faint ring across a sheet where it changed
- * (measured: up to 9% of a sheet's light, 5 December 2026). Raise the most only with that fixed.
+ * From above the shell a ray skims it: a layer that is a hundred metres of a ray from the
+ * ground is five hundred from orbit, and the fold between a step's two ends is a guess over
+ * that much ground. A curled sheet at the planet's edge was drawn as a stair, a tread a layer
+ * (owner review, 5 December 2026). So the shell is cut finer from above: one more layer for
+ * each IONO_ORBIT_CLIMB metres the camera is over the shell's top, up to IONO_ORBIT_LAYERS
+ * times the level's own count. It is one count for the whole sky, so it draws no line across
+ * it: a count that changed from ray to ray drew a faint ring where it changed (measured: up to
+ * 9% of a sheet's light).
  */
-export const IONO_PIECE_LENGTH = 110
-export const IONO_MIN_PIECES = 2
-export const IONO_MAX_PIECES = 2
-/** How many pieces a step `length` metres long is taken in. */
-export const ionoPieces = (length: number): number => Math.min(IONO_MAX_PIECES, Math.max(IONO_MIN_PIECES, Math.ceil(length / IONO_PIECE_LENGTH)))
+export const IONO_ORBIT_LAYERS = 2.5
+export const IONO_ORBIT_CLIMB = 25
+/** The most layers in all, for the shader's loop. */
+export const IONO_LAYER_LIMIT = Math.ceil(IONO_MAX_LAYERS * IONO_ORBIT_LAYERS)
+/** Layers the shell is cut into for a camera `altitude` metres above the sphere, a shell that ends at `top`, and a level's own count. */
+export function ionoLayers(layers: number, altitude: number, top: number): number {
+  if (layers < 1) return 0
+  const own = Math.max(IONO_MIN_LAYERS, Math.min(IONO_MAX_LAYERS, Math.round(layers)))
+  return Math.min(Math.ceil(own * IONO_ORBIT_LAYERS), own + Math.max(0, Math.ceil((altitude - top) / IONO_ORBIT_CLIMB)))
+}
+/** Pieces a step is taken in, along the smooth curve through its ends. */
+export const IONO_PIECES = 2
 /** Share of the shell's thickness over which the light comes up above its lower edge: the hem. */
 export const IONO_HEM = 0.04
 /** The light is faded out over the shell's top, from this share of its thickness. */
@@ -90,7 +101,7 @@ export const IONO_POLE_REACH = 120
  */
 export const IONO_WARP_WAVELENGTH = [760, 940, 340] as const
 /** How far each wave moves a sheet, in sheet spacings, at a style's warp of 1: the long wave, then the short. */
-export const IONO_WARP = [0.38, 0.07] as const
+export const IONO_WARP = [0.38, 0.04] as const
 /** How far a sheet's light swells and sinks along its length: 1 - this at its dimmest. */
 export const IONO_SWELL = 0.55
 /** The second family of sheets: its turn from the first (radians) and its spacing as a multiple. */
@@ -322,7 +333,7 @@ export function stepCurve(along0: number, along1: number): number {
 export interface IonoState {
   /** The planet's radius, and the shell's lower and upper heights above it, metres. */
   radius: number; base: number; top: number
-  /** Layers the shell is cut into (sky.ionoLayers); 0 draws nothing here. */
+  /** Layers the shell is cut into (ionoLayers, from sky.ionoLayers); 0 draws nothing here. */
   layers: number
   /** Its light now, 0 for none: the aurora's gate times the style's gain. */
   gain: number
@@ -364,7 +375,6 @@ export function updateIonoState(
 ): IonoState {
   const look = ionoStyle(style), shell = ionoShell(base, top)
   state.radius = radius; state.base = shell.base; state.top = shell.top
-  state.layers = layers >= 1 ? Math.max(IONO_MIN_LAYERS, Math.min(IONO_MAX_LAYERS, Math.round(layers))) : 0
   // Sheets run across the pole's bearing, as arcs do: the fold value climbs toward the pole.
   turned(poleX, poleZ, IONO_FIRST_TURN, 1 / look.spacing, state.fold1)
   turned(poleX, poleZ, IONO_SECOND_TURN, 1 / (look.spacing * IONO_SECOND_SPACING), state.fold2)
@@ -375,6 +385,7 @@ export function updateIonoState(
   state.poleHeading[0] = poleX; state.poleHeading[1] = poleZ
   state.origin[0] = cameraX + seed * 3700; state.origin[1] = cameraZ - seed * 2300
   state.gain = Math.max(0, gate) * look.gain / (1 + IONO_INSIDE_DIM * ionoInside(altitude, state))
+  state.layers = ionoLayers(layers, altitude, state.top)
   return state
 }
 
@@ -531,7 +542,7 @@ export function ionoMarch(dir: readonly [number, number, number], altitude: numb
       let tFrom = tPrev
       Object.assign(_from, _prev)
       // The curve's slopes in fold change a piece, as a piece's own change is measured.
-      const pieces = ionoPieces(dt)
+      const pieces = IONO_PIECES
       const perPiece = dt / pieces, m10 = _prev.m1 * perPiece, m20 = _prev.m2 * perPiece, m11 = _cur.m1 * perPiece, m21 = _cur.m2 * perPiece
       _from.m1 = m10; _from.m2 = m20
       for (let j = 1; j <= pieces; j++) {

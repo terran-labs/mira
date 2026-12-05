@@ -409,6 +409,17 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const poleScratch: [number, number, number] = [0, 0, -1]
   let poleSide = 0, poleHeading = Number.NaN
   const terrainLookParam = params.get('terrain.look')
+  // The pole side of the sky, by hemisphere alone: near the equator the season would
+  // otherwise flip it from one day to the next. It turns over about twenty seconds when
+  // the camera crosses the equator, and holds within a few degrees of it.
+  const turnPole = (dt: number) => {
+    const latitude = surfaceObserver.latitude
+    if (Math.abs(latitude) > 0.05 || poleSide === 0) poleSide = latitude < 0 ? -1 : 1
+    sunDirectionAt(0, poleSide * 45, P.sunAzimuth.value, poleScratch, 0)
+    const want = auroraPoleHeading(poleScratch[0], poleScratch[2], poleHeading)
+    poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt / 20)) : want
+    sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
+  }
   const update = (dt: number) => {
     // Clouds drift downwind (src/world/weather/clouds.ts).
     advanceCloudDrift(sky.cloudOffset.value, P.cloudSpeed.value, dt, _terrain)
@@ -500,19 +511,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.aurora.style.value = aurora.style
     // In the ionosphere's shell: with the planet's air on, and where this device's level draws it.
     const ionoOn = planetary && skyIonosphereAurora.value > 0 && P.skyIonoLayers.value >= 1
-    // The pole side of the sky, by hemisphere alone: near the equator the season would
-    // otherwise flip it from one day to the next. It turns over about twenty seconds when
-    // the camera crosses the equator, and holds within a few degrees of it.
-    const turnPole = () => {
-      const latitude = surfaceObserver.latitude
-      if (Math.abs(latitude) > 0.05 || poleSide === 0) poleSide = latitude < 0 ? -1 : 1
-      sunDirectionAt(0, poleSide * 45, P.sunAzimuth.value, poleScratch, 0)
-      const want = auroraPoleHeading(poleScratch[0], poleScratch[2], poleHeading)
-      poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt / 20)) : want
-      sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
-    }
     // The old curtains have no pole of their own; in the shell their sheets run across its bearing.
-    if (ionoOn && aurora.style === 0) turnPole()
+    if (ionoOn && aurora.style === 0) turnPole(dt)
     if (aurora.style > 0) {
       const dayLength = effectiveDayLength()
       const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value / 24 : 0
@@ -526,7 +526,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         // Its own clock, kept under an hour so the shader's noise keeps its precision.
         sky.aurora.clock.value = (sky.aurora.clock.value + dt * skyAuroraSpeed.value) % 3600
         sky.aurora.seed.value = auroraSeed(worldSeed.value)
-        turnPole()
+        turnPole(dt)
       }
     } else {
       auroraOut = 0

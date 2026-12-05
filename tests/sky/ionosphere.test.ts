@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  IONO_FLAT_STEP, IONO_HEM, IONO_HIGH_FROM, IONO_HIGH_GAIN, IONO_HIGH_TO, IONO_MAX_LAYERS, IONO_SHOULDER, IONO_SWELL, IONO_WARP, createIonoState, ionoBoundaries, ionoInside, ionoLevel, ionoMarch, ionoTone, ionoWarp,
+  IONO_FLAT_STEP, IONO_HEM, IONO_HIGH_FROM, IONO_HIGH_GAIN, IONO_HIGH_TO, IONO_LAYER_LIMIT, IONO_MAX_LAYERS, IONO_ORBIT_LAYERS, IONO_SHOULDER, IONO_SWELL, IONO_WARP, createIonoState, ionoBoundaries, ionoInside, ionoLayers, ionoLevel, ionoMarch, ionoTone, ionoWarp,
   curvedMoments, ionoProfile, ionoShell, sheetMoments, sheetPulse, stepCurve, updateIonoState, type IonoState,
 } from '../../src/world/sky/ionosphere'
 
@@ -112,6 +112,20 @@ describe('where a sky ray is inside the shell', () => {
       expect(ionoLevel(layers, layers)).toBe(1)
       for (let k = 1; k <= layers; k++) expect(ionoLevel(k, layers)).toBeGreaterThan(ionoLevel(k - 1, layers))
     }
+  })
+
+  it('cuts the shell finer from above it, by one count for the whole sky, and never past the shader\'s loop', () => {
+    for (const own of [4, 6, 8]) {
+      for (const altitude of [0.5, 10, 620, TOP]) expect(ionoLayers(own, altitude, TOP)).toBe(own)
+      expect(ionoLayers(own, TOP + 1, TOP)).toBe(own + 1)
+      expect(ionoLayers(own, 1250, TOP)).toBe(Math.ceil(own * IONO_ORBIT_LAYERS))
+      expect(ionoLayers(own, 40000, TOP)).toBeLessThanOrEqual(IONO_LAYER_LIMIT)
+    }
+    expect(ionoLayers(0, 1250, TOP)).toBe(0)
+    // The camera's height reaches the march: a ray down from above takes more steps than its level's own.
+    const above = updateIonoState(createIonoState(), 0, 1, 1, 6, R, BASE, TOP, 0, -1, 0.37, 120, -340, 1250)
+    expect(above.layers).toBe(15)
+    expect(ionoMarch(dirAt(-60), 1250, above).evaluations).toBe(32)
   })
 
   it('keeps the shell in order whatever the sliders say', () => {
