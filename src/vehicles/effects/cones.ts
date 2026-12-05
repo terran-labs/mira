@@ -22,7 +22,7 @@ import {
   positionGeometry, positionView, positionWorld, pow, smoothstep, texture, uniform, vec2, vec3,
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
-import { applyCurve } from '../../world/curve'
+import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
 import { defineParam } from '../../../shared/params'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { SIDE_BAND, surfaceOffsetNode } from '../../world/water/sideOfSurface'
@@ -105,6 +105,7 @@ function coneGeometry(): T.BufferGeometry {
   g.translate(0, -0.5, 0) // apex at the origin, base at y = -1
   g.rotateX(Math.PI / 2) // y -> z: base at z = -1
   g.setAttribute('lampEye', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4).setUsage(T.StreamDrawUsage))
+  addCurvePivots(g, MAX_CONES)
   // Per cone: how far under water its lamp is (0 in the air, 1 submerged: lamps.ts lampWetness),
   // and 1 where the water its beam meets is the sea the shader's surface is (0: no clipping).
   g.setAttribute('lampWater', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 2), 2).setUsage(T.StreamDrawUsage))
@@ -192,7 +193,7 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
     })
     return out
   })()
-  applyCurve(material)
+  applyCurve(material, 'vehicle')
   const mesh = new T.InstancedMesh(share?.geometry ?? coneGeometry(), material, MAX_CONES)
   mesh.name = half === 'far' ? 'headlight-cones-beyond-water' : 'headlight-cones'
   mesh.frustumCulled = false
@@ -253,6 +254,7 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     if (lampWater) lampWater.setXY(index, water?.[k * 2] ?? 0, water?.[k * 2 + 1] ?? 0)
     if (!(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
     mesh.setMatrixAt(index, scratch)
+    writeCurvePivot(mesh.geometry, index, object.matrixWorld)
     mesh.setColorAt(index, tmpColour.copy(colour).multiplyScalar(brightness * fade * boost.gain))
   }
   lampEye.needsUpdate = true

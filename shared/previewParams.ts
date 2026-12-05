@@ -1,6 +1,11 @@
 /** Runtime preview settings shared by the game and the room, without renderer dependencies. */
 import { defineParam } from './params'
 
+export const rigidCurve = defineParam<number>({
+  id: 'world.rigidCurve', label: 'Rigid objects and true chase distance', group: 'World',
+  scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const monumentPhenomena = defineParam<number>({
   id: 'world.monumentPhenomena', label: 'Monument sanctuary phenomena', group: 'World',
   scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,

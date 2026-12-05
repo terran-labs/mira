@@ -116,6 +116,7 @@ export class Monument implements System {
     this.group.name = 'monument'
     this.mainGroup.name = 'monument-primary'
     this.archGroup.name = 'monument-architectures'
+    this.mainGroup.userData.rigidCurveRoot = true
     this.group.add(this.mainGroup)
     this.group.add(this.archGroup)
     readVariantQuery()
@@ -507,6 +508,7 @@ export class Monument implements System {
       mesh.rotation.y = yaw
       mesh.position.set(a.x, a.y, a.z)
       this.archGroup.add(mesh)
+      mesh.userData.rigidCurveRoot = true
 
       yawQ.setFromAxisAngle(yAxis, yaw)
       const colliders = shape.colliders.map(spec => this.buildCollider(spec, a, sinY, cosY, yawQ, q, this.archEnabled))

@@ -1851,7 +1851,7 @@ export class SeabedLife implements System {
     cobbleMat.colorNode = pebble.paint(attribute('color', 'vec3').mul(variety))
     cobbleMat.roughnessNode = pebble.roughness.sub(0.06)
     cobbleMat.normalNode = pebble.normal()
-    applyCurve(cobbleMat)
+    applyCurve(cobbleMat, 'instance')
     this.cobbleMat = cobbleMat
 
     const grassMat = new THREE.MeshStandardNodeMaterial({

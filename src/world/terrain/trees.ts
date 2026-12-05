@@ -13,7 +13,7 @@
 import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { nearestImage } from '../../../shared/wrap'
-import { markStaticCurveTree, overHorizon } from '../curve'
+import { applyCurve, markStaticCurveTree, overHorizon } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
 import { SceneryCatalog } from './sceneryCatalog'
@@ -254,6 +254,8 @@ export class Trees implements System {
 
   constructor(private readonly scene: THREE.Scene, private readonly sampler: HeightSampler, private readonly camera: THREE.Camera, private readonly world: RAPIER.World) {
     this.group.name = 'trees'
+    applyCurve(this.material, 'instance')
+    applyCurve(this.glow, 'instance')
     scene.add(this.group)
     this.rebuild()
   }

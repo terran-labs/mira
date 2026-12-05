@@ -13,6 +13,7 @@ import {activeFogBanks} from '../../world/weather/fogBanks'
 /** The beam's colour (the spot lights', effects/index.ts). */
 const CONE_COLOUR=new T.Color(1,.9965517,.875)
 import * as T from 'three/webgpu'
+import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
 import type {Game,System} from '../../core/Game'
 import {qualityBudget,graphicsLevel} from '../../core/quality'
 import type {Terrain} from '../../world/Terrain'
@@ -126,6 +127,8 @@ class EffectWorld implements System {
     this.marks=new RibbonBatch(1024,tyreMarkAlpha,false,MARK_END_FADE);this.trails=new RibbonBatch(TRAIL_CAPACITY,undefined,true,1,{facing:true,keepLive:true});this.trails.fadeIn.value=TRAIL_TIP_FADE
     this.lamps.frustumCulled=false;this.lamps.count=0
     this.lamps.instanceMatrix.setUsage(T.StreamDrawUsage)
+    addCurvePivots(this.lamps.geometry, 512)
+    applyCurve(this.lamps.material, 'vehicle')
     this.lamps.setColorAt(0,new T.Color(0,0,0))
     this.lamps.instanceColor?.setUsage(T.StreamDrawUsage)
     this.lamps.onBeforeRender=()=>{this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));let index=0;for(const e of this.vehicles.values())index=e.writeLamps(this.lamps,index);hideUnusedLamps(this.lamps,index);if(index===0&&!this.lampsActive)return;this.lampsActive=index>0;const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
@@ -951,6 +954,7 @@ export function writeVehicleLamps(batch:T.InstancedMesh,index:number,object:T.Ob
     scratch.copy(points[i].matrixWorld)
     if(!object.visible || (i%2===0 && (!headlightsOn || (!headlightsEnabled.value && headlightCones.value<=0))))scratch.makeScale(0,0,0)
     batch.setMatrixAt(index,scratch);batch.setColorAt(index,i%2?tail:head)
+    writeCurvePivot(batch.geometry, index, object.matrixWorld)
   }
   return index
 }

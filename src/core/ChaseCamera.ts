@@ -5,7 +5,19 @@ import type { Terrain } from '../world/Terrain'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { Game, System } from './Game'
 import { CameraDirector } from './CameraDirector'
-import { curveOffset } from '../world/curve'
+import { curveOffset, curveRadius, curveParam } from '../world/curve'
+import { rigidCurve } from '../../shared/previewParams'
+
+/** Express a camera arm in the target tangent frame as a ground arc and radial altitude. */
+export function placeCurvedCamera(target: THREE.Vector3, eye: THREE.Vector3, radius: number): void {
+  if (!Number.isFinite(radius)) return
+  const dx = eye.x - target.x, dz = eye.z - target.z
+  const distance = Math.hypot(dx, dz)
+  if (!distance) return
+  const radial = radius + eye.y
+  const scale = radius * Math.atan2(distance, radial) / distance
+  eye.set(target.x + dx * scale, Math.hypot(radial, distance) - radius, target.z + dz * scale)
+}
 import { waterUnderwater } from '../world/water/underwater'
 const number = (id: string, label: string, value: number, min: number, max: number, step = 0.1) => defineParam({ id: `camera.${id}`, label, group: 'Camera', scope: 'client', default: value, min, max, step })
 const boolean = (id: string, label: string, value: boolean) => defineParam({ id: `camera.${id}`, label, group: 'Camera', scope: 'client', default: value })
@@ -228,6 +240,7 @@ export class ChaseCamera implements System {
   private hidWhole = false
   private hideCheck = 0
 
+  private readonly armTilt = new THREE.Quaternion()
   constructor(private readonly game: Game, private readonly terrain: Terrain) {
     if (typeof window === 'undefined') return
     try {
@@ -553,6 +566,9 @@ export class ChaseCamera implements System {
       this.desired.copy(camera.position).addScaledVector(this.direction, dt * camRoamSpeed.value * (this.keys.has('ShiftLeft') ? 10 : 1))
     } else if (mode === 3 && !first && !reset) this.desired.copy(camera.position)
     else this.desired.set(0, 0, distance).applyQuaternion(this.rotation).add(this.pivot)
+    const armRadius = rigidCurve.value && (first || mode === 0 || mode === 2)
+      ? curveRadius(this.terrain.size, curveParam.value) : Infinity
+    placeCurvedCamera(target.position, this.desired, armRadius)
     const clearance = camClearance.value
     // At tight chase zoom most of the arm is inside the buggy's footprint.
     // Skip that ground and keep the full clearance margin at the lens.
@@ -592,6 +608,12 @@ export class ChaseCamera implements System {
     }
     if (mode === 3 && !first) { camera.up.set(0, 1, 0); camera.lookAt(this.pivot) }
     else camera.quaternion.copy(this.rotation)
+    if (Number.isFinite(armRadius)) {
+      const dx = target.position.x - camera.position.x, dz = target.position.z - camera.position.z
+      const arc = Math.hypot(dx, dz)
+      if (arc > 0) camera.quaternion.premultiply(this.armTilt.setFromAxisAngle(
+        this.direction.set(dz / arc, 0, -dx / arc), arc / armRadius))
+    }
     // CoreCamera.cs:409,525,529,773: fixed mode FOV, no speed-based FOV change.
     const fov = first ? (this.scopeHeld ? opticalFov(opticalZoom(camRideFov.value) * camScope.value) : camRideFov.value) : camFov.value
     camera.fov = reset ? fov : THREE.MathUtils.lerp(camera.fov, fov, ease(dt, camFovSmoothing.value))

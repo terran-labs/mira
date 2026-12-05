@@ -10,6 +10,7 @@ import type { RAPIER } from '../core/physics'
 import { hotExposureDim } from '../vehicles/skins/hotExposure'
 import { aimFrom, type GearControl } from './aim'
 import { muzzleLocal } from './cockpit'
+import { setCurveOwner } from '../world/curve'
 import { bigRedAllowed, bigRedCharge, bigRedCooldown } from './bigRedParams'
 import { sharedLook, warmGear } from './warm'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
@@ -166,6 +167,10 @@ export class BigRed implements System {
     if (o && body) muzzleLocal(body.handle, this.offset, 1.9, 1.2).applyQuaternion(o.quaternion).add(o.position)
     else if (o) this.offset.set(0, 1.9, -1.2).applyQuaternion(o.quaternion).add(o.position)
     else this.offset.set(0, 0, 0)
+    if (o) {
+      setCurveOwner(this.glow, o)
+      setCurveOwner(this.motes.mesh, o)
+    }
     this.motes.update(this.offset, o ? this.charge : -1, this.game.time, o?.quaternion)
     const camClose = Boolean(this.game.camera && this.offset.distanceTo(this.game.camera.position) < 0.45)
     if (this.charge < 0 || !o || camClose) { this.glow.visible = false; return }

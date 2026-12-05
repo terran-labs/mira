@@ -401,7 +401,7 @@ export class BenthicReef implements System {
       along: bio.x, organ: bio.z.add(colony), facing, near: crystalNear,
     })
     this.crystalMaterial.opacityNode = crystalOpacityNode({ facing, around: bio.y, along: bio.x, near: crystalNear })
-    for (const m of Object.values(this.materials)) applyCurve(m)
+    for (const m of Object.values(this.materials)) applyCurve(m, 'instance')
     scene.add(this.group)
     this.rebuild()
   }

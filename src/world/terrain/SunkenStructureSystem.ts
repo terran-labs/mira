@@ -369,6 +369,7 @@ export class SunkenStructures implements System {
       mesh.castShadow = false
       mesh.receiveShadow = true
       mesh.name = 'sunken-structure'
+      mesh.userData.rigidCurveRoot = true
       this.group.add(mesh)
 
       // The glow that fits the structure: an aura across a gate's bore, a column over the rest.
@@ -377,6 +378,7 @@ export class SunkenStructures implements System {
       const beamMesh = glowGeometry ? new THREE.Mesh(glowGeometry, gate ? this.auraMaterial : this.beamMaterial) : null
       if (beamMesh) {
         beamMesh.rotation.y = yaw
+        beamMesh.userData.rigidCurveRoot = true
         beamMesh.renderOrder = 2
         beamMesh.name = gate ? 'sunken-gate-aura' : 'sunken-beam'
         // Every glow here is under the sea, whole: it draws before the water's surface.

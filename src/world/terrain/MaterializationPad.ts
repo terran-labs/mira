@@ -96,6 +96,7 @@ export class MaterializationPad implements System {
     private readonly camera?: THREE.Camera,
   ) {
     this.group.name = 'materialization-pad'
+    this.group.userData.rigidCurveRoot = true
 
     const padGeom = buildPadGeometry()
     const mat = new THREE.MeshStandardNodeMaterial({

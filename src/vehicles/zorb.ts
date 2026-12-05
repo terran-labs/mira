@@ -46,7 +46,7 @@
  */
 import { zorbAnchor, zorbGroundExposure, zorbMorph, zorbMorphTime, zorbSailTime } from '../../shared/previewParams'
 import * as THREE from 'three/webgpu'
-import { applyCurve, worldCurve } from '../world/curve'
+import { applyCurve, setCurveOwner, worldCurve } from '../world/curve'
 import {
   Fn, If, abs, atan, cos, dot, exp, float, fwidth, length, max, min, mix, mx_fractal_noise_float, mx_noise_float, mx_noise_vec3, normalView,
   positionLocal, positionViewDirection, positionWorld, round, sin, smoothstep, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
@@ -1411,6 +1411,7 @@ export class ZorbShield implements ShieldData {
     // Closing, the shield never grows. Once the collider is gone it keeps shrinking at the
     // closing speed while it fades, instead of hanging round the car at its last size.
     else this.mesh.scale.setScalar(Math.max(MIN_RADIUS, Math.min(this.mesh.scale.x, ball.active ? size : this.mesh.scale.x - ZORB_SHRINK_SPEED * dt)))
+    setCurveOwner(this.mesh, vehicle)
     this.mesh.position.copy(ball.offset).applyQuaternion(vehicle.quaternion).add(vehicle.position)
     this.mesh.quaternion.copy(tmpQ.identity())
     this.contact = THREE.MathUtils.lerp(this.contact, ball.active ? ball.contact : 0, Math.min(1, dt * 8))
