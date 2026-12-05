@@ -845,8 +845,9 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   const plainCanopies = new Map<T.Mesh, T.Material>()
   let current = -1, far = false, remote = false, distance = 0
   // Warming state (see the note beside WARM_FRAMES); declared here because `use` must know of the proxies.
-  let warm: Warm | null = null, warmed = '', lastKey = '', level = -1
+  let warm: Warm | null = null, warmedTier = -1, warmedLevel = -1, lastWarmTier = -1, lastWarmLevel = -1, level = -1
   let warmQuality = effectiveQuality(), warmRevision = coveredRevision
+  let lastBoundTier = -1, lastBoundEnv: T.Texture | null | undefined = undefined, lastBoundGloss = Number.NaN, lastBoundCanopy: boolean | null = null
   /** The scene this model is in, or null for a model that is not in one (a viewer mid-build). */
   const sceneOf = (): T.Scene | null => {
     let top: T.Object3D = root
@@ -927,26 +928,28 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     }
     const at = warmQueue.indexOf(warm); if (at >= 0) warmQueue.splice(at, 1)
     // Abandoned counts as done for this tier and level: a vehicle nobody can see must not hold the queue for ever.
-    if (outcome !== 'cancelled') warmed = warm.key
+    if (outcome !== 'cancelled') { warmedTier = lastWarmTier; warmedLevel = lastWarmLevel }
     showroomWarm[outcome]++
     warm = null
   }
   const stepWarm = (): void => {
     if (reducedDetail.has(root)) return
-    const quality = effectiveQuality(), tier = nearTier(), key = `${tier}:${level}`
+    const quality = effectiveQuality(), tier = nearTier()
     // A new quality state may replace attachments or pass variants, even within one legacy tier.
-    if (key !== lastKey || quality !== warmQuality || coveredRevision !== warmRevision) {
+    if (tier !== lastWarmTier || level !== lastWarmLevel || quality !== warmQuality || coveredRevision !== warmRevision) {
       endWarm('cancelled')
-      lastKey = key
+      lastWarmTier = tier
+      lastWarmLevel = level
       warmQuality = quality
       warmRevision = coveredRevision
-      warmed = ''
+      warmedTier = -1
+      warmedLevel = -1
     }
-    if (tier === 0 || warmed === key) return
+    if (tier === 0 || (warmedTier === tier && warmedLevel === level)) return
     // Not in a scene (a viewer mid-build): nothing would draw the proxies, so do not take a turn.
     const scene = sceneOf()
     if (!scene) { endWarm('cancelled'); return }
-    if (!warm) { warm = { key, group: null, drawn: false, frames: 0, waited: 0 }; warmQueue.push(warm) }
+    if (!warm) { warm = { key: `${tier}:${level}`, group: null, drawn: false, frames: 0, waited: 0 }; warmQueue.push(warm) }
     if (warmQueue[0] !== warm) return
     const job = warm
     if (!job.group) {
@@ -1099,14 +1102,25 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     far = paintFar(distance, remote, far)
     if (remote) tier = far ? 0 : Math.min(tier, 2) as ShadingTier
     use(tier)
-    bindLook(tier, sceneOf())
+    const scene = sceneOf()
+    const env = scene ? scene.environment : null
+    const gloss = paintGloss.value
+    const canopyOn = paintCanopy.value
+    // Skip per-frame bindLook/bindSky loops & RegExp roleOf scans when tier, envMap, gloss & canopy are unchanged.
+    if (tier === lastBoundTier && env === lastBoundEnv && gloss === lastBoundGloss && canopyOn === lastBoundCanopy) return
+    lastBoundTier = tier
+    lastBoundEnv = env
+    lastBoundGloss = gloss
+    lastBoundCanopy = canopyOn
+    bindLook(tier, scene)
   }
   const detach = registerVehicleDetail(root, (d, isRemote, graphics) => { distance = d; remote = isRemote; level = graphics; refresh(); stepWarm() })
   const unsubscribe = params.onChange(id => {
     if (id === paintCanopy.def.id) {
       // The switch changes which material a canopy gets, so the built tiers are stale.
       use(0)
-      endWarm('cancelled'); releaseKept(); warmed = ''
+      lastBoundTier = -1
+      endWarm('cancelled'); releaseKept(); warmedTier = -1; warmedLevel = -1
       for (let tier = 1; tier < tiers.length; tier++) { drop(tiers[tier]); tiers[tier] = undefined }
       refresh()
     } else if (id === vehicleShading.def.id || id === paintGloss.def.id) refresh()

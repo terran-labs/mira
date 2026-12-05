@@ -83,10 +83,12 @@ export class MotorSparks {
     const active=allowed&&(this.halosLit||hasSparks)
     this.mesh.visible=active
     if(active){
-      this.origin.needsUpdate=true
-      if(hasSparks)this.velocity.needsUpdate=true
-      this.info.needsUpdate=true
-      this.tint.needsUpdate=true
+      const count=hasSparks?this.halos+this.sparks:this.halos
+      this.mesh.geometry.instanceCount=count
+      this.origin.clearUpdateRanges();this.origin.addUpdateRange(0,count*3);this.origin.needsUpdate=true
+      if(hasSparks){this.velocity.clearUpdateRanges();this.velocity.addUpdateRange(0,count*3);this.velocity.needsUpdate=true}
+      this.info.clearUpdateRanges();this.info.addUpdateRange(0,count*4);this.info.needsUpdate=true
+      this.tint.clearUpdateRanges();this.tint.addUpdateRange(0,count*3);this.tint.needsUpdate=true
     }
     this.halosLit=false
   }
