@@ -25,7 +25,7 @@ import { texture } from 'three/tsl'
 import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
 import {
-  Fn, If, abs, acos, add, cameraPosition, clamp, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, length, max, min, mix,
+  Fn, If, abs, acos, add, cameraPosition, clamp, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
@@ -88,7 +88,7 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
   const elevation = mix(1.0, 0.1, c.elevation)
   // On the planet's shell of air the layer is a sphere round the planet (atmoNodes.cloudShellNode).
   const toward = select(atmoOn, shell.dir, direction) as N
-  const cloudUV = toward.xz.div(max(toward.y, 1e-4).mul(elevation)).mul(c.scale).add(c.offset).toVar() as N
+  const cloudUV = toward.xz.mul(float(1.0).div(max(toward.y, 1e-4).mul(elevation))).mul(c.scale).add(c.offset).toVar() as N
   const fade = select(atmoOn, shell.fade, smoothstep(0.0, add(0.03, mul(0.06, c.elevation)), direction.y)).toVar() as N
   const cloudNoise = float(0.0).toVar() as N
   const threshold = float(1.0).toVar() as N
@@ -146,16 +146,17 @@ export function skyScatter(direction: N, s: SkyScatterInputs, withGlow = true): 
   const g2 = g.mul(g)
   const mie = (cosT: N) => {
     const denom = max(1e-6, float(1.0).sub(float(2.0).mul(g).mul(cosT)).add(g2))
-    return ONE_OVER_FOURPI.mul(float(1.0).sub(g2)).div(denom.mul(sqrt(denom)))
+    const invSqrtD = inverseSqrt(denom)
+    return ONE_OVER_FOURPI.mul(float(1.0).sub(g2)).mul(invSqrtD.mul(invSqrtD).mul(invSqrtD))
   }
-  const beta = max(add(vBetaR, vBetaM), vec3(BETA_EPSILON))
+  const invBeta = vec3(1.0).div(max(add(vBetaR, vBetaM), vec3(BETA_EPSILON)))
   const h1 = sub(1.0, sunDir.y)
   const h2 = h1.mul(h1)
   const horizon = clamp(h2.mul(h2).mul(h1), 0.0, 1.0)
   const L0 = vec3(0.1).mul(Fex)
   const grade = float(1.0).sub(smoothstep(0.02, 0.45, sunDir.y))
   const sky = (mPhase: N): N => {
-    const ratio = add(betaRTheta, vBetaM.mul(mPhase)).div(beta) as N
+    const ratio = add(betaRTheta, vBetaM.mul(mPhase)).mul(invBeta) as N
     const sr = vSunE.mul(ratio)
     const term1 = max(sr.mul(sub(1.0, Fex)), vec3(0.0))
     const term2 = max(sr.mul(Fex), vec3(0.0))
@@ -537,8 +538,8 @@ export class AlienSkyMesh extends Mesh {
         // Invert curve.ts's radial bend: arc length on the sphere is distance on the tile.
         const arc = acos(clamp(normal.y, -1, 1)).mul(radius)
         const tile = this.orbitTile as N
-        const offset = normal.xz.mul(arc.div(max(length(normal.xz), 0.000001)))
-        const uv = tile.xy.add(offset).div(max(1, tile.z)).add(0.5)
+        const offset = normal.xz.mul(arc.mul(inverseSqrt(max(dot(normal.xz, normal.xz), 1e-12))))
+        const uv = tile.xy.add(offset).mul(float(1.0).div(max(1, tile.z))).add(0.5)
         const surface = orbitTexture.sample(uv).level(float(0)).rgb
         const daylight = max(0, dot(normal, sunDir)).mul(0.96).add(0.04)
         const blend = smoothstep(0.1, 1, altitude.div(atmoU.shape.y))
@@ -664,7 +665,7 @@ export class AlienSkyMesh extends Mesh {
       If(skyNeed.and(dome).and(auroraStyle.lessThan(0.5)).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
         const aGate = this.aurora.gate as N
         If(aGate.greaterThan(0.001), () => {
-          const skyXZ = direction.xz.div(direction.y.add(0.18)).toVar() as N
+          const skyXZ = direction.xz.mul(float(1.0).div(direction.y.add(0.18))).toVar() as N
           const t1 = time.mul(0.032)
           const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6))))
           const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9))))
@@ -767,7 +768,8 @@ export class AlienSkyMesh extends Mesh {
             const powder = sub(1.0, beer.mul(beer))
             const shade = mix(0.45, 1.0, beer.mul(powder).mul(2.6).clamp(0.0, 1.0))
             const sd = max(sub(1.49, cosTheta.mul(1.4)), 0.05)
-            const silver = float(0.51).div(sd.mul(sqrt(sd))).clamp(0.0, 3.0)
+            const invSqrtSd = inverseSqrt(sd)
+            const silver = invSqrtSd.mul(invSqrtSd).mul(invSqrtSd).mul(0.51).clamp(0.0, 3.0)
             const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0)
 
             const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02))
@@ -779,7 +781,8 @@ export class AlienSkyMesh extends Mesh {
               const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
               const moonCos = dot(direction, moonDir)
               const md = sub(1.45, moonCos.mul(1.35)).max(0.05)
-              const moonSilver = float(0.45).div(md.mul(sqrt(md))).clamp(0.0, 2.5)
+              const invSqrtMd = inverseSqrt(md)
+              const moonSilver = invSqrtMd.mul(invSqrtMd).mul(invSqrtMd).mul(0.45).clamp(0.0, 2.5)
               const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength)
               const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25))).add(moonLight.mul(moonSilver).mul(edge).mul(0.55))
               cloudColor.assign(mix(dayCloud, nightCloud, nightWeight))
