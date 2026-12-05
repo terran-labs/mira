@@ -78,8 +78,8 @@ export class WorldAudio {
     // Filter and oscillator params glided by update(), once per quantum (kRate.ts). gain.gain stays a-rate: the pulse modulates it.
     kRate(this.filter.frequency,this.filter.Q,this.pulse.frequency,this.fallsFilter.frequency,this.fallsFilter.Q,this.archFilter.frequency,this.archFilter.Q)
   }
-  update(proximity:number,enabled:boolean,extras?:WorldAudioMix):void{
-    const now=this.context.currentTime
+  update(proximity:number,enabled:boolean,extras?:WorldAudioMix,knownNow?:number):void{
+    const now=knownNow ?? this.context.currentTime
     const prox=unit(proximity),level=enabled?prox*.3:0
     if(!(Math.abs(level-this.lastLevel)<=1e-4)){
       this.lastLevel=level

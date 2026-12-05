@@ -269,8 +269,8 @@ export class Score {
 
   private readonly levelScratch = levels({ intensity: 0, lift: 0, darkness: 0, triumph: 0 })
 
-  update(input: ScoreInput): void {
-    const now = this.context.currentTime
+  update(input: ScoreInput, knownNow?: number): void {
+    const now = knownNow ?? this.context.currentTime
     this.pollUnderruns(now)
     if (scoreLite.value !== this.synth.lite || (scoreLite.value || scoreNetworkHall.value) !== this.synth.network) {
       // Swap the instruments: fade the old set out and let the new one take the next sixteenth.

@@ -231,15 +231,15 @@ export class Engine {
     this.paramTime[slot] = time
     param.setTargetAtTime(value, now, time)
   }
-  update(motion: MotionAudio, enabled = true): void {
+  update(motion: MotionAudio, enabled = true, knownNow?: number): void {
     if(this.disposed)return
+    const now = knownNow ?? this.context.currentTime
     if (Boolean(motion.zorbed) !== this.zorbed) {
       this.zorbed = Boolean(motion.zorbed)
-      const now = this.context.currentTime
       holdGain(this.vehicleGain.gain, now)
       this.vehicleGain.gain.linearRampToValueAtTime(this.zorbed ? 0 : 1, now + .2)
     }
-    const m=motionMix(motion, this.mixScratch),p=voiceProfile(motion, this.profileScratch),now=this.context.currentTime,level=enabled?1:0
+    const m=motionMix(motion, this.mixScratch),p=voiceProfile(motion, this.profileScratch),level=enabled?1:0
     const motor=motorLevel(motion)*level
     const oscs=this.oscillators
     for(let i=0;i<oscs.length;i++)this.setTarget(i,oscs[i].frequency,p.pitch*(i?2.003:1),now,.18,5e-4)
@@ -248,7 +248,7 @@ export class Engine {
     this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor,now,engagement > 0 ? .025 : .12)
     const ground=m.dirt*(motion.kind==='tank'?1.35:1)*level
     this.setTarget(5,this.dirt.gain,ground,now);this.setTarget(6,this.pulse.frequency,p.pulse,now,.12,5e-4);this.setTarget(7,this.pulseDepth.gain,ground*p.depth*motor,now)
-    this.setTarget(8,this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)/55)*400,now,.12,5e-4)
+    this.setTarget(8,this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)*(1/55))*400,now,.12,5e-4)
     this.setTarget(9,this.wind.gain,m.wind*level,now,.3)
     const hum = repulsorHumGain(motion.repulsorLoad)
     this.setTarget(10,this.field.gain,(motion.kind === 'jet' ? hum : motion.wings ? .025 : 0)*level,now,motion.kind === 'jet' ? .06 : .2)
