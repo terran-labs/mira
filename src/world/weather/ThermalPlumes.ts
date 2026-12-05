@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { float, smoothstep, uniform, uv, vec2 } from 'three/tsl'
+import { Fn, If, float, smoothstep, uniform, uv, vec2 } from 'three/tsl'
 import { localizedThermals, worldSeed } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
@@ -15,6 +15,7 @@ const steam = new THREE.Color(0xbbdada)
 export class ThermalPlumes implements System {
   private time = 0
   private readonly calibrated = uniform(0)
+  private readonly plumeGain = uniform(0.23)
   private readonly material = new THREE.MeshBasicNodeMaterial({
     color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
   })
@@ -28,16 +29,25 @@ export class ThermalPlumes implements System {
   private readonly point = new THREE.Object3D()
 
   constructor(private readonly game: Game, private readonly terrain: Terrain, _sunDirection: THREE.Vector3) {
-    const local = uv().sub(0.5)
-    const bend = local.y.mul(8).sin().mul(0.16).mul(this.calibrated)
-    const d = vec2(local.x.add(bend), local.y).length()
-    this.material.opacityNode = float(1).sub(smoothstep(0.02, 0.5, d)).mul(this.calibrated.mul(0.24).add(0.23))
+    this.material.opacityNode = Fn(() => {
+      const local = uv().sub(0.5)
+      const lx = local.x.toVar()
+      // Uncalibrated plumes (default) skip per-pixel sin() bend completely.
+      If(this.calibrated.greaterThan(0.5), () => {
+        lx.addAssign(local.y.mul(8).sin().mul(0.16))
+      })
+      const d = vec2(lx, local.y).length()
+      return float(1).sub(smoothstep(0.02, 0.5, d)).mul(this.plumeGain)
+    })()
     this.mesh.name = 'thermal-plumes'
     this.mesh.setColorAt(0, steam)
+    this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
+    this.mesh.instanceColor?.setUsage(THREE.StreamDrawUsage)
     applyCurve(this.material)
     this.mesh.frustumCulled = false
     registerAcrossWater(this.mesh, 'above')
     this.bubbles.name = 'thermal-bubbles'
+    this.bubbles.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.bubbles.frustumCulled = false
     applyCurve(this.bubbles.material)
     registerAcrossWater(this.bubbles, 'above')
@@ -51,6 +61,7 @@ export class ThermalPlumes implements System {
     if (!active && this.mesh.count === 0 && this.bubbles.count === 0) return
     const localized = localizedThermals.value > 0
     this.calibrated.value = localized ? 1 : 0
+    this.plumeGain.value = localized ? 0.47 : 0.23
     const camera = this.game.camera
     let count = 0
     let bubbleCount = 0

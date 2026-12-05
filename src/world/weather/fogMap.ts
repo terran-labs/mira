@@ -224,7 +224,7 @@ export function sampleFogMap(map: FogMap, x: number, z: number, out = { coast: 0
  * valleys hold that much through the night, lifting by about 10 h. Midday is clear. `allDay`
  * keeps that share of the peak at any hour (a marsh).
  */
-export function fogHourWeights(hour: number, allDay = 0): { coast: number; valley: number } {
+export function fogHourWeights(hour: number, allDay = 0, out?: { coast: number; valley: number }): { coast: number; valley: number } {
   const h = ((hour % 24) + 24) % 24
   const bell = (centre: number, width: number) => { let d = Math.abs(h - centre); d = Math.min(d, 24 - d); return Math.exp(-(d * d) / (2 * width * width)) }
   const dawn = bell(FOG_DAWN.peak, FOG_DAWN.spread)
@@ -233,5 +233,8 @@ export function fogHourWeights(hour: number, allDay = 0): { coast: number; valle
   const coastNight = Math.max(bell(20.5, 1.5), 0.75 * night)
   const coast = Math.max(dawn, NIGHT_SHARE * coastNight)
   const valley = Math.max(dawn, NIGHT_SHARE * night)
-  return { coast: allDay + (1 - allDay) * coast, valley: allDay + (1 - allDay) * valley }
+  const res = out ?? { coast: 0, valley: 0 }
+  res.coast = allDay + (1 - allDay) * coast
+  res.valley = allDay + (1 - allDay) * valley
+  return res
 }

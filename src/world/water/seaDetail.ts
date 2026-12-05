@@ -426,7 +426,7 @@ export function cpuPatchAt(vx: number, vz: number, snap: SeaDetailSnapshot = sea
 
 /** CPU twin of `detailHeight` at world vertex `(vx, vz)`, for the near-plane CPU height patch. */
 export function cpuDetailHeight(vx: number, vz: number, camX: number, camZ: number, cell: number, t: number = waterTime(), snap?: SeaDetailSnapshot): number {
-  if (!waterDetail.value || CHOP_DETAIL_TOTAL <= 0) return 0
+  if (!waterDetail.value || CHOP_DETAIL_TOTAL <= 0 || cell >= CHOP[0][0] / 3) return 0
   const dx = vx - camX, dz = vz - camZ
   const d2 = dx * dx + dz * dz
   if (d2 >= 6400) return 0

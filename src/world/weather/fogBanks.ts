@@ -39,6 +39,7 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   const glow = uniform(1) as N
   let map: FogMap | null = null
   const sample = { coast: 0, valley: 0, top: 0 }
+  const hourWeights = { coast: 0, valley: 0 }
 
   const build = () => {
     const ground = {
@@ -66,11 +67,13 @@ export function createFogBanks(terrain: Terrain): FogBanks {
       glow.value = 1 + FOG_BANK_GLOW * day * day * (3 - 2 * day)
       const air = Math.max(0, Math.min(2.5, atmosphereValue()))
       const strength = fogBanks.value * air * FOG_BANK_DENSITY
-      const w = fogHourWeights(hour, fogAllDay.value)
-      ;(weights.value as THREE.Vector2).set(strength * fogCoast.value * w.coast, strength * fogValley.value * w.valley)
+      const w = fogHourWeights(hour, fogAllDay.value, hourWeights)
+      const wCoast = strength * fogCoast.value * w.coast
+      const wValley = strength * fogValley.value * w.valley
+      ;(weights.value as THREE.Vector2).set(wCoast, wValley)
       height.value = fogBankHeight.value
       detail.value = map ? fogBankDetail.value : 0
-      if (map) {
+      if (map && wCoast + wValley > 0.0001) {
         sampleFogMap(map, camera.x, camera.z, sample)
         // The map at the camera's ground position; the shader weights and profiles it.
         ;(atCamera.value as THREE.Vector3).set(sample.coast, sample.valley, sample.top)

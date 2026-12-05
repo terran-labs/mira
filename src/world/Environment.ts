@@ -264,11 +264,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const skyHazeState = { density: 0, height: 70, sea: 0 }
   const fogState = {
     toward: new THREE.Vector3(), away: new THREE.Vector3(), side: new THREE.Vector3(),
+    towardDelta: new THREE.Vector3(), awayDelta: new THREE.Vector3(),
     sunXZ: new THREE.Vector2(1, 0), density: P.fogDensity.value, lobe: FOG_LOBE_DAY,
   }
   const live = <T,>(initial: T, read: () => T) => (uniform(initial as never) as N).setGroup(renderGroup).onRenderUpdate(read)
-  const fogToward = live(new THREE.Vector3(), () => fogState.toward)
-  const fogAway = live(new THREE.Vector3(), () => fogState.away)
+  const fogTowardDelta = live(new THREE.Vector3(), () => fogState.towardDelta)
+  const fogAwayDelta = live(new THREE.Vector3(), () => fogState.awayDelta)
   const fogSide = live(new THREE.Vector3(), () => fogState.side)
   const fogSunXZ = live(new THREE.Vector2(1, 0), () => fogState.sunXZ)
   const fogDensityU = live(fogState.density, () => fogState.density * Math.max(0, atmosphereValue()))
@@ -309,10 +310,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const fogColor = Fn(() => {
     const out = side.toVar() as N
     const c = cosA.toVar() as N
-    If(c.greaterThan(0.001), () => {
-      out.addAssign((fogToward as N).sub(side).mul(pow(c, fogLobe as N).mul(airLit)))
-    }).Else(() => {
-      out.addAssign((fogAway as N).sub(side).mul(c.negate()))
+    // For c <= 0.05, c^fogLobe <= 0.05^4 = 6.25e-6; skip pow() and airLit (normalWorld dot + 2 smoothsteps).
+    If(c.greaterThan(0.05), () => {
+      out.addAssign((fogTowardDelta as N).mul(pow(c, fogLobe as N).mul(airLit)))
+    }).ElseIf(c.lessThan(0), () => {
+      out.addAssign((fogAwayDelta as N).mul(c.negate()))
     })
     return out
   })() as N
@@ -625,6 +627,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     fogState.toward.set(t[0], t[1], t[2])
     fogState.away.set(a[0], a[1], a[2])
     fogState.side.set(s[0], s[1], s[2])
+    fogState.towardDelta.set(t[0] - s[0], t[1] - s[1], t[2] - s[2])
+    fogState.awayDelta.set(a[0] - s[0], a[1] - s[1], a[2] - s[2])
     const hl = Math.hypot(sun[0], sun[2])
     if (hl > 1e-6) fogState.sunXZ.set(sun[0] / hl, sun[2] / hl)
 
