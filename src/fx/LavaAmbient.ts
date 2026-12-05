@@ -261,22 +261,26 @@ export class LavaAmbient implements System {
 
   /** Per frame. Drawn while `on` and the sea is lava (`seaActive`): every layer lives on the sea. */
   update(_dt: number, level = 0, dim = 1, wind?: { x: number; z: number }, swell?: WaveField | null, seaActive = true): void {
-    for (let i = 0; i < this.swell.length; i++) {
-      const c = swell?.components[i]
-      this.swell[i].value.set(c?.kx ?? 0, c?.kz ?? 0, c?.phase ?? 0, c && c.active !== false ? c.amplitude : 0)
-    }
-    const budget = Math.min(particleBudget.value, qualityBudget().particles)
-    const count = this.on && seaActive ? ambientCount(budget, lavaFire.value, lavaEmbers.value) : 0
+    const active = this.on && seaActive
+    if (!active && this.totalCount === 0) return
+    const budget = active ? Math.min(particleBudget.value, qualityBudget().particles) : 0
+    const count = active ? ambientCount(budget, lavaFire.value, lavaEmbers.value) : 0
+    if (count === 0 && this.totalCount === 0) return
     this.totalCount = count
-    const flameCount = lavaFire.value > 0 ? this.flamePrefix[count] : 0
-    const glowCount = lavaEmbers.value > 0 ? this.glowPrefix[count] : 0
-    const smokeCount = lavaEmbers.value > 0 ? this.smokePrefix[count] : 0
+    const flameCount = count > 0 && lavaFire.value > 0 ? this.flamePrefix[count] : 0
+    const glowCount = count > 0 && lavaEmbers.value > 0 ? this.glowPrefix[count] : 0
+    const smokeCount = count > 0 && lavaEmbers.value > 0 ? this.smokePrefix[count] : 0
     this.flames.geometry.instanceCount = flameCount
     this.flames.visible = flameCount > 0
     this.glow.geometry.instanceCount = glowCount
     this.glow.visible = glowCount > 0
     this.smoke.geometry.instanceCount = smokeCount
     this.smoke.visible = smokeCount > 0
+    if (count === 0) return
+    for (let i = 0; i < this.swell.length; i++) {
+      const c = swell?.components[i]
+      this.swell[i].value.set(c?.kx ?? 0, c?.kz ?? 0, c?.phase ?? 0, c && c.active !== false ? c.amplitude : 0)
+    }
     this.level.value = level
     this.fire.value = lavaFire.value
     this.embers.value = lavaEmbers.value
