@@ -16,9 +16,24 @@ export async function checkPublicBuild(base, dir, fetcher = fetch, { feed = fals
   const expected = JSON.parse(await readFile(join(dist, 'build.json'), 'utf8'))
   const fetchOk = async (path) => {
     const url = new URL(path, base)
-    const response = await fetcher(url, { cache: 'no-store', signal: AbortSignal.timeout(15000) })
-    if (!response.ok) throw new Error(`${response.status} ${url}`)
-    return { body: Buffer.from(await response.arrayBuffer()), headers: response.headers }
+    const retries = fetcher === fetch ? [1000, 3000] : []
+    for (let attempt = 0; ; attempt++) {
+      let response
+      try {
+        response = await fetcher(url, { cache: 'no-store', signal: AbortSignal.timeout(30000) })
+      } catch (err) {
+        if (attempt >= retries.length) throw err
+        await new Promise((done) => setTimeout(done, retries[attempt]))
+        continue
+      }
+      if (!response.ok) throw new Error(`${response.status} ${url}`)
+      try {
+        return { body: Buffer.from(await response.arrayBuffer()), headers: response.headers }
+      } catch (err) {
+        if (attempt >= retries.length) throw err
+        await new Promise((done) => setTimeout(done, retries[attempt]))
+      }
+    }
   }
   const get = async (path) => (await fetchOk(path)).body
   const actual = JSON.parse((await get('/build.json')).toString())
