@@ -1,3 +1,4 @@
+import { CARD_CLOSE } from './cardClose'
 import { creatorKeyRow, PORTAL_TITLE } from './creatorKeyRow'
 
 export function bindPortalHeading(heading: HTMLElement, signal: AbortSignal,
@@ -16,7 +17,7 @@ export function bindPortalHeading(heading: HTMLElement, signal: AbortSignal,
 
 function openPortal(heading: HTMLElement, signal: AbortSignal): void {
   const dialog = document.createElement('dialog')
-  dialog.className = 'creator-portal'
+  dialog.className = 'creator-portal wi-glass modal-card'
   dialog.setAttribute('closedby', 'any')
   const title = document.createElement('h2')
   title.textContent = PORTAL_TITLE
@@ -26,8 +27,16 @@ function openPortal(heading: HTMLElement, signal: AbortSignal): void {
     lifetime.abort()
     dialog.remove()
   }
-  dialog.append(title, creatorKeyRow(lifetime.signal))
-  const surface = heading.closest('.lobby-settings, dialog') ?? document.body
+  const head = document.createElement('header')
+  const close = document.createElement('button')
+  close.type = 'button'
+  close.className = 'card-close'
+  close.setAttribute('aria-label', 'Close')
+  close.innerHTML = CARD_CLOSE
+  close.onclick = () => dialog.close()
+  head.append(title, close)
+  dialog.append(head, creatorKeyRow(lifetime.signal))
+  const surface = heading.closest('.lobby-settings, dialog') ?? heading.closest('.mira-shell') ?? document.body
   surface.append(dialog)
   dialog.addEventListener('close', dispose, { once: true })
   dialog.addEventListener('keydown', event => {

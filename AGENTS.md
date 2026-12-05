@@ -201,6 +201,14 @@ Never stop processes by name or pattern (`ops/PROTOCOL.md`, section 11).
 
 ## UX principles
 
+**Shared card, modal, and overlay design system (4 December 2026)**
+
+- Use the global smoked-glass card chrome in `card-chrome.css`, `theme-halo.css` and `glass.css` for every modal, sheet and overlay card. Give contents generous padding and keep surface colours and borders in the shared styles.
+- Close cards with the shared bare upper-right X, `button.card-close` with `CARD_CLOSE` from `src/ui/cardClose.ts`. Avoid custom text close buttons.
+- Reuse domain controls and their SVG icons, including the Game card's single-row vehicle picker.
+- Opening any blocking modal hides the right-hand inspector, tooltip and FPS meter with the normal rail transition to zero opacity, a 24px rightward translation and disabled pointer events. Respect reduced motion.
+- Before accepting a new or changed dialog, capture and inspect screenshots with it open at desktop and phone sizes.
+
 Apply these rules to every existing and future panel, sheet, dialog, or inspector in `src/ui/`.
 
 - **Scroll-revealed panel header rules (30 November 2026):** Anywhere vertically scrolling contents sit under a fixed panel title or header and a gradient hairline (`--rule` in `src/ui/card-chrome.css`) separates them, hide that hairline while scrolled to the top (`scrollTop <= 0.5 px`) and smoothly, rapidly fade it in as the contents scroll down (`0` to `1` over the first `16 px` of scroll with a `120 ms ease-out` opacity transition, disabled under `prefers-reduced-motion: reduce`).

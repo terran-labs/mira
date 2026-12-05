@@ -39,7 +39,7 @@ import { applySkyPreset, SKY_PRESET_NAMES, type SkyPresetName } from '../world/s
 import { TouchControls } from './TouchControls'
 import { heightFullScale, speedFullScale } from './inspector/instrumentScales'
 import { mountSidebarResize } from './sidebarWidth'
-import { readVehicleChoice, saveVehicleChoice, PLAY_VEHICLES, type VehicleChoice } from './VehicleChoice'
+import { readVehicleChoice, saveVehicleChoice, vehicleOption, PLAY_VEHICLES, type VehicleChoice } from './VehicleChoice'
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
@@ -2353,13 +2353,12 @@ export class Shell implements System {
 
   private installTwinChooser(): void {
     const chooser = this.twinChooser = document.createElement('dialog')
-    chooser.className = 'galaxy-twin-chooser'
+    chooser.className = 'galaxy-twin-chooser modal-card wi-glass'
     chooser.setAttribute('aria-labelledby', 'twin-chooser-title')
-    chooser.innerHTML = `<h2 id="twin-chooser-title"></h2>
+    chooser.innerHTML = `<header><h2 id="twin-chooser-title"></h2><button type="button" class="card-close" aria-label="Close">${CARD_CLOSE}</button></header>
       <div class="galaxy-twin-actions">
         <button type="button" data-action="public">Join public</button>
         <button type="button" data-action="private">Enter private</button>
-        <button type="button">Back</button>
       </div>`
     const options = { signal: this.abort.signal }
     chooser.addEventListener('click', event => {
@@ -2388,7 +2387,7 @@ export class Shell implements System {
       if (this.galaxy) this.galaxy.backdrop = SHEET_BACKDROP
       chooser.showModal()
       this.twinPadButtons = this.readTwinPad()
-      chooser.querySelector('button')?.focus()
+      chooser.querySelector<HTMLButtonElement>('[data-action=public]')?.focus()
       return
     }
     this.closeTwinChooser()
@@ -3465,18 +3464,19 @@ export class Shell implements System {
     if (this.element.querySelector('.play-help-dialog')) return
     this.releaseCursor()
     const dialog = document.createElement('dialog')
-    dialog.className = 'play-help-dialog'
-    const title = 'Vehicle Switcher'
-    dialog.setAttribute('aria-label', title)
-    dialog.innerHTML = `<header data-scroll-header-rule><strong>${title}</strong><button type="button" aria-label="Close">Close</button></header><section data-scroll-header-body></section>`
-    const body = dialog.querySelector('section')!
+    dialog.className = 'play-help-dialog modal-card wi-glass'
+    dialog.setAttribute('closedby', 'any')
+    dialog.setAttribute('aria-labelledby', 'vehicle-switcher-title')
+    dialog.innerHTML = `<header data-scroll-header-rule><h2 id="vehicle-switcher-title">Vehicle Switcher</h2><button type="button" class="card-close" aria-label="Close">${CARD_CLOSE}</button></header>
+      <section data-scroll-header-body><p>Choose a vehicle. ${this.touch.available ? "You can also switch in the Game card." : "Press V near the pad to switch again."}</p>
+      <div class="wi-vehicle-picker" role="radiogroup" aria-label="Vehicle"></div></section>`
     dialog.querySelector('button')!.onclick = () => dialog.close()
-    body.textContent = 'Press V near the pad. You can also switch vehicles in the Game card’s vehicle row.'
+    const current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
+    const picker = dialog.querySelector('.wi-vehicle-picker')!
     for (const vehicle of PLAY_VEHICLES) {
-      const button = document.createElement('button')
-      button.textContent = vehicle.label
+      const button = vehicleOption(vehicle, vehicle.id === current)
       button.onclick = () => { dialog.close(); this.switchVehicle(vehicle.id) }
-      body.append(button)
+      picker.append(button)
     }
     dialog.onclose = () => dialog.remove()
     this.element.append(dialog)
